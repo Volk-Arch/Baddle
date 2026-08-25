@@ -113,7 +113,7 @@ def main() -> int:
                   travel=float(w.speed) * 0.06 / max(float(law["eye_h"]), 1e-6))
         prev = pose
         psi.advect(act)
-        psi.absorb(*evidence(psi, sharp, right, wide, act))
+        psi.settle(*evidence(psi, sharp, right, wide, act))
 
     _, _, fit = psi.surfaces()
     panels = [

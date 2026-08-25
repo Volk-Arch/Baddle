@@ -566,6 +566,12 @@ def _fovea_cells(th, gaze=None):
     return np.hypot(ty - gy, tx - gx) <= r
 
 
+def _fovea_cells(th, pose, axis: int = 0):
+    """КЛЕТКИ ПОД ФОВЕЕЙ ПО ОДНОЙ ОСИ — «ближе своего углового радиуса к позе глаза».
+    Одна мера на все сетки: фовея объявлена УГЛОМ ГЛАЗА, и спрашивается в углах."""
+    return np.abs(np.asarray(th, float) - float(pose[axis])) <= math.radians(max(fovea_deg(), 1e-3))
+
+
 def _fov_cells(fov, scene, law):
     """ФОВЕЯ, СПРОШЕННАЯ У КЛЕТОК. Круг высокой остроты объявлен В КАДРЕ (он и есть плотность
     выборки), очертания живут на углах — значит спрашивать надо на одной сетке: клетка в фовее,
@@ -1188,11 +1194,12 @@ class VideoStream(LettersFloor):
         _sm = float(np.nanmedian(_sg[np.isfinite(_sg)]))
         _sg = np.where(np.isfinite(_sg) & (_sg > 0), _sg, max(_sm, 1e-9))
         _sp = np.hypot(_dy, _dx) / _sg
-        _law = getattr(self, "_depth_law", None) or {}
-        _lt = getattr(self, "_look_target", None)
-        _hw = np.shape(self._frames[-1])[:2] if getattr(self, "_frames", None) else (1.0, 1.0)
+        # ⊗⊗⊗⊗ ПОЛОСА ПОИСКА БОЛЬШЕ НЕ ПРИХОДИТ ОТ ПЛАНА РУЛЯ. `_look_target` считался из
+        # `trajectory()` поля доступности — то есть КУДА СМОТРЕТЬ решал планировщик, и восприятие
+        # зависело от вождения. Глаз ищет по СВОЕМУ незнанию, а спад берётся от КУРСА ТЕЛА: это
+        # его собственная величина, а не чужое решение.
         _thf = math.radians(max(fovea_deg(), 1e-3))
-        _ty0, _tx0 = _gaze_pose(_law, _hw, _lt) if _lt is not None else (0.0, 0.0)
+        _ty0, _tx0 = 0.0, 0.0
         _dy = (np.asarray(_sc.th_y, float)[:, None] - _ty0) / _thf
         _dx = (np.asarray(_sc.th_x, float)[None, :] - _tx0) / _thf
         return np.nan_to_num(_sp, nan=0.0) / (1.0 + _dy * _dy + _dx * _dx)
@@ -1264,12 +1271,8 @@ class VideoStream(LettersFloor):
                 _ang_prio = self._gaze_priority()
                 prio = (None if _ang_prio is not None else
                         priority_map(fld, self._frames[-2] if len(self._frames) >= 2 else None))
-                _, lt_y = getattr(self, "_look_target", (0.5, 0.5))
-                _yy = getattr(self, "_yy_grid", None)
-                if prio is not None and (_yy is None or _yy.shape != prio.shape):
-                    _yy = self._yy_grid = np.mgrid[0:H, 0:W][0].astype(float)
-                if prio is not None:
-                    prio = prio * (0.55 + 0.45 * np.exp(-((_yy - lt_y * H) / (0.20 * H)) ** 2))
+                # ⊙ ХОЛОДНЫЙ СТАРТ: заметность живёт в КАДРЕ и полосы не имеет — та приходила
+                #   от плана руля и ушла вместе с ним.
                 from process.saccade import hold_gaze
                 st = getattr(self.rt, "_gaze_hold", None)
                 if st is None:
@@ -1293,20 +1296,21 @@ class VideoStream(LettersFloor):
         _lw_f = getattr(self, "_depth_law", None) or {}
         rad = max(6, int(_fov_r((sh, sw), _lw_f)))      # круг фовеи в пикселях ЭТОЙ сетки
         self._last_fovea = {"cx": round(gx, 3), "cy": round(gy, 3), "r": round(rad / min(sh, sw), 3)}
-        depth = getattr(self, "_depth_map", None)       # stereo disparity (opt-in); None on the mono path
+        # ⊙ БЛИЗОСТЬ — ВОПРОС К Ψ, И ЗАДАЁТСЯ ОН НА ЕЁ УГЛАХ. Прежде здесь читалась ВТОРАЯ карта
+        #   (`_depth_map`, диспаритет на сетке источника) и переводилась в поле — третье
+        #   представление одной величины. Величина субстрат-относительна: фовея против медианы Ψ.
         self._last_nearness = 0.0
-        if depth is not None:
-            # ⊙ БЛИЗОСТЬ СУБСТРАТ-ОТНОСИТЕЛЬНА (фовея против медианы сцены) — а такая величина от
-            dfl = _lk(depth).field
-            fh, fw = dfl.shape[0], dfl.shape[1]
-            rf = max(2.0, rad * fh / max(1, sh))
-            _yo, _xo = np.ogrid[0:fh, 0:fw]
-            fov_f = ((_xo - gx * fw) ** 2 + (_yo - gy * fh) ** 2) <= rf * rf
-            depth = dfl
-            near = float(dfl[fov_f].mean()) - float(np.median(dfl))
-            self._last_nearness = round(near, 2)
-            spread = float(np.std(depth)) + 1e-6
-            self.rt._feel("near", max(0.0, near) / spread)
+        _psi = getattr(self, "_scene", None)
+        _q = None if _psi is None else getattr(_psi, "q", None)
+        if _q is not None and getattr(_psi, "th_y", None) is not None:
+            _qa = np.asarray(_q, float)
+            _fc = _fovea_cells(_psi.th_y, self._pose()), _fovea_cells(_psi.th_x, self._pose(), 1)
+            _m = _fc[0][:, None] & _fc[1][None, :] & np.isfinite(_qa)
+            if _m.any() and np.isfinite(_qa).any():
+                near = float(np.mean(_qa[_m])) - float(np.nanmedian(_qa))
+                self._last_nearness = round(near, 2)
+                _sp = float(np.nanstd(_qa)) + 1e-6
+                self.rt._feel("near", max(0.0, near) / _sp)
         return gx, gy, _l, sh, sw
 
     def _track_object(self, frame, gaze):
@@ -1565,84 +1569,7 @@ class VideoStream(LettersFloor):
             except Exception:
                 swallowed()
 
-    def _earn_depth_step(self, lk, frame_right, depth_law, rel_thick, _dt_b, parvo):
-        """ШАГ ТИКА: ЗАРАБОТАТЬ ГЛУБИНУ — «как далеко всё, что я вижу»."""
-        if frame_right is not None:
-            _dly = _dly_b = None
-            _pvs = getattr(self, "_prev_src_grey", None)
-            _dmp = getattr(self, "_depth_map", None)
-            _hb = (float(getattr(self.rt, "_head_sway", 0.0) or 0.0)
-                   - float(self.body.sway_prev))
-            if (_pvs is not None and np.shape(_pvs) == np.shape(lk.src)[:2]
-                    and abs(_hb) > 1e-9 and _dmp is not None):
-                from process.affordance_field import Z_MAX as _ZMH2
-                _lw2 = depth_law or getattr(self, "_depth_law", None) or {}
-                _eh2 = float(_lw2["eye_h"])
-                _qp = np.asarray(_dmp, float)
-                with np.errstate(divide="ignore", invalid="ignore"):
-                    _zpr = _eh2 / np.where(_qp > 0.0, _qp, np.nan)       # МЕТРЫ, как и `travel`
-                _zpr = np.maximum(np.where(np.isfinite(_zpr), _zpr,
-                                           float(_ZMH2) * _eh2), 0.5)
-                _dly = _undo_travel(_pvs, self.body.v * _dt_b * rel_thick, _zpr,
-                                    (float(_lw2["horizon_frac"]) * np.shape(lk.src)[0],
-                                     0.5 * np.shape(lk.src)[1]),
-                                    shift=(0.0, float(self.body.ego_dx)))
-                _dly_b = _hb
-            _wit = None
-            _gnow = np.asarray(lk.grey_src, dtype=np.float32)
-            if _dly is not None and np.shape(_dly) == np.shape(_gnow):
-                _gp = triangulate(_dly, _gnow, float(_dly_b),
-                                  gaze=self._gaze_frac(np.shape(_gnow)[:2]))
-                if _gp is not None:
-                    _wit = (_gp[0], _gp[1], float(_dly_b))
-            # ⊙ ПРЕДСКАЗАНИЕ СЦЕНЫ НА ПЛОТНОСТЬ ИСТОЧНИКА — тем же телом, каким пиксель находит
-            _verge = None
-            if True:
-                _psc = getattr(self, "_scene", None)
-                if (_psc is not None and getattr(_psc, "z", None) is not None
-                        and getattr(_psc, "th_y", None) is not None):
-                    try:
-                        _hw = np.shape(lk.src)[:2]
-                        _lw2 = getattr(self, "_depth_law", None) or {"fov_deg": 90.0}
-                        from adapters.phase_visual import baseline as _bl, eye_h as _eh
-                        from adapters.phase_visual import focal_px as _fp
-                        _cy, _cx = _pixel_cells(_lw2, _psc.th_y, _psc.th_x, _hw)
-                        _qm = getattr(_psc, "q_model", None)
-                        if _qm is None or np.shape(_qm) != np.shape(_psc.z):
-                            raise ValueError("нет кусков поверхности — приора не из чего родить")
-                        _qs = np.asarray(_qm, float)[_cy[:, None], _cx[None, :]]
-                        with np.errstate(divide="ignore", invalid="ignore"):
-                            _zs = 1.0 / np.where(_qs > 0.0, _qs, np.nan)
-                        _verge = (_fp() * _bl()
-                                  / np.maximum(_zs * float(_eh()), 1e-6)).astype(np.float32)
-                        _nz = getattr(_psc, "q_model_sigma", None)
-                        _vsig = None
-                        if _nz is not None and np.shape(_nz) == np.shape(_psc.z):
-                            _ns = np.asarray(_nz, float)[_cy[:, None], _cx[None, :]]
-                            _vsig = (_ns / max(q_per_px(np.shape(lk.src)[1]), 1e-12)).astype(np.float32)
-                        _verge = _verge if _vsig is None else (_verge, _vsig)
-                    except Exception:
-                        _verge = None
-            _got = _earned_disparity(lk.src, np.asarray(frame_right), with_conf=True,
-                                     gaze=self._gaze_frac(np.shape(lk.src)[:2]), witness=_wit,
-                                     verge=_verge)
-            # ⊙ ОПОРА И СТОЙКА ЗАПОМИНАЮТСЯ ВМЕСТЕ, и тут же голова идёт на другую сторону:
-            self._prev_src_grey = np.asarray(lk.grey_src if hasattr(lk, "grey_src")
-                                             else np.asarray(lk.src).mean(-1), dtype=np.float32)
-            self.body.sway_prev = float(getattr(self.rt, "_head_sway", 0.0) or 0.0)
-            self.rt._head_flip = True
-            if _got is not None:
-                _dm, _dc = _got[0], None   # ⊙ доверие больше НЕ публикуется — выводится сценой
-                self._depth_st_fig = _got[2] if len(_got) > 2 else None
-                self._depth_st_figsig = _got[3] if len(_got) > 3 else None
-                _sgm = _got[1] if len(_got) > 1 and _got[1] is not None else phase_noise_px()
-                self._depth_map, self._depth_noise = _earned_q(_dm, _sgm)
-            else:
-                self._depth_map = None
-        elif not parvo:
-            self._depth_map = None
-
-    def _own_motion_step(self, frame, depth_law, rel_thick, depth_now, _dt_b):
+    def _own_motion_step(self, frame, depth_law, rel_thick, psi, _dt_b):
         """ШАГ ТИКА: УЗНАТЬ СВОЁ ДВИЖЕНИЕ — «куда и насколько я сам сдвинулся с прошлого кадра»."""
         dx = dy = 0; scale = 1.0
         _f_ego = _focal_px(depth_law or getattr(self, "_depth_law", None),
@@ -1650,13 +1577,15 @@ class VideoStream(LettersFloor):
         dx = int(round(float(self.body.ego_dx)))      # ⊙ ТА ЖЕ величина, что читало стерео выше
         self.body.yaw_acc = 0.0                       # интеграл принадлежит ОДНОМУ толстому интервалу
         dy = 0                                    # тангажа у жёстко посаженной камеры нет
+        # ⊙ ДАЛЬНОСТЬ СПРАШИВАЕТСЯ У Ψ, А НЕ У ВТОРОЙ КАРТЫ. Прежде здесь читался `_depth_map` —
+        #   диспаритет на сетке источника, — и это было третье представление одной величины.
         _zmed = None
-        if depth_now is not None and np.ndim(depth_now) == 2:
-            _dv = np.asarray(depth_now, float)
-            _dv = _dv[np.isfinite(_dv) & (np.abs(_dv) > 1e-6)]
-            if _dv.size:
-                from adapters.phase_visual import baseline as _BLz
-                _zmed = _f_ego * float(_BLz()) / float(np.median(np.abs(_dv)))
+        if psi is not None and getattr(psi, "q", None) is not None:
+            _z = np.asarray(psi.z, float)
+            _z = _z[np.isfinite(_z) & (_z > 0.0)]
+            if _z.size:
+                _zmed = float(np.median(_z)) * float((getattr(self, "_depth_law", None)
+                                                      or {}).get("eye_h", 1.0))
         _tr_b = float(self.body.v) * float(_dt_b) * float(rel_thick)
         scale = 1.0 / max(1.0 - min(_tr_b / _zmed, 0.5), 1e-3) if _zmed and _zmed > 1e-3 else 1.0
         scale = float(np.clip(scale, 0.96 ** rel_thick, 1.04 ** rel_thick))
@@ -1715,106 +1644,40 @@ class VideoStream(LettersFloor):
                 self._foreign_px = _mask_to_pixels(_res_f, law, _thy, _thx, hw)
         return _res_f
 
-    def _declare_retina_step(self, lk, fobj, law, dxf, dyf, _fovea_deg, _fs,
-                             depth_f, noise_f, src=None):
-        """ШАГ ТИКА: ОБЪЯВИТЬ СЕТЧАТКУ — «в каких НАПРАВЛЕНИЯХ я смотрю».
+    def _perceive_step(self, lk, frame_right, rel_thick):
+        """ШАГ ТИКА: ИЗМЕРИТЬ МИР — два глаза ⊕ периферия → Ψ. Одна операция, один паспорт.
 
-        Вход: кадр взгляда ⊕ глаз ⊕ закон камеры. Выход: углы строк и столбцов, изображение
-        на них, профиль пола и закон, дополненный фовеей. Все остальные шаги кладут свои
-        величины НА ЭТИ УГЛЫ — потому шаг и идёт раньше них.
-
-        ⊗⊗⊗⊗ ЗДЕСЬ БЫЛО ДВА ТЕЛА ОДНОГО ШАГА — «периферии нет» и «периферия есть», — и они уже
-        РАЗОШЛИСЬ, молча и в трёх местах: живая ветвь брала σ углов у `_use_n`, мёртвая у
-        `noise_f`; живая клала на углы `lk.field` (и 2D, и 3D), мёртвая — всегда три канала
-        `lk.src`; и в каждой лежало по мёртвой величине (`_fg0` · `_down` · `_depth_frame` ·
-        умножение сдвига на единицу). Ветвь, которая не исполняется (`wide_deg = 0.0`), не
-        проверяется НИЧЕМ — поэтому расхождение было невидимо, и включение периферии молча
-        сменило бы и источник σ, и плотность вида.
-        ⊙ РАЗЛИЧАТЬСЯ ВЕТВИ ИМЕЮТ ПРАВО РОВНО ТЕМ, ЧЕМ РАЗЛИЧАЮТСЯ ФИЗИЧЕСКИ: какой оптикой
-        объявлена сетка и что на неё ложится. Дальность, σ и профиль пола считаются ОДИН раз, и
-        периферия наследует ЖИВОЙ расчёт, а не свою копию.
-        """
-        noise_ch_f = noise_f      # ⊙ σ ИЗМЕРЕНИЯ; уточняется ниже
+        ⊗⊗⊗⊗ ЗДЕСЬ БЫЛО ТРИ ШАГА И 219 СТРОК: заработать глубину · объявить сетчатку · собрать
+        сцену и построить поле. Они делали ОДНО — наполняли Ψ, — но по дороге заводили пять
+        представлений дальности, выводили пол четырежды, строили ВТОРОЙ мир (воксели) ради строки
+        статуса, рисовали JPEG внутри восприятия и брали полосу поиска у ПЛАНА РУЛЯ.
+        ⊙ Теперь это `vision_core`: паспорт клетки ⊕ паспорт кадра ⊕ ADVECT · EVIDENCE · SETTLE.
+        Запасных путей нет: нет пары глаз — Ψ молчит, а не отвечает худшим телом."""
+        from process.eye_field import BODY_HALF_M
+        from process.vision_core import Act, Optics, Psi, evidence
+        law = getattr(self, "_depth_law", None)
+        if not law or frame_right is None:
+            self._scene = None
+            return None
+        psi = getattr(self, "_scene", None)
+        if psi is None:
+            psi = self._scene = Psi()
         _wf, _lw = getattr(self, "_frame_wide", None), getattr(self, "_wide_law", None)
-        _wide = _wf is not None and bool(_lw)
-        # ── ГДЕ СМОТРИМ. Сетка углов объявляется ОДИН раз — оптикой того глаза, что её несёт.
-        if _wide:
-            # ⊙ Шаг широкой сетки берётся у ОСТРОГО глаза: периферия шире, но не грубее там, где
-            #   узкий кадр её накрывает.
-            _step0 = math.degrees(math.atan(
-                1.0 / max(_focal_px(law, np.shape(lk.src)[1]), _focal_px(law, _fs[1]))))
-            fobj.retina(_lw, np.shape(_wf)[:2], _fovea_deg, pose=self._pose(), step_deg=_step0)
-        else:
-            fobj.retina(law, np.shape(np.asarray(lk.src))[:2], _fovea_deg, pose=self._pose())
-        _thy, _thx = fobj.angles()
-        # ── ЧТО НА НИХ ЛЕЖИТ. Вид с ОСТРОГО кадра, а где его нет (за краем узкого поля выборка
-        #    отдаёт nan) — с широкого. Без периферии второй слой просто не строится.
-        _f_img = np.asarray(lk.field, np.float32)
-        _img_field = (_sample_angles(_f_img, law, _thy, _thx) if np.ndim(_f_img) == 2
-                      else np.stack([_sample_angles(_f_img[..., _c], law, _thy, _thx)
-                                     for _c in range(np.shape(_f_img)[2])], axis=-1))
-        if _wide:
-            _w_img = np.asarray(_wf, np.float32)
-            _img_field = np.where(
-                np.isfinite(_img_field),
-                _img_field,
-                np.stack([_sample_angles(_w_img[..., _c], _lw, _thy, _thx)
-                          for _c in range(np.shape(_w_img)[2])], axis=-1))
-        # ── ДАЛЬНОСТЬ И σ НА ЭТИХ УГЛАХ — ОДИН расчёт на обе оптики.
-        _src_d = None if src is None else src[0]
-        _src_n = None if src is None else src[1]
-        _use = depth_f if _src_d is None else _src_d
-        _use_n = noise_f if _src_d is None or _src_n is None else _src_n
-        from adapters.phase_visual import SPATIAL_FREQS as _SF
-        _kq2 = q_per_px(np.shape(_use)[1])
-        _tune_q = (0.5 / max(_SF)) * _kq2      # ШИРИНА настройки — полуволна ТОНКОЙ октавы
-        _span_q = (0.5 / min(_SF)) * _kq2      # ДИАПАЗОН предпочтений — полуволна ГРУБЕЙШЕЙ
-        depth_f = gather_angles(
-            _use, law, _thy, _thx,
-            weight=(None if not np.ndim(_use_n)
-                    else 1.0 / np.maximum(np.asarray(_use_n, float), 1e-6) ** 2),
-            prior=_floor_q_rows(np.shape(_use)[0], np.shape(_use)[1], law),
-            tune=_tune_q, span=_span_q)
-        if np.ndim(_use_n):
-            _nz = _sample_angles(_use_n, law, _thy, _thx)
-            _nzm = float(np.nanmedian(_nz)) if np.isfinite(_nz).any() else 0.0
-            noise_ch_f = np.where(np.isfinite(_nz), _nz, _nzm)
-        noise_f = own_error(depth_f, noise_ch_f)
-        return (_img_field, _floor_q_angles(_thy), _thy, _thx,
-                (dict(_lw) if _wide else law), dxf, dyf,
-                depth_f, noise_f, noise_ch_f)
-
-    def _scene_and_field_step(self, fobj, law, depth_f, noise_f, noise_ch_f, _floor_ang,
-                              _floor_f, _img_field, _thy, _thx, _res_f, _z_h, spd, nav,
-                              rel_thick):
-        """ШАГ ТИКА: СОБРАТЬ СЦЕНУ И ПОСТРОИТЬ ПОЛЕ — «что там» и следом «куда можно»."""
-        _sc = getattr(self, "_scene", None)
-        if _sc is None:
-            from process.scene import Scene as _Scene
-            _sc = self._scene = _Scene()
-        _ang = fobj.angles()
-        if _ang is not None and _ang[0] is not None:
-            _fs_ang = (_sample_angles(np.asarray(self._depth_st_figsig, float), law, _thy, _thx)
-                       if getattr(self, "_depth_st_figsig", None) is not None else None)
-            _fg_ang = (_sample_angles(np.asarray(self._depth_st_fig, float), law, _thy, _thx,
-                                      order=0)
-                       if getattr(self, "_depth_st_fig", None) is not None else None)
-            _sc.adopt(_ang[0], _ang[1]).feed_sampled(
-                depth_f, noise=noise_f, noise_ch=noise_ch_f,
-                fig=_fg_ang,
-                fig_sigma=_fs_ang,
-                tex_edge=getattr(self, "_tex_edge_ang", None),
-                img=_img_field,
-                travel=max(float(spd) * float(law["v_design"])
-                           * float(rel_thick) * 0.18, 0.0),
-                dt=float(rel_thick) * 0.18)
-        self._last_field = fobj.build(depth_f, image=_img_field,
-                                      speed_frac=spd,
-                                      nav=float(nav), law=law,
-                                      noise_px=noise_f, floor=_floor_f, z_meas=_z_h,
-                                      churn=_res_f,
-                                      dt_s=float(rel_thick) * 0.18, scene=_sc)
-        return _sc
+        pose = self._pose()
+        prev = getattr(self, "_pose_at_measure", (0.0, 0.0))
+        _eh = float(law["eye_h"])
+        act = Act(sharp=Optics.of(law, np.shape(lk.src)[:2]),
+                  wide=(Optics.of(_lw, np.shape(_wf)[:2])
+                        if (_wf is not None and _lw) else None),
+                  pose=pose, d_pose=(pose[0] - prev[0], pose[1] - prev[1]),
+                  travel=float(getattr(psi.act, "age", 0.0) if psi.act is not None else 0.0),
+                  d_yaw=float(self.body.yaw_acc),
+                  sway=float(getattr(self.rt, "_head_sway", 0.0) or 0.0))
+        self._pose_at_measure = pose
+        _bh = BODY_HALF_M / max(_eh, 1e-3)
+        psi.advect(act, body_half=_bh)
+        psi.settle(*evidence(psi, lk.src, np.asarray(frame_right), _wf, act))
+        return psi
 
     def _recognise_step(self, frame, depth_now, expected, expected_conf):
         """ШАГ ТИКА: УЗНАТЬ, ЧТО ЭТО — перцептивный вход, которому уже всё подано готовым."""
@@ -1901,127 +1764,6 @@ class VideoStream(LettersFloor):
         # ⇒ дальность у субстрата ровно одна — заработанная парой (`_earn_depth_step`), и если пары
         return _dt_b, lk, rel
 
-    def _world_step(self, depth_now, dx, dy, frame, lk, nav, rel_thick, semantic):
-        """ШАГ ТИКА: ПОСТРОИТЬ МИР — сцена, поле и предметы на углах сетчатки."""
-        if depth_now is not None:
-            try:
-                from adapters.phase_visual import look as _fieldz
-                from process.eye_field import EyeField
-                _fs = np.shape(lk.field)[:2]            # опорная сетка ЭТОГО кадра
-                # ⚠ близость — МАКСИМУМОМ, не средним; ⊕ УВЕРЕННОСТЬ той же победившей клетки
-                depth_f = None
-                noise_f = getattr(self, "_depth_noise", None)
-                if noise_f is None:
-                    noise_f = phase_noise_px()
-                _k = float(_fs[1]) / max(np.shape(depth_now)[1], 1)
-                dxf, dyf = float(dx) * _k, float(dy) * _k
-                # the sensor's declared nearness law (rectification-grade): the sim world hands its
-                law = getattr(self, "_depth_law", None) or {"fov_deg": 90.0, "v_design": 1.0}
-                _shp = np.shape(lk.src)[:2]
-                _fovea_deg = fovea_deg()
-                law = dict(law)
-                # ⊙ ОДНО поле на все тики — оно несёт краткую пространственную память; заводится
-                fobj = getattr(self, "_field_obj", None)
-                if fobj is None:
-                    fobj = self._field_obj = EyeField()
-                (_img_field, _floor_ang, _thy, _thx, law, dxf, dyf,
-                 depth_f, noise_f, noise_ch_f) = self._declare_retina_step(
-                    lk, fobj, law, dxf, dyf, _fovea_deg, _fs, depth_f, noise_f,
-                    src=(depth_now, getattr(self, "_depth_noise", None)))
-                _vb_h = float(self.body.v) / max(float(law["eye_h"]), 1e-6)
-                spd = float(max(0.05, _vb_h / max(float(law["v_design"]), 1e-6)))
-                _floor_f = (_floor_ang if _floor_ang is not None
-                            else _floor_q_rows(depth_f.shape[0], depth_f.shape[1], law))
-                # ⊙ `figure` на сетке поля считается ЗДЕСЬ ОДИН РАЗ и читается обоими потребителями:
-                _res_f = self._foreign_motion_step(law, _thy, _thx, np.shape(frame)[:2])
-                self._texture_boundary_step(law, _thy, _thx, lk.src)
-                sem_for_field = (_block_max(semantic, depth_f.shape)
-                                 if semantic is not None else None)
-                if semantic is not None:
-                    self._learned_sem.observe(frame, semantic)
-                learned = self._learned_sem.predict(frame, depth_f.shape)
-                mat = self._learned_sem.maturity
-                self._sem_teacher_w = round(1.0 - mat, 2)
-                if learned is not None and mat >= 0.5 and self._use_learned_sem:
-                    sem_for_field = learned
-                vd = None
-                from process.affordance_field import BIG as _BIGv, X_MAX as _XMv, Z_MAX as _ZMv
-                from process.voxel_field import VoxelField as _VF
-                vd = getattr(self, "_voxel_drive", None)
-                if vd is None:
-                    vd = self._voxel_drive = _VF(
-                        ((-_XMv, _XMv), (-1.5, 1.5), (0.5, _ZMv), 0.5))
-                h_d, w_d = depth_f.shape[0], depth_f.shape[1]
-                v_design = float(law["v_design"])
-                self._vox_warp = (spd * v_design * float(rel_thick) * 0.18,
-                                  2.0 * float(dxf) / max(w_d, 1))  # yaw = dx/f (fov-90 pinhole)
-                vd.warp(*self._vox_warp)
-                t_map = np.clip(np.asarray(depth_f, float)
-                                / (float(np.max(depth_f)) + 1e-9), 1e-3, 1.0)
-                z_map = np.where(t_map >= 0.995, np.nan, (1.0 - t_map) * _ZMv)
-                near_thr = vd.z0 + 0.04 * (vd.z1 - vd.z0)
-                bf = getattr(self, "_vox_body_freq", None)
-                if bf is None or bf.shape != z_map.shape:
-                    bf = self._vox_body_freq = np.zeros_like(z_map)
-                lower = np.zeros_like(z_map, bool)
-                lower[z_map.shape[0] // 2:, :] = True
-                bf += 0.02 * (((np.nan_to_num(z_map, nan=0.0) < near_thr) & lower)
-                              .astype(float) - bf)
-                z_map = np.where(bf > 0.3, np.nan, z_map)
-                vd.ingest(z_map, f=w_d / 2.0, cx=w_d / 2.0, cy=h_d / 2.0, baseline=_BIGv)
-                # the drive depth VIEWER (/api/sim/drive/depth.jpg): what the depth eye
-                import time as _t
-                if _t.time() - getattr(self, "_depth_jpg_t", 0.0) > 0.5:
-                    self._depth_jpg_t = _t.time()
-                    try:
-                        import cv2 as _cv2
-                    except ImportError:
-                        _cv2 = None          # ⊙молчит: вьюера нет — рисовать не на чем
-                    if _cv2 is not None:
-                        # ⊙ «не знаю» рисуется ЧЁРНЫМ: с приходом периферии карта законно
-                        _d8 = np.clip(np.nan_to_num(t_map, nan=0.0) * 255, 0, 255).astype(np.uint8)
-                        _ok, _buf = _cv2.imencode(".jpg", _cv2.applyColorMap(
-                            np.kron(_d8, np.ones((2, 2), np.uint8)), _cv2.COLORMAP_TURBO))
-                        if _ok:
-                            self._depth_jpg = _buf.tobytes()
-
-                from process.affordance_field import Z_MAX as _ZMH
-                with np.errstate(divide="ignore", invalid="ignore"):
-                    _z_h = 1.0 / np.where(np.asarray(depth_f, float) > 0.0, depth_f, np.nan)
-                _z_h = np.clip(np.where(np.isfinite(depth_f) & (np.asarray(depth_f, float) <= 0.0),
-                                        float(_ZMH), _z_h), 0.0, float(_ZMH))
-                _sc = self._scene_and_field_step(
-                    fobj, law, depth_f, noise_f, noise_ch_f, _floor_ang, _floor_f,
-                    _img_field, _thy, _thx, _res_f, _z_h, spd, nav, rel_thick)
-                _NXf = (self._last_field.state.shape[1]
-                        if getattr(self._last_field, "state", None) is not None else 64)
-                # the eye rests on the HELD intention — stable, not rebuilt per tick
-                _tr = (getattr(self._last_field, "intent", None)
-                       or self._last_field.trajectory(max_time_s=3.0))
-                _aim_col, _aim_row = 0.5 * _NXf, 0
-                if len(_tr) >= 4:
-                    _ta = float(getattr(self.rt, "_tau_act", 0.0) or 0.0)
-                    _i1 = self._last_field.time_index(_tr, max(3.0 * _ta, 0.6))
-                    _i0 = self._last_field.time_index(
-                        _tr, float(getattr(self.rt, "_tau_act", 0.0)))
-                    # ⊙ План приходит в ФИЗИЧЕСКИХ `(z, x)`, а взгляду нужен СТОЛБЕЦ кадра —
-                    _pt = _tr[max(_i1, min(_i0 + 1, len(_tr) - 1))]
-                    _cl = self._last_field.cells([_pt])
-                    if _cl:
-                        _aim_row, _aim_col = float(_cl[0][0]), float(_cl[0][1])
-                _lt_y = _thy[int(np.clip(_aim_row, 0, len(_thy) - 1))] if len(_thy) else 0.0
-                _lt_x = _thx[int(np.clip(_aim_col, 0, len(_thx) - 1))] if len(_thx) else 0.0
-                self._look_target = _frac_from_angle(law, np.shape(frame)[:2], _lt_y, _lt_x)
-                pr = float(max(self._last_field.pressure, self._last_field.squeeze))
-                self.rt._feel("pressure", pr)
-            except Exception as e:
-                import traceback as _tb
-                self._field_err = f"{type(e).__name__}: {e} | " + " ← ".join(
-                    f"{_f.name}:{_f.lineno}" for _f in reversed(_tb.extract_tb(e.__traceback__)[-3:]))
-        else:
-            self._last_field = None
-            self._field_obj = None
-
     def feed_frame(self, frame, frame_right=None, semantic=None, nav: float = 0.0,
                    depth_law=None, dt: float = 0.18, parvo: bool = False,
                    frame_wide=None, wide_law=None) -> dict:
@@ -2049,12 +1791,15 @@ class VideoStream(LettersFloor):
         looming = self._motion_field_step(depth_law, lk, parvo, rel)
         # ⊙ ДОСТАТОЧНОСТЬ, А НЕ РАСПИСАНИЕ: нет сцены — мерить нечем что продолжать; есть — она
         #   продолжается, пока не состарилась на свою ширину, и тогда её пора мерить.
+        # ⊙ ВОЗРАСТ ПЕРЕНОСА ЖИВЁТ В ПАСПОРТЕ КАДРА, а не в скрытом поле сцены: копится каждый тик,
+        #   а САМ перенос (сдвиг `q`, старение σ, следование за поворотом) делается один раз, когда
+        #   Ψ измеряют, — иначе одна и та же геометрия применялась бы дважды к одному проезду.
         _sc_t = getattr(self, "_scene", None)
-        _alive = _sc_t is not None and getattr(_sc_t, "z", None) is not None
-        if _alive:
+        _alive = _sc_t is not None and getattr(_sc_t, "q", None) is not None
+        if _alive and _sc_t.act is not None:
             _eh_t = float((depth_law or getattr(self, "_depth_law", None))["eye_h"])
             _v_h = float(self.body.v) / max(_eh_t, 1e-6)
-            _sc_t.carry(max(_v_h * float(dt or 0.06), 0.0))
+            _sc_t.act.age += max(_v_h * float(dt or 0.06), 0.0)
         # ⭐⭐⭐⭐⭐ ГЛАЗ САККАДИРУЕТ ДО ИЗМЕРЕНИЯ, А НЕ ПОСЛЕ НЕГО. Прежде выбор взгляда стоял в
         # `_track_object`, то есть НА 87% ПУТИ ТИКА (мерено `stage_clock`), а все тяжёлые ступени
         # читали позу через `self._pose()` — ПРОШЛУЮ. Сетчатка снимала мир в позе, которую глаз
@@ -2079,8 +1824,9 @@ class VideoStream(LettersFloor):
         if _mv is not None:
             _moved = float(np.nanmedian(np.hypot(np.asarray(_mv[0], float),
                                                  np.asarray(_mv[1], float))))
-        thin = bool(_alive
-                    and float(getattr(_sc_t, "_age", 0.0)) < _sc_t._lam_carry
+        from process.vision_core import LAM_CARRY as _LAMC
+        thin = bool(_alive and _sc_t.act is not None
+                    and float(_sc_t.act.age) < _LAMC
                     and _turn < _fov_frac
                     and _moved < 1.0)
         if thin:                                       # взгляд уже выбран выше — рулю есть что читать
@@ -2090,11 +1836,11 @@ class VideoStream(LettersFloor):
         rel_thick = float(np.clip(float(self.body.dt_acc) / 0.18, 0.25, 8.0))
         # ⊙ И доказательство есть не только чтением: мёртвый вызов шёл как `carry(travel, dt=dt)`, а
         self.body.dt_acc = 0.0
-        self._earn_depth_step(lk, frame_right, depth_law, rel_thick, _dt_b, parvo)
-        depth_now = getattr(self, "_depth_map", None)
+        # ⭐ ИЗМЕРЕНИЕ ИДЁТ ОДНОЙ ОПЕРАЦИЕЙ. Прежде оно было тремя шагами, и по дороге заводило
+        #   пять представлений дальности; теперь это `vision_core`, и наружу выходит ОДИН паспорт.
+        psi = self._perceive_step(lk, frame_right, rel_thick)
         prev = getattr(self, "_prev_frame", None)
-        dx, dy, scale = self._own_motion_step(frame, depth_law, rel_thick, depth_now,
-                                              _dt_b)
+        dx, dy, scale = self._own_motion_step(frame, depth_law, rel_thick, psi, _dt_b)
         # ⊙ СВОЯ СКОРОСТЬ — ОТ ТЕЛА (`_v_body`, интеграл продольного ускорения), а не из картинки:
         _law = getattr(self, "_depth_law", None) or {}
         _vb = float(self.body.v) / max(float(_law["eye_h"]), 1e-6)
@@ -2109,7 +1855,6 @@ class VideoStream(LettersFloor):
             h, w = lk.shape[:2]
             self.rt._spatial.shift(np.array([dx / w, dy / h]))
         self._prev_frame = lk
-        self._world_step(depth_now, dx, dy, frame, lk, nav, rel_thick, semantic)
         # ⊙ ВЕЩЬ ПОТРЕБЛЯЕТ ВЗГЛЯД, А НЕ ВЫБИРАЕТ ЕГО. Двух писателей позы больше нет: глаз встал
         #   в начале тика, здесь читается его поза — и на ветке `parvo` это было верно и раньше.
         object_id, object_new = self._track_object(lk, self._gaze_frac(np.shape(frame)[:2]))
@@ -2117,7 +1862,7 @@ class VideoStream(LettersFloor):
             self.rt._appraise_and_apply(0.0, novelty=1.0)
         expected, expected_conf = (self.rt.vision_concepts.next_after(self._prev_parvo)
                                    if self._prev_parvo else (None, 0.0))   # what I expect to see next
-        scene, res = self._recognise_step(frame, depth_now, expected, expected_conf)
+        scene, res = self._recognise_step(frame, None, expected, expected_conf)
         focus = self._focus(res.get("fixations", []), expected)   # MAGNO — loudest wave (recognition + PE boost)
         # PARVO integration window — узнавание накапливается за окно (~200ms), осознание устойчиво и
         self._window.append(focus)

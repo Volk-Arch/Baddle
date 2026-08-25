@@ -192,14 +192,14 @@ class Psi:
         ⇒ клетка остаётся, но говорит о себе `SRC_CARRIED`, и потребитель решает сам."""
         if self.q is None or self.th_y is None:
             return self.grid(act, body_half)
-        d = max(float(act.travel), 0.0)
+        d = max(float(act.travel), 0.0)   # ⊙ ПРОЕЗД С ПРОШЛОГО ИЗМЕРЕНИЯ, накопленный тиками
         ty0, tx0 = self.th_y, self.th_x
         if d > 0.0:
             cs = np.cos(ty0)[:, None] * np.cos(tx0)[None, :]
             with np.errstate(divide="ignore", invalid="ignore"):
                 zc = 1.0 / np.where(self.q > 0.0, self.q, np.nan) - d * cs
                 self.q = 1.0 / np.maximum(np.where(zc > 0.0, zc, np.nan), 1e-9)
-            grow = float(np.exp(d / _LAM_CARRY))
+            grow = float(np.exp(d / LAM_CARRY))
             self.sigma = np.asarray(self.sigma, float) * grow
             self.sigma_m = np.asarray(self.sigma_m, float) * grow
             self.fig_sigma = np.asarray(self.fig_sigma, float) * grow
@@ -230,8 +230,13 @@ class Psi:
         return self
 
     # ── SETTLE ───────────────────────────────────────────────────────────────
-    def absorb(self, q, sigma, sigma_m, src_q, view, src_view, fig, fig_sigma, dt=0.06):
-        """ПРИНЯТЬ ИЗМЕРЕНИЕ. Там, где канал ответил, стои́т ОН; где молчит — остаётся перенесённое,
+    def settle(self, q, sigma, sigma_m, src_q, view, src_view, fig, fig_sigma, dt=0.06):
+        """SETTLE — ПРИНЯТЬ ИЗМЕРЕНИЕ.
+
+        ⊗ Операция звалась `absorb`, и это имя УЖЕ занято ВОПРОСОМ «поглощение» (`_READ`), который
+        читает поле доступности: метод затенял чтение, и `psi.absorb` отдавал метод вместо карты.
+        Имя операции — из контракта, и оно одно.
+ Там, где канал ответил, стои́т ОН; где молчит — остаётся перенесённое,
         и оно помечено. Никакой смеси: см. запрет в `advect`."""
         if self.q is None:
             self._blank()
@@ -265,6 +270,20 @@ class Psi:
         "brk":      lambda s: surface_break(s.q, s.sigma_m),
         "flow":     lambda s: s._q_flow(),
         "unlike":   lambda s: s._q_unlike(),
+        "regions":  lambda s: s._q_regions(),
+        "chroma":   lambda s: s._q_chroma_edge()[0],
+        "edge":     lambda s: s._q_chroma_edge()[1],
+        "q_model":       lambda s: s.surfaces()[0],
+        "q_model_sigma": lambda s: s.surfaces()[1],
+        "floor_fit":     lambda s: s.surfaces()[2],
+        "absorb":   lambda s: s._q_absorb(),
+        # ⊙ ИМЕНА, КОТОРЫМИ Ψ СПРАШИВАЮТ СУДЬИ. Судья — тоже потребитель, и он спрашивает ВОПРОС,
+        #   а не класс; поэтому ядро отвечает теми же именами, и гейт переживает снос старого поля.
+        "figure":   lambda s: s.fig,
+        "img":      lambda s: s.view,
+        "near":     lambda s: s.q,
+        "_noise":    lambda s: s.sigma,       # σ полная — имя, которым её зовут судьи
+        "_noise_ch": lambda s: s.sigma_m,     # σ ИЗМЕРЕНИЯ — тем же порядком
     }
 
     def __getattr__(self, name):
@@ -351,8 +370,55 @@ class Psi:
                 (off, b, (res / np.sqrt(sp)) if sp > 0 else float("nan")))
 
 
-#: Мерка старения переноса — СВОЯ ШИРИНА: проехав её, я вижу другую сцену.
-_LAM_CARRY = 2.0 * 0.6
+    def _q_regions(self):
+        """ОЧЕРТАНИЯ — связность по «торчит», порог от РАЗРЕШИМОСТИ, а не от решётки.
+
+        Три голоса границы: разрыв ВИДА · ДАЛЬНОСТИ · ФАКТУРЫ. Разрыв спрашивается в `q`, не в `z`:
+        в `z` тот же шум растянут квадратично (жизнь личности 28 → 7 кадров).
+        ⊙ Низ достраивается ВИДОМ: у следа предмета дальность равна дальности пола, и глубина там
+        слепа ПО ПОСТРОЕНИЮ. Без достройки найдено 62.7 → 60.8%."""
+        if self.fig is None:
+            return None
+        from process.figure_ground import extend_by_look, regions
+        n = max(4, int(round(0.0015 * self.fig.size)))
+        lab, _ = regions(np.nan_to_num(self.fig, nan=0.0), self.q, min_cells=n,
+                         edge=self.edge, sigma=self.fig_sigma, q_sigma=self.sigma_m)
+        u = self.unlike
+        if u is not None and np.shape(u) == np.shape(lab):
+            lab = extend_by_look(lab, u)
+        return lab
+
+    def _q_chroma_edge(self):
+        """ЦВЕТ И ГРАНИЦА — одно поле, два вопроса: разрыв против плавного.
+
+        ⚠ NaN вне поля источника убивает грань ЦЕЛИКОМ и тихо (медиана от NaN есть NaN). Честная
+        замена — медиана СВОЕГО канала, а не ноль: ноль есть чёрный, то есть выдуманный контраст."""
+        from process.retina_ops import _close_gaps, _feature_edge, _grey, _opponent_field
+        im = self.view
+        if im is None or np.ndim(im) != 3 or self.q is None:
+            return None, None
+        a3 = np.asarray(im, float)
+        fin = np.isfinite(a3)
+        if not fin.all():
+            a3 = np.where(fin, a3, np.nanmedian(a3) if fin.any() else 0.0)
+        ca, cb = _opponent_field(a3)
+        d = np.asarray(self.q, float)
+        df = np.isfinite(d)
+        d = np.where(df, d, np.nanmedian(d) if df.any() else 0.0)
+        e = _feature_edge(d, a3, sigma=self.sigma_m)
+        if e is not None:
+            e = _close_gaps(np.asarray(e), np.asarray(_grey(a3), float), int(np.prod(d.shape)))
+        return np.stack([ca, cb], axis=-1), (None if e is None else np.asarray(e, bool))
+
+    def _q_absorb(self):
+        """ПОГЛОЩЕНИЕ в натах: `−ln(1 − e)`, где `e` — притязание. Свойство МИРА, не решения."""
+        f = np.asarray(self.fig, float)
+        e = np.clip(np.nan_to_num(f, nan=0.0), 0.0, 0.999)
+        return -np.log1p(-e)
+
+
+#: МЕРКА СТАРЕНИЯ ПЕРЕНОСА — СВОЯ ШИРИНА: проехав её, я вижу другую сцену.
+LAM_CARRY = 2.0 * 0.6
 
 
 def evidence(psi: Psi, left, right, wide, act: Act, verge=None, witness=None):
