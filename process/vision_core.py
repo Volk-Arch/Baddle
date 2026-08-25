@@ -458,8 +458,17 @@ def evidence(psi: Psi, left, right, wide, act: Act, verge=None, witness=None):
     law = act.sharp.law
     ty, tx = psi.th_y, psi.th_x
     n = (len(ty), len(tx))
+    # ⊙ ЧЕСТНАЯ ШИРИНА ОБЪЯВЛЕННОЙ ПЛОСКОСТИ — ИЗ СВОЕГО ЖЕ ЗАМЕРА ПРОШЛОГО КАДРА: у найденной
+    #   земли наклон обязан быть ЕДИНИЦЕЙ, и его отклонение есть относительная ошибка высоты глаза.
+    #   Нет ещё ни одного замера — ширина НЕ ОБЪЯВЛЯЕТСЯ ВОВСЕ, а не подставляется правдоподобной.
+    _fit = psi.floor_fit if psi.q is not None else None
+    _h_rel = None
+    if _fit is not None and np.isfinite(_fit[1]):
+        _h_rel = abs(float(_fit[1]) - 1.0)
+        if np.isfinite(_fit[2]):
+            _h_rel = float(np.hypot(_h_rel, float(_fit[2])))   # ⊕ своя ошибка самой подгонки
     got = _earned_disparity(np.asarray(left), np.asarray(right), with_conf=True,
-                            verge=verge, witness=witness)
+                            verge=verge, witness=witness, h_rel=_h_rel)
     if got is None:
         blank = np.full(n, np.nan)
         return (blank, blank, blank, np.zeros(n, np.uint8),

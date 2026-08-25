@@ -103,7 +103,8 @@ def _onto_wide(arr, law_n, law_w, hw_w, order: int = 1):
     return out
 
 
-def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=None, verge=None):
+def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=None,
+                      verge=None, h_rel=None):
     """ЗАРАБОТАННАЯ ГЛУБИНА — два источника, построенные из РАЗНОГО, сложенные точностью."""
     from adapters.phase_visual import baseline, eye_h, horizon_frac, focal_px
     import torch
@@ -117,6 +118,19 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=N
     _hrow0 = float(os.environ.get("BADDLE_HOR_SD_RAD") or 4.7e-3) * focal_px()
     _sig_pl0 = ((baseline() * _hrow0 / max(eye_h(), 1e-6))
                 * (_hrow0 / dy.clamp_min(1e-6)).clamp_min(1.0))
+    # ⭐⭐⭐⭐⭐ У ПЛОСКОСТИ ОШИБОК ДВЕ, А СМОДЕЛИРОВАНА БЫЛА ОДНА. `d = b·(y − y₀)/h`: ошибка
+    # ГОРИЗОНТА учтена множителем `(y − y₀)`, ошибка ВЫСОТЫ ГЛАЗА не учтена вовсе — а она
+    # относительна и входит в `d` НАПРЯМУЮ: `σ_d/d = σ_h/h`. Мерено 08-27: объявлено 1.5 м против
+    # геометрических 2.63, то есть 75%, — и всё это время плоскость входила в сшивку с точностью
+    # ГЕОМЕТРИИ. Отсюда 99.7% дисперсии `q` ниже горизонта, объяснённые ОДНИМ объявленным профилем.
+    # ⊙ ЭМЕРДЖЕНТНО, А НЕ ВВЕДЕНО: у найденной земли `q = b·(tan θy − tan θ₀)`, и `b` есть в
+    #   точности `h_истинная / h_объявленная`. Отклонение наклона от ЕДИНИЦЫ И ЕСТЬ относительная
+    #   ошибка высоты; орган меряет её каждый кадр и до сих пор не доводил до веса.
+    # ⚠ Закон «найденную землю каналу не отдавать» НЕ нарушен: наружу идёт ШИРИНА, а не значение.
+    #   Ширина ничего не изготавливает — только расширяет незнание, и петлю замкнуть не может.
+    if h_rel is not None and float(h_rel) > 0.0:
+        _d_pl_mag = baseline() * dy.clamp_min(0.0) / max(eye_h(), 1e-6)
+        _sig_pl0 = torch.sqrt(_sig_pl0 ** 2 + (_d_pl_mag * float(h_rel)) ** 2)
     _prior = _d_floor
     if os.environ.get("BADDLE_PRIOR") == "plane":
         verge = None
