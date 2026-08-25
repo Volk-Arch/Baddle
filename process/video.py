@@ -173,7 +173,16 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=N
     sig_all = _den.clamp_min(1e-12).rsqrt()      # ⊙ своя ошибка сшивки, в тех же пикселях, что `d`
     if not with_conf:
         return d.cpu().numpy()
-    return (d.cpu().numpy(), sig_all.cpu().numpy(), _fg_d, _fg_s)
+    # ⭐⭐⭐⭐⭐ ЧЕМ ОТВЕЧЕНА КЛЕТКА — ОТДАЁТСЯ, А НЕ ВЫБРАСЫВАЕТСЯ. Веса `p_st`/`p_pl`/`p_pr`
+    # поклеточно говорят, какой свидетель здесь главный, и до 08-27 это знание умирало здесь: ниже
+    # по тракту «это пол?» выводилось ЗАНОВО ЧЕТЫРЕЖДЫ, а `nan` означал сразу четыре разных
+    # молчания. Ни `d`, ни `sig_all` не меняются — добавляется ТОЛЬКО подпись.
+    from process.vision_core import SRC_STEREO, SRC_PLANE, SRC_PARALLAX
+    _w = [p_st, p_pl] + ([p_pr] if witness is not None else [])
+    _code = torch.tensor([SRC_STEREO, SRC_PLANE, SRC_PARALLAX][:len(_w)],
+                         dtype=torch.uint8, device=_dev)
+    _src = _code[torch.stack(_w, 0).argmax(0)]
+    return (d.cpu().numpy(), sig_all.cpu().numpy(), _fg_d, _fg_s, _src.cpu().numpy())
 
 
 from adapters.phase_visual import box_filter as _box  # noqa: E402  — общий, см. там

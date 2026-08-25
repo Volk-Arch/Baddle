@@ -1,0 +1,431 @@
+"""ЯДРО ЗРЕНИЯ — паспорт клетки ⊕ паспорт кадра ⊕ три операции, и больше ничего.
+
+Законы, которыми это построено, и чем каждый куплен — `docs/vision-core-contract.md`.
+Здесь только код; всякий комментарий ниже — ЗАПРЕТ, а не пересказ.
+
+    два глаза ВСЕГДА ──┐
+    периферия ВСЕГДА ──┼──▶  Ψ(x): паспорт клетки  ──▶  ВОПРОСЫ  ──▶  потребители
+    эфферентная копия ─┘     ⊕ паспорт кадра            в единицах σ    (снаружи)
+
+⊙ ПАСПОРТ КЛЕТКИ отвечает не только «сколько», но и «ЧЕМ ОТВЕЧЕНО». Это то, что канал знает
+поклеточно (`p_st` · `p_pl` · `p_pr`) и сегодня выбрасывает, после чего тракт выводит заново — «это
+пол?» вычислялось ЧЕТЫРЕЖДЫ. И это то, чем «не знаю» перестаёт быть одним ответом на четыре разных
+вопроса: за краем кадра · канал молчит · небо · не смотрел.
+⊙ ПАСПОРТ КАДРА есть эфферентная копия: он говорит потребителю, что с полем ПРОИСХОДИТ и ЗАЧЕМ —
+«карта поехала, потому что Я повернулся» против «мир изменился». Мерено 08-27: без этого ходящий
+глаз обходился полю вчетверо-впятеро, и узнать причину было нечем.
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from process.eye_field import retina_angles
+from process.retina_ops import (earned_q, fovea_deg, focal_px, own_error, gather_angles,
+                                q_per_px, surface_break, _floor_q_rows)
+
+#: ЧЕМ ОТВЕЧЕНА ДАЛЬНОСТЬ. Ноль есть «нет ответа», и он ОДИН, а не четыре разных молчания.
+SRC_NONE, SRC_STEREO, SRC_PLANE, SRC_PARALLAX, SRC_CARRIED = 0, 1, 2, 3, 4
+#: ЧЕМ ОТВЕЧЕН ВИД. Периферия дальности не даёт — за краем бинокулярной зоны стерео не существует.
+VIEW_NONE, VIEW_SHARP, VIEW_WIDE = 0, 1, 2
+
+
+def _regrid(a, ty_old, tx_old, ty_new, tx_new):
+    """Карта с одних углов на другие — линейно по двум осям. Вне прежнего охвата `nan`."""
+    a = np.asarray(a, float)
+    ty_o, tx_o = np.asarray(ty_old, float), np.asarray(tx_old, float)
+    ty_n, tx_n = np.asarray(ty_new, float), np.asarray(tx_new, float)
+    if a.shape[:2] != (ty_o.size, tx_o.size):
+        return None
+    if a.ndim == 3:
+        return np.stack([_regrid(a[..., c], ty_o, tx_o, ty_n, tx_n)
+                         for c in range(a.shape[2])], axis=-1)
+    out = np.empty((ty_o.size, tx_n.size), float)
+    for i in range(ty_o.size):
+        out[i] = np.interp(tx_n, tx_o, a[i], left=np.nan, right=np.nan)
+    res = np.empty((ty_n.size, tx_n.size), float)
+    for j in range(tx_n.size):
+        res[:, j] = np.interp(ty_n, ty_o, out[:, j], left=np.nan, right=np.nan)
+    return res
+
+
+class Optics:
+    """ОПТИКА ОДНОГО ИСТОЧНИКА, объявленная ПОКАДРОВО — потому что всё дышит.
+
+    Горизонт приходит ОТ ИСТОЧНИКА; середину кадра не подставлять никогда (четвёртый случай
+    класса: верно для CARLA, ложно для MetaDrive; правка стоила удары 3.7 → 0.0)."""
+
+    __slots__ = ("fov_deg", "horizon_frac", "heading_frac", "eye_h", "baseline", "hw")
+
+    def __init__(self, fov_deg, horizon_frac, heading_frac, eye_h, baseline, hw):
+        self.fov_deg = float(fov_deg)
+        self.horizon_frac = float(horizon_frac)
+        self.heading_frac = float(heading_frac)
+        self.eye_h = float(eye_h)
+        self.baseline = float(baseline)
+        self.hw = (int(hw[0]), int(hw[1]))
+
+    @classmethod
+    def of(cls, law, hw):
+        """Из закона источника, как его объявил тот, кто камеру ставил."""
+        return cls(law["fov_deg"], law["horizon_frac"], law.get("heading_frac", 0.5),
+                   law["eye_h"], law.get("baseline", 0.064), hw)
+
+    @property
+    def law(self) -> dict:
+        """Форма, которую ждут операции сетчатки. Одно объявление, а не копия у каждого."""
+        return {"fov_deg": self.fov_deg, "horizon_frac": self.horizon_frac,
+                "heading_frac": self.heading_frac, "eye_h": self.eye_h,
+                "baseline": self.baseline}
+
+    @property
+    def focal(self) -> float:
+        return focal_px(self.law, self.hw[1])
+
+    def extents(self, body_half: float = 0.9):
+        """Докуда этот источник достаёт по углу — (вверх, вниз, влево, вправо), радианы.
+        Низ ограничен ТЕЛОМ: ближе половины своей ширины пола не видно, и это факт тела."""
+        h, w, f = self.hw[0], self.hw[1], self.focal
+        up = math.atan(self.horizon_frac * h / f)
+        dn = min(math.atan((1.0 - self.horizon_frac) * h / f),
+                 math.atan(1.0 / max(float(body_half), 1e-3)))
+        return (up, dn, math.atan(self.heading_frac * w / f),
+                math.atan((1.0 - self.heading_frac) * w / f))
+
+
+class Act:
+    """ПАСПОРТ КАДРА — ЭФФЕРЕНТНАЯ КОПИЯ. Не свойство поля: данные о том, что с полем происходит.
+
+    Игорь 08-27: «указывают потребителю, что с полем происходит и зачем». Отличить «карта поехала,
+    потому что я повернулся» от «мир изменился» больше нечем — а без этого потребитель принимает
+    свой собственный акт за движение мира.
+    ⊙ Она же несёт БАЗУ параллакса, и несёт БЕЗ ошибки измерения: база известна КОМАНДОЙ, а не
+    картинкой (тем же сигналом у человека разрешается знак глубины при движении, Nawrot 2003)."""
+
+    __slots__ = ("pose", "d_pose", "travel", "d_yaw", "sway", "age", "sharp", "wide")
+
+    def __init__(self, sharp: Optics, wide: "Optics | None" = None, pose=(0.0, 0.0),
+                 d_pose=(0.0, 0.0), travel: float = 0.0, d_yaw: float = 0.0,
+                 sway: float = 0.0, age: float = 0.0):
+        self.sharp, self.wide = sharp, wide
+        self.pose = (float(pose[0]), float(pose[1]))
+        self.d_pose = (float(d_pose[0]), float(d_pose[1]))
+        self.travel = float(travel)      # высот глаза
+        self.d_yaw = float(d_yaw)        # радианы
+        self.sway = float(sway)          # метры — БАЗА параллакса от качания головы
+        self.age = float(age)            # проезд с последнего ИЗМЕРЕНИЯ, высот глаза
+
+    def turned(self) -> float:
+        """Насколько глаз повернулся — в единицах СВОЕЙ ЖЕ ФОВЕИ, а не в долях кадра."""
+        return (abs(self.d_pose[0]) + abs(self.d_pose[1])) / math.radians(max(fovea_deg(), 1e-3))
+
+
+class Psi:
+    """Ψ — ЧТО ИЗВЕСТНО О КАЖДОМ НАПРАВЛЕНИИ. Одна угловая сетка, один паспорт, одно прошлое.
+
+    Состояние — ровно паспорт клетки. Всё прочее (дальность, пол, небо, поверхность, обрыв,
+    очертания) есть ВОПРОСЫ, считаемые по требованию; кэш живёт один кадр."""
+
+    __slots__ = ("th_y", "th_x", "q", "sigma", "sigma_m", "src_q", "view", "src_view",
+                 "fig", "fig_sigma", "act", "_prev_q", "_prev_th", "_dt", "_read")
+
+    def __init__(self):
+        self.th_y = self.th_x = None
+        self.q = self.sigma = self.sigma_m = None
+        self.src_q = self.src_view = None
+        self.view = None
+        self.fig = self.fig_sigma = None
+        self.act: "Act | None" = None
+        self._prev_q, self._prev_th, self._dt = None, (None, None), 0.06
+        self._read: dict = {}
+
+    # ── СЕТКА ────────────────────────────────────────────────────────────────
+    def grid(self, act: Act, body_half: float = 0.9):
+        """ОБЪЯВИТЬ УГЛЫ — единственное место, где они рождаются, и оно ОДНО на весь дом.
+
+        Экспонента эксцентриситета от фовеи; протяжённости берутся у того источника, кто ШИРЕ, а
+        шаг — у того, кто ОСТРЕЕ. Углы отсчитываются от КУРСА ТЕЛА и включают позу глаза, поэтому
+        содержимое Ψ при повороте не движется — движется СЕТКА."""
+        wide = act.wide or act.sharp
+        up_s, dn_s, lf_s, rt_s = act.sharp.extents(body_half)
+        up_w, dn_w, lf_w, rt_w = wide.extents(body_half)
+        up, dn = max(up_s, up_w), max(dn_s, dn_w)      # КОНУС ИСТОЧНИКОВ, в углах ТЕЛА
+        lf, rt = max(lf_s, lf_w), max(rt_s, rt_w)
+        step = math.degrees(math.atan(1.0 / act.sharp.focal))   # острота — у самого острого
+        # ⊗⊗⊗⊗ ЛИСТ ГЛАЗА НЕ ТЯНЕТСЯ ТУДА, КУДА ГЛАЗ СМОТРЕТЬ НЕ МОЖЕТ. Протяжённости меряются ОТ
+        # ВЗГЛЯДА ДО КРАЁВ КОНУСА, а не от фовеи наружу на постоянную величину: иначе поворот
+        # выносит сетку за ±90° от оси источника, а там `tan` ЗАВОРАЧИВАЕТСЯ — угол слева даёт
+        # столбец справа, границы следов перестают быть монотонными, и выборка теряет ВСЁ разом,
+        # молча. Мерено 08-27: на −20° поворота дальность падала 65.6% → 0.0% за один кадр.
+        # ⊙ Фовея при этом ходит ВНУТРИ листа, а сам лист стои́т в углах тела — как и Ψ.
+        _p = 1e-3
+        self.th_y, self.th_x = retina_angles(
+            fovea_deg(), step,
+            max(lf + act.pose[1], _p), max(rt - act.pose[1], _p),
+            max(up + act.pose[0], _p), max(dn - act.pose[0], _p), pose=act.pose)
+        self.act = act
+        self._read = {}
+        return self
+
+    def _blank(self):
+        n = (len(self.th_y), len(self.th_x))
+        self.q = np.full(n, np.nan)
+        self.sigma = np.full(n, np.nan)
+        self.sigma_m = np.full(n, np.nan)
+        self.src_q = np.zeros(n, np.uint8)
+        self.src_view = np.zeros(n, np.uint8)
+        self.view = np.full(n + (3,), np.nan)
+        self.fig = np.full(n, np.nan)
+        self.fig_sigma = np.full(n, np.inf)
+
+    # ── ADVECT ───────────────────────────────────────────────────────────────
+    def advect(self, act: Act, body_half: float = 0.9):
+        """ПЕРЕНЕСТИ Ψ СОБСТВЕННЫМ ДВИЖЕНИЕМ — и пометить перенесённое, а не выдать за измерение.
+
+        Геометрия: проехав `d`, направление стало ближе на `d·cos θ`. Стареет ОШИБКА, а не
+        уверенность: за проход своей ширины σ растёт вдвое.
+        ⊗⊗⊗⊗ ПЕРЕНЕСЁННОЕ НЕ СМЕШИВАЕТСЯ С ИЗМЕРЕННЫМ И НЕ ЗАПОЛНЯЕТ ЕГО МОЛЧАНИЕ МОЛЧА. Три
+        формы построены и убиты замером 08-27 (`honesty`, парно, σ канала вне пола: 0.6533 у HEAD
+        против 0.5856 смеси, 0.5816 смеси с честной σ и 0.6570 у заполнения молчания, где цена
+        поворота выросла 4.8× → 14×). Ошибка переноса коррелирована со свежей и крупнее её.
+        ⇒ клетка остаётся, но говорит о себе `SRC_CARRIED`, и потребитель решает сам."""
+        if self.q is None or self.th_y is None:
+            return self.grid(act, body_half)
+        d = max(float(act.travel), 0.0)
+        ty0, tx0 = self.th_y, self.th_x
+        if d > 0.0:
+            cs = np.cos(ty0)[:, None] * np.cos(tx0)[None, :]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                zc = 1.0 / np.where(self.q > 0.0, self.q, np.nan) - d * cs
+                self.q = 1.0 / np.maximum(np.where(zc > 0.0, zc, np.nan), 1e-9)
+            grow = float(np.exp(d / _LAM_CARRY))
+            self.sigma = np.asarray(self.sigma, float) * grow
+            self.sigma_m = np.asarray(self.sigma_m, float) * grow
+            self.fig_sigma = np.asarray(self.fig_sigma, float) * grow
+        self.src_q = np.where(self.src_q != SRC_NONE, np.uint8(SRC_CARRIED), self.src_q)
+        # Глаз повернулся ⇒ поехала СЕТКА. Прошлое приводится к нынешним углам ПО УГЛУ, а не по
+        # номеру клетки: иначе собственный поворот войдёт в поток как движение мира.
+        self.grid(act, body_half)
+        if not (np.array_equal(ty0, self.th_y) and np.array_equal(tx0, self.th_x)):
+            for nm in ("q", "sigma", "sigma_m", "view", "fig", "fig_sigma"):
+                got = _regrid(getattr(self, nm), ty0, tx0, self.th_y, self.th_x)
+                setattr(self, nm, got if got is not None else getattr(self, nm))
+            # ⊗⊗⊗⊗ НОМЕР — НЕ ВЕЛИЧИНА, И ИНТЕРПОЛИРОВАТЬ ЕГО НЕЛЬЗЯ. Первая редакция гоняла коды
+            # через `_regrid` с округлением — и клетка между «перенос» (4) и «плоскость» (2)
+            # выдавала 3, то есть ПАРАЛЛАКС, которого не было ни одного (0.5% клеток при
+            # `witness=None`, поймано смоуком ядра). У кода нет единицы: он переносится
+            # БЛИЖАЙШИМ узлом, а не смешением соседей.
+            iy = np.clip(np.searchsorted(ty0, self.th_y), 0, len(ty0) - 1)
+            ix = np.clip(np.searchsorted(tx0, self.th_x), 0, len(tx0) - 1)
+            iy = np.where((iy > 0) & (np.abs(ty0[iy] - self.th_y)
+                                      > np.abs(self.th_y - ty0[iy - 1])), iy - 1, iy)
+            ix = np.where((ix > 0) & (np.abs(tx0[ix] - self.th_x)
+                                      > np.abs(self.th_x - tx0[ix - 1])), ix - 1, ix)
+            out = np.isnan(_regrid(np.zeros((len(ty0), len(tx0))), ty0, tx0,
+                                   self.th_y, self.th_x))   # ⊙ вне прежнего охвата — «нет»
+            for nm in ("src_q", "src_view"):
+                a = np.asarray(getattr(self, nm), np.uint8)[np.ix_(iy, ix)]
+                setattr(self, nm, np.where(out, np.uint8(0), a).astype(np.uint8))
+        return self
+
+    # ── SETTLE ───────────────────────────────────────────────────────────────
+    def absorb(self, q, sigma, sigma_m, src_q, view, src_view, fig, fig_sigma, dt=0.06):
+        """ПРИНЯТЬ ИЗМЕРЕНИЕ. Там, где канал ответил, стои́т ОН; где молчит — остаётся перенесённое,
+        и оно помечено. Никакой смеси: см. запрет в `advect`."""
+        if self.q is None:
+            self._blank()
+        self._prev_q, self._prev_th = self.q, (self.th_y, self.th_x)
+        self._dt = float(dt)
+        said = np.isfinite(np.asarray(q, float))
+        self.q = np.where(said, q, self.q)
+        self.sigma = np.where(said, sigma, self.sigma)
+        self.sigma_m = np.where(said, sigma_m, self.sigma_m)
+        self.src_q = np.where(said, np.asarray(src_q, np.uint8), self.src_q).astype(np.uint8)
+        seen = np.asarray(src_view, np.uint8) != VIEW_NONE
+        self.view = np.where(seen[..., None], view, self.view)
+        self.src_view = np.where(seen, np.asarray(src_view, np.uint8),
+                                 self.src_view).astype(np.uint8)
+        self.fig = np.where(said, fig, self.fig)
+        self.fig_sigma = np.where(said, fig_sigma, self.fig_sigma)
+        if self.act is not None:
+            self.act.age = 0.0
+        self._read = {}
+        return self
+
+    # ── ВОПРОСЫ ──────────────────────────────────────────────────────────────
+    #: Всякое имя, которого нет в паспорте, есть ВОПРОС к Ψ: считается по требованию, кэш на кадр.
+    #: Каждый вопрос — ОДНА операция: сравнение в единицах СОБСТВЕННОЙ неуверенности.
+    _READ = {
+        "z":        lambda s: s._q_z(),
+        "ranged":   lambda s: (s.src_q != SRC_NONE) & (s.src_q != SRC_CARRIED),
+        "seen":     lambda s: s.src_view != VIEW_NONE,
+        "sky":      lambda s: s._q_sky(),
+        "floor":    lambda s: s._q_floor(),
+        "brk":      lambda s: surface_break(s.q, s.sigma_m),
+        "flow":     lambda s: s._q_flow(),
+        "unlike":   lambda s: s._q_unlike(),
+    }
+
+    def __getattr__(self, name):
+        fn = Psi._READ.get(name)
+        if fn is None:
+            raise AttributeError(name)
+        cache = self._read
+        if name not in cache:
+            cache[name] = fn(self)
+        return cache[name]
+
+    def _q_z(self):
+        """Дальность. `q ≤ 0` есть ТОЧНОЕ «бесконечно далеко» ⇒ `inf`; `nan` остаётся `nan`."""
+        q = np.asarray(self.q, float)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return np.where(np.isfinite(q), np.where(q > 0.0, 1.0 / q, np.inf), np.nan)
+
+    def _q_sky(self):
+        """НЕБО — `q` неотличима от нуля СВОЕЙ ошибкой. Не бар, а та же разрешимость."""
+        q, s = np.asarray(self.q, float), np.asarray(self.sigma, float)
+        return np.isfinite(q) & np.isfinite(s) & (np.abs(q) < s)
+
+    def _q_floor(self):
+        """ПОЛ — там, где «торчит» неотличимо от нуля своей же ошибкой. Ни бара, ни класса.
+        ⊙ И там, где канал ответил ПЛОСКОСТЬЮ, он это уже сказал сам — паспорт не переспрашивают."""
+        from process.figure_ground import is_floor
+        return is_floor(self.fig, self.fig_sigma) | (self.src_q == SRC_PLANE)
+
+    def _q_flow(self):
+        """ХОД. Прошлое лежит на СВОИХ углах и приводится к нынешним — иначе собственный поворот
+        глаза войдёт в поток как движение мира. `flow` не переносится: он сравнение двух мигов."""
+        pv, (pty, ptx) = self._prev_q, self._prev_th
+        if pv is None or pty is None or self.q is None:
+            return None
+        if not (np.array_equal(pty, self.th_y) and np.array_equal(ptx, self.th_x)):
+            pv = _regrid(pv, pty, ptx, self.th_y, self.th_x)
+        if pv is None or np.shape(pv) != np.shape(self.q):
+            return None
+        return (np.asarray(self.q, float) - pv) / max(self._dt, 1e-6)
+
+    def _q_unlike(self):
+        """НЕПОХОЖЕСТЬ НА ПОВЕРХНОСТЬ ПОД КОЛЁСАМИ. Опора — низ поля зрения ПО КУРСУ, а не середина
+        кадра: при повёрнутом глазе серединой была бы обочина. Медиана по КОНЕЧНЫМ отсчётам."""
+        im = self.view
+        if im is None or np.ndim(im) != 3:
+            return None
+        cc = int(np.argmin(np.abs(self.th_x)))
+        pat = np.asarray(im, float)[-4:, max(cc - 8, 0):cc + 8].reshape(-1, im.shape[2])
+        fin = np.isfinite(pat).all(axis=1)
+        if not fin.any():
+            return None
+        return np.linalg.norm(np.asarray(im, float)
+                              - np.median(pat[fin], axis=0)[None, None, :], axis=2)
+
+    def surfaces(self):
+        """КУСКИ ПОВЕРХНОСТИ (2.5D Марра) → (предсказание, его σ, найденная земля).
+
+        `q` аффинна в тангенсах ⇒ всякая плоскость есть ПРЯМАЯ `q = a + b·tanθy + c·tanθx`, три
+        числа на кусок вместо ~590 тысяч независимых.
+        ⚠ σ куска есть невязка ПРЕДСКАЗАНИЯ, а не подгонки: подгонка к своему же сносу ложится
+        идеально и заявляет высокую точность (наклон земли уезжал 0.987 → 0.687).
+        ⚠ Небо в подгонку не пускается ТОЙ ЖЕ разрешимостью (`q > σ`), а не баром."""
+        q = np.asarray(self.q, float)
+        fl = self.floor & np.isfinite(q) & ~self.sky
+        if int(fl.sum()) < 4:
+            return (None, None, None)
+        ty = np.tan(self.th_y)[:, None] * np.ones((1, q.shape[1]))
+        tx = np.tan(self.th_x)[None, :] * np.ones((q.shape[0], 1))
+        A = np.stack([np.ones(int(fl.sum())), ty[fl], tx[fl]], axis=1)
+        try:
+            coef, *_ = np.linalg.lstsq(A, q[fl], rcond=None)
+        except np.linalg.LinAlgError:
+            return (None, None, None)
+        pred = coef[0] + coef[1] * ty + coef[2] * tx
+        res = float(np.sqrt(np.mean((q[fl] - (A @ coef)) ** 2)))
+        b = float(coef[1])
+        if abs(b) < 1e-6:
+            return (None, None, None)
+        # ⚠ Каналу отдаётся РАСХОЖДЕНИЕ с посадкой, а не значение земли: значение замыкает петлю с
+        # большим усилением (дальность сцены 100.3%, «торчит» 242 → 798 тыс. клеток).
+        off = float(np.arctan(-float(coef[0]) / b))
+        sp = float(np.sum((ty[fl] - float(np.mean(ty[fl]))) ** 2))
+        return (pred, np.full(q.shape, res),
+                (off, b, (res / np.sqrt(sp)) if sp > 0 else float("nan")))
+
+
+#: Мерка старения переноса — СВОЯ ШИРИНА: проехав её, я вижу другую сцену.
+_LAM_CARRY = 2.0 * 0.6
+
+
+def evidence(psi: Psi, left, right, wide, act: Act, verge=None, witness=None):
+    """EVIDENCE — задержать ⊕ сравнить. ДВА ГЛАЗА ВСЕГДА, ПЕРИФЕРИЯ ВСЕГДА.
+
+    Возвращает то, что кладётся в паспорт: `q` ⊕ две σ ⊕ ЧЕМ отвечено ⊕ вид ⊕ ЧЕМ отвечен вид ⊕
+    вердикт канала со своей σ. Запасных путей нет: не подали источник — клетки, которые он кормит,
+    говорят «нет», а не отвечают худшим телом.
+
+    ⊙ Габоры и сшивка свидетелей ЗОВУТСЯ КАК ЕСТЬ (`_earned_disparity`) — они не энтропия, а
+    измеренная физика с паспортом 0.042 px. Ядро принимает у них то, что они уже знают поклеточно
+    и до сих пор выбрасывали: ЧЕМ отвечена клетка.
+    ⊙ Периферия даёт ВИД и не даёт ДАЛЬНОСТЬ — это анатомия, а не экономия: за краем бинокулярной
+    зоны стерео не существует."""
+    from process.video import _earned_disparity, _sample_angles, phase_noise_px
+    law = act.sharp.law
+    ty, tx = psi.th_y, psi.th_x
+    n = (len(ty), len(tx))
+    got = _earned_disparity(np.asarray(left), np.asarray(right), with_conf=True,
+                            verge=verge, witness=witness)
+    if got is None:
+        blank = np.full(n, np.nan)
+        return (blank, blank, blank, np.zeros(n, np.uint8),
+                _view_on_angles(psi, left, wide, act)[0],
+                _view_on_angles(psi, left, wide, act)[1],
+                blank, np.full(n, np.inf))
+    d_px, sig_px, fig_px, figsig_px = got[0], got[1], got[2], got[3]
+    src_px = got[4] if len(got) > 4 else None
+    q_src, sq_src = earned_q(d_px, sig_px if sig_px is not None else phase_noise_px())
+    # КЛЕТКА ОТВЕЧАЕТ ПИКОМ СВОЕЙ ПОПУЛЯЦИИ, а не средним по следу; популяция стои́т на ОСТАТКЕ от
+    # поверхности, поэтому приором идёт профиль пола — та же геометрия, что у самого канала.
+    from adapters.phase_visual import SPATIAL_FREQS as _SF
+    kq = q_per_px(np.shape(q_src)[1])
+    q = gather_angles(q_src, law, ty, tx,
+                      weight=1.0 / np.maximum(np.asarray(sq_src, float), 1e-6) ** 2,
+                      prior=_floor_q_rows(np.shape(q_src)[0], np.shape(q_src)[1], law),
+                      tune=(0.5 / max(_SF)) * kq, span=(0.5 / min(_SF)) * kq)
+    sm = _sample_angles(np.asarray(sq_src, float), law, ty, tx)
+    _m = float(np.nanmedian(sm)) if np.isfinite(sm).any() else 0.0
+    sm = np.where(np.isfinite(sm), sm, _m)
+    sig = own_error(q, sm)          # σ полная: невязка с ОКРЕСТНОСТЬЮ, две ступени (шкала 1.29)
+    src = (np.zeros(n, np.uint8) if src_px is None
+           else np.nan_to_num(_sample_angles(np.asarray(src_px, float), law, ty, tx, order=0),
+                              nan=0.0).astype(np.uint8))
+    src = np.where(np.isfinite(q), np.maximum(src, np.uint8(SRC_STEREO)),
+                   np.uint8(SRC_NONE)).astype(np.uint8)
+    fig = _sample_angles(np.asarray(fig_px, float), law, ty, tx, order=0)
+    fsg = _sample_angles(np.asarray(figsig_px, float), law, ty, tx, order=0)
+    view, src_view = _view_on_angles(psi, left, wide, act)
+    return q, sig, sm, src, view, src_view, fig, np.where(np.isfinite(fsg), fsg, np.inf)
+
+
+def _view_on_angles(psi: Psi, sharp, wide, act: Act):
+    """ВИД НА УГЛАХ — с острого глаза, а где его нет, с периферии. Мутная окраина, чёткий центр.
+
+    Вне поля источника выборка отдаёт `nan`, и это ЧЕСТНОЕ «здесь этой величины нет» — на нём и
+    стои́т переход к широкой камере. Подставлять ноль нельзя: ноль есть чёрный, то есть выдуманный
+    контраст."""
+    from process.video import _sample_angles
+    ty, tx = psi.th_y, psi.th_x
+    a = np.asarray(sharp, np.float32)
+    if a.ndim == 2:
+        a = a[..., None]
+    v = np.stack([_sample_angles(a[..., c], act.sharp.law, ty, tx)
+                  for c in range(a.shape[2])], axis=-1)
+    src = np.where(np.isfinite(v).all(axis=-1), np.uint8(VIEW_SHARP), np.uint8(VIEW_NONE))
+    if wide is not None and act.wide is not None:
+        w = np.asarray(wide, np.float32)
+        if w.ndim == 2:
+            w = w[..., None]
+        wv = np.stack([_sample_angles(w[..., c], act.wide.law, ty, tx)
+                       for c in range(min(w.shape[2], v.shape[2]))], axis=-1)
+        take = (src == VIEW_NONE) & np.isfinite(wv).all(axis=-1)
+        v = np.where(take[..., None], wv, v)
+        src = np.where(take, np.uint8(VIEW_WIDE), src).astype(np.uint8)
+    return v, src.astype(np.uint8)
