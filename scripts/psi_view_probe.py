@@ -120,6 +120,7 @@ def main() -> int:
         (" 1  оригинал — острый глаз", _rgb(np.asarray(sharp, float))),
         (" 2  ВИД на углах глаза", _rgb(psi.view)),
         (" 3  ЧЕМ ОТВЕЧЕН ВИД", _paint(psi.src_view, "code")),
+        (" 3b РАЗРЕШЕНИЕ клетки, угл.мин", _paint(np.degrees(psi.res_view) * 60.0)),
         (" 4  q — обратная дальность", _paint(psi.q)),
         (" 5  z — дальность", _paint(np.where(np.isfinite(psi.z), psi.z, np.nan), hi=40.0, lo=0.0)),
         (" 6  σ полная", _paint(psi.sigma)),

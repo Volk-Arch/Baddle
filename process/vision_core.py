@@ -82,6 +82,16 @@ class Optics:
     def focal(self) -> float:
         return focal_px(self.law, self.hw[1])
 
+    @property
+    def step(self) -> float:
+        """УГЛОВОЙ ШАГ ОДНОГО ПИКСЕЛЯ В ЦЕНТРЕ, радианы — СОБСТВЕННАЯ МЕРА ЭТОГО ИСТОЧНИКА.
+
+        Ею источник и взвешивается: у острой камеры 6.7 угл.мин на пиксель, у периферии 50.1 — и в
+        зоне наложения это обязано ВЗВЕШИВАТЬ, а не побеждать двоично.
+        ⚠ Честно `atan(1/f)`, а не `fov/W`: у прямолинейной линзы края сжаты, и среднее по ширине
+        ЗАНИЖАЕТ шаг там, где сидит фовея."""
+        return math.atan(1.0 / max(self.focal, 1e-9))
+
     def extents(self, body_half: float = 0.9):
         """Докуда этот источник достаёт по углу — (вверх, вниз, влево, вправо), радианы.
         Низ ограничен ТЕЛОМ: ближе половины своей ширины пола не видно, и это факт тела."""
@@ -127,13 +137,13 @@ class Psi:
     очертания) есть ВОПРОСЫ, считаемые по требованию; кэш живёт один кадр."""
 
     __slots__ = ("th_y", "th_x", "q", "sigma", "sigma_m", "src_q", "view", "src_view",
-                 "fig", "fig_sigma", "act", "_prev_q", "_prev_th", "_dt", "_read")
+                 "res_view", "fig", "fig_sigma", "act", "_prev_q", "_prev_th", "_dt", "_read")
 
     def __init__(self):
         self.th_y = self.th_x = None
         self.q = self.sigma = self.sigma_m = None
         self.src_q = self.src_view = None
-        self.view = None
+        self.view = self.res_view = None
         self.fig = self.fig_sigma = None
         self.act: "Act | None" = None
         self._prev_q, self._prev_th, self._dt = None, (None, None), 0.06
@@ -175,6 +185,7 @@ class Psi:
         self.src_q = np.zeros(n, np.uint8)
         self.src_view = np.zeros(n, np.uint8)
         self.view = np.full(n + (3,), np.nan)
+        self.res_view = np.full(n, np.nan)   # УГЛОВОЕ РАЗРЕШЕНИЕ вида в этой клетке, радианы
         self.fig = np.full(n, np.nan)
         self.fig_sigma = np.full(n, np.inf)
 
@@ -207,7 +218,7 @@ class Psi:
         # номеру клетки: иначе собственный поворот войдёт в поток как движение мира.
         self.grid(act, body_half)
         if not (np.array_equal(ty0, self.th_y) and np.array_equal(tx0, self.th_x)):
-            for nm in ("q", "sigma", "sigma_m", "view", "fig", "fig_sigma"):
+            for nm in ("q", "sigma", "sigma_m", "view", "res_view", "fig", "fig_sigma"):
                 got = _regrid(getattr(self, nm), ty0, tx0, self.th_y, self.th_x)
                 setattr(self, nm, got if got is not None else getattr(self, nm))
             # ⊗⊗⊗⊗ НОМЕР — НЕ ВЕЛИЧИНА, И ИНТЕРПОЛИРОВАТЬ ЕГО НЕЛЬЗЯ. Первая редакция гоняла коды
@@ -229,7 +240,8 @@ class Psi:
         return self
 
     # ── SETTLE ───────────────────────────────────────────────────────────────
-    def settle(self, q, sigma, sigma_m, src_q, view, src_view, fig, fig_sigma, dt=0.06):
+    def settle(self, q, sigma, sigma_m, src_q, view, src_view, res_view, fig, fig_sigma,
+               dt=0.06):
         """SETTLE — ПРИНЯТЬ ИЗМЕРЕНИЕ.
 
         ⊗ Операция звалась `absorb`, и это имя УЖЕ занято ВОПРОСОМ «поглощение» (`_READ`), который
@@ -248,6 +260,7 @@ class Psi:
         self.src_q = np.where(said, np.asarray(src_q, np.uint8), self.src_q).astype(np.uint8)
         seen = np.asarray(src_view, np.uint8) != VIEW_NONE
         self.view = np.where(seen[..., None], view, self.view)
+        self.res_view = np.where(seen, res_view, self.res_view)
         self.src_view = np.where(seen, np.asarray(src_view, np.uint8),
                                  self.src_view).astype(np.uint8)
         self.fig = np.where(said, fig, self.fig)
@@ -471,9 +484,8 @@ def evidence(psi: Psi, left, right, wide, act: Act, verge=None, witness=None):
                             verge=verge, witness=witness, h_rel=_h_rel)
     if got is None:
         blank = np.full(n, np.nan)
-        return (blank, blank, blank, np.zeros(n, np.uint8),
-                _view_on_angles(psi, left, wide, act)[0],
-                _view_on_angles(psi, left, wide, act)[1],
+        _v, _sv, _rv = _view_on_angles(psi, left, wide, act)
+        return (blank, blank, blank, np.zeros(n, np.uint8), _v, _sv, _rv,
                 blank, np.full(n, np.inf))
     d_px, sig_px, fig_px, figsig_px = got[0], got[1], got[2], got[3]
     src_px = got[4] if len(got) > 4 else None
@@ -497,31 +509,51 @@ def evidence(psi: Psi, left, right, wide, act: Act, verge=None, witness=None):
                    np.uint8(SRC_NONE)).astype(np.uint8)
     fig = _sample_angles(np.asarray(fig_px, float), law, ty, tx, order=0)
     fsg = _sample_angles(np.asarray(figsig_px, float), law, ty, tx, order=0)
-    view, src_view = _view_on_angles(psi, left, wide, act)
-    return q, sig, sm, src, view, src_view, fig, np.where(np.isfinite(fsg), fsg, np.inf)
+    view, src_view, res_view = _view_on_angles(psi, left, wide, act)
+    return (q, sig, sm, src, view, src_view, res_view, fig,
+            np.where(np.isfinite(fsg), fsg, np.inf))
 
 
-def _view_on_angles(psi: Psi, sharp, wide, act: Act):
-    """ВИД НА УГЛАХ — с острого глаза, а где его нет, с периферии. Мутная окраина, чёткий центр.
+def _view_on_angles(psi: "Psi", sharp, wide, act: "Act"):
+    """ВИД НА УГЛАХ — ИНТЕГРАЛОМ ПО СЛЕДУ, И ИСТОЧНИКИ СКЛАДЫВАЮТСЯ ТОЧНОСТЬЮ.
+    → (вид, ЧЕМ отвечен преимущественно, УГЛОВОЕ РАЗРЕШЕНИЕ клетки)
 
-    Вне поля источника выборка отдаёт `nan`, и это ЧЕСТНОЕ «здесь этой величины нет» — на нём и
-    стои́т переход к широкой камере. Подставлять ноль нельзя: ноль есть чёрный, то есть выдуманный
-    контраст."""
-    from process.video import _sample_angles
+    ⊗⊗⊗⊗ ТРИ ВЕЩИ, КОТОРЫЕ ЗДЕСЬ БЫЛИ СДЕЛАНЫ НЕВЕРНО, И ВСЕ ТРИ ПРО ОДНО — про то, что четыре
+    зоны сетчатки (фовея · периферия острого · зона наложения · край) различались только тем, кто
+    выиграл ПЕРЕКЛЮЧАТЕЛЬ:
+      ① вид брался ТОЧКОЙ (`map_coordinates`), а дальность — ИНТЕГРАЛОМ по следу: два закона
+        выборки на одной сетке. Цена точки мерена и растёт наружу (p90 12.8%, на 10° — 21.4%);
+      ② источники складывались двоично («острая где конечна, широкая где nan»), при том что закон
+        дома — `p = 1/σ²`, каждый источник про себя. У острой шаг 6.7 угл.мин/px, у широкой 50.1;
+      ③ у клетки не было ПАСПОРТА РАЗРЕШЕНИЯ — она знала, ЧЕМ отвечена, но не знала, с какой
+        угловой плотностью, а именно это и отличает фовею от края.
+    ⊙ Теперь: след интегрируется, вклад источника есть доля его точности, и клетка отдаёт свою
+    итоговую разрешающую способность `1/√Σ(1/шаг²)` — величину, которой её потребитель сможет
+    взвешивать всё остальное.
+    ⚠ `nan` вне поля источника не участвует и не отравляет: вес там ноль, а не «чёрное»."""
+    from process.retina_ops import gather_mean
     ty, tx = psi.th_y, psi.th_x
-    a = np.asarray(sharp, np.float32)
-    if a.ndim == 2:
-        a = a[..., None]
-    v = np.stack([_sample_angles(a[..., c], act.sharp.law, ty, tx)
-                  for c in range(a.shape[2])], axis=-1)
-    src = np.where(np.isfinite(v).all(axis=-1), np.uint8(VIEW_SHARP), np.uint8(VIEW_NONE))
+    n = (len(ty), len(tx))
+    srcs = [(np.asarray(sharp, np.float32), act.sharp, VIEW_SHARP)]
     if wide is not None and act.wide is not None:
-        w = np.asarray(wide, np.float32)
-        if w.ndim == 2:
-            w = w[..., None]
-        wv = np.stack([_sample_angles(w[..., c], act.wide.law, ty, tx)
-                       for c in range(min(w.shape[2], v.shape[2]))], axis=-1)
-        take = (src == VIEW_NONE) & np.isfinite(wv).all(axis=-1)
-        v = np.where(take[..., None], wv, v)
-        src = np.where(take, np.uint8(VIEW_WIDE), src).astype(np.uint8)
-    return v, src.astype(np.uint8)
+        srcs.append((np.asarray(wide, np.float32), act.wide, VIEW_WIDE))
+    num = np.zeros(n + (3,), float)
+    den = np.zeros(n, float)
+    best = np.zeros(n, float)
+    code = np.zeros(n, np.uint8)
+    for a, op, cd in srcs:
+        if a.ndim == 2:
+            a = a[..., None]
+        v = np.stack([gather_mean(a[..., c], op.law, ty, tx)
+                      for c in range(min(3, a.shape[2]))], axis=-1)
+        ok = np.isfinite(v).all(axis=-1)
+        w = np.where(ok, 1.0 / max(op.step, 1e-9) ** 2, 0.0)
+        num += np.where(ok[..., None], np.nan_to_num(v), 0.0) * w[..., None]
+        den += w
+        take = w > best
+        code = np.where(take, np.uint8(cd), code)
+        best = np.maximum(best, w)
+    live = den > 0.0
+    view = np.where(live[..., None], num / np.maximum(den, 1e-300)[..., None], np.nan)
+    res = np.where(live, 1.0 / np.sqrt(np.maximum(den, 1e-300)), np.nan)
+    return view, code.astype(np.uint8), res

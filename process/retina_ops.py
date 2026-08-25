@@ -493,3 +493,19 @@ def world_x(z, th_x):
     out = np.full(np.broadcast_shapes(_z.shape, _t.shape), np.nan)
     np.multiply(_z, _t, out=out, where=np.isfinite(_z))
     return out
+
+def gather_mean(field, law, th_y, th_x):
+    """СРЕДНЕЕ ПО СЛЕДУ КЛЕТКИ — тот же интеграл, что у популяции, но для величин, у которых вопрос
+    не «какая мода», а «сколько тут в среднем»: вид, метки, маски.
+
+    ⊗⊗⊗⊗ ВИД БРАЛСЯ ТОЧКОЙ, А ДАЛЬНОСТЬ — ИНТЕГРАЛОМ, то есть на ОДНОЙ сетке жили ДВА закона
+    выборки. Рецептивное поле интегрирует; цена точки мерена: медиана 0.5%, p90 12.8%, а на 10°
+    эксцентриситета 21.4% — и растёт наружу, ровно туда, где живёт периферия.
+    ⊙ `nan` в источнике не участвует и не отравляет: делится на ЧИСЛО КОНЕЧНЫХ в следе, а пустой
+    след честно отдаёт `nan`."""
+    a = np.asarray(field, dtype=float)
+    ey, ex = footprint_edges(law, th_y, th_x, a.shape[:2])
+    ok = np.isfinite(a)
+    num = rect_sums(np.where(ok, a, 0.0).astype(np.float32), ey, ex)
+    den = rect_sums(ok.astype(np.float32), ey, ex)
+    return np.where(den > 0.0, num / np.maximum(den, 1e-9), np.nan)
