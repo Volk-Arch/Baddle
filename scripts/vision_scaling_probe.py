@@ -198,39 +198,44 @@ def run_size(W: int, H: int) -> dict:
     world = MetaDriveWorld(w=W, h=H, lights=[], city=True, seed=2)   # ⚠ ЭТА проба сравнивает
     #   ДВЕ плотности, поэтому называет их сама — общее объявление отняло бы у неё предмет
     steer = throttle = 0.0
-    prof = {"thin": cProfile.Profile(), "thick": cProfile.Profile()}
-    wall = {"thin": [], "thick": []}
+    # ⊗⊗⊗⊗ ДВУХ ВЁДЕР БОЛЬШЕ НЕТ, И ЭТО НЕ УПРОЩЕНИЕ, А ИСПРАВЛЕНИЕ. Проба делала тик тонким,
+    # УДЕРЖИВАЯ ВТОРОЙ ГЛАЗ, — но с 08-26 толщину решает достаточность внутри органа, и удержание
+    # глаза её не меняет вовсе. То есть «тонкое» ведро всё это время держало ТОЛСТЫЙ ТИК БЕЗ
+    # СТЕРЕО и печаталось под чужим именем. Теперь диета одна — продовая, пара глаз каждый тик, —
+    # а сколько тиков вышло тонкими, тракт говорит сам, и это печатается рядом.
+    prof = cProfile.Profile()
+    wall: list = []
+    thin_n = [0, 0]
 
-    def one(thin: bool, profiled: bool) -> None:
+    def one(profiled: bool) -> None:
         nonlocal steer, throttle
         world.step(0.06, steer=steer, throttle=throttle)
         frame = world.render()
         crashed, cspeed, kinds = world.take_hits()
-        key = "thin" if thin else "thick"
         t0 = time.perf_counter()
         if profiled:
-            prof[key].enable()
+            prof.enable()
         tr = rt.feed_video_frame(
             frame, semantic=world.semantic, nav=float(world.nav_hint()),
             depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed, crash_kinds=kinds,
-            skip_recall=True, dt=0.06,
-            frame_right=(None if thin else world.render_right()))
+            skip_recall=True, dt=0.06, frame_right=world.render_right())
         if profiled:
-            prof[key].disable()
+            prof.disable()
         else:
-            wall[key].append(time.perf_counter() - t0)
+            wall.append(time.perf_counter() - t0)
+        thin_n[0] += int(bool(tr.get("thin"))); thin_n[1] += 1
         m = tr.get("motor") or {}
         steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
 
-    for i in range(WARM):
-        one(i % 3 != 0, False)
-    for _ in range(TICKS):                       # чистое время — БЕЗ профилировщика
-        one(True, False); one(False, False)
-    for _ in range(TICKS):                       # атрибуция — отдельным прогоном
-        one(True, True); one(False, True)
+    for _ in range(WARM):
+        one(False)
+    for _ in range(2 * TICKS):                   # чистое время — БЕЗ профилировщика
+        one(False)
+    for _ in range(2 * TICKS):                   # атрибуция — отдельным прогоном
+        one(True)
 
-    return {"thin": charge(prof["thin"], TICKS), "thick": charge(prof["thick"], TICKS),
-            "wall_thin": float(np.median(wall["thin"])), "wall_thick": float(np.median(wall["thick"]))}
+    return {"tick": charge(prof, 2 * TICKS), "wall": float(np.median(wall)),
+            "thin_share": thin_n[0] / max(thin_n[1], 1)}
 
 
 def report(kind: str, a: dict, b: dict, wa: float, wb: float) -> list:
@@ -269,8 +274,10 @@ def main() -> int:
         print(f"\n… гоню {W}×{H}", flush=True)
         res[(W, H)] = run_size(W, H)
     a, b = res[SIZES[0]], res[SIZES[1]]
-    bad = report("тонкий", a["thin"], b["thin"], a["wall_thin"], b["wall_thin"])
-    bad += report("толстый", a["thick"], b["thick"], a["wall_thick"], b["wall_thick"])
+    print()
+    print(f"⊙ тонких тиков тракт выбрал сам: {a['thin_share']:.0%} на {SIZES[0][0]}×{SIZES[0][1]} · "
+          f"{b['thin_share']:.0%} на {SIZES[1][0]}×{SIZES[1][1]}")
+    bad = report("толстый", a["tick"], b["tick"], a["wall"], b["wall"])
 
     print(f"\n{'=' * 92}\nИНВАРИАНТ: цена субстрата не растёт с плотностью источника — "
           f"кроме объявленных {len(FULL_DENSITY_BY_DESIGN)} мест\n")

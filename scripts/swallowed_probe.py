@@ -113,7 +113,7 @@ def main() -> int:
         try:
             tr = rt.feed_video_frame(fr, semantic=sem, nav=nav, depth_law=law,
                                      skip_recall=True, dt=0.06),
-                  frame_right=(None if i % 3 else world.render_right()))
+                  frame_right=world.render_right())
         finally:
             sys.settrace(None)
         m = tr.get("motor") or {}

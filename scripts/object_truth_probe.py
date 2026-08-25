@@ -108,17 +108,16 @@ def _live_frames(n):
         w.step(0.06, steer=st, throttle=th)
         fr = w.render()
         crashed, cspeed, kinds = w.take_hits()
-        thin = (i % 3 != 0)
+        # ⊙ ПАРА ГЛАЗ КАЖДЫЙ ТИК ⊕ ЧИТАТЬ, КОГДА ТРАКТ СКАЗАЛ, ЧТО МЕРИЛ. Расписание `i % 3`
+        # держало и диету, и чтение; с 08-26 толщину тика решает орган и ГОВОРИТ её в следе.
         kw = dict(semantic=w.semantic, nav=float(w.nav_hint()),
                   depth_law=w.depth_law(), crashed=crashed, crash_speed=cspeed,
-                  crash_kinds=kinds,
+                  crash_kinds=kinds, frame_right=w.render_right(),
                   offroad=bool(w.offroad), skip_recall=True, dt=0.06)
-        if not thin:
-            kw["frame_right"] = w.render_right()
-        rt.feed_video_frame(fr, **{k: v for k, v in kw.items() if k in acc})
+        _tr = rt.feed_video_frame(fr, **{k: v for k, v in kw.items() if k in acc})
         st = float(np.clip(float(w.nav_hint()) + float(w.car_x), -1.0, 1.0))
         th = float(os.environ.get("OT_THR", 0.3))
-        if thin or w.semantic is None or i < 8:
+        if (isinstance(_tr, dict) and _tr.get("thin")) or w.semantic is None or i < 8:
             continue
         yield rt, np.asarray(fr), np.asarray(w.depth, float), np.asarray(w.semantic), dict(w.depth_law())
 

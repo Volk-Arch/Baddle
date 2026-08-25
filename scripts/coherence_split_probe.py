@@ -137,7 +137,7 @@ def main() -> int:
         tr = rt.feed_video_frame(world.render(), semantic=world.semantic,
                                  nav=float(world.nav_hint()), depth_law=world.depth_law(),
                                  skip_recall=True, dt=0.06),
-                  frame_right=(None if i % 3 else world.render_right()))
+                  frame_right=world.render_right())
         m = tr.get("motor") or {}
         steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
         _PAIRED = ("надвигание", "эгодвижение", "поток пола", "зум")

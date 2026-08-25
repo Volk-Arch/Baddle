@@ -124,15 +124,16 @@ def main() -> int:
         world.step(0.06, steer=steer, throttle=throttle)
         frame = world.render()
         crashed, cspeed, kinds = world.take_hits()
-        thin = (i % 3 != 0)
+        # ⊙ ПАРА ГЛАЗ КАЖДЫЙ ТИК, А ТОЛЩИНУ ГОВОРИТ СЛЕД. Удержание второго глаза НЕ делает тик
+        # тонким с 08-26 — толщину решает достаточность внутри органа; прежняя форма мерила
+        # «толстый тик без стерео» и печатала это как «тонкий».
         t0 = time.perf_counter()
         tr = rt.feed_video_frame(
             frame, depth=None, semantic=world.semantic, nav=float(world.nav_hint()),
             depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed, crash_kinds=kinds,
-            skip_recall=True, dt=0.06,
-            frame_right=(None if thin else world.render_right()))
+            skip_recall=True, dt=0.06, frame_right=world.render_right())
         dt = time.perf_counter() - t0
-        (t_thin if thin else t_thick).append(dt)
+        (t_thin if tr.get("thin") else t_thick).append(dt)
         m = tr.get("motor") or {}
         steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
 

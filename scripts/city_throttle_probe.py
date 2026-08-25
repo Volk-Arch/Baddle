@@ -107,10 +107,8 @@ def main():
         for _bit, _nm in _CRASH_KINDS.items():
             if int(kinds or 0) & _bit:
                 hits[_nm] += 1
-        _thin = (i % 3 != 0)
         kw = dict(semantic=world.semantic, nav=float(world.nav_hint()))
-        if not _thin:
-            kw["frame_right"] = world.render_right()   # ⚠ правый глаз нужен ТОЛЬКО толстому тику
+        kw["frame_right"] = world.render_right()   # ⊙ пара глаз каждый тик — диета прода
         kw.update(depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
                   crash_kinds=kinds, offroad=bool(getattr(world, "offroad", False)),
                   skip_recall=True, dt=0.06)

@@ -101,11 +101,10 @@ def main() -> int:
             # ⊙ РИТМ ПРОДА: толстый тик каждый третий, тонкие между ними. Это и дешевле втрое, и
             # честнее — предметы в проде пересобираются именно на толстых, а между ними СЦЕНА
             # ПРОДОЛЖАЕТСЯ (`carry`), и судить надо ровно это.
-            _thick = (i % 3 == 0)
-            rt.feed_video_frame(rec.frame(i),
-                                frame_right=(_fk.get("frame_right") if _thick else None),
-                                depth_law=_fk.get("law"), skip_recall=True, dt=0.06)
-            if not _thick:
+            _tr = rt.feed_video_frame(rec.frame(i),
+                                      frame_right=_fk.get("frame_right"),
+                                      depth_law=_fk.get("law"), skip_recall=True, dt=0.06)
+            if isinstance(_tr, dict) and _tr.get("thin"):
                 continue
             seen = list(getattr(rt, "_object_last_seen", []) or [])
             # ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛО `_r0.get("n_objects", 0)`, А ТАКОГО КЛЮЧА `feed_visual_field` НЕ
@@ -238,7 +237,9 @@ def main() -> int:
     print("① СЕГМЕНТАЦИЯ")
     print(f"   масок на кадр: медиана {np.median(sm):.0f} · квартили "
           f"{np.percentile(sm,25):.0f}/{np.percentile(sm,75):.0f} · максимум {sm.max():.0f}")
-    print(f"   кадров без единого ПРЕДМЕТА: {empty} ({empty/max(n,1):.0%})")
+    # ⊗ ДЕНОМИНАТОР — ГРУППА, КОТОРУЮ ПРОЧЛИ. Делилось на ВСЕ кадры, а копилось только на
+    # прочитанных: 21 из 30 печаталось «23%» вместо 70%. Бар принадлежит той же группе, что счёт.
+    print(f"   кадров без единого ПРЕДМЕТА: {empty} ({empty/max(len(seg_n),1):.0%})")
     if gaze_tr:
         # ⊙ V12: ЗАВЕРШАЕТ ЛИ ОБХОД тот механизм, что уже стои́т. Держащий устаёт и уступает
         #   (`saccade.hold_gaze`), но успевает ли вещь дождаться очереди, прежде чем уйдёт из поля.

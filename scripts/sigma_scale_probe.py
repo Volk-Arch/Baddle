@@ -50,10 +50,9 @@ def main() -> int:
     S, E, Z = [], [], []
 
     for i in range(rec.n):
-        thick = (i % 3 == 0)
         fk = rec.feed_kwargs(i)
         kw = dict(depth_law=fk.get("law"), skip_recall=True, dt=0.06)
-        if thick and fk.get("frame_right") is not None:
+        if fk.get("frame_right") is not None:   # ⊙ пара глаз каждый тик — диета прода
             kw["frame_right"] = fk["frame_right"]
         rt.feed_video_frame(rec.frame(i), **{k: v for k, v in kw.items() if k in acc})
         if i < 8:

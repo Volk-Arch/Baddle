@@ -180,13 +180,14 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
             world.step(0.06, steer=steer, throttle=throttle)
             frame = world.render()
             crashed, cspeed, kinds = world.take_hits()
-            thin = (i % 3 != 0)
+            # ⊙ ПАРА ГЛАЗ КАЖДЫЙ ТИК — ровно то, что подаёт прод (`drive_runner`). Прежде здесь
+            # стояло `thin = (i % 3 != 0)` и второй глаз удерживался на двух тиках из трёх: это
+            # имело смысл, пока тракту ГОВОРИЛИ `thin`. С 08-26 он решает сам и просит мерить
+            # почти всегда — а удержание осталось, и судьи мерили одноглазый тракт.
             kw = dict(semantic=world.semantic, nav=float(world.nav_hint()),
                       depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
-                      crash_kinds=kinds,
+                      crash_kinds=kinds, frame_right=world.render_right(),
                       offroad=bool(world.offroad), skip_recall=True, dt=0.06)
-            if not thin:
-                kw["frame_right"] = world.render_right()
             _arm(True)
             tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in accepts})
             _arm(False)

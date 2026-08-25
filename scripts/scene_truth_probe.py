@@ -124,13 +124,11 @@ def main():
         w.step(0.06, steer=st, throttle=th)
         fr = w.render()
         crashed, cspeed, kinds = w.take_hits()
-        thin = (i % 3 != 0)
+        # ⊙ ПАРА ГЛАЗ КАЖДЫЙ ТИК — диета прода; расписание `i % 3` снято вместе с флагом `thin`.
         kw = dict(semantic=w.semantic, nav=float(w.nav_hint()),
                   depth_law=w.depth_law(), crashed=crashed, crash_speed=cspeed,
-                  crash_kinds=kinds,
+                  crash_kinds=kinds, frame_right=w.render_right(),
                   offroad=bool(w.offroad), skip_recall=True, dt=0.06)
-        if not thin:
-            kw["frame_right"] = w.render_right()
         tr = rt.feed_video_frame(fr, **{k: v for k, v in kw.items() if k in acc})
         # ⊙⊙ АКТ ГОЛОВЫ ИСПОЛНЯЕТСЯ И ЗДЕСЬ. Судья ведёт мир сам (это его право — обе ветки идут
         # одним маршрутом), но АКТЫ субстрата обязан исполнять, иначе он судит орган, лишённый его

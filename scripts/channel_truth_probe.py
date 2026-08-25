@@ -38,11 +38,11 @@ def run():
     QT, QC, ZT = [], [], []
     for i in range(N):
         w.step(0.06, steer=st, throttle=th); fr = w.render()
-        c, cs, kk = w.take_hits(); thin = (i % 3 != 0)
+        c, cs, kk = w.take_hits()
         kw = dict(semantic=w.semantic, nav=float(w.nav_hint()), depth_law=w.depth_law(), crashed=c,
                   crash_speed=cs, crash_kinds=kk,
                   offroad=bool(w.offroad), skip_recall=True, dt=0.06)
-        if not thin: kw["frame_right"] = w.render_right()
+        kw["frame_right"] = w.render_right()   # ⊙ пара глаз каждый тик — диета прода
         rt.feed_video_frame(fr, **{k2: v for k2, v in kw.items() if k2 in acc})
         st = th = 0.3 if i else 0.0
         sc = getattr(getattr(rt, "_video_stream", None), "_scene", None)

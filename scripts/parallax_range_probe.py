@@ -95,16 +95,14 @@ def main():
             frame = world.render()
             d_true_near = np.asarray(world.depth, dtype=float).copy()
             crashed, cspeed, kinds = world.take_hits()
-            thin = (i % 3 != 0)
             kw = dict(semantic=world.semantic, nav=float(world.nav_hint()),
                       depth_law=law, crashed=crashed, crash_speed=cspeed, crash_kinds=kinds,
                       skip_recall=True, dt=0.06)
-            if not thin:
-                kw["frame_right"] = world.render_right()
+            kw["frame_right"] = world.render_right()   # ⊙ пара глаз каждый тик — диета прода
             tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in accepts})
             m = tr.get("motor") or {}
             steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
-            if thin:
+            if tr.get("thin"):
                 continue
             g = np.asarray(frame, dtype=float)
             g = g.mean(-1) if g.ndim == 3 else g

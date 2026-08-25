@@ -92,10 +92,8 @@ def run(traffic):
             world.step(0.06, steer=steer, throttle=throttle)
             frame = world.render()
             crashed, cspeed, kinds = world.take_hits()
-            _thin = (i % 3 != 0)
             kw = dict(semantic=world.semantic, nav=float(world.nav_hint()))
-            if not _thin:
-                kw["frame_right"] = world.render_right()
+            kw["frame_right"] = world.render_right()   # ⊙ пара глаз каждый тик — диета прода
             kw.update(depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
                       crash_kinds=kinds, offroad=bool(getattr(world, "offroad", False)),
                       skip_recall=True, dt=0.06)

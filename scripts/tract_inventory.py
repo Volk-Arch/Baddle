@@ -148,21 +148,19 @@ def main():
             w.step(0.06, steer=st, throttle=0.3)
             fr = w.render()
             crashed, cspeed, kinds = w.take_hits()
-            thin = (i % 3 != 0)
             kw = dict(semantic=w.semantic, nav=float(w.nav_hint()),
                       depth_law=w.depth_law(), crashed=crashed, crash_speed=cspeed,
                       crash_kinds=kinds,
                       offroad=bool(w.offroad), skip_recall=True, dt=0.06)
-            if not thin:
-                kw["frame_right"] = w.render_right()
+            kw["frame_right"] = w.render_right()   # ⊙ пара глаз каждый тик — диета прода
             import inspect
             acc = set(inspect.signature(rt.feed_video_frame).parameters)
             if i == 8:                      # считаем с «прогретого» тика
                 CALLS.clear()
                 SNAP.pop("figs", None)
             SNAP["tick"] = []
-            rt.feed_video_frame(fr, **{k: v for k, v in kw.items() if k in acc})
-            if i >= 8 and not thin:
+            _tr = rt.feed_video_frame(fr, **{k: v for k, v in kw.items() if k in acc})
+            if i >= 8 and not (isinstance(_tr, dict) and _tr.get("thin")):
                 ticks += 1
                 # ⊙ пары ОДНОЙ ФОРМЫ, посчитанные В ЭТОМ ЖЕ ТИКЕ, — только они и есть дубль
                 _t = [f for f in SNAP.get("tick", []) if np.ndim(f) == 2]

@@ -87,18 +87,16 @@ def run_one(seed):
             # истине ЧУЖОГО глаза — сдвиг 6.4 см, молча и без единого признака в выводе.
             depth_true = np.asarray(world.depth, dtype=float).copy()
             crashed, cspeed, kinds = world.take_hits()
-            thin = (i % 3 != 0)
             # ⚠ ДОСЛОВНО тот же контракт, что у `drive_reference_probe` — иначе политика разойдётся
             kw = dict(semantic=world.semantic, nav=float(world.nav_hint()),
                       depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
                       crash_kinds=kinds, offroad=bool(getattr(world, "offroad", False)),
                       skip_recall=True, dt=0.06)
-            if not thin:
-                kw["frame_right"] = world.render_right()   # база объявлена миром, не здесь
+            kw["frame_right"] = world.render_right()   # база объявлена миром; пара глаз каждый тик
             tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in accepts})
             m = tr.get("motor") or {}
             steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
-            if not thin:
+            if not tr.get("thin"):
                 vs = getattr(rt, "_video_stream", None)
                 f_sub = getattr(vs, "_last_field", None)
                 if f_sub is not None and getattr(f_sub, "psi", None) is not None:
