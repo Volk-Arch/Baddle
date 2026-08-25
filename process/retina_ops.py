@@ -300,35 +300,59 @@ def optic_frame(law, hw):
 
 
 def footprint_edges(law, th_y, th_x, hw):
-    """СЛЕД КЛЕТКИ В ПИКСЕЛЯХ ИСТОЧНИКА — границы, а не центры. Одно тело на всех читателей."""
+    """СЛЕД КЛЕТКИ В ПИКСЕЛЯХ ИСТОЧНИКА — границы, а не центры. Одно тело на всех читателей.
+    → `(y0, y1, x0, x1)`: нижняя и верхняя граница по каждой оси, ПОКЛЕТОЧНО.
+
+    ⭐⭐⭐⭐ СЛЕДЫ НАКЛАДЫВАЮТСЯ, И ЭТО ФИЗИКА, А НЕ ДОПУСК. Клетка, чей угловой шаг УЖЕ пикселя,
+    читает пиксель, в который попал её центр: источник об этом направлении ЗНАЕТ, и вернуть `nan`
+    значит выдумать дыру там, где есть ответ — только грубый. Насколько грубый, говорит `res_view`,
+    и потребитель решает сам. Разница между «тихо подставить» и «ответить и пометить» и есть
+    паспорт.
+
+    ⊗⊗⊗⊗ ПРЕЖДЕ ЗДЕСЬ СТОЯЛ ОДНОПРОХОДНЫЙ `e[1:] = max(e[1:], e[:-1] + 1)` — попытка дать каждой
+    клетке хотя бы пиксель. Он чинил лишь ПЕРВУЮ клетку пробега (сравнение шло с ИСХОДНЫМ соседом,
+    а не с уже поправленным), остальные оставлял с нулевой шириной, и финальный зажим к краю кадра
+    отнимал даже её. Мерено (`grid_truth`, продакшенный путь, периферия накормлена): **12.9% клеток
+    без вида**, и не по краям, а КРЕСТОМ ЧЕРЕЗ ФОВЕЮ — сетка раздельна по осям, поэтому
+    фовейно-мелкая строка тянется через все столбцы, и за острым конусом её нечем заполнить.
+
+    ⚠⚠ И РОВНО ЗДЕСЬ РАЗЛИЧАЮТСЯ ДВА «НЕТ», КОТОРЫЕ ЗАЖИМ СЛИВАЛ В ОДНО: **клетка МЕЛЬЧЕ пикселя**
+    (внутри кадра — источник знает, отдаёт грубо) и **клетка ВНЕ КАДРА** (не знает вовсе). Первая
+    редакция правки зажала `lo` к `n-1` для всех — и клетка за конусом получила КРАЕВОЙ пиксель
+    источника. Острая камера, будучи точнее, выиграла отбор по всему полю: периферия 37% → 0%,
+    наклон земли 0.956 → 0.629. ⇒ пиксель добирается только тому, чей след КАДР ПЕРЕСЕКАЕТ."""
     h, w = int(hw[0]), int(hw[1])
     f, cx, cy = optic_frame(law, hw)
     xs = f * np.tan(np.asarray(th_x, dtype=float)) + cx
     ys = f * np.tan(np.asarray(th_y, dtype=float)) + cy
 
     def _e(c, n):
-        e = np.empty(len(c) + 1)
-        e[1:-1] = 0.5 * (c[1:] + c[:-1])
-        e[0] = c[0] - 0.5 * (c[1] - c[0])
-        e[-1] = c[-1] + 0.5 * (c[-1] - c[-2])
-        e = np.clip(np.round(e), 0, n).astype(np.int64)
-        e = np.maximum.accumulate(e)
-        e[1:] = np.maximum(e[1:], e[:-1] + 1)
-        return np.clip(e, 0, n)
+        m = np.empty(len(c) + 1)
+        m[1:-1] = 0.5 * (c[1:] + c[:-1])
+        m[0] = c[0] - 0.5 * (c[1] - c[0])
+        m[-1] = c[-1] + 0.5 * (c[-1] - c[-2])
+        m = np.round(m)
+        touches = (m[1:] > 0) & (m[:-1] < n)
+        lo = np.clip(m[:-1], 0, n).astype(np.int64)
+        hi = np.clip(m[1:], 0, n).astype(np.int64)
+        lo = np.where(touches, np.minimum(lo, n - 1), lo)
+        return lo, np.where(touches, np.maximum(hi, lo + 1), hi)
 
-    return _e(ys, h), _e(xs, w)
+    return _e(ys, h) + _e(xs, w)
 
 
-def rect_sums(m, ey, ex):
+def rect_sums(m, ey0, ey1, ex0, ex1):
     """Суммы по прямоугольным следам — интегральной картиной: один проход, четыре обращения на
-    клетку. Ось батча (ориентации, октавы) идёт ПЕРВОЙ и не стоит ничего."""
+    клетку. Ось батча (ориентации, октавы) идёт ПЕРВОЙ и не стоит ничего.
+    ⊙ Границы приходят ПАРАМИ, а не одним рядом рёбер: следы соседей МОГУТ НАКЛАДЫВАТЬСЯ, и
+    интегральной картине это не стои́т ничего — она читает четыре угла, чьи бы они ни были."""
     a = np.asarray(m)
     fl = a.reshape((-1,) + a.shape[-2:]) if a.ndim > 2 else a[None]
     h, w = fl.shape[-2], fl.shape[-1]
     s = np.zeros(fl.shape[:-2] + (h + 1, w + 1), dtype=fl.dtype)
     np.cumsum(np.cumsum(fl, -2), -1, out=s[..., 1:, 1:])
-    out = (s[..., ey[1:, None], ex[None, 1:]] - s[..., ey[:-1, None], ex[None, 1:]]
-           - s[..., ey[1:, None], ex[None, :-1]] + s[..., ey[:-1, None], ex[None, :-1]])
+    out = (s[..., ey1[:, None], ex1[None, :]] - s[..., ey0[:, None], ex1[None, :]]
+           - s[..., ey1[:, None], ex0[None, :]] + s[..., ey0[:, None], ex0[None, :]])
     return out.reshape(a.shape[:-2] + out.shape[-2:]) if a.ndim > 2 else out[0]
 
 
@@ -336,7 +360,7 @@ def gather_angles(field, law, th_y, th_x, weight=None, prior=None, span=None, tu
     """⭐⭐⭐⭐⭐ КЛЕТКА ОТВЕЧАЕТ ПИКОМ СВОЕЙ ПОПУЛЯЦИИ, А НЕ СРЕДНИМ ПО СЛЕДУ."""
     a = np.asarray(field, dtype=np.float32)
     h, w = a.shape[0], a.shape[1]
-    ey, ex = footprint_edges(law, th_y, th_x, (h, w))
+    ey0, ey1, ex0, ex1 = footprint_edges(law, th_y, th_x, (h, w))
     ok = np.isfinite(a)
     wt = np.where(ok, 1.0 if weight is None else np.nan_to_num(np.asarray(weight, float)), 0.0)
     wt = (np.maximum(wt, 0.0) + 1e-12).astype(np.float32)
@@ -362,14 +386,17 @@ def gather_angles(field, law, th_y, th_x, weight=None, prior=None, span=None, tu
     idx = np.clip(np.floor((np.nan_to_num(a, nan=_c0) - lo) / step).astype(np.int64), 0, nb - 1)
 
     def _rect(m):
-        return rect_sums(np.asarray(m, dtype=np.float32), ey, ex)
+        return rect_sums(np.asarray(m, dtype=np.float32), ey0, ey1, ex0, ex1)
 
-    _ry = np.clip(np.searchsorted(ey[1:-1], np.arange(h), side="right"), 0, len(ey) - 2)
-    _rx = np.clip(np.searchsorted(ex[1:-1], np.arange(w), side="right"), 0, len(ex) - 2)
-    _lin = ((_ry[:, None] * (len(ex) - 1) + _rx[None, :]) * nb + idx).ravel()
+    # ⊙ ОБРАТНЫЙ ХОД — ПИКСЕЛЬ → ЕГО КЛЕТКА, и он обязан быть РАЗБИЕНИЕМ: население строится
+    #   счётом, и пиксель, попавший в две корзины, посчитается дважды. Следы накладываются, а
+    #   разбиение остаётся по нижним границам — они монотонны, потому что `tan` монотонен.
+    _ry = np.clip(np.searchsorted(ey0[1:], np.arange(h), side="right"), 0, len(ey0) - 1)
+    _rx = np.clip(np.searchsorted(ex0[1:], np.arange(w), side="right"), 0, len(ex0) - 1)
+    _lin = ((_ry[:, None] * len(ex0) + _rx[None, :]) * nb + idx).ravel()
     pop = np.bincount(_lin, weights=wt.ravel().astype(np.float64),
-                      minlength=(len(ey) - 1) * (len(ex) - 1) * nb
-                      ).reshape(len(ey) - 1, len(ex) - 1, nb).transpose(2, 0, 1)
+                      minlength=len(ey0) * len(ex0) * nb
+                      ).reshape(len(ey0), len(ex0), nb).transpose(2, 0, 1)
     tot = pop.sum(0)
     _tw = 0.0 if tune is None else float(tune) / step        # полуширина лепестка, в корзинах
     act = pop
@@ -389,8 +416,10 @@ def gather_angles(field, law, th_y, th_x, weight=None, prior=None, span=None, tu
     val = lo + (cen + 0.5) * step
     if pr is not None:                       # ⊙ поверхность возвращается на место
         val = val + _rect(np.where(ok, pr, 0.0)) / np.maximum(_rect(ok.astype(float)), 1e-12)
-    empty = ((ex[1:] - ex[:-1])[None, :] * (ey[1:] - ey[:-1])[:, None] <= 0) | (tot <= 0)
-    return np.where(empty, np.nan, val)
+    # ⊙ ПУСТО ТЕПЕРЬ ОДНО, А НЕ ДВА. Прежде спрашивалась ещё и нулевая площадь следа — с тех пор
+    #   как след не вырождается, вопрос сводится к населению: клетка молчит, когда ей ДОСТАЛОСЬ
+    #   ноль пикселей разбиения, а не когда у неё не нашлось следа.
+    return np.where(tot <= 0, np.nan, val)
 
 
 def _box_sum(a, n: int):
@@ -504,8 +533,8 @@ def gather_mean(field, law, th_y, th_x):
     ⊙ `nan` в источнике не участвует и не отравляет: делится на ЧИСЛО КОНЕЧНЫХ в следе, а пустой
     след честно отдаёт `nan`."""
     a = np.asarray(field, dtype=float)
-    ey, ex = footprint_edges(law, th_y, th_x, a.shape[:2])
+    ey0, ey1, ex0, ex1 = footprint_edges(law, th_y, th_x, a.shape[:2])
     ok = np.isfinite(a)
-    num = rect_sums(np.where(ok, a, 0.0).astype(np.float32), ey, ex)
-    den = rect_sums(ok.astype(np.float32), ey, ex)
+    num = rect_sums(np.where(ok, a, 0.0).astype(np.float32), ey0, ey1, ex0, ex1)
+    den = rect_sums(ok.astype(np.float32), ey0, ey1, ex0, ex1)
     return np.where(den > 0.0, num / np.maximum(den, 1e-9), np.nan)
