@@ -417,9 +417,15 @@ class Psi:
         if not fin.all():
             a3 = np.where(fin, a3, np.nanmedian(a3) if fin.any() else 0.0)
         ca, cb = _opponent_field(a3)
+        # ⊘ ГРАНЬ ЗАМОЛЧАЛА, И ПРИЧИНА НЕ В ВЕЛИЧИНЕ. Старая сцена спрашивала её в `z` (там стояло
+        # `getattr(self, "near", None)`, а имени `near` у сцены не было — подставлялась `self.z`) и
+        # помечала 10.9% клеток, накрывая 27.1% истины. Здесь — 0.4%. Гипотеза «дело в `q` против
+        # `z`» ПРОВЕРЕНА И УБИТА: с `z` вышло 0.5% при лифте 1.38 против 1.40, то есть то же самое.
+        # ⇒ причина лежит в чём-то другом (плотность вида на углах · σ измерения · сама сетка), и
+        #   пока она не найдена ЗАМЕРОМ, стои́т форма закона: разрыв спрашивается в `q`.
         d = np.asarray(self.q, float)
         df = np.isfinite(d)
-        d = np.where(df, d, np.nanmedian(d) if df.any() else 0.0)
+        d = np.where(df, d, np.nanmedian(d[df]) if df.any() else 0.0)
         e = _feature_edge(d, a3, sigma=self.sigma_m)
         if e is not None:
             e = _close_gaps(np.asarray(e), np.asarray(_grey(a3), float), int(np.prod(d.shape)))
