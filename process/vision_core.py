@@ -592,7 +592,7 @@ def evidence(psi: Psi, left, right, wide, act: Act, verge=None, witness=None):
                             verge=verge, witness=witness)
     if got is None:
         blank = np.full(n, np.nan)
-        _v, _sv, _rv = _view_on_angles(psi, left, right, wide, act)
+        _v, _sv, _rv = _view_on_angles(psi, left, None, wide, act)
         return (blank, blank, blank, np.zeros(n, np.uint8), _v, _sv, _rv,
                 blank, np.full(n, np.inf))
     d_px, sig_px, fig_px, figsig_px = got[0], got[1], got[2], got[3]
@@ -626,9 +626,40 @@ def evidence(psi: Psi, left, right, wide, act: Act, verge=None, witness=None):
                    np.uint8(SRC_NONE)).astype(np.uint8)
     fig = _sample_angles(np.asarray(fig_px, float), law, ty, tx, order=0)
     fsg = _sample_angles(np.asarray(figsig_px, float), law, ty, tx, order=0)
-    view, src_view, res_view = _view_on_angles(psi, left, right, wide, act)
+    view, src_view, res_view = _view_on_angles(
+        psi, left, _align_right(right, d_px), wide, act)
     return (q, sig, sm, src, view, src_view, res_view, fig,
             np.where(np.isfinite(fsg), fsg, np.inf))
+
+
+def _align_right(right, d_px):
+    """ПРАВЫЙ КАДР В СИСТЕМУ ЛЕВОГО — по ИЗМЕРЕННОМУ диспаритету, а не наложением как есть.
+
+    ⊗⊗⊗⊗ ТОЧКА МИРА ВИДНА ДВУМ ГЛАЗАМ ПОД РАЗНЫМИ УГЛАМИ, и разница эта и ЕСТЬ диспаритет. Сэмплить
+    правый кадр законом ЛЕВОЙ камеры значит класть каждый его пиксель не туда, где он на самом
+    деле, — и промах тем больше, чем ближе предмет. Бинокулярная суммация, купленная таким
+    наложением, платит за √2 рассовмещением у всего ближнего плана.
+    ⊙ Диспаритет уже измерен ЭТИМ ЖЕ кадром (`_earned_disparity`), поэтому сведение ничего не стои́т
+    и ничего не выдумывает: `выровненный[y, x] = правый[y, x − d(y, x)]`.
+    ⊙ Где диспаритета нет (канал молчит), правого глаза в виде НЕТ ВОВСЕ — свести его нечем, а
+    класть несведённым значит вносить ошибку под видом второго свидетеля."""
+    from scipy.ndimage import map_coordinates
+    a = np.asarray(right, np.float32)
+    d = np.asarray(d_px, float)
+    if a.ndim == 2:
+        a = a[..., None]
+    if d.shape[:2] != a.shape[:2]:
+        return None
+    h, w = a.shape[0], a.shape[1]
+    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    xr = xx - d
+    ok = np.isfinite(xr) & (xr >= 0) & (xr <= w - 1)
+    out = np.full(a.shape, np.nan)
+    for c in range(a.shape[2]):
+        v = map_coordinates(a[..., c], [yy, np.nan_to_num(xr)], order=1,
+                            mode="constant", cval=np.nan)
+        out[..., c] = np.where(ok, v, np.nan)
+    return out
 
 
 def _view_on_angles(psi: "Psi", sharp, right, wide, act: "Act"):
