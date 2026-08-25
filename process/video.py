@@ -1708,93 +1708,71 @@ class VideoStream(LettersFloor):
 
     def _declare_retina_step(self, lk, fobj, law, dxf, dyf, _fovea_deg, _fs,
                              depth_f, noise_f, src=None):
-        noise_ch_f = noise_f      # ⊙ σ ИЗМЕРЕНИЯ; ветви ниже уточняют
         """ШАГ ТИКА: ОБЪЯВИТЬ СЕТЧАТКУ — «в каких НАПРАВЛЕНИЯХ я смотрю».
 
         Вход: кадр взгляда ⊕ глаз ⊕ закон камеры. Выход: углы строк и столбцов, изображение
         на них, профиль пола и закон, дополненный фовеей. Все остальные шаги кладут свои
         величины НА ЭТИ УГЛЫ — потому шаг и идёт раньше них.
 
+        ⊗⊗⊗⊗ ЗДЕСЬ БЫЛО ДВА ТЕЛА ОДНОГО ШАГА — «периферии нет» и «периферия есть», — и они уже
+        РАЗОШЛИСЬ, молча и в трёх местах: живая ветвь брала σ углов у `_use_n`, мёртвая у
+        `noise_f`; живая клала на углы `lk.field` (и 2D, и 3D), мёртвая — всегда три канала
+        `lk.src`; и в каждой лежало по мёртвой величине (`_fg0` · `_down` · `_depth_frame` ·
+        умножение сдвига на единицу). Ветвь, которая не исполняется (`wide_deg = 0.0`), не
+        проверяется НИЧЕМ — поэтому расхождение было невидимо, и включение периферии молча
+        сменило бы и источник σ, и плотность вида.
+        ⊙ РАЗЛИЧАТЬСЯ ВЕТВИ ИМЕЮТ ПРАВО РОВНО ТЕМ, ЧЕМ РАЗЛИЧАЮТСЯ ФИЗИЧЕСКИ: какой оптикой
+        объявлена сетка и что на неё ложится. Дальность, σ и профиль пола считаются ОДИН раз, и
+        периферия наследует ЖИВОЙ расчёт, а не свою копию.
         """
+        noise_ch_f = noise_f      # ⊙ σ ИЗМЕРЕНИЯ; уточняется ниже
         _wf, _lw = getattr(self, "_frame_wide", None), getattr(self, "_wide_law", None)
-        _img_field, _floor_ang = lk.field, None
-        if _wf is None or not _lw:
-            _fs0 = np.shape(np.asarray(lk.src))[:2]
-            _fg0 = _focal_px(law, _fs0[1])
-            fobj.retina(law, _fs0, _fovea_deg,
-                        pose=self._pose())
-            _thy, _thx = fobj.angles()
-            _img_field = _sample_angles(np.asarray(lk.field, np.float32), law, _thy, _thx)                         if np.ndim(lk.field) == 2 else np.stack(
-                    [_sample_angles(np.asarray(lk.field, np.float32)[..., _c], law, _thy, _thx)
-                     for _c in range(np.shape(lk.field)[2])], axis=-1)
-            _depth_frame = depth_f
-            _src_d = None if src is None else src[0]
-            _src_n = None if src is None else src[1]
-            _use = depth_f if _src_d is None else _src_d
-            _use_n = noise_f if _src_d is None or _src_n is None else _src_n
-            from adapters.phase_visual import SPATIAL_FREQS as _SF
-            _kq2 = q_per_px(np.shape(_use)[1])
-            _tune_q = (0.5 / max(_SF)) * _kq2      # ШИРИНА настройки — полуволна ТОНКОЙ октавы
-            _span_q = (0.5 / min(_SF)) * _kq2      # ДИАПАЗОН предпочтений — полуволна ГРУБЕЙШЕЙ
-            depth_f = gather_angles(
-                _use, law, _thy, _thx,
-                weight=(None if not np.ndim(_use_n)
-                        else 1.0 / np.maximum(np.asarray(_use_n, float), 1e-6) ** 2),
-                prior=_floor_q_rows(np.shape(_use)[0], np.shape(_use)[1], law),
-                tune=_tune_q, span=_span_q)
-            _nz_src = None
-            if np.ndim(_use_n):
-                _nz_src = _sample_angles(_use_n, law, _thy, _thx)
-                _nzm = float(np.nanmedian(_nz_src)) if np.isfinite(_nz_src).any() else 0.0
-                _nz_src = np.where(np.isfinite(_nz_src), _nz_src, _nzm)
-            noise_ch_f = _nz_src if _nz_src is not None else noise_f
-            noise_f = own_error(depth_f, noise_ch_f)
-            _floor_ang = _floor_q_angles(_thy)
-        if _wf is not None and _lw:
-            _f_src = _focal_px(law, np.shape(lk.src)[1])
-            _f_grid = max(_f_src, _focal_px(law, _fs[1]))
-            _step0 = math.degrees(math.atan(1.0 / _f_grid))
-            # ⊙ Докуда камера смотрит ВНИЗ — её же геометрия: доля кадра ниже горизонта,
-            _hw = np.shape(_wf)[:2]
-            _fpw = _focal_px(_lw, _hw[1])
-            _down = math.degrees(math.atan(
-                (1.0 - float(_lw["horizon_frac"])) * _hw[0] / _fpw))
-            fobj.retina(_lw, _hw, _fovea_deg,
-                        pose=self._pose(),
-                        step_deg=_step0)
-            _thy, _thx = fobj.angles()
-            _pick = lambda _n, _w: np.where(np.isfinite(_n), _n, _w)   # noqa: E731
-            _img_field = np.stack(
-                [_pick(_sample_angles(np.asarray(lk.src, np.float32)[..., _c], law, _thy, _thx),
-                       _sample_angles(np.asarray(_wf, np.float32)[..., _c], _lw, _thy, _thx))
-                 for _c in range(3)], axis=-1)
-            _depth_frame = depth_f
-            _src_d = None if src is None else src[0]
-            _src_n = None if src is None else src[1]
-            _use = depth_f if _src_d is None else _src_d
-            _use_n = noise_f if _src_d is None or _src_n is None else _src_n
-            from adapters.phase_visual import SPATIAL_FREQS as _SF
-            _kq2 = q_per_px(np.shape(_use)[1])
-            _tune_q = (0.5 / max(_SF)) * _kq2      # ШИРИНА настройки — полуволна ТОНКОЙ октавы
-            _span_q = (0.5 / min(_SF)) * _kq2      # ДИАПАЗОН предпочтений — полуволна ГРУБЕЙШЕЙ
-            depth_f = gather_angles(
-                _use, law, _thy, _thx,
-                weight=(None if not np.ndim(_use_n)
-                        else 1.0 / np.maximum(np.asarray(_use_n, float), 1e-6) ** 2),
-                prior=_floor_q_rows(np.shape(_use)[0], np.shape(_use)[1], law),
-                tune=_tune_q, span=_span_q)
-            _nz_src = None
-            if np.ndim(noise_f):
-                _nz_src = _sample_angles(noise_f, law, _thy, _thx)
-                _nzm = float(np.nanmedian(_nz_src)) if np.isfinite(_nz_src).any() else 0.0
-                _nz_src = np.where(np.isfinite(_nz_src), _nz_src, _nzm)
-            noise_ch_f = _nz_src if _nz_src is not None else noise_f
-            noise_f = own_error(depth_f, noise_ch_f)
-            # ⚠ Сдвиг эгодвижения объявлен в пикселях сетки: у угловой сетки его единица —
-            dxf, dyf = dxf * (_fn_step := 1.0), dyf * _fn_step
-            _floor_ang = _floor_q_angles(_thy)
-            law = dict(_lw)
-        return (_img_field, _floor_ang, _thy, _thx, law, dxf, dyf,
+        _wide = _wf is not None and bool(_lw)
+        # ── ГДЕ СМОТРИМ. Сетка углов объявляется ОДИН раз — оптикой того глаза, что её несёт.
+        if _wide:
+            # ⊙ Шаг широкой сетки берётся у ОСТРОГО глаза: периферия шире, но не грубее там, где
+            #   узкий кадр её накрывает.
+            _step0 = math.degrees(math.atan(
+                1.0 / max(_focal_px(law, np.shape(lk.src)[1]), _focal_px(law, _fs[1]))))
+            fobj.retina(_lw, np.shape(_wf)[:2], _fovea_deg, pose=self._pose(), step_deg=_step0)
+        else:
+            fobj.retina(law, np.shape(np.asarray(lk.src))[:2], _fovea_deg, pose=self._pose())
+        _thy, _thx = fobj.angles()
+        # ── ЧТО НА НИХ ЛЕЖИТ. Вид с ОСТРОГО кадра, а где его нет (за краем узкого поля выборка
+        #    отдаёт nan) — с широкого. Без периферии второй слой просто не строится.
+        _f_img = np.asarray(lk.field, np.float32)
+        _img_field = (_sample_angles(_f_img, law, _thy, _thx) if np.ndim(_f_img) == 2
+                      else np.stack([_sample_angles(_f_img[..., _c], law, _thy, _thx)
+                                     for _c in range(np.shape(_f_img)[2])], axis=-1))
+        if _wide:
+            _w_img = np.asarray(_wf, np.float32)
+            _img_field = np.where(
+                np.isfinite(_img_field),
+                _img_field,
+                np.stack([_sample_angles(_w_img[..., _c], _lw, _thy, _thx)
+                          for _c in range(np.shape(_w_img)[2])], axis=-1))
+        # ── ДАЛЬНОСТЬ И σ НА ЭТИХ УГЛАХ — ОДИН расчёт на обе оптики.
+        _src_d = None if src is None else src[0]
+        _src_n = None if src is None else src[1]
+        _use = depth_f if _src_d is None else _src_d
+        _use_n = noise_f if _src_d is None or _src_n is None else _src_n
+        from adapters.phase_visual import SPATIAL_FREQS as _SF
+        _kq2 = q_per_px(np.shape(_use)[1])
+        _tune_q = (0.5 / max(_SF)) * _kq2      # ШИРИНА настройки — полуволна ТОНКОЙ октавы
+        _span_q = (0.5 / min(_SF)) * _kq2      # ДИАПАЗОН предпочтений — полуволна ГРУБЕЙШЕЙ
+        depth_f = gather_angles(
+            _use, law, _thy, _thx,
+            weight=(None if not np.ndim(_use_n)
+                    else 1.0 / np.maximum(np.asarray(_use_n, float), 1e-6) ** 2),
+            prior=_floor_q_rows(np.shape(_use)[0], np.shape(_use)[1], law),
+            tune=_tune_q, span=_span_q)
+        if np.ndim(_use_n):
+            _nz = _sample_angles(_use_n, law, _thy, _thx)
+            _nzm = float(np.nanmedian(_nz)) if np.isfinite(_nz).any() else 0.0
+            noise_ch_f = np.where(np.isfinite(_nz), _nz, _nzm)
+        noise_f = own_error(depth_f, noise_ch_f)
+        return (_img_field, _floor_q_angles(_thy), _thy, _thx,
+                (dict(_lw) if _wide else law), dxf, dyf,
                 depth_f, noise_f, noise_ch_f)
 
     def _scene_and_field_step(self, fobj, law, depth_f, noise_f, noise_ch_f, _floor_ang,
