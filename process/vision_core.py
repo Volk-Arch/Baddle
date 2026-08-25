@@ -361,48 +361,8 @@ class Psi:
         return np.linalg.norm(np.asarray(im, float)
                               - np.median(pat[fin], axis=0)[None, None, :], axis=2)
 
-    def surfaces(self):
-        """КУСКИ ПОВЕРХНОСТИ (2.5D Марра) → (предсказание, его σ, найденная земля).
-
-        `q` аффинна в тангенсах ⇒ всякая плоскость есть ПРЯМАЯ `q = a + b·tanθy + c·tanθx`, три
-        числа на кусок вместо ~590 тысяч независимых.
-        ⚠ σ куска есть невязка ПРЕДСКАЗАНИЯ, а не подгонки: подгонка к своему же сносу ложится
-        идеально и заявляет высокую точность (наклон земли уезжал 0.987 → 0.687).
-        ⚠ Небо в подгонку не пускается ТОЙ ЖЕ разрешимостью (`q > σ`), а не баром."""
-        q = np.asarray(self.q, float)
-        # ⊙ СЕМЯ ПОДГОНКИ — НЕ «ПОЛ», ИНАЧЕ ПЕТЛЯ: пол определяется через найденную землю, а земля
-        #   ищется по полу. Семя берётся тем, что известно ДО всякого вердикта: клетка ИЗМЕРЕНА,
-        #   лежит ниже горизонта (там земля вообще возможна) и не есть небо.
-        seed = (self.ranged & np.isfinite(q) & ~self.sky
-                & (np.asarray(self.th_y, float)[:, None] > 1e-6))
-        fl = seed
-        if int(fl.sum()) < 4:
-            return (None, None, None)
-        ty = np.tan(self.th_y)[:, None] * np.ones((1, q.shape[1]))
-        tx = np.tan(self.th_x)[None, :] * np.ones((q.shape[0], 1))
-        A = np.stack([np.ones(int(fl.sum())), ty[fl], tx[fl]], axis=1)
-        try:
-            coef, *_ = np.linalg.lstsq(A, q[fl], rcond=None)
-        except np.linalg.LinAlgError:
-            return (None, None, None)
-        pred = coef[0] + coef[1] * ty + coef[2] * tx
-        res = float(np.sqrt(np.mean((q[fl] - (A @ coef)) ** 2)))
-        b = float(coef[1])
-        if abs(b) < 1e-6:
-            return (None, None, None)
-        # ⚠ Каналу отдаётся РАСХОЖДЕНИЕ с посадкой, а не значение земли: значение замыкает петлю с
-        # большим усилением (дальность сцены 100.3%, «торчит» 242 → 798 тыс. клеток).
-        off = float(np.arctan(-float(coef[0]) / b))
-        sp = float(np.sum((ty[fl] - float(np.mean(ty[fl]))) ** 2))
-        return (pred, np.full(q.shape, res),
-                (off, b, (res / np.sqrt(sp)) if sp > 0 else float("nan")))
-
-
     def _q_regions(self):
         """ОЧЕРТАНИЯ — связность по «торчит», порог от РАЗРЕШИМОСТИ, а не от решётки.
-
-        Три голоса границы: разрыв ВИДА · ДАЛЬНОСТИ · ФАКТУРЫ. Разрыв спрашивается в `q`, не в `z`:
-        в `z` тот же шум растянут квадратично (жизнь личности 28 → 7 кадров).
         ⊙ Низ достраивается ВИДОМ: у следа предмета дальность равна дальности пола, и глубина там
         слепа ПО ПОСТРОЕНИЮ. Без достройки найдено 62.7 → 60.8%."""
         if self.fig is None:
@@ -418,9 +378,10 @@ class Psi:
 
     def _q_chroma_edge(self):
         """ЦВЕТ И ГРАНИЦА — одно поле, два вопроса: разрыв против плавного.
-
         ⚠ NaN вне поля источника убивает грань ЦЕЛИКОМ и тихо (медиана от NaN есть NaN). Честная
-        замена — медиана СВОЕГО канала, а не ноль: ноль есть чёрный, то есть выдуманный контраст."""
+        замена — медиана СВОЕГО канала, а не ноль: ноль есть чёрный, то есть выдуманный контраст.
+        ⊘ ГРАНЬ МОЛЧИТ (0.4% клеток против 10.9% у прежнего тракта), и причина НЕ в величине:
+        гипотеза «дело в `q` против `z`» проверена и убита — с `z` вышло 0.5% при том же лифте."""
         from process.retina_ops import _close_gaps, _feature_edge, _grey, _opponent_field
         im = self.view
         if im is None or np.ndim(im) != 3 or self.q is None:
@@ -430,12 +391,6 @@ class Psi:
         if not fin.all():
             a3 = np.where(fin, a3, np.nanmedian(a3) if fin.any() else 0.0)
         ca, cb = _opponent_field(a3)
-        # ⊘ ГРАНЬ ЗАМОЛЧАЛА, И ПРИЧИНА НЕ В ВЕЛИЧИНЕ. Старая сцена спрашивала её в `z` (там стояло
-        # `getattr(self, "near", None)`, а имени `near` у сцены не было — подставлялась `self.z`) и
-        # помечала 10.9% клеток, накрывая 27.1% истины. Здесь — 0.4%. Гипотеза «дело в `q` против
-        # `z`» ПРОВЕРЕНА И УБИТА: с `z` вышло 0.5% при лифте 1.38 против 1.40, то есть то же самое.
-        # ⇒ причина лежит в чём-то другом (плотность вида на углах · σ измерения · сама сетка), и
-        #   пока она не найдена ЗАМЕРОМ, стои́т форма закона: разрыв спрашивается в `q`.
         d = np.asarray(self.q, float)
         df = np.isfinite(d)
         d = np.where(df, d, np.nanmedian(d[df]) if df.any() else 0.0)
@@ -449,6 +404,115 @@ class Psi:
         f = np.asarray(self.fig, float)
         e = np.clip(np.nan_to_num(f, nan=0.0), 0.0, 0.999)
         return -np.log1p(-e)
+
+    def surfaces(self, block: int = 8):
+        """КУСКИ ПОВЕРХНОСТИ — и ПОЛ ЕСТЬ ЧАСТНЫЙ СЛУЧАЙ, а не отдельный орган.
+        → (предсказание по клеткам, его σ, (смещение, наклон, ошибка наклона) у ПОЛА)
+
+        ⭐ `q` АФФИННА В ТАНГЕНСАХ ⇒ ВСЯКАЯ плоскость есть ПРЯМАЯ `q = a + b·tanθy + c·tanθx`, три
+        числа на кусок вместо ~590 тысяч независимых. Прежде ядро подгоняло ровно ОДНУ плоскость —
+        землю, — и оттого пол был отдельным вопросом с отдельным правилом. Здесь подгоняются ВСЕ
+        куски, а пол оказывается тем из них, у кого **наклон против тангенса РОВНО ЕДИНИЦА**:
+        закон дома, который до сих пор только ПРОВЕРЯЛСЯ, теперь ВЫБИРАЕТ.
+
+        Как куски находятся, без единого бара в единицах мира:
+          ① блок клеток даёт свою плоскость МНК — три числа и невязка;
+          ② соседние блоки сливаются, если каждый предсказывает центр другого ВНУТРИ σ — то же
+             сравнение в единицах собственной неуверенности, что и всякое чтение;
+          ③ кусок пере-подгоняется целиком, и его σ есть невязка ПРЕДСКАЗАНИЯ, а не подгонки:
+             подгонка к своему же сносу ложится идеально и заявляет высокую точность.
+        ⚠ Небо в подгонку не пускается ТОЙ ЖЕ разрешимостью (`q > σ`), а не баром."""
+        q = np.asarray(self.q, float)
+        if q.ndim != 2 or self.th_y is None:
+            return (None, None, None)
+        sg = np.asarray(self.sigma, float)
+        H, W = q.shape
+        ty = np.tan(np.asarray(self.th_y, float))[:, None] * np.ones((1, W))
+        tx = np.tan(np.asarray(self.th_x, float))[None, :] * np.ones((H, 1))
+        ok = np.isfinite(q) & np.isfinite(sg) & ~self.sky
+        nby, nbx = (H + block - 1) // block, (W + block - 1) // block
+        cf = np.full((nby, nbx, 3), np.nan)
+        rs = np.full((nby, nbx), np.nan)
+        for by in range(nby):
+            for bx in range(nbx):
+                sl = (slice(by * block, (by + 1) * block), slice(bx * block, (bx + 1) * block))
+                m = ok[sl]
+                k = int(m.sum())
+                if k < 6:                      # из трёх точек плоскость выходит без остатка
+                    continue
+                A = np.stack([np.ones(k), ty[sl][m], tx[sl][m]], axis=1)
+                try:
+                    c, *_ = np.linalg.lstsq(A, q[sl][m], rcond=None)
+                except np.linalg.LinAlgError:
+                    continue
+                cf[by, bx] = c
+                rs[by, bx] = float(np.sqrt(np.mean((q[sl][m] - A @ c) ** 2)))
+        # ── ② СЛИЯНИЕ: сосед той же поверхности предсказывает меня ВНУТРИ моей σ
+        lab = np.full((nby, nbx), -1, np.int32)
+        _cy = (np.arange(nby) * block + block * 0.5).clip(0, H - 1).astype(int)
+        _cx = (np.arange(nbx) * block + block * 0.5).clip(0, W - 1).astype(int)
+
+        def _pred(c, r, cc):
+            return c[0] + c[1] * ty[_cy[r], _cx[cc]] + c[2] * tx[_cy[r], _cx[cc]]
+
+        nxt = 0
+        for by in range(nby):
+            for bx in range(nbx):
+                if not np.isfinite(cf[by, bx]).all() or lab[by, bx] >= 0:
+                    continue
+                lab[by, bx] = nxt
+                stack = [(by, bx)]
+                while stack:
+                    r, c0 = stack.pop()
+                    for dr, dc in ((0, 1), (1, 0), (0, -1), (-1, 0)):
+                        r2, c2 = r + dr, c0 + dc
+                        if not (0 <= r2 < nby and 0 <= c2 < nbx) or lab[r2, c2] >= 0:
+                            continue
+                        if not np.isfinite(cf[r2, c2]).all():
+                            continue
+                        tol = max(rs[r, c0], rs[r2, c2], 1e-9)
+                        if (abs(_pred(cf[r, c0], r2, c2) - _pred(cf[r2, c2], r2, c2)) < tol
+                                and abs(_pred(cf[r2, c2], r, c0)
+                                        - _pred(cf[r, c0], r, c0)) < tol):
+                            lab[r2, c2] = nxt
+                            stack.append((r2, c2))
+                nxt += 1
+        if nxt == 0:
+            return (None, None, None)
+        # ── ③ ПЕРЕ-ПОДГОНКА КУСКА ЦЕЛИКОМ, и σ — невязка ПРЕДСКАЗАНИЯ
+        cell = np.repeat(np.repeat(lab, block, 0), block, 1)[:H, :W]
+        pred = np.full((H, W), np.nan)
+        psig = np.full((H, W), np.nan)
+        best = None
+        for i in range(nxt):
+            m0 = cell == i
+            m = m0 & ok
+            k = int(m.sum())
+            if k < 6:
+                continue
+            A = np.stack([np.ones(k), ty[m], tx[m]], axis=1)
+            try:
+                c, *_ = np.linalg.lstsq(A, q[m], rcond=None)
+            except np.linalg.LinAlgError:
+                continue
+            pred[m0] = c[0] + c[1] * ty[m0] + c[2] * tx[m0]
+            r = float(np.sqrt(np.mean((q[m] - A @ c) ** 2)))
+            _pm = getattr(self, "_prev_q", None)      # невязка ПРЕДСКАЗАНИЯ, а не подгонки
+            if _pm is not None and np.shape(_pm) == q.shape:
+                _in = np.abs(q[m] - np.asarray(_pm, float)[m])
+                _in = _in[np.isfinite(_in)]
+                if _in.size >= 4:
+                    r = max(float(np.sqrt(np.mean(_in ** 2))), r)
+            psig[m0] = r
+            # ── ПОЛ: тот кусок, у кого НАКЛОН ПРОТИВ ТАНГЕНСА ЕДИНИЦА — и он же самый крупный
+            #    среди таких. Ни класса, ни семантики: закон дома выбирает сам.
+            sp = float(np.sum((ty[m] - float(np.mean(ty[m]))) ** 2))
+            err = (r / np.sqrt(sp)) if sp > 0 else float("nan")
+            if abs(float(c[1])) > 1e-6 and abs(float(c[1]) - 1.0) < max(3.0 * err, 0.35):
+                if best is None or k > best[0]:
+                    best = (k, float(np.arctan(-float(c[0]) / float(c[1]))), float(c[1]), err)
+        fit = None if best is None else (best[1], best[2], best[3])
+        return (pred, psig, fit)
 
 
 #: МЕРКА СТАРЕНИЯ ПЕРЕНОСА — СВОЯ ШИРИНА: проехав её, я вижу другую сцену.
