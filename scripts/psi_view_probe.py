@@ -148,7 +148,7 @@ def main() -> int:
     #   печатал нечитаемое и молчал об этом. Берётся системный TTF; нет ни одного — говорим вслух.
     from PIL import ImageFont
     _fnt = _cap = None
-    for _p in (r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fontsrial.ttf",
+    for _p in (r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\arial.ttf",
                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"):
         if os.path.exists(_p):
             _fnt, _cap = ImageFont.truetype(_p, 15), ImageFont.truetype(_p, 13)
