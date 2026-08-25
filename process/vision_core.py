@@ -592,7 +592,7 @@ def evidence(psi: Psi, left, right, wide, act: Act, verge=None, witness=None):
                             verge=verge, witness=witness)
     if got is None:
         blank = np.full(n, np.nan)
-        _v, _sv, _rv = _view_on_angles(psi, left, wide, act)
+        _v, _sv, _rv = _view_on_angles(psi, left, right, wide, act)
         return (blank, blank, blank, np.zeros(n, np.uint8), _v, _sv, _rv,
                 blank, np.full(n, np.inf))
     d_px, sig_px, fig_px, figsig_px = got[0], got[1], got[2], got[3]
@@ -626,12 +626,12 @@ def evidence(psi: Psi, left, right, wide, act: Act, verge=None, witness=None):
                    np.uint8(SRC_NONE)).astype(np.uint8)
     fig = _sample_angles(np.asarray(fig_px, float), law, ty, tx, order=0)
     fsg = _sample_angles(np.asarray(figsig_px, float), law, ty, tx, order=0)
-    view, src_view, res_view = _view_on_angles(psi, left, wide, act)
+    view, src_view, res_view = _view_on_angles(psi, left, right, wide, act)
     return (q, sig, sm, src, view, src_view, res_view, fig,
             np.where(np.isfinite(fsg), fsg, np.inf))
 
 
-def _view_on_angles(psi: "Psi", sharp, wide, act: "Act"):
+def _view_on_angles(psi: "Psi", sharp, right, wide, act: "Act"):
     """ВИД НА УГЛАХ — ИНТЕГРАЛОМ ПО СЛЕДУ, И ИСТОЧНИКИ СКЛАДЫВАЮТСЯ ТОЧНОСТЬЮ.
     → (вид, ЧЕМ отвечен преимущественно, УГЛОВОЕ РАЗРЕШЕНИЕ клетки)
 
@@ -651,7 +651,16 @@ def _view_on_angles(psi: "Psi", sharp, wide, act: "Act"):
     from process.retina_ops import gather_mean
     ty, tx = psi.th_y, psi.th_x
     n = (len(ty), len(tx))
+    # ⊗⊗⊗⊗ ВТОРОЙ ГЛАЗ ДАВАЛ ТОЛЬКО ДИСПАРИТЕТ, А ЕГО ВИД ВЫБРАСЫВАЛСЯ ЦЕЛИКОМ. В зоне
+    # наложения оба глаза видят одно и то же с ОДИНАКОВОЙ оптикой — значит по закону дома они
+    # обязаны складываться, и это даёт √2 по шуму даром. Пара строилась ради глубины, и половина
+    # того, что она приносит, уходила в никуда.
+    # ⚠ Правый глаз смещён базой, и на УГЛАХ это смещение зависит от дальности — параллакс. Здесь
+    #   он входит той же оптикой, что и левый: на дальнем плане (где база ничтожна против `z`) это
+    #   верно с точностью до диспаритета, а вблизи внесёт размытие. Цена названа, и её судит σ.
     srcs = [(np.asarray(sharp, np.float32), act.sharp, VIEW_SHARP)]
+    if right is not None:
+        srcs.append((np.asarray(right, np.float32), act.sharp, VIEW_SHARP))
     if wide is not None and act.wide is not None:
         srcs.append((np.asarray(wide, np.float32), act.wide, VIEW_WIDE))
     num = np.zeros(n + (3,), float)
