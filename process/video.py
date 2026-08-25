@@ -1270,6 +1270,10 @@ class VideoStream(LettersFloor):
         # карте и читаясь обратно углом — два перевода на одну величину, и у неё было ДВЕ единицы
         # под одним именем (`_phase_at` ждал долю, `_fovea_cells` — радианы).
         _up, _dn, _lf, _rt = self._orbit(np.shape(arr)[:2])
+        # ⊙окно ЗАМЕРА `BADDLE_EYE_POSE=random` — СОПЕРНИК, который ходит, но ВСЛЕПУЮ. Читает его
+        #   `gaze_truth_probe`: обход даётся даром и случайный обязан его выиграть, а прицел — нет.
+        if os.environ.get("BADDLE_EYE_POSE", "") == "random":
+            pose = (float(np.random.uniform(-_up, _dn)), float(np.random.uniform(-_lf, _rt)))
         self._gaze = (float(np.clip(pose[0], -_up, _dn)), float(np.clip(pose[1], -_lf, _rt)))
         gx, gy = _frac_from_angle(getattr(self, "_depth_law", None) or {},
                                   np.shape(arr)[:2], self._gaze[0], self._gaze[1])
