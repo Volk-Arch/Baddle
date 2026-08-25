@@ -1226,19 +1226,21 @@ class VideoStream(LettersFloor):
         _p = getattr(self, "_gaze", None) or (0.0, 0.0)
         return _frac_from_angle(getattr(self, "_depth_law", None) or {}, hw, _p[0], _p[1])
 
-    def _select_gaze(self, arr, full: bool = True):
-        """GAZE SELECTION — the fast half of foveation (the fast-thin steering tick runs ONLY this):
+    def _select_gaze(self, arr):
+        """GAZE SELECTION — ПЕРВОЕ, ЧТО ДЕЛАЕТ ТИК, и единственное, чего ждёт руль:
         saccade priority (contrast ⊕ colour ⊕ motion ⊕ centre) × the forward-gaze horizon band ×
         smooth pursuit → the fovea; plus depth-nearness at the gaze («близко впереди» → NE). Updates
-        `_last_fovea` / `_gaze` / `_last_nearness` and returns (gx, gy, fov_mask, g, H, W) for the
-        thick path to continue with (segmentation, foveal encode, tracking).
+        `_last_fovea` / `_gaze` / `_last_nearness` and returns (gx, gy, g, H, W).
+
+        ⊗ КРУГ ФОВЕИ ЗДЕСЬ БОЛЬШЕ НЕ СТРОИТСЯ, и параметра `full` не стало. Маску умеет и строит
+        ТОТ, КОМУ ОНА НУЖНА (`_track_object` — по уже выбранной позе), а здесь она была ПОЛЕМ
+        КОРТЕЖА, которое на тонком ходу отдавалось `None`: мёртвым бывает не имя, а место в кортеже.
+        ⊙ Близость читается по ДЕРЖАННОЙ глубине — с 08-27 взгляд выбирается ДО измерения, значит
+        свежей у него и быть не может: глаз знает только то, что уже принёс.
 
         ⊙⊙⊙⊙ ВЫБОР ВЗГЛЯДА ЖИВЁТ НА ОПОРНОЙ СЕТКЕ. Выход отсюда — НОРМИРОВАННАЯ точка и два скаляра;
         ни одна из этих величин не становится точнее от шестнадцатикратной выборки. Мерено
-        (`vision_scaling_probe`): при росте стороны вчетверо это место росло в 31 раз — больше всех.
-        ⊙ `full=False` (тонкий тик) — маска фовеи и полный серый НЕ строятся: тонкий вызов их
-        отбрасывал, а стоили они полнокадровых `mgrid` и `_grey`. Толстому они нужны, и он их берёт
-        на ПОЛНОЙ плотности — фовея и есть то единственное, что читает источник как он есть."""
+        (`vision_scaling_probe`): при росте стороны вчетверо это место росло в 31 раз — больше всех."""
         from process.saccade import priority_map
         _l = _lk(arr)
         arr = _l.src                                    # ⊙ ДВЕРЬ: фовея живёт в пикселях источника
@@ -1296,36 +1298,28 @@ class VideoStream(LettersFloor):
             self._last_nearness = round(near, 2)
             spread = float(np.std(depth)) + 1e-6
             self.rt._feel("near", max(0.0, near) / spread)
-        if not full:
-            return gx, gy, None, None, sh, sw           # тонкий тик их и отбрасывал
-        # ФОВЕЯ — единственное, что читает источник как он есть: её радиус объявлен в его пикселях.
-        _yo, _xo = np.ogrid[0:sh, 0:sw]
-        fov = ((_xo - int(gx * sw)) ** 2 + (_yo - int(gy * sh)) ** 2) <= rad * rad
-        return gx, gy, fov, _l, sh, sw
+        return gx, gy, _l, sh, sw
 
-    def _track_object(self, frame, gaze=None):
+    def _track_object(self, frame, gaze):
         """Active FOVEATION (biology) → (object_id, is_new). The gaze lands on the most INTERESTING point
         (see `_select_gaze` — the fast half); the FOVEA is a ROUND high-acuity patch there, and ONLY it
         enters the wave — the periphery is suppressed (the input IS the aperture, no extra denoise).
         Tracked as a riding attractor. Other movers are SEEN (peripheral outlines `_last_masks`), drawn
         dim, not the focus. Blank fovea → (None, False).
 
-        `gaze=(gx, gy)` — a parallel parvo tick CONSUMES the thin-owned gaze instead of moving it
-        (the _select_gaze double-writer mine): the fovea mask is rebuilt on THIS frame at that spot,
-        and none of the gaze/fovea/nearness state is touched."""
+        `gaze=(gx, gy)` — ПОЗА, УЖЕ ВЫБРАННАЯ ГЛАЗОМ в начале тика. Здесь она только ЧИТАЕТСЯ:
+        круг фовеи строится на ЭТОМ кадре в этой точке, и ни поза, ни близость не трогаются.
+        ⊗ Прежде параметр был необязательным, и на пустом значении вещь ВЫБИРАЛА ВЗГЛЯД САМА —
+        второй писатель одной величины, из-за которого поза бралась на 87% пути тика."""
         _l = _lk(frame)
         arr = np.asarray(_l.src, dtype=np.float32)      # ⊙ ДВЕРЬ: грани объявлены полными
         from process.saccade import fovea_radius as _fov_r   # нужен ОБЕИМ ветвям ниже
-        if gaze is None:
-            # ⊙ СЫРОЙ кадр, а не его float64-копия: выборка поля памятлива по ТОЖДЕСТВУ, и с копией
-            gx, gy, fov, _l, H, W = self._select_gaze(_l)
-        else:
-            H, W = np.shape(arr)[0], np.shape(arr)[1]
-            gx, gy = float(gaze[0]), float(gaze[1])
-            rad = max(6, int(_fov_r((H, W), getattr(self, "_depth_law", None) or {})))
-            cx, cy = int(gx * W), int(gy * H)
-            yy, xx = np.mgrid[0:H, 0:W]
-            fov = ((xx - cx) ** 2 + (yy - cy) ** 2) <= rad ** 2
+        H, W = np.shape(arr)[0], np.shape(arr)[1]
+        gx, gy = float(gaze[0]), float(gaze[1])
+        rad = max(6, int(_fov_r((H, W), getattr(self, "_depth_law", None) or {})))
+        cx, cy = int(gx * W), int(gy * H)
+        yy, xx = np.mgrid[0:H, 0:W]
+        fov = ((xx - cx) ** 2 + (yy - cy) ** 2) <= rad ** 2
         depth = getattr(self, "_depth_map", None)       # stereo disparity (opt-in); None on the mono path
         _scn = getattr(self, "_scene", None)
         self._last_masks = _scene_masks(_scn) if _scn is not None else []
@@ -2074,6 +2068,15 @@ class VideoStream(LettersFloor):
             _eh_t = float((depth_law or getattr(self, "_depth_law", None))["eye_h"])
             _v_h = float(self.body.v) / max(_eh_t, 1e-6)
             _sc_t.carry(max(_v_h * float(dt or 0.06), 0.0))
+        # ⭐⭐⭐⭐⭐ ГЛАЗ САККАДИРУЕТ ДО ИЗМЕРЕНИЯ, А НЕ ПОСЛЕ НЕГО. Прежде выбор взгляда стоял в
+        # `_track_object`, то есть НА 87% ПУТИ ТИКА (мерено `stage_clock`), а все тяжёлые ступени
+        # читали позу через `self._pose()` — ПРОШЛУЮ. Сетчатка снимала мир в позе, которую глаз
+        # уже покинул, с отставанием в целый толстый тик (691 мс). Причинно это и невозможно:
+        # выбрать, куда смотреть, ПО ИЗМЕРЕНИЮ, которого ещё не сделал, нельзя. Глаз выбирает по
+        # тому, что у него ЕСТЬ, — по перенесённой сцене, — и уже потом мерит там, куда встал.
+        # ⊙ И это первая ступень конвейера: лёгкий ход (вход · надвигание · взгляд) стои́т 13 мс
+        #   и больше не ждёт тяжёлого — он ПРЕФИКС тика, а не его хвост.
+        self._select_gaze(lk)
         # ⊙ ТРИ ПРИЧИНЫ ИЗМЕРИТЬ, И ВСЕ ТРИ — В СОБСТВЕННЫХ ЕДИНИЦАХ ОРГАНА:
         #   ① перенос состарился на СВОЮ ширину (проезд) — дальше он выдумывает;
         #   ② ВЗГЛЯД повернулся больше своей ФОВЕИ — на густой центр упал другой кусок мира;
@@ -2093,8 +2096,7 @@ class VideoStream(LettersFloor):
                     and float(getattr(_sc_t, "_age", 0.0)) < _sc_t._lam_carry
                     and _turn < _fov_frac
                     and _moved < 1.0)
-        if thin:
-            self._select_gaze(lk, full=False)          # fovea + pursuit + nearness (held depth) → the wheel
+        if thin:                                       # взгляд уже выбран выше — рулю есть что читать
             return {"thin": True, "looming": round(float(looming), 2),
                     "n_objects": self._tracker.n_objects}
         self._gaze_at_measure = getattr(self, "_gaze", None)   # ⊙ от него считается поворот
@@ -2121,10 +2123,9 @@ class VideoStream(LettersFloor):
             self.rt._spatial.shift(np.array([dx / w, dy / h]))
         self._prev_frame = lk
         self._world_step(depth_now, dx, dy, frame, lk, nav, rel_thick, semantic)
-        object_id, object_new = None, False
-        # parvo consumes the thin-owned gaze as a snapshot (never moves the fovea from the worker);
-        gaze = self._gaze_frac(np.shape(frame)[:2]) if parvo else None
-        object_id, object_new = self._track_object(lk, gaze=gaze)
+        # ⊙ ВЕЩЬ ПОТРЕБЛЯЕТ ВЗГЛЯД, А НЕ ВЫБИРАЕТ ЕГО. Двух писателей позы больше нет: глаз встал
+        #   в начале тика, здесь читается его поза — и на ветке `parvo` это было верно и раньше.
+        object_id, object_new = self._track_object(lk, self._gaze_frac(np.shape(frame)[:2]))
         if object_new and object_id is not None and object_id > 0:   # a new object (not the first seen)
             self.rt._appraise_and_apply(0.0, novelty=1.0)
         expected, expected_conf = (self.rt.vision_concepts.next_after(self._prev_parvo)

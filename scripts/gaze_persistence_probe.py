@@ -59,7 +59,7 @@ def main():
                 vs._gaze = None                       # нечего преследовать — множитель не строится
             if kill == "туннель":
                 vs.body.pace = 0.0                      # туннель ∝ 1/скорость: на нуле он раскрыт
-            gx, gy, _fov, _g, _H, _W = vs._select_gaze(im)
+            gx, gy, _g, _H, _W = vs._select_gaze(im)   # ⊙ круг фовеи строит тот, кому он нужен
             if gaze is not None:
                 rows.append((float(np.hypot(gx - gaze[0], gy - gaze[1])), gy))
             gaze = (gx, gy)
