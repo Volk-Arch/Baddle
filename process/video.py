@@ -104,7 +104,7 @@ def _onto_wide(arr, law_n, law_w, hw_w, order: int = 1):
 
 
 def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=None,
-                      verge=None, h_rel=None):
+                      verge=None):
     """ЗАРАБОТАННАЯ ГЛУБИНА — два источника, построенные из РАЗНОГО, сложенные точностью."""
     from adapters.phase_visual import baseline, eye_h, horizon_frac, focal_px
     import torch
@@ -118,19 +118,6 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=N
     _hrow0 = float(os.environ.get("BADDLE_HOR_SD_RAD") or 4.7e-3) * focal_px()
     _sig_pl0 = ((baseline() * _hrow0 / max(eye_h(), 1e-6))
                 * (_hrow0 / dy.clamp_min(1e-6)).clamp_min(1.0))
-    # ⭐⭐⭐⭐⭐ У ПЛОСКОСТИ ОШИБОК ДВЕ, А СМОДЕЛИРОВАНА БЫЛА ОДНА. `d = b·(y − y₀)/h`: ошибка
-    # ГОРИЗОНТА учтена множителем `(y − y₀)`, ошибка ВЫСОТЫ ГЛАЗА не учтена вовсе — а она
-    # относительна и входит в `d` НАПРЯМУЮ: `σ_d/d = σ_h/h`. Мерено 08-27: объявлено 1.5 м против
-    # геометрических 2.63, то есть 75%, — и всё это время плоскость входила в сшивку с точностью
-    # ГЕОМЕТРИИ. Отсюда 99.7% дисперсии `q` ниже горизонта, объяснённые ОДНИМ объявленным профилем.
-    # ⊙ ЭМЕРДЖЕНТНО, А НЕ ВВЕДЕНО: у найденной земли `q = b·(tan θy − tan θ₀)`, и `b` есть в
-    #   точности `h_истинная / h_объявленная`. Отклонение наклона от ЕДИНИЦЫ И ЕСТЬ относительная
-    #   ошибка высоты; орган меряет её каждый кадр и до сих пор не доводил до веса.
-    # ⚠ Закон «найденную землю каналу не отдавать» НЕ нарушен: наружу идёт ШИРИНА, а не значение.
-    #   Ширина ничего не изготавливает — только расширяет незнание, и петлю замкнуть не может.
-    if h_rel is not None and float(h_rel) > 0.0:
-        _d_pl_mag = baseline() * dy.clamp_min(0.0) / max(eye_h(), 1e-6)
-        _sig_pl0 = torch.sqrt(_sig_pl0 ** 2 + (_d_pl_mag * float(h_rel)) ** 2)
     _prior = _d_floor
     if os.environ.get("BADDLE_PRIOR") == "plane":
         verge = None
@@ -171,10 +158,20 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=N
     floor = torch.as_tensor(_fl, device=_dev)
     # ⚠ Пороги ниже — не выбраны, а ИЗМЕРЕНЫ: 0.48 px это ошибка фазы в верхней десятине по
     p_st = (coh / coh.max().clamp_min(1e-9)) ** 2 / (phase_noise_px() ** 2)
-    sig_pl = _sig_pl0
-    p_pl = torch.where(floor, 1.0 / sig_pl.clamp_min(1e-6) ** 2, torch.zeros_like(sig_pl))
-    _den = p_st + p_pl
-    _num = p_st * d_st + p_pl * d_pl
+    # ⊗⊗⊗⊗ ПЛОСКОСТЬ ВЫШЛА ИЗ СШИВКИ ДАЛЬНОСТИ (08-27). Она входила сюда третьим свидетелем с
+    # весом `1/σ_пл²`, но она НЕ ИЗМЕРЕНИЕ — она КОНТРАКТ МИРА: `d = b·(y − y₀)/h`, где `h`
+    # объявлено, а не померено. Дом уже запрещал возвращать в канал НАЙДЕННУЮ землю («значение
+    # замыкает петлю», дальность сцены 100.3%), но запрет был сформулирован по ИСТОЧНИКУ числа, а
+    # не по его РОЛИ — и объявленная входила свободно, будучи тем же самым.
+    # ⊙ И у человека такого свидетеля нет: приор земли у него есть (Гибсон), но это приор на
+    #   СТРУКТУРУ СЦЕНЫ, а не сенсор с калиброванной σ, вливающийся в глубину на уровне пикселя;
+    #   и своей высоты глаза он не знает объявленной константой — он её ОЦЕНИВАЕТ.
+    # ⇒ канал меряет только то, что МЕРИТ. Плоскость живёт этажом выше, КУСКАМИ ПОВЕРХНОСТИ,
+    #   находится из самой Ψ и туда же читается — петля не замыкается, потому что канал её не видит.
+    # ⚠ Цена названа заранее и мерена дóма: под колёсами плоскость давала 0.19 px против 1.21 у
+    #   фазы. Ближняя дорога обязана просесть, и это не аргумент против, а цена.
+    _den = p_st
+    _num = p_st * d_st
     if witness is not None:
         d_pr, coh_pr, b_pr = witness
         _kp = float(baseline()) / max(abs(float(b_pr)), 1e-9)
@@ -191,9 +188,9 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=N
     # поклеточно говорят, какой свидетель здесь главный, и до 08-27 это знание умирало здесь: ниже
     # по тракту «это пол?» выводилось ЗАНОВО ЧЕТЫРЕЖДЫ, а `nan` означал сразу четыре разных
     # молчания. Ни `d`, ни `sig_all` не меняются — добавляется ТОЛЬКО подпись.
-    from process.vision_core import SRC_STEREO, SRC_PLANE, SRC_PARALLAX
-    _w = [p_st, p_pl] + ([p_pr] if witness is not None else [])
-    _code = torch.tensor([SRC_STEREO, SRC_PLANE, SRC_PARALLAX][:len(_w)],
+    from process.vision_core import SRC_STEREO, SRC_PARALLAX
+    _w = [p_st] + ([p_pr] if witness is not None else [])
+    _code = torch.tensor([SRC_STEREO, SRC_PARALLAX][:len(_w)],
                          dtype=torch.uint8, device=_dev)
     _src = _code[torch.stack(_w, 0).argmax(0)]
     return (d.cpu().numpy(), sig_all.cpu().numpy(), _fg_d, _fg_s, _src.cpu().numpy())

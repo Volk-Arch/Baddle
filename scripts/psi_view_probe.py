@@ -130,6 +130,8 @@ def main() -> int:
         ("10  floor — пол", _paint(psi.floor, "bool")),
         ("11  sky — небо", _paint(psi.sky, "bool")),
         ("12  brk — обрыв", _paint(psi.brk, "bool")),
+        ("14  КУСКИ поверхности — предсказание", _paint(psi.q_model)),
+        ("15  σ куска (невязка предсказания)", _paint(psi.q_model_sigma)),
         ("13  flow — ход", _paint(psi.flow) if psi.flow is not None
          else np.full(psi.q.shape + (3,), _NODATA, np.uint8)),
     ]

@@ -22,9 +22,11 @@ import math
 import numpy as np
 
 from process.retina_ops import (earned_q, fovea_deg, focal_px, own_error, gather_angles,
-                                q_per_px, retina_angles, surface_break, _floor_q_rows)
+                                q_per_px, retina_angles, surface_break)
 
 #: ЧЕМ ОТВЕЧЕНА ДАЛЬНОСТЬ. Ноль есть «нет ответа», и он ОДИН, а не четыре разных молчания.
+#: ⊙ `SRC_PLANE` — НАЙДЕННАЯ поверхность, а не объявленный контракт мира: канал плоскости не видит
+#:   вовсе, куски находятся из самой Ψ и читаются этажом выше. Петля разомкнута по построению.
 SRC_NONE, SRC_STEREO, SRC_PLANE, SRC_PARALLAX, SRC_CARRIED = 0, 1, 2, 3, 4
 #: ЧЕМ ОТВЕЧЕН ВИД. Периферия дальности не даёт — за краем бинокулярной зоны стерео не существует.
 VIEW_NONE, VIEW_SHARP, VIEW_WIDE = 0, 1, 2
@@ -265,6 +267,23 @@ class Psi:
                                  self.src_view).astype(np.uint8)
         self.fig = np.where(said, fig, self.fig)
         self.fig_sigma = np.where(said, fig_sigma, self.fig_sigma)
+        self._read = {}
+        # ⭐ ГДЕ КАНАЛ МОЛЧИТ, ОТВЕЧАЕТ НАЙДЕННАЯ ПОВЕРХНОСТЬ — И ГОВОРИТ ОБ ЭТОМ В ПАСПОРТЕ.
+        # Плоскость вышла из сшивки канала (она контракт, а не измерение), но там, где стерео
+        # молчит — гладкая даль, ровный асфальт, — ответ у клетки всё же есть: её кусок его
+        # предсказывает. Это ЧТЕНИЕ этажом выше, а не свидетель внутри канала, поэтому петля не
+        # замыкается: канал плоскости не видит.
+        # ⚠ Заполняется ТОЛЬКО там, где клетка ВИДИТ: выдумывать дальность направлению, которого
+        #   не наблюдаешь, — это уже не предсказание поверхности, а сочинение мира.
+        _pred, _psig, _ = self.surfaces()
+        if _pred is not None:
+            _fill = (~np.isfinite(self.q) & np.isfinite(_pred)
+                     & (self.src_view != VIEW_NONE))
+            if _fill.any():
+                self.q = np.where(_fill, _pred, self.q)
+                self.sigma = np.where(_fill, _psig, self.sigma)
+                self.sigma_m = np.where(_fill, _psig, self.sigma_m)
+                self.src_q = np.where(_fill, np.uint8(SRC_PLANE), self.src_q).astype(np.uint8)
         if self.act is not None:
             self.act.age = 0.0
         self._read = {}
@@ -535,17 +554,8 @@ def evidence(psi: Psi, left, right, wide, act: Act, verge=None, witness=None):
     law = act.sharp.law
     ty, tx = psi.th_y, psi.th_x
     n = (len(ty), len(tx))
-    # ⊙ ЧЕСТНАЯ ШИРИНА ОБЪЯВЛЕННОЙ ПЛОСКОСТИ — ИЗ СВОЕГО ЖЕ ЗАМЕРА ПРОШЛОГО КАДРА: у найденной
-    #   земли наклон обязан быть ЕДИНИЦЕЙ, и его отклонение есть относительная ошибка высоты глаза.
-    #   Нет ещё ни одного замера — ширина НЕ ОБЪЯВЛЯЕТСЯ ВОВСЕ, а не подставляется правдоподобной.
-    _fit = psi.floor_fit if psi.q is not None else None
-    _h_rel = None
-    if _fit is not None and np.isfinite(_fit[1]):
-        _h_rel = abs(float(_fit[1]) - 1.0)
-        if np.isfinite(_fit[2]):
-            _h_rel = float(np.hypot(_h_rel, float(_fit[2])))   # ⊕ своя ошибка самой подгонки
     got = _earned_disparity(np.asarray(left), np.asarray(right), with_conf=True,
-                            verge=verge, witness=witness, h_rel=_h_rel)
+                            verge=verge, witness=witness)
     if got is None:
         blank = np.full(n, np.nan)
         _v, _sv, _rv = _view_on_angles(psi, left, wide, act)
@@ -560,7 +570,16 @@ def evidence(psi: Psi, left, right, wide, act: Act, verge=None, witness=None):
     kq = q_per_px(np.shape(q_src)[1])
     q = gather_angles(q_src, law, ty, tx,
                       weight=1.0 / np.maximum(np.asarray(sq_src, float), 1e-6) ** 2,
-                      prior=_floor_q_rows(np.shape(q_src)[0], np.shape(q_src)[1], law),
+                      # ⊗⊗⊗⊗ ОБЪЯВЛЕННОГО ПРОФИЛЯ ПОЛА ЗДЕСЬ БОЛЬШЕ НЕТ. Он стоял ПРИОРОМ
+                      # популяции: остаток брался ОТ него и он же возвращался обратно — то есть
+                      # контракт мира входил в дальность и после того, как его вынесли из сшивки.
+                      # ⊗ И он ПОДТВЕРЖДАЛ САМ СЕБЯ: с ним найденная земля давала наклон 1.000,
+                      #   без него — 0.754, что в точности равно исторически записанному
+                      #   0.760 ± 0.070. «Ровно единица» была не измерением, а эхом приора.
+                      # ⊙ Популяция теперь стои́т вокруг СВОЕЙ МЕДИАНЫ (`gather_angles` умеет это
+                      #   сам), и `honesty` вне пола — колонка, которую гейт и судит, — от этого
+                      #   выигрывает: σ 0.6350 → 0.6403 при сопернике 0.6365 → 0.6315.
+                      prior=None,
                       tune=(0.5 / max(_SF)) * kq, span=(0.5 / min(_SF)) * kq)
     sm = _sample_angles(np.asarray(sq_src, float), law, ty, tx)
     _m = float(np.nanmedian(sm)) if np.isfinite(sm).any() else 0.0
