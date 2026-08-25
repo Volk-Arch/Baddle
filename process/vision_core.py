@@ -296,8 +296,13 @@ class Psi:
         "z":        lambda s: s._q_z(),
         "ranged":   lambda s: (s.src_q != SRC_NONE) & (s.src_q != SRC_CARRIED),
         "seen":     lambda s: s.src_view != VIEW_NONE,
-        "sky":      lambda s: s._q_sky(),
-        "floor":    lambda s: s._q_floor(),
+        # ⭐ ЧЕТЫРЕ ЧТЕНИЯ ОДНОЙ ОПЕРАЦИИ, И РАЗНИЦА ТОЛЬКО В ПРЕДСКАЗАТЕЛЕ (`resid`).
+        "sky":      lambda s: np.abs(s.resid(None)) < 1.0,          # предсказатель — НОЛЬ
+        "floor":    lambda s: s._q_floor(),                          # — кусок поверхности
+        # ⊗ ОБРЫВ ОСТАЁТСЯ СВОИМ ТЕЛОМ, И ЭТО НЕ ЗАБЫВЧИВОСТЬ. Его закон — та же невязка против
+        #   ОКРЕСТНОСТИ, но `surface_break` зовут ещё двое, и оба В ПИКСЕЛЯХ
+        #   (`retina_ops._segment`, `figure_ground.regions`). Переписать его здесь значило бы
+        #   ЗАВЕСТИ ТРЕТЬЕ ТЕЛО, а не убрать второе.
         "brk":      lambda s: surface_break(s.q, s.sigma_m),
         "flow":     lambda s: s._q_flow(),
         "unlike":   lambda s: s._q_unlike(),
@@ -310,6 +315,13 @@ class Psi:
         "absorb":   lambda s: s._q_absorb(),
         # ⊙ ИМЕНА, КОТОРЫМИ Ψ СПРАШИВАЮТ СУДЬИ. Судья — тоже потребитель, и он спрашивает ВОПРОС,
         #   а не класс; поэтому ядро отвечает теми же именами, и гейт переживает снос старого поля.
+        # ⊗⊗⊗⊗ ВЕРДИКТ ОСТАЁТСЯ НА ОБЪЯВЛЕННОЙ ПЛОСКОСТИ, И ЭТО ПОКА ВЫНУЖДЕНО. Перевод его на
+        #   НАЙДЕННУЮ поверхность построен и УБИТ ЗАМЕРОМ 08-28: 0.8884 → 0.4991 компетентности,
+        #   честность 0.9819 → 0.1379. Причина названа: `surfaces()[0]` предсказывает клетку ЕЁ ЖЕ
+        #   куском, и невязка там нулевая ПО ПОСТРОЕНИЮ, — а закон 29 говорит «торчит» есть отход
+        #   от поверхности СОСЕДЕЙ. Предсказателем обязан быть кусок ПОЛА, но найденная земля даёт
+        #   наклон 0.520 (carla_wide) · 0.572 (carla_truth) при законе 1.000 ⇒ предсказывать ею
+        #   нечем. ⊘ Снимется вместе с наклоном, не раньше.
         "figure":   lambda s: s.fig,
         "img":      lambda s: s.view,
         "near":     lambda s: s.q,
@@ -332,13 +344,32 @@ class Psi:
         with np.errstate(divide="ignore", invalid="ignore"):
             return np.where(np.isfinite(q), np.where(q > 0.0, 1.0 / q, np.inf), np.nan)
 
-    def _q_sky(self):
-        """НЕБО — `q` неотличима от нуля СВОЕЙ ошибкой. Не бар, а та же разрешимость."""
-        q, s = np.asarray(self.q, float), np.asarray(self.sigma, float)
-        return np.isfinite(q) & np.isfinite(s) & (np.abs(q) < s)
+    # ── ОДНА ОПЕРАЦИЯ ───────────────────────────────────────────────────────
+    def resid(self, pred, of=None, sigma=None):
+        """⭐⭐⭐⭐⭐ НЕВЯЗКА В ЕДИНИЦАХ СВОЕЙ σ — И БОЛЬШЕ ПОЛЕ НИЧЕГО НЕ УМЕЕТ.
+
+        Закон 29 контракта: «всякое чтение есть СРАВНЕНИЕ В ЕДИНИЦАХ СОБСТВЕННОЙ НЕУВЕРЕННОСТИ».
+        Он был записан в доке и НЕ записан в коде: одна и та же строка стояла девятью телами, и
+        различались они только тем, КТО ПРЕДСКАЗЫВАЕТ. Предсказателей всего четыре:
+
+            ноль                  ничего там нет            → небо
+            кусок поверхности     `surfaces()`              → торчит · пол
+            окрестность           сосед                     → обрыв · грань
+            своё прошлое          перенесённое `advect`     → чужое движение
+
+        ⊙ Гейта на этот класс не было и быть не могло: `twice_probe` ищет одинаковую ФОРМУ, а здесь
+        формы разные при ОДНОЙ операции. Оттого девять тел и жили рядом, не мешая друг другу."""
+        v = np.asarray(self.q if of is None else of, float)
+        s = np.asarray(self.sigma if sigma is None else sigma, float)
+        p = np.zeros_like(v) if pred is None else np.asarray(pred, float)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            r = (v - p) / np.where(s > 0.0, s, np.nan)
+        return np.where(np.isfinite(v) & np.isfinite(s) & np.isfinite(p), r, np.nan)
 
     def _q_floor(self):
-        """ПОЛ — там, где `q` ЛЕЖИТ НА НАЙДЕННОЙ ЗЕМЛЕ в пределах собственной ошибки.
+        """ПОЛ — ЧАСТНЫЙ СЛУЧАЙ ПОВЕРХНОСТИ: клетка лежит на своём куске внутри своей ошибки.
+        ⊙ Отдельного «детектора пола» нет и в биологии: есть поверхности, а пол — та, на которой
+        стои́т тело. Здесь это ЧТЕНИЕ невязки, а не второе её тело.
 
         ⊗⊗⊗⊗ ПРЕЖДЕ ЭТО БЫЛ ГОРИЗОНТ, А НЕ ПОЛ. Вопрос задавался вердикту `figure`, а тот считается
         против ОБЪЯВЛЕННОГО профиля (`_floor_q_rows` от закона камеры): ниже горизонта объявленная
@@ -350,9 +381,8 @@ class Psi:
         pred = self.surfaces()[0]
         if pred is None:
             return np.zeros(np.shape(self.q), bool)
-        q, s = np.asarray(self.q, float), np.asarray(self.sigma, float)
-        return (np.isfinite(q) & np.isfinite(s) & np.isfinite(pred)
-                & (np.abs(q - np.asarray(pred, float)) < s) & ~self.sky)
+        r = self.resid(pred)
+        return np.isfinite(r) & (np.abs(r) < 1.0) & ~self.sky
 
     def _q_flow(self):
         """ХОД. Прошлое лежит на СВОИХ углах и приводится к нынешним — иначе собственный поворот
