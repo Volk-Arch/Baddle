@@ -167,22 +167,6 @@ class DriveRun(_RunBase):
         self.duration_s = float(duration_s) if duration_s else None
         self._reverse_left = 0.0     # world-u still to back out of a dead-end (0 = driving forward)
 
-    def _plan_reverse(self, cap: float = 3.0) -> float:
-        """Look behind ONCE and set the exit target — how far to back. Igor: you can't look both ways
-        at once, so the manoeuvre builds a point to reach, then backs to it (no forward/rear flip each
-        tick). Rear open → back a bounded distance, then re-check forward; rear also blocked → 0 (truly
-        stuck, don't reverse into a wall). The world already painted depth_back on the look behind."""
-        # ⊗⊗⊗⊗ СЗАДИ СУДИТ ТО ЖЕ ПОЛЕ, ЧТО И СПЕРЕДИ. Здесь стоял СТАРЫЙ орган
-        # (`AffordanceField`), переживший переезд поля в координаты глаза 08-04: вперёд решал
-        # `EyeField` с мерянным горизонтом, назад — прежняя геометрия со своей сеткой. Два закона
-        # на ОДИН вопрос «свободно ли», и расходились бы они молча — оба отвечают строкой `block`.
-        # ⊙ Правило проекта: запасных путей не держим; орган, который нельзя звать, однажды позовут.
-        # ⊗⊗⊗⊗ ЗАДНЕЕ ПОЛЕ СНЕСЕНО ВМЕСТЕ С ПЕРЕДНИМ (08-27). Оно строило `EyeField` из карты
-        # глубины заднего вида — то есть ВТОРОЕ поле по второму пути, — а поля доступности внутри
-        # зрения больше нет вовсе: план есть этаж ВОЖДЕНИЯ и будет собран из вопросов к Ψ.
-        # ⊙ Запасных путей не держим: спросить нечем — значит задний ход НЕ планируется, и это
-        #   говорится вслух, а не подменяется правдоподобным нулём с видом ответа.
-        return 0.0
 
     def _retina_h(self) -> int:
         return self.world.h
@@ -224,17 +208,17 @@ class DriveRun(_RunBase):
                 # transient geometry read mid-corner (the road swinging away) isn't a wall — the car is
                 # still MOVING through it; a wall stops you. So «blocked AND stopped» = time to reverse.
                 stalled = abs(self.world.speed) < 0.12
-                if self._reverse_left <= 0.0 and block == "geometry" and stalled:
-                    self.world.render(back=True)                     # the one look behind
-                    self._reverse_left = self._plan_reverse()        # → exit target (0 if rear blocked too)
+                # ⊗ ЗАДНИЙ ХОД СНЯТ ВМЕСТЕ СО СВОИМ ПОЛЕМ (08-27). `_plan_reverse` строил ВТОРОЕ
+                #   поле по второму пути; поля доступности внутри зрения больше нет, и вопрос
+                #   «свободно ли позади» задать нечем. Он вернётся этажом ВОЖДЕНИЯ, из вопросов к
+                #   Ψ, — а пустой сосуд, отдающий ноль с видом ответа, дом держать не даёт.
                 if self._reverse_left > 0.0:
                     frame = self.world.render(back=True)             # eye turned around while backing
                     self.world.step(step_dt, steer=steer, throttle=0.0, reverse=True)
                     self._reverse_left -= abs(self.world.speed) * step_dt * 2.6
                     self.world.take_hits()                           # drain the latch (no forward crash while backing)
                     trace = self.rt.feed_video_frame(
-                        frame, semantic=self.world.semantic_back,
-                        nav=0.0, depth_law=self.world.depth_law(),
+                        frame, semantic=self.world.semantic_back, depth_law=self.world.depth_law(),
                         skip_recall=True, dt=step_dt)
                     m = trace.get("motor") or {}
                     steer = float(m.get("steer", 0.0)); throttle = 0.0   # the rear field steers the retreat
@@ -262,9 +246,7 @@ class DriveRun(_RunBase):
                              if float(getattr(self.world, "wide_deg", 0.0)) > 0.0 else None)
                     crashed, crash_speed, crash_kinds = self.world.take_hits()
                     trace = self.rt.feed_video_frame(
-                        frame, frame_right=right,
-                        semantic=self.world.semantic,     # the sandbox teacher layer (real camera: None)
-                        nav=self.world.nav_hint(),        # знаки/навигатор — дорога за пределами взгляда
+                        frame, frame_right=right,     # the sandbox teacher layer (real camera: None)        # знаки/навигатор — дорога за пределами взгляда
                         depth_law=self.world.depth_law(),  # sensor contract (nearness law + design pace)
                         frame_wide=_wide,
                         wide_law=(self.world.wide_law() if _wide is not None else None),
@@ -477,7 +459,6 @@ class FreeRun(_RunBase):
                 hits_head, crashed, crash_speed, crash_kinds = self.ring.hits_since(hits_head)
                 trace = self.rt.feed_video_frame(
                     slot["retina"],
-                    nav=float(slot["meta"][S_NAV]),
                     depth_law=self.ring.depth_law(slot["meta"]),   # ⊙ поза глаза — из меты КАДРА
                     crashed=crashed, crash_speed=crash_speed, crash_kinds=crash_kinds,
                     skip_recall=True, dt=dt)
@@ -586,8 +567,7 @@ class FreeRun(_RunBase):
                 # depth=None on purpose: mono-parvo rides the thin ticks' live GT depth (feed_frame
                 # never blanks it on a parvo tick); the eyes pair EARNS depth via disparity here.
                 self.rt.feed_video_frame(
-                    frame, frame_right=frame_right, depth=None,
-                    semantic=sem, nav=float(slot["meta"][S_NAV]),
+                    frame, frame_right=frame_right, depth=None, nav=float(slot["meta"][S_NAV]),
                     depth_law=self.ring.depth_law(slot["meta"]),   # ⊙ поза глаза — из меты КАДРА
                     skip_recall=True, dt=dt, parvo=True)
                 proc = time.perf_counter() - t_tick

@@ -3613,8 +3613,10 @@ class SensorsMixin:
         _PImg.fromarray(mosaic).save(buf, "PNG")
         return "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode()
 
-    def feed_video_frame(self, frame, focus=None, frame_right=None, semantic=None,
-                         nav=0.0, depth_law=None, crashed=False, crash_speed=0.0, crash_kinds=0,
+    # ⊗ `semantic` и `nav` СНЯТЫ (08-27): их единственным потребителем был `_world_step` —
+    #   учитель меток и подсказка навигатора кормили поле доступности, — а его больше нет. Это
+    #   входы ЭТАЖЕЙ (распознавания и вождения), и вернутся они туда, где их спрашивают.
+    def feed_video_frame(self, frame, focus=None, frame_right=None, depth_law=None, crashed=False, crash_speed=0.0, crash_kinds=0,
                          # ⊗⊗⊗⊗ `g_lat`/`g_lon` СТОЯЛИ ЗДЕСЬ И УБРАНЫ 08-25. Тело приезжает СВОИМ
                          # ЗАКОНОМ (`depth_law`), тем же, каким уже приезжали живая поза глаза и
                          # живая высота, и по той же причине: это факты ЭТОГО МИГА, и разъехаться
@@ -3848,8 +3850,8 @@ class SensorsMixin:
                 swallowed()
         # ⊙ ТЕЛО ЕДЕТ В ТРАКТ СВОИМ ЗАКОНОМ: перегрузка и рыскание лежат в `depth_law` рядом с
         # позой глаза, потому что все они суть факты ЭТОГО МИГА. Второго имени у них не заводится.
-        trace = vs.feed_frame(frame, frame_right=frame_right, semantic=semantic,
-                              nav=nav, depth_law=depth_law, dt=dt, parvo=parvo,
+        trace = vs.feed_frame(frame, frame_right=frame_right,
+                              depth_law=depth_law, dt=dt, parvo=parvo,
                               frame_wide=frame_wide, wide_law=wide_law)
         trace["stereo"] = getattr(vs, "_depth_map", None) is not None   # depth is live (ground-truth channel
         #                                                                 or a right-eye frame's disparity)

@@ -425,6 +425,15 @@ class Psi:
         return -np.log1p(-e)
 
     def surfaces(self, block: int = 8):
+        """Обёртка КЭША: сам расчёт — в `_surfaces`. Куски — самый дорогой вопрос к Ψ, и его
+        спрашивают пятеро (`floor` · `q_model` · его σ · `floor_fit` · заполнение молчания); без
+        кэша он считался ПЯТЬ раз за тик, и `redundancy_probe` поймал это как 45% → 85%."""
+        got = self._read.get("surfaces")
+        if got is None:
+            got = self._read["surfaces"] = self._surfaces(block)
+        return got
+
+    def _surfaces(self, block: int = 8):
         """КУСКИ ПОВЕРХНОСТИ — и ПОЛ ЕСТЬ ЧАСТНЫЙ СЛУЧАЙ, а не отдельный орган.
         → (предсказание по клеткам, его σ, (смещение, наклон, ошибка наклона) у ПОЛА)
 

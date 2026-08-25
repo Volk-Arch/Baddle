@@ -1050,10 +1050,7 @@ class VideoStream(LettersFloor):
         self._last_texture = None         # the foveal object's V1→V2 surface texture (the surface facet)
         self._shape_conf = 0.0            # running recognition confidence (the «earns it» read)
         self._shape_teacher_w = 1.0       # teacher-decay: 1 = leans on naming/DINO, →0 as shapes are learned
-        from process.learned_semantic import LearnedSemantic
-        self._learned_sem = LearnedSemantic(grid=8)
         self._sem_teacher_w = 1.0         # exposed maturation read: 1 = pure teacher, →0 as the eye earns it
-        self._use_learned_sem = True      # toggle: field reads the LEARNED layer once mature (else pure teacher)
         self._last_label = None           # что субстрат узнал в предмете ЭТОГО тика (показ читает)
         self._last_frame_arr = None
         self._coherence_map = None        # MT motion-coherence layer — bright on a motion-defined form (reading)
@@ -1749,9 +1746,11 @@ class VideoStream(LettersFloor):
         # ⇒ дальность у субстрата ровно одна — заработанная парой (`_earn_depth_step`), и если пары
         return _dt_b, lk, rel
 
-    def feed_frame(self, frame, frame_right=None, semantic=None, nav: float = 0.0,
-                   depth_law=None, dt: float = 0.18, parvo: bool = False,
-                   frame_wide=None, wide_law=None) -> dict:
+    def feed_frame(self, frame, frame_right=None, depth_law=None, dt: float = 0.18,
+                   parvo: bool = False, frame_wide=None, wide_law=None) -> dict:
+        # ⊗ `semantic` и `nav` СНЯТЫ: их читал `_world_step`, которого больше нет. Учитель
+        #   меток и подсказка навигатора — вход ЭТАЖА, а не сетчатки; вернутся туда,
+        #   где их спрашивают, а не будут ездить мимо всех как мёртвый параметр.
         """One stream tick — perceive a frame (saccade + recognise + loop), then judge it against the
         TEMPORAL prediction. The cross-frame followed_by lives HERE, not in feed_image: предсказали
         следующий фокус → увидели → ошибка. A focus the wave didn't expect (cut, cyclist) spikes
