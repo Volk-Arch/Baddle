@@ -160,11 +160,10 @@ class DriveRun(_RunBase):
         self.eyes = bool(eyes)
         self.world = world
         self.frame_dt = float(frame_dt)
-        # FAST-THIN cadence (мозжечок): the loop ticks every thin_dt (gaze+looming+motor only, ~20-35ms)
-        # and runs the FULL perception every k-th tick so the thick cadence stays exactly frame_dt.
-        # None/0 → single-cadence (every tick thick), the pre-split behaviour.
+        # ⊙ ШАГ ЦИКЛА, А НЕ РИТМ ВОСПРИЯТИЯ. `thin_dt` задаёт, как часто крутится петля; ЧТО
+        # тракт успевает на этом шаге, решает он сам достаточностью (08-26) и говорит в следе.
+        # ⊗ `thick_every` снят вместе с последним расписанием у зовущего.
         self.thin_dt = float(thin_dt) if thin_dt else None
-        self.thick_every = max(1, round(self.frame_dt / self.thin_dt)) if self.thin_dt else 1
         self.duration_s = float(duration_s) if duration_s else None
         self._reverse_left = 0.0     # world-u still to back out of a dead-end (0 = driving forward)
 
@@ -218,7 +217,6 @@ class DriveRun(_RunBase):
             while not self.stop_event.is_set():
                 if self.duration_s is not None and self.sim_time >= self.duration_s:
                     break
-                thick = (i % self.thick_every == 0)
                 t0 = time.perf_counter()
                 # REVERSE RÉGIME — forward is a geometric dead-end (block=geometry: a wall, not a red).
                 # Igor: you can't look both ways at once, so build the exit target from ONE look behind,
@@ -257,14 +255,24 @@ class DriveRun(_RunBase):
                     self.world.look(look, 0.0)
                     self.world.sway(sway)
                     self.world.step(step_dt, steer=steer, throttle=throttle)
-                    right = self.world.render_right() if (self.eyes and thick) else None
+                    # ⊗ РАСПИСАНИЕ У ЗОВУЩЕГО СНЯТО. Второй глаз шёл `if (self.eyes and thick)` —
+                    # то же удержание, что держали пробы: осмысленное, пока тракту ГОВОРИЛИ `thin`,
+                    # и вредное с 08-26, когда он решает достаточностью и просит мерить почти
+                    # всегда. Пара глаз — анатомия, а не бюджет: она подаётся КАЖДЫЙ тик.
+                    right = self.world.render_right() if self.eyes else None
                     frame = self.world.render()
+                    # ⊙ ПЕРИФЕРИЯ ДОХОДИТ ДО ТРАКТА. Была построена, включалась одной пробой и в
+                    # прод не подавалась вовсе — механизм есть, путь до него не доходит.
+                    _wide = (self.world.render_wide()[0]
+                             if float(getattr(self.world, "wide_deg", 0.0)) > 0.0 else None)
                     crashed, crash_speed, crash_kinds = self.world.take_hits()
                     trace = self.rt.feed_video_frame(
                         frame, frame_right=right,
                         semantic=self.world.semantic,     # the sandbox teacher layer (real camera: None)
                         nav=self.world.nav_hint(),        # знаки/навигатор — дорога за пределами взгляда
                         depth_law=self.world.depth_law(),  # sensor contract (nearness law + design pace)
+                        frame_wide=_wide,
+                        wide_law=(self.world.wide_law() if _wide is not None else None),
                         crashed=crashed, crash_speed=crash_speed,
                         crash_kinds=crash_kinds,
                         offroad=bool(getattr(self.world, "offroad", False)),  # УРОВЕНЬ, не удар
@@ -283,7 +291,7 @@ class DriveRun(_RunBase):
                 self.sim_time += step_dt
                 proc = time.perf_counter() - t0
                 self.proc_ema = proc if self.proc_ema is None else self.proc_ema * 0.9 + proc * 0.1
-                if thick:
+                if not (isinstance(trace, dict) and trace.get("thin")):   # толщину говорит СЛЕД
                     self.proc_thick_ema = (proc if self.proc_thick_ema is None
                                            else self.proc_thick_ema * 0.8 + proc * 0.2)
                 i += 1
@@ -297,7 +305,7 @@ class DriveRun(_RunBase):
         out.update({
             "mode": "lockstep",
             "wall_hz": round(1.0 / proc, 2) if proc else 0.0,
-            "thin_dt": self.thin_dt, "thick_every": self.thick_every,
+            "thin_dt": self.thin_dt,
             "eyes": self.eyes,
             "telemetry": self.world.telemetry(),
         })

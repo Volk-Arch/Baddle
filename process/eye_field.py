@@ -52,6 +52,27 @@ def retina_angles(fovea_deg, step0_deg, ext_l, ext_r, ext_u, ext_d, pose=(0.0, 0
     return th_y + float(pose[0]), th_x + float(pose[1])
 
 
+def world_x(z, th_x):
+    """ПОПЕРЕЧНАЯ КООРДИНАТА КЛЕТКИ — `X = Z·tan θ`, и ЕДИНСТВЕННОЕ её объявление.
+
+    ⊗⊗⊗⊗ ФОРМА СТОЯЛА В ТРЁХ МЕСТАХ И ЛОМАЛАСЬ ВО ВСЕХ ТРЁХ ОДИНАКОВО. Где земля не приходит
+    вовсе (горизонт и выше), `Z = inf`, и произведение даёт `inf·0 = nan` в столбце курса и `±inf`
+    в прочих. Ни то, ни другое не есть точка мира — а поле усредняло их в луч, и план получал
+    точку-nan, на которой `int(nan)` валил построение целиком. При 90° таких клеток мало и обвал
+    случался редко; при 150° он стал каждым кадром.
+    ⊙ ФИЗИКА, А НЕ ЗАЖИМ: у клетки, до которой земля НЕ ДОХОДИТ, поперечной координаты НЕТ.
+    Она возвращается `nan` — и тот, кто её читает, обязан считать такую клетку отсутствующей,
+    а не подставлять число.
+    """
+    _z = np.asarray(z, float)
+    if _z.ndim == 1:
+        _z = _z[:, None]
+    _t = np.tan(np.asarray(th_x, float))[None, :]
+    out = np.full(np.broadcast_shapes(_z.shape, _t.shape), np.nan)
+    np.multiply(_z, _t, out=out, where=np.isfinite(_z))
+    return out
+
+
 class EyeField:
     """Поле, чья сетка есть кадр. Состояние: 0 неизвестно · 1 свободно · 2 занято."""
 
@@ -123,7 +144,7 @@ class EyeField:
         z = getattr(self, "_zg", None)
         if z is None:
             z = self._z_floor[:, None] * np.ones((1, self.state.shape[1]))
-        return (np.asarray(z, float), np.asarray(z, float) * np.tan(self._th_x)[None, :])
+        return np.asarray(z, float), world_x(z, self._th_x)
 
     # ── build ────────────────────────────────────────────────────────────────
     def _medium_step(self, mu, free, v_design, scene, st, occ,
@@ -239,7 +260,7 @@ class EyeField:
         self._cols_w = _cols_w   # ⊙окно: столбцы, которые читает волна; читает `beam`/`flow_th`
         self._th_x_w = self._th_x[_cols_w]
         _zf_w = self._z_floor[_rows_w]
-        _xph = _zf_w[:, None] * np.tan(self._th_x_w)[None, :]
+        _xph = world_x(_zf_w, self._th_x_w)
         self._zf_w = _zf_w   # ⊙окно: дальность строк ВОЛНЫ, высот глаза; читают `beam`, `trajectory`
         self._x_w = _xph     # ⊙окно: поперечная координата клеток волны, высот глаза
         # ⊙ Наклон цели живёт ФАЗОЙ ИСТОЧНИКА, а не добавкой ко времени: задержка `goal_phi` есть
@@ -335,7 +356,7 @@ class EyeField:
         ds_row = _zg * _zg * _dthy
 
         # ── ВИДИМАЯ ДАЛЬ по коридору тела ⇒ предел скорости по Ли
-        x_h = _zg * np.tan(self._th_x)[None, :]   # ⊙ `X = Z·tan θ`, дальность СВОЯ у клетки
+        x_h = world_x(_zg, self._th_x)            # ⊙ дальность СВОЯ у клетки
         corr = np.abs(x_h) < self.body_half * 2.0
         passable = seen & ~occ & ~getattr(self, "_churn", np.zeros_like(seen))
         return _zg, corr, ds_row, mu, occ, passable, st, x_h
@@ -502,6 +523,12 @@ class EyeField:
         zf = getattr(self, "_zf_w", None)
         if w is None or x_w is None or zf is None or np.shape(x_w) != w.shape:
             return None
+        # ⊙ КЛЕТКА БЕЗ МИРОВОЙ КООРДИНАТЫ НЕ ВЕСИТ. Прежде её `nan` уходил в среднее, и весь луч
+        #   становился `nan`; строка, где таких клеток НЕТ ни одной, теперь честно даёт вес ноль,
+        #   и план на ней просто останавливается — тем же условием, что и всегда.
+        _fin = np.isfinite(x_w)
+        w = np.where(_fin, w, 0.0)          # клетка без координаты не весит…
+        x_w = np.where(_fin, x_w, 0.0)      # …и не входит в произведение: `0·nan` тоже nan
         s = w.sum(axis=1)
         den = np.maximum(s, 1e-300)
         mean = (w * x_w).sum(1) / den
