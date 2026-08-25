@@ -95,7 +95,10 @@ def main() -> int:
     # увидеть периферию физически — а она шла в проде. Молчание об этом было тем же классом, что
     # «орган есть, акта нет»: гейт зелен, потому что участок не заходит.
     _wp, _lp = os.path.join(DATA, "frames_wide.npy"), os.path.join(DATA, "wide.npy")
-    wides = np.load(_wp, mmap_mode="r") if os.path.exists(_wp) else None
+    # ⊙окно ЗАМЕРА `HP_WIDE=0` — отнять периферию у ТОЙ ЖЕ записи, чтобы пара прогонов шла
+    #   на одних кадрах. Зажим, а не выключатель: орган остаётся, отнимается вход.
+    wides = (np.load(_wp, mmap_mode="r")
+             if os.path.exists(_wp) and os.environ.get("HP_WIDE", "1") != "0" else None)
     wide_law = None
     if wides is not None and os.path.exists(_lp):
         _f, _ww, _wh = np.load(_lp).tolist()

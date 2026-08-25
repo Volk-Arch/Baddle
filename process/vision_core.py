@@ -372,13 +372,21 @@ class Psi:
         im = self.view
         if im is None or np.ndim(im) != 3:
             return None
-        cc = int(np.argmin(np.abs(self.th_x)))
-        pat = np.asarray(im, float)[-4:, max(cc - 8, 0):cc + 8].reshape(-1, im.shape[2])
-        fin = np.isfinite(pat).all(axis=1)
-        if not fin.any():
+        # ⊗⊗⊗⊗ ОПОРА АДРЕСОВАНА УГЛОМ, А НЕ НОМЕРОМ КЛЕТКИ. `[-4:, cc±8]` значило «пол на 2.8-3.1 м»
+        # при поле до +29° и «пол на 0.90-1.01 м» при поле до +60° — то есть НОМЕР сменил величину,
+        # как только пришла периферия и низ поля стал краем ТЕЛА. Мерено 08-28 парно на одних
+        # кадрах: `unlike` 0.8738 → 0.5399, то есть до случайности.
+        # ⊙ ЗАКОН ТОТ ЖЕ, ЧТО У `_surfaces`, И ВТОРОГО ТЕЛА У НЕГО НЕТ: опора есть ПОЛ ПО КУРСОВОМУ
+        #   СТОЛБЦУ — то, на чём тело стои́т. Ни строк, ни ширины полосы: где тело загораживает низ,
+        #   измерения нет, и маска пропускает такие клетки сама.
+        fl = np.asarray(self.floor, bool)
+        cc = int(np.argmin(np.abs(np.asarray(self.th_x, float))))
+        m = fl[:, cc] & np.isfinite(np.asarray(im, float)[:, cc]).all(axis=-1)
+        if not m.any():
             return None
+        pat = np.asarray(im, float)[m, cc]
         return np.linalg.norm(np.asarray(im, float)
-                              - np.median(pat[fin], axis=0)[None, None, :], axis=2)
+                              - np.median(pat, axis=0)[None, None, :], axis=2)
 
     def _q_regions(self):
         """ОЧЕРТАНИЯ — связность по «торчит», порог от РАЗРЕШИМОСТИ, а не от решётки.
