@@ -77,7 +77,8 @@ _V_DESIGN_H = v_design_h(_EYE_H)       # проектный темп в высо
 #: а тем, чьё это тело.
 EYE_BASELINE_M = 0.064
 _SEM_ROAD = (128, 64, 128)
-_SEM_CROSSWALK = (55, 176, 189)
+#: ⊗ Было (55, 176, 189) — тот же цвет ЗАДОМ НАПЕРЁД: константу подбирали по BGR-массиву.
+_SEM_CROSSWALK = (189, 176, 55)
 _SEM_PED = (220, 20, 60)
 
 #: ⊙⊙⊙⊙ ПЛОТНОСТЬ МИРА — ОДНО ЧИСЛО НА ВЕСЬ ПРОЕКТ. Меняется здесь либо через
@@ -114,6 +115,19 @@ WHEEL_ARM_S = 0.2
 #: по разу на прогон (два сида, ступени школы), и это законно. Поэтому новый мир ВЫТЕСНЯЕТ старый —
 #: свойство движка несёт адаптер, а не каждая проба по отдельности.
 _LIVE: "MetaDriveWorld | None" = None
+
+
+def _rgb_of(sensor, **kw) -> np.ndarray:
+    """ПИКСЕЛИ ОТ СЕНСОРА — В RGB, И ЭТО ЕДИНСТВЕННОЕ МЕСТО, ГДЕ ПОРЯДОК КАНАЛОВ ОБЪЯВЛЕН.
+
+    ⊗⊗⊗⊗ `perceive()` ОТДАЁТ BGR. Это не догадка: `base_camera.get_image` разворачивает массив
+    через `[..., ::-1]` ровно для `mode="rgb"`, а `perceive` возвращает `get_rgb_array_cpu()` как
+    есть. Тракт читал его как RGB, то есть СИНЕЕ КАК КРАСНОЕ, — и цена этому мерена: у объектного
+    этажа грань ЦВЕТА была немой в 100% случаев, а метка пешехода (`_SEM_PED`, Cityscapes в RGB)
+    не совпадала НИ РАЗУ.
+    ⊙ У CARLA тот же вопрос решён явно (`carla_host`: `[:, :, [2, 1, 0]]`) — два мира отдавали
+    РАЗНЫЙ порядок под одним именем, и тракт считал, что порядок один."""
+    return np.asarray(sensor.perceive(**kw), dtype=np.uint8)[..., ::-1]
 
 
 class MetaDriveWorld:
@@ -615,9 +629,8 @@ class MetaDriveWorld:
         зрения, за её краем стерео не существует. Периферия отвечает на «что важно» и «где я»,
         а «докуда» остаётся вопросом острого глаза."""
         eng = self.env.engine
-        rgb = np.asarray(eng.get_sensor("wide").perceive(to_float=False), dtype=np.uint8)
-        sem = self._semantic(np.asarray(eng.get_sensor("wide_sem").perceive(to_float=False),
-                                        dtype=np.uint8))
+        rgb = _rgb_of(eng.get_sensor("wide"), to_float=False)
+        sem = self._semantic(_rgb_of(eng.get_sensor("wide_sem"), to_float=False))
         self.frame_wide = rgb      # ⊙окно: широкий кадр читает тракт зрения (`video._frame_wide`)
                                    # ⊗ `semantic_wide` снята: не читал НИКТО
         return rgb, sem
@@ -648,7 +661,7 @@ class MetaDriveWorld:
         if baseline is not None and abs(float(baseline) - EYE_BASELINE_M) > 1e-9:
             return self.render(eye_shift=float(baseline), rgb_only=True)
         eng = self.env.engine
-        hi = np.asarray(eng.get_sensor("rgb_r").perceive(to_float=False), dtype=np.uint8)
+        hi = _rgb_of(eng.get_sensor("rgb_r"), to_float=False)
         s = self.render_scale
         if s > 1 and hi.shape[0] >= self.h * s:
             return hi[:self.h * s, :self.w * s].reshape(self.h, s, self.w, s, 3).mean((1, 3)) \
@@ -690,7 +703,7 @@ class MetaDriveWorld:
             kw = dict(new_parent_node=self.env.agent.origin,
                       position=(ox + float(self._eye_sway) + float(eye_shift), oy, oz),
                       hpr=((_hpr[0] + 180.0, _hpr[1], _hpr[2]) if back else _hpr))
-        hi = np.asarray(eng.get_sensor("rgb").perceive(to_float=False, **kw), dtype=np.uint8)
+        hi = _rgb_of(eng.get_sensor("rgb"), to_float=False, **kw)
         # ⊗⊗⊗⊗ ВТОРОМУ ГЛАЗУ НУЖЕН ТОЛЬКО RGB, и снятие двух лишних сенсоров есть ВСЯ цена стерео.
         # Диспаритет считается по ТЕКСТУРНОЙ паре (`_earned_disparity(левый, правый)`); семантику и
         # глубину ПРАВОГО глаза не читает никто, а глубина его вдобавок ПЕРЕЗАПИСЫВАЛА `self.depth` —
@@ -701,7 +714,7 @@ class MetaDriveWorld:
         # ⚠ Это не «оптимизация»: третий и второй сенсор ВЫЧИСЛЯЛИСЬ И ВЫБРАСЫВАЛИСЬ.
         sem = dep = None
         if not rgb_only:
-            sem_rgb = np.asarray(eng.get_sensor("sem").perceive(to_float=False, **kw), dtype=np.uint8)
+            sem_rgb = _rgb_of(eng.get_sensor("sem"), to_float=False, **kw)
             # ⊗⊗⊗⊗ ИСТИНА МИРА ПЕРЕВОДИЛАСЬ В «ВЫСОТЫ» СТАРОЙ КОНСТАНТОЙ (1.5), а субстрат живёт
             # НАСТОЯЩЕЙ (2.04) — судья и подсудимый стояли в РАЗНЫХ ЕДИНИЦАХ, и всякое сравнение
             # между ними несло 36% масштаба. Мерено 08-23 тремя способами: единица истины 1.500
