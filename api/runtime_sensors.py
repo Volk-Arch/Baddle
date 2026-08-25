@@ -681,7 +681,7 @@ class SensorsMixin:
         нынешний взгляд измерил вердикт и тот НЕ ОТЛИЧИМ ОТ НУЛЯ своей же ошибкой
         (`figure < σ_фиг` — та же разрешимость, которой дом судит всё)."""
         import numpy as _np
-        from process.scene import _regrid
+        from process.vision_core import _regrid
         _ty, _tx = getattr(sc, "th_y", None), getattr(sc, "th_x", None)
         _q = getattr(sc, "q", None)
         if _ty is None or _q is None:
@@ -4093,10 +4093,10 @@ class SensorsMixin:
                 _look = float(_np.clip(_np.degrees(_om3 * _tau3), -0.5 * _fov3, 0.5 * _fov3))
         # ⊙ СОСТОЯНИЯ ПОВОРОТА ГОЛОВЫ ЗДЕСЬ НЕТ: упреждение считается заново каждый тик и на прямой
         # равно нулю само. Позу объявляет закон (`heading_frac`) — второго имени у величины не заводим.
-        from process.eye_field import BODY_HALF_M as _BH4
+        from process.body import BODY_HALF_M as _BH4
         _sway = _sway_frac = _look_frac = 0.0
         if _lw3 and _vms > 0.0:
-            from process.eye_field import sway_amplitude as _swamp
+            from process.body import sway_amplitude as _swamp
             _amp4 = _swamp(_vms)             # размах = база глаз, мерено развёрткой
             if self._head_flip:              # опора параллакса сменилась — голова идёт на другую сторону
                 self._head_side = -int(self._head_side or 1)

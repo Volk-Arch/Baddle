@@ -626,41 +626,15 @@ def _cell_edges(law, th_y, th_x, hw):
 
 
 def _scene_for(depth=None, law=None, image=None, noise=None, scene=None):
-    """СЦЕНА, НА КОТОРОЙ ЖИВУТ ОЧЕРТАНИЯ. Живая принимается как есть; своя строится ровно тем же
-    путём, каким её строит тракт. Отдаёт (сцена, закон, углы строк, углы столбцов) или None."""
-    if depth is None and scene is None:
+    """Ψ, НА КОТОРОЙ ЖИВУТ ОЧЕРТАНИЯ — только ЖИВАЯ. Отдаёт (Ψ, закон, углы строк, углы столбцов).
+
+    ⊗⊗⊗⊗ ВТОРОГО МЕСТА РОЖДЕНИЯ СЦЕНЫ БОЛЬШЕ НЕТ. Здесь стоял путь «построить свою из карты
+    глубины тем же законом» — для проб, у которых живой сцены нет. Это ровно то, что дом
+    запрещает: у кого две сетки, у того две правды, и расходятся они молча. Ψ рождается ОДИН раз,
+    в `vision_core`, из ПАРЫ ГЛАЗ; нет живой — вопроса нет."""
+    if scene is None or getattr(scene, "th_y", None) is None:
         return None
-    from process.scene import Scene
-    from process.eye_field import retina_angles
-    d = np.asarray(depth, dtype=float) if depth is not None else None
-    lw = dict(law or {})
-    if not all(k in lw for k in ("fov_deg", "horizon_frac", "heading_frac", "eye_h")):
-        return None
-    if scene is not None and getattr(scene, "th_y", None) is not None:
-        return scene, lw, scene.th_y, scene.th_x      # ⊙ живая сцена — второй раз не считаем
-    if d is None:
-        return None
-    fpx = 0.5 * d.shape[1] / max(math.tan(math.radians(float(lw["fov_deg"])) * 0.5), 1e-9)
-    # ⊙ ДВЕРЬ СУДЬЯМ: своя сцена строится ТЕМ ЖЕ законом, но со взглядом ПРЯМО — у пробы без
-    _hf = float(lw["horizon_frac"])
-    _xf = float(lw["heading_frac"])
-    ty, tx = retina_angles(
-        fovea_deg(), math.degrees(math.atan(1.0 / fpx)),
-        math.atan(_xf * d.shape[1] / fpx), math.atan((1.0 - _xf) * d.shape[1] / fpx),
-        math.atan(_hf * d.shape[0] / fpx), math.atan((1.0 - _hf) * d.shape[0] / fpx))
-    # ⊙ Ошибка переносится на углы ТОЙ ЖЕ выборкой, что и карта: у кого две выборки, у того две
-    _nz = None if noise is None else _sample_angles(np.asarray(noise, float), lw, ty, tx)
-    # ⊙ Каналы выбираются ПО УГЛАМ каждый своим проходом и складываются обратно: у выборки один
-    _im = None
-    if image is not None and np.ndim(image) >= 2:
-        _a = np.asarray(image, float)
-        _im = (_sample_angles(_a, lw, ty, tx) if _a.ndim == 2 else
-               np.stack([_sample_angles(_a[..., _k], lw, ty, tx)
-                         for _k in range(min(3, _a.shape[2]))], axis=-1))
-    sc = Scene().adopt(ty, tx)
-    # ⚠ ТО ЖЕ: своя сцена вердикта не получит, и поле очертаний на ней будет пустым. Живая
-    sc.feed_sampled(_sample_angles(d, lw, ty, tx), noise=_nz, img=_im)
-    return sc, lw, ty, tx
+    return scene, dict(law or {}), scene.th_y, scene.th_x
 
 
 def _scene_masks(scene):
@@ -1653,7 +1627,7 @@ class VideoStream(LettersFloor):
         статуса, рисовали JPEG внутри восприятия и брали полосу поиска у ПЛАНА РУЛЯ.
         ⊙ Теперь это `vision_core`: паспорт клетки ⊕ паспорт кадра ⊕ ADVECT · EVIDENCE · SETTLE.
         Запасных путей нет: нет пары глаз — Ψ молчит, а не отвечает худшим телом."""
-        from process.eye_field import BODY_HALF_M
+        from process.body import BODY_HALF_M
         from process.vision_core import Act, Optics, Psi, evidence
         law = getattr(self, "_depth_law", None)
         if not law or frame_right is None:

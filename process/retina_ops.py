@@ -450,3 +450,46 @@ def resolvability(value, noise):
     v = _np.abs(_np.asarray(value, dtype=float))
     e = _np.asarray(noise, dtype=float)
     return _np.clip(1.0 / (1.0 + e / _np.maximum(v, 1e-9)), 0.0, 1.0)
+
+# ⊙ УГЛЫ ОБЪЯВЛЯЕТ СЕТЧАТКА, и теперь они живут здесь же. Прежде объявление стояло в
+#   `eye_field` — у ПОЛЯ, — и всякий, кому нужны были углы, шёл за ними к полю.
+def _half_axis(thf: float, s0: float, ext: float) -> np.ndarray:
+    """ОДНА ПОЛОВИНА ОСИ от фовеи наружу: `θ(u) = thf·(e^{u·k} − 1)`, `k = ln(1 + ext/thf)`."""
+    if not (ext > 1e-9) or not (thf > 0.0) or not (s0 > 0.0):
+        return np.zeros(0, dtype=float)
+    k = math.log1p(ext / thf)
+    n = max(1, int(round((thf / s0) * k)))
+    v = np.linspace(0.0, 1.0, n + 1)[1:]
+    return thf * np.expm1(v * k)
+
+
+def retina_angles(fovea_deg, step0_deg, ext_l, ext_r, ext_u, ext_d, pose=(0.0, 0.0)):
+    """УГЛЫ СЕТЧАТКИ — ЕДИНСТВЕННОЕ МЕСТО, ГДЕ ОНИ ОБЪЯВЛЯЮТСЯ. → (углы строк, углы столбцов)."""
+    thf = math.radians(max(float(fovea_deg), 1e-3))
+    s0 = math.radians(max(float(step0_deg), 1e-4))
+    th_x = np.concatenate([-_half_axis(thf, s0, float(ext_l))[::-1],
+                           np.zeros(1), _half_axis(thf, s0, float(ext_r))])
+    th_y = np.concatenate([-_half_axis(thf, s0, float(ext_u))[::-1],
+                           np.zeros(1), _half_axis(thf, s0, float(ext_d))])
+    return th_y + float(pose[0]), th_x + float(pose[1])
+
+
+def world_x(z, th_x):
+    """ПОПЕРЕЧНАЯ КООРДИНАТА КЛЕТКИ — `X = Z·tan θ`, и ЕДИНСТВЕННОЕ её объявление.
+
+    ⊗⊗⊗⊗ ФОРМА СТОЯЛА В ТРЁХ МЕСТАХ И ЛОМАЛАСЬ ВО ВСЕХ ТРЁХ ОДИНАКОВО. Где земля не приходит
+    вовсе (горизонт и выше), `Z = inf`, и произведение даёт `inf·0 = nan` в столбце курса и `±inf`
+    в прочих. Ни то, ни другое не есть точка мира — а поле усредняло их в луч, и план получал
+    точку-nan, на которой `int(nan)` валил построение целиком. При 90° таких клеток мало и обвал
+    случался редко; при 150° он стал каждым кадром.
+    ⊙ ФИЗИКА, А НЕ ЗАЖИМ: у клетки, до которой земля НЕ ДОХОДИТ, поперечной координаты НЕТ.
+    Она возвращается `nan` — и тот, кто её читает, обязан считать такую клетку отсутствующей,
+    а не подставлять число.
+    """
+    _z = np.asarray(z, float)
+    if _z.ndim == 1:
+        _z = _z[:, None]
+    _t = np.tan(np.asarray(th_x, float))[None, :]
+    out = np.full(np.broadcast_shapes(_z.shape, _t.shape), np.nan)
+    np.multiply(_z, _t, out=out, where=np.isfinite(_z))
+    return out

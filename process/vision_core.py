@@ -21,9 +21,8 @@ import math
 
 import numpy as np
 
-from process.eye_field import retina_angles
 from process.retina_ops import (earned_q, fovea_deg, focal_px, own_error, gather_angles,
-                                q_per_px, surface_break, _floor_q_rows)
+                                q_per_px, retina_angles, surface_break, _floor_q_rows)
 
 #: ЧЕМ ОТВЕЧЕНА ДАЛЬНОСТЬ. Ноль есть «нет ответа», и он ОДИН, а не четыре разных молчания.
 SRC_NONE, SRC_STEREO, SRC_PLANE, SRC_PARALLAX, SRC_CARRIED = 0, 1, 2, 3, 4
