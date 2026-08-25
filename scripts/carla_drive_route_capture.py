@@ -88,6 +88,17 @@ SWAY_S = float(os.environ.get("CAP_SWAY_S", 4.0))
 # субстрата (`world.sway`) устроен так же. Двигать прикреплённый сенсор в CARLA 0.10 нельзя
 # (`set_transform` задаёт МИРОВОЕ положение), поэтому оба положения снимаются одновременно.
 HEAD_M = float(os.environ.get("CAP_HEAD_M", 0.0))
+# ⭐⭐⭐⭐ ПЕРИФЕРИЯ (`CAP_WIDE_FOV`, по умолчанию ВКЛЮЧЕНА). Ни одна запись широкого потока не
+# содержала, и это делало периферию НЕСУДИМОЙ: `honesty` идёт по записям и физически не мог её
+# увидеть, а живой MetaDrive её не передавал. Орган работал в проде и не заходил ни к одному судье.
+# ⊙ Она есть ОТДЕЛЬНЫЙ СЕНСОР со своим углом и своим разрешением, а не тот же кадр пошире: у
+#   прямолинейной линзы `f = (W/2)/tan(fov/2)`, поэтому при одной ширине шире угол значит грубее
+#   пиксель. Разделение «широкая тупая ⊕ узкая острая» и есть та анатомия, которую тракт объявляет.
+# ⚠ Разрешение берётся ВДВОЕ меньше острого — ровно та пара, что стои́т в живом мире (1024×576 при
+#   90° против 512×288 при 150°), чтобы запись и живой мир судились одним прибором.
+WIDE_FOV = float(os.environ.get("CAP_WIDE_FOV", 150.0))
+WIDE_W = int(os.environ.get("CAP_WIDE_W", 0)) or max(W // 2, 32)
+WIDE_H = int(os.environ.get("CAP_WIDE_H", 0)) or max(H // 2, 32)
 
 
 def _clamp(v, lo, hi):
@@ -172,6 +183,12 @@ def main() -> int:
             b.set_attribute("image_size_x", str(W))
             b.set_attribute("image_size_y", str(H))
             b.set_attribute("fov", str(FOV))
+        wide_bp = None
+        if WIDE_FOV > 0.0:
+            wide_bp = bp.find("sensor.camera.rgb")
+            wide_bp.set_attribute("image_size_x", str(WIDE_W))
+            wide_bp.set_attribute("image_size_y", str(WIDE_H))
+            wide_bp.set_attribute("fov", str(WIDE_FOV))
         vbp = (bp.filter("vehicle.dodge.charger") or bp.filter("vehicle.*"))[0]
         vbp.set_attribute("role_name", "baddle_drive_probe")
         veh = world.try_spawn_actor(vbp, route[0].transform)
@@ -215,6 +232,19 @@ def main() -> int:
             actors.append(sem)
             qs = queue.Queue()
             sem.listen(qs.put)
+        cam_w = qw = None
+        if wide_bp is not None:
+            # ⚠ НА ТОТ ЖЕ ГЛАЗ, что RGB/глубина/семантика: иное положение развело бы углы, и
+            #   сведение двух источников в одну сетку перестало бы быть сведением.
+            cam_w = world.spawn_actor(wide_bp, eye, attach_to=veh)
+            actors.append(cam_w)
+            qw = queue.Queue()
+            cam_w.listen(qw.put)
+            _fw = WIDE_W / (2 * math.tan(math.radians(WIDE_FOV) / 2))
+            print(f"[drive] ПЕРИФЕРИЯ: {WIDE_FOV:.0f}° · {WIDE_W}×{WIDE_H} · пиксель "
+                  f"{math.degrees(math.atan(1.0 / _fw)) * 60:.2f}' против "
+                  f"{math.degrees(math.atan(2 * math.tan(math.radians(FOV) / 2) / W)) * 60:.2f}' у острой",
+                  flush=True)
         cam_hl = cam_hr = qhl = qhr = None
         if HEAD_M > 0.0:
             cam_hl = world.spawn_actor(cam_bp, carla.Transform(
@@ -249,6 +279,7 @@ def main() -> int:
         sems = np.zeros((cap, H, W), dtype=np.uint8) if sem is not None else None
         poses = np.zeros((cap, POSE_N), dtype=np.float64)   # раскладка — `utils.recording.POSE_COLS`
         rights = np.zeros((cap, H, W, 3), dtype=np.uint8) if STEREO else None
+        wides = np.zeros((cap, WIDE_H, WIDE_W, 3), dtype=np.uint8) if cam_w is not None else None
         heads = ((np.zeros((cap, H, W, 3), dtype=np.uint8),
                   np.zeros((cap, H, W, 3), dtype=np.uint8)) if cam_hl is not None else None)
         k = 0
@@ -277,6 +308,8 @@ def main() -> int:
                 # на такой паре даёт правдоподобную карту неверной глубины — тракт, питающийся мусором.
                 if STEREO:
                     qr.get(timeout=20.0)
+                if qw is not None:
+                    qw.get(timeout=20.0)
             while ri < len(route) - 2 and ticks < MAX_TICKS_PER_LAP:
                 t = veh.get_transform()
                 loc = t.location
@@ -314,6 +347,7 @@ def main() -> int:
                 img, idp = q.get(timeout=20.0), qd.get(timeout=20.0)
                 ism = qs.get(timeout=20.0) if qs is not None else None
                 imr = qr.get(timeout=20.0) if STEREO else None
+                imw = qw.get(timeout=20.0) if qw is not None else None
                 ihl = qhl.get(timeout=20.0) if qhl is not None else None
                 ihr = qhr.get(timeout=20.0) if qhr is not None else None
                 if ticks % CAPTURE_EVERY == 0 and k < cap:
@@ -330,6 +364,9 @@ def main() -> int:
                     if STEREO:
                         rights[k] = np.frombuffer(imr.raw_data, dtype=np.uint8
                                                   ).reshape(H, W, 4)[..., :3][..., ::-1]
+                    if wides is not None and imw is not None:
+                        wides[k] = np.frombuffer(imw.raw_data, dtype=np.uint8
+                                                 ).reshape(WIDE_H, WIDE_W, 4)[..., :3][..., ::-1]
                     if heads is not None and ihl is not None and ihr is not None:
                         heads[0][k] = np.frombuffer(ihl.raw_data, dtype=np.uint8
                                                     ).reshape(H, W, 4)[..., :3][..., ::-1]
@@ -363,6 +400,12 @@ def main() -> int:
             np.save(os.path.join(OUT, "semantic.npy"), sems[:k])
         if STEREO:
             np.save(os.path.join(OUT, "frames_right.npy"), rights[:k])
+        if wides is not None:
+            np.save(os.path.join(OUT, "frames_wide.npy"), wides[:k])
+            # ⊙ ЗАКОН ПЕРИФЕРИИ ЛЕЖИТ РЯДОМ С ЕЁ КАДРАМИ. Вывести его из формы массива нельзя: угол
+            #   и размер независимы, а `heading_frac`/`eye_h` у неё те же, что у острой (тот же глаз).
+            np.save(os.path.join(OUT, "wide.npy"),
+                    np.array([WIDE_FOV, WIDE_W, WIDE_H], dtype=np.float64))
         allsp = poses[:k, POSE_COLS.index("speed")]
         print(f"[drive] {k} frames over {LAPS} driven laps → {OUT}", flush=True)
         print(f"[drive] speed across the capture: {allsp.min():.1f}–{allsp.max():.1f} m/s, "

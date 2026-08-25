@@ -73,6 +73,13 @@ class Recording:
         self._depths = np.load(dp, mmap_mode="r") if os.path.exists(dp) else None
         rp = os.path.join(self.dir, "frames_right.npy")
         self._rights = np.load(rp, mmap_mode="r") if os.path.exists(rp) else None
+        # ⭐ ПЕРИФЕРИЯ — ОТДЕЛЬНЫЙ ИСТОЧНИК СО СВОИМ ЗАКОНОМ, и закон лежит РЯДОМ С КАДРАМИ, а не
+        # выводится из формы массива: угол и размер независимы. Записи до 08-28 её не несут, и это
+        # говорится вслух (`has_wide`), а не подставляется молчанием.
+        wp = os.path.join(self.dir, "frames_wide.npy")
+        self._wides = np.load(wp, mmap_mode="r") if os.path.exists(wp) else None
+        lp = os.path.join(self.dir, "wide.npy")
+        self._wide = tuple(np.load(lp).tolist()) if os.path.exists(lp) else None
         pp = os.path.join(self.dir, "poses.npy")
         self.poses = np.load(pp) if os.path.exists(pp) else None
         lim = [len(self.frames)]
@@ -187,6 +194,30 @@ class Recording:
         lw["horizon_live"] = True
         return lw
 
+    @property
+    def has_wide(self) -> bool:
+        return self._wides is not None and self._wide is not None
+
+    def wide(self, i: int) -> "np.ndarray | None":
+        """КАДР ПЕРИФЕРИИ — свой размер, и загрублению `RT_RESIZE_W` он НЕ подлежит: та ручка
+        спрашивает «что купило разрешение ОСТРОГО глаза», и потащив за собой второй источник, она
+        мерила бы уже двоих сразу."""
+        return None if self._wides is None else np.asarray(self._wides[int(i)])
+
+    def wide_law_at(self, i: int) -> "dict | None":
+        """ЗАКОН ПЕРИФЕРИИ НА КАДРЕ `i`. Глаз ТОТ ЖЕ, что у острой (камера привинчена туда же),
+        поэтому высота и курс общие; свои у неё только УГОЛ, размер и — через них — горизонт:
+        `horizon_frac` зависит от фокуса, а фокус от поля зрения."""
+        if not self.has_wide:
+            return None
+        fov, ww, wh = float(self._wide[0]), int(self._wide[1]), int(self._wide[2])
+        lw = dict(self.law_at(i))
+        lw["fov_deg"] = fov
+        if lw.get("horizon_live"):
+            from process.carla_host import horizon_frac
+            lw["horizon_frac"] = horizon_frac(self.seat_pitch(i), fov, ww, wh)
+        return lw
+
     def feed_kwargs(self, i: int) -> dict:
         """ЧЕМ КОРМИТЬ СУБСТРАТ НА КАДРЕ `i` — выбор делается ЗДЕСЬ, а не у каждого вызывающего.
 
@@ -194,9 +225,12 @@ class Recording:
         подать карту мира органу нечем. Есть пара глаз ⇒ `frame_right`, пусть зарабатывает; пары
         нет ⇒ дальности у этой записи НЕТ ВОВСЕ, и `gift_depth: False` говорит это вслух, чтобы
         проба печатала своё свидетельство, а не молчала о нём."""
+        kw = {"law": self.law_at(i), "gift_depth": False}
         if self._rights is not None:
-            return {"frame_right": self.right(i), "law": self.law_at(i), "gift_depth": False}
-        return {"law": self.law_at(i), "gift_depth": False}
+            kw["frame_right"] = self.right(i)
+        if self.has_wide:                    # ⊙ периферия идёт СО СВОИМ законом, а не под чужим
+            kw["frame_wide"], kw["wide_law"] = self.wide(i), self.wide_law_at(i)
+        return kw
 
     # ⊙⊙⊙ ЗАГРУБЛЕНИЕ — производная по разрешению, которую можно снять БЕЗ нового захвата.
     # Поднять разрешение нельзя (запись 256×144 и живой мир не запущен), а опустить — можно, и это

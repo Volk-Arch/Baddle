@@ -91,6 +91,16 @@ def main() -> int:
         print(f"  [SKIP] нужны {', '.join(need)} в {DATA}")
         return 0
     frames, rights, deps, sems = (np.load(os.path.join(DATA, f), mmap_mode="r") for f in need)
+    # ⭐ ПЕРИФЕРИЯ, ЕСЛИ ЗАПИСЬ ЕЁ НЕСЁТ. До 08-28 её не несла НИ ОДНА, и оттого этот судья не мог
+    # увидеть периферию физически — а она шла в проде. Молчание об этом было тем же классом, что
+    # «орган есть, акта нет»: гейт зелен, потому что участок не заходит.
+    _wp, _lp = os.path.join(DATA, "frames_wide.npy"), os.path.join(DATA, "wide.npy")
+    wides = np.load(_wp, mmap_mode="r") if os.path.exists(_wp) else None
+    wide_law = None
+    if wides is not None and os.path.exists(_lp):
+        _f, _ww, _wh = np.load(_lp).tolist()
+        wide_law = dict(law, fov_deg=float(_f))
+    print(f"  периферия: {'ЕСТЬ, ' + str(wide_law['fov_deg']) + '°' if wide_law else 'НЕТ В ЗАПИСИ'}")
 
     from api.runtime import Runtime
     rt = Runtime(auto_load=False)
@@ -119,6 +129,8 @@ def main() -> int:
         set_retina(fr.shape[1])
         kw = dict(depth_law=law, skip_recall=True, dt=0.06,
                   frame_right=np.asarray(rights[i]))
+        if wide_law is not None:
+            kw["frame_wide"], kw["wide_law"] = np.asarray(wides[i]), wide_law
         rt.feed_video_frame(fr, **{k: v for k, v in kw.items() if k in ok})
         vs = next((getattr(rt, n) for n in dir(rt)
                    if hasattr(getattr(rt, n, None), "_scene")
