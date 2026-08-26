@@ -84,6 +84,14 @@ def main() -> int:
     from process.carla_host import EYE_H_M, v_design_h
     from process.video import _sample_angles
 
+    def _z_of(sc):
+        """ДАЛЬНОСТЬ — ЕДИНИЦА ПОТРЕБИТЕЛЯ, А НЕ ЧТЕНИЕ ПОЛЯ. Поле отдаёт `q`; `z = 1/q` есть
+        деление, и держать для него имя в Ψ значило держать переименование (перепись 08-30:
+        ρ 0.9814 с `q`). Судья делит сам — и сам решает, что `q ≤ 0` есть бесконечность."""
+        q = np.asarray(getattr(sc, "q", None), float)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return np.where(np.isfinite(q), np.where(q > 0.0, 1.0 / q, np.inf), np.nan)
+
     law = {"fov_deg": 90.0, "v_design": v_design_h(EYE_H_M), "eye_h": float(EYE_H_M),
            "horizon_frac": 0.5, "heading_frac": 0.5}
     need = ("frames.npy", "frames_right.npy", "depths.npy", "semantic.npy")
@@ -140,7 +148,7 @@ def main() -> int:
                    if hasattr(getattr(rt, n, None), "_scene")
                    and hasattr(getattr(rt, n, None), "_last_masks")), None)
         sc = getattr(vs, "_scene", None)
-        if sc is None or sc.z is None or i < 4:
+        if sc is None or getattr(sc, "q", None) is None or i < 4:
             continue
         used += 1
         sem = np.asarray(sems[i])
@@ -151,14 +159,14 @@ def main() -> int:
         drive = float(np.median(sem[-4:, sem.shape[1] // 2 - 8:sem.shape[1] // 2 + 8]))
         ground = np.isfinite(st) & (np.abs(st - drive) < 0.5)
         seen = np.isfinite(zt) & (zt > 2.0) & (zt < 40.0)
-        nz = getattr(sc, "_noise", None)
+        nz = getattr(sc, "sigma", None)
         nz = None if nz is None else np.asarray(nz, float)
 
         # ⊙ ПОЛ — ГЕОМЕТРИЧЕСКИЙ, а не по классу: у прибора не должно быть чужой разметки.
         #   Клетка есть пол, когда истинная дальность совпадает с той, что даёт плоскость под глазом.
         _thy = np.asarray(sc.th_y, float)
         if _thy.ndim == 1:
-            _thy = _thy[:, None] * np.ones((1, np.asarray(sc.z).shape[1]))
+            _thy = _thy[:, None] * np.ones((1, np.asarray(_z_of(sc)).shape[1]))
         with np.errstate(divide="ignore", invalid="ignore"):
             _zfl = 1.0 / np.maximum(np.tan(np.maximum(_thy, 1e-6)), 1e-6)   # в высотах глаза
         on_floor = np.isfinite(_zfl) & (np.abs(zt - _zfl) < 0.15 * np.abs(_zfl))
@@ -181,7 +189,7 @@ def main() -> int:
                     hon_off[k].append((-c[mo], err_rel[mo] > TAIL))
 
         # ① ДАЛЬНОСТЬ: истина — сама дальность мира; хвост — её относительная ошибка
-        rel_z = np.abs(np.asarray(sc.z, float) - zt) / np.maximum(np.abs(zt), 1e-9)
+        rel_z = np.abs(np.asarray(_z_of(sc), float) - zt) / np.maximum(np.abs(zt), 1e-9)
         # ⊙ 08-23: притязанием у дальности была `conf`, и она снята как не несущая своего бита
         #   (0.543 в слоях, `circular_gate`). Честное притязание канала — его же ОШИБКА.
         # ⊗⊗⊗⊗ ПРИТЯЗАНИЕ ОБЯЗАНО ЛЕЖАТЬ В ЕДИНИЦАХ ТОЙ ОШИБКИ, КОТОРУЮ СУДЯТ. Здесь стояла σ в
@@ -197,13 +205,13 @@ def main() -> int:
         _qq = np.asarray(getattr(sc, "q", None), float)
         _claim = (None if nz is None or _qq.shape != np.shape(nz)
                   else -(np.asarray(nz, float) / np.maximum(np.abs(_qq), 1e-9)))
-        add("z", sc.z, None, _claim, rel_z)
-        comp["z"].append((np.asarray(sc.z, float)[seen], (zt > np.nanmedian(zt))[seen]))
+        add("z", _z_of(sc), None, _claim, rel_z)
+        comp["z"].append((np.asarray(_z_of(sc), float)[seen], (zt > np.nanmedian(zt))[seen]))
         # ② ТОРЧИТ ЛИ: истина — «клетка НЕ земля». ⚠ Бар берётся ПОТРЕБИТЕЛЬСКИЙ (`regions`
         #   растит по `fig > 0.5`), а не выбранный судьёй, и клетки, где орган честно молчит
         #   (`nan`), из счёта ВЫБРОШЕНЫ: молчание не есть ошибка.
-        if sc.figure is not None:
-            fg = np.asarray(sc.figure, float)
+        if sc.fig is not None:
+            fg = np.asarray(sc.fig, float)
             spoke = seen & np.isfinite(fg)
             wrong = np.where(spoke, ((fg > 0.5) != (~ground)).astype(float), np.nan)
             fs = getattr(sc, "fig_sigma", None)
@@ -217,17 +225,16 @@ def main() -> int:
         # колонка покажет, сколько бита бар выбрасывал. Мера ОДНА по обе стороны правки.
         if sc.edge is not None:
             e = np.asarray(sc.edge, float)
-            # ⚠ МАСКУ БЕРЁМ У ПОТРЕБИТЕЛЯ, А НЕ СТРОИМ СВОЮ. Судья, ставящий бар сам, судит СВОЙ
-            #   бар — второе лицо самообмана. Связность режется по `cut`, им и меряется лифт.
-            _cut = getattr(sc, "cut", None)
-            _mk = (np.nan_to_num(e) > 0.5 if _cut is None or np.shape(_cut) != np.shape(e)
-                   else np.asarray(_cut, bool))
+            # ⊗⊗⊗⊗ ЛИФТА У ГРАНИ БОЛЬШЕ НЕТ, И ЭТО НЕ ПОТЕРЯ. Лифт есть мера МАСКИ, а маски у поля
+            #   не стало: чтение градуировано, а `cut` снят переписью 08-30 как не несущий своего
+            #   содержания (AUC± 0.9967 с `edge`). Ставить бар здесь значило бы судить СВОЙ бар —
+            #   второе лицо самообмана. Градуированное судится СРАВНЕНИЕМ, и колонка AUC для того
+            #   и заведена.
             b = np.zeros(st.shape, bool)
             b[:, 1:] |= st[:, 1:] != st[:, :-1]
             b[:, :-1] |= st[:, 1:] != st[:, :-1]
             b[1:, :] |= st[1:, :] != st[:-1, :]
             b[:-1, :] |= st[1:, :] != st[:-1, :]
-            binm["edge"].append((_mk[seen], b[seen]))
             # ⚠ Здесь `nan` НЕ обнуляется: молчание не есть «границы нет», и `_auc` его отбросит.
             comp["edge"].append((e[seen], b[seen]))
             # ⚠ И ВТОРАЯ ИСТИНА, ЧЕСТНАЯ ДЛЯ ЭТОГО ОРГАНА: он объявлен разрывом ДАЛЬНОСТИ ⊕ цвета,
@@ -239,7 +246,6 @@ def main() -> int:
             dz[1:, :] = np.maximum(dz[1:, :], np.abs(np.diff(zt, axis=0)))
             dz[:-1, :] = np.maximum(dz[:-1, :], np.abs(np.diff(zt, axis=0)))
             _q = np.nanpercentile(dz[seen], 90) if seen.any() else np.inf
-            binm["edge_z"].append((_mk[seen], (dz > _q)[seen]))
             comp["edge_z"].append((e[seen], (dz > _q)[seen]))
             # ⊙⊙⊙⊙ ВТОРОЙ СВИДЕТЕЛЬ СПРАШИВАЕТСЯ ТОЙ ЖЕ МЕРОЙ И НА ТЕХ ЖЕ КЛЕТКАХ. Связность режет
             #   по КОНЪЮНКЦИИ грани с обрывом; конъюнкция может только гасить, поэтому вопрос
@@ -251,7 +257,7 @@ def main() -> int:
                 comp["brk_z"].append((_bk[seen], (dz > _q)[seen]))
         # ⊙ СОПЕРНИК: ДАЛЬНОСТЬ. Величина, не несущая НИ БИТА о канале. Если она выигрывает —
         #   прибор мерит «далеко ли», а не «знаю ли я, где вру».
-        _zz = np.asarray(sc.z, float)
+        _zz = np.asarray(_z_of(sc), float)
         for _nm, _mk in (("с полом", seen), ("вне пола", off)):
             _mm = _mk & np.isfinite(_zz) & np.isfinite(rel_z)
             if _mm.any():

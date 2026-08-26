@@ -1573,8 +1573,10 @@ class VideoStream(LettersFloor):
         #   диспаритет на сетке источника, — и это было третье представление одной величины.
         _zmed = None
         if psi is not None and getattr(psi, "q", None) is not None:
-            _z = np.asarray(psi.z, float)
-            _z = _z[np.isfinite(_z) & (_z > 0.0)]
+            # ⊙ ЕДИНИЦУ ВЫБИРАЕТ ЧИТАТЕЛЬ: поле отдаёт `q`, метры получаются делением. Имени `z`
+            #   в Ψ больше нет — перепись 08-30 показала, что оно было переименованием (ρ 0.9814).
+            _q = np.asarray(psi.q, float)
+            _z = 1.0 / _q[np.isfinite(_q) & (_q > 0.0)]
             if _z.size:
                 _zmed = float(np.median(_z)) * float((getattr(self, "_depth_law", None)
                                                       or {}).get("eye_h", 1.0))
