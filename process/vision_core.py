@@ -22,7 +22,7 @@ import math
 import numpy as np
 
 from process.retina_ops import (earned_q, fovea_deg, focal_px, own_error, gather_angles,
-                                q_per_px, retina_angles, surface_break)
+                                q_per_px, retina_angles)
 
 #: ЧЕМ ОТВЕЧЕНА ДАЛЬНОСТЬ. Ноль есть «нет ответа», и он ОДИН, а не четыре разных молчания.
 #: ⊙ `SRC_PLANE` — НАЙДЕННАЯ поверхность, а не объявленный контракт мира: канал плоскости не видит
@@ -300,18 +300,29 @@ class Psi:
         "ranged":   lambda s: (s.src_q != SRC_NONE) & (s.src_q != SRC_CARRIED),
         "seen":     lambda s: s.src_view != VIEW_NONE,
         # ⭐ ЧЕТЫРЕ ЧТЕНИЯ ОДНОЙ ОПЕРАЦИИ, И РАЗНИЦА ТОЛЬКО В ПРЕДСКАЗАТЕЛЕ (`resid`).
-        "sky":      lambda s: np.abs(s.resid(None)) < 1.0,          # предсказатель — НОЛЬ
+        # ⭐⭐⭐⭐⭐ И ВСЕ ЧЕТЫРЕ ОТДАЮТ НЕВЯЗКУ, А НЕ ВЕРДИКТ. Бар не принадлежит полю: он есть
+        #   решение ПОТРЕБИТЕЛЯ о том, что считать достаточным, и у разных потребителей он разный.
+        #   Пока он стоял здесь, поле отдавало всем одну чужую границу — и теряло на ней бит,
+        #   мерено (08-30): маска грани как СРАВНЕНИЕ несла AUC 0.5037 при 0.7606 у своей энергии.
+        "sky":      lambda s: np.abs(s.resid(None)),                # предсказатель — НОЛЬ
         "floor":    lambda s: s._q_floor(),                          # — кусок поверхности
-        # ⊗ ОБРЫВ ОСТАЁТСЯ СВОИМ ТЕЛОМ, И ЭТО НЕ ЗАБЫВЧИВОСТЬ. Его закон — та же невязка против
-        #   ОКРЕСТНОСТИ, но `surface_break` зовут ещё двое, и оба В ПИКСЕЛЯХ
-        #   (`retina_ops._segment`, `figure_ground.regions`). Переписать его здесь значило бы
-        #   ЗАВЕСТИ ТРЕТЬЕ ТЕЛО, а не убрать второе.
-        "brk":      lambda s: surface_break(s.q, s.sigma_m),
+        # ⊙ ОБРЫВ ВЕРНУЛСЯ В ПОЛЕ ОДНИМ ТЕЛОМ. Прежде он стоял в `retina_ops.surface_break`, и
+        #   держал его комментарий, ПЕРЕЖИВШИЙ СВОЙ ПРЕДМЕТ: «зовут ещё двое, и оба В ПИКСЕЛЯХ
+        #   (`retina_ops._segment`, `figure_ground.regions`)». Проверено 08-30: `_segment` в дереве
+        #   НЕТ ВОВСЕ, а `regions` зовётся только отсюда и получает массивы Ψ. Обоих «пикселей» не
+        #   существовало; закон переехал на свой этаж, и два чужих вызова снялись вместе с ним.
+        "brk":      lambda s: s._q_break(),                          # — ОКРЕСТНОСТЬ
         "flow":     lambda s: s._q_flow(),
         "unlike":   lambda s: s._q_unlike(),
         "regions":  lambda s: s._q_regions(),
         "chroma":   lambda s: s._q_chroma_edge()[0],
-        "edge":     lambda s: s._q_chroma_edge()[1],
+        "edge":     lambda s: s._q_chroma_edge()[1],       # — ОКРЕСТНОСТЬ ВИДА, тоже градуированно
+        "view_f":   lambda s: s._q_view_f(),
+        # ⊙ РЕШЕНИЕ ПОТРЕБИТЕЛЯ, А НЕ ЧТЕНИЕ ПОЛЯ — и потому спрашивается ОТДЕЛЬНЫМ именем: судья
+        #   обязан различать «сколько бита в величине» (AUC по `edge`) и «хорош ли бар, который
+        #   поставил связности потребитель» (лифт по `cut`). Смешивать их — значит судить бар
+        #   мерой органа и наоборот.
+        "cut":      lambda s: s._cut(),
         "q_model":       lambda s: s.surfaces()[0],
         "q_model_sigma": lambda s: s.surfaces()[1],
         "floor_fit":     lambda s: s.surfaces()[2],
@@ -385,7 +396,50 @@ class Psi:
         if pred is None:
             return np.zeros(np.shape(self.q), bool)
         r = self.resid(pred)
-        return np.isfinite(r) & (np.abs(r) < 1.0) & ~self.sky
+        return np.isfinite(r) & (np.abs(r) < 1.0) & (self.sky >= 1.0)
+
+    def _q_break(self):
+        """ОБРЫВ — НЕВЯЗКА КЛЕТКИ ПРОТИВ ПРЕДСКАЗАНИЯ ЕЁ ЖЕ СОСЕДЯМИ. Та же одна операция
+        (`resid`), предсказатель — ОКРЕСТНОСТЬ. → карта, НЕ маска.
+
+        ⊗⊗⊗⊗ БАР `√2·σ`, СТОЯВШИЙ ЗДЕСЬ, ЗАВЫШЕН В 58.2 РАЗА, и причина в допущении, а не в числе:
+        `√2` есть σ разности ДВУХ НЕЗАВИСИМЫХ ошибок, а следы соседних клеток НАКЛАДЫВАЮТСЯ ⇒ их
+        ошибки коррелированы. Мерено 08-29 вне швов класса: σ разности **0.0001099** против бара
+        **0.0063793**. ⇒ величина отдаётся как есть, а во сколько σ считать разрывом — дело того,
+        кому нужен вердикт, и он обязан назвать своё число вслух.
+
+        ⊗⊗⊗⊗ И САМА ВЕЛИЧИНА БЫЛА НЕ ТА. Здесь стоял РАЗМАХ ПЕРВОЙ разности — «на сколько ушёл
+        сосед», — и он метил КРУПНУЮ КЛЕТКУ, а не разрыв мира: угловой шаг сетки гуляет
+        6.8′…119.3′, и на гладком склоне сосед уходит ровно пропорционально шагу. Мерено 08-30
+        парно: AUC против настоящего уступа |Δz| — **0.3543 / 0.3542**, то есть ПЕРЕВЁРНУТО на
+        обеих записях; против шва класса 0.4827 / 0.4912, то есть ничего.
+        ⊙ Предсказание СОСЕДЯМИ снимает это по построению: наклон, сколь угодно крутой на клетку,
+        предсказывается точно и в невязку не входит; входит лишь то, что окрестностью НЕ
+        объясняется. Опора берётся по УГЛУ, а не по номеру — та же поправка, что 08-28 вернула
+        `unlike` (0.5399 → 0.8438).
+        ⚠ ЧЕГО ЭТА ВЕЛИЧИНА НЕ ВИДИТ: уступа, легшего РОВНО посередине между соседями, — там
+        линейная опора проходит через клетку, и невязки нет."""
+        q = np.asarray(self.q, float)
+        sg = np.asarray(self.sigma_m, float)
+        if q.ndim != 2 or sg.shape != q.shape:
+            return None
+        out = np.zeros(q.shape)
+        for ax, th in ((0, self.th_y), (1, self.th_x)):
+            t = np.asarray(th, float)
+            if t.size != q.shape[ax]:
+                continue
+            sh = (-1, 1) if ax == 0 else (1, -1)
+            lo, hi = np.take(q, np.arange(0, q.shape[ax] - 2), ax), \
+                np.take(q, np.arange(2, q.shape[ax]), ax)
+            w = ((t[1:-1] - t[:-2]) / np.maximum(t[2:] - t[:-2], 1e-12)).reshape(sh)
+            pred = lo + (hi - lo) * w                  # линейная опора ПО УГЛУ, а не по номеру
+            mid = np.take(q, np.arange(1, q.shape[ax] - 1), ax)
+            r = np.abs(np.nan_to_num(mid - pred))
+            idx = [slice(None), slice(None)]
+            idx[ax] = slice(1, -1)
+            out[tuple(idx)] = np.maximum(out[tuple(idx)], r)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            return np.where(np.isfinite(sg) & (sg > 0.0), out / sg, np.nan)
 
     def _q_flow(self):
         """ХОД. Прошлое лежит на СВОИХ углах и приводится к нынешним — иначе собственный поворот
@@ -430,11 +484,42 @@ class Psi:
         from process.figure_ground import extend_by_look, regions
         n = max(4, int(round(0.0015 * self.fig.size)))
         lab, _ = regions(np.nan_to_num(self.fig, nan=0.0), self.q, min_cells=n,
-                         edge=self.edge, sigma=self.fig_sigma, q_sigma=self.sigma_m)
+                         cut=self._cut(), sigma=self.fig_sigma)
         u = self.unlike
         if u is not None and np.shape(u) == np.shape(lab):
             lab = extend_by_look(lab, u)
         return lab
+
+    def _cut(self):
+        """ГДЕ РЕЗАТЬ СВЯЗНОСТЬ — ЕДИНСТВЕННОЕ МЕСТО В ДОМЕ, ГДЕ БАР ПО ГРАНИЦЕ ЗАКОНЕН.
+
+        ⊙ Метки дискретны по существу: `label` не умеет «наполовину та же область». Значит бар
+        здесь ВЫНУЖДЕН — но он принадлежит ЭТОМУ потребителю, называется вслух и судится своим
+        числом, а не раздаётся всему дому из поля.
+
+        ⊗⊗⊗⊗ КОНЪЮНКЦИЯ С ОБРЫВОМ СНЯТА ЗАМЕРОМ, А НЕ ПО ВКУСУ (08-30, парно на двух записях).
+        Резалось по `грань И обрыв`, и второй сомножитель бита НЕ НЕСЁТ, а по настоящему уступу
+        дальности ПЕРЕВЁРНУТ:
+
+            AUC против шва класса    грань 0.7134 / 0.7288      обрыв 0.4827 / 0.4912
+            AUC против уступа |Δz|   грань 0.6759 / 0.6482      обрыв 0.3543 / 0.3542
+
+        Конъюнкция может только ГАСИТЬ, и гасила она свидетеля, который бит несёт: помечено 0.4%
+        клеток, накрыто 0.7% истины. Причина перевёрнутости видна на карте: `brk` есть разность
+        соседей ПО НОМЕРУ, а угловой шаг сетки гуляет 6.8′…119.3′ — он метит КРУПНУЮ КЛЕТКУ, а не
+        разрыв мира. ⊘ Чинится второй разностью (предсказание соседями), и это отдельная работа.
+        ⚠ Бар грани остаётся прежним НАРОЧНО: правка снимает СОМНОЖИТЕЛЬ, и всякий сдвиг чисел
+        обязан быть отнесён к нему одному."""
+        e = self.edge
+        if e is None:
+            return None
+        from process.retina_ops import _close_gaps, _grey
+        _e = np.nan_to_num(np.asarray(e, float), nan=0.0)
+        med = float(np.median(_e))
+        mad = float(np.median(np.abs(_e - med))) or 1e-9
+        k = math.sqrt(2.0 * math.log(max(_e.size, 3)))
+        return _close_gaps(_e > (med + k * 1.4826 * mad),
+                           np.asarray(_grey(self.view_f), float), _e.size)
 
     def _q_chroma_edge(self):
         """ЦВЕТ И ГРАНИЦА — одно поле, два вопроса: разрыв против плавного.
@@ -442,22 +527,26 @@ class Psi:
         замена — медиана СВОЕГО канала, а не ноль: ноль есть чёрный, то есть выдуманный контраст.
         ⊘ ГРАНЬ МОЛЧИТ (0.4% клеток против 10.9% у прежнего тракта), и причина НЕ в величине:
         гипотеза «дело в `q` против `z`» проверена и убита — с `z` вышло 0.5% при том же лифте."""
-        from process.retina_ops import _close_gaps, _feature_edge, _grey, _opponent_field
+        from process.retina_ops import _feature_edge, _opponent_field
+        a3 = self.view_f
+        if a3 is None:
+            return None, None
+        ca, cb = _opponent_field(a3)
+        e = _feature_edge(a3, cue=self.edge_e)
+        return np.stack([ca, cb], axis=-1), (None if e is None else np.asarray(e, float))
+
+    def _q_view_f(self):
+        """ВИД БЕЗ МОЛЧАНИЯ — одно тело на весь дом. Вне поля источника вид есть `nan`, и всякий,
+        кто считает по нему производные, обязан чем-то его заменить; медиана СВОЕГО канала — не
+        ноль, потому что ноль есть чёрный, то есть выдуманный контраст.
+        ⊙ Заменa стояла ДВАЖДЫ (грань ⊕ замыкание разрывов) и разъехалась бы при первой же правке:
+        это и есть «орган выводит свой вход». Здесь она один раз и кэширована на кадр."""
         im = self.view
         if im is None or np.ndim(im) != 3 or self.q is None:
-            return None, None
+            return None
         a3 = np.asarray(im, float)
         fin = np.isfinite(a3)
-        if not fin.all():
-            a3 = np.where(fin, a3, np.nanmedian(a3) if fin.any() else 0.0)
-        ca, cb = _opponent_field(a3)
-        d = np.asarray(self.q, float)
-        df = np.isfinite(d)
-        d = np.where(df, d, np.nanmedian(d[df]) if df.any() else 0.0)
-        e = _feature_edge(d, a3, sigma=self.sigma_m, cue=self.edge_e)
-        if e is not None:
-            e = _close_gaps(np.asarray(e), np.asarray(_grey(a3), float), int(np.prod(d.shape)))
-        return np.stack([ca, cb], axis=-1), (None if e is None else np.asarray(e, bool))
+        return a3 if fin.all() else np.where(fin, a3, np.nanmedian(a3) if fin.any() else 0.0)
 
     def _q_absorb(self):
         """ПОГЛОЩЕНИЕ в натах: `−ln(1 − e)`, где `e` — притязание. Свойство МИРА, не решения."""
@@ -498,7 +587,7 @@ class Psi:
         H, W = q.shape
         ty = np.tan(np.asarray(self.th_y, float))[:, None] * np.ones((1, W))
         tx = np.tan(np.asarray(self.th_x, float))[None, :] * np.ones((H, 1))
-        ok = np.isfinite(q) & np.isfinite(sg) & ~self.sky
+        ok = np.isfinite(q) & np.isfinite(sg) & (self.sky >= 1.0)
         nby, nbx = (H + block - 1) // block, (W + block - 1) // block
         cf = np.full((nby, nbx, 3), np.nan)
         rs = np.full((nby, nbx), np.nan)

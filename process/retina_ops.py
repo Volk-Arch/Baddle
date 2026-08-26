@@ -107,8 +107,21 @@ def _read_coherence(frames):
     hi = float(static.max())
     return static / hi if hi > 1e-9 else None
 
-def _feature_edge(d, frame, sigma=None, cue=None):
-    """ГРАНИЦА — РАЗРЫВ ТОГО, ЧТО СЕТЧАТКА УЖЕ СЧИТАЕТ, В ЕЁ СОБСТВЕННОЙ ПЛОТНОСТИ."""
+def _feature_edge(frame, cue=None):
+    """ГРАНИЦА — ГРОМКОСТЬ РАЗРЫВА ВИДА В ЕДИНИЦАХ СОБСТВЕННОЙ ПЛОТНОСТИ. → карта, НЕ маска.
+
+    ⭐⭐⭐⭐⭐ БАРА ЗДЕСЬ НЕТ, И ЭТО НЕ УПУЩЕНИЕ. Где величина судится баром, бит теряется; где
+    сравнением — виден. Мерено на этом самом органе (08-30, `honesty` на двух записях): маска,
+    которую отдавал прежний бар, как СРАВНЕНИЕ несла AUC **0.5037** (шов класса) и **0.4702**
+    (уступ дальности) — то есть ничего и чуть ниже ничего, — при том что энергия банка на ТЕХ ЖЕ
+    клетках даёт 0.7606 (08-29). Бар выбрасывал бит, который орган уже держал в руках.
+    ⊙ Причин у прежнего бара было две, и обе мерены: он устроен под ТЯЖЁЛЫЙ ХВОСТ `sobel`-а
+    (`med + √(2·ln n)·1.4826·MAD` даёт 11.75 при максимуме банковской энергии 8.57 — РОВНО НОЛЬ
+    клеток), а поверх него стояла КОНЪЮНКЦИЯ с обрывом, чей собственный бар `√2·σ` завышен в 58.2
+    раза. Две метки, каждая почти пустая, пересекались: помечено 0.4% клеток, накрыто 0.7% истины.
+    ⚠ И это ровно противоречило тому, что тут же было записано словами: «свидетельства
+    ОБЪЕДИНЯЮТСЯ, каждое в своей мере: громко сказал любой — значит граница». Код пересекал.
+    ⇒ Кому нужен вердикт, тот ставит бар САМ и отвечает за своё число (`Psi._q_regions`)."""
     arr = np.asarray(frame, dtype=float)
     if arr.ndim < 2 or arr.size == 0:
         return None
@@ -139,28 +152,7 @@ def _feature_edge(d, frame, sigma=None, cue=None):
         if _f.any():
             _m = float(np.median(_c[_f])) or 1e-9
             e = np.maximum(e, np.where(_f, _c / _m, 0.0))
-    med = float(np.median(e))
-    mad = float(np.median(np.abs(e - med))) or 1e-9
-    _k = math.sqrt(2.0 * math.log(max(e.size, 3)))
-    out = e > (med + _k * 1.4826 * mad)        # тот же закон разрыва, что у скалярной ветки
-    _dd = np.asarray(d, dtype=float)
-    if _dd.shape == out.shape:
-        # ⊙ ОБРЫВ СПРАШИВАЕТ ОДНО ТЕЛО — `surface_break`, в единицах СОБСТВЕННОЙ σ клетки.
-        if sigma is not None and np.shape(sigma) == _dd.shape:
-            _brk = surface_break(_dd, sigma)
-        else:
-            _dg = np.hypot(sobel(_dd, axis=1), sobel(_dd, axis=0))
-            _dm = float(np.median(_dg))
-            _dmad = float(np.median(np.abs(_dg - _dm))) or 1e-9
-            _brk = _dg > (_dm + _k * 1.4826 * _dmad)
-        from scipy.ndimage import binary_dilation as _bd
-        out = out & _bd(_brk, iterations=3)
-    out = _close_gaps(out, g, d.size)
-    if out.shape != d.shape:                   # в сетку глубины — ближайшим, край дискретен
-        yi = np.linspace(0, out.shape[0] - 1, d.shape[0]).astype(int)
-        xi = np.linspace(0, out.shape[1] - 1, d.shape[1]).astype(int)
-        out = out[np.ix_(yi, xi)]
-    return out
+    return e
 
 def _close_gaps(edge, g, frame_px, min_frac: float = 0.006):
     """СО-ЛИНЕЙНОЕ ЗАМЫКАНИЕ: разрыв заполняется, только если по ОБЕ стороны вдоль ОДНОЙ линии есть
@@ -466,25 +458,6 @@ def own_error(q, sigma_channel, span: int = 17):
     s0 = np.asarray(sigma_channel, dtype=float)
     s0 = np.where(np.isfinite(s0), s0, 0.0)
     return np.sqrt(np.where(np.isfinite(q), own, 0.0) + s0 ** 2)
-
-
-def surface_break(q, sigma):
-    """ОБРЫВ — СОСЕДИ РАСХОДЯТСЯ ЗА СВОЮ σ. Одно тело на весь дом. → маска."""
-    q = np.asarray(q, dtype=float)
-    sg = np.asarray(sigma, dtype=float)
-    if sg.shape != q.shape:
-        return np.zeros(q.shape, bool)
-    rng = np.zeros(q.shape)
-    for a, b in ((q[1:, :], q[:-1, :]), (q[:, 1:], q[:, :-1])):
-        d = np.abs(np.nan_to_num(a - b))
-        if a.shape[0] < q.shape[0]:
-            rng[1:, :] = np.maximum(rng[1:, :], d)
-            rng[:-1, :] = np.maximum(rng[:-1, :], d)
-        else:
-            rng[:, 1:] = np.maximum(rng[:, 1:], d)
-            rng[:, :-1] = np.maximum(rng[:, :-1], d)
-    with np.errstate(invalid="ignore"):
-        return np.isfinite(sg) & (rng > math.sqrt(2.0) * sg)
 
 
 def resolvability(value, noise):

@@ -128,8 +128,12 @@ def main() -> int:
         (" 8  ЧЕМ ОТВЕЧЕНА ДАЛЬНОСТЬ", _paint(psi.src_q, "code", lo="q")),
         (" 9  ranged — знаю докуда", _paint(psi.ranged, "bool")),
         ("10  floor — пол", _paint(psi.floor, "bool")),
-        ("11  sky — небо", _paint(psi.sky, "bool")),
-        ("12  brk — обрыв", _paint(psi.brk, "bool")),
+        # ⊙ ТРИ ЧТЕНИЯ ГРАДУИРОВАНЫ, И РИСУЮТСЯ ОНИ ШКАЛОЙ, А НЕ ДВУМЯ ЦВЕТАМИ. Бар ушёл к
+        #   потребителю, и на карте теперь видно то, чего маска не показывала: НАСКОЛЬКО.
+        ("11  sky — невязка против НУЛЯ, σ", _paint(psi.sky, hi=3.0, lo=0.0)),
+        ("12  brk — расход соседей, σ", _paint(psi.brk, hi=3.0, lo=0.0)),
+        ("12b edge — громкость разрыва вида", _paint(psi.edge)),
+        ("12c cut — где РЕЖЕТ потребитель", _paint(psi.cut, "bool")),
         ("14  КУСКИ поверхности — предсказание", _paint(psi.q_model)),
         ("15  σ куска (невязка предсказания)", _paint(psi.q_model_sigma)),
         ("13  flow — ход", _paint(psi.flow) if psi.flow is not None

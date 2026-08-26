@@ -67,26 +67,19 @@ def figure(near, floor_near, noise, with_sigma=False):
     return (out, sig) if with_sigma else out
 
 
-def regions(fig, near, min_cells=24, edge=None, hard_edge=None, sigma=None,
-            q_sigma=None):
-    """Связные области, которые НЕ пол, разрезанные по СВОЕЙ глубине. → (метки, число)."""
+def regions(fig, near, min_cells=24, cut=None, sigma=None):
+    """Связные области, которые НЕ пол, разрезанные по СВОЕЙ глубине. → (метки, число).
+
+    ⊙ ГДЕ РЕЗАТЬ — СПРАШИВАЕТСЯ, А НЕ ВЫВОДИТСЯ ЗАНОВО. Здесь стояло СВОЁ тело обрыва
+    (`surface_break` по чужой σ) плюс запасное на MAD-баре, если σ не передали, — то есть два
+    вывода того, что вызывающий уже знал. Теперь рез приходит готовым от того, кто отвечает за
+    свой бар (`Psi._cut`), а мёртвый `hard_edge` снят: его не передавал никто."""
     from scipy.ndimage import label
     m = np.isfinite(fig) & (fig > (np.asarray(sigma, float)
                                    if sigma is not None and np.shape(sigma) == np.shape(fig)
                                    else 0.5))
-    if edge is not None and np.shape(edge) == np.shape(m):
-        from process.retina_ops import surface_break
-        _brk = (surface_break(near, q_sigma)
-                if q_sigma is not None and np.shape(q_sigma) == np.shape(m) else None)
-        if _brk is None:
-            from scipy.ndimage import maximum_filter, minimum_filter
-            _nn = np.nan_to_num(np.asarray(near, dtype=float), nan=0.0)
-            _rng = maximum_filter(_nn, 3) - minimum_filter(_nn, 3)
-            from process.retina_ops import mad_scale
-            _brk = _rng > 3.0 * mad_scale(_rng)
-        m = m & ~(np.asarray(edge, bool) & _brk)
-    if hard_edge is not None and np.shape(hard_edge) == np.shape(m):
-        m = m & ~np.asarray(hard_edge, bool)
+    if cut is not None and np.shape(cut) == np.shape(m):
+        m = m & ~np.asarray(cut, bool)
     if not m.any():
         return np.zeros(fig.shape, np.int32), 0
     lbl, k = label(m)

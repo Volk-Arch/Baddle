@@ -113,7 +113,7 @@ def main() -> int:
     #   «величина никогда не говорит „не знаю“» — и честность у неё не спрашивается, а сообщается.
     # ⊗ `tau` снята 08-21 вместе с величиной: она была третьим экземпляром закона Ли, конечна
     #   в 19% клеток и ПЕРЕВЁРНУТА (0.398). Проба сносится вместе с вопросом.
-    rows = ("z", "figure", "edge", "edge_z", "unlike")
+    rows = ("z", "figure", "edge", "edge_z", "brk", "brk_z", "unlike")
     comp = {k: [] for k in rows}       # величина ⊕ её истина — КОМПЕТЕНТНОСТЬ (непрерывные)
     binm = {k: [] for k in rows}       # то же для ДВОИЧНЫХ — там мера ЛИФТ, а не AUC
     hon = {k: [] for k in rows}        # притязание ⊕ «в хвосте» — ЧЕСТНОСТЬ
@@ -125,7 +125,7 @@ def main() -> int:
     hon_off = {k: [] for k in rows}    # то же, но ВНЕ ПОЛА
     rival = {"с полом": [], "вне пола": []}   # ⊙ соперник: сама ДАЛЬНОСТЬ
     claim_of = {"z": "своя σ канала", "figure": "СВОЯ σ вердикта", "edge": None,
-                "edge_z": None, "unlike": None}
+                "edge_z": None, "brk": None, "brk_z": None, "unlike": None}
     used = 0
     for i in range(min(N, len(frames))):
         fr = np.asarray(frames[i])
@@ -208,15 +208,27 @@ def main() -> int:
             fs = getattr(sc, "fig_sigma", None)
             add("figure", np.where(spoke, fg, np.nan), ~ground,
                 (None if nz is None else -nz) if fs is None else -np.asarray(fs, float), wrong)
-        # ③ ГРАНИЦА: истина — шов класса. Двоичная ⇒ судится ЛИФТОМ (см. `_lift`).
+        # ③ ГРАНИЦА: истина — шов класса. МАСКА судится ЛИФТОМ (см. `_lift`), а САМА ВЕЛИЧИНА — AUC.
+        # ⭐⭐⭐⭐⭐ ДВЕ МЕРЫ РЯДОМ, ПОТОМУ ЧТО СПРАШИВАЮТ РАЗНОЕ. Лифт спрашивает «хороша ли метка,
+        # которую поставил ПОТРЕБИТЕЛЬСКИЙ БАР»; AUC — «есть ли бит в самой величине, до всякого
+        # бара». Пока орган отдаёт маску, вторая колонка есть AUC двоичного и лежит у 0.5 по
+        # построению (`_lift` объясняет, почему); как только чтение станет градуированным, та же
+        # колонка покажет, сколько бита бар выбрасывал. Мера ОДНА по обе стороны правки.
         if sc.edge is not None:
             e = np.asarray(sc.edge, float)
+            # ⚠ МАСКУ БЕРЁМ У ПОТРЕБИТЕЛЯ, А НЕ СТРОИМ СВОЮ. Судья, ставящий бар сам, судит СВОЙ
+            #   бар — второе лицо самообмана. Связность режется по `cut`, им и меряется лифт.
+            _cut = getattr(sc, "cut", None)
+            _mk = (np.nan_to_num(e) > 0.5 if _cut is None or np.shape(_cut) != np.shape(e)
+                   else np.asarray(_cut, bool))
             b = np.zeros(st.shape, bool)
             b[:, 1:] |= st[:, 1:] != st[:, :-1]
             b[:, :-1] |= st[:, 1:] != st[:, :-1]
             b[1:, :] |= st[1:, :] != st[:-1, :]
             b[:-1, :] |= st[1:, :] != st[:-1, :]
-            binm["edge"].append((np.nan_to_num(e)[seen] > 0.5, b[seen]))
+            binm["edge"].append((_mk[seen], b[seen]))
+            # ⚠ Здесь `nan` НЕ обнуляется: молчание не есть «границы нет», и `_auc` его отбросит.
+            comp["edge"].append((e[seen], b[seen]))
             # ⚠ И ВТОРАЯ ИСТИНА, ЧЕСТНАЯ ДЛЯ ЭТОГО ОРГАНА: он объявлен разрывом ДАЛЬНОСТИ ⊕ цвета,
             #   а шов КЛАССА включает и дорогу против тротуара, где разрыва нет вовсе. Спрашиваем
             #   тем же лифтом про настоящий уступ глубины — верхняя десятина |Δz| истины.
@@ -226,7 +238,16 @@ def main() -> int:
             dz[1:, :] = np.maximum(dz[1:, :], np.abs(np.diff(zt, axis=0)))
             dz[:-1, :] = np.maximum(dz[:-1, :], np.abs(np.diff(zt, axis=0)))
             _q = np.nanpercentile(dz[seen], 90) if seen.any() else np.inf
-            binm["edge_z"].append((np.nan_to_num(e)[seen] > 0.5, (dz > _q)[seen]))
+            binm["edge_z"].append((_mk[seen], (dz > _q)[seen]))
+            comp["edge_z"].append((e[seen], (dz > _q)[seen]))
+            # ⊙⊙⊙⊙ ВТОРОЙ СВИДЕТЕЛЬ СПРАШИВАЕТСЯ ТОЙ ЖЕ МЕРОЙ И НА ТЕХ ЖЕ КЛЕТКАХ. Связность режет
+            #   по КОНЪЮНКЦИИ грани с обрывом; конъюнкция может только гасить, поэтому вопрос
+            #   «несёт ли обрыв свой бит» решает, законен ли второй сомножитель вообще.
+            _bk = getattr(sc, "brk", None)
+            if _bk is not None and np.shape(_bk) == np.shape(e):
+                _bk = np.asarray(_bk, float)
+                comp["brk"].append((_bk[seen], b[seen]))
+                comp["brk_z"].append((_bk[seen], (dz > _q)[seen]))
         # ⊙ СОПЕРНИК: ДАЛЬНОСТЬ. Величина, не несущая НИ БИТА о канале. Если она выигрывает —
         #   прибор мерит «далеко ли», а не «знаю ли я, где вру».
         _zz = np.asarray(sc.z, float)
@@ -255,8 +276,10 @@ def main() -> int:
         if binm[k]:
             mk, ps = cat(binm[k], 0).astype(bool), cat(binm[k], 1).astype(bool)
             lf, cov, frac = _lift(mk, ps)
+            ag = _auc(cat(comp[k], 0), cat(comp[k], 1)) if comp[k] else float("nan")
             _nm = "edge/уступ" if k == "edge_z" else k
-            print(f"{_nm:<12}{'— НЕТ ВОВСЕ':<22}{f'ЛИФТ {lf:.2f}x':>16}{'—':>12}"
+            print(f"{_nm:<12}{'— НЕТ ВОВСЕ':<22}{f'ЛИФТ {lf:.2f}x':>16}"
+                  f"{(f'AUC {ag:.4f}' if np.isfinite(ag) else '—'):>12}"
                   f"   (помечено {frac:.1%} клеток, накрыто истины {cov:.1%})")
             continue
         c = _auc(cat(comp[k], 0), cat(comp[k], 1)) if comp[k] else float("nan")

@@ -256,7 +256,15 @@ def main() -> int:
         d = _dep(i, fr)
         sem = np.asarray(sems[i])
         ms = [np.asarray(m, dtype=bool) for m in (_segment_objects(d, out_hw=np.shape(d)[:2]) or [])]
-        edge = _feature_edge(d, fr)
+        # ⊙ `_feature_edge` отдаёт ГРОМКОСТЬ, а не маску: бар с 08-30 принадлежит потребителю, и
+        #   здесь потребитель — эта проба. Бар назван вслух и тот же, что у связности в Ψ.
+        _e = _feature_edge(fr)
+        edge = None
+        if _e is not None:
+            _e = np.nan_to_num(np.asarray(_e, float), nan=0.0)
+            _md = float(np.median(_e))
+            _ma = float(np.median(np.abs(_e - _md))) or 1e-9
+            edge = _e > (_md + np.sqrt(2.0 * np.log(max(_e.size, 3))) * 1.4826 * _ma)
         _y0g, _flm = floor_of(d, _LAW)
         gts = _gt_regions(sem)
         gts.sort(key=lambda g: -g[2])
