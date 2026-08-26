@@ -1642,56 +1642,7 @@ class VideoStream(LettersFloor):
         self.body.ego_shift = (dx, dy)                 # ⊙ окну активности — та же величина, не своя
         return dx, dy, scale
 
-    def _texture_boundary_step(self, law, _thy, _thx, frame):
-        """ШАГ ТИКА: ГРАНИЦА ВТОРОГО ПОРЯДКА — «где меняется ФАКТУРА», там, где яркость и цвет
-        молчат."""
-        self._tex_edge_ang = None
-        self._tex_field = None
-        _ad = getattr(self, "_visual_adapter", None) or getattr(self.rt, "_cortical_visual_adapter", None)
-        if _ad is None or frame is None:
-            return None
-        try:
-            if _thy is None or _thx is None:
-                return None
-            _ey, _ex = _cell_edges(law, _thy, _thx, np.shape(frame)[:2])
-            E = np.abs(np.asarray(_ad.encode_cells(np.asarray(frame), _ey, _ex))).astype(np.float32)
-            # ⊙окно: САМО ПОЛЕ наружу — читает `_object_texture` (грань узнавания); орган по
-            self._tex_field = (E, (int(E.shape[1]), int(E.shape[2])))
-        except Exception:
-            return None
-        from scipy.ndimage import uniform_filter as _uf, sobel as _sb
-        _K = 3                          # ⊙ вторая ступень грубее первой втрое — нижний край 3-6
-        _T = np.stack([_uf(e, _K) for e in E])            # ВТОРОЙ ФИЛЬТР: статистика окна
-        _gx = np.stack([_sb(t, axis=1) for t in _T])
-        _gy = np.stack([_sb(t, axis=0) for t in _T])
-        _grad = np.sqrt(np.maximum((_gx ** 2 + _gy ** 2).sum(axis=0), 0.0))
-        # ⊙ бар субстрат-относителен и берётся у самой величины: медиана ⊕ три её же разброса
-        _md = float(np.median(_grad))
-        from process.retina_ops import mad_scale as _mad_scale
-        _mad = _mad_scale(_grad, centre=_md)
-        # ⊙ Выборка на углы отсюда УШЛА: величина уже родилась на них, и второй перевод был бы
-        self._tex_edge_ang = (_grad > _md + 3.0 * _mad).astype(np.float32)
-        return self._tex_edge_ang
 
-    def _foreign_motion_step(self, law, _thy, _thx, hw=None):
-        """ШАГ ТИКА: ЧТО ДВИЖЕТСЯ САМО — «где мир живёт своей жизнью, а не едет вместе со мной»."""
-        _res_f = None
-        self._foreign_px = None      # ⊙окно: пиксельный ответ читает `foreign_motion_gate` (окна в кадре)
-        self._foreign_cells = None   # ⊙окно: тот же ответ НА УГЛАХ — его читает объектный этаж
-        _mv = getattr(self, "_motion_vxy", None)
-        if _mv is not None and _thy is not None:
-            from scipy.ndimage import uniform_filter as _uf2
-            _vx, _vy, _cf = (np.asarray(a, np.float32) for a in _mv)
-            _K = 9                                   # окружение — «вокруг», а не весь кадр
-            _sx, _sy = _uf2(_vx, _K), _uf2(_vy, _K)
-            _dev = np.hypot(_vx - _sx, _vy - _sy)     # насколько я иду не как соседи
-            _rip = np.sqrt(np.maximum(_uf2(_dev * _dev, _K), 0.0)) + 1e-3   # рябь окружения
-            _odd = (_dev > _rip) & (_cf > np.median(_cf))
-            _res_f = self._foreign_cells = _sample_angles(
-                _odd.astype(np.float32), law, _thy, _thx) > 0.5
-            if hw is not None:
-                self._foreign_px = _mask_to_pixels(_res_f, law, _thy, _thx, hw)
-        return _res_f
 
     def _perceive_step(self, lk, frame_right, rel_thick):
         """ШАГ ТИКА: ИЗМЕРИТЬ МИР — два глаза ⊕ периферия → Ψ. Одна операция, один паспорт.

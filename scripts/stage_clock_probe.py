@@ -58,8 +58,6 @@ STAGES = [
     ("_push_frame",            "② окно компенсированных кадров"),
     ("_world_step",            "④ поле: Ψ ⊕ вопросы к нему"),
     ("_declare_retina_step",   "   ④· сетчатка объявляет углы → Ψ"),
-    ("_foreign_motion_step",   "   ④· чужое движение"),
-    ("_texture_boundary_step", "   ④· фактура и границы"),
     ("_scene_and_field_step",  "   ④· сцена ⊕ поле доступности"),
     ("_track_object",          "⑤ вещь"),
     ("_select_gaze",           "   ⑤· ВЗГЛЯД ← ЭТО ЧИТАЕТ РУЛЬ"),

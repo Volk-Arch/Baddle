@@ -695,6 +695,28 @@ def evidence(psi: Psi, left, right, wide, act: Act, verge=None, witness=None):
     law = act.sharp.law
     ty, tx = psi.th_y, psi.th_x
     n = (len(ty), len(tx))
+    # ⭐⭐⭐⭐⭐ ПРИОР БЕРЁТСЯ У СВОЕГО ПРОШЛОГО, А НЕ У КОНТРАКТА МИРА. Приором канала служила
+    # ОБЪЯВЛЕННАЯ ПЛОСКОСТЬ ПОЛА — единственное место, где контракт мира входит ВНУТРЬ измерения,
+    # и мерено 08-30, сколько он диктует: сдвиг приора на 10% двигает дальность на ~4%
+    # (смещение `z` при приоре ×0.9 · ×1.0 · ×1.1 = **−1.3% · +2.6% · +7.4%**).
+    # ⊙ А прошлое уже лежит здесь: `advect` идёт ДО `evidence` и держит Ψ, перенесённую движением
+    #   тела. Это и есть ВЕРГЕНЦИЯ: глаз сводится туда, где по СВОЕЙ удержанной модели ждёт
+    #   поверхность, а вход правит разность фаз (`vision-and-motor.md` §2б).
+    # ⊙ Смешивать не надо руками: `verge` принимает ПАРУ (значение, σ), и канал складывает её с
+    #   плоскостью ПО ТОЧНОСТИ — где поле знает, побеждает его прошлое; где молчит, плоскость
+    #   подхватывает. Ни нового закона, ни нового числа.
+    # ⚠ ПЕТЛЯ НАЗВАНА: поле может подтверждать себя. Ловит её СМЕЩЕНИЕ `z` против ИСТИНЫ МИРА —
+    #   при самоподтверждении оно уезжает, а компетентность растёт ложно.
+    if verge is None and psi.q is not None and psi.th_y is not None:
+        from process.video import _pixel_cells
+        _hw = np.shape(left)[:2]
+        _kq = q_per_px(_hw[1])
+        _jy, _jx = _pixel_cells(law, ty, tx, _hw)
+        _qp = np.asarray(psi.q, float)[_jy[:, None], _jx[None, :]]
+        _sp = np.asarray(psi.sigma, float)[_jy[:, None], _jx[None, :]]
+        with np.errstate(invalid="ignore", divide="ignore"):
+            verge = (np.where(np.isfinite(_qp), _qp / _kq, np.nan),
+                     np.where(np.isfinite(_sp) & (_sp > 0.0), _sp / _kq, np.nan))
     got = _earned_disparity(np.asarray(left), np.asarray(right), with_conf=True,
                             verge=verge, witness=witness)
     if got is None:
@@ -808,7 +830,10 @@ def _view_on_angles(psi: "Psi", sharp, right, wide, act: "Act"):
     #   он входит той же оптикой, что и левый: на дальнем плане (где база ничтожна против `z`) это
     #   верно с точностью до диспаритета, а вблизи внесёт размытие. Цена названа, и её судит σ.
     srcs = [(np.asarray(sharp, np.float32), act.sharp, VIEW_SHARP)]
-    if right is not None:
+    # ⊙окно ЗАМЕРА `BADDLE_VIEW_RIGHT=0` — отнять правый глаз У ВИДА (глубину он даёт по-прежнему).
+    #   Цена неснятого параллакса названа тремя строками ниже и НИ РАЗУ НЕ МЕРЕНА: правый глаз
+    #   входит сюда оптикой ЛЕВОГО, значит вблизи его вид сдвинут на диспаритет и размывает.
+    if right is not None and os.environ.get("BADDLE_VIEW_RIGHT") != "0":
         srcs.append((np.asarray(right, np.float32), act.sharp, VIEW_SHARP))
     if wide is not None and act.wide is not None:
         srcs.append((np.asarray(wide, np.float32), act.wide, VIEW_WIDE))

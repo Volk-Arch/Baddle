@@ -370,9 +370,11 @@ def main() -> int:
             r = np.empty(len(x), float)
             r[np.argsort(x, kind="mergesort")] = np.arange(len(x), dtype=float)
             return r
-        _a = np.concatenate([p[0] for p in _eye])
-        _b = np.concatenate([p[1] for p in _eye])
-        _ra, _rb = _rank(_a), _rank(_b)
+        # ⚠ ИМЕНА ЗДЕСЬ СВОИ: первая редакция звала их `_a`/`_b` и ЗАТЕНИЛА соперника-дальность,
+        #   после чего гейт сравнивал МАССИВ и падал. Прибор сломал сам себя именем.
+        _ea = np.concatenate([p[0] for p in _eye])
+        _eb = np.concatenate([p[1] for p in _eye])
+        _ra, _rb = _rank(_ea), _rank(_eb)
         _rho = (float(((_ra - _ra.mean()) * (_rb - _rb.mean())).mean()
                       / max(_ra.std() * _rb.std(), 1e-12)))
         print(f"\n  ⊙ РАЗМЕТКА КУСКОВ — ДВУСТОРОННИЙ СУДЬЯ: ранг `eye_over` с истиной "
