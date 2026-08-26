@@ -139,13 +139,14 @@ class Psi:
     очертания) есть ВОПРОСЫ, считаемые по требованию; кэш живёт один кадр."""
 
     __slots__ = ("th_y", "th_x", "q", "sigma", "sigma_m", "src_q", "view", "src_view",
-                 "res_view", "fig", "fig_sigma", "act", "_prev_q", "_prev_th", "_dt", "_read")
+                 "res_view", "edge_e", "fig", "fig_sigma", "act",
+                 "_prev_q", "_prev_th", "_dt", "_read")
 
     def __init__(self):
         self.th_y = self.th_x = None
         self.q = self.sigma = self.sigma_m = None
         self.src_q = self.src_view = None
-        self.view = self.res_view = None
+        self.view = self.res_view = self.edge_e = None
         self.fig = self.fig_sigma = None
         self.act: "Act | None" = None
         self._prev_q, self._prev_th, self._dt = None, (None, None), 0.06
@@ -188,6 +189,7 @@ class Psi:
         self.src_view = np.zeros(n, np.uint8)
         self.view = np.full(n + (3,), np.nan)
         self.res_view = np.full(n, np.nan)   # УГЛОВОЕ РАЗРЕШЕНИЕ вида в этой клетке, радианы
+        self.edge_e = np.full(n, np.nan)     # ЭНЕРГИЯ ТОНКОЙ ОКТАВЫ — ответ БАНКА, не вывод
         self.fig = np.full(n, np.nan)
         self.fig_sigma = np.full(n, np.inf)
 
@@ -220,7 +222,7 @@ class Psi:
         # номеру клетки: иначе собственный поворот войдёт в поток как движение мира.
         self.grid(act, body_half)
         if not (np.array_equal(ty0, self.th_y) and np.array_equal(tx0, self.th_x)):
-            for nm in ("q", "sigma", "sigma_m", "view", "res_view", "fig", "fig_sigma"):
+            for nm in ("q", "sigma", "sigma_m", "view", "res_view", "edge_e", "fig", "fig_sigma"):
                 got = _regrid(getattr(self, nm), ty0, tx0, self.th_y, self.th_x)
                 setattr(self, nm, got if got is not None else getattr(self, nm))
             # ⊗⊗⊗⊗ НОМЕР — НЕ ВЕЛИЧИНА, И ИНТЕРПОЛИРОВАТЬ ЕГО НЕЛЬЗЯ. Первая редакция гоняла коды
@@ -242,8 +244,8 @@ class Psi:
         return self
 
     # ── SETTLE ───────────────────────────────────────────────────────────────
-    def settle(self, q, sigma, sigma_m, src_q, view, src_view, res_view, fig, fig_sigma,
-               dt=0.06):
+    def settle(self, q, sigma, sigma_m, src_q, view, src_view, res_view, edge_e, fig,
+               fig_sigma, dt=0.06):
         """SETTLE — ПРИНЯТЬ ИЗМЕРЕНИЕ.
 
         ⊗ Операция звалась `absorb`, и это имя УЖЕ занято ВОПРОСОМ «поглощение» (`_READ`), который
@@ -263,6 +265,7 @@ class Psi:
         seen = np.asarray(src_view, np.uint8) != VIEW_NONE
         self.view = np.where(seen[..., None], view, self.view)
         self.res_view = np.where(seen, res_view, self.res_view)
+        self.edge_e = np.where(seen, edge_e, self.edge_e)
         self.src_view = np.where(seen, np.asarray(src_view, np.uint8),
                                  self.src_view).astype(np.uint8)
         self.fig = np.where(said, fig, self.fig)
@@ -451,7 +454,7 @@ class Psi:
         d = np.asarray(self.q, float)
         df = np.isfinite(d)
         d = np.where(df, d, np.nanmedian(d[df]) if df.any() else 0.0)
-        e = _feature_edge(d, a3, sigma=self.sigma_m)
+        e = _feature_edge(d, a3, sigma=self.sigma_m, cue=self.edge_e)
         if e is not None:
             e = _close_gaps(np.asarray(e), np.asarray(_grey(a3), float), int(np.prod(d.shape)))
         return np.stack([ca, cb], axis=-1), (None if e is None else np.asarray(e, bool))
@@ -641,7 +644,7 @@ def evidence(psi: Psi, left, right, wide, act: Act, verge=None, witness=None):
         blank = np.full(n, np.nan)
         _v, _sv, _rv = _view_on_angles(psi, left, None, wide, act)
         return (blank, blank, blank, np.zeros(n, np.uint8), _v, _sv, _rv,
-                blank, np.full(n, np.inf))
+                blank, blank, np.full(n, np.inf))
     d_px, sig_px, fig_px, figsig_px = got[0], got[1], got[2], got[3]
     src_px = got[4] if len(got) > 4 else None
     q_src, sq_src = earned_q(d_px, sig_px if sig_px is not None else phase_noise_px())
@@ -675,7 +678,18 @@ def evidence(psi: Psi, left, right, wide, act: Act, verge=None, witness=None):
     fsg = _sample_angles(np.asarray(figsig_px, float), law, ty, tx, order=0)
     view, src_view, res_view = _view_on_angles(
         psi, left, _align_right(right, d_px), wide, act)
-    return (q, sig, sm, src, view, src_view, res_view, fig,
+    # ⭐⭐⭐⭐⭐ ЭНЕРГИЯ ГРАНИ ПРИХОДИТ ОТ БАНКА, А НЕ ВЫВОДИТСЯ ЗАНОВО ИЗ ВИДА.
+    # ⊗ `edge_energy` (тонкая октава, полное разрешение входа) построена давно и зрительным трактом
+    #   НЕ ЗВАЛАСЬ НИ РАЗУ — её звал один `letters`. А грань тракт считал `sobel`-ом по УЖЕ
+    #   ПЕРЕ-СЭМПЛИРОВАННОМУ виду, то есть ВЫВОДИЛ СВОЙ ВХОД вместо того, чтобы получить его.
+    # ⊙ Мерено 08-28 (AUC против шва класса, на ОДНИХ И ТЕХ ЖЕ клетках Ψ, допуск 2):
+    #   энергия банка **0.7606** против **0.6409** у нынешнего признака, при случайном 0.5000.
+    #   Банк уже ответил; вид пересчитывал ответ заново и хуже на 0.12.
+    from adapters.phase_visual import default_adapter as _pa
+    _ee = _pa().edge_energy(np.asarray(left, np.float32))
+    edge_e = (np.full(n, np.nan) if _ee is None
+              else _sample_angles(np.asarray(_ee, float), law, ty, tx))
+    return (q, sig, sm, src, view, src_view, res_view, edge_e, fig,
             np.where(np.isfinite(fsg), fsg, np.inf))
 
 

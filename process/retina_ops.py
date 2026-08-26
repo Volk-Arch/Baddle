@@ -107,7 +107,7 @@ def _read_coherence(frames):
     hi = float(static.max())
     return static / hi if hi > 1e-9 else None
 
-def _feature_edge(d, frame, sigma=None):
+def _feature_edge(d, frame, sigma=None, cue=None):
     """ГРАНИЦА — РАЗРЫВ ТОГО, ЧТО СЕТЧАТКА УЖЕ СЧИТАЕТ, В ЕЁ СОБСТВЕННОЙ ПЛОТНОСТИ."""
     arr = np.asarray(frame, dtype=float)
     if arr.ndim < 2 or arr.size == 0:
@@ -125,6 +125,20 @@ def _feature_edge(d, frame, sigma=None):
     if not cues:
         return None
     e = cues[0] if len(cues) == 1 else np.maximum(cues[0], cues[1])
+    # ⭐ ЕСЛИ БАНК УЖЕ ОТВЕТИЛ — БЕРЁМ ЕГО ОТВЕТ, А НЕ ВЫВОДИМ ЗАНОВО. `cue` есть энергия ТОНКОЙ
+    #   октавы, снятая на полном разрешении входа и приведённая на углы Ψ. Здешние `sobel` считают
+    #   то же самое по УЖЕ пере-сэмплированному виду — то есть выводят свой вход.
+    #   Мерено (AUC против шва класса, те же клетки, допуск 2): банк 0.7606 · этот вывод 0.6409.
+    # ⊗ ПОДМЕНЯТЬ ВЫВОД ОТВЕТОМ БАНКА НЕЛЬЗЯ, И ЭТО МЕРЕНО: у банка распределение УЗКОЕ (MAD 1.27
+    #   при медиане 3.22), а бар `med + √(2·ln n)·1.4826·MAD` устроен под ТЯЖЁЛЫЙ ХВОСТ — он выходит
+    #   11.75 при максимуме энергии 8.57, и грань метит РОВНО НОЛЬ клеток. Свидетельства
+    #   ОБЪЕДИНЯЮТСЯ, каждое в своей мере: громко сказал любой — значит граница.
+    if cue is not None and np.shape(cue) == np.shape(e):
+        _c = np.asarray(cue, float)
+        _f = np.isfinite(_c)
+        if _f.any():
+            _m = float(np.median(_c[_f])) or 1e-9
+            e = np.maximum(e, np.where(_f, _c / _m, 0.0))
     med = float(np.median(e))
     mad = float(np.median(np.abs(e - med))) or 1e-9
     _k = math.sqrt(2.0 * math.log(max(e.size, 3)))
