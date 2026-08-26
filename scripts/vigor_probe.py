@@ -68,7 +68,7 @@ def main():
         crashed, cspeed, kinds = world.take_hits()
         kw = dict(semantic=world.semantic, nav=float(world.nav_hint()),
                   depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
-                  crash_kinds=kinds, skip_recall=True, dt=0.06),
+                  crash_kinds=kinds, skip_recall=True, dt=0.06,
                   frame_right=world.render_right())
         tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in accepts})
         m = tr.get("motor") or {}

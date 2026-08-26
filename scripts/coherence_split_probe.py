@@ -134,10 +134,12 @@ def main() -> int:
     for i in range(TICKS):
         world.step(0.06, steer=steer, throttle=throttle)
         WIDTHS.clear(); FRAMES.clear(); KEEP.clear(); PURE.clear()
-        tr = rt.feed_video_frame(world.render(), semantic=world.semantic,
-                                 nav=float(world.nav_hint()), depth_law=world.depth_law(),
-                                 skip_recall=True, dt=0.06),
-                  frame_right=world.render_right())
+        # ⚠ ДОВОДЫ ФИЛЬТРУЮТСЯ ПО СИГНАТУРЕ — приём дома. Он же и ОПАСЕН: исчезнувший
+        #   довод выбрасывается МОЛЧА, и проба идёт зелёной без своего входа. Здесь это
+        #   безвредно (нужен сам ТИК), но там, где довод и есть вопрос, — гейт над пустотой.
+        _kw = dict(semantic=world.semantic, nav=float(world.nav_hint()), depth_law=world.depth_law(), skip_recall=True, dt=0.06, frame_right=world.render_right())
+        _ok = set(__import__('inspect').signature(rt.feed_video_frame).parameters)
+        tr = rt.feed_video_frame(world.render(), **{k: v for k, v in _kw.items() if k in _ok})
         m = tr.get("motor") or {}
         steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
         _PAIRED = ("надвигание", "эгодвижение", "поток пола", "зум")
