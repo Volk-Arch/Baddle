@@ -113,7 +113,7 @@ def main() -> int:
     #   «величина никогда не говорит „не знаю“» — и честность у неё не спрашивается, а сообщается.
     # ⊗ `tau` снята 08-21 вместе с величиной: она была третьим экземпляром закона Ли, конечна
     #   в 19% клеток и ПЕРЕВЁРНУТА (0.398). Проба сносится вместе с вопросом.
-    rows = ("z", "figure", "edge", "edge_z", "brk", "brk_z", "unlike")
+    rows = ("z", "figure", "edge", "edge_z", "brk", "brk_z", "floor", "unlike")
     comp = {k: [] for k in rows}       # величина ⊕ её истина — КОМПЕТЕНТНОСТЬ (непрерывные)
     binm = {k: [] for k in rows}       # то же для ДВОИЧНЫХ — там мера ЛИФТ, а не AUC
     hon = {k: [] for k in rows}        # притязание ⊕ «в хвосте» — ЧЕСТНОСТЬ
@@ -125,8 +125,9 @@ def main() -> int:
     hon_off = {k: [] for k in rows}    # то же, но ВНЕ ПОЛА
     rival = {"с полом": [], "вне пола": []}   # ⊙ соперник: сама ДАЛЬНОСТЬ
     claim_of = {"z": "своя σ канала", "figure": "СВОЯ σ вердикта", "edge": None,
-                "edge_z": None, "brk": None, "brk_z": None, "unlike": None}
+                "edge_z": None, "brk": None, "brk_z": None, "floor": None, "unlike": None}
     used = 0
+    _fl_all = []
     for i in range(min(N, len(frames))):
         fr = np.asarray(frames[i])
         set_retina(fr.shape[1])
@@ -255,7 +256,22 @@ def main() -> int:
             _mm = _mk & np.isfinite(_zz) & np.isfinite(rel_z)
             if _mm.any():
                 rival[_nm].append((_zz[_mm], rel_z[_mm] > TAIL))
-        # ④ НЕПОХОЖЕСТЬ НА ПОВЕРХНОСТЬ ПОДО МНОЙ: истина — «это не дорога»
+        # ④ ПОЛ: истина — ГЕОМЕТРИЧЕСКАЯ (`on_floor`), та же, которой прибор уже делит кадр.
+        # ⊙⊙⊙⊙ ЭТОТ ВОПРОС ЗДЕСЬ НЕ СПРАШИВАЛСЯ НИ РАЗУ, а истина под него лежала готовой строкой
+        #   выше. Мерить его понадобилось, когда `psi_view` показал 08-29, что `floor` метит и
+        #   СКЛОНЫ: чтение отвечает «лежит ли клетка на СВОЁМ куске», а не «это ли пол».
+        _fl = getattr(sc, "floor", None)
+        if _fl is not None and np.shape(_fl) == np.shape(zt):
+            _fl = np.asarray(_fl)
+            _fm = (_fl.astype(bool) if _fl.dtype == bool
+                   else np.nan_to_num(_fl.astype(float)) > 0.5)
+            binm["floor"].append((_fm[seen], on_floor[seen]))
+            # ⚠ ДОЛЯ ПО ВСЕМУ ПОЛЮ РЯДОМ С ДОЛЕЙ ПО СУДИМОМУ: судья видит лишь 2..40 м, и орган,
+            #   метящий вне этой полосы, у него ЧИСЛЕННО ИСЧЕЗАЕТ — молчание судьи неотличимо от
+            #   молчания органа, пока обе доли не напечатаны вместе.
+            _fl_all.append((float(_fm.mean()), float(_fm[seen].mean()) if seen.any() else np.nan,
+                            float(np.nanmedian(zt[_fm])) if _fm.any() else np.nan))
+        # ⑤ НЕПОХОЖЕСТЬ НА ПОВЕРХНОСТЬ ПОДО МНОЙ: истина — «это не дорога»
         if getattr(sc, "unlike", None) is not None:
             comp["unlike"].append((np.asarray(sc.unlike, float)[seen], (~ground)[seen]))
 
@@ -278,9 +294,13 @@ def main() -> int:
             lf, cov, frac = _lift(mk, ps)
             ag = _auc(cat(comp[k], 0), cat(comp[k], 1)) if comp[k] else float("nan")
             _nm = "edge/уступ" if k == "edge_z" else k
+            # ⚠⚠ БАЗОВАЯ ДОЛЯ ПЕЧАТАЕТСЯ РЯДОМ, ИНАЧЕ ЛИФТ НЕЧИТАЕМ. Лифт есть отношение к ней, и
+            #   при базовой доле у единицы он не может отличиться от единицы ни у какого органа —
+            #   то есть соперник, который не может выиграть, только в другую сторону.
             print(f"{_nm:<12}{'— НЕТ ВОВСЕ':<22}{f'ЛИФТ {lf:.2f}x':>16}"
                   f"{(f'AUC {ag:.4f}' if np.isfinite(ag) else '—'):>12}"
-                  f"   (помечено {frac:.1%} клеток, накрыто истины {cov:.1%})")
+                  f"   (помечено {frac:.1%} клеток, накрыто истины {cov:.1%}, "
+                  f"истина в {ps.mean():.1%})")
             continue
         c = _auc(cat(comp[k], 0), cat(comp[k], 1)) if comp[k] else float("nan")
         h = _auc(cat(hon[k], 0), cat(hon[k], 1)) if hon[k] else float("nan")
@@ -300,6 +320,11 @@ def main() -> int:
     _fa = f"{_a:.4f}" if np.isfinite(_a) else "—"
     _fb = f"{_b:.4f}" if np.isfinite(_b) else "—"
     print(f"{'⊙ соперник':<12}{'ДАЛЬНОСТЬ (не бит)':<22}{'—':>16}{_fa:>16}{_fb:>10}")
+    if _fl_all:
+        _a = np.asarray(_fl_all, float)
+        print(f"\n  ⊙ ПОЛ: помечено по ВСЕМУ полю {np.nanmean(_a[:, 0]):.1%} · "
+              f"внутри судимого {np.nanmean(_a[:, 1]):.1%} · "
+              f"медиана истинной дальности на метке {np.nanmedian(_a[:, 2]):.1f} высот глаза")
     print("\nГЕЙТ")
     if bad:
         for k, cl, h in bad:
