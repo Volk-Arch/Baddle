@@ -136,7 +136,7 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=N
     got = triangulate(left, right, baseline(), gaze=gaze, prior=_prior)
     if got is None:
         return None
-    d_st, coh = got
+    d_st, coh, sig_st = got
     dy = dy[:d_st.shape[0], :d_st.shape[1]]
     d_pl = _d_floor
     from process.figure_ground import figure as _figure_fg
@@ -157,7 +157,11 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=N
     _fl = _is_floor(_fg_d, _fg_s)
     floor = torch.as_tensor(_fl, device=_dev)
     # ⚠ Пороги ниже — не выбраны, а ИЗМЕРЕНЫ: 0.48 px это ошибка фазы в верхней десятине по
-    p_st = (coh / coh.max().clamp_min(1e-9)) ** 2 / (phase_noise_px() ** 2)
+    # ⭐⭐⭐⭐⭐ ТОЧНОСТЬ ЕСТЬ 1/σ², А σ ПРИХОДИТ ИЗ РАЗБРОСА ФАЗ (см. `_phase_at`). Стояло
+    # `(coh/coh.max())²/phase_noise_px()²` — три беды в одной строке: когерентность
+    # НЕДЕМОДУЛИРОВАННАЯ (падает на скате, где канал надёжен), нормировка СВОИМ МАКСИМУМОМ (то есть
+    # зависимость от самого яркого места кадра) и КОНСТАНТНЫЙ пол шума. Теперь ни одного из трёх.
+    p_st = 1.0 / sig_st.clamp_min(1e-6) ** 2
     # ⊗⊗⊗⊗ ПЛОСКОСТЬ ВЫШЛА ИЗ СШИВКИ ДАЛЬНОСТИ (08-27). Она входила сюда третьим свидетелем с
     # весом `1/σ_пл²`, но она НЕ ИЗМЕРЕНИЕ — она КОНТРАКТ МИРА: `d = b·(y − y₀)/h`, где `h`
     # объявлено, а не померено. Дом уже запрещал возвращать в канал НАЙДЕННУЮ землю («значение
@@ -230,8 +234,10 @@ def triangulate(a, b, base_m, prior=None, gaze=None):
     got = _phase_field(a, b, prior=prior, gaze=gaze)
     if got is None:
         return None
-    d, coh = got
-    return d * (baseline() / bm), coh
+    # ⊙ σ ЕДЕТ ТЕМ ЖЕ МАСШТАБОМ, ЧТО И ВЕЛИЧИНА: она в тех же пикселях, и приведение базы — общий
+    #   множитель для обеих. Разъехавшись, они дали бы «точность» в чужих единицах.
+    _k = baseline() / bm
+    return got[0] * _k, got[1], got[2] * abs(_k)
 
 
 def _undo_travel(img, travel, z_prior, foe, shift=(0.0, 0.0)):
@@ -276,6 +282,14 @@ def _phase_field(left, right, prior=None, gaze=None):
     _kenv = os.environ.get("BADDLE_STEREO_K", "")
     return _phase_at(left, right, prior=prior, gaze=gaze,
                      k=max(1, int(round(float(_kenv)))) if _kenv else 1)
+
+
+def _carrier():
+    """НОСИТЕЛЬ ФАЗЫ — ОДНО ТЕЛО. Грубейшая октава банка: её полуволна обязана вмещать уступ, иначе
+    разность фаз заворачивается и угол суммы становится мусором (мерено 08-30: на тонком носителе
+    резкость шва 0.07 → 0.02, а цена выросла). Спрашивают его двое — сама фаза и σ, выведенная из
+    её разброса, — и оба обязаны спрашивать ОДНО число."""
+    return 2.0 * np.pi * float(min(_ph_adapter().freqs))
 
 
 def _phase_at(left, right, prior=None, gaze=None, k=None, probe=None):
@@ -376,6 +390,31 @@ def _phase_at(left, right, prior=None, gaze=None, k=None, probe=None):
     _pool = max(3, int(round(ad._oct_k[0] * 4.0 * 2.0)))
     _pool_on = _pool > 1 and os.environ.get("BADDLE_PHASE_POOL", "1") != "0"  # ручка ЗАМЕРА: выкл
     _w = prec + 1e-9
+    # ⭐⭐⭐⭐⭐ σ ВЫВОДИТСЯ ИЗ РАЗБРОСА ФАЗ, А НЕ ИЗ КОГЕРЕНТНОСТИ С КОНСТАНТНЫМ ПОЛОМ ШУМА.
+    # Остатки от приора кладутся на ОДИН носитель и складываются ВЕКТОРАМИ; длина результанты `R`
+    # есть согласие, полученное БЕЗ допущения о независимости — вектора складываются как есть, со
+    # всей своей корреляцией. У обёрнутого нормального с результантой `R` круговое СКО равно
+    # `√(−2·ln R)` радиан, а деление на носитель переводит его в пиксели. Ни одного свободного числа.
+    # ⊗ Стояло `p_st = (coh/coh.max())² / phase_noise_px()²`: когерентность НЕДЕМОДУЛИРОВАННАЯ
+    #   (падает на скате, где канал как раз надёжен), нормированная СВОИМ МАКСИМУМОМ (то есть
+    #   зависящая от самого яркого места кадра), и константный пол шума. Мерено 08-30 в слоях:
+    #   честность `coh` **0.526**, а результанты — **0.589**, лучшее из пяти притязаний канала и
+    #   выше потолка, который даёт сама истина (0.523 наклон · 0.531 уступ).
+    _zz = torch.polar(_w, _carrier() * (d - d0))
+    _wf = max(3, int(round(4.0 * 2.0)))
+    _zb = torch.complex(_box(_zz.real, _wf), _box(_zz.imag, _wf))
+    _wm = _box(_w, _wf).clamp_min(1e-12)
+    _R = (_zb.abs() / _wm).clamp(1e-6, 1.0 - 1e-9)
+    # ⊗⊗⊗⊗ И ВТОРОЙ ЧЛЕН ОБЯЗАТЕЛЕН: ОДНОЙ РЕЗУЛЬТАНТЫ МАЛО ТАМ, ГДЕ ВЕСА ПОЧТИ НЕТ. Первая
+    # редакция брала только `√(−2·ln R)`, и на небе, где отклика нет, направление задавала пара
+    # шумовых пиков: `R → 1`, σ → 0, то есть УВЕРЕННОСТЬ ТАМ, ГДЕ МЕРИТЬ НЕЧЕГО. Числа этого не
+    # показали (судья смотрит 2..40 м), а КАРТА показала сразу: «нет ответа» 31% → 28%, дальность
+    # потекла в небо, `sky` и `floor` пометили верх кадра.
+    # ⊙ У оценки среднего направления беды ДВЕ, и обе уже посчитаны здесь: РАЗБРОС фаз внутри окна
+    #   и НЕХВАТКА веса. Вторая есть обычная ошибка среднего `1/√(Σw)`, где `w` уже в единицах
+    #   точности `d`. Складываются они дисперсиями — ни одного свободного числа.
+    _wsum = (_wm * float(_wf * _wf)).clamp_min(1e-12)
+    sig_ph = ((-2.0 * torch.log(_R)) / _carrier() ** 2 + 1.0 / _wsum).sqrt()
     if probe is not None:
         probe["d_raw"] = d.clone()                       # ⊙ ДО объединения — вход обоих считываний
     if _pool_on:
@@ -402,9 +441,7 @@ def _phase_at(left, right, prior=None, gaze=None, k=None, probe=None):
         # ручка: он отвечает на ОДИН вопрос — не потому ли комплексное объединение не гаснет на шве,
         # что его полуволна выбрана ВМЕЩАЮЩЕЙ уступ. Мерено 08-30 на грубом: резкость шва 0.05 при
         # истине 0.63…6.25 — сваривает ровно как вещественное, до четвёртого знака.
-        _kb = 2.0 * np.pi * float(max(ad.freqs)
-                                  if os.environ.get("BADDLE_CPLX_CARRIER") == "fine"
-                                  else min(ad.freqs))
+        _kb = _carrier()
         _dr = probe.pop("d_raw")
         _wf = max(3, int(round(4.0 * 2.0)))
         _zz = torch.polar(_w, _kb * (_dr - d0))
@@ -417,10 +454,11 @@ def _phase_at(left, right, prior=None, gaze=None, k=None, probe=None):
                       "agree": (_zb.abs() / _wb).clamp(0.0, 1.0),
                       "d_pre": (d * s).clamp_min(0.0), "coh": conf, "prec": prec, "d0": d0 * s})
     d = d.clamp_min(0.0) * s                             # обратно в пиксели СЕТЧАТКИ
+    sig_ph = sig_ph * s                                  # σ живёт в тех же пикселях, что `d`
     if s > 1.0:
         _out = tuple(np.shape(left)[:2])
-        d, conf = (_up(t, _out) for t in (d, conf))
-    return d, conf
+        d, conf, sig_ph = (_up(t, _out) for t in (d, conf, sig_ph))
+    return d, conf, sig_ph
 
 
 _PH_ADAPTER = None
