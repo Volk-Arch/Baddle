@@ -137,6 +137,7 @@ def main() -> int:
     used = 0
     _fl_all = []
     _scale = []
+    _eye = []
     for i in range(min(N, len(frames))):
         fr = np.asarray(frames[i])
         set_retina(fr.shape[1])
@@ -289,6 +290,21 @@ def main() -> int:
             if _f.any():
                 comp["eye_over"].append(
                     (np.abs(_ov - float(np.median(_ov[_f])))[seen], (~ground)[seen]))
+            # ⭐⭐⭐⭐⭐ У ЭТОЙ ВЕЛИЧИНЫ ЕСТЬ ПРЯМАЯ ПОКЛЕТОЧНАЯ ИСТИНА, И ОНА ЖЕ — ДВУСТОРОННИЙ СУДЬЯ
+            # СЛИЯНИЯ КУСКОВ. Точка на луче `θy` на дальности `z` лежит НИЖЕ ГЛАЗА на `z·tan θy`:
+            # у земли это ровно единица (высота глаза), у препятствия высотой Δ — `1 − Δ`. Значит
+            # `eye_over` обязана предсказывать именно её.
+            # ⊙ ДВУСТОРОННОСТЬ ПО ПОСТРОЕНИЮ: слилось всё в один кусок ⇒ величина КОНСТАНТА ⇒ ранг
+            #   с истиной ноль; раздробилось на осколки ⇒ ШУМ ⇒ тоже ноль. Раньше «слишком
+            #   свободно» опознавалось лишь лифтом 1.00, а «слишком туго» — долей пола 0.6%.
+            # ⚠ Мера РАНГОВАЯ: масштаб величины смещён (наклон 0.981), и любая мера, чувствительная
+            #   к общему множителю, судила бы калибровку вместо разметки.
+            _thy2 = np.asarray(sc.th_y, float)[:, None] * np.ones((1, np.shape(zt)[1]))
+            _htrue = zt * np.tan(np.maximum(_thy2, 1e-6))
+            _mm = _f & np.isfinite(_htrue) & (_thy2 > 0.0)
+            if _mm.sum() > 64:
+                _eye.append((_ov[_mm].copy(), _htrue[_mm].copy(),
+                             float(np.nanstd(_ov[_f]))))
         _fl = getattr(sc, "floor", None)
         if _fl is not None and np.shape(_fl) == np.shape(zt):
             _fl = np.asarray(_fl)
@@ -349,6 +365,19 @@ def main() -> int:
     _fa = f"{_a:.4f}" if np.isfinite(_a) else "—"
     _fb = f"{_b:.4f}" if np.isfinite(_b) else "—"
     print(f"{'⊙ соперник':<12}{'ДАЛЬНОСТЬ (не бит)':<22}{'—':>16}{_fa:>16}{_fb:>10}")
+    if _eye:
+        def _rank(x):
+            r = np.empty(len(x), float)
+            r[np.argsort(x, kind="mergesort")] = np.arange(len(x), dtype=float)
+            return r
+        _a = np.concatenate([p[0] for p in _eye])
+        _b = np.concatenate([p[1] for p in _eye])
+        _ra, _rb = _rank(_a), _rank(_b)
+        _rho = (float(((_ra - _ra.mean()) * (_rb - _rb.mean())).mean()
+                      / max(_ra.std() * _rb.std(), 1e-12)))
+        print(f"\n  ⊙ РАЗМЕТКА КУСКОВ — ДВУСТОРОННИЙ СУДЬЯ: ранг `eye_over` с истиной "
+              f"`z·tan θy` = {_rho:+.4f} · разброс величины {np.mean([p[2] for p in _eye]):.4f}"
+              f"\n     (слилось всё ⇒ константа ⇒ ноль · раздробилось ⇒ шум ⇒ тоже ноль)")
     if _scale:
         _a = np.asarray(_scale, float)
         print(f"\n  ⊙ МАСШТАБ `z`: СМЕЩЕНИЕ (медиана отн. ошибки СО ЗНАКОМ) "

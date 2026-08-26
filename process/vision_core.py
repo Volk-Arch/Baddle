@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import math
+import os
 
 import numpy as np
 
@@ -572,8 +573,18 @@ class Psi:
                         if not np.isfinite(cf[r2, c2]).all():
                             continue
                         tol = max(rs[r, c0], rs[r2, c2], 1e-9)
+                        # ⊙окно ЗАМЕРА `BADDLE_MERGE=centre` — вернуть прежний вопрос («каждый
+                        #   предсказывает ЦЕНТР другого»), чтобы двусторонний судья разметки
+                        #   (`honesty`, ранг `eye_over` с истиной `z·tan θy`) мерил ОБА конца на
+                        #   одних кадрах, а не по памяти о вчерашнем прогоне.
                         _pt = _edge_pt(r, c0, r2, c2)
-                        if abs(_at(cf[r, c0], _pt) - _at(cf[r2, c2], _pt)) < tol:
+                        if os.environ.get("BADDLE_MERGE") == "centre":
+                            _ok = (abs(_pred(cf[r, c0], r2, c2) - _pred(cf[r2, c2], r2, c2)) < tol
+                                   and abs(_pred(cf[r2, c2], r, c0)
+                                           - _pred(cf[r, c0], r, c0)) < tol)
+                        else:
+                            _ok = abs(_at(cf[r, c0], _pt) - _at(cf[r2, c2], _pt)) < tol
+                        if _ok:
                             lab[r2, c2] = nxt
                             stack.append((r2, c2))
                 nxt += 1
