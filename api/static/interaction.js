@@ -975,7 +975,10 @@ function attachServerDriveView() {
   if (srvState.on) return;
   srvState.on = true;
   const btn = document.getElementById('srv-drive-btn'); if (btn) btn.textContent = '⏹ остановить';
-  if (!driveView) selectDriveView('field');                  // едет → открой «как понимает», если вид не выбран
+  // ⊗ ВИД «ПОЛЕ» СНЯТ 08-30 ВМЕСТЕ СО СВОИМ ОРГАНОМ, И ОН СТОЯЛ ЗДЕСЬ УМОЛЧАНИЕМ. Поле
+  //   доступности снесено 08-27; `_last_field` с тех пор имеет ноль писателей (перепись 08-29),
+  //   значит маршрут отдавал 404 ВСЕГДА — и «едет → открой как понимает» открывало пустую коробку.
+  if (!driveView) selectDriveView('map');                    // едет → открой карту трассы
   // the track map needs the local twin-sim renderer; a tab that ATTACHES (auto-start / другая вкладка /
   // API) never ran the START path that builds it, so the map sat blank. Build it here too (built-in
   // circuit — the attaching tab doesn't know the drawn track, но кольцо + точка честны).
@@ -1008,26 +1011,6 @@ function attachServerDriveView() {
         //                                                     fetch costs the server microseconds, not PIL time
       }
       if (strm.src && strm.src.startsWith('blob:')) { URL.revokeObjectURL(strm.src); strm.src = ''; }
-    })();
-  }
-  // the ISOMETRIC FIELD map — the substrate's spatial understanding — chained like the POV but slower
-  // (the server renders it, time-gated to ~5.5fps; 404 while the first field is still cooking).
-  const fieldImg = document.getElementById('drive-field');
-  if (fieldImg) {
-    (async () => {
-      while (srvState.on) {
-        if (!driveTabActive() || driveView !== 'field') { await new Promise((res) => setTimeout(res, 400)); continue; }  // вид скрыт → не тянем
-        try {
-          const r = await fetch('/api/sim/drive/field.jpg?t=' + Date.now());
-          if (r.ok) {
-            const url = URL.createObjectURL(await r.blob());
-            const old = fieldImg.src; fieldImg.src = url;
-            if (old && old.startsWith('blob:')) URL.revokeObjectURL(old);
-          }
-        } catch (e) { /* keep trying */ }
-        await new Promise((res) => setTimeout(res, 180));
-      }
-      if (fieldImg.src && fieldImg.src.startsWith('blob:')) { URL.revokeObjectURL(fieldImg.src); fieldImg.src = ''; }
     })();
   }
   // the poll now carries ONLY gauges/map/telemetry (pov=0 → light) at a comfortable 4Hz.

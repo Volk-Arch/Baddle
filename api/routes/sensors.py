@@ -1064,36 +1064,6 @@ def api_sim_drive_frame():
     return Response(jpg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
-@bp.route("/api/sim/drive/field.jpg")
-def api_sim_drive_field():
-    """The affordance field as an ISOMETRIC map — the substrate's spatial understanding drawn as a
-    tilted field of tiles: the drivable corridor, oncoming movers with their raced futures, blocked
-    walls, fog (unknown), the arrival-time wave and the chosen descent. Rendered server-side from the
-    held field (`_last_field`, built by the parvo worker), time-gated so it never hammers the GIL the
-    drive threads share. Display-only — the substrate perceives the POV camera, not this readout."""
-    import io as _io
-    import time as _time
-    rt = get_runtime()
-    vs = getattr(rt, "_video_stream", None)
-    fld = getattr(vs, "_last_field", None) if vs is not None else None
-    if fld is None:
-        return Response(b"", status=404)
-    now = _time.time()
-    cache = getattr(rt, "_field_iso_cache", None)          # (ts, jpg) — cap re-render to ~5.5fps
-    if cache is not None and cache[1] is not None and (now - cache[0]) < 0.18:
-        return Response(cache[1], mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
-    from PIL import Image
-    from process.field_view import render_field_iso
-    arr = render_field_iso(fld)
-    if arr is None:
-        return Response(b"", status=404)
-    buf = _io.BytesIO()
-    Image.fromarray(arr).save(buf, "JPEG", quality=78)
-    jpg = buf.getvalue()
-    rt._field_iso_cache = (now, jpg)
-    return Response(jpg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
-
-
 @bp.route("/api/sim/drive/depth.jpg")
 def api_sim_drive_depth():
     """The depth eye as the substrate carries it (nearness, warm=near) — the CARLA own-body
