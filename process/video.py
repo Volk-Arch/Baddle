@@ -333,7 +333,7 @@ def _phase_at(left, right, prior=None, gaze=None, k=None, probe=None):
         d = torch.zeros(Ln.shape, dtype=torch.float32, device=_dev)
     conf = torch.zeros_like(d)
     prec = torch.zeros_like(d)   # точность ОТВЕТИВШЕЙ октавы (не накопленная: октавы не складываются)
-    vouch = torch.zeros_like(d)  # чьё ручательство сильнее — та октава и отвечает
+    vouch = torch.full_like(d, float("inf"))   # ОТНОСИТЕЛЬНАЯ ошибка лучшей октавы: меньше — лучше
     d0 = d                       # ⊙ ПРИОР — общий старт всех октав (все меряют ОДНУ вергенцию)
     _octs = list(range(len(ad.freqs)))
     zl = {fi: ad._one_octave(Ln, ad._oct_k[fi]) for fi in _octs}
@@ -378,12 +378,18 @@ def _phase_at(left, right, prior=None, gaze=None, k=None, probe=None):
             d_oct, c_oct, p_oct = (_up(t, tuple(d.shape)) for t in (d_oct, c_oct, den))
             if probe is not None:
                 cres_oct = _up(cres_oct, tuple(d.shape))
-        v_oct = 1.0 / (1.0 + p_oct.clamp_min(1e-12).rsqrt() / d_oct.abs().clamp_min(1e-6))
-        take = v_oct > vouch
+        # ⊙ ЧЕМ ИМЕННО ВЕДЁТСЯ ОТБОР — НАЗВАНО ВСЛУХ. Стояло `v = 1/(1 + σ/|d|)`, и обёртка
+        #   `1/(1+x)` рангов не меняла: сравнение по ней ТОЖДЕСТВЕННО сравнению по `σ/|d|`, то есть
+        #   по ОТНОСИТЕЛЬНОЙ ошибке октавы. Величина под именем `vouch` («ручательство») была тем
+        #   же числом в косметике, и косметика скрывала, что в знаменателе стои́т САМА ДАЛЬНОСТЬ.
+        # ⚠ И это НЕ снос отбора: замена его СУММОЙ мерена 08-30 и хуже по обеим колонкам гейта
+        #   (числа в `rejected.md`) — отбор здесь ответ, а не костыль.
+        rel = p_oct.clamp_min(1e-12).rsqrt() / d_oct.abs().clamp_min(1e-6)
+        take = rel < vouch
         d = torch.where(take, d_oct, d)
         conf = torch.where(take, c_oct, conf)
         prec = torch.where(take, p_oct, prec)
-        vouch = torch.where(take, v_oct, vouch)
+        vouch = torch.where(take, rel, vouch)
         if probe is not None:
             cres = cres_oct if "cres" not in probe else torch.where(take, cres_oct, probe["cres"])
             probe["cres"] = cres
