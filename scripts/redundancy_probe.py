@@ -48,6 +48,10 @@ LOOKUPS = {"phase_visual.baseline", "phase_visual.eye_h", "phase_visual.horizon_
            "retina_ops.fovea_deg"}   # ⊙ с 08-26 фовея объявлена углом ⇒ это ЧТЕНИЕ
 
 #: что ловим — ЧИСТЫЕ выводы: у них ответ определён входом, значит повтор бессмыслен по определению
+# ⚠⚠⚠⚠ ИТОГОВЫЙ ПРОЦЕНТ ЕСТЬ СВОЙСТВО ЭТОГО СПИСКА, А НЕ ТРАКТА. Мерено 08-30: добавление ОДНОГО
+# честного органа (`_one_octave`, 864 вызова и все РАЗНЫЕ) сдвинуло «избыточность» с **53% на 31%**,
+# не тронув ни строки кода. ⇒ цитировать это число как свойство дома НЕЛЬЗЯ; читается только
+# столбец ИЗБЫТОК по именам, и только вместе со списком, на котором он снят.
 WATCH = [
     ("process.retina_ops", "focal_px"), ("process.retina_ops", "optic_frame"),
     ("process.retina_ops", "fovea_deg"), ("process.retina_ops", "q_per_px"),
@@ -60,6 +64,12 @@ WATCH = [
     ("process.video", "phase_noise_px"), ("process.video", "_gaze_pose"),
     ("process.video", "_sample_angles"), ("process.figure_ground", "figure"),
     ("process.figure_ground", "is_floor"),
+    # ⊙ БАНК — общий орган ДВУХ этажей: зрение спрашивает у него энергию грани для паспорта Ψ,
+    #   буквы — ту же энергию как «удержанную волну» для пера (`letters._held_ink_field`). Вопрос:
+    #   считается ли она дважды за тик.
+    ("adapters.phase_visual", "RetinalPhaseAdapter.edge_energy"),
+    ("adapters.phase_visual", "RetinalPhaseAdapter.encode_cells"),
+    ("adapters.phase_visual", "RetinalPhaseAdapter._one_octave"),
 ]
 
 _TICK = [0]
@@ -85,17 +95,28 @@ def _key(args, kwargs):
 
 
 def _wrap(mod, name):
+    """⊙ ИМЯ МОЖЕТ БЫТЬ `Класс.метод`. Первая редакция брала только модульные функции, и потому
+    БАНК — самый дорогой орган дома и единственный, кого делят два этажа (зрение ⊕ буквы) — был ей
+    невидим ЦЕЛИКОМ. Прибор молчал не потому, что избытка нет, а потому, что не смотрел."""
     import importlib
     m = importlib.import_module(mod)
-    fn = getattr(m, name, None)
+    host, attr = m, name
+    if "." in name:
+        cls, attr = name.split(".", 1)
+        host = getattr(m, cls, None)
+        if host is None:
+            return False
+    fn = getattr(host, attr, None)
     if fn is None or not callable(fn):
         return False
 
     def spy(*args, __fn=fn, __nm=f"{mod.split('.')[-1]}.{name}", **kwargs):
-        _CALLS[__nm][_TICK[0]][_key(args, kwargs)] += 1
+        # ⚠ У МЕТОДА ПЕРВЫЙ ДОВОД ЕСТЬ `self`, и он в отпечаток не идёт: один и тот же банк на одном
+        #   кадре есть ОДИН вопрос, а не два, сколько бы ссылок на него ни держали этажи.
+        _CALLS[__nm][_TICK[0]][_key(args[1:] if "." in name else args, kwargs)] += 1
         return __fn(*args, **kwargs)
 
-    setattr(m, name, spy)
+    setattr(host, attr, spy)
     return True
 
 
