@@ -137,6 +137,64 @@ def _spread(ry, rx, order, shape):
     return g
 
 
+def relax_phase(meas, sig, period, iters=ITERS):
+    """ПОЛЕ КАК КОМПЛЕКСНАЯ ВЕЛИЧИНА: `z = a·e^(iφ)`, амплитуда есть ТОЧНОСТЬ, фаза есть ВЕЛИЧИНА.
+
+    ⭐⭐⭐⭐⭐ ЗАЧЕМ МНИМАЯ ЧАСТЬ: она УБИРАЕТ ПОРОГ. У вещественного поля границу приходится
+    объявлять баром — я вывел его как `k = √(2·ln n)`, и это честно, но это всё же ПРАВИЛО. У
+    комплексного поля согласие соседей есть длина суммы двух векторов:
+
+        c = |z_i + z_j| / (|z_i| + |z_j|)   ∈ [0..1]
+
+    Совпали по фазе — складываются, амплитуда растёт (согласие); разошлись — гасят друг друга, и
+    `c → 0`. **Граница есть место, где соседи гасятся**, и объявлять её нечем: это не решение, а
+    интерференция. Той же операцией складываются и свидетели: сложение по точности, которое `SETTLE`
+    делает руками через `p = 1/σ²`, у фазоров есть сложение векторов.
+    ⊙ И вместо бара появляется ПЕРИОД — а он у дома не выдуман, а измерен: фаза однозначна лишь
+      внутри ПОЛУВОЛНЫ (`vision-channel.md`). Период есть физика оценщика, бар был правилом.
+    ⊙ Проводимость `c` — это Перона-Малик, но проводимость не выдумана функцией `g(|∇q|)`, а
+      ВЫЧИСЛЕНА как согласие фазоров. Латеральное торможение Хартлайна — та же вещь."""
+    d = np.asarray(meas, float)
+    s = np.asarray(sig, float)
+    fin = np.isfinite(d) & np.isfinite(s) & (s > 0)
+    amp = np.where(fin, 1.0 / np.maximum(s, 1e-9), 0.0)      # АМПЛИТУДА ЕСТЬ ТОЧНОСТЬ
+    d0 = np.where(fin, d, 0.0)
+    q = d0.copy()
+    for _ in range(int(iters)):
+        z = amp * np.exp(1j * 2.0 * np.pi * q / period)
+        cy = np.zeros_like(q)
+        cx = np.zeros_like(q)
+        # СОГЛАСИЕ СОСЕДЕЙ — длина суммы двух фазоров против суммы длин. Ни бара, ни решения.
+        den_y = np.abs(z[1:, :]) + np.abs(z[:-1, :])
+        den_x = np.abs(z[:, 1:]) + np.abs(z[:, :-1])
+        gy = np.where(den_y > 0, np.abs(z[1:, :] + z[:-1, :]) / np.maximum(den_y, 1e-12), 0.0)
+        gx = np.where(den_x > 0, np.abs(z[:, 1:] + z[:, :-1]) / np.maximum(den_x, 1e-12), 0.0)
+        cy[1:, :] += gy
+        cy[:-1, :] += gy
+        cx[:, 1:] += gx
+        cx[:, :-1] += gx
+        # ⊙ ВТОРОЙ ПОРЯДОК ПОД ПРОВОДИМОСТЬЮ: гнём кривизну там, где согласие есть, и не гнём там,
+        #   где фазоры гасятся. Ровно та же пластина, но её `w` теперь НЕПРЕРЫВЕН и вычислен.
+        ry = q[:-2, :] - 2.0 * q[1:-1, :] + q[2:, :]
+        rx = q[:, :-2] - 2.0 * q[:, 1:-1] + q[:, 2:]
+        wy = np.minimum(np.minimum(gy[:-1, :], gy[1:, :]), 1.0)
+        wx = np.minimum(np.minimum(gx[:, :-1], gx[:, 1:]), 1.0)
+        ssm = float(np.median(s[np.isfinite(s)])) if np.isfinite(s).any() else NOISE
+        grad = 2.0 * (amp ** 2) * (q - d0) + 2.0 * _spread(wy * ry, wx * rx, 2, q.shape) / ssm ** 2
+        q = q - grad / (2.0 * float(np.max(amp ** 2) if amp.size else 1.0) + 2.0 * 64.0 / ssm ** 2)
+    z = amp * np.exp(1j * 2.0 * np.pi * q / period)
+    den_y = np.abs(z[1:, :]) + np.abs(z[:-1, :])
+    den_x = np.abs(z[:, 1:]) + np.abs(z[:, :-1])
+    coh = np.ones_like(q)
+    gy = np.where(den_y > 0, np.abs(z[1:, :] + z[:-1, :]) / np.maximum(den_y, 1e-12), 1.0)
+    gx = np.where(den_x > 0, np.abs(z[:, 1:] + z[:, :-1]) / np.maximum(den_x, 1e-12), 1.0)
+    coh[1:, :] = np.minimum(coh[1:, :], gy)
+    coh[:-1, :] = np.minimum(coh[:-1, :], gy)
+    coh[:, 1:] = np.minimum(coh[:, 1:], gx)
+    coh[:, :-1] = np.minimum(coh[:, :-1], gx)
+    return q, coh
+
+
 def relax_contrast(meas, sig, order, iters=ITERS):
     """ПОЛЕ, КОТОРОМУ ДАЛИ ТОЛЬКО КОНТРАСТ, А НЕ УРОВЕНЬ — и оно восстанавливает уровень само.
 
@@ -360,6 +418,24 @@ def main() -> int:
         lo = float(np.nanmean(q[band, : N // 2 - int(0.30 * N)]))
         hi = float(np.nanmean(q[band, N // 2 + int(0.30 * N):]))
         print(f"      {h:5.1f} {wdt:6.2f} {cusp/bar:9.2f} {hi-lo:+22.4f} {broke*100:11.2f}%")
+
+    print("\n  ⑦ МНИМАЯ ЧАСТЬ — уходит ли БАР, если поле сделать комплексным")
+    print("      Согласие соседей есть длина суммы двух фазоров. Граница = место, где они ГАСЯТСЯ.")
+    print("      Объявлять её нечем: это интерференция, а не решение. Вместо бара — ПЕРИОД, и он")
+    print("      у дома измерен (фаза однозначна внутри полуволны), а не выбран.")
+    mo, so, to = scene("object", N, rng)
+    obj = to > 0.5
+    from scipy.ndimage import binary_dilation as _bd
+    ring = _bd(obj, iterations=2) ^ obj
+    print("      период   СКО от истины   ЛИФТ на границе   доля клеток с согласием < 0.5")
+    for period in (0.5, 1.0, 2.0, 4.0, 8.0):
+        q, coh = relax_phase(mo, so, period)
+        err = float(np.sqrt(np.nanmean((q - to) ** 2)))
+        brk = coh < 0.5
+        lift = (brk[ring].mean() / max(brk.mean(), 1e-9)) if brk.any() else float("nan")
+        print(f"      {period:6.2f}   {err:13.4f}   {lift:15.2f}×   {brk.mean()*100:20.2f}%")
+    print("      ⊙ Для сравнения: ВЕЩЕСТВЕННАЯ пластина с баром √(2·ln n) дала лифт 21.59×")
+    print("        при 0.5% порванных клеток и СКО 0.0242.")
 
     print("\n  ⑥ ПРЕДМЕТ — отделяется ли торчащее от земли БЕЗ вердикта и без связности")
     meas, sig, truth = scene("object", N, rng)
