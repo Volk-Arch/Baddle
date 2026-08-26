@@ -148,10 +148,22 @@ def main() -> int:
             return out
 
         truth = _reach(road)
-        _fl = np.asarray(sc.floor, bool) if sc.floor is not None else None
-        if _fl is None or _fl.shape != road.shape:
+        # ⊗ ВЕРДИКТ «ПОЛ» СНЕСЁН ИЗ ПОЛЯ 08-30. Судья спрашивает ту же вещь ВЕЛИЧИНОЙ: поверхность
+        #   продолжается там, где ВЫСОТА ГЛАЗА НАД НЕЙ не меняется. Допуск — свой разброс столбца,
+        #   а не выбранное число; сравнения с единицей нет и быть не может (систематика жива).
+        _ov = np.asarray(sc.eye_over, float) if sc.eye_over is not None else None
+        if _ov is None or _ov.shape != road.shape:
             continue
-        rows["floor"].append((_reach(_fl), truth))
+        _same = np.zeros(road.shape, bool)
+        for c in range(road.shape[1]):
+            col = _ov[rowsi, c]
+            f = np.isfinite(col)
+            if not f.any():
+                continue
+            m0 = float(np.median(col[f]))
+            d0 = float(np.median(np.abs(col[f] - m0)))
+            _same[rowsi, c] = f & (np.abs(col - m0) <= (1.4826 * d0 if d0 > 0 else np.inf))
+        rows["floor"].append((_reach(_same), truth))
         # ⊙ НЕВЯЗКА ПРОТИВ КУСКА ПОД КОЛЁСАМИ — тот самый закон, не доступный сегодня целиком:
         #   `q_model` предсказывает клетку ЕЁ ЖЕ куском, поэтому здесь берётся кусок КУРСОВОГО
         #   СТОЛБЦА, распространённый на весь кадр. Это ближайшее к закону, что можно спросить.

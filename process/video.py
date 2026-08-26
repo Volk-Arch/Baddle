@@ -118,7 +118,13 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=N
     _hrow0 = float(os.environ.get("BADDLE_HOR_SD_RAD") or 4.7e-3) * focal_px()
     _sig_pl0 = ((baseline() * _hrow0 / max(eye_h(), 1e-6))
                 * (_hrow0 / dy.clamp_min(1e-6)).clamp_min(1.0))
-    _prior = _d_floor
+    # ⊙окно ЗАМЕРА `BADDLE_FLOOR_PRIOR=0` — отнять у канала ПРИОР ОБЪЯВЛЕННОЙ ПЛОСКОСТИ. Зажим ради
+    #   одного вопроса: наклон земли 0.981 при законе 1.000 — это замер ПОЛЯ или тень ПРИОРА?
+    #   Зажим `PV_EYE_H` двигал наклон пропорционально объявленной высоте, но высота входит и в
+    #   единицы, и в ЭТОТ приор; а деление самой `q` на 0.56 наклон почти не сдвинуло (0.981 →
+    #   0.985) ⇒ он не линеен в масштабе `q`, значит следует за приором, а не за единицами.
+    _prior = (torch.zeros_like(_d_floor) if os.environ.get("BADDLE_FLOOR_PRIOR") == "0"
+              else _d_floor)
     if os.environ.get("BADDLE_PRIOR") == "plane":
         verge = None
     if verge is not None:
