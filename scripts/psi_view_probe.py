@@ -103,6 +103,14 @@ def main() -> int:
         sharp, right = w.render(), w.render_right()
         wide = w.render_wide()[0] if w.wide_deg > 0.0 else None
         law = w.depth_law()
+        # ⊙окно ЗАМЕРА `PV_EYE_H=…` — объявить высоту глаза в N раз иной. Зажим ради ОДНОГО вопроса:
+        #   наклон земли против тангенса есть `1/h` в единицах высоты глаза, значит он обязан
+        #   ЧУВСТВОВАТЬ расхождение объявленной высоты с истинной ровно как `1/N`. Если наклон
+        #   уходит пропорционально — промах в 33.2 σ есть СИСТЕМАТИКА высоты; если нет — она
+        #   в другом месте, и высоту можно исключить.
+        _eh = float(os.environ.get("PV_EYE_H", 1.0))
+        if _eh != 1.0:
+            law = dict(law, eye_h=law["eye_h"] * _eh)
         set_retina(np.shape(sharp)[1])
         set_optics(fov_deg=law["fov_deg"], eye_h=law["eye_h"],
                    baseline=law.get("baseline"), horizon_frac=law["horizon_frac"])
