@@ -735,6 +735,21 @@ def gaze_px(dx: float, dy: float, shape, fov_deg: float = SHARP_CAM[1]) -> tuple
     return (float(np.arctan(float(dx) / f)), float(np.arctan(float(dy) / f)))
 
 
+def fovea_deg() -> float:
+    """УГЛОВОЙ РАДИУС ФОВЕИ — СВОЙСТВО ЭТОЙ СЕТЧАТКИ, одно на весь дом: внутренняя треть колец, та
+    же граница, по которой слот делится на полосы (`_BAND_EDGES`). ⊗ Жил передатчиком в
+    `retina_ops`, который уже спрашивал его здесь; дом передатчика снесён вместе с Ψ."""
+    _, edge = default_eye()._angles()          # углы у ТЕЛА, а не у кадра
+    return float(np.degrees(edge[_BAND_EDGES[1]]))
+
+
+def focal_px(law, width) -> float:
+    """ФОКУС ИСТОЧНИКА В ПИКСЕЛЯХ — из его поля зрения, и больше ниоткуда. `width = 1` даёт фокус
+    В ДОЛЯХ ширины тем же законом. Тот же `f`, которым живёт `gaze_px`: у дырочной камеры он ОДИН
+    на обе оси. ⊗ Вывод стоял в двенадцати местах пяти файлов (`twice_probe`, 08-26)."""
+    return 0.5 * float(width) / max(np.tan(np.radians(float((law or {})["fov_deg"])) * 0.5), 1e-9)
+
+
 def gaze_rad(gaze, fov_deg: float = SHARP_CAM[1]) -> tuple:
     """Взгляд, названный долей ПОЛУШИРИНЫ кадра по ОБЕИМ осям, → угол. ⚠ Именно полуширины: у
     моторного канала своя безразмерность (своё полуполе на каждую ось), и путать их нельзя —

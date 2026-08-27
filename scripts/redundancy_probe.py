@@ -45,7 +45,7 @@ N = int(os.environ.get("RD_N", 30))
 #: у них есть арифметика, а значит и место, где она разойдётся.
 LOOKUPS = {"phase_visual.baseline", "phase_visual.eye_h", "phase_visual.horizon_frac",
            "phase_visual.scale", "adapters.phase_visual.fov_deg",
-           "retina_ops.fovea_deg"}   # ⊙ с 08-26 фовея объявлена углом ⇒ это ЧТЕНИЕ
+           "eye.fovea_deg"}   # ⊙ с 08-26 фовея объявлена углом ⇒ это ЧТЕНИЕ
 
 #: что ловим — ЧИСТЫЕ выводы: у них ответ определён входом, значит повтор бессмыслен по определению
 # ⚠⚠⚠⚠ ИТОГОВЫЙ ПРОЦЕНТ ЕСТЬ СВОЙСТВО ЭТОГО СПИСКА, А НЕ ТРАКТА. Мерено 08-30: добавление ОДНОГО
@@ -53,17 +53,13 @@ LOOKUPS = {"phase_visual.baseline", "phase_visual.eye_h", "phase_visual.horizon_
 # не тронув ни строки кода. ⇒ цитировать это число как свойство дома НЕЛЬЗЯ; читается только
 # столбец ИЗБЫТОК по именам, и только вместе со списком, на котором он снят.
 WATCH = [
-    ("process.retina_ops", "focal_px"), ("process.retina_ops", "optic_frame"),
-    ("process.retina_ops", "fovea_deg"), ("process.retina_ops", "q_per_px"),
-    ("process.retina_ops", "_floor_q_rows"), ("process.retina_ops", "_floor_q_angles"),
-    ("process.retina_ops", "own_error"), ("process.retina_ops", "mad_scale"),
-    ("process.retina_ops", "resolvability"), ("process.retina_ops", "_grey"),
+    # ⊗ `process.retina_ops` снесён 08-27 вместе с Ψ; уцелевшее переехало к хозяевам.
+    ("adapters.eye", "focal_px"), ("adapters.eye", "fovea_deg"), ("adapters.eye", "_grey"),
+    ("adapters.eye", "retina_shape"), ("adapters.eye", "slot_phases"),
     ("adapters.phase_visual", "baseline"), ("adapters.phase_visual", "eye_h"),
     ("adapters.phase_visual", "horizon_frac"), ("adapters.phase_visual", "focal_px"),
     ("adapters.phase_visual", "scale"), ("adapters.phase_visual", "area_px"),
-    ("process.video", "phase_noise_px"), ("process.video", "_gaze_pose"),
-    ("process.video", "_sample_angles"), ("process.figure_ground", "figure"),
-    ("process.figure_ground", "is_floor"),
+    ("process.video", "_gaze_pose"), ("process.video", "_frac_from_angle"),
     # ⊙ БАНК — общий орган ДВУХ этажей: зрение спрашивает у него энергию грани для паспорта Ψ,
     #   буквы — ту же энергию как «удержанную волну» для пера (`letters._held_ink_field`). Вопрос:
     #   считается ли она дважды за тик.

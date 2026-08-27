@@ -11,16 +11,10 @@ import math
 import os
 import numpy as np
 
-# ⊙ ПРИМИТИВЫ КАРТИНКИ ЛЕЖАТ НИЖЕ ТИКА — см. `process/retina_ops`. Здесь они только
-from process.retina_ops import (  # noqa: F401
-    _block_max, _close_gaps, _disparity_to_q, _feature_edge, _floor_disparity,
-    gather_angles, own_error, q_per_px,
-    _floor_q_rows, optic_frame, fovea_deg,
-    _floor_q_angles, _grey, _motion_energy_coherence,
-    _opponent_field, _read_coherence, _shift, focal_px as _focal_px,
-    earned_q as _earned_q)
-
-
+# ⊗ `process/retina_ops` СНЕСЁН ВМЕСТЕ С Ψ. Уцелевшее разошлось по хозяевам: фовея и фокус —
+# у ГЛАЗА (обе величины его), карта чернил — у ЭТАЖА БУКВ (это орган чтения).
+from adapters.eye import _grey, focal_px as _focal_px, fovea_deg  # noqa: E402
+from utils.swallow import swallowed  # noqa: E402
 
 
 def _lk(x):
@@ -39,14 +33,6 @@ PHASE_NOISE_RAD = 3.3e-4
 квантованием — ровно то, что 08-19 вывел из удвоения входа, — и ошибка есть постоянная ДОЛЯ той
 величины, которую канал меряет. Держать её пикселями значит завышать притязание втрое при 1024 и
 вдвое при 2048, а при смене источника — молча."""
-
-
-def phase_noise_px() -> float:
-    """Паспорт канала В ПИКСЕЛЯХ ЭТОГО источника: угол × фокус. Один перевод на всех потребителей."""
-    from adapters.phase_visual import focal_px
-    return PHASE_NOISE_RAD * focal_px()
-
-
 
 
 def _gaze_pose(law, hw, gaze):
@@ -69,153 +55,6 @@ def _frac_from_angle(law, hw, th_y, th_x):
     return (float(np.clip(x, 0.05, 0.95)), float(np.clip(y, 0.05, 0.95)))
 
 
-def _sample_angles(arr, law, th_y, th_x, order: int = 1):
-    """Карта источника → УГЛОВАЯ сетка сетчатки. Вне кадра `nan` — там этой величины нет."""
-    from scipy.ndimage import map_coordinates
-    a = np.asarray(arr, dtype=float)
-    h, w = a.shape[0], a.shape[1]
-    f, cx, cy = optic_frame(law, (h, w))
-    cc = cx + f * np.tan(np.asarray(th_x))[None, :]
-    rr = cy + f * np.tan(np.asarray(th_y))[:, None]
-    cc, rr = np.broadcast_arrays(cc, rr)
-    out = map_coordinates(a, [rr, cc], order=order, mode="constant", cval=np.nan)
-    out[(cc < 0) | (cc > w - 1) | (rr < 0) | (rr > h - 1)] = np.nan
-    return out
-
-
-
-
-def _onto_wide(arr, law_n, law_w, hw_w, order: int = 1):
-    """Карта, снятая ОСТРЫМ глазом, — в сетке ПЕРИФЕРИИ. Вне острого поля `nan`, и это не дыра, а
-    честный ответ: там этой величины НЕ СУЩЕСТВУЕТ."""
-    from scipy.ndimage import map_coordinates
-    a = np.asarray(arr, dtype=float)
-    hn, wn = a.shape[0], a.shape[1]
-    hw, ww = int(hw_w[0]), int(hw_w[1])
-    f_n, c0n, r0n = optic_frame(law_n, (hn, wn))
-    f_w, c0w, r0w = optic_frame(law_w, (hw, ww))
-    k = f_n / f_w
-    rr, cc = np.mgrid[0:hw, 0:ww].astype(np.float64)
-    cn = c0n + k * (cc - c0w)
-    rn = r0n + k * (rr - r0w)
-    out = map_coordinates(a, [rn, cn], order=order, mode="constant", cval=np.nan)
-    out[(cn < 0) | (cn > wn - 1) | (rn < 0) | (rn > hn - 1)] = np.nan
-    return out
-
-
-def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=None,
-                      verge=None):
-    """ЗАРАБОТАННАЯ ГЛУБИНА — два источника, построенные из РАЗНОГО, сложенные точностью."""
-    from adapters.phase_visual import baseline, eye_h, horizon_frac, focal_px
-    import torch
-    _dev = _ph_adapter().device
-    src = np.asarray(left)
-    H, W = src.shape[0], src.shape[1]
-    _y0 = horizon_frac() * float(H)
-    dy = (torch.arange(H, dtype=torch.float32, device=_dev) - _y0).clamp_min(0.0)[:, None] \
-        * torch.ones((1, W), dtype=torch.float32, device=_dev)
-    _d_floor = _floor_disparity(dy, eye_h(), baseline())
-    _hrow0 = float(os.environ.get("BADDLE_HOR_SD_RAD") or 4.7e-3) * focal_px()
-    _sig_pl0 = ((baseline() * _hrow0 / max(eye_h(), 1e-6))
-                * (_hrow0 / dy.clamp_min(1e-6)).clamp_min(1.0))
-    # ⊙окно ЗАМЕРА `BADDLE_FLOOR_PRIOR=<множитель>` — построить приор ОБЪЯВЛЕННОЙ ПЛОСКОСТИ с иной
-    #   высотой, НЕ ТРОГАЯ единиц. Зажим ради одного вопроса: наклон земли 0.981 при законе 1.000 —
-    #   это ЗАМЕР поля или ТЕНЬ ПРИОРА?
-    # ⚠ ОТНИМАТЬ приор целиком БЕСПОЛЕЗНО, и это мерено: `=0` дало наклон **0.119**, но не потому,
-    #   что канал не видит землю, а потому что невязка фазы считается ОТ приора — без старта
-    #   `dphi` зажата полуволной и ближняя дорога ЗАВОРАЧИВАЕТСЯ. Дом уже писал: «приор есть
-    #   РАЗРЕШИТЕЛЬ периода» (08-25). ⇒ зажим отнятия не различает ДИКТАТ и РАЗРЕШЕНИЕ, а зажим
-    #   СМЕЩЕНИЯ различает: замер за приором не пойдёт, тень пойдёт пропорционально.
-    _fp = float(os.environ.get("BADDLE_FLOOR_PRIOR", 1.0))
-    _d_prior = (_d_floor if _fp == 1.0
-                else _floor_disparity(dy, eye_h() * _fp, baseline()))
-    _prior = _d_prior
-    if os.environ.get("BADDLE_PRIOR") == "plane":
-        verge = None
-    if verge is not None:
-        _vd, _vs = (verge if isinstance(verge, (tuple, list)) else (verge, None))
-        _v = torch.as_tensor(np.asarray(_vd, np.float32), device=_dev)
-        if tuple(_v.shape) == tuple(_d_floor.shape):
-            if _vs is None:
-                _prior = torch.where(torch.isfinite(_v), _v, _d_floor)
-            else:
-                _s = torch.as_tensor(np.asarray(_vs, np.float32), device=_dev)
-                _pp = torch.where(torch.isfinite(_v) & torch.isfinite(_s) & (_s > 0),
-                                  1.0 / _s.clamp_min(1e-6) ** 2, torch.zeros_like(_v))
-                _pl = 1.0 / _sig_pl0.clamp_min(1e-6) ** 2
-                _prior = (_pp * torch.nan_to_num(_v) + _pl * _d_floor) / (_pp + _pl).clamp_min(1e-12)
-    got = triangulate(left, right, baseline(), gaze=gaze, prior=_prior)
-    if got is None:
-        return None
-    d_st, coh, sig_st = got
-    dy = dy[:d_st.shape[0], :d_st.shape[1]]
-    d_pl = _d_floor
-    from process.figure_ground import figure as _figure_fg
-    _dn = d_st.detach().cpu().numpy()
-    _cn = coh.detach().cpu().numpy()
-    _hs, _ws = _dn.shape[0], _dn.shape[1]
-    _rows = np.arange(_hs, dtype=float)
-    _plr = float(baseline()) * np.maximum(_rows - _y0, 0.0) / max(float(eye_h()), 1e-6)
-    _s0 = phase_noise_px()
-    _fg_d, _fg_s = _figure_fg(_dn, _plr, _s0 + _s0 * _s0 / np.maximum(np.abs(_dn), 1e-6),
-                              with_sigma=True)
-    # ⭐⭐⭐⭐ ПОЛ ЕСТЬ ЧТЕНИЕ ОПУБЛИКОВАННОГО ВЕРДИКТА, А НЕ ВТОРОЙ ЕГО РАСЧЁТ (08-26). Здесь тот же
-    # вопрос задавался ДВАЖДЫ за тик: раз на СЖАТОЙ блок-максимумом карте (со своей σ по
-    # когерентности) — ради маски пола, — и раз на полной. Первое запрещено законом дома
-    # «суждение раньше сборки»: сжатая клетка решает вопрос ЧУЖОЙ под-клеткой. Теперь вердикт
-    # рождается один раз и судится СВОЕЙ ошибкой, а пол — там, где он не отличим от нуля.
-    from process.figure_ground import is_floor as _is_floor
-    _fl = _is_floor(_fg_d, _fg_s)
-    floor = torch.as_tensor(_fl, device=_dev)
-    # ⚠ Пороги ниже — не выбраны, а ИЗМЕРЕНЫ: 0.48 px это ошибка фазы в верхней десятине по
-    # ⭐⭐⭐⭐⭐ ТОЧНОСТЬ ЕСТЬ 1/σ², А σ ПРИХОДИТ ИЗ РАЗБРОСА ФАЗ (см. `_phase_at`). Стояло
-    # `(coh/coh.max())²/phase_noise_px()²` — три беды в одной строке: когерентность
-    # НЕДЕМОДУЛИРОВАННАЯ (падает на скате, где канал надёжен), нормировка СВОИМ МАКСИМУМОМ (то есть
-    # зависимость от самого яркого места кадра) и КОНСТАНТНЫЙ пол шума. Теперь ни одного из трёх.
-    p_st = 1.0 / sig_st.clamp_min(1e-6) ** 2
-    # ⊗⊗⊗⊗ ПЛОСКОСТЬ ВЫШЛА ИЗ СШИВКИ ДАЛЬНОСТИ (08-27). Она входила сюда третьим свидетелем с
-    # весом `1/σ_пл²`, но она НЕ ИЗМЕРЕНИЕ — она КОНТРАКТ МИРА: `d = b·(y − y₀)/h`, где `h`
-    # объявлено, а не померено. Дом уже запрещал возвращать в канал НАЙДЕННУЮ землю («значение
-    # замыкает петлю», дальность сцены 100.3%), но запрет был сформулирован по ИСТОЧНИКУ числа, а
-    # не по его РОЛИ — и объявленная входила свободно, будучи тем же самым.
-    # ⊙ И у человека такого свидетеля нет: приор земли у него есть (Гибсон), но это приор на
-    #   СТРУКТУРУ СЦЕНЫ, а не сенсор с калиброванной σ, вливающийся в глубину на уровне пикселя;
-    #   и своей высоты глаза он не знает объявленной константой — он её ОЦЕНИВАЕТ.
-    # ⇒ канал меряет только то, что МЕРИТ. Плоскость живёт этажом выше, КУСКАМИ ПОВЕРХНОСТИ,
-    #   находится из самой Ψ и туда же читается — петля не замыкается, потому что канал её не видит.
-    # ⚠ Цена названа заранее и мерена дóма: под колёсами плоскость давала 0.19 px против 1.21 у
-    #   фазы. Ближняя дорога обязана просесть, и это не аргумент против, а цена.
-    _den = p_st
-    _num = p_st * d_st
-    if witness is not None:
-        d_pr, coh_pr, b_pr = witness
-        _kp = float(baseline()) / max(abs(float(b_pr)), 1e-9)
-        _sig0 = (p_st + p_pl).clamp_min(1e-12).rsqrt()
-        p_pr = ((coh_pr / coh_pr.max().clamp_min(1e-9)) ** 2
-                / ((phase_noise_px() * _kp) ** 2 + _sig0 ** 2))
-        _num = _num + p_pr * d_pr
-        _den = _den + p_pr
-    d = _num / _den.clamp_min(1e-12)
-    sig_all = _den.clamp_min(1e-12).rsqrt()      # ⊙ своя ошибка сшивки, в тех же пикселях, что `d`
-    if not with_conf:
-        return d.cpu().numpy()
-    # ⭐⭐⭐⭐⭐ ЧЕМ ОТВЕЧЕНА КЛЕТКА — ОТДАЁТСЯ, А НЕ ВЫБРАСЫВАЕТСЯ. Веса `p_st`/`p_pl`/`p_pr`
-    # поклеточно говорят, какой свидетель здесь главный, и до 08-27 это знание умирало здесь: ниже
-    # по тракту «это пол?» выводилось ЗАНОВО ЧЕТЫРЕЖДЫ, а `nan` означал сразу четыре разных
-    # молчания. Ни `d`, ни `sig_all` не меняются — добавляется ТОЛЬКО подпись.
-    from process.vision_core import SRC_STEREO, SRC_PARALLAX
-    _w = [p_st] + ([p_pr] if witness is not None else [])
-    _code = torch.tensor([SRC_STEREO, SRC_PARALLAX][:len(_w)],
-                         dtype=torch.uint8, device=_dev)
-    _src = _code[torch.stack(_w, 0).argmax(0)]
-    return (d.cpu().numpy(), sig_all.cpu().numpy(), _fg_d, _fg_s, _src.cpu().numpy())
-
-
-from adapters.phase_visual import box_filter as _box  # noqa: E402  — общий, см. там
-from utils.swallow import swallowed
-from process.letters import LettersFloor
-
-
 def _up(t, size):
     """Билинейный подъём — то же, что делал `scipy.ndimage.zoom(order=1)`. У scipy при
     `grid_mode=False` крайние отсчёты закреплены, а это в точности `align_corners=True`
@@ -224,261 +63,6 @@ def _up(t, size):
     import torch.nn.functional as F
     return F.interpolate(t[None, None], size=(int(size[0]), int(size[1])),
                          mode="bilinear", align_corners=True)[0, 0]
-
-
-def _ph_adapter():
-    """Банк на процесс один — глаз один. Заводится лениво и НЕ на импорте модуля: `process/video`
-    достижим с хоста CARLA, а тот живёт на venv без torch."""
-    global _PH_ADAPTER
-    if _PH_ADAPTER is None:
-        from adapters.phase_visual import default_adapter
-        _PH_ADAPTER = default_adapter()
-    return _PH_ADAPTER
-
-
-def triangulate(a, b, base_m, prior=None, gaze=None):
-    """⭐⭐⭐⭐⭐ ЕДИНСТВЕННОЕ МЕСТО, ГДЕ ДАЛЬНОСТЬ РОЖДАЕТСЯ ИЗ РАЗНОСА ТОЧЕК СЪЁМКИ."""
-    from adapters.phase_visual import baseline
-    bm = float(base_m)
-    if abs(bm) < 1e-9:
-        return None                      # базы нет — триангулировать нечем, и молчать нельзя
-    got = _phase_field(a, b, prior=prior, gaze=gaze)
-    if got is None:
-        return None
-    # ⊙ σ ЕДЕТ ТЕМ ЖЕ МАСШТАБОМ, ЧТО И ВЕЛИЧИНА: она в тех же пикселях, и приведение базы — общий
-    #   множитель для обеих. Разъехавшись, они дали бы «точность» в чужих единицах.
-    _k = baseline() / bm
-    return got[0] * _k, got[1], got[2] * abs(_k)
-
-
-def _undo_travel(img, travel, z_prior, foe, shift=(0.0, 0.0)):
-    """СНЯТЬ С ЗАДЕРЖАННОГО КАДРА СВОЙ ПРОЕЗД И СВОЙ ПОВОРОТ — до того, как его увидит
-    триангуляция."""
-    import torch
-    import torch.nn.functional as F
-    a = np.asarray(img, dtype=np.float32)
-    if a.ndim == 3:
-        a = a.mean(-1)
-    h, w = a.shape[:2]
-    dev = _ph_adapter().device
-    ta = torch.as_tensor(np.ascontiguousarray(a), dtype=torch.float32, device=dev)[None, None]
-    zp = torch.as_tensor(np.ascontiguousarray(np.asarray(z_prior, dtype=np.float32)), device=dev)
-    if tuple(zp.shape) != (h, w):
-        zp = _up(zp, (h, w))
-    s = 1.0 / (1.0 - (float(travel) / zp.clamp_min(1e-3)).clamp(0.0, 0.95))
-    fy, fx = float(foe[0]), float(foe[1])
-    rr, cc = torch.meshgrid(torch.arange(h, device=dev, dtype=torch.float32),
-                            torch.arange(w, device=dev, dtype=torch.float32), indexing="ij")
-    src_r = (rr - float(shift[0]) - fy) / s + fy
-    src_c = (cc - float(shift[1]) - fx) / s + fx
-    grid = torch.stack((2.0 * src_c / max(w - 1, 1) - 1.0,
-                        2.0 * src_r / max(h - 1, 1) - 1.0), dim=-1)[None]
-    return F.grid_sample(ta, grid, mode="bilinear", padding_mode="border",
-                         align_corners=True)[0, 0].cpu().numpy()
-
-
-def _phase_disparity(left, right, with_conf: bool = False, prior=None, gaze=None):
-    """КРАЙ ОРГАНА для numpy-потребителей — проб и соперника в гейте. Поле снимается с устройства
-    ЗДЕСЬ и только здесь: внутри субстрата его снимать незачем, `_earned_disparity` сшивает поле с
-    плоскостью прямо там, где оно посчитано."""
-    got = _phase_field(left, right, prior=prior, gaze=gaze)
-    if got is None:
-        return None
-    d, conf = got[0].cpu().numpy(), got[1].cpu().numpy()
-    return (d, conf) if with_conf else d
-
-
-def _phase_field(left, right, prior=None, gaze=None):
-    """⭐⭐⭐⭐⭐ У КАЖДОЙ КЛЕТКИ СЕТЧАТКИ ВОЛНА СВОЯ, И ЕЁ ТОНКОСТЬ ЕСТЬ РАЗМЕР САМОЙ КЛЕТКИ."""
-    _kenv = os.environ.get("BADDLE_STEREO_K", "")
-    return _phase_at(left, right, prior=prior, gaze=gaze,
-                     k=max(1, int(round(float(_kenv)))) if _kenv else 1)
-
-
-def _carrier():
-    """НОСИТЕЛЬ ФАЗЫ — ОДНО ТЕЛО. Грубейшая октава банка: её полуволна обязана вмещать уступ, иначе
-    разность фаз заворачивается и угол суммы становится мусором (мерено 08-30: на тонком носителе
-    резкость шва 0.07 → 0.02, а цена выросла). Спрашивают его двое — сама фаза и σ, выведенная из
-    её разброса, — и оба обязаны спрашивать ОДНО число."""
-    return 2.0 * np.pi * float(min(_ph_adapter().freqs))
-
-
-def _phase_at(left, right, prior=None, gaze=None, k=None, probe=None):
-    """СТЕРЕО КАК РАЗНОСТЬ ФАЗ НА ОДНОЙ ПЛОТНОСТИ — то, чем меряет глубину V1, а не перебор
-    сдвигов."""
-    import torch
-    import torch.nn.functional as F
-    from adapters.phase_visual import scale
-    ad = _ph_adapter()
-    _L, _R = np.asarray(left), np.asarray(right)
-    if _L.shape != _R.shape or _L.size == 0:
-        return None
-    _k = max(1, int(round(float(k)))) if k else max(1, int(round(scale())))
-
-    def _lum(a):
-        a = np.asarray(a, dtype=float)
-        if _k > 1:
-            _h, _w = a.shape[0] // _k * _k, a.shape[1] // _k * _k
-            b = a[:_h, :_w].reshape((_h // _k, _k, _w // _k, _k) + a.shape[2:])
-            return b.mean((1, 3, 4)) if b.ndim == 5 else b.mean((1, 3))
-        return _grey(a)
-
-    L, R = _lum(_L), _lum(_R)
-    s = float(_k)
-    m = 0.5 * (float(L.mean()) + float(R.mean()))
-    sd = float(np.sqrt(0.5 * (L.var() + R.var())))
-    if sd < 1e-9:
-        return None
-    Ln, Rn = (L - m) / sd, (R - m) / sd
-    n_or = ad.n_orientations
-    th = np.pi * np.arange(n_or) / n_or
-    ct = np.cos(th)
-    _dev = ad.device
-    if prior is not None:
-        pr = torch.as_tensor(prior, dtype=torch.float32, device=_dev)
-        if _k > 1:
-            _h, _w = pr.shape[0] // _k * _k, pr.shape[1] // _k * _k
-            pr = pr[:_h, :_w].reshape(_h // _k, _k, _w // _k, _k).mean((1, 3)) / s
-        d = pr[:Ln.shape[0], :Ln.shape[1]].clone()
-    else:
-        d = torch.zeros(Ln.shape, dtype=torch.float32, device=_dev)
-    conf = torch.zeros_like(d)
-    prec = torch.zeros_like(d)   # точность ОТВЕТИВШЕЙ октавы (не накопленная: октавы не складываются)
-    vouch = torch.full_like(d, float("inf"))   # ОТНОСИТЕЛЬНАЯ ошибка лучшей октавы: меньше — лучше
-    d0 = d                       # ⊙ ПРИОР — общий старт всех октав (все меряют ОДНУ вергенцию)
-    _octs = list(range(len(ad.freqs)))
-    zl = {fi: ad._one_octave(Ln, ad._oct_k[fi]) for fi in _octs}
-    zr = {fi: ad._one_octave(Rn, ad._oct_k[fi]) for fi in _octs}
-    for fi in _octs:
-        f = ad.freqs[fi]
-        a, b = zl[fi], zr[fi]
-        if a is None or b is None:
-            continue
-        A = torch.complex(a[:n_or], a[n_or:])
-        B = torch.complex(b[:n_or], b[n_or:])
-        hs, ws = A.shape[-2], A.shape[-1]
-        dpt = d0 if (hs, ws) == tuple(d0.shape) else _up(d0, (hs, ws))
-        _fwd = torch.angle(A[:, :, 1:] * A[:, :, :-1].conj())
-        kloc = 0.5 * (F.pad(_fwd, (0, 1), mode="replicate") + F.pad(_fwd, (1, 0), mode="replicate"))
-        kloc = kloc / float(ad._oct_k[fi])
-        # ⊙ Канал молчит, когда у него НЕТ горизонтальной несущей ни номинально, ни на деле —
-        _kn = torch.as_tensor(2.0 * np.pi * f * ct, dtype=torch.float32, device=A.device)
-        alive = ~((_kn.abs() < 1e-6) & (kloc.abs().amax(-1).amax(-1) <= 1e-3))
-        alive = alive.to(torch.float32)[:, None, None]
-        x = B * A.conj()
-        _wl = max(3, int(round(1.0 / ad._ref_f)))
-        env = _box(A.abs() * B.abs(), _wl)
-        coh = torch.hypot(_box(x.real, _wl), _box(x.imag, _wl)) / env.clamp_min(1e-12)
-        xr = x * torch.polar(torch.ones_like(kloc), -kloc * dpt)   # ОСТАТОК от приора, комплексный
-        dphi = torch.angle(xr)                                     # НЕВЯЗКА
-        w = env * (coh ** 2) * (kloc ** 2) * alive
-        _kd = torch.where(kloc.abs() > 1e-6, kloc, torch.full_like(kloc, float("inf")))
-        num = (w * (dpt + dphi / _kd)).sum(0)
-        den = w.sum(0)
-        _wq = (env * coh * coh * alive)
-        cnum = (_wq * coh).sum(0) / _wq.sum(0).clamp_min(1e-12)
-        if probe is not None:
-            _cr = (torch.hypot(_box(xr.real, _wl), _box(xr.imag, _wl))
-                   / env.clamp_min(1e-12)).clamp(0.0, 1.0)
-            cres_oct = (_wq * _cr).sum(0) / _wq.sum(0).clamp_min(1e-12)
-        d_oct = num / den.clamp_min(1e-12)
-        # ⊙ Согласие уже безразмерно и уже лежит в [0..1] по построению — нормировать его нечем
-        c_oct = cnum.clamp(0.0, 1.0)
-        p_oct = den
-        if tuple(d_oct.shape) != tuple(d.shape):         # ГЛАДКУЮ величину поднимать можно
-            d_oct, c_oct, p_oct = (_up(t, tuple(d.shape)) for t in (d_oct, c_oct, den))
-            if probe is not None:
-                cres_oct = _up(cres_oct, tuple(d.shape))
-        # ⊙ ЧЕМ ИМЕННО ВЕДЁТСЯ ОТБОР — НАЗВАНО ВСЛУХ. Стояло `v = 1/(1 + σ/|d|)`, и обёртка
-        #   `1/(1+x)` рангов не меняла: сравнение по ней ТОЖДЕСТВЕННО сравнению по `σ/|d|`, то есть
-        #   по ОТНОСИТЕЛЬНОЙ ошибке октавы. Величина под именем `vouch` («ручательство») была тем
-        #   же числом в косметике, и косметика скрывала, что в знаменателе стои́т САМА ДАЛЬНОСТЬ.
-        # ⚠ И это НЕ снос отбора: замена его СУММОЙ мерена 08-30 и хуже по обеим колонкам гейта
-        #   (числа в `rejected.md`) — отбор здесь ответ, а не костыль.
-        rel = p_oct.clamp_min(1e-12).rsqrt() / d_oct.abs().clamp_min(1e-6)
-        take = rel < vouch
-        d = torch.where(take, d_oct, d)
-        conf = torch.where(take, c_oct, conf)
-        prec = torch.where(take, p_oct, prec)
-        vouch = torch.where(take, rel, vouch)
-        if probe is not None:
-            cres = cres_oct if "cres" not in probe else torch.where(take, cres_oct, probe["cres"])
-            probe["cres"] = cres
-    _pool = max(3, int(round(ad._oct_k[0] * 4.0 * 2.0)))
-    _pool_on = _pool > 1 and os.environ.get("BADDLE_PHASE_POOL", "1") != "0"  # ручка ЗАМЕРА: выкл
-    _w = prec + 1e-9
-    # ⭐⭐⭐⭐⭐ σ ВЫВОДИТСЯ ИЗ РАЗБРОСА ФАЗ, А НЕ ИЗ КОГЕРЕНТНОСТИ С КОНСТАНТНЫМ ПОЛОМ ШУМА.
-    # Остатки от приора кладутся на ОДИН носитель и складываются ВЕКТОРАМИ; длина результанты `R`
-    # есть согласие, полученное БЕЗ допущения о независимости — вектора складываются как есть, со
-    # всей своей корреляцией. У обёрнутого нормального с результантой `R` круговое СКО равно
-    # `√(−2·ln R)` радиан, а деление на носитель переводит его в пиксели. Ни одного свободного числа.
-    # ⊗ Стояло `p_st = (coh/coh.max())² / phase_noise_px()²`: когерентность НЕДЕМОДУЛИРОВАННАЯ
-    #   (падает на скате, где канал как раз надёжен), нормированная СВОИМ МАКСИМУМОМ (то есть
-    #   зависящая от самого яркого места кадра), и константный пол шума. Мерено 08-30 в слоях:
-    #   честность `coh` **0.526**, а результанты — **0.589**, лучшее из пяти притязаний канала и
-    #   выше потолка, который даёт сама истина (0.523 наклон · 0.531 уступ).
-    _zz = torch.polar(_w, _carrier() * (d - d0))
-    _wf = max(3, int(round(4.0 * 2.0)))
-    _zb = torch.complex(_box(_zz.real, _wf), _box(_zz.imag, _wf))
-    _wm = _box(_w, _wf).clamp_min(1e-12)
-    _R = (_zb.abs() / _wm).clamp(1e-6, 1.0 - 1e-9)
-    # ⊗⊗⊗⊗ И ВТОРОЙ ЧЛЕН ОБЯЗАТЕЛЕН: ОДНОЙ РЕЗУЛЬТАНТЫ МАЛО ТАМ, ГДЕ ВЕСА ПОЧТИ НЕТ. Первая
-    # редакция брала только `√(−2·ln R)`, и на небе, где отклика нет, направление задавала пара
-    # шумовых пиков: `R → 1`, σ → 0, то есть УВЕРЕННОСТЬ ТАМ, ГДЕ МЕРИТЬ НЕЧЕГО. Числа этого не
-    # показали (судья смотрит 2..40 м), а КАРТА показала сразу: «нет ответа» 31% → 28%, дальность
-    # потекла в небо, `sky` и `floor` пометили верх кадра.
-    # ⊙ У оценки среднего направления беды ДВЕ, и обе уже посчитаны здесь: РАЗБРОС фаз внутри окна
-    #   и НЕХВАТКА веса. Вторая есть обычная ошибка среднего `1/√(Σw)`, где `w` уже в единицах
-    #   точности `d`. Складываются они дисперсиями — ни одного свободного числа.
-    _wsum = (_wm * float(_wf * _wf)).clamp_min(1e-12)
-    sig_ph = ((-2.0 * torch.log(_R)) / _carrier() ** 2 + 1.0 / _wsum).sqrt()
-    if probe is not None:
-        probe["d_raw"] = d.clone()                       # ⊙ ДО объединения — вход обоих считываний
-    if _pool_on:
-        from adapters.phase_visual import fov_deg as _fovd
-        from process.saccade import fovea_radius
-        _law_src = {"fov_deg": _fovd()}        # оптика источника у банка своя, объявленная
-        _hh, _ww = int(d.shape[0]), int(d.shape[1])
-        _r = max(float(fovea_radius(_L.shape[:2], _law_src)) / float(_k), 1.0)
-        _gx = (0.5 if gaze is None else float(gaze[0])) * _ww
-        _gy = (0.5 if gaze is None else float(gaze[1])) * _hh
-        _ax = torch.arange(_ww, dtype=torch.float32, device=_dev)[None, :] - _gx
-        _ay = torch.arange(_hh, dtype=torch.float32, device=_dev)[:, None] - _gy
-        _e = torch.hypot(_ax, _ay) / _r
-        _fine = max(3, int(round(4.0 * 2.0)))            # огибающая ТОНКОЙ октавы, 4σ — окно ФОВЕИ
-        _res = d - d0
-        _dw = _res * _w
-        _pf = d0 + _box(_dw, _fine) / _box(_w, _fine).clamp_min(1e-12)
-        _pp = d0 + _box(_dw, _pool) / _box(_w, _pool).clamp_min(1e-12)
-        _a = ((((1.0 + _e) * 0.5) ** 2 - 0.25) / 0.75).clamp(0.0, 1.0)   # 0 у взгляда, 1 при e=1
-        d = (1.0 - _a) * _pf + _a * _pp
-    if probe is not None:                                # ⊙ ручка ЗАМЕРА: внутренности наружу
-        # ⊙ КАНДИДАТ: то же объединение, но КОМПЛЕКСНОЕ — остаток кладётся на общий носитель,
-        # ⊙окно ЗАМЕРА `BADDLE_CPLX_CARRIER=fine` — взять носитель у ТОНКОЙ октавы. Зажим, а не
-        # ручка: он отвечает на ОДИН вопрос — не потому ли комплексное объединение не гаснет на шве,
-        # что его полуволна выбрана ВМЕЩАЮЩЕЙ уступ. Мерено 08-30 на грубом: резкость шва 0.05 при
-        # истине 0.63…6.25 — сваривает ровно как вещественное, до четвёртого знака.
-        _kb = _carrier()
-        _dr = probe.pop("d_raw")
-        _wf = max(3, int(round(4.0 * 2.0)))
-        _zz = torch.polar(_w, _kb * (_dr - d0))
-        _zb = torch.complex(_box(_zz.real, _wf), _box(_zz.imag, _wf))
-        _wb = _box(_w, _wf).clamp_min(1e-12)
-        probe.update({"d_nopool": _dr.clamp_min(0.0) * s,
-                      "d_cplx": (d0 + torch.angle(_zb) / _kb).clamp_min(0.0) * s,
-                      # ⚠ СОПЕРНИК ОБЯЗАН БЫТЬ НА ТОМ ЖЕ ОКНЕ: вещественное объединение того же
-                      "d_real": (d0 + _box((_dr - d0) * _w, _wf) / _wb).clamp_min(0.0) * s,
-                      "agree": (_zb.abs() / _wb).clamp(0.0, 1.0),
-                      "d_pre": (d * s).clamp_min(0.0), "coh": conf, "prec": prec, "d0": d0 * s})
-    d = d.clamp_min(0.0) * s                             # обратно в пиксели СЕТЧАТКИ
-    sig_ph = sig_ph * s                                  # σ живёт в тех же пикселях, что `d`
-    if s > 1.0:
-        _out = tuple(np.shape(left)[:2])
-        d, conf, sig_ph = (_up(t, _out) for t in (d, conf, sig_ph))
-    return d, conf, sig_ph
-
-
-_PH_ADAPTER = None
 
 
 def _warp_scale(img, s: float, cy: float, cx: float):
@@ -515,7 +99,7 @@ def _motion_stack(frames):
     its spatially-pooled std ratio — one window, one exposure-normalisation, two readouts."""
     if frames is None or len(frames) < 3:
         return None
-    from process.retina_ops import grey_stack
+    from process.letters import grey_stack
     stack = grey_stack(frames)
     return stack - stack.reshape(len(stack), -1).mean(1)[:, None, None]
 
@@ -595,126 +179,6 @@ def _motion_coherence(frames, sig: float = 3.0):
 
 
 
-
-
-def _mask_to_pixels(m, law, th_y, th_x, hw):
-    """УГЛОВАЯ МАСКА → ПИКСЕЛИ, обратное к `_sample_angles`, а не блочный повтор."""
-    a = np.asarray(m, dtype=bool)
-    th, tw = int(hw[0]), int(hw[1])
-    jy, jx = _pixel_cells(law, th_y, th_x, (th, tw))
-    return a[jy[:, None], jx[None, :]]
-
-
-def _pixel_cells(law, th_y, th_x, hw):
-    """У КАЖДОГО ПИКСЕЛЯ — СВОЯ КЛЕТКА СЕТЧАТКИ. Один закон на оба направления перевода."""
-    th, tw = int(hw[0]), int(hw[1])
-    f, cx, cy = optic_frame(law, hw)
-    ax = np.arctan((np.arange(tw) - cx) / f)
-    ay = np.arctan((np.arange(th) - cy) / f)
-    # ⊙ Середины ВЫВОДЯТСЯ из тех же углов, ничего не заводя: `0.5·(θ_k + θ_{k+1})`.
-    _my = 0.5 * (np.asarray(th_y, float)[1:] + np.asarray(th_y, float)[:-1])
-    _mx = 0.5 * (np.asarray(th_x, float)[1:] + np.asarray(th_x, float)[:-1])
-    jx = np.clip(np.searchsorted(_mx, ax), 0, len(th_x) - 1)
-    jy = np.clip(np.searchsorted(_my, ay), 0, len(th_y) - 1)
-    return jy, jx
-
-
-def _cell_pixels(law, th_y, th_x, hw):
-    """У КАЖДОЙ КЛЕТКИ СЕТЧАТКИ — СВОЙ ПИКСЕЛЬ. Прямое к `_pixel_cells`, тем же законом и в том же
-    теле: `x = f·tan θ + x₀`. Отдаёт (строки, столбцы) — ДРОБНЫЕ, потому что клетка не обязана
-    попадать в центр пикселя."""
-    f, cx, cy = optic_frame(law, hw)
-    return (cy + np.tan(np.asarray(th_y, float)) * f,
-            cx + np.tan(np.asarray(th_x, float)) * f)
-
-
-def _fovea_cells(th, gaze=None):
-    """ФОВЕЯ НА УГЛАХ — круг высокой остроты в той же мере, в какой объявлена сетчатка.
-    ⊙ Ни закона, ни размера сетки: радиус фовеи есть УГОЛ глаза, один на все сетки."""
-    ty = np.asarray(th[0], float)[:, None]
-    tx = np.asarray(th[1], float)[None, :]
-    r = math.radians(max(fovea_deg(), 1e-3))
-    gy, gx = (0.0, 0.0) if gaze is None else (float(gaze[0]), float(gaze[1]))
-    return np.hypot(ty - gy, tx - gx) <= r
-
-
-def _fovea_cells(th, pose, axis: int = 0):
-    """КЛЕТКИ ПОД ФОВЕЕЙ ПО ОДНОЙ ОСИ — «ближе своего углового радиуса к позе глаза».
-    Одна мера на все сетки: фовея объявлена УГЛОМ ГЛАЗА, и спрашивается в углах."""
-    return np.abs(np.asarray(th, float) - float(pose[axis])) <= math.radians(max(fovea_deg(), 1e-3))
-
-
-def _fov_cells(fov, scene, law):
-    """ФОВЕЯ, СПРОШЕННАЯ У КЛЕТОК. Круг высокой остроты объявлен В КАДРЕ (он и есть плотность
-    выборки), очертания живут на углах — значит спрашивать надо на одной сетке: клетка в фовее,
-    если её пиксель в круге. Тем же переводом, что и всё остальное."""
-    if fov is None or scene is None or getattr(scene, "th_y", None) is None:
-        return None
-    hw = np.shape(fov)
-    if len(hw) != 2:
-        return None
-    py, px = _cell_pixels(law, scene.th_y, scene.th_x, hw)
-    jy = np.clip(np.round(py).astype(int), 0, hw[0] - 1)
-    jx = np.clip(np.round(px).astype(int), 0, hw[1] - 1)
-    return np.asarray(fov, bool)[jy[:, None], jx[None, :]]
-
-
-def _grain_bar(px_bar, th=None, cellpx=None):
-    """БАР ПЛОЩАДИ НА ТОЙ СЕТКЕ, ГДЕ ЛЕЖИТ МАСКА — постоянным числом КЛЕТОК, а не отсчётов кадра."""
-    if th is None or cellpx is None:
-        return max(1, int(round(float(px_bar))))
-    _cells = float(len(th[0]) * len(th[1]))
-    _pix = float(int(cellpx[2]) * int(cellpx[3]))
-    return max(1, int(round(float(px_bar) * _cells / max(_pix, 1.0))))       # ГАРАНТ
-
-
-def _cell_edges(law, th_y, th_x, hw):
-    """ГРАНИЦЫ КЛЕТОК СЕТЧАТКИ В ПИКСЕЛЯХ — коробки, в которые банк усредняет свою энергию.
-    Середины между соседними клетками, зажатые кадром: у клетки нет своего края, край есть там, где
-    начинается соседка. Тот же закон `x = f·tan θ`, только прочитанный между клетками."""
-    py, pxs = _cell_pixels(law, th_y, th_x, hw)
-
-    def _ed(c, n):
-        c = np.asarray(c, float)
-        m = 0.5 * (c[1:] + c[:-1]) if len(c) > 1 else np.zeros(0)
-        return np.concatenate([[0.0], np.clip(m, 0.0, float(n)), [float(n)]])
-
-    return _ed(py, int(hw[0])), _ed(pxs, int(hw[1]))
-
-
-def _scene_for(depth=None, law=None, image=None, noise=None, scene=None):
-    """Ψ, НА КОТОРОЙ ЖИВУТ ОЧЕРТАНИЯ — только ЖИВАЯ. Отдаёт (Ψ, закон, углы строк, углы столбцов).
-
-    ⊗⊗⊗⊗ ВТОРОГО МЕСТА РОЖДЕНИЯ СЦЕНЫ БОЛЬШЕ НЕТ. Здесь стоял путь «построить свою из карты
-    глубины тем же законом» — для проб, у которых живой сцены нет. Это ровно то, что дом
-    запрещает: у кого две сетки, у того две правды, и расходятся они молча. Ψ рождается ОДИН раз,
-    в `vision_core`, из ПАРЫ ГЛАЗ; нет живой — вопроса нет."""
-    if scene is None or getattr(scene, "th_y", None) is None:
-        return None
-    return scene, dict(law or {}), scene.th_y, scene.th_x
-
-
-def _scene_masks(scene):
-    """ОЧЕРТАНИЯ СЦЕНЫ → МАСКИ НА ЕЁ ЖЕ УГЛАХ, крупные первыми. Ни перевода, ни второй сетки."""
-    lab = getattr(scene, "regions", None)
-    if lab is None or not np.isfinite(np.nanmax(lab)) or np.nanmax(lab) < 1:
-        return []
-    lab = np.asarray(lab)
-    out = [(lab == i) for i in range(1, int(np.nanmax(lab)) + 1)]
-    return sorted((m for m in out if m.any()), key=lambda m: -int(m.sum()))
-
-
-_SHAPE_N = 10    # гармоник у контурной подписи — ОДНО объявление, из него выводятся границы блоков
-
-
-def _tex_dim() -> int:
-    """Texture-signature width — DERIVED from the bank, not hardcoded: V1 marginals (VISUAL_DIM) ⊕ V2
-    correlations (cross-orientation Δθ within each scale, + cross-scale Δθ for each ADJACENT octave
-    pair). Octave bank (0.05, 0.10, 0.25) × 8 orientations → 24 + 3·4 + 2·5 = 46. Add a scale to the
-    bank and this follows; nothing else in the facet needs touching."""
-    from adapters.phase_visual import VISUAL_DIM, N_ORIENTATIONS, SPATIAL_FREQS
-    S, O = len(SPATIAL_FREQS), N_ORIENTATIONS
-    return VISUAL_DIM + S * (O // 2) + (S - 1) * (O // 2 + 1)
 
 
 class ObjectTracker:
@@ -825,6 +289,9 @@ _CAM_GONE_FRAMES = 30       # frames of stillness before presence drops (~3-6 s 
 #                             hysteresis so a still moment isn't «gone» and doesn't re-fire the greet
 
 
+from process.letters import LettersFloor
+
+
 class VideoStream(LettersFloor):
     """Drive the predictive vision loop over a frame sequence; report focus + prediction error."""
 
@@ -848,16 +315,6 @@ class VideoStream(LettersFloor):
         self._chroma = ChromaticPhaseAdapter(grid=6)   # foveal colour for RECALL — finer than parvo-recognition
         #                                                grid 2 (which upsamples to ~monochrome) yet coarser than form 16
         self._tracker = ObjectTracker()
-        from core.vision_concepts import VisionConcepts
-        self._shape_concepts = VisionConcepts(n_units=128, seed=17)
-        from collections import deque
-        self._colour_concepts = VisionConcepts(n_units=64, seed=19)    # opponent → «серый/красный»
-        self._texture_concepts = VisionConcepts(n_units=128, seed=23)  # decorrelated V2 → «пушистое/гладкое»
-        self._texture_hist = deque(maxlen=200)   # recent textures → their mean is the decorrelation baseline
-        self._last_shape = None           # the foveal object's silhouette signature (form half)
-        self._last_form_colour = None     # the foveal object's mean opponent colour (colour half)
-        self._last_texture = None         # the foveal object's V1→V2 surface texture (the surface facet)
-        self._shape_conf = 0.0            # running recognition confidence (the «earns it» read)
         self._shape_teacher_w = 1.0       # teacher-decay: 1 = leans on naming/DINO, →0 as shapes are learned
         self._sem_teacher_w = 1.0         # exposed maturation read: 1 = pure teacher, →0 as the eye earns it
         self._last_label = None           # что субстрат узнал в предмете ЭТОГО тика (показ читает)
@@ -878,9 +335,6 @@ class VideoStream(LettersFloor):
         return {
             "letter_concepts": self._letter_concepts.to_dict(),
             "form_concepts": self._form_concepts.to_dict(),
-            "shape_concepts": self._shape_concepts.to_dict(),
-            "colour_concepts": self._colour_concepts.to_dict(),
-            "texture_concepts": self._texture_concepts.to_dict(),
             "letter_forms": _forms(self._letter_forms),
             "object_forms": _forms(self._object_forms),
             "word_memory": sorted(self._word_memory),
@@ -900,13 +354,6 @@ class VideoStream(LettersFloor):
         from core.vision_concepts import VisionConcepts
         self._letter_concepts = VisionConcepts.from_dict(d.get("letter_concepts") or {})
         self._form_concepts = VisionConcepts.from_dict(d.get("form_concepts") or {})
-        # taught objects + their facets — restore only when the bundle carries them (old bundles
-        if d.get("shape_concepts"):
-            self._shape_concepts = VisionConcepts.from_dict(d["shape_concepts"])
-        if d.get("colour_concepts"):
-            self._colour_concepts = VisionConcepts.from_dict(d["colour_concepts"])
-        if d.get("texture_concepts"):
-            self._texture_concepts = VisionConcepts.from_dict(d["texture_concepts"])
         self._letter_forms = {k: np.asarray(f, dtype=float)
                               for k, f in (d.get("letter_forms") or {}).items()}
         self._object_forms = {k: np.asarray(f, dtype=float)
@@ -966,43 +413,12 @@ class VideoStream(LettersFloor):
         self._frames.append(g)
         self._frames = self._frames[-self.activity_window:]
 
-    def _gaze_priority(self):
-        """ЧЕМ ГЛАЗ ПОБУЖДАЕТСЯ — СОБСТВЕННЫМ НЕЗНАНИЕМ, на углах. → карта или None."""
-        _sc = getattr(self, "_scene", None)
-        _q = None if _sc is None else getattr(_sc, "q", None)
-        if _q is None or getattr(_sc, "th_y", None) is None:
-            return None
-        _q = np.asarray(_q, float)
-        if _q.shape != (len(_sc.th_y), len(_sc.th_x)) or _q.size < 9:
-            return None
-        _fl = np.maximum(np.tan(np.asarray(_sc.th_y, float)), 0.0)[:, None]
-        _dy = np.abs(np.gradient(_q - _fl, axis=0))
-        _dx = np.abs(np.gradient(_q, axis=1))
-        _sg = getattr(_sc, "_noise", None)
-        _sg = np.asarray(_sg, float) if (_sg is not None and np.shape(_sg) == _q.shape) else None
-        if _sg is None or not np.isfinite(_sg).any():
-            return None
-        _sm = float(np.nanmedian(_sg[np.isfinite(_sg)]))
-        _sg = np.where(np.isfinite(_sg) & (_sg > 0), _sg, max(_sm, 1e-9))
-        _sp = np.hypot(_dy, _dx) / _sg
-        # ⊗⊗⊗⊗ ПОЛОСА ПОИСКА БОЛЬШЕ НЕ ПРИХОДИТ ОТ ПЛАНА РУЛЯ. `_look_target` считался из
-        # `trajectory()` поля доступности — то есть КУДА СМОТРЕТЬ решал планировщик, и восприятие
-        # зависело от вождения. Глаз ищет по СВОЕМУ незнанию, а спад берётся от КУРСА ТЕЛА: это
-        # его собственная величина, а не чужое решение.
-        _thf = math.radians(max(fovea_deg(), 1e-3))
-        _ty0, _tx0 = 0.0, 0.0
-        _dy = (np.asarray(_sc.th_y, float)[:, None] - _ty0) / _thf
-        _dx = (np.asarray(_sc.th_x, float)[None, :] - _tx0) / _thf
-        return np.nan_to_num(_sp, nan=0.0) / (1.0 + _dy * _dy + _dx * _dx)
-
-    def _gaze_angles(self, fx, fy):
-        """Место в УГЛОВОЙ карте → ПОЗА ГЛАЗА (наклон, поворот) в радианах. Перевода нет вовсе:
-        карта уже угловая, и брать у неё долю кадра значило бы выйти в чужую единицу и вернуться."""
-        _sc = getattr(self, "_scene", None)
-        _ty, _tx = np.asarray(_sc.th_y, float), np.asarray(_sc.th_x, float)
-        _r = int(np.clip(round(float(fy) * len(_ty)), 0, len(_ty) - 1))
-        _c = int(np.clip(round(float(fx) * len(_tx)), 0, len(_tx) - 1))
-        return float(_ty[_r]), float(_tx[_c])
+    # ⊗⊗⊗⊗ Ψ-ПОБУДИТЕЛЬ ВЗГЛЯДА СНЕСЁН (`_gaze_priority` ⊕ `_gaze_angles`, 40 строк). Он строил
+    # карту «где я НЕ ЗНАЮ» из `Psi.q`/`Psi._noise` и, если строил, ПОБЕЖДАЛ заметность глаза —
+    # то есть куда смотреть решала Ψ, а не тот, кто смотрит. ⭐ Мерено ПРОГОНОМ НА HEAD до правки
+    # (worktree, 40 ездовых тиков): **карта 0 · None 40** — `_noise` не был конечен ни разу, и
+    # ветвь не исполнялась НИКОГДА. Третий мёртвый провод Ψ за этот час, и все три молчали под
+    # `if ... is None` / `getattr` с умолчанием.
 
     def _orbit(self, hw, law=None):
         """ПРЕДЕЛ ПОВОРОТА ГЛАЗА — докуда он может навестись, не выведя СВОЮ ФОВЕЮ за источник.
@@ -1059,20 +475,15 @@ class VideoStream(LettersFloor):
             self._focus_age = age - self.body.dt_rel   # burns them faster, not longer)
         else:
             try:
-                _ang_prio = self._gaze_priority()
-                prio = (None if _ang_prio is not None else
-                        priority_map(fld, self._frames[-2] if len(self._frames) >= 2 else None))
-                # ⊙ ХОЛОДНЫЙ СТАРТ: заметность живёт в КАДРЕ и полосы не имеет — та приходила
-                #   от плана руля и ушла вместе с ним.
+                # ⊙ ПОБУДИТЕЛЬ ОДИН — ЗАМЕТНОСТЬ ГЛАЗА. Вторым стоял Ψ-«где я не знаю», и он
+                #   ПОБЕЖДАЛ этот, когда строился; мерено — не строился ни разу (см. выше).
+                prio = priority_map(fld, self._frames[-2] if len(self._frames) >= 2 else None)
                 from process.saccade import hold_gaze
                 st = getattr(self.rt, "_gaze_hold", None)
                 if st is None:
                     st = self.rt._gaze_hold = {}
-                if _ang_prio is not None:
-                    pose = self._gaze_angles(*hold_gaze(_ang_prio, st))
-                else:                                    # холодный старт: заметность живёт в КАДРЕ
-                    pose = _gaze_pose(getattr(self, "_depth_law", None) or {},
-                                      (H, W), hold_gaze(prio, st))
+                pose = _gaze_pose(getattr(self, "_depth_law", None) or {},
+                                  (H, W), hold_gaze(prio, st))
             except Exception:
                 pose = (0.0, 0.0)
         # ⭐ ВЗГЛЯД ЕСТЬ ПОЗА ГЛАЗА, В РАДИАНАХ. Прежде он хранился ДОЛЕЙ КАДРА, рождаясь углом на
@@ -1091,21 +502,8 @@ class VideoStream(LettersFloor):
         _lw_f = getattr(self, "_depth_law", None) or {}
         rad = max(6, int(_fov_r((sh, sw), _lw_f)))      # круг фовеи в пикселях ЭТОЙ сетки
         self._last_fovea = {"cx": round(gx, 3), "cy": round(gy, 3), "r": round(rad / min(sh, sw), 3)}
-        # ⊙ БЛИЗОСТЬ — ВОПРОС К Ψ, И ЗАДАЁТСЯ ОН НА ЕЁ УГЛАХ. Прежде здесь читалась ВТОРАЯ карта
-        #   (`_depth_map`, диспаритет на сетке источника) и переводилась в поле — третье
-        #   представление одной величины. Величина субстрат-относительна: фовея против медианы Ψ.
-        self._last_nearness = 0.0
-        _psi = getattr(self, "_scene", None)
-        _q = None if _psi is None else getattr(_psi, "q", None)
-        if _q is not None and getattr(_psi, "th_y", None) is not None:
-            _qa = np.asarray(_q, float)
-            _fc = _fovea_cells(_psi.th_y, self._pose()), _fovea_cells(_psi.th_x, self._pose(), 1)
-            _m = _fc[0][:, None] & _fc[1][None, :] & np.isfinite(_qa)
-            if _m.any() and np.isfinite(_qa).any():
-                near = float(np.mean(_qa[_m])) - float(np.nanmedian(_qa))
-                self._last_nearness = round(near, 2)
-                _sp = float(np.nanstd(_qa)) + 1e-6
-                self.rt._feel("near", max(0.0, near) / _sp)
+        # ⊙ БЛИЗОСТЬ ЗДЕСЬ БОЛЬШЕ НЕ ЧИТАЕТСЯ: она переехала к тому, кто её видит (`_own_motion_step`,
+        #   где `Sight` уже в руках). Контракт тот же — глаз знает только то, что уже принёс.
         return gx, gy, _l, sh, sw
 
     def _track_object(self, frame, gaze):
@@ -1128,30 +526,14 @@ class VideoStream(LettersFloor):
         cx, cy = int(gx * W), int(gy * H)
         yy, xx = np.mgrid[0:H, 0:W]
         fov = ((xx - cx) ** 2 + (yy - cy) ** 2) <= rad ** 2
-        depth = getattr(self, "_depth_map", None)       # stereo disparity (opt-in); None on the mono path
-        _scn = getattr(self, "_scene", None)
-        self._last_masks = _scene_masks(_scn) if _scn is not None else []
-        self._coherence_map = _motion_coherence(self._frames) if depth is None else None
+        # ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛ МАСОЧНЫЙ ЭТАЖ Ψ, И ОН ОТДАВАЛ ПУСТОЙ СПИСОК. Маски резались из `Psi.q`
+        # (`_scene_masks`), фовейная клетка искала среди них свою, и из победившей выводились форма,
+        # цвет и фактура вещи. Мерено: масок НОЛЬ на всех кадрах ⇒ `_last_shape`/`_last_form_colour`/
+        # `_last_texture` были `None` ВСЕГДА, а `name_object`, который их сплавляет, не мог вернуть
+        # ничего кроме False. Снесено вместе с Ψ: у честного глаза масок нет вовсе.
+        self._coherence_map = _motion_coherence(self._frames)
         self._read_step(_l)          # этаж БУКВ: есть ли тут страница и что на ней
-        self._last_shape = None
-        self._last_form_colour = None
-        self._last_texture = None
-        _fcell = (_fov_cells(fov, self._scene, getattr(self, "_depth_law", None) or {})
-                  if getattr(self, "_scene", None) is not None else None)
-        if self._last_masks and _fcell is not None:
-            best = max(self._last_masks,
-                       key=lambda m: int((m & _fcell).sum()) if m.shape == _fcell.shape else 0)
-            if best.shape == _fcell.shape and int((best & _fcell).sum()) > 4:
-                _sc0 = self._scene
-                best = _mask_to_pixels(best, getattr(self, "_depth_law", None) or {},
-                                       _sc0.th_y, _sc0.th_x, (H, W))
-                self._last_shape = _shape_signature(best)
-                self._last_form_colour = _mask_chroma(arr, best)   # the object's colour, from its own pixels
-                self._last_texture = _object_texture(
-                    arr, best, self._retina, field=getattr(self, "_tex_field", None),
-                    th=(_sc0.th_y, _sc0.th_x), law=getattr(self, "_depth_law", None) or {})
-                if self._last_texture is not None:
-                    self._texture_hist.append(self._last_texture)   # feed the decorrelation baseline
+        self._last_masks = []
         # ⊙ Рамка фовеи ИЗВЕСТНА арифметически: она круг радиуса `rad` вокруг (cx, cy), и сканировать
         _rr = int(max(1, round(_fov_r((H, W), getattr(self, "_depth_law", None) or {}))))
         _cx2, _cy2 = int(round(gx * W)), int(round(gy * H))
@@ -1185,117 +567,15 @@ class VideoStream(LettersFloor):
         self._last_object_id = oid
         return oid, new
 
-    def name_object(self, word: str) -> bool:
-        """Ground a word to the CURRENTLY tracked object's wave feature (its riding belief prototype) —
-        teaching by show-and-tell («это человек»). Recognition then names the object by phase resonance,
-        no DINOv2. Called from the chat hook when the user names what's on screen."""
-        # ⊙окно ЗАМЕРА: зажать канал признаков и спросить, ЧТО ОН НЕСЁТ (`BADDLE_FEAT=-цвет`).
-        _off = os.environ.get("BADDLE_FEAT", "")
-        feat = _fuse_recognition(
-            self._last_shape,
-            None if "colour" in _off else self._last_form_colour,
-            None if "tex" in _off else self._last_texture)
-        if feat is None or not str(word or "").strip():
-            return False
-        self._shape_concepts.learn(feat, str(word).strip())   # ground the WORD to FORM⊕COLOUR⊕STRUCTURE
-        return True
-
-    def _texture_decorr(self, sig):
-        """Decorrelate a texture signature — subtract the running-mean texture (cortical divisive-norm),
-        so belief SEPARATES dense surfaces instead of collapsing them (probe 07-07: raw 7% → decorr 76%).
-        Empty history → pass through (cold start plants the absolute signature, re-centres as it fills)."""
-        if sig is None:
-            return None
-        s = np.asarray(sig, dtype=float)
-        return s - np.mean(self._texture_hist, axis=0) if self._texture_hist else s
-
-    def learn_object_properties(self, category: "str | None" = None, colour: "str | None" = None,
-                                texture: "str | None" = None) -> dict:
-        """Teach the foveal object its NAME and its PROPERTIES by show-and-tell («это кошка, серая,
-        пушистая») — each word grounds to its OWN facet (category→fuse, colour→opponent, surface→
-        decorrelated V2), so the facet can later be SPOKEN, not only fused into the category. Each is
-        the same VisionConcepts.learn (a teacher that decays). Returns what actually grounded — a facet
-        whose signature is silent this frame is skipped (no colour on a grey frame, no texture on a
-        silhouette too small)."""
-        got = {}
-        c = str(category or "").strip()
-        if c and self.name_object(c):
-            got["что"] = c
-        col = str(colour or "").strip()
-        if col and self._last_form_colour is not None:
-            self._colour_concepts.learn(self._last_form_colour, col); got["цвет"] = col
-        tex = str(texture or "").strip()
-        if tex and self._last_texture is not None:
-            self._texture_concepts.learn(self._texture_decorr(self._last_texture), tex); got["поверхность"] = tex
-        return got
-
-    def describe_object(self) -> dict:
-        """«Какое оно» — the foveal object read back through EACH facet's concepts: category (fuse),
-        colour (opponent), surface (decorrelated V2). Only facets the substrate has been TAUGHT and now
-        recognises resonate; an untaught / unsure facet stays absent — honest «не знаю», not a guessed
-        word. The read side of the property concepts: what the substrate can SAY about what it sees."""
-        out = {}
-        lbl = None            # ⊗ объектный этаж снесён 08-27: имени вещи у восприятия нет
-        if lbl:
-            out["что"] = lbl
-        try:
-            if self._last_form_colour is not None and self._colour_concepts.concepts():
-                w, _s = self._colour_concepts.recognize(self._last_form_colour)
-                if w:
-                    out["цвет"] = w
-            if self._last_texture is not None and self._texture_concepts.concepts():
-                w, _s = self._texture_concepts.recognize(self._texture_decorr(self._last_texture))
-                if w:
-                    out["поверхность"] = w
-        except Exception:
-            swallowed()
-        return out
-
-    def describe_scene(self, max_objects: int = 5) -> list:
-        """EVERY figure-ground object with its spoken facets — not only the focal one. Each object mask
-        (_last_masks) read through the SAME facet concepts (category·colour·surface) + its centroid, so
-        the substrate can say «слева серый гладкий, справа коричневый пушистый», and search-by-description
-        can match a NON-focal object. Computed on demand (not per frame) — reuses the facet functions, no
-        per-object store. Only objects that resonate with SOMETHING taught are returned (honest silence)."""
-        out = []
-        arr = self._last_frame_arr
-        _sc_c = getattr(self, "_scene", None)
-        if not self._last_masks or arr is None or _sc_c is None:
-            return out
-        # ⊙ ЯЗЫК СПРАШИВАЕТ ПО ТРЕБОВАНИЮ, А НЕ КАЖДЫЙ ТИК — поэтому перевод очертаний в пиксели
-        _lw_c = getattr(self, "_depth_law", None) or {}
-        for _mc in sorted(self._last_masks, key=lambda mm: -int(mm.sum()))[:max_objects]:
-            m = _mask_to_pixels(_mc, _lw_c, _sc_c.th_y, _sc_c.th_x, np.shape(arr)[:2])
-            try:
-                col = _mask_chroma(arr, m, field=(
-                    None if _sc_c is None or getattr(_sc_c, "chroma", None) is None else
-                    (_sc_c.chroma, getattr(self, "_depth_law", None), (_sc_c.th_y, _sc_c.th_x))))
-                tex = _object_texture(arr, m, self._retina,
-                                      field=getattr(self, "_tex_field", None),
-                                      th=(_sc_c.th_y, _sc_c.th_x), law=_lw_c)
-                _off = os.environ.get("BADDLE_FEAT", "")   # ⊙окно ЗАМЕРА, см. выше
-                feat = _fuse_recognition(
-                    _shape_signature(m),
-                    None if "colour" in _off else col,
-                    None if "tex" in _off else tex)
-                e = {}
-                if feat is not None and self._shape_concepts.concepts():
-                    w, _s = self._shape_concepts.recognize(feat)
-                    if w: e["что"] = w
-                if col is not None and self._colour_concepts.concepts():
-                    w, _s = self._colour_concepts.recognize(col)
-                    if w: e["цвет"] = w
-                if tex is not None and self._texture_concepts.concepts():
-                    w, _s = self._texture_concepts.recognize(self._texture_decorr(tex))
-                    if w: e["поверхность"] = w
-                if e:
-                    ys, xs = np.where(m)
-                    e["pos"] = (round(float(xs.mean()) / max(1, arr.shape[1]), 2),
-                                round(float(ys.mean()) / max(1, arr.shape[0]), 2))
-                    out.append(e)
-            except Exception:
-                continue
-        return out
+    # ⊗⊗⊗⊗ ЛИЦЕВОЙ ЭТАЖ ВЕЩИ СНЕСЁН ВМЕСТЕ С Ψ (`name_object` · `learn_object_properties` ·
+    # `describe_object` · `describe_scene` · `_texture_decorr`, 112 строк). Он читал ФОРМУ, ЦВЕТ и
+    # ФАКТУРУ из масок Ψ, а масок нет: `_last_shape`/`_last_form_colour`/`_last_texture` были `None`
+    # ВСЕГДА с 08-27. ⚠ И это не «стало бы мёртвым», а БЫЛО СЛОМАНО: четыре функции сплавления
+    # (`_fuse_recognition` · `_shape_signature` · `_mask_chroma` · `_object_texture`) в модуле НЕ
+    # ОПРЕДЕЛЕНЫ ВОВСЕ — `name_object` кидал NameError в чатовом крючке (проглочен `except`), а
+    # `describe_scene` — внутри своего `try`. Мёртвый код прятал сломанный.
+    # ⊘ Замена НЕ построена: у честного глаза граней нет, есть моды при взгляде. Личность вещи —
+    # открытый пункт «вещь есть то, за что голосует скан».
 
     def _sense_camera_presence(self, prev, cur) -> None:
         """A close moving body in a REAL camera = the user is here — the third presence channel
@@ -1367,6 +647,19 @@ class VideoStream(LettersFloor):
                 _b = float((getattr(self, "_depth_law", None) or {}).get("baseline", 0.0) or 0.0)
                 if _b > 0.0:
                     _zmed = float(np.median(_pre.focal_px * _b / _d[_ok]))
+            # ⊙⊙⊙⊙ «БЛИЗКО ВПЕРЕДИ» — ТОТ ЖЕ ВОПРОС, НО У ТОГО, КТО ВИДИТ. Он жил в `_select_gaze`
+            # и сравнивал фовею с медианой сцены по `Psi.q`. Мерено на шестидесяти ездовых тиках:
+            # величина выходила РОВНО НОЛЬ на каждом — при живой `q` со 100% конечных клеток, то
+            # есть провод был мёртв, и ни `_feel("near")`, ни строка UI не срабатывали ни разу.
+            # ⚠ ПОЛОСА ФОВЕИ СПРАШИВАЕТСЯ У ОРГАНА (`_BAND_EDGES`), а не режется срезом по номерам:
+            # ровно этим срезом (`[:2]`) 08-27 был куплен ложный «регресс сведения».
+            from adapters.eye import _BAND_EDGES          # полоса — у ОРГАНА, не срезом по номерам
+            _fov = _d[:_BAND_EDGES[1]]
+            _fov = _fov[np.isfinite(_fov)]
+            if _fov.size and np.isfinite(_d).any():
+                _near = float(np.mean(_fov)) - float(np.nanmedian(_d))
+                self._last_nearness = round(_near, 2)
+                self.rt._feel("near", max(0.0, _near) / (float(np.nanstd(_d)) + 1e-6))
         except Exception:
             _zmed = None
         _tr_b = float(self.body.v) * float(_dt_b) * float(rel_thick)
@@ -1377,41 +670,6 @@ class VideoStream(LettersFloor):
         return dx, dy, scale
 
 
-
-    def _perceive_step(self, lk, frame_right, rel_thick):
-        """ШАГ ТИКА: ИЗМЕРИТЬ МИР — два глаза ⊕ периферия → Ψ. Одна операция, один паспорт.
-
-        ⊗⊗⊗⊗ ЗДЕСЬ БЫЛО ТРИ ШАГА И 219 СТРОК: заработать глубину · объявить сетчатку · собрать
-        сцену и построить поле. Они делали ОДНО — наполняли Ψ, — но по дороге заводили пять
-        представлений дальности, выводили пол четырежды, строили ВТОРОЙ мир (воксели) ради строки
-        статуса, рисовали JPEG внутри восприятия и брали полосу поиска у ПЛАНА РУЛЯ.
-        ⊙ Теперь это `vision_core`: паспорт клетки ⊕ паспорт кадра ⊕ ADVECT · EVIDENCE · SETTLE.
-        Запасных путей нет: нет пары глаз — Ψ молчит, а не отвечает худшим телом."""
-        from process.body import BODY_HALF_M
-        from process.vision_core import Act, Optics, Psi, evidence
-        law = getattr(self, "_depth_law", None)
-        if not law or frame_right is None:
-            self._scene = None
-            return None
-        psi = getattr(self, "_scene", None)
-        if psi is None:
-            psi = self._scene = Psi()
-        _wf, _lw = getattr(self, "_frame_wide", None), getattr(self, "_wide_law", None)
-        pose = self._pose()
-        prev = getattr(self, "_pose_at_measure", (0.0, 0.0))
-        _eh = float(law["eye_h"])
-        act = Act(sharp=Optics.of(law, np.shape(lk.src)[:2]),
-                  wide=(Optics.of(_lw, np.shape(_wf)[:2])
-                        if (_wf is not None and _lw) else None),
-                  pose=pose, d_pose=(pose[0] - prev[0], pose[1] - prev[1]),
-                  travel=float(getattr(psi.act, "age", 0.0) if psi.act is not None else 0.0),
-                  d_yaw=float(self.body.yaw_acc),
-)
-        self._pose_at_measure = pose
-        _bh = BODY_HALF_M / max(_eh, 1e-3)
-        psi.advect(act, body_half=_bh)
-        psi.settle(*evidence(psi, lk.src, np.asarray(frame_right), _wf, act))
-        return psi
 
     def _recognise_step(self, frame, frame_right, frame_wide, expected, expected_conf):
         """ШАГ ТИКА: УЗНАТЬ, ЧТО ЭТО — перцептивный вход, которому уже всё подано готовым.
@@ -1528,46 +786,34 @@ class VideoStream(LettersFloor):
         _dt_b, lk, rel = self._intake_frame_step(
             depth_law, dt, frame, frame_wide, parvo, wide_law)
         looming = self._motion_field_step(depth_law, lk, parvo, rel)
-        # ⊙ ДОСТАТОЧНОСТЬ, А НЕ РАСПИСАНИЕ: нет сцены — мерить нечем что продолжать; есть — она
-        #   продолжается, пока не состарилась на свою ширину, и тогда её пора мерить.
-        # ⊙ ВОЗРАСТ ПЕРЕНОСА ЖИВЁТ В ПАСПОРТЕ КАДРА, а не в скрытом поле сцены: копится каждый тик,
-        #   а САМ перенос (сдвиг `q`, старение σ, следование за поворотом) делается один раз, когда
-        #   Ψ измеряют, — иначе одна и та же геометрия применялась бы дважды к одному проезду.
-        _sc_t = getattr(self, "_scene", None)
-        _alive = _sc_t is not None and getattr(_sc_t, "q", None) is not None
-        if _alive and _sc_t.act is not None:
-            _eh_t = float((depth_law or getattr(self, "_depth_law", None))["eye_h"])
-            _v_h = float(self.body.v) / max(_eh_t, 1e-6)
-            _sc_t.act.age += max(_v_h * float(dt or 0.06), 0.0)
         # ⭐⭐⭐⭐⭐ ГЛАЗ САККАДИРУЕТ ДО ИЗМЕРЕНИЯ, А НЕ ПОСЛЕ НЕГО. Прежде выбор взгляда стоял в
         # `_track_object`, то есть НА 87% ПУТИ ТИКА (мерено `stage_clock`), а все тяжёлые ступени
-        # читали позу через `self._pose()` — ПРОШЛУЮ. Сетчатка снимала мир в позе, которую глаз
-        # уже покинул, с отставанием в целый толстый тик (691 мс). Причинно это и невозможно:
-        # выбрать, куда смотреть, ПО ИЗМЕРЕНИЮ, которого ещё не сделал, нельзя. Глаз выбирает по
-        # тому, что у него ЕСТЬ, — по перенесённой сцене, — и уже потом мерит там, куда встал.
+        # читали позу через `self._pose()` — ПРОШЛУЮ. Причинно это и невозможно: выбрать, куда
+        # смотреть, ПО ИЗМЕРЕНИЮ, которого ещё не сделал, нельзя. Глаз выбирает по тому, что у него
+        # ЕСТЬ, и уже потом мерит там, куда встал.
         # ⊙ И это первая ступень конвейера: лёгкий ход (вход · надвигание · взгляд) стои́т 13 мс
         #   и больше не ждёт тяжёлого — он ПРЕФИКС тика, а не его хвост.
         self._select_gaze(lk)
-        # ⊙ ТРИ ПРИЧИНЫ ИЗМЕРИТЬ, И ВСЕ ТРИ — В СОБСТВЕННЫХ ЕДИНИЦАХ ОРГАНА:
-        #   ① перенос состарился на СВОЮ ширину (проезд) — дальше он выдумывает;
-        #   ② ВЗГЛЯД повернулся больше своей ФОВЕИ — на густой центр упал другой кусок мира;
-        #   ③ КАРТИНКА поехала больше клетки — мир сменился сам, и продолжать нечего.
+        # ⊙ ДВЕ ПРИЧИНЫ ИЗМЕРИТЬ, И ОБЕ — В СОБСТВЕННЫХ ЕДИНИЦАХ ОРГАНА:
+        #   ① ВЗГЛЯД повернулся больше своей ФОВЕИ — на густой центр упал другой кусок мира;
+        #   ② КАРТИНКА поехала больше клетки — мир сменился сам, и продолжать нечего.
         # Ни одного расписания: стои́шь и смотришь в одну точку — мерить незачем, и тракт молчит.
+        # ⊗⊗⊗⊗ ТРЕТЬЕЙ ПРИЧИНОЙ СТОЯЛА «ПЕРЕНОС СОСТАРИЛСЯ НА СВОЮ ШИРИНУ» (`Psi.act.age` против
+        # `LAM_CARRY`), и она ушла вместе с Ψ. Ушла БЕЗ ЗАМЕНЫ, и это мерено, а не решено на слух:
+        # за 120 ездовых тиков возраст переноса дошёл до 1.11 при пороге 1.20 — то есть НИ РАЗУ не
+        # заставил измерить. Тонким тик держали ровно ① и ②, и они остались как были.
+        # ⊙ А «есть ли что продолжать» спрашивается теперь у СОБСТВЕННОГО ПРОШЛОГО ЗАМЕРА, а не у
+        #   живости Ψ: не мерил ещё ни разу — мерить обязан. Не знаю, стояла ли картинка (поле
+        #   движения ещё не заговорило), — тоже мерить: «не знаю» не есть «стояло».
         _gz_now = getattr(self, "_gaze", None)
         _gz_at = getattr(self, "_gaze_at_measure", None)
         _turn = (abs(float(_gz_now[0]) - float(_gz_at[0])) + abs(float(_gz_now[1]) - float(_gz_at[1]))
-                 if (_gz_now is not None and _gz_at is not None) else 0.0)
+                 if (_gz_now is not None and _gz_at is not None) else float("inf"))
         _fov_frac = math.radians(fovea_deg())
         _mv = getattr(self, "_motion_vxy", None)
-        _moved = 0.0
-        if _mv is not None:
-            _moved = float(np.nanmedian(np.hypot(np.asarray(_mv[0], float),
-                                                 np.asarray(_mv[1], float))))
-        from process.vision_core import LAM_CARRY as _LAMC
-        thin = bool(_alive and _sc_t.act is not None
-                    and float(_sc_t.act.age) < _LAMC
-                    and _turn < _fov_frac
-                    and _moved < 1.0)
+        _moved = float("inf") if _mv is None else float(
+            np.nanmedian(np.hypot(np.asarray(_mv[0], float), np.asarray(_mv[1], float))))
+        thin = bool(_turn < _fov_frac and _moved < 1.0)
         if thin:                                       # взгляд уже выбран выше — рулю есть что читать
             return {"thin": True, "looming": round(float(looming), 2),
                     "n_objects": self._tracker.n_objects}
@@ -1575,9 +821,6 @@ class VideoStream(LettersFloor):
         rel_thick = float(np.clip(float(self.body.dt_acc) / 0.18, 0.25, 8.0))
         # ⊙ И доказательство есть не только чтением: мёртвый вызов шёл как `carry(travel, dt=dt)`, а
         self.body.dt_acc = 0.0
-        # ⭐ ИЗМЕРЕНИЕ ИДЁТ ОДНОЙ ОПЕРАЦИЕЙ. Прежде оно было тремя шагами, и по дороге заводило
-        #   пять представлений дальности; теперь это `vision_core`, и наружу выходит ОДИН паспорт.
-        psi = self._perceive_step(lk, frame_right, rel_thick)
         prev = getattr(self, "_prev_frame", None)
         dx, dy, scale = self._own_motion_step(frame, frame_right, depth_law, rel_thick, _dt_b)
         # ⊙ СВОЯ СКОРОСТЬ — ОТ ТЕЛА (`_v_body`, интеграл продольного ускорения), а не из картинки:

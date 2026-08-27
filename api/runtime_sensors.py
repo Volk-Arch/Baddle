@@ -3228,9 +3228,9 @@ class SensorsMixin:
         trace = vs.feed_frame(frame, frame_right=frame_right,
                               depth_law=depth_law, dt=dt, parvo=parvo,
                               frame_wide=frame_wide, wide_law=wide_law)
-        trace["stereo"] = getattr(vs, "_depth_map", None) is not None   # depth is live (ground-truth channel
-        #                                                                 or a right-eye frame's disparity)
-        trace["nearness"] = getattr(vs, "_last_nearness", 0.0)           # gaze depth vs scene — «близко впереди»
+        # ⊗ `stereo` в следе стоял на `_depth_map` — карте, у которой НЕ БЫЛО ПИСАТЕЛЯ ни одного:
+        #   потребитель без производителя, читавшийся как «стерео живое/мёртвое». Снят с Ψ.
+        trace["nearness"] = getattr(vs, "_last_nearness", 0.0)   # фовея против медианы — «близко впереди»
         if trace.get("thin"):             # тонкий ход: показа нет (иерархия, маски, мозаика —
             self._motor_emit(trace, dt)   # виды толстого), сразу к рулю и наружу. ⊙ Толстый ли
             return trace                  # тик, знает ТРАКТ, а не зовущий — он и говорит в следе.
@@ -3255,13 +3255,9 @@ class SensorsMixin:
         # Слить их в один флаг нельзя: гейт `ui` стоит ВЫШЕ отзыва, и объектная галочка молча
         # выключала бы чужую («строить образ»).
         if objects:
-            try:
-                trace["describe"] = vs.describe_object()   # «какое оно» — the foveal object's spoken facets (что·цвет·поверхность)
-                # ⊙ МЕТКА остаётся, ДЕРЕВО ушло: подпись на фовее — это единственное, что UI брал из
-                # `hierarchy`, и берётся она у того же узнавателя напрямую, без разбора на части.
-                trace["object_label"] = getattr(vs, "_last_label", None)   # ЧИТАЕТ, не считает
-            except Exception:
-                swallowed()
+            # ⊗ `describe` ушёл с лицевым этажом вещи (грани из масок Ψ). МЕТКА осталась: подпись на
+            #   фовее берётся у узнавателя напрямую.
+            trace["object_label"] = getattr(vs, "_last_label", None)   # ЧИТАЕТ, не считает
             try:                              # FOVEA (round, the focus) ⊕ peripheral movers (SEEN, drawn dim)
                 import numpy as _np
                 from PIL import Image as _PImg2
@@ -3270,29 +3266,9 @@ class SensorsMixin:
                     trace["object_fovea"] = fov              # {cx, cy, r} norm — the bright round high-acuity focus
                     trace["object_bbox"] = [round(fov["cx"] - fov["r"], 3), round(fov["cy"] - fov["r"], 3),
                                             round(2 * fov["r"], 3), round(2 * fov["r"], 3)]   # label sits on the fovea
-                masks = getattr(vs, "_last_masks", None) or []
-                _msc = getattr(vs, "_scene", None)
-                if masks:                                    # peripheral movement — a labeled map, all drawn dim
-                    mw, mh = 48, 27
-                    lblmap = _np.zeros((mh, mw), int)
-                    # ⊙ ПОКАЗУ НУЖЕН СВОЙ РАЗМЕР, А НЕ ПОЛНЫЙ КАДР. Очертания живут на углах, и
-                    # перевести их можно СРАЗУ в 48×27 тем же законом — вместо подъёма в 576×1024
-                    # ради того, чтобы тут же ужать обратно.
-                    from process.video import _mask_to_pixels as _m2p
-                    _lwm = getattr(vs, "_depth_law", None) or {}
-                    for i, m in enumerate(masks):
-                        if _msc is not None and getattr(_msc, "th_y", None) is not None                                 and _np.shape(m) != (mh, mw):
-                            small = _m2p(m, _lwm, _msc.th_y, _msc.th_x, (mh, mw))
-                        else:
-                            small = _np.asarray(_PImg2.fromarray((m * 255).astype("uint8")).resize((mw, mh), _PImg2.NEAREST)) > 127
-                        lblmap[small] = i + 1
-                    trace["object_mask"] = {"w": mw, "h": mh, "cells": lblmap.flatten().tolist(), "n": len(masks)}
-                dm = getattr(vs, "_depth_map", None)          # DEPTH heatmap for the UI (stereo): near = hot, far = cool
-                if dm is not None:
-                    dw, dh = 48, 27
-                    mx = float(dm.max()) or 1.0
-                    dsmall = _np.asarray(_PImg2.fromarray((_np.clip(dm / mx, 0, 1) * 255).astype("uint8")).resize((dw, dh), _PImg2.BILINEAR))
-                    trace["depth"] = {"w": dw, "h": dh, "cells": dsmall.flatten().tolist()}
+                # ⊗ ДВА ПОКАЗА УШЛИ С Ψ: карта ОЧЕРТАНИЙ (`_last_masks` — их было ноль на каждом
+                #   кадре) и ТЕПЛОКАРТА ДАЛЬНОСТИ (`_depth_map` — писателя не имела вовсе).
+                #   Показывать нечего: у честного глаза масок нет, а дальность есть МОДА клетки.
                 cohmap = vs.coherence_preview()               # MT motion-COHERENCE layer — bright on a motion-defined
                 if cohmap is not None:                        # form (text-in-flicker) energy can't see; the reading view
                     cw, ch = 80, 45

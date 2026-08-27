@@ -149,7 +149,7 @@ def _snap(psi):
 def _aim_rank(was, gaze):
     """ПРИЦЕЛ — ранг незнания под фовеей среди всего поля, снятый ДО выбора. 0.5 = смотрит куда
     попало, 1 = точно в самое неизвестное. Ранг, а не значение: прогоны иначе не сравнить."""
-    from process.retina_ops import fovea_deg
+    from adapters.eye import fovea_deg
     if was is None:
         return float("nan")
     ty, tx, u = was
@@ -161,7 +161,7 @@ def _aim_rank(was, gaze):
 
 
 def main() -> int:
-    from process.retina_ops import fovea_deg
+    from adapters.eye import fovea_deg
 
     print(__doc__.split("Run:")[0].rstrip())
     who = {"": "ОРГАН", "0": "ЗАЖАТ (соперник: стои́т)", "random": "СЛУЧАЙНЫЙ (соперник: вслепую)"}

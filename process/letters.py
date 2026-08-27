@@ -11,7 +11,7 @@ import os
 
 import numpy as np
 
-from process.retina_ops import _grey, _read_coherence
+from adapters.eye import _grey
 from utils.swallow import swallowed
 
 
@@ -47,12 +47,13 @@ class LettersFloor:
 
         Вопрос принадлежит ЭТОМУ этажу: объектный спрашивает «что за вещь», этот — «нет ли
         тут текста». Жил внутри `_track_object` вместе со всем состоянием чтения."""
-        from process.retina_ops import _read_coherence
         from process.video import _temporal_activity
-        depth = getattr(self, "_depth_map", None)
+        # ⊗ Здесь стоял зажим по `_depth_map` — «есть стерео-карта ⇒ это сцена, а не страница».
+        #   Карта не ставилась НИ ОДНИМ писателем (потребитель без производителя), то есть условие
+        #   было тождественно истинным; снято вместе с Ψ.
         e_compact = any(0.01 < float(m.mean()) < 0.6 for m in _temporal_activity(self._frames))
         text_here = False
-        if depth is None and not e_compact:
+        if not e_compact:
             g = _l.grey_src                              # ⊙ ДВЕРЬ: чтению нужен весь кадр
             mx = float(g.max())                          # dark ink is a MINORITY on a light page, so measure
             ink = float((g < 0.6 * mx).mean()) if mx > 5 else 0.0   # the fraction notably darker than the paper
@@ -651,3 +652,90 @@ class LettersFloor:
         page[y0:y0 + gh, x0:x0 + gw] = 245.0 - g          # ink dark on light
         self.look_page(np.stack([page] * 3, -1))
         return self.read_corrected()                      # predictive read-back: the word prior fixes letter noise
+
+
+# ⊗⊗ КАРТА ЧЕРНИЛ ПЕРЕЕХАЛА СЮДА ИЗ `process/retina_ops` (снесён с Ψ 08-27). Это орган ЧТЕНИЯ,
+# а не примитив сетчатки: он спрашивает «нет ли тут текста», и уйдёт вместе с этим этажом.
+_ME_KERNELS: dict = {}   # пространственные квадратурные габоры по ориентации — не зависят от кадра
+
+
+def grey_stack(frames):
+    """ОКНО КАДРОВ КАК СЕРАЯ СТОПКА — цветные переводятся, серые берутся как есть. → (T, H, W)."""
+    return np.array([_grey(f) if np.ndim(f) == 3 else np.asarray(f, dtype=float) for f in frames],
+                    dtype=float)
+
+
+def _read_coherence(frames):
+    """READING map — where TEXT sits, letters BRIGHT. STATIC form is the BASIS (how a human reads — no
+    movement needed): dark ink on a light page is a contrast anomaly, seen at a glance. MOTION is an OVERLAY
+    (Adelson-Bergen MT), used only where static contrast can't carry the text — a motion-defined captcha, or
+    a still text a moving field would swamp. ONE map, the stronger source per pixel: static wins a page,
+    motion a captcha (probe 2026-07-13, Igor «а как человек распознаёт без движения?» — статика первична,
+    движение надстройка, как в V1: краёв даёт и сетчатка, и MT).
+
+    ONE decision — is the field STILL or MOVING? A still page → STATIC contrast (inverted luminance, dark
+    ink → bright). A moving field → MOTION energy (`_motion_energy_coherence`, which covers BOTH a
+    motion-defined captcha AND a static text over a moving background — the coherence DIP). You don't read
+    contrast off a boiling noise field, and you don't need motion off a still page; the world's own motion
+    picks the organ, as in the eye."""
+    from scipy.ndimage import gaussian_filter
+    if frames is None or len(frames) == 0:
+        return None
+    full = np.array([(_grey(f) if np.ndim(f) == 3 else np.asarray(f, dtype=float))
+                     for f in frames], dtype=float)
+    T = full.shape[0]
+    moved = (float((full - full.mean((1, 2), keepdims=True)).std(0).mean()) if T > 1 else 0.0)
+    if moved > 0.5 and T >= 6:                           # the field MOVES → motion-defined / static-on-moving
+        return _motion_energy_coherence(full)
+    last = full[-1]                                      # the field is STILL → static contrast (a page)
+    inv = 1.0 - last / (float(last.max()) + 1e-9)        # dark ink → bright, light page → ~0
+    static = gaussian_filter(np.clip(inv - float(np.median(inv)), 0.0, None), 1.0)
+    hi = float(static.max())
+    return static / hi if hi > 1e-9 else None
+
+
+def _motion_energy_coherence(full, ds: int = 1):
+    """MT direction-coherence anomaly (Adelson-Bergen motion-energy, no cv2) — the MOTION half of reading.
+    Text where movement-coherence DEVIATES from the field: a motion-defined glyph in noise (a coherence
+    PEAK) or a still glyph over a moving field (a DIP). Downsampled for cost; returns a [0,1] map at the
+    FULL frame size, or None if the window is still (nothing moves → no motion signal)."""
+    from scipy.ndimage import gaussian_filter
+    from scipy.signal import fftconvolve
+    from PIL import Image
+    st = full[:, ::ds, ::ds].astype(float)
+    st = st - st.mean((1, 2), keepdims=True)
+    T, H, W = st.shape
+    if H < 8 or W < 8 or float(st.std()) < 1e-3:         # a still window has no motion to read
+        return None
+    tt = np.arange(-4, 5)                                # temporal quadrature — fast(odd)/slow(even) → direction
+    tcos = (np.exp(-tt ** 2 / 8.0) * np.cos(2 * np.pi * 0.18 * tt))[:, None, None]
+    tsin = (np.exp(-tt ** 2 / 8.0) * np.sin(2 * np.pi * 0.18 * tt))[:, None, None]
+    if not _ME_KERNELS:
+        # Ядро БЕРЁТСЯ У БАНКА, а не пишется второй раз: чётная и нечётная половины суть
+        # действительная и мнимая части одного комплексного габора (`twice_probe`, 08-26).
+        from adapters.phase_visual import _gabor
+        for th in (0.0, np.pi / 4, np.pi / 2, 3 * np.pi / 4):
+            g = _gabor(th, 0.28, sigma=3.0, size=13)
+            _ME_KERNELS[th] = (g.real, g.imag)
+    vx = np.zeros((H, W)); vy = np.zeros((H, W)); tot = np.zeros((H, W))
+    for th, (ge, go) in _ME_KERNELS.items():
+        # ONE batched FFT over the whole stack (axes 1,2 = space), then a batched temporal convolution.
+        se = fftconvolve(st, ge[None], mode="same", axes=(1, 2))
+        so = fftconvolve(st, go[None], mode="same", axes=(1, 2))
+        a = fftconvolve(se, tcos, mode="same", axes=0); b = fftconvolve(so, tsin, mode="same", axes=0)
+        c2 = fftconvolve(so, tcos, mode="same", axes=0); d = fftconvolve(se, tsin, mode="same", axes=0)
+        e_pos = ((a - b) ** 2 + (c2 + d) ** 2).mean(0)
+        e_neg = ((a + b) ** 2 + (c2 - d) ** 2).mean(0)
+        net = e_pos - e_neg
+        vx += net * np.cos(th); vy += net * np.sin(th)
+        tot += e_pos + e_neg
+    coh = gaussian_filter(np.sqrt(vx ** 2 + vy ** 2) / (tot + 1e-6), 2.0)
+    rm = np.abs(coh - float(np.median(coh)))             # the coherence anomaly (peak OR dip)
+    lo, hi = float(rm.min()), float(rm.max())
+    if hi <= lo:
+        return None
+    rm = (rm - lo) / (hi - lo)
+    Hf, Wf = full.shape[1], full.shape[2]
+    if (H, W) != (Hf, Wf):
+        rm = np.asarray(Image.fromarray((rm * 255).astype("uint8")).resize((Wf, Hf), Image.BILINEAR), float) / 255.0
+    return rm

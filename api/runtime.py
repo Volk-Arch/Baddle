@@ -1886,32 +1886,11 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                         self.teach_object_consequence(_ca)
                     except Exception:
                         swallowed()
-            # Show-and-tell grounding — «это X» while the eye watches names the tracked object on the
-            # WAVE feature (no DINOv2); next frames read it as «X» in the hierarchy. Vision learns words
-            # the way the rest does — told, while seeing. Isolated: only fires on «это …» with a live stream.
-            _vs = getattr(self, "_video_stream", None)
-            if _vs is not None:
-                import re as _re
-                _t = text.strip()
-                _nm = _re.match(r"^\s*это\s+(.+)$", _t, _re.IGNORECASE)
-                if _nm:
-                    _word = _nm.group(1).strip(" .!?\"'»«")[:40]
-                    if _word:
-                        try:
-                            _vs.name_object(_word)
-                        except Exception:
-                            swallowed()
-                # PROPERTY grounding — «цвет серый» / «поверхность пушистая» teach ONE facet by name
-                # (one word ↔ one facet keeps the property belief separable), the show-and-tell «какое оно».
-                _cm = _re.match(r"^\s*цвет[а-я]*\s+(.+)$", _t, _re.IGNORECASE)
-                _tm = _re.match(r"^\s*(?:поверхност[а-я]*|текстур[а-я]*|на ощупь)\s+(.+)$", _t, _re.IGNORECASE)
-                try:
-                    if _cm:
-                        _vs.learn_object_properties(colour=_cm.group(1).strip(" .!?\"'»«")[:40])
-                    elif _tm:
-                        _vs.learn_object_properties(texture=_tm.group(1).strip(" .!?\"'»«")[:40])
-                except Exception:
-                    swallowed()
+            # ⊗⊗⊗⊗ ПОКАЗ-И-НАЗЫВАНИЕ («это X» · «цвет серый» · «поверхность пушистая») СНЕСЁН
+            # 08-27 вместе с лицевым этажом вещи: он учил ФОРМУ, ЦВЕТ и ФАКТУРУ, вынутые из масок Ψ,
+            # а масок нет с того же дня. `name_object` при этом кидал NameError (четыре функции
+            # сплавления в модуле не определены) — и крючок глотал его молча, то есть на «это кошка»
+            # субстрат отвечал согласием и не учил НИЧЕГО.
             # User push = a force: surprise vs expectation rattles the chemistry
             # (perturb_chem ∝ surprise), then it resettles by its own dynamics.
             self._absorb_input_surprise(text)

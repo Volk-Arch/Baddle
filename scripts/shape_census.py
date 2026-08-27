@@ -42,23 +42,13 @@ except Exception:
 #: ⊙ ЭТАЖИ. Файл целиком либо ИМЕНА функций внутри файла — иначе `video.py` (1326 строк) слился бы
 #: в одну строку переписи, а в нём лежат ДВА разных этажа: канал глубины и оркестрация тика.
 FLOORS = [
-    ("⓪ ОЦЕНЩИК — банк Габоров ⊕ оптика", [("adapters/phase_visual.py", None)]),
-    ("① КАНАЛ ГЛУБИНЫ — стерео, сшивка, вердикт", [
-        ("process/video.py", {"_phase_at", "_earned_disparity", "triangulate", "_sample_angles",
-                              "_gaze_pose", "_frac_from_angle", "phase_noise_px"})]),
-    ("② СЕТЧАТКА — углы, следы, популяция, σ", [("process/retina_ops.py", None)]),
-    ("③ ПОЛЕ — состояние ⊕ три операции", [
-        ("process/vision_core.py", {"__init__", "grid", "_blank", "advect", "settle", "evidence",
-                                    "_regrid", "of", "law", "focal", "step", "extents", "turned",
-                                    "_view_on_angles", "_align_right"})]),
-    ("④ ВОПРОСЫ К ПОЛЮ — чтения по требованию", [
-        ("process/vision_core.py", {"_q_z", "_q_floor", "_q_flow", "_q_unlike",
-                                    "_q_regions", "_q_chroma_edge", "_q_absorb", "surfaces",
-                                    "_surfaces", "resid", "__getattr__"})]),
-    ("⑤ ВЕРДИКТ ⊕ ОЧЕРТАНИЯ", [("process/figure_ground.py", None)]),
-    ("⑥ ВЗГЛЯД", [("process/saccade.py", None)]),
-    ("⑦ ТЕЛО — корректоры", [("process/body.py", None)]),
-    ("⑧ ОРКЕСТРАЦИЯ ТИКА — всё остальное в video.py", [("process/video.py", "ОСТАТОК")]),
+    ("⓪ СТАРЫЙ БАНК — Габоры ⊕ пересэмплинг (приговорён, пункт 6)", [("adapters/phase_visual.py", None)]),
+    ("① ГЛАЗ — один проход от света до фазового алфавита", [("adapters/eye.py", None)]),
+    ("② ВЗГЛЯД", [("process/saccade.py", None)]),
+    ("③ ТЕЛО — корректоры", [("process/body.py", None)]),
+    ("④ ПОЛЕ ПРОХОДИМОСТИ — решатель", [("process/affordance_field.py", None)]),
+    ("⑤ ДВИЖЕНИЕ", [("process/motion_field.py", None)]),
+    ("⑥ ОРКЕСТРАЦИЯ ТИКА — всё остальное в video.py", [("process/video.py", "ОСТАТОК")]),
 ]
 
 
