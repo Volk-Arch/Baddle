@@ -3271,9 +3271,17 @@ class SensorsMixin:
         # ⊘ Замена названа и не построена: объект есть ЧАНК НАД ФИКСАЦИЯМИ, а границу вещи режет
         # ВЕРГЕНЦИЯ (`docs/eye.md` §4). До неё объектной личности у восприятия нет — и это честнее,
         # чем 900 строк, отдающих пустой список.
-        _sv0, _sc1 = self.CORTICAL_VISUAL_SLOTS[0], self.CORTICAL_CHROMATIC_SLOTS[1]
-        _pi_saved = self._channel_precision[_sv0:_sc1].copy()
-        self._channel_precision[_sv0:_sc1] = 0.0
+        # ⭐⭐⭐⭐⭐ САККАДНОЕ ПОДАВЛЕНИЕ ПРИВОДА СНЯТО, И ЭТО НЕ ОСЛАБЛЕНИЕ ГЕЙТА, А УСЛОВИЕ ОБЪЕКТА.
+        # Здесь стояло `_channel_precision[зрительные слоты] = 0` на ВСЁ время скана. Мерено
+        # перехватом записи: **0 из 9 фиксаций доезжали до резонатора** — каждая писала слот при
+        # точности ровно 0.0. То есть скан считался, сводился, вынимал дальность — и НЕ ДОХОДИЛ.
+        # ⊙ Выключатель завели, когда предсказания не было: прошлый слот КАК ЕСТЬ не различал «я
+        # двинулся» и «мир изменился» (0.8940 в обоих случаях), и глушить приходилось всё подряд.
+        # Предсказание построено и мерено (`efference_probe`: застывший мир 1.0000, живой 0.9795) —
+        # остаток и есть ровно «что изменилось в мире, пока я двигал глазами». Глушить больше
+        # нечего, а держать выключатель поверх работающего механизма значит гасить ОБА.
+        # ⊙ `_saccading` ОСТАЁТСЯ — но только своим вторым делом: «фиксация скана не есть человек,
+        # пришедший к камере». Это другой вопрос, и у него другой ответ.
         self._saccading = True
         self._frame_memorable = False    # set by feed_image's «из ряда вон» gate; consumed by _lay_episodes
         scene = []
@@ -3307,7 +3315,6 @@ class SensorsMixin:
                     self._spatial.place(concept, f["pos"], arr.shape, depth=d_at)
                 except Exception:
                     swallowed()
-        self._channel_precision[_sv0:_sc1] = _pi_saved   # scan over — the eyes are trusted again
         self._saccading = False
         # …and the two branches finally MEET: where I am ⊗ what stands here, laid as one episode —
         # then the place is asked to SAY ITSELF, while the scene that makes the ordering readable is
