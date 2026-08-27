@@ -53,13 +53,22 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 #: где такое же объявление врало на 36% ровно по той же причине.
 #: ⊙ И ПОКАДРОВО, а не одним числом: подвеска дышит, и высота глаза дышит с ней — у MetaDrive это
 #: давно так (`eye_height_m` читается живьём), у записей не было вовсе.
-POSE_COLS = ("x", "y", "yaw", "lap", "speed", "pitch", "roll", "eye_h")
+# ⊗⊗⊗⊗ КОМАНДЫ ЗДЕСЬ НЕ БЫЛО, И ЭТО ЗАПИРАЛО ВОЖДЕНИЕ ЦЕЛИКОМ. Судья вождения обязан спросить
+# «что я сделал → что из этого вышло», а запись несла только ИСХОД (поза, скорость, тангаж) и ни
+# слова о РУЛЕ и ПЕДАЛИ. Мерено 08-27 (`drive_born_probe`): прожитый акт тела, восстановленный из
+# позы, не несёт о следующем виде НИЧЕГО (прибавка −0.002), и разделить «команда слаба» от «связи
+# нет» было НЕЧЕМ. Два столбца стоят дёшево и снимают вопрос.
+# ⊙ Старые записи (5 и 8 столбцов) читаются как раньше: `command_at` вернёт None, и это говорится
+# вслух, а не подменяется нулями.
+POSE_COLS = ("x", "y", "yaw", "lap", "speed", "pitch", "roll", "eye_h", "steer", "throttle")
 POSE_N = len(POSE_COLS)
 _POSE_XY = (POSE_COLS.index("x"), POSE_COLS.index("y"))
 _POSE_LAP = POSE_COLS.index("lap")
 _POSE_PITCH = POSE_COLS.index("pitch")
 _POSE_ROLL = POSE_COLS.index("roll")
 _POSE_EYE_H = POSE_COLS.index("eye_h")
+_POSE_STEER = POSE_COLS.index("steer")
+_POSE_THROTTLE = POSE_COLS.index("throttle")
 _POSE_SPEED = POSE_COLS.index("speed")
 _POSE_YAW = POSE_COLS.index("yaw")
 # ⊙ ШАГ ЗАХВАТА объявлен там же, где его оптика, и по той же причине: вся `media` снята одним
@@ -155,6 +164,17 @@ class Recording:
         if self.poses is None or self.poses.shape[1] <= _POSE_PITCH:
             return None
         return math.radians(-float(self.poses[i, _POSE_PITCH]))
+
+    def command_at(self, i: int) -> "dict | None":
+        """КОМАНДА НА КАДРЕ `i` — руль ∈ [−1,1] и педаль ∈ [−1,1] (тормоз отрицателен).
+
+        `None` ⇒ запись снята до 08-27 и команды не несёт. Это НАМЕРЕНИЕ, а не исход: прожитый акт
+        живёт в `body_at` и берётся из позы. Их разность и есть невязка акта, ради которой команду
+        и понадобилось записывать."""
+        if self.poses is None or self.poses.shape[1] <= _POSE_THROTTLE:
+            return None
+        return {"steer": float(self.poses[i, _POSE_STEER]),
+                "throttle": float(self.poses[i, _POSE_THROTTLE])}
 
     def body_at(self, i: int) -> dict:
         """ФАКТЫ ТЕЛА НА КАДРЕ `i` — посадка, крен и перегрузка, снятые с записанной позы."""

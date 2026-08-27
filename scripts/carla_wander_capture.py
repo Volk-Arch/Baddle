@@ -130,9 +130,11 @@ def main() -> int:
                 raw = _np.frombuffer(idp.raw_data, dtype=_np.uint8).reshape(H, W, 4).astype(_np.float64)
                 depths[k] = ((raw[..., 2] + raw[..., 1] * 256.0 + raw[..., 0] * 65536.0)
                              / 16777215.0 * 1000.0).astype(_np.float32)
+                _c = veh.get_control()          # ⊙ КОМАНДА автопилота, а не её следствие
                 poses[k] = (tr.location.x, tr.location.y, tr.rotation.yaw, 0.0,
                             float(_np.linalg.norm([v.x, v.y, v.z])),
-                            tr.rotation.pitch, tr.rotation.roll, 0.0)
+                            tr.rotation.pitch, tr.rotation.roll, 0.0,
+                            float(_c.steer), float(_c.throttle) - float(_c.brake))
                 k += 1
                 if k % 500 == 0:
                     _save(k, frames, depths, poses)

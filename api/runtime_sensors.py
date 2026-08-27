@@ -277,7 +277,22 @@ class SensorsMixin:
         def _u(v):
             n = float(_np.linalg.norm(v))
             return v / n if n > 1e-9 else v
-        out = {"phases": phases, "vis_gain": vis_gain,
+        # ⭐⭐⭐ ЭФФЕРЕНТНАЯ КОПИЯ КАК ПРЕДСКАЗАНИЕ, А НЕ КАК ПОДАВЛЕНИЕ. Чтобы знать следствие
+        # своей саккады, надо посмотреть на ПРОШЛЫЙ кадр НОВЫМ взглядом: для неподвижного мира это
+        # предсказание ТОЧНО и не требует ни модели, ни обучения — только своей же геометрии.
+        # Остаток против настоящего кадра есть ровно то, чем стои́т удивляться: «что изменилось в
+        # мире, пока я двигал глазами».
+        # ⊙ Мерено (180 саккад на живых кадрах, близость слота): застывший мир **1.0000 ±0.000**,
+        # живой 0.9795 ⇒ остаток 0.0205. Прежний предиктор — прошлый слот КАК ЕСТЬ — даёт 0.8940 в
+        # ОБОИХ случаях, то есть не различает «я двинулся» и «мир изменился» ВОВСЕ. Оттого и
+        # понадобился выключатель `_saccading`, глушивший канал на время скана.
+        _prev = getattr(self, "_eye_prev_look", None)
+        expect = None
+        if _prev is not None and _prev[0] is not _fr:
+            expect = default_eye().look(_prev[0], gaze=gaze_px(
+                gaze[0] * arr.shape[1] * 0.5, gaze[1] * arr.shape[0] * 0.5, arr.shape)).slot[0]
+        self._eye_prev_look = (_fr, tuple(gaze))
+        out = {"phases": phases, "vis_gain": vis_gain, "expect": expect,
                "chroma": chroma_ph, "chroma_gain": chroma_gain, "gaze": tuple(gaze)}
         # …и признак узнавания — модули ТЕХ ЖЕ мод (`Sight.env`) ⊕ оппонентность ТЕХ ЖЕ клеток, а
         # не второй проход чужим банком по чужой сетке. Мерено против нынешнего признака на тех же
@@ -2960,7 +2975,11 @@ class SensorsMixin:
         # precision, drives NE/ACh via the existing appraisal (active inference — the
         # DIFFERENCE between frames is the signal). No FramePredictor: the previous frame IS
         # the prediction. Static → ~0; a cut → a jolt.
-        prev = self._visual_expectation
+        # ⊙ БЫСТРЫЙ ПРЕДИКТОР — ЭТО ПРЕДСКАЗАНИЕ ИЗ СВОЕГО АКТА, если глаз двигался, и прошлый
+        # кадр, если нет. «Прошлый кадр как есть» остаётся честным ровно тогда, когда акта не было.
+        prev = feat.get("expect") if isinstance(feat, dict) else None
+        if prev is None:
+            prev = self._visual_expectation
         surprise = 0.0
         if prev is not None and getattr(prev, "shape", None) == phases.shape:
             from core.phase_memory import phase_proximity
@@ -2987,11 +3006,14 @@ class SensorsMixin:
             except Exception:
                 focus = 0.0
             surprise = precision_weighted_surprise(prox_slow, prox_fast, focus)
-            if _awake_to_frame:                  # is the EYE moving, not the WORLD, so the scan's own
-                self._appraise_and_apply(surprise)   # efference mutes the cross-fixation jolt — the brain
-                self._emit_prediction_error("зрение", surprise, "резкая смена вида")   # blanks the cortex
-                self._relay_attend("visual", surprise)   # feed the relay: routine vision adapts, a jolt keeps it sharp
-            #                                          mid-saccade. Real visual surprise is cross-FRAME.
+            # ⊗ ЗДЕСЬ СТОЯЛ ВЫКЛЮЧАТЕЛЬ: во время скана удивление ГЛУШИЛОСЬ целиком, потому что
+            # прошлый слот не умел отличить движение глаза от движения мира. Теперь отличает
+            # предсказание, и глушить нечего: собственный скачок УЖЕ вычтен, а остаётся ровно
+            # остаток мира. Присутствие пользователя `_awake_to_frame` гейтит по-прежнему — это
+            # другой вопрос («кто здесь»), и он к удивлению отношения не имеет.
+            self._appraise_and_apply(surprise)
+            self._emit_prediction_error("зрение", surprise, "резкая смена вида")
+            self._relay_attend("visual", surprise)
         # Lived-vs-seen (§11), READ before WRITE (no self-match, like sound recognition):
         # the frame resonates with felt-bound VISUAL memories and re-awakens THEIR affect —
         # a sight echoing a charged moment colours the mood; one resonant with nothing

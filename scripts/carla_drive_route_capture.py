@@ -383,8 +383,13 @@ def main() -> int:
                     _cz = float(cam.get_transform().location.z)
                     _wp = world.get_map().get_waypoint(loc)
                     _eh = _cz - float(_wp.transform.location.z) if _wp is not None else 0.0
+                    # ⊗⊗⊗⊗ КОМАНДА СТОЯЛА ЗДЕСЬ ЖЕ И ВЫБРАСЫВАЛАСЬ. `ctrl` строится тиком выше
+                    # (руль, газ, тормоз), машина им РЕАЛЬНО ведётся — а в запись шёл только ИСХОД.
+                    # Оттого судья вождения и не мог спросить «что я сделал → что вышло»: мерено
+                    # 08-27, прожитый акт из позы не несёт о следующем виде ничего (−0.002).
                     poses[k] = (loc.x, loc.y, t.rotation.yaw, lap, speed,
-                                t.rotation.pitch, t.rotation.roll, _eh)
+                                t.rotation.pitch, t.rotation.roll, _eh,
+                                float(ctrl.steer), float(ctrl.throttle) - float(ctrl.brake))
                     k += 1
                 ticks += 1
             sp = poses[lap0:k, POSE_COLS.index("speed")]

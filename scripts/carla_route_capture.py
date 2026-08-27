@@ -127,7 +127,11 @@ def main() -> int:
                 raw = np.frombuffer(idp.raw_data, dtype=np.uint8).reshape(H, W, 4).astype(np.float64)
                 depths[k] = ((raw[..., 2] + raw[..., 1] * 256.0 + raw[..., 0] * 65536.0)
                              / 16777215.0 * 1000.0).astype(np.float32)
-                poses[k] = (loc.x, loc.y, rot.yaw, lap, 0.0, rot.pitch, rot.roll, 0.0)
+                # ⚠ КОМАНДЫ ЗДЕСЬ НЕТ ПО ПОСТРОЕНИЮ: этот захват НЕ ВЕДЁТ машину, а ТЕЛЕПОРТИРУЕТ
+                # её по путевым точкам (`veh.set_transform` выше). Руля и педали не существует, и
+                # писать нули значило бы соврать судье вождения — пишется `nan`, то есть «не было».
+                poses[k] = (loc.x, loc.y, rot.yaw, lap, 0.0, rot.pitch, rot.roll, 0.0,
+                            float("nan"), float("nan"))
                 k += 1
             print(f"[route] lap {lap} captured ({k} frames)", flush=True)
         np.save(os.path.join(OUT, "frames.npy"), frames[:k])
