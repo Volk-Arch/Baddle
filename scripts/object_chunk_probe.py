@@ -72,50 +72,59 @@ def _landing(a, kind: str):
     return float((w * xx).sum() / tot), float((w * yy).sum() / tot)
 
 
-def run() -> dict:
+def run(n_fix: int = 6, seed: int = 0) -> dict:
+    """Учим вещь ТРЕМЯ ракурсами, спрашиваем ЧЕТВЁРТЫМ. Глаз ходит по кадру САМ (`saccade`), взгляд
+    ниоткуда не подсказан — ни в обучении, ни в вопросе."""
+    from core.belief_core import BeliefCore
+    from process.saccade import saccade
     bc = BeliefCore()
-    frames = {(ch, p): scene(ch, POSES[p][0], POSES[p][1], POSES[p][2],
-                             seed=(7 * p if p < 3 else 999))
+    frames = {(ch, p): scene(ch, *POSES[p], seed=seed * 17 + 7 * p + (1000 if p == 3 else 0))
               for ch in THINGS for p in range(4)}
 
-    def truth(p):
-        return POSES[p][1] * W * 0.5, -POSES[p][2] * H * 0.5
+    def scan(a):
+        return [(f["pos"][0] - W * 0.5, -(f["pos"][1] - H * 0.5))
+                for f in saccade(np.asarray(a), lambda *_x: (None, 0.0, None), n_fixations=n_fix)]
 
-    lib_raw = {(ch, p): _code(frames[(ch, p)], *truth(p)) for ch in THINGS for p in range(3)}
-    # ⊙ ПОГОДА — то, на фоне чего вещь торчит, и она в ЕДИНИЦАХ ПРИЗНАКА, до проекции. Мерено:
-    # сырой вид даёт зазор своё−чужое +0.084, остаток против погоды +0.635 — всемеро шире.
-    wx = np.stack(list(lib_raw.values())).mean(0)
-    lib = [(ch, bc._project(v - wx)) for (ch, _p), v in lib_raw.items()]
+    train = {(ch, p, j): _code(frames[(ch, p)], *g)
+             for ch in THINGS for p in range(3) for j, g in enumerate(scan(frames[(ch, p)]))}
+    # ⊙ ВЕЩЬ ЕСТЬ ТО, ЧТО ТОРЧИТ: остаток против собственной погоды, В ЕДИНИЦАХ ПРИЗНАКА, до
+    # проекции. Мерено: зазор своё−чужое +0.084 сырым видом против +0.635 остатком.
+    wx = np.stack(list(train.values())).mean(0)
+    apart, blend = [], {}
+    for (ch, _p, _j), v in train.items():
+        apart.append((ch, bc._project(v - wx)))
+        blend[ch] = (v - wx) if ch not in blend else blend[ch] + (v - wx)
+    blended = [(ch, bc._project(v)) for ch, v in blend.items()]
 
-    def ask(get_gaze) -> float:
-        hit = 0
-        for ch in THINGS:
-            a = frames[(ch, 3)]
-            q = bc._project(_code(a, *get_gaze(a)) - wx)
-            hit += int(max(lib, key=lambda t: float(np.cos(q - t[1]).mean()))[0] == ch)
-        return hit / len(THINGS)
+    def nearest(lib, q):
+        return max(lib, key=lambda t: float(np.cos(q - t[1]).mean()))[0]
 
-    out = {"взгляд ТОЧНО на вещь": ask(lambda a: truth(3))}
-    for off in (10, 20, 40):
-        out[f"промах {off} px ({np.degrees(np.arctan(off / FOCAL)):.1f}°)"] = ask(
-            lambda a, o=off: (truth(3)[0] + o, truth(3)[1]))
-    for kind, nm in (("max", "посадка саккады: МАКСИМУМ"), ("moment", "посадка саккады: ПЕРВЫЙ МОМЕНТ")):
-        out[nm] = ask(lambda a, k=kind: (_landing(a, k)[0] - W * 0.5, -(_landing(a, k)[1] - H * 0.5)))
-    out["соперник: случайный"] = 1.0 / len(THINGS)
-    return out
+    hit_vote = hit_one = hit_blend = 0
+    for ch in THINGS:
+        qs = [bc._project(_code(frames[(ch, 3)], *g) - wx) for g in scan(frames[(ch, 3)])]
+        v = [nearest(apart, q) for q in qs]
+        hit_vote += int(max(set(v), key=v.count) == ch)
+        hit_one += int(v[0] == ch)
+        hit_blend += int(nearest(blended, qs[0]) == ch)
+    n = len(THINGS)
+    return {"ОДНА фиксация — как ярлык грунтует сейчас": hit_one / n,
+            "виды СМЕШАНЫ в прототип — как хранит vision_concepts": hit_blend / n,
+            "ГОЛОСОВАНИЕ по фиксациям скана, виды ВРОЗЬ": hit_vote / n,
+            "соперник: случайный": 1.0 / n}
 
 
 def main():
-    r = run()
+    rs = [run(seed=k) for k in range(3)]
     print("=" * 78)
-    print("ВЕЩЬ С ДРУГОГО РАКУРСА — учим 3 ракурса (4…12°, разные места), спрашиваем ЧЕТВЁРТЫМ")
-    for k, v in r.items():
-        print(f"  {k:<34}{v:6.0%}")
+    print("ВЕЩЬ С ДРУГОГО РАКУРСА — глаз ходит САМ, взгляд ниоткуда не подсказан (3 сида, 10 вещей)")
+    for k in rs[0]:
+        v = [r[k] for r in rs]
+        print(f"  {k:<48}{np.mean(v):6.0%} ±{np.std(v):.0%}")
+    own = float(np.mean([r["ГОЛОСОВАНИЕ по фиксациям скана, виды ВРОЗЬ"] for r in rs]))
+    rnd = float(np.mean([r["соперник: случайный"] for r in rs]))
     print("-" * 78)
-    own = r["посадка саккады: МАКСИМУМ"]
-    ok = own > 2.0 * r["соперник: случайный"]
-    print("ВЕРДИКТ:", "PASS — глаз сам садится так, что вещь узнаётся" if ok else
-          "FAIL — вещь узнаётся ТОЛЬКО при взгляде точно на неё; блокер = ПОСАДКА, не чанк")
+    print("ВЕРДИКТ:", f"PASS — {own:.0%} против случайных {rnd:.0%}: посадка НЕ НУЖНА, вещь есть "
+          f"то, за что голосует скан" if own > 2.0 * rnd else f"FAIL — {own:.0%} против {rnd:.0%}")
     print("=" * 78)
 
 
