@@ -167,7 +167,11 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
             feats = res[2] if len(res) > 2 else None      # foveate may return cached features (Gabor dedup)
         except Exception:
             concept, score, feats = None, 0.0, None
-        fixations.append({"pos": (int(px), int(py)), "concept": concept,
+        # ⊙ АККОМОДАЦИЯ ЕСТЬ САМО ОКНО ФИКСАЦИИ: доля кадра, на которую глаз сузился. Это не
+        # новая величина, а имя тому, что фиксация уже делает — и без него субстрат сужал взгляд,
+        # не чувствуя, что сузил (`MOTOR_CHANNELS.zoom`).
+        zoom = 1.0 - float(np.sqrt((fh * fw) / max(1.0, float(H * W))))
+        fixations.append({"pos": (int(px), int(py)), "concept": concept, "zoom": zoom,
                           "score": float(score), "foveal": crop, "features": feats})
         # inhibition of return — suppress the foveated region so the next saccade lands elsewhere.
         _ry = max(1, int(0.5 * fh * ph / max(H, 1)))

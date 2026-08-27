@@ -70,6 +70,7 @@ class VisionConcepts:
         w = str(word or "").strip()
         if f.size == 0 or not np.any(f) or not w:
             return
+        self._same_eye_or_forget(f.size)
         if w not in self._proto:
             self._proto[w] = f.copy()
             self._n[w] = 1
@@ -89,6 +90,20 @@ class VisionConcepts:
             self._replant(separate=sep)
         else:
             self._plant_one(w)             # …otherwise only this one did, new or not
+
+    def _same_eye_or_forget(self, width: int) -> None:
+        """⚠ ГЛАЗ ПОМЕНЯЛСЯ — ВЫУЧЕННОЕ ПРЕЖНИМ ЧИТАТЬ НЕЧЕМ, и молчать об этом нельзя.
+
+        Признак приходит от органа зрения, и его ширина есть подпись органа. Пока подписи не
+        сверялись, смена глаза не ломалась ГРОМКО: `_project` пересевал R под каждую новую ширину,
+        прототипы старой и новой ширины проецировались РАЗНЫМИ матрицами, и поле молча заполнялось
+        несравнимыми ямами. Тихая порча хуже отказа, поэтому здесь именно отказ: старое зрение
+        забывается целиком, и субстрат учится видеть заново — как оно и есть.
+        """
+        if self._proto and next(iter(self._proto.values())).size != int(width):
+            self._proto, self._n, self._planted, self._edges = {}, {}, {}, {}
+            self._bc = BeliefCore(n_units=self._n_units, seed=self._seed)
+            self._separate = False
 
     def _plant_one(self, w: str) -> None:
         """Re-dig ONE concept's basin at its current shape and depth (subtract the old, add the new)."""
@@ -208,6 +223,8 @@ class VisionConcepts:
         f = _unit(feature)
         if f.size == 0 or not np.any(f):
             return None
+        if self._proto and next(iter(self._proto.values())).size != f.size:
+            return None            # чужим глазом виденное этим не читается — «не узнал», а не мусор
         target = self._bc._nodes.get(expect) if expect else None
         return self._bc._settle(
             self._bc._project(self._dg(f) if self._separate else f) % TWO_PI, 80,

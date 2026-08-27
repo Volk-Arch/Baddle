@@ -248,11 +248,16 @@ class SensorsMixin:
         # в него не входит: кадр читается ПОЛЕМ. ⚠ Кропы `field` пропускает как есть — фовеальный
         # патч и буква сохраняют свой шаг пикселя, и именно этим форма входа и решает.
         from adapters.phase_visual import field as _fld
+        from adapters.eye import default_eye
         arr = _np.asarray(_fld(image))
-        gc = _np.asarray(self._cortical_visual_adapter.encode_complex(arr))
-        mag = _np.abs(gc)
-        phases = (_np.angle(gc) % (2 * _np.pi)) if _np.any(mag > 1e-9) else _np.zeros(gc.size)
-        vis_gain = mag / (mag.max() + 1e-12)   # r of θ⊕r: |c|/max — a near-dead orientation → ~0
+        # ⭐⭐ ОДИН ВЗГЛЯД ГЛАЗА ВМЕСТО ДВУХ ПУЛИНГОВ БАНКА (`adapters/eye`). Прежний вход в кору
+        # брал среднее по всему кадру на пару (ориентация, октава) — 24 числа, в которых нет
+        # «где», и `eye_probe` намерил ему AUC «свой/чужой» **0.522 на буквах при узнавании 3.0%**:
+        # канал, которым субстрат смотрит, нёс монетку. Лог-полярные моды дают 0.966 / 85.9% на
+        # буквах и 0.957 / 75.0% на местах — тем же слотом той же ширины 24, потому что полосы
+        # теперь несут ЭКСЦЕНТРИСИТЕТ, а не октаву.
+        sight = default_eye().look(arr)
+        phases, vis_gain = sight.slot     # r of θ⊕r: |c|/max — a near-dead orientation → ~0
 
         def _u(v):
             n = float(_np.linalg.norm(v))
@@ -262,7 +267,9 @@ class SensorsMixin:
             if ventral is not None:
                 return {"phases": phases, "envelope": _np.asarray(ventral, dtype=float), "vis_gain": vis_gain}
         chroma = _np.asarray(self._cortical_chromatic_adapter.encode_complex(arr))
-        envelope = _np.concatenate([_u(_np.abs(gc)), _u(_np.concatenate([chroma.real, chroma.imag]))])
+        # …и признак узнавания — модули ТЕХ ЖЕ мод (`Sight.env`), а не второй проход банка. Мерено
+        # против нынешнего признака на тех же карточках: 0.981 / 84.8% против 0.828 / 34.3%.
+        envelope = _np.concatenate([_u(sight.env), _u(_np.concatenate([chroma.real, chroma.imag]))])
         return {"phases": phases, "envelope": envelope, "vis_gain": vis_gain}
 
     def _scene_layout(self, image) -> "np.ndarray":
@@ -3192,7 +3199,7 @@ class SensorsMixin:
         self._relay_attention[modality] = HALF_SATURATED + (1.0 - HALF_SATURATED) * min(1.0, s / (mx + 1e-6))
 
     def feed_image(self, image: "np.ndarray", label: "str | None" = None,
-                   features: "dict | None" = None) -> dict:
+                   features: "dict | None" = None, act: "dict | None" = None) -> dict:
         """Vision path — the substrate SEES a frame. The Gabor retina writes the visual
         cortical slot (it binds with meaning via cross-time STDP, same machinery as
         text/audio); the DIFFERENCE from the previous frame is movement = a prediction-error
@@ -3217,15 +3224,16 @@ class SensorsMixin:
         # and «is the user here» (presence) are suppressed. Distinct from the sleep gate, which dims the
         # resonator DRIVE (_channel_precision) but must not block waking — a real frame still rouses.
         _awake_to_frame = not bool(getattr(self, "_saccading", False))
+        # СОБСТВЕННЫЙ АКТ ГЛАЗА В ПОЛЕ. Кадр целиком есть взгляд ПРЯМО и ШИРОКО — тоже акт, а не
+        # его отсутствие; фиксация внутри скана присылает свой (`feed_visual_field`).
+        self._feel_act(**(act if act else {"gaze": 0.0, "gaze_y": 0.0, "verge": 0.0, "zoom": -1.0}))
         try:
             if features is not None:
                 phases = _np.asarray(features["phases"], dtype=float)
                 vis_gain = _np.asarray(features.get("vis_gain", _np.ones(phases.size)), dtype=float)
-            else:                                    # cold path — one Gabor pass gives both θ and r
-                gc = _np.asarray(self._cortical_visual_adapter.encode_complex(_np.asarray(image)))
-                mag = _np.abs(gc)
-                phases = (_np.angle(gc) % (2 * _np.pi)) if _np.any(mag > 1e-9) else _np.zeros(gc.size)
-                vis_gain = mag / (mag.max() + 1e-12)
+            else:                                    # cold path — ОДИН взгляд даёт и θ, и r
+                from adapters.eye import default_eye
+                phases, vis_gain = default_eye().look(_np.asarray(image)).slot
         except Exception:
             return {"seen": False}
         if phases.size == 0 or not _np.any(phases):
@@ -3527,7 +3535,14 @@ class SensorsMixin:
         scene = []
         attended = []            # (fixation, concept-or-None) — the object half of each episode below
         for k, f in enumerate(fixations):
+            # ⊙ ГЛАЗ ЧУВСТВУЕТ, КУДА ПОСМОТРЕЛ. Фиксация есть АКТ, и до сих пор он совершался, не
+            # попадая в моторный слот: субстрат видел новое место и не знал, что сам туда перевёл
+            # взгляд. Каждая ось безразмерна СВОИМ пределом — половиной кадра и долей окна.
+            _fh, _fw = arr.shape[0], arr.shape[1]
             res = self.feed_image(f["foveal"], label=(label if k == 0 else None),
+                                  act={"gaze": (f["pos"][0] - _fw * 0.5) / max(_fw * 0.5, 1.0),
+                                       "gaze_y": -(f["pos"][1] - _fh * 0.5) / max(_fh * 0.5, 1.0),
+                                       "zoom": 2.0 * float(f.get("zoom", 0.0)) - 1.0},
                                   features=f.get("features"))   # reuse the Gabor from foveate; surprise/
             #                                       presence are muted by the dropped visual precision above
             concept = res.get("recognised")
@@ -4120,8 +4135,7 @@ class SensorsMixin:
         # ⊙ Каждый канал безразмерен своим ПРЕДЕЛОМ, а не подобранным масштабом: у взгляда это
         # половина поля зрения, у стойки — габарит тела. Ширина входа меняется однажды и W_in
         # пере-засевается (`from_dict`), граф и память переживают — так же было при добавлении зрения.
-        mph = self._cortical_motor_adapter.encode([steer, throttle, _look_frac, _sway_frac])
-        self._set_cortical_input_slot(*self.CORTICAL_MOTOR_SLOTS, mph)
+        self._feel_act(steer=steer, throttle=throttle, gaze=_look_frac, sway=_sway_frac)
         trace["motor"] = {"steer": round(steer, 3), "throttle": round(throttle, 3),
                           "look": round(_look, 3), "sway": round(_sway, 4)}
         # ⊗ It is no longer STORED. Nothing reads driving out of the log any more — the two
@@ -5077,6 +5091,28 @@ class SensorsMixin:
             garr = _np.asarray(gain, dtype=float).flatten()
             gn = min(garr.shape[0], slot_len)
             self._cortical_gain[start:start + gn] = garr[:gn]   # r rides beside θ; unset tail persists
+
+    def _feel_act(self, **acts) -> None:
+        """СОБСТВЕННЫЙ АКТ В ПОЛЕ — по ИМЕНИ степени свободы, а не по месту в списке.
+
+        Моторный слот пишется из ОДНОГО вектора состояния, а органы обновляют в нём каждый свою
+        часть: руль и педаль — этаж вождения, взгляд · сведение · аккомодация — глаз. Пока вектор
+        собирался позиционно, всякая новая степень свободы требовала правки каждого вызова, и акт,
+        который СОВЕРШАЛСЯ, но не попадал в свою позицию, субстратом не чувствовался — тот же класс,
+        что мёртвый провод, только со стороны выхода (`MOTOR_CHANNELS` — единственный источник
+        истины о степенях свободы, и теперь адресация идёт по нему же).
+        """
+        import numpy as _np
+        from adapters.phase_motor import MOTOR_CHANNELS
+        st = getattr(self, "_motor_acts", None)
+        if st is None or len(st) != len(MOTOR_CHANNELS):
+            st = self._motor_acts = {c: 0.0 for c in MOTOR_CHANNELS}
+        for k, v in acts.items():
+            if k in st:
+                st[k] = float(_np.clip(float(v), -1.0, 1.0))
+        self._set_cortical_input_slot(
+            *self.CORTICAL_MOTOR_SLOTS,
+            self._cortical_motor_adapter.encode([st[c] for c in MOTOR_CHANNELS]))
 
     def _form_learnability(self, text: str) -> float:
         """The substrate's perceptual FLUENCY with this input's FORM ∈ [0,1] — 1 = a
