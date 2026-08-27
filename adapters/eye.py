@@ -48,15 +48,28 @@ import numpy as np
 
 TWO_PI = 2.0 * np.pi
 
-RINGS = 8            # колец эксцентриситета от фовеи до края поля
-SPOKES = 8           # меридианов (45°)
+RINGS = 16           # колец эксцентриситета от фовеи до края поля
+SPOKES = 16          # меридианов (22.5°)
 ORIENTS = 8          # ориентаций габора (22.5°)
-KEY_DIM = RINGS * SPOKES * ORIENTS          # 512 — ключ узнавания есть ВСЯ сетчатка (мерено)
+KEY_DIM = RINGS * SPOKES * ORIENTS          # 2048 — ключ узнавания есть ВСЯ сетчатка (мерено)
 BANDS = 3            # фовея · окрестность · периферия
 SLOT_DIM = BANDS * ORIENTS                  # 24 — ширина зрительного слота, та же, что была
 CHROMA_DIM = BANDS                          # цвет тех же полос — ОДНА сетчатка, а не вторая сетка
-FOVEA_HALF_DEG = 2.2                        # полуугол фовеи (контракт: FOVEA_DEG = 4.41 полный)
-_BAND_EDGES = (0, 3, 6, RINGS)              # границы колец по полосам слота
+# ⭐⭐⭐ РАЗРЕШЕНИЕ ФОВЕИ — ФИЗИКА, А НЕ ВКУС, И ИМЕННО ОНО РЕШАЕТ, МОЖНО ЛИ ЧИТАТЬ.
+# Было 2.2°, отчего внутреннее кольцо выходило шириной ~1° — в шестьдесят раз грубее человеческой
+# фовеи (~1 угловая минута). При такой сетчатке буква ФИЗИЧЕСКОГО размера (0.5-0.6° высотой, как её
+# видит человек за столом) не разрешается вовсе, и прежний тракт прятал это `_canonical_glyph`-ом:
+# патч пересчитывался к постоянным 24 px, то есть орган ДЕЛАЛ ВИД, что буква всегда крупная.
+# ⊙ Мерено на странице текста с соседями в периферии, буква 0.6°, без единой вырезки:
+#       2.2° · 8×8    54.5%        2.2° · 16×16   78.8%
+#       0.30° · 16×16 100.0%       0.05° · 20×16  100.0%
+# ⊙ 0.30° даёт внутреннее кольцо 0.11°, то есть 1.25 пикселя на источнике 1024@90° — тоньше
+# источника уже некуда, а тоньше пикселя клетка читает тот пиксель, в который попал её центр
+# (закон 5 контракта). Дальше в микрометры лезть нечем: это упрётся в камеру, а не в глаз.
+# ⚠ ГЕОМЕТРИЯ СЕТЧАТКИ ФИКСИРОВАНА НАВСЕГДА. Она размечает кольца, и узор, выученный при одной
+# разметке, при другой читается ДРУГИМИ клетками — потому же снят и `zoom`.
+FOVEA_HALF_DEG = 0.30                       # полуугол фовеи
+_BAND_EDGES = (0, RINGS // 3, 2 * RINGS // 3, RINGS)   # границы колец по полосам слота
 _SIGMA_MIN = 2.0                            # ниже этого габор садится на решётку пикселя
 _OCTAVES = 6
 
@@ -311,18 +324,29 @@ class Eye:
         bx, by = to_px(gaze[0] + ecc[:, None] * np.cos(self._alpha + TWO_PI / self.spokes)[None, :],
                        gaze[1] + ecc[:, None] * np.sin(self._alpha + TWO_PI / self.spokes)[None, :])
         tan = np.hypot(bx - cx, by - cy).mean(axis=1)
-        sigma = np.maximum(_SIGMA_MIN, 0.5 * np.sqrt(np.maximum(rad, 1e-3) * np.maximum(tan, 1e-3)))
+        nat = 0.5 * np.sqrt(np.maximum(rad, 1e-3) * np.maximum(tan, 1e-3))
+        sigma = np.maximum(_SIGMA_MIN, nat)
         oct_i = np.clip(np.floor(np.log2(sigma / _SIGMA_MIN)).astype(int), 0, _OCTAVES - 1)
-        out = (cx, cy, sigma, oct_i, ecc)
+        # ⭐⭐ КОЛЬЦО ТОНЬШЕ ПИКСЕЛЯ НЕ ЕСТЬ НЕЗАВИСИМОЕ ИЗМЕРЕНИЕ, и считать его наравне значит
+        # считать один и тот же отсчёт дважды. При фовее 0.3° на источнике 1024@90° внутренние
+        # четыре кольца имеют натуральный масштаб 0.2-1.7 px и все зажаты в `_SIGMA_MIN` — то есть
+        # это ОДНО И ТО ЖЕ рецептивное поле, сдвинутое на доли пикселя. Энергия у них при этом
+        # высокая (они сидят на штрихе), и в косинусе они топят кольца, которые бит реально несут.
+        # ⊙ Мерено покольцевым AUC на буквах: кольца 3-5 дают 0.90/0.88/0.83, кольца 0-1 — 0.64/0.71
+        # при вчетверо большей энергии. Вес по доле независимости поднял узнавание 21.2 → 39.4%.
+        # ⊙ Это НЕ подстройка под источник: геометрия сетчатки не меняется, меняется лишь вес,
+        # и на источнике подробнее он сам уходит в единицу.
+        indep = np.minimum(1.0, nat / _SIGMA_MIN)
+        out = (cx, cy, sigma, oct_i, ecc, indep)
         if len(self._geom) < 64:
             self._geom[key] = out
         return out
 
     # ── габор клетки: один проход, ни одного цикла по пикселям ─────────────
     def _gather(self, octs, cx, cy, sigma, oct_i, base: int = 0):
-        z = np.zeros((self.rings, self.spokes, ORIENTS), dtype=np.complex64)
-        seen = np.zeros((self.rings, self.spokes), dtype=bool)
-        for r in range(self.rings):
+        z = np.zeros(cx.shape + (ORIENTS,), dtype=np.complex64)
+        seen = np.zeros(cx.shape, dtype=bool)
+        for r in range(cx.shape[0]):
             o = min(max(0, int(oct_i[r]) - base), len(octs) - 1)
             img, sc = octs[o], 2 ** (o + base)
             ker, rad, k = _kernels(max(_SIGMA_MIN, float(sigma[r]) / sc))
@@ -350,8 +374,8 @@ class Eye:
     def _gather_dc(self, octs, cx, cy, sigma, oct_i, base: int = 1):
         """Цвет клетки — среднее её же гауссианой по той же сетке. Один глаз, две колбочковых оси.
         `base` — с какой октавы начинается пирамида цвета (она строится с половины)."""
-        out = np.zeros((self.rings, self.spokes), dtype=np.complex64)
-        for r in range(self.rings):
+        out = np.zeros(cx.shape, dtype=np.complex64)
+        for r in range(cx.shape[0]):
             o = min(max(0, int(oct_i[r]) - base), len(octs) - 1)
             img, sc = octs[o], 2 ** (o + base)
             ker, rad = _gauss(max(_SIGMA_MIN, float(sigma[r]) / sc))
@@ -378,6 +402,10 @@ class Eye:
         den = pop + np.sqrt((a * a).sum(axis=2, keepdims=True))
         return (z / np.maximum(den, 1e-12)).astype(np.complex64)
 
+    OCTAVES_TILE = (1.0, 2.0, 4.0)     # ⊙ у РАВНОМЕРНОГО чтения масштаб есть своя ось: у клетки
+    #                                    плитки нет эксцентриситета, которым он задавался бы сам,
+    #                                    а геометрия места живёт на нескольких масштабах разом.
+
     # ── кадр ⊕ взгляд ──────────────────────────────────────────────────────
     def frames(self, left, right=None, fov_deg: float = 90.0) -> "Frames":
         """КАДР РАСКЛАДЫВАЕТСЯ ПО РАЗУ, А ВЗГЛЯДЫ ХОДЯТ ПО НЕМУ ДАРОМ. Пирамида от взгляда не
@@ -394,16 +422,16 @@ class Eye:
         тогда взгляд по нему бесплатен."""
         fr = left if isinstance(left, Frames) else self.frames(left, right, fov_deg)
         fov_deg = fr.fov
-        cx, cy, sigma, oct_i, ecc = self._grid(fr.shape, fov_deg, gaze)
+        cx, cy, sigma, oct_i, ecc, indep = self._grid(fr.shape, fov_deg, gaze)
         zl, seen = self._gather(fr.grey, cx, cy, sigma, oct_i)
-        z = self._decorrelate(zl)
+        z = self._decorrelate(zl) * indep[:, None, None]
         hue = None if fr.opp is None else self._gather_dc(fr.opp, cx, cy, sigma, oct_i)
         beat = None
         if fr.right is not None:
             # Правый глаз смотрит в ту же точку МИРА: его сетка повёрнута на угол сведения, поэтому
             # ноль биения стои́т на горизонте фиксации, как у пары глаз, а не на бесконечности.
-            rx, ry, rs, ro, _ = self._grid(fr.shape, fov_deg, (gaze[0] - verge, gaze[1]))
-            zr = self._decorrelate(self._gather(fr.right, rx, ry, rs, ro)[0])
+            rx, ry, rs, ro, _, ri = self._grid(fr.shape, fov_deg, (gaze[0] - verge, gaze[1]))
+            zr = self._decorrelate(self._gather(fr.right, rx, ry, rs, ro)[0]) * ri[:, None, None]
             beat = (z * np.conj(zr)).astype(np.complex64)
         half = np.radians(float(fov_deg)) * 0.5
         act = np.array([np.clip(gaze[0] / half, -1, 1), np.clip(gaze[1] / half, -1, 1),

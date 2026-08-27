@@ -288,22 +288,29 @@ class SensorsMixin:
         return {**out, "envelope": _np.concatenate([_u(sight.env), _u(sight.colour)])}
 
     def _scene_layout(self, image) -> "np.ndarray":
-        """The SPATIAL ENVELOPE of the whole field — the same Gabor bank pooled RETINOTOPICALLY ⊕ the
-        opponent grid. A place is its geometry, not its contents, so the feature that answers «where am
-        I» has to KEEP position where the object feature deliberately throws it away (vision-channel
-        §2quinquies: global 1.30σ → retinotopic 3.79σ on 16 city places; on a two-lap route the same
-        view met again reads 5.14 pooled sd above a different one)."""
+        """МЕСТО ЧИТАЕТСЯ ПЕРИФЕРИЕЙ — тем же глазом, но не тем же чтением, что вещь.
+
+        ⭐⭐ Диссоциация мерена, а не объявлена (30 видов маршрута, промах В МЕТРАХ, случайный ноль
+        73 м): **фовея места не берёт вовсе — 64.9 м, то есть монетка**; периферия берёт — 4.18 м,
+        78.6% в десяти метрах. Причина в предмете: место есть геометрия ВСЕГО ПОЛЯ, а не
+        фовеированная сцена, и у зверя scene gist потому и не фовеальный.
+
+        ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛ ВТОРОЙ БАНК — `encode_both(grid=6)`: равномерная сетка 6×6, три октавы на
+        клетку, свой цветовой грид. Он и сейчас точнее (3.81 м, 96.4% в десяти метрах), и цена
+        замены названа вслух. Но точность эта куплена структурой, которую глаз отвергает по своему
+        единственному закону: **масштаб клетки задан её эксцентриситетом**, а у клетки равномерной
+        сетки эксцентриситета нет — значит нет и принципиального масштаба, и октавы приходится
+        объявлять рукой. Второй банк есть второй глаз; за уход от него платится 0.37 м.
+        ⊙ Цвет приходит с ТЕХ ЖЕ клеток (`Sight.colour`), а не своим гридом."""
         import numpy as _np
-        # ⊙ Место есть ГЕОМЕТРИЯ сцены на сетке 6×6 — величина, которая от плотности не выигрывает.
+        from adapters.eye import default_eye, RINGS
         from adapters.phase_visual import field as _fld
-        arr = _np.asarray(_fld(image))
-        _, loc = self._cortical_visual_adapter.encode_both(arr, grid=6)
-        chroma = _np.asarray(self._cortical_chromatic_adapter.encode_complex(arr))
+        s = default_eye().look(_np.asarray(_fld(image)))
 
         def _u(v):
             n = float(_np.linalg.norm(v))
             return v / n if n > 1e-9 else v
-        return _np.concatenate([_u(_np.abs(loc)), _u(_np.concatenate([chroma.real, chroma.imag]))])
+        return _np.concatenate([_u(_np.abs(s.z[2 * RINGS // 3:]).ravel()), _u(s.colour)])
 
     def see_place(self, image) -> dict:
         """One frame of the view-stream → the place memory. Three things had to be right and each is
@@ -2962,21 +2969,27 @@ class SensorsMixin:
         if want is None or conf <= 0.0:
             return None
         try:
+            from adapters.eye import default_eye, RINGS, SPOKES, ORIENTS
             here = self._scene_layout(frame)
-            n_ch = self._cortical_visual_adapter.n_channels
-            cells = 36                                   # the grid `_scene_layout` pools on (6×6)
-            g = n_ch * cells
-            if here.size < g or _np.asarray(want).size < g:
-                return None
             want = _np.asarray(want, dtype=float)
-            a = _np.abs(here[:g]).reshape(n_ch, cells).mean(0)
-            b = _np.abs(want[:g]).reshape(n_ch, cells).mean(0)
+            nr = RINGS - 2 * RINGS // 3
+            g = nr * SPOKES * ORIENTS                    # периферия глаза: кольцо × спица × ориентация
+            if here.size < g or want.size < g:
+                return None
+            # ⊙ РАЗНИЦА ЖИВЁТ В КЛЕТКЕ, А КЛЕТКА ЕСТЬ НАПРАВЛЕНИЕ. Прежде она искалась в номере
+            # ячейки равномерной сетки и переводилась в долю кадра делением; теперь у клетки есть
+            # СВОЙ угол, и `_grid` переводит его в пиксели тем же телом, каким смотрит глаз.
+            a = _np.abs(here[:g]).reshape(nr, SPOKES, ORIENTS).mean(2)
+            b = _np.abs(want[:g]).reshape(nr, SPOKES, ORIENTS).mean(2)
             d = _np.abs(b - a)
             if not _np.any(d):
                 return None
-            k = int(_np.argmax(d))
-            side = int(cells ** 0.5)
-            return ((k % side + 0.5) / side, (k // side + 0.5) / side, conf)
+            r, sp = _np.unravel_index(int(_np.argmax(d)), d.shape)
+            _hw = _np.shape(frame)[:2]
+            eye = default_eye()
+            cx, cy, _sg, _oi, _ec, _in = eye._grid(_hw, 90.0, (0.0, 0.0))
+            return (float(cx[2 * RINGS // 3 + r, sp] / max(_hw[1], 1)),
+                    float(cy[2 * RINGS // 3 + r, sp] / max(_hw[0], 1)), conf)
         except Exception:
             return None
 

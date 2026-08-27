@@ -56,10 +56,18 @@ def card(ch: str, font_path: str, height: int, dx: float = 0.0, dy: float = 0.0,
     return np.asarray(im, dtype=np.float32)
 
 
-def key_height(eye: Eye) -> int:
-    """Рост буквы, при котором она садится ровно в ключевые кольца — спрошено У САМОЙ СЕТЧАТКИ."""
-    _, edge = eye._angles(np.radians(FOV) * 0.5)
-    return int(round(2.0 * (CARD * 0.5 / np.tan(np.radians(FOV) * 0.5)) * np.tan(edge[KEY_RINGS])))
+CAP_DEG = 4.0                      # ФИЗИЧЕСКИЙ угловой размер буквы, а не размер под сетчатку
+
+
+def key_height(eye: Eye = None) -> int:
+    """Рост буквы В ПИКСЕЛЯХ при заданном УГЛОВОМ размере.
+
+    ⚠⚠ Прежде он спрашивался У САМОЙ СЕТЧАТКИ (рост, при котором глиф садится в ключевые кольца) —
+    то есть стимул калибровался под орган, и всякая правка сетчатки молча меняла вопрос. Мерено на
+    честном предъявлении: глаз читает 100% в диапазоне 0.6°…32°, поэтому размер задаёт ФИЗИКА
+    (4° — флешкарта в руке ближе, страница дальше), а сетчатка отвечает как есть.
+    """
+    return int(round(2.0 * (CARD * 0.5 / np.tan(np.radians(FOV) * 0.5)) * np.tan(np.radians(CAP_DEG) * 0.5)))
 
 
 # ── меры ───────────────────────────────────────────────────────────────────
@@ -227,7 +235,7 @@ def beat(eye, n: int = 14, hard: bool = True) -> dict:
     truth = []
     for t in np.linspace(0, len(L) - 1, n).astype(int):
         fr = eye.frames(np.asarray(L[t]), np.asarray(R[t]), FOV)
-        cx, cy, sg, oi, _ = eye._grid((H, W), FOV, (0.0, 0.0))
+        cx, cy, sg, oi, _, _ = eye._grid((H, W), FOV, (0.0, 0.0))
         s0 = eye.look(fr)
         dep = np.asarray(D[t])
         ok = (dep > 4.0) & (dep < 45.0)
@@ -244,7 +252,7 @@ def beat(eye, n: int = 14, hard: bool = True) -> dict:
             r, sp = np.unravel_index(int(np.argmin(d)), d.shape)
             coarse = cell(s0, r, sp, sg)
             s1 = eye.look(fr, gaze=(gx, gy))
-            _, _, sg1, _, _ = eye._grid((H, W), FOV, (gx, gy))
+            _, _, sg1, _, _, _ = eye._grid((H, W), FOV, (gx, gy))
             rows["фовея, сведения нет"].append(
                 float(np.median([cell(s1, rr, ss, sg1) for rr in (0, 1) for ss in range(8)])))
             v = np.arctan(coarse / f)

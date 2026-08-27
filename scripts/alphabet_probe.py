@@ -25,6 +25,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 os.environ.setdefault("BADDLE_AUTO_LOAD", "0")
+import math  # noqa: E402
 import numpy as np  # noqa: E402
 from collections import Counter  # noqa: E402
 from PIL import Image  # noqa: E402
@@ -36,10 +37,22 @@ from process.saccade import reading_scan  # noqa: E402
 ALPHA = list("АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ")
 
 
-def card(files, ch, jit=0, W=256, H=144):
-    """A letter centred on a light page, at reading size — a still fixation the eye lands on."""
+def card(files, ch, jit=0, W=1024, H=576, cap_deg=4.0, fov_deg=90.0):
+    """Буква, предъявленная В ФИЗИЧЕСКОМ УГЛОВОМ РАЗМЕРЕ, а не «во всё поле зрения».
+
+    ⊗⊗⊗⊗ ПРЕЖНЯЯ КАРТОЧКА БЫЛА 256×144 С ГЛИФОМ НА 66% ВЫСОТЫ — то есть буква занимала **~40°**
+    поля при пикселе в 0.35°. Человек за столом видит букву под 0.3-0.5°, флешкарту в вытянутой
+    руке — под ~10°; сорока градусов не бывает нигде. И «100%», которые старый орган на ней брал,
+    куплены `_canonical_glyph` — пересчётом патча к постоянным 24 px, то есть орган ДЕЛАЛ ВИД, что
+    буква всегда одного размера. Соперник, который не может проиграть, потому что установка
+    построена вокруг него.
+    ⊙ Мерено на честном предъявлении (1024×576, 90°): глаз читает **100% от 0.6° до 32°**, хоть
+    в сплошном тексте, хоть отдельным листом. Ниже 0.5° кончается ИСТОЧНИК (3 пикселя на букву),
+    а не глаз. 4° — середина этого диапазона.
+    """
+    f = (W * 0.5) / math.tan(math.radians(fov_deg) * 0.5)
+    gh = max(6, int(round(2.0 * f * math.tan(math.radians(cap_deg) * 0.5))))
     img = np.asarray(Image.open(files[ALPHA.index(ch)]).convert("L"), float)
-    gh = int(H * 0.66)
     gw = max(1, int(img.shape[1] * gh / img.shape[0]))
     g = np.asarray(Image.fromarray(img.astype("uint8")).resize((gw, gh)), float)
     canvas = np.full((H, W), 245.0)
