@@ -3857,6 +3857,7 @@ class SensorsMixin:
             self._prev_crash_kinds = int(crash_kinds) if crashed else 0
             _bl = depth_law or {}            # ⊙ тело — из закона источника, не из рук зовущего
             self._feel_load(float(_bl.get("g_lat", 0.0)), float(_bl.get("g_lon", 0.0)))
+            self._feel_gravity(_bl)          # …и ТОТ ЖЕ факт тела — модами в поле, а не только тонусом
             # ⊙⊙ ПОЛОТНО ПОД КОЛЁСАМИ — УРОВЕНЬ, и живёт он тут, а не в маске ударов. Съезд и возврат
             # суть ДВА ПЕРЕХОДА одного уровня; наказание за состояние их не различает вовсе — оно
             # бьёт одинаково и на первом кадре в траве, и на трёхсотом, и потому не говорит, какое
@@ -5106,6 +5107,29 @@ class SensorsMixin:
             garr = _np.asarray(gain, dtype=float).flatten()
             gn = min(garr.shape[0], slot_len)
             self._cortical_gain[start:start + gn] = garr[:gn]   # r rides beside θ; unset tail persists
+
+    def _feel_gravity(self, law: dict) -> None:
+        """ВЕСТИБУЛЯРНЫЙ ВХОД В ПОЛЕ — из того же закона тела, каким уже приезжает поза глаза.
+
+        ⊗⊗⊗⊗ ВЕЛИЧИНА БЫЛА, СЛОТА НЕ БЫЛО. `g_lat`/`g_lon`/`yaw_rate` — живой гироскоп и
+        акселерометр — доходили до `_feel_load`, то есть до ТОНУСА (грани дискомфорта) и до репера
+        маршрута; тангаж с креном не доходили никуда, кроме сдвига горизонта. Субстрат чувствовал
+        перегрузку как НАГРУЗКУ и не имел её как НАПРАВЛЕНИЕ — а «пол» есть отношение между
+        направлением тяги и тем, куда смотрят клетки. Отношения без обоих концов не бывает.
+
+        ⊙ Подъём взгляда берётся из СОБСТВЕННОГО акта (`gaze_y`), а не из картинки: вектор кладётся
+        в координаты сетчатки, и его меридиан становится сравним с меридианом спиц (`adapters/eye`).
+        Оттого «низ» и «клетки, смотрящие вниз» оказываются в одном алфавите."""
+        from adapters.vestibular import encode as _vest
+        _half = 0.5 * float((law or {}).get("fov_deg", 90.0)) * 3.14159265 / 180.0
+        _elev = float((getattr(self, "_motor_acts", None) or {}).get("gaze_y", 0.0)) * _half
+        ph, gn = _vest(pitch=float((law or {}).get("seat_pitch", 0.0)),
+                       roll=float((law or {}).get("roll", 0.0)),
+                       elev=_elev,
+                       accel_fwd=float((law or {}).get("g_lon", 0.0)),
+                       accel_lat=float((law or {}).get("g_lat", 0.0)),
+                       turn=float((law or {}).get("yaw_rate", 0.0)))
+        self._set_cortical_input_slot(*self.CORTICAL_VESTIBULAR_SLOTS, ph, gain=gn)
 
     def _feel_act(self, **acts) -> None:
         """СОБСТВЕННЫЙ АКТ В ПОЛЕ — по ИМЕНИ степени свободы, а не по месту в списке.

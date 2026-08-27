@@ -499,11 +499,14 @@ class MetaDriveWorld:
         # ⊙⊙ И ТРЕТЬИМ — РЫСКАНИЕ СВОИМ ЧИСЛОМ. Субстрат восстанавливал его делением `ω = g_lat/v`,
         # потому что этот мир его не отдавал; он у него есть (`yaw_rate`), а у CARLA есть НАСТОЯЩИЙ
         # гироскоп. Деление было не физикой, а следствием молчания источника.
+        # ⊙⊙ И ЧЕТВЁРТЫМ — САМА ПОСАДКА, а не только горизонт, который из неё считается. Тангаж
+        # уходил в СДВИГ КАРТИНКИ и на этом кончался; между тем «куда тянет» есть факт тела ровно
+        # того же рода, что перегрузка, и субстрату он нужен НАПРАВЛЕНИЕМ (`_feel_gravity`).
         return {"fov_deg": self.fov_deg(), "v_design": _V_DESIGN_H,
                 "horizon_frac": hf, "heading_frac": xf,
                 "eye_h": self.eye_height_m(), "baseline": EYE_BASELINE_M,
                 "g_lat": float(self.g_lat), "g_lon": float(self.g_lon),
-                "yaw_rate": float(self.yaw_rate)}
+                "yaw_rate": float(self.yaw_rate), "seat_pitch": float(self.seat_pitch())}
 
     def seat_pitch(self) -> float:
         """НАКЛОН ГЛАЗА ВНИЗ ОТ СВОЕЙ ДОРОГИ, рад — ПРОПРИОЦЕПЦИЯ ПОСАДКИ, а не взгляд наружу.

@@ -572,6 +572,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         from adapters.phase_visual import default_adapter, VISUAL_DIM
         from adapters.phase_chromatic import ChromaticPhaseAdapter
         from adapters.eye import CHROMA_DIM as CHROMATIC_DIM
+        from adapters.vestibular import VESTIBULAR_DIM
         from adapters.phase_motor import MotorPhaseAdapter, MOTOR_DIM
         self._cortical_text_adapter = PhoneticTextAdapter(n_channels=PHONEMIC_DIM)   # FORM «как звучит»
         self._cortical_semantic_adapter = PhaseTextAdapter(                          # MEANING «что значит»
@@ -608,6 +609,19 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self.CORTICAL_CHROMATIC_SLOTS = (_vis_end, _vis_end + CHROMATIC_DIM)
         _chr_end = _vis_end + CHROMATIC_DIM
         self.CORTICAL_MOTOR_SLOTS = (_chr_end, _chr_end + MOTOR_DIM)                  # the substrate's OWN command, in the field
+        # ⊗⊗⊗⊗ И ВЕСТИБУЛЯР ВПЕРВЫЕ ПОПАДАЕТ В ПОЛЕ. Он в проекте БЫЛ — живой IMU
+        # (`carla_host`: `imu_latest["ax"]/["ay"]`), приезжающий законом тела вместе с кадром, — но
+        # доходил только до `_feel_load`, то есть до ТОНУСА ДИСКОМФОРТА и репера маршрута. Куда
+        # тянет, насколько вдавило и как крутит, субстрат ЧУВСТВОВАЛ КАК НАГРУЗКУ и не имел в поле
+        # ни одной модой. Оттого «где низ» он и не мог выучить: тангаж с креном вычислялись
+        # (`horizon_frac`) и уходили в СДВИГ КАРТИНКИ. Пол после этого приходилось писать руками —
+        # пять зрений подряд.
+        _mot_end = _chr_end + MOTOR_DIM
+        self.CORTICAL_VESTIBULAR_SLOTS = (_mot_end, _mot_end + VESTIBULAR_DIM)
+        # ⊙ …и он ПИШЕТСЯ СРАЗУ, весом покоя. «Стою ровно, никуда не тянет» есть ПОКАЗАНИЕ органа,
+        # а не его молчание: ноль в фазовом слоте — это направление, а не отсутствие, и непрописанный
+        # слот гнал бы поле выдуманной фазой с полным усилением.
+        self._feel_gravity({})
         # Sound memory — the substrate hears, remembers, recognises a sound. One
         # flow, one place (process/sound_memory); feed_audio / recall_audio delegate.
         from process.sound_memory import SoundMemory

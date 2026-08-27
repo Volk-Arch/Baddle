@@ -119,6 +119,9 @@ S_YAW = 22
 # горизонта («мир меряет его по первому кадру» — та же ложь, только медленнее).
 # ⊙ Заголовок остаётся ПЕРВЫМ объявлением (до кадров его взять неоткуда), кадр его уточняет.
 S_EYE_H = 23
+# ⊙ Посадка и крен едут СВОИМИ числами, а не восстанавливаются обратным ходом из горизонта:
+# горизонт есть СЛЕДСТВИЕ посадки, и выводить причину из следствия значит завести вторую правду.
+S_PITCH = 24; S_ROLL = 25
 _META_N = 32
 
 _LIGHT_ENUM = {"green": 0.0, "red": 1.0}
@@ -310,6 +313,8 @@ class DriveRing:
             law["g_lat"] = float(meta[S_G_LAT])
             law["g_lon"] = float(meta[S_G_LON])
             law["yaw_rate"] = float(meta[S_YAW])
+            law["seat_pitch"] = float(meta[S_PITCH])
+            law["roll"] = float(meta[S_ROLL])
             # ⊙ высота КАДРА уточняет высоту ЗАГОЛОВКА; ноль значит «мир её не мерит»
             if float(meta[S_EYE_H]) > 0.1:
                 law["eye_h"] = float(meta[S_EYE_H])
@@ -576,6 +581,9 @@ def _meta_from(world, sim_time: float, nav: float) -> "np.ndarray":
     m[S_G_LAT] = float(getattr(world, "g_lat", 0.0))
     m[S_G_LON] = float(getattr(world, "g_lon", 0.0))
     m[S_YAW] = float(getattr(world, "yaw_rate", 0.0))
+    _sp = getattr(world, "seat_pitch", None)
+    m[S_PITCH] = float(_sp() if callable(_sp) else (_sp or 0.0))
+    m[S_ROLL] = float(getattr(world, "roll", 0.0) or 0.0)
     m[S_EYE_H] = float(getattr(world, "eye_h", 0.0) or 0.0)
     return m
 

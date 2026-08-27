@@ -6,7 +6,11 @@
              масштаб). Мера — AUC «свой/чужой» по собственному сходству кода ⊕ доля узнаваний
              через belief_core (посадил вид A, предъявил вид B).
   МЕСТО      то же на живом мире: 24 места маршрута, вид A = кадр i, вид B = кадр i+4.
-  БИЕНИЕ     несёт ли `arg(z_L·conj(z_R))` дальность. Истина — carla depths.npy.
+  БИЕНИЕ     несёт ли `arg(z_L·conj(z_R))` бит о дальности — и ГДЕ он живёт. Глаз не выносит
+             вердикта «далеко/близко» и не спорит с плоскостью земли: он отдаёт МОДУ, а «пол»
+             субстрат обязан вывести сам из всего входа сразу (для того ему и заведён
+             вестибулярный слот, `adapters/vestibular`). Вопрос поэтому не «кто победит», а «есть
+             ли в биении то, чего в остальном входе нет», и ответ разный в двух местах кадра.
 
 Соперники личности: нынешний вход в кору `phase_visual.encode` (24 числа, среднее по кадру) и его
 локальная форма `encode_local` (сетка). Варианты самого глаза (несущая · энергия · без вырожденного
@@ -180,80 +184,87 @@ def places(eye, n=24, gap=4) -> dict:
     return {"rows": rows}
 
 
-# ── БИЕНИЕ: несёт ли оно дальность ─────────────────────────────────────────
-def beat(eye, n=12) -> dict:
+# ── БИЕНИЕ: где живёт его бит, и что делает сведение ───────────────────────
+_SUPPORT_G = 9.81
+
+
+def beat(eye, n: int = 14, hard: bool = True) -> dict:
+    """Диспаритет цели тремя чтениями глаза ⊕ то, что даёт геометрия земли даром.
+
+    `hard=True` — цели берутся ТАМ, ГДЕ ПЛОСКОСТЬ ЗЕМЛИ НЕВЕРНА (истина расходится с ней больше
+    чем на четверть). Иначе «предмет» оказывается придорожной травой, земля отвечает за него сама,
+    и сравнение ничего не спрашивает.
+
+    ⭐ СВЕДЕНИЕ — НЕ ПОПРАВКА, А ЛЕСТНИЦА. Однозначность биения ±σ КЛЕТКИ: у фовеи это ~2.8 px,
+    то есть ближе 20 м фаза заворачивается и фовеальное чтение бессмысленно (corr −0.13…0.23 при
+    маленькой средней ошибке — число, которое льстит сломанному чтению). Ветвь выбирается НЕ
+    фильтром, а АКТОМ: периферия (крупные клетки, широкий диапазон) говорит грубо, глаз сводится
+    туда СВОЕЙ командой, и фовея меряет малый остаток точно. Крупное-к-мелкому здесь исполняет
+    тело, а не пирамида масштабов, — потому что масштаб у этой сетчатки есть эксцентриситет."""
     L = np.load("media/carla_truth/frames.npy", mmap_mode="r")
     R = np.load("media/carla_truth/frames_right.npy", mmap_mode="r")
     D = np.load("media/carla_truth/depths.npy", mmap_mode="r")
     from adapters.phase_visual import BASELINE_REF_M
-    h, w = D.shape[1], D.shape[2]
-    f = (w * 0.5) / np.tan(np.radians(FOV) * 0.5)
+    H, W = D.shape[1], D.shape[2]
+    f = (W * 0.5) / np.tan(np.radians(FOV) * 0.5)
     th = np.arange(8) * np.pi / 8
-    got, want, rings, cell, frame = [], [], [], [], []
+    eye_h = 1.5
+
+    def cell(sight, r, sp, sigma):
+        sg = max(2.0, float(sigma[r]))
+        k = np.pi / sg
+        grid = np.linspace(-sg, sg, 161)
+        p = sight.beat[r, sp]
+        sc = (np.abs(p)[None, :] * np.cos(np.angle(p)[None, :]
+                                          - k * grid[:, None] * np.cos(th)[None, :])).sum(1)
+        return float(grid[int(np.argmax(sc))])
+
+    yy = np.repeat(np.arange(H)[:, None], W, axis=1)
+    thy = np.arctan((H * 0.5 - yy) / f)
+    z_ground = np.where(thy < -1e-4, eye_h / np.maximum(-np.tan(thy), 1e-9), np.inf)
+    rows = {"фовея, сведения нет": [], "периферия (грубо)": [],
+            "СВЕДЁННОЕ чтение": [], "плоскость земли": []}
+    truth = []
     for t in np.linspace(0, len(L) - 1, n).astype(int):
-        s = eye.look(np.asarray(L[t]), np.asarray(R[t]), fov_deg=FOV)
-        cx, cy, sigma, _, _ = eye._grid((h, w), FOV, (0.0, 0.0))
-        d_true = f * BASELINE_REF_M / np.clip(np.asarray(D[t]), 0.1, 1e6)      # px диспаритета
-        for r in range(eye.rings):
-            sg = max(2.0, float(sigma[r]))
-            k = np.pi / sg                       # своя частота кольца: однозначность ровно ±σ
-            grid = np.linspace(-sg, sg, 81)
-            for sp in range(eye.spokes):
-                if not s.seen[r, sp]:
-                    continue
-                iy, ix = int(round(cy[r, sp])), int(round(cx[r, sp]))
-                if not (0 <= iy < h and 0 <= ix < w):
-                    continue
-                rr = max(1, int(sg))             # клетка мерит СВОЙ след, а не свой центр
-                dt = float(np.median(d_true[max(0, iy - rr):iy + rr + 1,
-                                            max(0, ix - rr):ix + rr + 1]))
-                if dt > sg:                      # за пределом однозначности кольца — молчит честно
-                    continue
-                p = s.beat[r, sp]
-                # Смещение по горизонтали даёт клетке сдвиг фазы k·d·cosθ — вертикальный край
-                # несёт его целиком, горизонтальный не несёт ничего (апертура). Сложение фазоров
-                # по ориентациям и есть взвешивание апертурой, без единого выбранного числа.
-                score = (np.abs(p)[None, :] * np.cos(np.angle(p)[None, :]
-                                                     - k * grid[:, None] * np.cos(th)[None, :])).sum(1)
-                got.append(float(grid[int(np.argmax(score))]))
-                want.append(dt)
-                rings.append(r)
-                cell.append(r * eye.spokes + sp)
-                frame.append(int(t))
-    got, want, rings = np.asarray(got), np.asarray(want), np.asarray(rings)
-    cell, frame = np.asarray(cell), np.asarray(frame)
-    out = {"n": int(got.size)}
-    if got.size > 8:
-        out["corr"] = float(np.corrcoef(got, want)[0, 1])
-        out["rank"] = float(np.corrcoef(np.argsort(np.argsort(got)),
-                                        np.argsort(np.argsort(want)))[0, 1])
-        out["median_px_err"] = float(np.median(np.abs(got - want)))
-        out["truth_spread_px"] = float(np.std(want))
-        # СОПЕРНИК, КОТОРЫЙ МОЖЕТ ВЫИГРАТЬ: «я стою на дороге» — предсказание диспаритета по
-        # ОДНОМУ НОМЕРУ КЛЕТКИ, средним по кадрам. Геометрия пола не смотрит вовсе и всё же
-        # объясняет большую часть; биение обязано побить именно это, а не ноль.
-        # ⚠ соперник не смеет знать ОТВЕТ на своём кадре: его число — среднее по ЧУЖИМ кадрам
-        # той же клетки. Иначе «пол» есть оракул, а не предсказание.
-        flat = np.array([want[(cell == c) & (frame != t)].mean() if ((cell == c) & (frame != t)).any()
-                         else want[cell == c].mean() for c, t in zip(cell, frame)])
-        out["rival_floor_corr"] = float(np.corrcoef(flat, want)[0, 1])
-        res_g = want - np.polyval(np.polyfit(got, want, 1), got)
-        res_f = want - flat
-        out["resid_px_beat"] = float(np.median(np.abs(res_g)))
-        out["resid_px_floor"] = float(np.median(np.abs(res_f)))
-        both = np.stack([got, flat], 1)
-        cf = np.linalg.lstsq(np.c_[both, np.ones(len(got))], want, rcond=None)[0]
-        out["corr_floor_plus_beat"] = float(np.corrcoef(np.c_[both, np.ones(len(got))] @ cf, want)[0, 1])
-        # ⭐ ВОПРОС, В ЕДИНИЦАХ КОТОРОГО ЖИВЁТ ПОТРЕБИТЕЛЬ: пол объясняет дорогу и небо сам, и
-        # биение нужно РОВНО ТАМ, ГДЕ ПОЛ НЕВЕРЕН. Значит судить надо ОСТАТОК против ОСТАТКА.
-        out["resid_vs_resid_corr"] = float(np.corrcoef(got - flat, want - flat)[0, 1])
-        out["resid_spread_px"] = float(np.std(want - flat))
-        per = {}
-        for r in range(eye.rings):
-            m = rings == r
-            if m.sum() > 8:
-                per[r] = (int(m.sum()), round(float(np.corrcoef(got[m], want[m])[0, 1]), 3))
-        out["per_ring"] = per
+        fr = eye.frames(np.asarray(L[t]), np.asarray(R[t]), FOV)
+        cx, cy, sg, oi, _ = eye._grid((H, W), FOV, (0.0, 0.0))
+        s0 = eye.look(fr)
+        dep = np.asarray(D[t])
+        ok = (dep > 4.0) & (dep < 45.0)
+        if hard:
+            ok &= (np.abs(dep - z_ground) / dep > 0.25)
+        ys, xs = np.where(ok[H // 6: H * 5 // 6, W // 6: W * 5 // 6])
+        if ys.size < 6:
+            continue
+        for j in np.linspace(0, ys.size - 1, 6).astype(int):
+            px, py = int(xs[j] + W // 6), int(ys[j] + H // 6)
+            truth.append(f * BASELINE_REF_M / float(dep[py, px]))
+            gx, gy = np.arctan((px - W * 0.5) / f), np.arctan((H * 0.5 - py) / f)
+            d = np.hypot(cx - px, cy - py)
+            r, sp = np.unravel_index(int(np.argmin(d)), d.shape)
+            coarse = cell(s0, r, sp, sg)
+            s1 = eye.look(fr, gaze=(gx, gy))
+            _, _, sg1, _, _ = eye._grid((H, W), FOV, (gx, gy))
+            rows["фовея, сведения нет"].append(
+                float(np.median([cell(s1, rr, ss, sg1) for rr in (0, 1) for ss in range(8)])))
+            v = np.arctan(coarse / f)
+            s2 = eye.look(fr, gaze=(gx, gy), verge=v)
+            res = float(np.median([cell(s2, rr, ss, sg1) for rr in (0, 1) for ss in range(8)]))
+            rows["периферия (грубо)"].append(coarse)
+            rows["СВЕДЁННОЕ чтение"].append(f * np.tan(v) + res)
+            rows["плоскость земли"].append(f * BASELINE_REF_M / float(z_ground[py, px])
+                                           if np.isfinite(z_ground[py, px]) else np.nan)
+    truth = np.asarray(truth)
+    out = {"n": int(truth.size), "hard": hard,
+           "спред истины px": round(float(truth.std()), 2), "методы": {}}
+    for k, v in rows.items():
+        a = np.asarray(v, dtype=float)
+        m = np.isfinite(a)
+        if m.sum() < 5:
+            continue
+        e = np.abs(a[m] - truth[m])
+        out["методы"][k] = (round(float(np.corrcoef(a[m], truth[m])[0, 1]), 3),
+                            round(float(np.median(e)), 2), round(float((e < 1.0).mean()), 3))
     return out
 
 
@@ -399,10 +410,13 @@ def main():
     for k, v in pl["rows"].items():
         print(f"{k:<26}{v[0][0]:>16.4f}{v[0][1]:>16.1%}")
     print("-" * 78)
-    bt = beat(eye)
-    print("БИЕНИЕ — arg(z_L·conj(z_R))/k против истинного диспаритета (carla depths)")
-    for k, v in bt.items():
-        print(f"  {k}: {v}")
+    for hard in (False, True):
+        bt = beat(eye, hard=hard)
+        где = "ГДЕ ПЛОСКОСТЬ ЗЕМЛИ НЕВЕРНА" if hard else "везде, где стерео вообще работает"
+        print(f"БИЕНИЕ — {где}: {bt['n']} целей, спред истины {bt['спред истины px']} px")
+        print(f"  {'чтение':<24}{'corr':>8}{'медиана |ошибки| px':>22}{'в 1 px':>10}")
+        for k, (c, md, fr1) in bt["методы"].items():
+            print(f"  {k:<24}{c:>8.3f}{md:>22.2f}{fr1:>10.1%}")
     print("-" * 78)
     fv = foveation(eye)
     print("ФОВЕАЦИЯ — буква не в центре: кроп вокруг неё против ВЗГЛЯДА туда же")

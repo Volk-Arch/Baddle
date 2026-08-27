@@ -60,6 +60,11 @@ _POSE_LAP = POSE_COLS.index("lap")
 _POSE_PITCH = POSE_COLS.index("pitch")
 _POSE_ROLL = POSE_COLS.index("roll")
 _POSE_EYE_H = POSE_COLS.index("eye_h")
+_POSE_SPEED = POSE_COLS.index("speed")
+_POSE_YAW = POSE_COLS.index("yaw")
+# ⊙ ШАГ ЗАХВАТА объявлен там же, где его оптика, и по той же причине: вся `media` снята одним
+# капчуром (`carla_wander_capture`: FPS 10, CAPTURE_EVERY 3). У кого две декларации — две правды.
+FRAME_DT = 0.3
 
 
 class Recording:
@@ -151,6 +156,22 @@ class Recording:
             return None
         return math.radians(-float(self.poses[i, _POSE_PITCH]))
 
+    def body_at(self, i: int) -> dict:
+        """ФАКТЫ ТЕЛА НА КАДРЕ `i` — посадка, крен и перегрузка, снятые с записанной позы."""
+        if self.poses is None or self.poses.shape[1] <= _POSE_ROLL or self.n < 3:
+            return {}
+        j = min(max(1, int(i)), self.n - 2)
+        p = self.poses
+        v0, v1 = float(p[j - 1, _POSE_SPEED]), float(p[j + 1, _POSE_SPEED])
+        y0, y1 = math.radians(float(p[j - 1, _POSE_YAW])), math.radians(float(p[j + 1, _POSE_YAW]))
+        dy = (y1 - y0 + math.pi) % (2 * math.pi) - math.pi          # поворот берётся по КРУГУ
+        turn = dy / (2.0 * FRAME_DT)
+        return {"seat_pitch": self.seat_pitch(j) or 0.0,
+                "roll": math.radians(float(p[j, _POSE_ROLL])),
+                "g_lon": (v1 - v0) / (2.0 * FRAME_DT),
+                "g_lat": float(p[j, _POSE_SPEED]) * turn,
+                "yaw_rate": turn}
+
     def law_at(self, i: int) -> dict:
         """ЗАКОН ИСТОЧНИКА НА КАДРЕ `i` — тот же контракт, но с ЖИВЫМ горизонтом, если запись его несёт.
 
@@ -184,6 +205,11 @@ class Recording:
         # ⊙ ЗАЖИМ ЗАМЕРА, а не выключатель органа: отнять ЖИВОЕ временно, чтобы паре прогонов было
         # что сравнивать НА ТЕХ ЖЕ КАДРАХ. Иначе «что купила поза» пришлось бы спрашивать двумя
         # захватами, а два прогона живого мира суть две РАЗНЫЕ СЦЕНЫ, и разность там не читается.
+        # ⊙⊙ ТЕЛО ЗАПИСИ — ИЗ ТОЙ ЖЕ ПОЗЫ, а не из рук зовущего. Захват писал только позу, но
+        # перегрузка есть её ПРОИЗВОДНАЯ, и восстанавливается она без единого допущения: продольная
+        # = dv/dt, боковая = v·dψ/dt — ровно то, что чувствует отолит в повороте. Шаг захвата
+        # объявлен здесь же (`FRAME_DT`), как и оптика: вся media снята одним капчуром.
+        lw.update(self.body_at(i))
         sp = None if os.environ.get("RT_HORIZON_FROZEN") else self.seat_pitch(i)
         if sp is None:
             lw["horizon_live"] = False
