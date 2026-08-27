@@ -576,118 +576,6 @@ class SensorsMixin:
         from process.retina_ops import earned_q as _earned_q
         return _earned_q(dm, _sg)
 
-    def _object_intake_step(self, depth, frame_right, image, noise, scene):
-        """ПРИНЯТЬ КАДР: заработать глубину парой глаз, родить орган и спросить — сменилась ли
-        картинка вообще. Отдаёт (кадр, глубина, шум, ДЕРЖИМ); последнее не None, когда кадр тот
-        же: вещи тогда просто держатся, и кодировать их заново нечего."""
-        import numpy as _np
-        from adapters.phase_visual import set_retina
-        from core.belief_core import BeliefCore
-        # ⭐ ПАРА ГЛАЗ ПРИНИМАЕТСЯ И ЗДЕСЬ: у входа, которому глубину давали ГОТОВОЙ, появляется
-        # способ её ЗАРАБОТАТЬ, и уверенность перестаёт быть единицей по устройству.
-        if depth is None and frame_right is not None:
-            depth, _en = self._earn_depth(image, frame_right)
-            noise = noise if noise is not None else _en
-        from process.video import (_segment_objects, _shape_signature, _mask_chroma,
-                                    _object_texture, _fuse_recognition, _facet_spans)
-        from adapters.phase_visual import set_retina, scale as _ph_scale
-        from core.belief_core import BeliefCore
-        protos = getattr(self, "_object_protos", None)
-        if protos is None:
-            protos = self._object_protos = {}                 # oid → riding fused phase (the durable identity)
-            self._object_weight: dict = {}                    # oid → deepen weight (use-it-or-lose-it)
-            self._object_feat: dict = {}                      # oid → last fused FEATURE (for teach-on-answer, active learning)
-            self._object_pos: dict = {}                       # oid → last {cx,cy,bbox} in the frame — the DEICTIC pointer (where the eye looked)
-            self._object_named: dict = {}                     # oid → taught name (atrophy-tracked) — born with the organ, not on first question
-            self._object_step = 0
-            self._object_gist = None                          # coarse frame gist — change gate (don't re-learn static)
-            self._object_proj = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED + 1)
-        proj = self._object_proj
-        arr = _np.asarray(image, dtype=float)
-        if arr.ndim >= 2:
-            set_retina(arr.shape[1])          # каскад: источник объявляет себя сам (см. phase_visual)
-        # CHANGE-GATE — the picture is continuous; a near-identical frame teaches nothing and only inflates
-        # weight by STANDING, not by re-ENCOUNTER (Igor: «не каждый кадр»). Process only when the coarse gist
-        # moved. Cheap: an 8×8 luminance thumbnail, cosine against the last processed one.
-        # ⊙⊙ ВЕЛИЧИНА ЗДЕСЬ — ЭСКИЗ 8×8, то есть 64 отсчёта, и она от плотности источника не
-        # выигрывает ничем. Серый ПОЭЛЕМЕНТЕН, поэтому прорежённый-и-посеревший совпадает с
-        # посеревшим-и-прорежённым БИТ В БИТ — а полнокадровый проход ради 64 чисел не нужен.
-        from process.video import _grey as _gr
-        step = max(1, arr.shape[0] // 8), max(1, arr.shape[1] // 8)
-        gist = _gr(arr[::step[0], ::step[1]]).reshape(-1)[:64]
-        gist = gist / (_np.linalg.norm(gist) + 1e-9)
-        prev = self._object_gist
-        # ⊗⊗⊗⊗ НА ПУТИ С ЖИВОЙ СЦЕНОЙ ГЕЙТ НЕ СТОИТ — ОН ОХРАНЯЛ РАБОТУ, КОТОРАЯ УЖЕ СДЕЛАНА.
-        # Мерено 08-18 счётчиком на живом тракте: `see_object` выходил здесь в **5 случаях из 5**,
-        # то есть орган ЛИЧНОСТИ не исполнялся на езде НИ РАЗУ. Причина размерная: гейт сравнивает
-        # эскиз 8×8 с прошлым КАДРОМ, а при 0.06 с/кадр ездовая картинка столько не меняется
-        # никогда — то есть величина гейта есть СКОРОСТЬ СМЕНЫ КАДРА, а не смена сцены.
-        # ⊙ Он не был лишним: сегментация дорога, и на чате/видео кадр правда бывает тот же. Но
-        # когда сцена приходит ЖИВОЙ, разметка уже посчитана трактом, и экономить здесь нечего.
-        # ⊙⊙ А защита от раздувания веса («вес растёт от СТОЯНИЯ, а не от встречи») переехала туда,
-        # где ей и место, — на сам ВЕС: он прибавляется только тому, кого в прошлом кадре не
-        # держали. Пока вещь непрерывно видна — это ОДНА встреча, сколько бы кадров она ни длилась.
-        if scene is None and prev is not None and prev.shape == gist.shape \
-                and float(prev @ gist) > 0.985:
-            # scene unchanged — DON'T re-encode (no weight inflation from standing still), but the
-            # objects are still HELD, with the nearness they were last measured at.
-            lastseen = getattr(self, "_object_last_seen", [])
-            self._object_held = {s["id"] for s in lastseen}
-            return arr, depth, noise, {"objects": lastseen, "n_objects": len(protos),
-                                             "static": True}
-        self._object_gist = gist
-        return arr, depth, noise, None
-
-    def _object_shapes_step(self, arr, depth, law, masks, noise, scene):
-        """ОЧЕРТАНИЯ: закон источника ⊕ сцена. Отдаёт (маски НА УГЛАХ, сцена, закон).
-
-        ⊗⊗⊗⊗ ЗАКОН ИСТОЧНИКА ОБЯЗАТЕЛЕН С 08-13, И БЕЗ НЕГО ЭТАЖ МОЛЧА МЁРТВ. `figure` сменила
-        вопрос с «что торчит над медианой» на «что не ХОДИТ как пол», а ожидаемый ход пола есть
-        ГЕОМЕТРИЯ ИСТОЧНИКА (`Z = h·f/dy`) — сцена её не выводит и не подменяет выборкой. Нет закона
-        ⇒ у органа НЕТ ВОПРОСА, и он честно отдаёт `[]`.
-        ⚠⚠ Честно — но НЕ ЗАМЕТНО: пустой список читается как «нечего показывать», а не как «меня не
-        спросили». Мерено `object_truth_probe`: масок на кадр медиана 0, найдено 0 из 1023 вещей.
-        ⊙ Закон, которого нет, ВЫВОДИТСЯ из известного и объявляется ВСЛУХ (`declared: False`) —
-        если он неверен, он неверен ЗАМЕТНО, а не молча даёт ноль.
-
-        ⭐⭐⭐⭐⭐ ТРЕТИЙ ВХОД ИДЁТ ЧЕРЕЗ СЦЕНУ, КАК И ОСТАЛЬНЫЕ ДВА. Здесь стоял прямой второй путь к
-        предметам, из-за которого этот вход давал НОЛЬ масок на 200 кадрах, пока поле находило
-        десятки областей. Живая сцена принимается, а не строится заново: когда зовут из ездового
-        тика, сцена этого кадра УЖЕ построена — на тех же углах и с полным свидетельством.
-        ⭐ ГОТОВЫЕ ОЧЕРТАНИЯ ПРИНИМАЮТСЯ, А НЕ РАСТЯТСЯ ВТОРОЙ РАЗ.
-        ⚠⚠ ЗДЕСЬ СТОЯЛО `masks = None`, И ОНО ЗАТИРАЛО ОДНОИМЁННЫЙ ПАРАМЕТР: готовые очертания
-        приходили и тут же обнулялись — локальное имя, совпавшее с параметром, есть молчаливый стык.
-
-        ⭐ И СЦЕНА ВЫХОДИТ НАРУЖУ ВМЕСТЕ С МАСКАМИ (08-19). Маска на углах без своих углов нема:
-        по ней нельзя ни прочесть форму (радиус меряется в тангенсе), ни взять цвет с поля, ни
-        сказать, где эта вещь в кадре. Отдавать её отдельно от сетки значило бы, что каждый
-        потребитель объявит углы сам — ровно то, чем этаж болел до 08-16."""
-        import numpy as _np
-        from process.video import _scene_for, _scene_masks
-        _law = law or getattr(getattr(self, "_video_stream", None), "_depth_law", None)
-        # ⊗⊗⊗⊗ ЗДЕСЬ ИЗГОТАВЛИВАЛСЯ ЦЕЛЫЙ ЗАКОН ИЗ ВОЗДУХА (60° · 0.5 · 1.5 м, помеченный
-        # `declared: False`). Пометка не спасает: помеченная ложь остаётся ложью, а числа шли в
-        # сетчатку, в приор пола и в дальность наравне с объявленными. Источник, не объявивший
-        # своей оптики, не «смотрит горизонтально с полутора метров» — он НЕ ОБЪЯВИЛ ЕЁ, и орган,
-        # которому она нужна, обязан молчать. ⊙ 1.5 м вдобавок было прежней высотой глаза,
-        # сменившейся 08-23 на 2.04, — умолчание молча устарело, как и положено умолчанию.
-        if not _law:
-            return None, None, None
-        try:
-            got = _scene_for(depth, _law, arr, noise, scene)
-        except Exception:
-            got = None
-        if got is None:
-            return None, None, _law
-        sc, lw, _ty, _tx = got
-        if masks is None:
-            masks = _scene_masks(sc)
-        else:
-            masks = [_np.asarray(m, dtype=bool) for m in masks
-                     if _np.shape(m) == _np.shape(sc.z)]
-        masks = self._accrete_extents(masks, sc)
-        return (masks or None), sc, lw
-
     def _accrete_extents(self, masks, sc):
         """ФОРМА СОБИРАЕТСЯ ПРОВЕДЕНИЕМ ВЗГЛЯДА: протяжённость вещи ДЕРЖИТСЯ и дополняется. → маски.
 
@@ -778,47 +666,6 @@ class SensorsMixin:
     # РАССТОЯНИЕ, а не признак на шве — `соединить(a,b) ⇔ |z_a − z_b| < σ` (`seam_space_probe`), и
     # это ждёт честной дальности на торчащем (узел B).
 
-    def _object_facets_step(self, cells, m, th=None):
-        """ГРАНИ ОДНОЙ МАСКИ: форма ⊕ цвет ⊕ фактура → сплав и уверенность каждой.
-        None — граням нечего сказать, и такой маске нечем себя назвать."""
-        import numpy as _np
-        from process.video import (_shape_signature, _mask_chroma, _object_texture,
-                                   _fuse_recognition)
-        try:
-            # ⊙⊙ ГРАНИ ОТДАЮТ И СВОЮ УВЕРЕННОСТЬ. У формы это доля углов, где контур РЕАЛЬНО
-            # найден (прочее додумано интерполяцией); у фактуры — доля клеток сетки V2 внутри
-            # силуэта (статистика по четырём клеткам и по двумстам — разная статистика); у цвета
-            # уверенность и есть его длина, насыщенность; у структуры — ДЛИНА СУПЕРПОЗИЦИИ,
-            # то есть насколько части сошлись на одной фазе. Все четыре голоса открыты.
-            # ⊙ ФОРМА МЕРЯЕТ РАДИУС В ТАНГЕНСЕ СВОИХ УГЛОВ: у сетчатки шаг растёт от фовеи к
-            # краю, и силуэт, прочитанный по номерам клеток, у края поля сжат по столбцам
-            # вдвенадцатеро сильнее, чем по строкам (мерено 08-19 инвариантностью подписи).
-            _sh, _c_sh = _shape_signature(m, with_conf=True, th=th)
-            # ⊙ ЦВЕТ — С ПОЛЯ СЦЕНЫ: та же величина, посчитанная РАЗ ЗА ТИК; маска её ВЫБИРАЕТ.
-            _vs = getattr(self, "_video_stream", None)
-            _sc = getattr(_vs, "_scene", None)
-            _col = _mask_chroma(cells, m, field=(
-                None if _sc is None or getattr(_sc, "chroma", None) is None else
-                (_sc.chroma, getattr(_vs, "_depth_law", None), (_sc.th_y, _sc.th_x))))
-            _tx, _c_tx = _object_texture(cells, m, self._cortical_visual_adapter, with_conf=True,
-                                         field=getattr(_vs, "_tex_field", None), th=th,
-                                         law=getattr(_vs, "_depth_law", None) or {})
-            _fconf = (round(float(_c_sh), 4),
-                      round(float(_np.linalg.norm(_col)) if _col is not None else 0.0, 4),
-                      round(float(_c_tx), 4))
-            # ⊙окно ЗАМЕРА: зажать канал признаков и спросить, ЧТО ОН НЕСЁТ
-            #   (`BADDLE_FEAT=colour|tex`). Ручка живёт ровно до ответа.
-            import os as _os_m
-            _off = _os_m.environ.get("BADDLE_FEAT", "")
-            fused = _fuse_recognition(_sh,
-                                      None if "colour" in _off else _col,
-                                      None if "tex" in _off else _tx)
-        except Exception:
-            return None
-        if fused is None:
-            return None
-        return _np.asarray(fused, dtype=float), _fconf
-
     def _resolved_share(self, m):
         """ДОЛЯ ВЕЩИ, КОТОРУЮ ГЛАЗ РАЗРЕШИЛ ЗДЕСЬ И СЕЙЧАС — 0…1.
 
@@ -846,8 +693,8 @@ class SensorsMixin:
                            _thx[_np.clip(_xx, 0, len(_thx) - 1)] - _gx)
             # Здесь ПИКСЕЛЬНЫЙ радиус подавался в `radians()` — фовея выходила 39.5°, то есть
             # пиксели читались как градусы. Фовея объявлена УГЛОМ, переводить нечего.
-            from process.saccade import FOVEA_DEG
-            _rf = _np.radians(FOVEA_DEG)
+            from process.retina_ops import fovea_deg as _fdeg
+            _rf = _np.radians(_fdeg())
             _grain = ((1.0 + _e / max(_rf, 1e-9)) * 0.5) ** 2
             return float(_np.clip(_np.mean(1.0 / _np.maximum(_grain, 1.0)), 0.0, 1.0))
         except Exception:
@@ -886,63 +733,6 @@ class SensorsMixin:
                 addr = fused                               # nothing here but the habitual itself
         ph = proj._project(addr)
         return addr, ph
-
-    def _object_comparable_step(self, near, m, th=None):
-        """КТО С КЕМ СРАВНИМ — грубый путь и обе его величины: ОКТАВА размера и ДВИЖЕТСЯ ЛИ САМА
-        маска. Ни одна не описывает вид: они говорят, чьи виды вообще стоит сличать."""
-        import numpy as _np
-        # ⊙⊙⊙ THE OLD PATHWAY, AND IT DOES NOT VOTE — IT DECIDES WHO IS COMPARABLE (Igor 07-28:
-        # «у простейших животных работает движение относительно себя и размер; остальное — удел
-        # более высших»). All four facets describe a thing's LOOK, and the silhouette is
-        # scale-invariant by design, so a building and a road sign can share an address. Size was
-        # tried AS A FIFTH FACET and did nothing — one channel among ~50 drowns in the cosine, and
-        # weighting it up would be fitting a number. Biology does not put it in the vector either:
-        # large and small objects sit in DIFFERENT cortex (Konkle & Oliva, topographic), i.e. size
-        # SEPARATES representations rather than joining them. So it rides its own coarse pathway —
-        # the same «two pathways from one input» the substrate already uses elsewhere — and its
-        # only job is to say whose looks are worth comparing at all.
-        # OCTAVES, not units: size is judged in ratios, and log2 makes «twice as big» one step, so
-        # nothing here is a threshold in metres the substrate does not have. A thing measured
-        # without depth gets no octave and stays comparable to everyone (silent channel).
-        _oct = None
-        try:
-            from process.video import _mask_extent
-            _mm = _np.asarray(m, dtype=bool)
-            if near is not None and _mm.sum() >= 16:
-                _dd = _np.asarray(near, dtype=float)
-                if _dd.shape == _mm.shape:
-                    _near = float(_np.median(_dd[_mm]))
-                    if _near > 1e-6:
-                        # ⊙ РАЗМЕР — УГЛОВОЙ, А НЕ В КЛЕТКАХ: клетка у края поля крупнее фовеальной
-                        # вдвенадцатеро, и счёт клеток объявил бы боковую вещь мельче той же вещи
-                        # перед курсом. Октава от этого и защищает — но только если величина одна.
-                        _oct = int(round(float(_np.log2(
-                            max(1e-6, float(_np.sqrt(max(_mask_extent(_mm, th), 1e-12))) / _near)))))
-        except Exception:
-            _oct = None
-        _octs = getattr(self, "_object_octave", None)
-        if _octs is None:
-            _octs = self._object_octave = {}
-        # ⭐⭐⭐⭐⭐ «ДВИЖЕТСЯ ЛИ ЭТА ВЕЩЬ САМА» ЗДЕСЬ НЕ СЧИТАЕТСЯ — ОНА ЧИТАЕТСЯ ТАМ, ГДЕ РОЖДАЕТСЯ.
-        # ⊗ И обе вычитали НОЛЬ: `_ego_pub` на этом пути отсутствует вовсе (проверено тождеством
-        # остатка при перевёрнутом знаке дрейфа) — то есть мерили «движется вообще», а при едущей
-        # камере это всё, что в кадре.
-        # ⭐ Ответ на этот вопрос в доме ОДИН и он работает: `_foreign_motion_step` — центр против
-        # окружения, как OMS-клетки сетчатки (Ölveczky · Baccus · Meister), 20.86% в окнах машин
-        # против 6.17% фона. Ему не нужны ни дальность, ни модель своего движения: когда весь кадр
-        # едет вместе, орган ПОДАВЛЯЕТСЯ по построению.
-        # ⊙ Бар не заведён и здесь: «эта вещь живёт своей жизнью сильнее, чем кадр вокруг неё» —
-        # обе доли из одного поля, отношение безразмерно. Нет поля (проба, чат, одиночный кадр) —
-        # ответа НЕТ, и он честно None, а не ноль.
-        _fp = getattr(getattr(self, "_video_stream", None),
-                      "_foreign_cells" if th is not None else "_foreign_px", None)
-        _mask_mv = None
-        if _fp is not None:
-            _mm0 = _np.asarray(m, dtype=bool)
-            _fpa = _np.asarray(_fp, dtype=bool)
-            if _fpa.shape == _mm0.shape and _mm0.any() and (~_mm0).any():
-                _mask_mv = 1.0 if float(_fpa[_mm0].mean()) > float(_fpa[~_mm0].mean()) else 0.0
-        return _oct, _mask_mv
 
     def _object_recognise_step(self, _fconf, _mask_mv, _oct, addr, ph, mask=None):
         """УЗНАТЬ ИЛИ ПОСАДИТЬ: согласие граней порознь, бар от ОСТАЛЬНЫХ выученных, поездка к
@@ -1336,118 +1126,6 @@ class SensorsMixin:
             # как ещё один уровень чанков (район жил 3 кадра, не медленнее места) · посадка чанка
             # остатком (город схлопнулся до 6 мест) · веса давности В ЭТУ суперпозицию (запас 1.19×
             # → 1.10×: взвешенное сравнивалось с чанками из невзвешенного).
-
-    def see_object(self, image, *, earned=None, noise=None, law=None,
-                   frame_right=None, scene=None, masks=None) -> dict:
-        """Objects as SELF-LEARNED identities — Igor's «объект = абстракция граней» made live. Each
-        segmented object's FACETS (form ⊕ colour ⊕ texture ⊕ structure = `_fuse_recognition`) are the
-        members; the object is the chunk-address over them, recognised by RESONANCE against a durable proto
-        set, riding the matched proto (RIDE = the abstraction is stable, узнавание углубляет) or planting a
-        new one. SHARP over fused facets, NOT the averaged envelope surrogate the old identity probe used —
-        facet_conjunction_probe: fused facets separate objects +0.479 where the envelope got 28% < null.
-
-        A DIFFERENT organ from the place map (`_scene_views`, layout) and the short-term `ObjectTracker`
-        (frame-to-frame continuity): this is the LONG-TERM identity, the visual spiral's bottom floor — an
-        object is an abstraction, the same spiral on visual members. The bar is substrate-relative (mean+σ
-        of resonance with the OTHER protos), no magic constant. Returns the recognised/fresh object ids."""
-        import math as _math_o
-        import numpy as _np
-        # ⊗ ДАРОВАЯ СЮДА БОЛЬШЕ НЕ ВХОДИТ: `earned` — карта, ЗАРАБОТАННАЯ парой этажом выше, и
-        # имя параметра есть часть защиты (подать туда карту мира можно только вопреки имени).
-        arr, depth, noise, held = self._object_intake_step(earned, frame_right,
-                                                           image, noise, scene)
-        if held is not None:
-            return held                  # картинка та же — вещи ДЕРЖАТСЯ, заново не кодируются
-        protos = self._object_protos
-        # ⭐⭐⭐⭐ ЭТАЖ РАБОТАЕТ НА СЕТЧАТКЕ, А НЕ В КАДРЕ (08-19). Всё, чем вещь себя называет, лежит
-        # на углах: вид (`sc.img`), близость, цвет, энергия V1, ответ о чужом движении. Маска здесь
-        # — ВЫБОР КЛЕТОК этих полей, и никакого перевода для этого не нужно. В пиксели выходят
-        # ровно двое: фовея (ей нужна густая выборка под взглядом) и место вещи в кадре, куда
-        # указывают пальцем; оба берут перевод себе, у четырёх чисел или у одной маски.
-        # ⊙ Цена названа числом: при удвоении входа угловая сетка растёт в 1.6 раза, а всё, что
-        # считалось по пикселям, дорожало в 3.7-5.1 — это и запирало разрешение.
-        masks, sc, _law = self._object_shapes_step(arr, depth, law, masks, noise, scene)
-        cells = None if sc is None else sc.img
-        near = None if sc is None else sc.q      # величина канала: обратная дальность
-        th = None if sc is None else (sc.th_y, sc.th_x)
-        cellpx = None
-        if th is not None and th[0] is not None:
-            from process.video import _cell_pixels
-            _hw = _np.shape(arr)[:2]
-            _py, _px = _cell_pixels(_law, th[0], th[1], _hw)
-            cellpx = (_py, _px, int(_hw[0]), int(_hw[1]))
-        if masks:
-            # ⊙окно: очертания, какими их предъявляет этаж — читает `object_truth_probe`
-            self._object_masks = list(masks)   # ⊙окно: читают `object_truth_probe` и `fovea_identity_probe`
-        if not masks:
-            return {"objects": [], "n_objects": len(protos)}
-        self._object_frame = arr             # the frame these objects stand on — the patch to teach the EYE with
-        self._object_grid = (th, cellpx)     # ⊙окно: на какой сетке лежат `_object_masks` — читают судьи и показ
-        # ⭐⭐⭐⭐ УЗНАВАНИЕ ЕСТЬ АКТ, А НЕ ЧТЕНИЕ ПОЛЯ (08-19). Личность заводится ТОЛЬКО на вещи, на
-        # которую глаз посмотрел, — как у человека: периферия не индивидуализирует предмет, она
-        # сводит СТАТИСТИКУ (ансамбль: цвет, ориентация, фактура), а «core object recognition»
-        # живёт в фовее, и предел ставит скучивание, чья зона растёт с эксцентриситетом
-        # (`vision-channel.md`, форма из литературы — не коэффициенты).
-        # ⊙ Мерено У НАС ДО ПРАВКИ (`fovea_identity_probe`, 130 кадров, 587 предъявлений): личность,
-        # чья маска накрыла фовею, живёт **27 кадров против 7** — вчетверо, — а доживаемость по
-        # КОРЗИНАМ эксцентриситета при этом РОВНАЯ (45·25·34·41·20%). Значит дело не в том, что
-        # периферия хуже видит, а в том, БЫЛА ЛИ ВЕЩЬ ФОВЕИРОВАНА.
-        # ⊙⊙ И ограничение принимается честно (Игорь 08-19): «не посмотрел — не узнал, ну и ладно».
-        # Глаз не ходит к неопознанному по нужде этажа — значит часть вещей не будет узнана никогда,
-        # и это свойство ГЛАЗА, а не дыра в этаже.
-        # ⊗ Что при этом УХОДИТ: разбор граней, адрес, узнавание и память для всех непосмотренных
-        # масок — то есть весь покасочный флот, на котором сидела вся сверхлинейная цена.
-        _fv = getattr(_vs_o, "_last_fovea", None) if (_vs_o := getattr(self, "_video_stream", None)) else None
-        _gz = None
-        if _fv is not None and th is not None and th[0] is not None:
-            from process.retina_ops import focal_px as _fpx_o
-            _f_o = _fpx_o(_law, _np.shape(arr)[1])
-            _gz = (_math_o.atan((float(_fv["cy"]) - float(_law["horizon_frac"]))
-                                * _np.shape(arr)[0] / _f_o),
-                   _math_o.atan((float(_fv["cx"]) - float(_law["heading_frac"]))
-                                * _np.shape(arr)[1] / _f_o))
-        _look, _skip = masks, 0
-        if th is not None and th[0] is not None:
-            from process.video import _fovea_cells
-            _fc = _fovea_cells(th, _gz)
-            _look = [m for m in masks if _np.shape(m) == _np.shape(_fc)
-                     and bool((_np.asarray(m, dtype=bool) & _fc).any())]
-            _skip = len(masks) - len(_look)
-        # ⊙окно: сколько вещей глаз НЕ посмотрел — читает `object_vitals_probe`. Это и есть
-        # открытая половина V8: подпись копится ПРОВЕДЕНИЕМ ВЗГЛЯДА, а значит «доходит ли взгляд
-        # до вещей» обязано быть ЧИСЛОМ у того же судьи, а не обещанием в комментарии.
-        self._object_unlooked = int(_skip)   # ⊙окно: читает `object_vitals_probe`
-        seen = []
-        for m in sorted(_look, key=lambda mm: -int(_np.asarray(mm).sum()))[:5]:
-            facets = self._object_facets_step(cells, m, th)
-            if facets is None:
-                continue                 # граням нечего сказать
-            fused, _fconf = facets
-            addr, ph = self._object_address_step(fused)
-            _oct, _mask_mv = self._object_comparable_step(near, m, th)
-            got = self._object_recognise_step(_fconf, _mask_mv, _oct, addr, ph, mask=m)
-            if got is None:
-                continue                 # под удержанной мыслью ничего не рождается
-            oid, known = got
-            self._object_remember_step(_fconf, _mask_mv, _oct, addr, fused, m, oid, cellpx)
-            seen.append({"id": oid, "known": known})
-        # ⊘ DWELL is gone. It counted consecutive frames an object stayed in view, to stand in for «I am
-        # near enough to learn about this» — but a distant façade can hold the field for a whole street
-        # while the thing in the road passes in three frames. Nearness answers the question dwell was
-        # asked (`_within_reach`), so the counter has no reader left.
-        now_held = {s["id"] for s in seen}
-        self._place_by_things_step(now_held)
-        self._object_held = now_held
-        self._object_last_seen = seen
-        # «не ответил — пропустили»: the question is tied to the SHARED view; if the object left the field,
-        # drop it (ephemeral, no lingering «what was that thing 40 s ago»).
-        ask = getattr(self, "_object_asking", None)
-        if ask is not None and ask not in now_held:
-            self._object_asking = None
-        cask = getattr(self, "_consequence_asking", None)
-        if cask is not None and cask not in now_held:
-            self._consequence_asking = None                   # consequence question also ephemeral
-        return {"objects": seen, "n_objects": len(protos)}
 
     def _letter_organ(self):
         """WHERE THE LETTERS LIVE. Reading has its own recogniser (`VideoStream._letter_concepts`) —
@@ -3545,13 +3223,14 @@ class SensorsMixin:
         place = None
         place = self.see_place(arr)
         objects = None
-        if depth is not None:                        # objects self-learn their identity alongside the place map
-            # …и его ответ идёт НАРУЖУ: объектный этаж стоит на локальном ко взгляду пороге
-            # (полукруг), поэтому судить его можно только отсюда — прямой вызов `see_object`
-            # глаза не двигает. Раньше пробам приходилось лезть за `_object_last_seen`.
-            objects = self.see_object(arr, earned=depth,
-                                      noise=getattr(self, '_vf_noise', None), law=law,
-                                      scene=world_scene, masks=masks)
+        # ⊗⊗⊗⊗ ЗДЕСЬ ЗВАЛСЯ ОБЪЕКТНЫЙ ЭТАЖ, И ОН СНЕСЁН 08-27. Он резал маски из карты дальности и
+        # описывал вырезанное гранями — сегментация-первой, которой в целевой нет вовсе: у честного
+        # глаза масок нет, есть моды при взгляде и собственный акт. И он НИЧЕГО НЕ ПРОИЗВОДИЛ:
+        # его собственная проба записала «масок на кадр медиана 0, найдено 0 из 1023 вещей», а
+        # прогон 08-27 дал 0 объектов на 12 ездовых кадрах и 0 на карточке с буквой.
+        # ⊘ Замена названа и не построена: объект есть ЧАНК НАД ФИКСАЦИЯМИ, а границу вещи режет
+        # ВЕРГЕНЦИЯ (`docs/eye.md` §4). До неё объектной личности у восприятия нет — и это честнее,
+        # чем 900 строк, отдающих пустой список.
         _sv0, _sc1 = self.CORTICAL_VISUAL_SLOTS[0], self.CORTICAL_CHROMATIC_SLOTS[1]
         _pi_saved = self._channel_precision[_sv0:_sc1].copy()
         self._channel_precision[_sv0:_sc1] = 0.0

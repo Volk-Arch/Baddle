@@ -268,9 +268,15 @@ def _shift(a, dy, dx):
 
 
 def fovea_deg() -> float:
-    """УГЛОВОЙ РАДИУС ФОВЕИ — СВОЙСТВО ГЛАЗА (`saccade.FOVEA_DEG`), одно на все сетки."""
-    from process.saccade import FOVEA_DEG
-    return float(FOVEA_DEG)
+    """УГЛОВОЙ РАДИУС ФОВЕИ — СВОЙСТВО СЕТЧАТКИ, одно на все сетки.
+
+    ⊙ Спрашивается у того, кто углы и объявляет (`adapters/eye`): фовея есть внутренняя треть его
+    колец, та же граница, по которой он делит слот на полосы. Прежде число лежало КОНСТАНТОЙ в
+    саккаде — то есть у органа, который фовею только ЧИТАЕТ, а не задаёт."""
+    import math as _m
+    from adapters.eye import default_eye, RINGS
+    _, edge = default_eye()._angles(_m.radians(90.0) * 0.5)
+    return float(_m.degrees(edge[RINGS // 3]))
 
 
 _OPTIC_MEMO: dict = {}      # (optics, grid size) -> (focal, vanishing point)

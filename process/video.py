@@ -668,21 +668,6 @@ def _grain_bar(px_bar, th=None, cellpx=None):
     return max(1, int(round(float(px_bar) * _cells / max(_pix, 1.0))))       # ГАРАНТ
 
 
-def _mask_extent(mask, th=None):
-    """ПРОТЯЖЁННОСТЬ МАСКИ — площадь, не зависящая от того, на какой сетке маска лежит. У пиксельной
-    это её же число отсчётов (сетка равномерна), у угловой — сумма СОБСТВЕННЫХ площадей клеток в
-    квадрате тангенса, потому что у сетчатки шаг растёт от фовеи к краю.
-    ⊙ Нужна там, где размер вещи сравнивают с размером другой вещи (октава грубого пути): считать
-    его в КЛЕТКАХ значило бы объявить дальнюю вещь мельче ближней только за то, что она сбоку."""
-    m = np.asarray(mask, dtype=bool)
-    if th is None:
-        return float(m.sum())
-    dv = np.gradient(np.tan(np.asarray(th[0], float)))
-    dh = np.gradient(np.tan(np.asarray(th[1], float)))
-    ys, xs = np.where(m)
-    return float((dv[ys] * dh[xs]).sum())
-
-
 def _cell_edges(law, th_y, th_x, hw):
     """ГРАНИЦЫ КЛЕТОК СЕТЧАТКИ В ПИКСЕЛЯХ — коробки, в которые банк усредняет свою энергию.
     Середины между соседними клетками, зажатые кадром: у клетки нет своего края, край есть там, где
@@ -719,143 +704,7 @@ def _scene_masks(scene):
     return sorted((m for m in out if m.any()), key=lambda m: -int(m.sum()))
 
 
-def _segment_objects(depth=None, out_hw=None, law=None, image=None,
-                     noise=None, scene=None):
-    """ПРЕДМЕТЫ — ЧЕРЕЗ СЦЕНУ, И ЭТО ТЕПЕРЬ ЕДИНСТВЕННЫЙ ПУТЬ. Тонкая обёртка, а не второй орган."""
-    got = _scene_for(depth, law, image, noise, scene)
-    if got is None:
-        return []
-    sc, lw, ty, tx = got
-    ms = _scene_masks(sc)
-    if not out_hw:
-        return ms
-    hw = tuple(out_hw)
-    # ⊙ Если очертания УЖЕ в спрошенном размере, переводить нечего — тождество, а не выборка.
-    return [m if m.shape == hw else _mask_to_pixels(m, lw, ty, tx, hw) for m in ms]
-
-
-
-
 _SHAPE_N = 10    # гармоник у контурной подписи — ОДНО объявление, из него выводятся границы блоков
-
-
-def _shape_signature(mask, n_bins: int = 64, n_harm: int = _SHAPE_N, with_conf: bool = False,
-                     th=None):
-    """The silhouette's SHAPE as a frequency signature — the contour organ the retina lacked (V4).
-    r(θ) = centroid→boundary distance per angle → FFT magnitudes, normalised: translation-invariant
-    (centroid-relative), scale-invariant (÷mean r), rotation-invariant (magnitudes). «Shape as
-    resonant modes» — the same wave/resonator physics as the rest of the substrate. A truck's
-    silhouette, a face's oval ARE curves; this reads them. Probe 2026-07-06: separates 6 shapes at
-    acc 1.0 pose-invariant (a raw silhouette 0.5), and the sim's own object silhouettes at retina res
-    0.67 (trees 0.80). Feeds category recognition by FORM where the raw Gabor patch was probe-NEG.
-    `th=(th_y, th_x)` — the mask is on the RETINA'S ANGLES, and the radius is then read in the
-    TANGENT plane, where a rigid thing keeps its outline (see below). Without it the mask is taken
-    as an even grid (pixels), which is what the tangent plane IS up to `f`.
-    Returns a unit n_harm-vector, or None if the silhouette is too small.
-
-    ⭐⭐ КОНТУР ЧИТАЕТСЯ ЛУЧОМ, А НЕ ПЕРЕБОРОМ ГРАНИЧНЫХ КЛЕТОК (08-19). Силуэт есть КРИВАЯ, и
-    вопрос «докуда вещь тянется в эту сторону» задаётся ЕЙ. Прежнее чтение спрашивало, попала ли
-    граничная клетка в сектор, и на угловой сетчатке этого не хватает: у края поля клетка 1.36°
-    против 0.114° в фовее, вещь занимает сотню клеток, а секторов 64 — половина остаётся пустой и
-    ДОДУМЫВАЕТСЯ интерполяцией. ⊙ Луч отвечает всегда, а шаг у него доля клетки, а не клетка.
-
-    ⊙⊙⊙⊙ И ГЛАВНОЕ — В КАКИХ КООРДИНАТАХ. Угловая сетка логарифмична по эксцентриситету, поэтому
-    «просто отдать угловую маску» значит мерить силуэт в лог-варпе: у края поля вещь сжата по
-    столбцам вдвенадцатеро сильнее, чем по строкам, и три объявленные инвариантности подписи
-    (перенос · масштаб · поворот) держатся только для ПОДОБИЯ. Фронтально-параллельная вещь
-    проецируется как `x = f·tan θ`, значит форма её постоянна в ПЛОСКОСТИ ТАНГЕНСА — и `f` из
-    подписи уходит сам, потому что радиус делится на свой средний.
-    ⊙ Мерено 08-19 инвариантностью по эксцентриситету (та же вещь, уехавшая от фовеи к краю, обязана
-    дать ТУ ЖЕ подпись), 0°→40°, три силуэта × три размера:
-        пиксельный подъём (как было)   1.0000 · 0.9991 · 0.9958 · 0.9912 · 0.9625   молчал 0 раз
-        угловая маска, номера клеток   1.0000 · 0.9614 · 0.9025 · 0.8640 · 0.8883   молчал 8
-        угловая маска, тангенс         1.0000 · 0.9401 · 0.9447 · 0.9629 · 0.8894   молчал 8
-        ⭐ угловая ⊕ тангенс ⊕ ЛУЧ     1.0000 · 0.9997 · 0.9972 · 0.9954 · 0.9799   молчал 0
-    ⊗ И атрибуция сделана ДО правки: луч САМ ПО СЕБЕ не даёт ничего (по пикселям 0.9620 против
-    0.9625) — выигрыш даёт ПАРА, потому что подъём в пиксели есть БЛОЧНАЯ ЛЕСТНИЦА, чей шаг растёт
-    с эксцентриситетом. Он работал не носителем, а уплотнителем контура, и луч уплотняет честнее."""
-    m = np.asarray(mask, dtype=bool)
-    ys, xs = np.where(m)
-    if len(xs) < 16 or m.shape[0] < 2 or m.shape[1] < 2:
-        return (None, 0.0) if with_conf else None
-    if th is None:
-        Y = np.arange(m.shape[0], dtype=float)            # ⊙ равномерная сетка (пиксели) есть та же
-        X = np.arange(m.shape[1], dtype=float)            #   плоскость тангенса, только в шагах `f`
-    else:
-        Y, X = np.tan(np.asarray(th[0], float)), np.tan(np.asarray(th[1], float))
-    dv, dh = np.gradient(Y), np.gradient(X)               # размер клетки В ТЕХ ЖЕ координатах
-    w = dv[ys] * dh[xs]                                   # ⊙ центр — по ПЛОЩАДИ: у клетки на краю
-    cy = float((Y[ys] * w).sum() / w.sum())               #   она больше, и на равномерной сетке это
-    cx = float((X[xs] * w).sum() / w.sum())               #   вырождается в прежнее среднее
-    rmax = float(np.hypot(Y[ys] - cy, X[xs] - cx).max()) + float(max(dh.max(), dv.max()))
-    step = 0.5 * float(min(dh.min(), dv.min()))
-    if not np.isfinite(rmax) or rmax <= 0 or step <= 0:
-        return (None, 0.0) if with_conf else None
-    t = np.arange(step, rmax + step, step)
-    ang = (np.arange(n_bins) + 0.5) / n_bins * 2 * np.pi - np.pi
-    ry = cy + np.sin(ang)[:, None] * t[None, :]
-    rx = cx + np.cos(ang)[:, None] * t[None, :]
-    jy = np.clip(np.searchsorted(0.5 * (Y[1:] + Y[:-1]), ry), 0, len(Y) - 1)
-    jx = np.clip(np.searchsorted(0.5 * (X[1:] + X[:-1]), rx), 0, len(X) - 1)
-    inside = m[jy, jx] & (rx >= X.min()) & (rx <= X.max()) & (ry >= Y.min()) & (ry <= Y.max())
-    hit = inside.any(1)
-    if int(hit.sum()) < n_bins // 2:
-        return (None, 0.0) if with_conf else None
-    last = inside.shape[1] - 1 - np.argmax(inside[:, ::-1], axis=1)   # ВНЕШНЯЯ граница по лучу
-    r = np.where(hit, t[last], 0.0)
-    r = r / (r.mean() + 1e-9)                             # scale-invariant
-    fd = np.abs(np.fft.rfft(r))[1:1 + n_harm]             # rotation/translation-invariant magnitudes
-    v = fd / (np.linalg.norm(fd) + 1e-9)
-    _d = np.maximum(dv[jy[np.arange(n_bins), last]], dh[jx[np.arange(n_bins), last]])
-    _r = np.where(hit, t[last], np.nan)
-    conf = float(np.nanmean(1.0 / (1.0 + _d / np.maximum(_r, 1e-9))))
-    return (v, conf) if with_conf else v
-
-
-def _mask_chroma(frame, mask, field=None):
-    """The OBJECT's colour as a compact opponent summary — mean (a = red−green, b = yellow−blue) over
-    the silhouette's OWN pixels. Category recognition's colour half: a red sign and a blue sign share
-    a silhouette (the frequency signature is form-blind), so form alone collapses them; the mean
-    opponent is what tells them apart. Coarse on purpose (parvo colour IS coarse — a colour, not a
-    texture map). Greyscale frame / empty mask → zeros: a silent channel, no colour pull, like a flat
-    retinal field. Reuses the parvo opponency (`_opponent`), the same «what is it» axis as recall.
-
-    ⭐ ЦВЕТ ЕСТЬ ПОЛЕ, А НЕ ВЫРЕЗКА (08-19, тот же перенос, что сделан фактуре 08-18). Сцена уже
-    считает оппонентные каналы РАЗ ЗА ТИК на углах сетчатки (`Scene.chroma`), а этаж звал этот
-    расчёт ЗАНОВО на каждую маску — перебор той же величины. Дано поле — маска лишь ВЫБИРАЕТ свои
-    клетки; величина у обоих путей одна, и место рождения у неё теперь одно."""
-    raw = np.asarray(frame)
-    m = np.asarray(mask, dtype=bool)
-    if field is not None and m.any() and os.environ.get("BADDLE_CHROMA_FIELD", "1") != "0":
-        _cf, _law, _th = field
-        _cf = np.asarray(_cf, float)
-        if _cf.ndim == 3 and _cf.shape[2] >= 2 and _cf.shape[:2] == m.shape:
-            # ⭐ МАСКА УЖЕ НА СЕТКЕ ПОЛЯ — переводить нечего, она сама и есть выбор клеток.
-            v = _cf[m]
-            v = v[np.isfinite(v).all(-1)]
-            return np.zeros(2) if not v.size else np.asarray(v.mean(0)[:2], float)
-        if _cf.ndim == 3 and _cf.shape[2] >= 2 and _th is not None:
-            # ⚠ ПЕРЕВОД ТОЛЬКО ЗАКОНОМ УГЛОВ: у сетчатки шаг неравномерен, и линейное растяжение
-            ys, xs = np.where(m)
-            jy, jx = _pixel_cells(_law, _th[0], _th[1], m.shape[:2])
-            sel = np.zeros(_cf.shape[:2], bool)
-            sel[jy[ys], jx[xs]] = True
-            v = _cf[sel]
-            v = v[np.isfinite(v).all(-1)]
-            return np.zeros(2) if not v.size else np.asarray(v.mean(0)[:2], float)
-    if raw.ndim != 3 or raw.shape[2] < 3 or not m.any():
-        return np.zeros(2)
-    _ys, _xs = np.where(m)
-    _y0, _y1, _x0, _x1 = _ys.min(), _ys.max() + 1, _xs.min(), _xs.max() + 1
-    arr = np.asarray(raw[_y0:_y1, _x0:_x1, :3], dtype=float)
-    if float(raw[..., :3].max()) > 1.0:              # диапазон объявляет ВЕСЬ кадр (одна редукция),
-        arr = arr / 255.0                            # а оппонентность считается локально
-    from adapters.phase_chromatic import _opponent
-    a, yb = _opponent(arr)
-    mc = m[_y0:_y1, _x0:_x1]
-    return np.array([float(a[mc].mean()), float(yb[mc].mean())])
-
-
 
 
 def _tex_dim() -> int:
@@ -866,107 +715,6 @@ def _tex_dim() -> int:
     from adapters.phase_visual import VISUAL_DIM, N_ORIENTATIONS, SPATIAL_FREQS
     S, O = len(SPATIAL_FREQS), N_ORIENTATIONS
     return VISUAL_DIM + S * (O // 2) + (S - 1) * (O // 2 + 1)
-
-
-def _texture_stat(E, sel, S, O):
-    """V2-СТАТИСТИКА ПО КЛЕТКАМ ПОЛЯ — ОДНО ТЕЛО НА ВЕСЬ ДОМ."""
-    Ef = np.asarray(E)[:, np.asarray(sel, bool)]
-    if Ef.shape[1] < 4:
-        return None
-    marg = Ef.mean(1)
-    marg = marg / (np.linalg.norm(marg) + 1e-9)
-    En = Ef.reshape(S, O, -1)
-    En = En - En.mean(2, keepdims=True)
-    En = En / (np.linalg.norm(En, axis=2, keepdims=True) + 1e-9)
-    corr = []
-    for s_ in range(S):
-        for d in range(1, O // 2 + 1):
-            corr.append(float(np.mean([En[s_, o] @ En[s_, (o + d) % O] for o in range(O)])))
-    for s_ in range(S - 1):
-        for d in range(0, O // 2 + 1):
-            corr.append(float(np.mean([En[s_, o] @ En[s_ + 1, (o + d) % O] for o in range(O)])))
-    corr = np.asarray(corr)
-    corr = corr / (np.linalg.norm(corr) + 1e-9)
-    v = np.concatenate([marg, corr])
-    return v / (np.linalg.norm(v) + 1e-9)
-
-
-def _object_texture(frame, mask, retina, with_conf: bool = False, field=None, th=None, law=None):
-    """The object's SURFACE as a V1→V2 texture signature — «мех или гладкий клубок» INSIDE one outline,
-    the facet form/colour/structure are all blind to (a cat and a ball of yarn can share the silhouette,
-    the mean colour AND the part-graph; the WEAVE is what separates them). V1 = the Gabor bank already
-    run; V2 (Freeman & Simoncelli 2013) = CORRELATIONS across V1 channels — cross-orientation within
-    scale ⊕ cross-scale energy correlations, ROTATION-AVERAGED over absolute orientation (only Δθ kept),
-    so a fur rotated is still fur — the same invariance move _shape_signature gave form. Read over the
-    silhouette's OWN grid cells (background excluded, like _mask_chroma) → the surface, not the scene.
-    marg (V1, 1st order) ⊕ corr (V2, 2nd order), each unit. Probe 2026-07-07: fur↔yarn 93% through the
-    real belief path (79% on the old 2-freq bank — the octave 0.05 lifted it), 8 real textures. None for
-    a silhouette too small to carry a statistic (a silent channel — the object rides on form⊕colour⊕structure)."""
-    m = np.asarray(mask, dtype=bool)
-    ys, xs = np.where(m)
-    if not len(xs):
-        return (None, 0.0) if with_conf else None
-    S, O = len(retina.freqs), retina.n_orientations
-    if field is not None:
-        _Ef, _g = field
-        gy, gx = int(_g[0]), int(_g[1])
-        # ⭐ ПОЛЕ ЛЕЖИТ НА КЛЕТКАХ СЕТЧАТКИ, и угловая маска ЕСТЬ выбор его клеток — переводить
-        if m.shape == (gy, gx):
-            sel = m.ravel()
-        elif th is not None:
-            _jy, _jx = _pixel_cells(law or {}, th[0], th[1], m.shape)
-            sel = np.zeros(gy * gx, bool)
-            sel[_jy[ys] * gx + _jx[xs]] = True
-        else:
-            return (None, 0.0) if with_conf else None
-        v = _texture_stat(np.asarray(_Ef).reshape(-1, gy * gx), sel, S, O)
-        if v is None:
-            return (None, 0.0) if with_conf else None
-        return (v, float(int(sel.sum())) / float(gy * gx)) if with_conf else v
-    y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
-    if len(xs) < 64 or min(y1 - y0, x1 - x0) < 24:
-        return (None, 0.0) if with_conf else None
-    grid = int(np.clip(min(y1 - y0, x1 - x0) // 10, 6, 16))
-    loc = np.asarray(retina.encode_local(np.asarray(frame)[y0:y1, x0:x1], grid=grid))
-    C = retina.n_channels
-    E = np.abs(loc.reshape(C, grid, grid))
-    from scipy.ndimage import zoom
-    mc = m[y0:y1, x0:x1].astype(float)
-    sel = (zoom(mc, (grid / mc.shape[0], grid / mc.shape[1]), order=1) > 0.5).ravel()
-    if int(sel.sum()) < 4:
-        return (None, 0.0) if with_conf else None
-    v = _texture_stat(E.reshape(C, -1), sel, S, O)
-    if v is None:
-        return (None, 0.0) if with_conf else None
-    return (v, float(int(sel.sum())) / float(grid * grid)) if with_conf else v
-
-
-def _facet_spans():
-    """ГРАНИЦЫ БЛОКОВ В СПЛАВЕ — форма · цвет · фактура, ОДНИМ объявлением."""
-    n_tx = _tex_dim()
-    a = _SHAPE_N
-    b = a + 2
-    return (("форма", 0, a), ("цвет", a, b), ("фактура", b, b + n_tx))
-
-
-def _fuse_recognition(shape, colour, texture=None, beta_t: float = 0.6):
-    """Признак категории = ФОРМА (очертание) ⊕ ЦВЕТ ⊕ ФАКТУРА, нормированы и поставлены встык.
-
-    Размерность постоянна (10 + 2 + `_tex_dim()`), поэтому `belief_core` не пере-проецирует; вещь
-    без цвета или гладкая едет на своих молчащих каналах (нули). `beta_t < 1` держит форму ведущей.
-    ⊗ КАНАЛ СТРУКТУРЫ СНЕСЁН 08-26 ЗАМЕРОМ — `planning/rejected.md`."""
-    if shape is None:
-        return None
-    s = np.asarray(shape, dtype=float)
-    ns = float(np.linalg.norm(s))
-    s = s / ns if ns > 1e-9 else s
-    c = np.asarray(colour if colour is not None else np.zeros(2), dtype=float)
-    nc = float(np.linalg.norm(c))
-    c = c / nc if nc > 1e-9 else c
-    tx = np.asarray(texture if texture is not None else np.zeros(_tex_dim()), dtype=float)
-    ntx = float(np.linalg.norm(tx))
-    tx = (beta_t * tx / ntx) if ntx > 1e-9 else tx
-    return np.concatenate([s, c, tx])
 
 
 class ObjectTracker:
@@ -1435,7 +1183,6 @@ class VideoStream(LettersFloor):
         # ⊙ И замер, которым туннель снесён, шёл при уже ОТКРЫТОМ гейте (при σ = 1.2/(1+2.2·темп)
         oid, new, _ov = self._tracker.observe(feat, thumb=thumb, chroma=self._last_chroma)
         self._last_object_id = oid
-        self._last_label = self._object_label()
         return oid, new
 
     def name_object(self, word: str) -> bool:
@@ -1452,33 +1199,6 @@ class VideoStream(LettersFloor):
             return False
         self._shape_concepts.learn(feat, str(word).strip())   # ground the WORD to FORM⊕COLOUR⊕STRUCTURE
         return True
-
-    def _object_label(self):
-        """The class the wave recognises this object as («человек»), or None → UI shows «объект #N».
-        Recognition is by the silhouette's SHAPE (V4) fused with its COLOUR and its part-graph STRUCTURE
-        — a truck is known by its OUTLINE, a red sign by colour (a blue one shares the outline), «колесо
-        под корпусом» by structure (its mirror shares outline AND colour).
-
-        ⊗ Здесь был параметр `oid`, и докстринг САМ признавал, что он ни на что не влияет:
-        «form⊕colour⊕structure is the current foveal object's». Имя обещало АДРЕСНОСТЬ, которой у
-        функции нет — она всегда отвечает про ТЕКУЩИЙ фовеальный предмет. Оба вызывающих и так
-        передавали текущий, так что снятие ничего не меняет и делает контракт честным (08-10)."""
-        # ⊙окно ЗАМЕРА: зажать канал признаков и спросить, ЧТО ОН НЕСЁТ (`BADDLE_FEAT=-цвет`).
-        _off = os.environ.get("BADDLE_FEAT", "")
-        feat = _fuse_recognition(
-            self._last_shape,
-            None if "colour" in _off else self._last_form_colour,
-            None if "tex" in _off else self._last_texture)
-        if feat is None:
-            return None
-        try:
-            word, score = self._shape_concepts.recognize(feat)
-            self._shape_conf = 0.9 * self._shape_conf + 0.1 * (float(score) if word is not None else 0.0)
-            cov = min(1.0, len(self._shape_concepts.concepts()) / 6.0)
-            self._shape_teacher_w = round(1.0 - cov * max(0.0, self._shape_conf), 2)
-            return word
-        except Exception:
-            return None
 
     def _texture_decorr(self, sig):
         """Decorrelate a texture signature — subtract the running-mean texture (cortical divisive-norm),
@@ -1515,7 +1235,7 @@ class VideoStream(LettersFloor):
         recognises resonate; an untaught / unsure facet stays absent — honest «не знаю», not a guessed
         word. The read side of the property concepts: what the substrate can SAY about what it sees."""
         out = {}
-        lbl = self._object_label()
+        lbl = None            # ⊗ объектный этаж снесён 08-27: имени вещи у восприятия нет
         if lbl:
             out["что"] = lbl
         try:
