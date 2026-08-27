@@ -1430,7 +1430,7 @@ class LLMGateway:
             vision_context = ""
 
         # WHERE AM I — the map's own read, kept a SEPARATE block from «вижу сейчас» because it is a
-        # separate organ answering a separate question (`vision-pipeline` §0: «что это» wants
+        # separate organ answering a separate question (`docs/vision-laws.md` §3: «что это» wants
         # position thrown away, «где я» IS the position). The map has been building itself every
         # frame since navigation closed and none of it ever reached language — the substrate could
         # drive through a corner and not be able to say it had been there.

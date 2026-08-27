@@ -139,7 +139,7 @@
 - [affordance-field.md](affordance-field.md) — поле аффордансов: чувство степеней свободы; медиум
   «вид сверху» (пространство×время×решения), непрерывный темп, тело, перманентность.
 - [vision-and-motor.md](vision-and-motor.md) — манифест: почему моторика ляжет на reuse (написан до реализации).
-- [vision-channel.md](vision-channel.md) — глаз (фовеа, узнавание, стерео-глубина, recall).
+- [eye.md](eye.md) — глаз (фовея, узнавание, биение, акт).
 - [how-baddle-works.md](how-baddle-works.md) — вся архитектура.
 - [belief-causality.ru.md](belief-causality.ru.md) — причинность «за этим следует то» (концепты; сама
   моторная связка «команда → исход» живёт в журнале действий и его recall'е, не в belief-графе).

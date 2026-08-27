@@ -1,7 +1,7 @@
 """episode_bind_probe — §4 of the vision pipeline: does (place ⊕ object) become an EPISODE that
 FIRMS WITH REPETITION, in the organ that exists for exactly that?
 
-The claim (docs/vision-pipeline.ru.md §4): a landmark is neither a view nor an object — it is an
+The claim: a landmark is neither a view nor an object — it is an
 episode binding both, and the binding organ already exists. PhaseMemory's merge-on-add IS «крепнет
 повторами»: the same pair met again scores above the organ's own bar, blends, and takes weight +=1.
 Nothing new is built here — the two branches already run on every frame and simply never met.

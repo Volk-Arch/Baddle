@@ -6,7 +6,7 @@
 > (саккадные позиции), пространство = карта/направления/навигация, и они ПЕТЛЯ: зрение строит карту,
 > карта ведёт глаз и предсказывает, что за углом. Почти всё — reuse; новое — один grid-адаптер.
 >
-> Сёстры: [vision-channel.md](vision-channel.md) (глаз, который кормит карту) ·
+> Сёстры: [eye.md](eye.md) (глаз, который кормит карту) ·
 > [belief-causality.ru.md](belief-causality.ru.md) (place-attractors + `next_after` = маршрут) ·
 > [relational-topology.md](relational-topology.md) (качественное «внутри/снаружи/вокруг»).
 

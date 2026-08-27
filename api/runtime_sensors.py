@@ -835,7 +835,7 @@ class SensorsMixin:
 
     def _letter_organ(self):
         """WHERE THE LETTERS LIVE. Reading has its own recogniser (`VideoStream._letter_concepts`) —
-        one of the seven instances of the organ, not a call into the general one (vision-channel
+        one of the several instances of the organ, not a call into the general one (`docs/vision-laws.md` §3
         §2septies). A word must be built over THAT, or it would fold phases of things the eye never
         read as letters. Falls back to the general concepts when there is no reading stream yet."""
         vs = getattr(self, "_video_stream", None)
@@ -856,7 +856,7 @@ class SensorsMixin:
         to its slot separates them (+0.36) while keeping true neighbours near (молоко/молоки +0.71,
         кот/коту +0.76) — role-filler binding, the field's own `bind`, on the one job it is right
         for. (⊘ It is wrong for the EPISODE — there a phase SUM lets two halves' errors cancel, so
-        that stayed a conjunction; vision-pipeline §7. Same primitive, opposite verdicts, because
+        that stayed a conjunction; `docs/vision-laws.md` §4. Same primitive, opposite verdicts, because
         the questions differ: an episode asks «did BOTH agree», a word asks «what sat WHERE».)
 
         ⊙ The name needs no S2 and no teacher — it is READ OFF the members in slot order («м,о,л,о,
@@ -1613,7 +1613,7 @@ class SensorsMixin:
                 # follows «вода». Expectation may only tip what is AMBIGUOUS — the margin between
                 # the best and second-best evidence sets how much say it gets, so a sharp read keeps
                 # its answer and a murky one leans on what tends to come next. «Знание СЛУЖИТ
-                # взгляду, не рулит им» (vision-pipeline §5), the same rule recognise(expect=, mu=)
+                # взгляду, не рулит им» — a sharp read keeps its answer, only an ambiguous one leans;
                 # follows for a seen shape.
                 srt = _np.sort(sims)[::-1]
                 margin = float(srt[0] - srt[1]) / (abs(float(srt[0])) + 1e-9)
@@ -2069,7 +2069,7 @@ class SensorsMixin:
         structure folds by resemblance.
 
         ⊙ The object half is projected WITHOUT the dentate. Sparsification buys orthogonality for
-        the settle at the cost of gradation (vision-channel §2septies), and a merge is a graded
+        the settle at the cost of gradation (`docs/vision-laws.md` §3 — three decorrelators), and a merge is a graded
         comparison — the separator belongs on recognition, not here.
 
         ⊙ This write is self-limiting where the ungated «seen» write is not: repetition FOLDS, so
@@ -2169,7 +2169,7 @@ class SensorsMixin:
 
         ⊘ NOT `bind`. A phase SUM lets the two halves' errors cancel — measured, +1.000 for a pair
         that should be a stranger — which is why the EPISODE stays a conjunction. Superpose is the
-        address; conjunction is identity. Different jobs, different operations (`vision-pipeline` §6).
+        address; conjunction is identity. Different jobs, different operations (`docs/vision-laws.md` §4).
 
         ⚠ The address is still blurrier than its raw members — «усреднение фаз → муть» is a property
         of superposition — which is exactly why sharp judgement lives on the unfold, never here."""
@@ -2375,7 +2375,7 @@ class SensorsMixin:
 
         ⊙ It is a SEPARATE answer from «что вижу», not a longer one. The ventral branch answers
         «что это» and the medial branch «где я»; they run on the same frame and want opposite
-        things from it (`vision-pipeline` §0/§3), so folding them into one line would be merging
+        things from it (`docs/vision-laws.md` §3), so folding them into one line would be merging
         two organs in the prompt after keeping them apart everywhere else.
 
         ⚠ Every field can be absent and NONE is invented. `name` needs things standing here to have
@@ -2766,7 +2766,7 @@ class SensorsMixin:
         visual co-occurrence + followed_by that a single whole-frame read never had. Reuses
         feed_image per fixation (no new recogniser); saccades only choose WHERE the fovea lands.
         The teacher's label grounds the FIRST fixation (centre-biased → the main object). See
-        process/saccade + docs/vision-channel.
+        process/saccade + docs/eye.md.
 
         `expect`/`mu` — the STANDING expectation the caller held BEFORE this frame arrived (VideoStream
         predicts the next view from the previous tick's awareness). It rides into each fixation as a

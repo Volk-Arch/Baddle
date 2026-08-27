@@ -56,7 +56,7 @@ def offset_from_cluster(addrs):
     phase has NO MAGNITUDE to divide by, so divisive normalisation cannot be a transform of a phase
     pattern at all. On phases, decorrelation has to live in the METRIC — per-dimension weights, which
     `phase_proximity(a, b, weights=…)` already takes. That is why the three decorrelators of
-    `vision-channel` §2septies are genuinely different mechanisms: two act on FEATURES (which have
+    `docs/vision-laws.md` §3 — are genuinely different mechanisms: two act on FEATURES (which have
     magnitude), and neither survives the move to phases."""
     if not addrs:
         return {}

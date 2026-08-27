@@ -217,4 +217,4 @@ PE», а **что он двигает**.
 
 Родственное: [how-baddle-works](how-baddle-works.md) (архитектура целиком) ·
 [principles](principles.md) (литмус и честность по построению) ·
-[the-gap.ru](the-gap.ru.md) (закон фильтра) · [vision-channel](vision-channel.md) (зрение).
+[the-gap.ru](the-gap.ru.md) (закон фильтра) · [eye.md](eye.md) (зрение).

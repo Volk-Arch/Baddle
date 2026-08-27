@@ -1,7 +1,7 @@
 """VideoStream — зрение как непрерывный ПОТОК: предсказали → кадр → невязка → поправили.
 
 Здесь живут: канал (фаза ⊕ октавы ⊕ заработанная глубина) · сетчатка и её объявление · шаги тика ·
-объектный этаж. Рамка тракта и законы каждого шага — `docs/vision-field.md` ⊕ `docs/vision-channel.md`.
+объектный этаж. Живой тракт — `docs/eye.md`; что установил снесённый — `docs/vision-laws.md`.
 """
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ def _warp_scale(img, s: float, cy: float, cx: float):
     return affine_transform(img, M, offset=off, order=1, mode="nearest")
 
 
-# ⊙ Заодно ушёл `select` из числа живых клиентов: `vision-primitive` §7 называл `_ground_flow`
+# ⊙ Заодно ушёл `select` из числа живых клиентов: `vision-laws` §7 называл `_ground_flow`
 
 def _warp_batch(imgs, s: float, cy: float, cx: float):
     """`_warp_scale` для СТОПКИ кадров одним проходом — та же карта, одни параметры на всех."""

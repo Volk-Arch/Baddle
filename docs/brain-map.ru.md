@@ -236,6 +236,6 @@
 
 Родственное: [substrate-map](substrate-map.ru.md) (реализация: роли, петли, поверхности) ·
 [active-inference](active-inference.md) (где предсказание ведёт, а где судит) ·
-[vision-channel](vision-channel.md) (зрение подробно) ·
+[eye.md](eye.md) (зрение подробно) ·
 [behavior-geometry](behavior-geometry.md) (поведения как регионы плоскости) ·
 [how-baddle-works](how-baddle-works.md) (архитектура целиком).

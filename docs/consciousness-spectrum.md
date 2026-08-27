@@ -143,7 +143,7 @@ self-prediction (mean-reversion → self-RPE); delayed `self_distance` — от�
   фокус = громкая волна · врождённые паттерны (looming, лица). И **пространство** — та же волна в 2D,
   ОДНО целое со зрением (grid-cells = позиция-фаза, навигация = `next_after` хеббов счёт, path integration). Всё
   прочее (binding, прожитое, грёзы, причинность, мир концепта из текста) — **REUSE**; новое только «глаз».
-  Парадигма умеет binding — целая способность без нового движка ([vision-channel.md](vision-channel.md) ·
+  Парадигма умеет binding — целая способность без нового движка ([eye.md](eye.md) ·
   [spatial-cognition.md](spatial-cognition.md)).
 
 Лестница само-сравнения (мета ↔ ретроспекция), фокус-ось + петли, форма на hero, проактивный

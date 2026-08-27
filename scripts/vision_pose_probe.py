@@ -9,7 +9,7 @@ of its views) applied to ANOTHER object reproduces that object under the same po
 shape, transferable, exactly invertible. If so, «нарисовать кошку в новой позе» = bind(cat-shape,
 pose) and «покрутить» costs no new engine (litmus). If pose does NOT separate / transfer, the
 diagnosis is wrong — exactly as the raw-phase belief_core couldn't hold the shape invariant
-(vision-channel.md §9). Probe-first: it can say NO, and save building the wrong thing.
+Probe-first: it can say NO, and save building the wrong thing.
 
 Real geometric poses on the Gabor retina (not synthetic weights): TRANSLATION (np.roll — a clean
 phase offset for periodic structure) and ROTATION (ndimage.rotate — permutes WHICH orientations

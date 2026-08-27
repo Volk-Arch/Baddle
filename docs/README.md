@@ -31,7 +31,7 @@
 ⊙⊙ **Два чтения — одна операция на разных временны́х масштабах**, и это замерено, а не по аналогии:
 зрение спрашивает «при каком преобразовании задержанное ложится на текущее» здесь и сейчас,
 концептное поле хранит ответ, накопленный за многие разы. Разница не в природе операции, а в том,
-откуда берётся сравниваемое — из буфера или из памяти. Подробно: [vision-primitive.ru.md](vision-primitive.ru.md) §11.
+откуда берётся сравниваемое — из буфера или из памяти. Подробно: [vision-laws.md](vision-laws.md) §2.
 
 ⊙⊙ **Девять динамик удержания есть ЦЕНА МНОЖЕСТВЕННОСТИ МИНИМУМОВ.** У поля концептов ям много,
 и торможение · усталость · соперничество · релаксация · заряд · ночь существуют, чтобы между ними
@@ -98,7 +98,7 @@
 3. Механизмы по нужде (L2): [active-inference.md](active-inference.md) ·
    [belief-causality.ru.md](belief-causality.ru.md) ·
    [cone.md](cone.md) · [relational-topology.md](relational-topology.md) ·
-   [encoders-pipeline.ru.md](encoders-pipeline.ru.md) · [vision-channel.md](vision-channel.md) ·
+   [encoders-pipeline.ru.md](encoders-pipeline.ru.md) · [eye.md](eye.md) ·
    [discomfort-organ.md](discomfort-organ.md) — телесное неудобство как один вектор ·
    [consciousness-spectrum.md](consciousness-spectrum.md).
 4. [substrate-map.ru.md](substrate-map.ru.md) — карта реализации: роли · 12 петель обратной
@@ -152,7 +152,9 @@
   окрестности (⟂ эмбеддеру); два уровня звезды; salience-гейт служебных слов.
 - **[encoders-pipeline.ru.md](encoders-pipeline.ru.md)** — два кодировщика (форма vs семантика) +
   фонемный кортикальный канал (текст + аудио → улитка).
-- **[vision-channel.md](vision-channel.md)** — зрение как модальность: Gabor-сетчатка + один
+- **[vision-laws.md](vision-laws.md)** — понятия зрения, добытые замером: «задержать ⊕ сравнить»,
+  параллакс одной формулой, четыре вопроса зрения, как величина обязана себя предъявлять.
+- **[eye.md](eye.md)** — зрение как модальность: лог-полярная сетчатка + один
   кортикальный слот + REUSE (движение/binding/прожитое/грёзы — существующий механизм).
 - **[vision-and-motor.md](vision-and-motor.md)** — синтез (манифест, ДО реализации): восприятие и действие =
   ОДНА active-inference петля; как зрение легло на reuse и так же ляжет МОТОРНАЯ КОРА.
