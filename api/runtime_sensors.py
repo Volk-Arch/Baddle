@@ -238,7 +238,32 @@ class SensorsMixin:
             self._cortical_gain[start:end] = 1.0
             self._engine_hum_on = False
 
-    def _visual_features(self, image, gaze=(0.0, 0.0)) -> dict:
+    def _eye_frame(self, image, right=None):
+        """КАДР РАСКЛАДЫВАЕТСЯ ПО РАЗУ, И ПРЯМОЙ ВЗГЛЯД СНИМАЕТСЯ ПО РАЗУ → (arr, frames, взгляд).
+
+        ⊙⊙⊙ Один и тот же прямой взгляд нужен ДВОИМ, и оба брали его себе сами: `saccade.priority_map`
+        звал `eye.look(кадр)` ДВАЖДЫ (энергия и биение во времени), каждый раз заново раскладывая
+        источник, а `_visual_features` — в третий. Четыре разложения кадра по 17 мс на тик там, где
+        физика требует одного: это ровно `redundancy_probe` — орган ВЫВОДИТ свой вход вместо того,
+        чтобы ПОЛУЧИТЬ его.
+        ⊙ И прямой взгляд не служебная величина: он ЕСТЬ предсаккадная периферия — грубая ступень
+        лестницы сведения и ландшафт, по которому саккадное поле ищет свой минимум. Одна вещь, один
+        расчёт, два читателя."""
+        import numpy as _np
+        from adapters.phase_visual import field as _fld
+        from adapters.eye import default_eye
+        # ⊙ Спрошенный БЕЗ пары берёт уже снятый со ВТОРЫМ глазом: моды левого глаза от него не
+        # зависят, зависит только биение. Обратное неверно — мигу без пары биения взять негде.
+        _memo = getattr(self, "_eye_frame_memo", None)
+        if _memo is not None and _memo[0] is image and (right is None or _memo[3] is right):
+            return _memo[1], _memo[2], _memo[4]
+        arr = _np.asarray(_fld(image))
+        fr = default_eye().frames(arr, None if right is None else _np.asarray(_fld(right)))
+        pre = default_eye().look(fr)
+        self._eye_frame_memo = (image, arr, fr, right, pre)
+        return arr, fr, pre
+
+    def _visual_features(self, image, gaze=(0.0, 0.0), right=None) -> dict:
         """Gabor bank ⊕ chroma computed ONCE → {phases (cortical-slot input), envelope (recognition)}.
         foveate + feed_image share a crop but each recomputed the Gabor pass (≈3× per fixation) — the eye's
         dominant cost; sharing these features cuts it to 1×. Ventral (opt-in): envelope from DINOv2, phases
@@ -252,13 +277,15 @@ class SensorsMixin:
         # ⊙ КАДР РАСКЛАДЫВАЕТСЯ ПО РАЗУ, ВЗГЛЯДЫ ХОДЯТ ПО НЕМУ ДАРОМ. Скан из трёх фиксаций
         # спрашивает ОДИН кадр трижды, и пирамида от взгляда не зависит — от него зависит только
         # сетка. Мерено: разложение 17.4 мс, каждый следующий взгляд 2.7.
-        _memo = getattr(self, "_eye_frame_memo", None)
-        if _memo is not None and _memo[0] is image:
-            arr, _fr = _memo[1], _memo[2]
-        else:
-            arr = _np.asarray(_fld(image))
-            _fr = default_eye().frames(arr)
-            self._eye_frame_memo = (image, arr, _fr)
+        # ⭐⭐⭐⭐⭐ И ВТОРОЙ ГЛАЗ НАКОНЕЦ ДОХОДИТ ДО ОРГАНА. `Eye.frames` во всём проде звался РОВНО
+        # ОДИН РАЗ и ВСЕГДА без правого кадра: биение было `None` по построению, диспаритет —
+        # сплошной `nan`, а вергенции нечего было сводить. Пара уходила мимо глаза в Ψ
+        # (`_earn_depth` → `video._earned_disparity`), и там же и оставалась. Одиннадцать чтений
+        # глубины у нового органа были ненаблюдаемы не потому, что слабы, а потому, что провод
+        # отрезан — тот же класс, что ловили 08-24 на σ канала.
+        # ⊙ ПРЕДСАККАДНЫЙ ВЗГЛЯД ДЕРЖИТСЯ С КАДРОМ, ОДИН НА КАДР. Он и есть грубая ступень лестницы:
+        # пока цель ещё в периферии, на неё смотрит БОЛЬШАЯ клетка, и её ответ груб, но однозначен.
+        arr, _fr, _pre = self._eye_frame(image, right)
         # ⭐⭐ ОДИН ВЗГЛЯД ГЛАЗА ВМЕСТО ДВУХ ПУЛИНГОВ БАНКА (`adapters/eye`). Прежний вход в кору
         # брал среднее по всему кадру на пару (ориентация, октава) — 24 числа, в которых нет
         # «где», и `eye_probe` намерил ему AUC «свой/чужой» **0.522 на буквах при узнавании 3.0%**:
@@ -269,8 +296,13 @@ class SensorsMixin:
         # канал, и сетчатка сама даёт разрешение туда, куда посмотрела. Кроп менял УГЛОВОЙ РАЗМЕР
         # вещи и оттого ронял узнавание тем сильнее, чем дальше вещь от центра (27.3% против 75.8%
         # на ±40% кадра).
-        sight = default_eye().look(_fr, gaze=gaze_px(gaze[0] * arr.shape[1] * 0.5,
-                                                     gaze[1] * arr.shape[0] * 0.5, arr.shape))
+        # ⭐⭐ ФИКСАЦИЯ ЕСТЬ ОДИН АКТ ИЗ ДВУХ ЧТЕНИЙ: глаз поворачивается И СВОДИТСЯ разом, из
+        # предсаккадного периферийного сигнала (`Eye.fixate`). Мерено на живой стереопаре:
+        # медиана |ошибки| дальности 1.87 → 0.90 px, «в 1 px» 33.3% → 53.3%; одна фовея без
+        # сведения даёт corr −0.20 — её фаза заворачивается ближе двадцати метров.
+        sight = default_eye().fixate(_fr, gaze=gaze_px(gaze[0] * arr.shape[1] * 0.5,
+                                                       gaze[1] * arr.shape[0] * 0.5, arr.shape),
+                                     prior=_pre)
         phases, vis_gain = sight.slot     # r of θ⊕r: |c|/max — a near-dead orientation → ~0
         chroma_ph, chroma_gain = sight.chroma_slot
 
@@ -292,8 +324,13 @@ class SensorsMixin:
             expect = default_eye().look(_prev[0], gaze=gaze_px(
                 gaze[0] * arr.shape[1] * 0.5, gaze[1] * arr.shape[0] * 0.5, arr.shape)).slot[0]
         self._eye_prev_look = (_fr, tuple(gaze))
+        # ⊙ СВЕДЕНИЕ ЕСТЬ АКТ, И ГЛАЗ ДОКЛАДЫВАЕТ О НЁМ, КАК О ВСЯКОМ ДРУГОМ. Оно же и есть
+        # дальность фиксируемой вещи: у пары глаз «на сколько свёлся» и «как далеко» — одно число.
+        _fov = _np.nanmedian(sight.disparity[:2]) if sight.beat is not None else _np.nan
         out = {"phases": phases, "vis_gain": vis_gain, "expect": expect,
-               "chroma": chroma_ph, "chroma_gain": chroma_gain, "gaze": tuple(gaze)}
+               "chroma": chroma_ph, "chroma_gain": chroma_gain, "gaze": tuple(gaze),
+               "verge": float(sight.act[2]),
+               "depth_px": (None if not _np.isfinite(_fov) else float(_fov))}
         # …и признак узнавания — модули ТЕХ ЖЕ мод (`Sight.env`) ⊕ оппонентность ТЕХ ЖЕ клеток, а
         # не второй проход чужим банком по чужой сетке. Мерено против нынешнего признака на тех же
         # карточках: 0.981 / 84.8% против 0.828 / 34.3%.
@@ -315,9 +352,11 @@ class SensorsMixin:
         объявлять рукой. Второй банк есть второй глаз; за уход от него платится 0.37 м.
         ⊙ Цвет приходит с ТЕХ ЖЕ клеток (`Sight.colour`), а не своим гридом."""
         import numpy as _np
-        from adapters.eye import default_eye, RINGS
-        from adapters.phase_visual import field as _fld
-        s = default_eye().look(_np.asarray(_fld(image)))
+        from adapters.eye import RINGS
+        # ⊙ ТОТ ЖЕ ПРЯМОЙ ВЗГЛЯД, ЧТО У САККАДЫ И У СВЕДЕНИЯ. Здесь стояло ЧЕТВЁРТОЕ за тик
+        # разложение кадра ради того же самого взгляда: место читается периферией ПРЯМОГО взгляда,
+        # а он уже снят и держится с кадром.
+        _, _, s = self._eye_frame(image)
 
         def _u(v):
             n = float(_np.linalg.norm(v))
@@ -562,34 +601,6 @@ class SensorsMixin:
                 # what top-down readiness runs on: «жду знакомое → канал не дремлет».
                 self._stretch_expect_conf = (max(_nx.values()) / sum(_nx.values())) if _nx else 0.0
 
-
-    def _earn_depth(self, left, frame_right):
-        """ЗАРАБОТАТЬ ГЛУБИНУ ИЗ ПАРЫ — ОДНО МЕСТО НА ВСЕ ВХОДЫ. → (близость, уверенность, шум).
-
-        ⊗⊗⊗⊗ Иначе их стало бы два: `feed_visual_field` уже умел это, а `see_object` — нет, и
-        девятнадцать проб кормили его даровой не по небрежности, а потому что другого способа не
-        было. Два зарабатывающих места — это два набора допущений о шуме и уверенности, то есть
-        рано или поздно две правды об одном канале.
-        ⊙ Орган тот же, что у ездового входа (`_earned_disparity`), и пара та же, что едет по
-        тракту: карта ⊕ её ОШИБКА, в единицах канала. Третьим членом здесь ехала `conf`, и она с
-        08-20 была константой `None`, а 08-23 снята вовсе — своего бита у неё нет."""
-        import numpy as _np
-        if frame_right is None:
-            return None, None
-        from process.video import (_earned_disparity, _disparity_to_q,
-                                   q_per_px, phase_noise_px)
-        got = _earned_disparity(_np.asarray(left), _np.asarray(frame_right), with_conf=True,
-                                gaze=getattr(self, "_vf_gaze", None))
-        if got is None or got[0] is None:
-            return None, None
-        # ⊙ ПАРА ИДЁТ ИЗ ОДНОГО МЕСТА: карта ⊕ СВОЯ ошибка сшивки. Прежде второй величиной был
-        # паспорт канала — ошибка ОДНОЙ ФАЗЫ, — и вес канала считался по чужой погрешности
-        # (см. `_earned_disparity`).
-        dm = got[0]
-        _sg = got[1] if len(got) > 1 and got[1] is not None else phase_noise_px()
-        # ⭐ ОДИН МНОЖИТЕЛЬ НЕСЁТ И КАРТУ, И ЕЁ ОШИБКУ — перевод к величине канала ЛИНЕЕН.
-        from process.retina_ops import earned_q as _earned_q
-        return _earned_q(dm, _sg)
 
     def _accrete_extents(self, masks, sc):
         """ФОРМА СОБИРАЕТСЯ ПРОВЕДЕНИЕМ ВЗГЛЯДА: протяжённость вещи ДЕРЖИТСЯ и дополняется. → маски.
@@ -2918,7 +2929,7 @@ class SensorsMixin:
 
     def feed_image(self, image: "np.ndarray", label: "str | None" = None,
                    features: "dict | None" = None, act: "dict | None" = None,
-                   gaze=(0.0, 0.0)) -> dict:
+                   gaze=(0.0, 0.0), right: "np.ndarray | None" = None) -> dict:
         """Vision path — the substrate SEES a frame. The Gabor retina writes the visual
         cortical slot (it binds with meaning via cross-time STDP, same machinery as
         text/audio); the DIFFERENCE from the previous frame is movement = a prediction-error
@@ -2943,18 +2954,22 @@ class SensorsMixin:
         # and «is the user here» (presence) are suppressed. Distinct from the sleep gate, which dims the
         # resonator DRIVE (_channel_precision) but must not block waking — a real frame still rouses.
         _awake_to_frame = not bool(getattr(self, "_saccading", False))
-        # СОБСТВЕННЫЙ АКТ ГЛАЗА В ПОЛЕ. Кадр целиком есть взгляд ПРЯМО и ШИРОКО — тоже акт, а не
-        # его отсутствие; фиксация внутри скана присылает свой (`feed_visual_field`).
-        self._feel_act(**(act if act else {"gaze": gaze[0], "gaze_y": gaze[1], "verge": 0.0}))
         try:
             # ⊙ ОДИН РАСЧЁТ НА КАДР. Прежде признаки считались здесь для слота и ВТОРОЙ РАЗ ниже
             # ради огибающей (`_visual_features(image)` на холодном пути) — та же величина тем же
             # кодом дважды.
-            feat = features if features is not None else self._visual_features(image, gaze)
+            feat = features if features is not None else self._visual_features(image, gaze, right)
             phases = _np.asarray(feat["phases"], dtype=float)
             vis_gain = _np.asarray(feat.get("vis_gain", _np.ones(phases.size)), dtype=float)
         except Exception:
             return {"seen": False}
+        # СОБСТВЕННЫЙ АКТ ГЛАЗА В ПОЛЕ. Кадр целиком есть взгляд ПРЯМО и ШИРОКО — тоже акт, а не
+        # его отсутствие; фиксация внутри скана присылает свой (`feed_visual_field`).
+        # ⊙⊙ И СВЕДЕНИЕ ТУТ ЖЕ, ПОТОМУ ЧТО ОНО НЕ НАЗНАЧАЕТСЯ, А ЗАРАБАТЫВАЕТСЯ: команду вергенции
+        # выдаёт сам глаз по своему биению, значит и ПОЧУВСТВОВАТЬ её можно только ПОСЛЕ взгляда.
+        # Прежде здесь стоял постоянный `verge: 0.0` — акт, который никогда не совершался.
+        self._feel_act(**(act if act else {"gaze": gaze[0], "gaze_y": gaze[1],
+                                           "verge": float(feat.get("verge", 0.0) or 0.0)}))
         if phases.size == 0 or not _np.any(phases):
             return {"seen": False}          # flat / blank frame — a silent channel
         # Perceive — write the visual cortical slot (θ) + its envelope (r); binding in resonator.step().
@@ -3128,12 +3143,11 @@ class SensorsMixin:
                 "slot_start": s0, "slot_end": s1}
 
     def feed_visual_field(self, frame: "np.ndarray", label: "str | None" = None,
-                          n_fixations: int = 1, earned=None,
+                          n_fixations: int = 1,
                           expect: "str | None" = None, mu: float = 0.0,
                           frame_right: "np.ndarray | None" = None,
                           law: "dict | None" = None,
-                          gaze: "tuple[float, float] | None" = None,
-                          world_scene=None, masks=None) -> dict:
+                          gaze: "tuple[float, float] | None" = None) -> dict:
         """The eye SCANS a scene — saccades the fovea across it and feeds each fixation through
         feed_image (perceive + recognise + close the loop). A whole frame drowns the object in
         background (real video: cat/dog ~68%); the fovea ON the object resolves it (~85%). The
@@ -3153,21 +3167,14 @@ class SensorsMixin:
         from process.saccade import saccade
         from adapters.phase_visual import set_retina
         arr = _np.asarray(frame)
-        # ⭐⭐⭐⭐⭐ У ВТОРОГО ВХОДА ПОЯВЛЯЕТСЯ ПАРА ГЛАЗ, И ЭТО НЕ УДОБСТВО, А УСТРАНЕНИЕ ПОДМЕНЫ.
-        # ⊗⊗⊗⊗ Глаз ВОСПРИЯТИЯ не умел ЗАРАБАТЫВАТЬ глубину вовсе: она приходила ГОТОВОЙ снаружи,
-        # то есть даровой, и потому уверенность канала у него вырождалась в ЕДИНИЦУ, а
-        # `figure × conf` — в тождество. Мерено 08-17 на одной трассе: даровая даёт уверенность
-        # 0.983 против 0.757 у пары и «найдено» 51.0% против 21.8% — то есть делает орган ВДВОЕ
-        # успешнее, чем он есть. Девятнадцать проб кормили его так не по небрежности: у входа
-        # просто не было другого способа (`gift_depth_probe`).
-        # ⊙ Зарабатывает ТОТ ЖЕ орган, что и у ездового входа (`_earned_disparity`), и отдаёт ТУ ЖЕ
-        # тройку — карту, уверенность и шум. Второй реализации не заводится: у кого две, у того
-        # рано или поздно две правды.
-        # ⊗ ДАРОВОЙ КАРТЫ У ВХОДА НЕТ. `earned` — то, что ездовой тик УЖЕ заработал парой на этом
-        # же кадре (второй раз считать нечего); нет её и есть второй глаз — зарабатываем здесь.
-        depth = earned
-        if depth is None and frame_right is not None:
-            depth, self._vf_noise = self._earn_depth(arr, frame_right)
+        # ⭐⭐⭐⭐⭐ ГЛУБИНА БОЛЬШЕ НЕ ПРИХОДИТ СБОКУ — ЕЁ ДАЁТ СВЕДЕНИЕ. Здесь стоял второй путь
+        # к дальности: карта, заработанная Ψ (`_earn_depth` → `video._earned_disparity`), которую
+        # надо было ещё и прочитать в пикселе фиксации. У пары глаз «на сколько я свёлся» и «как
+        # далеко это» — ОДНО ЧИСЛО, и оно уже вынуто фиксацией (`Eye.fixate`).
+        # ⊗ И путь этот НЕ ИСПОЛНЯЛСЯ ВОВСЕ: ездовой тик звал `_recognise_step(frame, None, …)`,
+        # то есть `earned=None`, а `frame_right` сюда не передавал — значит `depth` был `None`
+        # всегда, `d_at` был `None` всегда, и ось z карты мест не кормил НИКТО. Мёртвый провод в
+        # три этажа, из которых снесён теперь весь.
         # ⊙ КАСКАД: ширина ИСТОЧНИКА объявляется здесь, из самого кадра — дальше каждый орган берёт
         # свою плотность (банк на опорном шаге пикселя, глубина и грани на полной). Руками масштаб не
         # задаётся: объявление, разъехавшееся с данными, и есть молчаливый стык.
@@ -3184,7 +3191,7 @@ class SensorsMixin:
 
         def foveate(frame, gaze):
             try:
-                feats = self._visual_features(frame, gaze)   # ОДИН взгляд — его же берёт feed_image
+                feats = self._visual_features(frame, gaze, frame_right)   # ОДИН взгляд — его же берёт feed_image
                 c, s = self.vision_concepts.recognize(feats["envelope"])   # bottom-up first
                 if c is None and exp is not None and mu > 0.0:   # ambiguous → the standing expectation tips it
                     c1, s1 = self.vision_concepts.recognize(feats["envelope"], expect=exp, mu=mu)
@@ -3226,10 +3233,14 @@ class SensorsMixin:
         # прочитали бы прошлое положение глаза.
         if gaze is not None:
             _hold["gaze"] = (float(gaze[0]), float(gaze[1]))
+        # ⊙ ОДИН ПРЯМОЙ ВЗГЛЯД НА КАДР, И ЕГО ЧИТАЮТ ОБА: саккадное поле берёт его энергию как свой
+        # ландшафт, сведение берёт его же как ПРЕДСАККАДНУЮ ПЕРИФЕРИЮ. Прошлый взгляд держится
+        # рядом — биение во времени и есть движение, второго органа для него не нужно.
+        _, _, _pre_sight = self._eye_frame(arr, frame_right)
         fixations = saccade(arr, foveate, n_fixations=n_fixations,
                             prev=getattr(self, "_visual_field_prev", None), bias=bias, hold=_hold,
-                            gaze=gaze)
-        self._visual_field_prev = arr
+                            gaze=gaze, sight=_pre_sight)
+        self._visual_field_prev = _pre_sight
         aH, aW = arr.shape[:2]                       # hold the scan's fixations (norm pos + foveal crop) so the
         self._last_fixations = [((f["pos"][0] / aW, f["pos"][1] / aH), f["foveal"])   # recall can MOSAIC them —
                                 for f in fixations]   # «the picture of the whole built from saccades», not one fovea
@@ -3242,9 +3253,7 @@ class SensorsMixin:
         # the whole field's layout, so it is not a per-fixation question: the fovea answers «what is
         # that», the spatial envelope answers «which place is this». Two reads of one frame, and they
         # want opposite things from the same Gabor bank (§2quinquies) — hence a separate organ.
-        place = None
         place = self.see_place(arr)
-        objects = None
         # ⊗⊗⊗⊗ ЗДЕСЬ ЗВАЛСЯ ОБЪЕКТНЫЙ ЭТАЖ, И ОН СНЕСЁН 08-27. Он резал маски из карты дальности и
         # описывал вырезанное гранями — сегментация-первой, которой в целевой нет вовсе: у честного
         # глаза масок нет, есть моды при взгляде и собственный акт. И он НИЧЕГО НЕ ПРОИЗВОДИЛ:
@@ -3281,11 +3290,11 @@ class SensorsMixin:
                 # vision BUILDS the spatial map — the recognised object goes to its fixation
                 # position in the grid (position as phase), so «X справа от Y» reads from the field.
                 try:
-                    d_at = None                          # the object's stereo depth at this fixation → z axis
-                    if depth is not None:
-                        fx, fy = int(f["pos"][0]), int(f["pos"][1])
-                        if 0 <= fy < depth.shape[0] and 0 <= fx < depth.shape[1]:
-                            d_at = float(depth[fy, fx]) / 24.0   # normalise disparity (0..max_disp) → [0,1]
+                    # ⊙ ОСЬ Z КАРТЫ — СОБСТВЕННОЕ СВЕДЕНИЕ ЭТОЙ ФИКСАЦИИ. Не карта дальности,
+                    # прочитанная в пикселе, а угол, на который глаз свёлся, чтобы эту вещь
+                    # увидеть: у пары глаз это одно и то же число, и второго пути к нему не надо.
+                    _dpx = (f.get("features") or {}).get("depth_px")
+                    d_at = None if _dpx is None else float(_dpx) / 24.0   # (0..max_disp) → [0,1]
                     self._spatial.place(concept, f["pos"], arr.shape, depth=d_at)
                 except Exception:
                     swallowed()
@@ -3307,12 +3316,16 @@ class SensorsMixin:
                 if rel and (rel["horiz"] != "—" or rel["vert"] != "—" or rel["depth"] != "—"):
                     spatial.append({"a": _a, "b": _b, "horiz": rel["horiz"],
                                     "vert": rel["vert"], "depth": rel["depth"]})
+        # ⊙ ФИКСАЦИЯ ДОКЛАДЫВАЕТ И СВОЁ СВЕДЕНИЕ. Акт не считается совершённым, пока его не видно
+        # наружу: `verge` — на сколько глаз свёлся, `depth_px` — та же величина как дальность.
         return {"scene": scene, "n_fixations": len(fixations),
                 "spatial": spatial,
-                "objects": objects,      # что сделал объектный этаж на ЭТОМ кадре (см. выше)
                 "place": place,          # WHICH place this frame is — «я это видел», or a view just laid
                 "fixations": [{"pos": f["pos"], "concept": f["concept"],
-                               "score": round(f["score"], 3)} for f in fixations]}
+                               "score": round(f["score"], 3),
+                               "verge": (f.get("features") or {}).get("verge"),
+                               "depth_px": (f.get("features") or {}).get("depth_px")}
+                              for f in fixations]}
 
     def _scene_mosaic(self, out_hw: "tuple[int, int]" = (108, 192)) -> "str | None":
         """«Where the gaze has BEEN» — the held scene as a MOSAIC of fixation recons placed at their gaze
@@ -3777,57 +3790,24 @@ class SensorsMixin:
         # for the hairpin no matter what it learned (audit 2026-07-02). Same actuator as the human.
         throttle = self._motor_throttle = float(_np.clip(self._motor_throttle, -1.0, 1.0))
         _vs3 = getattr(self, "_video_stream", None)
-        _fld3 = getattr(_vs3, "_last_field", None)
-        # ⊗⊗⊗⊗ ГЕЙТ СТОЯЛ НА `phi`, КОТОРОЙ БОЛЬШЕ НЕТ, И МОЛЧА ВЫКЛЮЧАЛ ВЕСЬ ОРГАН. Носитель поля
-        # стал комплексным (`psi`) 08-16, а эта строка продолжала спрашивать снесённую величину —
-        # значит руль не получал `aim`, педаль не получала `pedal`, а `v_open` не доходил до
-        # разведки. Мерено: сиды эталона совпали ЗНАК В ЗНАК до и после правки команды, потому что
-        # команда до руля не доходила вовсе. Класс тот же, что ловили весь день: ПОТРЕБИТЕЛЬ
-        # ПРОВЕРЯЕТ ВЕЛИЧИНУ, КОТОРОЙ НЕТ, и выключается без единого счётчика.
-        if _fld3 is not None and getattr(_fld3, "psi", None) is not None:
-            _vopen = float(getattr(_fld3, "v_open", 0.0) or 0.0)
-            # ⊙⊙⊙ ВИГОР ОСТАЁТСЯ ТОНУСОМ, НО ПЕРЕСТАЁТ БЫТЬ ПОДПОРКОЙ. Доля окупившихся актов
-            # (Niv, Shadmehr: движения энергичны там, где среда платит) — величина честная и
-            # мерена (07-28: город −0.022 против кольца +0.045, падает ПЕРЕД аварией). Но
-            # полом педали она стояла лишь потому, что «насколько быстро» не говорил больше
-            # никто; теперь говорит физика прибытия, и вигор снят с газа. Публикуется как
-            # тонус — его читают приборы и он ждёт своего настоящего потребителя.
-            _pf = 0.0
-            _vh = getattr(self, "_vigor_hist", None)
-            if _vh is not None and len(_vh) >= _VIGOR_MIN:
-                _rp = [e.outcome_rpe for e in _vh if e.outcome_rpe is not None]
-                _pf = float(_np.mean(_np.fromiter(_rp, float) >= 0.0)) if _rp else 0.0
-            # ⊗ ТА ЖЕ величина публиковалась ДВАЖДЫ: `_motor_vigor` не читал никто,
-            # `_pace_floor` читают пробы. Два имени одного числа — способ разойтись молча.
-            self._pace_floor = _pf   # ⊙окно: пол темпа; читает `drive_reference_probe`
-            # ⊙⊙ АКТ = НАМЕРЕНИЕ ⊕ РАЗВЕДКА ВОКРУГ НЕГО, и открытость разведки — это `v_open`
-            # (Игорь 08-05: «v_open может управлять тем, насколько открыто действие в моторном
-            # слоте»). Гибсоновски это и есть аффорданс: среда не диктует команду, она задаёт,
-            # НАСКОЛЬКО ВОЛЕН акт. Тесно — щупать нечем и незачем; просторно — форай широкий.
-            # Разведка остаётся собственным блужданием тела (`_motor_throttle`), но теперь она
-            # ходит ВОКРУГ намерения, а не вместо него.
-            # ⚠ Форма ровно та же, что у РУЛЯ строкой ниже (`steer + 0.55·escape_dir`):
-            # собственное блуждание тела ⊕ то, что говорит поле. Прежде педаль была
-            # исключением — у неё поле стояло не слагаемым, а ПОТОЛКОМ.
-            _want = float(getattr(_fld3, "pedal", 0.0) or 0.0)
-            _open = float(_np.clip(_vopen, 0.0, 1.0))
-            throttle = float(_np.clip(_want + _open * throttle, -1.0, 1.0))
-            # ⊙⊙⊙⊙ И РУЛЬ ТЕПЕРЬ ТОЙ ЖЕ ФОРМЫ — НАМЕРЕНИЕ ⊕ РАЗВЕДКА ВОКРУГ НЕГО. До 08-13 он был
-            # ЧИСТЫМ БЛУЖДАНИЕМ (`steer·0.40 + N(0, 0.024)`), без единого входа: субстрат не рулил
-            # вовсе, а в полосе держался тем, что колесо у мира само выпрямляется, и на 1 м/с снос
-            # не успевал накопиться. Стоило снять ограничитель скорости — и он уехал с дороги.
-            # ⊙ Читается КАРТА, а не готовый снос: `aim` есть тангенс курса на центр свободного
-            # пролёта — свойство ПРОХОДИМОСТИ. Прежний вход (`escape_dir`) был боковым сносом
-            # СПУСКА, дрожал сильнее своего уровня и потому оборван замером; это ровно та замена,
-            # которую тот же комментарий и заказывал.
-            # ⚠ Ни одного подобранного коэффициента: `aim` безразмерен и физичен, разведка входит
-            # с той же открытостью `v_open`, что и у педали. Появится подгонка — значит форма не та.
-            steer = float(_np.clip(float(getattr(_fld3, "aim", 0.0) or 0.0) + _open * steer,
-                                   -1.0, 1.0))
-            # ⊙ ПОЛЕ НЕ РУЛИТ. Оно строится и даёт КАРТУ МЕСТНОСТИ; чем течь по карте — работа
-            # другого органа. Прямой вход поля в руль был ПРИЧИНОЙ ударов (зажим: удары 5.3 → 0.0,
-            # скорость ×2) и снят. ⚠ Долг назван, а не закрыт: полосу поле держало ЛУЧШЕ
-            # (|car_x| 0.125 против 0.208), и орган, читающий карту, ещё не построен.
+        # ⊗⊗⊗⊗ ЗДЕСЬ РУЛЬ ЧИТАЛ ПОЛЕ ПРОХОДИМОСТИ, И ЧИТАЛ ЕГО У МЕРТВЕЦА. `_last_field` имел
+        # ДВАДЦАТЬ читателей и НИ ОДНОГО производителя: поле ушло из зрительного тика 08-25
+        # (`54a4dd3c`, слом заказан вслух — «the plan is a floor of DRIVING and will be rebuilt on
+        # questions, not ported across»), а тело читателя осталось стоять. Значит `aim` не доходил
+        # до руля, `pedal` до педали, `v_open` до разведки — и ни один счётчик этого не показывал,
+        # потому что формально всё было на месте, под `if ... is not None`.
+        # ⊘ ОТКРЫТО И НАЗВАНО: поле проходимости из мод ГЛАЗА строить НЕКОМУ. Решатель цел
+        # (`affordance_field`, 105 строк, тропический, минимум один по построению) — нет того, кто
+        # кладёт в него `x`, `z` и поглощение. Это и есть «руль из поля», и он строится заново, а
+        # не воскрешается: труп читателя убран, чтобы мёртвое не выдавало себя за живое.
+        # ⊙ ВИГОР ПЕРЕЖИЛ СНОС, ПОТОМУ ЧТО ОН ВЕЛИЧИНА ТЕЛА, А НЕ ПОЛЯ. Доля окупившихся актов
+        # (Niv, Shadmehr) публикуется тонусом — и теперь ВСЕГДА, а не только когда поле живо.
+        _pf = 0.0
+        _vh = getattr(self, "_vigor_hist", None)
+        if _vh is not None and len(_vh) >= _VIGOR_MIN:
+            _rp = [e.outcome_rpe for e in _vh if e.outcome_rpe is not None]
+            _pf = float(_np.mean(_np.fromiter(_rp, float) >= 0.0)) if _rp else 0.0
+        self._pace_floor = _pf   # ⊙окно: пол темпа; читает `drive_reference_probe`
         _look = 0.0
         _lw3 = getattr(_vs3, "_depth_law", None)
         if _lw3:

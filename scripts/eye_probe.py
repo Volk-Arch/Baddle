@@ -197,77 +197,70 @@ _SUPPORT_G = 9.81
 
 
 def beat(eye, n: int = 14, hard: bool = True) -> dict:
-    """Диспаритет цели тремя чтениями глаза ⊕ то, что даёт геометрия земли даром.
+    """ДАЛЬНОСТЬ НА ЖИВОМ СКАНЕ: куда смотреть, выбирает ГЛАЗ, а истина только СУДИТ.
 
-    `hard=True` — цели берутся ТАМ, ГДЕ ПЛОСКОСТЬ ЗЕМЛИ НЕВЕРНА (истина расходится с ней больше
-    чем на четверть). Иначе «предмет» оказывается придорожной травой, земля отвечает за него сама,
-    и сравнение ничего не спрашивает.
-
-    ⭐ СВЕДЕНИЕ — НЕ ПОПРАВКА, А ЛЕСТНИЦА. Однозначность биения ±σ КЛЕТКИ: у фовеи это ~2.8 px,
-    то есть ближе 20 м фаза заворачивается и фовеальное чтение бессмысленно (corr −0.13…0.23 при
-    маленькой средней ошибке — число, которое льстит сломанному чтению). Ветвь выбирается НЕ
-    фильтром, а АКТОМ: периферия (крупные клетки, широкий диапазон) говорит грубо, глаз сводится
-    туда СВОЕЙ командой, и фовея меряет малый остаток точно. Крупное-к-мелкому здесь исполняет
-    тело, а не пирамида масштабов, — потому что масштаб у этой сетчатки есть эксцентриситет."""
+    ⚠⚠ ЗДЕСЬ БЫЛА ПОДМЕНА, И ОНА ДВОЙНАЯ.
+    ① Цели НАЗНАЧАЛИСЬ ИСТИНОЙ: проба брала пиксели по карте глубины и вела туда взгляд. Так
+      судить нельзя — организм в мире не знает, где лежит ответ; гейт вправе предъявлять мир только
+      так, как мир себя предъявляет. Теперь фиксации выбирает саккадное поле по СОБСТВЕННОЙ энергии
+      клеток (`priority_map` ⊕ `hold_gaze`), а истина спрашивается ПОСЛЕ, в том пикселе, куда глаз
+      сам встал.
+    ② Соперником стояла ФОВЕЯ БЕЗ СВЕДЕНИЯ — то есть заведомо сломанное чтение: однозначность
+      биения ровно ±σ клетки, у фовеи это ~2.8 px, и ближе двадцати метров её фаза ЗАВОРАЧИВАЕТСЯ.
+      Соперник, который не может выиграть, покупает сведению победу даром. Настоящий соперник —
+      ПЕРИФЕРИЯ ОДНА: она отвечает грубо, но однозначно, и разницу с ней сведение обязано купить.
+    ⊙ И читается теперь ОРГАН, а не его копия: `Sight.disparity` абсолютен сам (поправку на угол
+    сведения он доплачивает внутри), поэтому решателя в судье больше нет."""
     L = np.load("media/carla_truth/frames.npy", mmap_mode="r")
     R = np.load("media/carla_truth/frames_right.npy", mmap_mode="r")
     D = np.load("media/carla_truth/depths.npy", mmap_mode="r")
     from adapters.phase_visual import BASELINE_REF_M
+    from process.saccade import saccade
     H, W = D.shape[1], D.shape[2]
     f = (W * 0.5) / np.tan(np.radians(FOV) * 0.5)
-    th = np.arange(8) * np.pi / 8
     eye_h = 1.5
-
-    def cell(sight, r, sp, sigma):
-        sg = max(2.0, float(sigma[r]))
-        k = np.pi / sg
-        grid = np.linspace(-sg, sg, 161)
-        p = sight.beat[r, sp]
-        sc = (np.abs(p)[None, :] * np.cos(np.angle(p)[None, :]
-                                          - k * grid[:, None] * np.cos(th)[None, :])).sum(1)
-        return float(grid[int(np.argmax(sc))])
-
     yy = np.repeat(np.arange(H)[:, None], W, axis=1)
     thy = np.arctan((H * 0.5 - yy) / f)
     z_ground = np.where(thy < -1e-4, eye_h / np.maximum(-np.tan(thy), 1e-9), np.inf)
-    rows = {"фовея, сведения нет": [], "периферия (грубо)": [],
+
+    def fovea(sight):
+        return float(np.nanmedian(sight.disparity[:2]))
+
+    rows = {"фовея, сведения нет": [], "периферия — СОПЕРНИК": [],
             "СВЕДЁННОЕ чтение": [], "плоскость земли": []}
     truth = []
+    hold, prev = {}, None
     for t in np.linspace(0, len(L) - 1, n).astype(int):
-        fr = eye.frames(np.asarray(L[t]), np.asarray(R[t]), FOV)
-        cx, cy, sg, oi, _, _, _, _ = eye._grid((H, W), FOV, (0.0, 0.0))
-        s0 = eye.look(fr)
-        dep = np.asarray(D[t])
-        ok = (dep > 4.0) & (dep < 45.0)
-        if hard:
-            ok &= (np.abs(dep - z_ground) / dep > 0.25)
-        ys, xs = np.where(ok[H // 6: H * 5 // 6, W // 6: W * 5 // 6])
-        if ys.size < 6:
-            continue
-        for j in np.linspace(0, ys.size - 1, 6).astype(int):
-            px, py = int(xs[j] + W // 6), int(ys[j] + H // 6)
-            truth.append(f * BASELINE_REF_M / float(dep[py, px]))
-            gx, gy = np.arctan((px - W * 0.5) / f), np.arctan((H * 0.5 - py) / f)
-            d = np.hypot(cx - px, cy - py)
-            r, sp = np.unravel_index(int(np.argmin(d)), d.shape)
-            coarse = cell(s0, r, sp, sg)
-            s1 = eye.look(fr, gaze=(gx, gy))
-            _, _, sg1, _, _, _, _, _ = eye._grid((H, W), FOV, (gx, gy))
-            rows["фовея, сведения нет"].append(
-                float(np.median([cell(s1, rr, ss, sg1) for rr in (0, 1) for ss in range(8)])))
-            v = np.arctan(coarse / f)
-            s2 = eye.look(fr, gaze=(gx, gy), verge=v)
-            res = float(np.median([cell(s2, rr, ss, sg1) for rr in (0, 1) for ss in range(8)]))
-            rows["периферия (грубо)"].append(coarse)
-            rows["СВЕДЁННОЕ чтение"].append(f * np.tan(v) + res)
+        left = np.asarray(L[t])
+        fr = eye.frames(left, np.asarray(R[t]), FOV)
+        pre = eye.look(fr)                                   # предсаккадная периферия — одна на кадр
+        # ⊙ ВЫБИРАЕТ ТОТ ЖЕ ОРГАН, ЧТО И В ТРАКТЕ, — со своим торможением возврата и удержанием.
+        # Своего скана судья не заводит: у кого две реализации выбора, у того две правды о том, куда
+        # глаз смотрит.
+        fixations = saccade(left, lambda *_a: (None, 0.0, None), n_fixations=6,
+                            prev=prev, hold=hold, sight=pre)
+        prev = pre
+        for fx in fixations:
+            px, py = int(fx["pos"][0]), int(fx["pos"][1])
+            px, py = min(max(px, 0), W - 1), min(max(py, 0), H - 1)
+            dep = float(D[t][py, px])
+            if not (4.0 < dep < 45.0):
+                continue
+            if hard and abs(dep - z_ground[py, px]) / dep <= 0.25:
+                continue
+            g = (float(np.arctan((px - W * 0.5) / f)), float(np.arctan((H * 0.5 - py) / f)))
+            truth.append(f * BASELINE_REF_M / dep)
+            rows["фовея, сведения нет"].append(fovea(eye.look(fr, gaze=g)))
+            rows["периферия — СОПЕРНИК"].append(f * np.tan(pre.verge_for(g)))
+            rows["СВЕДЁННОЕ чтение"].append(fovea(eye.fixate(fr, gaze=g, prior=pre)))
             rows["плоскость земли"].append(f * BASELINE_REF_M / float(z_ground[py, px])
                                            if np.isfinite(z_ground[py, px]) else np.nan)
     truth = np.asarray(truth)
     out = {"n": int(truth.size), "hard": hard,
-           "спред истины px": round(float(truth.std()), 2), "методы": {}}
+           "спред истины px": round(float(truth.std()), 2) if truth.size else 0.0, "методы": {}}
     for k, v in rows.items():
         a = np.asarray(v, dtype=float)
-        m = np.isfinite(a)
+        m = np.isfinite(a) & np.isfinite(truth)
         if m.sum() < 5:
             continue
         e = np.abs(a[m] - truth[m])
@@ -376,6 +369,34 @@ def wired(n_read: int = 2, old: bool = False) -> dict:
             "visual_slot": rt.CORTICAL_VISUAL_SLOTS}
 
 
+def wired_stereo(n: int = 6) -> dict:
+    """ДОХОДИТ ЛИ ВТОРОЙ ГЛАЗ ДО ПОТРЕБИТЕЛЯ — на живой стереопаре, через `feed_visual_field`.
+
+    ⚠⚠ Спрашивается не «умеет ли орган», а «СОВЕРШАЕТСЯ ЛИ АКТ». `Eye.frames` во всём проде звался
+    один раз и всегда БЕЗ правого кадра: биение было `None` по построению, а `verge` писался
+    постоянным нулём — акт, который никогда не совершался. Гейт красен, пока сведение не приходит
+    в моторный слот и дальность фиксации не ложится на ось z карты мест."""
+    from api.runtime import Runtime
+    L = np.load("media/carla_truth/frames.npy", mmap_mode="r")
+    R = np.load("media/carla_truth/frames_right.npy", mmap_mode="r")
+    rt = Runtime()
+    verges, depths, felt = [], [], []
+    for i in np.linspace(0, len(L) - 1, n).astype(int):
+        res = rt.feed_visual_field(np.asarray(L[i]), n_fixations=3, frame_right=np.asarray(R[i]))
+        for f in res.get("fixations", []):
+            verges.append(float(f.get("verge") or 0.0))
+            d = f.get("depth_px")
+            depths.append(float("nan") if d is None else float(d))
+        felt.append(float((getattr(rt, "_motor_acts", {}) or {}).get("verge", 0.0)))
+    a, d = np.asarray(verges), np.asarray(depths)
+    return {"фиксаций": int(a.size),
+            "сведение ненулевое": float((np.abs(a) > 1e-9).mean()),
+            "размах сведения (доля предела)": round(float(a.max() - a.min()), 3),
+            "дальность вынута": float(np.isfinite(d).mean()),
+            "медиана дальности, px": round(float(np.nanmedian(d)), 2),
+            "дошло до моторного слота": float((np.abs(np.asarray(felt)) > 1e-9).mean())}
+
+
 def wired_scan(n_read: int = 2) -> dict:
     """ТРАКТ, КОГДА ВЕЩЬ НЕ В ЦЕНТРЕ. Учим 33 буквы центрированными карточками через `feed_image`,
     затем ту же букву кладём в случайное место кадра и читаем ДВАЖДЫ: со взглядом туда и без него.
@@ -445,6 +466,11 @@ def main():
     ws = wired_scan()
     print("  вещь НЕ В ЦЕНТРЕ (до ±30% кадра), тот же тракт:")
     print(f"    со взглядом туда: {ws['gaze']:.1%}   без взгляда: {ws['straight']:.1%}   из {ws['n']}")
+    print("-" * 78)
+    st = wired_stereo()
+    print("ВТОРОЙ ГЛАЗ В ТРАКТЕ — живая пара через feed_visual_field")
+    for k, v in st.items():
+        print(f"  {k:<32}{v}")
     print("=" * 78)
 
 

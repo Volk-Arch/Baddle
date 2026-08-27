@@ -165,7 +165,6 @@ class DriveRun(_RunBase):
         # ⊗ `thick_every` снят вместе с последним расписанием у зовущего.
         self.thin_dt = float(thin_dt) if thin_dt else None
         self.duration_s = float(duration_s) if duration_s else None
-        self._reverse_left = 0.0     # world-u still to back out of a dead-end (0 = driving forward)
 
 
     def _retina_h(self) -> int:
@@ -197,68 +196,49 @@ class DriveRun(_RunBase):
                 if self.duration_s is not None and self.sim_time >= self.duration_s:
                     break
                 t0 = time.perf_counter()
-                # REVERSE RÉGIME — forward is a geometric dead-end (block=geometry: a wall, not a red).
-                # Igor: you can't look both ways at once, so build the exit target from ONE look behind,
-                # back to it, THEN face forward again. No forward/rear oscillation: while backing we read
-                # the REAR field (where I'm going) and only re-check forward once the target is reached.
-                vs = getattr(self.rt, "_video_stream", None)
-                fld = getattr(vs, "_last_field", None) if vs is not None else None
-                block = getattr(fld, "block", "none") if fld is not None else "none"
-                # enter only on a real dead-end: geometry ahead AND actually pinned (speed died). A
-                # transient geometry read mid-corner (the road swinging away) isn't a wall — the car is
-                # still MOVING through it; a wall stops you. So «blocked AND stopped» = time to reverse.
-                stalled = abs(self.world.speed) < 0.12
-                # ⊗ ЗАДНИЙ ХОД СНЯТ ВМЕСТЕ СО СВОИМ ПОЛЕМ (08-27). `_plan_reverse` строил ВТОРОЕ
-                #   поле по второму пути; поля доступности внутри зрения больше нет, и вопрос
-                #   «свободно ли позади» задать нечем. Он вернётся этажом ВОЖДЕНИЯ, из вопросов к
-                #   Ψ, — а пустой сосуд, отдающий ноль с видом ответа, дом держать не даёт.
-                if self._reverse_left > 0.0:
-                    frame = self.world.render(back=True)             # eye turned around while backing
-                    self.world.step(step_dt, steer=steer, throttle=0.0, reverse=True)
-                    self._reverse_left -= abs(self.world.speed) * step_dt * 2.6
-                    self.world.take_hits()                           # drain the latch (no forward crash while backing)
-                    trace = self.rt.feed_video_frame(
-                        frame, semantic=self.world.semantic_back, depth_law=self.world.depth_law(),
-                        skip_recall=True, dt=step_dt)
-                    m = trace.get("motor") or {}
-                    steer = float(m.get("steer", 0.0)); throttle = 0.0   # the rear field steers the retreat
-                else:
-                    # eyes mode: right eye first, so frame_hi/self.depth end up as the LEFT eye's after
-                    # the second render; depth is then EARNED by the organ on the thick tick (held
-                    # between — the real camera's cadence). Default: ground-truth depth EVERY tick (thin
-                    # included) — it rides the render for free, and the collision reflex is a thin-tick
-                    # citizen: it must see CURRENT depth while an obstacle closes.
-                    # ⊙ ВЗГЛЯД — ТРЕТИЙ АКТ, наравне с рулём и педалью, и исполняется ДО шага мира:
-                    # поза применяется сразу, а картинка приходит со следующим рендером.
-                    # ⊙ Стойка головы — ЧЕТВЁРТЫЙ, тем же порядком: она даёт БАЗУ следующей паре мигов.
-                    self.world.look(look, 0.0)
-                    self.world.sway(sway)
-                    self.world.step(step_dt, steer=steer, throttle=throttle)
-                    # ⊗ РАСПИСАНИЕ У ЗОВУЩЕГО СНЯТО. Второй глаз шёл `if (self.eyes and thick)` —
-                    # то же удержание, что держали пробы: осмысленное, пока тракту ГОВОРИЛИ `thin`,
-                    # и вредное с 08-26, когда он решает достаточностью и просит мерить почти
-                    # всегда. Пара глаз — анатомия, а не бюджет: она подаётся КАЖДЫЙ тик.
-                    right = self.world.render_right() if self.eyes else None
-                    frame = self.world.render()
-                    # ⊙ ПЕРИФЕРИЯ ДОХОДИТ ДО ТРАКТА. Была построена, включалась одной пробой и в
-                    # прод не подавалась вовсе — механизм есть, путь до него не доходит.
-                    _wide = (self.world.render_wide()[0]
-                             if float(getattr(self.world, "wide_deg", 0.0)) > 0.0 else None)
-                    crashed, crash_speed, crash_kinds = self.world.take_hits()
-                    trace = self.rt.feed_video_frame(
-                        frame, frame_right=right,     # the sandbox teacher layer (real camera: None)        # знаки/навигатор — дорога за пределами взгляда
-                        depth_law=self.world.depth_law(),  # sensor contract (nearness law + design pace)
-                        frame_wide=_wide,
-                        wide_law=(self.world.wide_law() if _wide is not None else None),
-                        crashed=crashed, crash_speed=crash_speed,
-                        crash_kinds=crash_kinds,
-                        offroad=bool(getattr(self.world, "offroad", False)),  # УРОВЕНЬ, не удар
-                        skip_recall=True, dt=step_dt)
-                    m = trace.get("motor") or {}
-                    steer = float(m.get("steer", 0.0))
-                    throttle = float(m.get("throttle", 0.0))
-                    look = float(m.get("look", 0.0))
-                    sway = float(m.get("sway", 0.0))
+                # ⊗⊗⊗⊗ ЗАДНИЙ ХОД СНЕСЁН ЦЕЛИКОМ, И СНЕСЁН ПО СВОЕЙ ЖЕ ЗАПИСИ. Он входил по
+                # `_last_field.block == "geometry"`, а `_last_field` не производит НИКТО с 08-25:
+                # `block` был «none» во всех кадрах, `_reverse_left` не становился больше нуля
+                # никогда, и вся ветвь — рендер назад, задняя тяга, рулёж задним полем — не
+                # исполнялась ни разу. Здесь же лежали `block` и `stalled`, которые НИКТО не читал
+                # даже внутри мертвеца. ⊘ Вопрос «свободно ли позади» вернётся этажом ВОЖДЕНИЯ,
+                # вместе с полем проходимости из мод глаза; пустой сосуд с видом ответа дом не держит.
+                # eyes mode: right eye first, so frame_hi/self.depth end up as the LEFT eye's after
+                # the second render; depth is then EARNED by the organ on the thick tick (held
+                # between — the real camera's cadence). Default: ground-truth depth EVERY tick (thin
+                # included) — it rides the render for free, and the collision reflex is a thin-tick
+                # citizen: it must see CURRENT depth while an obstacle closes.
+                # ⊙ ВЗГЛЯД — ТРЕТИЙ АКТ, наравне с рулём и педалью, и исполняется ДО шага мира:
+                # поза применяется сразу, а картинка приходит со следующим рендером.
+                # ⊙ Стойка головы — ЧЕТВЁРТЫЙ, тем же порядком: она даёт БАЗУ следующей паре мигов.
+                self.world.look(look, 0.0)
+                self.world.sway(sway)
+                self.world.step(step_dt, steer=steer, throttle=throttle)
+                # ⊗ РАСПИСАНИЕ У ЗОВУЩЕГО СНЯТО. Второй глаз шёл `if (self.eyes and thick)` —
+                # то же удержание, что держали пробы: осмысленное, пока тракту ГОВОРИЛИ `thin`,
+                # и вредное с 08-26, когда он решает достаточностью и просит мерить почти
+                # всегда. Пара глаз — анатомия, а не бюджет: она подаётся КАЖДЫЙ тик.
+                right = self.world.render_right() if self.eyes else None
+                frame = self.world.render()
+                # ⊙ ПЕРИФЕРИЯ ДОХОДИТ ДО ТРАКТА. Была построена, включалась одной пробой и в
+                # прод не подавалась вовсе — механизм есть, путь до него не доходит.
+                _wide = (self.world.render_wide()[0]
+                         if float(getattr(self.world, "wide_deg", 0.0)) > 0.0 else None)
+                crashed, crash_speed, crash_kinds = self.world.take_hits()
+                trace = self.rt.feed_video_frame(
+                    frame, frame_right=right,     # the sandbox teacher layer (real camera: None)        # знаки/навигатор — дорога за пределами взгляда
+                    depth_law=self.world.depth_law(),  # sensor contract (nearness law + design pace)
+                    frame_wide=_wide,
+                    wide_law=(self.world.wide_law() if _wide is not None else None),
+                    crashed=crashed, crash_speed=crash_speed,
+                    crash_kinds=crash_kinds,
+                    offroad=bool(getattr(self.world, "offroad", False)),  # УРОВЕНЬ, не удар
+                    skip_recall=True, dt=step_dt)
+                m = trace.get("motor") or {}
+                steer = float(m.get("steer", 0.0))
+                throttle = float(m.get("throttle", 0.0))
+                look = float(m.get("look", 0.0))
+                sway = float(m.get("sway", 0.0))
                 self.motor = {"steer": steer, "throttle": throttle}
                 # the viewer streams the CRISP render (render_scale×) — the substrate's retina frame
                 # stays the small one; fovea coords are normalised, so the ring lands right anyway
@@ -311,7 +291,6 @@ class FreeRun(_RunBase):
         self._thin_gap_max = 0.0            # decaying max of thin-to-thin gaps — the decoupling proof
         self._parvo_thread: "threading.Thread | None" = None
         self._h = int(h)
-        self._reverse_left = 0.0            # world-u still to back out of a dead-end (ring path)
         # ── shared ring + the world process ──
         import json
         import secrets
@@ -465,54 +444,12 @@ class FreeRun(_RunBase):
                 m = trace.get("motor") or {}
                 steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
                 look = float(m.get("look", 0.0)); sway = float(m.get("sway", 0.0))
-                # REVERSE RÉGIME (ring path) — the same phased manoeuvre as in-process: enter when the
-                # field says geometry AND the car is pinned (speed died); back a bounded target reading
-                # the REAR frames the host now publishes; forward is only re-checked once done. speed
-                # rides the meta; while backing the rear field steers and the reverse law sets the pace.
-                speed = float(slot["meta"][S_SPEED])
-                block = getattr(getattr(getattr(self.rt, "_video_stream", None), "_last_field", None), "block", "none")
-                if self._reverse_left > 0.0:
-                    self._reverse_left -= abs(speed) * dt * 2.6      # world-u actually retreated
-                    # the target drains by DISTANCE — a body pinned front AND rear (the
-                    # courtyard clinch) can never walk it off and backed forever, throttle
-                    # nailed to 0 (CARLA probe 2026-07-09: 200s parked in reverse, field
-                    # flowing, pace ratchet at 1.0 behind the latch). Stalled time has its
-                    # own budget: abandon, cool off, let forward re-decide — re-arming is
-                    # cheap if the dead-end is real. The in-manoeuvre bar is LOWER than the
-                    # entry's pinned bar (0.12): the Chaos body takes ~2s to reach 2 m/s in
-                    # reverse and the budget was aborting honest launches — stalled means
-                    # NOT MOVING, not «slower than a third of cruise».
-                    if abs(speed) < 0.06:
-                        self._rev_stall = getattr(self, "_rev_stall", 0.0) + dt
-                        if self._rev_stall > 2.5:
-                            self._reverse_left = 0.0
-                            self._rev_cool_until = sim_t + 3.0
-                    else:
-                        self._rev_stall = 0.0
-                elif (block == "geometry" and abs(speed) < 0.12
-                      and sim_t >= getattr(self, "_rev_cool_until", 0.0)):
-                    # the retreat target is the GEOMETRY's own requirement, not a stopwatch or a
-                    # fixed length (Igor: «мерять длину разблокированного пути»): the body's arc
-                    # frees everything past a quarter turn (R_MIN_U), so back exactly the runway
-                    # the nose is missing — R_MIN_U minus the blocker's own distance, read from
-                    # the forward field at entry. A fixed 3.0 was ~2s of sandbox backing but ~9s
-                    # of the Chaos body's — half a block after the path had cleared.
-                    # ⊗⊗ ИМЯ БЫЛО НЕСУЩЕСТВУЮЩИМ: в модуле `R_MIN`, а здесь импортировался
-                    # `R_MIN_U` ⇒ задний ход упал бы `ImportError` в тот самый миг, когда он нужен.
-                    # ⊙⊙ Молчало потому, что второй дефект прячет первый: `block == "geometry"` требует
-                    # `tau ≥ BIG/2 = 5e8` при цене клетки сквозь массу 1e6 ⇒ нужно ~500 подряд,
-                    # и ветка не исполнялась НИ РАЗУ (мерено покадрово: `блок=none` во всех кадрах).
-                    # ⇒ мёртвый код не просто лежит — он ПРЯЧЕТ в себе следующий дефект.
-                    from process.affordance_field import R_MIN as _RMIN, _CZ as _CZu
-                    _fldr = getattr(getattr(self.rt, "_video_stream", None), "_last_field", None)
-                    _zblk = getattr(_fldr, "block_z", None)
-                    self._reverse_left = (max(2.0 * _CZu, _RMIN + 2.0 * _CZu - _zblk)
-                                          if _zblk is not None else _RMIN)
-                    self._rev_stall = 0.0
-                backing = self._reverse_left > 0.0
-                if backing:
-                    throttle = 0.0
-                self.ring.write_motor(steer, throttle, reverse=backing, look=look, sway=sway)   # ZOH — world holds it until the next
+                # ⊗⊗⊗⊗ ЗАДНИЙ ХОД КОЛЬЦЕВОГО ПУТИ СНЕСЁН ТЕМ ЖЕ ЗАМЕРОМ, ЧТО И ВНУТРИПРОЦЕССНЫЙ:
+                # вход по `_last_field.block == "geometry"`, а поля нет с 08-25 — ветвь не
+                # исполнялась ни разу, и внутри неё жил второй дефект (импорт несуществующего
+                # `R_MIN_U`, то есть `ImportError` ровно в тот миг, когда задний ход понадобится).
+                # Мёртвый код не просто лежит — он ПРЯЧЕТ в себе следующий дефект.
+                self.ring.write_motor(steer, throttle, look=look, sway=sway)   # ZOH — world holds it until the next
                 self.motor = {"steer": steer, "throttle": throttle}
                 fov = getattr(getattr(self.rt, "_video_stream", None), "_last_fovea", None)
                 if fov:                                  # the thin-owned gaze rides to the host painter

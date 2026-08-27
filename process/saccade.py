@@ -39,7 +39,8 @@ def _cell_of_pixel(shape, fov_deg: float = 90.0):
     return out
 
 
-def priority_map(frame: np.ndarray, prev: "np.ndarray | None" = None, win: "int | None" = None) -> np.ndarray:
+def priority_map(frame: np.ndarray, prev: "object | None" = None,
+                 sight: "object | None" = None) -> np.ndarray:
     """ЛАНДШАФТ, ПО КОТОРОМУ САККАДНОЕ ПОЛЕ ИЩЕТ СВОЙ ЕДИНСТВЕННЫЙ МИНИМУМ — из мод САМОГО ГЛАЗА.
 
     ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛА СМЕСЬ, ПОДОБРАННАЯ РУКОЙ: яркостный контраст ⊕ насыщенность ⊕ движение ⊕
@@ -52,18 +53,20 @@ def priority_map(frame: np.ndarray, prev: "np.ndarray | None" = None, win: "int 
     органа движения для этого не нужно, и центральный сдвиг не нужен тоже: он был подпоркой под
     равномерную сетчатку, а у лог-полярной центр и так подробнее краёв по построению.
     ⊙ Карта отдаётся В ПИКСЕЛЯХ, потому что ею живут `hold_gaze`, тяга ожидания и торможение
-    возврата; перевод — точный обратный ход сетчатки (`_cell_of_pixel`)."""
+    возврата; перевод — точный обратный ход сетчатки (`_cell_of_pixel`).
+    ⊗⊗ И ВЗГЛЯД СЮДА ТЕПЕРЬ ПРИНОСЯТ, А НЕ ВЫВОДЯТ ЗАНОВО. Здесь стояло `eye.look(кадр)` ДВАЖДЫ —
+    раз на энергию, раз на биение, — и каждый звал разложение источника с нуля: четыре разложения
+    кадра на тик там, где физика требует одного. `sight`/`prev` — уже снятые взгляды этого и
+    прошлого кадра; их же берёт сведение как предсаккадную периферию."""
     from adapters.eye import default_eye
     a = np.asarray(frame)
     if a.ndim < 2:
         return np.zeros((1, 1))
-    eye = default_eye()
-    sal = eye.look(a).salience.astype(float)
-    if prev is not None:
-        pv = np.asarray(prev)
-        if pv.shape[:2] == a.shape[:2]:
-            zt, zp = eye.look(a).z, eye.look(pv).z
-            sal = sal + np.abs(zt * np.conj(zp)).sum(axis=2)     # биение во времени = движение
+    s_now = sight if sight is not None else default_eye().look(a)
+    sal = s_now.salience.astype(float)
+    if (prev is not None and getattr(prev, "z", None) is not None
+            and prev.z.shape == s_now.z.shape):
+        sal = sal + np.abs(s_now.z * np.conj(prev.z)).sum(axis=2)   # биение во времени = движение
     r, sp = _cell_of_pixel(a.shape[:2])
     m = sal[r, sp]
     lo, hi = float(m.min()), float(m.max())
@@ -116,18 +119,19 @@ def hold_gaze(prio: np.ndarray, state: dict) -> "tuple[float, float]":
 
 
 def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
-            prev: "np.ndarray | None" = None,
+            prev: "object | None" = None,
             fovea_px: "tuple[int, int]" = (79, 102),
             bias: "tuple[float, float, float] | None" = None,
             hold: "dict | None" = None,
-            gaze: "tuple[float, float] | None" = None):
+            gaze: "tuple[float, float] | None" = None,
+            sight: "object | None" = None):
     """Jump the fovea across the priority map; foveate (recognise) each fixation;
     inhibit-of-return."""
     a = np.asarray(frame)
     H, W = a.shape[:2]
     fh, fw = max(1, min(int(fovea_px[0]), H)), max(1, min(int(fovea_px[1]), W))
     _chooses = gaze is None or int(n_fixations) > 1
-    prio = priority_map(a, prev) if _chooses else None
+    prio = priority_map(a, prev, sight) if _chooses else None
     ph, pw = (prio.shape[0], prio.shape[1]) if prio is not None else (H, W)
     if bias is not None and prio is not None:
         bx, by, bstr = float(bias[0]), float(bias[1]), max(0.0, float(bias[2]))
