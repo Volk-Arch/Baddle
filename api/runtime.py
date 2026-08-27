@@ -569,7 +569,10 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         from adapters.phase_cochlear import CochlearPhaseAdapter
         from adapters.phase_belief import BELIEF_DIM
         from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
-        from adapters.phase_visual import default_adapter, VISUAL_DIM
+        from adapters.phase_visual import default_adapter
+        # ⊙ ШИРИНУ СЛОТА ОБЪЯВЛЯЕТ ТОТ, КТО ЕГО ПИШЕТ. Она бралась у `phase_visual`, а пишет слот
+        # ГЛАЗ — совпадали они случайно (24 и 24), и первая же правка сетчатки развела бы их молча.
+        from adapters.eye import SLOT_DIM as VISUAL_DIM
         from adapters.phase_chromatic import ChromaticPhaseAdapter
         from adapters.eye import CHROMA_DIM as CHROMATIC_DIM
         from adapters.vestibular import VESTIBULAR_DIM
