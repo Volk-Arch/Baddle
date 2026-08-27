@@ -30,6 +30,24 @@ _SEPARATION_MIN_CONCEPTS = 3
 # …and the comparison is answered on at most this many prototypes: it is a mean over pairs, which a
 # sample estimates, while comparing all of them is O(V²) on every single grounded word.
 _SEPARATION_SAMPLE = 24
+# …of which this many are asked the HELD-VIEW question. It is a mean too, and every held view costs
+# two projections, while learning pays this on every grounded word.
+_SEPARATION_HELD = 12
+
+
+def _margin(own: float, other) -> float:
+    """ЗАПАС ДО БЛИЖАЙШЕГО ЧУЖОГО, В ЕДИНИЦАХ СОБСТВЕННОГО РАЗБРОСА ЧУЖИХ.
+
+    ⚠ Обе половины сделки разделителя мерились в АБСОЛЮТНЫХ косинусах — и они несоизмеримы:
+    выигрыш считается по одной популяции (другой вид против всех ям), цена по другой (смесь против
+    всех, кроме родителей), у популяций разные масштабы, и вычитание одного из другого сравнивало
+    яблоки с грушами. Разделитель вдобавок жмёт ВСЕ косинусы разом, так что абсолютный запас падает
+    даже там, где порядок улучшился. Деление на разброс чужих снимает обе беды сразу — и это та же
+    безразмерность, которой судит сам `recognize` (медиана ⊕ MAD чужих)."""
+    o = np.asarray(other, dtype=float)
+    if o.size == 0:
+        return float(own) + 1.0
+    return float((own - o.max()) / (o.std() + 1e-9))
 
 
 def _unit(feature) -> np.ndarray:
@@ -58,6 +76,10 @@ class VisionConcepts:
         self._dg = DentateGyrus(seed=self._seed)
         self._separate = False    # decided per concept set by `_separation_helps`
         self._proto: dict[str, np.ndarray] = {}   # word → running-mean feature (prototype, for re-plant)
+        # ⊙ САМЫЙ СВЕЖИЙ ВИД вещи, НЕ смешанный в прототип, — и держится он ровно затем, чтобы гейт
+        # разделителя мог спросить то, чем живёт потребитель: доходит ли ДРУГОЙ вид той же вещи до
+        # своей ямы. Кладётся со второго знакомства: у первого «прототип» и «вид» — одно и то же.
+        self._last: dict[str, np.ndarray] = {}
         self._planted: dict[str, tuple] = {}      # word → (phases, depth) currently dug into W — so one can be re-dug
         self._n: dict[str, int] = {}              # times grounded (confidence)
         self._edges: dict[tuple, float] = {}      # (from, to) → weight — causal followed_by between concepts
@@ -75,6 +97,7 @@ class VisionConcepts:
             self._proto[w] = f.copy()
             self._n[w] = 1
         else:
+            self._last[w] = f.copy()      # ⊙ вид записан ДО смешивания — прототип ещё не сдвинут к нему
             self._proto[w] = _unit((1.0 - self.lr) * self._proto[w] + self.lr * f)
             self._n[w] += 1
         # ⊙⊙ ONE CONCEPT MOVED, SO ONE WELL IS RE-DUG — not the whole field. Learning re-planted every
@@ -102,6 +125,7 @@ class VisionConcepts:
         """
         if self._proto and next(iter(self._proto.values())).size != int(width):
             self._proto, self._n, self._planted, self._edges = {}, {}, {}, {}
+            self._last = {}
             self._bc = BeliefCore(n_units=self._n_units, seed=self._seed)
             self._separate = False
 
@@ -146,15 +170,23 @@ class VisionConcepts:
         and end-to-end word reading to 1/3 from 3/3; the guard restores all three.
 
         And past the guard it still has to ASK, per replant, because the answer keeps changing as a
-        set fills: on the live letter organ the comparison says no on 70 of 260 replants, and taking
-        it out — separating unconditionally once mature — breaks reading and drawing again. The
-        criterion is a COMPARISON, never a bar: project the prototypes both ways, keep whichever
-        leaves the concepts further apart.
+        set fills. The criterion is a COMPARISON, never a bar.
 
         ⚠ I claimed once that a mature letter organ is simply indifferent and cut this back to the
         guard alone. Two probes went red. The A/B that suggested it compared «rule» against «forced
         off» and found them equal — which says the rule's ANSWER was often no, not that the question
         was idle. Equal outcomes do not mean an idle mechanism.
+
+        ⭐⭐⭐ И ПЕРВЫЙ ЧЛЕН СРАВНЕНИЯ СПРАШИВАЛ НЕ ТО (08-27). Он мерил, дальше ли РАЗВЕДЕНЫ
+        ПРОТОТИПЫ ДРУГ ОТ ДРУГА — а разделитель их разводит по устройству, поэтому член почти всегда
+        голосовал «за». Чего он не спрашивал никогда: доходит ли ДРУГОЙ ВИД той же вещи до своей
+        ямы. Это разные вещи, и вторая — единственная, которой живёт потребитель: разделение
+        одновременно РАЗВОДИТ ямы и СУЖАЕТ их, и за узость платит новый вид, которого в сравнении
+        не было.
+        Мерено на четырёх семьях (`scripts/separator_probe.py`, учим двумя видами, спрашиваем
+        третьим): правильный ответ РАЗНЫЙ у каждой — глаз 72.7% без против 57.6% с, буквы банка
+        21.2 против 24.2, виды сцены 16.7 против 33.3, те же виды при вдвое большей загрузке
+        6.2 против 2.1. Прежний критерий угадывал 1 из 4. Механизм не праздный — вопрос был не тот.
         """
         if len(self._proto) < _SEPARATION_MIN_CONCEPTS:
             return False
@@ -167,18 +199,28 @@ class VisionConcepts:
         if len(keys) > _SEPARATION_SAMPLE:      # an EVEN stride, not a draw: a sample that re-rolls
             step = len(keys) / float(_SEPARATION_SAMPLE)   # every time would make the answer flicker,
             keys = [keys[int(i * step)] for i in range(_SEPARATION_SAMPLE)]   # and each flip rebuilds
-        protos = [self._proto[k] for k in keys]
 
-        def spread(fn) -> float:
-            ph = [self._bc._project(fn(p)) for p in protos]
-            r = [float(np.cos(ph[i] - ph[j]).mean())
-                 for i in range(len(ph)) for j in range(i + 1, len(ph))]
-            return float(np.mean(r))          # lower = concepts further apart = easier to tell apart
+        def _wells(fn) -> dict:
+            return {k: self._bc._project(fn(self._proto[k])) for k in keys}
 
-        # ⊙⊙⊙ …И ЧЕГО РАЗДЕЛЕНИЕ СТОИТ ТОМУ, ЧТО ЛЕЖИТ МЕЖДУ. The comparison above asks ONE question —
-        # «are the KNOWN concepts further apart» — and separation always wins it once a set fills,
-        # because that is what a separator does. What it never asked is what happens to an input
-        # BETWEEN two knowns, and that is exactly the case the top-down prior exists to rescue.
+        def hold_margin(fn):
+            """ДОХОДИТ ЛИ ДРУГОЙ ВИД ТОЙ ЖЕ ВЕЩИ ДО СВОЕЙ ЯМЫ — вопрос, которым живёт потребитель.
+            Свой минус лучший чужой, в тех же косинусах, что и цена ниже. None, когда второго вида
+            организм ещё не видел: тогда свидетельства в пользу дорогой операции просто нет."""
+            ph = _wells(fn)
+            out = []
+            for k in keys[:_SEPARATION_HELD]:
+                v = self._last.get(k)
+                if v is None:
+                    continue
+                q = self._bc._project(fn(v))
+                sims = {kk: float(np.cos(q - w).mean()) for kk, w in ph.items()}
+                out.append(_margin(sims[k], [t for kk, t in sims.items() if kk != k]))
+            return float(np.mean(out)) if out else None
+
+        # ⊙⊙⊙ …И ЧЕГО РАЗДЕЛЕНИЕ СТОИТ ТОМУ, ЧТО ЛЕЖИТ МЕЖДУ — вторая половина той же сделки, в той
+        # же валюте. Вход МЕЖДУ двумя знакомыми есть ровно тот случай, ради которого существует
+        # нисходящий приор.
         # Measured on this organ: a blend sitting at 0.709/0.705 from its two parents and 0.245 from
         # the nearest stranger projects, once the separator is on, to 0.102/0.102 against 0.102 — the
         # margin is GONE, the settle names an unrelated concept, and priming has nothing left to tip
@@ -187,20 +229,21 @@ class VisionConcepts:
         # comparison — no bar: separation is kept when what it buys among the knowns exceeds what it
         # costs the in-betweens.
         def blend_margin(fn) -> float:
-            ph = {k: self._bc._project(fn(self._proto[k])) for k in keys}
+            ph = _wells(fn)
             out = []
             for i in range(0, len(keys) - 1, 2):          # непересекающиеся пары — каждый прототип раз
                 a_k, b_k = keys[i], keys[i + 1]
                 mid = _unit(self._proto[a_k] + self._proto[b_k])
                 mp = self._bc._project(fn(mid))
                 sims = {k: float(np.cos(mp - v).mean()) for k, v in ph.items()}
-                parents = min(sims[a_k], sims[b_k])
-                others = [s for k, s in sims.items() if k not in (a_k, b_k)]
-                out.append(parents - (max(others) if others else -1.0))
+                out.append(_margin(min(sims[a_k], sims[b_k]),
+                                   [s for k, s in sims.items() if k not in (a_k, b_k)]))
             return float(np.mean(out)) if out else 0.0
 
-        _plain, _sep = spread(lambda p: p), spread(self._dg)
-        _gain = _plain - _sep                              # + = разделитель развёл знакомых лучше
+        _plain, _sep = hold_margin(lambda p: p), hold_margin(self._dg)
+        if _plain is None or _sep is None:
+            return False                                   # свидетельства нет — дорогое не делается
+        _gain = _sep - _plain                              # + = другой вид стал доходить до своей ямы
         _cost = blend_margin(lambda p: p) - blend_margin(self._dg)   # + = смесь потеряла своих родителей
         return _gain > _cost
 
@@ -297,6 +340,9 @@ class VisionConcepts:
             "proto": {w: [round(float(v), 5) for v in p] for w, p in self._proto.items()},
             "n": {w: int(c) for w, c in self._n.items()},
             "edges": [[a, b, float(wt)] for (a, b), wt in self._edges.items()],
+            # ⊙ Хранится ОТВЕТ, а не свидетельство: держанные виды — вдвое больше прототипов на
+            # диске ради числа, которое орган пере-решит, как только увидит вещь снова.
+            "separate": bool(self._separate),
         }
 
     @classmethod
@@ -307,5 +353,6 @@ class VisionConcepts:
         obj._proto = {w: np.asarray(p, dtype=float) for w, p in (d.get("proto") or {}).items()}
         obj._n = {w: int(c) for w, c in (d.get("n") or {}).items()}
         obj._edges = {(a, b): float(wt) for a, b, wt in (d.get("edges") or [])}
-        obj._replant()                      # the field is grown back from the prototypes, not stored
+        obj._replant(separate=d.get("separate"))   # the field is grown back from the prototypes,
+        #                                            not stored; the separator's ANSWER is
         return obj
