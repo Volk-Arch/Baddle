@@ -7,90 +7,80 @@
 from __future__ import annotations
 
 import numpy as np
-from scipy.ndimage import uniform_filter
 
 
-def _luminance(frame: np.ndarray) -> np.ndarray:
-    a = np.asarray(frame, dtype=float)
-    if a.ndim == 3:
-        a = a[..., 0] * 0.299 + a[..., 1] * 0.587 + a[..., 2] * 0.114
-    return a
+_PRIO_GEOM: dict = {}
 
 
-def _saturation(frame: np.ndarray) -> np.ndarray:
-    a = np.asarray(frame, dtype=float)
-    if a.ndim != 3 or a.shape[2] < 3:
-        return np.zeros(a.shape[:2])
-    r, g, b = a[..., 0], a[..., 1], a[..., 2]
-    return np.sqrt((r - g) ** 2 + (0.5 * (r + g) - b) ** 2)   # |colour opponency|
+def _cell_of_pixel(shape, fov_deg: float = 90.0):
+    """ОБРАТНАЯ СЕТЧАТКА: какой клетке принадлежит каждый пиксель. Кэш по форме кадра.
+
+    Это точный обратный ход `Eye._grid`, а не приближение: угол пикселя берётся тем же фокусом,
+    кольцо — теми же границами `θ(u) = thf·(e^{uk} − 1)`, спица — тем же шагом меридиана."""
+    h, w = int(shape[0]), int(shape[1])
+    hit = _PRIO_GEOM.get((h, w, round(float(fov_deg), 3)))
+    if hit is not None:
+        return hit
+    from adapters.eye import default_eye, SPOKES
+    eye = default_eye()
+    half = np.radians(float(fov_deg)) * 0.5
+    f = (w * 0.5) / np.tan(half)
+    _, edge = eye._angles(half)
+    yy, xx = np.mgrid[0:h, 0:w]
+    tx = np.arctan((xx - w * 0.5) / f)
+    ty = np.arctan((h * 0.5 - yy) / f)
+    ecc = np.hypot(tx, ty)
+    ang = np.arctan2(ty, tx) % (2 * np.pi)
+    r = np.clip(np.searchsorted(edge, ecc) - 1, 0, eye.rings - 1)
+    sp = (np.round(ang / (2 * np.pi / SPOKES)).astype(int)) % SPOKES
+    out = (r, sp)
+    if len(_PRIO_GEOM) < 8:
+        _PRIO_GEOM[(h, w, round(float(fov_deg), 3))] = out
+    return out
 
 
-def _norm(m: np.ndarray) -> np.ndarray:
-    m = np.asarray(m, dtype=float)
+def priority_map(frame: np.ndarray, prev: "np.ndarray | None" = None, win: "int | None" = None) -> np.ndarray:
+    """ЛАНДШАФТ, ПО КОТОРОМУ САККАДНОЕ ПОЛЕ ИЩЕТ СВОЙ ЕДИНСТВЕННЫЙ МИНИМУМ — из мод САМОГО ГЛАЗА.
+
+    ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛА СМЕСЬ, ПОДОБРАННАЯ РУКОЙ: яркостный контраст ⊕ насыщенность ⊕ движение ⊕
+    центральный сдвиг, каждое нормировалось «чтобы никто не давил», и ни одна из четырёх величин не
+    принадлежала органу зрения. Это ровно тот класс, ради снятия которого глаз и переписан: четыре
+    именованные вещи вместо одного отношения.
+    ⊙ Салиентность есть СОБСТВЕННАЯ энергия клетки (Σ|z| по ориентациям) — та самая, которой глаз
+    отвечает на всё остальное. Цвет входит сам: оппонентность лежит на тех же клетках.
+    ⊙ ДВИЖЕНИЕ — то же БИЕНИЕ, что и у пары глаз, только во ВРЕМЕНИ: `z(t)·conj(z(t−1))`. Отдельного
+    органа движения для этого не нужно, и центральный сдвиг не нужен тоже: он был подпоркой под
+    равномерную сетчатку, а у лог-полярной центр и так подробнее краёв по построению.
+    ⊙ Карта отдаётся В ПИКСЕЛЯХ, потому что ею живут `hold_gaze`, тяга ожидания и торможение
+    возврата; перевод — точный обратный ход сетчатки (`_cell_of_pixel`)."""
+    from adapters.eye import default_eye
+    a = np.asarray(frame)
+    if a.ndim < 2:
+        return np.zeros((1, 1))
+    eye = default_eye()
+    sal = eye.look(a).salience.astype(float)
+    if prev is not None:
+        pv = np.asarray(prev)
+        if pv.shape[:2] == a.shape[:2]:
+            zt, zp = eye.look(a).z, eye.look(pv).z
+            sal = sal + np.abs(zt * np.conj(zp)).sum(axis=2)     # биение во времени = движение
+    r, sp = _cell_of_pixel(a.shape[:2])
+    m = sal[r, sp]
     lo, hi = float(m.min()), float(m.max())
     return (m - lo) / (hi - lo) if hi > lo else np.zeros_like(m)
 
 
-_CENTRE_BIAS: dict = {}                                # soft-Gaussian centre weight per frame shape (frame-independent)
-
-
-def _centre_bias(H: int, W: int) -> np.ndarray:
-    c = _CENTRE_BIAS.get((H, W))
-    if c is None:
-        yy, xx = np.mgrid[0:H, 0:W]
-        c = np.exp(-(((yy - H / 2) / (H * 0.4)) ** 2 + ((xx - W / 2) / (W * 0.4)) ** 2))
-        _CENTRE_BIAS[(H, W)] = c
-    return c
-
-
-def priority_map(frame: np.ndarray, prev: "np.ndarray | None" = None, win: "int | None" = None) -> np.ndarray:
-    """Bottom-up attention field: local contrast (edges) + colour saturation + motion (if a prev
-    frame is given) + a central bias. Each normalised so none dominates by raw scale. This is the
-    cold-start map — WHERE the fovea is drawn before anything is recognised."""
-    from adapters.phase_visual import (px as _px, box_filter as _box, _resolve_device,
-                                       field as _field, retina_w as _rw)
-    import torch
-    _pre = np.ndim(frame) >= 2 and np.shape(frame)[1] < 0.75 * _rw()   # кроп/патч — поле не трогает
-    frame = _field(frame)
-    prev = _field(prev) if prev is not None else None
-    if win is None and not _pre:
-        win = 9                                      # опорная сетка: окно в её собственных пикселях
-    win = _px(9, odd=True) if win is None else int(win)
-    L = _luminance(frame)
-    if L.max() > 1.0:
-        L = L / 255.0
-    sat = _saturation(frame / 255.0 if np.asarray(frame).max() > 1.0 else frame)
-    mot = None
-    if prev is not None:
-        pL = _luminance(prev)
-        if pL.shape == L.shape:
-            mot = np.abs(L - (pL / 255.0 if pL.max() > 1.0 else pL))
-    layers = [L * L, L, sat] + ([mot] if mot is not None else [])
-    _t = torch.as_tensor(np.stack(layers), dtype=torch.float32, device=_resolve_device())
-    _f = _box(_t, win).cpu().numpy()
-    contrast = np.sqrt(np.maximum(_f[0] - _f[1] ** 2, 0.0))
-    colour = _f[2]
-    sal = _norm(contrast) + _norm(colour)
-    if mot is not None:
-        sal = sal + _norm(_f[3])
-    # central bias — the object of interest tends toward the centre of gaze (a soft Gaussian, cached per shape)
-    return _norm(sal) * (0.4 + 0.6 * _centre_bias(*L.shape))  # centre-weighted, never fully zero
-
-
-#: ⭐ ФОВЕЯ ОБЪЯВЛЕНА УГЛОМ — она СВОЙСТВО ГЛАЗА, а не сетки источника (08-26). Прежде стояло
-#: `FOVEA_PX = (79, 102)`, кроп в пикселях ИСТОЧНИКА, и оттого угловой размер густого центра был
-#: РАЗНЫМ у каждого спрашивающего: 4.41° на источнике 1024, **17.15° на сетке поля 256, 29.36° на
-#: 64**, и вдвое у́же (2.21°) при камере 2048. Глаз, у которого фовея зависит от того, какую камеру
-#: воткнули, не глаз. Значение выбрано так, чтобы на нынешнем источнике ничего не сдвинулось.
-FOVEA_DEG = 4.41                   # угловой РАДИУС густого центра, градусов
-
-
 def fovea_radius(shape, law) -> float:
-    """Радиус фовеи В ПИКСЕЛЯХ этой сетки — ВЫВОД из угла и оптики. `e = hypot(dx,dy)/r`, e = 1
-    есть граница фовеи. ⚠ Закон обязателен: без оптики перевод угла в пиксели не определён."""
+    """Радиус фовеи В ПИКСЕЛЯХ этой сетки — из угла САМОЙ СЕТЧАТКИ, а не из оптики Ψ.
+
+    ⊙ Фовея есть внутренняя треть колец (`_BAND_EDGES`), то есть та же граница, по которой глаз
+    делит слот на полосы; брать её у чужого органа значило бы завести вторую фовею."""
     import math as _m
-    from process.retina_ops import focal_px as _fp
-    return max(_fp(law, int(shape[1])) * _m.tan(_m.radians(FOVEA_DEG)), 1.0)
+    from adapters.eye import default_eye, RINGS
+    fov = float((law or {}).get("fov_deg", 90.0))
+    _, edge = default_eye()._angles(_m.radians(fov) * 0.5)
+    f = (int(shape[1]) * 0.5) / _m.tan(_m.radians(fov) * 0.5)
+    return max(f * _m.tan(float(edge[RINGS // 3])), 1.0)
 
 
 def hold_gaze(prio: np.ndarray, state: dict) -> "tuple[float, float]":

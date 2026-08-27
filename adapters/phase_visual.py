@@ -23,8 +23,13 @@ _PINNED = os.environ.get("BADDLE_RETINA_W")      # проба может ЗАК�
 FOV_REF_DEG = 90.0                 # угол, которым снята вся существующая media/
 EYE_H_REF_M = 1.5                  # высота глаза там же (capture: Location(x=1.4, z=1.5))
 BASELINE_REF_M = 0.12              # разнос глаз там же (`CAP_BASELINE`)
+# ⚠ СОСТОЯНИЕ ОБЯЗАНО НЕСТИ КАЖДЫЙ КЛЮЧ, КОТОРЫЙ У НЕГО СПРАШИВАЮТ. `horizon_frac()` читал ключ,
+# которого в умолчании не было, и падал `KeyError` у всякого, кто не звал `set_optics` первым —
+# то есть `feed_visual_field` со стереопарой валился на живом пути. Поймано ПЕРЕПИСЬЮ ПРОГОНОМ,
+# не грепом: статически строка выглядит безупречно.
 _STATE = {"w": int(_PINNED) if _PINNED else RETINA_REF_W,
-          "fov": FOV_REF_DEG, "eye_h": EYE_H_REF_M, "baseline": BASELINE_REF_M}
+          "fov": FOV_REF_DEG, "eye_h": EYE_H_REF_M, "baseline": BASELINE_REF_M,
+          "horizon_frac": 0.5}
 
 
 def set_retina(width: "int | float") -> float:

@@ -279,10 +279,6 @@ class SensorsMixin:
             return v / n if n > 1e-9 else v
         out = {"phases": phases, "vis_gain": vis_gain,
                "chroma": chroma_ph, "chroma_gain": chroma_gain, "gaze": tuple(gaze)}
-        if getattr(self, "use_ventral", False):
-            ventral = self._ventral_encoder.encode(arr)
-            if ventral is not None:
-                return {**out, "envelope": _np.asarray(ventral, dtype=float)}
         # …и признак узнавания — модули ТЕХ ЖЕ мод (`Sight.env`) ⊕ оппонентность ТЕХ ЖЕ клеток, а
         # не второй проход чужим банком по чужой сетке. Мерено против нынешнего признака на тех же
         # карточках: 0.981 / 84.8% против 0.828 / 34.3%.

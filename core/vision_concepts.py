@@ -7,9 +7,8 @@ SETTLES (Hopfield-in-phase), and lands on the nearest attractor — substrate-re
 winner over the others, no magic cutoff), else None (unrecognised → novelty, not a forced guess).
 
 So vision узнаёт the way text and sound do — by its OWN wave dynamics, not a vector cos sitting
-beside the substrate. The external encoder (the DINOv2 ventral feature, or the coarse Gabor⊕colour
-envelope when it's absent) is just the EMBEDDER — like nomic for text; the WAVE recognises, and
-the weight shifts to S1 as concepts crystallise. The recognised concept IS a belief_core node, so
+beside the substrate. Признак приходит от ГЛАЗА (`adapters/eye`) и есть модуль спектра его мод по
+кольцам; внешнего кодировщика больше нет — DINOv2 снят 08-27 как орган, которого нет в целевой. The recognised concept IS a belief_core node, so
 causality, topology and next-view prediction run on it directly — узнавание перестаёт быть
 отдельным cos-мостом сбоку от субстрата.
 """
