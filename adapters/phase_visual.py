@@ -20,16 +20,27 @@ VISUAL_DIM = N_ORIENTATIONS * len(SPATIAL_FREQS)   # 24 при трёх окта
 
 RETINA_REF_W = 256                 # ширина, при которой откалиброван весь пиксельный фронт-энд
 _PINNED = os.environ.get("BADDLE_RETINA_W")      # проба может ЗАКРЕПИТЬ масштаб для A/B
-FOV_REF_DEG = 90.0                 # угол, которым снята вся существующая media/
-EYE_H_REF_M = 1.5                  # высота глаза там же (capture: Location(x=1.4, z=1.5))
-BASELINE_REF_M = 0.12              # разнос глаз там же (`CAP_BASELINE`)
-# ⚠ СОСТОЯНИЕ ОБЯЗАНО НЕСТИ КАЖДЫЙ КЛЮЧ, КОТОРЫЙ У НЕГО СПРАШИВАЮТ. `horizon_frac()` читал ключ,
-# которого в умолчании не было, и падал `KeyError` у всякого, кто не звал `set_optics` первым —
-# то есть `feed_visual_field` со стереопарой валился на живом пути. Поймано ПЕРЕПИСЬЮ ПРОГОНОМ,
-# не грепом: статически строка выглядит безупречно.
+# ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛИ ЧЕТЫРЕ УМОЛЧАНИЯ-ЛЖИ: `FOV_REF_DEG = 90.0` · `EYE_H_REF_M = 1.5` ·
+# `BASELINE_REF_M = 0.12` · `horizon_frac = 0.5`. Ни одно из них не импортировалось НИКЕМ — они
+# только засевали `_STATE`, то есть отвечали ровно тому, кто спросил оптику ДО того, как тело себя
+# объявило. Живые значения приходят из МИРА (`set_optics(depth_law)` на каждом ездовом старте), а
+# константа отвечала за него, пока его нет, — и отвечала неверно: `focal_px()` выдавал 128.0, фокус
+# сетчатки шириной 256, которой давно нет, вчетверо у́же настоящего источника.
+# ⊙ Это ровно тот класс, которого дом снёс сорок три штуки («врать константами нельзя»), и один из
+# них тогда кормил ОРГАН ВЗГЛЯДА выдуманными 4.0° фовеи.
+# ⇒ не объявлено — значит НЕ ОТВЕЧАЕМ. Спросивший до объявления обязан упасть громко, а не увезти
+# правдоподобное число.
 _STATE = {"w": int(_PINNED) if _PINNED else RETINA_REF_W,
-          "fov": FOV_REF_DEG, "eye_h": EYE_H_REF_M, "baseline": BASELINE_REF_M,
-          "horizon_frac": 0.5}
+          "fov": None, "eye_h": None, "baseline": None, "horizon_frac": None}
+
+
+def _declared(key: str) -> float:
+    v = _STATE.get(key)
+    if v is None:
+        raise RuntimeError(
+            f"оптика тела не объявлена: `{key}`. Её объявляет МИР — `set_optics(**depth_law)`; "
+            f"константы, отвечавшей за него, больше нет.")
+    return float(v)
 
 
 def set_retina(width: "int | float") -> float:
@@ -227,22 +238,22 @@ def set_optics(fov_deg: "float | None" = None, eye_h: "float | None" = None,
 def horizon_frac() -> float:
     """Доля высоты кадра, на которой лежит горизонт. ⊙ Доля, а не строка: величина переживает
     передискретизацию, как и угол."""
-    return float(_STATE["horizon_frac"])
+    return _declared("horizon_frac")
 
 
 def baseline() -> float:
     """Разнос глаз, м — третья величина геометрии источника. Предел стерео это `f·b`, а диспаритет
     ПЛОСКОСТИ ПОЛА — `b·(y−y₀)/h`, где фокус сокращается вовсе."""
-    return float(_STATE["baseline"])
+    return _declared("baseline")
 
 
 def fov_deg() -> float:
-    return float(_STATE["fov"])
+    return _declared("fov")
 
 
 def eye_h() -> float:
     """Высота глаза над плоскостью опоры, м — вторая величина в `Z = h·f/(y − y₀)`."""
-    return float(_STATE["eye_h"])
+    return _declared("eye_h")
 
 
 def focal_px() -> float:

@@ -214,7 +214,10 @@ def beat(eye, n: int = 14, hard: bool = True) -> dict:
     L = np.load("media/carla_truth/frames.npy", mmap_mode="r")
     R = np.load("media/carla_truth/frames_right.npy", mmap_mode="r")
     D = np.load("media/carla_truth/depths.npy", mmap_mode="r")
-    from adapters.phase_visual import BASELINE_REF_M
+    # ⊙ РАЗНОС ГЛАЗ ЗАПИСИ — факт СЪЁМКИ, и знает его тот, кто запись открыл.
+    # Прежде он брался константой из `phase_visual`, то есть у органа спрашивали
+    # то, чего он не знает: живую оптику объявляет МИР, а запись — своя.
+    BASELINE_REF_M = 0.12          # `CAP_BASELINE` съёмки media/carla_*
     from process.saccade import saccade
     H, W = D.shape[1], D.shape[2]
     f = (W * 0.5) / np.tan(np.radians(FOV) * 0.5)
