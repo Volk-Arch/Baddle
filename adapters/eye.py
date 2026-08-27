@@ -158,10 +158,10 @@ def slot_phases(z: np.ndarray) -> tuple:
 class Sight:
     """ЧТО ГЛАЗ ОТДАЁТ ЗА ОДИН ВЗГЛЯД. Всё считается по разу и держится."""
 
-    __slots__ = ("z", "hue", "beat", "seen", "ecc", "sigma_px", "act",
-                 "_key", "_slot", "_sal", "_chr")
+    __slots__ = ("z", "hue", "beat", "seen", "ecc", "sigma_px", "act", "focal_px", "edge",
+                 "_key", "_slot", "_sal", "_chr", "_disp")
 
-    def __init__(self, z, hue, beat, seen, ecc, sigma_px, act):
+    def __init__(self, z, hue, beat, seen, ecc, sigma_px, act, focal_px=0.0, edge=None):
         self.z = z                  # (RINGS, SPOKES, ORIENTS) complex — моды сетчатки
         self.hue = hue              # (RINGS, SPOKES) complex — оппонентный цвет ТЕХ ЖЕ клеток (или None)
         self.beat = beat            # то же или None — биение двух глаз (арг = диспаритет)
@@ -169,7 +169,9 @@ class Sight:
         self.ecc = ecc              # (RINGS,) рад — эксцентриситет кольца
         self.sigma_px = sigma_px    # (RINGS,) px — собственный масштаб клетки на этом источнике
         self.act = act              # (3,) ∈ [−1,1] — gaze_x · gaze_y · verge
-        self._key = self._slot = self._sal = self._chr = None
+        self.focal_px = focal_px    # px на единицу тангенса — оптика ИСТОЧНИКА этого взгляда
+        self.edge = edge            # (RINGS+1,) рад — границы колец, ими же живёт перенос
+        self._key = self._slot = self._sal = self._chr = self._disp = None
 
     @property
     def key(self) -> np.ndarray:
@@ -224,6 +226,67 @@ class Sight:
         if self._chr is None:
             self._chr = slot_chroma(self.hue)
         return self._chr
+
+    @property
+    def disparity(self) -> np.ndarray:
+        """(RINGS, SPOKES) px — диспаритет клетки, вынутый из БИЕНИЯ. `nan`, если пары нет.
+
+        ⊙ Сдвиг по горизонтали даёт клетке поворот фазы `k·d·cosθ` — вертикальный край несёт его
+        целиком, горизонтальный не несёт ничего (апертура). Сложение фазоров по ориентациям и ЕСТЬ
+        взвешивание апертурой: ни одного выбранного числа. Однозначность ровно ±σ клетки, и это не
+        беда, а честная граница: у периферии σ велика, у фовеи мала."""
+        if self._disp is None:
+            if self.beat is None:
+                self._disp = np.full(self.z.shape[:2], np.nan)
+            else:
+                th = np.arange(self.z.shape[2]) * np.pi / self.z.shape[2]
+                out = np.empty(self.z.shape[:2])
+                for r in range(self.z.shape[0]):
+                    sg = max(_SIGMA_MIN, float(self.sigma_px[r]))
+                    k = np.pi / sg
+                    grid = np.linspace(-sg, sg, 81)
+                    p = self.beat[r]
+                    sc = (np.abs(p)[:, None, :] * np.cos(np.angle(p)[:, None, :]
+                                                         - k * grid[None, :, None] * np.cos(th)[None, None, :])).sum(2)
+                    out[r] = grid[np.argmax(sc, axis=1)]
+                self._disp = out
+        return self._disp
+
+    def carry(self, travel: float, baseline: float) -> np.ndarray:
+        """ПРЯМАЯ МОДЕЛЬ ПЕРЕНОСА: что станет с модами, когда я проеду `travel` вперёд.
+
+        ⭐⭐⭐ И ВОТ ЗАЧЕМ БИЕНИЮ БЫЛО НУЖНО РОДИТЬСЯ. Собственный ПОВОРОТ предсказывается точно и
+        даром — это сдвиг взгляда (мерено: застывший мир 1.0000). Собственный ПЕРЕНОС так не
+        предсказать: точка уходит из-под взгляда тем сильнее, чем она БЛИЖЕ. Мерено на записи —
+        кузов поворачивает 1.43° за кадр, а проезжает 0.83 м, и предсказание одним поворотом
+        добавляет ошибку (0.9651 против 0.9742 без него). ⇒ биение есть не карта дальности для
+        руля, а ЧЛЕН ПРЯМОЙ МОДЕЛИ, и другого потребителя ему не нужно.
+
+        ⭐⭐ В ЛОГ-ПОЛЯРНОЙ СЕТЧАТКЕ ПЕРЕНОС ЕСТЬ СДВИГ ПО КОЛЬЦАМ, И ЭТО ЕГО ЕСТЕСТВЕННАЯ ФОРМА.
+        Дырочная камера: точка на направлении θ с обратной дальностью `q` после проезда `t` уходит
+        на `tanθ' = tanθ/(1 − t·q)` — чистое РАСТЯЖЕНИЕ от точки схода. Растяжение же в координате
+        `u = ln θ` есть СДВИГ; своя у каждой клетки, потому что своя `q`. Ни варпа по пикселям, ни
+        второй сетки: гребёнка колец для этого и заведена.
+
+        `travel` и `baseline` — в ОДНОЙ единице (обе от тела: проезд и разнос глаз). Обратная
+        дальность берётся из диспаритета: `q = d_px/(f·B)`."""
+        d = self.disparity
+        z = self.z
+        if self.edge is None or not np.isfinite(d).any() or self.focal_px <= 0:
+            return z
+        q = np.where(np.isfinite(d), d / max(self.focal_px * float(baseline), 1e-9), 0.0)
+        # ⊙ Зажим по ФИЗИКЕ, а не по вкусу: `t·q ≥ 1` значит «проехал СКВОЗЬ точку», чего не бывает.
+        e = 1.0 / np.clip(1.0 - float(travel) * q, 0.15, 1e9)
+        ecc = self.ecc[:, None]
+        src = np.arctan(np.tan(ecc) / np.maximum(e, 1e-6))     # откуда придёт то, что тут окажется
+        # угол → дробный номер кольца по СВОИМ же границам, и линейная выборка вдоль колец
+        pos = np.clip(np.interp(src.ravel(), self.edge, np.arange(len(self.edge)) - 0.5),
+                      0, z.shape[0] - 1).reshape(src.shape)
+        lo = np.floor(pos).astype(int)
+        hi = np.minimum(lo + 1, z.shape[0] - 1)
+        w = (pos - lo)[..., None]
+        sp = np.arange(z.shape[1])[None, :]
+        return (z[lo, sp] * (1.0 - w) + z[hi, sp] * w).astype(np.complex64)
 
     @property
     def salience(self) -> np.ndarray:
@@ -392,10 +455,46 @@ class Eye:
         # ⊙ Это НЕ подстройка под источник: геометрия сетчатки не меняется, меняется лишь вес,
         # и на источнике подробнее он сам уходит в единицу.
         indep = np.minimum(1.0, nat / _SIGMA_MIN)
-        out = (cx, cy, sigma, oct_i, ecc, indep)
+        out = (cx, cy, sigma, oct_i, ecc, indep, f, edge)
         if len(self._geom) < 64:
             self._geom[key] = out
         return out
+
+    def _grid_ecc(self, shape, fov_deg: float, gaze, ecc_cell):
+        """Та же сетка, но эксцентриситет задан ПОКЛЕТОЧНО — (RINGS, SPOKES) радиан.
+
+        ⭐ Нужна ровно затем, чтобы ПЕРЕНОС предсказывался ПЕРЕ-ЧТЕНИЕМ, как и поворот. Поворот
+        точен, потому что глаз читает источник под новыми углами; перенос же, посчитанный
+        пересэмплингом уже снятых мод, МЫЛИТ: проезд 0.87 м при дальности ~20 м есть 4% растяжения,
+        то есть ДОЛЯ КОЛЬЦА, и интерполяция вдоль колец стои́т дороже самого сдвига (мерено:
+        0.9882 против 0.9971 у одного поворота). Здесь то же движение выражается ТЕМ ЖЕ действием,
+        каким живёт весь глаз, — взглядом в другую сторону."""
+        h, w = int(shape[0]), int(shape[1])
+        half = np.radians(float(fov_deg)) * 0.5
+        f = (w * 0.5) / np.tan(half)
+        ca, sa = np.cos(self._alpha)[None, :], np.sin(self._alpha)[None, :]
+        cx = (w * 0.5) + f * np.tan(gaze[0] + ecc_cell * ca)
+        cy = (h * 0.5) - f * np.tan(gaze[1] + ecc_cell * sa)
+        return cx, cy
+
+    def carry_look(self, frames, gaze, q, travel: float) -> np.ndarray:
+        """ПРЯМАЯ МОДЕЛЬ ПЕРЕНОСА ПЕРЕ-ЧТЕНИЕМ: моды, какими они станут, когда я проеду `travel`.
+
+        Дырочная камера: точка на направлении θ с обратной дальностью `q` уходит на
+        `tanθ' = tanθ/(1 − t·q)`. Значит содержимое, которое ОКАЖЕТСЯ на клетке θ, лежит СЕЙЧАС на
+        `θ_src = arctan(tanθ·(1 − t·q))` — и глаз просто читает источник там. Ни варпа, ни
+        интерполяции мод: то же действие, что и поворот, только эксцентриситет свой у каждой клетки.
+        ⊙ `q` — в обратных единицах `travel` (обе от тела: проезд и дальность)."""
+        ecc = self.ecc_of(frames.fov)[:, None] + 0.0 * q
+        src = np.arctan(np.tan(ecc) * np.clip(1.0 - float(travel) * q, 0.05, 4.0))
+        cx, cy = self._grid_ecc(frames.shape, frames.fov, gaze, src)
+        _, _, sigma, oct_i, _, indep, _, _ = self._grid(frames.shape, frames.fov, gaze)
+        z, _ = self._gather(frames.grey, cx, cy, sigma, oct_i)
+        return (self._decorrelate(z) * indep[:, None, None]).astype(np.complex64)
+
+    def ecc_of(self, fov_deg: float) -> np.ndarray:
+        """Эксцентриситеты колец при этой оптике — одно место, где они объявляются."""
+        return self._angles(np.radians(float(fov_deg)) * 0.5)[0]
 
     # ── габор клетки: один проход, ни одного цикла по пикселям ─────────────
     def _gather(self, octs, cx, cy, sigma, oct_i, base: int = 0):
@@ -477,7 +576,7 @@ class Eye:
         тогда взгляд по нему бесплатен."""
         fr = left if isinstance(left, Frames) else self.frames(left, right, fov_deg)
         fov_deg = fr.fov
-        cx, cy, sigma, oct_i, ecc, indep = self._grid(fr.shape, fov_deg, gaze)
+        cx, cy, sigma, oct_i, ecc, indep, foc, edge = self._grid(fr.shape, fov_deg, gaze)
         zl, seen = self._gather(fr.grey, cx, cy, sigma, oct_i)
         z = self._decorrelate(zl) * indep[:, None, None]
         hue = None if fr.opp is None else self._gather_dc(fr.opp, cx, cy, sigma, oct_i)
@@ -485,13 +584,13 @@ class Eye:
         if fr.right is not None:
             # Правый глаз смотрит в ту же точку МИРА: его сетка повёрнута на угол сведения, поэтому
             # ноль биения стои́т на горизонте фиксации, как у пары глаз, а не на бесконечности.
-            rx, ry, rs, ro, _, ri = self._grid(fr.shape, fov_deg, (gaze[0] - verge, gaze[1]))
+            rx, ry, rs, ro, _, ri, _, _ = self._grid(fr.shape, fov_deg, (gaze[0] - verge, gaze[1]))
             zr = self._decorrelate(self._gather(fr.right, rx, ry, rs, ro)[0]) * ri[:, None, None]
             beat = (z * np.conj(zr)).astype(np.complex64)
         half = np.radians(float(fov_deg)) * 0.5
         act = np.array([np.clip(gaze[0] / half, -1, 1), np.clip(gaze[1] / half, -1, 1),
                         np.clip(verge / max(self.thf, 1e-6), -1, 1)], dtype=float)
-        return Sight(z, hue, beat, seen, ecc, sigma, act)
+        return Sight(z, hue, beat, seen, ecc, sigma, act, foc, edge)
 
 
 def gaze_px(dx: float, dy: float, shape, fov_deg: float = 90.0) -> tuple:

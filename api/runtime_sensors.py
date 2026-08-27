@@ -2677,7 +2677,7 @@ class SensorsMixin:
             r, sp = _np.unravel_index(int(_np.argmax(d)), d.shape)
             _hw = _np.shape(frame)[:2]
             eye = default_eye()
-            cx, cy, _sg, _oi, _ec, _in = eye._grid(_hw, 90.0, (0.0, 0.0))
+            cx, cy, _sg, _oi, _ec, _in, _f, _e = eye._grid(_hw, 90.0, (0.0, 0.0))
             return (float(cx[2 * RINGS // 3 + r, sp] / max(_hw[1], 1)),
                     float(cy[2 * RINGS // 3 + r, sp] / max(_hw[0], 1)), conf)
         except Exception:
