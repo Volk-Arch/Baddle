@@ -1336,7 +1336,7 @@ class VideoStream(LettersFloor):
             except Exception:
                 swallowed()
 
-    def _own_motion_step(self, frame, depth_law, rel_thick, psi, _dt_b):
+    def _own_motion_step(self, frame, frame_right, depth_law, rel_thick, _dt_b):
         """ШАГ ТИКА: УЗНАТЬ СВОЁ ДВИЖЕНИЕ — «куда и насколько я сам сдвинулся с прошлого кадра»."""
         dx = dy = 0; scale = 1.0
         _f_ego = _focal_px(depth_law or getattr(self, "_depth_law", None),
@@ -1344,17 +1344,31 @@ class VideoStream(LettersFloor):
         dx = int(round(float(self.body.ego_dx)))      # ⊙ ТА ЖЕ величина, что читало стерео выше
         self.body.yaw_acc = 0.0                       # интеграл принадлежит ОДНОМУ толстому интервалу
         dy = 0                                    # тангажа у жёстко посаженной камеры нет
-        # ⊙ ДАЛЬНОСТЬ СПРАШИВАЕТСЯ У Ψ, А НЕ У ВТОРОЙ КАРТЫ. Прежде здесь читался `_depth_map` —
-        #   диспаритет на сетке источника, — и это было третье представление одной величины.
+        # ⭐⭐⭐ ДАЛЬНОСТЬ СПРАШИВАЕТСЯ У ГЛАЗА. Прежде её давала Ψ (`psi.q`), и это был ЕДИНСТВЕННЫЙ
+        # её живой потребитель во всём тике: масок она не даёт (мерено — ноль), ритм тонкий/толстый
+        # по ней не работает (шесть толстых из шести), поля проходимости нет с 08-25. То есть
+        # полторы тысячи строк Ψ крутились ради ОДНОГО числа — медианной дальности сцены, из которой
+        # выходит зум окна кадров, зажатый в ±4%.
+        # ⊙ У глаза эта дальность теперь своя и СВЕДЁННАЯ: `Sight.disparity` абсолютен, и медиана по
+        # клеткам с парой есть та же величина, только добытая тем органом, которым субстрат смотрит.
         _zmed = None
-        if psi is not None and getattr(psi, "q", None) is not None:
-            # ⊙ ЕДИНИЦУ ВЫБИРАЕТ ЧИТАТЕЛЬ: поле отдаёт `q`, метры получаются делением. Имени `z`
-            #   в Ψ больше нет — перепись 08-30 показала, что оно было переименованием (ρ 0.9814).
-            _q = np.asarray(psi.q, float)
-            _z = 1.0 / _q[np.isfinite(_q) & (_q > 0.0)]
-            if _z.size:
-                _zmed = float(np.median(_z)) * float((getattr(self, "_depth_law", None)
-                                                      or {}).get("eye_h", 1.0))
+        try:
+            _, _, _pre = self.rt._eye_frame(frame, frame_right)
+            # ⚠ И СПРАШИВАТЬ НАДО У ТЕХ, КТО МОЖЕТ ОТВЕТИТЬ. Первая редакция брала медиану по ВСЕМ
+            # клеткам с парой и получила 111.7 м при истине 32.0 — потому что поле сетчатки 150°, и
+            # половина клеток смотрит в небо, где диспаритет ПОДПИКСЕЛЬНЫЙ. Такая клетка говорит не
+            # «настолько далеко», а «дальше моего стерео», и в медиану её брать нельзя — это ровно
+            # правило дома про медиану по населению, которое не может ответить.
+            # ⊙ Предел свой, не назначенный: диспаритет меньше ПИКСЕЛЯ источника не есть измерение
+            # (тот же закон, которым живёт `indep`). Мерено: 29.1 м против истины 32.0 и Ψ 31.6.
+            _d = _pre.disparity
+            _ok = np.isfinite(_d) & (_d >= 1.0)
+            if _ok.any() and _pre.focal_px > 0:
+                _b = float((getattr(self, "_depth_law", None) or {}).get("baseline", 0.0) or 0.0)
+                if _b > 0.0:
+                    _zmed = float(np.median(_pre.focal_px * _b / _d[_ok]))
+        except Exception:
+            _zmed = None
         _tr_b = float(self.body.v) * float(_dt_b) * float(rel_thick)
         scale = 1.0 / max(1.0 - min(_tr_b / _zmed, 0.5), 1e-3) if _zmed and _zmed > 1e-3 else 1.0
         scale = float(np.clip(scale, 0.96 ** rel_thick, 1.04 ** rel_thick))
@@ -1565,7 +1579,7 @@ class VideoStream(LettersFloor):
         #   пять представлений дальности; теперь это `vision_core`, и наружу выходит ОДИН паспорт.
         psi = self._perceive_step(lk, frame_right, rel_thick)
         prev = getattr(self, "_prev_frame", None)
-        dx, dy, scale = self._own_motion_step(frame, depth_law, rel_thick, psi, _dt_b)
+        dx, dy, scale = self._own_motion_step(frame, frame_right, depth_law, rel_thick, _dt_b)
         # ⊙ СВОЯ СКОРОСТЬ — ОТ ТЕЛА (`_v_body`, интеграл продольного ускорения), а не из картинки:
         _law = getattr(self, "_depth_law", None) or {}
         _vb = float(self.body.v) / max(float(_law["eye_h"]), 1e-6)
