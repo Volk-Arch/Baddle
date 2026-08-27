@@ -804,10 +804,10 @@ function _runStreamLoop() {
           ? '<span style="color:#6f6f78;">воображаю дальше:</span> <span style="color:#85B7EB;">' + res.predicted_next + '</span>'
           : '';
         if (status) {
-          const nObj = (res.object_mask && res.object_mask.n) || 0;     // movers in THIS frame
-          status.textContent = (camState.source || '') + 'объектов: ' + nObj +
-            (res.object_new ? ' · новый!' : '') + (res.looming > 0.5 ? ' · приближается' : '') +
-            (res.nearness > 3 ? ' · близко впереди!' : '');
+          // ⊗ «объектов: N» и «близко впереди» сняты 08-27: очертания читались из масок Ψ (их было
+          //   ноль на каждом кадре), а близость была скаляром без бита. Осталось то, что мерено.
+          status.textContent = (camState.source || '') +
+            (res.object_new ? 'новый объект' : '') + (res.looming > 0.5 ? ' · приближается' : '');
         }
       }
     } catch (e) {

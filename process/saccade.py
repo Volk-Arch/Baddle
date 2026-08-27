@@ -79,11 +79,11 @@ def fovea_radius(shape, law) -> float:
     ⊙ Фовея есть внутренняя треть колец (`_BAND_EDGES`), то есть та же граница, по которой глаз
     делит слот на полосы; брать её у чужого органа значило бы завести вторую фовею."""
     import math as _m
-    from adapters.eye import default_eye, RINGS
+    from adapters.eye import default_eye, focal_px, _BAND_EDGES
     fov = float((law or {}).get("fov_deg", 90.0))
     _, edge = default_eye()._angles()      # углы у ТЕЛА, не у кадра
-    f = (int(shape[1]) * 0.5) / _m.tan(_m.radians(fov) * 0.5)
-    return max(f * _m.tan(float(edge[RINGS // 3])), 1.0)
+    f = focal_px(fov, int(shape[1]))       # ⊙ фокус — ОДНИМ телом закона (`adapters/eye`)
+    return max(f * _m.tan(float(edge[_BAND_EDGES[1]])), 1.0)
 
 
 def hold_gaze(prio: np.ndarray, state: dict) -> "tuple[float, float]":

@@ -330,20 +330,9 @@ class FreeRun(_RunBase):
             # переход был решением, а не побочным эффектом апдейта.
             self.eyes = bool((world_kw or {}).get("eyes", True))
             cfg["eyes"] = self.eyes
-            # ⊙ ГЕОМЕТРИЮ ОБЪЯВЛЯЕТ СУБСТРАТ, а не мир: хост живёт на интерпретаторе без torch и
-            # зрительный адаптер импортировать не может. Здесь же он и знает, чем смотрит.
-            try:
-                from adapters.phase_visual import set_optics
-                # ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛО ТРЕТЬЕ ОБЪЯВЛЕНИЕ ВЫСОТЫ ГЛАЗА CARLA (`1.6`), и оно
-                # расходилось с `EYE_H_M = 1.5`, по которой считается близость ⇒ канал
-                # масштабировался одним числом, геометрия объявлялась другим. Угол и разнос
-                # объявлены источником, высоту он теперь МЕРИТ и присылает кадром (`S_EYE_H`);
-                # здесь остаётся его же первое объявление, а не своё четвёртое.
-                from process.carla_host import CARLA_FOV_DEG, EYE_H_M as _CARLA_EYE_H
-                set_optics(fov_deg=CARLA_FOV_DEG, eye_h=_CARLA_EYE_H,
-                           baseline=_CARLA_BASELINE_M)
-            except Exception:
-                swallowed()
+            # ⊗ ЗДЕСЬ ОБЪЯВЛЯЛАСЬ ГЕОМЕТРИЯ CARLA (`set_optics`). Снято 08-27: у этого объявления
+            # не было НИ ОДНОГО читателя — фокус выводится из угла в `adapters.eye`, а высоту глаза,
+            # разнос и горизонт живой мир кладёт в `depth_law` и оттуда же их и читают.
             # UE4 at Low quality is CPU-BOUND (sync tick + sensor encode, GPU ~3%); our torch
             # conv defaults to EVERY core and the parvo tick starved the engine's tick loop —
             # client timeouts, the world died (Igor watched it in Task Manager, 2026-07-09).

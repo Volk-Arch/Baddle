@@ -72,7 +72,10 @@ DEPTHS = np.array([3., 5., 8., 12., 18., 26., 38., 55., 80.])   # высот г�
 def main():
     from measure_ops import agree
     from process.metadrive_world import MetaDriveWorld
-    from adapters.phase_visual import field as pv_field, set_retina, eye_h
+    from adapters.phase_visual import field as pv_field, set_retina
+    # ⊗ `phase_visual.eye_h()` снят 08-27 (три писателя, ноль читателей). Высоту глаза
+    #   называет МИР, у которого камера и стои́т, — тем же законом, каким кормится тик.
+    _eye_h = lambda: float(world.depth_law()["eye_h"])
     from scipy.ndimage import affine_transform
 
     # ⚠ ТРАФИК ОБЯЗАТЕЛЕН: на пустой прямой поперечных разрывов глубины НЕТ вовсе, и
@@ -94,13 +97,13 @@ def main():
             print("мир не отдаёт метры — проба не задана"); return
         k = d_m.shape[1] // img.shape[1]
         gt = d_m[:img.shape[0] * k, :img.shape[1] * k].reshape(
-            img.shape[0], k, img.shape[1], k).min(axis=(1, 3)) / max(eye_h(), 1e-6)
+            img.shape[0], k, img.shape[1], k).min(axis=(1, 3)) / max(_eye_h(), 1e-6)
         hist.append((img, gt, float(world.s)))
         if len(hist) <= GAP:
             continue
         prev_img, _prev_gt, prev_s = hist[-1 - GAP]
         T = float(world.s) - prev_s                      # проеханное, метры → высоты глаза
-        T /= max(eye_h(), 1e-6)
+        T /= max(_eye_h(), 1e-6)
         # ⚠⚠ БАЗА ДОЛЖНА РАЗРЕШАТЬ. При T = 0.13 высоты и Z = 5 зум равен 2.7% — меньше
         # пикселя на клетке, и «глубина не восстановилась» означало бы отсутствие
         # разрешающей силы, а не отсутствие признака (первый прогон: ошибка 620%).

@@ -489,8 +489,7 @@ class Eye:
         hit = self._geom.get(key)
         if hit is not None:
             return hit
-        half = np.radians(float(fov_deg)) * 0.5
-        f = (w * 0.5) / np.tan(half)
+        f = focal_px(fov_deg, w)                     # тем же телом закона, что и `gaze_px`
         ecc, edge = self._ang                    # углы у ТЕЛА; источник даёт только фокус и рамку
         ca, sa = np.cos(self._alpha), np.sin(self._alpha)
 
@@ -550,8 +549,7 @@ class Eye:
         0.9882 против 0.9971 у одного поворота). Здесь то же движение выражается ТЕМ ЖЕ действием,
         каким живёт весь глаз, — взглядом в другую сторону."""
         h, w = int(shape[0]), int(shape[1])
-        half = np.radians(float(fov_deg)) * 0.5
-        f = (w * 0.5) / np.tan(half)
+        f = focal_px(fov_deg, w)                     # тем же телом закона, что и `gaze_px`
         ca, sa = np.cos(self._alpha)[None, :], np.sin(self._alpha)[None, :]
         cx = (w * 0.5) + f * np.tan(gaze[0] + ecc_cell * ca)
         cy = (h * 0.5) - f * np.tan(gaze[1] + ecc_cell * sa)
@@ -730,8 +728,7 @@ def gaze_px(dx: float, dy: float, shape, fov_deg: float = SHARP_CAM[1]) -> tuple
     Именно это, а не признак, и рушило узнавание сдвинутой буквы.
     ⊙ У дырочной камеры один фокус на обе оси: `x = W/2 + f·tanθ`, `f = (W/2)/tan(полуполя)`.
     Значит и обратно — одним и тем же `f`, а не двумя нормировками."""
-    h, w = float(shape[0]), float(shape[1])
-    f = (w * 0.5) / np.tan(np.radians(float(fov_deg)) * 0.5)
+    f = focal_px(fov_deg, float(shape[1]))
     return (float(np.arctan(float(dx) / f)), float(np.arctan(float(dy) / f)))
 
 
@@ -743,18 +740,23 @@ def fovea_deg() -> float:
     return float(np.degrees(edge[_BAND_EDGES[1]]))
 
 
-def focal_px(law, width) -> float:
-    """ФОКУС ИСТОЧНИКА В ПИКСЕЛЯХ — из его поля зрения, и больше ниоткуда. `width = 1` даёт фокус
-    В ДОЛЯХ ширины тем же законом. Тот же `f`, которым живёт `gaze_px`: у дырочной камеры он ОДИН
-    на обе оси. ⊗ Вывод стоял в двенадцати местах пяти файлов (`twice_probe`, 08-26)."""
-    return 0.5 * float(width) / max(np.tan(np.radians(float((law or {})["fov_deg"])) * 0.5), 1e-9)
+def focal_px(fov_deg: float, width: float) -> float:
+    """ФОКУС В ПИКСЕЛЯХ ИЗ ПОЛЯ ЗРЕНИЯ — ОДНО ТЕЛО НА ВЕСЬ ДОМ. `width = 1` даёт фокус в ДОЛЯХ
+    ширины тем же законом. У дырочной камеры он ОДИН на обе оси — отсюда и `gaze_px`.
+
+    ⊗ Закон выводился ЧЕТЫРЬМЯ телами разом: здесь, в `_grid`, в `gaze_px`/`gaze_rad` и в
+    `saccade.fovea_radius`. Дублировался не расчёт, а его ВХОД, и всякая смена закона расходилась
+    молча (`twice_probe`, 08-26). Теперь тело одно, и зовут его все четверо.
+    ⚠ Принимает УГОЛ, а не словарь закона: `f` есть свойство ОПТИКИ, а кто её объявил — вопрос
+    зовущего. Прежняя подпись `(law, width)` втаскивала сюда чужой контракт вместе с его ключами."""
+    return 0.5 * float(width) / max(np.tan(np.radians(float(fov_deg)) * 0.5), 1e-9)
 
 
 def gaze_rad(gaze, fov_deg: float = SHARP_CAM[1]) -> tuple:
     """Взгляд, названный долей ПОЛУШИРИНЫ кадра по ОБЕИМ осям, → угол. ⚠ Именно полуширины: у
     моторного канала своя безразмерность (своё полуполе на каждую ось), и путать их нельзя —
     см. `gaze_px`."""
-    t = np.tan(np.radians(float(fov_deg)) * 0.5)
+    t = 0.5 / focal_px(fov_deg, 1.0)                # = tan(полуполя), тем же телом закона
     return (float(np.arctan(float(gaze[0]) * t)), float(np.arctan(float(gaze[1]) * t)))
 
 

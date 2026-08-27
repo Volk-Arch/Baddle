@@ -1,4 +1,9 @@
-"""gaze_truth — ХОДИТ ЛИ ВЗГЛЯД, И ТУДА ЛИ, ГДЕ СУБСТРАТ НЕ ЗНАЕТ.
+"""gaze_truth — ХОДИТ ЛИ ВЗГЛЯД И ОБХОДИТ ЛИ ОН ДОСЯГАЕМОЕ.
+
+⊗⊗ ТРЕТЬЕ ЧИСЛО — ПРИЦЕЛ («туда ли, где субстрат не знает») — УШЛО С Ψ 08-27. Незнание клетки
+бралось у `Psi.sigma`, а Ψ снесена; у честного глаза «незнания на карте» нет — есть моды при
+взгляде. Вопрос вернётся, когда встанет поле проходимости, и мерить его будет ЕГО собственная
+величина, а не воскрешённая чужая. Осталось то, что не зависело от Ψ ни одним числом: ХОД и ОБХОД.
 
 ## ⊙⊙⊙⊙ ПОВОД (рамка Игоря 08-28, он как эталон)
 
@@ -25,7 +30,6 @@
 
     ХОД        размах позы за прогон, в градусах и в долях досягаемости
     ОБХОД      доля досягаемого, побывавшая под фовеей хоть раз
-    ПРИЦЕЛ     ранг незнания под фовеей против всего поля (0.5 = смотрит куда попало)
 
 ⊙ ГОЛОВА судится отдельно и ДРУГИМ: она ЕДИНСТВЕННАЯ приносит новые направления, поэтому её мера —
 размах азимута, накрытого периферией за прогон.
@@ -76,6 +80,7 @@ MODE = os.environ.get("BADDLE_EYE_POSE", "")
 
 def _run():
     """Прогнать ТРАКТ продакшенным путём. Собираются позы, повороты головы и карта побывавшего."""
+    from adapters.eye import gaze_px
     from utils.determinism import pin
     from api.runtime import Runtime
     from process.metadrive_world import MetaDriveWorld
@@ -85,7 +90,7 @@ def _run():
     w = MetaDriveWorld(lights=[], city=True, seed=0, traffic=0.4)
     ok = set(inspect.signature(rt.feed_video_frame).parameters)
     st = th = 0.0
-    poses, heads, unknown_rank, psi = [], [], [], None
+    poses, heads = [], []
     for i in range(N):
         w.step(0.06, steer=st, throttle=th)
         fr = w.render()
@@ -96,72 +101,26 @@ def _run():
         if w.wide_deg > 0.0:
             kw["frame_wide"], _ = w.render_wide()
             kw["wide_law"] = w.wide_law()
-        # ⊗⊗⊗⊗ НЕЗНАНИЕ БЕРЁТСЯ ДО КОРМЛЕНИЯ, И ЭТО НЕ ПЕДАНТИЗМ. Взгляд выбирается ДО измерения
-        # (`_select_gaze` стои́т раньше `_perceive_step`), значит орган решает по ПРОШЛОЙ Ψ. А
-        # ранжировать по НЫНЕШНЕЙ — значит спрашивать «густо ли там, куда глаз только что сделал
-        # густо»: фовея по построению даёт лучший `res_view`, и первая редакция этой пробы честно
-        # напечатала ПРИЦЕЛ 0.000, то есть свою собственную тавтологию наизнанку.
-        was = _snap(psi)
         rt.feed_video_frame(fr, **{k: v for k, v in kw.items() if k in ok})
         st = th = 0.3 if i else 0.0
         vs = getattr(rt, "_video_stream", None)
-        psi = getattr(vs, "_scene", None)
-        # ⊗⊗ ПОЗА БЕРЁТСЯ ТА, КОТОРОЙ ЖИВЁТ СЕТЧАТКА (`_pose()`), А НЕ `_gaze`. Зажим замера
-        # действует именно на неё, и первая редакция пробы читала `_gaze` — а он у зажатого глаза
-        # продолжает выбираться органом. Самопроверка это и напечатала: «ход 40.59°, обязано 0».
-        g = None if vs is None else vs._pose()
+        # ⊙ ПОЗА ЕСТЬ ДОЛЯ КАДРА (с 08-27 углового крюка нет), и в угол она переводится ТЕМ ЖЕ
+        #   телом закона, каким глаз ставит свои клетки. Зажим замера действует на неё же.
+        g = None if vs is None else getattr(vs, "_gaze", None)
         heads.append(float(getattr(w, "_eye_hpr", (0.0,))[0]))
-        if g is None or psi is None or psi.th_y is None:
+        if g is None:
             continue
-        poses.append((float(g[0]), float(g[1])))
-        unknown_rank.append(_aim_rank(was, g))
-        # ⊙ АКТ ГОЛОВЫ идёт тем же порядком, что в проде: ДО шага мира.
-        _lk = getattr(vs, "_head_look", None)
+        _h, _w = fr.shape[0], fr.shape[1]
+        poses.append(gaze_px((float(g[0]) - 0.5) * _w, (0.5 - float(g[1])) * _h, (_h, _w),
+                             float(w.depth_law()["fov_deg"]))[::-1])
+        _lk = getattr(vs, "_head_look", None)   # ⊙ АКТ ГОЛОВЫ — тем же порядком, что в проде
         if _lk is not None:
             w.look(float(_lk), 0.0)
-    return rt, w, psi, poses, heads, [r for r in unknown_rank if r == r]
-
-
-def _unknowing(psi):
-    """НЕЗНАНИЕ КЛЕТКИ — её собственная σ; «нет ответа» есть незнание полное.
-
-    ⊗⊗⊗⊗ ПЕРВАЯ РЕДАКЦИЯ БРАЛА `res_view`, И ЭТО БЫЛА ТАВТОЛОГИЯ. Он говорит разрешение
-    ИСТОЧНИКА, а не густоту сетки, и внутри острого конуса — там, где глаз только и ходит, —
-    ПОСТОЯНЕН: мерено, ТРИ уникальных значения на всю Ψ (4.73′ пара · 6.71′ один · 50.11′
-    периферия). Прицел выходил 0.000 у любого взгляда. σ различает: 25 358 уникальных, разброс
-    внутри острого конуса ×4.0."""
-    sg = np.asarray(psi.sigma, float)
-    fin = np.isfinite(sg)
-    if not fin.any():
-        return np.zeros_like(sg)
-    return np.where(fin, sg, float(np.nanmax(sg[fin])))
-
-
-def _snap(psi):
-    """Снимок незнания ПРОШЛОЙ Ψ — то, по чему орган и решает. Углы держатся вместе с величиной:
-    сетка едет вслед за взглядом, и ранжировать по чужим углам нельзя."""
-    if psi is None or psi.th_y is None or psi.sigma is None:
-        return None
-    return (np.asarray(psi.th_y, float).copy(), np.asarray(psi.th_x, float).copy(),
-            _unknowing(psi))
-
-
-def _aim_rank(was, gaze):
-    """ПРИЦЕЛ — ранг незнания под фовеей среди всего поля, снятый ДО выбора. 0.5 = смотрит куда
-    попало, 1 = точно в самое неизвестное. Ранг, а не значение: прогоны иначе не сравнить."""
-    from adapters.eye import fovea_deg
-    if was is None:
-        return float("nan")
-    ty, tx, u = was
-    ecc = np.hypot(ty[:, None] - gaze[0], tx[None, :] - gaze[1])
-    m = ecc <= math.radians(fovea_deg())
-    if not m.any() or not np.isfinite(u).any():
-        return float("nan")
-    return float((u < np.nanmedian(u[m])).mean())
+    return rt, w, poses, heads
 
 
 def main() -> int:
-    from adapters.eye import fovea_deg
+    from adapters.eye import fovea_deg, gaze_px
 
     print(__doc__.split("Run:")[0].rstrip())
     who = {"": "ОРГАН", "0": "ЗАЖАТ (соперник: стои́т)", "random": "СЛУЧАЙНЫЙ (соперник: вслепую)"}
@@ -170,8 +129,16 @@ def main() -> int:
     if psi is None or not poses:
         print("\n  [SKIP] Ψ не построилась либо поза не публиковалась")
         return 1
-    vs = rt._video_stream
-    up, dn, lf, rt_ = (math.degrees(v) for v in vs._orbit(np.shape(w.render())[:2]))
+    # ⊙ ДОСЯГАЕМОСТЬ — ТА ЖЕ ОРБИТА, ЧТО У ОРГАНА, и она пиксельная: фовея целиком внутри
+    #   источника. Прежде читалась `vs._orbit()` в углах ОТ ТОЧКИ СХОДА — второй ноль той же
+    #   величины (мерено −5.30° по тангажу при фовее 1.44°), снят вместе с угловым крюком.
+    from process.saccade import fovea_radius as _fov_r
+    _fr0 = w.render()
+    _h0, _w0 = _fr0.shape[0], _fr0.shape[1]
+    _fovd = float(w.depth_law()["fov_deg"])
+    _rad = max(6, int(_fov_r((_h0, _w0), w.depth_law())))
+    lf = rt_ = math.degrees(gaze_px(0.5 * _w0 - _rad, 0.0, (_h0, _w0), _fovd)[0])
+    up = dn = math.degrees(gaze_px(0.0, 0.5 * _h0 - _rad, (_h0, _w0), _fovd)[1])
     p = np.degrees(np.asarray(poses, float))
     hd = np.asarray(heads, float)
 
@@ -191,7 +158,6 @@ def main() -> int:
     print(f"      ХОД      поворот {span_x:6.2f}°  ({span_x / reach_x * 100:4.1f}% досягаемости)"
           f"   наклон {span_y:5.2f}°  ({span_y / reach_y * 100:4.1f}%)")
     print(f"      ОБХОД    {len(seen):4d} мест из ~{total} возможных   = {len(seen) / total * 100:4.1f}%")
-    print(f"      ПРИЦЕЛ   {np.median(ranks):.3f}   (0.5 = смотрит куда попало, выше = в незнание)")
     print(f"\n      ГОЛОВА   размах азимута {float(np.ptp(hd)):.2f}°"
           f"   {'— СТОИ́Т' if float(np.ptp(hd)) < 1e-6 else ''}")
 
@@ -204,7 +170,7 @@ def main() -> int:
         print(f"      ⊘ проверяется прогоном с `BADDLE_EYE_POSE=0`: там ход обязан быть РОВНО ноль")
 
     print("\n  ГЕЙТ — сравнительный, и сравнивать надо с ТЕМ ЖЕ прогоном у соперников")
-    print(f"   ⊙ ПРИЦЕЛ органа обязан бить СЛУЧАЙНОГО: обход даётся даром, прицел — нет.")
+    print(f"   ⊗ ПРИЦЕЛ ушёл с Ψ: незнание бралось у `Psi.sigma`, а карты незнания у глаза нет.")
     print(f"   ⊙ ОБХОД органа обязан бить СТОЯЧЕГО, иначе фовея не ходит вовсе.")
     return 0
 

@@ -30,17 +30,7 @@ _PINNED = os.environ.get("BADDLE_RETINA_W")      # проба может ЗАК�
 # них тогда кормил ОРГАН ВЗГЛЯДА выдуманными 4.0° фовеи.
 # ⇒ не объявлено — значит НЕ ОТВЕЧАЕМ. Спросивший до объявления обязан упасть громко, а не увезти
 # правдоподобное число.
-_STATE = {"w": int(_PINNED) if _PINNED else RETINA_REF_W,
-          "fov": None, "eye_h": None, "baseline": None, "horizon_frac": None}
-
-
-def _declared(key: str) -> float:
-    v = _STATE.get(key)
-    if v is None:
-        raise RuntimeError(
-            f"оптика тела не объявлена: `{key}`. Её объявляет МИР — `set_optics(**depth_law)`; "
-            f"константы, отвечавшей за него, больше нет.")
-    return float(v)
+_STATE = {"w": int(_PINNED) if _PINNED else RETINA_REF_W}
 
 
 def set_retina(width: "int | float") -> float:
@@ -221,46 +211,14 @@ def _sample_field(frame):
     return out
 
 
-def set_optics(fov_deg: "float | None" = None, eye_h: "float | None" = None,
-               baseline: "float | None" = None, horizon_frac: "float | None" = None) -> None:
-    """Объявить УГЛОВУЮ геометрию источника — зовётся тем, кто камеру ставил (живой хост при
-    спавне, запись при открытии). Из кадра это не выводится, поэтому объявляется, а не угадывается."""
-    if fov_deg is not None:
-        _STATE["fov"] = float(fov_deg)
-    if eye_h is not None:
-        _STATE["eye_h"] = float(eye_h)
-    if baseline is not None:
-        _STATE["baseline"] = float(baseline)
-    if horizon_frac is not None:
-        _STATE["horizon_frac"] = float(horizon_frac)
-
-
-def horizon_frac() -> float:
-    """Доля высоты кадра, на которой лежит горизонт. ⊙ Доля, а не строка: величина переживает
-    передискретизацию, как и угол."""
-    return _declared("horizon_frac")
-
-
-def baseline() -> float:
-    """Разнос глаз, м — третья величина геометрии источника. Предел стерео это `f·b`, а диспаритет
-    ПЛОСКОСТИ ПОЛА — `b·(y−y₀)/h`, где фокус сокращается вовсе."""
-    return _declared("baseline")
-
-
-def fov_deg() -> float:
-    return _declared("fov")
-
-
-def eye_h() -> float:
-    """Высота глаза над плоскостью опоры, м — вторая величина в `Z = h·f/(y − y₀)`."""
-    return _declared("eye_h")
-
-
-def focal_px() -> float:
-    """Фокус в ПИКСЕЛЯХ нынешней сетчатки: `f = W/(2·tan(FOV/2))`. Отсюда и предел стерео (`f·b`),
-    и дальность из строки. ⊙ Растёт с шириной и падает с углом — потому размах поля покупается
-    ценой остроты, и мерить их надо ПАРОЙ."""
-    return retina_w() / (2.0 * math.tan(math.radians(fov_deg()) / 2.0))
+# ⊗⊗⊗⊗ УГЛОВАЯ ГЕОМЕТРИЯ ИСТОЧНИКА СНЕСЕНА 08-27 — `set_optics` ⊕ `horizon_frac` ⊕ `baseline`
+# ⊕ `fov_deg` ⊕ `eye_h` ⊕ `focal_px`, вместе с `_declared`. Мерено переписью импортов: у пяти
+# чтений **НОЛЬ читателей** во всём дереве, а `set_optics` звался из ТРЁХ мест (ездовой запуск,
+# калибровка стереокамеры, тик видео). Три писателя и ни одного читателя — запись в пустоту,
+# и держалась она ровно тем, что писать в пустоту ничего не стоит.
+# ⊙ Куда ушли ответы: фокус выводится ОДНИМ телом в `adapters.eye.focal_px(fov_deg, width)` из
+# угла, который называет зовущий; высоту глаза, разнос и горизонт живой мир кладёт в `depth_law`
+# и читает оттуда же тот, кому они нужны. Второго дома у них больше нет.
 
 
 def _gabor(theta: float, freq: float, sigma: float = 3.0, size: int = 21) -> np.ndarray:

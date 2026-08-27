@@ -35,26 +35,6 @@ PHASE_NOISE_RAD = 3.3e-4
 вдвое при 2048, а при смене источника — молча."""
 
 
-def _gaze_pose(law, hw, gaze):
-    """ВЗГЛЯД КАК ПОЗА ГЛАЗА — (наклон, поворот) в радианах, в системе ГОЛОВЫ."""
-    if gaze is None or os.environ.get("BADDLE_EYE_POSE", "1") == "0":
-        return (0.0, 0.0)          # ⊙ ручка ЗАМЕРА: глаз смотрит ПРЯМО — зажим для атрибуции
-    f = _focal_px(law, 1)
-    ar = float(hw[0]) / max(float(hw[1]), 1e-9)
-    yaw = math.atan((float(gaze[0]) - float(law["heading_frac"])) / f)
-    pit = math.atan((float(gaze[1]) - float(law["horizon_frac"])) * ar / f)
-    return (pit, yaw)
-
-
-def _frac_from_angle(law, hw, th_y, th_x):
-    """УГОЛ → ДОЛЯ КАДРА — обратный `_gaze_pose`, и единственное место, где он делается."""
-    f = _focal_px(law, 1)
-    ar = float(hw[0]) / max(float(hw[1]), 1e-9)
-    x = float(law["heading_frac"]) + f * math.tan(float(th_x))
-    y = float(law["horizon_frac"]) + f * math.tan(float(th_y)) / max(ar, 1e-9)
-    return (float(np.clip(x, 0.05, 0.95)), float(np.clip(y, 0.05, 0.95)))
-
-
 def _up(t, size):
     """Билинейный подъём — то же, что делал `scipy.ndimage.zoom(order=1)`. У scipy при
     `grid_mode=False` крайние отсчёты закреплены, а это в точности `align_corners=True`
@@ -420,90 +400,74 @@ class VideoStream(LettersFloor):
     # ветвь не исполнялась НИКОГДА. Третий мёртвый провод Ψ за этот час, и все три молчали под
     # `if ... is None` / `getattr` с умолчанием.
 
-    def _orbit(self, hw, law=None):
-        """ПРЕДЕЛ ПОВОРОТА ГЛАЗА — докуда он может навестись, не выведя СВОЮ ФОВЕЮ за источник.
+    def _gaze_frac(self, _hw=None):
+        """ДОЛЯ КАДРА, В КОТОРУЮ СМОТРИТ ГЛАЗ. Перевода здесь больше нет — величина хранится в той
+        же единице, в какой её отдаёт саккадное поле и в какой её читает фиксация."""
+        return getattr(self, "_gaze", None) or (0.5, 0.5)
 
-        Не зажим и не число: у глаза есть орбита, и здесь она выводится из уже объявленного —
-        протяжённостей источника и углового радиуса фовеи. Прежде эту работу молча делал зажим
-        доли кадра `0.05…0.95`, и он исчез вместе с долей."""
-        _law = law or getattr(self, "_depth_law", None) or {}
-        _h, _w = int(hw[0]), int(hw[1])
-        _f = _focal_px(_law, _w)
-        _r = math.radians(max(fovea_deg(), 1e-3))
-        _up = math.atan(float(_law["horizon_frac"]) * _h / _f) - _r
-        _dn = math.atan((1.0 - float(_law["horizon_frac"])) * _h / _f) - _r
-        _lf = math.atan(float(_law["heading_frac"]) * _w / _f) - _r
-        _rt = math.atan((1.0 - float(_law["heading_frac"])) * _w / _f) - _r
-        return (max(_up, 0.0), max(_dn, 0.0), max(_lf, 0.0), max(_rt, 0.0))
+    def _select_gaze(self, arr, right=None, wide=None):
+        """ВЫБОР ВЗГЛЯДА — ПЕРВОЕ, ЧТО ДЕЛАЕТ ТИК, и единственное, чего ждёт руль: заметность глаза
+        ⊕ удержание (соперничество · усталость · релаксация) → точка фиксации. Пишет `_gaze` и
+        `_last_fovea`, возвращает (gx, gy, look, H, W).
 
-    def _pose(self):
-        """ПОЗА ГЛАЗА, как её видит сетчатка. ⊙окно ЗАМЕРА `BADDLE_EYE_POSE=0` — зажать взгляд
-        прямо, чтобы парный замер шёл на одном населении клеток."""
-        if os.environ.get("BADDLE_EYE_POSE", "1") == "0":
-            return (0.0, 0.0)
-        return getattr(self, "_gaze", None) or (0.0, 0.0)
-
-    def _gaze_frac(self, hw):
-        """ДВЕРЬ: поза глаза → доля кадра, для органов, что живут в пикселях источника (банк фазы,
-        круг фовеи). Один перевод, и он назван."""
-        _p = getattr(self, "_gaze", None) or (0.0, 0.0)
-        return _frac_from_angle(getattr(self, "_depth_law", None) or {}, hw, _p[0], _p[1])
-
-    def _select_gaze(self, arr):
-        """GAZE SELECTION — ПЕРВОЕ, ЧТО ДЕЛАЕТ ТИК, и единственное, чего ждёт руль:
-        saccade priority (contrast ⊕ colour ⊕ motion ⊕ centre) × the forward-gaze horizon band ×
-        smooth pursuit → the fovea; plus depth-nearness at the gaze («близко впереди» → NE). Updates
-        `_last_fovea` / `_gaze` / `_last_nearness` and returns (gx, gy, g, H, W).
-
-        ⊗ КРУГ ФОВЕИ ЗДЕСЬ БОЛЬШЕ НЕ СТРОИТСЯ, и параметра `full` не стало. Маску умеет и строит
-        ТОТ, КОМУ ОНА НУЖНА (`_track_object` — по уже выбранной позе), а здесь она была ПОЛЕМ
-        КОРТЕЖА, которое на тонком ходу отдавалось `None`: мёртвым бывает не имя, а место в кортеже.
-        ⊙ Близость читается по ДЕРЖАННОЙ глубине — с 08-27 взгляд выбирается ДО измерения, значит
-        свежей у него и быть не может: глаз знает только то, что уже принёс.
-
-        ⊙⊙⊙⊙ ВЫБОР ВЗГЛЯДА ЖИВЁТ НА ОПОРНОЙ СЕТКЕ. Выход отсюда — НОРМИРОВАННАЯ точка и два скаляра;
-        ни одна из этих величин не становится точнее от шестнадцатикратной выборки. Мерено
-        (`vision_scaling_probe`): при росте стороны вчетверо это место росло в 31 раз — больше всех."""
-        from process.saccade import priority_map
+        ⊗⊗⊗⊗ УГЛОВОЙ КРЮК СНЯТ, И ЭТО БЫЛ ТРЕТИЙ НОЛЬ ОДНОЙ ВЕЛИЧИНЫ. Здесь стояло: доля кадра →
+        УГОЛ от ТОЧКИ СХОДА (`_gaze_pose`) → зажим орбитой в углах (`_orbit`) → обратно в долю
+        (`_frac_from_angle`). Мерено на тридцати ездовых кадрах: ноль точки схода отстои́т от нуля
+        КАДРА, которым живёт сетчатка (`Eye._grid` ставит пиксель от `w/2`, `h/2`), на **−5.30°**
+        по тангажу при фовейном радиусе **1.44°** — то есть на 3.7 фовеи. Внутри `video` он
+        сокращался (туда-обратно одной парой функций), но существовал весь ради ОДНОГО зажима.
+        ⇒ **зажим есть утверждение В ПИКСЕЛЯХ** («фовея не должна выйти за источник»), и сказанный
+        в пикселях он не заводит ни второго нуля, ни трёх переводов на одну величину.
+        ⊙ Ушли `_gaze_pose` · `_frac_from_angle` · `_orbit` · `_pose` (последний уже был без
+        читателей). `self._gaze` теперь ДОЛЯ КАДРА — та же единица, в которой её отдаёт саккадное
+        поле и в которой её читает фиксация."""
+        from process.saccade import priority_map, fovea_radius as _fov_r
         _l = _lk(arr)
         arr = _l.src                                    # ⊙ ДВЕРЬ: фовея живёт в пикселях источника
-        fld = _l.field                                  # ПОЛЕ — одна выборка на кадр, на всех
-        H, W = fld.shape[0], fld.shape[1]                # величины ниже — В ЕДИНИЦАХ ПОЛЯ
+        sh, sw = arr.shape[0], arr.shape[1]
+        rad = max(6, int(_fov_r((sh, sw), getattr(self, "_depth_law", None) or {})))
+        rx, ry = rad / sw, rad / sh                     # орбита: фовея целиком внутри источника
         click, age = getattr(self, "_focus_point", None), float(getattr(self, "_focus_age", 0))
-        if click is not None and age > 0:               # a click saccade holds the gaze ~1.5s of REAL time
-            gx, gy = click                              # (age counts 180ms design ticks; a slow cadence
-            self._focus_age = age - self.body.dt_rel   # burns them faster, not longer)
+        if click is not None and age > 0:               # клик = саккада: взгляд держится ~1.5 с
+            gx, gy = click
+            self._focus_age = age - self.body.dt_rel
         else:
             try:
                 # ⊙ ПОБУДИТЕЛЬ ОДИН — ЗАМЕТНОСТЬ ГЛАЗА. Вторым стоял Ψ-«где я не знаю», и он
-                #   ПОБЕЖДАЛ этот, когда строился; мерено — не строился ни разу (см. выше).
-                prio = priority_map(fld, self._frames[-2] if len(self._frames) >= 2 else None)
+                #   ПОБЕЖДАЛ этот, когда строился; мерено — не строился ни разу.
+                # ⭐⭐⭐⭐⭐ ГЛАЗ, ВЫБИРАЮЩИЙ КУДА СМОТРЕТЬ, ЧИТАЛ ВЧЕТВЕРО ГРУБЕЕ ТОГО, КОТОРЫЙ ПОТОМ
+                # СМОТРИТ. Сюда шло `_l.field` — кадр, прореженный до опорной сетчатки Ψ (1024 → 256
+                # на ездовом кадре), — тогда как фиксация читает ПОЛНЫЙ источник. Мерено на двадцати
+                # ездовых кадрах: посадка по прореженному отстои́т от посадки по полному на
+                # **18.9 ФОВЕИ** (244 px при фовейном радиусе 12.9), и так на 100% кадров. Это тот же
+                # класс, что снят 08-27 для `feed_image`, — он просто стоял ещё и здесь.
+                # ⊗⊗ И ВТОРАЯ ПОЛОВИНА ЛАНДШАФТА НЕ РАБОТАЛА ВОВСЕ: прошлым сюда передавался СЫРОЙ
+                # кадр (`self._frames[-2]`), а `priority_map` ждёт ВЗГЛЯД и спрашивает у него `.z`.
+                # У массива его нет ⇒ биение во времени (движение) не прибавлялось ни разу.
+                # ⊙ И это не дороже: разложение кадра МЕМОИЗИРОВАНО по самому кадру (`_eye_frame`),
+                #   а спрашиваем мы его той же тройкой, какой спросит фиксация ниже по тику.
+                _, _, _pre = self.rt._eye_frame(arr, right, wide)
+                prio = priority_map(arr, prev=getattr(self, "_prio_prev", None), sight=_pre)
+                self._prio_prev = _pre
                 from process.saccade import hold_gaze
                 st = getattr(self.rt, "_gaze_hold", None)
                 if st is None:
                     st = self.rt._gaze_hold = {}
-                pose = _gaze_pose(getattr(self, "_depth_law", None) or {},
-                                  (H, W), hold_gaze(prio, st))
+                gx, gy = hold_gaze(prio, st)            # доля кадра — как её и отдаёт поле
             except Exception:
-                pose = (0.0, 0.0)
-        # ⭐ ВЗГЛЯД ЕСТЬ ПОЗА ГЛАЗА, В РАДИАНАХ. Прежде он хранился ДОЛЕЙ КАДРА, рождаясь углом на
-        # карте и читаясь обратно углом — два перевода на одну величину, и у неё было ДВЕ единицы
-        # под одним именем (`_phase_at` ждал долю, `_fovea_cells` — радианы).
-        _up, _dn, _lf, _rt = self._orbit(np.shape(arr)[:2])
-        # ⊙окно ЗАМЕРА `BADDLE_EYE_POSE=random` — СОПЕРНИК, который ходит, но ВСЛЕПУЮ. Читает его
-        #   `gaze_truth_probe`: обход даётся даром и случайный обязан его выиграть, а прицел — нет.
-        if os.environ.get("BADDLE_EYE_POSE", "") == "random":
-            pose = (float(np.random.uniform(-_up, _dn)), float(np.random.uniform(-_lf, _rt)))
-        self._gaze = (float(np.clip(pose[0], -_up, _dn)), float(np.clip(pose[1], -_lf, _rt)))
-        gx, gy = _frac_from_angle(getattr(self, "_depth_law", None) or {},
-                                  np.shape(arr)[:2], self._gaze[0], self._gaze[1])
-        from process.saccade import fovea_radius as _fov_r
-        sh, sw = arr.shape[0], arr.shape[1]             # ИСТОЧНИК: фовея объявлена в ЕГО пикселях
-        _lw_f = getattr(self, "_depth_law", None) or {}
-        rad = max(6, int(_fov_r((sh, sw), _lw_f)))      # круг фовеи в пикселях ЭТОЙ сетки
+                gx, gy = 0.5, 0.5
+        # ⊙окна ЗАМЕРА. `random` — соперник, который ходит, но ВСЛЕПУЮ (`gaze_truth_probe`: обход
+        #   даётся даром и случайный обязан его выиграть, а прицел — нет). `0` — взгляд ПРЯМО,
+        #   чтобы парный замер шёл на одном населении клеток.
+        _pose_env = os.environ.get("BADDLE_EYE_POSE", "1")
+        if _pose_env == "random":
+            gx, gy = float(np.random.uniform(rx, 1.0 - rx)), float(np.random.uniform(ry, 1.0 - ry))
+        elif _pose_env == "0":
+            gx, gy = 0.5, 0.5
+        gx = float(np.clip(gx, rx, 1.0 - rx))
+        gy = float(np.clip(gy, ry, 1.0 - ry))
+        self._gaze = (gx, gy)                           # ⚠ ДОЛЯ КАДРА, не угол
         self._last_fovea = {"cx": round(gx, 3), "cy": round(gy, 3), "r": round(rad / min(sh, sw), 3)}
-        # ⊙ БЛИЗОСТЬ ЗДЕСЬ БОЛЬШЕ НЕ ЧИТАЕТСЯ: она переехала к тому, кто её видит (`_own_motion_step`,
-        #   где `Sight` уже в руках). Контракт тот же — глаз знает только то, что уже принёс.
         return gx, gy, _l, sh, sw
 
     def _track_object(self, frame, gaze):
@@ -619,8 +583,7 @@ class VideoStream(LettersFloor):
     def _own_motion_step(self, frame, frame_right, depth_law, rel_thick, _dt_b):
         """ШАГ ТИКА: УЗНАТЬ СВОЁ ДВИЖЕНИЕ — «куда и насколько я сам сдвинулся с прошлого кадра»."""
         dx = dy = 0; scale = 1.0
-        _f_ego = _focal_px(depth_law or getattr(self, "_depth_law", None),
-                           np.shape(frame)[1])
+        # ⊗ Здесь стоял `_f_ego = _focal_px(...)` — вычислялся и НЕ ЧИТАЛСЯ ни разу. Снят.
         dx = int(round(float(self.body.ego_dx)))      # ⊙ ТА ЖЕ величина, что читало стерео выше
         self.body.yaw_acc = 0.0                       # интеграл принадлежит ОДНОМУ толстому интервалу
         dy = 0                                    # тангажа у жёстко посаженной камеры нет
@@ -647,19 +610,13 @@ class VideoStream(LettersFloor):
                 _b = float((getattr(self, "_depth_law", None) or {}).get("baseline", 0.0) or 0.0)
                 if _b > 0.0:
                     _zmed = float(np.median(_pre.focal_px * _b / _d[_ok]))
-            # ⊙⊙⊙⊙ «БЛИЗКО ВПЕРЕДИ» — ТОТ ЖЕ ВОПРОС, НО У ТОГО, КТО ВИДИТ. Он жил в `_select_gaze`
-            # и сравнивал фовею с медианой сцены по `Psi.q`. Мерено на шестидесяти ездовых тиках:
-            # величина выходила РОВНО НОЛЬ на каждом — при живой `q` со 100% конечных клеток, то
-            # есть провод был мёртв, и ни `_feel("near")`, ни строка UI не срабатывали ни разу.
-            # ⚠ ПОЛОСА ФОВЕИ СПРАШИВАЕТСЯ У ОРГАНА (`_BAND_EDGES`), а не режется срезом по номерам:
-            # ровно этим срезом (`[:2]`) 08-27 был куплен ложный «регресс сведения».
-            from adapters.eye import _BAND_EDGES          # полоса — у ОРГАНА, не срезом по номерам
-            _fov = _d[:_BAND_EDGES[1]]
-            _fov = _fov[np.isfinite(_fov)]
-            if _fov.size and np.isfinite(_d).any():
-                _near = float(np.mean(_fov)) - float(np.nanmedian(_d))
-                self._last_nearness = round(_near, 2)
-                self.rt._feel("near", max(0.0, _near) / (float(np.nanstd(_d)) + 1e-6))
+            # ⊗⊗⊗⊗ «БЛИЗКО ВПЕРЕДИ» СНЯТО СОВСЕМ, И ЭТО ОТКАТ МОЕЙ ЖЕ ПРАВКИ ЧАСОМ РАНЬШЕ. Ψ
+            # отвечала на этот вопрос СКАЛЯРОМ (фовея против медианы `q`) и отвечала ровно нулём на
+            # 60 тиках из 60; я перенёс тот же скаляр на глаз — и он ожил, но остался СКАЛЯРОМ.
+            # ⊙ Закон дома: **вопрос к полю возвращает КАРТУ; скаляр — это уже чьё-то решение.**
+            # «Что близко впереди» принадлежит ПОЛЮ ПРОХОДИМОСТИ (тропическое where), а не одному
+            # числу в следе. Бита своего скаляр не нёс и мерен не был: знак вышел отрицательным,
+            # `_feel("near")` не срабатывал и после переноса. Вопрос уходит вместе с формой ответа.
         except Exception:
             _zmed = None
         _tr_b = float(self.body.v) * float(_dt_b) * float(rel_thick)
@@ -743,19 +700,16 @@ class VideoStream(LettersFloor):
         self.body.yaw = float(_w) * _dt_b
         # ⊙ ТОЛСТОМУ ПОТРЕБИТЕЛЮ — ИНТЕГРАЛ, как и у измеренного: углы за тонкие тики складываются.
         self.body.yaw_acc = float(self.body.yaw_acc) + self.body.yaw
-        self.body.ego_dx = (_focal_px(depth_law or getattr(self, "_depth_law", None),
-                                  np.shape(frame)[1]) * math.tan(self.body.yaw_acc)
-                        if abs(self.body.yaw_acc) < 1.2 else 0.0)
+        self.body.ego_dx = (_focal_px(float((depth_law or getattr(self, "_depth_law", None))["fov_deg"]),
+                                      np.shape(frame)[1]) * math.tan(self.body.yaw_acc)
+                            if abs(self.body.yaw_acc) < 1.2 else 0.0)
         if frame_wide is not None:
             self._frame_wide = frame_wide
         if wide_law is not None:
             self._wide_law = wide_law
         if depth_law is not None:                            # the source's sensor contract
-            self._depth_law = depth_law
-            from adapters.phase_visual import set_optics
-            set_optics(fov_deg=depth_law.get("fov_deg"), eye_h=depth_law.get("eye_h"),
-                       baseline=depth_law.get("baseline"),
-                       horizon_frac=depth_law.get("horizon_frac"))
+            self._depth_law = depth_law   # ⊗ второе объявление той же оптики (`set_optics`) снято:
+            #                               у него было три писателя и НОЛЬ читателей
         # ⇒ дальность у субстрата ровно одна — заработанная парой (`_earn_depth_step`), и если пары
         return _dt_b, lk, rel
 
@@ -793,7 +747,7 @@ class VideoStream(LettersFloor):
         # ЕСТЬ, и уже потом мерит там, куда встал.
         # ⊙ И это первая ступень конвейера: лёгкий ход (вход · надвигание · взгляд) стои́т 13 мс
         #   и больше не ждёт тяжёлого — он ПРЕФИКС тика, а не его хвост.
-        self._select_gaze(lk)
+        self._select_gaze(lk, frame_right, getattr(self, "_frame_wide", None))
         # ⊙ ДВЕ ПРИЧИНЫ ИЗМЕРИТЬ, И ОБЕ — В СОБСТВЕННЫХ ЕДИНИЦАХ ОРГАНА:
         #   ① ВЗГЛЯД повернулся больше своей ФОВЕИ — на густой центр упал другой кусок мира;
         #   ② КАРТИНКА поехала больше клетки — мир сменился сам, и продолжать нечего.
@@ -805,11 +759,17 @@ class VideoStream(LettersFloor):
         # ⊙ А «есть ли что продолжать» спрашивается теперь у СОБСТВЕННОГО ПРОШЛОГО ЗАМЕРА, а не у
         #   живости Ψ: не мерил ещё ни разу — мерить обязан. Не знаю, стояла ли картинка (поле
         #   движения ещё не заговорило), — тоже мерить: «не знаю» не есть «стояло».
+        # ⊙ «ДАЛЬШЕ СВОЕЙ ФОВЕИ» — В ПИКСЕЛЯХ ИСТОЧНИКА, той же мерой, какой глаз строит круг
+        #   фовеи. Прежде обе стороны были в РАДИАНАХ и мерились от точки схода; после сноса
+        #   углового крюка единица одна. ⚠ Сравнение стало евклидовым (было |dx| + |dy|).
+        from process.saccade import fovea_radius as _fov_r2
         _gz_now = getattr(self, "_gaze", None)
         _gz_at = getattr(self, "_gaze_at_measure", None)
-        _turn = (abs(float(_gz_now[0]) - float(_gz_at[0])) + abs(float(_gz_now[1]) - float(_gz_at[1]))
+        _fh, _fw = np.shape(frame)[0], np.shape(frame)[1]
+        _turn = (float(np.hypot((float(_gz_now[0]) - float(_gz_at[0])) * _fw,
+                                (float(_gz_now[1]) - float(_gz_at[1])) * _fh))
                  if (_gz_now is not None and _gz_at is not None) else float("inf"))
-        _fov_frac = math.radians(fovea_deg())
+        _fov_frac = float(_fov_r2((_fh, _fw), depth_law or getattr(self, "_depth_law", None) or {}))
         _mv = getattr(self, "_motion_vxy", None)
         _moved = float("inf") if _mv is None else float(
             np.nanmedian(np.hypot(np.asarray(_mv[0], float), np.asarray(_mv[1], float))))
