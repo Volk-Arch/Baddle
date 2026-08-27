@@ -403,7 +403,7 @@ class FreeRun(_RunBase):
 
     # ── the MAGNO sampler — thin ticks only, never waits for recognition ────
     def _loop(self) -> None:
-        from process.drive_host import H_FPS_EMA, S_NAV, S_SIM_TIME, S_SPEED
+        from process.drive_host import H_FPS_EMA, S_NAV, S_SIM_TIME
         try:
             if not self._await_world():
                 return

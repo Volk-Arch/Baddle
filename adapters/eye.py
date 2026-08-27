@@ -168,12 +168,17 @@ class Sight:
                                / max(self.focal_px, 1e-9)))
 
     @property
-    def act(self) -> np.ndarray:
-        """(3,) ∈ [−1,1] — gaze_x · gaze_y · verge, каждый безразмерен СВОИМ пределом: взгляд —
-        полуполем источника, сведение — собственным пределом конвергенции (`verge_max`)."""
-        return np.array([np.clip(self.gaze[0] / max(self.half, 1e-9), -1, 1),
-                         np.clip(self.gaze[1] / max(self.half, 1e-9), -1, 1),
-                         np.clip(self.verge / max(self.verge_max, 1e-9), -1, 1)], dtype=float)
+    def verge_norm(self) -> float:
+        """СВЕДЕНИЕ ∈ [−1,1] — безразмерное СВОИМ пределом, для моторного слота.
+
+        ⊗⊗ Здесь стояла тройка `act` = gaze_x · gaze_y · verge, и в ней спала ТА ЖЕ ошибка, которую
+        дом убил утром: `gaze_y` нормировался ГОРИЗОНТАЛЬНЫМ полуполем (у кадра 1024×576 оно в
+        W/H = 1.78 раза больше вертикального). Спала — потому что читался ровно один элемент из
+        трёх, третий.
+        ⊙ И это не случайность, а разделение труда: взгляд глазу ДАЮТ (его выбирает саккадное поле
+        и оно же докладывает его своей мерой), а сведение глаз ЗАРАБАТЫВАЕТ сам. Публиковать
+        принадлежит тому, кто добыл, — иначе одна величина заводит две единицы под одним именем."""
+        return float(np.clip(self.verge / max(self.verge_max, 1e-9), -1, 1))
 
     @property
     def env(self) -> np.ndarray:
@@ -361,6 +366,21 @@ def _kernels(sigma: float):
     return out
 
 
+def _patches(img, ipx, ipy, rad: int):
+    """Окрестности ±rad вокруг названных отсчётов — БЕЗ КОПИИ ВСЕГО КАДРА.
+
+    ⊗⊗ Здесь стояло `np.pad(img, rad, mode="edge")` — по разу НА КОЛЬЦО, то есть тридцать две
+    копии целого кадра за один взгляд. Профиль: **54% времени взгляда** уходило в `np.pad`, и цена
+    росла с размером источника, хотя сама выборка от него не зависит вовсе (клетка берёт свои
+    (2r+1)² отсчётов, сколько бы ни было остальных).
+    ⊙ Закон тот же и он не изменился: «край кадра продолжается СВОИМ последним отсчётом» — зажим
+    индекса даёт ровно это, только не материализуя копию."""
+    d = np.arange(-rad, rad + 1)
+    oy = np.clip(ipy[:, None] + d[None, :], 0, img.shape[0] - 1)
+    ox = np.clip(ipx[:, None] + d[None, :], 0, img.shape[1] - 1)
+    return img[oy[:, :, None], ox[:, None, :]].reshape(len(ipx), -1)
+
+
 class Frames:
     """Кадр, разложенный по разу: пирамида яркости, пирамида цвета (с половины) и правый глаз."""
 
@@ -422,7 +442,18 @@ class Eye:
                        gaze[1] + ecc[:, None] * np.sin(self._alpha + TWO_PI / self.spokes)[None, :])
         tan = np.hypot(bx - cx, by - cy).mean(axis=1)
         nat = 0.5 * np.sqrt(np.maximum(rad, 1e-3) * np.maximum(tan, 1e-3))
-        sigma = np.maximum(_SIGMA_MIN, nat)
+        # ⭐⭐⭐⭐ КЛЕТКА КРУПНЕЕ ИСТОЧНИКА ИСТОЧНИКА НЕ ИЗМЕРЯЕТ. Это не вкусовой зажим, а верхняя
+        # граница смысла — и без неё глаз ВЗРЫВАЛСЯ на краю кадра. Дырочная камера ставит пиксель в
+        # `f·tan θ`, а у клетки на краю поля `взгляд + эксцентриситет` подходит к 90°: при взгляде
+        # в самый край tan уходит в бесконечность, `sigma` доходила до **4.2·10⁹ px**, и `_kernels`
+        # просил 5.96 ЭиБ. В проде это не падало — `feed_image` ловит всё в `except` ⇒ фиксация у
+        # края кадра МОЛЧА возвращала «не вижу». Проглоченный дефект, доступный любому взгляду,
+        # который саккадное поле поставит на крайний столбец.
+        # ⊙ Клетка при этом остаётся НЕВИДЯЩЕЙ (её центр вне кадра, `seen` False) — зажим спасает
+        # только от аллокации, краевого пикселя ей не подсовывает: это разные вещи, и вторую дом
+        # уже ловил («зажим `lo` к n−1 отдал клетке вне конуса краевой пиксель»).
+        cap = 0.5 * min(h, w)
+        sigma = np.clip(nat, _SIGMA_MIN, cap)
         oct_i = np.clip(np.floor(np.log2(sigma / _SIGMA_MIN)).astype(int), 0, _OCTAVES - 1)
         # ⭐⭐ КОЛЬЦО ТОНЬШЕ ПИКСЕЛЯ НЕ ЕСТЬ НЕЗАВИСИМОЕ ИЗМЕРЕНИЕ, и считать его наравне значит
         # считать один и тот же отсчёт дважды. При фовее 0.3° на источнике 1024@90° внутренние
@@ -433,7 +464,12 @@ class Eye:
         # при вчетверо большей энергии. Вес по доле независимости поднял узнавание 21.2 → 39.4%.
         # ⊙ Это НЕ подстройка под источник: геометрия сетчатки не меняется, меняется лишь вес,
         # и на источнике подробнее он сам уходит в единицу.
-        indep = np.minimum(1.0, nat / _SIGMA_MIN)
+        # ⊙ И У ЗАКОНА ДВА КОНЦА, А НЕ ОДИН. Измерение независимо, пока его след ЛЕЖИТ МЕЖДУ
+        # ПИКСЕЛЕМ И КАДРОМ: у́же пикселя — тот же отсчёт, посчитанный дважды; шире кадра — не
+        # измерение источника, а его среднее. Оба конца — отношение собственного масштаба клетки к
+        # своей границе, и второй понадобился ровно тогда, когда взгляд дошёл до края поля.
+        indep = (np.minimum(1.0, nat / _SIGMA_MIN)
+                 * np.minimum(1.0, cap / np.maximum(nat, 1e-9)))
         out = (cx, cy, sigma, oct_i, ecc, indep, f, edge)
         if len(self._geom) < 64:
             self._geom[key] = out
@@ -483,9 +519,6 @@ class Eye:
             o = min(max(0, int(oct_i[r]) - base), len(octs) - 1)
             img, sc = octs[o], 2 ** (o + base)
             ker, rad, k = _kernels(max(_SIGMA_MIN, float(sigma[r]) / sc))
-            # Край кадра продолжается СВОИМ последним отсчётом: ноль здесь означал бы чёрное,
-            # то есть выдуманный контраст (закон 35 контракта).
-            pad = np.pad(img, rad, mode="edge")
             px, py = cx[r] / sc, cy[r] / sc
             ipx, ipy = np.round(px).astype(int), np.round(py).astype(int)
             inside = (ipx >= 0) & (ipx < img.shape[1]) & (ipy >= 0) & (ipy < img.shape[0])
@@ -493,8 +526,9 @@ class Eye:
             if not inside.any():
                 continue
             j = np.where(inside)[0]
-            side = 2 * rad + 1
-            patch = np.stack([pad[ipy[t]:ipy[t] + side, ipx[t]:ipx[t] + side].ravel() for t in j])
+            # Край кадра продолжается СВОИМ последним отсчётом: ноль здесь означал бы чёрное,
+            # то есть выдуманный контраст (закон 35 контракта).
+            patch = _patches(img, ipx[j], ipy[j], rad)
             resp = patch.astype(np.complex64) @ ker.T                       # (клетки, ориентации)
             # Ядро стояло в ЦЕЛОМ отсчёте — НЕСУЩАЯ переносится в истинный центр клетки: плоская
             # волна даёт e^{i k·δ}, и это ровно тот же перенос, которым живёт диспаритет.
@@ -512,16 +546,13 @@ class Eye:
             o = min(max(0, int(oct_i[r]) - base), len(octs) - 1)
             img, sc = octs[o], 2 ** (o + base)
             ker, rad = _gauss(max(_SIGMA_MIN, float(sigma[r]) / sc))
-            pad = np.pad(img, rad, mode="edge")
             px, py = cx[r] / sc, cy[r] / sc
             ipx, ipy = np.round(px).astype(int), np.round(py).astype(int)
             inside = (ipx >= 0) & (ipx < img.shape[1]) & (ipy >= 0) & (ipy < img.shape[0])
             if not inside.any():
                 continue
             j = np.where(inside)[0]
-            side = 2 * rad + 1
-            patch = np.stack([pad[ipy[t]:ipy[t] + side, ipx[t]:ipx[t] + side].ravel() for t in j])
-            out[r, j] = patch @ ker
+            out[r, j] = _patches(img, ipx[j], ipy[j], rad) @ ker
         n = float(np.sqrt(np.mean(np.abs(out) ** 2)))    # безразмерно СВОИМ населением, как и форма
         return (out / n).astype(np.complex64) if n > 1e-9 else out
 

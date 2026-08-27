@@ -250,15 +250,25 @@ class SensorsMixin:
         лестницы сведения и ландшафт, по которому саккадное поле ищет свой минимум. Одна вещь, один
         расчёт, два читателя."""
         import numpy as _np
-        from adapters.phase_visual import field as _fld
         from adapters.eye import default_eye
         # ⊙ Спрошенный БЕЗ пары берёт уже снятый со ВТОРЫМ глазом: моды левого глаза от него не
         # зависят, зависит только биение. Обратное неверно — мигу без пары биения взять негде.
         _memo = getattr(self, "_eye_frame_memo", None)
         if _memo is not None and _memo[0] is image and (right is None or _memo[3] is right):
             return _memo[1], _memo[2], _memo[4]
-        arr = _np.asarray(_fld(image))
-        fr = default_eye().frames(arr, None if right is None else _np.asarray(_fld(right)))
+        # ⭐⭐⭐⭐⭐ ГЛАЗ ЧИТАЕТ ИСТОЧНИК, А НЕ ОПОРНУЮ СЕТКУ СТАРОЙ СЕТЧАТКИ. Здесь стоял
+        # `phase_visual.field` — прореживание кадра до `RETINA_REF_W = 256`, под которое откалиброван
+        # ПИКСЕЛЬНЫЙ фронт-энд Ψ. Новому глазу оно не нужно: его сетка размечена в УГЛАХ, а не в
+        # пикселях. Ценой было вот что: в ездовом тике `set_retina(1024)` даёт `scale = 4`, и глаз
+        # получал **256×144** вместо 1024×576 — вчетверо грубее того мира, на котором его судили ВСЕ
+        # гейты (карточки букв прореживание не трогало: оно срабатывает лишь на кадрах шире
+        # 0.75·retina_w). Судья и подсудимый жили в разных мирах.
+        # ⊙ Мерено на живом скане, дальность фиксации против истины:
+        #       полный 1024   периферия 0.514 / 0.45 px   СВЕДЁННОЕ 0.541 / **0.40 px** / 82.2%
+        #       четверть 256  периферия 0.306 / 0.84 px   СВЕДЁННОЕ 0.293 / **2.08 px** / 25.6%
+        #   — на прореженном источнике сведение не просто слабее, оно ХУЖЕ своей же периферии.
+        arr = _np.asarray(image)
+        fr = default_eye().frames(arr, None if right is None else _np.asarray(right))
         pre = default_eye().look(fr)
         self._eye_frame_memo = (image, arr, fr, right, pre)
         return arr, fr, pre
@@ -270,9 +280,8 @@ class SensorsMixin:
         still from the magno Gabor. Identical results, no behaviour change — pure de-duplication."""
         import numpy as _np
         # ⊙⊙ ВЫХОД ЗДЕСЬ ФИКСИРОВАН ПО РАЗМЕРУ (огибающая ⊕ фазы слота), значит плотность источника
-        # в него не входит: кадр читается ПОЛЕМ. ⚠ Кропы `field` пропускает как есть — фовеальный
-        # патч и буква сохраняют свой шаг пикселя, и именно этим форма входа и решает.
-        from adapters.phase_visual import field as _fld
+        # в него не входит: сетчатка размечена в УГЛАХ. Источник подробнее — те же клетки мерят
+        # точнее; грубее — те же клетки зажимаются в `_SIGMA_MIN`, и `indep` сам снимает им вес.
         from adapters.eye import default_eye, gaze_px
         # ⊙ КАДР РАСКЛАДЫВАЕТСЯ ПО РАЗУ, ВЗГЛЯДЫ ХОДЯТ ПО НЕМУ ДАРОМ. Скан из трёх фиксаций
         # спрашивает ОДИН кадр трижды, и пирамида от взгляда не зависит — от него зависит только
@@ -329,7 +338,7 @@ class SensorsMixin:
         _fov = _np.nanmedian(sight.disparity[:2]) if sight.beat is not None else _np.nan
         out = {"phases": phases, "vis_gain": vis_gain, "expect": expect,
                "chroma": chroma_ph, "chroma_gain": chroma_gain, "gaze": tuple(gaze),
-               "verge": float(sight.act[2]),
+               "verge": sight.verge_norm,
                "depth_px": (None if not _np.isfinite(_fov) else float(_fov))}
         # …и признак узнавания — модули ТЕХ ЖЕ мод (`Sight.env`) ⊕ оппонентность ТЕХ ЖЕ клеток, а
         # не второй проход чужим банком по чужой сетке. Мерено против нынешнего признака на тех же
