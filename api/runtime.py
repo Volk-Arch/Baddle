@@ -570,7 +570,8 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         from adapters.phase_belief import BELIEF_DIM
         from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
         from adapters.phase_visual import default_adapter, VISUAL_DIM
-        from adapters.phase_chromatic import ChromaticPhaseAdapter, CHROMATIC_DIM
+        from adapters.phase_chromatic import ChromaticPhaseAdapter
+        from adapters.eye import CHROMA_DIM as CHROMATIC_DIM
         from adapters.phase_motor import MotorPhaseAdapter, MOTOR_DIM
         self._cortical_text_adapter = PhoneticTextAdapter(n_channels=PHONEMIC_DIM)   # FORM «как звучит»
         self._cortical_semantic_adapter = PhaseTextAdapter(                          # MEANING «что значит»

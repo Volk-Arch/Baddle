@@ -160,18 +160,18 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
         px, py = int(round(gx * W)), int(round(gy * H))
         y = int(np.clip(py - fh // 2, 0, max(0, H - fh)))
         x = int(np.clip(px - fw // 2, 0, max(0, W - fw)))
-        crop = a[y:y + fh, x:x + fw]
+        crop = a[y:y + fh, x:x + fw]          # …остаётся КАРТИНКОЙ для мозаики, не восприятием
         try:
-            res = foveate(crop)
+            # ⭐ ФОВЕАЦИЯ ЕСТЬ ВЗГЛЯД, А НЕ ВЫРЕЗКА. Лог-полярной сетчатке кроп не нужен: она сама
+            # даёт разрешение там, куда смотрит, и при этом СОХРАНЯЕТ угловой размер вещи, который
+            # вырезка меняла. Мерено: буква со смещением ±40% кадра — 27.3% кропом против 75.8%
+            # взглядом. Взгляд объявляется долей ПОЛУКАДРА, как всякий моторный канал.
+            res = foveate(a, (2.0 * gx - 1.0, -(2.0 * gy - 1.0)))
             concept, score = res[0], res[1]
             feats = res[2] if len(res) > 2 else None      # foveate may return cached features (Gabor dedup)
         except Exception:
             concept, score, feats = None, 0.0, None
-        # ⊙ АККОМОДАЦИЯ ЕСТЬ САМО ОКНО ФИКСАЦИИ: доля кадра, на которую глаз сузился. Это не
-        # новая величина, а имя тому, что фиксация уже делает — и без него субстрат сужал взгляд,
-        # не чувствуя, что сузил (`MOTOR_CHANNELS.zoom`).
-        zoom = 1.0 - float(np.sqrt((fh * fw) / max(1.0, float(H * W))))
-        fixations.append({"pos": (int(px), int(py)), "concept": concept, "zoom": zoom,
+        fixations.append({"pos": (int(px), int(py)), "concept": concept,
                           "score": float(score), "foveal": crop, "features": feats})
         # inhibition of return — suppress the foveated region so the next saccade lands elsewhere.
         _ry = max(1, int(0.5 * fh * ph / max(H, 1)))

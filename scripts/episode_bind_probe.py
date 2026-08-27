@@ -91,9 +91,9 @@ def scan(frames, depths, lap):
             continue
         objs = {s: [] for s in OBJ_SEEDS}
 
-        def foveate(crop):
+        def foveate(frame, gaze):
             try:
-                f = eye._visual_features(crop)
+                f = eye._visual_features(frame, gaze)
                 for s, p in projs.items():
                     objs[s].append(np.asarray(p._project(f["envelope"]), dtype=float))
                 return None, 0.0, f

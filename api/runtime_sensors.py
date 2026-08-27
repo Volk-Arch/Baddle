@@ -238,7 +238,7 @@ class SensorsMixin:
             self._cortical_gain[start:end] = 1.0
             self._engine_hum_on = False
 
-    def _visual_features(self, image) -> dict:
+    def _visual_features(self, image, gaze=(0.0, 0.0)) -> dict:
         """Gabor bank ⊕ chroma computed ONCE → {phases (cortical-slot input), envelope (recognition)}.
         foveate + feed_image share a crop but each recomputed the Gabor pass (≈3× per fixation) — the eye's
         dominant cost; sharing these features cuts it to 1×. Ventral (opt-in): envelope from DINOv2, phases
@@ -248,29 +248,44 @@ class SensorsMixin:
         # в него не входит: кадр читается ПОЛЕМ. ⚠ Кропы `field` пропускает как есть — фовеальный
         # патч и буква сохраняют свой шаг пикселя, и именно этим форма входа и решает.
         from adapters.phase_visual import field as _fld
-        from adapters.eye import default_eye
-        arr = _np.asarray(_fld(image))
+        from adapters.eye import default_eye, gaze_rad
+        # ⊙ КАДР РАСКЛАДЫВАЕТСЯ ПО РАЗУ, ВЗГЛЯДЫ ХОДЯТ ПО НЕМУ ДАРОМ. Скан из трёх фиксаций
+        # спрашивает ОДИН кадр трижды, и пирамида от взгляда не зависит — от него зависит только
+        # сетка. Мерено: разложение 17.4 мс, каждый следующий взгляд 2.7.
+        _memo = getattr(self, "_eye_frame_memo", None)
+        if _memo is not None and _memo[0] is image:
+            arr, _fr = _memo[1], _memo[2]
+        else:
+            arr = _np.asarray(_fld(image))
+            _fr = default_eye().frames(arr)
+            self._eye_frame_memo = (image, arr, _fr)
         # ⭐⭐ ОДИН ВЗГЛЯД ГЛАЗА ВМЕСТО ДВУХ ПУЛИНГОВ БАНКА (`adapters/eye`). Прежний вход в кору
         # брал среднее по всему кадру на пару (ориентация, октава) — 24 числа, в которых нет
         # «где», и `eye_probe` намерил ему AUC «свой/чужой» **0.522 на буквах при узнавании 3.0%**:
         # канал, которым субстрат смотрит, нёс монетку. Лог-полярные моды дают 0.966 / 85.9% на
         # буквах и 0.957 / 75.0% на местах — тем же слотом той же ширины 24, потому что полосы
         # теперь несут ЭКСЦЕНТРИСИТЕТ, а не октаву.
-        sight = default_eye().look(arr)
+        # ⭐ ФОВЕАЦИЯ — ВЗГЛЯД, А НЕ ВЫРЕЗКА: `gaze` назван долей ПОЛУКАДРА, как всякий моторный
+        # канал, и сетчатка сама даёт разрешение туда, куда посмотрела. Кроп менял УГЛОВОЙ РАЗМЕР
+        # вещи и оттого ронял узнавание тем сильнее, чем дальше вещь от центра (27.3% против 75.8%
+        # на ±40% кадра).
+        sight = default_eye().look(_fr, gaze=gaze_rad(gaze))
         phases, vis_gain = sight.slot     # r of θ⊕r: |c|/max — a near-dead orientation → ~0
+        chroma_ph, chroma_gain = sight.chroma_slot
 
         def _u(v):
             n = float(_np.linalg.norm(v))
             return v / n if n > 1e-9 else v
+        out = {"phases": phases, "vis_gain": vis_gain,
+               "chroma": chroma_ph, "chroma_gain": chroma_gain, "gaze": tuple(gaze)}
         if getattr(self, "use_ventral", False):
             ventral = self._ventral_encoder.encode(arr)
             if ventral is not None:
-                return {"phases": phases, "envelope": _np.asarray(ventral, dtype=float), "vis_gain": vis_gain}
-        chroma = _np.asarray(self._cortical_chromatic_adapter.encode_complex(arr))
-        # …и признак узнавания — модули ТЕХ ЖЕ мод (`Sight.env`), а не второй проход банка. Мерено
-        # против нынешнего признака на тех же карточках: 0.981 / 84.8% против 0.828 / 34.3%.
-        envelope = _np.concatenate([_u(sight.env), _u(_np.concatenate([chroma.real, chroma.imag]))])
-        return {"phases": phases, "envelope": envelope, "vis_gain": vis_gain}
+                return {**out, "envelope": _np.asarray(ventral, dtype=float)}
+        # …и признак узнавания — модули ТЕХ ЖЕ мод (`Sight.env`) ⊕ оппонентность ТЕХ ЖЕ клеток, а
+        # не второй проход чужим банком по чужой сетке. Мерено против нынешнего признака на тех же
+        # карточках: 0.981 / 84.8% против 0.828 / 34.3%.
+        return {**out, "envelope": _np.concatenate([_u(sight.env), _u(sight.colour)])}
 
     def _scene_layout(self, image) -> "np.ndarray":
         """The SPATIAL ENVELOPE of the whole field — the same Gabor bank pooled RETINOTOPICALLY ⊕ the
@@ -3199,7 +3214,8 @@ class SensorsMixin:
         self._relay_attention[modality] = HALF_SATURATED + (1.0 - HALF_SATURATED) * min(1.0, s / (mx + 1e-6))
 
     def feed_image(self, image: "np.ndarray", label: "str | None" = None,
-                   features: "dict | None" = None, act: "dict | None" = None) -> dict:
+                   features: "dict | None" = None, act: "dict | None" = None,
+                   gaze=(0.0, 0.0)) -> dict:
         """Vision path — the substrate SEES a frame. The Gabor retina writes the visual
         cortical slot (it binds with meaning via cross-time STDP, same machinery as
         text/audio); the DIFFERENCE from the previous frame is movement = a prediction-error
@@ -3226,14 +3242,14 @@ class SensorsMixin:
         _awake_to_frame = not bool(getattr(self, "_saccading", False))
         # СОБСТВЕННЫЙ АКТ ГЛАЗА В ПОЛЕ. Кадр целиком есть взгляд ПРЯМО и ШИРОКО — тоже акт, а не
         # его отсутствие; фиксация внутри скана присылает свой (`feed_visual_field`).
-        self._feel_act(**(act if act else {"gaze": 0.0, "gaze_y": 0.0, "verge": 0.0, "zoom": -1.0}))
+        self._feel_act(**(act if act else {"gaze": gaze[0], "gaze_y": gaze[1], "verge": 0.0}))
         try:
-            if features is not None:
-                phases = _np.asarray(features["phases"], dtype=float)
-                vis_gain = _np.asarray(features.get("vis_gain", _np.ones(phases.size)), dtype=float)
-            else:                                    # cold path — ОДИН взгляд даёт и θ, и r
-                from adapters.eye import default_eye
-                phases, vis_gain = default_eye().look(_np.asarray(image)).slot
+            # ⊙ ОДИН РАСЧЁТ НА КАДР. Прежде признаки считались здесь для слота и ВТОРОЙ РАЗ ниже
+            # ради огибающей (`_visual_features(image)` на холодном пути) — та же величина тем же
+            # кодом дважды.
+            feat = features if features is not None else self._visual_features(image, gaze)
+            phases = _np.asarray(feat["phases"], dtype=float)
+            vis_gain = _np.asarray(feat.get("vis_gain", _np.ones(phases.size)), dtype=float)
         except Exception:
             return {"seen": False}
         if phases.size == 0 or not _np.any(phases):
@@ -3243,11 +3259,10 @@ class SensorsMixin:
         # Parvo colour stream → its own slot; cross-time STDP binds colour with meaning + felt
         # exactly like the magno edges (silent on a greyscale frame). The «what is it» pathway —
         # real video shows category (cat vs dog) lives in colour, not in the achromatic edges.
-        cc = _np.asarray(self._cortical_chromatic_adapter.encode_complex(_np.asarray(image)))
-        cmag = _np.abs(cc)
-        chroma_phases = (_np.angle(cc) % (2 * _np.pi)) if _np.any(cmag > 1e-9) else _np.zeros(cc.size)
-        chroma_gain = cmag / (cmag.max() + 1e-12)
-        self._set_cortical_input_slot(*self.CORTICAL_CHROMATIC_SLOTS, chroma_phases, gain=chroma_gain)
+        # …с ТОЙ ЖЕ сетчатки и по тем же полосам, что и форма: у кого две сетки, у того две правды.
+        self._set_cortical_input_slot(*self.CORTICAL_CHROMATIC_SLOTS,
+                                      _np.asarray(feat.get("chroma", _np.zeros(3)), dtype=float),
+                                      gain=_np.asarray(feat.get("chroma_gain", _np.zeros(3)), dtype=float))
         if _awake_to_frame:                      # a SEEN frame = user present, but ONLY a real
             self._mark_user_activity()           # external one: a saccade scan-fixation is the eye
         #                                          moving (not the user), and a driven car POV /
@@ -3313,7 +3328,7 @@ class SensorsMixin:
         # (2.4 мс против 2.2). ⊙ Оба докстринга при этом заявляли себя ЕДИНОЙ точкой: один
         # «pure de-duplication», другой «train ⊕ test use ONE feature» — два решения одной
         # задачи, каждое считало себя единственным.
-        _env = (features or self._visual_features(image))["envelope"]
+        _env = feat["envelope"]
         if label:
             self.vision_concepts.learn(_env, label)
         seen_concept, _ = self.vision_concepts.recognize(_env)
@@ -3457,9 +3472,9 @@ class SensorsMixin:
         # названных состояний, а для любого удержания, ровно в меру его силы. Удалено; замена мерена
         # ниже по тракту, а не заявлена.
 
-        def foveate(crop):
+        def foveate(frame, gaze):
             try:
-                feats = self._visual_features(crop)          # Gabor ONCE — reused by feed_image below (dedup)
+                feats = self._visual_features(frame, gaze)   # ОДИН взгляд — его же берёт feed_image
                 c, s = self.vision_concepts.recognize(feats["envelope"])   # bottom-up first
                 if c is None and exp is not None and mu > 0.0:   # ambiguous → the standing expectation tips it
                     c1, s1 = self.vision_concepts.recognize(feats["envelope"], expect=exp, mu=mu)
@@ -3537,13 +3552,13 @@ class SensorsMixin:
         for k, f in enumerate(fixations):
             # ⊙ ГЛАЗ ЧУВСТВУЕТ, КУДА ПОСМОТРЕЛ. Фиксация есть АКТ, и до сих пор он совершался, не
             # попадая в моторный слот: субстрат видел новое место и не знал, что сам туда перевёл
-            # взгляд. Каждая ось безразмерна СВОИМ пределом — половиной кадра и долей окна.
+            # взгляд. Каждая ось безразмерна СВОИМ пределом — половиной кадра.
+            # ⊙ И кадр идёт ЦЕЛИКОМ: вырезки больше нет, разрешение даёт сетчатка по взгляду.
             _fh, _fw = arr.shape[0], arr.shape[1]
-            res = self.feed_image(f["foveal"], label=(label if k == 0 else None),
-                                  act={"gaze": (f["pos"][0] - _fw * 0.5) / max(_fw * 0.5, 1.0),
-                                       "gaze_y": -(f["pos"][1] - _fh * 0.5) / max(_fh * 0.5, 1.0),
-                                       "zoom": 2.0 * float(f.get("zoom", 0.0)) - 1.0},
-                                  features=f.get("features"))   # reuse the Gabor from foveate; surprise/
+            _gz = ((f["pos"][0] - _fw * 0.5) / max(_fw * 0.5, 1.0),
+                   -(f["pos"][1] - _fh * 0.5) / max(_fh * 0.5, 1.0))
+            res = self.feed_image(arr, label=(label if k == 0 else None), gaze=_gz,
+                                  features=f.get("features"))   # reuse the look from foveate; surprise/
             #                                       presence are muted by the dropped visual precision above
             concept = res.get("recognised")
             attended.append((f, concept))

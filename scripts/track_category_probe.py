@@ -46,9 +46,9 @@ def scan_envelopes(frames, lap):
             continue
         envs = []
 
-        def foveate(crop):
+        def foveate(frame, gaze):
             try:
-                f = eye._visual_features(crop)
+                f = eye._visual_features(frame, gaze)
                 envs.append(np.asarray(f["envelope"], dtype=float))
             except Exception:
                 pass

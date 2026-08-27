@@ -49,7 +49,7 @@ def probe_gaze_aim() -> bool:
 
     seen = []
 
-    def foveate(crop):
+    def foveate(frame, gaze):
         return None, 0.0, None
 
     fx_free = saccade(frame, foveate, n_fixations=1)

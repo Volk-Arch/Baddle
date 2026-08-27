@@ -117,10 +117,10 @@ CODES = {
 }
 
 
-def collect(eye, views, zoom=0.0, right=None, fov=FOV):
+def collect(eye, views, right=None, fov=FOV):
     out = {k: [] for k in CODES}
     for i, v in enumerate(views):
-        s = eye.look(v, None if right is None else right[i], fov_deg=fov, zoom=zoom)
+        s = eye.look(v, None if right is None else right[i], fov_deg=fov)
         for k, (fn, _) in CODES.items():
             out[k].append(fn(s))
     return {k: np.asarray(v, dtype=float) for k, v in out.items()}
@@ -192,7 +192,7 @@ def beat(eye, n=12) -> dict:
     got, want, rings, cell, frame = [], [], [], [], []
     for t in np.linspace(0, len(L) - 1, n).astype(int):
         s = eye.look(np.asarray(L[t]), np.asarray(R[t]), fov_deg=FOV)
-        cx, cy, sigma, _, _ = eye._grid((h, w), FOV, (0.0, 0.0), 0.0)
+        cx, cy, sigma, _, _ = eye._grid((h, w), FOV, (0.0, 0.0))
         d_true = f * BASELINE_REF_M / np.clip(np.asarray(D[t]), 0.1, 1e6)      # px диспаритета
         for r in range(eye.rings):
             sg = max(2.0, float(sigma[r]))
@@ -357,6 +357,32 @@ def wired(n_read: int = 2, old: bool = False) -> dict:
             "visual_slot": rt.CORTICAL_VISUAL_SLOTS}
 
 
+def wired_scan(n_read: int = 2) -> dict:
+    """ТРАКТ, КОГДА ВЕЩЬ НЕ В ЦЕНТРЕ. Учим 33 буквы центрированными карточками через `feed_image`,
+    затем ту же букву кладём в случайное место кадра и читаем ДВАЖДЫ: со взглядом туда и без него.
+    Соперник здесь — тот же самый глаз, которому не сказали, куда смотреть."""
+    from api.runtime import Runtime
+    rt = Runtime()
+    eye = Eye()
+    h = key_height(eye)
+    rng = np.random.default_rng(23)
+
+    def rgb(a):
+        return np.repeat(a[:, :, None], 3, axis=2).astype(np.uint8)
+    for c in ALPHA:
+        rt.feed_image(rgb(card(c, FONT_A, h)), label=c)
+    hit_g = hit_0 = tot = 0
+    for _ in range(n_read):
+        for c in ALPHA:
+            dx, dy = rng.uniform(-CARD * .3, CARD * .3), rng.uniform(-CARD * .3, CARD * .3)
+            im = rgb(card(c, FONT_B, h, dx=dx, dy=dy, scale=rng.uniform(.85, 1.18)))
+            gz = (dx / (CARD * 0.5), -dy / (CARD * 0.5))
+            hit_g += int((rt.feed_image(im, gaze=gz) or {}).get("recognised") == c)
+            hit_0 += int((rt.feed_image(im) or {}).get("recognised") == c)
+            tot += 1
+    return {"gaze": hit_g / max(1, tot), "straight": hit_0 / max(1, tot), "n": tot}
+
+
 def main():
     eye = Eye()
     print("=" * 78)
@@ -394,6 +420,9 @@ def main():
     print(f"  прежний глаз (тот же путь): {wo['read']:.1%} из {wo['n']}")
     print(f"  зрительный слот {wd['visual_slot']} · моторный {wd['motor_slot']}")
     print(f"  акты в поле: {wd['motor_acts']}")
+    ws = wired_scan()
+    print("  вещь НЕ В ЦЕНТРЕ (до ±30% кадра), тот же тракт:")
+    print(f"    со взглядом туда: {ws['gaze']:.1%}   без взгляда: {ws['straight']:.1%}   из {ws['n']}")
     print("=" * 78)
 
 

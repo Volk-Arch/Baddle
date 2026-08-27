@@ -23,11 +23,17 @@
 её собственная ⇒ периферия отвечает грубо и без обмана, фовея тонко — крупное-к-мелкому выходит из
 геометрии сетки, а не из отдельного алгоритма.
 
-⊙ ЧЕТЫРЕ АКТА ГЛАЗА суть степени свободы, а не ручки: `gaze` (куда смотрю — две оси), `verge`
-(на какой дальности свожу) и `zoom` (насколько узко смотрю — аккомодация: «споткнулся при чтении —
-вернись и посмотри вблизи»). Каждый уходит в моторный слот, потому что зрение обязано отличать
-«карта поехала, потому что Я повернулся» от «мир изменился», и отличить это можно только СВОЕЙ
-командой.
+⊙ ТРИ АКТА ГЛАЗА суть степени свободы, а не ручки: `gaze` (куда смотрю — ДВЕ оси) и `verge` (на
+какой дальности свожу). Каждый уходит в моторный слот, потому что зрение обязано отличать «карта
+поехала, потому что Я повернулся» от «мир изменился», и отличить это можно только СВОЕЙ командой.
+⊗ Четвёртым стоя́л `zoom`, и он снят: сужение охвата пере-размечает кольца, то есть делает глаз
+ДРУГИМ, а не сузившимся — см. `_grid`.
+
+⭐ И ФОВЕАЦИЯ ЗДЕСЬ — ВЗГЛЯД, А НЕ ВЫРЕЗКА. Кроп существовал потому, что прежняя сетчатка была
+РАВНОМЕРНОЙ и другого способа дать вещи разрешение не было. Мерено на буквах, выученных по
+центрированным карточкам: смещение до ±3% кадра — кроп 72.7% против взгляда 93.9%; ±20% — 72.7
+против 90.9; ±40% — 27.3 против 75.8. Кроп меняет УГЛОВОЙ РАЗМЕР вещи (окно постоянное, вещь
+разная), а взгляд его сохраняет — то самое, за что лог-полярность и берут.
 
 Потребители названы до того, как орган объявлен готовым:
     `key`      → belief_core.plant_node / recognize      — узнавание вещи (фаза, не вектор)
@@ -48,6 +54,7 @@ ORIENTS = 8          # ориентаций габора (22.5°)
 KEY_DIM = RINGS * SPOKES * ORIENTS          # 512 — ключ узнавания есть ВСЯ сетчатка (мерено)
 BANDS = 3            # фовея · окрестность · периферия
 SLOT_DIM = BANDS * ORIENTS                  # 24 — ширина зрительного слота, та же, что была
+CHROMA_DIM = BANDS                          # цвет тех же полос — ОДНА сетчатка, а не вторая сетка
 FOVEA_HALF_DEG = 2.2                        # полуугол фовеи (контракт: FOVEA_DEG = 4.41 полный)
 _BAND_EDGES = (0, 3, 6, RINGS)              # границы колец по полосам слота
 _SIGMA_MIN = 2.0                            # ниже этого габор садится на решётку пикселя
@@ -84,6 +91,19 @@ def key_phases(z: np.ndarray) -> np.ndarray:
     return (np.pi * (1.0 + np.tanh((a - a.mean()) / (a.std() + 1e-12)))) % TWO_PI
 
 
+def slot_chroma(hue) -> tuple:
+    """(BANDS,) фазы тона ⊕ насыщенность — оппонентность, собранная по ТЕМ ЖЕ полосам, что и форма.
+
+    ⊙ Прежний парво-слот брал 2×2 по ВСЕМУ кадру, то есть жил на СВОЕЙ сетке: у кого две сетки,
+    у того две правды (закон 7 контракта). Здесь цвет и форма — один глаз, один взгляд, одни
+    полосы, поэтому цвет фовеи и форма фовеи говорят про одно место."""
+    if hue is None:
+        return np.zeros(CHROMA_DIM), np.zeros(CHROMA_DIM)
+    s = np.array([hue[a:b].sum() for a, b in zip(_BAND_EDGES[:-1], _BAND_EDGES[1:])])
+    mag = np.abs(s)
+    return (np.angle(s) % TWO_PI), mag / (mag.max() + 1e-12)
+
+
 def slot_phases(z: np.ndarray) -> tuple:
     """(BANDS×ORIENTS,) фазы ⊕ усиление — фазорная сумма по кольцам полосы, по одной на ориентацию."""
     s = np.stack([z[a:b].reshape(-1, z.shape[2]).sum(axis=0) for a, b in
@@ -95,16 +115,18 @@ def slot_phases(z: np.ndarray) -> tuple:
 class Sight:
     """ЧТО ГЛАЗ ОТДАЁТ ЗА ОДИН ВЗГЛЯД. Всё считается по разу и держится."""
 
-    __slots__ = ("z", "beat", "seen", "ecc", "sigma_px", "act", "_key", "_slot", "_sal")
+    __slots__ = ("z", "hue", "beat", "seen", "ecc", "sigma_px", "act",
+                 "_key", "_slot", "_sal", "_chr")
 
-    def __init__(self, z, beat, seen, ecc, sigma_px, act):
+    def __init__(self, z, hue, beat, seen, ecc, sigma_px, act):
         self.z = z                  # (RINGS, SPOKES, ORIENTS) complex — моды сетчатки
+        self.hue = hue              # (RINGS, SPOKES) complex — оппонентный цвет ТЕХ ЖЕ клеток (или None)
         self.beat = beat            # то же или None — биение двух глаз (арг = диспаритет)
         self.seen = seen            # (RINGS, SPOKES) bool — клетка попала в кадр источника
         self.ecc = ecc              # (RINGS,) рад — эксцентриситет кольца
         self.sigma_px = sigma_px    # (RINGS,) px — собственный масштаб клетки на этом источнике
-        self.act = act              # (4,) ∈ [−1,1] — gaze_x · gaze_y · verge · zoom
-        self._key = self._slot = self._sal = None
+        self.act = act              # (3,) ∈ [−1,1] — gaze_x · gaze_y · verge
+        self._key = self._slot = self._sal = self._chr = None
 
     @property
     def key(self) -> np.ndarray:
@@ -120,11 +142,26 @@ class Sight:
         return np.abs(self.z).ravel()
 
     @property
+    def colour(self) -> np.ndarray:
+        """(2·RINGS·SPOKES,) — оппонентность как вектор (Re ⊕ Im). Серый кадр отдаёт нули: молчащий
+        канал, который всякая мера сходства сама и обесценит."""
+        if self.hue is None:
+            return np.zeros(2 * self.z.shape[0] * self.z.shape[1], dtype=float)
+        return np.concatenate([self.hue.real.ravel(), self.hue.imag.ravel()]).astype(float)
+
+    @property
     def slot(self) -> tuple:
         """((24,) фазы, (24,) усиление) — зрительный кортикальный слот: полоса × ориентация."""
         if self._slot is None:
             self._slot = slot_phases(self.z)
         return self._slot
+
+    @property
+    def chroma_slot(self) -> tuple:
+        """((BANDS,) фазы тона, (BANDS,) насыщенность) — парво-слот с ТОЙ ЖЕ сетчатки."""
+        if self._chr is None:
+            self._chr = slot_chroma(self.hue)
+        return self._chr
 
     @property
     def salience(self) -> np.ndarray:
@@ -134,11 +171,31 @@ class Sight:
         return self._sal
 
 
-def _grey(frame) -> np.ndarray:
+def _channels(frame) -> tuple:
+    """ОДИН ПРОХОД ПО КАДРУ отдаёт ОБА, что глазу нужно: яркость и оппонентность. Порознь они
+    читали одни и те же три плоскости дважды — по замеру 7.3 ⊕ 6.0 мс на кадре 1024×576, то есть
+    больше, чем вся сетчатка вместе с габорами.
+
+    Оппонентность строится СРАЗУ ВПОЛОВИНУ разрешения: цвет пространственно грубее формы (парво
+    несёт тон, а не край), и держать его на полной решётке значит платить за то, чего в нём нет."""
     a = np.asarray(frame)
-    if a.ndim == 3:
-        a = a[..., :3].astype(np.float32).mean(axis=2)
-    return a.astype(np.float32)
+    if a.ndim != 3 or a.shape[2] < 3:
+        return np.asarray(a, dtype=np.float32), None
+    f = a[..., :3].astype(np.float32)                        # единственный перевод по кадру
+    grey = f.mean(axis=2)
+    h, w = (a.shape[0] // 2) * 2, (a.shape[1] // 2) * 2
+    if h < 8 or w < 8:
+        return grey, None
+    hp = f[:h, :w].reshape(h // 2, 2, w // 2, 2, 3).mean(axis=(1, 3))
+    rh, gh, bh = hp[..., 0], hp[..., 1], hp[..., 2]
+    # Модуль есть насыщенность, аргумент — тон: цветовой круг ЦИКЛИЧЕН по природе, и фаза ему
+    # родная. Серый кадр отдаёт None — молчащий канал, а не выдуманный цвет.
+    opp = ((rh - gh) + 1j * (0.5 * (rh + gh) - bh)).astype(np.complex64)
+    return grey, (opp if np.any(np.abs(opp) > 1e-6) else None)
+
+
+def _grey(frame) -> np.ndarray:
+    return _channels(frame)[0]
 
 
 def _octaves(g: np.ndarray) -> list:
@@ -154,6 +211,23 @@ def _octaves(g: np.ndarray) -> list:
 
 
 _KER_CACHE: dict = {}
+_GAUSS_CACHE: dict = {}
+
+
+def _gauss(sigma: float):
+    """Ядро БЕЗ несущей — им берётся цвет: оппонентность живёт в постоянной составляющей клетки,
+    и снимать у неё среднее (как у габора) значило бы стереть сам цвет."""
+    q = round(float(sigma), 3)
+    hit = _GAUSS_CACHE.get(q)
+    if hit is not None:
+        return hit
+    r = max(2, int(round(2.5 * q)))
+    y, x = np.mgrid[-r:r + 1, -r:r + 1].astype(np.float32)
+    g = np.exp(-(x * x + y * y) / (2.0 * q * q))
+    out = ((g / g.sum()).ravel().astype(np.float32), r)
+    if len(_GAUSS_CACHE) < 256:
+        _GAUSS_CACHE[q] = out
+    return out
 
 
 def _kernels(sigma: float):
@@ -177,6 +251,15 @@ def _kernels(sigma: float):
     return out
 
 
+class Frames:
+    """Кадр, разложенный по разу: пирамида яркости, пирамида цвета (с половины) и правый глаз."""
+
+    __slots__ = ("grey", "opp", "right", "shape", "fov")
+
+    def __init__(self, grey, opp, right, shape, fov):
+        self.grey, self.opp, self.right, self.shape, self.fov = grey, opp, right, shape, fov
+
+
 class Eye:
     """Сетчатка, объявляющая свои углы, и один проход по ней. Состояния между взглядами нет."""
 
@@ -196,18 +279,24 @@ class Eye:
         edge = self.thf * (np.exp(u * k) - 1.0)
         return 0.5 * (edge[:-1] + edge[1:]), edge
 
-    def _grid(self, shape, fov_deg: float, gaze, zoom: float):
-        """Пиксельные центры клеток ⊕ собственный масштаб кольца. Кэш по (форма, оптика, поза)."""
+    def _grid(self, shape, fov_deg: float, gaze):
+        """Пиксельные центры клеток ⊕ собственный масштаб кольца. Кэш по (форма, оптика, поза).
+
+        ⊗ ЗДЕСЬ БЫЛ `zoom` — И ЭТО БЫЛА НЕ СТЕПЕНЬ СВОБОДЫ, А ПЕРЕБАЗИРОВАНИЕ КОДА. Сужение поля
+        меняет `k` в экспоненте эксцентриситета, то есть саму разметку колец: узор, выученный при
+        одном охвате, при другом читается ДРУГИМИ клетками, и «посмотреть вблизи» превращалось в
+        «стать другим глазом». У человека аккомодация не трогает геометрию сетчатки вовсе — она
+        меняет, ЧТО РЕЗКО; ближе рассматривают, ПОДХОДЯ, и тогда растёт угловой размер вещи, с
+        чем лог-полярная сетка справляется сама. Ручка снята, канал `zoom` из моторного слота — с
+        ней."""
         h, w = int(shape[0]), int(shape[1])
-        key = (h, w, round(float(fov_deg), 4), round(float(gaze[0]), 5),
-               round(float(gaze[1]), 5), round(float(zoom), 4))
+        key = (h, w, round(float(fov_deg), 4), round(float(gaze[0]), 5), round(float(gaze[1]), 5))
         hit = self._geom.get(key)
         if hit is not None:
             return hit
         half = np.radians(float(fov_deg)) * 0.5
         f = (w * 0.5) / np.tan(half)
-        ext = max(self.thf * 2.0, half * (1.0 - 0.95 * float(np.clip(zoom, 0.0, 1.0))))
-        ecc, edge = self._angles(ext)
+        ecc, edge = self._angles(half)
         ca, sa = np.cos(self._alpha), np.sin(self._alpha)
 
         def to_px(tx, ty):
@@ -230,17 +319,17 @@ class Eye:
         return out
 
     # ── габор клетки: один проход, ни одного цикла по пикселям ─────────────
-    def _gather(self, octs, cx, cy, sigma, oct_i):
+    def _gather(self, octs, cx, cy, sigma, oct_i, base: int = 0):
         z = np.zeros((self.rings, self.spokes, ORIENTS), dtype=np.complex64)
         seen = np.zeros((self.rings, self.spokes), dtype=bool)
         for r in range(self.rings):
-            o = min(int(oct_i[r]), len(octs) - 1)
-            img = octs[o]
-            ker, rad, k = _kernels(max(_SIGMA_MIN, float(sigma[r]) / (2 ** o)))
+            o = min(max(0, int(oct_i[r]) - base), len(octs) - 1)
+            img, sc = octs[o], 2 ** (o + base)
+            ker, rad, k = _kernels(max(_SIGMA_MIN, float(sigma[r]) / sc))
             # Край кадра продолжается СВОИМ последним отсчётом: ноль здесь означал бы чёрное,
             # то есть выдуманный контраст (закон 35 контракта).
             pad = np.pad(img, rad, mode="edge")
-            px, py = cx[r] / (2 ** o), cy[r] / (2 ** o)
+            px, py = cx[r] / sc, cy[r] / sc
             ipx, ipy = np.round(px).astype(int), np.round(py).astype(int)
             inside = (ipx >= 0) & (ipx < img.shape[1]) & (ipy >= 0) & (ipy < img.shape[0])
             seen[r] = inside
@@ -258,6 +347,27 @@ class Eye:
             z[r, j] = resp
         return z, seen
 
+    def _gather_dc(self, octs, cx, cy, sigma, oct_i, base: int = 1):
+        """Цвет клетки — среднее её же гауссианой по той же сетке. Один глаз, две колбочковых оси.
+        `base` — с какой октавы начинается пирамида цвета (она строится с половины)."""
+        out = np.zeros((self.rings, self.spokes), dtype=np.complex64)
+        for r in range(self.rings):
+            o = min(max(0, int(oct_i[r]) - base), len(octs) - 1)
+            img, sc = octs[o], 2 ** (o + base)
+            ker, rad = _gauss(max(_SIGMA_MIN, float(sigma[r]) / sc))
+            pad = np.pad(img, rad, mode="edge")
+            px, py = cx[r] / sc, cy[r] / sc
+            ipx, ipy = np.round(px).astype(int), np.round(py).astype(int)
+            inside = (ipx >= 0) & (ipx < img.shape[1]) & (ipy >= 0) & (ipy < img.shape[0])
+            if not inside.any():
+                continue
+            j = np.where(inside)[0]
+            side = 2 * rad + 1
+            patch = np.stack([pad[ipy[t]:ipy[t] + side, ipx[t]:ipx[t] + side].ravel() for t in j])
+            out[r, j] = patch @ ker
+        n = float(np.sqrt(np.mean(np.abs(out) ** 2)))    # безразмерно СВОИМ населением, как и форма
+        return (out / n).astype(np.complex64) if n > 1e-9 else out
+
     @staticmethod
     def _decorrelate(z: np.ndarray) -> np.ndarray:
         """ДЕЛИТЕЛЬНАЯ НОРМИРОВКА — на амплитудах, до фазы: у единичной фазы делить нечего.
@@ -268,28 +378,44 @@ class Eye:
         den = pop + np.sqrt((a * a).sum(axis=2, keepdims=True))
         return (z / np.maximum(den, 1e-12)).astype(np.complex64)
 
-    # ── один взгляд ────────────────────────────────────────────────────────
+    # ── кадр ⊕ взгляд ──────────────────────────────────────────────────────
+    def frames(self, left, right=None, fov_deg: float = 90.0) -> "Frames":
+        """КАДР РАСКЛАДЫВАЕТСЯ ПО РАЗУ, А ВЗГЛЯДЫ ХОДЯТ ПО НЕМУ ДАРОМ. Пирамида от взгляда не
+        зависит — от него зависит только СЕТКА; значит скан из трёх фиксаций стои́т одного
+        разложения, а не трёх. Тем же живёт `phase_visual.Look`."""
+        g, opp = _channels(left)
+        return Frames(_octaves(g), None if opp is None else _octaves(opp),
+                      None if right is None else _octaves(_grey(right)), g.shape, float(fov_deg))
+
     def look(self, left, right=None, fov_deg: float = 90.0,
-             gaze=(0.0, 0.0), verge: float = 0.0, zoom: float = 0.0) -> Sight:
-        """Кадр (⊕ правый) → моды. `gaze` — рад от оси источника, `verge` — угол сведения (рад),
-        `zoom` ∈ [0,1] — насколько узко смотрю. Всё, что глаз знает, выходит отсюда."""
-        g = _grey(left)
-        cx, cy, sigma, oct_i, ecc = self._grid(g.shape, fov_deg, gaze, zoom)
-        zl, seen = self._gather(_octaves(g), cx, cy, sigma, oct_i)
+             gaze=(0.0, 0.0), verge: float = 0.0) -> Sight:
+        """Кадр (⊕ правый) → моды. `gaze` — рад от оси источника, `verge` — угол сведения (рад).
+        Всё, что глаз знает, выходит отсюда. `left` может быть уже разложенным кадром (`frames`) —
+        тогда взгляд по нему бесплатен."""
+        fr = left if isinstance(left, Frames) else self.frames(left, right, fov_deg)
+        fov_deg = fr.fov
+        cx, cy, sigma, oct_i, ecc = self._grid(fr.shape, fov_deg, gaze)
+        zl, seen = self._gather(fr.grey, cx, cy, sigma, oct_i)
         z = self._decorrelate(zl)
+        hue = None if fr.opp is None else self._gather_dc(fr.opp, cx, cy, sigma, oct_i)
         beat = None
-        if right is not None:
-            gr = _grey(right)
+        if fr.right is not None:
             # Правый глаз смотрит в ту же точку МИРА: его сетка повёрнута на угол сведения, поэтому
             # ноль биения стои́т на горизонте фиксации, как у пары глаз, а не на бесконечности.
-            rx, ry, rs, ro, _ = self._grid(gr.shape, fov_deg, (gaze[0] - verge, gaze[1]), zoom)
-            zr = self._decorrelate(self._gather(_octaves(gr), rx, ry, rs, ro)[0])
+            rx, ry, rs, ro, _ = self._grid(fr.shape, fov_deg, (gaze[0] - verge, gaze[1]))
+            zr = self._decorrelate(self._gather(fr.right, rx, ry, rs, ro)[0])
             beat = (z * np.conj(zr)).astype(np.complex64)
         half = np.radians(float(fov_deg)) * 0.5
         act = np.array([np.clip(gaze[0] / half, -1, 1), np.clip(gaze[1] / half, -1, 1),
-                        np.clip(verge / max(self.thf, 1e-6), -1, 1),
-                        2.0 * float(np.clip(zoom, 0.0, 1.0)) - 1.0], dtype=float)
-        return Sight(z, beat, seen, ecc, sigma, act)
+                        np.clip(verge / max(self.thf, 1e-6), -1, 1)], dtype=float)
+        return Sight(z, hue, beat, seen, ecc, sigma, act)
+
+
+def gaze_rad(gaze, fov_deg: float = 90.0) -> tuple:
+    """Взгляд, названный долей ПОЛУКАДРА (как всякий моторный канал), → угол. Дырочная камера
+    ставит `x = W/2 + f·tanθ`, значит `θ = arctan(доля · tan(полуполя))` — точно, а не на глазок."""
+    t = np.tan(np.radians(float(fov_deg)) * 0.5)
+    return (float(np.arctan(float(gaze[0]) * t)), float(np.arctan(float(gaze[1]) * t)))
 
 
 _DEFAULT: "Eye | None" = None

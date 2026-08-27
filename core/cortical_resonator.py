@@ -38,7 +38,7 @@ def cortical_input_width() -> int:
     from adapters.phase_text import TEXT_PHASE_DIM
     from adapters.phase_belief import BELIEF_DIM
     from adapters.phase_visual import VISUAL_DIM
-    from adapters.phase_chromatic import CHROMATIC_DIM
+    from adapters.eye import CHROMA_DIM as CHROMATIC_DIM
     from adapters.phase_motor import MOTOR_DIM
     return PHONEMIC_DIM + TEXT_PHASE_DIM + 3 + BELIEF_DIM + VISUAL_DIM + CHROMATIC_DIM + MOTOR_DIM
 

@@ -47,9 +47,9 @@ def scan_pos(frames):
         im = np.asarray(frames[i], dtype=float)
         v = eye.see_place(im).get("view")
 
-        def foveate(crop):
+        def foveate(frame, gaze):
             try:
-                return None, 0.0, eye._visual_features(crop)
+                return None, 0.0, eye._visual_features(frame, gaze)
             except Exception:
                 return None, 0.0, None
         try:
