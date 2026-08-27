@@ -32,13 +32,13 @@ class LettersFloor:
         self._read_labels = []                  # буква, на которую село убеждение (None = не уверен)
         self._read_tick = 0                     # счётчик прореживания дорогого прохода
         self._letter_concepts = VisionConcepts(n_units=256, seed=29)
-        self._letter_hist = _deque(maxlen=60)   # база декоррелиции признаков буквы
+
         self._read_teacher_w = 1.0              # спад учителя: 1 = опора на называние, →0 по мере выучивания
         self._drawing = None                    # последний рисунок {traj, ink, …} — моторное эхо чтения
         self._letter_forms = {}                 # отпечатанная РИСУЕМАЯ форма глифа
         self._object_forms = {}                 # то же для НАЗВАННОЙ вещи, которую глаз видел
         self._form_concepts = VisionConcepts(n_units=256, seed=31)   # узнавание ФОРМ, отдельно от букв
-        self._form_hist = _deque(maxlen=60)     # своя база декоррелиции, не буквенная
+
         self._last_form_name = None             # последняя названная форма — приор для следующей
         self._word_memory = set()               # ЗНАЕМЫЕ слова: приор сверху, правящий шум букв
 
@@ -97,65 +97,46 @@ class LettersFloor:
         self._read_labels = [self._recognise_letter(f) for f in self._read_scan]
         return self._read_scan
 
-    _GLYPH_CANON = int(os.environ.get("GLYPH_CANON", 24))
+    def _gaze_feature(self, page, x: float, y: float):
+        """ЧТО ВИДИТ ГЛАЗ, СЕВ В ЭТУ ТОЧКУ. Один орган на всё — буква, форма, вещь, место.
 
-    def _canonical_glyph(self, src):
-        """Привести патч буквы к КАНОНИЧЕСКОЙ высоте — иначе один и тот же глиф даёт разные
-        признаки."""
-        a = np.asarray(src, dtype=float)
-        if a.ndim != 2 or a.size < 16:
-            return a
-        h = a.shape[0]
-        if h <= 0 or abs(h - self._GLYPH_CANON) <= 1:
-            return a
-        k = float(self._GLYPH_CANON) / float(h)
-        if not (0.15 <= k <= 8.0):
-            return a
-        from scipy.ndimage import zoom as _zoom
-        return _zoom(a, [k, k], order=1)
+        ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛ ТРЕТИЙ ГЛАЗ ТРАКТА, и все четыре его действия были лекарствами от бед,
+        которых у лог-полярной сетчатки нет по построению:
+          · ВЫРЕЗКА патча — потому что равномерная сетчатка иначе не даёт разрешения туда, куда
+            смотришь; она же и портила, меняя УГЛОВОЙ РАЗМЕР вещи;
+          · КАНОНИЗАЦИЯ высоты к 24 px — заплата на ту же рану, и ею же куплены прежние «100%»:
+            орган ДЕЛАЛ ВИД, что буква всегда одного размера;
+          · ВЫЧИТАНИЕ БЕГУЩЕГО СРЕДНЕГО — самодельная декорреляция, третья в тракте, со своей
+            длиной окна; у глаза она в самом тракте (делительная нормировка ДО фазы);
+          · ПОЛЯРНОСТЬ `255 − c` — модуль габора одинаков у чернил на белом и белого на чернилах.
+        ⊙ `reading_probe` называл стену прямо: «отсутствующий адаптивный пространственный whitening
+        сетчатки (center-surround, DC-структура)». Ядро габора без среднего есть центр-окружение,
+        снятое линейно, а нормировка есть тот самый whitening.
+        ⊙ Перевод пикселей в угол идёт ОДНИМ фокусом на обе оси (`gaze_px`) — на этом месте стояла
+        ошибка, из-за которой вертикальный взгляд промахивался в W/H раз, и она одна держала весь
+        прежний вывод «глаз не заменяет орган букв».
+        """
+        from adapters.eye import default_eye, gaze_px
+        a = np.asarray(page, dtype=float)
+        if a.ndim != 2 or a.size < 64:
+            return None
+        H, W = a.shape
+        if not (0 <= x < W and 0 <= y < H):
+            return None
+        g = gaze_px(float(x) - W * 0.5, -(float(y) - H * 0.5), a.shape)
+        return default_eye().look(a, gaze=g).env
 
     def _letter_feature(self, fix, learn: bool = False):
-        """A fixation's DECORRELATED retinotopic foveal feature — the letter's signature. encode_local keeps
-        WHERE the strokes sit (a glyph is its stroke MAP, not a pooled orientation sum); then subtract the
-        running-mean recent letter (cortical divisive-norm) to strip the «ink is centred here» common
-        component that otherwise collapses belief. `learn` feeds the baseline. None on an empty crop.
+        """Признак глифа — взгляд, севший на него.
 
         The SOURCE is the CLEAN frame for a static page (dark ink → the same edges a human reads, no motion
         needed — this is what a glyph IS), and the read-map only for motion-defined text where the frame
-        carries no static form. Recognising on the processed read-map blurred the glyph (probe: 64% vs 100%
-        on the clean frame); the read-map's job is to say WHERE the text is, the frame's is WHAT it is."""
-        from_frame = getattr(self, "_read_from_frame", False)
+        carries no static form. The read-map's job is to say WHERE the text is, the frame's is WHAT it is."""
         gray = getattr(self, "_read_frame_gray", None)
-        src = None
-        if from_frame and gray is not None:
-            H, W = gray.shape
-            x, y, rr = int(fix["x"]), int(fix["y"]), int(fix["r"])
-            c = gray[max(0, y - rr):min(H, y + rr), max(0, x - rr):min(W, x + rr)]
-            if c.size >= 16:
-                src = 255.0 - c.astype(float)            # dark ink → bright, matching read-map polarity
-        if src is None:
-            rm = self._read_map
-            if rm is None:
-                return None
-            x, y, rr = int(fix["x"]), int(fix["y"]), int(fix["r"])
-            H, W = rm.shape
-            crop = rm[max(0, y - rr):min(H, y + rr), max(0, x - rr):min(W, x + rr)]
-            if crop.size < 16:
-                return None
-            src = (crop * 255.0)
-        src = self._canonical_glyph(src)
-        v = np.abs(np.asarray(self._retina.encode_local(src.astype(float), grid=6)))
-        n = float(np.linalg.norm(v))
-        if n < 1e-9:
+        page = gray if (getattr(self, "_read_from_frame", False) and gray is not None) else self._read_map
+        if page is None:
             return None
-        f = v / n
-        if learn:
-            self._letter_hist.append(f)
-        if len(self._letter_hist) < 4:
-            return f
-        d = f - np.mean(self._letter_hist, axis=0)       # decorrelate: strip the common «a glyph is here» axis
-        nd = float(np.linalg.norm(d))
-        return d / nd if nd > 1e-9 else d
+        return self._gaze_feature(page, fix["x"], fix["y"])
 
     def _recognise_letter(self, fix):
         """The letter belief settles onto at this fixation, or None (unsure → not yet taught /
@@ -228,9 +209,9 @@ class LettersFloor:
         (self._letter_forms if store is None else store)[label] = field.astype(np.float32)
 
     def _whole_shape_feature(self, gray):
-        """One feature for the WHOLE attended shape — a shape/object is ONE thing, not a text line. Crop to
-        the ink bbox, encode retinotopically (WHERE the strokes sit), decorrelate against recent SHAPES (its
-        own baseline, so «a form is centred here» doesn't collapse belief — the same cure letters use)."""
+        """Признак ЦЕЛОЙ вещи — тот же взгляд, севший в середину её чернил. Вещь есть ОДНО, а не
+        строка, поэтому взгляд ставится разом, а не бежит по фиксациям. Ни вырезки по рамке, ни
+        своей базы декорреляции — см. `_gaze_feature`."""
         g = np.asarray(gray, dtype=float)
         if g.ndim == 3:
             g = _grey(g)
@@ -240,18 +221,7 @@ class LettersFloor:
         ys, xs = np.where(g < 0.6 * mx)                  # the ink
         if len(xs) < 8:
             return None
-        crop = (mx - g)[ys.min():ys.max() + 1, xs.min():xs.max() + 1]   # dark ink → bright
-        v = np.abs(np.asarray(self._retina.encode_local(crop.astype(float), grid=6)))
-        n = float(np.linalg.norm(v))
-        if n < 1e-9:
-            return None
-        f = v / n
-        self._form_hist.append(f)
-        if len(self._form_hist) < 3:
-            return f
-        d = f - np.mean(self._form_hist, axis=0)
-        nd = float(np.linalg.norm(d))
-        return d / nd if nd > 1e-9 else d
+        return self._gaze_feature(g, 0.5 * (xs.min() + xs.max()), 0.5 * (ys.min() + ys.max()))
 
     def teach_form(self, name: str, frame) -> bool:
         """Learn how a NAMED thing looks — «это треугольник» while showing it (ONE shape/object per frame).
@@ -662,12 +632,22 @@ class LettersFloor:
         if ink is None:
             return ""
         from PIL import Image
+        # ⭐ ЧЕРНИЛА ПРЕДЪЯВЛЯЮТСЯ В ТОМ ЖЕ УГЛОВОМ РАЗМЕРЕ, В КАКОМ ГЛАЗ УЧИЛСЯ. Прежде здесь стояла
+        # ПОСТОЯННАЯ ВЫСОТА 72 px на странице 132 px — то есть глиф во ВСЁ ПОЛЕ (~57°) на кадре, где
+        # фовее нечего читать. Это было безразлично, пока признак канонизировал патч к 24 px, и стало
+        # решающим, как только орган стал честным: у сетчатки размер вещи есть часть вопроса.
+        # ⊙ Страница берётся полноразмерной (1024 по ширине), а глиф — 2° по высоте, ровно как
+        # карточка обучения. Слово идёт в ширину само, аспект не трогается.
         ih, iw = ink.shape
-        gh = 72; gw = max(1, int(iw * gh / ih))          # fixed reading height, width by aspect (words go wide)
+        W = 1024
+        f = (W * 0.5) / np.tan(np.radians(90.0) * 0.5)
+        gh = max(6, int(round(2.0 * f * np.tan(np.radians(2.0) * 0.5))))
+        gw = max(1, int(iw * gh / ih))                   # ширина по аспекту (слова идут широкими)
         g = np.asarray(Image.fromarray(ink).resize((gw, gh)), float)
-        H, W = gh + 60, gw + 60                          # margins so fixations sit inside the field
+        W = max(W, gw + 60)
+        H = max(576, gh + 60)                            # поля, чтобы фиксации сидели внутри кадра
         page = np.full((H, W), 245.0)
-        y0 = (H - gh) // 2; x0 = 30
+        y0 = (H - gh) // 2; x0 = (W - gw) // 2
         page[y0:y0 + gh, x0:x0 + gw] = 245.0 - g          # ink dark on light
         self.look_page(np.stack([page] * 3, -1))
         return self.read_corrected()                      # predictive read-back: the word prior fixes letter noise
