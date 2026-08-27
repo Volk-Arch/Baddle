@@ -223,7 +223,7 @@ def phase_ego(a, b) -> "tuple[int, int]":
     # близостью корреляционных поверхностей: сдвиг фона стабилизирует окно активности, и ошибка
     # в один пиксель дошла бы до сегментации предмета.
     import torch
-    from adapters.phase_visual import _resolve_device
+    from utils.device import resolve_device as _resolve_device
     dev = _resolve_device()
     A = torch.fft.fft2(torch.as_tensor(a, dtype=torch.float32, device=dev))
     B = torch.fft.fft2(torch.as_tensor(b, dtype=torch.float32, device=dev))

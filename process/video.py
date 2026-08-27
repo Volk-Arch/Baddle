@@ -59,7 +59,7 @@ def _warp_batch(imgs, s: float, cy: float, cx: float):
     """`_warp_scale` для СТОПКИ кадров одним проходом — та же карта, одни параметры на всех."""
     import torch
     import torch.nn.functional as F
-    from adapters.phase_visual import _resolve_device
+    from utils.device import resolve_device as _resolve_device
     a = np.stack([np.asarray(i, dtype=float) for i in imgs])
     n, h, w = a.shape
     dev = _resolve_device()

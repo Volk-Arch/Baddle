@@ -85,7 +85,7 @@ class VoxelField:
         """(минимум, медиана) по окрестности 3×3 — одной стопкой из девяти смещённых копий.
         Край отражается вместе с крайним отсчётом (`scipy` `mode='reflect'`)."""
         import torch
-        from adapters.phase_visual import _resolve_device
+        from utils.device import resolve_device as _resolve_device
         H, W = x.shape
         t = torch.as_tensor(x, dtype=torch.float32, device=_resolve_device())   # ⊙ порядковые
         # статистики (мин/медиана) — арифметики нет вовсе, прецизия здесь ни при чём

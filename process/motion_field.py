@@ -41,7 +41,7 @@ class MotionField:
         t = self.__dict__.get("_dev_cache")
         if t is None:
             import torch
-            from adapters.phase_visual import _resolve_device
+            from utils.device import resolve_device as _resolve_device
             dev = _resolve_device()
             th = torch.as_tensor(self._th, dtype=torch.float32, device=dev)[:, None, None]
             t = self._dev_cache = (

@@ -232,16 +232,9 @@ def _gabor(theta: float, freq: float, sigma: float = 3.0, size: int = 21) -> np.
     return env * np.exp(1j * 2 * np.pi * freq * x_t)
 
 
-def _resolve_device() -> str:
-    """cpu | cuda. BADDLE_VISION_DEVICE overrides; else auto (cuda if a GPU torch is present). A
-    cuda request with no GPU torch silently falls back to cpu — the code is device-agnostic, so
-    installing a CUDA torch build later moves the bank to the 3060ti with no code change."""
-    want = os.environ.get("BADDLE_VISION_DEVICE", "").strip().lower()
-    if want == "cuda":
-        return "cuda" if torch.cuda.is_available() else "cpu"
-    if want == "cpu":
-        return "cpu"
-    return "cuda" if torch.cuda.is_available() else "cpu"
+# ⊗ `_resolve_device` переехал в `utils/device` (08-27): выбор устройства — свойство МАШИНЫ, а не
+# зрительного органа, и звали его три модуля, из которых к зрению относится один.
+from utils.device import resolve_device as _resolve_device  # noqa: E402
 
 
 def box_filter(x, size):
