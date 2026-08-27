@@ -238,7 +238,7 @@ class SensorsMixin:
             self._cortical_gain[start:end] = 1.0
             self._engine_hum_on = False
 
-    def _eye_frame(self, image, right=None):
+    def _eye_frame(self, image, right=None, wide=None):
         """КАДР РАСКЛАДЫВАЕТСЯ ПО РАЗУ, И ПРЯМОЙ ВЗГЛЯД СНИМАЕТСЯ ПО РАЗУ → (arr, frames, взгляд).
 
         ⊙⊙⊙ Один и тот же прямой взгляд нужен ДВОИМ, и оба брали его себе сами: `saccade.priority_map`
@@ -254,7 +254,8 @@ class SensorsMixin:
         # ⊙ Спрошенный БЕЗ пары берёт уже снятый со ВТОРЫМ глазом: моды левого глаза от него не
         # зависят, зависит только биение. Обратное неверно — мигу без пары биения взять негде.
         _memo = getattr(self, "_eye_frame_memo", None)
-        if _memo is not None and _memo[0] is image and (right is None or _memo[3] is right):
+        if (_memo is not None and _memo[0] is image and (right is None or _memo[3] is right)
+                and (wide is None or _memo[5] is wide)):
             return _memo[1], _memo[2], _memo[4]
         # ⭐⭐⭐⭐⭐ ГЛАЗ ЧИТАЕТ ИСТОЧНИК, А НЕ ОПОРНУЮ СЕТКУ СТАРОЙ СЕТЧАТКИ. Здесь стоял
         # `phase_visual.field` — прореживание кадра до `RETINA_REF_W = 256`, под которое откалиброван
@@ -267,13 +268,17 @@ class SensorsMixin:
         #       полный 1024   периферия 0.514 / 0.45 px   СВЕДЁННОЕ 0.541 / **0.40 px** / 82.2%
         #       четверть 256  периферия 0.306 / 0.84 px   СВЕДЁННОЕ 0.293 / **2.08 px** / 25.6%
         #   — на прореженном источнике сведение не просто слабее, оно ХУЖЕ своей же периферии.
+        # ⊙ ШИРОКАЯ КАМЕРА ТЕЛА ДОХОДИТ ДО ГЛАЗА. Поле сетчатки 150° (`FIELD_HALF_DEG`), острая
+        # камера даёт 90° — внешние клетки в ней вне кадра и молчали, хотя широкий кадр СУЩЕСТВОВАЛ
+        # и ездил мимо в Ψ. Второй сетчатки не заводится: та же сетка, другой источник.
         arr = _np.asarray(image)
-        fr = default_eye().frames(arr, None if right is None else _np.asarray(right))
+        fr = default_eye().frames(arr, None if right is None else _np.asarray(right),
+                                  wide=None if wide is None else _np.asarray(wide))
         pre = default_eye().look(fr)
-        self._eye_frame_memo = (image, arr, fr, right, pre)
+        self._eye_frame_memo = (image, arr, fr, right, pre, wide)
         return arr, fr, pre
 
-    def _visual_features(self, image, gaze=(0.0, 0.0), right=None) -> dict:
+    def _visual_features(self, image, gaze=(0.0, 0.0), right=None, wide=None) -> dict:
         """Gabor bank ⊕ chroma computed ONCE → {phases (cortical-slot input), envelope (recognition)}.
         foveate + feed_image share a crop but each recomputed the Gabor pass (≈3× per fixation) — the eye's
         dominant cost; sharing these features cuts it to 1×. Ventral (opt-in): envelope from DINOv2, phases
@@ -294,7 +299,7 @@ class SensorsMixin:
         # отрезан — тот же класс, что ловили 08-24 на σ канала.
         # ⊙ ПРЕДСАККАДНЫЙ ВЗГЛЯД ДЕРЖИТСЯ С КАДРОМ, ОДИН НА КАДР. Он и есть грубая ступень лестницы:
         # пока цель ещё в периферии, на неё смотрит БОЛЬШАЯ клетка, и её ответ груб, но однозначен.
-        arr, _fr, _pre = self._eye_frame(image, right)
+        arr, _fr, _pre = self._eye_frame(image, right, wide)
         # ⭐⭐ ОДИН ВЗГЛЯД ГЛАЗА ВМЕСТО ДВУХ ПУЛИНГОВ БАНКА (`adapters/eye`). Прежний вход в кору
         # брал среднее по всему кадру на пару (ориентация, октава) — 24 числа, в которых нет
         # «где», и `eye_probe` намерил ему AUC «свой/чужой» **0.522 на буквах при узнавании 3.0%**:
@@ -335,7 +340,10 @@ class SensorsMixin:
         self._eye_prev_look = (_fr, tuple(gaze))
         # ⊙ СВЕДЕНИЕ ЕСТЬ АКТ, И ГЛАЗ ДОКЛАДЫВАЕТ О НЁМ, КАК О ВСЯКОМ ДРУГОМ. Оно же и есть
         # дальность фиксируемой вещи: у пары глаз «на сколько свёлся» и «как далеко» — одно число.
-        _fov = _np.nanmedian(sight.disparity[:2]) if sight.beat is not None else _np.nan
+        # ⚠ ФОВЕЯ СПРАШИВАЕТСЯ У ОРГАНА, А НЕ РЕЖЕТСЯ СРЕЗОМ: `[:2]` — два кольца по НОМЕРУ, и при
+        # смене числа колец это уже другая фовея. Полоса объявлена глазом (`_BAND_EDGES`).
+        from adapters.eye import _BAND_EDGES as _BE
+        _fov = _np.nanmedian(sight.disparity[:_BE[1]]) if sight.beat is not None else _np.nan
         out = {"phases": phases, "vis_gain": vis_gain, "expect": expect,
                "chroma": chroma_ph, "chroma_gain": chroma_gain, "gaze": tuple(gaze),
                "verge": sight.verge_norm,
@@ -3155,6 +3163,7 @@ class SensorsMixin:
                           n_fixations: int = 1,
                           expect: "str | None" = None, mu: float = 0.0,
                           frame_right: "np.ndarray | None" = None,
+                          frame_wide: "np.ndarray | None" = None,
                           law: "dict | None" = None,
                           gaze: "tuple[float, float] | None" = None) -> dict:
         """The eye SCANS a scene — saccades the fovea across it and feeds each fixation through
@@ -3200,7 +3209,7 @@ class SensorsMixin:
 
         def foveate(frame, gaze):
             try:
-                feats = self._visual_features(frame, gaze, frame_right)   # ОДИН взгляд — его же берёт feed_image
+                feats = self._visual_features(frame, gaze, frame_right, frame_wide)   # ОДИН взгляд — его же берёт feed_image
                 c, s = self.vision_concepts.recognize(feats["envelope"])   # bottom-up first
                 if c is None and exp is not None and mu > 0.0:   # ambiguous → the standing expectation tips it
                     c1, s1 = self.vision_concepts.recognize(feats["envelope"], expect=exp, mu=mu)
@@ -3245,7 +3254,7 @@ class SensorsMixin:
         # ⊙ ОДИН ПРЯМОЙ ВЗГЛЯД НА КАДР, И ЕГО ЧИТАЮТ ОБА: саккадное поле берёт его энергию как свой
         # ландшафт, сведение берёт его же как ПРЕДСАККАДНУЮ ПЕРИФЕРИЮ. Прошлый взгляд держится
         # рядом — биение во времени и есть движение, второго органа для него не нужно.
-        _, _, _pre_sight = self._eye_frame(arr, frame_right)
+        _, _, _pre_sight = self._eye_frame(arr, frame_right, frame_wide)
         fixations = saccade(arr, foveate, n_fixations=n_fixations,
                             prev=getattr(self, "_visual_field_prev", None), bias=bias, hold=_hold,
                             gaze=gaze, sight=_pre_sight)

@@ -67,40 +67,48 @@ def _assoc(eye: Eye, shape, fov_deg: float, gaze):
     return ker
 
 
-def stimulus(seed: int, n: int = 26, dash: int = 26):
-    """ОДНА ДУГА, ДВА КАДРА: штрихи стоя́т В ТЕХ ЖЕ МЕСТАХ, но во втором их углы СЛУЧАЙНЫ.
+def stimulus(eye: Eye, seed: int, flank: str, ecc_deg: float = 10.0, n: int = 7):
+    """ПОЛАТ–САГИ В ЕДИНИЦАХ САМОЙ КЛЕТКИ: цель одна и та же, меняются только соседи.
 
-    ⚠⚠ ПЕРВАЯ РЕДАКЦИЯ СРАВНИВАЛА ДУГУ СЛЕВА С РОССЫПЬЮ СПРАВА — и это сравнивало не согласованность,
-    а ЭКСЦЕНТРИСИТЕТ: у этого глаза масштаб клетки, её σ и её вес независимости заданы удалением от
-    взгляда, поэтому две популяции в разных местах поля несравнимы по построению. Обе колонки вышли
-    ниже 0.5, что и выдало сломанный прибор. Теперь меняется РОВНО ОДНА вещь — угол штриха, — а
-    место, контраст, длина и число штрихов те же, и клетки для сравнения буквально одни и те же."""
+    ⚠⚠ ТРИ РЕДАКЦИИ ЭТОЙ ПРОБЫ СПРАШИВАЛИ НЕ ТО, И КАЖДАЯ ВЫДАЛА СЕБЯ ЧИСЛОМ.
+    ① Дуга слева против россыпи справа — сравнение ЭКСЦЕНТРИСИТЕТОВ, а не согласованности (обе
+      колонки ниже 0.5). ② Энергия читалась как Σ|z| ПО ВСЕМ ОРИЕНТАЦИЯМ — мешанина зажигает
+      больше каналов, чем линия. ③ Фланкеры ставились в ПИКСЕЛЯХ (46 px) — а у этой сетчатки клетка
+      сама есть масштаб: на 4° от фовеи это девять её длин волн, и соседи просто не существовали
+      друг для друга (все три условия дали ОДНО число до четвёртого знака).
+    ⇒ Здесь всё меряется ЕЮ САМОЙ: цель садится в клетку на `ecc_deg`, штрих длиной с её λ, соседи
+    на 2λ вдоль ориентации цели. Тогда «сосед на своей линии» значит то, что значит."""
     rng = np.random.default_rng(seed)
-    base = (rng.random((H, W)) * 30.0 + 110.0).astype(np.uint8)
-    cx0, cy0, R = W * 0.5, H * 0.5, 150.0
-    pts = []
-    for i in range(n):
-        t = -1.1 + 2.2 * i / (n - 1)
-        pts.append((cx0 + R * np.sin(t), cy0 - R * np.cos(t), t))
+    _, _, sigma, _, ecc, _, foc, _ = eye._grid((H, W), FOV, (0.0, 0.0))
+    r = int(np.argmin(np.abs(np.degrees(ecc) - ecc_deg)))
+    lam = 2.0 * float(sigma[r])                            # λ клетки В ПИКСЕЛЯХ источника
+    dash = max(4.0, lam)
+    gap = 2.0 * lam
+    th = float(rng.uniform(0, np.pi))
+    px = W * 0.5 + foc * np.tan(float(ecc[r]))             # цель — на своём эксцентриситете
+    py = H * 0.5
+    img = Image.fromarray((rng.random((H, W)) * 30.0 + 110.0).astype(np.uint8), "L")
+    d = ImageDraw.Draw(img)
 
-    def draw(coherent: bool):
-        img = Image.fromarray(base.copy(), "L")
-        d = ImageDraw.Draw(img)
-        for k, (x, y, t) in enumerate(pts):
-            a = t if coherent else float(rng2.uniform(0, np.pi))
-            ux, uy = np.cos(a), np.sin(a)
-            d.line([(x - ux * dash / 2, y - uy * dash / 2), (x + ux * dash / 2, y + uy * dash / 2)],
-                   fill=25, width=3)
-        return np.repeat(np.asarray(img, dtype=np.uint8)[:, :, None], 3, axis=2)
-    rng2 = np.random.default_rng(seed + 7)
-    return draw(True), draw(False), [(x, y) for x, y, _t in pts]
+    def stroke(x, y, a):
+        ux, uy = np.cos(a), np.sin(a)
+        d.line([(x - ux * dash / 2, y - uy * dash / 2), (x + ux * dash / 2, y + uy * dash / 2)],
+               fill=25, width=max(2, int(round(dash / 6))))
+    stroke(px, py, th)
+    if flank != "нет":
+        ux, uy = np.cos(th), np.sin(th)
+        for m in range(1, n // 2 + 1):
+            for sgn in (-1, 1):
+                stroke(px + sgn * m * gap * ux, py + sgn * m * gap * uy,
+                       th if flank == "коллинеарные" else float(rng.uniform(0, np.pi)))
+    return np.repeat(np.asarray(img, dtype=np.uint8)[:, :, None], 3, axis=2), (px, py), th
 
 
-def _energy(eye: Eye, a, fac: bool):
-    """Энергия клетки, с облегчением и без — всё прочее одно и то же."""
+def _target(eye: Eye, a, pt, th, fac: bool) -> float:
+    """Отклик КАНАЛА, СМОТРЯЩЕГО НА ЦЕЛЬ, в клетке, куда цель попала."""
     fr = eye.frames(a)
     cx, cy, sigma, oct_i, ecc, indep, foc, edge = eye._grid(fr.shape, FOV, (0.0, 0.0))
-    zl, _seen = eye._gather(fr.grey, cx, cy, sigma, oct_i)
+    zl, _ = eye._gather(fr.grey, cx, cy, sigma, oct_i)
     if fac:
         ker = _assoc(eye, fr.shape, FOV, (0.0, 0.0))
         flat = zl.reshape(-1, zl.shape[2])
@@ -109,43 +117,43 @@ def _energy(eye: Eye, a, fac: bool):
             out[:, o] = ker[o] @ flat[:, o]
         zl = (zl + out.reshape(zl.shape)).astype(np.complex64)
     z = eye._decorrelate(zl) * indep[:, None, None]
-    return np.abs(z).sum(axis=2), (cx, cy)
+    d2 = (cx - pt[0]) ** 2 + (cy - pt[1]) ** 2
+    r, sp = np.unravel_index(int(np.argmin(d2)), d2.shape)
+    o = int(np.argmin(np.abs(((eye._theta - th + np.pi / 2) % np.pi) - np.pi / 2)))
+    return float(np.abs(z[r, sp, o]))
 
 
-def run(seeds: int = 5) -> dict:
-    """Вопрос: поднимается ли энергия ТЕХ ЖЕ клеток, когда штрихи ложатся НА ОДНУ ЛИНИЮ?"""
+def run(seeds: int = 8) -> dict:
     eye = Eye()
-    rows = {"клетка КАК ЕСТЬ": [], "клетка С ОБЛЕГЧЕНИЕМ": []}
-    for s in range(seeds):
-        coh, inc, pts = stimulus(1000 + s)
-        for nm, fac in (("клетка КАК ЕСТЬ", False), ("клетка С ОБЛЕГЧЕНИЕМ", True)):
-            e1, (cx, cy) = _energy(eye, coh, fac)
-            e2, _ = _energy(eye, inc, fac)
-
-            def at(e):
-                out = []
-                for x, y in pts:
-                    d2 = (cx - x) ** 2 + (cy - y) ** 2
-                    r, sp = np.unravel_index(int(np.argmin(d2)), d2.shape)
-                    out.append(float(e[r, sp]))
-                return np.asarray(out)
-            g, b = at(e1), at(e2)
-            rows[nm].append(float((g > b).mean()))       # доля клеток, поднявшихся от согласованности
-    return {k: (float(np.mean(v)), float(np.std(v))) for k, v in rows.items()}
+    out: dict = {}
+    for fac in (False, True):
+        for flank in ("нет", "случайные", "коллинеарные"):
+            v = []
+            for s in range(seeds):
+                a, pt, th = stimulus(eye, 2000 + s, flank)
+                v.append(_target(eye, a, pt, th, fac))
+            out[(fac, flank)] = (float(np.mean(v)), float(np.std(v)))
+    return out
 
 
 def main():
     r = run()
     print("=" * 78)
-    print("КОНТУР ИЗ КУСКОВ — ТЕ ЖЕ штрихи в ТЕХ ЖЕ местах, меняется только УГОЛ (5 сидов)")
-    print("  доля клеток, чья энергия ВЫШЕ, когда штрихи легли на одну линию (0.5 = слепа)")
-    for k, (m, sd) in r.items():
-        print(f"    {k:<26}{m:.4f} ±{sd:.3f}")
-    a = r["клетка С ОБЛЕГЧЕНИЕМ"][0] - r["клетка КАК ЕСТЬ"][0]
-    print(f"    (соперник — та же клетка без облегчения; 0.5 значит «согласованности не видит»)")
+    print("ПОЛАТ–САГИ — одна и та же ЦЕЛЬ, меняются только соседи (8 сидов)")
+    print("  отклик КАНАЛА, СМОТРЯЩЕГО НА ЦЕЛЬ")
+    print(f"  {'соседи':<16}{'клетка КАК ЕСТЬ':>22}{'С ОБЛЕГЧЕНИЕМ':>22}")
+    for flank in ("нет", "случайные", "коллинеарные"):
+        a, sa = r[(False, flank)]
+        b, sb = r[(True, flank)]
+        print(f"  {flank:<16}{a:>14.4f} ±{sa:.3f}{b:>14.4f} ±{sb:.3f}")
+    def lift(fac):
+        return r[(fac, "коллинеарные")][0] / max(r[(fac, "случайные")][0], 1e-12)
     print("-" * 78)
-    print("ВЕРДИКТ:", f"PASS — облегчение несёт свой бит, прибавка {a:+.4f}" if a > 0.02 else
-          f"FAIL — на СВОЁМ вопросе облегчение не несёт бита, прибавка {a:+.4f}")
+    print(f"  ПОДЪЁМ от коллинеарности (коллинеарные / случайные):"
+          f"  без облегчения {lift(False):.3f} · с облегчением {lift(True):.3f}")
+    ok = lift(True) > lift(False) + 0.02
+    print("ВЕРДИКТ:", "PASS — облегчение поднимает цель, окружённую своей линией"
+          if ok else "FAIL — коллинеарность не поднимает цель сверх того, что даёт сама клетка")
     print("=" * 78)
 
 

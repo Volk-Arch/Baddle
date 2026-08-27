@@ -1399,7 +1399,7 @@ class VideoStream(LettersFloor):
         psi.settle(*evidence(psi, lk.src, np.asarray(frame_right), _wf, act))
         return psi
 
-    def _recognise_step(self, frame, frame_right, expected, expected_conf):
+    def _recognise_step(self, frame, frame_right, frame_wide, expected, expected_conf):
         """ШАГ ТИКА: УЗНАТЬ, ЧТО ЭТО — перцептивный вход, которому уже всё подано готовым.
 
         ⭐ И ПАРА ГЛАЗ ИДЁТ СЮДА ЖЕ. Прежде вторым доводом ехала `depth_now` — карта дальности,
@@ -1410,7 +1410,7 @@ class VideoStream(LettersFloor):
             expected, expected_conf = ahead["expect"], float(ahead.get("confidence") or 0.0)
         self.rt._ahead_expect = (ahead.get("expect"), float(ahead.get("confidence") or 0.0))
         res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations,
-                                        frame_right=frame_right,
+                                        frame_right=frame_right, frame_wide=frame_wide,
                                         expect=expected, mu=float(expected_conf),
                                         gaze=self._gaze_frac(np.shape(frame)[:2]))
         scene = res.get("scene", [])
@@ -1587,7 +1587,7 @@ class VideoStream(LettersFloor):
             self.rt._appraise_and_apply(0.0, novelty=1.0)
         expected, expected_conf = (self.rt.vision_concepts.next_after(self._prev_parvo)
                                    if self._prev_parvo else (None, 0.0))   # what I expect to see next
-        scene, res = self._recognise_step(frame, frame_right, expected, expected_conf)
+        scene, res = self._recognise_step(frame, frame_right, frame_wide, expected, expected_conf)
         focus = self._focus(res.get("fixations", []), expected)   # MAGNO — loudest wave (recognition + PE boost)
         # PARVO integration window — узнавание накапливается за окно (~200ms), осознание устойчиво и
         self._window.append(focus)

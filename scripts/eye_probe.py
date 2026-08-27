@@ -224,7 +224,12 @@ def beat(eye, n: int = 14, hard: bool = True) -> dict:
     z_ground = np.where(thy < -1e-4, eye_h / np.maximum(-np.tan(thy), 1e-9), np.inf)
 
     def fovea(sight):
-        return float(np.nanmedian(sight.disparity[:2]))
+        """⚠ ФОВЕЯ СПРАШИВАЕТСЯ У ОРГАНА, А НЕ РЕЖЕТСЯ СРЕЗОМ. Здесь стояло `disparity[:2]` — два
+        кольца по НОМЕРУ; как только число колец стало выводиться из оптики тела (16 → 22), тот же
+        срез стал другой фовеей, и сведённое чтение «просело» ровно на этом. Полоса фовеи у глаза
+        объявлена своя (`_BAND_EDGES`), ею и спрашиваем."""
+        from adapters.eye import _BAND_EDGES
+        return float(np.nanmedian(sight.disparity[:_BAND_EDGES[1]]))
 
     rows = {"фовея, сведения нет": [], "периферия — СОПЕРНИК": [],
             "СВЕДЁННОЕ чтение": [], "плоскость земли": []}

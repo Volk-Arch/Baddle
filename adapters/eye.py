@@ -60,26 +60,64 @@ import numpy as np
 
 TWO_PI = 2.0 * np.pi
 
-RINGS = 16           # колец эксцентриситета от фовеи до края поля
-SPOKES = 16          # меридианов (22.5°)
 ORIENTS = 8          # ориентаций габора (22.5°)
 BANDS = 3            # фовея · окрестность · периферия
 SLOT_DIM = BANDS * 8                        # 24 — полоса × СЕКТОР АЗИМУТА (ширина не менялась)
 CHROMA_DIM = BANDS                          # цвет тех же полос — ОДНА сетчатка, а не вторая сетка
-# ⭐⭐⭐ РАЗРЕШЕНИЕ ФОВЕИ — ФИЗИКА, А НЕ ВКУС, И ИМЕННО ОНО РЕШАЕТ, МОЖНО ЛИ ЧИТАТЬ.
-# Было 2.2°, отчего внутреннее кольцо выходило шириной ~1° — в шестьдесят раз грубее человеческой
-# фовеи (~1 угловая минута). При такой сетчатке буква ФИЗИЧЕСКОГО размера (0.5-0.6° высотой, как её
-# видит человек за столом) не разрешается вовсе, и прежний тракт прятал это `_canonical_glyph`-ом:
-# патч пересчитывался к постоянным 24 px, то есть орган ДЕЛАЛ ВИД, что буква всегда крупная.
-# ⊙ Мерено на странице текста с соседями в периферии, буква 0.6°, без единой вырезки:
-#       2.2° · 8×8    54.5%        2.2° · 16×16   78.8%
-#       0.30° · 16×16 100.0%       0.05° · 20×16  100.0%
-# ⊙ 0.30° даёт внутреннее кольцо 0.11°, то есть 1.25 пикселя на источнике 1024@90° — тоньше
-# источника уже некуда, а тоньше пикселя клетка читает тот пиксель, в который попал её центр
-# (закон 5 контракта). Дальше в микрометры лезть нечем: это упрётся в камеру, а не в глаз.
-# ⚠ ГЕОМЕТРИЯ СЕТЧАТКИ ФИКСИРОВАНА НАВСЕГДА. Она размечает кольца, и узор, выученный при одной
-# разметке, при другой читается ДРУГИМИ клетками — потому же снят и `zoom`.
-FOVEA_HALF_DEG = 0.30                       # полуугол фовеи
+
+# ⭐⭐⭐⭐⭐ ОПТИКА ТЕЛА — ТРИ ЧИСЛА, И ТОЛЬКО ОНИ ОБЪЯВЛЕНЫ. Всё остальное в этом глазу выводится;
+# сколько у него колец и спиц — тоже, и раньше это было не так.
+#
+#     FOVEA_HALF_DEG   полуугол фовеи: где экспонента эксцентриситета трогается с места.
+#                      Анатомия глаза, мерена (см. ниже) — у человека фовея ~1.7° в поперечнике.
+#     FIELD_HALF_DEG   полуполе ТЕЛА: докуда сетчатка вообще простирается. Не поле кадра!
+#                      У тела две камеры — острая 90° и широкая 150°, — и сетчатка ОДНА на обе.
+#     PIXEL_DEG        угол пикселя ОСТРОЙ камеры: предел, тоньше которого измерения нет.
+#
+# ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛИ `RINGS = 16` И `SPOKES = 16` — ЕДИНСТВЕННЫЕ НЕВЫВЕДЕННЫЕ ЧИСЛА В ОРГАНЕ, ЧЬЙ
+# ВЕСЬ ЗАКОН В ТОМ, ЧТО ЧИСЕЛ НЕ НАЗНАЧАЮТ. Выбраны они были ПО ИСХОДУ ГЕЙТА (2.2°/8×8 → 54.5%,
+# 16×16 → 78.8%, 0.30°/16×16 → 100%), то есть ровно тем способом, который дом запрещает. Цена
+# оказалась не косметической: 256 клеток на всё поле — ПОЛОВИНА того, что даёт источник, клетка
+# при этом на четверть выше, чем шире, а у коллинеарного облегчения в собственной длине волны
+# клетки лежал ОДИН сосед, отчего оно и было объявлено «здесь не живущим».
+#
+# ⭐ ВЫВОД ИЗ ДВУХ ЗАКОНОВ, УЖЕ ЗАПИСАННЫХ В ЭТОМ ЖЕ ОРГАНЕ:
+#   ① внутреннее кольцо равно ПИКСЕЛЮ источника — «тоньше источника уже некуда», а тоньше пикселя
+#     кольцо не есть независимое измерение (`indep` его и обесценивает);
+#   ② клетка КВАДРАТНА: шаг по кольцу равен шагу по спице, иначе у неё две разные разрешающие
+#     способности под одним именем.
+#
+#     k = ln(1 + ext/thf)          RINGS = k / ln(1 + pixel/thf)          SPOKES = 2π·RINGS/k
+#
+# ⊙ Отсюда: острая 1024@90° на поле 150° даёт 21×24 = 504 клетки; источник 2048 даёт 40×46 = 1868.
+# **Больше клеток берётся не правкой числа, а более плотной камерой** — своего измерения у клетки
+# тоньше пикселя нет, и приписать его неоткуда.
+#
+# ⚠⚠ И РАЗМЕТКА ТЕПЕРЬ ПРИНАДЛЕЖИТ ТЕЛУ, А НЕ КАДРУ (Игорь: «у человека же инвариантно… нет?»).
+# Прежде `_grid` брал охват у ИСТОЧНИКА (`half = fov_deg/2`) и пере-размечал кольца на каждый вызов:
+# узор, выученный при одном охвате, при другом читался ДРУГИМИ клетками — то есть глаз менялся под
+# каждый вход. У человека сетчатка одна и не меняется, а инвариантность даёт то, что код про
+# УГЛОВУЮ СТРУКТУРУ, а не про номера клеток. Теперь так же: углы объявлены телом раз и навсегда, а
+# источник решает лишь, в какой ПИКСЕЛЬ попадает направление клетки — и попадает ли вообще.
+FOVEA_HALF_DEG = 0.30      # полуугол фовеи. Мерено на странице текста, буква 0.6°, без вырезок:
+#                            2.2°/8×8 54.5% · 2.2°/16×16 78.8% · 0.30°/16×16 100.0%, и кривая
+#                            плоская от 0.6° до 32°. Ниже 0.5° кончается ИСТОЧНИК, а не глаз.
+# ⊙ КАМЕРЫ ТЕЛА — ОДИН ФАКТ НА КАЖДУЮ, а не набор производных. Пиксель и полуполе ВЫВОДЯТСЯ.
+SHARP_CAM = (1024, 90.0)   # острая камера тела: ширина в пикселях ⊕ поле в градусах
+WIDE_CAM = (512, 150.0)    # широкая камера тела. У человека поле ~200°, у нас 150°
+FIELD_HALF_DEG = WIDE_CAM[1] * 0.5   # полуполе ТЕЛА — докуда сетчатка простирается вообще
+PIXEL_DEG = SHARP_CAM[1] / SHARP_CAM[0]   # предел, тоньше которого измерения нет
+
+
+def retina_shape(fovea_half_deg: float = FOVEA_HALF_DEG, field_half_deg: float = FIELD_HALF_DEG,
+                 pixel_deg: float = PIXEL_DEG) -> tuple:
+    """(колец, спиц) — ВЫВЕДЕННЫЕ из оптики тела, а не назначенные. См. закон выше."""
+    k = np.log(1.0 + field_half_deg / fovea_half_deg)
+    rings = max(4, int(round(k / np.log(1.0 + pixel_deg / fovea_half_deg))))
+    return rings, max(8, int(round(TWO_PI * rings / k)))
+
+
+RINGS, SPOKES = retina_shape()
 _BAND_EDGES = (0, RINGS // 3, 2 * RINGS // 3, RINGS)   # границы колец по полосам слота
 _SIGMA_MIN = 2.0                            # ниже этого габор садится на решётку пикселя
 _OCTAVES = 6
@@ -129,7 +167,12 @@ def slot_phases(z: np.ndarray) -> tuple:
     Три собственных разброса — предел, за которым величина уже не различима на фоне своих же
     соседей; за ним зажим, и своего числа здесь нет."""
     a = np.abs(z)
-    sec = np.stack([a[i:j].sum(axis=2).reshape(j - i, SECTORS, -1).sum(axis=(0, 2))
+    # ⊗⊗ СЕКТОР БРАЛСЯ СРЕЗОМ ПО НОМЕРАМ СПИЦ (`reshape(-1, SECTORS, …)`), и это требовало, чтобы
+    # спиц было кратно восьми. Требование ниоткуда не следует: сектор есть УГОЛ, а не номер, — и
+    # как только число спиц стало ВЫВОДИТЬСЯ из оптики тела (25), срез развалился. Опора
+    # спрашивается вопросом: спица принадлежит тому сектору, в который попадает её меридиан.
+    sec_of = (np.arange(z.shape[1]) * SECTORS) // z.shape[1]
+    sec = np.stack([np.array([a[i:j, sec_of == c].sum() for c in range(SECTORS)])
                     for i, j in zip(_BAND_EDGES[:-1], _BAND_EDGES[1:])], axis=0).ravel()
     m, sd = sec.mean(), sec.std() + 1e-12
     ph = (np.pi * (1.0 + np.clip((sec - m) / (3.0 * sd), -1.0, 1.0))) % TWO_PI
@@ -389,29 +432,44 @@ def _patches(img, ipx, ipy, rad: int):
 
 
 class Frames:
-    """Кадр, разложенный по разу: пирамида яркости, пирамида цвета (с половины) и правый глаз."""
+    """Кадр, разложенный по разу: яркость, цвет (с половины), правый глаз и ШИРОКИЙ кадр.
 
-    __slots__ = ("grey", "opp", "right", "shape", "fov")
+    ⊙ У тела ДВЕ камеры, а сетчатка ОДНА: острая покрывает центр поля, широкая — остальное. Второй
+    сетчатки для периферии не заводится — клетка просто читает тот источник, который её направление
+    покрывает, и своим масштабом (у широкой камеры пиксель грубее, и σ клетки там честно больше)."""
 
-    def __init__(self, grey, opp, right, shape, fov):
+    __slots__ = ("grey", "opp", "right", "shape", "fov", "wide", "wshape", "wfov")
+
+    def __init__(self, grey, opp, right, shape, fov, wide=None, wshape=None, wfov=0.0):
         self.grey, self.opp, self.right, self.shape, self.fov = grey, opp, right, shape, fov
+        self.wide, self.wshape, self.wfov = wide, wshape, float(wfov)
 
 
 class Eye:
     """Сетчатка, объявляющая свои углы, и один проход по ней. Состояния между взглядами нет."""
 
-    def __init__(self, rings: int = RINGS, spokes: int = SPOKES,
-                 fovea_half_deg: float = FOVEA_HALF_DEG):
-        self.rings, self.spokes = int(rings), int(spokes)
+    def __init__(self, rings: "int | None" = None, spokes: "int | None" = None,
+                 fovea_half_deg: float = FOVEA_HALF_DEG,
+                 field_half_deg: float = FIELD_HALF_DEG):
+        r, sp = retina_shape(fovea_half_deg, field_half_deg)
+        self.rings = int(rings if rings else r)
+        self.spokes = int(spokes if spokes else sp)
         self.thf = float(np.radians(fovea_half_deg))
+        self.ext = float(np.radians(field_half_deg))
         self._alpha = np.arange(self.spokes) * TWO_PI / self.spokes
         self._theta = np.arange(ORIENTS) * np.pi / ORIENTS
         self._geom: dict = {}
+        self._ang = self._angles(self.ext)
 
     # ── сетчатка: углы объявляются ЗДЕСЬ и больше нигде ────────────────────
-    def _angles(self, ext: float):
-        """θ(u) = thf·(e^{u·k} − 1), k = ln(1 + ext/thf) — экспонента эксцентриситета от фовеи."""
-        k = np.log(1.0 + ext / self.thf)
+    def _angles(self, ext: "float | None" = None):
+        """θ(u) = thf·(e^{u·k} − 1), k = ln(1 + ext/thf) — экспонента эксцентриситета от фовеи.
+
+        ⚠ `ext` — полуполе ТЕЛА, а не кадра, и по умолчанию оно и берётся. Источник у́же поля тела
+        просто не покрывает внешние клетки: они выходят `seen = False`, и это честный ответ, а не
+        повод пере-размечать сетчатку под каждый вход."""
+        e = self.ext if ext is None else float(ext)
+        k = np.log(1.0 + e / self.thf)
         u = np.linspace(0.0, 1.0, self.rings + 1)
         edge = self.thf * (np.exp(u * k) - 1.0)
         return 0.5 * (edge[:-1] + edge[1:]), edge
@@ -433,7 +491,7 @@ class Eye:
             return hit
         half = np.radians(float(fov_deg)) * 0.5
         f = (w * 0.5) / np.tan(half)
-        ecc, edge = self._angles(half)
+        ecc, edge = self._ang                    # углы у ТЕЛА; источник даёт только фокус и рамку
         ca, sa = np.cos(self._alpha), np.sin(self._alpha)
 
         def to_px(tx, ty):
@@ -514,9 +572,10 @@ class Eye:
         z, _ = self._gather(frames.grey, cx, cy, sigma, oct_i)
         return (self._decorrelate(z) * indep[:, None, None]).astype(np.complex64)
 
-    def ecc_of(self, fov_deg: float) -> np.ndarray:
-        """Эксцентриситеты колец при этой оптике — одно место, где они объявляются."""
-        return self._angles(np.radians(float(fov_deg)) * 0.5)[0]
+    def ecc_of(self, fov_deg: float = 0.0) -> np.ndarray:
+        """Эксцентриситеты колец — они у ТЕЛА и от источника не зависят (довод оставлен для тех,
+        кто зовёт по-старому)."""
+        return self._ang[0]
 
     # ── габор клетки: один проход, ни одного цикла по пикселям ─────────────
     def _gather(self, octs, cx, cy, sigma, oct_i, base: int = 0):
@@ -578,15 +637,19 @@ class Eye:
     #                                    а геометрия места живёт на нескольких масштабах разом.
 
     # ── кадр ⊕ взгляд ──────────────────────────────────────────────────────
-    def frames(self, left, right=None, fov_deg: float = 90.0) -> "Frames":
+    def frames(self, left, right=None, fov_deg: float = SHARP_CAM[1],
+               wide=None, wide_fov: float = WIDE_CAM[1]) -> "Frames":
         """КАДР РАСКЛАДЫВАЕТСЯ ПО РАЗУ, А ВЗГЛЯДЫ ХОДЯТ ПО НЕМУ ДАРОМ. Пирамида от взгляда не
         зависит — от него зависит только СЕТКА; значит скан из трёх фиксаций стои́т одного
         разложения, а не трёх. Тем же живёт `phase_visual.Look`."""
         g, opp = _channels(left)
+        wg = None if wide is None else _grey(wide)
         return Frames(_octaves(g), None if opp is None else _octaves(opp),
-                      None if right is None else _octaves(_grey(right)), g.shape, float(fov_deg))
+                      None if right is None else _octaves(_grey(right)), g.shape, float(fov_deg),
+                      None if wg is None else _octaves(wg),
+                      None if wg is None else wg.shape, float(wide_fov))
 
-    def look(self, left, right=None, fov_deg: float = 90.0,
+    def look(self, left, right=None, fov_deg: float = SHARP_CAM[1],
              gaze=(0.0, 0.0), verge: float = 0.0) -> Sight:
         """Кадр (⊕ правый) → моды. `gaze` — рад от оси источника, `verge` — угол сведения (рад).
         Всё, что глаз знает, выходит отсюда. `left` может быть уже разложенным кадром (`frames`) —
@@ -595,6 +658,23 @@ class Eye:
         fov_deg = fr.fov
         cx, cy, sigma, oct_i, ecc, indep, foc, edge = self._grid(fr.shape, fov_deg, gaze)
         zl, seen = self._gather(fr.grey, cx, cy, sigma, oct_i)
+        mono = None
+        # ⭐⭐⭐⭐ КЛЕТКА ЧИТАЕТ ТУ КАМЕРУ, КОТОРАЯ ЕЁ НАПРАВЛЕНИЕ ПОКРЫВАЕТ. Поле тела 150°, острая
+        # камера даёт 90° — значит внешние клетки в ней просто вне кадра (`seen = False`), и до
+        # сегодня они молчали: широкий кадр СУЩЕСТВОВАЛ (`carla_wide`, 512×288 на 150°), доходил до
+        # `feed_video_frame`, уходил в Ψ и до глаза не доставался. Третий раз тот же класс.
+        # ⊙ Второй сетчатки не заводится: та же сетка, те же клетки, просто другой источник и его
+        # собственный масштаб — у широкой камеры пиксель 0.293° против 0.088°, и σ клетки там честно
+        # больше, а `indep` сам разберётся, независимое это измерение или нет.
+        if fr.wide is not None:
+            wx, wy, wsg, woi, _we, wind, _wf, _wd = self._grid(fr.wshape, fr.wfov, gaze)
+            zw, wseen = self._gather(fr.wide, wx, wy, wsg, woi)
+            take = (~seen) & wseen
+            if take.any():
+                zl = np.where(take[:, :, None], zw, zl)
+                indep = np.where(take.any(axis=1), wind, indep)
+                seen = seen | take
+                mono = take                      # …эти клетки видит ТОЛЬКО широкая камера
         z = self._decorrelate(zl) * indep[:, None, None]
         hue = None if fr.opp is None else self._gather_dc(fr.opp, cx, cy, sigma, oct_i)
         beat = None
@@ -604,11 +684,19 @@ class Eye:
             rx, ry, rs, ro, _, ri, _, _ = self._grid(fr.shape, fov_deg, (gaze[0] - verge, gaze[1]))
             zr = self._decorrelate(self._gather(fr.right, rx, ry, rs, ro)[0]) * ri[:, None, None]
             beat = (z * np.conj(zr)).astype(np.complex64)
+            # ⚠⚠ БИЕНИЕ ТОЛЬКО ТАМ, ГДЕ ОБА ГЛАЗА СМОТРЕЛИ В ОДИН ИСТОЧНИК. У тела ОДНА широкая
+            # камера, значит периферия ОДНОГЛАЗА — и это факт тела, а не недоделка. Стоило пустить
+            # широкий кадр в левый глаз, как внешние клетки стали сравнивать широкое левое с
+            # отсутствующим правым: беспарное биение даёт argmax по шуму, и сведение просело ниже
+            # собственной периферии (медиана 0.40 → 0.53). Беспарной клетке отвечать нечем, и
+            # честный ответ — `nan`, а не число.
+            if mono is not None and mono.any():
+                beat = np.where(mono[:, :, None], np.nan, beat).astype(np.complex64)
         half = np.radians(float(fov_deg)) * 0.5
         return Sight(z, hue, beat, seen, ecc, sigma,
                      (float(gaze[0]), float(gaze[1])), float(verge), half, self.thf, foc, edge)
 
-    def fixate(self, frames, gaze=(0.0, 0.0), fov_deg: float = 90.0, prior=None) -> Sight:
+    def fixate(self, frames, gaze=(0.0, 0.0), fov_deg: float = SHARP_CAM[1], prior=None) -> Sight:
         """ФИКСАЦИЯ ЕСТЬ ОДИН АКТ ИЗ ДВУХ ЧТЕНИЙ: глаз ПОВОРАЧИВАЕТСЯ и СВОДИТСЯ разом.
 
         ⭐⭐⭐⭐⭐ СВЕДЕНИЕ — НЕ ПОПРАВКА, А ЛЕСТНИЦА, И ВТОРУЮ ЕЁ СТУПЕНЬ ИСПОЛНЯЕТ ТЕЛО.
@@ -632,7 +720,7 @@ class Eye:
         return self.look(fr, gaze=gaze, verge=pre.verge_for(gaze))
 
 
-def gaze_px(dx: float, dy: float, shape, fov_deg: float = 90.0) -> tuple:
+def gaze_px(dx: float, dy: float, shape, fov_deg: float = SHARP_CAM[1]) -> tuple:
     """СМЕЩЕНИЕ В ПИКСЕЛЯХ ОТ ЦЕНТРА КАДРА → УГОЛ ВЗГЛЯДА. Единственный честный перевод.
 
     ⚠⚠⚠⚠ ЗДЕСЬ БЫЛА МОЯ ОШИБКА, И ОНА СТОЯЛА ВО ВСЁМ ТРАКТЕ. Взгляд назывался долей ПОЛУКАДРА —
@@ -647,7 +735,7 @@ def gaze_px(dx: float, dy: float, shape, fov_deg: float = 90.0) -> tuple:
     return (float(np.arctan(float(dx) / f)), float(np.arctan(float(dy) / f)))
 
 
-def gaze_rad(gaze, fov_deg: float = 90.0) -> tuple:
+def gaze_rad(gaze, fov_deg: float = SHARP_CAM[1]) -> tuple:
     """Взгляд, названный долей ПОЛУШИРИНЫ кадра по ОБЕИМ осям, → угол. ⚠ Именно полуширины: у
     моторного канала своя безразмерность (своё полуполе на каждую ось), и путать их нельзя —
     см. `gaze_px`."""

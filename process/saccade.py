@@ -25,7 +25,7 @@ def _cell_of_pixel(shape, fov_deg: float = 90.0):
     eye = default_eye()
     half = np.radians(float(fov_deg)) * 0.5
     f = (w * 0.5) / np.tan(half)
-    _, edge = eye._angles(half)
+    _, edge = eye._angles()          # углы у ТЕЛА, не у кадра
     yy, xx = np.mgrid[0:h, 0:w]
     tx = np.arctan((xx - w * 0.5) / f)
     ty = np.arctan((h * 0.5 - yy) / f)
@@ -81,7 +81,7 @@ def fovea_radius(shape, law) -> float:
     import math as _m
     from adapters.eye import default_eye, RINGS
     fov = float((law or {}).get("fov_deg", 90.0))
-    _, edge = default_eye()._angles(_m.radians(fov) * 0.5)
+    _, edge = default_eye()._angles()      # углы у ТЕЛА, не у кадра
     f = (int(shape[1]) * 0.5) / _m.tan(_m.radians(fov) * 0.5)
     return max(f * _m.tan(float(edge[RINGS // 3])), 1.0)
 

@@ -275,7 +275,7 @@ def fovea_deg() -> float:
     саккаде — то есть у органа, который фовею только ЧИТАЕТ, а не задаёт."""
     import math as _m
     from adapters.eye import default_eye, RINGS
-    _, edge = default_eye()._angles(_m.radians(90.0) * 0.5)
+    _, edge = default_eye()._angles()      # углы у ТЕЛА, не у кадра
     return float(_m.degrees(edge[RINGS // 3]))
 
 
