@@ -3845,20 +3845,13 @@ class SensorsMixin:
                 _look = float(_np.clip(_np.degrees(_om3 * _tau3), -0.5 * _fov3, 0.5 * _fov3))
         # ⊙ СОСТОЯНИЯ ПОВОРОТА ГОЛОВЫ ЗДЕСЬ НЕТ: упреждение считается заново каждый тик и на прямой
         # равно нулю само. Позу объявляет закон (`heading_frac`) — второго имени у величины не заводим.
-        from process.body import BODY_HALF_M as _BH4
-        _sway = _sway_frac = _look_frac = 0.0
+        # ⊗ СТОЙКА ГОЛОВЫ СНЕСЕНА: её базу не читал ни один этаж, а сама она давала ту же 0.12 м,
+        # что и пара глаз, только разнесённую во времени — см. `process/body`.
+        _look_frac = 0.0
         if _lw3 and _vms > 0.0:
-            from process.body import sway_amplitude as _swamp
-            _amp4 = _swamp(_vms)             # размах = база глаз, мерено развёрткой
-            if self._head_flip:              # опора параллакса сменилась — голова идёт на другую сторону
-                self._head_side = -int(self._head_side or 1)
-                self._head_flip = False
-            _sway = float(_amp4 * self._head_side)
-            _sway_frac = _sway / _BH4                    # безразмерно СВОИМ пределом — габаритом
-            _look_frac = _look / max(0.5 * float(_fov3), 1e-6)      # …и половиной поля зрения
+            _look_frac = _look / max(0.5 * float(_fov3), 1e-6)      # безразмерно полем зрения
         # ⊙ БАЗА — ЭФФЕРЕНТНАЯ КОПИЯ, а не измерение по картинке: команда известна ДО кадра и без
         # ошибки измерения. Тем же сигналом у Nawrot 2003 разрешается и ЗНАК глубины.
-        self._head_sway = _sway
         # command → its cortical slot: the act sits IN the field, so the SAME cross-time STDP that
         # binds view⊕sound⊕sense now binds command⊕view⊕outcome.
         # ⊗⊗⊗⊗ И ТЕПЕРЬ ЗДЕСЬ ВСЕ ЧЕТЫРЕ АКТА, А БЫЛО ДВА. Голова была построена подвижной (взгляд
@@ -3870,9 +3863,9 @@ class SensorsMixin:
         # ⊙ Каждый канал безразмерен своим ПРЕДЕЛОМ, а не подобранным масштабом: у взгляда это
         # половина поля зрения, у стойки — габарит тела. Ширина входа меняется однажды и W_in
         # пере-засевается (`from_dict`), граф и память переживают — так же было при добавлении зрения.
-        self._feel_act(steer=steer, throttle=throttle, gaze=_look_frac, sway=_sway_frac)
+        self._feel_act(steer=steer, throttle=throttle, gaze=_look_frac)
         trace["motor"] = {"steer": round(steer, 3), "throttle": round(throttle, 3),
-                          "look": round(_look, 3), "sway": round(_sway, 4)}
+                          "look": round(_look, 3)}
         # ⊗ It is no longer STORED. Nothing reads driving out of the log any more — the two
         # remaining readers (`_check_prospective_outcome_rpe`, `_ahead_outcome_bias`) both
         # exclude "drive" explicitly, and the policy that did read it is gone. With it goes

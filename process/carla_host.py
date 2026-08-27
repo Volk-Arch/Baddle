@@ -427,7 +427,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 перевёрнут, и правка в нём, а не у потребителя.
 
                 ⊗ КУРС ТОЖДЕСТВЕННО 0.5, И ЭТО НЕ УМОЛЧАНИЕ, А СОСТОЯНИЕ: акт глаза до CARLA не
-                доезжает — `_look`/`_sway` читаются из кольца и ВЫБРАСЫВАЮТСЯ (ниже, `read_ctrl`).
+                доезжает — `_look` читается из кольца и ВЫБРАСЫВАЕТСЯ (ниже, `read_ctrl`).
                 Пока это так, поворачиваться нечему; когда акт проведут, курс считается тем же
                 `focal_w_frac`, что у MetaDrive."""
                 try:
@@ -481,7 +481,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             # ⊙ Пятой и шестой приходят команды ГОЛОВЫ (поворот ⊕ боковая стойка); в этом мире глаз
             # пока неподвижен, и они не читаются здесь — но распаковка обязана быть полной, иначе
             # смена контракта падает молча.
-            steer, throttle, stop, reverse, _look, _sway = ring.read_ctrl()
+            steer, throttle, stop, reverse, _look = ring.read_ctrl()
             if stop:
                 break
             hb = float(ring.ctrl[C_HEARTBEAT])

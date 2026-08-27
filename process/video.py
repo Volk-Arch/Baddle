@@ -1392,7 +1392,7 @@ class VideoStream(LettersFloor):
                   pose=pose, d_pose=(pose[0] - prev[0], pose[1] - prev[1]),
                   travel=float(getattr(psi.act, "age", 0.0) if psi.act is not None else 0.0),
                   d_yaw=float(self.body.yaw_acc),
-                  sway=float(getattr(self.rt, "_head_sway", 0.0) or 0.0))
+)
         self._pose_at_measure = pose
         _bh = BODY_HALF_M / max(_eh, 1e-3)
         psi.advect(act, body_half=_bh)

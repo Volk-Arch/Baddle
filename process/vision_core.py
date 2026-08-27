@@ -115,17 +115,16 @@ class Act:
     ⊙ Она же несёт БАЗУ параллакса, и несёт БЕЗ ошибки измерения: база известна КОМАНДОЙ, а не
     картинкой (тем же сигналом у человека разрешается знак глубины при движении, Nawrot 2003)."""
 
-    __slots__ = ("pose", "d_pose", "travel", "d_yaw", "sway", "age", "sharp", "wide")
+    __slots__ = ("pose", "d_pose", "travel", "d_yaw", "age", "sharp", "wide")
 
     def __init__(self, sharp: Optics, wide: "Optics | None" = None, pose=(0.0, 0.0),
                  d_pose=(0.0, 0.0), travel: float = 0.0, d_yaw: float = 0.0,
-                 sway: float = 0.0, age: float = 0.0):
+                 age: float = 0.0):
         self.sharp, self.wide = sharp, wide
         self.pose = (float(pose[0]), float(pose[1]))
         self.d_pose = (float(d_pose[0]), float(d_pose[1]))
         self.travel = float(travel)      # высот глаза
         self.d_yaw = float(d_yaw)        # радианы
-        self.sway = float(sway)          # метры — БАЗА параллакса от качания головы
         self.age = float(age)            # проезд с последнего ИЗМЕРЕНИЯ, высот глаза
 
     def turned(self) -> float:

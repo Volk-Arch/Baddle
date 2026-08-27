@@ -188,7 +188,7 @@ class DriveRun(_RunBase):
 
     # ── the loop ─────────────────────────────────────────────────────────────
     def _loop(self) -> None:
-        steer, throttle, look, sway = 0.0, 0.0, 0.0, 0.0
+        steer, throttle, look = 0.0, 0.0, 0.0
         step_dt = self.thin_dt or self.frame_dt
         i = 0
         try:
@@ -212,7 +212,6 @@ class DriveRun(_RunBase):
                 # поза применяется сразу, а картинка приходит со следующим рендером.
                 # ⊙ Стойка головы — ЧЕТВЁРТЫЙ, тем же порядком: она даёт БАЗУ следующей паре мигов.
                 self.world.look(look, 0.0)
-                self.world.sway(sway)
                 self.world.step(step_dt, steer=steer, throttle=throttle)
                 # ⊗ РАСПИСАНИЕ У ЗОВУЩЕГО СНЯТО. Второй глаз шёл `if (self.eyes and thick)` —
                 # то же удержание, что держали пробы: осмысленное, пока тракту ГОВОРИЛИ `thin`,
@@ -238,7 +237,6 @@ class DriveRun(_RunBase):
                 steer = float(m.get("steer", 0.0))
                 throttle = float(m.get("throttle", 0.0))
                 look = float(m.get("look", 0.0))
-                sway = float(m.get("sway", 0.0))
                 self.motor = {"steer": steer, "throttle": throttle}
                 # the viewer streams the CRISP render (render_scale×) — the substrate's retina frame
                 # stays the small one; fovea coords are normalised, so the ring lands right anyway
@@ -443,13 +441,13 @@ class FreeRun(_RunBase):
                     skip_recall=True, dt=dt)
                 m = trace.get("motor") or {}
                 steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
-                look = float(m.get("look", 0.0)); sway = float(m.get("sway", 0.0))
+                look = float(m.get("look", 0.0))
                 # ⊗⊗⊗⊗ ЗАДНИЙ ХОД КОЛЬЦЕВОГО ПУТИ СНЕСЁН ТЕМ ЖЕ ЗАМЕРОМ, ЧТО И ВНУТРИПРОЦЕССНЫЙ:
                 # вход по `_last_field.block == "geometry"`, а поля нет с 08-25 — ветвь не
                 # исполнялась ни разу, и внутри неё жил второй дефект (импорт несуществующего
                 # `R_MIN_U`, то есть `ImportError` ровно в тот миг, когда задний ход понадобится).
                 # Мёртвый код не просто лежит — он ПРЯЧЕТ в себе следующий дефект.
-                self.ring.write_motor(steer, throttle, look=look, sway=sway)   # ZOH — world holds it until the next
+                self.ring.write_motor(steer, throttle, look=look)   # ZOH — world holds it until the next
                 self.motor = {"steer": steer, "throttle": throttle}
                 fov = getattr(getattr(self.rt, "_video_stream", None), "_last_fovea", None)
                 if fov:                                  # the thin-owned gaze rides to the host painter
