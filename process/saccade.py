@@ -120,7 +120,7 @@ def hold_gaze(prio: np.ndarray, state: dict) -> "tuple[float, float]":
 
 def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
             prev: "object | None" = None,
-            fovea_px: "tuple[int, int]" = (79, 102),
+            fovea_px: "tuple[int, int] | None" = None,
             bias: "tuple[float, float, float] | None" = None,
             hold: "dict | None" = None,
             gaze: "tuple[float, float] | None" = None,
@@ -129,6 +129,18 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
     inhibit-of-return."""
     a = np.asarray(frame)
     H, W = a.shape[:2]
+    # ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛО `fovea_px = (79, 102)` УМОЛЧАНИЕМ, И ПЕРЕДАВАТЬ ЕГО НЕ БЫЛО НИКОМУ — то
+    # есть ВСЯКИЙ живой скан жил на этой паре. Два назначенных числа в органе, у которого фовея
+    # ВЫВОДИТСЯ (`fovea_radius` — угол внутренней трети колец, взятый у самой сетчатки), и они
+    # НЕ ДВИГАЛИСЬ ВМЕСТЕ С МИРОМ: 79×102 и на кадре 512, и на 1024, и на 2048.
+    #     выведено:  12.87 px на 1024 · 6.44 на 512 · 25.75 на 2048
+    #     зашито:    полу-стороны 39.5 и 51 — ВТРОЕ и ВЧЕТВЕРО шире, при любом источнике
+    # ⚠⚠ И ЦЕНА НЕ КОСМЕТИЧЕСКАЯ, ПОТОМУ ЧТО ЭТИМ ЖЕ ЧИСЛОМ ЗАДАН РАДИУС ВОЗВРАТНОГО ТОРМОЖЕНИЯ
+    # (`_ry`/`_rx` ниже): скан гасил вокруг каждой фиксации область втрое-вчетверо больше фовеи и
+    # оттого ПЕРЕПРЫГИВАЛ вещи. Вырезка `crop` — только картинка для мозаики, а IOR — восприятие.
+    if fovea_px is None:
+        _r = fovea_radius(a.shape, None)
+        fovea_px = (int(round(2.0 * _r)), int(round(2.0 * _r)))   # квадратна, как и клетка сетчатки
     fh, fw = max(1, min(int(fovea_px[0]), H)), max(1, min(int(fovea_px[1]), W))
     _chooses = gaze is None or int(n_fixations) > 1
     prio = priority_map(a, prev, sight) if _chooses else None
