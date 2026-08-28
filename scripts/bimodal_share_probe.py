@@ -40,7 +40,7 @@ sys.path.insert(0, r"C:\git\Baddle")
 import numpy as np  # noqa: E402
 from scipy.ndimage import maximum_filter  # noqa: E402
 
-SET = os.environ.get("RT_SET", "carla_drive_route")
+SET = os.environ.get("RT_SET", "carla_full")
 PER_LAP = int(os.environ.get("PER_LAP", 40))
 Z_LO, Z_HI = 3.0, 40.0
 GABOR_SIGMA = float(os.environ.get("BADDLE_GABOR_SIGMA", 2.0))

@@ -89,7 +89,7 @@ def family_scene(n: int, units: int):
     дрожанием, а СДВИГОМ по маршруту: другие места, тот же вопрос."""
     def build(seed):
         ad = RetinalPhaseAdapter()
-        F = np.load("media/carla_truth/frames.npy", mmap_mode="r")
+        F = np.load("media/carla_full/frames.npy", mmap_mode="r")
         off = seed % 7
         idx = np.linspace(off, len(F) - 9, n).astype(int)
 

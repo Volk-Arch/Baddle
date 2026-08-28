@@ -42,7 +42,7 @@ sys.path.insert(0, r"C:\git\Baddle")
 import numpy as np  # noqa: E402
 from scipy.ndimage import map_coordinates, maximum_filter, uniform_filter  # noqa: E402
 
-SET = os.environ.get("RT_SET", "carla_drive_route")
+SET = os.environ.get("RT_SET", "carla_full")
 PER_LAP = int(os.environ.get("PER_LAP", 30))
 Z_LO, Z_HI = 3.0, 40.0
 PATCH = 21          # окно, на котором считается `agree` — след тонкой октавы

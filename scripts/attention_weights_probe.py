@@ -58,7 +58,7 @@ from core.belief_core import BeliefCore  # noqa: E402
 from process.saccade import priority_map  # noqa: E402
 from scripts.episode_bind_probe import _Eye, OBJ_SEEDS  # noqa: E402
 
-DATA = os.path.join(_ROOT, "media", "carla_drive_route")
+DATA = os.path.join(_ROOT, "media", "carla_full")
 N_FIX = 3
 # ⊗⊗⊗⊗ ЭТА ПРОБА НЕ ИМПОРТИРОВАЛАСЬ: она звала `FOVEA_PX` — ВЫРЕЗКУ, — а фовеация стала ВЗГЛЯДОМ
 # (мерено: буква со смещением ±40% кадра — 27.3% кропом против 75.8% взглядом). Возвращать

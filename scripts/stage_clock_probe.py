@@ -137,7 +137,7 @@ def main() -> int:
     print(__doc__.split("Run:")[0].rstrip())
     rec = open_set(n=N)
     if rec is None:
-        print(f"  [SKIP] нет записи RT_SET={os.environ.get('RT_SET', 'carla_drive_route')}")
+        print(f"  [SKIP] нет записи RT_SET={os.environ.get('RT_SET', 'carla_full')}")
         return 1
 
     from api.runtime import Runtime

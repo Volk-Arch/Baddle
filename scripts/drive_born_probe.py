@@ -38,7 +38,7 @@ from core.belief_core import BeliefCore                                   # noqa
 from adapters.eye import slot_phases as slot_of                        # noqa: E402
 from utils.recording import POSE_COLS, FRAME_DT                           # noqa: E402
 
-REC = "media/carla_wide"
+REC = "media/carla_full"
 N_UNITS = 64
 TWO_PI = 2 * np.pi
 

@@ -16,7 +16,7 @@ from api.runtime import Runtime
 from core.belief_core import BeliefCore
 from process.carla_host import nearness
 
-D = r"C:\git\Baddle\media\carla_drive_route"
+D = r"C:\git\Baddle\media\carla_full"
 frames = np.load(os.path.join(D, "frames.npy"), mmap_mode="r")
 depths = np.load(os.path.join(D, "depths.npy"), mmap_mode="r")
 K = 40

@@ -17,7 +17,7 @@
     ОТНОШЕНИЕ   depth_px / (depth_px + scene_px)  (как стало) — обе медианы ОДНОГО оценщика,
                                                    значит масштабный перекос сокращается
 
-⚠ МИР ПРЕДЪЯВЛЯЕТСЯ ТАК, КАК ОН СЕБЯ ПРЕДЪЯВЛЯЕТ: берётся `carla_wide` — единственная запись с
+⚠ МИР ПРЕДЪЯВЛЯЕТСЯ ТАК, КАК ОН СЕБЯ ПРЕДЪЯВЛЯЕТ: берётся `carla_full` — единственная запись с
 ПАРОЙ и ШИРОКОЙ камерой, то есть тот вход, на котором глаз и живёт. Взгляд не подсказан ниоткуда:
 куда смотреть, выбирает саккадное поле, истина только СУДИТ.
 
@@ -39,7 +39,7 @@ from api.runtime_sensors import SensorsMixin                     # noqa: E402
 from process.saccade import priority_map, fovea_radius           # noqa: E402
 from utils.recording import Recording                            # noqa: E402
 
-REC, N_FRAMES, N_FIX, STEP = "carla_wide", 60, 3, 6
+REC, N_FRAMES, N_FIX, STEP = "carla_full", 60, 3, 6
 
 
 class _Eye:

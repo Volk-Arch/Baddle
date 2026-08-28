@@ -42,7 +42,7 @@ from utils.recording import POSE_COLS, POSE_N  # noqa: E402
 # трассу при другом размере сетчатки и сравнить органы на одной сцене. ⚠ По умолчанию — прежние
 # значения, чтобы эталонная запись не затиралась случайным запуском.
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "media",
-                   os.environ.get("CAP_SET", "carla_drive_route"))
+                   os.environ.get("CAP_SET", "carla_full"))
 W, H, FOV = int(os.environ.get("CAP_W", 256)), int(os.environ.get("CAP_H", 144)), 90.0
 STEP_M, LAPS = 1.5, int(os.environ.get("CAP_LAPS", 4))
 # ⚠ Длина маршрута параметризована, потому что буфер ПРЕДВЫДЕЛЯЕТСЯ на всю трассу: при

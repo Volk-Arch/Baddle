@@ -38,7 +38,7 @@
 ⇒ Что осталось для следующей попытки: удержание брать с `belief_core`, а опору — с горизонта, заведомо
 длиннее самого состояния (или с величины, которая с ним не плывёт).
 
-Needs media/carla_drive_route. Run:
+Needs media/carla_full. Run:
   PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/field_occupancy_probe.py
 """
 import os
@@ -53,7 +53,7 @@ import numpy as np  # noqa: E402
 
 from process.carla_host import nearness  # noqa: E402
 
-DATA = os.path.join(_ROOT, "media", "carla_drive_route")
+DATA = os.path.join(_ROOT, "media", "carla_full")
 N = int(os.environ.get("OCC_N", 250))
 
 

@@ -30,7 +30,7 @@ import numpy as np                                                        # noqa
 from adapters.vestibular import felt_down, encode, VESTIBULAR_CHANNELS    # noqa: E402
 from utils.recording import POSE_COLS                                     # noqa: E402
 
-REC = "media/carla_wide"
+REC = "media/carla_full"
 DT = 0.3                       # с между сохранёнными кадрами (FPS 10, CAPTURE_EVERY 3)
 
 # Чем ЭТА величина уже представлена в поле. Пусто ⇒ слот несёт то, чего у субстрата не было.

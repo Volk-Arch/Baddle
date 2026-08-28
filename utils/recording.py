@@ -7,7 +7,7 @@
 ⚠⚠ Предупреждение не сработало ДВАЖДЫ, и это молчаливый стык, а не небрежность: каждая проба грузила
 `depths.npy` сама, поэтому ошибка была невидима — код не падает, числа выглядят правдоподобно.
 07-26 так были испорчены шесть проб; 07-29 набор проб карты повторил то же самое с нуля. Мерено на
-400 кадрах `carla_drive_route`, ОДИН И ТОТ ЖЕ сегментатор:
+400 кадрах `carla_full`, ОДИН И ТОТ ЖЕ сегментатор:
 
     канал        масок  крупнейшая маска  НЕБА В НЕЙ  горизонт y0  масса>gate
     МЕТРЫ            2             18.4%         91%          29%        4.5%
@@ -389,7 +389,7 @@ class Recording:
 
 def open_set(name: "str | None" = None, n: "int | None" = None) -> "Recording | None":
     """`RT_SET`/`N_FRAMES` как у всех проб. None, если записи нет — печатать [SKIP] и выходить."""
-    name = name or os.environ.get("RT_SET", "carla_drive_route")
+    name = name or os.environ.get("RT_SET", "carla_full")
     if n is None:
         env = os.environ.get("N_FRAMES")
         n = int(env) if env else None

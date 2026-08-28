@@ -30,7 +30,7 @@ from adapters.phase_chromatic import ChromaticPhaseAdapter                # noqa
 from core.vision_concepts import VisionConcepts                           # noqa: E402
 from scripts.eye_probe import card, key_height, ALPHA, FONT_A, FONT_B     # noqa: E402
 
-REC = "media/carla_wide"
+REC = "media/carla_full"
 
 
 def _u(v):

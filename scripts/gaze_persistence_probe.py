@@ -28,7 +28,7 @@ import numpy as np  # noqa: E402
 import process.video as pv  # noqa: E402
 from process.carla_host import nearness  # noqa: E402
 
-DATA = os.path.join(_ROOT, "media", "carla_drive_route")
+DATA = os.path.join(_ROOT, "media", "carla_full")
 N = int(os.environ.get("GAZE_N", 150))
 
 

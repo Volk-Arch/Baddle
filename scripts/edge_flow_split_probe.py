@@ -52,7 +52,7 @@ sys.path.insert(0, r"C:\git\Baddle")
 
 import numpy as np  # noqa: E402
 
-SET = os.environ.get("RT_SET", "carla_drive_route")
+SET = os.environ.get("RT_SET", "carla_full")
 PER_LAP = int(os.environ.get("PER_LAP", 60))
 #: ⊙ ОБРЫВ — не «граница класса», а СКАЧОК ИСТИННОЙ ДАЛЬНОСТИ внутри следа одной клетки. Порог в
 #: ДОЛЯХ, а не в метрах: скачок 2 м на 4 м есть обрыв, на 40 м — наклон.

@@ -44,7 +44,7 @@ from scripts.episode_bind_probe import _Eye  # noqa: E402
 
 _WHICH = (sys.argv[1] if len(sys.argv) > 1 else "drive").strip().lower()
 DATA = os.path.join(_ROOT, "media",
-                    "carla_route" if _WHICH.startswith("r") else "carla_drive_route")
+                    "carla_route" if _WHICH.startswith("r") else "carla_full")
 # ⊗⊗⊗⊗ ЭТА ПРОБА НЕ ИМПОРТИРОВАЛАСЬ: она звала `FOVEA_PX` — ВЫРЕЗКУ, — а фовеация стала ВЗГЛЯДОМ
 # (мерено: буква со смещением ±40% кадра — 27.3% кропом против 75.8% взглядом). Возвращать
 # константу значило бы поднять судью, меряющего снятый способ смотреть. Проба переписана под тот же

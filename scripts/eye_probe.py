@@ -177,7 +177,7 @@ def letters(eye) -> dict:
 
 # ── ЛИЧНОСТЬ: место ────────────────────────────────────────────────────────
 def places(eye, n=24, gap=4) -> dict:
-    F = np.load("media/carla_truth/frames.npy", mmap_mode="r")
+    F = np.load("media/carla_full/frames.npy", mmap_mode="r")
     idx = np.linspace(0, len(F) - gap - 1, n).astype(int)
     A = [np.asarray(F[i]) for i in idx]
     B = [np.asarray(F[i + gap]) for i in idx]
@@ -211,9 +211,9 @@ def beat(eye, n: int = 14, hard: bool = True) -> dict:
       ПЕРИФЕРИЯ ОДНА: она отвечает грубо, но однозначно, и разницу с ней сведение обязано купить.
     ⊙ И читается теперь ОРГАН, а не его копия: `Sight.disparity` абсолютен сам (поправку на угол
     сведения он доплачивает внутри), поэтому решателя в судье больше нет."""
-    L = np.load("media/carla_truth/frames.npy", mmap_mode="r")
-    R = np.load("media/carla_truth/frames_right.npy", mmap_mode="r")
-    D = np.load("media/carla_truth/depths.npy", mmap_mode="r")
+    L = np.load("media/carla_full/frames.npy", mmap_mode="r")
+    R = np.load("media/carla_full/frames_right.npy", mmap_mode="r")
+    D = np.load("media/carla_full/depths.npy", mmap_mode="r")
     # ⊙ РАЗНОС ГЛАЗ ЗАПИСИ — факт СЪЁМКИ, и знает его тот, кто запись открыл.
     # Прежде он брался константой из `phase_visual`, то есть у органа спрашивали
     # то, чего он не знает: живую оптику объявляет МИР, а запись — своя.
@@ -385,8 +385,8 @@ def wired_stereo(n: int = 6) -> dict:
     постоянным нулём — акт, который никогда не совершался. Гейт красен, пока сведение не приходит
     в моторный слот и дальность фиксации не ложится на ось z карты мест."""
     from api.runtime import Runtime
-    L = np.load("media/carla_truth/frames.npy", mmap_mode="r")
-    R = np.load("media/carla_truth/frames_right.npy", mmap_mode="r")
+    L = np.load("media/carla_full/frames.npy", mmap_mode="r")
+    R = np.load("media/carla_full/frames_right.npy", mmap_mode="r")
     rt = Runtime()
     verges, depths, felt = [], [], []
     for i in np.linspace(0, len(L) - 1, n).astype(int):

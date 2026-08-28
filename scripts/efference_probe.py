@@ -31,7 +31,7 @@ import numpy as np                                                        # noqa
 from adapters.eye import Eye, gaze_px                                     # noqa: E402
 from core.phase_memory import phase_proximity                             # noqa: E402
 
-REC = "media/carla_wide"
+REC = "media/carla_full"
 H, W = 576, 1024
 
 

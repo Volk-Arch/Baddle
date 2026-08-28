@@ -38,7 +38,7 @@ import numpy as np  # noqa: E402
 
 _WHICH = (sys.argv[1] if len(sys.argv) > 1 else "drive").strip().lower()
 DATA = os.path.join(_ROOT, "media",
-                    "carla_route" if _WHICH.startswith("r") else "carla_drive_route")
+                    "carla_route" if _WHICH.startswith("r") else "carla_full")
 EVENTS = ("мимо проехала скорая", "кто-то громко посигналил", "начался дождь",
           "дорогу перебежала кошка", "впереди упала ветка", "заглох двигатель")
 
