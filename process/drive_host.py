@@ -22,7 +22,7 @@ is atomic on x86-64, and every slot is seqlock-guarded anyway):
   hits   f64[2+64*2]  crash-event ring: head counter + 64×(kinds, impact_speed) — the world's
                    take_hits() latch is read by the HOST every frame and queued here, so a slow
                    sampler misses nothing (it ORs kinds / maxes speed since its last read)
-  slot×K           seq_head · meta f64[32] (sim_time, nav, telemetry) · retina u8 · depth f32 ·
+  slot×K           seq_head · meta f64[32] (sim_time · telemetry) · retina u8 · depth f32 ·
                    semantic u8 · frame_hi u8 · seq_tail   (writer never touches write_idx's slot)
   right×2          eyes mode: a self-consistent stereo PAIR (left+right retina of the SAME pose,
                    + semantic) published every right_every-th frame on its own tiny seqlock ring
@@ -87,16 +87,20 @@ OV_ZMAX = 12; OV_XMAX = 13
 _OV_META_N = 16
 
 # ── slot meta cells ──────────────────────────────────────────────────────────
-S_SEQ = 0; S_SIM_TIME = 1; S_NAV = 2; S_OFFROAD = 3; S_SPEED = 4; S_WHEEL = 5
-S_CARX = 6; S_FRAC = 7; S_LAP = 8; S_LAP_CLOCK = 9; S_LAST_LAP = 10
-S_BEST_LAP = 11; S_LAP_CRASHES = 12; S_LAP_REDS = 13; S_LAST_LAP_CRASHES = 14
-S_LAST_LAP_REDS = 15; S_LIGHT_DIST = 16; S_LIGHT_COLOR = 17
+# ⊗ `S_NAV` СНЯТ 08-28 вместе с полем проходимости: подсказку навигатора читал ровно один
+# потребитель — поле, — а её ПОСЛЕДНИЙ вызов был тем самым, который не связывался с сигнатурой
+# и три дня валил толстый тик. Номера сдвинуты: слот, который никто не пишет, есть ложь о ширине
+# контракта. Доступ везде ПО ИМЕНИ, так что сдвиг виден только здесь.
+S_SEQ = 0; S_SIM_TIME = 1; S_OFFROAD = 2; S_SPEED = 3; S_WHEEL = 4
+S_CARX = 5; S_FRAC = 6; S_LAP = 7; S_LAP_CLOCK = 8; S_LAST_LAP = 9
+S_BEST_LAP = 10; S_LAP_CRASHES = 11; S_LAP_REDS = 12; S_LAST_LAP_CRASHES = 13
+S_LAST_LAP_REDS = 14; S_LIGHT_DIST = 15; S_LIGHT_COLOR = 16
 # ⊗⊗⊗⊗ ГОРИЗОНТ И КУРС ЕДУТ ПОКАДРОВО, А НЕ В ЗАГОЛОВКЕ, И ДО 08-15 НЕ ЕХАЛИ ВОВСЕ. Кольцевой
 # контракт объявлял ЧЕТЫРЕ величины (угол · проектный темп · высота глаза · база), и поле на этом
 # пути брало умолчания `0.5`: то есть живой вьюер до сих пор читал дальность от СЕРЕДИНЫ КАДРА —
 # ровно тот дефект, чья починка 08-14 дала эталону удары 3.7 → 0.0. Один путь чинён, второй молчал.
 # ⊙ В заголовок их класть нельзя: с подвижным глазом обе — величины КАДРА, а не посадки.
-S_HORIZON = 18; S_HEADING = 19
+S_HORIZON = 17; S_HEADING = 18
 # ⊗⊗⊗⊗ ВЕСТИБУЛЯР — ДВАДЦАТЫЙ И ДВАДЦАТЬ ПЕРВЫЙ, И ДО 08-25 ЕГО В КОНТРАКТЕ НЕ БЫЛО ВОВСЕ.
 # `feed_video_frame` берёт `g_lat`/`g_lon` умолчанием `0.0`, а кольцевой путь их не передавал ⇒ на
 # ВСЯКОМ прогоне через кольцо (в том числе на всей живой CARLA) `_yaw_body = g_lat/v` был
@@ -107,21 +111,21 @@ S_HORIZON = 18; S_HEADING = 19
 # `_lived_turn`, `vest_lat`) и `video._intake_frame_step` (`ω = g_lat/v`, свой поворот без картинки).
 # ⚠ Оставшиеся оси гироскопа (крен и тангаж) сюда НЕ кладутся: у них потребителя нет, а величина
 # без потребителя есть мёртвый провод — они ждут V13 ⑥ целиком (согласие трёх).
-S_G_LAT = 20; S_G_LON = 21
+S_G_LAT = 19; S_G_LON = 20
 # ⊙ РЫСКАНИЕ СВОИМ ЧИСЛОМ, а не делением. У CARLA это ГИРОСКОП (`sensor.other.imu`, полукружные
 # каналы), у MetaDrive — своё поле `yaw_rate`. Мерено 08-25 на живой CARLA: гироскоп даёт corr
 # **+0.821** с истиной мира при СКО 0.157 рад/с против её 0.158, а деление `g_lat/v` — corr **+0.122**
 # при СКО **1.229**, то есть ВОСЕМЬМЕРО шумнее судимой величины.
-S_YAW = 22
+S_YAW = 21
 # ⊗⊗⊗⊗ ВЫСОТА ГЛАЗА ПЕРЕЕХАЛА ИЗ ЗАГОЛОВКА В КАДР. В `init_header` про неё написано «про ПОСАДКУ
 # камеры, она за прогон не меняется — потому и в заголовке»; мерено 08-25 на записи: **СКО 63.6 мм
 # при размахе 308** (уклон дороги ⊕ подвеска), то есть довод был неверен ровно так же, как для
 # горизонта («мир меряет его по первому кадру» — та же ложь, только медленнее).
 # ⊙ Заголовок остаётся ПЕРВЫМ объявлением (до кадров его взять неоткуда), кадр его уточняет.
-S_EYE_H = 23
+S_EYE_H = 22
 # ⊙ Посадка и крен едут СВОИМИ числами, а не восстанавливаются обратным ходом из горизонта:
 # горизонт есть СЛЕДСТВИЕ посадки, и выводить причину из следствия значит завести вторую правду.
-S_PITCH = 24; S_ROLL = 25
+S_PITCH = 23; S_ROLL = 24
 _META_N = 32
 
 _LIGHT_ENUM = {"green": 0.0, "red": 1.0}
@@ -557,9 +561,9 @@ def _viewer_loop(ring: DriveRing, shared: dict, stop_evt) -> None:
 
 # ── the host process ─────────────────────────────────────────────────────────
 
-def _meta_from(world, sim_time: float, nav: float) -> "np.ndarray":
+def _meta_from(world, sim_time: float) -> "np.ndarray":
     m = np.zeros(_META_N)
-    m[S_SIM_TIME] = sim_time; m[S_NAV] = nav
+    m[S_SIM_TIME] = sim_time
     m[S_OFFROAD] = 1.0 if world.offroad else 0.0
     m[S_SPEED] = world.speed; m[S_WHEEL] = world.wheel; m[S_CARX] = world.car_x
     # ⊙ Долю круга объявляет САМ МИР. Прежде она считалась `(s / TRACK_LEN) % 1` — от константы
@@ -655,7 +659,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             crashed, spd, kinds = world.take_hits()
             if crashed:
                 ring.push_hit(kinds, spd)
-            ring.publish(ctr, _meta_from(world, sim_time, world.nav_hint()),
+            ring.publish(ctr, _meta_from(world, sim_time),
                          retina, dep_pub, sem_pub, hi_pub)
             shared["frame"] = hi_pub                        # render() allocates fresh arrays — the
             shared["ctr"] = ctr                            # viewer thread paints a stable object

@@ -291,7 +291,7 @@ function selectAct(name) {
   try { localStorage.setItem('baddleAct', name); } catch (e) {}
   document.querySelectorAll('#act-bar .act-btn').forEach(b => b.classList.toggle('active', b.dataset.act === name));
   document.querySelectorAll('.act-panel').forEach(p => p.toggleAttribute('hidden', p.dataset.act !== name));
-  // the shared EYE (preview) serves both вождение and зрение — both look; reach/radio hide it
+  // the shared EYE (preview) serves both вождение and зрение — both look; radio hides it
   const eye = document.getElementById('eye-shared');
   if (eye) eye.toggleAttribute('hidden', !(name === 'drive' || name === 'vision'));
 }

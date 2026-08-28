@@ -46,7 +46,6 @@ FLOORS = [
     ("① ГЛАЗ — один проход от света до фазового алфавита", [("adapters/eye.py", None)]),
     ("② ВЗГЛЯД", [("process/saccade.py", None)]),
     ("③ ТЕЛО — корректоры", [("process/body.py", None)]),
-    ("④ ПОЛЕ ПРОХОДИМОСТИ — решатель", [("process/affordance_field.py", None)]),
     ("⑤ ДВИЖЕНИЕ", [("process/motion_field.py", None)]),
     ("⑥ ОРКЕСТРАЦИЯ ТИКА — всё остальное в video.py", [("process/video.py", "ОСТАТОК")]),
 ]

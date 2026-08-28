@@ -3389,10 +3389,11 @@ class SensorsMixin:
         # questions, not ported across»), а тело читателя осталось стоять. Значит `aim` не доходил
         # до руля, `pedal` до педали, `v_open` до разведки — и ни один счётчик этого не показывал,
         # потому что формально всё было на месте, под `if ... is not None`.
-        # ⊘ ОТКРЫТО И НАЗВАНО: поле проходимости из мод ГЛАЗА строить НЕКОМУ. Решатель цел
-        # (`affordance_field`, 105 строк, тропический, минимум один по построению) — нет того, кто
-        # кладёт в него `x`, `z` и поглощение. Это и есть «руль из поля», и он строится заново, а
-        # не воскрешается: труп читателя убран, чтобы мёртвое не выдавало себя за живое.
+        # ⊗⊗⊗⊗ И РЕШАТЕЛЯ БОЛЬШЕ НЕТ ТОЖЕ (08-28): поля вождения не существует как органа. «Куда
+        # можно ехать» есть ЧТЕНИЕ образа, собранного фиксациями, а не второй движок — а значит
+        # вторая сетка мира в метрах была ПЕРЕ-ЧТЕНИЕМ тех же клеток снаружи субстрата. «Где»
+        # у нас уже есть в единицах глаза: азимут спицы ⊕ эксцентриситет кольца ⊕ биение клетки
+        # ⊕ слот «полоса × сектор азимута» (мерено: +0.178 об акте против −0.005 у прежней формы).
         # ⊙ ВИГОР ПЕРЕЖИЛ СНОС, ПОТОМУ ЧТО ОН ВЕЛИЧИНА ТЕЛА, А НЕ ПОЛЯ. Доля окупившихся актов
         # (Niv, Shadmehr) публикуется тонусом — и теперь ВСЕГДА, а не только когда поле живо.
         _pf = 0.0
@@ -3622,7 +3623,7 @@ class SensorsMixin:
     # spread collapses and the gate would mark the largest wobble. The window is ~2 minutes of driving, so
     # in practice it still holds recent corners; a genuinely endless straight is where this would need a
     # «the wheel is straight» floor, and that floor should come from the actuator, not from a magnitude.
-    _ROUTE_TURN_K = 2.0          # _GATE_K — «same shape the vision episodes use» (affordance_field)
+    _ROUTE_TURN_K = 2.0          # выброс по СОБСТВЕННОМУ разбросу — та же форма, что у зрительных эпизодов
     _ROUTE_SAME_BAR = 0.88       # «been here» = a NEAR-EXACT turn-context, not merely the closest one. The
     #                              organ's own recognise bar (_LONE_BAR 0.5 / MAD) is too loose for a place:
     #                              a context differing by ONE turn's SIDE still scores ~0.33 here (well below),

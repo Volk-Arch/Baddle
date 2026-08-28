@@ -37,7 +37,7 @@ import os
 
 import numpy as np
 
-from process.carla_host import focal_w_frac, horizon_frac, nearness, v_design_h, view_m
+from process.carla_host import focal_w_frac, horizon_frac, nearness, v_design_h
 from utils.swallow import swallowed
 
 # Семантика MetaDrive идёт цветом Cityscapes; учителю субстрата нужны его четыре метки
@@ -59,7 +59,6 @@ _SENSOR_HPR = (0.0, -5.0, 0.0)
 # закон близости, проектный темп и дальность навигатора импортировались готовыми числами у
 # `carla_host`, то есть считались по высоте ЧУЖОЙ камеры; совпадение 1.5 = 1.5 делало это невидимым.
 _EYE_H = float(_SENSOR_OFFSET[2])
-_VIEW_M = view_m(_EYE_H)               # предел видимости В МЕТРАХ для ЭТОГО глаза
 _V_DESIGN_H = v_design_h(_EYE_H)       # проектный темп в высотах ЭТОГО глаза в секунду
 
 #: ⊙⊙⊙⊙ РАЗНОС ГЛАЗ ЭТОГО МИРА — ОДНО ОБЪЯВЛЕНИЕ, И ОНО ЖИВЁТ У ТОГО, КТО СТАВИЛ КАМЕРУ.
@@ -806,7 +805,6 @@ class MetaDriveWorld:
             self.lap_reds += 1
         self._light_prev_dist = self.light_dist
         self.lap_clock += float(dt)
-        return self.nav_hint()
 
     def _lateral(self) -> float:
         """Смещение в долях полуширины ДОРОГИ — величина безразмерная, и такой она была всегда.
@@ -861,38 +859,6 @@ class MetaDriveWorld:
         return crashed, (speed if crashed else 0.0), kinds
 
     # ── маршрут ──────────────────────────────────────────────────────────────
-    def nav_hint(self, lookahead_m: float = _VIEW_M) -> float:
-        """Продолжение дороги ЗА пределом видимого — знаки и навигатор, teacher-grade, как и было.
-
-        ⊗ Первая версия спрашивала курс у ТЕКУЩЕЙ полосы и вернула ровно ноль 60 раз из 60: на
-        прямой полосе кривизна ноль ПО ОПРЕДЕЛЕНИЮ, а весь смысл навигатора — заглянуть ЗА неё.
-        Тракт, питающийся нулём, пойманный на первом же прогоне. Теперь взгляд перешагивает в
-        `next_ref_lanes`, когда упирается в конец своей.
-
-        ⊙ Дальность НЕ выбрана: ровно `VIEW_M` — предел видимого, объявленный тем же законом, что
-        и глубина. Ближе навигатор не нужен, там дорога и так видна (MetaDrive гнёт её честно, в
-        отличие от аркадного рендера, где поворот был невиден до въезда).
-        ⊙ Масштаб выведен: `Δкурс / (π/2)` — «прямой угол внутри взгляда вперёд = полный крен».
-        Потребитель (`affordance_field`) клипует единицей, так что 90° и есть его насыщение.
-        """
-        a = self.env.agent
-        try:
-            nav = a.navigation
-            lane = nav.current_lane
-            lon, _lat = lane.local_coordinates(a.position)
-            h0 = float(lane.heading_theta_at(max(0.0, min(lon, lane.length))))
-            rest = float(lookahead_m) - (lane.length - lon)
-            if rest <= 0.0:
-                h1 = float(lane.heading_theta_at(lon + float(lookahead_m)))
-            else:
-                nxt = (nav.next_ref_lanes or [None])[0]
-                h1 = (float(nxt.heading_theta_at(min(rest, nxt.length))) if nxt is not None
-                      else float(lane.heading_theta_at(lane.length)))
-            d = (h1 - h0 + math.pi) % (2.0 * math.pi) - math.pi
-            return float(d / (0.5 * math.pi))
-        except Exception:
-            return 0.0
-
     def _reset_episode(self) -> None:
         """Сброс эпизода. ⚠ Свои объекты надо СНЯТЬ до него: движок проверяет, что физических тел
         не осталось, и падает assert'ом — тот, кто поставил, тот и убирает. После сброса карта и
