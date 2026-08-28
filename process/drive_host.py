@@ -22,7 +22,7 @@ is atomic on x86-64, and every slot is seqlock-guarded anyway):
   hits   f64[2+64*2]  crash-event ring: head counter + 64×(kinds, impact_speed) — the world's
                    take_hits() latch is read by the HOST every frame and queued here, so a slow
                    sampler misses nothing (it ORs kinds / maxes speed since its last read)
-  slot×K           seq_head · meta f64[32] (sim_time, nav, telemetry) · retina u8 · depth f32 ·
+  slot×K           seq_head · meta f64[32] (sim_time · telemetry) · retina u8 · depth f32 ·
                    semantic u8 · frame_hi u8 · seq_tail   (writer never touches write_idx's slot)
   right×2          eyes mode: a self-consistent stereo PAIR (left+right retina of the SAME pose,
                    + semantic) published every right_every-th frame on its own tiny seqlock ring
@@ -45,30 +45,80 @@ H_FPS_TARGET = 7; H_WRITE_IDX = 8; H_FRAME_CTR = 9; H_FPS_EMA = 10
 H_READY = 11; H_ERROR = 12
 H_DL_FOV = 13; H_DL_V = 14; H_DL_EYE_H = 15; H_DL_BASE = 16
 H_JPEG_FPS = 17
+# ⊗⊗⊗⊗ ЭТИ ПЯТЬ ОБЪЯВЛЕНИЙ БЫЛИ УДАЛЕНЫ ВМЕСТЕ С ПЕРЕЕЗДОМ ДАЛЬНОСТИ (`3bd1a616`), А ИХ
+# УПОТРЕБЛЕНИЯ ОСТАЛИСЬ. Пропали `_HEADER_N`, `_CTRL_N` и ВЕСЬ блок ячеек `C_*`; `DriveRing.__init__`
+# с тех пор падает `NameError` на первой же строке раскладки. Это значит, что НЕ РАБОТАЛ ни живой
+# заезд в CARLA, ни браузерный free-run — то есть весь путь через КОЛЬЦО, неделю.
+# ⚠⚠ И почему этого не заметил НИ ОДИН гейт: все ездовые пробы ходят в мир НАПРЯМУЮ
+# (`MetaDriveWorld` в `drive_reference_probe`) либо по ЗАПИСЯМ, а кольцо не трогает никто. Тракт,
+# у которого нет ни одного прибора, умирает молча — и «работа, которая падает, быстрая» здесь в
+# предельной форме: она не падала, её просто не звали.
+# ⊙ Числа восстановлены из коммита-предшественника; нынешние ячейки заголовка кончаются на 17
+# (`H_JPEG_FPS`), так что 24 держит с запасом, а `H_DL_*` уже переименованы переездом.
+_HEADER_N = 24
+_MAGIC = 47821.0  # 0xBADD
+
+# ── ctrl cells (субстрат → мир) ──────────────────────────────────────────────
+C_SEQ = 0; C_STEER = 1; C_THROTTLE = 2; C_STOP = 3; C_HEARTBEAT = 4
+C_FOVEA_CX = 5; C_FOVEA_CY = 6; C_FOVEA_R = 7      # взгляд, которым владеет ТОНКИЙ тик (~16 Гц)
+C_VIEW_WANTED = 8
+C_REVERSE = 9                                       # 1.0 = субстрат выезжает из тупика задним ходом
+C_LOOK = 10                                         # ⊙ ТРЕТИЙ АКТ: куда повёрнут глаз, градусы
+# ⊗ C_SWAY снят: стойка головы не имела читателя ни на одном этаже (см. `process/body`)
+#                                                     разнос стоек и есть БАЗА параллакса
+_CTRL_N = 16
 
 _HITS_CAP = 64
 
-# ── viewer overlay (server → host) + ready JPEG (host → server) ─────────────
-# The waves drawn on what the world sees, at the WORLD's fps: the parvo tick serializes the held
-# field's trace (isochrone surface, BEV descent + the possibility FAN, movers) into the overlay
-# block IN BEV COORDS plus the projection table (t_row/y0/law) — the host projects and paints on
-# every fresh frame, EGO-WARPING the trace by the sim time elapsed since the parvo tick (the
-# overlay refreshes at ~5.5Hz on a 30fps stream; unwarped it visibly froze between field ticks).
-# The viewer chain costs the server zero PIL under its GIL.
-_OV_LANE_CAP = 64; _OV_MOV_CAP = 8; _OV_TROW_CAP = 96
-_OV_BEV_CAP = 64 * 128 * 3          # BEV cell RGB buffer (current grid 32×64 — headroom ×4)
+# ── ready JPEG (host → server) ───────────────────────────────────────────────
+# Кадр мира кодируется СБОКУ ОТ СЕРВЕРА: PIL отпускает GIL на своих C-проходах, поэтому петля мира
+# рядом этого почти не чувствует, а сервер не платит ничем.
+# ⊗⊗⊗⊗ ЗДЕСЬ ЖИЛ ОВЕРЛЕЙ ВЬЮЕРА, И ОН БЫЛ СЛЕДОМ ПОЛЯ ПРОХОДИМОСТИ: изохроны, спуск по BEV, веер
+# возможностей, гонимые фьючерсы движущихся. Поле снесено 08-28 — а у оверлея и ДО ТОГО было НОЛЬ
+# писателей и НОЛЬ читателей: `write_overlay`/`read_overlay` не звал никто. Снят вместе со своим
+# блоком разделяемой памяти (bev · btraj · четыре полосы · movers · trow · phi на всю сетчатку).
 _JPEG_CAP = 192 * 1024              # 288×512 q72 lands at ~20-40KB
-OV_NZ = 0; OV_NX = 1; OV_N_TRAJ = 2
-OV_N_L1 = 3; OV_N_L2 = 4; OV_N_L3 = 5; OV_N_L4 = 6
-OV_N_MOV = 7; OV_SIM_TIME = 8; OV_FH = 9; OV_Y0 = 10; OV_FW = 11
-OV_ZMAX = 12; OV_XMAX = 13
-_OV_META_N = 16
 
 # ── slot meta cells ──────────────────────────────────────────────────────────
-S_SEQ = 0; S_SIM_TIME = 1; S_NAV = 2; S_OFFROAD = 3; S_SPEED = 4; S_WHEEL = 5
-S_CARX = 6; S_FRAC = 7; S_LAP = 8; S_LAP_CLOCK = 9; S_LAST_LAP = 10
-S_BEST_LAP = 11; S_LAP_CRASHES = 12; S_LAP_REDS = 13; S_LAST_LAP_CRASHES = 14
-S_LAST_LAP_REDS = 15; S_LIGHT_DIST = 16; S_LIGHT_COLOR = 17
+# ⊗ `S_NAV` СНЯТ 08-28 вместе с полем проходимости: подсказку навигатора читал ровно один
+# потребитель — поле, — а её ПОСЛЕДНИЙ вызов был тем самым, который не связывался с сигнатурой
+# и три дня валил толстый тик. Номера сдвинуты: слот, который никто не пишет, есть ложь о ширине
+# контракта. Доступ везде ПО ИМЕНИ, так что сдвиг виден только здесь.
+S_SEQ = 0; S_SIM_TIME = 1; S_OFFROAD = 2; S_SPEED = 3; S_WHEEL = 4
+S_CARX = 5; S_FRAC = 6; S_LAP = 7; S_LAP_CLOCK = 8; S_LAST_LAP = 9
+S_BEST_LAP = 10; S_LAP_CRASHES = 11; S_LAP_REDS = 12; S_LAST_LAP_CRASHES = 13
+S_LAST_LAP_REDS = 14; S_LIGHT_DIST = 15; S_LIGHT_COLOR = 16
+# ⊗⊗⊗⊗ ГОРИЗОНТ И КУРС ЕДУТ ПОКАДРОВО, А НЕ В ЗАГОЛОВКЕ, И ДО 08-15 НЕ ЕХАЛИ ВОВСЕ. Кольцевой
+# контракт объявлял ЧЕТЫРЕ величины (угол · проектный темп · высота глаза · база), и поле на этом
+# пути брало умолчания `0.5`: то есть живой вьюер до сих пор читал дальность от СЕРЕДИНЫ КАДРА —
+# ровно тот дефект, чья починка 08-14 дала эталону удары 3.7 → 0.0. Один путь чинён, второй молчал.
+# ⊙ В заголовок их класть нельзя: с подвижным глазом обе — величины КАДРА, а не посадки.
+S_HORIZON = 17; S_HEADING = 18
+# ⊗⊗⊗⊗ ВЕСТИБУЛЯР — ДВАДЦАТЫЙ И ДВАДЦАТЬ ПЕРВЫЙ, И ДО 08-25 ЕГО В КОНТРАКТЕ НЕ БЫЛО ВОВСЕ.
+# `feed_video_frame` берёт `g_lat`/`g_lon` умолчанием `0.0`, а кольцевой путь их не передавал ⇒ на
+# ВСЯКОМ прогоне через кольцо (в том числе на всей живой CARLA) `_yaw_body = g_lat/v` был
+# тождественно НОЛЬ — та самая величина, на которой с 08-18 стои́т ВЕСЬ ПОРЯДОК ТИКА («пока своё
+# движение неизвестно, предсказывать нечем»). Внутрипроцессный путь их передаёт (`drive_runner`),
+# кольцевой молчал, и различить два пути было нечем: ноль есть законное значение на прямой.
+# ⊙ Потребители названы ДО провода и оба живые: `runtime_sensors._feel_load` (прожитая перегрузка →
+# `_lived_turn`, `vest_lat`) и `video._intake_frame_step` (`ω = g_lat/v`, свой поворот без картинки).
+# ⚠ Оставшиеся оси гироскопа (крен и тангаж) сюда НЕ кладутся: у них потребителя нет, а величина
+# без потребителя есть мёртвый провод — они ждут V13 ⑥ целиком (согласие трёх).
+S_G_LAT = 19; S_G_LON = 20
+# ⊙ РЫСКАНИЕ СВОИМ ЧИСЛОМ, а не делением. У CARLA это ГИРОСКОП (`sensor.other.imu`, полукружные
+# каналы), у MetaDrive — своё поле `yaw_rate`. Мерено 08-25 на живой CARLA: гироскоп даёт corr
+# **+0.821** с истиной мира при СКО 0.157 рад/с против её 0.158, а деление `g_lat/v` — corr **+0.122**
+# при СКО **1.229**, то есть ВОСЕМЬМЕРО шумнее судимой величины.
+S_YAW = 21
+# ⊗⊗⊗⊗ ВЫСОТА ГЛАЗА ПЕРЕЕХАЛА ИЗ ЗАГОЛОВКА В КАДР. В `init_header` про неё написано «про ПОСАДКУ
+# камеры, она за прогон не меняется — потому и в заголовке»; мерено 08-25 на записи: **СКО 63.6 мм
+# при размахе 308** (уклон дороги ⊕ подвеска), то есть довод был неверен ровно так же, как для
+# горизонта («мир меряет его по первому кадру» — та же ложь, только медленнее).
+# ⊙ Заголовок остаётся ПЕРВЫМ объявлением (до кадров его взять неоткуда), кадр его уточняет.
+S_EYE_H = 22
+# ⊙ Посадка и крен едут СВОИМИ числами, а не восстанавливаются обратным ходом из горизонта:
+# горизонт есть СЛЕДСТВИЕ посадки, и выводить причину из следствия значит завести вторую правду.
+S_PITCH = 23; S_ROLL = 24
 _META_N = 32
 
 _LIGHT_ENUM = {"green": 0.0, "red": 1.0}
@@ -107,21 +157,6 @@ class DriveRing:
         self._ro_tail = ro; ro += 8
         self._right_bytes = _al(ro)
         off += (self._right_bytes * 2) if eyes else 0
-        # overlay block (server → host): seq + meta + BEV polylines (descent + 4-lane fan) + BEV
-        # cells + movers + the projection table (t_row) + full-retina φ + tail
-        self._o_ov = off
-        vo = _al((1 + _OV_META_N) * 8)
-        self._vo_bev = vo; vo += _al(_OV_BEV_CAP)
-        self._vo_btraj = vo; vo += _al(_OV_LANE_CAP * 2 * 8)
-        self._vo_lanes = []
-        for _ in range(4):
-            self._vo_lanes.append(vo); vo += _al(_OV_LANE_CAP * 2 * 8)
-        self._vo_mov = vo; vo += _al(_OV_MOV_CAP * 5 * 8)
-        self._vo_trow = vo; vo += _al(_OV_TROW_CAP * 4)
-        self._vo_phi = vo; vo += _al(h * w * 4)
-        self._vo_tail = vo; vo += 8
-        self._ov_bytes = _al(vo)
-        off += self._ov_bytes
         # JPEG double buffer (host → server): 2 × [seq, len, bytes]
         self._o_jpg = off
         self._jpg_slot_bytes = _al(2 * 8 + _JPEG_CAP)
@@ -161,17 +196,6 @@ class DriveRing:
                     "sem": np.frombuffer(buf, np.uint8, h * w, offset=b + self._ro_sem).reshape(h, w),
                     "tail": f8(b + self._ro_tail, 1),
                 })
-        b = self._o_ov
-        self._ov = {
-            "seq": f8(b, 1), "meta": f8(b + 8, _OV_META_N),
-            "bev": np.frombuffer(buf, np.uint8, _OV_BEV_CAP, offset=b + self._vo_bev),
-            "btraj": f8(b + self._vo_btraj, _OV_LANE_CAP * 2),
-            "lanes": [f8(b + o, _OV_LANE_CAP * 2) for o in self._vo_lanes],
-            "mov": f8(b + self._vo_mov, _OV_MOV_CAP * 5),
-            "trow": np.frombuffer(buf, np.float32, _OV_TROW_CAP, offset=b + self._vo_trow),
-            "phi": np.frombuffer(buf, np.float32, h * w, offset=b + self._vo_phi).reshape(h, w),
-            "tail": f8(b + self._vo_tail, 1),
-        }
         self._jpgs = []
         for i in range(2):
             b = self._o_jpg + i * self._jpg_slot_bytes
@@ -184,7 +208,7 @@ class DriveRing:
         """Release every numpy view so SharedMemory.close() can unmap (exported-pointer guard)."""
         self.header = self.ctrl = self.hits = None
         self._slots = []; self._rights = []
-        self._ov = None; self._jpgs = []
+        self._jpgs = []
 
     # ── host side ────────────────────────────────────────────────────────────
     def init_header(self, fps: float, right_every: int, depth_law: tuple) -> None:
@@ -204,8 +228,8 @@ class DriveRing:
         # ⊗ `horizon_frac` сюда НЕ кладётся: мир меряет его по первому кадру, а заголовок пишется до
         # прогона — вышло бы объявление «0.5», то есть ровно та ложь, от которой всё это лечит.
         hd[H_DL_FOV] = float(depth_law["fov_deg"]); hd[H_DL_V] = float(depth_law["v_design"])
-        hd[H_DL_EYE_H] = float(depth_law.get("eye_h", 0.0))
-        hd[H_DL_BASE] = float(depth_law.get("baseline", 0.0))
+        hd[H_DL_EYE_H] = float(depth_law["eye_h"])
+        hd[H_DL_BASE] = float(depth_law["baseline"])
         hd[H_READY] = 1.0
 
     def publish(self, ctr: int, meta: "np.ndarray", retina, depth, semantic, frame_hi) -> None:
@@ -236,18 +260,36 @@ class DriveRing:
         self.hits[2 + i * 2] = float(kinds); self.hits[3 + i * 2] = float(speed)
         self.hits[0] = float(head + 1)                      # count last — reader sees complete rows
 
-    def read_ctrl(self) -> "tuple[float, float, bool, bool]":
+    def read_ctrl(self) -> "tuple[float, float, bool, bool, float]":
         c = self.ctrl
-        return float(c[C_STEER]), float(c[C_THROTTLE]), bool(c[C_STOP]), bool(c[C_REVERSE])
+        return (float(c[C_STEER]), float(c[C_THROTTLE]), bool(c[C_STOP]), bool(c[C_REVERSE]),
+                float(c[C_LOOK]))
 
     # ── server side ──────────────────────────────────────────────────────────
     def ready(self) -> bool:
         return self.header is not None and self.header[H_MAGIC] == _MAGIC and self.header[H_READY] == 1.0
 
-    def depth_law(self) -> tuple:
+    def depth_law(self, meta=None) -> dict:
+        """Контракт кольца. ⚠ ГОРИЗОНТ И КУРС ПРИХОДЯТ ИЗ МЕТЫ КАДРА, а не из заголовка: они
+        меняются вместе с позой глаза, и заголовок объявлен один раз за прогон. Без меты они не
+        подставляются умолчанием — величина, которой нет, не должна выглядеть как 0.5."""
         hd = self.header
-        return {"fov_deg": float(hd[H_DL_FOV]), "v_design": float(hd[H_DL_V]),
-                "eye_h": float(hd[H_DL_EYE_H]), "baseline": float(hd[H_DL_BASE])}
+        law = {"fov_deg": float(hd[H_DL_FOV]), "v_design": float(hd[H_DL_V]),
+               "eye_h": float(hd[H_DL_EYE_H]), "baseline": float(hd[H_DL_BASE])}
+        if meta is not None:
+            law["horizon_frac"] = float(meta[S_HORIZON])
+            law["heading_frac"] = float(meta[S_HEADING])
+            # ⊙ ТЕЛО ЕДЕТ ТЕМ ЖЕ КАДРОМ, что и поза глаза, и по той же причине: обе суть факты
+            # ЭТОГО МИГА, и разъехаться с картинкой им нельзя.
+            law["g_lat"] = float(meta[S_G_LAT])
+            law["g_lon"] = float(meta[S_G_LON])
+            law["yaw_rate"] = float(meta[S_YAW])
+            law["seat_pitch"] = float(meta[S_PITCH])
+            law["roll"] = float(meta[S_ROLL])
+            # ⊙ высота КАДРА уточняет высоту ЗАГОЛОВКА; ноль значит «мир её не мерит»
+            if float(meta[S_EYE_H]) > 0.1:
+                law["eye_h"] = float(meta[S_EYE_H])
+        return law
 
     def latest(self) -> "dict | None":
         """Copy the last COMPLETE slot out (seqlock-checked). ~0.7MB memcpy — ≈0.1ms."""
@@ -297,10 +339,12 @@ class DriveRing:
             kinds |= int(self.hits[2 + i * 2]); speed = max(speed, float(self.hits[3 + i * 2]))
         return head, bool(kinds), speed, kinds
 
-    def write_motor(self, steer: float, throttle: float, reverse: bool = False) -> None:
+    def write_motor(self, steer: float, throttle: float, reverse: bool = False,
+                    look: float = 0.0) -> None:
         c = self.ctrl
         c[C_STEER] = float(steer); c[C_THROTTLE] = float(throttle)
         c[C_REVERSE] = 1.0 if reverse else 0.0
+        c[C_LOOK] = float(look)
         c[C_SEQ] = c[C_SEQ] + 1.0
 
     def heartbeat(self) -> None:
@@ -322,44 +366,6 @@ class DriveRing:
             return
         self.ctrl[C_VIEW_WANTED] = time.time()
 
-    def write_overlay(self, bev_traj=None, lanes=None, movers=None, bev_cells=None,
-                      phi_full=None, t_row=None, y0: int = 0, fw: int = 0,
-                      sim_time: float = 0.0, z_max: float = 8.0, x_max: float = 3.2) -> None:
-        """Serialize the held field's viewer trace (server → host), all in BEV coords + the
-        projection table (t_row/y0 + the law already in the header) — the host projects and
-        ego-warps. phi_full is the full-retina float32 φ (<0 = no data, ≥1e6 = blocked)."""
-        ov = self._ov
-        ov["seq"][0] = 0.0
-        m = ov["meta"]; m[:] = 0.0
-
-        def _fill(view, rows, cap, width):
-            n = min(len(rows), cap)
-            for i in range(n):
-                view[i * width:(i + 1) * width] = [float(v) for v in rows[i][:width]]
-            return float(n)
-        m[OV_N_TRAJ] = _fill(ov["btraj"], bev_traj or [], _OV_LANE_CAP, 2)
-        for k in range(4):
-            rows = lanes[k] if lanes and k < len(lanes) else []
-            m[OV_N_L1 + k] = _fill(ov["lanes"][k], rows, _OV_LANE_CAP, 2)
-        m[OV_N_MOV] = _fill(ov["mov"], movers or [], _OV_MOV_CAP, 5)
-        if bev_cells is not None:
-            nz, nx = bev_cells.shape[:2]
-            m[OV_NZ] = nz; m[OV_NX] = nx
-            ov["bev"][:nz * nx * 3] = np.asarray(bev_cells, np.uint8).reshape(-1)
-        if t_row is not None:
-            tr = np.asarray(t_row, np.float32)[:_OV_TROW_CAP]
-            ov["trow"][:len(tr)] = tr
-            m[OV_FH] = float(len(tr))
-        m[OV_Y0] = float(y0); m[OV_FW] = float(fw)
-        m[OV_SIM_TIME] = float(sim_time)
-        m[OV_ZMAX] = float(z_max); m[OV_XMAX] = float(x_max)
-        if phi_full is not None:
-            ov["phi"][:] = phi_full
-        else:
-            ov["phi"][:] = -1.0
-        seq = float(ov["tail"][0]) + 1.0
-        ov["tail"][0] = seq; ov["seq"][0] = seq
-
     # ── host side (viewer) ───────────────────────────────────────────────────
     def view_wanted(self, within_s: float = 2.0) -> bool:
         import time
@@ -368,32 +374,6 @@ class DriveRing:
     def read_fovea(self) -> "tuple[float, float, float]":
         c = self.ctrl
         return float(c[C_FOVEA_CX]), float(c[C_FOVEA_CY]), float(c[C_FOVEA_R])
-
-    def read_overlay(self) -> "dict | None":
-        ov = self._ov
-        for _ in range(3):
-            seq = float(ov["seq"][0])
-            if seq <= 0.0:
-                return None
-            m = ov["meta"].copy()
-            out = {
-                "seq": int(seq), "nz": int(m[OV_NZ]), "nx": int(m[OV_NX]),
-                "btraj": ov["btraj"][:int(m[OV_N_TRAJ]) * 2].reshape(-1, 2).copy(),
-                "lanes": [ov["lanes"][k][:int(m[OV_N_L1 + k]) * 2].reshape(-1, 2).copy()
-                          for k in range(4)],
-                "mov": ov["mov"][:int(m[OV_N_MOV]) * 5].reshape(-1, 5).copy(),
-                "trow": ov["trow"][:int(m[OV_FH])].copy(),
-                "y0": int(m[OV_Y0]), "fw": int(m[OV_FW]),
-                "sim_time": float(m[OV_SIM_TIME]),
-                "z_max": float(m[OV_ZMAX]), "x_max": float(m[OV_XMAX]),
-                "phi": ov["phi"].copy(),
-            }
-            nz, nx = out["nz"], out["nx"]
-            if nz and nx:
-                out["bev"] = ov["bev"][:nz * nx * 3].reshape(nz, nx, 3).copy()
-            if float(ov["tail"][0]) == seq and float(ov["seq"][0]) == seq:
-                return out
-        return None
 
     def write_jpeg(self, data: bytes) -> None:
         if len(data) > _JPEG_CAP:
@@ -435,7 +415,7 @@ class DriveRing:
 # ── the viewer painter (host side) ───────────────────────────────────────────
 
 def _draw_pov(frame_hi, fovea, quality: int = 72) -> bytes:
-    """Encode the world's fresh frame with ONLY the fovea focus ring on it. The affordance-field waves
+    """Encode the world's fresh frame with ONLY the fovea focus ring on it. The field's waves
     (isochrones, the chosen descent, the possibility fan, the movers' raced futures) all moved to the
     «как понимает» isometric panel — the POV now shows just what the eye SEES plus WHERE it looks (Igor
     2026-07-05: «раз появилась изо-карта, с картинки убрать всё кроме фовеа»)."""
@@ -484,9 +464,9 @@ def _viewer_loop(ring: DriveRing, shared: dict, stop_evt) -> None:
 
 # ── the host process ─────────────────────────────────────────────────────────
 
-def _meta_from(world, sim_time: float, nav: float) -> "np.ndarray":
+def _meta_from(world, sim_time: float) -> "np.ndarray":
     m = np.zeros(_META_N)
-    m[S_SIM_TIME] = sim_time; m[S_NAV] = nav
+    m[S_SIM_TIME] = sim_time
     m[S_OFFROAD] = 1.0 if world.offroad else 0.0
     m[S_SPEED] = world.speed; m[S_WHEEL] = world.wheel; m[S_CARX] = world.car_x
     # ⊙ Долю круга объявляет САМ МИР. Прежде она считалась `(s / TRACK_LEN) % 1` — от константы
@@ -498,6 +478,19 @@ def _meta_from(world, sim_time: float, nav: float) -> "np.ndarray":
     m[S_LAST_LAP_CRASHES] = world.last_lap_crashes; m[S_LAST_LAP_REDS] = world.last_lap_reds
     m[S_LIGHT_DIST] = world.light_dist
     m[S_LIGHT_COLOR] = _LIGHT_ENUM.get(world.light_color, 0.0)
+    # ⊙ ПОЗА ГЛАЗА СНИМАЕТСЯ ВМЕСТЕ С КАДРОМ — тем же вызовом, что и у прямого пути (`depth_law`),
+    # и потому не может разъехаться с картинкой, которую этот же кадр несёт.
+    _hf, _xf = world.eye_pose()
+    m[S_HORIZON] = float(_hf); m[S_HEADING] = float(_xf)
+    # ⊙ ПРОЖИТАЯ ПЕРЕГРУЗКА — факт ТЕЛА, и она едет тем же кадром, что и картинка, иначе разъедется
+    # с ней ровно как разъезжалась поза глаза до 08-14.
+    m[S_G_LAT] = float(getattr(world, "g_lat", 0.0))
+    m[S_G_LON] = float(getattr(world, "g_lon", 0.0))
+    m[S_YAW] = float(getattr(world, "yaw_rate", 0.0))
+    _sp = getattr(world, "seat_pitch", None)
+    m[S_PITCH] = float(_sp() if callable(_sp) else (_sp or 0.0))
+    m[S_ROLL] = float(getattr(world, "roll", 0.0) or 0.0)
+    m[S_EYE_H] = float(getattr(world, "eye_h", 0.0) or 0.0)
     return m
 
 
@@ -509,7 +502,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
     from multiprocessing import shared_memory
     shm = shared_memory.SharedMemory(name=shm_name)
     ring = DriveRing(shm, w=cfg["w"], h=cfg["h"], S=cfg.get("render_scale", 2),
-                     K=cfg.get("ring_slots", 4), eyes=cfg.get("eyes", False))
+                     K=cfg.get("ring_slots", 4), eyes=cfg.get("eyes", True))
     try:
         # ⊗ `track_curv` УШЁЛ ВМЕСТЕ С ПЕСОЧНИЦЕЙ. Нарисованная пользователем трасса была её
         # собственной вещью — список кривизн по долям круга, который аркадный рендер и гнул.
@@ -536,7 +529,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         sim_time = 0.0
         hb_grace = time.time() + 30.0                       # let the server boot its sampler
         while True:
-            steer, throttle, stop, reverse = ring.read_ctrl()
+            steer, throttle, stop, reverse, look = ring.read_ctrl()
             if stop:
                 break
             hb = float(ring.ctrl[C_HEARTBEAT])
@@ -547,6 +540,9 @@ def host_main(shm_name: str, cfg: dict) -> None:
             now = time.perf_counter()
             el = now - t_prev; t_prev = now
             dt = min(max(el, 0.25 * rdt), 3.0 * rdt)        # honest wall dt; clamp survives stalls
+            # ⊙ Взгляд — акт, и исполняется он ДО шага: поза применяется немедленно, а картинка
+            # приходит со следующим рендером (`eye_act_gate`). Порядок тот же, что у прямого пути.
+            world.look(look, 0.0)
             world.step(dt, steer=steer, throttle=throttle, reverse=reverse)
             sim_time += dt
             ctr += 1
@@ -566,11 +562,11 @@ def host_main(shm_name: str, cfg: dict) -> None:
             crashed, spd, kinds = world.take_hits()
             if crashed:
                 ring.push_hit(kinds, spd)
-            ring.publish(ctr, _meta_from(world, sim_time, world.nav_hint()),
+            ring.publish(ctr, _meta_from(world, sim_time),
                          retina, dep_pub, sem_pub, hi_pub)
             shared["frame"] = hi_pub                        # render() allocates fresh arrays — the
             shared["ctr"] = ctr                            # viewer thread paints a stable object
-            shared["sim"] = sim_time                       # for the overlay's ego-warp
+            shared["sim"] = sim_time
             shared["v_u"] = world.speed * 2.6              # my pace in world u/s (the s-gain)
             el_fps = 1.0 / max(el, 0.25 * rdt)
             fps_ema = el_fps if fps_ema is None else fps_ema * 0.9 + el_fps * 0.1

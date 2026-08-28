@@ -22,7 +22,7 @@ except Exception:
     pass
 
 from api.runtime import Runtime
-from core.appraisal import NOVELTY_DA, information_gain, novelty_da_offset
+from core.appraisal import NOVELTY_DA, information_gain
 
 
 def _ok(cond: bool) -> str:
@@ -46,10 +46,15 @@ def main() -> None:
     print(f"   noise ig(1,.3)=0:       {_ok(a5)}  (alien input, matured substrate)")
     print(f"   rising arm cold:        {_ok(a6)}  ({ig(0.7,1.0):.3f} > {ig(0.3,1.0):.3f})")
 
-    print("\n=== B. novelty_da_offset = NOVELTY_DA × information_gain ===")
-    b1 = abs(novelty_da_offset(1.0, 1.0) - NOVELTY_DA) < 1e-9      # cold: full reward
-    b2 = abs(novelty_da_offset(1.0, 0.4)) < 1e-9                   # mature: noise → 0
-    print(f"   cold full reward:       {_ok(b1)}  ({novelty_da_offset(1.0,1.0):.4f})")
+    print("\n=== B. DA-надбавка = NOVELTY_DA × information_gain (как в _appraise_and_apply) ===")
+    # ⊗ ЗДЕСЬ ЗВАЛАСЬ ОБЁРТКА `novelty_da_offset`, и она ПЕРЕЖИЛА СВОЙ МЕХАНИЗМ (снята 08-11):
+    # тракт с тех пор оброс СТРУКТУРНЫМ ГЕЙТОМ (`gain *= form_learnability`), а обёртка его не
+    # знала ⇒ позови её кто-нибудь, ключевая мешанина платила бы дофамином. Проба проверяла ровно
+    # эту неполную формулу и потому расхождения заметить не могла. Теперь считается так же, как
+    # СЧИТАЕТ ПОТРЕБИТЕЛЬ (`_appraise_and_apply`); полный тракт с гейтом судит секция C.
+    b1 = abs(NOVELTY_DA * ig(1.0, 1.0) - NOVELTY_DA) < 1e-9        # cold: full reward
+    b2 = abs(NOVELTY_DA * ig(1.0, 0.4)) < 1e-9                     # mature: noise → 0
+    print(f"   cold full reward:       {_ok(b1)}  ({NOVELTY_DA * ig(1.0,1.0):.4f})")
     print(f"   mature noise → 0:       {_ok(b2)}")
 
     print("\n=== C. _appraise_and_apply: cold bootstraps, noise neither pays nor sates ===")

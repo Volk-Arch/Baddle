@@ -291,7 +291,7 @@ function selectAct(name) {
   try { localStorage.setItem('baddleAct', name); } catch (e) {}
   document.querySelectorAll('#act-bar .act-btn').forEach(b => b.classList.toggle('active', b.dataset.act === name));
   document.querySelectorAll('.act-panel').forEach(p => p.toggleAttribute('hidden', p.dataset.act !== name));
-  // the shared EYE (preview) serves both вождение and зрение — both look; reach/radio hide it
+  // the shared EYE (preview) serves both вождение and зрение — both look; radio hides it
   const eye = document.getElementById('eye-shared');
   if (eye) eye.toggleAttribute('hidden', !(name === 'drive' || name === 'vision'));
 }
@@ -414,7 +414,3 @@ function renderBar(name, val, posterior, klass) {
     </div>`;
 }
 
-// V1-style resonator cone (ported from v1/static/js/cone_live.js, Igor) —
-// gradient fill + state color + glow apex. Общий для Wave «Resonator field»
-// и Metrics «Resonator quality». БЕЗ CSS filter (screenshot-rasterizer-safe):
-// glow = translucent halo circles, не drop-shadow.

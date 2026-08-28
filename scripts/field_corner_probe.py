@@ -46,11 +46,10 @@ def run(city: bool):
         world.step(0.06, steer=steer, throttle=throttle)
         frame = world.render()
         crashed, cspeed, kinds = world.take_hits()
-        kw = dict(depth=world.depth, semantic=world.semantic, nav=float(world.nav_hint()),
+        kw = dict(nav=float(world.nav_hint()),
                   depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
-                  crash_kinds=kinds, g_lat=float(getattr(world, "g_lat", 0.0)),
-                  g_lon=float(getattr(world, "g_lon", 0.0)),
-                  skip_recall=True, dt=0.06, thin=(i % 3 != 0))
+                  crash_kinds=kinds, dt=0.06,
+                  frame_right=world.render_right())
         tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in accepts})
         m = tr.get("motor") or {}
         steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
@@ -62,8 +61,13 @@ def run(city: bool):
         # стоял `curvature_at(s + 2.0)`, то есть «2 аркадных единицы вперёд» — в метрическом мире
         # это два МЕТРА, и вопрос молча стал бы другим. Псевдоним не заводится: спрашиваем то, что
         # мир и отвечает.
+        # ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛО `getattr(fld, "v_open", 1.0) or 1.0`, И ПРИБОР ПЕЧАТАЛ НОЛЬ КАК ЕДИНИЦУ.
+        # `0.0 or 1.0` есть 1.0 — то есть ровно в том случае, ради которого прибор и заводился
+        # («поле схлопнулось»), он показывал ЗДОРОВЬЕ. Мерено 08-17: v_open был 0.000 во всех
+        # кадрах, а проба выводила «1.000 и на прямых, и на углах». Величина берётся ЯВНО: у поля
+        # она объявлена в конструкторе и всегда есть, а умолчание неотличимо от поломки органа.
         rows.append((abs(float(world.nav_hint())),
-                     float(getattr(fld, "v_open", 1.0) or 1.0),
+                     float(fld.v_open),
                      float((st == 0).mean()), float((st == 2).mean()),
                      throttle, float(world.speed),
                      1.0 if str(getattr(fld, "block", "none")) != "none" else 0.0))

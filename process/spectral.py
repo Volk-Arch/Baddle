@@ -10,7 +10,10 @@ autonomic band balance). Ships independently — gates nothing.
 
 `body_spectrum(buffer)` — temporal FFT over body[3] rolling buffer.
 `cortical_spectrum(phases)` — spatial FFT over N=64 cortical phase ring.
-`phase_locking_value(a, b)` — coupling strength between two phase series.
+⊗ `phase_locking_value` жил ЗДЕСЬ и был БИТ В БИТ `core.phase_memory.circular_similarity`
+(та же |⟨exp(i·Δφ)⟩|, те же проверки формы) — одна величина под двумя именами из разных
+традиций: V1 «circular similarity» и нейронаучный PLV. Снят 08-11; потребитель импортирует
+ОДИН источник под тем именем, каким зовёт его по месту.
 """
 
 from __future__ import annotations
@@ -223,22 +226,6 @@ def cortical_spectrum(phases: np.ndarray) -> dict:
         "power_top3": top3,
         "uniformity": uniformity,
     }
-
-
-def phase_locking_value(
-    phases_a: np.ndarray, phases_b: np.ndarray,
-) -> float:
-    """Phase Locking Value (PLV) ∈ [0, 1] — coupling strength between
-    two oscillatory phase series. 1 = perfect lock, 0 = independent.
-
-    `|⟨exp(i·(φ_a − φ_b))⟩|`. Standard в neuroscience cross-spectral
-    coupling literature.
-    """
-    a = np.asarray(phases_a, dtype=float)
-    b = np.asarray(phases_b, dtype=float)
-    if a.shape != b.shape or a.size == 0:
-        return 0.0
-    return float(np.abs(np.mean(np.exp(1j * (a - b)))))
 
 
 # ── Resonance analyzer — human ↔ baddle on one log-frequency axis ───────────

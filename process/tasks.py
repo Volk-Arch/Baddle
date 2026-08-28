@@ -269,36 +269,32 @@ def get_task(graph: ActionGraph, task_id: int) -> Node | None:
     return _get_task(graph, task_id)
 
 
-def get_touched_today(graph: ActionGraph) -> list[Node]:
-    """Tasks с флагом touched_today=True (evening retro / not-yet-finished
-    visualisation)."""
-    return [
-        n for n in graph.committed_nodes()
-        if n.type == "task"
-        and n.extras.get("touched_today")
-    ]
-
-
 def find_active_task_fuzzy(
     graph: ActionGraph,
     text: str,
     threshold: float = 0.6,
+    statuses: "tuple[str, ...] | None" = None,
 ) -> int | None:
     """Substring shortcut + SequenceMatcher.ratio fallback — V1 port.
 
-    Returns task node id of best live match (statuses in LIVE_STATUSES),
-    or None. Used by chat-side auto-link (если user пишет ту же активность
-    что и existing task — линкуем).
+    Returns task node id of best match among `statuses` (default LIVE_STATUSES), or None. Used by
+    chat-side auto-link (если user пишет ту же активность что и existing task — линкуем).
+
+    ⊗ КОПИЯ ЭТОГО ПОИСКА ЖИЛА В `activity._find_in_progress` (08-11, `twin_probe` 0.92) и РАСХОДИЛАСЬ:
+    в ней не было защиты `len ≥ 4` на substring-совпадении, то есть «ел» или «сон» попадали в любую
+    задачу с этими буквами. Сужение статусов было ЕДИНСТВЕННЫМ настоящим различием ⇒ оно стало
+    параметром, а поиск — один. Лестница «сперва среди идущих, потом среди всех живых» сохранена.
     """
     needle = (text or "").strip().lower()
     if not needle:
         return None
+    allowed = tuple(statuses) if statuses else LIVE_STATUSES
     best_id: int | None = None
     best_score = float(threshold)
     for n in graph.committed_nodes():
         if n.type != "task":
             continue
-        if n.extras.get("status") not in LIVE_STATUSES:
+        if n.extras.get("status") not in allowed:
             continue
         candidate = (n.text or "").strip().lower()
         if not candidate:
@@ -438,15 +434,17 @@ def touch_task(
 def complete_task(
     graph: ActionGraph,
     task_id: int,
-    substrate: Any = None,
     now_ts: float | None = None,
 ) -> bool:
     """Mark task done. Records realized_cost (per-contour Power vector
     actually emitted) + accumulates final segment if in_progress.
 
-    substrate/state passed для future substrate hooks (Chunk 5) — currently
-    accepted but only realized_cost capture happens here. Returns False if
-    task missing / already terminal.
+    ⊗⊗ ЗДЕСЬ БЫЛО «substrate/state passed для future substrate hooks», И ОБА ПАРАМЕТРА СНЯТЫ 08-10.
+    `state` уже ушёл из сигнатуры, а докстринг обещал его дальше — вызывающий продолжал передавать
+    и падал TypeError'ом ДО первой строки тела, то есть ВСЁ завершение задачи не работало. Следом
+    переписью мёртвых параметров снят и `substrate`: он принимался «для будущих хуков», которые не
+    пришли, не читался ни разу и жил только обещанием. Придёт потребитель — придёт и параметр.
+    Здесь происходит РОВНО захват realized_cost. Returns False if task missing / already terminal.
     """
     n = _get_task(graph, task_id)
     if n is None or n.extras.get("status") in TERMINAL_STATUSES:

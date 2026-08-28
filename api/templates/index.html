@@ -532,12 +532,11 @@
           <button type="button" class="act-btn active" data-act="drive">🏎 вождение</button>
           <button type="button" class="act-btn" data-act="vision">👁 зрение</button>
           <button type="button" class="act-btn" data-act="draw">✎ рисование</button>
-          <button type="button" class="act-btn" data-act="reach">🖐 досягание</button>
           <button type="button" class="act-btn" data-act="radio">📻 радио</button>
         </nav>
 
         <!-- ГЛАЗ — общий для вождения и зрения (оба СМОТРЯТ; симулятор рисует POV в drive-stream,
-             камера/видео — в cam-preview). selectAct показывает его для drive+vision, прячет для reach/radio. -->
+             камера/видео — в cam-preview). selectAct показывает его для drive+vision, прячет для radio. -->
         <div class="eye-shared" id="eye-shared">
           <div class="drive-view drive-view-main">
             <div class="drive-label">что видит</div>
@@ -573,16 +572,9 @@
             </div>
           </div>
           <nav class="data-bar" data-bar="drive">
-            <button type="button" class="data-chip" data-view="field" title="как понимает: поле аффордансов (степени свободы)">поле</button>
             <button type="button" class="data-chip" data-view="map" title="карта трассы + телеметрия круга">карта</button>
             <button type="button" class="data-chip" data-view="track" title="нарисуй контур трассы — субстрат поедет по нему">✎ трасса</button>
           </nav>
-          <div class="data-view" data-view="field" hidden>
-            <div class="drive-view drive-view-field">
-              <div class="drive-label">как понимает <span class="muted">поле аффордансов</span></div>
-              <div class="drive-canvas-box" style="position:relative;"><img id="drive-field" alt="" style="width:100%;height:100%;object-fit:contain;border-radius:inherit;"></div>
-            </div>
-          </div>
           <div class="data-view" data-view="map" hidden>
             <div class="drive-map-wrap">
               <div class="drive-label">карта трассы</div>
@@ -706,35 +698,6 @@
           </div>
         </div>
 
-        <!-- ═══ досягание — воксельное поле от стерео-глубины: клик по кадру = точка
-             досягания, эйконал отвечает «пролезет ли рука». Хост: process/voxel_field.VoxelRun
-             (/api/voxel/*), логика: static/voxel.js. ⚠ стерео-камера эксклюзивна —
-             «включить камеру» в вождении и этот глаз не параллелятся. ═══ -->
-        <div class="act-panel" data-act="reach" id="vox-panel" hidden>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
-            <button type="button" id="vox-toggle" class="drive-btn primary">включить глаз</button>
-            <button type="button" id="vox-calib" class="drive-btn" title="шахматная доска 9×6: ~20 поз, двигай её между щелчками (~минута); годный фит сам ляжет в process/stereo_calib.npz — кривой не тронет рабочий">📐 перекалибровать</button>
-            <span id="vox-status" class="muted" style="font-size:12px;"></span>
-          </div>
-          <div id="vox-scene" class="muted" style="font-size:12px;margin:-2px 0 8px;font-style:italic;"></div>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-start;">
-            <div>
-              <div class="drive-label">глаз — кликни цель</div>
-              <img id="vox-frame" alt="" style="width:340px;border-radius:8px;cursor:crosshair;display:block;background:#0c0d10;">
-            </div>
-            <div>
-              <div class="drive-label">глубина <span class="muted">крути фокус до min шума</span></div>
-              <img id="vox-depth" alt="" style="width:340px;border-radius:8px;display:block;background:#0c0d10;">
-              <div id="vox-focus" class="muted" style="font-size:12px;margin-top:4px;"></div>
-            </div>
-            <div>
-              <div class="drive-label">поле сверху</div>
-              <img id="vox-field" alt="" style="width:170px;border-radius:8px;display:block;background:#0c0d10;">
-              <div id="vox-reach" style="font-size:12px;margin-top:4px;max-width:170px;line-height:1.5;"></div>
-            </div>
-          </div>
-          <pre id="vox-calib-log" class="muted" style="font-size:11px;white-space:pre-wrap;margin:6px 0 0;display:none;"></pre>
-        </div>
 
         <!-- ═══ радио — живой звук в ухо (чистый цифровой поток, не через микрофон). Загрузи
              файлы, включи один сейчас, или отметь «станцию» ⭐ — субстрат сам включит её, когда
@@ -1699,10 +1662,6 @@
               <span>Режим обучения</span>
             </label>
             <p class="muted" style="font-size:12px;margin:4px 0 0">когда включено — baddle принимает незнакомое как обучаемое: новый домен / лексику вовлекает глубоко (вникает, связывает, запоминает) сразу, не дожидаясь привыкания к форме. Выключено (по умолчанию) — незнакомая форма сперва отсеивается как шум и прогревается постепенно. Включай, когда сознательно учишь baddle новому.</p>
-            <label style="display:flex;align-items:center;gap:8px;margin-top:12px">
-              <input id="cfg-use-ventral" type="checkbox" style="margin:0">
-              <span>Детальное узнавание (DINOv2)</span>
-            </label>
             <p class="muted" style="font-size:12px;margin:4px 0 0">по умолчанию выключено — зрение целиком волновое: «кто это» держит трекинг (непрерывность вида), грубый класс — волна. Включи для тонкой КАТЕГОРИИ на статике (рыжая кошка ≠ красный клубок, где грубой сетчатки мало) — ценой внешнего энкодера DINOv2 ~58мс/кадр (для живого видео медленно). Узнавание остаётся волновым; DINOv2 — лишь эмбеддер-учитель, как nomic для текста.</p>
             <label style="display:flex;align-items:center;gap:8px;margin-top:12px">Ассоциативность
               <input id="cfg-associativity" type="range" min="0" max="1" step="0.05" value="0.5" style="flex:1">
@@ -1769,7 +1728,6 @@
 <script src="/static/settings.js"></script>
 <script src="/static/wave-search.js"></script>
 <script src="/static/sim_drive.js"></script>
-<script src="/static/voxel.js"></script>
 <script src="/static/radio.js"></script>
 <script src="/static/interaction.js"></script>
 <script src="/static/thread.js"></script>

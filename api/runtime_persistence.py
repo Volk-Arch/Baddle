@@ -120,7 +120,6 @@ class PersistenceMixin:
             # since 07-23 and the chunks since 07-24, but the objects, their taught names and their
             # CONSEQUENCES were dropped every launch. Importance is taught here (a consequence is this
             # half's only wire into the act), so dropping it reset everything the world said matters.
-            "object_organ": self._object_organ_to_dict(),
             # The BODY it has felt out — how much the world slides per unit of steer (`gain`) and how
             # long it takes to answer (`lag`). Learned from lived command/drift pairs, and until now
             # thrown away on every restart: the substrate woke up unable to predict its own body and
@@ -314,10 +313,6 @@ class PersistenceMixin:
             self._scene_map_from_dict(data.get("scene_map"))   # the driven map — «где я» survives the reload
         except Exception:
             swallowed()
-        try:
-            self._object_organ_from_dict(data.get("object_organ"))   # …and «что это» / «что с этим делать»
-        except Exception:
-            swallowed()
         # Loop continuity. last_seen_ts may be None (serialized sentinel) →
         # restore -inf so first sensor reading «from epoch» counts as new.
         self.loop.ts = float(loop_data.get("ts", 0.0))
@@ -493,7 +488,6 @@ class PersistenceMixin:
             "learning_mode": bool(self.learning_mode),
             "s2_teaches": bool(getattr(self, "s2_teaches", False)),
             "chat_push_mode": bool(getattr(self, "chat_push_mode", False)),
-            "use_ventral": bool(getattr(self, "use_ventral", False)),
             "associativity": float(getattr(self, "associativity", 0.5)),
             "proactive_cadence": float(getattr(self, "proactive_cadence", 0.5)),
             "voice": str(getattr(self, "voice", "ruslan")),
@@ -568,8 +562,6 @@ class PersistenceMixin:
         if "chat_push_mode" in cfg:
             self.chat_push_mode = bool(cfg.get("chat_push_mode"))
 
-        if "use_ventral" in cfg:
-            self.use_ventral = bool(cfg.get("use_ventral"))
 
         if "associativity" in cfg:
             try:

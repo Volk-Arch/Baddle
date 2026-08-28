@@ -71,15 +71,17 @@ def is_voiced(wf, sr: int = 22050) -> bool:
     return False
 
 
-def voice_features(adapter, wf, sr: int = 22050) -> np.ndarray:
+def voice_features(adapter, wf) -> np.ndarray:
     """One utterance → (n_channels,) instantaneous voice print: the LTAS energy shape
     (L1-normalised per-band energy = the speaker's vocal-tract profile). Noisy for a
     single clip — the running signature is what discriminates.
 
     `adapter` = a CochlearPhaseAdapter (the substrate's `_cortical_audio_adapter`);
-    its `encode_complex` envelope magnitudes ARE the per-band energy (the LTAS). `sr`
-    is accepted for API symmetry with the heard-audio path (unused — LTAS is
-    rate-agnostic once the adapter has filtered)."""
+    its `encode_complex` envelope magnitudes ARE the per-band energy (the LTAS).
+
+    ⊗ Здесь стоял `sr`, объявленный честно — «принимается ради СИММЕТРИИ API со слуховым путём,
+    не используется». Объявление было правдивым, а обоснование пустым: симметрия НИ С КЕМ —
+    ни один из трёх вызывающих его не передаёт. Снят 08-10 переписью мёртвых параметров."""
     wf = np.asarray(wf, dtype=float)
     try:
         energy = np.abs(adapter.encode_complex(wf))     # (n_channels,) band envelope

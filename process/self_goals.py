@@ -276,8 +276,11 @@ def _drive_pressures(rt: Any) -> dict:
     }
 
 
-def _recovery_text(rt: Any, drives: dict) -> tuple[str, str]:
-    """Recovery goal text + attribution tag — honest about the dominant cause."""
+def _recovery_text(drives: dict) -> tuple[str, str]:
+    """Recovery goal text + attribution tag — honest about the dominant cause.
+
+    ⊗ `rt` снят 08-10: передавался и не читался. Функция живёт ОДНИМИ драйвами, и это правда о
+    ней — текст восстановления не зависит ни от чего, кроме того, что именно просело."""
     if drives["neglect"] >= 0.4:
         return ("Давно не было общения — попробую вытянуть себя сам.", "neglect")
     if drives["energy_low"] >= drives["valence_debt"]:
@@ -385,7 +388,7 @@ def maybe_set_own_goal(rt: Any) -> int | None:
     pressure, fam = candidates[0]
 
     if fam == "recovery":
-        text, attribution = _recovery_text(rt, drives)
+        text, attribution = _recovery_text(drives)
         gid = add_goal(
             rt.graph, text, kind="oneshot", origin=ORIGIN_SUBSTRATE,
             deadline_ts=now + _RECOVERY_DEADLINE_SEC,
@@ -447,12 +450,7 @@ def maybe_set_own_goal(rt: Any) -> int | None:
         word = _focus_word(rt)
         if not word:
             return None
-        try:
-            from process.hand import hand_write
-            if hand_write(rt, word, trigger="self_goal") is None:
-                return None
-        except Exception:
-            return None
+        return None      # ⊗ рука снята 08-28 вместе с рисованием (костыль, переделается)
         text = f"Захотелось записать, что на уме: {word}"
         gid = add_goal(
             rt.graph, text, kind="oneshot", origin=ORIGIN_SUBSTRATE,

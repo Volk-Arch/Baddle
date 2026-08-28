@@ -437,7 +437,9 @@ function renderState(s) {
     if (_apCone) {
       const _ap = (typeof s.aperture_radians === 'number') ? s.aperture_radians : Math.PI / 4;
       const _ph = (typeof s.pattern_health === 'number') ? s.pattern_health : 1;
-      const _q = (typeof s.q_factor === 'number') ? s.q_factor : 0;
+      // ⊙ острота ОТНОСИТЕЛЬНО своей (08-11); абсолютный q_factor остаётся в метрике
+      const _q = (typeof s.q_cone === 'number') ? s.q_cone
+               : ((typeof s.q_factor === 'number') ? s.q_factor : 0);
       _drawResonatorCone(_apCone, {
         aperture: Math.max(0, Math.min(1, _ap / (Math.PI / 2))),
         length: 0.45 + _ph * 0.5, valence: 0, state: s.named_state,

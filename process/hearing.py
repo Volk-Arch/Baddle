@@ -43,7 +43,10 @@ class LearnedHearing:
     _MAX_EX = 5            # exemplar trajectories kept per word — a ring; recognition is nearest over them
     _MATURE_EXPOSURES = 3  # a word isn't trusted on its own until heard this many times (a child, not one hearing)
 
-    def __init__(self, rt: Any, seed: int = 23):
+    # ⊗ ЗДЕСЬ БЫЛ `seed: int = 23`, И ЭТО РУЧКА, КОТОРОЙ НЕТ. Он не сохранялся и не читался ничем,
+    # то есть обещал управление воспроизводимостью и не давал его — тот же класс, что `_sf`:
+    # стык, отдающий правдоподобное вместо поломки. Ни один из двух вызывающих его не передавал.
+    def __init__(self, rt: Any):
         self.rt = rt
         self._adapter = CochlearPhaseAdapter()
         self._last_word: Optional[str] = None

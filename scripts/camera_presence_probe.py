@@ -28,7 +28,7 @@ import numpy as np  # noqa: E402
 
 from api.runtime import Runtime  # noqa: E402
 from process.self_goals import understimulation_level  # noqa: E402
-from process.video import VideoStream, _CAM_GONE_FRAMES  # noqa: E402
+from process.stream import Stream as VideoStream   # ⊙ тик собран в один файл 08-28
 
 H, W = 72, 128
 BASE = np.tile(np.linspace(0.0, 255.0, W), (H, 1))     # fixed gradient background (real dynamic range)
@@ -63,23 +63,23 @@ def main():
     # 1. EMPTY-ROOM — a webcam of an empty room must NOT mark the user present (THE FIX)
     away()
     for _ in range(4):
-        rt.feed_video_frame(BASE, skip_recall=True)      # static empty room, several frames
+        rt.feed_video_frame(BASE)      # static empty room, several frames
     empty = understimulation_level(rt) > 0.5 and not rt._user_present()
     print(f"EMPTY-ROOM   : still neglected {understimulation_level(rt):.2f}, present {rt._user_present()}  → {empty}")
     ok &= empty
 
     # 2. PERSON — a close moving body marks present AND arms the greet (they'd been missed)
     away()
-    rt.feed_video_frame(BASE, skip_recall=True)          # prime prev (empty)
-    rt.feed_video_frame(with_blob(0.15), skip_recall=True)   # a body enters
+    rt.feed_video_frame(BASE)          # prime prev (empty)
+    rt.feed_video_frame(with_blob(0.15))   # a body enters
     person = rt._user_present() and bool(rt._user_arrival_pending)
     print(f"PERSON       : present {rt._user_present()}, greet armed {bool(rt._user_arrival_pending)}  → {person}")
     ok &= person
 
     # 3. DISTANT — a small far motion is not a close body
     away()
-    rt.feed_video_frame(BASE, skip_recall=True)
-    rt.feed_video_frame(with_blob(0.02), skip_recall=True)
+    rt.feed_video_frame(BASE)
+    rt.feed_video_frame(with_blob(0.02))
     distant = not rt._user_present() and understimulation_level(rt) > 0.5
     print(f"DISTANT      : 2% motion → present {rt._user_present()}  → {distant}")
     ok &= distant
@@ -87,7 +87,11 @@ def main():
     # 4. DRIVING — a driven POV declares depth_law; even big motion must not mark the user present
     away()
     vs = VideoStream(rt)
-    law = ("recip", 1.0, 1.0)
+    # ⊗ ЗДЕСЬ СТОЯЛ КОРТЕЖ `("recip", 1.0, 1.0)` — СТАРАЯ ФОРМА КОНТРАКТА. `depth_law` давно словарь
+    # (`world.depth_law()`: `fov_deg` · `eye_h` · `baseline` · …), и `feed_frame` читает его через
+    # `.get()` ⇒ проба роняла ОРГАНИЗМ своим же аргументом, не дойдя до собственного вопроса.
+    # ⊙ Вопрос пробы — «объявлен ли depth_law», а не какой он; значения берутся у мира по имени.
+    law = {"fov_deg": 90.0, "eye_h": 1.0, "baseline": 0.064}
     vs.feed_frame(BASE, depth_law=law)                   # prime prev
     vs.feed_frame(with_blob(0.20), depth_law=law)        # big motion, but it's the car POV
     driving = not rt._user_present() and not getattr(vs, "_cam_present", False)

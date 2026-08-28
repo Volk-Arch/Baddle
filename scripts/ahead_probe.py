@@ -22,6 +22,7 @@ looks, because a route driven one way rewards any forward guess: the same walk w
 Needs: .venv-carla10/Scripts/python.exe scripts/carla_route_capture.py
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/ahead_probe.py
 """
+# ⊗ Заглушка старого банка (`RetinalPhaseAdapter`) снята 08-28 вместе с ним: она создавалась и не читалась.
 import os
 import sys
 
@@ -49,9 +50,6 @@ class _Eye:
     _scene_layout = SensorsMixin._scene_layout
 
     def __init__(self):
-        from adapters.phase_visual import RetinalPhaseAdapter
-        from adapters.phase_chromatic import ChromaticPhaseAdapter
-        self._cortical_visual_adapter = RetinalPhaseAdapter()
         self._cortical_chromatic_adapter = ChromaticPhaseAdapter()
 
 

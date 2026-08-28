@@ -421,6 +421,96 @@ def posterior_confidence(posterior) -> float:
     return float(min(1.0, posterior.kernel_weights.max()))
 
 
+#: ⊗ СНЯТ И ВОЗВРАЩЁН В ТОТ ЖЕ ДЕНЬ (08-11). Снял его как класс C′ «зовёт только проба»,
+#: обосновав тем, что UI рисует циркумплекс сам из valence ⊕ NE. Основание было поверхностным:
+#: проба судила им НЕ рисование, а свойство «самоотчёт читает СОСТОЯНИЕ, а не корпус»
+#: ( P9, Chalmers #10), и зелёный гейт стал красным. ⇒ у класса C′ вердикт
+#: нужен ПО ПОТРЕБИТЕЛЮ, а своё же правило «снимать нельзя без отдельного вердикта» я нарушил.
+def russell_emotion(state) -> dict:
+    """Russell's circumplex of affect + Mehrabian VAD — substrate's emotion
+    как 2D continuous projection (3D с dominance).
+
+    Per docs/world-model.md mapping: Russell+Mehrabian уже baked into
+    substrate primitives — это existing-projection surface, не new
+    abstraction.
+      • valence  ≡ aux[0] (chem-side affect, governed by felt_sense)
+      • arousal  ≡ chem[2] aperture (NE)
+      • dominance ≡ aux[1] agency (Mehrabian's 3rd axis)
+
+    Each axis normalised к [-1, +1] около neutral midpoint. Cartesian
+    (valence, arousal) yields angle на circumplex; magnitude shows
+    distance от neutral center. Quadrant + 8-segment label provide
+    Russell's standard emotion regions без adding new state.
+
+    Anti-paradigm guard: this is а DERIVED label («где substrate сейчас
+    на 2D affect map»), не imposed categorical emotion. Substrate's
+    actual behavior driven by chem axes; emotion label is observation
+    layer для UI / Habr accessibility / LLM context. См. docs/world-
+    model.md § «Что это НЕ» — координаты остаются координатами,
+    label = derivation, не primary state.
+    """
+    # Valence — aux[0] hovers around 0 (substrate default), range
+    # [-0.95, 1.45] от denoising_step clamp. Use directly с clamp [-1, +1].
+    valence = max(-1.0, min(1.0, float(state.aux[0])))
+    # Arousal — chem[2] aperture, baseline 0.5, range [0.05, 1.45]. Normalise
+    # вокруг midpoint 0.5 → [-1, +1].
+    arousal = max(-1.0, min(1.0, (float(state.chem[2]) - 0.5) * 2.0))
+    # Dominance — aux[1] agency, range [-0.95, 1.45], baseline 0.
+    dominance = max(-1.0, min(1.0, float(state.aux[1])))
+
+    # Polar coords (valence as east axis, arousal as north). Angle 0°
+    # = pure pleasure, 90° = pure arousal-no-pleasure, 180° = displeasure,
+    # 270° = sleepiness. Standard Russell orientation.
+    angle = math.degrees(math.atan2(arousal, valence))
+    if angle < 0:
+        angle += 360.0
+    magnitude = math.sqrt(valence ** 2 + arousal ** 2)
+
+    # 8-segment standard Russell labels (each segment ±22.5° wide).
+    # Magnitude < RUSSELL_FELT_FLOOR → центр circumplex = «нейтрально» (no
+    # commitment к а specific emotion).
+    segments_ru = (
+        (0,   "удовольствие"),    # +V, ~0 A
+        (45,  "восторг"),          # +V, +A
+        (90,  "возбуждение"),      # ~0 V, +A
+        (135, "напряжение"),       # -V, +A
+        (180, "недовольство"),     # -V, ~0 A
+        (225, "уныние"),           # -V, -A
+        (270, "сонливость"),       # ~0 V, -A
+        (315, "умиротворение"),    # +V, -A
+    )
+    label_ru = "нейтрально"
+    if magnitude >= RUSSELL_FELT_FLOOR:
+        best_diff = 360.0
+        for seg_angle, seg_label in segments_ru:
+            diff = abs(angle - seg_angle)
+            if diff > 180:
+                diff = 360 - diff
+            if diff < best_diff:
+                best_diff = diff
+                label_ru = seg_label
+
+    # Quadrant simple (4-way) — useful для broad classification.
+    if valence >= 0 and arousal >= 0:
+        quadrant = "joy"          # high V + high A
+    elif valence < 0 and arousal >= 0:
+        quadrant = "tense"        # low V + high A
+    elif valence < 0 and arousal < 0:
+        quadrant = "sad"          # low V + low A
+    else:
+        quadrant = "calm"         # high V + low A
+
+    return {
+        "valence": round(valence, 4),
+        "arousal": round(arousal, 4),
+        "dominance": round(dominance, 4),
+        "angle_deg": round(angle, 1),
+        "magnitude": round(magnitude, 4),
+        "quadrant": quadrant,
+        "label_ru": label_ru,
+    }
+
+
 def q_factor(
     posteriors: dict,
     body_phases: np.ndarray,
@@ -463,12 +553,13 @@ def q_factor(
     return float(max(0.0, min(1.0, precision * coherence)))
 
 
-# Personality-radar scale shape, matching precision_map._SCALE_DEFS items so
-# UI renders them uniformly. Bipolar position ∈ [−1, +1]; left pole negative,
-# right positive; |position| < `RADAR_BALANCED_THRESHOLD` = balanced. The
-# threshold is shared with `precision_map.precision_scales` — one source
-# of truth (§ Constants audit: was duplicated, now imported).
-from core.precision_map import RADAR_BALANCED_THRESHOLD
+# Personality-radar scale shape. Bipolar position ∈ [−1, +1]; left pole negative,
+# right positive; |position| below the threshold = «balanced» — a UI rendering
+# choice (the radar's balanced zone), paradigm-orthogonal.
+# ⊗ Жил в `core/precision_map.py` (V1-порт, 453 строки): из всего модуля наружу шла ОДНА эта
+# константа, а его публичные функции не звал никто — модуль снят 08-11 (`cohesion_probe`).
+RADAR_BALANCED_THRESHOLD = 0.3
+
 from utils.swallow import swallowed
 
 
@@ -652,22 +743,19 @@ def substrate_llm_params(q_factor_value: float, state=None,
     pres_penalty = wide * _LLM_PRES_PENALTY_MAX
 
     if state is not None:
-        try:
-            chem = state.chem
-            # NE excess — surprise / arousal directly spreads distribution.
-            ne_excess = max(0.0, float(chem[2]) - 0.5)
-            temperature = min(_LLM_TEMP_MAX, temperature + ne_excess * 0.4)
-            top_p = max(_LLM_TOP_P_MIN, top_p - ne_excess * 0.08)
-            # 5HT deficit — low confidence widens cone.
-            sht_deficit = max(0.0, 0.5 - float(chem[1]))
-            temperature = min(_LLM_TEMP_MAX, temperature + sht_deficit * 0.3)
-            # ACh excess — encoding mode suppresses repetition (fresh content).
-            ach_excess = max(0.0, float(chem[3]) - 0.5)
-            freq_penalty = min(
-                _LLM_FREQ_PENALTY_MAX, freq_penalty + ach_excess * 0.4,
-            )
-        except Exception:
-            swallowed()  # malformed state → fall back к Q-only
+        chem = state.chem
+        # NE excess — surprise / arousal directly spreads distribution.
+        ne_excess = max(0.0, float(chem[2]) - 0.5)
+        temperature = min(_LLM_TEMP_MAX, temperature + ne_excess * 0.4)
+        top_p = max(_LLM_TOP_P_MIN, top_p - ne_excess * 0.08)
+        # 5HT deficit — low confidence widens cone.
+        sht_deficit = max(0.0, 0.5 - float(chem[1]))
+        temperature = min(_LLM_TEMP_MAX, temperature + sht_deficit * 0.3)
+        # ACh excess — encoding mode suppresses repetition (fresh content).
+        ach_excess = max(0.0, float(chem[3]) - 0.5)
+        freq_penalty = min(
+            _LLM_FREQ_PENALTY_MAX, freq_penalty + ach_excess * 0.4,
+        )
 
     # Layer 3 — cycle-completion confidence (962424), SEPARATE from Q and chem.
     # A portrait that SETTLED onto its attractor (собралась мысль) speaks with
@@ -729,91 +817,6 @@ def substrate_voice_params(state) -> dict:
 # to this so a push at peak engagement actually reaches it (core.appraisal —
 # VALENCE_YD_WEIGHT). One source of truth; a test asserts the two stay linked.
 RUSSELL_FELT_FLOOR: float = 0.15
-
-
-def russell_emotion(state) -> dict:
-    """Russell's circumplex of affect + Mehrabian VAD — substrate's emotion
-    как 2D continuous projection (3D с dominance).
-
-    Per docs/world-model.md mapping: Russell+Mehrabian уже baked into
-    substrate primitives — это existing-projection surface, не new
-    abstraction.
-      • valence  ≡ aux[0] (chem-side affect, governed by felt_sense)
-      • arousal  ≡ chem[2] aperture (NE)
-      • dominance ≡ aux[1] agency (Mehrabian's 3rd axis)
-
-    Each axis normalised к [-1, +1] около neutral midpoint. Cartesian
-    (valence, arousal) yields angle на circumplex; magnitude shows
-    distance от neutral center. Quadrant + 8-segment label provide
-    Russell's standard emotion regions без adding new state.
-
-    Anti-paradigm guard: this is а DERIVED label («где substrate сейчас
-    на 2D affect map»), не imposed categorical emotion. Substrate's
-    actual behavior driven by chem axes; emotion label is observation
-    layer для UI / Habr accessibility / LLM context. См. docs/world-
-    model.md § «Что это НЕ» — координаты остаются координатами,
-    label = derivation, не primary state.
-    """
-    # Valence — aux[0] hovers around 0 (substrate default), range
-    # [-0.95, 1.45] от denoising_step clamp. Use directly с clamp [-1, +1].
-    valence = max(-1.0, min(1.0, float(state.aux[0])))
-    # Arousal — chem[2] aperture, baseline 0.5, range [0.05, 1.45]. Normalise
-    # вокруг midpoint 0.5 → [-1, +1].
-    arousal = max(-1.0, min(1.0, (float(state.chem[2]) - 0.5) * 2.0))
-    # Dominance — aux[1] agency, range [-0.95, 1.45], baseline 0.
-    dominance = max(-1.0, min(1.0, float(state.aux[1])))
-
-    # Polar coords (valence as east axis, arousal as north). Angle 0°
-    # = pure pleasure, 90° = pure arousal-no-pleasure, 180° = displeasure,
-    # 270° = sleepiness. Standard Russell orientation.
-    angle = math.degrees(math.atan2(arousal, valence))
-    if angle < 0:
-        angle += 360.0
-    magnitude = math.sqrt(valence ** 2 + arousal ** 2)
-
-    # 8-segment standard Russell labels (each segment ±22.5° wide).
-    # Magnitude < RUSSELL_FELT_FLOOR → центр circumplex = «нейтрально» (no
-    # commitment к а specific emotion).
-    segments_ru = (
-        (0,   "удовольствие"),    # +V, ~0 A
-        (45,  "восторг"),          # +V, +A
-        (90,  "возбуждение"),      # ~0 V, +A
-        (135, "напряжение"),       # -V, +A
-        (180, "недовольство"),     # -V, ~0 A
-        (225, "уныние"),           # -V, -A
-        (270, "сонливость"),       # ~0 V, -A
-        (315, "умиротворение"),    # +V, -A
-    )
-    label_ru = "нейтрально"
-    if magnitude >= RUSSELL_FELT_FLOOR:
-        best_diff = 360.0
-        for seg_angle, seg_label in segments_ru:
-            diff = abs(angle - seg_angle)
-            if diff > 180:
-                diff = 360 - diff
-            if diff < best_diff:
-                best_diff = diff
-                label_ru = seg_label
-
-    # Quadrant simple (4-way) — useful для broad classification.
-    if valence >= 0 and arousal >= 0:
-        quadrant = "joy"          # high V + high A
-    elif valence < 0 and arousal >= 0:
-        quadrant = "tense"        # low V + high A
-    elif valence < 0 and arousal < 0:
-        quadrant = "sad"          # low V + low A
-    else:
-        quadrant = "calm"         # high V + low A
-
-    return {
-        "valence": round(valence, 4),
-        "arousal": round(arousal, 4),
-        "dominance": round(dominance, 4),
-        "angle_deg": round(angle, 1),
-        "magnitude": round(magnitude, 4),
-        "quadrant": quadrant,
-        "label_ru": label_ru,
-    }
 
 
 def dopamine_serotonin_profile(state) -> dict:
@@ -939,17 +942,3 @@ def autonomic_tone(state: StateVector) -> dict:
     return {"value": round(value, 3), "tone": tone, "tone_ru": tone_ru}
 
 
-def truncate_at_sentence_boundary(text: str, max_chars: int) -> str:
-    """Graceful truncation — cut at last sentence boundary before max_chars.
-
-    Falls back to hard cut + ellipsis if no boundary within budget. Returns
-    text unchanged when short enough. См. v1/wave_engine/state_prefix.py:239.
-    """
-    if not text or len(text) <= max_chars:
-        return text
-    truncated = text[:max_chars]
-    for terminator in (". ", "! ", "? ", ".\n", "!\n", "?\n"):
-        idx = truncated.rfind(terminator)
-        if idx > max_chars * 0.5:
-            return truncated[: idx + len(terminator)].rstrip()
-    return truncated.rstrip() + "…"

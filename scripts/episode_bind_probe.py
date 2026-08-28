@@ -1,7 +1,7 @@
 """episode_bind_probe — §4 of the vision pipeline: does (place ⊕ object) become an EPISODE that
 FIRMS WITH REPETITION, in the organ that exists for exactly that?
 
-The claim (docs/vision-pipeline.ru.md §4): a landmark is neither a view nor an object — it is an
+The claim: a landmark is neither a view nor an object — it is an
 episode binding both, and the binding organ already exists. PhaseMemory's merge-on-add IS «крепнет
 повторами»: the same pair met again scores above the organ's own bar, blends, and takes weight +=1.
 Nothing new is built here — the two branches already run on every frame and simply never met.
@@ -30,6 +30,7 @@ unable to unfold anything. A metric has to be able to answer its own question.
 Needs: media/carla_route (scripts/carla_route_capture.py — 4 laps + depth + poses).
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/episode_bind_probe.py
 """
+# ⊗ Заглушка старого банка (`RetinalPhaseAdapter`) снята 08-28 вместе с ним: она создавалась и не читалась.
 import os
 import sys
 
@@ -51,7 +52,7 @@ from process.saccade import saccade  # noqa: E402
 #   PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/episode_bind_probe.py drive
 _WHICH = (sys.argv[1] if len(sys.argv) > 1 else "route").strip().lower()
 DATA = os.path.join(_ROOT, "media",
-                    "carla_drive_route" if _WHICH.startswith("d") else "carla_route")
+                    "carla_full" if _WHICH.startswith("d") else "carla_route")
 # The object pathway's own projector — its own organ, its own seed. SWEPT, not chosen: the place
 # memory's own headline swung 2.4–6.7 m across projection seeds, so a single draw of a random
 # projection is one roll of a die and reporting it alone is how a marginal result gets believed.
@@ -65,15 +66,16 @@ N_FIX = int(_insp.signature(_RS.feed_visual_field).parameters["n_fixations"].def
 
 
 class _Eye:
+    # ⊗ ЗАГЛУШКА ОТСТАВАЛА ОТ ОРГАНА: `_scene_layout` переехал на `_eye_frame` (одно разложение
+    #   кадра на всех читателей), а здесь его не было — проба падала `AttributeError` на первом же
+    #   кадре. Тот же класс, что «гейт не импортируется»: связь есть, исполниться не может.
+    _eye_frame = SensorsMixin._eye_frame
     see_place = SensorsMixin.see_place
     _lay_stretch = SensorsMixin._lay_stretch   # the rung above a place — stretches of road
     _scene_layout = SensorsMixin._scene_layout
     _visual_features = SensorsMixin._visual_features
 
     def __init__(self):
-        from adapters.phase_visual import RetinalPhaseAdapter
-        from adapters.phase_chromatic import ChromaticPhaseAdapter
-        self._cortical_visual_adapter = RetinalPhaseAdapter()
         self._cortical_chromatic_adapter = ChromaticPhaseAdapter()
 
 
@@ -91,9 +93,9 @@ def scan(frames, depths, lap):
             continue
         objs = {s: [] for s in OBJ_SEEDS}
 
-        def foveate(crop):
+        def foveate(frame, gaze):
             try:
-                f = eye._visual_features(crop)
+                f = eye._visual_features(frame, gaze)
                 for s, p in projs.items():
                     objs[s].append(np.asarray(p._project(f["envelope"]), dtype=float))
                 return None, 0.0, f

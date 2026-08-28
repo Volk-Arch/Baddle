@@ -29,6 +29,7 @@ Three claims, each measured:
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/dentate_probe.py
 """
+# ⊗ Заглушка старого банка (`RetinalPhaseAdapter`) снята 08-28 вместе с ним: она создавалась и не читалась.
 import os
 import sys
 import glob
@@ -45,8 +46,6 @@ from PIL import Image  # noqa: E402
 
 from core.dentate import DentateGyrus  # noqa: E402
 from core.vision_concepts import VisionConcepts  # noqa: E402
-from adapters.phase_visual import RetinalPhaseAdapter  # noqa: E402
-from adapters.phase_chromatic import ChromaticPhaseAdapter  # noqa: E402
 
 DEGENERATE = {"text1", "text2"}
 _ret, _chrom = RetinalPhaseAdapter(), ChromaticPhaseAdapter()

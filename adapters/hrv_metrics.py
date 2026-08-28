@@ -98,47 +98,6 @@ def calculate_frequency_domain(
         return {"lf": None, "hf": None, "lf_hf_ratio": None}
 
 
-def calculate_hrv_band_powers(
-    rr_intervals: list[float], sampling_rate: float = 4.0,
-) -> dict[str, Optional[float]]:
-    """Raw HRV band powers (workstream b.4) — VLF / LF / HF + LF/HF ratio.
-
-    Sister к `calculate_frequency_domain` (which returns normalised units
-    `lf_nu` / `hf_nu` ∈ [0, 100]). Here we expose RAW absolute power +
-    add VLF (< 0.04 Hz). State_snapshot consumes for the FFT-lens view —
-    raw powers preserve magnitude scaling literature uses.
-
-    Bands (standard HRV literature):
-        VLF: 0 - 0.04 Hz   — long-period autonomic baseline drift
-        LF:  0.04 - 0.15   — sympathetic + vagal
-        HF:  0.15 - 0.4    — parasympathetic (respiratory sinus arrhythmia)
-    """
-    try:
-        spec = _tachogram_fft(rr_intervals, sampling_rate)
-        if spec is None:
-            return {"vlf": None, "lf": None, "hf": None, "lf_hf_ratio": None}
-        fft_freq, fft_values = spec
-        power = np.abs(fft_values) ** 2
-
-        vlf_mask = (fft_freq >= 0.0) & (fft_freq < 0.04)
-        lf_mask = (fft_freq >= 0.04) & (fft_freq < 0.15)
-        hf_mask = (fft_freq >= 0.15) & (fft_freq < 0.4)
-
-        vlf_power = float(np.sum(power[vlf_mask])) if np.any(vlf_mask) else 0.0
-        lf_power = float(np.sum(power[lf_mask])) if np.any(lf_mask) else 0.0
-        hf_power = float(np.sum(power[hf_mask])) if np.any(hf_mask) else 0.0
-
-        lf_hf_ratio = lf_power / hf_power if hf_power > 0 else None
-        return {
-            "vlf": vlf_power,
-            "lf": lf_power,
-            "hf": hf_power,
-            "lf_hf_ratio": lf_hf_ratio,
-        }
-    except Exception:
-        return {"vlf": None, "lf": None, "hf": None, "lf_hf_ratio": None}
-
-
 def calculate_coherence(rr_intervals: list[float]) -> Optional[float]:
     """HRV coherence [0-1] — HeartMath-style peak/total в 0.04-0.26 Hz band.
 

@@ -20,6 +20,7 @@ return with v1, ask which place v1 is:
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/place_composite_probe.py
 """
+# ⊗ Заглушка старого банка (`RetinalPhaseAdapter`) снята 08-28 вместе с ним: она создавалась и не читалась.
 import os
 import sys
 
@@ -32,12 +33,17 @@ import numpy as np  # noqa: E402
 
 from api.runtime_sensors import SensorsMixin, _SCENE_UNITS  # noqa: E402
 from core.belief_core import BeliefCore  # noqa: E402
-from process.saccade import priority_map  # noqa: E402
+from process.saccade import saccade_field, gaze_of_cell  # noqa: E402
 from scripts.place_address_probe import overlap, superpose  # noqa: E402
 from scripts.place_corner_probe import corner_address, weather  # noqa: E402
 
 DATA = os.path.join(_ROOT, "media", "carla_scenes")
-from process.saccade import FOVEA_PX          # НЕ копия: кроп — тот, что режет сам глаз
+# ⊗⊗⊗⊗ ЭТА ПРОБА НЕ ИМПОРТИРОВАЛАСЬ: она звала `FOVEA_PX` — ВЫРЕЗКУ, — а фовеация стала ВЗГЛЯДОМ
+# (мерено: буква со смещением ±40% кадра — 27.3% кропом против 75.8% взглядом). Возвращать
+# константу значило бы поднять судью, меряющего снятый способ смотреть. Проба переписана под тот же
+# акт, каким живёт `saccade`: фиксация есть ВЗГЛЯД в долях полукадра, а радиус возвратного
+# торможения ВЫВОДИТСЯ у органа (`fovea_radius`), а не назначается.
+from process.saccade import fovea_radius       # НЕ копия: тот же радиус, что у живого скана
 N_FIX, SEED = 3, 7
 
 
@@ -46,31 +52,34 @@ class _Eye:
     _visual_features = SensorsMixin._visual_features
 
     def __init__(self):
-        from adapters.phase_visual import RetinalPhaseAdapter
-        from adapters.phase_chromatic import ChromaticPhaseAdapter
-        self._cortical_visual_adapter = RetinalPhaseAdapter()
         self._cortical_chromatic_adapter = ChromaticPhaseAdapter()
 
 
 def attend(eye, frame, proj):
     a = np.asarray(frame, dtype=float)
     H, W = a.shape[:2]
-    prio = np.asarray(priority_map(a), dtype=float)
-    fh, fw = max(1, min(FOVEA_PX[0], H)), max(1, min(FOVEA_PX[1], W))
+    prio = np.asarray(saccade_field(a), dtype=float)
+    r = int(round(fovea_radius(a.shape, None)))
+    # ⊙ ЛАНДШАФТ ТЕПЕРЬ В КЛЕТКАХ СЕТЧАТКИ, А НЕ В ПИКСЕЛЯХ (08-28): пиксели есть только у острого
+    #   кадра, и выбирать взгляд можно было лишь в 90° при сетчатке на 150° (вне выбора лежало 12.4%
+    #   салиентности). Клетка переводится во взгляд `gaze_of_cell` — обратным ходом самой сетчатки.
     out = []
     for _ in range(N_FIX):
         if not np.any(prio > 0):
             break
-        py, px = np.unravel_index(int(np.argmax(prio)), prio.shape)
-        y = int(np.clip(py - fh // 2, 0, max(0, H - fh)))
-        x = int(np.clip(px - fw // 2, 0, max(0, W - fw)))
-        crop = a[y:y + fh, x:x + fw]
-        if crop.size:
-            try:
-                out.append(np.asarray(proj._project(eye._visual_features(crop)["envelope"]), dtype=float))
-            except Exception:
-                pass
-        prio[max(0, py - fh // 2):py + fh // 2, max(0, px - fw // 2):px + fw // 2] = 0.0
+        _r, _sp = np.unravel_index(int(np.argmax(prio)), prio.shape)
+        gxf, gyf = gaze_of_cell(_r, _sp, a.shape[:2])
+        px, py = int(round(np.clip(gxf, 0.0, 1.0) * (W - 1))), int(round(np.clip(gyf, 0.0, 1.0) * (H - 1)))
+        try:
+            env = eye._visual_features(a, gaze=(2.0 * gxf - 1.0,
+                                                -(2.0 * gyf - 1.0)))["envelope"]
+            out.append(np.asarray(proj._project(env), dtype=float))
+        except Exception:
+            pass
+        _ns = prio.shape[1]
+        _d = np.abs(np.arange(_ns) - _sp)
+        prio[np.ix_(np.abs(np.arange(prio.shape[0]) - _r) <= 1,
+                    np.minimum(_d, _ns - _d) <= 1)] = 0.0
     return out
 
 

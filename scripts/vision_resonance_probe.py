@@ -19,6 +19,7 @@ plays with the substrate's existing primitives.
 
 Run: PYTHONIOENCODING=utf-8 python scripts/vision_resonance_probe.py
 """
+# ⊗ Заглушка старого банка (`RetinalPhaseAdapter`) снята 08-28 вместе с ним: она создавалась и не читалась.
 from __future__ import annotations
 
 import os
@@ -32,7 +33,6 @@ except Exception:
 
 import numpy as np
 
-from adapters.phase_visual import RetinalPhaseAdapter   # the real retina (probe = its regression)
 from core.phase_memory import circular_similarity        # reuse — substrate's phase metric
 from core.appraisal import precision_weighted_surprise   # reuse — active-inference surprise
 

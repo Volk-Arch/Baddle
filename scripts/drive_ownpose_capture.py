@@ -59,7 +59,7 @@ def main():
             st = run.state(with_pov=False)
             thr = float(st.get("motor", {}).get("throttle", 0.0))
             vs = getattr(rt, "_video_stream", None)
-            seq, dx = getattr(vs, "_ego_pub", (0, 0.0)) if vs is not None else (0, 0.0)
+            seq, dx = getattr(getattr(vs, "body", None), "pub", (0, 0.0)) if vs is not None else (0, 0.0)
             fld = getattr(vs, "_last_field", None) if vs is not None else None
             held = None if (fld is None or getattr(fld, "_held", None) is None) else fld._held[0].copy()
             frame = getattr(vs, "_prev_frame", None) if vs is not None else None   # retina for the layout signature

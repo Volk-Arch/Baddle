@@ -87,17 +87,3 @@ def breath_phase_from_rr(rr_intervals: list[float]) -> Optional[float]:
         return None
 
 
-def extract_hrv_phases(
-    rr_intervals: list[float],
-    hr_phase_prev: float = 0.0,
-) -> dict[str, Optional[float]]:
-    """Convenience: extract both HR + breath phases from RR buffer.
-
-    Returns dict:
-        hr_phase: cumulative beat angle (current beat position)
-        breath_phase: instantaneous respiratory phase или None
-    """
-    return {
-        "hr_phase": hr_phase_from_rr(rr_intervals, hr_phase_prev),
-        "breath_phase": breath_phase_from_rr(rr_intervals),
-    }

@@ -30,7 +30,7 @@ import numpy as np  # noqa: E402
 
 _WHICH = (sys.argv[1] if len(sys.argv) > 1 else "drive").strip().lower()
 DATA = os.path.join(_ROOT, "media",
-                    "carla_route" if _WHICH.startswith("r") else "carla_drive_route")
+                    "carla_route" if _WHICH.startswith("r") else "carla_full")
 # a handful of «taught» words, planted on a fixed cadence so several distinct concepts exist and a
 # place can hold more than one of them — the composition needs at least two things to order
 WORDS = ("дом", "заправка", "дерево", "столб")

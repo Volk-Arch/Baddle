@@ -185,7 +185,8 @@ class BeliefCore:
     # ── dynamics ────────────────────────────────────────────────────────────
     def _settle(self, theta: np.ndarray, steps: int, lam: float = 0.0,
                 backward: bool = False, amp: "np.ndarray | None" = None,
-                target: "np.ndarray | None" = None, mu: float = 0.0) -> np.ndarray:
+                target: "np.ndarray | None" = None, mu: float = 0.0,
+                eps: "float | None" = None) -> np.ndarray:
         """Gradient descent on the phase-Hopfield energy; small step = settle, not overshoot.
         drive normalised by the planted-node count so the step stays scale-stable as the core grows.
         `backward=True` drives along the transposed causal edges (W_asym† = effect→cause) — the SAME
@@ -261,7 +262,29 @@ class BeliefCore:
                     rival = np.zeros_like(a)
                 if mind > 0.0:
                     rival = np.maximum(rival, mind)     # …the held thought is one of the rivals
-                s = np.clip(a - rival, 0.0, None) / (a + 1e-12)
+                # ⊙окно ЗАМЕРА `eps` — ОДНА ОСЬ, НА КОТОРОЙ ЛЕЖАТ ОБА ПОЛЯ ДОМА. Поле пути и поле
+                # понятий отличаются не решателем, а тем, СКОЛЬКО путей доживает до ответа:
+                #     ε → 0    выживает ОДИН          лучевой предел (Ферма), минимум единствен
+                #     ε → ∞    выживают ВСЕ           сумма по путям (Фейнман), интерференция
+                # Поле доступности прошло эту ось СНИЗУ ВВЕРХ (`softmin_ε`, ε = λ/v — время, за
+                # которое фронт проходит ширину тела) и выиграло полосу. Здесь ось та же, только
+                # ходом сверху вниз: `s` есть доля тяги, ПЕРЕЖИВШАЯ соперничество.
+                # ⚠ `None` — сегодняшнее правило БИТ В БИТ (запас победителя над сильнейшим
+                #   соперником). Число — семейство `exp((a − a_max)/ε)`. Ручка ЗАМЕРА, не орган.
+                # ⭐⭐⭐⭐ ЗАПАС — ЧТЕНИЕ, А НЕ ТЯГА, И РАЗВЕДЕНЫ ОНИ ЗАМЕРОМ. Здесь стояло
+                # `s = (a − соперник)/a` НА ОБЕ РАБОТЫ: и «насколько решительно поле выбрало»
+                # (точность свидетельства ниже), и доля тяги, которую победитель сохраняет. Узкая
+                # победа остаётся победой, а поле при ней еле тянуло. Мерено на 33 буквах через
+                # шрифт, 15 сидов ПАРНО: полная тяга победителя **78.8% против 75.4%**, разница
+                # +3.4% ±3.2, t = +4.14 на 14 ст.св., лучше на десяти сидах и ХУЖЕ НИ НА ОДНОМ.
+                # ⊙ Это ровно закон дома «одно число не делает две работы» — и он же объясняет,
+                #   почему всякая правка запаса раньше тянула за собой чужое.
+                margin = np.clip(a - rival, 0.0, None) / (a + 1e-12)
+                if eps is not None:      # ⊙окно ЗАМЕРА: ось «сколько путей доживает» целиком
+                    s = (np.ones_like(a) if eps >= 1e6
+                         else np.exp((a - a.max()) / max(float(eps), 1e-9)))
+                else:
+                    s = (a >= a.max()).astype(float)      # ЛУЧ: победитель тянет полностью
                 # ⊗ ДИФФУЗИЯ ЭТУ РАБОТУ НЕ ЗАБИРАЕТ — построена, мерена, откачена (07-27). Гипотеза
                 # была, что усталость лишь подменяет отсутствующее расплывание поля, и что температура
                 # (та же `1 − Q`, которой субстрат уже правит язык) даст передачу сама. Не даёт: при
@@ -282,11 +305,11 @@ class BeliefCore:
                 # the integration steps of one percept).
                 s = s * self._node_adapt(len(a))
                 _last_a = a_raw                           # RAW presence tires a node, not its weighted rank
-                _won = bool(np.any(s > 0.0))              # did ANYTHING win this field, or was it all rivals
+                _won = bool(np.any(margin > 0.0))         # did ANYTHING win this field, or was it all rivals
                 # …и ТОЧНОСТЬ СВИДЕТЕЛЬСТВА — насколько РЕШИТЕЛЬНО поле выбирает. Запас победителя над
                 # сильнейшим соперником уже нормирован в [0,1], то есть это готовая π правдоподобия:
                 # 1 = один аттрактор держит поле безраздельно, 0 = никто не победил (см. прайор ниже).
-                _ev = float(s.max()) if s.size else 0.0
+                _ev = float(margin.max()) if margin.size else 0.0   # ⊙ ЧТЕНИЕ — запас, не тяга
                 losers = _M.T @ (o * (1.0 - s))           # the pull of everything that did NOT win
                 # ⚠ БЕЗ повторного деления на n: `o` уже нормировано, и W_sym·z = Σ z_k·o_k —
                 # первая версия делила поправку ещё раз и была в n раз слабее самой тяги (числа
@@ -323,6 +346,13 @@ class BeliefCore:
         # the nearest node and call it a percept. «Смотрю в книгу, вижу фигу» is exactly that difference:
         # the letters arrive, nothing wins the field, and the honest answer is that nothing was seen.
         self._settled_won = _won
+        # ⊙⊙⊙ …и НАСКОЛЬКО решительно, а не только «хоть кто-нибудь». `_ev` уже считается каждый
+        # шаг как точность свидетельства для прайора (запас победителя над сильнейшим соперником,
+        # нормирован в [0,1] ПО ПОСТРОЕНИЮ) — и до сих пор наружу отдавался только его ЗНАК.
+        # ⊗ Мерено (`split_pressure_probe`): знак ВЫРОЖДЕН — на 12-24 посаженных узлах поле выигрывает
+        # в 100.0% оседаний при разбросе 0.0000, то есть как различитель он не существует. Величина
+        # без распределения ничего не сообщает; градация — сообщает.
+        self._settled_ev = _ev   # ⊙окно: решительность оседания наружу — читает `split_pressure_probe`
         return theta
 
     def _node_matrix(self):
@@ -389,7 +419,8 @@ class BeliefCore:
         `expect` (a known node key) + `mu` add a top-down expectation pull toward that concept — the
         active-inference prior (biases an ambiguous percept, overridden by a clear one)."""
         target = self._nodes.get(expect) if expect else None
-        settled = self._settle(np.asarray(phases, dtype=float) % TWO_PI, steps, target=target, mu=mu)
+        settled = self._settle(np.asarray(phases, dtype=float) % TWO_PI, steps, target=target, mu=mu,
+                               eps=getattr(self, "SETTLE_EPS", None))
         return self._nearest(settled)
 
     def track(self, phases: np.ndarray, amp: "np.ndarray | None" = None,

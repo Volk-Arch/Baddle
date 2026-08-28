@@ -230,62 +230,59 @@ def _load_belief_window(rt, query_emb, k: int = 16) -> None:
     g = getattr(rt, "graph", None)
     if bc is None or g is None:
         return
-    try:
-        # min_similarity=0.3 — seed with nodes RELATED to the input (reject the unrelated → empty window
-        # → #5 оторванность, not a false question). Measured: related input pulls a 0.2–0.85 tail, an
-        # unrelated one sits ≤0.16 (belief_causal_probe data).
-        def _loadable(node):
-            # BAYES link: don't build causality on a node the substrate EXAMINED and REJECTED (Beta
-            # belief < 0.4) — its causal edges aren't trusted. Untouched nodes (0.5 prior) load normally;
-            # same bar as RAG grounding (ad1caea). So Bayes confidence gates what the causal wave is built on.
-            # OWN VOICE: the type gate lives HERE, not only on the retrieval below, because the spreading
-            # activation loads causal neighbours directly — and chat links a user turn to baddle's reply
-            # with `followed_by`, so every reply came straight back one hop past the retrieval's exclusion.
-            # Measured on a cold substrate: the held portrait carried 13 `baddle_response` nodes and the
-            # ИТОГ led with baddle's own last words in 6 of 8 settles, so each «придумал» re-voiced the
-            # previous reply. `_absorb_own_utterance` already states the principle — feeding my own words
-            # back «would let it drift into self-echo, predicting myself instead of them»; it just wasn't
-            # enforced where the window is built. One rule, one place, honoured by every load path.
-            return (node is not None and node.embedding
-                    and str(getattr(node, "type", "")) not in _OWN_VOICE_TYPES
-                    and float(getattr(node, "confidence", 0.5)) >= 0.4)
-        hits = g.retrieve_similar(query_emb, top_k=k, min_similarity=0.3, scope="graph",
-                                  exclude_types=set(_OWN_VOICE_TYPES))
-        loaded = {}                                  # nid → projected phases (for accretion + edges)
-        for nid, _sim in hits:
-            node = g.get_node(nid)
-            if _loadable(node):
-                loaded[nid] = bc._project(node.embedding)
-        # SPREADING ACTIVATION: a concept activates its causal NEIGHBOURHOOD — pull in the direct
-        # causal neighbours of the seed (one hop each side) even if they fell below the RAG bar, so the
-        # local chain loads WHOLE. Else completion sees a FALSE gap where the window simply got truncated
-        # (a middle node misreads as an end). Biological: activating a node spreads to what causes/follows it.
-        seed = set(loaded)
-        for rel in ("caused_by", "followed_by"):
-            for a, b in g.get_edges(rel):
-                if a in seed and b not in loaded and _loadable(g.get_node(b)):
-                    loaded[b] = bc._project(g.get_node(b).embedding)
-                elif b in seed and a not in loaded and _loadable(g.get_node(a)):
-                    loaded[a] = bc._project(g.get_node(a).embedding)
-        # SUPPRESSION, NOT RESET (Igor 2026-07-17: «у человека нет reset — есть подавление лишнего»). ONE
-        # regime whether the user is here or the substrate wanders alone: the window ACCRETES a phase
-        # portrait — fresh causal/RAG hits refresh to full basin depth, the standing field DECAYS (× decay^
-        # fray) and the faded drop out. Stale concepts are SUPPRESSED, not erased; a resonant concept the
-        # drift just bore survives the decay (reentry), the off-topic fade. The reason a hard `reset` existed
-        # in solitude — the drift's causal_completion polluted by accreted concepts → false gaps — is now
-        # dissolved: causality is a CLEAN directed-topology projection (belief_core._predicted_next), so a
-        # suppressed, edge-less concept projects to ~0 and cannot pollute the read (docs/wave-operations.ru.md,
-        # «замер vs динамика»). The bloat lever was always the INTAKE (capped k=16), never the wipe. «Держу
-        # разговор; один — мысль блуждает» is the SAME accreting field — the fray just runs faster when the
-        # drift jumps topic and nothing refreshes the old.
-        bc.accrete_window([(str(nid), ph) for nid, ph in loaded.items()])
-        # re-plant causal edges among the HELD set (phases already projected)
-        for rel in ("caused_by", "followed_by"):
-            for a, b in g.get_edges(rel):
-                if a in loaded and b in loaded:
-                    bc.plant_edge(loaded[a], loaded[b])
-    except Exception:
-        swallowed()
+    # min_similarity=0.3 — seed with nodes RELATED to the input (reject the unrelated → empty window
+    # → #5 оторванность, not a false question). Measured: related input pulls a 0.2–0.85 tail, an
+    # unrelated one sits ≤0.16 (belief_causal_probe data).
+    def _loadable(node):
+        # BAYES link: don't build causality on a node the substrate EXAMINED and REJECTED (Beta
+        # belief < 0.4) — its causal edges aren't trusted. Untouched nodes (0.5 prior) load normally;
+        # same bar as RAG grounding (ad1caea). So Bayes confidence gates what the causal wave is built on.
+        # OWN VOICE: the type gate lives HERE, not only on the retrieval below, because the spreading
+        # activation loads causal neighbours directly — and chat links a user turn to baddle's reply
+        # with `followed_by`, so every reply came straight back one hop past the retrieval's exclusion.
+        # Measured on a cold substrate: the held portrait carried 13 `baddle_response` nodes and the
+        # ИТОГ led with baddle's own last words in 6 of 8 settles, so each «придумал» re-voiced the
+        # previous reply. `_absorb_own_utterance` already states the principle — feeding my own words
+        # back «would let it drift into self-echo, predicting myself instead of them»; it just wasn't
+        # enforced where the window is built. One rule, one place, honoured by every load path.
+        return (node is not None and node.embedding
+                and str(getattr(node, "type", "")) not in _OWN_VOICE_TYPES
+                and float(getattr(node, "confidence", 0.5)) >= 0.4)
+    hits = g.retrieve_similar(query_emb, top_k=k, min_similarity=0.3, scope="graph",
+                              exclude_types=set(_OWN_VOICE_TYPES))
+    loaded = {}                                  # nid → projected phases (for accretion + edges)
+    for nid, _sim in hits:
+        node = g.get_node(nid)
+        if _loadable(node):
+            loaded[nid] = bc._project(node.embedding)
+    # SPREADING ACTIVATION: a concept activates its causal NEIGHBOURHOOD — pull in the direct
+    # causal neighbours of the seed (one hop each side) even if they fell below the RAG bar, so the
+    # local chain loads WHOLE. Else completion sees a FALSE gap where the window simply got truncated
+    # (a middle node misreads as an end). Biological: activating a node spreads to what causes/follows it.
+    seed = set(loaded)
+    for rel in ("caused_by", "followed_by"):
+        for a, b in g.get_edges(rel):
+            if a in seed and b not in loaded and _loadable(g.get_node(b)):
+                loaded[b] = bc._project(g.get_node(b).embedding)
+            elif b in seed and a not in loaded and _loadable(g.get_node(a)):
+                loaded[a] = bc._project(g.get_node(a).embedding)
+    # SUPPRESSION, NOT RESET (Igor 2026-07-17: «у человека нет reset — есть подавление лишнего»). ONE
+    # regime whether the user is here or the substrate wanders alone: the window ACCRETES a phase
+    # portrait — fresh causal/RAG hits refresh to full basin depth, the standing field DECAYS (× decay^
+    # fray) and the faded drop out. Stale concepts are SUPPRESSED, not erased; a resonant concept the
+    # drift just bore survives the decay (reentry), the off-topic fade. The reason a hard `reset` existed
+    # in solitude — the drift's causal_completion polluted by accreted concepts → false gaps — is now
+    # dissolved: causality is a CLEAN directed-topology projection (belief_core._predicted_next), so a
+    # suppressed, edge-less concept projects to ~0 and cannot pollute the read (docs/wave-operations.ru.md,
+    # «замер vs динамика»). The bloat lever was always the INTAKE (capped k=16), never the wipe. «Держу
+    # разговор; один — мысль блуждает» is the SAME accreting field — the fray just runs faster when the
+    # drift jumps topic and nothing refreshes the old.
+    bc.accrete_window([(str(nid), ph) for nid, ph in loaded.items()])
+    # re-plant causal edges among the HELD set (phases already projected)
+    for rel in ("caused_by", "followed_by"):
+        for a, b in g.get_edges(rel):
+            if a in loaded and b in loaded:
+                bc.plant_edge(loaded[a], loaded[b])
 
 
 def _centre_word(rt, text):
@@ -510,7 +507,7 @@ def maybe_note_gap(rt, text: str) -> int:
         return -1
 
 
-def _scout_on_gap(rt, node, lang: str = "ru"):
+def _scout_on_gap(rt, node):
     """Nobody's here to ask, but a charged open_question SURFACED — so the substrate goes to the
     external oracle (scout) POINTED at THIS gap, not at a random seed. ONE directed probe biased to
     the gap's own embedding (n_attempts=1, no convergence loop); its output re-enters the wave, and
@@ -652,7 +649,11 @@ def maybe_voice_question(rt, lang: str = "ru"):
             return _verbalize_open_question(rt, best, lang)   # someone here → ask it aloud (#2)
         # nobody to ask → go to the oracle, POINTED at the surfaced gap; share the cooldown
         rt._last_question_ts = _t.time()
-        return _scout_on_gap(rt, best, lang)
+        # ⊗ `lang` СЮДА БОЛЬШЕ НЕ ПЕРЕДАЁТСЯ: у `process.scout.scout()` параметра языка НЕТ
+        # ВОВСЕ, и он молча ронялся. Симметрия с `_verbalize_open_question(rt, best, lang)` была
+        # обманчивой — тот язык действительно читает. ⊘ «На каком языке субстрат идёт к ОРАКУЛУ»
+        # остаётся открытым вопросом, а не решённым молча (перепись мёртвых параметров 08-10).
+        return _scout_on_gap(rt, best)
     except Exception:
         return None
 
@@ -779,30 +780,27 @@ def maybe_close_question(rt, user_text: str) -> bool:
     the question's topic (semantic cosine), discharge that open loop (#2). An off-topic
     reply leaves the gap open (it resurfaces → re-ask). Returns True if closed. Best-
     effort. Called on each user turn (process/chat) right after the dialog-RPE compute."""
-    try:
-        qid = getattr(rt, "_last_voiced_question", None)
-        if qid is None:
-            return False
-        node = rt.graph.get_node(qid)
-        if node is None or (getattr(node, "extras", {}) or {}).get("status") != "open":
-            rt._last_voiced_question = None
-            return False
-        q_emb = getattr(node, "embedding", None)
-        if q_emb is None or rt.text_encoder is None:
-            return False
-        import numpy as _np
-        u = _np.asarray(rt.text_encoder.encode(user_text), dtype=float)
-        q = _np.asarray(q_emb, dtype=float)
-        denom = (float(_np.linalg.norm(u)) * float(_np.linalg.norm(q))) or 1.0
-        cos = float(u @ q) / denom
-        if cos >= ANSWER_RESONANCE_MIN:
-            # resolution = how sharply the answer landed on the question → the RPE's «better-than-
-            # expected» size (a precise on-topic answer rewards more; article).
-            close_question(rt, qid, resolved=True, resolution=cos)
-            rt._last_voiced_question = None
-            return True
-    except Exception:
-        swallowed()
+    qid = getattr(rt, "_last_voiced_question", None)
+    if qid is None:
+        return False
+    node = rt.graph.get_node(qid)
+    if node is None or (getattr(node, "extras", {}) or {}).get("status") != "open":
+        rt._last_voiced_question = None
+        return False
+    q_emb = getattr(node, "embedding", None)
+    if q_emb is None or rt.text_encoder is None:
+        return False
+    import numpy as _np
+    u = _np.asarray(rt.text_encoder.encode(user_text), dtype=float)
+    q = _np.asarray(q_emb, dtype=float)
+    denom = (float(_np.linalg.norm(u)) * float(_np.linalg.norm(q))) or 1.0
+    cos = float(u @ q) / denom
+    if cos >= ANSWER_RESONANCE_MIN:
+        # resolution = how sharply the answer landed on the question → the RPE's «better-than-
+        # expected» size (a precise on-topic answer rewards more; article).
+        close_question(rt, qid, resolved=True, resolution=cos)
+        rt._last_voiced_question = None
+        return True
     return False
 
 
@@ -861,7 +859,7 @@ def _reward_curiosity(rt, charge: float, resolution: float = 1.0,
         swallowed()
 
 
-def _curiosity_unmet(rt, charge: float, expected: float = 0.5) -> None:
+def _curiosity_unmet(rt, expected: float = 0.5) -> None:
     """A question let go UNanswered = worse-than-expected → NEGATIVE reward-prediction-error → DA
     подавление (article: хуже ожидания → подавление) + a brief felt dip (Igor: «отсутствие ответа
     ухудшает состояние кратковременно»). The DA DROP is the «didn't get it» sting that pushes
@@ -870,7 +868,12 @@ def _curiosity_unmet(rt, charge: float, expected: float = 0.5) -> None:
     ⊙ The sting is the MIRROR of the reward: it scales with how much the substrate EXPECTED this one to
     close (`expected`). Letting go of a question it never believed it could answer barely stings; losing
     one it was sure of hurts. Scaling it by the Beta variance instead — as this did — made both identical,
-    because a variance cannot tell hope from resignation."""
+    because a variance cannot tell hope from resignation.
+
+    ⊗ И `charge` отсюда СНЯТ 08-10: он передавался и молча ронялся. У награды
+    (`_reward_curiosity`) он свою работу имеет — «сколько неопределённости реально снято», — а у
+    жала работы нет: жало есть ЗЕРКАЛО ожидания, и это уже сказано абзацем выше. Параметр жил
+    симметрией сигнатур, а не смыслом."""
     try:
         import numpy as _np
         from core.appraisal import NOVELTY_DA
@@ -915,7 +918,7 @@ def close_question(rt, qid: int, resolved: bool = True, resolution: float = 1.0)
             _reward_curiosity(rt, charge, resolution, expected=expected)
         else:
             node.beta = b + LOOP_CLOSE_STRENGTH
-            _curiosity_unmet(rt, charge, expected=expected)
+            _curiosity_unmet(rt, expected=expected)
         node.confidence = round(node.alpha / (node.alpha + node.beta), 3)
     except Exception:
         swallowed()

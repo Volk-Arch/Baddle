@@ -114,20 +114,6 @@ def information_gain(novelty: float, optimum: float = 1.0) -> float:
     return max(0.0, yerkes_dodson(novelty, max(1e-6, float(optimum))))
 
 
-def novelty_da_offset(
-    novelty: float, optimum: float = 1.0, da_gain: float = NOVELTY_DA,
-) -> float:
-    """DA (gain) offset for input INFORMATION GAIN — `da_gain × information_gain`.
-
-    Dopamine is the common currency for reward AND novelty / information (Bromberg-
-    Martin & Hikosaka 2009); hippocampal novelty drives VTA dopamine (Lisman & Grace
-    2005). But the reward rides the REDUCIBLE part (information gain, see
-    `information_gain`), not raw novelty, so noise and the radically-alien don't pay.
-    The sibling of surprise → NE. Unsigned, ≥ 0.
-    """
-    return da_gain * information_gain(novelty, optimum)
-
-
 def form_learnability(typicality: float, typ_mean: float, typ_sigma: float) -> float:
     """Structure weight ∈ [0,1] — is this input's FORM learnable, or alien noise?
 

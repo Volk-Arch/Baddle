@@ -16,6 +16,12 @@ import sys
 
 import numpy as np
 
+# ⊙ РАСКЛАДКА `poses.npy` ОБЪЯВЛЕНА ОДИН РАЗ И ЗДЕСЬ ЧИТАЕТСЯ, а не повторяется: под этим
+# именем жили ЧЕТЫРЕ разные раскладки, и читатель брал столбец 3 как номер круга у всех.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from utils.recording import POSE_COLS, POSE_N  # noqa: E402
+
+
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "media", "carla_drive")
 W, H, FOV = 256, 144, 90.0
 FPS, SECONDS = 10.0, 90.0
@@ -76,13 +82,14 @@ def main() -> int:
 
         n = int(FPS * SECONDS)
         frames = np.zeros((n, H, W, 3), dtype=np.uint8)
-        poses = np.zeros((n, 3), dtype=np.float64)     # x, y, yaw
+        poses = np.zeros((n, POSE_N), dtype=np.float64)  # раскладка — `utils.recording.POSE_COLS`
         for k in range(n):
             world.tick()
             img = q.get(timeout=20.0)
             frames[k] = np.frombuffer(img.raw_data, dtype=np.uint8).reshape(H, W, 4)[..., :3][..., ::-1]
             tr = veh.get_transform()
-            poses[k] = (tr.location.x, tr.location.y, tr.rotation.yaw)
+            poses[k] = (tr.location.x, tr.location.y, tr.rotation.yaw, 0.0, 0.0,
+                        tr.rotation.pitch, tr.rotation.roll, 0.0)
             if k % 100 == 0:
                 sp = veh.get_velocity()
                 print(f"  {k:4d}/{n} · pos ({poses[k][0]:7.1f}, {poses[k][1]:7.1f}) · "

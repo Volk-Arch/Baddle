@@ -32,6 +32,7 @@
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/reading_probe.py
 """
+# ⊗ Заглушка старого банка (`RetinalPhaseAdapter`) снята 08-28 вместе с ним: она создавалась и не читалась.
 import os
 import sys
 
@@ -42,7 +43,6 @@ if _ROOT not in sys.path:
 
 import numpy as np  # noqa: E402
 
-from adapters.phase_visual import RetinalPhaseAdapter  # noqa: E402
 from core.vision_concepts import VisionConcepts  # noqa: E402
 
 LETTERS = list("абвгдеёжзийклмнопрстуфхцчшщъыьэюя")

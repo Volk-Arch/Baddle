@@ -59,15 +59,8 @@ class StereoCamera:
             # `f·b`, и обе у физической пары СВОИ — задавать их умолчанием значило бы врать про
             # железо. ⚠ Угол берётся от ПОЛНОГО сенсора: он свойство оптики и от уменьшения кадра
             # не меняется. Высоту глаза калибровка не знает — она про установку, не про камеру.
-            try:
-                import math as _m
-                from adapters.phase_visual import set_optics
-                _b = float(np.linalg.norm(np.asarray(T, dtype=float))) / 1000.0     # мм → м
-                _fov = 2.0 * _m.degrees(_m.atan(imsize[0] / (2.0 * float(KL[0, 0]))))
-                set_optics(fov_deg=_fov if 20.0 < _fov < 160.0 else None,
-                           baseline=_b if 0.01 < _b < 1.0 else None)
-            except Exception:
-                swallowed()
+            # ⊗ Калибровка объявляла угол и разнос через `set_optics` — снято 08-27: читателей
+            # у объявления не было. Живой контракт источника едет в `depth_law` рядом с кадром.
             return {"mLx": mLx, "mLy": mLy, "mRx": mRx, "mRy": mRy, "Q": Q,
                     "swap": bool(c["swap_eyes"]) if "swap_eyes" in c else True}
         except Exception:

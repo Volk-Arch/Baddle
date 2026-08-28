@@ -38,7 +38,7 @@
 ⇒ Что осталось для следующей попытки: удержание брать с `belief_core`, а опору — с горизонта, заведомо
 длиннее самого состояния (или с величины, которая с ним не плывёт).
 
-Needs media/carla_drive_route. Run:
+Needs media/carla_full. Run:
   PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/field_occupancy_probe.py
 """
 import os
@@ -53,7 +53,7 @@ import numpy as np  # noqa: E402
 
 from process.carla_host import nearness  # noqa: E402
 
-DATA = os.path.join(_ROOT, "media", "carla_drive_route")
+DATA = os.path.join(_ROOT, "media", "carla_full")
 N = int(os.environ.get("OCC_N", 250))
 
 
@@ -79,7 +79,7 @@ def main():
     rows = []
     prev_eps, prev_ids = 0, 0
     for i in range(n):
-        rt.feed_video_frame(np.asarray(frames[i], dtype=float), depth=nearness(depths[i]))
+        rt.feed_video_frame(np.asarray(frames[i], dtype=float))
         rt.tick()                                  # ⚠ БЕЗ ЭТОГО поле стоит: реле и шаг кортикального
         #                                            резонатора живут в tick(), а не в сенсорном тракте.
         #                                            Первые два прогона мерили субстрат с остановленным
@@ -128,7 +128,7 @@ def main():
     holds, unsettled = [], 0
     rt2 = Runtime(auto_load=False)
     for i in range(min(n, 150)):
-        rt2.feed_video_frame(np.asarray(frames[i], dtype=float), depth=nearness(depths[i]))
+        rt2.feed_video_frame(np.asarray(frames[i], dtype=float))
         rt2.tick()
         holds.append(float(getattr(_BC, "MIND_HOLD", 0.0) or 0.0))
         vc = getattr(rt2, "vision_concepts", None)
@@ -151,7 +151,7 @@ def main():
         quiet = 0
         for i in range(min(n, 40)):
             bc3._hold["мысль"] = 1.0                                # мысль держится всё это время
-            rt3.feed_video_frame(np.asarray(frames[i], dtype=float), depth=nearness(depths[i]))
+            rt3.feed_video_frame(np.asarray(frames[i], dtype=float))
             rt3.tick()
             vc3 = getattr(rt3, "vision_concepts", None)
             if vc3 is not None and getattr(getattr(vc3, "_bc", None), "_settled_won", True) is False:
@@ -190,7 +190,7 @@ def main():
             g0 = getattr(getattr(rt2, "_video_stream", None), "_gaze", None)
             drives.append(float(np.asarray(rt2._channel_precision[s0:s1]).mean()))
             holds.append(float(rt2.substrate.cortical_resonator.active_coherence()))
-            rt2.feed_video_frame(np.asarray(frames[j], dtype=float), depth=nearness(depths[j]))
+            rt2.feed_video_frame(np.asarray(frames[j], dtype=float))
             g1 = getattr(getattr(rt2, "_video_stream", None), "_gaze", None)
             if g0 != g1:
                 gaze_moved += 1

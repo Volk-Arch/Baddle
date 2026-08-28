@@ -27,25 +27,105 @@ import time
 import numpy as np
 from utils.swallow import swallowed
 
-VIEW_M = 60.0                 # visible range in metres ↔ the field's Z_MAX span
-# ⊙⊙ ЕДИНИЦА ПОЛЯ — ВЫСОТА ГЛАЗА (см. `affordance_field`), поэтому и объявленный темп в ней же.
+# ⊙⊙ ЕДИНИЦА ДАЛЬНОСТИ — ВЫСОТА ГЛАЗА, поэтому и объявленный темп в ней же.
 # Прежде здесь жила «единица поля» (1 u = 7.5 м) — третья шкала дальности на тракте, существовавшая
 # только затем, чтобы её переводили. Снята вместе с переводом.
 EYE_H_M = 1.5                 # высота глаза — та же, которой снята вся media (`phase_visual`)
 H_PER_M = 1.0 / EYE_H_M
-V_DESIGN_H = 8.3 * H_PER_M    # design pace ≈ 30 km/h city cruise, in EYE-HEIGHTS/s
+# ⊗⊗ ЭТО ЧИСЛО БОЛЬШЕ НЕ ЗАНИМАЕТСЯ У СУБСТРАТА (08-28, поле проходимости снесено). Оно прошло
+# три формы: голое `VIEW_M = 60.0` → `Z_MAX × высота глаза`, занятое у СЕТКИ ПОЛЯ → объявление
+# МИРА о собственной дальности. Третья честнее второй: занимать у органа субстрата — значит
+# связать ружьё мира с сеткой органа, и разъедутся они молча (ровно тот довод, которым вторая
+# форма и заводилась, только теперь он повёрнут на неё саму).
+# ⊘⊘ И ОТКРЫТО ВСЛУХ, А НЕ ПОЧИНЕНО ЗДЕСЬ: у канала близости ДВА объявленных числа — размах 40
+# высот и усиление 16, — и ни одно из них не выведено. У глаза есть свой предел, и он ФИЗИЧЕН:
+# биение однозначно ровно ±σ КЛЕТКИ, а σ у каждого кольца своя ⇒ «докуда я вижу» есть не одно
+# число, а свойство, на которое каждая клетка отвечает сама (`adapters/eye.Sight.verge_max`).
+# Подставить его сюда прямо сейчас значило бы ПЕРЕПИСАТЬ ЖИВОЙ ЗАКОН (f·B/σ_фовеи даёт иной
+# порядок, чем нынешние 60 м) внутри коммита о сносе — то есть править закон по вкусу, не имея
+# судьи. Пункт заведён в роадмапе со своим замером.
+_SPAN_H = 40.0                # размах канала близости в ВЫСОТАХ ГЛАЗА — объявление МИРА
+_V_DESIGN_MS = 8.3            # design pace ≈ 30 km/h city cruise, in METRES/s — сторона МИРА
 _DEPTH_SCALE = 16.0           # bumper-row nearness family (drive_world parity)
 
+#: ⊙⊙ РАЗНОС ГЛАЗ ЭТОЙ СТОЙКИ, м — ОБЪЯВЛЕНИЕ, а не настройка. До 08-24 стояло
+#: `cfg.get("baseline", 0.12)`, но ключа `baseline` не кладёт в cfg НИ ОДНО место в дереве:
+#: умолчание и было единственным значением, лишь изображая настраиваемость. Врать константой
+#: нельзя даже себе — величина либо объявлена, либо её нет.
+CARLA_BASELINE_M = 0.12
 
-def nearness(d_m):
+#: ⊙ УГОЛ ЭТОЙ КАМЕРЫ. Жил ЛОКАЛЬНОЙ переменной внутри `host_main`, поэтому субстрат
+#: объявлял его СВОИМ литералом (`drive_runner: set_optics(fov_deg=90.0)`) — второе
+#: объявление одной величины, связанное только тем, что числа совпадали.
+CARLA_FOV_DEG = 90.0
+
+
+
+# ⊗⊗⊗⊗ ВЫСОТА ГЛАЗА БЫЛА ОБЪЯВЛЕНА ДВАЖДЫ, И ВТОРОЕ ОБЪЯВЛЕНИЕ ПРАВИЛО ЧУЖИМ МИРОМ. `EYE_H_M`
+# здесь — высота камеры CARLA; `metadrive_world._SENSOR_OFFSET[2]` — высота камеры MetaDrive, и
+# именно её MetaDrive отдаёт субстрату в `depth_law`. Но закон близости, проектный темп и дальность
+# навигатора MetaDrive ИМПОРТИРОВАЛ отсюда, то есть считал их по высоте ЧУЖОГО глаза. Сейчас оба
+# числа равны 1.5, поэтому расхождения не видно ВООБЩЕ; подними камеру — и субстрат получит новую
+# высоту контрактом, а канал останется на старой, молча.
+# ⇒ величины, зависящие от высоты, стали ФУНКЦИЯМИ высоты, и каждый мир подставляет СВОЮ. Ни одно
+# число не изменилось при 1.5 (40 высот × 1.5 = те же 60.0; 8.3/1.5 = тот же проектный темп) —
+# изменилось то, чьё оно.
+def view_m(eye_h: float = EYE_H_M) -> float:
+    """Размах канала близости в МЕТРАХ. Метры получаются только вместе с высотой ТОГО глаза,
+    который снимает: `_SPAN_H` объявлен в высотах, и каждый мир подставляет свою."""
+    return float(_SPAN_H) * float(eye_h)
+
+
+def v_design_h(eye_h: float = EYE_H_M) -> float:
+    """Проектный темп в ВЫСОТАХ ГЛАЗА в секунду. Та же скорость в м/с, пересчитанная своим глазом:
+    подними камеру — и те же 8.3 м/с станут МЕНЬШИМ числом высот в секунду.
+    ⚠⚠ ФОРМА АРИФМЕТИКИ СОХРАНЕНА ДОСЛОВНО (`× (1/h)`, а не `/ h`), И ЭТО НЕ ПЕДАНТИЗМ. Здесь
+    стояло `8.3 * H_PER_M`; `8.3/1.5` отличается от `8.3·(1/1.5)` НА ОДИН ПОСЛЕДНИЙ БИТ, и этого
+    хватило: величина доходит до `_pace_abs`, оттуда до педали, и эталон уехал 1.055 → 0.993 на
+    одном сиде из трёх. Заезд к последнему биту ЧУВСТВИТЕЛЕН, поэтому сведение объявлений обязано
+    быть побитовым — иначе своя же правка неотличима от находки."""
+    return _V_DESIGN_MS * (1.0 / max(float(eye_h), 1e-9))
+
+
+VIEW_M = view_m()             # ⊙ CARLA-сторона: её собственный глаз, для её же путей
+V_DESIGN_H = v_design_h()
+
+
+def nearness(d_m, eye_h: float = EYE_H_M):
     """Camera METRES → the substrate's depth channel: NEARNESS (bumper 16 … out of range 0).
 
     The substrate has no metres in any organ — every depth reader here is written against nearness
     (`ground_domain`: «sky rows sit at ~0»; `_select_gaze` reads a fovea NEARER than the scene).
     This is the one law that turns a world's ruler into that channel; the recorded captures under
     `media/*/depths.npy` keep raw metres, so anything replaying them must pass through here. Handed
-    to probes rather than re-derived per file — four copies of the same clip lived in scripts/."""
-    return np.clip(1.0 - np.asarray(d_m, dtype=float) / VIEW_M, 0.0, 1.0) * _DEPTH_SCALE
+    to probes rather than re-derived per file — four copies of the same clip lived in scripts/.
+    ⚠ `eye_h` — высота ТОГО глаза, что снял эти метры. Умолчание есть глаз CARLA, и оно верно
+    ровно для её путей; чужой мир обязан назвать свой, иначе канал поедет по чужой мерке."""
+    return np.clip(1.0 - np.asarray(d_m, dtype=float) / view_m(eye_h), 0.0, 1.0) * _DEPTH_SCALE
+
+
+def focal_w_frac(fov_deg: float) -> float:
+    """Фокус В ДОЛЯХ ШИРИНЫ кадра: `f/W = 0.5/tan(fov/2)`. Безразмерен ⇒ переживает
+    передискретизацию, в отличие от фокуса в пикселях (тот уехал вчетверо, `depth_law` ⚠⚠)."""
+    return 0.5 / max(math.tan(math.radians(fov_deg) * 0.5), 1e-9)
+
+
+def horizon_frac(seat_pitch: float, fov_deg: float, w: int, h: int) -> float:
+    """Куда для НЫНЕШНЕЙ посадки глаза проецируется горизонтальное направление, в долях высоты.
+
+    ⊙⊙⊙⊙ ОДНО МЕСТО РОЖДЕНИЯ НА ДВА МИРА. Формула жила ВНУТРИ `metadrive_world.eye_pose`, а у
+    CARLA её не было вовсе — и потому живой хост CARLA публиковал `_meta_from`, который зовёт
+    `world.eye_pose()`, имея телеметрией `class _W: pass`. Падало `AttributeError` на ПЕРВОЙ же
+    публикации (проверено прогоном 08-25), с 08-14, и не заметил никто: судят по MetaDrive и по
+    записям, а записи снимают ПЯТЬ отдельных скриптов со своим путём.
+    ⇒ величина переехала сюда, к остальной оптике источника (`nearness`, `view_m`, `v_design_h`),
+    и оба мира зовут ОДНУ.
+    ⚠⚠ АРИФМЕТИКА СОХРАНЕНА ПОБИТОВО (`f·W/H·tan`, а не `f·(W/H)·tan`) — по той же причине, по
+    какой она сохранена в `v_design_h`: один последний бит доходит до педали.
+    ⊙ `seat_pitch` — наклон глаза ВНИЗ ОТ СВОЕЙ ДОРОГИ, рад, положителен вниз. Его даёт ТЕЛО
+    (тангаж кузова на своих колёсах ⊕ вынос глаза), а не картинка: покадровый замер горизонта по
+    изображению запрещён как циркулярный."""
+    return 0.5 - focal_w_frac(fov_deg) * float(w) / max(float(h), 1.0) * math.tan(seat_pitch)
 
 
 def _m_per_px(depth_m: float, width_px: int, fov_deg: float = 90.0) -> float:
@@ -76,7 +156,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
 
     shm = shared_memory.SharedMemory(name=shm_name)
     ring = DriveRing(shm, w=cfg["w"], h=cfg["h"], S=cfg.get("render_scale", 2),
-                     K=cfg.get("ring_slots", 4), eyes=bool(cfg.get("eyes", False)))
+                     K=cfg.get("ring_slots", 4), eyes=bool(cfg.get("eyes", True)))
     client = carla.Client(cfg.get("carla_host", "127.0.0.1"), int(cfg.get("carla_port", 2000)))
     client.set_timeout(15.0)
     world = client.get_world()
@@ -173,9 +253,9 @@ def host_main(shm_name: str, cfg: dict) -> None:
         # на старте. Я внёс это утром вместе с объявлением геометрии и не заметил: CARLA с тех пор не
         # запускалась, и ни одна проба такого не видит. Мир публикует КАДРЫ; геометрию объявляет
         # СУБСТРАТ на своей стороне (`drive_runner`, где он и знает, чем смотрит).
-        _CAM_FOV, _CAM_Z = 90.0, 1.6
-        _EYES = bool(cfg.get("eyes", False))
-        _BASE = float(cfg.get("baseline", 0.12))       # разнос глаз, м — геометрия источника
+        _CAM_FOV, _CAM_Z = CARLA_FOV_DEG, 1.6
+        _EYES = bool(cfg.get("eyes", True))            # ⊙ даровая снята умолчанием 08-12
+        _BASE = CARLA_BASELINE_M                       # разнос глаз, м — геометрия источника
 
         def cam(kind, w, h, x=1.3, z=_CAM_Z, yaw=0.0, y=0.0):
             cb = bp.find(kind)
@@ -194,6 +274,9 @@ def host_main(shm_name: str, cfg: dict) -> None:
             return q
 
         q_rgb = cam("sensor.camera.rgb", W, H)
+        # ⊙ ЛЕВЫЙ ГЛАЗ ЗАПОМНЕН ИМЕНЕМ: его положение в мире И ЕСТЬ высота глаза, и спросить
+        # её надо у МИРА, а не у объявления (см. `_eye_h_m` ниже).
+        eye_cam = actors[-1]
         # ⊙⊙⊙ ВТОРОЙ ГЛАЗ (`eyes: true` в конфиге). Пока его не было, живой заезд ехал на ДАРОВОЙ
         # глубине — геометрии мира, которой у настоящей машины нет. С парой глубина ЗАРАБАТЫВАЕТСЯ
         # органом (`_earned_disparity`): фаза габоров ⊕ плоскость пола, сложенные точностью.
@@ -227,7 +310,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         # ENTRY event and the sustained «не моя поверхность». Subsumes the map-waypoint
         # offroad oracle AND the lane-invasion Curb clause: the body feels it, the map needn't
         # whisper it.
-        imu_latest = {"az": 9.81, "ay": 0.0, "gz": 0.0}
+        imu_latest = {"az": 9.81, "ay": 0.0, "gz": 0.0, "ax": 0.0}
         imu = world.spawn_actor(bp.find("sensor.other.imu"), carla.Transform(), attach_to=ego)
         actors.append(imu)
         # az = surface rumble (offroad feel, below). ay = LATERAL specific force (otoliths) → the
@@ -235,7 +318,12 @@ def host_main(shm_name: str, cfg: dict) -> None:
         # lacks (steer catches the wheel, not the road's curvature). gz = gyroscope yaw-rate direct
         # (semicircular canals), logged alongside as a cross-check. Taken from the IMU DIRECTLY —
         # otoliths sense acceleration, not (speed−prev)/dt (which would be circular).
+        # ⊗⊗⊗⊗ ПРОДОЛЬНАЯ ОСЬ ВЫБРАСЫВАЛАСЬ ПРЯМО ЗДЕСЬ, В ЛЯМБДЕ, — и это была единственная ось,
+        # которой не хватало телу, чтобы почувствовать разгон и торможение. Датчик стоя́л на машине,
+        # слушал и отдавал всё; из шести чисел брались три, а до субстрата не доходило НИ ОДНО:
+        # у `imu_latest` было ровно два потребителя — порог тряски и строка в CSV. Мерено 08-25.
         imu.listen(lambda m: imu_latest.update(
+            ax=float(m.accelerometer.x),
             az=float(m.accelerometer.z), ay=float(m.accelerometer.y), gz=float(m.gyroscope.z)))
         from collections import deque
         jolt_hist: "deque" = deque(maxlen=200)   # ~10s of MOVING samples — the surface's own baseline
@@ -284,7 +372,34 @@ def host_main(shm_name: str, cfg: dict) -> None:
             body_px[0] = False
             if body_px.any():
                 print(f"[carla_host] own-body depth mask: {int(body_px.sum())} px", flush=True)
-        ring.init_header(fps, 6, {"fov_deg": _CAM_FOV, "v_design": V_DESIGN_H})
+        def _eye_h_m() -> float:
+            """ВЫСОТА ГЛАЗА НАД ДОРОГОЙ, м — СПРОШЕНА У МИРА, а не объявлена.
+
+            ⊗⊗⊗⊗ ЗДЕСЬ БЫЛО ТРИ РАСХОДЯЩИХСЯ ОБЪЯВЛЕНИЯ ОДНОЙ ВЕЛИЧИНЫ: `EYE_H_M = 1.5` (по ней
+            считается близость и линейка мира), `_CAM_Z = 1.6` (где камера стои́т на самом деле) и
+            `drive_runner: set_optics(eye_h=1.6)` (что говорят субстрату) ⇒ канал масштабировался
+            по одному числу, а геометрия объявлялась другим. Мерено 08-25 на Charger'е: камера при
+            монтаже 1.6 стои́т на **1.603**, то есть канал врал на −6.4%.
+            ⊙ И КОНСТАНТА ЗДЕСЬ НЕВОЗМОЖНА В ПРИНЦИПЕ: смещение корня есть свойство КУЗОВА (у
+            первой попавшейся машины −0.198 м, у Charger'а +0.003), и одно число не может быть
+            верным для двух. Замер стоил мне ложного «объявление врёт на 15%» — он был снят на
+            ЧУЖОМ кузове.
+            ⊙⊙ И ОНА ДЫШИТ: на записи мерено СКО **63.6 мм** при размахе 308 — уклон дороги плюс
+            подвеска. Поэтому едет ПОКАДРОВО, а не в заголовке, ровно как горизонт."""
+            try:
+                _cz = float(eye_cam.get_transform().location.z)
+                _wp = world.get_map().get_waypoint(ego.get_transform().location)
+                _h = _cz - float(_wp.transform.location.z) if _wp is not None else 0.0
+                return _h if _h > 0.1 else float(EYE_H_M)
+            except Exception:
+                swallowed()
+                return float(EYE_H_M)
+
+        # ⊗⊗⊗⊗ И ЗДЕСЬ ХОСТ ПАДАЛ ЕЩЁ РАНЬШЕ, ЧЕМ НА `eye_pose`: `init_header` читает ЧЕТЫРЕ ключа
+        # закона, а сюда подавали ДВА ⇒ `KeyError: 'eye_h'` (проверено прогоном 08-25). То есть
+        # падений подряд было ДВА, и утренняя починка назвала причиной второе.
+        ring.init_header(fps, 6, {"fov_deg": _CAM_FOV, "v_design": V_DESIGN_H,
+                                  "eye_h": _eye_h_m(), "baseline": CARLA_BASELINE_M})
         import threading
         shared: dict = {}
         stop_evt = threading.Event()
@@ -292,12 +407,51 @@ def host_main(shm_name: str, cfg: dict) -> None:
                          name="carla-host-viewer", daemon=True).start()
 
         class _W:                                   # the telemetry shim _meta_from reads
-            pass
+            def eye_pose(self):
+                """(горизонт, курс) в долях кадра — ТА ЖЕ пара, что у MetaDrive, ТОЙ ЖЕ формулой.
+
+                ⊗⊗⊗⊗ ЕЁ ЗДЕСЬ НЕ БЫЛО ВОВСЕ, И ХОСТ ПАДАЛ НА ПЕРВОЙ ПУБЛИКАЦИИ. `_meta_from` зовёт
+                `world.eye_pose()` с 08-14 (`d955393f`), а телеметрией CARLA был `class _W: pass`
+                ⇒ `AttributeError` вне `try`, ловил только внешний обработчик: ставил `H_ERROR` и
+                выходил. Проверено прогоном 08-25 — тем же шимом, той же функцией. Не заметил никто
+                десять дней: судьи ходят по MetaDrive и по записям, а записи снимают ПЯТЬ отдельных
+                скриптов, кольца не касающихся. ⊙ Тот же класс, что уже чинённый `route_frac`
+                четвёртым аргументом, — второй экземпляр.
+
+                ⊙⊙ ПОСАДКА ЕСТЬ ТАНГАЖ КУЗОВА, и здесь она чище, чем у MetaDrive: камера привинчена
+                ЖЁСТКО (`AttachmentType.Rigid` — нарочно, чтобы не кивала на манёврах) и без
+                собственного наклона (`Rotation(yaw=yaw)`, тангаж 0) ⇒ наклон глаза от дороги есть
+                РОВНО тангаж кузова, без выноса. У MetaDrive к нему добавляется −5° посадки.
+                ⚠⚠ ЗНАК ВЗЯТ ПО ПОСТРОЕНИЮ И ЖДЁТ ЖИВОГО ЗАМЕРА. В UE (CARLA) и в Panda3D
+                (MetaDrive) тангаж положителен НОСОМ ВВЕРХ, поэтому наклон глаза вниз есть
+                `−pitch`, как и в `seat_pitch`. Читанием это не проверяется — ровно на таком знаке
+                `eye_pose` прожил год перевёрнутым (см. `metadrive_world.eye_pose`).
+                ⊙ ПРЕ-РЕГИСТРАЦИЯ живого прогона: стоя на ровном — `pitch ≈ 0` и горизонт ≈ 0.5
+                (нынешнее замороженное значение) · ПОД ТОРМОЗОМ нос ныряет, глаз смотрит вниз,
+                горизонт обязан уехать ВВЕРХ по кадру, то есть `hf < 0.5`. Уедет вниз — знак
+                перевёрнут, и правка в нём, а не у потребителя.
+
+                ⊗ КУРС ТОЖДЕСТВЕННО 0.5, И ЭТО НЕ УМОЛЧАНИЕ, А СОСТОЯНИЕ: акт глаза до CARLA не
+                доезжает — `_look` читается из кольца и ВЫБРАСЫВАЕТСЯ (ниже, `read_ctrl`).
+                Пока это так, поворачиваться нечему; когда акт проведут, курс считается тем же
+                `focal_w_frac`, что у MetaDrive."""
+                try:
+                    _p = float(ego.get_transform().rotation.pitch)
+                except Exception:
+                    swallowed()
+                    return 0.5, 0.5
+                return horizon_frac(math.radians(-_p), _CAM_FOV, W, H), 0.5
         wt = _W()
         wt.lap = 0; wt.lap_clock = 0.0; wt.last_lap_time = 0.0; wt.best_lap_time = 0.0
         wt.lap_crashes = 0; wt.lap_reds = 0; wt.last_lap_crashes = 0; wt.last_lap_reds = 0
         wt.light_dist = 9.0; wt.light_color = "green"
         wt.offroad = False; wt.wheel = 0.0; wt.car_x = 0.0; wt.s = 0.0; wt.speed = 0.0
+        wt.eye_h = _eye_h_m()
+        # ⊙ ВЕСТИБУЛЯР — те же имена, какими его зовёт потребитель (`_feel_load`, `ω = g_lat/v`).
+        # У MetaDrive это АРИФМЕТИКА (`yaw_rate·speed` и `Δv/dt`), здесь — показание ДАТЧИКА,
+        # который всё это время стоял на машине. Отолиты чувствуют ускорение, а не разность
+        # скоростей: `(speed − prev)/dt` было бы кругом.
+        wt.g_lat = 0.0; wt.g_lon = 0.0; wt.yaw_rate = 0.0
 
         world.tick()
         for q in (q_rgb, q_dep, q_sem, q_rgb_b, q_dep_b, q_sem_b):
@@ -329,7 +483,10 @@ def host_main(shm_name: str, cfg: dict) -> None:
         red_stop = None            # (x, y) of MY lane's stop line while its light is red
         red_crossed = False
         while True:
-            steer, throttle, stop, reverse = ring.read_ctrl()
+            # ⊙ Пятой и шестой приходят команды ГОЛОВЫ (поворот ⊕ боковая стойка); в этом мире глаз
+            # пока неподвижен, и они не читаются здесь — но распаковка обязана быть полной, иначе
+            # смена контракта падает молча.
+            steer, throttle, stop, reverse, _look = ring.read_ctrl()
             if stop:
                 break
             hb = float(ring.ctrl[C_HEARTBEAT])
@@ -500,6 +657,24 @@ def host_main(shm_name: str, cfg: dict) -> None:
             # their 0.5s); the pavement's rumble keeps wt.offroad up until the feeling
             # HABITUATES (the rolling window absorbs it) — биология, не карта.
             jolt = abs(float(imu_latest["az"]) - 9.81)
+            # ⊙ ТЕЛО ЧУВСТВУЕТ ПЕРЕГРУЗКУ ТЕМ ЖЕ КАДРОМ, каким видит. Берётся ПРЯМО с датчика, без
+            # разности скоростей: у MetaDrive это `yaw_rate·speed` и `Δv/dt` (арифметика мира),
+            # здесь — сам отолит. ⚠⚠ ЗНАКИ ВЗЯТЫ ПО ПОСТРОЕНИЮ И ЖДУТ ЖИВОГО ЗАМЕРА, как и тангаж
+            # в `_W.eye_pose`: у CARLA оси кузова x вперёд · y вправо, и `ay` объявлен боковой
+            # удельной силой ещё в докстринге самого IMU. ПРЕ-РЕГИСТРАЦИЯ: в ПРАВОМ повороте
+            # `g_lat` обязан быть того же знака, что у MetaDrive при том же повороте (там
+            # `yaw_rate·speed`); разойдутся — знак здесь, а не у потребителя. Судья —
+            # `scripts/carla_body_sense_probe.py`.
+            wt.g_lat = float(imu_latest["ay"])
+            wt.g_lon = float(imu_latest["ax"])
+            # ⊙⊙⊙⊙ ПОЛУКРУЖНЫЕ КАНАЛЫ — СВОИМ ЧИСЛОМ, БЕЗ ДЕЛЕНИЯ. Гироскоп стоял на машине и
+            # писался В ЛОГ, пока субстрат восстанавливал ту же величину как `g_lat/v`. Мерено
+            # 08-25 (`carla_body_sense_probe` ②bis, 275 кадров): канал даёт corr **+0.821** с
+            # истиной мира при СКО 0.157 рад/с против её 0.158; деление — corr **+0.122** при СКО
+            # **1.229**, восьмикратно шумнее судимого. Единица подтверждена ОТНОШЕНИЕМ размахов
+            # (0.992 ⇒ рад/с), а не догадкой.
+            wt.yaw_rate = float(imu_latest["gz"])
+            wt.eye_h = _eye_h_m()          # ⊙ дышит вместе с уклоном и подвеской
             if v_ms > 1.0:
                 jolt_hist.append(jolt)
             if len(jolt_hist) >= 40:
@@ -530,11 +705,16 @@ def host_main(shm_name: str, cfg: dict) -> None:
             speed_u = math.sqrt(v.x ** 2 + v.y ** 2) * H_PER_M
             wt.speed = speed_u / 2.6                         # telemetry family: world speed = u/s / s-gain
             wt.wheel = float(steer); wt.s += speed_u / 2.6 * (1.0 / fps)
+            # ⊗⊗ ДОЛЮ МАРШРУТА ОБЪЯВЛЯЕТ САМ МИР — так решено переездом дальности (`3bd1a616`), и
+            # `_meta_from` с тех пор читает `world.route_frac`. Хост CARLA не обновили: он всё ещё
+            # передавал длину ЧЕТВЁРТЫМ аргументом, которого у функции больше нет, и падал
+            # `TypeError` на первой же публикации. ⇒ длина остаётся здесь, у того, кто ей владеет.
+            wt.route_frac = (wt.s / 52.0) % 1.0
             if kinds:
                 wt.lap_crashes += 1
                 ring.push_hit(kinds, min(1.5, speed_u / max(V_DESIGN_H, 1e-6)))
             retina = _to_retina(hi, S)
-            ring.publish(ctr, _meta_from(wt, sim_time, 0.0, 52.0),
+            ring.publish(ctr, _meta_from(wt, sim_time, 0.0),
                          retina, near, sem_out, hi)
             if q_rgb_r is not None:                # ПАРА одного мгновения — субстрат заработает глубину
                 try:

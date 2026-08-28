@@ -66,11 +66,10 @@ def main():
         world.step(0.06, steer=steer, throttle=throttle)
         frame = world.render()
         crashed, cspeed, kinds = world.take_hits()
-        kw = dict(depth=world.depth, semantic=world.semantic, nav=float(world.nav_hint()),
+        kw = dict(nav=float(world.nav_hint()),
                   depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
-                  crash_kinds=kinds, g_lat=float(getattr(world, "g_lat", 0.0)),
-                  g_lon=float(getattr(world, "g_lon", 0.0)),
-                  skip_recall=True, dt=0.06, thin=(i % 3 != 0))
+                  crash_kinds=kinds, dt=0.06,
+                  frame_right=world.render_right())
         tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in accepts})
         m = tr.get("motor") or {}
         steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
@@ -81,12 +80,25 @@ def main():
         # и падала на `np.percentile` по пустому. ⚠ Найдено 08-01; ошибка была НЕ в субстрате:
         # поток исходов течёт (119 оценок за 120 кадров, σ 1.71, 68 различных значений), просто
         # не там, куда смотрели. ⇒ «проба, питающаяся нулём» бывает и со стороны прибора.
+        # ⊗⊗ И ЗДЕСЬ ЖЕ БЫЛА ВТОРАЯ ПОЛОВИНА ТОЙ ЖЕ ОШИБКИ, прожившая с 08-01 до 08-12: источник
+        # исправили, а ПОЛЕ нет. `_vigor_hist` держит `ActionLogEntry`, не числа, и `float(entry)`
+        # роняет пробу с `TypeError` — то есть проба не запускалась ВООБЩЕ, а ни один текстовый
+        # сигнал этого не видит: мёртвых имён нет, проза свежая. Организм читает у записи
+        # `outcome_rpe` (`runtime_sensors`, пол вигора) — читаем так же.
+        # ⚠ `outcome_rpe is None` значит «исход ещё не проставлен следующим тиком», и ноль вместо
+        # него был бы ВЫДУМАННЫМ исходом. Пропускаем, как организм.
+        def _rpe(e):
+            v = getattr(e, "outcome_rpe", None)
+            return None if v is None else float(v)
+
         _vh = list(getattr(rt, "_vigor_hist", []) or [])
         if len(_vh) > len(seen_ids):          # дек ещё не полон — новое видно приростом длины
-            rpes.extend(float(x) for x in _vh[len(seen_ids):])
+            rpes.extend(v for v in map(_rpe, _vh[len(seen_ids):]) if v is not None)
             seen_ids.update(range(len(_vh)))
         elif _vh:                             # дек полон: за тик добавляется РОВНО один исход
-            rpes.append(float(_vh[-1]))
+            _v = _rpe(_vh[-1])
+            if _v is not None:
+                rpes.append(_v)
         _vs = getattr(rt, "_video_stream", None)
         _fld = getattr(_vs, "_last_field", None)
         rows.append((float(world.lap), len(rpes),

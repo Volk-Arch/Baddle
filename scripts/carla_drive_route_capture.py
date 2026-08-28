@@ -32,11 +32,17 @@ import math
 
 import numpy as np
 
+# ⊙ РАСКЛАДКА `poses.npy` ОБЪЯВЛЕНА ОДИН РАЗ И ЗДЕСЬ ЧИТАЕТСЯ, а не повторяется: под этим
+# именем жили ЧЕТЫРЕ разные раскладки, и читатель брал столбец 3 как номер круга у всех.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from utils.recording import POSE_COLS, POSE_N  # noqa: E402
+
+
 # ⊙ Выход и разрешение параметризованы (`CAP_SET`, `CAP_W`/`CAP_H`, `CAP_LAPS`), чтобы снять ТУ ЖЕ
 # трассу при другом размере сетчатки и сравнить органы на одной сцене. ⚠ По умолчанию — прежние
 # значения, чтобы эталонная запись не затиралась случайным запуском.
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "media",
-                   os.environ.get("CAP_SET", "carla_drive_route"))
+                   os.environ.get("CAP_SET", "carla_full"))
 W, H, FOV = int(os.environ.get("CAP_W", 256)), int(os.environ.get("CAP_H", 144)), 90.0
 STEP_M, LAPS = 1.5, int(os.environ.get("CAP_LAPS", 4))
 # ⚠ Длина маршрута параметризована, потому что буфер ПРЕДВЫДЕЛЯЕТСЯ на всю трассу: при
@@ -66,6 +72,33 @@ CURV_GAIN = 0.22               # how hard curvature ahead pulls the target speed
 LOOKAHEAD_MIN, LOOKAHEAD_K = 4.0, 0.9      # metres, and metres per m/s of speed
 MAX_TICKS_PER_LAP = 4000
 JITTER_LAT, JITTER_YAW = 0.7, 4.0
+# ⭐⭐ БОКОВОЕ КАЧАНИЕ В ПОЛОСЕ (`CAP_SWAY_M` метров, `CAP_SWAY_S` секунд период). Ради него и
+# заведено: у ПАРАЛЛАКСА база есть БОКОВОЙ разнос точек съёмки, а на прямой он тождественно ноль
+# (мерено 08-18: медиана 0.000 м) — оттого третье свидетельство на всех прежних записях не входило
+# НИ РАЗУ. Качание даёт базу, которая РАСТЁТ с числом кадров между парой, и это ровно та величина,
+# по которой меряется, докуда держится сопоставление задержанного вида.
+# ⊙ Двигать сам глаз нельзя: `set_transform` у прикреплённого сенсора в CARLA 0.10 задаёт МИРОВОЕ
+# положение, и камера отрывается от машины (проверено). Качается тело — глаз едет с ним.
+SWAY_M = float(os.environ.get("CAP_SWAY_M", 0.0))
+SWAY_S = float(os.environ.get("CAP_SWAY_S", 4.0))
+# ⭐⭐ СТОЙКА ГОЛОВЫ (`CAP_HEAD_M` метров) — ДВА ПОЛОЖЕНИЯ ГЛАЗА В ОДНОМ МИГЕ. Тело качать
+# бесполезно: машина не успевает вильнуть за кадр, и качание даёт базу ВМЕСТЕ с проездом, а мерено
+# 08-20, что рушит сопоставление именно ПРОЕЗД (10-25 м: 83-91% против **18.0%** при малом проезде и
+# той же базе). У человека параллакс даёт движение ГОЛОВЫ — база без продольного хода, — и акт
+# субстрата (`world.sway`) устроен так же. Двигать прикреплённый сенсор в CARLA 0.10 нельзя
+# (`set_transform` задаёт МИРОВОЕ положение), поэтому оба положения снимаются одновременно.
+HEAD_M = float(os.environ.get("CAP_HEAD_M", 0.0))
+# ⭐⭐⭐⭐ ПЕРИФЕРИЯ (`CAP_WIDE_FOV`, по умолчанию ВКЛЮЧЕНА). Ни одна запись широкого потока не
+# содержала, и это делало периферию НЕСУДИМОЙ: `honesty` идёт по записям и физически не мог её
+# увидеть, а живой MetaDrive её не передавал. Орган работал в проде и не заходил ни к одному судье.
+# ⊙ Она есть ОТДЕЛЬНЫЙ СЕНСОР со своим углом и своим разрешением, а не тот же кадр пошире: у
+#   прямолинейной линзы `f = (W/2)/tan(fov/2)`, поэтому при одной ширине шире угол значит грубее
+#   пиксель. Разделение «широкая тупая ⊕ узкая острая» и есть та анатомия, которую тракт объявляет.
+# ⚠ Разрешение берётся ВДВОЕ меньше острого — ровно та пара, что стои́т в живом мире (1024×576 при
+#   90° против 512×288 при 150°), чтобы запись и живой мир судились одним прибором.
+WIDE_FOV = float(os.environ.get("CAP_WIDE_FOV", 150.0))
+WIDE_W = int(os.environ.get("CAP_WIDE_W", 0)) or max(W // 2, 32)
+WIDE_H = int(os.environ.get("CAP_WIDE_H", 0)) or max(H // 2, 32)
 
 
 def _clamp(v, lo, hi):
@@ -150,6 +183,12 @@ def main() -> int:
             b.set_attribute("image_size_x", str(W))
             b.set_attribute("image_size_y", str(H))
             b.set_attribute("fov", str(FOV))
+        wide_bp = None
+        if WIDE_FOV > 0.0:
+            wide_bp = bp.find("sensor.camera.rgb")
+            wide_bp.set_attribute("image_size_x", str(WIDE_W))
+            wide_bp.set_attribute("image_size_y", str(WIDE_H))
+            wide_bp.set_attribute("fov", str(WIDE_FOV))
         vbp = (bp.filter("vehicle.dodge.charger") or bp.filter("vehicle.*"))[0]
         vbp.set_attribute("role_name", "baddle_drive_probe")
         veh = world.try_spawn_actor(vbp, route[0].transform)
@@ -181,6 +220,17 @@ def main() -> int:
                     put += 1
             print(f"[drive] трафик: поставлено {put} из {n_traf}", flush=True)
         eye = carla.Transform(carla.Location(x=1.4, z=1.5))
+        # ⭐⭐⭐⭐ ВЕСТИБУЛЯР ЗАПИСЫВАЕТСЯ С ДАТЧИКА, А НЕ ВЫВОДИТСЯ ИЗ ПОЗЫ (08-28). До сегодня ни
+        # одна запись не несла ни перегрузок, ни поворота, и всякая проба, которой нужен вестибуляр,
+        # обязана была считать его из позы — то есть спрашивать у СЛЕДСТВИЯ то, чем живёт причина.
+        # Датчик тот же и слушается той же строкой, что в живом тракте (`process/carla_host`):
+        # `ay` боковая удельная сила (отолиты) · `ax` продольная · `gz` гироскоп (полукружные).
+        imu_latest = {"ax": 0.0, "ay": 0.0, "gz": 0.0}
+        imu = world.spawn_actor(bp.find("sensor.other.imu"), carla.Transform(), attach_to=veh)
+        actors.append(imu)
+        imu.listen(lambda m: imu_latest.update(ax=float(m.accelerometer.x),
+                                               ay=float(m.accelerometer.y),
+                                               gz=float(m.gyroscope.z)))
         cam = world.spawn_actor(cam_bp, eye, attach_to=veh)
         dep = world.spawn_actor(dep_bp, eye, attach_to=veh)
         actors += [cam, dep]
@@ -193,6 +243,30 @@ def main() -> int:
             actors.append(sem)
             qs = queue.Queue()
             sem.listen(qs.put)
+        cam_w = qw = None
+        if wide_bp is not None:
+            # ⚠ НА ТОТ ЖЕ ГЛАЗ, что RGB/глубина/семантика: иное положение развело бы углы, и
+            #   сведение двух источников в одну сетку перестало бы быть сведением.
+            cam_w = world.spawn_actor(wide_bp, eye, attach_to=veh)
+            actors.append(cam_w)
+            qw = queue.Queue()
+            cam_w.listen(qw.put)
+            _fw = WIDE_W / (2 * math.tan(math.radians(WIDE_FOV) / 2))
+            print(f"[drive] ПЕРИФЕРИЯ: {WIDE_FOV:.0f}° · {WIDE_W}×{WIDE_H} · пиксель "
+                  f"{math.degrees(math.atan(1.0 / _fw)) * 60:.2f}' против "
+                  f"{math.degrees(math.atan(2 * math.tan(math.radians(FOV) / 2) / W)) * 60:.2f}' у острой",
+                  flush=True)
+        cam_hl = cam_hr = qhl = qhr = None
+        if HEAD_M > 0.0:
+            cam_hl = world.spawn_actor(cam_bp, carla.Transform(
+                carla.Location(x=1.4, y=-HEAD_M, z=1.5)), attach_to=veh)
+            cam_hr = world.spawn_actor(cam_bp, carla.Transform(
+                carla.Location(x=1.4, y=+HEAD_M, z=1.5)), attach_to=veh)
+            actors += [cam_hl, cam_hr]
+            qhl, qhr = queue.Queue(), queue.Queue()
+            cam_hl.listen(qhl.put); cam_hr.listen(qhr.put)
+            print(f"[drive] СТОЙКА ГОЛОВЫ: два положения глаза ±{HEAD_M:.2f} м ⇒ база "
+                  f"{2*HEAD_M:.2f} м при НУЛЕВОМ проезде", flush=True)
         cam_r = qr = None
         if STEREO:
             # ⚠ ПРАВЫЙ глаз смещён по +y (вправо в осях машины) — именно этого ждёт орган глубины:
@@ -211,11 +285,29 @@ def main() -> int:
 
         rng = np.random.default_rng(11)
         cap = len(route) * LAPS * 3
-        frames = np.zeros((cap, H, W, 3), dtype=np.uint8)
-        depths = np.zeros((cap, H, W), dtype=np.float32)
-        sems = np.zeros((cap, H, W), dtype=np.uint8) if sem is not None else None
-        poses = np.zeros((cap, 5), dtype=np.float64)      # x, y, yaw, lap, speed (m/s)
-        rights = np.zeros((cap, H, W, 3), dtype=np.uint8) if STEREO else None
+        # ⊗⊗⊗⊗ БУФЕРЫ ЖИЛИ В ОПЕРАТИВНОЙ, И ЭТО ОГРАНИЧИВАЛО НЕ ДИСК, А ЧЕСТНОСТЬ ПРОГОНА. Кадр
+        # 1024×576 со стерео, широкой, глубиной и семантикой стои́т ~6.9 МБ; при `cap` в две-три
+        # тысячи это два десятка гигабайт, а `np.save(arr[:k])` в конце делал ЕЩЁ ОДНУ копию. Оттого
+        # вся `media` и снята на 256×144 — то есть разрешение записи выбирала не оптика тела, а
+        # размер планки в питоне. ⇒ пишем СРАЗУ НА ДИСК (`open_memmap`), и потолок исчезает.
+        _TMP = os.path.join(OUT, ".tmp")
+        os.makedirs(_TMP, exist_ok=True)
+
+        def _alloc(name, shape, dtype):
+            return np.lib.format.open_memmap(os.path.join(_TMP, name + ".npy"),
+                                             mode="w+", dtype=dtype, shape=shape)
+
+        frames = _alloc("frames", (cap, H, W, 3), np.uint8)
+        depths = _alloc("depths", (cap, H, W), np.float32)
+        sems = _alloc("semantic", (cap, H, W), np.uint8) if sem is not None else None
+        # ⚠ ПОЗЫ ТОЖЕ НА ДИСК. Первый прогон 08-28 упал на обрезке кадров — картинки уцелели в
+        # `.tmp`, а позы жили в оперативной и пропали вместе с процессом. А позы и есть смысл этого
+        # прогона: команда и вестибуляр. Что дорого — то пишется сразу.
+        poses = _alloc("poses", (cap, POSE_N), np.float64)   # раскладка — `utils.recording.POSE_COLS`
+        rights = _alloc("frames_right", (cap, H, W, 3), np.uint8) if STEREO else None
+        wides = _alloc("frames_wide", (cap, WIDE_H, WIDE_W, 3), np.uint8) if cam_w is not None else None
+        heads = ((_alloc("head_l", (cap, H, W, 3), np.uint8),
+                  _alloc("head_r", (cap, H, W, 3), np.uint8)) if cam_hl is not None else None)
         k = 0
         for lap in range(LAPS):
             tr = route[0].transform
@@ -242,6 +334,8 @@ def main() -> int:
                 # на такой паре даёт правдоподобную карту неверной глубины — тракт, питающийся мусором.
                 if STEREO:
                     qr.get(timeout=20.0)
+                if qw is not None:
+                    qw.get(timeout=20.0)
             while ri < len(route) - 2 and ticks < MAX_TICKS_PER_LAP:
                 t = veh.get_transform()
                 loc = t.location
@@ -256,7 +350,14 @@ def main() -> int:
                     acc += route[tgt_i].transform.location.distance(route[tgt_i + 1].transform.location)
                     tgt_i += 1
                 tp = route[tgt_i].transform.location
-                desired = math.atan2(tp.y - loc.y, tp.x - loc.x)
+                tpx, tpy = tp.x, tp.y
+                if SWAY_M > 0.0:
+                    # ⊙ Прицел сносится ПОПЕРЁК маршрута по синусу — тело идёт за ним, и глаз
+                    #   выписывает боковую дугу, не сходя с полосы.
+                    _yaw = math.radians(route[tgt_i].transform.rotation.yaw)
+                    _off = SWAY_M * math.sin(2.0 * math.pi * (ticks * DT) / max(SWAY_S, 1e-3))
+                    tpx, tpy = tp.x - _off * math.sin(_yaw), tp.y + _off * math.cos(_yaw)
+                desired = math.atan2(tpy - loc.y, tpx - loc.x)
                 err = (desired - math.radians(t.rotation.yaw) + math.pi) % (2 * math.pi) - math.pi
                 steer = _clamp(err / (math.pi / 4.0), -1.0, 1.0)
 
@@ -272,6 +373,9 @@ def main() -> int:
                 img, idp = q.get(timeout=20.0), qd.get(timeout=20.0)
                 ism = qs.get(timeout=20.0) if qs is not None else None
                 imr = qr.get(timeout=20.0) if STEREO else None
+                imw = qw.get(timeout=20.0) if qw is not None else None
+                ihl = qhl.get(timeout=20.0) if qhl is not None else None
+                ihr = qhr.get(timeout=20.0) if qhr is not None else None
                 if ticks % CAPTURE_EVERY == 0 and k < cap:
                     frames[k] = np.frombuffer(img.raw_data, dtype=np.uint8).reshape(H, W, 4)[..., :3][..., ::-1]
                     raw = np.frombuffer(idp.raw_data, dtype=np.uint8).reshape(H, W, 4).astype(np.float64)
@@ -286,20 +390,69 @@ def main() -> int:
                     if STEREO:
                         rights[k] = np.frombuffer(imr.raw_data, dtype=np.uint8
                                                   ).reshape(H, W, 4)[..., :3][..., ::-1]
-                    poses[k] = (loc.x, loc.y, t.rotation.yaw, lap, speed)
+                    if wides is not None and imw is not None:
+                        wides[k] = np.frombuffer(imw.raw_data, dtype=np.uint8
+                                                 ).reshape(WIDE_H, WIDE_W, 4)[..., :3][..., ::-1]
+                    if heads is not None and ihl is not None and ihr is not None:
+                        heads[0][k] = np.frombuffer(ihl.raw_data, dtype=np.uint8
+                                                    ).reshape(H, W, 4)[..., :3][..., ::-1]
+                        heads[1][k] = np.frombuffer(ihr.raw_data, dtype=np.uint8
+                                                    ).reshape(H, W, 4)[..., :3][..., ::-1]
+                    # ⊗ ТАНГАЖ И КРЕН БРАЛИСЬ БЫ ИЗ ТОГО ЖЕ `t.rotation`, ЧТО И `yaw`, и не
+                    # брались — оттого горизонт всей `media` заморожен на 0.5 (см. `POSE_COLS`).
+                    # ⊗⊗⊗⊗ ВЫСОТА ГЛАЗА МЕРЯЕТСЯ У МИРА, А НЕ ОБЪЯВЛЯЕТСЯ. `carla_host.EYE_H_M`
+                    # говорит 1.5 — столько же, сколько монтаж камеры от КОРНЯ машины, — но корень
+                    # CARLA сидит НИЖЕ дороги (колёса ниже него): мерено 08-25, −0.198 м, так что
+                    # глаз стои́т на ~1.302 и объявление врёт на **+15.2%**. Та же болезнь, что у
+                    # MetaDrive (там 36%) и по той же причине: высота считалась ОТ НАЧАЛА КУЗОВА.
+                    # ⊙ Покадрово: подвеска дышит, и высота дышит с ней.
+                    _cz = float(cam.get_transform().location.z)
+                    _wp = world.get_map().get_waypoint(loc)
+                    _eh = _cz - float(_wp.transform.location.z) if _wp is not None else 0.0
+                    # ⊗⊗⊗⊗ КОМАНДА СТОЯЛА ЗДЕСЬ ЖЕ И ВЫБРАСЫВАЛАСЬ. `ctrl` строится тиком выше
+                    # (руль, газ, тормоз), машина им РЕАЛЬНО ведётся — а в запись шёл только ИСХОД.
+                    # Оттого судья вождения и не мог спросить «что я сделал → что вышло»: мерено
+                    # 08-27, прожитый акт из позы не несёт о следующем виде ничего (−0.002).
+                    poses[k] = (loc.x, loc.y, t.rotation.yaw, lap, speed,
+                                t.rotation.pitch, t.rotation.roll, _eh,
+                                float(ctrl.steer), float(ctrl.throttle) - float(ctrl.brake),
+                                imu_latest["ay"], imu_latest["ax"], imu_latest["gz"])
                     k += 1
                 ticks += 1
-            sp = poses[lap0:k, 4]
+            sp = poses[lap0:k, POSE_COLS.index("speed")]
             print(f"[drive] lap {lap}: {k - lap0} frames, {ticks} ticks, "
                   f"speed {sp.min():.1f}–{sp.max():.1f} m/s (mean {sp.mean():.1f})", flush=True)
-        np.save(os.path.join(OUT, "frames.npy"), frames[:k])
-        np.save(os.path.join(OUT, "depths.npy"), depths[:k])
-        np.save(os.path.join(OUT, "poses.npy"), poses[:k])
+        def _finalise(name, arr, n):
+            """Обрезать до `n` кадров ПОТОКОМ — ни один массив целиком в память не поднимается."""
+            if arr is None:
+                return
+            dst = np.lib.format.open_memmap(os.path.join(OUT, name + ".npy"), mode="w+",
+                                            dtype=arr.dtype, shape=(int(n),) + arr.shape[1:])
+            for _s in range(0, int(n), 64):
+                _e = min(_s + 64, int(n))      # ⚠ хвост: у приёмника осталось меньше 64 строк
+                dst[_s:_e] = arr[_s:_e]
+            dst.flush(); del dst
+
+        if heads is not None:
+            _finalise("head_l", heads[0], k)
+            _finalise("head_r", heads[1], k)
+        _finalise("frames", frames, k)
+        _finalise("depths", depths, k)
+        _finalise("poses", poses, k)
         if sems is not None:
-            np.save(os.path.join(OUT, "semantic.npy"), sems[:k])
+            _finalise("semantic", sems, k)
         if STEREO:
-            np.save(os.path.join(OUT, "frames_right.npy"), rights[:k])
-        allsp = poses[:k, 4]
+            _finalise("frames_right", rights, k)
+        if wides is not None:
+            _finalise("frames_wide", wides, k)
+            # ⊙ ЗАКОН ПЕРИФЕРИИ ЛЕЖИТ РЯДОМ С ЕЁ КАДРАМИ. Вывести его из формы массива нельзя: угол
+            #   и размер независимы, а `heading_frac`/`eye_h` у неё те же, что у острой (тот же глаз).
+            np.save(os.path.join(OUT, "wide.npy"),
+                    np.array([WIDE_FOV, WIDE_W, WIDE_H], dtype=np.float64))
+        allsp = np.asarray(poses[:k, POSE_COLS.index("speed")])   # снять ДО закрытия memmap
+        del frames, depths, rights, wides, sems, heads, poses     # закрыть memmap до удаления
+        import shutil as _sh
+        _sh.rmtree(_TMP, ignore_errors=True)
         print(f"[drive] {k} frames over {LAPS} driven laps → {OUT}", flush=True)
         print(f"[drive] speed across the capture: {allsp.min():.1f}–{allsp.max():.1f} m/s, "
               f"sd {allsp.std():.2f} — THIS is what the teleport had none of", flush=True)

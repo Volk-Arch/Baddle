@@ -32,7 +32,11 @@
 ⚠ Видны только вызовы с ТРЕМЯ аргументами: `getattr(o, "x")` без умолчания и так падает.
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/defaulted_probe.py
-     DF_TICKS — тиков (умолчание 6)
+     DF_TICKS — тиков (умолчание 6) · **DF_TRACT — drive | chat | night**
+⊙⊙ Тракт добавлен 08-10: прежний вывод «чужих 5, все законные» верен ровно для ЕЗДЫ. И тем же
+прогоном снимается ВТОРАЯ цепочка честности — счётчик `utils.swallow`: у обеих остаток был один
+и тот же (чат · ночь · задачи), и держать под него два прогона значило бы иметь два представления
+одного долга. ⚠ Чат и ночь требуют живого рта — без него тракт ампутирован, и прибор это скажет.
 """
 import os
 import sys
@@ -46,6 +50,23 @@ import builtins  # noqa: E402
 from collections import Counter  # noqa: E402
 
 TICKS = int(os.environ.get("DF_TICKS", 6))
+# ⊙⊙⊙⊙ ТРАКТ — ОТДЕЛЬНАЯ ОСЬ, и это не удобство. Прибор покрывал только ЕЗДУ, и вывод «чужих 5,
+# все законные» верен РОВНО для неё: чат, ночь и задачи ходят другими путями и не проверялись ни
+# этим прибором, ни счётчиком глотаний. У ОБЕИХ цепочек честности (`except: pass` и класс E)
+# остаток один и тот же — этот прогон, — поэтому тракт выбирается здесь, а второго прибора не
+# заводится. ⊗ Я успел построить такой второй (`fallback_probe`) и снёс: литмус прямо запрещает.
+# ⊙⊙ САМИ ТРАКТЫ ЖИВУТ В `scripts/_tracts.py` — их спрашивают ДВА прибора (этот и `reach_probe`,
+# «была ли строка достигнута»), вопросы у них разные, а харнесс один. Вторая копия тракта была бы
+# ровно тем «вторым представлением», которое мы вычищаем в субстрате.
+sys.path.insert(0, _HERE)
+import _tracts  # noqa: E402
+
+TRACT = os.environ.get("DF_TRACT", "drive")     # drive | chat | night | tasks
+SEED = int(os.environ.get("DF_SEED", 0))
+# ⊙⊙ ПРОГРЕТЫЙ СНАПШОТ — не удобство, а условие ЧТЕНИЯ ночи. На холодном рантайме REM даёт пять
+# умолчаний всего, и «чужих ноль» там значит «консолидировать было нечего», а не «чисто». Это тот
+# же класс, что «не мокай часть петли»: тракт исполнился, а содержания в нём не было.
+WARM = os.environ.get("DF_WARM", "")            # путь к бандлу; пусто — холодный рантайм
 
 from utils.determinism import pin  # noqa: E402
 
@@ -77,11 +98,52 @@ def _watch(obj, name, *default):
 builtins.getattr = _watch          # ⚠ без этой строки прибор молчит и выглядит здоровым
 
 
+def _run_tract(rt):
+    """Прогнать выбранный тракт ОБЩЕЙ осью и сказать вслух, годен ли он.
+
+    ⊗⊗⊗⊗ ЗДЕСЬ ЛЕЖАЛА ВТОРАЯ КОПИЯ ВСЕХ ЧЕТЫРЁХ ТРАКТОВ — при том, что комментарий выше (строка 58)
+    ГОВОРИЛ «сами тракты живут в `_tracts.py`». Объявление было, исполнения не было, и копия
+    РАЗОШЛАСЬ ровно там, где это дороже всего: своя ездовая петля кормила `depth=world.depth`
+    (даровую глубину), пока общий модуль давал заработанную стереопару. Весь закон темпа читает
+    глубину ⇒ прибор честности мерил на материале, которого субстрат не зарабатывает.
+    ⊙ Тот же класс, что `_find_in_progress` ≡ `find_active_task_fuzzy` (копия потеряла `len ≥ 4`):
+    **копия — единственный способ разойтись молча.**
+    """
+    ok, why = _tracts.ready(rt, TRACT)
+    nodes, pm = _tracts.content(rt)
+    print(f"⊙ тракт: {TRACT} · живой рот: {bool(rt._llm_active())} · узлов графа: {nodes} · снимков: {pm}")
+    if not ok:
+        print(f"⚠⚠ {why}")
+        print("   Пустой тракт даёт ноль по любой величине, и этот ноль неотличим от здоровья.")
+        return False
+    def _arm(on):
+        _ARMED[0] = on
+
+    return _tracts.run(rt, TRACT, frames=TICKS, seed=SEED, arm=_arm)
+
+
+def _swallow_tail():
+    """⊙ ВТОРАЯ ЦЕПОЧКА ЧЕСТНОСТИ СНИМАЕТСЯ ТЕМ ЖЕ ПРОГОНОМ. `except … : swallowed()` и `getattr`
+    с умолчанием — два разных класса (один МОЛЧИТ, другой ВРЁТ правдоподобно), но покрытие у них
+    одно и то же, и держать для него два прогона значило бы иметь два представления одного долга."""
+    print("\n" + "=" * 88)
+    print("⊙ ГЛОТАНИЯ НА ЭТОМ ЖЕ ТРАКТЕ (`utils.swallow`) — вторая цепочка честности:")
+    try:
+        from utils import swallow as _sw
+        rep = _sw.report() if hasattr(_sw, "report") else None
+    except Exception as e:
+        print(f"   ⚠ счётчик недоступен: {e!r}")
+        return
+    if not rep:
+        print("   — ни одно `except … : swallowed()` не сработало")
+        return
+    items = sorted(rep.items(), key=lambda kv: -kv[1]) if isinstance(rep, dict) else list(rep)
+    for k, n in items[:20]:
+        print(f"{n:>6}  {k}")
+
+
 def main():
     import numpy as np
-
-    from api.runtime import Runtime
-    from process.metadrive_world import MetaDriveWorld
 
     print("=" * 88)
     # ⊙ САМОПРОВЕРКА: без неё ноль ничего не значит. Заведомо отсутствующий атрибут обязан попасть в
@@ -104,27 +166,19 @@ def main():
         return 1
     _HITS.clear()
 
-    rt = Runtime(auto_load=False)
-    world = MetaDriveWorld(lights=[], seed=0)
-    import inspect
-    accepts = set(inspect.signature(rt.feed_video_frame).parameters)
-    steer = throttle = 0.0
-    for i in range(TICKS):
-        world.step(0.06, steer=steer, throttle=throttle)
-        frame = world.render()
-        crashed, cspeed, kinds = world.take_hits()
-        kw = dict(depth=world.depth, semantic=world.semantic, nav=float(world.nav_hint()),
-                  depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
-                  crash_kinds=kinds, g_lat=float(world.g_lat), g_lon=float(world.g_lon),
-                  offroad=bool(world.offroad), skip_recall=True, dt=0.06, thin=(i % 3 != 0))
-        _ARMED[0] = True
-        tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in accepts})
-        _ARMED[0] = False
-        m = tr.get("motor") or {}
-        steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
-
-    print(f"\nтиков: {TICKS} · умолчаний вернулось: {sum(_HITS.values())} "
+    rt = _tracts.make_runtime(WARM)
+    if not _run_tract(rt):
+        return 1
+    print(f"\nтракт {TRACT} · шагов: {TICKS} · умолчаний вернулось: {sum(_HITS.values())} "
           f"· разных мест: {len(_HITS)}\n")
+    _print_table()
+    _swallow_tail()
+    # ⊙ ВЕРДИКТ ЖИВЁТ ТОЛЬКО У ЕЗДЫ: планка набрана на ней, и переносить её на тракт, который
+    # ходит другими путями, значило бы судить чат числом, снятым с дороги.
+    return _verdict() if TRACT == "drive" else 0
+
+
+def _print_table():
     cross = [(k, v) for k, v in _HITS.items() if not k[5]]
     own = [(k, v) for k, v in _HITS.items() if k[5]]
     print(f"{'раз':>6}  {'ТИП ОБЪЕКТА':<22}{'атрибут':<26}{'умолчание':<12}место")
@@ -145,11 +199,15 @@ def main():
     print("  · `BeliefCore.MIND_HOLD` / `MOMENT_CHARGE` — ставятся рантаймом в мысленном пути и")
     print("    объявлены необязательными в самом коде («zero unless the runtime sets it»): голый")
     print("    орган обязан соперничать ровно как раньше. Отсутствие = «мысль не держится».")
-    print("  · `Runtime._vision_saved` / `_fog_prior` / `_tau_act`, читаемые VideoStream — срабатывают")
+    print("  · `Runtime._vision_saved` / `_fog_prior` / `_tau_act`, читаемые тиком — срабатывают")
     print("    ПО ОДНОМУ разу, на первом тике, и дальше атрибут существует. Ленивое рождение.")
     print("    ⊙ У `_tau_act` отсутствие означает «тело себя ещё не нащупало» — упреждения нет, и")
     print("    это честно: ноль тут не подделка величины, а её отсутствие по существу.")
-    _ = np
+
+
+def _verdict():
+    """⊙ Гейта здесь нет и быть не может: «чужое» умолчание бывает законным, и решает это ГЛАЗ.
+    Прибор возвращает 0 всегда и печатает список — его работа показать, а не судить."""
     return 0
 
 

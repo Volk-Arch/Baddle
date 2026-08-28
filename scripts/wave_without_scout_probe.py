@@ -20,6 +20,10 @@ from __future__ import annotations
 import os
 import sys
 
+#: Есть ли ещё второй путь скаута в дереве. Ставится при сборке — печать различает «не сработал»
+#: и «его нет», а без этого ноль сливает два разных диагноза в одно число.
+_HAS_PATH_B = False
+
 os.environ.setdefault("BADDLE_TEXT_ENCODER", "char")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 try:
@@ -55,6 +59,8 @@ def _build():
         return _orig_a(*a, **k)
     R.scout_fn = _wrap_a
     _orig_b = getattr(S, "maybe_scout", None)   # maybe_scout was deleted in step 2 — guard for it
+    global _HAS_PATH_B
+    _HAS_PATH_B = _orig_b is not None
     if _orig_b is not None:
         def _wrap_b(rt_):
             counts["B"] += 1
@@ -99,7 +105,10 @@ def _run(label: str, scout_in_registry: bool, n_ticks: int = 200):
     wave_evt = {k: v for k, v in ev.items() if k.startswith("wave:")}
     other = {k: v for k, v in sorted(ev.items()) if not k.startswith("wave:")}
     print(f"\n=== {label} ===")
-    print(f"   scout fires:   path A={counts['A']}   path B={counts['B']}")
+    # ⊙ Путь B (`maybe_scout`) СНЯТ — счётчик печатается «—», а не нулём: ноль здесь читался бы как
+    # «путь есть и не сработал», тогда как правда — «пути нет». Три диагноза нуля, второй из них.
+    _b = counts["B"] if _HAS_PATH_B else "—"
+    print(f"   scout fires:   path A={counts['A']}   path B={_b}")
     print(f"   graph nodes:   {n0} → {len(rt.graph.nodes)}  (Δ{len(rt.graph.nodes) - n0}  ← LLM-drive pile-up)")
     print(f"   coherence:     mean={np.mean(coh):.3f}  range[{min(coh):.2f}, {max(coh):.2f}]")
     print(f"   wave events (the wave's OWN cognition): {wave_evt or '∅'}")

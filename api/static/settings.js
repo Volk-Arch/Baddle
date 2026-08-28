@@ -41,10 +41,6 @@ async function loadConfig() {
     if (lEl && d.learning_mode !== undefined) {
       lEl.checked = !!d.learning_mode;
     }
-    const ventralEl = document.getElementById('cfg-use-ventral');
-    if (ventralEl && d.use_ventral !== undefined) {
-      ventralEl.checked = !!d.use_ventral;
-    }
     const asEl = document.getElementById('cfg-associativity');
     if (asEl && d.associativity !== undefined) {
       asEl.value = d.associativity;
@@ -237,20 +233,6 @@ if (_cfgLearningMode) {
       await fetch('/api/config', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({learning_mode: !!_cfgLearningMode.checked}),
-      });
-    } catch (e) { console.error(e); }
-  });
-}
-
-// DINOv2 ventral toggle — opt-in FINE category (cat≠yarn) at ~58ms/frame; OFF keeps vision
-// purely WAVE (tracking carries identity, coarse class is enough for the live stream).
-const _cfgUseVentral = document.getElementById('cfg-use-ventral');
-if (_cfgUseVentral) {
-  _cfgUseVentral.addEventListener('change', async () => {
-    try {
-      await fetch('/api/config', {
-        method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({use_ventral: !!_cfgUseVentral.checked}),
       });
     } catch (e) { console.error(e); }
   });

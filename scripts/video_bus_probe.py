@@ -124,14 +124,15 @@ def main() -> int:
         world.step(0.06, steer=steer, throttle=throttle)
         frame = world.render()
         crashed, cspeed, kinds = world.take_hits()
-        thin = (i % 3 != 0)
+        # ⊙ ПАРА ГЛАЗ КАЖДЫЙ ТИК, А ТОЛЩИНУ ГОВОРИТ СЛЕД. Удержание второго глаза НЕ делает тик
+        # тонким с 08-26 — толщину решает достаточность внутри органа; прежняя форма мерила
+        # «толстый тик без стерео» и печатала это как «тонкий».
         t0 = time.perf_counter()
         tr = rt.feed_video_frame(
-            frame, depth=world.depth, semantic=world.semantic, nav=float(world.nav_hint()),
-            depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed, crash_kinds=kinds,
-            skip_recall=True, dt=0.06, thin=thin)
+            frame, depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
+            crash_kinds=kinds, dt=0.06, frame_right=world.render_right())
         dt = time.perf_counter() - t0
-        (t_thin if thin else t_thick).append(dt)
+        (t_thin if tr.get("thin") else t_thick).append(dt)
         m = tr.get("motor") or {}
         steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
 
@@ -278,8 +279,12 @@ def main() -> int:
         frame = world.render()                      # мир НЕ профилируется — вопрос про тик
         prof.enable()
         tr = rt.feed_video_frame(
-            frame, depth=world.depth, semantic=world.semantic, nav=float(world.nav_hint()),
-            depth_law=world.depth_law(), skip_recall=True, dt=0.06, thin=True)
+            frame, depth_law=world.depth_law(), dt=0.06)
+            # ⊗⊗ ПРАВОГО ГЛАЗА ЗДЕСЬ БЫТЬ НЕ ДОЛЖНО, и я его сюда поставил (08-12), нарушив правило,
+            # которое сам же цитировал: пара нужна ТОЛЬКО толстому тику, глубина зарабатывается там.
+            # Цена ошибки видна ровно этим прибором: профилируемый ТОНКИЙ тик 11 мс → 221 мс, из них
+            # 189 — `panda3d.renderFrame`, то есть ВТОРОЙ РЕНДЕР МИРА на каждом тонком кадре.
+            # ⊙ Глубину зарабатывает прогрев выше — он чередует тонкие и толстые как продакшен.
         prof.disable()
         m = tr.get("motor") or {}
         steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))

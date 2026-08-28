@@ -22,6 +22,7 @@ something, but not a view.
 Needs: .venv-carla10/Scripts/python.exe scripts/carla_route_capture.py
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/carla_view_stream_probe.py
 """
+# ⊗ Заглушка старого банка (`RetinalPhaseAdapter`) снята 08-28 вместе с ним: она создавалась и не читалась.
 import os
 import sys
 
@@ -33,8 +34,6 @@ if _ROOT not in sys.path:
 import numpy as np  # noqa: E402
 
 from core.belief_core import BeliefCore  # noqa: E402
-from adapters.phase_visual import RetinalPhaseAdapter  # noqa: E402
-from adapters.phase_chromatic import ChromaticPhaseAdapter  # noqa: E402
 
 DATA = os.path.join(_ROOT, "media", "carla_route")
 GRID, CAPACITY, CHUNK_MIN, DECAY, DROP = 6, 5, 3, 0.85, 0.2

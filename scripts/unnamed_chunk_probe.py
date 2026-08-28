@@ -70,7 +70,7 @@ def build_text_metawell(rt):
 def build_vision_metawell(rt):
     """Drive a real CARLA view-stream through the real `see_place` organ until it lays a durable chunk in
     `_scene_views`. Returns (scene_belief or None, chunk_key or None)."""
-    data = os.path.join(_ROOT, "media", "carla_drive_route", "frames.npy")
+    data = os.path.join(_ROOT, "media", "carla_full", "frames.npy")
     if not os.path.exists(data):
         return None, None
     frames = np.load(data, mmap_mode="r")

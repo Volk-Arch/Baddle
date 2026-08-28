@@ -1,5 +1,8 @@
 # Конвейер энкодеров — текст → субстрат
 
+> ⚠ Помечен ЛЕГАСИ ошибочно, и метка снята: органы ЖИВЫ — `core/char_encoder`, `adapters/text`,
+> фонемный канал (`core/phoneme_synthesizer`, `process/hearing`). К Ψ этот док отношения не имеет.
+
 > Русская версия. Код каноничен — смотри
 > `core/char_encoder.py` · `adapters/text.py` · `adapters/phase_*.py`.
 

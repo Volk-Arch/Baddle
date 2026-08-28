@@ -52,9 +52,9 @@ def scan(frames, poses):
         eye.see_place(im)
         lay = np.asarray(eye._scene_layout(im), dtype=float)
 
-        def foveate(crop):
+        def foveate(frame, gaze):
             try:
-                return None, 0.0, eye._visual_features(crop)
+                return None, 0.0, eye._visual_features(frame, gaze)
             except Exception:
                 return None, 0.0, None
         try:

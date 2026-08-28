@@ -22,7 +22,7 @@ from core.char_encoder import CharEncoder
 from core.diffusion_dynamics import total_inhibition
 from core.main_loop import MainLoop
 from core.phase_dynamics import distinctness
-from core.projections import balance, named_state, posterior_confidence
+from core.projections import balance, named_state
 from core.soul import Substrate
 from core.state_metrics import HrvSurpriseTracker
 from core.wave_bridge import (
@@ -259,11 +259,6 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # (chat() synthesises a reply); True = the message only PUSHES the wave, the reply comes from
         # «придумал» (the settle detector) async — «не факт что ответит». A knob to run both regimes.
         self.chat_push_mode: bool = False
-        # DINOv2 ventral toggle (UI «детальное узнавание», persisted): OFF by default — vision stays
-        # purely WAVE (identity = wave tracking, coarse class = Gabor⊕colour). ON adds the DINOv2
-        # ventral feature for FINE category (cat≠yarn) at ~58ms/frame — too slow for the live stream,
-        # so it's opt-in. Honest future role: TEACHER of a wave ventral hierarchy, then it too retires.
-        self.use_ventral: bool = False
         # Associativity (latent-inhibition / openness trait) ∈ [0,1] — how easily
         # a memory INTRUDES at rest: maps to the spontaneous-recall salience gate
         # (z). 0.5 = the canonical 2σ outlier; →1 dreamy (low threshold, memories
@@ -524,19 +519,6 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # Circular mean of cortical_resonator.phases per tick; PLV пары
         # breath↔cortical / hr↔cortical / breath↔hr computed в snapshot.
         self._cortical_mean_phase_buffer: deque = deque(maxlen=_BODY_BUF)
-        # V1-style streaming: words flow через adapter, advanced via
-        # consume_streaming() — lightweight (no Langevin/DMN/LLM). Background
-        # auto-tick polls consume_streaming periodically.
-        from adapters.phase_text_stream import StreamingPhaseAdapter
-        self.streaming_adapter = StreamingPhaseAdapter(
-            text_encoder=self.text_encoder,
-            words_per_tick=0.2,
-            n_phases=len(self.loop.state.body),
-        )
-        self.streaming_body_blend: float = 0.6
-        self.streaming_hebbian_lr: float = 0.001
-        self.streaming_dt: float = 0.05  # ts increment per streaming step
-
         # V1 N=64 cortical resonator integration (Phase C V1 closure).
         # Channel buffer: cortical_input_width() input slots + 3 time slots (sized from
         # n_channels). Adapters write к input slots via _set_cortical_input_slot helper.
@@ -582,15 +564,20 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         from adapters.phase_cochlear import CochlearPhaseAdapter
         from adapters.phase_belief import BELIEF_DIM
         from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
-        from adapters.phase_visual import default_adapter, VISUAL_DIM
-        from adapters.phase_chromatic import ChromaticPhaseAdapter, CHROMATIC_DIM
+        # ⊙ ШИРИНУ СЛОТА ОБЪЯВЛЯЕТ ТОТ, КТО ЕГО ПИШЕТ. Она бралась у `phase_visual`, а пишет слот
+        # ГЛАЗ — совпадали они случайно (24 и 24), и первая же правка сетчатки развела бы их молча.
+        from adapters.eye import SLOT_DIM as VISUAL_DIM
+        from adapters.eye import CHROMA_DIM as CHROMATIC_DIM
+        from adapters.vestibular import VESTIBULAR_DIM
         from adapters.phase_motor import MotorPhaseAdapter, MOTOR_DIM
         self._cortical_text_adapter = PhoneticTextAdapter(n_channels=PHONEMIC_DIM)   # FORM «как звучит»
         self._cortical_semantic_adapter = PhaseTextAdapter(                          # MEANING «что значит»
             n_phases=TEXT_PHASE_DIM, projection_seed=42)
         self._cortical_audio_adapter = CochlearPhaseAdapter(n_channels=PHONEMIC_DIM)
-        self._cortical_visual_adapter = default_adapter()                            # VISION magno (Gabor edges) — ОДИН глаз на процесс
-        self._cortical_chromatic_adapter = ChromaticPhaseAdapter()                   # VISION parvo (colour)
+        # ⊗⊗ ЗДЕСЬ СТОЯЛИ ДВА СТАРЫХ АДАПТЕРА (`phase_visual` ⊕ `phase_chromatic`). Прослежено по
+        # вызовам 08-28: оба служили ТОЛЬКО двум браузерным видам (`memory_thumbs` ⊕ мозаика
+        # `scene_recall`), а восприятию — ни одному чтению. Виды сняты, адаптеры с ними.
+        # ⊙ Форма и цвет входят в кору с ОДНОЙ сетчатки: `Sight.slot` ⊕ `Sight.chroma_slot`.
         self._cortical_motor_adapter = MotorPhaseAdapter()                           # MOTOR — the substrate's own acts
         # Slot allocation — multi-modal input (each modality on its own slot; form + meaning ride
         # TOGETHER for text, todo-32; vision is one more modality, same binding cortex). Written as
@@ -603,8 +590,8 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         #   3               body broadcast — body[3] (breath/hr/typing) → cortex
         #   BELIEF_DIM      belief — the wave neocortex's HELD PORTRAIT, a subset of its oscillators
         #                   (adapters/phase_belief; replaced the RAG node-id hash, which anti-bound)
-        #   VISUAL_DIM      visual magno — Gabor retina (orientation×scale edge phases, phase_visual)
-        #   CHROMATIC_DIM   visual parvo — colour opponency (hue phase · saturation, phase_chromatic)
+        #   VISUAL_DIM      visual magno — полоса × сектор азимута с сетчатки глаза (`Sight.slot`)
+        #   CHROMATIC_DIM   visual parvo — оппонентность ТЕХ ЖЕ клеток (`Sight.chroma_slot`)
         #   MOTOR_DIM       motor — the substrate's OWN command, in the field
         #   + 3 time        circadian/ultradian/infradian — auto-filled each tick, after the inputs
         # `cortical_input_width()` (core/cortical_resonator) is the single source of truth for the
@@ -620,14 +607,25 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self.CORTICAL_CHROMATIC_SLOTS = (_vis_end, _vis_end + CHROMATIC_DIM)
         _chr_end = _vis_end + CHROMATIC_DIM
         self.CORTICAL_MOTOR_SLOTS = (_chr_end, _chr_end + MOTOR_DIM)                  # the substrate's OWN command, in the field
+        # ⊗⊗⊗⊗ И ВЕСТИБУЛЯР ВПЕРВЫЕ ПОПАДАЕТ В ПОЛЕ. Он в проекте БЫЛ — живой IMU
+        # (`carla_host`: `imu_latest["ax"]/["ay"]`), приезжающий законом тела вместе с кадром, — но
+        # доходил только до `_feel_load`, то есть до ТОНУСА ДИСКОМФОРТА и репера маршрута. Куда
+        # тянет, насколько вдавило и как крутит, субстрат ЧУВСТВОВАЛ КАК НАГРУЗКУ и не имел в поле
+        # ни одной модой. Оттого «где низ» он и не мог выучить: тангаж с креном вычислялись
+        # (`horizon_frac`) и уходили в СДВИГ КАРТИНКИ. Пол после этого приходилось писать руками —
+        # пять зрений подряд.
+        _mot_end = _chr_end + MOTOR_DIM
+        self.CORTICAL_VESTIBULAR_SLOTS = (_mot_end, _mot_end + VESTIBULAR_DIM)
+        # ⊙ …и он ПИШЕТСЯ СРАЗУ, весом покоя. «Стою ровно, никуда не тянет» есть ПОКАЗАНИЕ органа,
+        # а не его молчание: ноль в фазовом слоте — это направление, а не отсутствие, и непрописанный
+        # слот гнал бы поле выдуманной фазой с полным усилением.
+        self._feel_gravity({})
         # Sound memory — the substrate hears, remembers, recognises a sound. One
         # flow, one place (process/sound_memory); feed_audio / recall_audio delegate.
         from process.sound_memory import SoundMemory
         self.sound_memory = SoundMemory(self)
         from core.vision_concepts import VisionConcepts
         self.vision_concepts = VisionConcepts()   # learned shape attractors — vision grounding (no VLM)
-        from adapters.visual_ventral import VentralVisualEncoder
-        self._ventral_encoder = VentralVisualEncoder()   # ventral stream (DINOv2) — fine category, lazy/optional
         from adapters.phase_grid import SpatialMap
         self._spatial = SpatialMap()   # grid-cell scene map — position as phase, fed by saccade fixations
         # ROUTE MEMORY — the lap remembered as a SEQUENCE of turn landmarks (ideothetic: my own wheel).
@@ -642,6 +640,26 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self._route_armed = False            # one landmark per turn (debounce until the wheel unwinds)
         self._route_ctx = deque(maxlen=3)    # the last 3 turn sides — the place's identity (probe: K=3)
         self._route_prev_place = None        # the landmark just left — the route edge's source
+        # ⊗ КОНУС СТОЯЛ НА ШИРОКОМ (08-11). `q_factor` живёт в НИЖНИХ 4% своей шкалы — на прогретом
+        # бандле 0.009-0.041 из [0,1] (σ 0.009), потому что `posterior_confidence` = вес выученного
+        # ядра, и он честно мал: субстрат мало прожил. Формула `1 − q` брала это как АБСОЛЮТ ⇒ речь
+        # всегда на temp 0.96-0.99 и top_k 97-99, и оба конуса UI не дышали (у жука это уже ловили и
+        # сменили `coherence_R` на `q_factor` — то есть одну константу на другую).
+        # ⊙⊙ ДВЕ РАЗНЫЕ ВЕЛИЧИНЫ: «сколько знаю вообще» (низко и ЧЕСТНО — её и показывает метрика) и
+        # «острее ли я СЕЙЧАС своего обычного» — вести конус должна вторая, как внимание сужается на
+        # знакомом, а не у эрудита. Форма взята у соседа (`_route_turn_seen`): своя история и бар
+        # `mean ± K·σ`, новой константы нет.
+        self._lived_turn = 0.0               # знаковый прожитый поворот (g_lat): карта берёт ЕГО,
+        #                                      а не команду руля — «повернуло», а не «хотел повернуть»
+        # ⊙ ГОЛОВА: где стои́т вбок и в какую сторону пойдёт следующей. РАЗНОС двух стоек и есть
+        # база триангуляции; он считается ТАМ, где сравниваются кадры (тракт помнит стойку вместе с
+        # опорным кадром), а не здесь — иначе величина была бы «за тик», а нужна «между теми двумя
+        # мигами, что сравниваются».
+        self._head_side = 1                  # сторона стойки — всё состояние акта, один бит
+        self._head_flip = True               # ⊙ взводится трактом при СМЕНЕ ОПОРЫ параллакса: такт
+        #                                      качания есть такт органа, иначе база выходила бы
+        #                                      нулевой через раз (см. `runtime_sensors`)
+        self._cone_seen = deque(maxlen=2048)
         self._route_turn_seen = deque(maxlen=2048)  # |accum| EVERY tick — my own turning as it is, straights
         #                              included. The bar is an outlier against THIS (mean + 2σ), so it needs
         #                              the whole distribution, not just the fires: a deque of fires only can
@@ -828,11 +846,8 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         delta = float(rpe) - 0.5    # center к 0; range ≈ [-0.5, +0.5]
         chem = self.loop.state.chem
         # (a) 5HT axis nudge — clipped к chem corridor.
-        try:
-            new_5ht = float(chem[1]) + self.dialog_rpe_5ht_gain * delta
-            chem[1] = max(0.05, min(1.45, new_5ht))
-        except Exception:
-            swallowed()
+        new_5ht = float(chem[1]) + self.dialog_rpe_5ht_gain * delta
+        chem[1] = max(0.05, min(1.45, new_5ht))
         # (b) LTP/LTD on tracked chain snaps. Weight floor at 0; eviction
         # naturally picks lowest-weight first, so persistently-missed snaps
         # fade out completely without explicit deletion.
@@ -845,13 +860,10 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # (c) NE bump → hub-волна activates. Magnitude (not sign) drives
         # arousal: both positive surprise and disappointment are «something
         # I didn't predict». LocusCoeruleus.trigger handles clamping.
-        try:
-            self.substrate.locus_coeruleus.trigger(
-                chem, abs(delta), gain=self.dialog_rpe_ne_gain,
-                source="dialog", ts=self.loop.ts,
-            )
-        except Exception:
-            swallowed()
+        self.substrate.locus_coeruleus.trigger(
+            chem, abs(delta), gain=self.dialog_rpe_ne_gain,
+            source="dialog", ts=self.loop.ts,
+        )
         # (d) Agency — was the user's move PREDICTED? Refined from echo-of-reply
         # only: a move is anticipated either by the substrate's last reply (the
         # user picked it up) OR by the thread's own drift (a new-but-IN-STREAM
@@ -1037,81 +1049,6 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         over probe / stuck / finding / retrospection so the user tunes frequency."""
         return 1.5 - float(getattr(self, "proactive_cadence", 0.5))
 
-    def consume_streaming(self, n_steps: int = 1) -> int:
-        """V1-style streaming advance — lightweight (без Langevin/DMN/LLM).
-
-        Каждый step:
-          - StreamingPhaseAdapter.tick() → next phase vector
-          - Body phases blended towards stream (slerp на круге)
-          - loop.ts advances by streaming_dt → timewaves get distinct phases
-          - On at_peak(): snapshot к PhaseMemory (kind=word, text=word) +
-            Hebbian boost на couplings W + phase K
-
-        Returns count of word snapshots created. Background auto-tick polls
-        this every interval; UI/ingest_book может drain manually.
-        """
-        import numpy as _np
-        if n_steps <= 0:
-            return 0
-        snaps_created = 0
-        blend = float(self.streaming_body_blend)
-        lr = float(self.streaming_hebbian_lr)
-        n_body = self.loop.state.body.shape[0]
-        for _ in range(n_steps):
-            if not self.streaming_adapter.has_pending():
-                break
-            try:
-                text_phases = self.streaming_adapter.tick()
-            except Exception:
-                break
-            # Blend body towards text rhythm (slerp на (cos, sin) basis)
-            if text_phases.shape[0] >= n_body and 0 < blend <= 1:
-                body = self.loop.state.body
-                tx = (1 - blend) * _np.cos(body) + blend * _np.cos(text_phases[:n_body])
-                ty = (1 - blend) * _np.sin(body) + blend * _np.sin(text_phases[:n_body])
-                self.loop.state.body = _np.arctan2(ty, tx) % (2 * _np.pi)
-            # Advance time so timewaves + memory ts have distinct values
-            self.loop.ts += self.streaming_dt
-            self.substrate.timewaves.step(self.streaming_dt)
-            # At peak — snapshot + Hebbian boost (word's phase max-expressed)
-            if self.streaming_adapter.at_peak():
-                word = self.streaming_adapter.current_word or ""
-                tw_phases = self.substrate.timewaves.phases()
-                combined = _np.concatenate([self.loop.state.body, tw_phases])
-                try:
-                    self.substrate.phase_memory.add(
-                        combined, ts=float(self.loop.ts),
-                        context={
-                            "text": word,
-                            "source": "stream",
-                            "kind": "word",
-                        },
-                    )
-                    snaps_created += 1
-                except Exception:
-                    swallowed()
-                if lr > 0:
-                    # Asymmetric coupling — streaming-text Hebbian scaled by
-                    # substrate's pattern health (см. _current_pattern_health).
-                    _stream_health = self._current_pattern_health()
-                    _effective_lr = lr * _stream_health
-                    units = self.loop.state.units
-                    if _np.isfinite(_np.linalg.norm(units)):
-                        from core.state_vector import CHEM_AXES
-                        _baseline = _np.zeros(units.shape[0])
-                        _baseline[:len(CHEM_AXES)] = 0.5
-                        self.substrate.couplings.hebbian_update(
-                            units, lr=_effective_lr, baseline=_baseline,
-                        )
-                        _np.clip(
-                            self.substrate.couplings.w, -1.0, 1.0,
-                            out=self.substrate.couplings.w,
-                        )
-                    self.substrate.phase_dynamics.hebbian_update(
-                        self.loop.state.body, lr=_effective_lr,
-                    )
-        return snaps_created
-
     def tick(self, n: int = 1) -> None:
         """Run N integrated ticks (predict + step + Generator + DMN)."""
         for _ in range(n):
@@ -1122,8 +1059,15 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # interval), so this resync no longer corrects a 0.25× drift — it just
             # keeps the carriers phase-true. No-op when sync_to_now is off (tests
             # advance time via step()).
+            self.substrate.timewaves.resync_to_wall_clock()
+
+            # ⊙ ШКАЛА КОНУСА НАБИРАЕТСЯ В СВОЁМ ТАКТЕ. Считалась она при ВЫЗОВЕ (`_cone_q`), а
+            # зовут её снапшот UI и речь — то есть шкала отражала бы частоту ОПРОСА, а не жизнь
+            # субстрата (принцип окна: процесс не воспринимает колебание короче своей выборки).
             try:
-                self.substrate.timewaves.resync_to_wall_clock()
+                from core.projections import q_factor as _qf_tick
+                self._cone_seen.append(float(_qf_tick(
+                    self.substrate.posteriors, body_phases=self.loop.state.body)))
             except Exception:
                 swallowed()
 
@@ -1144,28 +1088,19 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # at midnight automatic.
             if (self.loop.tick_count
                     % self._daily_chem_sample_every_n_ticks == 0):
-                try:
-                    self._sample_daily_chem()
-                except Exception:
-                    swallowed()
+                self._sample_daily_chem()
             # Capacity forecast (observe-only) — anticipatory overload warning
             # over the user's capacity contours. Self-gated to a coarse interval;
             # emits a capacity_forecast event, takes no action (reactive path
             # stays). См. process/capacity_forecast.py.
-            try:
-                from process.capacity_forecast import maybe_forecast_capacity
-                maybe_forecast_capacity(self)
-            except Exception:
-                swallowed()
+            from process.capacity_forecast import maybe_forecast_capacity
+            maybe_forecast_capacity(self)
             # Fragility index (observe-only) — critical-slowing-down early warning
             # (rising autocorrelation + variance, coordinated across chem axes).
             # The «how brittle right now» third observable beside balance +
             # trajectory. Self-gated, emits a `fragility` signal, no action.
-            try:
-                from process.fragility import maybe_assess_fragility
-                maybe_assess_fragility(self)
-            except Exception:
-                swallowed()
+            from process.fragility import maybe_assess_fragility
+            maybe_assess_fragility(self)
             # Layer 3 valence bias modulation от goals state (paradigm
             # decision #3 V1 goal/task port — substrate's autonomous mood
             # drifts с backlog pressure / deadline urgency / recent lifts).
@@ -1173,18 +1108,12 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # walking N tasks every tick wasteful.
             if (self.loop.tick_count
                     % self._goal_mood_recompute_every_n_ticks == 0):
-                try:
-                    self._update_goal_mood_modulation()
-                except Exception:
-                    swallowed()
+                self._update_goal_mood_modulation()
             # End-of-day satisfaction check — fires once per local day in
             # evening hours if enough goals resolved AND substrate не
             # frustrated. Direct positive valence absorb.
-            try:
-                from process.goals import maybe_end_of_day_satisfaction
-                maybe_end_of_day_satisfaction(self)
-            except Exception:
-                swallowed()
+            from process.goals import maybe_end_of_day_satisfaction
+            maybe_end_of_day_satisfaction(self)
             # User just arrived (a presence sign, before they typed) — after a real
             # absence the substrate may GREET first, like looking up when someone walks
             # in. One-shot; neglect is still high here, so maybe_probe's reach-out
@@ -1201,30 +1130,21 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # Proactive FIND — while the user is here, if an autonomous thought resonates
             # with one of their goals, the substrate shares it (the positive mirror of the
             # stuck-voice; presence + cooldown + assertiveness gated inside, bails fast).
-            try:
-                from process.analogy import maybe_voice_finding
-                maybe_voice_finding(self)
-            except Exception:
-                swallowed()
+            from process.analogy import maybe_voice_finding
+            maybe_voice_finding(self)
             # Voice an open QUESTION — a charged gap the substrate couldn't close, now
             # surfaced by state-resonance, asked aloud (process/open_question, #1). The
             # gap came from the wave; the LLM only verbalizes the surfaced one. Gated
             # inside on presence + surfacing + cooldown; tracks dialog-RPE (#2).
-            try:
-                from process.open_question import maybe_voice_question
-                maybe_voice_question(self)
-            except Exception:
-                swallowed()
+            from process.open_question import maybe_voice_question
+            maybe_voice_question(self)
             # Inner voice — the DMN monologue про current_focus (idle; cooldown-gated;
             # silent on the interlocutor / diffuse focus). The focus gates WHAT it's about
             # — closes focus→awareness: you can't think about everything at once.
-            try:
-                from process.inner_voice import maybe_inner_voice
-                # OFF the tick, like the settled thought — the inner voice fires while idle/driving
-                # (silent on the interlocutor), so its blocking LLM call must not stall the loop.
-                self._voice_async(lambda: maybe_inner_voice(self))
-            except Exception:
-                swallowed()
+            from process.inner_voice import maybe_inner_voice
+            # OFF the tick, like the settled thought — the inner voice fires while idle/driving
+            # (silent on the interlocutor), so its blocking LLM call must not stall the loop.
+            self._voice_async(lambda: maybe_inner_voice(self))
             # Self-goal loop (process/self_goals) — substrate sets + resolves
             # its OWN goals from character-weighted drives. Resolve first
             # (close yesterday's), then maybe set a new one. Internal
@@ -1283,143 +1203,137 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # substrate.timewaves; input slots already set by adapter callers
             # (chat→text slot via _cortical_text_adapter, audio→audio slot
             # by Phase D). Step() advances N=64 phase field + STDP plasticity.
-            try:
-                import numpy as _np_ck
-                n_input = self.substrate.cortical_resonator.n_input_channels
-                tw_phases = self.substrate.timewaves.phases()
-                self._cortical_channels[n_input:n_input + tw_phases.shape[0]] = (
-                    tw_phases % (2 * _np_ck.pi)
+            # ⊗⊗ СТОРОЖ НА 130 СТРОК СНЯТ 08-10. Он прятал ВЕСЬ такт коры — часы, тело,
+                # belief, сонный гейт, точность каналов — и пометка «resonator failure isolated» означала
+                # «кора могла молча не тикать всю сессию». Всё внутри — наше.
+            import numpy as _np_ck
+            n_input = self.substrate.cortical_resonator.n_input_channels
+            tw_phases = self.substrate.timewaves.phases()
+            self._cortical_channels[n_input:n_input + tw_phases.shape[0]] = (
+                tw_phases % (2 * _np_ck.pi)
+            )
+            # Body → cortex: the physiological rhythm (breath/hr/typing) drives
+            # the body channels so the cortex PERCEIVES the body — phonemic input
+            # + body + time meet in the one N=64 resonator. Reads the body as of
+            # TICK START (loop.tick runs below), which is what keeps the organ
+            # update parallel rather than order-dependent.
+            # The way BACK (cortex → body) is the divergence guard below:
+            # wave_observer measures coherence ON the cortical phases, and
+            # converge_reason turns a sustained low into a Kuramoto pull. That is
+            # a slow, substrate-relative link. The old per-tick `_apply_cortical_tone`
+            # (ΔK ∝ the field's coherence drift) was cut 2026-07-19 — measured, its
+            # dR was the 64-unit field's per-step JITTER (lag-1 autocorr −0.5,
+            # signed/|d| ≈ 0.01, unchanged by real input), so it random-walked body K
+            # while labelling the sign «engagement / openness». A continuous, HONEST
+            # cortex→body coupling is an open question, not a solved one.
+            _bs, _be = self.CORTICAL_BODY_SLOTS
+            _body = _np_ck.asarray(self.loop.state.body, dtype=float)
+            _n_body = min(_be - _bs, _body.shape[0])
+            if _n_body > 0:
+                self._cortical_channels[_bs:_bs + _n_body] = (
+                    _body[:_n_body] % (2 * _np_ck.pi)
                 )
-                # Body → cortex: the physiological rhythm (breath/hr/typing) drives
-                # the body channels so the cortex PERCEIVES the body — phonemic input
-                # + body + time meet in the one N=64 resonator. Reads the body as of
-                # TICK START (loop.tick runs below), which is what keeps the organ
-                # update parallel rather than order-dependent.
-                # The way BACK (cortex → body) is the divergence guard below:
-                # wave_observer measures coherence ON the cortical phases, and
-                # converge_reason turns a sustained low into a Kuramoto pull. That is
-                # a slow, substrate-relative link. The old per-tick `_apply_cortical_tone`
-                # (ΔK ∝ the field's coherence drift) was cut 2026-07-19 — measured, its
-                # dR was the 64-unit field's per-step JITTER (lag-1 autocorr −0.5,
-                # signed/|d| ≈ 0.01, unchanged by real input), so it random-walked body K
-                # while labelling the sign «engagement / openness». A continuous, HONEST
-                # cortex→body coupling is an open question, not a solved one.
-                _bs, _be = self.CORTICAL_BODY_SLOTS
-                _body = _np_ck.asarray(self.loop.state.body, dtype=float)
-                _n_body = min(_be - _bs, _body.shape[0])
-                if _n_body > 0:
-                    self._cortical_channels[_bs:_bs + _n_body] = (
-                        _body[:_n_body] % (2 * _np_ck.pi)
-                    )
-                # belief → cortex: the wave neocortex's HELD PORTRAIT stands in the field the way the
-                # body does — continuously, read at TICK START, not pushed on an event. What is being
-                # held IS a standing state, so it belongs beside breath and hr rather than arriving as
-                # a message. This is the slot the graph's RAG hash used to occupy; that code carried no
-                # distance (two близких nodes → unrelated phases) and measured as ANTI-binding, while
-                # belief's phases track meaning at +0.83. A SUBSET of its oscillators, not a projection
-                # — mixing phases linearly destroys the metric (adapters/phase_belief explains both).
-                try:
-                    from adapters.phase_belief import encode_portrait
-                    _bc = getattr(self.substrate, "belief_core", None)
-                    _hp = _bc.held_portrait() if _bc is not None else None
-                    _els, _ele = self.CORTICAL_BELIEF_SLOTS
-                    self._cortical_channels[_els:_ele] = encode_portrait(
-                        _hp[0] if _hp else None, _ele - _els)
-                except Exception:
-                    swallowed()
-                # SLEEP GATE (sensory relay, chunk 2) — thalamic relay cells pass input in TONIC mode
-                # while depolarised by the arousal tone, and fall to BURST (sensory input dimmed) as it
-                # withdraws in sleep. That tone is the circadian rhythm the substrate ALREADY runs (timewaves:
-                # NE-arousal peaks midday, GABA quiets ~11pm; REM itself fires on the night phase) OR a live
-                # arousal that keeps it awake (a real jolt / interaction). Deep night AND calm → burst, the
-                # eyes/ears dim, so REM stops being perceptually identical to waking; day OR arousal → tonic.
-                # Carried onto the SENSORY channels only (phonemic/visual/chroma) — body/time keep driving,
-                # which is exactly how dreams run on internal activity while the senses are gated. Not a new
-                # rhythm invented: the existing circadian tone reaching the gate where the thalamus applies it.
-                _circ = float((1.0 - _np_ck.cos(float(tw_phases[0]))) / 2.0)      # noon→1 tonic, midnight→0 burst
-                _ne_ar = min(1.0, abs(float(self.loop.state.chem[2]) - 0.5) * 2.0)  # arousal keeps it awake
-                self._relay_wake = _wake = max(_circ, _ne_ar)
-                # TOP-DOWN readiness (chunk 5, Feldman-Friston) — attention RAISES precision on the channel
-                # it EXPECTS input on, so the expected is not dimmed by the repetition-suppression floor
-                # («жду важное на этом канале → готов, не дремлю»). The expectation is not invented — it is
-                # what the substrate already predicts: current_focus (the one object of awareness) says a
-                # conversation → readiness on hearing; a KNOWN route (route_expect) → readiness on vision,
-                # by how well the route is known (_route_familiarity). This is the bottom-up-dim ⊕ top-down-
-                # lift pair the relay needed — suppression pulls the routine down, expectation lifts the awaited.
-                _ready: dict = {}
-                try:
-                    _foc = self.current_focus()
-                    if _foc == "собеседник":
-                        from core.suppression_posterior import MOSTLY_SATURATED
-                        _ready["phonemic"] = MOSTLY_SATURATED          # waiting to hear the interlocutor
-                    # ⊙ …off the STRETCH, not the place. This read was `_route_familiarity`, which is
-                    # exactly 0.000 — measured over 23 laps, a place recognises itself 0% of the time
-                    # (self-similarity 0.242 against a bar of 0.88), so visual readiness never once
-                    # lifted in the whole history of this code. The stretch is re-recognised 94-100%
-                    # and its successor is named right 100% of the time at one and two steps, so
-                    # «жду знакомое → канал готов» finally has something to be sure about.
-                    if getattr(self, "_stretch_expect", None) is not None:
-                        _ready["visual"] = float(getattr(self, "_stretch_expect_conf", 0.0))
-                except Exception:
-                    swallowed()
-                # precision = wake × max(bottom-up attention, top-down readiness). Chroma shares vision.
-                _att = self._relay_attention
-                for _s, _e, _mod in (
-                    (*self.CORTICAL_PHONEMIC_SLOTS, "phonemic"),
-                    (*self.CORTICAL_VISUAL_SLOTS, "visual"),
-                    (*self.CORTICAL_CHROMATIC_SLOTS, "visual"),
-                ):
-                    self._channel_precision[_s:_e] = _wake * max(
-                        float(_att.get(_mod, 1.0)), float(_ready.get(_mod, 0.0)))
-                # ⊙⊙⊙ ONE FIELD — tell the settle how strongly THINKING is holding the mind right now,
-                # so a percept and a thought compete instead of living in separate organs (belief_core
-                # §6-7). The value is not invented: it is the strongest hold weight in the substrate's
-                # own belief working window («что сейчас в голове»), which already decays on its own —
-                # a thought that has let go stops blocking anything without a release rule.
-                # РЕЛАКСАЦИЯ, а не усталость (Igor 07-27): возмущение держится, пока его держит внешнее
-                # давление — слова, кадры; давление ослабло, и поле отпускает само. Удержание стекало
-                # только когда окно РАБОТАЕТ (пришёл вход), а не по времени, поэтому одна отпущенная
-                # мысль ослепляла восприятие НАВСЕГДА (мерено: MIND_HOLD 1.000 все 40 кадров, личностей
-                # 16 → 3). Ничего нового не пишется — пустая аккреция УЖЕ есть как «на этом такте входа
-                # не было» (см. `see_place`), просто её никто не звал по времени.
-                # ⊘ Счётчик усталости, стоявший здесь до этого, УДАЛЁН: он слабел и когда давление
-                # продолжалось (неверно — пока говорят, мысль держится), и не слабел от того, что
-                # давление кончилось. Настоящая усталость глобальна и уже есть — это хим и `_relay_wake`.
-                # …и СКОРОСТЬ этой релаксации — не константа (Igor 07-27: «в потоке мысли держатся
-                # хорошо, часа 2, правда не больше»). Давление, держащее мысль, бывает ВНУТРЕННИМ: в
-                # потоке поле подпитывает себя само, и осыпаться портрету незачем. Величина уже есть и
-                # читается как определение — `flow = DA·ACh·near(NE,0.6)·near(5HT,0.6)`, — поэтому
-                # `fray = 1 − flow`: вне потока обычное стекание, в потоке оно останавливается.
-                # ⊙ И потолок «часа два» приходит сам, ничем не заводясь: хим со временем уводит
-                # drive/plasticity из окна потока, flow падает, релаксация возвращается.
-                try:
-                    from core.belief_core import BeliefCore as _BC
-                    from core.projections import _named_state_memberships as _nsm
-                    _flow = float(_nsm(self.loop.state).get("flow", 0.0))
-                    _bc_mind = self.substrate.belief_core
-                    # ⚠ НЕ через fray: он зажат снизу единицей (`max(1.0, fray)` — он про «насколько
-                    # скакнула тема», ≥1), поэтому 1−flow туда просто не доезжает (мерено: кривые
-                    # стекания в потоке, в обычном и в апатии совпадали до третьего знака). Держит
-                    # портрет сам `decay`: базовые 0.85 тянутся к 1.0 по мере потока — в полном потоке
-                    # осыпания нет вовсе.
-                    _bc_mind.accrete_window([], fray=1.0, decay=0.85 + 0.15 * _flow,
-                                            capacity=0, chunk_min=3)
-                    _h = getattr(_bc_mind, "_hold", None) or {}
-                    _BC.MIND_HOLD = max(_h.values()) if _h else 0.0
-                    # ЗНАЧИМОСТЬ МОМЕНТА — метка, по которой НОЧЬ потом решает, кого вытягивать у
-                    # порога. Не новая величина: тот же «из ряда вон», которым субстрат уже решает,
-                    # ляжет ли эпизод. Активное сейчас получает заряд; ночью заряженные ПОГРАНИЧНЫЕ
-                    # выживают, а незаряженный слабый след гибнет, как гиб.
-                    _BC.MOMENT_CHARGE = 1.0 if getattr(self, "_frame_memorable", False) else 0.0
-                except Exception:
-                    swallowed()
-                # The relay's one gate: bottom-up envelope × top-down precision. A channel the
-                # cortex is not trusting right now (a saccade's own visual efference, a dimmed
-                # modality) drives the field weakly even when its raw envelope is loud.
-                self.substrate.cortical_resonator.step(
-                    self._cortical_channels, self._cortical_gain * self._channel_precision)
-            except Exception:
-                swallowed()  # don't break tick chain — resonator failure isolated
+            # belief → cortex: the wave neocortex's HELD PORTRAIT stands in the field the way the
+            # body does — continuously, read at TICK START, not pushed on an event. What is being
+            # held IS a standing state, so it belongs beside breath and hr rather than arriving as
+            # a message. This is the slot the graph's RAG hash used to occupy; that code carried no
+            # distance (two близких nodes → unrelated phases) and measured as ANTI-binding, while
+            # belief's phases track meaning at +0.83. A SUBSET of its oscillators, not a projection
+            # — mixing phases linearly destroys the metric (adapters/phase_belief explains both).
+            # ⊗ СТОРОЖ СНЯТ 08-10: belief → кора — своё к своему, через свой адаптер.
+            from adapters.phase_belief import encode_portrait
+            _bc = getattr(self.substrate, "belief_core", None)
+            _hp = _bc.held_portrait() if _bc is not None else None
+            _els, _ele = self.CORTICAL_BELIEF_SLOTS
+            self._cortical_channels[_els:_ele] = encode_portrait(
+                _hp[0] if _hp else None, _ele - _els)
+            # SLEEP GATE (sensory relay, chunk 2) — thalamic relay cells pass input in TONIC mode
+            # while depolarised by the arousal tone, and fall to BURST (sensory input dimmed) as it
+            # withdraws in sleep. That tone is the circadian rhythm the substrate ALREADY runs (timewaves:
+            # NE-arousal peaks midday, GABA quiets ~11pm; REM itself fires on the night phase) OR a live
+            # arousal that keeps it awake (a real jolt / interaction). Deep night AND calm → burst, the
+            # eyes/ears dim, so REM stops being perceptually identical to waking; day OR arousal → tonic.
+            # Carried onto the SENSORY channels only (phonemic/visual/chroma) — body/time keep driving,
+            # which is exactly how dreams run on internal activity while the senses are gated. Not a new
+            # rhythm invented: the existing circadian tone reaching the gate where the thalamus applies it.
+            _circ = float((1.0 - _np_ck.cos(float(tw_phases[0]))) / 2.0)      # noon→1 tonic, midnight→0 burst
+            _ne_ar = min(1.0, abs(float(self.loop.state.chem[2]) - 0.5) * 2.0)  # arousal keeps it awake
+            self._relay_wake = _wake = max(_circ, _ne_ar)
+            # TOP-DOWN readiness (chunk 5, Feldman-Friston) — attention RAISES precision on the channel
+            # it EXPECTS input on, so the expected is not dimmed by the repetition-suppression floor
+            # («жду важное на этом канале → готов, не дремлю»). The expectation is not invented — it is
+            # what the substrate already predicts: current_focus (the one object of awareness) says a
+            # conversation → readiness on hearing; a KNOWN route (route_expect) → readiness on vision,
+            # by how well the route is known (_route_familiarity). This is the bottom-up-dim ⊕ top-down-
+            # lift pair the relay needed — suppression pulls the routine down, expectation lifts the awaited.
+            _ready: dict = {}
+            # ⊗ СТОРОЖ СНЯТ 08-10: готовность канала считается из своего же фокуса и перегона.
+            _foc = self.current_focus()
+            if _foc == "собеседник":
+                from core.suppression_posterior import MOSTLY_SATURATED
+                _ready["phonemic"] = MOSTLY_SATURATED          # waiting to hear the interlocutor
+            # ⊙ …off the STRETCH, not the place. This read was `_route_familiarity`, which is
+            # exactly 0.000 — measured over 23 laps, a place recognises itself 0% of the time
+            # (self-similarity 0.242 against a bar of 0.88), so visual readiness never once
+            # lifted in the whole history of this code. The stretch is re-recognised 94-100%
+            # and its successor is named right 100% of the time at one and two steps, so
+            # «жду знакомое → канал готов» finally has something to be sure about.
+            if getattr(self, "_stretch_expect", None) is not None:
+                _ready["visual"] = float(getattr(self, "_stretch_expect_conf", 0.0))
+            # precision = wake × max(bottom-up attention, top-down readiness). Chroma shares vision.
+            _att = self._relay_attention
+            for _s, _e, _mod in (
+                (*self.CORTICAL_PHONEMIC_SLOTS, "phonemic"),
+                (*self.CORTICAL_VISUAL_SLOTS, "visual"),
+                (*self.CORTICAL_CHROMATIC_SLOTS, "visual"),
+            ):
+                self._channel_precision[_s:_e] = _wake * max(
+                    float(_att.get(_mod, 1.0)), float(_ready.get(_mod, 0.0)))
+            # ⊙⊙⊙ ONE FIELD — tell the settle how strongly THINKING is holding the mind right now,
+            # so a percept and a thought compete instead of living in separate organs (belief_core
+            # §6-7). The value is not invented: it is the strongest hold weight in the substrate's
+            # own belief working window («что сейчас в голове»), which already decays on its own —
+            # a thought that has let go stops blocking anything without a release rule.
+            # РЕЛАКСАЦИЯ, а не усталость (Igor 07-27): возмущение держится, пока его держит внешнее
+            # давление — слова, кадры; давление ослабло, и поле отпускает само. Удержание стекало
+            # только когда окно РАБОТАЕТ (пришёл вход), а не по времени, поэтому одна отпущенная
+            # мысль ослепляла восприятие НАВСЕГДА (мерено: MIND_HOLD 1.000 все 40 кадров, личностей
+            # 16 → 3). Ничего нового не пишется — пустая аккреция УЖЕ есть как «на этом такте входа
+            # не было» (см. `see_place`), просто её никто не звал по времени.
+            # ⊘ Счётчик усталости, стоявший здесь до этого, УДАЛЁН: он слабел и когда давление
+            # продолжалось (неверно — пока говорят, мысль держится), и не слабел от того, что
+            # давление кончилось. Настоящая усталость глобальна и уже есть — это хим и `_relay_wake`.
+            # …и СКОРОСТЬ этой релаксации — не константа (Igor 07-27: «в потоке мысли держатся
+            # хорошо, часа 2, правда не больше»). Давление, держащее мысль, бывает ВНУТРЕННИМ: в
+            # потоке поле подпитывает себя само, и осыпаться портрету незачем. Величина уже есть и
+            # читается как определение — `flow = DA·ACh·near(NE,0.6)·near(5HT,0.6)`, — поэтому
+            # `fray = 1 − flow`: вне потока обычное стекание, в потоке оно останавливается.
+            # ⊙ И потолок «часа два» приходит сам, ничем не заводясь: хим со временем уводит
+            # drive/plasticity из окна потока, flow падает, релаксация возвращается.
+            # ⊗ СТОРОЖ СНЯТ 08-10: всё здесь НАШЕ (belief ⊕ проекции). Достигнут, не сработал.
+            from core.belief_core import BeliefCore as _BC
+            from core.projections import _named_state_memberships as _nsm
+            _flow = float(_nsm(self.loop.state).get("flow", 0.0))
+            _bc_mind = self.substrate.belief_core
+            # ⚠ НЕ через fray: он зажат снизу единицей (`max(1.0, fray)` — он про «насколько
+            # скакнула тема», ≥1), поэтому 1−flow туда просто не доезжает (мерено: кривые
+            # стекания в потоке, в обычном и в апатии совпадали до третьего знака). Держит
+            # портрет сам `decay`: базовые 0.85 тянутся к 1.0 по мере потока — в полном потоке
+            # осыпания нет вовсе.
+            _bc_mind.accrete_window([], fray=1.0, decay=0.85 + 0.15 * _flow,
+                                    capacity=0, chunk_min=3)
+            _h = getattr(_bc_mind, "_hold", None) or {}
+            _BC.MIND_HOLD = max(_h.values()) if _h else 0.0
+            # ЗНАЧИМОСТЬ МОМЕНТА — метка, по которой НОЧЬ потом решает, кого вытягивать у
+            # порога. Не новая величина: тот же «из ряда вон», которым субстрат уже решает,
+            # ляжет ли эпизод. Активное сейчас получает заряд; ночью заряженные ПОГРАНИЧНЫЕ
+            # выживают, а незаряженный слабый след гибнет, как гиб.
+            _BC.MOMENT_CHARGE = 1.0 if getattr(self, "_frame_memorable", False) else 0.0
+            # The relay's one gate: bottom-up envelope × top-down precision. A channel the
+            # cortex is not trusting right now (a saccade's own visual efference, a dimmed
+            # modality) drives the field weakly even when its raw envelope is loud.
+            self.substrate.cortical_resonator.step(
+                self._cortical_channels, self._cortical_gain * self._channel_precision)
             # dt = the REAL tick interval so model time = wall-clock time (one clock
             # with the timewaves, which already resync to the wall). gamma/sigma are
             # calibrated for this in MainLoop.__init__ (per-real-second invariants).
@@ -1436,52 +1350,49 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # `is_divergence_stuck` (reactive — already low all window) AND
             # `is_divergence_approaching` (anticipatory — coherence trending toward
             # the floor, fire the SAME escape earlier so it doesn't slide there).
-            try:
-                from core.phase_dynamics import converge_reason
-                # Fragility graduates from observe-only → gentle ACTION: when the
-                # critical-slowing-down EWS reads «хрупко» (strong, coordinated),
-                # the substrate's OWN self-recovery fires earlier (not a quieter
-                # voice — feedback_self_recovery_anticipatory). Conservative: only
-                # the strongest band, gentler magnitude.
-                _fr = getattr(self, "_fragility_latest", None)
-                _fragile = bool(_fr and _fr.get("band") == "хрупко")
-                reason = converge_reason(
-                    self.substrate.wave_observer._coh_history,
-                    self.loop.ts, self._last_converge_ts,
-                    self.converge_cooldown_seconds,
-                    fragile=_fragile,
-                )
-                if reason:
-                    # Magnitude ∝ MEASURED severity, not a two-value switch: fragility
-                    # → the EWS index; stuck/approaching → the coherence deficit (how far
-                    # below where the cone should hold). Deeper trouble → stronger pull.
-                    if reason == "fragility":
-                        severity = float((_fr or {}).get("index", 0.0))
-                    else:
-                        _coh = self.substrate.wave_observer._coh_history
-                        severity = (max(0.0, min(1.0, 1.0 - float(_coh[-1])))
-                                    if _coh else 0.5)
-                    self.substrate.phase_dynamics.converge_K(
-                        self.converge_K_gain * severity)
-                    self._last_converge_ts = self.loop.ts
-                    # Record as a substrate self-intervention (sibling of G8
-                    # novelty) so it surfaces in the thinking-stream feed.
-                    # reason = "stuck" (reactive) | "approaching" (anticipatory).
-                    self._record_action("intervention:converge")
-                    self._emit_event("converge", {
-                        "loop_ts": float(self.loop.ts), "reason": reason,
-                        "urgency": 0.0, "source": "substrate",
-                    })
-                    # Stuck WHILE the user is here → the substrate may say «мы застряли»
-                    # (proactive voice during presence; cooldown + assertiveness gated).
-                    if reason == "stuck":
-                        try:
-                            from process.analogy import maybe_voice_stuck
-                            maybe_voice_stuck(self)
-                        except Exception:
-                            swallowed()
-            except Exception:
-                swallowed()
+            from core.phase_dynamics import converge_reason
+            # Fragility graduates from observe-only → gentle ACTION: when the
+            # critical-slowing-down EWS reads «хрупко» (strong, coordinated),
+            # the substrate's OWN self-recovery fires earlier (not a quieter
+            # voice — feedback_self_recovery_anticipatory). Conservative: only
+            # the strongest band, gentler magnitude.
+            _fr = getattr(self, "_fragility_latest", None)
+            _fragile = bool(_fr and _fr.get("band") == "хрупко")
+            reason = converge_reason(
+                self.substrate.wave_observer._coh_history,
+                self.loop.ts, self._last_converge_ts,
+                self.converge_cooldown_seconds,
+                fragile=_fragile,
+            )
+            if reason:
+                # Magnitude ∝ MEASURED severity, not a two-value switch: fragility
+                # → the EWS index; stuck/approaching → the coherence deficit (how far
+                # below where the cone should hold). Deeper trouble → stronger pull.
+                if reason == "fragility":
+                    severity = float((_fr or {}).get("index", 0.0))
+                else:
+                    _coh = self.substrate.wave_observer._coh_history
+                    severity = (max(0.0, min(1.0, 1.0 - float(_coh[-1])))
+                                if _coh else 0.5)
+                self.substrate.phase_dynamics.converge_K(
+                    self.converge_K_gain * severity)
+                self._last_converge_ts = self.loop.ts
+                # Record as a substrate self-intervention (sibling of G8
+                # novelty) so it surfaces in the thinking-stream feed.
+                # reason = "stuck" (reactive) | "approaching" (anticipatory).
+                self._record_action("intervention:converge")
+                self._emit_event("converge", {
+                    "loop_ts": float(self.loop.ts), "reason": reason,
+                    "urgency": 0.0, "source": "substrate",
+                })
+                # Stuck WHILE the user is here → the substrate may say «мы застряли»
+                # (proactive voice during presence; cooldown + assertiveness gated).
+                if reason == "stuck":
+                    try:
+                        from process.analogy import maybe_voice_stuck
+                        maybe_voice_stuck(self)
+                    except Exception:
+                        swallowed()
 
             # Meta → CONTROL — biologically honest closing of the monitor→regulate loop.
             # «по кругу» already routes through converge_K above (it IS is_divergence_stuck);
@@ -1491,15 +1402,12 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # monitors, not just reading it. Soft (0.3×) + the SAME converge cooldown, so it
             # never narrates or thrashes — honest-by-construction holds (it's chem/coupling,
             # not a prompt instruction).
-            try:
-                if (self._thinking_form().get("label") == "расфокус"
-                        and (self.loop.ts - self._last_converge_ts)
-                        > self.converge_cooldown_seconds):
-                    self.substrate.phase_dynamics.converge_K(self.converge_K_gain * 0.3)
-                    self._last_converge_ts = self.loop.ts
-                    self._record_action("intervention:refocus")
-            except Exception:
-                swallowed()
+            if (self._thinking_form().get("label") == "расфокус"
+                    and (self.loop.ts - self._last_converge_ts)
+                    > self.converge_cooldown_seconds):
+                self.substrate.phase_dynamics.converge_K(self.converge_K_gain * 0.3)
+                self._last_converge_ts = self.loop.ts
+                self._record_action("intervention:refocus")
 
             # Layer 3 active disruption retired в c.6 — subtractive paradigm
             # makes attractor structurally hard к form (state denoises к
@@ -1697,15 +1605,12 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 [float(v) for v in self.loop.state.chem],
             ))
             # Cortical-ring circular-mean phase для PLV pairs (b.3).
-            try:
-                _cph = self.substrate.cortical_resonator.phases
-                if _cph.size:
-                    _mean_ph = float(
-                        _np.angle(_np.mean(_np.exp(1j * _cph)))
-                    )
-                    self._cortical_mean_phase_buffer.append(_mean_ph)
-            except Exception:
-                swallowed()
+            _cph = self.substrate.cortical_resonator.phases
+            if _cph.size:
+                _mean_ph = float(
+                    _np.angle(_np.mean(_np.exp(1j * _cph)))
+                )
+                self._cortical_mean_phase_buffer.append(_mean_ph)
 
             # Event history cold tier — `_emitted_events` is the single store, so
             # on eviction fold each category into per-day cold summaries (own-week
@@ -1742,10 +1647,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # negative outlier, LC fires preemptively. Substrate recognizes
             # recurring bad patterns BEFORE acting (Igor 2026-05-28 close к
             # «event → consequence vector → future feedback» loop).
-            try:
-                self._check_prospective_outcome_rpe()
-            except Exception:
-                swallowed()
+            self._check_prospective_outcome_rpe()
 
             # Periodic spontaneous recall check — emit event if fires.
             # Avoids frontend 2s polling. Cadence ~2s at 5Hz tick rate
@@ -1791,20 +1693,17 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # question: the substrate's own thought dozrela (Igor 2026-07-17 — сообщение только ТОЛКАЕТ; осело
             # = скорость упала). The SAME settle edge drives dialogue (pushed → settled) and rest (drift →
             # settled). Emit the ИТОГ (what the settled portrait carries) — the mind's «закончил мысль».
-            try:
-                _settled = self._detect_settling()
-                if _settled:                            # the settle EDGE is the event; ИТОГ is its content (may be empty on a cold core)
-                    self._emit_event("settled", _settled)
-                    self._record_s1("settled")
-                    if _settled.get("itog"):            # keep a short TRAIL of settled thoughts — the «ход мыслей» for the panel
-                        _tr = getattr(self, "_thought_trail", None) or []
-                        _tr.append({"itog": list(_settled["itog"])[:5], "t": int(self.loop.tick_count)})
-                        self._thought_trail = _tr[-6:]
-                    # OFF the tick — the LLM round-trip must not stall driving (`_voice_async`).
-                    # One mouth: name a fresh metawell (rare) THEN voice the thought, in one thread.
-                    self._voice_async(lambda: self._on_settle_voice(_settled))
-            except Exception:
-                swallowed()
+            _settled = self._detect_settling()
+            if _settled:                            # the settle EDGE is the event; ИТОГ is its content (may be empty on a cold core)
+                self._emit_event("settled", _settled)
+                self._record_s1("settled")
+                if _settled.get("itog"):            # keep a short TRAIL of settled thoughts — the «ход мыслей» for the panel
+                    _tr = getattr(self, "_thought_trail", None) or []
+                    _tr.append({"itog": list(_settled["itog"])[:5], "t": int(self.loop.tick_count)})
+                    self._thought_trail = _tr[-6:]
+                # OFF the tick — the LLM round-trip must not stall driving (`_voice_async`).
+                # One mouth: name a fresh metawell (rare) THEN voice the thought, in one thread.
+                self._voice_async(lambda: self._on_settle_voice(_settled))
 
             # Mood-recovery + time-keyed recall теперь ride на autonomic
             # urge dispatch (process.autonomic) — chem state decides when
@@ -1987,32 +1886,11 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                         self.teach_object_consequence(_ca)
                     except Exception:
                         swallowed()
-            # Show-and-tell grounding — «это X» while the eye watches names the tracked object on the
-            # WAVE feature (no DINOv2); next frames read it as «X» in the hierarchy. Vision learns words
-            # the way the rest does — told, while seeing. Isolated: only fires on «это …» with a live stream.
-            _vs = getattr(self, "_video_stream", None)
-            if _vs is not None:
-                import re as _re
-                _t = text.strip()
-                _nm = _re.match(r"^\s*это\s+(.+)$", _t, _re.IGNORECASE)
-                if _nm:
-                    _word = _nm.group(1).strip(" .!?\"'»«")[:40]
-                    if _word:
-                        try:
-                            _vs.name_object(_word)
-                        except Exception:
-                            swallowed()
-                # PROPERTY grounding — «цвет серый» / «поверхность пушистая» teach ONE facet by name
-                # (one word ↔ one facet keeps the property belief separable), the show-and-tell «какое оно».
-                _cm = _re.match(r"^\s*цвет[а-я]*\s+(.+)$", _t, _re.IGNORECASE)
-                _tm = _re.match(r"^\s*(?:поверхност[а-я]*|текстур[а-я]*|на ощупь)\s+(.+)$", _t, _re.IGNORECASE)
-                try:
-                    if _cm:
-                        _vs.learn_object_properties(colour=_cm.group(1).strip(" .!?\"'»«")[:40])
-                    elif _tm:
-                        _vs.learn_object_properties(texture=_tm.group(1).strip(" .!?\"'»«")[:40])
-                except Exception:
-                    swallowed()
+            # ⊗⊗⊗⊗ ПОКАЗ-И-НАЗЫВАНИЕ («это X» · «цвет серый» · «поверхность пушистая») СНЕСЁН
+            # 08-27 вместе с лицевым этажом вещи: он учил ФОРМУ, ЦВЕТ и ФАКТУРУ, вынутые из масок Ψ,
+            # а масок нет с того же дня. `name_object` при этом кидал NameError (четыре функции
+            # сплавления в модуле не определены) — и крючок глотал его молча, то есть на «это кошка»
+            # субстрат отвечал согласием и не учил НИЧЕГО.
             # User push = a force: surprise vs expectation rattles the chemistry
             # (perturb_chem ∝ surprise), then it resettles by its own dynamics.
             self._absorb_input_surprise(text)
@@ -2021,23 +1899,20 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # resonates with (valence = the re-fired emotion, intensity → arousal).
             # «мне страшно» re-fires fear, not just a surprise-reaction. Overrides the
             # appraisal's ΔF-valence when something charged resonates; else leaves it.
-            try:
-                import numpy as _np
-                adapter = getattr(self, "_resonance_text_adapter", None)
-                if adapter is None:
-                    from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
-                    adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM, projection_seed=42)
-                    self._resonance_text_adapter = adapter
-                tp = _np.asarray(adapter.encode(text, self.text_encoder), dtype=float) % (2 * _np.pi)
-                ev_val, ev_int = self._evoked_affect(tp)
-                if ev_int > 0.0:
-                    self.loop._pending_felt_valence = float(ev_val)
-                    from core.appraisal import arousal_offsets
-                    ne, ach = arousal_offsets(ev_int)
-                    self.loop.state.chem[2] = float(_np.clip(self.loop.state.chem[2] + ne, 0.05, 1.45))
-                    self.loop.state.chem[3] = float(_np.clip(self.loop.state.chem[3] + ach, 0.05, 1.45))
-            except Exception:
-                swallowed()
+            import numpy as _np
+            adapter = getattr(self, "_resonance_text_adapter", None)
+            if adapter is None:
+                from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
+                adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM, projection_seed=42)
+                self._resonance_text_adapter = adapter
+            tp = _np.asarray(adapter.encode(text, self.text_encoder), dtype=float) % (2 * _np.pi)
+            ev_val, ev_int = self._evoked_affect(tp)
+            if ev_int > 0.0:
+                self.loop._pending_felt_valence = float(ev_val)
+                from core.appraisal import arousal_offsets
+                ne, ach = arousal_offsets(ev_int)
+                self.loop.state.chem[2] = float(_np.clip(self.loop.state.chem[2] + ne, 0.05, 1.45))
+                self.loop.state.chem[3] = float(_np.clip(self.loop.state.chem[3] + ach, 0.05, 1.45))
         if getattr(self, "chat_push_mode", False) and text and not wave_only:
             # PUSH-mode (Igor 2026-07-17 «чат толчок») — the message PERTURBS the wave (the surprise + evoked
             # affect above already pushed it); we do NOT synthesise a reply here. Tick a few so the
@@ -2063,27 +1938,21 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # THIS turn, voice it in the SAME reply as a [возник вопрос] block — the question arose in
         # the wave and passes straight to the LLM (Igor 2026-06-16). Young substrate → more open
         # gaps → more questions; mature → rarely. Cooldown keeps it punctuating, not peppering.
-        try:
-            from process.open_question import maybe_note_gap, voice_fresh_question
-            _qid = maybe_note_gap(self, text)
-            if _qid is not None and _qid >= 0:
-                _q = voice_fresh_question(self, _qid)
-                if _q and result and isinstance(result[0], str):
-                    result = (result[0] + f"\n\n[возник вопрос] {_q}",) + tuple(result[1:])
-        except Exception:
-            swallowed()
+        from process.open_question import maybe_note_gap, voice_fresh_question
+        _qid = maybe_note_gap(self, text)
+        if _qid is not None and _qid >= 0:
+            _q = voice_fresh_question(self, _qid)
+            if _q and result and isinstance(result[0], str):
+                result = (result[0] + f"\n\n[возник вопрос] {_q}",) + tuple(result[1:])
         # Also absorb substrate's own response — both sides of dialogue feed
         # the basis. response = result[0].
-        try:
-            response_text = result[0]
-            if isinstance(response_text, str) and response_text:
-                self.char_encoder.absorb(response_text)
-                # …and the substrate HEARS ITSELF: its own turn moves the thread's expectation, so the
-                # user's next reply is judged against a conversation the substrate actually took part in
-                # (it used to be surprised by an answer to its own question). Closes the dialogue loop.
-                self._absorb_own_utterance(response_text)
-        except Exception:
-            swallowed()
+        response_text = result[0]
+        if isinstance(response_text, str) and response_text:
+            self.char_encoder.absorb(response_text)
+            # …and the substrate HEARS ITSELF: its own turn moves the thread's expectation, so the
+            # user's next reply is judged against a conversation the substrate actually took part in
+            # (it used to be surprised by an answer to its own question). Closes the dialogue loop.
+            self._absorb_own_utterance(response_text)
         return result
 
     def _expand_keys(self, key, _depth: int = 0) -> list:
@@ -2225,10 +2094,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             return                                   # the mouth is busy — one voice at a time
 
         def _run():
-            try:
-                fn()
-            except Exception:
-                swallowed()
+            fn()
         th = _th.Thread(target=_run, daemon=True)
         self._voice_thread = th
         th.start()
@@ -2404,20 +2270,14 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # Listening-turn tap — while the user SPEAKS, recall-class events
         # accumulate into the turn buffer (the reply verbalizes them at the
         # silence boundary). One tap at the one event funnel.
-        try:
-            from process.listen_reply import maybe_buffer_event
-            maybe_buffer_event(self, kind, evt)
-        except Exception:
-            swallowed()
+        from process.listen_reply import maybe_buffer_event
+        maybe_buffer_event(self, kind, evt)
         # Buffer real events for history — the change-log + emission feed query
         # this. Telemetry (см. _TELEMETRY_KINDS) is live-SSE-only: persisting its
         # 5 Hz churn would evict the rare real voice from the 100-event cap. SSE
         # delivery below is transient (live subscribers only). Bounded; oldest drop.
         if kind not in _TELEMETRY_KINDS:
-            try:
-                self._emitted_events.append(evt)
-            except Exception:
-                swallowed()
+            self._emitted_events.append(evt)
         for q in list(self._event_subscribers):
             try:
                 q.put_nowait(evt)
@@ -2474,18 +2334,12 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         scout/pump/think). НЕ зови из autonomic drives: их occupancy уже
         считает _record_llm_span на gateway; этот счётчик кормит
         capacity_pressure cogload — метрику нагрузки ПОЛЬЗОВАТЕЛЯ."""
-        try:
-            self.cognition_load.record_system2(self.loop.ts, kind)
-        except Exception:
-            swallowed()
+        self.cognition_load.record_system2(self.loop.ts, kind)
 
     def _record_llm_span(self, seconds: float) -> None:
         """Gateway sink — wall-duration одного LLM-вызова (любого: chat,
         autonomic probe, think-итерация) → busy-fraction system2_pressure."""
-        try:
-            self.cognition_load.record_llm_span(self.loop.ts, seconds)
-        except Exception:
-            swallowed()
+        self.cognition_load.record_llm_span(self.loop.ts, seconds)
 
     def _llm_busy(self) -> bool:
         """Live LLM-budget check для converge-циклов (scout/pump) — тот же
@@ -2505,6 +2359,25 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 self.loop.ts, energy=min(e, proj))
         except Exception:
             return False
+
+    def _cone_q(self) -> float:
+        """ОСТРОТА КОНУСА — где `q_factor` стоит ОТНОСИТЕЛЬНО своего обычного, ∈ [0, 1].
+
+        Абсолютный q остаётся публиковаться как метрика («сколько субстрат вообще знает»);
+        сюда же смотрят речь (`substrate_llm_params`) и оба конуса UI, которым нужна не эрудиция,
+        а СОБРАННОСТЬ момента. Пока история короче окна прогрева — отдаётся сырой q, чтобы холодный
+        субстрат не изображал уверенность."""
+        from core.projections import q_factor as _qf
+        q = float(_qf(self.substrate.posteriors, body_phases=self.loop.state.body))
+        seen = self._cone_seen                 # НАБИРАЕТ её тик, а не этот вызов
+        if len(seen) < 64:
+            return q
+        import numpy as _np
+        a = _np.fromiter(seen, dtype=float)
+        m, sd = float(a.mean()), float(a.std())
+        if sd < 1e-9:
+            return 0.5                       # величина не движется — конус посередине, не с краю
+        return float(min(1.0, max(0.0, 0.5 + (q - m) / (2.0 * 2.0 * sd))))
 
     def _current_pattern_health(self) -> float:
         """Asymmetric coupling helper — Hebbian lr × pattern_health_score.
@@ -2804,15 +2677,6 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         import datetime as _dt
         return _dt.datetime.now().hour
 
-    def _precision_dict(self) -> dict:
-        """Per-axis precision ∈ [0, 1] (narrow posterior CI = high) — the
-        input the precision_map anchors weight against (Phase 3c).
-        """
-        return {
-            name: posterior_confidence(p)
-            for name, p in self.substrate.posteriors.items()
-        }
-
     def _current_sync_regime(self) -> str:
         """sync_regime UI label derived live от smoothed named_state — no
         cached attribute, no SSE watcher. Inherits UI hysteresis от
@@ -2851,15 +2715,12 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             "sync_regime": str(self._current_sync_regime()),
             "pattern_health": float(self._current_pattern_health()),
         }
-        try:
-            import numpy as _np
-            arr = _np.asarray(
-                self._current_phase_signature(), dtype=float,
-            )
-            if arr.size > 0:
-                out["phases_at_creation"] = [float(v) for v in arr]
-        except Exception:
-            swallowed()
+        import numpy as _np
+        arr = _np.asarray(
+            self._current_phase_signature(), dtype=float,
+        )
+        if arr.size > 0:
+            out["phases_at_creation"] = [float(v) for v in arr]
         return out
 
     def route_chat_intent(self, text: str) -> dict[str, Any]:

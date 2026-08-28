@@ -57,11 +57,10 @@ def main():
             for _b, _n in _KINDS.items():
                 if int(kinds or 0) & _b:
                     hits[_n] += 1
-        kw = dict(depth=world.depth, semantic=world.semantic, nav=float(world.nav_hint()),
+        kw = dict(nav=float(world.nav_hint()),
                   depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
-                  crash_kinds=kinds, g_lat=float(getattr(world, "g_lat", 0.0)),
-                  g_lon=float(getattr(world, "g_lon", 0.0)),
-                  skip_recall=True, dt=0.06, thin=(i % 3 != 0))
+                  crash_kinds=kinds, dt=0.06,
+                  frame_right=world.render_right())
         tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in accepts})
         m = tr.get("motor") or {}
         steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))

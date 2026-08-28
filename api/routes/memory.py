@@ -376,8 +376,8 @@ def api_thinking_stream():
         for snap in reversed(snaps):
             ctx = snap.context or {}
             src = str(ctx.get("source", ""))
-            if src in ("", "stream"):
-                continue  # streaming words too noisy
+            if not src:
+                continue
             text = (ctx.get("text") or "").strip()
             if not text or text in book_seen:
                 continue

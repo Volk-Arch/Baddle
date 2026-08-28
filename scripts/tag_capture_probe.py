@@ -24,7 +24,7 @@ Behavioral tagging (Frey & Morris 1997 → Moncada 2015): слабый след 
 Y» не расходится — тракт `_ground_consequence` живой только на живом заезде. Сильным событием здесь
 берётся собственный вердикт субстрата «из ряда вон», а не выдуманный порог.
 
-Needs media/carla_drive_route (честный заезд рулём). Run:
+Needs media/carla_full (честный заезд рулём). Run:
   PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/tag_capture_probe.py
 """
 import os
@@ -39,7 +39,7 @@ import numpy as np  # noqa: E402
 
 from process.carla_host import nearness  # noqa: E402
 
-DATA = os.path.join(_ROOT, "media", "carla_drive_route")
+DATA = os.path.join(_ROOT, "media", "carla_full")
 N = int(os.environ.get("TAG_N", 400))
 W = int(os.environ.get("TAG_W", 8))          # окно «рядом», в кадрах (≈1.5 с на 5.5 Гц)
 
@@ -91,7 +91,7 @@ def main():
     prev, strong = 0, []
     for i in range(n):
         _spy_break.i = i
-        rt.feed_video_frame(np.asarray(frames[i], dtype=float), depth=nearness(depths[i]))
+        rt.feed_video_frame(np.asarray(frames[i], dtype=float))
         if getattr(rt, "_frame_memorable", False):
             strong.append(i)                 # собственный вердикт субстрата «из ряда вон»
         now = len(_episodes(rt))

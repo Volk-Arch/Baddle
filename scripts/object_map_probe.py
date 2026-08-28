@@ -58,9 +58,9 @@ def scan_obs(frames, depths, poses):
         dep = np.asarray(depths[i], dtype=float)
         ex, ey, yaw = float(poses[i, 0]), float(poses[i, 1]), float(poses[i, 2])
 
-        def foveate(crop):
+        def foveate(frame, gaze):
             try:
-                return None, 0.0, eye._visual_features(crop)
+                return None, 0.0, eye._visual_features(frame, gaze)
             except Exception:
                 return None, 0.0, None
         try:

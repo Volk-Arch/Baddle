@@ -153,7 +153,7 @@ P3) → bottom-up пересборка (кортикальный вход теч
 - **Кристаллизация (07-17: из ВОЛНЫ, не графа):** часто-АКТИВНЫЙ в held концепт накапливает durable-вес
   (held-activity); ночью (REM) веса ослабевают (гомеостаз, Tononi) → часто-переживаемое кристаллизуется в
   резидентное self-ядро `belief_core` (`consolidate_wave_resident`), редкое atrophy. belief узнаёт + кристаллизует
-  САМ, не граф `replay_touches` — scaffold→atrophy завершён ([graph-roles.md](graph-roles.md)). (`replay_touches`
+  САМ, не граф `replay_touches` — scaffold→atrophy завершён ([graph-roles.ru.md](graph-roles.ru.md)). (`replay_touches`
   всё ещё считается в `wave_replay`, но теперь для пруна графа, не для резидента.)
 - **Аффект гаснет:** graph/belief-узел семантический (Beta-belief), felt-снап (валентность + `state_phases`)
   вытеснен → яркость уходит, остаётся знание. Совпадает с биологией.

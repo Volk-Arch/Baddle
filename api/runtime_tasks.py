@@ -284,19 +284,22 @@ class TasksMixin:
           - SSE intervention event emitted
         """
         from process.tasks import complete_task as _complete, get_task
-        ok = _complete(
-            self.graph, task_id,
-            substrate=self.substrate, state=self.loop.state,
-        )
+        # ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛО `state=self.loop.state`, И ЗАВЕРШЕНИЕ ЗАДАЧИ ПАДАЛО ВСЕГДА.
+        # `process.tasks.complete_task` берёт `(graph, task_id, substrate, now_ts)` — `state` из его
+        # сигнатуры ушёл, а вызывающий не поправили. TypeError летел ДО первой строки тела, то есть
+        # не записывался ни realized_cost, ни калибровка, ни 4F, ни RPE. Наружу это выходило
+        # пятисоткой в `routes/tasks.py:407` и обрывом языкового «готово» (`activity.py:248`).
+        # ⊙ Найдено ПОКРЫТИЕМ: тракт задач не прогонялся ни одной пробой — он падает на первом же
+        # вызове, и ни один гейт этого не видел, потому что никто туда не ходил.
+        # ⚠ И докстринг у callee до сих пор обещал «substrate/state passed» — доки врут чаще кода,
+        # включая ту самую функцию, чья сигнатура и разошлась. Поправлен вместе с вызовом.
+        ok = _complete(self.graph, task_id)
         if ok:
             node = get_task(self.graph, task_id)
             self._absorb_task_calibration(node)
             self._attribute_4f("complete", task_id)
             self._attribute_task_rpe(node, "complete")
-            try:
-                self.daily_chem_log.record_completion()
-            except Exception:
-                swallowed()
+            self.daily_chem_log.record_completion()
             self._emit_event("intervention", {
                 "intervention_kind": "outcome_complete",
                 "urgency": 0.4,
@@ -400,14 +403,11 @@ class TasksMixin:
         # NE bump on task surprise — large |RPE| triggers LocusCoeruleus
         # hub-волна (network reset on prediction mismatch, either polarity).
         if abs(rpe) >= 0.05:
-            try:
-                self.substrate.locus_coeruleus.trigger(
-                    self.loop.state.chem, abs(rpe),
-                    gain=self.task_rpe_ne_gain,
-                    source="task", ts=self.loop.ts,
-                )
-            except Exception:
-                swallowed()
+            self.substrate.locus_coeruleus.trigger(
+                self.loop.state.chem, abs(rpe),
+                gain=self.task_rpe_ne_gain,
+                source="task", ts=self.loop.ts,
+            )
 
         if rpe <= -0.05:
             from core.state_vector import CHEM_AXES
@@ -465,20 +465,17 @@ class TasksMixin:
         elif rpe > 0.05 and hasattr(self.substrate, "negative_rpe_streak"):
             self.substrate.negative_rpe_streak = 0
 
-        try:
-            self._emit_event("intervention", {
-                "intervention_kind": "task_rpe",
-                "urgency": 0.3,
-                "loop_ts": float(self.loop.ts),
-                "source": "outcome",
-                "reason": f"task_{outcome}",
-                "task_id": getattr(node, "id", None),
-                "rpe": round(rpe, 4),
-                "expected": expected,
-                "actual": actual,
-            })
-        except Exception:
-            swallowed()
+        self._emit_event("intervention", {
+            "intervention_kind": "task_rpe",
+            "urgency": 0.3,
+            "loop_ts": float(self.loop.ts),
+            "source": "outcome",
+            "reason": f"task_{outcome}",
+            "task_id": getattr(node, "id", None),
+            "rpe": round(rpe, 4),
+            "expected": expected,
+            "actual": actual,
+        })
         return rpe
 
     def _4f_under_stress(self) -> tuple[bool, float, str | None]:
@@ -542,9 +539,7 @@ class TasksMixin:
                 action=f"4f_{label}",
                 phase_signature=phases,
                 sync_regime=self._current_sync_regime(),
-                pattern_health=float(
-                    getattr(self, "_last_pattern_health", 1.0)
-                ),
+                pattern_health=self._current_pattern_health(),
             )
         except Exception:
             swallowed()
@@ -633,10 +628,7 @@ class TasksMixin:
         # Canonical-cats only (formula must exist) — skip silently otherwise.
         readiness = getattr(self, "category_readiness", None)
         if readiness is not None and cat is not None:
-            try:
-                readiness.absorb(cat, self.loop.state.chem)
-            except Exception:
-                swallowed()
+            readiness.absorb(cat, self.loop.state.chem)
 
     def task_capacity_check_for_task(self, task_id: int) -> dict[str, Any]:
         """Capacity verdict для a task node — same shape as

@@ -55,12 +55,17 @@ import numpy as np  # noqa: E402
 
 from api.runtime_sensors import SensorsMixin, _SCENE_UNITS  # noqa: E402
 from core.belief_core import BeliefCore  # noqa: E402
-from process.saccade import priority_map  # noqa: E402
+from process.saccade import saccade_field, gaze_of_cell  # noqa: E402
 from scripts.episode_bind_probe import _Eye, OBJ_SEEDS  # noqa: E402
 
-DATA = os.path.join(_ROOT, "media", "carla_drive_route")
+DATA = os.path.join(_ROOT, "media", "carla_full")
 N_FIX = 3
-from process.saccade import FOVEA_PX          # НЕ копия: кроп — тот, что режет сам глаз
+# ⊗⊗⊗⊗ ЭТА ПРОБА НЕ ИМПОРТИРОВАЛАСЬ: она звала `FOVEA_PX` — ВЫРЕЗКУ, — а фовеация стала ВЗГЛЯДОМ
+# (мерено: буква со смещением ±40% кадра — 27.3% кропом против 75.8% взглядом). Возвращать
+# константу значило бы поднять судью, меряющего снятый способ смотреть. Проба переписана под тот же
+# акт, каким живёт `saccade`: фиксация есть ВЗГЛЯД в долях полукадра, а радиус возвратного
+# торможения ВЫВОДИТСЯ у органа (`fovea_radius`), а не назначается.
+from process.saccade import fovea_radius       # НЕ копия: тот же радиус, что у живого скана
 MODES = ("flat", "near", "far")
 SKY_M = 150.0                  # beyond this CARLA's depth camera reports «no geometry» (1000 m = sky)
 SCALE_M = 20.0                 # the distance over which «near» stops meaning near
@@ -76,12 +81,10 @@ def attend(eye, frame, depth, mode, projs):
     article. If a weighting wins here, giving `saccade` that multiplier is the change to make."""
     a = np.asarray(frame, dtype=float)
     H, W = a.shape[:2]
-    prio = np.asarray(priority_map(a), dtype=float)
+    prio = np.asarray(saccade_field(a), dtype=float)
     d = np.asarray(depth, dtype=float)
-    if d.shape != prio.shape:
-        yi = np.linspace(0, d.shape[0] - 1, prio.shape[0]).astype(int)
-        xi = np.linspace(0, d.shape[1] - 1, prio.shape[1]).astype(int)
-        d = d[np.ix_(yi, xi)]
+    # ⊙ Истина дальности читается В ПИКСЕЛЕ ПОСАДКИ, а не пере-сэмплится под ландшафт: ландшафт
+    #   теперь в КЛЕТКАХ, и его форма к кадру отношения не имеет.
     # ⊙⊙ BOUNDED MODULATION, and the sky is not a thing. The first cut of this probe multiplied the
     # map by 1/d and by d, and both were DEGENERATE: ×d sent 94% of fixations to 1000 m — CARLA's
     # «no geometry» value, i.e. the sky — whose uniform crops then inflated the recurrence metric
@@ -94,26 +97,32 @@ def attend(eye, frame, depth, mode, projs):
         near_w = np.exp(-d / SCALE_M)
         w = near_w if mode == "near" else (1.0 - near_w)
         prio = prio * (1.0 + TILT * np.where(valid, w, 0.0))
-    fh, fw = max(1, min(FOVEA_PX[0], H)), max(1, min(FOVEA_PX[1], W))
+    r = int(round(fovea_radius(a.shape, None)))
+    # ⊙ ЛАНДШАФТ ТЕПЕРЬ В КЛЕТКАХ СЕТЧАТКИ, А НЕ В ПИКСЕЛЯХ (08-28): пиксели есть только у острого
+    #   кадра, и выбирать взгляд можно было лишь в 90° при сетчатке на 150° (вне выбора лежало 12.4%
+    #   салиентности). Клетка переводится во взгляд `gaze_of_cell` — обратным ходом самой сетчатки.
     out = {s: [] for s in OBJ_SEEDS}
     out["_depth"] = []
     for _ in range(N_FIX):
         if not np.any(prio > 0):
             break
-        py, px = np.unravel_index(int(np.argmax(prio)), prio.shape)
-        y = int(np.clip(py - fh // 2, 0, max(0, H - fh)))
-        x = int(np.clip(px - fw // 2, 0, max(0, W - fw)))
-        crop = a[y:y + fh, x:x + fw]
-        if crop.size:
-            try:
-                env = eye._visual_features(crop)["envelope"]
-                for s, p in projs.items():
-                    out[s].append(np.asarray(p._project(env), dtype=float))
-                out["_depth"].append(float(d[py, px]))   # WHERE the eye landed — reported, so a
-                #                        degenerate weighting cannot hide behind a good-looking σ
-            except Exception:
-                pass
-        prio[max(0, py - fh // 2):py + fh // 2, max(0, px - fw // 2):px + fw // 2] = 0.0
+        _r, _sp = np.unravel_index(int(np.argmax(prio)), prio.shape)
+        gxf, gyf = gaze_of_cell(_r, _sp, a.shape[:2])
+        px, py = int(round(np.clip(gxf, 0.0, 1.0) * (W - 1))), int(round(np.clip(gyf, 0.0, 1.0) * (H - 1)))
+        try:
+            env = eye._visual_features(a, gaze=(2.0 * gxf - 1.0,
+                                                -(2.0 * gyf - 1.0)))["envelope"]
+            for s, p in projs.items():
+                out[s].append(np.asarray(p._project(env), dtype=float))
+            out["_depth"].append(float(d[min(int(py * d.shape[0] / H), d.shape[0] - 1),
+                                        min(int(px * d.shape[1] / W), d.shape[1] - 1)]))   # WHERE the eye landed — reported, so a
+            #                        degenerate weighting cannot hide behind a good-looking σ
+        except Exception:
+            pass
+        _ns = prio.shape[1]
+        _d = np.abs(np.arange(_ns) - _sp)
+        prio[np.ix_(np.abs(np.arange(prio.shape[0]) - _r) <= 1,
+                    np.minimum(_d, _ns - _d) <= 1)] = 0.0
     return out
 
 

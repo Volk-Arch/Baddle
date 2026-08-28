@@ -22,6 +22,7 @@ re-weights where it sends the fovea.
 Needs: .venv-carla10/Scripts/python.exe scripts/carla_route_capture.py
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/landmark_probe.py
 """
+# ⊗ Заглушка старого банка (`RetinalPhaseAdapter`) снята 08-28 вместе с ним: она создавалась и не читалась.
 import os
 import sys
 
@@ -33,7 +34,7 @@ if _ROOT not in sys.path:
 import numpy as np  # noqa: E402
 
 from api.runtime_sensors import SensorsMixin  # noqa: E402
-from process.saccade import priority_map  # noqa: E402
+from process.saccade import saccade_field, gaze_of_cell  # noqa: E402
 
 DATA = os.path.join(_ROOT, "media", "carla_route")
 
@@ -50,9 +51,6 @@ class _Eye:
     _ahead_gaze = SensorsMixin._ahead_gaze
 
     def __init__(self):
-        from adapters.phase_visual import RetinalPhaseAdapter
-        from adapters.phase_chromatic import ChromaticPhaseAdapter
-        self._cortical_visual_adapter = RetinalPhaseAdapter()
         self._cortical_chromatic_adapter = ChromaticPhaseAdapter()
 
 
@@ -65,7 +63,7 @@ def attend(eye, frame, depth, mode, bias=None):
     """Where the gaze lands and what it finds — the production priority map, re-weighted by depth.
 
     `mode`: 'flat' (no depth) · 'near' (nearness wins) · 'far' (the distant thing wins)."""
-    pm = np.asarray(priority_map(np.asarray(frame, dtype=float)), dtype=float)
+    pm = np.asarray(saccade_field(np.asarray(frame, dtype=float)), dtype=float)
     H, W = pm.shape
     d = np.asarray(depth, dtype=float)
     if d.shape != pm.shape:

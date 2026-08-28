@@ -73,8 +73,7 @@ def main():
     def drive(i):
         # the FULL tick, not `thin`: the thin cadence skips the visual field, and with it the object
         # organ and the episodes this whole chain is made of
-        return rt.feed_video_frame(np.asarray(frames[i], dtype=float),
-                                   depth=nearness(depths[i]))
+        return rt.feed_video_frame(np.asarray(frames[i], dtype=float))
 
     # ── lap ONE: drive, and teach the two things the substrate itself picked out ──
     taught: dict = {}                       # word → oid

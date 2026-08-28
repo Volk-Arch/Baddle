@@ -124,40 +124,22 @@ def extract_task_text(activity_text: str) -> str:
 
 
 def _find_in_progress(graph: ActionGraph, text: str | None) -> int | None:
-    """Find currently in_progress task. If text given, prefer fuzzy match;
-    fallback к the single in_progress task if there's exactly one."""
+    """Задача, которая ИДЁТ СЕЙЧАС. С текстом — нечёткое совпадение среди идущих; без него (или
+    без совпадения) — единственная идущая, если она одна.
+
+    ⊙ Сам поиск НЕ повторяется: это `find_active_task_fuzzy`, суженный статусом (08-11 копия здесь
+    расходилась — теряла защиту `len ≥ 4` на substring). Порог ниже общего: среди уже идущих
+    кандидатов мало, и промахнуться труднее."""
     if text:
-        candidates = [
-            n for n in graph.committed_nodes()
-            if n.type == "task"
-            and n.extras.get("status") == STATUS_IN_PROGRESS
-        ]
-        # Restrict fuzzy match к in_progress task texts.
-        needle = text.strip().lower()
-        if needle:
-            from difflib import SequenceMatcher
-            best_id, best_score = None, 0.5  # lower threshold for in-progress
-            for n in candidates:
-                cand = (n.text or "").strip().lower()
-                if not cand:
-                    continue
-                if cand in needle or needle in cand:
-                    return n.id
-                score = SequenceMatcher(None, needle, cand).ratio()
-                if score >= best_score:
-                    best_score = score
-                    best_id = n.id
-            if best_id is not None:
-                return best_id
-    # No text or no fuzzy hit — return single in_progress если ровно один.
+        tid = find_active_task_fuzzy(
+            graph, text, threshold=0.5, statuses=(STATUS_IN_PROGRESS,))
+        if tid is not None:
+            return tid
     in_prog = [
         n for n in graph.committed_nodes()
-        if n.type == "task"
-        and n.extras.get("status") == STATUS_IN_PROGRESS
+        if n.type == "task" and n.extras.get("status") == STATUS_IN_PROGRESS
     ]
-    if len(in_prog) == 1:
-        return in_prog[0].id
-    return None
+    return in_prog[0].id if len(in_prog) == 1 else None
 
 
 def route_activity(

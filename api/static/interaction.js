@@ -770,7 +770,7 @@ function _runStreamLoop() {
     try {
       const r = await fetch('/api/sensor/video', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pixels, width: W, height: H, channels: 3, dt: +frameDt.toFixed(3), focus: focus || undefined, crashed: simCrashed || undefined, crash_speed: simCrashed ? simCrashSpeed : undefined, crash_kinds: simCrashed ? crashKinds : undefined, skip_recall: (camState.showRecall === false) || undefined, show_objects: (camState.showObjects === false) ? false : undefined }),
+        body: JSON.stringify({ pixels, width: W, height: H, channels: 3, dt: +frameDt.toFixed(3), focus: focus || undefined, crashed: simCrashed || undefined, crash_speed: simCrashed ? simCrashSpeed : undefined, crash_kinds: simCrashed ? crashKinds : undefined, show_objects: (camState.showObjects === false) ? false : undefined }),
       });
       const res = await r.json();
       if (res.ok) {
@@ -804,10 +804,10 @@ function _runStreamLoop() {
           ? '<span style="color:#6f6f78;">воображаю дальше:</span> <span style="color:#85B7EB;">' + res.predicted_next + '</span>'
           : '';
         if (status) {
-          const nObj = (res.object_mask && res.object_mask.n) || 0;     // movers in THIS frame
-          status.textContent = (camState.source || '') + 'объектов: ' + nObj +
-            (res.object_new ? ' · новый!' : '') + (res.looming > 0.5 ? ' · приближается' : '') +
-            (res.nearness > 3 ? ' · близко впереди!' : '');
+          // ⊗ «объектов: N» и «близко впереди» сняты 08-27: очертания читались из масок Ψ (их было
+          //   ноль на каждом кадре), а близость была скаляром без бита. Осталось то, что мерено.
+          status.textContent = (camState.source || '') +
+            (res.object_new ? 'новый объект' : '');
         }
       }
     } catch (e) {
@@ -975,7 +975,10 @@ function attachServerDriveView() {
   if (srvState.on) return;
   srvState.on = true;
   const btn = document.getElementById('srv-drive-btn'); if (btn) btn.textContent = '⏹ остановить';
-  if (!driveView) selectDriveView('field');                  // едет → открой «как понимает», если вид не выбран
+  // ⊗ ВИД «ПОЛЕ» СНЯТ 08-30 ВМЕСТЕ СО СВОИМ ОРГАНОМ, И ОН СТОЯЛ ЗДЕСЬ УМОЛЧАНИЕМ. Поле
+  //   доступности снесено 08-27; `_last_field` с тех пор имеет ноль писателей (перепись 08-29),
+  //   значит маршрут отдавал 404 ВСЕГДА — и «едет → открой как понимает» открывало пустую коробку.
+  if (!driveView) selectDriveView('map');                    // едет → открой карту трассы
   // the track map needs the local twin-sim renderer; a tab that ATTACHES (auto-start / другая вкладка /
   // API) never ran the START path that builds it, so the map sat blank. Build it here too (built-in
   // circuit — the attaching tab doesn't know the drawn track, но кольцо + точка честны).
@@ -1008,26 +1011,6 @@ function attachServerDriveView() {
         //                                                     fetch costs the server microseconds, not PIL time
       }
       if (strm.src && strm.src.startsWith('blob:')) { URL.revokeObjectURL(strm.src); strm.src = ''; }
-    })();
-  }
-  // the ISOMETRIC FIELD map — the substrate's spatial understanding — chained like the POV but slower
-  // (the server renders it, time-gated to ~5.5fps; 404 while the first field is still cooking).
-  const fieldImg = document.getElementById('drive-field');
-  if (fieldImg) {
-    (async () => {
-      while (srvState.on) {
-        if (!driveTabActive() || driveView !== 'field') { await new Promise((res) => setTimeout(res, 400)); continue; }  // вид скрыт → не тянем
-        try {
-          const r = await fetch('/api/sim/drive/field.jpg?t=' + Date.now());
-          if (r.ok) {
-            const url = URL.createObjectURL(await r.blob());
-            const old = fieldImg.src; fieldImg.src = url;
-            if (old && old.startsWith('blob:')) URL.revokeObjectURL(old);
-          }
-        } catch (e) { /* keep trying */ }
-        await new Promise((res) => setTimeout(res, 180));
-      }
-      if (fieldImg.src && fieldImg.src.startsWith('blob:')) { URL.revokeObjectURL(fieldImg.src); fieldImg.src = ''; }
     })();
   }
   // the poll now carries ONLY gauges/map/telemetry (pov=0 → light) at a comfortable 4Hz.

@@ -8,7 +8,9 @@ biology rather than chosen:
   A · THE FEATURE IS THE LAYOUT, NOT THE LOOK. A place is its geometry, not its contents — PPA
     answers to the spatial LAYOUT of a scene (Epstein & Kanwisher 1998: an empty room drives it
     like a furnished one), and the scene «gist» is literally the SPATIAL ENVELOPE (Oliva &
-    Torralba 2001) — Gabor energy pooled over a coarse GRID. `_visual_envelope` builds recognition
+    Torralba 2001) — Gabor energy pooled over a coarse GRID. ⊙ Огибающая живёт под именем
+    `_visual_features["envelope"]`; отдельное `_visual_envelope` было ЕЁ ДУБЛЕМ (cos ровно 1.0000)
+    и снято 08-11 — здесь стояло старое имя в настоящем времени. Она строит recognition
     from `encode_complex`, the mean response over the WHOLE field, which its own sibling
     `encode_local` describes as «losing position». That global pooling is CORRECT for an object
     (ventral «what is it» wants position invariance) and exactly wrong for a place. Both encoders
@@ -56,6 +58,7 @@ already has the signal for — `_seen_surprise_hist`, `_emit_prediction_error("�
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/scene_chunk_probe.py
 """
+# ⊗ Заглушка старого банка (`RetinalPhaseAdapter`) снята 08-28 вместе с ним: она создавалась и не читалась.
 import os
 import sys
 import glob
@@ -71,8 +74,6 @@ import numpy as np  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from core.belief_core import BeliefCore  # noqa: E402
-from adapters.phase_visual import RetinalPhaseAdapter  # noqa: E402
-from adapters.phase_chromatic import ChromaticPhaseAdapter  # noqa: E402
 
 # The bar the substrate USED to consolidate on, kept here only as the reference this probe
 # reports against — belief_core now derives it from each chunk's own basin width.

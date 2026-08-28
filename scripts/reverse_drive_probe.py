@@ -35,7 +35,7 @@ if _ROOT not in sys.path:
 
 import numpy as np  # noqa: E402
 
-DATA = os.path.join(_ROOT, "media", "carla_drive_route")
+DATA = os.path.join(_ROOT, "media", "carla_full")
 
 
 def drive(rt, frames, order):

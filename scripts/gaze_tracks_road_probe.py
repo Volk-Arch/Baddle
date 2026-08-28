@@ -67,12 +67,11 @@ def run_one(seed: int):
         # ⊙ Проба ходит по СРЕЗАМ КОДА, и у старых сигнатура беднее (отолиты g_lat/g_lon пришли
         # 07-22). Аргументы фильтруются по фактической сигнатуре — иначе сравнение срезов ломается
         # об историю API, а не об то, что мы меряем.
-        kw = dict(depth=world.depth, semantic=world.semantic, nav=curv,
+        kw = dict(nav=curv,
                   depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
-                  crash_kinds=kinds, g_lat=float(getattr(world, "g_lat", 0.0)),
-                  g_lon=float(getattr(world, "g_lon", 0.0)),
-                  offroad=bool(getattr(world, "offroad", False)),
-                  skip_recall=True, dt=0.06, thin=(i % 3 != 0))
+                  crash_kinds=kinds, offroad=bool(getattr(world, "offroad", False)),
+                  dt=0.06,
+                  frame_right=world.render_right())
         tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in _ACCEPTS})
         m = tr.get("motor") or {}
         steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))

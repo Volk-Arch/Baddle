@@ -20,7 +20,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from core.projections import capacity_pressure, named_state_proximities
-from utils.swallow import swallowed
 
 if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
@@ -72,23 +71,20 @@ def maybe_smooth_projections(rt: "Runtime") -> None:
     (Runtime._current_sync_regime), no separate watcher. Silent on
     failure — tick chain must not break.
     """
-    try:
-        prox = named_state_proximities(rt.loop.state)
-        rt._named_state_prox_ema = _ema_dict(
-            rt._named_state_prox_ema, prox, DEFAULT_EMA_ALPHA,
-        )
-        hrv = rt._latest_hrv()
-        cp = capacity_pressure(
-            rt.substrate.posteriors,
-            hrv_coherence=hrv.get("hrv_coherence"),
-            # USER-метрика: только user-initiated S2, не занятость канала
-            # автономными пробами (та живёт в system2_pressure → defer-гейт).
-            cognition_pressure=rt.cognition_load.user_s2_pressure(
-                rt.loop.ts,
-            ),
-        )
-        rt._capacity_pressure_ema = _ema_dict(
-            rt._capacity_pressure_ema, cp, DEFAULT_EMA_ALPHA,
-        )
-    except Exception:
-        swallowed()
+    prox = named_state_proximities(rt.loop.state)
+    rt._named_state_prox_ema = _ema_dict(
+        rt._named_state_prox_ema, prox, DEFAULT_EMA_ALPHA,
+    )
+    hrv = rt._latest_hrv()
+    cp = capacity_pressure(
+        rt.substrate.posteriors,
+        hrv_coherence=hrv.get("hrv_coherence"),
+        # USER-метрика: только user-initiated S2, не занятость канала
+        # автономными пробами (та живёт в system2_pressure → defer-гейт).
+        cognition_pressure=rt.cognition_load.user_s2_pressure(
+            rt.loop.ts,
+        ),
+    )
+    rt._capacity_pressure_ema = _ema_dict(
+        rt._capacity_pressure_ema, cp, DEFAULT_EMA_ALPHA,
+    )
