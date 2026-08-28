@@ -270,7 +270,7 @@ class DriveRun(_RunBase):
 class FreeRun(_RunBase):
     """The live drive session: the world free-runs in process/drive_host (30fps into a shared ring,
     ZOH motor). TWO substrate threads sample it — magno/parvo as parallel paths, like a brain:
-    the SAMPLER ticks thin every thin_dt (gaze + looming + wheel; it never waits for recognition),
+    the SAMPLER ticks thin every thin_dt (gaze + wheel; it never waits for recognition),
     the PARVO WORKER runs the full perception at ~frame_dt and publishes held state (field, tracker,
     windows) the thin ticks steer by. stop() lowers the ctrl flag; the host also dies on its own if
     our heartbeat goes stale (orphan protection)."""

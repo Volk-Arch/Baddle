@@ -400,7 +400,7 @@ def api_sensor_video():
     container hierarchy. STATEFUL — holds the frame window + tracker across calls (unlike one-shot
     /api/sensor/image). Body: {pixels, width, height, channels?} row-major RGB (HxWx3, channels=3) or
     grayscale (HxW), or {image} nested array. Returns the per-frame trace {object_id, object_new,
-    n_objects, looming, magno_startle, ...} + the live `hierarchy` tree the UI renders."""
+    n_objects, magno_startle, ...} + the live `hierarchy` tree the UI renders."""
     import numpy as _np
     data = request.get_json(silent=True) or {}
     image = data.get("image")

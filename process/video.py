@@ -276,7 +276,7 @@ class VideoStream(LettersFloor):
     """Drive the predictive vision loop over a frame sequence; report focus + prediction error."""
 
     def __init__(self, runtime, n_fixations: int = 1, parvo_window: int = 5,
-                 looming_threshold: float = 0.1205, activity_window: int = 8):
+                 activity_window: int = 8):
         self.rt = runtime
         from process.body import Body
         self.body = Body()          # ③ КОРРЕКТОРЫ: своё движение и ритм, объявленные
@@ -284,7 +284,6 @@ class VideoStream(LettersFloor):
         self.parvo_window = int(parvo_window)
         self._window: list = []                  # recent foci — the parvo integration window
         self._prev_parvo: Optional[str] = None
-        self.looming_threshold = float(looming_threshold)
         self.body.pace = 0.0          # ТЕМП: доля проектного, сглаженная — единственное имя наружу
         self.body.pace_raw = 0.0          # ⊙окно: он же до сглаживания — читает `drive_reference_probe`
         self.activity_window = int(activity_window)
@@ -647,37 +646,21 @@ class VideoStream(LettersFloor):
         scene = res.get("scene", [])
         return scene, res
 
-    def _motion_field_step(self, depth_law, lk, parvo, rel):
-        """ШАГ ТИКА: ПОЛЕ ДВИЖЕНИЯ — «как течёт картинка», из чего потом читается чужое движение."""
-        # ⊙ Значение по умолчанию — ПРОШЛОЕ надвигание: тонкий тик может не считать поле,
-        looming = float(getattr(self, "_last_looming", 0.0))
-        if not parvo:
-            prev_any = getattr(self, "_prev_any_frame", None)
-            if prev_any is not None and prev_any.shape == lk.shape:
-                if depth_law is None:                           # bare mono frame = a real webcam, not a
-                    try:                                        # car POV (drive declares its sensor contract);
-                        self._sense_camera_presence(prev_any, lk)  # → «someone is here» (3rd presence channel)
-                    except Exception:
-                        swallowed()
-            self._prev_any_frame = lk
-            mfd = getattr(self, "_motion_field", None)
-            if mfd is None:
-                from process.motion_field import MotionField
-                mfd = self._motion_field = MotionField(scale=4)
-            _mo = mfd.feed(np.asarray(lk.grey, dtype=np.float32))
-            if _mo is not None:
-                self._motion_vxy = _mo          # ⊙окно: считывания берут СВЕЖУЮ, короткую задержку;
-                _vx, _vy, _cf = _mo
-                _b = max(4, min(_vx.shape) // 8)   # без краёв: свёртка там врёт по построению
-                from process.motion_field import MotionField as _MF
-                _sl = (slice(_b, -_b), slice(_b, -_b))
-                _sc = 1.0 + _MF.expansion(_vx[_sl], _vy[_sl], _cf[_sl])
-                looming = (_sc - 1.0) / rel      # расширение за интервал → темп за проектный тик
-                if looming >= self.looming_threshold:
-                    self.rt._appraise_and_apply(
-                        min(1.0, 0.5 * looming / max(1e-6, self.looming_threshold)))
-                self._last_looming = float(looming)
-        return looming
+    # ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛ ШАГ ПОЛЯ ДВИЖЕНИЯ (`process/motion_field`, 168 строк, СВОЯ решётка вчетверо
+    # прореженная, свой бар 0.1205), и он считал надвигание оптическим потоком СНАРУЖИ глаза.
+    # ⊙ Мерено 08-28 на `carla_full` против истины мира (`v/Z`, 119 интервалов):
+    #     надвигание органа против v/Z            corr 0.229
+    #     бар 0.1205 СРАБАТЫВАЕТ                  на 29% интервалов
+    #     из срабатываний совпало с миром         62% при случайных 50%
+    #     сам сигнал уходит в МИНУС (сжатие)      на 5% интервалов, пока машина едет ВПЕРЁД
+    # ⇒ «испуг», срабатывающий каждый третий кадр и совпадающий с миром на монетку, есть бар поверх
+    #   шума, а не орган. Снято вместе с ним: `looming_threshold` (назначенное число), приведение
+    #   `_appraise_and_apply` по надвиганию и слагаемое надвигания в `_relay_attend`.
+    # ⚠⚠ И ЦЕНА НАЗВАНА: половина решения «тонкий/толстый» тоже жила здесь — `_moved` бралось
+    #   медианой потока. У тонкого хода остаётся ОДНА причина (взгляд повернулся больше фовеи), и
+    #   роадмап и без того говорит, что бюджета у него нет.
+    # ⊙ Надвигание, если оно понадобится, берётся τ Ли: θ/(dθ/dt) — без дальности и без размера
+    #   (`docs/vision-laws.md` §9bis), то есть у самого глаза, а не у второй решётки.
 
     def _intake_frame_step(self, depth_law, dt, frame, frame_wide, parvo, wide_law):
         """ШАГ ТИКА: ПРИНЯТЬ КАДР — взгляд, закон источника и своё движение от ТЕЛА."""
@@ -741,7 +724,6 @@ class VideoStream(LettersFloor):
         plain assignment."""
         _dt_b, lk, rel = self._intake_frame_step(
             depth_law, dt, frame, frame_wide, parvo, wide_law)
-        looming = self._motion_field_step(depth_law, lk, parvo, rel)
         # ⭐⭐⭐⭐⭐ ГЛАЗ САККАДИРУЕТ ДО ИЗМЕРЕНИЯ, А НЕ ПОСЛЕ НЕГО. Прежде выбор взгляда стоял в
         # `_track_object`, то есть НА 87% ПУТИ ТИКА (мерено `stage_clock`), а все тяжёлые ступени
         # читали позу через `self._pose()` — ПРОШЛУЮ. Причинно это и невозможно: выбрать, куда
@@ -772,13 +754,11 @@ class VideoStream(LettersFloor):
                                 (float(_gz_now[1]) - float(_gz_at[1])) * _fh))
                  if (_gz_now is not None and _gz_at is not None) else float("inf"))
         _fov_frac = float(_fov_r2((_fh, _fw), depth_law or getattr(self, "_depth_law", None) or {}))
-        _mv = getattr(self, "_motion_vxy", None)
-        _moved = float("inf") if _mv is None else float(
-            np.nanmedian(np.hypot(np.asarray(_mv[0], float), np.asarray(_mv[1], float))))
-        thin = bool(_turn < _fov_frac and _moved < 1.0)
+        # ⊗ ВТОРАЯ ПОЛОВИНА УСЛОВИЯ УШЛА С ПОЛЕМ ДВИЖЕНИЯ: `_moved` бралось медианой оптического
+        #   потока чужой решётки. Осталась ОДНА причина — взгляд повернулся меньше фовеи.
+        thin = bool(_turn < _fov_frac)
         if thin:                                       # взгляд уже выбран выше — рулю есть что читать
-            return {"thin": True, "looming": round(float(looming), 2),
-                    "n_objects": self._tracker.n_objects}
+            return {"thin": True, "n_objects": self._tracker.n_objects}
         self._gaze_at_measure = getattr(self, "_gaze", None)   # ⊙ от него считается поворот
         rel_thick = float(np.clip(float(self.body.dt_acc) / 0.18, 0.25, 8.0))
         # ⊙ И доказательство есть не только чтением: мёртвый вызов шёл как `carry(travel, dt=dt)`, а
@@ -826,9 +806,7 @@ class VideoStream(LettersFloor):
                 swallowed()
         self._prev_parvo = parvo or self._prev_parvo
         if depth_law is not None:                    # a driven POV declares its sensor contract — I am moving
-            _resid = max(float(prediction_error),
-                         min(1.0, float(looming) / max(1e-6, float(self.looming_threshold))))
-            self.rt._relay_attend("visual", _resid)
+            self.rt._relay_attend("visual", float(prediction_error))
         predicted_next, predicted_conf = (
             self.rt.vision_concepts.next_after(parvo) if parvo else (None, 0.0))
         self.rt._relay_expected_visual = float(predicted_conf or 0.0)   # top-down: is the next view confidently expected?
@@ -836,7 +814,6 @@ class VideoStream(LettersFloor):
                 "field_err": getattr(self, "_field_err", None),
                 "spatial": res.get("spatial", []),   # «что где» — objects' layout, read from the grid field
                 "magno_startle": magno_startle, "prediction_error": prediction_error,
-                "looming": round(float(looming), 2),
                 "object_id": object_id, "object_new": bool(object_new),
                 "n_objects": self._tracker.n_objects,
                 "predicted_next": predicted_next,
