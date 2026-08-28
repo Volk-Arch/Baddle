@@ -390,7 +390,7 @@ class FreeRun(_RunBase):
 
     # ── the MAGNO sampler — thin ticks only, never waits for recognition ────
     def _loop(self) -> None:
-        from process.drive_host import H_FPS_EMA, S_NAV, S_SIM_TIME
+        from process.drive_host import H_FPS_EMA, S_SIM_TIME
         try:
             if not self._await_world():
                 return
@@ -465,7 +465,7 @@ class FreeRun(_RunBase):
 
     # ── the PARVO worker — full perception beside the wheel, publishes held state ──
     def _parvo_loop(self) -> None:
-        from process.drive_host import S_NAV, S_SIM_TIME
+        from process.drive_host import S_SIM_TIME
         try:
             if not self._await_world():
                 return
@@ -488,10 +488,17 @@ class FreeRun(_RunBase):
                     pair = self.ring.latest_right()   # a self-consistent stereo pair (same pose)
                     if pair is not None:
                         frame, frame_right, sem = pair["left"], pair["right"], pair["sem"]
-                # depth=None on purpose: mono-parvo rides the thin ticks' live GT depth (feed_frame
-                # never blanks it on a parvo tick); the eyes pair EARNS depth via disparity here.
+                # ⊗⊗⊗⊗ ЗДЕСЬ ТОЛСТЫЙ ТИК ПАДАЛ НА ПЕРВОМ ЖЕ КАДРЕ, И ПАДАЛ МОЛЧА С 08-25.
+                # `depth` снят из сигнатуры 08-18 («дарёной дальности в тракте нет»), `nav` — 08-25
+                # (`674be854`, тем же коммитом, который переписал ЭТУ строку и оставил в ней оба).
+                # Связывание не проходило ⇒ `TypeError` на первой итерации ⇒ поток восприятия умирал,
+                # исключение уходило в `self.error`, а руль продолжал ехать на УСТАРЕВШЕМ held-состоянии.
+                # ⊙ Мерено связыванием с живым классом, а не чтением: `inspect.signature(...).bind`.
+                # ⚠ Это НЕ мёртвый провод (провод был на месте) и не пойман ни одним гейтом: у
+                # `wiring` нет вопроса «свяжется ли вызов с сигнатурой», а `except Exception` съедал
+                # ответ. Прибор заведён: `scripts/bind_probe.py`.
                 self.rt.feed_video_frame(
-                    frame, frame_right=frame_right, depth=None, nav=float(slot["meta"][S_NAV]),
+                    frame, frame_right=frame_right,
                     depth_law=self.ring.depth_law(slot["meta"]),   # ⊙ поза глаза — из меты КАДРА
                     skip_recall=True, dt=dt, parvo=True)
                 proc = time.perf_counter() - t_tick
