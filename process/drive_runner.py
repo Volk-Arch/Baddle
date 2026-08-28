@@ -232,7 +232,7 @@ class DriveRun(_RunBase):
                     crashed=crashed, crash_speed=crash_speed,
                     crash_kinds=crash_kinds,
                     offroad=bool(getattr(self.world, "offroad", False)),  # УРОВЕНЬ, не удар
-                    skip_recall=True, dt=step_dt)
+                    dt=step_dt)
                 m = trace.get("motor") or {}
                 steer = float(m.get("steer", 0.0))
                 throttle = float(m.get("throttle", 0.0))
@@ -427,7 +427,7 @@ class FreeRun(_RunBase):
                     slot["retina"],
                     depth_law=self.ring.depth_law(slot["meta"]),   # ⊙ поза глаза — из меты КАДРА
                     crashed=crashed, crash_speed=crash_speed, crash_kinds=crash_kinds,
-                    skip_recall=True, dt=dt)
+                    dt=dt)
                 m = trace.get("motor") or {}
                 steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
                 look = float(m.get("look", 0.0))
@@ -500,7 +500,16 @@ class FreeRun(_RunBase):
                 self.rt.feed_video_frame(
                     frame, frame_right=frame_right,
                     depth_law=self.ring.depth_law(slot["meta"]),   # ⊙ поза глаза — из меты КАДРА
-                    skip_recall=True, dt=dt, parvo=True)
+                    dt=dt, parvo=True)
+                # ⊗⊗ ЗДЕСЬ СТОЯЛ `skip_recall=True`, И ОН БЫЛ МЁРТВЫМ АРГУМЕНТОМ НА ВСЕХ ТРЁХ
+                # ЕЗДОВЫХ ВЫЗОВАХ. Читался он как «во время езды отзыв выключен», то есть как
+                # утверждение о ВОСПРИЯТИИ; на деле его гейты стоя́т НИЖЕ двух ранних возвратов
+                # (`if parvo: return` ⊕ `if not ui: return`) и достижимы только при `ui=True`,
+                # чего ни один ездовой путь не передаёт. А гейтят они два ВИДА — `memory_thumbs`
+                # (PNG ⊕ реконструкция на кадр) и `scene_recall` (мозаика скана), — у которых в
+                # самом коде написано «a UI view, not perception».
+                # ⇒ ИМЯ ОПЕРЕЖАЛО МЕХАНИЗМ: выключателя восприятия здесь не было никогда, был
+                # флажок ЗРИТЕЛЯ, и живёт он там, где зритель есть — в браузерном маршруте.
                 proc = time.perf_counter() - t_tick
                 self.proc_thick_ema = (proc if self.proc_thick_ema is None
                                        else self.proc_thick_ema * 0.8 + proc * 0.2)
