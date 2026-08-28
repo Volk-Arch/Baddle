@@ -300,7 +300,10 @@ def main() -> int:
         frames = _alloc("frames", (cap, H, W, 3), np.uint8)
         depths = _alloc("depths", (cap, H, W), np.float32)
         sems = _alloc("semantic", (cap, H, W), np.uint8) if sem is not None else None
-        poses = np.zeros((cap, POSE_N), dtype=np.float64)   # раскладка — `utils.recording.POSE_COLS`
+        # ⚠ ПОЗЫ ТОЖЕ НА ДИСК. Первый прогон 08-28 упал на обрезке кадров — картинки уцелели в
+        # `.tmp`, а позы жили в оперативной и пропали вместе с процессом. А позы и есть смысл этого
+        # прогона: команда и вестибуляр. Что дорого — то пишется сразу.
+        poses = _alloc("poses", (cap, POSE_N), np.float64)   # раскладка — `utils.recording.POSE_COLS`
         rights = _alloc("frames_right", (cap, H, W, 3), np.uint8) if STEREO else None
         wides = _alloc("frames_wide", (cap, WIDE_H, WIDE_W, 3), np.uint8) if cam_w is not None else None
         heads = ((_alloc("head_l", (cap, H, W, 3), np.uint8),
@@ -426,7 +429,8 @@ def main() -> int:
             dst = np.lib.format.open_memmap(os.path.join(OUT, name + ".npy"), mode="w+",
                                             dtype=arr.dtype, shape=(int(n),) + arr.shape[1:])
             for _s in range(0, int(n), 64):
-                dst[_s:_s + 64] = arr[_s:_s + 64]
+                _e = min(_s + 64, int(n))      # ⚠ хвост: у приёмника осталось меньше 64 строк
+                dst[_s:_e] = arr[_s:_e]
             dst.flush(); del dst
 
         if heads is not None:
@@ -434,7 +438,7 @@ def main() -> int:
             _finalise("head_r", heads[1], k)
         _finalise("frames", frames, k)
         _finalise("depths", depths, k)
-        np.save(os.path.join(OUT, "poses.npy"), poses[:k])
+        _finalise("poses", poses, k)
         if sems is not None:
             _finalise("semantic", sems, k)
         if STEREO:
@@ -445,10 +449,10 @@ def main() -> int:
             #   и размер независимы, а `heading_frac`/`eye_h` у неё те же, что у острой (тот же глаз).
             np.save(os.path.join(OUT, "wide.npy"),
                     np.array([WIDE_FOV, WIDE_W, WIDE_H], dtype=np.float64))
-        del frames, depths, rights, wides, sems, heads          # закрыть memmap до удаления
+        allsp = np.asarray(poses[:k, POSE_COLS.index("speed")])   # снять ДО закрытия memmap
+        del frames, depths, rights, wides, sems, heads, poses     # закрыть memmap до удаления
         import shutil as _sh
         _sh.rmtree(_TMP, ignore_errors=True)
-        allsp = poses[:k, POSE_COLS.index("speed")]
         print(f"[drive] {k} frames over {LAPS} driven laps → {OUT}", flush=True)
         print(f"[drive] speed across the capture: {allsp.min():.1f}–{allsp.max():.1f} m/s, "
               f"sd {allsp.std():.2f} — THIS is what the teleport had none of", flush=True)

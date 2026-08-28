@@ -67,7 +67,18 @@ for _f in _ALL:
             _m = importlib.import_module(_n.module)
         except Exception as _e:
             dead.append((_f, f"{_n.module}: {type(_e).__name__} {str(_e)[:40]}")); break
-        _gone = [a.name for a in _n.names if not hasattr(_m, a.name)]
+        # ⊗⊗ ЛОЖНАЯ ТРЕВОГА, ПОЙМАННАЯ НА СЕБЕ (08-28): `from process import piper_voice` — импорт
+        # ПОДМОДУЛЯ, а `hasattr(process, "piper_voice")` до его загрузки ЛОЖЕН. Прибор объявил
+        # мёртвыми три живые пробы. ⇒ имя, которого нет атрибутом, пробуется КАК МОДУЛЬ, и только
+        # потом считается пропавшим.
+        _gone = []
+        for _a in _n.names:
+            if hasattr(_m, _a.name):
+                continue
+            try:
+                importlib.import_module(f"{_n.module}.{_a.name}")
+            except Exception:
+                _gone.append(_a.name)
         if _gone:
             dead.append((_f, f"{_n.module} не имеет {_gone}")); break
 for _f, _why in dead:
