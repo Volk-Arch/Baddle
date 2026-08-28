@@ -36,7 +36,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 from api.runtime_sensors import SensorsMixin                     # noqa: E402
-from process.saccade import priority_map, fovea_radius           # noqa: E402
+from process.saccade import saccade_field, gaze_of_cell, fovea_radius           # noqa: E402
 from utils.recording import Recording                            # noqa: E402
 
 REC, N_FRAMES, N_FIX, STEP = "carla_full", 60, 3, 6
@@ -66,7 +66,7 @@ def main() -> int:
         rt = rec.right(i)
         wd = rec.wide(i) if rec.has_wide else None
         H, W = a.shape[:2]
-        prio = np.asarray(priority_map(a), dtype=float)
+        prio = np.asarray(saccade_field(a), dtype=float)
         r = int(round(fovea_radius(a.shape, None)))
         d_true = np.asarray(dep[i], dtype=float)
         for _ in range(N_FIX):

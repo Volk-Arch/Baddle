@@ -33,7 +33,7 @@ if _ROOT not in sys.path:
 import numpy as np  # noqa: E402
 
 from api.runtime_sensors import SensorsMixin  # noqa: E402
-from process.saccade import priority_map  # noqa: E402
+from process.saccade import saccade_field, gaze_of_cell  # noqa: E402
 
 DATA = os.path.join(_ROOT, "media", "carla_route")
 
@@ -65,7 +65,7 @@ def attend(eye, frame, depth, mode, bias=None):
     """Where the gaze lands and what it finds — the production priority map, re-weighted by depth.
 
     `mode`: 'flat' (no depth) · 'near' (nearness wins) · 'far' (the distant thing wins)."""
-    pm = np.asarray(priority_map(np.asarray(frame, dtype=float)), dtype=float)
+    pm = np.asarray(saccade_field(np.asarray(frame, dtype=float)), dtype=float)
     H, W = pm.shape
     d = np.asarray(depth, dtype=float)
     if d.shape != pm.shape:

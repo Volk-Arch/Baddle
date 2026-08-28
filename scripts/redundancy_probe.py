@@ -59,7 +59,7 @@ WATCH = [
     ("adapters.phase_visual", "baseline"), ("adapters.phase_visual", "eye_h"),
     ("adapters.phase_visual", "horizon_frac"), ("adapters.phase_visual", "focal_px"),
     ("adapters.phase_visual", "scale"), ("adapters.phase_visual", "area_px"),
-    ("process.saccade", "fovea_radius"), ("process.saccade", "priority_map"),
+    ("process.saccade", "fovea_radius"), ("process.saccade", "saccade_field"),
     # ⊙ БАНК — общий орган ДВУХ этажей: зрение спрашивает у него энергию грани для паспорта Ψ,
     #   буквы — ту же энергию как «удержанную волну» для пера (`letters._held_ink_field`). Вопрос:
     #   считается ли она дважды за тик.

@@ -32,7 +32,7 @@ import numpy as np  # noqa: E402
 
 from api.runtime_sensors import SensorsMixin, _SCENE_UNITS  # noqa: E402
 from core.belief_core import BeliefCore  # noqa: E402
-from process.saccade import priority_map  # noqa: E402
+from process.saccade import saccade_field, gaze_of_cell  # noqa: E402
 from scripts.place_address_probe import overlap, superpose  # noqa: E402
 from scripts.place_corner_probe import corner_address, weather  # noqa: E402
 
@@ -60,20 +60,28 @@ class _Eye:
 def attend(eye, frame, proj):
     a = np.asarray(frame, dtype=float)
     H, W = a.shape[:2]
-    prio = np.asarray(priority_map(a), dtype=float)
+    prio = np.asarray(saccade_field(a), dtype=float)
     r = int(round(fovea_radius(a.shape, None)))
+    # ⊙ ЛАНДШАФТ ТЕПЕРЬ В КЛЕТКАХ СЕТЧАТКИ, А НЕ В ПИКСЕЛЯХ (08-28): пиксели есть только у острого
+    #   кадра, и выбирать взгляд можно было лишь в 90° при сетчатке на 150° (вне выбора лежало 12.4%
+    #   салиентности). Клетка переводится во взгляд `gaze_of_cell` — обратным ходом самой сетчатки.
     out = []
     for _ in range(N_FIX):
         if not np.any(prio > 0):
             break
-        py, px = np.unravel_index(int(np.argmax(prio)), prio.shape)
+        _r, _sp = np.unravel_index(int(np.argmax(prio)), prio.shape)
+        gxf, gyf = gaze_of_cell(_r, _sp, a.shape[:2])
+        px, py = int(round(np.clip(gxf, 0.0, 1.0) * (W - 1))), int(round(np.clip(gyf, 0.0, 1.0) * (H - 1)))
         try:
-            env = eye._visual_features(a, gaze=(2.0 * px / W - 1.0,
-                                                -(2.0 * py / H - 1.0)))["envelope"]
+            env = eye._visual_features(a, gaze=(2.0 * gxf - 1.0,
+                                                -(2.0 * gyf - 1.0)))["envelope"]
             out.append(np.asarray(proj._project(env), dtype=float))
         except Exception:
             pass
-        prio[max(0, py - r):py + r, max(0, px - r):px + r] = 0.0
+        _ns = prio.shape[1]
+        _d = np.abs(np.arange(_ns) - _sp)
+        prio[np.ix_(np.abs(np.arange(prio.shape[0]) - _r) <= 1,
+                    np.minimum(_d, _ns - _d) <= 1)] = 0.0
     return out
 
 

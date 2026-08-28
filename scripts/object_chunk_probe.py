@@ -31,7 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from adapters.eye import default_eye, gaze_px                            # noqa: E402
 from core.belief_core import BeliefCore                                  # noqa: E402
-from process.saccade import priority_map                                 # noqa: E402
+from process.saccade import saccade_field, gaze_of_cell                                 # noqa: E402
 
 W, H, FOV = 1024, 576, 90.0
 FOCAL = (W * 0.5) / np.tan(np.radians(FOV) * 0.5)
@@ -59,7 +59,7 @@ def _code(a, gx_px: float, gy_px: float) -> np.ndarray:
 
 def _landing(a, kind: str):
     """Куда сядет глаз САМ: максимум заметности или ПЕРВЫЙ МОМЕНТ пятна вокруг него."""
-    prio = priority_map(a)
+    prio = saccade_field(a)
     py, px = np.unravel_index(int(np.argmax(prio)), prio.shape)
     if kind == "max":
         return float(px), float(py)

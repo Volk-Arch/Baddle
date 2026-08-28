@@ -421,7 +421,7 @@ class VideoStream(LettersFloor):
         ⊙ Ушли `_gaze_pose` · `_frac_from_angle` · `_orbit` · `_pose` (последний уже был без
         читателей). `self._gaze` теперь ДОЛЯ КАДРА — та же единица, в которой её отдаёт саккадное
         поле и в которой её читает фиксация."""
-        from process.saccade import priority_map, fovea_radius as _fov_r
+        from process.saccade import saccade_field, fovea_radius as _fov_r
         _l = _lk(arr)
         arr = _l.src                                    # ⊙ ДВЕРЬ: фовея живёт в пикселях источника
         sh, sw = arr.shape[0], arr.shape[1]
@@ -442,18 +442,20 @@ class VideoStream(LettersFloor):
                 # **18.9 ФОВЕИ** (244 px при фовейном радиусе 12.9), и так на 100% кадров. Это тот же
                 # класс, что снят 08-27 для `feed_image`, — он просто стоял ещё и здесь.
                 # ⊗⊗ И ВТОРАЯ ПОЛОВИНА ЛАНДШАФТА НЕ РАБОТАЛА ВОВСЕ: прошлым сюда передавался СЫРОЙ
-                # кадр (`self._frames[-2]`), а `priority_map` ждёт ВЗГЛЯД и спрашивает у него `.z`.
+                # кадр (`self._frames[-2]`), а `saccade_field` ждёт ВЗГЛЯД и спрашивает у него `.z`.
                 # У массива его нет ⇒ биение во времени (движение) не прибавлялось ни разу.
                 # ⊙ И это не дороже: разложение кадра МЕМОИЗИРОВАНО по самому кадру (`_eye_frame`),
                 #   а спрашиваем мы его той же тройкой, какой спросит фиксация ниже по тику.
                 _, _, _pre = self.rt._eye_frame(arr, right, wide)
-                prio = priority_map(arr, prev=getattr(self, "_prio_prev", None), sight=_pre)
+                prio = saccade_field(arr, prev=getattr(self, "_prio_prev", None), sight=_pre)
                 self._prio_prev = _pre
                 from process.saccade import hold_gaze
                 st = getattr(self.rt, "_gaze_hold", None)
                 if st is None:
                     st = self.rt._gaze_hold = {}
-                gx, gy = hold_gaze(prio, st)            # доля кадра — как её и отдаёт поле
+                gx, gy = hold_gaze(prio, st, np.asarray(arr).shape[:2],
+                                   float(getattr(_pre, 'half', 0.0) or 0.0) * 2.0 * 180.0 / np.pi
+                                   or 90.0, _pre)   # доля кадра — как её и отдаёт поле
             except Exception:
                 gx, gy = 0.5, 0.5
         # ⊙окна ЗАМЕРА. `random` — соперник, который ходит, но ВСЛЕПУЮ (`gaze_truth_probe`: обход

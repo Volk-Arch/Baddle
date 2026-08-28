@@ -28,7 +28,7 @@ import numpy as np
 
 from adapters.phase_visual import RetinalPhaseAdapter
 from core.vision_concepts import VisionConcepts
-from process.saccade import saccade, priority_map
+from process.saccade import saccade, saccade_field, gaze_of_cell
 
 _retina = RetinalPhaseAdapter()
 
@@ -76,7 +76,7 @@ def main() -> None:
     on_obj = lambda px, py: abs(px - ox) < W * 0.18 and abs(py - oy) < H * 0.22
 
     # bottom-up only — argmax of the saliency map
-    prio = priority_map(frame)
+    prio = saccade_field(frame)
     by, bx = np.unravel_index(int(np.argmax(prio)), prio.shape)
     print(f"[1] bottom-up saliency peak ({bx},{by}) → {'on object' if on_obj(bx, by) else 'on BACKGROUND'}")
 
