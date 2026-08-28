@@ -19,10 +19,16 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from api.runtime import Runtime
 
-FILES = ["process/drive_runner.py", "process/video.py", "process/drive_host.py",
+# ⊗⊗ И ПРОБЫ ТОЖЕ (08-28, второй раз поймано на себе): прибор связывал вызовы только в файлах
+#    ТРАКТА, а `redundancy_probe` звал `feed_video_frame(...)` — параметра,
+#    снятого тем же днём, — и прошёл гейт зелёным. Список файлов теперь тракт ⊕ все пробы.
+FILES = ["process/drive_runner.py", "process/stream.py", "process/drive_host.py",
          "api/routes/sensors.py", "process/self_goals.py", "api/runtime.py",
          "api/runtime_sensors.py", "process/carla_host.py"]
 bad = 0
+FILES += ["scripts/" + _f for _f in sorted(os.listdir(os.path.join(_ROOT, "scripts")))
+          if _f.endswith(".py")]
+
 for rel in FILES:
     p = os.path.join(_ROOT, rel)
     if not os.path.exists(p):
@@ -58,29 +64,36 @@ for _f in _ALL:
         _tree = ast.parse(open(os.path.join(_SCRIPTS, _f), encoding="utf-8").read())
     except SyntaxError as _e:
         dead.append((_f, f"SyntaxError: {str(_e)[:50]}")); continue
+    # ⊗⊗ ПРИБОР ВИДЕЛ ТОЛЬКО `from X import Y` (08-28, поймано на себе): `import process.video as _pv`
+    #    и `__import__("process.video", fromlist=[...])` он пропускал, и три пробы снесённого органа
+    #    прошли его гейт зелёными. ⇒ спрашивай у нового прибора, ЧТО он не видит, и чини, когда ответит.
+    _mods = []
     for _n in ast.walk(_tree):
-        if not (isinstance(_n, ast.ImportFrom) and _n.module and _n.level == 0):
-            continue
-        if _n.module.split(".")[0] not in ("adapters", "core", "process", "api", "utils", "sensors"):
+        if isinstance(_n, ast.Import):
+            _mods += [(a.name, []) for a in _n.names]
+        elif isinstance(_n, ast.ImportFrom) and _n.module and _n.level == 0:
+            _mods.append((_n.module, [a.name for a in _n.names]))
+        elif (isinstance(_n, ast.Call) and isinstance(_n.func, ast.Name)
+              and _n.func.id == "__import__" and _n.args
+              and isinstance(_n.args[0], ast.Constant) and isinstance(_n.args[0].value, str)):
+            _mods.append((_n.args[0].value, []))
+    for _mod_name, _wanted in _mods:
+        if _mod_name.split(".")[0] not in ("adapters", "core", "process", "api", "utils", "sensors"):
             continue
         try:
-            _m = importlib.import_module(_n.module)
+            _m = importlib.import_module(_mod_name)
         except Exception as _e:
-            dead.append((_f, f"{_n.module}: {type(_e).__name__} {str(_e)[:40]}")); break
-        # ⊗⊗ ЛОЖНАЯ ТРЕВОГА, ПОЙМАННАЯ НА СЕБЕ (08-28): `from process import piper_voice` — импорт
-        # ПОДМОДУЛЯ, а `hasattr(process, "piper_voice")` до его загрузки ЛОЖЕН. Прибор объявил
-        # мёртвыми три живые пробы. ⇒ имя, которого нет атрибутом, пробуется КАК МОДУЛЬ, и только
-        # потом считается пропавшим.
+            dead.append((_f, f"{_mod_name}: {type(_e).__name__} {str(_e)[:40]}")); break
         _gone = []
-        for _a in _n.names:
-            if hasattr(_m, _a.name):
+        for _a in _wanted:
+            if hasattr(_m, _a):
                 continue
             try:
-                importlib.import_module(f"{_n.module}.{_a.name}")
+                importlib.import_module(f"{_mod_name}.{_a}")
             except Exception:
-                _gone.append(_a.name)
+                _gone.append(_a)
         if _gone:
-            dead.append((_f, f"{_n.module} не имеет {_gone}")); break
+            dead.append((_f, f"{_mod_name} не имеет {_gone}")); break
 for _f, _why in dead:
     print(f"{_f:38s} ⊗ {_why}")
 print(f"проб, которые не импортируются: {len(dead)} из {len(_ALL)}")

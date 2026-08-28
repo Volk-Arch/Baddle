@@ -92,11 +92,11 @@ def run(traffic):
             world.step(0.06, steer=steer, throttle=throttle)
             frame = world.render()
             crashed, cspeed, kinds = world.take_hits()
-            kw = dict(semantic=world.semantic, nav=float(world.nav_hint()))
+            kw = dict(nav=float(world.nav_hint()))
             kw["frame_right"] = world.render_right()   # ⊙ пара глаз каждый тик — диета прода
             kw.update(depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
                       crash_kinds=kinds, offroad=bool(getattr(world, "offroad", False)),
-                      skip_recall=True, dt=0.06)
+                      dt=0.06)
             tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in accepts})
             m = tr.get("motor") or {}
             steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))

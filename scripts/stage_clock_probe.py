@@ -152,7 +152,7 @@ def main() -> int:
     for i in range(n):
         fk = {k: v for k, v in rec.feed_kwargs(i).items() if k != "gift_depth"}
         rt.feed_video_frame(rec.frame(i), frame_right=fk.get("frame_right"),
-                            depth_law=fk.get("law"), skip_recall=True, dt=0.06)
+                            depth_law=fk.get("law"), dt=0.06)
 
     if not _tick_thick:
         print("  [SKIP] ни одного толстого тика — судить нечего")

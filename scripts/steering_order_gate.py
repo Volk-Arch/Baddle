@@ -62,9 +62,7 @@ def main():
     try:
         for i in range(FRAMES):
             tr = rt.feed_video_frame(w.render(), frame_right=w.render_right(),
-                                     semantic=w.semantic, nav=w.nav_hint(),
-                                     depth_law=w.depth_law(),
-                                     dt=0.06)
+                                     depth_law=w.depth_law(), dt=0.06)
             m = tr.get("motor") or {}
             w.sway(float(m.get("sway", 0.0)))
             st = float(m.get("steer", 0.0))

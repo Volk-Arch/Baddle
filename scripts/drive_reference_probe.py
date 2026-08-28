@@ -132,14 +132,14 @@ def run_one(seed: int):
         # он едет. ⚠ И сдвиг шёл не по той оси: `eye_shift` прибавлялся ВПЕРЁД (см. `render`).
         # ⚠ Правый глаз нужен ТОЛЬКО толстому тику: диспаритет считается там. На тонких это был бы
         # лишний рендер на две трети кадров.
-        kw = dict(semantic=world.semantic, nav=float(world.nav_hint()))
+        kw = dict(nav=float(world.nav_hint()))
         kw["frame_right"] = world.render_right()   # ⊙ пара глаз каждый тик — диета прода
         if _wide > 0.0:
             kw["frame_wide"], _ = world.render_wide()
             kw["wide_law"] = world.wide_law()
         kw.update(depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
                   crash_kinds=kinds, offroad=bool(getattr(world, "offroad", False)),
-                  skip_recall=True, dt=0.06)
+                  dt=0.06)
         tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in accepts})
         m = tr.get("motor") or {}
         thr_prev = throttle

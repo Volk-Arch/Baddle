@@ -21,8 +21,8 @@ import sys
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE)
 
-TRACT = ["process/video.py", "process/motion_field.py",
-         "process/saccade.py", "adapters/phase_visual.py"]
+TRACT = ["process/stream.py", "adapters/eye.py",
+         "process/saccade.py", "core/vision_concepts.py"]
 PROD = ["api", "process", "core", "adapters", "memory", "utils", "sensors"]
 
 

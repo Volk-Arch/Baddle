@@ -84,7 +84,7 @@ SPACES = {
         "api/runtime_persistence.py", "api/runtime_affect.py", "api/runtime_cognition.py",
         "api/runtime_reports.py", "api/runtime_drafts.py", "api/runtime_recall.py",
     ], None),
-    "video": (["process/video.py"], {"VideoStream"}),
+    "stream": (["process/stream.py"], {"Stream"}),
 }
 
 

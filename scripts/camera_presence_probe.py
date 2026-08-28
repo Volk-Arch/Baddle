@@ -63,23 +63,23 @@ def main():
     # 1. EMPTY-ROOM — a webcam of an empty room must NOT mark the user present (THE FIX)
     away()
     for _ in range(4):
-        rt.feed_video_frame(BASE, skip_recall=True)      # static empty room, several frames
+        rt.feed_video_frame(BASE)      # static empty room, several frames
     empty = understimulation_level(rt) > 0.5 and not rt._user_present()
     print(f"EMPTY-ROOM   : still neglected {understimulation_level(rt):.2f}, present {rt._user_present()}  → {empty}")
     ok &= empty
 
     # 2. PERSON — a close moving body marks present AND arms the greet (they'd been missed)
     away()
-    rt.feed_video_frame(BASE, skip_recall=True)          # prime prev (empty)
-    rt.feed_video_frame(with_blob(0.15), skip_recall=True)   # a body enters
+    rt.feed_video_frame(BASE)          # prime prev (empty)
+    rt.feed_video_frame(with_blob(0.15))   # a body enters
     person = rt._user_present() and bool(rt._user_arrival_pending)
     print(f"PERSON       : present {rt._user_present()}, greet armed {bool(rt._user_arrival_pending)}  → {person}")
     ok &= person
 
     # 3. DISTANT — a small far motion is not a close body
     away()
-    rt.feed_video_frame(BASE, skip_recall=True)
-    rt.feed_video_frame(with_blob(0.02), skip_recall=True)
+    rt.feed_video_frame(BASE)
+    rt.feed_video_frame(with_blob(0.02))
     distant = not rt._user_present() and understimulation_level(rt) > 0.5
     print(f"DISTANT      : 2% motion → present {rt._user_present()}  → {distant}")
     ok &= distant

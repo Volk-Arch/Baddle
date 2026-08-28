@@ -19,8 +19,8 @@ import sys
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE)
 
-FILES = ["process/video.py", "process/motion_field.py",
-         "process/saccade.py", "adapters/phase_visual.py", "api/runtime_sensors.py"]
+FILES = ["process/stream.py", "adapters/eye.py",
+         "process/saccade.py", "api/runtime_sensors.py"]
 MIN_NODES = int(os.environ.get("TW_NODES", 12))
 
 

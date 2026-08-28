@@ -95,9 +95,9 @@ def _run():
         w.step(0.06, steer=st, throttle=th)
         fr = w.render()
         crash, cs, kinds = w.take_hits()
-        kw = dict(semantic=w.semantic, nav=float(w.nav_hint()), depth_law=w.depth_law(),
+        kw = dict(nav=float(w.nav_hint()), depth_law=w.depth_law(),
                   crashed=crash, crash_speed=cs, crash_kinds=kinds, offroad=bool(w.offroad),
-                  skip_recall=True, dt=0.06, frame_right=w.render_right())
+                  dt=0.06, frame_right=w.render_right())
         if w.wide_deg > 0.0:
             kw["frame_wide"], _ = w.render_wide()
             kw["wide_law"] = w.wide_law()

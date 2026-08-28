@@ -65,7 +65,7 @@ def _self_test() -> bool:
     """⊙⊙⊙⊙ САМОПРОВЕРКА ПРИБОРА — потому что его ответ есть НОЛЬ, а ноль без проверки инструмента
     не значит ничего. Возбуждаем заведомое исключение и глотаем его ровно так, как это делает
     продакшен; трассировщик обязан его увидеть. Не увидел — гейт падает, а не радуется."""
-    import process.video as vid
+    import process.stream as vid
     probe = "\n".join(("def _swallow_selftest():",
                        "    try:",
                        "        raise NameError('self-test')",
@@ -105,7 +105,7 @@ def main() -> int:
         # ⚠ ДОВОДЫ ФИЛЬТРУЮТСЯ ПО СИГНАТУРЕ — приём дома. Он же и ОПАСЕН: исчезнувший
         #   довод выбрасывается МОЛЧА, и проба идёт зелёной без своего входа. Здесь это
         #   безвредно (нужен сам ТИК), но там, где довод и есть вопрос, — гейт над пустотой.
-        _kw = dict(semantic=world.semantic, nav=float(world.nav_hint()), depth_law=world.depth_law(), skip_recall=True, dt=0.06)
+        _kw = dict(nav=float(world.nav_hint()), depth_law=world.depth_law(), dt=0.06)
         _ok = set(__import__('inspect').signature(rt.feed_video_frame).parameters)
         rt.feed_video_frame(world.render(), **{k: v for k, v in _kw.items() if k in _ok})
     for i in range(TICKS):
@@ -114,7 +114,7 @@ def main() -> int:
         nav, law = float(world.nav_hint()), world.depth_law()
         sys.settrace(_tracer)
         try:
-            _kw = dict(semantic=sem, nav=nav, depth_law=law, skip_recall=True, dt=0.06, frame_right=world.render_right())
+            _kw = dict(nav=nav, depth_law=law, dt=0.06, frame_right=world.render_right())
             _ok = set(__import__('inspect').signature(rt.feed_video_frame).parameters)
             tr = rt.feed_video_frame(fr, **{k: v for k, v in _kw.items() if k in _ok})
         finally:
@@ -134,7 +134,7 @@ def main() -> int:
         fr, dep, sem = world.render(), world.depth, world.semantic
         sys.settrace(_tracer)
         try:
-            rt.feed_video_frame(fr, depth_law=world.depth_law(), skip_recall=False, dt=0.18)
+            rt.feed_video_frame(fr, depth_law=world.depth_law(), dt=0.18)
         finally:
             sys.settrace(None)
     n_recall = sum(SEEN.values()) - n_drive

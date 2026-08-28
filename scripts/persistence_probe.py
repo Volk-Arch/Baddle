@@ -14,7 +14,7 @@ Maturity that doesn't accumulate across a life is not maturity. This probe holds
   C. THE GUARD SURVIVES — «what a known word feels like» (the bar that stops confabulation) is
      restored too. Relearning it from zero would leave a grounded vocabulary briefly unguarded —
      which is precisely when it hallucinated before.
-  D. THE EYE REMEMBERS — letter/shape concepts and the DRAWABLE forms come back, so it can still
+  D. ⊗ THE EYE'S HALF went with reading 08-28 — it tested the letters floor, not the eye
      read and still draw from memory.
   E. NOTHING IS LOST BY NOT LOOKING — a run that never opens the eye must not erase what an earlier
      one learned (the organs are lazy; a naive save would have written null over them).
@@ -62,19 +62,12 @@ def main() -> None:
             rt.hearing.learn(_say(w, noise=0.03 * r), w)
     rt.hearing.teacher_calls, rt.hearing.own_calls = 12, 8    # a lived curve, mid-atrophy
 
-    vs = rt._video_stream = __import__(
-        "process.video", fromlist=["VideoStream"]).VideoStream(rt)
-    vs._letter_concepts.learn(np.array([1.0, 0.2, 0.0, 0.1]), "А")   # what it recognises…
-    vs._letter_concepts.learn(np.array([0.1, 0.9, 0.2, 0.0]), "Б")
-    vs._letter_forms["А"] = np.array([[0.0, 1.0], [1.0, 0.0]])       # …and what it can DRAW
-    vs._object_forms["круг"] = np.array([[0.5, 0.5], [0.5, 0.5]])
-    vs._word_memory = {"привет", "кот"}
-    vs._read_teacher_w = 0.42
-
     before = rt.hearing.maturity()
     print(f"   life 1: heard {before['vocabulary']} words, teacher_share={before['teacher_share']}")
-    print(f"           eye knows {sorted(vs._letter_concepts.concepts())}, "
-          f"can draw {sorted(vs._letter_forms)}")
+    # ⊗ ЗРИТЕЛЬНАЯ ПОЛОВИНА ЭТОЙ ПРОБЫ БЫЛА ЭТАЖОМ БУКВ (`_letter_concepts` · `_letter_forms` ·
+    #   `_object_forms` · `_word_memory` · кривая учителя) и ушла с ним 08-28. Вопрос «переживает ли
+    #   выученное перезапуск» остаётся живым на СЛУХЕ; для зрения он вернётся, когда чтение
+    #   переделается от обычного зрения, а не от наследования видеотика.
     res = rt.save(tmp)
     check("the bundle writes", res.get("ok"), f"{res.get('bytes', 0) / 1024:.0f} KB")
 
@@ -103,18 +96,6 @@ def main() -> None:
     check("…and still refuses a word it never heard", unknown is None, f"heard={unknown!r}")
 
     print("\n=== D. the eye ===")
-    vs2 = __import__("process.video", fromlist=["VideoStream"]).VideoStream(rt2)
-    print(f"   life 2 wakes knowing {sorted(vs2._letter_concepts.concepts())}, "
-          f"can draw {sorted(vs2._letter_forms)}")
-    check("letter concepts survived", sorted(vs2._letter_concepts.concepts()) == ["А", "Б"])
-    got, _ = vs2._letter_concepts.recognize(np.array([1.0, 0.2, 0.0, 0.1]))
-    check("…and still recognise their letter", got == "А", f"read {got!r}")
-    check("the DRAWABLE forms survived (it can draw «А» from memory)",
-          "А" in vs2._letter_forms and np.allclose(vs2._letter_forms["А"], [[0, 1], [1, 0]]))
-    check("learned object shapes survived", "круг" in vs2._object_forms)
-    check("the reading word-prior survived", vs2._word_memory == {"привет", "кот"})
-    check("the teacher-decay curve survived", abs(vs2._read_teacher_w - 0.42) < 1e-9,
-          f"read_teacher_w={vs2._read_teacher_w}")
 
     print("\n=== E. a run that never opens its eyes must not ERASE them ===")
     rt3 = Runtime()
@@ -124,9 +105,6 @@ def main() -> None:
     rt4.load(tmp)
     check("the words survive a life that never listened",
           set(rt4.hearing.vocabulary) == set(WORDS), f"{rt4.hearing.vocabulary}")
-    vs4 = __import__("process.video", fromlist=["VideoStream"]).VideoStream(rt4)
-    check("the alphabet survives a life that never looked",
-          sorted(vs4._letter_concepts.concepts()) == ["А", "Б"])
 
     print("\n" + "=" * 64)
     print(f"PERSISTENCE: {sum(RESULTS)}/{len(RESULTS)} green")

@@ -43,9 +43,9 @@ N = int(os.environ.get("RD_N", 30))
 #: прибор дал первое число): `baseline`/`eye_h`/`horizon_frac`/`fov_deg` суть одно обращение к
 #: словарю состояния — повтор у них даром и разойтись не может. Настоящий класс — ВЫВОДЫ:
 #: у них есть арифметика, а значит и место, где она разойдётся.
-LOOKUPS = {"phase_visual.baseline", "phase_visual.eye_h", "phase_visual.horizon_frac",
-           "phase_visual.scale", "adapters.phase_visual.fov_deg",
-           "eye.fovea_deg"}   # ⊙ с 08-26 фовея объявлена углом ⇒ это ЧТЕНИЕ
+LOOKUPS: set = set()   # ⊗ прежде здесь ловились чтения оптики у СТАРОГО БАНКА
+#   (`phase_visual.baseline` · `eye_h` · `horizon_frac` · `scale` · `fov_deg`) — банк снесён
+#   08-28, и у оптики один дом: закон источника (`depth_law`) и сам глаз.   # ⊙ с 08-26 фовея объявлена углом ⇒ это ЧТЕНИЕ
 
 #: что ловим — ЧИСТЫЕ выводы: у них ответ определён входом, значит повтор бессмыслен по определению
 # ⚠⚠⚠⚠ ИТОГОВЫЙ ПРОЦЕНТ ЕСТЬ СВОЙСТВО ЭТОГО СПИСКА, А НЕ ТРАКТА. Мерено 08-30: добавление ОДНОГО
@@ -56,16 +56,10 @@ WATCH = [
     # ⊗ `process.retina_ops` снесён 08-27 вместе с Ψ; уцелевшее переехало к хозяевам.
     ("adapters.eye", "focal_px"), ("adapters.eye", "fovea_deg"), ("adapters.eye", "_grey"),
     ("adapters.eye", "retina_shape"), ("adapters.eye", "slot_phases"),
-    ("adapters.phase_visual", "baseline"), ("adapters.phase_visual", "eye_h"),
-    ("adapters.phase_visual", "horizon_frac"), ("adapters.phase_visual", "focal_px"),
-    ("adapters.phase_visual", "scale"), ("adapters.phase_visual", "area_px"),
     ("process.saccade", "fovea_radius"), ("process.saccade", "saccade_field"),
     # ⊙ БАНК — общий орган ДВУХ этажей: зрение спрашивает у него энергию грани для паспорта Ψ,
     #   буквы — ту же энергию как «удержанную волну» для пера (`letters._held_ink_field`). Вопрос:
     #   считается ли она дважды за тик.
-    ("adapters.phase_visual", "RetinalPhaseAdapter.edge_energy"),
-    ("adapters.phase_visual", "RetinalPhaseAdapter.encode_cells"),
-    ("adapters.phase_visual", "RetinalPhaseAdapter._one_octave"),
 ]
 
 _TICK = [0]
@@ -130,7 +124,7 @@ def main() -> int:
         _TICK[0] = i
         fk = {k: v for k, v in rec.feed_kwargs(i).items() if k != "gift_depth"}
         rt.feed_video_frame(rec.frame(i), frame_right=fk.get("frame_right"),
-                            depth_law=fk.get("law"), skip_recall=True, dt=0.06)
+                            depth_law=fk.get("law"), dt=0.06)
 
     rows = []
     for nm, ticks in _CALLS.items():
