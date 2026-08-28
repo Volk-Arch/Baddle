@@ -397,10 +397,9 @@ class SensorsMixin:
         Returns {view, known, n_views} — `known` is True when this frame deepened a view already laid."""
         import numpy as _np
         from core.belief_core import BeliefCore
-        from adapters.phase_visual import set_retina
-        _a0 = _np.asarray(image)
-        if _a0.ndim >= 2:
-            set_retina(_a0.shape[1])          # каскад: источник объявляет себя сам (см. phase_visual)
+        # ⊗ ЗДЕСЬ СТОЯЛ `set_retina(...)` — объявление ширины источника СТАРОМУ БАНКУ. Место читается
+        #   `_scene_layout` → `_eye_frame`, то есть ГЛАЗОМ, и банка на этом пути нет ни одного вызова:
+        #   объявление было мёртвым с тех пор, как чтение места переехало на глаз.
         bc = getattr(self, "_scene_views", None)
         if bc is None:
             bc = self._scene_views = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED)   # its own organ, its own place on the ladder
@@ -3681,18 +3680,20 @@ class SensorsMixin:
         arr = getattr(getattr(self, "_video_stream", None), "_last_frame_arr", None)
         if arr is None:
             return None
-        # ⊙⊙ ВЫХОД ЗДЕСЬ — ДВА σ, по трети кадра каждое. Разброс яркости в трети верхней половины
-        # не становится вернее от шестнадцатикратной выборки: величина сводит СОТНИ ТЫСЯЧ отсчётов
-        # к одному числу. ⇒ читается ПОЛЕ. (Плотность источника сюда доходила только ценой.)
-        from adapters.phase_visual import look as _lookp
-        from process.video import _grey as _gr2
-        _lk = _lookp(arr)
-        f = _np.asarray(_lk.field, dtype=float)
+        # ⊙⊙ ВЫХОД ЗДЕСЬ — ДВА σ, по трети кадра каждое: величина сводит сотни тысяч отсчётов к
+        # одному числу, и вернее от плотности она не становится.
+        # ⊗⊗ НО БРАЛАСЬ ОНА С ПРОРЕЖЕННОЙ ВЧЕТВЕРО КОПИИ (`phase_visual.look().field` — 144×256 из
+        # 576×1024, шестнадцатикратно меньше отсчётов), и это был ЖИВОЙ орган, ходивший за своим
+        # входом в ПРИГОВОРЁННЫЙ банк. Довод «σ от прореживания не портится» верен, но он объясняет,
+        # почему это было НЕ ВРЕДНО, а не почему так надо: источник здесь уже в руках.
+        # ⇒ читается ИСТОЧНИК. ⚠ Числа сдвинутся на величину разницы двух выборок — названо, не
+        # сглажено; предмет тот же, и обе σ по-прежнему безразмерны своей же картинкой.
+        f = _np.asarray(arr, dtype=float)
         if f.ndim != 3 or f.shape[2] < 3:
             return None
         f = f / 255.0 if float(f.max()) > 1.5 else f
         H, W = f.shape[:2]
-        top = _gr2(f[: max(1, H // 2)])                          # sky + buildings live up here
+        top = f[: max(1, H // 2), :, :3].mean(axis=2)            # sky + buildings live up here
         w3 = max(1, W // 3)
         left = float(top[:, :w3].std())                          # built mass beside the road vs plain sky
         right = float(top[:, -w3:].std())
