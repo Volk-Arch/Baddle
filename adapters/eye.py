@@ -182,16 +182,19 @@ def slot_phases(z: np.ndarray) -> tuple:
 class Sight:
     """ЧТО ГЛАЗ ОТДАЁТ ЗА ОДИН ВЗГЛЯД. Всё считается по разу и держится."""
 
-    __slots__ = ("z", "hue", "beat", "seen", "ecc", "sigma_px", "gaze", "verge", "half", "thf",
-                 "focal_px", "edge", "_slot", "_sal", "_chr", "_disp")
+    __slots__ = ("z", "hue", "beat", "seen", "ecc", "alpha", "sigma_px", "gaze", "verge", "half",
+                 "thf", "focal_px", "edge", "_slot", "_sal", "_chr", "_disp")
 
     def __init__(self, z, hue, beat, seen, ecc, sigma_px, gaze, verge, half, thf,
-                 focal_px=0.0, edge=None):
+                 focal_px=0.0, edge=None, alpha=None):
         self.z = z                  # (RINGS, SPOKES, ORIENTS) complex — моды сетчатки
         self.hue = hue              # (RINGS, SPOKES) complex — оппонентный цвет ТЕХ ЖЕ клеток (или None)
         self.beat = beat            # то же или None — биение двух глаз (арг = диспаритет)
         self.seen = seen            # (RINGS, SPOKES) bool — клетка попала в кадр источника
         self.ecc = ecc              # (RINGS,) рад — эксцентриситет кольца
+        # ⊙ НАПРАВЛЕНИЕ КЛЕТКИ ЕСТЬ ПАРА, и вторая половина жила только внутри `Eye`. Всякий, кому
+        #   нужно, ГДЕ клетка смотрит (а не только как далеко от взгляда), лез в чужие потроха.
+        self.alpha = alpha          # (SPOKES,) рад — азимут спицы
         self.sigma_px = sigma_px    # (RINGS,) px — собственный масштаб клетки на этом источнике
         # ⊙⊙ АКТ ХРАНИТСЯ В РАДИАНАХ, А БЕЗРАЗМЕРНЫМ ВЫВОДИТСЯ. Прежде здесь лежала уже
         # нормированная тройка, и УГОЛ сведения — единственное, чем живёт абсолютный диспаритет, —
@@ -692,7 +695,8 @@ class Eye:
                 beat = np.where(mono[:, :, None], np.nan, beat).astype(np.complex64)
         half = np.radians(float(fov_deg)) * 0.5
         return Sight(z, hue, beat, seen, ecc, sigma,
-                     (float(gaze[0]), float(gaze[1])), float(verge), half, self.thf, foc, edge)
+                     (float(gaze[0]), float(gaze[1])), float(verge), half, self.thf, foc, edge,
+                     alpha=self._alpha)
 
     def fixate(self, frames, gaze=(0.0, 0.0), fov_deg: float = SHARP_CAM[1], prior=None) -> Sight:
         """ФИКСАЦИЯ ЕСТЬ ОДИН АКТ ИЗ ДВУХ ЧТЕНИЙ: глаз ПОВОРАЧИВАЕТСЯ и СВОДИТСЯ разом.

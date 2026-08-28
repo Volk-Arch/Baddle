@@ -92,6 +92,63 @@ def wave_field(x, z, absorb, src_mask, src_amp=None, k=1.0, n=None, dz_min=0.0, 
     return psi
 
 
+def cost_from_sight(sight, law, hw) -> tuple:
+    """ЕДИНСТВЕННЫЙ ВХОД ПОЛЯ — поклеточная ЦЕНА из мод глаза. → (x, z, absorb).
+
+    Списка вещей здесь нет и быть не может: каждая клетка сетчатки кладёт СВОЮ цену в то место,
+    куда она сама смотрит. Это ПЕРЕ-ЧТЕНИЕ тех же клеток в единицах тела, а не второе представление
+    мира — «прокинуть x, z объектов» было бы сегментацией-первой, которую дом уже снёс.
+
+        z        = f·b / d                    дальность клетки из биения, в высотах глаза
+        вниз     = горизонт − наклон клетки   её собственное направление
+        ОТНОШЕНИЕ = z·tan(вниз)               у ПОЛА это константа (наклон против тангенса = 1)
+        цена     = 1 − отношение/своя медиана опора СУБСТРАТ-ОТНОСИТЕЛЬНА, числом не объявлена
+
+    ⭐ ОТНОШЕНИЕ, А НЕ РАЗНОСТЬ — И ЭТО МЕРЕНО. Разность `z_пол − z` дала AUC **0.2546**, ниже
+    случайного: закон пола откалиброван (его `z` против истины мира 0.989), а БИЕНИЕ завышает
+    дальность на **18%** (1.179), и разность двух величин одного размера в этом смещении тонет.
+    Отношение масштабное смещение сокращает — пол садится на **1.005**, стоящее на 0.909, AUC
+    **0.6340** против 0.4127 у голой близости (`scripts/cost_bit_probe.py`).
+    ⚠ КЛИПА НЕТ, потому что клип есть БАР: с ним AUC падает 0.6340 → 0.5767. Поле получает
+    СРАВНЕНИЕ, а бар ставит тот, кому нужна маска (`docs/vision-laws.md` §7).
+    ⊙ Отвечают не все: диспаритет ≥ пикселя источника — предел органа, тот же, которым живёт
+    `indep`. Молчащая клетка не кладёт НИЧЕГО, и это «не знаю», а не «свободно»: фронт достраивает
+    распространением, для того он и фронт.
+
+    ⚠ `hw` — форма кадра ИСТОЧНИКА `(H, W)`: горизонт и курс объявлены ДОЛЯМИ кадра, и без его высоты с
+    шириной доля в угол не переводится. Выводить их из фокуса нельзя — это разные величины.
+    """
+    d = np.asarray(sight.disparity, dtype=float)
+    seen = np.asarray(sight.seen, dtype=bool)
+    f, eh = float(sight.focal_px), float(law["eye_h"])
+    ca, sa = np.cos(sight.alpha), np.sin(sight.alpha)
+    thx = sight.gaze[0] + np.asarray(sight.ecc, float)[:, None] * ca[None, :]
+    thy = sight.gaze[1] + np.asarray(sight.ecc, float)[:, None] * sa[None, :]
+    # ⊙ Ноль углов пола объявляет ИСТОЧНИК (горизонт ⊕ курс), а не середина кадра: у камеры своя
+    #   посадка, и разница между этими двумя нулями мерена в 5.30° по тангажу.
+    _h, _w = float(hw[0]), float(hw[1])            # форма кадра источника, пиксели
+    thy_h = np.arctan((0.5 - float(law["horizon_frac"])) * _h / max(f, 1e-9))
+    thx_h = np.arctan((float(law["heading_frac"]) - 0.5) * _w / max(f, 1e-9))
+    down = thy_h - thy
+    z = (f * float(law["baseline"]) / np.maximum(d, 1e-9)) / max(eh, 1e-9)
+    ok = seen & np.isfinite(d) & (d >= 1.0) & (down > 0.01) & np.isfinite(z)
+    ratio = z * np.tan(np.maximum(down, 1e-6))
+    x_grid = np.linspace(-X_MAX, X_MAX, NX)
+    z_grid = (np.arange(NZH) - NB + 0.5) * _CZ
+    absorb = np.zeros((NZH, NX))
+    if ok.any():
+        ref = float(np.median(ratio[ok])) or 1.0
+        cost = 1.0 - ratio / ref
+        xw = z * np.tan(thx - thx_h)
+        iy = np.clip(np.round(z / _CZ).astype(int) + NB, 0, NZH - 1)
+        ix = np.clip(np.round((xw + X_MAX) / (2.0 * X_MAX) * (NX - 1)).astype(int), 0, NX - 1)
+        n = np.zeros((NZH, NX))
+        np.add.at(absorb, (iy[ok], ix[ok]), cost[ok])
+        np.add.at(n, (iy[ok], ix[ok]), 1.0)
+        absorb = np.where(n > 0, absorb / np.maximum(n, 1.0), 0.0)   # СРЕДНЕЕ по клеткам, не сумма
+    return np.tile(x_grid, (NZH, 1)), z_grid, absorb
+
+
 def _sweep(phi, cv, ch, eps=0.0):
     """One full fast-sweeping cycle: down and up passes, sequential along the sweep axis (Gauss-
     Seidel vertically), with EXACT in-row lateral propagation as one vector op."""
