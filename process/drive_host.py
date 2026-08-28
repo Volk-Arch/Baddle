@@ -70,21 +70,14 @@ _CTRL_N = 16
 
 _HITS_CAP = 64
 
-# ── viewer overlay (server → host) + ready JPEG (host → server) ─────────────
-# The waves drawn on what the world sees, at the WORLD's fps: the parvo tick serializes the held
-# field's trace (isochrone surface, BEV descent + the possibility FAN, movers) into the overlay
-# block IN BEV COORDS plus the projection table (t_row/y0/law) — the host projects and paints on
-# every fresh frame, EGO-WARPING the trace by the sim time elapsed since the parvo tick (the
-# overlay refreshes at ~5.5Hz on a 30fps stream; unwarped it visibly froze between field ticks).
-# The viewer chain costs the server zero PIL under its GIL.
-_OV_LANE_CAP = 64; _OV_MOV_CAP = 8; _OV_TROW_CAP = 96
-_OV_BEV_CAP = 64 * 128 * 3          # BEV cell RGB buffer (current grid 32×64 — headroom ×4)
+# ── ready JPEG (host → server) ───────────────────────────────────────────────
+# Кадр мира кодируется СБОКУ ОТ СЕРВЕРА: PIL отпускает GIL на своих C-проходах, поэтому петля мира
+# рядом этого почти не чувствует, а сервер не платит ничем.
+# ⊗⊗⊗⊗ ЗДЕСЬ ЖИЛ ОВЕРЛЕЙ ВЬЮЕРА, И ОН БЫЛ СЛЕДОМ ПОЛЯ ПРОХОДИМОСТИ: изохроны, спуск по BEV, веер
+# возможностей, гонимые фьючерсы движущихся. Поле снесено 08-28 — а у оверлея и ДО ТОГО было НОЛЬ
+# писателей и НОЛЬ читателей: `write_overlay`/`read_overlay` не звал никто. Снят вместе со своим
+# блоком разделяемой памяти (bev · btraj · четыре полосы · movers · trow · phi на всю сетчатку).
 _JPEG_CAP = 192 * 1024              # 288×512 q72 lands at ~20-40KB
-OV_NZ = 0; OV_NX = 1; OV_N_TRAJ = 2
-OV_N_L1 = 3; OV_N_L2 = 4; OV_N_L3 = 5; OV_N_L4 = 6
-OV_N_MOV = 7; OV_SIM_TIME = 8; OV_FH = 9; OV_Y0 = 10; OV_FW = 11
-OV_ZMAX = 12; OV_XMAX = 13
-_OV_META_N = 16
 
 # ── slot meta cells ──────────────────────────────────────────────────────────
 # ⊗ `S_NAV` СНЯТ 08-28 вместе с полем проходимости: подсказку навигатора читал ровно один
@@ -164,21 +157,6 @@ class DriveRing:
         self._ro_tail = ro; ro += 8
         self._right_bytes = _al(ro)
         off += (self._right_bytes * 2) if eyes else 0
-        # overlay block (server → host): seq + meta + BEV polylines (descent + 4-lane fan) + BEV
-        # cells + movers + the projection table (t_row) + full-retina φ + tail
-        self._o_ov = off
-        vo = _al((1 + _OV_META_N) * 8)
-        self._vo_bev = vo; vo += _al(_OV_BEV_CAP)
-        self._vo_btraj = vo; vo += _al(_OV_LANE_CAP * 2 * 8)
-        self._vo_lanes = []
-        for _ in range(4):
-            self._vo_lanes.append(vo); vo += _al(_OV_LANE_CAP * 2 * 8)
-        self._vo_mov = vo; vo += _al(_OV_MOV_CAP * 5 * 8)
-        self._vo_trow = vo; vo += _al(_OV_TROW_CAP * 4)
-        self._vo_phi = vo; vo += _al(h * w * 4)
-        self._vo_tail = vo; vo += 8
-        self._ov_bytes = _al(vo)
-        off += self._ov_bytes
         # JPEG double buffer (host → server): 2 × [seq, len, bytes]
         self._o_jpg = off
         self._jpg_slot_bytes = _al(2 * 8 + _JPEG_CAP)
@@ -218,17 +196,6 @@ class DriveRing:
                     "sem": np.frombuffer(buf, np.uint8, h * w, offset=b + self._ro_sem).reshape(h, w),
                     "tail": f8(b + self._ro_tail, 1),
                 })
-        b = self._o_ov
-        self._ov = {
-            "seq": f8(b, 1), "meta": f8(b + 8, _OV_META_N),
-            "bev": np.frombuffer(buf, np.uint8, _OV_BEV_CAP, offset=b + self._vo_bev),
-            "btraj": f8(b + self._vo_btraj, _OV_LANE_CAP * 2),
-            "lanes": [f8(b + o, _OV_LANE_CAP * 2) for o in self._vo_lanes],
-            "mov": f8(b + self._vo_mov, _OV_MOV_CAP * 5),
-            "trow": np.frombuffer(buf, np.float32, _OV_TROW_CAP, offset=b + self._vo_trow),
-            "phi": np.frombuffer(buf, np.float32, h * w, offset=b + self._vo_phi).reshape(h, w),
-            "tail": f8(b + self._vo_tail, 1),
-        }
         self._jpgs = []
         for i in range(2):
             b = self._o_jpg + i * self._jpg_slot_bytes
@@ -241,7 +208,7 @@ class DriveRing:
         """Release every numpy view so SharedMemory.close() can unmap (exported-pointer guard)."""
         self.header = self.ctrl = self.hits = None
         self._slots = []; self._rights = []
-        self._ov = None; self._jpgs = []
+        self._jpgs = []
 
     # ── host side ────────────────────────────────────────────────────────────
     def init_header(self, fps: float, right_every: int, depth_law: tuple) -> None:
@@ -399,44 +366,6 @@ class DriveRing:
             return
         self.ctrl[C_VIEW_WANTED] = time.time()
 
-    def write_overlay(self, bev_traj=None, lanes=None, movers=None, bev_cells=None,
-                      phi_full=None, t_row=None, y0: int = 0, fw: int = 0,
-                      sim_time: float = 0.0, z_max: float = 8.0, x_max: float = 3.2) -> None:
-        """Serialize the held field's viewer trace (server → host), all in BEV coords + the
-        projection table (t_row/y0 + the law already in the header) — the host projects and
-        ego-warps. phi_full is the full-retina float32 φ (<0 = no data, ≥1e6 = blocked)."""
-        ov = self._ov
-        ov["seq"][0] = 0.0
-        m = ov["meta"]; m[:] = 0.0
-
-        def _fill(view, rows, cap, width):
-            n = min(len(rows), cap)
-            for i in range(n):
-                view[i * width:(i + 1) * width] = [float(v) for v in rows[i][:width]]
-            return float(n)
-        m[OV_N_TRAJ] = _fill(ov["btraj"], bev_traj or [], _OV_LANE_CAP, 2)
-        for k in range(4):
-            rows = lanes[k] if lanes and k < len(lanes) else []
-            m[OV_N_L1 + k] = _fill(ov["lanes"][k], rows, _OV_LANE_CAP, 2)
-        m[OV_N_MOV] = _fill(ov["mov"], movers or [], _OV_MOV_CAP, 5)
-        if bev_cells is not None:
-            nz, nx = bev_cells.shape[:2]
-            m[OV_NZ] = nz; m[OV_NX] = nx
-            ov["bev"][:nz * nx * 3] = np.asarray(bev_cells, np.uint8).reshape(-1)
-        if t_row is not None:
-            tr = np.asarray(t_row, np.float32)[:_OV_TROW_CAP]
-            ov["trow"][:len(tr)] = tr
-            m[OV_FH] = float(len(tr))
-        m[OV_Y0] = float(y0); m[OV_FW] = float(fw)
-        m[OV_SIM_TIME] = float(sim_time)
-        m[OV_ZMAX] = float(z_max); m[OV_XMAX] = float(x_max)
-        if phi_full is not None:
-            ov["phi"][:] = phi_full
-        else:
-            ov["phi"][:] = -1.0
-        seq = float(ov["tail"][0]) + 1.0
-        ov["tail"][0] = seq; ov["seq"][0] = seq
-
     # ── host side (viewer) ───────────────────────────────────────────────────
     def view_wanted(self, within_s: float = 2.0) -> bool:
         import time
@@ -445,32 +374,6 @@ class DriveRing:
     def read_fovea(self) -> "tuple[float, float, float]":
         c = self.ctrl
         return float(c[C_FOVEA_CX]), float(c[C_FOVEA_CY]), float(c[C_FOVEA_R])
-
-    def read_overlay(self) -> "dict | None":
-        ov = self._ov
-        for _ in range(3):
-            seq = float(ov["seq"][0])
-            if seq <= 0.0:
-                return None
-            m = ov["meta"].copy()
-            out = {
-                "seq": int(seq), "nz": int(m[OV_NZ]), "nx": int(m[OV_NX]),
-                "btraj": ov["btraj"][:int(m[OV_N_TRAJ]) * 2].reshape(-1, 2).copy(),
-                "lanes": [ov["lanes"][k][:int(m[OV_N_L1 + k]) * 2].reshape(-1, 2).copy()
-                          for k in range(4)],
-                "mov": ov["mov"][:int(m[OV_N_MOV]) * 5].reshape(-1, 5).copy(),
-                "trow": ov["trow"][:int(m[OV_FH])].copy(),
-                "y0": int(m[OV_Y0]), "fw": int(m[OV_FW]),
-                "sim_time": float(m[OV_SIM_TIME]),
-                "z_max": float(m[OV_ZMAX]), "x_max": float(m[OV_XMAX]),
-                "phi": ov["phi"].copy(),
-            }
-            nz, nx = out["nz"], out["nx"]
-            if nz and nx:
-                out["bev"] = ov["bev"][:nz * nx * 3].reshape(nz, nx, 3).copy()
-            if float(ov["tail"][0]) == seq and float(ov["seq"][0]) == seq:
-                return out
-        return None
 
     def write_jpeg(self, data: bytes) -> None:
         if len(data) > _JPEG_CAP:
@@ -663,7 +566,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                          retina, dep_pub, sem_pub, hi_pub)
             shared["frame"] = hi_pub                        # render() allocates fresh arrays — the
             shared["ctr"] = ctr                            # viewer thread paints a stable object
-            shared["sim"] = sim_time                       # for the overlay's ego-warp
+            shared["sim"] = sim_time
             shared["v_u"] = world.speed * 2.6              # my pace in world u/s (the s-gain)
             el_fps = 1.0 / max(el, 0.25 * rdt)
             fps_ema = el_fps if fps_ema is None else fps_ema * 0.9 + el_fps * 0.1
