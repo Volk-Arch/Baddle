@@ -185,7 +185,8 @@ class BeliefCore:
     # ── dynamics ────────────────────────────────────────────────────────────
     def _settle(self, theta: np.ndarray, steps: int, lam: float = 0.0,
                 backward: bool = False, amp: "np.ndarray | None" = None,
-                target: "np.ndarray | None" = None, mu: float = 0.0) -> np.ndarray:
+                target: "np.ndarray | None" = None, mu: float = 0.0,
+                eps: "float | None" = None) -> np.ndarray:
         """Gradient descent on the phase-Hopfield energy; small step = settle, not overshoot.
         drive normalised by the planted-node count so the step stays scale-stable as the core grows.
         `backward=True` drives along the transposed causal edges (W_asym† = effect→cause) — the SAME
@@ -261,7 +262,20 @@ class BeliefCore:
                     rival = np.zeros_like(a)
                 if mind > 0.0:
                     rival = np.maximum(rival, mind)     # …the held thought is one of the rivals
-                s = np.clip(a - rival, 0.0, None) / (a + 1e-12)
+                # ⊙окно ЗАМЕРА `eps` — ОДНА ОСЬ, НА КОТОРОЙ ЛЕЖАТ ОБА ПОЛЯ ДОМА. Поле пути и поле
+                # понятий отличаются не решателем, а тем, СКОЛЬКО путей доживает до ответа:
+                #     ε → 0    выживает ОДИН          лучевой предел (Ферма), минимум единствен
+                #     ε → ∞    выживают ВСЕ           сумма по путям (Фейнман), интерференция
+                # Поле доступности прошло эту ось СНИЗУ ВВЕРХ (`softmin_ε`, ε = λ/v — время, за
+                # которое фронт проходит ширину тела) и выиграло полосу. Здесь ось та же, только
+                # ходом сверху вниз: `s` есть доля тяги, ПЕРЕЖИВШАЯ соперничество.
+                # ⚠ `None` — сегодняшнее правило БИТ В БИТ (запас победителя над сильнейшим
+                #   соперником). Число — семейство `exp((a − a_max)/ε)`. Ручка ЗАМЕРА, не орган.
+                if eps is not None:
+                    s = (np.ones_like(a) if eps >= 1e6
+                         else np.exp((a - a.max()) / max(float(eps), 1e-9)))
+                else:
+                    s = np.clip(a - rival, 0.0, None) / (a + 1e-12)
                 # ⊗ ДИФФУЗИЯ ЭТУ РАБОТУ НЕ ЗАБИРАЕТ — построена, мерена, откачена (07-27). Гипотеза
                 # была, что усталость лишь подменяет отсутствующее расплывание поля, и что температура
                 # (та же `1 − Q`, которой субстрат уже правит язык) даст передачу сама. Не даёт: при
@@ -396,7 +410,8 @@ class BeliefCore:
         `expect` (a known node key) + `mu` add a top-down expectation pull toward that concept — the
         active-inference prior (biases an ambiguous percept, overridden by a clear one)."""
         target = self._nodes.get(expect) if expect else None
-        settled = self._settle(np.asarray(phases, dtype=float) % TWO_PI, steps, target=target, mu=mu)
+        settled = self._settle(np.asarray(phases, dtype=float) % TWO_PI, steps, target=target, mu=mu,
+                               eps=getattr(self, "SETTLE_EPS", None))
         return self._nearest(settled)
 
     def track(self, phases: np.ndarray, amp: "np.ndarray | None" = None,
