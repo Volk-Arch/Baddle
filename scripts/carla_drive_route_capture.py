@@ -285,14 +285,26 @@ def main() -> int:
 
         rng = np.random.default_rng(11)
         cap = len(route) * LAPS * 3
-        frames = np.zeros((cap, H, W, 3), dtype=np.uint8)
-        depths = np.zeros((cap, H, W), dtype=np.float32)
-        sems = np.zeros((cap, H, W), dtype=np.uint8) if sem is not None else None
+        # ⊗⊗⊗⊗ БУФЕРЫ ЖИЛИ В ОПЕРАТИВНОЙ, И ЭТО ОГРАНИЧИВАЛО НЕ ДИСК, А ЧЕСТНОСТЬ ПРОГОНА. Кадр
+        # 1024×576 со стерео, широкой, глубиной и семантикой стои́т ~6.9 МБ; при `cap` в две-три
+        # тысячи это два десятка гигабайт, а `np.save(arr[:k])` в конце делал ЕЩЁ ОДНУ копию. Оттого
+        # вся `media` и снята на 256×144 — то есть разрешение записи выбирала не оптика тела, а
+        # размер планки в питоне. ⇒ пишем СРАЗУ НА ДИСК (`open_memmap`), и потолок исчезает.
+        _TMP = os.path.join(OUT, ".tmp")
+        os.makedirs(_TMP, exist_ok=True)
+
+        def _alloc(name, shape, dtype):
+            return np.lib.format.open_memmap(os.path.join(_TMP, name + ".npy"),
+                                             mode="w+", dtype=dtype, shape=shape)
+
+        frames = _alloc("frames", (cap, H, W, 3), np.uint8)
+        depths = _alloc("depths", (cap, H, W), np.float32)
+        sems = _alloc("semantic", (cap, H, W), np.uint8) if sem is not None else None
         poses = np.zeros((cap, POSE_N), dtype=np.float64)   # раскладка — `utils.recording.POSE_COLS`
-        rights = np.zeros((cap, H, W, 3), dtype=np.uint8) if STEREO else None
-        wides = np.zeros((cap, WIDE_H, WIDE_W, 3), dtype=np.uint8) if cam_w is not None else None
-        heads = ((np.zeros((cap, H, W, 3), dtype=np.uint8),
-                  np.zeros((cap, H, W, 3), dtype=np.uint8)) if cam_hl is not None else None)
+        rights = _alloc("frames_right", (cap, H, W, 3), np.uint8) if STEREO else None
+        wides = _alloc("frames_wide", (cap, WIDE_H, WIDE_W, 3), np.uint8) if cam_w is not None else None
+        heads = ((_alloc("head_l", (cap, H, W, 3), np.uint8),
+                  _alloc("head_r", (cap, H, W, 3), np.uint8)) if cam_hl is not None else None)
         k = 0
         for lap in range(LAPS):
             tr = route[0].transform
@@ -407,22 +419,35 @@ def main() -> int:
             sp = poses[lap0:k, POSE_COLS.index("speed")]
             print(f"[drive] lap {lap}: {k - lap0} frames, {ticks} ticks, "
                   f"speed {sp.min():.1f}–{sp.max():.1f} m/s (mean {sp.mean():.1f})", flush=True)
+        def _finalise(name, arr, n):
+            """Обрезать до `n` кадров ПОТОКОМ — ни один массив целиком в память не поднимается."""
+            if arr is None:
+                return
+            dst = np.lib.format.open_memmap(os.path.join(OUT, name + ".npy"), mode="w+",
+                                            dtype=arr.dtype, shape=(int(n),) + arr.shape[1:])
+            for _s in range(0, int(n), 64):
+                dst[_s:_s + 64] = arr[_s:_s + 64]
+            dst.flush(); del dst
+
         if heads is not None:
-            np.save(os.path.join(OUT, "head_l.npy"), heads[0][:k])
-            np.save(os.path.join(OUT, "head_r.npy"), heads[1][:k])
-        np.save(os.path.join(OUT, "frames.npy"), frames[:k])
-        np.save(os.path.join(OUT, "depths.npy"), depths[:k])
+            _finalise("head_l", heads[0], k)
+            _finalise("head_r", heads[1], k)
+        _finalise("frames", frames, k)
+        _finalise("depths", depths, k)
         np.save(os.path.join(OUT, "poses.npy"), poses[:k])
         if sems is not None:
-            np.save(os.path.join(OUT, "semantic.npy"), sems[:k])
+            _finalise("semantic", sems, k)
         if STEREO:
-            np.save(os.path.join(OUT, "frames_right.npy"), rights[:k])
+            _finalise("frames_right", rights, k)
         if wides is not None:
-            np.save(os.path.join(OUT, "frames_wide.npy"), wides[:k])
+            _finalise("frames_wide", wides, k)
             # ⊙ ЗАКОН ПЕРИФЕРИИ ЛЕЖИТ РЯДОМ С ЕЁ КАДРАМИ. Вывести его из формы массива нельзя: угол
             #   и размер независимы, а `heading_frac`/`eye_h` у неё те же, что у острой (тот же глаз).
             np.save(os.path.join(OUT, "wide.npy"),
                     np.array([WIDE_FOV, WIDE_W, WIDE_H], dtype=np.float64))
+        del frames, depths, rights, wides, sems, heads          # закрыть memmap до удаления
+        import shutil as _sh
+        _sh.rmtree(_TMP, ignore_errors=True)
         allsp = poses[:k, POSE_COLS.index("speed")]
         print(f"[drive] {k} frames over {LAPS} driven laps → {OUT}", flush=True)
         print(f"[drive] speed across the capture: {allsp.min():.1f}–{allsp.max():.1f} m/s, "
