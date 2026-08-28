@@ -60,7 +60,12 @@ from scripts.episode_bind_probe import _Eye, OBJ_SEEDS  # noqa: E402
 
 DATA = os.path.join(_ROOT, "media", "carla_drive_route")
 N_FIX = 3
-from process.saccade import FOVEA_PX          # НЕ копия: кроп — тот, что режет сам глаз
+# ⊗⊗⊗⊗ ЭТА ПРОБА НЕ ИМПОРТИРОВАЛАСЬ: она звала `FOVEA_PX` — ВЫРЕЗКУ, — а фовеация стала ВЗГЛЯДОМ
+# (мерено: буква со смещением ±40% кадра — 27.3% кропом против 75.8% взглядом). Возвращать
+# константу значило бы поднять судью, меряющего снятый способ смотреть. Проба переписана под тот же
+# акт, каким живёт `saccade`: фиксация есть ВЗГЛЯД в долях полукадра, а радиус возвратного
+# торможения ВЫВОДИТСЯ у органа (`fovea_radius`), а не назначается.
+from process.saccade import fovea_radius       # НЕ копия: тот же радиус, что у живого скана
 MODES = ("flat", "near", "far")
 SKY_M = 150.0                  # beyond this CARLA's depth camera reports «no geometry» (1000 m = sky)
 SCALE_M = 20.0                 # the distance over which «near» stops meaning near
@@ -94,26 +99,23 @@ def attend(eye, frame, depth, mode, projs):
         near_w = np.exp(-d / SCALE_M)
         w = near_w if mode == "near" else (1.0 - near_w)
         prio = prio * (1.0 + TILT * np.where(valid, w, 0.0))
-    fh, fw = max(1, min(FOVEA_PX[0], H)), max(1, min(FOVEA_PX[1], W))
+    r = int(round(fovea_radius(a.shape, None)))
     out = {s: [] for s in OBJ_SEEDS}
     out["_depth"] = []
     for _ in range(N_FIX):
         if not np.any(prio > 0):
             break
         py, px = np.unravel_index(int(np.argmax(prio)), prio.shape)
-        y = int(np.clip(py - fh // 2, 0, max(0, H - fh)))
-        x = int(np.clip(px - fw // 2, 0, max(0, W - fw)))
-        crop = a[y:y + fh, x:x + fw]
-        if crop.size:
-            try:
-                env = eye._visual_features(crop)["envelope"]
-                for s, p in projs.items():
-                    out[s].append(np.asarray(p._project(env), dtype=float))
-                out["_depth"].append(float(d[py, px]))   # WHERE the eye landed — reported, so a
-                #                        degenerate weighting cannot hide behind a good-looking σ
-            except Exception:
-                pass
-        prio[max(0, py - fh // 2):py + fh // 2, max(0, px - fw // 2):px + fw // 2] = 0.0
+        try:
+            env = eye._visual_features(a, gaze=(2.0 * px / W - 1.0,
+                                                -(2.0 * py / H - 1.0)))["envelope"]
+            for s, p in projs.items():
+                out[s].append(np.asarray(p._project(env), dtype=float))
+            out["_depth"].append(float(d[py, px]))   # WHERE the eye landed — reported, so a
+            #                        degenerate weighting cannot hide behind a good-looking σ
+        except Exception:
+            pass
+        prio[max(0, py - r):py + r, max(0, px - r):px + r] = 0.0
     return out
 
 

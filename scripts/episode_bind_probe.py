@@ -65,6 +65,10 @@ N_FIX = int(_insp.signature(_RS.feed_visual_field).parameters["n_fixations"].def
 
 
 class _Eye:
+    # ⊗ ЗАГЛУШКА ОТСТАВАЛА ОТ ОРГАНА: `_scene_layout` переехал на `_eye_frame` (одно разложение
+    #   кадра на всех читателей), а здесь его не было — проба падала `AttributeError` на первом же
+    #   кадре. Тот же класс, что «гейт не импортируется»: связь есть, исполниться не может.
+    _eye_frame = SensorsMixin._eye_frame
     see_place = SensorsMixin.see_place
     _lay_stretch = SensorsMixin._lay_stretch   # the rung above a place — stretches of road
     _scene_layout = SensorsMixin._scene_layout

@@ -45,7 +45,12 @@ from scripts.episode_bind_probe import _Eye  # noqa: E402
 _WHICH = (sys.argv[1] if len(sys.argv) > 1 else "drive").strip().lower()
 DATA = os.path.join(_ROOT, "media",
                     "carla_route" if _WHICH.startswith("r") else "carla_drive_route")
-from process.saccade import FOVEA_PX          # НЕ копия: кроп — тот, что режет сам глаз
+# ⊗⊗⊗⊗ ЭТА ПРОБА НЕ ИМПОРТИРОВАЛАСЬ: она звала `FOVEA_PX` — ВЫРЕЗКУ, — а фовеация стала ВЗГЛЯДОМ
+# (мерено: буква со смещением ±40% кадра — 27.3% кропом против 75.8% взглядом). Возвращать
+# константу значило бы поднять судью, меряющего снятый способ смотреть. Проба переписана под тот же
+# акт, каким живёт `saccade`: фиксация есть ВЗГЛЯД в долях полукадра, а радиус возвратного
+# торможения ВЫВОДИТСЯ у органа (`fovea_radius`), а не назначается.
+from process.saccade import fovea_radius       # НЕ копия: тот же радиус, что у живого скана
 N_FIX, SEED = 3, 7
 
 
@@ -59,23 +64,21 @@ def attend(eye, frame, depth, proj):
         yi = np.linspace(0, d.shape[0] - 1, prio.shape[0]).astype(int)
         xi = np.linspace(0, d.shape[1] - 1, prio.shape[1]).astype(int)
         d = d[np.ix_(yi, xi)]
-    fh, fw = max(1, min(FOVEA_PX[0], H)), max(1, min(FOVEA_PX[1], W))
+    r = int(round(fovea_radius(a.shape, None)))
     out = []
     for _ in range(N_FIX):
         if not np.any(prio > 0):
             break
         py, px = np.unravel_index(int(np.argmax(prio)), prio.shape)
-        y = int(np.clip(py - fh // 2, 0, max(0, H - fh)))
-        x = int(np.clip(px - fw // 2, 0, max(0, W - fw)))
-        crop = a[y:y + fh, x:x + fw]
-        if crop.size:
-            try:
-                env = eye._visual_features(crop)["envelope"]
-                out.append(dict(obj=np.asarray(proj._project(env), dtype=float),
-                                pos=(px / W, py / H), z=float(d[py, px])))
-            except Exception:
-                pass
-        prio[max(0, py - fh // 2):py + fh // 2, max(0, px - fw // 2):px + fw // 2] = 0.0
+        try:
+            # взгляд объявляется долей ПОЛУКАДРА — ровно так его передаёт `saccade`
+            env = eye._visual_features(a, gaze=(2.0 * px / W - 1.0,
+                                                -(2.0 * py / H - 1.0)))["envelope"]
+            out.append(dict(obj=np.asarray(proj._project(env), dtype=float),
+                            pos=(px / W, py / H), z=float(d[py, px])))
+        except Exception:
+            pass
+        prio[max(0, py - r):py + r, max(0, px - r):px + r] = 0.0
     return out
 
 
