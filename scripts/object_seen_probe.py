@@ -35,7 +35,6 @@ from utils.determinism import pin  # noqa: E402
 
 pin()
 
-from adapters.phase_visual import set_retina  # noqa: E402
 from api.runtime import Runtime  # noqa: E402
 from process.carla_host import nearness  # noqa: E402
 from process.saccade import fovea_radius  # noqa: E402
@@ -63,7 +62,7 @@ def main() -> int:
     ious, ratios = [], []
     for i in range(n):
         fr = np.asarray(F[i], dtype=float)
-        set_retina(fr.shape[1])   # ⊗ `set_optics` снят: у объявления не было читателей
+        # ⊗ Объявление ширины СТАРОМУ БАНКУ снято 08-28 вместе с ним: у глаза сетка в УГЛАХ.
         sem = np.asarray(S[i])
         # ⭐⭐ ЧЕМ КОРМИТЬ — РЕШАЕТ ЗАПИСЬ, А НЕ ПРОБА (`Recording.feed_kwargs`). Здесь стоял СВОЙ
         # вызов `_earned_disparity` — второе место зарабатывания, то есть второй набор допущений о

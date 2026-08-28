@@ -72,7 +72,6 @@ DEPTHS = np.array([3., 5., 8., 12., 18., 26., 38., 55., 80.])   # высот г�
 def main():
     from measure_ops import agree
     from process.metadrive_world import MetaDriveWorld
-    from adapters.phase_visual import field as pv_field, set_retina
     # ⊗ `phase_visual.eye_h()` снят 08-27 (три писателя, ноль читателей). Высоту глаза
     #   называет МИР, у которого камера и стои́т, — тем же законом, каким кормится тик.
     _eye_h = lambda: float(world.depth_law()["eye_h"])
@@ -89,8 +88,7 @@ def main():
     for i in range(FRAMES):
         world.step(0.06, steer=0.0, throttle=1.0)
         fr = world.render()
-        set_retina(np.shape(fr)[1])
-        img = np.asarray(pv_field(fr), dtype=np.float32).mean(-1)
+        img = np.asarray(fr, dtype=np.float32).mean(-1)   # ⊙ ИСТОЧНИК: прореживание банка снято
         # ЭТАЛОН: глубина мира, сведённая к той же сетчатке, в ВЫСОТАХ ГЛАЗА
         d_m = np.asarray(world._depth_m()) if hasattr(world, "_depth_m") else None
         if d_m is None:

@@ -138,21 +138,13 @@ def collect(eye, views, right=None, fov=FOV):
     return {k: np.asarray(v, dtype=float) for k, v in out.items()}
 
 
-def rivals(views):
-    """Нынешний вход в кору — его же и надо побить. `encode` даёт фазы, `encode_local` — комплекс,
-    и это ровно тот признак, которым сегодня живёт `vision_concepts` (Re ⊕ Im в вектор)."""
-    from adapters.phase_visual import RetinalPhaseAdapter
-    ad = RetinalPhaseAdapter()
-    glob, loc = [], []
-    for v in views:
-        a = np.asarray(v)
-        img = a if a.ndim == 3 else np.repeat(a.astype(np.uint8)[:, :, None], 3, axis=2)
-        g, l = ad.encode_both(img, grid=6)
-        glob.append(np.angle(np.asarray(g)) % TWO_PI)
-        loc.append(np.concatenate([np.real(l), np.imag(l)]))
-    return {"rival:phase_visual.encode": (np.asarray(glob, dtype=float), True),
-            "rival:encode_local(6)": (np.asarray(loc, dtype=float), False)}
-
+# ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛИ ДВА СОПЕРНИКА ЛИЧНОСТИ — `phase_visual.encode` (24 числа, среднее по кадру) и
+# `encode_local(6)`. Старый банк снесён 08-28, и соперничать больше не с кем: A/B против органа,
+# которого нет, есть соперник, который не может выиграть — зеркало ловушки, за которую дом ловил
+# себя 08-27. Числа, которыми глаз его побил, остались в `docs/eye.md` §2 (AUC 0.5219 → 0.966,
+# тракт 1.5% → 86.4%): это ИСТОРИЯ, а не действующий гейт.
+# ⊙ Живые соперники у пробы остались, и они МОГУТ выиграть: периферия против сведённого чтения,
+#   плоскость земли, вырезка против взгляда, разделитель против его отсутствия.
 
 # ── ЛИЧНОСТЬ: буквы ────────────────────────────────────────────────────────
 def letters(eye) -> dict:
@@ -168,10 +160,6 @@ def letters(eye) -> dict:
         for k in CODES:
             rows.setdefault(k, []).append((separability(ca[k], cb[k], CODES[k][1]),
                                            belief_reads(ca[k], cb[k], ALPHA, CODES[k][1])))
-        ra, rb = rivals(A), rivals(B)
-        for k in ra:
-            rows.setdefault(k, []).append((separability(ra[k][0], rb[k][0], ra[k][1]),
-                                           belief_reads(ra[k][0], rb[k][0], ALPHA, ra[k][1])))
     return {"height_px": h, "rows": rows}
 
 
@@ -185,10 +173,6 @@ def places(eye, n=24, gap=4) -> dict:
     ca, cb = collect(eye, A), collect(eye, B)
     rows = {k: [(separability(ca[k], cb[k], CODES[k][1]),
                  belief_reads(ca[k], cb[k], names, CODES[k][1]))] for k in CODES}
-    ra, rb = rivals(A), rivals(B)
-    for k in ra:
-        rows[k] = [(separability(ra[k][0], rb[k][0], ra[k][1]),
-                    belief_reads(ra[k][0], rb[k][0], names, ra[k][1]))]
     return {"rows": rows}
 
 
@@ -329,24 +313,7 @@ def separator(eye) -> dict:
 
 
 # ── ТРАКТ ЦЕЛИКОМ: тот же вопрос, но через живой рантайм ───────────────────
-def _old_features(rt, image):
-    """ПРИЗНАК ПРЕЖНЕГО ГЛАЗА, собранный тем же кодом, что стоял до правки — соперник для тракта.
-    `feed_image` принимает готовые признаки, поэтому A/B идёт ПО ОДНОМУ И ТОМУ ЖЕ пути."""
-    from adapters.phase_visual import field as _fld
-    arr = np.asarray(_fld(image))
-    gc = np.asarray(rt._cortical_visual_adapter.encode_complex(arr))
-    mag = np.abs(gc)
-    ph = (np.angle(gc) % TWO_PI) if np.any(mag > 1e-9) else np.zeros(gc.size)
-    ch = np.asarray(rt._cortical_chromatic_adapter.encode_complex(arr))
-
-    def _u(v):
-        n = float(np.linalg.norm(v))
-        return v / n if n > 1e-9 else v
-    return {"phases": ph, "vis_gain": mag / (mag.max() + 1e-12),
-            "envelope": np.concatenate([_u(np.abs(gc)), _u(np.concatenate([ch.real, ch.imag]))])}
-
-
-def wired(n_read: int = 2, old: bool = False) -> dict:
+def wired(n_read: int = 2) -> dict:
     """Буквы учатся и читаются ЧЕРЕЗ `feed_image` — то есть через слоты, `_visual_features` и
     `vision_concepts`, как в проде. Судится не признак, а ПУТЬ: доходит ли бит до потребителя."""
     from api.runtime import Runtime
@@ -359,7 +326,7 @@ def wired(n_read: int = 2, old: bool = False) -> dict:
         return np.repeat(a[:, :, None], 3, axis=2).astype(np.uint8)
 
     def feats(img):
-        return _old_features(rt, img) if old else None
+        return None
     for c in ALPHA:                       # учитель показывает карточку и называет её
         im = rgb(card(c, FONT_A, h))
         rt.feed_image(im, label=c, features=feats(im))
@@ -465,10 +432,9 @@ def main():
     for k, v in sp.items():
         print(f"  {k:<18}{v:>8.1%}")
     print("-" * 78)
-    wd, wo = wired(), wired(old=True)
+    wd = wired()
     print("ТРАКТ ЦЕЛИКОМ — учим 33 буквы через feed_image, читаем чужим шрифтом")
     print(f"  НОВЫЙ ГЛАЗ прочитал верно: {wd['read']:.1%} из {wd['n']}")
-    print(f"  прежний глаз (тот же путь): {wo['read']:.1%} из {wo['n']}")
     print(f"  зрительный слот {wd['visual_slot']} · моторный {wd['motor_slot']}")
     # ⚠ ЭТО КАРТОЧКИ, А НЕ ЕЗДА: карточка предъявляется ЦЕЛИКОМ (взгляд прямо ⇒ gaze = 0), пары у
     # неё нет (⇒ биения нет ⇒ verge = 0), руля с педалью на этом пути не существует. Нули здесь —

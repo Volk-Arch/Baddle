@@ -58,6 +58,7 @@ already has the signal for — `_seen_surprise_hist`, `_emit_prediction_error("�
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/scene_chunk_probe.py
 """
+# ⊗ Заглушка старого банка (`RetinalPhaseAdapter`) снята 08-28 вместе с ним: она создавалась и не читалась.
 import os
 import sys
 import glob
@@ -73,8 +74,6 @@ import numpy as np  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from core.belief_core import BeliefCore  # noqa: E402
-from adapters.phase_visual import RetinalPhaseAdapter  # noqa: E402
-from adapters.phase_chromatic import ChromaticPhaseAdapter  # noqa: E402
 
 # The bar the substrate USED to consolidate on, kept here only as the reference this probe
 # reports against — belief_core now derives it from each chunk's own basin width.

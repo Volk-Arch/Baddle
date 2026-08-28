@@ -13,6 +13,7 @@ scene names the object 76%; bottom-up saliency alone peaks on the porch, not the
 
 Run: PYTHONIOENCODING=utf-8 python scripts/vision_saccade_probe.py
 """
+# ⊗ Заглушка старого банка (`RetinalPhaseAdapter`) снята 08-28 вместе с ним: она создавалась и не читалась.
 from __future__ import annotations
 
 import os
@@ -26,7 +27,6 @@ except Exception:
 
 import numpy as np
 
-from adapters.phase_visual import RetinalPhaseAdapter
 from core.vision_concepts import VisionConcepts
 from process.saccade import saccade, saccade_field, gaze_of_cell
 

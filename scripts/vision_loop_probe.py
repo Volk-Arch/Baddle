@@ -32,11 +32,16 @@ except Exception:
 
 import numpy as np
 
-from adapters.phase_visual import RetinalPhaseAdapter, VISUAL_DIM
+from adapters.eye import SLOT_DIM as VISUAL_DIM, default_eye
 from core.cortical_resonator import CorticalResonator
 from core.vision_concepts import VisionConcepts
 
-_retina = RetinalPhaseAdapter()
+# ⊗ Кодировщиком был СТАРЫЙ БАНК; он снесён 08-28, и вопрос пробы (замыкается ли петля
+#   «узнал вещь → зажглось значение») к нему не относился — он про ПЕТЛЮ. Кодирует ГЛАЗ:
+#   слот той же ширины, но с сетчатки, размеченной в углах.
+def _slot(img):
+    _e = default_eye()
+    return _e.look(_e.frames(np.asarray(img)))
 SEM = 8
 _rng = np.random.default_rng(7)
 sem_cat, sem_dog = _rng.uniform(0, 2 * np.pi, SEM), _rng.uniform(0, 2 * np.pi, SEM)
@@ -61,11 +66,11 @@ def dog_view(seed):
 
 
 def vphase(img):
-    return np.asarray(_retina.encode(img), dtype=float) % (2 * np.pi)
+    return np.asarray(_slot(img).slot[0], dtype=float) % (2 * np.pi)
 
 
 def venv(img):
-    e = np.abs(np.asarray(_retina.encode_complex(img)))
+    e = np.asarray(_slot(img).slot[1], dtype=float)
     n = float(np.linalg.norm(e))
     return e / n if n > 1e-9 else e
 

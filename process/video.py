@@ -17,10 +17,10 @@ from adapters.eye import _grey, focal_px as _focal_px, fovea_deg  # noqa: E402
 from utils.swallow import swallowed  # noqa: E402
 
 
-def _lk(x):
-    """ВЗГЛЯД из чего угодно: если пришёл взгляд — он же, если массив — взгляд на него."""
-    from adapters.phase_visual import Look, look as _look
-    return x if isinstance(x, Look) else _look(x)
+# ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛ `_lk` — «взгляд из чего угодно», обёртка `phase_visual.Look`, у которой рядом с
+# ИСТОЧНИКОМ (`src`/`grey_src`) лежала его копия, прореженная до опорной сетчатки старого банка
+# (`field`/`grey`, 144×256 из 576×1024 — в шестнадцать раз меньше отсчётов). Внутри этого файла
+# читались ОБЕ, и какая именно — решалось по месту. Банк снесён 08-28; источник читается как есть.
 
 
 PHASE_NOISE_RAD = 3.3e-4
@@ -94,8 +94,9 @@ def _mask_components(field, thr_k: float = 0.3, min_frac: float = 0.008, close_i
     m = field > field.mean() + thr_k * field.std()
     try:
         from scipy.ndimage import binary_closing, binary_fill_holes, label
-        from adapters.phase_visual import px as _px
-        m = binary_fill_holes(binary_closing(m, iterations=_px(close_iter)))
+        # ⊙ Число итераций — в отсчётах ИСТОЧНИКА; прежде оно пересчитывалось `phase_visual.px`
+        #   под опорную сетчатку 256, то есть под сетку, которой больше нет.
+        m = binary_fill_holes(binary_closing(m, iterations=int(close_iter)))
         lbl, n = label(m)
         if n == 0:
             return []
@@ -180,7 +181,6 @@ class ObjectTracker:
         self._seed = int(seed)
         self._protos: "dict[int, np.ndarray]" = {}     # object id → riding prototype feature
         self._thumbs: "dict[int, np.ndarray]" = {}     # object id → last-seen thumbnail (visual memory)
-        self._chroma: "dict[int, np.ndarray]" = {}     # object id → last-seen opponent chroma (COLOUR memory)
         self._next = 0
         self._last_seen: "dict[int, int]" = {}
         self._tick = 0                 # monotonic observe counter (len(_frames) is capped → useless for recency)
@@ -220,12 +220,12 @@ class ObjectTracker:
         bar = (float(np.mean(rest) + np.std(rest)) if len(rest) >= 3 else self.bar)
         return int(key), float(sims[key]), bar
 
-    def observe(self, feature, thumb=None, chroma=None):
+    def observe(self, feature, thumb=None):
         """Identify the object in this view — SAME tracked object (ride its prototype) or NEW (plant).
         Returns (object_id, is_new, overlap). Identity persists across views by the riding chain.
-        `thumb` (a small crop) + `chroma` (the opponent a/b feature) are the VISUAL MEMORY — the held
-        form ⊕ COLOUR refresh to the latest view, so a daydream / a glance away recalls it (form from the
-        riding proto, colour wave-reconstructed from the held chroma — same L⊕ab as the live recall).
+        `thumb` (a small crop) is what the UI shows of a held object.
+        ⊗ `chroma` — держимый оппонентный цвет — снят 08-28: его единственным читателем был вид
+        `memory_thumbs`, ушедший вместе с обоими старыми адаптерами.
 
         ⊗ `allow_new=False` — вторая половина туннельного зрения — снята 08-21 вместе с туннелем:
         причину («пролетело — не заметил») снял V8, где прототип едет ДОЛЕЙ РАЗРЕШЁННОГО."""
@@ -238,15 +238,13 @@ class ObjectTracker:
                      if self._tick - s > self._STALE_TICKS]
             for k in stale:
                 self._protos.pop(k, None); self._thumbs.pop(k, None)
-                self._chroma.pop(k, None); self._last_seen.pop(k, None)
+                self._last_seen.pop(k, None)
         oid, ov, _bar = self._resonance(feature)
         if oid is not None and ov >= _bar:
             self._protos[oid] = (1.0 - self.lr) * self._protos[oid] + self.lr * feature   # RIDE
             self._last_seen[oid] = self._tick
             if thumb is not None:
                 self._thumbs[oid] = thumb               # refresh the held image to the latest view
-            if chroma is not None:
-                self._chroma[oid] = chroma              # refresh the held COLOUR (last view, not riding-averaged)
             return oid, False, ov
         nid = self._next
         self._next += 1
@@ -254,8 +252,6 @@ class ObjectTracker:
         self._last_seen[nid] = self._tick
         if thumb is not None:
             self._thumbs[nid] = thumb
-        if chroma is not None:
-            self._chroma[nid] = chroma
         return nid, True, ov
 
     @property
@@ -288,11 +284,6 @@ class VideoStream(LettersFloor):
         self.body.pace_raw = 0.0          # ⊙окно: он же до сглаживания — читает `drive_reference_probe`
         self.activity_window = int(activity_window)
         self._frames: list = []                  # recent frames, warped into the latest frame's coords
-        from adapters.phase_visual import default_adapter
-        from adapters.phase_chromatic import ChromaticPhaseAdapter
-        self._retina = default_adapter()
-        self._chroma = ChromaticPhaseAdapter(grid=6)   # foveal colour for RECALL — finer than parvo-recognition
-        #                                                grid 2 (which upsamples to ~monochrome) yet coarser than form 16
         self._tracker = ObjectTracker()
         self._shape_teacher_w = 1.0       # teacher-decay: 1 = leans on naming/DINO, →0 as shapes are learned
         self._sem_teacher_w = 1.0         # exposed maturation read: 1 = pure teacher, →0 as the eye earns it
@@ -301,7 +292,6 @@ class VideoStream(LettersFloor):
         self._coherence_map = None        # MT motion-coherence layer — bright on a motion-defined form (reading)
         self._declare_letters()          # состояние этажа букв объявляет сам этаж
         self._last_object_id = None
-        self._last_chroma = None          # current foveal opponent chroma — the COLOUR half of recall (a/b)
         # What was learned in an earlier life — hydrated here rather than at load, so a runtime that
         self.learned_from_dict(getattr(runtime, "_vision_saved", None))
 
@@ -374,9 +364,9 @@ class VideoStream(LettersFloor):
         (сдвиг и зум — ОТ ТЕЛА, `_last_ego` ⊕ `_last_scale`) so the BACKGROUND is stable across the
         window and `_temporal_activity` sees only the object's OWN motion. Bounded to activity_window.
         The caller passes the already-computed self-motion (dx,dy,s) so it isn't recomputed per frame."""
-        _l = _lk(arr)
-        _kw = np.shape(_l.field)[1] / max(_l.shape[1], 1)       # пиксельные сдвиги — в единицы окна
-        g = _l.grey if np.ndim(_l.field) == 3 else np.asarray(_l.field, dtype=float)
+        _a = np.asarray(arr)
+        _kw = 1.0                                  # ⊙ окно и источник теперь ОДНА решётка
+        g = _grey(_a) if _a.ndim == 3 else np.asarray(_a, dtype=float)
         prev = getattr(self, "_prev_frame", None)
         if self._frames and prev is not None and getattr(prev, "shape", None) == arr.shape:
             if dx is None:
@@ -421,8 +411,7 @@ class VideoStream(LettersFloor):
         читателей). `self._gaze` теперь ДОЛЯ КАДРА — та же единица, в которой её отдаёт саккадное
         поле и в которой её читает фиксация."""
         from process.saccade import saccade_field, fovea_radius as _fov_r
-        _l = _lk(arr)
-        arr = _l.src                                    # ⊙ ДВЕРЬ: фовея живёт в пикселях источника
+        arr = np.asarray(arr)                           # ⊙ фовея живёт в пикселях источника
         sh, sw = arr.shape[0], arr.shape[1]
         rad = max(6, int(_fov_r((sh, sw), getattr(self, "_depth_law", None) or {})))
         rx, ry = rad / sw, rad / sh                     # орбита: фовея целиком внутри источника
@@ -482,8 +471,7 @@ class VideoStream(LettersFloor):
         круг фовеи строится на ЭТОМ кадре в этой точке, и ни поза, ни близость не трогаются.
         ⊗ Прежде параметр был необязательным, и на пустом значении вещь ВЫБИРАЛА ВЗГЛЯД САМА —
         второй писатель одной величины, из-за которого поза бралась на 87% пути тика."""
-        _l = _lk(frame)
-        arr = np.asarray(_l.src, dtype=np.float32)      # ⊙ ДВЕРЬ: грани объявлены полными
+        arr = np.asarray(frame, dtype=np.float32)       # ⊙ грани объявлены полными
         from process.saccade import fovea_radius as _fov_r   # нужен ОБЕИМ ветвям ниже
         H, W = np.shape(arr)[0], np.shape(arr)[1]
         gx, gy = float(gaze[0]), float(gaze[1])
@@ -497,7 +485,7 @@ class VideoStream(LettersFloor):
         # `_last_texture` были `None` ВСЕГДА, а `name_object`, который их сплавляет, не мог вернуть
         # ничего кроме False. Снесено вместе с Ψ: у честного глаза масок нет вовсе.
         self._coherence_map = _motion_coherence(self._frames)
-        self._read_step(_l)          # этаж БУКВ: есть ли тут страница и что на ней
+        self._read_step(arr)         # этаж БУКВ: есть ли тут страница и что на ней
         self._last_masks = []
         # ⊙ Рамка фовеи ИЗВЕСТНА арифметически: она круг радиуса `rad` вокруг (cx, cy), и сканировать
         _rr = int(max(1, round(_fov_r((H, W), getattr(self, "_depth_law", None) or {}))))
@@ -507,28 +495,31 @@ class VideoStream(LettersFloor):
         if y1 <= y0 or x1 <= x0:
             ys, xs = np.where(fov)
             y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
-        # ⊙ Серый ПОЭЛЕМЕНТЕН, поэтому `grey(кроп)` и `grey(кадр)[кроп]` совпадают БИТ В БИТ —
-        _gc = _grey(np.asarray(arr)[y0:y1, x0:x1])
-        c = self._retina.encode_local(_gc * fov[y0:y1, x0:x1], grid=16)   # round foveal patch → wave (periphery
-        #                                          off); grid 16 (not 6) — a sharper recall («о чём думает» was too blurry)
-        feat = np.concatenate([c.real, c.imag]) if np.any(np.abs(c) > 1e-9) else None
-        self._last_feat = feat                          # the CURRENT foveal wave — the recall reconstructs THIS
-        #                                                 (sharp, one view) not the riding-averaged proto (mush)
+        # ⭐⭐⭐⭐ ПРИЗНАК ВЕЩИ СПРАШИВАЕТСЯ У ГЛАЗА, А НЕ У СТАРОГО БАНКА (08-28). Здесь стояло
+        # `self._retina.encode_local(круг фовеи, grid=16)` — вырезка, прогнанная вторым банком по
+        # его опорной сетчатке. У глаза этот же вопрос уже отвечен и мерен ЛУЧШЕ: `Sight.env` —
+        # модуль спектра огибающей по кольцам, инвариантный к масштабу, **0.981 / 84.8%** против
+        # **0.828 / 34.3%** у прежнего признака на тех же карточках. И берётся он ТЕМ ЖЕ взглядом,
+        # каким тик уже смотрел: разложение кадра мемоизировано, второй проход не платится.
+        # ⊗ `_last_feat` и `_last_chroma` ушли: их единственными читателями были `memory_thumbs` —
+        #   вид, снесённый вместе с обоими адаптерами.
+        _ft = self.rt._visual_features(frame, gaze=(2.0 * gx - 1.0, -(2.0 * gy - 1.0)))
+        feat = np.asarray(_ft.get("envelope"), dtype=float) if _ft else None
+        if feat is not None and not np.any(np.abs(feat) > 1e-9):
+            feat = None
         self._last_frame_arr = arr
         if feat is None:
             self._last_object_id = None
-            self._last_chroma = None
             return None, False
         rgb = arr if arr.ndim == 3 else np.stack([arr] * 3, axis=-1)
         sq = (rgb * fov[..., None])[y0:y1, x0:x1]
-        self._last_chroma = self._chroma.encode_complex(sq)   # hold the fovea's opponent colour for recall
         try:
             from PIL import Image as _Im
             thumb = np.asarray(_Im.fromarray(np.clip(sq, 0, 255).astype("uint8")).resize((44, 44), _Im.BILINEAR), "uint8")
         except Exception:
             thumb = None
         # ⊙ И замер, которым туннель снесён, шёл при уже ОТКРЫТОМ гейте (при σ = 1.2/(1+2.2·темп)
-        oid, new, _ov = self._tracker.observe(feat, thumb=thumb, chroma=self._last_chroma)
+        oid, new, _ov = self._tracker.observe(feat, thumb=thumb)
         self._last_object_id = oid
         return oid, new
 
@@ -553,7 +544,7 @@ class VideoStream(LettersFloor):
         stop moving). Only called on a bare monocular frame — a driven POV declares a depth_law and
         is filtered at the call site."""
         # ⊙ Выход отсюда — ДОЛЯ движущегося в кадре, то есть величина, которой плотность не нужна:
-        a = np.asarray(_lk(cur).field, dtype=float); p = np.asarray(_lk(prev).field, dtype=float)
+        a = np.asarray(cur, dtype=float); p = np.asarray(prev, dtype=float)
         if a.shape != p.shape or a.size == 0:
             return
         if a.ndim == 3:                                      # RGB camera → luminance
@@ -664,10 +655,7 @@ class VideoStream(LettersFloor):
 
     def _intake_frame_step(self, depth_law, dt, frame, frame_wide, parvo, wide_law):
         """ШАГ ТИКА: ПРИНЯТЬ КАДР — взгляд, закон источника и своё движение от ТЕЛА."""
-        lk = _lk(frame)
-        if lk.ndim >= 2:
-            from adapters.phase_visual import set_retina
-            set_retina(lk.shape[1])
+        lk = np.asarray(frame)
         rel = float(np.clip((float(dt) if dt else 0.18) / 0.18, 0.25, 8.0))
         if not parvo:
             self.body.dt_rel = rel          # the thin/lockstep cadence owns the live-rate state; a parallel

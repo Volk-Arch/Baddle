@@ -20,6 +20,7 @@ return with v1, ask which place v1 is:
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/place_composite_probe.py
 """
+# ⊗ Заглушка старого банка (`RetinalPhaseAdapter`) снята 08-28 вместе с ним: она создавалась и не читалась.
 import os
 import sys
 
@@ -51,9 +52,6 @@ class _Eye:
     _visual_features = SensorsMixin._visual_features
 
     def __init__(self):
-        from adapters.phase_visual import RetinalPhaseAdapter
-        from adapters.phase_chromatic import ChromaticPhaseAdapter
-        self._cortical_visual_adapter = RetinalPhaseAdapter()
         self._cortical_chromatic_adapter = ChromaticPhaseAdapter()
 
 

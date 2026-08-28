@@ -770,7 +770,7 @@ function _runStreamLoop() {
     try {
       const r = await fetch('/api/sensor/video', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pixels, width: W, height: H, channels: 3, dt: +frameDt.toFixed(3), focus: focus || undefined, crashed: simCrashed || undefined, crash_speed: simCrashed ? simCrashSpeed : undefined, crash_kinds: simCrashed ? crashKinds : undefined, skip_recall: (camState.showRecall === false) || undefined, show_objects: (camState.showObjects === false) ? false : undefined }),
+        body: JSON.stringify({ pixels, width: W, height: H, channels: 3, dt: +frameDt.toFixed(3), focus: focus || undefined, crashed: simCrashed || undefined, crash_speed: simCrashed ? simCrashSpeed : undefined, crash_kinds: simCrashed ? crashKinds : undefined, show_objects: (camState.showObjects === false) ? false : undefined }),
       });
       const res = await r.json();
       if (res.ok) {

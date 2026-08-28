@@ -54,7 +54,8 @@ class LettersFloor:
         e_compact = any(0.01 < float(m.mean()) < 0.6 for m in _temporal_activity(self._frames))
         text_here = False
         if not e_compact:
-            g = _l.grey_src                              # ⊙ ДВЕРЬ: чтению нужен весь кадр
+            from adapters.eye import _grey as _g
+            g = _g(np.asarray(_l))                       # ⊙ чтению нужен весь кадр
             mx = float(g.max())                          # dark ink is a MINORITY on a light page, so measure
             ink = float((g < 0.6 * mx).mean()) if mx > 5 else 0.0   # the fraction notably darker than the paper
             static_text = (0.01 < ink < 0.5) and (mx - float(g.min()) > 40)   # dark structure on a light field
@@ -432,7 +433,7 @@ class LettersFloor:
     # ── drawing (the hand reproduces the held wave — the motor echo of sight) ──────────────────
     def _held_ink_field(self, src=None):
         """The wave the eye HOLDS of what it sees, as an edge-energy field for the pen to follow: the
-        retina's OWN dense Gabor energy (`phase_visual._bank`), cropped to where the contours are. This is
+        retina's OWN dense Gabor energy, cropped to where the contours are. This is
         the VIVID imprint (the form seen now), not the dim grid-6 recall a belief concept stores — you draw
         crisply only what you see clearly. It is LETTER-AGNOSTIC — edge energy is edge energy — so a shown
         SHAPE or picture is redrawn as a line-drawing, not only text. `src` overrides the source image; else
@@ -711,9 +712,16 @@ def _motion_energy_coherence(full, ds: int = 1):
     tcos = (np.exp(-tt ** 2 / 8.0) * np.cos(2 * np.pi * 0.18 * tt))[:, None, None]
     tsin = (np.exp(-tt ** 2 / 8.0) * np.sin(2 * np.pi * 0.18 * tt))[:, None, None]
     if not _ME_KERNELS:
-        # Ядро БЕРЁТСЯ У БАНКА, а не пишется второй раз: чётная и нечётная половины суть
-        # действительная и мнимая части одного комплексного габора (`twice_probe`, 08-26).
-        from adapters.phase_visual import _gabor
+        # ⊙ ЯДРО ПЕРЕЕХАЛО СЮДА, К СВОЕМУ ЕДИНСТВЕННОМУ ЧИТАТЕЛЮ (08-28, старый банк снесён): чётная
+        # и нечётная половины суть действительная и мнимая части ОДНОГО комплексного габора — это
+        # мерено (`twice_probe`, 08-26), поэтому копии здесь нет, есть переезд.
+        def _gabor(theta, freq, sigma=3.0, size=21):
+            half = size // 2
+            _y, _x = np.mgrid[-half:half + 1, -half:half + 1]
+            xt = _x * np.cos(theta) + _y * np.sin(theta)
+            yt = -_x * np.sin(theta) + _y * np.cos(theta)
+            return (np.exp(-(xt ** 2 + yt ** 2) / (2 * sigma ** 2))
+                    * np.exp(1j * 2 * np.pi * freq * xt))
         for th in (0.0, np.pi / 4, np.pi / 2, 3 * np.pi / 4):
             g = _gabor(th, 0.28, sigma=3.0, size=13)
             _ME_KERNELS[th] = (g.real, g.imag)

@@ -25,8 +25,8 @@ def cortical_input_width() -> int:
     Text rides two pathways (todo-32): cochlear phonemic (21, «как звучит» — form/timbre) AND
     PhaseTextAdapter (64, «что значит» — meaning), so cross-time STDP learns causal MEANING, not
     just form-transitions. Vision rides two pathways too: the Gabor retina (VISUAL_DIM, magno —
-    achromatic edges/motion/pose, adapters/phase_visual) AND colour opponency (CHROMATIC_DIM, parvo
-    — «what is it» category, adapters/phase_chromatic). Each modality on its own slot — same binding
+    achromatic edges/motion/pose, adapters/eye) AND colour opponency (CHROMATIC_DIM, parvo
+    — «what is it» category, the SAME retina). Each modality on its own slot — same binding
     machinery, more channels. Single source of truth for soul.create_default + from_dict migration +
     runtime slot layout. Lazy adapter imports avoid an import cycle.
 

@@ -30,6 +30,7 @@ unable to unfold anything. A metric has to be able to answer its own question.
 Needs: media/carla_route (scripts/carla_route_capture.py — 4 laps + depth + poses).
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/episode_bind_probe.py
 """
+# ⊗ Заглушка старого банка (`RetinalPhaseAdapter`) снята 08-28 вместе с ним: она создавалась и не читалась.
 import os
 import sys
 
@@ -75,9 +76,6 @@ class _Eye:
     _visual_features = SensorsMixin._visual_features
 
     def __init__(self):
-        from adapters.phase_visual import RetinalPhaseAdapter
-        from adapters.phase_chromatic import ChromaticPhaseAdapter
-        self._cortical_visual_adapter = RetinalPhaseAdapter()
         self._cortical_chromatic_adapter = ChromaticPhaseAdapter()
 
 

@@ -564,11 +564,9 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         from adapters.phase_cochlear import CochlearPhaseAdapter
         from adapters.phase_belief import BELIEF_DIM
         from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
-        from adapters.phase_visual import default_adapter
         # ⊙ ШИРИНУ СЛОТА ОБЪЯВЛЯЕТ ТОТ, КТО ЕГО ПИШЕТ. Она бралась у `phase_visual`, а пишет слот
         # ГЛАЗ — совпадали они случайно (24 и 24), и первая же правка сетчатки развела бы их молча.
         from adapters.eye import SLOT_DIM as VISUAL_DIM
-        from adapters.phase_chromatic import ChromaticPhaseAdapter
         from adapters.eye import CHROMA_DIM as CHROMATIC_DIM
         from adapters.vestibular import VESTIBULAR_DIM
         from adapters.phase_motor import MotorPhaseAdapter, MOTOR_DIM
@@ -576,8 +574,10 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self._cortical_semantic_adapter = PhaseTextAdapter(                          # MEANING «что значит»
             n_phases=TEXT_PHASE_DIM, projection_seed=42)
         self._cortical_audio_adapter = CochlearPhaseAdapter(n_channels=PHONEMIC_DIM)
-        self._cortical_visual_adapter = default_adapter()                            # VISION magno (Gabor edges) — ОДИН глаз на процесс
-        self._cortical_chromatic_adapter = ChromaticPhaseAdapter()                   # VISION parvo (colour)
+        # ⊗⊗ ЗДЕСЬ СТОЯЛИ ДВА СТАРЫХ АДАПТЕРА (`phase_visual` ⊕ `phase_chromatic`). Прослежено по
+        # вызовам 08-28: оба служили ТОЛЬКО двум браузерным видам (`memory_thumbs` ⊕ мозаика
+        # `scene_recall`), а восприятию — ни одному чтению. Виды сняты, адаптеры с ними.
+        # ⊙ Форма и цвет входят в кору с ОДНОЙ сетчатки: `Sight.slot` ⊕ `Sight.chroma_slot`.
         self._cortical_motor_adapter = MotorPhaseAdapter()                           # MOTOR — the substrate's own acts
         # Slot allocation — multi-modal input (each modality on its own slot; form + meaning ride
         # TOGETHER for text, todo-32; vision is one more modality, same binding cortex). Written as
@@ -590,8 +590,8 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         #   3               body broadcast — body[3] (breath/hr/typing) → cortex
         #   BELIEF_DIM      belief — the wave neocortex's HELD PORTRAIT, a subset of its oscillators
         #                   (adapters/phase_belief; replaced the RAG node-id hash, which anti-bound)
-        #   VISUAL_DIM      visual magno — Gabor retina (orientation×scale edge phases, phase_visual)
-        #   CHROMATIC_DIM   visual parvo — colour opponency (hue phase · saturation, phase_chromatic)
+        #   VISUAL_DIM      visual magno — полоса × сектор азимута с сетчатки глаза (`Sight.slot`)
+        #   CHROMATIC_DIM   visual parvo — оппонентность ТЕХ ЖЕ клеток (`Sight.chroma_slot`)
         #   MOTOR_DIM       motor — the substrate's OWN command, in the field
         #   + 3 time        circadian/ultradian/infradian — auto-filled each tick, after the inputs
         # `cortical_input_width()` (core/cortical_resonator) is the single source of truth for the

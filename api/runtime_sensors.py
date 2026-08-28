@@ -2575,7 +2575,7 @@ class SensorsMixin:
 
         `label` (a teacher's «это кошка») grounds the word to the frame's SHAPE ⊕ COLOUR —
         recognition runs on the orientation envelope (magno, pose-invariant) ⊕ colour opponency
-        (parvo, the category cue), no VLM. See phase_visual + phase_chromatic + vision_concepts."""
+        (parvo, the category cue), no VLM. See adapters/eye + vision_concepts."""
         import numpy as _np
         # Saccadic efference (corollary discharge) — TRUE while the eye is NOT scanning. During a scan
         # the gaze crossing objects is ME moving, not the world, so «did the world change» (the NE jolt)
@@ -2794,7 +2794,6 @@ class SensorsMixin:
         stays unknown, it does not become the expectation)."""
         import numpy as _np
         from process.saccade import saccade
-        from adapters.phase_visual import set_retina
         arr = _np.asarray(frame)
         # ⭐⭐⭐⭐⭐ ГЛУБИНА БОЛЬШЕ НЕ ПРИХОДИТ СБОКУ — ЕЁ ДАЁТ СВЕДЕНИЕ. Здесь стоял второй путь
         # к дальности: карта, заработанная Ψ (`_earn_depth` → `video._earned_disparity`), которую
@@ -2807,8 +2806,6 @@ class SensorsMixin:
         # ⊙ КАСКАД: ширина ИСТОЧНИКА объявляется здесь, из самого кадра — дальше каждый орган берёт
         # свою плотность (банк на опорном шаге пикселя, глубина и грани на полной). Руками масштаб не
         # задаётся: объявление, разъехавшееся с данными, и есть молчаливый стык.
-        if arr.ndim >= 2:
-            set_retina(arr.shape[1])
         exp = (expect or "").strip() or None
         mu = max(0.0, float(mu))
         # ⊘ «Deep thought steals the fovea» стояло здесь РУЧНЫМ правилом: при фокусе «по кругу» /
@@ -2977,52 +2974,6 @@ class SensorsMixin:
                                "depth_px": (f.get("features") or {}).get("depth_px")}
                               for f in fixations]}
 
-    def _scene_mosaic(self, out_hw: "tuple[int, int]" = (108, 192)) -> "str | None":
-        """«Where the gaze has BEEN» — the held scene as a MOSAIC of fixation recons placed at their gaze
-        positions (the brain builds the picture of the whole from saccades, not one fovea). Each fixation's
-        L (magno silhouette) ⊕ ab (parvo colour) is wave-reconstructed and feathered in at its position.
-        Blurry + patchy — honest (wave recall = coverage, not a photo). PNG data-URL, or None until a scan."""
-        import numpy as _np
-        import io as _io, base64 as _b64
-        from PIL import Image as _PImg
-        fix = getattr(self, "_last_fixations", None)
-        if not fix:
-            return None
-        H, W = out_hw
-        # recall colour at the finer grid-6 chroma (VideoStream._chroma) — grid-2 parvo upsamples to monochrome
-        cad = getattr(getattr(self, "_video_stream", None), "_chroma", None) or self._cortical_chromatic_adapter
-        canvas = _np.zeros((H, W, 3)); wsum = _np.zeros((H, W, 1)) + 1e-6
-        yy, xx = _np.mgrid[0:H, 0:W]
-        fh, fw = int(H * 0.42), int(W * 0.42)
-        for (gx, gy), crop in fix:
-            crop = _np.asarray(crop, dtype=float)
-            if crop.size == 0:
-                continue
-            gray = crop.mean(2) if crop.ndim == 3 else crop
-            c = self._cortical_visual_adapter.encode_local(gray, grid=16)
-            L = self._cortical_visual_adapter.reconstruct_silhouette(
-                _np.concatenate([c.real, c.imag]), out_hw=(fh, fw))
-            if L is None:
-                continue
-            patch = None
-            if crop.ndim == 3:                       # colour each fixation from its own opponent chroma (wave)
-                patch = cad.reconstruct_rgb(cad.encode_complex(crop), L)
-            if patch is None:
-                patch = _np.stack([L] * 3, axis=-1).astype("uint8")
-            px, py = gx * W, gy * H                  # gaze position in mosaic coords
-            y0 = int(_np.clip(py - fh // 2, 0, H - fh)); x0 = int(_np.clip(px - fw // 2, 0, W - fw))
-            full = _np.zeros((H, W, 3)); full[y0:y0 + fh, x0:x0 + fw] = patch
-            # TIGHT feather → tiles with SOFT seams (one image, the overlap is a soft border, not stacked exposures)
-            feather = _np.exp(-(((yy - py) / (0.20 * H)) ** 2 + ((xx - px) / (0.20 * W)) ** 2))[..., None]
-            canvas += full * feather; wsum += feather
-        mosaic = _np.clip(canvas / wsum, 0, 255).astype("uint8")
-        buf = _io.BytesIO()
-        _PImg.fromarray(mosaic).save(buf, "PNG")
-        return "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode()
-
-    # ⊗ `semantic` и `nav` СНЯТЫ (08-27): их единственным потребителем был `_world_step` —
-    #   учитель меток и подсказка навигатора кормили поле доступности, — а его больше нет. Это
-    #   входы ЭТАЖЕЙ (распознавания и вождения), и вернутся они туда, где их спрашивают.
     def feed_video_frame(self, frame, focus=None, frame_right=None, depth_law=None, crashed=False, crash_speed=0.0, crash_kinds=0,
                          # ⊗⊗⊗⊗ `g_lat`/`g_lon` СТОЯЛИ ЗДЕСЬ И УБРАНЫ 08-25. Тело приезжает СВОИМ
                          # ЗАКОНОМ (`depth_law`), тем же, каким уже приезжали живая поза глаза и
@@ -3033,7 +2984,7 @@ class SensorsMixin:
                          # ⊙ 21 из 26 фильтрует по СИГНАТУРЕ (`inspect.signature`), поэтому снос
                          # параметра снимает их без единой правки.
                          offroad=False,
-                         skip_recall=False, dt=0.18, parvo=False,
+                         dt=0.18, parvo=False,
                          ui: bool = False, objects: bool = True,
                          # ⊙ ПЕРИФЕРИЯ приходит своей парой (кадр ⊕ свой закон) и НЕ подменяет
                          # острый кадр: у неё другая оптика, и смешивать их одним именем значило бы
@@ -3273,8 +3224,6 @@ class SensorsMixin:
         # что считается только для UI, и показывать только то, что и так считалось»). Ниже — ВИДЫ:
         # уменьшенные копии удержанного состояния, картинки в PNG, распознанная строка. Ни один из
         # них тику не нужен; пока никто не смотрит, они чистая трата, и платили её ВСЕ пробы.
-        # ⊙ Образец был рядом: `memory_thumbs` уже гейтились, потому что аудит нашёл, что они жгут
-        # бюджет даже при выключенном отзыве. Здесь то же правило, распространённое на остальное.
         if not ui:
             # ⚠⚠ МОТОР — НЕ ПОКАЗ, И ОН ИДЁТ ВСЕГДА. Первая редакция этого гейта возвращалась ОТСЮДА,
             # перепрыгивая `_motor_emit` внизу, — субстрат переставал выдавать команду на ТОЛСТЫХ
@@ -3324,62 +3273,12 @@ class SensorsMixin:
                                         "teacher_w": round(float(getattr(vs, "_read_teacher_w", 1.0)), 2)}
             except Exception:
                 swallowed()
-        if skip_recall:                       # «строить образ» off — the thumbs/recon are a UI view too (a
-            trace["memory_thumbs"] = []       # PNG + a reconstruct EVERY frame); the audit found they kept
-        else:                                 # burning per-frame budget even with recall switched off.
-            try:                              # VISUAL MEMORY — what the substrate holds of an object: the LIVE
-                import io as _io, base64 as _b64                           # crisp view (in-view = real percept,
-                from PIL import Image as _PImg                             # sharp & honest) ⊕ the WAVE RECALL it
-                tk = getattr(vs, "_tracker", None)                         # actually carries (recon from the
-                cur = getattr(vs, "_last_object_id", None)                 # belief feature — blurry, as memory
-                retina = getattr(vs, "_retina", None)                      # is; #5). UI overlays crisp as a hack.
-
-                def _png(arr):
-                    buf = _io.BytesIO()
-                    _PImg.fromarray(arr).save(buf, "PNG")
-                    return "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode()
-
-                thumbs = []
-                if tk is not None:
-                    protos = getattr(tk, "_protos", {})
-                    for oid, th in list(getattr(tk, "_thumbs", {}).items())[-6:]:
-                        entry = {"id": int(oid), "in_view": bool(oid == cur), "img": _png(th)}
-                        feat_now = getattr(vs, "_last_feat", None) if oid == cur else None
-                        src = feat_now if feat_now is not None else protos.get(oid)   # CURRENT foveal wave (sharp)
-                        if retina is not None and src is not None and oid == cur:   # recon the SHOWN one only
-                            recon = retina.reconstruct_silhouette(src)     # L — the magno silhouette (wave FORM), THIS
-                            #                                                view not the riding-averaged proto (mush)
-                            chroma = getattr(vs, "_last_chroma", None)     # a/b — the held opponent colour (wave)
-                            chad = getattr(vs, "_chroma", None)
-                            if recon is not None:                          # held образ = L⊕ab, BOTH from the wave —
-                                rgb = (chad.reconstruct_rgb(chroma, recon)  # colour recalled from MEMORY, not a thumb
-                                       if chad is not None and chroma is not None else None)
-                                entry["recon"] = _png(rgb if rgb is not None else recon)
-                            # INTERNAL EYE (top-down) — reconstruct from the HELD model (the riding
-                            # prototype, an EMA over views), NOT this frame: it COMPLETES what the retina
-                            # lacks (occlusion, periphery), so the substrate «sees» its held FORM, not the
-                            # raw input (probe 2026-07-06: fills an occluded region 1.00 vs bottom-up 0.24).
-                            # Cold (proto ≈ one view) → internal ≈ retina; warm → it DIVERGES, more complete
-                            # — «вижу не сетчатку, а переделанную мозгом картину» (falsifiable maturation).
-                            held = protos.get(oid)
-                            if held is not None:
-                                irec = retina.reconstruct_silhouette(held)
-                                if irec is not None:
-                                    irgb = (chad.reconstruct_rgb(chroma, irec)
-                                            if chad is not None and chroma is not None else None)
-                                    entry["internal"] = _png(irgb if irgb is not None else irec)
-                        thumbs.append(entry)
-                trace["memory_thumbs"] = thumbs
-            except Exception:
-                swallowed()
-        if not skip_recall:               # «о чём думает» — the whole SCENE built from saccades (a mosaic of
-            try:                          # fixation recons). Costly (grid-16 encode_local + reconstruct); a UI
-                self._scene_mosaic_i = getattr(self, "_scene_mosaic_i", 0) + 1   # view, not perception — the user
-                if self._scene_mosaic_i % 5 == 0 or not getattr(self, "_scene_mosaic_cache", None):   # can switch
-                    self._scene_mosaic_cache = self._scene_mosaic()              # it off entirely for speed.
-                trace["scene_recall"] = self._scene_mosaic_cache
-            except Exception:
-                swallowed()
+        # ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛИ ДВА ВИДА — `memory_thumbs` (PNG ⊕ реконструкция на КАЖДЫЙ кадр) и
+        # `scene_recall` (мозаика скана). Оба были ЕДИНСТВЕННЫМИ живыми потребителями СТАРОГО БАНКА:
+        # прослежено по вызовам 08-28 — `encode_local` → `_last_feat` → сюда, `reconstruct_silhouette`
+        # и цвет → сюда же. То есть 637 строк двух адаптеров существовали, чтобы красить браузерную
+        # картинку. Игорь: «мозаику сноси, оба адаптера одним разрезом; UI я потом буду урезать
+        # сильно, на него не ориентируемся». Сняты вместе с адаптерами.
         self._motor_emit(trace, dt)
         return trace
 

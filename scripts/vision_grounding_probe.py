@@ -34,10 +34,15 @@ except Exception:
 
 import numpy as np
 
-from adapters.phase_visual import RetinalPhaseAdapter, VISUAL_DIM
+from adapters.eye import SLOT_DIM as VISUAL_DIM, default_eye
 from core.belief_core import BeliefCore
 
-_retina = RetinalPhaseAdapter()
+# ⊗ Кодировщиком был СТАРЫЙ БАНК; он снесён 08-28, и вопрос пробы (замыкается ли петля
+#   «узнал вещь → зажглось значение») к нему не относился — он про ПЕТЛЮ. Кодирует ГЛАЗ:
+#   слот той же ширины, но с сетчатки, размеченной в углах.
+def _slot(img):
+    _e = default_eye()
+    return _e.look(_e.frames(np.asarray(img)))
 
 
 def _grating(deg, size=64, period=8, phase=0.0):
@@ -66,7 +71,7 @@ def dog_view(seed: int) -> np.ndarray:
 
 
 def enc(img) -> np.ndarray:
-    return np.asarray(_retina.encode(img), dtype=float)
+    return np.asarray(_slot(img).slot[0], dtype=float)
 
 
 def main() -> None:
@@ -127,7 +132,7 @@ def main() -> None:
     #     new view's envelope lands on its class, the invariant is REAL — just not in the raw
     #     phase the Hopfield settles on. This says where predictive grounding must look.
     def env(img):
-        return np.abs(np.asarray(_retina.encode_complex(img)))
+        return np.asarray(_slot(img).slot[1], dtype=float)
 
     def cos(a, b):
         return float(a @ b / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-9))

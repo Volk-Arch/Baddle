@@ -19,6 +19,7 @@ pose the bind engine honestly carries — therefore what «покрутить» 
 
 Run: PYTHONIOENCODING=utf-8 python scripts/vision_pose_probe.py
 """
+# ⊗ Заглушка старого банка (`RetinalPhaseAdapter`) снята 08-28 вместе с ним: она создавалась и не читалась.
 from __future__ import annotations
 
 import os
@@ -33,7 +34,6 @@ except Exception:
 import numpy as np
 from scipy.ndimage import rotate as _ndrotate
 
-from adapters.phase_visual import RetinalPhaseAdapter
 
 TWO_PI = 2 * np.pi
 _retina = RetinalPhaseAdapter()

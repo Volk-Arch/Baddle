@@ -45,6 +45,7 @@
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/split_pressure_probe.py
 """
+# ⊗ Заглушка старого банка (`RetinalPhaseAdapter`) снята 08-28 вместе с ним: она создавалась и не читалась.
 import os
 import sys
 
@@ -230,8 +231,6 @@ def _live_families(root, n_frames=8):
     import tempfile
     import subprocess
     from PIL import Image
-    from adapters.phase_visual import RetinalPhaseAdapter
-    from adapters.phase_chromatic import ChromaticPhaseAdapter
     ret, chrom = RetinalPhaseAdapter(), ChromaticPhaseAdapter()
 
     def look(im):
