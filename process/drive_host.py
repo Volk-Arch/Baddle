@@ -415,7 +415,7 @@ class DriveRing:
 # ── the viewer painter (host side) ───────────────────────────────────────────
 
 def _draw_pov(frame_hi, fovea, quality: int = 72) -> bytes:
-    """Encode the world's fresh frame with ONLY the fovea focus ring on it. The affordance-field waves
+    """Encode the world's fresh frame with ONLY the fovea focus ring on it. The field's waves
     (isochrones, the chosen descent, the possibility fan, the movers' raced futures) all moved to the
     «как понимает» isometric panel — the POV now shows just what the eye SEES plus WHERE it looks (Igor
     2026-07-05: «раз появилась изо-карта, с картинки убрать всё кроме фовеа»)."""

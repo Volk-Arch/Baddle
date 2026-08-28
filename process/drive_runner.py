@@ -27,7 +27,7 @@ from utils.swallow import swallowed
 # размеру самого кадра, а не по объявленной сетчатке. Класс «передают и роняют», только в
 # параметрах, а не в публикациях.
 def _pov_jpeg(rt, frame, scale: int = 1, quality: int = 72) -> "bytes | None":
-    """A POV frame as JPEG with ONLY the fovea focus ring — the affordance-field waves (isochrones,
+    """A POV frame as JPEG with ONLY the fovea focus ring — the field's waves (isochrones,
     trajectory, mover ghosts, blocked veil) moved to the «как понимает» isometric panel (Igor
     2026-07-05), so the picture shows just what the eye SEES plus WHERE it looks. Display-side only."""
     if frame is None:

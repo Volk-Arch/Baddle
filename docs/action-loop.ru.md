@@ -613,5 +613,5 @@ A ищет НОВЫЙ АДРЕС, B ищет ПОСЛЕДНИЙ ШАГ, C ище
 
 Связанное: [vision-laws.md](vision-laws.md) (операция и её семейства) ·
 [eye.md](eye.md) (глаз: сетчатка, фовея, биение) ·
-[affordance-algorithm.ru.md](affordance-algorithm.ru.md) (как считается поле — вслух, по шагам) ·
+[vision-laws.md](vision-laws.md) §9ter (почему поля вождения нет: курс есть уравнение, а не карта) ·
 [active-inference.md](active-inference.md) (акт как проверка предсказания).
