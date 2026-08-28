@@ -60,7 +60,16 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # нет» было НЕЧЕМ. Два столбца стоят дёшево и снимают вопрос.
 # ⊙ Старые записи (5 и 8 столбцов) читаются как раньше: `command_at` вернёт None, и это говорится
 # вслух, а не подменяется нулями.
-POSE_COLS = ("x", "y", "yaw", "lap", "speed", "pitch", "roll", "eye_h", "steer", "throttle")
+# ⊗⊗⊗⊗ И ТЕЛА В ЗАПИСИ ТОЖЕ НЕ БЫЛО (08-28, рамка Игоря «один нормальный прогон со всеми камерами
+# и что ещё берётся из внутренних данных — положение тела, перегрузки»). Вестибуляр в ЖИВОМ тракте
+# читается с ДАТЧИКА (`sensor.other.imu` на кузове: `ay` боковая удельная сила · `ax` продольная ·
+# `gz` гироскоп), и это не арифметика: отолиты чувствуют УСКОРЕНИЕ, а не `(v − v_prev)/dt`. В записи
+# же не было ни одной из трёх, и всякая проба, которой нужен вестибуляр, обязана была его ВЫДУМАТЬ
+# из позы — то есть спросить у следствия то, чем живёт причина.
+# ⊙ Единица и знак объявлены ТАМ ЖЕ, где живой тракт (`carla_host`), и одной строкой: у CARLA оси
+# кузова x вперёд · y вправо.
+POSE_COLS = ("x", "y", "yaw", "lap", "speed", "pitch", "roll", "eye_h", "steer", "throttle",
+             "g_lat", "g_lon", "yaw_rate")
 POSE_N = len(POSE_COLS)
 _POSE_XY = (POSE_COLS.index("x"), POSE_COLS.index("y"))
 _POSE_LAP = POSE_COLS.index("lap")
@@ -71,6 +80,8 @@ _POSE_STEER = POSE_COLS.index("steer")
 _POSE_THROTTLE = POSE_COLS.index("throttle")
 _POSE_SPEED = POSE_COLS.index("speed")
 _POSE_YAW = POSE_COLS.index("yaw")
+_POSE_G_LAT = POSE_COLS.index("g_lat")
+_POSE_YAW_RATE = POSE_COLS.index("yaw_rate")
 # ⊙ ШАГ ЗАХВАТА объявлен там же, где его оптика, и по той же причине: вся `media` снята одним
 # капчуром (`carla_wander_capture`: FPS 10, CAPTURE_EVERY 3). У кого две декларации — две правды.
 FRAME_DT = 0.3
@@ -175,6 +186,16 @@ class Recording:
             return None
         return {"steer": float(self.poses[i, _POSE_STEER]),
                 "throttle": float(self.poses[i, _POSE_THROTTLE])}
+
+    def load_at(self, i: int) -> "dict | None":
+        """ВЕСТИБУЛЯР КАДРА — боковая ⊕ продольная удельная сила и поворот, как их снял ДАТЧИК.
+        `None` у записей до 08-28: у них этих столбцов нет, и молчание честнее нуля (нулевая
+        перегрузка есть УТВЕРЖДЕНИЕ о прямой езде, а не отсутствие данных)."""
+        if self.poses is None or self.poses.shape[1] <= _POSE_YAW_RATE:
+            return None
+        return {"g_lat": float(self.poses[i, _POSE_G_LAT]),
+                "g_lon": float(self.poses[i, _POSE_G_LAT + 1]),
+                "yaw_rate": float(self.poses[i, _POSE_YAW_RATE])}
 
     def body_at(self, i: int) -> dict:
         """ФАКТЫ ТЕЛА НА КАДРЕ `i` — посадка, крен и перегрузка, снятые с записанной позы."""

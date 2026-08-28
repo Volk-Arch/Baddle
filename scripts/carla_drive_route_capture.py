@@ -220,6 +220,17 @@ def main() -> int:
                     put += 1
             print(f"[drive] трафик: поставлено {put} из {n_traf}", flush=True)
         eye = carla.Transform(carla.Location(x=1.4, z=1.5))
+        # ⭐⭐⭐⭐ ВЕСТИБУЛЯР ЗАПИСЫВАЕТСЯ С ДАТЧИКА, А НЕ ВЫВОДИТСЯ ИЗ ПОЗЫ (08-28). До сегодня ни
+        # одна запись не несла ни перегрузок, ни поворота, и всякая проба, которой нужен вестибуляр,
+        # обязана была считать его из позы — то есть спрашивать у СЛЕДСТВИЯ то, чем живёт причина.
+        # Датчик тот же и слушается той же строкой, что в живом тракте (`process/carla_host`):
+        # `ay` боковая удельная сила (отолиты) · `ax` продольная · `gz` гироскоп (полукружные).
+        imu_latest = {"ax": 0.0, "ay": 0.0, "gz": 0.0}
+        imu = world.spawn_actor(bp.find("sensor.other.imu"), carla.Transform(), attach_to=veh)
+        actors.append(imu)
+        imu.listen(lambda m: imu_latest.update(ax=float(m.accelerometer.x),
+                                               ay=float(m.accelerometer.y),
+                                               gz=float(m.gyroscope.z)))
         cam = world.spawn_actor(cam_bp, eye, attach_to=veh)
         dep = world.spawn_actor(dep_bp, eye, attach_to=veh)
         actors += [cam, dep]
@@ -389,7 +400,8 @@ def main() -> int:
                     # 08-27, прожитый акт из позы не несёт о следующем виде ничего (−0.002).
                     poses[k] = (loc.x, loc.y, t.rotation.yaw, lap, speed,
                                 t.rotation.pitch, t.rotation.roll, _eh,
-                                float(ctrl.steer), float(ctrl.throttle) - float(ctrl.brake))
+                                float(ctrl.steer), float(ctrl.throttle) - float(ctrl.brake),
+                                imu_latest["ay"], imu_latest["ax"], imu_latest["gz"])
                     k += 1
                 ticks += 1
             sp = poses[lap0:k, POSE_COLS.index("speed")]

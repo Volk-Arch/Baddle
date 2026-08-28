@@ -59,7 +59,7 @@
     поле проходимости (5)   → остаток `video` ⊕ `motion_field`         ~1080
     старый банк (6)         → `phase_visual` целиком                     578
     ⊘ без хозяина           → `phase_chromatic`                          108
-    ⊘ БЕЗ ЕДИНОГО ИМПОРТА   → `learned_semantic` (мерено 08-28)           146
+    ✅ БЕЗ ЕДИНОГО ИМПОРТА   → `learned_semantic` СНЯТ 08-28               −146
 
 ⊙ Вердикт «есть ли этот орган в ЦЕЛЕВОЙ» и живые читатели каждого — таблица в `docs/eye.md` §5;
 там ему и место: это КАРТА, а не работа.
@@ -236,10 +236,10 @@
 
 **Что осталось — 529 строк, и это ровно БАНК ⊕ пиксельный фронт-энд под него:**
 
-    `default_adapter`  runtime.py · learned_semantic · video   ← сам банк габоров
+    `default_adapter`  runtime.py ⊕ video                       ← сам банк габоров
     `_gabor`           letters (карта чернил) · motion_field    ← его ядро
     `look` / `Look`    runtime_sensors · video                  ← «один взгляд на кадр»
-    `field`            learned_semantic ⊕ `Look.grey`           ← прореживание до опорной сетчатки
+    `field`            `Look.grey` ⊕ сцена в runtime_sensors     ← прореживание ВШЕСТНАДЦАТЕРО
     `set_retina`       runtime_sensors · video · recording      ← ширина для того же прореживания
     `px`               video (одно место)
 
