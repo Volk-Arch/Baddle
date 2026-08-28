@@ -56,7 +56,7 @@ def main():
         print(f"  [SKIP] needs a capture in {os.path.basename(DATA)}")
         return 1
     from api.runtime import Runtime
-    from process.video import VideoStream
+    from process.stream import Stream as VideoStream   # ⊙ тик собран в один файл 08-28
     from core.phase_memory import phase_proximity
 
     frames = np.load(fp, mmap_mode="r")

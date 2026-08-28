@@ -622,49 +622,9 @@ def execute(
         wave_resonance_lines = []
         wave_resonance_items = []
 
-    # ──── Hand: «напиши / нарисуй X» → the substrate WRITES / DRAWS it with its own hand ──
-    # The intent is RECOGNISED by resonance (process.hand_intent), not a regex intercept — «изобрази
-    # собаку» / «можешь начертить круг» fire the same as «нарисуй X», and the substrate learns the phrasing
-    # from use (regex is only the bootstrap seed + offline fallback). «напиши X» writes text from its learned
-    # glyph forms; «нарисуй X» draws X's FORM if it has seen it, else honestly says it doesn't know how X
-    # looks; «нарисуй что видишь» redraws the live view. It emits a 'drawing' event the client renders.
-    from process.hand_intent import recognise_hand_intent, learn_hand_phrasing
-    _hand = recognise_hand_intent(rt, text)
-    if _hand is not None:
-        from process.hand import hand_write, hand_draw, hand_draw_form
-        verb, arg = _hand
-        res = None                                           # did the hand actually ACT? (learn only then)
-        vs = getattr(rt, "_video_stream", None)
-        if verb == "redraw":
-            res = hand_draw(rt, trigger="chat")
-            response_text = ("✎ Перерисовываю, что вижу — рука повторяет контуры. Смотри «Действия» → «рисование»."
-                             if res else "Сейчас мне нечего перерисовать — глаз ничего не держит (включи камеру или видео в «зрении»).")
-        elif verb == "draw":
-            # draw X's form FROM MEMORY — only if the substrate has seen it (honest «не знаю» otherwise)
-            if vs is not None and vs.knows_form(arg):
-                res = hand_draw_form(rt, arg, trigger="chat")
-                response_text = (f"✎ Рисую «{arg}» по памяти — смотри «Действия» → «рисование»." if res
-                                 else f"Знаю «{arg}», но нарисовать сейчас не вышло.")
-            else:
-                response_text = (f"Я не знаю, как выглядит «{arg}» — я рисую по памяти только то, что видел глазами. "
-                                 f"Покажи мне (наведи камеру в «зрении» или научи «это {arg}»), и я запомню, как это выглядит. "
-                                 f"А ещё могу НАПИСАТЬ это слово — скажи «напиши {arg}».")
-        elif not (vs is not None and getattr(vs, "_letter_forms", None)):
-            response_text = "Я ещё не выучил формы букв — нажми «📖 выучить алфавит» в «рисовании», и я напишу это своей рукой."
-        else:
-            res = hand_write(rt, arg, trigger="chat")
-            if res:
-                rb = (res.get("read_back") or "").strip()
-                response_text = f"✍ Пишу «{arg}» своей рукой — смотри «Действия» → «рисование»."
-                if rb:
-                    response_text += f" Читаю свою руку назад: «{rb}»."
-            else:
-                response_text = f"«{arg}» написать не вышло — таких букв я ещё не знаю."
-        # The intent is confirmed by its CONSEQUENCE, not by its own echo: an exemplar is kept only when
-        # the hand actually acted. Learning it before the attempt (as this did) let a misfire entrench
-        # itself — a classifier that can only dig in. Now a failed act teaches nothing.
-        if res:
-            learn_hand_phrasing(rt, text, verb)
+    # ⊗ ЗДЕСЬ СТОЯЛА РУКА («напиши / нарисуй X» → `process/hand` ⊕ `hand_intent`).
+    #   Снята 08-28 вместе с чтением и рисованием: рисование было костылём, и переделается
+    #   правильно — от обычного зрения, а не наследованием видеотика (Игорь).
         try:
             user_nid = rt.text_encoder.to_graph_node(
                 rt.graph, text, node_type="user_message", topic="hand_command", confidence=1.0)

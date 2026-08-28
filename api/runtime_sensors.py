@@ -852,7 +852,7 @@ class SensorsMixin:
             # → 1.10×: взвешенное сравнивалось с чанками из невзвешенного).
 
     def _letter_organ(self):
-        """WHERE THE LETTERS LIVE. Reading has its own recogniser (`VideoStream._letter_concepts`) —
+        """WHERE THE LETTERS LIVE. Reading has its own recogniser (чтением, снятым 08-28) —
         one of the several instances of the organ, not a call into the general one (`docs/vision-laws.md` §3
         §2septies). A word must be built over THAT, or it would fold phases of things the eye never
         read as letters. Falls back to the general concepts when there is no reading stream yet."""
@@ -1046,8 +1046,8 @@ class SensorsMixin:
         {lines: [[{word|None, units}]], text, sentences}."""
         vs = getattr(self, "_video_stream", None)
         if vs is None:
-            from process.video import VideoStream
-            vs = self._video_stream = VideoStream(self)
+            from process.stream import Stream
+            vs = self._video_stream = Stream(self)
         got = vs.see_page_words(image)
         lines: dict = {}
         prev_word = None                                   # what the reader just read — its expectation
@@ -1292,8 +1292,8 @@ class SensorsMixin:
         Returns {taught: [(what it held → name)], n_words, n_names}."""
         vs = getattr(self, "_video_stream", None)
         if vs is None:
-            from process.video import VideoStream
-            vs = self._video_stream = VideoStream(self)
+            from process.stream import Stream
+            vs = self._video_stream = Stream(self)
         raw = str(text or "")
         names = [w for w in raw.split() if w]
         got = vs.see_page_words(image)
@@ -1442,8 +1442,8 @@ class SensorsMixin:
         import numpy as _np
         vs = getattr(self, "_video_stream", None)
         if vs is None:
-            from process.video import VideoStream
-            vs = self._video_stream = VideoStream(self)
+            from process.stream import Stream
+            vs = self._video_stream = Stream(self)
         pts = [p for p in (points or []) if p and p.get("name")]
         if not pts:
             return {"taught": 0, "direction": getattr(self, "_read_dir", None)}
@@ -2747,7 +2747,7 @@ class SensorsMixin:
                 swallowed()
         # Causal followed_by between views is TEMPORAL (between FRAMES in a stream), NOT the saccade
         # order WITHIN one frame — that order is spatial co-occ (feeds the grid), not time-causality.
-        # So feed_image does NOT plant followed_by here; the stream driver (process/video.VideoStream)
+        # So feed_image does NOT plant followed_by here; the stream driver (process/stream.Stream)
         # plants the cross-frame transition and reads the generative prediction error, keeping
         # time-causality clean of gaze order (otherwise a cut never surprises — the saccades already
         # «saw» both concepts in one frame).
@@ -2786,7 +2786,7 @@ class SensorsMixin:
         The teacher's label grounds the FIRST fixation (centre-biased → the main object). See
         process/saccade + docs/eye.md.
 
-        `expect`/`mu` — the STANDING expectation the caller held BEFORE this frame arrived (VideoStream
+        `expect`/`mu` — the STANDING expectation the caller held BEFORE this frame arrived (Stream
         predicts the next view from the previous tick's awareness). It rides into each fixation as a
         top-down prior, PRECISION-WEIGHTED exactly as `recognise_form`: bottom-up reads first, a sharp
         percept is never overridden, and only an AMBIGUOUS one is tipped toward the expectation. So the
@@ -2991,15 +2991,15 @@ class SensorsMixin:
                          # завести одно число свойством двух сенсоров.
                          frame_wide=None, wide_law=None) -> dict:
         """Streaming vision — one frame of a continuous video (webcam / clip) through the STATEFUL
-        VideoStream: segment the moving object by temporal-activity (egomotion-compensated), track it
+        Stream: one tick of the eye over a frame
         as a riding attractor through view-changes.
         Holds the frame window + tracker + scene map ACROSS calls (unlike one-shot feed_image). Returns
         the per-frame trace. ⊙ ВИДЫ для UI идут только при `ui=True`, а РАЗБОР внутри них — только при
         `objects=True` (галочка зрителя): первое про вызывающего, второе про его выбор — см. ниже."""
         vs = getattr(self, "_video_stream", None)
         if vs is None:
-            from process.video import VideoStream
-            vs = self._video_stream = VideoStream(self)
+            from process.stream import Stream
+            vs = self._video_stream = Stream(self)
         import time as _time
         self._last_stream_wall = _time.time()   # live sensorimotor stream = NOT rest (autonomic reads this:
         #                                         консолидация ждёт тишины — вождение не покой, 2026-07-02)

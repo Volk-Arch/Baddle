@@ -28,7 +28,7 @@ import numpy as np  # noqa: E402
 
 from api.runtime import Runtime  # noqa: E402
 from process.self_goals import understimulation_level  # noqa: E402
-from process.video import VideoStream, _CAM_GONE_FRAMES  # noqa: E402
+from process.stream import Stream as VideoStream   # ⊙ тик собран в один файл 08-28
 
 H, W = 72, 128
 BASE = np.tile(np.linspace(0.0, 255.0, W), (H, 1))     # fixed gradient background (real dynamic range)

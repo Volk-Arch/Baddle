@@ -141,7 +141,7 @@ def main() -> int:
         return 1
 
     from api.runtime import Runtime
-    from process.video import VideoStream
+    from process.stream import Stream as VideoStream   # ⊙ тик собран в один файл 08-28
 
     for nm, _ in STAGES:
         _wrap(VideoStream, nm)

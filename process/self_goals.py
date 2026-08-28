@@ -450,12 +450,7 @@ def maybe_set_own_goal(rt: Any) -> int | None:
         word = _focus_word(rt)
         if not word:
             return None
-        try:
-            from process.hand import hand_write
-            if hand_write(rt, word, trigger="self_goal") is None:
-                return None
-        except Exception:
-            return None
+        return None      # ⊗ рука снята 08-28 вместе с рисованием (костыль, переделается)
         text = f"Захотелось записать, что на уме: {word}"
         gid = add_goal(
             rt.graph, text, kind="oneshot", origin=ORIGIN_SUBSTRATE,
