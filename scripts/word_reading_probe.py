@@ -65,7 +65,8 @@ import numpy as np  # noqa: E402
 from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 
 from process.saccade import reading_scan  # noqa: E402
-from process.video import VideoStream, _read_coherence  # noqa: E402
+from process.video import VideoStream                        # noqa: E402
+from process.letters import _read_coherence                  # noqa: E402
 
 WORDS = ["кот", "ток", "молоко", "окно"]
 # ONE glyph size for teaching and for reading: the tract warns that a feature/size mismatch

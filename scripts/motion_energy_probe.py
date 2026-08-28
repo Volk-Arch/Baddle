@@ -30,7 +30,7 @@ if _ROOT not in sys.path:
 import numpy as np  # noqa: E402
 from PIL import Image  # noqa: E402
 
-from process.video import _read_coherence  # noqa: E402
+from process.letters import _read_coherence  # noqa: E402
 from scripts.reading_probe import render_glyph  # noqa: E402
 
 

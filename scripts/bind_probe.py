@@ -13,7 +13,7 @@ held-состоянии. Мерено `inspect.signature(...).bind`, не чте
 
 Запуск: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/bind_probe.py
 """
-import ast, inspect, sys, os
+import ast, importlib, inspect, sys, os
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -43,7 +43,39 @@ for rel in FILES:
         except TypeError as e:
             bad += 1
             print(f"{rel}:{node.lineno}  {name}(...)  ⊗ {e}")
-print(f"\nвызовов, не связывающихся с сигнатурой: {bad}")
-print("PASS — каждый вызов связывается со своей сигнатурой" if not bad
-      else f"FAIL — {bad}: такой вызов есть КРАШ, и его съест ближайший except")
-sys.exit(1 if bad else 0)
+# ── ② ПРОБА, КОТОРАЯ НЕ ИМПОРТИРУЕТСЯ, ЕСТЬ ГЕЙТ, КОТОРЫЙ НЕ МОЖЕТ ПОКРАСНЕТЬ ─────────────────
+# Тот же класс с другого конца: связь формально есть (имя написано), а исполниться не может. Дом
+# ловил это 08-27 («одиннадцать проб не импортировались с 08-25, и гейт среди них не запускался
+# ни разу») и прибора не оставил — оттого к 08-28 их снова стало шестнадцать, и среди них судьи
+# ДВУХ открытых пунктов роадмапа.
+_SCRIPTS = os.path.join(_ROOT, "scripts")
+_ALL = [f for f in sorted(os.listdir(_SCRIPTS)) if f.endswith(".py")]
+dead = []
+for _f in _ALL:
+    if _f == os.path.basename(__file__):
+        continue
+    try:
+        _tree = ast.parse(open(os.path.join(_SCRIPTS, _f), encoding="utf-8").read())
+    except SyntaxError as _e:
+        dead.append((_f, f"SyntaxError: {str(_e)[:50]}")); continue
+    for _n in ast.walk(_tree):
+        if not (isinstance(_n, ast.ImportFrom) and _n.module and _n.level == 0):
+            continue
+        if _n.module.split(".")[0] not in ("adapters", "core", "process", "api", "utils", "sensors"):
+            continue
+        try:
+            _m = importlib.import_module(_n.module)
+        except Exception as _e:
+            dead.append((_f, f"{_n.module}: {type(_e).__name__} {str(_e)[:40]}")); break
+        _gone = [a.name for a in _n.names if not hasattr(_m, a.name)]
+        if _gone:
+            dead.append((_f, f"{_n.module} не имеет {_gone}")); break
+for _f, _why in dead:
+    print(f"{_f:38s} ⊗ {_why}")
+print(f"проб, которые не импортируются: {len(dead)} из {len(_ALL)}")
+print("")
+print(f"вызовов, не связывающихся с сигнатурой: {bad}   ·   проб, которые не импортируются: {len(dead)}")
+print("PASS — каждый вызов связывается, каждая проба импортируется" if not (bad or dead)
+      else f"FAIL — {bad} вызов(ов) есть КРАШ, съедаемый ближайшим except; "
+           f"{len(dead)} гейт(ов) не может покраснеть")
+sys.exit(1 if (bad or dead) else 0)

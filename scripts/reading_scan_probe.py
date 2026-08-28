@@ -30,8 +30,9 @@ import numpy as np  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from process.video import (  # noqa: E402
-    _read_coherence, _motion_coherence, _mask_components, _temporal_activity,
+    _motion_coherence, _mask_components, _temporal_activity,
 )
+from process.letters import _read_coherence  # noqa: E402
 from process.saccade import reading_scan  # noqa: E402
 
 TEXT = ["text1", "text2"]

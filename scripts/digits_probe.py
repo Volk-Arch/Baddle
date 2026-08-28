@@ -29,7 +29,8 @@ from collections import Counter, deque  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from api.runtime import Runtime  # noqa: E402
-from process.video import VideoStream, _read_coherence  # noqa: E402
+from process.video import VideoStream                        # noqa: E402
+from process.letters import _read_coherence                  # noqa: E402
 from process.saccade import reading_scan  # noqa: E402
 
 DIGITS = list("1234567890")   # nums.pdf page order

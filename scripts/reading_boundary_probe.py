@@ -87,7 +87,7 @@ def teach_alphabet(rt, vs, size, passes=5):
     STABLE, word-specific unit. Cards at the page's own glyph size, because a letter learned big is
     not the same feature as the same letter in a line."""
     from process.saccade import reading_scan
-    from process.video import _read_coherence
+    from process.letters import _read_coherence
     rng = np.random.default_rng(3)
     order = list(ALPHA) * int(passes)
     rng.shuffle(order)
@@ -108,7 +108,7 @@ def crop_to_lines(img, n_lines: int):
     finds them as Y-projection bands), so the crop is the page's own structure, not a chosen box —
     and every pass then costs what those lines cost instead of what the page costs."""
     from process.saccade import reading_scan
-    from process.video import _read_coherence
+    from process.letters import _read_coherence
     m = _read_coherence([img])
     fix = reading_scan(m) if m is not None else []
     if not fix:
@@ -128,7 +128,7 @@ def crop_to_lines(img, n_lines: int):
 def page_glyph_size(vs, img) -> int:
     """The page's own text height — teaching size is read OFF the page, not chosen."""
     from process.saccade import reading_scan
-    from process.video import _read_coherence
+    from process.letters import _read_coherence
     m = _read_coherence([img])
     fix = reading_scan(m) if m is not None else []
     rs = [f.get("r", 0) for f in fix if f.get("r")]
