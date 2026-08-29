@@ -146,8 +146,7 @@ self-prediction (mean-reversion → self-RPE); delayed `self_distance` — от�
   [spatial-cognition.md](spatial-cognition.md)).
 
 Лестница само-сравнения (мета ↔ ретроспекция), фокус-ось + петли, форма на hero, проактивный
-голос, внутренний голос — РЕАЛИЗОВАНЫ (roadmap закрыт 2026-; остаточная полировка —
-`planning/roadmap.md` § UI/полировка сознания).
+голос, внутренний голос — реализованы.
 Живой чек всех компонентов: отдельная проба.
 
 См. [baddle-position-paper.md](baddle-position-paper.ru.md) §7 — falsifiable-предсказания
