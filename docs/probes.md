@@ -8,7 +8,7 @@
 > **мёртвые ссылки** — читает имя, которого в дереве нет.
 
 
-**278** скриптов · с баром **134** · ездовых **15**, из них на даровой глубине **0** · с мёртвой ссылкой **20**
+**277** скриптов · с баром **133** · ездовых **15**, из них на даровой глубине **0** · с мёртвой ссылкой **20**
 
 
 | прибор | вопрос | бар | глубина | мёртвые ссылки |
@@ -28,7 +28,6 @@
 | `analogy_spectrum_probe` | does /FFT(ξ)/ carry STRUCTURAL form (the analogy carrier)? | — | — | — |
 | `analogy_transfer_probe` | does the FHRR phase carry a RELATIONAL offset T? (probe-first for analogy) | — | — | — |
 | `arousal_probe` | Arousal honesty — NE is a reverting tonic level, not a self-noise random walk. | ✔ | — | — |
-| `attention_weights_probe` | §2 of the vision pipeline: should the gaze be weighted by SPEED and | ✔ | — | — |
 | `belief_capacity_probe` | how many nodes does BeliefCore hold before attractors interfere? Capacity vs N. | — | — | — |
 | `belief_causal_probe` | п.2 (Igor 2026-06-17): a statement should have a CAUSE (почему) and an EFFECT | — | — | — |
 | `belief_core_probe` | does the wave neocortex (core/belief_core.BeliefCore) work on REAL embeddings? | ✔ | — | — |
