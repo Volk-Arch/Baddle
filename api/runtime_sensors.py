@@ -3236,41 +3236,20 @@ class SensorsMixin:
         # Слить их в один флаг нельзя: гейт `ui` стоит ВЫШЕ отзыва, и объектная галочка молча
         # выключала бы чужую («строить образ»).
         if objects:
-            # ⊗ `describe` ушёл с лицевым этажом вещи (грани из масок Ψ). МЕТКА осталась: подпись на
-            #   фовее берётся у узнавателя напрямую.
-            trace["object_label"] = getattr(vs, "_last_label", None)   # ЧИТАЕТ, не считает
-            try:                              # FOVEA (round, the focus) ⊕ peripheral movers (SEEN, drawn dim)
-                import numpy as _np
-                from PIL import Image as _PImg2
+            # ⊗⊗⊗⊗ ТРИ ВИДА СНЯТЫ — ИХ ИСТОЧНИКОВ НЕТ В ТИКЕ, И ОБ ЭТОМ МОЛЧАЛ ПРОГЛОЧЕННЫЙ
+            #   `except`. МЕТКА вещи бралась у `_last_label`, СОГЛАСОВАННОСТЬ ДВИЖЕНИЯ — у
+            #   `coherence_preview()`, ЧТЕНИЕ — у `_read_map`/`_read_scan`/`read_line()`: ни одного
+            #   из этих имён у нынешнего тика нет (буквы, рисование и скан чтения снесены вместе со
+            #   своим этажом). Причём порядок делал дефект двойным: `coherence_preview()` бросал
+            #   `AttributeError` РАНЬШЕ блока чтения, поэтому до чтения исполнение не доходило
+            #   ВООБЩЕ — мёртвое пряталось за мёртвым, и оба выглядели «просто не сработали».
+            # ⊙ Осталось то, у чего источник живой: ФОВЕЯ — куда глаз смотрит сейчас.
+            try:
                 fov = getattr(vs, "_last_fovea", None)
                 if fov is not None:
                     trace["object_fovea"] = fov              # {cx, cy, r} norm — the bright round high-acuity focus
                     trace["object_bbox"] = [round(fov["cx"] - fov["r"], 3), round(fov["cy"] - fov["r"], 3),
-                                            round(2 * fov["r"], 3), round(2 * fov["r"], 3)]   # label sits on the fovea
-                # ⊗ ДВА ПОКАЗА УШЛИ С Ψ: карта ОЧЕРТАНИЙ (`_last_masks` — их было ноль на каждом
-                #   кадре) и ТЕПЛОКАРТА ДАЛЬНОСТИ (`_depth_map` — писателя не имела вовсе).
-                #   Показывать нечего: у честного глаза масок нет, а дальность есть МОДА клетки.
-                cohmap = vs.coherence_preview()               # MT motion-COHERENCE layer — bright on a motion-defined
-                if cohmap is not None:                        # form (text-in-flicker) energy can't see; the reading view
-                    cw, ch = 80, 45
-                    csmall = _np.asarray(_PImg2.fromarray(cohmap).resize((cw, ch), _PImg2.BILINEAR))
-                    summ = vs._coherence_summary()
-                    trace["motion_coherence"] = {"w": cw, "h": ch, "cells": csmall.flatten().tolist(),
-                                                 "present": bool(summ.get("present", False))}
-                # READING — the directional read-map (letters bright) + the left-to-right saccade path over it.
-                # Only present while a motion-defined TEXT is being read; the UI paints the letters and the fovea
-                # sweeping them in reading order (rows top→bottom, columns left→right).
-                rmap = getattr(vs, "_read_map", None)
-                scan = getattr(vs, "_read_scan", None)
-                if rmap is not None and scan:
-                    rh0, rw0 = rmap.shape
-                    rw, rh = 128, 72
-                    rsmall = _np.asarray(_PImg2.fromarray((_np.clip(rmap, 0, 1) * 255).astype("uint8")).resize((rw, rh), _PImg2.BILINEAR))
-                    path = [{"x": round(f["x"] / rw0, 3), "y": round(f["y"] / rh0, 3),
-                             "r": round(f["r"] / rw0, 3), "row": int(f["row"])} for f in scan]
-                    trace["reading"] = {"w": rw, "h": rh, "cells": rsmall.flatten().tolist(), "scan": path,
-                                        "line": vs.read_line(),                    # recognised glyphs, «□» where unsure
-                                        "teacher_w": round(float(getattr(vs, "_read_teacher_w", 1.0)), 2)}
+                                            round(2 * fov["r"], 3), round(2 * fov["r"], 3)]
             except Exception:
                 swallowed()
         # ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛИ ДВА ВИДА — `memory_thumbs` (PNG ⊕ реконструкция на КАЖДЫЙ кадр) и

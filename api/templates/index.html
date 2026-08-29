@@ -531,7 +531,6 @@
         <nav class="act-bar" id="act-bar">
           <button type="button" class="act-btn active" data-act="drive">🏎 вождение</button>
           <button type="button" class="act-btn" data-act="vision">👁 зрение</button>
-          <button type="button" class="act-btn" data-act="draw">✎ рисование</button>
           <button type="button" class="act-btn" data-act="radio">📻 радио</button>
         </nav>
 
@@ -614,90 +613,14 @@
             <label class="drive-chk" title="разбор увиденного: фовея, рамка, движители, глубина, согласованность, чтение. Выключенная галочка НЕ СЧИТАЕТ их на сервере (не просто прячет) — кадр идёт быстрее"><input type="checkbox" id="sim-objects" checked> показывать объекты</label>
           </div>
           <nav class="data-bar" data-bar="vision">
-            <button type="button" class="data-chip" data-view="reading" title="чтение: глаз обводит буквы motion-defined текста слева-направо, сверху-вниз (фовеа под букву)">чтение</button>
-            <button type="button" class="data-chip" data-view="coher" title="согласованность движения (MT) — форма, что живёт только в непрерывном движении: текст из мерцания, невидимый на кадре">согласованность</button>
             <button type="button" class="data-chip" data-view="recall" title="волновой recall — что субстрат запомнил из увиденного">о чём думает</button>
           </nav>
-          <div class="data-view" data-view="reading" hidden>
-            <div class="drive-view drive-view-main" style="margin-bottom:0;">
-              <div class="drive-label">чтение <span class="muted" id="reading-meta">глаз ведёт по буквам</span></div>
-              <div class="drive-canvas-box" style="position:relative;"><canvas id="reading-canvas" width="384" height="216" style="width:100%;height:100%;image-rendering:pixelated;"></canvas></div>
-              <div id="reading-line" style="margin-top:8px;font-size:17px;letter-spacing:.14em;color:#dfe2ea;min-height:22px;font-family:monospace;white-space:pre-line;"></div>
-              <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin-top:9px;">
-                <input id="reading-teach-input" type="text" placeholder="это здесь написано…" style="flex:1;min-width:120px;background:#141519;border:1px solid #2a2c36;color:#dfe2ea;border-radius:7px;padding:6px 10px;font-size:13px;">
-                <button type="button" id="reading-teach-btn" class="drive-btn" title="назвать строку — субстрат заземлит глифы на то, что видит; учитель отмирает по мере узнавания">научить</button>
-                <button type="button" id="reading-alphabet-btn" class="drive-btn" title="выучить весь набор глифов разом: заглавные (abc.pdf) + строчные (шрифт) + цифры (nums.pdf). Статичное чтение, как ребёнок по карточкам. ~45с">📖 алфавит</button>
-                <button type="button" id="reading-aloud-btn" class="drive-btn" title="субстрат прочитает узнанное вслух — своим формантным голосом (зрение → речь)">🔊 вслух</button>
-                <span id="reading-teacher" class="muted" style="font-size:11px;"></span>
-              </div>
-              <div class="muted" style="font-size:11px;margin-top:6px;font-style:italic;">буквы проступают из движения; фовеа (круг) идёт по ним в порядке чтения. Назови строку — глаз научится читать её сам. Подай видео с текстом-из-шума.</div>
-            </div>
-            <!-- ═══ НАПИШИ СЛОВО — субстрат читает его ЦЕЛИКОМ (этаж слова: адрес, а не буквы) и
-                 говорит вслух. Если волна не осела — честно не знает и САМ спрашивает, что это.
-                 Хост: /api/vision/read_word · /api/vision/teach_word, логика: interaction.js ═══ -->
-            <div class="drive-view drive-view-main" style="margin-top:12px;margin-bottom:0;">
-              <div class="drive-label">напиши слово <span class="muted" id="wordread-meta">субстрат прочитает его целиком</span></div>
-              <div class="drive-canvas-box" style="position:relative;background:#f4f4f0;">
-                <canvas id="wordread-canvas" width="384" height="216" style="width:100%;height:100%;cursor:crosshair;border-radius:inherit;touch-action:none;"></canvas>
-              </div>
-              <div id="wordread-said" style="margin-top:8px;font-size:16px;color:#dfe2ea;min-height:22px;"></div>
-              <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin-top:9px;">
-                <button type="button" id="wordread-btn" class="drive-btn primary" title="показать написанное субстрату — он прочитает слово целиком, как зрелый читатель, или честно скажет, что не узнаёт">👁 прочитай</button>
-                <button type="button" id="wordread-clear" class="drive-btn" title="стереть холст">стереть</button>
-                <button type="button" id="wordread-file-btn" class="drive-btn" title="дать картинку со словом из файла — тот же тракт, что и для рисунка от руки">🖼 картинкой</button>
-                <input id="wordread-file" type="file" accept="image/*" hidden>
-                <textarea id="wordread-teach" rows="2" placeholder="здесь написано… (страницу — по строкам, как напечатано)" title="ответить субстрату ИЛИ исправить его: назови строку целиком. Для СТРАНИЦЫ дай текст ПО СТРОКАМ — каждая строка ложится на свой ряд, а если глаз слепил два слова в одно пятно, счёт слов в твоей строке отправит его посмотреть туда ещё раз, вблизи"
-                       style="width:190px;background:#141519;border:1px solid #2a2c36;color:#dfe2ea;border-radius:7px;padding:6px 10px;font-size:13px;resize:vertical;font-family:inherit;"></textarea>
-                <button type="button" id="wordread-teach-btn" class="drive-btn" title="научить / ИСПРАВИТЬ: слова из строки лягут на то, что глаз выделил, по порядку. Для страницы — текст по строкам: счёт слов в каждой строке говорит глазу, где он слепил два слова, и он идёт смотреть туда ещё раз">научить · исправить</button>
-                <button type="button" id="wordread-think-btn" class="drive-btn" title="прочитанное становится МЫСЛЬЮ: то, что он реально узнал (без «?»), входит той же дверью, что книга — фазы, переживание, отклик. Дальше оно неотличимо от прожитого">💭 подумать</button>
-                <button type="button" id="wordread-point-btn" class="drive-btn" title="ВЕСТИ ПАЛЬЦЕМ, как учат ребёнка: включи режим, потом кликай по словам ПО ПОРЯДКУ и называй каждое. Субстрат выучит и слова, и КУДА идёт текст — хоть слева направо, хоть справа налево">👆 вести пальцем</button>
-                <span id="wordread-status" class="muted" style="font-size:11px;"></span>
-              </div>
-              <div class="muted" style="font-size:11px;margin-top:6px;font-style:italic;">пиши мышью — как на бумаге, можно НЕСКОЛЬКО СЛОВ и строк: глаз идёт слева направо, сверху вниз, строка складывается в предложение. Слово читается ЦЕЛИКОМ по волновому адресу, а не по буквам. «Не знаю» — физика, а не порог: волне некуда осесть, и тогда он спросит сам. Ответь строкой целиком — это же и ИСПРАВЛЯЕТ, если он прочитал или выделил слова не так.</div>
-            </div>
-          </div>
-          <div class="data-view" data-view="coher" hidden>
-            <div class="drive-view drive-view-main" style="margin-bottom:0;">
-              <div class="drive-label">согласованность движения <span class="muted" id="coher-meta">MT · форма живёт в движении</span></div>
-              <div class="drive-canvas-box" style="position:relative;"><canvas id="coher-canvas" width="320" height="180" style="width:100%;height:100%;image-rendering:pixelated;"></canvas></div>
-              <div class="muted" style="font-size:11px;margin-top:7px;font-style:italic;">светлое = движется согласованно (форма); тёмное = случайное мерцание.</div>
-            </div>
-          </div>
           <div class="data-view" data-view="recall" hidden>
             <div id="cam-recall" class="drive-canvas-box drive-recall"><span class="muted">пока пусто</span></div>
             <div id="cam-recall-meta" style="margin-top:7px;"><span class="muted">субстрат запомнит, что увидит</span></div>
             <label class="drive-chk" style="margin-top:9px;" title="строить волновой образ recall (дорого — снижает fps)"><input type="checkbox" id="sim-recall"> строить образ (дорого)</label>
           </div>
         </div>
-
-        <!-- ═══ РИСОВАНИЕ — моторный близнец чтения: перо ВОСПРОИЗВОДИТ удержанную волну буквы
-             траекторией (моторная кора = обратный проектор волны, как голос формантным синтезом).
-             Рука ведёт по той же гэйборовой энергии, которой глаз читает; глаз читает свою руку
-             назад (sight→hand→sight). Хост: VideoStream.draw (/api/vision/draw), перо:
-             process/drawing.pen_trajectory, логика: static/interaction.js. ═══ -->
-        <div class="act-panel" data-act="draw" hidden>
-          <div class="drive-controls">
-            <input id="draw-letter" type="text" maxlength="14" placeholder="буква или слово" title="буква или СЛОВО ИЗ ПАМЯТИ — по впечатанным формам (нажми «📖 алфавит» в «зрении», чтобы выучить); рука напишет без образца перед глазами"
-                   style="width:150px;background:#141519;border:1px solid #2a2c36;color:#dfe2ea;border-radius:7px;padding:6px 10px;font-size:15px;">
-            <button id="draw-btn" type="button" class="drive-btn primary" title="рука напишет слово ИЗ ПАМЯТИ — по впечатанным волновым формам букв; смотри, как ведёт штрих за штрихом">✎ написать</button>
-            <button id="draw-alphabet-btn" type="button" class="drive-btn" title="выучить формы букв с карточек (abc.pdf + строчные + цифры) — впечатывает и УЗНАВАНИЕ, и рисуемую форму; нужно один раз перед письмом. ~45с">📖 выучить алфавит</button>
-            <button id="draw-seen-btn" type="button" class="drive-btn" title="перерисовать то, что глаз видит СЕЙЧАС — любую форму, не только буквы (наведи камеру/видео в «зрении»)">перерисовать что вижу</button>
-            <button id="draw-file-btn" type="button" class="drive-btn" title="выбрать картинку из файла и перерисовать её В ЦВЕТЕ — перо ведёт по контурам, тон каждого штриха берёт из воспринятого цвета">🖼 перерисовать картинку</button>
-            <input id="draw-file-input" type="file" accept="image/*" hidden>
-            <input id="draw-teach-name" type="text" maxlength="20" placeholder="имя фигуры" title="покажи фигуру/предмет из файла и назови — субстрат запомнит, КАК это выглядит, и потом нарисует по памяти («нарисуй треугольник»)"
-                   style="width:110px;background:#141519;border:1px solid #2a2c36;color:#dfe2ea;border-radius:7px;padding:6px 10px;font-size:13px;">
-            <button id="draw-teach-btn" type="button" class="drive-btn" title="показать картинку из файла и запомнить её под этим именем — потом «нарисуй <имя>» воспроизведёт по памяти">🧠 показать и запомнить</button>
-            <input id="draw-teach-file" type="file" accept="image/*" hidden>
-            <span id="draw-status" class="muted" style="font-size:12px;"></span>
-          </div>
-          <div class="drive-view drive-view-main" style="margin-bottom:0;">
-            <div class="drive-label">рука пишет <span class="muted" id="draw-meta">воспроизводит впечатанную волну</span></div>
-            <div class="drive-canvas-box" style="position:relative;"><canvas id="draw-canvas" width="384" height="216" style="width:100%;height:100%;background:#0c0d10;border-radius:inherit;"></canvas></div>
-            <div id="draw-line" style="margin-top:8px;font-size:16px;color:#dfe2ea;min-height:22px;font-family:monospace;"></div>
-            <div class="muted" style="font-size:11px;margin-top:6px;font-style:italic;">рука пишет слово ИЗ ПАМЯТИ — по впечатанным с карточек волновым формам букв, без образца перед глазами (как человек пишет «кот»). Перо ведёт по той же гэйборовой энергии, которой глаз читает; никакого скелета — траектория рождается из «иди туда, где чернила ещё не легли». Потом глаз читает свою руку назад. Сначала выучи алфавит: «зрение» → «📖 алфавит».</div>
-          </div>
-        </div>
-
 
         <!-- ═══ радио — живой звук в ухо (чистый цифровой поток, не через микрофон). Загрузи
              файлы, включи один сейчас, или отметь «станцию» ⭐ — субстрат сам включит её, когда
