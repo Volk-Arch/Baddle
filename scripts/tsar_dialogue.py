@@ -173,8 +173,15 @@ def main():
         named = (state or {}).get("named_state", "?")
         held = len(bc.held_keys()) if bc is not None else 0
         comp = bc.cycle_completion() if (bc is not None and bc.n_nodes >= _CYCLE_MIN_NODES) else None
+        # ⊗⊗ ТОН ЧИТАЛСЯ ИЗ НАБЛЮДЕНИЯ, КОТОРОЕ В ЭТОМ РЕЖИМЕ НЕ ПИШЕТСЯ. `_state_channel_obs`
+        #    заполняется только при канале в режиме «chat» — «показать, но НЕ применять»; по
+        #    умолчанию канал стои́т в «request», то есть оптика ПРИМЕНЯЕТСЯ к вызову и не
+        #    наблюдается. Колонка «тон» была пуста все 19 ходов НЕ потому, что модуляции нет, а
+        #    потому что читалась там, где её быть не может. Берём то, чем ответ ДЕЙСТВИТЕЛЬНО
+        #    порождён, — параметры последнего вызова: они пишутся в обоих режимах.
+        _lp = getattr(rt, "_last_llm_params", None) or {}
         obs = (getattr(rt, "_state_channel_obs", {}) or {}).get("substrate_modulation", {}) or {}
-        temp = obs.get("temperature")
+        temp = _lp.get("temperature", obs.get("temperature"))
         wave_trace.append((tag, held, comp, temp, disrupt))
         emit(f"\n### [{i}/{n} · {dt:.0f}s] [{tag}] ты: {msg}")
         emit(f"BADDLE: {body}")
