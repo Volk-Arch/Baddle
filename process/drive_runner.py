@@ -16,6 +16,7 @@ forward brake) and A/B probes. Its dt honesty: rel=1, all rate features at desig
 from __future__ import annotations
 
 from process.carla_host import CARLA_BASELINE_M as _CARLA_BASELINE_M
+import numpy as np
 import threading
 import time
 from utils.swallow import swallowed
@@ -86,6 +87,10 @@ class _RunBase:
         self._jpeg_wanted = 0.0                    # wall-ts the route last asked for a frame (gate the encode)
         self._frame_seq = 0                        # loop bumps it; the sidecar encodes only fresh frames
         self.motor = {"steer": 0.0, "throttle": 0.0}
+        # ⊙ ПАРА — СВОЙСТВО ВХОДА, А НЕ ИСТОЧНИКА, поэтому лежит на общей поверхности чтения:
+        #   спрашивать «есть ли пара» надо одинаково у камеры, симулятора и записи. None — глаз
+        #   ещё не смотрел (толстого тика не было), и это НЕ «нет пары».
+        self.paired: "bool | None" = None
         self.error: "str | None" = None
 
     @property
@@ -105,6 +110,10 @@ class _RunBase:
             "proc_ms": round((self.proc_ema or 0.0) * 1000, 1),
             "proc_thick_ms": round((self.proc_thick_ema or 0.0) * 1000, 1),
             "motor": {"steer": round(self.motor["steer"], 3), "throttle": round(self.motor["throttle"], 3)},
+            "paired": self.paired,
+            # ⊙ ТЕМП ЕСТЬ СВОЙСТВО ПРОГОНА, а не симулятора: у записи и камеры он такой же вопрос
+            #   («сколько решений в секунду»), и считается из того же сглаженного времени тика.
+            "wall_hz": round(1.0 / self.proc_ema, 2) if self.proc_ema else 0.0,
         }
         vs = getattr(self.rt, "_video_stream", None)
         fov = getattr(vs, "_last_fovea", None) if vs is not None else None
@@ -645,7 +654,15 @@ class ReplayRun(_RunBase):
                 if m:
                     self.motor = {"steer": float(m.get("steer", 0.0)),
                                   "throttle": float(m.get("throttle", 0.0))}
-                self.last_frame = frame
+                # ⊗⊗ ПОКАЗУ НУЖНЫ БАЙТЫ, А СУБСТРАТУ — ТО, ЧТО ДАЁТ ЗАПИСЬ. `Recording.frame`
+                #    отдаёт float64 в диапазоне 0…255 (загрубление и передискретизация считаются
+                #    в вещественных), а `Image.fromarray` такого не берёт — падал `TypeError`,
+                #    `_pov_jpeg` глотал его и возвращал None, маршрут отвечал 404, и картинки
+                #    «что видит» не было НИ ОДНОЙ при исправно идущем прогоне. Тракт кормится
+                #    кадром КАК ЕСТЬ; в байты переводится только копия для показа.
+                if tr.get("paired") is not None:
+                    self.paired = bool(tr["paired"])
+                self.last_frame = np.clip(frame, 0, 255).astype(np.uint8)
                 self._frame_seq += 1
                 self.frames += 1
                 self.sim_time += self.frame_dt
@@ -664,4 +681,122 @@ class ReplayRun(_RunBase):
         out.update({"mode": "replay", "engine": "recording", "record": self.name,
                     "frame_dt": self.frame_dt, "i": self.i, "n": self.rec.n,
                     "loop": self.loop, "eyes": True})
+        return out
+
+
+class StereoCamRun(_RunBase):
+    """ЖИВАЯ СТЕРЕОПАРА — третий источник того же одного входа.
+
+    ⊙⊙ ПАРУ ОТКРЫВАЕТ СЕРВЕР, А НЕ БРАУЗЕР, и это не вкусовое: симулятор и запись УЖЕ отдают её
+    отсюда, а глаз сводит её сам. Браузерный путь (два `getUserMedia`) завёл бы вторую сборку
+    одного и того же — и вторую правду о том, какая половина кадра есть левый глаз.
+
+    ⊙ ГЕОМЕТРИЯ ВЫВЕДЕНА ИЗ КАЛИБРОВКИ, А НЕ НАЗНАЧЕНА. Поле зрения считается из фокуса:
+    `2·atan(w / 2f)` по родному размеру половины пары; база берётся как `|T|`. Врать константой
+    здесь нельзя — от поля зависит перевод пикселя в угол, то есть ВСЯ дальность.
+    ⚠ Без калибровки геометрии НЕТ, и придумывать её нечем: тогда отказ, а не умолчание.
+
+    ⊗ ОТКАЗ ГРОМКИЙ ПО ТОЙ ЖЕ ПРИЧИНЕ, ЧТО У ЗАПИСИ: нет камеры, нет пары, нет калибровки —
+    источником это не является, и молча отдать наружу одноглазый тракт нельзя.
+    """
+
+    def __init__(self, rt, index: "int | None" = None, frame_dt: float = 0.18,
+                 width: int = 2560, height: int = 720):
+        self._init_readout(rt)
+        try:
+            from process.stereo_camera import StereoCamera
+        except ImportError as e:
+            raise RuntimeError(f"стереокамера недоступна: нет opencv ({e})") from None
+        try:
+            self.cam = StereoCamera(index=index, width=width, height=height)
+        except Exception as e:
+            raise RuntimeError(f"стереокамеру не открыть ({type(e).__name__}: {e}) — "
+                               "проверь, что камера подключена и не занята") from None
+        left, right = self.cam.read()
+        if left is None or right is None:
+            self.cam.release()
+            raise RuntimeError("камера открыта, но ПАРЫ не даёт — источником не является: "
+                               "вход глаза есть два кадра")
+        self.law = self._law_from_calibration()
+        if self.law is None:
+            self.cam.release()
+            raise RuntimeError("пара есть, а КАЛИБРОВКИ нет — поле зрения вывести не из чего, "
+                               "а назначить его значило бы соврать про всю дальность "
+                               "(прогнать scripts/stereo_calib)")
+        self.frame_dt = float(frame_dt)
+        self.dropped = 0
+
+    @staticmethod
+    def _law_from_calibration() -> "dict | None":
+        """Закон источника ИЗ КАЛИБРОВКИ: поле по фокусу, база по |T|. None — калибровки нет."""
+        import math
+        import os
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stereo_calib.npz")
+        if not os.path.exists(path):
+            return None
+        try:
+            d = np.load(path)
+            w = int(d["imsize"][0])
+            fx = float(d["KL"][0, 0])
+            fov = 2.0 * math.degrees(math.atan(w / (2.0 * max(fx, 1e-9))))
+            return {"fov_deg": round(fov, 2),
+                    "baseline_m": round(float(np.linalg.norm(d["T"])) / 1000.0, 4)}
+        except Exception:
+            return None
+
+    def _retina_h(self) -> int:
+        return int(self.cam.retina[1])
+
+    def start(self) -> None:
+        self.stop_event.clear()
+        self.thread = threading.Thread(target=self._loop, daemon=True)
+        self.thread.start()
+        threading.Thread(target=_pov_sidecar, args=(self,), daemon=True).start()
+
+    def stop(self, join_timeout: float = 3.0) -> None:
+        self.stop_event.set()
+        if self.thread is not None:
+            self.thread.join(timeout=join_timeout)
+        try:
+            self.cam.release()
+        except Exception:
+            swallowed()
+
+    def _loop(self) -> None:
+        try:
+            while not self.stop_event.is_set():
+                t0 = time.time()
+                left, right = self.cam.read()
+                if left is None or right is None:
+                    # ⊙ ПОТЕРЯННЫЙ КАДР СЧИТАЕТСЯ, А НЕ ЗАМАЛЧИВАЕТСЯ: одноглазым тик не идёт,
+                    #   потому что вход есть ПАРА, — но и падать из-за одного пропуска незачем.
+                    self.dropped += 1
+                    time.sleep(self.frame_dt)
+                    continue
+                tr = self.rt.feed_video_frame(left, frame_right=right,
+                                              depth_law=self.law, dt=self.frame_dt)
+                m = tr.get("motor") or {}
+                if m:
+                    self.motor = {"steer": float(m.get("steer", 0.0)),
+                                  "throttle": float(m.get("throttle", 0.0))}
+                if tr.get("paired") is not None:
+                    self.paired = bool(tr["paired"])
+                self.last_frame = np.asarray(left, dtype=np.uint8)
+                self._frame_seq += 1
+                self.frames += 1
+                self.sim_time += self.frame_dt
+                dt = time.time() - t0
+                self.proc_ema = dt if self.proc_ema is None else 0.9 * self.proc_ema + 0.1 * dt
+                if not tr.get("thin"):
+                    self.proc_thick_ema = (dt if self.proc_thick_ema is None
+                                           else 0.9 * self.proc_thick_ema + 0.1 * dt)
+                time.sleep(max(0.0, self.frame_dt - dt))
+        except Exception as e:
+            self.error = f"{type(e).__name__}: {e}"
+
+    def state(self, with_pov: bool = True) -> dict:
+        out = self._state_common(with_pov)
+        out.update({"mode": "stereo_cam", "engine": "camera", "eyes": True,
+                    "frame_dt": self.frame_dt, "dropped": self.dropped,
+                    "fov_deg": self.law.get("fov_deg"), "baseline_m": self.law.get("baseline_m")})
         return out

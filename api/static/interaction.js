@@ -502,8 +502,11 @@ const srvState = { on: false, pollId: null, fovea: null };
 // server-side session (esp. the substrate's own autonomous ride) never floods the browser in the
 // background. Igor 2026-07-12: the tab «захлёбывалось» because it streamed a ride nobody opened.
 function driveTabActive() {
+  // ⊗ ЗДЕСЬ СТОЯЛО ИМЯ СНЕСЁННОГО АКТА. Вождение и зрение сведены в один акт «глаз», и гейт,
+  //   сравнивавший с `'drive'`, стал ложным ВСЕГДА: прогон шёл, кадр отдавался (200, 136 КБ), а
+  //   тянущая петля не запускалась ни разу — картинки «что видит» не было при исправном тракте.
   return (typeof currentTab !== 'undefined' && currentTab === 'drive'
-          && (typeof currentAct === 'undefined' || currentAct === 'drive')   // на чужом действии не тянем
+          && (typeof currentAct === 'undefined' || currentAct === 'eye')     // на чужом действии не тянем
           && document.visibilityState === 'visible');
 }
 // Связанные данные — каждый data-bar (вождение · зрение) показывает ОДИН вид за раз в своей панели;
@@ -539,13 +542,10 @@ async function startServerDrive(opts) {
   //    галочка, гасящая правый кадр, есть выключатель у ОРГАНА — она молча убивала дальность
   //    и сведение. Город же был настройкой МИРА, а не режимом субстрата.
   const status = document.getElementById('cam-status');
-  const carla = !!(document.getElementById('sim-carla') || {}).checked;  // мир = CARLA за тем же кольцом
   try {
     const r = await fetch('/api/sim/drive/start', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ realtime: true, restart: true,
-                             source: opts.source || undefined,   // 'record' → прокрутить запись
-                             engine: carla ? 'carla10' : undefined }),  // UE5 (0.10) — тело города
+      body: JSON.stringify(Object.assign({ restart: true }, (opts.body || { realtime: true }))),
     });
     const j = await r.json();
     // ⊙ ПРИЧИНА ОТКАЗА ПОКАЗЫВАЕТСЯ. Запись без пары сервер отвергает и присылает текст — молча
@@ -564,7 +564,6 @@ async function startServerDrive(opts) {
 function attachServerDriveView() {
   if (srvState.on) return;
   srvState.on = true;
-  const btn = document.getElementById('srv-drive-btn'); if (btn) btn.textContent = '⏹ остановить';
   // ⊗ ВИД «ПОЛЕ» СНЯТ 08-30 ВМЕСТЕ СО СВОИМ ОРГАНОМ, И ОН СТОЯЛ ЗДЕСЬ УМОЛЧАНИЕМ. Поле
   //   доступности снесено 08-27; `_last_field` с тех пор имеет ноль писателей (перепись 08-29),
   //   значит маршрут отдавал 404 ВСЕГДА — и «едет → открой как понимает» открывало пустую коробку.
@@ -600,12 +599,21 @@ function attachServerDriveView() {
     })();
   }
   // the poll now carries ONLY gauges/map/telemetry (pov=0 → light) at a comfortable 4Hz.
+  // ⊗⊗ `status` НЕ БЫЛО В ЭТОЙ ОБЛАСТИ ВИДИМОСТИ, И `catch` ЭТО ГЛОТАЛ. Опрос живёт в
+  //    `attachServerDriveView`, а элемент состояния брался в `startServerDrive` — на каждом тике
+  //    тело падало `ReferenceError`, глушитель молчал, и подпись навсегда застывала на «запускаю…».
+  //    Прогон при этом шёл исправно, поэтому со стороны выглядело как «просто не обновляется».
+  const status = document.getElementById('cam-status');
   srvState.pollId = setInterval(async () => {
     if (!driveTabActive()) return;                         // off-tab → skip the gauge/map poll too
     try {
       const res = await (await fetch('/api/sim/drive/state?pov=0')).json();
       if (!res.ok) return;
-      if (status) status.textContent = '🏎 субстрат едет · ' +
+      // ⊙ ПАРА ПОКАЗЫВАЕТСЯ И ПРИ СЕРВЕРНОМ ИСТОЧНИКЕ. Прежде признак обновлялся только на
+      //   браузерном пути камеры, поэтому у симулятора, записи и стереокамеры поле молчало —
+      //   а это ровно те источники, ради которых контракт и заводился.
+      if (res.paired !== undefined && res.paired !== null) showPairState(!!res.paired);
+      if (status) status.textContent = (srvState.say || '🏎 субстрат едет') + ' · ' +
         (res.world_fps ? 'мир ' + Math.round(res.world_fps) + 'fps · решения ' : '') +
         (res.wall_hz || 0) + ' Гц · тик ' + Math.round(res.proc_ms || 0) + 'ms' +
         (res.error ? ' · ошибка: ' + res.error : (res.running ? '' : ' · завершён'));
@@ -618,7 +626,6 @@ async function stopServerDrive() {
   if (srvState.pollId) { clearInterval(srvState.pollId); srvState.pollId = null; }
   srvState.on = false;
   try { await fetch('/api/sim/drive/stop', { method: 'POST' }); } catch (e) { /* already down */ }
-  const btn = document.getElementById('srv-drive-btn'); if (btn) btn.textContent = '🏎 поехать';
   const status = document.getElementById('cam-status'); if (status) status.textContent = 'остановлено';
   const cm = document.getElementById('cam-motor'); if (cm) cm.style.display = 'none';
   const strm = document.getElementById('drive-stream'); if (strm) { strm.style.display = 'none'; }   // the fetch loop exits on srvState.on=false + revokes its blob
@@ -767,17 +774,38 @@ if (peekOpenBtn) peekOpenBtn.addEventListener('click', async () => {
 });
 const camToggleBtn = document.getElementById('cam-toggle');
 if (camToggleBtn) camToggleBtn.addEventListener('click', () => { camState.running ? stopCamera() : startCamera(); });
-const srvDriveBtn = document.getElementById('srv-drive-btn');
-if (srvDriveBtn) srvDriveBtn.addEventListener('click', () => { srvState.on ? stopServerDrive() : startServerDrive(); });
-// ⊙⊙ ЗАПИСЬ — ТОТ ЖЕ ИСТОЧНИК, ЧТО СИМУЛЯТОР, И ВХОДИТ ТЕМ ЖЕ ПУТ�ём: тот же старт, тот же опрос,
-//    тот же показ. Разница только в том, откуда взялась ПАРА кадров, а органу это не дано знать.
-//    Запись без правого кадра сервер отвергает, и причину он присылает текстом — её и показываем,
-//    вместо того чтобы молча ничего не запустить.
-const srvReplayBtn = document.getElementById('srv-replay-btn');
-if (srvReplayBtn) srvReplayBtn.addEventListener('click', () => {
-  if (srvState.on) { stopServerDrive(); return; }
-  startServerDrive({ source: 'record' });
+// ⊙⊙ ИСТОЧНИК ВЫБИРАЕТСЯ ОДНОЙ СТРОКОЙ КНОПОК, И КАЖДАЯ НАЗВАНА ПО ИСТОЧНИКУ, А НЕ ПО ДЕЙСТВИЮ.
+//    Прежде «поехать» скрывало выбор мира (это был MetaDrive), рядом стояли «CARLA» галочкой и
+//    «запись» кнопкой, а камера с видео жили в ДРУГОЙ вкладке — то есть один и тот же вход был
+//    разложен по четырём разным местам в двух формах. Вход один; это способы его подать.
+const SOURCES = {
+  'src-camera':    { body: { source: 'camera' },                      say: 'живая стереопара' },
+  'src-metadrive': { body: { realtime: true },                        say: 'MetaDrive' },
+  'src-carla':     { body: { realtime: true, engine: 'carla10' },     say: 'CARLA' },
+  'src-record':    { body: { source: 'record' },                      say: 'запись' },
+};
+Object.keys(SOURCES).forEach((id) => {
+  const b = document.getElementById(id);
+  if (!b) return;
+  b.addEventListener('click', () => startSource(id));
 });
+const srcStopBtn = document.getElementById('src-stop');
+if (srcStopBtn) srcStopBtn.addEventListener('click', () => { stopCamera(); stopServerDrive(); });
+
+async function startSource(id) {
+  const src = SOURCES[id];
+  if (!src) return;
+  if (camState.running) stopCamera();
+  if (srvState.on) await stopServerDrive();
+  const status = document.getElementById('cam-status');
+  if (status) status.textContent = src.say + ' — запускаю…';
+  Object.keys(SOURCES).forEach(k => {
+    const b = document.getElementById(k);
+    if (b) b.classList.toggle('primary', k === id);
+  });
+  srvState.say = src.say;                       // подпись состояния — имя ИСТОЧНИКА, не действия
+  await startServerDrive({ body: src.body, say: src.say });
+}
 // depth is the world's own geometry now, fed on every frame — no stereo toggle (the rendered pair was noise).
 const simRecallCb = document.getElementById('sim-recall');   // «о чём думает» mosaic is costly — off by default now
 if (simRecallCb) camState.showRecall = simRecallCb.checked;  // honour the checkbox on LOAD (change fires only on toggle)

@@ -529,8 +529,7 @@
     <section class="tab-content" data-tab="drive" hidden>
       <div class="drive-wrap">
         <nav class="act-bar" id="act-bar">
-          <button type="button" class="act-btn active" data-act="drive">🏎 вождение</button>
-          <button type="button" class="act-btn" data-act="vision">👁 зрение</button>
+          <button type="button" class="act-btn active" data-act="eye">👁 глаз</button>
           <button type="button" class="act-btn" data-act="radio">📻 радио</button>
         </nav>
 
@@ -549,12 +548,20 @@
           <div id="cam-status" class="muted" style="font-size:12px;">выключено</div>
         </div>
 
-        <!-- ═══ ВОЖДЕНИЕ — симулятор: субстрат едет сам, петля мир↔субстрат в процессе сервера ═══ -->
-        <div class="act-panel" data-act="drive">
+        <!-- ═══ ГЛАЗ — ОДИН ВХОД, ЧЕТЫРЕ ИСТОЧНИКА. Вождение и зрение были двумя актами, хотя оба СМОТРЯТ одним
+             и тем же органом: разделение шло по тому, кто подаёт кадры, а органу это не дано знать. ═══ -->
+        <div class="act-panel" data-act="eye">
           <div class="drive-controls">
-            <button id="srv-drive-btn" type="button" class="drive-btn primary" title="субстрат едет сам — петля мир↔субстрат живёт в процессе сервера; браузер смотрит">🏎 поехать</button>
-            <button id="srv-replay-btn" type="button" class="drive-btn" title="прокрутить снятую запись: та же ПАРА кадров, что даёт симулятор, только снятая заранее. Органу не дано знать, откуда пришли кадры — источник есть реализация одного контракта">⏵ запись</button>
-            <label class="drive-chk" title="мир = CARLA (UE5 0.10, Town10HD): нужен запущенный Carla2\CarlaUnreal.exe -carla-rpc-port=2000; тот же субстрат, те же волны — другой мир за тем же кольцом"><input type="checkbox" id="sim-carla"> 🏙 CARLA</label>
+            <!-- ИСТОЧНИК — ОДИН ВХОД, ЧЕТЫРЕ РЕАЛИЗАЦИИ. Вход глаза есть ПАРА кадров; откуда она
+                 пришла, органу знать не дано, поэтому это не режимы работы, а способы подать одно
+                 и то же. Кнопки названы по ИСТОЧНИКУ, а не по действию: прежде «поехать» скрывало
+                 выбор мира, а рядом стояли явные «CARLA» и «запись» — выбор был, а видно его не было. -->
+            <span class="muted" style="font-size:12px;align-self:center;margin-right:4px;">источник:</span>
+            <button id="src-camera" type="button" class="drive-btn primary" title="живая стереопара: физическая камера, поле зрения и база ВЫВЕДЕНЫ из калибровки, а не назначены">👀 стереокамера</button>
+            <button id="src-metadrive" type="button" class="drive-btn" title="симулятор MetaDrive: субстрат едет сам, пара рендерится миром">🏎 MetaDrive</button>
+            <button id="src-carla" type="button" class="drive-btn" title="симулятор CARLA (UE5, Town10HD): нужен запущенный CarlaUnreal.exe на порту 2000">🏙 CARLA</button>
+            <button id="src-record" type="button" class="drive-btn" title="снятая запись: та же пара, только заранее. media/carla_full — 1440 кадров с правым глазом">⏵ запись</button>
+            <button id="src-stop" type="button" class="drive-btn" title="остановить текущий источник">■ стоп</button>
           </div>
           <div id="cam-motor" class="drive-gauges" style="display:none;">
             <div class="drive-gauge">
@@ -572,18 +579,6 @@
               <div class="drive-gauge-bar"><div id="mot-speed" class="drive-gauge-speed"></div></div>
               <span id="mot-speed-txt" class="drive-gauge-val">—</span>
             </div>
-          </div>
-        </div>
-
-        <!-- ═══ ЗРЕНИЕ — живой глаз: веб-камера или видео-файл. Что видит + как понимает движение +
-             чтение (motion-defined текст) + волновой recall. ⊗ Вкладка «иерархия» снята вместе с
-             самим органом (0ce091b5): дерево контейнеров ничего не показывало, а панель пережила
-             его и держала вечную заглушку про разбор на части, которого больше нет. ═══ -->
-        <div class="act-panel" data-act="vision" hidden>
-          <div class="drive-controls">
-            <button id="cam-toggle" type="button" class="drive-btn primary">включить камеру</button>
-            <button id="video-file-btn" type="button" class="drive-btn">показать видео</button>
-            <input id="video-file-input" type="file" accept="video/*" hidden>
           </div>
           <nav class="data-bar" data-bar="vision">
             <button type="button" class="data-chip" data-view="recall" title="волновой recall — что субстрат запомнил из увиденного">о чём думает</button>

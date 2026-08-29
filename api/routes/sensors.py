@@ -587,6 +587,17 @@ def api_sim_drive_start():
     #    знать, откуда пришла пара, поэтому и здесь это не отдельный маршрут, а ИСТОЧНИК: тот же
     #    старт, тот же стоп, тот же `state`. Запись без правого кадра отказывает ГРОМКО — причина
     #    уходит наружу текстом, а не превращается в тихо покалеченный тракт.
+    if data.get("source") == "camera":
+        from process.drive_runner import StereoCamRun
+        try:
+            run = StereoCamRun(rt, index=data.get("index"),
+                               frame_dt=float(data.get("frame_dt", 0.18) or 0.18))
+        except (RuntimeError, ValueError) as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        rt._drive_run = run
+        run.start()
+        return jsonify({"ok": True, "mode": "stereo_cam",
+                        "fov_deg": run.law.get("fov_deg"), "baseline_m": run.law.get("baseline_m")})
     if data.get("source") == "record":
         from process.drive_runner import ReplayRun
         try:

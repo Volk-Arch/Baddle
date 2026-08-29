@@ -287,13 +287,14 @@ function selectTab(name) {
 // ВИДИМОСТЬЮ своей панели, поэтому смена действия глушит чужие потоки без хуков.
 let currentAct = (() => { try { return localStorage.getItem('baddleAct') || 'drive'; } catch (e) { return 'drive'; } })();
 function selectAct(name) {
+  if (name === 'drive' || name === 'vision') name = 'eye';   // акты сведены
   currentAct = name;
   try { localStorage.setItem('baddleAct', name); } catch (e) {}
   document.querySelectorAll('#act-bar .act-btn').forEach(b => b.classList.toggle('active', b.dataset.act === name));
   document.querySelectorAll('.act-panel').forEach(p => p.toggleAttribute('hidden', p.dataset.act !== name));
   // the shared EYE (preview) serves both вождение and зрение — both look; radio hides it
   const eye = document.getElementById('eye-shared');
-  if (eye) eye.toggleAttribute('hidden', !(name === 'drive' || name === 'vision'));
+  if (eye) eye.toggleAttribute('hidden', name === 'radio');
 }
 document.querySelectorAll('#act-bar .act-btn').forEach(b => b.addEventListener('click', () => selectAct(b.dataset.act)));
 if (currentAct !== 'drive') selectAct(currentAct);   // восстановить последнее занятие
