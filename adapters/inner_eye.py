@@ -122,12 +122,32 @@ class InnerEye:
         ramp = (np.pi / w)[:, None] * (d_ang[:, 0:1] * np.cos(self.eye._theta)[None, :]
                                        + d_ang[:, 1:2] * np.sin(self.eye._theta)[None, :])
         zt = (z[take] * np.exp(1j * ramp)).astype(np.complex64)
+        # ⭐⭐⭐⭐ ВЕС ЕСТЬ СОГЛАСИЕ МАСШТАБОВ, И ЗАКОН ВЗЯТ У ГЛАЗА, А НЕ ПРИДУМАН. У `_grid` стои́т
+        # `indep`: измерение независимо, пока его след лежит МЕЖДУ ПИКСЕЛЕМ И КАДРОМ, и оба конца —
+        # отношение собственного масштаба к своей границе. Здесь та же пара границ, только другая:
+        # масштаб клетки СЕТЧАТКИ против масштаба клетки ПОЛЯ. Совпали — вес единица; разошлись —
+        # падает в обе стороны, потому что и слишком тонкое (полю не удержать), и слишком грубое
+        # (размажет удержанное) суть плохие свидетели об ЭТОЙ клетке.
+        # ⊗ Мерено, что смешение масштабов и есть причина слабого удержания: жёсткий зажим по
+        #   кольцам двигал остаток на повторных 0.7616 → 0.6621, а разрыв с перемешанным полем
+        #   +0.1236 → +0.2567 (бит ВДВОЕ) — ценой покрытия 66.3% → 44.1%. Отношение масштабов
+        #   делает то же САМО, без порога и без выбора числа.
+        w_ret = np.broadcast_to(self._width[:, None], ring.shape)[take]
+        q = (np.minimum(w_ret, w) / np.maximum(w_ret, w)).astype(np.float32)
         acc = np.zeros_like(self.V)
-        cnt = np.zeros(self.V.shape[:2], dtype=np.int32)
-        np.add.at(acc, (rr, ss), zt)
-        np.add.at(cnt, (rr, ss), 1)
-        hit = cnt > 0
+        cnt = np.zeros(self.V.shape[:2], dtype=np.float32)
+        raw = np.zeros(self.V.shape[:2], dtype=np.float32)
+        np.add.at(acc, (rr, ss), zt * q[:, None])
+        np.add.at(cnt, (rr, ss), q)
+        np.add.at(raw, (rr, ss), 1.0)
+        hit = cnt > 1e-6
         meas = acc[hit] / cnt[hit][:, None]
+        # ⭐⭐ И ВЕС РЕШАЕТ НЕ ТОЛЬКО СЛОЖЕНИЕ, НО И ПРАВО ЗАПИСИ. Первая редакция взвешивала
+        # суперпозицию ВНУТРИ одного письма и не трогала авторитет письма ПРОТИВ удержанного —
+        # плохо согласованная фиксация всё равно двигала клетку на полный остаток, и весь выигрыш
+        # съедался (0.7616 → 0.7613, то есть ничего). Свидетель, чей масштаб не тот, обязан и
+        # ГОВОРИТЬ ТИШЕ: авторитет письма есть среднее согласие масштабов его же вкладчиков.
+        auth = (cnt[hit] / np.maximum(raw[hit], 1e-9))[:, None]
         held = self.V[hit]
         # ⊙ ОСТАТОК — доля измерения, которой поле ещё не держит. У пустой клетки он ЕДИНИЦА по
         #   построению (|held| = 0), поэтому первый взгляд пишет целиком и без особого случая.
@@ -135,12 +155,12 @@ class InnerEye:
         den = np.abs(meas).sum(axis=1) + np.abs(held).sum(axis=1) + 1e-12
         mu = np.clip(num / den, 0.0, 1.0)[:, None]
         fresh = int((self.n[hit] == 0).sum())
-        self.V[hit] = (held + mu * (meas - held)).astype(np.complex64)
+        self.V[hit] = (held + auth * mu * (meas - held)).astype(np.complex64)
         if getattr(sight, "hue", None) is not None:
             hacc = np.zeros(self.V.shape[:2], dtype=np.complex64)
-            np.add.at(hacc, (rr, ss), np.asarray(sight.hue)[take].astype(np.complex64))
+            np.add.at(hacc, (rr, ss), (np.asarray(sight.hue)[take] * q).astype(np.complex64))
             hmeas = hacc[hit] / cnt[hit]
-            self.hue[hit] = (self.hue[hit] + mu[:, 0] * (hmeas - self.hue[hit])).astype(np.complex64)
+            self.hue[hit] = (self.hue[hit] + auth[:, 0] * mu[:, 0] * (hmeas - self.hue[hit])).astype(np.complex64)
         self.n[hit] += 1
         return {"cells": int(hit.sum()), "fresh": fresh, "residual": float(mu.mean()),
                 "collapse": float(int(take.sum()) / max(int(hit.sum()), 1))}
