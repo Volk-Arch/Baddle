@@ -2,8 +2,7 @@
 
 ### Архитектурная / позиционная статья
 
-> Русская версия (EN — оригинал для
-> международной аудитории). Сёстры: [how-baddle-works.md](how-baddle-works.md) (как
+> Смежное: [how-baddle-works.md](how-baddle-works.md) (как
 > устроен — для другой LLM) · [paradigm.md](paradigm.md) (принципы + словарь резонанса).
 > Формальный фундамент (теория-цепь): [diffusion-paradigm.md](diffusion-paradigm.ru.md)
 > (парадигма) → [substrate-now.md](substrate-now.ru.md) (что субстрат есть сейчас) →
