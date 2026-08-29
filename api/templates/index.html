@@ -553,8 +553,6 @@
         <div class="act-panel" data-act="drive">
           <div class="drive-controls">
             <button id="srv-drive-btn" type="button" class="drive-btn primary" title="субстрат едет сам — петля мир↔субстрат живёт в процессе сервера; браузер смотрит">🏎 поехать</button>
-            <label class="drive-chk" title="город: резкие повороты 90°, машины на перекрёстках, пешеходы"><input type="checkbox" id="sim-city"> город</label>
-            <label class="drive-chk" title="глубина с двух глаз: правый кадр + диспаратность, как на реальной стерео-камере; иначе — глубина мира (быстрее)"><input type="checkbox" id="sim-eyes"> 👀 2 глаза</label>
             <label class="drive-chk" title="мир = CARLA (UE5 0.10, Town10HD): нужен запущенный Carla2\CarlaUnreal.exe -carla-rpc-port=2000; тот же субстрат, те же волны — другой мир за тем же кольцом"><input type="checkbox" id="sim-carla"> 🏙 CARLA</label>
           </div>
           <div id="cam-motor" class="drive-gauges" style="display:none;">
@@ -574,35 +572,6 @@
               <span id="mot-speed-txt" class="drive-gauge-val">—</span>
             </div>
           </div>
-          <nav class="data-bar" data-bar="drive">
-            <button type="button" class="data-chip" data-view="map" title="карта трассы + телеметрия круга">карта</button>
-            <button type="button" class="data-chip" data-view="track" title="нарисуй контур трассы — субстрат поедет по нему">✎ трасса</button>
-          </nav>
-          <div class="data-view" data-view="map" hidden>
-            <div class="drive-map-wrap">
-              <div class="drive-label">карта трассы</div>
-              <canvas id="drive-map" width="240" height="130"></canvas>
-              <div id="drive-telemetry" class="drive-telemetry">
-                <div class="drive-tele-row"><span>круг</span><b id="tele-lap">—</b></div>
-                <div class="drive-tele-row"><span>последний</span><b id="tele-last">—</b></div>
-                <div class="drive-tele-row"><span>лучший</span><b id="tele-best">—</b></div>
-                <div class="drive-tele-row"><span>столкновения</span><b id="tele-crashes" class="tele-count">0</b></div>
-                <div class="drive-tele-row"><span>на красный</span><b id="tele-reds" class="tele-count">0</b></div>
-              </div>
-            </div>
-          </div>
-          <div class="data-view" data-view="track" hidden>
-            <div class="muted" style="font-size:12px;margin-bottom:7px;">нарисуй контур трассы сверху (зажми и веди мышью) — субстрат поедет по ней</div>
-            <canvas id="track-editor" width="320" height="190" style="background:#0c0d10;border:1px solid #23242b;border-radius:8px;cursor:crosshair;touch-action:none;display:block;"></canvas>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:9px;">
-              <button type="button" id="track-apply" class="drive-btn primary">поехать по ней</button>
-              <button type="button" id="track-light" class="drive-btn" title="режим: клик по трассе ставит светофор (клик по нему меняет цвет / убирает)">💡 ставить светофор</button>
-              <button type="button" id="track-clear" class="drive-btn">очистить</button>
-              <button type="button" id="track-save" class="drive-btn">сохранить</button>
-              <button type="button" id="track-default" class="drive-btn">трасса по умолчанию</button>
-            </div>
-            <div id="track-saved" style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap;"></div>
-          </div>
         </div>
 
         <!-- ═══ ЗРЕНИЕ — живой глаз: веб-камера или видео-файл. Что видит + как понимает движение +
@@ -614,7 +583,6 @@
             <button id="cam-toggle" type="button" class="drive-btn primary">включить камеру</button>
             <button id="video-file-btn" type="button" class="drive-btn">показать видео</button>
             <input id="video-file-input" type="file" accept="video/*" hidden>
-            <label class="drive-chk" title="разбор увиденного: фовея, рамка, движители, глубина, согласованность, чтение. Выключенная галочка НЕ СЧИТАЕТ их на сервере (не просто прячет) — кадр идёт быстрее"><input type="checkbox" id="sim-objects" checked> показывать объекты</label>
           </div>
           <nav class="data-bar" data-bar="vision">
             <button type="button" class="data-chip" data-view="recall" title="волновой recall — что субстрат запомнил из увиденного">о чём думает</button>

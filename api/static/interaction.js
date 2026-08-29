@@ -488,20 +488,6 @@ function _updateMotorGauges(wheel, throttle, speed) {
 
 // Live drive telemetry under the map: lap clock (running) / last / best, and the per-lap incident tallies
 // (collisions + red-light runs, reset each lap in sim.step). mm:ss.ss, or ss.ssс under a minute.
-function _fmtLap(sec) {
-  if (!sec || sec <= 0) return '—';
-  const m = Math.floor(sec / 60), s = sec - m * 60;
-  return m ? m + ':' + s.toFixed(2).padStart(5, '0') : s.toFixed(2) + 'с';
-}
-function _updateDriveTelemetry(s) {
-  const set = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
-  set('tele-lap', _fmtLap(s.lapClock));
-  set('tele-last', _fmtLap(s.lastLapTime));
-  set('tele-best', _fmtLap(s.bestLapTime));
-  const tally = (id, n) => { const e = document.getElementById(id); if (e) { e.textContent = n || 0; e.classList.toggle('hot', (n || 0) > 0); } };
-  tally('tele-crashes', s.lapCrashes);   // this lap so far
-  tally('tele-reds', s.lapReds);
-}
 
 // ── SERVER drive — the world↔substrate loop lives in the SERVER process (process/drive_runner);
 // the browser is a VIEWER: poll /api/sim/drive/state ~4Гц, draw the POV png + fovea ring, feed the
@@ -510,7 +496,7 @@ function _updateDriveTelemetry(s) {
 // 503ms browser-driven frame. sim_drive.js stays only as the MAP renderer + the track editor's
 // curvature maths — the substrate is always the driver (no human keys). `opts.trackPts` = a drawn
 // track (canvas points) → curvature samples for the server + the map outline; else the built-in circuit.
-const srvState = { on: false, pollId: null, fovea: null, mapSim: null };
+const srvState = { on: false, pollId: null, fovea: null };
 // The drive VIEW is a viewer's cost: 30fps POV + field + state polling. Pull frames ONLY while the
 // user is actually looking at the «Действия» tab (and the page is visible) — off-tab it idles, so a
 // server-side session (esp. the substrate's own autonomous ride) never floods the browser in the
@@ -549,22 +535,13 @@ async function startServerDrive(opts) {
   opts = opts || {};
   if (camState.running) stopCamera();                      // both would feed the SAME VideoStream
   stopDaydream();
-  const city = !!(document.getElementById('sim-city') || {}).checked;    // город: 90° повороты + перекрёстки + пешеходы
-  const eyes = !!(document.getElementById('sim-eyes') || {}).checked;    // глубина с двух глаз (диспаратность), не из мира
+  // ⊗⊗ ГОРОД И «2 ГЛАЗА» СНЯТЫ С РУЧЕК. Второй глаз — не настройка: вход глаза ЕСТЬ пара, и
+  //    галочка, гасящая правый кадр, есть выключатель у ОРГАНА — она молча убивала дальность
+  //    и сведение. Город же был настройкой МИРА, а не режимом субстрата.
   const status = document.getElementById('cam-status');
-  if (!srvState.mapSim && typeof createDriveSim === 'function') srvState.mapSim = createDriveSim(4, 2);   // map + curv maths
-  if (srvState.mapSim && srvState.mapSim.setCity) srvState.mapSim.setCity(city);   // город → boxy map outline
   // a drawn track → curvature samples (reuse the sim's own setTrack maths) + the map outline; the
   // server's DriveWorld drives these curvatures, the map shows the same drawn ring.
   let track = null;
-  const lights = opts.lights || null;
-  if (opts.trackPts && opts.trackPts.length >= 4 && srvState.mapSim) {
-    srvState.mapSim.setTrack(opts.trackPts);
-    const N = 120; track = [];
-    for (let i = 0; i < N; i++) track.push(srvState.mapSim.curvAt((i / N) * 52));
-  } else if (srvState.mapSim && srvState.mapSim.setTrack) {
-    srvState.mapSim.setTrack(null);                        // reset the map to the built-in circuit
-  }
   const carla = !!(document.getElementById('sim-carla') || {}).checked;  // мир = CARLA за тем же кольцом
   try {
     const r = await fetch('/api/sim/drive/start', {
@@ -595,10 +572,6 @@ function attachServerDriveView() {
   // the track map needs the local twin-sim renderer; a tab that ATTACHES (auto-start / другая вкладка /
   // API) never ran the START path that builds it, so the map sat blank. Build it here too (built-in
   // circuit — the attaching tab doesn't know the drawn track, но кольцо + точка честны).
-  if (!srvState.mapSim && typeof createDriveSim === 'function') {
-    srvState.mapSim = createDriveSim(4, 2);
-    if (srvState.mapSim.setTrack) srvState.mapSim.setTrack(null);
-  }
   // POV = JPEG frames pulled by FETCH → blob → objectURL (fovea baked in). Why not <img src> directly: the
   // browser gives image loads LOW priority and starves them when the connection pool is saturated (the app's
   // SSE + thinking-stream + pollers hold the 6 HTTP/1.1 sockets), so an <img src=frame.jpg> just hangs — even
@@ -638,13 +611,6 @@ function attachServerDriveView() {
         (res.error ? ' · ошибка: ' + res.error : (res.running ? '' : ' · завершён'));
       const t = res.telemetry || {};
       if (res.motor) _updateMotorGauges(typeof t.wheel === 'number' ? t.wheel : res.motor.steer, res.motor.throttle, t.speed);
-      _updateDriveTelemetry(t);
-      if (srvState.mapSim && typeof t.frac === 'number') {   // ride the local map renderer: same outline+dot
-        srvState.mapSim.state.s = t.frac * 52;               // TRACK_LEN of the twin sim
-        srvState.mapSim.state.crash = t.offroad ? 0.3 : 0;
-        const mc = document.getElementById('drive-map');
-        if (mc) srvState.mapSim.drawMap(mc.getContext('2d'), mc.width, mc.height);
-      }
     } catch (e) { /* keep polling */ }
   }, 500);
 }
@@ -811,12 +777,11 @@ if (simRecallCb) simRecallCb.addEventListener('change', () => {
   const box = document.getElementById('cam-recall');
   if (box && !simRecallCb.checked) box.innerHTML = '<span style="font-size:12px;color:#5a5a62;">выключено — быстрее</span>';
 });
-// РАЗБОР — второй выключатель того же вида, и он ДОХОДИТ ДО СЕРВЕРА (`show_objects` → `objects`):
-// прятать оверлей в браузере смысла нет, виды всё равно считались бы. Оверлей гаснет сам — ответ
-// просто перестаёт их нести, и `res.object_* || null` обнуляет состояние.
-const simObjectsCb = document.getElementById('sim-objects');
-if (simObjectsCb) camState.showObjects = simObjectsCb.checked;   // как у recall: change не стреляет на LOAD
-if (simObjectsCb) simObjectsCb.addEventListener('change', () => { camState.showObjects = simObjectsCb.checked; });
+// ⊗⊗ ВЫКЛЮЧАТЕЛЬ «ПОКАЗЫВАТЬ ОБЪЕКТЫ» СНЯТ. После сноса мёртвых видов он гейтил ровно ОДНУ вещь —
+//    фовею, то есть КУДА ГЛАЗ СМОТРИТ СЕЙЧАС. Это и есть то, ради чего панель существует, поэтому
+//    ручка выключала единственное, что показывает. Подпись при этом обещала пять видов, четырёх
+//    из которых нет с 08-28. Разбор идёт всегда.
+camState.showObjects = true;
 // «о чём думает» — вид data-bar (selectDriveView)
 const videoFileBtn = document.getElementById('video-file-btn');
 const videoFileInput = document.getElementById('video-file-input');
