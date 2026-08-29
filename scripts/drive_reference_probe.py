@@ -132,7 +132,7 @@ def run_one(seed: int):
         # он едет. ⚠ И сдвиг шёл не по той оси: `eye_shift` прибавлялся ВПЕРЁД (см. `render`).
         # ⚠ Правый глаз нужен ТОЛЬКО толстому тику: диспаритет считается там. На тонких это был бы
         # лишний рендер на две трети кадров.
-        kw = dict(nav=float(world.nav_hint()))
+        kw = dict()
         kw["frame_right"] = world.render_right()   # ⊙ пара глаз каждый тик — диета прода
         if _wide > 0.0:
             kw["frame_wide"], _ = world.render_wide()

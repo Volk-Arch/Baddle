@@ -51,7 +51,6 @@ class _Eye:
     _ahead_gaze = SensorsMixin._ahead_gaze
 
     def __init__(self):
-        self._cortical_chromatic_adapter = ChromaticPhaseAdapter()
 
 
 def _u(v):

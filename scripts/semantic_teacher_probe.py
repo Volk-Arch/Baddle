@@ -57,8 +57,7 @@ def main():
             for _b, _n in _KINDS.items():
                 if int(kinds or 0) & _b:
                     hits[_n] += 1
-        kw = dict(nav=float(world.nav_hint()),
-                  depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
+        kw = dict(depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
                   crash_kinds=kinds, dt=0.06,
                   frame_right=world.render_right())
         tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in accepts})

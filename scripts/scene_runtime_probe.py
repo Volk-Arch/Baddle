@@ -35,7 +35,6 @@ class _Eye:
     _scene_layout = SensorsMixin._scene_layout
 
     def __init__(self):
-        self._cortical_chromatic_adapter = ChromaticPhaseAdapter()
 
 
 def main():

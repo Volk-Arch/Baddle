@@ -107,7 +107,7 @@ def main():
         for _bit, _nm in _CRASH_KINDS.items():
             if int(kinds or 0) & _bit:
                 hits[_nm] += 1
-        kw = dict(nav=float(world.nav_hint()))
+        kw = dict()
         kw["frame_right"] = world.render_right()   # ⊙ пара глаз каждый тик — диета прода
         kw.update(depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
                   crash_kinds=kinds, offroad=bool(getattr(world, "offroad", False)),

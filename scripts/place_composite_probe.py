@@ -52,7 +52,6 @@ class _Eye:
     _visual_features = SensorsMixin._visual_features
 
     def __init__(self):
-        self._cortical_chromatic_adapter = ChromaticPhaseAdapter()
 
 
 def attend(eye, frame, proj):

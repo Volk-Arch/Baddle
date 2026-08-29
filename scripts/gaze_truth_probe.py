@@ -95,7 +95,7 @@ def _run():
         w.step(0.06, steer=st, throttle=th)
         fr = w.render()
         crash, cs, kinds = w.take_hits()
-        kw = dict(nav=float(w.nav_hint()), depth_law=w.depth_law(),
+        kw = dict(depth_law=w.depth_law(),
                   crashed=crash, crash_speed=cs, crash_kinds=kinds, offroad=bool(w.offroad),
                   dt=0.06, frame_right=w.render_right())
         if w.wide_deg > 0.0:
@@ -125,9 +125,9 @@ def main() -> int:
     print(__doc__.split("Run:")[0].rstrip())
     who = {"": "ОРГАН", "0": "ЗАЖАТ (соперник: стои́т)", "random": "СЛУЧАЙНЫЙ (соперник: вслепую)"}
     print(f"\n  режим взгляда: {who.get(MODE, MODE)}   кадров {N}")
-    rt, w, psi, poses, heads, ranks = _run()
-    if psi is None or not poses:
-        print("\n  [SKIP] Ψ не построилась либо поза не публиковалась")
+    rt, w, poses, heads = _run()
+    if not poses:
+        print(chr(10) + "  [SKIP] поза взгляда не публиковалась")
         return 1
     # ⊙ ДОСЯГАЕМОСТЬ — ТА ЖЕ ОРБИТА, ЧТО У ОРГАНА, и она пиксельная: фовея целиком внутри
     #   источника. Прежде читалась `vs._orbit()` в углах ОТ ТОЧКИ СХОДА — второй ноль той же

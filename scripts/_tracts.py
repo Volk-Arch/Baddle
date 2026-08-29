@@ -184,8 +184,7 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
             # стояло `thin = (i % 3 != 0)` и второй глаз удерживался на двух тиках из трёх: это
             # имело смысл, пока тракту ГОВОРИЛИ `thin`. С 08-26 он решает сам и просит мерить
             # почти всегда — а удержание осталось, и судьи мерили одноглазый тракт.
-            kw = dict(nav=float(world.nav_hint()),
-                      depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
+            kw = dict(depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
                       crash_kinds=kinds, frame_right=world.render_right(),
                       offroad=bool(world.offroad), dt=0.06)
             _arm(True)

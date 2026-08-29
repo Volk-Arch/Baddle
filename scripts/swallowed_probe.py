@@ -105,16 +105,16 @@ def main() -> int:
         # ⚠ ДОВОДЫ ФИЛЬТРУЮТСЯ ПО СИГНАТУРЕ — приём дома. Он же и ОПАСЕН: исчезнувший
         #   довод выбрасывается МОЛЧА, и проба идёт зелёной без своего входа. Здесь это
         #   безвредно (нужен сам ТИК), но там, где довод и есть вопрос, — гейт над пустотой.
-        _kw = dict(nav=float(world.nav_hint()), depth_law=world.depth_law(), dt=0.06)
+        _kw = dict(depth_law=world.depth_law(), dt=0.06)
         _ok = set(__import__('inspect').signature(rt.feed_video_frame).parameters)
         rt.feed_video_frame(world.render(), **{k: v for k, v in _kw.items() if k in _ok})
     for i in range(TICKS):
         world.step(0.06, steer=steer, throttle=throttle)
         fr, dep, sem = world.render(), world.depth, world.semantic
-        nav, law = float(world.nav_hint()), world.depth_law()
+        law = world.depth_law()
         sys.settrace(_tracer)
         try:
-            _kw = dict(nav=nav, depth_law=law, dt=0.06, frame_right=world.render_right())
+            _kw = dict(depth_law=law, dt=0.06, frame_right=world.render_right())
             _ok = set(__import__('inspect').signature(rt.feed_video_frame).parameters)
             tr = rt.feed_video_frame(fr, **{k: v for k, v in _kw.items() if k in _ok})
         finally:
