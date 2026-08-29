@@ -290,12 +290,23 @@ class Sight:
 
     @property
     def disparity(self) -> np.ndarray:
-        """(RINGS, SPOKES) px — диспаритет клетки, АБСОЛЮТНЫЙ. `nan`, если пары нет.
+        """(RINGS, SPOKES) px — диспаритет клетки, АБСОЛЮТНЫЙ. `nan`, если клетка беспарна.
 
         ⊙ Сдвиг по горизонтали даёт клетке поворот фазы `k·d·cosθ` — вертикальный край несёт его
         целиком, горизонтальный не несёт ничего (апертура). Сложение фазоров по ориентациям и ЕСТЬ
         взвешивание апертурой: ни одного выбранного числа. Однозначность ровно ±σ клетки, и это не
         беда, а честная граница: у периферии σ велика, у фовеи мала.
+
+        ⊗⊗⊗ ЗДЕСЬ ПРОБОВАЛИ ПОСТАВИТЬ ПОПУЛЯЦИЮ ИЗ ПЯТИ КАНАЛОВ ВМЕСТО ЭТОГО ФИЛЬТРА — И ЗАМЕР
+        ОТВЕРГ (08-29, `planning/rejected.md`). Число каналов было выведено верно (ширина тюнинга
+        0.428σ, постоянная по кольцам ⇒ 2/0.428 = 5), а вывод из него сделан неверный: **`beat` УЖЕ
+        ЕСТЬ ПОПУЛЯЦИЯ.** Комплексное число на (клетку, ориентацию) — достаточная статистика, из
+        которой отклик клетки, настроенной на любую дальность, получается детерминированно; пять
+        вещественных каналов суть её фиксированная перекодировка, и суммирование по ориентациям
+        ДО выборки губит то, чем живёт фильтр: у каждой ориентации своя частота `k·cosθ`, восемь
+        компонент пятью отсчётами не определяются. Ранг с 1/Z (истина мира, 12 кадров записи):
+        argmax по сетке **+0.6758**, круговое чтение популяции +0.5897, парабола +0.5933,
+        апертурное среднее +0.5704; в фовее разрыв вдвое (0.6436 против 0.4457).
 
         ⭐⭐⭐⭐ И ВОТ ЧТО ЗДЕСЬ БЫЛО НЕВЕРНО. Биение меряет остаток ОТ ТОЧКИ СВЕДЕНИЯ — ноль его
         стои́т на горизонте фиксации, а не на бесконечности. Пока `verge` был всюду нулём, остаток
@@ -317,7 +328,12 @@ class Sight:
                     p = self.beat[r]
                     sc = (np.abs(p)[:, None, :] * np.cos(np.angle(p)[:, None, :]
                                                          - k * grid[None, :, None] * np.cos(th)[None, None, :])).sum(2)
-                    out[r] = grid[np.argmax(sc, axis=1)]
+                    # ⊗⊗ БЕСПАРНАЯ КЛЕТКА ОТВЕЧАЛА `−σ`, А НЕ МОЛЧАЛА: `np.argmax` от сплошного
+                    # `nan` отдаёт индекс 0, то есть `grid[0]`. Клетка без пары получала САМУЮ
+                    # БЛИЗКУЮ дальность, какую кольцо умеет назвать, и наружу это выходило числом.
+                    ok = np.isfinite(sc).all(axis=1)
+                    idx = np.argmax(np.where(ok[:, None], sc, -np.inf), axis=1)
+                    out[r] = np.where(ok, grid[idx], np.nan)
                 self._disp = out + self.focal_px * np.tan(self.verge)
         return self._disp
 
@@ -455,11 +471,15 @@ class Frames:
     сетчатки для периферии не заводится — клетка просто читает тот источник, который её направление
     покрывает, и своим масштабом (у широкой камеры пиксель грубее, и σ клетки там честно больше)."""
 
-    __slots__ = ("grey", "opp", "right", "shape", "fov", "wide", "wshape", "wfov")
+    __slots__ = ("grey", "opp", "right", "ropp", "shape", "fov", "wide", "wshape", "wfov")
 
-    def __init__(self, grey, opp, right, shape, fov, wide=None, wshape=None, wfov=0.0):
+    def __init__(self, grey, opp, right, shape, fov, wide=None, wshape=None, wfov=0.0, ropp=None):
         self.grey, self.opp, self.right, self.shape, self.fov = grey, opp, right, shape, fov
         self.wide, self.wshape, self.wfov = wide, wshape, float(wfov)
+        # ⊙ ЦВЕТ ПРАВОГО ГЛАЗА ДОСТАЁТСЯ ДАРОМ: `_grey(right)` есть `_channels(right)[0]`, то есть
+        #   оппонентный канал СЧИТАЛСЯ И РОНЯЛСЯ (24.7 мс на кадр 1280×720 из 96.5). Теперь он не
+        #   выбрасывается, а идёт в сведение — платится только пирамида (1.9 мс).
+        self.ropp = ropp
 
 
 class Eye:
@@ -658,11 +678,13 @@ class Eye:
         зависит — от него зависит только СЕТКА; значит скан из трёх фиксаций стои́т одного
         разложения, а не трёх. Тем же живёт `phase_visual.Look`."""
         g, opp = _channels(left)
+        rg, ropp = (None, None) if right is None else _channels(right)
         wg = None if wide is None else _grey(wide)
         return Frames(_octaves(g), None if opp is None else _octaves(opp),
-                      None if right is None else _octaves(_grey(right)), g.shape, float(fov_deg),
+                      None if rg is None else _octaves(rg), g.shape, float(fov_deg),
                       None if wg is None else _octaves(wg),
-                      None if wg is None else wg.shape, float(wide_fov))
+                      None if wg is None else wg.shape, float(wide_fov),
+                      ropp=None if ropp is None else _octaves(ropp))
 
     def look(self, left, right=None, fov_deg: float = SHARP_CAM[1],
              gaze=(0.0, 0.0), verge: float = 0.0) -> Sight:
@@ -690,23 +712,45 @@ class Eye:
                 indep = np.where(take.any(axis=1), wind, indep)
                 seen = seen | take
                 mono = take                      # …эти клетки видит ТОЛЬКО широкая камера
-        z = self._decorrelate(zl) * indep[:, None, None]
+        zl = self._decorrelate(zl) * indep[:, None, None]
+        z = zl
         hue = None if fr.opp is None else self._gather_dc(fr.opp, cx, cy, sigma, oct_i)
         beat = None
         if fr.right is not None:
             # Правый глаз смотрит в ту же точку МИРА: его сетка повёрнута на угол сведения, поэтому
             # ноль биения стои́т на горизонте фиксации, как у пары глаз, а не на бесконечности.
             rx, ry, rs, ro, _, ri, _, _ = self._grid(fr.shape, fov_deg, (gaze[0] - verge, gaze[1]))
-            zr = self._decorrelate(self._gather(fr.right, rx, ry, rs, ro)[0]) * ri[:, None, None]
-            beat = (z * np.conj(zr)).astype(np.complex64)
+            zr_raw, seen_r = self._gather(fr.right, rx, ry, rs, ro)
+            zr = self._decorrelate(zr_raw) * ri[:, None, None]
+            beat = (zl * np.conj(zr)).astype(np.complex64)
             # ⚠⚠ БИЕНИЕ ТОЛЬКО ТАМ, ГДЕ ОБА ГЛАЗА СМОТРЕЛИ В ОДИН ИСТОЧНИК. У тела ОДНА широкая
             # камера, значит периферия ОДНОГЛАЗА — и это факт тела, а не недоделка. Стоило пустить
             # широкий кадр в левый глаз, как внешние клетки стали сравнивать широкое левое с
             # отсутствующим правым: беспарное биение даёт argmax по шуму, и сведение просело ниже
             # собственной периферии (медиана 0.40 → 0.53). Беспарной клетке отвечать нечем, и
             # честный ответ — `nan`, а не число.
-            if mono is not None and mono.any():
-                beat = np.where(mono[:, :, None], np.nan, beat).astype(np.complex64)
+            # ⊗ И ПРЕЖДЕ ЗДЕСЬ БЫЛО ТИХО ХУЖЕ: `seen` правого глаза РОНЯЛСЯ (`_gather(...)[0]`),
+            #   поэтому клетка, у которой правая сетка ушла за край кадра, сравнивалась с НУЛЁМ и
+            #   получала выдуманное биение. При `verge ≠ 0` сетки расходятся, и такие клетки есть.
+            pair = seen & seen_r if mono is None else (seen & seen_r & ~mono)
+            beat = np.where(pair[:, :, None], beat, np.nan).astype(np.complex64)
+            # ⭐⭐⭐⭐⭐ СВЕДЕНИЕ ЕСТЬ ИНТЕРФЕРЕНЦИЯ, А НЕ ВЫБОР ГЛАЗА. Перцепт был ЛЕВЫМ ГЛАЗОМ:
+            # подмена правого кадра двигала РОВНО `disparity`, а `z · env · colour · salience ·
+            # slot · chroma_slot` оставались тождественны до последнего знака (мерено 08-29 на
+            # записи и на живой камере). То есть всё, чем субстрат УЗНАЁТ и КУДА СМОТРИТ, было
+            # монокулярным, а второй глаз доходил ОДНИМ ЧИСЛОМ на клетку.
+            # ⊙ Складывать надо ПОСЛЕ сведения, и тогда ничего выбирать не нужно: сетки уже
+            #   совмещены в точке фиксации, значит на ГОРИЗОНТЕ ФИКСАЦИИ фазы совпадают и глаза
+            #   складываются конструктивно, а прочь от него — гасят друг друга. Зона Панума тут не
+            #   порог и не окно, а СЛЕДСТВИЕ сложения. И это ровно нулевой канал популяции ниже.
+            # ⊙ СРЕДНЕЕ, а не сумма: иначе беспарная клетка была бы вдвое тусклее парной, и
+            #   яркость несла бы «есть ли пара», а не «что в мире».
+            z = np.where(pair[:, :, None], 0.5 * (zl + zr),
+                         np.where(seen[:, :, None], zl, zr)).astype(np.complex64)
+            seen = seen | seen_r          # клетку, которую видит ТОЛЬКО правый, больше не теряем
+            if hue is not None and fr.ropp is not None:
+                hue_r = self._gather_dc(fr.ropp, rx, ry, rs, ro)
+                hue = np.where(pair, 0.5 * (hue + hue_r), hue).astype(np.complex64)
         half = np.radians(float(fov_deg)) * 0.5
         return Sight(z, hue, beat, seen, ecc, sigma,
                      (float(gaze[0]), float(gaze[1])), float(verge), half, self.thf, foc, edge,
