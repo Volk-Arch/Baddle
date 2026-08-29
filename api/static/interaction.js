@@ -265,6 +265,16 @@ function renderSceneRecall(dataUrl) {                          // «о чём д
 
 
 
+// Признак пары — единственное место, где о нём говорят пользователю. Молчать нельзя: одноглазый
+// вход отключает дальность и сведение, ничем этого не показывая.
+function showPairState(paired) {
+  const el = document.getElementById('cam-pair');
+  if (!el) return;
+  el.textContent = paired ? '👀 пара — дальность и сведение живы'
+                          : '⊗ ОДИН ГЛАЗ — дальности и сведения НЕТ';
+  el.style.color = paired ? '#7fb89a' : '#d08a6a';
+}
+
 function drawPreview() {
   const prev = document.getElementById('cam-preview');
   const video = camState.video;
@@ -375,6 +385,14 @@ function _runStreamLoop() {
         camState.mask = res.object_mask || null;
         camState.fovea = res.object_fovea || null;       // the round high-acuity focus (saliency gaze)
         camState.depth = res.depth || null;              // stereo depth heatmap (near warm / far cool)
+        // ⊗⊗ ПАРА ИЛИ ОДИН ГЛАЗ — СКАЗАНО ВСЛУХ. Вход глаза есть ДВА кадра; без правого умирают
+        //    ровно два чтения — дальность (nan) и сведение (ноль), — а личность, слот, заметность
+        //    и цвет продолжают работать. Именно поэтому одноглазый вход и опасен: он не выглядит
+        //    сломанным. Признак берётся у ГЛАЗА (`paired`), а не у того, кто передал кадры.
+        // ⚠ ТОНКИЙ ТИК НЕ СМОТРЕЛ, значит свежего факта о паре у него НЕТ — и `paired` в следе
+        //    отсутствует. Сказать «один глаз» здесь было бы враньём, а не осторожностью: показ
+        //    обновляется только тогда, когда глаз действительно посмотрел.
+        if (res.paired !== undefined) { camState.paired = !!res.paired; showPairState(camState.paired); }
         if (camState.motorMode && camState.sim && res.motor) {   // MOTOR — the substrate takes the wheel
           camState.sim.state.autopilot = true;
           camState.sim.state.extSteer = res.motor.steer;

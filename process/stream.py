@@ -179,4 +179,7 @@ class Stream:
                                         expect=expected, mu=conf, gaze=self._gaze_frac())
         fixations = res.get("fixations", [])
         return {"scene": res.get("scene", []), "focus": self._focus(fixations, expected),
-                "thin": False, "fixations": fixations, "spatial": res.get("spatial", [])}
+                "thin": False, "fixations": fixations, "spatial": res.get("spatial", []),
+                # ⊙ ПАРА — ЧАСТЬ СЛЕДА, а не деталь источника: по ней читатель понимает, живы ли
+                #   дальность и сведение в ЭТОМ кадре, вместо того чтобы наткнуться на `nan`.
+                "paired": bool(res.get("paired", False))}
