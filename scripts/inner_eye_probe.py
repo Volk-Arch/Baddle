@@ -1,27 +1,26 @@
-"""СУДЬЯ ВНУТРЕННЕГО ГЛАЗА — копится ли образ фиксациями, и несёт ли адрес бит.
+"""СУДЬЯ ВНУТРЕННЕГО ГЛАЗА — предсказывает ли перенос, держит ли поле, гаснет ли стоячее.
 
-⚠ ПРЕ-РЕГИСТРАЦИЯ. Три вопроса, у каждого мера у САМОГО ПОЛЯ или честный соперник:
+⚠ ПРЕ-РЕГИСТРАЦИЯ. Четыре вопроса, у каждого соперник, который МОЖЕТ выиграть.
 
-  ⓐ ПОКРЫТИЕ    доля клеток тела, в которые хоть одна фиксация написала. Одна фиксация острой
-                камеры (90°) поле тела (150°) покрыть не может — если покрытие не растёт со
-                сканом, образ не копится.
-  ⓑ ОСТАТОК     доля измерения, которой поле ЕЩЁ НЕ ДЕРЖАЛО. Считается ПОРОЗНЬ:
-                  · на СВЕЖЕЙ клетке он равен единице ТОЖДЕСТВЕННО (|held| = 0) — это проверка
-                    самого прибора, а не результат;
-                  · на ПОВТОРНОЙ и есть ответ: фиксация пришла туда, куда уже писали С ДРУГОГО
-                    ВЗГЛЯДА, — много ли она находит нового?
-  ⓒ СОПЕРНИК    тот же остаток против ПЕРЕМЕШАННОГО поля (клетки переставлены). Если «держит»
-                есть просто похожесть любых двух кусков сцены, перемешивание её не убьёт.
+  ⓐ ПЕРЕНОС ПРЕДСКАЗЫВАЕТ?  На записи мир ЕДЕТ, а собственного акта у глаза нет — это ровно
+      «ты просто едешь в поезде». Сдвиг читается из биения. Соперники честны:
+        · сдвиг НУЛЕВОЙ           — поле просто стои́т
+        · сдвиг СЛУЧАЙНЫЙ той же величины — ловит «выигрывает любой сдвиг, а не этот»
+      БАР: если перенос работает, неожиданность при читанном сдвиге МЕНЬШЕ обоих.
 
-⊗ ЗДЕСЬ СТОЯЛ ЧЕТВЁРТЫЙ ВОПРОС И ОН БЫЛ ПОСТАВЛЕН НЕВЕРНО: «согласие амплитуды поля с амплитудой
-эталонного взгляда». Ответить он не может по построению — скан меряет направление ФОВЕЕЙ (σ мала),
-эталон меряет то же направление ПЕРИФЕРИЕЙ (σ велика), а габоры разных масштабов отвечают на разные
-пространственные частоты. Сравнивались две разные величины под одним именем.
+  ⓑ ПОЛЕ ДЕРЖИТ?  Доля объяснённого против ПЕРЕМЕШАННОГО поля (клетки переставлены).
+      БАР: объяснённое у настоящего поля БОЛЬШЕ.
 
-БАР ЗАДОМ НАПЕРЁД: копится — покрытие РАСТЁТ, остаток на повторных МЕНЬШЕ, чем у перемешанного.
+  ⓒ СТОЯЧЕЕ ГАСНЕТ, А МИКРО-ХОД ВОЗВРАЩАЕТ?  Один и тот же кадр подаётся много раз подряд —
+      неожиданность обязана УПАСТЬ (Трокслер: стабилизированный образ исчезает). Потом сдвиг на
+      долю кольца — обязана ВЕРНУТЬСЯ. Если не падает, «объяснённое не восходит» не работает;
+      если не возвращается — микро-ход в этом органе ничего не значит, и закон ⓸ неверен.
 
-⊙ Взгляды берутся у САККАДНОГО ЛАНДШАФТА самого глаза (сильнейшие клетки ⊕ возвратное торможение),
-а не назначаются сеткой: гейт обязан идти тем же путём, что живой тракт.
+  ⓓ ЛИЧНОСТЬ ЖИВЁТ ДОЛЬШЕ?  `env` со СТОЯЧЕГО поля против `Sight.env`, выведенного заново каждый
+      кадр (роадмап ⑦). Мера — устойчивость кода между соседними кадрами (косинус).
+      БАР: у стоячего выше. ⚠ И это НЕ автоматический выигрыш: поле может оказаться просто
+      инертным, поэтому рядом печатается, отличает ли оно РАЗНЫЕ места (кадры далеко друг от
+      друга) — инертный код похож на всё сразу и там провалится.
 
 Запуск: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/inner_eye_probe.py
 """
@@ -41,85 +40,121 @@ from adapters.eye import Eye                                              # noqa
 from adapters.inner_eye import InnerEye                                   # noqa: E402
 from utils.recording import Recording                                     # noqa: E402
 
-N_FIX = 12
-FRAMES = (120, 480, 840, 1200)
+START, N_STEP = 300, 40
 
 
-def scan_targets(sight, k: int):
-    """ВЗГЛЯДЫ ИЗ САККАДНОГО ЛАНДШАФТА, с возвратным торможением по клеткам — не сетка."""
-    sal = np.asarray(sight.salience, dtype=float).copy()
-    sal[~np.asarray(sight.seen, dtype=bool)] = 0.0
+def cos(a, b):
+    na, nb = np.linalg.norm(a), np.linalg.norm(b)
+    return float(a @ b / (na * nb)) if na > 1e-9 and nb > 1e-9 else 0.0
+
+
+def sights(rec, eye, i0, n):
     out = []
-    for _ in range(k):
-        if not np.any(sal > 0):
-            break
-        r, sp = np.unravel_index(int(np.argmax(sal)), sal.shape)
-        out.append((int(r), int(sp)))
-        rr = np.arange(sal.shape[0])[:, None]
-        ss = np.arange(sal.shape[1])[None, :]
-        dsp = np.abs(((ss - sp + sal.shape[1] // 2) % sal.shape[1]) - sal.shape[1] // 2)
-        sal[(np.abs(rr - r) <= 2) & (dsp <= 2)] = 0.0        # возвратное торможение
+    for i in range(i0, i0 + n):
+        kw = rec.feed_kwargs(i)
+        fov = float(kw["law"]["fov_deg"])
+        fr = eye.frames(np.asarray(rec.frame(i), dtype=np.uint8),
+                        np.asarray(kw["frame_right"], dtype=np.uint8), fov_deg=fov)
+        out.append(eye.look(fr, gaze=(0.0, 0.0)))
     return out
 
 
 def main():
     rec, eye = Recording("carla_full"), Eye()
-    rng = np.random.default_rng(3)
-    print(f"поле тела: {eye.rings}×{eye.spokes} = {eye.rings * eye.spokes} клеток, "
-          f"полуполе {np.degrees(eye.ext):.1f}°   фиксаций в скане: {N_FIX}")
-    print(f"запись: carla_full, кадры {FRAMES} — на каждом скан СТОЯЧИЙ (тело не едет)\n")
+    rng = np.random.default_rng(11)
+    S = sights(rec, eye, START, N_STEP)
+    print(f"запись carla_full, кадры {START}…{START + N_STEP - 1}: мир ЕДЕТ, "
+          f"собственного акта у глаза НЕТ — поезд\n")
 
-    cov, fresh_r, revis_r, shuf_r = [], [], [], []
-    for fi in FRAMES:
-        kw = rec.feed_kwargs(fi)
-        fov = float(kw["law"]["fov_deg"])
-        L = np.asarray(rec.frame(fi), dtype=np.uint8)
-        R = np.asarray(kw["frame_right"], dtype=np.uint8)
-        fr = eye.frames(L, R, fov_deg=fov)
-        first = eye.look(fr, gaze=(0.0, 0.0))
-        inner = InnerEye(eye)
-        row = []
-        for r, sp in scan_targets(first, N_FIX):
-            # ⊙ ВЗГЛЯД В КЛЕТКУ ЕСТЬ ЕЁ СОБСТВЕННОЕ НАПРАВЛЕНИЕ, в радианах и без посредников.
-            g = (float(first.ecc[r]) * np.cos(float(first.alpha[sp])),
-                 float(first.ecc[r]) * np.sin(float(first.alpha[sp])))
-            s = eye.look(fr, gaze=g)
-            ring, spoke, inside, _o = inner._address(s.gaze)
-            take = np.asarray(s.seen, dtype=bool) & inside
-            if take.any():
-                rr2, ss2 = ring[take], spoke[take]
-                was = inner.n[rr2, ss2] > 0
-                zz = np.asarray(s.z)[take]
-                held = inner.V[rr2, ss2]
-                mu = np.clip(np.abs(zz - held).sum(1)
-                             / (np.abs(zz).sum(1) + np.abs(held).sum(1) + 1e-12), 0, 1)
-                flat = inner.V.reshape(-1, inner.V.shape[2])
-                perm = flat[rng.permutation(flat.shape[0])].reshape(inner.V.shape)[rr2, ss2]
-                ms = np.clip(np.abs(zz - perm).sum(1)
-                             / (np.abs(zz).sum(1) + np.abs(perm).sum(1) + 1e-12), 0, 1)
-                if was.any():
-                    revis_r.append(mu[was]); shuf_r.append(ms[was])
-                if (~was).any():
-                    fresh_r.append(mu[~was])
-            inner.write(s)
-            row.append(inner.coverage)
-        cov.append(row)
+    # ── ⓐ перенос против нулевого и случайного сдвига ────────────────────────
+    got, zero, rand, shifts = [], [], [], []
+    fld = InnerEye(eye)
+    for k, s in enumerate(S):
+        z = np.asarray(s.z).astype(np.complex64)
+        seen = np.asarray(s.seen, dtype=bool)
+        if fld.n:
+            d, _c = fld.flow(z)
+            mag = float(np.hypot(*d))
+            ang = float(rng.uniform(0, 2 * np.pi))
+            for tag, dd, acc in (("flow", d, got), ("zero", (0.0, 0.0), zero),
+                                 ("rand", (mag * np.cos(ang), mag * np.sin(ang)), rand)):
+                P = fld.predict(dd)
+                acc.append(float(np.abs(z - P)[seen].mean()))
+            shifts.append(np.degrees(np.hypot(*d)))
+        fld.step(s)                                    # шаг идёт СВОИМ путём: сдвиг из биения
+    print("ⓐ ПЕРЕНОС — средняя неожиданность (меньше = предсказано лучше)")
+    print(f"     сдвиг ИЗ БИЕНИЯ   {np.mean(got):.4f}")
+    print(f"     сдвиг НУЛЕВОЙ     {np.mean(zero):.4f}   (поле просто стои́т)")
+    print(f"     сдвиг СЛУЧАЙНЫЙ   {np.mean(rand):.4f}   (той же величины)")
+    print(f"     читанный сдвиг: медиана {np.median(shifts):.3f}°, "
+          f"кольцо фовеи {np.degrees(eye.thf):.2f}°")
+    ok_a = np.mean(got) < min(np.mean(zero), np.mean(rand))
+    print(f"  ⇒ {'ПЕРЕНОС ПРЕДСКАЗЫВАЕТ' if ok_a else '⊗ перенос не выигрывает'}\n")
 
-    n = min(len(c) for c in cov)
-    C = np.array([c[:n] for c in cov])
-    F = np.concatenate(fresh_r); Rv = np.concatenate(revis_r); Sh = np.concatenate(shuf_r)
-    print(f"{'фиксация':>9} {'ПОКРЫТИЕ':>10}")
-    for k in range(n):
-        print(f"{k + 1:>9d} {C[:, k].mean() * 100:>9.1f}%")
-    print()
-    print(f"ⓐ ПОКРЫТИЕ   {C[:, 0].mean() * 100:.1f}% → {C[:, -1].mean() * 100:.1f}%   "
-          f"{'РАСТЁТ — образ копится' if C[:, -1].mean() > C[:, 0].mean() + 0.02 else '⊗ НЕ РАСТЁТ'}")
-    print(f"ⓑ ОСТАТОК    свежие {F.mean():.4f} (n={F.size}) — проверка прибора, обязан быть 1.0000")
-    print(f"             ПОВТОРНЫЕ {Rv.mean():.4f} (n={Rv.size})")
-    print(f"ⓒ СОПЕРНИК   поле ПЕРЕМЕШАНО {Sh.mean():.4f}")
-    d = Sh.mean() - Rv.mean()
-    print(f"⇒ адрес несёт бит на {d:+.4f}   "
-          f"{'ДЕРЖИТ' if d > 0.02 else '⊗ НЕ ДЕРЖИТ — адрес бита не несёт'}")
+    # ── ⓑ поле против перемешанного ──────────────────────────────────────────
+    real, shuf = [], []
+    fld = InnerEye(eye)
+    for s in S:
+        z = np.asarray(s.z).astype(np.complex64)
+        seen = np.asarray(s.seen, dtype=bool)
+        if fld.n:
+            d, _ = fld.flow(z)
+            P = fld.predict(d)
+            flat = P.reshape(-1, P.shape[2])
+            Ps = flat[rng.permutation(flat.shape[0])].reshape(P.shape)
+            real.append(float(np.abs(z - P)[seen].mean()))
+            shuf.append(float(np.abs(z - Ps)[seen].mean()))
+        fld.step(s)
+    print("ⓑ ДЕРЖИТ ЛИ ПОЛЕ — неожиданность против ПЕРЕМЕШАННОГО поля")
+    print(f"     поле        {np.mean(real):.4f}")
+    print(f"     перемешано  {np.mean(shuf):.4f}   ⇒ разрыв {np.mean(shuf) - np.mean(real):+.4f}")
+    print(f"  ⇒ {'ДЕРЖИТ' if np.mean(shuf) - np.mean(real) > 1e-3 else '⊗ НЕ ДЕРЖИТ'}\n")
+
+    # ── ⓒ стоячее гаснет, микро-ход возвращает ───────────────────────────────
+    # ⚠ КАДР ПОДАЁТСЯ С ШУМОМ, А НЕ ПОБИТОВО ТОТ ЖЕ. Побитово тот же даёт РОВНО нуль — это
+    #   арифметика (`P = V`, `E = z − V = 0`), а не свидетельство о мире. Стабилизированный образ
+    #   у зверя дрожит датчиком, и вопрос ровно в том, гаснет ли он ПОВЕРХ этого дрожания.
+    fld = InnerEye(eye)
+    kw0 = rec.feed_kwargs(START)
+    base = np.asarray(rec.frame(START), dtype=np.float32)
+    right0 = np.asarray(kw0["frame_right"], dtype=np.uint8)
+    fov0 = float(kw0["law"]["fov_deg"])
+    still = []
+    for _ in range(8):
+        noisy = np.clip(base + rng.normal(0.0, 2.0, base.shape), 0, 255).astype(np.uint8)
+        sn = eye.look(eye.frames(noisy, right0, fov_deg=fov0), gaze=(0.0, 0.0))
+        still.append(fld.step(sn, d_gaze=(0.0, 0.0))["surprise"])
+    micro = float(eye.thf) * 0.5                       # микро-ход в ПОЛФОВЕИ — величина ТЕЛА
+    kw = rec.feed_kwargs(START)
+    fr = eye.frames(np.asarray(rec.frame(START), dtype=np.uint8),
+                    np.asarray(kw["frame_right"], dtype=np.uint8), fov_deg=float(kw["law"]["fov_deg"]))
+    s_micro = eye.look(fr, gaze=(micro, 0.0))
+    back = fld.step(s_micro, d_gaze=(0.0, 0.0))["surprise"]   # телу про свой микро-ход НЕ сказали
+    print("ⓒ СТОЯЧЕЕ ГАСНЕТ? — тот же кадр восемь раз, с датчиковым шумом (σ = 2 уровня)")
+    print("     неожиданность: " + " ".join(f"{v:.3f}" for v in still))
+    print(f"     после МИКРО-ХОДА на {np.degrees(micro):.2f}° (полфовеи): {back:.3f}")
+    faded = still[-1] < still[0] * 0.5
+    revived = back > still[-1] * 1.5
+    print(f"  ⇒ {'ГАСНЕТ' if faded else '⊗ НЕ ГАСНЕТ'} · "
+          f"{'МИКРО-ХОД ВОЗВРАЩАЕТ' if revived else '⊗ микро-ход ничего не возвращает'}\n")
+
+    # ── ⓓ личность: стоячая против выведенной заново ─────────────────────────
+    fld = InnerEye(eye)
+    ev_f, ev_s = [], []
+    for s in S:
+        fld.step(s)
+        ev_f.append(fld.env())
+        ev_s.append(np.asarray(s.env, dtype=float))
+    nb_f = np.mean([cos(ev_f[i], ev_f[i + 1]) for i in range(len(ev_f) - 1)])
+    nb_s = np.mean([cos(ev_s[i], ev_s[i + 1]) for i in range(len(ev_s) - 1)])
+    far_f = np.mean([cos(ev_f[i], ev_f[i + 20]) for i in range(len(ev_f) - 20)])
+    far_s = np.mean([cos(ev_s[i], ev_s[i + 20]) for i in range(len(ev_s) - 20)])
+    print("ⓓ ЛИЧНОСТЬ — устойчивость кода (соседние кадры) ⊕ различает ли ДАЛЬНИЕ")
+    print(f"     стоячее поле   соседние {nb_f:.4f}   дальние {far_f:.4f}   "
+          f"разделение {nb_f - far_f:+.4f}")
+    print(f"     заново каждый  соседние {nb_s:.4f}   дальние {far_s:.4f}   "
+          f"разделение {nb_s - far_s:+.4f}")
+    print(f"  ⇒ {'СТОЯЧЕЕ РАЗДЕЛЯЕТ ЛУЧШЕ' if (nb_f - far_f) > (nb_s - far_s) else '⊗ заново разделяет не хуже'}")
 
 
 if __name__ == "__main__":
