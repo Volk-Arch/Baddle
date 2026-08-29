@@ -157,16 +157,33 @@ def host_main(shm_name: str, cfg: dict) -> None:
     shm = shared_memory.SharedMemory(name=shm_name)
     ring = DriveRing(shm, w=cfg["w"], h=cfg["h"], S=cfg.get("render_scale", 2),
                      K=cfg.get("ring_slots", 4), eyes=bool(cfg.get("eyes", True)))
-    client = carla.Client(cfg.get("carla_host", "127.0.0.1"), int(cfg.get("carla_port", 2000)))
-    client.set_timeout(15.0)
-    world = client.get_world()
-    original = world.get_settings()
+    # ⊗⊗ ПОДКЛЮЧЕНИЕ К СИМУЛЯТОРУ ЛЕЖАЛО СНАРУЖИ `try`, И ПАДЕНИЕ ЗДЕСЬ ТЕРЯЛО ВЕСЬ `finally`.
+    #    Общая память уже создана строкой выше, а `ring.close()` — тот самый снимающий numpy-виды
+    #    страж — до неё не доходил. Дальше сборщик мусора звал `SharedMemory.__del__`, виды всё ещё
+    #    держали буфер, и наружу выходило `BufferError: cannot close exported pointers exist` —
+    #    сообщение, по которому НЕ ВИДНО, что симулятор просто не запущен. Теперь всё, что может
+    #    упасть, стои́т внутри, а `finally` терпит незаведённый мир.
+    client = world = original = None
     actors = []
     stop_evt = None
-    # optional GT-pose log for own-pose validation — env-gated, OFF in production (no file → no-op)
-    _pose_log = (open(os.environ["BADDLE_POSE_LOG"], "w", buffering=1)
-                 if os.environ.get("BADDLE_POSE_LOG") else None)
+    _pose_log = None
     try:
+        client = carla.Client(cfg.get("carla_host", "127.0.0.1"), int(cfg.get("carla_port", 2000)))
+        client.set_timeout(15.0)
+        try:
+            world = client.get_world()
+        except Exception as e:
+            # ⊙ СИМУЛЯТОР ОТВЕЧАЕТ ОШИБКОЙ В СИСТЕМНОЙ КОДИРОВКЕ, и питон роняет её как
+            #   `UnicodeDecodeError` — то есть «мира нет» приходит под видом поломки текста.
+            #   Пересказываем причину так, чтобы её было видно и по ней можно было судить.
+            raise RuntimeError(
+                "CARLA НЕ ОТВЕЧАЕТ на "
+                f"{cfg.get('carla_host', '127.0.0.1')}:{int(cfg.get('carla_port', 2000))} "
+                f"({type(e).__name__}) — симулятор не запущен либо занят другим клиентом") from None
+        original = world.get_settings()
+        # optional GT-pose log for own-pose validation — env-gated, OFF in production (no file → no-op)
+        _pose_log = (open(os.environ["BADDLE_POSE_LOG"], "w", buffering=1)
+                     if os.environ.get("BADDLE_POSE_LOG") else None)
         fps = float(cfg.get("fps", 30.0))
         s = world.get_settings()
         s.synchronous_mode = True
@@ -763,7 +780,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
         # with no ticker freezes the whole simulator (the next client times out on connect — hit
         # exactly that after a 2s-wait kill). Actor sweep can fail later; the settings must not.
         try:
-            world.apply_settings(original)
+            if world is not None and original is not None:   # мир мог не завестись вовсе
+                world.apply_settings(original)
         except Exception:
             swallowed()
         for a in actors:

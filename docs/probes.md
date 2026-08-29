@@ -8,7 +8,7 @@
 > **мёртвые ссылки** — читает имя, которого в дереве нет.
 
 
-**277** скриптов · с баром **133** · ездовых **15**, из них на даровой глубине **0** · с мёртвой ссылкой **20**
+**276** скриптов · с баром **133** · ездовых **15**, из них на даровой глубине **0** · с мёртвой ссылкой **20**
 
 
 | прибор | вопрос | бар | глубина | мёртвые ссылки |
@@ -242,7 +242,6 @@
 | `substrate_vitals` | the position-paper §7 falsifiability claims as ONE live panel. | ✔ | — | — |
 | `superpose_bridge_probe` | can interference FIND the third (the link) without LLM? (Igor's «найти третье») | — | — | — |
 | `superposition_probe` | the «last piece»: wave-algebra composition over phase concepts. | ✔ | — | — |
-| `surface_cue_probe` | ⭐ ГЛУБИНА + ЦВЕТ НА ПОВЕРХНОСТИ: ТА ЖЕ ЛИ ЭТО СМЕСЬ, ЧТО У ОБЪЕКТНОГО ЭТАЖА?  (08-20) | — | — | — |
 | `surface_order_probe` | ⭐ КАКОГО ПОРЯДКА ОТНОШЕНИЕ «МЫ С ТОБОЙ ОДНА ПОВЕРХНОСТЬ»?  (08-20, пред-регистрировано) | — | — | — |
 | `swallowed_probe` | swallowed — ЧТО ПАДАЕТ ВНУТРИ ТИКА И БЫВАЕТ ПРОГЛОЧЕНО. Один прибор на весь класс. | ✔ | ✔ | _swallow_selftest |
 | `synthesis_test` | Final test: substrate synthesises a third sentence from two related ones. | — | — | — |

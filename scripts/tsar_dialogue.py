@@ -113,8 +113,14 @@ def main():
     # ── rich trained substrate (live setup progress — the ingest is the slow part) ──
     emit.note("▸ setup: ingesting self-physics + Meori… ")
     _t0 = time.perf_counter()
-    with open(os.path.join(ROOT, "docs", "how-baddle-works.md"), encoding="utf-8") as f:
-        rt.ingest_book(f.read(), source="self:how-baddle-works", node_type="self_physics", max_sentences=80)
+    # ⊗ ФИЗИКА СЕБЯ ЧИТАЕТСЯ ПРОЗОЙ, А НЕ ДОКУМЕНТАЦИЕЙ. Прежде сюда шёл `docs/how-baddle-works.md` —
+    #   технический документ с таблицами, заголовками и именами в бэктиках. Субстрат честно запоминал
+    #   его КАК ЕСТЬ, и 16% всплывавшего было разметкой: строка таблицы «| | Память (3 органа) | …»
+    #   поднималась в ответе про костры. Фрагменты были верны, но память о себе не должна быть
+    #   markdown. Теперь физика себя лежит рядом с мирами и в том же виде — одно утверждение в
+    #   строку, от первого лица, без единого знака разметки.
+    with open(os.path.join(ROOT, "docs", "etalon", "self_physics.md"), encoding="utf-8") as f:
+        rt.ingest_book(f.read(), source="self:physics", node_type="self_physics", max_sentences=80)
     with open(os.path.join(ROOT, "docs", "etalon", "world_meori.md"), encoding="utf-8") as f:
         rt.ingest_book(f.read(), source="etalon:meori", max_sentences=200)
     try:                                  # a REAL action so «чем занимался» has lived material
