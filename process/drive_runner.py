@@ -24,9 +24,6 @@ from utils.swallow import swallowed
 
 # ── the POV JPEG path, shared by both runners ────────────────────────────────
 
-# ⊗ `retina_h` СНЯТ 08-10: передавался (`self._retina_h()`) и не читался — картинка рисуется по
-# размеру самого кадра, а не по объявленной сетчатке. Класс «передают и роняют», только в
-# параметрах, а не в публикациях.
 def _pov_jpeg(rt, frame, scale: int = 1, quality: int = 72) -> "bytes | None":
     """A POV frame as JPEG with ONLY the fovea focus ring — the field's waves (isochrones,
     trajectory, mover ghosts, blocked veil) moved to the «как понимает» isometric panel (Igor
@@ -96,9 +93,6 @@ class _RunBase:
     @property
     def running(self) -> bool:
         return bool(self.thread is not None and self.thread.is_alive())
-
-    def _retina_h(self) -> int:
-        raise NotImplementedError
 
     def jpeg_frame(self, scale: int = 1, quality: int = 72) -> "bytes | None":
         return _pov_jpeg(self.rt, self.last_frame, scale, quality)
@@ -175,9 +169,6 @@ class DriveRun(_RunBase):
         self.thin_dt = float(thin_dt) if thin_dt else None
         self.duration_s = float(duration_s) if duration_s else None
 
-
-    def _retina_h(self) -> int:
-        return self.world.h
 
     # ── lifecycle ────────────────────────────────────────────────────────────
     def start(self) -> None:
@@ -357,9 +348,6 @@ class FreeRun(_RunBase):
             module = "process.drive_host"
         self.proc = subprocess.Popen([str(pyexe), "-m", module, name, json.dumps(cfg)],
                                      cwd=str(root))
-
-    def _retina_h(self) -> int:
-        return self._h
 
     # ── lifecycle ────────────────────────────────────────────────────────────
     def start(self) -> None:
@@ -620,9 +608,6 @@ class ReplayRun(_RunBase):
         self.loop = bool(loop)
         self.i = 0
 
-    def _retina_h(self) -> int:
-        return int(self.rec.frame(0).shape[0])
-
     def start(self) -> None:
         self.stop_event.clear()
         self.thread = threading.Thread(target=self._loop, daemon=True)
@@ -743,9 +728,6 @@ class StereoCamRun(_RunBase):
                     "baseline_m": round(float(np.linalg.norm(d["T"])) / 1000.0, 4)}
         except Exception:
             return None
-
-    def _retina_h(self) -> int:
-        return int(self.cam.retina[1])
 
     def start(self) -> None:
         self.stop_event.clear()

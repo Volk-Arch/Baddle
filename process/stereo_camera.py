@@ -9,26 +9,38 @@ A wide side-by-side USB stereo camera puts BOTH eyes in one frame; this splits t
 the disparity sign convention needs that split; a probe pinned it (keyboard reads near, wall far
 ONLY this way; the naïve L|R split read the blank wall as «near»). `right_left=True` bakes it in.
 
-Capture is opencv-python-headless (requirements.txt) via DirectShow + MJPEG (per-frame JPEG keeps
-hi-freq far better than an H.264 stream). The sim provides synthetic stereo without any of this.
+⭐ КАМЕРА НЕ ПРОРЕЖИВАЕТ. Плотность выбирает КЛЕТКА своим масштабом — это её работа, а не
+источника (`docs/eye.md` §1: «больше клеток берётся ПЛОТНЕЕ КАМЕРОЙ, а не правкой числа»). Здесь
+стоя́ло `RETINA_W, RETINA_H = 256, 144` — числа ПРЕЖНЕГО органа, доставшиеся от эпохи назначенной
+сетчатки, — и они делали пиксель источника ВТРОЕ грубее объявленного глазу (0.2555° против
+0.0879°): фовея в 0.30° укладывалась в ОДИН отсчёт, и читать её было нечем. Мерено на живом кадре:
+колец с НЕЗАВИСИМЫМ измерением 10 из 22 против 16, средний вес независимости 0.652 против 0.870.
+
+Capture is opencv-python-headless (requirements.txt) via DirectShow, and the pair is asked for in
+MJPEG — per-frame JPEG keeps hi-freq far better than an H.264 stream, and uncompressed YUY2 at
+2560×720 costs 3.7 MB a frame. The sim provides synthetic stereo without any of this.
 """
 from __future__ import annotations
 
 import numpy as np
 from utils.swallow import swallowed
 
-RETINA_W, RETINA_H = 256, 144        # the substrate's retina — the pair is fed at this size
+
+def _fourcc_name(v) -> str:
+    """Чем камера СТАЛА, а не что у неё просили: код формата обратно в четыре буквы."""
+    b = [(int(v) >> (8 * i)) & 0xFF for i in range(4)]
+    return "".join(chr(c) if 32 <= c < 127 else "?" for c in b)
 
 
 class StereoCamera:
-    """Open a side-by-side stereo webcam; `read()` → (left_eye, right_eye) retina-sized RGB."""
+    """Open a side-by-side stereo webcam; `read()` → (left_eye, right_eye) RGB, НАТИВНЫЕ."""
 
     def __init__(self, index: "int | None" = None, width: int = 2560, height: int = 720,
-                 right_left: bool = True, retina: "tuple[int, int]" = (RETINA_W, RETINA_H)):
+                 right_left: bool = True):
         import cv2
         self._cv2 = cv2
         self.right_left = bool(right_left)
-        self.retina = (int(retina[0]), int(retina[1]))
+        self.fourcc = "?"            # чем камера СТАЛА — заполняет `_open`, спросив у НЕЁ
         self.cap = self._open(index, int(width), int(height))
         self._rect = self._load_rectify()   # rectify maps from process/stereo_calib.npz, or None
 
@@ -72,24 +84,27 @@ class StereoCamera:
             cap = cv2.VideoCapture(idx, cv2.CAP_DSHOW)      # DirectShow — the Windows capture backend
             if not cap.isOpened():
                 continue
-            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))   # MJPEG → the wide stereo modes
+            # ⚠⚠ ПОРЯДОК ЗДЕСЬ ЕСТЬ ЧАСТЬ ЗАПРОСА, А НЕ ВКУС. Формат просится ПОСЛЕ размера:
+            # спрошенный ПЕРВЫМ, он молча не берётся — камера остаётся в несжатом YUY2, 3.7 МБ на
+            # кадр. Мерено на этой камере: 336.0 мс против 33.6 (2.98 Гц против 29.7), ВДЕСЯТЕРО.
+            # ⊗⊗ И `cap.set` возвращает True В ОБОИХ СЛУЧАЯХ — то есть признак успеха здесь ЛЖЁТ,
+            # и читать его бесполезно. Единственная честная проверка — спросить у камеры, чем она
+            # СТАЛА, а не чем её просили быть. Геометрия при смене формата не меняется (мерено
+            # фазовой корреляцией: сдвиг < 0.07 px в каждой половине порознь) ⇒ калибровка в силе.
             cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
             cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
             for _ in range(6):
                 cap.read()                                 # warm up — a cold first frame is dark
             ok, fr = cap.read()
             if ok and fr is not None and fr.shape[1] >= 2 * fr.shape[0]:   # wide 2:1 = side-by-side pair
+                self.fourcc = _fourcc_name(cap.get(cv2.CAP_PROP_FOURCC))
                 return cap
             cap.release()
         raise RuntimeError("no side-by-side stereo camera found (a wide 2:1 device on index 0-2)")
 
-    def _to_retina(self, bgr):
-        from PIL import Image
-        rgb = np.ascontiguousarray(bgr[..., ::-1])         # cv2 is BGR → RGB
-        return np.asarray(Image.fromarray(rgb).resize(self.retina))
-
     def read(self):
-        """→ (left_eye, right_eye) retina-sized RGB uint8, or (None, None) on a dropped frame.
+        """→ (left_eye, right_eye) RGB uint8 В РОДНОМ РАЗМЕРЕ, or (None, None) on a dropped frame.
         Feed as `runtime.feed_video_frame(left_eye, frame_right=right_eye)`. Mono/nearness path —
         unchanged; dense-depth callers use `read_rectified()`."""
         ok, fr = self.cap.read()
@@ -98,7 +113,8 @@ class StereoCamera:
         w = fr.shape[1] // 2
         a, b = fr[:, :w], fr[:, w:]                         # left half, right half of the frame
         left, right = (b, a) if self.right_left else (a, b)  # RIGHT|LEFT camera → left EYE is the right half
-        return self._to_retina(left), self._to_retina(right)
+        return (np.ascontiguousarray(left[..., ::-1]),       # cv2 is BGR → RGB, и ничего больше
+                np.ascontiguousarray(right[..., ::-1]))
 
     def read_rectified(self):
         """→ (left, right) NATIVE-res grayscale, undistorted + RECTIFIED (epipolars horizontal), in the
@@ -139,7 +155,10 @@ class StereoCamera:
 
 
 def _demo(n: int = 20):
-    """Live: feed the physical camera to a fresh substrate, print its felt nearness per frame.
+    """Live: feed the physical camera to a fresh substrate, print what the trace ACTUALLY holds.
+    ⊗ Здесь печатались `nearness` и `n_objects` — ключей с такими именами у тика НЕТ (проверено
+    прогоном: толстый след есть `scene · focus · thin · fixations · spatial · paired`). Мёртвое
+    чтение под `.get`, то есть молчащее: печатался None, а не ошибка.
     Run: .venv/Scripts/python.exe -m process.stereo_camera"""
     import os
     import time
@@ -147,13 +166,15 @@ def _demo(n: int = 20):
     from api.runtime import Runtime
     rt = Runtime(auto_load=False)
     with StereoCamera() as cam:
+        print(f"камера: формат {cam.fourcc}")
         for i in range(n):
             left, right = cam.read()
             if left is None:
                 break
             t = time.time()
             tr = rt.feed_video_frame(left, frame_right=right)
-            print(f"frame {i:>2}: nearness={tr.get('nearness'):+.2f}  n_obj={tr.get('n_objects')}  "
+            print(f"frame {i:>2}: {left.shape[1]}×{left.shape[0]}  "
+                  f"{'тонкий' if tr.get('thin') else 'ТОЛСТЫЙ'}  paired={tr.get('paired')}  "
                   f"{(time.time() - t) * 1000:.0f}ms")
 
 
