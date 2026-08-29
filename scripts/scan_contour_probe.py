@@ -8,8 +8,16 @@
 СОПЕРНИК ЧЕСТЕН: те же точки, взятые СЛУЧАЙНО в кадре (и отдельно — случайно ВНУТРИ вещи, чтобы
 «попал в вещь» не покупало победу даром).
 
-БАР ЗАДОМ НАПЕРЁД: градиент под фиксациями ВЫШЕ, чем под случайными точками вещи. Если равен —
-контуров скан не предпочитает, и наблюдение нашим устройством не объясняется.
+⚠⚠ И ВЕЩЬ ОБЯЗАНА ИМЕТЬ ПОВЕРХНОСТЬ. Первая редакция брала БУКВУ — а у глифа толщиной в штрих
+внутренность И ЕСТЬ граница, то есть «случайно в вещи» попадает на контур почти всегда: соперник,
+который не может проиграть. Здесь вещь ЗАЛИВНАЯ: большая ровная середина и тонкая кайма, и вопрос
+про контур становится задаваемым.
+
+БАР ЗАДОМ НАПЕРЁД: ДОЛЯ фиксаций, чья фовея накрыла границу, ВЫШЕ, чем у случайных точек вещи.
+Если равна — контуров скан не предпочитает, и наблюдение нашим устройством не объясняется.
+⚠ Судится ДОЛЯ, а не медиана градиента, и это не выбор удобного числа: у заливной вещи почти все
+области ПЛОСКИЕ, медиана структурно равна нулю у всех троих и различить не может по построению.
+Мера обязана уметь ответить — иначе это не мера.
 
 Запуск: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/scan_contour_probe.py
 """
@@ -29,19 +37,31 @@ import numpy as np                                                        # noqa
 
 from adapters.eye import Eye                                              # noqa: E402
 from adapters.inner_eye import InnerEye                                   # noqa: E402
-from eye_probe import ALPHA, FONT_A, FOV, card, key_height                # noqa: E402
+from eye_probe import CARD, FOV                                           # noqa: E402
 from process.saccade import saccade                                       # noqa: E402
 
 N_FIX = 6
 
 
+def blob(cx, cy, r, kind):
+    """ЗАЛИВНАЯ ВЕЩЬ: ровная поверхность внутри, тонкая кайма по краю."""
+    yy, xx = np.mgrid[0:CARD, 0:CARD]
+    if kind == 0:
+        m = (xx - cx) ** 2 + (yy - cy) ** 2 <= r * r
+    elif kind == 1:
+        m = (np.abs(xx - cx) <= r) & (np.abs(yy - cy) <= r)
+    else:
+        m = (np.abs(xx - cx) + np.abs(yy - cy)) <= r
+    return np.where(m, 40.0, 235.0).astype(np.float32)
+
+
 def main():
     eye = Eye()
-    h = key_height(eye) * 6                       # вещь КРУПНАЯ: одной фиксацией не осматривается
     rng = np.random.default_rng(4)
     on_scan, on_rand, on_thing = [], [], []
-    for ch in ALPHA[:16]:
-        img = card(ch, FONT_A, h)
+    for i in range(16):
+        img = blob(CARD // 2 + int(rng.integers(-60, 60)), CARD // 2 + int(rng.integers(-60, 60)),
+                   int(rng.integers(70, 120)), i % 3)
         gy, gx = np.gradient(img.astype(float))
         grad = np.hypot(gx, gy)
         ink = img < 200                            # где вещь вообще есть
@@ -80,14 +100,15 @@ def main():
             on_thing.extend([around(int(ys[i]), int(xs[i])) for i in k])
 
     s_, r_, t_ = map(np.asarray, (on_scan, on_rand, on_thing))
-    print(f"букв {16}, фиксаций в скане {N_FIX}, вещь ростом {h} px\n")
+    print(f"16 ЗАЛИВНЫХ вещей (круг · квадрат · ромб), фиксаций в скане {N_FIX}\n")
     print(f"{'где взята точка':<34} {'градиент, медиана':>18} {'доля областей с границей':>25}")
     for tag, v in (("ФИКСАЦИИ СКАНА", s_), ("случайно В ВЕЩИ", t_), ("случайно в кадре", r_)):
         print(f"{tag:<34} {np.median(v):>18.2f} {np.mean(v > 1.0) * 100:>22.1f}%")
     print()
-    win = np.median(s_) > np.median(t_)
-    print(f"⇒ {'СКАН ИДЁТ ПО КОНТУРАМ' if win else '⊗ контуров скан не предпочитает'} — "
-          f"градиент под фиксациями {np.median(s_):.2f} против {np.median(t_):.2f} у случайных точек вещи")
+    a, b = float(np.mean(s_ > 1.0)), float(np.mean(t_ > 1.0))
+    print(f"⇒ {'СКАН ИДЁТ ПО КОНТУРАМ' if a > b * 1.3 else '⊗ контуров скан не предпочитает'} — "
+          f"фовея накрыла границу у {a * 100:.1f}% фиксаций против {b * 100:.1f}% у случайных точек "
+          f"вещи (×{a / max(b, 1e-9):.1f}) и {np.mean(r_ > 1.0) * 100:.1f}% у случайных точек кадра")
 
 
 if __name__ == "__main__":
