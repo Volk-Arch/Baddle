@@ -49,8 +49,6 @@ class _Eye:
     _place_address = SensorsMixin._place_address
     _scene_layout = SensorsMixin._scene_layout
 
-    def __init__(self):
-
 
 def main():
     fp, pp = os.path.join(DATA, "frames.npy"), os.path.join(DATA, "poses.npy")

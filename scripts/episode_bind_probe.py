@@ -75,8 +75,6 @@ class _Eye:
     _scene_layout = SensorsMixin._scene_layout
     _visual_features = SensorsMixin._visual_features
 
-    def __init__(self):
-
 
 def scan(frames, depths, lap):
     """ONE pass of the eye over the capture → per-frame rows, projected under EVERY seed at once

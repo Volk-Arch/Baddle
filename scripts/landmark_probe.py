@@ -50,8 +50,6 @@ class _Eye:
     _place_address = SensorsMixin._place_address
     _ahead_gaze = SensorsMixin._ahead_gaze
 
-    def __init__(self):
-
 
 def _u(v):
     n = float(np.linalg.norm(v))

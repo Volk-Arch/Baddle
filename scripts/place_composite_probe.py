@@ -51,8 +51,6 @@ class _Eye:
     _scene_layout = SensorsMixin._scene_layout
     _visual_features = SensorsMixin._visual_features
 
-    def __init__(self):
-
 
 def attend(eye, frame, proj):
     a = np.asarray(frame, dtype=float)
