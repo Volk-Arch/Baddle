@@ -7,7 +7,9 @@
 > заработанной стереопаре (`✔`) или на даровой подсказке мира (`⊗`) ·
 > **мёртвые ссылки** — читает имя, которого в дереве нет.
 
-**283** скриптов · с баром **137** · ездовых **16**, из них на даровой глубине **0** · с мёртвой ссылкой **22**
+
+**281** скриптов · с баром **135** · ездовых **16**, из них на даровой глубине **0** · с мёртвой ссылкой **22**
+
 
 | прибор | вопрос | бар | глубина | мёртвые ссылки |
 |---|---|---|---|---|
@@ -235,7 +237,6 @@
 | `source_probe` | ИСТОЧНИК ВЕЛИЧИНЫ: ЧТО ТРАКТ ИЗМЕРЯЕТ ИЗ КАРТИНКИ, ХОТЯ ТЕЛО ЭТО ЗНАЕТ О СЕБЕ. | — | — | — |
 | `spatial_probe` | is spatial cognition the SAME wave, or does it need a separate geometry? | ✔ | — | — |
 | `spiral_recursion_probe` | does the naming spiral TURN more than once? (floor-1 names → floor-2 name) | ✔ | — | — |
-| `split_pressure_probe` | ВЫНУЖДЕНО ЛИ РАСЩЕПЛЕНИЕ, и знает ли об этом само вместилище. | ✔ | — | — |
 | `spont_burnout_probe` | two questions in one diverse-emotion session. | — | — | — |
 | `stage_clock_probe` | stage_clock — ЦЕНА ПО СТУПЕНЯМ ТОЛСТОГО ТИКА И МЕСТО, ГДЕ ОБСЛУЖИВАЕТСЯ РУЛЬ. | ✔ | — | — |
 | `steering_order_gate` | ПОРЯДОК РУЛЕНИЯ: КОМАНДА ЗАДАЁТ КРИВИЗНУ ИЛИ ЕЁ ПРОИЗВОДНУЮ? | — | ✔ | _last_field |
@@ -280,7 +281,6 @@
 | `vision_grounding_probe` | does a cluster of VIEWS become ONE generative attractor that | ✔ | — | — |
 | `vision_loop_probe` | does a recognised object LIGHT its concept's meaning (the closed loop)? | ✔ | — | — |
 | `vision_pose_probe` | is POSE an invertible, TRANSFERABLE phase transform the substrate | ✔ | — | — |
-| `vision_resonance_probe` | does a Gabor→phase visual signature resonate like audio/text? | ✔ | — | — |
 | `vision_saccade_probe` | does the fovea SACCADE to the object, not the loud background? | — | — | — |
 | `voice_identity_probe` | Voice-identity probe — does the substrate tell WHO is speaking, by voice? | ✔ | — | — |
 | `voice_prosody_probe` | Voice-prosody probe — the substrate's voice carries its STATE. | ✔ | — | — |

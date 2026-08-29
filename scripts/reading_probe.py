@@ -32,7 +32,11 @@
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/reading_probe.py
 """
-# ⊗ Заглушка старого банка (`RetinalPhaseAdapter`) снята 08-28 вместе с ним: она создавалась и не читалась.
+# ⊙ ПЕРЕВЕДЕНО НА ГЛАЗ. Старый банк (`RetinalPhaseAdapter`) снесён; вопрос пробы — ГЛОБАЛЬНЫЙ пулинг
+# против РЕТИНОТОПНОГО — его пережил, и оба чтения у глаза свои:
+#     encode_complex(кадр)        → `Sight.env`   — |ДПФ| по кольцам: личность, инвариант к масштабу
+#     encode_local(кадр, grid=N)  → `|Sight.z|`   — сами клетки: позиция ЕСТЬ содержание ответа
+# Это §5 законов зрения дословно: разница «что это» ⊥ «где я» не в фильтрах, а в ПУЛИНГЕ.
 import os
 import sys
 
@@ -44,11 +48,11 @@ if _ROOT not in sys.path:
 import numpy as np  # noqa: E402
 
 from core.vision_concepts import VisionConcepts  # noqa: E402
+from adapters.eye import Eye  # noqa: E402
 
 LETTERS = list("абвгдеёжзийклмнопрстуфхцчшщъыьэюя")
 W, H = 256, 144
 FOVEA = 64                 # px — фовеа на масштабе мазка (пулинг ориентаций)
-RETINO_GRID = 6            # ретинотопная сетка encode_local (где сидят мазки)
 JITTER = 3                 # px натурального дрожания руки (train И test)
 VIEWS = 4                  # усреднение прототипа по джиттер-показам
 
@@ -73,7 +77,7 @@ def render_glyph(ch: str) -> np.ndarray:
 
 
 def main():
-    retina = RetinalPhaseAdapter()
+    eye = Eye()
     rng = np.random.default_rng(7)
     cards, spans = {}, {}
     for L in LETTERS:
@@ -91,11 +95,11 @@ def main():
         return cards[L][max(0, cy - h):cy + h, max(0, cx - h):cx + h]
 
     def pooled(L, jit=True):
-        v = np.abs(np.asarray(retina.encode_complex(_crop(L, False, jit))))
+        v = np.asarray(eye.look(_crop(L, False, jit)).env, dtype=float)
         n = np.linalg.norm(v); return v / n if n > 1e-9 else v
 
     def retino(L, jit=True):
-        v = np.abs(np.asarray(retina.encode_local(_crop(L, True, jit), grid=RETINO_GRID)))
+        v = np.abs(np.asarray(eye.look(_crop(L, True, jit)).z)).ravel()
         n = np.linalg.norm(v); return v / n if n > 1e-9 else v
 
     def nearest_proto_acc(fn):
@@ -124,7 +128,8 @@ def main():
 
     # ORGAN-SCALE — 33 well-separated attractors recall cleanly → the organ is not the wall
     vc = VisionConcepts(n_units=256)
-    rnd = {L: rng.standard_normal(RETINO_GRID * RETINO_GRID * retina.n_channels) for L in LETTERS}
+    _n = int(np.asarray(retino(LETTERS[0], jit=False)).size)
+    rnd = {L: rng.standard_normal(_n) for L in LETTERS}
     for L in LETTERS:
         vc.learn(rnd[L], L)
     clean = sum(vc.recognize(rnd[L])[0] == L for L in LETTERS)

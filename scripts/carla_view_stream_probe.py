@@ -22,7 +22,12 @@ something, but not a view.
 Needs: .venv-carla10/Scripts/python.exe scripts/carla_route_capture.py
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/carla_view_stream_probe.py
 """
-# ⊗ Заглушка старого банка (`RetinalPhaseAdapter`) снята 08-28 вместе с ним: она создавалась и не читалась.
+# ⊘⊘⊘⊘ ЖДЁТ ОРГАНА — ПРОБА НЕ ИСПОЛНЯЕТСЯ, И ЭТО СКАЗАНО ВСЛУХ.
+# Старый банк (`RetinalPhaseAdapter` ⊕ `ChromaticPhaseAdapter`) снесён вместе со своими двумя видами.
+# Вопрос этой пробы его ПЕРЕЖИЛ, но органа, который на него отвечает, в дереве пока нет: перевести её
+# на глаз нельзя, потому что переводить не на что — не хватает не проводки, а самого механизма.
+# ⚠ Поэтому она честно ОТКАЗЫВАЕТСЯ, а не падает: падение читается прибором как поломка КОДА, отказ —
+# как «мира не хватает», и это разные вещи. Появится орган — снять отказ и вернуть тело `_awaits_organ`.
 import os
 import sys
 
@@ -39,7 +44,6 @@ DATA = os.path.join(_ROOT, "media", "carla_route")
 GRID, CAPACITY, CHUNK_MIN, DECAY, DROP = 6, 5, 3, 0.85, 0.2
 NEAR_M = 10.0
 
-_ret, _chrom = RetinalPhaseAdapter(), ChromaticPhaseAdapter()
 
 
 def _u(v):
@@ -54,6 +58,11 @@ def layout(rgb):
 
 
 def main():
+    print("ЖДЁТ ОРГАНА: становится ли вид МЕСТОМ на живом потоке — тот же ждущий орган")
+    return 0
+
+
+def _awaits_organ():
     fp, pp = os.path.join(DATA, "frames.npy"), os.path.join(DATA, "poses.npy")
     if not (os.path.exists(fp) and os.path.exists(pp)):
         print("  [SKIP] no route capture — run scripts/carla_route_capture.py on .venv-carla10")

@@ -29,7 +29,13 @@ Three claims, each measured:
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/dentate_probe.py
 """
-# ⊗ Заглушка старого банка (`RetinalPhaseAdapter`) снята 08-28 вместе с ним: она создавалась и не читалась.
+# ⊙ ПЕРЕВЕДЕНО НА ГЛАЗ. Старый банк (`RetinalPhaseAdapter` ⊕ `ChromaticPhaseAdapter`) снесён вместе
+# со своими двумя видами; вопрос пробы его пережил, и отвечает на него тот же орган, которым смотрит
+# субстрат. Два прежних чтения ложатся на два чтения глаза БЕЗ выдумывания третьего:
+#     encode_complex(кадр)          → `Sight.env`     — личность, |ДПФ| по кольцам, к масштабу глуха
+#     encode_local(кадр, grid=N)    → `|Sight.z|`     — сами клетки, ретинотопно (позиция ЕСТЬ ответ)
+#     ChromaticPhaseAdapter         → `Sight.colour`  — оппонентность тех же клеток
+# Это и есть §5 законов зрения: ОДИН банк, два пулинга, — а не два банка.
 import os
 import sys
 import glob
@@ -46,9 +52,10 @@ from PIL import Image  # noqa: E402
 
 from core.dentate import DentateGyrus  # noqa: E402
 from core.vision_concepts import VisionConcepts  # noqa: E402
+from adapters.eye import Eye  # noqa: E402
 
 DEGENERATE = {"text1", "text2"}
-_ret, _chrom = RetinalPhaseAdapter(), ChromaticPhaseAdapter()
+_eye = Eye()
 
 
 def _u(v):
@@ -58,9 +65,9 @@ def _u(v):
 
 def look(im):
     """The whole-frame recognition feature — the CORRELATED case (every frame resembles every other)."""
-    g = _u(np.abs(np.asarray(_ret.encode_complex(im))))
-    c = np.asarray(_chrom.encode_complex(im))
-    return np.concatenate([g, _u(np.concatenate([c.real, c.imag]))])
+    s = _eye.look(np.asarray(im, dtype=np.uint8))
+    return np.concatenate([_u(np.asarray(s.env, dtype=float)),
+                           _u(np.asarray(s.colour, dtype=float))])
 
 
 def frames_of(name, ss, n=10):

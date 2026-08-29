@@ -13,7 +13,13 @@ scene names the object 76%; bottom-up saliency alone peaks on the porch, not the
 
 Run: PYTHONIOENCODING=utf-8 python scripts/vision_saccade_probe.py
 """
-# ⊗ Заглушка старого банка (`RetinalPhaseAdapter`) снята 08-28 вместе с ним: она создавалась и не читалась.
+# ⊙ ПЕРЕВЕДЕНО НА ГЛАЗ. Старый банк (`RetinalPhaseAdapter` ⊕ `ChromaticPhaseAdapter`) снесён вместе
+# со своими двумя видами; вопрос пробы его пережил, и отвечает на него тот же орган, которым смотрит
+# субстрат. Два прежних чтения ложатся на два чтения глаза БЕЗ выдумывания третьего:
+#     encode_complex(кадр)          → `Sight.env`     — личность, |ДПФ| по кольцам, к масштабу глуха
+#     encode_local(кадр, grid=N)    → `|Sight.z|`     — сами клетки, ретинотопно (позиция ЕСТЬ ответ)
+#     ChromaticPhaseAdapter         → `Sight.colour`  — оппонентность тех же клеток
+# Это и есть §5 законов зрения: ОДИН банк, два пулинга, — а не два банка.
 from __future__ import annotations
 
 import os
@@ -29,8 +35,16 @@ import numpy as np
 
 from core.vision_concepts import VisionConcepts
 from process.saccade import saccade, saccade_field, gaze_of_cell
+from adapters.eye import Eye
 
-_retina = RetinalPhaseAdapter()
+
+def _rgb(a):
+    """Глаз смотрит на КАДР ТЕЛА, поэтому серую карточку подаём как трёхканальную."""
+    a = np.asarray(a, dtype=float)
+    a = (a - a.min()) / max(float(np.ptp(a)), 1e-9) * 255.0
+    return np.repeat(a[:, :, None], 3, axis=2).astype(np.uint8)
+
+_eye = Eye()
 
 
 def _grating(deg, size, period=8, phase=0.0):
@@ -47,7 +61,7 @@ def obj_pattern(size=48, seed=0):
 
 
 def envelope(img):
-    e = np.abs(np.asarray(_retina.encode_complex(img)))
+    e = np.asarray(_eye.look(_rgb(img)).env, dtype=float)
     n = float(np.linalg.norm(e))
     return e / n if n > 1e-9 else e
 

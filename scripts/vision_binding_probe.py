@@ -6,7 +6,7 @@ pattern co-occurs with a meaning (показал огонь + сказал «о�
 the visual pattern ALONE pulls the meaning's cortical pattern (огонь-картинка → «огонь»).
 
 Reuses core/cortical_resonator unchanged (new code = zero). Synthetic phase signatures per
-modality — the Gabor retina is already validated in vision_resonance_probe; this isolates
+modality — the Gabor retina carries identity on its own, established separately; this isolates
 the CORTICAL binding mechanism (same machinery that already binds text⊕audio⊕body).
 
 Probe-first: it can say NO. If visual-only recall lands no closer to its bound meaning than

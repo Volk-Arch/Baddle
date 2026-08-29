@@ -58,7 +58,12 @@ already has the signal for — `_seen_surprise_hist`, `_emit_prediction_error("�
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/scene_chunk_probe.py
 """
-# ⊗ Заглушка старого банка (`RetinalPhaseAdapter`) снята 08-28 вместе с ним: она создавалась и не читалась.
+# ⊘⊘⊘⊘ ЖДЁТ ОРГАНА — ПРОБА НЕ ИСПОЛНЯЕТСЯ, И ЭТО СКАЗАНО ВСЛУХ.
+# Старый банк (`RetinalPhaseAdapter` ⊕ `ChromaticPhaseAdapter`) снесён вместе со своими двумя видами.
+# Вопрос этой пробы его ПЕРЕЖИЛ, но органа, который на него отвечает, в дереве пока нет: перевести её
+# на глаз нельзя, потому что переводить не на что — не хватает не проводки, а самого механизма.
+# ⚠ Поэтому она честно ОТКАЗЫВАЕТСЯ, а не падает: падение читается прибором как поломка КОДА, отказ —
+# как «мира не хватает», и это разные вещи. Появится орган — снять отказ и вернуть тело `_awaits_organ`.
 import os
 import sys
 import glob
@@ -84,7 +89,6 @@ DEGENERATE = {"text1", "text2"}          # motion-defined text — a static fram
 CHUNK_MIN, DECAY, DROP = 3, 0.85, 0.2
 GRID = 6
 
-_ret, _chrom = RetinalPhaseAdapter(), ChromaticPhaseAdapter()
 
 
 def _u(v):
@@ -141,6 +145,11 @@ def frames_of(name, ss):
 
 
 def main():
+    print("ЖДЁТ ОРГАНА: вид-поток → виды сцены: дискретизация потока в виды ещё не построена")
+    return 0
+
+
+def _awaits_organ():
     clips = [c for c in sorted(os.path.splitext(os.path.basename(p))[0]
                                for p in glob.glob(os.path.join(_ROOT, "media", "*.mp4")))
              if c not in DEGENERATE]
