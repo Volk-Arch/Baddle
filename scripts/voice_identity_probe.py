@@ -52,7 +52,7 @@ def _signature(adapter, voice, idx):
     """Accumulate a running voice signature over the given word indices."""
     sig, n = np.array([]), 0.0
     for i in idx:
-        sig, n = update_signature(sig, n, voice_features(adapter, _gen(WORDS[i], voice), SR))
+        sig, n = update_signature(sig, n, voice_features(adapter, _gen(WORDS[i], voice)))
     return sig
 
 
@@ -72,7 +72,7 @@ def main() -> None:
     correct, tot = 0, 0
     for v, sig_self, sig_other in (("ruslan", sigR, sigI), ("irina", sigI, sigR)):
         for i in B:
-            feat = voice_features(adapter, _gen(WORDS[i], v), SR)
+            feat = voice_features(adapter, _gen(WORDS[i], v))
             correct += voice_proximity(sig_self, feat) > voice_proximity(sig_other, feat)
             tot += 1
     print(f"   held-out utterances assigned to the right speaker: {correct}/{tot}  "
@@ -80,8 +80,8 @@ def main() -> None:
 
     print("\n=== 2. «свой» vs «чужой» — proximity gap ===")
     # ruslan = the habitual person; irina = a stranger. Held-out prints vs ruslan's sig.
-    own = [voice_proximity(sigR, voice_features(adapter, _gen(WORDS[i], "ruslan"), SR)) for i in B]
-    strange = [voice_proximity(sigR, voice_features(adapter, _gen(WORDS[i], "irina"), SR)) for i in B]
+    own = [voice_proximity(sigR, voice_features(adapter, _gen(WORDS[i], "ruslan"))) for i in B]
+    strange = [voice_proximity(sigR, voice_features(adapter, _gen(WORDS[i], "irina"))) for i in B]
     print(f"   свой   (held-out ruslan) proximity: mean={np.mean(own):.3f}")
     print(f"   чужой  (irina)           proximity: mean={np.mean(strange):.3f}")
     # Directional, not a magic gap-floor: «свой» must read closer than «чужой». The
@@ -100,12 +100,12 @@ def main() -> None:
         c = t = 0
         for v, ss, so in (("ruslan", sR, sI), ("irina", sI, sR)):
             for i in B:
-                f = voice_features(adapter, _gen(WORDS[i], v), SR)
+                f = voice_features(adapter, _gen(WORDS[i], v))
                 c += voice_proximity(ss, f) > voice_proximity(so, f)
                 t += 1
         return c, t
-    s1R = voice_features(adapter, _gen(WORDS[A[0]], "ruslan"), SR)
-    s1I = voice_features(adapter, _gen(WORDS[A[0]], "irina"), SR)
+    s1R = voice_features(adapter, _gen(WORDS[A[0]], "ruslan"))
+    s1I = voice_features(adapter, _gen(WORDS[A[0]], "irina"))
     c1, t = _recog(s1R, s1I)
     c6, _ = _recog(sigR, sigI)
     print(f"   1-utterance signature: {c1}/{t}   6-utterance signature: {c6}/{t}")

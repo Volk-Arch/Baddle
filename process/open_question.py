@@ -825,7 +825,7 @@ def open_questions(rt) -> list:
 # loop's Zeigarnik charge: the node's Beta variance already pulls reactivation / seed-selection /
 # resonance («незакрытое тянет внимание»). The old per-tick `question_anticipation` ADDED to
 # chem[0] every tick a question stood open → DA integrated monotonically to its cap → action
-# threshold collapsed → autonomic scout-storm (probe scripts/scout_storm_probe.py). An integrator
+# threshold collapsed → autonomic scout-storm . An integrator
 # is not an RPE — removed. `NOVELTY_DA` (core/appraisal) is the DA currency; the fraction is a
 # gentleness ratio, not a magic floor.
 _DA_SUPPRESS_FRACTION: float = 0.5    # an unanswered question dips DA at half a reward's swing

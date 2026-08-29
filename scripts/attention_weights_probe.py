@@ -72,6 +72,36 @@ SCALE_M = 20.0                 # the distance over which «near» stops meaning 
 TILT = 2.0                     # how hard the weighting may tilt salience — BOUNDED, see `attend`
 
 
+
+_CELL_PX: dict = {}
+
+
+def _depth_in_cells(d, shape) -> "np.ndarray":
+    """Попиксельная дальность мира → дальность НА КЛЕТКУ сетчатки, (RINGS, SPOKES).
+
+    Направление клетки объявляет сам глаз; доля полукадра переводится в пиксель тем же фокусом,
+    каким живёт взгляд. Клетка, чьё направление вне острого кадра, дальности не получает —
+    туда смотрит широкая камера, а истина мира снята острой: там честный `SKY_M`, а не догадка."""
+    h, w = int(d.shape[0]), int(d.shape[1])
+    key = (int(shape[0]), int(shape[1]), h, w)
+    idx = _CELL_PX.get(key)
+    if idx is None:
+        #: ⊙ Соответствие клетка → пиксель от КАДРА не зависит: его задаёт геометрия сетчатки и
+        #: фокус источника. Считается один раз на форму, иначе прибор тратит время на пересчёт
+        #: того, что не меняется, — и это видно сразу, прогон встаёт.
+        ys, xs, ok = [], [], []
+        for r in range(shape[0]):
+            for sp in range(shape[1]):
+                gx, gy = gaze_of_cell(r, sp, (h, w))
+                px, py = int(round(gx * w)), int(round(gy * h))
+                inside = 0 <= px < w and 0 <= py < h
+                xs.append(px if inside else 0); ys.append(py if inside else 0); ok.append(inside)
+        idx = (np.asarray(ys).reshape(shape), np.asarray(xs).reshape(shape),
+               np.asarray(ok).reshape(shape))
+        _CELL_PX[key] = idx
+    ys, xs, ok = idx
+    return np.where(ok, d[ys, xs], float(SKY_M)).astype(float)
+
 def attend(eye, frame, depth, mode, projs):
     """Three fixations under a depth weighting — `saccade`'s fixation loop with the map re-weighted.
 
@@ -92,9 +122,15 @@ def attend(eye, frame, depth, mode, projs):
     # spans 10–200× and REPLACES salience rather than tilting it. Production's own top-down term is
     # shaped `prio * (1 + strength · pull)` — bounded, salience still wins on a loud surprise — so
     # the distance term is built the same way, over valid geometry only.
-    valid = d < SKY_M
+    # ⊗⊗ ДАЛЬНОСТЬ ПРИВОДИТСЯ В КЛЕТКИ, ПОТОМУ ЧТО В КЛЕТКАХ ЖИВЁТ ЛАНДШАФТ. `d` приходит от мира
+    #    попиксельно (576×1024), а `prio` есть поле сетчатки (22×25): перемножить их напрямую
+    #    нельзя, и первая редакция ровно на этом и падала. Клетка спрашивает СВОЁ направление у
+    #    глаза (`gaze_of_cell`) и берёт дальность в своей точке — иначе вес считался бы в единицах
+    #    прибора, а не органа.
+    d_cell = _depth_in_cells(d, prio.shape)
+    valid = d_cell < SKY_M
     if mode in ("near", "far"):
-        near_w = np.exp(-d / SCALE_M)
+        near_w = np.exp(-d_cell / SCALE_M)
         w = near_w if mode == "near" else (1.0 - near_w)
         prio = prio * (1.0 + TILT * np.where(valid, w, 0.0))
     r = int(round(fovea_radius(a.shape, None)))

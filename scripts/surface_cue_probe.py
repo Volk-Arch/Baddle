@@ -41,8 +41,13 @@ def rank01(x):
     r=np.empty(x.size); o=np.argsort(x,kind='stable'); r[o]=np.arange(x.size)
     return r/max(x.size-1,1)
 DY=8
+import os
 import sys
-RR=int(sys.argv[1]); SG=float(sys.argv[2])
+# ⊗ ДОВОДЫ БЫЛИ ОБЯЗАТЕЛЬНЫМИ И БЕЗ УМОЛЧАНИЙ — проба падала на `sys.argv[1]` у всякого, кто звал
+#   её без слов, то есть у прибора запускаемости в том числе. Ручки остались ручками, но у каждой
+#   есть значение: RR — радиус окна градиента, SG — шум диспаритета в пикселях (0 = чистая истина).
+RR = int(sys.argv[1]) if len(sys.argv) > 1 else int(os.environ.get("SC_RR", 2))
+SG = float(sys.argv[2]) if len(sys.argv) > 2 else float(os.environ.get("SC_SG", 0.0))
 L={k:[] for k in ("A","B","C","s","c")}
 for f in FRAMES:
     Z=np.asarray(dep[f],np.float32)[::SUB,::SUB]; S=np.asarray(sem[f])[::SUB,::SUB]

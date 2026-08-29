@@ -172,14 +172,20 @@ def main():
         s0, s1 = rt2.CORTICAL_VISUAL_SLOTS
         gaze_moved, drives, holds = 0, [], []
         # считаем сам гейт, а не догадываемся по числам ДО кадра: удержание меняется внутри тика
+        # ⊙ ГЕЙТ ПЕРЕЕХАЛ, А ВОПРОС ОСТАЛСЯ. Прежде «свободно ли поле» спрашивалось отдельной
+        #   функцией рантайма; теперь на это отвечает САМО ОСЕДАНИЕ: узел обязан побить сильнейшего
+        #   соперника — а им может быть и удерживаемая МЫСЛЬ, — и `_settled_won` сообщает, выиграл
+        #   ли кто-нибудь вообще. «Увидено, но не воспринято» есть разница между «поле осело» и
+        #   «поле не двинулось», и она теперь публикуется органом, а не гейтом поверх него.
         seen_gate = {"open": 0, "shut": 0}
-        _orig_gate = rt2._field_admits_settle
+        _bc = rt2.substrate.belief_core
+        _orig_settle = _bc._settle
 
-        def _counted():
-            ok = _orig_gate()
-            seen_gate["open" if ok else "shut"] += 1
-            return ok
-        rt2._field_admits_settle = _counted
+        def _counted(*a, **k):
+            out = _orig_settle(*a, **k)
+            seen_gate["open" if getattr(_bc, "_settled_won", True) else "shut"] += 1
+            return out
+        _bc._settle = _counted
         for j in range(k):
             if hold_it:                               # поле ДЕРЖИТ: согнать кору в один аттрактор
                 cr2 = rt2.substrate.cortical_resonator

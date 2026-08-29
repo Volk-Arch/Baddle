@@ -64,7 +64,9 @@ def main():
             tr = rt.feed_video_frame(w.render(), frame_right=w.render_right(),
                                      depth_law=w.depth_law(), dt=0.06)
             m = tr.get("motor") or {}
-            w.sway(float(m.get("sway", 0.0)))
+            # ⊗ Стойка головы (`sway`) снесена не за отсутствие слота, а за отсутствие ЧИТАТЕЛЯ
+            #   БАЗЫ: базу давала та же пара глаз, а стойку не читал ни один этаж. Кривизна руля
+            #   к ней отношения не имеет — этот гейт спрашивает ПОРЯДОК команды, а не разнос пары.
             st = float(m.get("steer", 0.0))
             w.step(0.06, steer=st, throttle=float(m.get("throttle", 0.0)))
             f = getattr(getattr(rt, "_video_stream", None), "_last_field", None)

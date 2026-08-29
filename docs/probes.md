@@ -8,7 +8,7 @@
 > **мёртвые ссылки** — читает имя, которого в дереве нет.
 
 
-**281** скриптов · с баром **135** · ездовых **16**, из них на даровой глубине **0** · с мёртвой ссылкой **22**
+**278** скриптов · с баром **134** · ездовых **15**, из них на даровой глубине **0** · с мёртвой ссылкой **20**
 
 
 | прибор | вопрос | бар | глубина | мёртвые ссылки |
@@ -41,7 +41,6 @@
 | `book_grounding_probe` | does the book-warmed substrate answer FROM the book, | — | — | — |
 | `book_sound_recall_probe` | ЧТО ЗВУК ДАЁТ RECALL КНИГИ — может ли фонетика вообще переставить хоть одну пару. | ✔ | — | — |
 | `cadence_probe` | question cadence under the NEW two consistency-lines (flow + causal), familiarity retired. | — | — | — |
-| `camera_presence_probe` | Verify camera presence — the third presence channel (beside chat + typing), earned HONESTLY. | ✔ | — | _sense_camera_presence |
 | `carla_body_sense_probe` | СУДЬЯ ЗНАКОВ ТЕЛЕСНЫХ КАНАЛОВ CARLA. Спрашивает МАНЁВРОМ, а не чтением. | — | — | — |
 | `carla_drive_capture` | a CONTINUOUS driven stream: retina frames ⊕ world position. | — | — | — |
 | `carla_drive_route_capture` | the same route, but DRIVEN. The one capture that has speed in it. | — | — | — |
@@ -117,7 +116,6 @@
 | `eye_probe` | СУДЬЯ НОВОГО ГЛАЗА — на его собственном этаже и за секунды. | — | — | — |
 | `felt_sense_probe` | Felt-sense probe — verify the slow 3-D interoceptive self-model. | — | — | — |
 | `felt_third_probe` | the «состояние» of (место ⊕ объект ⊕ состояние). Is there anything in it? | ✔ | — | — |
-| `field_corner_probe` | давится ли поле именно на УГЛАХ, и хватает ли ему окна. | — | ✔ | _last_field |
 | `field_occupancy_probe` | спрашивает ли узнавание, СВОБОДНО ЛИ ПОЛЕ, или считается всегда. | ✔ | — | _object_last_seen |
 | `field_relax_probe` | field_relax — ПОЛЕ, КОТОРОЕ РЕЛАКСИРУЕТ, ПРОТИВ ПОЛЯ, КОТОРОЕ ДЕТЕКТИРУЕТ. | — | — | — |
 | `fires_probe` | СКОЛЬКО РАЗ каждый тракт вождения сработал за заезд. | — | ✔ | _last_field |
@@ -223,7 +221,6 @@
 | `scene_runtime_probe` | the place memory as the RUNTIME actually runs it. | ✔ | — | — |
 | `schema_abstraction_probe` | EXPLORATORY (Igor 2026-06-22 reframe): is a THEME held not by | — | — | — |
 | `scout_pointed_probe` | scout is no longer a tonic urge-drive; it fires POINTED at a surfaced | ✔ | — | — |
-| `scout_storm_probe` | WHY does scout fire (near) every tick? Trace the two automatic paths. | — | — | — |
 | `seam_bind_probe` | ⭐ ГРАНИЦА НЕ ДЕТЕКТИРУЕТСЯ, А ЕСТЬ МЕСТО, ГДЕ НЕ СХОДЯТСЯ ДВЕ ПРИНАДЛЕЖНОСТИ  (08-20) | — | — | — |
 | `selective_axis_probe` | is a RELATION a resonance on a CHOSEN axis, absent from the whole-vector cosine? | ✔ | — | — |
 | `self_ingest` | скормить субстрату его СОБСТВЕННУЮ физику (docs/*.md) как | — | — | — |

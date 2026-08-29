@@ -2613,7 +2613,7 @@ class SensorsMixin:
             self._mark_user_activity()           # external one: a saccade scan-fixation is the eye
         #                                          moving (not the user), and a driven car POV /
         #                                          empty-room webcam are not either. Streaming
-        #                                          presence is PERSON-gated in _sense_camera_presence.
+        #                                          (the camera presence channel itself is gone).
         # Movement = surprise: the frame-to-frame phase change, read under the substrate's
         # precision, drives NE/ACh via the existing appraisal (active inference — the
         # DIFFERENCE between frames is the signal). No FramePredictor: the previous frame IS
