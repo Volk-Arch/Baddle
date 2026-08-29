@@ -96,7 +96,10 @@ class Stream:
         else:
             try:
                 _, _, _pre = self.rt._eye_frame(arr, right, wide)
-                prio = saccade_field(arr, prev=self._prio_prev, sight=_pre)
+                # ⊙ ЛАНДШАФТ ЕСТЬ ОСТАТОК СТОЯЧЕГО ПОЛЯ: манит то, чего предсказание не
+                #   объяснило. Пустому полю это тождественно прежней заметности.
+                prio = saccade_field(arr, sight=_pre,
+                                     field=getattr(self.rt, "_inner_eye", None))
                 self._prio_prev = _pre
                 st = getattr(self.rt, "_gaze_hold", None)
                 if st is None:

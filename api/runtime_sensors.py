@@ -2892,10 +2892,18 @@ class SensorsMixin:
         # ⊙ ОДИН ПРЯМОЙ ВЗГЛЯД НА КАДР, И ЕГО ЧИТАЮТ ОБА: саккадное поле берёт его энергию как свой
         # ландшафт, сведение берёт его же как ПРЕДСАККАДНУЮ ПЕРИФЕРИЮ. Прошлый взгляд держится
         # рядом — биение во времени и есть движение, второго органа для него не нужно.
-        _, _, _pre_sight = self._eye_frame(arr, frame_right, frame_wide)
+        _, _fr_scan, _pre_sight = self._eye_frame(arr, frame_right, frame_wide)
         fixations = saccade(arr, foveate, n_fixations=n_fixations,
                             prev=getattr(self, "_visual_field_prev", None), bias=bias, hold=_hold,
-                            gaze=gaze, sight=_pre_sight)
+                            gaze=gaze, sight=_pre_sight,
+                            # ⊙ ПОЛЕ ИДЁТ В СКАН: ландшафт есть его ОСТАТОК, и оно же впитывает
+                            #   каждую фиксацию через `foveate` ⇒ возвратное торможение выходит
+                            #   само, писать его рукой больше не нужно.
+                            field=getattr(self, "_inner_eye", None),
+                            # ⊙ РАЗЛОЖЕННЫЙ КАДР В СКАН: следующий взгляд читается ОТСЮДА, значит
+                            #   вид при нынешнем взгляде нужен на каждой фиксации, а взгляды по
+                            #   разложенному кадру ходят даром.
+                            frames_obj=_fr_scan)
         self._visual_field_prev = _pre_sight
         aH, aW = arr.shape[:2]                       # hold the scan's fixations (norm pos + foveal crop) so the
         self._last_fixations = [((f["pos"][0] / aW, f["pos"][1] / aH), f["foveal"])   # recall can MOSAIC them —
