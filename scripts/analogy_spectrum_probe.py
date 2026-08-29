@@ -1,6 +1,6 @@
 """analogy_spectrum_probe — does |FFT(ξ)| carry STRUCTURAL form (the analogy carrier)?
 
-Igor 2026-06-23. The offset T broke under tanh (analogy_transfer_probe). Next candidate for the wave-form
+Igor 2026-06-23. The offset T broke under tanh — a linear difference does not survive it. Next candidate for the wave-form
 carrier: the SPECTRUM |FFT(ξ)| of the phase pattern — amplitudes of modes, invariant to a phase SHIFT
 («same melody, other key»), so it doesn't suffer the tanh-additivity problem (we take magnitudes, not
 differences).

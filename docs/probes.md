@@ -8,7 +8,7 @@
 > **мёртвые ссылки** — читает имя, которого в дереве нет.
 
 
-**276** скриптов · с баром **133** · ездовых **15**, из них на даровой глубине **0** · с мёртвой ссылкой **20**
+**264** скриптов · с баром **133** · ездовых **15**, из них на даровой глубине **0** · с мёртвой ссылкой **20**
 
 
 | прибор | вопрос | бар | глубина | мёртвые ссылки |
@@ -23,10 +23,8 @@
 | `amygdala_probe` | is conditioning ALREADY there? «этот вид → больно» in one pairing. | ✔ | — | — |
 | `analogy_enrich_probe` | scale-invariant role match + does a RICH analogue feed the POOR target? | ✔ | — | — |
 | `analogy_gate_probe` | does the analogy channel fire only «когда неочевидно»? (engagement-ladder gate) | — | — | — |
-| `analogy_niche_probe` | how WIDE is the niche for analogy? (probe-first before building it) | — | — | — |
 | `analogy_rolefiller_probe` | does FHRR carry relational analogy through EXPLICIT roles? (VSA role-filler) | — | — | — |
 | `analogy_spectrum_probe` | does /FFT(ξ)/ carry STRUCTURAL form (the analogy carrier)? | — | — | — |
-| `analogy_transfer_probe` | does the FHRR phase carry a RELATIONAL offset T? (probe-first for analogy) | — | — | — |
 | `arousal_probe` | Arousal honesty — NE is a reverting tonic level, not a self-noise random walk. | ✔ | — | — |
 | `belief_capacity_probe` | how many nodes does BeliefCore hold before attractors interfere? Capacity vs N. | — | — | — |
 | `belief_causal_probe` | п.2 (Igor 2026-06-17): a statement should have a CAUSE (почему) and an EFFECT | — | — | — |
@@ -52,7 +50,6 @@
 | `category_vs_scene_probe` | is-a (category) vs co-occurrence (scene): does an animal leak into «лес»? | ✔ | — | — |
 | `causal_chat_probe` | Узел 2: почему «причинно»-блок молчит в chat, хотя causal_completion работает в изоляции? | — | — | — |
 | `causal_edges_probe` | Узел 2: откуда брать СИЛЬНЫЕ причинные рёбра? followed_by (порядок текста) зашумлён не-причинными | — | — | — |
-| `causal_seed_debug` | DEBUG: почему _clean для «отлив» берёт не тот seed (causal_wave_chain дал луны+светоросль, а | — | — | — |
 | `causal_speed_probe` | Почему causal seed (centre_word) замедлил ходы (57→186s) на co-occ из книг? | — | — | — |
 | `causal_topo_probe` | Идея Игоря (2026-06-26): причинность через ТОПОЛОГИЮ — asym-направленность co-occ + salience (отсечь | — | — | — |
 | `causal_twolevel_probe` | Идея Игоря (2026-06-26): ДВА уровня звезды — внутри предложения (слова→роли) и МЕЖДУ предложениями | — | — | — |
@@ -64,8 +61,6 @@
 | `city_throttle_probe` | ЧЕМ ЖИВЁТ ПЕДАЛЬ: абсолютом или разностью. | ✔ | ✔ | _last_field, _sf, pedal, v_open |
 | `clinical_probe` | Clinical-perturbation probe — psychiatric regimes EMERGE from substrate dynamics. | ✔ | — | — |
 | `coch_defer_probe` | VERIFY сдвиг coch: ингест ответа БЫСТРЫЙ (coch deferred), досчёт В ПОКОЕ заполняет two-pathway. | — | — | — |
-| `coch_profile` | Блокер #2: ЧЕМ дорог coch-encode (`_cortical_text_adapter.encode`)? Вчера: 2-17с/предложение по ДЛИНЕ | — | — | — |
-| `cochlear_meaning_probe` | Does the cochlear front carry MEANING — or only «higher/lower tone»? (Igor 2026-07-14) | — | — | — |
 | `code_census` | ЧЕМ ЗАНЯТ КОД: сколько в нём физики, а сколько всего остального. | — | — | — |
 | `code_map` | Generate a code map from module docstrings + top-level defs. | — | — | — |
 | `coherence_signal_probe` | which signal is a clean «does this input FIT» (coherence), independent | — | — | — |
@@ -107,7 +102,6 @@
 | `efference_probe` | ЭФФЕРЕНТНАЯ КОПИЯ — предсказание вместо подавления. | — | — | — |
 | `ego_cluster_probe` | can a word's CONTEXTS be split cheaply from its ego-net? (context-role design) | — | — | — |
 | `ego_embedding_probe` | does the metric zoo collapse into ONE ego-vector? (Igor's litmus) | — | — | — |
-| `emergent_question_demo` | watch a YOUNG substrate ask its own questions through a real dialogue. | — | — | — |
 | `engine_sound_probe` | Verify the engine-sound feedback loop is BIOLOGICALLY QUIET (Igor 2026-07-12: build it, but | ✔ | — | — |
 | `episode_bind_probe` | §4 of the vision pipeline: does (place ⊕ object) become an EPISODE that | ✔ | — | — |
 | `epistemic_probe` | Epistemic probe — DA tracks information GAIN (reducible uncertainty), and | ✔ | — | — |
@@ -136,12 +130,10 @@
 | `identity_imprint_probe` | identity_imprint probe — the substrate FEELS its name, not just reads it in the prompt. | ✔ | — | — |
 | `ingest_book` | feed a real fb2 book into the wave via /api/book/feed. | ✔ | — | — |
 | `ingest_speed_probe` | A/B инструментированный: present паузит дрейф-в-ингесте? (числа, не зашумлённое время) | — | — | — |
-| `ladder_wire_probe` | WHERE does ladder step-4 (role-cluster) sit in the LIVE gap path? (litmus before wiring) | — | — | — |
 | `landmark_probe` | a landmark is an object AT a place, and attention is what decides which object. | ✔ | — | _cortical_visual_adapter |
 | `learned_hearing_probe` | Does the substrate LEARN to hear — and does the teacher fall silent? (Igor 2026-07-14, п.2) | ✔ | — | — |
 | `listen_reply_probe` | Listen-reply probe — «слушает, копит реколлы, отвечает накопившимся». | ✔ | — | — |
 | `live_drive_talk_probe` | ЖИВОЙ заезд под новым взглядом, и держит ли субстрат сцену, пока «говорит». | — | — | _last_field |
-| `live_role_probe` | does a role-hub form in the LIVE path (sentences), not hand-planted words? | — | — | — |
 | `live_topology_probe` | does a node's topological ROLE compute from the LIVE ingest path? (slice-1 validation) | — | — | — |
 | `live_working_memory_probe` | the held portrait through the LIVE path (chat → accrete, WAVE-native fray). | ✔ | — | — |
 | `living_dialogue` | full live run: the substrate's VOICE + its INNER voice in the pauses. | — | — | — |
@@ -156,9 +148,6 @@
 | `object_chunk_probe` | УЗНАЁТСЯ ЛИ ВЕЩЬ С ДРУГОГО РАКУРСА, И ЧТО ЭТОМУ МЕШАЕТ. | ✔ | — | — |
 | `object_consequence_probe` | an object carries a CONSEQUENCE, not only a name (красный → стоп), and it | ✔ | — | — |
 | `object_identity_drive_probe` | self-learned object identity, re-measured on a REAL DRIVE where | ✔ | — | — |
-| `object_map_check` | the NUMBER behind the picture: does REAL depth make looks from DIFFERENT headings | — | — | — |
-| `object_map_probe` | does an object become ONE thing across viewpoints when placed by POSITION? | — | — | — |
-| `object_map_viz` | LOOK at the world-object map: do depth+gaze+ego place objects onto building facades | — | — | — |
 | `object_seen_probe` | object_seen — ЭТАЛОН СПРАШИВАЕТ ТОЛЬКО ТО, ЧТО ГЛАЗ МОЖЕТ ВИДЕТЬ, и глубина СВОЯ. | — | — | _object_last_seen |
 | `oddball_probe` | Oddball — the substrate's prediction-error response, the P300/MMN analog (Igor 2026-07-14). | ✔ | — | — |
 | `open_question_probe` | Open-question probe — does a GAP surface from the WAVE (not the LLM)? | ✔ | — | — |
@@ -272,7 +261,6 @@
 | `vestibular_probe` | СУДЬЯ ВЕСТИБУЛЯРНОГО ВХОДА — несёт ли он ЖИВУЮ величину, которой в поле ещё нет. | — | — | — |
 | `video_bus_probe` | video_bus — ШИНА или ФУНКЦИЯ? Замер ДО правки, с правом убить гипотезу. | ✔ | ✔ | — |
 | `vigor_probe` | есть ли у субстрата величина «насколько сейчас стоит стараться». | — | ✔ | _last_field, v_open |
-| `vision_binding_probe` | does the cortex BIND a visual channel to a semantic one? | — | — | — |
 | `vision_grounding_probe` | does a cluster of VIEWS become ONE generative attractor that | ✔ | — | — |
 | `vision_loop_probe` | does a recognised object LIGHT its concept's meaning (the closed loop)? | ✔ | — | — |
 | `vision_pose_probe` | is POSE an invertible, TRANSFERABLE phase transform the substrate | ✔ | — | — |

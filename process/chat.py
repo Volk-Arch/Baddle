@@ -536,7 +536,7 @@ def execute(
             # isn't crowded out by nothing). `_engages_via_role` returns the cluster ONLY when no node stood out
             # AND the background resonance beats the substrate's own typical — else None (settled / truly
             # orphan → question, step 5). Appended AFTER the cortex slice (line above) so the analogue reaches
-            # only deliberate S2 reasoning, not the cortical form channel. Probe: ladder_wire_probe.
+            # only deliberate S2 reasoning, not the cortical form channel.
             # ⊗ СТОРОЖ СНЯТ 08-10: и `_engages_via_role`, и всё, что он трогает, — НАШЕ. Достигнут
             # на чате, не сработал ни разу; поломка ступени лестницы обязана падать, а не исчезать.
             from process.open_question import _engages_via_role

@@ -40,8 +40,8 @@ from dialogue_regression import DIALOGUE  # noqa: E402
 
 TRACTS = ("drive", "chat", "night", "tasks", "day", "idle", "ui", "book", "hearing")
 
-#: ⊙ КНИГА берётся ЭТАЛОННАЯ, а не сочинённая: `docs/etalon/world_meori.md` уже кормит шесть проб
-#: (`analogy_niche` · `causal_chat` · `causal_seed_debug` · …). Свой текст был бы вторым корпусом.
+#: ⊙ КНИГА берётся ЭТАЛОННАЯ, а не сочинённая: `docs/etalon/world_meori.md` уже кормит и другие
+#: пробы, и царь-прогон. Свой текст был бы вторым корпусом об одном и том же.
 _BOOK = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                      "docs", "etalon", "world_meori.md")
 

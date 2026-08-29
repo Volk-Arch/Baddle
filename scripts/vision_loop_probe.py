@@ -4,7 +4,7 @@ Igor: «если визуал аттрактирует кошку — сразу
 The probe asks WHERE the loop must close. Two routes:
 
   [1] EMERGENT — the raw visual phase is written to the cortical slot and cross-time STDP binds
-      it to the co-active semantics (vision_binding_probe proved this for a FIXED pattern). But a
+      it to the co-active semantics — established separately for a FIXED pattern. But a
       real object DRIFTS — pose changes the Gabor phase frame to frame — so the bound pattern
       smears. Train on drifting poses, then test visual-only: does it still pull its meaning?
 
