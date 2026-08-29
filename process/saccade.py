@@ -83,10 +83,20 @@ def saccade_field(frame: np.ndarray, prev: "object | None" = None,
     pred = 0.0
     if field is not None and getattr(field, "n", 0) and getattr(field, "V", None) is not None             and field.V.shape == z.shape:
         pred = field.predict((float(back[0]), float(back[1])))
+    seen = np.asarray(s_now.seen, dtype=bool)
     sal = np.abs(z - pred).sum(axis=2)
-    sal = np.where(np.asarray(s_now.seen, dtype=bool), sal, 0.0)    # чего глаз не видит — не манит
-    lo, hi = float(sal.min()), float(sal.max())
-    return (sal - lo) / (hi - lo) if hi > lo else np.zeros_like(sal)
+    sal = np.where(seen, sal, 0.0)                                  # чего глаз не видит — не манит
+    # ⭐⭐⭐⭐ ЛАНДШАФТ БЕЗРАЗМЕРЕН СВОЕЙ ЖЕ ЭНЕРГИЕЙ, А НЕ СВОИМ РАЗМАХОМ. Здесь стояла нормировка
+    # `(sal − min)/(max − min)`, и она делала две вредные вещи разом: во-первых, ВЫБРАСЫВАЛА
+    # АБСОЛЮТНУЮ ВЕЛИЧИНУ «сколько мира ещё не объяснено» — два мига становились несравнимы, и
+    # спросить у скана, богата ли сцена, было нечем; во-вторых, это скрытая ПОДСТРОЙКА УСИЛЕНИЯ на
+    # каждый кадр: пустая сцена и полная растягивались к одному размаху, то есть шум и сигнал
+    # получали одинаковый голос.
+    # ⊙ Верная единица у величины уже есть — СОБСТВЕННАЯ ЭНЕРГИЯ ВИДА: остаток и энергия суть одно
+    #   и то же в модулях мод, и их отношение отвечает на вопрос «какая ДОЛЯ увиденного ещё не
+    #   объяснена». Оно безразмерно, сравнимо между мигами и не выбирает никакого числа.
+    e = float(np.abs(z).sum(axis=2)[seen].mean()) if seen.any() else 0.0
+    return sal / e if e > 1e-12 else np.zeros_like(sal)
 
 
 def fovea_radius(shape, law) -> float:
