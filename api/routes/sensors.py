@@ -583,6 +583,22 @@ def api_sim_drive_start():
         if not data.get("restart"):
             return jsonify({"ok": True, "already_running": True})
         existing.stop()
+    # ⊙⊙ ЗАПИСЬ — ТАКОЙ ЖЕ ИСТОЧНИК, КАК СИМУЛЯТОР, И ВХОДИТ ТЕМ ЖЕ МАРШРУТОМ. Органу не дано
+    #    знать, откуда пришла пара, поэтому и здесь это не отдельный маршрут, а ИСТОЧНИК: тот же
+    #    старт, тот же стоп, тот же `state`. Запись без правого кадра отказывает ГРОМКО — причина
+    #    уходит наружу текстом, а не превращается в тихо покалеченный тракт.
+    if data.get("source") == "record":
+        from process.drive_runner import ReplayRun
+        try:
+            run = ReplayRun(rt, name=data.get("record"),
+                            frame_dt=float(data.get("frame_dt", 0.18) or 0.18),
+                            loop=bool(data.get("loop", True)),
+                            n=data.get("n"))
+        except (FileNotFoundError, ValueError) as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        rt._drive_run = run
+        run.start()
+        return jsonify({"ok": True, "mode": "replay", "record": run.name, "n": run.rec.n})
     _thin = data.get("thin_dt", 0.06)          # fast-thin steering cadence; 0/null → single-cadence
     _eng = data.get("engine")
     world_kw = {"lights": data.get("lights"),

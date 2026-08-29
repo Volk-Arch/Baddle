@@ -491,11 +491,11 @@ function _updateMotorGauges(wheel, throttle, speed) {
 
 // ── SERVER drive — the world↔substrate loop lives in the SERVER process (process/drive_runner);
 // the browser is a VIEWER: poll /api/sim/drive/state ~4Гц, draw the POV png + fovea ring, feed the
-// gauges + lap telemetry, and reuse the local sim's drawMap for the track dot (same Sochi outline).
-// No frames cross HTTP in the control loop — the audit measured that transport stole ~390ms of every
-// 503ms browser-driven frame. sim_drive.js stays only as the MAP renderer + the track editor's
-// curvature maths — the substrate is always the driver (no human keys). `opts.trackPts` = a drawn
-// track (canvas points) → curvature samples for the server + the map outline; else the built-in circuit.
+// gauges. No frames cross HTTP in the control loop — the audit measured that transport stole ~390ms
+// of every 503ms browser-driven frame.
+// ⊗ БРАУЗЕРНОГО БЛИЗНЕЦА БОЛЬШЕ НЕТ. Он кормил МОНО-кадры и вёлся человеком с клавиатуры — то есть
+//   не проходил ни контракт пары, ни «субстрат едет сам», — а рисованная им трасса уезжала на
+//   сервер доводом, которого сервер не читает. Водит всегда субстрат.
 const srvState = { on: false, pollId: null, fovea: null };
 // The drive VIEW is a viewer's cost: 30fps POV + field + state polling. Pull frames ONLY while the
 // user is actually looking at the «Действия» tab (and the page is visible) — off-tab it idles, so a
@@ -539,18 +539,18 @@ async function startServerDrive(opts) {
   //    галочка, гасящая правый кадр, есть выключатель у ОРГАНА — она молча убивала дальность
   //    и сведение. Город же был настройкой МИРА, а не режимом субстрата.
   const status = document.getElementById('cam-status');
-  // a drawn track → curvature samples (reuse the sim's own setTrack maths) + the map outline; the
-  // server's DriveWorld drives these curvatures, the map shows the same drawn ring.
-  let track = null;
   const carla = !!(document.getElementById('sim-carla') || {}).checked;  // мир = CARLA за тем же кольцом
   try {
     const r = await fetch('/api/sim/drive/start', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ realtime: true, city, eyes, restart: true, track: track || undefined,
-                             lights: lights || undefined,
+      body: JSON.stringify({ realtime: true, restart: true,
+                             source: opts.source || undefined,   // 'record' → прокрутить запись
                              engine: carla ? 'carla10' : undefined }),  // UE5 (0.10) — тело города
     });
-    if (!(await r.json()).ok) throw new Error('сервер не стартовал');
+    const j = await r.json();
+    // ⊙ ПРИЧИНА ОТКАЗА ПОКАЗЫВАЕТСЯ. Запись без пары сервер отвергает и присылает текст — молча
+    //   ничего не запустить значило бы повторить тот самый класс, ради которого отказ и заведён.
+    if (!j.ok) throw new Error(j.error || 'сервер не стартовал');
   } catch (e) {
     if (status) status.textContent = 'не запустился: ' + e.message;
     return;
@@ -769,6 +769,15 @@ const camToggleBtn = document.getElementById('cam-toggle');
 if (camToggleBtn) camToggleBtn.addEventListener('click', () => { camState.running ? stopCamera() : startCamera(); });
 const srvDriveBtn = document.getElementById('srv-drive-btn');
 if (srvDriveBtn) srvDriveBtn.addEventListener('click', () => { srvState.on ? stopServerDrive() : startServerDrive(); });
+// ⊙⊙ ЗАПИСЬ — ТОТ ЖЕ ИСТОЧНИК, ЧТО СИМУЛЯТОР, И ВХОДИТ ТЕМ ЖЕ ПУТ�ём: тот же старт, тот же опрос,
+//    тот же показ. Разница только в том, откуда взялась ПАРА кадров, а органу это не дано знать.
+//    Запись без правого кадра сервер отвергает, и причину он присылает текстом — её и показываем,
+//    вместо того чтобы молча ничего не запустить.
+const srvReplayBtn = document.getElementById('srv-replay-btn');
+if (srvReplayBtn) srvReplayBtn.addEventListener('click', () => {
+  if (srvState.on) { stopServerDrive(); return; }
+  startServerDrive({ source: 'record' });
+});
 // depth is the world's own geometry now, fed on every frame — no stereo toggle (the rendered pair was noise).
 const simRecallCb = document.getElementById('sim-recall');   // «о чём думает» mosaic is costly — off by default now
 if (simRecallCb) camState.showRecall = simRecallCb.checked;  // honour the checkbox on LOAD (change fires only on toggle)
@@ -805,81 +814,6 @@ if (camPreviewEl) {
   });
 }
 
-// ── Track editor — draw a top-down outline, the substrate drives the track you drew ──
-(function () {
-  const ed = document.getElementById('track-editor');
-  if (!ed) return;
-  const ectx = ed.getContext('2d');
-  let pts = [], drawing = false, lights = [], lightMode = false;   // lights: [{frac 0..1, color}]
-  function lightXY(L) { const i = Math.min(pts.length - 1, Math.floor(L.frac * pts.length)); return pts[i]; }   // where a light sits on the path
-  function redraw() {
-    ectx.clearRect(0, 0, ed.width, ed.height);
-    if (!pts.length) { ectx.fillStyle = '#5a5a62'; ectx.font = '12px sans-serif'; ectx.fillText('зажми и веди — нарисуй трассу', 14, ed.height / 2); return; }
-    ectx.strokeStyle = '#46e08a'; ectx.lineWidth = 3; ectx.lineJoin = 'round'; ectx.lineCap = 'round';
-    ectx.beginPath();
-    pts.forEach((p, i) => i ? ectx.lineTo(p[0], p[1]) : ectx.moveTo(p[0], p[1]));
-    if (pts.length > 8 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 10) ectx.closePath();  // closed loop
-    ectx.stroke();
-    ectx.fillStyle = '#85B7EB'; ectx.beginPath(); ectx.arc(pts[0][0], pts[0][1], 4, 0, 7); ectx.fill();  // start
-    lights.forEach((L) => { const xy = lightXY(L); if (!xy) return; ectx.fillStyle = L.color === 'red' ? '#ee2f2f' : '#33e047'; ectx.beginPath(); ectx.arc(xy[0], xy[1], 6, 0, 7); ectx.fill(); ectx.strokeStyle = '#0a0a0c'; ectx.lineWidth = 1.5; ectx.stroke(); });
-  }
-  function pos(e) { const r = ed.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
-  ed.addEventListener('pointerdown', (e) => {
-    const p = pos(e);
-    if (lightMode) {                                // place / cycle a traffic light on the nearest track point
-      if (pts.length < 4) return;
-      let hit = -1; lights.forEach((L, i) => { const xy = lightXY(L); if (xy && Math.hypot(xy[0] - p[0], xy[1] - p[1]) < 12) hit = i; });
-      if (hit >= 0) { if (lights[hit].color === 'red') lights[hit].color = 'green'; else lights.splice(hit, 1); }  // red → green → gone
-      else { let bi = 0, bd = 1e9; pts.forEach((q, i) => { const d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d < bd) { bd = d; bi = i; } }); lights.push({ frac: bi / pts.length, color: 'red' }); }
-      redraw(); return;
-    }
-    drawing = true; pts = [pos(e)]; lights = []; redraw(); ed.setPointerCapture(e.pointerId);   // a new stroke clears old lights
-  });
-  ed.addEventListener('pointermove', (e) => { if (!drawing) return; const p = pos(e); if (!pts.length || Math.hypot(p[0] - pts[pts.length - 1][0], p[1] - pts[pts.length - 1][1]) > 4) { pts.push(p); redraw(); } });
-  window.addEventListener('pointerup', () => { drawing = false; });
-  function alignTrack(p) {                        // «выравнивание» like a photo editor: smooth the shaky hand-drawn
-    if (p.length < 4) return p;                   // stroke AND close the loop (a track is a circuit), then re-smooth the join
-    const smooth = (arr, win, wrap) => arr.map((_, i) => {
-      let x = 0, y = 0, c = 0;
-      for (let k = -win; k <= win; k++) { const j = wrap ? (i + k + arr.length) % arr.length : i + k; if (j >= 0 && j < arr.length) { x += arr[j][0]; y += arr[j][1]; c++; } }
-      return [x / c, y / c];
-    });
-    let sm = smooth(p, 2, false);                  // GENTLE — tame the hand-jitter, keep the actual corners (Igor: «повороты урежутся»)
-    const last = sm[sm.length - 1], first = sm[0];
-    const n = Math.max(2, Math.round(Math.hypot(first[0] - last[0], first[1] - last[1]) / 6));
-    for (let i = 1; i < n; i++) { const t = i / n; sm.push([last[0] + (first[0] - last[0]) * t, last[1] + (first[1] - last[1]) * t]); }
-    sm.push(first.slice());                         // explicitly CLOSE the loop (start = end)
-    return smooth(sm, 2, true);                     // gentle wrap-smooth so the closing join is seamless
-  }
-  function applyTrack(points) {
-    if (!points || points.length < 4) { const s = document.getElementById('cam-status'); if (s) s.textContent = 'нарисуй трассу — зажми и веди по полю'; return; }
-    const aligned = alignTrack(points);
-    pts = aligned; redraw();                        // show the ALIGNED (smoothed + closed) track back to the user
-    // the SUBSTRATE drives the drawn track on the server — startServerDrive sends the curvature + your lights
-    startServerDrive({ trackPts: aligned, lights: lights.map((L) => ({ frac: L.frac, color: L.color })) });
-    const st = document.getElementById('cam-status'); if (st) st.textContent = 'поехали по твоей трассе ✓';
-  }
-  const cl = document.getElementById('track-clear'); if (cl) cl.addEventListener('click', () => { pts = []; lights = []; redraw(); });
-  const ap = document.getElementById('track-apply'); if (ap) ap.addEventListener('click', () => applyTrack(pts));
-  const df = document.getElementById('track-default'); if (df) df.addEventListener('click', () => { pts = []; lights = []; redraw(); if (srvState.on) startServerDrive(); });   // back to the built-in circuit
-  const lt = document.getElementById('track-light'); if (lt) lt.addEventListener('click', () => { lightMode = !lightMode; lt.classList.toggle('primary', lightMode); lt.textContent = lightMode ? '💡 режим светофора ✓' : '💡 ставить светофор'; const s = document.getElementById('cam-status'); if (s && lightMode) s.textContent = 'клик по трассе ставит светофор (клик по нему: цвет / убрать)'; });
-  function savedTracks() { try { return JSON.parse(localStorage.getItem('baddle_tracks') || '{}'); } catch (e) { return {}; } }
-  function renderSaved() {
-    const host = document.getElementById('track-saved'); if (!host) return; host.innerHTML = '';
-    const t = savedTracks();
-    Object.keys(t).forEach((name) => {
-      const b = document.createElement('button'); b.type = 'button'; b.className = 'drive-btn'; b.style.fontSize = '12px'; b.textContent = '▸ ' + name;
-      b.addEventListener('click', () => { const d = t[name]; pts = Array.isArray(d) ? d : (d.pts || []); lights = Array.isArray(d) ? [] : (d.lights || []); redraw(); applyTrack(pts); });
-      host.appendChild(b);
-    });
-  }
-  const sv = document.getElementById('track-save'); if (sv) sv.addEventListener('click', () => {
-    if (pts.length < 4) return;
-    const name = prompt('Название трассы:', 'моя трасса'); if (!name) return;
-    const t = savedTracks(); t[name] = { pts, lights }; localStorage.setItem('baddle_tracks', JSON.stringify(t)); renderSaved();
-  });
-  redraw(); renderSaved();
-})();
 
 // ── Push-to-talk — speak WORDS to baddle (vosk transcribes → grounded reply) ──
 //

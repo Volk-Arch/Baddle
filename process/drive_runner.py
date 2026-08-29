@@ -580,3 +580,88 @@ class FreeRun(_RunBase):
         if meta is not None:
             out["telemetry"] = self.ring.telemetry(meta)
         return out
+
+
+class ReplayRun(_RunBase):
+    """ЗАПИСЬ КАК ИСТОЧНИК — та же пара, что у симулятора, только снятая заранее.
+
+    ⊙⊙ ИСТОЧНИК ЕСТЬ РЕАЛИЗАЦИЯ ОДНОГО КОНТРАКТА, А НЕ ОТДЕЛЬНЫЙ ВИД ВХОДА. Вход глаза — ДВА
+    кадра; откуда они пришли (симулятор, стереокамера, запись), органу знать не нужно и не дано.
+    Поэтому здесь нет ни одного своего решения о том, ЧЕМ кормить: всё берётся у самой записи
+    (`Recording.feed_kwargs`), которая уже выбирает пару, широкий кадр и закон источника.
+
+    ⊗⊗ И ОТКАЗ ГРОМКИЙ, А НЕ ТИХИЙ. Запись без правого кадра источником НЕ ЯВЛЯЕТСЯ: у глаза без
+    пары умирают ровно два чтения — дальность (`nan`) и сведение (ноль), — а личность, слот,
+    заметность и цвет продолжают работать, то есть моно НЕ ВЫГЛЯДИТ сломанным. Молча принять такую
+    запись значило бы отдать наружу тихо покалеченный тракт. Поэтому — исключение при старте.
+    """
+
+    def __init__(self, rt, name: "str | None" = None, frame_dt: float = 0.18,
+                 loop: bool = True, n: "int | None" = None):
+        self._init_readout(rt)
+        from utils.recording import open_set
+        self.name = name or "carla_full"
+        self.rec = open_set(self.name, n)
+        if self.rec is None:
+            raise FileNotFoundError(f"записи «{self.name}» нет в media/")
+        if not self.rec.has_right:
+            raise ValueError(f"запись «{self.name}» БЕЗ ПАРЫ — источником не является: "
+                             "вход глаза есть два кадра, без правого нет ни дальности, ни сведения")
+        self.frame_dt = float(frame_dt)
+        self.loop = bool(loop)
+        self.i = 0
+
+    def _retina_h(self) -> int:
+        return int(self.rec.frame(0).shape[0])
+
+    def start(self) -> None:
+        self.stop_event.clear()
+        self.thread = threading.Thread(target=self._loop, daemon=True)
+        self.thread.start()
+        threading.Thread(target=_pov_sidecar, args=(self,), daemon=True).start()
+
+    def stop(self, join_timeout: float = 3.0) -> None:
+        self.stop_event.set()
+        if self.thread is not None:
+            self.thread.join(timeout=join_timeout)
+
+    def _loop(self) -> None:
+        try:
+            while not self.stop_event.is_set():
+                if self.i >= self.rec.n:
+                    if not self.loop:
+                        break
+                    self.i = 0
+                t0 = time.time()
+                # ⊙ ВЫБОР «ЧЕМ КОРМИТЬ» ПРИНАДЛЕЖИТ ЗАПИСИ. `gift_depth` — её собственное
+                #   свидетельство о том, что даровой глубины она НЕ даёт; в тракт он не идёт.
+                fk = {k: v for k, v in self.rec.feed_kwargs(self.i).items() if k != "gift_depth"}
+                frame = self.rec.frame(self.i)
+                tr = self.rt.feed_video_frame(
+                    frame, frame_right=fk.get("frame_right"), depth_law=fk.get("law"),
+                    frame_wide=fk.get("frame_wide"), wide_law=fk.get("wide_law"),
+                    dt=self.frame_dt)
+                m = tr.get("motor") or {}
+                if m:
+                    self.motor = {"steer": float(m.get("steer", 0.0)),
+                                  "throttle": float(m.get("throttle", 0.0))}
+                self.last_frame = frame
+                self._frame_seq += 1
+                self.frames += 1
+                self.sim_time += self.frame_dt
+                self.i += 1
+                dt = time.time() - t0
+                self.proc_ema = dt if self.proc_ema is None else 0.9 * self.proc_ema + 0.1 * dt
+                if not tr.get("thin"):
+                    self.proc_thick_ema = (dt if self.proc_thick_ema is None
+                                           else 0.9 * self.proc_thick_ema + 0.1 * dt)
+                time.sleep(max(0.0, self.frame_dt - dt))
+        except Exception as e:                              # ⊙ причина уходит НАРУЖУ, а не в лог
+            self.error = f"{type(e).__name__}: {e}"
+
+    def state(self, with_pov: bool = True) -> dict:
+        out = self._state_common(with_pov)
+        out.update({"mode": "replay", "engine": "recording", "record": self.name,
+                    "frame_dt": self.frame_dt, "i": self.i, "n": self.rec.n,
+                    "loop": self.loop, "eyes": True})
+        return out

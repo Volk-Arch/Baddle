@@ -553,6 +553,7 @@
         <div class="act-panel" data-act="drive">
           <div class="drive-controls">
             <button id="srv-drive-btn" type="button" class="drive-btn primary" title="субстрат едет сам — петля мир↔субстрат живёт в процессе сервера; браузер смотрит">🏎 поехать</button>
+            <button id="srv-replay-btn" type="button" class="drive-btn" title="прокрутить снятую запись: та же ПАРА кадров, что даёт симулятор, только снятая заранее. Органу не дано знать, откуда пришли кадры — источник есть реализация одного контракта">⏵ запись</button>
             <label class="drive-chk" title="мир = CARLA (UE5 0.10, Town10HD): нужен запущенный Carla2\CarlaUnreal.exe -carla-rpc-port=2000; тот же субстрат, те же волны — другой мир за тем же кольцом"><input type="checkbox" id="sim-carla"> 🏙 CARLA</label>
           </div>
           <div id="cam-motor" class="drive-gauges" style="display:none;">
@@ -1622,7 +1623,6 @@
 <script src="/static/goals-modes.js"></script>
 <script src="/static/settings.js"></script>
 <script src="/static/wave-search.js"></script>
-<script src="/static/sim_drive.js"></script>
 <script src="/static/radio.js"></script>
 <script src="/static/interaction.js"></script>
 <script src="/static/thread.js"></script>
