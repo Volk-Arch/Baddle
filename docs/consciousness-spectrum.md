@@ -63,8 +63,7 @@
 
 - **Есть структурно:** arousal, awareness, qualia, self-model, субъективное время,
   autonoetic-провенанс, внутренняя жизнь, **внимание/фокус, мета-когниция, нарратив**.
-  Прогон ([tsar-dialogue.md](tsar-dialogue.md)) + живой чек
-  ([scripts/consciousness_probe.py](../scripts/consciousness_probe.py)) показывают их
+  Прогон ([tsar-dialogue.md](tsar-dialogue.md)) + живой чек показывают их
   вживую; vitals P9 / P10 / P11 / P13 / P14 сторожат детерминантно.
 - **Мета и нарратив — теперь СТРУКТУРНЫ (не только в словах):** форма мышления из
   `thought_form` / `self_distance` (тег `[размышляю]` программно, не LLM-нарратор), нарратив
@@ -149,7 +148,7 @@ self-prediction (mean-reversion → self-RPE); delayed `self_distance` — от�
 Лестница само-сравнения (мета ↔ ретроспекция), фокус-ось + петли, форма на hero, проактивный
 голос, внутренний голос — РЕАЛИЗОВАНЫ (roadmap закрыт 2026-; остаточная полировка —
 `planning/roadmap.md` § UI/полировка сознания).
-Живой чек всех компонентов: [../scripts/consciousness_probe.py](../scripts/consciousness_probe.py).
+Живой чек всех компонентов: отдельная проба.
 
 См. [baddle-position-paper.md](baddle-position-paper.ru.md) §7 — falsifiable-предсказания
 по этим компонентам; [tsar-dialogue.md](tsar-dialogue.md) — они же вживую в диалоге.
