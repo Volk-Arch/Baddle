@@ -238,7 +238,15 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
             feats = res[2] if len(res) > 2 else None      # foveate may return cached features
         except Exception:
             concept, score, feats = None, 0.0, None
-        fixations.append({"pos": (int(px), int(py)), "concept": concept,
+        # ⭐⭐⭐ АКТ ПУБЛИКУЕТСЯ, А НЕ ПЕРЕ-ВЫВОДИТСЯ. Скан уже держит взгляд в радианах
+        # (`g_rad`) — и до сих пор всякий потребитель добывал его обратно из ОКРУГЛЁННЫХ пикселей
+        # `pos`, то есть выводил собственный вход и терял на округлении (`feed_visual_field` для
+        # моторного слота · `object_chunk_probe` для кода вещи). Вещи он нужен целиком: привязка
+        # вида к акту (`adapters/bound_thing`) живёт в тех же радианах, что и `look(gaze=…)`.
+        # ⊙ НУЛЕВАЯ ФИКСАЦИЯ — УНАСЛЕДОВАННЫЙ ВЗГЛЯД, ВЫБОРА В НЕЙ НЕТ: глаз смотрит оттуда, где
+        # стоял. Выбор начинается с первой, и отсчёт ВЕЩИ начинается там же.
+        fixations.append({"pos": (int(px), int(py)), "act": (float(g_rad[0]), float(g_rad[1])),
+                          "concept": concept,
                           "score": float(score), "foveal": crop, "features": feats})
         if not _chooses or k + 1 >= max(1, n_fixations):
             break
