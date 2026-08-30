@@ -322,15 +322,6 @@ class CorticalResonator:
             return 0.0
         return float(np.abs(np.exp(1j * self.phases[mask]).mean()))
 
-    def relation_strength(self) -> dict:
-        """Holography signal: ||W|| показывает накопленную связность."""
-        return {
-            "W_in_norm": float(np.linalg.norm(self.W_in)),
-            "W_internal_norm": float(np.linalg.norm(self.W_internal)),
-            "W_in_max": float(np.abs(self.W_in).max()),
-            "W_internal_max": float(np.abs(self.W_internal).max()),
-        }
-
     # ── Persistence ──────────────────────────────────────────────────────
 
     def to_dict(self) -> dict:

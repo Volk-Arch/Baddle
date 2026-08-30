@@ -115,10 +115,6 @@ class TextEncoder(_GraphEmbedder):
             TextEncoder._CACHED_MODELS[self.model_name] = cached
         return cached
 
-    def _ensure_model(self) -> None:
-        """Force-load model (back-compat; property does it lazily anyway)."""
-        _ = self._model
-
     def encode(self, text: str) -> np.ndarray:
         """Text → embedding (numpy 1D float). Cached (frozen weights)."""
         hit = self._cache.get(text)
@@ -160,9 +156,6 @@ class CharTextEncoder(_GraphEmbedder):
     def __init__(self, char_encoder: "CharEncoder"):
         self._char = char_encoder
         self.model_name = CHAR_ENCODER_LABEL
-
-    def _ensure_model(self) -> None:
-        """No external model to load — interface parity with TextEncoder."""
 
     def encode(self, text: str) -> np.ndarray:
         return self._char.embed(text)
@@ -210,9 +203,6 @@ class APIEmbedder(_GraphEmbedder):
         self._cache = _EncodeCache()
         self._down_until = 0.0   # circuit breaker: after a failure, fail INSTANTLY for a window
         #                          instead of re-dancing the connection every call
-
-    def _ensure_model(self) -> None:
-        """No local model to load — interface parity with TextEncoder."""
 
     def _request(self, inputs: list[str]) -> list | None:
         """POST inputs → list of embedding vectors, or None on any failure. A failure OPENS the

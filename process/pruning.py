@@ -87,14 +87,6 @@ def _parse_iso(iso_timestamp: str | None) -> Optional[_dt.datetime]:
         return None
 
 
-def _age_days(iso_timestamp: str | None) -> Optional[float]:
-    """Days between iso_timestamp and now (UTC). None если не парсится."""
-    ts = _parse_iso(iso_timestamp)
-    if ts is None:
-        return None
-    return (_dt.datetime.now(_dt.timezone.utc) - ts).total_seconds() / 86400.0
-
-
 def _collect_protected_targets(graph: ActionGraph) -> set[int]:
     """IDs защищённых от prune nodes — те, к которым ведёт edge от
     PROTECTOR_TYPES source через PROTECTOR_RELATIONS."""

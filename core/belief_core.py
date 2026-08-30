@@ -1138,19 +1138,6 @@ class BeliefCore:
                                                    list(self._chunk_src[chunk_key]), own, [own]]
                 self._base_plant(chunk_key, self._durable_chunks[chunk_key])
 
-    def durables_at(self, of_chunks: bool = False) -> dict:
-        """The durable chunks of ONE RUNG. `of_chunks=False` — those whose members are concretes (a
-        PLACE over things); `True` — those whose members are themselves chunks (a REGION over places).
-
-        The same test `_chunk_aged` already matches by, given to the READER. A rung and the rung above
-        it are distinct and must be compared like with like — the chunker obeys that, the readout did
-        not, and mixing them is not harmless: a region IS the superposition of its places, so it sits
-        near every one of them and an argmax over the whole durable set flips between «I am at this
-        corner» and «I am in this district». Measured on the driven route — A→B→A returns 34%, and the
-        settled overlap 0.372, far too shallow for a field that has actually fallen into a basin."""
-        return {k: e for k, e in self._durable_chunks.items()
-                if any(str(mk).startswith("chunk:") for mk, _ in (e[2] or ())) == bool(of_chunks)}
-
     def chunk_members(self, key: str) -> list:
         """The member keys folded into a chunk-slot — ONE level of «разворот». Empty for a concrete. For a
         chunk-of-chunks these are sub-chunk keys (recurse for deeper, or `_expand_chunk` straight to the
@@ -1288,18 +1275,6 @@ class BeliefCore:
     def held_keys(self) -> list:
         """Concepts currently held in working memory, by descending hold weight («что держится в уме»)."""
         return [k for k, _ in sorted(self._hold.items(), key=lambda t: -t[1])]
-
-    def set_resident_core(self, node_embeddings: dict, edges: list | None = None) -> None:
-        """Pin the self-core — the most-lived beliefs that stay in RAM across context swaps. Re-projected
-        + planted; survives reset(). Called from consolidation with the substrate's most-replayed nodes
-        («кто я» = what surfaces most often). Replaces the whole resident set each call (idempotent)."""
-        self._resident_nodes = {str(k): self._project(e) for k, e in node_embeddings.items()
-                                if e is not None and len(e)}
-        keys = set(self._resident_nodes)
-        self._resident_edges = [(str(a), str(b)) for a, b in (edges or [])
-                                if str(a) in keys and str(b) in keys]
-        self._base_sym = None                                    # a new self-core — re-assemble the standing field
-        self.reset()                                             # rebuild W with the new resident base
 
     # ── persistence — only the RESIDENT self-core is durable; the working window is ephemeral
     # (reloads from the graph on the next context), so W is NOT saved (smaller bundle, RAM-model honest).
