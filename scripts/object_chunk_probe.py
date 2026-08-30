@@ -186,8 +186,28 @@ def run(n_fix: int = 6, seed: int = 0) -> dict:
         fired += int(bool(deep))
         hit_win += int(bool(deep) and owner[max(deep, key=lambda k: win._durable_chunks[k][1]
                                                 - w0[k])] == ch)
+    # ⓕ ЖИВОЙ ПУТЬ ЦЕЛИКОМ — `feed_visual_field`, тот самый вход, которым смотрит субстрат.
+    #   Прочие чтения зовут орган напрямую; этот проходит скан, фовеацию, узнавание и запись так,
+    #   как они идут в проде. Он и есть гейт того, что ЯРЛЫК ГРУНТУЕТ ВЫБРАННЫЕ фиксации: до
+    #   08-30 учил только нулевой взгляд — унаследованный, ни на что не смотрящий.
+    hit_live = 0
+    try:
+        from api.runtime import Runtime
+        rt = Runtime()
+        for ch in THINGS:
+            for p in range(3):
+                rt.feed_visual_field(np.asarray(frames[(ch, p)]), label=ch, n_fixations=n_fix)
+        for ch in THINGS:
+            res = rt.feed_visual_field(np.asarray(frames[(ch, 3)]), n_fixations=n_fix)
+            got = [c for c in (res.get("scene") or []) if c]
+            hit_live += int(bool(got) and max(set(got), key=got.count) == ch)
+    except Exception as e:
+        print("  [живой путь пропущен] %s: %s" % (type(e).__name__, str(e)[:70]))
+        hit_live = -1
     n = len(THINGS)
     return {"ОДНА фиксация — ярлык грунтует ЕЁ (взгляд унаследован)": hit_one / n,
+            "⭐ ЖИВОЙ ПУТЬ `feed_visual_field` — учим ярлыком, спрашиваем сканом":
+                (hit_live / n) if hit_live >= 0 else float("nan"),
             "ЖИВОЙ УЗНАВАТЕЛЬ `vision_concepts`, голос скана": hit_blend / n,
             "ГОЛОСОВАНИЕ по фиксациям скана, виды ВРОЗЬ": hit_vote / n,
             "ПРИВЯЗКА видов к актам скана (`bound_thing`)": hit_bind / n,
