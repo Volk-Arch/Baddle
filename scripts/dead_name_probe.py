@@ -23,7 +23,9 @@
 
   · **МЁРТВОЕ**            — не упомянуто нигде, включая `scripts/`. Кандидат на снос;
   · **ЗОВЁТ ТОЛЬКО ПРОБА** — живёт лишь в `scripts/`. ⚠ НЕ мусор: это класс C′ «орган ждёт
-    ПОТРЕБИТЕЛЯ, а не ножа» (так `_place_address` и `where_by_things` — открытый пункт B1).
+    ПОТРЕБИТЕЛЯ, а не ножа» (так `_place_address` — открытый пункт B1). ⚠ Но не ВСЯКИЙ: сосед
+    `where_by_things` носил тот же диагноз и оказался просто мёртвым — потребителя он ждал от
+    этажа, снесённого 08-27, а сам мерился монеткой (60% против контрольных 62%). Снесён 08-30.
     Зеркало правила `wiring_probe.probe_reads`: синтаксически жив, биологически мёртв.
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/dead_name_probe.py
@@ -81,12 +83,21 @@ def declared_names() -> dict[str, tuple[str, int]]:
                     tree = ast.parse(open(p, encoding="utf-8").read())
                 except (SyntaxError, UnicodeDecodeError, OSError):
                     continue
-                for x in tree.body:
+                # ⊗⊗⊗ ДВЕ СЛЕПОТЫ РАЗОМ, И ОБЕ НАШЛА НЕ ЭТА ПРОБА (08-30). Прибор брал только
+                #   `tree.body` — МОДУЛЬНЫЙ уровень — и пропускал `_`-имена. Значит МЕТОДЫ не
+                #   проверялись ВОВСЕ: `api/runtime_sensors` есть один класс, и все его сотни
+                #   методов были невидимы целиком. Так `_place_by_things_step` (246 строк, ноль
+                #   вызовов с 08-27, вместе с носителем места внутри) и публичный МЕТОД
+                #   `where_by_things` пролежали мёртвыми, пока прибор печатал «мёртвых 0».
+                # ⊙ Шума это не даёт: правило «упомянуто внутри своего модуля» само отпускает
+                #   обычный метод (`self.foo()` стои́т в том же файле), и всплывает ровно тот,
+                #   кого не зовут ниоткуда. `__dunder__` пропускаются — их зовёт рантайм.
+                for x in ast.walk(tree):
                     if not isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                         continue
-                    if x.name.startswith("_") or _is_entry(x):
+                    if _is_entry(x) or x.name.startswith("__"):
                         continue
-                    out[x.name] = (rel, (x.end_lineno or x.lineno) - x.lineno + 1)
+                    out.setdefault(x.name, (rel, (x.end_lineno or x.lineno) - x.lineno + 1))
     return out
 
 
@@ -143,7 +154,7 @@ def main() -> int:
         print(f"⚠ ПРИБОР ВРЁТ — канарейки среди неиспользуемых: {sorted(bad)}")
         return 1
 
-    print(f"публичных имён просмотрено {len(declared)} · файлов репозитория {len(text)}")
+    print(f"имён просмотрено {len(declared)} · файлов репозитория {len(text)}")
     for tag, rows, note in (
         ("⊗ МЁРТВЫЕ — не упомянуты НИГДЕ (кандидаты на снос, ПРОВЕРИТЬ ГРЕПОМ)", dead, ""),
         ("⊙ ЗОВЁТ ТОЛЬКО ПРОБА — класс C′: ждёт потребителя, а НЕ ножа", probe_only,

@@ -532,70 +532,11 @@ class SensorsMixin:
         if view is not None:
             prev = self._scene_look.get(view)
             self._scene_look[view] = f if prev is None else 0.9 * prev + 0.1 * f
-            # ⊙ WHAT STANDS HERE — the view's furniture, as the set of object ADDRESSES seen while
-            # looking at it. ⚠ A MEASURING TRACT, not a working one: nothing in the act reads it, and
-            # `where_by_things` on top of it currently scores AT CHANCE (60% against a 62% control,
-            # `where_by_things_probe`). It is kept precisely because it is measurable — the object
-            # layer is the bottleneck, and when it improves this number moves first (Igor 07-28: a
-            # dead tract is dangerous when it LOOKS alive, not when it is labelled and metered).
-            _fur = getattr(self, "_view_furniture", None)
-            if _fur is None:
-                _fur = self._view_furniture = {}
-            _held = getattr(self, "_object_held", None)
-            if _held:
-                _fur.setdefault(view, set()).update(_held)
         if view is not None and view != self._scene_last:
             self._scene_last = view
             self._lay_stretch(view, bc)          # …and the rung that carries it: places → STRETCH
         return {"view": view, "known": bool(deepened), "n_views": len(bc._durable_chunks),
                 "stretch": getattr(self, "_stretch_last", None)}
-
-    def where_by_things(self, held=None, bar: float = 0.5) -> "tuple[str | None, float]":
-        """«УЗНАЛ ВЕЩИ — ЗНАЮ, ГДЕ Я» — the read the map never had, and a MEASURING one for now.
-
-        The map reads «место → что здесь стоит» (`_place_expects`, off the episode binding). This is
-        the other direction, which Igor's example needs: «увижу такой же стол — узнаю; как только
-        узнал объект, определяю место сразу, попадаю в граф и вижу, что дальше». Matching is DISCRETE
-        — the share of furniture that coincides — because the picture bar is the one that does not
-        work (a view scores 0.242 against a bar of 0.88 on a second pass, while a matching SET of
-        things separates 45 views into 21-29 places).
-
-        A thing counts for as much as it is RARE (1/views-it-stands-in): a few objects stand almost
-        everywhere (one in 24 views of 45), and unweighted overlap therefore matches anything — the
-        same «a landmark is what STANDS OUT» rule the route landmarks already run on.
-
-        ⚠ MEASURED AT CHANCE so far — 60% recognised against a 62% control with the furniture shuffled
-        between views, and 59% with rarity weighting. The cause is one floor below: 33 objects over
-        868 frames of city, several ubiquitous. Nothing in the act reads this; it is kept as the
-        gauge that will move first when the object layer stops being thin."""
-        # ⊙⊙⊙ THE COMPANY IS THE WINDOW, NOT THE FRAME. Asked with what is in SIGHT this instant, this
-        # scored at chance three ways over — and no wonder: one or two things are visible at a time and
-        # they match anything. The relative address is what the window has ACCUMULATED over the
-        # passage (~7 things, aged and refreshed), which is the same quantity the place chunks are made
-        # of. Measured: objects survive a lap well (38 of 50 seen on more than one), so the window's
-        # contents are stable across passes even where the chunk BOUNDARY lands differently.
-        if held is None:
-            _win = getattr(getattr(self, "_place_by_things", None), "_hold", None) or {}
-            held = set(_win) or (getattr(self, "_object_held", None) or set())
-        cur = set(held)
-        fur = getattr(self, "_view_furniture", None) or {}
-        if not cur or not fur:
-            return None, 0.0
-        seen: dict = {}
-        for things in fur.values():
-            for o in things:
-                seen[o] = seen.get(o, 0) + 1
-
-        def _w(o):
-            return 1.0 / float(seen.get(o, 1))
-        best, score = None, 0.0
-        for v, things in fur.items():
-            if not things:
-                continue
-            j = sum(_w(o) for o in (cur & things)) / (sum(_w(o) for o in (cur | things)) or 1e-9)
-            if j > score:
-                best, score = v, j
-        return (best, score) if score >= bar else (None, float(score))
 
     def _lay_stretch(self, view: str, bc) -> None:
         """A STRETCH — the road between one decision and the next, and the rung above a place.
@@ -667,6 +608,22 @@ class SensorsMixin:
                 self._stretch_expect_conf = (max(_nx.values()) / sum(_nx.values())) if _nx else 0.0
 
 
+    # ⊗⊗⊗⊗ И ЗДЕСЬ ЖЕ 08-30 ЛЁГ ЕГО ПОТРЕБИТЕЛЬ — «МЕСТО ЕСТЬ КОМПАНИЯ ВЕЩЕЙ», 246 строк.
+    # `_place_by_things_step` не звался НИ РАЗУ с того самого коммита (`482d7cc4`), которым снесли
+    # сам этаж: вызов ушёл вместе с производителем, тело осталось стоять. Кормился он
+    # `_object_protos` ⊕ `_object_held`, а в них в живом тракте не пишет НИЧЕГО — единственные
+    # записи во всём доме лежат в трёх пробах, которые наполняют их сами и потому зелены.
+    # Читателей у пары было двенадцать. Это ровно `_last_field` 08-25 ещё раз.
+    # ⊗ И внутри той же незовомой функции создавался `_place_trace` — носитель, давший лучшее число
+    #   локализации (0.4 м, хвост 0%), — то есть он не существовал в тракте ни одного тика, а
+    #   `sleep_wave_organs` читал его через `getattr` и получал None. И `_place_here`, который
+    #   `carla_live_probe` печатает как «где я».
+    # ⊙ Отдельно от смерти его уже приговорил ЗАМЕР: три голоса на «где я» дают 0.8 м с хвостом 1%,
+    #   одна геометрия сцены — 0.4 м и хвост 0%; «следы вещей не добавляют ничего, слегка мешают».
+    #   А `where_by_things` поверх него — 60% против контрольных 62%, то есть монетка. Снесена тоже.
+    # ⚠ ЧЕГО ЭТОТ РЕЗ НЕ ТРОГАЕТ: ветку ИМЕНИ и СЛЕДСТВИЯ вещи (`teach_object_name`,
+    #   `learn_object_consequence`, `_ask_missing_side`, `object_consequence`). Она мертва тем же
+    #   мертвецом, но она есть ПОТРЕБИТЕЛЬ этажа вещи, который роадмап ③→⑦ строит прямо сейчас.
     # ⊗⊗⊗⊗ ЗДЕСЬ ЛЕЖАЛ СНЕСЁННЫЙ ОБЪЕКТНЫЙ ЭТАЖ — 346 строк с НУЛЁМ вызовов. Сам орган
     # (`see_object`) убрали 08-27 за то, что он отдавал пустой список; его шаги в кортеже остались
     # стоять: `_accrete_extents` · `_resolved_share` · `_object_address_step` ·
@@ -676,206 +633,6 @@ class SensorsMixin:
     # импортом `process/vision_core` (`_regrid`), `_resolved_share` — единственным живым импортом
     # `process/retina_ops` (`fovea_deg`). Мёртвый код не просто лежит: он держит за собой
     # полторы тысячи строк, которые из-за него читаются как «ещё используется».
-    def _place_by_things_step(self, now_held):
-        """МЕСТО ЕСТЬ КОМПАНИЯ ВЕЩЕЙ — и это ДРУГОЙ орган, живущий на том же кадре: окно вещей,
-        след во времени, «где я», «что дальше» и второе мнение о том и другом."""
-        import numpy as _np
-        from core.belief_core import BeliefCore
-        protos = self._object_protos
-        # ⊙⊙⊙ A PLACE IS THE COMPANY, AND IT IS A RELATIVE ADDRESS — «место по вещам это не координаты,
-        # а относительный адрес относительно других объектов; если строить chunk of chunks объектов,
-        # при езде chunk постепенно меняется — часть объектов уходит, часть становится новой» (Igor
-        # 07-28). So a place is not the set of things in THIS frame — measured, that is one or two
-        # things and it addresses nothing (recognition at chance three ways over) — but the COMPOSITION
-        # OF THE WINDOW as it slides.
-        # Nothing is built for it: `accrete_window` IS that window, and it already chunks the way the
-        # frame describes — held things decay, and when they outgrow the sharp budget the AGED coherent
-        # part is compressed into ONE chunk. «Часть уходит, часть новая» is its decay-and-refresh, and
-        # the chunk that falls out is the place. The same ladder text and views already climb, on the
-        # rung below the one that failed: things → PLACE → stretch.
-        # fray carries how much the company CHANGED: a street that keeps its furniture barely frays the
-        # portrait, turning into a new one sheds it fast — which is the boundary, found by the chunker
-        # rather than declared by me (five declared boundaries failed today).
-        _pbt = getattr(self, "_place_by_things", None)
-        if _pbt is None:
-            _pbt = self._place_by_things = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED + 5)
-        _prev_held = getattr(self, "_object_held", None) or set()
-        _fresh = len(now_held - _prev_held) / float(len(now_held) or 1)
-        _items = [(o, protos[o]) for o in sorted(now_held) if o in protos]
-        if _items:
-            _pbt.accrete_window(_items, fray=1.0 + float(_fresh))
-            # WHICH place this is — the chunk that DEEPENED if the road came back to one it knows,
-            # a fresh one otherwise. Same read `_lay_stretch` uses; anything else picks an arbitrary
-            # durable and the succession fills with transitions that were never driven.
-            # ⊙⊙⊙ WHERE AM I — BY RESONANCE, not by which chunk happened to deepen. Vision lives in
-            # the SAME wave field as thought (superposition · attractors · abstractions = chunk of
-            # chunks · the asym «what follows what»), so a place has to be recognised the way every
-            # other chunk is: superpose what the window holds and let the field SETTLE.
-            # This is the answer to what the lap gate exposed — objects survive a pass well (38 of
-            # 50 seen on more than one lap) while places did not (3 of 13), because a chunk was
-            # identified by WHERE IT WAS CUT: the window overflows at a different point on the
-            # second pass, so the composition differs and a new place is born. A settle does not
-            # care where the cut fell — a similar company answers on the same attractor. The same
-            # disease killed five stretch-boundary rules today; this is the cure for both floors.
-            # ⊙⊙⊙ …AND THE FIELD STANDS BETWEEN FRAMES (Igor 07-29: «оно каждый раз считается заново,
-            # а мы во многих местах начинали считать что ИЗМЕНИЛОСЬ в волне; зрение у человека тоже
-            # мониторит только изменения в кадре»). Re-deriving the place from scratch every frame
-            # made two near-identical windows two independent draws: the place lived a MEDIAN OF
-            # THREE FRAMES, 47% of visits ≤2, and the succession laid over that chatter carried no
-            # order at all (5% of transitions repeated across laps against 4% for a shuffle of the
-            # same places — while the recorded path repeats to 0.21 m). `track` keeps the field and
-            # lets the percept pull it only as hard as the company CHANGED, so staying put costs
-            # nothing and leaving requires the world to actually turn over.
-            # ⊘ And this is what let «take whatever chunk just deepened» go. That branch existed
-            # because a from-scratch settle answered with a known place only 10% of the time (985
-            # asks, 101 answers — `_nearest` scans every planted node and the place core holds the
-            # objects too, so a superposition of two or three held things sits nearer one of THEM
-            # than the chunk over them). A standing field does not need rescuing: a chunk the
-            # window just formed is planted into W by the chunker, and the field slides into that
-            # basin by itself, so planting stays the chunker's job and NAMING stays the field's.
-            # ⊙⊙⊙⊙ «ГДЕ Я» — НЕПРЕРЫВНЫЙ СЛЕД, А НЕ ИМЯ МЕСТА (Igor 07-29: «а что если нет никаких
-            # А-Б… есть только объекты, а остальное различается ВРЕМЕНЕМ, а не порядком между ними»
-            # · «чанкование — это деление непрерывного» · «время — единственная величина, что не
-            # подчиняется зданиям: оно несущая конструкция, что даёт и порядок, и стабильность»).
-            # Профиль кадра = суперпозиция удерживаемых вещей, ВЗВЕШЕННАЯ давностью каждой (`_hold`
-            # и есть затухающий след). Он ложится в ГИППОКАМП, который сливает похожие снимки при
-            # добавлении — накопление по сходству вместо нарезки, поэтому границы нет НИГДЕ.
-            # Мерено на записи (учим на 3 кругах, спрашиваем на 4-м, эталон — позы):
-            #   ошибка «где я» медиана 2.3 м · 80% в пределах 10 м · случайный снимок 73.6 м / 7%
-            # — против 1.2 м у `see_place` с его геометрическим кодером, и это ИЗ ОДНИХ ВЕЩЕЙ И
-            # ВРЕМЕНИ. Память сама села на 427 снимков за 3 круга (≈ один на 2.4 м пути): слияние
-            # сделало то, чего пять правил границы не смогли.
-            # ⊗ И почему ушёл именованный этаж: тот же замер даёт чанк-коду места **0.000** —
-            # одна физическая точка на другом круге получает ДРУГОЕ имя чаще чем в половине случаев
-            # (при том что чанки переживают круг на 95%). Всё, что чинилось над ним 07-29 — стоячее
-            # поле, съём по рунгу, остаток, арифметика прайора — стояло на этом нуле.
-            _hold_keys = [k for k, w in (_pbt._hold or {}).items() if w > 0.2]
-            if len(_hold_keys) >= 2:
-                try:
-                    _trace = getattr(self, "_place_trace", None)
-                    if _trace is None:
-                        from core.phase_memory import PhaseMemory
-                        _trace = self._place_trace = PhaseMemory()
-                    # ⊙⊙⊙⊙ НОСИТЕЛЬ — ГЕОМЕТРИЯ СЦЕНЫ, А НЕ ВЕЩИ (Igor 07-29: «а что нам мешает
-                    # сделать PPA или близкое? вдруг мы опять пропустили важный орган»). Орган НЕ
-                    # пропущен — пропущена СВЯЗЬ: `_scene_views` и есть код сцены-картинки той же
-                    # природы, что PPA («место есть его геометрия»), он держит гейт карты на 100% и
-                    # различает своё от чужого 0.828/−0.067 = 0.896 — вчетверо сильнее профиля вещей
-                    # (0.353). Носитель его не спрашивал ВОВСЕ: два ответа на «где я» жили рядом.
-                    # ⊗⊗ И АТРИБУЦИЯ ПЕРЕВЕРНУЛА ВЫВОД. Сумма трёх голосов (быстрый след вещей ⊕
-                    # медленный ⊕ геометрия) даёт 0.8 м и хвост 1%; ГЕОМЕТРИЯ ОДНА — **0.4 м, хвост
-                    # 0%, 100% в пределах 10 м**, и предсказание на 40 м 89% против 84%. Следы вещей
-                    # не добавляют ничего, они слегка мешают ⇒ весь объектный носитель СУБСУМИРОВАН
-                    # кодом, который уже стоял. Поэтому здесь ровно один вход, а не три.
-                    _geo = getattr(self, "_scene_focus", None)
-                    if _geo is None or not _np.any(_geo):
-                        raise ValueError("нет геометрии сцены — see_place не кормили")
-                    _prof = _pbt._project(_np.asarray(_geo, dtype=float))
-                    # ⊙⊙⊙⊙ …И ВТОРОЕ МНЕНИЕ — не слагаемое, а СВЕРКА (Igor 07-29: «суммирование и не
-                    # должно работать, это операция не очень биологичная» · «если три дают близкое к
-                    # 100 и геометрия тоже 100, вместе они дают ту самую УВЕРЕННОСТЬ, которая есть у
-                    # человека»). Параллельные пространственные коды в мозге не склеиваются — они
-                    # сверяются, и расхождение между ними запускает переориентировку. Ценность
-                    # второго кода не в точности поверх 100%, а в том, что СОВПАДЕНИЕ двух источников,
-                    # построенных из РАЗНОГО (форма сцены · какие вещи и как давно), говорит «я точно
-                    # здесь», а расхождение — «я потерялся».
-                    # ⊙ И это попадает в давнюю дыру: `conf` — буквально константа 0.6, а «насколько
-                    # я знаю» как величина НЕ НАЙДЕНА (отвергнуты замером: разброс команд —
-                    # циркулярен · разброс исходов — одинаков в обоих мирах · сходство вспомненного —
-                    # вырождено 0.993 · знание маршрута — ровно 0.000). Согласие двух независимых
-                    # кодов не циркулярно: ни один не участвует в построении другого.
-                    _slow = getattr(self, "_place_slow", None)
-                    if _slow is None:
-                        _slow = self._place_slow = {}
-                    for _k in list(_slow):
-                        _slow[_k] *= 0.95
-                        if _slow[_k] < 1e-3:
-                            del _slow[_k]
-                    for _k in (k for k, w in (_pbt._hold or {}).items()
-                               if w > 0.9 and not str(k).startswith("chunk:")):
-                        _slow[_k] = _slow.get(_k, 0.0) + 1.0
-                    _fast, _ = _pbt.superpose(_hold_keys,
-                                              weights=[_pbt._hold.get(k, 1.0) for k in _hold_keys])
-                    _sk = list(_slow)
-                    _slw, _ = (_pbt.superpose(_sk, weights=[_slow[k] for k in _sk])
-                               if _sk else (_fast, None))
-                    _prof_obj = _np.concatenate([_fast, _slw])
-                    _trace_obj = getattr(self, "_place_trace_obj", None)
-                    if _trace_obj is None:
-                        from core.phase_memory import PhaseMemory as _PM
-                        _trace_obj = self._place_trace_obj = _PM()
-                    # СПРАШИВАЕМ ПРЕЖДЕ ЧЕМ ЗАПОМНИТЬ — иначе «был ли я тут» отвечает сам себе
-                    # текущим кадром (самореференция, которой этот проект уже был бит).
-                    # ⊙⊙ …И СТРОГО СТАРШЕ, ЧЕМ ПОМНИТ САМО ОКНО. След пополняется каждый кадр, так
-                    # что ближайшим всегда окажется «я был тут секунду назад» — ответ верный и
-                    # бесполезный. Порог не выбран, а ВЫВЕДЕН из констант окна: член живёт в нём
-                    # ln(drop)/ln(decay) = ln(0.2)/ln(0.85) ≈ 10 шагов, и всё, что моложе, — это
-                    # текущий проезд, а не воспоминание о прошлом.
-                    _step = int(getattr(self, "_place_step", 0)) + 1
-                    self._place_step = _step
-                    _age = float(_np.log(0.2) / _np.log(0.85))
-                    _got = _trace.retrieve(_prof, top_k=1, min_similarity=0.0, adaptive=False,
-                                           min_age_seconds=_age, now=float(_step))
-                    self._place_here = (float(_got[0][2].ts), float(_got[0][1])) if _got else None   # ⊙окно: читает `carla_live_probe`
-                    # ⊙окно: адрес места наружу — читает `carrier_localise_probe`
-                    # ⊙⊙⊙ …И «ЧТО ДАЛЬШЕ» — СЛЕДУЮЩИЙ СНИМОК ВДОЛЬ СЛЕДА. Снимки несут метку
-                    # времени, значит ПОРЯДОК В НИХ УЖЕ ЕСТЬ: учить рёбра не нужно, их не
-                    # существует. Предсказание = «в прошлый раз, когда я был здесь, что было
-                    # следом», и шаг вперёд тоже не константа — он равен разрыву между вспомненным
-                    # снимком и его преемником («на столько же, на сколько тогда»).
-                    # ⊙ Igor 07-29: «время — несущая конструкция, что даёт И ПОРЯДОК, и
-                    # стабильность непрерывности». Прежнее «что дальше» читалось ребром графа над
-                    # именами мест, а тот этаж различает 0.000 — предсказывать было НЕЧЕМ.
-                    self._place_next = None   # ⊙окно: читает `carrier_localise_probe`
-                    if _got:
-                        _hts = float(_got[0][2].ts)
-                        _nxt = None
-                        for _s in (_trace._snapshots or ()):
-                            _t = float(getattr(_s, "ts", -1.0))
-                            if _t > _hts and (_nxt is None or _t < _nxt[0]):
-                                _nxt = (_t, _s)
-                        if _nxt is not None:
-                            # наружу идёт СОДЕРЖИМОЕ, а не ярлык: волну можно сравнить с тем, что
-                            # придёт, и получить невязку — ярлык этого не умеет
-                            self._place_next = (_nxt[0], _hts, _nxt[1].phases)   # ⊙окно: читает `carrier_localise_probe`
-                            # ⊙окно: «что дальше» наружу — читает `ahead_probe`
-                    # …и ВТОРОЕ МНЕНИЕ спрашивается ТЕМ ЖЕ вопросом у своего следа. Согласие = как
-                    # далеко в ШАГАХ разошлись два ответа: оба указывают на момент прошлого, и если
-                    # указывают на ОДИН — субстрат в этом месте уверен.
-                    _got_o = _trace_obj.retrieve(_prof_obj, top_k=1, min_similarity=0.0,
-                                                 adaptive=False, min_age_seconds=_age,
-                                                 now=float(_step))
-                    # ⚠ Наружу идут ОБА ответа, а не только их разница в шагах: одно место,
-                    # посещённое на четырёх кругах, даёт снимки в сотнях шагов друг от друга, так что
-                    # разница в ШАГАХ может означать «оба указали сюда же, но на разные проезды».
-                    # Честно судить о согласии можно только переведя оба ответа в положение.
-                    # ⊙окно: второе мнение о месте — читает `kidnap_probe`
-                    self._place_here_obj = ((float(_got_o[0][2].ts), float(_got_o[0][1]))   # ⊙окно: читает `kidnap_probe`
-                                            if _got_o else None)
-                    # ⊙⊙⊙ СОГЛАСИЕ МЕРЯЕТСЯ СХОДСТВОМ ДВУХ ВСПОМНЕННЫХ МЕСТ, А НЕ РАЗНИЦЕЙ ШАГОВ.
-                    # Шаги путают круги: одно место, посещённое четырежды, даёт снимки в сотнях шагов
-                    # друг от друга, так что «разошлись на 354» может значить «оба указали СЮДА ЖЕ, на
-                    # разные проезды» — на этом первая версия и попалась. Геометрия того же места на
-                    # другом круге похожа, поэтому сравнение самих профилей отвечает на нужный вопрос
-                    # и не требует ни поз, ни метров, которых у субстрата нет.
-                    self._place_agree = None   # ⊙окно: читает `carla_live_probe`
-                    if _got and _got_o:
-                        _t_obj = float(_got_o[0][2].ts)
-                        _sn = next((s for s in (_trace._snapshots or ())
-                                    if abs(float(getattr(s, "ts", -1.0)) - _t_obj) < 0.5), None)
-                        if _sn is not None:
-                            self._place_agree = float(   # ⊙окно: читает `carla_live_probe`
-                                _np.cos(_np.asarray(_sn.phases, dtype=float)
-                                        - _np.asarray(_got[0][2].phases, dtype=float)).mean())
-                    self._place_profile = _prof      # ⊙окно: тот же профиль, что лёг в след — читают пробы места
-                    _trace.add(_prof, ts=float(_step))
-                    _trace_obj.add(_prof_obj, ts=float(_step))
-                except Exception:
-                    # ⚠ Этот `except` уже проглотил один NameError на 1355 кадров подряд: шаг
-                    # носителя рос, снимков в следе было НОЛЬ, и снаружи всё выглядело живым.
-                    # Поэтому проба печатает и «шагов носителя», и «снимков в следе» — расхождение
-                    # между ними и есть признак проглоченной ошибки.
-                    self._place_here = None   # ⊙окно: читает `carla_live_probe`
             # ⊗ Не пере-пробовать (мерено 07-29): граница перегона пятью правилами · медленный этаж
             # как ещё один уровень чанков (район жил 3 кадра, не медленнее места) · посадка чанка
             # остатком (город схлопнулся до 6 мест) · веса давности В ЭТУ суперпозицию (запас 1.19×
@@ -1173,18 +930,6 @@ class SensorsMixin:
 
         Returns {organ: {pruned, left}} — what the night took from each."""
         out: dict = {}
-        # …и СЛЕД МЕСТА ночует вместе со всеми. Он не BeliefCore, а снимковый store, но утверждение
-        # то же: переживает ПЕРЕ-ВСТРЕЧЕННОЕ. Без этой строки след рос линейно во времени — вытеснение
-        # по весу в нём есть с самого начала и не срабатывало НИ РАЗУ (бюджет 3.2M значений против
-        # 134k у следа). Мерено: половина следа — снимки, встреченные единожды, и их уход стоит 2
-        # пунктов локализации.
-        _tr = getattr(self, "_place_trace", None)
-        if _tr is not None:
-            try:
-                out["_place_trace"] = {"pruned": _tr.rem_downscale(),
-                                       "left": len(getattr(_tr, "_snapshots", []) or [])}
-            except Exception:
-                swallowed()
         for name in ("_scene_views", "_object_proj", "_word_views", "_sentence_views"):
             bc = getattr(self, name, None)
             if bc is None:
