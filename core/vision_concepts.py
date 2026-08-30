@@ -159,19 +159,16 @@ class VisionConcepts:
         против единицы у прочих, и такая яма становится СТОКОМ, забирающим чужие вопросы (30% против
         45% у того же поля с равными весами). ⇒ **частота живёт в ЧИСЛЕ ЯМ, а не в глубине одной**:
         сколько у вещи разных обликов, столько она и занимает места в поле. Формулы не осталось."""
+        # ⊙ ОПЕРАЦИЯМИ ПОЛЯ, А НЕ РУКАМИ. Здесь стояла своя арифметика `W_sym ± outer(z, z†)/n` —
+        #   копия `plant_node`, у которой к тому же не было сброса кэша соперничества `_node_mat`.
         for key, old in [(k, v) for k, v in self._planted.items() if _word_of(k) == w]:
-            z = np.exp(1j * old[0])
-            self._bc.W_sym -= old[1] * np.outer(z, z.conj()) / self._bc.n
+            self._bc.unplant_node(key, old[0], old[1])
             del self._planted[key]
-            self._bc._nodes.pop(key, None)
         for i, v in enumerate(self._views.get(w, [])):
             xi = self._bc._project(self._dg(v) if self._separate else v)
-            z = np.exp(1j * xi)
-            self._bc.W_sym += np.outer(z, z.conj()) / self._bc.n
             key = w if i == 0 else f"{w}{_VIEW_SEP}{i}"
-            self._bc._nodes[key] = xi.copy()
+            self._bc.plant_node(key, xi)
             self._planted[key] = (xi.copy(), 1.0)
-        np.fill_diagonal(self._bc.W_sym, 0)
 
     def _replant(self, separate: "bool | None" = None) -> None:
         """Rebuild the wave neocortex from the current prototypes — plant each concept as a phase

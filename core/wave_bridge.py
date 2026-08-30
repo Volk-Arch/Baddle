@@ -74,9 +74,6 @@ class WaveBridge:
         """
         self._sources[name] = query_fn
 
-    def unregister(self, name: str) -> None:
-        self._sources.pop(name, None)
-
     def sources(self) -> list[str]:
         return list(self._sources.keys())
 

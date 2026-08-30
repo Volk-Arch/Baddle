@@ -868,55 +868,6 @@ class SensorsMixin:
             out[name.strip("_")] = {"pruned": len(gone), "left": len(bc._durable_chunks)}
         return out
 
-    def _word_span(self, name: str) -> int:
-        """How many units this word's own address is made of — «сколько я на самом деле прочёл».
-        Read off the vocabulary's stored members, so it costs a dict lookup and no field work."""
-        bc = getattr(self, "_word_views", None)
-        if bc is None:
-            return 10 ** 6                                 # no vocabulary → nothing to doubt
-        for k, nm in (bc._chunk_names or {}).items():
-            if nm == name:
-                return len(bc._chunk_concrete_keys(k) or bc._chunk_src.get(k) or [])
-        return 10 ** 6
-
-    def _look_again(self, image, item) -> list:
-        """A REGRESSIVE FIXATION — go back to the place that would not settle and look at it alone.
-
-        Human reading does this constantly (a regression on ~15% of words) and it is not a repair
-        pass bolted on: it is the same scan run on a smaller field. Everything the reading eye
-        measures — where the rows are, how coarse the parafovea is, where a word ends — is read off
-        WHAT IS BEING LOOKED AT. Handed one blob instead of a page, the same organ re-derives all of
-        it locally, which is exactly why a stumble is worth a second look: what fused at the scale of
-        a line can separate at the scale of a word.
-
-        Returns the sub-items the closer look found (≥2), or [] when it saw the same one thing —
-        pure perception: what it MEANS is the caller's question, and there are two callers with two
-        different reasons to doubt (a reader that could not settle, and a teacher whose text says
-        there are more words here than the eye brought back)."""
-        import numpy as _np
-        box, r = item.get("box"), float(item.get("r") or 8.0)
-        if not box:
-            return []
-        arr = _np.asarray(image, dtype=float)
-        y, pad = float(item.get("y", 0.0)), 1.5 * r
-        y0, y1 = int(max(0, y - pad)), int(min(arr.shape[0], y + pad))
-        x0, x1 = int(max(0, box[0] - r)), int(min(arr.shape[1], box[1] + r))
-        if y1 - y0 < 4 or x1 - x0 < 4:
-            return []
-        vs = getattr(self, "_video_stream", None)
-        try:
-            # foveated now, not glimpsed past: the acuity fall-off that fused these letters is gone
-            again = vs.see_page_words(arr[y0:y1, x0:x1], coarse=1.0)
-        except Exception:
-            return []
-        if len(again) < 2:                                 # the second look saw the same one thing
-            return []
-        for sub in again:                                  # …in the page's own coordinates
-            sub["row"], sub["y"] = item.get("row"), item.get("y", 0.0)
-            sub["box"] = [x0 + sub["box"][0], x0 + sub["box"][1]]
-            sub["x"] = x0 + sub.get("x", 0.0)
-        return again
-
     def think_about_reading(self, doc: dict) -> dict:
         """WHAT WAS READ BECOMES THOUGHT — the end of the tract (Igor: «возникновение мыслей в
         результате чтения»).

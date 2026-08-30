@@ -175,6 +175,20 @@ class BeliefCore:
         self._nodes[key] = xi.copy()
         self._node_mat = None                                     # node set changed → competition cache stale
 
+    def unplant_node(self, key: str, phases: np.ndarray, weight: float = 1.0) -> None:
+        """СНЯТЬ яму — точная обратная `plant_node`: вычесть её внешнее произведение и убрать узел.
+
+        ⊙ Операция была нужна всякому, кто ПЕРЕ-роет понятие (`vision_concepts` роет заново, когда
+        у вещи прибавился вид), и всякий писал её руками — вместе с `fill_diagonal`, но БЕЗ сброса
+        кэша соперничества `_node_mat`, который живёт ровно здесь и о такой правке не узнавал.
+        Прямая операция у поля была, обратной не было; пишется она в четыре строки."""
+        xi = np.asarray(phases, dtype=float)[: self.n] % TWO_PI
+        z = np.exp(1j * xi)
+        self.W_sym -= float(weight) * np.outer(z, z.conj()) / self.n
+        np.fill_diagonal(self.W_sym, 0)
+        self._nodes.pop(key, None)
+        self._node_mat = None
+
     def plant_edge(self, from_phases: np.ndarray, to_phases: np.ndarray, weight: float = 1.0) -> None:
         """Plant a directed causal edge from→to (asymmetric: from→to ≠ to→from)."""
         zf = np.exp(1j * (np.asarray(from_phases, dtype=float)[: self.n] % TWO_PI))
