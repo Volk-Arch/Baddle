@@ -195,6 +195,23 @@ class CategoryReadiness:
         kde_val = _kde_score(observed, chem_arr, self.kde_width)
         return max(0.0, min(1.0, prior_w * prior_val + observed_w * kde_val))
 
+    def readiness_all(
+        self, chem: np.ndarray | list,
+        normalize: bool = False,
+    ) -> dict[str, float]:
+        """Readiness for всех canonical categories at given chem.
+
+        normalize=True → softmax-like rescale к sum 1.0 (drops absolute
+        scale; useful когда caller wants share-distribution over
+        categories). normalize=False (default) preserves absolute readiness.
+        """
+        out = {cat: self.readiness(cat, chem) for cat in CANONICAL_CATEGORIES}
+        if normalize:
+            total = sum(out.values())
+            if total > 1e-9:
+                out = {k: v / total for k, v in out.items()}
+        return out
+
     def observation_count(self, category: str | None = None) -> int:
         """N observations seen для given cat (or total если None)."""
         if category is None:

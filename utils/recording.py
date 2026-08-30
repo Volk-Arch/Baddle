@@ -120,6 +120,10 @@ class Recording:
         # ним исчез сам вопрос: у глаза сетка размечена В УГЛАХ, и ширина источника ему не нужна —
         # он спрашивает у кадра только, в какой ПИКСЕЛЬ попадает направление клетки.
 
+    @property
+    def has_depth(self) -> bool:
+        return self._depths is not None
+
     # ── ВТОРОЙ ГЛАЗ ─────────────────────────────────────────────────────────────────────────────
     # ⊗⊗⊗⊗ ДАРОВАЯ ГЛУБИНА ВЫЧИЩАЛАСЬ ДЕСЯТЬ РАЗ И КАЖДЫЙ РАЗ ОТРАСТАЛА, ПОТОМУ ЧТО ЕЁ ЛЕГЧЕ ВЗЯТЬ.
     # `depths.npy` есть у каждой записи, `frames_right.npy` — не у каждой, и «взять то, что лежит»
@@ -176,6 +180,16 @@ class Recording:
             return None
         return {"steer": float(self.poses[i, _POSE_STEER]),
                 "throttle": float(self.poses[i, _POSE_THROTTLE])}
+
+    def load_at(self, i: int) -> "dict | None":
+        """ВЕСТИБУЛЯР КАДРА — боковая ⊕ продольная удельная сила и поворот, как их снял ДАТЧИК.
+        `None` у записей до 08-28: у них этих столбцов нет, и молчание честнее нуля (нулевая
+        перегрузка есть УТВЕРЖДЕНИЕ о прямой езде, а не отсутствие данных)."""
+        if self.poses is None or self.poses.shape[1] <= _POSE_YAW_RATE:
+            return None
+        return {"g_lat": float(self.poses[i, _POSE_G_LAT]),
+                "g_lon": float(self.poses[i, _POSE_G_LAT + 1]),
+                "yaw_rate": float(self.poses[i, _POSE_YAW_RATE])}
 
     def body_at(self, i: int) -> dict:
         """ФАКТЫ ТЕЛА НА КАДРЕ `i` — посадка, крен и перегрузка, снятые с записанной позы."""

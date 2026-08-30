@@ -33,3 +33,15 @@ class StateVector:
     @classmethod
     def n_units(cls) -> int:
         return len(CHEM_AXES) + len(AUX_AXES) + 2 * len(BODY_PHASES)
+
+    @classmethod
+    def from_units(cls, u: np.ndarray) -> "StateVector":
+        n_chem = len(CHEM_AXES)
+        n_aux = len(AUX_AXES)
+        n_body = len(BODY_PHASES)
+        chem = u[:n_chem]
+        aux = u[n_chem : n_chem + n_aux]
+        body_real = u[n_chem + n_aux : n_chem + n_aux + n_body]
+        body_imag = u[n_chem + n_aux + n_body :]
+        body = np.arctan2(body_imag, body_real) % (2 * np.pi)
+        return cls(chem=chem, aux=aux, body=body)

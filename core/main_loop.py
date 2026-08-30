@@ -433,3 +433,12 @@ class MainLoop:
             aux=self.state.aux.copy(),
             body=new_body,
         )
+
+    def run_steps(
+        self,
+        n: int,
+        dt: float = 0.2,
+        rng: np.random.Generator | None = None,
+    ) -> list[dict]:
+        """Run N ticks; return list of tick results."""
+        return [self.tick(dt=dt, rng=rng) for _ in range(n)]

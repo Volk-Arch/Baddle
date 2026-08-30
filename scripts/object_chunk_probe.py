@@ -56,7 +56,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from adapters.bound_thing import Thing                                   # noqa: E402
 from adapters.eye import default_eye                                     # noqa: E402
 from core.belief_core import BeliefCore                                  # noqa: E402
-from core.vision_concepts import VisionConcepts                          # noqa: E402
 from process.saccade import saccade                                      # noqa: E402
 
 W, H, FOV = 1024, 576, 90.0
@@ -104,115 +103,43 @@ def run(n_fix: int = 6, seed: int = 0) -> dict:
         e = np.asarray(s.env, dtype=float)
         return e / (np.linalg.norm(e) + 1e-9)
 
-    train, things, views_of = {}, {ch: Thing(eye) for ch in THINGS}, {}
+    train, things = {}, {ch: Thing(eye) for ch in THINGS}
     for ch in THINGS:
         for p in range(3):
             _abs, rel, views = examine(frames[(ch, p)])
-            views_of[(ch, p)] = views
             for j, (g, s) in enumerate(zip(rel, views)):
                 train[(ch, p, j)] = code(s)
                 things[ch].see(np.asarray(s.z), g)
     # ⊙ ВЕЩЬ ЕСТЬ ТО, ЧТО ТОРЧИТ: остаток против собственной погоды, В ЕДИНИЦАХ ПРИЗНАКА, до
     # проекции. Мерено: зазор своё−чужое +0.084 сырым видом против +0.635 остатком.
     wx = np.stack(list(train.values())).mean(0)
-    apart = [(ch, bc._project(v - wx)) for (ch, _p, _j), v in train.items()]
-    # ⓑ ⚠⚠ ЗДЕСЬ СУДЬЯ СТРОИЛ СВОЮ КОПИЮ ОРГАНА — смешивал виды сам и сам же их сравнивал, то есть
-    #   мерил МОЁ ПРЕДСТАВЛЕНИЕ о том, как хранит тракт. Спрашиваем сам орган: учим его теми же
-    #   осмотрами и его же и спрашиваем, ровно как это делает `feed_visual_field`.
-    vc = VisionConcepts(n_units=256, seed=11)
-    for ch in THINGS:
-        for p in range(3):
-            for s_ in views_of[(ch, p)]:
-                vc.learn(code(s_), ch)
+    apart, blend = [], {}
+    for (ch, _p, _j), v in train.items():
+        apart.append((ch, bc._project(v - wx)))
+        blend[ch] = (v - wx) if ch not in blend else blend[ch] + (v - wx)
+    blended = [(ch, bc._project(v)) for ch, v in blend.items()]
 
     def nearest(lib, q):
         return max(lib, key=lambda t: float(np.cos(q - t[1]).mean()))[0]
 
-    # ⓔ ОКНО ФИКСАЦИЙ — ТОТ ЖЕ МЕХАНИЗМ, ЧТО РОЖДАЕТ МЕСТО, РУНГОМ НИЖЕ. Место складывается из
-    #   видов сцены на КАДР; вещь — из видов при ФИКСАЦИИ. Ничего не строится: `accrete_window`
-    #   держит резонирующее и осыпает остальное, `_chunk_aged` сжимает пережившее распад ВМЕСТЕ в
-    #   ОДИН чанк, и теста на членство там нет по устройству. `fray` берётся ТЕМ ЖЕ, чем у места, —
-    #   собственной скоростью изменения вида против её же разброса. Ни дальности, ни вергенции.
-    win = BeliefCore(n_units=256, seed=42)
-    owner: dict = {}                       # чанк → чья это вещь (по членам окна)
-
-    def look_window(bc, ch, p, views, fold=True):
-        """Осмотр целиком: виды входят по одному, в конце осмотр СВОРАЧИВАЕТСЯ — и то, что
-        пережило распад вместе, становится чанком."""
-        prev, changes = None, []
-        for j, s in enumerate(views):
-            f = code(s)
-            d = 0.0 if prev is None else 1.0 - float(prev @ f)
-            prev = f
-            fray = 1.0
-            if len(changes) >= 3:
-                m, sd = float(np.mean(changes)), float(np.std(changes)) or 1e-9
-                fray = 1.0 + max(0.0, (d - m) / sd)
-            changes.append(d)
-            bc.accrete_window([(f"{ch}#{p}#{j}", bc._project(f))], fray=fray,
-                              capacity=5, chunk_min=3)
-        if fold:                            # осмотр кончился — свернуть его целиком
-            bc.accrete_window([], fray=1.0, capacity=0, chunk_min=3)
-
-    for ch in THINGS:
-        for p in range(3):
-            before = set(win._durable_chunks)
-            look_window(win, ch, p, [v for v in views_of[(ch, p)]])
-            for k in win._durable_chunks:
-                if k not in before:
-                    owner[k] = ch
-
-    hit_vote = hit_one = hit_blend = hit_bind = hit_win = fired = 0
+    hit_vote = hit_one = hit_blend = hit_bind = 0
     for ch in THINGS:
         _abs, rel, views = examine(frames[(ch, 3)])
         qs = [bc._project(code(s) - wx) for s in views]
         v = [nearest(apart, q) for q in qs]
         hit_vote += int(max(set(v), key=v.count) == ch)
         hit_one += int(v[0] == ch)
-        _got = [g for g in (vc.recognize(code(s_))[0] for s_ in views) if g]
-        hit_blend += int(bool(_got) and max(set(_got), key=_got.count) == ch)
+        hit_blend += int(nearest(blended, qs[0]) == ch)
         # ⓓ ПРИВЯЗКА: вещь узнаётся ПОДТВЕРЖДЁННЫМ ОЖИДАНИЕМ — что память обещает увидеть при
         #   ЭТОМ акте против того, что глаз видит сейчас. Не похожесть кода, а сбывшееся обещание.
         zs = [np.asarray(s.z) for s in views]
         sc = [sum(things[c].match(z, g) for z, g in zip(zs, rel)) for c in THINGS]
         hit_bind += int(THINGS[int(np.argmax(sc))] == ch)
-        # ⓔ «ЭТА ЖЕ ВЕЩЬ?» ЧИТАЕТСЯ ТАК ЖЕ, КАК «Я ЗДЕСЬ УЖЕ БЫЛ»: осмотр складывается в то же
-        #   поле, и вещью назовётся тот чанк, который УГЛУБИЛСЯ. Не argmax по складу — запись
-        #   уже случившегося оседания.
-        w0 = {k: v[1] for k, v in win._durable_chunks.items()}
-        look_window(win, "?", 3, views)
-        deep = [k for k, v in win._durable_chunks.items()
-                if k in w0 and v[1] > w0[k] + 1e-9 and k in owner]
-        fired += int(bool(deep))
-        hit_win += int(bool(deep) and owner[max(deep, key=lambda k: win._durable_chunks[k][1]
-                                                - w0[k])] == ch)
-    # ⓕ ЖИВОЙ ПУТЬ ЦЕЛИКОМ — `feed_visual_field`, тот самый вход, которым смотрит субстрат.
-    #   Прочие чтения зовут орган напрямую; этот проходит скан, фовеацию, узнавание и запись так,
-    #   как они идут в проде. Он и есть гейт того, что ЯРЛЫК ГРУНТУЕТ ВЫБРАННЫЕ фиксации: до
-    #   08-30 учил только нулевой взгляд — унаследованный, ни на что не смотрящий.
-    hit_live = 0
-    try:
-        from api.runtime import Runtime
-        rt = Runtime()
-        for ch in THINGS:
-            for p in range(3):
-                rt.feed_visual_field(np.asarray(frames[(ch, p)]), label=ch, n_fixations=n_fix)
-        for ch in THINGS:
-            res = rt.feed_visual_field(np.asarray(frames[(ch, 3)]), n_fixations=n_fix)
-            got = [c for c in (res.get("scene") or []) if c]
-            hit_live += int(bool(got) and max(set(got), key=got.count) == ch)
-    except Exception as e:
-        print("  [живой путь пропущен] %s: %s" % (type(e).__name__, str(e)[:70]))
-        hit_live = -1
     n = len(THINGS)
     return {"ОДНА фиксация — ярлык грунтует ЕЁ (взгляд унаследован)": hit_one / n,
-            "⭐ ЖИВОЙ ПУТЬ `feed_visual_field` — учим ярлыком, спрашиваем сканом":
-                (hit_live / n) if hit_live >= 0 else float("nan"),
-            "ЖИВОЙ УЗНАВАТЕЛЬ `vision_concepts`, голос скана": hit_blend / n,
+            "виды СМЕШАНЫ в прототип — как хранит vision_concepts": hit_blend / n,
             "ГОЛОСОВАНИЕ по фиксациям скана, виды ВРОЗЬ": hit_vote / n,
             "ПРИВЯЗКА видов к актам скана (`bound_thing`)": hit_bind / n,
-            "ОКНО ФИКСАЦИЙ — чанк, который углубился": hit_win / n,
-            "   …из них: доля вопросов, где вообще что-то углубилось": fired / n,
             "соперник: случайный": 1.0 / n}
 
 

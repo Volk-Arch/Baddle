@@ -411,6 +411,29 @@ def _input_settled(retrieved) -> bool:
         return False
 
 
+def _parse_hand_command(text: str):
+    """A direct command to the HAND, or None. Returns ("write"|"draw"|"redraw", arg):
+      «напиши / напечатай X»      → write the text X by hand,
+      «нарисуй / изобрази X»      → draw X (a word → written; «что видишь» → redraw live),
+      «перерисуй…» / «…что видишь» → redraw whatever the eye sees now.
+    Not a question for the LLM — the body acts. Case preserved for the written word."""
+    import re
+    raw = (text or "").strip()
+    m = re.match(r"^\s*(напиши|напечатай|нарисуй|изобрази|перерису\w+)\b(.*)$", raw, re.IGNORECASE)
+    if not m:
+        return None
+    verb_raw = m.group(1).lower()
+    arg = m.group(2).strip()
+    arg = re.sub(r"^((мне|нам|пожалуйста|слово|букву|цифру|это|вот\s+это)\s+)+", "", arg, flags=re.IGNORECASE).strip()
+    arg = arg.strip(" \"'«».,!?:;—-").strip()
+    if verb_raw.startswith("перерису") or re.search(r"что\s+(видишь|вижу|перед)", arg, re.IGNORECASE):
+        return ("redraw", "")
+    verb = "write" if verb_raw in ("напиши", "напечатай") else "draw"
+    if not arg:
+        return ("redraw", "") if verb == "draw" else None
+    return (verb, arg)
+
+
 def execute(
     rt: "Runtime",
     text: str,
