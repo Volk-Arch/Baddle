@@ -78,6 +78,34 @@ for _f in _ALL:
               and isinstance(_n.args[0], ast.Constant) and isinstance(_n.args[0].value, str)):
             _mods.append((_n.args[0].value, []))
     for _mod_name, _wanted in _mods:
+        # ⊗⊗⊗ ТРЕТЬЯ СЛЕПОТА ЭТОГО ПРИБОРА, и снова нашёл её НЕ ОН: в списке не было `scripts`,
+        #    то есть ссылки ПРОБА → ПРОБА не проверялись ВОВСЕ. Так `object_as_abstraction_probe`
+        #    стоял ✔ в `docs/probes.md`, падая `ModuleNotFoundError` на первом же своём импорте:
+        #    он звал `facet_conjunction_probe`, снесённый вместе с гранями старого зрения.
+        # ⊙ Проверяем СТАТИЧЕСКИ, по дереву: исполнить пробу ради её импорта значит запустить
+        #    двести семьдесят прогонов. Имя ищется в обеих формах — `scripts.X` и голое `X`,
+        #    потому что пробы зовут друг друга и так и этак.
+        _bare = _mod_name[len("scripts."):] if _mod_name.startswith("scripts.") else _mod_name
+        _pp = os.path.join(_SCRIPTS, _bare.replace(".", os.sep) + ".py")
+        if _mod_name.startswith("scripts.") or os.path.exists(_pp):
+            if not os.path.exists(_pp):
+                dead.append((_f, f"{_mod_name}: файла нет")); break
+            try:
+                _t2 = ast.parse(open(_pp, encoding="utf-8").read())
+            except SyntaxError as _e2:
+                dead.append((_f, f"{_mod_name}: SyntaxError {str(_e2)[:40]}")); break
+            _have = {_d.name for _d in ast.walk(_t2)
+                     if isinstance(_d, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
+            _have |= {_t.id for _d in ast.walk(_t2) if isinstance(_d, ast.Assign)
+                      for _t in _d.targets if isinstance(_t, ast.Name)}
+            _have |= {_d.target.id for _d in ast.walk(_t2)
+                      if isinstance(_d, ast.AnnAssign) and isinstance(_d.target, ast.Name)}
+            _have |= {_a.asname or _a.name.split(".")[0] for _d in ast.walk(_t2)
+                      if isinstance(_d, (ast.Import, ast.ImportFrom)) for _a in _d.names}
+            _gone = [_a for _a in _wanted if _a not in _have]
+            if _gone:
+                dead.append((_f, f"{_mod_name} не имеет {_gone}")); break
+            continue
         if _mod_name.split(".")[0] not in ("adapters", "core", "process", "api", "utils", "sensors"):
             continue
         try:

@@ -144,7 +144,7 @@
 | `memory_breath_probe` | the store is bounded by a NIGHT, not by a quota. | ✔ | — | — |
 | `name_resonance_probe` | can a metawell RECOGNISE its own name by resonance, or must S2 unfold it? | — | — | — |
 | `newborn_drive_probe` | A newborn substrate must not be BORED. (Igor 2026-07-14: «он на чистом запуске сразу рвётся гонять») | ✔ | — | — |
-| `object_as_abstraction_probe` | is an OBJECT a chunk of facets, held by its STABLE facet? | ✔ | — | — |
+| `object_as_abstraction_probe` | is an OBJECT a chunk of facets, held by its STABLE facet? | ⊗ **НЕ ЗАПУСКАЕТСЯ** — зовёт `facet_conjunction_probe`, снесённый вместе с гранями старого зрения; ✔ здесь стояло на трупе | — | — |
 | `object_chunk_probe` | УЗНАЁТСЯ ЛИ ВЕЩЬ С ДРУГОГО РАКУРСА, И ЧТО ЭТОМУ МЕШАЕТ. | ✔ | — | — |
 | `object_consequence_probe` | an object carries a CONSEQUENCE, not only a name (красный → стоп), and it | ✔ | — | — |
 | `object_identity_drive_probe` | self-learned object identity, re-measured on a REAL DRIVE where | ✔ | — | — |
