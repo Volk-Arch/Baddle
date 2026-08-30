@@ -49,6 +49,14 @@ def _margin(own: float, other) -> float:
     return float((own - o.max()) / (o.std() + 1e-9))
 
 
+_VIEW_SEP = "\u0001"          # ключ ямы = слово ⊕ номер вида; наружу выходит только слово
+
+
+def _word_of(key) -> str:
+    """Чьё это понятие — у ямы, вырытой под ОДИН вид."""
+    return str(key).split(_VIEW_SEP, 1)[0]
+
+
 def _unit(feature) -> np.ndarray:
     """Unit-norm the feature — magnitude varies with contrast/scale, the SHAPE is its direction."""
     f = np.asarray(feature, dtype=float)
@@ -61,7 +69,7 @@ class VisionConcepts:
 
     _LONE_BAR = 0.5  # a single concept has no distribution — recognise only on a strong resonance
 
-    def __init__(self, n_units: int = 256, learn_rate: float = 0.15, seed: int = 11):
+    def __init__(self, n_units: int = 256, seed: int = 11):
         self._n_units = int(n_units)
         self._seed = int(seed)
         self._bc = BeliefCore(n_units=self._n_units, seed=self._seed)   # the visual wave neocortex
@@ -69,36 +77,49 @@ class VisionConcepts:
         # and a settle only finds the right basin while the stored patterns are near-orthogonal —
         # raw sensory features are not (every frame of a room resonates with every other), so the
         # field was landing in mixtures: 20% correct and 80% WRONG NAME on held-out frames, against
-        # 60%/40% with the separator. Kept OUT of `_proto`, which stays in feature space so
-        # persistence does not blow up by two orders; separation is applied at plant and at settle,
-        # both sides, so they match. Seed-deterministic — rebuilt on load like the field itself.
+        # 60%/40% with the separator. Applied at plant and at settle, both sides, so they match;
+        # the WINDOW itself stays in feature space. Seed-deterministic — rebuilt on load.
         self._dg = DentateGyrus(seed=self._seed)
         self._separate = False    # decided per concept set by `_separation_helps`
-        self._proto: dict[str, np.ndarray] = {}   # word → running-mean feature (prototype, for re-plant)
-        # ⊙ САМЫЙ СВЕЖИЙ ВИД вещи, НЕ смешанный в прототип, — и держится он ровно затем, чтобы гейт
-        # разделителя мог спросить то, чем живёт потребитель: доходит ли ДРУГОЙ вид той же вещи до
-        # своей ямы. Кладётся со второго знакомства: у первого «прототип» и «вид» — одно и то же.
-        self._last: dict[str, np.ndarray] = {}
+        # ⭐⭐⭐⭐⭐ ОКНО ВИДОВ ВМЕСТО ПРОТОТИПА, И ЭТО ЗАМЕР, А НЕ ВКУС. Здесь стояла БЕГУЩАЯ СМЕСЬ —
+        # `unit(0.85·proto + 0.15·f)`, один вектор и одна яма на слово. Мерено на `object_chunk_probe`
+        # (вещь предъявлена тремя ракурсами, спрошена четвёртым, глаз ходит сам):
+        #
+        #     виды СМЕШАНЫ в прототип — как хранил тракт      10%   ⊗ ровно случайное
+        #     виды ВРОЗЬ                                      70%
+        #     а через настоящее ОСЕДАНИЕ поля: смесь 40% против 80% у восемнадцати видов врозь
+        #
+        # ⊙ И причина записана в собственных законах: «суммировать можно СРЕДСТВА, но не ОТВЕТЫ»
+        # (`vision-laws.md` §12). Виды вещи суть ответы, и всякая их сумма губит ответ — мерено три
+        # раза одним днём: смесь-прототип 10%, привязка `bind` 10%, чанк-суперпозиция окна 30%.
+        # Работает ровно то, что держит их ВРОЗЬ и даёт полю ОСЕСТЬ между ними.
+        # ⊙ Ёмкость помехой не оказалась: 180 ям на 256 юнитов дали ЛУЧШЕЕ число. Учебниковый предел
+        # (~0.14·N) считает СЛУЧАЙНЫЕ образцы, а виды одной вещи не случайны — они углубляют общий
+        # бассейн, а не соперничают за место.
+        self._views: dict[str, list] = {}         # слово → ОКНО видов, каждый со своей ямой
         self._planted: dict[str, tuple] = {}      # word → (phases, depth) currently dug into W — so one can be re-dug
         self._n: dict[str, int] = {}              # times grounded (confidence)
         self._edges: dict[tuple, float] = {}      # (from, to) → weight — causal followed_by between concepts
-        self.lr = float(learn_rate)
 
     def learn(self, feature, word: str) -> None:
-        """Ground `word` to this view — blend its feature into the word's prototype, then re-plant the
-        attractor. Repetition sharpens it; one view is a weak attractor (как ребёнок: много кошек)."""
+        """Ground `word` to this view — the view gets ITS OWN basin, and repetition DEEPENS the basin
+        it already falls into. Прототипа нет: понятие есть НАБОР ЯМ, а не усреднённый вектор.
+
+        ⭐⭐⭐ РАЗМЕР ОКНА НЕ НАЗНАЧЕН, А ВЫВЕДЕН — ТЕМ ЖЕ ОСТАТКОМ, ЧТО ВЕЗДЕ В ДОМЕ. Новая яма
+        роется ТОЛЬКО когда поле этого вида ещё не объясняет: спрашиваем у него самого
+        (`recognize`), и если оседание уже приводит в это понятие — вид не нов, он лишь УГЛУБЛЯЕТ
+        ту яму, в которую и так попал. Отсюда: вещь, у которой один облик, получает одну яму;
+        вещь со многими — столько, сколько у неё РАЗНЫХ обликов. Числа нет ни одного."""
         f = _unit(feature)
         w = str(word or "").strip()
         if f.size == 0 or not np.any(f) or not w:
             return
         self._same_eye_or_forget(f.size)
-        if w not in self._proto:
-            self._proto[w] = f.copy()
-            self._n[w] = 1
-        else:
-            self._last[w] = f.copy()      # ⊙ вид записан ДО смешивания — прототип ещё не сдвинут к нему
-            self._proto[w] = _unit((1.0 - self.lr) * self._proto[w] + self.lr * f)
-            self._n[w] += 1
+        vs = self._views.setdefault(w, [])
+        self._n[w] = self._n.get(w, 0) + 1
+        if vs and self.recognize(f)[0] == w:      # поле УЖЕ объясняет этот вид ⇒ ямы не роем
+            return
+        vs.append(f.copy())
         # ⊙⊙ ONE CONCEPT MOVED, SO ONE WELL IS RE-DUG — not the whole field. Learning re-planted every
         # prototype it had ever known, so grounding a word cost O(everything grounded): measured on
         # the live organ, 1 ms at one concept against 1284 ms at three hundred, while RECOGNISING
@@ -122,26 +143,35 @@ class VisionConcepts:
         несравнимыми ямами. Тихая порча хуже отказа, поэтому здесь именно отказ: старое зрение
         забывается целиком, и субстрат учится видеть заново — как оно и есть.
         """
-        if self._proto and next(iter(self._proto.values())).size != int(width):
-            self._proto, self._n, self._planted, self._edges = {}, {}, {}, {}
-            self._last = {}
+        if self._views and next(iter(self._views.values()))[0].size != int(width):
+            self._views, self._n, self._planted, self._edges = {}, {}, {}, {}
             self._bc = BeliefCore(n_units=self._n_units, seed=self._seed)
             self._separate = False
 
     def _plant_one(self, w: str) -> None:
-        """Re-dig ONE concept's basin at its current shape and depth (subtract the old, add the new)."""
-        old = self._planted.get(w)
-        if old is not None:
+        """Re-dig ONE concept's basins — ОДНА ЯМА НА ВИД, глубиной в подтверждения этого вида.
+
+        ⊙ Ключ ямы есть слово ⊕ номер вида; наружу выходит только слово (`_word_of`). Понятие тем
+        самым занимает СТОЛЬКО ям, сколько у вещи РАЗНЫХ обликов.
+        ⊗⊗ И ГЛУБИНА-ПО-ЧАСТОТЕ ЗДЕСЬ СНЯТА, А НЕ ПЕРЕНЕСЕНА. Прежде яма углублялась как `1 + ln n`,
+        и с окном это стало ловушкой: вещь, чьи виды поле уже объясняет, получает ОДНУ яму и все
+        подтверждения в неё — мерено, у первой выученной вещи вышло окно из ОДНОГО вида весом 3.89
+        против единицы у прочих, и такая яма становится СТОКОМ, забирающим чужие вопросы (30% против
+        45% у того же поля с равными весами). ⇒ **частота живёт в ЧИСЛЕ ЯМ, а не в глубине одной**:
+        сколько у вещи разных обликов, столько она и занимает места в поле. Формулы не осталось."""
+        for key, old in [(k, v) for k, v in self._planted.items() if _word_of(k) == w]:
             z = np.exp(1j * old[0])
             self._bc.W_sym -= old[1] * np.outer(z, z.conj()) / self._bc.n
-        proto = self._proto[w]
-        xi = self._bc._project(self._dg(proto) if self._separate else proto)
-        weight = 1.0 + float(np.log(max(1, self._n.get(w, 1))))
-        z = np.exp(1j * xi)
-        self._bc.W_sym += weight * np.outer(z, z.conj()) / self._bc.n
+            del self._planted[key]
+            self._bc._nodes.pop(key, None)
+        for i, v in enumerate(self._views.get(w, [])):
+            xi = self._bc._project(self._dg(v) if self._separate else v)
+            z = np.exp(1j * xi)
+            self._bc.W_sym += np.outer(z, z.conj()) / self._bc.n
+            key = w if i == 0 else f"{w}{_VIEW_SEP}{i}"
+            self._bc._nodes[key] = xi.copy()
+            self._planted[key] = (xi.copy(), 1.0)
         np.fill_diagonal(self._bc.W_sym, 0)
-        self._bc._nodes[w] = xi.copy()
-        self._planted[w] = (xi.copy(), weight)
 
     def _replant(self, separate: "bool | None" = None) -> None:
         """Rebuild the wave neocortex from the current prototypes — plant each concept as a phase
@@ -152,7 +182,7 @@ class VisionConcepts:
         self._bc = BeliefCore(n_units=self._n_units, seed=self._seed)
         self._separate = self._separation_helps() if separate is None else bool(separate)
         self._planted = {}
-        for w, proto in self._proto.items():
+        for w in self._views:
             # weight ~ how OFTEN this concept was grounded → a deeper basin for a frequently-lived one
             # (idea 4: the wave carries frequency in DEPTH, as the store did in node multiplicity). A gentle
             # log so a 100×-seen concept doesn't swamp a fresh one; ×1 for a once-seen. Plant ONCE (not N
@@ -187,34 +217,52 @@ class VisionConcepts:
         21.2 против 24.2, виды сцены 16.7 против 33.3, те же виды при вдвое большей загрузке
         6.2 против 2.1. Прежний критерий угадывал 1 из 4. Механизм не праздный — вопрос был не тот.
         """
-        if len(self._proto) < _SEPARATION_MIN_CONCEPTS:
+        if len(self._views) < _SEPARATION_MIN_CONCEPTS:
             return False
         # ⊙ ASKED OF A SAMPLE, because the question is a POPULATION one. «Does the separator spread
         # this set apart» is a mean over pairs, and a mean does not need every pair — comparing all
         # of them is O(V²) projections on EVERY grounded word, which is most of what made learning
         # cost the size of what was already learned. A few dozen prototypes answer the same question
         # at constant cost. Deterministic (seeded, sorted keys), so the answer does not flicker.
-        keys = sorted(self._proto)
+        keys = sorted(self._views)
         if len(keys) > _SEPARATION_SAMPLE:      # an EVEN stride, not a draw: a sample that re-rolls
             step = len(keys) / float(_SEPARATION_SAMPLE)   # every time would make the answer flicker,
             keys = [keys[int(i * step)] for i in range(_SEPARATION_SAMPLE)]   # and each flip rebuilds
 
-        def _wells(fn) -> dict:
-            return {k: self._bc._project(fn(self._proto[k])) for k in keys}
+        # ⚠⚠ ГЕЙТ ОБЯЗАН СТРОИТЬ ТУ ЖЕ СТРУКТУРУ, ЧТО И ОРГАН. Он строил поле «ОДНА яма на слово»
+        # (по первому виду) и этим решал судьбу поля, где ям СТОЛЬКО, СКОЛЬКО ВИДОВ. Своя копия
+        # подсудимого — и она ответила «разделять», когда орган от разделения теряет: мерено
+        # 50% → 33% на вопрос «вещь с другого ракурса». Ямы теперь роются как в `_plant_one`.
+        # ⊙ Полный набор видов берётся у тех слов, которым задаётся вопрос; прочим довольно первого
+        #   вида — гейт есть вопрос ПОПУЛЯЦИОННЫЙ, и цена его не должна расти с окном.
+        held_ix = {k: len(self._views[k]) - 1 for k in keys[:_SEPARATION_HELD]
+                   if len(self._views.get(k) or ()) >= 2}
+
+        def _wells(fn, drop: bool = False) -> dict:
+            out = {}
+            for k in keys:
+                vs = self._views[k] if k in held_ix else self._views[k][:1]
+                for i, v in enumerate(vs):
+                    if drop and held_ix.get(k) == i:
+                        continue                       # придержанный вид и есть вопрос
+                    out[(k, i)] = self._bc._project(fn(v))
+            return out
 
         def hold_margin(fn):
             """ДОХОДИТ ЛИ ДРУГОЙ ВИД ТОЙ ЖЕ ВЕЩИ ДО СВОЕЙ ЯМЫ — вопрос, которым живёт потребитель.
             Свой минус лучший чужой, в тех же косинусах, что и цена ниже. None, когда второго вида
             организм ещё не видел: тогда свидетельства в пользу дорогой операции просто нет."""
-            ph = _wells(fn)
+            if not held_ix:
+                return None                        # второго вида организм ещё не видел
+            ph = _wells(fn, drop=True)
             out = []
-            for k in keys[:_SEPARATION_HELD]:
-                v = self._last.get(k)
-                if v is None:
-                    continue
-                q = self._bc._project(fn(v))
+            for k, i in held_ix.items():
+                q = self._bc._project(fn(self._views[k][i]))
                 sims = {kk: float(np.cos(q - w).mean()) for kk, w in ph.items()}
-                out.append(_margin(sims[k], [t for kk, t in sims.items() if kk != k]))
+                own = [t for (kk, _i), t in sims.items() if kk == k]
+                if not own:
+                    continue
+                out.append(_margin(max(own), [t for (kk, _i), t in sims.items() if kk != k]))
             return float(np.mean(out)) if out else None
 
         # ⊙⊙⊙ …И ЧЕГО РАЗДЕЛЕНИЕ СТОИТ ТОМУ, ЧТО ЛЕЖИТ МЕЖДУ — вторая половина той же сделки, в той
@@ -232,11 +280,13 @@ class VisionConcepts:
             out = []
             for i in range(0, len(keys) - 1, 2):          # непересекающиеся пары — каждый прототип раз
                 a_k, b_k = keys[i], keys[i + 1]
-                mid = _unit(self._proto[a_k] + self._proto[b_k])
+                mid = _unit(self._views[a_k][0] + self._views[b_k][0])
                 mp = self._bc._project(fn(mid))
                 sims = {k: float(np.cos(mp - v).mean()) for k, v in ph.items()}
-                out.append(_margin(min(sims[a_k], sims[b_k]),
-                                   [s for k, s in sims.items() if k not in (a_k, b_k)]))
+                ba = max(t for (kk, _i), t in sims.items() if kk == a_k)
+                bb = max(t for (kk, _i), t in sims.items() if kk == b_k)
+                out.append(_margin(min(ba, bb),
+                                   [t for (kk, _i), t in sims.items() if kk not in (a_k, b_k)]))
             return float(np.mean(out)) if out else 0.0
 
         _plain, _sep = hold_margin(lambda p: p), hold_margin(self._dg)
@@ -253,19 +303,19 @@ class VisionConcepts:
         what the same graph-free way hearing does; `next_after` reads the count, an unexpected transition
         (cat → suddenly dog) is the surprise."""
         a, b = str(prev_word or "").strip(), str(cur_word or "").strip()
-        if not a or not b or a == b or a not in self._proto or b not in self._proto:
+        if not a or not b or a == b or a not in self._views or b not in self._views:
             return
         self._edges[(a, b)] = self._edges.get((a, b), 0.0) + 1.0
 
     def _settle(self, feature, expect: "str | None" = None, mu: float = 0.0) -> "np.ndarray | None":
         """Project a feature into phases and let the field settle into an attractor (the denoise).
         `expect` + `mu` add a top-down expectation pull toward that learned concept (active-inference prior)."""
-        if not self._proto:
+        if not self._views:
             return None
         f = _unit(feature)
         if f.size == 0 or not np.any(f):
             return None
-        if self._proto and next(iter(self._proto.values())).size != f.size:
+        if self._views and next(iter(self._views.values()))[0].size != f.size:
             return None            # чужим глазом виденное этим не читается — «не узнал», а не мусор
         target = self._bc._nodes.get(expect) if expect else None
         return self._bc._settle(
@@ -282,20 +332,30 @@ class VisionConcepts:
             return None, 0.0
         if getattr(self._bc, "_settled_won", True) is False:
             return None, 0.0        # nothing won the field — seen, not perceived (belief_core §6-7)
-        words = list(self._bc._nodes)
-        sims = np.array([float(np.cos(settled - self._bc._nodes[w]).mean()) for w in words], dtype=float)
-        best = int(np.argmax(sims))
-        if sims.size == 1:
-            return (words[best], float(sims[best])) if sims[best] > self._LONE_BAR else (None, float(sims[best]))
-        rest = np.delete(sims, best)
+        # ⭐⭐ ПОПУЛЯЦИЯ ДЛЯ БАРА ЕСТЬ ПОНЯТИЯ, А НЕ ЯМЫ, И С ОКНОМ ЭТО РАЗНЫЕ ВЕЩИ. Вопрос бара —
+        # «выброс ли победитель СРЕДИ ПОНЯТИЙ»; когда у понятия много ям, они все отвечают близко,
+        # и популяция ям сжимается в плотное облако: MAD падает, планка уходит вверх, и орган
+        # замолкает тем чаще, чем лучше выучен. Мерено на этой самой правке: молчание 90% при
+        # 100% верных среди ответивших — то есть бит был, а сказать его орган не мог.
+        # ⇒ у каждого понятия спрашивается ЕГО ЛУЧШАЯ яма, и бар строится по этим числам.
+        keys = list(self._bc._nodes)
+        sims = np.array([float(np.cos(settled - self._bc._nodes[k]).mean()) for k in keys], dtype=float)
+        best_by: dict = {}
+        for k, sc in zip(keys, sims):
+            w = _word_of(k)
+            if sc > best_by.get(w, -9.0):
+                best_by[w] = float(sc)
+        win = max(best_by, key=best_by.get)
+        top = float(best_by[win])
+        if len(best_by) == 1:
+            return (win, top) if top > self._LONE_BAR else (None, top)
+        rest = np.array([v for w, v in best_by.items() if w != win], dtype=float)
         # robust (median + k·MAD), not mean + k·σ: with few, densely-clustered concepts the mean+2σ bar
         # inflates past 1.0 > max(cos) → NOTHING is ever recognised (every object stays «объект #N», and
         # learning красный=урон by view silently never fires). Median/MAD isn't dragged by the cluster, so
         # a genuine winner still clears the bar — the outlier-among-concepts criterion, made reachable.
         bar = adaptive_resonance_threshold(rest, hard_floor=0.0, robust=True, sigma_k=2.5)
-        if sims[best] >= bar:
-            return words[best], float(sims[best])
-        return None, float(sims[best])
+        return (win, top) if top >= bar else (None, top)
 
     def prediction_error(self, feature, word: str) -> float:
         """How far this view settles from the concept's attractor ∈ [0,2] — «узнавание = denoise»
@@ -335,8 +395,8 @@ class VisionConcepts:
         return {
             "n_units": int(self._n_units),
             "seed": int(self._seed),
-            "lr": float(self.lr),
-            "proto": {w: [round(float(v), 5) for v in p] for w, p in self._proto.items()},
+            "views": {w: [[round(float(x), 5) for x in v] for v in vs]
+                      for w, vs in self._views.items()},
             "n": {w: int(c) for w, c in self._n.items()},
             "edges": [[a, b, float(wt)] for (a, b), wt in self._edges.items()],
             # ⊙ Хранится ОТВЕТ, а не свидетельство: держанные виды — вдвое больше прототипов на
@@ -346,10 +406,9 @@ class VisionConcepts:
 
     @classmethod
     def from_dict(cls, d: dict) -> "VisionConcepts":
-        obj = cls(n_units=int(d.get("n_units", 256)),
-                  learn_rate=float(d.get("lr", 0.15)),
-                  seed=int(d.get("seed", 11)))
-        obj._proto = {w: np.asarray(p, dtype=float) for w, p in (d.get("proto") or {}).items()}
+        obj = cls(n_units=int(d.get("n_units", 256)), seed=int(d.get("seed", 11)))
+        obj._views = {w: [np.asarray(v, dtype=float) for v in vs]
+                      for w, vs in (d.get("views") or {}).items()}
         obj._n = {w: int(c) for w, c in (d.get("n") or {}).items()}
         obj._edges = {(a, b): float(wt) for a, b, wt in (d.get("edges") or [])}
         obj._replant(separate=d.get("separate"))   # the field is grown back from the prototypes,
