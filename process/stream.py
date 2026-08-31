@@ -158,12 +158,15 @@ class Stream:
         self._gaze_at_measure = self._gaze
 
         # ④ эгодвижение двигает КАРТУ МЕСТ, а не рисует вторую
+        # ⊙ И ДВИГАЕТ ЕЁ СВОИМ УГЛОМ. Прежде поворот переводился в ПИКСЕЛИ острого кадра
+        #   (`ego_dx = f·tan(yaw)`), делился на ширину и подавался «нормализованным смещением» —
+        #   три перевода там, где карта теперь живёт в тех же радианах, что и сам поворот.
         self.body.dt_acc = 0.0
-        dx = int(round(float(self.body.ego_dx)))
+        _yaw = float(self.body.yaw_acc)
         self.body.yaw_acc = 0.0            # интеграл принадлежит ОДНОМУ толстому интервалу
-        if dx:
+        if _yaw:
             try:
-                self.rt._spatial.shift(np.array([dx / max(W, 1), 0.0]))
+                self.rt._spatial.shift(_yaw)
             except Exception:
                 swallowed()
         _vd = float((self._depth_law or {}).get("v_design", 8.3)) or 8.3

@@ -1549,7 +1549,8 @@ class SensorsMixin:
             except Exception:
                 w = None
             (placed if w is not None else unplaced).append((t, w[0] if w else 0.0))
-        placed.sort(key=lambda tw: tw[1])              # left → right, the axis that survives a revisit
+        placed.sort(key=lambda tw: tw[1])              # слева направо — по АЗИМУТУ акта, той оси,
+        #                                                что переживает повторную встречу
         return " · ".join([t for t, _ in placed] + [t for t, _ in unplaced])
 
     def _ahead_gaze(self, frame) -> "tuple | None":
@@ -2129,7 +2130,11 @@ class SensorsMixin:
             try:
                 w = self._spatial.where(exp)
                 if w is not None:
-                    bias = (w[0], w[1], mu)
+                    # ⊙ АКТ ЖИВЁТ В РАДИАНАХ, А ЛАНДШАФТ СРАВНИВАЕТ ДОЛИ КАДРА — перевод берётся
+                    #   ТЕМ ЖЕ законом, каким саккада делает долю из направления клетки.
+                    from process.saccade import gaze_frac as _gfr
+                    _b = _gfr(w, arr.shape[:2])
+                    bias = (_b[0], _b[1], mu)
             except Exception:
                 bias = None
         if bias is None:
@@ -2238,24 +2243,18 @@ class SensorsMixin:
         # ⊙⊙⊙⊙ И ВОТ ГДЕ СЦЕПЛЯЮТСЯ ШЕСТЕРЁНКИ: осевшая вещь садится узлом в ОБЩЕЕ ядро, портрет
         # которого кора читает каждый тик через слот ВЕРЫ. Ни одного нового канала — см. `publish_thing`.
         self.publish_thing(_laid.get("key"))
-        # ⊙ КАРТА МЕСТ ПИШЕТСЯ ОСМОТРОМ, А НЕ ПОСАДКОЙ, и ключом ей теперь служит сама вещь, а не
-        # слово о ней: «место есть акт» (роадмап ④) начинается с того, что адресуемое перестаёт
-        # быть строкой из словаря зрения.
-        # ⊙ ОСЬ Z — СОБСТВЕННОЕ СВЕДЕНИЕ ФИКСАЦИИ. Не карта дальности, прочитанная в пикселе, а
-        # угол, на который глаз свёлся, чтобы эту вещь увидеть: у пары глаз это одно число.
-        # ⊗⊗ ЗДЕСЬ СТОЯЛО `float(_dpx) / 24.0` — предельный диспаритет, ЗАШИТЫЙ ЧИСЛОМ, которого у
-        # органа нет: его предел есть σ КЛЕТКИ, и она разная у каждого кольца. ⊗ Замена отношением
-        # к медиане сцены опровергнута замером (`place_z_probe`: 0.3738 против 0.4470) — медиана
-        # гуляет от кадра к кадру и входит в число шумом. ⇒ зажим берётся у ОРГАНА: σ фовеальной
-        # полосы в пикселях ЭТОГО источника (0.4401 — вровень с прежним), и ни одного своего числа.
+        # ⭐⭐⭐ МЕСТО ЕСТЬ АКТ (роадмап ④). Адрес вещи есть тот АКТ, которым её увидели, — он уже
+        # посчитан саккадой (`fix["act"]`, радианы) и уже лежит в моторном слоте вместе со сведением;
+        # второго вычисления не происходит. Прежде сюда шли ПИКСЕЛИ острого кадра (а сетчатка
+        # размечена в углах и видит 150°) и дальность В ДОЛЯХ, и всё это кодировалось «фазами»,
+        # которые не заворачиваются никогда (4.4e-16) — обратимый склад координат под чужим именем.
+        # ⊙ Сведение и есть третья ось: у пары глаз «на сколько свёлся» и «как далеко» — одно число,
+        #   и оно приходит в тех же радианах, что и взгляд, а не в чьих-то долях.
         if _laid.get("key") and fixations:
             try:
                 _f0 = fixations[1] if len(fixations) > 1 else fixations[0]
-                _ft = _f0.get("features") or {}
-                _dpx, _dsg = _ft.get("depth_px"), _ft.get("depth_sigma_px")
-                d_at = (None if _dpx is None or _dsg is None or (_dpx + _dsg) <= 0.0
-                        else float(_dpx) / float(_dpx + _dsg))
-                self._spatial.place(_laid["key"], _f0["pos"], arr.shape, depth=d_at)
+                self._spatial.place(_laid["key"], _f0["act"],
+                                    verge=float((_f0.get("features") or {}).get("verge") or 0.0))
             except Exception:
                 swallowed()
         # …and the two branches finally MEET: where I am ⊗ what stands here, laid as one episode —

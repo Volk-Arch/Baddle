@@ -627,8 +627,8 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # ⊗⊗⊗⊗ `VisionConcepts` СНЕСЁН 08-31: зрение ХРАНИЛО СЛОВА. Узнавание живёт на этаже ВЕЩИ
         # (`see_thing` ⊕ `recognise_thing`), безымянном по построению; слово выдаёт другая шестерёнка
         # и цепляется к УЖЕ ОСЕВШЕМУ бассейну (`chunk_name`).
-        from adapters.phase_grid import SpatialMap
-        self._spatial = SpatialMap()   # grid-cell scene map — position as phase, fed by saccade fixations
+        from adapters.act_map import ActMap
+        self._spatial = ActMap()   # вещь → АКТ, которым её увидели; кормится теми же фиксациями скана
         # ROUTE MEMORY — the lap remembered as a SEQUENCE of turn landmarks (ideothetic: my own wheel).
         # A place is WHERE-IN-THE-SEQUENCE, not a snapshot: whole-scene views blur (probed — the road/sky
         # common component drowns the landmark, the cochlea lesson on wheels), but the last few turns ARE

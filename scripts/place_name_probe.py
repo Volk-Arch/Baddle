@@ -189,7 +189,9 @@ def main():
             out.append(per_lap[r["lap"]][r["view"]])
         return out
 
-    nulls = [agreement(shuffled(np.random.default_rng(200 + k))) for k in range(5)]
+    # ⚠ ПЯТЬ ПЕРЕМЕШИВАНИЙ — ЭТО МНЕНИЕ, А НЕ ЗАМЕР: разброс контроля входит в бар прямо
+    #   (`mean + 2σ`), и на пяти он сам шумит на десяток пунктов. Двадцать стоят секунды.
+    nulls = [agreement(shuffled(np.random.default_rng(200 + k))) for k in range(20)]
     # ⚠ THE GATE IS THE LATERAL AXIS ONLY, and the narrowing is declared rather than quiet: with 13
     # place-pairs the vertical and depth nulls carry sd of 23–30%, which cannot resolve anything —
     # they are UNDERPOWERED, not refuted, and reporting them as failures would be as dishonest as

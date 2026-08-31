@@ -27,7 +27,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from adapters.phase_grid import SpatialMap  # noqa: E402
+from adapters.act_map import ActMap  # noqa: E402
 from process.saccade import saccade  # noqa: E402
 
 RNG = np.random.default_rng(11)
@@ -52,17 +52,28 @@ def probe_gaze_aim() -> bool:
     def foveate(frame, gaze):
         return None, 0.0, None
 
-    fx_free = saccade(frame, foveate, n_fixations=1)
-    free_x = fx_free[0]["pos"][0] / W
+    # ⚠⚠ СПРАШИВАТЬ НАДО ВЫБРАННУЮ ФИКСАЦИЮ, А НЕ НУЛЕВУЮ. С `n_fixations=1` скан отдаёт РОВНО
+    # унаследованный взгляд — центр кадра, в котором выбора нет по построению (`process/saccade`:
+    # «нулевая фиксация — унаследованный взгляд, глаз смотрит оттуда, где стоял»). Это чтение
+    # умерло молча 08-30, когда саккада стала ОТНОСИТЕЛЬНОЙ, и до 08-31 никто его не перезапускал:
+    # и свободный взгляд, и наведённый печатались как 0.50, то есть гейт не мог позеленеть НИКОГДА.
+    fx_free = saccade(frame, foveate, n_fixations=2)
+    free_x = fx_free[1]["pos"][0] / W
 
     # The expectation must pull the gaze AGAINST its default choice, or the test proves nothing:
     # aim it at whichever blob the free gaze did NOT pick.
     other_x_px = 35 if free_x > 0.5 else 125
-    smap = SpatialMap()
-    smap.place("машина", (other_x_px, 60), frame.shape)
-    where = smap.where("машина")
-    fx_biased = saccade(frame, foveate, n_fixations=1, bias=(where[0], where[1], 0.8))
-    biased_x = fx_biased[0]["pos"][0] / W
+    # ⊙ КАРТА ЖИВЁТ В АКТАХ: «машину видели ВОТ ТАКИМ взглядом». Пиксель переводится в угол тем же
+    #   фокусом, каким живёт весь глаз, а обратно в долю кадра — тем же `gaze_frac`, что у саккады.
+    from adapters.eye import focal_px as _fpx
+    from process.saccade import gaze_frac as _gfr
+    _f = _fpx(90.0, W)
+    smap = ActMap()
+    smap.place("машина", (np.arctan((other_x_px - W * 0.5) / _f),
+                          -np.arctan((60 - frame.shape[0] * 0.5) / _f)))
+    where = _gfr(smap.where("машина"), frame.shape[:2])
+    fx_biased = saccade(frame, foveate, n_fixations=2, bias=(where[0], where[1], 0.8))
+    biased_x = fx_biased[1]["pos"][0] / W
 
     print(f"   free gaze lands at x={free_x:.2f}; «машина» has been seen at x={where[0]:.2f} "
           f"(the OTHER blob)")
@@ -77,8 +88,8 @@ def probe_gaze_aim() -> bool:
     # expectation (the prior tilts, it does not dictate).
     loud = frame.copy()
     loud[30:90, 10:60] = 3.0
-    fx_loud = saccade(loud, foveate, n_fixations=1, bias=(where[0], where[1], 0.15))
-    loud_x = fx_loud[0]["pos"][0] / W
+    fx_loud = saccade(loud, foveate, n_fixations=2, bias=(where[0], where[1], 0.15))
+    loud_x = fx_loud[1]["pos"][0] / W
     print(f"   a LOUD surprise on the left, weak expectation on the right → gaze x={loud_x:.2f}")
     print(f"   [{_ok(loud_x < 0.5)}] salience still wins over a weak prior (no tunnel vision)\n")
     seen.append(loud_x < 0.5)
