@@ -430,10 +430,9 @@ def maybe_run(rt: "Any") -> None:  # noqa: F821 — Runtime-typed at runtime
         health_score=rt._current_pattern_health(),
     )
     rt._last_rem_run_ts = rt.loop.ts
-    try:
-        rt._atrophy_object_teachers()            # taught object names atrophy — recognition rests on the self-learned address
-    except Exception:
-        swallowed()
+    # ⊗ АТРОФИЯ УЧИТЕЛЯ ИМЁН снята 08-31 вместе с петлёй активного обучения: имя вещи лежало
+    # СЛОВАРЁМ рядом со зрением, а атрофия сна ослабляла именно этот словарь. Правило «учитель
+    # ОТМИРАЕТ» остаётся домовым — вернётся там, где имя цепляется к осевшему бассейну.
     import time as _t
     rt._last_rem_wall_ts = _t.time()             # wall-clock stamp so the dream surfaces + age-decays in the feed
     # Phase-tag automatic via graph.phase_stamper — REM-pumped nodes

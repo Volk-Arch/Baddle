@@ -1289,17 +1289,6 @@ class BeliefCore:
         """Concepts currently held in working memory, by descending hold weight («что держится в уме»)."""
         return [k for k, _ in sorted(self._hold.items(), key=lambda t: -t[1])]
 
-    def set_resident_core(self, node_embeddings: dict, edges: list | None = None) -> None:
-        """Pin the self-core — the most-lived beliefs that stay in RAM across context swaps. Re-projected
-        + planted; survives reset(). Called from consolidation with the substrate's most-replayed nodes
-        («кто я» = what surfaces most often). Replaces the whole resident set each call (idempotent)."""
-        self._resident_nodes = {str(k): self._project(e) for k, e in node_embeddings.items()
-                                if e is not None and len(e)}
-        keys = set(self._resident_nodes)
-        self._resident_edges = [(str(a), str(b)) for a, b in (edges or [])
-                                if str(a) in keys and str(b) in keys]
-        self._base_sym = None                                    # a new self-core — re-assemble the standing field
-        self.reset()                                             # rebuild W with the new resident base
 
     # ── persistence — only the RESIDENT self-core is durable; the working window is ephemeral
     # (reloads from the graph on the next context), so W is NOT saved (smaller bundle, RAM-model honest).

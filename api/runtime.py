@@ -1864,28 +1864,11 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # Substrate absorbs user text → char_encoder grows over time
         if text:
             self.char_encoder.absorb(text)
-            # ANSWER to the substrate's OWN «что это?» — active learning (Igor). If it asked about a
-            # nameless object last turn (`_object_asking`), THIS reply teaches it: the substrate initiated,
-            # so a bare answer «столб» / «это столб» binds the word to the object it pointed at, then
-            # atrophies. Distinct from show-and-tell below (there the USER initiates «это X»).
-            if getattr(self, "_object_asking", None):
-                import re as _re0
-                _ans = _re0.sub(r"^\s*(это|этот|эта|вот|там)\s+", "", text.strip(), flags=_re0.IGNORECASE)
-                _ans = _ans.strip(" .!?\"'»«")[:40]
-                if _ans:
-                    try:
-                        self.teach_object_name(_ans)
-                    except Exception:
-                        swallowed()
-            # ANSWER to the substrate's «что с этим делать?» — active learning of the CONSEQUENCE. If it
-            # asked what to DO about a named object last turn, this reply teaches the object → action edge.
-            elif getattr(self, "_consequence_asking", None):
-                _ca = text.strip().strip(" .!?\"'»«")[:40]
-                if _ca:
-                    try:
-                        self.teach_object_consequence(_ca)
-                    except Exception:
-                        swallowed()
+            # ⊗⊗⊗⊗ ОТВЕТ НА СОБСТВЕННЫЙ ВОПРОС СУБСТРАТА («что это?» · «что с этим делать?»)
+            # СНЕСЁН 08-31 вместе со всей петлёй активного обучения. Поведение законно и вернётся, а
+            # органы под ним были старые целиком: имя лежало СЛОВАРЁМ рядом со зрением (`_object_named`),
+            # адрес — прототипом (`_object_protos`), и оба не писались в живом тракте ни разу с `482d7cc4`.
+            # Вернётся от ЭТАЖА ВЕЩИ, где имя цепляется к осевшему бассейну и читается с него.
             # ⊗⊗⊗⊗ ПОКАЗ-И-НАЗЫВАНИЕ («это X» · «цвет серый» · «поверхность пушистая») СНЕСЁН
             # 08-27 вместе с лицевым этажом вещи: он учил ФОРМУ, ЦВЕТ и ФАКТУРУ, вынутые из масок Ψ,
             # а масок нет с того же дня. `name_object` при этом кидал NameError (четыре функции
@@ -2164,19 +2147,14 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             swallowed()
 
     def _on_settle_voice(self, settled: dict) -> None:
-        """One voice-thread act on a settle: NAME a fresh nameless metawell (spiral rung), ASK about a
-        known-but-nameless OBJECT (active learning — «что это?»), then voice the settled thought. All rare,
-        gated, serial — one mouth (`_voice_async`)."""
+        """One voice-thread act on a settle: NAME a fresh nameless metawell (spiral rung), then voice the
+        settled thought. Rare, gated, serial — one mouth (`_voice_async`).
+
+        ⊗ ВОПРОСЫ О ВЕЩИ («что это?» · «что с этим делать?») сняты 08-31 вместе с петлёй активного
+        обучения: спрашивать было НЕ О ЧЕМ — кандидаты брались из `_object_held`, куда с `482d7cc4`
+        не пишет ничто. Вернутся от этажа вещи, и тогда кандидатом станет осевший безымянный бассейн."""
         try:
             self._maybe_name_chunk()
-        except Exception:
-            swallowed()
-        try:
-            self._curious_about_object()          # active learning: point at a nameless object, ask its name
-        except Exception:
-            swallowed()
-        try:
-            self._curious_about_consequence()     # …and if it's named but its consequence unknown, ask «что делать?»
         except Exception:
             swallowed()
         self._maybe_voice_settled(settled)
@@ -2547,99 +2525,16 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 metric="proximity", exclude_action="drive")   # drive keys on perception, not felt — same shape, other space
             rpes = [float(e.outcome_rpe) for (_i, _s, e) in hits
                     if e.outcome_rpe is not None]
-            hist = sum(rpes) / len(rpes) if rpes else None
-            # ⊙ The CONSEQUENCE of what I SEE reaches active inference: a held object whose consequence
-            # means STOP/AVOID predicts a NEGATIVE outcome for continuing, GO a positive one — the object →
-            # action edge (W_asym) steering the act BEFORE reacting. Combined with the felt-history prediction.
-            # …and so does the consequence of what is not in sight YET (`_ahead_outcome_bias`): what I
-            # see and what I am about to meet are two readings of the SAME outcome, and the second
-            # carries its own uncertainty in its magnitude, so they average without a weight of mine.
-            seen = [b for b in (self._consequence_outcome_bias(), self._ahead_outcome_bias())
-                    if b is not None]
-            cbias = sum(seen) / len(seen) if seen else None
-            if cbias is None:
-                return hist
-            return cbias if hist is None else 0.5 * hist + 0.5 * cbias
+            # ⊗⊗ ЗДЕСЬ ПОДМЕШИВАЛОСЬ СЛЕДСТВИЕ УВИДЕННОГО, и снято оно 08-31 не за молчание, а за
+            # УСТРОЙСТВО: ось «стоп ↔ ехать» задавалась ДВУМЯ ПРОПИСАННЫМИ ФРАЗАМИ, прогнанными через
+            # текстовый кодировщик, — рукописная таблица, переодетая в проекцию. В целевой следствие
+            # есть ребро `W_asym` в общем ядре, и читается оно ОСЕДАНИЕМ, а не косинусом до двух строк.
+            # ⊕ И кормилось всё это `_object_held`, куда живой тракт не пишет с `482d7cc4`.
+            return sum(rpes) / len(rpes) if rpes else None
         except Exception:
             return None
 
-    def _consequence_outcome_bias(self, oids=None) -> "float | None":
-        """Predicted outcome from what I SEE — the object→consequence edge (`object_consequence`) reaching
-        active inference. A currently-held object whose consequence resonates with STOP/DANGER biases the
-        outcome NEGATIVE (hold back / change the act); one resonant with GO biases positive. This is «что
-        делать» steering the motor act, not a reflex: perception predicts the outcome, the act follows
-        (Igor: следствие правит действие). Returns a bias in ~[-1, 1], or None if nothing in view carries
-        a consequence. Substrate-relative to the semantic axis stop↔go, no hand-set action table.
 
-        `oids` overrides «what is in view» — the same read serves things merely EXPECTED
-        (`_ahead_outcome_bias`), because an outcome does not care whether its cause has arrived."""
-        try:
-            held = (getattr(self, "_object_held", None) or {}) if oids is None else oids
-            proj = getattr(self, "_object_proj", None)
-            if not held or proj is None:
-                return None
-            cons = [(c, o) for c, o in ((self.object_consequence(o), o) for o in held) if c]
-            if not cons:
-                return None
-            import numpy as _np
-
-            def ph(w):
-                return proj._project(_np.asarray(self.text_encoder.encode(w), dtype=float))
-            stop_ph = ph("стоп остановиться опасность нельзя тормозить")
-            go_ph = ph("ехать продолжать можно вперёд свободно")
-            biases, weights = [], []
-            for c, o in cons:
-                cph = ph(c)
-                s = float(_np.cos(cph - stop_ph).mean())
-                g = float(_np.cos(cph - go_ph).mean())
-                biases.append(g - s)                          # GO → positive outcome, STOP → negative
-                # ⊙ A word LIVED pulls harder than a word merely TOLD (Igor 07-24: символ пуст без
-                # пережитого). Grounding never gates — hearsay still steers, as it did — it only wins
-                # the tie: an object whose «стоп» was paid for in a crash outweighs one that was
-                # described. `consequence_grounding` is substrate-relative, so this adds no scale.
-                weights.append(1.0 + self.consequence_grounding(o))
-            return float(_np.average(biases, weights=weights))
-        except Exception:
-            return None
-
-    def _ahead_outcome_bias(self) -> "float | None":
-        """FORESEEING THE BLOCK BEFORE CONTACT — the outcome of what the road is ABOUT to hold.
-
-        The grounding arc closed with the break read POST FACTUM: «мой акт сломался при предмете»
-        grounds the word once the thing is already under the bumper. The same knowledge is available
-        one place EARLIER, and nothing new carries it: the hippocampus binds place⊗object, so the
-        view the succession predicts already answers «что там стоит» (`what_is_ahead().expect`) —
-        and that thing's consequence is the one `_consequence_outcome_bias` reads for what is in
-        sight. The prediction becomes an outcome before the object is visible.
-
-        ⊙ The strength is the PREDICTION'S OWN confidence, not a constant of mine — the same rule the
-        top-down visual prior already runs on («no magic mu»), so a foresight the substrate is unsure
-        of cannot brake the car. ⚠ Measured, and less discriminating than it sounds: the confidence is
-        a product of successor RATIOS, so on a re-driven lap where each view has one successor it sits
-        at 1.00 (median over 47 asks). It bites where a view actually forks — a junction — and
-        nowhere else. The size that carries information here is the consequence's own semantic
-        distance: тормозить −0.131 · стоп −0.109 · объехать −0.016 · ехать +0.056 · обогнать +0.127.
-
-        ⊘ NOT a risk scalar (that layer exists and is a different memory: harm lived AT a place, which
-        an empty road can carry with no object in it at all). This one is CONTENT — «за поворотом
-        яма», the thing itself, which is why it can steer differently for different things instead of
-        only slowing down. Returns a bias in ~[-1, 1], or None when the road ahead holds nothing named.
-
-        The name is the join: a self-learned object teaches its word to the recogniser
-        (`teach_object_name`), so the episode's word and the object's address are the same thing seen
-        from two ends — and «яма» read off the place ahead finds the address that knows «объехать»."""
-        try:
-            expect, conf = getattr(self, "_ahead_expect", (None, 0.0))
-            if not expect or float(conf) <= 0.0:
-                return None
-            named = getattr(self, "_object_named", None) or {}
-            oid = next((o for o, n in named.items() if n == expect), None)
-            if oid is None:
-                return None                                   # named by a teacher, never met as an object
-            b = self._consequence_outcome_bias([oid])
-            return None if b is None else float(b) * float(conf)
-        except Exception:
-            return None
 
     def _record_action(self, action: str, subject: str = "", command: "list[float] | None" = None, signature=None, store: bool = True) -> "ActionLogEntry | None":
         """Log one significant-tick action к the episodic ActionLog, returning

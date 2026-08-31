@@ -128,13 +128,6 @@ def horizon_frac(seat_pitch: float, fov_deg: float, w: int, h: int) -> float:
     return 0.5 - focal_w_frac(fov_deg) * float(w) / max(float(h), 1.0) * math.tan(seat_pitch)
 
 
-def _m_per_px(depth_m: float, width_px: int, fov_deg: float = 90.0) -> float:
-    """Метров на пиксель на дальности `depth_m`: кадр покрывает `2·d·tan(FOV/2)` метров по ширине.
-    ⚠ Ширина берётся У ТОГО МАССИВА, который меряется, а не из глобального объявления сетчатки —
-    этот хост её не объявляет, и опора на неё стала бы новым молчаливым стыком вместо убранного.
-    ⚠⚠ И угол приходит АРГУМЕНТОМ, а не из `phase_visual`: тот импортирует torch, которого на
-    интерпретаторе этого хоста нет. Объявление живёт у субстрата; сюда оно приезжает числом."""
-    return 2.0 * float(depth_m) * math.tan(math.radians(fov_deg) / 2.0) / float(width_px)
 
 
 def _to_retina(hi: np.ndarray, s: int) -> np.ndarray:

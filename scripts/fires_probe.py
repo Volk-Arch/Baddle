@@ -64,7 +64,6 @@ def main():
           fired=lambda o, a, k: True)
     _wrap(rt, "_route_step", "репер маршрута (место)")
     _wrap(rt, "_lay_stretch", "перегон: взгляд лёг")
-    _wrap(rt, "_curious_about_object", "вопрос о предмете")
     _wrap(rt, "_detect_route_reper", "поворот-ориентир ·проверок")
     _pe_kinds = Counter()
     _orig_pe = rt._emit_prediction_error
