@@ -52,7 +52,7 @@ def from_scratch(bc: "BeliefCore") -> np.ndarray:
 
 
 def feed(bc, rng, n_items=6):
-    """One «word» — a few units accreted and then folded at the boundary, as `see_word` does."""
+    """One «word» — a few units accreted and then folded at the boundary, как складывался снесённый словесный этаж."""
     items = [(f"u{int(rng.integers(0, 400))}@{i}", rng.random(bc.n) * TWO_PI) for i in range(n_items)]
     for j, it in enumerate(items):
         bc.accrete_window([it], fray=(1.0 if j else 8.0), decay=(1.0 if j else 0.85),

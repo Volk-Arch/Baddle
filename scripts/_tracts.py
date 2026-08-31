@@ -257,9 +257,10 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
                     pass
                 _tick(len(rules) + j)
         elif tract == "book":
-            # ⊙ ДВА ЗВЕНА, И ВТОРОЕ ДО СИХ ПОР ИМЕЛО ОДНУ ДВЕРЬ — POST-роут. `ingest_book` кладёт
-            # текст волной, `think_about_reading` превращает ПРОЧИТАННОЕ в мысль тем же входом, что
-            # книга. Ни один тракт не звал второе, поэтому «конец тракта чтения» числился недостижимым.
+            # ⊗ ВТОРОЕ ЗВЕНО СНЕСЕНО 08-31. `think_about_reading` было обёрткой вокруг
+            # `ingest_book` — «тем же входом, что книга», сказано в его же докстринге, — и стояло
+            # ради производителя (`read_document`), которого нет с того же дня. Второй вход в ту
+            # же дверь, и ни одного живого зовущего, кроме этого харнесса.
             with open(_BOOK, encoding="utf-8") as fh:
                 text = fh.read()
             sent = [s.strip() for s in text.replace("\n", " ").split(".") if len(s.strip()) > 20]
@@ -268,7 +269,6 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
                 if not chunk:
                     break
                 rt.ingest_book(chunk, source=f"tracts:meori:{i}", max_sentences=20)
-                rt.think_about_reading({"text": chunk, "source": f"tracts:meori:{i}"})
                 _tick(i)
         elif tract == "hearing":
             # ⊙ МАТЕРИАЛ — ТОТ ЖЕ, ЧТО У `sound_memory_probe`: чистые тоны ⊕ шум на 22050 Гц. Для
