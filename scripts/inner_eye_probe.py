@@ -78,7 +78,11 @@ def main():
             ang = float(rng.uniform(0, 2 * np.pi))
             for tag, dd, acc in (("flow", d, got), ("zero", (0.0, 0.0), zero),
                                  ("rand", (mag * np.cos(ang), mag * np.sin(ang)), rand)):
-                P = fld.predict(dd)
+                # ⊙⊙ СПРАШИВАЕТСЯ ТО, ЧЕМ ЖИВЁТ ШАГ. С 08-31 `predict` разведён надвое: публичный
+                #    отдаёт ДОСТРОЕННОЕ поле (его читает саккадный ландшафт, и ему полезно, чтобы
+                #    соседи спорили), а шаг берёт ГОЛЫЙ перенос. Здесь судится перенос, значит и
+                #    спрашивать надо голый — иначе прибор мерил бы чужого потребителя.
+                P = fld._bare(dd)
                 acc.append(float(np.abs(z - P)[seen].mean()))
             shifts.append(np.degrees(np.hypot(*d)))
         fld.step(s)                                    # шаг идёт СВОИМ путём: сдвиг из биения
@@ -99,7 +103,7 @@ def main():
         seen = np.asarray(s.seen, dtype=bool)
         if fld.n:
             d, _ = fld.flow(z)
-            P = fld.predict(d)
+            P = fld._bare(d)                          # ⊙ та же причина, что у ⓐ: судится ШАГ
             flat = P.reshape(-1, P.shape[2])
             Ps = flat[rng.permutation(flat.shape[0])].reshape(P.shape)
             real.append(float(np.abs(z - P)[seen].mean()))
