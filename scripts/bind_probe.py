@@ -96,8 +96,15 @@ for _f in _ALL:
                 dead.append((_f, f"{_mod_name}: SyntaxError {str(_e2)[:40]}")); break
             _have = {_d.name for _d in ast.walk(_t2)
                      if isinstance(_d, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
+            # ⚠ И ТРЕТЬЯ СЛЕПОТА ЭТОГО ПРИБОРА: имя, объявленное РАСПАКОВКОЙ КОРТЕЖА
+            # (`W, H, FOV = 1024, 576, 90.0`), не есть `ast.Name` в `targets` — это `ast.Tuple`, и
+            # обходить его надо внутрь. Из-за этого прибор записал ЖИВУЮ пробу (`landing_probe`) в
+            # «не может покраснеть», хотя она исполняется и печатает числа. Прибор даёт кандидатов,
+            # а не вердикт, — но кандидат, полученный слепотой, есть просто ложь.
             _have |= {_t.id for _d in ast.walk(_t2) if isinstance(_d, ast.Assign)
-                      for _t in _d.targets if isinstance(_t, ast.Name)}
+                      for _tt in _d.targets
+                      for _t in (ast.walk(_tt) if isinstance(_tt, (ast.Tuple, ast.List)) else [_tt])
+                      if isinstance(_t, ast.Name)}
             _have |= {_d.target.id for _d in ast.walk(_t2)
                       if isinstance(_d, ast.AnnAssign) and isinstance(_d.target, ast.Name)}
             _have |= {_a.asname or _a.name.split(".")[0] for _d in ast.walk(_t2)
