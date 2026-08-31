@@ -992,6 +992,15 @@ class BeliefCore:
             aged = [k for _, k in concretes[capacity:]]          # the low-weight tail (out of sharp focus)
             if len(aged) < chunk_min:
                 return
+            # ⊗⊗⊗⊗ ЧАНК ИЗ ОДНОГО ЧАНКА НИЧЕГО НЕ АБСТРАГИРУЕТ, а `chunk_min=1` его делал. Свежий
+            # чанк ложится обратно в `_hold`, на следующем обороте оказывается «состаренным хвостом»
+            # сам себе и заворачивается ещё раз: мерено — 66 durables на 33 события, вложенность 2, и
+            # при `capacity=0` это уходило до 2177 и роняло процесс `RecursionError`. Обёртка не несёт
+            # ни одного нового члена (`_chunk_concrete_keys` у неё те же), то есть это чистая трата.
+            # ⊙ Абстракция есть суперпозиция НЕСКОЛЬКИХ; один член — это он сам, и виток спирали от
+            #   такого не делается (`docs/abstraction-spiral.ru.md` §3).
+            if len(aged) == 1 and str(aged[0]).startswith("chunk:"):
+                return
             # ⊙⊙ NO MEMBERSHIP TEST — what survived the decay TOGETHER is already the coactive set.
             # There used to be one: build the tail's mutual-resonance matrix and keep whoever cleared
             # mean+σ. Two things were wrong with it. It asked who is EXCEPTIONAL, which is the wrong
@@ -1137,6 +1146,45 @@ class BeliefCore:
                 self._durable_chunks[chunk_key] = [cph.copy(), _DURABLE_CHUNK_INIT,
                                                    list(self._chunk_src[chunk_key]), own, [own]]
                 self._base_plant(chunk_key, self._durable_chunks[chunk_key])
+
+    def split_off(self, wrong_key: str, phases: np.ndarray, members: list) -> "str | None":
+        """РАЗВЕСТИ ТО, ЧТО ПОЛЕ СЛИЛО, КОГДА СВИДЕТЕЛЬСТВО ГОВОРИТ ОБРАТНОЕ.
+
+        ⭐⭐⭐ ЗАЧЕМ ЭТО ЕСТЬ. `_chunk_aged` решает «то же самое» ВЫУЧЕННОЙ ИЗ ВСТРЕЧ шириной бассейна,
+        и решает без бара — это верно и это единственный безбарный критерий, который у дома есть. Но
+        учиться он умеет ТОЛЬКО В ОДНУ СТОРОНУ: всякое принятие ШИРИТ бассейн (`mean − σ` принятых
+        остатков), а сказать ему «нет, это другое» нечем. Между тем такое свидетельство бывает и оно
+        сильнее поля: учитель называет две вещи РАЗНЫМИ словами. Мерено на этаже вещи — из 33 букв,
+        показанных по одной, пять слились в чужие адреса, и их имена потерялись молча.
+
+        ⊙ Операция ровно зеркальна принятию, и ни одного своего числа: остаток, на котором слияние
+        случилось, записывается как ОТВЕРГНУТЫЙ, и ширина обязана стоять выше худшего отвергнутого.
+        Принятия по-прежнему её ширят, отказы — жмут; обе стороны идут из ДАННЫХ.
+        ⚠ Это НЕ бар: порога здесь никто не выбирает, сравниваются два населения — принятых и
+        отвергнутых остатков — теми же остатками, которыми поле и живёт.
+
+        Отдаёт ключ нового адреса, или `None`, если разводить нечего."""
+        e = self._durable_chunks.get(str(wrong_key))
+        if e is None:
+            return None
+        xi = np.asarray(phases, dtype=float)[: self.n] % TWO_PI
+        res = float(np.cos(np.asarray(e[0], dtype=float) - xi).mean())
+        if len(e) < 6:
+            e.append([])                                  # населения отвергнутых ещё не было
+        e[5].append(res)
+        if len(e[5]) > _DURABLE_ACCEPT_MEMORY:
+            e[5].pop(0)
+        e[3] = max(float(e[3]), float(max(e[5])))         # ширина обязана стоять выше отвергнутого
+        self._base_plant(str(wrong_key), e)
+        key = "chunk:split:" + "|".join(sorted(str(k) for k, _p in members))
+        if key in self._durable_chunks:
+            return key
+        own = min((float(np.cos(xi - np.asarray(p, dtype=float)).mean()) for _k, p in members),
+                  default=1.0)
+        self._durable_chunks[key] = [xi.copy(), _DURABLE_CHUNK_INIT, list(members), own, [own]]
+        self._chunk_src[key] = list(members)
+        self._base_plant(key, self._durable_chunks[key])
+        return key
 
     def durables_at(self, of_chunks: bool = False) -> dict:
         """The durable chunks of ONE RUNG. `of_chunks=False` — those whose members are concretes (a
