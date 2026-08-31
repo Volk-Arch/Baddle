@@ -37,17 +37,18 @@ DIM = 64
 
 def build(n_extra: int, rng):
     """Два целевых концепта ⊕ `n_extra` посторонних — растим ЯДРО, не задачу."""
-    from core.vision_concepts import VisionConcepts
-    vc = VisionConcepts(n_units=256)
+    # ⊙ ОРГАН ЗДЕСЬ БЫЛ ЛИШЬ ПОДСТАВКОЙ «посадить N понятий»: спрашивается ПРАЙОР, который живёт
+    #   в самом `belief_core._settle`. `vision_concepts` снесён 08-31, и ядро берётся напрямую —
+    #   вопрос пробы от этого не меняется ни на бит.
+    from core.belief_core import BeliefCore
+    vc = BeliefCore(n_units=256)
     a, b = rng.normal(size=DIM), rng.normal(size=DIM)
     a, b = a / np.linalg.norm(a), b / np.linalg.norm(b)
-    for _ in range(6):                       # повторение точит прототип, как у ребёнка много кошек
-        vc.learn(a + 0.02 * rng.normal(size=DIM), "кот")
-        vc.learn(b + 0.02 * rng.normal(size=DIM), "пёс")
+    vc.plant_belief("кот", a, weight=1.0 + float(np.log(6)))   # глубина ямы ∝ числу встреч
+    vc.plant_belief("пёс", b, weight=1.0 + float(np.log(6)))
     for i in range(n_extra):
         v = rng.normal(size=DIM)
-        for _ in range(6):
-            vc.learn(v / np.linalg.norm(v) + 0.02 * rng.normal(size=DIM), f"x{i}")
+        vc.plant_belief(f"x{i}", v / np.linalg.norm(v), weight=1.0 + float(np.log(6)))
     return vc, a, b
 
 
@@ -59,10 +60,10 @@ def main():
         vc, a, b = build(n_extra, rng)
         amb = (a + b)
         amb = amb / np.linalg.norm(amb)          # ровно между двумя — восходящему решить нечем
-        bare, _ = vc.recognize(amb)
-        primed, _ = vc.recognize(amb, expect="кот", mu=0.7)
+        bare, _ = vc.recognize(vc._project(amb))
+        primed, _ = vc.recognize(vc._project(amb), expect="кот", mu=0.7)
         # …и обратная половина контракта: ЧЁТКИЙ перцепт обязан переспорить ожидание
-        clear, _ = vc.recognize(b, expect="кот", mu=0.9)
+        clear, _ = vc.recognize(vc._project(b), expect="кот", mu=0.9)
         rows.append((len(vc.concepts()), bare, primed, clear))
         print(f"{len(vc.concepts()):<12}{str(bare):>16}{str(primed):>14}{str(clear):>22}")
     print()

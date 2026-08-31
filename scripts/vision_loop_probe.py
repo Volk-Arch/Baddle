@@ -1,23 +1,31 @@
-"""vision_loop_probe — does a recognised object LIGHT its concept's meaning (the closed loop)?
+"""vision_loop_probe — ДОХОДИТ ЛИ УВИДЕННАЯ ВЕЩЬ ДО ПОЛЯ МЫШЛЕНИЯ, И ЧЕМ ИМЕННО.
 
-Igor: «если визуал аттрактирует кошку — сразу подключается семантика и feel, тк всё закольцовано».
-The probe asks WHERE the loop must close. Two routes:
+⭐⭐⭐⭐⭐ ВОПРОС ИГОРЯ, ИЗ КОТОРОГО ВЫВЕДЕН ВЕСЬ ЭТАЖ ВЕЩИ (08-31): «мышление при подаче
+определённого портрета должно выдать слово, а не хранить в зрении слова ещё. Это как механизм
+шестерёнок: если зрение крутанулось вот так, шестерёнка слов выдала вот это.»
 
-  [1] EMERGENT — the raw visual phase is written to the cortical slot and cross-time STDP binds
-      it to the co-active semantics — established separately for a FIXED pattern. But a
-      real object DRIFTS — pose changes the Gabor phase frame to frame — so the bound pattern
-      smears. Train on drifting poses, then test visual-only: does it still pull its meaning?
+⊗⊗ ЧТО ЭТА ПРОБА СУДИЛА ПРЕЖДЕ И ПОЧЕМУ ЭТОГО БОЛЬШЕ НЕТ. Она сравнивала два маршрута замыкания:
+[1] эмерджентный — сырая фаза в слот, STDP свяжет; [2] «мост» — поза-инвариантная огибающая узнаёт
+СЛОВО, и слово зажигает семантику. Побеждал [2], и он же был дефектом: зрение узнавало слово,
+прогоняло его через ТЕКСТОВЫЙ кодировщик и клало эмбеддинг в слот СМЫСЛА. То есть коре НАЗЫВАЛИ
+ответ словами — шестерёнки не были сцеплены, между ними сидел переводчик. Мерено следствие:
+в мышление от зрения входили 27 каналов «что где вокруг меня» и НИ ОДНОГО «что это».
 
-  [2] BRIDGE — the pose-INVARIANT envelope RECOGNISES the concept (stable across poses), and
-      recognition activates the concept's word in the semantic field. Does the stable recognition
-      pull the right meaning where the drifting raw phase couldn't?
+⊙ ТЕПЕРЬ ЗАМЫКАНИЕ ДРУГОЕ, И НОВОГО КАНАЛА ОНО НЕ ЗАВОДИТ: осевшая вещь садится узлом в ОБЩЕЕ
+ядро (`substrate.belief_core`), портрет которого кора читает каждый тик через слот ВЕРЫ —
+64 канала, 34% всего входа. Значит вопрос ставится так:
 
-Probe-first: [1] can FAIL (drift smears the binding) — which is exactly why the loop closes on
-RECOGNITION (the envelope), not on the raw frame (confirmed on real video, catdogs.mp4: emergent
-visual→semantic FAILS on drifting poses; the envelope bridge lights the right semantics 100% of
-what it recognises). Synthetic cat/dog with pose-noise here so it runs without the video.
+  ⓐ ДВИГАЕТ ЛИ ВИД ПОРТРЕТ ВЕРЫ ВООБЩЕ — иначе провода нет, как не было и до сего дня.
+  ⓑ ДВИГАЕТ ЛИ ЕГО ПО-РАЗНОМУ РАЗНЫМИ ВЕЩАМИ. Соперник честен и силён: тот же портрет после
+    ВТОРОГО взгляда на ТУ ЖЕ вещь. Если разные вещи расходятся не сильнее, чем одна и та же с
+    собой, канал несёт «я посмотрел», а не «я увидел ЭТО».
+  ⓒ И ЧИТАЕТСЯ ЛИ ИМЯ С ОСЕВШЕГО, а не хранится в зрении: `chunk_name` у безымянной вещи обязан
+    отдавать `None`, а у названной — слово учителя.
 
-Run: PYTHONIOENCODING=utf-8 python scripts/vision_loop_probe.py
+⚠ БАР ЗАДОМ НАПЕРЁД: если гипотеза верна, ⓑ РАСТЁТ. Печатается расхождение портретов, а не «доля
+успехов»: величина сравнивается с величиной своего же соперника.
+
+Запуск: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/vision_loop_probe.py
 """
 from __future__ import annotations
 
@@ -25,107 +33,108 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+os.environ.setdefault("BADDLE_AUTO_LOAD", "0")
 try:
     sys.stdout.reconfigure(encoding="utf-8")
 except Exception:
     pass
 
-import numpy as np
+import numpy as np                                                        # noqa: E402
 
-from adapters.eye import SLOT_DIM as VISUAL_DIM, default_eye
-from core.cortical_resonator import CorticalResonator
-from core.vision_concepts import VisionConcepts
+from eye_probe import ALPHA, FONT_A, card, key_height                     # noqa: E402
+from adapters.eye import Eye                                              # noqa: E402
 
-# ⊗ Кодировщиком был СТАРЫЙ БАНК; он снесён 08-28, и вопрос пробы (замыкается ли петля
-#   «узнал вещь → зажглось значение») к нему не относился — он про ПЕТЛЮ. Кодирует ГЛАЗ:
-#   слот той же ширины, но с сетчатки, размеченной в углах.
-def _slot(img):
-    _e = default_eye()
-    return _e.look(_e.frames(np.asarray(img)))
-SEM = 8
-_rng = np.random.default_rng(7)
-sem_cat, sem_dog = _rng.uniform(0, 2 * np.pi, SEM), _rng.uniform(0, 2 * np.pi, SEM)
+# ⚠ ГЕЙТ БЕЗ МОЩНОСТИ ЕСТЬ МНЕНИЕ: шесть вещей дают 15 пар, и разность тонула в своей же ошибке
+# (0.0091 против бара 0.0096). Десять дают 45 — столько, чтобы вопрос МОГ получить ответ.
+N_THINGS = 10
 
 
-def _grating(deg, size=64, period=8, phase=0.0):
-    y, x = np.mgrid[0:size, 0:size]
-    t = np.deg2rad(deg)
-    return np.sin(2 * np.pi * (x * np.cos(t) + y * np.sin(t)) / period + phase)
+def rgb(a):
+    return np.repeat(a[:, :, None], 3, axis=2).astype(np.uint8)
 
 
-def cat_view(seed):
-    r = np.random.RandomState(seed)
-    return r.uniform(.5, 1.5) * _grating(0, phase=r.uniform(0, 6.28)) + \
-        r.uniform(.5, 1.5) * _grating(45, phase=r.uniform(0, 6.28))   # pose = weights + phase drift
+def belief_slot(rt) -> np.ndarray:
+    """ПОРТРЕТ ВЕРЫ ГЛАЗАМИ КОРЫ — ровно те каналы, которые она читает, и ровно тем адаптером."""
+    from adapters.phase_belief import encode_portrait
+    hp = rt.substrate.belief_core.held_portrait()
+    a, b = rt.CORTICAL_BELIEF_SLOTS
+    return np.asarray(encode_portrait(hp[0] if hp else None, b - a), dtype=float)
 
 
-def dog_view(seed):
-    r = np.random.RandomState(seed + 1000)
-    return r.uniform(.5, 1.5) * _grating(90, phase=r.uniform(0, 6.28)) + \
-        r.uniform(.5, 1.5) * _grating(135, phase=r.uniform(0, 6.28))
+def spread(x: np.ndarray, y: np.ndarray) -> float:
+    """РАСХОЖДЕНИЕ ДВУХ ПОРТРЕТОВ ∈ [0,1] — фазовое, потому что портрет есть фазы."""
+    if x.size == 0 or x.size != y.size:
+        return 0.0
+    return float((1.0 - np.cos(x - y)).mean() / 2.0)
 
 
-def vphase(img):
-    return np.asarray(_slot(img).slot[0], dtype=float) % (2 * np.pi)
+def main():
+    from api.runtime import Runtime
+    rt = Runtime()
+    eye = Eye()
+    h = key_height(eye)
+    things = list(ALPHA[:N_THINGS])
+    cards = {c: rgb(card(c, FONT_A, h)) for c in things}
 
+    print("=" * 78)
+    print(f"ДОХОДИТ ЛИ УВИДЕННОЕ ДО ПОЛЯ МЫШЛЕНИЯ — {N_THINGS} вещей, слот ВЕРЫ "
+          f"{rt.CORTICAL_BELIEF_SLOTS[1] - rt.CORTICAL_BELIEF_SLOTS[0]} каналов")
 
-def venv(img):
-    e = np.asarray(_slot(img).slot[1], dtype=float)
-    n = float(np.linalg.norm(e))
-    return e / n if n > 1e-9 else e
+    # ── учим: каждая вещь названа учителем ──────────────────────────────────
+    for c in things:
+        rt.feed_image(cards[c], label=c)
+    tv = getattr(rt, "_thing_views", None)
+    nm = getattr(rt, "_thing_names", None) or {}
+    n_things = len(tv._nodes) if tv is not None else 0
+    named = sum(1 for k in (tv._nodes if tv is not None else {}) if nm.get(k))
 
+    # ── ⓐ двигает ли вид портрет ВООБЩЕ ─────────────────────────────────────
+    # ⚠ СПРАШИВАТЬ НАДО У ХОЛОДНОГО СУБСТРАТА. Первая редакция мерила на УЖЕ УЧЕНОМ: портрет
+    #   держал эту самую вещь с обучения, второй взгляд не двигал ничего, и я записал живому
+    #   проводу «его нет». Соперник, который не может выиграть, — в судье, а не в органе.
+    from api.runtime import Runtime as _RT
+    cold = _RT()
+    before = belief_slot(cold)
+    cold.feed_image(cards[things[0]], label=things[0])
+    moved = spread(before, belief_slot(cold))
 
-def main() -> None:
-    print("=== Vision loop probe — where does visual→semantic close? ===\n")
-    N = VISUAL_DIM + SEM
-    cat_train = [cat_view(s) for s in range(1, 13)]
-    dog_train = [dog_view(s) for s in range(1, 13)]
-    cat_new, dog_new = cat_view(99), dog_view(99)
+    # ── ⓑ по-разному ли разными вещами (соперник — та же вещь дважды) ────────
+    diff, same = [], []
+    for i, a in enumerate(things):
+        rt.feed_image(cards[a])
+        pa = belief_slot(rt)
+        rt.feed_image(cards[a])
+        same.append(spread(pa, belief_slot(rt)))          # СОПЕРНИК: та же вещь второй раз
+        for b in things[i + 1:]:
+            rt.feed_image(cards[b])
+            diff.append(spread(pa, belief_slot(rt)))       # другая вещь
 
-    # [1] EMERGENT — STDP binds raw drifting phase ⊕ semantics; test visual-only recall
-    cx = CorticalResonator(n_units=64, n_input_channels=N, n_time_channels=3, subtractive=True, seed=42)
+    d, s = float(np.mean(diff or [0.0])), float(np.mean(same or [0.0]))
+    sed = float(np.std(diff or [0.0])) / max(1.0, np.sqrt(len(diff) or 1))
 
-    def frame(vis, sem):
-        return np.concatenate([vis if vis is not None else np.zeros(VISUAL_DIM),
-                               sem if sem is not None else np.zeros(SEM), np.zeros(3)])
+    # ── ⓒ читается ли имя, и живёт ли безымянное ────────────────────────────
+    _env = rt._visual_features(rgb(card("Ю", FONT_A, h)))["envelope"]
+    rt.see_thing([_env])                                   # НИКТО не назвал — осмотр без слова
+    nm = getattr(rt, "_thing_names", None) or {}
+    unnamed = [k for k in (tv._nodes if tv is not None else {}) if not nm.get(k)]
 
-    def settle(vis, sem, n=12):
-        cx.phases = np.random.default_rng(1).uniform(0, 2 * np.pi, cx.n_units)
-        cx.activation = cx.baseline_activation.copy(); cx.prev_phases = cx.phases.copy()
-        cx.prev_channel_phases = np.zeros(cx.n_channels); cx._first_step = True
-        for _ in range(n):
-            cx.step(frame(vis, sem))
-        return np.sort(cx.phases.copy())
-
-    for _ in range(4):
-        for cv, dv in zip(cat_train, dog_train):
-            cx.step(frame(vphase(cv), sem_cat)); cx.step(frame(vphase(dv), sem_dog))
-    pd = lambda a, b: float(np.mean(1 - np.cos(a - b)))
-    vis_cat = settle(vphase(cat_new), None)
-    a_cat, a_dog = settle(None, sem_cat), settle(None, sem_dog)
-    emergent_ok = pd(vis_cat, a_cat) < pd(vis_cat, a_dog)
-    print(f"[1] EMERGENT (raw drifting phase → STDP): visual-only cat → cat-sem {pd(vis_cat, a_cat):.3f} "
-          f"vs dog-sem {pd(vis_cat, a_dog):.3f}  → {'pulls cat' if emergent_ok else 'FAILS (drift smears it)'}")
-
-    # [2] BRIDGE — the pose-invariant envelope recognises the concept, recognition → the word's semantics
-    vc = VisionConcepts()
-    for v in cat_train:
-        vc.learn(venv(v), "кошка")
-    for v in dog_train:
-        vc.learn(venv(v), "собака")
-    sem_of = {"кошка": sem_cat, "собака": sem_dog}
-    rec_cat, _ = vc.recognize(venv(cat_new))
-    rec_dog, _ = vc.recognize(venv(dog_new))
-    bridge_cat = rec_cat == "кошка" and pd(sem_of.get(rec_cat, np.zeros(SEM)), sem_cat) < 1e-6
-    bridge_dog = rec_dog == "собака"
-    print(f"[2] BRIDGE (pose-invariant envelope recognises → lights the word): "
-          f"new cat → {rec_cat!r}, new dog → {rec_dog!r}  → "
-          f"{'lights the right semantics' if (bridge_cat and bridge_dog) else 'misrecognised'}")
-
-    print("\n=== VERDICT ===")
-    print(f"  [1] emergent on raw drifting phase: {'holds' if emergent_ok else 'FAILS'} — pose drift smears the binding")
-    print(f"  [2] bridge on the stable envelope:  {'HOLDS' if (bridge_cat and bridge_dog) else 'fails'} — recognition lights the concept")
-    print("  → the loop closes on RECOGNITION (the pose-invariant envelope), not the drifting frame.")
+    print("-" * 78)
+    print(f"ⓐ вид ДВИГАЕТ портрет веры на                {moved:.4f}")
+    print(f"ⓑ разные вещи расходятся                     {d:.4f} ±{sed:.4f}")
+    print(f"   ТА ЖЕ вещь дважды — соперник              {s:.4f}")
+    print(f"ⓒ вещей заведено {n_things} · с именем {named} · БЕЗЫМЯННЫХ {len(unnamed)}")
+    print("-" * 78)
+    print("ВЕРДИКТ ⓐ:", "ПРОВОД ЕСТЬ" if moved > 1e-6 else
+          "⊗ ВИД НЕ ДОХОДИТ ДО КОРЫ ВОВСЕ")
+    print("ВЕРДИКТ ⓑ:", f"НЕСЁТ «ЧТО ЭТО» — {d:.4f} против {s:.4f} у той же вещи"
+          if d - s > 2.0 * sed else
+          f"⊗ несёт только «я посмотрел» — {d:.4f} против {s:.4f}, разность в пределах ошибки")
+    print("ВЕРДИКТ ⓒ:", "БЕЗЫМЯННОЕ ЖИВЁТ и имя ЧИТАЕТСЯ с осевшего"
+          if unnamed and named else
+          ("⊗ безымянного нет — яма роется только по слову" if named else
+           "⊗ имя не прицепилось вовсе"))
+    print("=" * 78)
 
 
 if __name__ == "__main__":

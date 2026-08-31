@@ -33,12 +33,13 @@
 выбранной, и `adapters/bound_thing` получает акты уже относительными: отсчёт принадлежит ОСМОТРУ,
 потому что «первая фиксация на вещи» есть свойство ВСТРЕЧИ, а не памяти.
 
-⭐ ЧЕТВЁРТОЕ ЧТЕНИЕ — ПРИВЯЗКА (ⓓ), И ОНО ПРЕДРЕГИСТРИРОВАНО. Гипотеза: вещь, собранная привязкой
-вида к акту (`bind`, сумма ПАР обратима) и узнаваемая ПОДТВЕРЖДЁННЫМ ОЖИДАНИЕМ (`match`), бьёт
-голосование по фиксациям врозь (ⓒ) — то есть примитив несёт своё, а не повторяет k-NN.
-⚠ ОГРАНИЧЕНИЕ НАЗВАНО ДО ПРОГОНА: акт живёт в РАДИАНАХ, а стимул меняет угловой размер вещи вчетверо
-(4…12°). `env` у ⓒ к масштабу инвариантна ПО ГЕОМЕТРИИ, привязка — нет. Значит если ⓓ проиграет,
-первый подозреваемый — МАСШТАБ АКТА, а не привязка, и это надо проверять, а не заключать.
+⊗⊗ ЧЕТВЁРТОЕ ЧТЕНИЕ — ПРИВЯЗКА — СНЯТО ВМЕСТЕ С ОРГАНОМ (08-31). Гипотеза была
+предрегистрирована: вещь, собранная привязкой вида к акту (`bind`, сумма ПАР обратима) и узнаваемая
+ПОДТВЕРЖДЁННЫМ ОЖИДАНИЕМ, бьёт голосование по фиксациям врозь. Ответ отрицательный и он твёрдый —
+**10% при случайных 10%**, парно −63.3 пункта против голосования, и хуже на КАЖДОМ сиде. Причина
+названа была до прогона и подтвердилась: несущая живёт в единицах СЕТЧАТКИ, а стимул меняет угловой
+размер вчетверо, так что при встрече в другом месте кадра относительные акты уже не те.
+⇒ `adapters/bound_thing` снесён; запись остаётся здесь, чтобы не пере-пробовать.
 
 Запуск: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/object_chunk_probe.py
         OCP_SEEDS=8 — довести сравнение до мощности
@@ -53,7 +54,6 @@ from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from adapters.bound_thing import Thing                                   # noqa: E402
 from adapters.eye import default_eye                                     # noqa: E402
 from core.belief_core import BeliefCore                                  # noqa: E402
 from process.saccade import saccade                                      # noqa: E402
@@ -103,13 +103,12 @@ def run(n_fix: int = 6, seed: int = 0) -> dict:
         e = np.asarray(s.env, dtype=float)
         return e / (np.linalg.norm(e) + 1e-9)
 
-    train, things = {}, {ch: Thing(eye) for ch in THINGS}
+    train = {}
     for ch in THINGS:
         for p in range(3):
             _abs, rel, views = examine(frames[(ch, p)])
             for j, (g, s) in enumerate(zip(rel, views)):
                 train[(ch, p, j)] = code(s)
-                things[ch].see(np.asarray(s.z), g)
     # ⊙ ВЕЩЬ ЕСТЬ ТО, ЧТО ТОРЧИТ: остаток против собственной погоды, В ЕДИНИЦАХ ПРИЗНАКА, до
     # проекции. Мерено: зазор своё−чужое +0.084 сырым видом против +0.635 остатком.
     wx = np.stack(list(train.values())).mean(0)
@@ -122,7 +121,7 @@ def run(n_fix: int = 6, seed: int = 0) -> dict:
     def nearest(lib, q):
         return max(lib, key=lambda t: float(np.cos(q - t[1]).mean()))[0]
 
-    hit_vote = hit_one = hit_blend = hit_bind = 0
+    hit_vote = hit_one = hit_blend = 0
     for ch in THINGS:
         _abs, rel, views = examine(frames[(ch, 3)])
         qs = [bc._project(code(s) - wx) for s in views]
@@ -130,16 +129,10 @@ def run(n_fix: int = 6, seed: int = 0) -> dict:
         hit_vote += int(max(set(v), key=v.count) == ch)
         hit_one += int(v[0] == ch)
         hit_blend += int(nearest(blended, qs[0]) == ch)
-        # ⓓ ПРИВЯЗКА: вещь узнаётся ПОДТВЕРЖДЁННЫМ ОЖИДАНИЕМ — что память обещает увидеть при
-        #   ЭТОМ акте против того, что глаз видит сейчас. Не похожесть кода, а сбывшееся обещание.
-        zs = [np.asarray(s.z) for s in views]
-        sc = [sum(things[c].match(z, g) for z, g in zip(zs, rel)) for c in THINGS]
-        hit_bind += int(THINGS[int(np.argmax(sc))] == ch)
     n = len(THINGS)
     return {"ОДНА фиксация — ярлык грунтует ЕЁ (взгляд унаследован)": hit_one / n,
             "виды СМЕШАНЫ в прототип — как хранит vision_concepts": hit_blend / n,
             "ГОЛОСОВАНИЕ по фиксациям скана, виды ВРОЗЬ": hit_vote / n,
-            "ПРИВЯЗКА видов к актам скана (`bound_thing`)": hit_bind / n,
             "соперник: случайный": 1.0 / n}
 
 
@@ -159,21 +152,10 @@ def main():
         se = float(np.std(v)) / max(1.0, np.sqrt(len(v)))       # ошибка СРЕДНЕГО, а не разброс
         print(f"  {k:<52}{np.mean(v):6.0%} ±{np.std(v):.0%}  (ср.ош. ±{se:.1%})")
     own = float(np.mean([r["ГОЛОСОВАНИЕ по фиксациям скана, виды ВРОЗЬ"] for r in rs]))
-    bnd = float(np.mean([r["ПРИВЯЗКА видов к актам скана (`bound_thing`)"] for r in rs]))
     rnd = float(np.mean([r["соперник: случайный"] for r in rs]))
-    # ⊙ СРАВНЕНИЕ ПАРНОЕ: обе величины сняты на ОДНОМ скане одного сида, значит спрашивать надо
-    #   разность по сидам, а не два разброса порознь.
-    d = np.array([r["ПРИВЯЗКА видов к актам скана (`bound_thing`)"]
-                  - r["ГОЛОСОВАНИЕ по фиксациям скана, виды ВРОЗЬ"] for r in rs], dtype=float)
-    sed = float(np.std(d)) / max(1.0, np.sqrt(len(d)))
     print("-" * 82)
-    print(f"ПАРНО, привязка − голосование: {d.mean():+.1%} ±{sed:.1%}   "
-          f"хуже НИ НА ОДНОМ сиде: {'ДА' if np.all(d >= 0) else '⊗ НЕТ'}")
     print("ВЕРДИКТ:", f"PASS — {own:.0%} против случайных {rnd:.0%}: посадка НЕ НУЖНА, вещь есть "
           f"то, за что голосует скан" if own > 2.0 * rnd else f"FAIL — {own:.0%} против {rnd:.0%}")
-    print("  ПРИВЯЗКА:", f"НЕСЁТ СВОЁ — {bnd:.0%} против {own:.0%} у голосования"
-          if d.mean() > 2.0 * sed else
-          f"⊗ своего не несёт — {bnd:.0%} против {own:.0%}, разность в пределах ошибки")
     print("=" * 82)
 
 

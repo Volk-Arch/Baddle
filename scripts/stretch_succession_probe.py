@@ -63,21 +63,13 @@ def main():
     import inspect
 
     from api.runtime import Runtime
-    from core.vision_concepts import VisionConcepts
     from process.metadrive_world import MetaDriveWorld
 
     rt = Runtime(auto_load=False)
-    # ⊙ НАСКОЛЬКО промахивается узнавание МЕСТА: «чуть-чуть не дотянуло до бара» и «мимо» — разные
-    # болезни. Перехватываю только вызовы маршрутного органа (у остальных свои).
+    # ⊗ ЗДЕСЬ ПЕРЕХВАТЫВАЛОСЬ «насколько промахнулось узнавание МЕСТА» — у маршрутного органа был
+    #   бар (0.88) и было чему промахиваться мимо него. Бара больше нет: перекрёсток оседает тем же
+    #   `accrete_window`, и «то же место» решает выученная ширина бассейна. Мерить нечего.
     rec_log = []
-    _orig_rec = VisionConcepts.recognize
-
-    def _rec(self, feature, expect=None, mu=0.0):
-        out = _orig_rec(self, feature, expect=expect, mu=mu)
-        if self is getattr(rt, "_route_places", None):
-            rec_log.append((float(out[1] or 0.0), expect is not None, float(mu)))
-        return out
-    VisionConcepts.recognize = _rec
     accepts = set(inspect.signature(rt.feed_video_frame).parameters)
     world = MetaDriveWorld(lights=[], city=CITY, seed=SEED)
     steer = throttle = 0.0

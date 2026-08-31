@@ -131,8 +131,8 @@ def main():
         rt2.feed_video_frame(np.asarray(frames[i], dtype=float))
         rt2.tick()
         holds.append(float(getattr(_BC, "MIND_HOLD", 0.0) or 0.0))
-        vc = getattr(rt2, "vision_concepts", None)
-        if vc is not None and getattr(getattr(vc, "_bc", None), "_settled_won", True) is False:
+        vc = getattr(rt2, "_thing_views", None)
+        if vc is not None and getattr(vc, "_settled_won", True) is False:
             unsettled += 1
     h = np.array(holds)
     print(f"   удержание мысли: медиана {np.median(h):.3f} [{np.percentile(h,25):.3f}…{np.percentile(h,75):.3f}]"

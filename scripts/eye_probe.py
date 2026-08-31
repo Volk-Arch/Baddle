@@ -286,36 +286,14 @@ def foveation(eye) -> dict:
     return out
 
 
-# ── РАЗДЕЛИТЕЛЬ: зарабатывает ли дентат своё место при этом глазе ──────────
-def separator(eye) -> dict:
-    """Третье преобразование тракта — делительная нормировка — УЖЕ декоррелирует код. Спрашиваем,
-    остаётся ли работа второму разделителю (`core/dentate` внутри `vision_concepts`)."""
-    from core.vision_concepts import VisionConcepts
-    h = key_height(eye)
-    rng = np.random.default_rng(11)
-
-    def rgb(a):
-        return np.repeat(a[:, :, None], 3, axis=2).astype(np.uint8)
-    A = [eye.look(rgb(card(c, FONT_A, h))).env for c in ALPHA]
-    B = [eye.look(rgb(card(c, FONT_B, h, dx=rng.uniform(-h * .06, h * .06),
-                          dy=rng.uniform(-h * .06, h * .06), scale=rng.uniform(.85, 1.18)))).env
-         for c in ALPHA]
-    out = {}
-    for force in (None, False, True):
-        vc = VisionConcepts()
-        if force is not None:
-            vc._separation_helps = lambda v=force: v      # ЗАЖИМ ЗАМЕРА, не ручка органа
-        for i, c in enumerate(ALPHA):
-            vc.learn(A[i], c)
-        out["орган решил сам" if force is None else ("без разделителя" if not force else "с разделителем")] = (
-            sum(vc.recognize(B[i])[0] == c for i, c in enumerate(ALPHA)) / len(ALPHA))
-    return out
-
+# ⊗ ЧТЕНИЕ «РАЗДЕЛИТЕЛЬ» СНЯТО 08-31 ВМЕСТЕ С ЕГО ПРЕДМЕТОМ. Дентат существовал ровно перед
+# `vision_concepts`, и последний его приговор напечатал этот самый гейт: орган решил сам 78.8% =
+# без разделителя 78.8%, С РАЗДЕЛИТЕЛЕМ 66.7%. Ответ органа был «нет» всегда.
 
 # ── ТРАКТ ЦЕЛИКОМ: тот же вопрос, но через живой рантайм ───────────────────
 def wired(n_read: int = 2) -> dict:
     """Буквы учатся и читаются ЧЕРЕЗ `feed_image` — то есть через слоты, `_visual_features` и
-    `vision_concepts`, как в проде. Судится не признак, а ПУТЬ: доходит ли бит до потребителя."""
+    ЭТАЖ ВЕЩИ, как в проде. Судится не признак, а ПУТЬ: доходит ли бит до потребителя."""
     from api.runtime import Runtime
     rt = Runtime()
     eye = Eye()
@@ -426,11 +404,6 @@ def main():
     print("ФОВЕАЦИЯ — буква не в центре: кроп вокруг неё против ВЗГЛЯДА туда же")
     for frac, v in fv.items():
         print(f"  смещение до ±{frac:.0%} кадра:  кроп {v['кроп']:5.1%}   взгляд {v['взгляд']:5.1%}")
-    print("-" * 78)
-    sp = separator(eye)
-    print("РАЗДЕЛИТЕЛЬ — нужен ли дентат поверх собственной декорреляции глаза")
-    for k, v in sp.items():
-        print(f"  {k:<18}{v:>8.1%}")
     print("-" * 78)
     wd = wired()
     print("ТРАКТ ЦЕЛИКОМ — учим 33 буквы через feed_image, читаем чужим шрифтом")

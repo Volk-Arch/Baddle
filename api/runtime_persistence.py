@@ -98,12 +98,19 @@ class PersistenceMixin:
             "hearing": (self._hearing.to_dict()
                         if getattr(self, "_hearing", None) is not None
                         else getattr(self, "_hearing_saved", None)),
-            "vision_concepts": self.vision_concepts.to_dict(),   # objects seen in a scene
-            # ROUTE MEMORY — the lap as a sequence of turn landmarks (ideothetic). Same VisionConcepts
-            # serializer as every other concept organ; None until the substrate has driven. Its followed_by
-            # edges ARE the route, so a lived lap outlives the restart the way the ear's words do.
+            # ВЕЩИ — бассейны, вырытые осмотрами, и слова, которые к ним прицепились. Ядро само
+            # знает, что у него переживает ночь и перезапуск (`BeliefCore.to_dict`), а имена суть
+            # ЧИТАЕМАЯ приписка к бассейну, не хранимое содержимое зрения.
+            "thing_views": (self._thing_views.to_dict()
+                            if getattr(self, "_thing_views", None) is not None else None),
+            "thing_names": dict(getattr(getattr(self, "_thing_views", None), "_chunk_names", {}) or {}),
+            # ROUTE MEMORY — the lap as a sequence of turn landmarks (ideothetic). The same place organ
+            # every other floor uses; None until the substrate has driven. Its succession COUNTS are the
+            # route, so a lived lap outlives the restart the way the ear's words do.
             "route_places": (self._route_places.to_dict()
                              if getattr(self, "_route_places", None) is not None else None),
+            "route_edges": {a: dict(nx) for a, nx in
+                            (getattr(self, "_route_place_edges", None) or {}).items()},
             # …and the CONSTELLATION normaliser (the cues' running mean/spread) — the places were LEARNT
             # z-scored by it, so a revisit only scores the same if it survives too (like the body's gain/lag).
             "route_cue": ({"n": int(getattr(self, "_route_cue_n", 0)),
@@ -288,14 +295,18 @@ class PersistenceMixin:
             self._lag_mean = float(bm.get("lag_mean", 0.0))
             if bm.get("tau_act"):
                 self._tau_act = float(bm["tau_act"])
-        vc = data.get("vision_concepts")
-        if vc:
-            from core.vision_concepts import VisionConcepts as _VC
-            self.vision_concepts = _VC.from_dict(vc)
-        rp = data.get("route_places")            # the driven lap — rebuilt from its prototypes + route edges
+        from core.belief_core import BeliefCore as _BC
+        tv = data.get("thing_views")             # вещи — бассейны осмотров, безымянные по построению
+        if tv:
+            self._thing_views = _BC.from_dict(tv)
+            self._thing_views._chunk_names.update({str(k): str(v) for k, v
+                                                   in (data.get("thing_names") or {}).items()})
+            self._thing_step = 0
+        rp = data.get("route_places")            # the driven lap — its basins and its succession counts
         if rp:
-            from core.vision_concepts import VisionConcepts as _VC
-            self._route_places = _VC.from_dict(rp)
+            self._route_places = _BC.from_dict(rp)
+            self._route_place_edges = {a: {b: float(c) for b, c in nx.items()}
+                                       for a, nx in (data.get("route_edges") or {}).items()}
         rc = data.get("route_cue")               # …with the constellation normaliser the places were learnt by
         if rc and rc.get("mean") is not None:
             import numpy as _np_rc

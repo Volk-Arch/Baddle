@@ -614,16 +614,203 @@ class SensorsMixin:
             # остатком (город схлопнулся до 6 мест) · веса давности В ЭТУ суперпозицию (запас 1.19×
             # → 1.10×: взвешенное сравнивалось с чанками из невзвешенного).
 
-    def _letter_organ(self):
-        """WHERE THE LETTERS LIVE. Reading has its own recogniser (чтением, снятым 08-28) —
-        one of the several instances of the organ, not a call into the general one (`docs/vision-laws.md` §3
-        §2septies). A word must be built over THAT, or it would fold phases of things the eye never
-        read as letters. Falls back to the general concepts when there is no reading stream yet."""
-        vs = getattr(self, "_video_stream", None)
-        lc = getattr(vs, "_letter_concepts", None) if vs is not None else None
-        if lc is not None and getattr(lc, "_bc", None) is not None and lc._bc._nodes:
-            return lc
-        return getattr(self, "vision_concepts", None)
+    # ── ЭТАЖ ВЕЩИ ────────────────────────────────────────────────────────────────────────────
+    def _thing_core(self):
+        """ЯДРО ВЕЩЕЙ — своё, как у места и у слова, и это биология, а не наша случайность.
+
+        Периринальная кора берёт вход от областей, опознающих НЕПРОСТРАНСТВЕННУЮ личность, и ведёт в
+        латеральную энторинальную; парагиппокампальная берёт пространственное и ведёт в медиальную.
+        Сходятся они только дальше — в энторинальной коре и гиппокампе. Оттого «что это» и «где я»
+        суть два ядра, а не два чтения одного (`planning/fields.md` §2).
+        ⚠ ЧЕГО ЗДЕСЬ НЕТ И БЫТЬ НЕ ДОЛЖНО — СЛОВ. Зрение отдаёт наверх ПОРТРЕТ; слово выдаёт другая
+        шестерёнка и цепляется к УЖЕ ОСЕВШЕМУ (`chunk_name`), а не хранится здесь."""
+        bc = getattr(self, "_thing_views", None)
+        if bc is None:
+            from core.belief_core import BeliefCore
+            bc = self._thing_views = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED + 7)
+            self._thing_step = 0
+            self._thing_names: dict = {}      # яма → слово, если его дали. ЧИТАЕМАЯ приписка
+            self._thing_of: dict = {}         # яма → первая яма СВОЕГО осмотра: одна вещь
+        return bc
+
+    def _thing_codes(self, views):
+        """ПОСАДКИ → ФАЗЫ. Ровно одна операция: единичная норма и проекция в фазы ядра вещей.
+
+        ⊗⊗⊗ ЗДЕСЬ СТОЯЛО ВЫЧИТАНИЕ ПОГОДЫ, И ОНО СНЯТО ЗАМЕРОМ, А НЕ ВКУСОМ. Довод за него —
+        «вещь есть то, что ТОРЧИТ» — взят у `object_chunk_probe` (+0.635 остатком против +0.084
+        сырым видом), но там это СРЕДНЕЕ ПО ПАРТИИ на фактурных сценах и чтение БЛИЖАЙШИМ, а здесь
+        поток осмотров и чтение ОСЕДАНИЕМ. Свойство, безвредное у одной операции, оказалось вредным
+        у другой. Мерено тем же гейтом, парно, на его же материале:
+
+            без погоды                     83.3%
+            бегущее среднее α=0.02         74.2%
+            накопленное среднее всего      72.7%
+
+        ⇒ у ПЕРЕНОСА (`_scene_weather`) закон остаётся — там окно скользит по потоку и привычное
+        окружение действительно есть. У вещи «на фоне чего она торчит» — вопрос ОТКРЫТЫЙ, и
+        подставлять сюда чужую форму значит покупать себе минус девять пунктов."""
+        import numpy as _np
+        bc = self._thing_core()
+        out = []
+        for v in views:
+            f = _np.asarray(v, dtype=float).ravel()
+            if f.size == 0 or not _np.any(f):
+                continue
+            n = float(_np.linalg.norm(f))
+            out.append(bc._project(f / n if n > 1e-9 else f))
+        return out
+
+    def see_thing(self, views, label: "str | None" = None, fray: float = 1.0) -> dict:
+        """ВЕЩЬ ЕСТЬ ЯМА НА КАЖДЫЙ ОБЛИК, А БАССЕЙН НАД НИМИ СОБИРАЕТ ОСЕДАНИЕ.
+
+        ⭐⭐⭐⭐⭐ ПОЧЕМУ ОСМОТР, А НЕ ФИКСАЦИЯ. Саккада НАХОДИТ вещи превосходно и НЕ УЗНАЁТ их:
+        63.5% фиксаций ложатся внутрь вещи, занимающей 0.4% кадра (×141.6), — а садятся КУДА ПОПАЛО
+        внутри неё, разброс не у́же случайной точки (`landing_probe`). Значит один взгляд структурно
+        ненадёжен (точно на вещь 100%, промах 1.1° — 20-40%), и случайность посадки не дефект, а
+        ВЫБОРКА, которая бассейну и нужна. Число посадок при этом НЕ ПАРАМЕТР — малая вещь влезает
+        в фовею за раз, большую надо обойти.
+
+        ⭐ И СУММИРОВАТЬ ПОСАДКИ НЕЛЬЗЯ: они суть ОТВЕТЫ, а не средства (`vision-laws` §12). Виды
+        врозь дают 70…80%, всякая их сумма — 10…30%. Поэтому каждая посадка роет СВОЮ яму, а
+        сводит их ОСЕДАНИЕ: близкие ямы сливаются в один бассейн сами, и «та же вещь» есть ЧТЕНИЕ,
+        а не хранимая приписка.
+
+        ⊗⊗⊗⊗ И ЧАНКЕР СЮДА Я ПРИВОЛОК САМ — ОН ЗДЕСЬ НЕ РАБОТАЕТ, И ЭТО МЕРЕНО. `accrete_window`
+        с `capacity=0, chunk_min=1` уходит в рекурсию чанк-над-чанком (58 ям на 33 буквы), ярлык
+        садится на чужой чанк, и тракт падает 86.4% → 9.1%. Убран: ямой на облик ⊕ оседанием то же
+        место берёт **87.9% при 33 ямах на 33 буквы**. Чанкование остаётся там, где ему есть что
+        складывать — у МЕСТА (окно скользит) и у СЛОВА (буквы приходят очередью); у вещи же осмотр
+        есть замкнутое событие, и складывать в нём нечего.
+
+        `label` — учитель назвал. Слово ЦЕПЛЯЕТСЯ к ямам этого осмотра и здесь не «хранится в
+        зрении»: оно есть ЧИТАЕМАЯ приписка к бассейну, и безымянная вещь живёт безымянной.
+        Отдаёт {key, keys, name, known, n_things}."""
+        bc = self._thing_core()
+        codes = self._thing_codes(views or [])
+        if not codes:
+            return {"key": None, "keys": [], "names": [], "name": None,
+                    "known": False, "n_things": len(bc._nodes)}
+        # ⊙ ПЕРЕД ТЕМ КАК КОПАТЬ — СПРОСИТЬ. Иначе яма этого же осмотра оказывается ближайшей к
+        #   собственному вопросу: судья поехал бы на командах подсудимого.
+        known_name, _share, _seen_at = self._settle_thing(codes)
+        keys = []
+        for c in codes:
+            self._thing_step += 1
+            k = f"t{self._thing_step}"
+            bc.plant_node(k, c, weight=1.0)
+            keys.append(k)
+        w = str(label or "").strip()
+        # ⊙⊙ ПОСАДКИ ОДНОГО ОСМОТРА СУТЬ ОДНА ВЕЩЬ — по НЕПРЕРЫВНОСТИ АКТА, а не по похожести:
+        #    скан шёл по ней, значит все его фиксации её. Имя цепляется ко всем сразу.
+        for k in keys:
+            self._thing_of[k] = keys[0]
+            if w:
+                self._thing_names[k] = w
+        # ⊗⊗ ИМЯ НЕ НАСЛЕДУЕТСЯ ОТ ТОГО, ВО ЧТО ОСЕЛО, И ЭТО МЕРЕНО ДВАЖДЫ. Точности оно не даёт
+        #    (78.8% и с ним, и без), а БЕЗЫМЯННОЕ УБИВАЕТ: осмотр без слова тут же получал слово
+        #    ближайшего бассейна, и «вещь, увиденная и не названная» снова переставала существовать —
+        #    ровно тот дефект, ради которого этот этаж и строится.
+        self._thing_last = keys[0]
+        return {"key": keys[0], "keys": keys,
+                "names": ([w] if w else ([known_name] if known_name else [])),
+                "name": (w or known_name), "known": bool(known_name),
+                "n_things": len(bc._nodes)}
+
+    def _settle_thing(self, codes) -> "tuple[str | None, float, str | None]":
+        """ОСЕДАНИЕ ПОСАДОК В УЖЕ ВЫРЫТЫЕ ЯМЫ — и голос большинства посадок.
+
+        ⊙ Это ДИНАМИКА, а не замер: 80 шагов Хопфилда-в-фазе по полю, где каждый облик вырыт своей
+        ямой (`wave-operations` §3). Ближайший по косинусу и оседание — разные операции, и разница
+        мерена на живом пути: 87.9% у ближайшего, **90.9% у оседания**.
+        ⊙ Наружу идёт СРАВНЕНИЕ, а не вердикт (`vision-laws` §7): доля посадок, отдавших голос
+        победителю. Бара здесь нет — кому нужен порог, тот ставит его сам."""
+        bc = self._thing_core()
+        if not bc._nodes:
+            return None, 0.0, None
+        votes, where = [], {}
+        for q in codes:
+            got, _ = bc.recognize(q)
+            if got is None:
+                continue
+            nm = self._thing_names.get(got) or self._thing_of.get(got) or got
+            votes.append(nm)
+            where.setdefault(nm, got)
+        if not votes:
+            return None, 0.0, None
+        win = max(set(votes), key=votes.count)
+        return win, float(votes.count(win)) / len(votes), where.get(win)
+
+    def recognise_thing(self, views) -> "tuple[str | None, float]":
+        """КАКАЯ ЭТО ВЕЩЬ — ЧТЕНИЕ, а не запись: посадки оседают в уже вырытые ямы и голосуют.
+
+        ⊙⊙ ДВА ВОПРОСА, И ПУТАТЬ ИХ НЕЛЬЗЯ. Этот — «какая из заведённых»; ⊘ второй, «а это ВООБЩЕ
+        другая вещь?», без учителя не решён и решаться баром не должен (роадмап ③): у поля бара
+        нет, а `vision-laws` §7 запрещает его прямо. Здесь честно отдаётся сравнение."""
+        nm, share, _at = self._settle_thing(self._thing_codes(views or []))
+        return nm, share
+
+
+    def publish_thing(self, key: "str | None") -> bool:
+        """ОСЕВШАЯ ВЕЩЬ САДИТСЯ УЗЛОМ В ОБЩЕЕ ЯДРО — и это ЕДИНСТВЕННЫЙ обрыв, который тут чинится.
+
+        ⭐⭐⭐⭐⭐ ШЕСТЕРЁНКИ, А НЕ ПЕРЕВОДЧИК (Игорь 08-31): «мышление при подаче определённого
+        портрета должно выдать слово, а не хранить в зрении слова ещё. Это как механизм шестерёнок:
+        если зрение крутанулось вот так, шестерёнка слов выдала вот это.» До сего дня зрение
+        узнавало СЛОВО, прогоняло его через ТЕКСТОВЫЙ кодировщик и клало эмбеддинг в слот СМЫСЛА —
+        то есть коре называли ответ словами, и она не поворачивалась ОТ ЗРЕНИЯ вовсе.
+
+        ⊙⊙ СЦЕПЛЕНИЕ УЖЕ ПОСТРОЕНО, ЕГО НАДО БЫЛО ТОЛЬКО КОРМИТЬ. Каждый тик
+        `substrate.belief_core.held_portrait()` уезжает в кору через `CORTICAL_BELIEF_SLOTS` —
+        64 канала, 34% всего входа. Писала туда только текстовая сторона (два места во всём доме,
+        оба про эмбеддинги речи), оттого «в мышление от зрения входят 27 каналов „что где вокруг
+        меня“ и ни одного „что это“». Здесь вещь входит в ТО ЖЕ ядро и на общих правах — ни одного
+        нового канала, и ширину слота расширять не надо (она НЕ дефект).
+
+        ⊙ Со-активация делает остальное сама: `W_sym += z z†` связывает вещь с тем, что держится в
+        поле рядом, — со словом в том числе, — а `_chunk_aged` может сложить их в один бассейн.
+        Имя после этого ЧИТАЕТСЯ (`chunk_name`), а не хранится в зрении.
+        ⚠ Фазы берутся у бассейна ВЕЩИ и проецируются в ширину общего ядра: у двух ядер разные `n`,
+        и молча срезать одно под другое значило бы сравнивать несравнимое."""
+        import numpy as _np
+        k = str(key or "").strip()
+        if not k:
+            return False
+        tv = getattr(self, "_thing_views", None)
+        bc = getattr(getattr(self, "substrate", None), "belief_core", None)
+        if tv is None or bc is None:
+            return False
+        xi0 = tv._nodes.get(k)
+        if xi0 is None:
+            return False
+        try:
+            xi = _np.asarray(xi0, dtype=float)
+            if xi.size != bc.n:
+                # ⊙ ПЕРЕВОД МЕЖДУ ЭТАЖАМИ ЕСТЬ ПРОЕКЦИЯ, А НЕ СРЕЗ: срез по номерам выбросил бы
+                #   ровно ту структуру, ради которой фазы и заводились.
+                xi = bc._project(_np.cos(xi))
+            bc.accrete_window([(f"вещь:{self._thing_names.get(k) or self._thing_of.get(k) or k}",
+                                xi % (2 * _np.pi))])
+            return True
+        except Exception:
+            swallowed()
+            return False
+
+    def _letter_phases(self, ch: str):
+        """ФАЗЫ БУКВЫ — у ТОГО ЖЕ ЭТАЖА ВЕЩИ, где живёт всякая увиденная вещь.
+
+        ⊗ Здесь стоял `_letter_organ`: отдельный распознаватель букв, «одна из нескольких копий
+        органа». Копий больше нет — буква есть вещь, названная своим словом, и её бассейн лежит в
+        `_thing_views` под этим именем. Слово над буквами (`see_word`) строится над ним же.
+        ⊙ Отдаёт фазы бассейна или None, если такой буквы глаз ещё не видел: несуществующая буква
+        не должна тихо превращаться в ноль."""
+        bc = getattr(self, "_thing_views", None)
+        if bc is None:
+            return None
+        w = str(ch)
+        for k, nm in (getattr(self, "_thing_names", None) or {}).items():
+            if nm == w and k in bc._nodes:
+                return bc._nodes[k]
+        return None
 
     def see_word(self, letters: "list[str]", fray: float = 1.0) -> dict:
         """A WORD IS A CHUNK OVER LETTERS — the same spiral one floor up, not a segmentation engine
@@ -652,13 +839,12 @@ class SensorsMixin:
             bc = self._word_views = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED + 2,
                                               merge_by="identity")   # a VOCABULARY: same word = same members
             self._word_slots: dict = {}                   # position → its own phase pattern (the ROLE)
-        vc = self._letter_organ()
         seq = [str(c) for c in (letters or []) if str(c).strip()]
-        if not seq or vc is None:
+        if not seq:
             return {"word": None, "known": False, "n_words": len(bc._durable_chunks)}
         items = []
         for i, ch in enumerate(seq):
-            base = vc._bc._nodes.get(ch)                  # the letter's OWN attractor — no second encoder
+            base = self._letter_phases(ch)                # the letter's OWN basin — no second recogniser
             if base is None:
                 continue                                  # a letter the eye has not learned carries nothing
             slot = self._word_slots.get(i)
@@ -964,13 +1150,12 @@ class SensorsMixin:
         if bc is None or not bc._durable_chunks:
             return None, 0.0
         seq = [str(c) for c in (letters or []) if str(c).strip()]
-        vc = self._letter_organ()
-        if not seq or vc is None:
+        if not seq:
             return None, 0.0
         z = _np.zeros(bc.n, dtype=complex)
         n = 0
         for i, ch in enumerate(seq):
-            base = vc._bc._nodes.get(ch)
+            base = self._letter_phases(ch)
             slot = self._word_slots.get(i)
             if base is None or slot is None:
                 continue
@@ -1216,7 +1401,7 @@ class SensorsMixin:
             if env is None:
                 continue
             try:
-                ph_obj = _np.asarray(self.vision_concepts._bc._project(env), dtype=float)
+                ph_obj = _np.asarray(self._thing_core()._project(env), dtype=float)
             except Exception:
                 continue
             # a slow circular EMA of every attended object — the weather the corner stands out against.
@@ -1780,9 +1965,30 @@ class SensorsMixin:
         # «pure de-duplication», другой «train ⊕ test use ONE feature» — два решения одной
         # задачи, каждое считало себя единственным.
         _env = feat["envelope"]
-        if label:
-            self.vision_concepts.learn(_env, label)
-        seen_concept, _ = self.vision_concepts.recognize(_env)
+        # ⭐⭐⭐⭐⭐ ОСМОТР КОПИТСЯ, А НЕ РЕШАЕТСЯ ПОФИКСАЦИОННО. Вещь есть бассейн над НЕСКОЛЬКИМИ
+        # посадками (`see_thing`), и посадка внутри скана — не осмотр, а его член: скан закрывает
+        # осмотр сам (`feed_visual_field`). Одиночный взгляд — осмотр из одной посадки, и это не
+        # особый случай, а свойство вещи: малая влезает в фовею за раз.
+        seen_concept = None
+        if not getattr(self, "_saccading", False):
+            # ⭐⭐⭐⭐ СМОТРЕТЬ И ЗАВОДИТЬ — РАЗНЫЕ АКТЫ, И РАЗНИЦА МЕРЕНА В ВОСЕМНАДЦАТЬ ПУНКТОВ.
+            # Одиночный взгляд БЕЗ учителя есть ВОПРОС, а не осмотр: он читает и следа не оставляет.
+            # Когда я дал ему рыть яму на каждый вопрос, тракт упал 78.8% → 60.6% — не от «лишней
+            # памяти», а потому что вопросы одного шрифта похожи ДРУГ НА ДРУГА сильнее, чем на свои
+            # образцы, и следующий вопрос садился на предыдущий. ⊗ Углубление ямы вместо новой
+            # (LTP) хуже вдвое — 39.4%: углублённый бассейн становится стоком и съедает всё.
+            # ⊙ Заводит ОСМОТР (`feed_visual_field`, скан с непрерывностью акта) и УЧИТЕЛЬ (`label`).
+            #   Это не выключатель, а тот же контракт, что был у прежнего органа и есть у `see_word`.
+            if str(label or "").strip():
+                _l = self.see_thing([_env], label=label)
+                seen_concept = _l.get("name")
+                self.publish_thing(_l.get("key"))
+            else:
+                _c = self._thing_codes([_env])
+                seen_concept, _s, _at = self._settle_thing(_c)
+                # ⊙⊙ И УЗНАННОЕ ТОЖЕ КРУТИТ ШЕСТЕРЁНКУ. Публикуется яма, в которую поле ОСЕЛО, —
+                #    иначе «что это» доходило бы до мышления только когда рядом стоит учитель.
+                self.publish_thing(_at)
         felt = self._felt_context()
         # «стоит ли памяти» — SUBSTRATE-RELATIVE on a stream: the fixed bars (surprise 0.1,
         # |valence| 0.15) were tuned for occasional stills, but a live road keeps motion-surprise
@@ -1827,22 +2033,14 @@ class SensorsMixin:
         # repetition the teacher fades and vision-only names it. Recognition is predictive —
         # the envelope lands on the concept whose drawn shape it matches (substrate-relative).
         # (seen_concept was recognised above, before the memory write, so its word can enter recall)
-        # Close the loop — a recognised object LIGHTS its concept in the semantic field, so vision
-        # pulls meaning + felt + recall through the SAME path text does (seeing a cat → «кошка» in
-        # mind → its associations rise). The raw visual phase DRIFTS with pose, so STDP can't bind
-        # it stably (probe: emergent visual→semantic FAILS on drifting poses); the pose-invariant
-        # ENVELOPE recognition is the honest bridge — recognition activates the concept, not the
-        # drifting frame. Only when vision recognises something (no concept → no semantic write,
-        # leaving a live text turn's meaning untouched).
-        if seen_concept:
-            try:
-                sem = _np.asarray(
-                    self._cortical_semantic_adapter.encode(seen_concept, self.text_encoder),
-                    dtype=float) % (2 * _np.pi)
-                if sem.size and _np.any(sem):
-                    self._set_cortical_input_slot(*self.CORTICAL_SEMANTIC_SLOTS, sem)
-            except Exception:
-                swallowed()
+        # ⊗⊗⊗⊗ ЗДЕСЬ СИДЕЛ ПЕРЕВОДЧИК МЕЖДУ ШЕСТЕРЁНКАМИ, И ОН СНЯТ 08-31. Зрение узнавало СЛОВО,
+        # прогоняло его через ТЕКСТОВЫЙ кодировщик и клало эмбеддинг в слот СМЫСЛА — то есть кора
+        # не поворачивалась от зрения, ей называли ответ словами (Игорь: «мышление при подаче
+        # определённого портрета должно выдать слово, а не хранить в зрении слова ещё; это как
+        # механизм шестерёнок — если зрение крутанулось вот так, шестерёнка слов выдала вот это»).
+        # ⊙ Сцепление вместо перевода: ОСЕВШАЯ ВЕЩЬ становится узлом ОБЩЕГО ядра, а его портрет
+        #   кора читает каждый тик через слот ВЕРЫ (`held_portrait` → `CORTICAL_BELIEF_SLOTS`,
+        #   64 канала, 34% входа). Ни одного нового канала заводить не надо — см. `publish_thing`.
         # Causal followed_by between views is TEMPORAL (between FRAMES in a stream), NOT the saccade
         # order WITHIN one frame — that order is spatial co-occ (feeds the grid), not time-causality.
         # So feed_image does NOT plant followed_by here; the stream driver (process/stream.Stream)
@@ -1914,14 +2112,13 @@ class SensorsMixin:
         # ниже по тракту, а не заявлена.
 
         def foveate(frame, gaze):
+            """⊙⊙ ПОСАДКА НЕ УЗНАЁТ. Здесь стояло узнавание НА КАЖДОЙ ФИКСАЦИИ, и это ошибка
+            уровня: один взгляд структурно ненадёжен (точно на вещь 100%, промах 1.1° — 20-40%), а
+            садится саккада куда попало внутри вещи (`landing_probe`). Личность живёт на этаже
+            ВЕЩИ, то есть у ОСМОТРА, и спрашивается ОДИН раз — когда скан кончился. Фиксация делает
+            своё: смотрит и впитывает вид в стоячее поле."""
             try:
-                feats = self._visual_features(frame, gaze, frame_right, frame_wide)   # ОДИН взгляд — его же берёт feed_image
-                c, s = self.vision_concepts.recognize(feats["envelope"])   # bottom-up first
-                if c is None and exp is not None and mu > 0.0:   # ambiguous → the standing expectation tips it
-                    c1, s1 = self.vision_concepts.recognize(feats["envelope"], expect=exp, mu=mu)
-                    if c1 is not None:
-                        c, s = c1, s1
-                return c, s, feats
+                return None, 0.0, self._visual_features(frame, gaze, frame_right, frame_wide)
             except Exception:
                 return None, 0.0, None
         # The expectation AIMS THE GAZE: if the thing I expect to see next has a place on the map,
@@ -2020,39 +2217,47 @@ class SensorsMixin:
             _fh, _fw = arr.shape[0], arr.shape[1]
             _gz = ((f["pos"][0] - _fw * 0.5) / max(_fw * 0.5, 1.0),
                    -(f["pos"][1] - _fh * 0.5) / max(_fh * 0.5, 1.0))
-            res = self.feed_image(arr, label=(label if k == 0 else None), gaze=_gz,
-                                  features=f.get("features"))   # reuse the look from foveate; surprise/
-            #                                       presence are muted by the dropped visual precision above
-            concept = res.get("recognised")
-            attended.append((f, concept))
-            if concept:
-                scene.append(concept)
-                # vision BUILDS the spatial map — the recognised object goes to its fixation
-                # position in the grid (position as phase), so «X справа от Y» reads from the field.
-                try:
-                    # ⊙ ОСЬ Z КАРТЫ — СОБСТВЕННОЕ СВЕДЕНИЕ ЭТОЙ ФИКСАЦИИ. Не карта дальности,
-                    # прочитанная в пикселе, а угол, на который глаз свёлся, чтобы эту вещь
-                    # увидеть: у пары глаз это одно и то же число, и второго пути к нему не надо.
-                    # ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛО `float(_dpx) / 24.0  # (0..max_disp) → [0,1]` — предельный
-                    # диспаритет, ЗАШИТЫЙ ЧИСЛОМ, которого у органа нет: его предел есть σ КЛЕТКИ
-                    # (`Sight.verge_max`), и она разная у каждого кольца. Вдобавок это АБСОЛЮТ, а
-                    # значит несёт масштабный перекос биения (18%) целиком.
-                    # ⊗ МОЯ ПЕРВАЯ ЗАМЕНА БЫЛА ОТНОШЕНИЕМ К МЕДИАНЕ СЦЕНЫ — И ОНА ОПРОВЕРГНУТА
-                    # ЗАМЕРОМ (`place_z_probe`, 180 фиксаций на `carla_full`, ранг против истинной
-                    # 1/Z): 0.3738 против 0.4470 у прежней формы. Медиана сцены гуляет от кадра к
-                    # кадру, и её разброс входит в число ШУМОМ — порядок внутри кадра ломается.
-                    # ⇒ зажим берётся у ОРГАНА: σ фовеальной полосы в пикселях ЭТОГО источника —
-                    # единственная величина, которой глаз сам ограничивает свой диспаритет
-                    # (однозначность биения ровно ±σ КЛЕТКИ). Монотонно в `d`, значит порядок цел
-                    # (0.4401 — вровень с прежним), ограничено (0,1), и ни одного своего числа.
-                    _ft = f.get("features") or {}
-                    _dpx, _dsg = _ft.get("depth_px"), _ft.get("depth_sigma_px")
-                    d_at = (None if _dpx is None or _dsg is None or (_dpx + _dsg) <= 0.0
-                            else float(_dpx) / float(_dpx + _dsg))
-                    self._spatial.place(concept, f["pos"], arr.shape, depth=d_at)
-                except Exception:
-                    swallowed()
+            # ⊗ ЯРЛЫК СЮДА БОЛЬШЕ НЕ ИДЁТ. Он грунтовал НУЛЕВУЮ фиксацию, а она есть УНАСЛЕДОВАННЫЙ
+            # взгляд: мерено, она стои́т в центре кадра у всех вещей и всех поз, и личность по ней
+            # читается на уровне случайного (13% при 10%). Слово принадлежит ОСМОТРУ и цепляется
+            # ниже, к тому, что осело.
+            self.feed_image(arr, gaze=_gz, features=f.get("features"))   # reuse the look from foveate;
+            #     surprise/presence are muted by the dropped visual precision above
+            attended.append((f, None))
         self._saccading = False
+        # ⭐⭐⭐⭐⭐ ОСМОТР ЗАКРЫВАЕТСЯ ЗДЕСЬ, И ЗДЕСЬ ЖЕ РОЖДАЕТСЯ ВЕЩЬ. Скан отдал посадки; вещь есть
+        # БАССЕЙН НАД НИМИ, а не свойство одной из них — один взгляд структурно ненадёжен, а садится
+        # саккада куда попало внутри вещи (`landing_probe`). Нулевая посадка выброшена как
+        # унаследованный взгляд; если их всего одна, осмотр состоит из неё, и это не особый случай.
+        _views = [(f.get("features") or {}).get("envelope") for f in (fixations[1:] or fixations)]
+        _views = [v for v in _views if v is not None]
+        _laid = self.see_thing(_views, label=label)
+        for _n in (_laid.get("names") or []):
+            if _n and _n not in scene:
+                scene.append(_n)
+        # ⊙⊙⊙⊙ И ВОТ ГДЕ СЦЕПЛЯЮТСЯ ШЕСТЕРЁНКИ: осевшая вещь садится узлом в ОБЩЕЕ ядро, портрет
+        # которого кора читает каждый тик через слот ВЕРЫ. Ни одного нового канала — см. `publish_thing`.
+        self.publish_thing(_laid.get("key"))
+        # ⊙ КАРТА МЕСТ ПИШЕТСЯ ОСМОТРОМ, А НЕ ПОСАДКОЙ, и ключом ей теперь служит сама вещь, а не
+        # слово о ней: «место есть акт» (роадмап ④) начинается с того, что адресуемое перестаёт
+        # быть строкой из словаря зрения.
+        # ⊙ ОСЬ Z — СОБСТВЕННОЕ СВЕДЕНИЕ ФИКСАЦИИ. Не карта дальности, прочитанная в пикселе, а
+        # угол, на который глаз свёлся, чтобы эту вещь увидеть: у пары глаз это одно число.
+        # ⊗⊗ ЗДЕСЬ СТОЯЛО `float(_dpx) / 24.0` — предельный диспаритет, ЗАШИТЫЙ ЧИСЛОМ, которого у
+        # органа нет: его предел есть σ КЛЕТКИ, и она разная у каждого кольца. ⊗ Замена отношением
+        # к медиане сцены опровергнута замером (`place_z_probe`: 0.3738 против 0.4470) — медиана
+        # гуляет от кадра к кадру и входит в число шумом. ⇒ зажим берётся у ОРГАНА: σ фовеальной
+        # полосы в пикселях ЭТОГО источника (0.4401 — вровень с прежним), и ни одного своего числа.
+        if _laid.get("key") and fixations:
+            try:
+                _f0 = fixations[1] if len(fixations) > 1 else fixations[0]
+                _ft = _f0.get("features") or {}
+                _dpx, _dsg = _ft.get("depth_px"), _ft.get("depth_sigma_px")
+                d_at = (None if _dpx is None or _dsg is None or (_dpx + _dsg) <= 0.0
+                        else float(_dpx) / float(_dpx + _dsg))
+                self._spatial.place(_laid["key"], _f0["pos"], arr.shape, depth=d_at)
+            except Exception:
+                swallowed()
         # …and the two branches finally MEET: where I am ⊗ what stands here, laid as one episode —
         # then the place is asked to SAY ITSELF, while the scene that makes the ordering readable is
         # still the one in front of the eye (the spatial map is egocentric and current, §_place_name).
@@ -2653,12 +2858,6 @@ class SensorsMixin:
     # in practice it still holds recent corners; a genuinely endless straight is where this would need a
     # «the wheel is straight» floor, and that floor should come from the actuator, not from a magnitude.
     _ROUTE_TURN_K = 2.0          # выброс по СОБСТВЕННОМУ разбросу — та же форма, что у зрительных эпизодов
-    _ROUTE_SAME_BAR = 0.88       # «been here» = a NEAR-EXACT turn-context, not merely the closest one. The
-    #                              organ's own recognise bar (_LONE_BAR 0.5 / MAD) is too loose for a place:
-    #                              a context differing by ONE turn's SIDE still scores ~0.33 here (well below),
-    #                              but the same context under steer noise stays ~0.97 — so this bar keeps a
-    #                              revisit recognised while a genuinely different turn-sequence plants anew.
-    #                              (Too loose → «first word ate the world»; too tight → a place per lap.)
     _ROUTE_CUE_WARMUP = 16       # constellations to learn the cue spread over (~2 city laps), THEN freeze the
     #                              normaliser — a still-drifting mean/σ z-scores the same junction differently
     #                              each lap and spawns a fresh place; a frozen one gives a revisit the same z.
@@ -2750,6 +2949,20 @@ class SensorsMixin:
                 marks.append("застройка справа")
         return turn + (", " + " и ".join(marks) if marks else "")
 
+    def _route_core(self):
+        """ЯДРО ПЕРЕКРЁСТКОВ — splitter той же карты мест: те же клетки, модулированные маршрутом.
+        Обзор прямо пишет, что деление на «place» и «splitter» НЕ дало различающих признаков, а
+        замер добавляет: из клеток, работавших на двух маршрутах к одной цели, 95.8% кодировали
+        МАРШРУТ, а не цель. Своё ядро здесь потому, что ВХОД другой (сторона поворота ⊕ резкость ⊕
+        созвездие), а не потому, что механизм другой — механизм тот же."""
+        bc = getattr(self, "_route_places", None)
+        if bc is None:
+            from core.belief_core import BeliefCore
+            bc = self._route_places = BeliefCore(n_units=64, seed=29)
+        if getattr(self, "_route_place_edges", None) is None:
+            self._route_place_edges = {}
+        return bc
+
     def _route_context_feature(self) -> "np.ndarray":
         """The place's identity = the last K decision points, each carrying its turn ANGLE θ(side, sharpness)
         AND the CONSTELLATION sensed there (structure left, structure right, a lamp — Igor's «комплексно»).
@@ -2776,11 +2989,10 @@ class SensorsMixin:
         """A turn landmark fired — advance the route: the last few decision points ARE this place; recognise
         it (been here?) or plant it (new, auto id), lay the edge FROM the place just left (the route), and read
         what the sequence predicts comes NEXT — the expectation that primes the next recognition and can lead
-        the wheel (predict-first, as vision's expectation aims the gaze). The whole VisionConcepts engine is
-        reused (attractor · followed_by · route · persistence); this is only the wiring. `cue` = the
+        the wheel (predict-first, as vision's expectation aims the gaze). The place organ is reused whole
+        (`accrete_window` ⊕ `_chunk_aged` ⊕ Hebbian succession counts); this is only the wiring. `cue` = the
         constellation averaged over the turn (None if the eye was cold → turn-only, chunk 1)."""
         import numpy as _np
-        from core.vision_concepts import VisionConcepts
         # z-score the constellation against my own running spread (Welford), so a weak cue that VARIES
         # across places still weighs in. Silent (zeros) until a few are sensed — no distribution yet means
         # no z (deficit is absolute; «how unusual» needs the spread first).
@@ -2798,29 +3010,38 @@ class SensorsMixin:
         else:
             zcue = _np.zeros(2, dtype=float)
         self._route_ctx.append((float(side), float(mag), zcue))  # this decision point: turn ⊕ constellation
-        if self._route_places is None:
-            self._route_places = VisionConcepts(n_units=64, seed=29)
+        # ⭐⭐⭐ ПЕРЕКРЁСТОК ОСЕДАЕТ ТЕМ ЖЕ ОРГАНОМ, ЧТО МЕСТО, СЛОВО И ВЕЩЬ. Здесь стоял
+        # `VisionConcepts` — словарь прототипов со СЛОВОМ в ключе, — и вместе с ним ДВА назначенных
+        # числа: бар «это то же место» 0.88 и поправка к нему по числу встреч. Оба сняты: «то же
+        # самое» решает `_chunk_aged` шириной бассейна, ВЫУЧЕННОЙ ИЗ ВСТРЕЧ, и решает он ровно ту
+        # задачу, ради которой поправка и вводилась («хорошо изъезженный перекрёсток — бассейн
+        # глубже, и близкий промах складывается В НЕГО, а не плодит двойника»).
+        # ⊙ Биологически это splitter той же карты мест: те же клетки, модулированные маршрутом.
+        #   Вход остаётся СВОЙ — сторона поворота ⊕ резкость ⊕ созвездие, а не вид сцены.
+        bc = self._route_core()
         feat = self._route_context_feature()
-        place, score = self._route_places.recognize(feat)        # been here? (phase resonance, substrate-relative)
         predicted = self._route_expect
-        # EXPOSURE-adaptive bar — a well-travelled junction is a DEEPER attractor, so a near miss folds
-        # back INTO it instead of spawning a phantom duplicate (constellation noise otherwise splits one
-        # junction into several, and the phantoms muddy the prediction). A strong place loosens its bar
-        # toward the chunk-2 floor; an unknown one keeps the strict near-exact bar. No pruning pass — the
-        # graph cleans itself as it is re-driven, the way a rehearsed memory stops fragmenting.
-        bar = self._ROUTE_SAME_BAR
-        if place is not None:
-            bar -= min(0.15, 0.015 * int(self._route_places.concepts().get(place, 0)))
-        is_new = place is None or float(score) < bar
-        if is_new:                                               # not a near-exact context → a NEW place
-            place = f"route#{len(self._route_places.concepts())}"
+        before = {k: v[1] for k, v in bc._durable_chunks.items()}
+        self._route_step_n = int(getattr(self, "_route_step_n", 0)) + 1
+        # ⊙ ПЕРЕКРЁСТОК ЕСТЬ ОДНО СОБЫТИЕ: вошёл — и тут же сложился целиком, как слово на пробеле.
+        bc.accrete_window([(f"r{self._route_step_n}", bc._project(_np.asarray(feat, dtype=float)))],
+                          fray=8.0, capacity=1, chunk_min=1)
+        bc.accrete_window([], fray=1.0, capacity=0, chunk_min=1)
+        deepened = [k for k, v in bc._durable_chunks.items() if k in before and v[1] > before[k] + 1e-9]
+        fresh = [k for k in bc._durable_chunks if k not in before]
+        is_new = not deepened
+        place = (deepened or fresh or [self._route_prev_place])[0]
+        if place is None:
+            return
+        if is_new:                                               # окно завело новый бассейн — новое место
             self._route_place_meta[place] = {                    # its deictic marks — how to REFER to it wordlessly
                 "side": float(side), "sharp": float(mag),
                 "left": (float(cue[0]) if cue is not None else None),
                 "right": (float(cue[1]) if cue is not None else None)}
-        self._route_places.learn(feat, place)                    # plant / sharpen the place attractor
         if self._route_prev_place and self._route_prev_place != place:
-            self._route_places.learn_transition(self._route_prev_place, place)   # the ROUTE edge
+            _re = self._route_place_edges                        # the ROUTE edge — Hebbian COUNT, graph-free
+            _re.setdefault(self._route_prev_place, {})
+            _re[self._route_prev_place][place] = _re[self._route_prev_place].get(place, 0.0) + 1.0
         # ROUTE PREDICTION drives ATTENTION + CONFIDENCE (chunk 3) — it does NOT steer:
         #   · a NEW junction is NOVELTY (interest — the DA/Wundt channel, not alarm);
         #   · a KNOWN junction where the route expected a DIFFERENT known one is a route SURPRISE (the N400
@@ -2847,7 +3068,9 @@ class SensorsMixin:
         # what the lap says comes NEXT — the strongest DURABLE succession COUNT (argmax), the same
         # graph-free read `next_after` now serves for every concept: with similar place-attractors the
         # wave settle drifts to a neighbour, but the edge COUNTS are exact. «Воображаю за поворотом».
-        nxt, conf = self._route_places.next_after(place)
+        _outs = (self._route_place_edges.get(place) or {})
+        nxt = max(_outs, key=_outs.get) if _outs else None
+        conf = (float(_outs[nxt]) / sum(_outs.values())) if _outs else 0.0
         self._route_prev_place = place
         self._route_expect = nxt
         if predicted is not None:                                # I held an expectation — did the route hold?
@@ -2857,7 +3080,7 @@ class SensorsMixin:
                     "expected": predicted, "hit": bool(predicted == place),
                     "next": nxt, "next_desc": (self._describe_route_place(nxt) if nxt else None),  # «жду … впереди»
                     "conf": round(float(conf), 3), "fam": round(float(self._route_familiarity), 3),
-                    "known": len(self._route_places.concepts())})
+                    "known": len(bc._durable_chunks)})
             except Exception:
                 swallowed()
 
