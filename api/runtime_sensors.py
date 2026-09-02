@@ -332,8 +332,8 @@ class SensorsMixin:
             _inner = self._inner_eye = InnerEye()
         _prev_g = getattr(self, "_inner_gaze", None)
         _now_g = (float(sight.gaze[0]), float(sight.gaze[1]))
-        _inner.step(sight, d_gaze=(None if _prev_g is None
-                                   else (_now_g[0] - _prev_g[0], _now_g[1] - _prev_g[1])))
+        _fs = _inner.step(sight, d_gaze=(None if _prev_g is None
+                                         else (_now_g[0] - _prev_g[0], _now_g[1] - _prev_g[1])))
         self._inner_gaze = _now_g
         phases, vis_gain = _inner.slot()   # r of θ⊕r: |c|/max — a near-dead orientation → ~0
         chroma_ph, chroma_gain = sight.chroma_slot
@@ -384,7 +384,13 @@ class SensorsMixin:
                "verge": sight.verge_norm,
                "depth_px": (None if not _np.isfinite(_fov) else float(_fov)),
                "depth_scene_px": (None if not _np.isfinite(_sc) else float(_sc)),
-               "depth_sigma_px": (_sg if _sg > 0.0 else None)}
+               "depth_sigma_px": (_sg if _sg > 0.0 else None),
+               # ⊙ ПРОЖИТОЕ ЭТОГО ВЗГЛЯДА — то, чем судится акт (роадмап ②): чего перенос не
+               #   объяснил, и разошёлся ли объявленный ход с тем, что прочитано из биения. Прежде
+               #   ответ `step` выбрасывался — поле считало неожиданность, и её не читал никто.
+               "field": {"surprise": float(_fs.get("surprise", 0.0)),
+                         "explained": float(_fs.get("explained", 0.0)),
+                         "act_residual": _fs.get("act_residual")}}
         # …и признак узнавания — модули ТЕХ ЖЕ мод ⊕ оппонентность ТЕХ ЖЕ клеток, а не второй
         # проход чужим банком по чужой сетке. Мерено против прежнего признака на тех же карточках:
         # 0.981 / 84.8% против 0.828 / 34.3%.
@@ -507,15 +513,18 @@ class SensorsMixin:
         self._scene_change.append(d)
         if len(self._scene_change) > 200:
             self._scene_change.pop(0)
-        # …and the same change accrues toward the STRETCH boundary — every look, not only the ones
-        # that happened to change the place, or the road turns over four times slower than it does.
-        self._stretch_accum = float(getattr(self, "_stretch_accum", 0.0)) + d
         before = {k: v[1] for k, v in bc._durable_chunks.items()}
         self._scene_step += 1
         bc.accrete_window([(f"v{self._scene_step}", bc._project(f_focus))], fray=fray,
                           capacity=5, chunk_min=3)
         if fray > 2.0:                       # …the world moved on — this place is over, fold it whole
             bc.accrete_window([], fray=1.0, capacity=0, chunk_min=3)
+        # ⊘ «ВИД» БЕРЁТСЯ ИЗ ВСЕГО НАБОРА DURABLES — И РАЙОН (рунг над местами, тот же чанкер этажом
+        #   выше) читается здесь местом, когда углубляется он. Это смешение рунгов, о котором говорит
+        #   `durables_at`, и оно ОСТАВЛЕНО СОЗНАТЕЛЬНО (09-02): разведённое чтение (`durables_at(False)`
+        #   ⊕ удержанное место между складываниями) мерено гейтом `place_name_probe` и проиграло —
+        #   «те же вещи в том же месте» +1.17σ → +0.71σ, пар по осям 25/25/42 → 5/6/10. Потребитель
+        #   имени места живёт на зерне, которое сегодня даёт смесь; разводить надо с его судьёй.
         deepened = [k for k, v in bc._durable_chunks.items()
                     if k in before and v[1] > before[k] + 1e-9]
         fresh = [k for k in bc._durable_chunks if k not in before]
@@ -534,85 +543,68 @@ class SensorsMixin:
             self._scene_look[view] = f if prev is None else 0.9 * prev + 0.1 * f
         if view is not None and view != self._scene_last:
             self._scene_last = view
-            self._lay_stretch(view, bc)          # …and the rung that carries it: places → STRETCH
+        self._lay_stretch(before, bc)            # …and the rung above it: the field makes it itself
         return {"view": view, "known": bool(deepened), "n_views": len(bc._durable_chunks),
                 "stretch": getattr(self, "_stretch_last", None)}
 
 
-    def _lay_stretch(self, view: str, bc) -> None:
+    def _lay_stretch(self, before: dict, bc) -> None:
         """A STRETCH — the road between one decision and the next, and the rung above a place.
 
         Igor 07-25: «маршрут это едешь 10 минут, там светофор с заправкой, за ним направо — сукцессия
         остаётся, но это член, растянутый во времени. А всё, что ты увидел внутри чанка, можно
-        стереть». Measured before building, on the driven route and in the substrate's own terms (the
-        same stretch on another lap, no metres, no ground truth): a VIEW is recognised again 79% of
-        the time and is confused with its NEIGHBOUR at 0.45-0.86 — near-duplicates by construction. A
-        STRETCH is recognised 94-100% and is nearly ORTHOGONAL to the other stretches (+0.016 against
-        +0.849 for its own return). The chain the route needs is not made of views.
+        стереть». A VIEW is recognised again 79% of the time and confused with its neighbour at
+        0.45-0.86; a STRETCH is recognised 94-100% and is nearly orthogonal to the other stretches.
+        The chain the route needs is not made of views.
 
-        ⊙ Nothing new is built for it: this is the same ladder the text floor already climbs — letters
-        fold into a word, words into a sentence; views fold into a place, places into a stretch. Its
-        own core, because a rung is not its own floor's neighbour (роадмап ⑪ спорит с этим).
+        ⭐⭐⭐⭐ THE FIELD MAKES THE RUNG ITSELF (roadmap ⑪, cut 09-02). `_chunk_aged` is recursive:
+        aged place-chunks fold into a chunk-of-chunks in the SAME core, and the reader that keeps
+        rungs apart (`durables_at(of_chunks=True)`) was written and lay dead. A second core
+        (`_stretch_views`) re-did that with its own window, its own boundary — a ratchet bar of
+        `median + 1.4826·MAD` over past spans with a prior of 0.5 — and a coarser grain: measured on
+        480 frames of the recording, the field's own recursion held 49 rungs where the second core
+        folded 11. Two declared numbers and one organ gone; the rung is read where it is made.
 
-        ⊙⊙ THE BOUNDARY IS HOW MUCH WORLD HAS CHANGED, not a turn angle and not a count. The substrate
-        already measures the change between looks (`_scene_change`); a stretch ends when what has
-        accumulated since the last boundary stands out against what accumulations usually are — its
-        own distribution, no declared angle. That is what makes it work for a walk, a corridor or a
-        passenger's window, and not only for a wheel the substrate is holding itself."""
-        import numpy as _np
-        from core.belief_core import BeliefCore
-        segs = getattr(self, "_stretch_views", None)
-        if segs is None:
-            segs = self._stretch_views = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED + 3)
+        ⊙⊙ THE BOUNDARY IS THE CHUNKER'S OWN AGING, not a change budget: a stretch is over when the
+        places that made it have fallen out of the sharp window together — `fray` decides where a
+        place ends and capacity decides when places fold. The extent a stretch took is MEASURED in
+        the substrate's own ticks (looks between rung changes), never declared."""
+        segs = bc.durables_at(of_chunks=True)
+        if getattr(self, "_stretch_edges", None) is None:
             self._stretch_edges: dict = {}
             self._stretch_last = None
-            self._stretch_accum = 0.0
-            self._stretch_spans: list = []       # how much change each stretch took — its own extent
-        ph = bc._durable_chunks.get(view)
-        if ph is None:
+            self._stretch_spans: list = []       # how many looks each stretch took — its own extent
+            self._stretch_ticks = 0
+        self._stretch_ticks = int(getattr(self, "_stretch_ticks", 0)) + 1
+        # WHICH stretch this look belongs to — deepened if the road came round to one it knows, fresh
+        # if it is new. Read the same way a place reads itself; anything else picks an arbitrary
+        # durable and the succession fills with edges that were never driven (7 → 17655).
+        deep = [k for k, v in segs.items() if k in before and v[1] > before[k] + 1e-9]
+        new = [k for k in segs if k not in before]
+        cur = (deep or new or [None])[0]
+        if cur is None or cur == self._stretch_last:
             return
-        spans = self._stretch_spans
-        # …substrate-relative: «enough has changed» is enough against MY OWN stretches, with a prior
-        # until a few have been lived (a first stretch cannot be judged against nothing).
-        bar = (float(_np.median(spans) + 1.4826 * _np.median(_np.abs(_np.asarray(spans)
-                                                                     - _np.median(spans))))
-               if len(spans) >= 4 else 0.5)
-        segs.accrete_window([(view, _np.asarray(ph[0], dtype=float))],
-                            fray=1.0, capacity=64, chunk_min=2)
-        if self._stretch_accum >= bar:           # the road turned over — this stretch is done
-            before = {k: v[1] for k, v in segs._durable_chunks.items()}
-            segs.accrete_window([], fray=1.0, capacity=0, chunk_min=2)
-            spans.append(self._stretch_accum)
-            if len(spans) > 64:
-                spans.pop(0)
-            self._stretch_accum = 0.0
-            # WHICH stretch this was — deepened if the road came round to one it knows, fresh if it
-            # is new. Read the same way a place reads itself; anything else picks an arbitrary
-            # durable and the succession fills with edges that were never driven (7 → 17655).
-            deep = [k for k, v in segs._durable_chunks.items()
-                    if k in before and v[1] > before[k] + 1e-9]
-            new = [k for k in segs._durable_chunks if k not in before]
-            cur = (deep or new or [None])[0]
-            if cur is not None and cur != self._stretch_last:
-                if self._stretch_last is not None:
-                    e = self._stretch_edges.setdefault(self._stretch_last, {})
-                    e[cur] = e.get(cur, 0.0) + 1.0
-                self._stretch_last = cur
-                # …and WHAT COMES AFTER IT — the strongest lived succession, held so the act can ask
-                # «что впереди» without walking the graph every tick. This is the rung the route
-                # actually predicts on: named right 100% of the time at one and two steps on the
-                # recorded route against 16% random, where the place graph answers 0.000.
-                _nx = self._stretch_edges.get(cur) or {}
-                self._stretch_expect = max(_nx, key=_nx.get) if _nx else None
-                # …and HOW RELIABLY it followed — the same count/total the graph-free read uses. It is
-                # what top-down readiness runs on: «жду знакомое → канал не дремлет».
-                self._stretch_expect_conf = (max(_nx.values()) / sum(_nx.values())) if _nx else 0.0
-
-
-            # ⊗ Не пере-пробовать (мерено 07-29): граница перегона пятью правилами · медленный этаж
-            # как ещё один уровень чанков (район жил 3 кадра, не медленнее места) · посадка чанка
-            # остатком (город схлопнулся до 6 мест) · веса давности В ЭТУ суперпозицию (запас 1.19×
-            # → 1.10×: взвешенное сравнивалось с чанками из невзвешенного).
+        if self._stretch_last is not None:
+            e = self._stretch_edges.setdefault(self._stretch_last, {})
+            e[cur] = e.get(cur, 0.0) + 1.0
+            self._stretch_spans.append(float(self._stretch_ticks))
+            if len(self._stretch_spans) > 64:
+                self._stretch_spans.pop(0)
+        self._stretch_ticks = 0
+        self._stretch_last = cur
+        # …and WHAT COMES AFTER IT — the strongest lived succession, held so the act can ask
+        # «что впереди» without walking the graph every tick. This is the rung the route
+        # actually predicts on: named right 100% of the time at one and two steps on the
+        # recorded route against 16% random, where the place graph answers 0.000.
+        _nx = self._stretch_edges.get(cur) or {}
+        self._stretch_expect = max(_nx, key=_nx.get) if _nx else None
+        # …and HOW RELIABLY it followed — the same count/total the graph-free read uses. It is
+        # what top-down readiness runs on: «жду знакомое → канал не дремлет».
+        self._stretch_expect_conf = (max(_nx.values()) / sum(_nx.values())) if _nx else 0.0
+        # ⊗ Не пере-пробовать (мерено 07-29): граница перегона пятью правилами · медленный этаж
+        # как ещё один уровень чанков (район жил 3 кадра, не медленнее места) · посадка чанка
+        # остатком (город схлопнулся до 6 мест) · веса давности В ЭТУ суперпозицию (запас 1.19×
+        # → 1.10×: взвешенное сравнивалось с чанками из невзвешенного).
 
     # ── ЭТАЖ ВЕЩИ ────────────────────────────────────────────────────────────────────────────
     def _thing_core(self):
@@ -869,19 +861,14 @@ class SensorsMixin:
             except Exception:
                 continue
             if name == "_scene_views" and gone:
-                # …and the STRETCHES that named a forgotten place lose that member: an edge or a
-                # membership naming a well the organ no longer holds is a road to nowhere (measured
-                # 31% → 40% when the view level still carried the succession).
-                dead = set(gone)
-                se = getattr(self, "_stretch_views", None)
-                if se is not None:
-                    for ck, entry in list(se._durable_chunks.items()):
-                        if any(str(mk) in dead for mk, _ in (entry[2] or [])):
-                            del se._durable_chunks[ck]
-                            se._base_sym = None
-                            (getattr(self, "_stretch_edges", None) or {}).pop(ck, None)
-                            for succ in (getattr(self, "_stretch_edges", None) or {}).values():
-                                succ.pop(ck, None)
+                # …and the succession forgets the rungs the night took: an edge naming a well the
+                # organ no longer holds is a road to nowhere.
+                alive = set(bc._durable_chunks)
+                se = getattr(self, "_stretch_edges", None) or {}
+                for ck in [k for k in se if k not in alive]:
+                    se.pop(ck, None)
+                for ck in se:
+                    se[ck] = {k: c for k, c in se[ck].items() if k in alive}
             out[name.strip("_")] = {"pruned": len(gone), "left": len(bc._durable_chunks)}
         return out
 
@@ -929,8 +916,6 @@ class SensorsMixin:
             "step": int(getattr(self, "_scene_step", 0)),
             "last": getattr(self, "_scene_last", None),
             "known": bool(getattr(self, "_scene_known", False)),
-            "stretches": (self._stretch_views.to_dict()
-                          if getattr(self, "_stretch_views", None) is not None else None),
             "stretch_edges": {v: {k: float(c) for k, c in nx.items()}
                               for v, nx in (getattr(self, "_stretch_edges", None) or {}).items()},
             "stretch_last": getattr(self, "_stretch_last", None),
@@ -962,12 +947,10 @@ class SensorsMixin:
         self._scene_step = int(d.get("step", 0))
         self._scene_last = d.get("last")
         self._scene_known = bool(d.get("known", False))
-        st = d.get("stretches")
-        self._stretch_views = BeliefCore.from_dict(st) if st else None
         self._stretch_edges = {v: {k: float(c) for k, c in nx.items()}
                                for v, nx in (d.get("stretch_edges") or {}).items()}
         self._stretch_last = d.get("stretch_last")
-        self._stretch_accum = 0.0
+        self._stretch_ticks = 0
         self._stretch_spans = [float(x) for x in (d.get("stretch_spans") or [])]
         self._scene_look = {v: _np.asarray(f, dtype=float) for v, f in d.get("look", {}).items()}
         es = d.get("episode_shape")
@@ -1264,7 +1247,7 @@ class SensorsMixin:
         top-down prior. `view` is kept as the strongest place INSIDE the predicted stretch, because
         the recogniser's prior and the act's foresight both want one place, not a span."""
         import numpy as _np
-        segs = getattr(self, "_stretch_views", None)
+        segs = getattr(self, "_scene_views", None)
         cur = getattr(self, "_stretch_last", None)
         _empty = {"stretch": None, "view": None, "confidence": 0.0, "span": None,
                   "members": [], "expect": None, "place_name": None}
@@ -1920,7 +1903,9 @@ class SensorsMixin:
                 "fixations": [{"pos": f["pos"], "concept": f["concept"],
                                "score": round(f["score"], 3),
                                "verge": (f.get("features") or {}).get("verge"),
-                               "depth_px": (f.get("features") or {}).get("depth_px")}
+                               "depth_px": (f.get("features") or {}).get("depth_px"),
+                               # ⊙ прожитое этой фиксации — чем судится акт (роадмап ②)
+                               "field": (f.get("features") or {}).get("field")}
                               for f in fixations]}
 
     def feed_video_frame(self, frame, focus=None, frame_right=None, depth_law=None, crashed=False, crash_speed=0.0, crash_kinds=0,

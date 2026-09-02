@@ -353,6 +353,12 @@ class FreeRun(_RunBase):
     def start(self) -> None:
         self.thread = threading.Thread(target=self._loop, name="baddle-freerun", daemon=True)
         self.thread.start()
+        # ⊙ ПЕРЦЕПЦИЯ ПРИНАДЛЕЖИТ ПАРВО-ПОТОКУ, ПОКА ОН ЖИВ. Тонкий тик — взгляд и руль; скан с
+        #   ПАРОЙ идёт здесь. Мерено 09-02 на живой CARLA: тонкий тик сканировал МОНО-кадр (23 скана
+        #   без правого против 12 с парой), и два потока ходили по одним органам разом —
+        #   `dictionary changed size during iteration`, парво умирал, а руль ехал дальше на
+        #   удержанном. Флаг есть состояние ПРОГОНА (есть ли второй поток), а не ручка органа.
+        self.rt._parvo_owns_scan = True
         self._parvo_thread = threading.Thread(target=self._parvo_loop, name="baddle-parvo", daemon=True)
         self._parvo_thread.start()
         # no POV sidecar here: the HOST paints the waves and encodes at the world's fps — the
@@ -379,8 +385,10 @@ class FreeRun(_RunBase):
             if self.proc.poll() is not None:
                 self.error = "world process died on start"
                 return False
-            if time.time() - t0 > 20.0:
-                self.error = "world process not ready in 20s"
+            # ⊙ 60 с, а не 20: хост MetaDrive платит panda3d ⊕ torch на старте, и под нагрузкой (второй
+            #   прогон рядом) 20 с не хватало — «мир не поднялся» читалось как вердикт об органе (09-02).
+            if time.time() - t0 > 60.0:
+                self.error = "world process not ready in 60s"
                 return False
             time.sleep(0.05)
         return True
@@ -452,7 +460,9 @@ class FreeRun(_RunBase):
                 if delay > 0:
                     self.stop_event.wait(delay)
         except Exception as e:                     # surface in /state — a dead loop must be visible
+            import traceback as _tb
             self.error = f"{type(e).__name__}: {e}"
+            self.error_tb = _tb.format_exc()       # …and WHERE: a message without its frames hides the wire
         finally:
             self.stop_event.set()                  # the parvo worker exits before the ring unmaps
             pt = self._parvo_thread
@@ -494,10 +504,12 @@ class FreeRun(_RunBase):
                 # ⚠ Это НЕ мёртвый провод (провод был на месте) и не пойман ни одним гейтом: у
                 # `wiring` нет вопроса «свяжется ли вызов с сигнатурой», а `except Exception` съедал
                 # ответ. Прибор заведён: `scripts/bind_probe.py`.
-                self.rt.feed_video_frame(
+                _ptr = self.rt.feed_video_frame(
                     frame, frame_right=frame_right,
                     depth_law=self.ring.depth_law(slot["meta"]),   # ⊙ поза глаза — из меты КАДРА
                     dt=dt, parvo=True)
+                if isinstance(_ptr, dict) and _ptr.get("paired") is not None:
+                    self.paired = bool(_ptr["paired"])       # ⊙ пара — свойство ВХОДА, читается здесь
                 # ⊗⊗ ЗДЕСЬ СТОЯЛ `skip_recall=True`, И ОН БЫЛ МЁРТВЫМ АРГУМЕНТОМ НА ВСЕХ ТРЁХ
                 # ЕЗДОВЫХ ВЫЗОВАХ. Читался он как «во время езды отзыв выключен», то есть как
                 # утверждение о ВОСПРИЯТИИ; на деле его гейты стоя́т НИЖЕ двух ранних возвратов
@@ -518,7 +530,11 @@ class FreeRun(_RunBase):
                 if delay > 0:
                     self.stop_event.wait(delay)
         except Exception as e:
+            import traceback as _tb
             self.error = f"parvo: {type(e).__name__}: {e}"   # the wheel keeps steering on held state
+            self.error_tb = _tb.format_exc()
+        finally:
+            self.rt._parvo_owns_scan = False
 
     def _shutdown_world(self) -> None:
         try:

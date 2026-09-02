@@ -724,7 +724,10 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 wt.lap_crashes += 1
                 ring.push_hit(kinds, min(1.5, speed_u / max(V_DESIGN_H, 1e-6)))
             retina = _to_retina(hi, S)
-            ring.publish(ctr, _meta_from(wt, sim_time, 0.0),
+            # ⊗⊗ И ЛИШНИЙ АРГУМЕНТ ВСЁ ЕЩЁ СТОЯЛ ЗДЕСЬ: комментарий выше описывал починку, которой в
+            #   коде не было, — хост падал `TypeError` на первой публикации, и ни один гейт живой
+            #   CARLA не гонялся с тех пор (поймано 09-02 гейтом «глаз не различает источник»).
+            ring.publish(ctr, _meta_from(wt, sim_time),
                          retina, near, sem_out, hi)
             if q_rgb_r is not None:                # ПАРА одного мгновения — субстрат заработает глубину
                 try:

@@ -97,33 +97,31 @@ def main():
         _lap = int(world.lap)
         if _lap != curve_lap:
             curve_lap = _lap
-            _stn = getattr(rt, "_stretch_views", None)
+            _stn = getattr(rt, "_scene_views", None)
             curve.append((_lap,
-                          len(getattr(rt, "_route_places", None).concepts())
+                          len(getattr(rt, "_route_places", None)._durable_chunks)
                           if getattr(rt, "_route_places", None) is not None else 0,
-                          len(_stn._durable_chunks) if _stn is not None else 0,
+                          len(_stn.durables_at(True)) if _stn is not None else 0,
                           float(getattr(rt, "_route_familiarity", 0.0) or 0.0)))
 
     print(f"кадров {FRAMES} · {'ГОРОД' if CITY else 'кольцо'} · сид {SEED} · "
           f"кругов {world.lap + 1:.0f}\n")
 
     st_edges = getattr(rt, "_stretch_edges", None) or {}
-    st_nodes = getattr(rt, "_stretch_views", None)
-    st_n = len(st_nodes._durable_chunks) if st_nodes is not None else 0
+    st_nodes = getattr(rt, "_scene_views", None)
+    st_n = len(st_nodes.durables_at(True)) if st_nodes is not None else 0
     print(f"  ПЕРЕГОНЫ: узлов {st_n} · рёбер {sum(len(v) for v in st_edges.values())} · "
           f"пройдено переходов {max(0, len(seq_stretch) - 1)}")
     h, t, r, b = _hit_rate(seq_stretch, st_edges)
     print(f"    попадание «что дальше»: {h}/{t} = {r:.0%}   против контроля «самый частый» {b:.0%}"
           f"   → {'НЕСЁТ' if t >= 5 and r > b + 0.15 else 'не разрешается (мало данных или = контроль)'}")
 
+    # ⊙ ПЕРЕКРЁСТКИ ЖИВУТ В `_route_places` (durable-чанки того же `accrete_window`), а «что за
+    #   ним» — в `_route_place_edges` (счёт Хебба). `concepts()` и `next_after()` были снесены с
+    #   графом; проба звала их и падала ПОСЛЕ печати перегонов — гейт, который не доходит до конца.
     pl_places = getattr(rt, "_route_places", None)
-    pl_n = len(pl_places.concepts()) if pl_places is not None else 0
-    pl_edges = {}
-    if pl_places is not None:
-        for a in pl_places.concepts():
-            nx = pl_places.next_after(a)
-            if nx and nx[0]:
-                pl_edges[a] = {nx[0]: 1.0}
+    pl_n = len(pl_places._durable_chunks) if pl_places is not None else 0
+    pl_edges = {a: dict(nx) for a, nx in (getattr(rt, "_route_place_edges", None) or {}).items() if nx}
     print(f"\n  МЕСТА: узлов {pl_n} · пройдено переходов {max(0, len(seq_place) - 1)} · "
           f"familiarity {float(getattr(rt, '_route_familiarity', 0.0)):.3f}")
     h2, t2, r2, b2 = _hit_rate(seq_place, pl_edges)

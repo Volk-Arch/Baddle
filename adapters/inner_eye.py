@@ -49,7 +49,7 @@ from adapters.eye import ORIENTS, SECTORS, TWO_PI, _BAND_EDGES, default_eye
 class InnerEye:
     """Стоячее поле мод В СИСТЕМЕ ГЛАЗА. Клетки те же, что у сетчатки, — второй разметки нет."""
 
-    __slots__ = ("eye", "V", "hue", "n", "_ecc", "_alpha", "_width", "_theta", "_map")
+    __slots__ = ("eye", "V", "hue", "n", "_ecc", "_alpha", "_width", "_theta", "_map", "_sig")
 
     def __init__(self, eye=None):
         self.eye = eye if eye is not None else default_eye()
@@ -62,6 +62,28 @@ class InnerEye:
         self._width = np.diff(np.asarray(self.eye._ang[1], dtype=float))
         self._theta = np.asarray(self.eye._theta, dtype=float)
         self._map: dict = {}
+        self._sig = None                                          # σ клетки в РАДИАНАХ — с первого взгляда
+
+    # ── несущая клетки — спрашивается у ГЛАЗА, а не выводится из ширины кольца ───────────
+    def _take_sig(self, sight) -> None:
+        """σ КАЖДОГО КОЛЬЦА НА ЭТОМ ИСТОЧНИКЕ, в радианах. Несущая клетки есть `π/σ` её же габора
+        (`Eye._kernels`), и σ у клетки задаёт не кольцо, а глаз на данном источнике: в фовее она
+        зажата пикселем (`_SIGMA_MIN`), дальше она есть половина геометрического среднего радиального
+        и касательного следа. Другого источника этой величины у поля нет и быть не должно."""
+        sig = np.arctan(np.asarray(sight.sigma_px, dtype=float) / max(float(sight.focal_px), 1e-9))
+        if self._sig is None or sig.shape != self._sig.shape or not np.allclose(sig, self._sig):
+            self._sig = sig
+            self._map = {}                                        # карта переноса несёт несущую — пересчёт
+
+    def _k(self) -> np.ndarray:
+        """(RINGS,) — несущая кольца, рад⁻¹: `π/σ`, как у ядра клетки.
+
+        ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛО `π / ширина кольца` — закон, ВЫДУМАННЫЙ по аналогии и ни разу не спрошенный
+        у глаза. Мерено 09-02 (сдвиг взгляда на четверть σ, фаза биения `z₁·z̄₀` против закона,
+        R ≈ 0.96): подгонка кольцо в кольцо повторяет отношение ширина/σ — 0.38 в фовее (σ зажата
+        пикселем, закон грубее вдвое с половиной), 2.1 в окрестности и периферии (закон мельче вдвое).
+        Несущая у клетки одна — та, что в её ядре."""
+        return np.pi / np.maximum(self._sig, 1e-9)
 
     # ── перенос ──────────────────────────────────────────────────────────────
     def _shift_map(self, d):
@@ -97,8 +119,21 @@ class InnerEye:
         inside = ecc_s <= float(ex[-1])
         dx = sx - ex[ring] * np.cos(al[spoke])          # промах цели мимо центра ИСТОЧНИКА
         dy = sy - ex[ring] * np.sin(al[spoke])
-        k = np.pi / np.maximum(self._width[ring], 1e-9)
-        ramp = k[..., None] * (dx[..., None] * np.cos(self._theta)
+        # ⭐⭐⭐⭐⭐ ЗАКОН ПОПРАВКИ ИЗМЕРЕН, А НЕ ВЫВЕДЕН (09-02). Содержимое источника читается в точке,
+        # промахнувшейся мимо его центра на ε = (dx, dy); фаза его несущей при этом меняется на
+        # `k·(−ε_x·cosθ + ε_y·sinθ)`, k = π/σ ИСТОЧНИКА. Знак по x ОБРАТЕН тому, что стояло здесь,
+        # по y — прямой: ядро клетки считает y ВНИЗ по строкам, поле — ВВЕРХ по углу, и два
+        # переворота по y гасили друг друга, а по x переворот стоял голым.
+        # ⊗⊗⊗⊗ ИМЕННО ЭТИМ ПЕРЕНОС ПРОИГРЫВАЛ НУЛЕВОМУ СДВИГУ. Переделка со скаттера на собирание
+        #   (`01a28e74`) сменила `dx = цель − центр` на `dx = источник − центр` — это одна и та же
+        #   величина с обратным знаком, и поправка перевернулась; карта клеток осталась верной. На
+        #   сдвигах меньше клетки (кадр-к-кадру записи — медиана 0.08°) карта тождественна и весь
+        #   перенос ЕСТЬ поправка, так что он вредил ровно там, где должен был жить. Скаттер
+        #   «предсказывал» не картой, а неперевёрнутой поправкой. Мерено на одной редакции обоими
+        #   приборами: `inner_eye_probe` ⓐ 0.1290 → 0.0964 при нулевом 0.1117; по известному акту
+        #   фовея при 0.15° 1.188 → 0.868 (впервые ниже единицы), окрестность 0.516 → 0.562/0.775 → 0.562.
+        k = self._k()[ring]
+        ramp = k[..., None] * (-dx[..., None] * np.cos(self._theta)
                                + dy[..., None] * np.sin(self._theta))
         # ⭐⭐⭐⭐ У ПРЕДСКАЗАНИЯ ЕСТЬ ВЕС ПО СОГЛАСИЮ МАСШТАБОВ, И ЗАКОН ВЗЯТ У ГЛАЗА. `_grid`
         # держит `indep`: измерение независимо, пока его след лежит МЕЖДУ ПИКСЕЛЕМ И КАДРОМ, и оба
@@ -138,6 +173,8 @@ class InnerEye:
         ⊙ Каждая клетка СОБИРАЕТ у того, кто держал её направление до сдвига (`_shift_map`), — и
         поэтому дыр не остаётся: грубый источник предсказывает всё, что лежит в его угловом следе.
         Чего у него не было, доуточнит сама фиксация: остаток там и будет."""
+        if self.n == 0 or self._sig is None:
+            return np.zeros_like(self.V)                          # пустому полю переносить нечего
         ring, spoke, inside, ramp = self._shift_map(d)
         return np.where(inside[:, :, None], self.V[ring, spoke] * ramp, 0.0).astype(np.complex64)
 
@@ -163,8 +200,9 @@ class InnerEye:
             src = np.roll(P, sh, axis=ax)
             sx, sy = np.roll(cx, sh, axis=ax), np.roll(cy, sh, axis=ax)
             dx, dy = cx - sx, cy - sy                    # куда сосед обязан перенести своё
-            k = np.pi / np.maximum(self._width, 1e-9)
-            ph = k[:, None, None] * (dx[..., None] * np.cos(self._theta)
+            # тот же измеренный закон, что в `_shift_map`: несущая СОСЕДА (источника), знак по x обратный
+            k = np.roll(self._k(), sh, axis=0) if ax == 0 else self._k()
+            ph = k[:, None, None] * (-dx[..., None] * np.cos(self._theta)
                                      + dy[..., None] * np.sin(self._theta))
             take = np.ones(P.shape[:2], dtype=bool)
             if ax == 0:                                  # кольца по краю не заворачиваются
@@ -189,9 +227,12 @@ class InnerEye:
         if not np.isfinite(amp).any() or amp.max() <= 1e-12:
             return (0.0, 0.0), 0.0
         ph = np.angle(b)
-        k = (np.pi / np.maximum(self._width, 1e-9))[:, None, None]
+        # тот же закон, что у переноса (`_shift_map`): сдвиг содержимого на (δx, δy) поворачивает
+        # несущую на `k·(δx·cosθ − δy·sinθ)`, k = π/σ. Прежде здесь стояло `+δy` — и по оси y
+        # поле читало ход мира с обратным знаком (мерено: взгляд ушёл вверх на 0.02° — читалось +0.033°).
+        k = self._k()[:, None, None]
         a1 = np.broadcast_to(k * np.cos(self._theta), b.shape)
-        a2 = np.broadcast_to(k * np.sin(self._theta), b.shape)
+        a2 = np.broadcast_to(-k * np.sin(self._theta), b.shape)
         s11 = float((amp * a1 * a1).sum()); s12 = float((amp * a1 * a2).sum())
         s22 = float((amp * a2 * a2).sum())
         t1 = float((amp * a1 * ph).sum()); t2 = float((amp * a2 * ph).sum())
@@ -218,7 +259,21 @@ class InnerEye:
         гаснет сама, а микро-ход остаётся единственным, что держит поле непустым."""
         z = np.asarray(sight.z).astype(np.complex64)
         seen = np.asarray(sight.seen, dtype=bool)
-        d, conf = ((float(d_gaze[0]), float(d_gaze[1])), 1.0) if d_gaze is not None else self.flow(z)
+        self._take_sig(sight)
+        # ⊙ СОБСТВЕННЫЙ ХОД ГЛАЗА ЕСТЬ СДВИГ СОДЕРЖИМОГО С ОБРАТНЫМ ЗНАКОМ: посмотрел правее — мир
+        #   на сетчатке уехал левее. Поле живёт сдвигом СОДЕРЖИМОГО (его и читает `flow`), поэтому
+        #   эфферентная копия входит с минусом. ⊗ Прежде входила как есть, и объявленный акт
+        #   переносил поле НАВСТРЕЧУ миру; ни один гейт этого не видел — ⓐ судит по `flow`, ⓒ подаёт
+        #   нулевой ход. Мерено по известному акту: `flow` читает (−0.021, −0.02)° на ход (+0.02, +0.02)°.
+        d, conf = (((-float(d_gaze[0]), -float(d_gaze[1])), 1.0) if d_gaze is not None
+                   else self.flow(z))
+        # ⊙ НЕВЯЗКА СВОЕГО АКТА — «ждал сдвиг X, мир сдвинулся Y». Когда ход объявлен, поле всё равно
+        #   читает сдвиг из биения и отдаёт разность наверх: это одна из величин, которыми судится
+        #   прожитое (роадмап ②), и родится она только здесь — у органа, который держит и то и другое.
+        act_res = None
+        if d_gaze is not None and self.n:
+            _fd, _fc = self.flow(z)
+            act_res = float(np.hypot(d[0] - _fd[0], d[1] - _fd[1]))
         # ⊙ ШАГУ — ГОЛОЕ ПРЕДСКАЗАНИЕ (см. `predict`): достраивание соседями служит ЛАНДШАФТУ и
         #   губит точность, а здесь величина обязана быть точной — на ней стоит и гашение, и личность.
         P = self._bare(d) if self.n else np.zeros_like(self.V)
@@ -242,7 +297,7 @@ class InnerEye:
             h = np.asarray(sight.hue)
             self.hue = np.where(seen, self.hue + mu * (h - self.hue), self.hue).astype(np.complex64)
         self.n += 1
-        return {"shift": d, "flow_conf": conf, "error": E,
+        return {"shift": d, "flow_conf": conf, "error": E, "act_residual": act_res,
                 "explained": float(1.0 - mu[seen].mean()) if seen.any() else 0.0,
                 # ⊙ НЕОЖИДАННОСТЬ БЕЗРАЗМЕРНА СОБСТВЕННОЙ ЭНЕРГИЕЙ ВИДА — иначе она мерилась бы
                 #   в модулях мод и зависела от контраста кадра, то есть два мига были бы

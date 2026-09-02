@@ -70,8 +70,8 @@ def main():
         walked.append((int(i), s))
         if lap[i] == laps[-1]:
             asked.append((int(i), s, {n: eye.what_is_ahead(steps=n) for n in (1, 2, 3)}))
-    segs = getattr(eye, "_stretch_views", None)
-    n_str = len(segs._durable_chunks) if segs is not None else 0
+    segs = getattr(eye, "_scene_views", None)         # the rung lives in the one core (⑪, 09-02)
+    n_str = len(segs.durables_at(True)) if segs is not None else 0
     n_edges = sum(len(v) for v in (getattr(eye, "_stretch_edges", None) or {}).values())
     spans = getattr(eye, "_stretch_spans", None) or []
     print(f"{n_str} stretches, {n_edges} succession counts learned while driving · "
@@ -86,7 +86,7 @@ def main():
     step_ticks = float(np.median([chain[k + 1][0] - chain[k][0] for k in range(len(chain) - 1)])
                        if len(chain) > 1 else 0.0)
     rng = np.random.default_rng(0)
-    keys = list(segs._durable_chunks) or [None]
+    keys = list(segs.durables_at(True)) or [None]
 
     print(f"{'steps':>6} {'looks ahead':>12} {'right stretch':>15} {'random':>8}")
     rows = []

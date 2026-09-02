@@ -155,6 +155,10 @@ class Stream:
         _turn = max(abs(gx - _at[0]), abs(gy - _at[1])) if _at is not None else float("inf")
         if _turn < float(_fov_r2((H, W), self._depth_law or {})) / max(min(H, W), 1):
             return {"thin": True}
+        # ⊙ ЕСЛИ ПЕРЦЕПЦИЮ ДЕРЖИТ ПАРВО-ПОТОК (живой мир с парой), тонкий тик СКАНА НЕ ДЕЛАЕТ: он
+        #   бы сканировал моно-кадр и ходил по тем же органам вторым потоком (`FreeRun`).
+        if not parvo and getattr(self.rt, "_parvo_owns_scan", False):
+            return {"thin": True}
         self._gaze_at_measure = self._gaze
 
         # ④ эгодвижение двигает КАРТУ МЕСТ, а не рисует вторую

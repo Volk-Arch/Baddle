@@ -116,7 +116,7 @@ def main():
     for k, v in field_states.most_common():
         print(f"    {k:<44} {v:>6}  ({v / FRAMES:.0%})")
     print(f"\n  карта: мест {len(rt._route_places.concepts()) if getattr(rt, '_route_places', None) else 0}"
-          f" · перегонов {len(rt._stretch_views._durable_chunks) if getattr(rt, '_stretch_views', None) else 0}"
+          f" · перегонов {len(rt._scene_views.durables_at(True)) if getattr(rt, '_scene_views', None) else 0}"
           f" · familiarity {float(getattr(rt, '_route_familiarity', 0.0)):.3f}"
           f" · риск-записей {len(getattr(rt, '_route_risk', {}) or {})}")
     return 0
