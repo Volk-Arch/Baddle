@@ -16,11 +16,9 @@
       долю кольца — обязана ВЕРНУТЬСЯ. Если не падает, «объяснённое не восходит» не работает;
       если не возвращается — микро-ход в этом органе ничего не значит, и закон ⓸ неверен.
 
-  ⓓ ЛИЧНОСТЬ ЖИВЁТ ДОЛЬШЕ?  `env` со СТОЯЧЕГО поля против `Sight.env`, выведенного заново каждый
-      кадр (роадмап ⑦). Мера — устойчивость кода между соседними кадрами (косинус).
-      БАР: у стоячего выше. ⚠ И это НЕ автоматический выигрыш: поле может оказаться просто
-      инертным, поэтому рядом печатается, отличает ли оно РАЗНЫЕ места (кадры далеко друг от
-      друга) — инертный код похож на всё сразу и там провалится.
+  ⊙ Поле здесь — В СИСТЕМЕ ГОЛОВЫ (09-03): его кормит только прямой взгляд, переносит только ход
+      мира, и все три вопроса спрашиваются ровно на нём. Что поле даёт ФИКСАЦИИ при её взгляде и
+      переживает ли оно саккаду — судит `field_carry_probe`.
 
 Запуск: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/inner_eye_probe.py
 """
@@ -82,7 +80,7 @@ def main():
                 #    отдаёт ДОСТРОЕННОЕ поле (его читает саккадный ландшафт, и ему полезно, чтобы
                 #    соседи спорили), а шаг берёт ГОЛЫЙ перенос. Здесь судится перенос, значит и
                 #    спрашивать надо голый — иначе прибор мерил бы чужого потребителя.
-                P = fld._bare(dd)
+                P = fld._transport(fld.V, dd)
                 acc.append(float(np.abs(z - P)[seen].mean()))
             shifts.append(np.degrees(np.hypot(*d)))
         fld.step(s)                                    # шаг идёт СВОИМ путём: сдвиг из биения
@@ -103,7 +101,7 @@ def main():
         seen = np.asarray(s.seen, dtype=bool)
         if fld.n:
             d, _ = fld.flow(z)
-            P = fld._bare(d)                          # ⊙ та же причина, что у ⓐ: судится ШАГ
+            P = fld._transport(fld.V, d)              # ⊙ та же причина, что у ⓐ: судится ШАГ
             flat = P.reshape(-1, P.shape[2])
             Ps = flat[rng.permutation(flat.shape[0])].reshape(P.shape)
             real.append(float(np.abs(z - P)[seen].mean()))
@@ -127,13 +125,13 @@ def main():
     for _ in range(8):
         noisy = np.clip(base + rng.normal(0.0, 2.0, base.shape), 0, 255).astype(np.uint8)
         sn = eye.look(eye.frames(noisy, right0, fov_deg=fov0), gaze=(0.0, 0.0))
-        still.append(fld.step(sn, d_gaze=(0.0, 0.0))["surprise"])
+        still.append(fld.step(sn, turn=(0.0, 0.0))["surprise"])
     micro = float(eye.thf) * 0.5                       # микро-ход в ПОЛФОВЕИ — величина ТЕЛА
     kw = rec.feed_kwargs(START)
     fr = eye.frames(np.asarray(rec.frame(START), dtype=np.uint8),
                     np.asarray(kw["frame_right"], dtype=np.uint8), fov_deg=float(kw["law"]["fov_deg"]))
     s_micro = eye.look(fr, gaze=(micro, 0.0))
-    back = fld.step(s_micro, d_gaze=(0.0, 0.0))["surprise"]   # телу про свой микро-ход НЕ сказали
+    back = fld.step(s_micro, turn=(0.0, 0.0))["surprise"]   # телу про свой микро-ход НЕ сказали
     print("ⓒ СТОЯЧЕЕ ГАСНЕТ? — тот же кадр восемь раз, с датчиковым шумом (σ = 2 уровня)")
     print("     неожиданность: " + " ".join(f"{v:.3f}" for v in still))
     print(f"     после МИКРО-ХОДА на {np.degrees(micro):.2f}° (полфовеи): {back:.3f}")
@@ -142,23 +140,9 @@ def main():
     print(f"  ⇒ {'ГАСНЕТ' if faded else '⊗ НЕ ГАСНЕТ'} · "
           f"{'МИКРО-ХОД ВОЗВРАЩАЕТ' if revived else '⊗ микро-ход ничего не возвращает'}\n")
 
-    # ── ⓓ личность: стоячая против выведенной заново ─────────────────────────
-    fld = InnerEye(eye)
-    ev_f, ev_s = [], []
-    for s in S:
-        fld.step(s)
-        ev_f.append(fld.env())
-        ev_s.append(np.asarray(s.env, dtype=float))
-    nb_f = np.mean([cos(ev_f[i], ev_f[i + 1]) for i in range(len(ev_f) - 1)])
-    nb_s = np.mean([cos(ev_s[i], ev_s[i + 1]) for i in range(len(ev_s) - 1)])
-    far_f = np.mean([cos(ev_f[i], ev_f[i + 20]) for i in range(len(ev_f) - 20)])
-    far_s = np.mean([cos(ev_s[i], ev_s[i + 20]) for i in range(len(ev_s) - 20)])
-    print("ⓓ ЛИЧНОСТЬ — устойчивость кода (соседние кадры) ⊕ различает ли ДАЛЬНИЕ")
-    print(f"     стоячее поле   соседние {nb_f:.4f}   дальние {far_f:.4f}   "
-          f"разделение {nb_f - far_f:+.4f}")
-    print(f"     заново каждый  соседние {nb_s:.4f}   дальние {far_s:.4f}   "
-          f"разделение {nb_s - far_s:+.4f}")
-    print(f"  ⇒ {'СТОЯЧЕЕ РАЗДЕЛЯЕТ ЛУЧШЕ' if (nb_f - far_f) > (nb_s - far_s) else '⊗ заново разделяет не хуже'}")
+    # ⊗ ⓓ «личность со стоячего» снята 09-03 вместе с `InnerEye.env`: чтение без потребителя в
+    #   тракте (личность живёт у ФИКСАЦИИ и на этаже вещи), а его число (+0.0349 против +0.0336)
+    #   не решало ничего. Что поле даёт фиксации при её взгляде — судит `field_carry_probe`.
 
 
 if __name__ == "__main__":

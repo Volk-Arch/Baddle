@@ -58,7 +58,7 @@ def scan(frames, poses):
             except Exception:
                 return None, 0.0, None
         try:
-            fxs = saccade(im, foveate, n_fixations=N_FIX, prev=None, bias=None)
+            fxs = saccade(im, foveate, n_fixations=N_FIX, bias=None)
         except Exception:
             fxs = []
         objs = []

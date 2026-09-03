@@ -278,6 +278,29 @@ class SensorsMixin:
         self._eye_frame_memo = (image, arr, fr, right, pre, wide)
         return arr, fr, pre
 
+    def _inner_field(self):
+        """СТОЯЧЕЕ ПОЛЕ — одно на весь дом, в системе головы (`adapters/inner_eye`)."""
+        _inner = getattr(self, "_inner_eye", None)
+        if _inner is None:
+            from adapters.inner_eye import InnerEye
+            _inner = self._inner_eye = InnerEye()
+        return _inner
+
+    def _world_step(self, fr, pre) -> dict:
+        """ШАГ МИРА — РАЗ НА КАДР: стоячее поле переносится ходом мира и впитывает ПРЯМОЙ взгляд.
+        Кадр узнаётся по своему разложению (`_eye_frame` держит его с кадром), и второй раз за кадр
+        поле не шагает — кто бы ни спросил первым: толстый тик, выбирающий взгляд, или сам скан.
+        Наружу — прожитое кадра: сдвиг, чего перенос не объяснил, невязка объявленного поворота."""
+        if getattr(self, "_inner_frame", None) is fr:
+            return self._inner_world
+        w = self._inner_field().step(pre)
+        self._inner_frame = fr
+        self._inner_world = {"shift": (float(w["shift"][0]), float(w["shift"][1])),
+                             "flow_conf": float(w["flow_conf"]),
+                             "surprise": float(w["surprise"]), "explained": float(w["explained"]),
+                             "act_residual": w.get("act_residual")}
+        return self._inner_world
+
     def _visual_features(self, image, gaze=(0.0, 0.0), right=None, wide=None) -> dict:
         """Gabor bank ⊕ chroma computed ONCE → {phases (cortical-slot input), envelope (recognition)}.
         foveate + feed_image share a crop but each recomputed the Gabor pass (≈3× per fixation) — the eye's
@@ -317,25 +340,23 @@ class SensorsMixin:
         sight = default_eye().fixate(_fr, gaze=gaze_px(gaze[0] * arr.shape[1] * 0.5,
                                                        gaze[1] * arr.shape[0] * 0.5, arr.shape),
                                      prior=_pre)
-        # ⭐⭐⭐⭐⭐ В КОРУ ИДЁТ СТОЯЧЕЕ ПОЛЕ, А НЕ ОДИН ВЗГЛЯД. `Sight` считался заново на каждом
-        # кадре и не помнил ничего: узнавание выводилось заново, дальность не копилась, места как
-        # состояния не было. `adapters/inner_eye` держит моды МЕЖДУ кадрами и переносит их на угол
-        # Δ — собственная саккада и ход мира входят одним каналом, потому что СЕТЧАТКЕ ОНИ
-        # НЕРАЗЛИЧИМЫ («может не быть собственного акта, ты просто едешь в поезде», Игорь 08-29).
-        # ⊙ Δ здесь ОБЪЯВЛЕН: между фиксациями глаз повернулся сам, и это эфферентная копия. Не
-        #   объявлен — поле читает сдвиг из биения во времени само.
+        # ⭐⭐⭐⭐⭐ В КОРУ ИДЁТ ПОЛЕ, ПРОЧИТАННОЕ ЭТИМ ВЗГЛЯДОМ, А НЕ ОДИН ВЗГЛЯД. `Sight` считался
+        # заново на каждом кадре и не помнил ничего. `adapters/inner_eye` стои́т В СИСТЕМЕ ГОЛОВЫ:
+        # его кормит ПРЯМОЙ взгляд раз на кадр (`_world_step`), переносит его ход МИРА (читается из
+        # биения во времени — «может не быть собственного акта, ты просто едешь в поезде», Игорь
+        # 08-29), а фиксация его ЧИТАЕТ своей сеткой и метит своё направление ОСМОТРЕННЫМ.
+        # ⊗⊗⊗⊗ Прежде поле шагало КАЖДОЙ фиксацией, и её саккада входила эфферентной копией в
+        #   перенос. Мерено 09-03 (`field_carry_probe`): перенос актом в градусы уничтожает
+        #   измеренное (возврат 0.82 при поле 0.02), полосы колец не перекрываются — фиксация
+        #   поле не носит. Тонкое содержимое уходит на этаж вещи ЦЕЛЫМ ВИДОМ, а не в поле.
         # ⊙ Мерено судьёй дома (`drive_born_probe`, 300 кадров записи): вид со стоячего поля
         #   R² **0.8405** против **0.8351** у одного взгляда — тем же `slot_phases` той же ширины.
-        _inner = getattr(self, "_inner_eye", None)
-        if _inner is None:
-            from adapters.inner_eye import InnerEye
-            _inner = self._inner_eye = InnerEye()
-        _prev_g = getattr(self, "_inner_gaze", None)
-        _now_g = (float(sight.gaze[0]), float(sight.gaze[1]))
-        _fs = _inner.step(sight, d_gaze=(None if _prev_g is None
-                                         else (_now_g[0] - _prev_g[0], _now_g[1] - _prev_g[1])))
-        self._inner_gaze = _now_g
-        phases, vis_gain = _inner.slot()   # r of θ⊕r: |c|/max — a near-dead orientation → ~0
+        from adapters.eye import slot_phases as _slot_of
+        _inner = self._inner_field()
+        self._world_step(_fr, _pre)
+        _pc = _inner.percept(sight)
+        _inner.inspect(sight.gaze)
+        phases, vis_gain = _slot_of(_pc["A"])   # r of θ⊕r: |c|/max — a near-dead orientation → ~0
         chroma_ph, chroma_gain = sight.chroma_slot
 
         def _u(v):
@@ -385,12 +406,12 @@ class SensorsMixin:
                "depth_px": (None if not _np.isfinite(_fov) else float(_fov)),
                "depth_scene_px": (None if not _np.isfinite(_sc) else float(_sc)),
                "depth_sigma_px": (_sg if _sg > 0.0 else None),
-               # ⊙ ПРОЖИТОЕ ЭТОГО ВЗГЛЯДА — то, чем судится акт (роадмап ②): чего перенос не
-               #   объяснил, и разошёлся ли объявленный ход с тем, что прочитано из биения. Прежде
-               #   ответ `step` выбрасывался — поле считало неожиданность, и её не читал никто.
-               "field": {"surprise": float(_fs.get("surprise", 0.0)),
-                         "explained": float(_fs.get("explained", 0.0)),
-                         "act_residual": _fs.get("act_residual")}}
+               # ⊙ ПРОЖИТОЕ ЭТОГО ВЗГЛЯДА — чего поле при нём объяснить не могло. Прожитое КАДРА —
+               #   шаг мира прямым взглядом (`world`): им и судится акт (роадмап ②), а не фиксацией:
+               #   у фиксации тонкое необъяснено по построению, у прямого взгляда кадр к кадру
+               #   переносится и предсказывает.
+               "field": {"surprise": float(_pc["surprise"]), "explained": float(_pc["explained"])},
+               "world": dict(self._inner_world)}
         # …и признак узнавания — модули ТЕХ ЖЕ мод ⊕ оппонентность ТЕХ ЖЕ клеток, а не второй
         # проход чужим банком по чужой сетке. Мерено против прежнего признака на тех же карточках:
         # 0.981 / 84.8% против 0.828 / 34.3%.
@@ -1805,18 +1826,20 @@ class SensorsMixin:
         # ландшафт, сведение берёт его же как ПРЕДСАККАДНУЮ ПЕРИФЕРИЮ. Прошлый взгляд держится
         # рядом — биение во времени и есть движение, второго органа для него не нужно.
         _, _fr_scan, _pre_sight = self._eye_frame(arr, frame_right, frame_wide)
-        fixations = saccade(arr, foveate, n_fixations=n_fixations,
-                            prev=getattr(self, "_visual_field_prev", None), bias=bias, hold=_hold,
+        # ⊙ ШАГ МИРА — ДО СКАНА И РАЗ НА КАДР: поле переносится ходом мира и впитывает прямой взгляд;
+        #   его остаток есть предсаккадный ландшафт (что изменилось и что ново), и его же прожитое
+        #   судит акт (роадмап ②).
+        _world = self._world_step(_fr_scan, _pre_sight)
+        fixations = saccade(arr, foveate, n_fixations=n_fixations, bias=bias, hold=_hold,
                             gaze=gaze, sight=_pre_sight,
-                            # ⊙ ПОЛЕ ИДЁТ В СКАН: ландшафт есть его ОСТАТОК, и оно же впитывает
-                            #   каждую фиксацию через `foveate` ⇒ возвратное торможение выходит
-                            #   само, писать его рукой больше не нужно.
-                            field=getattr(self, "_inner_eye", None),
+                            # ⊙ ПОЛЕ ИДЁТ В СКАН: ландшафт есть его ОСТАТОК при каждом взгляде без
+                            #   осмотренного; `foveate` читает поле и метит фиксацию осмотренной ⇒
+                            #   торможение возврата есть память об акте, а не радиус.
+                            field=self._inner_field(),
                             # ⊙ РАЗЛОЖЕННЫЙ КАДР В СКАН: следующий взгляд читается ОТСЮДА, значит
                             #   вид при нынешнем взгляде нужен на каждой фиксации, а взгляды по
                             #   разложенному кадру ходят даром.
                             frames_obj=_fr_scan)
-        self._visual_field_prev = _pre_sight
         aH, aW = arr.shape[:2]                       # hold the scan's fixations (norm pos + foveal crop) so the
         self._last_fixations = [((f["pos"][0] / aW, f["pos"][1] / aH), f["foveal"])   # recall can MOSAIC them —
                                 for f in fixations]   # «the picture of the whole built from saccades», not one fovea
@@ -1925,6 +1948,7 @@ class SensorsMixin:
         return {"scene": scene, "n_fixations": len(fixations),
                 "spatial": spatial,
                 "paired": bool(getattr(_pre_sight, "paired", False)),
+                "world": _world,         # прожитое КАДРА: шаг мира прямым взглядом — им судится акт (②)
                 "place": place,          # WHICH place this frame is — «я это видел», or a view just laid
                 "fixations": [{"pos": f["pos"], "concept": f["concept"],
                                "score": round(f["score"], 3),

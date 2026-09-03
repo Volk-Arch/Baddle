@@ -99,7 +99,7 @@ def scan(frames, depths, lap):
             except Exception:
                 return None, 0.0, None
         try:
-            saccade(im, foveate, n_fixations=N_FIX, prev=None, bias=None)
+            saccade(im, foveate, n_fixations=N_FIX, bias=None)
         except Exception:
             pass
         if not objs[OBJ_SEEDS[0]]:

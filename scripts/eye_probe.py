@@ -230,7 +230,7 @@ def beat(eye, n: int = 14, hard: bool = True) -> dict:
         # Своего скана судья не заводит: у кого две реализации выбора, у того две правды о том, куда
         # глаз смотрит.
         fixations = saccade(left, lambda *_a: (None, 0.0, None), n_fixations=6,
-                            prev=prev, hold=hold, sight=pre)
+                            hold=hold, sight=pre)
         prev = pre
         for fx in fixations:
             px, py = int(fx["pos"][0]), int(fx["pos"][1])

@@ -106,7 +106,7 @@ def main() -> int:
     for i in range(0, min(len(F) - 1, step * n_pairs), step):
         fld = InnerEye(eye)
         s0 = eye.look(np.asarray(F[i]), fov_deg=FOV)
-        fld.step(s0, d_gaze=(0.0, 0.0))
+        fld.step(s0, turn=(0.0, 0.0))
         s1 = eye.look(np.asarray(F[i + 1]), fov_deg=FOV)
         gdx, gdy = fld.flow(np.asarray(s1.z))[0]            # ОДИН глобальный Δ, как в тракте
         dx, dy, w = cell_shift(fld, np.asarray(s1.z))
@@ -150,7 +150,7 @@ def main() -> int:
             away.append(float(far.sum()) / float(m.sum()))
             # ⊙ КОНТРОЛЬ: то же поле, перенесённое ИЗВЕСТНЫМ Δ — движение ровно одно, перекрытие
             #   рецептивных полей то же. Чем реальная пара его превысит, то и есть второе движение.
-            cdx, cdy, _cw = cell_shift(fld_of[i], np.asarray(fld_of[i].predict((gdx, gdy))))
+            cdx, cdy, _cw = cell_shift(fld_of[i], np.asarray(fld_of[i]._transport(fld_of[i].V, (gdx, gdy))))
             cm = m & np.isfinite(cdx) & np.isfinite(cdy)
             cm2 = cm & np.roll(cm, -1, axis=1)
             if cm2.any():

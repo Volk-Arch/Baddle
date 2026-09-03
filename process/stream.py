@@ -95,11 +95,12 @@ class Stream:
             self._focus_age = age - self.body.dt_rel
         else:
             try:
-                _, _, _pre = self.rt._eye_frame(arr, right, wide)
-                # ⊙ ЛАНДШАФТ ЕСТЬ ОСТАТОК СТОЯЧЕГО ПОЛЯ: манит то, чего предсказание не
-                #   объяснило. Пустому полю это тождественно прежней заметности.
-                prio = saccade_field(arr, sight=_pre,
-                                     field=getattr(self.rt, "_inner_eye", None))
+                _, _fr, _pre = self.rt._eye_frame(arr, right, wide)
+                # ⊙ ЛАНДШАФТ ЕСТЬ ОСТАТОК СТОЯЧЕГО ПОЛЯ: манит то, чего перенос ходом мира не
+                #   объяснил, и не манит осмотренное. Шаг мира — здесь, раз на кадр (скан этого же
+                #   кадра второй раз не шагает). Пустому полю это тождественно прежней заметности.
+                self.rt._world_step(_fr, _pre)
+                prio = saccade_field(arr, sight=_pre, field=self.rt._inner_field())
                 self._prio_prev = _pre
                 st = getattr(self.rt, "_gaze_hold", None)
                 if st is None:

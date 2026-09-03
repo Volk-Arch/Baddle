@@ -4,8 +4,11 @@
 rejected.md`): зелёный по всем чтениям — и не вопрос субстрата. Здесь судья собран ТОЛЬКО из того,
 что субстрат прожил сам, и ни одна величина не берётся у геометрии мира:
 
-  неожиданность   `InnerEye.step` — чего перенесённое поле НЕ объяснило (по фиксациям, среднее)
-  невязка акта    |объявленный ход − ход, прочитанный из биения| (рад) — «ждал X, мир сдвинулся Y»
+  неожиданность   `InnerEye.step` — чего поле, перенесённое ходом мира, НЕ объяснило в прямом взгляде
+                  кадра (`world` у `feed_visual_field`); ⊗ по фиксациям — нет: там тонкое необъяснено
+                  по построению, и 09-02 это дало ≈ 1 у всех троих
+  невязка акта    |объявленный поворот − ход, прочитанный из биения| (рад) — «ждал X, мир сдвинулся Y»;
+                  пока тело поворот не объявляет — пусто, и это честно
   темп            собственная интегрированная скорость тела / проектная (`Stream.body.pace`)
   вестибуляр      |g_lon| · |g_lat| · |yaw_rate| — закон источника, датчик, не арифметика
   боль            удары (hits кольца) в минуту
@@ -60,14 +63,15 @@ def live(condition: str) -> dict:
 
     def feed_visual_field(*a, **kw):
         res = _fvf(*a, **kw)
-        fs = [(f.get("field") or {}) for f in res.get("fixations", [])]
-        fs = [x for x in fs if x]
-        if fs:
-            rec["surprise"].append(float(np.mean([x["surprise"] for x in fs])))
-            rec["explained"].append(float(np.mean([x["explained"] for x in fs])))
-            ar = [x["act_residual"] for x in fs if x.get("act_residual") is not None]
-            if ar:
-                rec["act_res"].append(float(np.mean(ar)))
+        # ⊙ ПРОЖИТОЕ КАДРА, А НЕ ФИКСАЦИИ (09-03): поле стои́т на голове, шаг мира делается прямым
+        #   взглядом раз на кадр, и «мир остался предсказуем» спрашивается у него — у фиксации
+        #   тонкое необъяснено по построению, и её неожиданность ≈ 1 у всех троих (мерено 09-02).
+        w = res.get("world") or {}
+        if w:
+            rec["surprise"].append(float(w["surprise"]))
+            rec["explained"].append(float(w["explained"]))
+            if w.get("act_residual") is not None:
+                rec["act_res"].append(float(w["act_residual"]))
             rec["thick"] += 1
         return res
     rt.feed_visual_field = feed_visual_field

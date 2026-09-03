@@ -67,15 +67,19 @@ def main():
         ink = img < 200                            # где вещь вообще есть
         fld = InnerEye(eye)
         fr = eye.frames(img, fov_deg=FOV)
+        # ⊙ ПУТЬ ТРАКТА (09-03): поле кормит прямой взгляд раз на кадр, фиксация его читает и метит
+        #   себя осмотренной; сам скан идёт по остатку поля без осмотренного.
+        pre = eye.look(fr, gaze=(0.0, 0.0))
+        fld.step(pre)
 
         def foveate(_a, g):
             from adapters.eye import gaze_px
-            s = eye.look(fr, gaze=gaze_px(g[0] * img.shape[1] * 0.5,
-                                          g[1] * img.shape[0] * 0.5, img.shape))
-            fld.step(s)
+            gz = gaze_px(g[0] * img.shape[1] * 0.5, g[1] * img.shape[0] * 0.5, img.shape)
+            fld.percept(eye.look(fr, gaze=gz))
+            fld.inspect(gz)
             return (None, 0.0, None)
 
-        fx = saccade(img, foveate, n_fixations=N_FIX, sight=eye.look(fr, gaze=(0.0, 0.0)),
+        fx = saccade(img, foveate, n_fixations=N_FIX, sight=pre,
                      fov_deg=FOV, field=fld, frames_obj=fr)
         H, W = img.shape[:2]
         # ⚠ ГЛАЗ БЕРЁТ ОБЛАСТЬ, А НЕ ПИКСЕЛЬ. Первая редакция спрашивала градиент в ОДНОЙ точке, и
