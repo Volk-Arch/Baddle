@@ -86,8 +86,8 @@ def main():
         rt.feed_image(cards[c], label=c)
     tv = getattr(rt, "_thing_views", None)
     nm = getattr(rt, "_thing_names", None) or {}
-    n_things = len(tv._nodes) if tv is not None else 0
-    named = sum(1 for k in (tv._nodes if tv is not None else {}) if nm.get(k))
+    n_things = len(tv._durable_chunks) if tv is not None else 0
+    named = sum(1 for k in (tv._durable_chunks if tv is not None else {}) if nm.get(k))
 
     # ── ⓐ двигает ли вид портрет ВООБЩЕ ─────────────────────────────────────
     # ⚠ СПРАШИВАТЬ НАДО У ХОЛОДНОГО СУБСТРАТА. Первая редакция мерила на УЖЕ УЧЕНОМ: портрет
@@ -115,23 +115,36 @@ def main():
 
     # ── ⓒ читается ли имя, и живёт ли безымянное ────────────────────────────
     _env = rt._visual_features(rgb(card("Ю", FONT_A, h)))["envelope"]
-    rt.see_thing([_env])                                   # НИКТО не назвал — осмотр без слова
+    _u = rt.see_thing([_env])                              # НИКТО не назвал — осмотр без слова
+    rt.publish_thing(_u.get("key"))
     nm = getattr(rt, "_thing_names", None) or {}
-    unnamed = [k for k in (tv._nodes if tv is not None else {}) if not nm.get(k)]
+    unnamed = [k for k in (tv._durable_chunks if tv is not None else {}) if not nm.get(k)]
+    # ⊙ СЛОВО ЧИТАЕТСЯ ШЕСТЕРЁНКОЙ, А НЕ ИЗ СЛОВАРЯ: один направленный шаг по `W_asym` общего ядра от
+    #   узла вещи (`thing_word`). У названной вещи ребро есть и слово следует; у безымянной ребра
+    #   нет и мышление отдаёт пустоту.
+    gear = []
+    for c in things:
+        rt.feed_image(cards[c], label=c)                   # вещь видна — ребро вещь → слово посажено
+        _k = getattr(rt, "_thing_last", None)
+        gear.append(rt.thing_word(_k)[0] == c)
+    _u = rt.see_thing([_env]); rt.publish_thing(_u.get("key"))
+    empty_word, empty_ov = rt.thing_word(_u.get("key"))
 
     print("-" * 78)
     print(f"ⓐ вид ДВИГАЕТ портрет веры на                {moved:.4f}")
     print(f"ⓑ разные вещи расходятся                     {d:.4f} ±{sed:.4f}")
     print(f"   ТА ЖЕ вещь дважды — соперник              {s:.4f}")
     print(f"ⓒ вещей заведено {n_things} · с именем {named} · БЕЗЫМЯННЫХ {len(unnamed)}")
+    print(f"   слово ПРОВОРАЧИВАЕТСЯ от вещи по ребру: {sum(gear)}/{len(gear)} · "
+          f"у безымянной пустота: {'да' if empty_word is None else '⊗ ' + str(empty_word)} (проекция {empty_ov:.3f})")
     print("-" * 78)
     print("ВЕРДИКТ ⓐ:", "ПРОВОД ЕСТЬ" if moved > 1e-6 else
           "⊗ ВИД НЕ ДОХОДИТ ДО КОРЫ ВОВСЕ")
     print("ВЕРДИКТ ⓑ:", f"НЕСЁТ «ЧТО ЭТО» — {d:.4f} против {s:.4f} у той же вещи"
           if d - s > 2.0 * sed else
           f"⊗ несёт только «я посмотрел» — {d:.4f} против {s:.4f}, разность в пределах ошибки")
-    print("ВЕРДИКТ ⓒ:", "БЕЗЫМЯННОЕ ЖИВЁТ и имя ЧИТАЕТСЯ с осевшего"
-          if unnamed and named else
+    print("ВЕРДИКТ ⓒ:", "БЕЗЫМЯННОЕ ЖИВЁТ и слово ПРОВОРАЧИВАЕТСЯ от осевшего"
+          if unnamed and named and sum(gear) >= 0.8 * len(gear) and empty_word is None else
           ("⊗ безымянного нет — яма роется только по слову" if named else
            "⊗ имя не прицепилось вовсе"))
     print("=" * 78)
