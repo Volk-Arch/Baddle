@@ -673,9 +673,10 @@ class SensorsMixin:
         ⭐⭐⭐⭐⭐ ЦЕЛЫЙ ВИД, А НЕ ПОСАДКИ (09-02). Личность живёт в виде ИЗ ЦЕНТРА вещи: из истинного
         центра буква узнаётся на 97%, с посадок скана — на 21%, и чем больше посадок складывалось в
         адрес, тем хуже (2 посадки 17%, 4 посадки 5% ≈ случайно). Части разных букв похожи друг на друга
-        сильнее, чем части одной буквы на её целое. Осмотр отдаёт сюда свои посадки, а яму роет
-        ПОСЛЕДНЯЯ — та, к которой лестница саккад сошлась (`saccade.land_on`); карточка `feed_image`
-        отдаёт один целый вид.
+        сильнее, чем части одной буквы на её целое. Посадка садится оседанием в центр тяжести вещи
+        (`saccade.settle_landing` ⊕ поправка в масштабе запуска: 0.8° от центра буквы в 4°), но между
+        обликами точки прибытия расходятся на 1.26°, и один вид этого не прощает — осмотр отдаёт сюда
+        ВСЕ свои виды, яма читается голосом по ним; карточка `feed_image` отдаёт один целый вид.
 
         ⭐⭐⭐⭐⭐ «ТА ЖЕ ВЕЩЬ» ДАЮТ ДВА ЧЕСТНЫХ ИСТОЧНИКА, И НИ ОДИН НЕ ЕСТЬ СХОДСТВО: непрерывность
         (осмотр есть одна вещь, глаз с неё не сходил) и слово учителя («да» — вид входит в названную
@@ -690,6 +691,8 @@ class SensorsMixin:
         ⊙ С учителем яма одна на слово: 33 ямы на 33 буквы, узнавание 88% чужим шрифтом и 94% своим
           против 77 адресов и 81.8% у прежнего этажа.
 
+        ⊙ Осмотр отдаёт ВСЕ свои виды (09-03): та же вещь по непрерывности, читается голосом по ним —
+          один вид прибытия давал 6% при 48% у голоса (`whole_view_probe`).
         Отдаёт {key, name, names, known, n_things}."""
         import numpy as _np
         bc = self._thing_core()
@@ -697,13 +700,11 @@ class SensorsMixin:
         if not views:
             return {"key": None, "name": None, "names": [], "known": False,
                     "n_things": len(self._thing_src)}
-        whole = views[-1]
-        codes = self._thing_codes([whole])
+        codes = self._thing_codes(views)
         if not codes:
             return {"key": None, "name": None, "names": [], "known": False,
                     "n_things": len(self._thing_src)}
-        q = codes[0]
-        known_name, _share, _at = (self._settle_thing([q]) if self._thing_src else (None, 0.0, None))
+        known_name, _share, _at = (self._settle_thing(codes) if self._thing_src else (None, 0.0, None))
         w = str(label or "").strip()
         key, fell = None, False
         if w:
@@ -716,17 +717,18 @@ class SensorsMixin:
             self._thing_src[key] = []
             if w:
                 self._thing_names[key] = w
-        self._thing_src[key].append(q.copy())
+        for q in codes:
+            self._thing_src[key].append(q.copy())
         members = self._thing_src[key]
         comp = _np.angle(_np.exp(1j * _np.asarray(members)).sum(0)) % (2 * _np.pi)
         entry = bc._durable_chunks.get(key)
-        mk = f"{key}_{len(members)}"
         if entry is None:
-            bc._durable_chunks[key] = [comp, float(len(members)), [(mk, q.copy())], 1.0, [1.0]]
+            bc._durable_chunks[key] = [comp, float(len(members)),
+                                       [(f"{key}_{i}", m.copy()) for i, m in enumerate(members, 1)], 1.0, [1.0]]
         else:
             entry[0] = comp
             entry[1] = float(len(members))                     # глубина ямы — сколько видов её рыли
-            entry[2].append((mk, q.copy()))
+            entry[2] = [(f"{key}_{i}", m.copy()) for i, m in enumerate(members, 1)]
             entry[3] = min(float(_np.cos(comp - _np.asarray(m)).mean()) for m in members)
         bc._base_sym = None                                    # яма вошла в стоячее поле целиком
         bc.reset()
@@ -1895,13 +1897,30 @@ class SensorsMixin:
             #     surprise/presence are muted by the dropped visual precision above
             attended.append((f, None))
         self._saccading = False
-        # ⭐⭐⭐⭐⭐ ОСМОТР ЗАКРЫВАЕТСЯ ЗДЕСЬ, И ЗДЕСЬ ЖЕ РОЖДАЕТСЯ ВЕЩЬ. Скан отдал посадки; вещь есть
-        # БАССЕЙН НАД НИМИ, а не свойство одной из них — один взгляд структурно ненадёжен, а садится
-        # саккада куда попало внутри вещи (`landing_probe`). Нулевая посадка выброшена как
-        # унаследованный взгляд; если их всего одна, осмотр состоит из неё, и это не особый случай.
-        _views = [(f.get("features") or {}).get("envelope") for f in (fixations[1:] or fixations)]
-        _views = [v for v in _views if v is not None]
-        _laid = self.see_thing(_views, label=label)
+        # ⭐⭐⭐⭐⭐ ОСМОТР ЗАКРЫВАЕТСЯ ЗДЕСЬ, И ЗДЕСЬ ЖЕ РОЖДАЕТСЯ ВЕЩЬ. Яму роет ОДИН целый вид — вид ИЗ
+        # ЦЕНТРА вещи (97% против 21% у посадок по штрихам), и даёт его ПРИБЫТИЕ: посадка самой
+        # длинной саккады осмотра. Она приходит издалека, грубая клетка видит вещь целиком, и
+        # оседание ландшафта (`saccade.settle_landing`) сажает её в центр тяжести вещи; следующие
+        # саккады, уже с вещи, идут по штрихам. Саккада в нулевую фиксацию считается с прямого
+        # взгляда: с удержанием (`hold`) нулевая и есть выбранная посадка кадра.
+        # ⊗ Прежде яму рыла ПОСЛЕДНЯЯ посадка («лестница сошлась» — допущение скана без торможения
+        #   возврата, где все посадки садились в одну точку), а нулевая выбрасывалась как
+        #   унаследованный взгляд — верно лишь для скана без удержания, где она есть центр кадра.
+        #   Мерено `whole_view_probe` (буква 4° на 20° от оси, 3 фиксации): последняя посадка 4.35°
+        #   от центра, узнавание без слова 3% — случайное.
+        _acts = [(0.0, 0.0)] + [tuple(f["act"]) for f in fixations]
+        _amps = [float(_np.hypot(_acts[k + 1][0] - _acts[k][0], _acts[k + 1][1] - _acts[k][1]))
+                 for k in range(len(fixations))]
+        _arr = int(_np.argmax(_amps)) if fixations else 0
+        # ⊙ В ЯМУ ИДУТ ВСЕ ВИДЫ ОСМОТРА — та же вещь по НЕПРЕРЫВНОСТИ, — а читается яма ГОЛОСОМ по ним.
+        #   Мерено `whole_view_probe` (буква 4° на 20°, шрифт B ⊕ масштаб, без учителя): один вид
+        #   прибытия — 6% (точки прибытия двух шрифтов расходятся на 1.26°, и вид ИЗ ЦЕНТРА этого не
+        #   прощает), все посадки голосом — 48%, потолок при взгляде ровно в центр — 85%.
+        #   ⊗ 09-02 «больше посадок — хуже» (2 → 17%, 4 → 5%) мерено на скане, чьи посадки были
+        #   штрихами; с посадкой оседанием они кучкуются у центра, и голос по ним есть терпимость к
+        #   промаху, которой у одного лог-полярного вида нет.
+        _views = [(f.get("features") or {}).get("envelope") for f in fixations]
+        _laid = self.see_thing([v for v in _views if v is not None], label=label)
         for _n in (_laid.get("names") or []):
             if _n and _n not in scene:
                 scene.append(_n)
@@ -1917,7 +1936,7 @@ class SensorsMixin:
         #   и оно приходит в тех же радианах, что и взгляд, а не в чьих-то долях.
         if _laid.get("key") and fixations:
             try:
-                _f0 = fixations[1] if len(fixations) > 1 else fixations[0]
+                _f0 = fixations[_arr]                    # адрес вещи — акт ПРИБЫТИЯ, тот же, что дал вид
                 self._spatial.place(_laid["key"], _f0["act"],
                                     verge=float((_f0.get("features") or {}).get("verge") or 0.0))
             except Exception:
@@ -1950,7 +1969,7 @@ class SensorsMixin:
                 "paired": bool(getattr(_pre_sight, "paired", False)),
                 "world": _world,         # прожитое КАДРА: шаг мира прямым взглядом — им судится акт (②)
                 "place": place,          # WHICH place this frame is — «я это видел», or a view just laid
-                "fixations": [{"pos": f["pos"], "concept": f["concept"],
+                "fixations": [{"pos": f["pos"], "act": f["act"], "concept": f["concept"],
                                "score": round(f["score"], 3),
                                "verge": (f.get("features") or {}).get("verge"),
                                "depth_px": (f.get("features") or {}).get("depth_px"),

@@ -90,6 +90,52 @@ def saccade_field(frame: np.ndarray, sight: "object | None" = None,
     return sal / e if e > 1e-12 else np.zeros_like(sal)
 
 
+def settle_landing(prio: np.ndarray, start, ecc, alpha, edge, kernel: "float | None" = None,
+                   max_iter: int = 8) -> tuple:
+    """ПОСАДКА ЕСТЬ ОСЕДАНИЕ ЛАНДШАФТА, А НЕ ЕГО МАКСИМУМ (③, 09-03). Из клетки-победителя взгляд
+    съезжает к центру тяжести ландшафта В МАСШТАБЕ КЛЕТКИ, в которой стои́т, и повторяет это до
+    неподвижной точки — mean shift по ландшафту, сглаженному шириной своей клетки. У зверя это бугорок
+    в верхних бугорках: саккада садится в центр тяжести близких целей (global effect), а не в самую
+    яркую точку. Мера направления клетки — ЯКОБИАН лог-полярной сетки (ширина кольца × шаг спицы):
+    сотни клеток фовеи без него тянули бы посадку к себе счётом, а не площадью.
+    ⊗ Прежде — `argmax` по клеткам: садился на КРАЙ вещи и там стоял (1.7° от центра буквы в 4°,
+      узнавание без слова 9%), потому что энергия живёт на краях. Посадка в центр тяжести была
+      построена 09-02 и снята только за отсутствием торможения возврата (без него скан садился в ту
+      же точку мира шесть раз); торможение с 09-03 есть — память об акте в стоячем поле.
+    ⊙ `kernel` — масштаб, заданный снаружи (поправка посадки идёт в масштабе ЗАПУСКА); без него
+      масштаб есть ширина кольца, в котором точка стои́т. Наружу — (x, y, масштаб первого шага).
+    ⚠ `max_iter` и допуск в десятую ширины — учёт сходимости, не физика."""
+    R, S = prio.shape
+    ecc = np.asarray(ecc, dtype=float)
+    alpha = np.asarray(alpha, dtype=float)
+    edge = np.asarray(edge, dtype=float)
+    width = np.diff(edge)
+    cx = ecc[:, None] * np.cos(alpha)[None, :]
+    cy = ecc[:, None] * np.sin(alpha)[None, :]
+    area = (width * ecc * (2.0 * np.pi / S))[:, None] * np.ones((1, S))
+    w0 = np.clip(np.asarray(prio, dtype=float), 0.0, None) * area
+    p = np.array([float(start[0]), float(start[1])])
+    sig0 = None
+    for _ in range(max(1, int(max_iter))):
+        if kernel is not None:
+            sig = max(float(kernel), 1e-9)
+        else:
+            r = int(np.clip(np.searchsorted(edge, float(np.hypot(p[0], p[1])), side="right") - 1, 0, R - 1))
+            sig = max(float(width[r]), 1e-9)
+        if sig0 is None:
+            sig0 = sig
+        w = w0 * np.exp(-((cx - p[0]) ** 2 + (cy - p[1]) ** 2) / (2.0 * sig * sig))
+        tot = float(w.sum())
+        if tot <= 1e-12:
+            break
+        q = np.array([float((w * cx).sum() / tot), float((w * cy).sum() / tot)])
+        moved = float(np.hypot(q[0] - p[0], q[1] - p[1]))
+        p = q
+        if moved < 0.1 * sig:
+            break
+    return float(p[0]), float(p[1]), float(sig0 if sig0 is not None else 0.0)
+
+
 def fovea_radius(shape, law) -> float:
     """Радиус фовеи В ПИКСЕЛЯХ этой сетки — из угла САМОЙ СЕТЧАТКИ, а не из оптики Ψ.
 
@@ -192,9 +238,27 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
         frames_obj = _eye.frames(a, fov_deg=_fov)
     _ecc = np.asarray(sight.ecc if sight is not None else _eye.ecc_of(), dtype=float)
     _alp = np.asarray(sight.alpha if sight is not None else _eye._alpha, dtype=float)
+    _edg = np.asarray(sight.edge if sight is not None and getattr(sight, "edge", None) is not None
+                      else _eye._ang[1], dtype=float)
 
     def _cell_rad(r, sp):
         return (float(_ecc[r]) * np.cos(float(_alp[sp])), float(_ecc[r]) * np.sin(float(_alp[sp])))
+
+    def _land(prio_, start, g_from):
+        """ПОСАДКА = ОСЕДАНИЕ ОТ ПОБЕДИТЕЛЯ ⊕ ПОПРАВКА В МАСШТАБЕ ЗАПУСКА. Первичная саккада садится
+        по грубым клеткам и промахивается на долю их ширины (мерено: 1.3…2° при вещи в 4° на 20°,
+        наружу — грубые клетки по обе стороны вещи отвечают почти поровну); у зверя её достраивает
+        КОРРЕКТИВНАЯ саккада. Здесь то же: приземлившись, глаз смотрит и съезжает к центру тяжести
+        энергии в масштабе ТОЙ клетки, что вещь нашла, — по тонким клеткам, уже накрывшим вещь.
+        Без метки осмотра: поправка есть завершение того же выбора, а не новый."""
+        dx_, dy_, sig0 = settle_landing(prio_, start, _ecc, _alp, _edg)
+        g_new = (g_from[0] + dx_, g_from[1] + dy_)
+        if sig0 > 0.0:
+            s_land = _eye.look(frames_obj, gaze=g_new)
+            ox, oy, _ = settle_landing(saccade_field(a, sight=s_land), (0.0, 0.0), _ecc, _alp, _edg,
+                                       kernel=sig0)
+            g_new = (g_new[0] + ox, g_new[1] + oy)
+        return g_new
 
     g_rad = (0.0, 0.0)                       # где глаз стои́т СЕЙЧАС, рад от оси источника
     if gaze is not None:
@@ -203,7 +267,7 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
                  -np.arctan((gy0 - 0.5) * H / max(_focal, 1e-9)))
     elif hold is not None and prio is not None:
         hold_gaze(prio, hold, a.shape[:2], _fov, sight)
-        g_rad = _cell_rad(*tuple(hold.get("cell", (0, 0))))
+        g_rad = _land(prio, _cell_rad(*tuple(hold.get("cell", (0, 0)))), (0.0, 0.0))
 
     fixations = []
     for k in range(max(1, n_fixations)):
@@ -263,17 +327,11 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
         #   (повтор предсказан почти точно ⇒ пол ≈ 0, потолок 5.00 на обеих вещах) · пик против
         #   ФОВЕАЛЬНОГО кольца (после впитывания «здесь» объяснено лучше всего ⇒ 6 из 6) · любой
         #   БАР по величине (выбранное число). Вопрос был поставлен неверно, а не решён неудачно.
-        # ⊗⊗ ПОСАДКА В ЦЕНТР ТЯЖЕСТИ ЛАНДШАФТА (сдвиг к среднему в масштабе клетки, «global effect»)
-        #   построена и мерена 09-02, и снята: у буквы в 2° она сходится к центру (0.84° и 45%
-        #   узнавания после трёх саккад против 1.6° и 9% у `argmax`, который садится на край и там
-        #   остаётся), но центр тяжести есть точка МИРА, и без торможения возврата скан садится в неё
-        #   шесть раз подряд — поле через саккаду не предсказывает (`docs/eye.md` §4), объяснённое не
-        #   перестаёт манить, и `object_chunk_probe` валится 77% → 20%; `scan_contour` при этом
-        #   растёт ×1.9 → ×3.2. `argmax` жив тем, что он ретинотопен: после саккады максимум — уже
-        #   другая клетка. Вернётся вместе с торможением возврата, у которого будет свой судья.
+        # ⊙ ПОСАДКА — ОСЕДАНИЕ ЛАНДШАФТА ОТ ПОБЕДИТЕЛЯ (`settle_landing`): в центр тяжести в масштабе
+        #   клетки, а не на самую яркую клетку. `argmax` остаётся тем, чем ему позволено быть, —
+        #   записью, откуда оседание началось.
         _r, _sp = np.unravel_index(int(np.argmax(prio)), prio.shape)
-        d = _cell_rad(int(_r), int(_sp))
-        g_rad = (g_rad[0] + d[0], g_rad[1] + d[1])        # саккада ОТНОСИТЕЛЬНА, как у зверя
+        g_rad = _land(prio, _cell_rad(int(_r), int(_sp)), g_rad)   # саккада ОТНОСИТЕЛЬНА, как у зверя
     return fixations
 
 
