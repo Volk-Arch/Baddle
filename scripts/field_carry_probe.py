@@ -265,7 +265,10 @@ def scan_behaviour(eye, mode: str, seed: int, n_fix: int = 6) -> dict:
 
         fx = saccade(arr, foveate, n_fixations=n_fix, frames_obj=fr, sight=pre, field=fld)
         acts = [tuple(f["act"]) for f in fx]
-        return acts, [eye.look(fr, gaze=g) for g in acts]
+        # прибытие — самая длинная саккада осмотра, считая саккаду в нулевую с прямого взгляда (путь тракта)
+        _a = [(0.0, 0.0)] + acts
+        amps = [np.hypot(_a[k + 1][0] - _a[k][0], _a[k + 1][1] - _a[k][1]) for k in range(len(acts))]
+        return acts, [eye.look(fr, gaze=g) for g in acts], int(np.argmax(amps)) if amps else 0
 
     def code(s):
         e = np.asarray(s.env, dtype=float)
@@ -274,9 +277,10 @@ def scan_behaviour(eye, mode: str, seed: int, n_fix: int = 6) -> dict:
     on = stays = rets = n_scan = 0
     train = {}
     tests = {}
+    train_arr, tests_arr = {}, {}
     for ch in THINGS:
         for p in range(4):
-            acts, views = examine(frames[(ch, p)])
+            acts, views, i_arr = examine(frames[(ch, p)])
             centre, half = thing_dir(POSES[p])
             chosen = acts[1:]                                      # нулевая — унаследованный взгляд
             on += sum(1 for a in chosen if np.hypot(a[0] - centre[0], a[1] - centre[1]) <= half)
@@ -290,8 +294,10 @@ def scan_behaviour(eye, mode: str, seed: int, n_fix: int = 6) -> dict:
             if p < 3:
                 for j, s in enumerate(views):
                     train[(ch, p, j)] = code(s)
+                train_arr[(ch, p)] = code(views[i_arr])
             else:
                 tests[ch] = [code(s) for s in views]
+                tests_arr[ch] = code(views[i_arr])
     # голос — читается ТЕМ ЖЕ рецептом, что `object_chunk_probe` (остаток против погоды, виды врозь)
     wx = np.stack(list(train.values())).mean(0)
     apart = [(ch, bc._project(v - wx)) for (ch, _p, _j), v in train.items()]
@@ -299,9 +305,13 @@ def scan_behaviour(eye, mode: str, seed: int, n_fix: int = 6) -> dict:
     for ch, cs in tests.items():
         v = [max(apart, key=lambda t: float(np.cos(bc._project(c - wx) - t[1]).mean()))[0] for c in cs]
         hit += int(max(sorted(set(v)), key=v.count) == ch)     # ничья решается порядком, а не хэшем
+    # прибытие — ОДИН вид прибытия против видов прибытия обучения: мерено 09-06, на фактуре 23% против 73…97 у голоса
+    apart_arr = [(ch, bc._project(v - wx)) for (ch, _p), v in train_arr.items()]
+    hit_arr = sum(int(max(apart_arr, key=lambda t: float(np.cos(bc._project(c - wx) - t[1]).mean()))[0] == ch)
+                  for ch, c in tests_arr.items())
     n_chosen = n_scan * (n_fix - 1)
     return {"в вещь": on / n_chosen, "стои́т": stays / n_scan, "возвраты": rets / n_scan,
-            "голос": hit / len(THINGS)}
+            "голос": hit / len(THINGS), "прибытие": hit_arr / len(THINGS)}
 
 
 def main():
@@ -340,15 +350,16 @@ def scan_only(eye) -> None:
     if True:
         n_seeds = int(os.environ.get("FCP_SEEDS", "3"))
         print(f"ⓒ СКАН — фактурная сцена, вещь 4…12°, 6 фиксаций, {n_seeds} сида × {len(THINGS)} вещей × 4 позы")
-        print(f"  {'путь':<40}{'в вещь':>8}{'стои́т/скан':>13}{'возвраты/скан':>15}{'голос':>8}")
+        print(f"  {'путь':<40}{'в вещь':>8}{'стои́т/скан':>13}{'возвраты/скан':>15}{'голос':>8}{'один вид':>14}")
         for tag, mode in (("чистая заметность (object_chunk)", "salience"),
                           ("поле без метки осмотра", "field"),
                           ("поле ⊕ метка осмотра — путь тракта", "tract")):
             rs = [scan_behaviour(eye, mode, seed=k) for k in range(n_seeds)]
             m = {k: float(np.mean([r[k] for r in rs])) for k in rs[0]}
             sd = float(np.std([r["голос"] for r in rs]))
+            sa = float(np.std([r["прибытие"] for r in rs]))
             print(f"  {tag:<40}{m['в вещь']:8.0%}{m['стои́т']:13.2f}{m['возвраты']:15.2f}"
-                  f"{m['голос']:7.0%} ±{sd:.0%}")
+                  f"{m['голос']:7.0%} ±{sd:.0%}{m['прибытие']:8.0%} ±{sa:.0%}")
 
 
 if __name__ == "__main__":

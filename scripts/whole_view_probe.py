@@ -1,13 +1,16 @@
 """whole_view_probe — ③ ЦЕЛЫЙ ВИД В СЦЕНЕ: садится ли прибытие в центр вещи, и узнаёт ли тракт вещь
 БЕЗ СЛОВА с нового вида.
 
-⭐ Личность живёт в виде ИЗ ЦЕНТРА (97% против 21% у посадок по штрихам, `docs/eye.md` §6), а яму
-роет ОДИН вид осмотра. Посадка есть оседание ландшафта в масштабе клетки (`saccade.settle_landing`):
-саккада ИЗДАЛЕКА садится в центр тяжести вещи (грубая клетка видит её целиком), следующие, уже с
-вещи, идут по штрихам. Значит вид из центра даёт ПРИБЫТИЕ — самая длинная саккада осмотра, считая
-саккаду в нулевую фиксацию с прямого взгляда: с удержанием нулевая и есть выбранная посадка кадра.
+⭐ Личность живёт в виде ИЗ ЦЕНТРА (97% против 21% у посадок по штрихам, `docs/eye.md` §6). Посадка
+есть оседание ландшафта в масштабе клетки (`saccade.settle_landing`) ⊕ корректирующие саккады до
+неподвижной точки: саккада ИЗДАЛЕКА садится в центр тяжести вещи (грубая клетка видит её целиком),
+следующие, уже с вещи, идут по штрихам. Значит вид из центра даёт ПРИБЫТИЕ — самая длинная саккада
+осмотра, считая саккаду в нулевую фиксацию с прямого взгляда: с удержанием нулевая и есть выбранная
+посадка кадра.
 ⊗ Прежнее правило — ПОСЛЕДНЯЯ посадка, нулевая выброшена как унаследованный взгляд — на этом же
 судье давало 4.35° от центра и 3% узнавания (случайное 3%): вид брался со штриха.
+⊗ И до 09-06 сам судья читал вопрос ОДНИМ последним видом (`recognise_thing` → `views[-1]`), тогда
+как тракт голосует по всем видам осмотра, — два пути под одним именем. Теперь чтение одно.
 
 ⚠ ПРЕ-РЕГИСТРАЦИЯ. Живой тракт (`feed_visual_field`, 3 фиксации, без учителя), буква 4° НЕ В ЦЕНТРЕ
 (гейт предъявляет мир так, как мир себя предъявляет): раунд 1 кладёт 33 буквы шрифтом A на 20° правее
@@ -15,7 +18,13 @@
 против ям раунда 1 (`see_thing` обёрнут: раунд 2 только читает — иначе вопросы одного облика садятся
 в ямы друг друга, и это вопрос ⑦, а не ③).
   ⓐ ПОСАДКА прибытия от центра буквы (медиана, °) — обязана быть меньше полуроста буквы (2°);
-  ⓑ УЗНАВАНИЕ без слова с нового вида (случайное 3%, из истинного центра 97%).
+  ⓑ УЗНАВАНИЕ без слова с нового вида (случайное 3%, из истинного центра 97%) — таблица 2×2:
+     яму роют ВСЕ виды осмотра либо ОДИН вид прибытия; вопрос читается ГОЛОСОМ всех видов либо
+     ОДНИМ видом прибытия. Путь тракта — «вид прибытия · прибытие». Личность прощает ~0.5° промаха
+     (`identity_miss_probe` ⓐ: чужой шрифт 75% при 0.45°, 30% при 0.9°), значит при посадке в
+     чернила (`arrival_centre_probe`: 0.12°, облики расходятся на 0.22°) вид прибытия против вида
+     прибытия обязан дать ~80%; штриховые виды суть части, и части чужих букв похожи друг на друга
+     сильнее, чем часть на своё целое (09-02).
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/whole_view_probe.py
 """
@@ -51,55 +60,72 @@ def rgb(a) -> np.ndarray:
     return np.repeat(np.clip(np.asarray(a), 0, 255).astype(np.uint8)[:, :, None], 3, axis=2)
 
 
+def arrival_index(res) -> int:
+    """Прибытие — самая длинная саккада осмотра, считая саккаду в нулевую с прямого взгляда."""
+    fx = res.get("fixations") or []
+    acts = [(0.0, 0.0)] + [tuple(x["act"]) for x in fx]
+    amps = [np.hypot(acts[k + 1][0] - acts[k][0], acts[k + 1][1] - acts[k][1]) for k in range(len(fx))]
+    return int(np.argmax(amps)) if amps else 0
+
+
 def main():
     from api.runtime import Runtime
-    rt = Runtime()
     eye = Eye()
     h = key_height(eye)
     f = focal_px(FOV, CARD)
     px = {1: (f * np.tan(np.radians(ECC_1[0])), -f * np.tan(np.radians(ECC_1[1]))),
           2: (f * np.tan(np.radians(ECC_2[0])), -f * np.tan(np.radians(ECC_2[1])))}
-    st = {"name": None, "lay": True}
-    _orig = rt.see_thing
 
-    def see_thing(views, label=None, fray=1.0):
-        """Раунд 1 роет ямы; раунд 2 ТОЛЬКО ЧИТАЕТ. Иначе каждый вопрос рыл бы свою яму, и следующий
-        вопрос того же шрифта садился бы в неё, а не в яму своей буквы (мерено: 0 из 33 — вопросы одного
-        облика ближе друг к другу, чем к своим образцам; это ⑦, полка памяти, а не ③)."""
-        st["name"] = rt.recognise_thing(views)[0] if views else None
-        if not st["lay"]:
+    def quiet(rt):
+        """Тракт видов в ямы не кладёт — кладёт проба, теми видами, что выбрала (осмотр = одна вещь)."""
+        st = {"views": None}
+        rt._thing_core()                                        # ядро вещей — до первого чтения
+
+        def see_thing(views, label=None, fray=1.0):
+            st["views"] = [v for v in (views or []) if v is not None]
             return {"key": None, "name": None, "names": [], "known": False, "n_things": len(rt._thing_src)}
-        return _orig(views, label=label, fray=fray)
-    rt.see_thing = see_thing
+        rt._orig_see = rt.see_thing
+        rt.see_thing = see_thing
+        return st
 
-    def arrival(res, cx, cy):
-        """Посадка прибытия — самой длинной саккады, считая саккаду в нулевую с прямого взгляда."""
-        fx = res.get("fixations") or []
-        if not fx:
-            return float("nan")
-        acts = [(0.0, 0.0)] + [tuple(x["act"]) for x in fx]
-        amps = [np.hypot(acts[k + 1][0] - acts[k][0], acts[k + 1][1] - acts[k][1]) for k in range(len(fx))]
-        x, y = fx[int(np.argmax(amps))]["pos"]
+    def dist(res, k, cx, cy):
+        x, y = (res.get("fixations") or [])[k]["pos"]
         return float(np.degrees(np.arctan(np.hypot(x - cx, y - cy) / f)))
 
-    key_of, d1, d2, hit = {}, [], [], 0
+    rts = {"все виды": Runtime(), "вид прибытия": Runtime()}
+    sts = {k: quiet(rt) for k, rt in rts.items()}
+    d1 = []
     for ch in ALPHA:                                        # раунд 1 — кладём
-        res = rt.feed_visual_field(rgb(card(ch, FONT_A, h, dx=px[1][0], dy=px[1][1])), n_fixations=N_FIX)
-        key_of[ch] = getattr(rt, "_thing_last", None)
-        d1.append(arrival(res, CARD / 2 + px[1][0], CARD / 2 + px[1][1]))
-    st["lay"] = False
+        im = rgb(card(ch, FONT_A, h, dx=px[1][0], dy=px[1][1]))
+        for k, rt in rts.items():
+            res = rt.feed_visual_field(im, n_fixations=N_FIX)
+            i = arrival_index(res)
+            vs = sts[k]["views"] or []
+            rt._orig_see(vs if k == "все виды" else [vs[i]] if i < len(vs) else vs, label=ch)
+        d1.append(dist(res, i, CARD / 2 + px[1][0], CARD / 2 + px[1][1]))
+    hit = {(k, r): 0 for k in rts for r in ("голос", "прибытие")}
+    d2 = []
     for ch in ALPHA:                                        # раунд 2 — спрашиваем новым видом
-        res = rt.feed_visual_field(rgb(card(ch, FONT_B, h, dx=px[2][0], dy=px[2][1], scale=SCALE)),
-                                   n_fixations=N_FIX)
-        d2.append(arrival(res, CARD / 2 + px[2][0], CARD / 2 + px[2][1]))
-        hit += int(st["name"] is not None and st["name"] == key_of.get(ch))
+        im = rgb(card(ch, FONT_B, h, dx=px[2][0], dy=px[2][1], scale=SCALE))
+        for k, rt in rts.items():
+            res = rt.feed_visual_field(im, n_fixations=N_FIX)
+            i = arrival_index(res)
+            vs = sts[k]["views"] or []
+            names = {nm for key, nm in rt._thing_names.items() if nm == ch}
+            hit[(k, "голос")] += int(rt.recognise_thing(vs)[0] in names)
+            hit[(k, "прибытие")] += int(bool(vs) and rt.recognise_thing([vs[min(i, len(vs) - 1)]])[0] in names)
+        d2.append(dist(res, i, CARD / 2 + px[2][0], CARD / 2 + px[2][1]))
+    n = len(ALPHA)
     print("=" * 84)
-    print(f"③ ЦЕЛЫЙ ВИД — {len(ALPHA)} букв 4° НЕ В ЦЕНТРЕ ({ECC_1[0]:.0f}° → {ECC_2[0]:.0f}°,{ECC_2[1]:+.0f}°), "
+    print(f"③ ЦЕЛЫЙ ВИД — {n} букв 4° НЕ В ЦЕНТРЕ ({ECC_1[0]:.0f}° → {ECC_2[0]:.0f}°,{ECC_2[1]:+.0f}°), "
           f"{N_FIX} фиксации, без учителя, шрифт B ⊕ масштаб {SCALE}")
     print(f"  ⓐ ПОСАДКА прибытия от центра буквы, медиана: раунд 1 {np.nanmedian(d1):.2f}° · раунд 2 "
           f"{np.nanmedian(d2):.2f}°   (полурост буквы 2.0°)")
-    print(f"  ⓑ УЗНАВАНИЕ без слова с нового вида: {hit / len(ALPHA):.0%}   (случайное {1 / len(ALPHA):.0%}, "
-          f"из истинного центра 97%; прежнее правило «последняя»: 3%)")
+    print(f"  ⓑ УЗНАВАНИЕ без слова с нового вида (случайное {1 / n:.0%}, из истинного центра 97%):")
+    print(f"       яму роют \\ вопрос читает      голос всех видов    один вид прибытия")
+    for k in rts:
+        print(f"       {k:<28}     {hit[(k, 'голос')] / n:5.0%}                {hit[(k, 'прибытие')] / n:5.0%}")
+    print("       (путь тракта — «вид прибытия · прибытие»)")
     print("=" * 84)
 
 
