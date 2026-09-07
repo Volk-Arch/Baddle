@@ -48,11 +48,11 @@
 диспаритету. Обе стороны одной моды имеют своего потребителя, и третьего кода не нужно.
 
 Потребители названы до того, как орган объявлен готовым:
-    `env`       → vision_concepts / belief            — узнавание вещи и места
+    `env`       → `adapters/thing_field` ⊕ belief     — узнавание вещи и места
     `slot`      → CORTICAL_VISUAL_SLOTS               — связывание момента
-    `act`       → CORTICAL_MOTOR_SLOTS                — собственный акт в поле (⊕ вергенция)
-    `salience`  → саккадное поле                      — куда смотреть дальше
+    `verge_norm`→ CORTICAL_MOTOR_SLOTS                — сведение как акт (взгляд публикует скан сам)
     `disparity` → карта мест (ось z) ⊕ where-поле     — дальность как биение, СВЕДЁННАЯ
+    энергия клетки Σ|z| — ландшафт саккады — считается там, где живёт (`saccade_field`), из тех же `z`
 """
 from __future__ import annotations
 
@@ -62,7 +62,8 @@ TWO_PI = 2.0 * np.pi
 
 ORIENTS = 8          # ориентаций габора (22.5°)
 BANDS = 3            # фовея · окрестность · периферия
-SLOT_DIM = BANDS * 8                        # 24 — полоса × СЕКТОР АЗИМУТА (ширина не менялась)
+SECTORS = 8          # секторов азимута в слоте (спицы сводятся парами)
+SLOT_DIM = BANDS * SECTORS                  # 24 — полоса × СЕКТОР АЗИМУТА (ширина не менялась)
 CHROMA_DIM = BANDS                          # цвет тех же полос — ОДНА сетчатка, а не вторая сетка
 
 # ⭐⭐⭐⭐⭐ ОПТИКА ТЕЛА — ТРИ ЧИСЛА, И ТОЛЬКО ОНИ ОБЪЯВЛЕНЫ. Всё остальное в этом глазу выводится;
@@ -89,7 +90,7 @@ CHROMA_DIM = BANDS                          # цвет тех же полос �
 #
 #     k = ln(1 + ext/thf)          RINGS = k / ln(1 + pixel/thf)          SPOKES = 2π·RINGS/k
 #
-# ⊙ Отсюда: острая 1024@90° на поле 150° даёт 21×24 = 504 клетки; источник 2048 даёт 40×46 = 1868.
+# ⊙ Отсюда: острая 1024@90° на поле 150° даёт 22×25 = 550 клеток; источник 2048 даёт 40×45 = 1800.
 # **Больше клеток берётся не правкой числа, а более плотной камерой** — своего измерения у клетки
 # тоньше пикселя нет, и приписать его неоткуда.
 #
@@ -136,9 +137,6 @@ def slot_chroma(hue) -> tuple:
     return (np.angle(s) % TWO_PI), mag / (mag.max() + 1e-12)
 
 
-SECTORS = 8          # секторов азимута в слоте (спицы сводятся парами)
-
-
 def slot_phases(z: np.ndarray) -> tuple:
     """(BANDS×SECTORS,) фазы ⊕ усиление — ЭНЕРГИЯ ПОЛОСЫ ПО СЕКТОРАМ АЗИМУТА.
 
@@ -182,11 +180,10 @@ def slot_phases(z: np.ndarray) -> tuple:
 class Sight:
     """ЧТО ГЛАЗ ОТДАЁТ ЗА ОДИН ВЗГЛЯД. Всё считается по разу и держится."""
 
-    __slots__ = ("z", "hue", "beat", "seen", "ecc", "alpha", "sigma_px", "gaze", "verge", "half",
-                 "thf", "focal_px", "edge", "_slot", "_sal", "_chr", "_disp")
+    __slots__ = ("z", "hue", "beat", "seen", "ecc", "alpha", "sigma_px", "gaze", "verge",
+                 "focal_px", "edge", "_slot", "_chr", "_disp")
 
-    def __init__(self, z, hue, beat, seen, ecc, sigma_px, gaze, verge, half, thf,
-                 focal_px=0.0, edge=None, alpha=None):
+    def __init__(self, z, hue, beat, seen, ecc, sigma_px, gaze, verge, focal_px=0.0, edge=None, alpha=None):
         self.z = z                  # (RINGS, SPOKES, ORIENTS) complex — моды сетчатки
         self.hue = hue              # (RINGS, SPOKES) complex — оппонентный цвет ТЕХ ЖЕ клеток (или None)
         self.beat = beat            # то же или None — биение двух глаз (арг = диспаритет)
@@ -202,11 +199,9 @@ class Sight:
         # способ разойтись молча; поэтому угол один, а слот его ВЫВОДИТ.
         self.gaze = gaze            # (2,) рад — куда смотрю, от оси источника
         self.verge = float(verge)   # рад — на какой дальности свожу
-        self.half = float(half)     # рад — полуполе источника (предел взгляда)
-        self.thf = float(thf)       # рад — полуугол фовеи (предел сведения: тоньше своей клетки не свести)
         self.focal_px = focal_px    # px на единицу тангенса — оптика ИСТОЧНИКА этого взгляда
         self.edge = edge            # (RINGS+1,) рад — границы колец
-        self._slot = self._sal = self._chr = self._disp = None
+        self._slot = self._chr = self._disp = None
 
     @property
     def paired(self) -> bool:
@@ -355,13 +350,6 @@ class Sight:
         d = float(self.disparity[r, sp])
         return 0.0 if not np.isfinite(d) else float(np.arctan(d / self.focal_px))
 
-    @property
-    def salience(self) -> np.ndarray:
-        """(RINGS, SPOKES) — энергия клетки: ландшафт, по которому саккадное поле ищет свой минимум."""
-        if self._sal is None:
-            self._sal = np.abs(self.z).sum(axis=2)
-        return self._sal
-
 
 def _channels(frame) -> tuple:
     """ОДИН ПРОХОД ПО КАДРУ отдаёт ОБА, что глазу нужно: яркость и оппонентность. Порознь они
@@ -485,12 +473,8 @@ class Frames:
 class Eye:
     """Сетчатка, объявляющая свои углы, и один проход по ней. Состояния между взглядами нет."""
 
-    def __init__(self, rings: "int | None" = None, spokes: "int | None" = None,
-                 fovea_half_deg: float = FOVEA_HALF_DEG,
-                 field_half_deg: float = FIELD_HALF_DEG):
-        r, sp = retina_shape(fovea_half_deg, field_half_deg)
-        self.rings = int(rings if rings else r)
-        self.spokes = int(spokes if spokes else sp)
+    def __init__(self, fovea_half_deg: float = FOVEA_HALF_DEG, field_half_deg: float = FIELD_HALF_DEG):
+        self.rings, self.spokes = retina_shape(fovea_half_deg, field_half_deg)   # ВЫВЕДЕНЫ, не назначаются
         self.thf = float(np.radians(fovea_half_deg))
         self.ext = float(np.radians(field_half_deg))
         self._alpha = np.arange(self.spokes) * TWO_PI / self.spokes
@@ -600,14 +584,14 @@ class Eye:
         `θ_src = arctan(tanθ·(1 − t·q))` — и глаз просто читает источник там. Ни варпа, ни
         интерполяции мод: то же действие, что и поворот, только эксцентриситет свой у каждой клетки.
         ⊙ `q` — в обратных единицах `travel` (обе от тела: проезд и дальность)."""
-        ecc = self.ecc_of(frames.fov)[:, None] + 0.0 * q
+        ecc = self.ecc_of()[:, None] + 0.0 * q
         src = np.arctan(np.tan(ecc) * np.clip(1.0 - float(travel) * q, 0.05, 4.0))
         cx, cy = self._grid_ecc(frames.shape, frames.fov, gaze, src)
         _, _, sigma, oct_i, _, indep, _, _ = self._grid(frames.shape, frames.fov, gaze)
         z, _ = self._gather(frames.grey, cx, cy, sigma, oct_i)
         return (self._decorrelate(z) * indep[:, None, None]).astype(np.complex64)
 
-    def ecc_of(self, fov_deg: float = 0.0) -> np.ndarray:
+    def ecc_of(self) -> np.ndarray:
         """Эксцентриситеты колец — они у ТЕЛА и от источника не зависят (довод оставлен для тех,
         кто зовёт по-старому)."""
         return self._ang[0]
@@ -667,9 +651,6 @@ class Eye:
         den = pop + np.sqrt((a * a).sum(axis=2, keepdims=True))
         return (z / np.maximum(den, 1e-12)).astype(np.complex64)
 
-    OCTAVES_TILE = (1.0, 2.0, 4.0)     # ⊙ у РАВНОМЕРНОГО чтения масштаб есть своя ось: у клетки
-    #                                    плитки нет эксцентриситета, которым он задавался бы сам,
-    #                                    а геометрия места живёт на нескольких масштабах разом.
 
     # ── кадр ⊕ взгляд ──────────────────────────────────────────────────────
     def frames(self, left, right=None, fov_deg: float = SHARP_CAM[1],
@@ -751,10 +732,8 @@ class Eye:
             if hue is not None and fr.ropp is not None:
                 hue_r = self._gather_dc(fr.ropp, rx, ry, rs, ro)
                 hue = np.where(pair, 0.5 * (hue + hue_r), hue).astype(np.complex64)
-        half = np.radians(float(fov_deg)) * 0.5
-        return Sight(z, hue, beat, seen, ecc, sigma,
-                     (float(gaze[0]), float(gaze[1])), float(verge), half, self.thf, foc, edge,
-                     alpha=self._alpha)
+        return Sight(z, hue, beat, seen, ecc, sigma, (float(gaze[0]), float(gaze[1])), float(verge),
+                     foc, edge, alpha=self._alpha)
 
     def fixate(self, frames, gaze=(0.0, 0.0), fov_deg: float = SHARP_CAM[1], prior=None) -> Sight:
         """ФИКСАЦИЯ ЕСТЬ ОДИН АКТ ИЗ ДВУХ ЧТЕНИЙ: глаз ПОВОРАЧИВАЕТСЯ и СВОДИТСЯ разом.
@@ -794,10 +773,12 @@ def gaze_px(dx: float, dy: float, shape, fov_deg: float = SHARP_CAM[1]) -> tuple
     return (float(np.arctan(float(dx) / f)), float(np.arctan(float(dy) / f)))
 
 
-def fovea_deg() -> float:
-    """УГЛОВОЙ РАДИУС ФОВЕИ — СВОЙСТВО ЭТОЙ СЕТЧАТКИ, одно на весь дом: внутренняя треть колец, та
-    же граница, по которой слот делится на полосы (`_BAND_EDGES`). ⊗ Жил передатчиком в
-    `retina_ops`, который уже спрашивал его здесь; дом передатчика снесён вместе с Ψ."""
+def fovea_band_deg() -> float:
+    """ФОВЕАЛЬНАЯ ПОЛОСА, град — внутренняя треть колец, та же граница, по которой слот делится на
+    полосы (`_BAND_EDGES`, 1.44°) и по которой дом считает возврат и метит осмотренное.
+    ⚠ Это НЕ фовея тела: `FOVEA_HALF_DEG` = 0.30° есть полуугол фовеи, где экспонента колец трогается
+    с места, — предел сведения и корректирующих саккад. Две величины, два имени (до 09-06 обе звались
+    «радиус фовеи»). ⊗ Жил передатчиком в `retina_ops`, снесённом вместе с Ψ."""
     _, edge = default_eye()._angles()          # углы у ТЕЛА, а не у кадра
     return float(np.degrees(edge[_BAND_EDGES[1]]))
 
@@ -812,14 +793,6 @@ def focal_px(fov_deg: float, width: float) -> float:
     ⚠ Принимает УГОЛ, а не словарь закона: `f` есть свойство ОПТИКИ, а кто её объявил — вопрос
     зовущего. Прежняя подпись `(law, width)` втаскивала сюда чужой контракт вместе с его ключами."""
     return 0.5 * float(width) / max(np.tan(np.radians(float(fov_deg)) * 0.5), 1e-9)
-
-
-def gaze_rad(gaze, fov_deg: float = SHARP_CAM[1]) -> tuple:
-    """Взгляд, названный долей ПОЛУШИРИНЫ кадра по ОБЕИМ осям, → угол. ⚠ Именно полуширины: у
-    моторного канала своя безразмерность (своё полуполе на каждую ось), и путать их нельзя —
-    см. `gaze_px`."""
-    t = 0.5 / focal_px(fov_deg, 1.0)                # = tan(полуполя), тем же телом закона
-    return (float(np.arctan(float(gaze[0]) * t)), float(np.arctan(float(gaze[1]) * t)))
 
 
 _DEFAULT: "Eye | None" = None

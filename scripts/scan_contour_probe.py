@@ -86,7 +86,7 @@ def main():
         #   медиана вышла 0.00 у всех: внутренность буквы плоская, и один пиксель об этом молчит.
         #   Радиус берётся у самого органа (`fovea_radius`), а не назначается.
         from process.saccade import fovea_radius
-        _rad = int(round(fovea_radius(img.shape, None)))
+        _rad = int(round(fovea_radius(img.shape)))
 
         def around(y, x):
             y0, y1 = max(0, y - _rad), min(H, y + _rad + 1)

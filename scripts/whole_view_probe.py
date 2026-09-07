@@ -81,7 +81,7 @@ def main():
         st = {"views": None}
         rt._things_core()                                       # ядро вещей — до первого чтения
 
-        def see_thing(views, label=None, at=None, extent=0.0, fray=1.0):
+        def see_thing(views, label=None, at=None, extent=0.0):
             st["views"] = [v for v in (views or []) if v is not None]
             return {"key": None, "name": None, "names": [], "known": False, "n_things": rt.n_things}
         rt._orig_see = rt.see_thing

@@ -228,7 +228,6 @@ class DriveRun(_RunBase):
                     frame, frame_right=right,     # the sandbox teacher layer (real camera: None)        # знаки/навигатор — дорога за пределами взгляда
                     depth_law=self.world.depth_law(),  # sensor contract (nearness law + design pace)
                     frame_wide=_wide,
-                    wide_law=(self.world.wide_law() if _wide is not None else None),
                     crashed=crashed, crash_speed=crash_speed,
                     crash_kinds=crash_kinds,
                     offroad=bool(getattr(self.world, "offroad", False)),  # УРОВЕНЬ, не удар
@@ -288,7 +287,6 @@ class FreeRun(_RunBase):
         self.parvo_hz = 0.0
         self._thin_gap_max = 0.0            # decaying max of thin-to-thin gaps — the decoupling proof
         self._parvo_thread: "threading.Thread | None" = None
-        self._h = int(h)
         # ── shared ring + the world process ──
         import json
         import secrets
@@ -649,7 +647,7 @@ class ReplayRun(_RunBase):
                 frame = self.rec.frame(self.i)
                 tr = self.rt.feed_video_frame(
                     frame, frame_right=fk.get("frame_right"), depth_law=fk.get("law"),
-                    frame_wide=fk.get("frame_wide"), wide_law=fk.get("wide_law"),
+                    frame_wide=fk.get("frame_wide"),
                     dt=self.frame_dt)
                 m = tr.get("motor") or {}
                 if m:

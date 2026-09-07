@@ -54,7 +54,7 @@ LOOKUPS: set = set()   # ⊗ прежде здесь ловились чтени
 # столбец ИЗБЫТОК по именам, и только вместе со списком, на котором он снят.
 WATCH = [
     # ⊗ `process.retina_ops` снесён 08-27 вместе с Ψ; уцелевшее переехало к хозяевам.
-    ("adapters.eye", "focal_px"), ("adapters.eye", "fovea_deg"), ("adapters.eye", "_grey"),
+    ("adapters.eye", "focal_px"), ("adapters.eye", "fovea_band_deg"), ("adapters.eye", "_grey"),
     ("adapters.eye", "retina_shape"), ("adapters.eye", "slot_phases"),
     ("process.saccade", "fovea_radius"), ("process.saccade", "saccade_field"),
     # ⊙ БАНК — общий орган ДВУХ этажей: зрение спрашивает у него энергию грани для паспорта Ψ,

@@ -519,10 +519,9 @@ class SensorsMixin:
         w = getattr(self, "_scene_weather", None)
         self._scene_weather = f.copy() if w is None else 0.98 * w + 0.02 * f
         f_focus = f - self._scene_weather
-        # ⊙ …и наружу: ЭТО И ЕСТЬ НОСИТЕЛЬ «ГДЕ Я». Код сцены-картинки (PPA-природа: «место есть его
-        # геометрия»), остаток против привычного окружения. Мерено — он один локализует ЛУЧШЕ, чем
-        # вместе с профилями вещей (0.4 м против 0.8) — обе те опоры снесены 08-31.
-        self._scene_focus = f_focus
+        # ⊙ ЭТО И ЕСТЬ НОСИТЕЛЬ «ГДЕ Я»: код сцены-картинки (PPA-природа: «место есть его геометрия»),
+        # остаток против привычного окружения. Мерено — он один локализует ЛУЧШЕ, чем вместе с
+        # профилями вещей (0.4 м против 0.8) — обе те опоры снесены 08-31. Идёт в яму места ниже.
         # how UNUSUAL this jump is against the stream's own spread — substrate-relative, no threshold
         d = 0.0
         if self._scene_prev is not None:
@@ -664,8 +663,7 @@ class SensorsMixin:
         key = f"t{w}"
         return key, self.thing_word(key)[0], float(share)
 
-    def see_thing(self, views, label: "str | None" = None, at=None, extent: float = 0.0,
-                  fray: float = 1.0) -> dict:
+    def see_thing(self, views, label: "str | None" = None, at=None, extent: float = 0.0) -> dict:
         """ОСМОТР → ЯМА ВЕЩИ. Виды осмотра суть ОДНА вещь по НЕПРЕРЫВНОСТИ — внутри осмотра и через
         кадры (объектный файл: направление ямы едет с ходом мира и гаснет его остатком, `ThingField.step`;
         новый осмотр в живом файле роет ту же яму, `at_well`) — либо по СЛОВУ учителя (обратная
@@ -688,11 +686,6 @@ class SensorsMixin:
         name = word or (self.thing_word(key)[0] if same is not None else None) or read_name
         return {"key": key, "name": name, "names": [name] if name else [],
                 "known": same is not None or read_key == key, "n_things": t.n_wells, "share": float(share)}
-
-    def recognise_thing(self, views) -> "tuple[str | None, float]":
-        """КАКАЯ ЭТО ВЕЩЬ — чтение, не запись: оседание видов, имя — шестерёнкой; безымянной — её ключ."""
-        key, name, share = self._read_thing(views)
-        return (name or key), share
 
     def publish_thing(self, key: "str | None", word: "str | None" = None) -> bool:
         """ОСЕВШАЯ ВЕЩЬ САДИТСЯ УЗЛОМ В ОБЩЕЕ ЯДРО, И ТУТ ЖЕ ПРОВОРАЧИВАЕТСЯ ШЕСТЕРЁНКА СЛОВА.
@@ -1694,7 +1687,6 @@ class SensorsMixin:
                           expect: "str | None" = None, mu: float = 0.0,
                           frame_right: "np.ndarray | None" = None,
                           frame_wide: "np.ndarray | None" = None,
-                          law: "dict | None" = None,
                           gaze: "tuple[float, float] | None" = None) -> dict:
         """The eye SCANS a scene — saccades the fovea across it and feeds each fixation through
         feed_image (perceive + recognise + close the loop). A whole frame drowns the object in
@@ -1799,9 +1791,6 @@ class SensorsMixin:
                             #   вид при нынешнем взгляде нужен на каждой фиксации, а взгляды по
                             #   разложенному кадру ходят даром.
                             frames_obj=_fr_scan)
-        aH, aW = arr.shape[:2]                       # hold the scan's fixations (norm pos + foveal crop) so the
-        self._last_fixations = [((f["pos"][0] / aW, f["pos"][1] / aH), f["foveal"])   # recall can MOSAIC them —
-                                for f in fixations]   # «the picture of the whole built from saccades», not one fovea
         # Saccadic efference (corollary discharge) — WHILE the eye scans across fixations the gaze
         # crossing objects is ME moving, not the world. `_saccading` tells each fixation's feed_image to
         # mute its cross-fixation NE jolt + presence mark (this retired the appraise=False flag), and the
@@ -1956,7 +1945,7 @@ class SensorsMixin:
                          # ⊙ ПЕРИФЕРИЯ приходит своей парой (кадр ⊕ свой закон) и НЕ подменяет
                          # острый кадр: у неё другая оптика, и смешивать их одним именем значило бы
                          # завести одно число свойством двух сенсоров.
-                         frame_wide=None, wide_law=None) -> dict:
+                         frame_wide=None) -> dict:
         """Streaming vision — one frame of a continuous video (webcam / clip) through the STATEFUL
         Stream: one tick of the eye over a frame
         as a riding attractor through view-changes.
@@ -2178,7 +2167,7 @@ class SensorsMixin:
         # позой глаза, потому что все они суть факты ЭТОГО МИГА. Второго имени у них не заводится.
         trace = vs.feed_frame(frame, frame_right=frame_right,
                               depth_law=depth_law, dt=dt, parvo=parvo,
-                              frame_wide=frame_wide, wide_law=wide_law)
+                              frame_wide=frame_wide)
         # ⊗ `stereo` в следе стоял на `_depth_map` — карте, у которой НЕ БЫЛО ПИСАТЕЛЯ ни одного:
         #   потребитель без производителя, читавшийся как «стерео живое/мёртвое». Снят с Ψ.
         if trace.get("thin"):             # тонкий ход: показа нет (иерархия, маски, мозаика —

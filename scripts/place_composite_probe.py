@@ -56,7 +56,7 @@ def attend(eye, frame, proj):
     a = np.asarray(frame, dtype=float)
     H, W = a.shape[:2]
     prio = np.asarray(saccade_field(a), dtype=float)
-    r = int(round(fovea_radius(a.shape, None)))
+    r = int(round(fovea_radius(a.shape)))
     # ⊙ ЛАНДШАФТ ТЕПЕРЬ В КЛЕТКАХ СЕТЧАТКИ, А НЕ В ПИКСЕЛЯХ (08-28): пиксели есть только у острого
     #   кадра, и выбирать взгляд можно было лишь в 90° при сетчатке на 150° (вне выбора лежало 12.4%
     #   салиентности). Клетка переводится во взгляд `gaze_of_cell` — обратным ходом самой сетчатки.

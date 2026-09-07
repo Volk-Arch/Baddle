@@ -47,13 +47,11 @@ class Stream:
         self._last_fovea: dict = {}
         self._focus_point = None
         self._focus_age = 0.0
-        self._prio_prev = None
         self._depth_law = None
         self._frame_wide = None
-        self._wide_law = None
         self._gaze_at_measure = None
 
-    def _intake(self, frame, depth_law, dt, frame_wide, wide_law, parvo: bool):
+    def _intake(self, frame, depth_law, dt, frame_wide, parvo: bool):
         """① Закон источника ⊕ своё движение ОТ ТЕЛА: перегрузка, рыскание и поза глаза суть факты
         ЭТОГО МИГА и приезжают ОДНИМ законом, а не отдельными параметрами."""
         _dt = float(dt) if dt else 0.18
@@ -75,8 +73,6 @@ class Stream:
                             if _law and abs(self.body.yaw_acc) < 1.2 else 0.0)
         if frame_wide is not None:
             self._frame_wide = frame_wide
-        if wide_law is not None:
-            self._wide_law = wide_law
         if depth_law is not None:
             self._depth_law = depth_law
         return _dt, rel
@@ -87,7 +83,7 @@ class Stream:
         from process.saccade import saccade_field, hold_gaze, fovea_radius as _fov_r
         arr = np.asarray(arr)
         sh, sw = arr.shape[0], arr.shape[1]
-        rad = max(6, int(_fov_r((sh, sw), self._depth_law or {})))
+        rad = max(6, int(_fov_r((sh, sw), (self._depth_law or {}).get("fov_deg"))))
         rx, ry = rad / sw, rad / sh                  # орбита: фовея целиком внутри источника
         click, age = self._focus_point, float(self._focus_age or 0.0)
         if click is not None and age > 0:            # клик = саккада: взгляд держится ~1.5 с
@@ -101,7 +97,6 @@ class Stream:
                 #   кадра второй раз не шагает). Пустому полю это тождественно прежней заметности.
                 self.rt._world_step(_fr, _pre)
                 prio = saccade_field(arr, sight=_pre, field=self.rt._inner_field())
-                self._prio_prev = _pre
                 st = getattr(self.rt, "_gaze_hold", None)
                 if st is None:
                     st = self.rt._gaze_hold = {}
@@ -142,11 +137,11 @@ class Stream:
         return max(amps, key=amps.get) if amps else None
 
     def feed_frame(self, frame, frame_right=None, depth_law=None, dt: float = 0.18,
-                   parvo: bool = False, frame_wide=None, wide_law=None) -> dict:
+                   parvo: bool = False, frame_wide=None) -> dict:
         """ОДИН ТИК → {scene, focus, thin, fixations, spatial} — ровно те ключи, у которых есть живые
         читатели: перепись 08-28 нашла, что ВОСЕМЬ прежних ключей следа не читал никто."""
         from process.saccade import fovea_radius as _fov_r2
-        self._intake(frame, depth_law, dt, frame_wide, wide_law, parvo)
+        self._intake(frame, depth_law, dt, frame_wide, parvo)
         arr = np.asarray(frame)
         gx, gy, H, W = self._select_gaze(arr, frame_right, self._frame_wide)
 
@@ -154,7 +149,7 @@ class Stream:
         #   поле движения, и роадмап и без того говорит, что бюджета у тонкого хода нет.
         _at = self._gaze_at_measure
         _turn = max(abs(gx - _at[0]), abs(gy - _at[1])) if _at is not None else float("inf")
-        if _turn < float(_fov_r2((H, W), self._depth_law or {})) / max(min(H, W), 1):
+        if _turn < float(_fov_r2((H, W), (self._depth_law or {}).get("fov_deg"))) / max(min(H, W), 1):
             return {"thin": True}
         # ⊙ ЕСЛИ ПЕРЦЕПЦИЮ ДЕРЖИТ ПАРВО-ПОТОК (живой мир с парой), тонкий тик СКАНА НЕ ДЕЛАЕТ: он
         #   бы сканировал моно-кадр и ходил по тем же органам вторым потоком (`FreeRun`).

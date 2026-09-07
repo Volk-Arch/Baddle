@@ -136,7 +136,6 @@ def run_one(seed: int):
         kw["frame_right"] = world.render_right()   # ⊙ пара глаз каждый тик — диета прода
         if _wide > 0.0:
             kw["frame_wide"], _ = world.render_wide()
-            kw["wide_law"] = world.wide_law()
         kw.update(depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
                   crash_kinds=kinds, offroad=bool(getattr(world, "offroad", False)),
                   dt=0.06)

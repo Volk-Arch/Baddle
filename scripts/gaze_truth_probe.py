@@ -120,7 +120,7 @@ def _run():
 
 
 def main() -> int:
-    from adapters.eye import fovea_deg, gaze_px
+    from adapters.eye import fovea_band_deg, gaze_px
 
     print(__doc__.split("Run:")[0].rstrip())
     who = {"": "ОРГАН", "0": "ЗАЖАТ (соперник: стои́т)", "random": "СЛУЧАЙНЫЙ (соперник: вслепую)"}
@@ -136,7 +136,7 @@ def main() -> int:
     _fr0 = w.render()
     _h0, _w0 = _fr0.shape[0], _fr0.shape[1]
     _fovd = float(w.depth_law()["fov_deg"])
-    _rad = max(6, int(_fov_r((_h0, _w0), w.depth_law())))
+    _rad = max(6, int(_fov_r((_h0, _w0), (w.depth_law() or {}).get("fov_deg"))))
     lf = rt_ = math.degrees(gaze_px(0.5 * _w0 - _rad, 0.0, (_h0, _w0), _fovd)[0])
     up = dn = math.degrees(gaze_px(0.0, 0.5 * _h0 - _rad, (_h0, _w0), _fovd)[1])
     p = np.degrees(np.asarray(poses, float))
@@ -145,12 +145,12 @@ def main() -> int:
     print(f"\n  ТРИ ПРЯМОУГОЛЬНИКА (в углах тела, градусы)")
     print(f"      ПЕРИФЕРИЯ      ±{w.wide_deg / 2:.0f}° по курсу        двигает только голова")
     print(f"      ДОСЯГАЕМОСТЬ   влево {lf:.1f}° вправо {rt_:.1f}° вверх {up:.1f}° вниз {dn:.1f}°")
-    print(f"      ФОВЕЯ          радиус {fovea_deg():.2f}°")
+    print(f"      ФОВЕЯ          радиус {fovea_band_deg():.2f}°")
 
     span_x, span_y = float(np.ptp(p[:, 1])), float(np.ptp(p[:, 0]))
     reach_x, reach_y = max(lf + rt_, 1e-9), max(up + dn, 1e-9)
     # ОБХОД — сколько ячеек досягаемого (стороной в фовею) побывало под фовеей хоть раз.
-    cell = max(2.0 * fovea_deg(), 1e-6)
+    cell = max(2.0 * fovea_band_deg(), 1e-6)
     seen = {(int(round(a / cell)), int(round(b / cell))) for b, a in p}
     total = max(int(round(reach_x / cell)) * int(round(reach_y / cell)), 1)
 

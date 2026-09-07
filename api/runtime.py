@@ -652,14 +652,6 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # `mean ± K·σ`, новой константы нет.
         self._lived_turn = 0.0               # знаковый прожитый поворот (g_lat): карта берёт ЕГО,
         #                                      а не команду руля — «повернуло», а не «хотел повернуть»
-        # ⊙ ГОЛОВА: где стои́т вбок и в какую сторону пойдёт следующей. РАЗНОС двух стоек и есть
-        # база триангуляции; он считается ТАМ, где сравниваются кадры (тракт помнит стойку вместе с
-        # опорным кадром), а не здесь — иначе величина была бы «за тик», а нужна «между теми двумя
-        # мигами, что сравниваются».
-        self._head_side = 1                  # сторона стойки — всё состояние акта, один бит
-        self._head_flip = True               # ⊙ взводится трактом при СМЕНЕ ОПОРЫ параллакса: такт
-        #                                      качания есть такт органа, иначе база выходила бы
-        #                                      нулевой через раз (см. `runtime_sensors`)
         self._cone_seen = deque(maxlen=2048)
         self._route_turn_seen = deque(maxlen=2048)  # |accum| EVERY tick — my own turning as it is, straights
         #                              included. The bar is an outlier against THIS (mean + 2σ), so it needs

@@ -136,14 +136,14 @@ def settle_landing(prio: np.ndarray, start, ecc, alpha, edge, kernel: "float | N
     return float(p[0]), float(p[1]), float(sig0 if sig0 is not None else 0.0)
 
 
-def fovea_radius(shape, law) -> float:
+def fovea_radius(shape, fov_deg: "float | None" = None) -> float:
     """Радиус фовеи В ПИКСЕЛЯХ этой сетки — из угла САМОЙ СЕТЧАТКИ, а не из оптики Ψ.
 
     ⊙ Фовея есть внутренняя треть колец (`_BAND_EDGES`), то есть та же граница, по которой глаз
     делит слот на полосы; брать её у чужого органа значило бы завести вторую фовею."""
     import math as _m
-    from adapters.eye import default_eye, focal_px, _BAND_EDGES
-    fov = float((law or {}).get("fov_deg", 90.0))
+    from adapters.eye import SHARP_CAM, default_eye, focal_px, _BAND_EDGES
+    fov = float(SHARP_CAM[1] if fov_deg is None else fov_deg)
     _, edge = default_eye()._angles()      # углы у ТЕЛА, не у кадра
     f = focal_px(fov, int(shape[1]))       # ⊙ фокус — ОДНИМ телом закона (`adapters/eye`)
     return max(f * _m.tan(float(edge[_BAND_EDGES[1]])), 1.0)
@@ -181,7 +181,6 @@ def hold_gaze(field: np.ndarray, state: dict, shape=(576, 1024), fov_deg: float 
 
 
 def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
-            fovea_px: "tuple[int, int] | None" = None,
             bias: "tuple[float, float, float] | None" = None,
             hold: "dict | None" = None,
             gaze: "tuple[float, float] | None" = None,
@@ -193,17 +192,8 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
     возвратное торможение НЕ ПИШЕТСЯ — оно выходит из остатка (см. ниже)."""
     a = np.asarray(frame)
     H, W = a.shape[:2]
-    # ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛО `fovea_px = (79, 102)` УМОЛЧАНИЕМ, И ПЕРЕДАВАТЬ ЕГО НЕ БЫЛО НИКОМУ — то
-    # есть ВСЯКИЙ живой скан жил на этой паре. Два назначенных числа в органе, у которого фовея
-    # ВЫВОДИТСЯ (`fovea_radius` — угол внутренней трети колец, взятый у самой сетчатки), и они
-    # НЕ ДВИГАЛИСЬ ВМЕСТЕ С МИРОМ: 79×102 и на кадре 512, и на 1024, и на 2048.
-    #     выведено:  12.87 px на 1024 · 6.44 на 512 · 25.75 на 2048
-    #     зашито:    полу-стороны 39.5 и 51 — ВТРОЕ и ВЧЕТВЕРО шире, при любом источнике
-    # ⊙ Ныне этим числом задаётся ТОЛЬКО вырезка-картинка для мозаики: торможение живёт в клетках.
-    if fovea_px is None:
-        _r = fovea_radius(a.shape, None)
-        fovea_px = (int(round(2.0 * _r)), int(round(2.0 * _r)))   # квадратна, как и клетка сетчатки
-    fh, fw = max(1, min(int(fovea_px[0]), H)), max(1, min(int(fovea_px[1]), W))
+    # ⊗ Вырезка фовеи (`crop`, `fovea_px`) снята 09-06: её читал только `_last_fixations` — мёртвая
+    #   публикация (мозаика снесена). Фовеация есть ВЗГЛЯД, а не вырезка; радиус фовеи выводится.
     _chooses = gaze is None or int(n_fixations) > 1
     _fov = float(fov_deg)
     from adapters.eye import focal_px as _fpx
@@ -291,9 +281,6 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
     for k in range(max(1, n_fixations)):
         gx, gy = gaze_frac(g_rad, a.shape[:2], _fov)
         px, py = int(round(gx * W)), int(round(gy * H))
-        y = int(np.clip(py - fh // 2, 0, max(0, H - fh)))
-        x = int(np.clip(px - fw // 2, 0, max(0, W - fw)))
-        crop = a[y:y + fh, x:x + fw]          # …остаётся КАРТИНКОЙ для мозаики, не восприятием
         try:
             # ⭐ ФОВЕАЦИЯ ЕСТЬ ВЗГЛЯД, А НЕ ВЫРЕЗКА. Лог-полярной сетчатке кроп не нужен: она сама
             # даёт разрешение там, куда смотрит, и при этом СОХРАНЯЕТ угловой размер вещи, который
@@ -313,7 +300,7 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
         # стоял. Выбор начинается с первой, и отсчёт ВЕЩИ начинается там же.
         fixations.append({"pos": (int(px), int(py)), "act": (float(g_rad[0]), float(g_rad[1])),
                           "concept": concept,
-                          "score": float(score), "foveal": crop, "features": feats,
+                          "score": float(score), "features": feats,
                           "scale": float(_scale[0])})
         if not _chooses or k + 1 >= max(1, n_fixations):
             break
