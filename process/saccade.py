@@ -266,6 +266,7 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
           полосу — возвраты в тракте 0.00 → 0.24…0.31/скан (`field_carry_probe` ⓒ, 8 и 3 сида).
         Без метки осмотра: поправка есть завершение того же выбора, а не новый."""
         dx_, dy_, sig0 = settle_landing(prio_, start, _ecc, _alp, _edg)
+        _scale[0] = float(sig0)                      # масштаб запуска — протяжённость того, что нашла клетка
         g_new = (g_from[0] + dx_, g_from[1] + dy_)
         for k in range(8 if sig0 > 0.0 else 0):     # учёт сходимости, не физика
             s_land = _eye.look(frames_obj, gaze=g_new)
@@ -276,6 +277,7 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
             g_new = (g_new[0] + ox, g_new[1] + oy)
         return g_new
 
+    _scale = [0.0]                           # масштаб посадки текущей фиксации (0 — унаследованный взгляд)
     g_rad = (0.0, 0.0)                       # где глаз стои́т СЕЙЧАС, рад от оси источника
     if gaze is not None:
         gx0, gy0 = float(gaze[0]), float(gaze[1])
@@ -311,7 +313,8 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
         # стоял. Выбор начинается с первой, и отсчёт ВЕЩИ начинается там же.
         fixations.append({"pos": (int(px), int(py)), "act": (float(g_rad[0]), float(g_rad[1])),
                           "concept": concept,
-                          "score": float(score), "foveal": crop, "features": feats})
+                          "score": float(score), "foveal": crop, "features": feats,
+                          "scale": float(_scale[0])})
         if not _chooses or k + 1 >= max(1, n_fixations):
             break
         # ⊙ СЛЕДУЮЩИЙ ВЗГЛЯД ЧИТАЕТСЯ ОТСЮДА: вид берётся ПРИ НЫНЕШНЕМ взгляде, поле читается его

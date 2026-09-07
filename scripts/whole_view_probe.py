@@ -79,11 +79,11 @@ def main():
     def quiet(rt):
         """Тракт видов в ямы не кладёт — кладёт проба, теми видами, что выбрала (осмотр = одна вещь)."""
         st = {"views": None}
-        rt._thing_core()                                        # ядро вещей — до первого чтения
+        rt._things_core()                                       # ядро вещей — до первого чтения
 
-        def see_thing(views, label=None, fray=1.0):
+        def see_thing(views, label=None, at=None, extent=0.0, fray=1.0):
             st["views"] = [v for v in (views or []) if v is not None]
-            return {"key": None, "name": None, "names": [], "known": False, "n_things": len(rt._thing_src)}
+            return {"key": None, "name": None, "names": [], "known": False, "n_things": rt.n_things}
         rt._orig_see = rt.see_thing
         rt.see_thing = see_thing
         return st
@@ -95,13 +95,14 @@ def main():
     rts = {"все виды": Runtime(), "вид прибытия": Runtime()}
     sts = {k: quiet(rt) for k, rt in rts.items()}
     d1 = []
+    key_of = {k: {} for k in rts}                           # судится ЯМА, не слово: орган звука букв не различает
     for ch in ALPHA:                                        # раунд 1 — кладём
         im = rgb(card(ch, FONT_A, h, dx=px[1][0], dy=px[1][1]))
         for k, rt in rts.items():
             res = rt.feed_visual_field(im, n_fixations=N_FIX)
             i = arrival_index(res)
             vs = sts[k]["views"] or []
-            rt._orig_see(vs if k == "все виды" else [vs[i]] if i < len(vs) else vs, label=ch)
+            key_of[k][ch] = rt._orig_see(vs if k == "все виды" else [vs[i]] if i < len(vs) else vs, label=ch)["key"]
         d1.append(dist(res, i, CARD / 2 + px[1][0], CARD / 2 + px[1][1]))
     hit = {(k, r): 0 for k in rts for r in ("голос", "прибытие")}
     d2 = []
@@ -111,9 +112,8 @@ def main():
             res = rt.feed_visual_field(im, n_fixations=N_FIX)
             i = arrival_index(res)
             vs = sts[k]["views"] or []
-            names = {nm for key, nm in rt._thing_names.items() if nm == ch}
-            hit[(k, "голос")] += int(rt.recognise_thing(vs)[0] in names)
-            hit[(k, "прибытие")] += int(bool(vs) and rt.recognise_thing([vs[min(i, len(vs) - 1)]])[0] in names)
+            hit[(k, "голос")] += int(rt._read_thing(vs)[0] == key_of[k][ch])
+            hit[(k, "прибытие")] += int(bool(vs) and rt._read_thing([vs[min(i, len(vs) - 1)]])[0] == key_of[k][ch])
         d2.append(dist(res, i, CARD / 2 + px[2][0], CARD / 2 + px[2][1]))
     n = len(ALPHA)
     print("=" * 84)

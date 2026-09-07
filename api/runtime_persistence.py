@@ -98,12 +98,9 @@ class PersistenceMixin:
             "hearing": (self._hearing.to_dict()
                         if getattr(self, "_hearing", None) is not None
                         else getattr(self, "_hearing_saved", None)),
-            # ВЕЩИ — бассейны, вырытые осмотрами, и слова, которые к ним прицепились. Ядро само
-            # знает, что у него переживает ночь и перезапуск (`BeliefCore.to_dict`), а имена суть
-            # ЧИТАЕМАЯ приписка к бассейну, не хранимое содержимое зрения.
-            "thing_views": (self._thing_views.to_dict()
-                            if getattr(self, "_thing_views", None) is not None else None),
-            "thing_names": dict(getattr(getattr(self, "_thing_views", None), "_chunk_names", {}) or {}),
+            # ВЕЩИ — ямы из целых видов и их объектные файлы (`adapters/thing_field`). Слов здесь нет:
+            # слово живёт долговременным ребром в общем ядре, которое переживает перезапуск само.
+            "things": (self._things.to_dict() if getattr(self, "_things", None) is not None else None),
             # ROUTE MEMORY — the lap as a sequence of turn landmarks (ideothetic). The same place organ
             # every other floor uses; None until the substrate has driven. Its succession COUNTS are the
             # route, so a lived lap outlives the restart the way the ear's words do.
@@ -296,12 +293,10 @@ class PersistenceMixin:
             if bm.get("tau_act"):
                 self._tau_act = float(bm["tau_act"])
         from core.belief_core import BeliefCore as _BC
-        tv = data.get("thing_views")             # вещи — бассейны осмотров, безымянные по построению
-        if tv:
-            self._thing_views = _BC.from_dict(tv)
-            self._thing_views._chunk_names.update({str(k): str(v) for k, v
-                                                   in (data.get("thing_names") or {}).items()})
-            self._thing_step = 0
+        tf = data.get("things")                  # вещи — ямы осмотров, безымянные по построению
+        if tf:
+            from adapters.thing_field import ThingField
+            self._things = ThingField.from_dict(tf)
         rp = data.get("route_places")            # the driven lap — its basins and its succession counts
         if rp:
             self._route_places = _BC.from_dict(rp)

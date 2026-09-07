@@ -89,7 +89,7 @@ def main():
         # кортикальный резонатор, и держит его та когерентность, что считается по ЖИВЫМ единицам.
         cr = rt.substrate.cortical_resonator
         r = float(cr.active_coherence())
-        ids = len(getattr(rt, "_thing_views", None)._durable_chunks) if getattr(rt, "_thing_views", None) else 0
+        ids = rt.n_things
         eps = _eps(rt)
         seen = len(getattr(rt, "_object_last_seen", None) or [])    # узнано предметов на этом кадре
         rows.append((r, seen, ids - prev_ids, eps - prev_eps))
@@ -131,7 +131,7 @@ def main():
         rt2.feed_video_frame(np.asarray(frames[i], dtype=float))
         rt2.tick()
         holds.append(float(getattr(_BC, "MIND_HOLD", 0.0) or 0.0))
-        vc = getattr(rt2, "_thing_views", None)
+        vc = None                                      # ядро вещей оседает само; «не осело» у него нет
         if vc is not None and getattr(vc, "_settled_won", True) is False:
             unsettled += 1
     h = np.array(holds)
@@ -147,7 +147,7 @@ def main():
         bc3 = rt3.substrate.belief_core
         bc3.plant_node("мысль", np.linspace(0.0, 6.0, bc3.n))     # что-то держится в уме…
         bc3._hold["мысль"] = 1.0                                   # …во всю силу, как свежесхваченное
-        ids0 = len(getattr(rt3, "_thing_views", None)._durable_chunks) if getattr(rt3, "_thing_views", None) else 0
+        ids0 = rt3.n_things
         quiet = 0
         for i in range(min(n, 40)):
             bc3._hold["мысль"] = 1.0                                # мысль держится всё это время
@@ -156,7 +156,7 @@ def main():
             vc3 = getattr(rt3, "vision_concepts", None)
             if vc3 is not None and getattr(getattr(vc3, "_bc", None), "_settled_won", True) is False:
                 quiet += 1
-        ids1 = len(getattr(rt3, "_thing_views", None)._durable_chunks) if getattr(rt3, "_thing_views", None) else 0
+        ids1 = rt3.n_things
         print(f"     мысль держит 1.0 · 40 кадров → поле не выиграно {quiet} раз · "
               f"личностей заведено {ids1 - ids0}")
         print(f"     (для сравнения без мысли: {unsettled}/{len(holds)} и то, что напечатано выше)")
@@ -202,7 +202,7 @@ def main():
                 gaze_moved += 1
             if not (hold_it or quiet):
                 rt2.tick()
-        return (len(getattr(rt2, "_thing_views", None)._durable_chunks) if getattr(rt2, "_thing_views", None) else 0, _eps(rt2), gaze_moved,
+        return (rt2.n_things, _eps(rt2), gaze_moved,
                 float(np.median(drives)), float(np.median(holds)), seen_gate)
 
     print(f"   {'состояние':>16} {'драйв':>7} {'удерж.':>7} {'личностей':>10} "

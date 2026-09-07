@@ -84,10 +84,8 @@ def main():
     # ── учим: каждая вещь названа учителем ──────────────────────────────────
     for c in things:
         rt.feed_image(cards[c], label=c)
-    tv = getattr(rt, "_thing_views", None)
-    nm = getattr(rt, "_thing_names", None) or {}
-    n_things = len(tv._durable_chunks) if tv is not None else 0
-    named = sum(1 for k in (tv._durable_chunks if tv is not None else {}) if nm.get(k))
+    n_things = rt.n_things
+    named = sum(1 for w in rt._things.alive() if rt.thing_word(f"t{w}")[0])
 
     # ── ⓐ двигает ли вид портрет ВООБЩЕ ─────────────────────────────────────
     # ⚠ СПРАШИВАТЬ НАДО У ХОЛОДНОГО СУБСТРАТА. Первая редакция мерила на УЖЕ УЧЕНОМ: портрет
@@ -117,16 +115,14 @@ def main():
     _env = rt._visual_features(rgb(card("Ю", FONT_A, h)))["envelope"]
     _u = rt.see_thing([_env])                              # НИКТО не назвал — осмотр без слова
     rt.publish_thing(_u.get("key"))
-    nm = getattr(rt, "_thing_names", None) or {}
-    unnamed = [k for k in (tv._durable_chunks if tv is not None else {}) if not nm.get(k)]
+    unnamed = [w for w in rt._things.alive() if not rt.thing_word(f"t{w}")[0]]
     # ⊙ СЛОВО ЧИТАЕТСЯ ШЕСТЕРЁНКОЙ, А НЕ ИЗ СЛОВАРЯ: один направленный шаг по `W_asym` общего ядра от
     #   узла вещи (`thing_word`). У названной вещи ребро есть и слово следует; у безымянной ребра
     #   нет и мышление отдаёт пустоту.
     gear = []
     for c in things:
-        rt.feed_image(cards[c], label=c)                   # вещь видна — ребро вещь → слово посажено
-        _k = getattr(rt, "_thing_last", None)
-        gear.append(rt.thing_word(_k)[0] == c)
+        _r = rt.feed_image(cards[c], label=c)              # вещь видна — ребро вещь → слово посажено
+        gear.append(rt.thing_word((_r or {}).get("thing"))[0] == c)
     _u = rt.see_thing([_env]); rt.publish_thing(_u.get("key"))
     empty_word, empty_ov = rt.thing_word(_u.get("key"))
 

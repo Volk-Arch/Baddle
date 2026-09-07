@@ -36,7 +36,9 @@
     САМ АКТ: фиксация метит своё направление осмотренным шириной фовеи (`inspect`), метка едет вместе
     с миром и тает ровно там и настолько, насколько мир там снова удивил, — ни радиуса внимания,
     ни часов. Это торможение возврата зверя: карта приоритета по собственным актам, обновляемая
-    эфферентной копией. Мерено 09-03 до него: скан по заметности возвращался в пределы фовеи
+    эфферентной копией. ⊗ Метка ПОЛЕМ на клетках головы (09-06) отвергнута замером: в периферии клетки
+    шириной 3…6°, и метка в 1.44° падает между их центрами — возвраты 0.24 → 1.18/скан
+    (`field_carry_probe` ⓒ); память об акте живёт в координатах самого акта. Мерено 09-03 до него: скан по заметности возвращался в пределы фовеи
     прежней посадки 1.42 раза за шесть фиксаций.
 
 ⚠ ЧЕГО ЗДЕСЬ НЕТ И БЫТЬ НЕ ДОЛЖНО — ИМЕНИ. Безымянное СУЩЕСТВУЕТ: оно видно, оседает и узнаётся;
@@ -58,7 +60,7 @@ class InnerEye:
     второй разметки нет; фиксация читает поле своей сеткой через ту же карту сбора."""
 
     __slots__ = ("eye", "V", "n", "_ecc", "_alpha", "_width", "_theta", "_map", "_sig",
-                 "_fovea", "acts", "_E0", "_s0", "_g0")
+                 "_fovea", "acts", "_mu0", "_E0", "_s0", "_g0")
 
     def __init__(self, eye=None):
         self.eye = eye if eye is not None else default_eye()
@@ -73,6 +75,7 @@ class InnerEye:
         self._map: dict = {}
         self._sig = None                                          # σ клетки в РАДИАНАХ — с первого взгляда
         self.acts: list = []                                      # осмотренные направления: [x, y, след]
+        self._mu0 = None                                          # необъяснённое последнего шага мира
         self._E0 = None                                           # остаток последнего шага мира
         self._s0 = None                                           # взгляд, которым он сделан
         self._g0 = (0.0, 0.0)                                     # ось головы = куда смотрел этот взгляд
@@ -253,6 +256,7 @@ class InnerEye:
                 ss = int(np.abs(((np.arctan2(a[1], a[0]) - self._alpha + np.pi) % TWO_PI) - np.pi).argmin())
                 a[2] *= 1.0 - float(mu[rr, ss])
             self.acts = [a for a in self.acts if a[2] > 1e-2]     # учёт, не физика: истаявшее не хранится
+        self._mu0 = r["mu"]
         self._E0, self._s0 = r["E"], sight
         return {"shift": d, "flow_conf": conf, "error": r["E"], "act_residual": act_res,
                 "explained": r["explained"], "surprise": r["surprise"]}
@@ -267,6 +271,19 @@ class InnerEye:
     def inspect(self, gaze) -> None:
         """ФИКСАЦИЯ МЕТИТ СВОЁ НАПРАВЛЕНИЕ ОСМОТРЕННЫМ — в системе головы, шириной фовеи."""
         self.acts.append([float(gaze[0]), float(gaze[1]), 1.0])
+
+    def unexplained_at(self, dirs) -> np.ndarray:
+        """ДОЛЯ НЕОБЪЯСНЁННОГО последнего шага мира в направлениях `dirs` (k × 2, рад) — у клетки, что
+        держит направление; тем же законом тают метки осмотра и объектные файлы вещей
+        (`adapters/thing_field`). До первого шага всё необъяснено: пустому полю остаток есть единица."""
+        a = np.asarray(dirs, dtype=float).reshape(-1, 2)
+        if self._mu0 is None or a.shape[0] == 0:
+            return np.ones(a.shape[0])
+        ex, ey = a[:, 0] - self._g0[0], a[:, 1] - self._g0[1]
+        ring = np.abs(np.hypot(ex, ey)[:, None] - self._ecc[None, :]).argmin(axis=1)
+        spoke = np.abs((((np.arctan2(ey, ex) % TWO_PI)[:, None] - self._alpha[None, :] + np.pi) % TWO_PI)
+                       - np.pi).argmin(axis=1)
+        return np.asarray(self._mu0, dtype=float)[ring, spoke]
 
     def inspected(self, sight) -> np.ndarray:
         """(RINGS, SPOKES) — доля направления каждой клетки ЭТОГО взгляда, уже накрытая осмотром:
@@ -316,4 +333,5 @@ class InnerEye:
         self.V[...] = 0
         self.n = 0
         self.acts = []
+        self._mu0 = None
         self._E0 = self._s0 = None

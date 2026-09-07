@@ -29,7 +29,7 @@ def run(mode):
     if mode != "тихо":                       # 8 концептов в уме — столько держит субстрат в диалоге
         for j in range(8):
             bc.plant_node(f"мысль{j}", np.linspace(j, j + 6.0, bc.n) % (2 * np.pi))
-    ids0 = len(getattr(rt, "_thing_views", None)._durable_chunks) if getattr(rt, "_thing_views", None) else 0
+    ids0 = rt.n_things
     holds, seen = [], 0
     for i in range(K):
         if mode == "разговор ИДЁТ":
@@ -42,7 +42,7 @@ def run(mode):
         rt.tick()
         holds.append(float(getattr(BeliefCore, "MIND_HOLD", 0.0) or 0.0))
         seen += len(getattr(rt, "_object_last_seen", None) or [])
-    ids1 = len(getattr(rt, "_thing_views", None)._durable_chunks) if getattr(rt, "_thing_views", None) else 0
+    ids1 = rt.n_things
     return holds, ids1 - ids0, seen
 
 

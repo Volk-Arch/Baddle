@@ -125,6 +125,9 @@ class BeliefCore:
         # deepened basin, a forgotten one). Exact arithmetic, not an approximation — same W.
         self._base_sym: np.ndarray | None = None                  # residents ⊕ every durable chunk, assembled
         self._base_asym: np.ndarray | None = None
+        # ЗАРАБОТАННЫЕ ДОЛГОВРЕМЕННЫЕ РЁБРА — парная ассоциация (периринальная/энторинальная кора):
+        # «вещь → слово» пережившее свап окна. Узлы-концы входят в базу вместе с ребром.
+        self._durable_edges: dict[tuple[str, str], tuple[np.ndarray, np.ndarray]] = {}
         self._base_nodes: dict[str, np.ndarray] = {}              # what the assembled base has planted
         self._base_w: dict[str, float] = {}                       # chunk key → the DEPTH it is planted at
 
@@ -175,10 +178,21 @@ class BeliefCore:
         self._nodes[key] = xi.copy()
         self._node_mat = None                                     # node set changed → competition cache stale
 
-    def plant_edge(self, from_phases: np.ndarray, to_phases: np.ndarray, weight: float = 1.0) -> None:
-        """Plant a directed causal edge from→to (asymmetric: from→to ≠ to→from)."""
-        zf = np.exp(1j * (np.asarray(from_phases, dtype=float)[: self.n] % TWO_PI))
-        zt = np.exp(1j * (np.asarray(to_phases, dtype=float)[: self.n] % TWO_PI))
+    def plant_edge(self, from_phases: np.ndarray, to_phases: np.ndarray, weight: float = 1.0,
+                   durable: "tuple[str, str] | None" = None) -> None:
+        """Plant a directed causal edge from→to (asymmetric: from→to ≠ to→from).
+        `durable=(from_key, to_key)` — заработанная парная ассоциация: ребро и оба его узла входят в
+        стоячую базу и переживают свап окна (`reset`), как рёбра я-ядра."""
+        xf = np.asarray(from_phases, dtype=float)[: self.n] % TWO_PI
+        xt = np.asarray(to_phases, dtype=float)[: self.n] % TWO_PI
+        zf, zt = np.exp(1j * xf), np.exp(1j * xt)
+        if durable is not None:
+            a, b = str(durable[0]), str(durable[1])
+            fresh = (a, b) not in self._durable_edges
+            self._durable_edges[(a, b)] = (xf.copy(), xt.copy())
+            self._base_sym = None                                # база собирается заново с ребром
+            if not fresh:
+                return                                           # ребро уже в базе — не удваивать в окне
         self.W_asym += weight * np.outer(zt, zf.conj()) / self.n
         np.fill_diagonal(self.W_asym, 0)
 
@@ -859,6 +873,14 @@ class BeliefCore:
         # re-enters compose/theme_fit next turn (grown by recognition, not pinned like the self-core).
         for ck, entry in self._durable_chunks.items():
             self._base_plant(ck, entry)
+        for (a, b), (xa, xb) in self._durable_edges.items():     # заработанные парные ассоциации
+            for k, xi in ((a, xa), (b, xb)):
+                if k not in self._base_nodes:
+                    self._base_nodes[k] = xi
+                    z = np.exp(1j * xi)
+                    self._base_sym += np.outer(z, z.conj()) / self.n
+            za, zb = np.exp(1j * self._base_nodes[a]), np.exp(1j * self._base_nodes[b])
+            self._base_asym += np.outer(zb, za.conj()) / self.n
         np.fill_diagonal(self._base_sym, 0)
         np.fill_diagonal(self._base_asym, 0)
 
@@ -1317,6 +1339,8 @@ class BeliefCore:
             "seed": self._seed,
             "resident_nodes": {k: v.tolist() for k, v in self._resident_nodes.items()},
             "resident_edges": [list(e) for e in self._resident_edges],
+            "durable_edges": [[a, b, np.asarray(xa).tolist(), np.asarray(xb).tolist()]
+                              for (a, b), (xa, xb) in self._durable_edges.items()],
             "durable_chunks": {
                 k: [np.asarray(v[0]).tolist(), float(v[1]),
                     [[str(mk), np.asarray(mp).tolist()] for mk, mp in v[2]],
@@ -1339,6 +1363,8 @@ class BeliefCore:
             inst._resident_nodes = {k: np.asarray(v, dtype=float)
                                     for k, v in d.get("resident_nodes", {}).items()}
             inst._resident_edges = [tuple(e) for e in d.get("resident_edges", [])]
+            inst._durable_edges = {(str(a), str(b)): (np.asarray(xa, dtype=float), np.asarray(xb, dtype=float))
+                                   for a, b, xa, xb in d.get("durable_edges", [])}
             # Restore the consolidated layer BEFORE reset() — reset() re-plants each durable chunk
             # into W and rebuilds `_chunk_src` from its members (entry[2]), so the abstraction is
             # not just present but WORKS (recognises its theme) the moment the core loads.

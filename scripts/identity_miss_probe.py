@@ -120,8 +120,7 @@ def main():
     view = lambda s: unit(s.env)                                            # noqa: E731 — цвет на сером нули
 
     # ── ⓐ КРИВАЯ ───────────────────────────────────────────────────────────────
-    for ch in ALPHA:
-        rt.see_thing([view(L.sight(ch, FONT_A))], label=ch)
+    key_of = {ch: rt.see_thing([view(L.sight(ch, FONT_A))], label=ch)["key"] for ch in ALPHA}   # судится яма
     raw_bank = {ch: [view(L.sight(ch, FONT_A))] for ch in ALPHA}
     print("=" * 96)
     print(f"③ ЛИЧНОСТЬ ПРИ ПРОМАХЕ — {len(ALPHA)} букв 4° ({L.h} px), 33 ямы от шрифта A из центра, "
@@ -136,7 +135,7 @@ def main():
             for dx, dy in offsets(px):
                 for tag, font, sc in (("A", FONT_A, 1.0), ("B", FONT_B, SCALE)):
                     v = view(L.sight(ch, font, dx, dy, sc))
-                    hits[tag][0] += int(rt.recognise_thing([v])[0] == ch)
+                    hits[tag][0] += int(rt._read_thing([v])[0] == key_of[ch])
                     hits[tag][1] += int(nn_read(raw_bank, v) == ch)
                 n += 1
         curve[px] = {t: (hits[t][0] / n, hits[t][1] / n) for t in hits}
@@ -191,21 +190,22 @@ def main():
 
     queries = {ch: [rand_off() for _ in range(4)] for ch in ALPHA}
     for n_views in (1, 2, 4, 8, 16):
-        rt._thing_views = None                                              # свежий этаж вещей
-        bank, comp = {}, {}
+        rt._things = None                                                   # свежий этаж вещей
+        bank, comp, keys = {}, {}, {}
         for ch in ALPHA:
             vs = [view(L.sight(ch, FONT_A, *rand_off())) for _ in range(n_views)]
             bank[ch] = vs
             comp[ch] = unit(np.sum(vs, axis=0))
-            for v in vs:
-                rt.see_thing([v], label=ch)
+            keys[ch] = rt.see_thing([vs[0]], label=ch)["key"]                  # «да» учителя — той же ямой
+            for v in vs[1:]:
+                rt._things.dig([v], same=int(keys[ch][1:]))
         hm = hs = hf = m = 0
         for ch in ALPHA:
             for dx, dy in queries[ch]:
                 q = view(L.sight(ch, FONT_B, dx, dy, SCALE))
                 hm += int(nn_read(bank, q) == ch)
                 hs += int(max(comp, key=lambda c: float(np.dot(comp[c], q))) == ch)
-                hf += int(rt.recognise_thing([q])[0] == ch)
+                hf += int(rt._read_thing([q])[0] == keys[ch])
                 m += 1
         print(f"       {n_views:3d}            {hm / m:5.0%}                  {hs / m:5.0%}"
               f"                        {hf / m:5.0%}")

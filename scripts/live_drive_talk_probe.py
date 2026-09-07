@@ -81,7 +81,7 @@ def main():
             "talk": talking,
             "moved": int(prev_gaze is not None and g != prev_gaze),
             "field": int(getattr(vs, "_last_field", None) is not None),
-            "objs": len(getattr(getattr(rt, "_thing_views", None), "_hold", None) or []),
+            "objs": rt.n_things,
             "mind": float(getattr(BeliefCore, "MIND_HOLD", 0.0) or 0.0),
             # …и САМ АКТ: газ и руль. Разговор не должен снимать торможение — это и есть вопрос
             # «тормозит ли, пока говорит», ради которого заезд длиннее и режимы чередуются.

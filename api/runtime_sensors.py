@@ -299,6 +299,9 @@ class SensorsMixin:
                              "flow_conf": float(w["flow_conf"]),
                              "surprise": float(w["surprise"]), "explained": float(w["explained"]),
                              "act_residual": w.get("act_residual")}
+        t = getattr(self, "_things", None)                      # объектные файлы едут с миром и гаснут его остатком
+        if t is not None:
+            t.step(self._inner_world["shift"], self._inner_field().unexplained_at)
         return self._inner_world
 
     def _visual_features(self, image, gaze=(0.0, 0.0), right=None, wide=None) -> dict:
@@ -628,161 +631,70 @@ class SensorsMixin:
         # → 1.10×: взвешенное сравнивалось с чанками из невзвешенного).
 
     # ── ЭТАЖ ВЕЩИ ────────────────────────────────────────────────────────────────────────────
-    def _thing_core(self):
-        """ЯДРО ВЕЩЕЙ — своё, как у места и у слова, и это биология, а не наша случайность.
+    @property
+    def n_things(self) -> int:
+        t = getattr(self, "_things", None)
+        return int(t.n_wells) if t is not None else 0
 
-        Периринальная кора берёт вход от областей, опознающих НЕПРОСТРАНСТВЕННУЮ личность, и ведёт в
-        латеральную энторинальную; парагиппокампальная берёт пространственное и ведёт в медиальную.
-        Сходятся они только дальше — в энторинальной коре и гиппокампе. Оттого «что это» и «где я»
-        суть два ядра, а не два чтения одного (`planning/fields.md` §2).
-        ⚠ ЧЕГО ЗДЕСЬ НЕТ И БЫТЬ НЕ ДОЛЖНО — СЛОВ. Зрение отдаёт наверх ПОРТРЕТ; слово выдаёт другая
-        шестерёнка (`publish_thing`: слово есть УЗЕЛ общего ядра, вещь → слово есть направленное
-        ребро). `_thing_names` — индекс того, что назвал учитель, а не хранилище слова."""
-        bc = getattr(self, "_thing_views", None)
-        if bc is None:
-            from core.belief_core import BeliefCore
-            bc = self._thing_views = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED + 7)
-            self._thing_step = 0
-            self._thing_names: dict = {}      # яма → слово учителя (индекс; физика слова — в общем ядре)
-            self._thing_src: dict = {}        # яма → фазы ПРИНЯТЫХ ЦЕЛЫХ ВИДОВ (по ним и читается)
-        return bc
+    def _things_core(self):
+        """ЯДРО ВЕЩЕЙ — своё, как у места и у слова, и это биология: периринальная кора берёт вход от
+        областей, опознающих НЕПРОСТРАНСТВЕННУЮ личность, парагиппокампальная — пространственное;
+        сходятся они дальше, в энторинальной коре (`planning/fields.md` §2). Орган —
+        `adapters/thing_field`: ямы из целых видов, чтение оседанием, объектные файлы через кадры.
+        ⚠ ЧЕГО ЗДЕСЬ НЕТ И БЫТЬ НЕ ДОЛЖНО — СЛОВ. Слово есть шестерёнка ОБЩЕГО ядра: узел ⊕ долговременное
+        ребро «вещь → слово» (`publish_thing`); читается `thing_word`, обратно — `thing_of_word`.
+        ⊗ 09-06 снесён этаж на словарях (`_thing_src`, `_thing_names`) с чтением «ближайший член ⊕ голос
+          ⊕ тай-брейк» — альбом с вердиктом, а не поле (`planning/rejected.md`)."""
+        t = getattr(self, "_things", None)
+        if t is None:
+            from adapters.eye import _BAND_EDGES, default_eye
+            from adapters.thing_field import ThingField
+            t = self._things = ThingField(band=float(default_eye()._ang[1][_BAND_EDGES[1]]))
+        return t
 
-    def _thing_codes(self, views):
-        """ЦЕЛЫЙ ВИД → ФАЗЫ: единичная норма и проекция в фазы ядра вещей. Ровно одна операция.
+    def _read_thing(self, views) -> "tuple[str | None, str | None, float]":
+        """(ключ ямы, слово шестерёнкой, доля массы) — оседание видов в ядре вещей."""
+        t = getattr(self, "_things", None)
+        vs = [v for v in (views or []) if v is not None]
+        if t is None or not vs:
+            return None, None, 0.0
+        w, share, _ev = t.read(vs)
+        if w is None:
+            return None, None, 0.0
+        key = f"t{w}"
+        return key, self.thing_word(key)[0], float(share)
 
-        ⊗⊗ ОСТАТОК ПРОТИВ ПРИВЫЧНОГО ЗДЕСЬ СНЯТ ДВАЖДЫ, И ДВАЖДЫ ГЕЙТОМ. Он раскрывает бассейн повтору
-        ТОГО ЖЕ облика (09-02: своя 0.711 против чужой 0.506 на остатке, 0.952 против 0.915 сырым), но
-        именно общая часть несёт перенос на ЧУЖОЙ шрифт: в фазах ядра чужой шрифт узнаётся сырым кодом
-        на 76%, остатком на 58%, и тракт `eye_probe` падает 81.8 → 62.1 (08-31 тем же гейтом: 83.3 →
-        74.2). Бассейн по сходству этажу не нужен — «та же вещь» решают слово и непрерывность, а не
-        расстояние, — значит и остаток покупать нечем."""
+    def see_thing(self, views, label: "str | None" = None, at=None, extent: float = 0.0,
+                  fray: float = 1.0) -> dict:
+        """ОСМОТР → ЯМА ВЕЩИ. Виды осмотра суть ОДНА вещь по НЕПРЕРЫВНОСТИ — внутри осмотра и через
+        кадры (объектный файл: направление ямы едет с ходом мира и гаснет его остатком, `ThingField.step`;
+        новый осмотр в живом файле роет ту же яму, `at_well`) — либо по СЛОВУ учителя (обратная
+        шестерёнка общего ядра, `thing_of_word`). Ни по какому сходству (09-02: слияние по сходству —
+        отрава; «одно да дороже ста нет»). Чтение — оседание (`ThingField.read`), наружу СРАВНЕНИЕ:
+        яма, в которую осело, и доля массы; вердикта здесь нет.
+        `at` — акт прибытия осмотра (рад от оси источника), `extent` — масштаб его посадки (что клетка
+        запуска увидела целиком, рад): протяжённость объектного файла; у карточки их нет.
+        Отдаёт {key, name, names, known, n_things, share}."""
         import numpy as _np
-        bc = self._thing_core()
-        out = []
-        for v in views:
-            f = _np.asarray(v, dtype=float).ravel()
-            if f.size == 0 or not _np.any(f):
-                continue
-            out.append(bc._project(f) % (2 * _np.pi))          # `_project` нормирует сам
-        return out
-
-    def see_thing(self, views, label: "str | None" = None, fray: float = 1.0) -> dict:
-        """ВИД САДИТСЯ В ЯМУ ВЕЩИ — или роет свою. Ям столько, сколько вещей; яма есть суперпозиция
-        ПРИНЯТЫХ ЦЕЛЫХ ВИДОВ, и читается она по членам.
-
-        ⭐⭐⭐⭐⭐ ЦЕЛЫЙ ВИД, А НЕ ПОСАДКИ (09-02). Личность живёт в виде ИЗ ЦЕНТРА вещи: из истинного
-        центра буква узнаётся на 97%, с посадок скана — на 21%, и чем больше посадок складывалось в
-        адрес, тем хуже (2 посадки 17%, 4 посадки 5% ≈ случайно). Части разных букв похожи друг на друга
-        сильнее, чем части одной буквы на её целое. Посадка садится оседанием в центр тяжести вещи
-        (`saccade.settle_landing` ⊕ корректирующие саккады до неподвижной точки: 0.12° от чернил), и
-        осмотр отдаёт сюда ОДИН вид — вид ПРИБЫТИЯ; карточка `feed_image` отдаёт один целый вид.
-        ⊗ 09-03 сюда шли все виды осмотра с чтением голосом: один вид прибытия давал 6%, потому что
-          поправка посадки была ОДНИМ шагом и недолетала на 0.66…0.87° вдоль запуска (два захода
-          расходились на 1.53°; чернила обликов — на 0.13°). С честной посадкой вид прибытия даёт
-          82…85% при потолке 85% (`whole_view_probe` 09-06), голос по всем видам — 45…79%.
-
-        ⭐⭐⭐⭐⭐ «ТА ЖЕ ВЕЩЬ» ДАЮТ ДВА ЧЕСТНЫХ ИСТОЧНИКА, И НИ ОДИН НЕ ЕСТЬ СХОДСТВО: непрерывность
-        (осмотр есть одна вещь, глаз с неё не сходил) и слово учителя («да» — вид входит в названную
-        яму членом; «нет» — вид роет новую яму под своим словом). Без них новая яма на каждую встречу,
-        а чтение отдаёт СРАВНЕНИЕ. Полку даёт ночь (`rem_downscale`), а не слияние.
-        ⊗ СЛИЯНИЕ ПО СХОДСТВУ БЕЗ «ДА» — ОТРАВА, мерено на черновом поле: правило «лучшее перекрытие
-          есть выброс среди своих» сливает 131 повтор из 132, но 50 из них В ЧУЖУЮ букву (k=5; при k=3
-          — 73), чужаки падают в известные ямы 4…8 из 11, а чтение с 97% валится до 61%. «Одно да
-          дороже ста нет»: без «да» полю сливать нельзя. Единогласие двух посадок тоже не «да»
-          (57% ложных). Ширина бассейна, оседание к яме, чанкер над посадками — всё мерено и снято
-          (`planning/rejected.md`).
-        ⊙ С учителем яма одна на слово: 33 ямы на 33 буквы, узнавание 88% чужим шрифтом и 94% своим
-          против 77 адресов и 81.8% у прежнего этажа.
-
-        ⊙ Осмотр отдаёт ВСЕ свои виды (09-03): та же вещь по непрерывности, читается голосом по ним —
-          один вид прибытия давал 6% при 48% у голоса (`whole_view_probe`).
-        Отдаёт {key, name, names, known, n_things}."""
-        import numpy as _np
-        bc = self._thing_core()
-        views = [v for v in (views or []) if v is not None and _np.any(_np.asarray(v))]
-        if not views:
-            return {"key": None, "name": None, "names": [], "known": False,
-                    "n_things": len(self._thing_src)}
-        codes = self._thing_codes(views)
-        if not codes:
-            return {"key": None, "name": None, "names": [], "known": False,
-                    "n_things": len(self._thing_src)}
-        known_name, _share, _at = (self._settle_thing(codes) if self._thing_src else (None, 0.0, None))
-        w = str(label or "").strip()
-        key, fell = None, False
-        if w:
-            named = [k for k, nm in self._thing_names.items() if nm == w]
-            if named:                                          # «да» учителя: та же вещь, вид в яму членом
-                key, fell = named[0], True
-        if key is None:                                        # новая вещь: осмотр или чужое слово
-            self._thing_step += 1
-            key = f"t{self._thing_step}"
-            self._thing_src[key] = []
-            if w:
-                self._thing_names[key] = w
-        for q in codes:
-            self._thing_src[key].append(q.copy())
-        members = self._thing_src[key]
-        comp = _np.angle(_np.exp(1j * _np.asarray(members)).sum(0)) % (2 * _np.pi)
-        entry = bc._durable_chunks.get(key)
-        if entry is None:
-            bc._durable_chunks[key] = [comp, float(len(members)),
-                                       [(f"{key}_{i}", m.copy()) for i, m in enumerate(members, 1)], 1.0, [1.0]]
-        else:
-            entry[0] = comp
-            entry[1] = float(len(members))                     # глубина ямы — сколько видов её рыли
-            entry[2] = [(f"{key}_{i}", m.copy()) for i, m in enumerate(members, 1)]
-            entry[3] = min(float(_np.cos(comp - _np.asarray(m)).mean()) for m in members)
-        bc._base_sym = None                                    # яма вошла в стоячее поле целиком
-        bc.reset()
-        self._thing_last = key
-        name = self._thing_names.get(key)
-        return {"key": key, "name": name or w or known_name,
-                "names": [x for x in ([name or w] if (name or w) else [known_name] if known_name else []) if x],
-                "known": bool(fell) or bool(known_name), "n_things": len(self._thing_src)}
-
-    def _settle_thing(self, codes) -> "tuple[str | None, float, str | None]":
-        """КАКАЯ ЭТО ВЕЩЬ — сравнение с ЧЛЕНАМИ ям, остро, голос по видам. Наружу идёт СРАВНЕНИЕ, не
-        вердикт (`vision-laws` §7): доля видов за победителя.
-
-        ⊙ Оседание перед чтением КОРОТКОЕ (40 шагов) и мерено с обеих сторон: как критерий «та же
-          вещь» оно не несёт (чужак, которого в поле нет, оседает так же глубоко, как известный —
-          0.944 против 0.956; ландшафт ям плоский, своя 0.313, чужая 0.309), а как запись того, куда
-          поле тянет запрос, оно стоит трёх пунктов тракта (`eye_probe` 78.8 → 81.8) — argmax
-          позволителен только как запись уже случившегося оседания."""
-        import numpy as _np
-        if not self._thing_src:
-            return None, 0.0, None
-        bc = self._thing_core()
-        votes = []
-        for q in codes:
-            q = bc._settle(_np.asarray(q, dtype=float) % (2 * _np.pi), 40)
-            best, sc = None, -1.0
-            for k, mem in self._thing_src.items():
-                for m in mem:
-                    o = float(_np.cos(q - m).mean())
-                    if o > sc:
-                        best, sc = k, o
-            if best is not None:
-                votes.append(best)
-        if not votes:
-            return None, 0.0, None
-        # ничья — за самым ранним голосом: первым голосует вид прибытия, целый вид вещи
-        win = max(votes, key=lambda w: (votes.count(w), -votes.index(w)))
-        return (self._thing_names.get(win) or win), float(votes.count(win)) / len(votes), win
+        t = self._things_core()
+        vs = [v for v in (views or []) if v is not None and _np.any(_np.asarray(v))]
+        if not vs:
+            return {"key": None, "name": None, "names": [], "known": False, "n_things": t.n_wells, "share": 0.0}
+        read_key, read_name, share = self._read_thing(vs)
+        word = str(label or "").strip()
+        same = self.thing_of_word(word) if word else t.at_well(at)
+        w = t.dig(vs, at=at, same=same, extent=extent)
+        key = f"t{w}"
+        name = word or (self.thing_word(key)[0] if same is not None else None) or read_name
+        return {"key": key, "name": name, "names": [name] if name else [],
+                "known": same is not None or read_key == key, "n_things": t.n_wells, "share": float(share)}
 
     def recognise_thing(self, views) -> "tuple[str | None, float]":
-        """КАКАЯ ЭТО ВЕЩЬ — ЧТЕНИЕ, а не запись: те же виды тем же голосом, каким читает `see_thing`.
-        ⊗ Здесь стоял «целый вид = ПОСЛЕДНЯЯ посадка» (правило 09-02, снятое 09-03 вместе с «лестница
-          сошлась»): судья ③ читал один штриховой вид, а тракт голосовал по всем — два пути под одним
-          именем. Какие виды голосуют, решает зовущий; чтение одно."""
-        views = [v for v in (views or []) if v is not None]
-        if not views:
-            return None, 0.0
-        nm, share, _at = self._settle_thing(self._thing_codes(views))
-        return nm, share
+        """КАКАЯ ЭТО ВЕЩЬ — чтение, не запись: оседание видов, имя — шестерёнкой; безымянной — её ключ."""
+        key, name, share = self._read_thing(views)
+        return (name or key), share
 
-    def publish_thing(self, key: "str | None") -> bool:
+    def publish_thing(self, key: "str | None", word: "str | None" = None) -> bool:
         """ОСЕВШАЯ ВЕЩЬ САДИТСЯ УЗЛОМ В ОБЩЕЕ ЯДРО, И ТУТ ЖЕ ПРОВОРАЧИВАЕТСЯ ШЕСТЕРЁНКА СЛОВА.
 
         ⭐⭐⭐⭐⭐ ШЕСТЕРЁНКИ, А НЕ ПЕРЕВОДЧИК (Игорь 08-31): «мышление при подаче портрета должно ВЫДАТЬ
@@ -796,40 +708,45 @@ class SensorsMixin:
           дом читает «что за чем» — `predict` по `W_asym` (`thing_word`), и у вещи без слова та же
           операция отдаёт ПУСТОТУ честно: ребра нет, проекция ≈ 0 — тот самый «пробел», из которого
           `causal_completion` растит вопрос «что это?».
-        ⚠ Ребро живёт, пока вещь держится в окне (`reset` собирает W из базы), и сажается заново на
-          каждой публикации: шестерёнка проворачивается в миг, когда вещь ВИДНА, — а память о связи
-          остаётся в со-удержании. Фазы берутся у ямы ВЕЩИ и переводятся в ширину общего ядра
-          проекцией, не срезом."""
+        ⊙ РЕБРО ДОЛГОВРЕМЕННО (09-06): парная ассоциация «вещь → слово» входит в стоячую базу ядра вместе
+          с обоими узлами (`plant_edge(durable=…)`) и переживает свап окна — как рёбра я-ядра. Прежде
+          ребро жило только в окне и пересаживалось из СЛОВАРЯ имён в зрении при каждой публикации —
+          то есть шестерёнка была декорацией над словарём. Слово приходит сюда от учителя ЭТОЙ
+          публикации (`word`), а не из памяти зрения: у зрения памяти слов нет.
+        Портрет ямы — суперпозиция её видов (`ThingField.portrait`), переведённая в ширину ядра
+        проекцией, не срезом."""
         import numpy as _np
         k = str(key or "").strip()
-        if not k:
-            return False
-        tv = getattr(self, "_thing_views", None)
         bc = getattr(getattr(self, "substrate", None), "belief_core", None)
-        if tv is None or bc is None:
+        if not k or bc is None:
             return False
-        _e = tv._durable_chunks.get(k)
-        if _e is None:
+        # слово этой публикации — от учителя, а без него — то, что шестерёнка уже знает об этой яме
+        # (ребро и узел переписываются свежими фазами вместе, иначе они разъедутся)
+        w = str(word or "").strip() or (self.thing_word(k)[0] or "")
+        xi = self._thing_phases(k)
+        if xi is None:
             return False
-        try:
-            xi = _np.asarray(_e[0], dtype=float)
-            if xi.size != bc.n:
-                xi = bc._project(_np.cos(xi))
-            xi = xi % (2 * _np.pi)
-            items = [(f"вещь:{k}", xi)]
-            w = (getattr(self, "_thing_names", None) or {}).get(k)
-            wph = None
-            if w:
-                wph = self._word_phases(w)
-                if wph is not None:
-                    items.append((f"слово:{w}", wph))
-            bc.accrete_window(items)                            # вещь ⊕ слово держатся вместе
-            if wph is not None:
-                bc.plant_edge(xi, wph)                         # вещь → слово: «что последовало»
-            return True
-        except Exception:
-            swallowed()
-            return False
+        items = [(f"вещь:{k}", xi)]
+        wph = self._word_phases(w) if w else None
+        if wph is not None:
+            items.append((f"слово:{w}", wph))
+        bc.accrete_window(items)                                # вещь ⊕ слово держатся вместе
+        if wph is not None:
+            bc.plant_edge(xi, wph, durable=(f"вещь:{k}", f"слово:{w}"))   # вещь → слово, надолго
+        return True
+
+    def _thing_phases(self, key: "str | None"):
+        """Портрет ямы в фазах общего ядра — проекцией портрета (`ThingField.portrait`)."""
+        import numpy as _np
+        k = str(key or "").strip()
+        t = getattr(self, "_things", None)
+        bc = getattr(getattr(self, "substrate", None), "belief_core", None)
+        if not k.startswith("t") or not k[1:].isdigit() or t is None or bc is None:
+            return None
+        pt = t.portrait(int(k[1:]))
+        if pt is None:
+            return None
+        return bc._project(pt) % (2 * _np.pi)
 
     def _word_phases(self, word: str):
         """Фазы СЛОВА в общем ядре — от его ЗВУКА: фонемный адаптер дома (`phase_text_phonemic`, тот же,
@@ -864,22 +781,56 @@ class SensorsMixin:
         общего ядра от узла вещи (`predict`). Есть ребро — узел слова и проекция ≈ 1; нет — пустота:
         (None, ≈0). Порог тот же, каким `causal_completion` читает пробел (0.5 — сходимость оседания на
         ОДИН достигнутый аттрактор, не бар отзыва)."""
-        import numpy as _np
-        k = str(key or "").strip()
-        tv = getattr(self, "_thing_views", None)
         bc = getattr(getattr(self, "substrate", None), "belief_core", None)
-        if not k or tv is None or bc is None:
+        k = str(key or "").strip()
+        if bc is None or not k:
             return None, 0.0
-        _e = tv._durable_chunks.get(k)
-        if _e is None:
+        xt = bc._nodes.get(f"вещь:{k}")
+        if xt is None:
+            xt = self._thing_phases(k)
+        if xt is None:
             return None, 0.0
-        xi = _np.asarray(_e[0], dtype=float)
-        if xi.size != bc.n:
-            xi = bc._project(_np.cos(xi))
-        pk, ov = bc.predict(xi % (2 * _np.pi))
-        if pk is not None and str(pk).startswith("слово:") and float(ov) > 0.5:
-            return str(pk)[len("слово:"):], float(ov)
-        return None, float(ov)
+        best, sc = None, 0.0
+        for nk, xw in bc._nodes.items():
+            if str(nk).startswith("слово:"):
+                s = self._edge_strength(bc, xt, xw)
+                if s > sc:
+                    best, sc = str(nk)[len("слово:"):], s
+        return (best if sc > 0.5 else None), float(sc)
+
+    @staticmethod
+    def _edge_strength(bc, x_from, x_to) -> float:
+        """СИЛА НАПРАВЛЕННОГО РЕБРА from → to в общем ядре — проекция одного шага по `W_asym` от узла
+        `from` на узел `to`, `Re(z_to† W_asym z_from)/n`: посаженное ребро даёт ≈ 1, его отсутствие ≈ 0.
+        ⊙ Измерение компоненты, а не оседание: `predict` сперва оседает по `W_sym` и уезжает в узел-
+          близнец (портреты вещей сцеплены), после чего направленный шаг читается от чужого узла — мерено
+          09-06: все ямы отдавали одно слово. Ядро само говорит: «a MEASUREMENT reads its component cleanly»."""
+        import numpy as _np
+        zf = _np.exp(1j * (_np.asarray(x_from, dtype=float)[: bc.n] % (2 * _np.pi)))
+        zt = _np.exp(1j * (_np.asarray(x_to, dtype=float)[: bc.n] % (2 * _np.pi)))
+        return float(_np.real(_np.conj(zt) @ (bc.W_asym @ zf)) / bc.n)
+
+    def thing_of_word(self, word: "str | None") -> "int | None":
+        """ОБРАТНАЯ ШЕСТЕРЁНКА: слово учителя → яма вещи — та вещь, чьё ребро в узел слова сильнее всех.
+        Слово, которого ядро не знает (узла нет), — ни к какой яме: новая вещь. Порог тот же, каким
+        `causal_completion` читает пробел (0.5 — сходимость на ОДИН достигнутый аттрактор)."""
+        w = str(word or "").strip()
+        t = getattr(self, "_things", None)
+        bc = getattr(getattr(self, "substrate", None), "belief_core", None)
+        if not w or t is None or bc is None:
+            return None
+        xw = bc._nodes.get(f"слово:{w}")
+        if xw is None:
+            return None
+        alive = set(t.alive().tolist())
+        best, sc = None, 0.0
+        for nk, xt in bc._nodes.items():
+            nk = str(nk)
+            if nk.startswith("вещь:t") and nk[len("вещь:t"):].isdigit() and int(nk[len("вещь:t"):]) in alive:
+                s = self._edge_strength(bc, xt, xw)
+                if s > sc:
+                    best, sc = int(nk[len("вещь:t"):]), s
+        return best if sc > 0.5 else None
 
     def sleep_wave_organs(self) -> dict:
         """THE NIGHT REACHES EVERY WAVE ORGAN — the map, the objects, the words, the sentences.
@@ -904,7 +855,7 @@ class SensorsMixin:
 
         Returns {organ: {pruned, left}} — what the night took from each."""
         out: dict = {}
-        for name in ("_scene_views", "_thing_views"):
+        for name in ("_scene_views",):
             bc = getattr(self, name, None)
             if bc is None:
                 continue
@@ -912,10 +863,6 @@ class SensorsMixin:
                 gone = bc.rem_downscale()
             except Exception:
                 continue
-            if name == "_thing_views" and gone:
-                for k in gone:                                  # яма ушла — с ней её виды и слово учителя
-                    (getattr(self, "_thing_src", None) or {}).pop(k, None)
-                    (getattr(self, "_thing_names", None) or {}).pop(k, None)
             if name == "_scene_views" and gone:
                 # …and the succession forgets the rungs the night took: an edge naming a well the
                 # organ no longer holds is a road to nowhere.
@@ -926,6 +873,10 @@ class SensorsMixin:
                 for ck in se:
                     se[ck] = {k: c for k, c in se[ck].items() if k in alive}
             out[name.strip("_")] = {"pruned": len(gone), "left": len(bc._durable_chunks)}
+        t = getattr(self, "_things", None)                      # ядро вещей спит тем же законом
+        if t is not None:
+            gone = t.night()
+            out["things"] = {"pruned": len(gone), "left": t.n_wells}
         return out
 
 
@@ -1642,7 +1593,7 @@ class SensorsMixin:
         # посадками (`see_thing`), и посадка внутри скана — не осмотр, а его член: скан закрывает
         # осмотр сам (`feed_visual_field`). Одиночный взгляд — осмотр из одной посадки, и это не
         # особый случай, а свойство вещи: малая влезает в фовею за раз.
-        seen_concept = None
+        seen_concept, _tk = None, None
         if not getattr(self, "_saccading", False):
             # ⭐⭐⭐⭐ СМОТРЕТЬ И ЗАВОДИТЬ — РАЗНЫЕ АКТЫ, И РАЗНИЦА МЕРЕНА В ВОСЕМНАДЦАТЬ ПУНКТОВ.
             # Одиночный взгляд БЕЗ учителя есть ВОПРОС, а не осмотр: он читает и следа не оставляет.
@@ -1654,14 +1605,13 @@ class SensorsMixin:
             #   Это не выключатель, а тот же контракт, что был у прежнего органа и есть у `see_word`.
             if str(label or "").strip():
                 _l = self.see_thing([_env], label=label)
-                seen_concept = _l.get("name")
-                self.publish_thing(_l.get("key"))
+                seen_concept, _tk = _l.get("name"), _l.get("key")
+                self.publish_thing(_tk, word=label)
             else:
-                _c = self._thing_codes([_env])
-                seen_concept, _s, _at = self._settle_thing(_c)
+                _tk, seen_concept, _s = self._read_thing([_env])
                 # ⊙⊙ И УЗНАННОЕ ТОЖЕ КРУТИТ ШЕСТЕРЁНКУ. Публикуется яма, в которую поле ОСЕЛО, —
                 #    иначе «что это» доходило бы до мышления только когда рядом стоит учитель.
-                self.publish_thing(_at)
+                self.publish_thing(_tk)
         felt = self._felt_context()
         # «стоит ли памяти» — SUBSTRATE-RELATIVE on a stream: the fixed bars (surprise 0.1,
         # |valence| 0.15) were tuned for occasional stills, but a live road keeps motion-surprise
@@ -1736,7 +1686,7 @@ class SensorsMixin:
         s0, s1 = self.CORTICAL_VISUAL_SLOTS
         return {"seen": True, "surprise": round(float(surprise), 3),
                 "evoked_valence": round(evoked_v, 3),
-                "recognised": seen_concept,
+                "recognised": seen_concept, "thing": _tk,
                 "slot_start": s0, "slot_end": s1}
 
     def feed_visual_field(self, frame: "np.ndarray", label: "str | None" = None,
@@ -1932,13 +1882,15 @@ class SensorsMixin:
         #   по ней читается на уровне случайного; с `hold` прибытие и есть нулевая). Мерено 09-06 на
         #   карточках: с унаследованным взглядом в голосе 45…52%, без него — см. `whole_view_probe`.
         _views = [(f.get("features") or {}).get("envelope") for f in fixations[_arr:]]
-        _laid = self.see_thing([v for v in _views if v is not None], label=label)
+        _laid = self.see_thing([v for v in _views if v is not None], label=label,
+                               at=(tuple(fixations[_arr]["act"]) if fixations else None),
+                               extent=(float(fixations[_arr].get("scale") or 0.0) if fixations else 0.0))
         for _n in (_laid.get("names") or []):
             if _n and _n not in scene:
                 scene.append(_n)
         # ⊙⊙⊙⊙ И ВОТ ГДЕ СЦЕПЛЯЮТСЯ ШЕСТЕРЁНКИ: осевшая вещь садится узлом в ОБЩЕЕ ядро, портрет
         # которого кора читает каждый тик через слот ВЕРЫ. Ни одного нового канала — см. `publish_thing`.
-        self.publish_thing(_laid.get("key"))
+        self.publish_thing(_laid.get("key"), word=label)
         # ⭐⭐⭐ МЕСТО ЕСТЬ АКТ (роадмап ④). Адрес вещи есть тот АКТ, которым её увидели, — он уже
         # посчитан саккадой (`fix["act"]`, радианы) и уже лежит в моторном слоте вместе со сведением;
         # второго вычисления не происходит. Прежде сюда шли ПИКСЕЛИ острого кадра (а сетчатка

@@ -305,16 +305,17 @@ def wired(n_read: int = 2) -> dict:
 
     def feats(img):
         return None
+    key_of = {}
     for c in ALPHA:                       # учитель показывает карточку и называет её
         im = rgb(card(c, FONT_A, h))
-        rt.feed_image(im, label=c, features=feats(im))
+        key_of[c] = (rt.feed_image(im, label=c, features=feats(im)) or {}).get("thing")
     hit = tot = 0
     for _ in range(n_read):
         for c in ALPHA:
             im = rgb(card(c, FONT_B, h, dx=rng.uniform(-h * .06, h * .06),
                           dy=rng.uniform(-h * .06, h * .06), scale=rng.uniform(.85, 1.18)))
             r = rt.feed_image(im, features=feats(im))
-            hit += int((r or {}).get("recognised") == c)
+            hit += int((r or {}).get("thing") == key_of[c])       # судится ЯМА: орган звука букв не различает
             tot += 1
     st, en = rt.CORTICAL_MOTOR_SLOTS
     return {"read": hit / max(1, tot), "n": tot,
@@ -362,16 +363,15 @@ def wired_scan(n_read: int = 2) -> dict:
 
     def rgb(a):
         return np.repeat(a[:, :, None], 3, axis=2).astype(np.uint8)
-    for c in ALPHA:
-        rt.feed_image(rgb(card(c, FONT_A, h)), label=c)
+    key_of = {c: (rt.feed_image(rgb(card(c, FONT_A, h)), label=c) or {}).get("thing") for c in ALPHA}
     hit_g = hit_0 = tot = 0
     for _ in range(n_read):
         for c in ALPHA:
             dx, dy = rng.uniform(-CARD * .3, CARD * .3), rng.uniform(-CARD * .3, CARD * .3)
             im = rgb(card(c, FONT_B, h, dx=dx, dy=dy, scale=rng.uniform(.85, 1.18)))
             gz = (dx / (CARD * 0.5), -dy / (CARD * 0.5))
-            hit_g += int((rt.feed_image(im, gaze=gz) or {}).get("recognised") == c)
-            hit_0 += int((rt.feed_image(im) or {}).get("recognised") == c)
+            hit_g += int((rt.feed_image(im, gaze=gz) or {}).get("thing") == key_of[c])   # судится ЯМА
+            hit_0 += int((rt.feed_image(im) or {}).get("thing") == key_of[c])
             tot += 1
     return {"gaze": hit_g / max(1, tot), "straight": hit_0 / max(1, tot), "n": tot}
 
