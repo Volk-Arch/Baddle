@@ -256,15 +256,30 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
           полосу — возвраты в тракте 0.00 → 0.24…0.31/скан (`field_carry_probe` ⓒ, 8 и 3 сида).
         Без метки осмотра: поправка есть завершение того же выбора, а не новый."""
         dx_, dy_, sig0 = settle_landing(prio_, start, _ecc, _alp, _edg)
-        _scale[0] = float(sig0)                      # масштаб запуска — протяжённость того, что нашла клетка
         g_new = (g_from[0] + dx_, g_from[1] + dy_)
+        _prio = None
         for k in range(8 if sig0 > 0.0 else 0):     # учёт сходимости, не физика
             s_land = _eye.look(frames_obj, gaze=g_new)
-            ox, oy, _ = settle_landing(saccade_field(a, sight=s_land), (0.0, 0.0), _ecc, _alp, _edg,
-                                       kernel=sig0)
+            _prio = saccade_field(a, sight=s_land)
+            ox, oy, _ = settle_landing(_prio, (0.0, 0.0), _ecc, _alp, _edg, kernel=sig0)
             if k and float(np.hypot(ox, oy)) < float(_eye.thf):   # цель уже в фовее — тоньше глаз не правит
                 break
             g_new = (g_new[0] + ox, g_new[1] + oy)
+        # ⊙ ПРОТЯЖЁННОСТЬ НАЙДЕННОГО — размах энергии в окне запуска, как глаз видит его с посадки:
+        #   среднеквадратичный радиус ландшафта (мера — якобиан сетки). Не клетка запуска: на 14°
+        #   эксцентриситета она 4…5° при вещи в 6°, и объектный файл вещи вязал к себе осмотры соседней
+        #   фактуры, увозя своё направление с вещи (мерено 09-06: одна яма на вещь держалась 40 кадров,
+        #   на 64-м расщеплялась). Ноль — у унаследованного взгляда, которому нечего было найти.
+        _scale[0] = 0.0
+        if _prio is not None:
+            _cx = _ecc[:, None] * np.cos(_alp)[None, :]
+            _cy = _ecc[:, None] * np.sin(_alp)[None, :]
+            _area = (np.diff(_edg) * _ecc * (2.0 * np.pi / len(_alp)))[:, None] * np.ones((1, len(_alp)))
+            _r2 = _cx ** 2 + _cy ** 2
+            _w = np.clip(np.asarray(_prio, dtype=float), 0.0, None) * _area * np.exp(-_r2 / (2.0 * sig0 * sig0))
+            _t = float(_w.sum())
+            if _t > 1e-12:
+                _scale[0] = float(np.sqrt((_w * _r2).sum() / _t))
         return g_new
 
     _scale = [0.0]                           # масштаб посадки текущей фиксации (0 — унаследованный взгляд)
