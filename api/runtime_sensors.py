@@ -1923,6 +1923,7 @@ class SensorsMixin:
                 "world": _world,         # прожитое КАДРА: шаг мира прямым взглядом — им судится акт (②)
                 "place": place,          # WHICH place this frame is — «я это видел», or a view just laid
                 "fixations": [{"pos": f["pos"], "act": f["act"], "concept": f["concept"],
+                               "scale": f.get("scale"), "launch": f.get("launch"),   # размах найденного · окно запуска, рад
                                "score": round(f["score"], 3),
                                "verge": (f.get("features") or {}).get("verge"),
                                "depth_px": (f.get("features") or {}).get("depth_px"),
