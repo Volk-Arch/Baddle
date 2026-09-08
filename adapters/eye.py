@@ -564,37 +564,6 @@ class Eye:
             self._geom[key] = out
         return out
 
-    def _grid_ecc(self, shape, fov_deg: float, gaze, ecc_cell):
-        """Та же сетка, но эксцентриситет задан ПОКЛЕТОЧНО — (RINGS, SPOKES) радиан.
-
-        ⭐ Нужна ровно затем, чтобы ПЕРЕНОС предсказывался ПЕРЕ-ЧТЕНИЕМ, как и поворот. Поворот
-        точен, потому что глаз читает источник под новыми углами; перенос же, посчитанный
-        пересэмплингом уже снятых мод, МЫЛИТ: проезд 0.87 м при дальности ~20 м есть 4% растяжения,
-        то есть ДОЛЯ КОЛЬЦА, и интерполяция вдоль колец стои́т дороже самого сдвига (мерено:
-        0.9882 против 0.9971 у одного поворота). Здесь то же движение выражается ТЕМ ЖЕ действием,
-        каким живёт весь глаз, — взглядом в другую сторону."""
-        h, w = int(shape[0]), int(shape[1])
-        f = focal_px(fov_deg, w)                     # тем же телом закона, что и `gaze_px`
-        ca, sa = np.cos(self._alpha)[None, :], np.sin(self._alpha)[None, :]
-        cx = (w * 0.5) + f * np.tan(gaze[0] + ecc_cell * ca)
-        cy = (h * 0.5) - f * np.tan(gaze[1] + ecc_cell * sa)
-        return cx, cy
-
-    def carry_look(self, frames, gaze, q, travel: float) -> np.ndarray:
-        """ПРЯМАЯ МОДЕЛЬ ПЕРЕНОСА ПЕРЕ-ЧТЕНИЕМ: моды, какими они станут, когда я проеду `travel`.
-
-        Дырочная камера: точка на направлении θ с обратной дальностью `q` уходит на
-        `tanθ' = tanθ/(1 − t·q)`. Значит содержимое, которое ОКАЖЕТСЯ на клетке θ, лежит СЕЙЧАС на
-        `θ_src = arctan(tanθ·(1 − t·q))` — и глаз просто читает источник там. Ни варпа, ни
-        интерполяции мод: то же действие, что и поворот, только эксцентриситет свой у каждой клетки.
-        ⊙ `q` — в обратных единицах `travel` (обе от тела: проезд и дальность)."""
-        ecc = self.ecc_of()[:, None] + 0.0 * q
-        src = np.arctan(np.tan(ecc) * np.clip(1.0 - float(travel) * q, 0.05, 4.0))
-        cx, cy = self._grid_ecc(frames.shape, frames.fov, gaze, src)
-        _, _, sigma, oct_i, _, indep, _, _ = self._grid(frames.shape, frames.fov, gaze)
-        z, _ = self._gather(frames.grey, cx, cy, sigma, oct_i)
-        return (self._decorrelate(z) * indep[:, None, None]).astype(np.complex64)
-
     def ecc_of(self) -> np.ndarray:
         """Эксцентриситеты колец — они у ТЕЛА и от источника не зависят (довод оставлен для тех,
         кто зовёт по-старому)."""

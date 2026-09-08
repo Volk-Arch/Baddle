@@ -1,12 +1,17 @@
-"""СУДЬЯ ВНУТРЕННЕГО ГЛАЗА — предсказывает ли перенос, держит ли поле, гаснет ли стоячее.
+"""СУДЬЯ ВНУТРЕННЕГО ГЛАЗА — предсказывает ли перенос, держит ли поле, гаснет ли стоячее,
+переносится ли ХОД ВПЕРЁД и читается ли ПОВОРОТ.
 
 ⚠ ПРЕ-РЕГИСТРАЦИЯ. Четыре вопроса, у каждого соперник, который МОЖЕТ выиграть.
 
   ⓐ ПЕРЕНОС ПРЕДСКАЗЫВАЕТ?  На записи мир ЕДЕТ, а собственного акта у глаза нет — это ровно
-      «ты просто едешь в поезде». Сдвиг читается из биения. Соперники честны:
+      «ты просто едешь в поезде». Судится ТО, ЧЕМ ЖИВЁТ ШАГ: собственное чтение органа (`motion` —
+      поворот лестницей полос ⊕ радиальный ход на клетку, оба ОСТАТКОМ против предсказания).
+      Соперники честны:
+        · ПОВОРОТ ОДНИМ ЧТЕНИЕМ против голого поля — орган до 09-08 (`flow` без лестницы, без хода вперёд)
         · сдвиг НУЛЕВОЙ           — поле просто стои́т
-        · сдвиг СЛУЧАЙНЫЙ той же величины — ловит «выигрывает любой сдвиг, а не этот»
-      БАР: если перенос работает, неожиданность при читанном сдвиге МЕНЬШЕ обоих.
+        · сдвиг СЛУЧАЙНЫЙ той же величины, радиальный ход ПЕРЕМЕШАН по клеткам — ловит
+          «выигрывает любой сдвиг, а не этот»
+      БАР: неожиданность у собственного чтения МЕНЬШЕ всех трёх (прежний орган: 0.0964 на этих кадрах).
 
   ⓑ ПОЛЕ ДЕРЖИТ?  Доля объяснённого против ПЕРЕМЕШАННОГО поля (клетки переставлены).
       БАР: объяснённое у настоящего поля БОЛЬШЕ.
@@ -16,8 +21,21 @@
       долю кольца — обязана ВЕРНУТЬСЯ. Если не падает, «объяснённое не восходит» не работает;
       если не возвращается — микро-ход в этом органе ничего не значит, и закон ⓸ неверен.
 
+  ⓓ ХОД ВПЕРЁД ПЕРЕНОСИТСЯ, ПОВОРОТ ЧИТАЕТСЯ? (роадмап ③bis) Прямая 300…340 (7 м/с, поворот 0.04°/кадр)
+      против поворота 520…560 (3 м/с, 1.8°/кадр); поле идёт своим путём в каждой из трёх форм —
+      орган · поворот одним чтением · нулевой сдвиг. Три чтения:
+        · неожиданность по полосам: у органа НИЖЕ обоих соперников на обоих окнах; на прямой обязана
+          упасть ПЕРИФЕРИЯ (там течёт ход вперёд), на повороте — окрестность и периферия;
+        · поворот против ПОЗЫ ТЕЛА (yaw ⊕ pitch записи — истина мира в °, судья единицы, не органа):
+          медиана ошибки у лестницы НИЖЕ одного чтения; на повороте — ниже полосы фовеи (1.44°);
+        · УХОДЯЩИЕ клетки — где поле УСТУПИЛО ЦЕЛИКОМ: необъяснённая доля клетки `μ` выше середины
+          (`HALF_SATURATED`, величина самого шага): у органа доля НИЖЕ, чем у одного чтения, на обоих.
+          ⊗ Две меры отвергнуты как слепые по построению: «дальше 2× медианы» (08-30) — статистика
+          ФОРМЫ распределения (35.3% = 34.3%); «остаточный сдвиг на клетку больше σ» (09-08) — чтение
+          фазы само ограничено ±σ, и доля выходит 0.2…2% при любой модели.
+
   ⊙ Поле здесь — В СИСТЕМЕ ГОЛОВЫ (09-03): его кормит только прямой взгляд, переносит только ход
-      мира, и все три вопроса спрашиваются ровно на нём. Что поле даёт ФИКСАЦИИ при её взгляде и
+      мира, и все вопросы спрашиваются ровно на нём. Что поле даёт ФИКСАЦИИ при её взгляде и
       переживает ли оно саккаду — судит `field_carry_probe`.
 
 Запуск: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/inner_eye_probe.py
@@ -34,16 +52,15 @@ os.environ.setdefault("BADDLE_VISION_DEVICE", "cpu")
 
 import numpy as np                                                        # noqa: E402
 
-from adapters.eye import Eye                                              # noqa: E402
+from adapters.eye import Eye, _BAND_EDGES                                 # noqa: E402
 from adapters.inner_eye import InnerEye                                   # noqa: E402
-from utils.recording import Recording                                     # noqa: E402
+from core.suppression_posterior import HALF_SATURATED                     # noqa: E402
+from utils.recording import Recording, POSE_COLS                          # noqa: E402
 
 START, N_STEP = 300, 40
-
-
-def cos(a, b):
-    na, nb = np.linalg.norm(a), np.linalg.norm(b)
-    return float(a @ b / (na * nb)) if na > 1e-9 and nb > 1e-9 else 0.0
+TURN_START = 520
+BANDS = (("фовея", _BAND_EDGES[0], _BAND_EDGES[1]), ("окрест", _BAND_EDGES[1], _BAND_EDGES[2]),
+         ("перифер", _BAND_EDGES[2], _BAND_EDGES[3]))
 
 
 def sights(rec, eye, i0, n):
@@ -57,6 +74,59 @@ def sights(rec, eye, i0, n):
     return out
 
 
+def body_shift(rec, i):
+    """СДВИГ СОДЕРЖИМОГО ПО ПОЗЕ ТЕЛА за кадр i → i+1 (рад): голова повернулась — мир уехал навстречу."""
+    ci = {c: k for k, c in enumerate(POSE_COLS)}
+    yaw = np.unwrap(np.radians(rec.poses[:, ci["yaw"]]))
+    pitch = np.unwrap(np.radians(rec.poses[:, ci["pitch"]]))
+    return (-(yaw[i + 1] - yaw[i]), -(pitch[i + 1] - pitch[i]))
+
+
+def absorb(fld, s, P):
+    """Шаг поля с ДАННЫМ предсказанием — то же впитывание, что у `step`, для соперников."""
+    r = fld._residual(s, P)
+    fld.V = r["A"]
+    fld.n += 1
+    fld._mu0 = r["mu"]
+    return r
+
+
+def by_band(z, P, seen):
+    raw = np.abs(z - P)
+    out = [float(raw[seen].mean())]
+    for _n, a, b in BANDS:
+        m = seen.copy(); m[:a] = False; m[b:] = False
+        out.append(float(raw[m].mean()) if m.any() else np.nan)
+    return out
+
+
+def walk(rec, eye, S, i0, mode):
+    """Поле идёт своим путём в одной из трёх форм; наружу по кадрам: |z−P| по полосам, ошибка
+    поворота против позы, доля уходящих клеток, доля необъяснённой энергии."""
+    fld = InnerEye(eye)
+    rows, rot_err, away, frac = [], [], [], []
+    for k, s in enumerate(S):
+        z = np.asarray(s.z).astype(np.complex64)
+        seen = np.asarray(s.seen, dtype=bool)
+        if not fld.n:
+            fld.step(s)
+            continue
+        if mode == "орган":
+            rot, delta, _c = fld.motion(z)
+        elif mode == "одно чтение":
+            rot, delta = fld.flow(z)[0], None
+        else:
+            rot, delta = (0.0, 0.0), None
+        P = fld._transport(fld.V, rot, delta)
+        rows.append(by_band(z, P, seen))
+        truth = body_shift(rec, i0 + k - 1)
+        rot_err.append(np.degrees(np.hypot(rot[0] - truth[0], rot[1] - truth[1])))
+        r = fld.step(s) if mode == "орган" else absorb(fld, s, P)
+        frac.append(r["surprise"])
+        away.append(float((seen & (fld._mu0 > HALF_SATURATED)).sum()) / float(seen.sum()))
+    return np.nanmean(rows, axis=0), float(np.median(rot_err)), float(np.median(away)), float(np.mean(frac))
+
+
 def main():
     rec, eye = Recording("carla_full"), Eye()
     rng = np.random.default_rng(11)
@@ -64,33 +134,33 @@ def main():
     print(f"запись carla_full, кадры {START}…{START + N_STEP - 1}: мир ЕДЕТ, "
           f"собственного акта у глаза НЕТ — поезд\n")
 
-    # ── ⓐ перенос против нулевого и случайного сдвига ────────────────────────
-    got, zero, rand, shifts = [], [], [], []
+    # ── ⓐ собственное чтение против одного чтения, нулевого и случайного ─────────
+    own, single, zero, rand, shifts = [], [], [], [], []
     fld = InnerEye(eye)
-    for k, s in enumerate(S):
+    for s in S:
         z = np.asarray(s.z).astype(np.complex64)
         seen = np.asarray(s.seen, dtype=bool)
         if fld.n:
-            d, _c = fld.flow(z)
-            mag = float(np.hypot(*d))
+            rot, delta, _c = fld.motion(z)
+            d1, _ = fld.flow(z)
+            mag = float(np.hypot(*rot))
             ang = float(rng.uniform(0, 2 * np.pi))
-            for tag, dd, acc in (("flow", d, got), ("zero", (0.0, 0.0), zero),
-                                 ("rand", (mag * np.cos(ang), mag * np.sin(ang)), rand)):
-                # ⊙⊙ СПРАШИВАЕТСЯ ТО, ЧЕМ ЖИВЁТ ШАГ. С 08-31 `predict` разведён надвое: публичный
-                #    отдаёт ДОСТРОЕННОЕ поле (его читает саккадный ландшафт, и ему полезно, чтобы
-                #    соседи спорили), а шаг берёт ГОЛЫЙ перенос. Здесь судится перенос, значит и
-                #    спрашивать надо голый — иначе прибор мерил бы чужого потребителя.
-                P = fld._transport(fld.V, dd)
+            dsh = rng.permutation(delta.ravel()).reshape(delta.shape)
+            for acc, P in ((own, fld._transport(fld.V, rot, delta)),
+                           (single, fld._transport(fld.V, d1)),
+                           (zero, np.zeros_like(fld.V)),
+                           (rand, fld._transport(fld.V, (mag * np.cos(ang), mag * np.sin(ang)), dsh))):
                 acc.append(float(np.abs(z - P)[seen].mean()))
-            shifts.append(np.degrees(np.hypot(*d)))
-        fld.step(s)                                    # шаг идёт СВОИМ путём: сдвиг из биения
+            shifts.append(np.degrees(mag))
+        fld.step(s)                                    # шаг идёт СВОИМ путём
     print("ⓐ ПЕРЕНОС — средняя неожиданность (меньше = предсказано лучше)")
-    print(f"     сдвиг ИЗ БИЕНИЯ   {np.mean(got):.4f}")
-    print(f"     сдвиг НУЛЕВОЙ     {np.mean(zero):.4f}   (поле просто стои́т)")
-    print(f"     сдвиг СЛУЧАЙНЫЙ   {np.mean(rand):.4f}   (той же величины)")
-    print(f"     читанный сдвиг: медиана {np.median(shifts):.3f}°, "
+    print(f"     СОБСТВЕННОЕ чтение  {np.mean(own):.4f}   (поворот лестницей ⊕ ход вперёд на клетку)")
+    print(f"     поворот ОДНИМ чтением {np.mean(single):.4f}   (орган до 09-08)")
+    print(f"     сдвиг НУЛЕВОЙ       {np.mean(zero):.4f}   (поле просто стои́т)")
+    print(f"     сдвиг СЛУЧАЙНЫЙ     {np.mean(rand):.4f}   (той же величины, ход вперёд перемешан)")
+    print(f"     читанный поворот: медиана {np.median(shifts):.3f}°, "
           f"кольцо фовеи {np.degrees(eye.thf):.2f}°")
-    ok_a = np.mean(got) < min(np.mean(zero), np.mean(rand))
+    ok_a = np.mean(own) < min(np.mean(single), np.mean(zero), np.mean(rand))
     print(f"  ⇒ {'ПЕРЕНОС ПРЕДСКАЗЫВАЕТ' if ok_a else '⊗ перенос не выигрывает'}\n")
 
     # ── ⓑ поле против перемешанного ──────────────────────────────────────────
@@ -100,8 +170,8 @@ def main():
         z = np.asarray(s.z).astype(np.complex64)
         seen = np.asarray(s.seen, dtype=bool)
         if fld.n:
-            d, _ = fld.flow(z)
-            P = fld._transport(fld.V, d)              # ⊙ та же причина, что у ⓐ: судится ШАГ
+            rot, delta, _c = fld.motion(z)
+            P = fld._transport(fld.V, rot, delta)         # ⊙ судится ШАГ — то, чем он живёт
             flat = P.reshape(-1, P.shape[2])
             Ps = flat[rng.permutation(flat.shape[0])].reshape(P.shape)
             real.append(float(np.abs(z - P)[seen].mean()))
@@ -140,9 +210,33 @@ def main():
     print(f"  ⇒ {'ГАСНЕТ' if faded else '⊗ НЕ ГАСНЕТ'} · "
           f"{'МИКРО-ХОД ВОЗВРАЩАЕТ' if revived else '⊗ микро-ход ничего не возвращает'}\n")
 
-    # ⊗ ⓓ «личность со стоячего» снята 09-03 вместе с `InnerEye.env`: чтение без потребителя в
-    #   тракте (личность живёт у ФИКСАЦИИ и на этаже вещи), а его число (+0.0349 против +0.0336)
-    #   не решало ничего. Что поле даёт фиксации при её взгляде — судит `field_carry_probe`.
+    # ── ⓓ ход вперёд и поворот — прямая против поворота, поле идёт своим путём ──
+    print("ⓓ ХОД ВПЕРЁД ПЕРЕНОСИТСЯ, ПОВОРОТ ЧИТАЕТСЯ? — |z−P| по полосам · ошибка поворота против "
+          "позы тела · уходящие клетки (поле уступило целиком, μ > ½) · доля необъяснённой энергии")
+    verdicts = []
+    for i0, tag in ((START, "ПРЯМАЯ"), (TURN_START, "ПОВОРОТ")):
+        SS = S if i0 == START else sights(rec, eye, i0, N_STEP)
+        ci = {c: k for k, c in enumerate(POSE_COLS)}
+        yaw = np.unwrap(np.radians(rec.poses[i0:i0 + N_STEP, ci["yaw"]]))
+        v = float(rec.poses[i0:i0 + N_STEP, ci["speed"]].mean())
+        print(f"   {tag} {i0}…{i0 + N_STEP - 1}: {v:.1f} м/с, |Δyaw| {np.degrees(np.abs(np.diff(yaw))).mean():.2f}°/кадр")
+        print(f"     {'форма':<14}{'всё':>8}{'фовея':>8}{'окрест':>8}{'перифер':>9}{'поворот':>10}{'уходящих':>10}{'доля':>7}")
+        got = {}
+        for mode in ("орган", "одно чтение", "нулевой"):
+            bands, rerr, aw, fr_ = walk(rec, eye, SS, i0, mode)
+            got[mode] = (bands, rerr, aw, fr_)
+            print(f"     {mode:<14}" + "".join(f"{b:>8.4f}" for b in bands[:3]) + f"{bands[3]:>9.4f}"
+                  + f"{rerr:>9.3f}°{100 * aw:>9.1f}%{fr_:>7.2f}")
+        o, s1, z0 = got["орган"], got["одно чтение"], got["нулевой"]
+        better = o[0][0] < min(s1[0][0], z0[0][0])
+        per = o[0][3] < min(s1[0][3], z0[0][3])
+        rot_ok = o[1] < s1[1] and (tag == "ПРЯМАЯ" or o[1] < np.degrees(eye.thf) * 2)
+        away_ok = o[2] < s1[2]
+        verdicts.append(better and per and rot_ok and away_ok)
+        print(f"     ⇒ неожиданность {'НИЖЕ обоих' if better else '⊗ не ниже'} · периферия "
+              f"{'НИЖЕ' if per else '⊗ не ниже'} · поворот {'ЧИТАЕТСЯ' if rot_ok else '⊗ не читается'} · "
+              f"уходящих {'МЕНЬШЕ' if away_ok else '⊗ не меньше'}")
+    print(f"  ⇒ {'ХОД ВПЕРЁД ПЕРЕНОСИТСЯ' if all(verdicts) else '⊗ ход вперёд не переносится'}\n")
 
 
 if __name__ == "__main__":

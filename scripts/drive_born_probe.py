@@ -34,13 +34,9 @@ import numpy as np                                                        # noqa
 
 from adapters.eye import Eye                                              # noqa: E402
 from adapters.vestibular import encode as vest_encode                     # noqa: E402
-from core.belief_core import BeliefCore                                   # noqa: E402
-from adapters.eye import slot_phases as slot_of                        # noqa: E402
 from utils.recording import POSE_COLS, FRAME_DT                           # noqa: E402
 
 REC = "media/carla_full"
-N_UNITS = 64
-TWO_PI = 2 * np.pi
 
 
 def lived_act(P):
@@ -104,64 +100,6 @@ def _r2(X, y, folds: int = 4, ridge: float = 1e-3):
     return 1.0 - num / max(den, 1e-12)
 
 
-def forward_model():
-    """③ ПРЯМАЯ МОДЕЛЬ: поворот ⊕ перенос. Что предсказуемо, что нет и ПОЧЕМУ.
-
-    Поворот кузова есть сдвиг взгляда: чтобы узнать, что окажется на клетке θ, надо прочесть
-    источник на θ+Δψ. Перенос — то же ПЕРЕ-ЧТЕНИЕ, но эксцентриситет свой у каждой клетки:
-    `θ_src = arctan(tanθ·(1 − t·q))`, где `q` берётся из БИЕНИЯ. Ни варпа, ни интерполяции мод.
-
-    ⚠⚠ ЗНАК ПОВОРОТА — СОГЛАШЕНИЕ ИСТОЧНИКА, И Я НА НЁМ ОШИБСЯ. Первый прогон дал «руль тем же
-    механизмом не предсказывается» (0.9651 против 0.9742) — это была МОЯ ошибка знака, а не физика:
-    с верным знаком поворот предсказывает почти точно."""
-    from adapters.eye import Eye
-    from core.phase_memory import phase_proximity
-    L = np.load(f"{REC}/frames.npy", mmap_mode="r")
-    R = np.load(f"{REC}/frames_right.npy", mmap_mode="r")
-    P = np.load(f"{REC}/poses.npy")
-    ci = {c: i for i, c in enumerate(POSE_COLS)}
-    yaw = np.unwrap(np.radians(P[:, ci["yaw"]]))
-    v = P[:, ci["speed"]]
-    d_yaw = np.diff(yaw)
-    eye = Eye()
-    base = 0.12                       # разнос глаз захвата, м — из закона источника
-    rng = np.random.default_rng(9)
-    sh = v[rng.permutation(len(v))]
-    out = {"без предсказания": [], "ПОВОРОТ": [], "поворот ⊕ ПЕРЕНОС": [], "перенос ПЕРЕМЕШАН": []}
-    near = {"поворот": [], "⊕перенос": []}
-    tq_all = []
-    for i in range(5, 400, 3):
-        fr0 = eye.frames(np.asarray(L[i]), np.asarray(R[i]))
-        fr1 = eye.frames(np.asarray(L[i + 1]))
-        got, _ = eye.look(fr1).slot
-        now, _ = eye.look(fr0).slot
-        s0 = eye.look(fr0)
-        g = (d_yaw[i], 0.0)
-        p_rot, _ = eye.look(fr0, gaze=g).slot
-        q = np.where(np.isfinite(s0.disparity),
-                     s0.disparity / max(s0.focal_px * base, 1e-9), 0.0)
-        t = float(v[i]) * FRAME_DT
-        p_full, _ = slot_of(eye.carry_look(fr0, g, q, t))
-        p_sh, _ = slot_of(eye.carry_look(fr0, g, q, float(sh[i]) * FRAME_DT))
-        out["без предсказания"].append(float(phase_proximity(got, now)))
-        out["ПОВОРОТ"].append(float(phase_proximity(got, p_rot)))
-        out["поворот ⊕ ПЕРЕНОС"].append(float(phase_proximity(got, p_full)))
-        out["перенос ПЕРЕМЕШАН"].append(float(phase_proximity(got, p_sh)))
-        tq = np.abs(t * q)
-        tq_all.append(float(np.median(tq[tq > 0])) if np.any(tq > 0) else 0.0)
-        m = (tq > 0.10)[:, :, None] * np.ones((1, 1, s0.z.shape[2]), bool)
-        if m.sum() > 20:
-            gz, rz = np.abs(eye.look(fr1).z), np.abs(eye.look(fr0, gaze=g).z)
-            fz = np.abs(eye.carry_look(fr0, g, q, t))
-
-            def c(x, y):
-                x, y = x[m].ravel(), y[m].ravel()
-                return float(x @ y / (np.linalg.norm(x) * np.linalg.norm(y) + 1e-12))
-            near["поворот"].append(c(gz, rz))
-            near["⊕перенос"].append(c(gz, fz))
-    return out, near, float(np.median(tq_all))
-
-
 def main():
     vis, vest, act = states()
     n = len(vis)
@@ -187,23 +125,6 @@ def main():
     print(f"{'из чего предсказано':<34}{'R² вне обучения':>18}")
     for lbl, X in rows:
         print(f"  {lbl:<32}{_r2(np.asarray(X, float), y):>18.4f}")
-    print("-" * 82)
-    o, near, tq = forward_model()
-    print("③ ПРЯМАЯ МОДЕЛЬ — близость слота к настоящему следующему кадру")
-    for k, vv in o.items():
-        a = np.asarray(vv)
-        print(f"  {k:<28}{a.mean():>9.4f} ±{a.std():.3f}   остаток {1 - a.mean():.4f}")
-    print(f"  ⇒ ПОВОРОТ предсказывается почти точно: остаток падает впятеро. ⚠ Первый прогон дал")
-    print(f"    обратное — это была МОЯ ошибка ЗНАКА, а не физика.")
-    if near["поворот"]:
-        a, b = np.mean(near["поворот"]), np.mean(near["⊕перенос"])
-        print(f"  ⊗ ПЕРЕНОС бита не даёт: медиана t·q = {tq:.4f} — ДВА ПРОЦЕНТА растяжения при шаге")
-        print(f"    кольца 40%, то есть одна двадцатая кольца, ниже разрешения самой сетчатки.")
-        print(f"    И на БЛИЗКИХ клетках (t·q>0.10), где он обязан бы выигрывать, он проигрывает:")
-        print(f"    {a:.4f} → {b:.4f} ({b - a:+.4f}) — потому что там БИЕНИЕ ЗАВОРАЧИВАЕТСЯ:")
-        print(f"    однозначность ровно ±σ клетки, и близкое даёт диспаритет больше неё.")
-        print(f"  ⇒ ЦЕПЬ ЗАМКНУТА И ПЕРВОЕ ЗВЕНО НАЗВАНО: СВЕДЕНИЕ (развернуть биение) → надёжная q")
-        print(f"    → член переноса → прямая модель тела → руль из поля. Строить надо СВЕДЕНИЕ.")
     print("=" * 82)
 
 

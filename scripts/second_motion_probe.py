@@ -31,11 +31,13 @@
                          СЛОВОМ, и это слабое место чтения — оно проверяет не «что есть вещь», а
                          «не артефакт ли уход»; вердикт рамки на нём НЕ строится.
 
-⚠⚠ И ОДНО ОГРАНИЧЕНИЕ НАЗВАНО ДО ПРОГОНА. Перенос у поля — ПОВОРОТ: `inner_eye` сам пишет, что ход
-вперёд при нынешнем разрешении бита не даёт (медиана t·q = 0.0203), а поворот предсказывает почти
-точно (остаток 0.0168 → 0.0106). У хода вперёд поток РАДИАЛЕН, и однородным Δ он не описывается
-вовсе — значит на прямой «остаток» будет полон не вещами, а неописанным расширением. Поэтому кадры
-разделены по СОБСТВЕННОМУ ПОВОРОТУ кузова (из поз записи), и оба случая читаются порознь.
+⚠⚠ И ОДНО ОГРАНИЧЕНИЕ НАЗВАНО ДО ПРОГОНА — И СНЯТО 09-08. Перенос у поля был ПОВОРОТОМ: у хода вперёд
+поток РАДИАЛЕН, однородным Δ не описывается, и на прямой «остаток» был полон не вещами, а неописанным
+расширением (мерено 08-30: уходящих 35.3% на повороте = 34.3% на прямой). С 09-08 опора — ход мира,
+как его читает орган (поворот лестницей ⊕ радиальный ход на клетку, `InnerEye.motion`, роадмап ③bis
+закрыт); кадры по-прежнему разделены по СОБСТВЕННОМУ ПОВОРОТУ кузова (из поз записи), и оба случая
+читаются порознь. ⚠ Мера ⓑ «дальше 2× медианы» — статистика формы распределения, слепа по построению
+(`inner_eye_probe` ⓓ судит уход величиной шага, μ > ½).
 
 Запуск: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/second_motion_probe.py
         SMP_PAIRS=120 — сколько пар кадров взять
@@ -68,9 +70,9 @@ def cell_shift(fld: InnerEye, z) -> tuple:
     """Δ НА КАЖДУЮ КЛЕТКУ — тот же взвешенный МНК, что у `flow`, но без свёртки по полю."""
     b = np.asarray(z) * np.conj(fld.V)
     amp, ph = np.abs(b), np.angle(b)
-    k = (np.pi / np.maximum(fld._width, 1e-9))[:, None, None]
+    k = fld._k()[:, None, None]                                  # несущая клетки — π/σ, как у органа (09-02)
     a1 = np.broadcast_to(k * np.cos(fld._theta), b.shape)
-    a2 = np.broadcast_to(k * np.sin(fld._theta), b.shape)
+    a2 = np.broadcast_to(-k * np.sin(fld._theta), b.shape)      # знак по y — закон `flow`, поле считает y вверх
     s11 = (amp * a1 * a1).sum(2); s12 = (amp * a1 * a2).sum(2); s22 = (amp * a2 * a2).sum(2)
     t1 = (amp * a1 * ph).sum(2); t2 = (amp * a2 * ph).sum(2)
     det = s11 * s22 - s12 * s12
@@ -108,13 +110,18 @@ def main() -> int:
         s0 = eye.look(np.asarray(F[i]), fov_deg=FOV)
         fld.step(s0, turn=(0.0, 0.0))
         s1 = eye.look(np.asarray(F[i + 1]), fov_deg=FOV)
-        gdx, gdy = fld.flow(np.asarray(s1.z))[0]            # ОДИН глобальный Δ, как в тракте
+        # ⊙ С 09-08 опора — ход мира, КАК ЕГО ЧИТАЕТ ОРГАН: поворот лестницей ⊕ радиальный ход на
+        #   клетку (③bis). Прежде опорой был один глобальный Δ, и «уход» мерил непригодность модели
+        #   (35.3% на повороте = 34.3% на прямой), а не второе движение.
+        rot, rdelta, _c = fld.motion(np.asarray(s1.z))
+        gdx = rot[0] + rdelta * np.cos(fld._alpha)[None, :]
+        gdy = rot[1] + rdelta * np.sin(fld._alpha)[None, :]
         dx, dy, w = cell_shift(fld, np.asarray(s1.z))
         seen = np.asarray(s1.seen, dtype=bool) & np.isfinite(dx) & np.isfinite(dy)
         if seen.sum() < 50:
             continue
         fld_of[i] = fld
-        rows["поворот" if turn[i] >= bar else "прямая"].append((dx, dy, w, seen, gdx, gdy, i))
+        rows["поворот" if turn[i] >= bar else "прямая"].append((dx, dy, w, seen, gdx, gdy, i, rot, rdelta))
 
     ecc = np.asarray(eye.ecc_of(), dtype=float)
     alp = np.asarray(eye._alpha, dtype=float)
@@ -128,7 +135,7 @@ def main() -> int:
             continue
         nb, ctl, rnd, away = [], [], [], []
         n_far_mov = n_far = n_all_mov = n_all = 0
-        for dx, dy, w, seen, gdx, gdy, i in batch:
+        for dx, dy, w, seen, gdx, gdy, i, rot, rdelta in batch:
             R, Sp = dx.shape
             m = seen
             # ⓐ СОСЕДИ — та же клетка и следующая спица (сетчатка замкнута по кругу)
@@ -150,7 +157,7 @@ def main() -> int:
             away.append(float(far.sum()) / float(m.sum()))
             # ⊙ КОНТРОЛЬ: то же поле, перенесённое ИЗВЕСТНЫМ Δ — движение ровно одно, перекрытие
             #   рецептивных полей то же. Чем реальная пара его превысит, то и есть второе движение.
-            cdx, cdy, _cw = cell_shift(fld_of[i], np.asarray(fld_of[i]._transport(fld_of[i].V, (gdx, gdy))))
+            cdx, cdy, _cw = cell_shift(fld_of[i], np.asarray(fld_of[i]._transport(fld_of[i].V, rot, rdelta)))
             cm = m & np.isfinite(cdx) & np.isfinite(cdy)
             cm2 = cm & np.roll(cm, -1, axis=1)
             if cm2.any():
@@ -177,7 +184,8 @@ def main() -> int:
         print(f"     ⇒ второе движение: "
               f"{'ДА' if _nb > 1.5 * _ct else '⊗ НЕТ — соседей объясняет перекрытие полей'}"
               f"   живое/контроль {_nb / max(_ct, 1e-9):.2f} · потолок/контроль {_rd / max(_ct, 1e-9):.2f}")
-        print(f"  ⓑ клеток, УХОДЯЩИХ от глобального Δ   {100 * np.median(away):.1f}%")
+        print(f"  ⓑ клеток, УХОДЯЩИХ от хода мира по органу {100 * np.median(away):.1f}%   "
+              f"⚠ мера формы (2× медианы) — слепа, см. `inner_eye_probe` ⓓ")
         if n_far and n_all:
             _p, _q = n_far_mov / n_far, n_all_mov / n_all
             print(f"  ⓒ P(подвижное | ушла) {100 * _p:.2f}%  против  P(подвижное | видна) "

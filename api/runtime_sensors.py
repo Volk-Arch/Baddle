@@ -301,7 +301,7 @@ class SensorsMixin:
                              "act_residual": w.get("act_residual")}
         t = getattr(self, "_things", None)                      # объектные файлы едут с миром и гаснут его остатком
         if t is not None:
-            t.step(self._inner_world["shift"], self._inner_field().unexplained_at)
+            t.step(self._inner_field().shift_at, self._inner_field().unexplained_at)
         return self._inner_world
 
     def _visual_features(self, image, gaze=(0.0, 0.0), right=None, wide=None) -> dict:

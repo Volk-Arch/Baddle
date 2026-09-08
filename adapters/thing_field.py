@@ -79,13 +79,16 @@ class ThingField:
         return np.unique(self.well) if self.n else np.zeros(0, dtype=np.int64)
 
     # ── ⓷ шаг мира: объектные файлы едут с миром и гаснут его остатком ─────────────────
-    def step(self, shift, mu_of) -> None:
-        """`shift` — сдвиг содержимого за кадр (рад), тот же, что у стоячего поля; `mu_of(dirs)` —
-        доля необъяснённого мира в направлениях (k × 2) → (k,), от того же шага поля."""
+    def step(self, shift_of, mu_of) -> None:
+        """`shift_of(dirs)` — ход мира за кадр в направлениях (k × 2) → (k × 2), рад: тот же, что у
+        стоячего поля (поворот ⊕ радиальный ход клетки, держащей направление, — ход вперёд везёт
+        файлы по спицам, ближние быстрее); `mu_of(dirs)` — доля необъяснённого мира в направлениях
+        (k × 2) → (k,), от того же шага поля."""
         if self.where.shape[0] == 0:
             return
-        self.where[:, 0] += float(shift[0])
-        self.where[:, 1] += float(shift[1])
+        fin = np.isfinite(self.where).all(axis=1)
+        if fin.any():
+            self.where[fin] += np.asarray(shift_of(self.where[fin]), dtype=float).reshape(-1, 2)
         live = self.trace > 0.0
         if live.any():
             mu = np.clip(np.asarray(mu_of(self.where[live]), dtype=float), 0.0, 1.0)
