@@ -90,7 +90,7 @@ def main():
     for i in range(len(frames)):
         _cur[0] = i
         if int(lap[i]) == held and not addr_frozen:
-            for v in list(rt._scene_views._durable_chunks):
+            for v in [f"p{w}" for w in rt._places_core().alive()]:
                 a = rt._place_address(v)
                 if a is not None:
                     addr_frozen[v] = a

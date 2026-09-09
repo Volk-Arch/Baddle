@@ -33,6 +33,21 @@ import numpy as np  # noqa: E402
 _WHICH = (sys.argv[1] if len(sys.argv) > 1 else "drive").strip().lower()
 DATA = os.path.join(_ROOT, "media",
                     "carla_route" if _WHICH.startswith("r") else "carla_full")
+_ODO = None
+
+
+def _pos(i):
+    """Положение тела по его же датчикам (одометрия записи: спидометр ⊕ компас) — файл места."""
+    global _ODO
+    if _ODO is None:
+        try:
+            from utils.recording import Recording
+            _ODO = Recording(os.path.basename(DATA)).odometry()
+        except Exception:
+            _ODO = False
+    if _ODO is False or _ODO is None or i >= len(_ODO):
+        return None
+    return tuple(float(v) for v in _ODO[i])
 
 
 def _superpose(vs):
@@ -69,7 +84,7 @@ def main():
             if env is None:
                 continue
             try:
-                seen.append((_cur[0], v, rt.vision_concepts._bc._project(env)))
+                seen.append((_cur[0], v, rt._place_proj()._project(env)))   # тот же проектор, что у эпизода (`_lay_episodes`); `vision_concepts` снесён
             except Exception:
                 pass
 
@@ -78,11 +93,11 @@ def main():
     for i in range(len(frames)):
         _cur[0] = int(lap[i])
         if int(lap[i]) == held and not gallery:
-            for v in list(rt._scene_views._durable_chunks):
+            for v in [f"p{w}" for w in rt._places_core().alive()]:
                 a = rt._place_address(v)
                 if a is not None:
                     gallery[v] = a
-        rt.feed_visual_field(np.asarray(frames[i], dtype=float))
+        rt.feed_visual_field(np.asarray(frames[i], dtype=float), pos=_pos(i))
 
     by_view: dict = {}
     for lp, v, p in seen:

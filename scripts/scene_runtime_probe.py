@@ -27,11 +27,44 @@ from api.runtime_sensors import SensorsMixin  # noqa: E402
 DATA = os.path.join(_ROOT, "media", "carla_route")
 NEAR_M = 10.0
 
+_ODO = None
+
+
+def _pos(i):
+    """Положение тела по его же датчикам (одометрия записи: спидометр ⊕ гироскоп) — файл места."""
+    global _ODO
+    if _ODO is None:
+        try:
+            from utils.recording import Recording
+            _ODO = Recording(os.path.basename(DATA)).odometry()
+        except Exception:
+            _ODO = False
+    if _ODO is False or _ODO is None or i >= len(_ODO):
+        return None
+    return tuple(float(v) for v in _ODO[i])
+
+
 
 class _Eye:
     """Just the organs `see_place` reaches for — the production method, bound to production adapters."""
     see_place = SensorsMixin.see_place
-    _lay_stretch = SensorsMixin._lay_stretch   # the rung above a place — stretches of road
+    # ⊙ этаж места 09-09: яма из раскладок с файлом в одометрии тела; событие кадра — у шага мира
+    _places_core = SensorsMixin._places_core
+    _place_proj = SensorsMixin._place_proj
+    _place_index = SensorsMixin._place_index
+    _place_phases = SensorsMixin._place_phases
+    _place_publish = SensorsMixin._place_publish
+    _world_step = SensorsMixin._world_step
+    _inner_field = SensorsMixin._inner_field
+    _eye_frame = SensorsMixin._eye_frame
+
+    def __init__(self):
+        from core.belief_core import BeliefCore as _BC
+
+        class _Sub:
+            pass
+        self.substrate = _Sub()                  # общее ядро — сюда садятся узлы мест и рёбра «что за чем»
+        self.substrate.belief_core = _BC()
     _scene_layout = SensorsMixin._scene_layout
 
 
@@ -49,7 +82,7 @@ def main():
 
     laid, seen = {}, []
     for i in range(len(frames)):
-        r = eye.see_place(np.asarray(frames[i], dtype=float))
+        r = eye.see_place(np.asarray(frames[i], dtype=float), pos=_pos(i))
         v = r.get("view")
         if v is None:
             continue

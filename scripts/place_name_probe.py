@@ -53,6 +53,23 @@ DATA = os.path.join(_ROOT, "media",
 from process.saccade import fovea_radius       # НЕ копия: тот же радиус, что у живого скана
 N_FIX, SEED = 3, 7
 
+_ODO = None
+
+
+def _pos(i):
+    """Положение тела по его же датчикам (одометрия записи: спидометр ⊕ гироскоп) — файл места."""
+    global _ODO
+    if _ODO is None:
+        try:
+            from utils.recording import Recording
+            _ODO = Recording(os.path.basename(DATA)).odometry()
+        except Exception:
+            _ODO = False
+    if _ODO is False or _ODO is None or i >= len(_ODO):
+        return None
+    return tuple(float(v) for v in _ODO[i])
+
+
 
 def attend(eye, frame, depth, proj):
     """`saccade`'s fixation loop, keeping WHERE each fixation landed as well as what it saw."""
@@ -105,7 +122,7 @@ def main():
     rows = []
     for i in range(len(frames)):
         im = np.asarray(frames[i], dtype=float)
-        v = eye.see_place(im).get("view")
+        v = eye.see_place(im, pos=_pos(i)).get("view")
         if v is None:
             continue
         fx = attend(eye, im, depths[i], proj)

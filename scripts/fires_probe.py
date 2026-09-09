@@ -63,7 +63,6 @@ def main():
     _wrap(rt, "_emit_prediction_error", "ошибка предсказания (все)",
           fired=lambda o, a, k: True)
     _wrap(rt, "_route_step", "репер маршрута (место)")
-    _wrap(rt, "_lay_stretch", "перегон: взгляд лёг")
     _wrap(rt, "_detect_route_reper", "поворот-ориентир ·проверок")
     _pe_kinds = Counter()
     _orig_pe = rt._emit_prediction_error
@@ -93,7 +92,7 @@ def main():
             field_states[str(getattr(_fld, "block", "none"))] += 1
         if float(getattr(rt, "_pace_floor", 0.0)) <= 1e-9:
             field_states["вигор на нуле"] += 1
-        if getattr(rt, "_stretch_expect", None) is not None:
+        if rt.what_is_ahead(steps=1).get("view") is not None:
             field_states["ожидание перегона стоит"] += 1
         if getattr(rt, "_route_expect", None) is not None:
             field_states["ожидание места стоит"] += 1
@@ -115,8 +114,7 @@ def main():
           f"{FRAMES}):")
     for k, v in field_states.most_common():
         print(f"    {k:<44} {v:>6}  ({v / FRAMES:.0%})")
-    print(f"\n  карта: мест {len(rt._route_places.concepts()) if getattr(rt, '_route_places', None) else 0}"
-          f" · перегонов {len(rt._scene_views.durables_at(True)) if getattr(rt, '_scene_views', None) else 0}"
+    print(f"\n  карта: мест {rt._places.n_wells if getattr(rt, '_places', None) else 0}"
           f" · familiarity {float(getattr(rt, '_route_familiarity', 0.0)):.3f}"
           f" · риск-записей {len(getattr(rt, '_route_risk', {}) or {})}")
     return 0

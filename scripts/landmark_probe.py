@@ -38,10 +38,43 @@ from process.saccade import saccade_field, gaze_of_cell  # noqa: E402
 
 DATA = os.path.join(_ROOT, "media", "carla_route")
 
+_ODO = None
+
+
+def _pos(i):
+    """Положение тела по его же датчикам (одометрия записи: спидометр ⊕ гироскоп) — файл места."""
+    global _ODO
+    if _ODO is None:
+        try:
+            from utils.recording import Recording
+            _ODO = Recording(os.path.basename(DATA)).odometry()
+        except Exception:
+            _ODO = False
+    if _ODO is False or _ODO is None or i >= len(_ODO):
+        return None
+    return tuple(float(v) for v in _ODO[i])
+
+
 
 class _Eye:
     see_place = SensorsMixin.see_place
-    _lay_stretch = SensorsMixin._lay_stretch   # the rung above a place — stretches of road
+    # ⊙ этаж места 09-09: яма из раскладок с файлом в одометрии тела; событие кадра — у шага мира
+    _places_core = SensorsMixin._places_core
+    _place_proj = SensorsMixin._place_proj
+    _place_index = SensorsMixin._place_index
+    _place_phases = SensorsMixin._place_phases
+    _place_publish = SensorsMixin._place_publish
+    _world_step = SensorsMixin._world_step
+    _inner_field = SensorsMixin._inner_field
+    _eye_frame = SensorsMixin._eye_frame
+
+    def __init__(self):
+        from core.belief_core import BeliefCore as _BC
+
+        class _Sub:
+            pass
+        self.substrate = _Sub()                  # общее ядро — сюда садятся узлы мест и рёбра «что за чем»
+        self.substrate.belief_core = _BC()
     _scene_layout = SensorsMixin._scene_layout
     what_is_ahead = SensorsMixin.what_is_ahead
     _place_expects = SensorsMixin._place_expects   # no episodes on a bare eye → (None, 0.0), no store needed
@@ -105,7 +138,7 @@ def main():
         seen = []
         for i in range(len(frames)):
             im = np.asarray(frames[i], dtype=float)
-            r = eye.see_place(im)
+            r = eye.see_place(im, pos=_pos(i))
             v = r.get("view")
             if not v:
                 continue
@@ -159,7 +192,7 @@ def main():
         seen = []
         for i in range(len(frames)):
             im = np.asarray(frames[i], dtype=float)
-            r = eye.see_place(im)
+            r = eye.see_place(im, pos=_pos(i))
             if not r.get("view"):
                 continue
             g = eye._ahead_gaze(im) if closed else None

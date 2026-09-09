@@ -37,6 +37,23 @@ import numpy as np  # noqa: E402
 
 DATA = os.path.join(_ROOT, "media", "carla_route")
 
+_ODO = None
+
+
+def _pos(i):
+    """Положение тела по его же датчикам (одометрия записи: спидометр ⊕ гироскоп) — файл места."""
+    global _ODO
+    if _ODO is None:
+        try:
+            from utils.recording import Recording
+            _ODO = Recording(os.path.basename(DATA)).odometry()
+        except Exception:
+            _ODO = False
+    if _ODO is False or _ODO is None or i >= len(_ODO):
+        return None
+    return tuple(float(v) for v in _ODO[i])
+
+
 
 def _predict(eye, frames, poses, lap, ask_lap, home):
     """The metric that punishes blur: does the succession name the view the car actually reaches,
@@ -45,12 +62,12 @@ def _predict(eye, frames, poses, lap, ask_lap, home):
     rng = np.random.default_rng(0)
     asked = []
     for i in np.where(lap == ask_lap)[0]:
-        r = eye.see_place(np.asarray(frames[i], dtype=float))
+        r = eye.see_place(np.asarray(frames[i], dtype=float), pos=_pos(i))
         if r.get("view"):
             asked.append((int(i), r["view"], {n: eye.what_is_ahead(steps=n) for n in (1, 2)}))
     chain = [(i, v) for k, (i, v, _) in enumerate(asked) if k == 0 or v != asked[k - 1][1]]
     idx = {i: k for k, (i, _) in enumerate(chain)}
-    keys = list(eye._stretch_edges) or [None]
+    keys = [f"p{w}" for w in eye._places_core().alive()] or [None]
     out = {}
     for n in (1, 2):
         hit = rnd = tot = 0
@@ -93,26 +110,29 @@ def main():
         home, nights, returned = {}, [], []
         for L in laps[:-1]:
             for i in np.where(lap == L)[0]:
-                r = rt.see_place(np.asarray(frames[i], dtype=float))
+                r = rt.see_place(np.asarray(frames[i], dtype=float), pos=_pos(i))
                 if r.get("view"):
                     home.setdefault(r["view"], int(i))
-            bc = rt._scene_views
+            pf = rt._places_core()
             if mode == "quota":                              # the ceiling this replaces
-                while len(bc._durable_chunks) > 24:
-                    weakest = min(bc._durable_chunks, key=lambda k: bc._durable_chunks[k][1])
-                    del bc._durable_chunks[weakest]
-                    bc._base_sym = None
+                while pf.n_wells > 24:
+                    alive = list(pf.alive())
+                    weakest = int(alive[int(np.argmin(pf.lived[alive]))])
+                    keep = pf.well != weakest
+                    pf.V, pf.well = pf.V[keep], pf.well[keep]
+                    pf.trace[weakest] = pf.lived[weakest] = 0.0
             else:
                 nights.append(rt.sleep_wave_organs().get("scene_views", {}))
-            returned.append(set(bc._durable_chunks))         # who is alive after this lap
+            returned.append({f"p{w}" for w in pf.alive()})   # who is alive after this lap
         return rt, home, nights, returned
 
     rows = {}
     for mode in ("quota", "breath"):
         rt, home, nights, returned = drive(mode)
         got = _predict(rt, frames, poses, lap, laps[-1], home)
-        rows[mode] = (len(rt._scene_views._durable_chunks),
-                      sum(len(v) for v in rt._stretch_edges.values()), got, nights, returned)
+        rows[mode] = (rt._places_core().n_wells,
+                      sum(1 for k in rt.substrate.belief_core._durable_edges if k[0].startswith("место:")),
+                      got, nights, returned)
         print(f"   {mode:<7} places={rows[mode][0]:<4} edges={rows[mode][1]:<4} "
               + " · ".join(f"{n}: {100*g[0]:>3.0f}% (null {100*g[1]:.0f}%) at {g[2]:.1f} m"
                            for n, g in got.items()))

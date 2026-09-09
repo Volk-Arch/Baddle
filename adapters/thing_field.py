@@ -137,12 +137,17 @@ class ThingField:
         return int(same)
 
     # ── ⓶ читать: лучевой конец — выживает один ───────────────────────────────────────
-    def read(self, views) -> "tuple[int | None, float, np.ndarray]":
+    def read(self, views, among=None) -> "tuple[int | None, float, np.ndarray]":
         """(яма, доля массы в ней, массы по ямам). Каждый вид садится к ближайшему аттрактору
-        (`argmax` — запись случившегося оседания на лучевом конце), его яма берёт массу вида."""
+        (`argmax` — запись случившегося оседания на лучевом конце), его яма берёт массу вида.
+        `among` — ямы-кандидаты (напр. те, чей файл накрывает положение тела): чтение только среди них."""
         m = self.where.shape[0]
         if self.n == 0:
             return None, 0.0, np.zeros(m)
+        sel = np.ones(self.n, dtype=bool) if among is None else np.isin(self.well, list(among))
+        if not sel.any():
+            return None, 0.0, np.zeros(m)
+        idx = np.flatnonzero(sel)
         ev = np.zeros(m, dtype=float)
         for v in (views or []):
             if v is None or not np.any(np.asarray(v)):
@@ -150,12 +155,20 @@ class ThingField:
             x = _unit(v)
             if x.size != self.V.shape[1]:
                 continue
-            ev[self.well[int(np.argmax(self.V @ x))]] += 1.0
+            ev[self.well[idx[int(np.argmax(self.V[idx] @ x))]]] += 1.0
         tot = float(ev.sum())
         if tot <= 0.0:
             return None, 0.0, ev
         w = int(np.argmax(ev))                                    # ничья — за старшей ямой
         return w, float(ev[w] / tot), ev
+
+    def mean(self, w: int) -> "np.ndarray | None":
+        """Средний вид ямы КАК ЕСТЬ (сумма средств, не ответ) — им место целит глаз и им же
+        проецируется наверх; личность читается по членам, не по нему."""
+        if self.n == 0:
+            return None
+        sel = self.well == int(w)
+        return self.V[sel].mean(axis=0) if sel.any() else None
 
     def portrait(self, w: int) -> "np.ndarray | None":
         """Портрет ямы для общего ядра — суперпозиция её видов (сумма СРЕДСТВ, не ответ), ДЕКОРРЕЛИРОВАННАЯ

@@ -64,14 +64,48 @@ import inspect as _insp
 from api.runtime_sensors import SensorsMixin as _RS
 N_FIX = int(_insp.signature(_RS.feed_visual_field).parameters["n_fixations"].default)
 
+_ODO = None
+
+
+def _pos(i):
+    """Положение тела по его же датчикам (одометрия записи: спидометр ⊕ гироскоп) — файл места."""
+    global _ODO
+    if _ODO is None:
+        try:
+            from utils.recording import Recording
+            _ODO = Recording(os.path.basename(DATA)).odometry()
+        except Exception:
+            _ODO = False
+    if _ODO is False or _ODO is None or i >= len(_ODO):
+        return None
+    return tuple(float(v) for v in _ODO[i])
+
+
 
 class _Eye:
     # ⊗ ЗАГЛУШКА ОТСТАВАЛА ОТ ОРГАНА: `_scene_layout` переехал на `_eye_frame` (одно разложение
     #   кадра на всех читателей), а здесь его не было — проба падала `AttributeError` на первом же
     #   кадре. Тот же класс, что «гейт не импортируется»: связь есть, исполниться не может.
-    _eye_frame = SensorsMixin._eye_frame
     see_place = SensorsMixin.see_place
-    _lay_stretch = SensorsMixin._lay_stretch   # the rung above a place — stretches of road
+    # ⊙ этаж места 09-09: яма из раскладок с файлом в одометрии тела; событие кадра — у шага мира
+    _places_core = SensorsMixin._places_core
+    _place_proj = SensorsMixin._place_proj
+    _place_index = staticmethod(SensorsMixin._place_index)   # статический у органа — статический и здесь
+    _path_gap = SensorsMixin._path_gap
+    _own_turn = SensorsMixin._own_turn
+    _place_phases = SensorsMixin._place_phases
+    _place_publish = SensorsMixin._place_publish
+    _world_step = SensorsMixin._world_step
+    _inner_field = SensorsMixin._inner_field
+    _eye_frame = SensorsMixin._eye_frame
+
+    def __init__(self):
+        from core.belief_core import BeliefCore as _BC
+
+        class _Sub:
+            pass
+        self.substrate = _Sub()                  # общее ядро — сюда садятся узлы мест и рёбра «что за чем»
+        self.substrate.belief_core = _BC()
     _scene_layout = SensorsMixin._scene_layout
     _visual_features = SensorsMixin._visual_features
 
@@ -85,7 +119,7 @@ def scan(frames, depths, lap):
     rows = []
     for i in range(len(frames)):
         im = np.asarray(frames[i], dtype=float)
-        v = eye.see_place(im).get("view")
+        v = eye.see_place(im, pos=_pos(i)).get("view")
         if v is None:
             continue
         objs = {s: [] for s in OBJ_SEEDS}
@@ -105,7 +139,7 @@ def scan(frames, depths, lap):
         if not objs[OBJ_SEEDS[0]]:
             continue
         rows.append(dict(i=i, lap=int(lap[i]), view=v, by_seed=objs,
-                         place=np.asarray(eye._scene_views._durable_chunks[v][0], dtype=float).copy()))
+                         place=np.asarray(eye._place_phases(v), dtype=float).copy()))
     return rows
 
 

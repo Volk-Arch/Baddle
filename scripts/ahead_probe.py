@@ -37,11 +37,44 @@ from api.runtime_sensors import SensorsMixin  # noqa: E402
 
 DATA = os.path.join(_ROOT, "media", "carla_route")
 
+_ODO = None
+
+
+def _pos(i):
+    """Положение тела по его же датчикам (одометрия записи: спидометр ⊕ гироскоп) — файл места."""
+    global _ODO
+    if _ODO is None:
+        try:
+            from utils.recording import Recording
+            _ODO = Recording(os.path.basename(DATA)).odometry()
+        except Exception:
+            _ODO = False
+    if _ODO is False or _ODO is None or i >= len(_ODO):
+        return None
+    return tuple(float(v) for v in _ODO[i])
+
+
 
 class _Eye:
     """The live methods, on production adapters — the wiring is what is under test."""
     see_place = SensorsMixin.see_place
-    _lay_stretch = SensorsMixin._lay_stretch   # the rung above a place — stretches of road
+    # ⊙ этаж места 09-09: яма из раскладок с файлом в одометрии тела; событие кадра — у шага мира
+    _places_core = SensorsMixin._places_core
+    _place_proj = SensorsMixin._place_proj
+    _place_index = SensorsMixin._place_index
+    _place_phases = SensorsMixin._place_phases
+    _place_publish = SensorsMixin._place_publish
+    _world_step = SensorsMixin._world_step
+    _inner_field = SensorsMixin._inner_field
+    _eye_frame = SensorsMixin._eye_frame
+
+    def __init__(self):
+        from core.belief_core import BeliefCore as _BC
+
+        class _Sub:
+            pass
+        self.substrate = _Sub()                  # общее ядро — сюда садятся узлы мест и рёбра «что за чем»
+        self.substrate.belief_core = _BC()
     what_is_ahead = SensorsMixin.what_is_ahead
     _place_expects = SensorsMixin._place_expects   # no episodes on a bare eye → (None, 0.0), no store needed
     _place_concepts = SensorsMixin._place_concepts
@@ -63,17 +96,16 @@ def main():
     # ── the earlier laps teach, and every question on the last one is asked of the LIVE method ──
     asked, walked = [], []
     for i in range(len(frames)):
-        r = eye.see_place(np.asarray(frames[i], dtype=float))
+        r = eye.see_place(np.asarray(frames[i], dtype=float), pos=_pos(i))
         s = r.get("stretch")
         if not s:
             continue
         walked.append((int(i), s))
         if lap[i] == laps[-1]:
             asked.append((int(i), s, {n: eye.what_is_ahead(steps=n) for n in (1, 2, 3)}))
-    segs = getattr(eye, "_scene_views", None)         # the rung lives in the one core (⑪, 09-02)
-    n_str = len(segs.durables_at(True)) if segs is not None else 0
-    n_edges = sum(len(v) for v in (getattr(eye, "_stretch_edges", None) or {}).values())
-    spans = getattr(eye, "_stretch_spans", None) or []
+    n_str = eye._places_core().n_wells                  # перегон и есть место между событиями (09-09)
+    n_edges = sum(1 for k in eye.substrate.belief_core._durable_edges if k[0].startswith("место:"))
+    spans = [float(x) for x in eye._places_core().extent if x > 0]
     print(f"{n_str} stretches, {n_edges} succession counts learned while driving · "
           f"{len(asked)} questions asked on the last lap\n")
     if len(asked) < 5 or n_str < 3:

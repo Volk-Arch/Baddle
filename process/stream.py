@@ -68,6 +68,8 @@ class Stream:
             _w = (g_lat / self.body.v) if self.body.v > 0.5 else 0.0
         self.body.yaw = float(_w) * _dt
         self.body.yaw_acc = float(self.body.yaw_acc) + self.body.yaw
+        if not parvo:
+            self.body.advance(_dt)            # путь тела — одометрия для файла места
         _law = depth_law or self._depth_law
         self.body.ego_dx = (_focal_px(float(_law["fov_deg"]), np.shape(frame)[1])
                             * math.tan(self.body.yaw_acc)
@@ -192,7 +194,8 @@ class Stream:
         res = self.rt.feed_visual_field(arr, n_fixations=self.n_fixations,
                                         frame_right=frame_right, frame_wide=self._frame_wide,
                                         expect=expected, mu=conf, gaze=self._gaze_frac(),
-                                        turn=(_yaw, _pitch))
+                                        turn=(_yaw, _pitch),
+                                        pos=(self.body.x, self.body.y, self.body.heading))
         fixations = res.get("fixations", [])
         return {"scene": res.get("scene", []), "focus": self._focus(fixations, expected),
                 "thin": False, "fixations": fixations, "spatial": res.get("spatial", []),

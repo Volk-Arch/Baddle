@@ -35,7 +35,7 @@ class Body:
     """Что тело знает о собственном движении между кадрами."""
 
     __slots__ = ("v", "yaw", "yaw_acc", "ego_dx", "ego_shift", "zoom",
-                 "pace", "pace_raw", "pub", "dt_rel", "dt_acc")
+                 "pace", "pace_raw", "pub", "dt_rel", "dt_acc", "x", "y", "heading", "moved")
 
     def __init__(self) -> None:
         self.v = 0.0            # продольная скорость, м/с — интеграл ускорения, не картинка
@@ -49,3 +49,17 @@ class Body:
         self.pub = (0, 0.0, 1.0)  # ⊙окно: (номер, сдвиг, зум) — мозжечок съедает каждую ровно раз
         self.dt_rel = 1.0       # темп тика против проектного 0.18 с
         self.dt_acc = 0.0       # накопленное время с прошлого ТОЛСТОГО тика
+        # ⊙ ПУТЬ ТЕЛА — интеграл собственной скорости по собственному курсу (решётчатые клетки:
+        #   «где я» без единого взгляда; одометрия). В единицах тела; ноль — где тело проснулось.
+        #   Читает этаж места: файл ямы места есть положение, где её рыли (`see_place(pos=…)`).
+        self.x = 0.0
+        self.y = 0.0
+        self.heading = 0.0      # курс, рад — интеграл собственного рыскания
+        self.moved = 0.0        # путь за последний интервал
+
+    def advance(self, dt: float) -> None:
+        """Шаг пути: курс += рыскание за интервал, положение += скорость × интервал по курсу."""
+        self.heading = (float(self.heading) + float(self.yaw)) % (2.0 * math.pi)
+        self.moved = float(self.v) * float(dt)
+        self.x += self.moved * math.cos(self.heading)
+        self.y += self.moved * math.sin(self.heading)

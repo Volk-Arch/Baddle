@@ -23,6 +23,23 @@ import numpy as np  # noqa: E402
 
 DATA = os.path.join(_ROOT, "media", "carla_full")
 
+_ODO = None
+
+
+def _pos(i):
+    """Положение тела по его же датчикам (одометрия записи: спидометр ⊕ гироскоп) — файл места."""
+    global _ODO
+    if _ODO is None:
+        try:
+            from utils.recording import Recording
+            _ODO = Recording(os.path.basename(DATA)).odometry()
+        except Exception:
+            _ODO = False
+    if _ODO is False or _ODO is None or i >= len(_ODO):
+        return None
+    return tuple(float(v) for v in _ODO[i])
+
+
 
 def main():
     fp = os.path.join(DATA, "frames.npy")
@@ -37,10 +54,10 @@ def main():
     # ── drive a runtime so the map builds itself ──
     rt = Runtime(auto_load=False)
     for i in range(n):
-        rt.feed_visual_field(np.asarray(frames[i], dtype=float))
+        rt.feed_visual_field(np.asarray(frames[i], dtype=float), pos=_pos(i))
     before = rt.where_am_i()
-    n_views = len(rt._scene_views._durable_chunks)
-    n_edges = sum(len(v) for v in rt._stretch_edges.values())
+    n_views = rt._places_core().n_wells
+    n_edges = sum(1 for k in rt.substrate.belief_core._durable_edges if k[0].startswith("место:"))
     print(f"drove {n} frames → {n_views} places · {n_edges} succession edges")
     print(f"   where_am_i() before save: view={str(before.get('view'))[:24]}… "
           f"known={before.get('known')} ahead_conf={before.get('ahead_confidence')}\n")
@@ -53,12 +70,12 @@ def main():
     rt.save(bundle)
     rt2 = Runtime(auto_load=False)
     print(f"   fresh runtime before load: has scene organ = "
-          f"{getattr(rt2, '_scene_views', None) is not None}")
+          f"{getattr(rt2, '_places', None) is not None}")
     rt2.load(bundle)
 
-    sv = getattr(rt2, "_scene_views", None)
-    n_views2 = len(sv._durable_chunks) if sv is not None else 0
-    n_edges2 = sum(len(v) for v in (getattr(rt2, "_stretch_edges", None) or {}).values())
+    sv = getattr(rt2, "_places", None)
+    n_views2 = sv.n_wells if sv is not None else 0
+    n_edges2 = sum(1 for k in rt2.substrate.belief_core._durable_edges if k[0].startswith("место:"))
     print(f"   after load: {n_views2} places · {n_edges2} succession edges\n")
 
     w2 = rt2.where_am_i()
@@ -67,13 +84,13 @@ def main():
     # RECOGNISES deepens its existing places; an amnesiac one lays the whole route AGAIN, so its
     # place count roughly DOUBLES. Control: a COLD runtime driven the same stretch lays them fresh. ──
     for i in range(n):
-        rt2.see_place(np.asarray(frames[i], dtype=float))
-    after_redrive = len(rt2._scene_views._durable_chunks)
+        rt2.see_place(np.asarray(frames[i], dtype=float), pos=_pos(i))
+    after_redrive = rt2._places_core().n_wells
 
     cold = Runtime(auto_load=False)
     for i in range(n):
-        cold.see_place(np.asarray(frames[i], dtype=float))
-    cold_places = len(cold._scene_views._durable_chunks)
+        cold.see_place(np.asarray(frames[i], dtype=float), pos=_pos(i))
+    cold_places = cold._places_core().n_wells
 
     # recognised ⇒ re-drive adds FEW new places (grows toward the cold count, not on top of the 24)
     grew = after_redrive - n_views2

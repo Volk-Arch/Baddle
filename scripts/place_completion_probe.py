@@ -38,6 +38,23 @@ CAPTURE = sys.argv[1] if len(sys.argv) > 1 else "carla_wander"
 DATA = os.path.join(_ROOT, "media", CAPTURE)
 TWO_PI = 2 * np.pi
 
+_ODO = None
+
+
+def _pos(i):
+    """Положение тела по его же датчикам (одометрия записи: спидометр ⊕ гироскоп) — файл места."""
+    global _ODO
+    if _ODO is None:
+        try:
+            from utils.recording import Recording
+            _ODO = Recording(os.path.basename(DATA)).odometry()
+        except Exception:
+            _ODO = False
+    if _ODO is False or _ODO is None or i >= len(_ODO):
+        return None
+    return tuple(float(v) for v in _ODO[i])
+
+
 
 def scan_pos(frames):
     eye = _Eye()
@@ -45,7 +62,7 @@ def scan_pos(frames):
     out = []
     for i in range(len(frames)):
         im = np.asarray(frames[i], dtype=float)
-        v = eye.see_place(im).get("view")
+        v = eye.see_place(im, pos=_pos(i)).get("view")
 
         def foveate(frame, gaze):
             try:

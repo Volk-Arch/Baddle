@@ -302,6 +302,33 @@ class SensorsMixin:
                              "flow_conf": float(w["flow_conf"]),
                              "surprise": float(w["surprise"]), "explained": float(w["explained"]),
                              "act_residual": w.get("act_residual")}
+        # ⊙ СОБЫТИЕ КАДРА — «из ряда вон»: неожиданность шага мира сверх нормы своего же потока
+        #   (mean+2σ, примитив дома; редкие кадры — старт с голого бара). Одна калитка на всех, кто
+        #   спрашивает «стоит ли это памяти»: место кончается на событии (`see_place`), эпизод
+        #   место ⊗ вещь ложится только на событие (`_lay_episodes`), аппрайзал прибавляет к нему
+        #   заряд момента (`feed_image`). Смотришь ≠ запоминаешь (Игорь 07-21).
+        from collections import deque
+        hist = getattr(self, "_seen_surprise_hist", None)
+        if hist is None:
+            hist = self._seen_surprise_hist = deque(maxlen=120)
+        bar = 0.1
+        if len(hist) >= 30:
+            # ⊙ норма РОБАСТНА к своим же выбросам: кадр-разрыв (неожиданность ≥ 1) в окне поднимал
+            #   mean+2σ так, что 200 кадров после него событий не было вовсе (мерено 09-09 на границе
+            #   круга записи). Медиана ⊕ 2·1.4826·MAD — тот же k, устойчивый центр и разброс.
+            import numpy as _np
+            h = _np.asarray(hist, dtype=float)
+            med = float(_np.median(h))
+            bar = max(0.1, med + 2.0 * 1.4826 * float(_np.median(_np.abs(h - med))))
+        sp = float(self._inner_world["surprise"])
+        norm = len(hist) >= 30                      # пока нормы нет, «из ряда вон» сказать не о чем
+        hist.append(sp)
+        # ⊙ ДВА ВОПРОСА — ДВА ИМЕНИ: событие МИРА (кадр не объяснён сверх нормы потока) кончает место;
+        #   памятный кадр = событие мира ⊕ заряд аппрайзала (`feed_image`) — кладёт эпизод. Место не
+        #   кончается от того, что тело взволновалось (мерено 09-09: путь скана и путь одного взгляда
+        #   резали дорогу в разных местах, и карта после перезагрузки рыла 4 новых места)
+        self._world_event = bool(norm and sp > bar)
+        self._frame_memorable = self._world_event
         t = getattr(self, "_things", None)                      # объектные файлы едут с миром и гаснут его остатком
         if t is not None:
             t.step(self._inner_field().shift_at, self._inner_field().unexplained_at)
@@ -447,174 +474,233 @@ class SensorsMixin:
             return v / n if n > 1e-9 else v
         return _np.concatenate([_u(_np.abs(s.z[2 * RINGS // 3:]).ravel()), _u(s.colour)])
 
-    def see_place(self, image) -> dict:
-        """One frame of the view-stream → the place memory. Three things had to be right and each is
-        already built (scene_chunk_probe · carla_view_stream_probe):
+    # ── ЭТАЖ МЕСТА — ЯМЫ ИЗ ЦЕЛЫХ РАСКЛАДОК, ФАЙЛ МЕСТА В ОДОМЕТРИИ ТЕЛА (09-09) ─────────────
+    def _places_core(self):
+        """ЯДРО МЕСТ — ВТОРОЙ ЭКЗЕМПЛЯР ТОГО ЖЕ ОРГАНА ЯМ, ЧТО У ВЕЩИ (`adapters/thing_field`). Вид места есть
+        РАСКЛАДКА периферии прямого взгляда (`_scene_layout`), яма — бассейн раскладок одного места,
+        чтение — лучевой конец. «То же место» решают два источника, и ни один не есть сходство:
+          НЕПРЕРЫВНОСТЬ — пока шаг мира объясняет кадр (нет события), место продолжается;
+          ФАЙЛ — яма помнит, ГДЕ её рыли, в одометрии самого тела (интеграл своей скорости по своему
+                 курсу, решётчатые клетки), и протяжённость — сколько пути прошло, пока место длилось;
+                 на втором круге кандидаты суть ямы, чей файл накрывает положение тела, и среди них
+                 решает чтение раскладки. Та же — что тело ПЕРЕНЕСЛО (роадмап ⑦, тот же закон у вещи).
+        Разделение органов вынуждено семьёй признаков (`vision-laws` §6): у вещи — целый вид фовеи, у
+        места — раскладка периферии; механизм ямы один, экземпляра два.
+        ⊗ Снесено 09-09: свой `BeliefCore` мест с чанкером окна (capacity 5 · chunk_min 3), погода
+          EMA 0.98/0.02, граница по разбросу изменений раскладки (fray), этаж перегонов
+          (`_lay_stretch`: рекурсия чанков ⊕ счётчики рёбер ⊕ медиана пролётов). Перегон и есть место
+          между двумя событиями; «что за чем» — направленное ребро общего ядра (`plant_edge`)."""
+        pf = getattr(self, "_places", None)
+        if pf is None:
+            from adapters.thing_field import ThingField
+            pf = self._places = ThingField(band=0.0)
+            self._place_cur = None             # яма, в которой тело сейчас
+            self._place_known = False          # на последнем событии узнана известная яма
+            self._place_run = 0.0              # путь, пройденный в ней
+            self._place_pos = None             # положение тела на прошлом кадре (исправленное)
+            self._place_head = None            # курс тела на прошлом кадре
+            self._place_offset = None          # поправка одометрии по замыканиям петли
+            self._place_unc = 0.0              # неуверенность одометрии с последнего замыкания, ед. тела
+            self._place_rho = 0.0              # дрейф на единицу пути, измеренный последним замыканием
+            self._place_since = 0.0            # путь с последнего замыкания
+            self._place_dhead = None           # история |Δкурса| за кадр — норма для рывка
+            self._place_prev = None            # место, кончившееся последним событием — начало ребра
+            self._place_path = {}              # файл места: ПУТЬ тела, пока место длилось (яма → точки)
+        return pf
 
-        · the LAYOUT feature, because a place is its geometry (`_scene_layout`);
-        · a window whose aged tail can EXCEED `chunk_min` — the accretion defaults sit exactly on the
-          boundary where a one-frame-at-a-time trickle never abstracts anything at all (held saturates
-          at 10, capacity 7 leaves a tail of exactly 3 = chunk_min, and a 3-tail cannot cluster);
-        · `fray` from the view's OWN rate of change — event segmentation (Zacks): a spike of prediction
-          error at a boundary flushes working memory, so held stops carrying frames across a scene cut
-          and the chunk formed there stops being a hybrid of two places.
-
-        On a scripted route driven twice this lays 31 views over 341 m and a recognition locates the
-        car to a median 1.2 m, 100% within 10 m, against a 69.7 m chance null.
-        Returns {view, known, n_views} — `known` is True when this frame deepened a view already laid."""
+    def _own_turn(self, pos):
+        """ЭФФЕРЕНТНАЯ КОПИЯ ИЗ СОБСТВЕННОЙ ОДОМЕТРИИ: поворот тела за кадр есть ход его же курса
+        (компас записи, интеграл гироскопа живьём) — приор шага мира, когда тело не объявило поворота
+        иначе; на обоих путях (скан и один взгляд) один и тот же, иначе они режут дорогу по-разному."""
         import numpy as _np
-        from core.belief_core import BeliefCore
-        # ⊗ ЗДЕСЬ СТОЯЛ `set_retina(...)` — объявление ширины источника СТАРОМУ БАНКУ. Место читается
-        #   `_scene_layout` → `_eye_frame`, то есть ГЛАЗОМ, и банка на этом пути нет ни одного вызова:
-        #   объявление было мёртвым с тех пор, как чтение места переехало на глаз.
-        bc = getattr(self, "_scene_views", None)
-        if bc is None:
-            bc = self._scene_views = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED)   # its own organ, its own place on the ladder
-            self._scene_prev = None
-            self._scene_change: list = []
-            self._scene_step = 0
-            self._scene_last = None                    # the view being held — the walk starts here
-            # The RAW layout each view was built from, kept beside the phases because they answer
-            # different questions: phases recognise (which place is this), the layout AIMS (where in
-            # the field is the thing that makes it that place). `_project` is a random projection —
-            # it destroys retinotopy, so «where» cannot be read back out of the phases at all.
-            self._scene_look: dict = {}                # view → running-mean layout
+        head = getattr(self, "_place_head", None)
+        if pos is None or len(pos) < 3 or head is None:
+            return None
+        return (float((float(pos[2]) - head + _np.pi) % (2 * _np.pi) - _np.pi), 0.0)
+
+    def _path_gap(self, w, p):
+        """Зазор между положением `p` и файлом места `w` — его путём: (расстояние, ближайшая точка пути).
+        ⊗ Касательная пути в точке посадки как замыкание по КУРСУ отвергнута прогоном (09-09): путь —
+        множество точек с двумя направлениями прохода у перекрёстка, и ложная «потеря» на крутом
+        повороте поворачивала нулевой круг на 90° (7 ям, 2 на ≥ 2 кругах). Курс у тела свой — компас.
+        Диск «середина ⊕ полпути» отвергнут замером: пробег вокруг квартала (хорда 22 м, путь 220 м)
+        давал радиус 110 м, и один файл накрывал всю карту (09-09)."""
+        import numpy as _np
+        pts = self._place_path.get(int(w))
+        arr = (_np.asarray(pts, dtype=float) if pts
+               else _np.asarray(self._places_core().where[int(w)], dtype=float)[None, :])
+        d = _np.hypot(arr[:, 0] - p[0], arr[:, 1] - p[1])
+        k = int(_np.argmin(d))
+        return float(d[k]), arr[k]
+
+    def _place_proj(self):
+        """ПРОЕКТОР ГИППОКАМПА — фазы раскладки и вида в ширине эпизодов (`_SCENE_UNITS`): одна проекция
+        на обе половины эпизода место ⊗ вещь, чтобы они жили в одном пространстве."""
+        pr = getattr(self, "_places_proj", None)
+        if pr is None:
+            from core.belief_core import BeliefCore
+            pr = self._places_proj = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED)
+        return pr
+
+    @staticmethod
+    def _place_index(view) -> "int | None":
+        v = str(view or "")
+        return int(v[1:]) if v.startswith("p") and v[1:].isdigit() else None
+
+    def _place_phases(self, view) -> "np.ndarray | None":
+        """Фазы места для эпизодов — проекция средней раскладки ямы."""
+        import numpy as _np
+        w = self._place_index(view)
+        look = self._places_core().portrait(w) if w is not None else None    # декоррелирован — как у вещи
+        if look is None:
+            return None
+        return _np.asarray(self._place_proj()._project(look), dtype=float) % (2 * _np.pi)
+
+    def see_place(self, image, pos=None) -> dict:
+        """ОДИН КАДР ПОТОКА → ЯМА МЕСТА. `pos` — положение тела в его же одометрии (x, y[, курс]), если тело
+        его ведёт (`Stream.body`, `Recording.odometry`); без него место живёт одной непрерывностью, и
+        второй круг не узнаётся — честно, а не выдумкой.
+        Событие — кадр, который шаг мира не объяснил сверх нормы потока (`_world_event`; памятный
+        кадр `_frame_memorable` — событие мира ⊕ заряд аппрайзала — другой вопрос, он кладёт
+        эпизод). Между событиями раскладка ложится в ту же яму. На событии текущее место
+        КОНЧАЕТСЯ (событие и есть его граница), и пока мир не объяснён, тело В ПЕРЕХОДЕ: ряд
+        необъяснённых кадров — одна граница, а не граница на кадр, и раскладка кадра-разрыва не
+        роется никуда (мерено 09-09: четыре события подряд перебрасывали тело между двумя ямами).
+        Следующее место начинается первым объяснённым кадром: кончившееся место кандидатом не
+        бывает; кандидаты — прочие ямы, чей файл — ПУТЬ тела, пока место длилось, — проходит от
+        положения тела не дальше шага ⊕ неуверенности одометрии; среди них решает чтение
+        раскладки; никого — новая яма.
+        ОДОМЕТРИЯ ЧЕСТНА О СЕБЕ: её неуверенность растёт с путём по дрейфу, измеренному на последнем
+        замыкании петли (узнанное место говорит, на сколько ушла одометрия, — поправка, и путь с
+        неё делит дрейф); рывок курса за норму собственной истории (тело не может так повернуть —
+        его переставили) обнуляет знание о положении: все ямы — кандидаты, решает чтение.
+        Смена ямы сажает направленное долговременное ребро «место → место» в общее ядро и публикует
+        место узлом; каждый кадр место освежается в окне ядра. Отдаёт {view, known, n_views, stretch}."""
+        import numpy as _np
+        pf = self._places_core()
+        # ⊙ событие кадра — у шага мира; кто не шагнул этим кадром (судья без скана), шагает здесь:
+        #   шаг раз на кадр, повторный запрос отдаёт то же прожитое
+        # ⊙ ЭФФЕРЕНТНАЯ КОПИЯ ИЗ СОБСТВЕННОЙ ОДОМЕТРИИ: поворот тела за кадр есть ход его же курса
+        #   (интеграл гироскопа), и шаг мира получает его приором, кто бы ни спросил первым — без
+        #   приора поле объясняло запись на четверть (медиана неожиданности 0.72, мерено 09-09)
+        _arr, _fr, _pre = self._eye_frame(image)
+        _turn = self._own_turn(pos)
+        self._world_step(_fr, _pre, turn=_turn)
         f = self._scene_layout(image)
         if f.size == 0 or not _np.any(f):
-            return {"view": None, "known": False, "n_views": len(bc._durable_chunks)}
-        # ⊙⊙⊙ A PLACE IS WHAT STANDS OUT, NOT WHAT IS THERE (Igor 07-25: «объекты человек распознаёт в
-        # отрыве от остального — оно в фокусе, остальное подавлено»). Adding similar waves REINFORCES
-        # what they share and cancels what tells them apart, so a code that is «the whole view» is
-        # dominated by the road every view has in common: measured, «I am here again» resonates 0.954
-        # and «this is the next stretch» 0.857 — everything alike at the third decimal, and the merge
-        # bar (0.957) sat ABOVE a genuine revisit. Suppressing the habitual surround leaves the same
-        # WINNER (the revisit ranks first on 81% of stretches either way) but TRIPLES the margin it
-        # wins by: 0.751 against 0.447. Only then can «same or new» be decided at all.
-        # ⊙ The surround is the stream's own running average — the same «weather a corner stands out
-        # against» the object half already keeps (`_obj_weather`), at the same rate, on the place half.
-        # ⊘ NOT a phase shift: subtracting a constant from both sides leaves cos(θi−θj) untouched —
-        # measured as a no-op. Suppression has to happen in the FEATURE, before the projection.
-        # ⊙⊙ HOW LONG THE SURROUND REMEMBERS IS A REAL TRADE, and it was measured both ways. A memory
-        # of ~50 looks (this rate) subtracts the stretch just behind, so the code says «what is
-        # different HERE AND NOW» — the most predictive thing the map has (one step ahead: 55%), and
-        # it is DIRECTIONAL: the same route driven backwards lays 13 new places. Slowed to about one
-        # traverse of the world (~200 looks) the reverse drive lays only 7, but prediction collapses
-        # to 19%: the residual stops being about here.
-        # ⊙ Kept fast, and the direction-dependence is not treated as the defect it looks like — on a
-        # LINEAR TRACK a rodent's place fields are directional too (they fire one way along it and
-        # become non-directional only in open space). A road is a track. What a place must not depend
-        # on is WHICH LOOKS happened to be in the window, and that is what the event boundary fixes.
-        w = getattr(self, "_scene_weather", None)
-        self._scene_weather = f.copy() if w is None else 0.98 * w + 0.02 * f
-        f_focus = f - self._scene_weather
-        # ⊙ ЭТО И ЕСТЬ НОСИТЕЛЬ «ГДЕ Я»: код сцены-картинки (PPA-природа: «место есть его геометрия»),
-        # остаток против привычного окружения. Мерено — он один локализует ЛУЧШЕ, чем вместе с
-        # профилями вещей (0.4 м против 0.8) — обе те опоры снесены 08-31. Идёт в яму места ниже.
-        # how UNUSUAL this jump is against the stream's own spread — substrate-relative, no threshold
-        d = 0.0
-        if self._scene_prev is not None:
-            a = self._scene_prev / (_np.linalg.norm(self._scene_prev) + 1e-9)
-            b = f / (_np.linalg.norm(f) + 1e-9)
-            d = 1.0 - float(a @ b)
-        self._scene_prev = f
-        fray = 1.0
-        if len(self._scene_change) >= 5:
-            m, s = float(_np.mean(self._scene_change)), float(_np.std(self._scene_change)) or 1e-9
-            fray = 1.0 + max(0.0, (d - m) / s)
-        self._scene_change.append(d)
-        if len(self._scene_change) > 200:
-            self._scene_change.pop(0)
-        before = {k: v[1] for k, v in bc._durable_chunks.items()}
-        self._scene_step += 1
-        bc.accrete_window([(f"v{self._scene_step}", bc._project(f_focus))], fray=fray,
-                          capacity=5, chunk_min=3)
-        if fray > 2.0:                       # …the world moved on — this place is over, fold it whole
-            bc.accrete_window([], fray=1.0, capacity=0, chunk_min=3)
-        # ⊘ «ВИД» БЕРЁТСЯ ИЗ ВСЕГО НАБОРА DURABLES — И РАЙОН (рунг над местами, тот же чанкер этажом
-        #   выше) читается здесь местом, когда углубляется он. Это смешение рунгов, о котором говорит
-        #   `durables_at`, и оно ОСТАВЛЕНО СОЗНАТЕЛЬНО (09-02): разведённое чтение (`durables_at(False)`
-        #   ⊕ удержанное место между складываниями) мерено гейтом `place_name_probe` и проиграло —
-        #   «те же вещи в том же месте» +1.17σ → +0.71σ, пар по осям 25/25/42 → 5/6/10. Потребитель
-        #   имени места живёт на зерне, которое сегодня даёт смесь; разводить надо с его судьёй.
-        deepened = [k for k, v in bc._durable_chunks.items()
-                    if k in before and v[1] > before[k] + 1e-9]
-        fresh = [k for k in bc._durable_chunks if k not in before]
-        view = (deepened or fresh or [None])[0]
-        # «знакомо» is DEEPENED, never «is it in the store» — every view `_scene_last` can hold is in
-        # the store by construction, so the second reading is a word that can never be wrong.
-        self._scene_known = bool(deepened)
-        # ⊘ THE VIEW-TO-VIEW SUCCESSION IS GONE, one rung up instead. It was «the whole carrier for
-        # what is around the corner» and it was carrying the wrong grain: views are near-duplicates of
-        # their neighbours by construction (recognised again 79%, confused with the next at 0.86), so
-        # the prediction had to be right about something barely distinct. Stretches are recognised
-        # 94-100% and stand apart (+0.016 against +0.849), and the next STRETCH is named 100% against
-        # 17% by chance where the next view was 55%. Two maps collapse into one.
-        if view is not None:
-            prev = self._scene_look.get(view)
-            self._scene_look[view] = f if prev is None else 0.9 * prev + 0.1 * f
-        if view is not None and view != self._scene_last:
-            self._scene_last = view
-        self._lay_stretch(before, bc)            # …and the rung above it: the field makes it itself
-        return {"view": view, "known": bool(deepened), "n_views": len(bc._durable_chunks),
-                "stretch": getattr(self, "_stretch_last", None)}
+            return {"view": None, "known": False, "n_views": pf.n_wells, "stretch": None}
+        p = None
+        step = 0.0
+        if pos is not None:
+            raw = _np.asarray(pos, dtype=float)
+            if self._place_offset is None:
+                self._place_offset = _np.zeros(2)
+            p = raw[:2] + self._place_offset
+            if self._place_pos is not None:
+                step = float(_np.hypot(*(p - self._place_pos)))
+            # рывок курса за норму своей же истории — тело переставили: положение больше не известно
+            if raw.size >= 3:
+                if self._place_head is not None:
+                    dh = abs(_turn[0])
+                    from collections import deque
+                    if self._place_dhead is None:
+                        self._place_dhead = deque(maxlen=120)
+                    if len(self._place_dhead) >= 30:
+                        from core.phase_memory import adaptive_resonance_threshold
+                        if dh > adaptive_resonance_threshold(list(self._place_dhead), sigma_k=2.0):
+                            self._place_unc = float("inf")
+                    self._place_dhead.append(dh)
+                self._place_head = float(raw[2])
+            self._place_pos = p
+            self._place_unc += step * self._place_rho
+            self._place_since += step
+        cur = self._place_cur
+        if bool(getattr(self, "_world_event", False)):
+            # ГРАНИЦА: место кончилось, тело в переходе — до первого объяснённого кадра ничего не роется
+            if cur is not None:
+                self._place_prev = cur
+            self._place_cur, self._place_known = None, False
+            return {"view": None, "known": False, "n_views": pf.n_wells, "stretch": None}
+        prev = self._place_prev
+        known = False
+        same = cur
+        if cur is None:
+            same = None
+            if p is not None and pf.where.shape[0]:
+                gaps = {int(w): self._path_gap(w, p) for w in pf.alive() if w != prev}
+                near = [w for w, (dist, _q) in gaps.items() if dist <= step + self._place_unc]
+                if near:
+                    same, _share, _ev = pf.read([f], among=near)
+            known = same is not None
+            if known:
+                # ЗАМЫКАНИЕ ПЕТЛИ: узнанное место говорит, на сколько ушла одометрия. Дрейф на
+                # единицу пути меряется только замыканием БЕЗ рывка: поправка после рывка есть
+                # величина переноса тела, а не дрейф (мерено 09-09: ρ 0.4…0.9 накрывал всю карту).
+                # Поправка — ИЗБЫТОК за шагом от пути файла: ближе шага положение не уточняется
+                # (поправка до центра файла давала rho 5.2 на единицу пути, мерено 09-09).
+                dist, q = gaps[int(same)]
+                corr = (q - p) * (max(0.0, dist - step) / dist) if dist > step else (q - p) * 0.0
+                lost = not _np.isfinite(self._place_unc)
+                if self._place_since > 0.0 and not lost:
+                    # ⊙ дрейф мерится замыканием С ТОЧНОСТЬЮ ДО ШАГА (разрешение файла): замыкание без
+                    #   избытка говорит «дрейф меньше шага на этом пути», а не «дрейфа нет» — ρ = 0
+                    #   давало окно в один шаг, место решало положение, а не чтение раскладки, и судья
+                    #   эпизодов падал 2/4 → 0/4 (атрибутировано прогоном 09-09: та же карта с широкими
+                    #   окнами повёрнутой одометрии — 2/4)
+                    self._place_rho = max(float(_np.hypot(*corr)), step) / float(self._place_since)
+                self._place_offset = self._place_offset + corr
+                p = p + corr
+                self._place_pos = p
+                self._place_since = 0.0
+                if lost:
+                    # ПЕРЕСТАВЛЕННОЕ ТЕЛО УЗНАЛО МЕСТО, НО НЕ ТОЧКУ В НЕМ: ближайшая точка пути — не
+                    # лучше любой другой его точки, и положение известно с точностью до всего пути
+                    # места (мерено 09-09: посадка на ближайшую точку двухвизитного пути промахивалась
+                    # на 12 м, и весь круг рыл вторую карту со сдвигом)
+                    pts = _np.asarray(self._place_path.get(int(same)) or [q], dtype=float)
+                    self._place_unc = float(_np.hypot(pts[:, 0] - q[0], pts[:, 1] - q[1]).max())
+                else:
+                    self._place_unc = 0.0
+        if same is not None and same == cur:
+            self._place_run += step
+            w = pf.dig([f], same=same)
+        elif same is not None:
+            self._place_run = step                     # узнанное место: новый пробег, файл растёт им
+            w = pf.dig([f], same=same)
+        else:
+            self._place_run = step
+            w = pf.dig([f], at=(None if p is None else (float(p[0]), float(p[1]))), extent=step)
+        if p is not None:
+            self._place_path.setdefault(int(w), []).append((float(p[0]), float(p[1])))
+        if cur is None:
+            self._place_publish(w, prev=prev)
+            self._place_prev = None
+        else:
+            self._place_publish(w, prev=cur)
+        self._place_cur, self._place_known = w, known
+        return {"view": f"p{w}", "known": known, "n_views": pf.n_wells, "stretch": f"p{w}"}
 
-
-    def _lay_stretch(self, before: dict, bc) -> None:
-        """A STRETCH — the road between one decision and the next, and the rung above a place.
-
-        Igor 07-25: «маршрут это едешь 10 минут, там светофор с заправкой, за ним направо — сукцессия
-        остаётся, но это член, растянутый во времени. А всё, что ты увидел внутри чанка, можно
-        стереть». A VIEW is recognised again 79% of the time and confused with its neighbour at
-        0.45-0.86; a STRETCH is recognised 94-100% and is nearly orthogonal to the other stretches.
-        The chain the route needs is not made of views.
-
-        ⭐⭐⭐⭐ THE FIELD MAKES THE RUNG ITSELF (roadmap ⑪, cut 09-02). `_chunk_aged` is recursive:
-        aged place-chunks fold into a chunk-of-chunks in the SAME core, and the reader that keeps
-        rungs apart (`durables_at(of_chunks=True)`) was written and lay dead. A second core
-        (`_stretch_views`) re-did that with its own window, its own boundary — a ratchet bar of
-        `median + 1.4826·MAD` over past spans with a prior of 0.5 — and a coarser grain: measured on
-        480 frames of the recording, the field's own recursion held 49 rungs where the second core
-        folded 11. Two declared numbers and one organ gone; the rung is read where it is made.
-
-        ⊙⊙ THE BOUNDARY IS THE CHUNKER'S OWN AGING, not a change budget: a stretch is over when the
-        places that made it have fallen out of the sharp window together — `fray` decides where a
-        place ends and capacity decides when places fold. The extent a stretch took is MEASURED in
-        the substrate's own ticks (looks between rung changes), never declared."""
-        segs = bc.durables_at(of_chunks=True)
-        if getattr(self, "_stretch_edges", None) is None:
-            self._stretch_edges: dict = {}
-            self._stretch_last = None
-            self._stretch_spans: list = []       # how many looks each stretch took — its own extent
-            self._stretch_ticks = 0
-        self._stretch_ticks = int(getattr(self, "_stretch_ticks", 0)) + 1
-        # WHICH stretch this look belongs to — deepened if the road came round to one it knows, fresh
-        # if it is new. Read the same way a place reads itself; anything else picks an arbitrary
-        # durable and the succession fills with edges that were never driven (7 → 17655).
-        deep = [k for k, v in segs.items() if k in before and v[1] > before[k] + 1e-9]
-        new = [k for k in segs if k not in before]
-        cur = (deep or new or [None])[0]
-        if cur is None or cur == self._stretch_last:
+    def _place_publish(self, w: int, prev: "int | None") -> None:
+        """ОСЕВШЕЕ МЕСТО — УЗЛОМ ОБЩЕГО ЯДРА, тем же путём, что вещь (`publish_thing`): узел «место:p», портрет —
+        средняя раскладка ямы проекцией ядра; в кору он уезжает слотом ВЕРЫ. На смене места — направленное
+        ДОЛГОВРЕМЕННОЕ ребро прежнее → новое (`plant_edge(durable=…)`): «что за чем» живёт там, где у
+        дома есть этот примитив, а не во втором графе."""
+        import numpy as _np
+        bc = getattr(getattr(self, "substrate", None), "belief_core", None)
+        # ⊙ ПОРТРЕТ ДЕКОРРЕЛИРОВАН — чем это место отличается от всех виденных (зубчатая, как у вещи):
+        #   раскладки мест делят дорогу и небо, и без вычитания среднего направленное ребро одного
+        #   места читалось у всех (мерено 09-09: из p3 «впереди p7» при силе 1.0)
+        pf = self._places_core()
+        look = pf.portrait(w)
+        if bc is None or look is None:
             return
-        if self._stretch_last is not None:
-            e = self._stretch_edges.setdefault(self._stretch_last, {})
-            e[cur] = e.get(cur, 0.0) + 1.0
-            self._stretch_spans.append(float(self._stretch_ticks))
-            if len(self._stretch_spans) > 64:
-                self._stretch_spans.pop(0)
-        self._stretch_ticks = 0
-        self._stretch_last = cur
-        # …and WHAT COMES AFTER IT — the strongest lived succession, held so the act can ask
-        # «что впереди» without walking the graph every tick. This is the rung the route
-        # actually predicts on: named right 100% of the time at one and two steps on the
-        # recorded route against 16% random, where the place graph answers 0.000.
-        _nx = self._stretch_edges.get(cur) or {}
-        self._stretch_expect = max(_nx, key=_nx.get) if _nx else None
-        # ⊗ «насколько надёжно следовал» (`_stretch_expect_conf`) кормило готовность зрительного
-        #   реле; реле снято 09-09 вместе со слотом сырых мод — публикация ушла с читателем.
-        # ⊗ Не пере-пробовать (мерено 07-29): граница перегона пятью правилами · медленный этаж
-        # как ещё один уровень чанков (район жил 3 кадра, не медленнее места) · посадка чанка
-        # остатком (город схлопнулся до 6 мест) · веса давности В ЭТУ суперпозицию (запас 1.19×
-        # → 1.10×: взвешенное сравнивалось с чанками из невзвешенного).
+        xt = _np.asarray(bc._project(look), dtype=float) % (2 * _np.pi)
+        bc.accrete_window([(f"место:p{w}", xt)])
+        if prev is not None and prev != w:
+            lp = pf.portrait(prev)
+            if lp is not None:
+                xf = _np.asarray(bc._project(lp), dtype=float) % (2 * _np.pi)
+                bc.plant_edge(xf, xt, durable=(f"место:p{prev}", f"место:p{w}"))
 
     # ── ЭТАЖ ВЕЩИ ────────────────────────────────────────────────────────────────────────────
     @property
@@ -713,22 +799,6 @@ class SensorsMixin:
         bc.accrete_window(items)                                # вещь ⊕ слово держатся вместе
         if wph is not None:
             bc.plant_edge(xi, wph, durable=(f"вещь:{k}", f"слово:{w}"))   # вещь → слово, надолго
-        return True
-
-    def publish_place(self, place: "dict | None") -> bool:
-        """ОСЕВШЕЕ МЕСТО САДИТСЯ УЗЛОМ В ОБЩЕЕ ЯДРО — тем же путём, что вещь (`publish_thing`): узел
-        «место:вид», портрет — раскладка периферии прямого взгляда, которой вид и был вырыт
-        (`_scene_look`), проекцией в ширину ядра; в кору он уезжает слотом ВЕРЫ. Ни одного нового
-        канала. ⊗ До 09-09 «где я» жило только в своём ядре (`_scene_views`) и до мышления не
-        доходило вовсе — у места не было потребителя."""
-        import numpy as _np
-        view = (place or {}).get("view")
-        bc = getattr(getattr(self, "substrate", None), "belief_core", None)
-        look = (getattr(self, "_scene_look", None) or {}).get(view) if view else None
-        if bc is None or look is None:
-            return False
-        bc.accrete_window([(f"место:{view}",
-                            bc._project(_np.asarray(look, dtype=float)) % (2 * _np.pi))])
         return True
 
     def _thing_phases(self, key: "str | None"):
@@ -851,24 +921,21 @@ class SensorsMixin:
 
         Returns {organ: {pruned, left}} — what the night took from each."""
         out: dict = {}
-        for name in ("_scene_views",):
-            bc = getattr(self, name, None)
-            if bc is None:
-                continue
-            try:
-                gone = bc.rem_downscale()
-            except Exception:
-                continue
-            if name == "_scene_views" and gone:
-                # …and the succession forgets the rungs the night took: an edge naming a well the
-                # organ no longer holds is a road to nowhere.
-                alive = set(bc._durable_chunks)
-                se = getattr(self, "_stretch_edges", None) or {}
-                for ck in [k for k in se if k not in alive]:
-                    se.pop(ck, None)
-                for ck in se:
-                    se[ck] = {k: c for k, c in se[ck].items() if k in alive}
-            out[name.strip("_")] = {"pruned": len(gone), "left": len(bc._durable_chunks)}
+        pf = getattr(self, "_places", None)                      # ядро мест спит тем же законом, что и вещи
+        if pf is not None:
+            gone = pf.night()
+            if gone:
+                # …and the succession forgets the places the night took: a durable edge naming a
+                # well the organ no longer holds is a road to nowhere — dropped with the place.
+                bc = getattr(getattr(self, "substrate", None), "belief_core", None)
+                dead = {f"место:p{w}" for w in gone}
+                if bc is not None:
+                    for ek in [k for k in bc._durable_edges if k[0] in dead or k[1] in dead]:
+                        bc._durable_edges.pop(ek, None)
+                    bc._base_sym = None
+                if getattr(self, "_place_cur", None) in gone:
+                    self._place_cur = None
+            out["scene_views"] = {"pruned": len(gone), "left": pf.n_wells}
         t = getattr(self, "_things", None)                      # ядро вещей спит тем же законом
         if t is not None:
             gone = t.night()
@@ -900,71 +967,44 @@ class SensorsMixin:
 
 
     def _scene_map_to_dict(self) -> "dict | None":
-        """Serialise the place/scene organ so the driven MAP outlives a restart (Igor 07-23). The
-        organ is a BeliefCore (its durable chunks now persist) PLUS the state that makes those
-        chunks a map: the STRETCHES the places fold into with their succession (what follows what —
-        «что за поворотом», one rung above a view since 07-26), the retinotopic layouts `_scene_look`
-        (where to LOOK for a place), the fray history, and the object weather a corner stands out
-        against. Episodes (place⊗object) already ride in
-        phase_memory (the soul), so «что стоит в месте» survives with the store — this carries the
-        PLACE side that had no home. None until the substrate has actually seen a place."""
+        """Карта мест переживает перезапуск: ямы мест с файлами (`ThingField.to_dict`), где тело стои́т,
+        форма эпизода и погода вещей, против которой стои́т угол. Рёбра «место → место» — долговременные
+        в общем ядре и едут с ним. None, пока места не было."""
         import numpy as _np
-        bc = getattr(self, "_scene_views", None)
-        if bc is None:
+        pf = getattr(self, "_places", None)
+        if pf is None:
             return None
         es = getattr(self, "_episode_shape", None)
         ow = getattr(self, "_obj_weather", None)
-        return {
-            "views": bc.to_dict(),
-            "step": int(getattr(self, "_scene_step", 0)),
-            "last": getattr(self, "_scene_last", None),
-            "known": bool(getattr(self, "_scene_known", False)),
-            "stretch_edges": {v: {k: float(c) for k, c in nx.items()}
-                              for v, nx in (getattr(self, "_stretch_edges", None) or {}).items()},
-            "stretch_last": getattr(self, "_stretch_last", None),
-            "stretch_spans": [float(x) for x in (getattr(self, "_stretch_spans", None) or [])],
-            "look": {v: _np.asarray(f, dtype=float).tolist()
-                     for v, f in getattr(self, "_scene_look", {}).items()},
-            "change": [float(x) for x in getattr(self, "_scene_change", [])],
-            "episode_shape": list(es) if es is not None else None,
-            "obj_weather": _np.asarray(ow, dtype=float).tolist() if ow is not None else None,
-            # …and the surround the ADDRESSES themselves are read against. A place code is `f −
-            # weather` («what stands out», 07-25), so a map restored beside a weather starting from
-            # zero is a map read in a different frame: the first ~50 looks after a reload would be
-            # addressed against nothing, and the organ would lay new places for a road it knows.
-            "scene_weather": (_np.asarray(sw, dtype=float).tolist()
-                              if (sw := getattr(self, "_scene_weather", None)) is not None else None),
-        }
+        return {"places": pf.to_dict(), "cur": getattr(self, "_place_cur", None),
+                "run": float(getattr(self, "_place_run", 0.0)),
+                "paths": {str(w): [list(q) for q in pts]
+                          for w, pts in (getattr(self, "_place_path", None) or {}).items()},
+                "episode_shape": list(es) if es is not None else None,
+                "obj_weather": _np.asarray(ow, dtype=float).tolist() if ow is not None else None}
 
     def _scene_map_from_dict(self, d: "dict | None") -> None:
-        """Rebuild the place/scene organ from a bundle. Sets EVERY sibling `see_place` would
-        otherwise init lazily — with `_scene_views` restored, see_place skips its init block, so a
-        missing sibling would AttributeError on the next frame."""
         import numpy as _np
-        from core.belief_core import BeliefCore
-        if not d:
+        if not d or not d.get("places"):
             return
-        self._scene_views = BeliefCore.from_dict(d["views"])
-        self._scene_prev = None
-        self._scene_change = [float(x) for x in d.get("change", [])]
-        self._scene_step = int(d.get("step", 0))
-        self._scene_last = d.get("last")
-        self._scene_known = bool(d.get("known", False))
-        self._stretch_edges = {v: {k: float(c) for k, c in nx.items()}
-                               for v, nx in (d.get("stretch_edges") or {}).items()}
-        self._stretch_last = d.get("stretch_last")
-        self._stretch_ticks = 0
-        self._stretch_spans = [float(x) for x in (d.get("stretch_spans") or [])]
-        self._scene_look = {v: _np.asarray(f, dtype=float) for v, f in d.get("look", {}).items()}
+        from adapters.thing_field import ThingField
+        self._places = ThingField.from_dict(d["places"])
+        self._place_cur = d.get("cur")
+        self._place_known = False
+        self._place_run = float(d.get("run", 0.0))
+        self._place_pos = self._place_head = self._place_offset = self._place_dhead = None
+        # ⊙ проснулось там, где уснуло: последнее место — ПРИОР (`cur` из связки), положение — нет
+        #   (неуверенность ∞): первый же разрыв мира читает среди всех ям; судья карты после
+        #   перезагрузки спрашивает «где я» до первого кадра, и молчание там было бы ложью о памяти
+        self._place_prev = None
+        self._place_path = {int(k): [tuple(q) for q in v] for k, v in (d.get("paths") or {}).items()}
+        self._place_unc, self._place_rho, self._place_since = float("inf"), 0.0, 0.0   # после сна тело не знает, где стои́т
         es = d.get("episode_shape")
         if es is not None:
             self._episode_shape = tuple(es)
         ow = d.get("obj_weather")
         if ow is not None:
             self._obj_weather = _np.asarray(ow, dtype=float)
-        sw = d.get("scene_weather")
-        if sw is not None:
-            self._scene_weather = _np.asarray(sw, dtype=float)
 
     # ⊗ И ПЕРСИСТЕНС ОБЪЕКТНОГО ОРГАНА УШЁЛ С НИМ: он сохранял и восстанавливал
     # `_object_addr_proto`/`_object_conf_proto`, которые писал только снесённый `_object_remember_step`.
@@ -1004,10 +1044,13 @@ class SensorsMixin:
         if not place:
             return
         view = place.get("view")
-        bc = getattr(self, "_scene_views", None)
-        if not view or bc is None or view not in bc._durable_chunks:
+        if view is None and getattr(self, "_world_event", False) and getattr(self, "_place_prev", None) is not None:
+            # the event ENDED a place (the boundary is edge-triggered since 09-09; the transition frame
+            # has no place of its own): the episode binds the place just lived to what stood in it
+            view = f"p{self._place_prev}"
+        ph_place = self._place_phases(view)
+        if ph_place is None:
             return
-        ph_place = _np.asarray(bc._durable_chunks[view][0], dtype=float)
         felt = self._felt_context()          # the «состояние» third — the moment it was lived in
         # «смотришь ≠ запоминаешь» — a place-anchor is laid ONLY on a memorable frame (feed_image's
         # own «из ряда вон» gate). But the WEATHER habituates to EVERY frame regardless: «как мир
@@ -1020,7 +1063,9 @@ class SensorsMixin:
             if env is None:
                 continue
             try:
-                ph_obj = _np.asarray(self._thing_core()._project(env), dtype=float)
+                # ⊗ Здесь звался `_thing_core()`, снесённый 09-06, и `except` глотал: три дня эпизоды не
+                #   ложились вовсе. Проектор один на обе половины — гиппокампа (`_place_proj`).
+                ph_obj = _np.asarray(self._place_proj()._project(env), dtype=float)
             except Exception:
                 continue
             # a slow circular EMA of every attended object — the weather the corner stands out against.
@@ -1172,6 +1217,38 @@ class SensorsMixin:
         #                                                что переживает повторную встречу
         return " · ".join([t for t, _ in placed] + [t for t, _ in unplaced])
 
+    def _held_gaze(self, frame) -> "tuple | None":
+        """МЫШЛЕНИЕ ЦЕЛИТ ГЛАЗ (Игорь 09-09, шестерёнка обратно): вещь, которую сейчас ДЕРЖИТ общее ядро
+        («что в голове» — окно веры, по весу удержания), тянет фовею туда, где её ОБЪЕКТНЫЙ ФАЙЛ стои́т
+        СЕЙЧАС (направление, перевезённое ходом мира, `ThingField.where`) — и только пока файл жив
+        (мир на его месте объяснён больше половины, `trace`): сменилась сцена — файл стёрт, тянуть
+        некуда. Ни одного нового канала и ни одного числа: узлы вещей уже в окне (`publish_thing`),
+        направление и жизнь файла — у этажа вещи. Сила тяги — вес удержания; заметность умножается
+        сверху, и громкая неожиданность берёт своё.
+        ⊗ Первая редакция тянула к АКТУ карты (`_spatial.where`) — где вещь видели когда-то: на новой
+          карточке взгляд шёл к месту прошлой буквы (голос прибытия 64 → 52%, мерено 09-09)."""
+        bc = getattr(getattr(self, "substrate", None), "belief_core", None)
+        t = getattr(self, "_things", None)
+        if bc is None or t is None or t.where.shape[0] == 0:
+            return None
+        try:
+            import numpy as _np
+            from core.suppression_posterior import HALF_SATURATED
+            from process.saccade import gaze_frac as _gfr
+            hold = getattr(bc, "_hold", {}) or {}
+            for k in bc.held_keys():
+                ks = str(k)
+                if not ks.startswith("вещь:t") or not ks[len("вещь:t"):].isdigit():
+                    continue
+                w = int(ks[len("вещь:t"):])
+                if w >= t.where.shape[0] or t.trace[w] <= HALF_SATURATED or not _np.all(_np.isfinite(t.where[w])):
+                    continue
+                _b = _gfr(t.where[w], _np.shape(frame)[:2])
+                return (float(_b[0]), float(_b[1]), float(min(1.0, max(0.0, hold.get(k, 0.0)))))
+        except Exception:
+            swallowed()
+        return None
+
     def _ahead_gaze(self, frame) -> "tuple | None":
         """Let the place the road is about to become AIM THE EYE — the top half of the loop.
 
@@ -1196,7 +1273,8 @@ class SensorsMixin:
         conf = float(ahead.get("confidence") or 0.0)
         # …the layouts exist only once a place has been seen — an eye that has not looked yet has
         # nothing to aim at, which is an answer, not an error
-        want = (getattr(self, "_scene_look", None) or {}).get(ahead.get("view"))
+        _w = self._place_index(ahead.get("view"))
+        want = self._places_core().mean(_w) if _w is not None else None
         if want is None or conf <= 0.0:
             return None
         try:
@@ -1225,65 +1303,40 @@ class SensorsMixin:
             return None
 
     def what_is_ahead(self, steps: int = 1) -> dict:
-        """What the road holds ahead — CONTENT, not a risk scalar, and a STRETCH ahead, not a view.
-
-        Walk the succession from where the road is now and return where it lands, plus the predicted
-        thing's MEMBERS: a chunk expands to what it was built from, so «what is there» comes back as
-        the thing itself rather than a number about it. Nothing new had to be built to hold it — it
-        is the same chunk-of-chunks the map is made of.
-
-        ⊙⊙⊙ THE STEP IS A STRETCH OF ROAD (Igor 07-25: «маршрут это едешь десять минут, там светофор
-        с заправкой, за ним направо»). It used to be a VIEW, and views are the wrong grain for a
-        succession: measured on the driven route in the substrate's own terms, a view is recognised
-        again 79% of the time and confuses with its NEIGHBOUR, while a stretch is recognised 94-100%
-        and is nearly orthogonal to the others (+0.016 against +0.849 for its own return). The next
-        STRETCH is predicted 80% where the next view was 55% — and one stretch-step covers the ten
-        minutes rather than the next thirteen metres.
-        ⊙ This is also why the horizon needs no walking rule: it was measured and it is ONE step
-        («не знаю, где я» → «не могу подумать, что дальше» — a fresh place has no edges at all, so
-        the organ is already honest). A horizon gets longer by the STEP getting bigger, not by
-        walking further, and that is exactly what this change is.
-
-        Returns {stretch, confidence, members, expect, place_name} — `members` are the stretch's own
-        places, `expect` is the OBJECT the hippocampus has bound inside it (§4), so the prediction is
-        «за поворотом дом» rather than an id, ready to ride into `feed_visual_field(expect=…)` as a
-        top-down prior. `view` is kept as the strongest place INSIDE the predicted stretch, because
-        the recogniser's prior and the act's foresight both want one place, not a span."""
-        import numpy as _np
-        segs = getattr(self, "_scene_views", None)
-        cur = getattr(self, "_stretch_last", None)
+        """ЧТО ВПЕРЕДИ — ЧИТАЕТСЯ ОБЩИМ ЯДРОМ: от узла нынешнего места один направленный шаг по `W_asym` к
+        сильнейшему узлу места (та же мера ребра, что у вещь → слово), и так `steps` раз; уверенность —
+        сила ребра. Наружу: место (яма), что в нём стоит по эпизодам (`expect` — им целится глаз через
+        карту актов), его имя и протяжённость (путь, пройденный в нём, в единицах тела).
+        ⊗ Прежде здесь ходил граф перегонов со счётчиками — второй орган последовательности рядом с
+          ядром, у которого «что за чем» есть примитив. Перегон и есть место между событиями."""
         _empty = {"stretch": None, "view": None, "confidence": 0.0, "span": None,
                   "members": [], "expect": None, "place_name": None}
-        if segs is None or cur is None:
+        bc = getattr(getattr(self, "substrate", None), "belief_core", None)
+        cur = getattr(self, "_place_cur", None)
+        if bc is None or cur is None:
             return dict(_empty)
-        conf = 1.0
-        edges = getattr(self, "_stretch_edges", None) or {}
+        key, conf = f"место:p{cur}", 1.0
         for _ in range(max(1, int(steps))):
-            nxt = edges.get(cur)
-            if not nxt:
+            xf = bc._nodes.get(key)
+            if xf is None:
                 return dict(_empty)
-            total = sum(nxt.values())
-            best = max(nxt, key=nxt.get)
-            conf *= float(nxt[best]) / total if total else 0.0
-            cur = best
-        # …and WHAT IS IN IT — read off the stretch's own places, which is where the episodes hang.
-        mem_views = [str(mk) for mk, _ in (segs._chunk_src.get(cur) or [])]
-        expect, best_w, place, name = None, 0.0, None, None
-        for mv in mem_views:
-            got = self._place_concepts(mv)
-            if got and got[0][1] > best_w:
-                expect, best_w, place = got[0][0], float(got[0][1]), mv
-                name = self._place_name(mv)
-        # …and HOW LONG it is. «Едешь десять минут, потом направо» needs the member to have an
-        # EXTENT, and the substrate's currency for that is its own change, not metres it cannot
-        # measure: a stretch is how much world went by before the road turned over. Typical span,
-        # because this stretch is the one that has not happened yet.
-        spans = getattr(self, "_stretch_spans", None) or []
-        return {"stretch": cur, "view": place or (mem_views[-1] if mem_views else None),
-                "confidence": round(conf, 3),
-                "span": round(float(_np.median(spans)), 3) if spans else None,
-                "members": [p for _, p in (segs._chunk_src.get(cur) or [])],
-                "expect": expect, "place_name": name}
+            best, sc = None, 0.0
+            for nk, xw in bc._nodes.items():
+                if str(nk).startswith("место:") and nk != key:
+                    st = self._edge_strength(bc, xf, xw)
+                    if st > sc:
+                        best, sc = str(nk), st
+            if best is None or sc <= 0.0:
+                return dict(_empty)
+            key, conf = best, conf * min(1.0, float(sc))
+        view = key[len("место:"):]
+        got = self._place_concepts(view)
+        w = self._place_index(view)
+        pf = self._places_core()
+        span = float(pf.extent[w]) if (w is not None and w < pf.extent.size) else None
+        return {"stretch": view, "view": view, "confidence": round(float(conf), 3), "span": span,
+                "members": [view], "expect": (got[0][0] if got else None),
+                "place_name": (self._place_name(view) if got else None)}
 
     def where_am_i(self) -> dict:
         """«Где я» — the READ side of the map, which the conversation never had.
@@ -1305,12 +1358,13 @@ class SensorsMixin:
         not «is this view in the store»: the store-membership reading is always true, so it would
         be a word that cannot fail (`place_reader_probe` B: 79% on a first lap against 100% on
         later ones — it separates, which is the whole reason to say it)."""
-        bc = getattr(self, "_scene_views", None)
-        v = getattr(self, "_scene_last", None)
-        if bc is None or not v:
+        pf = getattr(self, "_places", None)
+        cur = getattr(self, "_place_cur", None)
+        if pf is None or cur is None:
             return {}
-        out: dict = {"view": v, "known": bool(getattr(self, "_scene_known", False)),
-                     "n_places": len(bc._durable_chunks)}
+        v = f"p{cur}"
+        out: dict = {"view": v, "known": bool(getattr(self, "_place_known", False)),
+                     "n_places": pf.n_wells}
         nm = self._place_name(v)
         if nm:
             out["name"] = nm
@@ -1517,23 +1571,21 @@ class SensorsMixin:
             surprise = float(((feat or {}).get("world") or {}).get("surprise") or 0.0)
             self._appraise_and_apply(surprise)
             self._emit_prediction_error("зрение", surprise, "резкая смена вида")
+            # …и ЗАРЯД момента делает кадр памятным сверх события мира (`_world_step`): всплеск
+            #   валентности над своей нормой — тот же примитив mean+2σ
             felt = self._felt_context()
             from collections import deque
-            s_hist = getattr(self, "_seen_surprise_hist", None)
-            if s_hist is None:
-                s_hist = self._seen_surprise_hist = deque(maxlen=120)
-                self._seen_charge_hist = deque(maxlen=120)
-            c_hist = self._seen_charge_hist
+            c_hist = getattr(self, "_seen_charge_hist", None)
+            if c_hist is None:
+                c_hist = self._seen_charge_hist = deque(maxlen=120)
             val = abs(float(felt.get("valence") or 0.0))
-            s_bar, c_bar = 0.1, 0.15
-            if len(s_hist) >= 30:
+            c_bar = 0.15
+            if len(c_hist) >= 30:
                 from core.phase_memory import adaptive_resonance_threshold
-                s_bar = max(0.1, adaptive_resonance_threshold(list(s_hist), sigma_k=2.0))
                 c_bar = max(0.15, adaptive_resonance_threshold(list(c_hist), sigma_k=2.0))
-            s_hist.append(float(surprise)); c_hist.append(val)
-            # «из ряда вон» — an OUTLIER against the flow's own norm or a charge SPIKE (mean+2σ, the
-            # house primitive); a routine road lays no place-anchor («смотришь ≠ запоминаешь», Igor 07-21)
-            self._frame_memorable = bool(surprise > s_bar or val > c_bar)
+            c_hist.append(val)
+            if val > c_bar:
+                self._frame_memorable = True
         # ⭐⭐⭐⭐⭐ ОСМОТР КОПИТСЯ, А НЕ РЕШАЕТСЯ ПОФИКСАЦИОННО. Вещь есть бассейн над НЕСКОЛЬКИМИ
         # посадками (`see_thing`), и посадка внутри скана — не осмотр, а его член: скан закрывает
         # осмотр сам (`feed_visual_field`). Одиночный взгляд — осмотр из одной посадки, и это не
@@ -1567,7 +1619,8 @@ class SensorsMixin:
                           frame_right: "np.ndarray | None" = None,
                           frame_wide: "np.ndarray | None" = None,
                           gaze: "tuple[float, float] | None" = None,
-                          turn: "tuple[float, float] | None" = None) -> dict:
+                          turn: "tuple[float, float] | None" = None,
+                          pos: "tuple[float, float] | None" = None) -> dict:
         """The eye SCANS a scene — saccades the fovea across it and feeds each fixation through
         feed_image (perceive + recognise + close the loop). A whole frame drowns the object in
         background (real video: cat/dog ~68%); the fovea ON the object resolves it (~85%). The
@@ -1584,7 +1637,8 @@ class SensorsMixin:
         eye now perceives what it expects to see — while «честно не знаю» survives (an unknown thing
         stays unknown, it does not become the expectation).
         `turn` — собственный поворот головы за кадр (рад, рыскание ⊕ тангаж), если тело его объявило:
-        эфферентная копия входит приором шага мира (`_world_step`), не выключателем."""
+        эфферентная копия входит приором шага мира (`_world_step`), не выключателем.
+        `pos` — положение тела в его одометрии (`Body.x, y`): файл места (`see_place`)."""
         import numpy as _np
         from process.saccade import saccade
         arr = _np.asarray(frame)
@@ -1635,6 +1689,8 @@ class SensorsMixin:
                 bias = None
         if bias is None:
             bias = self._ahead_gaze(arr)     # nothing named to look for → let the PLACE aim the eye
+        if bias is None:
+            bias = self._held_gaze(arr)      # …or let the THOUGHT aim it: a held thing with a known act
         # ⊙⊙⊙⊙ ОДНА ФОВЕЯ, И ОНА СТОИТ (Игорь 07-29: «почему у нас 3 фовеа, когда нужна одна» ·
         # «почему фовеа такая большая, у человека не так»). Глаз ставил ТРИ (в тракте вождения
         # ЧЕТЫРЕ) острова высокой остроты за ОДИН тик — это не глаз, а три глаза: у человека фовеа
@@ -1662,6 +1718,8 @@ class SensorsMixin:
         # ⊙ ШАГ МИРА — ДО СКАНА И РАЗ НА КАДР: поле переносится ходом мира и впитывает прямой взгляд;
         #   его остаток есть предсаккадный ландшафт (что изменилось и что ново), и его же прожитое
         #   судит акт (роадмап ②).
+        if turn is None:
+            turn = self._own_turn(pos)           # эфферентная копия из своей одометрии — как у `see_place`
         _world = self._world_step(_fr_scan, _pre_sight, turn)
         fixations = saccade(arr, foveate, n_fixations=n_fixations, bias=bias, hold=_hold,
                             gaze=gaze, sight=_pre_sight,
@@ -1682,8 +1740,7 @@ class SensorsMixin:
         # the whole field's layout, so it is not a per-fixation question: the fovea answers «what is
         # that», the spatial envelope answers «which place is this». Two reads of one frame, and they
         # want opposite things from the same Gabor bank (§2quinquies) — hence a separate organ.
-        place = self.see_place(arr)
-        self.publish_place(place)            # «где я» — узлом общего ядра, тем же путём, что вещь (09-09)
+        place = self.see_place(arr, pos)     # «где я» — яма места с файлом в одометрии тела; узлом в ядро
         # ⊗⊗⊗⊗ ЗДЕСЬ ЗВАЛСЯ ОБЪЕКТНЫЙ ЭТАЖ, И ОН СНЕСЁН 08-27. Он резал маски из карты дальности и
         # описывал вырезанное гранями — сегментация-первой, которой в целевой нет вовсе: у честного
         # глаза масок нет, есть моды при взгляде и собственный акт. И он НИЧЕГО НЕ ПРОИЗВОДИЛ:
@@ -1704,7 +1761,6 @@ class SensorsMixin:
         # ⊙ `_saccading` ОСТАЁТСЯ — но только своим вторым делом: «фиксация скана не есть человек,
         # пришедший к камере». Это другой вопрос, и у него другой ответ.
         self._saccading = True
-        self._frame_memorable = False    # set by feed_image's «из ряда вон» gate; consumed by _lay_episodes
         scene = []
         attended = []            # (fixation, concept-or-None) — the object half of each episode below
         for k, f in enumerate(fixations):
@@ -2584,7 +2640,8 @@ class SensorsMixin:
         # succession's expectation of that stretch carries its risk — memory of danger, not geometry.
         # ⊙ It used to be stamped on the PLACE, which cannot find itself again (0.422 against a bar of
         # 0.88), so the memory was written where nothing would come looking. The rung above holds.
-        _cur_stretch = getattr(self, "_stretch_last", None)
+        _pc = getattr(self, "_place_cur", None)                 # перегон и есть место между событиями
+        _cur_stretch = f"p{_pc}" if _pc is not None else None
         if _cur_stretch is not None:
             self._route_risk[_cur_stretch] = (0.7 * float(self._route_risk.get(_cur_stretch, 0.0))
                                               + 0.3 * float(getattr(self, "_route_recent_harm", 0.0)))
