@@ -319,8 +319,7 @@ def wired(n_read: int = 2) -> dict:
             tot += 1
     st, en = rt.CORTICAL_MOTOR_SLOTS
     return {"read": hit / max(1, tot), "n": tot,
-            "motor_slot": (st, en), "motor_acts": dict(getattr(rt, "_motor_acts", {})),
-            "visual_slot": rt.CORTICAL_VISUAL_SLOTS}
+            "motor_slot": (st, en), "motor_acts": dict(getattr(rt, "_motor_acts", {}))}
 
 
 def wired_stereo(n: int = 6) -> dict:
@@ -408,7 +407,7 @@ def main():
     wd = wired()
     print("ТРАКТ ЦЕЛИКОМ — учим 33 буквы через feed_image, читаем чужим шрифтом")
     print(f"  НОВЫЙ ГЛАЗ прочитал верно: {wd['read']:.1%} из {wd['n']}")
-    print(f"  зрительный слот {wd['visual_slot']} · моторный {wd['motor_slot']}")
+    print(f"  моторный слот {wd['motor_slot']} · зрительного слота нет (09-09: наверх идёт осевшее, слотом веры)")
     # ⚠ ЭТО КАРТОЧКИ, А НЕ ЕЗДА: карточка предъявляется ЦЕЛИКОМ (взгляд прямо ⇒ gaze = 0), пары у
     # неё нет (⇒ биения нет ⇒ verge = 0), руля с педалью на этом пути не существует. Нули здесь —
     # ЧЕСТНЫЙ ответ, а не мёртвый провод; акт, который МОЖЕТ быть ненулевым, судит `wired_stereo`

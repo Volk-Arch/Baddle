@@ -225,7 +225,6 @@ def _channel_speeds(rt: "Runtime") -> dict:
     return {
         "слух": _ch(getattr(rt, "CORTICAL_PHONEMIC_SLOTS", (0, 0))),
         "мышление": _ch(getattr(rt, "CORTICAL_SEMANTIC_SLOTS", (0, 0))),
-        "визуал": _ch(getattr(rt, "CORTICAL_VISUAL_SLOTS", (0, 0))),
     }
 
 

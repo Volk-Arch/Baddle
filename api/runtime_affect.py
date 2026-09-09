@@ -172,23 +172,6 @@ class AffectMixin:
             # → «выгорание» from mere wandering). ~⅓ of lived = «the echo, not the
             # event»; the felt-update decay then settles it to a gentle equilibrium.
             self.loop._pending_felt_valence = _DAYDREAM_AFFECT_GAIN * float(val)
-        # ── visual channel ── a surfaced SEEN frame re-lights the visual cortical slot,
-        # so the cortex «sees a flash» of the remembered form and the next recall can walk
-        # to a visual neighbour — a daydream in images, not only words. Same slot feed_image
-        # writes; the Gabor phases come back on the emission payload.
-        if emission.get("source") == "visual":
-            vp = emission.get("phases")
-            if vp:
-                try:
-                    _vp = _np.asarray(vp, dtype=float)
-                    self._set_cortical_input_slot(
-                        *self.CORTICAL_VISUAL_SLOTS,
-                        _vp % (2 * _np.pi),
-                        gain=_np.ones(_vp.size))   # recalled phases carry no envelope → drive uniform,
-                    #                                not shaped by a stale live frame's r
-
-                except Exception:
-                    swallowed()
         # ── semantic / causal channel ──
         text = emission.get("text") or ""
         if text:

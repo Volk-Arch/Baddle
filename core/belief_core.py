@@ -240,7 +240,7 @@ class BeliefCore:
         # assembled base (residents ⊕ durable chunks) that `_nodes` does not list, and those basins
         # must keep pulling exactly as before.
         _M = self._node_matrix()
-        _last_a, _won, _ev = None, True, 0.0      # _ev — точность свидетельства (см. прайор ниже)
+        _last_a, _ev = None, 0.0      # _ev — точность свидетельства (см. прайор ниже)
         for _ in range(steps):
             z = np.exp(1j * theta)
             drive = np.imag(np.conj(z) * (self.W_sym @ z))
@@ -319,7 +319,6 @@ class BeliefCore:
                 # the integration steps of one percept).
                 s = s * self._node_adapt(len(a))
                 _last_a = a_raw                           # RAW presence tires a node, not its weighted rank
-                _won = bool(np.any(margin > 0.0))         # did ANYTHING win this field, or was it all rivals
                 # …и ТОЧНОСТЬ СВИДЕТЕЛЬСТВА — насколько РЕШИТЕЛЬНО поле выбирает. Запас победителя над
                 # сильнейшим соперником уже нормирован в [0,1], то есть это готовая π правдоподобия:
                 # 1 = один аттрактор держит поле безраздельно, 0 = никто не победил (см. прайор ниже).
@@ -355,11 +354,9 @@ class BeliefCore:
             theta = (theta + self.gain * drive * scale * gate) % TWO_PI
         if _M is not None and _last_a is not None:
             self._adapt_nodes(_last_a)
-        # …and whether the field CRYSTALLISED at all. A settle where every node lost — to each other or
-        # to what the mind was holding — leaves theta where it came in, and the readout would still name
-        # the nearest node and call it a percept. «Смотрю в книгу, вижу фигу» is exactly that difference:
-        # the letters arrive, nothing wins the field, and the honest answer is that nothing was seen.
-        self._settled_won = _won
+        # ⊗ «закристаллизовалось ли вообще» (`_settled_won`) снято 09-09: двоичный знак вырожден
+        #   (мерено: 100% оседаний при разбросе 0), а его единственный читатель — проба занятости
+        #   поля — ушёл со слотом сырых мод. Градация живёт в `_ev` ниже.
         # ⊙⊙⊙ …и НАСКОЛЬКО решительно, а не только «хоть кто-нибудь». `_ev` уже считается каждый
         # шаг как точность свидетельства для прайора (запас победителя над сильнейшим соперником,
         # нормирован в [0,1] ПО ПОСТРОЕНИЮ) — и до сих пор наружу отдавался только его ЗНАК.

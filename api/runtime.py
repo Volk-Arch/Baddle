@@ -212,9 +212,6 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # dynamics. The expectation habituates → learns the user's «weather», and
         # the substrate's OWN reply moves the thread half of it (_absorb_own_utterance).
         self._input_expectation = None      # circular-EMA of input phase sigs
-        self._visual_expectation = None     # FAST: previous frame's phases — the scene I'm in
-        self._visual_weather = None         # SLOW: circular-EMA of all seen frames — «how the world looks»
-        self._visual_weather_alpha = 0.95   # habituation rate (slow, like the dialogue's weather)
         self._last_input_surprise: dict | None = None
         self._input_expectation_alpha: float = 0.9   # habituation rate (slow «weather»)
         # The substrate's OWN typical input novelty (slow EMA, same «weather» rate) —
@@ -566,8 +563,6 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
         # ⊙ ШИРИНУ СЛОТА ОБЪЯВЛЯЕТ ТОТ, КТО ЕГО ПИШЕТ. Она бралась у `phase_visual`, а пишет слот
         # ГЛАЗ — совпадали они случайно (24 и 24), и первая же правка сетчатки развела бы их молча.
-        from adapters.eye import SLOT_DIM as VISUAL_DIM
-        from adapters.eye import CHROMA_DIM as CHROMATIC_DIM
         from adapters.vestibular import VESTIBULAR_DIM
         from adapters.phase_motor import MotorPhaseAdapter, MOTOR_DIM
         self._cortical_text_adapter = PhoneticTextAdapter(n_channels=PHONEMIC_DIM)   # FORM «как звучит»
@@ -577,7 +572,8 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # ⊗⊗ ЗДЕСЬ СТОЯЛИ ДВА СТАРЫХ АДАПТЕРА (`phase_visual` ⊕ `phase_chromatic`). Прослежено по
         # вызовам 08-28: оба служили ТОЛЬКО двум браузерным видам (`memory_thumbs` ⊕ мозаика
         # `scene_recall`), а восприятию — ни одному чтению. Виды сняты, адаптеры с ними.
-        # ⊙ Форма и цвет входят в кору с ОДНОЙ сетчатки: `Sight.slot` ⊕ `Sight.chroma_slot`.
+        # ⊗ 09-09: слотов сырых мод нет — зрение входит в кору ОСЕВШИМ (слот ВЕРЫ: узел вещи, узел места)
+        #   и своим АКТОМ (моторный слот); прожитое кадра — стоячим полем в аппрайзал.
         self._cortical_motor_adapter = MotorPhaseAdapter()                           # MOTOR — the substrate's own acts
         # Slot allocation — multi-modal input (each modality on its own slot; form + meaning ride
         # TOGETHER for text, todo-32; vision is one more modality, same binding cortex). Written as
@@ -590,23 +586,17 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         #   3               body broadcast — body[3] (breath/hr/typing) → cortex
         #   BELIEF_DIM      belief — the wave neocortex's HELD PORTRAIT, a subset of its oscillators
         #                   (adapters/phase_belief; replaced the RAG node-id hash, which anti-bound)
-        #   VISUAL_DIM      visual magno — полоса × сектор азимута с сетчатки глаза (`Sight.slot`)
-        #   CHROMATIC_DIM   visual parvo — оппонентность ТЕХ ЖЕ клеток (`Sight.chroma_slot`)
         #   MOTOR_DIM       motor — the substrate's OWN command, in the field
         #   + 3 time        circadian/ultradian/infradian — auto-filled each tick, after the inputs
         # `cortical_input_width()` (core/cortical_resonator) is the single source of truth for the
         # total; print the CORTICAL_*_SLOTS pairs if you need the live numbers.
         _sem_end = PHONEMIC_DIM + TEXT_PHASE_DIM
         _bel_end = _sem_end + 3 + BELIEF_DIM
-        _vis_end = _bel_end + VISUAL_DIM
         self.CORTICAL_PHONEMIC_SLOTS = (0, PHONEMIC_DIM)
         self.CORTICAL_SEMANTIC_SLOTS = (PHONEMIC_DIM, _sem_end)
         self.CORTICAL_BODY_SLOTS = (_sem_end, _sem_end + 3)
         self.CORTICAL_BELIEF_SLOTS = (_sem_end + 3, _bel_end)
-        self.CORTICAL_VISUAL_SLOTS = (_bel_end, _vis_end)
-        self.CORTICAL_CHROMATIC_SLOTS = (_vis_end, _vis_end + CHROMATIC_DIM)
-        _chr_end = _vis_end + CHROMATIC_DIM
-        self.CORTICAL_MOTOR_SLOTS = (_chr_end, _chr_end + MOTOR_DIM)                  # the substrate's OWN command, in the field
+        self.CORTICAL_MOTOR_SLOTS = (_bel_end, _bel_end + MOTOR_DIM)                  # the substrate's OWN command, in the field
         # ⊗⊗⊗⊗ И ВЕСТИБУЛЯР ВПЕРВЫЕ ПОПАДАЕТ В ПОЛЕ. Он в проекте БЫЛ — живой IMU
         # (`carla_host`: `imu_latest["ax"]/["ay"]`), приезжающий законом тела вместе с кадром, — но
         # доходил только до `_feel_load`, то есть до ТОНУСА ДИСКОМФОРТА и репера маршрута. Куда
@@ -614,7 +604,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # ни одной модой. Оттого «где низ» он и не мог выучить: тангаж с креном вычислялись
         # (`horizon_frac`) и уходили в СДВИГ КАРТИНКИ. Пол после этого приходилось писать руками —
         # пять зрений подряд.
-        _mot_end = _chr_end + MOTOR_DIM
+        _mot_end = _bel_end + MOTOR_DIM
         self.CORTICAL_VESTIBULAR_SLOTS = (_mot_end, _mot_end + VESTIBULAR_DIM)
         # ⊙ …и он ПИШЕТСЯ СРАЗУ, весом покоя. «Стою ровно, никуда не тянет» есть ПОКАЗАНИЕ органа,
         # а не его молчание: ноль в фазовом слоте — это направление, а не отсутствие, и непрописанный
@@ -1271,14 +1261,12 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # lifted in the whole history of this code. The stretch is re-recognised 94-100%
             # and its successor is named right 100% of the time at one and two steps, so
             # «жду знакомое → канал готов» finally has something to be sure about.
-            if getattr(self, "_stretch_expect", None) is not None:
-                _ready["visual"] = float(getattr(self, "_stretch_expect_conf", 0.0))
-            # precision = wake × max(bottom-up attention, top-down readiness). Chroma shares vision.
+            # precision = wake × max(bottom-up attention, top-down readiness).
+            # ⊗ 09-09: зрительных слотов нет, реле зрения глушить нечего; готовность к знакомому
+            #   перегону (`_stretch_expect`) живёт у места и целит глаз (`_ahead_gaze`), а не точность.
             _att = self._relay_attention
             for _s, _e, _mod in (
                 (*self.CORTICAL_PHONEMIC_SLOTS, "phonemic"),
-                (*self.CORTICAL_VISUAL_SLOTS, "visual"),
-                (*self.CORTICAL_CHROMATIC_SLOTS, "visual"),
             ):
                 self._channel_precision[_s:_e] = _wake * max(
                     float(_att.get(_mod, 1.0)), float(_ready.get(_mod, 0.0)))

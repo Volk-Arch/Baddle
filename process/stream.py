@@ -48,6 +48,7 @@ class Stream:
         self._focus_point = None
         self._focus_age = 0.0
         self._depth_law = None
+        self._seat_pitch_prev = None      # посадка прошлого толстого тика — смена посадки есть свой поворот по тангажу
         self._frame_wide = None
         self._gaze_at_measure = None
 
@@ -180,9 +181,18 @@ class Stream:
         ahead = self.rt.what_is_ahead(steps=1)
         expected, conf = ahead.get("expect"), float(ahead.get("confidence") or 0.0)
         self.rt._ahead_expect = (expected, conf)
+        # ⊙ ЭФФЕРЕНТНАЯ КОПИЯ — В ПОЛЕ (09-09): собственный поворот за толстый тик (интеграл рыскания
+        #   ⊕ смена посадки по тангажу) входит ПРИОРОМ чтения хода мира (`InnerEye.motion`), а
+        #   невязка «ждал X, мир повернулся на Y» уходит наверх как `act_residual`. Знак: поворот
+        #   головы вправо есть сдвиг содержимого влево — мерено на записи по позе тела.
+        _sp = (self._depth_law or {}).get("seat_pitch")
+        _pitch = (-(float(_sp) - float(self._seat_pitch_prev))
+                  if _sp is not None and self._seat_pitch_prev is not None else 0.0)
+        self._seat_pitch_prev = None if _sp is None else float(_sp)
         res = self.rt.feed_visual_field(arr, n_fixations=self.n_fixations,
                                         frame_right=frame_right, frame_wide=self._frame_wide,
-                                        expect=expected, mu=conf, gaze=self._gaze_frac())
+                                        expect=expected, mu=conf, gaze=self._gaze_frac(),
+                                        turn=(_yaw, _pitch))
         fixations = res.get("fixations", [])
         return {"scene": res.get("scene", []), "focus": self._focus(fixations, expected),
                 "thin": False, "fixations": fixations, "spatial": res.get("spatial", []),

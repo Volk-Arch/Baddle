@@ -362,7 +362,7 @@ def api_sensor_image():
     {"pixels": [...], "width": W, "height": H} flat row-major. Typically a small
     downscaled grayscale frame от a canvas / camera.
 
-    Returns: {ok, seen, surprise, evoked_valence, slot_start, slot_end}. The substrate
+    Returns: {ok, seen, surprise, recognised, thing}. The substrate
     SEES it on the next tick через the Gabor retina — MOTION (frame-to-frame phase change)
     drives NE/ACh, and a felt-bound visual episode is laid (lived-vs-seen). Same appraisal
     engine as text/audio — vision is one more modality, not a separate pipeline.
@@ -716,21 +716,12 @@ def api_sim_drive_state():
     if run is None:
         return jsonify({"ok": True, "running": False})
     st = run.state(with_pov=request.args.get("pov", "1") != "0")
-    # SENSORY RELAY live readout — the top-down precision the relay applies to the input right now:
-    # wake (circadian ∨ arousal tone), the visual attention (routine self-flow dims, a mover breaks
-    # through), the applied visual precision (wake × attention), and whether the eye is mid-saccade.
+    # SENSORY RELAY live readout — wake (circadian ∨ arousal tone) and whether the eye is mid-scan.
+    # ⊗ 09-09: зрительного слота в коре нет, значит нет и его точности — зрение входит осевшим.
     try:
-        import numpy as _np
-        _att = getattr(rt, "_relay_attention", {}) or {}
-        _vs = getattr(rt, "CORTICAL_VISUAL_SLOTS", None)
-        _vprec = (float(_np.asarray(rt._channel_precision[_vs[0]:_vs[1]]).mean())
-                  if _vs is not None else 1.0)
         st["relay"] = {
             "wake": round(float(getattr(rt, "_relay_wake", 1.0)), 3),
-            "visual_attention": round(float(_att.get("visual", 1.0)), 3),
-            "visual_precision": round(_vprec, 3),
             "saccading": bool(getattr(rt, "_saccading", False)),
-            "expected_visual": round(float(getattr(rt, "_relay_expected_visual", 0.0)), 3),
         }
     except Exception:
         swallowed()

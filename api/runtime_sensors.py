@@ -286,14 +286,17 @@ class SensorsMixin:
             _inner = self._inner_eye = InnerEye()
         return _inner
 
-    def _world_step(self, fr, pre) -> dict:
+    def _world_step(self, fr, pre, turn=None) -> dict:
         """ШАГ МИРА — РАЗ НА КАДР: стоячее поле переносится ходом мира и впитывает ПРЯМОЙ взгляд.
         Кадр узнаётся по своему разложению (`_eye_frame` держит его с кадром), и второй раз за кадр
         поле не шагает — кто бы ни спросил первым: толстый тик, выбирающий взгляд, или сам скан.
-        Наружу — прожитое кадра: сдвиг, чего перенос не объяснил, невязка объявленного поворота."""
+        `turn` — собственный поворот головы за кадр (рад), если тело его объявило (эфферентная
+        копия): входит ПРИОРОМ чтения хода мира, и от своего поворота поле не пугается; невязка
+        «ждал X, мир повернулся на Y» уходит наружу. Наружу — прожитое кадра: сдвиг, чего перенос
+        не объяснил, невязка объявленного поворота."""
         if getattr(self, "_inner_frame", None) is fr:
             return self._inner_world
-        w = self._inner_field().step(pre)
+        w = self._inner_field().step(pre, turn=turn)
         self._inner_frame = fr
         self._inner_world = {"shift": (float(w["shift"][0]), float(w["shift"][1])),
                              "flow_conf": float(w["flow_conf"]),
@@ -352,34 +355,22 @@ class SensorsMixin:
         #   перенос. Мерено 09-03 (`field_carry_probe`): перенос актом в градусы уничтожает
         #   измеренное (возврат 0.82 при поле 0.02), полосы колец не перекрываются — фиксация
         #   поле не носит. Тонкое содержимое уходит на этаж вещи ЦЕЛЫМ ВИДОМ, а не в поле.
-        # ⊙ Мерено судьёй дома (`drive_born_probe`, 300 кадров записи): вид со стоячего поля
-        #   R² **0.8405** против **0.8351** у одного взгляда — тем же `slot_phases` той же ширины.
-        from adapters.eye import slot_phases as _slot_of
+        # ⊗ 09-09 (Игорь): слота сырых мод в кору нет. Прежде отсюда уходили 24 формы ⊕ 3 цвета —
+        #   энергия полосы по секторам азимута, прямым чтением, без оседания: величина этажа
+        #   НАПРАВЛЕНИЯ в поле, где единица есть ПОНЯТИЕ, и цену её спросить было нечем. Наверх идёт
+        #   ОСЕВШЕЕ — узел вещи и узел места в общем ядре (слот ВЕРЫ), АКТ — моторным слотом,
+        #   ПРОЖИТОЕ КАДРА — шагом мира в аппрайзал.
         _inner = self._inner_field()
         self._world_step(_fr, _pre)
         _pc = _inner.percept(sight)
         _inner.inspect(sight.gaze)
-        phases, vis_gain = _slot_of(_pc["A"])   # r of θ⊕r: |c|/max — a near-dead orientation → ~0
-        chroma_ph, chroma_gain = sight.chroma_slot
 
         def _u(v):
             n = float(_np.linalg.norm(v))
             return v / n if n > 1e-9 else v
-        # ⭐⭐⭐ ЭФФЕРЕНТНАЯ КОПИЯ КАК ПРЕДСКАЗАНИЕ, А НЕ КАК ПОДАВЛЕНИЕ. Чтобы знать следствие
-        # своей саккады, надо посмотреть на ПРОШЛЫЙ кадр НОВЫМ взглядом: для неподвижного мира это
-        # предсказание ТОЧНО и не требует ни модели, ни обучения — только своей же геометрии.
-        # Остаток против настоящего кадра есть ровно то, чем стои́т удивляться: «что изменилось в
-        # мире, пока я двигал глазами».
-        # ⊙ Мерено (180 саккад на живых кадрах, близость слота): застывший мир **1.0000 ±0.000**,
-        # живой 0.9795 ⇒ остаток 0.0205. Прежний предиктор — прошлый слот КАК ЕСТЬ — даёт 0.8940 в
-        # ОБОИХ случаях, то есть не различает «я двинулся» и «мир изменился» ВОВСЕ. Оттого и
-        # понадобился выключатель `_saccading`, глушивший канал на время скана.
-        _prev = getattr(self, "_eye_prev_look", None)
-        expect = None
-        if _prev is not None and _prev[0] is not _fr:
-            expect = default_eye().look(_prev[0], gaze=gaze_px(
-                gaze[0] * arr.shape[1] * 0.5, gaze[1] * arr.shape[0] * 0.5, arr.shape)).slot[0]
-        self._eye_prev_look = (_fr, tuple(gaze))
+        # ⊗ «Предсказание из своего акта» (взгляд на прошлый кадр новым взглядом, `expect`) снято
+        #   09-09 вместе со слотом: от своей саккады не пугается САМО стоячее поле — оно стои́т на
+        #   голове и фиксацией только читается, а неожиданность кадра идёт от его шага (`world`).
         # ⊙ СВЕДЕНИЕ ЕСТЬ АКТ, И ГЛАЗ ДОКЛАДЫВАЕТ О НЁМ, КАК О ВСЯКОМ ДРУГОМ. Оно же и есть
         # дальность фиксируемой вещи: у пары глаз «на сколько свёлся» и «как далеко» — одно число.
         # ⚠ ФОВЕЯ СПРАШИВАЕТСЯ У ОРГАНА, А НЕ РЕЖЕТСЯ СРЕЗОМ: `[:2]` — два кольца по НОМЕРУ, и при
@@ -403,8 +394,7 @@ class SensorsMixin:
         #   Это единственная величина, которой орган ограничивает свой же диспаритет: однозначность
         #   биения ровно ±σ КЛЕТКИ. Всё, что надо зажать в (0,1), зажимается ЕЮ, а не числом.
         _sg = float(sight.sigma_px[max(0, _BE[1] - 1)]) if _np.size(sight.sigma_px) else 0.0
-        out = {"phases": phases, "vis_gain": vis_gain, "expect": expect,
-               "chroma": chroma_ph, "chroma_gain": chroma_gain, "gaze": tuple(gaze),
+        out = {"gaze": tuple(gaze),
                "verge": sight.verge_norm,
                "depth_px": (None if not _np.isfinite(_fov) else float(_fov)),
                "depth_scene_px": (None if not _np.isfinite(_sc) else float(_sc)),
@@ -428,8 +418,6 @@ class SensorsMixin:
         #   зверя личность живёт там, где единицей является ВЕЩЬ, а не НАПРАВЛЕНИЕ. Этой ступени в
         #   тракте нет, и она названа: роадмап ③ «вещь есть то, за что голосует скан» ⊕ ④ «место
         #   есть акт». Пока её нет, личность берётся у фиксации, которая вещь ВИДЕЛА фовеей.
-        # ⊙ Слот при этом идёт СО СТОЯЧЕГО и остаётся: «что где вокруг меня» есть ретинотопная
-        #   величина, и её уровень — ровно этот.
         return {**out, "envelope": _np.concatenate([_u(sight.env), _u(sight.colour)])}
 
     def _scene_layout(self, image) -> "np.ndarray":
@@ -621,9 +609,8 @@ class SensorsMixin:
         # recorded route against 16% random, where the place graph answers 0.000.
         _nx = self._stretch_edges.get(cur) or {}
         self._stretch_expect = max(_nx, key=_nx.get) if _nx else None
-        # …and HOW RELIABLY it followed — the same count/total the graph-free read uses. It is
-        # what top-down readiness runs on: «жду знакомое → канал не дремлет».
-        self._stretch_expect_conf = (max(_nx.values()) / sum(_nx.values())) if _nx else 0.0
+        # ⊗ «насколько надёжно следовал» (`_stretch_expect_conf`) кормило готовность зрительного
+        #   реле; реле снято 09-09 вместе со слотом сырых мод — публикация ушла с читателем.
         # ⊗ Не пере-пробовать (мерено 07-29): граница перегона пятью правилами · медленный этаж
         # как ещё один уровень чанков (район жил 3 кадра, не медленнее места) · посадка чанка
         # остатком (город схлопнулся до 6 мест) · веса давности В ЭТУ суперпозицию (запас 1.19×
@@ -726,6 +713,22 @@ class SensorsMixin:
         bc.accrete_window(items)                                # вещь ⊕ слово держатся вместе
         if wph is not None:
             bc.plant_edge(xi, wph, durable=(f"вещь:{k}", f"слово:{w}"))   # вещь → слово, надолго
+        return True
+
+    def publish_place(self, place: "dict | None") -> bool:
+        """ОСЕВШЕЕ МЕСТО САДИТСЯ УЗЛОМ В ОБЩЕЕ ЯДРО — тем же путём, что вещь (`publish_thing`): узел
+        «место:вид», портрет — раскладка периферии прямого взгляда, которой вид и был вырыт
+        (`_scene_look`), проекцией в ширину ядра; в кору он уезжает слотом ВЕРЫ. Ни одного нового
+        канала. ⊗ До 09-09 «где я» жило только в своём ядре (`_scene_views`) и до мышления не
+        доходило вовсе — у места не было потребителя."""
+        import numpy as _np
+        view = (place or {}).get("view")
+        bc = getattr(getattr(self, "substrate", None), "belief_core", None)
+        look = (getattr(self, "_scene_look", None) or {}).get(view) if view else None
+        if bc is None or look is None:
+            return False
+        bc.accrete_window([(f"место:{view}",
+                            bc._project(_np.asarray(look, dtype=float)) % (2 * _np.pi))])
         return True
 
     def _thing_phases(self, key: "str | None"):
@@ -1458,24 +1461,22 @@ class SensorsMixin:
     def feed_image(self, image: "np.ndarray", label: "str | None" = None,
                    features: "dict | None" = None, act: "dict | None" = None,
                    gaze=(0.0, 0.0), right: "np.ndarray | None" = None) -> dict:
-        """Vision path — the substrate SEES a frame. The Gabor retina writes the visual
-        cortical slot (it binds with meaning via cross-time STDP, same machinery as
-        text/audio); the DIFFERENCE from the previous frame is movement = a prediction-error
-        surprise that moves the chemistry through the SAME appraisal as text/sound (no new
-        engine). A single frame is near-meaningless — the substrate reacts to MOTION: static
-        → ~0 surprise («мелькнуло»), a scene-cut → a jolt (NE-spike).
+        """Vision path — the substrate SEES a frame (one look). Nothing raw reaches the cortex
+        (09-09, Igor: «наверх — результат зрения, не сырые моды»): what settles — a thing's well — is
+        published as a node of the common core and rides the BELIEF slot; the look's own act rides
+        the motor slot; the frame's lived residue — what the standing field, transported by the
+        world's motion, could NOT explain — is the surprise that moves the chemistry through the
+        SAME appraisal as text/sound. Static → ~0 («мелькнуло»), a scene-cut → a jolt (NE-spike),
+        the eye's own saccade → nothing: the field stands in the head frame and is only READ by a
+        fixation, so own motion is subtracted by the organ, not by a switch.
 
-        The SURPRISE and the presence mark are gated by the RELAY's visual precision
-        (`_channel_precision` on the visual slots): a fixation inside a saccade scan drops it to
-        ~0 (the eye's own efference — «gazing across objects is me moving, not the world»), so the
-        cross-fixation jolt neither startles NE nor marks the user present. This is `_saccading`
-        (corollary discharge — the eye's own efference), which retired the old `appraise=False` flag.
-        It is DISTINCT from the sleep gate: sleep dims the resonator DRIVE (via _channel_precision) but
-        must NOT block waking, so a real frame still marks presence + can jolt NE to rouse even at night.
+        The presence mark is gated by `_saccading` (a scan's fixation is the eye moving, not a person
+        at the camera); it is DISTINCT from the sleep gate, which dims the resonator DRIVE but must NOT
+        block waking, so a real frame still marks presence + can jolt NE to rouse even at night.
 
         `label` (a teacher's «это кошка») grounds the word to the frame's SHAPE ⊕ COLOUR —
         recognition runs on the orientation envelope (magno, pose-invariant) ⊕ colour opponency
-        (parvo, the category cue), no VLM. See adapters/eye + vision_concepts."""
+        (parvo, the category cue), no VLM. See adapters/eye + adapters/thing_field."""
         import numpy as _np
         # Saccadic efference (corollary discharge) — TRUE while the eye is NOT scanning. During a scan
         # the gaze crossing objects is ME moving, not the world, so «did the world change» (the NE jolt)
@@ -1483,14 +1484,13 @@ class SensorsMixin:
         # resonator DRIVE (_channel_precision) but must not block waking — a real frame still rouses.
         _awake_to_frame = not bool(getattr(self, "_saccading", False))
         try:
-            # ⊙ ОДИН РАСЧЁТ НА КАДР. Прежде признаки считались здесь для слота и ВТОРОЙ РАЗ ниже
-            # ради огибающей (`_visual_features(image)` на холодном пути) — та же величина тем же
-            # кодом дважды.
+            # ⊙ ОДИН РАСЧЁТ НА КАДР: скан приносит признаки своей фиксации, одиночный взгляд считает их здесь.
             feat = features if features is not None else self._visual_features(image, gaze, right)
-            phases = _np.asarray(feat["phases"], dtype=float)
-            vis_gain = _np.asarray(feat.get("vis_gain", _np.ones(phases.size)), dtype=float)
         except Exception:
             return {"seen": False}
+        _env = _np.asarray((feat or {}).get("envelope", ()), dtype=float)
+        if _env.size == 0 or not _np.any(_env):
+            return {"seen": False}          # flat / blank frame — a silent channel
         # СОБСТВЕННЫЙ АКТ ГЛАЗА В ПОЛЕ. Кадр целиком есть взгляд ПРЯМО и ШИРОКО — тоже акт, а не
         # его отсутствие; фиксация внутри скана присылает свой (`feed_visual_field`).
         # ⊙⊙ И СВЕДЕНИЕ ТУТ ЖЕ, ПОТОМУ ЧТО ОНО НЕ НАЗНАЧАЕТСЯ, А ЗАРАБАТЫВАЕТСЯ: команду вергенции
@@ -1498,90 +1498,42 @@ class SensorsMixin:
         # Прежде здесь стоял постоянный `verge: 0.0` — акт, который никогда не совершался.
         self._feel_act(**(act if act else {"gaze": gaze[0], "gaze_y": gaze[1],
                                            "verge": float(feat.get("verge", 0.0) or 0.0)}))
-        if phases.size == 0 or not _np.any(phases):
-            return {"seen": False}          # flat / blank frame — a silent channel
-        # Perceive — write the visual cortical slot (θ) + its envelope (r); binding in resonator.step().
-        self._set_cortical_input_slot(*self.CORTICAL_VISUAL_SLOTS, phases, gain=vis_gain)
-        # Parvo colour stream → its own slot; cross-time STDP binds colour with meaning + felt
-        # exactly like the magno edges (silent on a greyscale frame). The «what is it» pathway —
-        # real video shows category (cat vs dog) lives in colour, not in the achromatic edges.
-        # …с ТОЙ ЖЕ сетчатки и по тем же полосам, что и форма: у кого две сетки, у того две правды.
-        self._set_cortical_input_slot(*self.CORTICAL_CHROMATIC_SLOTS,
-                                      _np.asarray(feat.get("chroma", _np.zeros(3)), dtype=float),
-                                      gain=_np.asarray(feat.get("chroma_gain", _np.zeros(3)), dtype=float))
         if _awake_to_frame:                      # a SEEN frame = user present, but ONLY a real
             self._mark_user_activity()           # external one: a saccade scan-fixation is the eye
         #                                          moving (not the user), and a driven car POV /
         #                                          empty-room webcam are not either. Streaming
         #                                          (the camera presence channel itself is gone).
-        # Movement = surprise: the frame-to-frame phase change, read under the substrate's
-        # precision, drives NE/ACh via the existing appraisal (active inference — the
-        # DIFFERENCE between frames is the signal). No FramePredictor: the previous frame IS
-        # the prediction. Static → ~0; a cut → a jolt.
-        # ⊙ БЫСТРЫЙ ПРЕДИКТОР — ЭТО ПРЕДСКАЗАНИЕ ИЗ СВОЕГО АКТА, если глаз двигался, и прошлый
-        # кадр, если нет. «Прошлый кадр как есть» остаётся честным ровно тогда, когда акта не было.
-        prev = feat.get("expect") if isinstance(feat, dict) else None
-        if prev is None:
-            prev = self._visual_expectation
+        # ⭐ ДВИЖЕНИЕ = НЕОЖИДАННОСТЬ ШАГА МИРА (09-09). Прожитое кадра — чего стоячее поле,
+        #   перенесённое ходом мира (поворот ⊕ ход вперёд; объявленный телом поворот — приором),
+        #   НЕ объяснило в прямом взгляде: своё движение вычтено самим органом, остаётся ровно «что
+        #   изменилось в мире». Один предиктор вместо двух (прошлый слот ⊕ погода — сняты вместе со
+        #   слотом сырых мод, которым они и кормились). Кадр удивляет ОДИН раз, сколько бы фиксаций
+        #   скана его ни читало; «стоит ли памяти» решается тут же, и это единственный гейт эпизода
+        #   (`_lay_episodes` кладёт место ⊗ вещь только на памятный кадр).
         surprise = 0.0
-        if prev is not None and getattr(prev, "shape", None) == phases.shape:
-            from core.phase_memory import phase_proximity
-            from core.projections import q_factor
-            from core.appraisal import precision_weighted_surprise
-            # TWO predictors, as the ear and the dialogue have — because with only one, precision has
-            # nothing to weigh. This used to pass the SAME proximity in both slots
-            # (`precision_weighted_surprise(prox, prox, focus)`), and the algebra collapses:
-            # f·p + (1−f)·p = p. The Q-factor was computed, handed in, and could not possibly matter —
-            # «precision-weighted» was decoration on a plain frame-difference.
-            #   · fast   — the previous frame: the scene I am IN (sharp, local).
-            #   · slow   — the visual «weather»: what the world has generally looked like (broad).
-            # A focused substrate trusts the sharp local predictor, so a cut in the scene rattles it; a
-            # diffuse one falls back on the weather and is hard to startle. Same shape as the dialogue's
-            # thread-vs-weather blend, and now precision actually decides between them.
-            prox_fast = float(phase_proximity(phases, prev))
-            weather = getattr(self, "_visual_weather", None)
-            prox_slow = (float(phase_proximity(phases, weather))
-                         if weather is not None
-                         and getattr(weather, "shape", None) == phases.shape else prox_fast)
-            try:
-                focus = float(q_factor(self.substrate.posteriors,
-                                       body_phases=self.loop.state.body))
-            except Exception:
-                focus = 0.0
-            surprise = precision_weighted_surprise(prox_slow, prox_fast, focus)
-            # ⊗ ЗДЕСЬ СТОЯЛ ВЫКЛЮЧАТЕЛЬ: во время скана удивление ГЛУШИЛОСЬ целиком, потому что
-            # прошлый слот не умел отличить движение глаза от движения мира. Теперь отличает
-            # предсказание, и глушить нечего: собственный скачок УЖЕ вычтен, а остаётся ровно
-            # остаток мира. Присутствие пользователя `_awake_to_frame` гейтит по-прежнему — это
-            # другой вопрос («кто здесь»), и он к удивлению отношения не имеет.
+        _wf = getattr(self, "_inner_frame", None)
+        if _wf is not None and _wf is not getattr(self, "_world_appraised", None):
+            self._world_appraised = _wf
+            surprise = float(((feat or {}).get("world") or {}).get("surprise") or 0.0)
             self._appraise_and_apply(surprise)
             self._emit_prediction_error("зрение", surprise, "резкая смена вида")
-            self._relay_attend("visual", surprise)
-        # Lived-vs-seen (§11), READ before WRITE (no self-match, like sound recognition):
-        # the frame resonates with felt-bound VISUAL memories and re-awakens THEIR affect —
-        # a sight echoing a charged moment colours the mood; one resonant with nothing
-        # charged stays flat. Same _evoked_affect as text (shape-filtered → visual only).
-        evoked_v = 0.0
-        ev_val, ev_int = self._evoked_affect(phases)
-        if ev_int > 0.0:
-            evoked_v = float(ev_val)
-            self.loop._pending_felt_valence = (
-                float(self.loop._pending_felt_valence or 0.0) + ev_val)
-        # Remember — a SEEN frame is a hippocampal episode (a visual signature bound to «how
-        # I felt when I saw it»), but only when it's worth a memory: visually NEW (motion /
-        # scene-change surprise) OR a CHARGED moment, else a neutral static frame isn't
-        # re-stored every tick — density follows novelty + charge (§11 subjective time).
-        # merge=False appends distinct: circular_similarity on visual phases would falsely
-        # fold near frames AND overwrite the felt stamp (the cochlear path's reason too).
-        # Recognise FIRST — a named view («дорога») carries its WORD into the memory's text so recall can
-        # SAY it; an unlabelled cold view records the honest PERCEPT (movement) instead — never a bare «увиденное».
-        seen_concept = None
-        # ⊗ ЗАПАСНОЙ ПУТЬ БЫЛ ВТОРОЙ КОПИЕЙ ОГИБАЮЩЕЙ (08-11). `_visual_envelope` считал ту же
-        # величину той же формулой — померено cos РОВНО 1.0000 на пяти входах, и не дешевле
-        # (2.4 мс против 2.2). ⊙ Оба докстринга при этом заявляли себя ЕДИНОЙ точкой: один
-        # «pure de-duplication», другой «train ⊕ test use ONE feature» — два решения одной
-        # задачи, каждое считало себя единственным.
-        _env = feat["envelope"]
+            felt = self._felt_context()
+            from collections import deque
+            s_hist = getattr(self, "_seen_surprise_hist", None)
+            if s_hist is None:
+                s_hist = self._seen_surprise_hist = deque(maxlen=120)
+                self._seen_charge_hist = deque(maxlen=120)
+            c_hist = self._seen_charge_hist
+            val = abs(float(felt.get("valence") or 0.0))
+            s_bar, c_bar = 0.1, 0.15
+            if len(s_hist) >= 30:
+                from core.phase_memory import adaptive_resonance_threshold
+                s_bar = max(0.1, adaptive_resonance_threshold(list(s_hist), sigma_k=2.0))
+                c_bar = max(0.15, adaptive_resonance_threshold(list(c_hist), sigma_k=2.0))
+            s_hist.append(float(surprise)); c_hist.append(val)
+            # «из ряда вон» — an OUTLIER against the flow's own norm or a charge SPIKE (mean+2σ, the
+            # house primitive); a routine road lays no place-anchor («смотришь ≠ запоминаешь», Igor 07-21)
+            self._frame_memorable = bool(surprise > s_bar or val > c_bar)
         # ⭐⭐⭐⭐⭐ ОСМОТР КОПИТСЯ, А НЕ РЕШАЕТСЯ ПОФИКСАЦИОННО. Вещь есть бассейн над НЕСКОЛЬКИМИ
         # посадками (`see_thing`), и посадка внутри скана — не осмотр, а его член: скан закрывает
         # осмотр сам (`feed_visual_field`). Одиночный взгляд — осмотр из одной посадки, и это не
@@ -1605,89 +1557,17 @@ class SensorsMixin:
                 # ⊙⊙ И УЗНАННОЕ ТОЖЕ КРУТИТ ШЕСТЕРЁНКУ. Публикуется яма, в которую поле ОСЕЛО, —
                 #    иначе «что это» доходило бы до мышления только когда рядом стоит учитель.
                 self.publish_thing(_tk)
-        felt = self._felt_context()
-        # «стоит ли памяти» — SUBSTRATE-RELATIVE on a stream: the fixed bars (surprise 0.1,
-        # |valence| 0.15) were tuned for occasional stills, but a live road keeps motion-surprise
-        # above the one AND a post-crash mood above the other on EVERY saccade — 600 sim-s of
-        # driving planted 13.3k «seen» episodes, «помнил каждый взгляд» (Igor: я не помню все
-        # светофоры — только из ряда вон). Both bars now ride their OWN recent distributions
-        # (mean+2σ, the house primitive): an episode takes an OUTLIER — a surprise beyond the
-        # flow's norm or a charge SPIKE beyond the current mood (sustained gloom is a baseline,
-        # not a per-glance memory). Sparse stills (few samples) keep the old fixed bars.
-        from collections import deque
-        s_hist = getattr(self, "_seen_surprise_hist", None)
-        if s_hist is None:
-            s_hist = self._seen_surprise_hist = deque(maxlen=120)
-            self._seen_charge_hist = deque(maxlen=120)
-        c_hist = self._seen_charge_hist
-        val = abs(float(felt.get("valence") or 0.0))
-        s_bar, c_bar = 0.1, 0.15
-        if len(s_hist) >= 30:
-            from core.phase_memory import adaptive_resonance_threshold
-            s_bar = max(0.1, adaptive_resonance_threshold(list(s_hist), sigma_k=2.0))
-            c_bar = max(0.15, adaptive_resonance_threshold(list(c_hist), sigma_k=2.0))
-        s_hist.append(float(surprise)); c_hist.append(val)
-        charged = val > c_bar
-        memorable = surprise > s_bar or charged        # «из ряда вон» — the same gate, exposed
-        if memorable:
-            # a place-anchor is laid only on a memorable frame — «смотришь ≠ запоминаешь» (Igor
-            # 07-21): novelty draws the eye, a consequence encodes. This is the SAME outlier gate
-            # that keeps «seen» rare, so places ride the substrate's own significance signal
-            # rather than a second one; the cold-start clause below is NOT memorable (a first
-            # frame is not a landmark). Measured: gating drops place-anchors ~25× and the
-            # survivors recur and separate far better than a random same-count set.
-            self._frame_memorable = True
-        if memorable or self._visual_expectation is None:
-            self.substrate.phase_memory.add(
-                phases, ts=float(self.loop.ts), merge=False,
-                context={"source": "visual", "kind": "seen",
-                         "text": (seen_concept or ("\U0001F441 что-то движется" if surprise > 0.35
-                                                   else "\U0001F441 в поле зрения")), **felt})
-        # Concept grounding (no VLM) — recognise the SHAPE by its orientation envelope (the
-        # pose-invariant carrier the grounding probe found; raw phase drifts with pose). A
-        # `label` from a teacher («это кошка») grounds the word to the shape attractor; with
-        # repetition the teacher fades and vision-only names it. Recognition is predictive —
-        # the envelope lands on the concept whose drawn shape it matches (substrate-relative).
-        # (seen_concept was recognised above, before the memory write, so its word can enter recall)
-        # ⊗⊗⊗⊗ ЗДЕСЬ СИДЕЛ ПЕРЕВОДЧИК МЕЖДУ ШЕСТЕРЁНКАМИ, И ОН СНЯТ 08-31. Зрение узнавало СЛОВО,
-        # прогоняло его через ТЕКСТОВЫЙ кодировщик и клало эмбеддинг в слот СМЫСЛА — то есть кора
-        # не поворачивалась от зрения, ей называли ответ словами (Игорь: «мышление при подаче
-        # определённого портрета должно выдать слово, а не хранить в зрении слова ещё; это как
-        # механизм шестерёнок — если зрение крутанулось вот так, шестерёнка слов выдала вот это»).
-        # ⊙ Сцепление вместо перевода: ОСЕВШАЯ ВЕЩЬ становится узлом ОБЩЕГО ядра, а его портрет
-        #   кора читает каждый тик через слот ВЕРЫ (`held_portrait` → `CORTICAL_BELIEF_SLOTS`,
-        #   64 канала, 34% входа). Ни одного нового канала заводить не надо — см. `publish_thing`.
-        # Causal followed_by between views is TEMPORAL (between FRAMES in a stream), NOT the saccade
-        # order WITHIN one frame — that order is spatial co-occ (feeds the grid), not time-causality.
-        # So feed_image does NOT plant followed_by here; the stream driver (process/stream.Stream)
-        # plants the cross-frame transition and reads the generative prediction error, keeping
-        # time-causality clean of gaze order (otherwise a cut never surprises — the saccades already
-        # «saw» both concepts in one frame).
-        self._visual_expectation = phases.copy()
-        # …and the slow «weather» habituates behind it — a circular EMA of everything the eye has seen,
-        # so «what the world usually looks like» is LEARNED rather than assumed. Same habituation the
-        # dialogue's weather uses; a familiar room stops being news.
-        import numpy as _np_w
-        _w = getattr(self, "_visual_weather", None)
-        if _w is None or getattr(_w, "shape", None) != phases.shape:
-            self._visual_weather = phases.copy()
-        else:
-            _a = self._visual_weather_alpha
-            _c = _a * _np_w.cos(_w) + (1.0 - _a) * _np_w.cos(phases)
-            _s = _a * _np_w.sin(_w) + (1.0 - _a) * _np_w.sin(phases)
-            self._visual_weather = _np_w.arctan2(_s, _c) % (2 * _np_w.pi)
-        s0, s1 = self.CORTICAL_VISUAL_SLOTS
         return {"seen": True, "surprise": round(float(surprise), 3),
-                "evoked_valence": round(evoked_v, 3),
                 "recognised": seen_concept, "thing": _tk,
-                "slot_start": s0, "slot_end": s1}
+                "world": dict((feat or {}).get("world") or {})}
 
     def feed_visual_field(self, frame: "np.ndarray", label: "str | None" = None,
                           n_fixations: int = 1,
                           expect: "str | None" = None, mu: float = 0.0,
                           frame_right: "np.ndarray | None" = None,
                           frame_wide: "np.ndarray | None" = None,
-                          gaze: "tuple[float, float] | None" = None) -> dict:
+                          gaze: "tuple[float, float] | None" = None,
+                          turn: "tuple[float, float] | None" = None) -> dict:
         """The eye SCANS a scene — saccades the fovea across it and feeds each fixation through
         feed_image (perceive + recognise + close the loop). A whole frame drowns the object in
         background (real video: cat/dog ~68%); the fovea ON the object resolves it (~85%). The
@@ -1702,7 +1582,9 @@ class SensorsMixin:
         top-down prior, PRECISION-WEIGHTED exactly as `recognise_form`: bottom-up reads first, a sharp
         percept is never overridden, and only an AMBIGUOUS one is tipped toward the expectation. So the
         eye now perceives what it expects to see — while «честно не знаю» survives (an unknown thing
-        stays unknown, it does not become the expectation)."""
+        stays unknown, it does not become the expectation).
+        `turn` — собственный поворот головы за кадр (рад, рыскание ⊕ тангаж), если тело его объявило:
+        эфферентная копия входит приором шага мира (`_world_step`), не выключателем."""
         import numpy as _np
         from process.saccade import saccade
         arr = _np.asarray(frame)
@@ -1780,7 +1662,7 @@ class SensorsMixin:
         # ⊙ ШАГ МИРА — ДО СКАНА И РАЗ НА КАДР: поле переносится ходом мира и впитывает прямой взгляд;
         #   его остаток есть предсаккадный ландшафт (что изменилось и что ново), и его же прожитое
         #   судит акт (роадмап ②).
-        _world = self._world_step(_fr_scan, _pre_sight)
+        _world = self._world_step(_fr_scan, _pre_sight, turn)
         fixations = saccade(arr, foveate, n_fixations=n_fixations, bias=bias, hold=_hold,
                             gaze=gaze, sight=_pre_sight,
                             # ⊙ ПОЛЕ ИДЁТ В СКАН: ландшафт есть его ОСТАТОК при каждом взгляде без
@@ -1801,6 +1683,7 @@ class SensorsMixin:
         # that», the spatial envelope answers «which place is this». Two reads of one frame, and they
         # want opposite things from the same Gabor bank (§2quinquies) — hence a separate organ.
         place = self.see_place(arr)
+        self.publish_place(place)            # «где я» — узлом общего ядра, тем же путём, что вещь (09-09)
         # ⊗⊗⊗⊗ ЗДЕСЬ ЗВАЛСЯ ОБЪЕКТНЫЙ ЭТАЖ, И ОН СНЕСЁН 08-27. Он резал маски из карты дальности и
         # описывал вырезанное гранями — сегментация-первой, которой в целевой нет вовсе: у честного
         # глаза масок нет, есть моды при взгляде и собственный акт. И он НИЧЕГО НЕ ПРОИЗВОДИЛ:
