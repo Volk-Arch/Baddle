@@ -191,7 +191,7 @@ class Stream:
             except Exception:
                 swallowed()
         _vd = float((self._depth_law or {}).get("v_design", 8.3)) or 8.3
-        self.body.pace_raw = self.body.pace = float(np.clip(abs(float(self.body.v)) / _vd, 0.0, 1.2))
+        self.body.pace = float(np.clip(abs(float(self.body.v)) / _vd, 0.0, 1.2))
         try:
             self.rt.hear_self_motion(float(np.clip(self.body.pace, 0.05, 1.0)))
         except Exception:

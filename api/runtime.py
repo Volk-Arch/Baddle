@@ -1263,7 +1263,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # «жду знакомое → канал готов» finally has something to be sure about.
             # precision = wake × max(bottom-up attention, top-down readiness).
             # ⊗ 09-09: зрительных слотов нет, реле зрения глушить нечего; готовность к знакомому
-            #   перегону (`_stretch_expect`) живёт у места и целит глаз (`_ahead_gaze`), а не точность.
+            #   месту (`what_is_ahead`) целит глаз (`_ahead_gaze`), а не точность.
             _att = self._relay_attention
             for _s, _e, _mod in (
                 (*self.CORTICAL_PHONEMIC_SLOTS, "phonemic"),
