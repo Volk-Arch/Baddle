@@ -22,9 +22,9 @@ rejected.md`): зелёный по всем чтениям — и не вопр�
 ⚠ ПРЕ-РЕГИСТРАЦИЯ. Судья есть ПАРА (предсказуемо, ехал), и складывать её в одно число нельзя:
   · AUTOPILOT обязан дать неожиданность НИЖЕ, чем SUBSTRATE, при темпе не ниже;
   · STANDING даст самую низкую неожиданность при темпе ≈ 0 — и НЕ должен читаться как лучший.
-Если у автопилота неожиданность не ниже, судья не различает прожитое, и строить руль (⑤) на нём нельзя.
+Если у автопилота неожиданность не ниже, судья не различает прожитое, и строить руль (роадмап 6) на нём нельзя.
 
-Ⓓ ЖИВОЙ ТРАКТ (09-10) — тот же прибор судит ЗРЕНИЕ БЕЗ РУЛЯ в условии AUTOPILOT. Истина судьи — поза
+ЖИВОЙ ТРАКТ (09-10, роадмап 1) — тот же прибор судит ЗРЕНИЕ БЕЗ РУЛЯ в условии AUTOPILOT. Истина судьи — поза
 CARLA (`BADDLE_POSE_LOG` хоста: x, y, курс, гироскоп на каждый тик), тело её не видит. На каждый шаг мира
 пишутся время кадра, объявленный поворот, прочитанный поворот, шаг пути, объяснённое, следы объектных
 файлов и меток осмотра. Истину судья проверяет сам: на интервале шага поза и гироскоп мира обязаны
@@ -46,7 +46,7 @@ CARLA (`BADDLE_POSE_LOG` хоста: x, y, курс, гироскоп на ка�
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/lived_judge_probe.py
      CL_SECONDS — длительность условия (75) · CL_PORT — порт CARLA (2000)
-     CL_ONLY=autopilot|substrate|standing — одно условие · Ⓓ: CL_ONLY=autopilot CL_SECONDS=300
+     CL_ONLY=autopilot|substrate|standing — одно условие · живой тракт: CL_ONLY=autopilot CL_SECONDS=300
      (автопилоту нужны повороты)
 """
 import os
@@ -81,7 +81,7 @@ def live(condition: str) -> dict:
     pose_log = None
     if condition == "autopilot":
         os.environ["BADDLE_AUTOPILOT"] = "1"
-        # ⊙ Ⓓ: истина судьи — поза CARLA; её пишет хост, тело её не видит
+        # ⊙ живой тракт: истина судьи — поза CARLA; её пишет хост, тело её не видит
         pose_log = os.path.join(tempfile.gettempdir(), f"baddle_lived_pose_{os.getpid()}.csv")
         os.environ["BADDLE_POSE_LOG"] = pose_log
     else:
@@ -193,7 +193,7 @@ def live(condition: str) -> dict:
 
 
 def judge_d(steps, pose_log) -> dict:
-    """Ⓓ — зрение без руля против позы CARLA. Интервал поля — от кадра прошлого шага мира до кадра этого."""
+    """Живой тракт — зрение без руля против позы CARLA. Интервал поля — от кадра прошлого шага мира до кадра этого."""
     from adapters.eye import _BAND_EDGES, default_eye
     from core.suppression_posterior import HALF_SATURATED
     P = np.loadtxt(pose_log, delimiter=",", ndmin=2)
@@ -279,7 +279,7 @@ def judge_d(steps, pose_log) -> dict:
 
 
 def report_d(d) -> bool:
-    print("Ⓓ ЖИВОЙ ТРАКТ — зрение без руля против позы CARLA (истина судьи; тело её не видит)")
+    print("ЖИВОЙ ТРАКТ — зрение без руля против позы CARLA (истина судьи; тело её не видит)")
     if d.get("n", 0) < 10:
         print(f"   ⊘ шагов мира с кадром {d.get('n', 0)} — судить нечем")
         return False
