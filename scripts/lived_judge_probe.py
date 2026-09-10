@@ -47,7 +47,7 @@ CARLA (`BADDLE_POSE_LOG` хоста: x, y, курс, гироскоп на ка�
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/lived_judge_probe.py
      CL_SECONDS — длительность условия (75) · CL_PORT — порт CARLA (2000)
      CL_ONLY=autopilot|substrate|standing — одно условие · Ⓓ: CL_ONLY=autopilot CL_SECONDS=300
-     (автопилоту нужны повороты) · CL_W/CL_H/CL_S — кадр живого источника (256 · 144 · рендер ×2)
+     (автопилоту нужны повороты)
 """
 import os
 import sys
@@ -69,9 +69,6 @@ import numpy as np  # noqa: E402
 SECONDS = float(os.environ.get("CL_SECONDS", 75))
 PORT = int(os.environ.get("CL_PORT", 2000))
 ONLY = os.environ.get("CL_ONLY")
-# ⊙ КАДР ЖИВОГО ИСТОЧНИКА — вопрос замера (09-10): нынешний живой мир 256×144 (рендер ×2), камера тела —
-#   `adapters.eye.SHARP_CAM` 1024 при 90°, запись снята ею; на записи 256 стоит −35% пути тела
-SRC = tuple(int(os.environ.get(k, v)) for k, v in (("CL_W", 256), ("CL_H", 144), ("CL_S", 2)))
 TURN_DEG_S = 5.0        # «тело повернуло»: истинная скорость курса на интервале шага (объявлено до прогона 1)
 TRUTH_AGREE_DEG = 0.5   # поза и гироскоп мира согласны на интервале шага (чисто: 0.03°, p90 0.11°); дальше — авария
 
@@ -147,7 +144,7 @@ def live(condition: str) -> dict:
 
     run = FreeRun(rt, frame_dt=0.18, thin_dt=0.06, eyes=True,
                   world_kw={"engine": "carla10", "carla_port": PORT, "spawn": None},
-                  fps=20.0, w=SRC[0], h=SRC[1], render_scale=SRC[2])
+                  fps=20.0)
     _lat, _latr = run.ring.latest, run.ring.latest_right
 
     def latest():

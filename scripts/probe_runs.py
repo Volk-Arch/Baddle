@@ -57,7 +57,7 @@ _BUDGET = {"DF_TICKS": "2", "RP_FRAMES": "6", "SC_FRAMES": "24", "SC_LIVE": "0",
            "CT_FRAMES": "24", "PC_WRITE": "", "PYTHONIOENCODING": "utf-8"}
 #: ⊘ Чего может не хватать МИРУ, а не пробе. Узнаётся по её же словам или по чужому импорту.
 _UNSUPPLIED = re.compile(
-    r"РОТ НЕ ОБЪЯВЛЕН|ГРАФ ПУСТ|ЖДЁТ ОРГАНА|lms load|No module named 'carla'|No module named 'metadrive'"
+    r"РОТ НЕ ОБЪЯВЛЕН|ГРАФ ПУСТ|ЖДЁТ ОРГАНА|lms load|No module named 'carla'"
     r"|ModuleNotFoundError: No module named '(?!api|core|process|adapters|memory|utils|sensors)"
     r"|EmbedderUnavailable|ХАРНЕСС РАЗОШЁЛСЯ|Connection refused|WinError 10061")
 _ORGANISM = ("api" + os.sep, "core" + os.sep, "process" + os.sep, "adapters" + os.sep,

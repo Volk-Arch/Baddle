@@ -1,4 +1,4 @@
-"""source_pair_probe — ⑩ ГЛАЗ НЕ РАЗЛИЧАЕТ ИСТОЧНИК: пара приходит от каждого из четырёх.
+"""source_pair_probe — ⑩ ГЛАЗ НЕ РАЗЛИЧАЕТ ИСТОЧНИК: пара приходит от каждого из трёх.
 
 Вход глаза есть ДВА кадра — контракт, а не режим (`Sight.paired`). Моно тихо убивает ровно
 дальность (`nan`) и сведение (0), а всё остальное живёт — сломанным не выглядит. Поэтому гейт
@@ -7,10 +7,9 @@
 
     👀 стереокамера   — `stereo_camera` (мерено 08-29: paired True)
     ⏵ запись         — `carla_full` (мерено 08-29: paired True)
-    🏎 MetaDrive      — здесь: FreeRun engine=numpy (хост `process/drive_host`)
-    🏙 CARLA          — здесь: FreeRun engine=carla10 (нужен `CarlaUnreal.exe -RenderOffScreen`, порт 2000)
+    🏙 CARLA          — здесь: FreeRun (нужен `CarlaUnreal.exe -RenderOffScreen`, порт 2000)
 
-Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/source_pair_probe.py [metadrive|carla|both]
+Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/source_pair_probe.py
 """
 import os
 import sys
@@ -44,10 +43,8 @@ def source(engine: str) -> dict:
             fx.append((f.get("depth_px"), f.get("verge")))
         return res
     rt.feed_visual_field = feed_visual_field
-    kw = {"engine": engine, "spawn": None}
-    if engine == "carla10":
-        kw["carla_port"] = int(os.environ.get("CL_PORT", 2000))
-    run = FreeRun(rt, frame_dt=0.18, thin_dt=0.06, eyes=True, world_kw=kw, fps=20.0, render_scale=2)
+    kw = {"spawn": None, "carla_port": int(os.environ.get("CL_PORT", 2000))}
+    run = FreeRun(rt, frame_dt=0.18, thin_dt=0.06, eyes=True, world_kw=kw, fps=20.0)
     rt._drive_run = run
     run.start()
     t0 = time.time()
@@ -69,14 +66,13 @@ def source(engine: str) -> dict:
 
 
 def main():
-    which = (sys.argv[1] if len(sys.argv) > 1 else "both").lower()
-    engines = {"metadrive": ["numpy"], "carla": ["carla10"], "both": ["numpy", "carla10"]}[which]
+    engines = ["carla10"]
     rows = [source(e) for e in engines]
     print("=" * 84)
     print("ГЛАЗ НЕ РАЗЛИЧАЕТ ИСТОЧНИК — пара, дальность, сведение на живых фиксациях")
     print(f"{'источник':<12}{'paired':>8}{'фиксаций':>10}{'дальность есть':>16}{'медиана px':>12}{'сведение ≠ 0':>14}")
     for r in rows:
-        nm = {"numpy": "🏎 MetaDrive", "carla10": "🏙 CARLA"}[r["engine"]]
+        nm = "🏙 CARLA"
         if r["error"]:
             print(f"{nm:<12}   ⊗ мир не поднялся: {r['error']}")
             continue

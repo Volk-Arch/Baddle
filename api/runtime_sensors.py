@@ -3726,7 +3726,7 @@ class SensorsMixin:
         """VESTIBULAR grains (Igor 2026-07-21) — the specific force the eye can't see, and there are
         TWO of them because they are consequences of DIFFERENT acts: lateral (a corner's sideways
         throw, yaw_rate·speed) answers the WHEEL, longitudinal (Δspeed/dt) answers the PEDAL.
-        The sandbox feeds them from MetaDriveWorld; CARLA feeds the same from the IMU.
+        CARLA feeds them from its IMU; a record from its poses.
 
         ⊗⊗⊗⊗ THEY USED TO ARRIVE AS ONE NUMBER — `hypot(g_lat, g_lon)` — so «thrown sideways in a
         bend» and «pressed into the seat under power» were literally indistinguishable to the

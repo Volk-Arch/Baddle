@@ -45,7 +45,7 @@ def main():
     rt = Runtime(auto_load=False)
     run = FreeRun(rt, frame_dt=0.18, thin_dt=0.06,
                   world_kw={"engine": "carla10", "carla_port": 2000, "spawn": None},
-                  fps=20.0, render_scale=2)
+                  fps=20.0)
     rt._drive_run = run
     run.start()
     t0 = time.time()

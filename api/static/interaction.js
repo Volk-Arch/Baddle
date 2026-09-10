@@ -545,7 +545,7 @@ async function startServerDrive(opts) {
   try {
     const r = await fetch('/api/sim/drive/start', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(Object.assign({ restart: true }, (opts.body || { realtime: true }))),
+      body: JSON.stringify(Object.assign({ restart: true }, (opts.body || {}))),
     });
     const j = await r.json();
     // ⊙ ПРИЧИНА ОТКАЗА ПОКАЗЫВАЕТСЯ. Запись без пары сервер отвергает и присылает текст — молча
@@ -780,8 +780,7 @@ if (camToggleBtn) camToggleBtn.addEventListener('click', () => { camState.runnin
 //    разложен по четырём разным местам в двух формах. Вход один; это способы его подать.
 const SOURCES = {
   'src-camera':    { body: { source: 'camera' },                      say: 'живая стереопара' },
-  'src-metadrive': { body: { realtime: true },                        say: 'MetaDrive' },
-  'src-carla':     { body: { realtime: true, engine: 'carla10' },     say: 'CARLA' },
+  'src-carla':     { body: {},                                         say: 'CARLA' },
   'src-record':    { body: { source: 'record' },                      say: 'запись' },
 };
 Object.keys(SOURCES).forEach((id) => {

@@ -1,36 +1,30 @@
-"""Free-run world HOST — the world lives in its OWN process (Igor's cadence principle: the viewer's
-FPS is not the decision rate). The host steps physics by WALL time continuously, renders at a fixed
-~30fps, and publishes every frame into a shared-memory ring; the substrate (in the server process)
-samples the LATEST frame at its own pace and writes motor commands into a control block. The world
-executes the last command until a new one lands — zero-order hold, the way a human holds the wheel
-between decisions. Frames wait for nobody (a real camera), motor latency is real.
+"""THE DRIVE RING — the shared-memory protocol between the world host and the substrate (Igor's cadence
+principle: the viewer's FPS is not the decision rate). The world host (`process/carla_host`, CARLA's UE5 on
+its own interpreter) steps physics, renders the body's two eyes and publishes every frame into the ring;
+the substrate (in the server process) samples the LATEST frame at its own pace and writes motor commands
+into a control block. The world executes the last command until a new one lands — zero-order hold, the
+way a human holds the wheel between decisions. Frames wait for nobody (a real camera), motor latency is
+real. This module imports numpy only: the host's interpreter has no torch.
 
-The lockstep loop (process/drive_runner.DriveRun) REMAINS the probe/fast-forward harness — seeded
-runs stay deterministic there. This host is the live shape.
-
-Process contract: the server spawns `python -m process.drive_host <shm_name> <cfg-json>` via
-subprocess (NOT multiprocessing — a spawn child re-imports the parent's __main__, i.e. the whole
-Flask server). This module imports numpy only; the world loads inside host_main. The child exits
-on the ctrl STOP flag, or on its own when the server's heartbeat goes stale (orphan protection).
+⊗ 09-10 (Igor): the MetaDrive world and its host are gone, and the ring no longer carries the world's depth
+and semantics nor a render scale — the body has two eyes, not a depth sensor: the eye earns depth from the
+pair, the world's labels are not a judge (`vision-laws` §8), and the viewer sees the eye's own frame.
 
 Shared-memory layout (one block, all offsets 8-aligned, all scalars f64 — an aligned 8-byte store
 is atomic on x86-64, and every slot is seqlock-guarded anyway):
 
-  header f64[24]   magic · geometry (w,h,S,K) · eyes/right_every · fps · write_idx (last COMPLETE
-                   slot) · frame_ctr · host fps EMA · ready/error flags · depth_law numbers
-  ctrl   f64[8]    motor seq/steer/throttle · stop flag · server heartbeat (wall ts)
-  hits   f64[2+64*2]  crash-event ring: head counter + 64×(kinds, impact_speed) — the world's
-                   take_hits() latch is read by the HOST every frame and queued here, so a slow
-                   sampler misses nothing (it ORs kinds / maxes speed since its last read)
-  slot×K           seq_head · meta f64[32] (sim_time · telemetry) · retina u8 · depth f32 ·
-                   semantic u8 · frame_hi u8 · seq_tail   (writer never touches write_idx's slot)
-  right×2          eyes mode: a self-consistent stereo PAIR (left+right retina of the SAME pose,
-                   + semantic) published every right_every-th frame on its own tiny seqlock ring
+  header f64[24]   magic · geometry (w,h,K) · eyes/right_every · fps · write_idx (last COMPLETE
+                   slot) · frame_ctr · host fps EMA · ready/error flags · the source's law numbers
+  ctrl   f64[16]   motor seq/steer/throttle · stop flag · server heartbeat (wall ts) · fovea · look
+  hits   f64[2+64*2]  crash-event ring: head counter + 64×(kinds, impact_speed) — the host queues every
+                   contact here, so a slow sampler misses nothing (it ORs kinds / maxes speed since its read)
+  slot×K           seq_head · meta f64[32] (sim_time · telemetry) · left eye u8 · seq_tail
+                   (writer never touches write_idx's slot)
+  right×2          eyes mode: the stereo PAIR of ONE tick (left ⊕ right eye) on its own tiny seqlock ring
 """
 from __future__ import annotations
 
 import numpy as np
-from utils.swallow import swallowed
 
 _ALIGN = 8
 
@@ -40,11 +34,12 @@ def _al(n: int) -> int:
 
 
 # ── header cells ─────────────────────────────────────────────────────────────
-H_MAGIC = 0; H_W = 1; H_H = 2; H_S = 3; H_K = 4; H_EYES = 5; H_RIGHT_EVERY = 6
-H_FPS_TARGET = 7; H_WRITE_IDX = 8; H_FRAME_CTR = 9; H_FPS_EMA = 10
-H_READY = 11; H_ERROR = 12
-H_DL_FOV = 13; H_DL_V = 14; H_DL_EYE_H = 15; H_DL_BASE = 16
-H_JPEG_FPS = 17
+H_MAGIC = 0; H_W = 1; H_H = 2; H_K = 3; H_EYES = 4; H_RIGHT_EVERY = 5
+H_FPS_TARGET = 6; H_WRITE_IDX = 7; H_FRAME_CTR = 8; H_FPS_EMA = 9
+H_READY = 10; H_ERROR = 11
+H_DL_FOV = 12; H_DL_V = 13; H_DL_EYE_H = 14; H_DL_BASE = 15
+H_JPEG_FPS = 16
+# ⊗ `H_S` (масштаб рендера) снят 09-10: оба глаза — кадр камеры тела, и зрителю отдаётся он же
 # ⊗⊗⊗⊗ ЭТИ ПЯТЬ ОБЪЯВЛЕНИЙ БЫЛИ УДАЛЕНЫ ВМЕСТЕ С ПЕРЕЕЗДОМ ДАЛЬНОСТИ (`3bd1a616`), А ИХ
 # УПОТРЕБЛЕНИЯ ОСТАЛИСЬ. Пропали `_HEADER_N`, `_CTRL_N` и ВЕСЬ блок ячеек `C_*`; `DriveRing.__init__`
 # с тех пор падает `NameError` на первой же строке раскладки. Это значит, что НЕ РАБОТАЛ ни живой
@@ -53,7 +48,7 @@ H_JPEG_FPS = 17
 # (`MetaDriveWorld` в `drive_reference_probe`) либо по ЗАПИСЯМ, а кольцо не трогает никто. Тракт,
 # у которого нет ни одного прибора, умирает молча — и «работа, которая падает, быстрая» здесь в
 # предельной форме: она не падала, её просто не звали.
-# ⊙ Числа восстановлены из коммита-предшественника; нынешние ячейки заголовка кончаются на 17
+# ⊙ Числа восстановлены из коммита-предшественника; нынешние ячейки заголовка кончаются на 16
 # (`H_JPEG_FPS`), так что 24 держит с запасом, а `H_DL_*` уже переименованы переездом.
 _HEADER_N = 24
 _MAGIC = 47821.0  # 0xBADD
@@ -62,8 +57,9 @@ _MAGIC = 47821.0  # 0xBADD
 C_SEQ = 0; C_STEER = 1; C_THROTTLE = 2; C_STOP = 3; C_HEARTBEAT = 4
 C_FOVEA_CX = 5; C_FOVEA_CY = 6; C_FOVEA_R = 7      # взгляд, которым владеет ТОНКИЙ тик (~16 Гц)
 C_VIEW_WANTED = 8
-C_REVERSE = 9                                       # 1.0 = субстрат выезжает из тупика задним ходом
-C_LOOK = 10                                         # ⊙ ТРЕТИЙ АКТ: куда повёрнут глаз, градусы
+C_LOOK = 9                                          # ⊙ ТРЕТИЙ АКТ: куда повёрнут глаз, градусы
+# ⊗ C_REVERSE снят 09-10: задний ход субстрата снесён 08-25, бит не поднимал никто, а задний вид хоста
+#   жил только ради него (спинальный рефлекс хоста сдаёт назад вслепую — вид ему не нужен)
 # ⊗ C_SWAY снят: стойка головы не имела читателя ни на одном этаже (см. `process/body`)
 #                                                     разнос стоек и есть БАЗА параллакса
 _CTRL_N = 16
@@ -77,7 +73,7 @@ _HITS_CAP = 64
 # возможностей, гонимые фьючерсы движущихся. Поле снесено 08-28 — а у оверлея и ДО ТОГО было НОЛЬ
 # писателей и НОЛЬ читателей: `write_overlay`/`read_overlay` не звал никто. Снят вместе со своим
 # блоком разделяемой памяти (bev · btraj · четыре полосы · movers · trow · phi на всю сетчатку).
-_JPEG_CAP = 192 * 1024              # 288×512 q72 lands at ~20-40KB
+_JPEG_CAP = 768 * 1024              # кадр камеры тела 1024×576 при q72 — ~100…250 КБ
 
 # ── slot meta cells ──────────────────────────────────────────────────────────
 # ⊗ `S_NAV` СНЯТ 08-28 вместе с полем проходимости: подсказку навигатора читал ровно один
@@ -129,11 +125,10 @@ class DriveRing:
     """Both ends of the shared-memory protocol — the host WRITES, the server READS; the ctrl block
     flows the other way. One class so the layout lives in exactly one place."""
 
-    def __init__(self, shm, w: int, h: int, S: int, K: int = 4, eyes: bool = False):
+    def __init__(self, shm, w: int, h: int, K: int = 4, eyes: bool = False):
         self.shm = shm
-        self.w, self.h, self.S, self.K, self.eyes = int(w), int(h), int(S), int(K), bool(eyes)
-        hi_n = (S * h) * (S * w) * 3
-        ret_n, dep_n, sem_n = h * w * 3, h * w * 4, h * w
+        self.w, self.h, self.K, self.eyes = int(w), int(h), int(K), bool(eyes)
+        ret_n = h * w * 3
         off = 0
         self._o_header = off; off += _al(_HEADER_N * 8)
         self._o_ctrl = off; off += _al(_CTRL_N * 8)
@@ -142,18 +137,14 @@ class DriveRing:
         self._slot_meta = _al((1 + _META_N) * 8)          # seq_head + meta
         o = self._slot_meta
         self._so_ret = o; o += _al(ret_n)
-        self._so_dep = o; o += _al(dep_n)
-        self._so_sem = o; o += _al(sem_n)
-        self._so_hi = o; o += _al(hi_n)
         self._so_tail = o; o += 8
         self._slot_bytes = _al(o)
         off += self._slot_bytes * K
-        # right-pair ring (2 slots): seq_head + f64[2] meta + left + right + semantic + tail
+        # right-pair ring (2 slots): seq_head + f64[2] meta + left + right + tail
         self._o_right = off
         ro = _al(4 * 8)
         self._ro_left = ro; ro += _al(ret_n)
         self._ro_right = ro; ro += _al(ret_n)
-        self._ro_sem = ro; ro += _al(sem_n)
         self._ro_tail = ro; ro += 8
         self._right_bytes = _al(ro)
         off += (self._right_bytes * 2) if eyes else 0
@@ -172,17 +163,13 @@ class DriveRing:
         self.header = f8(self._o_header, _HEADER_N)
         self.ctrl = f8(self._o_ctrl, _CTRL_N)
         self.hits = f8(self._o_hits, 2 + _HITS_CAP * 2)
-        h, w, S = self.h, self.w, self.S
+        h, w = self.h, self.w
         self._slots = []
         for i in range(self.K):
             b = self._o_slot + i * self._slot_bytes
             self._slots.append({
                 "seq": f8(b, 1), "meta": f8(b + 8, _META_N),
                 "ret": np.frombuffer(buf, np.uint8, h * w * 3, offset=b + self._so_ret).reshape(h, w, 3),
-                "dep": np.frombuffer(buf, np.float32, h * w, offset=b + self._so_dep).reshape(h, w),
-                "sem": np.frombuffer(buf, np.uint8, h * w, offset=b + self._so_sem).reshape(h, w),
-                "hi": np.frombuffer(buf, np.uint8, (S * h) * (S * w) * 3,
-                                    offset=b + self._so_hi).reshape(S * h, S * w, 3),
                 "tail": f8(b + self._so_tail, 1),
             })
         self._rights = []
@@ -193,7 +180,6 @@ class DriveRing:
                     "hdr": f8(b, 4),   # [seq_head, sim_time, pad, pad]
                     "left": np.frombuffer(buf, np.uint8, h * w * 3, offset=b + self._ro_left).reshape(h, w, 3),
                     "right": np.frombuffer(buf, np.uint8, h * w * 3, offset=b + self._ro_right).reshape(h, w, 3),
-                    "sem": np.frombuffer(buf, np.uint8, h * w, offset=b + self._ro_sem).reshape(h, w),
                     "tail": f8(b + self._ro_tail, 1),
                 })
         self._jpgs = []
@@ -213,7 +199,7 @@ class DriveRing:
     # ── host side ────────────────────────────────────────────────────────────
     def init_header(self, fps: float, right_every: int, depth_law: tuple) -> None:
         hd = self.header
-        hd[H_MAGIC] = _MAGIC; hd[H_W] = self.w; hd[H_H] = self.h; hd[H_S] = self.S
+        hd[H_MAGIC] = _MAGIC; hd[H_W] = self.w; hd[H_H] = self.h
         hd[H_K] = self.K; hd[H_EYES] = 1.0 if self.eyes else 0.0
         hd[H_RIGHT_EVERY] = right_every; hd[H_FPS_TARGET] = fps
         hd[H_WRITE_IDX] = -1.0; hd[H_FRAME_CTR] = 0.0
@@ -232,26 +218,23 @@ class DriveRing:
         hd[H_DL_BASE] = float(depth_law["baseline"])
         hd[H_READY] = 1.0
 
-    def publish(self, ctr: int, meta: "np.ndarray", retina, depth, semantic, frame_hi) -> None:
+    def publish(self, ctr: int, meta: "np.ndarray", retina) -> None:
         """Write a fresh frame into the NEXT slot, then advance write_idx. The reader only ever
         touches write_idx's slot, and the seqlock catches the K-laps-behind straggler."""
         s = self._slots[(int(self.header[H_WRITE_IDX]) + 1) % self.K]
         s["seq"][0] = 0.0                                   # invalid while writing
         s["meta"][:len(meta)] = meta
         s["ret"][:] = retina
-        s["dep"][:] = depth
-        s["sem"][:] = semantic
-        s["hi"][:] = frame_hi
         s["tail"][0] = float(ctr)
         s["seq"][0] = float(ctr)                            # valid — head last
         self.header[H_WRITE_IDX] = (int(self.header[H_WRITE_IDX]) + 1) % self.K
         self.header[H_FRAME_CTR] = float(ctr)
 
-    def publish_right(self, left, right, sem, ctr: int, sim_time: float) -> None:
+    def publish_right(self, left, right, ctr: int, sim_time: float) -> None:
         r = self._rights[ctr % 2]
         r["hdr"][0] = 0.0
         r["hdr"][1] = sim_time
-        r["left"][:] = left; r["right"][:] = right; r["sem"][:] = sem
+        r["left"][:] = left; r["right"][:] = right
         r["tail"][0] = float(ctr); r["hdr"][0] = float(ctr)
 
     def push_hit(self, kinds: int, speed: float) -> None:
@@ -260,10 +243,9 @@ class DriveRing:
         self.hits[2 + i * 2] = float(kinds); self.hits[3 + i * 2] = float(speed)
         self.hits[0] = float(head + 1)                      # count last — reader sees complete rows
 
-    def read_ctrl(self) -> "tuple[float, float, bool, bool, float]":
+    def read_ctrl(self) -> "tuple[float, float, bool, float]":
         c = self.ctrl
-        return (float(c[C_STEER]), float(c[C_THROTTLE]), bool(c[C_STOP]), bool(c[C_REVERSE]),
-                float(c[C_LOOK]))
+        return float(c[C_STEER]), float(c[C_THROTTLE]), bool(c[C_STOP]), float(c[C_LOOK])
 
     # ── server side ──────────────────────────────────────────────────────────
     def ready(self) -> bool:
@@ -301,11 +283,7 @@ class DriveRing:
             seq = float(s["seq"][0])
             if seq <= 0.0:
                 continue
-            out = {
-                "seq": int(seq), "meta": s["meta"].copy(),
-                "retina": s["ret"].copy(), "depth": s["dep"].copy(),
-                "semantic": s["sem"].copy(), "frame_hi": s["hi"].copy(),
-            }
+            out = {"seq": int(seq), "meta": s["meta"].copy(), "retina": s["ret"].copy()}
             if float(s["tail"][0]) == seq and float(s["seq"][0]) == seq:
                 return out
         return None
@@ -324,7 +302,7 @@ class DriveRing:
             return None
         seq = float(best["hdr"][0])
         out = {"seq": int(seq), "sim_time": float(best["hdr"][1]),
-               "left": best["left"].copy(), "right": best["right"].copy(), "sem": best["sem"].copy()}
+               "left": best["left"].copy(), "right": best["right"].copy()}
         return out if float(best["tail"][0]) == seq and float(best["hdr"][0]) == seq else None
 
     def hits_since(self, last_head: int) -> "tuple[int, bool, float, int]":
@@ -339,11 +317,9 @@ class DriveRing:
             kinds |= int(self.hits[2 + i * 2]); speed = max(speed, float(self.hits[3 + i * 2]))
         return head, bool(kinds), speed, kinds
 
-    def write_motor(self, steer: float, throttle: float, reverse: bool = False,
-                    look: float = 0.0) -> None:
+    def write_motor(self, steer: float, throttle: float, look: float = 0.0) -> None:
         c = self.ctrl
         c[C_STEER] = float(steer); c[C_THROTTLE] = float(throttle)
-        c[C_REVERSE] = 1.0 if reverse else 0.0
         c[C_LOOK] = float(look)
         c[C_SEQ] = c[C_SEQ] + 1.0
 
@@ -398,7 +374,7 @@ class DriveRing:
         return data if float(s["hdr"][0]) == seq else None
 
     def telemetry(self, meta) -> dict:
-        """The /state telemetry dict, decoded from slot meta — same keys as MetaDriveWorld.telemetry()."""
+        """The /state telemetry dict, decoded from slot meta — the keys the UI reads."""
         return {
             "lap": int(meta[S_LAP]), "lapClock": round(float(meta[S_LAP_CLOCK]), 2),
             "lastLapTime": round(float(meta[S_LAST_LAP]), 2), "bestLapTime": round(float(meta[S_BEST_LAP]), 2),
@@ -414,14 +390,14 @@ class DriveRing:
 
 # ── the viewer painter (host side) ───────────────────────────────────────────
 
-def _draw_pov(frame_hi, fovea, quality: int = 72) -> bytes:
+def _draw_pov(frame, fovea, quality: int = 72) -> bytes:
     """Encode the world's fresh frame with ONLY the fovea focus ring on it. The field's waves
     (isochrones, the chosen descent, the possibility fan, the movers' raced futures) all moved to the
     «как понимает» isometric panel — the POV now shows just what the eye SEES plus WHERE it looks (Igor
     2026-07-05: «раз появилась изо-карта, с картинки убрать всё кроме фовеа»)."""
     import io
     from PIL import Image, ImageDraw
-    img = Image.fromarray(frame_hi)
+    img = Image.fromarray(frame)
     d = ImageDraw.Draw(img)
     cx, cy, r = fovea
     if r > 0:                                              # the round high-acuity focus
@@ -462,7 +438,7 @@ def _viewer_loop(ring: DriveRing, shared: dict, stop_evt) -> None:
         ring.header[H_JPEG_FPS] = fps_ema
 
 
-# ── the host process ─────────────────────────────────────────────────────────
+# ── the frame's meta — the world host writes it with every frame ──────────────────
 
 def _meta_from(world, sim_time: float) -> "np.ndarray":
     m = np.zeros(_META_N)
@@ -493,105 +469,3 @@ def _meta_from(world, sim_time: float) -> "np.ndarray":
     m[S_EYE_H] = float(getattr(world, "eye_h", 0.0) or 0.0)
     return m
 
-
-def host_main(shm_name: str, cfg: dict) -> None:
-    """The world's own loop: step by wall time (ZOH motor) → render → publish, paced to cfg fps.
-    Exits on ctrl STOP, or when the server's heartbeat goes stale (orphan protection)."""
-    import time
-    import traceback
-    from multiprocessing import shared_memory
-    shm = shared_memory.SharedMemory(name=shm_name)
-    ring = DriveRing(shm, w=cfg["w"], h=cfg["h"], S=cfg.get("render_scale", 2),
-                     K=cfg.get("ring_slots", 4), eyes=cfg.get("eyes", True))
-    try:
-        # ⊗ `track_curv` УШЁЛ ВМЕСТЕ С ПЕСОЧНИЦЕЙ. Нарисованная пользователем трасса была её
-        # собственной вещью — список кривизн по долям круга, который аркадный рендер и гнул.
-        # У MetaDrive карта своя, с полосами, перекрёстками и маршрутом; двойника у «нарисуй
-        # кривую» тут нет, и притворяться, что есть, было бы хуже честной потери.
-        from process.metadrive_world import MetaDriveWorld
-        world = MetaDriveWorld(w=cfg["w"], h=cfg["h"],
-                               lights=cfg.get("lights"), seed=cfg.get("seed"),
-                               city=cfg.get("city", False),
-                               render_scale=cfg.get("render_scale", 1),
-                               wall_at=cfg.get("wall_at"))
-        fps = float(cfg.get("fps", 30.0)); rdt = 1.0 / fps
-        right_every = max(1, int(cfg.get("right_every", 6)))
-        ring.init_header(fps, right_every, world.depth_law())
-        import threading
-        shared: dict = {}
-        stop_evt = threading.Event()
-        threading.Thread(target=_viewer_loop, args=(ring, shared, stop_evt),
-                         name="drive-host-viewer", daemon=True).start()
-        ctr = 0
-        fps_ema = None
-        t_prev = time.perf_counter()
-        next_t = t_prev + rdt
-        sim_time = 0.0
-        hb_grace = time.time() + 30.0                       # let the server boot its sampler
-        while True:
-            steer, throttle, stop, reverse, look = ring.read_ctrl()
-            if stop:
-                break
-            hb = float(ring.ctrl[C_HEARTBEAT])
-            if hb > 0:
-                hb_grace = max(hb_grace, hb + 10.0)
-            if time.time() > hb_grace:                      # orphaned — the server is gone
-                break
-            now = time.perf_counter()
-            el = now - t_prev; t_prev = now
-            dt = min(max(el, 0.25 * rdt), 3.0 * rdt)        # honest wall dt; clamp survives stalls
-            # ⊙ Взгляд — акт, и исполняется он ДО шага: поза применяется немедленно, а картинка
-            # приходит со следующим рендером (`eye_act_gate`). Порядок тот же, что у прямого пути.
-            world.look(look, 0.0)
-            world.step(dt, steer=steer, throttle=throttle, reverse=reverse)
-            sim_time += dt
-            ctr += 1
-            # REVERSE — the substrate is backing out of a dead-end: the eye turns around, so the ring
-            # carries the REAR channels (the perception loop reads them like any frame). No stereo behind.
-            if reverse:
-                retina = world.render(back=True)
-                dep_pub, sem_pub, hi_pub = world.depth_back, world.semantic_back, world.frame_hi_back
-            elif ring.eyes and (ctr % right_every == 0):    # right eye FIRST — the second render
-                right = world.render_right()               # leaves frame_hi/depth/sem as the LEFT's
-                retina = world.render()
-                ring.publish_right(retina, right, world.semantic, ctr, sim_time)
-                dep_pub, sem_pub, hi_pub = world.depth, world.semantic, world.frame_hi
-            else:
-                retina = world.render()
-                dep_pub, sem_pub, hi_pub = world.depth, world.semantic, world.frame_hi
-            crashed, spd, kinds = world.take_hits()
-            if crashed:
-                ring.push_hit(kinds, spd)
-            ring.publish(ctr, _meta_from(world, sim_time),
-                         retina, dep_pub, sem_pub, hi_pub)
-            shared["frame"] = hi_pub                        # render() allocates fresh arrays — the
-            shared["ctr"] = ctr                            # viewer thread paints a stable object
-            shared["sim"] = sim_time
-            shared["v_u"] = world.speed * 2.6              # my pace in world u/s (the s-gain)
-            el_fps = 1.0 / max(el, 0.25 * rdt)
-            fps_ema = el_fps if fps_ema is None else fps_ema * 0.9 + el_fps * 0.1
-            ring.header[H_FPS_EMA] = fps_ema
-            next_t = max(next_t + rdt, time.perf_counter())  # drift-free pace, no catch-up burst
-            delay = next_t - time.perf_counter()
-            if delay > 0:
-                time.sleep(delay)
-    except Exception:
-        try:
-            ring.header[H_ERROR] = 1.0
-        except Exception:
-            swallowed()
-        traceback.print_exc()
-    finally:
-        try:
-            stop_evt.set()                                  # the viewer thread drops its views first
-            time.sleep(0.05)
-        except Exception:
-            swallowed()
-        ring.close()
-        shm.close()
-
-
-if __name__ == "__main__":
-    import json
-    import sys
-    host_main(sys.argv[1], json.loads(sys.argv[2]))

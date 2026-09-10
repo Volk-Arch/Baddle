@@ -6,7 +6,7 @@
 «вторым представлением», которое мы вычищаем в субстрате.
 
 ⚠ ЧТО ТРАКТ ЗНАЧИТ ЧЕСТНО:
-  · **drive** — тик зрения ⊕ поле ⊕ мотор. Единственный, что гонялся до 08-10;
+  · **drive** — тик зрения ⊕ поле ⊕ мотор, по записи `carla_full` (09-10: MetaDrive снесён);
   · **chat** — язык. Требует ЖИВОГО рта: без него петля ампутирована, и «чисто» значит «не было»;
   · **night** — REM. Требует бандла С ГРАФОМ: `warm_school` греет тело и гиппокамп при НУЛЕ узлов
     графа, и ночь на нём — пустой тракт (проверено 08-10). ⊘ Самый УЗКИЙ из четырёх: 834 строки
@@ -172,26 +172,20 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
         return run(rt, "night", frames=frames, seed=seed, arm=arm, on_tick=on_tick)
     if tract == "drive":
         import inspect
-        from process.metadrive_world import MetaDriveWorld
+        from utils.recording import FRAME_DT, Recording
+        # ⊙ ЕЗДА — ПО ЗАПИСИ (09-10: MetaDrive снесён): тот же вход, что у живого мира, — пара ⊕ широкий кадр
+        #   ⊕ закон источника (`Recording.feed_kwargs`); мотор уходит в никуда, путь тика тот же.
         accepts = set(inspect.signature(rt.feed_video_frame).parameters)
-        world = MetaDriveWorld(lights=[], city=True, seed=seed, traffic=0.4)
-        steer = throttle = 0.0
+        rec = Recording("carla_full")
+        start = (int(seed) * 97) % rec.n
         for i in range(steps):
-            world.step(0.06, steer=steer, throttle=throttle)
-            frame = world.render()
-            crashed, cspeed, kinds = world.take_hits()
-            # ⊙ ПАРА ГЛАЗ КАЖДЫЙ ТИК — ровно то, что подаёт прод (`drive_runner`). Прежде здесь
-            # стояло `thin = (i % 3 != 0)` и второй глаз удерживался на двух тиках из трёх: это
-            # имело смысл, пока тракту ГОВОРИЛИ `thin`. С 08-26 он решает сам и просит мерить
-            # почти всегда — а удержание осталось, и судьи мерили одноглазый тракт.
-            kw = dict(depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
-                      crash_kinds=kinds, frame_right=world.render_right(),
-                      offroad=bool(world.offroad), dt=0.06)
+            j = (start + i) % rec.n
+            fk = rec.feed_kwargs(j)
+            kw = dict(depth_law=fk["law"], frame_right=fk.get("frame_right"),
+                      frame_wide=fk.get("frame_wide"), dt=FRAME_DT)
             _arm(True)
-            tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in accepts})
+            rt.feed_video_frame(rec.frame(j), **{k: v for k, v in kw.items() if k in accepts})
             _arm(False)
-            m = tr.get("motor") or {}
-            steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
             _tick(i)
         return True
     _arm(True)

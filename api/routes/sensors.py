@@ -561,21 +561,17 @@ def api_sensor_radio_upload():
 
 
 
-# ── Server-side drive. realtime=true (default) → FreeRun: the world in its OWN process (30fps
-# shared-memory ring, ZOH motor), the substrate samples at its own cadence — viewer FPS and decision
-# rate decoupled. realtime=false → DriveRun: lockstep fast-forward прожитый опыт (fills action_log
-# faster than real time — the forward brake's food) + every seeded/deterministic probe.
+# ── Server-side drive. FreeRun: the live world (CARLA) in its OWN process (a shared-memory ring, ZOH
+# motor), the substrate samples at its own cadence — viewer FPS and decision rate decoupled. A record or
+# the physical stereo camera enter by the same route as sources. ⊗ The lockstep DriveRun over MetaDrive
+# is gone with MetaDrive (09-10).
 @bp.route("/api/sim/drive/start", methods=["POST"])
 def api_sim_drive_start():
-    """Start the drive session. Body (all optional): {realtime: bool=true, duration_s: float,
-    seed: int, frame_dt: float=0.18, thin_dt: float=0.06, track: [curv…] (drawn track), lights:
-    [{frac,color}…], city: bool, eyes: bool=true, fps: float=30 (free-run world), restart: bool}.
-    Depth source (DEFAULT since 08-12): «с двух глаз» — the textured pair → block-matching EARNS the
-    depth, the real stereo-camera chain. eyes=false falls back to the world's own geometry riding
-    every render for free; that is the ground-truth sandbox channel, and the whole tempo law reads
-    depth, so on it the substrate lives in a world it has not earned. One session
-    at a time; restart=true replaces a running one. NOTE: stop the browser's own video stream
-    first — both feed the SAME stream."""
+    """Start the drive session. Body (all optional): {source: "camera"|"record", duration_s: float,
+    frame_dt: float=0.18, thin_dt: float=0.06, eyes: bool=true, fps: float=20 (the live world), spawn,
+    carla_port, restart: bool}. The live world is CARLA (needs CarlaUnreal.exe on its port): the body's two
+    eyes, its IMU and contact — no depth and no labels from the world. One session at a time; restart=true
+    replaces a running one. NOTE: stop the browser's own video stream first — both feed the SAME stream."""
     data = request.get_json(silent=True) or {}
     rt = get_runtime()
     existing = getattr(rt, "_drive_run", None)
@@ -611,49 +607,22 @@ def api_sim_drive_start():
         run.start()
         return jsonify({"ok": True, "mode": "replay", "record": run.name, "n": run.rec.n})
     _thin = data.get("thin_dt", 0.06)          # fast-thin steering cadence; 0/null → single-cadence
-    _eng = data.get("engine")
-    world_kw = {"lights": data.get("lights"),
-                "seed": data.get("seed"), "city": bool(data.get("city", False)),
-                "engine": _eng,                 # "carla10" (UE5) / "carla" (UE4) за тем же кольцом
-                # spawn omitted → the host's CURRICULUM pick: the longest pre-junction runway
-                # by the map's own waypoint walk (point 0 was a pedestrian courtyard)
-                "spawn": data.get("spawn"),
-                "carla_port": data.get("carla_port")}
-    if bool(data.get("realtime", True)):
-        from process.drive_runner import FreeRun
-        run = FreeRun(
-            rt,
-            frame_dt=float(data.get("frame_dt", 0.18) or 0.18),
-            thin_dt=float(_thin or 0.06),
-            duration_s=data.get("duration_s"),
-            eyes=bool(data.get("eyes", True)),
-            # the CARLA world is CPU-bound in sync mode (tick + sensor encode) and the UE5
-            # viewport adds its own load when the window is open — 20fps is the probed-solid
-            # pace (the default 30 crawled to 7 world-fps with the window up, 2026-07-09)
-            world_kw=world_kw, fps=float(data.get("fps") or
-                                         (20.0 if _eng in ("carla", "carla10") else 30.0)),
-            # the retina stays 256×144 (field/depth statistics are resolution-free); the CARLA
-            # viewer frame rides the engine's GPU — crisper for free
-            render_scale=(3 if world_kw.get("engine") in ("carla", "carla10") else 2))
-    else:
-        from process.drive_runner import DriveRun
-        from process.metadrive_world import MetaDriveWorld
-        world = MetaDriveWorld(
-            w=256, h=144, lights=world_kw["lights"],
-            seed=world_kw["seed"], city=world_kw["city"])
-        run = DriveRun(
-            rt, world,
-            frame_dt=float(data.get("frame_dt", 0.18) or 0.18),
-            duration_s=data.get("duration_s"),
-            thin_dt=(float(_thin) if _thin else None),
-            eyes=bool(data.get("eyes", True)))
+    from process.drive_runner import FreeRun
+    run = FreeRun(
+        rt,
+        frame_dt=float(data.get("frame_dt", 0.18) or 0.18),
+        thin_dt=float(_thin or 0.06),
+        duration_s=data.get("duration_s"),
+        eyes=bool(data.get("eyes", True)),
+        # spawn omitted → the host's CURRICULUM pick: the longest pre-junction runway by the map's own
+        # waypoint walk (point 0 was a pedestrian courtyard)
+        world_kw={"spawn": data.get("spawn"), "carla_port": data.get("carla_port")},
+        # the CARLA world is CPU-bound in sync mode (tick + sensor encode) and the UE5 viewport adds its own
+        # load when the window is open — 20fps is the probed-solid pace (30 crawled to 7 world-fps, 07-09)
+        fps=float(data.get("fps") or 20.0))
     rt._drive_run = run
-    vs = getattr(rt, "_video_stream", None)
-    if vs is not None:
-        vs._voxel_drive = None        # a fresh world = a fresh held volume (units/scene change)
     run.start()
-    return jsonify({"ok": True, "mode": ("free_run" if bool(data.get("realtime", True)) else "lockstep"),
-                    "eyes": run.eyes, "duration_s": run.duration_s})
+    return jsonify({"ok": True, "mode": "free_run", "eyes": run.eyes, "duration_s": run.duration_s})
 
 
 @bp.route("/api/sim/drive/stop", methods=["POST"])
@@ -674,7 +643,7 @@ def api_sim_drive_frame():
     for a smooth stream WITHOUT holding a worker thread — a long-lived MJPEG stream starves the Flask
     dev server (SSE + pollers already use threads), so short one-shot requests are the right shape.
     FreeRun: the HOST paints and encodes at the world's ~30fps — ready bytes straight from the shm
-    ring, zero PIL under the server's GIL. DriveRun (lockstep): the sidecar thread as before."""
+    ring, zero PIL under the server's GIL. A record or the camera: the sidecar thread."""
     import time as _time
     rt = get_runtime()
     run = getattr(rt, "_drive_run", None)
@@ -691,18 +660,6 @@ def api_sim_drive_frame():
     jpg = run._last_jpeg                                   # ready bytes only — NO encode in the request path
     if jpg is None:                                        # (a thick vision tick would block it, starving the
         jpg = run.jpeg_frame()                            # drive); encode once here only until the loop primes it
-    if jpg is None:
-        return Response(b"", status=404)
-    return Response(jpg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
-
-
-@bp.route("/api/sim/drive/depth.jpg")
-def api_sim_drive_depth():
-    """The depth eye as the substrate carries it (nearness, warm=near) — the CARLA own-body
-    leak was caught with exactly this view; loop-side bytes, nothing encoded here."""
-    rt = get_runtime()
-    vs = getattr(rt, "_video_stream", None)
-    jpg = getattr(vs, "_depth_jpg", None) if vs is not None else None
     if jpg is None:
         return Response(b"", status=404)
     return Response(jpg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})

@@ -1,19 +1,21 @@
-"""CARLA world HOST — the SAME shared-ring contract as process/drive_host, the world is CARLA's
-UE5 engine. The decoupling bought exactly this: the world is a process behind a seqlock ring; the
-substrate samples frames and writes motor and cannot tell the numpy sandbox from a AAA simulator.
+"""CARLA world HOST — the drive ring's world side (`process/drive_host.DriveRing`), the world is CARLA's UE5
+engine. The decoupling bought exactly this: the world is a process behind a seqlock ring; the substrate
+samples frames and writes motor and cannot tell a simulator from a camera or a record.
 
 Runs on its OWN interpreter (.venv-carla10, Python 3.12 — the carla wheel's ABI), spawned by FreeRun:
     <.venv-carla10 python> -m process.carla_host <shm_name> <cfg-json>
-process.drive_host imports cleanly there (numpy-only) and provides the ring protocol AND the
-viewer painter — the waves overlay works over Town10 exactly as over the sandbox.
+process.drive_host imports cleanly there (numpy-only) and provides the ring protocol AND the viewer painter.
 
-Contract mapping (the CarlaWorld adapter the roadmap sketched):
-  RGB 512x288        → frame_hi; retina = area-mean half (a camera's optics, as the sandbox)
-  depth camera       → our nearness: t = 1 − clip(d_m / VIEW_M); linear law, VIEW_M ↔ Z_MAX
-  semantic camera    → teacher layer: Road/RoadLine → 1 · Pedestrian → 3 (red-light wall: later)
-  collision sensor   → crash_kinds: vehicle 4 · walker 16 · static 1  (+ lane invasion → 1)
+⊙ THE WORLD PRESENTS WHAT THE BODY HAS (09-10, Igor): two eyes — the body's sharp camera (`adapters.eye.
+SHARP_CAM`, 1024 wide at 90°, the record's camera), both NATIVE renders of one blueprint, the right one
+`CARLA_BASELINE_M` to the right, one tick per pair — the IMU (canals ⊕ otoliths ⊕ the surface jolt) and
+contact (collision ⊕ solid lane markings). ⊗ No depth camera, no semantic camera, no rear eye: depth is
+earned by the pair, the world's labels are not a judge (`vision-laws` §8), the rear view served only the
+substrate's reverse manoeuvre, gone since 08-25 (the host's spinal reflex backs out blind). Measured 09-10
+(`lived_judge_probe` Ⓓ): at the old 256×144 retina the body's speed read 0.42…0.62 of the truth, at the
+body's camera 0.81…0.96.
   apply_control      → ZOH from the ctrl block: throttle ≥ 0 → gas, < 0 → brake
-  sync_mode 30fps    → world.tick() paces the ring exactly like the sandbox host's wall clock
+  sync mode          → world.tick() paces the ring exactly like a wall clock would
 """
 from __future__ import annotations
 
@@ -130,14 +132,6 @@ def horizon_frac(seat_pitch: float, fov_deg: float, w: int, h: int) -> float:
 
 
 
-def _to_retina(hi: np.ndarray, s: int) -> np.ndarray:
-    """Area-mean downsample ×s — the camera's optics; the retina STAYS 256×144 (the field and the
-    depth statistics are resolution-free — row medians and mass gates don't sharpen with pixels),
-    only the viewer's frame_hi grows with render_scale (free on the UE4 GPU)."""
-    h2, w2 = hi.shape[0] // s, hi.shape[1] // s
-    return hi.reshape(h2, s, w2, s, 3).mean(axis=(1, 3)).astype(np.uint8)
-
-
 def host_main(shm_name: str, cfg: dict) -> None:
     import traceback
     from multiprocessing import shared_memory
@@ -148,8 +142,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                                     _meta_from, _viewer_loop)
 
     shm = shared_memory.SharedMemory(name=shm_name)
-    ring = DriveRing(shm, w=cfg["w"], h=cfg["h"], S=cfg.get("render_scale", 2),
-                     K=cfg.get("ring_slots", 4), eyes=bool(cfg.get("eyes", True)))
+    ring = DriveRing(shm, w=cfg["w"], h=cfg["h"], K=cfg.get("ring_slots", 4), eyes=bool(cfg.get("eyes", True)))
     # ⊗⊗ ПОДКЛЮЧЕНИЕ К СИМУЛЯТОРУ ЛЕЖАЛО СНАРУЖИ `try`, И ПАДЕНИЕ ЗДЕСЬ ТЕРЯЛО ВЕСЬ `finally`.
     #    Общая память уже создана строкой выше, а `ring.close()` — тот самый снимающий numpy-виды
     #    страж — до неё не доходил. Дальше сборщик мусора звал `SharedMemory.__del__`, виды всё ещё
@@ -249,8 +242,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 print("[carla_host] AUTOPILOT on — TM drives, substrate observes + IMU logs", flush=True)
             except Exception as _e:
                 print(f"[carla_host] autopilot failed: {_e}", flush=True)
-        S = max(1, int(cfg.get("render_scale", 2)))
-        W, H = int(cfg["w"]) * S, int(cfg["h"]) * S
+        W, H = int(cfg["w"]), int(cfg["h"])     # оба глаза — кадр камеры тела; зрителю отдаётся он же
         spectator = world.get_spectator()          # the UE4 window follows the ego — «в открытом
         #                                            движке общий вид, субстрата не видно» (Igor)
 
@@ -287,27 +279,12 @@ def host_main(shm_name: str, cfg: dict) -> None:
         # ⊙ ЛЕВЫЙ ГЛАЗ ЗАПОМНЕН ИМЕНЕМ: его положение в мире И ЕСТЬ высота глаза, и спросить
         # её надо у МИРА, а не у объявления (см. `_eye_h_m` ниже).
         eye_cam = actors[-1]
-        # ⊙⊙⊙ ВТОРОЙ ГЛАЗ (`eyes: true` в конфиге). Пока его не было, живой заезд ехал на ДАРОВОЙ
-        # глубине — геометрии мира, которой у настоящей машины нет. С парой глубина ЗАРАБАТЫВАЕТСЯ
-        # органом (`_earned_disparity`): фаза габоров ⊕ плоскость пола, сложенные точностью.
-        # ⚠ Прежнее условие «законно только вместе с подъёмом до 1024» относилось к БЛОК-МАТЧИНГУ:
-        # у него предел `f·b` = 15 м при 256, а рулю нужно 60. У органа половина — ПЛОСКОСТЬ, а она
-        # геометрическая (`d = b·(y−y₀)/h`), ей нужен номер строки, а не разрешимый диспаритет, и
-        # предела у неё нет. При 256 дорога придёт до 60 м плоскостью, предметы до 15 м фазой —
-        # против полной слепоты за 15 м у блока. Поэтому пара законна и на нынешней плотности.
-        q_rgb_r = cam("sensor.camera.rgb", cfg["w"], cfg["h"], y=_BASE) if _EYES else None
-        q_dep = cam("sensor.camera.depth", cfg["w"], cfg["h"])
-        q_sem = cam("sensor.camera.semantic_segmentation", cfg["w"], cfg["h"])
-        # REAR eye — the reverse manoeuvre's «глаз повернулся» (the numpy leg renders back=True;
-        # here a real rear rig at the BUMPER, backup-camera style — mounted mid-car it framed
-        # the trunk). Published INSTEAD of the forward triple while the substrate's OWN
-        # manoeuvre runs (ring bit — the blind 0.9s spinal bursts keep the forward eye: a
-        # reflex needs no view and the alternation whiplashed the tracker). Retina-sized rgb:
-        # three extra full render targets dragged the UE5 world to 7fps with the window up.
-        q_rgb_b = cam("sensor.camera.rgb", cfg["w"], cfg["h"], x=-2.3, z=1.3, yaw=180.0)
-        q_dep_b = cam("sensor.camera.depth", cfg["w"], cfg["h"], x=-2.3, z=1.3, yaw=180.0)
-        q_sem_b = cam("sensor.camera.semantic_segmentation", cfg["w"], cfg["h"], x=-2.3, z=1.3,
-                      yaw=180.0)
+        # ⊙⊙⊙ ВТОРОЙ ГЛАЗ — ТОТ ЖЕ БЛЮПРИНТ И ТОТ ЖЕ КАДР, на разнос глаз правее (09-10): пара есть два РОДНЫХ
+        #   рендера одной камеры. ⊗ Прежде левый рендерился вдвое крупнее и усреднялся, правый шёл родным
+        #   мелким — у пары была разная оптика, и оба были 256×144 при камере тела 1024 (ход тела 0.42…0.62).
+        # ⊗ Камеры глубины, семантики и три задних сняты 09-10: глубину зарабатывает пара, семантика мира
+        #   не судья (`vision-laws` §8), задний вид жил ради заднего хода субстрата, снесённого 08-25.
+        q_rgb_r = cam("sensor.camera.rgb", W, H, y=_BASE) if _EYES else None
         hits: "queue.Queue" = queue.Queue()
         col = world.spawn_actor(bp.find("sensor.other.collision"), carla.Transform(), attach_to=ego)
         actors.append(col); col.listen(hits.put)
@@ -339,49 +316,6 @@ def host_main(shm_name: str, cfg: dict) -> None:
         jolt_hist: "deque" = deque(maxlen=200)   # ~10s of MOVING samples — the surface's own baseline
         last_jolt_t = -9.0
 
-        # Прогрев на месте: ~45 кадров с зажатым тормозом. Раньше он служил ДВУМ хозяевам — маске
-        # своего кузова и калибровке линейки дороги; вторая снята (см. ниже), остался один.
-        body_stack = []                           # standing-start depth frames → own-body mask
-        for _ in range(45):
-            ego.apply_control(carla.VehicleControl(brake=1.0))
-            world.tick()
-            try:
-                sm = q_sem.get(timeout=2.0)
-                dp = q_dep.get(timeout=2.0)
-                for _q in (q_rgb, q_rgb_b, q_dep_b, q_sem_b):
-                    while not _q.empty():
-                        _q.get_nowait()
-                tg = np.frombuffer(sm.raw_data, np.uint8).reshape(cfg["h"], cfg["w"], 4)[:, :, 2]
-                a_d = np.frombuffer(dp.raw_data, np.uint8).reshape(cfg["h"], cfg["w"], 4)
-                dm_r = (a_d[:, :, 2].astype(np.float64) + a_d[:, :, 1] * 256.0
-                        + a_d[:, :, 0] * 65536.0) / (2 ** 24 - 1) * 1000.0
-                body_stack.append(dm_r)
-            except Exception:
-                swallowed()
-        # ⊗ ЗДЕСЬ СТОЯЛА КАЛИБРОВКА ЛИНЕЙКИ ДОРОГИ — двадцать пять строк, меривших полуширину
-        # асфальта по строкам прогрева, чтобы подогнать профиль `(a, b)` и долю тела. Снята целиком
-        # (08-04): поле выводит поперечную линейку из ОБЪЯВЛЕННОГО УГЛА тем же знаменателем, что и
-        # дальность, — калибровать нечего. Мерено, почему подгонка была не просто лишней, а вредной:
-        # профиль линеен по близости, перспектива есть 1/Z, и на 30 м он давал 49 px против 7.5.
-        # OWN BODY IN THE DEPTH EYE — measured, not thresholded. UE5 hides the owner mesh from
-        # the primary render (the RGB never shows the hood) but NOT from the depth SceneCapture:
-        # the body sits as a permanent near surface across the lower frame (probe 2026-07-10:
-        # static camera = ZERO sub-2.5m texels over 40 frames; attached = ~11k of them, 100%
-        # persistent). Pixels steadily near through the standing start = my body; every frame
-        # they take the honest value from the row above. (Replaced two magic repair thresholds
-        # that chased this as «edge garbage» and «sub-floor junk».)
-        body_px = None
-        if len(body_stack) >= 10:
-            body_px = (np.stack(body_stack[-30:]) < 3.5).mean(axis=0) > 0.5
-            # suspension breathing: under throttle/brake pitch the hood RIM climbs a dozen
-            # rows above its standing-start place — the mask measured at rest missed it and
-            # the row-above repair then copied the rim's own 0.8-2.6 m down the whole bottom
-            # band (the phantom «масса в 1.4 м» was our own bonnet nodding). Dilate UP.
-            for _ in range(12):
-                body_px[:-1] |= body_px[1:]
-            body_px[0] = False
-            if body_px.any():
-                print(f"[carla_host] own-body depth mask: {int(body_px.sum())} px", flush=True)
         def _eye_h_m() -> float:
             """ВЫСОТА ГЛАЗА НАД ДОРОГОЙ, м — СПРОШЕНА У МИРА, а не объявлена.
 
@@ -464,8 +398,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
         wt.g_lat = 0.0; wt.g_lon = 0.0; wt.yaw_rate = 0.0
 
         world.tick()
-        for q in (q_rgb, q_dep, q_sem, q_rgb_b, q_dep_b, q_sem_b):
-            while not q.empty():
+        for q in (q_rgb, q_rgb_r):
+            while q is not None and not q.empty():
                 q.get_nowait()
         ctr = 0
         sim_time = 0.0
@@ -493,10 +427,9 @@ def host_main(shm_name: str, cfg: dict) -> None:
         red_stop = None            # (x, y) of MY lane's stop line while its light is red
         red_crossed = False
         while True:
-            # ⊙ Пятой и шестой приходят команды ГОЛОВЫ (поворот ⊕ боковая стойка); в этом мире глаз
-            # пока неподвижен, и они не читаются здесь — но распаковка обязана быть полной, иначе
-            # смена контракта падает молча.
-            steer, throttle, stop, reverse, _look = ring.read_ctrl()
+            # ⊙ Четвёртой приходит команда ГОЛОВЫ (поворот глаза); в этом мире глаз пока неподвижен, и она
+            #   здесь не читается — но распаковка обязана быть полной, иначе смена контракта падает молча.
+            steer, throttle, stop, _look = ring.read_ctrl()
             if stop:
                 break
             hb = float(ring.ctrl[C_HEARTBEAT])
@@ -514,12 +447,9 @@ def host_main(shm_name: str, cfg: dict) -> None:
             if sim_time < 1.5:
                 target_ms = min(target_ms, 1.2)  # eyes open before the gas: the field needs its
                 #                                  first parvo ticks before cruise pace is honest
-            # REVERSE — the substrate now DRIVES it: the field reads block=geometry, and the phased
-            # manoeuvre (process/drive_runner) raises the ring's reverse bit; CARLA obeys it here. The
-            # timer-reflex below is demoted to a SPINAL fallback — a pin the substrate doesn't call
-            # itself (contact + pinned + still asking to move). Last CARLA remainder: the rear VIEW —
-            # a rear camera published over the shm, so the backing is SEEN, not by the forward field's
-            # dead-end read alone (the numpy leg turns its eye around; CARLA needs a real rear sensor).
+            # SPINAL REVERSE — the host's own reflex: a nose pinned against a kerb and still asking to move
+            # backs out blind for 0.9 s (a reflex needs no view). ⊗ The substrate's own reverse manoeuvre and
+            # the rear eye it looked through are gone (08-25 / 09-10).
             now_s = sim_time
             # pinned = ASKING to move and the body not answering (efference vs afference) — a
             # recent hit is no longer required: a nose against a KERB below the camera's view
@@ -537,10 +467,10 @@ def host_main(shm_name: str, cfg: dict) -> None:
             if stuck_since is not None and (now_s - stuck_since) > patience and now_s > reverse_until:
                 reverse_until = now_s + 0.9
                 stuck_since = None
-            rev_active = bool(reverse or now_s < reverse_until)
+            rev_active = now_s < reverse_until
             if _autopilot:
                 pass                                        # TM drives — skip substrate control (it still sees + IMU logs)
-            elif rev_active:                                # the substrate's decision, or the spinal net
+            elif rev_active:                                # the spinal net
                 ego.apply_control(carla.VehicleControl(
                     throttle=0.55, reverse=True,            # Chaos launches lazier than PhysX (0.4 took
                     #                                         3.3s to 2 m/s — the runner's stall budget
@@ -561,33 +491,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             sim_time += 1.0 / fps
             ctr += 1
             rgb = q_rgb.get(timeout=2.0)
-            dep = q_dep.get(timeout=2.0)
-            sem = q_sem.get(timeout=2.0)
-            rgb_b = q_rgb_b.get(timeout=2.0)
-            dep_b = q_dep_b.get(timeout=2.0)
-            sem_b = q_sem_b.get(timeout=2.0)
-            if reverse:                          # the substrate's OWN manoeuvre: the eye is turned
-                dep, sem = dep_b, sem_b          # around (steer already mirrored above); the rear
-                hi = np.frombuffer(rgb_b.raw_data, np.uint8                 # rgb is retina-sized —
-                                   ).reshape(cfg["h"], cfg["w"], 4)[:, :, [2, 1, 0]]
-                hi = np.kron(hi, np.ones((S, S, 1), np.uint8))              # upscale for the viewer
-            else:
-                hi = np.frombuffer(rgb.raw_data, np.uint8).reshape(H, W, 4)[:, :, [2, 1, 0]].copy()
-            a_dep = np.frombuffer(dep.raw_data, np.uint8).reshape(cfg["h"], cfg["w"], 4)
-            d_m = (a_dep[:, :, 2].astype(np.float64) + a_dep[:, :, 1] * 256.0
-                   + a_dep[:, :, 0] * 65536.0) / (2 ** 24 - 1) * 1000.0
-            # my own body is not the scene — masked pixels (measured at the standing start)
-            # take the row-above value; the depth eye then carries the WORLD only
-            if body_px is not None:
-                for _r in range(1, d_m.shape[0]):
-                    rb = body_px[_r]
-                    if rb.any():
-                        d_m[_r, rb] = d_m[_r - 1, rb]
-            near = nearness(d_m)
-            tags = np.frombuffer(sem.raw_data, np.uint8).reshape(cfg["h"], cfg["w"], 4)[:, :, 2]
-            sem_out = np.zeros_like(tags)
-            sem_out[(tags == 1) | (tags == 24)] = 1          # Road + RoadLine — the drivable teacher
-            sem_out[tags == 12] = 3                          # Pedestrian
+            retina = np.frombuffer(rgb.raw_data, np.uint8).reshape(H, W, 4)[:, :, [2, 1, 0]].copy()
             kinds = 0
             contact = False
             while not hits.empty():
@@ -651,12 +555,10 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 dxr, dyr = red_stop[0] - egol_r.x, red_stop[1] - egol_r.y
                 d_stop = math.hypot(dxr, dyr)
                 wt.light_dist = d_stop * H_PER_M
-                if (dxr * fwd_r.x + dyr * fwd_r.y) > 0.0:
-                    # paint the stop line where the DEPTH says that distance lies on the road —
-                    # the field turns semantic 2 into the full-width WAIT wall (sandbox parity)
-                    band = (np.abs(d_m - d_stop) < 2.0) & (sem_out == 1)
-                    sem_out[band] = 2
-                elif d_stop > 1.5 and not red_crossed and v_ms > 0.8:
+                # ⊗ покраска стоп-линии в семантику по глубине мира снята 09-10 вместе с обеими камерами: её
+                #   читало поле проходимости, снесённое 08-28; расплата за проезд на красный осталась
+                if ((dxr * fwd_r.x + dyr * fwd_r.y) <= 0.0 and d_stop > 1.5 and not red_crossed
+                        and v_ms > 0.8):
                     kinds |= 2                   # ran the red — the world's own расплата, once
                     red_crossed = True
             # SURFACE — the body's own read (replaces the map-waypoint offroad oracle: probe
@@ -723,12 +625,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             if kinds:
                 wt.lap_crashes += 1
                 ring.push_hit(kinds, min(1.5, speed_u / max(V_DESIGN_H, 1e-6)))
-            retina = _to_retina(hi, S)
-            # ⊗⊗ И ЛИШНИЙ АРГУМЕНТ ВСЁ ЕЩЁ СТОЯЛ ЗДЕСЬ: комментарий выше описывал починку, которой в
-            #   коде не было, — хост падал `TypeError` на первой публикации, и ни один гейт живой
-            #   CARLA не гонялся с тех пор (поймано 09-02 гейтом «глаз не различает источник»).
-            ring.publish(ctr, _meta_from(wt, sim_time),
-                         retina, near, sem_out, hi)
+            ring.publish(ctr, _meta_from(wt, sim_time), retina)
             if q_rgb_r is not None:                # ПАРА одного мгновения — субстрат заработает глубину
                 try:
                     # ⊗⊗⊗⊗ «ОДНО МГНОВЕНИЕ» БЫЛО ИМЕНЕМ, А НЕ МЕХАНИЗМОМ (живой Ⓓ 09-10). Прогрев и сброс после
@@ -741,8 +638,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
                     while _rr.frame < rgb.frame:
                         _rr = q_rgb_r.get(timeout=2.0)
                     _rt = np.frombuffer(_rr.raw_data, np.uint8
-                                        ).reshape(cfg["h"], cfg["w"], 4)[:, :, [2, 1, 0]]
-                    ring.publish_right(retina, np.ascontiguousarray(_rt), sem_out, ctr, sim_time)
+                                        ).reshape(H, W, 4)[:, :, [2, 1, 0]]
+                    ring.publish_right(retina, np.ascontiguousarray(_rt), ctr, sim_time)
                 except Exception:
                     swallowed()
             if ctr % 2 == 0:                       # chase-cam for the engine window — ~10Hz follow
@@ -757,7 +654,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                         carla.Rotation(pitch=-18.0, yaw=tf.rotation.yaw)))
                 except Exception:
                     swallowed()
-            shared["frame"] = hi
+            shared["frame"] = retina
             shared["ctr"] = ctr
             shared["sim"] = sim_time
             shared["v_u"] = speed_u

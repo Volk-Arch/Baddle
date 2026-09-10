@@ -34,7 +34,7 @@ def main():
     os.environ["BADDLE_POSE_LOG"] = os.path.join(OUT, "gt_pose.csv")
     run = FreeRun(rt, frame_dt=0.18, thin_dt=0.06,
                   world_kw={"engine": "carla10", "carla_port": 2000, "spawn": None},
-                  fps=20.0, render_scale=3)
+                  fps=20.0)
     rt._drive_run = run
     run.start()
 

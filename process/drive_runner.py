@@ -1,25 +1,26 @@
-"""Drive loops — two shapes, one substrate:
+"""Drive loops — the live world, a record, a stereo camera; one substrate, one input (two eyes).
 
-FreeRun (the LIVE shape) — the world runs in its OWN process (process/drive_host): physics steps by
-wall time, the render lands in a shared-memory ring at ~30fps, the last motor command is held between
-decisions (zero-order hold). TWO substrate threads sample it — magno/parvo parallel, like a brain:
-the thin sampler steers every ~60ms and NEVER waits for recognition; the parvo worker runs the full
-perception at its own ~180ms pace and publishes the held state (field, tracker, windows) the wheel
-steers by. Viewer FPS, the steering rate and the recognition rate are all DECOUPLED (Igor's
-principle: «FPS зрителя ≠ частота решений») — frames wait for nobody, motor latency is real.
-
-DriveRun (the PROBE shape) — world and substrate in ONE thread, lockstep: step → render → feed →
-motor → step, a FIXED frame_dt of sim time per frame. No sleep: sim time outruns wall time (~1.5-2×).
-This is the seeded/deterministic harness — fast-forward прожитый-опыт runs (action_log food for the
-forward brake) and A/B probes. Its dt honesty: rel=1, all rate features at design calibration.
+FreeRun (the LIVE shape) — CARLA runs in its OWN process (process/carla_host): physics steps in sync mode,
+the body's two eyes land in a shared-memory ring, the last motor command is held between decisions
+(zero-order hold). TWO substrate threads sample it — magno/parvo parallel, like a brain: the thin sampler
+is the body and the wheel (its senses every ~60 ms, never waits for recognition); the parvo worker runs the
+whole perception — gaze, the world step, the scan — on ONE paired frame at its own pace and publishes the
+held state the wheel steers by. Viewer FPS, the steering rate and the recognition rate are all DECOUPLED
+(Igor's principle: «FPS зрителя ≠ частота решений») — frames wait for nobody, motor latency is real.
+ReplayRun — a record as the source (the same pair, captured earlier). StereoCamRun — the physical pair.
+⊗ DriveRun (lockstep over an in-process MetaDrive world) is gone with MetaDrive (09-10, Igor).
 """
 from __future__ import annotations
 
+from adapters.eye import SHARP_CAM
 from process.carla_host import CARLA_BASELINE_M as _CARLA_BASELINE_M
 import numpy as np
 import threading
 import time
 from utils.swallow import swallowed
+
+#: кадр камеры тела — 16:9, как у записи (`media/carla_full`: 1024×576)
+_FRAME_ASPECT = (16, 9)
 
 
 # ── the POV JPEG path, shared by both runners ────────────────────────────────
@@ -113,20 +114,6 @@ class _RunBase:
         fov = getattr(vs, "_last_fovea", None) if vs is not None else None
         if fov:
             out["fovea"] = fov
-        # the held VOLUME's words (voxel on the car): sectors × nearest mass × occlusion shadow.
-        # to_m: CARLA declares 1u = VIEW_M/8 metres; the sandbox's units are its own.
-        vd = getattr(vs, "_voxel_drive", None) if vs is not None else None
-        if vd is not None:
-            try:
-                eng = getattr(self, "engine", None)          # FreeRun; DriveRun = sandbox
-                if eng in ("carla", "carla10"):
-                    from process.carla_host import VIEW_M as _VM
-                    _to_m = _VM / 8.0
-                else:
-                    _to_m = 1.0
-                out["voxel"] = vd.describe(to_m=_to_m)
-            except Exception:
-                swallowed()
         if with_pov and self.last_frame is not None:
             try:
                 import base64 as _b64
@@ -140,144 +127,18 @@ class _RunBase:
         return out
 
 
-class DriveRun(_RunBase):
-    """Lockstep probe harness: one thread over (world, runtime), a FIXED frame_dt of sim time per
-    frame, no pacing — sim outruns wall (~1.5-2×). Seeded runs are deterministic: the прожитый-опыт
-    fast-forward (long runs fill action_log with lived corners/crashes) and every A/B probe."""
-
-    def __init__(self, rt, world, frame_dt: float = 0.18,
-                 duration_s: "float | None" = None,
-                 thin_dt: "float | None" = 0.06, eyes: bool = True):
-        # ⊗⊗⊗⊗ УМОЛЧАНИЕ ПЕРЕВЁРНУТО 08-12: раньше по умолчанию ехали на ДАРОВОЙ глубине —
-        # «геометрия мира едет с каждым рендером даром». Приборы за день перевели на заработанную
-        # (ездовых на даровой 0 из 26), а сам продакшен остался на подсказке мира: мы почистили
-        # инструменты и оставили на ней ТО, ЧТО ИМИ МЕРЯЕТСЯ.
-        # ⊙ Весь закон темпа читает глубину (`v_sight` → `v_plan` → `v_open` → педаль), а мир
-        # подсказывает 384 м зрения там, где честная стереопара даёт ~19 ⇒ на даровой субстрат
-        # живёт в мире, которого не заслужил.
-        # ⚠ ЦЕНА НАЗВАНА И ПРИНЯТА: второй рендер на ТОЛСТЫЙ тик, ~189 мс (мерено `video_bus_probe`,
-        # `panda3d.renderFrame`). Тонкий тик не платит — пара нужна только толстому.
-        # eyes=False остаётся ручкой для того, кому нужен даровой канал (и для заднего вида, где
-        # заработать не из чего вовсе: заднего стерео нет).
-        self._init_readout(rt)
-        self.eyes = bool(eyes)
-        self.world = world
-        self.frame_dt = float(frame_dt)
-        # ⊙ ШАГ ЦИКЛА, А НЕ РИТМ ВОСПРИЯТИЯ. `thin_dt` задаёт, как часто крутится петля; ЧТО
-        # тракт успевает на этом шаге, решает он сам достаточностью (08-26) и говорит в следе.
-        # ⊗ `thick_every` снят вместе с последним расписанием у зовущего.
-        self.thin_dt = float(thin_dt) if thin_dt else None
-        self.duration_s = float(duration_s) if duration_s else None
-
-
-    # ── lifecycle ────────────────────────────────────────────────────────────
-    def start(self) -> None:
-        self.thread = threading.Thread(target=self._loop, name="baddle-drive", daemon=True)
-        self.thread.start()
-        threading.Thread(target=_pov_sidecar, args=(self,), name="baddle-drive-pov", daemon=True).start()
-
-    def stop(self, join_timeout: float = 3.0) -> None:
-        self.stop_event.set()
-        t = self.thread
-        if t is not None and t.is_alive():
-            t.join(timeout=join_timeout)
-        try:
-            self.rt.release_self_motion()      # engine hum off — hand the ear back at full gain
-        except Exception:
-            swallowed()
-
-    # ── the loop ─────────────────────────────────────────────────────────────
-    def _loop(self) -> None:
-        steer, throttle, look = 0.0, 0.0, 0.0
-        step_dt = self.thin_dt or self.frame_dt
-        i = 0
-        try:
-            while not self.stop_event.is_set():
-                if self.duration_s is not None and self.sim_time >= self.duration_s:
-                    break
-                t0 = time.perf_counter()
-                # ⊗⊗⊗⊗ ЗАДНИЙ ХОД СНЕСЁН ЦЕЛИКОМ, И СНЕСЁН ПО СВОЕЙ ЖЕ ЗАПИСИ. Он входил по
-                # `_last_field.block == "geometry"`, а `_last_field` не производит НИКТО с 08-25:
-                # `block` был «none» во всех кадрах, `_reverse_left` не становился больше нуля
-                # никогда, и вся ветвь — рендер назад, задняя тяга, рулёж задним полем — не
-                # исполнялась ни разу. Здесь же лежали `block` и `stalled`, которые НИКТО не читал
-                # даже внутри мертвеца. ⊘ Вопрос «свободно ли позади» вернётся этажом ВОЖДЕНИЯ,
-                # вместе с полем проходимости из мод глаза; пустой сосуд с видом ответа дом не держит.
-                # eyes mode: right eye first, so frame_hi/self.depth end up as the LEFT eye's after
-                # the second render; depth is then EARNED by the organ on the thick tick (held
-                # between — the real camera's cadence). Default: ground-truth depth EVERY tick (thin
-                # included) — it rides the render for free, and the collision reflex is a thin-tick
-                # citizen: it must see CURRENT depth while an obstacle closes.
-                # ⊙ ВЗГЛЯД — ТРЕТИЙ АКТ, наравне с рулём и педалью, и исполняется ДО шага мира:
-                # поза применяется сразу, а картинка приходит со следующим рендером.
-                # ⊙ Стойка головы — ЧЕТВЁРТЫЙ, тем же порядком: она даёт БАЗУ следующей паре мигов.
-                self.world.look(look, 0.0)
-                self.world.step(step_dt, steer=steer, throttle=throttle)
-                # ⊗ РАСПИСАНИЕ У ЗОВУЩЕГО СНЯТО. Второй глаз шёл `if (self.eyes and thick)` —
-                # то же удержание, что держали пробы: осмысленное, пока тракту ГОВОРИЛИ `thin`,
-                # и вредное с 08-26, когда он решает достаточностью и просит мерить почти
-                # всегда. Пара глаз — анатомия, а не бюджет: она подаётся КАЖДЫЙ тик.
-                right = self.world.render_right() if self.eyes else None
-                frame = self.world.render()
-                # ⊙ ПЕРИФЕРИЯ ДОХОДИТ ДО ТРАКТА. Была построена, включалась одной пробой и в
-                # прод не подавалась вовсе — механизм есть, путь до него не доходит.
-                _wide = (self.world.render_wide()[0]
-                         if float(getattr(self.world, "wide_deg", 0.0)) > 0.0 else None)
-                crashed, crash_speed, crash_kinds = self.world.take_hits()
-                trace = self.rt.feed_video_frame(
-                    frame, frame_right=right,     # the sandbox teacher layer (real camera: None)        # знаки/навигатор — дорога за пределами взгляда
-                    depth_law=self.world.depth_law(),  # sensor contract (nearness law + design pace)
-                    frame_wide=_wide,
-                    crashed=crashed, crash_speed=crash_speed,
-                    crash_kinds=crash_kinds,
-                    offroad=bool(getattr(self.world, "offroad", False)),  # УРОВЕНЬ, не удар
-                    dt=step_dt)
-                m = trace.get("motor") or {}
-                steer = float(m.get("steer", 0.0))
-                throttle = float(m.get("throttle", 0.0))
-                look = float(m.get("look", 0.0))
-                self.motor = {"steer": steer, "throttle": throttle}
-                # the viewer streams the CRISP render (render_scale×) — the substrate's retina frame
-                # stays the small one; fovea coords are normalised, so the ring lands right anyway
-                self.last_frame = self.world.frame_hi if self.world.frame_hi is not None else frame
-                self._frame_seq += 1
-                self.frames += 1
-                self.sim_time += step_dt
-                proc = time.perf_counter() - t0
-                self.proc_ema = proc if self.proc_ema is None else self.proc_ema * 0.9 + proc * 0.1
-                if not (isinstance(trace, dict) and trace.get("thin")):   # толщину говорит СЛЕД
-                    self.proc_thick_ema = (proc if self.proc_thick_ema is None
-                                           else self.proc_thick_ema * 0.8 + proc * 0.2)
-                i += 1
-        except Exception as e:                     # surface in /state — a dead loop must be visible
-            self.error = f"{type(e).__name__}: {e}"
-
-    # ── readout ──────────────────────────────────────────────────────────────
-    def state(self, with_pov: bool = True) -> dict:
-        out = self._state_common(with_pov)
-        proc = self.proc_ema or 0.0
-        out.update({
-            "mode": "lockstep",
-            "wall_hz": round(1.0 / proc, 2) if proc else 0.0,
-            "thin_dt": self.thin_dt,
-            "eyes": self.eyes,
-            "telemetry": self.world.telemetry(),
-        })
-        return out
-
-
 class FreeRun(_RunBase):
-    """The live drive session: the world free-runs in process/drive_host (30fps into a shared ring,
-    ZOH motor). TWO substrate threads sample it — magno/parvo as parallel paths, like a brain:
+    """The live drive session: CARLA free-runs in process/carla_host (sync mode, the body's two eyes into a
+    shared ring, ZOH motor). TWO substrate threads sample it — magno/parvo as parallel paths, like a brain:
     the SAMPLER ticks thin every thin_dt (the body's senses + the wheel; it never waits for recognition),
     the PARVO WORKER runs the whole perception at ~frame_dt — gaze, the world step, the scan, on ONE
     frame — and publishes held state (field, tracker, windows) the thin ticks steer by. stop() lowers
     the ctrl flag; the host also dies on its own if our heartbeat goes stale (orphan protection)."""
 
     def __init__(self, rt, frame_dt: float = 0.18, thin_dt: float = 0.06,
-                 duration_s: "float | None" = None, eyes: bool = True,   # ⊙ см. выше: даровая снята
-                 world_kw: "dict | None" = None, fps: float = 30.0,
-                 w: int = 256, h: int = 144, render_scale: int = 2):
+                 duration_s: "float | None" = None, eyes: bool = True,
+                 world_kw: "dict | None" = None, fps: float = 20.0,
+                 w: int = SHARP_CAM[0], h: int = SHARP_CAM[0] * _FRAME_ASPECT[1] // _FRAME_ASPECT[0]):
         self._init_readout(rt)
         self.eyes = bool(eyes)
         self.frame_dt = float(frame_dt)     # the parvo worker's pace (a long tick just shifts phase)
@@ -291,60 +152,40 @@ class FreeRun(_RunBase):
         import json
         import secrets
         import subprocess
-        import sys
         from multiprocessing import shared_memory
         from pathlib import Path
         from process.drive_host import DriveRing
-        layout = DriveRing(None, w=w, h=h, S=render_scale, K=4, eyes=self.eyes)
+        layout = DriveRing(None, w=w, h=h, K=4, eyes=self.eyes)
         name = f"baddle_drive_{secrets.token_hex(4)}"
         self.shm = shared_memory.SharedMemory(name=name, create=True, size=layout.total_bytes)
-        self.ring = DriveRing(self.shm, w=w, h=h, S=render_scale, K=4, eyes=self.eyes)
-        cfg = {"w": w, "h": h, "render_scale": render_scale, "eyes": self.eyes, "fps": float(fps)}
-        # ⊗ «track» больше не пробрасывается: нарисованная трасса была вещью песочницы
-        for k in ("lights", "seed", "city", "spawn", "carla_port", "wall_at"):
+        self.ring = DriveRing(self.shm, w=w, h=h, K=4, eyes=self.eyes)
+        # ⊙ КАДР ЖИВОГО МИРА — КАМЕРА ТЕЛА (09-10): `SHARP_CAM` (1024 при 90°) в кадре записи 16:9. ⊗ Прежде
+        #   живой мир отдавал глазу 256×144 («разрешение безразлично» — довод тракта Ψ): фовея 1.44° была в
+        #   4 пикселя, пара различала глубину лишь до ~30 м, и ход тела читался 0.42…0.62 истины (на камере
+        #   тела — 0.81…0.96, `lived_judge_probe` Ⓓ).
+        cfg = {"w": w, "h": h, "eyes": self.eyes, "fps": float(fps)}
+        for k in ("spawn", "carla_port"):
             if world_kw and world_kw.get(k) is not None:
                 cfg[k] = world_kw[k]
-        # subprocess, NOT multiprocessing: a spawn child re-imports the parent's __main__ (the whole
-        # Flask server); `-m process.drive_host` is born clean of the server. ⚠ NOT of torch: the world
-        # is MetaDrive now, so the child pays panda3d + torch and ~10 s of engine start.
-        # engine="carla10" — the SAME ring contract served by CARLA's UE5 (process/carla_host) on its
-        # OWN interpreter (.venv-carla10, py3.12 — the carla wheel's ABI). The decoupling bought this:
-        # the substrate cannot tell the sandbox from a AAA world.
+        # subprocess, NOT multiprocessing: a spawn child re-imports the parent's __main__ (the whole Flask
+        # server). CARLA UE5 0.10 lives on its OWN interpreter (.venv-carla10, py3.12 — the carla wheel's
+        # ABI); the host module speaks the same ring contract (process/drive_host). ⊗ The numpy/MetaDrive
+        # host is gone (09-10).
         root = Path(__file__).resolve().parent.parent
-        self.engine = str((world_kw or {}).get("engine") or "numpy")
-        if self.engine in ("carla", "carla10"):
-            # CARLA UE5 0.10 (.venv-carla10, CarlaUnreal.exe). UE4 0.9.16 (.venv-carla) was retired
-            # 2026-07-16 — only the wheel's ABI home differed; the host module + API surface are one.
-            venv = ".venv-carla10"
-            pyexe = root / venv / "Scripts" / "python.exe"
-            if not pyexe.exists():
-                raise RuntimeError(f"engine={self.engine} needs {venv} (py3.12 + the carla wheel)")
-            module = "process.carla_host"
-            # ⊙⊙⊙ СТЕРЕО-ПОЛОСА ИЗ CARLA ЕСТЬ (07-30). Прежде здесь стояло жёсткое `eyes = False`
-            # с пометкой «no stereo lane from CARLA yet» — теперь хост спавнит второй rgb со
-            # смещением на базу и публикует пару, а потребитель ниже её уже читал и без правок.
-            # ⇒ живой заезд перестаёт ехать на ДАРОВОЙ глубине, то есть на геометрии мира, которой
-            # у настоящей машины нет. Умолчание оставляю прежним: включается конфигом, чтобы
-            # переход был решением, а не побочным эффектом апдейта.
-            self.eyes = bool((world_kw or {}).get("eyes", True))
-            cfg["eyes"] = self.eyes
-            # ⊗ ЗДЕСЬ ОБЪЯВЛЯЛАСЬ ГЕОМЕТРИЯ CARLA (`set_optics`). Снято 08-27: у этого объявления
-            # не было НИ ОДНОГО читателя — фокус выводится из угла в `adapters.eye`, а высоту глаза,
-            # разнос и горизонт живой мир кладёт в `depth_law` и оттуда же их и читают.
-            # UE4 at Low quality is CPU-BOUND (sync tick + sensor encode, GPU ~3%); our torch
-            # conv defaults to EVERY core and the parvo tick starved the engine's tick loop —
-            # client timeouts, the world died (Igor watched it in Task Manager, 2026-07-09).
-            # While a CARLA session lives, the math yields cores; restored on shutdown.
-            try:
-                import torch
-                self._torch_threads_prev = torch.get_num_threads()
-                torch.set_num_threads(2)
-            except Exception:
-                self._torch_threads_prev = None
-        else:
-            pyexe = Path(sys.executable)
-            module = "process.drive_host"
-        self.proc = subprocess.Popen([str(pyexe), "-m", module, name, json.dumps(cfg)],
+        self.engine = "carla10"
+        pyexe = root / ".venv-carla10" / "Scripts" / "python.exe"
+        if not pyexe.exists():
+            raise RuntimeError("the live world needs .venv-carla10 (py3.12 + the carla wheel)")
+        # UE at Low quality is CPU-BOUND (sync tick + sensor encode); our torch conv defaults to EVERY core
+        # and the parvo tick starved the engine's tick loop — client timeouts, the world died (Igor watched
+        # it in Task Manager, 2026-07-09). While a CARLA session lives, the math yields cores.
+        try:
+            import torch
+            self._torch_threads_prev = torch.get_num_threads()
+            torch.set_num_threads(2)
+        except Exception:
+            self._torch_threads_prev = None
+        self.proc = subprocess.Popen([str(pyexe), "-m", "process.carla_host", name, json.dumps(cfg)],
                                      cwd=str(root))
 
     # ── lifecycle ────────────────────────────────────────────────────────────
@@ -383,7 +224,7 @@ class FreeRun(_RunBase):
             if self.proc.poll() is not None:
                 self.error = "world process died on start"
                 return False
-            # ⊙ 60 с, а не 20: хост MetaDrive платит panda3d ⊕ torch на старте, и под нагрузкой (второй
+            # ⊙ 60 с, а не 20: хост платит на старте мир, машину и камеры, и под нагрузкой (второй
             #   прогон рядом) 20 с не хватало — «мир не поднялся» читалось как вердикт об органе (09-02).
             if time.time() - t0 > 60.0:
                 self.error = "world process not ready in 60s"
@@ -444,7 +285,7 @@ class FreeRun(_RunBase):
                 fov = getattr(getattr(self.rt, "_video_stream", None), "_last_fovea", None)
                 if fov:                                  # the thin-owned gaze rides to the host painter
                     self.ring.write_fovea(fov["cx"], fov["cy"], fov["r"])
-                self.last_frame = slot["frame_hi"]
+                self.last_frame = slot["retina"]
                 self._last_meta = slot["meta"]
                 self._frame_seq += 1
                 self.frames += 1
@@ -487,12 +328,12 @@ class FreeRun(_RunBase):
                 dt = (sim_t - prev_sim) if prev_sim is not None else self.frame_dt
                 dt = min(max(dt, 0.25 * self.thin_dt), 4.0 * self.frame_dt)
                 prev_sim = sim_t; prev_seq = slot["seq"]
-                frame, sem = slot["retina"], slot["semantic"]
+                frame = slot["retina"]
                 frame_right = None
                 if self.eyes:
                     pair = self.ring.latest_right()   # a self-consistent stereo pair (same pose)
                     if pair is not None:
-                        frame, frame_right, sem = pair["left"], pair["right"], pair["sem"]
+                        frame, frame_right = pair["left"], pair["right"]
                 # ⊗⊗⊗⊗ ЗДЕСЬ ТОЛСТЫЙ ТИК ПАДАЛ НА ПЕРВОМ ЖЕ КАДРЕ, И ПАДАЛ МОЛЧА С 08-25.
                 # `depth` снят из сигнатуры 08-18 («дарёной дальности в тракте нет»), `nav` — 08-25
                 # (`674be854`, тем же коммитом, который переписал ЭТУ строку и оставил в ней оба).
@@ -548,8 +389,7 @@ class FreeRun(_RunBase):
         try:
             # CARLA needs the longer grace: its host must restore async settings over RPC before
             # dying — a kill mid-cleanup leaves the whole simulator frozen in sync mode
-            self.proc.wait(timeout=(8.0 if getattr(self, "engine", "numpy") in ("carla", "carla10")
-                                    else 2.0))
+            self.proc.wait(timeout=8.0)
         except Exception:
             try:
                 self.proc.kill()
@@ -576,7 +416,7 @@ class FreeRun(_RunBase):
         from process.drive_host import H_JPEG_FPS
         out.update({
             "mode": "free_run",
-            "engine": getattr(self, "engine", "numpy"),
+            "engine": "carla10",
             "autonomous": bool(getattr(self, "autonomous", False)),   # substrate's own ride — viewer won't auto-attach
             "wall_hz": round(1.0 / max(proc, self.thin_dt), 2) if proc else 0.0,
             "thin_dt": self.thin_dt, "frame_dt": self.frame_dt,
