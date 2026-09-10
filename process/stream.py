@@ -48,7 +48,8 @@ class Stream:
         self._focus_point = None
         self._focus_age = 0.0
         self._depth_law = None
-        self._seat_pitch_prev = None      # посадка прошлого толстого тика — смена посадки есть свой поворот по тангажу
+        self._seat_pitch_prev = None      # посадка прошлого тика — смена посадки есть свой поворот по тангажу
+        self._yaw_map = 0.0               # рыскание с прошлого толстого тика — им едет карта актов
         self._frame_wide = None
         self._gaze_at_measure = None
 
@@ -62,14 +63,24 @@ class Stream:
             self.body.dt_acc = float(self.body.dt_acc) + _dt
         _bl = depth_law or self._depth_law or {}
         g_lon, g_lat = float(_bl.get("g_lon", 0.0)), float(_bl.get("g_lat", 0.0))
+        # ⊙ ОТОЛИТЫ ВЕДУТ СКОРОСТЬ МЕЖДУ ЧТЕНИЯМИ ПОЛЯ (09-10): интеграл продольной силы — ожидание тела,
+        #   и оно входит приором чтения хода (`InnerEye.advance`); сама скорость читается полем на шаге
+        #   мира и пишется в тело там (`_world_step`). ⊗ Один интеграл отолитов плыл с тангажом.
         self.body.v = max(0.0, float(self.body.v) + g_lon * _dt)
         _w = _bl.get("yaw_rate")
         if _w is None:                    # ⊙ гироскоп есть — берём его; нет — центростремительное
             _w = (g_lat / self.body.v) if self.body.v > 0.5 else 0.0
         self.body.yaw = float(_w) * _dt
         self.body.yaw_acc = float(self.body.yaw_acc) + self.body.yaw
-        if not parvo:
-            self.body.advance(_dt)            # путь тела — одометрия для файла места
+        self._yaw_map += self.body.yaw
+        # ⊙ смена посадки (тангаж) — вторая ось той же эфферентной копии; шаг мира съест обе
+        _sp = _bl.get("seat_pitch")
+        if _sp is not None and self._seat_pitch_prev is not None:
+            self.body.pitch_acc = float(self.body.pitch_acc) - (float(_sp) - float(self._seat_pitch_prev))
+        self._seat_pitch_prev = None if _sp is None else float(_sp)
+        _b = _bl.get("baseline")
+        if _b is not None:
+            self.body.baseline = float(_b)    # разнос глаз — масштаб тела, объявлен тем, кто ставит камеры
         _law = depth_law or self._depth_law
         self.body.ego_dx = (_focal_px(float(_law["fov_deg"]), np.shape(frame)[1])
                             * math.tan(self.body.yaw_acc)
@@ -98,7 +109,10 @@ class Stream:
                 # ⊙ ЛАНДШАФТ ЕСТЬ ОСТАТОК СТОЯЧЕГО ПОЛЯ: манит то, чего перенос ходом мира не
                 #   объяснил, и не манит осмотренное. Шаг мира — здесь, раз на кадр (скан этого же
                 #   кадра второй раз не шагает). Пустому полю это тождественно прежней заметности.
-                self.rt._world_step(_fr, _pre)
+                # ⊙ ТЕЛО ВХОДИТ В ШАГ МИРА ЗДЕСЬ (09-10): его каналы — приор поворота, его ожидание —
+                #   приор хода, и здесь же оно делает шаг пути. ⊗ Прежде поворот объявлялся только
+                #   скану, а шаг мира кадра уже был сделан тут без него — копия не доходила до поля.
+                self.rt._world_step(_fr, _pre, body=self.body)
                 prio = saccade_field(arr, sight=_pre, field=self.rt._inner_field())
                 st = getattr(self.rt, "_gaze_hold", None)
                 if st is None:
@@ -164,9 +178,7 @@ class Stream:
         # ⊙ И ДВИГАЕТ ЕЁ СВОИМ УГЛОМ. Прежде поворот переводился в ПИКСЕЛИ острого кадра
         #   (`ego_dx = f·tan(yaw)`), делился на ширину и подавался «нормализованным смещением» —
         #   три перевода там, где карта теперь живёт в тех же радианах, что и сам поворот.
-        self.body.dt_acc = 0.0
-        _yaw = float(self.body.yaw_acc)
-        self.body.yaw_acc = 0.0            # интеграл принадлежит ОДНОМУ толстому интервалу
+        _yaw, self._yaw_map = float(self._yaw_map), 0.0   # интеграл принадлежит ОДНОМУ толстому интервалу
         if _yaw:
             try:
                 self.rt._spatial.shift(_yaw)
@@ -183,19 +195,15 @@ class Stream:
         ahead = self.rt.what_is_ahead(steps=1)
         expected, conf = ahead.get("expect"), float(ahead.get("confidence") or 0.0)
         self.rt._ahead_expect = (expected, conf)
-        # ⊙ ЭФФЕРЕНТНАЯ КОПИЯ — В ПОЛЕ (09-09): собственный поворот за толстый тик (интеграл рыскания
-        #   ⊕ смена посадки по тангажу) входит ПРИОРОМ чтения хода мира (`InnerEye.motion`), а
-        #   невязка «ждал X, мир повернулся на Y» уходит наверх как `act_residual`. Знак: поворот
-        #   головы вправо есть сдвиг содержимого влево — мерено на записи по позе тела.
-        _sp = (self._depth_law or {}).get("seat_pitch")
-        _pitch = (-(float(_sp) - float(self._seat_pitch_prev))
-                  if _sp is not None and self._seat_pitch_prev is not None else 0.0)
-        self._seat_pitch_prev = None if _sp is None else float(_sp)
+        # ⊙ ЭФФЕРЕНТНАЯ КОПИЯ — В ПОЛЕ (09-09): собственный поворот (интеграл рыскания ⊕ смена
+        #   посадки по тангажу) входит ПРИОРОМ чтения хода мира (`InnerEye.motion`), а невязка «ждал X,
+        #   мир повернулся на Y» уходит наверх как `act_residual`. Знак: поворот головы вправо есть
+        #   сдвиг содержимого влево — мерено на записи по позе тела. С 09-10 копию несёт само тело
+        #   (накопители каналов), и шаг мира берёт её там, где делается, — в `_select_gaze`.
         res = self.rt.feed_visual_field(arr, n_fixations=self.n_fixations,
                                         frame_right=frame_right, frame_wide=self._frame_wide,
                                         expect=expected, mu=conf, gaze=self._gaze_frac(),
-                                        turn=(_yaw, _pitch),
-                                        pos=(self.body.x, self.body.y, self.body.heading))
+                                        body=self.body)
         fixations = res.get("fixations", [])
         return {"scene": res.get("scene", []), "focus": self._focus(fixations, expected),
                 "thin": False, "fixations": fixations, "spatial": res.get("spatial", []),

@@ -15,6 +15,16 @@
                         букв разброс мал, смесь съезжает к среднему (все читались одной ямой); β из
                         разброса видов ОДНОЙ вещи — масса ямы растёт с ЧИСЛОМ видов, два тождественных
                         вида считаются дважды (1 из 8). Виды одной вещи — не средства, а те же ответы.
+                        ⊙ И У БАССЕЙНА ЕСТЬ КРАЙ — чтение умеет сказать «НИКТО» (09-10). Аттрактор тянет вид
+                        не дальше, чем сама вещь уходит за ОДИН ШАГ: орган меряет это на себе — cos между
+                        видом и следующим видом той же ямы по непрерывности (`steps`), и вид, севший к
+                        лучшему аттрактору ниже нормы одного шага (медиана − 2σ по MAD, тот же бар, что у
+                        события мира), не осел никуда. Мерено 09-10 на записи (1027 повторных кадров, 358
+                        новых): тот же вид на другом круге cos ≥ 0.96 (p10), лучший чужой ≤ 0.84 (p90), норма
+                        шага 0.95 ± 0.03 → бар ≈ 0.90: повторы проходят 99%, чужие 0%, новые 0%. ⊗ Нуль как
+                        средний вид всего виденного (cos к нему 0.80 = уровень чужих: чужой проходил в 47%),
+                        ⊗ бдительность по населению ОДНОГО чтения (`adaptive_resonance_threshold` по cos ко
+                        всем видам: разброс населения гуляет от кадра к кадру — новый проходил в 47…93%).
   ⓷ ШАГ МИРА (`step`) — объектный файл зверя (Kahneman & Treisman): яма помнит направление, где её
                         рыли, в системе головы; ход мира везёт его тем же сдвигом, что и стоячее поле,
                         а след файла есть объяснённость мира в этом направлении СЕЙЧАС (1 − μ, без
@@ -37,10 +47,16 @@
 """
 from __future__ import annotations
 
+from collections import deque
+
 import numpy as np
 
 from core.belief_core import _DURABLE_REM_FACTOR, _DURABLE_REM_FLOOR
+from core.phase_memory import adaptive_resonance_threshold
 from core.suppression_posterior import HALF_SATURATED
+
+#: норма одного шага — окно и мощность те же, что у события мира (`_world_step`): 120 шагов, не раньше 30
+_STEP_WINDOW, _STEP_MIN = 120, 30
 
 
 def _unit(v) -> np.ndarray:
@@ -54,16 +70,18 @@ class ThingField:
     системе головы), `trace` (m,), прожитое `lived` (m,). Индекс ямы устойчив: ночь очищает виды, слот
     остаётся, ключ вещи в общем ядре — `t{индекс}`."""
 
-    __slots__ = ("band", "V", "well", "where", "trace", "lived", "extent")
+    __slots__ = ("band", "V", "well", "pose", "where", "trace", "lived", "extent", "steps")
 
     def __init__(self, band: float):
         self.band = float(band)                                   # полоса фовеи глаза, рад
         self.V = np.zeros((0, 0), dtype=np.float32)
         self.well = np.zeros(0, dtype=np.int64)
+        self.pose = np.zeros((0, 3), dtype=float)                 # откуда увиден вид: x, y, курс тела в его одометрии (nan — не ведётся)
         self.where = np.zeros((0, 2), dtype=float)
         self.trace = np.zeros(0, dtype=float)
         self.lived = np.zeros(0, dtype=float)
         self.extent = np.zeros(0, dtype=float)                    # протяжённость файла, рад — что нашла клетка запуска
+        self.steps: deque = deque(maxlen=_STEP_WINDOW)            # cos «вид → следующий вид той же ямы» — норма одного шага
 
     # ── счёт ─────────────────────────────────────────────────────────────────────────
     @property
@@ -109,10 +127,12 @@ class ThingField:
         return int(np.flatnonzero(ok)[np.argmax(self.trace[ok])])
 
     # ── ⓵ рыть ───────────────────────────────────────────────────────────────────────
-    def dig(self, views, at=None, same: "int | None" = None, extent: float = 0.0) -> int:
+    def dig(self, views, at=None, same: "int | None" = None, extent: float = 0.0, pose=None) -> int:
         """Виды одного осмотра → одна яма: `same` (по непрерывности или по слову) либо новая.
         Объектный файл ямы переписывается этим осмотром: направление `at`, след полный, протяжённость —
-        не меньше `extent` (масштаб посадки прибытия — что нашла клетка запуска)."""
+        не меньше `extent` (масштаб посадки прибытия — что нашла клетка запуска).
+        `pose` — откуда тело видело эти виды (x, y, курс в его же одометрии): ФАЙЛ МЕСТА есть путь тела,
+        пока место длилось, — по точке на вид, и узнанный вид отдаёт назад и точку, и курс."""
         vs = [_unit(v) for v in (views or []) if v is not None and np.any(np.asarray(v))]
         if not vs:
             raise ValueError("осмотр без единого вида")
@@ -127,8 +147,18 @@ class ThingField:
             self.trace = np.append(self.trace, 0.0)
             self.lived = np.append(self.lived, 0.0)
             self.extent = np.append(self.extent, 0.0)
+        # ⊙ НОРМА ОДНОГО ШАГА меряется на себе: вид, легший в ту же яму, что и ПОСЛЕДНИЙ вид органа
+        #   (непрерывность во времени — следующий кадр места, следующая фиксация осмотра), отстоит от него
+        #   на один шаг вещи; его cos к предшественнику и есть образец «та же, шагом позже»
+        last = self.V[-1] if self.n and int(self.well[-1]) == int(same) else None
+        for v in vs:
+            if last is not None:
+                self.steps.append(float(last @ v))
+            last = v
         self.V = np.vstack([self.V, np.stack(vs)])
         self.well = np.append(self.well, np.full(len(vs), same, dtype=np.int64))
+        q = np.full(3, np.nan) if pose is None else np.asarray(pose, dtype=float).ravel()[:3]
+        self.pose = np.vstack([self.pose, np.tile(q, (len(vs), 1))])
         if at is not None and np.all(np.isfinite(np.asarray(at, dtype=float)[:2])):
             self.where[same] = (float(at[0]), float(at[1]))
             self.trace[same] = 1.0
@@ -137,30 +167,46 @@ class ThingField:
         return int(same)
 
     # ── ⓶ читать: лучевой конец — выживает один ───────────────────────────────────────
-    def read(self, views, among=None) -> "tuple[int | None, float, np.ndarray]":
-        """(яма, доля массы в ней, массы по ямам). Каждый вид садится к ближайшему аттрактору
-        (`argmax` — запись случившегося оседания на лучевом конце), его яма берёт массу вида.
-        `among` — ямы-кандидаты (напр. те, чей файл накрывает положение тела): чтение только среди них."""
+    def read(self, views, among=None) -> "tuple[int | None, float, np.ndarray, int | None]":
+        """(яма, доля массы в ней, массы по ямам, аттрактор). Каждый вид садится к ближайшему аттрактору
+        (`argmax` — запись случившегося оседания на лучевом конце), его яма берёт массу вида; `аттрактор` —
+        вид ямы-победителя, к которому осел последний вид (у места он помнит, откуда был увиден).
+        `among` — ямы-кандидаты (напр. те, чей файл накрывает положение тела): чтение только среди них.
+        НИКТО (`None`): лучший аттрактор победителя лежит дальше нормы одного шага (`steps`) — вид не в
+        бассейне; пока нормы нет (меньше 30 шагов), край бассейна не известен и вид садится к ближайшему."""
         m = self.where.shape[0]
         if self.n == 0:
-            return None, 0.0, np.zeros(m)
+            return None, 0.0, np.zeros(m), None
         sel = np.ones(self.n, dtype=bool) if among is None else np.isin(self.well, list(among))
         if not sel.any():
-            return None, 0.0, np.zeros(m)
+            return None, 0.0, np.zeros(m), None
         idx = np.flatnonzero(sel)
         ev = np.zeros(m, dtype=float)
+        best = np.full(m, -np.inf)                                # лучший cos по ямам
+        hit = np.full(m, -1, dtype=np.int64)                      # и чей аттрактор его дал
         for v in (views or []):
             if v is None or not np.any(np.asarray(v)):
                 continue
             x = _unit(v)
             if x.size != self.V.shape[1]:
                 continue
-            ev[self.well[idx[int(np.argmax(self.V[idx] @ x))]]] += 1.0
+            sims = self.V[idx] @ x
+            j = int(np.argmax(sims))
+            w = int(self.well[idx[j]])
+            ev[w] += 1.0
+            if sims[j] >= best[w]:
+                best[w], hit[w] = float(sims[j]), int(idx[j])
         tot = float(ev.sum())
         if tot <= 0.0:
-            return None, 0.0, ev
+            return None, 0.0, ev, None
         w = int(np.argmax(ev))                                    # ничья — за старшей ямой
-        return w, float(ev[w] / tot), ev
+        # ⊙ край бассейна — норма одного шага самой вещи: медиана − 2σ (MAD, приведённая к σ) — тот же
+        #   бар «из ряда вон», что у события мира; −∞, пока шагов меньше 30
+        bar = adaptive_resonance_threshold(np.asarray(self.steps, dtype=float), sigma_k=2.0 * 1.4826,
+                                           min_samples=_STEP_MIN, robust=True, lower_tail=True)
+        if best[w] < bar:
+            return None, 0.0, ev, None
+        return w, float(ev[w] / tot), ev, int(hit[w])
 
     def mean(self, w: int) -> "np.ndarray | None":
         """Средний вид ямы КАК ЕСТЬ (сумма средств, не ответ) — им место целит глаз и им же
@@ -197,14 +243,14 @@ class ThingField:
         gone = [int(w) for w in self.alive() if self.lived[w] < float(floor)]
         if gone:
             keep = ~np.isin(self.well, gone)
-            self.V, self.well = self.V[keep], self.well[keep]
+            self.V, self.well, self.pose = self.V[keep], self.well[keep], self.pose[keep]
             self.trace[gone] = 0.0
             self.lived[gone] = 0.0
         return gone
 
     # ── переживает перезапуск ─────────────────────────────────────────────────────────
     def to_dict(self) -> dict:
-        return {"band": self.band, "V": self.V.tolist(), "well": self.well.tolist(),
+        return {"band": self.band, "V": self.V.tolist(), "well": self.well.tolist(), "pose": self.pose.tolist(),
                 "where": self.where.tolist(), "trace": self.trace.tolist(), "lived": self.lived.tolist(),
                 "extent": self.extent.tolist()}
 
@@ -214,6 +260,8 @@ class ThingField:
         V = np.asarray(d.get("V") or [], dtype=np.float32)
         t.V = V if V.ndim == 2 else np.zeros((0, 0), dtype=np.float32)
         t.well = np.asarray(d.get("well") or [], dtype=np.int64)
+        q = np.asarray(d.get("pose") or [], dtype=float)
+        t.pose = q if q.ndim == 2 and q.shape[0] == t.well.size else np.full((t.well.size, 3), np.nan)
         w = np.asarray(d.get("where") or [], dtype=float)
         t.where = w if w.ndim == 2 else np.zeros((0, 2), dtype=float)
         t.trace = np.asarray(d.get("trace") or [], dtype=float)

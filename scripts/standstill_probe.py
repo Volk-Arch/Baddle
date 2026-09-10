@@ -53,7 +53,7 @@ def main():
     last = None
     for t in range(TICKS):
         noisy = np.clip(base + rng.normal(0.0, 2.0, base.shape), 0, 255).astype(np.uint8)
-        res = rt.feed_visual_field(noisy, n_fixations=3, frame_right=right, turn=(0.0, 0.0), pos=(0.0, 0.0, 0.0))
+        res = rt.feed_visual_field(noisy, n_fixations=3, frame_right=right, turn=(0.0, 0.0))
         surprise.append(float(res["world"]["surprise"]))
         fx = res["fixations"]
         fr = eye.frames(noisy, right, fov_deg=90.0)

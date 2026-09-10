@@ -286,22 +286,39 @@ class SensorsMixin:
             _inner = self._inner_eye = InnerEye()
         return _inner
 
-    def _world_step(self, fr, pre, turn=None) -> dict:
+    def _world_step(self, fr, pre, turn=None, body=None) -> dict:
         """ШАГ МИРА — РАЗ НА КАДР: стоячее поле переносится ходом мира и впитывает ПРЯМОЙ взгляд.
         Кадр узнаётся по своему разложению (`_eye_frame` держит его с кадром), и второй раз за кадр
         поле не шагает — кто бы ни спросил первым: толстый тик, выбирающий взгляд, или сам скан.
         `turn` — собственный поворот головы за кадр (рад), если тело его объявило (эфферентная
         копия): входит ПРИОРОМ чтения хода мира, и от своего поворота поле не пугается; невязка
         «ждал X, мир повернулся на Y» уходит наружу. Наружу — прожитое кадра: сдвиг, чего перенос
-        не объяснил, невязка объявленного поворота."""
+        не объяснил, невязка объявленного поворота.
+        `body` — тело (`process.body.Body`), если оно есть: его каналы, накопленные с прошлого шага
+        (`yaw_acc` ⊕ `pitch_acc`), суть тот же поворот, когда он не объявлен иначе; ход, какого тело
+        ждёт за кадр (скорость × прожитое, в разносах глаз), — приор чтения хода; прочитанный ход
+        (`InnerEye.advance`: радиальный ход ⊕ дальность пары, как у пчелы) становится его скоростью,
+        и тело делает шаг пути (`Body.advance`) — раз на шаг мира, здесь и больше нигде (09-10, Игорь:
+        тело — человек, не машина; спидометра и компаса у него нет)."""
         if getattr(self, "_inner_frame", None) is fr:
             return self._inner_world
-        w = self._inner_field().step(pre, turn=turn)
+        prior = None
+        if body is not None:
+            if turn is None:
+                turn = (float(body.yaw_acc), float(body.pitch_acc))
+            if float(body.baseline) > 0.0:
+                prior = float(body.v) * float(body.dt_acc) / float(body.baseline)
+        w = self._inner_field().step(pre, turn=turn, advance=prior)
         self._inner_frame = fr
         self._inner_world = {"shift": (float(w["shift"][0]), float(w["shift"][1])),
                              "flow_conf": float(w["flow_conf"]),
                              "surprise": float(w["surprise"]), "explained": float(w["explained"]),
-                             "act_residual": w.get("act_residual")}
+                             "act_residual": w.get("act_residual"), "advance": w.get("advance")}
+        if body is not None:
+            adv = w.get("advance")
+            if adv is not None and adv == adv and float(body.dt_acc) > 0.0 and float(body.baseline) > 0.0:
+                body.v = float(adv) * float(body.baseline) / float(body.dt_acc)
+            body.advance()
         # ⊙ СОБЫТИЕ КАДРА — «из ряда вон»: неожиданность шага мира сверх нормы своего же потока
         #   (mean+2σ, примитив дома; редкие кадры — старт с голого бара). Одна калитка на всех, кто
         #   спрашивает «стоит ли это памяти»: место кончается на событии (`see_place`), эпизод
@@ -497,38 +514,28 @@ class SensorsMixin:
             self._place_cur = None             # яма, в которой тело сейчас
             self._place_known = False          # на последнем событии узнана известная яма
             self._place_run = 0.0              # путь, пройденный в ней
-            self._place_pos = None             # положение тела на прошлом кадре (исправленное)
-            self._place_head = None            # курс тела на прошлом кадре
-            self._place_offset = None          # поправка одометрии по замыканиям петли
-            self._place_unc = 0.0              # неуверенность одометрии с последнего замыкания, ед. тела
-            self._place_rho = 0.0              # дрейф на единицу пути, измеренный последним замыканием
+            self._place_pos = None             # положение тела на прошлом кадре
+            self._place_unc = float("inf")     # неуверенность одометрии с последнего замыкания, ед. тела — до первого ∞
+            self._place_rho = 0.0              # худший дрейф на единицу пути из измеренных замыканиями
             self._place_since = 0.0            # путь с последнего замыкания
-            self._place_dhead = None           # история |Δкурса| за кадр — норма для рывка
             self._place_prev = None            # место, кончившееся последним событием — начало ребра
-            self._place_path = {}              # файл места: ПУТЬ тела, пока место длилось (яма → точки)
         return pf
 
-    def _own_turn(self, pos):
-        """ЭФФЕРЕНТНАЯ КОПИЯ ИЗ СОБСТВЕННОЙ ОДОМЕТРИИ: поворот тела за кадр есть ход его же курса
-        (компас записи, интеграл гироскопа живьём) — приор шага мира, когда тело не объявило поворота
-        иначе; на обоих путях (скан и один взгляд) один и тот же, иначе они режут дорогу по-разному."""
-        import numpy as _np
-        head = getattr(self, "_place_head", None)
-        if pos is None or len(pos) < 3 or head is None:
-            return None
-        return (float((float(pos[2]) - head + _np.pi) % (2 * _np.pi) - _np.pi), 0.0)
-
     def _path_gap(self, w, p):
-        """Зазор между положением `p` и файлом места `w` — его путём: (расстояние, ближайшая точка пути).
+        """Зазор между положением `p` и файлом места `w` — его путём (позы тела при видах ямы,
+        `ThingField.pose`): (расстояние, ближайшая точка пути).
         ⊗ Касательная пути в точке посадки как замыкание по КУРСУ отвергнута прогоном (09-09): путь —
         множество точек с двумя направлениями прохода у перекрёстка, и ложная «потеря» на крутом
-        повороте поворачивала нулевой круг на 90° (7 ям, 2 на ≥ 2 кругах). Курс у тела свой — компас.
+        повороте поворачивала нулевой круг на 90° (7 ям, 2 на ≥ 2 кругах). Курс после потери отдаёт
+        не геометрия пути, а УЗНАННЫЙ ВИД — своей позой (`see_place`).
         Диск «середина ⊕ полпути» отвергнут замером: пробег вокруг квартала (хорда 22 м, путь 220 м)
         давал радиус 110 м, и один файл накрывал всю карту (09-09)."""
         import numpy as _np
-        pts = self._place_path.get(int(w))
-        arr = (_np.asarray(pts, dtype=float) if pts
-               else _np.asarray(self._places_core().where[int(w)], dtype=float)[None, :])
+        pf = self._places_core()
+        arr = pf.pose[pf.well == int(w)][:, :2]
+        arr = arr[_np.isfinite(arr).all(axis=1)]
+        if arr.shape[0] == 0:
+            return float("inf"), None
         d = _np.hypot(arr[:, 0] - p[0], arr[:, 1] - p[1])
         k = int(_np.argmin(d))
         return float(d[k]), arr[k]
@@ -556,122 +563,117 @@ class SensorsMixin:
             return None
         return _np.asarray(self._place_proj()._project(look), dtype=float) % (2 * _np.pi)
 
-    def see_place(self, image, pos=None) -> dict:
-        """ОДИН КАДР ПОТОКА → ЯМА МЕСТА. `pos` — положение тела в его же одометрии (x, y[, курс]), если тело
-        его ведёт (`Stream.body`, `Recording.odometry`); без него место живёт одной непрерывностью, и
-        второй круг не узнаётся — честно, а не выдумкой.
+    def see_place(self, image, body=None, right=None, wide=None) -> dict:
+        """ОДИН КАДР ПОТОКА → ЯМА МЕСТА. `body` — тело с его одометрией (`process.body.Body`: положение и
+        курс, каналы в накопителях), если тело её ведёт (`Stream.body`, `Recording.body`); без него место
+        живёт одной непрерывностью, и второй круг не узнаётся — честно, а не выдумкой. `right` — второй
+        глаз, `wide` — широкий кадр: без пары полю не прочесть ход тела, и путь у тела не растёт.
         Событие — кадр, который шаг мира не объяснил сверх нормы потока (`_world_event`; памятный
         кадр `_frame_memorable` — событие мира ⊕ заряд аппрайзала — другой вопрос, он кладёт
         эпизод). Между событиями раскладка ложится в ту же яму. На событии текущее место
         КОНЧАЕТСЯ (событие и есть его граница), и пока мир не объяснён, тело В ПЕРЕХОДЕ: ряд
         необъяснённых кадров — одна граница, а не граница на кадр, и раскладка кадра-разрыва не
         роется никуда (мерено 09-09: четыре события подряд перебрасывали тело между двумя ямами).
-        Следующее место начинается первым объяснённым кадром: кончившееся место кандидатом не
-        бывает; кандидаты — прочие ямы, чей файл — ПУТЬ тела, пока место длилось, — проходит от
-        положения тела не дальше шага ⊕ неуверенности одометрии; среди них решает чтение
-        раскладки; никого — новая яма.
+        РАЗРЫВ МИРА — предсказание бесполезно (неожиданность ≥ 1, названный конец шкалы) — значит
+        тело не знает ни где оно, ни куда смотрит: неуверенность ∞, все ямы — кандидаты (телепорт
+        записи 1.05…1.08 при обычном максимуме 0.9). ⊗ Детектор рывка курса снят 09-10: курс у тела
+        свой, каналами, и рывка в нём не бывает — рывок был артефактом компаса, дара судьи.
+        Следующее место начинается первым объяснённым кадром: кандидаты — ямы, чей файл — ПУТЬ тела
+        (его позы при видах ямы, `ThingField.pose`) — проходит от тела не дальше шага ⊕ неуверенности
+        одометрии (кончившееся место кандидатом не бывает — событие и есть его граница; ⊗ обе формы
+        «оно тоже кандидат» сцепляли места по сходству, 09-10); среди них решает чтение раскладки, и оно
+        умеет отказать — «никто», когда вид сел дальше нормы одного шага (`ThingField.read`), потому окно
+        вправе быть широким (∞ до первого замыкания); никого — новая яма.
         ОДОМЕТРИЯ ЧЕСТНА О СЕБЕ: её неуверенность растёт с путём по дрейфу, измеренному на последнем
         замыкании петли (узнанное место говорит, на сколько ушла одометрия, — поправка, и путь с
-        неё делит дрейф); рывок курса за норму собственной истории (тело не может так повернуть —
-        его переставили) обнуляет знание о положении: все ямы — кандидаты, решает чтение.
+        неё делит дрейф). Узнанное после потери место отдаёт положение и КУРС — позой того ВИДА, к
+        которому осела раскладка (клетки направления головы перестраиваются по знакомому виду), с
+        точностью до всего пути места: следующее узнавание сажает. Поправки пишутся в само тело
+        (место сбрасывает решётчатые клетки), второй системы координат нет.
         Смена ямы сажает направленное долговременное ребро «место → место» в общее ядро и публикует
         место узлом; каждый кадр место освежается в окне ядра. Отдаёт {view, known, n_views, stretch}."""
         import numpy as _np
         pf = self._places_core()
         # ⊙ событие кадра — у шага мира; кто не шагнул этим кадром (судья без скана), шагает здесь:
-        #   шаг раз на кадр, повторный запрос отдаёт то же прожитое
-        # ⊙ ЭФФЕРЕНТНАЯ КОПИЯ ИЗ СОБСТВЕННОЙ ОДОМЕТРИИ: поворот тела за кадр есть ход его же курса
-        #   (интеграл гироскопа), и шаг мира получает его приором, кто бы ни спросил первым — без
-        #   приора поле объясняло запись на четверть (медиана неожиданности 0.72, мерено 09-09)
-        _arr, _fr, _pre = self._eye_frame(image)
-        _turn = self._own_turn(pos)
-        self._world_step(_fr, _pre, turn=_turn)
+        #   шаг раз на кадр, повторный запрос отдаёт то же прожитое; тело делает шаг пути там же
+        _arr, _fr, _pre = self._eye_frame(image, right, wide)
+        world = self._world_step(_fr, _pre, body=body)
         f = self._scene_layout(image)
         if f.size == 0 or not _np.any(f):
             return {"view": None, "known": False, "n_views": pf.n_wells, "stretch": None}
         p = None
         step = 0.0
-        if pos is not None:
-            raw = _np.asarray(pos, dtype=float)
-            if self._place_offset is None:
-                self._place_offset = _np.zeros(2)
-            p = raw[:2] + self._place_offset
+        if body is not None:
+            p = _np.array([float(body.x), float(body.y)])
             if self._place_pos is not None:
                 step = float(_np.hypot(*(p - self._place_pos)))
-            # рывок курса за норму своей же истории — тело переставили: положение больше не известно
-            if raw.size >= 3:
-                if self._place_head is not None:
-                    dh = abs(_turn[0])
-                    from collections import deque
-                    if self._place_dhead is None:
-                        self._place_dhead = deque(maxlen=120)
-                    if len(self._place_dhead) >= 30:
-                        from core.phase_memory import adaptive_resonance_threshold
-                        if dh > adaptive_resonance_threshold(list(self._place_dhead), sigma_k=2.0):
-                            self._place_unc = float("inf")
-                    self._place_dhead.append(dh)
-                self._place_head = float(raw[2])
             self._place_pos = p
             self._place_unc += step * self._place_rho
             self._place_since += step
         cur = self._place_cur
         if bool(getattr(self, "_world_event", False)):
-            # ГРАНИЦА: место кончилось, тело в переходе — до первого объяснённого кадра ничего не роется
+            # ГРАНИЦА: место кончилось, тело в переходе — до первого объяснённого кадра ничего не роется.
+            # ⊗ Граница «где раскладка перестала быть той же» (событие — лишь повод спросить, кадр события
+            #   читается против видов своего места) мерена 09-10 и отвергнута: раскладка меняется медленно,
+            #   и каждый кадр похож на предыдущий — места сцепились по сходству в 4 ямы на 4 круга (2 на
+            #   ≥ 2 кругах); та же отрава сходства, что у вещи 09-02. Границу ставит СОБЫТИЕ МИРА, не сходство.
             if cur is not None:
                 self._place_prev = cur
             self._place_cur, self._place_known = None, False
+            if float(world["surprise"]) >= 1.0:
+                self._place_unc = float("inf")               # разрыв мира: ни где я, ни куда смотрю
             return {"view": None, "known": False, "n_views": pf.n_wells, "stretch": None}
         prev = self._place_prev
         known = False
         same = cur
         if cur is None:
-            same = None
+            same, hit = None, None
             if p is not None and pf.where.shape[0]:
+                # БЫЛ ЛИ Я ЗДЕСЬ ПРЕЖДЕ — чтение среди ям, чей путь проходит в окне шага ⊕ неуверенности
+                # одометрии; чтение умеет отказать (норма одного шага), поэтому окно вправе быть широким —
+                # до первого замыкания оно бесконечно, дальше растёт худшим измеренным дрейфом.
+                # ⊗ Кончившееся место кандидатом (09-10, две формы мерены на 4 кругах): в общем чтении оно
+                #   побеждало повтор прежнего круга свежестью своих видов, и замыкание на него мерило дрейф
+                #   нулём (окно сжималось до шага); вторым чтением после перехода — сцепляло перегоны по
+                #   сходству (p1 глотал стретч p2 на каждом круге). Событие мира и есть граница; кто хочет
+                #   быть тем же местом после него, узнаётся, как все, — а кончившееся место кандидатом не бывает.
                 gaps = {int(w): self._path_gap(w, p) for w in pf.alive() if w != prev}
                 near = [w for w, (dist, _q) in gaps.items() if dist <= step + self._place_unc]
                 if near:
-                    same, _share, _ev = pf.read([f], among=near)
+                    same, _share, _ev, hit = pf.read([f], among=near)
             known = same is not None
             if known:
-                # ЗАМЫКАНИЕ ПЕТЛИ: узнанное место говорит, на сколько ушла одометрия. Дрейф на
-                # единицу пути меряется только замыканием БЕЗ рывка: поправка после рывка есть
-                # величина переноса тела, а не дрейф (мерено 09-09: ρ 0.4…0.9 накрывал всю карту).
-                # Поправка — ИЗБЫТОК за шагом от пути файла: ближе шага положение не уточняется
-                # (поправка до центра файла давала rho 5.2 на единицу пути, мерено 09-09).
-                dist, q = gaps[int(same)]
-                corr = (q - p) * (max(0.0, dist - step) / dist) if dist > step else (q - p) * 0.0
-                lost = not _np.isfinite(self._place_unc)
-                if self._place_since > 0.0 and not lost:
-                    # ⊙ дрейф мерится замыканием С ТОЧНОСТЬЮ ДО ШАГА (разрешение файла): замыкание без
-                    #   избытка говорит «дрейф меньше шага на этом пути», а не «дрейфа нет» — ρ = 0
-                    #   давало окно в один шаг, место решало положение, а не чтение раскладки, и судья
-                    #   эпизодов падал 2/4 → 0/4 (атрибутировано прогоном 09-09: та же карта с широкими
-                    #   окнами повёрнутой одометрии — 2/4)
-                    self._place_rho = max(float(_np.hypot(*corr)), step) / float(self._place_since)
-                self._place_offset = self._place_offset + corr
-                p = p + corr
+                if not _np.isfinite(self._place_unc):
+                    # ПЕРЕСТАВЛЕННОЕ ТЕЛО УЗНАЛО ВИД, А ВИД ПОМНИТ, ОТКУДА БЫЛ УВИДЕН: положение и курс — его
+                    # поза; точность — весь путь места (ближайшая точка пути не лучше любой другой: посадка
+                    # на неё промахивалась на 12 м, и круг рыл вторую карту, мерено 09-09)
+                    q = _np.asarray(pf.pose[int(hit)], dtype=float)
+                    body.x, body.y, body.heading = float(q[0]), float(q[1]), float(q[2]) % (2 * _np.pi)
+                    p = q[:2].copy()
+                    pts = pf.pose[pf.well == int(same)][:, :2]
+                    pts = pts[_np.isfinite(pts).all(axis=1)]
+                    self._place_unc = float(_np.hypot(pts[:, 0] - q[0], pts[:, 1] - q[1]).max()) if pts.size else 0.0
+                else:
+                    # ЗАМЫКАНИЕ ПЕТЛИ: узнанное место говорит, на сколько ушла одометрия. Поправка — ИЗБЫТОК
+                    # за шагом от пути файла: ближе шага положение не уточняется (поправка до центра файла
+                    # давала rho 5.2 на единицу пути, мерено 09-09). Дрейф на единицу пути мерится с
+                    # точностью до шага (разрешение файла): замыкание без избытка говорит «дрейф меньше
+                    # шага», а не «дрейфа нет» — ρ = 0 давало окно в один шаг, и судья эпизодов падал 2/4 → 0/4
+                    dist, q = gaps[int(same)]
+                    corr = (q - p) * (max(0.0, dist - step) / dist) if dist > step else (q - p) * 0.0
+                    if self._place_since > 0.0:
+                        # ⊙ тело помнит ХУДШИЙ свой дрейф: окно кандидатов вправе быть широким — отказать
+                        #   умеет чтение; узкое окно (дрейф последнего замыкания) теряло повтор в 3.4 м
+                        self._place_rho = max(self._place_rho,
+                                              max(float(_np.hypot(*corr)), step) / float(self._place_since))
+                    body.x, body.y = float(body.x + corr[0]), float(body.y + corr[1])
+                    p = p + corr
+                    self._place_unc = 0.0
                 self._place_pos = p
                 self._place_since = 0.0
-                if lost:
-                    # ПЕРЕСТАВЛЕННОЕ ТЕЛО УЗНАЛО МЕСТО, НО НЕ ТОЧКУ В НЕМ: ближайшая точка пути — не
-                    # лучше любой другой его точки, и положение известно с точностью до всего пути
-                    # места (мерено 09-09: посадка на ближайшую точку двухвизитного пути промахивалась
-                    # на 12 м, и весь круг рыл вторую карту со сдвигом)
-                    pts = _np.asarray(self._place_path.get(int(same)) or [q], dtype=float)
-                    self._place_unc = float(_np.hypot(pts[:, 0] - q[0], pts[:, 1] - q[1]).max())
-                else:
-                    self._place_unc = 0.0
-        if same is not None and same == cur:
-            self._place_run += step
-            w = pf.dig([f], same=same)
-        elif same is not None:
-            self._place_run = step                     # узнанное место: новый пробег, файл растёт им
-            w = pf.dig([f], same=same)
-        else:
-            self._place_run = step
-            w = pf.dig([f], at=(None if p is None else (float(p[0]), float(p[1]))), extent=step)
-        if p is not None:
-            self._place_path.setdefault(int(w), []).append((float(p[0]), float(p[1])))
+        pose = None if p is None else (float(p[0]), float(p[1]), float(body.heading))
+        self._place_run = self._place_run + step if (same is not None and same == cur) else step
+        w = pf.dig([f], same=same, pose=pose)
         if cur is None:
             self._place_publish(w, prev=prev)
             self._place_prev = None
@@ -730,7 +732,7 @@ class SensorsMixin:
         vs = [v for v in (views or []) if v is not None]
         if t is None or not vs:
             return None, None, 0.0
-        w, share, _ev = t.read(vs)
+        w, share, _ev, _hit = t.read(vs)
         if w is None:
             return None, None, 0.0
         key = f"t{w}"
@@ -978,8 +980,6 @@ class SensorsMixin:
         ow = getattr(self, "_obj_weather", None)
         return {"places": pf.to_dict(), "cur": getattr(self, "_place_cur", None),
                 "run": float(getattr(self, "_place_run", 0.0)),
-                "paths": {str(w): [list(q) for q in pts]
-                          for w, pts in (getattr(self, "_place_path", None) or {}).items()},
                 "episode_shape": list(es) if es is not None else None,
                 "obj_weather": _np.asarray(ow, dtype=float).tolist() if ow is not None else None}
 
@@ -992,12 +992,11 @@ class SensorsMixin:
         self._place_cur = d.get("cur")
         self._place_known = False
         self._place_run = float(d.get("run", 0.0))
-        self._place_pos = self._place_head = self._place_offset = self._place_dhead = None
+        self._place_pos = None
         # ⊙ проснулось там, где уснуло: последнее место — ПРИОР (`cur` из связки), положение — нет
         #   (неуверенность ∞): первый же разрыв мира читает среди всех ям; судья карты после
         #   перезагрузки спрашивает «где я» до первого кадра, и молчание там было бы ложью о памяти
         self._place_prev = None
-        self._place_path = {int(k): [tuple(q) for q in v] for k, v in (d.get("paths") or {}).items()}
         self._place_unc, self._place_rho, self._place_since = float("inf"), 0.0, 0.0   # после сна тело не знает, где стои́т
         es = d.get("episode_shape")
         if es is not None:
@@ -1620,7 +1619,7 @@ class SensorsMixin:
                           frame_wide: "np.ndarray | None" = None,
                           gaze: "tuple[float, float] | None" = None,
                           turn: "tuple[float, float] | None" = None,
-                          pos: "tuple[float, float] | None" = None) -> dict:
+                          body=None) -> dict:
         """The eye SCANS a scene — saccades the fovea across it and feeds each fixation through
         feed_image (perceive + recognise + close the loop). A whole frame drowns the object in
         background (real video: cat/dog ~68%); the fovea ON the object resolves it (~85%). The
@@ -1638,7 +1637,9 @@ class SensorsMixin:
         stays unknown, it does not become the expectation).
         `turn` — собственный поворот головы за кадр (рад, рыскание ⊕ тангаж), если тело его объявило:
         эфферентная копия входит приором шага мира (`_world_step`), не выключателем.
-        `pos` — положение тела в его одометрии (`Body.x, y`): файл места (`see_place`)."""
+        `body` — тело с его одометрией (`process.body.Body`): его каналы — тот же поворот, когда он не
+        объявлен; шаг мира читает его ход и двигает его (`_world_step`); его положение — файл места
+        (`see_place`)."""
         import numpy as _np
         from process.saccade import saccade
         arr = _np.asarray(frame)
@@ -1718,9 +1719,7 @@ class SensorsMixin:
         # ⊙ ШАГ МИРА — ДО СКАНА И РАЗ НА КАДР: поле переносится ходом мира и впитывает прямой взгляд;
         #   его остаток есть предсаккадный ландшафт (что изменилось и что ново), и его же прожитое
         #   судит акт (роадмап ②).
-        if turn is None:
-            turn = self._own_turn(pos)           # эфферентная копия из своей одометрии — как у `see_place`
-        _world = self._world_step(_fr_scan, _pre_sight, turn)
+        _world = self._world_step(_fr_scan, _pre_sight, turn, body)
         fixations = saccade(arr, foveate, n_fixations=n_fixations, bias=bias, hold=_hold,
                             gaze=gaze, sight=_pre_sight,
                             # ⊙ ПОЛЕ ИДЁТ В СКАН: ландшафт есть его ОСТАТОК при каждом взгляде без
@@ -1740,7 +1739,7 @@ class SensorsMixin:
         # the whole field's layout, so it is not a per-fixation question: the fovea answers «what is
         # that», the spatial envelope answers «which place is this». Two reads of one frame, and they
         # want opposite things from the same Gabor bank (§2quinquies) — hence a separate organ.
-        place = self.see_place(arr, pos)     # «где я» — яма места с файлом в одометрии тела; узлом в ядро
+        place = self.see_place(arr, body, frame_right, frame_wide)   # «где я» — яма места с файлом в одометрии тела
         # ⊗⊗⊗⊗ ЗДЕСЬ ЗВАЛСЯ ОБЪЕКТНЫЙ ЭТАЖ, И ОН СНЕСЁН 08-27. Он резал маски из карты дальности и
         # описывал вырезанное гранями — сегментация-первой, которой в целевой нет вовсе: у честного
         # глаза масок нет, есть моды при взгляде и собственный акт. И он НИЧЕГО НЕ ПРОИЗВОДИЛ:

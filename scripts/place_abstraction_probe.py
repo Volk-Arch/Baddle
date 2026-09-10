@@ -42,21 +42,18 @@ DATA = os.path.join(_ROOT, "media", "carla_wander")
 CELL = 10.0            # a «place» is a 10 m world cell (poses group only, never recognise)
 MATCH = 0.85           # two object-looks are «the same object» above this overlap (durability = recurrence)
 
-_ODO = None
+_REC = None
 
 
-def _pos(i):
-    """Положение тела по его же датчикам (одометрия записи: спидометр ⊕ гироскоп) — файл места."""
-    global _ODO
-    if _ODO is None:
-        try:
-            from utils.recording import Recording
-            _ODO = Recording(os.path.basename(DATA)).odometry()
-        except Exception:
-            _ODO = False
-    if _ODO is False or _ODO is None or i >= len(_ODO):
-        return None
-    return tuple(float(v) for v in _ODO[i])
+def _drive(who, i):
+    """Тело `who` на записи, доведённое до кадра `i` (каналы — запись, скорость читает глаз, поправки пишет
+    этаж места), ⊕ второй глаз и широкий кадр — вход глаза. ⊗ Здесь стоял `_pos` — спидометр ⊕ компас
+    записи, дары судьи (сняты 09-10: тело — человек, не машина)."""
+    global _REC
+    if _REC is None:
+        from utils.recording import Recording
+        _REC = Recording(os.path.basename(DATA))
+    return {"body": _REC.body_of(who, i), "right": _REC.right(i), "wide": _REC.wide(i)}
 
 
 
@@ -66,7 +63,7 @@ def scan(frames, poses):
     rows = []
     for i in range(len(frames)):
         im = np.asarray(frames[i], dtype=float)
-        eye.see_place(im, pos=_pos(i))
+        eye.see_place(im, **_drive(eye, i))
         lay = np.asarray(eye._scene_layout(im), dtype=float)
 
         def foveate(frame, gaze):

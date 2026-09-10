@@ -33,21 +33,18 @@ import numpy as np  # noqa: E402
 _WHICH = (sys.argv[1] if len(sys.argv) > 1 else "drive").strip().lower()
 DATA = os.path.join(_ROOT, "media",
                     "carla_route" if _WHICH.startswith("r") else "carla_full")
-_ODO = None
+_REC = None
 
 
-def _pos(i):
-    """Положение тела по его же датчикам (одометрия записи: спидометр ⊕ компас) — файл места."""
-    global _ODO
-    if _ODO is None:
-        try:
-            from utils.recording import Recording
-            _ODO = Recording(os.path.basename(DATA)).odometry()
-        except Exception:
-            _ODO = False
-    if _ODO is False or _ODO is None or i >= len(_ODO):
-        return None
-    return tuple(float(v) for v in _ODO[i])
+def _drive(who, i):
+    """Тело `who` на записи, доведённое до кадра `i` (каналы — запись, скорость читает глаз, поправки пишет
+    этаж места), ⊕ второй глаз и широкий кадр — вход глаза. ⊗ Здесь стоял `_pos` — спидометр ⊕ компас
+    записи, дары судьи (сняты 09-10: тело — человек, не машина)."""
+    global _REC
+    if _REC is None:
+        from utils.recording import Recording
+        _REC = Recording(os.path.basename(DATA))
+    return {"body": _REC.body_of(who, i), "right": _REC.right(i), "wide": _REC.wide(i)}
 
 
 def _superpose(vs):
@@ -97,7 +94,7 @@ def main():
                 a = rt._place_address(v)
                 if a is not None:
                     gallery[v] = a
-        rt.feed_visual_field(np.asarray(frames[i], dtype=float), pos=_pos(i))
+        rt.feed_visual_field(np.asarray(frames[i], dtype=float), body=_drive(rt, i)["body"], frame_right=_REC.right(i), frame_wide=_REC.wide(i))
 
     by_view: dict = {}
     for lp, v, p in seen:

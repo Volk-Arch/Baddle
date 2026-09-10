@@ -60,7 +60,6 @@ def direction(P, pose):
 def main():
     from api.runtime import Runtime
     rec, rt = Recording("carla_full"), Runtime()
-    odo = rec.odometry()
     ci = {c: k for k, c in enumerate(POSE_COLS)}
     poses = rec.poses[:, [ci["x"], ci["y"], ci["yaw"]]]
     eye = default_eye()
@@ -72,8 +71,7 @@ def main():
         res = rt.feed_visual_field(np.asarray(rec.frame(i), np.uint8), n_fixations=1,
                                    frame_right=np.asarray(kw["frame_right"], np.uint8),
                                    frame_wide=kw.get("frame_wide"),
-                                   turn=(float(kw["law"].get("yaw_rate", 0.0)) * FRAME_DT, 0.0),
-                                   pos=tuple(float(v) for v in odo[i]))
+                                   body=rec.body_of(rt, i))
         fx = res["fixations"]
         t = rt._things
         w = int(t.well[-1]) if t.n else -1                       # яма, вырытая этой посадкой

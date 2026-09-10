@@ -37,21 +37,18 @@ import numpy as np  # noqa: E402
 
 DATA = os.path.join(_ROOT, "media", "carla_route")
 
-_ODO = None
+_REC = None
 
 
-def _pos(i):
-    """Положение тела по его же датчикам (одометрия записи: спидометр ⊕ гироскоп) — файл места."""
-    global _ODO
-    if _ODO is None:
-        try:
-            from utils.recording import Recording
-            _ODO = Recording(os.path.basename(DATA)).odometry()
-        except Exception:
-            _ODO = False
-    if _ODO is False or _ODO is None or i >= len(_ODO):
-        return None
-    return tuple(float(v) for v in _ODO[i])
+def _drive(who, i):
+    """Тело `who` на записи, доведённое до кадра `i` (каналы — запись, скорость читает глаз, поправки пишет
+    этаж места), ⊕ второй глаз и широкий кадр — вход глаза. ⊗ Здесь стоял `_pos` — спидометр ⊕ компас
+    записи, дары судьи (сняты 09-10: тело — человек, не машина)."""
+    global _REC
+    if _REC is None:
+        from utils.recording import Recording
+        _REC = Recording(os.path.basename(DATA))
+    return {"body": _REC.body_of(who, i), "right": _REC.right(i), "wide": _REC.wide(i)}
 
 
 
@@ -62,7 +59,7 @@ def _predict(eye, frames, poses, lap, ask_lap, home):
     rng = np.random.default_rng(0)
     asked = []
     for i in np.where(lap == ask_lap)[0]:
-        r = eye.see_place(np.asarray(frames[i], dtype=float), pos=_pos(i))
+        r = eye.see_place(np.asarray(frames[i], dtype=float), **_drive(eye, i))
         if r.get("view"):
             asked.append((int(i), r["view"], {n: eye.what_is_ahead(steps=n) for n in (1, 2)}))
     chain = [(i, v) for k, (i, v, _) in enumerate(asked) if k == 0 or v != asked[k - 1][1]]
@@ -110,7 +107,7 @@ def main():
         home, nights, returned = {}, [], []
         for L in laps[:-1]:
             for i in np.where(lap == L)[0]:
-                r = rt.see_place(np.asarray(frames[i], dtype=float), pos=_pos(i))
+                r = rt.see_place(np.asarray(frames[i], dtype=float), **_drive(rt, i))
                 if r.get("view"):
                     home.setdefault(r["view"], int(i))
             pf = rt._places_core()

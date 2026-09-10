@@ -159,9 +159,10 @@ class Recording:
         шум подставлялся `1e-3`, то есть орган делал вид, что у него нет ошибки измерения.
         ⊙ Величина не выдумывается: вся `media` снята одним капчуром (`carla_host`), и его оптика
         объявлена там же. У кого две декларации, у того две правды."""
-        from process.carla_host import EYE_H_M, v_design_h
+        from process.carla_host import CARLA_BASELINE_M, EYE_H_M, v_design_h
         return {"fov_deg": 90.0, "horizon_frac": 0.5, "heading_frac": 0.5,
-                "eye_h": float(EYE_H_M), "v_design": v_design_h(EYE_H_M), "declared": True}
+                "eye_h": float(EYE_H_M), "baseline": float(CARLA_BASELINE_M),
+                "v_design": v_design_h(EYE_H_M), "declared": True}
 
     def seat_pitch(self, i: int) -> "float | None":
         """НАКЛОН ГЛАЗА ВНИЗ ОТ СВОЕЙ ДОРОГИ на кадре `i`, рад — из ТАНГАЖА КУЗОВА, записанного
@@ -202,28 +203,44 @@ class Recording:
                 "yaw_rate": turn,
                 "speed": float(p[j, _POSE_SPEED])}                  # спидометр — датчик тела
 
-    def odometry(self) -> "np.ndarray | None":
-        """ПУТЬ ТЕЛА ПО ЕГО ЖЕ ДАТЧИКАМ — спидометр ⊕ КОМПАС записи: положение — интеграл скорости по
-        курсу от нуля (как `Body.advance`), курс — показание компаса (записанный курс тела; у машины
-        он есть у IMU, у зверя — клетки направления головы, привязанные к миру). (n, 3): x, y, курс —
-        единицы тела. Не поза записи: положение НЕ берётся у позы, оно дрейфует, как дрейфует
-        спидометр. ⚠ ДАР СУДЬИ (Игорь 09-09: тело — человек, не машина; человек не считает обороты
-        колёс и не носит компаса): спидометр и курс позы стоят здесь, пока у тела нет своей одометрии
-        — курс каналами, потеря по разрыву мира, скорость потоком ⊕ вергенцией (роадмап ⓗ).
-        ⊗ Курс интегралом гироскопа (09-09): телепорт круга (сброс машины на старт)
-        проходит через центральную разность рыскания ложным поворотом, и весь следующий круг
-        одометрия едет повёрнутой — 40 м ухода за круг; компас телепорт видит скачком курса, и
-        орган места честно теряется на нём, а не едет вкось."""
-        if self.poses is None or self.poses.shape[1] <= _POSE_ROLL:
-            return None
-        out = np.zeros((self.n, 3))                                # x, y, курс
-        yaw = np.radians(np.asarray(self.poses[:, _POSE_YAW], dtype=float)) % (2.0 * math.pi)
-        out[0, 2] = yaw[0]
-        for i in range(1, self.n):
-            head = float(yaw[i - 1])
-            d = float(self.body_at(i - 1).get("speed", 0.0)) * FRAME_DT
-            out[i] = (out[i - 1, 0] + d * math.cos(head), out[i - 1, 1] + d * math.sin(head), float(yaw[i]))
-        return out
+    def body(self):
+        """ТЕЛО НА ЗАПИСИ — своя одометрия с нуля (`process.body.Body`): курс интегрирует каналы, путь —
+        свою скорость, прочитанную полем (радиальный ход ⊕ дальность пары, `InnerEye.advance`), масштаб —
+        разнос своих глаз из закона источника. ⊗ Здесь стоял `odometry()` — спидометр ⊕ компас позы,
+        ДАРЫ СУДЬИ (Игорь 09-09: тело — человек, не машина; человек не считает обороты колёс и не носит
+        компаса); сняты 09-10 вместе с детектором рывка курса: потеря есть разрыв мира, курс после неё
+        правит узнанное место."""
+        from process.body import Body
+        b = Body()
+        b.baseline = float(self.law["baseline"])
+        return b
+
+    def body_of(self, who, i: int):
+        """ТЕЛО, КОТОРЫМ `who` (рантайм или заглушка судьи) ЕДЕТ ПО ЭТОЙ ЗАПИСИ, доведённое до кадра `i`:
+        у каждого водителя своё тело (этаж места правит его по-своему), каналы кадра положены."""
+        import weakref
+        pool = getattr(self, "_bodies", None)
+        if pool is None:
+            pool = self._bodies = weakref.WeakKeyDictionary()
+        b = pool.get(who)
+        if b is None:
+            b = pool[who] = self.body()
+        self.drive(b, i)
+        return b
+
+    def drive(self, body, i: int) -> None:
+        """КАНАЛЫ НА КАДРЕ `i`: рыскание тела за кадр (i−1 → i] — приращение записанного курса — и шаг
+        захвата ложатся в накопители тела; шаг мира их съест (`Body.advance`). Это ОБЪЯВЛЕННЫЙ заместитель
+        гироскопа, которого захват не нёс (как `yaw_rate` у `body_at`): у человека каналы есть, у записи
+        — нет. Телепорт круга проходит здесь скачком курса — и тем же кадром рвёт мир (неожиданность ≥ 1):
+        тело честно теряется, а не едет вкось (⊗ центральная разность размазывала скачок на два кадра)."""
+        if self.poses is None or self.poses.shape[1] <= _POSE_YAW:
+            return
+        j = int(i)
+        if 0 < j < self.n:
+            y0, y1 = math.radians(float(self.poses[j - 1, _POSE_YAW])), math.radians(float(self.poses[j, _POSE_YAW]))
+            body.yaw_acc += (y1 - y0 + math.pi) % (2 * math.pi) - math.pi
+        body.dt_acc += FRAME_DT
 
 
     def law_at(self, i: int) -> dict:

@@ -123,7 +123,7 @@ def main():
         for i, ch in enumerate(THINGS):
             fb = scene(ch, seed=500 + i, font=FONT_B, scale=1.1)
             env = rt._visual_features(fb, gaze=(CX, -CY))["envelope"]
-            w, _share, _ev = rt._things.read([env])
+            w, _share, _ev, _hit = rt._things.read([env])
             hit += int(keys[ch] is not None and w == keys[ch])
         res[n_live] = hit / len(THINGS)
     print(f"  ⓓ узнавание чужим шрифтом в свою яму: прожито 1 кадр {res[1]:.0%} · {N} кадров {res[N]:.0%}   "
