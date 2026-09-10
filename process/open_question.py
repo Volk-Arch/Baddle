@@ -173,7 +173,7 @@ class _FlowFelt:
         self.thread = None
         self.n = 0
         self.sx = self.sxx = 0.0               # running Σs / Σs² of THREAD-level surprise (outlier-rejected)
-        self.last_s = self.last_bar = None     # ⊙окно: интроспекция, читают пробы и телеметрия
+        self.last_s = self.last_bar = None     # ⊙окно: интроспекция, читают `flow_line_probe` и `tsar_dialogue`
 
     def breaks(self, emb) -> bool:
         import numpy as _np
@@ -189,7 +189,7 @@ class _FlowFelt:
             mean = self.sx / self.n
             var = max(0.0, (self.sxx - self.sx * self.sx / self.n) / (self.n - 1))   # unbiased (Bessel n−1)
             bar = mean + self._K * var ** 0.5 * (1.0 + 1.0 / self.n) ** 0.5          # + prediction-interval widen
-        self.last_s, self.last_bar = s, bar     # ⊙окно: интроспекция, читают пробы
+        self.last_s, self.last_bar = s, bar     # ⊙окно: интроспекция, читают `flow_line_probe` и `tsar_dialogue`
         jump = bool(bar is not None and s > bar)
         if not jump:                                            # OUTLIER REJECTION — only the thread feeds the bg
             self.n += 1

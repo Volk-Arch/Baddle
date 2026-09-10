@@ -42,6 +42,7 @@ Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/wiring_probe.py
 """
 import ast
 import os
+import re
 import sys
 from collections import defaultdict
 
@@ -109,6 +110,28 @@ WINDOW_MARK = "⊙окно"
 #: ⊙ И то же для МОЛЧАНИЯ: `pass` законен ровно там, где сторож защищает ПРЕДМЕТ от ПРИБОРА.
 #: Промолчать нельзя — можно только сказать вслух, назвав причину.
 SILENT_MARK = "⊙молчит"
+#: ⊙ ЧИТАТЕЛЬ ОКНА — проба или гейт из `scripts/`, названный в самой строке объявления.
+READER = re.compile(r"([a-z_]+(?:_probe|_gate))")
+SELF_ATTR = re.compile(r"self\.(\w+)")
+
+
+def window_decl(lines, lineno):
+    """Строка, объявляющая окно у публикации в строке `lineno`: она сама, если метка стоит на ней,
+    или строка НАД ней, если метка висит там без собственного `self.X` (так объявлено
+    `_place_next` → `ahead_probe`, и первая редакция W из-за этого ловила два случая из трёх).
+    None — окна нет.
+
+    ⊗ МЕТКУ ЧИТАЛИ ДВАЖДЫ, И ЧТЕНИЯ РАЗОШЛИСЬ (09-10): класс публикации смотрел только строку
+    публикации и принимал любую метку, а W искал читателя сам и окно без имени пропускал с
+    пометкой «его ловит C′». Не ловил никто: окно без читателя проходило гейт как объявленное,
+    а окно строкой выше падало в C′. Теперь чтение одно, и оба класса берут его отсюда."""
+    ln = lines[lineno - 1] if 0 < lineno <= len(lines) else ""
+    if WINDOW_MARK in ln:
+        return ln
+    up = lines[lineno - 2] if 2 <= lineno <= len(lines) + 1 else ""
+    if WINDOW_MARK in up and not SELF_ATTR.search(up):
+        return up
+    return None
 
 
 class Collect(ast.NodeVisitor):
@@ -118,7 +141,7 @@ class Collect(ast.NodeVisitor):
         self.path = path
         self.src_lines = open(path, encoding="utf-8").read().splitlines()
         self.attr_reads = set()          # имена, прочитанные как `.X`
-        self.attr_writes = []            # (имя, файл, строка, класс)
+        self.attr_writes = []            # (имя, файл, строка, класс, читатели окна | None)
         self.calls_kw = defaultdict(set)  # имя функции → переданные ключевые слова
         self.called = set()              # имена, встреченные как вызов/ссылка
         self.funcs = []                  # (имя, узел, файл, класс)
@@ -166,11 +189,10 @@ class Collect(ast.NodeVisitor):
             self.attr_reads.add(node.attr)
         elif isinstance(node.ctx, ast.Store) and isinstance(node.value, ast.Name) \
                 and node.value.id in ("self", "cls"):
-            _ln = (self.src_lines[node.lineno - 1]
-                   if 0 < node.lineno <= len(self.src_lines) else "")
+            _decl = window_decl(self.src_lines, node.lineno)
             self.attr_writes.append((node.attr, self.path, node.lineno,
                                      self._cls[-1] if self._cls else None,
-                                     WINDOW_MARK in _ln))
+                                     None if _decl is None else tuple(READER.findall(_decl))))
         else:                            # del / store не на self — читаем как чтение
             self.attr_reads.add(node.attr)
         self.generic_visit(node)
@@ -348,11 +370,19 @@ def main():
             ev = empty_vessel(node)
             if ev and not DUNDER(name):
                 D.append((f"{rel(path)}:{node.lineno}", f"{cls + '.' if cls else ''}{name}", ev))
-        for attr, path, line, cls, is_win in c.attr_writes:
+        for attr, path, line, cls, readers in c.attr_writes:
             if attr in all_reads or attr in all_strs or DUNDER(attr):
                 continue
             row = (f"{rel(path)}:{line}", f"{cls or '?'}.{attr}")
-            (Cw if is_win else (Cp if attr in seen_by_probes else C)).append(row)
+            # ⊗ ОКНО БЕЗ ИМЕНИ ЧИТАТЕЛЯ — НЕ ОКНО. Метка снимает вопрос к публикации, лишь назвав
+            # того, кто её читает (его и проверяет W); без имени она ничего не объявляет, и
+            # публикация судится как необъявленная — C′, если её читает проба, иначе C.
+            if readers:
+                Cw.append(row)
+            else:
+                if readers is not None:
+                    row = (row[0], row[1] + f"   {WINDOW_MARK} без имени читателя")
+                (Cp if attr in seen_by_probes else C).append(row)
         for path, line, attr, dflt in c.getattr_num:
             E.append((f"{rel(path)}:{line}", attr, dflt))
         for path, line, t in c.swallowed:
@@ -380,7 +410,7 @@ def main():
          C, lambda r: f"{r[0]:<44} {r[1]}")
     head("C′. ПУБЛИКАЦИЯ ДЛЯ ПРИБОРА, НЕ ОБЪЯВЛЕННАЯ ОКНОМ — вопрос: чей это орган и кто его читает",
          Cp, lambda r: f"{r[0]:<44} {r[1]}")
-    head(f"C″. объявленное ОКНО (`{WINDOW_MARK}` в строке) — сказано вслух, вопросом не считается",
+    head(f"C″. объявленное ОКНО (`{WINDOW_MARK}` с именем читателя) — сказано вслух, вопросом не считается",
          Cw, lambda r: f"{r[0]:<44} {r[1]}")
     head("D. ПУСТОЙ СОСУД — возвращает только пустое на всех путях",
          D, lambda r: f"{r[0]:<44} {r[1]} → {r[2]}")
@@ -454,37 +484,21 @@ def main():
     # ⊙⊙ Это тот же класс, что «доктрина архитектуры врёт как число в доке», но ВНУТРИ прибора,
     # которым мы ловим враньё. Проверяется он тем же вопросом: КТО ЧИТАЕТ — и теперь спрашивается
     # у самой пробы, а не у комментария рядом с публикацией.
-    import re as _re
+    # ⊙ Читатели берутся из `window_decl` — того же чтения метки, что решает класс публикации;
+    # окно без имени читателя сюда не попадает, его судят C′/C. Проверяется КАЖДОЕ имя строки
+    # (`self.a = self.b = …` — оба), а не только первое, как при разборе текста.
     W = []
-    for _root in ROOTS:
-        for _p in _walk(os.path.join(_ROOT, _root.strip())):
-            try:
-                with open(_p, encoding="utf-8", errors="ignore") as _fh:
-                    _src = _fh.read().splitlines()
-            except OSError:
-                continue
-            for _i, _ln in enumerate(_src, 1):
-                if WINDOW_MARK not in _ln:
-                    continue
-                # ⊙ ИМЯ ИЩЕТСЯ И НА СОСЕДНЕЙ СТРОКЕ: объявление окна часто висит НАД публикацией
-                # (`# ⊙окно: …` строкой выше `self.X = …`), и первая редакция ловила два случая из
-                # трёх ровно поэтому — третий (`_place_next` → `ahead_probe`) объявлен сверху.
-                _ctx = _ln if _re.search(r"self\.(\w+)", _ln) else (
-                    _ln + " " + (_src[_i] if _i < len(_src) else ""))
-                _m = _re.search(r"self\.(\w+)", _ctx)
-                _who = _re.findall(r"([a-z_]+(?:_probe|_gate))", _ln)
-                if not _m or not _who:
-                    continue                  # окно без имени читателя ловит C′, не этот класс
-                _attr = _m.group(1)
-                for _nm in _who:
-                    _f = os.path.join(_ROOT, "scripts", f"{_nm}.py")
-                    _txt = ""
-                    if os.path.exists(_f):
-                        with open(_f, encoding="utf-8", errors="ignore") as _fh:
-                            _txt = _fh.read()
-                    if _attr.lstrip("_") not in _txt:
-                        W.append((f"{rel(_p)}:{_i}", _attr, _nm,
-                                  "нет файла" if not _txt else "не читает"))
+    for c in per_file.values():
+        for attr, path, line, _cl, readers in c.attr_writes:
+            for nm in readers or ():
+                f_ = os.path.join(_ROOT, "scripts", f"{nm}.py")
+                txt = ""
+                if os.path.exists(f_):
+                    with open(f_, encoding="utf-8", errors="ignore") as fh:
+                        txt = fh.read()
+                if attr.lstrip("_") not in txt:
+                    W.append((f"{rel(path)}:{line}", attr, nm,
+                              "нет файла" if not txt else "не читает"))
     head("W. ОКНО, НАЗВАВШЕЕ ЧИТАТЕЛЯ, КОТОРЫЙ ЕГО НЕ ЧИТАЕТ — объявление, не исполненное кодом",
          W, lambda r: f"{r[0]:<44} self.{r[1]} → {r[2]} ({r[3]})")
 
