@@ -301,7 +301,7 @@ class FreeRun(_RunBase):
         except Exception as e:                     # surface in /state — a dead loop must be visible
             import traceback as _tb
             self.error = f"{type(e).__name__}: {e}"
-            self.error_tb = _tb.format_exc()       # …and WHERE: a message without its frames hides the wire
+            self.error_tb = _tb.format_exc()       # ⊙окно: …and WHERE — frames, not a message; читает `source_pair_probe`
         finally:
             self.stop_event.set()                  # the parvo worker exits before the ring unmaps
             pt = self._parvo_thread
@@ -371,7 +371,7 @@ class FreeRun(_RunBase):
         except Exception as e:
             import traceback as _tb
             self.error = f"parvo: {type(e).__name__}: {e}"   # the wheel keeps steering on held state
-            self.error_tb = _tb.format_exc()
+            self.error_tb = _tb.format_exc()       # ⊙окно: читает `source_pair_probe`
         finally:
             self.rt._parvo_owns_scan = False
 

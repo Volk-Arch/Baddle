@@ -1974,7 +1974,7 @@ class SensorsMixin:
             # driving» injected into the prompt (that would be role-play; this is proprioception of the act).
             self.loop._pending_felt_agency = float(prev_motor.outcome_rpe)
             # …and it joins the TAKE — the running record of what acting here has been paying,
-            # which is what the pedal's vigor reads (the dopamine tone, one floor below the
+            # which is what vigor reads (the dopamine tone, one floor below the
             # per-act signal). Kept here, at the one moment an outcome becomes known.
             # ⊗⊗ …И В ОКНО ПОПАДАЮТ ТОЛЬКО АКТЫ. Вигор есть «насколько тут окупается ДЕЙСТВИЕ»,
             # поэтому кадр, в котором я не действовал, не свидетельствует о действии ВООБЩЕ —
@@ -2206,12 +2206,13 @@ class SensorsMixin:
         # ⊕ слот «полоса × сектор азимута» (мерено: +0.178 об акте против −0.005 у прежней формы).
         # ⊙ ВИГОР ПЕРЕЖИЛ СНОС, ПОТОМУ ЧТО ОН ВЕЛИЧИНА ТЕЛА, А НЕ ПОЛЯ. Доля окупившихся актов
         # (Niv, Shadmehr) публикуется тонусом — и теперь ВСЕГДА, а не только когда поле живо.
+        #   Орган его не читает: он оставлен носителем Златовласки (Игорь 09-10, роадмап 14).
         _pf = 0.0
         _vh = getattr(self, "_vigor_hist", None)
         if _vh is not None and len(_vh) >= _VIGOR_MIN:
             _rp = [e.outcome_rpe for e in _vh if e.outcome_rpe is not None]
             _pf = float(_np.mean(_np.fromiter(_rp, float) >= 0.0)) if _rp else 0.0
-        self._pace_floor = _pf   # ⊙окно: пол темпа; читает `drive_reference_probe`
+        self._pace_floor = _pf   # ⊙окно: до Златовласки на него опирается канарейка `reach_act_probe`
         _look, _vms = 0.0, 0.0      # ⊙ ход не объявлен ⇒ ноль, а не «неизвестно»
         _lw3 = getattr(_vs3, "_depth_law", None)
         # ⊙⊙ ИСТОЧНИК, КОТОРЫЙ НЕ ДВИЖЕТСЯ, НЕ ОБЯЗАН ОБЪЯВЛЯТЬ ТЕМП. Проектная скорость и высота
