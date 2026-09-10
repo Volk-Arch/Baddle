@@ -295,19 +295,24 @@ class SensorsMixin:
         «ждал X, мир повернулся на Y» уходит наружу. Наружу — прожитое кадра: сдвиг, чего перенос
         не объяснил, невязка объявленного поворота.
         `body` — тело (`process.body.Body`), если оно есть: его каналы, накопленные с прошлого шага
-        (`yaw_acc` ⊕ `pitch_acc`), суть тот же поворот, когда он не объявлен иначе; ход, какого тело
+        (`Body.take`: поворот ⊕ тангаж), суть тот же поворот, когда он не объявлен иначе; ход, какого тело
         ждёт за кадр (скорость × прожитое, в разносах глаз), — приор чтения хода; прочитанный ход
         (`InnerEye.advance`: радиальный ход ⊕ дальность пары, как у пчелы) становится его скоростью,
         и тело делает шаг пути (`Body.advance`) — раз на шаг мира, здесь и больше нигде (09-10, Игорь:
         тело — человек, не машина; спидометра и компаса у него нет)."""
         if getattr(self, "_inner_frame", None) is fr:
             return self._inner_world
-        prior = None
+        prior = took = None
         if body is not None:
+            # ⊙ ОДНО ЧТЕНИЕ ИНТЕГРАЛОВ ТЕЛА НА ШАГ (`Body.take`): его поворот — приор поля, его время — масштаб
+            #   хода и шаг пути; что каналы доложат, пока шаг идёт, достанется следующему. ⊗ Прежде накопители
+            #   читались здесь и обнулялись в конце шага — живьём тонкий путь докладывал, пока парво шагал, и
+            #   стиралось 6% поворота и 4% времени тела (Ⓓ 09-10)
+            took = body.take()
             if turn is None:
-                turn = (float(body.yaw_acc), float(body.pitch_acc))
+                turn = took[:2]
             if float(body.baseline) > 0.0:
-                prior = float(body.v) * float(body.dt_acc) / float(body.baseline)
+                prior = float(body.v) * took[2] / float(body.baseline)
         w = self._inner_field().step(pre, turn=turn, advance=prior)
         self._inner_frame = fr
         self._inner_world = {"shift": (float(w["shift"][0]), float(w["shift"][1])),
@@ -316,9 +321,9 @@ class SensorsMixin:
                              "act_residual": w.get("act_residual"), "advance": w.get("advance")}
         if body is not None:
             adv = w.get("advance")
-            if adv is not None and adv == adv and float(body.dt_acc) > 0.0 and float(body.baseline) > 0.0:
-                body.v = float(adv) * float(body.baseline) / float(body.dt_acc)
-            body.advance()
+            if adv is not None and adv == adv and took[2] > 0.0 and float(body.baseline) > 0.0:
+                body.v = float(adv) * float(body.baseline) / took[2]
+            body.advance(took[0], took[2])
         # ⊙ СОБЫТИЕ КАДРА — «из ряда вон»: неожиданность шага мира сверх нормы своего же потока
         #   (mean+2σ, примитив дома; редкие кадры — старт с голого бара). Одна калитка на всех, кто
         #   спрашивает «стоит ли это памяти»: место кончается на событии (`see_place`), эпизод

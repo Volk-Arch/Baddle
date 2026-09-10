@@ -55,29 +55,31 @@ class Stream:
 
     def _intake(self, frame, depth_law, dt, frame_wide, parvo: bool):
         """① Закон источника ⊕ своё движение ОТ ТЕЛА: перегрузка, рыскание и поза глаза суть факты
-        ЭТОГО МИГА и приезжают ОДНИМ законом, а не отдельными параметрами."""
+        ЭТОГО МИГА и приезжают ОДНИМ законом, а не отдельными параметрами.
+        ⊙ ТЕЛО ЧУВСТВУЕТ ОДНИМ ПУТЁМ — тем, что держит его время (`dt_acc`): интеграл датчика берётся раз.
+        ⊗ Живой Ⓓ 09-10: каналы интегрировали оба потока `FreeRun` — за круг квартала 363.5° тонкий и
+          372.0° парво при 360.2° по позе CARLA, — и тело копило поворот вдвое."""
         _dt = float(dt) if dt else 0.18
         rel = float(np.clip(_dt / 0.18, 0.25, 8.0))
+        _bl = depth_law or self._depth_law or {}
         if not parvo:
             self.body.dt_rel = rel
-            self.body.dt_acc = float(self.body.dt_acc) + _dt
-        _bl = depth_law or self._depth_law or {}
-        g_lon, g_lat = float(_bl.get("g_lon", 0.0)), float(_bl.get("g_lat", 0.0))
-        # ⊙ ОТОЛИТЫ ВЕДУТ СКОРОСТЬ МЕЖДУ ЧТЕНИЯМИ ПОЛЯ (09-10): интеграл продольной силы — ожидание тела,
-        #   и оно входит приором чтения хода (`InnerEye.advance`); сама скорость читается полем на шаге
-        #   мира и пишется в тело там (`_world_step`). ⊗ Один интеграл отолитов плыл с тангажом.
-        self.body.v = max(0.0, float(self.body.v) + g_lon * _dt)
-        _w = _bl.get("yaw_rate")
-        if _w is None:                    # ⊙ гироскоп есть — берём его; нет — центростремительное
-            _w = (g_lat / self.body.v) if self.body.v > 0.5 else 0.0
-        self.body.yaw = float(_w) * _dt
-        self.body.yaw_acc = float(self.body.yaw_acc) + self.body.yaw
-        self._yaw_map += self.body.yaw
-        # ⊙ смена посадки (тангаж) — вторая ось той же эфферентной копии; шаг мира съест обе
-        _sp = _bl.get("seat_pitch")
-        if _sp is not None and self._seat_pitch_prev is not None:
-            self.body.pitch_acc = float(self.body.pitch_acc) - (float(_sp) - float(self._seat_pitch_prev))
-        self._seat_pitch_prev = None if _sp is None else float(_sp)
+            g_lon, g_lat = float(_bl.get("g_lon", 0.0)), float(_bl.get("g_lat", 0.0))
+            # ⊙ ОТОЛИТЫ ВЕДУТ СКОРОСТЬ МЕЖДУ ЧТЕНИЯМИ ПОЛЯ (09-10): интеграл продольной силы — ожидание тела,
+            #   и оно входит приором чтения хода (`InnerEye.advance`); сама скорость читается полем на шаге
+            #   мира и пишется в тело там (`_world_step`). ⊗ Один интеграл отолитов плыл с тангажом.
+            self.body.v = max(0.0, float(self.body.v) + g_lon * _dt)
+            _w = _bl.get("yaw_rate")
+            if _w is None:                    # ⊙ гироскоп есть — берём его; нет — центростремительное
+                _w = (g_lat / self.body.v) if self.body.v > 0.5 else 0.0
+            self.body.yaw = float(_w) * _dt
+            self._yaw_map += self.body.yaw
+            # ⊙ смена посадки (тангаж) — вторая ось той же эфферентной копии; шаг мира прочтёт обе
+            _sp = _bl.get("seat_pitch")
+            _dp = (-(float(_sp) - float(self._seat_pitch_prev))
+                   if _sp is not None and self._seat_pitch_prev is not None else 0.0)
+            self._seat_pitch_prev = None if _sp is None else float(_sp)
+            self.body.feel(yaw=self.body.yaw, pitch=_dp, dt=_dt)
         _b = _bl.get("baseline")
         if _b is not None:
             self.body.baseline = float(_b)    # разнос глаз — масштаб тела, объявлен тем, кто ставит камеры
@@ -159,6 +161,14 @@ class Stream:
         читатели: перепись 08-28 нашла, что ВОСЕМЬ прежних ключей следа не читал никто."""
         from process.saccade import fovea_radius as _fov_r2
         self._intake(frame, depth_law, dt, frame_wide, parvo)
+        # ⊙ ЕСЛИ ПЕРЦЕПЦИЮ ДЕРЖИТ ПАРВО-ПОТОК (живой мир с парой), тонкий тик ГЛАЗА НЕ ТРОГАЕТ ВОВСЕ — он
+        #   тело и руль. ⊗ Скан отсюда снят 09-02 (моно-кадр, два потока по одним органам), а выбор взгляда с
+        #   шагом мира остался — живой Ⓓ 09-10: поле шагали ТРИ звонящих (тонкий моно-кадром; парво своим —
+        #   тем же кадром в 912 шагах из 1150, более старым в 234; и скан парво ещё раз, когда тонкий
+        #   вытеснял его разложение), время кадра шло назад в 1527 шагах из 5342, разрывов мира 423 за
+        #   144 с, путь тела по минутам ×6.6 · ×0.37 · ×0.49 против позы CARLA.
+        if not parvo and getattr(self.rt, "_parvo_owns_scan", False):
+            return {"thin": True}
         arr = np.asarray(frame)
         gx, gy, H, W = self._select_gaze(arr, frame_right, self._frame_wide)
 
@@ -167,10 +177,6 @@ class Stream:
         _at = self._gaze_at_measure
         _turn = max(abs(gx - _at[0]), abs(gy - _at[1])) if _at is not None else float("inf")
         if _turn < float(_fov_r2((H, W), (self._depth_law or {}).get("fov_deg"))) / max(min(H, W), 1):
-            return {"thin": True}
-        # ⊙ ЕСЛИ ПЕРЦЕПЦИЮ ДЕРЖИТ ПАРВО-ПОТОК (живой мир с парой), тонкий тик СКАНА НЕ ДЕЛАЕТ: он
-        #   бы сканировал моно-кадр и ходил по тем же органам вторым потоком (`FreeRun`).
-        if not parvo and getattr(self.rt, "_parvo_owns_scan", False):
             return {"thin": True}
         self._gaze_at_measure = self._gaze
 

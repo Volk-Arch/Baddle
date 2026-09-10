@@ -5,7 +5,8 @@ rejected.md`): зелёный по всем чтениям — и не вопр�
 что субстрат прожил сам, и ни одна величина не берётся у геометрии мира:
 
   неожиданность   `InnerEye.step` — чего поле, перенесённое ходом мира, НЕ объяснило в прямом взгляде
-                  кадра (`world` у `feed_visual_field`); ⊗ по фиксациям — нет: там тонкое необъяснено
+                  кадра — с КАЖДОГО шага мира (обёртка `_world_step`: живьём шаг делает выбор взгляда
+                  парво, а скан идёт не на каждом тике); ⊗ по фиксациям — нет: там тонкое необъяснено
                   по построению, и 09-02 это дало ≈ 1 у всех троих
   невязка акта    |объявленный поворот − ход, прочитанный из биения| (рад) — «ждал X, мир сдвинулся Y»;
                   пока тело поворот не объявляет — пусто, и это честно
@@ -23,12 +24,34 @@ rejected.md`): зелёный по всем чтениям — и не вопр�
   · STANDING даст самую низкую неожиданность при темпе ≈ 0 — и НЕ должен читаться как лучший.
 Если у автопилота неожиданность не ниже, судья не различает прожитое, и строить руль (⑤) на нём нельзя.
 
+Ⓓ ЖИВОЙ ТРАКТ (09-10) — тот же прибор судит ЗРЕНИЕ БЕЗ РУЛЯ в условии AUTOPILOT. Истина судьи — поза
+CARLA (`BADDLE_POSE_LOG` хоста: x, y, курс, гироскоп на каждый тик), тело её не видит. На каждый шаг мира
+пишутся время кадра, объявленный поворот, прочитанный поворот, шаг пути, объяснённое, следы объектных
+файлов и меток осмотра. Истину судья проверяет сам: на интервале шага поза и гироскоп мира обязаны
+согласиться (`TRUTH_AGREE_DEG`); где нет — авария (разрешение проникновения поворачивает кузов без
+гироскопа, 09-10: 34 скачка курса за 20 с и расхождение 53°), и шаг с полусекундой вокруг выбрасывается;
+доля выброшенного печатается.
+⚠ ПРЕ-РЕГИСТРАЦИЯ (09-10, после двух правок живого пути: тело чувствует тонким путём, глаз — только парво;
+пара — кадры одного тика):
+  ① где тело повернуло (истинная скорость курса ≥ `TURN_DEG_S` на интервале шага): чтение поля против
+     позы — медиана меньше полосы фовеи (1.44°); ⊗ невязка |прочитанное − объявленное| судьёй не служит:
+     она мала и тогда, когда чтение идёт за неверным приором (до правок: 0.26° при чтении 0.39 поворота);
+  ② курс тела против позы: наклон Σ объявленного на Σ истинный по секундным окнам — в пределах ±5%;
+  ③ путь тела за минуту против позы — в пределах ±8% (как на записи);
+  ④ доля объяснённого НА ХОДУ (> 1 м/с) не ниже 0.67 — стоя поле объясняет почти всё, и среднее по
+     прогону росло бы временем у светофора;
+  ⑤ объектный файл вещи живёт дольше метки осмотра (медианы жизни в шагах мира; порог жизни — половина,
+     `HALF_SATURATED`, тот же, что у органа).
+  Мощность: меньше 30 шагов поворота или меньше минуты хода — вердикта нет.
+
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/lived_judge_probe.py
      CL_SECONDS — длительность условия (75) · CL_PORT — порт CARLA (2000)
-     CL_ONLY=autopilot|substrate|standing — одно условие
+     CL_ONLY=autopilot|substrate|standing — одно условие · Ⓓ: CL_ONLY=autopilot CL_SECONDS=300
+     (автопилоту нужны повороты) · CL_W/CL_H/CL_S — кадр живого источника (256 · 144 · рендер ×2)
 """
 import os
 import sys
+import threading
 import time
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -46,35 +69,61 @@ import numpy as np  # noqa: E402
 SECONDS = float(os.environ.get("CL_SECONDS", 75))
 PORT = int(os.environ.get("CL_PORT", 2000))
 ONLY = os.environ.get("CL_ONLY")
+# ⊙ КАДР ЖИВОГО ИСТОЧНИКА — вопрос замера (09-10): нынешний живой мир 256×144 (рендер ×2), камера тела —
+#   `adapters.eye.SHARP_CAM` 1024 при 90°, запись снята ею; на записи 256 стоит −35% пути тела
+SRC = tuple(int(os.environ.get(k, v)) for k, v in (("CL_W", 256), ("CL_H", 144), ("CL_S", 2)))
+TURN_DEG_S = 5.0        # «тело повернуло»: истинная скорость курса на интервале шага (объявлено до прогона 1)
+TRUTH_AGREE_DEG = 0.5   # поза и гироскоп мира согласны на интервале шага (чисто: 0.03°, p90 0.11°); дальше — авария
 
 
 def live(condition: str) -> dict:
+    import tempfile
     from api.runtime import Runtime
+    from process.drive_host import S_SIM_TIME
     from process.drive_runner import FreeRun
+    pose_log = None
     if condition == "autopilot":
         os.environ["BADDLE_AUTOPILOT"] = "1"
+        # ⊙ Ⓓ: истина судьи — поза CARLA; её пишет хост, тело её не видит
+        pose_log = os.path.join(tempfile.gettempdir(), f"baddle_lived_pose_{os.getpid()}.csv")
+        os.environ["BADDLE_POSE_LOG"] = pose_log
     else:
         os.environ.pop("BADDLE_AUTOPILOT", None)
+        os.environ.pop("BADDLE_POSE_LOG", None)
     rt = Runtime(auto_load=False)
     rec = {"surprise": [], "explained": [], "act_res": [], "pace": [], "g_lon": [], "g_lat": [],
-           "yaw": [], "hits": 0, "ticks": 0, "thick": 0, "t0": None}
+           "yaw": [], "hits": 0, "ticks": 0, "thick": 0, "t0": None, "steps": []}
+    tl = threading.local()                  # время кадра, который несёт этот поток
+    held = {}                               # метки осмотра по id: ссылка держит id уникальным
 
-    _fvf = rt.feed_visual_field
+    _ws = rt._world_step
 
-    def feed_visual_field(*a, **kw):
-        res = _fvf(*a, **kw)
-        # ⊙ ПРОЖИТОЕ КАДРА, А НЕ ФИКСАЦИИ (09-03): поле стои́т на голове, шаг мира делается прямым
-        #   взглядом раз на кадр, и «мир остался предсказуем» спрашивается у него — у фиксации
-        #   тонкое необъяснено по построению, и её неожиданность ≈ 1 у всех троих (мерено 09-02).
-        w = res.get("world") or {}
-        if w:
+    def world_step(fr, pre, turn=None, body=None):
+        fresh = getattr(rt, "_inner_frame", None) is not fr
+        s0 = body._seen if body is not None else None          # поворот, съеденный шагом, — разность прочитанного
+        # ⊙ метки осмотра ДО шага: всякая, что положил скан, лежит здесь хотя бы шаг — иначе истаявшая за
+        #   первый же шаг не попала бы ни в один снимок и жизнь меток читалась бы длиннее, чем есть
+        before = list(rt._inner_field().acts) if (fresh and pose_log is not None) else []
+        w = _ws(fr, pre, turn=turn, body=body)
+        y0 = (body._seen[0] - s0[0]) if body is not None else float("nan")
+        if fresh:
             rec["surprise"].append(float(w["surprise"]))
             rec["explained"].append(float(w["explained"]))
             if w.get("act_residual") is not None:
                 rec["act_res"].append(float(w["act_residual"]))
             rec["thick"] += 1
-        return res
-    rt.feed_visual_field = feed_visual_field
+            if pose_log is not None:
+                t = getattr(rt, "_things", None)
+                acts = rt._inner_field().acts
+                for a in before + acts:
+                    held.setdefault(id(a), a)
+                rec["steps"].append((getattr(tl, "sim", float("nan")), y0, -float(w["shift"][0]),
+                                     float(body.moved) if body is not None else float("nan"),
+                                     float(w["explained"]),
+                                     None if t is None else (t.trace.copy(), t.lived.copy()),
+                                     [id(a) for a in before], [(id(a), float(a[2])) for a in acts]))
+        return w
+    rt._world_step = world_step
 
     _fvfr = rt.feed_video_frame
 
@@ -98,7 +147,21 @@ def live(condition: str) -> dict:
 
     run = FreeRun(rt, frame_dt=0.18, thin_dt=0.06, eyes=True,
                   world_kw={"engine": "carla10", "carla_port": PORT, "spawn": None},
-                  fps=20.0, render_scale=2)
+                  fps=20.0, w=SRC[0], h=SRC[1], render_scale=SRC[2])
+    _lat, _latr = run.ring.latest, run.ring.latest_right
+
+    def latest():
+        s = _lat()
+        if s is not None:
+            tl.sim = float(s["meta"][S_SIM_TIME])
+        return s
+
+    def latest_right():
+        p = _latr()
+        if p is not None:
+            tl.sim = float(p["sim_time"])
+        return p
+    run.ring.latest, run.ring.latest_right = latest, latest_right
     rt._drive_run = run
     run.start()
     t0 = time.time()
@@ -114,15 +177,138 @@ def live(condition: str) -> dict:
         time.sleep(0.5)
     run.stop()
     wall = max(1e-6, (time.time() - rec["t0"]) if rec["t0"] else 1e-6)
-    return {"condition": condition, "thick": rec["thick"], "ticks": rec["ticks"],
-            "surprise": float(np.mean(rec["surprise"])) if rec["surprise"] else float("nan"),
-            "explained": float(np.mean(rec["explained"])) if rec["explained"] else float("nan"),
-            "act_res_deg": float(np.degrees(np.mean(rec["act_res"]))) if rec["act_res"] else float("nan"),
-            "pace": float(np.mean(rec["pace"])) if rec["pace"] else float("nan"),
-            "g_lon": float(np.mean(rec["g_lon"])) if rec["g_lon"] else float("nan"),
-            "g_lat": float(np.mean(rec["g_lat"])) if rec["g_lat"] else float("nan"),
-            "yaw": float(np.mean(rec["yaw"])) if rec["yaw"] else float("nan"),
-            "hits_per_min": 60.0 * rec["hits"] / wall, "wall_s": wall}
+    out = {"condition": condition, "thick": rec["thick"], "ticks": rec["ticks"],
+           "surprise": float(np.mean(rec["surprise"])) if rec["surprise"] else float("nan"),
+           "explained": float(np.mean(rec["explained"])) if rec["explained"] else float("nan"),
+           "act_res_deg": float(np.degrees(np.mean(rec["act_res"]))) if rec["act_res"] else float("nan"),
+           "pace": float(np.mean(rec["pace"])) if rec["pace"] else float("nan"),
+           "g_lon": float(np.mean(rec["g_lon"])) if rec["g_lon"] else float("nan"),
+           "g_lat": float(np.mean(rec["g_lat"])) if rec["g_lat"] else float("nan"),
+           "yaw": float(np.mean(rec["yaw"])) if rec["yaw"] else float("nan"),
+           "hits_per_min": 60.0 * rec["hits"] / wall, "wall_s": wall}
+    if pose_log is not None and os.path.exists(pose_log):
+        import pickle
+        with open(pose_log[:-4] + "_steps.pkl", "wb") as f:     # сырьё: переигровка судьи офлайн — секунды
+            pickle.dump(rec["steps"], f)
+        out["d"] = judge_d(rec["steps"], pose_log)
+        out["d"]["raw"] = pose_log
+    return out
+
+
+def judge_d(steps, pose_log) -> dict:
+    """Ⓓ — зрение без руля против позы CARLA. Интервал поля — от кадра прошлого шага мира до кадра этого."""
+    from adapters.eye import _BAND_EDGES, default_eye
+    from core.suppression_posterior import HALF_SATURATED
+    P = np.loadtxt(pose_log, delimiter=",", ndmin=2)
+    P = P[np.argsort(P[:, 1], kind="stable")]
+    t, x, y, gz = P[:, 1], P[:, 2], P[:, 3], P[:, 6]
+    yaw = np.unwrap(np.radians(P[:, 4]))
+    cg = np.concatenate([[0.0], np.cumsum(0.5 * (gz[1:] + gz[:-1]) * np.diff(t))])
+    seg = np.hypot(np.diff(x), np.diff(y))
+    vgt = np.convolve(np.hypot(np.gradient(x, t), np.gradient(y, t)), np.ones(5) / 5.0, mode="same")
+    S = [s for s in steps if np.isfinite(s[0])]
+    rows = []
+    for p, s in zip(S[:-1], S[1:]):
+        dt = s[0] - p[0]
+        if dt <= 1e-6:
+            continue
+        m = (t[1:] > p[0]) & (t[1:] <= s[0])
+        d_true = float(np.interp(s[0], t, yaw) - np.interp(p[0], t, yaw))
+        canal = float(np.interp(s[0], t, cg) - np.interp(p[0], t, cg))
+        rows.append((s[0], dt, d_true, s[1], s[2], s[3], s[4], float(np.interp(s[0], t, vgt)),
+                     float(seg[m].sum()), float(abs(np.degrees(canal - d_true)) <= TRUTH_AGREE_DEG)))
+    d = {"n": len(rows)}
+    if len(rows) < 10:
+        return d
+    sim, dt, dtr, prior, read, moved, ex, vt, path, agree = np.array(rows, dtype=float).T
+    bad = sim[agree < 0.5]
+    ok = (np.min(np.abs(sim[:, None] - bad[None, :]), axis=1) > 0.5) if bad.size else np.ones(len(sim), bool)
+    turn = ok & (np.degrees(np.abs(dtr)) / dt >= TURN_DEG_S)
+    e_read = np.degrees(np.abs(read - dtr))
+    d.update(dropped=float(1.0 - ok.mean()), n_turn=int(turn.sum()),
+             fovea=float(np.degrees(default_eye()._ang[1][_BAND_EDGES[1]])),
+             move_s=float(dt[ok & (vt > 1.0)].sum()))
+    if turn.any():
+        d.update(read_err=float(np.median(e_read[turn])), read_p90=float(np.percentile(e_read[turn], 90)),
+                 act=float(np.median(np.degrees(np.abs(read - prior))[turn])),
+                 true_turn=float(np.median(np.degrees(np.abs(dtr[turn])))))
+    win = np.floor((sim - sim[0]) / 1.0).astype(int)
+    sp, st = [], []
+    for k in np.unique(win[ok]):
+        mk = ok & (win == k)
+        if np.all(ok[win == k]):
+            sp.append(prior[mk].sum())
+            st.append(dtr[mk].sum())
+    sp, st = np.array(sp), np.array(st)
+    d["heading"] = float((sp * st).sum() / max((st ** 2).sum(), 1e-12)) if st.size else float("nan")
+    d["minutes"] = []
+    for a0 in np.arange(sim[0], sim[-1], 60.0):
+        mk = (sim > a0) & (sim <= a0 + 60.0)
+        if mk.any() and np.all(ok[mk]) and path[mk].sum() >= 20.0:
+            d["minutes"].append((float(moved[mk].sum()), float(path[mk].sum())))
+    mv = ok & (vt > 1.0)
+    d["explained_moving"] = float(ex[mv].mean()) if mv.any() else float("nan")
+    d["explained_all"] = float(ex.mean())
+    alive, f_life, prev = {}, [], None
+    for s in S:
+        if s[5] is None:
+            continue
+        tr, lv = s[5]
+        grew = set(range(len(prev) if prev is not None else 0, len(lv)))
+        if prev is not None:
+            grew |= set(np.flatnonzero(lv[:len(prev)] > prev).tolist())
+        for k in grew:
+            alive.setdefault(int(k), 0)
+        for k in list(alive):
+            alive[k] += 1
+            if tr[k] <= HALF_SATURATED:
+                f_life.append(alive.pop(k))
+        prev = lv
+    live_m, done, m_life = {}, set(), []
+    for s in S:
+        post = dict(s[7])
+        for k in s[6]:                      # лежала до шага — положена сканом не позже прошлого тика
+            if k not in done and k not in live_m:
+                live_m[k] = 0
+        for k in list(live_m):
+            live_m[k] += 1
+            if post.get(k, 0.0) < HALF_SATURATED:
+                m_life.append(live_m.pop(k))
+                done.add(k)
+    d["file_life"] = float(np.median(f_life)) if f_life else float("nan")
+    d["mark_life"] = float(np.median(m_life)) if m_life else float("nan")
+    d["n_files"], d["n_marks"] = len(f_life), len(m_life)
+    return d
+
+
+def report_d(d) -> bool:
+    print("Ⓓ ЖИВОЙ ТРАКТ — зрение без руля против позы CARLA (истина судьи; тело её не видит)")
+    if d.get("n", 0) < 10:
+        print(f"   ⊘ шагов мира с кадром {d.get('n', 0)} — судить нечем")
+        return False
+    print(f"   шагов мира {d['n']} · выброшено у аварий {d['dropped']:.0%} · поворотных {d['n_turn']} · "
+          f"ход {d['move_s']:.0f} с · сырьё {d.get('raw', '—')} (+ _steps.pkl)")
+    if d["n_turn"] < 30 or d["move_s"] < 60.0:
+        print("   ⊘ мощности нет (меньше 30 шагов поворота или минуты хода) — вердикта нет")
+        return False
+    g1 = d["read_err"] < d["fovea"]
+    print(f"   ① поворот, где тело повернуло (истинный {d['true_turn']:.2f}°/шаг): чтение поля против позы "
+          f"{d['read_err']:.3f}° (p90 {d['read_p90']:.2f}°) при полосе фовеи {d['fovea']:.2f}° — "
+          f"{'PASS' if g1 else 'FAIL'}   (невязка органа {d['act']:.3f}° — сама себя судить не может)")
+    g2 = abs(d["heading"] - 1.0) <= 0.05
+    print(f"   ② курс тела против позы по секундным окнам: наклон {d['heading']:.3f} — {'PASS' if g2 else 'FAIL'} (±5%)")
+    rs = [b / g for b, g in d["minutes"]]
+    g3 = bool(rs) and all(abs(r - 1.0) <= 0.08 for r in rs)
+    print(f"   ③ путь тела за минуту против позы: " + (" · ".join(f"{b:.0f}/{g:.0f} м ({r:.2f})"
+                                                      for (b, g), r in zip(d["minutes"], rs)) or "полных минут хода нет")
+          + f" — {'PASS' if g3 else 'FAIL'} (±8%)")
+    g4 = d["explained_moving"] >= 0.67
+    print(f"   ④ объяснено на ходу {d['explained_moving']:.3f} (всё {d['explained_all']:.3f}) — "
+          f"{'PASS' if g4 else 'FAIL'} (≥ 0.67)")
+    g5 = d["file_life"] > d["mark_life"]
+    print(f"   ⑤ объектный файл живёт {d['file_life']:.0f} шагов (n={d['n_files']}) против метки осмотра "
+          f"{d['mark_life']:.0f} (n={d['n_marks']}) — {'PASS' if g5 else 'FAIL'}")
+    return g1 and g2 and g3 and g4 and g5
 
 
 def main():
@@ -133,7 +319,7 @@ def main():
         rows.append(live(c))
     print("=" * 96)
     print("СУДЬЯ = ПРОЖИТОЕ — три способа прожить один и тот же мир")
-    print(f"{'условие':<11}{'толстых':>8}{'неожид.':>9}{'объясн.':>9}{'невязка°':>10}{'темп':>7}"
+    print(f"{'условие':<11}{'шагов':>8}{'неожид.':>9}{'объясн.':>9}{'невязка°':>10}{'темп':>7}"
           f"{'|g_lon|':>9}{'|g_lat|':>9}{'|yaw|':>8}{'удары/мин':>11}")
     for r in rows:
         print(f"{r['condition']:<11}{r['thick']:>8}{r['surprise']:>9.4f}{r['explained']:>9.4f}"
@@ -151,7 +337,12 @@ def main():
         print(f"⇒ тёмная комната: неожиданность {st['surprise']:.4f} при темпе {st['pace']:.3f} — "
               f"одной неожиданностью судить нельзя, судья есть ПАРА")
     print("=" * 96)
+    verdict = 0
+    if "d" in by.get("autopilot", {}):
+        verdict = 0 if report_d(by["autopilot"]["d"]) else 1
+        print("=" * 96)
+    return verdict
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

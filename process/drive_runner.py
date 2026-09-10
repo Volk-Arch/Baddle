@@ -269,10 +269,10 @@ class DriveRun(_RunBase):
 class FreeRun(_RunBase):
     """The live drive session: the world free-runs in process/drive_host (30fps into a shared ring,
     ZOH motor). TWO substrate threads sample it — magno/parvo as parallel paths, like a brain:
-    the SAMPLER ticks thin every thin_dt (gaze + wheel; it never waits for recognition),
-    the PARVO WORKER runs the full perception at ~frame_dt and publishes held state (field, tracker,
-    windows) the thin ticks steer by. stop() lowers the ctrl flag; the host also dies on its own if
-    our heartbeat goes stale (orphan protection)."""
+    the SAMPLER ticks thin every thin_dt (the body's senses + the wheel; it never waits for recognition),
+    the PARVO WORKER runs the whole perception at ~frame_dt — gaze, the world step, the scan, on ONE
+    frame — and publishes held state (field, tracker, windows) the thin ticks steer by. stop() lowers
+    the ctrl flag; the host also dies on its own if our heartbeat goes stale (orphan protection)."""
 
     def __init__(self, rt, frame_dt: float = 0.18, thin_dt: float = 0.06,
                  duration_s: "float | None" = None, eyes: bool = True,   # ⊙ см. выше: даровая снята

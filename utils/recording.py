@@ -230,17 +230,18 @@ class Recording:
 
     def drive(self, body, i: int) -> None:
         """КАНАЛЫ НА КАДРЕ `i`: рыскание тела за кадр (i−1 → i] — приращение записанного курса — и шаг
-        захвата ложатся в накопители тела; шаг мира их съест (`Body.advance`). Это ОБЪЯВЛЕННЫЙ заместитель
+        захвата ложатся в интегралы тела (`Body.feel`); шаг мира их прочтёт (`Body.take`). Это ОБЪЯВЛЕННЫЙ заместитель
         гироскопа, которого захват не нёс (как `yaw_rate` у `body_at`): у человека каналы есть, у записи
         — нет. Телепорт круга проходит здесь скачком курса — и тем же кадром рвёт мир (неожиданность ≥ 1):
         тело честно теряется, а не едет вкось (⊗ центральная разность размазывала скачок на два кадра)."""
         if self.poses is None or self.poses.shape[1] <= _POSE_YAW:
             return
         j = int(i)
+        dyaw = 0.0
         if 0 < j < self.n:
             y0, y1 = math.radians(float(self.poses[j - 1, _POSE_YAW])), math.radians(float(self.poses[j, _POSE_YAW]))
-            body.yaw_acc += (y1 - y0 + math.pi) % (2 * math.pi) - math.pi
-        body.dt_acc += FRAME_DT
+            dyaw = (y1 - y0 + math.pi) % (2 * math.pi) - math.pi
+        body.feel(yaw=dyaw, dt=FRAME_DT)
 
 
     def law_at(self, i: int) -> dict:
