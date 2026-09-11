@@ -80,7 +80,8 @@ class Stream:
             _dp = (-(float(_sp) - float(self._seat_pitch_prev))
                    if _sp is not None and self._seat_pitch_prev is not None else 0.0)
             self._seat_pitch_prev = None if _sp is None else float(_sp)
-            self.body.feel(yaw=self.body.yaw, pitch=_dp, dt=_dt)
+            # ⊙ приращение помечено временем мира СВОЕГО кадра (09-11): шаг мира возьмёт интегралы на своём
+            self.body.feel(yaw=self.body.yaw, pitch=_dp, dt=_dt, at=(depth_law or {}).get("t"))
         _b = _bl.get("baseline")
         if _b is not None:
             self.body.baseline = float(_b)    # разнос глаз — масштаб тела, объявлен тем, кто ставит камеры
@@ -94,7 +95,7 @@ class Stream:
             self._depth_law = depth_law
         return _dt, rel
 
-    def _select_gaze(self, arr, right=None, wide=None, expect=(None, 0.0), ex=None):
+    def _select_gaze(self, arr, right=None, wide=None, expect=(None, 0.0), ex=None, at=None):
         """② ВЗГЛЯД ЭТОГО МИГА → точка фиксации, ДОЛЕЙ КАДРА — та же единица, в какой её отдаёт саккадное
         поле и в какой её читает фиксация.
 
@@ -113,7 +114,8 @@ class Stream:
         ⊙ ТОРМОЖЕНИЕ ВОЗВРАТА ТОРМОЗИТ ВОЗВРАТ, А НЕ ИДУЩУЮ ФИКСАЦИЮ (`spare`, `InnerEye.inspected`).
         ⊙ ОЖИДАНИЕ И МЫСЛЬ ЦЕЛЯТ ВЗГЛЯД ЗДЕСЬ (`_gaze_bias`) — после шага мира, когда файлы вещей уже доехали.
         `expect` — (что жду, уверенность): ожидание, с которым пришёл этот миг; `ex` — снимок ожидания этого мига
-        (`Runtime._expectation`: что впереди, что держит ядро)."""
+        (`Runtime._expectation`: что впереди, что держит ядро); `at` — время мира кадра (живьём — пары глаза):
+        на нём шаг мира берёт интегралы тела."""
         from adapters.eye import default_eye
         from process.saccade import (bias_field, found_extent, gaze_frac, hold_gaze, saccade_field,
                                      settle_landing, fovea_radius as _fov_r)
@@ -137,7 +139,7 @@ class Stream:
                 # ⊙ ТЕЛО ВХОДИТ В ШАГ МИРА ЗДЕСЬ (09-10): его каналы — приор поворота, его ожидание —
                 #   приор хода, и здесь же оно делает шаг пути. ⊗ Прежде поворот объявлялся только
                 #   скану, а шаг мира кадра уже был сделан тут без него — копия не доходила до поля.
-                self.rt._world_step(_fr, _pre, body=self.body)
+                self.rt._world_step(_fr, _pre, body=self.body, at=at)
                 fld = self.rt._inner_field()
                 d0 = st.get("dir")
                 if d0 is not None and float(self.rt._inner_world["surprise"]) < 1.0:
@@ -241,7 +243,8 @@ class Stream:
         ahead = ex["ahead"]
         expected, conf = ahead.get("expect"), float(ahead.get("confidence") or 0.0)
         self.rt._ahead_expect = (expected, conf)
-        gx, gy, H, W = self._select_gaze(arr, frame_right, self._frame_wide, (expected, conf), ex)
+        gx, gy, H, W = self._select_gaze(arr, frame_right, self._frame_wide, (expected, conf), ex,
+                                         at=(depth_law or {}).get("t"))
         # ⊗ «ТОНКИЙ ТИК» (взгляд повернулся меньше фовеи ⇒ смотреть заново нечего) снят 09-11: в движущемся
         #   мире фиксация, что стоит, видит вещь в новый миг — фовея едет за ней, и вид вещи копится кадрами;
         #   прежде такой кадр не смотрел вовсе (на записи 31…44% кадров проходили без фиксации).

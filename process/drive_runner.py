@@ -6,7 +6,10 @@ the body's two eyes land in a shared-memory ring, the last motor command is held
 is the body and the wheel (its senses every ~60 ms, never waits for recognition); the parvo worker runs the
 whole perception — the world step, the gaze, one fixation — on ONE paired frame, takes the next fresh pair as
 soon as it is done (no pace of its own, 09-11) and publishes the held state the wheel steers by. Viewer FPS, the steering rate and the recognition rate are all DECOUPLED
-(Igor's principle: «FPS зрителя ≠ частота решений») — frames wait for nobody, motor latency is real.
+(Igor's principle: «FPS зрителя ≠ частота решений») — frames wait for nobody, motor latency is real. The JUDGE'S
+world waits (`world_kw["waits"]`, 09-11, Igor: «иначе получается меряют разное»): the next tick is rendered after the
+eye took the last frame, the body felt it and recognition took the last moment — every frame is seen, a world step
+is one frame, and what the substrate lives does not depend on how fast the computer is.
 ReplayRun — a record as the source (the same pair, captured earlier). StereoCamRun — the physical pair.
 ⊗ DriveRun (lockstep over an in-process MetaDrive world) is gone with MetaDrive (09-10, Igor).
 """
@@ -137,7 +140,8 @@ class FreeRun(_RunBase):
     the PARVO WORKER runs the whole perception — the world step, the gaze, one fixation, on ONE paired
     frame — takes the next fresh pair as soon as it is done, and publishes held state (field, tracker,
     windows) the thin ticks steer by. stop() lowers
-    the ctrl flag; the host also dies on its own if our heartbeat goes stale (orphan protection)."""
+    the ctrl flag; the host also dies on its own if our heartbeat goes stale (orphan protection). The judge's
+    world waits for the eye instead of free-running (`world_kw["waits"]`, 09-11)."""
 
     def __init__(self, rt, thin_dt: float = 0.06,
                  duration_s: "float | None" = None, eyes: bool = True,
@@ -159,6 +163,10 @@ class FreeRun(_RunBase):
         self.slow_hz = 0.0
         self.skipped = 0                                 # мигов, которые узнавание не застало
         self.recognised = 0                              # мигов, которые узнавание прошло
+        # ⊙ МИР СУДЬИ ЖДЁТ (09-11): кадр рендерится, когда глаз взял прошлый; тело прочувствует кадр прежде, чем
+        #   глаз на нём шагнёт, — номер последнего прочувствованного кадра держит тонкий путь
+        self.waits = bool((world_kw or {}).get("waits"))
+        self._thin_seq = -1
         # ── shared ring + the world process ──
         import json
         import secrets
@@ -174,7 +182,7 @@ class FreeRun(_RunBase):
         #   живой мир отдавал глазу 256×144 («разрешение безразлично» — довод тракта Ψ): фовея 1.44° была в
         #   4 пикселя, пара различала глубину лишь до ~30 м, и ход тела читался 0.42…0.62 истины (на камере
         #   тела — 0.81…0.96, `lived_judge_probe` Ⓓ).
-        cfg = {"w": w, "h": h, "eyes": self.eyes, "fps": float(fps)}
+        cfg = {"w": w, "h": h, "eyes": self.eyes, "fps": float(fps), "waits": self.waits}
         for k in ("spawn", "carla_port"):
             if world_kw and world_kw.get(k) is not None:
                 cfg[k] = world_kw[k]
@@ -270,6 +278,9 @@ class FreeRun(_RunBase):
                 if self.proc.poll() is not None:
                     self.error = "world process died"
                     break
+                if self.waits and self._parvo_thread is not None and not self._parvo_thread.is_alive():
+                    self.error = self.error or "parvo gone — the waiting world has no eye to wait for"
+                    break
                 slot = self.ring.latest()
                 if slot is None or slot["seq"] == prev_seq:
                     time.sleep(0.004)              # the world hasn't published a fresh frame yet
@@ -291,6 +302,7 @@ class FreeRun(_RunBase):
                     depth_law=self.ring.depth_law(slot["meta"]),   # ⊙ поза глаза — из меты КАДРА
                     crashed=crashed, crash_speed=crash_speed, crash_kinds=crash_kinds,
                     dt=dt)
+                self._thin_seq = int(slot["seq"])          # тело прочувствовало этот кадр
                 m = trace.get("motor") or {}
                 steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
                 look = float(m.get("look", 0.0))
@@ -312,11 +324,13 @@ class FreeRun(_RunBase):
                 proc = time.perf_counter() - t_tick
                 self.proc_ema = proc if self.proc_ema is None else self.proc_ema * 0.9 + proc * 0.1
                 self.world_fps = float(self.ring.header[H_FPS_EMA])
-                # pace to the NEXT thin decision; a slow tick just shifts the phase (no burst)
-                next_t = max(next_t + self.thin_dt, time.perf_counter())
-                delay = next_t - time.perf_counter()
-                if delay > 0:
-                    self.stop_event.wait(delay)
+                # pace to the NEXT thin decision; a slow tick just shifts the phase (no burst). ⊙ Мир судьи ждёт
+                #   глаз, а глаз ждёт тело (09-11): там темпа у тонкого нет — кадр чувствуется, как только пришёл
+                if not self.waits:
+                    next_t = max(next_t + self.thin_dt, time.perf_counter())
+                    delay = next_t - time.perf_counter()
+                    if delay > 0:
+                        self.stop_event.wait(delay)
         except Exception as e:                     # surface in /state — a dead loop must be visible
             import traceback as _tb
             self.error = f"{type(e).__name__}: {e}"
@@ -355,10 +369,23 @@ class FreeRun(_RunBase):
                 prev_sim = sim_t; prev_seq = slot["seq"]
                 frame = slot["retina"]
                 frame_right = None
+                law = self.ring.depth_law(slot["meta"])       # ⊙ поза глаза — из меты КАДРА
                 if self.eyes:
                     pair = self.ring.latest_right()   # a self-consistent stereo pair (same pose)
+                    # ⊙ в мире судьи пара — ЭТОГО тика: хост пишет её сразу за кадром, и глаз её дожидается
+                    while (self.waits and not self.stop_event.is_set()
+                           and (pair is None or pair["seq"] < slot["seq"])):
+                        time.sleep(0.001)
+                        pair = self.ring.latest_right()
                     if pair is not None:
                         frame, frame_right = pair["left"], pair["right"]
+                        law["t"] = float(pair["sim_time"])   # ⊙ время мира — у пары, которую сравнит глаз
+                if self.waits:
+                    # ⊙ МИР СУДЬИ ЖДЁТ (09-11): глаз берёт кадр, когда тело его прочувствовало (одни часы) и узнавание
+                    #   взяло прошлый миг (ни один не пропущен), — тогда мир рендерит следующий, пока глаз смотрит этот
+                    while not self.stop_event.is_set() and (self._thin_seq < slot["seq"] or self._moment is not None):
+                        time.sleep(0.001)
+                    self.ring.mark_taken(slot["seq"])
                 # ⊗⊗⊗⊗ ЗДЕСЬ ТОЛСТЫЙ ТИК ПАДАЛ НА ПЕРВОМ ЖЕ КАДРЕ, И ПАДАЛ МОЛЧА С 08-25.
                 # `depth` снят из сигнатуры 08-18 («дарёной дальности в тракте нет»), `nav` — 08-25
                 # (`674be854`, тем же коммитом, который переписал ЭТУ строку и оставил в ней оба).
@@ -370,7 +397,7 @@ class FreeRun(_RunBase):
                 # ответ. Прибор заведён: `scripts/bind_probe.py`.
                 _ptr = self.rt.feed_video_frame(
                     frame, frame_right=frame_right,
-                    depth_law=self.ring.depth_law(slot["meta"]),   # ⊙ поза глаза — из меты КАДРА
+                    depth_law=law,
                     dt=dt, parvo=True)
                 if isinstance(_ptr, dict) and _ptr.get("paired") is not None:
                     self.paired = bool(_ptr["paired"])       # ⊙ пара — свойство ВХОДА, читается здесь
@@ -486,6 +513,7 @@ class FreeRun(_RunBase):
             "thin_dt": self.thin_dt,
             "parvo_hz": round(self.parvo_hz, 2),
             "slow_hz": round(self.slow_hz, 2), "skipped": self.skipped, "recognised": self.recognised,
+            "waits": self.waits,
             "thin_gap_max_ms": round(self._thin_gap_max * 1000, 1),
             "eyes": self.eyes,
             "world_fps": round(self.world_fps, 1),

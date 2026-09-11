@@ -4,7 +4,9 @@ its own interpreter) steps physics, renders the body's two eyes and publishes ev
 the substrate (in the server process) samples the LATEST frame at its own pace and writes motor commands
 into a control block. The world executes the last command until a new one lands — zero-order hold, the
 way a human holds the wheel between decisions. Frames wait for nobody (a real camera), motor latency is
-real. This module imports numpy only: the host's interpreter has no torch.
+real — except in the judge's world, which renders the next tick only after the eye took the last frame
+(`waits`, 09-11, Igor: otherwise the judge measures the time sync, not the substrate). This module imports
+numpy only: the host's interpreter has no torch.
 
 ⊗ 09-10 (Igor): the MetaDrive world and its host are gone, and the ring no longer carries the world's depth
 and semantics nor a render scale — the body has two eyes, not a depth sensor: the eye earns depth from the
@@ -58,6 +60,8 @@ C_SEQ = 0; C_STEER = 1; C_THROTTLE = 2; C_STOP = 3; C_HEARTBEAT = 4
 C_FOVEA_CX = 5; C_FOVEA_CY = 6; C_FOVEA_R = 7      # взгляд, которым владеет ТОНКИЙ тик (~16 Гц)
 C_VIEW_WANTED = 8
 C_LOOK = 9                                          # ⊙ ТРЕТИЙ АКТ: куда повёрнут глаз, градусы
+C_TAKEN = 10                                        # ⊙ кадр, который взял глаз (seq): мир судьи рендерит
+#                                                     следующий только после него (09-11)
 # ⊗ C_REVERSE снят 09-10: задний ход субстрата снесён 08-25, бит не поднимал никто, а задний вид хоста
 #   жил только ради него (спинальный рефлекс хоста сдаёт назад вслепую — вид ему не нужен)
 # ⊗ C_SWAY снят: стойка головы не имела читателя ни на одном этаже (см. `process/body`)
@@ -247,6 +251,10 @@ class DriveRing:
         c = self.ctrl
         return float(c[C_STEER]), float(c[C_THROTTLE]), bool(c[C_STOP]), float(c[C_LOOK])
 
+    def taken(self) -> int:
+        """Последний кадр, который взял глаз (seq): мир судьи ждёт его, прежде чем тикнуть дальше."""
+        return int(self.ctrl[C_TAKEN])
+
     # ── server side ──────────────────────────────────────────────────────────
     def ready(self) -> bool:
         return self.header is not None and self.header[H_MAGIC] == _MAGIC and self.header[H_READY] == 1.0
@@ -268,6 +276,9 @@ class DriveRing:
             law["yaw_rate"] = float(meta[S_YAW])
             law["seat_pitch"] = float(meta[S_PITCH])
             law["roll"] = float(meta[S_ROLL])
+            # ⊙ ВРЕМЯ МИРА ЭТОГО КАДРА — тот же факт мига (09-11): им тело метит свои интегралы, и шаг мира берёт
+            #   их на СВОЁМ кадре (`Body.take(at)`), а не в миг стенки, когда до них дошёл
+            law["t"] = float(meta[S_SIM_TIME])
             # ⊙ высота КАДРА уточняет высоту ЗАГОЛОВКА; ноль значит «мир её не мерит»
             if float(meta[S_EYE_H]) > 0.1:
                 law["eye_h"] = float(meta[S_EYE_H])
@@ -326,6 +337,10 @@ class DriveRing:
     def heartbeat(self) -> None:
         import time
         self.ctrl[C_HEARTBEAT] = time.time()
+
+    def mark_taken(self, seq: int) -> None:
+        """Глаз взял кадр `seq` — миру судьи можно рендерить следующий (`taken`)."""
+        self.ctrl[C_TAKEN] = float(seq)
 
     def request_stop(self) -> None:
         self.ctrl[C_STOP] = 1.0

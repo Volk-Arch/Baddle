@@ -43,9 +43,20 @@ CARLA (`BADDLE_POSE_LOG` хоста: x, y, курс, гироскоп на ка�
   ⑤ объектный файл вещи живёт дольше метки осмотра (медианы жизни в шагах мира; порог жизни — половина,
      `HALF_SATURATED`, тот же, что у органа).
   Мощность: меньше 30 шагов поворота или меньше минуты хода — вердикта нет.
+⚠ ПРЕ-РЕГИСТРАЦИЯ (09-11, вечер; Игорь: «мир судьи пусть ждёт, иначе получается меряют разное» — судья оценивает
+работу субстрата, а не синхронизацию времени). Мир судьи ЖДЁТ глаз (`FreeRun(world_kw={"waits": True})`: следующий
+тик — когда глаз взял прошлый кадр, тело его прочувствовало и узнавание взяло прошлый миг), длительность — в секундах
+МИРА; тело отдаёт шагу мира интегралы на времени его кадра (`Body.take(at)`). Переигровка живого сырья 09-11 нашла
+двое часов: приор поворота мимо позы на 0.21…0.31° на поворотах, на резком (≥ 20°/с) поле шло за ним, путь 0.64…0.79.
+  ⓪ одни часы: время, съеденное шагом, равно интервалу кадров глаза до 1 мс в ≥ 99% шагов — «тот же миг», да или
+     нет. Каналы, съеденные шагом, против позы на тех же кадрах печатаются БЕЗ бара (Игорь 09-11: у человека
+     собственное движение — вектор, а не точные цифры; градусы — прибор, не гейт; остаток там — правило правой
+     точки гироскопа, 0.085° против 0.037° у трапеции, и за ним не гонимся);
+  печатается, не судится: длины шагов мира (ждём 0.05 с почти всюду) · путь по скорости поворота (резкий ждём
+  ≥ 0.85) · «не застало» у узнавания (ждём 0).
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/lived_judge_probe.py
-     CL_SECONDS — длительность условия (75) · CL_PORT — порт CARLA (2000)
+     CL_SECONDS — длительность условия в секундах МИРА (75) · CL_WALL_CAP — страховка стенкой · CL_PORT — порт CARLA (2000)
      CL_ONLY=autopilot|substrate|standing — одно условие · живой тракт: CL_ONLY=autopilot CL_SECONDS=300
      (автопилоту нужны повороты)
 """
@@ -66,7 +77,8 @@ except Exception:
 
 import numpy as np  # noqa: E402
 
-SECONDS = float(os.environ.get("CL_SECONDS", 75))
+SECONDS = float(os.environ.get("CL_SECONDS", 75))          # секунды МИРА — мир судьи ждёт глаз
+WALL_CAP_S = float(os.environ.get("CL_WALL_CAP", 12.0 * SECONDS + 300.0))   # страховка стенкой от застрявшего мира
 PORT = int(os.environ.get("CL_PORT", 2000))
 ONLY = os.environ.get("CL_ONLY")
 TURN_DEG_S = 5.0        # «тело повернуло»: истинная скорость курса на интервале шага (объявлено до прогона 1)
@@ -95,14 +107,15 @@ def live(condition: str) -> dict:
 
     _ws = rt._world_step
 
-    def world_step(fr, pre, turn=None, body=None):
+    def world_step(fr, pre, turn=None, body=None, at=None):
         fresh = getattr(rt, "_inner_frame", None) is not fr
         s0 = body._seen if body is not None else None          # поворот, съеденный шагом, — разность прочитанного
         # ⊙ метки осмотра ДО шага: всякая, что положил скан, лежит здесь хотя бы шаг — иначе истаявшая за
         #   первый же шаг не попала бы ни в один снимок и жизнь меток читалась бы длиннее, чем есть
         before = list(rt._inner_field().acts) if (fresh and pose_log is not None) else []
-        w = _ws(fr, pre, turn=turn, body=body)
+        w = _ws(fr, pre, turn=turn, body=body, at=at)
         y0 = (body._seen[0] - s0[0]) if body is not None else float("nan")
+        t_eat = (body._seen[2] - s0[2]) if body is not None else float("nan")   # время, съеденное шагом
         if fresh:
             rec["surprise"].append(float(w["surprise"]))
             rec["explained"].append(float(w["explained"]))
@@ -118,7 +131,7 @@ def live(condition: str) -> dict:
                                      float(body.moved) if body is not None else float("nan"),
                                      float(w["explained"]),
                                      None if t is None else (t.trace.copy(), t.lived.copy()),
-                                     [id(a) for a in before], [(id(a), float(a[2])) for a in acts]))
+                                     [id(a) for a in before], [(id(a), float(a[2])) for a in acts], t_eat))
         return w
     rt._world_step = world_step
 
@@ -142,8 +155,9 @@ def live(condition: str) -> dict:
         return tr
     rt.feed_video_frame = feed_video_frame
 
-    run = FreeRun(rt, thin_dt=0.06, eyes=True,
-                  world_kw={"engine": "carla10", "carla_port": PORT, "spawn": None},
+    # ⊙ МИР СУДЬИ ЖДЁТ ГЛАЗ (09-11): прожитое не зависит от того, как быстр компьютер; длительность — секунды мира
+    run = FreeRun(rt, thin_dt=0.06, eyes=True, duration_s=SECONDS,
+                  world_kw={"engine": "carla10", "carla_port": PORT, "spawn": None, "waits": True},
                   fps=20.0)
     _lat, _latr = run.ring.latest, run.ring.latest_right
 
@@ -170,10 +184,11 @@ def live(condition: str) -> dict:
         run.stop()
         raise RuntimeError(f"[{condition}] мир не поднялся: {run.error}")
     t1 = time.time()
-    while time.time() - t1 < SECONDS and run.running:
+    while time.time() - t1 < WALL_CAP_S and run.running:      # прогон сам кончается на `duration_s` мира
         time.sleep(0.5)
     run.stop()
     wall = max(1e-6, (time.time() - rec["t0"]) if rec["t0"] else 1e-6)
+    world_s = max(1e-6, float(run.sim_time))
     out = {"condition": condition, "thick": rec["thick"], "ticks": rec["ticks"],
            "surprise": float(np.mean(rec["surprise"])) if rec["surprise"] else float("nan"),
            "explained": float(np.mean(rec["explained"])) if rec["explained"] else float("nan"),
@@ -182,7 +197,7 @@ def live(condition: str) -> dict:
            "g_lon": float(np.mean(rec["g_lon"])) if rec["g_lon"] else float("nan"),
            "g_lat": float(np.mean(rec["g_lat"])) if rec["g_lat"] else float("nan"),
            "yaw": float(np.mean(rec["yaw"])) if rec["yaw"] else float("nan"),
-           "hits_per_min": 60.0 * rec["hits"] / wall, "wall_s": wall}
+           "hits_per_min": 60.0 * rec["hits"] / world_s, "wall_s": wall, "world_s": world_s}
     if pose_log is not None and os.path.exists(pose_log):
         import pickle
         with open(pose_log[:-4] + "_steps.pkl", "wb") as f:     # сырьё: переигровка судьи офлайн — секунды
@@ -190,7 +205,8 @@ def live(condition: str) -> dict:
         out["d"] = judge_d(rec["steps"], pose_log)
         out["d"]["raw"] = pose_log
         # ⊙ состояние конвейера (09-11): судья, не видевший упавшего узнавания, судил бы глаз без памяти
-        out["d"]["run"] = {"recognised": run.recognised, "skipped": run.skipped, "error": run.error}
+        out["d"]["run"] = {"recognised": run.recognised, "skipped": run.skipped, "error": run.error,
+                           "world_s": world_s, "wall_s": wall}
     return out
 
 
@@ -215,11 +231,12 @@ def judge_d(steps, pose_log) -> dict:
         d_true = float(np.interp(s[0], t, yaw) - np.interp(p[0], t, yaw))
         canal = float(np.interp(s[0], t, cg) - np.interp(p[0], t, cg))
         rows.append((s[0], dt, d_true, s[1], s[2], s[3], s[4], float(np.interp(s[0], t, vgt)),
-                     float(seg[m].sum()), float(abs(np.degrees(canal - d_true)) <= TRUTH_AGREE_DEG)))
+                     float(seg[m].sum()), float(abs(np.degrees(canal - d_true)) <= TRUTH_AGREE_DEG),
+                     float(s[8]) if len(s) > 8 else float("nan")))
     d = {"n": len(rows)}
     if len(rows) < 10:
         return d
-    sim, dt, dtr, prior, read, moved, ex, vt, path, agree = np.array(rows, dtype=float).T
+    sim, dt, dtr, prior, read, moved, ex, vt, path, agree, teat = np.array(rows, dtype=float).T
     bad = sim[agree < 0.5]
     ok = (np.min(np.abs(sim[:, None] - bad[None, :]), axis=1) > 0.5) if bad.size else np.ones(len(sim), bool)
     turn = ok & (np.degrees(np.abs(dtr)) / dt >= TURN_DEG_S)
@@ -227,6 +244,23 @@ def judge_d(steps, pose_log) -> dict:
     d.update(dropped=float(1.0 - ok.mean()), n_turn=int(turn.sum()),
              fovea=float(np.degrees(default_eye()._ang[1][_BAND_EDGES[1]])),
              move_s=float(dt[ok & (vt > 1.0)].sum()))
+    # ⓪ ОДНИ ЧАСЫ (09-11): каналы и время, съеденные шагом мира, — на интервале кадров, которые сравнил глаз
+    rate = np.degrees(np.abs(dtr)) / dt
+    t10 = ok & (rate >= 10.0)
+    if t10.any():
+        miss = np.degrees(np.abs(prior - dtr))[t10]
+        d.update(clock_yaw=float(np.median(miss)), clock_yaw_p90=float(np.percentile(miss, 90)),
+                 n_turn10=int(t10.sum()))
+    fin = np.isfinite(teat)
+    d["clock_t"] = float(np.mean(np.abs(teat[fin] - dt[fin]) <= 1e-3)) if fin.any() else float("nan")
+    q = np.round(dt / 0.05) * 0.05
+    d["steps_dt"] = ([(f"{v:.2f}", float(np.mean(np.isclose(q, v)))) for v in (0.05, 0.10, 0.15)]
+                     + [("≥0.20", float(np.mean(q >= 0.2 - 1e-9)))])
+    d["bands"] = []
+    for lo, hi in ((0, 2), (2, 10), (10, 20), (20, 999)):
+        k = ok & (path / dt > 3.0) & (rate >= lo) & (rate < hi)
+        if k.sum() >= 10:
+            d["bands"].append((lo, hi, int(k.sum()), float(moved[k].sum() / max(path[k].sum(), 1e-9))))
     if turn.any():
         d.update(read_err=float(np.median(e_read[turn])), read_p90=float(np.percentile(e_read[turn], 90)),
                  act=float(np.median(np.degrees(np.abs(read - prior))[turn])),
@@ -289,10 +323,19 @@ def report_d(d) -> bool:
           f"ход {d['move_s']:.0f} с · сырьё {d.get('raw', '—')} (+ _steps.pkl)")
     r = d.get("run") or {}
     print(f"   конвейер: узнаваний {r.get('recognised', '—')} · не застало {r.get('skipped', '—')} мигов · "
-          f"ошибка узнавания или глаза: {r.get('error') or 'нет'}")
+          f"ошибка узнавания или глаза: {r.get('error') or 'нет'} · мира {r.get('world_s', 0.0):.0f} с за "
+          f"{r.get('wall_s', 0.0):.0f} с стенки")
+    print("   шаги мира: " + " · ".join(f"{v} с {s:.0%}" for v, s in d.get("steps_dt", [])))
+    print("   путь по скорости поворота (> 3 м/с): " + " · ".join(
+        f"{lo}…{hi if hi < 999 else ''}°/с {x:.3f} (n {n})" for lo, hi, n, x in d.get("bands", [])))
     if d["n_turn"] < 30 or d["move_s"] < 60.0:
         print("   ⊘ мощности нет (меньше 30 шагов поворота или минуты хода) — вердикта нет")
         return False
+    g0 = d["clock_t"] >= 0.99
+    print(f"   ⓪ одни часы: время шага = интервалу кадров глаза до 1 мс в {d['clock_t']:.1%} шагов — "
+          f"{'PASS' if g0 else 'FAIL'} (≥ 99%) · каналы шага против позы на кадрах глаза, поворот ≥ 10°/с "
+          f"(n={d.get('n_turn10', 0)}): медиана {d.get('clock_yaw', float('nan')):.3f}° "
+          f"(p90 {d.get('clock_yaw_p90', float('nan')):.2f}°) — прибор, без бара")
     g1 = d["read_err"] < d["fovea"]
     print(f"   ① поворот, где тело повернуло (истинный {d['true_turn']:.2f}°/шаг): чтение поля против позы "
           f"{d['read_err']:.3f}° (p90 {d['read_p90']:.2f}°) при полосе фовеи {d['fovea']:.2f}° — "
@@ -310,7 +353,7 @@ def report_d(d) -> bool:
     g5 = d["file_life"] > d["mark_life"]
     print(f"   ⑤ объектный файл живёт {d['file_life']:.0f} шагов (n={d['n_files']}) против метки осмотра "
           f"{d['mark_life']:.0f} (n={d['n_marks']}) — {'PASS' if g5 else 'FAIL'}")
-    return g1 and g2 and g3 and g4 and g5
+    return g0 and g1 and g2 and g3 and g4 and g5
 
 
 def main():

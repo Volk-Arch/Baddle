@@ -15,7 +15,8 @@ substrate's reverse manoeuvre, gone since 08-25 (the host's spinal reflex backs 
 (`lived_judge_probe` Ⓓ): at the old 256×144 retina the body's speed read 0.42…0.62 of the truth, at the
 body's camera 0.81…0.96.
   apply_control      → ZOH from the ctrl block: throttle ≥ 0 → gas, < 0 → brake
-  sync mode          → world.tick() paces the ring exactly like a wall clock would
+  sync mode          → world.tick() paces the ring exactly like a wall clock would; the judge's world (`waits`)
+                       ticks only after the eye took the last frame (09-11) — every frame seen, one frame a step
 """
 from __future__ import annotations
 
@@ -236,6 +237,9 @@ def host_main(shm_name: str, cfg: dict) -> None:
         # logs the real turns. For CAPTURING a loop-closing drive when the newborn policy won't gas —
         # a data-capture aid, never the product path (the substrate drives itself in the real run).
         _autopilot = bool(os.environ.get("BADDLE_AUTOPILOT"))
+        # ⊙ МИР СУДЬИ ЖДЁТ ГЛАЗ (09-11, Игорь: «иначе получается меряют разное»; судья оценивает работу субстрата, а
+        #   не синхронизацию времени): следующий тик — когда глаз взял прошлый кадр. Живой мир кадров не ждёт.
+        _waits = bool(cfg.get("waits"))
         if _autopilot:
             try:
                 ego.set_autopilot(True)
@@ -427,6 +431,12 @@ def host_main(shm_name: str, cfg: dict) -> None:
         red_stop = None            # (x, y) of MY lane's stop line while its light is red
         red_crossed = False
         while True:
+            if _waits and ctr > 0:
+                while ring.taken() < ctr:                  # глаз ещё не взял прошлый кадр — мир стоит
+                    _hb = float(ring.ctrl[C_HEARTBEAT])
+                    if ring.read_ctrl()[2] or (_hb > 0 and time.time() > _hb + 10.0):
+                        break                              # стоп или субстрат умолк — решит проверка ниже
+                    time.sleep(0.001)
             # ⊙ Четвёртой приходит команда ГОЛОВЫ (поворот глаза); в этом мире глаз пока неподвижен, и она
             #   здесь не читается — но распаковка обязана быть полной, иначе смена контракта падает молча.
             steer, throttle, stop, _look = ring.read_ctrl()
