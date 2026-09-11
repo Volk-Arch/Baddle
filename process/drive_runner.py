@@ -4,8 +4,8 @@ FreeRun (the LIVE shape) — CARLA runs in its OWN process (process/carla_host):
 the body's two eyes land in a shared-memory ring, the last motor command is held between decisions
 (zero-order hold). TWO substrate threads sample it — magno/parvo parallel, like a brain: the thin sampler
 is the body and the wheel (its senses every ~60 ms, never waits for recognition); the parvo worker runs the
-whole perception — gaze, the world step, the scan — on ONE paired frame at its own pace and publishes the
-held state the wheel steers by. Viewer FPS, the steering rate and the recognition rate are all DECOUPLED
+whole perception — the world step, the gaze, one fixation — on ONE paired frame, takes the next fresh pair as
+soon as it is done (no pace of its own, 09-11) and publishes the held state the wheel steers by. Viewer FPS, the steering rate and the recognition rate are all DECOUPLED
 (Igor's principle: «FPS зрителя ≠ частота решений») — frames wait for nobody, motor latency is real.
 ReplayRun — a record as the source (the same pair, captured earlier). StereoCamRun — the physical pair.
 ⊗ DriveRun (lockstep over an in-process MetaDrive world) is gone with MetaDrive (09-10, Igor).
@@ -21,6 +21,9 @@ from utils.swallow import swallowed
 
 #: кадр камеры тела — 16:9, как у записи (`media/carla_full`: 1024×576)
 _FRAME_ASPECT = (16, 9)
+#: ⊙ ШАГ ДЛИННЕЕ ЭТОГО — ЗАМИНКА ХОСТА, А НЕ ШАГ МИРА: столько тело и получает (прежде — 4 × темп парво
+#:   0.18 с; темпа у парво больше нет, 09-11)
+_STALL_S = 0.72
 
 
 # ── the POV JPEG path, shared by both runners ────────────────────────────────
@@ -131,17 +134,17 @@ class FreeRun(_RunBase):
     """The live drive session: CARLA free-runs in process/carla_host (sync mode, the body's two eyes into a
     shared ring, ZOH motor). TWO substrate threads sample it — magno/parvo as parallel paths, like a brain:
     the SAMPLER ticks thin every thin_dt (the body's senses + the wheel; it never waits for recognition),
-    the PARVO WORKER runs the whole perception at ~frame_dt — gaze, the world step, the scan, on ONE
-    frame — and publishes held state (field, tracker, windows) the thin ticks steer by. stop() lowers
+    the PARVO WORKER runs the whole perception — the world step, the gaze, one fixation, on ONE paired
+    frame — takes the next fresh pair as soon as it is done, and publishes held state (field, tracker,
+    windows) the thin ticks steer by. stop() lowers
     the ctrl flag; the host also dies on its own if our heartbeat goes stale (orphan protection)."""
 
-    def __init__(self, rt, frame_dt: float = 0.18, thin_dt: float = 0.06,
+    def __init__(self, rt, thin_dt: float = 0.06,
                  duration_s: "float | None" = None, eyes: bool = True,
                  world_kw: "dict | None" = None, fps: float = 20.0,
                  w: int = SHARP_CAM[0], h: int = SHARP_CAM[0] * _FRAME_ASPECT[1] // _FRAME_ASPECT[0]):
         self._init_readout(rt)
         self.eyes = bool(eyes)
-        self.frame_dt = float(frame_dt)     # the parvo worker's pace (a long tick just shifts phase)
         self.thin_dt = float(thin_dt) if thin_dt else 0.06
         self.duration_s = float(duration_s) if duration_s else None
         self.world_fps = 0.0
@@ -264,7 +267,7 @@ class FreeRun(_RunBase):
                 # dt = SIM time between the frames actually consumed — rate features ride the
                 # world's own clock, jitter included (that is the honesty)
                 dt = (sim_t - prev_sim) if prev_sim is not None else self.thin_dt
-                dt = min(max(dt, 0.25 * self.thin_dt), 4.0 * self.frame_dt)
+                dt = min(max(dt, 0.25 * self.thin_dt), _STALL_S)
                 prev_sim = sim_t; prev_seq = slot["seq"]
                 hits_head, crashed, crash_speed, crash_kinds = self.ring.hits_since(hits_head)
                 trace = self.rt.feed_video_frame(
@@ -317,7 +320,7 @@ class FreeRun(_RunBase):
                 return
             prev_seq = -1
             prev_sim = None
-            next_t = time.perf_counter()
+            prev_t = None
             while not self.stop_event.is_set():
                 slot = self.ring.latest()
                 if slot is None or slot["seq"] == prev_seq:
@@ -325,8 +328,8 @@ class FreeRun(_RunBase):
                     continue
                 t_tick = time.perf_counter()
                 sim_t = float(slot["meta"][S_SIM_TIME])
-                dt = (sim_t - prev_sim) if prev_sim is not None else self.frame_dt
-                dt = min(max(dt, 0.25 * self.thin_dt), 4.0 * self.frame_dt)
+                dt = (sim_t - prev_sim) if prev_sim is not None else self.thin_dt
+                dt = min(max(dt, 0.25 * self.thin_dt), _STALL_S)
                 prev_sim = sim_t; prev_seq = slot["seq"]
                 frame = slot["retina"]
                 frame_right = None
@@ -361,13 +364,12 @@ class FreeRun(_RunBase):
                 proc = time.perf_counter() - t_tick
                 self.proc_thick_ema = (proc if self.proc_thick_ema is None
                                        else self.proc_thick_ema * 0.8 + proc * 0.2)
-                self.parvo_hz = 1.0 / max(proc, self.frame_dt)
-                # pace to frame_dt; a long recognition pass just shifts its own phase — the wheel
-                # upstairs never waits (this is chunk B's whole point)
-                next_t = max(next_t + self.frame_dt, time.perf_counter())
-                delay = next_t - time.perf_counter()
-                if delay > 0:
-                    self.stop_event.wait(delay)
+                # ⊙ ТЕМПА У ПАРВО НЕТ (09-11, Игорь: «быстрое берёт следующее, как только обработает»): миг стоит
+                #   столько, сколько стоит, и следующая свежая пара берётся сразу; руль наверху не ждёт никогда.
+                #   ⊗ Прежде парво ждал 0.18 с между мигами — при миге ~0.1 с это держало бы его на 5.5 Гц.
+                if prev_t is not None:
+                    self.parvo_hz = 1.0 / max(t_tick - prev_t, 1e-6)
+                prev_t = t_tick
         except Exception as e:
             import traceback as _tb
             self.error = f"parvo: {type(e).__name__}: {e}"   # the wheel keeps steering on held state
@@ -419,7 +421,7 @@ class FreeRun(_RunBase):
             "engine": "carla10",
             "autonomous": bool(getattr(self, "autonomous", False)),   # substrate's own ride — viewer won't auto-attach
             "wall_hz": round(1.0 / max(proc, self.thin_dt), 2) if proc else 0.0,
-            "thin_dt": self.thin_dt, "frame_dt": self.frame_dt,
+            "thin_dt": self.thin_dt,
             "parvo_hz": round(self.parvo_hz, 2),
             "thin_gap_max_ms": round(self._thin_gap_max * 1000, 1),
             "eyes": self.eyes,

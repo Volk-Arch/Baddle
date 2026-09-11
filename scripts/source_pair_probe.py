@@ -44,7 +44,7 @@ def source(engine: str) -> dict:
         return res
     rt.feed_visual_field = feed_visual_field
     kw = {"spawn": None, "carla_port": int(os.environ.get("CL_PORT", 2000))}
-    run = FreeRun(rt, frame_dt=0.18, thin_dt=0.06, eyes=True, world_kw=kw, fps=20.0)
+    run = FreeRun(rt, thin_dt=0.06, eyes=True, world_kw=kw, fps=20.0)
     rt._drive_run = run
     run.start()
     t0 = time.time()

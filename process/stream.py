@@ -9,10 +9,9 @@
 ⊙ Здесь собрано ровно то, что в ЦЕЛЕВОЙ, и в том порядке, в каком оно происходит:
 
     ① ПРИНЯТЬ КАДР   закон источника ⊕ своё движение от тела (`Body`)
-    ② ВЫБРАТЬ ВЗГЛЯД заметность глаза ⊕ удержание — саккадное поле (`process/saccade`)
-    ③ ТОНКИЙ ЛИ ТИК  взгляд повернулся меньше фовеи ⇒ смотреть заново нечего
-    ④ СДВИНУТЬ МЕСТО эгодвижение двигает карту мест, а не рисует вторую
-    ⑤ ПОСМОТРЕТЬ     `feed_visual_field` — скан фиксаций, и это уже глаз
+    ② ВЗГЛЯД МИГА    шаг мира ⊕ держать фиксацию (она едет за точкой мира) или уйти — `process/saccade`
+    ③ СДВИНУТЬ МЕСТО эгодвижение двигает карту мест, а не рисует вторую
+    ④ ПОСМОТРЕТЬ     `feed_visual_field` — ОДНА фиксация этого мига, и это уже глаз
 
 ⊗ ЧЕГО ЗДЕСЬ НЕТ И ПОЧЕМУ (каждое — вердикт, а не забывчивость):
   · ЧТЕНИЕ СТРАНИЦЫ и ПИСЬМО — чтение есть ПОВЕДЕНИЕ, а не орган зрения; переделается от обычного
@@ -39,11 +38,11 @@ from utils.swallow import swallowed
 class Stream:
     """Один живой тик. Состояния держит ровно два: тело и взгляд."""
 
-    def __init__(self, rt, n_fixations: int = 3):
+    def __init__(self, rt):
         self.rt = rt
         self.body = Body()
-        self.n_fixations = int(n_fixations)
         self._gaze = (0.5, 0.5)
+        self._extent = 0.0                # протяжённость того, на что сел держимый взгляд, рад
         self._last_fovea: dict = {}
         self._focus_point = None
         self._focus_age = 0.0
@@ -51,7 +50,6 @@ class Stream:
         self._seat_pitch_prev = None      # посадка прошлого тика — смена посадки есть свой поворот по тангажу
         self._yaw_map = 0.0               # рыскание с прошлого толстого тика — им едет карта актов
         self._frame_wide = None
-        self._gaze_at_measure = None
 
     def _intake(self, frame, depth_law, dt, frame_wide, parvo: bool):
         """① Закон источника ⊕ своё движение ОТ ТЕЛА: перегрузка, рыскание и поза глаза суть факты
@@ -93,14 +91,35 @@ class Stream:
             self._depth_law = depth_law
         return _dt, rel
 
-    def _select_gaze(self, arr, right=None, wide=None):
-        """② Заметность глаза ⊕ удержание → точка фиксации, ДОЛЕЙ КАДРА — та же единица, в какой её
-        отдаёт саккадное поле и в какой её читает фиксация."""
-        from process.saccade import saccade_field, hold_gaze, fovea_radius as _fov_r
+    def _select_gaze(self, arr, right=None, wide=None, expect=(None, 0.0)):
+        """② ВЗГЛЯД ЭТОГО МИГА → точка фиксации, ДОЛЕЙ КАДРА — та же единица, в какой её отдаёт саккадное
+        поле и в какой её читает фиксация.
+
+        ⊙⊙ МИГ МИРА — ОДНА ФИКСАЦИЯ (09-11, Игорь: «близко к человеку»). В движущемся мире всякий взгляд есть
+        новый миг: три фиксации на одном кадре смотрели в мир, застывший, пока глаз прыгал (~15 фиксаций в
+        секунду при 3…4 у человека). Здесь решается одно — держать фиксацию или уйти, физикой удержания
+        (`hold_gaze`: соперничество ⊕ усталость ⊕ релаксация). Уход сажается этим же мигом — оседанием
+        ландшафта от победителя; поправка посадки — следующими мигами: корректирующий взгляд зверя приходит
+        спустя ~0.1…0.2 с, а не на тот же застывший кадр (у скана застывшей картинки поправки идут подряд —
+        там мир и правда стоит, `saccade._land`).
+        ⊙ ДЕРЖИМАЯ ФИКСАЦИЯ ЕДЕТ ЗА ТОЧКОЙ МИРА (VOR ⊕ OKR ⊕ слежение): её направление сдвигается тем же ходом
+          мира, что везёт метки осмотра и объектные файлы (`InnerEye.shift_at`), — глаз остаётся на вещи, пока
+          тело едет. ⊗ Прежде держалась КЛЕТКА головы, и взгляд съезжал с вещи (мерено 09-11 на записи:
+          23…27% кадров «держались» в голове мимо точки мира). Разрыв мира (неожиданность ≥ 1) или уход
+          точки за кадр острой камеры — держать нечего.
+        ⊙ ТОРМОЖЕНИЕ ВОЗВРАТА ТОРМОЗИТ ВОЗВРАТ, А НЕ ИДУЩУЮ ФИКСАЦИЮ (`spare`, `InnerEye.inspected`).
+        ⊙ ОЖИДАНИЕ И МЫСЛЬ ЦЕЛЯТ ВЗГЛЯД ЗДЕСЬ (`_gaze_bias`) — после шага мира, когда файлы вещей уже доехали.
+        `expect` — (что жду, уверенность): ожидание, с которым пришёл этот миг."""
+        from adapters.eye import default_eye
+        from process.saccade import (bias_field, found_extent, gaze_frac, hold_gaze, saccade_field,
+                                     settle_landing, fovea_radius as _fov_r)
         arr = np.asarray(arr)
         sh, sw = arr.shape[0], arr.shape[1]
         rad = max(6, int(_fov_r((sh, sw), (self._depth_law or {}).get("fov_deg"))))
         rx, ry = rad / sw, rad / sh                  # орбита: фовея целиком внутри источника
+        st = getattr(self.rt, "_gaze_hold", None)
+        if st is None:
+            st = self.rt._gaze_hold = {}
         click, age = self._focus_point, float(self._focus_age or 0.0)
         if click is not None and age > 0:            # клик = саккада: взгляд держится ~1.5 с
             gx, gy = click
@@ -115,13 +134,51 @@ class Stream:
                 #   приор хода, и здесь же оно делает шаг пути. ⊗ Прежде поворот объявлялся только
                 #   скану, а шаг мира кадра уже был сделан тут без него — копия не доходила до поля.
                 self.rt._world_step(_fr, _pre, body=self.body)
-                prio = saccade_field(arr, sight=_pre, field=self.rt._inner_field())
-                st = getattr(self.rt, "_gaze_hold", None)
-                if st is None:
-                    st = self.rt._gaze_hold = {}
-                gx, gy = hold_gaze(prio, st, arr.shape[:2],
-                                   float(getattr(_pre, "half", 0.0) or 0.0) * 2.0 * 180.0 / np.pi
-                                   or 90.0, _pre)
+                fld = self.rt._inner_field()
+                d0 = st.get("dir")
+                if d0 is not None and float(self.rt._inner_world["surprise"]) < 1.0:
+                    s = fld.shift_at([d0])[0]
+                    d0 = st["dir"] = (float(d0[0] + s[0]), float(d0[1] + s[1]))
+                    rr, ss = fld._cells([d0])
+                    st["cell"] = (int(rr[0]), int(ss[0]))
+                else:
+                    d0 = st["dir"] = st["cell"] = st["land"] = st["well"] = None
+                    st["n"], st["extent"] = 0.0, 0.0
+                prio = saccade_field(arr, sight=_pre, field=fld, spare=d0)
+                bias = self.rt._gaze_bias(arr, *expect)
+                # ⊗ Поле источника бралось `getattr(_pre, "half", 0.0) … or 90.0` — у взгляда такого имени нет,
+                #   и это всегда было 90; поле объявляет разложение кадра (`Frames.fov`).
+                if bias is not None:
+                    prio = bias_field(prio, bias, arr.shape[:2], _fr.fov, _pre)
+                held = st.get("cell")
+                hold_gaze(prio, st, arr.shape[:2], _fr.fov, _pre)
+                eye = default_eye()
+                if d0 is None or st["cell"] != held:
+                    # УХОД — саккада садится оседанием ландшафта от победителя, в масштабе его клетки
+                    r, sp = st["cell"]
+                    x, y, sig0 = settle_landing(prio, (float(_pre.ecc[r] * np.cos(_pre.alpha[sp])),
+                                                       float(_pre.ecc[r] * np.sin(_pre.alpha[sp]))),
+                                                _pre.ecc, _pre.alpha, _pre.edge)
+                    st["dir"] = (float(_pre.gaze[0]) + x, float(_pre.gaze[1]) + y)
+                    st["land"], st["k"], st["extent"] = sig0, 0, 0.0
+                if st.get("land"):
+                    # ПОПРАВКА ПОСАДКИ — корректирующий взгляд этого мига: взгляд с места, где глаз стоит,
+                    # оседает в масштабе ЗАПУСКА; поправка меньше своей фовеи — посадка кончилась (тоньше глаз
+                    # не правит). Протяжённость найденного мерится по нему же (`found_extent`).
+                    s_land = eye.look(_fr, gaze=st["dir"])
+                    p_land = saccade_field(arr, sight=s_land)
+                    ox, oy, _ = settle_landing(p_land, (0.0, 0.0), s_land.ecc, s_land.alpha, s_land.edge,
+                                               kernel=st["land"])
+                    st["extent"] = found_extent(p_land, (0.0, 0.0), s_land.ecc, s_land.alpha, s_land.edge,
+                                                st["land"])
+                    if (st["k"] and float(np.hypot(ox, oy)) < float(eye.thf)) or st["k"] >= 8:
+                        st["land"] = None                   # учёт сходимости, не физика
+                    else:
+                        st["dir"] = (st["dir"][0] + ox, st["dir"][1] + oy)
+                        st["k"] += 1
+                rr, ss = fld._cells([st["dir"]])
+                st["cell"] = (int(rr[0]), int(ss[0]))
+                gx, gy = gaze_frac(st["dir"], arr.shape[:2], _fr.fov)
             except Exception:
                 swallowed()
                 gx, gy = 0.5, 0.5
@@ -132,7 +189,12 @@ class Stream:
             gx, gy = float(np.random.uniform(rx, 1.0 - rx)), float(np.random.uniform(ry, 1.0 - ry))
         elif _pose == "0":
             gx, gy = 0.5, 0.5
-        gx, gy = float(np.clip(gx, rx, 1.0 - rx)), float(np.clip(gy, ry, 1.0 - ry))
+        cx, cy = float(np.clip(gx, rx, 1.0 - rx)), float(np.clip(gy, ry, 1.0 - ry))
+        if (cx, cy) != (float(gx), float(gy)):       # точка ушла за кадр острой камеры — держать её нечем
+            st["dir"] = st["cell"] = st["land"] = st["well"] = None
+            st["n"], st["extent"] = 0.0, 0.0
+        gx, gy = cx, cy
+        self._extent = float(st.get("extent") or 0.0)
         self._gaze = (gx, gy)                        # ⚠ ДОЛЯ КАДРА, не угол
         self._last_fovea = {"cx": round(gx, 3), "cy": round(gy, 3), "r": round(rad / min(sh, sw), 3)}
         return gx, gy, sh, sw
@@ -159,7 +221,6 @@ class Stream:
                    parvo: bool = False, frame_wide=None) -> dict:
         """ОДИН ТИК → {scene, focus, thin, fixations, spatial} — ровно те ключи, у которых есть живые
         читатели: перепись 08-28 нашла, что ВОСЕМЬ прежних ключей следа не читал никто."""
-        from process.saccade import fovea_radius as _fov_r2
         self._intake(frame, depth_law, dt, frame_wide, parvo)
         # ⊙ ЕСЛИ ПЕРЦЕПЦИЮ ДЕРЖИТ ПАРВО-ПОТОК (живой мир с парой), тонкий тик ГЛАЗА НЕ ТРОГАЕТ ВОВСЕ — он
         #   тело и руль. ⊗ Скан отсюда снят 09-02 (моно-кадр, два потока по одним органам), а выбор взгляда с
@@ -170,15 +231,15 @@ class Stream:
         if not parvo and getattr(self.rt, "_parvo_owns_scan", False):
             return {"thin": True}
         arr = np.asarray(frame)
-        gx, gy, H, W = self._select_gaze(arr, frame_right, self._frame_wide)
-
-        # ③ ⚠ У УСЛОВИЯ ОСТАЛАСЬ ОДНА ПОЛОВИНА: вторая жила медианой оптического потока в снесённом
-        #   поле движения, и роадмап и без того говорит, что бюджета у тонкого хода нет.
-        _at = self._gaze_at_measure
-        _turn = max(abs(gx - _at[0]), abs(gy - _at[1])) if _at is not None else float("inf")
-        if _turn < float(_fov_r2((H, W), (self._depth_law or {}).get("fov_deg"))) / max(min(H, W), 1):
-            return {"thin": True}
-        self._gaze_at_measure = self._gaze
+        # ⊙ ЧТО ВПЕРЕДИ — ожидание, с которым пришёл этот миг: им целятся и взгляд (`_select_gaze`), и
+        #   фиксация (`feed_visual_field`); общее ядро читается до шага мира — это ожидание прошлого мига.
+        ahead = self.rt.what_is_ahead(steps=1)
+        expected, conf = ahead.get("expect"), float(ahead.get("confidence") or 0.0)
+        self.rt._ahead_expect = (expected, conf)
+        gx, gy, H, W = self._select_gaze(arr, frame_right, self._frame_wide, (expected, conf))
+        # ⊗ «ТОНКИЙ ТИК» (взгляд повернулся меньше фовеи ⇒ смотреть заново нечего) снят 09-11: в движущемся
+        #   мире фиксация, что стоит, видит вещь в новый миг — фовея едет за ней, и вид вещи копится кадрами;
+        #   прежде такой кадр не смотрел вовсе (на записи 31…44% кадров проходили без фиксации).
 
         # ④ эгодвижение двигает КАРТУ МЕСТ, а не рисует вторую
         # ⊙ И ДВИГАЕТ ЕЁ СВОИМ УГЛОМ. Прежде поворот переводился в ПИКСЕЛИ острого кадра
@@ -198,18 +259,19 @@ class Stream:
             swallowed()
 
         # ⑤ дальше всё делает ГЛАЗ
-        ahead = self.rt.what_is_ahead(steps=1)
-        expected, conf = ahead.get("expect"), float(ahead.get("confidence") or 0.0)
-        self.rt._ahead_expect = (expected, conf)
         # ⊙ ЭФФЕРЕНТНАЯ КОПИЯ — В ПОЛЕ (09-09): собственный поворот (интеграл рыскания ⊕ смена
         #   посадки по тангажу) входит ПРИОРОМ чтения хода мира (`InnerEye.motion`), а невязка «ждал X,
         #   мир повернулся на Y» уходит наверх как `act_residual`. Знак: поворот головы вправо есть
         #   сдвиг содержимого влево — мерено на записи по позе тела. С 09-10 копию несёт само тело
         #   (накопители каналов), и шаг мира берёт её там, где делается, — в `_select_gaze`.
-        res = self.rt.feed_visual_field(arr, n_fixations=self.n_fixations,
+        res = self.rt.feed_visual_field(arr, n_fixations=1,
                                         frame_right=frame_right, frame_wide=self._frame_wide,
                                         expect=expected, mu=conf, gaze=self._gaze_frac(),
-                                        body=self.body)
+                                        body=self.body, extent=self._extent)
+        # ⊙ ФАЙЛ ВЕЩИ, НА КОТОРОЙ ГЛАЗ СТОИТ, ДЕРЖИТ ВНИМАНИЕ: следующий шаг мира его не гасит
+        #   (`ThingField.step(attended=…)`), пока фиксация едет за ней
+        _k = str(res.get("thing") or "")
+        self.rt._gaze_hold["well"] = int(_k[1:]) if (_k[:1] == "t" and _k[1:].isdigit()) else None
         fixations = res.get("fixations", [])
         return {"scene": res.get("scene", []), "focus": self._focus(fixations, expected),
                 "thin": False, "fixations": fixations, "spatial": res.get("spatial", []),

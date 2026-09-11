@@ -46,7 +46,7 @@ def gaze_frac(rad, shape, fov_deg: float = 90.0):
 
 
 def saccade_field(frame: np.ndarray, sight: "object | None" = None,
-                  field: "object | None" = None) -> np.ndarray:
+                  field: "object | None" = None, spare=None) -> np.ndarray:
     """ЛАНДШАФТ САККАДНОГО ПОЛЯ — (RINGS, SPOKES), В КЛЕТКАХ САМОЙ СЕТЧАТКИ.
 
     ⭐⭐⭐⭐⭐ ЛАНДШАФТ ЕСТЬ ОСТАТОК: «ГДЕ МИР НЕ СОШЁЛСЯ С ТЕМ, ЧТО Я ЖДАЛ». Стоячее поле
@@ -75,14 +75,16 @@ def saccade_field(frame: np.ndarray, sight: "object | None" = None,
     ⊙ Взгляд сюда ПРИНОСЯТ (`sight` — уже снятый взгляд этого кадра), а не выводят заново.
     ⭐⭐⭐⭐ ЛАНДШАФТ БЕЗРАЗМЕРЕН СВОЕЙ ЖЕ ЭНЕРГИЕЙ, А НЕ СВОИМ РАЗМАХОМ: нормировка размахом
     выбрасывала «сколько мира ещё не объяснено» и была скрытой подстройкой усиления на каждый кадр.
-    Остаток и энергия суть одно и то же в модулях мод, их отношение есть ДОЛЯ необъяснённого."""
+    Остаток и энергия суть одно и то же в модулях мод, их отношение есть ДОЛЯ необъяснённого.
+    `spare` — направление фиксации, которая ИДЁТ (система головы, рад): её собственные метки осмотра её
+    не тормозят (`InnerEye.inspected`)."""
     from adapters.eye import default_eye
     a = np.asarray(frame)
     if a.ndim < 2:
         return np.zeros((1, 1))
     s_now = sight if sight is not None else default_eye().look(a)
     if field is not None and getattr(field, "n", 0):
-        return np.asarray(field.landscape(s_now), dtype=float)
+        return np.asarray(field.landscape(s_now, spare=spare), dtype=float)
     z = np.asarray(s_now.z)
     seen = np.asarray(s_now.seen, dtype=bool)
     sal = np.where(seen, np.abs(z).sum(axis=2), 0.0)               # чего глаз не видит — не манит
@@ -134,6 +136,50 @@ def settle_landing(prio: np.ndarray, start, ecc, alpha, edge, kernel: "float | N
         if moved < 0.1 * sig:
             break
     return float(p[0]), float(p[1]), float(sig0 if sig0 is not None else 0.0)
+
+
+def found_extent(prio: np.ndarray, at, ecc, alpha, edge, sig: float) -> float:
+    """ПРОТЯЖЁННОСТЬ НАЙДЕННОГО — среднеквадратичный радиус ландшафта вокруг точки `at` (рад, в системе
+    того взгляда, чей ландшафт) в окне шириной `sig` (масштаб запуска); мера — якобиан сетки. Ноль — нечего
+    мерить.
+    ⚠ МЕРЕНО 09-06 НА ШУМОВОЙ ФАКТУРЕ: размах равен √2·окна у ВСЕХ прибытий (буква 1.36, фактура 1.65) — это
+      размах РАВНОМЕРНОГО поля под гауссом, мера окна, а не вещи: на шуме энергия везде одинаково высока, и
+      буква не компактнее фона. Мера вещи спрашивается у мира с поверхностями и дальностью (запись)."""
+    ecc = np.asarray(ecc, dtype=float)
+    alpha = np.asarray(alpha, dtype=float)
+    edge = np.asarray(edge, dtype=float)
+    if sig <= 0.0:
+        return 0.0
+    cx = ecc[:, None] * np.cos(alpha)[None, :]
+    cy = ecc[:, None] * np.sin(alpha)[None, :]
+    area = (np.diff(edge) * ecc * (2.0 * np.pi / len(alpha)))[:, None] * np.ones((1, len(alpha)))
+    r2 = (cx - float(at[0])) ** 2 + (cy - float(at[1])) ** 2
+    w = np.clip(np.asarray(prio, dtype=float), 0.0, None) * area * np.exp(-r2 / (2.0 * sig * sig))
+    t = float(w.sum())
+    return float(np.sqrt((w * r2).sum() / t)) if t > 1e-12 else 0.0
+
+
+def bias_field(prio: np.ndarray, bias, shape, fov_deg: float = 90.0, sight=None) -> np.ndarray:
+    """ТЯГА ОЖИДАНИЯ НА ЛАНДШАФТЕ: `bias` = (x, y долей кадра, сила) — тянется та клетка, чьё НАПРАВЛЕНИЕ
+    (взгляд `sight` ⊕ смещение клетки) ближе к названной точке, шириной 0.3 кадра; заметность умножается
+    сверху, и громкая неожиданность берёт своё.
+    ⊗ В скане тяга второй и следующих фиксаций мерилась от СМЕЩЕНИЯ клетки, а не от её направления — взгляд
+      фиксации не прибавлялся, и после первой саккады тянулась не та клетка (найдено 09-11); у первой
+      (прямой взгляд, взгляд ноль) смещение и направление совпадают."""
+    from adapters.eye import default_eye, focal_px
+    bx, by, bstr = float(bias[0]), float(bias[1]), max(0.0, float(bias[2]))
+    if bstr <= 0.0:
+        return prio
+    eye = default_eye()
+    ecc = np.asarray(sight.ecc if sight is not None else eye.ecc_of(), dtype=float)
+    al = np.asarray(sight.alpha if sight is not None else eye._alpha, dtype=float)
+    g0 = sight.gaze if sight is not None else (0.0, 0.0)
+    h, w = int(shape[0]), int(shape[1])
+    f = focal_px(float(fov_deg), w)
+    gx = 0.5 + f * np.tan(float(g0[0]) + ecc[:, None] * np.cos(al)[None, :]) / w
+    gy = 0.5 - f * np.tan(float(g0[1]) + ecc[:, None] * np.sin(al)[None, :]) / h
+    d2 = (gx - bx) ** 2 + (gy - by) ** 2
+    return prio * (1.0 + bstr * np.exp(-d2 / (2.0 * 0.3 ** 2)))
 
 
 def fovea_radius(shape, fov_deg: "float | None" = None) -> float:
@@ -199,16 +245,10 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
     from adapters.eye import focal_px as _fpx
     _focal = _fpx(_fov, W)
     prio = saccade_field(a, sight, field=field) if _chooses else None
-    ph, pw = (prio.shape[0], prio.shape[1]) if prio is not None else (H, W)
     if bias is not None and prio is not None:
         # ⊙ ТЯГА ОЖИДАНИЯ ПРИХОДИТ ДОЛЕЙ КАДРА, А ЛАНДШАФТ ТЕПЕРЬ В КЛЕТКАХ ⇒ тянется та клетка,
         #   чьё НАПРАВЛЕНИЕ ближе к названному, и ширина тяги — в клетках, а не в пикселях.
-        bx, by, bstr = float(bias[0]), float(bias[1]), max(0.0, float(bias[2]))
-        if bstr > 0.0:
-            _cells = np.array([[gaze_of_cell(r, sp, a.shape[:2], _fov, sight)
-                                for sp in range(pw)] for r in range(ph)], dtype=float)
-            d2 = ((_cells[:, :, 0] - bx) ** 2 + (_cells[:, :, 1] - by) ** 2)
-            prio = prio * (1.0 + bstr * np.exp(-d2 / (2.0 * 0.3 ** 2)))
+        prio = bias_field(prio, bias, a.shape[:2], _fov, sight)
     # ⭐⭐⭐⭐⭐ СКАН ИДЁТ ОТ ТЕКУЩЕГО ВЗГЛЯДА, А НЕ ПО КАРТЕ, СНЯТОЙ ОДИН РАЗ. Ландшафт есть
     # ОСТАТОК стоячего поля ПРИ ЭТОМ ВЗГЛЯДЕ: глаз видит оттуда, где стои́т, и следующая саккада
     # есть ОТНОСИТЕЛЬНОЕ движение, а не адрес на карте. Поле при этом стои́т на голове и читается
@@ -265,23 +305,12 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
             if k and float(np.hypot(ox, oy)) < float(_eye.thf):   # цель уже в фовее — тоньше глаз не правит
                 break
             g_new = (g_new[0] + ox, g_new[1] + oy)
-        # ⊙ ПРОТЯЖЁННОСТЬ НАЙДЕННОГО — размах энергии в окне запуска, как глаз видит его с посадки:
-        #   среднеквадратичный радиус ландшафта (мера — якобиан сетки). Ноль — у унаследованного взгляда.
-        # ⚠ МЕРЕНО 09-06 НА ШУМОВОЙ ФАКТУРЕ: размах равен √2·окна у ВСЕХ прибытий (буква 1.36, фактура
-        #   1.65) — это размах РАВНОМЕРНОГО поля под гауссом, мера окна, а не вещи: на шуме энергия везде
-        #   одинаково высока, и буква не компактнее фона. Один файл на вещь за 64 кадра (вместо расщепления)
-        #   купился полосой связи в √2 шире клетки запуска, а не измерением вещи. Мера вещи спрашивается у
-        #   мира с поверхностями и дальностью (запись), не у плоского шума.
+        # ⊙ ПРОТЯЖЁННОСТЬ НАЙДЕННОГО — размах энергии в окне запуска, как глаз видит его с посадки
+        #   (`found_extent`); ноль — у унаследованного взгляда. Один файл на вещь за 64 кадра (вместо
+        #   расщепления) купился полосой связи в √2 шире клетки запуска, а не измерением вещи.
         _scale[0], _scale[1] = 0.0, float(sig0)
         if _prio is not None:
-            _cx = _ecc[:, None] * np.cos(_alp)[None, :]
-            _cy = _ecc[:, None] * np.sin(_alp)[None, :]
-            _area = (np.diff(_edg) * _ecc * (2.0 * np.pi / len(_alp)))[:, None] * np.ones((1, len(_alp)))
-            _r2 = _cx ** 2 + _cy ** 2
-            _w = np.clip(np.asarray(_prio, dtype=float), 0.0, None) * _area * np.exp(-_r2 / (2.0 * sig0 * sig0))
-            _t = float(_w.sum())
-            if _t > 1e-12:
-                _scale[0] = float(np.sqrt((_w * _r2).sum() / _t))
+            _scale[0] = found_extent(_prio, (0.0, 0.0), _ecc, _alp, _edg, sig0)
         return g_new
 
     _scale = [0.0, 0.0]                      # [размах найденного, масштаб запуска] текущей фиксации (0 — унаследованный взгляд)
@@ -325,12 +354,8 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
         #   сеткой, и максимум остатка даёт направление ОТНОСИТЕЛЬНО него.
         s_here = _eye.look(frames_obj, gaze=g_rad)
         prio = saccade_field(a, sight=s_here, field=field)
-        if bias is not None and float(bias[2]) > 0.0:
-            bx, by, bstr = float(bias[0]), float(bias[1]), float(bias[2])
-            _cx = np.array([[gaze_frac(_cell_rad(r, sp), a.shape[:2], _fov)
-                             for sp in range(prio.shape[1])] for r in range(prio.shape[0])])
-            d2 = ((_cx[:, :, 0] - bx) ** 2 + (_cx[:, :, 1] - by) ** 2)
-            prio = prio * (1.0 + bstr * np.exp(-d2 / (2.0 * 0.3 ** 2)))
+        if bias is not None:
+            prio = bias_field(prio, bias, a.shape[:2], _fov, s_here)
         if not np.any(prio > 0):
             break
         # ⭐⭐⭐⭐⭐ ПРАВИЛА ОСТАНОВКИ НЕ БЫВАЕТ — БЫВАЕТ ПРАВИЛО УХОДА, и оно уже здесь.

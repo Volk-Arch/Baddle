@@ -43,7 +43,7 @@ def main():
     from core.belief_core import BeliefCore
 
     rt = Runtime(auto_load=False)
-    run = FreeRun(rt, frame_dt=0.18, thin_dt=0.06,
+    run = FreeRun(rt, thin_dt=0.06,
                   world_kw={"engine": "carla10", "carla_port": 2000, "spawn": None},
                   fps=20.0)
     rt._drive_run = run

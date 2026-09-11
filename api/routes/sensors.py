@@ -568,7 +568,8 @@ def api_sensor_radio_upload():
 @bp.route("/api/sim/drive/start", methods=["POST"])
 def api_sim_drive_start():
     """Start the drive session. Body (all optional): {source: "camera"|"record", duration_s: float,
-    frame_dt: float=0.18, thin_dt: float=0.06, eyes: bool=true, fps: float=20 (the live world), spawn,
+    frame_dt: float=0.18 (the record's and the camera's pace; the live world's parvo has none), thin_dt: float=0.06,
+    eyes: bool=true, fps: float=20 (the live world), spawn,
     carla_port, restart: bool}. The live world is CARLA (needs CarlaUnreal.exe on its port): the body's two
     eyes, its IMU and contact — no depth and no labels from the world. One session at a time; restart=true
     replaces a running one. NOTE: stop the browser's own video stream first — both feed the SAME stream."""
@@ -610,7 +611,6 @@ def api_sim_drive_start():
     from process.drive_runner import FreeRun
     run = FreeRun(
         rt,
-        frame_dt=float(data.get("frame_dt", 0.18) or 0.18),
         thin_dt=float(_thin or 0.06),
         duration_s=data.get("duration_s"),
         eyes=bool(data.get("eyes", True)),

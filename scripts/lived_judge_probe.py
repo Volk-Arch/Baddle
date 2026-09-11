@@ -142,7 +142,7 @@ def live(condition: str) -> dict:
         return tr
     rt.feed_video_frame = feed_video_frame
 
-    run = FreeRun(rt, frame_dt=0.18, thin_dt=0.06, eyes=True,
+    run = FreeRun(rt, thin_dt=0.06, eyes=True,
                   world_kw={"engine": "carla10", "carla_port": PORT, "spawn": None},
                   fps=20.0)
     _lat, _latr = run.ring.latest, run.ring.latest_right

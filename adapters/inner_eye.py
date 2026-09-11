@@ -429,25 +429,34 @@ class InnerEye:
         ring, spoke = self._cells(a)
         return np.asarray(self._mu0, dtype=float)[ring, spoke]
 
-    def inspected(self, sight) -> np.ndarray:
+    def inspected(self, sight, spare=None) -> np.ndarray:
         """(RINGS, SPOKES) — доля направления каждой клетки ЭТОГО взгляда, уже накрытая осмотром:
         след акта на всём, что легло в его ФОВЕАЛЬНУЮ ПОЛОСУ (`_BAND_EDGES`, 1.44° — та же граница,
         по которой глаз делит слот на полосы и по которой дом считает возврат), и ничего вне её;
         сумма по актам, зажатая единицей. Ни ширины, ни колокола: полоса есть разметка самой сетчатки.
         ⊗ Две другие формы мерены 09-03 (`field_carry_probe` ⓒ, возвраты у всех трёх 0): гаусс шириной
           полосы — в вещь 57%, голос 53%; профиль разрешения `σ_фовеи/σ(расстояние)` — 22% и 20%:
-          его хвост (0.1 на 6°, по пяти актам уже 0.5) гасит всё вокруг, и взгляд бежит на фактуру."""
+          его хвост (0.1 на 6°, по пяти актам уже 0.5) гасит всё вокруг, и взгляд бежит на фактуру.
+        `spare` — направление фиксации, которая ИДЁТ (система головы, рад): торможение возврата тормозит
+        ВОЗВРАТ, а не взгляд, который ещё стоит, — метки в фовеальной полосе вокруг него не в счёт. У зверя
+        торможение встаёт после ухода внимания, а до того место облегчено (Posner). На застывшем кадре скан
+        уходит с фиксации тем же мигом, и `spare` ему не нужен; в потоке фиксация стоит кадрами, и метка,
+        гасившая свою же фиксацию, сбрасывала взгляд с вещи на следующем кадре."""
         if not self.acts:
             return np.zeros(self.V.shape[:2], dtype=np.float32)
+        a = np.asarray(self.acts, dtype=float)
+        if spare is not None:
+            a = a[np.hypot(a[:, 0] - float(spare[0]), a[:, 1] - float(spare[1])) > self._fovea]
+            if a.shape[0] == 0:
+                return np.zeros(self.V.shape[:2], dtype=np.float32)
         gx, gy = float(sight.gaze[0]), float(sight.gaze[1])
         cx = gx + self._ecc[:, None] * np.cos(self._alpha)[None, :]
         cy = gy + self._ecc[:, None] * np.sin(self._alpha)[None, :]
-        a = np.asarray(self.acts, dtype=float)
         d = np.hypot(cx[..., None] - a[None, None, :, 0], cy[..., None] - a[None, None, :, 1])
         f = (a[None, None, :, 2] * (d <= self._fovea)).sum(axis=2)
         return np.minimum(f, 1.0).astype(np.float32)
 
-    def landscape(self, sight) -> np.ndarray:
+    def landscape(self, sight, spare=None) -> np.ndarray:
         """ЛАНДШАФТ САККАДЫ ПРИ ЭТОМ ВЗГЛЯДЕ — что манит фовею: чего поле здесь НЕ ОБЪЯСНИЛО (остаток)
         ⊕ что фовея здесь ДОСМОТРИТ (энергия клетки в доле разрешения, которого ей до фовеи не
         хватает), — без ОСМОТРЕННОГО. Безразмерно энергией вида. Прямому взгляду, которым только что
@@ -470,7 +479,7 @@ class InnerEye:
         e = float(np.abs(z).sum(axis=2)[seen].mean()) if seen.any() else 0.0
         if e <= 1e-12:
             return np.zeros_like(sal)
-        return (sal / e) * (1.0 - self.inspected(sight))
+        return (sal / e) * (1.0 - self.inspected(sight, spare))
 
     def reset(self) -> None:
         self.V[...] = 0

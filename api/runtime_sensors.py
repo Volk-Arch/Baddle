@@ -353,7 +353,9 @@ class SensorsMixin:
         self._frame_memorable = self._world_event
         t = getattr(self, "_things", None)                      # объектные файлы едут с миром и гаснут его остатком
         if t is not None:
-            t.step(self._inner_field().shift_at, self._inner_field().unexplained_at)
+            # ⊙ …кроме того, за которым весь шаг следил взгляд потока (`Stream._select_gaze` держит его яму)
+            t.step(self._inner_field().shift_at, self._inner_field().unexplained_at,
+                   attended=(getattr(self, "_gaze_hold", None) or {}).get("well"))
         return self._inner_world
 
     def _visual_features(self, image, gaze=(0.0, 0.0), right=None, wide=None) -> dict:
@@ -1221,6 +1223,33 @@ class SensorsMixin:
         #                                                что переживает повторную встречу
         return " · ".join([t for t, _ in placed] + [t for t, _ in unplaced])
 
+    def _gaze_bias(self, arr, expect=None, mu: float = 0.0) -> "tuple | None":
+        """ТЯГА ВЗГЛЯДА СВЕРХУ — (x, y долей кадра, сила) или None; прикладывает её `saccade.bias_field`.
+        ОЖИДАНИЕ ЦЕЛИТ ГЛАЗ: если у вещи, которую жду увидеть следующей, есть место на карте, фовею тянет туда
+        ещё до скана («жду машину → смотрю, где машины бывают» — contextual guidance); не названо ничего —
+        целит МЕСТО (`_ahead_gaze`), нет и его — МЫСЛЬ (`_held_gaze`: держимая вещь с живым файлом).
+        Заметность умножается сверху, и громкая неожиданность берёт своё. Зовут двое: поток, выбирающий
+        взгляд миг за мигом (`Stream._select_gaze`), и скан застывшего кадра (`feed_visual_field`)."""
+        exp = (expect or "").strip() or None
+        mu = max(0.0, float(mu))
+        bias = None
+        if exp is not None and mu > 0.0:
+            try:
+                w = self._spatial.where(exp)
+                if w is not None:
+                    # ⊙ АКТ ЖИВЁТ В РАДИАНАХ, А ЛАНДШАФТ СРАВНИВАЕТ ДОЛИ КАДРА — перевод берётся
+                    #   ТЕМ ЖЕ законом, каким саккада делает долю из направления клетки.
+                    from process.saccade import gaze_frac as _gfr
+                    _b = _gfr(w, arr.shape[:2])
+                    bias = (_b[0], _b[1], mu)
+            except Exception:
+                bias = None
+        if bias is None:
+            bias = self._ahead_gaze(arr)     # nothing named to look for → let the PLACE aim the eye
+        if bias is None:
+            bias = self._held_gaze(arr)      # …or let the THOUGHT aim it: a held thing with a known act
+        return bias
+
     def _held_gaze(self, frame) -> "tuple | None":
         """МЫШЛЕНИЕ ЦЕЛИТ ГЛАЗ (Игорь 09-09, шестерёнка обратно): вещь, которую сейчас ДЕРЖИТ общее ядро
         («что в голове» — окно веры, по весу удержания), тянет фовею туда, где её ОБЪЕКТНЫЙ ФАЙЛ стои́т
@@ -1624,7 +1653,7 @@ class SensorsMixin:
                           frame_wide: "np.ndarray | None" = None,
                           gaze: "tuple[float, float] | None" = None,
                           turn: "tuple[float, float] | None" = None,
-                          body=None) -> dict:
+                          body=None, extent: float = 0.0) -> dict:
         """The eye SCANS a scene — saccades the fovea across it and feeds each fixation through
         feed_image (perceive + recognise + close the loop). A whole frame drowns the object in
         background (real video: cat/dog ~68%); the fovea ON the object resolves it (~85%). The
@@ -1644,7 +1673,9 @@ class SensorsMixin:
         эфферентная копия входит приором шага мира (`_world_step`), не выключателем.
         `body` — тело с его одометрией (`process.body.Body`): его каналы — тот же поворот, когда он не
         объявлен; шаг мира читает его ход и двигает его (`_world_step`); его положение — файл места
-        (`see_place`)."""
+        (`see_place`).
+        `extent` — протяжённость того, на что сел взгляд (рад), когда взгляд выбрал и посадил сам зовущий
+        (поток — `Stream._select_gaze`): скан тогда не садится, и мерить её ему нечем."""
         import numpy as _np
         from process.saccade import saccade
         arr = _np.asarray(frame)
@@ -1678,25 +1709,9 @@ class SensorsMixin:
                 return None, 0.0, self._visual_features(frame, gaze, frame_right, frame_wide)
             except Exception:
                 return None, 0.0, None
-        # The expectation AIMS THE GAZE: if the thing I expect to see next has a place on the map,
-        # the fovea is pulled there before the frame is even scanned («жду машину → смотрю, где машины
-        # бывают» — contextual guidance). Salience still multiplies through, so a loud surprise wins.
-        bias = None
-        if exp is not None and mu > 0.0:
-            try:
-                w = self._spatial.where(exp)
-                if w is not None:
-                    # ⊙ АКТ ЖИВЁТ В РАДИАНАХ, А ЛАНДШАФТ СРАВНИВАЕТ ДОЛИ КАДРА — перевод берётся
-                    #   ТЕМ ЖЕ законом, каким саккада делает долю из направления клетки.
-                    from process.saccade import gaze_frac as _gfr
-                    _b = _gfr(w, arr.shape[:2])
-                    bias = (_b[0], _b[1], mu)
-            except Exception:
-                bias = None
-        if bias is None:
-            bias = self._ahead_gaze(arr)     # nothing named to look for → let the PLACE aim the eye
-        if bias is None:
-            bias = self._held_gaze(arr)      # …or let the THOUGHT aim it: a held thing with a known act
+        # ⊙ ТЯГА СВЕРХУ НУЖНА ТОЛЬКО ТОМУ, КТО ВЫБИРАЕТ: взгляд, выбранный зовущим (поток — `Stream._select_gaze`),
+        #   уже притянут там, после шага мира.
+        bias = self._gaze_bias(arr, exp, mu) if (gaze is None or int(n_fixations) > 1) else None
         # ⊙⊙⊙⊙ ОДНА ФОВЕЯ, И ОНА СТОИТ (Игорь 07-29: «почему у нас 3 фовеа, когда нужна одна» ·
         # «почему фовеа такая большая, у человека не так»). Глаз ставил ТРИ (в тракте вождения
         # ЧЕТЫРЕ) острова высокой остроты за ОДИН тик — это не глаз, а три глаза: у человека фовеа
@@ -1710,13 +1725,11 @@ class SensorsMixin:
         _hold = getattr(self, "_gaze_hold", None)
         if _hold is None:
             _hold = self._gaze_hold = {}
-        # ⭐ ВЗГЛЯД, УЖЕ ВЫБРАННЫЙ НА ЭТОМ КАДРЕ, ПРИНИМАЕТСЯ, А НЕ ВЫБИРАЕТСЯ ЗАНОВО. Ездовой тик
-        # ставит фовею до того, как позвать этот вход, и второй выбор дал бы ВТОРУЮ фовею на том же
-        # кадре (мерено: `hold_gaze` 4.2 вызова за тик при двух состояниях). Держатель теперь один
-        # и общий, поэтому принятый взгляд в него же и записывается — иначе `see_object` и мозаика
-        # прочитали бы прошлое положение глаза.
-        if gaze is not None:
-            _hold["gaze"] = (float(gaze[0]), float(gaze[1]))
+        # ⭐ ВЗГЛЯД, УЖЕ ВЫБРАННЫЙ НА ЭТОМ КАДРЕ, ПРИНИМАЕТСЯ, А НЕ ВЫБИРАЕТСЯ ЗАНОВО. Поток ставит
+        # фовею до того, как позвать этот вход, и второй выбор дал бы ВТОРУЮ фовею на том же
+        # кадре (мерено: `hold_gaze` 4.2 вызова за тик при двух состояниях). ⊗ Принятый взгляд писался
+        # и в держатель (`_hold["gaze"]`) — для `see_object` и мозаики; их нет, и читателя у записи тоже
+        # (снята 09-11).
         # ⊙ ОДИН ПРЯМОЙ ВЗГЛЯД НА КАДР, И ЕГО ЧИТАЮТ ОБА: саккадное поле берёт его энергию как свой
         # ландшафт, сведение берёт его же как ПРЕДСАККАДНУЮ ПЕРИФЕРИЮ. Прошлый взгляд держится
         # рядом — биение во времени и есть движение, второго органа для него не нужно.
@@ -1814,9 +1827,12 @@ class SensorsMixin:
         #   по ней читается на уровне случайного; с `hold` прибытие и есть нулевая). Мерено 09-06 на
         #   карточках: с унаследованным взглядом в голосе 45…52%, без него — см. `whole_view_probe`.
         _views = [(f.get("features") or {}).get("envelope") for f in fixations[_arr:]]
+        _ext = 0.0
+        if fixations:
+            _ext = (float(extent) if (gaze is not None and _arr == 0)
+                    else float(fixations[_arr].get("scale") or 0.0))
         _laid = self.see_thing([v for v in _views if v is not None], label=label,
-                               at=(tuple(fixations[_arr]["act"]) if fixations else None),
-                               extent=(float(fixations[_arr].get("scale") or 0.0) if fixations else 0.0))
+                               at=(tuple(fixations[_arr]["act"]) if fixations else None), extent=_ext)
         for _n in (_laid.get("names") or []):
             if _n and _n not in scene:
                 scene.append(_n)
@@ -1865,6 +1881,7 @@ class SensorsMixin:
                 "paired": bool(getattr(_pre_sight, "paired", False)),
                 "world": _world,         # прожитое КАДРА: шаг мира прямым взглядом — им судится акт (②)
                 "place": place,          # WHICH place this frame is — «я это видел», or a view just laid
+                "thing": _laid.get("key"),   # яма, в которую лёг осмотр (`t{n}`) — её файл держит взгляд потока
                 "fixations": [{"pos": f["pos"], "act": f["act"], "concept": f["concept"],
                                "scale": f.get("scale"), "launch": f.get("launch"),   # размах найденного · окно запуска, рад
                                "score": round(f["score"], 3),
