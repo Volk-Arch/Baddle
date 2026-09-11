@@ -313,9 +313,17 @@ def host_main(shm_name: str, cfg: dict) -> None:
         # которой не хватало телу, чтобы почувствовать разгон и торможение. Датчик стоя́л на машине,
         # слушал и отдавал всё; из шести чисел брались три, а до субстрата не доходило НИ ОДНО:
         # у `imu_latest` было ровно два потребителя — порог тряски и строка в CSV. Мерено 08-25.
-        imu.listen(lambda m: imu_latest.update(
-            ax=float(m.accelerometer.x),
-            az=float(m.accelerometer.z), ay=float(m.accelerometer.y), gz=float(m.gyroscope.z)))
+        # ⊗ РЫВОК ПОСАДКИ — НЕ НАГРУЗКА ТЕЛА (09-11): посадку на полосу (`set_transform` выше) и прикрепление датчика
+        #   IMU мерил ускорением — |ay| 5273 м/с² в первом кадре каждого прогона, и тело чувствовало его первым кадром
+        #   (грань тонуса `vest_lat`, вестибулярный слот коры, `_lived_turn`). Телу идут только отсчёты тиков после
+        #   прогрева мира (`imu_from` ставится ниже, после двух тиков прогрева).
+        imu_from = {"frame": float("inf")}
+
+        def _imu(m):
+            if m.frame > imu_from["frame"]:
+                imu_latest.update(ax=float(m.accelerometer.x), az=float(m.accelerometer.z),
+                                  ay=float(m.accelerometer.y), gz=float(m.gyroscope.z))
+        imu.listen(_imu)
         from collections import deque
         jolt_hist: "deque" = deque(maxlen=200)   # ~10s of MOVING samples — the surface's own baseline
         last_jolt_t = -9.0
@@ -401,7 +409,10 @@ def host_main(shm_name: str, cfg: dict) -> None:
         # скоростей: `(speed − prev)/dt` было бы кругом.
         wt.g_lat = 0.0; wt.g_lon = 0.0; wt.yaw_rate = 0.0
 
+        # ⊙ ПРОГРЕВ — ДВА ТИКА: рывок посадки и прикрепление датчиков проживаются в них; отсчёты IMU этих тиков телу не
+        #   идут (`imu_from`), кадры прогрева сливаются
         world.tick()
+        imu_from["frame"] = int(world.tick())
         for q in (q_rgb, q_rgb_r):
             while q is not None and not q.empty():
                 q.get_nowait()
