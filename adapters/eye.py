@@ -300,11 +300,15 @@ def _channels(frame) -> tuple:
     if a.ndim != 3 or a.shape[2] < 3:
         return np.asarray(a, dtype=np.float32), None
     f = a[..., :3].astype(np.float32)                        # единственный перевод по кадру
-    grey = f.mean(axis=2)
-    h, w = (a.shape[0] // 2) * 2, (a.shape[1] // 2) * 2
-    if h < 8 or w < 8:
+    # ⊙ Среднее трёх плоскостей — сложением плоскостей, а не редукцией по оси цвета: побитово то же
+    #   (тот же порядок сложения во float32), но редукция по короткой внутренней оси стоила 5.6 мс
+    #   против 1.0 на кадре 1024×576 (мерено 09-11).
+    grey = f[..., 0] + f[..., 1]
+    grey += f[..., 2]
+    grey /= np.float32(3.0)
+    if (a.shape[0] // 2) * 2 < 8 or (a.shape[1] // 2) * 2 < 8:
         return grey, None
-    hp = f[:h, :w].reshape(h // 2, 2, w // 2, 2, 3).mean(axis=(1, 3))
+    hp = _half(f)
     rh, gh, bh = hp[..., 0], hp[..., 1], hp[..., 2]
     # Модуль есть насыщенность, аргумент — тон: цветовой круг ЦИКЛИЧЕН по природе, и фаза ему
     # родная. Серый кадр отдаёт None — молчащий канал, а не выдуманный цвет.
@@ -316,20 +320,37 @@ def _grey(frame) -> np.ndarray:
     return _channels(frame)[0]
 
 
+def _half(a: np.ndarray) -> np.ndarray:
+    """Среднее по 2×2 (первые две оси; цвет, если есть, — третьей) — четырьмя прореженными срезами.
+    Порядок сложения тот же, что у `reshape(…).mean(axis=(1, 3))` для той же формы — с осью цвета numpy
+    складывает подряд, ((00 + 01) + 10) + 11, без неё парами, (00 + 01) + (10 + 11), — а деление на 4 точно:
+    побитово то же число и на нецелом кадре; редукция по двум коротким осям стоила 14 мс на кадре
+    1024×576 против 2.4 (мерено 09-11)."""
+    h, w = (a.shape[0] // 2) * 2, (a.shape[1] // 2) * 2
+    q = a[:h, :w]
+    if q.ndim == 3:
+        return (((q[0::2, 0::2] + q[0::2, 1::2]) + q[1::2, 0::2]) + q[1::2, 1::2]) * np.float32(0.25)
+    return ((q[0::2, 0::2] + q[0::2, 1::2]) + (q[1::2, 0::2] + q[1::2, 1::2])) * np.float32(0.25)
+
+
 def _octaves(g: np.ndarray) -> list:
     """Пирамида средним по 2×2 — и сглаживание, и прореживание одним действием."""
     out = [g]
     for _ in range(_OCTAVES - 1):
         a = out[-1]
-        h, w = (a.shape[0] // 2) * 2, (a.shape[1] // 2) * 2
-        if h < 8 or w < 8:
+        if (a.shape[0] // 2) * 2 < 8 or (a.shape[1] // 2) * 2 < 8:
             break
-        out.append(a[:h, :w].reshape(h // 2, 2, w // 2, 2).mean(axis=(1, 3)))
+        out.append(_half(a))
     return out
 
 
 _KER_CACHE: dict = {}
 _GAUSS_CACHE: dict = {}
+#: ⊙ Ключ ядра — σ в пикселях своей октавы с точностью 0.001, и лежит она в [2, 4): около двух тысяч
+#:   значений на весь глаз. Кэш на 256 заполнялся за 16 тиков записи, а дальше пропускал 42% ядер —
+#:   σ клетки зависит от взгляда (фокус дырочной камеры), и новый взгляд просит новые ядра (+2.7 мс на
+#:   взгляд, мерено 09-11). Предел — всё пространство ключей; учёт, не физика.
+_KER_CAP = 4096
 
 
 def _gauss(sigma: float):
@@ -343,7 +364,7 @@ def _gauss(sigma: float):
     y, x = np.mgrid[-r:r + 1, -r:r + 1].astype(np.float32)
     g = np.exp(-(x * x + y * y) / (2.0 * q * q))
     out = ((g / g.sum()).ravel().astype(np.float32), r)
-    if len(_GAUSS_CACHE) < 256:
+    if len(_GAUSS_CACHE) < _KER_CAP:
         _GAUSS_CACHE[q] = out
     return out
 
@@ -370,7 +391,7 @@ def _kernels(sigma: float):
     ker = (g[None] * np.exp(1j * ph)).astype(np.complex64)
     ker -= ker.mean(axis=(1, 2), keepdims=True)
     out = (ker.reshape(ORIENTS, -1), r, k)
-    if len(_KER_CACHE) < 256:
+    if len(_KER_CACHE) < _KER_CAP:
         _KER_CACHE[q] = out
     return out
 
