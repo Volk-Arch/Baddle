@@ -70,23 +70,63 @@ class ThingField:
     системе головы), `trace` (m,), прожитое `lived` (m,). Индекс ямы устойчив: ночь очищает виды, слот
     остаётся, ключ вещи в общем ядре — `t{индекс}`."""
 
-    __slots__ = ("band", "V", "well", "pose", "where", "trace", "lived", "extent", "steps")
+    __slots__ = ("band", "_buf", "where", "trace", "lived", "extent", "steps")
 
     def __init__(self, band: float):
         self.band = float(band)                                   # полоса фовеи глаза, рад
-        self.V = np.zeros((0, 0), dtype=np.float32)
-        self.well = np.zeros(0, dtype=np.int64)
-        self.pose = np.zeros((0, 3), dtype=float)                 # откуда увиден вид: x, y, курс тела в его одометрии (nan — не ведётся)
+        # виды (n × D), их ямы (n,), откуда увиден вид (n × 3: x, y, курс тела в его одометрии; nan — не ведётся) —
+        # буферы с запасом и число вырытого, одним кортежем (см. `V`)
+        self._buf = (np.zeros((0, 0), dtype=np.float32), np.zeros(0, dtype=np.int64),
+                     np.zeros((0, 3), dtype=float), 0)
         self.where = np.zeros((0, 2), dtype=float)
         self.trace = np.zeros(0, dtype=float)
         self.lived = np.zeros(0, dtype=float)
         self.extent = np.zeros(0, dtype=float)                    # протяжённость файла, рад — что нашла клетка запуска
         self.steps: deque = deque(maxlen=_STEP_WINDOW)            # cos «вид → следующий вид той же ямы» — норма одного шага
 
+    # ── виды: буфер растёт вдвое, рытьё дописывает на место ──────────────────────────────
+    # ⊙ ВИДЫ ЛЕЖАТ В БУФЕРЕ С ЗАПАСОМ, А ЧИСЛО ВЫРЫТОГО — В ТОМ ЖЕ КОРТЕЖЕ (09-11). Рытьё копировало ВСЕ виды на
+    #   каждый вид (`np.vstack`): на записи 0.2 → 3.6 мс за 720 кадров, живьём к пяти тысячам видов — десятки мс
+    #   на миг быстрого пути. Буфер растёт вдвое, новый вид пишется на место, а кортеж (буферы, число) меняется
+    #   одним присваиванием, когда виды уже дописаны: читатель из другого потока (узнавание конвейера) видит
+    #   вырытое целиком. Присваивание `V`/`well`/`pose` снаружи по-прежнему работает — заменяет свой буфер.
+    @property
+    def V(self) -> np.ndarray:
+        b = self._buf
+        return b[0][:b[3]]
+
+    @V.setter
+    def V(self, a) -> None:
+        a = np.asarray(a, dtype=np.float32)
+        b = self._buf
+        self._buf = (a, b[1], b[2], int(a.shape[0]))
+
+    @property
+    def well(self) -> np.ndarray:
+        b = self._buf
+        return b[1][:b[3]]
+
+    @well.setter
+    def well(self, a) -> None:
+        a = np.asarray(a, dtype=np.int64)
+        b = self._buf
+        self._buf = (b[0], a, b[2], int(a.shape[0]))
+
+    @property
+    def pose(self) -> np.ndarray:
+        b = self._buf
+        return b[2][:b[3]]
+
+    @pose.setter
+    def pose(self, a) -> None:
+        a = np.asarray(a, dtype=float)
+        b = self._buf
+        self._buf = (b[0], b[1], a, int(a.shape[0]))
+
     # ── счёт ─────────────────────────────────────────────────────────────────────────
     @property
     def n(self) -> int:
-        return int(self.V.shape[0])
+        return int(self._buf[3])
 
     @property
     def n_wells(self) -> int:
@@ -110,7 +150,9 @@ class ThingField:
         каждый кадр (мерено 09-11 на записи: 103 ямы на 120 кадров поворота)."""
         if self.where.shape[0] == 0:
             return
-        fin = np.isfinite(self.where).all(axis=1)
+        # ⊙ едут только живые файлы: направление погасшего (след 0) не читает никто — вернуть его может лишь новое
+        #   рытьё, и оно направление перепишет (09-11: прежде на каждом шаге ехали все файлы, какие были)
+        fin = np.isfinite(self.where).all(axis=1) & (self.trace > 0.0)
         if fin.any():
             self.where[fin] += np.asarray(shift_of(self.where[fin]), dtype=float).reshape(-1, 2)
         live = self.trace > 0.0
@@ -145,10 +187,11 @@ class ThingField:
         if not vs:
             raise ValueError("осмотр без единого вида")
         D = vs[0].size
-        if self.V.shape[1] != D:
-            if self.n:
-                raise ValueError(f"вид шириной {D} в ядро шириной {self.V.shape[1]}")
-            self.V = np.zeros((0, D), dtype=np.float32)
+        Vb, wb, pb, k = self._buf
+        if Vb.shape[1] != D:
+            if k:
+                raise ValueError(f"вид шириной {D} в ядро шириной {Vb.shape[1]}")
+            Vb = np.zeros((0, D), dtype=np.float32)
         if same is None or int(same) >= self.where.shape[0]:
             same = int(self.where.shape[0])
             self.where = np.vstack([self.where, np.full((1, 2), np.nan)])
@@ -158,15 +201,26 @@ class ThingField:
         # ⊙ НОРМА ОДНОГО ШАГА меряется на себе: вид, легший в ту же яму, что и ПОСЛЕДНИЙ вид органа
         #   (непрерывность во времени — следующий кадр места, следующая фиксация осмотра), отстоит от него
         #   на один шаг вещи; его cos к предшественнику и есть образец «та же, шагом позже»
-        last = self.V[-1] if self.n and int(self.well[-1]) == int(same) else None
+        last = Vb[k - 1] if k and int(wb[k - 1]) == int(same) else None
         for v in vs:
             if last is not None:
                 self.steps.append(float(last @ v))
             last = v
-        self.V = np.vstack([self.V, np.stack(vs)])
-        self.well = np.append(self.well, np.full(len(vs), same, dtype=np.int64))
+        m = len(vs)
+        if k + m > min(Vb.shape[0], wb.shape[0], pb.shape[0]):
+            cap = max(16, 2 * k, k + m)                          # запас вдвое — учёт, не физика
+            nV = np.empty((cap, D), dtype=np.float32)
+            nV[:k] = Vb[:k]
+            nw = np.empty(cap, dtype=np.int64)
+            nw[:k] = wb[:k]
+            npz = np.empty((cap, 3), dtype=float)
+            npz[:k] = pb[:k]
+            Vb, wb, pb = nV, nw, npz
+        Vb[k:k + m] = np.stack(vs)
+        wb[k:k + m] = int(same)
         q = np.full(3, np.nan) if pose is None else np.asarray(pose, dtype=float).ravel()[:3]
-        self.pose = np.vstack([self.pose, np.tile(q, (len(vs), 1))])
+        pb[k:k + m] = q
+        self._buf = (Vb, wb, pb, k + m)                          # вырытое публикуется, когда уже дописано
         if at is not None and np.all(np.isfinite(np.asarray(at, dtype=float)[:2])):
             self.where[same] = (float(at[0]), float(at[1]))
             self.trace[same] = 1.0
@@ -233,12 +287,12 @@ class ThingField:
         return V[sel].mean(axis=0) if sel.any() else None
 
     def _rows(self) -> tuple:
-        """(виды, их ямы) — согласованным срезом. Рытьё переприсваивает `V` и `well` по очереди и дописывает в
-        конец, а читать их может другой поток (медленный путь конвейера — портрет, пока быстрый роет):
-        общая длина обоих и есть то, что уже вырыто целиком."""
-        V, well = self.V, self.well
-        k = min(int(V.shape[0]), int(well.size))
-        return V[:k], well[:k]
+        """(виды, их ямы) — согласованным срезом: буферы и число вырытого берутся одним кортежем, а рытьё публикует
+        новый кортеж, только дописав виды (читать может другой поток — узнавание конвейера, пока быстрый путь
+        роет)."""
+        Vb, wb, _pb, k = self._buf
+        k = min(int(k), int(Vb.shape[0]), int(wb.shape[0]))
+        return Vb[:k], wb[:k]
 
     def portrait(self, w: int) -> "np.ndarray | None":
         """Портрет ямы для общего ядра — суперпозиция её видов (сумма СРЕДСТВ, не ответ), ДЕКОРРЕЛИРОВАННАЯ
@@ -268,7 +322,7 @@ class ThingField:
         gone = [int(w) for w in self.alive() if self.lived[w] < float(floor)]
         if gone:
             keep = ~np.isin(self.well, gone)
-            self.V, self.well, self.pose = self.V[keep], self.well[keep], self.pose[keep]
+            self._buf = (self.V[keep], self.well[keep], self.pose[keep], int(keep.sum()))
             self.trace[gone] = 0.0
             self.lived[gone] = 0.0
         return gone
@@ -283,10 +337,11 @@ class ThingField:
     def from_dict(cls, d: dict) -> "ThingField":
         t = cls(float(d.get("band", 0.0)))
         V = np.asarray(d.get("V") or [], dtype=np.float32)
-        t.V = V if V.ndim == 2 else np.zeros((0, 0), dtype=np.float32)
-        t.well = np.asarray(d.get("well") or [], dtype=np.int64)
+        V = V if V.ndim == 2 else np.zeros((0, 0), dtype=np.float32)
+        well = np.asarray(d.get("well") or [], dtype=np.int64)
         q = np.asarray(d.get("pose") or [], dtype=float)
-        t.pose = q if q.ndim == 2 and q.shape[0] == t.well.size else np.full((t.well.size, 3), np.nan)
+        q = q if q.ndim == 2 and q.shape[0] == well.size else np.full((well.size, 3), np.nan)
+        t._buf = (V, well, q, int(min(V.shape[0], well.size)))
         w = np.asarray(d.get("where") or [], dtype=float)
         t.where = w if w.ndim == 2 else np.zeros((0, 2), dtype=float)
         t.trace = np.asarray(d.get("trace") or [], dtype=float)
