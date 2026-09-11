@@ -84,6 +84,7 @@ class _Eye:
     #   кадра на всех читателей), а здесь его не было — проба падала `AttributeError` на первом же
     #   кадре. Тот же класс, что «гейт не импортируется»: связь есть, исполниться не может.
     see_place = SensorsMixin.see_place
+    _place_moment = SensorsMixin._place_moment    # ⊙ 09-11: «где я» по раскладке мига — половина `see_place` после шага мира
     # ⊙ этаж места 09-09: яма из раскладок с файлом в одометрии тела; событие кадра — у шага мира
     _places_core = SensorsMixin._places_core
     _place_proj = SensorsMixin._place_proj

@@ -36,7 +36,7 @@ class Body:
     """Что тело знает о собственном движении между кадрами."""
 
     __slots__ = ("v", "yaw", "yaw_sum", "pitch_sum", "t_sum", "_seen", "ego_dx", "ego_shift", "zoom",
-                 "pace", "pub", "dt_rel", "x", "y", "heading", "moved", "baseline")
+                 "pace", "pub", "dt_rel", "x", "y", "heading", "moved", "baseline", "_fixes")
 
     def __init__(self) -> None:
         # ⊙ СКОРОСТЬ — ЧТЕНИЕ ПОЛЯ, как у пчелы (09-10, Игорь: тело — человек, не машина; спидометра у
@@ -68,6 +68,7 @@ class Body:
         self.heading = 0.0      # курс, рад — интеграл собственных каналов; узнанное место правит его (HD-клетки)
         self.moved = 0.0        # путь за последний шаг мира
         self.baseline = 0.0     # разнос своих глаз, м — масштаб, которым ход поля становится путём
+        self._fixes: list = []  # поправки позы от узнанного места — ждут хозяина тела (`take_fix`)
 
     # что накопилось с прошлого чтения шагом мира — только для чтения (приор поворота, ход в пикселях)
     yaw_acc = property(lambda self: self.yaw_sum - self._seen[0])
@@ -96,3 +97,35 @@ class Body:
         self.moved = float(self.v) * float(dt)
         self.x += self.moved * math.cos(self.heading)
         self.y += self.moved * math.sin(self.heading)
+
+    def post_fix(self, before, after) -> None:
+        """ПОПРАВКА ПОЗЫ ОТ УЗНАННОГО МЕСТА: (x, y, курс) того мига, для которого место прочитано, и та же поза,
+        исправленная местом. Кладёт тот, кто узнаёт (медленный путь конвейера); применяет хозяин тела
+        (`take_fix`, шаг мира) — у позы, как у интегралов (09-10), один писатель."""
+        self._fixes.append((tuple(before), tuple(after)))
+
+    def take_fix(self) -> None:
+        """Применить отложенные поправки: путь, пройденный с того мига, переносится вместе с ним жёстко — поворот
+        на поправку курса вокруг прежней позы ⊕ сдвиг в исправленную (замыкание петли — один сдвиг, узнанный
+        после разрыва вид — и курс)."""
+        while self._fixes:
+            (x0, y0, h0), (x1, y1, h1) = self._fixes.pop(0)
+            if (float(self.x), float(self.y), float(self.heading)) == (float(x0), float(y0), float(h0)):
+                self.x, self.y, self.heading = float(x1), float(y1), float(h1)   # с того мига тело не сдвинулось
+                continue
+            dh = float(h1) - float(h0)
+            c, s = math.cos(dh), math.sin(dh)
+            dx, dy = float(self.x) - float(x0), float(self.y) - float(y0)
+            self.x = float(x1) + c * dx - s * dy
+            self.y = float(y1) + s * dx + c * dy
+            self.heading = (float(self.heading) + dh) % (2.0 * math.pi)
+
+
+class Pose:
+    """ПОЗА ОДНОГО МИГА — (x, y, курс) тела, снятые быстрым путём: по ней медленный путь читает место и правит её;
+    в живое тело правку вносит его хозяин (`Body.take_fix`)."""
+
+    __slots__ = ("x", "y", "heading")
+
+    def __init__(self, x: float, y: float, heading: float) -> None:
+        self.x, self.y, self.heading = float(x), float(y), float(heading)

@@ -71,8 +71,8 @@ def main():
     _orig = rt._lay_episodes
     _cur = [0]
 
-    def _spy(place, attended):
-        _orig(place, attended)
+    def _spy(place, attended, **kw):                   # событие и памятность мига (09-11) — насквозь
+        _orig(place, attended, **kw)
         v = (place or {}).get("view")
         if not v:
             return

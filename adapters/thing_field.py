@@ -175,17 +175,23 @@ class ThingField:
         return int(same)
 
     # ── ⓶ читать: лучевой конец — выживает один ───────────────────────────────────────
-    def read(self, views, among=None) -> "tuple[int | None, float, np.ndarray, int | None]":
+    def read(self, views, among=None, upto: "int | None" = None,
+             steps=None) -> "tuple[int | None, float, np.ndarray, int | None]":
         """(яма, доля массы в ней, массы по ямам, аттрактор). Каждый вид садится к ближайшему аттрактору
         (`argmax` — запись случившегося оседания на лучевом конце), его яма берёт массу вида; `аттрактор` —
         вид ямы-победителя, к которому осел последний вид (у места он помнит, откуда был увиден).
         `among` — ямы-кандидаты (напр. те, чей файл накрывает положение тела): чтение только среди них.
         НИКТО (`None`): лучший аттрактор победителя лежит дальше нормы одного шага (`steps`) — вид не в
-        бассейне; пока нормы нет (меньше 30 шагов), край бассейна не известен и вид садится к ближайшему."""
+        бассейне; пока нормы нет (меньше 30 шагов), край бассейна не известен и вид садится к ближайшему.
+        `upto`, `steps` — читать орган таким, каким он был до рытья осмотра: первые `upto` видов при норме шага
+        того мига (медленный путь конвейера читает позже, чем быстрый роет, — `Runtime._read_dug`)."""
         m = self.where.shape[0]
-        if self.n == 0:
+        V, well = self._rows()
+        if upto is not None:
+            V, well = V[:int(upto)], well[:int(upto)]
+        if V.shape[0] == 0:
             return None, 0.0, np.zeros(m), None
-        sel = np.ones(self.n, dtype=bool) if among is None else np.isin(self.well, list(among))
+        sel = np.ones(V.shape[0], dtype=bool) if among is None else np.isin(well, list(among))
         if not sel.any():
             return None, 0.0, np.zeros(m), None
         idx = np.flatnonzero(sel)
@@ -196,11 +202,11 @@ class ThingField:
             if v is None or not np.any(np.asarray(v)):
                 continue
             x = _unit(v)
-            if x.size != self.V.shape[1]:
+            if x.size != V.shape[1]:
                 continue
-            sims = self.V[idx] @ x
+            sims = V[idx] @ x
             j = int(np.argmax(sims))
-            w = int(self.well[idx[j]])
+            w = int(well[idx[j]])
             ev[w] += 1.0
             if sims[j] >= best[w]:
                 best[w], hit[w] = float(sims[j]), int(idx[j])
@@ -210,7 +216,8 @@ class ThingField:
         w = int(np.argmax(ev))                                    # ничья — за старшей ямой
         # ⊙ край бассейна — норма одного шага самой вещи: медиана − 2σ (MAD, приведённая к σ) — тот же
         #   бар «из ряда вон», что у события мира; −∞, пока шагов меньше 30
-        bar = adaptive_resonance_threshold(np.asarray(self.steps, dtype=float), sigma_k=2.0 * 1.4826,
+        bar = adaptive_resonance_threshold(np.asarray(self.steps if steps is None else steps, dtype=float),
+                                           sigma_k=2.0 * 1.4826,
                                            min_samples=_STEP_MIN, robust=True, lower_tail=True)
         if best[w] < bar:
             return None, 0.0, ev, None
@@ -221,8 +228,17 @@ class ThingField:
         проецируется наверх; личность читается по членам, не по нему."""
         if self.n == 0:
             return None
-        sel = self.well == int(w)
-        return self.V[sel].mean(axis=0) if sel.any() else None
+        V, well = self._rows()
+        sel = well == int(w)
+        return V[sel].mean(axis=0) if sel.any() else None
+
+    def _rows(self) -> tuple:
+        """(виды, их ямы) — согласованным срезом. Рытьё переприсваивает `V` и `well` по очереди и дописывает в
+        конец, а читать их может другой поток (медленный путь конвейера — портрет, пока быстрый роет):
+        общая длина обоих и есть то, что уже вырыто целиком."""
+        V, well = self.V, self.well
+        k = min(int(V.shape[0]), int(well.size))
+        return V[:k], well[:k]
 
     def portrait(self, w: int) -> "np.ndarray | None":
         """Портрет ямы для общего ядра — суперпозиция её видов (сумма СРЕДСТВ, не ответ), ДЕКОРРЕЛИРОВАННАЯ
@@ -233,14 +249,15 @@ class ThingField:
         проекции > 1). Когда отличаться не от чего (одна яма), портрет есть сама суперпозиция."""
         if self.n == 0:
             return None
-        sel = self.well == int(w)
+        V, well = self._rows()
+        sel = well == int(w)
         if not sel.any():
             return None
-        own = self.V[sel].mean(axis=0)
+        own = V[sel].mean(axis=0)
         rest = ~sel
         if not rest.any():
             return _unit(own)
-        return _unit(own - self.V[rest].mean(axis=0))
+        return _unit(own - V[rest].mean(axis=0))
 
     # ── ⓸ ночь ───────────────────────────────────────────────────────────────────────
     def night(self, factor: float = _DURABLE_REM_FACTOR, floor: float = _DURABLE_REM_FLOOR) -> list:

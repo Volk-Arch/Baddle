@@ -81,11 +81,14 @@ def main():
         st = {"views": None}
         rt._things_core()                                       # ядро вещей — до первого чтения
 
-        def see_thing(views, label=None, at=None, extent=0.0):
+        # ⊙ осмотр роет быстрой половиной (`_dig_thing`, 09-11): глушится она, а проба кладёт настоящей
+        real_dig = rt._dig_thing
+
+        def _dig_thing(views, label=None, at=None, extent=0.0):
             st["views"] = [v for v in (views or []) if v is not None]
-            return {"key": None, "name": None, "names": [], "known": False, "n_things": rt.n_things}
-        rt._orig_see = rt.see_thing
-        rt.see_thing = see_thing
+            return None                                         # не рыть: виды в ямы кладёт проба
+        rt._orig_see = lambda views, label=None: rt._read_dug(real_dig(views, label=label))
+        rt._dig_thing = _dig_thing
         return st
 
     def dist(res, k, cx, cy):

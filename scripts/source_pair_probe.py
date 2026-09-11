@@ -35,14 +35,15 @@ def source(engine: str) -> dict:
     from process.drive_runner import FreeRun
     rt = Runtime(auto_load=False)
     fx = []
-    _fvf = rt.feed_visual_field
+    _lm = rt.look_moment
 
-    def feed_visual_field(*a, **kw):
-        res = _fvf(*a, **kw)
-        for f in res.get("fixations", []):            # the record carries verge/depth at top level
+    def look_moment(*a, **kw):
+        # ⊙ живой поток смотрит мигами (09-11): фиксации мига — у быстрого пути, `feed_visual_field` он не зовёт
+        m = _lm(*a, **kw)
+        for f in m.get("fix_out", []):                # the record carries verge/depth at top level
             fx.append((f.get("depth_px"), f.get("verge")))
-        return res
-    rt.feed_visual_field = feed_visual_field
+        return m
+    rt.look_moment = look_moment
     kw = {"spawn": None, "carla_port": int(os.environ.get("CL_PORT", 2000))}
     run = FreeRun(rt, thin_dt=0.06, eyes=True, world_kw=kw, fps=20.0)
     rt._drive_run = run

@@ -45,6 +45,7 @@ def _drive(who, i):
 class _Eye:
     """Just the organs `see_place` reaches for — the production method, bound to production adapters."""
     see_place = SensorsMixin.see_place
+    _place_moment = SensorsMixin._place_moment    # 09-11: половина `see_place` после шага мира
     # ⊙ этаж места 09-09: яма из раскладок с файлом в одометрии тела; событие кадра — у шага мира
     _places_core = SensorsMixin._places_core
     _place_proj = SensorsMixin._place_proj

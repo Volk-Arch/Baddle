@@ -308,6 +308,7 @@ class SensorsMixin:
             #   хода и шаг пути; что каналы доложат, пока шаг идёт, достанется следующему. ⊗ Прежде накопители
             #   читались здесь и обнулялись в конце шага — живьём тонкий путь докладывал, пока парво шагал, и
             #   стиралось 6% поворота и 4% времени тела (Ⓓ 09-10)
+            body.take_fix()                    # поправки позы от узнанного места — хозяин тела вносит их здесь
             took = body.take()
             if turn is None:
                 turn = took[:2]
@@ -599,13 +600,22 @@ class SensorsMixin:
         (место сбрасывает решётчатые клетки), второй системы координат нет.
         Смена ямы сажает направленное долговременное ребро «место → место» в общее ядро и публикует
         место узлом; каждый кадр место освежается в окне ядра. Отдаёт {view, known, n_views, stretch}."""
-        import numpy as _np
-        pf = self._places_core()
         # ⊙ событие кадра — у шага мира; кто не шагнул этим кадром (судья без скана), шагает здесь:
         #   шаг раз на кадр, повторный запрос отдаёт то же прожитое; тело делает шаг пути там же
         _arr, _fr, _pre = self._eye_frame(image, right, wide)
         world = self._world_step(_fr, _pre, body=body)
-        f = self._scene_layout(image)
+        ev = bool(self._world_event)
+        return self._place_moment(self._scene_layout(image), body, ev, ev, float(world["surprise"]) >= 1.0)
+
+    def _place_moment(self, f, body, event: bool, event_since: bool, cut_since: bool) -> dict:
+        """«ГДЕ Я» ПО РАСКЛАДКЕ ОДНОГО МИГА — всё, что `see_place` делает после шага мира. `f` — раскладка
+        периферии прямого взгляда (`_scene_layout`); `event` — сам этот миг есть событие мира; `event_since` —
+        событие было с прошлого чтения места (медленный путь конвейера читает не каждый миг, и событие
+        пропущенного мига всё равно кончает место — защёлка, как бегущие интегралы тела); `cut_since` — с
+        прошлого чтения мир рвался (неожиданность ≥ 1). `body` — тело либо поза того мига (`process.body.Pose`):
+        место правит её, а в живое тело поправку вносит его хозяин (`Body.take_fix`)."""
+        import numpy as _np
+        pf = self._places_core()
         if f.size == 0 or not _np.any(f):
             return {"view": None, "known": False, "n_views": pf.n_wells, "stretch": None}
         p = None
@@ -618,7 +628,7 @@ class SensorsMixin:
             self._place_unc += step * self._place_rho
             self._place_since += step
         cur = self._place_cur
-        if bool(getattr(self, "_world_event", False)):
+        if event_since:
             # ГРАНИЦА: место кончилось, тело в переходе — до первого объяснённого кадра ничего не роется.
             # ⊗ Граница «где раскладка перестала быть той же» (событие — лишь повод спросить, кадр события
             #   читается против видов своего места) мерена 09-10 и отвергнута: раскладка меняется медленно,
@@ -627,9 +637,12 @@ class SensorsMixin:
             if cur is not None:
                 self._place_prev = cur
             self._place_cur, self._place_known = None, False
-            if float(world["surprise"]) >= 1.0:
+            cur = None
+            if cut_since:
                 self._place_unc = float("inf")               # разрыв мира: ни где я, ни куда смотрю
-            return {"view": None, "known": False, "n_views": pf.n_wells, "stretch": None}
+            if event:
+                return {"view": None, "known": False, "n_views": pf.n_wells, "stretch": None}
+            # ⊙ событие было на пропущенном миге, а этот объяснён — он и есть первый кадр следующего места
         prev = self._place_prev
         known = False
         same = cur
@@ -755,19 +768,39 @@ class SensorsMixin:
         `at` — акт прибытия осмотра (рад от оси источника), `extent` — масштаб его посадки (что клетка
         запуска увидела целиком, рад): протяжённость объектного файла; у карточки их нет.
         Отдаёт {key, name, names, known, n_things, share}."""
+        return self._read_dug(self._dig_thing(views, label, at, extent))
+
+    def _dig_thing(self, views, label: "str | None" = None, at=None, extent: float = 0.0) -> "dict | None":
+        """РЫТЬ — быстрая половина осмотра: виды ложатся в яму по НЕПРЕРЫВНОСТИ (живой файл под актом, `at_well`)
+        либо по слову учителя, ни по какому сходству. Наружу — что вырыто и каким орган был ДО рытья (число видов
+        и норма одного шага): чтение (`_read_dug`) спрашивает ядро вещей таким, каким оно было до этого осмотра,
+        когда бы оно ни шло. `None` — видов нет."""
         import numpy as _np
         t = self._things_core()
         vs = [v for v in (views or []) if v is not None and _np.any(_np.asarray(v))]
         if not vs:
-            return {"key": None, "name": None, "names": [], "known": False, "n_things": t.n_wells, "share": 0.0}
-        read_key, read_name, share = self._read_thing(vs)
+            return None
+        n0, steps0 = t.n, list(t.steps)
         word = str(label or "").strip()
         same = self.thing_of_word(word) if word else t.at_well(at)
         w = t.dig(vs, at=at, same=same, extent=extent)
-        key = f"t{w}"
-        name = word or (self.thing_word(key)[0] if same is not None else None) or read_name
+        return {"w": int(w), "same": same, "n0": n0, "steps0": steps0, "views": vs, "word": word}
+
+    def _read_dug(self, dug) -> dict:
+        """ЧИТАТЬ — медленная половина осмотра: оседание видов в ядре вещей, каким оно было до рытья (первые `n0`
+        видов при норме шага того мига, `ThingField.read`), и слово — шестерёнкой. Наружу — сравнение, не
+        вердикт: {key, name, names, known, n_things, share}."""
+        t = self._things_core()
+        if dug is None:
+            return {"key": None, "name": None, "names": [], "known": False, "n_things": t.n_wells, "share": 0.0}
+        rw, share, _ev, _hit = t.read(dug["views"], upto=dug["n0"], steps=dug["steps0"])
+        read_key = f"t{rw}" if rw is not None else None
+        read_name = self.thing_word(read_key)[0] if read_key is not None else None
+        key = f"t{dug['w']}"
+        name = dug["word"] or (self.thing_word(key)[0] if dug["same"] is not None else None) or read_name
         return {"key": key, "name": name, "names": [name] if name else [],
-                "known": same is not None or read_key == key, "n_things": t.n_wells, "share": float(share)}
+                "known": dug["same"] is not None or read_key == key, "n_things": t.n_wells,
+                "share": float(share) if rw is not None else 0.0}
 
     def publish_thing(self, key: "str | None", word: "str | None" = None) -> bool:
         """ОСЕВШАЯ ВЕЩЬ САДИТСЯ УЗЛОМ В ОБЩЕЕ ЯДРО, И ТУТ ЖЕ ПРОВОРАЧИВАЕТСЯ ШЕСТЕРЁНКА СЛОВА.
@@ -866,7 +899,7 @@ class SensorsMixin:
         if xt is None:
             return None, 0.0
         best, sc = None, 0.0
-        for nk, xw in bc._nodes.items():
+        for nk, xw in list(bc._nodes.items()):       # копией — ядро пишет другой поток (конвейер)
             if str(nk).startswith("слово:"):
                 s = self._edge_strength(bc, xt, xw)
                 if s > sc:
@@ -899,7 +932,7 @@ class SensorsMixin:
             return None
         alive = set(t.alive().tolist())
         best, sc = None, 0.0
-        for nk, xt in bc._nodes.items():
+        for nk, xt in list(bc._nodes.items()):       # копией — ядро пишет другой поток (конвейер)
             nk = str(nk)
             if nk.startswith("вещь:t") and nk[len("вещь:t"):].isdigit() and int(nk[len("вещь:t"):]) in alive:
                 s = self._edge_strength(bc, xt, xw)
@@ -1016,7 +1049,8 @@ class SensorsMixin:
     # `_object_addr_proto`/`_object_conf_proto`, которые писал только снесённый `_object_remember_step`.
     # Хранить состояние, которого никто больше не производит, значит носить пустой сосуд между
     # сеансами и читать его как «орган был».
-    def _lay_episodes(self, place: "dict | None", attended: list) -> None:
+    def _lay_episodes(self, place: "dict | None", attended: list, event: bool = False,
+                      memorable: bool = True) -> None:
         """BIND «where I am» to «what stands there» — the stage the two visual branches never had.
 
         Both branches already run on every frame and their answers never met: the place did not know
@@ -1050,7 +1084,7 @@ class SensorsMixin:
         if not place:
             return
         view = place.get("view")
-        if view is None and getattr(self, "_world_event", False) and getattr(self, "_place_prev", None) is not None:
+        if view is None and event and getattr(self, "_place_prev", None) is not None:
             # the event ENDED a place (the boundary is edge-triggered since 09-09; the transition frame
             # has no place of its own): the episode binds the place just lived to what stood in it
             view = f"p{self._place_prev}"
@@ -1061,9 +1095,8 @@ class SensorsMixin:
         # «смотришь ≠ запоминаешь» — a place-anchor is laid ONLY on a memorable frame (feed_image's
         # own «из ряда вон» gate). But the WEATHER habituates to EVERY frame regardless: «как мир
         # обычно выглядит» has to include the routine road, or the corner stops standing out against
-        # it. So the weather update is unconditional, the laying is gated. Default True keeps bare-eye
-        # probes (no feed_image gate) laying as before.
-        memorable = getattr(self, "_frame_memorable", True)
+        # it. So the weather update is unconditional, the laying is gated. `event` and `memorable` are the
+        # moment's own (`look_moment` snaps them): the slow path lays them later than the frame lived.
         for f, concept in attended:
             env = (f.get("features") or {}).get("envelope")
             if env is None:
@@ -1223,7 +1256,31 @@ class SensorsMixin:
         #                                                что переживает повторную встречу
         return " · ".join([t for t, _ in placed] + [t for t, _ in unplaced])
 
-    def _gaze_bias(self, arr, expect=None, mu: float = 0.0) -> "tuple | None":
+    def _expectation(self) -> dict:
+        """ЧТО ВПЕРЕДИ И ЧТО В УМЕ — для быстрого пути: снимок, который медленный путь конвейера выкладывает после
+        каждого узнавания (`_expect_snap`, `FreeRun`), а без конвейера — прямо из ядра: писать его одновременно
+        некому. ⊗ Быстрый путь не ходит по ядру, пока его пишет медленный."""
+        snap = getattr(self, "_expect_snap", None)
+        return snap if snap is not None else self._expect_now()
+
+    def _expect_now(self) -> dict:
+        """{ahead: `what_is_ahead`, want: раскладка ожидаемого места (им целит глаз), held: вещи и места, которые
+        держит ядро, с весом удержания (им целит мысль)} — одно чтение ядра на миг."""
+        try:
+            ahead = self.what_is_ahead(steps=1)
+        except Exception:
+            swallowed()
+            ahead = {}
+        w = self._place_index(ahead.get("view"))
+        want = self._places_core().mean(w) if w is not None else None
+        bc = getattr(getattr(self, "substrate", None), "belief_core", None)
+        held = []
+        if bc is not None:
+            hold = getattr(bc, "_hold", {}) or {}
+            held = [(k, float(hold.get(k, 0.0))) for k in bc.held_keys()]
+        return {"ahead": ahead, "want": want, "held": held}
+
+    def _gaze_bias(self, arr, expect=None, mu: float = 0.0, ex: "dict | None" = None) -> "tuple | None":
         """ТЯГА ВЗГЛЯДА СВЕРХУ — (x, y долей кадра, сила) или None; прикладывает её `saccade.bias_field`.
         ОЖИДАНИЕ ЦЕЛИТ ГЛАЗ: если у вещи, которую жду увидеть следующей, есть место на карте, фовею тянет туда
         ещё до скана («жду машину → смотрю, где машины бывают» — contextual guidance); не названо ничего —
@@ -1244,13 +1301,14 @@ class SensorsMixin:
                     bias = (_b[0], _b[1], mu)
             except Exception:
                 bias = None
+        ex = ex if ex is not None else self._expectation()
         if bias is None:
-            bias = self._ahead_gaze(arr)     # nothing named to look for → let the PLACE aim the eye
+            bias = self._ahead_gaze(arr, ex)     # nothing named to look for → let the PLACE aim the eye
         if bias is None:
-            bias = self._held_gaze(arr)      # …or let the THOUGHT aim it: a held thing with a known act
+            bias = self._held_gaze(arr, ex)      # …or let the THOUGHT aim it: a held thing with a known act
         return bias
 
-    def _held_gaze(self, frame) -> "tuple | None":
+    def _held_gaze(self, frame, ex: "dict | None" = None) -> "tuple | None":
         """МЫШЛЕНИЕ ЦЕЛИТ ГЛАЗ (Игорь 09-09, шестерёнка обратно): вещь, которую сейчас ДЕРЖИТ общее ядро
         («что в голове» — окно веры, по весу удержания), тянет фовею туда, где её ОБЪЕКТНЫЙ ФАЙЛ стои́т
         СЕЙЧАС (направление, перевезённое ходом мира, `ThingField.where`) — и только пока файл жив
@@ -1260,16 +1318,15 @@ class SensorsMixin:
         сверху, и громкая неожиданность берёт своё.
         ⊗ Первая редакция тянула к АКТУ карты (`_spatial.where`) — где вещь видели когда-то: на новой
           карточке взгляд шёл к месту прошлой буквы (голос прибытия 64 → 52%, мерено 09-09)."""
-        bc = getattr(getattr(self, "substrate", None), "belief_core", None)
         t = getattr(self, "_things", None)
-        if bc is None or t is None or t.where.shape[0] == 0:
+        if t is None or t.where.shape[0] == 0:
             return None
+        ex = ex if ex is not None else self._expectation()
         try:
             import numpy as _np
             from core.suppression_posterior import HALF_SATURATED
             from process.saccade import gaze_frac as _gfr
-            hold = getattr(bc, "_hold", {}) or {}
-            for k in bc.held_keys():
+            for k, _wgt in ex["held"]:
                 ks = str(k)
                 if not ks.startswith("вещь:t") or not ks[len("вещь:t"):].isdigit():
                     continue
@@ -1277,12 +1334,12 @@ class SensorsMixin:
                 if w >= t.where.shape[0] or t.trace[w] <= HALF_SATURATED or not _np.all(_np.isfinite(t.where[w])):
                     continue
                 _b = _gfr(t.where[w], _np.shape(frame)[:2])
-                return (float(_b[0]), float(_b[1]), float(min(1.0, max(0.0, hold.get(k, 0.0)))))
+                return (float(_b[0]), float(_b[1]), float(min(1.0, max(0.0, _wgt))))
         except Exception:
             swallowed()
         return None
 
-    def _ahead_gaze(self, frame) -> "tuple | None":
+    def _ahead_gaze(self, frame, ex: "dict | None" = None) -> "tuple | None":
         """Let the place the road is about to become AIM THE EYE — the top half of the loop.
 
         The object path already had this: expect a named thing, ask the map where such things sit,
@@ -1299,15 +1356,11 @@ class SensorsMixin:
         Returns `(x, y, strength)` for `saccade(bias=…)`, or None when there is nothing to expect.
         Salience still multiplies through, so a loud surprise keeps the right of way."""
         import numpy as _np
-        try:
-            ahead = self.what_is_ahead(steps=1)
-        except Exception:
-            return None
-        conf = float(ahead.get("confidence") or 0.0)
+        ex = ex if ex is not None else self._expectation()
+        conf = float(ex["ahead"].get("confidence") or 0.0)
         # …the layouts exist only once a place has been seen — an eye that has not looked yet has
         # nothing to aim at, which is an answer, not an error
-        _w = self._place_index(ahead.get("view"))
-        want = self._places_core().mean(_w) if _w is not None else None
+        want = ex["want"]
         if want is None or conf <= 0.0:
             return None
         try:
@@ -1354,7 +1407,7 @@ class SensorsMixin:
             if xf is None:
                 return dict(_empty)
             best, sc = None, 0.0
-            for nk, xw in bc._nodes.items():
+            for nk, xw in list(bc._nodes.items()):   # копией: медленный путь конвейера сажает узлы, пока здесь идёт numpy
                 if str(nk).startswith("место:") and nk != key:
                     st = self._edge_strength(bc, xf, xw)
                     if st > sc:
@@ -1675,7 +1728,25 @@ class SensorsMixin:
         объявлен; шаг мира читает его ход и двигает его (`_world_step`); его положение — файл места
         (`see_place`).
         `extent` — протяжённость того, на что сел взгляд (рад), когда взгляд выбрал и посадил сам зовущий
-        (поток — `Stream._select_gaze`): скан тогда не садится, и мерить её ему нечем."""
+        (поток — `Stream._select_gaze`): скан тогда не садится, и мерить её ему нечем.
+        ⊙ ДВА ПУТИ ОДНОГО МИГА (09-11, конвейер): `look_moment` — быстрый (шаг мира, фиксации, вид в яму по
+        непрерывности), `recognise_moment` — медленный (место, что это, ядро, эпизоды). Здесь они идут подряд,
+        и поправку позы от места тело получает тут же; живой мир отдаёт медленный путь своему потоку (`FreeRun`)."""
+        m = self.look_moment(frame, label=label, n_fixations=n_fixations, expect=expect, mu=mu,
+                             frame_right=frame_right, frame_wide=frame_wide, gaze=gaze, turn=turn, body=body,
+                             extent=extent)
+        out = self.recognise_moment(m)
+        if body is not None:
+            body.take_fix()
+        return out
+
+    def look_moment(self, frame, label=None, n_fixations: int = 1, expect=None, mu: float = 0.0,
+                    frame_right=None, frame_wide=None, gaze=None, turn=None, body=None,
+                    extent: float = 0.0) -> dict:
+        """БЫСТРЫЙ ПУТЬ МИГА — «где»: шаг мира, фиксации, вид в яму вещи по непрерывности (объектный файл, который
+        держит взгляд), акт на карте актов, раскладка места. Наружу — СНИМОК мига: всё, что нужно медленному
+        пути, чтобы узнать, не заглядывая в живые органы (`recognise_moment`). Доводы — как у
+        `feed_visual_field`."""
         import numpy as _np
         from process.saccade import saccade
         arr = _np.asarray(frame)
@@ -1753,11 +1824,6 @@ class SensorsMixin:
         # mute its cross-fixation NE jolt + presence mark (this retired the appraise=False flag), and the
         # visual channel's DRIVE precision drops so the scan doesn't push the resonator. Two separate
         # effects of one efference — one on «did the world change», one on drive; both cleared after.
-        # WHERE AM I — read once per FRAME, before the fovea starts picking things out of it. A place is
-        # the whole field's layout, so it is not a per-fixation question: the fovea answers «what is
-        # that», the spatial envelope answers «which place is this». Two reads of one frame, and they
-        # want opposite things from the same Gabor bank (§2quinquies) — hence a separate organ.
-        place = self.see_place(arr, body, frame_right, frame_wide)   # «где я» — яма места с файлом в одометрии тела
         # ⊗⊗⊗⊗ ЗДЕСЬ ЗВАЛСЯ ОБЪЕКТНЫЙ ЭТАЖ, И ОН СНЕСЁН 08-27. Он резал маски из карты дальности и
         # описывал вырезанное гранями — сегментация-первой, которой в целевой нет вовсе: у честного
         # глаза масок нет, есть моды при взгляде и собственный акт. И он НИЧЕГО НЕ ПРОИЗВОДИЛ:
@@ -1831,14 +1897,8 @@ class SensorsMixin:
         if fixations:
             _ext = (float(extent) if (gaze is not None and _arr == 0)
                     else float(fixations[_arr].get("scale") or 0.0))
-        _laid = self.see_thing([v for v in _views if v is not None], label=label,
-                               at=(tuple(fixations[_arr]["act"]) if fixations else None), extent=_ext)
-        for _n in (_laid.get("names") or []):
-            if _n and _n not in scene:
-                scene.append(_n)
-        # ⊙⊙⊙⊙ И ВОТ ГДЕ СЦЕПЛЯЮТСЯ ШЕСТЕРЁНКИ: осевшая вещь садится узлом в ОБЩЕЕ ядро, портрет
-        # которого кора читает каждый тик через слот ВЕРЫ. Ни одного нового канала — см. `publish_thing`.
-        self.publish_thing(_laid.get("key"), word=label)
+        dug = self._dig_thing([v for v in _views if v is not None], label=label,
+                              at=(tuple(fixations[_arr]["act"]) if fixations else None), extent=_ext)
         # ⭐⭐⭐ МЕСТО ЕСТЬ АКТ (роадмап ④). Адрес вещи есть тот АКТ, которым её увидели, — он уже
         # посчитан саккадой (`fix["act"]`, радианы) и уже лежит в моторном слоте вместе со сведением;
         # второго вычисления не происходит. Прежде сюда шли ПИКСЕЛИ острого кадра (а сетчатка
@@ -1846,17 +1906,68 @@ class SensorsMixin:
         # которые не заворачиваются никогда (4.4e-16) — обратимый склад координат под чужим именем.
         # ⊙ Сведение и есть третья ось: у пары глаз «на сколько свёлся» и «как далеко» — одно число,
         #   и оно приходит в тех же радианах, что и взгляд, а не в чьих-то долях.
-        if _laid.get("key") and fixations:
+        if dug is not None and fixations:
             try:
                 _f0 = fixations[_arr]                    # адрес вещи — акт ПРИБЫТИЯ, тот же, что дал вид
-                self._spatial.place(_laid["key"], _f0["act"],
+                self._spatial.place(f"t{dug['w']}", _f0["act"],
                                     verge=float((_f0.get("features") or {}).get("verge") or 0.0))
             except Exception:
                 swallowed()
+        # ⊙ ФИКСАЦИЯ ДОКЛАДЫВАЕТ И СВОЁ СВЕДЕНИЕ. Акт не считается совершённым, пока его не видно
+        # наружу: `verge` — на сколько глаз свёлся, `depth_px` — та же величина как дальность.
+        # ⊗⊗⊗⊗ ПАРА ОБЪЯВЛЯЕТСЯ ВСЛУХ, И ФАКТ БЕРЁТСЯ У ГЛАЗА, А НЕ У ТОГО, КТО ПЕРЕДАЛ КАДРЫ.
+        # Правый кадр может прийти и всё равно не дать биения (иная форма, иной источник), поэтому
+        # «есть ли пара» спрашивается у того, кто СВОДИЛ. Без пары умирают ровно два чтения —
+        # дальность (`nan`) и сведение (ноль), — а личность, слот, заметность и цвет продолжают
+        # работать: одноглазый вход не хуже, он ТИХО отключает половину органа. Теперь не тихо.
+        # ⊙ СНИМОК МИГА: событие и памятность — этого кадра; `*_since` медленный путь конвейера копит сам.
+        return {"layout": self._scene_layout(arr),   # раскладка периферии прямого взгляда — вид места
+                "world": _world,         # прожитое КАДРА: шаг мира прямым взглядом — им судится акт (②)
+                "event": bool(self._world_event), "event_since": bool(self._world_event),
+                "cut_since": float(_world["surprise"]) >= 1.0, "memorable": bool(self._frame_memorable),
+                "fixations": fixations, "dug": dug, "label": label, "scene": scene,
+                "paired": bool(getattr(_pre_sight, "paired", False)),
+                "pose": None if body is None else (float(body.x), float(body.y), float(body.heading)),
+                "body": body,
+                "fix_out": [{"pos": f["pos"], "act": f["act"], "concept": f["concept"],
+                               "scale": f.get("scale"), "launch": f.get("launch"),   # размах найденного · окно запуска, рад
+                               "score": round(f["score"], 3),
+                               "verge": (f.get("features") or {}).get("verge"),
+                               "depth_px": (f.get("features") or {}).get("depth_px"),
+                               # ⊙ прожитое этой фиксации — чем судится акт (роадмап ②)
+                               "field": (f.get("features") or {}).get("field")}
+                              for f in fixations]}
+
+    def recognise_moment(self, m: dict) -> dict:
+        """МЕДЛЕННЫЙ ПУТЬ МИГА — узнавание и память по СНИМКУ мига (`look_moment`), а не по живым органам: где я
+        (`_place_moment` — по раскладке и позе того мига; поправку позы место кладёт телу, вносит её хозяин),
+        что это (`_read_dug` — ядро вещей, каким оно было до рытья), вещь — узлом общего ядра (`publish_thing`),
+        эпизод место ⊗ вещь, имя места, отношения вещей сцены.
+        ⊙ Мозг узнаёт медленнее, чем видит: «что это» приходит к вещи, за которой глаз уже следит (Игорь 09-11:
+        «медленным должно быть только узнавание, остальное до этого быстрым»). ⊗ В одном миге с глазом узнавание
+        дорожало с памятью — портрет ямы, чтение ям, слияние эпизодов идут по всему прожитому: живьём шаг мира
+        вырос 0.10 → 0.20 с за семь минут, путь тела упал 0.89 → 0.66 (Ⓓ 09-11)."""
+        from process.body import Pose
+        pose = m["pose"]
+        snap = Pose(*pose) if pose is not None else None
+        # WHERE AM I — read once per FRAME. A place is the whole field's layout, so it is not a per-fixation
+        # question: the fovea answers «what is that», the spatial envelope answers «which place is this». Two
+        # reads of one frame, and they want opposite things from the same Gabor bank — hence a separate organ.
+        place = self._place_moment(m["layout"], snap, m["event"], m["event_since"], m["cut_since"])
+        if snap is not None and (snap.x, snap.y, snap.heading) != tuple(pose):
+            m["body"].post_fix(pose, (snap.x, snap.y, snap.heading))
+        _laid = self._read_dug(m["dug"])
+        scene = list(m["scene"])
+        for _n in (_laid.get("names") or []):
+            if _n and _n not in scene:
+                scene.append(_n)
+        # ⊙⊙⊙⊙ И ВОТ ГДЕ СЦЕПЛЯЮТСЯ ШЕСТЕРЁНКИ: осевшая вещь садится узлом в ОБЩЕЕ ядро, портрет
+        # которого кора читает каждый тик через слот ВЕРЫ. Ни одного нового канала — см. `publish_thing`.
+        self.publish_thing(_laid.get("key"), word=m["label"])
         # …and the two branches finally MEET: where I am ⊗ what stands here, laid as one episode —
         # then the place is asked to SAY ITSELF, while the scene that makes the ordering readable is
         # still the one in front of the eye (the spatial map is egocentric and current, §_place_name).
-        self._lay_episodes(place, attended)
+        self._lay_episodes(place, [(f, None) for f in m["fixations"]], event=m["event"], memorable=m["memorable"])
         if place is not None:
             place["name"] = self._place_name(place.get("view"))
         # READ the spatial map back — «X справа/ниже/ближе Y» from the phase field (the map was only
@@ -1869,27 +1980,21 @@ class SensorsMixin:
                 if rel and (rel["horiz"] != "—" or rel["vert"] != "—" or rel["depth"] != "—"):
                     spatial.append({"a": _a, "b": _b, "horiz": rel["horiz"],
                                     "vert": rel["vert"], "depth": rel["depth"]})
-        # ⊙ ФИКСАЦИЯ ДОКЛАДЫВАЕТ И СВОЁ СВЕДЕНИЕ. Акт не считается совершённым, пока его не видно
-        # наружу: `verge` — на сколько глаз свёлся, `depth_px` — та же величина как дальность.
-        # ⊗⊗⊗⊗ ПАРА ОБЪЯВЛЯЕТСЯ ВСЛУХ, И ФАКТ БЕРЁТСЯ У ГЛАЗА, А НЕ У ТОГО, КТО ПЕРЕДАЛ КАДРЫ.
-        # Правый кадр может прийти и всё равно не дать биения (иная форма, иной источник), поэтому
-        # «есть ли пара» спрашивается у того, кто СВОДИЛ. Без пары умирают ровно два чтения —
-        # дальность (`nan`) и сведение (ноль), — а личность, слот, заметность и цвет продолжают
-        # работать: одноглазый вход не хуже, он ТИХО отключает половину органа. Теперь не тихо.
-        return {"scene": scene, "n_fixations": len(fixations),
+        return {"scene": scene, "n_fixations": len(m["fixations"]),
                 "spatial": spatial,
-                "paired": bool(getattr(_pre_sight, "paired", False)),
-                "world": _world,         # прожитое КАДРА: шаг мира прямым взглядом — им судится акт (②)
+                "paired": m["paired"],
+                "world": m["world"],     # прожитое КАДРА: шаг мира прямым взглядом — им судится акт (②)
                 "place": place,          # WHICH place this frame is — «я это видел», or a view just laid
                 "thing": _laid.get("key"),   # яма, в которую лёг осмотр (`t{n}`) — её файл держит взгляд потока
-                "fixations": [{"pos": f["pos"], "act": f["act"], "concept": f["concept"],
-                               "scale": f.get("scale"), "launch": f.get("launch"),   # размах найденного · окно запуска, рад
-                               "score": round(f["score"], 3),
-                               "verge": (f.get("features") or {}).get("verge"),
-                               "depth_px": (f.get("features") or {}).get("depth_px"),
-                               # ⊙ прожитое этой фиксации — чем судится акт (роадмап ②)
-                               "field": (f.get("features") or {}).get("field")}
-                              for f in fixations]}
+                "fixations": m["fix_out"]}
+
+    def _stream(self):
+        """ПОТОК МИГОВ — один на дом (`process.stream.Stream`), заводится первым кадром."""
+        vs = getattr(self, "_video_stream", None)
+        if vs is None:
+            from process.stream import Stream
+            vs = self._video_stream = Stream(self)
+        return vs
 
     def feed_video_frame(self, frame, focus=None, frame_right=None, depth_law=None, crashed=False, crash_speed=0.0, crash_kinds=0,
                          # ⊗⊗⊗⊗ `g_lat`/`g_lon` СТОЯЛИ ЗДЕСЬ И УБРАНЫ 08-25. Тело приезжает СВОИМ
@@ -1913,10 +2018,7 @@ class SensorsMixin:
         Holds the frame window + tracker + scene map ACROSS calls (unlike one-shot feed_image). Returns
         the per-frame trace. ⊙ ВИДЫ для UI идут только при `ui=True`, а РАЗБОР внутри них — только при
         `objects=True` (галочка зрителя): первое про вызывающего, второе про его выбор — см. ниже."""
-        vs = getattr(self, "_video_stream", None)
-        if vs is None:
-            from process.stream import Stream
-            vs = self._video_stream = Stream(self)
+        vs = self._stream()
         import time as _time
         self._last_stream_wall = _time.time()   # live sensorimotor stream = NOT rest (autonomic reads this:
         #                                         консолидация ждёт тишины — вождение не покой, 2026-07-02)

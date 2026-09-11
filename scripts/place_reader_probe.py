@@ -66,8 +66,8 @@ def main():
     seen_obj: list = []
     _orig_lay = rt._lay_episodes
 
-    def _spy(place, attended):
-        _orig_lay(place, attended)
+    def _spy(place, attended, **kw):                   # событие и памятность мига (09-11) — насквозь
+        _orig_lay(place, attended, **kw)
         v = (place or {}).get("view")
         if not v:
             return

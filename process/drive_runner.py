@@ -151,6 +151,13 @@ class FreeRun(_RunBase):
         self.parvo_hz = 0.0
         self._thin_gap_max = 0.0            # decaying max of thin-to-thin gaps — the decoupling proof
         self._parvo_thread: "threading.Thread | None" = None
+        # ⊙ КОНВЕЙЕР (09-11): быстрый путь кладёт миг в ящик, поток узнавания берёт самый свежий
+        self._slow_thread: "threading.Thread | None" = None
+        self._mailbox = threading.Lock()                 # ящик на один миг — не замок органа
+        self._moment = None
+        self._moment_ev = threading.Event()
+        self.slow_hz = 0.0
+        self.skipped = 0                                 # мигов, которые узнавание не застало
         # ── shared ring + the world process ──
         import json
         import secrets
@@ -201,6 +208,14 @@ class FreeRun(_RunBase):
         #   `dictionary changed size during iteration`, парво умирал, а руль ехал дальше на
         #   удержанном. Флаг есть состояние ПРОГОНА (есть ли второй поток), а не ручка органа.
         self.rt._parvo_owns_scan = True
+        # ⊙⊙ КОНВЕЙЕР (09-11, Игорь: «быстрое зрение берёт следующее, как только обработает, медленное берёт самое
+        #   свежее быстрое, когда тоже отработает своё; медленным должно быть только узнавание»). Парво — глаз, шаг
+        #   мира, взгляд, вещь по непрерывности; поток узнавания — место, что это, ядро, эпизоды. Мерено до стройки
+        #   (живой Ⓓ 09-11, миг целиком в парво): узнавание дорожало с памятью, и шаг мира вырос 0.10 → 0.20 с за
+        #   семь минут, путь тела 0.89 → 0.66.
+        self.rt._stream().recognise = self._offer
+        self._slow_thread = threading.Thread(target=self._slow_loop, name="baddle-recognise", daemon=True)
+        self._slow_thread.start()
         self._parvo_thread = threading.Thread(target=self._parvo_loop, name="baddle-parvo", daemon=True)
         self._parvo_thread.start()
         # no POV sidecar here: the HOST paints the waves and encodes at the world's fps — the
@@ -310,6 +325,12 @@ class FreeRun(_RunBase):
             pt = self._parvo_thread
             if pt is not None and pt.is_alive():
                 pt.join(timeout=3.0)
+            st = self._slow_thread
+            if st is not None and st.is_alive():
+                st.join(timeout=3.0)
+            # без конвейера узнавание снова идёт подряд, и быстрый путь читает ядро сам
+            self.rt._stream().recognise = self.rt.recognise_moment
+            self.rt._expect_snap = None
             self._shutdown_world()
 
     # ── the PARVO worker — full perception beside the wheel, publishes held state ──
@@ -377,6 +398,45 @@ class FreeRun(_RunBase):
         finally:
             self.rt._parvo_owns_scan = False
 
+    # ── the RECOGNITION worker — the slow half of the conveyor ──
+    def _offer(self, m: dict) -> None:
+        """МИГ БЫСТРОГО ПУТИ → УЗНАВАНИЮ: берётся самый свежий, пропущенные не ждут. Событие мира и разрыв
+        пропущенного мига переходят в следующий (защёлка): место кончается событием, даже если узнавание его не
+        застало. Памятность — нет: миг памятен своим содержимым, а виды пропущенного мига узнавание не увидит."""
+        with self._mailbox:
+            old = self._moment
+            if old is not None:
+                m["event_since"] = bool(m["event_since"] or old["event_since"])
+                m["cut_since"] = bool(m["cut_since"] or old["cut_since"])
+                self.skipped += 1
+            self._moment = m
+        self._moment_ev.set()
+
+    def _slow_loop(self) -> None:
+        """УЗНАВАНИЕ — второй поток конвейера: берёт самый свежий миг, как только кончил прошлый, узнаёт его
+        (`Runtime.recognise_moment`) и выкладывает быстрому пути снимок ожидания (`_expect_snap`): по ядру, которое
+        пишет узнавание, быстрый путь не ходит."""
+        prev_t = None
+        while not self.stop_event.is_set():
+            if not self._moment_ev.wait(0.1):
+                continue
+            with self._mailbox:
+                m, self._moment = self._moment, None
+                self._moment_ev.clear()
+            if m is None:
+                continue
+            t_tick = time.perf_counter()
+            try:
+                self.rt.recognise_moment(m)
+                self.rt._expect_snap = self.rt._expect_now()
+            except Exception as e:                 # узнавание упало — глаз и руль живут дальше, причина наружу
+                import traceback as _tb
+                self.error = f"recognise: {type(e).__name__}: {e}"
+                self.error_tb = _tb.format_exc()   # ⊙окно: читает `source_pair_probe`
+            if prev_t is not None:
+                self.slow_hz = 1.0 / max(t_tick - prev_t, 1e-6)
+            prev_t = t_tick
+
     def _shutdown_world(self) -> None:
         try:
             self.ring.request_stop()
@@ -423,6 +483,7 @@ class FreeRun(_RunBase):
             "wall_hz": round(1.0 / max(proc, self.thin_dt), 2) if proc else 0.0,
             "thin_dt": self.thin_dt,
             "parvo_hz": round(self.parvo_hz, 2),
+            "slow_hz": round(self.slow_hz, 2), "skipped": self.skipped,
             "thin_gap_max_ms": round(self._thin_gap_max * 1000, 1),
             "eyes": self.eyes,
             "world_fps": round(self.world_fps, 1),

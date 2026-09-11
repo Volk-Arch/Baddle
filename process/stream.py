@@ -43,6 +43,9 @@ class Stream:
         self.body = Body()
         self._gaze = (0.5, 0.5)
         self._extent = 0.0                # протяжённость того, на что сел держимый взгляд, рад
+        # ⊙ МЕДЛЕННЫЙ ПУТЬ МИГА — узнавание и память: здесь же, подряд; живой мир подставляет свой поток
+        #   узнавания (`FreeRun`, конвейер), который берёт самый свежий миг
+        self.recognise = rt.recognise_moment
         self._last_fovea: dict = {}
         self._focus_point = None
         self._focus_age = 0.0
@@ -91,7 +94,7 @@ class Stream:
             self._depth_law = depth_law
         return _dt, rel
 
-    def _select_gaze(self, arr, right=None, wide=None, expect=(None, 0.0)):
+    def _select_gaze(self, arr, right=None, wide=None, expect=(None, 0.0), ex=None):
         """② ВЗГЛЯД ЭТОГО МИГА → точка фиксации, ДОЛЕЙ КАДРА — та же единица, в какой её отдаёт саккадное
         поле и в какой её читает фиксация.
 
@@ -109,7 +112,8 @@ class Stream:
           точки за кадр острой камеры — держать нечего.
         ⊙ ТОРМОЖЕНИЕ ВОЗВРАТА ТОРМОЗИТ ВОЗВРАТ, А НЕ ИДУЩУЮ ФИКСАЦИЮ (`spare`, `InnerEye.inspected`).
         ⊙ ОЖИДАНИЕ И МЫСЛЬ ЦЕЛЯТ ВЗГЛЯД ЗДЕСЬ (`_gaze_bias`) — после шага мира, когда файлы вещей уже доехали.
-        `expect` — (что жду, уверенность): ожидание, с которым пришёл этот миг."""
+        `expect` — (что жду, уверенность): ожидание, с которым пришёл этот миг; `ex` — снимок ожидания этого мига
+        (`Runtime._expectation`: что впереди, что держит ядро)."""
         from adapters.eye import default_eye
         from process.saccade import (bias_field, found_extent, gaze_frac, hold_gaze, saccade_field,
                                      settle_landing, fovea_radius as _fov_r)
@@ -145,7 +149,7 @@ class Stream:
                     d0 = st["dir"] = st["cell"] = st["land"] = st["well"] = None
                     st["n"], st["extent"] = 0.0, 0.0
                 prio = saccade_field(arr, sight=_pre, field=fld, spare=d0)
-                bias = self.rt._gaze_bias(arr, *expect)
+                bias = self.rt._gaze_bias(arr, *expect, ex=ex)
                 # ⊗ Поле источника бралось `getattr(_pre, "half", 0.0) … or 90.0` — у взгляда такого имени нет,
                 #   и это всегда было 90; поле объявляет разложение кадра (`Frames.fov`).
                 if bias is not None:
@@ -233,10 +237,11 @@ class Stream:
         arr = np.asarray(frame)
         # ⊙ ЧТО ВПЕРЕДИ — ожидание, с которым пришёл этот миг: им целятся и взгляд (`_select_gaze`), и
         #   фиксация (`feed_visual_field`); общее ядро читается до шага мира — это ожидание прошлого мига.
-        ahead = self.rt.what_is_ahead(steps=1)
+        ex = self.rt._expectation()
+        ahead = ex["ahead"]
         expected, conf = ahead.get("expect"), float(ahead.get("confidence") or 0.0)
         self.rt._ahead_expect = (expected, conf)
-        gx, gy, H, W = self._select_gaze(arr, frame_right, self._frame_wide, (expected, conf))
+        gx, gy, H, W = self._select_gaze(arr, frame_right, self._frame_wide, (expected, conf), ex)
         # ⊗ «ТОНКИЙ ТИК» (взгляд повернулся меньше фовеи ⇒ смотреть заново нечего) снят 09-11: в движущемся
         #   мире фиксация, что стоит, видит вещь в новый миг — фовея едет за ней, и вид вещи копится кадрами;
         #   прежде такой кадр не смотрел вовсе (на записи 31…44% кадров проходили без фиксации).
@@ -264,17 +269,21 @@ class Stream:
         #   мир повернулся на Y» уходит наверх как `act_residual`. Знак: поворот головы вправо есть
         #   сдвиг содержимого влево — мерено на записи по позе тела. С 09-10 копию несёт само тело
         #   (накопители каналов), и шаг мира берёт её там, где делается, — в `_select_gaze`.
-        res = self.rt.feed_visual_field(arr, n_fixations=1,
-                                        frame_right=frame_right, frame_wide=self._frame_wide,
-                                        expect=expected, mu=conf, gaze=self._gaze_frac(),
-                                        body=self.body, extent=self._extent)
+        m = self.rt.look_moment(arr, n_fixations=1, frame_right=frame_right, frame_wide=self._frame_wide,
+                                expect=expected, mu=conf, gaze=self._gaze_frac(), body=self.body,
+                                extent=self._extent)
+        # ⊙ МЕДЛЕННЫЙ ПУТЬ МИГА — узнавание и память (`recognise_moment`): здесь же, подряд, либо поток
+        #   узнавания конвейера, который берёт самый свежий миг (тогда здесь ответа нет — `None`); поправку
+        #   позы, если место её положило, хозяин тела вносит сразу
+        res = self.recognise(m) or {}
+        self.body.take_fix()
         # ⊙ ФАЙЛ ВЕЩИ, НА КОТОРОЙ ГЛАЗ СТОИТ, ДЕРЖИТ ВНИМАНИЕ: следующий шаг мира его не гасит
         #   (`ThingField.step(attended=…)`), пока фиксация едет за ней
-        _k = str(res.get("thing") or "")
-        self.rt._gaze_hold["well"] = int(_k[1:]) if (_k[:1] == "t" and _k[1:].isdigit()) else None
-        fixations = res.get("fixations", [])
+        dug = m["dug"]
+        self.rt._gaze_hold["well"] = int(dug["w"]) if dug is not None else None
+        fixations = m["fix_out"]
         return {"scene": res.get("scene", []), "focus": self._focus(fixations, expected),
                 "thin": False, "fixations": fixations, "spatial": res.get("spatial", []),
                 # ⊙ ПАРА — ЧАСТЬ СЛЕДА, а не деталь источника: по ней читатель понимает, живы ли
                 #   дальность и сведение в ЭТОМ кадре, вместо того чтобы наткнуться на `nan`.
-                "paired": bool(res.get("paired", False))}
+                "paired": bool(m["paired"])}
