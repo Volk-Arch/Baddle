@@ -158,6 +158,7 @@ class FreeRun(_RunBase):
         self._moment_ev = threading.Event()
         self.slow_hz = 0.0
         self.skipped = 0                                 # мигов, которые узнавание не застало
+        self.recognised = 0                              # мигов, которые узнавание прошло
         # ── shared ring + the world process ──
         import json
         import secrets
@@ -429,6 +430,7 @@ class FreeRun(_RunBase):
             try:
                 self.rt.recognise_moment(m)
                 self.rt._expect_snap = self.rt._expect_now()
+                self.recognised += 1
             except Exception as e:                 # узнавание упало — глаз и руль живут дальше, причина наружу
                 import traceback as _tb
                 self.error = f"recognise: {type(e).__name__}: {e}"
@@ -483,7 +485,7 @@ class FreeRun(_RunBase):
             "wall_hz": round(1.0 / max(proc, self.thin_dt), 2) if proc else 0.0,
             "thin_dt": self.thin_dt,
             "parvo_hz": round(self.parvo_hz, 2),
-            "slow_hz": round(self.slow_hz, 2), "skipped": self.skipped,
+            "slow_hz": round(self.slow_hz, 2), "skipped": self.skipped, "recognised": self.recognised,
             "thin_gap_max_ms": round(self._thin_gap_max * 1000, 1),
             "eyes": self.eyes,
             "world_fps": round(self.world_fps, 1),

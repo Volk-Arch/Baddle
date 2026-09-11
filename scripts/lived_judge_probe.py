@@ -189,6 +189,8 @@ def live(condition: str) -> dict:
             pickle.dump(rec["steps"], f)
         out["d"] = judge_d(rec["steps"], pose_log)
         out["d"]["raw"] = pose_log
+        # ⊙ состояние конвейера (09-11): судья, не видевший упавшего узнавания, судил бы глаз без памяти
+        out["d"]["run"] = {"recognised": run.recognised, "skipped": run.skipped, "error": run.error}
     return out
 
 
@@ -285,6 +287,9 @@ def report_d(d) -> bool:
         return False
     print(f"   шагов мира {d['n']} · выброшено у аварий {d['dropped']:.0%} · поворотных {d['n_turn']} · "
           f"ход {d['move_s']:.0f} с · сырьё {d.get('raw', '—')} (+ _steps.pkl)")
+    r = d.get("run") or {}
+    print(f"   конвейер: узнаваний {r.get('recognised', '—')} · не застало {r.get('skipped', '—')} мигов · "
+          f"ошибка узнавания или глаза: {r.get('error') or 'нет'}")
     if d["n_turn"] < 30 or d["move_s"] < 60.0:
         print("   ⊘ мощности нет (меньше 30 шагов поворота или минуты хода) — вердикта нет")
         return False
