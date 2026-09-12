@@ -2271,18 +2271,10 @@ class SensorsMixin:
         _a, _b = 0.40 ** _rel, 0.85 ** _rel
         self._motor_steer = self._motor_steer * _a + _np.random.normal(0.0, 0.024 * _np.sqrt(_rel))
         self._motor_throttle = self._motor_throttle * _b + _np.random.normal(0.0, amp * _np.sqrt(_rel))
-        self._motor_steer = float(_np.clip(self._motor_steer, -1.0, 1.0))
-        # ⊙ 09-13 (роадмап 6, тонкий провод): ожидание маршрута входит в руль ПРАЙОРОМ, вокруг которого блуждает
-        # рука — сторона поворота, прожитая на месте, которое маршрут ждёт следующим (`_route_expect`), в меру
-        # уверенности ребра и в знаке, каким мозжечок прожил связь «руль → поворот вида» (`_gain_mean`); без
-        # памяти маршрута или без прожитого руля прайор — ноль, и руль остаётся блужданием. Судья — прожитое (5).
-        _prior = 0.0
-        _nx = self._route_expect
-        if _nx is not None and _nx in self._route_place_meta and int(self._gain_n) >= 4 and self._gain_mean:
-            _m = self._route_place_meta[_nx]
-            _prior = (float(_np.sign(self._gain_mean)) * float(_m["side"]) * min(1.0, float(_m["sharp"]))
-                      * float(self._route_expect_conf))
-        steer = float(_np.clip(self._motor_steer + _prior, -1.0, 1.0))
+        # ⊗ 09-13: ожидание маршрута прайором руля (сторона поворота ожидаемого места в знаке мозжечка) построено,
+        #   судимо цепочкой автопилот → субстрат на том же квартале и снято: 21.8 удара/мин против 21.4 у голого
+        #   блуждания — ожидание «какой поворот следующий» без «когда» есть не руль, а крен (`planning/rejected.md`)
+        steer = self._motor_steer = float(_np.clip(self._motor_steer, -1.0, 1.0))
         # FULL brake range [−1, 1] — the old −0.3 floor meant the sim's target speed never dropped
         # below 0.415 (a human's ArrowDown reaches 0.1), so the substrate PHYSICALLY could not slow
         # for the hairpin no matter what it learned (audit 2026-07-02). Same actuator as the human.
@@ -2743,7 +2735,6 @@ class SensorsMixin:
         conf = (float(_outs[nxt]) / sum(_outs.values())) if _outs else 0.0
         self._route_prev_place = place
         self._route_expect = nxt
-        self._route_expect_conf = float(conf)
         if predicted is not None:                                # I held an expectation — did the route hold?
             try:
                 self._emit_event("route", {
