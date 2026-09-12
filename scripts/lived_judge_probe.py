@@ -54,6 +54,24 @@ CARLA (`BADDLE_POSE_LOG` хоста: x, y, курс, гироскоп на ка�
      точки гироскопа, 0.085° против 0.037° у трапеции, и за ним не гонимся);
   печатается, не судится: длины шагов мира (ждём 0.05 с почти всюду) · путь по скорости поворота (резкий ждём
   ≥ 0.85) · «не застало» у узнавания (ждём 0).
+⚠ ПРЕ-РЕГИСТРАЦИЯ (09-12; Игорь: «зачем все эти градусы, ошибка пути в 8%… человек этого всего не считает»;
+`vision-laws` §9bis — отношение сокращает масштаб оценщика пары, абсолют несёт его целиком: пара читает диспаритет
+масштабом 0.86, мерено 08-28). ③ меряет не метры, а ОДНОРОДНОСТЬ масштаба — неоднородный кривит карту (прямая длиннее
+поворота), ровный её лишь растягивает, и всякое отношение, которым живёт потребитель, его сокращает:
+  ③ путь тела к позе по полосам истинной скорости поворота (0…2 · 2…5 · 5…10 · 10…20 · 20…30 · 30+°/с) и скорости
+     хода (3…6 · 6…9 · 9…12 · 12+ м/с), в полосе ≥ 100 шагов, — в пределах ±8% от уровня всего хода (> 3 м/с); нужно
+     ≥ 3 полос поворота и ≥ 2 полос скорости. Уровень и путь за минуту печатаются без бара.
+  Полосы поворота двух последних дампов видены 09-11 (20616 — медиана хода, 24448 — ландшафт), полосы скорости — нет.
+  Ждём: 20616 — FAIL (10…20 и 20+°/с выше уровня на 9…21%); 24448 — PASS по поворотам, по скорости неизвестно.
+  Итог переигровки (09-12): 20616 FAIL (поворот 0.93 · 0.96 · 1.08 · 1.09 · 1.18 · 1.22 уровня 1.043), 24448 PASS
+  (поворот 1.02 · 0.99 · 0.96 · 0.97, скорость 1.07 · 0.99 уровня 1.080).
+⚠ ПРЕ-РЕГИСТРАЦИЯ (09-12, роадмап 3 — замыкание петли живьём). Хост ведёт машину КРУГОМ (`BADDLE_ROUTE`: Traffic
+Manager берёт один и тот же поворот на каждом перекрёстке — квартал, 383…391 м круг, мерено 09-12); круги считает
+судья по позе — возврат к старту ближе 8 м при курсе в 30°, пройдя ≥ 100 м и отойдя от него на 50 м:
+  ⑥ петля: мест, встреченных на ≥ 2 кругах, ≥ 4 (тот же бар, что у `place_name_probe` на записи) · каждый круг после
+     первого роет не больше трети ям первого — второго слоя ям нет. Печатаются без бара: невязка возврата тела к своей
+     точке старта на каждом круге (м и доля круга: ровный масштаб петлю не размыкает, размыкает её курс) и путь круга
+     к уровню хода. Без кругов ⑥ не судится.
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/lived_judge_probe.py
      CL_SECONDS — длительность условия в секундах МИРА (75) · CL_WALL_CAP — страховка стенкой · CL_PORT — порт CARLA (2000)
@@ -85,6 +103,45 @@ TURN_DEG_S = 5.0        # «тело повернуло»: истинная ск
 TRUTH_AGREE_DEG = 0.5   # поза и гироскоп мира согласны на интервале шага (чисто: 0.03°, p90 0.11°); дальше — авария
 
 
+def record_steps(rt, sim) -> list:
+    """СЫРЬЁ ЖИВОГО ТРАКТА НА КАЖДЫЙ ШАГ МИРА — обёртка `_world_step`, один прибор на живой мир и на запись (09-12,
+    `lived_record_probe`). `sim` — время кадра, который несёт шаг (живьём — время пары, на записи — время кадра записи).
+    На шаг: время кадра · поворот, съеденный шагом у каналов тела · прочитанный поворот · шаг пути · объяснённое · следы
+    объектных файлов · метки осмотра до и после · время, съеденное шагом · место (⑥)."""
+    steps: list = []
+    held: dict = {}                         # метки осмотра по id: ссылка держит id уникальным
+    _ws = rt._world_step
+
+    def world_step(fr, pre, turn=None, body=None, at=None):
+        fresh = getattr(rt, "_inner_frame", None) is not fr
+        s0 = body._seen if body is not None else None          # поворот, съеденный шагом, — разность прочитанного
+        # ⊙ метки осмотра ДО шага: всякая, что положил скан, лежит здесь хотя бы шаг — иначе истаявшая за
+        #   первый же шаг не попала бы ни в один снимок и жизнь меток читалась бы длиннее, чем есть
+        before = list(rt._inner_field().acts) if fresh else []
+        w = _ws(fr, pre, turn=turn, body=body, at=at)
+        if fresh:
+            y0 = (body._seen[0] - s0[0]) if body is not None else float("nan")
+            t_eat = (body._seen[2] - s0[2]) if body is not None else float("nan")   # время, съеденное шагом
+            t = getattr(rt, "_things", None)
+            acts = rt._inner_field().acts
+            for a in before + acts:
+                held.setdefault(id(a), a)
+            # ⊙ МЕСТО НА ЭТОМ ШАГЕ (09-12, ⑥): сколько ям, в которой тело, узнана ли, где тело по своей одометрии —
+            #   пишет их узнавание, шаг мира лишь снимает
+            pf = getattr(rt, "_places", None)
+            place = (None if pf is None or body is None else
+                     (int(pf.n_wells), rt._place_cur, bool(rt._place_known),
+                      float(body.x), float(body.y), float(body.heading)))
+            steps.append((float(sim()), y0, -float(w["shift"][0]),
+                          float(body.moved) if body is not None else float("nan"),
+                          float(w["explained"]),
+                          None if t is None else (t.trace.copy(), t.lived.copy()),
+                          [id(a) for a in before], [(id(a), float(a[2])) for a in acts], t_eat, place))
+        return w
+    rt._world_step = world_step
+    return steps
+
+
 def live(condition: str) -> dict:
     import tempfile
     from api.runtime import Runtime
@@ -99,39 +156,29 @@ def live(condition: str) -> dict:
     else:
         os.environ.pop("BADDLE_AUTOPILOT", None)
         os.environ.pop("BADDLE_POSE_LOG", None)
+    # ⊙ КРУГ (09-12, ⑥): `CL_ROUTE` — поворот на каждом перекрёстке (`carla_host`: `BADDLE_ROUTE`); без него автопилот блуждает
+    if condition == "autopilot" and os.environ.get("CL_ROUTE"):
+        os.environ["BADDLE_ROUTE"] = os.environ["CL_ROUTE"]
+    else:
+        os.environ.pop("BADDLE_ROUTE", None)
     rt = Runtime(auto_load=False)
     rec = {"surprise": [], "explained": [], "act_res": [], "pace": [], "g_lon": [], "g_lat": [],
            "yaw": [], "hits": 0, "ticks": 0, "thick": 0, "t0": None, "steps": []}
     tl = threading.local()                  # время кадра, который несёт этот поток
-    held = {}                               # метки осмотра по id: ссылка держит id уникальным
+    if pose_log is not None:
+        rec["steps"] = record_steps(rt, lambda: getattr(tl, "sim", float("nan")))
 
     _ws = rt._world_step
 
     def world_step(fr, pre, turn=None, body=None, at=None):
         fresh = getattr(rt, "_inner_frame", None) is not fr
-        s0 = body._seen if body is not None else None          # поворот, съеденный шагом, — разность прочитанного
-        # ⊙ метки осмотра ДО шага: всякая, что положил скан, лежит здесь хотя бы шаг — иначе истаявшая за
-        #   первый же шаг не попала бы ни в один снимок и жизнь меток читалась бы длиннее, чем есть
-        before = list(rt._inner_field().acts) if (fresh and pose_log is not None) else []
         w = _ws(fr, pre, turn=turn, body=body, at=at)
-        y0 = (body._seen[0] - s0[0]) if body is not None else float("nan")
-        t_eat = (body._seen[2] - s0[2]) if body is not None else float("nan")   # время, съеденное шагом
         if fresh:
             rec["surprise"].append(float(w["surprise"]))
             rec["explained"].append(float(w["explained"]))
             if w.get("act_residual") is not None:
                 rec["act_res"].append(float(w["act_residual"]))
             rec["thick"] += 1
-            if pose_log is not None:
-                t = getattr(rt, "_things", None)
-                acts = rt._inner_field().acts
-                for a in before + acts:
-                    held.setdefault(id(a), a)
-                rec["steps"].append((getattr(tl, "sim", float("nan")), y0, -float(w["shift"][0]),
-                                     float(body.moved) if body is not None else float("nan"),
-                                     float(w["explained"]),
-                                     None if t is None else (t.trace.copy(), t.lived.copy()),
-                                     [id(a) for a in before], [(id(a), float(a[2])) for a in acts], t_eat))
         return w
     rt._world_step = world_step
 
@@ -256,11 +303,19 @@ def judge_d(steps, pose_log) -> dict:
     q = np.round(dt / 0.05) * 0.05
     d["steps_dt"] = ([(f"{v:.2f}", float(np.mean(np.isclose(q, v)))) for v in (0.05, 0.10, 0.15)]
                      + [("≥0.20", float(np.mean(q >= 0.2 - 1e-9)))])
-    d["bands"] = []
-    for lo, hi in ((0, 2), (2, 10), (10, 20), (20, 999)):
-        k = ok & (path / dt > 3.0) & (rate >= lo) & (rate < hi)
+    # ③ ОДНОРОДНОСТЬ МАСШТАБА (09-12): полосы судятся к уровню всего хода, а не к единице (`vision-laws` §9bis)
+    mv3 = ok & (path / dt > 3.0)
+    d["level"] = float(moved[mv3].sum() / max(path[mv3].sum(), 1e-9)) if mv3.any() else float("nan")
+    vel = path / dt
+    d["bands"], d["vbands"] = [], []
+    for lo, hi in ((0, 2), (2, 5), (5, 10), (10, 20), (20, 30), (30, 999)):
+        k = mv3 & (rate >= lo) & (rate < hi)
         if k.sum() >= 10:
             d["bands"].append((lo, hi, int(k.sum()), float(moved[k].sum() / max(path[k].sum(), 1e-9))))
+    for lo, hi in ((3, 6), (6, 9), (9, 12), (12, 999)):
+        k = mv3 & (vel >= lo) & (vel < hi)
+        if k.sum() >= 10:
+            d["vbands"].append((lo, hi, int(k.sum()), float(moved[k].sum() / max(path[k].sum(), 1e-9))))
     if turn.any():
         d.update(read_err=float(np.median(e_read[turn])), read_p90=float(np.percentile(e_read[turn], 90)),
                  act=float(np.median(np.degrees(np.abs(read - prior))[turn])),
@@ -311,7 +366,53 @@ def judge_d(steps, pose_log) -> dict:
     d["file_life"] = float(np.median(f_life)) if f_life else float("nan")
     d["mark_life"] = float(np.median(m_life)) if m_life else float("nan")
     d["n_files"], d["n_marks"] = len(f_life), len(m_life)
+    d.update(_laps(S, t, x, y, yaw, seg, sim, ok, moved, path))
     return d
+
+
+def _laps(S, t, x, y, yaw, seg, sim, ok, moved, path) -> dict:
+    """⑥ ПЕТЛЯ (09-12): круги считает поза — возврат к старту ближе 8 м при курсе в 30°, пройдя ≥ 100 м и отойдя от него
+    на 50 м; яма, её узнанность и положение тела — прожитое самого тела (`s[9]`: пишет его поток узнавания)."""
+    cum = np.concatenate([[0.0], np.cumsum(seg)])
+    hd = np.degrees(yaw)
+    run = np.flatnonzero(cum > 5.0)
+    marks = []
+    if run.size:
+        i0 = int(run[0])
+        s_at, far = cum[i0], False
+        marks.append(float(t[i0]))
+        for i in range(i0 + 1, len(t)):
+            dd = float(np.hypot(x[i] - x[i0], y[i] - y[i0]))
+            far = far or dd > 50.0
+            if far and dd < 8.0 and abs((hd[i] - hd[i0] + 180.0) % 360.0 - 180.0) < 30.0 and cum[i] - s_at > 100.0:
+                marks.append(float(t[i]))
+                s_at, far = cum[i], False
+    out = {"laps": [], "multi": None}
+    pl = [(s[0], s[9]) for s in S if len(s) > 9 and s[9] is not None]
+    if len(marks) < 2 or not pl:
+        return out
+    ps = np.array([p[0] for p in pl])
+    per = [(k, np.flatnonzero((ps > marks[k]) & (ps <= marks[k + 1]))) for k in range(len(marks) - 1)]
+    seen: dict = {}                                   # яма → круги, на которых тело в ней было
+    for k, idx in per:
+        for j in idx:
+            if pl[j][1][1] is not None:
+                seen.setdefault(int(pl[j][1][1]), set()).add(k)
+    for k, idx in per:
+        if idx.size == 0:
+            continue
+        cur = [pl[j][1][1] for j in idx]
+        b0, b1 = pl[idx[0]][1], pl[idx[-1]][1]
+        mk = ok & (sim > marks[k]) & (sim <= marks[k + 1])
+        # ⊙ «узнано» — доля шагов круга в ямах, впервые встреченных на ПРЕЖНЕМ круге; флаг узнанности живёт один шаг
+        #   события (`_place_known`) и долей шагов не читается
+        out["laps"].append({"k": k, "dug": int(b1[0] - (b0[0] if k > 0 else 0)),
+                            "wells": len({int(w) for w in cur if w is not None}),
+                            "old": float(np.mean([w is not None and min(seen[int(w)]) < k for w in cur])),
+                            "back": float(np.hypot(b1[3] - b0[3], b1[4] - b0[4])),
+                            "true": float(path[mk].sum()), "body": float(moved[mk].sum())})
+    out["multi"] = int(sum(1 for v in seen.values() if len(v) >= 2))
+    return out
 
 
 def report_d(d) -> bool:
@@ -328,6 +429,8 @@ def report_d(d) -> bool:
     print("   шаги мира: " + " · ".join(f"{v} с {s:.0%}" for v, s in d.get("steps_dt", [])))
     print("   путь по скорости поворота (> 3 м/с): " + " · ".join(
         f"{lo}…{hi if hi < 999 else ''}°/с {x:.3f} (n {n})" for lo, hi, n, x in d.get("bands", [])))
+    print("   путь по скорости хода: " + " · ".join(
+        f"{lo}…{hi if hi < 999 else ''} м/с {x:.3f} (n {n})" for lo, hi, n, x in d.get("vbands", [])))
     if d["n_turn"] < 30 or d["move_s"] < 60.0:
         print("   ⊘ мощности нет (меньше 30 шагов поворота или минуты хода) — вердикта нет")
         return False
@@ -342,18 +445,38 @@ def report_d(d) -> bool:
           f"{'PASS' if g1 else 'FAIL'}   (невязка органа {d['act']:.3f}° — сама себя судить не может)")
     g2 = abs(d["heading"] - 1.0) <= 0.05
     print(f"   ② курс тела против позы по секундным окнам: наклон {d['heading']:.3f} — {'PASS' if g2 else 'FAIL'} (±5%)")
+    lv = d.get("level", float("nan"))
+    tb = [(lo, hi, x / lv) for lo, hi, n, x in d.get("bands", []) if n >= 100]
+    vb = [(lo, hi, x / lv) for lo, hi, n, x in d.get("vbands", []) if n >= 100]
+    g3 = len(tb) >= 3 and len(vb) >= 2 and all(abs(r - 1.0) <= 0.08 for _lo, _hi, r in tb + vb)
+    print("   ③ масштаб одинаков — полосы к уровню хода: поворот " + " · ".join(
+        f"{lo}…{hi if hi < 999 else ''}°/с {r:.3f}" for lo, hi, r in tb) + " · скорость " + " · ".join(
+        f"{lo}…{hi if hi < 999 else ''} м/с {r:.3f}" for lo, hi, r in vb)
+          + f" — {'PASS' if g3 else 'FAIL'} (±8%; полоса ≥ 100 шагов, нужно ≥ 3 полос поворота и ≥ 2 скорости)")
     rs = [b / g for b, g in d["minutes"]]
-    g3 = bool(rs) and all(abs(r - 1.0) <= 0.08 for r in rs)
-    print(f"   ③ путь тела за минуту против позы: " + (" · ".join(f"{b:.0f}/{g:.0f} м ({r:.2f})"
-                                                      for (b, g), r in zip(d["minutes"], rs)) or "полных минут хода нет")
-          + f" — {'PASS' if g3 else 'FAIL'} (±8%)")
+    print(f"      уровень пути к позе {lv:.3f} — прибор, без бара (§9bis: абсолют несёт масштаб оценщика пары) · "
+          f"за минуту: " + (" · ".join(f"{b:.0f}/{g:.0f} м ({r:.2f})" for (b, g), r in zip(d["minutes"], rs))
+                            or "полных минут хода нет"))
     g4 = d["explained_moving"] >= 0.67
     print(f"   ④ объяснено на ходу {d['explained_moving']:.3f} (всё {d['explained_all']:.3f}) — "
           f"{'PASS' if g4 else 'FAIL'} (≥ 0.67)")
     g5 = d["file_life"] > d["mark_life"]
     print(f"   ⑤ объектный файл живёт {d['file_life']:.0f} шагов (n={d['n_files']}) против метки осмотра "
           f"{d['mark_life']:.0f} (n={d['n_marks']}) — {'PASS' if g5 else 'FAIL'}")
-    return g0 and g1 and g2 and g3 and g4 and g5
+    g6, laps = True, d.get("laps") or []
+    if len(laps) >= 2:
+        later = [lp["dug"] for lp in laps[1:]]
+        g6 = (d.get("multi") or 0) >= 4 and all(n <= laps[0]["dug"] / 3.0 for n in later)
+        print(f"   ⑥ петля: кругов {len(laps)} · мест на ≥ 2 кругах {d.get('multi')} · ям за круг "
+              + " · ".join(str(lp["dug"]) for lp in laps)
+              + f" — {'PASS' if g6 else 'FAIL'} (≥ 4 мест; круг после первого роет ≤ трети ям первого)")
+        for lp in laps:
+            print(f"      круг {lp['k']}: мест {lp['wells']} · в местах прежних кругов {lp['old']:.0%} шагов · невязка возврата тела "
+                  f"{lp['back']:.1f} м ({lp['back'] / max(lp['true'], 1e-9):.1%} круга) · путь круга к уровню "
+                  f"{lp['body'] / max(lp['true'], 1e-9) / d['level']:.3f}")
+    else:
+        print(f"   ⑥ петля: полных кругов {len(laps)} — не судится")
+    return g0 and g1 and g2 and g3 and g4 and g5 and g6
 
 
 def main():

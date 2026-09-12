@@ -62,6 +62,11 @@ CARLA_BASELINE_M = 0.12
 #: объявление одной величины, связанное только тем, что числа совпадали.
 CARLA_FOV_DEG = 90.0
 
+#: ⊙ ГДЕ КАМЕРА СТОИ́Т НА ТЕЛЕ, м (оси кузова: x вперёд, z вверх от корня). Жило литералами в `host_main`; одно
+#:   объявление на живой хост и на запись живого мира (`scripts/carla_live_capture.py`) — запись видит тем же глазом.
+CAM_X_M = 1.3
+CAM_Z_M = 1.6
+
 
 
 # ⊗⊗⊗⊗ ВЫСОТА ГЛАЗА БЫЛА ОБЪЯВЛЕНА ДВАЖДЫ, И ВТОРОЕ ОБЪЯВЛЕНИЕ ПРАВИЛО ЧУЖИМ МИРОМ. `EYE_H_M`
@@ -150,7 +155,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
     #    держали буфер, и наружу выходило `BufferError: cannot close exported pointers exist` —
     #    сообщение, по которому НЕ ВИДНО, что симулятор просто не запущен. Теперь всё, что может
     #    упасть, стои́т внутри, а `finally` терпит незаведённый мир.
-    client = world = original = None
+    client = world = original = tm_route = None
     actors = []
     stop_evt = None
     _pose_log = None
@@ -240,10 +245,21 @@ def host_main(shm_name: str, cfg: dict) -> None:
         # ⊙ МИР СУДЬИ ЖДЁТ ГЛАЗ (09-11, Игорь: «иначе получается меряют разное»; судья оценивает работу субстрата, а
         #   не синхронизацию времени): следующий тик — когда глаз взял прошлый кадр. Живой мир кадров не ждёт.
         _waits = bool(cfg.get("waits"))
+        # ⊙ КРУГ (09-12, роадмап 3): `BADDLE_ROUTE` — поворот, который Traffic Manager берёт на КАЖДОМ перекрёстке; один
+        #   и тот же поворот обходит квартал, и место встречается снова тем же курсом, без телепорта (мерено 09-12 с этой
+        #   точки старта: круг 383 · 391 м). Без него автопилот блуждает, как прежде.
+        _route = os.environ.get("BADDLE_ROUTE")
         if _autopilot:
             try:
-                ego.set_autopilot(True)
-                print("[carla_host] AUTOPILOT on — TM drives, substrate observes + IMU logs", flush=True)
+                if _route:
+                    tm_route = client.get_trafficmanager(8000)
+                    tm_route.set_synchronous_mode(True)      # мир синхронный — без этого TM не идёт в такт
+                    ego.set_autopilot(True, tm_route.get_port())
+                    tm_route.set_route(ego, [_route] * 256)
+                else:
+                    ego.set_autopilot(True)
+                print("[carla_host] AUTOPILOT on — TM drives" + (f" «{_route}» at every junction" if _route else "")
+                      + ", substrate observes + IMU logs", flush=True)
             except Exception as _e:
                 print(f"[carla_host] autopilot failed: {_e}", flush=True)
         W, H = int(cfg["w"]), int(cfg["h"])     # оба глаза — кадр камеры тела; зрителю отдаётся он же
@@ -259,11 +275,11 @@ def host_main(shm_name: str, cfg: dict) -> None:
         # на старте. Я внёс это утром вместе с объявлением геометрии и не заметил: CARLA с тех пор не
         # запускалась, и ни одна проба такого не видит. Мир публикует КАДРЫ; геометрию объявляет
         # СУБСТРАТ на своей стороне (`drive_runner`, где он и знает, чем смотрит).
-        _CAM_FOV, _CAM_Z = CARLA_FOV_DEG, 1.6
+        _CAM_FOV, _CAM_Z = CARLA_FOV_DEG, CAM_Z_M
         _EYES = bool(cfg.get("eyes", True))            # ⊙ даровая снята умолчанием 08-12
         _BASE = CARLA_BASELINE_M                       # разнос глаз, м — геометрия источника
 
-        def cam(kind, w, h, x=1.3, z=_CAM_Z, yaw=0.0, y=0.0):
+        def cam(kind, w, h, x=CAM_X_M, z=_CAM_Z, yaw=0.0, y=0.0):
             cb = bp.find(kind)
             cb.set_attribute("image_size_x", str(w))
             cb.set_attribute("image_size_y", str(h))
@@ -704,6 +720,11 @@ def host_main(shm_name: str, cfg: dict) -> None:
         try:
             if world is not None and original is not None:   # мир мог не завестись вовсе
                 world.apply_settings(original)
+        except Exception:
+            swallowed()
+        try:
+            if tm_route is not None:                          # ⊙ круг ставил TM в такт мира — вернуть, как было
+                tm_route.set_synchronous_mode(False)
         except Exception:
             swallowed()
         for a in actors:

@@ -81,6 +81,7 @@ _POSE_THROTTLE = POSE_COLS.index("throttle")
 _POSE_SPEED = POSE_COLS.index("speed")
 _POSE_YAW = POSE_COLS.index("yaw")
 _POSE_G_LAT = POSE_COLS.index("g_lat")
+_POSE_G_LON = POSE_COLS.index("g_lon")
 _POSE_YAW_RATE = POSE_COLS.index("yaw_rate")
 # ⊙ ШАГ ЗАХВАТА — ПО ЗАМЕРУ САМОЙ ЗАПИСИ, а не по декларации капчура. Здесь стояло 0.3 («вся media
 #   снята одним капчуром: FPS 10, CAPTURE_EVERY 3»), а `carla_full` снята другим (`carla_drive_route_capture`):
@@ -110,14 +111,22 @@ class Recording:
         self._wide = tuple(np.load(lp).tolist()) if os.path.exists(lp) else None
         pp = os.path.join(self.dir, "poses.npy")
         self.poses = np.load(pp) if os.path.exists(pp) else None
+        # ⊙ ЗАПИСЬ ЖИВОГО МИРА ПО ТИКАМ (09-12, `scripts/carla_live_capture.py`) несёт ВРЕМЯ МИРА каждого кадра: её шаг
+        #   берётся по нему, а каналы и отолиты — с датчика, как у живого тела (`body_at`, `drive`). Записи без него
+        #   читаются как прежде, побитово: шаг `FRAME_DT`, каналы — приращение курса позы.
+        tp = os.path.join(self.dir, "times.npy")
+        self.t = np.load(tp) if os.path.exists(tp) else None
         lim = [len(self.frames)]
         if self._depths is not None:
             lim.append(len(self._depths))
         if self.poses is not None:
             lim.append(len(self.poses))
+        if self.t is not None:
+            lim.append(len(self.t))
         if n:
             lim.append(int(n))
         self.n = min(lim)
+        self.dt = float(np.median(np.diff(self.t[:self.n]))) if self.t is not None and self.n > 1 else FRAME_DT
         # ⊗⊗ ЗДЕСЬ ЗАПИСЬ ОБЪЯВЛЯЛА СВОЮ ШИРИНУ СТАРОМУ БАНКУ (`set_retina`), чтобы его пиксельные
         # константы пересчитались с опорной сетчатки 256 на настоящую. Банк снесён 08-28, и вместе с
         # ним исчез сам вопрос: у глаза сетка размечена В УГЛАХ, и ширина источника ему не нужна —
@@ -190,6 +199,17 @@ class Recording:
         """ФАКТЫ ТЕЛА НА КАДРЕ `i` — посадка, крен и перегрузка, снятые с записанной позы."""
         if self.poses is None or self.poses.shape[1] <= _POSE_ROLL or self.n < 3:
             return {}
+        if self.t is not None:
+            # ⊙ ЗАПИСЬ ПО ТИКАМ (09-12): отолиты и каналы — показание ДАТЧИКА этого тика, ровно то, что живой хост
+            #   отдаёт телу (`carla_host`: g_lat = ay · g_lon = ax · yaw_rate = gz), а не производная позы
+            j = min(max(0, int(i)), self.n - 1)
+            p = self.poses
+            return {"seat_pitch": self.seat_pitch(j) or 0.0,
+                    "roll": math.radians(float(p[j, _POSE_ROLL])),
+                    "g_lon": float(p[j, _POSE_G_LON]),
+                    "g_lat": float(p[j, _POSE_G_LAT]),
+                    "yaw_rate": float(p[j, _POSE_YAW_RATE]),
+                    "speed": float(p[j, _POSE_SPEED])}
         j = min(max(1, int(i)), self.n - 2)
         p = self.poses
         v0, v1 = float(p[j - 1, _POSE_SPEED]), float(p[j + 1, _POSE_SPEED])
@@ -235,6 +255,14 @@ class Recording:
         — нет. Телепорт круга проходит здесь скачком курса — и тем же кадром рвёт мир (неожиданность ≥ 1):
         тело честно теряется, а не едет вкось (⊗ центральная разность размазывала скачок на два кадра)."""
         if self.poses is None or self.poses.shape[1] <= _POSE_YAW:
+            return
+        if self.t is not None:
+            # ⊙ ЗАПИСЬ ПО ТИКАМ (09-12): каналы — гироскоп этого тика на шаг записи, тангаж — смена посадки; ровно
+            #   арифметика живого тела (`Stream._intake`), приращение помечено временем мира своего кадра
+            j = min(max(0, int(i)), self.n - 1)
+            b = self.body_at(j)
+            dp = -(float(b["seat_pitch"]) - float(self.seat_pitch(j - 1) or 0.0)) if j > 0 else 0.0
+            body.feel(yaw=float(b["yaw_rate"]) * self.dt, pitch=dp, dt=self.dt, at=float(self.t[j]))
             return
         j = int(i)
         dyaw = 0.0
