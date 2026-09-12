@@ -142,7 +142,7 @@ def record_steps(rt, sim) -> list:
     return steps
 
 
-def live(condition: str) -> dict:
+def live(condition: str, rt=None) -> dict:
     import tempfile
     from api.runtime import Runtime
     from process.drive_host import S_SIM_TIME
@@ -161,7 +161,7 @@ def live(condition: str) -> dict:
         os.environ["BADDLE_ROUTE"] = os.environ["CL_ROUTE"]
     else:
         os.environ.pop("BADDLE_ROUTE", None)
-    rt = Runtime(auto_load=False)
+    rt = rt if rt is not None else Runtime(auto_load=False)
     rec = {"surprise": [], "explained": [], "act_res": [], "pace": [], "g_lon": [], "g_lat": [],
            "yaw": [], "hits": 0, "ticks": 0, "thick": 0, "t0": None, "steps": []}
     tl = threading.local()                  # время кадра, который несёт этот поток
@@ -481,10 +481,16 @@ def report_d(d) -> bool:
 
 def main():
     conds = [ONLY] if ONLY else ["autopilot", "substrate", "standing"]
+    # ⊙ CL_CHAIN=1 (09-13, роадмап 6): один рантайм на все условия — маршрут, выученный под автопилотом, остаётся
+    #   субстрату за рулём; иначе каждое условие начинает с чистого субстрата (5: сам судья)
+    shared = None
+    if os.environ.get("CL_CHAIN"):
+        from api.runtime import Runtime
+        shared = Runtime(auto_load=False)
     rows = []
     for c in conds:
-        print(f"… {c}: {SECONDS:.0f} с живой CARLA", flush=True)
-        rows.append(live(c))
+        print(f"… {c}: {SECONDS:.0f} с живой CARLA{' · тот же субстрат' if shared is not None else ''}", flush=True)
+        rows.append(live(c, rt=shared))
     print("=" * 96)
     print("СУДЬЯ = ПРОЖИТОЕ — три способа прожить один и тот же мир")
     print(f"{'условие':<11}{'шагов':>8}{'неожид.':>9}{'объясн.':>9}{'невязка°':>10}{'темп':>7}"

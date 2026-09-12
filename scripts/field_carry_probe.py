@@ -84,6 +84,14 @@ BANDS = ("фовея", "окрест", "периферия")
 GATHERS = ("орган", "ширина", "суперп")
 
 
+
+def _heaviest(mp):
+    """Карта сбора отдаёт четырёх соседей на клетку (09-13); этой пробе нужен ближайший — самый весомый."""
+    ring, spoke, inside, ramp, w = mp
+    j = np.argmax(w, axis=-1)[..., None]
+    take = lambda a: np.take_along_axis(a, j, axis=-1)[..., 0]
+    return take(ring), take(spoke), take(inside), np.take_along_axis(ramp, j[..., None], axis=-2)[..., 0, :], take(w)
+
 def _noisy(arr, rng):
     a = np.asarray(arr, dtype=np.float32)
     return np.clip(a + rng.normal(0.0, NOISE, a.shape), 0, 255).astype(np.uint8)
@@ -132,7 +140,7 @@ def pooled(fld: InnerEye, d) -> np.ndarray:
     ex_ = sx[:, None] - ccx[None, :]                                      # (цель, источник)
     ey_ = sy[:, None] - ccy[None, :]
     dist = np.hypot(ex_, ey_)
-    ring, spoke, inside, _, _ = fld._shift_map(d)
+    ring, spoke, inside, _, _ = _heaviest(fld._shift_map(d))
     nearest = np.zeros((R * S, R * S), dtype=bool)
     nearest[np.arange(R * S), (ring * S + spoke).ravel()] = inside.ravel()
     finer = (dist <= 0.5 * np.repeat(wid, S)[:, None]) & (cw[None, :] < np.repeat(wid, S)[:, None])
@@ -155,7 +163,7 @@ def scale_readings(eye, fr, A, delta) -> dict:
     d = (-float(delta[0]), -float(delta[1]))                    # содержимое едет ПРОТИВ взгляда
     z = np.asarray(s1.z).astype(np.complex64)
     seen = np.asarray(s1.seen, dtype=bool)
-    ring, spoke, inside, ramp, _w = fld._shift_map(d)
+    ring, spoke, inside, ramp, _w = _heaviest(fld._shift_map(d))
     zz = np.abs(z).sum(axis=2)
     ok = seen & inside & (np.abs(fld.V[ring, spoke]).sum(axis=2) > 0) & (zz > 1e-9)
     q = (np.minimum(fld._width[ring], fld._width[:, None])
@@ -218,7 +226,7 @@ def return_readings(eye, frames_fn, A, delta, rng) -> tuple:
     pcB = fld.percept(sB)
     z = np.asarray(sB.z).astype(np.complex64)
     zz = np.abs(z).sum(axis=2)
-    ring, _spoke, inside, _r, _w = fld._shift_map((-float(delta[0]), -float(delta[1])))
+    ring, _spoke, inside, _r, _w = _heaviest(fld._shift_map((-float(delta[0]), -float(delta[1]))))
     old = (ring < _BAND_EDGES[1]) & np.asarray(sB.seen, dtype=bool) & inside & (zz > 1e-9)
     e = np.abs(pcB["E"]).sum(axis=2)
     old_fovea = float(e[old].sum() / zz[old].sum()) if old.any() else float("nan")

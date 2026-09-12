@@ -12,7 +12,8 @@ The same as the live host (`process/carla_host`): the pair — one body camera `
 drives from the host's own spawn (the lane that runs longest), snapped to the lane centre.
 Different, and why: the Traffic Manager takes the same turn at every junction (`set_route`), so the car circles one
 block — a CLOSED loop driven continuously, a revisit is a real revisit without a teleport (09-12: 383 · 391 m a lap
-from that spawn); lights are ignored (a stop is a standing world that costs frames, not information); no depth,
+from that spawn); lights are OBEYED by default since 09-13 (`CAP_LIGHTS=0` ignores them — the stops are what the live
+world has and the 09-12 record lacked, roadmap 3); no depth,
 semantics or wide eye — the live world has none.
 
 Records per tick: frames.npy · frames_right.npy (uint8 H×W×3) · poses.npy (`utils.recording.POSE_COLS`; the lap by
@@ -43,6 +44,8 @@ LAPS = int(os.environ.get("CAP_LAPS", 3))
 TURN = os.environ.get("CAP_TURN", "Right")          # the same turn at every junction ⇒ one block, circled
 FPS = 20.0                                          # the live world's tick (`lived_judge_probe`: FreeRun at 20)
 MAX_S = float(os.environ.get("CAP_MAX_S", 300.0))   # world seconds — the buffer is preallocated on disk
+LIGHTS = os.environ.get("CAP_LIGHTS", "1") != "0"    # ⊙ 09-13 (роадмап 3): по умолчанию светофоры ДЕРЖАТ, как живьём —
+#                                                     стоянка и есть то, чего у прежней записи не было; CAP_LIGHTS=0 — прежняя
 W = int(SHARP_CAM[0])
 H = W * _FRAME_ASPECT[1] // _FRAME_ASPECT[0]
 LAP_R, LAP_AWAY, LAP_MIN_M = 8.0, 50.0, 100.0      # back within LAP_R of the start (heading within 30°), after
@@ -134,9 +137,9 @@ def main() -> int:
                 q.get_nowait()
         ego.set_autopilot(True, tm.get_port())
         tm.set_route(ego, [TURN] * 256)
-        tm.ignore_lights_percentage(ego, 100.0)
+        tm.ignore_lights_percentage(ego, 0.0 if LIGHTS else 100.0)
         print(f"[live] {cmap.name} · spawn {first} · pair {W}×{H} at {CARLA_FOV_DEG:.0f}° · base {CARLA_BASELINE_M} m · "
-              f"eye x {CAM_X_M} z {CAM_Z_M} · {FPS:.0f} ticks/s · route «{TURN}» × {LAPS} laps", flush=True)
+              f"eye x {CAM_X_M} z {CAM_Z_M} · {FPS:.0f} ticks/s · route «{TURN}» × {LAPS} laps · lights {'obeyed' if LIGHTS else 'ignored'}", flush=True)
 
         cap = int(MAX_S * FPS) + 8
         tmp = os.path.join(OUT, ".tmp")

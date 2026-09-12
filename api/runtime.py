@@ -202,6 +202,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._cone_seen = deque(maxlen=2048)
         self._route_turn_seen = deque(maxlen=2048)
         self._route_expect = None
+        self._route_expect_conf: float = 0.0             # уверенность ребра маршрута к ожидаемому месту
         self._route_cue_n = 0
         self._route_cue_mean = None
         self._route_cue_m2 = None
