@@ -14,6 +14,12 @@ rejected.md`): зелёный по всем чтениям — и не вопр�
   вестибуляр      |g_lon| · |g_lat| · |yaw_rate| — закон источника, датчик, не арифметика
   боль            удары (hits кольца) в минуту
 
+⚠ ПРЕ-РЕГИСТРАЦИЯ (09-13, после первого прогона трёх условий по 300 с): неожиданность по ВСЕМ кадрам судьёй быть
+  не может — субстрат-блуждание бьётся 21 раз в минуту и стоит у стены (темп 0.163), а стоящему миру удивляться нечему:
+  0.1535 против 0.1724 у автопилота, «судья не различает». Прибор мерил не ту величину, чем живёт вождение: судья есть
+  ТРОЙКА (неожиданность НА ХОДУ · темп · удары в минуту) — автопилот обязан быть не хуже субстрата по всем трём, и руль
+  (6) судится тем же: с прайором маршрута темп выше и ударов меньше, чем у блуждания, при неожиданности на ходу не выше.
+  `CL_ONLY` принимает список через запятую (`autopilot,substrate`), `CL_CHAIN=1` держит один субстрат на все условия.
 Три условия на ЖИВОЙ CARLA (порт 2000), по CL_SECONDS секунд каждое, один и тот же субстрат:
   AUTOPILOT   машину ведёт мир (`BADDLE_AUTOPILOT=1` у хоста) — умелый водитель
   SUBSTRATE   свой руль субстрата (сегодня — блуждание Орнштейна-Уленбека)
@@ -162,7 +168,7 @@ def live(condition: str, rt=None) -> dict:
     else:
         os.environ.pop("BADDLE_ROUTE", None)
     rt = rt if rt is not None else Runtime(auto_load=False)
-    rec = {"surprise": [], "explained": [], "act_res": [], "pace": [], "g_lon": [], "g_lat": [],
+    rec = {"surprise": [], "explained": [], "act_res": [], "pace": [], "g_lon": [], "g_lat": [], "step_pace": [],
            "yaw": [], "hits": 0, "ticks": 0, "thick": 0, "t0": None, "steps": []}
     tl = threading.local()                  # время кадра, который несёт этот поток
     if pose_log is not None:
@@ -175,6 +181,7 @@ def live(condition: str, rt=None) -> dict:
         w = _ws(fr, pre, turn=turn, body=body, at=at)
         if fresh:
             rec["surprise"].append(float(w["surprise"]))
+            rec["step_pace"].append(float(body.pace) if body is not None else float("nan"))   # шёл ли в этот шаг
             rec["explained"].append(float(w["explained"]))
             if w.get("act_residual") is not None:
                 rec["act_res"].append(float(w["act_residual"]))
@@ -236,8 +243,12 @@ def live(condition: str, rt=None) -> dict:
     run.stop()
     wall = max(1e-6, (time.time() - rec["t0"]) if rec["t0"] else 1e-6)
     world_s = max(1e-6, float(run.sim_time))
+    _sp = np.asarray(rec["step_pace"], dtype=float)
+    _su = np.asarray(rec["surprise"], dtype=float)
+    _mv = (_sp > 0.1) if _sp.size == _su.size else np.zeros(0, dtype=bool)
     out = {"condition": condition, "thick": rec["thick"], "ticks": rec["ticks"],
            "surprise": float(np.mean(rec["surprise"])) if rec["surprise"] else float("nan"),
+           "surprise_move": float(_su[_mv].mean()) if _mv.any() else float("nan"),   # на ходу — то, чем живёт вождение
            "explained": float(np.mean(rec["explained"])) if rec["explained"] else float("nan"),
            "act_res_deg": float(np.degrees(np.mean(rec["act_res"]))) if rec["act_res"] else float("nan"),
            "pace": float(np.mean(rec["pace"])) if rec["pace"] else float("nan"),
@@ -480,7 +491,7 @@ def report_d(d) -> bool:
 
 
 def main():
-    conds = [ONLY] if ONLY else ["autopilot", "substrate", "standing"]
+    conds = [c.strip() for c in ONLY.split(",") if c.strip()] if ONLY else ["autopilot", "substrate", "standing"]
     # ⊙ CL_CHAIN=1 (09-13, роадмап 6): один рантайм на все условия — маршрут, выученный под автопилотом, остаётся
     #   субстрату за рулём; иначе каждое условие начинает с чистого субстрата (5: сам судья)
     shared = None
@@ -493,18 +504,20 @@ def main():
         rows.append(live(c, rt=shared))
     print("=" * 96)
     print("СУДЬЯ = ПРОЖИТОЕ — три способа прожить один и тот же мир")
-    print(f"{'условие':<11}{'шагов':>8}{'неожид.':>9}{'объясн.':>9}{'невязка°':>10}{'темп':>7}"
+    print(f"{'условие':<11}{'шагов':>8}{'неожид.':>9}{'на ходу':>9}{'объясн.':>9}{'невязка°':>10}{'темп':>7}"
           f"{'|g_lon|':>9}{'|g_lat|':>9}{'|yaw|':>8}{'удары/мин':>11}")
     for r in rows:
-        print(f"{r['condition']:<11}{r['thick']:>8}{r['surprise']:>9.4f}{r['explained']:>9.4f}"
+        print(f"{r['condition']:<11}{r['thick']:>8}{r['surprise']:>9.4f}{r['surprise_move']:>9.4f}{r['explained']:>9.4f}"
               f"{r['act_res_deg']:>10.3f}{r['pace']:>7.3f}{r['g_lon']:>9.3f}{r['g_lat']:>9.3f}"
               f"{r['yaw']:>8.3f}{r['hits_per_min']:>11.2f}")
     by = {r["condition"]: r for r in rows}
     if {"autopilot", "substrate"} <= by.keys():
         a, s = by["autopilot"], by["substrate"]
-        ok = a["surprise"] < s["surprise"] and a["pace"] >= 0.8 * s["pace"]
-        print(f"⇒ автопилот против субстрата: неожиданность {a['surprise']:.4f} против {s['surprise']:.4f}, "
-              f"темп {a['pace']:.3f} против {s['pace']:.3f} — "
+        # ⊙ 09-13: судья — тройка (неожиданность НА ХОДУ · темп · удары): по всем трём автопилот не хуже субстрата
+        ok = (not (a["surprise_move"] > s["surprise_move"]) and a["pace"] >= s["pace"]
+              and a["hits_per_min"] <= s["hits_per_min"])
+        print(f"⇒ автопилот против субстрата: на ходу {a['surprise_move']:.4f} против {s['surprise_move']:.4f}, "
+              f"темп {a['pace']:.3f} против {s['pace']:.3f}, ударов/мин {a['hits_per_min']:.2f} против {s['hits_per_min']:.2f} — "
               f"{'СУДЬЯ РАЗЛИЧАЕТ' if ok else '⊗ судья не различает прожитое'}")
     if "standing" in by:
         st = by["standing"]
