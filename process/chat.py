@@ -89,6 +89,12 @@ def read_into_field(rt: "Runtime", text: str, source: str, charge: float = 0.0,
         for (a, pa), (b, pb) in zip(phs, phs[1:]):
             if a != b:
                 bc.plant_edge(pa, pb, durable=(_key(a), _key(b)))
+        if len(phs) > 1:                                          # со-удержание: звезда предложения, единица на слово
+            wa = 1.0 / (len(phs) - 1)
+            for i, (a, pa) in enumerate(phs):
+                for b, pb in phs[i + 1:]:
+                    if a != b:
+                        bc.plant_assoc(pa, pb, weight=wa, durable=(_key(a), _key(b)))
         code, _amp = bc.superpose([_key(w) for w, _ in phs])
         snd = ear.sound(phs[-1][0])
         if snd is not None:
@@ -109,6 +115,7 @@ def read_into_field(rt: "Runtime", text: str, source: str, charge: float = 0.0,
         last = (phs[-1][0], phs[-1][1])
     if last is not None:
         rt._last_heard = last
+        rt._theme = field_theme(rt)
     surprise = float(np.mean(surprises)) if surprises else 0.0
     novelty = (n_new / n_words) if n_words else 0.0
     if n_words:
@@ -121,6 +128,21 @@ def read_into_field(rt: "Runtime", text: str, source: str, charge: float = 0.0,
         rt._emit_prediction_error("речь", surprise, text[:120], ne=appraisal.get("arousal"))
     return {"sentences": len(sentences), "words": n_words, "new_words": n_new,
             "surprise": surprise, "novelty": novelty}
+
+
+def field_theme(rt: "Runtime", k: int = 6) -> list:
+    """ТЕМА — держимые слова без хабов: слово, чьи соседи по со-удержанию не знают друг друга (кластеризация
+    ниже средней по окну), стоит в каждом предложении и темы не несёт — это служебное слово, выданное своей
+    топологией (гейт старого `star`, 06-23), без списка стоп-слов. Остальное — по силе удержания (свежее
+    впереди). ⊗ Остаток против привычной компании (`stands_out`) читал новизну, а не тему (мерено 09-12)."""
+    bc = rt.substrate.belief_core
+    held = [key for key in bc.held_keys() if key in bc._nodes and str(key).startswith("слово:")]
+    if len(held) < 2:
+        return []
+    hs = set(held)
+    cl = {key: bc.clustering(key, among=hs) for key in held}
+    bar = float(np.mean(list(cl.values())))
+    return [word_of(key) for key in held if cl[key] >= bar][:k]
 
 
 def wave_walk(rt: "Runtime", query_code, n_steps: int = 3, min_similarity: float = 0.20) -> list[dict]:

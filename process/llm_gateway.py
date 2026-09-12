@@ -664,20 +664,16 @@ class LLMGateway:
             from process.chat import word_of
             _bc = substrate.belief_core
             if lang == "ru":
-                _names, _themes = [], []
+                _theme = [str(w) for w in (runtime._theme if runtime is not None else [])][:6]
+                _names = []
                 for _k in _bc.held_keys()[:10]:
-                    _mem = _bc.chunk_members(str(_k))
-                    if _mem:
-                        _mt = [word_of(_m) for _m in _mem[:3] if str(_m).startswith("слово:")]
-                        if len(_mt) >= 2:
-                            _themes.append("·".join(dict.fromkeys(_mt)))
-                    elif str(_k).startswith("слово:"):
+                    if str(_k).startswith("слово:"):
                         _nm = word_of(_k)
-                        if _nm not in _names:
+                        if _nm not in _names and _nm not in _theme:
                             _names.append(_nm)
                 _parts = []
-                if _themes:
-                    _parts.append("темы: " + "; ".join(f"«{t}»" for t in _themes[:2]))
+                if _theme:
+                    _parts.append("о чём: " + ", ".join(_theme))          # что выступает из привычной компании
                 if _names:
                     _parts.append("держится: " + ", ".join(_names[:6]))
                 if _parts:

@@ -93,6 +93,8 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         # вход как речь (process/chat): сюрприз — причинная ошибка ядра, новизна — незнакомые слова
         self._last_input_surprise: dict | None = None
         self._last_heard: "tuple[str, Any] | None" = None  # последнее слово и его фазы — поле продолжает его само
+        self._theme: list = []                            # держимые слова без хабов (`field_theme`)
+        self._thought_steps: int = 0                      # сколько шагов мысль прошла сама (`_think_step`)
         self._self_recognition_hist: list[float] = []
         # чей голос — профили людей по тембру (core/voice_identity)
         self._identity_profiles: list[dict] = []
@@ -272,7 +274,9 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
             # одно поле: насколько мысль держит ум сейчас — восприятие и мысль соперничают
             from core.projections import _named_state_memberships as _nsm
             _flow = float(_nsm(self.loop.state).get("flow", 0.0))
-            _bc.accrete_window([], fray=1.0, decay=0.85 + 0.15 * _flow, capacity=0, chunk_min=0,
+            # ход мысли — внутренняя речь: поле шагает по «что за чем» от самого сильного держимого слова, шаг
+            # держит следующее слово (окно освежается им же), а где продолжить нечем — мысль гаснет сама
+            _bc.accrete_window(self._think_step(_bc), fray=1.0, decay=0.85 + 0.15 * _flow, capacity=0, chunk_min=0,
                                charge=1.0 if self._frame_memorable else 0.0)
             self.substrate.cortical_resonator.step(
                 self._cortical_channels, self._cortical_gain * self._channel_precision)
@@ -415,6 +419,23 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         from process.chat import execute
         return execute(self, text, session_id=session_id, prev_session_indices=prev_session_indices,
                        history_override=history_override, focus_thread=focus_thread)
+
+    def _think_step(self, bc) -> list:
+        """Один шаг мысли по `W_asym`: от самого сильного держимого слова — к тому, что за ним обычно следует
+        (`predict`, порог тот же, что у `causal_completion`); усталость узла входит в сравнение, и петля из двух
+        слов сама выдыхается. Возвращает [(ключ, фазы)] для окна или [] — тогда окно только осыпается."""
+        import numpy as _np
+        held = [k for k in bc.held_keys() if str(k).startswith("слово:")]
+        nxt, ov = bc.next_of(held[0]) if held else (None, 0.0)
+        if nxt is None or ov < 0.5 or not str(nxt).startswith("слово:"):
+            if bc.n_nodes:
+                bc._adapt_nodes(_np.zeros(bc.n_nodes))    # шага нет — усталость спадает тем же законом (0.99 за такт)
+            return []
+        ph = bc._nodes.get(nxt)
+        if ph is None:
+            return []
+        self._thought_steps += 1
+        return [(nxt, ph)]
 
     def _record_turn(self, role: str, text: str, via: str = "") -> int:
         """Реплика в ленту разговора (в бандле). Возвращает её индекс — ручку карточки и сеанса."""

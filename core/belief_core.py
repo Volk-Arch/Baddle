@@ -126,7 +126,9 @@ class BeliefCore:
         self._base_asym: np.ndarray | None = None
         # ЗАРАБОТАННЫЕ ДОЛГОВРЕМЕННЫЕ РЁБРА — парная ассоциация (периринальная/энторинальная кора):
         # «вещь → слово» пережившее свап окна. Узлы-концы входят в базу вместе с ребром.
-        self._durable_edges: dict[tuple[str, str], tuple[np.ndarray, np.ndarray]] = {}
+        self._durable_edges: dict[tuple[str, str], float] = {}     # (from, to) → вес: «что за чем», хеббовское
+        self._durable_assoc: dict[tuple[str, str], float] = {}     # (a, b), a < b → вес: со-удержание в одном предложении
+        self._link_nodes: dict[str, np.ndarray] = {}               # фазы концов рёбер и ассоциаций — по разу на узел
         self._base_nodes: dict[str, np.ndarray] = {}              # what the assembled base has planted
         self._proj_key = None                                     # memo of the last projection (input bytes → phases)
         self._proj_val = None
@@ -183,22 +185,75 @@ class BeliefCore:
         zf, zt = np.exp(1j * xf), np.exp(1j * xt)
         if durable is not None:
             a, b = str(durable[0]), str(durable[1])
-            prev = self._durable_edges.get((a, b))
             # хеббовское: повтор той же пары углубляет ребро на ту же долю — «что за чем» по словам
             # копится частотой, как след в гиппокампе, и ночь его же и спускает (`rem_downscale`)
-            self._durable_edges[(a, b)] = (xf.copy(), xt.copy(),
-                                           float(weight) + (float(prev[2]) if prev is not None else 0.0))
-            self._base_edge_plant(a, b, xf, xt, float(weight))
+            self._link_nodes.setdefault(a, xf.copy())
+            self._link_nodes.setdefault(b, xt.copy())
+            self._durable_edges[(a, b)] = self._durable_edges.get((a, b), 0.0) + float(weight)
+            self._base_link_plant((a, b), float(weight), symmetric=False)
         self.W_asym += weight * np.outer(zt, zf.conj()) / self.n
         np.fill_diagonal(self.W_asym, 0)
 
-    def _base_edge_plant(self, a: str, b: str, xa: np.ndarray, xb: np.ndarray, w: float) -> None:
-        """Заработанное ребро входит в стоячее поле ДЕЛЬТОЙ (ранг 1), с концами, если их там ещё нет —
+    def plant_assoc(self, a_phases: np.ndarray, b_phases: np.ndarray, weight: float = 1.0,
+                    durable: "tuple[str, str] | None" = None) -> None:
+        """СО-УДЕРЖАНИЕ a↔b — симметричный хеббовский перекрёстный член W_sym: слова, стоявшие в одном
+        предложении, тянут друг друга. Это звезда слова (docs/relational-topology 06-23: центр ↔ периферия,
+        папа ↔ {мама, сын}), выросшая в самом поле, а не в графе: `company` читает её по весам, тема окна —
+        по тому, что выступает из привычной компании. `durable=(ka, kb)` — долговременно, весом: повтор пары
+        углубляет, ночь спускает тем же законом, что рёбра."""
+        xa = np.asarray(a_phases, dtype=float)[: self.n] % TWO_PI
+        xb = np.asarray(b_phases, dtype=float)[: self.n] % TWO_PI
+        za, zb = np.exp(1j * xa), np.exp(1j * xb)
+        if durable is not None:
+            ka, kb = str(durable[0]), str(durable[1])
+            if kb < ka:
+                ka, kb, xa, xb = kb, ka, xb, xa
+            self._link_nodes.setdefault(ka, xa.copy())
+            self._link_nodes.setdefault(kb, xb.copy())
+            self._durable_assoc[(ka, kb)] = self._durable_assoc.get((ka, kb), 0.0) + float(weight)
+            self._base_link_plant((ka, kb), float(weight), symmetric=True)
+        self.W_sym += weight * (np.outer(za, zb.conj()) + np.outer(zb, za.conj())) / self.n
+        np.fill_diagonal(self.W_sym, 0)
+
+    def company(self, key, top_k: int = 6) -> list:
+        """С кем узел держался вместе — его звезда по весам со-удержания, читается прямо. [(ключ, вес)] по убыванию."""
+        k = str(key)
+        out = []
+        for (a, b), w in self._durable_assoc.items():
+            if a == k:
+                out.append((b, float(w)))
+            elif b == k:
+                out.append((a, float(w)))
+        out.sort(key=lambda t: -t[1])
+        return out[:top_k]
+
+    def clustering(self, key, among=None) -> float:
+        """Сколько соседей узла по со-удержанию знают друг друга — доля связанных пар среди соседей (в `among`,
+        если дано). Служебное слово стоит в каждом предложении, и его соседи друг с другом не встречаются
+        (низкая кластеризация); содержательное живёт в своей звезде (высокая). Это гейт салиентности старого
+        `star` (06-23), выросший в поле: хаб выдаёт себя своей топологией, без списка стоп-слов."""
+        k = str(key)
+        nb = set()
+        for (a, b), _w in self._durable_assoc.items():
+            if a == k and (among is None or b in among):
+                nb.add(b)
+            elif b == k and (among is None or a in among):
+                nb.add(a)
+        ns = sorted(nb)
+        if len(ns) < 2:
+            return 1.0
+        pairs = [(a, b) if a < b else (b, a) for i, a in enumerate(ns) for b in ns[i + 1:]]
+        return float(np.mean([1.0 if p in self._durable_assoc else 0.0 for p in pairs]))
+
+    def _base_link_plant(self, pair: tuple, w: float, symmetric: bool) -> None:
+        """Заработанная связь входит в стоячее поле ДЕЛЬТОЙ (ранг 1), с концами, если их там ещё нет —
         не пересборкой базы, которая при словаре в тысячи слов стоила бы O(V·n²) на каждое предложение."""
         if self._base_asym is None:
-            return                                               # база не собрана — соберётся целиком, с ребром
-        for k, xi in ((a, xa), (b, xb)):
+            return                                               # база не собрана — соберётся целиком, со связью
+        a, b = pair
+        for k in (a, b):
             if k not in self._base_nodes:
+                xi = self._link_nodes[k]
                 self._base_nodes[k] = xi.copy()
                 z = np.exp(1j * xi)
                 self._base_sym += np.outer(z, z.conj()) / self.n
@@ -209,8 +264,12 @@ class BeliefCore:
                     np.fill_diagonal(self.W_sym, 0)
                     self._node_mat = None
         za, zb = np.exp(1j * self._base_nodes[a]), np.exp(1j * self._base_nodes[b])
-        self._base_asym += w * np.outer(zb, za.conj()) / self.n
-        np.fill_diagonal(self._base_asym, 0)
+        if symmetric:
+            self._base_sym += w * (np.outer(za, zb.conj()) + np.outer(zb, za.conj())) / self.n
+            np.fill_diagonal(self._base_sym, 0)
+        else:
+            self._base_asym += w * np.outer(zb, za.conj()) / self.n
+            np.fill_diagonal(self._base_asym, 0)
 
     # ── dynamics ────────────────────────────────────────────────────────────
     def _settle(self, theta: np.ndarray, steps: int, lam: float = 0.0,
@@ -523,11 +582,34 @@ class BeliefCore:
             return pred, None, -1.0
         keys = list(self._nodes)
         o = np.real(M.conj() @ v) / self.n                                                    # normalised projection zₖ†(W z)/n
+        o = o * self._node_adapt(len(keys))                                                   # усталость входит в сравнение: петля выдыхается
         for i, k in enumerate(keys):                                                          # чанк своих рёбер не имеет —
             if k == start or str(k).startswith("chunk:"):                                     # его суперпозиция перехватила бы чтение
                 o[i] = -np.inf
         i = int(np.argmax(o))
         return pred, keys[i], float(o[i])
+
+    def next_of(self, key) -> tuple:
+        """Что обычно следует за ИЗВЕСТНЫМ узлом — один направленный шаг `W_asym` от его собственных фаз, без
+        оседания (узел уже узнан: это он); усталость входит в сравнение, чанки не читаются. (ключ|None, проекция)."""
+        xi = self._nodes.get(str(key))
+        M = self._node_matrix()
+        if xi is None or M is None:
+            return None, 0.0
+        v = self.W_asym @ np.exp(1j * xi)
+        keys = list(self._nodes)
+        o = np.real(M.conj() @ v) / self.n
+        o = o * self._node_adapt(len(keys))
+        for i, k in enumerate(keys):
+            if k == str(key) or str(k).startswith("chunk:"):
+                o[i] = -np.inf
+        i = int(np.argmax(o))
+        if not np.isfinite(o[i]):
+            return None, 0.0
+        a = np.zeros(len(keys))                      # шаг есть присутствие: пройденный узел устаёт, петля из двух
+        a[i] = 1.0                                   # слов выдыхается сама (без оседания усталость не копилась —
+        self._adapt_nodes(a)                         # мерено: «и → дедлайны → и → …» 300 тактов подряд)
+        return keys[i], float(o[i])
 
     def causal_completion(self, phases: np.ndarray, bar: float = 0.5) -> dict:
         """Complete the causal NEIGHBOURHOOD of a statement: predict its CAUSE (backward along learned
@@ -893,14 +975,17 @@ class BeliefCore:
         # re-enters compose/theme_fit next turn (grown by recognition, not pinned like the self-core).
         for ck, entry in self._durable_chunks.items():
             self._base_plant(ck, entry)
-        for (a, b), (xa, xb, w) in self._durable_edges.items():  # заработанные парные ассоциации, весом
-            for k, xi in ((a, xa), (b, xb)):
-                if k not in self._base_nodes:
-                    self._base_nodes[k] = xi
-                    z = np.exp(1j * xi)
-                    self._base_sym += np.outer(z, z.conj()) / self.n
+        for k, xi in self._link_nodes.items():                    # узлы, у которых есть связи, — в базе
+            if k not in self._base_nodes:
+                self._base_nodes[k] = xi
+                z = np.exp(1j * xi)
+                self._base_sym += np.outer(z, z.conj()) / self.n
+        for (a, b), w in self._durable_edges.items():            # «что за чем», весом
             za, zb = np.exp(1j * self._base_nodes[a]), np.exp(1j * self._base_nodes[b])
             self._base_asym += float(w) * np.outer(zb, za.conj()) / self.n
+        for (a, b), w in self._durable_assoc.items():            # со-удержание, симметрично, весом
+            za, zb = np.exp(1j * self._base_nodes[a]), np.exp(1j * self._base_nodes[b])
+            self._base_sym += float(w) * (np.outer(za, zb.conj()) + np.outer(zb, za.conj())) / self.n
         np.fill_diagonal(self._base_sym, 0)
         np.fill_diagonal(self._base_asym, 0)
 
@@ -1314,15 +1399,19 @@ class BeliefCore:
                     self._chunk_names.pop(k, None)               # a pruned chunk loses its name (use-it-or-lose-it)
                     self._chunk_name_ph.pop(k, None)
                     pruned.append(k)
-        for e in list(self._durable_edges):                       # рёбра — тем же законом: глубокое медленнее
-            xa, xb, w = self._durable_edges[e]
-            depth = 1.0 + float(w) / max(float(floor), 1e-9)
-            w = float(w) * float(factor) ** (1.0 / depth)
-            if w < float(floor):
-                del self._durable_edges[e]
-                pruned.append(f"{e[0]}→{e[1]}")
-            else:
-                self._durable_edges[e] = (xa, xb, w)
+        for links, arrow in ((self._durable_edges, "→"), (self._durable_assoc, "↔")):   # связи — тем же законом
+            for e in list(links):
+                w = float(links[e])
+                depth = 1.0 + w / max(float(floor), 1e-9)
+                w *= float(factor) ** (1.0 / depth)
+                if w < float(floor):
+                    del links[e]
+                    pruned.append(f"{e[0]}{arrow}{e[1]}")
+                else:
+                    links[e] = w
+        alive = {k for e in list(self._durable_edges) + list(self._durable_assoc) for k in e}
+        for k in [k for k in self._link_nodes if k not in alive]:   # узел без единой связи уходит из базы
+            del self._link_nodes[k]
         self._base_sym = None            # sleep re-weighted EVERY basin — the standing field is re-assembled
         # ⊙ WHAT DIED IS NAMED, not just counted: an abstraction rarely lives alone — a place is a node
         # in a route, a word sits in a succession — and whoever holds those edges has to hear about it,
@@ -1367,8 +1456,9 @@ class BeliefCore:
             "seed": self._seed,
             "resident_nodes": {k: v.tolist() for k, v in self._resident_nodes.items()},
             "resident_edges": [list(e) for e in self._resident_edges],
-            "durable_edges": [[a, b, np.asarray(xa).tolist(), np.asarray(xb).tolist(), float(w)]
-                              for (a, b), (xa, xb, w) in self._durable_edges.items()],
+            "link_nodes": {k: np.asarray(v).tolist() for k, v in self._link_nodes.items()},
+            "durable_edges": [[a, b, float(w)] for (a, b), w in self._durable_edges.items()],
+            "durable_assoc": [[a, b, float(w)] for (a, b), w in self._durable_assoc.items()],
             "durable_chunks": {
                 k: [np.asarray(v[0]).tolist(), float(v[1]),
                     [[str(mk), np.asarray(mp).tolist()] for mk, mp in v[2]],
@@ -1391,8 +1481,9 @@ class BeliefCore:
             inst._resident_nodes = {k: np.asarray(v, dtype=float)
                                     for k, v in d.get("resident_nodes", {}).items()}
             inst._resident_edges = [tuple(e) for e in d.get("resident_edges", [])]
-            inst._durable_edges = {(str(a), str(b)): (np.asarray(xa, dtype=float), np.asarray(xb, dtype=float), float(w))
-                                   for a, b, xa, xb, w in d.get("durable_edges", [])}
+            inst._link_nodes = {str(k): np.asarray(v, dtype=float) for k, v in d.get("link_nodes", {}).items()}
+            inst._durable_edges = {(str(a), str(b)): float(w) for a, b, w in d.get("durable_edges", [])}
+            inst._durable_assoc = {(str(a), str(b)): float(w) for a, b, w in d.get("durable_assoc", [])}
             # Restore the consolidated layer BEFORE reset() — reset() re-plants each durable chunk
             # into W and rebuilds `_chunk_src` from its members (entry[2]), so the abstraction is
             # not just present but WORKS (recognises its theme) the moment the core loads.

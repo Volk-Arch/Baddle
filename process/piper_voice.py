@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import glob
 import os
+import shutil
 import subprocess
 import tempfile
 
@@ -64,7 +65,7 @@ def synthesize(text: str, f0: float = F0_BASE, rate: float = 1.0) -> tuple[int, 
     r = 1.0 + (float(rate) - 1.0) * TEMPO_COMP
     p = max(0.7, min(1.4, p))
     r = max(0.7, min(1.4, r))
-    out = os.path.join(tempfile.gettempdir(), "baddle_piper_out.wav")
+    out = os.path.join(tempfile.gettempdir(), f"baddle_piper_out_{os.getpid()}.wav")   # свой файл на процесс
     subprocess.run([_exe(), "-m", _model(), "--length_scale", f"{p / r:.4f}", "-f", out],
                    input=text.encode("utf-8"), cwd=os.path.join(_dir(), "piper"),
                    capture_output=True, timeout=60, check=True)
@@ -81,26 +82,26 @@ def say_words(words: list[str]) -> dict[str, np.ndarray]:
     words = [str(w) for w in words if str(w).strip()]
     if not words:
         return {}
-    out_dir = os.path.join(tempfile.gettempdir(), "baddle_piper_words")
-    os.makedirs(out_dir, exist_ok=True)
-    for f in glob.glob(os.path.join(out_dir, "*.wav")):
-        os.remove(f)
-    subprocess.run([_exe(), "-m", _model(), "--output_dir", out_dir],
-                   input=("\n".join(words) + "\n").encode("utf-8"), cwd=os.path.join(_dir(), "piper"),
-                   capture_output=True, timeout=60 + 2 * len(words), check=True)
-    files = sorted(glob.glob(os.path.join(out_dir, "*.wav")))
-    if len(files) != len(words):                 # партия разошлась со словами — по одному, без догадок
-        return {w: wav for w in words for wav in [_say_one(w)] if wav is not None}
-    out = {}
-    for w, f in zip(words, files):
-        _sr, x = _read_wav(f)
-        if x.size > 0:
-            out[w] = x
-    return out
+    out_dir = tempfile.mkdtemp(prefix="baddle_piper_words_")   # своя папка на партию: рты разных процессов не мешают друг другу
+    try:
+        subprocess.run([_exe(), "-m", _model(), "--output_dir", out_dir],
+                       input=("\n".join(words) + "\n").encode("utf-8"), cwd=os.path.join(_dir(), "piper"),
+                       capture_output=True, timeout=60 + 2 * len(words), check=True)
+        files = sorted(glob.glob(os.path.join(out_dir, "*.wav")))
+        if len(files) != len(words):                 # партия разошлась со словами — по одному, без догадок
+            return {w: wav for w in words for wav in [_say_one(w)] if wav is not None}
+        out = {}
+        for w, f in zip(words, files):
+            _sr, x = _read_wav(f)
+            if x.size > 0:
+                out[w] = x
+        return out
+    finally:
+        shutil.rmtree(out_dir, ignore_errors=True)
 
 
 def _say_one(word: str) -> "np.ndarray | None":
-    out = os.path.join(tempfile.gettempdir(), "baddle_piper_word.wav")
+    out = os.path.join(tempfile.gettempdir(), f"baddle_piper_word_{os.getpid()}.wav")
     try:
         subprocess.run([_exe(), "-m", _model(), "-f", out], input=word.encode("utf-8"),
                        cwd=os.path.join(_dir(), "piper"), capture_output=True, timeout=60, check=True)
