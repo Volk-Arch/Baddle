@@ -128,6 +128,7 @@ class BeliefCore:
         # «вещь → слово» пережившее свап окна. Узлы-концы входят в базу вместе с ребром.
         self._durable_edges: dict[tuple[str, str], float] = {}     # (from, to) → вес: «что за чем», хеббовское
         self._durable_assoc: dict[tuple[str, str], float] = {}     # (a, b), a < b → вес: со-удержание в одном предложении
+        self._assoc_nb: dict[str, set] = {}                        # узел → соседи по со-удержанию (звезда, читается прямо)
         self._link_nodes: dict[str, np.ndarray] = {}               # фазы концов рёбер и ассоциаций — по разу на узел
         self._base_nodes: dict[str, np.ndarray] = {}              # what the assembled base has planted
         self._proj_key = None                                     # memo of the last projection (input bytes → phases)
@@ -211,9 +212,15 @@ class BeliefCore:
             self._link_nodes.setdefault(ka, xa.copy())
             self._link_nodes.setdefault(kb, xb.copy())
             self._durable_assoc[(ka, kb)] = self._durable_assoc.get((ka, kb), 0.0) + float(weight)
+            self._assoc_nb.setdefault(ka, set()).add(kb)
+            self._assoc_nb.setdefault(kb, set()).add(ka)
             self._base_link_plant((ka, kb), float(weight), symmetric=True)
         self.W_sym += weight * (np.outer(za, zb.conj()) + np.outer(zb, za.conj())) / self.n
         np.fill_diagonal(self.W_sym, 0)
+
+    def _assoc_between(self, a, b) -> bool:
+        a, b = str(a), str(b)
+        return ((a, b) if a < b else (b, a)) in self._durable_assoc
 
     def company(self, key, top_k: int = 6) -> list:
         """С кем узел держался вместе — его звезда по весам со-удержания, читается прямо. [(ключ, вес)] по убыванию."""
@@ -233,13 +240,8 @@ class BeliefCore:
         (низкая кластеризация); содержательное живёт в своей звезде (высокая). Это гейт салиентности старого
         `star` (06-23), выросший в поле: хаб выдаёт себя своей топологией, без списка стоп-слов."""
         k = str(key)
-        nb = set()
-        for (a, b), _w in self._durable_assoc.items():
-            if a == k and (among is None or b in among):
-                nb.add(b)
-            elif b == k and (among is None or a in among):
-                nb.add(a)
-        ns = sorted(nb)
+        nb = self._assoc_nb.get(k, set())
+        ns = sorted(nb if among is None else (nb & set(among)))
         if len(ns) < 2:
             return 1.0
         pairs = [(a, b) if a < b else (b, a) for i, a in enumerate(ns) for b in ns[i + 1:]]
@@ -1127,6 +1129,50 @@ class BeliefCore:
             #   такого не делается (`docs/abstraction-spiral.ru.md` §3).
             if len(aged) == 1 and str(aged[0]).startswith("chunk:"):
                 return
+            # ⊙ 09-13 (роадмап 37, Игорь: «повтор ⊕ суперпозиция — абстракции из слов должны работать»). У органа с
+            # СО-УДЕРЖАНИЕМ (слова) хвост окна — не один со-активный набор: там лежат слова последнего предложения и
+            # чанки прежних, и без разбора всё это заворачивалось в чанк-в-чанке на каждом предложении (глубина =
+            # числу предложений, чтение — муть). Хебб здесь есть ассоциация, а не соседство по хвосту: чужой чанк
+            # входит в новую абстракцию, только если его члены стоят рядом с новыми словами; иначе он держится сам
+            # по себе и осыпается. У органов без со-удержания (места, вещи) хвост заворачивается, как прежде.
+            if self._durable_assoc:
+                held_chunks = [k for k in self._hold_phases if str(k).startswith("chunk:")]
+                aged_c = [k for k in aged if not str(k).startswith("chunk:")]
+                # ⊙ ПОВТОР УГЛУБЛЯЕТ, А НЕ ЗАВОРАЧИВАЕТ: состарившиеся слова, которые держимый чанк уже покрывает
+                # (то же предложение сказано снова, или ход мысли вернул его слова), суть та же звезда, сложившаяся
+                # ещё раз — её бассейн углубляется (LTP «2 дня подряд → устойчивее»), слова уходят как избыточные
+                covered_all: set = set()
+                for ck in held_chunks:
+                    mem = self._chunk_concrete_keys(ck)
+                    again = [k for k in aged_c if k in mem]
+                    if again and len(again) >= 0.5 * len(mem):
+                        if ck in self._durable_chunks:
+                            self._durable_chunks[ck][1] += _DURABLE_CHUNK_DEEPEN
+                            self._base_plant(ck, self._durable_chunks[ck])
+                        self._hold[ck] = max(self._hold.get(ck, 0.0), max(self._hold.get(k, 0.0) for k in again))
+                    covered_all |= set(again)
+                if covered_all:
+                    for k in covered_all:
+                        self._hold.pop(k, None)
+                        self._hold_phases.pop(k, None)
+                    continue                                      # хвост изменился — пересчитать
+                old_chunks = [k for k in aged if str(k).startswith("chunk:")]
+                fresh_c = [k for k in aged if not str(k).startswith("chunk:")]
+                # хаб (служебное слово) стоит рядом со всем и сцепил бы любые два чанка — связь считается только
+                # между не-хабами: кластеризация ВСЕЙ звезды слова ниже средней выдаёт хаб (тот же гейт, что у темы)
+                cl = {k: self.clustering(k) for k in fresh_c}
+                bar = float(np.mean(list(cl.values()))) if cl else 1.0
+                fresh_nh = [k for k in fresh_c if cl[k] >= bar]
+                kept = []
+                for k in aged:
+                    if str(k).startswith("chunk:"):
+                        members = [m for m in self._chunk_concrete_keys(k) if self.clustering(m) >= bar]
+                        if not any(self._assoc_between(m, c) for m in members for c in fresh_nh):
+                            continue
+                    kept.append(k)
+                aged = kept
+                if len(fresh_c) < chunk_min:
+                    return
             # ⊙⊙ NO MEMBERSHIP TEST — what survived the decay TOGETHER is already the coactive set.
             # There used to be one: build the tail's mutual-resonance matrix and keep whoever cleared
             # mean+σ. Two things were wrong with it. It asked who is EXCEPTIONAL, which is the wrong
@@ -1228,6 +1274,18 @@ class BeliefCore:
                 dks = []
                 if chunk_key in self._durable_chunks:
                     best_k, best_res = chunk_key, 1.0
+                else:
+                    # тот же набор с точностью до случайного слова (ход мысли подсовывает в окно слово со стороны):
+                    # тождество набора есть доля общих членов, не строка ключа — созвучием суперпозиций слов сравнивать
+                    # нельзя (общий компонент кодов даёт 0.3 между чужими предложениями при баре 0.35)
+                    mine = set(self._chunk_concrete_keys(chunk_key))
+                    for dk, entry in self._durable_chunks.items():
+                        theirs = {m for m, _ in entry[2] if not str(m).startswith("chunk:")}
+                        if not theirs or not mine:
+                            continue
+                        j = len(mine & theirs) / len(mine | theirs)
+                        if j > 0.5 and j > best_res:
+                            best_k, best_res = dk, j
             if dks:
                 sims = np.array([float(np.cos(cph - self._durable_chunks[d][0]).mean()) for d in dks])
                 bi = int(sims.argmax())
@@ -1412,6 +1470,10 @@ class BeliefCore:
         alive = {k for e in list(self._durable_edges) + list(self._durable_assoc) for k in e}
         for k in [k for k in self._link_nodes if k not in alive]:   # узел без единой связи уходит из базы
             del self._link_nodes[k]
+        self._assoc_nb = {}
+        for a, b in self._durable_assoc:
+            self._assoc_nb.setdefault(a, set()).add(b)
+            self._assoc_nb.setdefault(b, set()).add(a)
         self._base_sym = None            # sleep re-weighted EVERY basin — the standing field is re-assembled
         # ⊙ WHAT DIED IS NAMED, not just counted: an abstraction rarely lives alone — a place is a node
         # in a route, a word sits in a succession — and whoever holds those edges has to hear about it,
@@ -1484,6 +1546,9 @@ class BeliefCore:
             inst._link_nodes = {str(k): np.asarray(v, dtype=float) for k, v in d.get("link_nodes", {}).items()}
             inst._durable_edges = {(str(a), str(b)): float(w) for a, b, w in d.get("durable_edges", [])}
             inst._durable_assoc = {(str(a), str(b)): float(w) for a, b, w in d.get("durable_assoc", [])}
+            for a, b in inst._durable_assoc:
+                inst._assoc_nb.setdefault(a, set()).add(b)
+                inst._assoc_nb.setdefault(b, set()).add(a)
             # Restore the consolidated layer BEFORE reset() — reset() re-plants each durable chunk
             # into W and rebuilds `_chunk_src` from its members (entry[2]), so the abstraction is
             # not just present but WORKS (recognises its theme) the moment the core loads.

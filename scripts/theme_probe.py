@@ -9,7 +9,11 @@
   ⓒ УЗНАВАНИЕ НЕ СТРАДАЕТ — при посаженных со-удержаниях каждое слово из зашумлённого кода (σ 1.0 рад)
      всё ещё узнаётся своим узлом ≥ 0.9 (то же, чем судили коды);
   ⓓ НОЧЬ — вес со-удержания есть доля предложения (1/(n−1)), пол ночи 0.6: пара, стоявшая вместе в пяти
-     предложениях, ночь переживает, стоявшая в одном — нет (закон тот же, что у ям: повторённое остаётся).
+     предложениях, ночь переживает, стоявшая в одном — нет (закон тот же, что у ям: повторённое остаётся);
+  ⓔ АБСТРАКЦИЯ ИЗ СЛОВ (Игорь 09-13: «повтор ⊕ суперпозиция») — состарившееся предложение сворачивается в чанк,
+     чанки не вкладываются друг в друга без общих не-хабовых слов (глубина держимых чанков ≤ 1), предложение о
+     собаке, сказанное трижды, углубляет СВОЙ чанк до ≥ 2.0, и он переживает ночь; тема читается из него
+     (из любого из двух предложений о собаке — оба её чанки; первая редакция бара знала лишь второе).
 Run:  python scripts/theme_probe.py        (нужен piper)
 """
 from __future__ import annotations
@@ -84,17 +88,34 @@ def main() -> int:
     if acc < 0.9:
         fails.append("ⓒ со-удержание размывает узлы")
 
+    # ⓔ — абстракция из слов: чанки предложений, повтор, ночь
+    for _ in range(3):
+        for s in ("кстати, я недавно завёл себе собаку", "это рыжий корги, зовут его Пушкин"):
+            read_into_field(rt, s, "user_message")
+    held_c = [k for k in bc.held_keys() if str(k).startswith("chunk:")]
+    depth = max((str(k).count("chunk:") for k in held_c), default=0)
+    dog = [(k, e) for k, e in bc._durable_chunks.items()
+           if {"слово:корги", "слово:пушкин", "слово:рыжий"} <= set(bc._chunk_concrete_keys(k))]
+    dog_w = max((float(e[1]) for _k, e in dog), default=0.0)
+    theme2 = field_theme(rt, k=6)
+    ok_e = depth <= 1 and dog_w >= 2.0 and len({"корги", "пушкин", "рыжий", "собаку", "завёл", "недавно"} & set(theme2)) >= 2
+    print(f"  ⓔ чанки: держимых {len(held_c)}, глубина {depth}; чанк собаки {dog_w:.1f} (бар ≥ 2.0); тема {theme2}   "
+          f"{'PASS' if ok_e else '**FAIL**'}")
+    if not ok_e:
+        fails.append("ⓔ абстракция из слов не складывается повтором")
     for _ in range(5):
         read_into_field(rt, "рыжий корги гуляет в парке", "user_message")     # пара, повторённая пять раз
     before = len(bc._durable_assoc)
     pruned = bc.rem_downscale()
     kept = set(bc._durable_assoc)
     pair_ok = ("слово:корги", "слово:рыжий") in kept
-    single = ("слово:недавно", "слово:собаку") in kept
-    print(f"  ⓓ ночь: было со-удержаний {before}, спущено {len(pruned)}, осталось {len(kept)}; «рыжий↔корги» ×5 "
-          f"{'есть' if pair_ok else 'нет'}, «недавно↔собаку» ×1 {'есть' if single else 'нет'}   "
-          f"{'PASS' if pair_ok and not single else '**FAIL**'}")
-    if not (pair_ok and not single):
+    single = ("слово:говорят", "слово:коллеги") in kept
+    dog_night = max((float(e[1]) for k, e in bc._durable_chunks.items()
+                     if {"слово:корги", "слово:пушкин"} <= set(bc._chunk_concrete_keys(k))), default=0.0)
+    print(f"  ⓓ ночь: было со-удержаний {before}, спущено {len(pruned)}, осталось {len(kept)}; «рыжий↔корги» ×8 "
+          f"{'есть' if pair_ok else 'нет'}, «коллеги↔говорят» ×1 {'есть' if single else 'нет'}; чанк собаки после ночи {dog_night:.2f}   "
+          f"{'PASS' if pair_ok and not single and dog_night > 0 else '**FAIL**'}")
+    if not (pair_ok and not single and dog_night > 0):
         fails.append("ⓓ ночь не отбирает повторённое")
 
     print("\n=== verdict ===")

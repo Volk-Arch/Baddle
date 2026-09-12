@@ -85,7 +85,9 @@ def read_into_field(rt: "Runtime", text: str, source: str, charge: float = 0.0,
                 sent_s.append(bc.surprise(pa, pb))              # что ждало после слова — против того, что пришло
         surprises.extend(sent_s)
         s_mean = float(np.mean(sent_s)) if sent_s else 0.0
-        bc.accrete_window([(_key(w), p) for w, p in phs], fray=1.0 + s_mean, chunk_min=0, charge=charge)   # не следует — осыпает; слова не сворачиваются
+        # резкое окно — само предложение (все его слова, не семь по счёту: счёт резал предложение надвое и мешал
+        # его хвост с началом следующего); состарившееся — прежние предложения, они и сворачиваются в чанк (37)
+        bc.accrete_window([(_key(w), p) for w, p in phs], fray=1.0 + s_mean, capacity=len(phs), charge=charge)
         for (a, pa), (b, pb) in zip(phs, phs[1:]):
             if a != b:
                 bc.plant_edge(pa, pb, durable=(_key(a), _key(b)))
@@ -131,18 +133,30 @@ def read_into_field(rt: "Runtime", text: str, source: str, charge: float = 0.0,
 
 
 def field_theme(rt: "Runtime", k: int = 6) -> list:
-    """ТЕМА — держимые слова без хабов: слово, чьи соседи по со-удержанию не знают друг друга (кластеризация
-    ниже средней по окну), стоит в каждом предложении и темы не несёт — это служебное слово, выданное своей
-    топологией (гейт старого `star`, 06-23), без списка стоп-слов. Остальное — по силе удержания (свежее
-    впереди). ⊗ Остаток против привычной компании (`stands_out`) читал новизну, а не тему (мерено 09-12)."""
+    """ТЕМА — держимые абстракции (чанки предложений, повторённые впереди) и слова без хабов: слово, чьи соседи по
+    со-удержанию не знают друг друга (кластеризация всей его звезды ниже средней), стоит в каждом предложении и темы
+    не несёт — служебное слово, выданное своей топологией (гейт старого `star`, 06-23), без списка стоп-слов.
+    ⊗ Остаток против привычной компании (`stands_out`) читал новизну, а не тему (мерено 09-12)."""
     bc = rt.substrate.belief_core
-    held = [key for key in bc.held_keys() if key in bc._nodes and str(key).startswith("слово:")]
-    if len(held) < 2:
+    words = [key for key in bc.held_keys() if str(key).startswith("слово:")]
+    chunks = [key for key in bc.held_keys() if str(key).startswith("chunk:")]
+    if len(words) + len(chunks) < 2:
         return []
-    hs = set(held)
-    cl = {key: bc.clustering(key, among=hs) for key in held}
-    bar = float(np.mean(list(cl.values())))
-    return [word_of(key) for key in held if cl[key] >= bar][:k]
+    cl = {key: bc.clustering(key) for key in words}                # хаб — по всей звезде слова, не по окну
+    for ck in chunks:
+        for m in bc._chunk_concrete_keys(ck):
+            cl.setdefault(m, bc.clustering(m))
+    bar = float(np.mean(list(cl.values()))) if cl else 1.0
+    out: list = []
+    # абстракции первыми, глубокие (повторённые) впереди: тема — то, что складывалось не раз
+    for ck in sorted(chunks, key=lambda c: -float(bc._durable_chunks.get(c, [None, 0.0])[1])):
+        for m in bc._chunk_concrete_keys(ck):
+            if cl.get(m, 1.0) >= bar and word_of(m) not in out:
+                out.append(word_of(m))
+    for key in words:
+        if cl[key] >= bar and word_of(key) not in out:
+            out.append(word_of(key))
+    return out[:k]
 
 
 def wave_walk(rt: "Runtime", query_code, n_steps: int = 3, min_similarity: float = 0.20) -> list[dict]:

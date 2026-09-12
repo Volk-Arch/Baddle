@@ -179,7 +179,7 @@ class Substrate:
                 seed=seed,
                 n_input_channels=cortical_input_width(),   # phonemic + SEMANTIC + body + RAG (todo-32)
             ),
-            belief_core=BeliefCore(seed=seed),             # wave neocortex (empty — fills via consolidation)
+            belief_core=BeliefCore(seed=seed, merge_by="identity"),   # общее ядро держит СЛОВА: то же — тождество набора, не созвучие (09-13)
             locus_coeruleus=LocusCoeruleus(seed=seed),
         )
 
