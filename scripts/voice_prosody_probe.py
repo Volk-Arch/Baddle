@@ -61,7 +61,10 @@ def _pitch_estimate(wave: np.ndarray, sr: int) -> float:
 
 
 def main() -> None:
-    from core.phoneme_synthesizer import F0_BASE, SR, text_to_audio
+    from process.piper_voice import F0_BASE, SR, synthesize
+
+    def text_to_audio(text, f0=F0_BASE, rate=1.0, **_kw):
+        return synthesize(text, f0=f0, rate=rate)[1]
     from core.projections import substrate_voice_params
 
     checks: list[bool] = []

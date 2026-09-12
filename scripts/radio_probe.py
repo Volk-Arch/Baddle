@@ -22,7 +22,6 @@ from __future__ import annotations
 import os
 import sys
 
-os.environ.setdefault("BADDLE_TEXT_ENCODER", "char")   # no LLM needed — this is the EAR, not S2
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 try:
     sys.stdout.reconfigure(encoding="utf-8")

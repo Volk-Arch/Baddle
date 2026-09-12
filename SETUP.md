@@ -33,12 +33,13 @@ pip install -r requirements.txt
 
 1. Скачай [LM Studio](https://lmstudio.ai)
 2. В LM Studio зайди в **Discover** и загрузи модель, например `Qwen3-8B` (Q4_K_M)
-3. Загрузи embedding-модель: `text-embedding-nomic-embed-text-v1.5`
-4. Во вкладке **Local Server** нажми **Start Server**. URL обычно `http://localhost:1234`
-5. Запусти Baddle, зайди в **Settings** и укажи:
+3. Во вкладке **Local Server** нажми **Start Server**. URL обычно `http://localhost:1234`
+4. Запусти Baddle, зайди в **Settings** и укажи:
    - `api_url`: `http://localhost:1234`
    - `api_model`: имя чат-модели из LM Studio (например `qwen/qwen3-8b`)
-   - `embedding_model`: имя embedding-модели (если загружена)
+5. Рот — piper: положи `piper.exe` и один голос `*.onnx` в `%LOCALAPPDATA%/baddle_piper`
+   (`piper/piper.exe` ⊕ `voices/ru_RU-irina-medium.onnx`; см. `process/piper_voice.py`). Без рта
+   субстрат не читает слов (рот учит ухо их звуку) и не говорит.
 
 ### Альтернативные endpoints
 
@@ -64,12 +65,6 @@ pip install -r requirements.txt
 | Llama-3.1-8B | ~5 GB | не тестирована | Альтернатива Qwen |
 
 > **Рекомендация:** Qwen3-8B (Q4_K_M). Протестирована, работает стабильно с циклом generate→merge→elaborate→doubt.
-
-**Embedding-модель** (для графовых связей, SmartDC centroid, novelty check):
-
-- `nomic-embed-text-v1.5` — 140 MB, быстрая, качественная
-- `bge-large-en-v1.5` — 1.3 GB, лучше для английского
-- Любой другой с поддержкой `/v1/embeddings`
 
 ---
 
@@ -114,9 +109,6 @@ baddle/
 
 **"Connection refused"** — проверь что LM Studio запущен и сервер включён
 (Local Server → Start).
-
-**Embeddings не работают** — нужна загруженная embedding-модель. В LM Studio:
-Discover → поиск "embed" → Load. Потом в Settings укажи `embedding_model`.
 
 **Медленная генерация** — в LM Studio проверь GPU offload (все слои на GPU если
 есть VRAM). Baddle на скорость не влияет — просто HTTP-клиент.

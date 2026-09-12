@@ -49,98 +49,8 @@ import numpy as np  # noqa: E402
 from utils.determinism import pin  # noqa: E402
 
 pin()
-from adapters.eye import ORIENTS, _SIGMA_MIN, _kernels, _octaves, _grey  # noqa: E402
+from adapters.eye import _grey, paint as synth, blobs, smooth_box as _box, half_res as _half, to_grey8 as _grey8  # noqa: E402
 from utils.recording import open_set  # noqa: E402
-
-
-def synth(eye, V, shape, fov_deg: float, gaze) -> np.ndarray:
-    """Моды клеток → картинка (сопряжённый к `Eye._gather`). `V` — (кольца, спицы, ORIENTS) комплексные.
-    Каждая клетка рисуется на СВОЕЙ октаве своим ядром, октавы складываются повтором. Нормировка — покрытием
-    огибающих, чтобы одинокая клетка и клетка в толпе весили одинаково."""
-    h, w = int(shape[0]), int(shape[1])
-    cx, cy, sigma, oct_i, _ecc, _indep, _f, _edge = eye._grid((h, w), float(fov_deg), gaze)
-    n_oct = len(_octaves(np.zeros((h, w), np.float32)))
-    canv = [np.zeros((max(1, h >> o), max(1, w >> o)), np.float32) for o in range(n_oct)]
-    wgt = [np.zeros_like(c) for c in canv]
-    th = np.asarray(eye._theta, dtype=float)
-    cth, sth = np.cos(th), np.sin(th)
-    V = np.asarray(V)
-    for r in range(V.shape[0]):
-        o = min(max(0, int(oct_i[r])), n_oct - 1)
-        sc = 2 ** o
-        s_o = max(_SIGMA_MIN, float(sigma[r]) / sc)
-        ker, rad, k = _kernels(s_o)
-        side = 2 * rad + 1
-        kk = np.conj(ker.reshape(ORIENTS, side, side))
-        yy, xx = np.mgrid[-rad:rad + 1, -rad:rad + 1].astype(np.float32)
-        env = np.exp(-(xx * xx + yy * yy) / (2.0 * s_o * s_o)).astype(np.float32)
-        px, py = cx[r] / sc, cy[r] / sc
-        ipx, ipy = np.round(px).astype(int), np.round(py).astype(int)
-        H, W = canv[o].shape
-        for s in range(V.shape[1]):
-            v = V[r, s]
-            if not (0 <= ipx[s] < W and 0 <= ipy[s] < H) or not np.any(v):
-                continue
-            dx, dy = float(px[s] - ipx[s]), float(py[s] - ipy[s])
-            v = v * np.exp(-1j * k * (dx * cth + dy * sth))            # несущая обратно в целый отсчёт
-            patch = np.real(np.tensordot(v, kk, axes=(0, 0))).astype(np.float32)
-            y0, y1 = ipy[s] - rad, ipy[s] + rad + 1
-            x0, x1 = ipx[s] - rad, ipx[s] + rad + 1
-            cy0, cy1, cx0, cx1 = max(0, y0), min(H, y1), max(0, x0), min(W, x1)
-            sl = (slice(cy0 - y0, side - (y1 - cy1)), slice(cx0 - x0, side - (x1 - cx1)))
-            canv[o][cy0:cy1, cx0:cx1] += patch[sl]
-            wgt[o][cy0:cy1, cx0:cx1] += env[sl]
-    out = np.zeros((h, w), np.float32)
-    for o in range(n_oct):
-        top = float(wgt[o].max()) if wgt[o].size else 0.0
-        c = canv[o] / (wgt[o] + 0.25 * (top if top > 0 else 1.0))
-        up = np.repeat(np.repeat(c, 2 ** o, axis=0), 2 ** o, axis=1)
-        if o:
-            up = _box(up, 2 ** (o - 1))                              # октава ложится гладко, а не квадратами
-        out[:min(h, up.shape[0]), :min(w, up.shape[1])] += up[:h, :w]
-    return out
-
-
-def blobs(eye, val, shape, fov_deg: float, gaze) -> np.ndarray:
-    """Скаляр на клетку → картинка гауссовыми пятнами ширины σ клетки (для `mu` — доли необъяснённого)."""
-    h, w = int(shape[0]), int(shape[1])
-    cx, cy, sigma, _oi, _e, _i, _f, _ed = eye._grid((h, w), float(fov_deg), gaze)
-    num = np.zeros((h, w), np.float32)
-    den = np.zeros((h, w), np.float32)
-    val = np.asarray(val, dtype=np.float32)
-    for r in range(val.shape[0]):
-        s_r = float(sigma[r])
-        rad = int(min(2.5 * s_r, 0.25 * min(h, w)))
-        yy, xx = np.mgrid[-rad:rad + 1, -rad:rad + 1].astype(np.float32)
-        env = np.exp(-(xx * xx + yy * yy) / (2.0 * s_r * s_r)).astype(np.float32)
-        side = 2 * rad + 1
-        for s in range(val.shape[1]):
-            ix, iy = int(round(float(cx[r][s]))), int(round(float(cy[r][s])))
-            if not (0 <= ix < w and 0 <= iy < h):
-                continue
-            y0, y1, x0, x1 = iy - rad, iy + rad + 1, ix - rad, ix + rad + 1
-            cy0, cy1, cx0, cx1 = max(0, y0), min(h, y1), max(0, x0), min(w, x1)
-            sl = (slice(cy0 - y0, side - (y1 - cy1)), slice(cx0 - x0, side - (x1 - cx1)))
-            num[cy0:cy1, cx0:cx1] += env[sl] * float(val[r, s])
-            den[cy0:cy1, cx0:cx1] += env[sl]
-    return num / np.maximum(den, 1e-6)
-
-
-def _box(a: np.ndarray, k: int) -> np.ndarray:
-    """Коробочное размытие k×k через кумулятивные суммы."""
-    p = np.pad(a, ((k, k), (k, k)), mode="edge").astype(np.float64)
-    c = np.cumsum(np.cumsum(p, axis=0), axis=1)
-    c = np.pad(c, ((1, 0), (1, 0)))
-    h, w = a.shape
-    n = 2 * k + 1
-    out = (c[n:n + h, n:n + w] - c[0:h, n:n + w] - c[n:n + h, 0:w] + c[0:h, 0:w]) / float(n * n)
-    return out.astype(np.float32)
-
-
-def _half(a: np.ndarray) -> np.ndarray:
-    h, w = (a.shape[0] // 2) * 2, (a.shape[1] // 2) * 2
-    q = a[:h, :w]
-    return (q[0::2, 0::2] + q[0::2, 1::2] + q[1::2, 0::2] + q[1::2, 1::2]) * 0.25
 
 
 def _corr(a: np.ndarray, b: np.ndarray) -> float:
@@ -148,14 +58,6 @@ def _corr(a: np.ndarray, b: np.ndarray) -> float:
     b = b.ravel().astype(np.float64) - float(b.mean())
     d = float(np.sqrt((a * a).sum() * (b * b).sum()))
     return float((a * b).sum() / d) if d > 1e-12 else 0.0
-
-
-def _grey8(a: np.ndarray, signed: bool) -> np.ndarray:
-    a = np.asarray(a, dtype=np.float32)
-    if signed:
-        s = float(np.std(a)) * 3.0 or 1.0
-        return np.clip(128.0 + 127.0 * a / s, 0, 255).astype(np.uint8)
-    return np.clip(255.0 * a, 0, 255).astype(np.uint8)
 
 
 def main() -> int:

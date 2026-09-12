@@ -69,6 +69,8 @@ _DURABLE_CONCEPT_INIT = 0.3
 
 
 class BeliefCore:
+    SETTLE_EPS = None                    # шаг оседания по умолчанию — свой (`_settle`); проба оси ε ставит свой
+
     def __init__(self, n_units: int = 256, gain: float = 0.1, seed: int = 42,
                  merge_by: str = "resonance", mind: "BeliefCore | None" = None):
         self.mind = mind                                          # чьё удержание мысли соперничает с оседанием здесь (None — своё)
@@ -126,6 +128,12 @@ class BeliefCore:
         # «вещь → слово» пережившее свап окна. Узлы-концы входят в базу вместе с ребром.
         self._durable_edges: dict[tuple[str, str], tuple[np.ndarray, np.ndarray]] = {}
         self._base_nodes: dict[str, np.ndarray] = {}              # what the assembled base has planted
+        self._proj_key = None                                     # memo of the last projection (input bytes → phases)
+        self._proj_val = None
+        self._node_mat = None                                     # planted nodes as one matrix (competition, readout)
+        self._node_mat_n = None
+        self._adapt = None                                        # per-node awakeness (relay's repetition suppression)
+        self._adapt_f = None
         self._base_w: dict[str, float] = {}                       # chunk key → the DEPTH it is planted at
 
     # ── embedding projection (the organ is its own adapter: embedding → N phases) ──
@@ -147,25 +155,11 @@ class BeliefCore:
             self._R = (np.random.default_rng(self._seed + 1)
                        .standard_normal((self.n, e.shape[0])).astype(np.float32))
         key = e.tobytes()
-        if getattr(self, "_proj_key", None) == key:
+        if self._proj_key == key:
             return self._proj_val.copy()
         out = ((np.tanh(self._R @ e) + 1.0) * np.pi).astype(float)
         self._proj_key, self._proj_val = key, out
         return out.copy()
-
-    def plant_belief(self, key: str, embedding, weight: float = 1.0) -> None:
-        """Plant a concept (graph node) as an attractor, from its semantic embedding. `weight` scales the
-        basin DEPTH — a concept re-lived often is planted deeper (weight ~ frequency), so «what comes to
-        mind» (`related`) and recognition (`_settle`) favour it — the word-frequency effect (idea 4)."""
-        self.plant_node(key, self._project(embedding), weight=weight)
-
-    def plant_relation(self, from_embedding, to_embedding, weight: float = 1.0) -> None:
-        """Plant a causal edge between two concepts, from their embeddings (graph teaches the wave)."""
-        self.plant_edge(self._project(from_embedding), self._project(to_embedding), weight)
-
-    def surprise_embed(self, from_embedding, to_embedding) -> float:
-        """Causal prediction error for a transition given as two embeddings (the honest consistency signal)."""
-        return self.surprise(self._project(from_embedding), self._project(to_embedding))
 
     # ── planting (the graph teaches) ────────────────────────────────────────
     def plant_node(self, key: str, phases: np.ndarray, weight: float = 1.0) -> None:
@@ -189,13 +183,34 @@ class BeliefCore:
         zf, zt = np.exp(1j * xf), np.exp(1j * xt)
         if durable is not None:
             a, b = str(durable[0]), str(durable[1])
-            fresh = (a, b) not in self._durable_edges
-            self._durable_edges[(a, b)] = (xf.copy(), xt.copy())
-            self._base_sym = None                                # база собирается заново с ребром
-            if not fresh:
-                return                                           # ребро уже в базе — не удваивать в окне
+            prev = self._durable_edges.get((a, b))
+            # хеббовское: повтор той же пары углубляет ребро на ту же долю — «что за чем» по словам
+            # копится частотой, как след в гиппокампе, и ночь его же и спускает (`rem_downscale`)
+            self._durable_edges[(a, b)] = (xf.copy(), xt.copy(),
+                                           float(weight) + (float(prev[2]) if prev is not None else 0.0))
+            self._base_edge_plant(a, b, xf, xt, float(weight))
         self.W_asym += weight * np.outer(zt, zf.conj()) / self.n
         np.fill_diagonal(self.W_asym, 0)
+
+    def _base_edge_plant(self, a: str, b: str, xa: np.ndarray, xb: np.ndarray, w: float) -> None:
+        """Заработанное ребро входит в стоячее поле ДЕЛЬТОЙ (ранг 1), с концами, если их там ещё нет —
+        не пересборкой базы, которая при словаре в тысячи слов стоила бы O(V·n²) на каждое предложение."""
+        if self._base_asym is None:
+            return                                               # база не собрана — соберётся целиком, с ребром
+        for k, xi in ((a, xa), (b, xb)):
+            if k not in self._base_nodes:
+                self._base_nodes[k] = xi.copy()
+                z = np.exp(1j * xi)
+                self._base_sym += np.outer(z, z.conj()) / self.n
+                np.fill_diagonal(self._base_sym, 0)
+                if k not in self._nodes:                         # и читается сразу, не после свапа
+                    self._nodes[k] = xi.copy()
+                    self.W_sym += np.outer(z, z.conj()) / self.n
+                    np.fill_diagonal(self.W_sym, 0)
+                    self._node_mat = None
+        za, zb = np.exp(1j * self._base_nodes[a]), np.exp(1j * self._base_nodes[b])
+        self._base_asym += w * np.outer(zb, za.conj()) / self.n
+        np.fill_diagonal(self._base_asym, 0)
 
     # ── dynamics ────────────────────────────────────────────────────────────
     def _settle(self, theta: np.ndarray, steps: int, lam: float = 0.0,
@@ -378,7 +393,7 @@ class BeliefCore:
         keys = self._nodes
         if not keys:
             return None
-        if getattr(self, "_node_mat_n", None) != len(keys) or getattr(self, "_node_mat", None) is None:
+        if self._node_mat_n != len(keys) or self._node_mat is None:
             self._node_mat = np.exp(1j * np.stack([keys[k] for k in keys]))
             self._node_mat_n = len(keys)
         return self._node_mat
@@ -387,7 +402,7 @@ class BeliefCore:
         """How much of each node's pull is still awake ∈ [HALF_SATURATED, 1] — the relay's repetition
         suppression, per node. 1 = fresh (its presence is changing), 0.5 = adapted (it has been holding
         still). Same constant as the modality version, because it is the same biology (~50%)."""
-        ad = getattr(self, "_adapt", None)
+        ad = self._adapt
         if ad is None or ad.shape[0] != n_nodes:
             ad = self._adapt = np.ones(n_nodes, dtype=float)
         return ad
@@ -403,7 +418,7 @@ class BeliefCore:
         0.5 together — and a uniform factor cancels out of a competition (measured: handover unchanged,
         the stream stayed on A for all nine rounds). Fatigue has to fall on the HOLDER specifically."""
         from core.suppression_posterior import HALF_SATURATED
-        f = getattr(self, "_adapt_f", None)
+        f = self._adapt_f
         if f is None or f.shape != a.shape:
             f = np.zeros_like(a)
         f = 0.99 * f + a
@@ -420,14 +435,18 @@ class BeliefCore:
         place a car is in is a chunk over the things held in the window, and the superposition of those
         things sits nearer THEM than the chunk built over them. Measured — asked 985 times, a known
         place came back 108 (11%), and the other 89% named a held object and were thrown away."""
-        best, score = None, -1.0
-        for k, xi in self._nodes.items():
-            if among is not None and k not in among:
-                continue
-            o = float(np.cos(theta - xi).mean())
-            if o > score:
-                best, score = k, o
-        return best, score
+        M = self._node_matrix()
+        if M is None:
+            return None, -1.0
+        keys = list(self._nodes)
+        o = np.real(M.conj() @ np.exp(1j * np.asarray(theta, dtype=float))) / self.n   # = mean cos(θ − ξ)
+        if among is not None:
+            mask = np.array([k in among for k in keys])
+            if not mask.any():
+                return None, -1.0
+            o = np.where(mask, o, -np.inf)
+        i = int(np.argmax(o))
+        return keys[i], float(o[i])
 
     def recognize(self, phases: np.ndarray, steps: int = 80,
                   expect: "str | None" = None, mu: float = 0.0) -> tuple[str | None, float]:
@@ -436,7 +455,7 @@ class BeliefCore:
         active-inference prior (biases an ambiguous percept, overridden by a clear one)."""
         target = self._nodes.get(expect) if expect else None
         settled = self._settle(np.asarray(phases, dtype=float) % TWO_PI, steps, target=target, mu=mu,
-                               eps=getattr(self, "SETTLE_EPS", None))
+                               eps=self.SETTLE_EPS)
         return self._nearest(settled)
 
     def track(self, phases: np.ndarray, amp: "np.ndarray | None" = None,
@@ -499,14 +518,16 @@ class BeliefCore:
         start, _ = self._nearest(anchored)
         v = (self.W_asym.conj().T if backward else self.W_asym) @ np.exp(1j * anchored)       # one DIRECTED step
         pred = np.angle(v) % TWO_PI
-        best, score = None, -1.0
-        for k, xi in self._nodes.items():
-            if k == start:
-                continue
-            o = float(np.real(np.exp(-1j * xi) @ v) / self.n)                                 # normalised projection zₖ†(W z)/n
-            if o > score:
-                best, score = k, o
-        return pred, best, score
+        M = self._node_matrix()
+        if M is None:
+            return pred, None, -1.0
+        keys = list(self._nodes)
+        o = np.real(M.conj() @ v) / self.n                                                    # normalised projection zₖ†(W z)/n
+        for i, k in enumerate(keys):                                                          # чанк своих рёбер не имеет —
+            if k == start or str(k).startswith("chunk:"):                                     # его суперпозиция перехватила бы чтение
+                o[i] = -np.inf
+        i = int(np.argmax(o))
+        return pred, keys[i], float(o[i])
 
     def causal_completion(self, phases: np.ndarray, bar: float = 0.5) -> dict:
         """Complete the causal NEIGHBOURHOOD of a statement: predict its CAUSE (backward along learned
@@ -524,10 +545,6 @@ class BeliefCore:
         # forward/backward, which the bar-thresholded tuples can't express.
         return {"here": here, "cause": cause, "effect": effect,
                 "cause_ov": float(bwd_ov), "effect_ov": float(fwd_ov)}
-
-    def causal_completion_embed(self, embedding, bar: float = 0.5) -> dict:
-        """causal_completion from an embedding (projects to the working-window phase space first)."""
-        return self.causal_completion(self._project(embedding), bar=bar)
 
     def predict(self, phases: np.ndarray) -> tuple[str | None, float]:
         """The next node the causal edges lead to from here — the directed W_asym projection (`_predicted_next`)."""
@@ -617,9 +634,13 @@ class BeliefCore:
         """Which planted concepts a phase field carries — overlap (mean cos) with each node above `bar`.
         «Что сейчас в голове»: reads a superposition (both parents present) or a recovered pattern.
         Returns {key: overlap} sorted desc."""
-        ph = np.asarray(phases, dtype=float)
-        out = {k: float(np.cos(ph - xi).mean()) for k, xi in self._nodes.items()}
-        return {k: round(v, 3) for k, v in sorted(out.items(), key=lambda t: -t[1]) if v > bar}
+        M = self._node_matrix()
+        if M is None:
+            return {}
+        o = np.real(M.conj() @ np.exp(1j * np.asarray(phases, dtype=float))) / self.n
+        keys = list(self._nodes)
+        order = np.argsort(-o)
+        return {keys[i]: round(float(o[i]), 3) for i in order if o[i] > bar}
 
     # ── the CONNECTIONS radial — «what is RELATED», the star's third read ──────────────────────────
     # Recognition settles onto the ONE nearest attractor; cause/effect walk the directed edges. This
@@ -804,7 +825,7 @@ class BeliefCore:
         сейчас в голове целиком»). Returns (phases, amplitude, decode): the composite, its per-oscillator
         forcing, and which concepts read out of it. This is the working-memory state the drift/chat works
         with; it grows as concepts are added and frays as coherence drops (the held-portrait layer above)."""
-        keys = list(self._nodes.keys())
+        keys = [k for k in self.held_keys() if k in self._nodes]     # держимое, не весь словарь базы
         if not keys:
             return None
         phases, amp = self.superpose(keys)
@@ -816,7 +837,7 @@ class BeliefCore:
         edge = prediction/association, not synthesis). Returns (key_a, key_b, bound_phases) or None when
         nothing is distant enough. The drift/chat calls this on the held portrait; if `bound` resonates
         (felt / decodes onto the lived), a metaphor/intention is born — VERTICAL synthesis, no composer."""
-        keys = list(self._nodes.keys())
+        keys = [k for k in self.held_keys() if k in self._nodes]     # синтез — над держимым
         if len(keys) < 2:
             return None
         best = None
@@ -838,9 +859,10 @@ class BeliefCore:
         (it fell apart)? Returned ∈ [0,1] as the settled portrait's overlap with its nearest attractor —
         high = closed/held/успех, low = fraying/lost. Drives an INTERNAL fray (a portrait that won't
         close осыпается of itself) + a success signal, alongside the external thread-surprise fray."""
-        if not self._nodes:
+        held = [k for k in self.held_keys() if k in self._nodes]
+        if not held:
             return 0.0
-        portrait, amp = self.superpose(list(self._nodes.keys()))
+        portrait, amp = self.superpose(held)
         # settle RESPECTING the interference amplitude: a scattered field (much destructive
         # interference → low amp) no longer collapses to the deepest single well and falsely reads
         # «coherent» — the freed oscillators stay loose, so «did the thought собраться» is honest.
@@ -871,14 +893,14 @@ class BeliefCore:
         # re-enters compose/theme_fit next turn (grown by recognition, not pinned like the self-core).
         for ck, entry in self._durable_chunks.items():
             self._base_plant(ck, entry)
-        for (a, b), (xa, xb) in self._durable_edges.items():     # заработанные парные ассоциации
+        for (a, b), (xa, xb, w) in self._durable_edges.items():  # заработанные парные ассоциации, весом
             for k, xi in ((a, xa), (b, xb)):
                 if k not in self._base_nodes:
                     self._base_nodes[k] = xi
                     z = np.exp(1j * xi)
                     self._base_sym += np.outer(z, z.conj()) / self.n
             za, zb = np.exp(1j * self._base_nodes[a]), np.exp(1j * self._base_nodes[b])
-            self._base_asym += np.outer(zb, za.conj()) / self.n
+            self._base_asym += float(w) * np.outer(zb, za.conj()) / self.n
         np.fill_diagonal(self._base_sym, 0)
         np.fill_diagonal(self._base_asym, 0)
 
@@ -1000,6 +1022,8 @@ class BeliefCore:
         members via the graph); held stays bounded by ABSTRACTING UP, not dropping. RECURSIVE — a chunk is
         itself eligible, so an aged cluster of sub-chunks compresses into a chunk-of-chunks (abstraction over
         abstraction, Igor 2026-07-17); `_chunk_src` carries members for the recursive «разворот» to concretes."""
+        if chunk_min <= 0:
+            return                                               # окно без абстракции: слова держатся и осыпаются, но не сворачиваются
         for _ in range(self.n):                                  # compress until held is back under capacity
             concretes = sorted(
                 ((self._hold.get(k, 0.0), k) for k in self._hold_phases),   # chunks included → recursion
@@ -1290,6 +1314,15 @@ class BeliefCore:
                     self._chunk_names.pop(k, None)               # a pruned chunk loses its name (use-it-or-lose-it)
                     self._chunk_name_ph.pop(k, None)
                     pruned.append(k)
+        for e in list(self._durable_edges):                       # рёбра — тем же законом: глубокое медленнее
+            xa, xb, w = self._durable_edges[e]
+            depth = 1.0 + float(w) / max(float(floor), 1e-9)
+            w = float(w) * float(factor) ** (1.0 / depth)
+            if w < float(floor):
+                del self._durable_edges[e]
+                pruned.append(f"{e[0]}→{e[1]}")
+            else:
+                self._durable_edges[e] = (xa, xb, w)
         self._base_sym = None            # sleep re-weighted EVERY basin — the standing field is re-assembled
         # ⊙ WHAT DIED IS NAMED, not just counted: an abstraction rarely lives alone — a place is a node
         # in a route, a word sits in a succession — and whoever holds those edges has to hear about it,
@@ -1334,8 +1367,8 @@ class BeliefCore:
             "seed": self._seed,
             "resident_nodes": {k: v.tolist() for k, v in self._resident_nodes.items()},
             "resident_edges": [list(e) for e in self._resident_edges],
-            "durable_edges": [[a, b, np.asarray(xa).tolist(), np.asarray(xb).tolist()]
-                              for (a, b), (xa, xb) in self._durable_edges.items()],
+            "durable_edges": [[a, b, np.asarray(xa).tolist(), np.asarray(xb).tolist(), float(w)]
+                              for (a, b), (xa, xb, w) in self._durable_edges.items()],
             "durable_chunks": {
                 k: [np.asarray(v[0]).tolist(), float(v[1]),
                     [[str(mk), np.asarray(mp).tolist()] for mk, mp in v[2]],
@@ -1358,8 +1391,8 @@ class BeliefCore:
             inst._resident_nodes = {k: np.asarray(v, dtype=float)
                                     for k, v in d.get("resident_nodes", {}).items()}
             inst._resident_edges = [tuple(e) for e in d.get("resident_edges", [])]
-            inst._durable_edges = {(str(a), str(b)): (np.asarray(xa, dtype=float), np.asarray(xb, dtype=float))
-                                   for a, b, xa, xb in d.get("durable_edges", [])}
+            inst._durable_edges = {(str(a), str(b)): (np.asarray(xa, dtype=float), np.asarray(xb, dtype=float), float(w))
+                                   for a, b, xa, xb, w in d.get("durable_edges", [])}
             # Restore the consolidated layer BEFORE reset() — reset() re-plants each durable chunk
             # into W and rebuilds `_chunk_src` from its members (entry[2]), so the abstraction is
             # not just present but WORKS (recognises its theme) the moment the core loads.

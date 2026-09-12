@@ -100,9 +100,9 @@ def make_runtime(warm: str = ""):
 
 
 def content(rt) -> tuple:
-    """Чем тракт вообще МОЖЕТ быть занят: узлы графа ⊕ снимки гиппокампа. Пустой тракт даёт ноль по
+    """Чем тракт вообще МОЖЕТ быть занят: узлы ядра веры ⊕ снимки гиппокампа. Пустой тракт даёт ноль по
     любой величине, и этот ноль неотличим от здоровья ничем, кроме счётчика содержания."""
-    nodes = len(getattr(rt.graph, "nodes", ()) or ())
+    nodes = int(rt.substrate.belief_core.n_nodes)
     pm = len(getattr(getattr(rt, "substrate", None), "phase_memory", ()) or ())
     return nodes, pm
 
@@ -118,7 +118,7 @@ def ready(rt, tract: str) -> tuple[bool, str]:
     if tract in ("chat", "night", "idle") and not rt._llm_active():
         return False, "РОТ НЕ ОБЪЯВЛЕН — тракт ампутирован; поднять `lms load qwen/qwen3-8b`"
     if tract == "night" and nodes < 10:
-        return False, f"ГРАФ ПУСТ ({nodes} узлов) — REM нечего консолидировать; подать DF_WARM с графом"
+        return False, f"ПОЛЕ ПУСТО ({nodes} узлов) — ночи нечего спускать; подать DF_WARM с прочитанным"
     # ⊙ У ДНЯ пустой граф — НОРМА, а не отказ: день его и наращивает. Гейт содержания у него
     # ПОСЛЕ, внутри `run`, и там он смотрит на ПРИРОСТ, а не на уровень.
     return True, ""
@@ -181,7 +181,7 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
         elif tract == "night":
             from process.rem_cycle import run_rem_cycle
             for i in range(steps):
-                run_rem_cycle(rt.graph, rt.substrate, rt.loop.state, runtime=rt,
+                run_rem_cycle(rt.substrate, rt.loop.state, runtime=rt,
                               health_score=rt._current_pattern_health())
                 _tick(i)
         elif tract == "idle":
@@ -190,7 +190,7 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
             # (149 узлов) 4452, и союз сторожей сдвинулся 249 → 228. ⚠ Отказывать, как ночь, тут
             # нельзя: холодный тик исполняет настоящие пути, он просто БЕДНЕЕ.
             if content(rt)[0] < 10:
-                print("⚠ ГРАФ ПУСТ — тик исполнится, но драйвам не над чем работать; "
+                print("⚠ ПОЛЕ ПУСТО — тик исполнится, но драйвам не над чем работать; "
                       "покрытие будет вдвое беднее. Прогретый бандл: RP_WARM/SC_WARM/DF_WARM")
             for i in range(steps):
                 rt.tick(1)

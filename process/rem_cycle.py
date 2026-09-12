@@ -1,6 +1,7 @@
 """НОЧЬ — консолидация без языка: реплей гиппокампа волной, фонемный реплей коры, ночной спад
-долговременных ям веры (Tononi SHY), сон органов зрения, прунинг графа по своей медиане.
-⊗ 09-12: эмоциональная помпа, творческие слияния и NREM-синтез (всё через LLM) сняты — надстройки."""
+долговременных ям и рёбер веры (Tononi SHY), спад гиппокампа, сон органов зрения.
+⊗ 09-12: эмоциональная помпа, творческие слияния и NREM-синтез (всё через LLM) сняты — надстройки;
+прунинг графа ушёл вместе с графом — слова и их рёбра спускает та же ночь ядра."""
 from __future__ import annotations
 
 import math
@@ -27,20 +28,20 @@ def should_run_rem(timewaves: Any, last_run_ts: float, current_ts: float,
     return delta <= window_hours
 
 
-def run_rem_cycle(graph: Any, substrate: Any, state: Any, *, runtime: Any = None,
+def run_rem_cycle(substrate: Any, state: Any, *, runtime: Any = None,
                   n_replays: int = 5, replay_ticks: int = 20, health_score: float = 1.0) -> dict:
-    """Реплей волной → фонемный реплей → спад ям веры и резидент → сон органов зрения → прунинг."""
+    """Реплей волной → фонемный реплей → спад ям и рёбер веры, резидент → спад гиппокампа → сон органов зрения."""
     summary: dict = {}
     try:
         from core.wave_replay import replay as wave_replay_fn
         summary["wave_replay"] = wave_replay_fn(
             state, substrate.phase_dynamics, substrate.phase_memory,
             n_replays=n_replays, replay_ticks=replay_ticks, couplings=substrate.couplings,
-            health_score=health_score, graph=graph)
+            health_score=health_score)
     except Exception as e:
         summary["wave_replay"] = {"error": str(e)}
     try:
-        from adapters.phase_text_phonemic import PHONEMIC_DIM
+        from adapters.phase_cochlear import PHONEMIC_DIM
         from core.wave_replay import replay_phonemic
         summary["phonemic_replay"] = replay_phonemic(
             substrate.cortical_resonator, substrate.phase_memory, phonemic_slots=(0, PHONEMIC_DIM),
@@ -57,11 +58,6 @@ def run_rem_cycle(graph: Any, substrate: Any, state: Any, *, runtime: Any = None
             summary["wave_organs"] = runtime.sleep_wave_organs()
     except Exception as e:
         summary["belief_resident"] = {"error": str(e)}
-    try:
-        from process.pruning import consolidate_all
-        summary["pruning"] = consolidate_all(graph)
-    except Exception as e:
-        summary["pruning"] = {"error": str(e)}
     return summary
 
 
@@ -71,7 +67,7 @@ def maybe_run(rt: Any) -> None:
         return
     if not should_run_rem(rt.substrate.timewaves, rt._last_rem_run_ts, rt.loop.ts):
         return
-    rt._last_rem_summary = run_rem_cycle(rt.graph, rt.substrate, rt.loop.state, runtime=rt,
+    rt._last_rem_summary = run_rem_cycle(rt.substrate, rt.loop.state, runtime=rt,
                                          health_score=rt._current_pattern_health())
     rt._last_rem_run_ts = rt.loop.ts
     import time as _t

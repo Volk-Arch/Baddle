@@ -40,12 +40,12 @@ def _pov_jpeg(rt, frame, scale: int = 1, quality: int = 72) -> "bytes | None":
     try:
         import io as _io
         from PIL import Image as _PImg, ImageDraw as _ImageDraw
-        vs = getattr(rt, "_video_stream", None)
+        vs = rt._video_stream
         img = _PImg.fromarray(frame)
         if scale > 1:
             img = img.resize((img.width * scale, img.height * scale), _PImg.BILINEAR)
         d = _ImageDraw.Draw(img)
-        fov = getattr(vs, "_last_fovea", None) if vs is not None else None
+        fov = vs._last_fovea if vs is not None else None
         if fov:                                        # the round high-acuity focus, baked into the frame
             cx, cy = float(fov["cx"]) * img.width, float(fov["cy"]) * img.height
             r = float(fov["r"]) * min(img.width, img.height)
@@ -77,9 +77,12 @@ def _pov_sidecar(run) -> None:
 class _RunBase:
     """The readout surface both runners share — /state, frame.jpg, the sidecar contract."""
     _sidecar_dt = 0.10          # ~10fps encode while watched — the loop lives elsewhere (free-run)
+    ring = None                 # кольцо кадров хоста — есть только у живого прогона (FreeRun)
 
     def _init_readout(self, rt) -> None:
         self.rt = rt
+        self._torch_threads_prev = None                  # снимок потоков torch на время сессии CARLA
+        self._last_meta = None                           # последняя телеметрия шага мира
         self.stop_event = threading.Event()
         self.thread: "threading.Thread | None" = None
         self.frames = 0
@@ -116,8 +119,8 @@ class _RunBase:
             #   («сколько решений в секунду»), и считается из того же сглаженного времени тика.
             "wall_hz": round(1.0 / self.proc_ema, 2) if self.proc_ema else 0.0,
         }
-        vs = getattr(self.rt, "_video_stream", None)
-        fov = getattr(vs, "_last_fovea", None) if vs is not None else None
+        vs = self.rt._video_stream
+        fov = vs._last_fovea if vs is not None else None
         if fov:
             out["fovea"] = fov
         if with_pov and self.last_frame is not None:
@@ -313,7 +316,8 @@ class FreeRun(_RunBase):
                 # Мёртвый код не просто лежит — он ПРЯЧЕТ в себе следующий дефект.
                 self.ring.write_motor(steer, throttle, look=look)   # ZOH — world holds it until the next
                 self.motor = {"steer": steer, "throttle": throttle}
-                fov = getattr(getattr(self.rt, "_video_stream", None), "_last_fovea", None)
+                _vs = self.rt._video_stream
+                fov = _vs._last_fovea if _vs is not None else None
                 if fov:                                  # the thin-owned gaze rides to the host painter
                     self.ring.write_fovea(fov["cx"], fov["cy"], fov["r"])
                 self.last_frame = slot["retina"]
@@ -471,7 +475,7 @@ class FreeRun(_RunBase):
             self.ring.request_stop()
         except Exception:
             swallowed()
-        if getattr(self, "_torch_threads_prev", None):
+        if self._torch_threads_prev:
             try:
                 import torch
                 torch.set_num_threads(self._torch_threads_prev)
@@ -502,8 +506,7 @@ class FreeRun(_RunBase):
     def state(self, with_pov: bool = True) -> dict:
         out = self._state_common(with_pov)
         proc = self.proc_ema or 0.0
-        vs = getattr(self.rt, "_video_stream", None)
-        tk = getattr(vs, "_tracker", None) if vs is not None else None
+        vs = self.rt._video_stream
         from process.drive_host import H_JPEG_FPS
         out.update({
             "mode": "free_run",
@@ -518,9 +521,8 @@ class FreeRun(_RunBase):
             "eyes": self.eyes,
             "world_fps": round(self.world_fps, 1),
             "viewer_fps": round(float(self.ring.header[H_JPEG_FPS]), 1) if self.ring.header is not None else 0.0,
-            "n_objects": (tk.n_objects if tk is not None else 0),   # recognition health at a glance
         })
-        meta = getattr(self, "_last_meta", None)
+        meta = self._last_meta
         if meta is not None:
             out["telemetry"] = self.ring.telemetry(meta)
         return out

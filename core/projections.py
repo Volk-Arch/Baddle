@@ -173,20 +173,6 @@ def named_state_proximities(state: StateVector) -> dict[str, float]:
 BALANCE_LOG_CORRIDOR = math.log(2.0)
 
 
-def balance_log(state: StateVector) -> float:
-    """ln(balance) — symmetric around 0 (healthy balance = 1.0).
-
-    `balance` = `(DA·NE·ACh)/(5HT·GABA)` is a product ratio whose «distance from
-    healthy» is multiplicative: ×1.5 and ÷1.5 are equal-magnitude excursions, but
-    the linear value reads them as +0.5 vs −0.33. ln() makes them symmetric
-    (+0.405 vs −0.405) and additive over axes:
-    `+ln DA +ln NE +ln ACh −ln 5HT −ln GABA`. Each axis floored at 0.01 so the
-    log stays finite at the interior clip floor.
-    """
-    g, h, a, p, d = (max(float(v), 0.01) for v in state.chem)
-    return math.log(g) + math.log(a) + math.log(p) - math.log(h) - math.log(d)
-
-
 _ACTIVITY_BASELINE_SUM = 5 * 0.5         # 5 chem axes × baseline midpoint
 _ACTIVITY_STEP = 0.7                     # «substantial deviation» per zone
 
@@ -207,28 +193,6 @@ def activity_zone(state: StateVector) -> str:
     if chem_sum < _ACTIVITY_BASELINE_SUM + _ACTIVITY_STEP:    # < 3.2
         return "active"
     return "intense"
-
-
-def _kernel_bank_pressure(posterior, direction: str) -> float:
-    """Sum of kernel weights on the unhealthy half of the axis ∈ [0, 1].
-
-    Subtractive paradigm (c.5): «pressure on axis X» = how much learned
-    inhibition has substrate accumulated в X's unhealthy region. Healthy /
-    unhealthy halves split by `posterior._prior_centre` (median-person
-    reference); kernels above (direction='high') or below (direction='low')
-    that point indicate the substrate has «learned to recognise» that
-    pattern → contributes к the contour's pressure.
-
-    direction='high' для burnout-like axes (high value = unhealthy).
-    direction='low' для valence/hyst/gain-like axes (low value = unhealthy).
-    """
-    if posterior is None or posterior.kernel_count == 0:
-        return 0.0
-    centres = posterior.kernel_centres
-    weights = posterior.kernel_weights
-    mid = posterior._prior_centre
-    mask = (centres > mid) if direction == "high" else (centres < mid)
-    return float(min(1.0, weights[mask].sum()))
 
 
 FREQUENCY_REGIMES = ("long_wave", "short_wave", "mixed", "flat")
@@ -341,48 +305,6 @@ def q_factor(
 RADAR_BALANCED_THRESHOLD = 0.3
 
 from utils.swallow import swallowed
-
-
-def _scale_dict(
-    key: str, label: str,
-    left: dict, right: dict,
-    position: float,
-    trait_position: float | None = None,
-) -> dict:
-    """Assemble a personality-radar scale entry. `left`/`right` carry the
-    pole labels; `advice` is read from the *opposite* pole (how к bring
-    balance back) when one side dominates, mirroring `precision_scales`.
-
-    `trait_position` (optional) — slow / personality-baseline value for
-    the same axis. UI renders it как a faded backdrop marker around
-    which the `position` dot moves (the «priors layer» vs «likelihood
-    layer» split). None → axis surfaces a single value only (axes where
-    trait/state are inherently the same: C engagement, F tempo, B DMN
-    rolling-window).
-    """
-    position = max(-1.0, min(1.0, float(position)))
-    balanced = abs(position) < RADAR_BALANCED_THRESHOLD
-    if balanced:
-        dominant_side, advice = "balanced", "В балансе. Continue what works."
-    elif position > 0:
-        dominant_side, advice = "right", right.get("advice", "")
-    else:
-        dominant_side, advice = "left", left.get("advice", "")
-    out: dict = {
-        "key": key,
-        "label": label,
-        "left": left,
-        "right": right,
-        "position": round(position, 3),
-        "balanced": balanced,
-        "dominant_side": dominant_side,
-        "advice": advice,
-    }
-    if trait_position is not None:
-        out["trait_position"] = round(
-            max(-1.0, min(1.0, float(trait_position))), 3,
-        )
-    return out
 
 
 # LLM-sampling-param mapping for the substrate→LLM modulation port (V1 port
@@ -511,7 +433,7 @@ def substrate_voice_params(state) -> dict:
     the substrate has had all along; prosody only DEPARTS from it with state.
     Same phrase, different mood → audibly different utterance, so the flat
     «робот читает» voice becomes a lived one. Malformed state → neutral."""
-    from core.phoneme_synthesizer import F0_BASE
+    from process.piper_voice import F0_BASE
     f0, rate = float(F0_BASE), 1.0
     try:
         a_dev = float(state.chem[2]) - 0.5          # arousal departure from baseline

@@ -125,7 +125,7 @@ class Stream:
         sh, sw = arr.shape[0], arr.shape[1]
         rad = max(6, int(_fov_r((sh, sw), (self._depth_law or {}).get("fov_deg"))))
         rx, ry = rad / sw, rad / sh                  # орбита: фовея целиком внутри источника
-        st = getattr(self.rt, "_gaze_hold", None)
+        st = self.rt._gaze_hold
         if st is None:
             st = self.rt._gaze_hold = {}
         click, age = self._focus_point, float(self._focus_age or 0.0)

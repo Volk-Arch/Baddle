@@ -3,7 +3,7 @@ reply but WHAT SURFACED inside it: recalled fragments (with provenance), causal 
 question, and the felt state. Companion to hermeticity_probe (which measures growth); this shows the
 lived texture of that growth, in the style of docs/voice-example.md. Material for a write-up.
 
-Run: BADDLE_TEXT_ENCODER=api python scripts/hermeticity_transcript.py
+Run: python scripts/hermeticity_transcript.py
 Writes docs/hermeticity-dialogue.md and prints the same.
 """
 from __future__ import annotations
@@ -11,7 +11,6 @@ from __future__ import annotations
 import os
 import sys
 
-os.environ.setdefault("BADDLE_TEXT_ENCODER", "api")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 try:
     sys.stdout.reconfigure(encoding="utf-8")

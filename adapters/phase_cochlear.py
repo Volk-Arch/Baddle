@@ -31,6 +31,8 @@ from typing import Optional
 import numpy as np
 from scipy.signal import hilbert
 
+PHONEMIC_DIM = 24        # каналов улитки = ширина фонемного слота коры: ухо, рот-внутри и свой мотор входят одним слотом
+
 
 def _erb_centre_freqs(low_hz: float, high_hz: float, n: int) -> np.ndarray:
     """N centre frequencies spaced linearly on the ERB-rate scale.

@@ -51,12 +51,10 @@ def api_stream_events():
 
 @bp.route("/api/voice/say", methods=["POST"])
 def api_voice_say():
-    """Substrate's own voice — text → formant-synthesised WAV, prosody from STATE.
+    """Substrate's own voice — text → piper WAV, prosody from STATE.
 
-    Symmetry: substrate hears AND speaks through the same phoneme path.
-    Microphone audio → CochlearPhaseAdapter → cortex; cortex's textual
-    output → phoneme_synthesizer.text_to_audio → audible waveform → user's
-    ears. Same function in both directions.
+    Symmetry: the same mouth (piper) teaches the ear the sound of every word it reads
+    (process/hearing), and speaks the reply aloud here.
 
     Prosody: `substrate_voice_params` maps the CURRENT state into the voice —
     arousal (NE) sets tempo, felt valence sets the fundamental («как ты
@@ -73,7 +71,6 @@ def api_voice_say():
     """
     import io as _io
     from scipy.io import wavfile as _wavfile
-    from core.phoneme_synthesizer import text_to_audio, SR, VOICE_BRIGHT
     from core.projections import substrate_voice_params
     data = request.get_json(silent=True) or {}
     text = (data.get("text") or "").strip()
@@ -86,24 +83,14 @@ def api_voice_say():
         vp = {}
     import numpy as _np
     f0 = float(vp.get("f0", 120.0)); rate = float(vp.get("rate", 1.0))
-    voice = "ruslan"
-    # Piper (intelligible) carries the substrate's prosody when the chosen voice is
-    # installed; otherwise the formant synth — the perceptual cousin the cochlea
-    # hears (process/piper_voice docstring). Both take f0/rate from substrate state.
-    sr_out, wave, engine = SR, None, "formant"
+    from process import piper_voice
+    if not piper_voice.available():
+        return jsonify({"ok": False, "error": "рта нет: piper не установлен (process/piper_voice)"}), 503
     try:
-        from process import piper_voice
-        if piper_voice.available(voice):
-            sr_out, wave = piper_voice.synthesize(text, f0=f0, rate=rate, voice=voice)
-            engine = voice
-    except Exception:
-        wave = None
-    if wave is None:
-        try:
-            wave = text_to_audio(text, f0=f0, rate=rate, bright=VOICE_BRIGHT)
-            sr_out = SR
-        except Exception as e:
-            return jsonify({"ok": False, "error": f"synthesis failed: {e}"}), 500
+        sr_out, wave = piper_voice.synthesize(text, f0=f0, rate=rate)
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"synthesis failed: {e}"}), 500
+    engine = piper_voice.voice_name()
     wave = _np.asarray(wave)
     if wave.size == 0:
         return jsonify({"ok": False, "error": "empty waveform"}), 500
@@ -168,10 +155,9 @@ def api_voice_listen():
         return jsonify({"ok": True, "heard": "", "reply": None,
                         "voice_identity": voice_identity, "hearing": hearing_info,
                         "note": "звук без слов"})
-    # Grounded reply — the SAME path typed text takes (voice = keyboard). prefer_chat:
-    # «just talk», never surprise-run a think cycle on a spoken turn.
+    # Grounded reply — the SAME path typed text takes (voice = keyboard).
     try:
-        response, state, response_id, resonance, _items = rt.chat(heard, prefer_chat=True)
+        response, state, response_id, resonance, _items = rt.chat(heard)
     except RuntimeError as e:
         return jsonify({"ok": False, "error": str(e)}), 503
     try:
@@ -321,10 +307,10 @@ def _radio_files():
 
 
 def _radio_state(rt):
-    feed = getattr(rt, "_radio_feed", None)
+    feed = rt._radio_feed
     running = feed is not None and feed.running
     from pathlib import Path
-    station = getattr(rt, "radio_station", None)
+    station = rt.radio_station
     return {
         "files": _radio_files(),
         "running": bool(running),
@@ -429,7 +415,7 @@ def api_sim_drive_start():
     replaces a running one. NOTE: stop the browser's own video stream first — both feed the SAME stream."""
     data = request.get_json(silent=True) or {}
     rt = get_runtime()
-    existing = getattr(rt, "_drive_run", None)
+    existing = rt._drive_run
     if existing is not None and existing.running:
         if not data.get("restart"):
             return jsonify({"ok": True, "already_running": True})
@@ -483,7 +469,7 @@ def api_sim_drive_start():
 def api_sim_drive_stop():
     """Stop the drive loop; returns the final state (telemetry survives until the next start)."""
     rt = get_runtime()
-    run = getattr(rt, "_drive_run", None)
+    run = rt._drive_run
     if run is None:
         return jsonify({"ok": True, "was_running": False})
     was = run.running
@@ -500,10 +486,10 @@ def api_sim_drive_frame():
     ring, zero PIL under the server's GIL. A record or the camera: the sidecar thread."""
     import time as _time
     rt = get_runtime()
-    run = getattr(rt, "_drive_run", None)
+    run = rt._drive_run
     if run is None:
         return Response(b"", status=404)
-    ring = getattr(run, "ring", None)
+    ring = run.ring
     if ring is not None:                                   # FreeRun — the host is the painter
         ring.set_view_wanted()
         jpg = ring.read_jpeg()
@@ -519,11 +505,25 @@ def api_sim_drive_frame():
     return Response(jpg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
+@bp.route("/api/sim/drive/field.jpg")
+def api_sim_drive_field():
+    """Картинка поля: кадр · глаз · ждало · необъяснённое (`Runtime.field_picture` — сопряжённый глаза).
+    ~0.3 с на кадр: клиент тянет её раз в секунду, пока открыт вид «о чём думает»."""
+    import io as _io
+    from PIL import Image as _Image
+    pic = get_runtime().field_picture()
+    if pic is None:
+        return Response(b"", status=404)
+    buf = _io.BytesIO()
+    _Image.fromarray(pic).save(buf, format="JPEG", quality=80)
+    return Response(buf.getvalue(), mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
 @bp.route("/api/sim/drive/state")
 def api_sim_drive_state():
     """Live readout the browser-viewer polls: POV png + fovea + motor + lap telemetry + wall_hz."""
     rt = get_runtime()
-    run = getattr(rt, "_drive_run", None)
+    run = rt._drive_run
     if run is None:
         return jsonify({"ok": True, "running": False})
     st = run.state(with_pov=request.args.get("pov", "1") != "0")
@@ -542,30 +542,19 @@ def api_sim_drive_state():
 @bp.route("/api/book/feed", methods=["POST"])
 def api_book_feed():
     """Ingest long-form text → substrate. Body: {text, source?, max_sentences?}.
-    Returns {ok, count, source} с new graph node ids."""
+    Returns {ok, count, source}."""
     data = request.get_json(silent=True) or {}
     text = (data.get("text") or "").strip()
     if not text:
         return jsonify({"ok": False, "error": "text required"}), 400
     source = str(data.get("source", "book"))
-    # node_type: "book_text" (default, a known fork-source) or the self-physics
-    # corpus type (analogy.SELF_CORPUS_NODE_TYPE) → kept out of the analogy forks.
-    node_type = str(data.get("node_type", "book_text"))
     max_sentences = max(1, min(2000, int(data.get("max_sentences", 500))))
     rt = get_runtime()
-    new_ids = rt.ingest_book(
-        text, source=source, max_sentences=max_sentences, node_type=node_type)
-    # Char encoder absorbs book text — large corpus feed accelerates basis growth
+    count = rt.ingest_book(text, source=source, max_sentences=max_sentences)
     try:
         rt.save()
     except Exception:
         swallowed()
-    return jsonify({
-        "ok": True,
-        "count": len(new_ids),
-        "source": source,
-        "first_id": new_ids[0] if new_ids else None,
-        "last_id": new_ids[-1] if new_ids else None,
-    })
+    return jsonify({"ok": True, "count": count, "source": source})
 
 

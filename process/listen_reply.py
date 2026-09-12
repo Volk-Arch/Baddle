@@ -54,7 +54,7 @@ AUDIO_CHUNK_CAP = 400
 
 
 def _state(rt: "Runtime") -> dict:
-    st = getattr(rt, "_listen_turn", None)
+    st = rt._listen_turn
     if st is None:
         st = {"last_voiced": 0.0, "speech_start": 0.0,
               "buffer": [], "audio": [], "replied": True}
@@ -82,7 +82,7 @@ def mark_voiced(rt: "Runtime", wf=None) -> None:
 
 
 def listening_active(rt: "Runtime") -> bool:
-    st = getattr(rt, "_listen_turn", None)
+    st = rt._listen_turn
     return bool(st and not st["replied"]
                 and time.time() - st["last_voiced"] < LISTEN_ACTIVE_S)
 
@@ -119,7 +119,7 @@ def maybe_buffer_event(rt: "Runtime", kind: str, evt: dict) -> None:
 def maybe_listen_reply(rt: "Runtime") -> None:
     """Per-tick — close the turn at the silence boundary and verbalize the
     accumulated resonance. Silent on failure (tick chain must not break)."""
-    st = getattr(rt, "_listen_turn", None)
+    st = rt._listen_turn
     if st is None or st["replied"]:
         return
     now = time.time()
@@ -168,7 +168,7 @@ def _reply_to_words(rt: "Runtime", audio: list):
         return None
     try:
         # rt.chat does the full grounded turn (ingest, reply node, wave) — voice = keyboard.
-        response, _state, response_id, _res, _items = rt.chat(words, prefer_chat=True)
+        response, _state, response_id, _res, _items = rt.chat(words)
     except Exception:
         return None
     response = (response or "").strip()
@@ -188,26 +188,11 @@ def _reply_to_resonance(rt: "Runtime", lines: list):
           "всколыхнулось, как реплика в разговоре.)"
     )
     try:
-        response = rt.llm_gateway.chat(
-            prompt, rt.substrate, rt.loop.state,
-            graph=rt.graph, text_encoder=rt.text_encoder,
-            runtime=rt, lang="ru",
-        ).strip()
+        response = rt.llm_gateway.chat(prompt, rt.substrate, rt.loop.state, runtime=rt, lang="ru").strip()
     except Exception:
         return None
     if not response:
         return None
-    try:
-        nid = rt.text_encoder.to_graph_node(
-            rt.graph, response, node_type="baddle_response", topic="chat",
-            extras={"source": "listen_reply"},
-        )
-        rt.llm_gateway.map_prompt_to_node(nid)
-    except Exception:
-        nid = -1
-    try:
-        from process.chat import ingest_response_to_wave
-        ingest_response_to_wave(rt, response)
-    except Exception:
-        swallowed()
+    nid = rt._record_turn("baddle", response, via="listen_reply")
+    rt.llm_gateway.map_prompt_to_node(nid)
     return (response, nid)

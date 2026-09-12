@@ -37,9 +37,6 @@ def main() -> None:
 
     checks: list[bool] = []
     rt = Runtime(auto_load=False)
-    if rt.text_encoder is None:
-        print("(SKIP — no encoder)")
-        return
 
     sent: list[str] = []
 
@@ -50,10 +47,6 @@ def main() -> None:
     rt.llm_gateway.chat = fake_chat                      # type: ignore[assignment]
     rt._llm_active = lambda: True                        # type: ignore[assignment]
     rt._llm_busy = lambda: False                         # type: ignore[assignment]
-    # Stub the encoder node-write too — the probe asserts the turn-taking
-    # WIRING (nid flows into the event), not the embedder being online.
-    rt.text_encoder.to_graph_node = (                    # type: ignore[assignment]
-        lambda graph, text, **kw: 4242)
 
     print("=== A. voiced chunk opens a turn; recalls buffer while listening ===")
     lr.mark_voiced(rt)

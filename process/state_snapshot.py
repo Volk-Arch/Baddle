@@ -54,7 +54,7 @@ def _channel_speeds(rt: "Runtime") -> dict:
     """Скорость волны по каналам коры — что движется: слух или мысль."""
     import numpy as _np
     cr = rt.substrate.cortical_resonator
-    if getattr(cr, "last_velocity", None) is None:
+    if cr.last_velocity is None:
         return {}
     vel = _np.abs(_np.asarray(cr.last_velocity, dtype=float) - _np.asarray(cr.intrinsic_velocity, dtype=float))
     n = len(vel)
@@ -62,7 +62,7 @@ def _channel_speeds(rt: "Runtime") -> dict:
     def _ch(slots) -> float:
         s, e = int(slots[0]), min(int(slots[1]), n)
         return round(float(_np.mean(vel[s:e])), 3) if e > s else 0.0
-    return {"слух": _ch(rt.CORTICAL_PHONEMIC_SLOTS), "мышление": _ch(rt.CORTICAL_SEMANTIC_SLOTS)}
+    return {"слух": _ch(rt.CORTICAL_PHONEMIC_SLOTS), "мышление": _ch(rt.CORTICAL_BELIEF_SLOTS)}
 
 
 def _cortical(rt: "Runtime") -> dict:
@@ -91,16 +91,16 @@ def _life(rt: "Runtime") -> dict:
 
 
 def _memory(rt: "Runtime") -> dict:
-    things = getattr(rt, "_things", None)
-    places = getattr(rt, "_places", None)
+    things = rt._things
+    places = rt._places
     hearing = rt._hearing
-    out = {"graph_nodes": len(rt.graph.nodes), "phase_memory": len(rt.substrate.phase_memory),
+    out = {"belief_nodes": int(rt.substrate.belief_core.n_nodes), "phase_memory": len(rt.substrate.phase_memory),
            "things": int(things.n_wells) if things is not None else 0,
            "places": int(places.n_wells) if places is not None else 0}
     if hearing is not None:
         try:
             m = hearing.maturity()
-            out["hearing"] = {"vocabulary": m["vocabulary"], "teacher_share": m["teacher_share"]}
+            out["hearing"] = {"vocabulary": m["vocabulary"], "words": m["codes"], "teacher_share": m["teacher_share"]}
         except Exception:
             swallowed()
     return {"memory": out}

@@ -13,7 +13,6 @@ async function loadConfig() {
     const d = await (await fetch('/api/config')).json();
     document.getElementById('cfg-url').value = d.api_url || '';
     _ensureSelectHasOption(document.getElementById('cfg-model-select'), d.model || '');
-    _ensureSelectHasOption(document.getElementById('cfg-embed-select'), d.embedding_model || '');
     document.getElementById('cfg-status').textContent = d.api_key_set ? '(key set)' : '(no key)';
     const mtEl = document.getElementById('cfg-max-tokens');
     if (mtEl && d.max_tokens != null) mtEl.value = d.max_tokens;
@@ -57,20 +56,6 @@ async function loadLlmModels() {
     for (const m of d.models) { const opt = document.createElement('option'); opt.value = m; opt.textContent = m; sel.appendChild(opt); }
     if (prev && d.models.includes(prev)) sel.value = prev;
     status.textContent = `✓ ${d.models.length} models`;
-  } catch (e) { status.textContent = '⚠ ' + e.message; }
-}
-
-async function loadEmbedPresets() {
-  const status = document.getElementById('cfg-load-embed-status');
-  const sel = document.getElementById('cfg-embed-select');
-  status.textContent = 'loading...';
-  try {
-    const d = await (await fetch('/api/embedding/models')).json();
-    const prev = sel.value;
-    sel.innerHTML = '<option value="">— pick —</option>';
-    for (const m of d.models) { const opt = document.createElement('option'); opt.value = m; opt.textContent = m; sel.appendChild(opt); }
-    if (prev && d.models.includes(prev)) sel.value = prev;
-    status.textContent = `✓ ${d.models.length} presets`;
   } catch (e) { status.textContent = '⚠ ' + e.message; }
 }
 
@@ -191,8 +176,6 @@ async function saveConfig() {
   const data = { api_url: document.getElementById('cfg-url').value.trim() };
   const _model = document.getElementById('cfg-model-select').value;
   if (_model) data.model = _model;
-  const _emb = document.getElementById('cfg-embed-select').value;
-  if (_emb) data.embedding_model = _emb;
   const mt = parseInt(document.getElementById('cfg-max-tokens').value, 10);
   if (!isNaN(mt)) data.max_tokens = mt;
   const key = document.getElementById('cfg-key').value.trim();

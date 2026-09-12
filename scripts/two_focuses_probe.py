@@ -14,8 +14,7 @@ This probe runs idle on the loaded profile and logs, per tick: body-only R, body
 (the current routing signal), and cortical R (+active) — to see which one carries a meaningful
 «settled vs scattered» signal, and whether routing reads the wrong wave.
 
-Run:  BADDLE_DATA_PATH=data/v2/_self_scratch.json BADDLE_TEXT_ENCODER=api \
-      python scripts/two_focuses_probe.py
+Run:  BADDLE_DATA_PATH=data/v2/_self_scratch.json python scripts/two_focuses_probe.py
 """
 from __future__ import annotations
 
@@ -40,7 +39,7 @@ def main() -> None:
     rt._llm_active = lambda: False
     rt._last_user_activity_ts = 0.0
     cr = rt.substrate.cortical_resonator
-    print(f"loaded: graph={len(rt.graph.nodes)}  cortical n_units={cr.n_units}", flush=True)
+    print(f"loaded: nodes={rt.substrate.belief_core.n_nodes}  cortical n_units={cr.n_units}", flush=True)
 
     n_ticks = 150
     body_only, body_tw, cort, cort_act = [], [], [], []

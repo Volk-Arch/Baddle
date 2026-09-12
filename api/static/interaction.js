@@ -523,6 +523,26 @@ function attachServerDriveView() {
       if (strm.src && strm.src.startsWith('blob:')) { URL.revokeObjectURL(strm.src); strm.src = ''; }
     })();
   }
+  // ПОЛЕ — «о чём думает»: сопряжённый глаза рисует стоячее поле (~0.3 с) — тянем раз в секунду, только пока вид открыт.
+  const fld = document.getElementById('cam-field');
+  if (fld) {
+    (async () => {
+      while (srvState.on) {
+        const rv = document.querySelector('.data-view[data-view="recall"]');
+        if (!driveTabActive() || !rv || rv.hasAttribute('hidden')) { await new Promise((res) => setTimeout(res, 600)); continue; }
+        try {
+          const r = await fetch('/api/sim/drive/field.jpg?t=' + Date.now());
+          if (r.ok) {
+            const url = URL.createObjectURL(await r.blob());
+            const old = fld.src; fld.src = url;
+            if (old && old.startsWith('blob:')) URL.revokeObjectURL(old);
+          }
+        } catch (e) { /* keep trying */ }
+        await new Promise((res) => setTimeout(res, 900));
+      }
+      if (fld.src && fld.src.startsWith('blob:')) { URL.revokeObjectURL(fld.src); fld.src = ''; }
+    })();
+  }
   // the poll now carries ONLY gauges/map/telemetry (pov=0 → light) at a comfortable 4Hz.
   // ⊗⊗ `status` НЕ БЫЛО В ЭТОЙ ОБЛАСТИ ВИДИМОСТИ, И `catch` ЭТО ГЛОТАЛ. Опрос живёт в
   //    `attachServerDriveView`, а элемент состояния брался в `startServerDrive` — на каждом тике

@@ -146,6 +146,7 @@ class Collect(ast.NodeVisitor):
         self.called = set()              # имена, встреченные как вызов/ссылка
         self.funcs = []                  # (имя, узел, файл, класс)
         self.getattr_num = []            # (файл, строка, атрибут, умолчание)
+        self.getattr_none = []           # (файл, строка, атрибут) — умолчание None: провод в никуда молчит
         self.swallowed = []              # (файл, строка, тип) — МОЛЧА
         self.counted = 0                 # `except …: swallowed()` — глотает, но СЧИТАЕТСЯ
         self.dynamic = 0                 # setattr/getattr(имя-переменная)/**kwargs
@@ -225,6 +226,8 @@ class Collect(ast.NodeVisitor):
                     and isinstance(node.args[2].value, (int, float)) \
                     and not isinstance(node.args[2].value, bool):
                 self.getattr_num.append((self.path, node.lineno, a.value, node.args[2].value))
+            elif len(node.args) == 3 and isinstance(node.args[2], ast.Constant) and node.args[2].value is None:
+                self.getattr_none.append((self.path, node.lineno, a.value))
         self.generic_visit(node)
 
     def visit_Name(self, node):
@@ -345,6 +348,7 @@ def main():
 
     seen_by_probes = probe_reads()
     A, Aq, B, C, Cp, Cw, D, E, F = [], [], [], [], [], [], [], [], []
+    En: list = []
     n_funcs = n_params = 0
     for c in per_file.values():
         for name, node, path, cls in c.funcs:
@@ -385,6 +389,8 @@ def main():
                 (Cp if attr in seen_by_probes else C).append(row)
         for path, line, attr, dflt in c.getattr_num:
             E.append((f"{rel(path)}:{line}", attr, dflt))
+        for path, line, attr in c.getattr_none:
+            En.append((f"{rel(path)}:{line}", attr))
         for path, line, t in c.swallowed:
             F.append((f"{rel(path)}:{line}", t))
 
@@ -416,6 +422,8 @@ def main():
          D, lambda r: f"{r[0]:<44} {r[1]} → {r[2]}")
     head("E. `getattr` С ЧИСЛОВЫМ УМОЛЧАНИЕМ — стык, отдающий число вместо поломки",
          E, lambda r: f"{r[0]:<44} getattr(…, {r[1]!r}, {r[2]})")
+    head("E′. `getattr` С УМОЛЧАНИЕМ None — молчит ровно тогда, когда писатель умер (09-12: `_route_scene_cues`)",
+         En, lambda r: f"{r[0]:<44} getattr(…, {r[1]!r}, None)")
     head("F. ПРОГЛОЧЕННЫЙ МОЛЧА `except … : pass` — дефект по построению",
          F, lambda r: f"{r[0]:<44} except {r[1]}: pass")
     print(f"\n{'=' * 92}\nF′. СЧИТАЕМОЕ глотание (`except … : swallowed()`) — {n_counted}")
@@ -504,7 +512,7 @@ def main():
 
     print(f"\n{'=' * 92}\nИТОГ: A {len(set(A))} · A′ {len(set(Aq))} · B {len(set(B))} · "
           f"C {len(set(C))} · C′ {len(set(Cp))} · C″ {len(set(Cw))} · "
-          f"D {len(set(D))} · E {len(set(E))} · F {len(set(F))} · W {len(set(W))}")
+          f"D {len(set(D))} · E {len(set(E))} · E′ {len(set(En))} · F {len(set(F))} · W {len(set(W))}")
     print("⊙ A и C — гарантированные дефекты: кто-то верит, что соединён, и не соединён.")
     print("⊙ Числа — НИЖНЯЯ ГРАНИЦА: чтения считаются по имени по всему дереву.")
 
@@ -545,6 +553,8 @@ def main():
     # нуждается в общем контексте). Механизм объявления в приборе уже стоял — он и так пропускает
     # `_`-параметры, ровно как `⊙окно` пропускает публикацию для прибора.
     ok_b = len(set(B)) == 0
+    EN_BAR = 1                       # ⊙ храповик E′ (09-12): 118 → 1; остался чужой объект CARLA (`ev.other_actor`)
+    ok_en = len(set(En)) <= EN_BAR
     print(f"   [{'PASS' if ok_a else 'FAIL'}] A ≤ {A_BAR} — передают и не читают "
           f"(сейчас {len(set(A))}; планка держит долг движителей — см. код)")
     print(f"   [{'PASS' if ok_c else 'FAIL'}] C ≤ {C_BAR} — мёртвых публикаций не прибавилось "
@@ -559,13 +569,15 @@ def main():
           f"(сейчас {len(set(D))})")
     print(f"   [{'PASS' if ok_b else 'FAIL'}] B = 0 — ни одного мёртвого параметра "
           f"(сейчас {len(set(B))}; неиспользуемое по замыслу объявляется `_`-именем)")
+    print(f"   [{'PASS' if ok_en else 'FAIL'}] E′ ≤ {EN_BAR} — `getattr(…, None)` не прибавилось "
+          f"(сейчас {len(set(En))}; поле объявляется в конструкторе и читается прямо)")
     if ok_c and len(set(C)) < C_BAR:
         print(f"   ⊙ C опустился ниже планки ({len(set(C))} < {C_BAR}) — ОПУСТИ `C_BAR` тем же коммитом")
     if ok_p and len(set(Cp)) < CP_BAR:
         print(f"   ⊙ C′ опустился ниже планки ({len(set(Cp))} < {CP_BAR}) — ОПУСТИ `CP_BAR`")
     print("   ⊙ Новая публикация без потребителя проходит гейт ТОЛЬКО помеченной `⊙окно` с именем\n"
           "     того, кто её читает. Промолчать больше нельзя — можно только сказать вслух.")
-    return 0 if (ok_a and ok_c and ok_p and ok_f and ok_d and ok_w and ok_b) else 1
+    return 0 if (ok_a and ok_c and ok_p and ok_f and ok_d and ok_w and ok_b and ok_en) else 1
 
 
 if __name__ == "__main__":

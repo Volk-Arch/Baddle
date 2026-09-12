@@ -11,7 +11,7 @@ live (0/150), dissonance stormed off body pulsation (71/300). Fix (Igor 2026-06-
 Runs the REAL observe over ticks and counts focus/dissonance/recall events: focus should FIRE now,
 dissonance should be punctuated, not a storm.
 
-Run:  BADDLE_TEXT_ENCODER=char python scripts/focus_coherence_bug_probe.py
+Run:  python scripts/focus_coherence_bug_probe.py
       (optionally BADDLE_DATA_PATH=data/v2/_self_scratch.json … for the loaded profile)
 """
 from __future__ import annotations
@@ -19,7 +19,6 @@ from __future__ import annotations
 import os
 import sys
 
-os.environ.setdefault("BADDLE_TEXT_ENCODER", "char")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 try:
     sys.stdout.reconfigure(encoding="utf-8")

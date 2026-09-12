@@ -20,7 +20,6 @@ from __future__ import annotations
 import os
 import sys
 
-os.environ.setdefault("BADDLE_TEXT_ENCODER", "char")   # offline — this is phase algebra, no LLM
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 try:
     sys.stdout.reconfigure(encoding="utf-8")

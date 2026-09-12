@@ -18,7 +18,6 @@ from __future__ import annotations
 import os
 import sys
 
-os.environ.setdefault("BADDLE_TEXT_ENCODER", "char")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -46,8 +45,7 @@ def main() -> None:
 
     # ── A. the portrait holds several concepts at once ──
     print("=== A. held portrait holds several intentions at once ===")
-    for e in ERRANDS[:3]:
-        bc.plant_node(e, phases[e])
+    bc.accrete_window([(e, phases[e]) for e in ERRANDS[:3]], chunk_min=0)   # положить в окно — держится
     ph, amp, dec = bc.held_portrait()
     held = [e for e in ERRANDS[:3] if dec.get(e, 0) > 0.15]
     not_held = dec.get(ERRANDS[3], 0.0)   # never laid in
@@ -58,7 +56,7 @@ def main() -> None:
 
     # ── B. accretion — laying in another concept grows the portrait ──
     print("\n=== B. accretion — one more concept grows the portrait ===")
-    bc.plant_node(ERRANDS[3], phases[ERRANDS[3]])     # «заехать в магазин» laid in now
+    bc.accrete_window([(ERRANDS[3], phases[ERRANDS[3]])], chunk_min=0)     # «заехать в магазин» laid in now
     ph2, amp2, dec2 = bc.held_portrait()
     grew = dec2.get(ERRANDS[3], 0) > 0.15 and all(dec2.get(e, 0) > 0.15 for e in ERRANDS[:3])
     print(f"   decode now holds {sum(1 for e in ERRANDS if dec2.get(e,0) > 0.15)}/4   {_ok(grew)}  (accreted)")

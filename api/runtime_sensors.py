@@ -164,7 +164,7 @@ class SensorsMixin:
 
     def stop_radio(self) -> None:
         """Silence the radio (hand the ear back). Idempotent."""
-        feed = getattr(self, "_radio_feed", None)
+        feed = self._radio_feed
         if feed is not None:
             try:
                 feed.stop()
@@ -177,10 +177,10 @@ class SensorsMixin:
         """speed_frac → the phonemic cochlear phases of my engine at that pace, precomputed once
         (16 bins). Built lazily on the first drive tick so an idle server pays nothing."""
         import numpy as _np
-        tbl = getattr(self, "_engine_phase_table", None)
+        tbl = self._engine_phase_table
         if tbl is not None:
             return tbl
-        from core.phoneme_synthesizer import engine_tone
+        engine_tone = _engine_tone
         ad = self._cortical_audio_adapter
         start, end = self.CORTICAL_PHONEMIC_SLOTS
         slot = end - start
@@ -242,7 +242,7 @@ class SensorsMixin:
         from adapters.eye import default_eye
         # ⊙ Спрошенный БЕЗ пары берёт уже снятый со ВТОРЫМ глазом: моды левого глаза от него не
         # зависят, зависит только биение. Обратное неверно — мигу без пары биения взять негде.
-        _memo = getattr(self, "_eye_frame_memo", None)
+        _memo = self._eye_frame_memo
         if (_memo is not None and _memo[0] is image and (right is None or _memo[3] is right)
                 and (wide is None or _memo[5] is wide)):
             return _memo[1], _memo[2], _memo[4]
@@ -269,11 +269,25 @@ class SensorsMixin:
 
     def _inner_field(self):
         """СТОЯЧЕЕ ПОЛЕ — одно на весь дом, в системе головы (`adapters/inner_eye`)."""
-        _inner = getattr(self, "_inner_eye", None)
+        _inner = self._inner_eye
         if _inner is None:
             from adapters.inner_eye import InnerEye
             _inner = self._inner_eye = InnerEye()
         return _inner
+
+    def field_picture(self):
+        """Картинка поля (роадмап 34): кадр · глаз · ждало · необъяснённое — сопряжённый глаза
+        (`adapters.eye.field_strip`) на текущем стоячем поле. None, пока глаз не смотрел."""
+        import numpy as _np
+        from adapters.eye import _grey, field_strip
+        vs, ie = self._video_stream, self._inner_eye
+        if vs is None or ie is None or ie._s0 is None or ie._P0 is None or ie._mu0 is None:
+            return None
+        if vs._last_frame_arr is None or vs._depth_law is None:
+            return None
+        g = _grey(_np.asarray(vs._last_frame_arr))
+        strip, _e, _x = field_strip(ie.eye, g, ie._s0.z, ie._P0, ie._mu0, float(vs._depth_law["fov_deg"]), ie._g0)
+        return strip
 
     def _world_step(self, fr, pre, turn=None, body=None, at=None) -> dict:
         """ШАГ МИРА — РАЗ НА КАДР: стоячее поле переносится ходом мира и впитывает ПРЯМОЙ взгляд.
@@ -293,7 +307,7 @@ class SensorsMixin:
         `at` — время мира кадра, на котором шаг стоит (живьём — время симуляции пары, которую сравнивает глаз):
         интегралы тела берутся на нём (`Body.take(at)`), у тела и глаза одни часы; без него — всё прочувствованное
         (единственный путь: запись, камера)."""
-        if getattr(self, "_inner_frame", None) is fr:
+        if self._inner_frame is fr:
             return self._inner_world
         reach = took = None
         if body is not None:
@@ -326,7 +340,7 @@ class SensorsMixin:
         #   место ⊗ вещь ложится только на событие (`_lay_episodes`), аппрайзал прибавляет к нему
         #   заряд момента (`feed_image`). Смотришь ≠ запоминаешь (Игорь 07-21).
         from collections import deque
-        hist = getattr(self, "_seen_surprise_hist", None)
+        hist = self._seen_surprise_hist
         if hist is None:
             hist = self._seen_surprise_hist = deque(maxlen=120)
         bar = 0.1
@@ -347,11 +361,11 @@ class SensorsMixin:
         #   резали дорогу в разных местах, и карта после перезагрузки рыла 4 новых места)
         self._world_event = bool(norm and sp > bar)
         self._frame_memorable = self._world_event
-        t = getattr(self, "_things", None)                      # объектные файлы едут с миром и гаснут его остатком
+        t = self._things                      # объектные файлы едут с миром и гаснут его остатком
         if t is not None:
             # ⊙ …кроме того, за которым весь шаг следил взгляд потока (`Stream._select_gaze` держит его яму)
             t.step(self._inner_field().shift_at, self._inner_field().unexplained_at,
-                   attended=(getattr(self, "_gaze_hold", None) or {}).get("well"))
+                   attended=(self._gaze_hold or {}).get("well"))
         return self._inner_world
 
     def _visual_features(self, image, gaze=(0.0, 0.0), right=None, wide=None) -> dict:
@@ -510,7 +524,7 @@ class SensorsMixin:
           EMA 0.98/0.02, граница по разбросу изменений раскладки (fray), этаж перегонов
           (`_lay_stretch`: рекурсия чанков ⊕ счётчики рёбер ⊕ медиана пролётов). Перегон и есть место
           между двумя событиями; «что за чем» — направленное ребро общего ядра (`plant_edge`)."""
-        pf = getattr(self, "_places", None)
+        pf = self._places
         if pf is None:
             from adapters.thing_field import ThingField
             pf = self._places = ThingField(band=0.0)
@@ -546,7 +560,7 @@ class SensorsMixin:
     def _place_proj(self):
         """ПРОЕКТОР ГИППОКАМПА — фазы раскладки и вида в ширине эпизодов (`_SCENE_UNITS`): одна проекция
         на обе половины эпизода место ⊗ вещь, чтобы они жили в одном пространстве."""
-        pr = getattr(self, "_places_proj", None)
+        pr = self._places_proj
         if pr is None:
             from core.belief_core import BeliefCore
             pr = self._places_proj = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED, mind=self.substrate.belief_core)
@@ -703,7 +717,7 @@ class SensorsMixin:
         ДОЛГОВРЕМЕННОЕ ребро прежнее → новое (`plant_edge(durable=…)`): «что за чем» живёт там, где у
         дома есть этот примитив, а не во втором графе."""
         import numpy as _np
-        bc = getattr(getattr(self, "substrate", None), "belief_core", None)
+        bc = self.substrate.belief_core
         # ⊙ ПОРТРЕТ ДЕКОРРЕЛИРОВАН — чем это место отличается от всех виденных (зубчатая, как у вещи):
         #   раскладки мест делят дорогу и небо, и без вычитания среднего направленное ребро одного
         #   места читалось у всех (мерено 09-09: из p3 «впереди p7» при силе 1.0)
@@ -722,7 +736,7 @@ class SensorsMixin:
     # ── ЭТАЖ ВЕЩИ ────────────────────────────────────────────────────────────────────────────
     @property
     def n_things(self) -> int:
-        t = getattr(self, "_things", None)
+        t = self._things
         return int(t.n_wells) if t is not None else 0
 
     def _things_core(self):
@@ -734,7 +748,7 @@ class SensorsMixin:
         ребро «вещь → слово» (`publish_thing`); читается `thing_word`, обратно — `thing_of_word`.
         ⊗ 09-06 снесён этаж на словарях (`_thing_src`, `_thing_names`) с чтением «ближайший член ⊕ голос
           ⊕ тай-брейк» — альбом с вердиктом, а не поле (`planning/rejected.md`)."""
-        t = getattr(self, "_things", None)
+        t = self._things
         if t is None:
             from adapters.eye import _BAND_EDGES, default_eye
             from adapters.thing_field import ThingField
@@ -743,7 +757,7 @@ class SensorsMixin:
 
     def _read_thing(self, views) -> "tuple[str | None, str | None, float]":
         """(ключ ямы, слово шестерёнкой, доля массы) — оседание видов в ядре вещей."""
-        t = getattr(self, "_things", None)
+        t = self._things
         vs = [v for v in (views or []) if v is not None]
         if t is None or not vs:
             return None, None, 0.0
@@ -820,7 +834,7 @@ class SensorsMixin:
         проекцией, не срезом."""
         import numpy as _np
         k = str(key or "").strip()
-        bc = getattr(getattr(self, "substrate", None), "belief_core", None)
+        bc = self.substrate.belief_core
         if not k or bc is None:
             return False
         # слово этой публикации — от учителя, а без него — то, что шестерёнка уже знает об этой яме
@@ -842,8 +856,8 @@ class SensorsMixin:
         """Портрет ямы в фазах общего ядра — проекцией портрета (`ThingField.portrait`)."""
         import numpy as _np
         k = str(key or "").strip()
-        t = getattr(self, "_things", None)
-        bc = getattr(getattr(self, "substrate", None), "belief_core", None)
+        t = self._things
+        bc = self.substrate.belief_core
         if not k.startswith("t") or not k[1:].isdigit() or t is None or bc is None:
             return None
         pt = t.portrait(int(k[1:]))
@@ -852,39 +866,21 @@ class SensorsMixin:
         return bc._project(pt) % (2 * _np.pi)
 
     def _word_phases(self, word: str):
-        """Фазы СЛОВА в общем ядре — от его ЗВУКА: фонемный адаптер дома (`phase_text_phonemic`, тот же,
-        которым слово входит в кору каналом «как звучит»), спроецированный в ширину ядра.
-        ⊙ Имя есть то, что произносится, и жить оно обязано у субстрата, а не у внешнего эмбеддера:
-          `text_encoder` в режиме `api` молчит, когда сервер не поднят (`EmbedderUnavailable`), и
-          шестерёнка слова молчала бы с ним (мерено 09-02: 0/10). Звук у дома есть всегда.
-        ⚠ Немое слово (адаптер отдал нули — нет синтезатора) → `None`: узла нет, и это честно."""
+        """Фазы СЛОВА в общем ядре — от его ЗВУКА в своём голосе: код уха (`LearnedHearing.code`,
+        траектория улитки в K кадров; незнакомое слово произносит рот), спроецированный в ширину ядра.
+        Имя живёт у звука, а не у внешнего эмбеддера. Немое слово (рта нет) → None: узла нет, и это честно."""
         import numpy as _np
-        bc = getattr(getattr(self, "substrate", None), "belief_core", None)
-        if bc is None or not str(word or "").strip():
+        c = self._hearing.code(word)
+        if c is None:
             return None
-        ad = getattr(self, "_cortical_text_adapter", None)     # тот же орган, что кормит фонемный слот коры
-        if ad is None:
-            try:
-                from adapters.phase_text_phonemic import PhoneticTextAdapter
-                ad = self._cortical_text_adapter = PhoneticTextAdapter()
-            except Exception:
-                swallowed()
-                return None
-        try:
-            ph = _np.asarray(ad.encode(str(word)), dtype=float)
-        except Exception:
-            swallowed()
-            return None
-        if ph.size == 0 or not _np.any(ph):
-            return None
-        return bc._project(ph) % (2 * _np.pi)
+        return self.substrate.belief_core._project(_np.asarray(c, dtype=float)) % (2 * _np.pi)
 
     def thing_word(self, key: "str | None") -> "tuple[str | None, float]":
         """СЛОВО, ДО КОТОРОГО ПРОВОРАЧИВАЕТСЯ МЫШЛЕНИЕ ОТ ВЕЩИ — один направленный шаг по `W_asym`
         общего ядра от узла вещи (`predict`). Есть ребро — узел слова и проекция ≈ 1; нет — пустота:
         (None, ≈0). Порог тот же, каким `causal_completion` читает пробел (0.5 — сходимость оседания на
         ОДИН достигнутый аттрактор, не бар отзыва)."""
-        bc = getattr(getattr(self, "substrate", None), "belief_core", None)
+        bc = self.substrate.belief_core
         k = str(key or "").strip()
         if bc is None or not k:
             return None, 0.0
@@ -918,8 +914,8 @@ class SensorsMixin:
         Слово, которого ядро не знает (узла нет), — ни к какой яме: новая вещь. Порог тот же, каким
         `causal_completion` читает пробел (0.5 — сходимость на ОДИН достигнутый аттрактор)."""
         w = str(word or "").strip()
-        t = getattr(self, "_things", None)
-        bc = getattr(getattr(self, "substrate", None), "belief_core", None)
+        t = self._things
+        bc = self.substrate.belief_core
         if not w or t is None or bc is None:
             return None
         xw = bc._nodes.get(f"слово:{w}")
@@ -958,22 +954,22 @@ class SensorsMixin:
 
         Returns {organ: {pruned, left}} — what the night took from each."""
         out: dict = {}
-        pf = getattr(self, "_places", None)                      # ядро мест спит тем же законом, что и вещи
+        pf = self._places                      # ядро мест спит тем же законом, что и вещи
         if pf is not None:
             gone = pf.night()
             if gone:
                 # …and the succession forgets the places the night took: a durable edge naming a
                 # well the organ no longer holds is a road to nowhere — dropped with the place.
-                bc = getattr(getattr(self, "substrate", None), "belief_core", None)
+                bc = self.substrate.belief_core
                 dead = {f"место:p{w}" for w in gone}
                 if bc is not None:
                     for ek in [k for k in bc._durable_edges if k[0] in dead or k[1] in dead]:
                         bc._durable_edges.pop(ek, None)
                     bc._base_sym = None
-                if getattr(self, "_place_cur", None) in gone:
+                if self._place_cur in gone:
                     self._place_cur = None
             out["scene_views"] = {"pruned": len(gone), "left": pf.n_wells}
-        t = getattr(self, "_things", None)                      # ядро вещей спит тем же законом
+        t = self._things                      # ядро вещей спит тем же законом
         if t is not None:
             gone = t.night()
             out["things"] = {"pruned": len(gone), "left": t.n_wells}
@@ -1008,12 +1004,12 @@ class SensorsMixin:
         форма эпизода и погода вещей, против которой стои́т угол. Рёбра «место → место» — долговременные
         в общем ядре и едут с ним. None, пока места не было."""
         import numpy as _np
-        pf = getattr(self, "_places", None)
+        pf = self._places
         if pf is None:
             return None
-        es = getattr(self, "_episode_shape", None)
-        ow = getattr(self, "_obj_weather", None)
-        return {"places": pf.to_dict(), "cur": getattr(self, "_place_cur", None),
+        es = self._episode_shape
+        ow = self._obj_weather
+        return {"places": pf.to_dict(), "cur": self._place_cur,
                 "run": float(self._place_run),
                 "episode_shape": list(es) if es is not None else None,
                 "obj_weather": _np.asarray(ow, dtype=float).tolist() if ow is not None else None}
@@ -1079,7 +1075,7 @@ class SensorsMixin:
         if not place:
             return
         view = place.get("view")
-        if view is None and event and getattr(self, "_place_prev", None) is not None:
+        if view is None and event and self._place_prev is not None:
             # the event ENDED a place (the boundary is edge-triggered since 09-09; the transition frame
             # has no place of its own): the episode binds the place just lived to what stood in it
             view = f"p{self._place_prev}"
@@ -1104,7 +1100,7 @@ class SensorsMixin:
                 continue
             # a slow circular EMA of every attended object — the weather the corner stands out against.
             _zc = _np.exp(1j * ph_obj)
-            _w0 = getattr(self, "_obj_weather", None)
+            _w0 = self._obj_weather
             self._obj_weather = (ph_obj.copy() if _w0 is None
                                  else _np.angle(0.98 * _np.exp(1j * _w0) + 0.02 * _zc) % (2 * _np.pi))
             if not memorable:
@@ -1126,7 +1122,7 @@ class SensorsMixin:
         is a per-frame O(store) cost on the eye's hot path — it measured +13 ms/frame at 20k
         snapshots, and it is invisible until you look for it, because the store is small until it
         isn't."""
-        shape = getattr(self, "_episode_shape", None)
+        shape = self._episode_shape
         if not view or shape is None:
             return []
         best: dict = {}
@@ -1173,10 +1169,10 @@ class SensorsMixin:
         ⚠ The address is still blurrier than its raw members — «усреднение фаз → муть» is a property
         of superposition — which is exactly why sharp judgement lives on the unfold, never here."""
         import numpy as _np
-        shape = getattr(self, "_episode_shape", None)
+        shape = self._episode_shape
         if not view or shape is None:
             return None
-        weather = getattr(self, "_obj_weather", None)
+        weather = self._obj_weather
         z_corner = z_dur = None                # corner-weighted, and a durability-only fallback
         try:
             for snap in self.substrate.phase_memory._shape_group(shape):
@@ -1255,7 +1251,7 @@ class SensorsMixin:
         """ЧТО ВПЕРЕДИ И ЧТО В УМЕ — для быстрого пути: снимок, который медленный путь конвейера выкладывает после
         каждого узнавания (`_expect_snap`, `FreeRun`), а без конвейера — прямо из ядра: писать его одновременно
         некому. ⊗ Быстрый путь не ходит по ядру, пока его пишет медленный."""
-        snap = getattr(self, "_expect_snap", None)
+        snap = self._expect_snap
         return snap if snap is not None else self._expect_now()
 
     def _expect_now(self) -> dict:
@@ -1268,7 +1264,7 @@ class SensorsMixin:
             ahead = {}
         w = self._place_index(ahead.get("view"))
         want = self._places_core().mean(w) if w is not None else None
-        bc = getattr(getattr(self, "substrate", None), "belief_core", None)
+        bc = self.substrate.belief_core
         held = []
         if bc is not None:
             hold = getattr(bc, "_hold", {}) or {}
@@ -1313,7 +1309,7 @@ class SensorsMixin:
         сверху, и громкая неожиданность берёт своё.
         ⊗ Первая редакция тянула к АКТУ карты (`_spatial.where`) — где вещь видели когда-то: на новой
           карточке взгляд шёл к месту прошлой буквы (голос прибытия 64 → 52%, мерено 09-09)."""
-        t = getattr(self, "_things", None)
+        t = self._things
         if t is None or t.where.shape[0] == 0:
             return None
         ex = ex if ex is not None else self._expectation()
@@ -1392,8 +1388,8 @@ class SensorsMixin:
           ядром, у которого «что за чем» есть примитив. Перегон и есть место между событиями."""
         _empty = {"stretch": None, "view": None, "confidence": 0.0, "span": None,
                   "members": [], "expect": None, "place_name": None}
-        bc = getattr(getattr(self, "substrate", None), "belief_core", None)
-        cur = getattr(self, "_place_cur", None)
+        bc = self.substrate.belief_core
+        cur = self._place_cur
         if bc is None or cur is None:
             return dict(_empty)
         key, conf = f"место:p{cur}", 1.0
@@ -1439,8 +1435,8 @@ class SensorsMixin:
         not «is this view in the store»: the store-membership reading is always true, so it would
         be a word that cannot fail (`place_reader_probe` B: 79% on a first lap against 100% on
         later ones — it separates, which is the whole reason to say it)."""
-        pf = getattr(self, "_places", None)
-        cur = getattr(self, "_place_cur", None)
+        pf = self._places
+        cur = self._place_cur
         if pf is None or cur is None:
             return {}
         v = f"p{cur}"
@@ -1507,7 +1503,7 @@ class SensorsMixin:
         ⊘ Nor as a RATE in the prompt: raw parameters are state narration, which this gateway
         deliberately dropped long ago (state shapes the reply through the sampling optics, never
         as text), and no body perceives its breathing as a number (Igor 2026-07-23)."""
-        srcs = getattr(self.loop, "_disc_sources", None) or {}
+        srcs = self.loop._disc_sources or {}
         hot = sorted(((float(v), k) for k, v in srcs.items() if float(v) > 0.0), reverse=True)
         if hot:
             return [self._BODY_WORDS.get(k, k) for _v, k in hot]
@@ -1518,7 +1514,7 @@ class SensorsMixin:
         # ⚠ Only once the body has actually been felt. A substrate whose grains have no rest-scale
         # yet has no bodily sense at all, and «ровно» would be a claim it cannot make.
         return (["в теле ровно, нагрузки нет"]
-                if (getattr(self, "_disc_scales", None) or {}) else [])
+                if (self._disc_scales or {}) else [])
 
     def where_was_i(self, ts: float) -> dict:
         """«Я был там, когда случилось X» — the place the substrate stood at a given MOMENT.
@@ -1550,7 +1546,7 @@ class SensorsMixin:
         import numpy as _np
         from core.timewaves import TimeWaves
         from core.phase_memory import phase_proximity
-        shape = getattr(self, "_episode_shape", None)
+        shape = self._episode_shape
         if shape is None:
             return {}
         eps = [(float(s.ts), (s.context or {}).get("view"))
@@ -1646,8 +1642,8 @@ class SensorsMixin:
         #   скана его ни читало; «стоит ли памяти» решается тут же, и это единственный гейт эпизода
         #   (`_lay_episodes` кладёт место ⊗ вещь только на памятный кадр).
         surprise = 0.0
-        _wf = getattr(self, "_inner_frame", None)
-        if _wf is not None and _wf is not getattr(self, "_world_appraised", None):
+        _wf = self._inner_frame
+        if _wf is not None and _wf is not self._world_appraised:
             self._world_appraised = _wf
             surprise = float(((feat or {}).get("world") or {}).get("surprise") or 0.0)
             self._appraise_and_apply(surprise)
@@ -1656,7 +1652,7 @@ class SensorsMixin:
             #   валентности над своей нормой — тот же примитив mean+2σ
             felt = self._felt_context()
             from collections import deque
-            c_hist = getattr(self, "_seen_charge_hist", None)
+            c_hist = self._seen_charge_hist
             if c_hist is None:
                 c_hist = self._seen_charge_hist = deque(maxlen=120)
             val = abs(float(felt.get("valence") or 0.0))
@@ -1788,7 +1784,7 @@ class SensorsMixin:
         # ⊙⊙ И держит её теперь та же физика, что держала взгляд вождения: соперничество ⊕
         # усталость ⊕ релаксация (`saccade.hold_gaze`). Здесь удержания не было ВОВСЕ — argmax
         # заново каждый кадр, — и карту кормил именно этот, бесстанционный глаз.
-        _hold = getattr(self, "_gaze_hold", None)
+        _hold = self._gaze_hold
         if _hold is None:
             _hold = self._gaze_hold = {}
         # ⭐ ВЗГЛЯД, УЖЕ ВЫБРАННЫЙ НА ЭТОМ КАДРЕ, ПРИНИМАЕТСЯ, А НЕ ВЫБИРАЕТСЯ ЗАНОВО. Поток ставит
@@ -2019,7 +2015,7 @@ class SensorsMixin:
         # outcome stamped now (crash → bad, survived → mildly good). This is what teaches «that command led
         # here» — the same outcome_rpe primitive the verbal "respond" act uses, now on "drive". The
         # prospective brake then recognises the felt-config that tends to end badly and eases off ahead.
-        prev_motor = getattr(self, "_pending_motor_entry", None)
+        prev_motor = self._pending_motor_entry
         if prev_motor is not None and not parvo:    # the act↔outcome loop lives on the thin cadence —
             #                                         a parallel parvo tick neither closes nor opens acts
             # OUTCOME from the GOAL (explore without crashing — and COVER ROAD: скорость сама цель, Igor
@@ -2064,7 +2060,7 @@ class SensorsMixin:
                 # ⊙ ТЕМП одной единицей: доля проектного (`video._pace_abs`). Умолчание 0.0 честно —
                 # оно означает «глаза нет», а не «стою»: без потока темп не измеряется вовсе.
                 _pace = float(min(1.2, max(0.0, float(_vs0.body.pace) if _vs0 is not None else 0.0)))
-                _gs = float((getattr(self, "_disc_scales", None) or {}).get("vest_lon", 0.0)) or 1e-3
+                _gs = float((self._disc_scales or {}).get("vest_lon", 0.0)) or 1e-3
                 # ⊙ прожитое продольное — из закона источника, как и вся остальная поза тела
                 _answered = float(min(1.0, max(-1.0,
                                                float((depth_law or {}).get("g_lon", 0.0)) / _gs)))
@@ -2095,7 +2091,7 @@ class SensorsMixin:
             # ноль-исход попадал в окно и считался окупившимся (доля ≥0 взлетела до 96%, мерено).
             # Обе беды — одна: НЕ-АКТ СУДИЛСЯ КАК АКТ. Порог тот же, что стоял в снятой ветви.
             if abs(prev_thr) > 0.1:
-                _vh = getattr(self, "_vigor_hist", None)
+                _vh = self._vigor_hist
                 if _vh is None:
                     from collections import deque as _dq
                     _vh = self._vigor_hist = _dq(maxlen=_VIGOR_SLOW)
@@ -2181,16 +2177,9 @@ class SensorsMixin:
                 if parts:
                     if float(crash_speed) > 0.8:
                         parts.append("на скорости")
-                    from process.chat import ingest_text_to_wave
-                    import threading as _th
-                    # OFF the sensing thread: the cochlear encode is ~2s of CPU, and inline it
-                    # froze the drive loop DEAD for seconds at every significant incident (the
-                    # probe showed 0Hz windows every ~15s — the «падает до 3Гц» Igor watched).
-                    # The episode settling a beat after the moment is honest — it does in a
-                    # head too. Incidents are rare: one short-lived thread each.
-                    _th.Thread(target=ingest_text_to_wave,
-                               args=(self, "за рулём: " + ", ".join(parts)),
-                               kwargs={"source": "drive_incident"}, daemon=True).start()
+                    from process.chat import read_into_field
+                    read_into_field(self, "за рулём: " + ", ".join(parts), source="drive_incident",
+                                    charge=1.0, tick=False)      # эпизод удара — заряженный момент, без вложенного такта
             except Exception:
                 swallowed()
         if not parvo:                        # crash channel (pain + episodes + edge state) is thin-owned
@@ -2207,10 +2196,9 @@ class SensorsMixin:
             self._offroad = _off
             if self._offroad_entered:
                 try:                         # тот же примитив эпизода, что у ударов — но по переходу
-                    from process.chat import ingest_text_to_wave
-                    import threading as _th
-                    _th.Thread(target=ingest_text_to_wave, args=(self, "за рулём: вылетел с дороги"),
-                               kwargs={"source": "drive_incident"}, daemon=True).start()
+                    from process.chat import read_into_field
+                    read_into_field(self, "за рулём: вылетел с дороги", source="drive_incident",
+                                    charge=1.0, tick=False)
                 except Exception:
                     swallowed()
         if focus is not None:                # a click = a SACCADE: hold the gaze there ~8 frames, then the
@@ -2241,7 +2229,7 @@ class SensorsMixin:
         #   ВООБЩЕ — мёртвое пряталось за мёртвым, и оба выглядели «просто не сработали».
         # ⊙ Осталось то, у чего источник живой: ФОВЕЯ — куда глаз смотрит сейчас.
         try:
-            fov = getattr(vs, "_last_fovea", None)
+            fov = vs._last_fovea
             if fov is not None:
                 trace["object_fovea"] = fov              # {cx, cy, r} norm — the bright round high-acuity focus
                 trace["object_bbox"] = [round(fov["cx"] - fov["r"], 3), round(fov["cy"] - fov["r"], 3),
@@ -2304,13 +2292,13 @@ class SensorsMixin:
         # (Niv, Shadmehr) публикуется тонусом — и теперь ВСЕГДА, а не только когда поле живо.
         #   Орган его не читает: он оставлен носителем Златовласки (Игорь 09-10, роадмап 14).
         _pf = 0.0
-        _vh = getattr(self, "_vigor_hist", None)
+        _vh = self._vigor_hist
         if _vh is not None and len(_vh) >= _VIGOR_MIN:
             _rp = [e.outcome_rpe for e in _vh if e.outcome_rpe is not None]
             _pf = float(_np.mean(_np.fromiter(_rp, float) >= 0.0)) if _rp else 0.0
         self._pace_floor = _pf   # ⊙окно: до Златовласки на него опирается канарейка `reach_act_probe`
         _look, _vms = 0.0, 0.0      # ⊙ ход не объявлен ⇒ ноль, а не «неизвестно»
-        _lw3 = getattr(_vs3, "_depth_law", None)
+        _lw3 = _vs3._depth_law if _vs3 is not None else None
         # ⊙⊙ ИСТОЧНИК, КОТОРЫЙ НЕ ДВИЖЕТСЯ, НЕ ОБЯЗАН ОБЪЯВЛЯТЬ ТЕМП. Проектная скорость и высота
         #    глаза суть свойства ЕДУЩЕГО ТЕЛА; у настольной стереокамеры их нет, и подставить сюда
         #    число значило бы соврать константой — прицел считается ЧЕРЕЗ скорость, то есть выдумка
@@ -2357,7 +2345,7 @@ class SensorsMixin:
         self._pending_motor_entry = _MotorAct(self.loop.ts, [steer, throttle])
         # …и он же ложится в КОРОТКИЙ СЛЕД — окно кредита аварии (см. выше). Не хранилище:
         # ссылки нужны ровно на время, за которое подъезд успевает стать причиной удара.
-        _mr = getattr(self, "_motor_recent", None)
+        _mr = self._motor_recent
         if _mr is None:
             from collections import deque as _dq2
             _mr = self._motor_recent = _dq2(maxlen=40)
@@ -2381,7 +2369,7 @@ class SensorsMixin:
         import numpy as _np
         if int(self._gain_n) < 4 or int(self._lag_n) < 8:
             return None                                   # not yet lived — predict nothing, err nothing
-        cmd = getattr(self, "_lag_cmd", None)
+        cmd = self._lag_cmd
         if not cmd or len(cmd) < 2:
             return None
         t_now = float(self._lag_clock)
@@ -2576,7 +2564,7 @@ class SensorsMixin:
         state, not identity, and folding it in spawned a fresh place every lap (probed). «Какой сам светофор
         не важно» (Igor). None if the eye has produced no frame yet (bare probe → turn-only, chunk 1)."""
         import numpy as _np
-        arr = getattr(self._video_stream, "_last_frame_arr", None)
+        arr = self._video_stream._last_frame_arr if self._video_stream is not None else None
         if arr is None:
             return None
         # ⊙⊙ ВЫХОД ЗДЕСЬ — ДВА σ, по трети кадра каждое: величина сводит сотни тысяч отсчётов к
@@ -2625,11 +2613,11 @@ class SensorsMixin:
         замер добавляет: из клеток, работавших на двух маршрутах к одной цели, 95.8% кодировали
         МАРШРУТ, а не цель. Своё ядро здесь потому, что ВХОД другой (сторона поворота ⊕ резкость ⊕
         созвездие), а не потому, что механизм другой — механизм тот же."""
-        bc = getattr(self, "_route_places", None)
+        bc = self._route_places
         if bc is None:
             from core.belief_core import BeliefCore
             bc = self._route_places = BeliefCore(n_units=64, seed=29, mind=self.substrate.belief_core)
-        if getattr(self, "_route_place_edges", None) is None:
+        if self._route_place_edges is None:
             self._route_place_edges = {}
         return bc
 
@@ -2731,7 +2719,7 @@ class SensorsMixin:
         # succession's expectation of that stretch carries its risk — memory of danger, not geometry.
         # ⊙ It used to be stamped on the PLACE, which cannot find itself again (0.422 against a bar of
         # 0.88), so the memory was written where nothing would come looking. The rung above holds.
-        _pc = getattr(self, "_place_cur", None)                 # перегон и есть место между событиями
+        _pc = self._place_cur                 # перегон и есть место между событиями
         _cur_stretch = f"p{_pc}" if _pc is not None else None
         if _cur_stretch is not None:
             self._route_risk[_cur_stretch] = (0.7 * float(self._route_risk.get(_cur_stretch, 0.0))
@@ -2810,10 +2798,6 @@ class SensorsMixin:
     def hearing(self):
         """The substrate's learned hearing — words by its own resonance, vosk as a teacher that
         atrophies (process/hearing). Lazy: a runtime that never listens never builds it."""
-        if self._hearing is None:
-            from process.hearing import LearnedHearing
-            self._hearing = LearnedHearing(self)
-            self._hearing.load_dict(getattr(self, "_hearing_saved", None))   # an earlier life's words
         return self._hearing
 
     def _hear_voice(self, wf) -> None:
@@ -2894,226 +2878,6 @@ class SensorsMixin:
         except Exception:
             swallowed()
 
-    def ingest_book(
-        self, text: str, source: str = "book", max_sentences: int = 500,
-        ticks_per_fragment: int = 1,
-        hebbian_boost_lr: float = 0.005,
-        node_type: str = "book_text",
-    ) -> list[int]:
-        """V1-style text↔wave ingestion. Each sentence is a phase rhythm
-        presented к substrate alongside the current time wave.
-
-        Pipeline per fragment:
-          1. ActionGraph node с embedding (semantic memory / neocortex)
-          2. PhaseTextAdapter: embedding → text_phases (semantic signature)
-          2b. LIVE it emotionally — affect RE-EVOKED by resonance with the
-             substrate's felt-bound memories (`_evoked_affect`): re-evoked VALENCE
-             (signed) + INTENSITY (→ NE/ACh arousal via `_appraise_and_apply`).
-             Charged content re-fires its charge, neutral stays flat — the «прожитое
-             vs info» gradient, by recognition, no LLM, no flag.
-          3. tick(ticks_per_fragment) — substrate responds + CONSUMES the pending
-             felt, so the snapshot captures the felt response to this fragment.
-          4. snapshot (text_phases, ts=loop.ts) → PhaseMemory, bound к sentence text
-             + the felt MOMENT (`_felt_context`) — felt-bound iff it moved the
-             substrate. Wave observer recall surfaces it; provenance reads the binding.
-          5. Boosted Hebbian update — visible W + K changes during ingestion.
-
-        Fragments end up with distinct phase patterns (different text → different
-        adapter output) and distinct timestamps (each tick advances time wave) —
-        Top resonance + W heatmap visibly change as content streams.
-
-        Args:
-            text: long-form input.
-            source: tag for snapshot context.
-            max_sentences: clamp on fragment count.
-            ticks_per_fragment: substrate ticks between fragments (≥0). Default 1.
-            hebbian_boost_lr: extra Hebbian learning rate applied per fragment
-                (on top of the normal in-tick lr). 0 disables boost.
-            node_type: graph node type for the fragments. Default "book_text" (a
-                KNOWN fork-source). Pass `analogy.SELF_CORPUS_NODE_TYPE` for the
-                substrate's own physics corpus → excluded from `find_tuning_forks`
-                (no physics→physics bridging) but still in RAG.
-
-        Returns new graph node ids.
-        """
-        import numpy as _np
-
-        from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
-        from process.book_ingest import split_sentences
-
-        sentences = split_sentences(text, max_sentences=max_sentences)
-        if not sentences:
-            return []
-
-        # Topological-role co-occ (the «inside-sentence star») — accumulate from BOOKS too, not only chat
-        # (process.chat.ingest_text_to_wave). Without this a book's words never enter co-occ, so _centre_word
-        # can't seed the causal chain from them and node 2 misfires on ingested-world words (Meori). Same call
-        # as the chat path; best-effort.
-
-        # 8-d text encoding — wider semantic resolution than 3-d (raised от
-        # body shape). 384-d → 8 phases via QR-orthonormal — Russian-Russian
-        # poetry lines теперь различимы (раньше collapsed в 3-d cluster).
-        adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM)
-        new_ids: list[int] = []
-
-        # ONE embedder call for ALL sentences — not one round-trip per sentence. The
-        # per-sentence encode was the dominant ingest cost: a 280-sentence book = 280
-        # APIEmbedder/ST round-trips ≈ minutes (profiled 2026-06-25, ~2s each). The graph
-        # node AND the phase signature both derive from THIS batch (encode_embedding, no
-        # re-encode). encode_batch raises EmbedderUnavailable if the embedder is down — the
-        # same honest failure the per-sentence path raised on its first sentence.
-        embs = _np.asarray(self.text_encoder.encode_batch(sentences), dtype=float)
-
-        for idx, sentence in enumerate(sentences):
-            # 1. Semantic memory node. node_type defaults to "book_text" (a KNOWN
-            # fork-source); pass SELF_CORPUS_NODE_TYPE for the self-physics corpus so
-            # is_known_node excludes it from the analogy forks (still RAG-retrievable).
-            nid = self.graph.add_node(
-                text=sentence, node_type=node_type, topic="book", confidence=0.6,
-                embedding=embs[idx].tolist(),
-                extras={
-                    "source": source,
-                    "sentence_idx": idx,
-                    "char_count": len(sentence),
-                },
-            )
-            new_ids.append(nid)
-            # Link consecutive fragments by `followed_by` — the text's narrative SEQUENCE is causal-
-            # temporal structure («за этим следует это» = Hume's constant conjunction in reading), so
-            # belief_core can later COMPLETE cause/effect over ingested knowledge, not just resonate with
-            # it. Same edge the lived chat thread builds → docs train the world-model like a conversation.
-            if len(new_ids) >= 2:
-                try:
-                    self.graph.add_edge(new_ids[-2], nid, "followed_by")
-                except Exception:
-                    swallowed()
-
-            # 2. Text → 8-d phase signature (semantic content, direct storage) — from the
-            # SAME batch embedding, no second encode.
-            text_phases = adapter.encode_embedding(embs[idx])
-            text_phases = _np.asarray(text_phases, dtype=float) % (2 * _np.pi)
-
-            # 2b. LIVE the fragment emotionally (Igor's «прожитое» = что тронуло).
-            # Emotion is NOT computed — it is RE-EVOKED by resonance: the fragment
-            # resonates with the substrate's felt-bound memories and re-awakens THEIR
-            # affect (limbic association). «огонь, крик» resonant with a lived fear →
-            # the fear re-fires → THIS fragment felt-binds with it; «стол, ваза»
-            # resonant with nothing charged → flat. Pure wave, no LLM, no statistics.
-            # The re-evoked INTENSITY drives arousal (via the appraisal's NE/ACh +
-            # thaw, so the felt-sense opens to register it) + novelty drives DA, then
-            # the re-evoked VALENCE overrides the appraisal's ΔF-valence — the felt
-            # content IS the evoked emotion. Cold/neutral → flat, honestly.
-            try:
-                ev_val, ev_int = self._evoked_affect(text_phases)
-                novelty = 0.0
-                try:
-                    _emb = self.graph.get_node(nid).embedding
-                    if _emb is not None:
-                        _hits = self.graph.retrieve_similar(
-                            _emb, top_k=1, min_similarity=0.0, exclude_ids={nid})
-                        novelty = max(0.0, min(
-                            1.0, 1.0 - (float(_hits[0][1]) if _hits else 0.0)))
-                        _bc = getattr(self.substrate, "belief_core", None)
-                        if _bc is not None:                       # recognised by the wave → not novel
-                            novelty = min(novelty, 1.0 - float(_bc.familiarity(_emb)))
-                except Exception:
-                    novelty = 0.0
-                self._appraise_and_apply(
-                    ev_int, novelty, self._novelty_mean,
-                    self._form_learnability(sentence))
-                self.loop._pending_felt_valence = float(ev_val)
-            except Exception:
-                swallowed()
-
-            # 3. Substrate advances time (Hebbian, posteriors), NO body hijack —
-            # also CONSUMES the pending felt (valence/thaw) the appraisal just set,
-            # so the snap below captures the felt response to THIS fragment.
-            if ticks_per_fragment > 0:
-                try:
-                    self.tick(ticks_per_fragment)
-                except Exception:
-                    swallowed()
-
-            # 4. Store text encoding directly как snapshot signature.
-            # No body+timewaves mix — body остаётся physiology (breath/hr/typing),
-            # text-bound retrieval works on pure text semantic similarity.
-            try:
-                self.substrate.phase_memory.add(
-                    text_phases, ts=float(self.loop.ts),
-                    context={
-                        "text": sentence[:300],
-                        "source": source,
-                        "fragment_idx": idx,
-                        "graph_node_id": nid,
-                        # felt MOMENT of reading this fragment — present iff it moved
-                        # the substrate (charged → strong, dry → flat). Recall reads
-                        # this to tell «прожитое/тронуло» from decontextualised info.
-                        **self._felt_context(),
-                    },
-                )
-            except Exception:
-                swallowed()
-
-            # 6. Boosted Hebbian — ingest event = stronger learning signal
-            if hebbian_boost_lr > 0:
-                units = self.loop.state.units
-                unit_norm = float(_np.linalg.norm(units))
-                if _np.isfinite(unit_norm) and unit_norm > 0:
-                    self.substrate.couplings.hebbian_update(
-                        units, lr=hebbian_boost_lr,
-                    )
-                    _np.clip(
-                        self.substrate.couplings.w, -2.0, 2.0,
-                        out=self.substrate.couplings.w,
-                    )
-                self.substrate.phase_dynamics.hebbian_update(
-                    self.loop.state.body, lr=hebbian_boost_lr,
-                )
-
-        # Record the lived PROCESS — «I read «source»» — as one episodic action with
-        # the felt-moment it happened in. Self-recognition is emergent: «что ты читал /
-        # что ты делал» recalls the ACTION LOG (what I DID), not only graph RAG (what I
-        # now know). One entry per ingest call (the reading session), so a 2000-fragment
-        # doc is «я читал «paradigm»», not 2000 rows. The action channel surfaces it back
-        # to chat (process/llm_gateway._recent_process_lines) — the substrate knows it
-        # spent this stretch reading. node_type tells a real book from the self-physics
-        # corpus so the verb reads right («читал» vs «изучал себя»).
-        # ⊗ КНИГА НЕ ЗВУЧАЛА (08-11): фонетический путь не выключен, а ОТЛОЖЕН В ПОКОЙ
-        # (ae0e7386: синтез ~2 с/предложение, «efferent copy follows the motor act»), и свой
-        # тракт книги в очередь её не ставил. Сам контракт — в `_queue_for_hearing`.
-        self._queue_for_hearing(source)
-        # Ingest is autonomous overall; subsequent tick() calls may have shifted
-        # origin — re-mark.
-        return new_ids
-
-    def _queue_for_hearing(self, source: str) -> int:
-        """Уложенные фрагменты объявляются ЕЩЁ НЕ ЗВУЧАВШИМИ — контракт, по которому
-        `_consolidate_pending_cochlear` отбирает кандидатов: РОВНО `kind == "sentence"` ⊕
-        `cochlear_phases is None`. Возвращает, сколько фрагментов встало в очередь.
-
-        ⊗⊗ ЭТОТ КОНТРАКТ ЖИЛ В ДВУХ КОПИЯХ И СТОИЛ ОДНОГО ДЕФЕКТА ДВАЖДЫ (08-11): книга не
-        ставила пометку — «ни одно книжное предложение не получало «как оно звучит» НИКОГДА»; потом
-        ровно то же нашлось у наречения, и комментарий над второй правкой так и говорил — «ВТОРОЙ
-        НАРУШИТЕЛЬ ТОГО ЖЕ КОНТРАКТА». Два места — два раза найденный один дефект.
-        ⊙⊙ Слито ТОЛЬКО это. Сами тракты (`ingest_book` ⊕ `imprint_identity`) похожи и мерены как
-        кандидаты в дубли (Жаккар 0.67), но их слияние ЗАМЕРЕНО И ОТВЕРГНУТО 08-12: наречение
-        укладывает СТРОКУ, книга — ПРЕДЛОЖЕНИЕ, и общий тракт дробил бы «Меня зовут…» на три
-        фрагмента. Замер: заряженных снимков 30 → 54, а контраст «своё против нейтрального»
-        УПАЛ 16× → 2.9×. Цена слияния — три параметра и смена поведения, выигрыш — семь строк.
-
-        ⚠ Пометка ставится ПОСЛЕ укладки, а не в цикле: `not present` — неверная мера покоя, ибо
-        чтение тоже АКТ. В цикле она давала консолидацию ПОСРЕДИ чтения (15 предложений 2.2 с →
-        19.8 с, ×9). Материал становится слышимым ПОСЛЕ того, как прочитан.
-        """
-        n = 0
-        for _snap in self.substrate.phase_memory._snapshots:
-            _ctx = _snap.context or {}
-            if _ctx.get("source") == source and "cochlear_phases" not in _ctx:
-                _ctx["kind"] = "sentence"
-                _ctx["cochlear_phases"] = None
-                n += 1
-        return n
-
     # ── Perception of committed input — cortical slots, tone coupling,
     # form fluency, precision-weighted surprise, directional appraisal
     # (moved verbatim from the Runtime god-object, mechanical) ──
@@ -3167,7 +2931,7 @@ class SensorsMixin:
         Оттого «низ» и «клетки, смотрящие вниз» оказываются в одном алфавите."""
         from adapters.vestibular import encode as _vest
         _half = 0.5 * float((law or {}).get("fov_deg", 90.0)) * 3.14159265 / 180.0
-        _elev = float((getattr(self, "_motor_acts", None) or {}).get("gaze_y", 0.0)) * _half
+        _elev = float((self._motor_acts or {}).get("gaze_y", 0.0)) * _half
         ph, gn = _vest(pitch=float((law or {}).get("seat_pitch", 0.0)),
                        roll=float((law or {}).get("roll", 0.0)),
                        elev=_elev,
@@ -3188,7 +2952,7 @@ class SensorsMixin:
         """
         import numpy as _np
         from adapters.phase_motor import MOTOR_CHANNELS
-        st = getattr(self, "_motor_acts", None)
+        st = self._motor_acts
         if st is None or len(st) != len(MOTOR_CHANNELS):
             st = self._motor_acts = {c: 0.0 for c in MOTOR_CHANNELS}
         for k, v in acts.items():
@@ -3198,270 +2962,17 @@ class SensorsMixin:
             *self.CORTICAL_MOTOR_SLOTS,
             self._cortical_motor_adapter.encode([st[c] for c in MOTOR_CHANNELS]))
 
-    def _absorb_input_surprise(self, text: str) -> None:
-        """User push = a FORCE on the chemistry, not the substrate's goal.
-
-        A committed message is perceived as its phase signature; SURPRISE = a
-        prediction error against the substrate's predict-input, computed under its
-        current PRECISION (active inference): two expectations — a slow «weather»
-        baseline + a fast «current thread» — blended by the Q-factor (focused →
-        trusts the sharp local predictor, so a topic jump rattles it; cold/open →
-        falls back to the broad baseline, hard to surprise). Surprise then drives
-        a DIRECTIONAL appraisal (`_appraise_and_apply`: NE/ACh arousal + signed
-        valence = own ΔF + Yerkes-Dodson) — the chemistry is moved «against its
-        will», then resettles by its own dynamics. Both expectations habituate →
-        a familiar user on a familiar thread stops rattling it. Realises the prime
-        directive's `d(prediction, user_action)` on the chem side. See
-        core/appraisal.py + the identity channel (core/stylometry.py)."""
-        import numpy as _np
-        text = (text or "").strip()
-        if not text:
-            return
-        phases = self._expectation_phases(text)   # MEANING, not sound
-        if phases is None or phases.size == 0:
-            return
-        # State-conditional surprise (active inference): predict the input from TWO
-        # expectations — the slow «weather» baseline + the fast «current thread» —
-        # and weight them by the substrate's current precision (Q-factor read BEFORE
-        # the arousal bump). phase_proximity = mean(cos Δ) ∈ [-1,1] per-channel
-        # CLOSENESS (NOT circular_similarity, which is shift-invariant).
-        from core.phase_memory import phase_proximity
-        from core.projections import q_factor
-        from core.appraisal import precision_weighted_surprise
-        exp = self._input_expectation
-        ctx = self._context_expectation
-        focus = 0.0
-        prox_global = prox_context = 1.0
-        verdict = None
-        if exp is None or getattr(exp, "shape", None) != phases.shape:
-            surprise = 0.0  # first input — nothing to be surprised against yet
-        else:
-            prox_global = float(phase_proximity(phases, exp))  # vs the «weather»
-            prox_context = (  # vs the current thread (falls back cold)
-                float(phase_proximity(phases, ctx))
-                if ctx is not None and getattr(ctx, "shape", None) == phases.shape
-                else prox_global)
-            try:
-                focus = float(q_factor(
-                    self.substrate.posteriors,
-                    body_phases=self.loop.state.body))
-                # Attention → PRECISION (closing focus→perception, biologically honest):
-                # when something holds the stage (current_focus not diffuse) perception is
-                # SHARPER — attention raises the precision of the trusted local predictor
-                # (Feldman & Friston: attention = precision-weighting). Diffuse → broad.
-                # Bounded ×1.25; q_factor stays the emergent base. This is the literal
-                # sensory-gain side of the focus axis (петля 2a).
-                if self.current_focus() is not None:
-                    focus = min(1.0, focus * 1.25)
-            except Exception:
-                focus = 0.0
-            surprise = precision_weighted_surprise(prox_global, prox_context, focus)
-            # Chip verdict — this surprise judged against the substrate's OWN
-            # running surprise moments BEFORE the sample habituates them
-            # (judge-then-absorb, the form-gate order); first 8 committed
-            # messages bootstrap silently (the form-gate convention). Bars
-            # live in core/appraisal.surprise_verdict — no fixed UI numbers.
-            from core.appraisal import surprise_verdict
-            if self._surprise_mean is not None and self._chip_n >= 8:
-                _sv = max(0.0, self._surprise_m2 - self._surprise_mean ** 2)
-                verdict = surprise_verdict(
-                    surprise, self._surprise_mean, _sv ** 0.5)
-            _ca = self._input_expectation_alpha
-            if self._surprise_mean is None:
-                self._surprise_mean = float(surprise)
-                self._surprise_m2 = float(surprise) ** 2
-            else:
-                self._surprise_mean = (
-                    _ca * self._surprise_mean + (1.0 - _ca) * float(surprise))
-                self._surprise_m2 = (
-                    _ca * self._surprise_m2 + (1.0 - _ca) * float(surprise) ** 2)
-            self._chip_n += 1
-        # Identity channel — «whose hand is this?» (stylometry + typing cadence;
-        # char.embed is person-blind). form_surprise = distance from the habitual
-        # user's running signature → feeds the appraisal (a stranger = high
-        # form-surprise → extreme TOTAL → Yerkes-Dodson unease) + the chunk-3 voice.
-        form_surprise = 0.0
-        total_surprise = max(0.0, min(1.0, surprise))
-        # Recognition novelty — how UNfamiliar this input is vs everything stored
-        # (1 − closeness to the nearest memory). Distinct from surprise (expectation
-        # violation → NE): this is «have I encountered this before» → DA, the
-        # dopaminergic novelty / information currency (Lisman-Grace). A cold memory
-        # finds everything novel; familiarity narrows it as the substrate learns.
-        # Embedder offline (EmbedderUnavailable) → 0, no false novelty.
-        novelty = 0.0
-        if self.text_encoder is not None:
-            try:
-                _emb = self.text_encoder.encode(text)
-                _hits = self.graph.retrieve_similar(
-                    _emb, top_k=1, min_similarity=0.0)
-                _top = float(_hits[0][1]) if _hits else 0.0
-                novelty = max(0.0, min(1.0, 1.0 - _top))
-                # …but familiarity is «a trace in ANY memory organ», not just the symbolic store. If
-                # belief_core RECOGNISES this — pattern-completes onto a crystallised concept — it is
-                # NOT novel, whatever the store's nearest row says. So the substrate's own recognition
-                # can only LOWER novelty; the graph carries what the wave hasn't crystallised yet, and
-                # the wave's share rises as it learns (вес к S1). `familiarity` is the honest recognition
-                # strength (best match over the field's baseline) — NOT `related`, which fires on strangers.
-                _bc = getattr(self.substrate, "belief_core", None)
-                if _bc is not None:
-                    novelty = min(novelty, 1.0 - float(_bc.familiarity(_emb)))
-            except Exception:
-                novelty = 0.0
-        # Track the substrate's typical novelty (slow «weather» EMA) — the operating
-        # point the information-gain curve peaks at (cold → ≈1 bootstrap; sharpens as
-        # it learns). Only the external input stream defines «typical», not scout.
-        _na = self._input_expectation_alpha
-        self._novelty_mean = _na * self._novelty_mean + (1.0 - _na) * novelty
-        # Form-typicality — the STRUCTURE half of the appraisal (§7's noise gate):
-        # «does this look like language at all», orthogonal to novelty's «have I met
-        # this meaning». Judge against the substrate's PRIOR form-distribution (the
-        # shared helper), THEN habituate it toward this input (like surprise).
-        form_learn = 1.0
-        # ⊙ CAUSAL prediction error — the honest signal that has been sitting unused. `belief_core.
-        # surprise` walks the substrate's LEARNED cause→effect edges forward from the previous thought
-        # and compares where they LED to where the input actually landed: 0 = the transition followed a
-        # learned edge, 1 = a causal violation. It is a different question from the surprise above —
-        # that one asks «is this the subject I expected», this asks «does this FOLLOW from what came
-        # before» — and the most honest prediction error in the codebase had ZERO callers, while its
-        # only live consumer threw the gradient away and kept a boolean («could I complete it or not»).
-        # Substrate-relative, judged against its own causal-violation history, and folded into the same
-        # appraisal (a jarring non-sequitur is arousing — the N400, not the P3a).
-        causal_pe = 0.0
-        bc = self.substrate.belief_core
-        if bc.n_nodes >= 2:
-            cur_emb = _np.asarray(self.text_encoder.encode(text), dtype=float)
-            prev_emb = getattr(self, "_last_causal_emb", None)
-            if prev_emb is not None and prev_emb.shape == cur_emb.shape:
-                causal_pe = float(bc.surprise_embed(prev_emb, cur_emb))
-                cn = int(self._causal_pe_n)
-                cm = float(self._causal_pe_mean)
-                cm2 = float(self._causal_pe_m2)
-                csd = max(1e-6, max(0.0, cm2 - cm ** 2) ** 0.5)
-                cz = (causal_pe - cm) / csd if cn >= 8 else 0.0
-                self._causal_pe_n = cn + 1
-                self._causal_pe_mean = cm + (causal_pe - cm) / (cn + 1)
-                self._causal_pe_m2 = cm2 + (causal_pe ** 2 - cm2) / (cn + 1)
-                if cz >= 2.0:                 # an outlier against its OWN causal history
-                    self._emit_prediction_error(
-                        "причинность", causal_pe,
-                        "это не следует из того, что было", verdict="jolt")
-                    total_surprise = min(1.0, total_surprise + causal_pe * 0.5)
-            self._last_causal_emb = cur_emb
-        appraisal: dict = {}
-        appraisal = self._appraise_and_apply(
-            total_surprise, novelty, self._novelty_mean, form_learn)
-        self._relay_attend("phonemic", total_surprise)   # relay: routine speech/sound adapts, a surprise stays sharp
-        # Habituate BOTH predictors toward this input (circular-EMA = mean of unit
-        # vectors): the slow «weather» baseline + the fast «current thread» the
-        # precision blend leans on. Seeded together on the first input.
-        a = self._input_expectation_alpha
-        if exp is None or getattr(exp, "shape", None) != phases.shape:
-            self._input_expectation = phases.copy()
-            self._context_expectation = phases.copy()
-        else:
-            c = a * _np.cos(exp) + (1 - a) * _np.cos(phases)
-            s = a * _np.sin(exp) + (1 - a) * _np.sin(phases)
-            self._input_expectation = _np.arctan2(s, c) % (2 * _np.pi)
-            ca, cx = self._context_expectation_alpha, self._context_expectation
-            if cx is None or getattr(cx, "shape", None) != phases.shape:
-                self._context_expectation = phases.copy()
-            else:
-                cc = ca * _np.cos(cx) + (1 - ca) * _np.cos(phases)
-                cs = ca * _np.sin(cx) + (1 - ca) * _np.sin(phases)
-                self._context_expectation = _np.arctan2(cs, cc) % (2 * _np.pi)
-        self._last_input_surprise = {
-            "surprise": round(float(surprise), 3),
-            "focus": round(float(focus), 3),
-            "verdict": verdict,
-            "prox_global": round(float(prox_global), 3),
-            "prox_context": round(float(prox_context), 3),
-            "form_surprise": round(float(form_surprise), 3),
-            "total": round(float(total_surprise), 3),
-            **appraisal,
-            "ts": float(self.loop.ts),
-        }
-        self._emit_event("input_surprise", dict(self._last_input_surprise))
-        self._emit_prediction_error(                 # …and onto the unified «where surprised» timeline
-            "речь", total_surprise, text, verdict=verdict, ne=appraisal.get("arousal"))
         # …and READ it, word by word. The turn above is judged whole — one number for the message —
         # but a sentence is met by a reader running ahead of it, and an odd word planted mid-sentence
         # should jolt EXACTLY THERE, even when the message is otherwise on a familiar subject. This
         # reads the substrate's own word-order model forward (which nothing did) and reports the
         # stumble; the arousal is the substrate's own, so a familiar sentence costs it nothing.
 
-    def _expectation_phases(self, text: str):
-        """The space the dialogue's expectation lives in — MEANING, not sound.
-
-        (⊗ Здесь стоял параметр `absorb`, и докстринг сам называл его vestigial — «kept so callers
-        read symmetrically with perception. Nothing is absorbed». Параметр держали РАДИ ВИДА
-        ВЫЗОВА; три места передавали его в никуда. Снят: у проекта правило no-backward-compat.)
-
-        It used to be the PHONEMIC code («как звучит»), and that quietly made the whole promise
-        undeliverable: built on the whole-clip cochlea, that code is blind to content — «привет как
-        дела» and «квантовая хромодинамика разрушила мой отпуск» measure as proximity 1.000, i.e.
-        IDENTICAL. So the standing expectation was predicting the SOUND of the next turn, and
-        `_absorb_input_surprise`'s claim that «a topic jump rattles it» was structurally impossible,
-        no matter how the bars were tuned. The substrate could not be surprised by a change of
-        subject, because it never expected a subject at all.
-
-        The semantic channel separates those pairs (0.86 / 0.90 vs 1.000 for identical) and is what
-        «predict-input» was always meant to be. The phonemic code keeps its real job — feeding the
-        cortical slots, where «how it sounds» is exactly right.
-
-        ⊙ NEG — DO NOT decorrelate turns against the recent mean. Meaning IS crowded here (on-topic
-        0.881 vs off-topic 0.861 — a true signal under a big common axis), and subtracting a running
-        mean is exactly what rescued letters (a common component of 0.84 collapsed letter-belief to
-        3%) and words (raw features separated 100%, through belief only 37.5%). It fails here, and the
-        reason is worth keeping: for a retina or a cochlea the common component is a SENSOR ARTEFACT
-        (all ink is ink, all speech is speech). For turns it is the TOPIC — the very thing we predict.
-        Measured: with a history on one subject (i.e. an ordinary conversation) the separation
-        INVERTS, −0.046 — the thread gets bleached out while the off-topic line keeps its colour and
-        reads as nearer. It helps only when the history is diverse enough to be an axis of «language»
-        rather than of the subject (+0.030 vs +0.020 baseline) — a gain not worth a mechanism that
-        breaks precisely when the user stays on one topic.
-
-        Falls back to the phonemic code if the semantic encode fails, so a dead embedder degrades the
-        expectation rather than deleting it. (`text_encoder` itself already falls back to the
-        substrate's OWN grown char-encoder, so this is the last resort, not the usual path.)"""
-        import numpy as _np
-        try:
-            return _np.asarray(
-                self._cortical_semantic_adapter.encode(text, self.text_encoder),
-                dtype=float) % (2 * _np.pi)
-        except Exception:
-            try:
-                return _np.asarray(
-                    self._cortical_text_adapter.encode(text), dtype=float) % (2 * _np.pi)
-            except Exception:
-                return None
-
-    def _absorb_own_utterance(self, text: str) -> None:
-        """I HEAR MYSELF: my own reply moves the expectation of what comes next.
-
-        The thread's expectation used to be built from the USER's turns alone — so when the substrate
-        itself changed the subject and the user simply followed, the reply came back as a «surprise»
-        against a thread the substrate had already left. The dialogue loop was open at exactly the
-        point where an agent's own act should re-enter its model of the world.
-
-        Only the fast CONTEXT expectation («what this conversation is about now») absorbs my voice —
-        both of us author the thread. The slow `_input_expectation` stays the model of the USER's
-        weather; feeding my own words into it would let it drift into self-echo, predicting myself
-        instead of them."""
-        import numpy as _np
-        text = (text or "").strip()
-        if not text:
-            return
-        phases = self._expectation_phases(text)   # the SAME space the incoming turn is judged in
-        if phases is None or phases.size == 0:
-            return
-        cx = self._context_expectation
-        if cx is None or getattr(cx, "shape", None) != phases.shape:
-            self._context_expectation = phases.copy()
-            return
-        ca = self._context_expectation_alpha
-        cc = ca * _np.cos(cx) + (1 - ca) * _np.cos(phases)
-        cs = ca * _np.sin(cx) + (1 - ca) * _np.sin(phases)
-        self._context_expectation = _np.arctan2(cs, cc) % (2 * _np.pi)
+    def ingest_book(self, text: str, source: str = "book", max_sentences: int = 500) -> int:
+        """Книга входит тем же путём, что реплика: слово — узел, порядок — ребро, точка — разрыв
+        (`process.chat.read_into_field`). Возвращает число прочитанных предложений."""
+        from process.chat import read_into_field
+        return int(read_into_field(self, text, source=source, max_sentences=max_sentences)["sentences"])
 
     def _appraise_and_apply(
         self, surprise: float, novelty: float = 0.0,
@@ -3503,7 +3014,7 @@ class SensorsMixin:
         # evidence deepens by surprise × load. An equally hard corner with no surprise (s≈0) writes
         # nothing extra — that difference is «всплеск, который ПРИВЁЛ к чему-то». One gate for every
         # grain (vestibular, pressure, …), not per-grain; the tonic vector already carries the load.
-        _disc = getattr(self.loop, "_disc_sources", None)
+        _disc = self.loop._disc_sources
         if _disc and s > 1e-3:
             self.loop._pending_felt_valence = float(self.loop._pending_felt_valence or 0.0) - s * max(_disc.values())
         # ACh-thaw — the phasic-ACh injection (the chem[3] bump just applied) also
@@ -3551,7 +3062,7 @@ class SensorsMixin:
         relaxed when it lifts. Rest / an ordinary ride sits at or under the scale → 0. This is the
         organ; the grains (vestibular, pressure, nearness…) just hand it a raw magnitude."""
         raw = float(raw)
-        scales = getattr(self, "_disc_scales", None)
+        scales = self._disc_scales
         if scales is None:
             scales = self._disc_scales = {}
         scale = scales.get(source, 0.0)
@@ -3560,7 +3071,7 @@ class SensorsMixin:
         if raw > 0.3 * scale:                                # adapt only while LOADED — rest doesn't count
             scale = scale + (raw - scale) * self._DISC_ADAPT
         scales[source] = scale
-        srcs = getattr(self.loop, "_disc_sources", None)
+        srcs = self.loop._disc_sources
         if srcs is None:
             srcs = self.loop._disc_sources = {}
         srcs[source] = float(min(1.0, max(0.0, (raw - scale) / scale)))   # excess over the typical ride ∈ [0,1]
@@ -3591,3 +3102,29 @@ class SensorsMixin:
         self._feel("vest_lat", abs(float(g_lat)))    # the WHEEL's answer — cornering load
         self._feel("vest_lon", abs(float(g_lon)))    # the PEDAL's answer — surge and shove
 
+
+def _engine_tone(speed_frac: float, dur: float = 0.25, sr: int = 22050) -> "np.ndarray":
+    """Звук своего мотора: гудение, чья высота (90→150 Гц) и тембр (резонанс 350→1600 Гц) растут со
+    скоростью, — один спектральный пик едет по каналам улитки монотонно, так скорость слышна как
+    ПОРЯДОК (мерено 07-12 на формантном рендере: Спирмен +0.98 скорость↔расстояние в улитке). Нагрузка
+    нарочно не кодируется — она в моторном слоте; звук несёт скорость."""
+    import numpy as _np
+    s = float(_np.clip(speed_frac, 0.0, 1.0))
+    f0 = 90.0 + 60.0 * s
+    f1 = 350.0 + 1250.0 * s
+    n = max(4, int(dur * sr))
+    t = _np.arange(n) / float(sr)
+    wave = _np.zeros(n)
+    k = 1
+    while k * f0 < sr / 2.0 and k <= 60:
+        f = k * f0
+        a = (1.0 / k) / (1.0 + ((f - f1) / (0.5 * f1)) ** 2)      # гармоники под одним резонансом
+        wave += a * _np.sin(2 * _np.pi * f * t)
+        k += 1
+    edge = max(1, int(0.03 * sr))                                  # мягкие фронты — нота, не щелчок
+    env = _np.ones(n)
+    env[:edge] = _np.linspace(0.0, 1.0, edge)
+    env[-edge:] = _np.linspace(1.0, 0.0, edge)
+    wave *= env
+    peak = float(_np.max(_np.abs(wave))) or 1.0
+    return (0.5 * wave / peak).astype(_np.float32)

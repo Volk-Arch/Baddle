@@ -34,8 +34,6 @@ DEFAULT_REPLAY_TICKS = 20
 DEFAULT_REPLAY_LR = 0.01
 
 
-DEFAULT_CONSOLIDATION_TOP_K = 5
-
 
 def replay(
     state: StateVector,
@@ -47,8 +45,6 @@ def replay(
     couplings: Any = None,
     rng: np.random.Generator | None = None,
     health_score: float = 1.0,
-    graph: Any = None,
-    consolidation_top_k: int = DEFAULT_CONSOLIDATION_TOP_K,
 ) -> dict:
     """Replay random phase_memory snapshots — Hebbian strengthening +
     hippocampus→neocortex consolidation when `graph` provided.
@@ -84,7 +80,7 @@ def replay(
     if n_replays <= 0 or replay_ticks <= 0:
         return {
             "replays": 0, "snapshot_ts": [], "ticks_per": replay_ticks,
-            "effective_lr": 0.0, "consolidated_nodes": {},
+            "effective_lr": 0.0,
         }
     effective_lr = float(hebbian_lr) * float(max(0.0, min(1.0, health_score)))
 
@@ -92,11 +88,9 @@ def replay(
     if not snaps:
         return {
             "replays": 0, "snapshot_ts": [], "ticks_per": replay_ticks,
-            "effective_lr": effective_lr, "consolidated_nodes": {},
+            "effective_lr": effective_lr,
         }
 
-    consolidate = graph is not None
-    consolidated_nodes: dict[int, int] = {}
 
     n_body = state.body.shape[0]
     n_total = len(snaps)
@@ -149,52 +143,9 @@ def replay(
         #     threshold 0.95) → nothing consolidated. We strengthen the top-K above the candidates' OWN
         #     mean resonance (substrate-relative, no magic floor). Over many replays the genuinely
         #     co-lived nodes accrue the most touches → «кто я» (most-lived) crystallises from them.
-        if consolidate:
-            try:
-                felt = (snap.context or {}).get("state_phases")
-                if felt:
-                    probe = np.asarray(felt, dtype=float)
-                    scored = []
-                    for node in graph.nodes:
-                        if node.scope == "deleted":
-                            continue
-                        tag = (node.extras or {}).get("phases_at_creation")
-                        if not tag:
-                            continue
-                        st = np.asarray(tag, dtype=float)
-                        if st.shape == probe.shape:
-                            scored.append((circular_similarity(probe, st), node))
-                    if scored:
-                        # Substrate-relative outlier among the candidates — mean + 1σ. GENTLER than the
-                        # mean+2σ that conscious RECALL uses (query_action_graph): a sharp-wave replay
-                        # CO-activates the traces NEAR the moment — a broader set than the single sharpest
-                        # one surfaced to awareness — yet still selective (2σ surfaced nothing on a coherent
-                        # mood → dry pipe; «> mean» touched nearly everything → not selective; probe
-                        # rem_consolidation M4). Computed inline, NOT via adaptive_resonance_threshold,
-                        # whose min_samples guard returns 0 (touch-all) on a small graph — selectivity must
-                        # hold at every size.
-                        sims = np.array([s for s, _ in scored], dtype=float)
-                        bar = float(sims.mean() + sims.std())
-                        chosen = [n for s, n in sorted(scored, key=lambda x: -x[0])
-                                  if s > bar][:consolidation_top_k]
-                        if not chosen:                                 # degenerate (σ≈0) → the single best
-                            chosen = [max(scored, key=lambda x: x[0])[1]]
-                        from memory.graph import _now_iso
-                        _touch_ts = _now_iso()
-                        for node in chosen:
-                            # Substrate's lived experience IS the trust signal — bump the usage
-                            # counter (not a magic +0.02 push); last_accessed keeps prune off it.
-                            node.replay_touches = int(node.replay_touches) + 1
-                            node.last_accessed = _touch_ts
-                            consolidated_nodes[node.id] = consolidated_nodes.get(node.id, 0) + 1
-                        snap.context["replay_count"] = int(snap.context.get("replay_count", 0)) + 1
-            except Exception as e:
-                log.debug("[wave_replay] consolidation failed for snap: %s", e)
-
     if replayed_ts:
         log.info(
-            "[wave_replay] replayed %d snapshots × %d ticks (consolidated %d graph nodes)",
-            len(replayed_ts), replay_ticks, len(consolidated_nodes),
+            "[wave_replay] replayed %d snapshots × %d ticks", len(replayed_ts), replay_ticks,
         )
 
     return {
@@ -202,7 +153,6 @@ def replay(
         "snapshot_ts": replayed_ts,
         "ticks_per": replay_ticks,
         "effective_lr": effective_lr,
-        "consolidated_nodes": consolidated_nodes,
     }
 
 

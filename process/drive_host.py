@@ -478,8 +478,7 @@ def _meta_from(world, sim_time: float) -> "np.ndarray":
     m[S_G_LAT] = float(world.g_lat)
     m[S_G_LON] = float(world.g_lon)
     m[S_YAW] = float(world.yaw_rate)
-    _sp = getattr(world, "seat_pitch", None)
-    m[S_PITCH] = float(_sp() if callable(_sp) else (_sp or 0.0))
+    m[S_PITCH] = 0.0                                  # датчика тангажа у тела нет — слот честно пуст
     m[S_ROLL] = 0.0                                   # датчика крена у тела нет — слот честно пуст
     m[S_EYE_H] = float(world.eye_h)
     return m

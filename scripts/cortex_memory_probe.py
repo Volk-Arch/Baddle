@@ -52,7 +52,7 @@ def _feed_through_cortex(rt: Runtime, text: str, n_settle_ticks: int = 5) -> np.
     n_channels = cr.n_channels
     channels = np.zeros(n_channels)
     try:
-        phonemic = rt._cortical_text_adapter.encode(text)
+        phonemic = rt.hearing.sound(text.split()[-1])   # как звучит последнее слово — то, что слышит кора
         ps, pe = rt.CORTICAL_PHONEMIC_SLOTS
         channels[ps:pe] = np.asarray(phonemic, dtype=float) % (2 * np.pi)
     except Exception:
@@ -82,7 +82,7 @@ def _free_run_readout(rt: Runtime, query_text: str, prime_ticks: int = 3,
     n_channels = cr.n_channels
     channels = np.zeros(n_channels)
     try:
-        phonemic = rt._cortical_text_adapter.encode(query_text)
+        phonemic = rt.hearing.sound(query_text.split()[-1])
         ps, pe = rt.CORTICAL_PHONEMIC_SLOTS
         channels[ps:pe] = np.asarray(phonemic, dtype=float) % (2 * np.pi)
     except Exception:
@@ -178,10 +178,8 @@ def measurement_3_generalization(rt: Runtime) -> dict:
         "Котёнок играет с клубком ниток.",
         "Felis catus — домашний питомец.",
     ]:
-        try:
-            rt.text_encoder.to_graph_node(rt.graph, txt, node_type="memory")
-        except Exception:
-            pass
+        from process.chat import read_into_field
+        read_into_field(rt, txt, "user_message")
 
     # Train с both cat words alternately — STDP binds через shared RAG channel.
     for _ in range(10):

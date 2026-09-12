@@ -268,7 +268,7 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
         frames_obj = _eye.frames(a, fov_deg=_fov)
     _ecc = np.asarray(sight.ecc if sight is not None else _eye.ecc_of(), dtype=float)
     _alp = np.asarray(sight.alpha if sight is not None else _eye._alpha, dtype=float)
-    _edg = np.asarray(sight.edge if sight is not None and getattr(sight, "edge", None) is not None
+    _edg = np.asarray(sight.edge if sight is not None and sight.edge is not None
                       else _eye._ang[1], dtype=float)
 
     def _cell_rad(r, sp):

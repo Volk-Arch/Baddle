@@ -51,7 +51,7 @@ def main():
     from api.runtime import Runtime
     from core.timewaves import TimeWaves
     from core.phase_memory import phase_proximity
-    from process.chat import ingest_text_to_wave
+    from process.chat import read_into_field
 
     frames = np.load(fp, mmap_mode="r")
     n = min(len(frames), 900)
@@ -64,7 +64,7 @@ def main():
         rt.tick(1)                         # the frame is not the clock — the tick is
         if i and i % every == 0 and len(events) < len(EVENTS):
             txt = EVENTS[len(events)]
-            ingest_text_to_wave(rt, txt, source="user_message")
+            read_into_field(rt, txt, source="user_message")
             st = rt._state_phase_signature()
             events.append((txt, float(rt.loop.ts), np.asarray(st, dtype=float)))
 

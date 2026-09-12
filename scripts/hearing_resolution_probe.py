@@ -82,7 +82,10 @@ def _utterances() -> list[tuple[str, str, np.ndarray]]:
     through; the formant render is the symmetric text→audio path. Falls back to
     formant-only if Piper is absent so the probe still runs."""
     from process import piper_voice
-    from core.phoneme_synthesizer import text_to_audio
+    from process.piper_voice import synthesize as _say
+
+    def text_to_audio(text, **_kw):
+        return _say(text)[1]
 
     have_piper = piper_voice.available("ruslan")
     out: list[tuple[str, str, np.ndarray]] = []
@@ -97,7 +100,7 @@ def _utterances() -> list[tuple[str, str, np.ndarray]]:
                 sr, x = piper_voice.synthesize(w, voice="irina")
                 out.append((w, "irina", _resample(x, sr)))
         # formant symmetric-path render (always — it's what text→audio feeds cochlea)
-        out.append((w, "formant", np.asarray(text_to_audio(w), dtype=float)))
+        out.append((w, "piper", np.asarray(text_to_audio(w), dtype=float)))
     return out
 
 

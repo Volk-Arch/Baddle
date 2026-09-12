@@ -1,4 +1,4 @@
-"""wave routes — траектория такта и история разговора."""
+"""wave routes — траектория такта и лента разговора."""
 from __future__ import annotations
 
 from flask import Blueprint, jsonify, request
@@ -18,9 +18,9 @@ def api_trajectory():
 def api_chat_history():
     rt = get_runtime()
     limit = int(request.args.get("limit", 50))
-    chat_types = {"user_message", "baddle_response"}
-    msgs = [{"id": n.id, "role": "user" if n.type == "user_message" else "baddle", "text": n.text,
-             "ts": n.created_at, "via": str((n.extras or {}).get("via", ""))}
-            for n in rt.graph.nodes if n.type in chat_types and n.scope != "deleted"]
-    msgs.sort(key=lambda m: m["id"])
-    return jsonify({"messages": msgs[-limit:]})
+    turns = rt._chat_turns
+    start = max(0, len(turns) - limit)
+    msgs = [{"id": i, "role": "user" if t.get("role") == "user" else "baddle", "text": str(t.get("text", "")),
+             "ts": float(t.get("ts", 0.0)), "via": str(t.get("via", ""))}
+            for i, t in enumerate(turns[start:], start)]
+    return jsonify({"messages": msgs})

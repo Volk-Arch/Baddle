@@ -156,21 +156,3 @@ def precision_weighted_surprise(
 CHIP_SYNC_FRACTION: float = 0.5   # in_sync = surprise ≤ HALF own typical
 CHIP_JOLT_SIGMA: float = 2.0      # jolt    = surprise ≥ own mean + 2σ
 
-
-def surprise_verdict(
-    surprise: float,
-    s_mean: float,
-    s_sigma: float,
-) -> "str | None":
-    """'in_sync' | 'jolt' | None — the chip's call, from the substrate's OWN
-    running surprise distribution. Judge against the moments BEFORE this
-    sample habituates them (judge-then-absorb, same order as the form gate).
-    No learned spread yet (σ≈0) → quiet: a chip with nothing of its own to
-    compare against says nothing."""
-    if float(s_sigma) <= 1e-6:
-        return None
-    if float(surprise) <= float(s_mean) * CHIP_SYNC_FRACTION:
-        return "in_sync"
-    if float(surprise) >= float(s_mean) + CHIP_JOLT_SIGMA * float(s_sigma):
-        return "jolt"
-    return None

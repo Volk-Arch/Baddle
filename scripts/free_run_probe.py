@@ -37,8 +37,7 @@ def main():
     from api.runtime import Runtime
     rt = Runtime(auto_load=True)
     mem = rt.substrate.phase_memory
-    print(f"free-run {MINUTES:.0f} мин · s2_teaches={getattr(rt, 's2_teaches', None)} · "
-          f"старт: {len(mem)} снимков, граф {len(rt.graph.nodes)} узлов", flush=True)
+    print(f"free-run {MINUTES:.0f} мин · старт: {len(mem)} снимков, ядро {rt.substrate.belief_core.n_nodes} узлов", flush=True)
 
     t0 = time.time()
     nxt = t0 + SAMPLE_S
@@ -71,7 +70,7 @@ def main():
                 by[k] = by.get(k, 0) + 1
             samples.append({
                 "t": round(time.time() - t0),
-                "mem": len(mem), "graph": len(rt.graph.nodes),
+                "mem": len(mem), "nodes": rt.substrate.belief_core.n_nodes,
                 "chem": [round(float(x), 3) for x in st.chem],
                 "aux0": round(float(st.aux[0]), 3),
                 "by": by, "thoughts": thoughts,

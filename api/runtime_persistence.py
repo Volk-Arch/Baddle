@@ -1,4 +1,4 @@
-"""Сохранение и загрузка одного бандла: душа (субстрат) ⊕ граф ⊕ органы чувств ⊕ тело ⊕ часы.
+"""Сохранение и загрузка одного бандла: душа (субстрат) ⊕ лента реплик ⊕ органы чувств ⊕ тело ⊕ часы.
 Примитивы ввода-вывода — в `persistence_io` (лист без импорта рантайма)."""
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any
 
 from core.soul import Substrate
-from memory.graph import ActionGraph
 from .persistence_io import (
     BUNDLE_VERSION,
     default_data_path,
@@ -30,7 +29,7 @@ class PersistenceMixin:
             "version": BUNDLE_VERSION,
             "saved_at": _time.time(),
             "soul": self.substrate.to_dict(),
-            "graph": self.graph.to_dict(),
+            "turns": list(self._chat_turns),
             "last_user_activity_ts": float(self._last_user_activity_ts),
             "voices": {
                 "profiles": [{"voice_sig": [float(x) for x in p["voice_sig"]], "voice_n": float(p.get("voice_n", 1))}
@@ -38,11 +37,10 @@ class PersistenceMixin:
                 "active": self._active_profile,
                 "unfamiliarity": float(self._voice_unfamiliarity),
             },
-            "hearing": (self._hearing.to_dict() if self._hearing is not None
-                        else getattr(self, "_hearing_saved", None)),
-            "things": (self._things.to_dict() if getattr(self, "_things", None) is not None else None),
+            "hearing": self._hearing.to_dict(),
+            "things": (self._things.to_dict() if self._things is not None else None),
             "route_places": (self._route_places.to_dict() if self._route_places is not None else None),
-            "route_edges": {a: dict(nx) for a, nx in (getattr(self, "_route_place_edges", None) or {}).items()},
+            "route_edges": {a: dict(nx) for a, nx in (self._route_place_edges or {}).items()},
             "route_cue": ({"n": int(self._route_cue_n), "mean": [float(x) for x in self._route_cue_mean],
                            "m2": [float(x) for x in self._route_cue_m2]}
                           if self._route_cue_mean is not None else None),
@@ -92,13 +90,10 @@ class PersistenceMixin:
         if version != BUNDLE_VERSION:
             raise ValueError(f"Bundle version mismatch: file={version!r}, current={BUNDLE_VERSION!r}")
         new_substrate = Substrate.from_dict(data["soul"])
-        new_graph = ActionGraph.from_dict(data["graph"])
         loop_data = data.get("loop", {})
         self.substrate = new_substrate
         self.loop.substrate = self.substrate
-        self.graph.nodes = new_graph.nodes
-        self.graph.edges = new_graph.edges
-        self.graph._word_index = new_graph._word_index
+        self._chat_turns = [dict(t) for t in (data.get("turns") or [])]
         self._last_user_activity_ts = float(data.get("last_user_activity_ts") or 0.0)
         vc = data.get("voices") or {}
         self._identity_profiles = [
@@ -106,7 +101,7 @@ class PersistenceMixin:
             for p in (vc.get("profiles") or []) if p.get("voice_sig")]
         self._active_profile = vc.get("active")
         self._voice_unfamiliarity = float(vc.get("unfamiliarity") or 0.0)
-        self._hearing_saved = data.get("hearing")
+        self._hearing.load_dict(data.get("hearing"))
         bm = data.get("body_model") or {}
         if bm:
             self._gain_n = int(bm.get("gain_n", 0))
@@ -158,11 +153,9 @@ class PersistenceMixin:
             return {"ok": False, "error": str(e), "path": str(target)}
 
     def reset(self) -> dict[str, Any]:
-        """Свежий субстрат, пустой граф, ноль часов; файл на диске не тронут до следующего сохранения."""
+        """Свежий субстрат, пустая лента, новое ухо, ноль часов; файл на диске не тронут до следующего сохранения."""
         self.substrate = Substrate.fresh(sync_time_to_now=True)
-        self.graph = ActionGraph()
-        self.graph.phase_stamper = self._stamp_substrate_context
-        self.graph.embedder = self._embed_node_text
+        self._chat_turns = []
         self.loop.substrate = self.substrate
         self.loop.ts = 0.0
         self.loop.tick_count = 0
@@ -177,8 +170,10 @@ class PersistenceMixin:
         self._route_places = None
         self._identity_profiles = []
         self._active_profile = None
-        self._hearing = None
-        self._hearing_saved = None
+        from process.hearing import LearnedHearing
+        self._hearing = LearnedHearing(self)
+        self._cortical_audio_adapter = self._hearing._adapter
+        self._last_heard = None
         return {"ok": True}
 
     def persistence_status(self) -> dict[str, Any]:
@@ -214,13 +209,10 @@ class PersistenceMixin:
         stop_auto_save(self)
 
     def _runtime_config_snapshot(self) -> dict:
-        """Только настройки рта и эмбеддера — то, что пользователь выбрал и хочет видеть после рестарта."""
-        from adapters.text import APIEmbedder
+        """Только настройки рта — то, что пользователь выбрал и хочет видеть после рестарта."""
         return {
             "llm": {"api_url": self.llm_gateway.config.api_url, "api_key": self.llm_gateway.config.api_key,
                     "model": self.llm_gateway.config.model, "max_tokens": int(self.llm_gateway.config.max_tokens)},
-            "embedder": {"backend": "api" if isinstance(self.text_encoder, APIEmbedder) else "st",
-                         "model": getattr(self.text_encoder, "model_name", "")},
         }
 
     def persist_runtime_config(self) -> bool:
@@ -243,17 +235,3 @@ class PersistenceMixin:
                     self.llm_gateway.config.max_tokens = max(256, min(32000, int(llm["max_tokens"])))
                 except (TypeError, ValueError):
                     swallowed()
-        emb = cfg.get("embedder") or {}
-        if isinstance(emb, dict):
-            backend = str(emb.get("backend", "")).strip().lower()
-            model = str(emb.get("model", "")).strip()
-            try:
-                if backend == "api" and model:
-                    from adapters.text import APIEmbedder
-                    self.text_encoder = APIEmbedder(api_url=self.llm_gateway.config.api_url, model=model,
-                                                    api_key=self.llm_gateway.config.api_key)
-                elif backend == "st" and model:
-                    from adapters.text import TextEncoder
-                    self.text_encoder = TextEncoder(model_name=model)
-            except Exception:
-                swallowed()

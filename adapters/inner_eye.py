@@ -87,7 +87,7 @@ class InnerEye:
     второй разметки нет; фиксация читает поле своей сеткой через ту же карту сбора."""
 
     __slots__ = ("eye", "V", "n", "_ecc", "_alpha", "_width", "_theta", "_map", "_sig",
-                 "_fovea", "acts", "_mu0", "_E0", "_s0", "_g0", "_rot", "_d0", "_area")
+                 "_fovea", "acts", "_mu0", "_E0", "_s0", "_g0", "_rot", "_d0", "_area", "_P0")
 
     def __init__(self, eye=None):
         self.eye = eye if eye is not None else default_eye()
@@ -110,6 +110,7 @@ class InnerEye:
         self._g0 = (0.0, 0.0)                                     # ось головы = куда смотрел этот взгляд
         self._rot = (0.0, 0.0)                                    # поворот прошлого шага — приор следующего
         self._d0 = None                                           # радиальный ход ЭТОГО шага на клетках-целях
+        self._P0 = None                                           # что поле ЖДАЛО на этом шаге (перенос прошлого)
 
     # ── несущая клетки — спрашивается у ГЛАЗА, а не выводится из ширины кольца ───────────
     def _take_sig(self, sight) -> None:
@@ -416,6 +417,7 @@ class InnerEye:
                    if turn is not None and self.n else None)
         P = self._transport(self.V, rot, delta)
         r = self._residual(sight, P)
+        self._P0 = P
         self.V = r["A"]
         self.n += 1
         self._rot, self._d0 = rot, delta
@@ -538,3 +540,4 @@ class InnerEye:
         self._mu0 = None
         self._E0 = self._s0 = None
         self._rot, self._d0 = (0.0, 0.0), None
+        self._P0 = None

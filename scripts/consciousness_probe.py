@@ -64,7 +64,7 @@ def main() -> int:
     print("# consciousness-spectrum — live check\n" + "=" * 64)
     for comp, claim, q, pass_by_eye in COMPONENTS:
         try:
-            resp, *_ = rt.chat(q, prefer_chat=True, session_id="consciousness")
+            resp, *_ = rt.chat(q, session_id="consciousness")
         except Exception as e:
             resp = f"<chat raised: {type(e).__name__}: {e}>"
         print(f"\n### {comp}  —  {claim}")

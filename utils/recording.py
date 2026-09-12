@@ -95,6 +95,7 @@ class Recording:
     """Кадры ⊕ глубина В КАНАЛЕ СУБСТРАТА ⊕ позы (эталон, судит ЗАПИСЬ, не узнавание)."""
 
     def __init__(self, name: str, n: "int | None" = None):
+        self._bodies = None                              # тело на водителя — рождается первым звонком
         self.dir = os.path.join(_ROOT, "media", name)
         self.name = name
         self.frames = np.load(os.path.join(self.dir, "frames.npy"), mmap_mode="r")
@@ -239,9 +240,9 @@ class Recording:
         """ТЕЛО, КОТОРЫМ `who` (рантайм или заглушка судьи) ЕДЕТ ПО ЭТОЙ ЗАПИСИ, доведённое до кадра `i`:
         у каждого водителя своё тело (этаж места правит его по-своему), каналы кадра положены."""
         import weakref
-        pool = getattr(self, "_bodies", None)
-        if pool is None:
-            pool = self._bodies = weakref.WeakKeyDictionary()
+        if self._bodies is None:
+            self._bodies = weakref.WeakKeyDictionary()
+        pool = self._bodies
         b = pool.get(who)
         if b is None:
             b = pool[who] = self.body()

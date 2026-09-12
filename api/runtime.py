@@ -17,13 +17,11 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Optional
 
-from adapters.text import TextEncoder
 from core.diffusion_dynamics import total_inhibition
 from core.main_loop import MainLoop
 from core.phase_dynamics import distinctness
 from core.projections import balance, named_state
 from core.soul import Substrate
-from memory.graph import ActionGraph
 from process.llm_gateway import LLMConfig, LLMGateway
 
 from .runtime_sensors import SensorsMixin, _TAU_ACT_PRIOR
@@ -55,9 +53,35 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         auto_load: bool = False,
     ):
         self.substrate = Substrate.fresh(sync_time_to_now=True)
-        self.graph = ActionGraph()
-        self.graph.phase_stamper = self._stamp_substrate_context
-        self.graph.embedder = self._embed_node_text
+        self._chat_turns: list[dict] = []                 # лента реплик — своих и собеседника (в бандле)
+        # органы и следы, рождающиеся первым кадром или звуком, — объявлены здесь, не угадываются `getattr`-ом
+        self._inner_eye = None                            # стоячее поле (`_inner_field`)
+        self._things = None                               # этаж вещи (`adapters/thing_field`)
+        self._places = None                               # этаж места
+        self._places_proj = None
+        self._place_cur = None
+        self._place_prev = None
+        self._episode_shape = None
+        self._obj_weather = None
+        self._disc_scales = None
+        self._vigor_hist = None
+        self._motor_acts = None
+        self._motor_recent = None
+        self._pending_motor_entry = None
+        self._inner_frame = None
+        self._gaze_hold = None                            # удержание взгляда потока (`saccade.hold_gaze`)
+        self._world_appraised = None
+        self._seen_surprise_hist = None
+        self._seen_charge_hist = None
+        self._route_place_edges = None
+        self._eye_frame_memo = None
+        self._expect_snap = None
+        self._engine_phase_table = None                   # гул мотора по скорости (`_engine_table`)
+        self._drive_run = None                            # живой прогон мира (`routes/sensors`)
+        self._listen_turn = None                          # ход слушания (`process/listen_reply`)
+        self._thought_trail: list = []                    # последние осевшие итоги
+        self._settled_last_itog = None
+        self._pe_last_ts: dict = {}                       # последняя ошибка предсказания по источнику
         # присутствие собеседника — что чат и слух знают о том, кто рядом
         self._last_user_activity_ts: float = 0.0
         self._user_present_window_seconds: float = 90.0
@@ -66,39 +90,23 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self.radio_station: "str | None" = None
         self._radio_feed = None
         self._ignition_ts: float = -float("inf")
-        # ожидание входа — медленная «погода» и быстрый «текущий тред» (runtime_sensors)
-        self._input_expectation = None
+        # вход как речь (process/chat): сюрприз — причинная ошибка ядра, новизна — незнакомые слова
         self._last_input_surprise: dict | None = None
-        self._input_expectation_alpha: float = 0.9
-        self._novelty_mean: float = 1.0
-        self._surprise_mean: "float | None" = None
-        self._surprise_m2: float = 0.0
-        self._chip_n: int = 0
-        self._context_expectation = None
-        self._context_expectation_alpha: float = 0.5
-        self.s2_teaches: bool = False
+        self._last_heard: "tuple[str, Any] | None" = None  # последнее слово и его фазы — поле продолжает его само
+        self._self_recognition_hist: list[float] = []
         # чей голос — профили людей по тембру (core/voice_identity)
         self._identity_profiles: list[dict] = []
         self._active_profile: int | None = None
         self._identity_unfam_alpha: float = 0.5
         self._voice_unfamiliarity: float = 0.0
         self._last_voice_identity: dict | None = None
-        self._hearing = None
+        from process.hearing import LearnedHearing
+        self._hearing = LearnedHearing(self)              # ухо есть с рождения: текст читается им, рот учит его
         self._speaking_until: float = 0.0
         self._own_voice_sig = None
         self._own_voice_n: float = 0.0
         self._voice_familiar_threshold: float = 0.15
         self._voice_stranger_threshold: float = 0.30
-        # семантический эмбеддер: LM Studio (api) или локальный sentence-transformer
-        if os.environ.get("BADDLE_TEXT_ENCODER", "").strip().lower() == "api":
-            from adapters.text import APIEmbedder
-            self.text_encoder = APIEmbedder(
-                api_url=os.environ.get("BADDLE_LLM_URL", "http://localhost:1234"),
-                model=os.environ.get("BADDLE_EMBED_MODEL", ""),
-                api_key=os.environ.get("BADDLE_LLM_API_KEY", ""),
-            )
-        else:
-            self.text_encoder = TextEncoder()
         self.llm_gateway = LLMGateway(llm_config or _default_llm_config())
         if llm_config is None:
             self._apply_runtime_config_file()
@@ -156,9 +164,6 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._prev_crash_kinds: int = 0
         self._route_step_n: int = 0
         self._place_run: float = 0.0
-        self._causal_pe_n: int = 0
-        self._causal_pe_mean: float = 0.0
-        self._causal_pe_m2: float = 0.0
         # кора: одно поле для слуха, смысла, тела, веры, акта и вестибуляра
         self._cortical_channels: _np.ndarray = _np.zeros(self.substrate.cortical_resonator.n_channels)
         self._cortical_gain: _np.ndarray = _np.ones(self.substrate.cortical_resonator.n_channels)
@@ -167,22 +172,16 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._saccading: bool = False
         self._relay_attention: dict = {}
         self._relay_pe_max: dict = {}
-        from adapters.phase_text_phonemic import PhoneticTextAdapter, PHONEMIC_DIM
-        from adapters.phase_cochlear import CochlearPhaseAdapter
+        from adapters.phase_cochlear import PHONEMIC_DIM
         from adapters.phase_belief import BELIEF_DIM
-        from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
         from adapters.vestibular import VESTIBULAR_DIM
         from adapters.phase_motor import MotorPhaseAdapter, MOTOR_DIM
-        self._cortical_text_adapter = PhoneticTextAdapter(n_channels=PHONEMIC_DIM)     # ФОРМА «как звучит»
-        self._cortical_semantic_adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM, projection_seed=42)  # СМЫСЛ
-        self._cortical_audio_adapter = CochlearPhaseAdapter(n_channels=PHONEMIC_DIM)
+        self._cortical_audio_adapter = self._hearing._adapter           # одна улитка: ухо, кора, голос
         self._cortical_motor_adapter = MotorPhaseAdapter()
-        _sem_end = PHONEMIC_DIM + TEXT_PHASE_DIM
-        _bel_end = _sem_end + 3 + BELIEF_DIM
-        self.CORTICAL_PHONEMIC_SLOTS = (0, PHONEMIC_DIM)
-        self.CORTICAL_SEMANTIC_SLOTS = (PHONEMIC_DIM, _sem_end)
-        self.CORTICAL_BODY_SLOTS = (_sem_end, _sem_end + 3)
-        self.CORTICAL_BELIEF_SLOTS = (_sem_end + 3, _bel_end)
+        _bel_end = PHONEMIC_DIM + 3 + BELIEF_DIM
+        self.CORTICAL_PHONEMIC_SLOTS = (0, PHONEMIC_DIM)                # как звучит (ухо, рот-внутри, свой мотор)
+        self.CORTICAL_BODY_SLOTS = (PHONEMIC_DIM, PHONEMIC_DIM + 3)
+        self.CORTICAL_BELIEF_SLOTS = (PHONEMIC_DIM + 3, _bel_end)       # что держит поле — и есть смысл
         self.CORTICAL_MOTOR_SLOTS = (_bel_end, _bel_end + MOTOR_DIM)
         _mot_end = _bel_end + MOTOR_DIM
         self.CORTICAL_VESTIBULAR_SLOTS = (_mot_end, _mot_end + VESTIBULAR_DIM)
@@ -273,7 +272,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
             # одно поле: насколько мысль держит ум сейчас — восприятие и мысль соперничают
             from core.projections import _named_state_memberships as _nsm
             _flow = float(_nsm(self.loop.state).get("flow", 0.0))
-            _bc.accrete_window([], fray=1.0, decay=0.85 + 0.15 * _flow, capacity=0, chunk_min=3,
+            _bc.accrete_window([], fray=1.0, decay=0.85 + 0.15 * _flow, capacity=0, chunk_min=0,
                                charge=1.0 if self._frame_memorable else 0.0)
             self.substrate.cortical_resonator.step(
                 self._cortical_channels, self._cortical_gain * self._channel_precision)
@@ -313,21 +312,14 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
                 if (evt.kind == "dissonance"
                         and (self.loop.ts - self._last_wave_probe_ts >= self.wave_probe_cooldown_seconds)):
                     try:
-                        _recent = [nd for nd in self.graph.committed_nodes()
-                                   if nd.embedding and nd.type in ("user_message", "book_text")]
-                        if _recent:
-                            from process.chat import load_belief_window
-                            _emb = _np.asarray(_recent[-1].embedding, dtype=float)
-                            load_belief_window(self, _emb)
-                            if _bc.n_nodes >= 2:
-                                comp = _bc.causal_completion_embed(_emb)
-                                if comp.get("cause"):
-                                    cnode = self.graph.get_node(int(comp["cause"][0]))
-                                    if cnode is not None:
-                                        self._ingest_node_to_wave(int(cnode.id), source="causal_resolve")
-                                        self._emit_event("causal_resolve", {
-                                            "cause_node_id": int(cnode.id), "trigger": "dissonance"})
-                                        self._last_wave_probe_ts = self.loop.ts
+                        if self._last_heard is not None and _bc.n_nodes >= 2:
+                            from process.chat import word_of
+                            comp = _bc.causal_completion(self._last_heard[1])
+                            if comp.get("cause"):
+                                self._emit_event("causal_resolve", {
+                                    "word": self._last_heard[0], "cause": word_of(comp["cause"][0]),
+                                    "trigger": "dissonance"})
+                                self._last_wave_probe_ts = self.loop.ts
                     except Exception:
                         swallowed()
 
@@ -367,9 +359,8 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
             if _settled:
                 self._emit_event("settled", _settled)
                 if _settled.get("itog"):
-                    _tr = getattr(self, "_thought_trail", None) or []
-                    _tr.append({"itog": list(_settled["itog"])[:5], "t": int(self.loop.tick_count)})
-                    self._thought_trail = _tr[-6:]
+                    self._thought_trail.append({"itog": list(_settled["itog"])[:5], "t": int(self.loop.tick_count)})
+                    self._thought_trail = self._thought_trail[-6:]
                 self._voice_async(lambda: self._on_settle_voice(_settled))
 
             from process.listen_reply import maybe_listen_reply
@@ -422,50 +413,26 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         """Круг разговора (`process.chat.execute`). Возвращает (ответ, снимок, id узла ответа,
         строки резонанса, элементы резонанса)."""
         from process.chat import execute
-        if text:
-            self._absorb_input_surprise(text)
-            import numpy as _np
-            tp = _np.asarray(self._dialog_resonance_adapter().encode(text, self.text_encoder),
-                             dtype=float) % (2 * _np.pi)
-            ev_val, ev_int = self._evoked_affect(tp)
-            if ev_int > 0.0:
-                self.loop._pending_felt_valence = float(ev_val)
-                from core.appraisal import arousal_offsets
-                ne, ach = arousal_offsets(ev_int)
-                self.loop.state.chem[2] = float(_np.clip(self.loop.state.chem[2] + ne, 0.05, 1.45))
-                self.loop.state.chem[3] = float(_np.clip(self.loop.state.chem[3] + ach, 0.05, 1.45))
-        result = execute(self, text, session_id=session_id, prev_session_indices=prev_session_indices,
-                         history_override=history_override, focus_thread=focus_thread)
-        response_text = result[0]
-        if isinstance(response_text, str) and response_text:
-            self._absorb_own_utterance(response_text)
-        return result
+        return execute(self, text, session_id=session_id, prev_session_indices=prev_session_indices,
+                       history_override=history_override, focus_thread=focus_thread)
 
-    def _dialog_resonance_adapter(self):
-        """Один адаптер (64 фазы) на оба конца петли разговора: свой прошлый ответ и нынешний вход."""
-        adapter = getattr(self, "_resonance_text_adapter", None)
-        if adapter is None:
-            from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
-            adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM, projection_seed=42)
-            self._resonance_text_adapter = adapter
-        return adapter
+    def _record_turn(self, role: str, text: str, via: str = "") -> int:
+        """Реплика в ленту разговора (в бандле). Возвращает её индекс — ручку карточки и сеанса."""
+        import time as _t
+        self._chat_turns.append({"role": str(role), "text": str(text or "")[:4000], "ts": float(_t.time()),
+                                 "via": str(via or "")})
+        return len(self._chat_turns) - 1
 
-    def _compute_dialog_rpe(self, current_text: str) -> "float | None":
-        """Близость входа к своему прошлому ответу ∈ [0, 1]; None без предсказания или при устаревшем."""
+    def _compute_dialog_rpe(self, query_code) -> "float | None":
+        """Близость кода входа к коду своего прошлого ответа ∈ [0, 1]; None без предсказания или при устаревшем."""
         import numpy as _np
         import time as _t
         from core.phase_memory import phase_proximity
-        if self._last_response_phases is None:
+        if self._last_response_phases is None or query_code is None:
             return None
         if _t.time() - float(self._last_response_ts) > float(self._dialog_rpe_max_age_s):
             return None
-        if not (current_text and current_text.strip()):
-            return None
-        try:
-            cur = _np.asarray(self._dialog_resonance_adapter().encode(current_text, self.text_encoder),
-                              dtype=float) % (2 * _np.pi)
-        except Exception:
-            return None
+        cur = _np.asarray(query_code, dtype=float) % (2 * _np.pi)
         if cur.shape != self._last_response_phases.shape:
             return None
         return float((phase_proximity(cur, self._last_response_phases) + 1.0) / 2.0)
@@ -486,8 +453,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
                 swallowed()
         self.substrate.locus_coeruleus.trigger(chem, abs(delta), gain=self.dialog_rpe_ne_gain,
                                                source="dialog", ts=self.loop.ts)
-        prox_ctx = (self._last_input_surprise or {}).get("prox_context")
-        agency_delta = (max(float(rpe), (float(prox_ctx) + 1.0) / 2.0) - 0.5) if prox_ctx is not None else delta
+        agency_delta = delta
         self.loop._pending_felt_agency = agency_delta
         if agency_delta <= -0.05:
             from core.state_vector import CHEM_AXES
@@ -509,9 +475,10 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
             self._last_chain_snap_refs = []
             self._last_response_ts = -float("inf")
             return
+        from process.chat import text_code
         try:
-            ph = self._dialog_resonance_adapter().encode(text, self.text_encoder)
-            self._last_response_phases = _np.asarray(ph, dtype=float) % (2 * _np.pi)
+            ph = text_code(self, text)                   # свой ответ слышу: ухо учит его слова, ядро не трогается
+            self._last_response_phases = None if ph is None else _np.asarray(ph, dtype=float) % (2 * _np.pi)
         except Exception:
             self._last_response_phases = None
         self._last_chain_snap_refs = list(chain_snap_refs or [])
@@ -519,7 +486,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
 
     def _llm_active(self) -> bool:
         """Есть ли рот: локальный сервер без ключа или удалённый с ключом."""
-        cfg = getattr(self.llm_gateway, "config", None)
+        cfg = self.llm_gateway.config
         url = getattr(cfg, "api_url", "") if cfg is not None else ""
         if not url:
             return False
@@ -531,16 +498,6 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         """Один рот: пока голос производится, второй не начинается."""
         t = self._voice_thread
         return t is not None and t.is_alive()
-
-    def _ingest_node_to_wave(self, nid: int, source: str) -> None:
-        """Текст узла графа входит в гиппокамп своим следом (как реплика)."""
-        try:
-            node = self.graph.get_node(int(nid))
-            if node is not None and getattr(node, "text", None):
-                from process.chat import ingest_text_to_wave
-                ingest_text_to_wave(self, str(node.text), source=source)
-        except Exception:
-            swallowed()
 
     # ── осевшая мысль → слово ─────────────────────────────────────────────────────────
 
@@ -558,21 +515,15 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         return out
 
     def _readable_itog(self, decode) -> list:
-        """Понятия осевшего портрета словами: именованный чанк — своим словом, конкрет — текстом узла."""
+        """Понятия осевшего портрета словами: именованный чанк — своим словом, конкрет — своим словом."""
+        from process.chat import word_of
         concepts, seen = [], set()
         bc = self.substrate.belief_core
         keys = list(decode.keys()) if isinstance(decode, dict) else list(decode)
         for key in keys:
             for m in self._expand_keys(key):
                 nm = bc.chunk_name(m)
-                if nm:
-                    w = nm.strip()[:50]
-                else:
-                    try:
-                        node = self.graph.get_node(int(m))
-                        w = (getattr(node, "text", "") or "").strip()[:50]
-                    except Exception:
-                        w = ""
+                w = (nm.strip() if nm else word_of(m))[:50]
                 if w and w.lower() not in seen:
                     seen.add(w.lower())
                     concepts.append(w)
@@ -586,7 +537,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         событие один раз. Возвращает ИТОГ на фронте оседания, иначе None."""
         import numpy as _np
         cr = self.substrate.cortical_resonator
-        if getattr(cr, "last_velocity", None) is None:
+        if cr.last_velocity is None:
             return None
         raw = float(_np.mean(_np.abs(cr.last_velocity - cr.intrinsic_velocity)))
         sm = self._coupling_smooth
@@ -623,7 +574,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
                     hp = bc.held_portrait()
                     if hp:
                         itog = self._readable_itog(hp[2])
-                        if itog and tuple(itog) == getattr(self, "_settled_last_itog", None):
+                        if itog and tuple(itog) == self._settled_last_itog:
                             return None
                         self._settled_last_itog = tuple(itog)
                 except Exception:
@@ -662,22 +613,16 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
                   "не объясняй, не перечисляй, без кавычек.")
         try:
             text = self.llm_gateway.chat(prompt, self.substrate, self.loop.state,
-                                         graph=None, text_encoder=None, rag_top_k=0, runtime=self).strip()
+                                         runtime=self, lang="ru").strip()
         except Exception:
             return
         if not text:
             return
-        mid = None
+        mid = self._record_turn("baddle", text[:300], via="settled_thought")
+        self._emit_event("thought", {"text": text[:400], "itog": itog[:6], "node_id": int(mid)})
         try:
-            mid = self.graph.add_node(text[:300], node_type="baddle_response", topic="chat",
-                                      extras={"via": "settled_thought"})
-        except Exception:
-            swallowed()
-        self._emit_event("thought", {"text": text[:400], "itog": itog[:6],
-                                      "node_id": int(mid) if mid is not None else None})
-        try:
-            from process.chat import ingest_text_to_wave
-            ingest_text_to_wave(self, text, source="settled_thought")
+            from process.chat import read_into_field
+            read_into_field(self, text, source="settled_thought", tick=False)   # своя мысль входит в поле — «сам додумался»
         except Exception:
             swallowed()
 
@@ -686,7 +631,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         (`name_gate`) только если слово резонирует с чанком выше случайного."""
         import numpy as _np
         bc = self.substrate.belief_core
-        if not getattr(bc, "_durable_chunks", None):
+        if not bc._durable_chunks:
             return
         held = set(bc.held_keys())
         cands = [k for k in bc._durable_chunks
@@ -704,22 +649,16 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
                   "Только само слово — без кавычек, без пояснений.")
         try:
             raw = self.llm_gateway.chat(prompt, self.substrate, self.loop.state,
-                                        graph=None, text_encoder=None, rag_top_k=0, runtime=self).strip()
+                                        runtime=self, lang="ru").strip()
         except Exception:
             return
         name = (raw.split()[0].strip(".,!?;:«»\"'()[]").lower() if raw else "")
         if not name or len(name) > 40:
             return
-        try:
-            nph = bc._project(_np.asarray(self.text_encoder.encode(name), dtype=float))
-        except Exception:
+        nph = self._word_phases(name)                            # имя — звук в своём голосе: рот учит ухо
+        if nph is None:
             return
         if bc.name_chunk(key, name, nph):
-            try:
-                self.graph.add_node(name, node_type="chunk_name", topic="abstraction",
-                                    extras={"names_chunk": str(key), "members": members[:6]})
-            except Exception:
-                swallowed()
             self._emit_event("chunk_named", {"name": name, "members": members[:6], "chunk": str(key)})
 
     # ── события наружу ────────────────────────────────────────────────────────────────
@@ -749,9 +688,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
             return
         import time as _t
         now = _t.time()
-        last = getattr(self, "_pe_last_ts", None)
-        if last is None:
-            last = self._pe_last_ts = {}
+        last = self._pe_last_ts
         if now - last.get(source, 0.0) < 0.4:
             return
         last[source] = now
@@ -786,32 +723,9 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         except Exception:
             return 1.0
 
-    def _current_phase_signature(self) -> "np.ndarray":
-        """Прожитый момент как фазы (тело ⊕ аффект) — адрес для памяти и штампов узлов."""
-        return self._state_phase_signature()
-
     def _current_sync_regime(self) -> str:
         from core.projections import sync_regime as _sync_regime_proj
         return _sync_regime_proj(self.loop.state)
-
-    def _embed_node_text(self, text: str) -> list[float] | None:
-        try:
-            return self.text_encoder.encode(text).tolist()
-        except Exception:
-            return None
-
-    def _stamp_substrate_context(self) -> dict:
-        """Штамп субстрата на каждый новый узел графа: время, режим, здоровье, фазы момента."""
-        out: dict = {
-            "phases_ts": float(self.loop.ts),
-            "sync_regime": str(self._current_sync_regime()),
-            "pattern_health": float(self._current_pattern_health()),
-        }
-        import numpy as _np
-        arr = _np.asarray(self._current_phase_signature(), dtype=float)
-        if arr.size > 0:
-            out["phases_at_creation"] = [float(v) for v in arr]
-        return out
 
     def state_snapshot(self) -> dict[str, Any]:
         from process.state_snapshot import snapshot

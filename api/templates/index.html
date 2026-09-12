@@ -160,9 +160,8 @@
             <button type="button" class="data-chip" data-view="recall" title="волновой recall — что субстрат запомнил из увиденного">о чём думает</button>
           </nav>
           <div class="data-view" data-view="recall" hidden>
-            <div id="cam-recall" class="drive-canvas-box drive-recall"><span class="muted">пока пусто</span></div>
-            <div id="cam-recall-meta" style="margin-top:7px;"><span class="muted">субстрат запомнит, что увидит</span></div>
-            <label class="drive-chk" style="margin-top:9px;" title="строить волновой образ recall (дорого — снижает fps)"><input type="checkbox" id="sim-recall"> строить образ (дорого)</label>
+            <div id="cam-recall" class="drive-canvas-box drive-recall"><img id="cam-field" alt="" style="width:100%;display:block"></div>
+            <div id="cam-recall-meta" style="margin-top:7px;"><span class="muted">кадр · глаз · ждало · необъяснённое — стоячее поле глаза, нарисованное его же ядрами</span></div>
           </div>
         </div>
 
@@ -187,7 +186,7 @@
     <section class="tab-content" data-tab="settings" hidden>
       <div class="settings-launcher">
         <button class="settings-launch-btn" type="button" data-settings-open="settings-llm-modal">
-          <span class="sl-icon">⚙</span><span class="sl-text">Рот и эмбеддер</span><span class="muted sl-sub">URL · ключ · модель · embedding</span>
+          <span class="sl-icon">⚙</span><span class="sl-text">Рот</span><span class="muted sl-sub">URL · ключ · модель</span>
         </button>
         <button class="settings-launch-btn" type="button" data-settings-open="settings-audio-modal">
           <span class="sl-icon">🔊</span><span class="sl-text">Голос и слух</span><span class="muted sl-sub">звук · микрофон</span>
@@ -219,19 +218,6 @@
               <label>Model
                 <select id="cfg-model-select"><option value="">— select after load —</option></select>
               </label>
-            </div>
-          </div>
-          <div class="settings-section">
-            <h3>Embedding</h3>
-            <div class="settings-grid">
-              <div class="load-row">
-                <button id="cfg-load-embed" class="load-btn" type="button">Load presets</button>
-                <span id="cfg-load-embed-status" class="muted"></span>
-              </div>
-              <label>Model
-                <select id="cfg-embed-select"><option value="">— select after load —</option></select>
-              </label>
-              <p class="hint muted">sentence-transformers preset. Changing reloads encoder (≥10s download если новая модель).</p>
             </div>
           </div>
           <div class="settings-row">

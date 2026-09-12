@@ -48,7 +48,7 @@ class AffectMixin:
         """The substrate's felt MOMENT as snapshot context — chem + valence +
         state_phases («как/когда я это пережил»). Bound to a phase_memory snap so
         recall can tell a LIVED/felt trace from decontextualised info. ONE stamp,
-        shared by chat ingest (process.chat.ingest_text_to_wave) and book ingest —
+        shared by every reading (process.chat.read_into_field) — chat and book alike —
         both mark the moment identically. Empty dict on failure (snap still stores)."""
         try:
             st = self.loop.state
@@ -73,8 +73,8 @@ class AffectMixin:
         a substrate with no charged memories stays flat (can't feel what it never felt)."""
         import numpy as _np
         from core.phase_memory import circular_similarity
-        mem = getattr(self.substrate, "phase_memory", None)
-        if mem is None or len(mem) < 1:
+        mem = self.substrate.phase_memory
+        if len(mem) < 1:
             return 0.0, 0.0
         tp = _np.asarray(text_phases, dtype=float)
         sims: list[float] = []

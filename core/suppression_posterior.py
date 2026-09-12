@@ -382,11 +382,6 @@ class SuppressionPosterior:
         position, не Bayesian mean parameter)."""
         return self._prior_centre
 
-    def is_confident(self, threshold: float = 0.1) -> bool:
-        """CI узкий enough для personal-aware decisions? Compat
-        с BaddleAxisPosterior."""
-        return self.safe_ci_width() < threshold
-
     def safe_ci_width(
         self, k: float = 2.0, clt_min_evidence: int = 30,
     ) -> float:

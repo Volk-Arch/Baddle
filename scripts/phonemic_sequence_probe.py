@@ -44,8 +44,11 @@ def main() -> None:
         SOUND_N_FRAMES, CochlearPhaseAdapter, cochlear_proximity,
         cochlear_sequence_proximity,
     )
-    from adapters.phase_text_phonemic import PHONEMIC_DIM
-    from core.phoneme_synthesizer import text_to_audio
+    from adapters.phase_cochlear import PHONEMIC_DIM
+    from process.piper_voice import synthesize as _say
+
+    def text_to_audio(text):
+        return _say(text)[1]
 
     checks: list[bool] = []
     coch = CochlearPhaseAdapter(n_channels=PHONEMIC_DIM)

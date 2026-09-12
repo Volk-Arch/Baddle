@@ -115,7 +115,7 @@ def main() -> None:
     # ⚠ Строка держит границу от размывания: расширить фильтр на `kind == "sentence"` — соблазн.
     # ⚠ ПОДСУДИМОГО ЗАВОДИМ САМИ: без текстового снимка со звуком гейт напечатал бы «0 из 0» —
     # пустой тракт читается как здоровье. Кладём ровно то, что делает `ingest_book` после 08-11.
-    _coch = rt._cortical_text_adapter.encode("проверочная фраза со звуком")
+    _coch = rt.hearing.sound("звуком")
     rt.substrate.phase_memory.add(
         np.asarray(rt.substrate.phase_memory._snapshots[0].phases, dtype=float),
         ts=float(rt.loop.ts) + 1.0, merge=False,

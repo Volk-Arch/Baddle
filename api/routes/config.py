@@ -1,9 +1,8 @@
-"""config routes — рот (LLM) и эмбеддер, имя субстрата."""
+"""config routes — рот (LLM) и имя субстрата."""
 from __future__ import annotations
 
 from flask import Blueprint, jsonify, request
 
-from adapters.text import APIEmbedder
 from .._core import get_runtime
 from utils.swallow import swallowed
 
@@ -51,27 +50,6 @@ def api_llm_models():
     return jsonify({"ok": True, "models": models})
 
 
-EMBEDDING_PRESETS = [
-    "all-MiniLM-L6-v2", "all-mpnet-base-v2", "paraphrase-multilingual-MiniLM-L12-v2",
-    "paraphrase-multilingual-mpnet-base-v2", "intfloat/multilingual-e5-small",
-    "intfloat/multilingual-e5-base", "BAAI/bge-small-en-v1.5", "BAAI/bge-m3",
-]
-
-
-@bp.route("/api/embedding/models", methods=["GET"])
-def api_embedding_models():
-    models = list(EMBEDDING_PRESETS)
-    try:
-        cfg = get_runtime().llm_gateway.config
-        live, _err = _openai_models(cfg.api_url, cfg.api_key)
-        for m in live:
-            if "embed" in m.lower() and m not in models:
-                models.append(m)
-    except Exception:
-        swallowed()
-    return jsonify({"ok": True, "models": models})
-
-
 @bp.route("/api/config", methods=["GET", "POST"])
 def api_config():
     rt = get_runtime()
@@ -81,9 +59,6 @@ def api_config():
             rt.llm_gateway.config.api_url = str(data["api_url"])
         if "api_key" in data:
             rt.llm_gateway.config.api_key = str(data["api_key"])
-        if ("api_url" in data or "api_key" in data) and isinstance(rt.text_encoder, APIEmbedder):
-            rt.text_encoder.api_url = rt.llm_gateway.config.api_url.rstrip("/")
-            rt.text_encoder.api_key = rt.llm_gateway.config.api_key
         if data.get("model"):
             rt.llm_gateway.config.model = str(data["model"])
         if "max_tokens" in data:
@@ -91,15 +66,6 @@ def api_config():
                 rt.llm_gateway.config.max_tokens = max(256, min(32000, int(data["max_tokens"])))
             except (TypeError, ValueError):
                 swallowed()
-        if "embedding_model" in data:
-            new_model = str(data["embedding_model"]).strip()
-            if new_model and new_model != rt.text_encoder.model_name:
-                if new_model in EMBEDDING_PRESETS:
-                    from adapters.text import TextEncoder
-                    rt.text_encoder = TextEncoder(model_name=new_model)
-                else:
-                    rt.text_encoder = APIEmbedder(api_url=rt.llm_gateway.config.api_url, model=new_model,
-                                                  api_key=rt.llm_gateway.config.api_key)
         if "name" in data and str(data.get("name") or "").strip():
             rt.substrate.name = str(data["name"]).strip()[:40]
         if "self_concept" in data and str(data.get("self_concept") or "").strip():
@@ -108,13 +74,13 @@ def api_config():
             rt.persist_runtime_config()
         except Exception:
             swallowed()
+    from process import piper_voice
     return jsonify({
         "api_url": rt.llm_gateway.config.api_url,
         "api_key_set": bool(rt.llm_gateway.config.api_key),
         "model": rt.llm_gateway.config.model,
         "max_tokens": int(rt.llm_gateway.config.max_tokens),
-        "embedding_model": rt.text_encoder.model_name,
-        "embedding_backend": "api" if isinstance(rt.text_encoder, APIEmbedder) else "st",
+        "voice": piper_voice.voice_name() if piper_voice.available() else "",
         "name": str(rt.substrate.name),
         "self_concept": str(rt.substrate.self_concept),
     })

@@ -133,7 +133,7 @@ class MainLoop:
         # acts; drift_aux relaxes back to the felt baseline the moment it lifts. Oживляет the dormant
         # bias_force channel — no new machinery, a missing driver. Written live each drive frame; here
         # it decays so it fades when no force feeds it (a stopped drive doesn't leave the tone pinned).
-        srcs = getattr(self, "_disc_sources", None)
+        srcs = self._disc_sources
         disc = max(srcs.values()) if srcs else 0.0             # loudest grain = how the body feels now
         # ⊗ Здесь публиковался `self._discomfort`, и комментарий выше звал его «the read scalar» —
         # а не читал его НИКТО. Всю работу делает локальная `disc` строками ниже (подъём → NE,
