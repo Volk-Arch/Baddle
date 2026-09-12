@@ -26,7 +26,7 @@ from core.soul import Substrate
 from memory.graph import ActionGraph
 from process.llm_gateway import LLMConfig, LLMGateway
 
-from .runtime_sensors import SensorsMixin
+from .runtime_sensors import SensorsMixin, _TAU_ACT_PRIOR
 from .runtime_affect import AffectMixin
 from .runtime_persistence import PersistenceMixin
 from .persistence_io import default_data_path
@@ -51,11 +51,10 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
     def __init__(
         self,
         llm_config: LLMConfig | None = None,
-        subtractive_cortex: bool = True,
         data_path: str | Path | None = None,
         auto_load: bool = False,
     ):
-        self.substrate = Substrate.fresh(subtractive_cortex=subtractive_cortex, sync_time_to_now=True)
+        self.substrate = Substrate.fresh(sync_time_to_now=True)
         self.graph = ActionGraph()
         self.graph.phase_stamper = self._stamp_substrate_context
         self.graph.embedder = self._embed_node_text
@@ -128,6 +127,38 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._active_sessions: dict[str, list[int]] = {}
         self._tick_history: deque[dict] = deque(maxlen=200)
         self._voice_thread = None
+        # осевшая мысль — движение резонатора над покоем (`_detect_settling`)
+        self._coupling_smooth: "float | None" = None
+        self._coupling_baseline: "float | None" = None
+        self._coupling_spread: float = 0.0
+        self._coupling_armed: bool = False
+        self._settle_cooldown: int = 0
+        self._frame_memorable: bool = False               # событие мира на этом кадре (`_world_step`)
+        self._video_stream = None                         # живой поток кадров — рождается первым кадром (`_stream`)
+        self._lag_prev_spd: "float | None" = None
+        # мозжечок и руль (`_sense_body_lag` · `_motor_emit`): модель своего руля учится из актов
+        self._lag_cmd: deque = deque(maxlen=256)          # (t, steer) — команды на своём такте
+        self._lag_obs: deque = deque(maxlen=64)           # (t, ego_dx) — по одной на толстую публикацию
+        self._lag_seq: int = 0
+        self._lag_n: int = 0
+        self._lag_mean: float = 0.0
+        self._lag_resid: deque = deque(maxlen=12)
+        self._lag_clock: float = 0.0
+        self._tau_act: float = _TAU_ACT_PRIOR             # упреждение — тождество до прожитого свидетельства
+        self._gain_n: int = 0
+        self._gain_mean: float = 0.0
+        self._body_cmd_n: int = 0
+        self._body_cmd_mean: float = 0.0
+        self._body_err_n: int = 0
+        self._body_err_mean: float = 0.0
+        self._motor_steer: float = 0.0
+        self._motor_throttle: float = 0.3
+        self._prev_crash_kinds: int = 0
+        self._route_step_n: int = 0
+        self._place_run: float = 0.0
+        self._causal_pe_n: int = 0
+        self._causal_pe_mean: float = 0.0
+        self._causal_pe_m2: float = 0.0
         # кора: одно поле для слуха, смысла, тела, веры, акта и вестибуляра
         self._cortical_channels: _np.ndarray = _np.zeros(self.substrate.cortical_resonator.n_channels)
         self._cortical_gain: _np.ndarray = _np.ones(self.substrate.cortical_resonator.n_channels)
@@ -240,13 +271,10 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
             self._channel_precision[_s:_e] = _wake * max(
                 float(self._relay_attention.get("phonemic", 1.0)), float(_ready))
             # одно поле: насколько мысль держит ум сейчас — восприятие и мысль соперничают
-            from core.belief_core import BeliefCore as _BC
             from core.projections import _named_state_memberships as _nsm
             _flow = float(_nsm(self.loop.state).get("flow", 0.0))
-            _bc.accrete_window([], fray=1.0, decay=0.85 + 0.15 * _flow, capacity=0, chunk_min=3)
-            _h = getattr(_bc, "_hold", None) or {}
-            _BC.MIND_HOLD = max(_h.values()) if _h else 0.0
-            _BC.MOMENT_CHARGE = 1.0 if getattr(self, "_frame_memorable", False) else 0.0
+            _bc.accrete_window([], fray=1.0, decay=0.85 + 0.15 * _flow, capacity=0, chunk_min=3,
+                               charge=1.0 if self._frame_memorable else 0.0)
             self.substrate.cortical_resonator.step(
                 self._cortical_channels, self._cortical_gain * self._channel_precision)
             result = self.loop.tick(dt=self.tick_interval_seconds)
@@ -453,7 +481,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         chem[1] = max(0.05, min(1.45, float(chem[1]) + self.dialog_rpe_5ht_gain * delta))
         for snap in list(self._last_chain_snap_refs):
             try:
-                snap.weight = max(0.0, float(getattr(snap, "weight", 1.0)) + self.dialog_rpe_ltp_gain * delta)
+                snap.weight = max(0.0, float(snap.weight) + self.dialog_rpe_ltp_gain * delta)
             except Exception:
                 swallowed()
         self.substrate.locus_coeruleus.trigger(chem, abs(delta), gain=self.dialog_rpe_ne_gain,
@@ -561,21 +589,21 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         if getattr(cr, "last_velocity", None) is None:
             return None
         raw = float(_np.mean(_np.abs(cr.last_velocity - cr.intrinsic_velocity)))
-        sm = getattr(self, "_coupling_smooth", None)
+        sm = self._coupling_smooth
         coupling = raw if sm is None else 0.75 * sm + 0.25 * raw
         self._coupling_smooth = coupling
-        b = getattr(self, "_coupling_baseline", None)
+        b = self._coupling_baseline
         if b is None:
             self._coupling_baseline = coupling
             self._coupling_spread = 0.0
             self._coupling_armed = False
             self._settle_cooldown = 0
             return None
-        cd = getattr(self, "_settle_cooldown", 0)
+        cd = self._settle_cooldown
         if cd > 0:
             self._settle_cooldown = cd - 1
-        armed = getattr(self, "_coupling_armed", False)
-        sp = getattr(self, "_coupling_spread", 0.0)
+        armed = self._coupling_armed
+        sp = self._coupling_spread
         if coupling > b + 1.5 * sp:
             if cd <= 0:
                 self._coupling_armed = True

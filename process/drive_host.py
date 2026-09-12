@@ -475,12 +475,12 @@ def _meta_from(world, sim_time: float) -> "np.ndarray":
     m[S_HORIZON] = float(_hf); m[S_HEADING] = float(_xf)
     # ⊙ ПРОЖИТАЯ ПЕРЕГРУЗКА — факт ТЕЛА, и она едет тем же кадром, что и картинка, иначе разъедется
     # с ней ровно как разъезжалась поза глаза до 08-14.
-    m[S_G_LAT] = float(getattr(world, "g_lat", 0.0))
-    m[S_G_LON] = float(getattr(world, "g_lon", 0.0))
-    m[S_YAW] = float(getattr(world, "yaw_rate", 0.0))
+    m[S_G_LAT] = float(world.g_lat)
+    m[S_G_LON] = float(world.g_lon)
+    m[S_YAW] = float(world.yaw_rate)
     _sp = getattr(world, "seat_pitch", None)
     m[S_PITCH] = float(_sp() if callable(_sp) else (_sp or 0.0))
-    m[S_ROLL] = float(getattr(world, "roll", 0.0) or 0.0)
-    m[S_EYE_H] = float(getattr(world, "eye_h", 0.0) or 0.0)
+    m[S_ROLL] = 0.0                                   # датчика крена у тела нет — слот честно пуст
+    m[S_EYE_H] = float(world.eye_h)
     return m
 

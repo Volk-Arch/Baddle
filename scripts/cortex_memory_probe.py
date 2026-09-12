@@ -249,7 +249,6 @@ def _reset_cortex(rt: Runtime) -> None:
     from core.cortical_resonator import CorticalResonator
     rt.substrate.cortical_resonator = CorticalResonator(
         seed=int(np.random.default_rng().integers(0, 1e9)),
-        subtractive=rt.substrate.cortical_resonator.subtractive,
     )
 
 

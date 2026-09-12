@@ -214,10 +214,8 @@ class PhaseMemory:
         # snapshots, and half an hour of driving wrote 911 of them (9 MB of a 40 MB bundle) while the
         # item counter read 2 274 of 400 000. In that currency the cap can never engage: the eviction
         # priority below has never once run.
-        max_values: int = 3_200_000,
         merge_threshold: float = 0.85,
     ):
-        self.max_values = int(max_values)
         self.merge_threshold = float(merge_threshold)
         self._snapshots: list[PhaseSnapshot] = []
         self._groups: "dict | None" = None      # phase shape → snapshots of that shape (see _shape_group)
@@ -323,7 +321,6 @@ class PhaseMemory:
         self._track(snap)
         self._n_values += int(snap.phases.size)
         self._n_values_len = len(self._snapshots)
-        self._evict_to_budget()
 
     def _values(self) -> int:
         """Σ phase values held. Self-healing exactly like `_shape_group`: `clear`, `from_dict` or any
@@ -333,47 +330,6 @@ class PhaseMemory:
             self._n_values = sum(int(s.phases.size) for s in self._snapshots)
             self._n_values_len = len(self._snapshots)
         return self._n_values
-
-    def _evict_to_budget(self) -> None:
-        """Release until the store fits its VALUE budget.
-
-        Priority unchanged:
-          (1) consolidated snaps first (replay_count ≥ threshold) — content transferred к semantic
-              graph already, hippocampus releases по biology. Among consolidated → oldest first
-              (longest-released).
-          (2) else lowest-weight; ties → oldest. Same as pre-consolidation behaviour for snaps that
-              haven't reached the graph yet.
-        What changed is only the arithmetic: an arriving 512-d episode displaces as much as it
-        actually costs rather than exactly one neighbour, so a heavy modality can no longer quietly
-        outgrow a store that a light one is still being measured by.
-        ⊙ One O(len) victim scan per release, as before. A big item landing among small ones can
-        release several — the scan repeats then, which is the price of never dropping more than the
-        overflow.
-        """
-        while self._values() > self.max_values and len(self._snapshots) > 1:
-            consolidated_idxs = [
-                i for i, s in enumerate(self._snapshots)
-                if int(s.context.get("replay_count", 0))
-                >= CONSOLIDATION_REPLAY_THRESHOLD
-            ]
-            if consolidated_idxs:
-                evict_idx = min(
-                    consolidated_idxs, key=lambda i: self._snapshots[i].ts,
-                )
-            else:
-                evict_idx = 0
-                for i in range(1, len(self._snapshots)):
-                    cur = self._snapshots[i]
-                    cand = self._snapshots[evict_idx]
-                    if cur.weight < cand.weight or (
-                        cur.weight == cand.weight and cur.ts < cand.ts
-                    ):
-                        evict_idx = i
-            victim = self._snapshots[evict_idx]
-            del self._snapshots[evict_idx]
-            self._untrack(victim)
-            self._n_values -= int(victim.phases.size)
-            self._n_values_len = len(self._snapshots)
 
     def retrieve(
         self,
@@ -481,7 +437,7 @@ class PhaseMemory:
             return 0
         keep, gone = [], 0
         for s in self._snapshots:
-            s.weight = float(getattr(s, "weight", 1.0)) * float(factor)
+            s.weight = float(s.weight) * float(factor)
             if s.weight < float(floor):
                 self._untrack(s)
                 self._n_values -= int(s.phases.size)
@@ -527,7 +483,6 @@ class PhaseMemory:
 
     def to_dict(self) -> dict:
         return {
-            "max_values": self.max_values,
             "merge_threshold": self.merge_threshold,
             "snapshots": [
                 {
@@ -547,7 +502,7 @@ class PhaseMemory:
         # over-budget store isn't cut at load: the next `add` walks it down, so nothing disappears
         # merely for being opened.
         threshold = float(d.get("merge_threshold", 0.85))
-        instance = cls(max_values=int(d.get("max_values", 3_200_000)),
+        instance = cls(
                        merge_threshold=threshold)
         for s_d in d.get("snapshots", []):
             instance._snapshots.append(PhaseSnapshot(

@@ -86,7 +86,7 @@ def voice_features(adapter, wf) -> np.ndarray:
     try:
         energy = np.abs(adapter.encode_complex(wf))     # (n_channels,) band envelope
     except Exception:
-        energy = np.zeros(int(getattr(adapter, "n_channels", 24)))
+        energy = np.zeros(int(adapter.n_channels))
     total = float(energy.sum())
     return energy / total if total > 1e-9 else energy   # L1 shape = vocal-tract profile
 

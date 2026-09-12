@@ -24,7 +24,6 @@ from .locus_coeruleus import LocusCoeruleus
 from .phase_dynamics import PhaseDynamics
 from .phase_memory import PhaseMemory
 from .posteriors import make_default_posteriors
-from .state_vector import StateVector
 from .suppression_posterior import CLT_MIN_EVIDENCE, SuppressionPosterior
 from .timewaves import TimeWaves
 from .wave_observer import WaveObserver
@@ -117,7 +116,6 @@ class Substrate:
     # user-neglect (`self_goals.understimulation_offset`). Net effect: the
     # substrate's autonomous mood baseline drifts negative under a heavy backlog
     # / looming deadlines; completion relief emerges as the load drops. Subtle.
-    valence_bias_modulation: float = 0.0
     # Character — assertiveness ∈ [0,1]: how LOUDLY baddle's own voice pushes
     # into the user's attention (self-goals, plan proposals, observations).
     # Low = quiet/available-on-look; high = speaks up / argues. First manual
@@ -166,27 +164,10 @@ class Substrate:
         cls,
         seed: int = 42,
         sync_time_to_now: bool = False,
-        biology_couplings: bool = True,
-        subtractive_cortex: bool = False,
     ) -> "Substrate":
-        """Cold-start substrate. WaveObserver wired к PhaseMemory.
-
-        biology_couplings=True (default) → CouplingMatrix.biology_init() —
-        neurotransmitter interactions encoded в w_ij (DA-5HT antagonism etc.).
-        False → random Gaussian baseline.
-
-        cortical_resonator (V1 N=64 port) — multi-modal phase substrate
-        parallel to body[3]. 24 input channels + 3 time channels.
-
-        subtractive_cortex=True → Koenig-Robert et al (2024) paradigm POC:
-        baseline noise активность, top-down inhibition sculpts coherent pattern.
-        Flips Dale's law к 20E/80I (cortical reality). См. core/cortical_resonator.
-        """
+        """Холодный старт: связи по биологии (антагонизмы медиаторов в w_ij), кора вычитательная."""
         memory = PhaseMemory()
-        if biology_couplings:
-            couplings = CouplingMatrix.biology_init()
-        else:
-            couplings = CouplingMatrix(n_units=StateVector.n_units(), seed=seed)
+        couplings = CouplingMatrix.biology_init()
         return cls(
             posteriors=make_default_posteriors(),
             couplings=couplings,
@@ -195,7 +176,7 @@ class Substrate:
             timewaves=TimeWaves(sync_to_now=sync_time_to_now),
             phase_memory=memory,
             cortical_resonator=CorticalResonator(
-                seed=seed, subtractive=subtractive_cortex,
+                seed=seed,
                 n_input_channels=cortical_input_width(),   # phonemic + SEMANTIC + body + RAG (todo-32)
             ),
             belief_core=BeliefCore(seed=seed),             # wave neocortex (empty — fills via consolidation)

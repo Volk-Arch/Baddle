@@ -64,17 +64,14 @@ _DURABLE_OUTLIER_K = 5.0         # strictness of the «is this durable an unambi
 #                                  scenes): below 5 the route's recognitions start landing far from
 #                                  where the view was laid (67-91% within 10 m instead of 100%), above
 #                                  it recall falls with nothing bought back.
-_DURABLE_CONCEPT_CAP = 512       # pool of crystallising concretes; the resident takes the top-N
-#                                  ⊙ 48 was a working-set number. Crystallised concepts are LONG-TERM —
-#                                  they should not be evicted to make room for this afternoon (Igor 07-25).
 _DURABLE_CONCEPT_DEEPEN = 0.3    # per held-activation (LTP)
 _DURABLE_CONCEPT_INIT = 0.3
-_RESIDENT_TOP_N = 32             # self-core size (matches the old graph top-32)
 
 
 class BeliefCore:
     def __init__(self, n_units: int = 256, gain: float = 0.1, seed: int = 42,
-                 merge_by: str = "resonance"):
+                 merge_by: str = "resonance", mind: "BeliefCore | None" = None):
+        self.mind = mind                                          # чьё удержание мысли соперничает с оседанием здесь (None — своё)
         self.n = int(n_units)
         self.gain = float(gain)
         self._seed = int(seed)
@@ -132,6 +129,10 @@ class BeliefCore:
         self._base_w: dict[str, float] = {}                       # chunk key → the DEPTH it is planted at
 
     # ── embedding projection (the organ is its own adapter: embedding → N phases) ──
+    def hold_strength(self) -> float:
+        """Насколько мысль держит ум сейчас — сильнейшее удержание окна; оно и соперничает с восприятием."""
+        return max(self._hold.values()) if self._hold else 0.0
+
     def _project(self, embedding) -> np.ndarray:
         """Fixed random projection embedding → N phases ∈ [0,2π). Unit-norm input so R@e ~ N(0,1) and
         tanh spans the range (probe belief_core_probe: under-scaled input collapses all concepts to π).
@@ -263,7 +264,7 @@ class BeliefCore:
                 # crystallises — the frame is still SEEN (the fast half never asked this field), it
                 # simply does not become a percept.
                 # ⊘ Zero unless the runtime sets it, so a bare organ competes exactly as before.
-                mind = float(getattr(BeliefCore, "MIND_HOLD", 0.0) or 0.0)
+                mind = float((self.mind if self.mind is not None else self).hold_strength())
                 # …against its STRONGEST RIVAL, not against the average: two co-active nodes both
                 # stand above the mean, so a mean-bar silences only the uninvolved and leaves the
                 # blend exactly as it was (measured: +0.622/+0.635 unchanged). Lateral inhibition is
@@ -934,7 +935,7 @@ class BeliefCore:
                 self._chunk_src[ck] = list(entry[2])
 
     def accrete_window(self, items, fray: float = 1.0, decay: float = 0.85, drop: float = 0.2,
-                       capacity: int = 7, chunk_min: int = 3) -> None:
+                       capacity: int = 7, chunk_min: int = 3, charge: float = 0.0) -> None:
         """Working-memory accretion (Igor 2026-06-22) — the window is NO LONGER reset per input; it
         ACCRETES into a held phase PORTRAIT. `items` = (key, phases) currently RESONANT (this input's RAG
         hits): their hold weight refreshes to 1. Everything else DECAYS (× decay^fray): a coherent
@@ -966,9 +967,6 @@ class BeliefCore:
                     dc[1] += _DURABLE_CONCEPT_DEEPEN
                 else:
                     self._durable_concepts[key] = [self._hold_phases[key].copy(), _DURABLE_CONCEPT_INIT]
-                    if len(self._durable_concepts) > _DURABLE_CONCEPT_CAP:
-                        weakest = min(self._durable_concepts, key=lambda k: self._durable_concepts[k][1])
-                        del self._durable_concepts[weakest]
         for k in [k for k, w in self._hold.items() if w < drop]:
             self._hold.pop(k, None)                               # forgotten — out of the portrait
             self._hold_phases.pop(k, None)
@@ -982,7 +980,7 @@ class BeliefCore:
         # не отдельный механизм: сильный момент заряжает портрет в меру того, насколько что держится.
         # Гребень полной мерой, хвост сколько от него осталось, осыпавшееся — ничего; поднятое впереди
         # по `W_asym` входит в окно на общих правах и заряжается так же.
-        _mc = float(getattr(BeliefCore, "MOMENT_CHARGE", 0.0) or 0.0)
+        _mc = float(charge)                                      # значимость момента говорит вызывающий: событие мира
         if _mc > 0.0:
             for _k, _w in self._hold.items():
                 self._charge[_k] = self._charge.get(_k, 0.0) + _mc * float(_w)
@@ -1298,14 +1296,14 @@ class BeliefCore:
         # or the graph keeps pointing at a well that is no longer there.
         return pruned
 
-    def consolidate_wave_resident(self, top_n: int = _RESIDENT_TOP_N) -> int:
+    def consolidate_wave_resident(self) -> int:
         """Stage 3a — the RESIDENT self-core read from the WAVE, not graph replay_touches: the most-often-ACTIVE
         concepts (highest held-activity weight) crystallise as resident («кто я» = what surfaces most). belief
         узнаёт + КРИСТАЛЛИЗУЕТ сам — completing scaffold→atrophy; the graph keeps its own roles (store · RAG ·
         confidence · teacher). Resident edges that still join two residents survive. Idempotent, called from REM."""
         if not self._durable_concepts:
             return 0
-        top = sorted(self._durable_concepts, key=lambda k: self._durable_concepts[k][1], reverse=True)[:top_n]
+        top = list(self._durable_concepts)                       # все, кого ночь оставила: границу ставит спад, не число
         self._resident_nodes = {k: self._durable_concepts[k][0].copy() for k in top}
         keys = set(self._resident_nodes)
         self._resident_edges = [(a, b) for a, b in self._resident_edges if a in keys and b in keys]

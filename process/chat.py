@@ -377,7 +377,7 @@ def _self_estranged(rt: "Runtime") -> bool:
     when the substrate doesn't recognize its own current state.
     """
     import numpy as _np
-    sr = float(getattr(rt.loop, "_last_self_recognition", 0.0))
+    sr = float(rt.loop._last_self_recognition)
     sr_hist = getattr(rt, "_self_recognition_hist", None)
     if sr_hist is None:
         sr_hist = []
@@ -422,7 +422,7 @@ def load_belief_window(rt, query_emb, k: int = 16) -> None:
 
     def _loadable(node):
         return (node is not None and node.embedding and str(getattr(node, "type", "")) not in _OWN_VOICE_TYPES
-                and float(getattr(node, "confidence", 0.5)) >= 0.4)
+                and float(node.confidence) >= 0.4)
     hits = g.retrieve_similar(query_emb, top_k=k, min_similarity=0.3, scope="graph", exclude_types=set(_OWN_VOICE_TYPES))
     loaded = {}
     for nid, _sim in hits:

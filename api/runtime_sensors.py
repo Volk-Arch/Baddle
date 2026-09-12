@@ -549,7 +549,7 @@ class SensorsMixin:
         pr = getattr(self, "_places_proj", None)
         if pr is None:
             from core.belief_core import BeliefCore
-            pr = self._places_proj = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED)
+            pr = self._places_proj = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED, mind=self.substrate.belief_core)
         return pr
 
     @staticmethod
@@ -712,7 +712,7 @@ class SensorsMixin:
         if bc is None or look is None:
             return
         xt = _np.asarray(bc._project(look), dtype=float) % (2 * _np.pi)
-        bc.accrete_window([(f"место:p{w}", xt)])
+        bc.accrete_window([(f"место:p{w}", xt)], charge=1.0 if self._frame_memorable else 0.0)
         if prev is not None and prev != w:
             lp = pf.portrait(prev)
             if lp is not None:
@@ -833,7 +833,7 @@ class SensorsMixin:
         wph = self._word_phases(w) if w else None
         if wph is not None:
             items.append((f"слово:{w}", wph))
-        bc.accrete_window(items)                                # вещь ⊕ слово держатся вместе
+        bc.accrete_window(items, charge=1.0 if self._frame_memorable else 0.0)   # вещь ⊕ слово держатся вместе
         if wph is not None:
             bc.plant_edge(xi, wph, durable=(f"вещь:{k}", f"слово:{w}"))   # вещь → слово, надолго
         return True
@@ -1014,7 +1014,7 @@ class SensorsMixin:
         es = getattr(self, "_episode_shape", None)
         ow = getattr(self, "_obj_weather", None)
         return {"places": pf.to_dict(), "cur": getattr(self, "_place_cur", None),
-                "run": float(getattr(self, "_place_run", 0.0)),
+                "run": float(self._place_run),
                 "episode_shape": list(es) if es is not None else None,
                 "obj_weather": _np.asarray(ow, dtype=float).tolist() if ow is not None else None}
 
@@ -1985,7 +1985,7 @@ class SensorsMixin:
 
     def _stream(self):
         """ПОТОК МИГОВ — один на дом (`process.stream.Stream`), заводится первым кадром."""
-        vs = getattr(self, "_video_stream", None)
+        vs = self._video_stream
         if vs is None:
             from process.stream import Stream
             vs = self._video_stream = Stream(self)
@@ -2002,7 +2002,6 @@ class SensorsMixin:
                          # параметра снимает их без единой правки.
                          offroad=False,
                          dt=0.18, parvo=False,
-                         ui: bool = False, objects: bool = True,
                          # ⊙ ПЕРИФЕРИЯ приходит своей парой (кадр ⊕ свой закон) и НЕ подменяет
                          # острый кадр: у неё другая оптика, и смешивать их одним именем значило бы
                          # завести одно число свойством двух сенсоров.
@@ -2011,8 +2010,7 @@ class SensorsMixin:
         Stream: one tick of the eye over a frame
         as a riding attractor through view-changes.
         Holds the frame window + tracker + scene map ACROSS calls (unlike one-shot feed_image). Returns
-        the per-frame trace. ⊙ ВИДЫ для UI идут только при `ui=True`, а РАЗБОР внутри них — только при
-        `objects=True` (галочка зрителя): первое про вызывающего, второе про его выбор — см. ниже."""
+        the per-frame trace."""
         vs = self._stream()
         import time as _time
         self._last_stream_wall = _time.time()   # live sensorimotor stream = NOT rest (autonomic reads this:
@@ -2062,10 +2060,10 @@ class SensorsMixin:
                 # ⚠ И это ещё не полноценная цель: маршрут как таковой (`_route_expect`) ждёт
                 #   кругов, а эпистемический драйв до педали не доходит. Здесь стоит минимальная
                 #   честная форма — «моё продвижение там, где я намерен ехать».
-                _vs0 = getattr(self, "_video_stream", None)
+                _vs0 = self._video_stream
                 # ⊙ ТЕМП одной единицей: доля проектного (`video._pace_abs`). Умолчание 0.0 честно —
                 # оно означает «глаза нет», а не «стою»: без потока темп не измеряется вовсе.
-                _pace = float(min(1.2, max(0.0, float(getattr(getattr(_vs0, "body", None), "pace", 0.0) or 0.0))))
+                _pace = float(min(1.2, max(0.0, float(_vs0.body.pace) if _vs0 is not None else 0.0)))
                 _gs = float((getattr(self, "_disc_scales", None) or {}).get("vest_lon", 0.0)) or 1e-3
                 # ⊙ прожитое продольное — из закона источника, как и вся остальная поза тела
                 _answered = float(min(1.0, max(-1.0,
@@ -2111,7 +2109,7 @@ class SensorsMixin:
             # «how badly it's going» that the next reper stamps onto the place, so the world beyond the
             # turn is remembered as RISK, not geometry. A clean stretch lets it fade (max of decay, new).
             _harm = max(0.0, -float(prev_motor.outcome_rpe))
-            self._route_recent_harm = max(0.9 * float(getattr(self, "_route_recent_harm", 0.0)), _harm)
+            self._route_recent_harm = max(0.9 * float(self._route_recent_harm), _harm)
             self._pending_motor_entry = None
         if crashed:                          # the world bit back — a crash is PAIN, not hunger: the startle
             try:                             # (NE/ACh кас­кад, как looming) + the backfilled outcome_rpe carry
@@ -2167,7 +2165,7 @@ class SensorsMixin:
                 # crashed samples) is ONE lived event, not a story per frame. Under a crash storm
                 # the per-sample retellings each cost an ingest thread (embedder HTTP + phases)
                 # and strangled the free-run loop through the GIL (probe 2026-07-05).
-                _k = int(crash_kinds) & ~int(getattr(self, "_prev_crash_kinds", 0))
+                _k = int(crash_kinds) & ~int(self._prev_crash_kinds)
                 parts = []
                 if _k & 2:
                     parts.append("проехал на красный — удар")
@@ -2234,38 +2232,22 @@ class SensorsMixin:
         if parvo:                         # parvo publishes HELD perception state and leaves: no UI
             return trace                  # payload (that feeds the browser-camera HTTP path; FreeRun
             #                               drops the trace) and no motor — the wheel is thin's organ
-        # ⊙⊙⊙⊙ ПОКАЗ ОБЪЯВЛЯЕТ ВЫЗЫВАЮЩИЙ, И ПО УМОЛЧАНИЮ ЕГО НЕТ (Igor 08-01: «вырезать из UI всё,
-        # что считается только для UI, и показывать только то, что и так считалось»). Ниже — ВИДЫ:
-        # уменьшенные копии удержанного состояния, картинки в PNG, распознанная строка. Ни один из
-        # них тику не нужен; пока никто не смотрит, они чистая трата, и платили её ВСЕ пробы.
-        if not ui:
-            # ⚠⚠ МОТОР — НЕ ПОКАЗ, И ОН ИДЁТ ВСЕГДА. Первая редакция этого гейта возвращалась ОТСЮДА,
-            # перепрыгивая `_motor_emit` внизу, — субстрат переставал выдавать команду на ТОЛСТЫХ
-            # тиках, и вождение уехало с 0.0 на 29.0 съездов. Поймал ездовой гейт; ни один счётчик
-            # не помог бы — работа не падала, она просто не доходила до руля.
-            self._motor_emit(trace, dt)
-            return trace
-        # ⊙ РАЗБОР — ВЫБОР ЗРИТЕЛЯ, а не свойство вызывающего. `ui` отвечает «есть ли кому
-        # смотреть» (проба — нет, браузер — да); эта галочка отвечает «какие виды он хочет».
-        # Слить их в один флаг нельзя: гейт `ui` стоит ВЫШЕ отзыва, и объектная галочка молча
-        # выключала бы чужую («строить образ»).
-        if objects:
-            # ⊗⊗⊗⊗ ТРИ ВИДА СНЯТЫ — ИХ ИСТОЧНИКОВ НЕТ В ТИКЕ, И ОБ ЭТОМ МОЛЧАЛ ПРОГЛОЧЕННЫЙ
-            #   `except`. МЕТКА вещи бралась у `_last_label`, СОГЛАСОВАННОСТЬ ДВИЖЕНИЯ — у
-            #   `coherence_preview()`, ЧТЕНИЕ — у `_read_map`/`_read_scan`/`read_line()`: ни одного
-            #   из этих имён у нынешнего тика нет (буквы, рисование и скан чтения снесены вместе со
-            #   своим этажом). Причём порядок делал дефект двойным: `coherence_preview()` бросал
-            #   `AttributeError` РАНЬШЕ блока чтения, поэтому до чтения исполнение не доходило
-            #   ВООБЩЕ — мёртвое пряталось за мёртвым, и оба выглядели «просто не сработали».
-            # ⊙ Осталось то, у чего источник живой: ФОВЕЯ — куда глаз смотрит сейчас.
-            try:
-                fov = getattr(vs, "_last_fovea", None)
-                if fov is not None:
-                    trace["object_fovea"] = fov              # {cx, cy, r} norm — the bright round high-acuity focus
-                    trace["object_bbox"] = [round(fov["cx"] - fov["r"], 3), round(fov["cy"] - fov["r"], 3),
-                                            round(2 * fov["r"], 3), round(2 * fov["r"], 3)]
-            except Exception:
-                swallowed()
+        # ⊗⊗⊗⊗ ТРИ ВИДА СНЯТЫ — ИХ ИСТОЧНИКОВ НЕТ В ТИКЕ, И ОБ ЭТОМ МОЛЧАЛ ПРОГЛОЧЕННЫЙ
+        #   `except`. МЕТКА вещи бралась у `_last_label`, СОГЛАСОВАННОСТЬ ДВИЖЕНИЯ — у
+        #   `coherence_preview()`, ЧТЕНИЕ — у `_read_map`/`_read_scan`/`read_line()`: ни одного
+        #   из этих имён у нынешнего тика нет (буквы, рисование и скан чтения снесены вместе со
+        #   своим этажом). Причём порядок делал дефект двойным: `coherence_preview()` бросал
+        #   `AttributeError` РАНЬШЕ блока чтения, поэтому до чтения исполнение не доходило
+        #   ВООБЩЕ — мёртвое пряталось за мёртвым, и оба выглядели «просто не сработали».
+        # ⊙ Осталось то, у чего источник живой: ФОВЕЯ — куда глаз смотрит сейчас.
+        try:
+            fov = getattr(vs, "_last_fovea", None)
+            if fov is not None:
+                trace["object_fovea"] = fov              # {cx, cy, r} norm — the bright round high-acuity focus
+                trace["object_bbox"] = [round(fov["cx"] - fov["r"], 3), round(fov["cy"] - fov["r"], 3),
+                                        round(2 * fov["r"], 3), round(2 * fov["r"], 3)]
+        except Exception:
+            swallowed()
         # ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛИ ДВА ВИДА — `memory_thumbs` (PNG ⊕ реконструкция на КАЖДЫЙ кадр) и
         # `scene_recall` (мозаика скана). Оба были ЕДИНСТВЕННЫМИ живыми потребителями СТАРОГО БАНКА:
         # прослежено по вызовам 08-28 — `encode_local` → `_last_feat` → сюда, `reconstruct_silhouette`
@@ -2282,7 +2264,7 @@ class SensorsMixin:
         crash is PAIN (startle + rpe), energy modulates only the foray amplitude. Runs on EVERY tick —
         thin (the fast steering layer) and thick — off the freshest HELD perception features."""
         import numpy as _np
-        energy = float(getattr(self.substrate, "energy", 0.5))
+        energy = float(self.substrate.energy)
         # REAL inter-frame interval in 180ms design ticks (the browser stamps dt) — the trend, the OU
         # noise and the smoothings below are per-interval processes; unscaled they'd speed up or slow
         # down with server load (the audit measured 1.5Hz against the 5.5Hz design).
@@ -2299,14 +2281,14 @@ class SensorsMixin:
         # because conf never moved. It is written flat at the value that was actually in force;
         # annealing returns if a real «how much do I know this» ever exists.
         _a, _b = 0.40 ** _rel, 0.85 ** _rel
-        self._motor_steer = getattr(self, "_motor_steer", 0.0) * _a + _np.random.normal(0.0, 0.024 * _np.sqrt(_rel))
-        self._motor_throttle = getattr(self, "_motor_throttle", 0.3) * _b + _np.random.normal(0.0, amp * _np.sqrt(_rel))
+        self._motor_steer = self._motor_steer * _a + _np.random.normal(0.0, 0.024 * _np.sqrt(_rel))
+        self._motor_throttle = self._motor_throttle * _b + _np.random.normal(0.0, amp * _np.sqrt(_rel))
         steer = self._motor_steer = float(_np.clip(self._motor_steer, -1.0, 1.0))
         # FULL brake range [−1, 1] — the old −0.3 floor meant the sim's target speed never dropped
         # below 0.415 (a human's ArrowDown reaches 0.1), so the substrate PHYSICALLY could not slow
         # for the hairpin no matter what it learned (audit 2026-07-02). Same actuator as the human.
         throttle = self._motor_throttle = float(_np.clip(self._motor_throttle, -1.0, 1.0))
-        _vs3 = getattr(self, "_video_stream", None)
+        _vs3 = self._video_stream
         # ⊗⊗⊗⊗ ЗДЕСЬ РУЛЬ ЧИТАЛ ПОЛЕ ПРОХОДИМОСТИ, И ЧИТАЛ ЕГО У МЕРТВЕЦА. `_last_field` имел
         # ДВАДЦАТЬ читателей и НИ ОДНОГО производителя: поле ушло из зрительного тика 08-25
         # (`54a4dd3c`, слом заказан вслух — «the plan is a floor of DRIVING and will be rebuilt on
@@ -2337,12 +2319,12 @@ class SensorsMixin:
         # ⚠ Прежде стоял жёсткий индекс, и живая камера падала `KeyError: 'v_design'` на первом же
         #    кадре — источник без темпа был невыразим по построению.
         if _lw3 and ("v_design" in _lw3) and ("eye_h" in _lw3):
-            _vms = (float(getattr(getattr(_vs3, "body", None), "pace", 0.0) or 0.0)
+            _vms = ((float(_vs3.body.pace) if _vs3 is not None else 0.0)
                     * float(_lw3["v_design"]) * float(_lw3["eye_h"]))
             if _vms > 0.0:
                 _fov3 = float(_lw3["fov_deg"])
-                _tau3 = max(float(getattr(self, "_tau_act", 0.0) or 0.0), 1e-3)
-                _om3 = float(getattr(self, "_lived_turn", 0.0) or 0.0) / _vms
+                _tau3 = max(float(self._tau_act or 0.0), 1e-3)
+                _om3 = float(self._lived_turn or 0.0) / _vms
                 _look = float(_np.clip(_np.degrees(_om3 * _tau3), -0.5 * _fov3, 0.5 * _fov3))
         # ⊙ СОСТОЯНИЯ ПОВОРОТА ГОЛОВЫ ЗДЕСЬ НЕТ: упреждение считается заново каждый тик и на прямой
         # равно нулю само. Позу объявляет закон (`heading_frac`) — второго имени у величины не заводим.
@@ -2385,7 +2367,7 @@ class SensorsMixin:
         # ⊙ Команда есть НАМЕРЕНИЕ, `g_lat` — свершившееся. Ориентир маршрута обязан стоять на
         # втором: снесло на скользком — поворот был и без команды. Бар детектора substrate-relative
         # (`mean + K·σ` своей истории), поэтому единица входа значения не имеет.
-        self._detect_route_reper(float(getattr(self, "_lived_turn", 0.0)),
+        self._detect_route_reper(float(self._lived_turn),
                                  float(dt) if dt else 0.06)
     def _predicted_ego_dx(self) -> "float | None":
         """What the world SHOULD slide, given what I told the wheel — the body's forward model.
@@ -2397,16 +2379,16 @@ class SensorsMixin:
         command tended to pay, but not what it would SEE if it turned. A forecast of value is not a
         model of the world."""
         import numpy as _np
-        if int(getattr(self, "_gain_n", 0)) < 4 or int(getattr(self, "_lag_n", 0)) < 8:
+        if int(self._gain_n) < 4 or int(self._lag_n) < 8:
             return None                                   # not yet lived — predict nothing, err nothing
         cmd = getattr(self, "_lag_cmd", None)
         if not cmd or len(cmd) < 2:
             return None
-        t_now = float(getattr(self, "_lag_clock", 0.0))
-        tau = float(getattr(self, "_lag_mean", 0.0))
+        t_now = float(self._lag_clock)
+        tau = float(self._lag_mean)
         tc = _np.array([c[0] for c in cmd])
         vc = _np.array([c[1] for c in cmd])
-        return float(getattr(self, "_gain_mean", 0.0)) * float(_np.interp(t_now - tau, tc, vc))
+        return float(self._gain_mean) * float(_np.interp(t_now - tau, tc, vc))
 
     def _sense_body_lag(self, steer: float, dt: float) -> None:
         """The body's own command→turn lag, LIVED not declared (cerebellar timing): the steer
@@ -2417,18 +2399,9 @@ class SensorsMixin:
         mover-track pattern (no EMA); a residual burst = a DIFFERENT body answered the same
         command (sim → CARLA) → the estimate re-seeds itself and feels out the new body."""
         import numpy as _np
-        from collections import deque as _dq
-        t = self._lag_clock = float(getattr(self, "_lag_clock", 0.0)) + dt
-        if getattr(self, "_lag_cmd", None) is None:
-            self._lag_cmd = _dq(maxlen=256)      # (t, steer) at the wheel's own cadence (~15s)
-            self._lag_obs = _dq(maxlen=64)       # (t, ego_dx) one per thick publication
-            self._lag_seq = 0
-            self._lag_n = 0
-            self._lag_mean = 0.0
-            self._lag_resid = _dq(maxlen=12)
-            self._tau_act = _TAU_ACT_PRIOR       # identity until lived evidence (n≥8 below)
+        t = self._lag_clock = self._lag_clock + dt
         self._lag_cmd.append((t, float(steer)))
-        pub = getattr(getattr(getattr(self, "_video_stream", None), "body", None), "pub", None)
+        pub = self._video_stream.body.pub if self._video_stream is not None else None
         if pub is None or int(pub[0]) == self._lag_seq:
             return
         self._lag_seq = int(pub[0])
@@ -2459,16 +2432,16 @@ class SensorsMixin:
             # alone produced 16 phantom skids in 300 obedient ticks. Nothing was disobeyed there,
             # because nothing much was ordered. So the question is put only when the order is at least
             # as big as this body's ordinary order (its own running mean — no fixed scale).
-            _pn = int(getattr(self, "_body_cmd_n", 0)) + 1
-            _pm = float(getattr(self, "_body_cmd_mean", 0.0))
+            _pn = int(self._body_cmd_n) + 1
+            _pm = float(self._body_cmd_mean)
             self._body_cmd_n = _pn
             self._body_cmd_mean = _pm + (abs(_pred) - _pm) / _pn
             # …and it must be unlike this body's ordinary miss. A forward model is never exact, so a
             # residual always exists; without this the tail of ordinary noise still trickled through
             # (measured: 4 phantom skids in 300 obedient ticks — small, but the chemistry would live
             # in a permanent light tremor). Compared against the body's OWN mean error, no fixed scale.
-            _en = int(getattr(self, "_body_err_n", 0)) + 1
-            _em = float(getattr(self, "_body_err_mean", 0.0))
+            _en = int(self._body_err_n) + 1
+            _em = float(self._body_err_mean)
             self._body_err_n = _en
             self._body_err_mean = _em + (_err - _em) / _en
             _rel = _err / (abs(_pred) + 1e-3)   # ⊗ публиковался как `_last_body_rel` и не читался
@@ -2494,8 +2467,8 @@ class SensorsMixin:
         # CRUISE-GATE: moving AND steady — the reset goes back to meaning «a different body».
         # Speed sense = the same forward-zoom normalisation the field's pace and tunnel use;
         # the seq is consumed either way (a stale drift value must not re-enter later).
-        _spd = float(getattr(getattr(getattr(self, "_video_stream", None), "body", None), "pace", 0.0) or 0.0)
-        _steady = abs(_spd - float(getattr(self, "_lag_prev_spd", _spd))) < 0.15
+        _spd = float(self._video_stream.body.pace) if self._video_stream is not None else 0.0
+        _steady = abs(_spd - (_spd if self._lag_prev_spd is None else float(self._lag_prev_spd))) < 0.15
         self._lag_prev_spd = _spd
         if _spd < 0.1 or not _steady:
             return
@@ -2537,8 +2510,8 @@ class SensorsMixin:
         _cv = float(_cmd_at.var())
         if _cv > 1e-6:
             g_i = float(((_cmd_at - _cmd_at.mean()) * (vo - vo.mean())).sum() / (_cv * len(vo)))
-            self._gain_n = int(getattr(self, "_gain_n", 0)) + 1
-            self._gain_mean = float(getattr(self, "_gain_mean", 0.0))
+            self._gain_n = int(self._gain_n) + 1
+            self._gain_mean = float(self._gain_mean)
             self._gain_mean += (g_i - self._gain_mean) / self._gain_n   # converging mean, as the lag
 
     # ── route memory — the lap as a SEQUENCE of my own turns (ideothetic path memory) ──────────────
@@ -2567,7 +2540,7 @@ class SensorsMixin:
         with a prior until a few are lived. This is the only NEW sensing; everything after reuses the engine."""
         import numpy as _np
         a = 0.85 ** (float(dt) / 0.06) if dt else 0.85            # leak, time-honest (a slow frame forgets more)
-        self._route_turn_accum = float(getattr(self, "_route_turn_accum", 0.0)) * a + float(steer) * (1.0 - a)
+        self._route_turn_accum = float(self._route_turn_accum) * a + float(steer) * (1.0 - a)
         mag = abs(self._route_turn_accum)
         seen = self._route_turn_seen
         seen.append(mag)                                         # every tick, straights included — the bar
@@ -2603,7 +2576,7 @@ class SensorsMixin:
         state, not identity, and folding it in spawned a fresh place every lap (probed). «Какой сам светофор
         не важно» (Igor). None if the eye has produced no frame yet (bare probe → turn-only, chunk 1)."""
         import numpy as _np
-        arr = getattr(getattr(self, "_video_stream", None), "_last_frame_arr", None)
+        arr = getattr(self._video_stream, "_last_frame_arr", None)
         if arr is None:
             return None
         # ⊙⊙ ВЫХОД ЗДЕСЬ — ДВА σ, по трети кадра каждое: величина сводит сотни тысяч отсчётов к
@@ -2655,7 +2628,7 @@ class SensorsMixin:
         bc = getattr(self, "_route_places", None)
         if bc is None:
             from core.belief_core import BeliefCore
-            bc = self._route_places = BeliefCore(n_units=64, seed=29)
+            bc = self._route_places = BeliefCore(n_units=64, seed=29, mind=self.substrate.belief_core)
         if getattr(self, "_route_place_edges", None) is None:
             self._route_place_edges = {}
         return bc
@@ -2719,11 +2692,11 @@ class SensorsMixin:
         feat = self._route_context_feature()
         predicted = self._route_expect
         before = {k: v[1] for k, v in bc._durable_chunks.items()}
-        self._route_step_n = int(getattr(self, "_route_step_n", 0)) + 1
+        self._route_step_n = int(self._route_step_n) + 1
         # ⊙ ПЕРЕКРЁСТОК ЕСТЬ ОДНО СОБЫТИЕ: вошёл — и тут же сложился целиком, как слово на пробеле.
         bc.accrete_window([(f"r{self._route_step_n}", bc._project(_np.asarray(feat, dtype=float)))],
-                          fray=8.0, capacity=1, chunk_min=1)
-        bc.accrete_window([], fray=1.0, capacity=0, chunk_min=1)
+                          fray=8.0, capacity=1, chunk_min=1, charge=1.0 if self._frame_memorable else 0.0)
+        bc.accrete_window([], fray=1.0, capacity=0, chunk_min=1, charge=1.0 if self._frame_memorable else 0.0)
         deepened = [k for k, v in bc._durable_chunks.items() if k in before and v[1] > before[k] + 1e-9]
         fresh = [k for k in bc._durable_chunks if k not in before]
         is_new = not deepened
@@ -2762,7 +2735,7 @@ class SensorsMixin:
         _cur_stretch = f"p{_pc}" if _pc is not None else None
         if _cur_stretch is not None:
             self._route_risk[_cur_stretch] = (0.7 * float(self._route_risk.get(_cur_stretch, 0.0))
-                                              + 0.3 * float(getattr(self, "_route_recent_harm", 0.0)))
+                                              + 0.3 * float(self._route_recent_harm))
         # what the lap says comes NEXT — the strongest DURABLE succession COUNT (argmax), the same
         # graph-free read `next_after` now serves for every concept: with similar place-attractors the
         # wave settle drifts to a neighbour, but the edge COUNTS are exact. «Воображаю за поворотом».
@@ -2791,7 +2764,7 @@ class SensorsMixin:
     def _is_speaking(self) -> bool:
         """Is baddle's own voice currently sounding (so mic input would be echo)?"""
         import time
-        return time.time() < float(getattr(self, "_speaking_until", 0.0))
+        return time.time() < float(self._speaking_until)
 
     def _is_own_voice(self, wf) -> bool:
         """Is this baddle's OWN voice — so it shouldn't REACT as if a person spoke
@@ -2803,7 +2776,7 @@ class SensorsMixin:
         if self._is_speaking():                  # efference: I'm speaking right now
             return True
         own = self._own_voice_sig
-        if own is not None and float(getattr(self, "_own_voice_n", 0.0)) > 5:
+        if own is not None and float(self._own_voice_n) > 5:
             import numpy as _np
             try:
                 from core.voice_identity import is_voiced, voice_features, voice_proximity
@@ -2828,7 +2801,7 @@ class SensorsMixin:
             feat = voice_features(self._cortical_audio_adapter, wf)
             sig, n = update_signature(
                 self._own_voice_sig if self._own_voice_sig is not None else _np.array([]),
-                float(getattr(self, "_own_voice_n", 0.0)), feat)
+                float(self._own_voice_n), feat)
             self._own_voice_sig, self._own_voice_n = sig, n
         except Exception:
             swallowed()
@@ -3355,14 +3328,14 @@ class SensorsMixin:
         # appraisal (a jarring non-sequitur is arousing — the N400, not the P3a).
         causal_pe = 0.0
         bc = self.substrate.belief_core
-        if getattr(bc, "n_nodes", 0) >= 2:
+        if bc.n_nodes >= 2:
             cur_emb = _np.asarray(self.text_encoder.encode(text), dtype=float)
             prev_emb = getattr(self, "_last_causal_emb", None)
             if prev_emb is not None and prev_emb.shape == cur_emb.shape:
                 causal_pe = float(bc.surprise_embed(prev_emb, cur_emb))
-                cn = int(getattr(self, "_causal_pe_n", 0))
-                cm = float(getattr(self, "_causal_pe_mean", 0.0))
-                cm2 = float(getattr(self, "_causal_pe_m2", 0.0))
+                cn = int(self._causal_pe_n)
+                cm = float(self._causal_pe_mean)
+                cm2 = float(self._causal_pe_m2)
                 csd = max(1e-6, max(0.0, cm2 - cm ** 2) ** 0.5)
                 cz = (causal_pe - cm) / csd if cn >= 8 else 0.0
                 self._causal_pe_n = cn + 1

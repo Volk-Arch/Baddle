@@ -32,7 +32,6 @@ import numpy as np
 
 # Defaults — scalar bandwidth per axis.
 _DEFAULT_KERNEL_WIDTH = 0.40         # σ для each gaussian kernel (≈ axis range / 4)
-_DEFAULT_MAX_KERNELS = 32            # cap K (prune lowest-weight when over)
 _DEFAULT_MERGE_K = 0.5               # merge new obs into nearest kernel if
                                      # |centre - obs| < merge_k * width
 # Saturation rate — derived от CLT minimum sample size (30, Welford convention).
@@ -146,7 +145,6 @@ class SuppressionPosterior:
     _evidence_count: int = 0
     _prior_centre: float = 0.5
     _prior_width: float = _DEFAULT_KERNEL_WIDTH
-    _max_kernels: int = _DEFAULT_MAX_KERNELS
     _merge_k: float = _DEFAULT_MERGE_K
 
     # ── Cold-start ──────────────────────────────────────────────────────
@@ -289,12 +287,6 @@ class SuppressionPosterior:
         self.kernel_weights = np.append(
             self.kernel_weights, _SATURATION_ALPHA,
         )
-        # Cap K — prune lowest-weight if over.
-        if self.kernel_centres.size > self._max_kernels:
-            keep = np.argsort(self.kernel_weights)[-self._max_kernels:]
-            keep.sort()
-            self.kernel_centres = self.kernel_centres[keep]
-            self.kernel_weights = self.kernel_weights[keep]
 
     def decay_toward_prior(self, rate: float = KERNEL_DECAY_PER_TICK) -> None:
         """All kernel weights fade toward zero with rate per tick.

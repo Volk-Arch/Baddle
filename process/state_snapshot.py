@@ -21,7 +21,7 @@ def _kinematic(rt: "Runtime") -> dict:
         "chem": [float(v) for v in rt.loop.state.chem],
         "aux": [float(v) for v in rt.loop.state.aux],
         "body": [float(v) for v in body],
-        "self_recognition": round(float(getattr(rt.loop, "_last_self_recognition", 0.0)), 4),
+        "self_recognition": round(float(rt.loop._last_self_recognition), 4),
         "coherence_R": float(kuramoto_order_parameter(body)),
         "distinctness": float(distinctness(body)),
     }
@@ -71,7 +71,7 @@ def _cortical(rt: "Runtime") -> dict:
     return {
         "cortical": {"n_units": cr.n_units, "coherence": cr.coherence(), "active_coherence": cr.active_coherence(),
                      "active_units": cr.active_unit_count(),
-                     "speed": round(float(getattr(rt, "_coupling_smooth", 0.0)), 3),
+                     "speed": round(float(rt._coupling_smooth or 0.0), 3),
                      "moving": bool(getattr(rt, "_coupling_armed", False)), "channels": _channel_speeds(rt)},
         "belief_core": {"nodes": int(bc.n_nodes), "held": len(bc.held_keys())},
         "thoughts": list(getattr(rt, "_thought_trail", []) or [])[-6:],

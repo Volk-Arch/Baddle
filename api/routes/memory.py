@@ -64,7 +64,7 @@ def api_memory_timeline():
             continue
         text_bound.append({"ts": float(snap.ts), "age_seconds": float(max(0.0, now - snap.ts)),
                            "text": str(text)[:200], "source": str(ctx.get("source", "")),
-                           "kind": str(ctx.get("kind", "")), "weight": float(getattr(snap, "weight", 1.0))})
+                           "kind": str(ctx.get("kind", "")), "weight": float(snap.weight)})
     text_bound.sort(key=lambda e: e["ts"], reverse=True)
     return jsonify({"total": len(text_bound), "entries": text_bound[:limit]})
 
@@ -72,7 +72,6 @@ def api_memory_timeline():
 @bp.route("/api/cortical/snapshot", methods=["GET"])
 def api_cortical_snapshot():
     cr = get_runtime().substrate.cortical_resonator
-    return jsonify({"n_units": int(cr.n_units), "subtractive": bool(cr.subtractive),
-                    "phases": cr.phases.tolist(), "activation": cr.activation.tolist(),
+    return jsonify({"n_units": int(cr.n_units), "phases": cr.phases.tolist(), "activation": cr.activation.tolist(),
                     "is_excitatory": cr.is_excitatory.tolist(), "coherence": float(cr.coherence()),
                     "active_units": int(cr.active_unit_count()), "active_coherence": float(cr.active_coherence())})

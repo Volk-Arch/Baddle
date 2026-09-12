@@ -78,7 +78,7 @@ def main():
     # places where a delta is not enough and the field must be re-assembled
     print("=== 1b · …and after the two things that change the standing field wholesale ===")
     bc._durable_concepts = {f"c{i}": [rng.random(bc.n) * TWO_PI, 1.0 + i] for i in range(5)}
-    bc.consolidate_wave_resident(top_n=3)
+    bc.consolidate_wave_resident()
     d_res = float(np.abs(bc.W_sym - from_scratch(bc)).max())
     bc.rem_downscale(factor=0.6, floor=0.05)
     bc.reset()

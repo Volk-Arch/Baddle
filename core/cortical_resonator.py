@@ -68,23 +68,13 @@ class CorticalResonator:
         n_time_channels: int = 3,
         excitatory_ratio: float | None = None,
         seed: int = 42,
-        subtractive: bool = False,
         baseline_activation: tuple[float, float] = (0.85, 1.0),
     ):
-        """Build cortical resonator.
-
-        `subtractive=True` — Koenig-Robert et al (2024) paradigm. Substrate
-        starts с high baseline noise (default activation ~0.6-1.0). Top-down
-        channels INHIBIT non-matching units (via channel-phase misalignment).
-        «Image» = coherent activation pattern of unsuppressed units.
-
-        В subtractive mode default `excitatory_ratio` flips к 0.2 (20E/80I —
-        cortical reality: inhibitory interneurons dominate). User override
-        via explicit excitatory_ratio kwarg.
-        """
-        self.subtractive = bool(subtractive)
+        """Кора: N осцилляторов, вычитательная парадигма (Koenig-Robert 2024) — базовый шум, нисходящие каналы
+        тормозят несовпадающие юниты, образ есть когерентный узор неподавленного. Дейл 20E/80I: тормозные
+        интернейроны доминируют."""
         if excitatory_ratio is None:
-            excitatory_ratio = 0.2 if self.subtractive else 0.8
+            excitatory_ratio = 0.2
 
         rng = np.random.default_rng(seed)
         self.n_units = n_units
@@ -200,25 +190,24 @@ class CorticalResonator:
         # Silent (zero) channels contribute zero inhibition — no top-down
         # signal означает no suppression. Biological: cortex idle when
         # higher centers quiet.
-        if self.subtractive:
-            channel_active = (np.abs(channel_phases) > 1e-9).astype(float)
-            n_active = float(channel_active.sum())
-            ch_diff = channel_phases[None, :] - self.phases[:, None]
-            misalignment = (1.0 - np.cos(ch_diff)) / 2.0  # [0, 1] per pair
-            inhibition_per_ch = np.abs(self.W_in) * misalignment
-            # gain-weighted: a weakly-firing channel inhibits weakly (same r as the drive)
-            inhibition_summed = (inhibition_per_ch * (channel_active * gain)[None, :]).sum(axis=1)
-            # Normalize by active channel count — иначе много active channels
-            # crush all units. Average means: per-channel scale invariant
-            # of how many channels firing.
-            if n_active > 0:
-                inhibition = inhibition_summed / n_active
-            else:
-                inhibition = inhibition_summed
-            self.activation = np.clip(
-                self.baseline_activation - inhibition, 0.0, 1.0,
-            )
-            drive = drive * self.activation
+        channel_active = (np.abs(channel_phases) > 1e-9).astype(float)
+        n_active = float(channel_active.sum())
+        ch_diff = channel_phases[None, :] - self.phases[:, None]
+        misalignment = (1.0 - np.cos(ch_diff)) / 2.0  # [0, 1] per pair
+        inhibition_per_ch = np.abs(self.W_in) * misalignment
+        # gain-weighted: a weakly-firing channel inhibits weakly (same r as the drive)
+        inhibition_summed = (inhibition_per_ch * (channel_active * gain)[None, :]).sum(axis=1)
+        # Normalize by active channel count — иначе много active channels
+        # crush all units. Average means: per-channel scale invariant
+        # of how many channels firing.
+        if n_active > 0:
+            inhibition = inhibition_summed / n_active
+        else:
+            inhibition = inhibition_summed
+        self.activation = np.clip(
+            self.baseline_activation - inhibition, 0.0, 1.0,
+        )
+        drive = drive * self.activation
 
         # 3. collapse — phase advances by drive (стабилизация). No dt — single tick = single event.
         self.last_velocity = drive
@@ -303,8 +292,6 @@ class CorticalResonator:
         """Number of units с activation > threshold (subtractive paradigm).
 
         Sparse output expected: только units that survive top-down inhibition.
-        In additive mode (subtractive=False), activation stays at baseline →
-        most units active.
         """
         return int(np.sum(self.activation > threshold))
 
@@ -328,7 +315,6 @@ class CorticalResonator:
             "n_units": int(self.n_units),
             "n_input_channels": int(self.n_input_channels),
             "n_time_channels": int(self.n_time_channels),
-            "subtractive": bool(self.subtractive),
             "phases": self.phases.tolist(),
             "prev_phases": self.prev_phases.tolist(),
             "prev_channel_phases": self.prev_channel_phases.tolist(),
@@ -368,13 +354,12 @@ class CorticalResonator:
             return cls(
                 n_units=int(d["n_units"]), n_input_channels=cortical_input_width(),
                 n_time_channels=int(d.get("n_time_channels", 3)),
-                subtractive=bool(d.get("subtractive", False)), seed=42,
+                seed=42,
             )
         inst = cls.__new__(cls)
         inst.n_units = int(d["n_units"])
         inst.n_input_channels = int(d["n_input_channels"])
         inst.n_time_channels = int(d["n_time_channels"])
-        inst.subtractive = bool(d.get("subtractive", False))
         inst.W_in = np.asarray(d["W_in"], dtype=float)
         inst.W_internal = np.asarray(d["W_internal"], dtype=float)
         inst.intrinsic_velocity = np.asarray(d["intrinsic_velocity"], dtype=float)

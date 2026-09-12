@@ -49,8 +49,8 @@ def _grounding_conviction(node: "Any") -> "tuple[float, bool]":
     sinks (doubted). `rejected` = examined AND belief < 0.5 — the substrate's own thinking
     landed against this claim, so the reply must not ground in it. The Beta dynamics
     already exist (cognitive_engine moves α/β); this only lets them govern what surfaces."""
-    a = float(getattr(node, "alpha", 2.5))
-    b = float(getattr(node, "beta", 2.5))
+    a = float(node.alpha)
+    b = float(node.beta)
     s = a + b
     if s <= 0.0:
         return 0.5, False
@@ -496,7 +496,7 @@ def state_resonance_lines(
     # uses) trivially self-match the present state and surfaced the message
     # the user JUST typed as its own «similar past moment».
     from core.phase_memory import _FELT_RECENT_WINDOW_TS
-    _now_ts = float(getattr(runtime.loop, "ts", 0.0))
+    _now_ts = float(runtime.loop.ts)
 
     scored: list[tuple[float, object]] = []
     for snap in memory._snapshots:
@@ -581,7 +581,7 @@ def wave_resonance_lines_with_phases(
     substrate's «голос» (pent tonal phrase), text displayed synchronously.
     """
     scored = _resonant_snaps(user_message, runtime, substrate, text_encoder)
-    now = float(getattr(runtime.loop, "ts", 0.0))
+    now = float(runtime.loop.ts)
 
     out: list[dict] = []
     seen_texts: set[str] = set()

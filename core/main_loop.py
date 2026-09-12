@@ -29,6 +29,14 @@ from .state_vector import StateVector
 from .wave_observer import WaveEvent
 from utils.swallow import swallowed
 
+#: Константы такта, откалиброванные под dt = реальный интервал (0.2 с, 5 Гц): модельное время = время стенки,
+#: как у часов субстрата. Инварианты на реальную секунду, не зависят от частоты такта (dt = 1/tick_hz):
+#: возврат химии gamma·dt·tick_hz = 0.125/с; дисперсия шума sigma²·dt·tick_hz = 0.01²/с (2026-06-12: одни часы).
+GAMMA = 0.125
+SIGMA_AMP = 0.01
+SIGMA_PHASE = 0.0
+COHERENCE_HISTORY_WINDOW = 20      # ~4 с при 5 Гц — «недавнее пребывание в ритме»
+
 
 class MainLoop:
     """Continuous substrate tick loop.
@@ -42,24 +50,13 @@ class MainLoop:
         self,
         substrate: Substrate,
         state: StateVector | None = None,
-        # Calibrated for dt = the REAL tick interval (default 0.2s = 5Hz), so model
-        # time = wall-clock time (the substrate lives in real seconds, like its
-        # timewaves). Per-real-second invariants, tick-rate independent because
-        # dt = 1/tick_hz: chem reversion = gamma·dt·tick_hz = 0.125/s; noise variance
-        # = sigma²·dt·tick_hz = 0.01²/s. Were gamma=0.5/sigma=0.02 at dt=0.05, which
-        # ran the body/chem SDE at 0.25× realtime (hr 0.32Hz not 1.3Hz) while
-        # timewaves resync'd to the wall — two clocks. Now one. (2026-06-12)
-        gamma: float = 0.125,
-        sigma_amp: float = 0.01,
-        sigma_phase: float = 0.0,
-        coherence_history_window: int = 20,  # ~4s @ 5Hz — «recent rhythm dwell»
     ):
         self.substrate = substrate
         self.state = state if state is not None else StateVector()
-        self.gamma = gamma
-        self.sigma_amp = sigma_amp
-        self.sigma_phase = sigma_phase
-        self.coherence_history_window = coherence_history_window
+        self.gamma = GAMMA
+        self.sigma_amp = SIGMA_AMP
+        self.sigma_phase = SIGMA_PHASE
+        self.coherence_history_window = COHERENCE_HISTORY_WINDOW
         self.ts: float = 0.0
         self.tick_count: int = 0
         self._last_seen_ts: float = -float("inf")
@@ -85,6 +82,7 @@ class MainLoop:
         # Self-recognition («am I in my characteristic self») — read each tick
         # from the lifetime self-signature; exposed for the state snapshot.
         self._last_self_recognition: float = 0.0
+        self._prev_disc_level: float = 0.0                 # нагрузка тела на прошлом такте — резкий подъём есть вздрагивание
 
     def tick(
         self,
@@ -145,7 +143,7 @@ class MainLoop:
         # looming keeps its own innate reflex). A clean locus burst, sized by the rise — NOT via
         # _appraise, which would let the plasticity-gate stamp a harmless spike (breaking «a load that
         # led to nothing doesn't scar»). A jump, not a drift: only a fast rise orients.
-        _prev_disc = getattr(self, "_prev_disc_level", 0.0)
+        _prev_disc = self._prev_disc_level
         _rise = disc - _prev_disc
         self._prev_disc_level = disc
         if _rise > 0.2:
@@ -189,9 +187,7 @@ class MainLoop:
         # valence evidence — ambient goal-pressure-modulated set-point (the old
         # AR(1) bias survives as `valence_bias_modulation`) + this tick's input
         # appraisal if one fired.
-        ambient_v = VALENCE_BIAS + float(
-            getattr(self.substrate, "valence_bias_modulation", 0.0)
-        )
+        ambient_v = VALENCE_BIAS
         v_ev = ambient_v + float(self._pending_felt_valence or 0.0)
         # agency evidence — last action's outcome RPE (effective ↔ helpless);
         # sparse → np.nan means «no evidence this tick, axis only decays».

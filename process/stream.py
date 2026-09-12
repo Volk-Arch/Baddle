@@ -53,6 +53,7 @@ class Stream:
         self._seat_pitch_prev = None      # посадка прошлого тика — смена посадки есть свой поворот по тангажу
         self._yaw_map = 0.0               # рыскание с прошлого толстого тика — им едет карта актов
         self._frame_wide = None
+        self._last_frame_arr = None       # последний принятый кадр — созвездие перекрёстка читает его (`_route_scene_cues`)
 
     def _intake(self, frame, depth_law, dt, frame_wide, parvo: bool):
         """① Закон источника ⊕ своё движение ОТ ТЕЛА: перегрузка, рыскание и поза глаза суть факты
@@ -228,6 +229,7 @@ class Stream:
                    parvo: bool = False, frame_wide=None) -> dict:
         """ОДИН ТИК → {scene, focus, thin, fixations, spatial} — ровно те ключи, у которых есть живые
         читатели: перепись 08-28 нашла, что ВОСЕМЬ прежних ключей следа не читал никто."""
+        self._last_frame_arr = np.asarray(frame)
         self._intake(frame, depth_law, dt, frame_wide, parvo)
         # ⊙ ЕСЛИ ПЕРЦЕПЦИЮ ДЕРЖИТ ПАРВО-ПОТОК (живой мир с парой), тонкий тик ГЛАЗА НЕ ТРОГАЕТ ВОВСЕ — он
         #   тело и руль. ⊗ Скан отсюда снят 09-02 (моно-кадр, два потока по одним органам), а выбор взгляда с

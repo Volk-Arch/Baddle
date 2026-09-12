@@ -50,11 +50,11 @@ class PersistenceMixin:
             "route_risk": dict(self._route_risk or {}),
             "scene_map": self._scene_map_to_dict(),
             "body_model": {
-                "gain_n": int(getattr(self, "_gain_n", 0)),
-                "gain_mean": float(getattr(self, "_gain_mean", 0.0)),
-                "lag_n": int(getattr(self, "_lag_n", 0)),
-                "lag_mean": float(getattr(self, "_lag_mean", 0.0)),
-                "tau_act": float(getattr(self, "_tau_act", 0.0)),
+                "gain_n": int(self._gain_n),
+                "gain_mean": float(self._gain_mean),
+                "lag_n": int(self._lag_n),
+                "lag_mean": float(self._lag_mean),
+                "tau_act": float(self._tau_act),
             },
             "loop": {"ts": float(self.loop.ts), "tick_count": int(self.loop.tick_count),
                      "last_seen_ts": last_seen if math.isfinite(last_seen) else None},
@@ -123,6 +123,7 @@ class PersistenceMixin:
         if rp:
             from core.belief_core import BeliefCore as _BC
             self._route_places = _BC.from_dict(rp)
+            self._route_places.mind = self.substrate.belief_core
             self._route_place_edges = {a: {b: float(c) for b, c in nx.items()}
                                        for a, nx in (data.get("route_edges") or {}).items()}
         rc = data.get("route_cue")
@@ -156,9 +157,9 @@ class PersistenceMixin:
             self._last_save_error = f"load failed: {e}"
             return {"ok": False, "error": str(e), "path": str(target)}
 
-    def reset(self, subtractive_cortex: bool = True) -> dict[str, Any]:
+    def reset(self) -> dict[str, Any]:
         """Свежий субстрат, пустой граф, ноль часов; файл на диске не тронут до следующего сохранения."""
-        self.substrate = Substrate.fresh(subtractive_cortex=subtractive_cortex, sync_time_to_now=True)
+        self.substrate = Substrate.fresh(sync_time_to_now=True)
         self.graph = ActionGraph()
         self.graph.phase_stamper = self._stamp_substrate_context
         self.graph.embedder = self._embed_node_text

@@ -73,7 +73,7 @@ def fmt(week_secs: float) -> str:
 
 def main() -> None:
     rng = np.random.default_rng(42)
-    mem = PhaseMemory(max_values=600, merge_threshold=0.999)  # 200 × 3-d sigs · near-no-merge
+    mem = PhaseMemory(merge_threshold=0.999)  # 200 × 3-d sigs · near-no-merge
 
     # ── 1. Ингест слов в разное время ────────────────────────────────────
     # Каждое слово ассоциировано с моментом. Tag = timewave signature.

@@ -83,7 +83,7 @@ def saccade_field(frame: np.ndarray, sight: "object | None" = None,
     if a.ndim < 2:
         return np.zeros((1, 1))
     s_now = sight if sight is not None else default_eye().look(a)
-    if field is not None and getattr(field, "n", 0):
+    if field is not None and field.n:
         return np.asarray(field.landscape(s_now, spare=spare), dtype=float)
     z = np.asarray(s_now.z)
     seen = np.asarray(s_now.seen, dtype=bool)

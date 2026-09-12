@@ -301,10 +301,7 @@ def api_sensor_video():
                                  crash_speed=float(data.get("crash_speed", 0.0) or 0.0),
                                  crash_kinds=int(data.get("crash_kinds", 0) or 0),   # bitmask: 1 off-road · 2 red · 4 oncoming
                                  dt=float(data.get("dt", 0.18) or 0.18),   # real seconds since the previous frame
-                                 ui=True,   # ⊙ на этом конце ЕСТЬ зритель — виды нужны
-                                 # ⊙ а ЧТО он хочет видеть — его галочка, и она доходит СЮДА, а не
-                                 # гаснет в браузере: смысл выключателя в том, чтобы НЕ СЧИТАТЬ.
-                                 objects=bool(data.get("show_objects", True)))
+                                 )
 
     return jsonify({"ok": True, **result})
 
@@ -534,7 +531,7 @@ def api_sim_drive_state():
     # ⊗ 09-09: зрительного слота в коре нет, значит нет и его точности — зрение входит осевшим.
     try:
         st["relay"] = {
-            "wake": round(float(getattr(rt, "_relay_wake", 1.0)), 3),
+            "wake": round(float(rt._relay_wake), 3),
             "saccading": bool(getattr(rt, "_saccading", False)),
         }
     except Exception:
