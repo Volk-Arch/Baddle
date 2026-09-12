@@ -92,20 +92,19 @@ python run.py --port 8080     # другой порт
 baddle/
 ├── run.py               # точка входа (Flask app из api.app)
 ├── requirements.txt     # зависимости
-├── api/                 # HTTP-слой: app.py + routes/ (чат, сенсоры, эмиссии…)
+├── api/                 # HTTP-слой: app.py + routes/ (чат, сенсоры, память) ⊕ Runtime
 ├── core/                # S1-субстрат: волна, химия, belief_core, phase_memory,
 │                        #   cortical_resonator, suppression_posterior, felt_sense…
-├── process/             # процессы над S1: режимы, open_question, chat, rem_cycle…
+├── process/             # разговор, рот (llm_gateway), слух, ночь, миры (CARLA, запись)
 ├── memory/              # символьный неокортекс (graph.py)
-├── adapters/            # энкодеры входа (phase_text, phase_cochlear, polar…)
-├── sensors/             # потоки сенсоров (HRV, keystroke)
-├── scripts/             # пробы и health-чеки (substrate_vitals, clinical_probe…)
-├── data/                # 🔒 gitignored — все runtime-данные (soul, граф, цели…)
+├── adapters/            # глаз, стоячее поле, вещи и места, улитка, текст → фазы
+├── scripts/             # пробы — каждая с вопросом и баром (docs/probes.md)
+├── data/                # 🔒 gitignored — бандл (душа, граф, органы чувств, тело)
 └── docs/                # документация
 ```
 
 **При первом запуске** `data/` создаётся автоматически; runtime-состояние субстрата
-(soul-файл, граф, цели) пишется туда и в git не попадает.
+(душа, граф, органы) пишется туда и в git не попадает.
 
 ---
 

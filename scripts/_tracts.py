@@ -38,7 +38,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 #: в модуле только константы и `main()`.
 from dialogue_regression import DIALOGUE  # noqa: E402
 
-TRACTS = ("drive", "chat", "night", "tasks", "day", "idle", "ui", "book", "hearing")
+TRACTS = ("drive", "chat", "night", "idle", "ui", "book", "hearing")
 
 #: ⊙ КНИГА берётся ЭТАЛОННАЯ, а не сочинённая: `docs/etalon/world_meori.md` уже кормит и другие
 #: пробы, и царь-прогон. Свой текст был бы вторым корпусом об одном и том же.
@@ -115,7 +115,7 @@ def ready(rt, tract: str) -> tuple[bool, str]:
     единого ответа. ⇒ этот гейт ловит НЕОБЪЯВЛЕННЫЙ рот и не ловит МЁРТВЫЙ; «живой рот: True» надо
     читать как «рот назван». Отличить можно только вызовом, а вызов и есть сам тракт."""
     nodes, _pm = content(rt)
-    if tract in ("chat", "night", "day", "idle") and not rt._llm_active():
+    if tract in ("chat", "night", "idle") and not rt._llm_active():
         return False, "РОТ НЕ ОБЪЯВЛЕН — тракт ампутирован; поднять `lms load qwen/qwen3-8b`"
     if tract == "night" and nodes < 10:
         return False, f"ГРАФ ПУСТ ({nodes} узлов) — REM нечего консолидировать; подать DF_WARM с графом"
@@ -149,27 +149,6 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
     if steps != frames:
         print(f"⊙ тракт `{tract}`: {steps} шагов вместо запрошенных {frames} — "
               f"{'корпус реплик кончился' if tract == 'chat' else 'дальше пошёл бы повтор'}")
-    if tract == "day":
-        # ⊙⊙ ДЕНЬ ЕСТЬ ПОРЯДОК, А НЕ СОДЕРЖАНИЕ. Езда наполняет гиппокамп снимками, чат и задачи —
-        # граф узлами; ночь переигрывает ровно это. Своего материала у дня НЕТ и быть не должно:
-        # завести его значило бы третий корпус рядом с двумя живыми.
-        # ⊙⊙⊙ ДЕНЬ ИДЁТ БЕЗ ПРИБОРА, И ЭТО НЕ ЭКОНОМИЯ. Подсудимый здесь — НОЧЬ: вопрос тракта в
-        # том, делает ли консолидация на прожитом больше, чем на статичном бандле (834 строки).
-        # Прибор, включённый на весь день, смешал бы ответ с покрытием езды и чата, которое уже
-        # меряется их собственными трактами. `arm` для того и заведён — держать замер на ПОДСУДИМОМ.
-        before = content(rt)
-        for sub in ("drive", "chat", "tasks"):
-            run(rt, sub, frames=frames, seed=seed, on_tick=on_tick)
-        after = content(rt)
-        print(f"⊙ ДЕНЬ ПРОЖИТ: узлов {before[0]} → {after[0]} · снимков {before[1]} → {after[1]}")
-        # ⊗⊗⊗⊗ ГЕЙТ НА ПРИРОСТ, И ОН ЗДЕСЬ ГЛАВНЫЙ. Ночь на пустом дне даст тот же ноль, что ночь на
-        # статичном бандле, и различить их нечем, кроме этого счётчика. Ноль прироста ⇒ ночной
-        # результат читать НЕЛЬЗЯ: он говорит о дне, а не о консолидации.
-        if after == before:
-            print("⚠⚠ ДЕНЬ НИЧЕГО НЕ НАРАСТИЛ — ночь на нём есть ПУСТОЙ тракт, и её ноль\n"
-                  "   значит «нечего было консолидировать», а не «консолидация узка».")
-            return False
-        return run(rt, "night", frames=frames, seed=seed, arm=arm, on_tick=on_tick)
     if tract == "drive":
         import inspect
         from utils.recording import FRAME_DT, Recording
@@ -197,14 +176,12 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
         # стороны харнесса. ⇒ где у тракта есть СВОЙ естественный шаг — дробить по нему.
         if tract == "chat":
             for i, q in enumerate(DIALOGUE[:steps]):
-                rt.chat(q, prefer_chat=True, session_id="tracts")
+                rt.chat(q, session_id="tracts")
                 _tick(i)
         elif tract == "night":
             from process.rem_cycle import run_rem_cycle
             for i in range(steps):
-                run_rem_cycle(rt.graph, None, rt.text_encoder, rt.llm_gateway,
-                              rt.substrate, rt.loop.state, runtime=rt,
-                              skip_emotional=False, skip_nrem=False,
+                run_rem_cycle(rt.graph, rt.substrate, rt.loop.state, runtime=rt,
                               health_score=rt._current_pattern_health())
                 _tick(i)
         elif tract == "idle":
@@ -277,14 +254,6 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
                 w = waves[i % len(waves)]
                 rt.feed_audio(w, store_memory=(i % 2 == 0), streaming=(i % 3 == 2))
                 _tick(i)
-        elif tract == "tasks":
-            from process.tasks import add_task
-            tid = add_task(rt.graph, "проверить проводку задач", category="work",
-                           complexity=0.4, base_minutes=30)
-            _tick(0)
-            rt.task_capacity_check_for_task(tid); _tick(1)
-            rt.touch_task(tid); _tick(2)
-            rt.complete_task(tid); _tick(3)
         elif tract != "night":
             return False
     finally:

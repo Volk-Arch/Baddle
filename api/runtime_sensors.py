@@ -40,26 +40,15 @@ _SCENE_UNITS = 256
 _SCENE_SEED = 42
 
 
+class _MotorAct:
+    """Один акт руля: когда, какая команда, чем окупился (проставляется задним числом)."""
+    __slots__ = ("ts", "command", "outcome_rpe")
+
+    def __init__(self, ts: float, command: list):
+        self.ts, self.command, self.outcome_rpe = float(ts), list(command), None
+
+
 class SensorsMixin:
-    def feed_live_text(self, buffer: str) -> dict:
-        """Live-typing presence signal — flag + activity mark only.
-
-        In the phonemic-channel layout the cortical input is written ONLY on
-        commit (Enter): substrate hears the message as a single audio-like
-        event, the way ears do, not letter-by-letter. Live typing still
-        registers PRESENCE — typing cadence flows separately into body[2] via
-        the typing_phase adapter (POST /api/sensor/keystroke). Backspace / edits
-        don't have to self-correct anymore because nothing is being written
-        к cortical slots from the buffer.
-        """
-        text = (buffer or "").strip()
-        if not text:
-            self._live_typing_active = False
-            return {"ok": True, "cleared": True}
-        self._live_typing_active = True   # a real sound/typing owns the ear (engine sound defers)
-        self._mark_user_activity()        # typing = presence (gates DMN + tone)
-        return {"ok": True}
-
     def _prosodic_arousal(self, wf: "np.ndarray") -> float:
         """Heard PROSODY → arousal (NOT valence). Real voice carries arousal in its
         ENVELOPE DYNAMICS — agitated/exclamatory speech swings loud↔soft fast, calm
@@ -221,7 +210,7 @@ class SensorsMixin:
             audio_recent = (self.loop.ts - self._last_audio_ts) < self._audio_active_window_s
         except Exception:
             audio_recent = False
-        if audio_recent or getattr(self, "_live_typing_active", False):
+        if audio_recent:
             self.release_self_motion()                 # a real sound owns the ear — hand it back
             return
         tbl = self._engine_table()
@@ -2383,8 +2372,7 @@ class SensorsMixin:
         # and the policy that did read it is gone. With it goes
         # the selective-encoding JND over the nearest neighbour, and the 6-d signature: both
         # existed only to keep that recall affordable and discriminating.
-        self._pending_motor_entry = self._record_action(
-            "drive", command=[steer, throttle], store=False)
+        self._pending_motor_entry = _MotorAct(self.loop.ts, [steer, throttle])
         # …и он же ложится в КОРОТКИЙ СЛЕД — окно кредита аварии (см. выше). Не хранилище:
         # ссылки нужны ровно на время, за которое подъезд успевает стать причиной удара.
         _mr = getattr(self, "_motor_recent", None)
@@ -2794,44 +2782,6 @@ class SensorsMixin:
             except Exception:
                 swallowed()
 
-    def daydream_image(self) -> dict:
-        """Idle visual daydream (#1) — the held образы surface and DRIFT, fading with recency. Wave-only:
-        the tracker's held foveal belief-prototypes reconstructed (`reconstruct_silhouette`), one at a
-        time, wandering (the idle mind doesn't fixate). Less-recently-seen → fainter (Igor: память
-        расплывчата, чем дальше событие тем хуже). {recon, id, fade, n} or {} (nothing held). Shown when idle."""
-        import io as _io, base64 as _b64
-        import numpy as _np
-        from PIL import Image as _PImg
-        vs = getattr(self, "_video_stream", None)
-        tk = getattr(vs, "_tracker", None) if vs else None
-        retina = getattr(vs, "_retina", None) if vs else None
-        if tk is None or retina is None:
-            return {}
-        protos = getattr(tk, "_protos", {})
-        seen = getattr(tk, "_last_seen", {})
-        thumbs = getattr(tk, "_thumbs", {})
-        oids = sorted(o for o in protos if protos.get(o) is not None)
-        if not oids:
-            return {}
-        self._daydream_i = (int(getattr(self, "_daydream_i", -1)) + 1) % len(oids)   # drift to the next memory
-        oid = oids[self._daydream_i]
-        recon = retina.reconstruct_silhouette(protos[oid])
-        if recon is None:
-            return {}
-        chroma = getattr(tk, "_chroma", {}).get(oid)    # the held opponent colour (a/b) — wave COLOUR recall
-        chad = getattr(vs, "_chroma", None)
-        if chroma is not None and chad is not None:     # daydream in colour, from the WAVE (L⊕ab), not a thumb —
-            rgb = chad.reconstruct_rgb(chroma, recon)   # same colour recall as the live «о чём думает»
-            if rgb is not None:
-                recon = rgb
-        order = sorted(oids, key=lambda o: seen.get(o, 0))   # fade by recency — the older the memory, fainter
-        rank = (order.index(oid) / (len(oids) - 1)) if len(oids) > 1 else 1.0
-        fade = round(0.45 + 0.5 * rank, 2)               # oldest ~0.45 (faint), freshest ~0.95 (clear)
-        buf = _io.BytesIO()
-        _PImg.fromarray(recon).save(buf, "PNG")
-        return {"recon": "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode(),
-                "id": int(oid), "fade": fade, "n": len(oids)}
-
     def _mark_speaking(self, duration_s: float) -> None:
         """baddle started speaking — Piper playback of ~duration_s. Gate the mic for
         that long plus a reverb tail so it never hears its own voice (echo)."""
@@ -2971,46 +2921,6 @@ class SensorsMixin:
         except Exception:
             swallowed()
 
-    def _latest_hrv(self) -> dict:
-        """Most recent HRV snapshot metrics (coherence / rmssd / stress).
-
-        HRVSimulator / Polar push `hrv_snapshot` readings к the sensor
-        stream; this surfaces the latest one as a runtime observable.
-        Returns {} when no HRV snapshot has arrived yet.
-        """
-        snapshots = self.sensor_stream.recent(kinds={"hrv_snapshot"})
-        return dict(snapshots[-1].metrics) if snapshots else {}
-
-    def _latest_rr_buffer(self) -> list:
-        """Raw RR intervals (ms) — the human's heart signal for the resonance
-        analyzer. Prefers a connected Polar adapter; falls back to the HRV
-        simulator buffer (the H10-free test driver)."""
-        adapter = getattr(self, "_polar_adapter", None)
-        if adapter is not None and getattr(adapter, "is_connected", False):
-            buf = adapter.rr_buffer
-            if buf:
-                return list(buf)
-        return list(getattr(self.hrv_sim, "_rr_buffer", []))
-
-    def _maybe_feed_hrv_surprise(self) -> None:
-        """Fold a fresh HRV snapshot into the time-of-day baseline tracker.
-
-        Fed once per snapshot (guarded by ts) — feeding every tick would
-        over-weight the EMA. Failures isolated — never break the tick chain.
-        """
-        snapshots = self.sensor_stream.recent(kinds={"hrv_snapshot"})
-        if not snapshots:
-            return
-        latest = snapshots[-1]
-        if latest.ts <= self._last_hrv_snapshot_ts:
-            return
-        self._last_hrv_snapshot_ts = latest.ts
-        coherence = latest.metrics.get("hrv_coherence")
-        if coherence is not None:
-            self.hrv_surprise_tracker.feed(
-                float(coherence), self._current_hour(),
-            )
-
     def ingest_book(
         self, text: str, source: str = "book", max_sentences: int = 500,
         ticks_per_fragment: int = 1,
@@ -3058,7 +2968,6 @@ class SensorsMixin:
         from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
         from process.book_ingest import split_sentences
 
-        self._mark_origin("autonomous")
         sentences = split_sentences(text, max_sentences=max_sentences)
         if not sentences:
             return []
@@ -3067,11 +2976,6 @@ class SensorsMixin:
         # (process.chat.ingest_text_to_wave). Without this a book's words never enter co-occ, so _centre_word
         # can't seed the causal chain from them and node 2 misfires on ingested-world words (Meori). Same call
         # as the chat path; best-effort.
-        try:
-            from process.role_topology import accumulate_cooc
-            accumulate_cooc(self, sentences)
-        except Exception:
-            swallowed()
 
         # 8-d text encoding — wider semantic resolution than 3-d (raised от
         # body shape). 384-d → 8 phases via QR-orthonormal — Russian-Russian
@@ -3201,22 +3105,12 @@ class SensorsMixin:
         # to chat (process/llm_gateway._recent_process_lines) — the substrate knows it
         # spent this stretch reading. node_type tells a real book from the self-physics
         # corpus so the verb reads right («читал» vs «изучал себя»).
-        if new_ids:
-            try:
-                from process.analogy import SELF_CORPUS_NODE_TYPE
-                _src = str(source).split(":", 1)[-1]  # «self:paradigm» → «paradigm»
-                _verb = "изучал себя" if node_type == SELF_CORPUS_NODE_TYPE else "читал"
-                self._record_action(
-                    f"{_verb}: «{_src}» ({len(new_ids)} фрагментов)", subject=_src)
-            except Exception:
-                swallowed()
         # ⊗ КНИГА НЕ ЗВУЧАЛА (08-11): фонетический путь не выключен, а ОТЛОЖЕН В ПОКОЙ
         # (ae0e7386: синтез ~2 с/предложение, «efferent copy follows the motor act»), и свой
         # тракт книги в очередь её не ставил. Сам контракт — в `_queue_for_hearing`.
         self._queue_for_hearing(source)
         # Ingest is autonomous overall; subsequent tick() calls may have shifted
         # origin — re-mark.
-        self._mark_origin("autonomous")
         return new_ids
 
     def _queue_for_hearing(self, source: str) -> int:
@@ -3246,73 +3140,6 @@ class SensorsMixin:
                 _ctx["cochlear_phases"] = None
                 n += 1
         return n
-
-    def imprint_identity(self, repetitions: int = 6) -> int:
-        """Warm the identity INTO the wave — the substrate FEELS its name, not just reads
-        it in the prompt. The first-person self-statement («Меня зовут baddle. Я — …») is
-        lived as a CHARGED moment — the one a-priori-significant experience (being named,
-        like a birth imprint) — and repeated so it binds STRONGLY into felt-bound
-        phase_memory. After this «baddle» re-evokes the self-charge (`_evoked_affect`) and
-        `_self_recall_lines` surfaces it: identity as emergent felt-recall, not (only) a
-        hardcoded prompt string. Returns the number of imprint snaps laid.
-
-        Charge is set EXPLICITLY (not re-evoked) because on a cold substrate there's nothing
-        to evoke from yet — the naming IS the first charged memory (bootstrap-honest: this
-        is the one deliberate a-priori imprint, like the persona seeds). Best on a cold or
-        freshly-named substrate; on a warm one it just deepens the binding."""
-        import numpy as _np
-
-        from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
-        from process.analogy import SELF_CORPUS_NODE_TYPE
-
-        from core.soul import SUBSTRATE_NATURE_FACETS
-
-        name = (getattr(self.substrate, "name", "") or "baddle").strip()
-        concept = (getattr(self.substrate, "self_concept", "") or "").strip()
-        # First person — «I am», not «you are»: the substrate's OWN self-knowledge. The
-        # user's identity lines (name + self_concept, theirs to edit) + the paradigm
-        # invariants (SUBSTRATE_NATURE_FACETS — what any instance IS; content lives in
-        # core/soul.py next to the identity fields, not here).
-        lines = [
-            f"Меня зовут {name}. «{name}» — это про меня. Это я.",
-            f"Я — {concept}." if concept else "",
-            *SUBSTRATE_NATURE_FACETS,
-        ]
-        lines = [s for s in lines if s]
-        adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM)
-        self._mark_origin("autonomous")
-        laid = 0
-        for _ in range(max(1, repetitions)):
-            for s in lines:
-                try:
-                    nid = self.text_encoder.to_graph_node(
-                        self.graph, s, node_type=SELF_CORPUS_NODE_TYPE,
-                        topic="identity", confidence=0.6,
-                        extras={"source": f"identity:{name}"})
-                    tp = _np.asarray(adapter.encode(s, self.text_encoder),
-                                     dtype=float) % (2 * _np.pi)
-                    # EXPLICIT positive charge — being named matters. felt-bound (valence
-                    # in context) so recall reads it as LIVED self, not decontextual info.
-                    self.substrate.phase_memory.add(
-                        tp, ts=float(self.loop.ts), context={
-                            "text": s, "source": f"identity:{name}",
-                            "valence": 0.5, "graph_node_id": nid,
-                            **self._felt_context()})
-                    self.loop._pending_felt_valence = 0.5   # the moment feels significant
-                    self.tick(1)
-                    laid += 1
-                except Exception:
-                    swallowed()
-        # ⊗ ВТОРОЙ НАРУШИТЕЛЬ ТОГО ЖЕ КОНТРАКТА (08-11): фразы о себе — текст, а `kind`/
-        # `cochlear_phases` не ставились ⇒ «осознал себя» субстрат НИКОГДА не слышал. Контракт
-        # теперь ОДИН на оба тракта (`_queue_for_hearing`) — иначе он найдётся третий раз.
-        self._queue_for_hearing(f"identity:{name}")
-        try:
-            self._record_action(f"осознал себя: «{name}»", subject=name)
-        except Exception:
-            swallowed()
-        self._mark_origin("autonomous")
-        return laid
 
     # ── Perception of committed input — cortical slots, tone coupling,
     # form fluency, precision-weighted surprise, directional appraisal
@@ -3398,26 +3225,6 @@ class SensorsMixin:
             *self.CORTICAL_MOTOR_SLOTS,
             self._cortical_motor_adapter.encode([st[c] for c in MOTOR_CHANNELS]))
 
-    def _form_learnability(self, text: str) -> float:
-        """The substrate's perceptual FLUENCY with this input's FORM ∈ [0,1] — 1 = a
-        shape it reads easily, → 0 = alien key-mash. Judged against its OWN running
-        input-form distribution (read-only; `_absorb_input_surprise` habituates it).
-        The §7 structure gate, shared by the appraisal (DA reward) and the S1→S2
-        escalation bridge (Kahneman: S1 rejects noise before S2 spends on it). Cold /
-        < 8 inputs → 1 (an infant accepts every shape). See
-        core/appraisal.form_learnability + core/char_encoder.typicality."""
-        if self.learning_mode:
-            return 1.0  # «режим обучения» — engage the unfamiliar on purpose (user intent)
-        try:
-            if self._form_typ_mean is None or self._form_typ_n < 8:
-                return 1.0
-            from core.appraisal import form_learnability
-            _typ = float(self.char_encoder.typicality(text))
-            _var = max(0.0, self._form_typ_m2 - self._form_typ_mean ** 2)
-            return float(form_learnability(_typ, self._form_typ_mean, _var ** 0.5))
-        except Exception:
-            return 1.0
-
     def _absorb_input_surprise(self, text: str) -> None:
         """User push = a FORCE on the chemistry, not the substrate's goal.
 
@@ -3500,56 +3307,8 @@ class SensorsMixin:
         # char.embed is person-blind). form_surprise = distance from the habitual
         # user's running signature → feeds the appraisal (a stranger = high
         # form-surprise → extreme TOTAL → Yerkes-Dodson unease) + the chunk-3 voice.
-        cad = self._pending_cadence
-        self._pending_cadence = None  # consume this message's typing rhythm
         form_surprise = 0.0
-        from core.stylometry import form_distance, identity_vector
-        ivec = identity_vector(text, cad)
-        profs = self._identity_profiles
-        prev_active = self._active_profile
-        spawned = False
-        if not profs:
-            # first hand ever — seed it (nothing to be unfamiliar against yet)
-            profs.append({"sig": ivec.copy(), "n": 1})
-            self._active_profile = 0
-        else:
-            # nearest known hand by «hand» distance = form-surprise vs the closest
-            dists = [form_distance(ivec, p["sig"]) for p in profs]
-            nearest = min(range(len(profs)), key=lambda i: dists[i])
-            form_surprise = float(dists[nearest])
-            ua = self._identity_unfam_alpha
-            self._identity_unfamiliarity = (
-                ua * self._identity_unfamiliarity + (1.0 - ua) * form_surprise)
-            if form_surprise <= self._identity_known_threshold:
-                # recognised this known hand → habituate it, make it active
-                ia, p = self._identity_alpha, profs[nearest]
-                p["sig"] = ia * p["sig"] + (1.0 - ia) * ivec
-                p["n"] += 1
-                self._active_profile = nearest
-            elif (self._identity_unfamiliarity > self._identity_spawn_threshold
-                  and len(profs) < self._identity_max_profiles):
-                # a SUSTAINED stranger (far from all known) → a new hand is born
-                profs.append({"sig": ivec.copy(), "n": 1})
-                self._active_profile = len(profs) - 1
-                spawned = True
-            # else: far but not yet sustained → stay unfamiliar, corrupt nothing
-        switched = bool(
-            prev_active is not None and not spawned
-            and self._active_profile != prev_active
-            and form_surprise <= self._identity_known_threshold)
-        self._last_identity = {
-            "form_surprise": round(float(form_surprise), 3),
-            "unfamiliarity": round(float(self._identity_unfamiliarity), 3),
-            "familiar": bool(
-                self._identity_unfamiliarity < self._identity_familiar_threshold),
-            "active_profile": self._active_profile,
-            "n_profiles": len(profs),
-            "switched": switched,
-        }
-        # Directional appraisal (V3): TOTAL surprise = semantic + identity·weight
-        # → NE/ACh arousal + signed valence (own ΔF + Yerkes-Dodson).
-        total_surprise = max(0.0, min(
-            1.0, surprise + self._identity_form_weight * form_surprise))
+        total_surprise = max(0.0, min(1.0, surprise))
         # Recognition novelty — how UNfamiliar this input is vs everything stored
         # (1 − closeness to the nearest memory). Distinct from surprise (expectation
         # violation → NE): this is «have I encountered this before» → DA, the
@@ -3584,15 +3343,7 @@ class SensorsMixin:
         # «does this look like language at all», orthogonal to novelty's «have I met
         # this meaning». Judge against the substrate's PRIOR form-distribution (the
         # shared helper), THEN habituate it toward this input (like surprise).
-        form_learn = self._form_learnability(text)
-        _typ = float(self.char_encoder.typicality(text))
-        _fa = self._input_expectation_alpha
-        if self._form_typ_mean is None:
-            self._form_typ_mean, self._form_typ_m2 = _typ, _typ * _typ
-        else:
-            self._form_typ_mean = _fa * self._form_typ_mean + (1.0 - _fa) * _typ
-            self._form_typ_m2 = _fa * self._form_typ_m2 + (1.0 - _fa) * _typ * _typ
-        self._form_typ_n += 1
+        form_learn = 1.0
         # ⊙ CAUSAL prediction error — the honest signal that has been sitting unused. `belief_core.
         # surprise` walks the substrate's LEARNED cause→effect edges forward from the previous thought
         # and compares where they LED to where the input actually landed: 0 = the transition followed a
@@ -3664,13 +3415,6 @@ class SensorsMixin:
         # should jolt EXACTLY THERE, even when the message is otherwise on a familiar subject. This
         # reads the substrate's own word-order model forward (which nothing did) and reports the
         # stumble; the arousal is the substrate's own, so a familiar sentence costs it nothing.
-        from process.role_topology import reading_surprise
-        stumble = reading_surprise(self, text)
-        if stumble and stumble["z"] >= 2.0:          # an outlier against its OWN reading
-            self._emit_prediction_error(
-                "чтение", float(stumble["surprise"]),
-                f"не ждал «{stumble['word']}» после «{stumble['after']}»", verdict="jolt")
-            self._appraise_and_apply(float(stumble["surprise"]) * 0.5)
 
     def _expectation_phases(self, text: str):
         """The space the dialogue's expectation lives in — MEANING, not sound.

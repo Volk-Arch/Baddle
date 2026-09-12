@@ -59,12 +59,6 @@ def _load_prior() -> dict:
     return _PRIOR_CACHE
 
 
-def reset_prior_cache() -> None:
-    """Test hook — заставить _load_prior() перечитать файл."""
-    global _PRIOR_CACHE
-    _PRIOR_CACHE = None
-
-
 def get_axis_prior(axis_name: str) -> tuple[float, float]:
     """Returns (mean, variance) cold-start prior для axis.
 

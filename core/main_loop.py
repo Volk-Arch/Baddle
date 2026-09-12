@@ -17,8 +17,6 @@ from __future__ import annotations
 
 import numpy as np
 
-from sensors.pipeline import update_posteriors_from_stream
-from sensors.stream import SensorStream
 
 from .diffusion_dynamics import (
     ENERGY_RECOVERY_PER_TICK,
@@ -38,20 +36,12 @@ class MainLoop:
     State vector S — ephemeral (settles в landscape each tick). Slow params
     (posteriors, couplings, phase K, observer history, time) — в `substrate`.
 
-    Path A HRV phase injection (optional): RR readings от sensor_stream
-    extracted into body[0] (breath) и body[1] (hr) перед Kuramoto step.
-    Enable via `enable_hrv_path_a=True`.
-
-    Path A typing phase injection (always-on, cheap no-op without data):
-    `keystroke` readings от sensor_stream → body[2] phase oscillates at
-    typing rate (Hz). When typing pauses, body[2] reverts к Kuramoto motion.
     """
 
     def __init__(
         self,
         substrate: Substrate,
         state: StateVector | None = None,
-        sensor_stream: SensorStream | None = None,
         # Calibrated for dt = the REAL tick interval (default 0.2s = 5Hz), so model
         # time = wall-clock time (the substrate lives in real seconds, like its
         # timewaves). Per-real-second invariants, tick-rate independent because
@@ -62,21 +52,14 @@ class MainLoop:
         gamma: float = 0.125,
         sigma_amp: float = 0.01,
         sigma_phase: float = 0.0,
-        enable_hrv_path_a: bool = False,
-        hrv_window_rrs: int = 100,
-        typing_window_s: float = 10.0,
         coherence_history_window: int = 20,  # ~4s @ 5Hz — «recent rhythm dwell»
     ):
         self.substrate = substrate
         self.state = state if state is not None else StateVector()
-        self.sensor_stream = sensor_stream if sensor_stream is not None else SensorStream()
         self.gamma = gamma
         self.sigma_amp = sigma_amp
         self.sigma_phase = sigma_phase
         self.coherence_history_window = coherence_history_window
-        self.enable_hrv_path_a = enable_hrv_path_a
-        self.hrv_window_rrs = hrv_window_rrs
-        self.typing_window_s = typing_window_s
         self.ts: float = 0.0
         self.tick_count: int = 0
         self._last_seen_ts: float = -float("inf")
@@ -111,15 +94,6 @@ class MainLoop:
         """One tick. Returns dict с keys: ts, tick, state, events."""
         if rng is None:
             rng = np.random.default_rng()
-
-        # 1. Read new sensor readings (since previous tick)
-        all_readings = self.sensor_stream.recent()
-        new_readings = [r for r in all_readings if r.ts > self._last_seen_ts]
-
-        # 2. Update posteriors (Path B Bayesian)
-        if new_readings:
-            update_posteriors_from_stream(new_readings, self.substrate.posteriors)
-            self._last_seen_ts = max(r.ts for r in new_readings)
 
         # 2b. Slow kernel decay toward prior (Layer 2 — retire candidate в c.6).
         # Subtractive frame: kernels accumulate с observations и should drift
@@ -298,15 +272,6 @@ class MainLoop:
         # 6. TimeWaves advance
         self.substrate.timewaves.step(dt)
 
-        # 7. Path A — inject HRV phases (overwrites body[0,1] после dynamics)
-        # When sensor data available, sensor wins. Иначе body evolves через Kuramoto.
-        if self.enable_hrv_path_a:
-            self._inject_hrv_phases()
-
-        # 7b. Path A — typing rate → body[2] (always-on, cheap no-op
-        # when no recent keystrokes; body[2] keeps Kuramoto motion in pauses).
-        self._inject_typing_phase(dt)
-
         # 8. Wave observer — FULL signature (body + TimeWaves) addresses the time-bound
         # recall/snapshot, but focus/dissonance coherence is over the CORTICAL field (the 64-unit
         # semantic resonator — «has a thought settled»), substrate-relative to its own baseline.
@@ -366,71 +331,3 @@ class MainLoop:
         # At excess=0.5 (max coherence): boost = sigma_amp (matches
         # amplitude temperature). At excess=0: no boost.
         return self.sigma_phase + excess * 2.0 * self.sigma_amp
-
-    def _inject_hrv_phases(self) -> None:
-        """Path A — extract phases от recent RR readings → state.body[0,1]."""
-        from adapters.hrv_phase import breath_phase_from_rr, hr_phase_from_rr
-
-        rr_readings = self.sensor_stream.recent(kinds={"rr_event"})
-        rr_values: list[float] = []
-        for r in rr_readings[-self.hrv_window_rrs:]:
-            v = r.metrics.get("rr")
-            if v is not None:
-                rr_values.append(float(v))
-        if not rr_values:
-            return
-
-        new_body = self.state.body.copy()
-        new_body[1] = hr_phase_from_rr(rr_values, current_phase=float(new_body[1]))
-        breath = breath_phase_from_rr(rr_values)
-        if breath is not None:
-            new_body[0] = breath
-        self.state = StateVector(
-            chem=self.state.chem.copy(),
-            aux=self.state.aux.copy(),
-            body=new_body,
-        )
-
-    def _inject_typing_phase(self, dt: float) -> None:
-        """Path A — typing rate over rolling window → body[2] frequency.
-
-        Counts keystroke readings within `self.typing_window_s` of `self.ts`,
-        advances body[2] by `2π · rate · dt`. Returns early without changes
-        when no keystrokes recently — body[2] stays под Kuramoto control.
-
-        Each `keystroke` reading may carry `metrics["n"]` (batch size) or
-        `metrics["chars"]` (chars string); single events count as 1.
-        """
-        from adapters.typing_phase import typing_phase_advance
-
-        cutoff = self.ts - self.typing_window_s
-        readings = self.sensor_stream.recent(kinds={"keystroke"})
-        count = 0
-        for r in readings:
-            if r.ts < cutoff:
-                continue
-            n = r.metrics.get("n")
-            if isinstance(n, (int, float)) and n > 0:
-                count += int(n)
-                continue
-            chars = r.metrics.get("chars")
-            if isinstance(chars, str) and chars:
-                count += len(chars)
-            else:
-                count += 1
-        if count <= 0:
-            return
-
-        new_body = self.state.body.copy()
-        new_body[2] = typing_phase_advance(
-            keystroke_count=count,
-            window_s=self.typing_window_s,
-            current_phase=float(new_body[2]),
-            dt=dt,
-        )
-        self.state = StateVector(
-            chem=self.state.chem.copy(),
-            aux=self.state.aux.copy(),
-            body=new_body,
-        )
-

@@ -103,12 +103,6 @@ def _build_runtime():
 
 def main() -> int:
     import time
-    # Regression = baddle's ANSWERS (voice) + its OWN reactive questions — NOT the autonomic scout/
-    # pump LIFE. On the mature corpus the scout fires an LLM call almost every tick (it doesn't pause
-    # for presence, and a high DA — incl. the new question-anticipation — pushes its urge up), which
-    # floods the run with 100s of calls. Mute autonomic so the dialogue itself stays clean & fast.
-    import process.autonomic as _auto
-    _auto.run_autonomic = lambda rt: None
     rt = _build_runtime()
     rt._user_present_window_seconds = 600.0           # I'm here → baddle may ask back (Part 2)
     flags: list[tuple[str, str]] = []
@@ -120,7 +114,7 @@ def main() -> int:
             print("=" * 64 + "\n")
         rt._last_user_activity_ts = time.time()       # presence for the reactive question path
         try:
-            resp, *_ = rt.chat(q, prefer_chat=True, session_id="regression")
+            resp, *_ = rt.chat(q, session_id="regression")
         except Exception as e:  # LLM offline / gateway error — record, keep going
             resp = f"<chat raised: {type(e).__name__}: {e}>"
             flags.append((q, "chat raised"))

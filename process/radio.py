@@ -78,7 +78,6 @@ class RadioFeed:
         self.stop_event = threading.Event()
         self.thread: "threading.Thread | None" = None
         self.chunks_fed = 0
-        self.started_ts: "float | None" = None
         self.error: "str | None" = None
 
     @property
@@ -86,7 +85,6 @@ class RadioFeed:
         return self.thread is not None and self.thread.is_alive()
 
     def start(self) -> "RadioFeed":
-        self.started_ts = time.time()
         self.thread = threading.Thread(target=self._loop, name="baddle-radio", daemon=True)
         self.thread.start()
         return self

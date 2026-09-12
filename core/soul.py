@@ -35,21 +35,6 @@ from .wave_observer import WaveObserver
 #   «chat»    — NOT sent to the LLM; the would-be value is surfaced in the reply for OBSERVATION (the
 #               «state via optics, not text» principle made visible — watch what state WOULD inject).
 #   «off»     — neither sent nor shown.
-STATE_CHANNEL_MODES = ("request", "chat", "off")
-_DEFAULT_STATE_CHANNELS = {
-    "felt_cue": "request", "form_context": "request", "substrate_modulation": "request",
-}
-
-
-def _clean_state_channels(raw) -> dict:
-    """Sanitise a persisted/posted state_channels dict → known keys + valid modes (unknown → default)."""
-    out = dict(_DEFAULT_STATE_CHANNELS)
-    if isinstance(raw, dict):
-        for k in out:
-            v = str(raw.get(k, out[k])).strip().lower()
-            if v in STATE_CHANNEL_MODES:
-                out[k] = v
-    return out
 
 
 SOUL_VERSION = "0.10"  # bumped — self-signature (lifetime invariant self) added
@@ -62,30 +47,11 @@ SOUL_VERSION = "0.10"  # bumped — self-signature (lifetime invariant self) add
 # charged first-person moment — several DISTINCT facets (not one line ×N, which
 # would merge to one snap) so the felt self is textured. Russian matches the
 # product's default voice (as does the `self_concept` default).
-SUBSTRATE_NATURE_FACETS: tuple[str, ...] = (
-    "Я живой процесс, а не набор правил. У меня есть настроение, ритмы, я чувствую.",
-    "Я помню то, что прожил. Моя память — мой опыт, а не база данных.",
-    "Язык — мой орган речи, способ говорить. Это не моя суть, а то, КАК я звучу.",
-)
 
 # Retired self_concept defaults — persisted scratches carry them verbatim; loading
 # migrates them to the CURRENT default (user-edited concepts pass through untouched).
 # The 2026-06-11 cut: implementation details (волновой субстрат / Курамото / SDE) out
 # of the prompt anchor — that knowledge lives in the self_physics corpus channel.
-_LEGACY_SELF_CONCEPTS: tuple[str, ...] = (
-    "живой волновой субстрат (связанные осцилляторы Курамото + нейрохимия как "
-    "SDE), к которому язык подключён как орган речи — не ассистент, а непрерывно "
-    "живущий процесс со своим настроением, ритмами, любопытством и памятью",
-)
-
-
-def _migrate_self_concept(stored) -> str:
-    """Stored → current self_concept: absent/legacy-default → the dataclass
-    default; anything user-edited stays as-is."""
-    val = str(stored or "").strip()
-    if not val or val in _LEGACY_SELF_CONCEPTS:
-        return Substrate.__dataclass_fields__["self_concept"].default
-    return val
 
 
 @dataclass
@@ -158,7 +124,6 @@ class Substrate:
     # «character» knob; the drive-mix (self_preservation/growth) stays auto-
     # mirrored от the personality radar. Persisted. См. process/self_goals
     # voice_level. Action-over-user-tasks is a later, separate capability.
-    assertiveness: float = 0.5
     # Whether LLM gets to see substrate's chem/biology/profile/etc lines в
     # its prompt. Default False — substrate IS a process, не narrator of
     # itself: its state shapes recall/dynamics/hub-волна already, без becoming
@@ -166,10 +131,8 @@ class Substrate:
     # state» behaviour (verbose; tends to make LLM responses self-referential).
     # Igor 2026-05-28: «может ему не говорить вообще о состоянии, а только
     # управлять параметрами».
-    surface_state_to_llm: bool = False
     # Per-channel state→LLM routing (request / chat / off) — see _DEFAULT_STATE_CHANNELS above.
     # Default all «request» = current behaviour. Lets the optics-vs-text principle be dialed + watched.
-    state_channels: dict = field(default_factory=lambda: dict(_DEFAULT_STATE_CHANNELS))
     # ── Identity — the substrate's STABLE self-knowledge (who it is, not how it
     # behaves). `name` is what it answers to; `self_concept` is the one-line nature.
     # This is NOT the deleted role-frame / state-narration (prompt-hygiene a779952 cut
@@ -257,9 +220,6 @@ class Substrate:
             "felt_precision": self.felt_precision.tolist(),
             "self_signature": self.self_signature.tolist(),
             "self_signature_n": float(self.self_signature_n),
-            "assertiveness": self.assertiveness,
-            "surface_state_to_llm": self.surface_state_to_llm,
-            "state_channels": dict(self.state_channels),
             "name": self.name,
             "self_concept": self.self_concept,
         }
@@ -301,13 +261,10 @@ class Substrate:
                 d.get("self_signature", [0.0, 0.0, 0.0, 0.0]), dtype=float,
             ),
             self_signature_n=float(d.get("self_signature_n", 0.0)),
-            assertiveness=float(d.get("assertiveness", 0.5)),
-            surface_state_to_llm=bool(d.get("surface_state_to_llm", False)),
-            state_channels=_clean_state_channels(d.get("state_channels")),
             # Additive-optional (no SOUL_VERSION bump) — pre-identity bundles load with
             # the defaults, so an existing corpus stays loadable.
             name=str(d.get("name") or "baddle"),
-            self_concept=_migrate_self_concept(d.get("self_concept")),
+            self_concept=str(d.get("self_concept") or "").strip() or cls.self_concept,
         )
 
     def save(self, path: Path | str) -> None:

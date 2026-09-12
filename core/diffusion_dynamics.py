@@ -179,18 +179,6 @@ _EXISTENTIAL_CRITICAL: float = 0.15   # below this the reservoir is nearing coll
 _EXISTENTIAL_MAX_DIP: float = 0.35    # full existential pull at empty (steeper than mood)
 
 
-def existential_floor(energy: float) -> float:
-    """Nonlinear negative valence push as the energy reservoir nears collapse — the
-    homeostatic stake under the felt-sense. 0 above the critical tail; rises QUADRATICALLY
-    (steep near empty) to −_EXISTENTIAL_MAX_DIP at 0. Damasio: feeling is the body relative
-    to survival — this is where valence stops being decorative and starts being at stake."""
-    e = max(0.0, float(energy))
-    if e >= _EXISTENTIAL_CRITICAL:
-        return 0.0
-    frac = (_EXISTENTIAL_CRITICAL - e) / _EXISTENTIAL_CRITICAL   # 0 → 1 as e → 0
-    return -_EXISTENTIAL_MAX_DIP * (frac * frac)                 # quadratic — steep near empty
-
-
 def felt_baseline_offset(
     felt: "np.ndarray | None", amplitude: float = FELT_BASELINE_AMPLITUDE,
 ) -> np.ndarray:
@@ -425,19 +413,6 @@ def denoising_step(
 # escalated for a detected stuck-state. Magnitude ≈ 4× the baseline diffusion
 # σ (sigma_amp ≈ 0.02), so it's a relative annealing strength, not a magic level.
 STUCK_CHEM_ANNEAL_STD: float = 0.08
-
-
-def perturb_chem(
-    state: StateVector,
-    magnitude: float = STUCK_CHEM_ANNEAL_STD,
-    rng: "np.random.Generator | None" = None,
-) -> None:
-    """Inject a one-shot zero-mean Gaussian into the chem axes (in place),
-    clamped to the healthy corridor [0.05, 1.45] — a stochastic escape from a
-    chem attractor. Mirrors `phase_dynamics.perturb_K` on the chem side."""
-    rng = rng or np.random.default_rng()
-    noise = magnitude * rng.standard_normal(state.chem.shape)
-    np.clip(state.chem + noise, 0.05, 1.45, out=state.chem)
 
 
 def total_inhibition(state: StateVector, posteriors: dict | None) -> float:

@@ -187,65 +187,6 @@ def balance_log(state: StateVector) -> float:
     return math.log(g) + math.log(a) + math.log(p) - math.log(h) - math.log(d)
 
 
-def balance_contributions(state: StateVector) -> dict:
-    """Per-axis signed contribution to ln(balance) — «кто вносит вклад».
-
-    The additive log decomposition: each axis's term pushes balance up (+) or
-    down (−); they sum к `balance_log`. The dominant driver = the axis whose
-    term most strongly pushes balance in its CURRENT deviation direction (the
-    «guilty» axis — e.g. balance↓ из-за ACh). `band` reads the symmetric
-    corridor [0.5, 2.0]: норма inside, спад below, перегрев above.
-    """
-    g, h, a, p, d = (max(float(v), 0.01) for v in state.chem)
-    terms = {
-        "DA": math.log(g), "NE": math.log(a), "ACh": math.log(p),
-        "5HT": -math.log(h), "GABA": -math.log(d),
-    }
-    values = {"DA": g, "NE": a, "ACh": p, "5HT": h, "GABA": d}
-    bl = sum(terms.values())
-    band = (
-        "перегрев" if bl > BALANCE_LOG_CORRIDOR
-        else "спад" if bl < -BALANCE_LOG_CORRIDOR
-        else "норма"
-    )
-    direction = 1.0 if bl >= 0 else -1.0
-    axis, term = max(terms.items(), key=lambda kv: direction * kv[1])
-    return {
-        "balance_log": round(bl, 4),
-        "terms": {k: round(v, 4) for k, v in terms.items()},
-        "dominant_axis": axis,
-        "dominant_term": round(term, 4),
-        "dominant_value": round(values[axis], 3),
-        "direction": "up" if bl >= 0 else "down",
-        "band": band,
-    }
-
-
-def named_state_binding(state: StateVector, name: str | None = None) -> dict:
-    """The binding constraint on a named state — its smallest fuzzy factor.
-
-    Each named state's membership is a product of fuzzy factors (`_STATE_RULES`);
-    the smallest factor is what most limits it — «не flow because NE off-target».
-    Returns which axis binds + what it wants (выше / ниже / ≈target). `name`
-    defaults к the current argmax `named_state`.
-    """
-    if name not in _STATE_RULES:
-        name = named_state(state)
-    chem = state.chem
-    evaluated = [
-        (float(_factor_value(float(chem[axis]), mode, target)), axis, mode, target)
-        for axis, mode, target in _STATE_RULES[name]
-    ]
-    val, axis, mode, target = min(evaluated, key=lambda e: e[0])
-    want = _WANT_RU[mode] + (f"{target}" if mode == "near" else "")
-    return {
-        "state": name,
-        "axis": _AXIS_RU[axis],
-        "factor": round(val, 3),
-        "want": want,
-    }
-
-
 _ACTIVITY_BASELINE_SUM = 5 * 0.5         # 5 chem axes × baseline midpoint
 _ACTIVITY_STEP = 0.7                     # «substantial deviation» per zone
 
@@ -290,77 +231,6 @@ def _kernel_bank_pressure(posterior, direction: str) -> float:
     return float(min(1.0, weights[mask].sum()))
 
 
-def capacity_pressure(
-    posteriors: dict,
-    hrv_coherence: float | None = None,
-    cognition_pressure: float = 0.0,
-) -> dict[str, float]:
-    """Per-contour capacity pressure ∈ [0, 1] — phys / affect / cogload.
-
-    USER-state metric (Igor 2026-05-18) — gates user tasks based on
-    user's exhaustion. Substrate-internal noise (autonomic scout / pump
-    / wave dissonance / regime flicker) does NOT bump these contours;
-    tracked separately via Layer 2 energy.
-
-      | contour | high pressure when …                            |
-      |---------|-------------------------------------------------|
-      | phys    | burnout kernels above prior, HRV coherence low  |
-      | affect  | valence/hyst/gain kernels below prior           |
-      | cogload | rolling 60s user-LLM events saturate capacity   |
-
-    `cognition_pressure` = `cognition_load.user_s2_pressure(now)` —
-    only user-initiated LLM events feed it (chat / hybrid_think).
-    Autonomic substrate activity does not record toward this counter —
-    its LLM-channel occupancy is `system2_pressure` (busy-fraction),
-    which gates the substrate's own probing, not user metrics.
-
-    Subtractive paradigm (c.5): pressure derived от kernel-bank density
-    в unhealthy axis regions. Cold-start substrate (empty banks) reads
-    pressure ≈ 0 (no learned depletion); pressure rises gradually as
-    observations accumulate kernels in unhealthy ranges.
-
-    `focus_residue` retired 2026-05-18 — was scalar carry-over that,
-    after removing substrate-internal bumps, had only one source (goal
-    completion) и effectively никогда не accumulated в pre-goals-port
-    state. Long-tail task carry-over will return как projection over
-    goals.history when V1 goal/task port lands.
-
-    Per docs/capacity-design.md § 3 контура + docs/diffusion-paradigm.md
-    § Workstream c · c.5.
-    """
-    posteriors = posteriors or {}
-
-    # phys — burnout kernel mass above prior (high = unhealthy) + HRV.
-    burnout_pressure = _kernel_bank_pressure(
-        posteriors.get("burnout"), direction="high",
-    )
-    if hrv_coherence is not None:
-        phys = max(burnout_pressure, 1.0 - _clamp01(hrv_coherence))
-    else:
-        phys = burnout_pressure
-
-    # affect — kernel mass below prior на valence/hyst/gain (low = unhealthy).
-    val_pressure = _kernel_bank_pressure(
-        posteriors.get("valence"), direction="low",
-    )
-    hyst_pressure = _kernel_bank_pressure(
-        posteriors.get("hyst"), direction="low",
-    )
-    gain_pressure = _kernel_bank_pressure(
-        posteriors.get("gain"), direction="low",
-    )
-    affect = (val_pressure + hyst_pressure + gain_pressure) / 3.0
-
-    # cogload — user-initiated System-2 LLM rolling-window saturation.
-    cogload = _clamp01(cognition_pressure)
-
-    return {
-        "phys": round(_clamp01(phys), 4),
-        "affect": round(_clamp01(affect), 4),
-        "cogload": round(_clamp01(cogload), 4),
-    }
-
-
 FREQUENCY_REGIMES = ("long_wave", "short_wave", "mixed", "flat")
 
 
@@ -384,7 +254,7 @@ def sync_regime(
 
     UI label only (Rule 8 exception). Decision-layer reads named_state
     proximities directly via capacity_policy.get_policy(state). Pass
-    `named_state_override` (e.g., from `_smoothed_named_state()`) to inherit
+    `named_state_override` to inherit
     UI hysteresis вместо re-deriving raw на every read.
 
     Returns one of {"FLOW", "REST", "PROTECT", "CONFESS"}.
@@ -419,96 +289,6 @@ def posterior_confidence(posterior) -> float:
     if posterior is None or posterior.kernel_count == 0:
         return 0.0
     return float(min(1.0, posterior.kernel_weights.max()))
-
-
-#: ⊗ СНЯТ И ВОЗВРАЩЁН В ТОТ ЖЕ ДЕНЬ (08-11). Снял его как класс C′ «зовёт только проба»,
-#: обосновав тем, что UI рисует циркумплекс сам из valence ⊕ NE. Основание было поверхностным:
-#: проба судила им НЕ рисование, а свойство «самоотчёт читает СОСТОЯНИЕ, а не корпус»
-#: ( P9, Chalmers #10), и зелёный гейт стал красным. ⇒ у класса C′ вердикт
-#: нужен ПО ПОТРЕБИТЕЛЮ, а своё же правило «снимать нельзя без отдельного вердикта» я нарушил.
-def russell_emotion(state) -> dict:
-    """Russell's circumplex of affect + Mehrabian VAD — substrate's emotion
-    как 2D continuous projection (3D с dominance).
-
-    Per docs/world-model.md mapping: Russell+Mehrabian уже baked into
-    substrate primitives — это existing-projection surface, не new
-    abstraction.
-      • valence  ≡ aux[0] (chem-side affect, governed by felt_sense)
-      • arousal  ≡ chem[2] aperture (NE)
-      • dominance ≡ aux[1] agency (Mehrabian's 3rd axis)
-
-    Each axis normalised к [-1, +1] около neutral midpoint. Cartesian
-    (valence, arousal) yields angle на circumplex; magnitude shows
-    distance от neutral center. Quadrant + 8-segment label provide
-    Russell's standard emotion regions без adding new state.
-
-    Anti-paradigm guard: this is а DERIVED label («где substrate сейчас
-    на 2D affect map»), не imposed categorical emotion. Substrate's
-    actual behavior driven by chem axes; emotion label is observation
-    layer для UI / Habr accessibility / LLM context. См. docs/world-
-    model.md § «Что это НЕ» — координаты остаются координатами,
-    label = derivation, не primary state.
-    """
-    # Valence — aux[0] hovers around 0 (substrate default), range
-    # [-0.95, 1.45] от denoising_step clamp. Use directly с clamp [-1, +1].
-    valence = max(-1.0, min(1.0, float(state.aux[0])))
-    # Arousal — chem[2] aperture, baseline 0.5, range [0.05, 1.45]. Normalise
-    # вокруг midpoint 0.5 → [-1, +1].
-    arousal = max(-1.0, min(1.0, (float(state.chem[2]) - 0.5) * 2.0))
-    # Dominance — aux[1] agency, range [-0.95, 1.45], baseline 0.
-    dominance = max(-1.0, min(1.0, float(state.aux[1])))
-
-    # Polar coords (valence as east axis, arousal as north). Angle 0°
-    # = pure pleasure, 90° = pure arousal-no-pleasure, 180° = displeasure,
-    # 270° = sleepiness. Standard Russell orientation.
-    angle = math.degrees(math.atan2(arousal, valence))
-    if angle < 0:
-        angle += 360.0
-    magnitude = math.sqrt(valence ** 2 + arousal ** 2)
-
-    # 8-segment standard Russell labels (each segment ±22.5° wide).
-    # Magnitude < RUSSELL_FELT_FLOOR → центр circumplex = «нейтрально» (no
-    # commitment к а specific emotion).
-    segments_ru = (
-        (0,   "удовольствие"),    # +V, ~0 A
-        (45,  "восторг"),          # +V, +A
-        (90,  "возбуждение"),      # ~0 V, +A
-        (135, "напряжение"),       # -V, +A
-        (180, "недовольство"),     # -V, ~0 A
-        (225, "уныние"),           # -V, -A
-        (270, "сонливость"),       # ~0 V, -A
-        (315, "умиротворение"),    # +V, -A
-    )
-    label_ru = "нейтрально"
-    if magnitude >= RUSSELL_FELT_FLOOR:
-        best_diff = 360.0
-        for seg_angle, seg_label in segments_ru:
-            diff = abs(angle - seg_angle)
-            if diff > 180:
-                diff = 360 - diff
-            if diff < best_diff:
-                best_diff = diff
-                label_ru = seg_label
-
-    # Quadrant simple (4-way) — useful для broad classification.
-    if valence >= 0 and arousal >= 0:
-        quadrant = "joy"          # high V + high A
-    elif valence < 0 and arousal >= 0:
-        quadrant = "tense"        # low V + high A
-    elif valence < 0 and arousal < 0:
-        quadrant = "sad"          # low V + low A
-    else:
-        quadrant = "calm"         # high V + low A
-
-    return {
-        "valence": round(valence, 4),
-        "arousal": round(arousal, 4),
-        "dominance": round(dominance, 4),
-        "angle_deg": round(angle, 1),
-        "magnitude": round(magnitude, 4),
-        "quadrant": quadrant,
-        "label_ru": label_ru,
-    }
 
 
 def q_factor(
@@ -605,57 +385,6 @@ def _scale_dict(
     return out
 
 
-def dmn_tpn_scale(
-    origin_window,
-    min_samples: int = 60,
-) -> dict | None:
-    """DMN ↔ TPN bias → Поглощённость задачей ↔ Свободный поиск (radar axis B).
-
-    Reads the recent `origin_window` (a sequence of per-tick origin labels)
-    and measures the ratio of autonomous (DMN-side) к user_input (TPN-side)
-    ticks. Other origins (`hrv` / `sensor` / `decay` / `init` / `feedback`)
-    are ignored — only the autonomous-vs-task dichotomy carries the bias
-    signal.
-
-    Per `feedback_adhd_modeling`: СДВГ-like → DMN→TPN transition difficulty,
-    NOT switch frequency. Position high (right) = DMN-dominant; position
-    low (left) = TPN-dominant. The user emerges between the poles as their
-    personal baseline accumulates.
-
-    Returns None if fewer than `min_samples` task-or-autonomic ticks have
-    been recorded — the radar then falls back к the F-style placeholder
-    until the buffer is hot.
-    """
-    if not origin_window:
-        return None
-    dmn = 0
-    task = 0
-    for origin in origin_window:
-        if origin == "autonomous":
-            dmn += 1
-        elif origin == "user_input":
-            task += 1
-    total = dmn + task
-    if total < min_samples:
-        return None
-    ratio_dmn = dmn / total
-    # high DMN → right pole (Свободный поиск) → positive position
-    position = 2.0 * ratio_dmn - 1.0
-    return _scale_dict(
-        key="tpn_dmn",
-        label="Поглощённость задачей ↔ Свободный поиск",
-        left={
-            "key": "task", "label": "Поглощённость задачей", "emoji": "🎯",
-            "advice": "Полезно сделать DMN-окно — отойти, дать substrate'у блуждать.",
-        },
-        right={
-            "key": "dmn", "label": "Свободный поиск", "emoji": "🌊",
-            "advice": "Полезен якорь на task — короткий sustained-focus блок 25-45мин.",
-        },
-        position=position,
-    )
-
-
 # LLM-sampling-param mapping for the substrate→LLM modulation port (V1 port
 # audit #9). Bounds carried over from V1 horizon.to_llm_params — (b)
 # calibrated values, treated as part of the formula not free coefficients.
@@ -675,22 +404,6 @@ _LLM_COMPLETION_TEMP = 0.3    # cycle-completion confidence (Habr 962424): a col
 #                             # temperature by up to this — a SEPARATE factor from Q (cortical precision of
 #                             # the moment) and chem. «Собралась мысль → увереннее тон.» Same class as the
 #                             # chem nudges (a bounded shift atop the Q optics), here subtractive.
-
-
-def substrate_pump_depth(plasticity_confidence: float, base: int = 15) -> int:
-    """Substrate-modulated pump iteration cap (base depth before adaptive
-    plateau cuts short).
-
-    Per external LLM: «count = f(metric)». Plasticity confidence (ACh —
-    learning capacity) modulates depth — high plasticity = substrate
-    ready к sustain longer elaboration; low = stop sooner.
-
-    Bounded [max(3, base-5), base+5]. Combined с `PlateauDetector` early-
-    exit, this is the safety cap not primary stop condition.
-    """
-    p = max(0.0, min(1.0, float(plasticity_confidence)))
-    n = round(base + 10.0 * (p - 0.5))  # base ± 5
-    return max(max(3, base - 5), min(base + 5, n))
 
 
 def substrate_llm_params(q_factor_value: float, state=None,

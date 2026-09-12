@@ -147,10 +147,6 @@ def maybe_listen_reply(rt: "Runtime") -> None:
     if reply is None:
         return                                  # nothing heard, nothing stirred — silent
     response, nid = reply
-    try:
-        rt._record_s2("chat:listen")            # user-initiated: the user spoke
-    except Exception:
-        swallowed()
     rt._emit_event("listen_reply", {"text": response, "node_id": nid})
 
 

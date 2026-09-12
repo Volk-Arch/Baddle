@@ -49,11 +49,5 @@ vosk>=0.3.45
 # NG»; Linux `apt install espeak-ng`). See adapters/phase_text_phonemic.py.
 phonemizer>=3.0
 
-# ── Real Polar H10 BLE heart sensor (optional) ─────────────────────────────
-# Without these, simulator HR mode works; polar mode warns + returns False.
-# See adapters/polar.py.
-bleak>=0.20
-bleakheart>=0.1
-
 # ── Dev / analysis scripts only (not needed at runtime) ────────────────────
 # matplotlib>=3.5    # scripts/phoneme_to_phases.py and other offline plots

@@ -112,7 +112,7 @@ def _self_recall_hits(
         return []
     try:
         from memory.graph import cosine_similarity
-        from process.analogy import SELF_CORPUS_NODE_TYPE
+        SELF_CORPUS_NODE_TYPE = "self_physics"
         name = (getattr(substrate, "name", "") or "").strip().lower()
         query_emb = text_encoder.encode(user_message)
         # Thin-query gate — same retrievable set the RAG sees (own replies excluded).
@@ -147,139 +147,6 @@ def _self_recall_hits(
         return out
     except Exception:
         return []
-
-
-def _time_window(user_message: "str | None"):
-    """Parse a “when” out of the query (вчера / позавчера / по утрам / днём…) → a
-    predicate over a wall-clock epoch. None when the query names no time — recency mode.
-    Reuses the search_memory parser so the action channel speaks the same time-language."""
-    if not user_message:
-        return None
-    try:
-        from process.search_memory import parse_time_filter
-        tf = parse_time_filter(user_message)
-    except Exception:
-        tf = None
-    if not tf:
-        return None
-    import datetime as _dt
-
-    def _ok(wall_ts: float) -> bool:
-        if not wall_ts:                       # legacy / unstamped — when unknown, exclude
-            return False
-        if "since" in tf and wall_ts < tf["since"]:
-            return False
-        if "until" in tf and wall_ts >= tf["until"]:
-            return False
-        if "hours" in tf and _dt.datetime.fromtimestamp(wall_ts).hour not in tf["hours"]:
-            return False
-        return True
-    return _ok
-
-
-def _current_pull_lines(runtime: "Any", limit: int = 3) -> "list[str]":
-    """«Чего ты хочешь» — the loops that are still OPEN, strongest pull first.
-
-    Asked directly, the substrate answered «ничего конкретного, просто существую» while
-    carrying an active goal that reads «Давно не было общения — попробую вытянуть себя сам».
-    The want was there; it had no channel into speech — the same hole the map had until the
-    reader, one organ over. (Igor 2026-07-23; ⊗ the denial is NOT from the first-person
-    prompt — measured against a worktree at the previous commit, where the same question
-    answered «мне ничего не нужно… если тебе нужна помощь, я постараюсь помочь». The reframe
-    removed the assistant-speak and the bracket leak; the emptiness it did not cause.)
-
-    Nothing new is computed. An intention already sits at MAXIMUM Beta variance until an
-    outcome resolves it — that IS the Zeigarnik charge, and `_node_uncertainty` is the
-    reading of it the scout already selects on. Ranking by it means the thing that pulls
-    hardest is the thing that surfaces, which is what «чего мне сейчас хочется» means.
-
-    ⊙ No bar and no threshold: what excludes a finished goal is its STATUS, a structural
-    fact, not a cutoff. (A charge bar would have been degenerate anyway — three goals do
-    not make a distribution to be an outlier in.)"""
-    from process.scout import _node_uncertainty
-    g = getattr(runtime, "graph", None)
-    if g is None:
-        return []
-    scored: list = []
-    try:
-        for n in g.nodes:
-            if str(getattr(n, "type", "")) not in ("goal", "task", "open_question"):
-                continue
-            ex = getattr(n, "extras", None) or {}
-            # an open_question carries no status — it is open by existing
-            if str(getattr(n, "type", "")) != "open_question":
-                if str(ex.get("status", "")) not in _OPEN_LOOP_STATUSES:
-                    continue
-            txt = str(getattr(n, "text", "") or "").strip()
-            if not txt:
-                continue
-            try:
-                scored.append((float(_node_uncertainty(n)), txt[:120]))
-            except Exception:
-                continue
-    except Exception:
-        return []
-    scored.sort(key=lambda x: -x[0])
-    return [t for _u, t in scored[:max(1, int(limit))]]
-
-
-def _recent_process_lines(
-    runtime: "Any", user_message: "str | None" = None, limit: int = 6,
-) -> "list[str]":
-    """The substrate's lived ACTIONS as a recall channel — «чем ты занимался».
-
-    Composes two EXISTING core stores into one «what I did» view (no new recording):
-      1. `action_log` — the DELIBERATE subject-naming acts («читал «paradigm»», «изучал
-         себя: «cone»», «прошёл через выгорание»). Internal bookkeeping (respond /
-         intervention:*) names no subject → excluded.
-      2. the EMISSIONS feed — the AUTONOMOUS acts (scout / pump / REM / idea / reach-out),
-         already typed + salience-gated; mapped to verbs via `_EMISSION_VERB`.
-
-    TIME-AWARE: when the query names a time («что ты делал вчера / по утрам»), only acts
-    whose wall-clock stamp falls in that window surface (the action_log now carries
-    `wall_ts`, like graph nodes carry `created_at`); otherwise recency. This is what makes
-    «что ты читал / делал вчера / такое» answerable from lived PROCESS, not only graph RAG.
-    Pure view over existing stores; no new machinery."""
-    win = _time_window(user_message)
-    seen: set[str] = set()
-    out: list[str] = []
-    # 1. Deliberate subject-naming acts — newest-first. `recent()` ALREADY returns
-    # newest-first; re-reversing it walked oldest-first and surfaced the OLDEST acts
-    # (caught on the real corpus). And subject acts are SPARSE rows in a bookkeeping-
-    # dominated log (13 of 1903 live), so no depth cap — the fixed slice (60/200)
-    # buried the newest reading act under ~330 respond/intervention rows. The log
-    # itself is bounded (max_size) and we break at `limit`.
-    log = getattr(runtime, "action_log", None)
-    if log is not None:
-        for e in log.recent(len(log)):
-            act = (getattr(e, "action", "") or "").strip()
-            # Subject-naming acts only — the explicit `subject` field; entries
-            # recorded before the field carried the subject as «…» in the text.
-            subj = (getattr(e, "subject", "") or "").strip()
-            if not (subj or "«" in act) or act in seen:
-                continue
-            if win is not None and not win(float(getattr(e, "wall_ts", 0.0) or 0.0)):
-                continue
-            seen.add(act)
-            out.append(act)
-            if len(out) >= limit:
-                return out
-    # 2. Autonomous acts from the emissions feed (scout / pump / dream / idea / reach-out).
-    for em in runtime.emissions(limit=20 if win else 12) or []:
-        verb = _EMISSION_VERB.get(str(em.get("kind", "")))
-        txt = (em.get("text") or "").strip()
-        if not verb or not txt:
-            continue
-        if win is not None and not win(float(em.get("ts", 0.0) or 0.0)):
-            continue
-        line = f"{verb}: «{txt[:90]}»"
-        if line in seen:
-            continue
-        seen.add(line)
-        out.append(line)
-        if len(out) >= limit:
-            break
-    return out
 
 
 from core.projections import q_factor, substrate_llm_params
@@ -496,9 +363,7 @@ def _wave_resonance_lines(
     # the user has chosen «substrate quiet о состоянии». Default off, suffix
     # dropped — substrate's recall reaches LLM как pure content, без named
     # felt-context. (Igor 2026-05-28 — flag bypass via recall metadata.)
-    surface_felt = bool(
-        getattr(substrate, "surface_state_to_llm", False)
-    )
+    surface_felt = False
     for sim, snap in scored:
         ctx = snap.context or {}
         text_str = str(ctx.get("text", "")).strip()
@@ -623,8 +488,8 @@ def state_resonance_lines(
         return []
     if current.size == 0:
         return []
-    from process.search_memory import felt_resonance_weights
-    _w = felt_resonance_weights(int(current.shape[0]))
+    _n_w = int(current.shape[0])
+    _w = _np.array([1.0] * min(3, _n_w) + [2.0] * max(0, _n_w - 3), dtype=float)   # аффект весит вдвое против фазы тела
 
     # «Похожие моменты» must be PAST moments — snaps from the current recent
     # stretch (the felt-time boundary, same constant the recall-distance tag
@@ -668,9 +533,7 @@ def state_resonance_lines(
     # current felt-state IS substrate's emergent self-grounding even с
     # flag off), but named_state/mood labels stay quiet to honor user's
     # «substrate is process, not narrator» choice.
-    surface_felt = bool(
-        getattr(substrate, "surface_state_to_llm", False)
-    )
+    surface_felt = False
     lines: list[str] = []
     seen: set[str] = set()
     for _sim, snap in hits[:top_k]:
@@ -895,9 +758,7 @@ class LLMGateway:
                     # Header gated on surface_state_to_llm — explicit state
                     # framing only when user has opted in; otherwise neutral
                     # «similar past moments as content» packaging.
-                    surface = bool(getattr(
-                        substrate, "surface_state_to_llm", False,
-                    ))
+                    surface = False
                     if lang == "ru":
                         s_header = ("Мне сейчас так же, как было в эти моменты — я говорю из них, "
                                     "а не цитирую их."
@@ -927,26 +788,7 @@ class LLMGateway:
         # chat=shown for observation only (NOT sent) · off=neither. `_state_obs` collects the
         # «chat»-mode values so the chat route can surface them in the reply. (Igor 2026-06-18.)
         _state_obs: dict = {}
-        _chans = (getattr(substrate, "state_channels", None) or {}) if not suppress_state_prefix else {}
         form_context = ""
-        if runtime is not None and not suppress_state_prefix:
-            try:
-                _flabel = runtime._thinking_form().get("label", "—")
-                _form_txt = ""
-                if _flabel == "по кругу":
-                    _form_txt = ("\n\nЯ замечаю за собой, что кручусь на одном месте."
-                                 if lang == "ru" else
-                                 "\n\nI notice my thinking is going in circles.")
-                elif _flabel == "расфокус":
-                    _form_txt = ("\n\nЯ замечаю, что мысль у меня сейчас рассеяна."
-                                 if lang == "ru" else
-                                 "\n\nI notice my thought is scattered right now.")
-                _fmode = _chans.get("form_context", "request")
-                if _form_txt and _fmode == "chat":
-                    _state_obs["form_context"] = _form_txt.strip()
-                form_context = _form_txt if _fmode == "request" else ""
-            except Exception:
-                form_context = ""
 
         # Interlocutor — when someone who is NOT the user is present (mark_other_present,
         # the «не я рядом» toggle), the substrate keeps a DIFFERENT tone: you're not
@@ -1095,10 +937,12 @@ class LLMGateway:
             # bounded WM, which blurs causal direction (cause==effect==aggregate → block went silent,
             # causal_chat_probe). Causal reasoning runs on the question's OWN chain (a throwaway BeliefCore,
             # held portrait untouched); the wave still carries the causality, the graph only sources nodes.
-            from process.open_question import _clean_causal_completion
+            from process.chat import load_belief_window
             if enc is not None and g_ce is not None:
                 q_emb = enc.encode(user_message)
-                comp = _clean_causal_completion(runtime, q_emb, query_text=user_message)
+                load_belief_window(runtime, q_emb)
+                _bcc = substrate.belief_core
+                comp = _bcc.causal_completion_embed(q_emb) if _bcc.n_nodes >= 2 else None
                 if comp:
                     parts = []
                     if comp.get("cause"):
@@ -1123,14 +967,13 @@ class LLMGateway:
             _bc = getattr(substrate, "belief_core", None)
             _g_ab = graph if graph is not None else (getattr(runtime, "graph", None) if runtime is not None else None)
             if _bc is not None and _g_ab is not None and lang == "ru":
-                from process.open_question import _centre_word
                 _skip = {"baddle_response", "wave_response", "open_question"}
 
                 def _name(nid):                                   # the concept a node is ABOUT (its centre word), not the sentence
                     _n = _g_ab.get_node(int(nid))
                     if not (_n and getattr(_n, "text", "") and getattr(_n, "type", "") not in _skip):
                         return None
-                    return (_centre_word(runtime, _n.text) if runtime is not None else None) or _n.text[:20].strip()
+                    return _n.text[:20].strip()
 
                 _names, _themes = [], []
                 for _k in _bc.held_keys()[:10]:
@@ -1220,7 +1063,7 @@ class LLMGateway:
                 if emo:
                     _felt_txt = (f"\n\nВнутри у меня сейчас: {emo}. Это слышно в том, КАК я говорю "
                                  f"— тон, слова, ритм; называть это вслух я не буду.")
-                    _cmode = _chans.get("felt_cue", "request")
+                    _cmode = "request"
                     if _cmode == "chat":
                         _state_obs["felt_cue"] = f"внутри: {emo}"
                     felt_cue = _felt_txt if _cmode == "request" else ""
@@ -1254,78 +1097,7 @@ class LLMGateway:
                 self_context = ""
 
         process_context = ""
-        if not suppress_state_prefix and runtime is not None:
-            try:
-                proc = _recent_process_lines(runtime, user_message=user_message, limit=5)
-                if proc:
-                    p_header = (
-                        "Вот чем я на самом деле занимался — это мой прожитый процесс, "
-                        "не пересказ. Спросят, что я делал — отвечаю отсюда, конкретно "
-                        "и своими словами:"
-                        if lang == "ru" else
-                        "This is what I have actually been doing — my lived process, not "
-                        "a retelling. Asked what I did, I answer from here, concretely "
-                        "and in my own words:"
-                    )
-                    process_context = f"\n\n{p_header}\n" + "\n".join(
-                        f"- {a}" for a in proc)
-                    # Felt drift — looking back at the lived process, the substrate also
-                    # senses HOW MUCH it has changed since (upper rung of the self-
-                    # comparison ladder: felt distance to ~a day ago). Provenance-style,
-                    # silent when there's no dated history that far OR the drift is
-                    # unremarkable; absolute perceptual bars (like clarity / recognition
-                    # bars, not σ). Igor's «ретроспектировать себя» — what + how-changed.
-                    try:
-                        drift = runtime.felt_self_distance(24.0)
-                        if drift is not None and (drift > 0.5 or drift < 0.15):
-                            if lang == "ru":
-                                _dn = ("Оглядываясь на это, я чувствую, что с тех пор заметно "
-                                       "изменился." if drift > 0.5 else
-                                       "Оглядываясь на это, я чувствую себя почти тем же.")
-                                process_context += f"\n{_dn}"
-                            else:
-                                _dn = ("Looking back at it, I feel I have changed a lot since."
-                                       if drift > 0.5 else
-                                       "Looking back at it, I feel much the same.")
-                                process_context += f"\n{_dn}"
-                    except Exception:
-                        swallowed()
-                elif _time_window(user_message) is not None:
-                    # A time-scoped «что ты делал…» found NOTHING in that window —
-                    # say so instead of silently vanishing (an absent channel leaves
-                    # the LLM free to invent a day; same anti-confab stance as the
-                    # wave header's «не поддакивай „да, помню"»). Wording is HARD:
-                    # the soft version still let qwen invent «настраивал параметры,
-                    # добавил серотонина» as filler (corpus rehearsal).
-                    process_context = "\n\n" + (
-                        "Меня спросили, что я делал в это время. За этот период у меня "
-                        "НЕ ЗАПИСАНО НИЧЕГО. Так и скажу прямо — не помню, ничего не "
-                        "записано. Никаких занятий за этот период я выдумывать не буду, "
-                        "даже мелких и «фоновых»: честное «не записано» лучше выдумки."
-                        if lang == "ru" else
-                        "I was asked what I did at that time. For that period NOTHING is "
-                        "recorded. I say so plainly — I don't recall, nothing is logged. "
-                        "I will not invent any activity for it, not even small "
-                        "«background» ones: an honest «nothing recorded» beats a pretty "
-                        "invention."
-                    )
-            except Exception:
-                process_context = ""
-
-        # WHAT PULLS ME — the open loops, beside «чем занимался» because they are the two
-        # halves of one thing: what I did and what I have not finished. A want the substrate
-        # carries but cannot say is the same hole the map had, one organ over.
         pull_context = ""
-        if not suppress_state_prefix and runtime is not None:
-            try:
-                pulls = _current_pull_lines(runtime)
-                if pulls:
-                    pull_context = (
-                        ("\n\nНезакрытое, что меня ещё тянет:\n" if lang == "ru" else
-                         "\n\nUnfinished, still pulling at me:\n")
-                        + "\n".join(f"- {p}" for p in pulls))
-            except Exception:
-                pull_context = ""
 
         # THE BODY SPEAKS — the tonic discomfort organ, which had no channel at all. It is a
         # SEPARATE block from `felt_cue` for the same reason «где я» is separate from «вижу»: a
@@ -1548,7 +1320,7 @@ class LLMGateway:
         params_override: dict | None = None
         # substrate_modulation channel: request=apply the cone→sampling params · chat=compute but only
         # SHOW them (static params used for the call) · off=static. Suppressed/internal calls always apply.
-        _mmode = _chans.get("substrate_modulation", "request") if not suppress_state_prefix else "request"
+        _mmode = "request"
         if self.config.substrate_modulation and _mmode != "off":
             try:
                 # ⊙ ОСТРОТА, А НЕ ЭРУДИЦИЯ: конус ведёт `q` ОТНОСИТЕЛЬНО своего обычного
@@ -1562,7 +1334,7 @@ class LLMGateway:
                 # empty, not collectedness) → None keeps tone neutral. The window was already accreted above.
                 _comp = None
                 try:
-                    from process.open_question import _CYCLE_MIN_NODES
+                    _CYCLE_MIN_NODES = 3
                     _bc = getattr(substrate, "belief_core", None)
                     if _bc is not None and _bc.n_nodes >= _CYCLE_MIN_NODES:
                         _comp = _bc.cycle_completion()

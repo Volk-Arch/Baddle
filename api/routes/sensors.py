@@ -8,149 +8,6 @@ from utils.swallow import swallowed
 
 bp = Blueprint("sensors", __name__)
 
-@bp.route("/api/input/live", methods=["POST"])
-def api_input_live():
-    """Continuous input — the current (uncommitted) chat buffer colours the
-    cortical text slot live via the char encoder. TRANSIENT (no phase_memory) — the
-    text is committed to memory only on send, so it never self-surfaces in RAG.
-    Body: {buffer: str}. См. Runtime.feed_live_text."""
-    rt = get_runtime()
-    data = request.get_json(silent=True) or {}
-    return jsonify(rt.feed_live_text(str(data.get("buffer", ""))))
-
-
-@bp.route("/api/sensor/keystroke", methods=["POST"])
-def api_sensor_keystroke():
-    """Push batched keystroke events → body[2] typing_rate phase.
-
-    Body: {"events": [{"char": "a"}, ...]} OR {"n": 5, "chars": "hello"}
-
-    Each request stored as one SensorReading(kind="keystroke") с aggregated
-    `n` + concatenated `chars`. typing_phase adapter reads `n` from recent
-    readings; future char-level encoder reads `chars`. Reading.ts stamped
-    с current runtime time (frontend clock skew avoided).
-    """
-    from sensors.stream import SensorReading
-
-    data = request.get_json(silent=True) or {}
-    rt = get_runtime()
-
-    events = data.get("events")
-    if isinstance(events, list) and events:
-        chars = "".join(
-            str(e.get("char", ""))[:1] for e in events if isinstance(e, dict)
-        )
-        n = len(events)
-    else:
-        chars = str(data.get("chars", ""))
-        n = int(data.get("n", len(chars) or 0))
-
-    if n <= 0:
-        return jsonify({"ok": False, "reason": "no_events"}), 400
-
-    reading = SensorReading(
-        ts=rt.loop.ts,
-        source="user_keystroke",
-        kind="keystroke",
-        metrics={"n": n, "chars": chars},
-        confidence=1.0,
-    )
-    rt.sensor_stream.push(reading)
-    return jsonify({"ok": True, "n": n, "stream_size": len(rt.sensor_stream)})
-
-
-# ── Polar H10 — real HR/HRV → the same sensor_stream the simulator feeds.
-# The user's heart wave influences the substrate ORGANICALLY (no formula): Path A
-# (RR → body[0]/body[1] breath/hr phase → Kuramoto + coherence) + Path B (HRV →
-# posteriors → chem). The adapter runs its own asyncio loop in a daemon thread;
-# BLE deps (bleak/bleakheart) are the adapter's lazy import. См. adapters/polar.py.
-@bp.route("/api/sensor/polar/connect", methods=["POST"])
-def api_polar_connect():
-    """Start the Polar H10 BLE adapter (scan + connect + stream) in the background."""
-    import asyncio
-    import threading
-    import sys
-    rt = get_runtime()
-    existing = getattr(rt, "_polar_adapter", None)
-    if existing is not None and existing.is_connected:
-        return jsonify({"ok": True, "already_connected": True,
-                        "battery": existing.battery_level})
-    # Stop any stale adapter/thread before starting a fresh one.
-    if existing is not None:
-        prev_loop = getattr(rt, "_polar_loop", None)
-        try:
-            if prev_loop is not None:
-                prev_loop.call_soon_threadsafe(existing.request_stop)
-            else:
-                existing.request_stop()
-        except Exception:
-            swallowed()
-    try:
-        from adapters.polar import PolarH10Adapter
-    except Exception as e:
-        return jsonify({"ok": False, "error": f"polar import failed: {e}"}), 500
-    adapter = PolarH10Adapter(rt.sensor_stream)
-    rt._polar_adapter = adapter
-
-    def _runner():
-        # bleak's BLE backend on Windows needs the Proactor loop (V1 HRVManager
-        # did the same) — without it the connect silently fails on Windows.
-        if sys.platform.startswith("win") and hasattr(asyncio, "ProactorEventLoop"):
-            loop = asyncio.ProactorEventLoop()
-        else:
-            loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        rt._polar_loop = loop
-        try:
-            if loop.run_until_complete(adapter.connect()):
-                loop.run_until_complete(adapter.run())
-        except Exception:
-            swallowed()
-        finally:
-            try:
-                loop.run_until_complete(adapter.disconnect())
-            except Exception:
-                swallowed()
-            loop.close()
-            rt._polar_loop = None
-
-    t = threading.Thread(target=_runner, name="polar-h10", daemon=True)
-    rt._polar_thread = t
-    t.start()
-    # connect() scans up to ~10s asynchronously — return now; client polls /status.
-    return jsonify({"ok": True, "connecting": True})
-
-
-@bp.route("/api/sensor/polar/disconnect", methods=["POST"])
-def api_polar_disconnect():
-    """Signal the Polar adapter to stop (thread-safe) + BLE disconnect."""
-    rt = get_runtime()
-    adapter = getattr(rt, "_polar_adapter", None)
-    loop = getattr(rt, "_polar_loop", None)
-    if adapter is not None:
-        if loop is not None:
-            loop.call_soon_threadsafe(adapter.request_stop)
-        else:
-            adapter.request_stop()
-    return jsonify({"ok": True})
-
-
-@bp.route("/api/sensor/polar/status", methods=["GET"])
-def api_polar_status():
-    """Polar connection + live HR / coherence (UI status + entrainment readout)."""
-    rt = get_runtime()
-    adapter = getattr(rt, "_polar_adapter", None)
-    hrv = rt._latest_hrv()
-    return jsonify({
-        "connected": bool(adapter is not None and adapter.is_connected),
-        "battery": getattr(adapter, "battery_level", None) if adapter else None,
-        "rr_buffer": len(adapter.rr_buffer) if adapter is not None else 0,
-        "hr": hrv.get("heart_rate"),
-        "coherence": hrv.get("hrv_coherence"),
-        "rmssd": hrv.get("hrv_rmssd"),
-    })
-
-
 @bp.route("/api/stream/events")
 def api_stream_events():
     """SSE — push substrate events к client as they fire. Used by frontend
@@ -229,7 +86,7 @@ def api_voice_say():
         vp = {}
     import numpy as _np
     f0 = float(vp.get("f0", 120.0)); rate = float(vp.get("rate", 1.0))
-    voice = str(getattr(rt, "voice", "ruslan"))
+    voice = "ruslan"
     # Piper (intelligible) carries the substrate's prosody when the chosen voice is
     # installed; otherwise the formant synth — the perceptual cousin the cochlea
     # hears (process/piper_voice docstring). Both take f0/rate from substrate state.
@@ -685,13 +542,6 @@ def api_sim_drive_state():
     return jsonify({"ok": True, **st})
 
 
-@bp.route("/api/sensor/daydream")
-def api_sensor_daydream():
-    """Idle visual daydream — a held образ surfaces, drifting + fading with recency (#1). The UI polls
-    this when the eye is idle (no live frame), so «о чём думает» wanders the substrate's held images."""
-    return jsonify({"ok": True, **get_runtime().daydream_image()})
-
-
 @bp.route("/api/book/feed", methods=["POST"])
 def api_book_feed():
     """Ingest long-form text → substrate. Body: {text, source?, max_sentences?}.
@@ -709,10 +559,6 @@ def api_book_feed():
     new_ids = rt.ingest_book(
         text, source=source, max_sentences=max_sentences, node_type=node_type)
     # Char encoder absorbs book text — large corpus feed accelerates basis growth
-    try:
-        rt.char_encoder.absorb(text)
-    except Exception:
-        swallowed()
     try:
         rt.save()
     except Exception:

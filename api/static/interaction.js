@@ -195,76 +195,6 @@ const CAM_ROLE_COL = {
 };
 
 
-function _pluralObraz(n) {
-  const a = n % 10, b = n % 100;
-  if (a === 1 && b !== 11) return 'образ';
-  if (a >= 2 && a <= 4 && (b < 10 || b >= 20)) return 'образа';
-  return 'образов';
-}
-
-function renderThumbs(thumbs) {
-  const box = document.getElementById('cam-recall');         // the right 16:9 image («о чём думает»)
-  const metaBox = document.getElementById('cam-recall-meta'); // text + checkbox, below the previews
-  if (!box || !metaBox) return;
-  const current = thumbs && thumbs.find((t) => t.in_view);
-  if (!current) {
-    box.innerHTML = '<span style="font-size:12px;color:#5a5a62;">пока пусто</span>';
-    metaBox.innerHTML = '<span style="font-size:12px;color:#5a5a62;">субстрат запомнит, что увидит</span>';
-    return;
-  }
-  const remembered = thumbs.length;
-  const hasRecon = !!current.recon;
-  // HONEST default — the wave image the substrate actually holds (blurry, as memory is). The crisp
-  // camera frame is an opt-in OVERLAY (a clarity hack, explicitly marked) — live sight is sharp, recall
-  // is not. Toggle state persists in camState so the ~1Hz re-render doesn't reset it.
-  const showCrisp = camState.crispOverlay || !hasRecon;
-  box.innerHTML = '';
-  box.style.border = '1px solid ' + (showCrisp ? '#caa24a' : '#2a6e4d');
-  const img = document.createElement('img');
-  img.src = showCrisp ? current.img : current.recon;
-  img.style.cssText = 'width:100%;height:100%;object-fit:contain;';
-  box.appendChild(img);
-  metaBox.innerHTML = '';
-  const title = document.createElement('div');
-  title.textContent = camState.label ? ('образ: ' + camState.label) : ('образ объекта #' + current.id);
-  title.style.cssText = 'font-size:13px;color:#dfe2ea;';
-  const sub = document.createElement('div');
-  sub.style.cssText = 'font-size:11px;margin-top:3px;color:' + (showCrisp ? '#caa24a' : '#7fb89a') + ';';
-  sub.textContent = showCrisp ? 'точный кадр · наложение (хак для ясности)'
-                              : 'волновой образ — как держит субстрат';
-  const cnt = document.createElement('div');
-  cnt.style.cssText = 'font-size:11px;color:#74747c;margin-top:3px;';
-  cnt.textContent = 'в памяти ' + remembered + ' ' + _pluralObraz(remembered);
-  metaBox.appendChild(title); metaBox.appendChild(sub); metaBox.appendChild(cnt);
-  if (hasRecon) {
-    const lbl = document.createElement('label');
-    lbl.style.cssText = 'display:flex;align-items:center;gap:6px;font-size:11px;color:#9a9aa2;margin-top:7px;cursor:pointer;';
-    const cb = document.createElement('input');
-    cb.type = 'checkbox'; cb.checked = !!camState.crispOverlay;
-    cb.addEventListener('change', () => { camState.crispOverlay = cb.checked; renderThumbs(thumbs); });
-    lbl.appendChild(cb); lbl.appendChild(document.createTextNode('наложить точный кадр'));
-    metaBox.appendChild(lbl);
-  }
-}
-
-function renderSceneRecall(dataUrl) {                          // «о чём думает» = the whole SCENE the gaze built
-  const box = document.getElementById('cam-recall');          // from saccades (a mosaic of fixation recons),
-  const metaBox = document.getElementById('cam-recall-meta'); // not a single foveated object
-  if (!box) return;
-  box.innerHTML = '';
-  box.style.border = '1px solid #2a6e4d';
-  const img = document.createElement('img');
-  img.src = dataUrl;
-  img.style.cssText = 'width:100%;height:100%;object-fit:contain;';
-  box.appendChild(img);
-  if (metaBox) {
-    metaBox.innerHTML = '<div style="font-size:13px;color:#dfe2ea;">сцена — где взгляд побывал</div>'
-      + '<div style="font-size:11px;color:#7fb89a;margin-top:3px;">мозаика из саккад (волновой recall, L⊕ab)</div>';
-  }
-}
-
-
-
 // Признак пары — единственное место, где о нём говорят пользователю. Молчать нельзя: одноглазый
 // вход отключает дальность и сведение, ничем этого не показывая.
 function showPairState(paired) {
@@ -410,8 +340,6 @@ function _runStreamLoop() {
         // функционал»). Подпись на фовее — единственное, что отсюда бралось, — приходит своим полем.
         camState.label = res.object_label || null;
         if (camState.showRecall === false) { /* «строить образ» off — leave the «выключено» placeholder, no swap */ }
-        else if (res.scene_recall) renderSceneRecall(res.scene_recall);   // «о чём думает» = whole scene (mosaic
-        else if (res.memory_thumbs) renderThumbs(res.memory_thumbs);      // from saccades) ▸ fallback: one object
         const predEl = document.getElementById('cam-predict');   // active inference — «воображаю дальше: X»
         if (predEl) predEl.innerHTML = res.predicted_next        // empty until view-transitions are learned
           ? '<span style="color:#6f6f78;">воображаю дальше:</span> <span style="color:#85B7EB;">' + res.predicted_next + '</span>'
@@ -434,7 +362,6 @@ function _runStreamLoop() {
 async function startCamera() {
   const status = document.getElementById('cam-status');
   const btn = document.getElementById('cam-toggle');
-  stopDaydream();                                          // a live frame stream replaces the daydream
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('getUserMedia не поддерживается');
     camState.stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 360 } });
@@ -452,7 +379,6 @@ async function startCamera() {
 
 async function startVideoFile(file) {
   if (camState.running) stopCamera();
-  stopDaydream();                                          // a real frame stream replaces the daydream
   const status = document.getElementById('cam-status');
   const video = camState.video = document.getElementById('cam-video');
   video.srcObject = null;
@@ -537,7 +463,6 @@ Object.defineProperty(window, 'driveView', { get: () => activeView.drive || '' }
 async function startServerDrive(opts) {
   opts = opts || {};
   if (camState.running) stopCamera();                      // both would feed the SAME VideoStream
-  stopDaydream();
   // ⊗⊗ ГОРОД И «2 ГЛАЗА» СНЯТЫ С РУЧЕК. Второй глаз — не настройка: вход глаза ЕСТЬ пара, и
   //    галочка, гасящая правый кадр, есть выключатель у ОРГАНА — она молча убивала дальность
   //    и сведение. Город же был настройкой МИРА, а не режимом субстрата.
@@ -712,50 +637,13 @@ function stopCamera() {
   const _cm = document.getElementById('cam-motor'); if (_cm) _cm.style.display = 'none';   // hide the motor gauges
   const pred = document.getElementById('cam-predict');    // clear «воображаю дальше» (no live stream)
   if (pred) pred.innerHTML = '';
-  const vm = document.getElementById('vision-modal');     // back to idle → resume the daydream
-  if (vm && !vm.hasAttribute('hidden')) startDaydream();
-}
-
-function startDaydream() {                                  // idle visual daydream (#1) — held образы surface, drift, fade
-  stopDaydream();
-  const box = document.getElementById('cam-recall');
-  const meta = document.getElementById('cam-recall-meta');
-  if (!box || !meta) return;
-  const tick = async () => {
-    if (camState.running) { stopDaydream(); return; }       // a live frame took over — no daydream
-    try {
-      const res = await (await fetch('/api/sensor/daydream')).json();
-      if (res.ok && res.recon) {
-        box.innerHTML = ''; box.style.border = '1px solid #2a3a4a';
-        const img = document.createElement('img');
-        img.src = res.recon;
-        img.style.cssText = 'width:100%;height:100%;object-fit:contain;opacity:' + res.fade +
-          ';filter:blur(' + ((1 - res.fade) * 1.6).toFixed(1) + 'px);';   // older memory → fainter + vaguer
-        box.appendChild(img);
-        meta.innerHTML = '<div style="font-size:13px;color:#bfc6d6;">грёза · образ #' + res.id + '</div>' +
-          '<div style="font-size:11px;margin-top:3px;color:#7a8aa0;">всплыло из памяти · ' +
-          Math.round(res.fade * 100) + '% ясности</div>' +
-          '<div style="font-size:11px;color:#74747c;margin-top:3px;">в памяти ' + res.n + ' ' + _pluralObraz(res.n) + '</div>';
-      } else {
-        box.innerHTML = '<span style="font-size:12px;color:#5a5a62;">пока нечего вспоминать</span>';
-        meta.innerHTML = '<span style="font-size:12px;color:#5a5a62;">субстрат ещё ничего не видел</span>';
-      }
-    } catch (e) { /* idle */ }
-  };
-  tick();
-  camState.daydreamId = setInterval(tick, 2600);
-}
-function stopDaydream() {
-  if (camState.daydreamId) { clearInterval(camState.daydreamId); camState.daydreamId = null; }
 }
 
 function openVision() {                                      // the 👁 button opens «Действия» → зрение (камера/видео)
   if (typeof selectTab === 'function') selectTab('drive');
   if (typeof selectAct === 'function') selectAct('vision');
-  if (!camState.running) startDaydream();                   // idle → the substrate daydreams its held образы
 }
 function closeVision() {                                     // kept for callers; there is no modal to hide now
-  stopDaydream();
   stopCamera();
 }
 
@@ -806,13 +694,6 @@ async function startSource(id) {
   await startServerDrive({ body: src.body, say: src.say });
 }
 // depth is the world's own geometry now, fed on every frame — no stereo toggle (the rendered pair was noise).
-const simRecallCb = document.getElementById('sim-recall');   // «о чём думает» mosaic is costly — off by default now
-if (simRecallCb) camState.showRecall = simRecallCb.checked;  // honour the checkbox on LOAD (change fires only on toggle)
-if (simRecallCb) simRecallCb.addEventListener('change', () => {
-  camState.showRecall = simRecallCb.checked;
-  const box = document.getElementById('cam-recall');
-  if (box && !simRecallCb.checked) box.innerHTML = '<span style="font-size:12px;color:#5a5a62;">выключено — быстрее</span>';
-});
 // ⊗⊗ ВЫКЛЮЧАТЕЛЬ «ПОКАЗЫВАТЬ ОБЪЕКТЫ» СНЯТ. После сноса мёртвых видов он гейтил ровно ОДНУ вещь —
 //    фовею, то есть КУДА ГЛАЗ СМОТРИТ СЕЙЧАС. Это и есть то, ради чего панель существует, поэтому
 //    ручка выключала единственное, что показывает. Подпись при этом обещала пять видов, четырёх
@@ -908,7 +789,6 @@ async function stopTalk() {
       if (typeof playSubstrateVoice === 'function') playSubstrateVoice(d.reply);
     } else if (d && d.heard === '') {
       // Heard a voice but not the words — surface the honest «звук без слов».
-      try { triggerMemoryGhost('🗣 звук без слов'); } catch (e) {}
     }
   } catch (e) {
     console.error('talk send failed', e);
@@ -962,46 +842,8 @@ const eventBus = {
 };
 eventBus.connect();
 // the substrate's hand, arriving on its own — a chat «напиши X» or an autonomous «хочу записать» self-goal
-eventBus.on('drawing', (e) => { if (window.renderIncomingDrawing) window.renderIncomingDrawing(e); });
-
 // ⚡ prediction errors — WHERE the substrate was surprised (речь / зрение / моторика), how big, by what.
 // The oddball P300-analog, live: a rare/unexpected input spikes; a predicted stream stays quiet.
-const _peIcon = { 'речь': '💬', 'зрение': '👁', 'моторика': '🏎', 'причинность': '🔗' };
-const _peColor = { 'речь': '#7db3ff', 'зрение': '#8ad6a0', 'моторика': '#e6a15c', 'причинность': '#c79be6' };
-function _peRow(e, count) {
-  const mag = Math.max(0, Math.min(1, +e.magnitude || 0));
-  const col = _peColor[e.source] || '#9aa';
-  const barW = Math.round(6 + mag * 90);
-  return '<span style="width:18px;text-align:center;">' + (_peIcon[e.source] || '⚡') + '</span>'
-    + '<span style="width:74px;color:' + col + ';font-size:11px;">' + escapeHtml(e.source || '?') + '</span>'
-    + '<span style="flex:0 0 100px;height:8px;background:#17181c;border-radius:4px;overflow:hidden;">'
-    + '<span style="display:block;height:100%;width:' + barW + 'px;background:' + col + ';"></span></span>'
-    + '<span style="width:40px;color:#9aa;font-size:11px;">' + mag.toFixed(2) + '</span>'
-    + '<span style="flex:1;color:#cfd2da;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'
-    + escapeHtml(e.trigger || '') + (e.verdict ? ' <span style="color:#e0863a;">· ' + escapeHtml(e.verdict) + '</span>' : '')
-    + (count > 1 ? ' <span style="color:#6b6f7a;">×' + count + '</span>' : '') + '</span>';
-}
-eventBus.on('prediction_error', (e) => {
-  const ul = document.getElementById('pred-error-stream');
-  if (!ul) return;
-  const empty = document.getElementById('pred-error-empty');
-  if (empty) empty.style.display = 'none';
-  const key = (e.source || '') + '|' + (e.trigger || '');
-  const top = ul.firstChild;
-  if (top && top._peKey === key) {                       // collapse a repeated jolt (a crashing ride, …) into one row
-    top._peCount = (top._peCount || 1) + 1;
-    top._peMax = Math.max(top._peMax || 0, +e.magnitude || 0);
-    top.innerHTML = _peRow({ ...e, magnitude: top._peMax }, top._peCount);
-    return;
-  }
-  const li = document.createElement('li');
-  li.style.cssText = 'display:flex;align-items:center;gap:8px;padding:3px 0;border-bottom:1px solid #1c1d22;';
-  li._peKey = key; li._peCount = 1; li._peMax = +e.magnitude || 0;
-  li.innerHTML = _peRow(e, 1);
-  ul.insertBefore(li, ul.firstChild);
-  while (ul.children.length > 30) ul.removeChild(ul.lastChild);
-});
-
 const memoryClearBtn = document.getElementById('memory-clear');
 if (memoryClearBtn) {
   memoryClearBtn.addEventListener('click', async () => {
@@ -1020,21 +862,7 @@ if (memoryClearBtn) {
   });
 }
 
-const waveOnlyBtn = document.getElementById('wave-only-toggle');
-if (waveOnlyBtn) {
-  waveOnlyBtn.addEventListener('click', toggleWaveOnly);
-  syncWaveOnlyButton();
-  // Sync server-side flag к localStorage state on load — substrate's
-  // autonomic LLM follows toggle even if user не click again
-  fetch('/api/wave-mode', {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({enabled: waveOnlyMode}),
-  }).catch(() => {});
-}
 
-// Autonomous spontaneous emission — substrate surfaces matching memory
-// fragment когда current state resonates. Now event-driven (SSE push
-// от tick loop), не polling. Text shown visually; substrate molchит audibly.
 let _lastSpontaneousAt = 0;
 let _lastUserActivityAt = 0;
 
@@ -1045,58 +873,6 @@ if (_chatForm) _chatForm.addEventListener('submit', _markUserActivity);
 const _chatInput = document.getElementById('chat-input');
 if (_chatInput) _chatInput.addEventListener('input', _markUserActivity);
 
-// Continuous input — the substrate «feels» the uncommitted buffer LIVE (cortical
-// text slot via the char encoder), transient (no memory until send). Debounced;
-// recomputed from the full current value so backspace self-corrects.
-let _liveInputTimer = null;
-function _sendLiveInput() {
-  _liveInputTimer = null;
-  if (!_chatInput) return;
-  fetch('/api/input/live', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ buffer: _chatInput.value || '' }),
-  }).catch(() => {});
-}
-if (_chatInput) _chatInput.addEventListener('input', () => {
-  if (_liveInputTimer) clearTimeout(_liveInputTimer);
-  _liveInputTimer = setTimeout(_sendLiveInput, 250);
-});
-
-// Typing cadence — inter-keystroke rhythm, the strongest identity signal.
-// Privacy: we send SUMMARY STATS (mean/std/n), never the keystrokes. Folds into
-// the substrate's identity channel («whose hand is this?»), consumed on send.
-let _keyStamps = [];
-if (_chatInput) _chatInput.addEventListener('keydown', () => {
-  _keyStamps.push(performance.now());
-  if (_keyStamps.length > 200) _keyStamps.shift();
-});
-function _consumeCadence() {
-  if (_keyStamps.length < 3) { _keyStamps = []; return null; }
-  const iv = [];
-  for (let i = 1; i < _keyStamps.length; i++) {
-    const d = _keyStamps[i] - _keyStamps[i - 1];
-    if (d > 0 && d < 3000) iv.push(d);   // drop >3s pauses (not rhythm)
-  }
-  _keyStamps = [];
-  if (iv.length < 2) return null;
-  const mean = iv.reduce((a, b) => a + b, 0) / iv.length;
-  const varc = iv.reduce((a, b) => a + (b - mean) * (b - mean), 0) / iv.length;
-  return { mean: Math.round(mean), std: Math.round(Math.sqrt(varc)), n: iv.length };
-}
-
-// Spontaneous recall surface — substrate's z-score-outlier voice now
-// lands в chat-thread as a kind=spontaneous bubble (via eventBus →
-// loadChatThread refresh + /api/emissions feed). The strip-meta flashes
-// «◊ в резонансе: «...»» from the eventBus hook в the substrate-strip
-// block, so no separate panel needed here. Activity-gate retained so
-// the strip-meta doesn't flash при the user mid-typing.
-eventBus.on('spontaneous', (em) => {
-  if (!em || !em.text) return;
-  if (!waveOnlyMode) return;
-  if (Date.now() - _lastUserActivityAt < 4000) return;
-  if (Date.now() - _lastSpontaneousAt < 4000) return;
-  _lastSpontaneousAt = Date.now();
-});
 
 // Heard a familiar sound — the substrate recognised an acoustic pattern it had
 // stored before (Runtime._match_heard_sound, the strict outlier gate). Surface
@@ -1105,11 +881,6 @@ eventBus.on('heard_familiar_sound', (evt) => {
   const sim = (evt && typeof evt.similarity === 'number')
     ? Math.round(evt.similarity * 100) : null;
   const label = sim != null ? `🔊 знакомый звук · ${sim}%` : '🔊 знакомый звук';
-  try { triggerMemoryGhost(label); } catch (e) { /* avatar not ready */ }
-  try {
-    _threadActivity.lastSpontaneous = Date.now();
-    _threadActivity.lastSpontaneousText = 'звучит знакомо…';
-  } catch (e) { /* thread strip not ready */ }
 });
 
 // Recognised the SPEAKER by voice — «whose voice is this?» (core/voice_identity).
@@ -1126,22 +897,8 @@ eventBus.on('voice_identity', (evt) => {
     label = '🎙 незнакомый голос';
     line = 'чей-то чужой голос…';
   } else { return; }
-  try { triggerMemoryGhost(label); } catch (e) { /* avatar not ready */ }
-  try {
-    _threadActivity.lastSpontaneous = Date.now();
-    _threadActivity.lastSpontaneousText = line;
-  } catch (e) { /* thread strip not ready */ }
 });
 
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
-    closeWaveSearch();
-  }
-});
-document.getElementById('cfg-save').addEventListener('click', async () => {
-  await saveConfig();
-  await refreshLlmStatus();
-});
 
 const loadLlmBtn = document.getElementById('cfg-load-llm');
 if (loadLlmBtn) loadLlmBtn.addEventListener('click', loadLlmModels);
@@ -1311,14 +1068,6 @@ document.querySelectorAll('.tab').forEach(btn => {
   });
 })();
 
-// Avatar → Metrics tab. The strip shows только живое (avatar + изменения +
-// listening); full breakdown / dynamics live в Metrics. Click avatar to dive.
-const _avatarEl = document.getElementById('substrate-avatar');
-if (_avatarEl) {
-  _avatarEl.style.cursor = 'pointer';
-  _avatarEl.setAttribute('title', 'все метрики + динамика → Metrics');
-  _avatarEl.addEventListener('click', () => selectTab('metrics'));
-}
 
 // Settings popups (Igor pt #2) — V1-style: launcher-кнопки открывают
 // per-topic модалки. loadConfig/refreshLlmStatus при открытии LLM-попапа.
@@ -1357,7 +1106,6 @@ document.querySelectorAll('[data-open-modal]').forEach(btn => {
     const m = document.getElementById(id);
     if (!m) return;
     m.removeAttribute('hidden');
-    if (id === 'idea-modal' && typeof loadIdeaPool === 'function') loadIdeaPool();
   });
 });
 

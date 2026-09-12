@@ -15,23 +15,6 @@ import datetime as _dt
 import numpy as np
 
 
-def week_seconds_from_iso(iso_ts: str) -> float | None:
-    """Week-relative seconds (Monday 0:00 = 0) from an ISO-8601 timestamp.
-
-    The week-offset coordinate `TimeWaves` runs in — lets any timestamped
-    item (graph node `created_at`, …) be placed on the timewave cycles so
-    its signature is recoverable от the timestamp alone. Returns None on
-    unparseable input.
-    """
-    try:
-        dt = _dt.datetime.fromisoformat(str(iso_ts))
-    except (ValueError, TypeError):
-        return None
-    secs_today = (dt.hour * 3600 + dt.minute * 60 + dt.second
-                  + dt.microsecond / 1e6)   # sub-second → continuous time
-    return float(dt.weekday() * 86400 + secs_today)
-
-
 class TimeWaves:
     PERIODS_SEC = {
         "circadian": 24 * 3600,

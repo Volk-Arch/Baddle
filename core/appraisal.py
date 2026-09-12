@@ -114,29 +114,6 @@ def information_gain(novelty: float, optimum: float = 1.0) -> float:
     return max(0.0, yerkes_dodson(novelty, max(1e-6, float(optimum))))
 
 
-def form_learnability(typicality: float, typ_mean: float, typ_sigma: float) -> float:
-    """Structure weight ∈ [0,1] — is this input's FORM learnable, or alien noise?
-
-    The «signal from noise» term §7 needs, ORTHOGONAL to novelty: novelty (distance)
-    says «new», this says «new yet STRUCTURED». Substrate-relative — 1 at the
-    substrate's typical input form, ramping to 0 at `mean − K·σ` (an outlier-distance
-    below typical) and 0 beyond. Key-mash noise, whose char transitions are
-    improbable under the learned co-occurrence model (low `char_encoder.typicality`),
-    lands there. No learned spread yet (σ≈0) → 1 (cold bootstrap: an infant accepts
-    every shape; discrimination grows with the corpus). The DA novelty reward rides
-    `information_gain × this`, so high novelty pays only when the form is structured.
-
-    Full reward within the normal band (typicality ≥ mean − OK·σ); ramps to 0 across
-    the outlier tail (mean − OK·σ → mean − K·σ); 0 past it — so ordinary-but-unusual
-    text isn't penalised, only key-mash (an extreme low outlier) is."""
-    s = float(typ_sigma)
-    if s <= 1e-6:
-        return 1.0  # no learned spread yet — don't gate
-    upper = float(typ_mean) - FORM_OK_SIGMA * s   # normal-form floor → 1
-    lower = float(typ_mean) - FORM_OUTLIER_K * s  # outlier cutoff → 0
-    return max(0.0, min(1.0, (float(typicality) - lower) / (upper - lower)))
-
-
 def precision_weighted_surprise(
     prox_global: float,
     prox_context: float,

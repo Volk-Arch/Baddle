@@ -197,26 +197,3 @@ def sample_gradient_grid(
             results.append((x, y, dx, dy))
     return results
 
-
-def axis_extents() -> tuple[tuple[float, float], tuple[float, float]]:
-    """Tight (xmin, xmax) and (ymin, ymax) covering [0,1]^5 chem cube
-    projected. Used by UI to set Canvas viewport.
-
-    Computes projection of unit hypercube vertices (32 corners) — outer
-    bound. Cached on first call.
-    """
-    global _AXIS_EXTENTS_CACHE
-    cached = globals().get("_AXIS_EXTENTS_CACHE")
-    if cached is not None:
-        return cached
-    # 32 corners of [0, 1]^5
-    corners = np.array(
-        [[(i >> k) & 1 for k in range(5)] for i in range(32)],
-        dtype=np.float32,
-    )
-    projected = corners @ PROJECTION_BASIS
-    xmin, xmax = float(projected[:, 0].min()), float(projected[:, 0].max())
-    ymin, ymax = float(projected[:, 1].min()), float(projected[:, 1].max())
-    out = ((xmin, xmax), (ymin, ymax))
-    globals()["_AXIS_EXTENTS_CACHE"] = out
-    return out
