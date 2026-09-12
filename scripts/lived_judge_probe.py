@@ -148,8 +148,24 @@ def record_steps(rt, sim) -> list:
     return steps
 
 
+def _wait_carla(port: int, seconds: float = 240.0) -> None:
+    """Сервер CARLA умирает между условиями (после сноса мира) — снаружи его поднимает сторож; здесь ждём, пока порт
+    ответит, иначе второе условие цепочки падало «CARLA НЕ ОТВЕЧАЕТ» и та же субстрат-память пропадала даром."""
+    import socket
+    t0 = time.time()
+    while time.time() - t0 < seconds:
+        try:
+            with socket.create_connection(("127.0.0.1", int(port)), timeout=2.0):
+                time.sleep(3.0)                       # порт открыт — дать серверу дожить до готовности
+                return
+        except OSError:
+            time.sleep(5.0)
+    raise RuntimeError(f"CARLA не ответила на порту {port} за {seconds:.0f} с")
+
+
 def live(condition: str, rt=None) -> dict:
     import tempfile
+    _wait_carla(PORT)
     from api.runtime import Runtime
     from process.drive_host import S_SIM_TIME
     from process.drive_runner import FreeRun
