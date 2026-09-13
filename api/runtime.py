@@ -71,6 +71,8 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._ignition_ts: float = -float("inf")
         # вход как речь (process/chat): сюрприз — причинная ошибка ядра, новизна — незнакомые слова
         self._last_input_surprise: dict | None = None
+        self._last_llm_params: dict = {}                  # параметры последнего вызова языка (оптика Q → температура…)
+        self._last_llm_system_prompt: str = ""            # его системный промпт (окно для проб и царь-прогона)
         self._last_heard: "tuple[str, Any] | None" = None  # последнее слово и его фазы — поле продолжает его само
         self._theme: list = []                            # держимые слова без хабов (`field_theme`)
         self._thought_steps: int = 0                      # сколько шагов мысль прошла сама (`_think_step`)
