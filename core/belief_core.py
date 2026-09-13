@@ -99,6 +99,7 @@ class BeliefCore:
         self._R: np.ndarray | None = None                         # embedding→N projection (lazy, by seed)
         self.phases = np.random.default_rng(seed).uniform(0, TWO_PI, self.n)
         self._hold: dict[str, float] = {}                         # working-memory hold weight per concept
+        self._edge_w: "tuple | None" = None                        # суммы весов долговременных рёбер по узлу (лениво; 38)
         # ⊙ ЧТО БЫЛО ПРОЖИТО, а не только повторено. Вес бассейна растёт от ПОВТОРА, и по нему одному
         # «слабое, но настоящее» неотличимо от слабого шума — поэтому ночь и не могла тратиться у порога
         # (мерено: из десяти следов гибнут все шесть ниже 0.7, а консолидация идёт вершине, которой она
@@ -190,6 +191,7 @@ class BeliefCore:
             self._link_nodes.setdefault(a, xf.copy())
             self._link_nodes.setdefault(b, xt.copy())
             self._durable_edges[(a, b)] = self._durable_edges.get((a, b), 0.0) + float(weight)
+            self._edge_w = None
             self._base_link_plant((a, b), float(weight), symmetric=False)
         self.W_asym += weight * np.outer(zt, zf.conj()) / self.n
         np.fill_diagonal(self.W_asym, 0)
@@ -562,6 +564,38 @@ class BeliefCore:
         self._track_theta = self._settle(self._track_theta, steps, amp=amp, target=p, mu=mu)
         return self._nearest(self._track_theta, among=among)
 
+    def _edge_weights(self) -> tuple:
+        """Суммы весов долговременных рёбер по узлу — входящих и исходящих (лениво, до первой правки рёбер)."""
+        if self._edge_w is None:
+            inw: dict = {}
+            outw: dict = {}
+            for (a, b), w in self._durable_edges.items():
+                outw[a] = outw.get(a, 0.0) + float(w)
+                inw[b] = inw.get(b, 0.0) + float(w)
+            self._edge_w = (inw, outw)
+        return self._edge_w
+
+    def _edge_specificity(self, start, keys, backward: bool) -> np.ndarray:
+        """РЕБРО НЕСЁТ ИНФОРМАЦИЮ, А НЕ ВЕС (38, царь-прогон 09-13: причина и следствие любого слова читались как «и»,
+        «не», «у» — 13 чтений из 14, перекрытия 8…20: хаб с сотнями входящих рёбер собирал перекрёстный шум кодов всей
+        базы). Вперёд — доля входящего веса узла b, пришедшая из `start` (w(start→b)/in(b)); назад — доля исходящего
+        веса b, ведущая в `start` (w(b→start)/out(b)). Хаб, за которым идёт всё и который следует за всем, делится на
+        свою же звезду; узел без долговременных рёбер (место, вещь) читается как прежде (1); без ребра от `start` —
+        0: «что за чем» есть свойство рёбер, не созвучия кодов. Тот же гейт, что у темы, только по направленной звезде."""
+        inw, outw = self._edge_weights()
+        s = str(start) if start is not None else None
+        spec = np.ones(len(keys))
+        for i, k in enumerate(keys):
+            k = str(k)
+            tot = outw.get(k, 0.0) if backward else inw.get(k, 0.0)
+            if tot <= 0.0:
+                if k in self._link_nodes:            # слово, к которому не ведёт ни одно ребро (начало предложения),
+                    spec[i] = 0.0                    #   преемником не бывает — иначе его сырое перекрытие выигрывало
+                continue                             # у настоящих преемников (царь-прогон: «кора» следствием всего)
+            w = self._durable_edges.get((k, s) if backward else (s, k), 0.0) if s is not None else 0.0
+            spec[i] = float(w) / tot
+        return spec
+
     def _predicted_next(self, from_phases: np.ndarray, backward: bool = False) -> tuple[np.ndarray, str | None, float]:
         """Predict the NEXT node (forward=effect, backward=cause) as a CLEAN read of the DIRECTED topology
         W_asym ALONE — «что за чем» is the asymmetric PROJECTION, not a settle on the blended field. Recognise
@@ -574,8 +608,14 @@ class BeliefCore:
         projection zₖ†(W z)/n — an attractor reached by an edge → ~1, a node with no edge → ~0, so the caller's
         bar reads absence as «no cause/effect» (the gap). Was a settle+_nearest walk that blended W_sym in and
         let a phase-neighbour hijack the causal read (the mixing the загадка names)."""
-        anchored = self._settle(np.asarray(from_phases, dtype=float) % TWO_PI, 60, lam=0.0)  # recognise: where am I (W_sym)
-        start, _ = self._nearest(anchored)
+        raw = np.asarray(from_phases, dtype=float) % TWO_PI
+        start, ov0 = self._nearest(raw)
+        if start is None or ov0 < 0.9:
+            anchored = self._settle(raw, 60, lam=0.0)                   # recognise: where am I (W_sym)
+            start, _ = self._nearest(anchored)
+        else:
+            anchored = raw          # ⊙ известный узел и есть «где я» (38): оседание уводило всякий вход в самую глубокую
+            #                         яму, и её преемники («тогда», «горе») читались следствием чего угодно
         v = (self.W_asym.conj().T if backward else self.W_asym) @ np.exp(1j * anchored)       # one DIRECTED step
         pred = np.angle(v) % TWO_PI
         M = self._node_matrix()
@@ -584,10 +624,13 @@ class BeliefCore:
         keys = list(self._nodes)
         o = np.real(M.conj() @ v) / self.n                                                    # normalised projection zₖ†(W z)/n
         o = o * self._node_adapt(len(keys))                                                   # усталость входит в сравнение: петля выдыхается
+        o = o * self._edge_specificity(start, keys, backward)                                 # хаб делится на свою звезду (38)
         for i, k in enumerate(keys):                                                          # чанк своих рёбер не имеет —
             if k == start or str(k).startswith("chunk:"):                                     # его суперпозиция перехватила бы чтение
                 o[i] = -np.inf
         i = int(np.argmax(o))
+        if np.isfinite(o[i]) and o[i] > 0.0:
+            pred = self._nodes[keys[i]] % TWO_PI          # ждало — прочитанный УЗЕЛ, а не сумма всего, куда ведут рёбра (38)
         return pred, keys[i], float(o[i])
 
     def next_of(self, key) -> tuple:
@@ -601,11 +644,12 @@ class BeliefCore:
         keys = list(self._nodes)
         o = np.real(M.conj() @ v) / self.n
         o = o * self._node_adapt(len(keys))
+        o = o * self._edge_specificity(str(key), keys, False)     # хаб делится на свою звезду (38)
         for i, k in enumerate(keys):
             if k == str(key) or str(k).startswith("chunk:"):
                 o[i] = -np.inf
         i = int(np.argmax(o))
-        if not np.isfinite(o[i]):
+        if not np.isfinite(o[i]) or o[i] <= 0.0:     # ни одно ребро не несёт ничего — шага нет (38)
             return None, 0.0
         a = np.zeros(len(keys))                      # шаг есть присутствие: пройденный узел устаёт, петля из двух
         a[i] = 1.0                                   # слов выдыхается сама (без оседания усталость не копилась —
@@ -1282,6 +1326,12 @@ class BeliefCore:
                         theirs = {m for m, _ in entry[2] if not str(m).startswith("chunk:")}
                         if not theirs or not mine:
                             continue
+                        # ⊗ 37 (09-13 вечер): тождество «новое покрывает старое» (доля СТАРЫХ членов в новом наборе) с
+                        #   ростом чанка членами построено и снято: чанк, сцепившийся с любым следующим предложением по
+                        #   со-удержанию через реплики, покрывался всегда — первый чанк разговора съедал все дальнейшие
+                        #   (тема стала первой репликой, держимые чанки вложились до глубины 3). Тождество — доля ОБЩИХ
+                        #   членов в объединении: та же тема, сказанная другими словами, темой не узнаётся — её узнал бы
+                        #   повтор СЛОВА, которого без словоформ (39) и «он/она» нет.
                         j = len(mine & theirs) / len(mine | theirs)
                         if j > 0.5 and j > best_res:
                             best_k, best_res = dk, j
@@ -1456,6 +1506,7 @@ class BeliefCore:
                     self._chunk_names.pop(k, None)               # a pruned chunk loses its name (use-it-or-lose-it)
                     self._chunk_name_ph.pop(k, None)
                     pruned.append(k)
+        self._edge_w = None
         for links, arrow in ((self._durable_edges, "→"), (self._durable_assoc, "↔")):   # связи — тем же законом
             for e in list(links):
                 w = float(links[e])

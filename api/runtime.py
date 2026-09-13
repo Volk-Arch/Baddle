@@ -408,12 +408,17 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
 
     def _think_step(self, bc) -> list:
         """Один шаг мысли по `W_asym`: от самого сильного держимого слова — к тому, что за ним обычно следует
-        (`predict`, порог тот же, что у `causal_completion`); усталость узла входит в сравнение, и петля из двух
+        (`next_of`: ребро несёт информацию, не вес — 38); усталость узла входит в сравнение, и петля из двух
         слов сама выдыхается. Возвращает [(ключ, фазы)] для окна или [] — тогда окно только осыпается."""
         import numpy as _np
         held = [k for k in bc.held_keys() if str(k).startswith("слово:")]
-        nxt, ov = bc.next_of(held[0]) if held else (None, 0.0)
-        if nxt is None or ov < 0.5 or not str(nxt).startswith("слово:"):
+        nxt, ov = None, 0.0
+        for k in held:                                # тупик (конец предложения ведёт в никуда) — перескок к следующему держимому
+            nxt, ov = bc.next_of(k)
+            if nxt is not None and ov > 0.0 and str(nxt).startswith("слово:"):
+                break
+            nxt = None
+        if nxt is None:                               # шаг — где ребро несёт хоть что-то (38)
             if bc.n_nodes:
                 bc._adapt_nodes(_np.zeros(bc.n_nodes))    # шага нет — усталость спадает тем же законом (0.99 за такт)
             return []

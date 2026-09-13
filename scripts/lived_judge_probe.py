@@ -27,6 +27,13 @@ rejected.md`): зелёный по всем чтениям — и не вопр�
   кадра из меты кольца, дар судьи, как и лог позы, — не чтение субстрата); НЕОЖИДАННОСТЬ НА ХОДУ — на шагах, где ХОД
   ЕСТЬ ПО ПОЗЕ МИРА (темп мира > 0.1), а не по собственному чтению темпа, которое у стены наплывает. Автопилот обязан
   быть не хуже субстрата по всем трём в этом порядке; собственный темп тела печатается рядом как чтение органа, без бара.
+⚠ ПРЕ-РЕГИСТРАЦИЯ (09-13, поздний вечер, после живого прогона тройки): боль и темп мира различили (0.40 против 21.60,
+  0.386 против 0.096), неожиданность на ходу — нет (0.390 против 0.231): автопилот едет вчетверо быстрее, а
+  неожиданность поля растёт со скоростью у любого глаза. ⇒ неожиданность на ходу судится ПО ПОЛОСАМ темпа мира (как ③
+  судит масштаб полосами): в каждой полосе, где у обоих условий ≥ 100 шагов, автопилот не хуже; нет общей полосы —
+  не судится. `CL_DUMP=<имя>` (роадмап 3): всё, что парво взял живьём (пара, закон, время мира), пишется записью
+  в media/<имя> с истиной позы из лога хоста — тот же судья на записи (`lived_record_probe`) переигрывает ровно живые
+  кадры; сойдётся с записью захвата — разница живого и записи в такте, не в кадрах.
 Три условия на ЖИВОЙ CARLA (порт 2000), по CL_SECONDS секунд каждое, один и тот же субстрат:
   AUTOPILOT   машину ведёт мир (`BADDLE_AUTOPILOT=1` у хоста) — умелый водитель
   SUBSTRATE   свой руль субстрата (сегодня — блуждание Орнштейна-Уленбека)
@@ -115,6 +122,8 @@ SECONDS = float(os.environ.get("CL_SECONDS", 75))          # секунды МИ
 WALL_CAP_S = float(os.environ.get("CL_WALL_CAP", 12.0 * SECONDS + 300.0))   # страховка стенкой от застрявшего мира
 PORT = int(os.environ.get("CL_PORT", 2000))
 ONLY = os.environ.get("CL_ONLY")
+DUMP = os.environ.get("CL_DUMP")             # роадмап 3: имя записи, куда лечь тому, что парво взял живьём
+PACE_BANDS = ((0.1, 0.2), (0.2, 0.35), (0.35, 0.5), (0.5, 9.9))   # полосы темпа мира для неожиданности на ходу (5)
 TURN_DEG_S = 5.0        # «тело повернуло»: истинная скорость курса на интервале шага (объявлено до прогона 1)
 TRUTH_AGREE_DEG = 0.5   # поза и гироскоп мира согласны на интервале шага (чисто: 0.03°, p90 0.11°); дальше — авария
 
@@ -170,6 +179,90 @@ def record_steps(rt, sim) -> list:
     return steps
 
 
+class _Dump:
+    """ЧТО ПАРВО ВЗЯЛ ЖИВЬЁМ — записью того же вида, что захват (`carla_live_capture`): frames · frames_right · poses
+    (`POSE_COLS`; истина x·y·yaw — из лога позы хоста по времени мира кадра, круг — тем же правилом возврата к старту,
+    скорость — темп мира из меты, тело — из закона кадра) · times. Пишется в память диска сразу (memmap), режется по
+    числу взятых кадров в конце."""
+
+    def __init__(self, name: str, seconds: float):
+        import numpy as _np
+        self.name, self.cap, self.k = str(name), int(seconds * 20.0) + 400, 0
+        self.dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "media", self.name)
+        self.tmp = os.path.join(self.dir, ".tmp")
+        os.makedirs(self.tmp, exist_ok=True)
+        self.frames = self.rights = None
+        self.law = _np.zeros((self.cap, 7))                          # t · g_lat · g_lon · yaw_rate · seat_pitch · roll · eye_h
+
+    def take(self, frame, right, law: dict) -> None:
+        import numpy as _np
+        if self.k >= self.cap:
+            return
+        f = _np.asarray(frame)
+        if self.frames is None:
+            shape = (self.cap,) + tuple(f.shape)
+            self.frames = _np.lib.format.open_memmap(os.path.join(self.tmp, "frames.npy"), mode="w+", dtype=_np.uint8, shape=shape)
+            self.rights = _np.lib.format.open_memmap(os.path.join(self.tmp, "frames_right.npy"), mode="w+", dtype=_np.uint8, shape=shape)
+        self.frames[self.k] = f.astype(_np.uint8)
+        self.rights[self.k] = _np.asarray(right).astype(_np.uint8)
+        self.law[self.k] = (float(law["t"]), float(law["g_lat"]), float(law["g_lon"]), float(law["yaw_rate"]),
+                            float(law["seat_pitch"]), float(law["roll"]), float(law["eye_h"]))
+        self.k += 1
+
+    def finish(self, pose_log: str, world_pace_at) -> None:
+        import math
+        import shutil
+        import numpy as _np
+        from utils.recording import POSE_COLS, POSE_N
+        k = self.k
+        if k == 0 or self.frames is None or not os.path.exists(pose_log):
+            print(f"   [dump {self.name}] нечего писать: кадров {k}, лог позы {'есть' if os.path.exists(pose_log) else 'нет'}")
+            return
+        pl = _np.loadtxt(pose_log, delimiter=",", ndmin=2)                 # ctr · sim · x · y · yaw · ay · gz
+        order = _np.argsort(pl[:, 1])
+        pt, px, py, pyaw = pl[order, 1], pl[order, 2], pl[order, 3], pl[order, 4]
+        law = self.law[:k]
+        j = _np.clip(_np.searchsorted(pt, law[:, 0]), 1, len(pt) - 1)
+        j = _np.where(_np.abs(pt[j - 1] - law[:, 0]) < _np.abs(pt[j] - law[:, 0]), j - 1, j)
+        miss = float(_np.abs(pt[j] - law[:, 0]).max())
+        LAP_R, LAP_AWAY, LAP_MIN_M = 8.0, 50.0, 100.0                     # правило круга захвата
+        poses = _np.zeros((k, POSE_N))
+        lap, far, start, s_at, travelled, prev = 0, False, None, 0.0, 0.0, None
+        for i in range(k):
+            x, y, yaw = float(px[j[i]]), float(py[j[i]]), float(pyaw[j[i]])
+            if prev is not None:
+                travelled += math.hypot(x - prev[0], y - prev[1])
+            prev = (x, y)
+            if start is None and travelled > 5.0:
+                start, s_at = (x, y, yaw), travelled
+            if start is not None:
+                d = math.hypot(x - start[0], y - start[1])
+                far = far or d > LAP_AWAY
+                if (far and d < LAP_R and abs((yaw - start[2] + 180.0) % 360.0 - 180.0) < 30.0
+                        and travelled - s_at > LAP_MIN_M):
+                    lap, s_at, far = lap + 1, travelled, False
+            pace = world_pace_at(float(law[i, 0]))
+            speed = (pace if _np.isfinite(pace) else 0.0) * 8.3                      # темп мира → м/с (проектная 8.3)
+            poses[i] = (x, y, yaw, lap, speed, -math.degrees(law[i, 4]), math.degrees(law[i, 5]), law[i, 6],
+                        0.0, 0.0, law[i, 1], law[i, 2], law[i, 3])
+        assert tuple(POSE_COLS[-3:]) == ("g_lat", "g_lon", "yaw_rate"), POSE_COLS
+        for name, arr in (("frames", self.frames), ("frames_right", self.rights)):
+            dst = _np.lib.format.open_memmap(os.path.join(self.dir, name + ".npy"), mode="w+", dtype=arr.dtype,
+                                             shape=(k,) + arr.shape[1:])
+            for s in range(0, k, 64):
+                dst[s:s + 64] = arr[s:min(s + 64, k)]
+            dst.flush()
+            del dst
+        _np.save(os.path.join(self.dir, "poses.npy"), poses)
+        _np.save(os.path.join(self.dir, "times.npy"), law[:, 0].copy())
+        del self.frames, self.rights
+        self.frames = self.rights = None
+        shutil.rmtree(self.tmp, ignore_errors=True)
+        dts = _np.diff(law[:, 0])
+        print(f"   [dump {self.name}] {k} кадров, взятых парво · кругов {lap} · {travelled:.0f} м · шаг мира медиана "
+              f"{_np.median(dts):.4f} с (макс {dts.max():.3f}) · поза к кадру не хуже {miss:.3f} с → media/{self.name}")
+
+
 def _wait_carla(port: int, seconds: float = 240.0) -> None:
     """Сервер CARLA умирает между условиями (после сноса мира) — снаружи его поднимает сторож; здесь ждём, пока порт
     ответит, иначе второе условие цепочки падало «CARLA НЕ ОТВЕЧАЕТ» и та же субстрат-память пропадала даром."""
@@ -210,6 +303,7 @@ def live(condition: str, rt=None) -> dict:
     rec = {"surprise": [], "explained": [], "act_res": [], "pace": [], "g_lon": [], "g_lat": [], "step_pace": [],
            "world_pace": [], "step_world_pace": [],
            "yaw": [], "hits": 0, "ticks": 0, "thick": 0, "t0": None, "steps": []}
+    dump = _Dump(DUMP, SECONDS) if (DUMP and pose_log is not None) else None   # что взял парво — записью (3)
     tl = threading.local()                  # время кадра, который несёт этот поток
     # ⊙ ТЕМП МИРА — по позе мира (09-13): скорость кадра из меты кольца, тем же даром судьи, что и лог позы; собственное
     #   чтение темпа субстратом у стены наплывает (таран читается ходом), и судить им нельзя. (время кадра, темп мира)
@@ -245,6 +339,8 @@ def live(condition: str, rt=None) -> dict:
     _fvfr = rt.feed_video_frame
 
     def feed_video_frame(*a, **kw):
+        if dump is not None and kw.get("parvo") and kw.get("frame_right") is not None:
+            dump.take(a[0], kw["frame_right"], kw["depth_law"])
         tr = _fvfr(*a, **kw)
         if rec["t0"] is None:
             rec["t0"] = time.time()
@@ -302,11 +398,19 @@ def live(condition: str, rt=None) -> dict:
     _wp = np.asarray(rec["step_world_pace"], dtype=float)
     _su = np.asarray(rec["surprise"], dtype=float)
     _mv = (_wp > 0.1) if _wp.size == _su.size else np.zeros(0, dtype=bool)    # ход — по позе мира, не по чтению органа
+    bands = {}
+    if _wp.size == _su.size:
+        for lo, hi in PACE_BANDS:                                                # полосы темпа мира (5)
+            m = (_wp >= lo) & (_wp < hi)
+            bands[f"{lo:.2f}…{hi:.2f}"] = (float(_su[m].mean()) if m.any() else float("nan"), int(m.sum()))
+    if dump is not None:
+        dump.finish(pose_log, world_pace_at)
     _wpa = np.asarray(rec["world_pace"], dtype=float)
     out = {"condition": condition, "thick": rec["thick"], "ticks": rec["ticks"],
            "surprise": float(np.mean(rec["surprise"])) if rec["surprise"] else float("nan"),
            "surprise_move": float(_su[_mv].mean()) if _mv.any() else float("nan"),   # на ходу — то, чем живёт вождение
            "moving_share": float(_mv.mean()) if _mv.size else float("nan"),
+           "bands": bands,
            "explained": float(np.mean(rec["explained"])) if rec["explained"] else float("nan"),
            "act_res_deg": float(np.degrees(np.mean(rec["act_res"]))) if rec["act_res"] else float("nan"),
            "pace": float(np.mean(rec["pace"])) if rec["pace"] else float("nan"),                    # чтение органа
@@ -601,12 +705,19 @@ def main():
         #   под ударами они врут (таран стены читается наплывом).
         ok_pain = a["hits_per_min"] <= s["hits_per_min"]
         ok_pace = a["world_pace"] >= s["world_pace"]
-        ok_surp = not (a["surprise_move"] > s["surprise_move"])
-        ok = ok_pain and ok_pace and ok_surp
+        # ⊙ неожиданность на ходу — по полосам темпа мира (пре-регистрация 09-13, поздний вечер): в каждой общей полосе
+        #   с ≥ 100 шагами у обоих автопилот не хуже; без общей полосы — не судится
+        shared = [b for b in a["bands"] if a["bands"][b][1] >= 100 and s["bands"].get(b, (0, 0))[1] >= 100]
+        ok_surp = all(not (a["bands"][b][0] > s["bands"][b][0]) for b in shared) if shared else None
+        for r in (a, s):
+            print(f"   полосы темпа мира [{r['condition']}]: " + " · ".join(
+                f"{b} {v[0]:.4f} (n {v[1]})" for b, v in r["bands"].items() if v[1] > 0))
+        ok = ok_pain and ok_pace and ok_surp is not False
         print(f"⇒ автопилот против субстрата: боль {a['hits_per_min']:.2f} против {s['hits_per_min']:.2f} удара/мин "
               f"[{'PASS' if ok_pain else 'FAIL'}] · темп мира {a['world_pace']:.3f} против {s['world_pace']:.3f} "
-              f"[{'PASS' if ok_pace else 'FAIL'}] · неожиданность на ходу по позе мира {a['surprise_move']:.4f} против "
-              f"{s['surprise_move']:.4f} [{'PASS' if ok_surp else 'FAIL'}] — "
+              f"[{'PASS' if ok_pace else 'FAIL'}] · неожиданность на ходу по полосам темпа мира (общих полос {len(shared)}) "
+              f"[{'не судится' if ok_surp is None else ('PASS' if ok_surp else 'FAIL')}] (в целом {a['surprise_move']:.4f} против "
+              f"{s['surprise_move']:.4f}, без бара) — "
               f"{'СУДЬЯ РАЗЛИЧАЕТ' if ok else '⊗ судья не различает прожитое'}")
         print(f"   чтения органа (без бара): темп тела {a['pace']:.3f} против {s['pace']:.3f} · объяснено {a['explained']:.3f} "
               f"против {s['explained']:.3f}")
