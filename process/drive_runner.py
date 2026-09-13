@@ -16,7 +16,6 @@ ReplayRun — a record as the source (the same pair, captured earlier). StereoCa
 from __future__ import annotations
 
 from adapters.eye import SHARP_CAM
-from process.carla_host import CARLA_BASELINE_M as _CARLA_BASELINE_M
 import numpy as np
 import threading
 import time
@@ -27,11 +26,13 @@ _FRAME_ASPECT = (16, 9)
 #: ⊙ ШАГ ДЛИННЕЕ ЭТОГО — ЗАМИНКА ХОСТА, А НЕ ШАГ МИРА: столько тело и получает (прежде — 4 × темп парво
 #:   0.18 с; темпа у парво больше нет, 09-11)
 _STALL_S = 0.72
+#: качество JPEG картинки «что видит» — показ, не тракт
+_POV_JPEG_Q = 72
 
 
-# ── the POV JPEG path, shared by both runners ────────────────────────────────
+# ── the POV JPEG path, shared by the record and the camera runners ──────────
 
-def _pov_jpeg(rt, frame, scale: int = 1, quality: int = 72) -> "bytes | None":
+def _pov_jpeg(rt, frame) -> "bytes | None":
     """A POV frame as JPEG with ONLY the fovea focus ring — the field's waves (isochrones,
     trajectory, mover ghosts, blocked veil) moved to the «как понимает» isometric panel (Igor
     2026-07-05), so the picture shows just what the eye SEES plus WHERE it looks. Display-side only."""
@@ -42,8 +43,6 @@ def _pov_jpeg(rt, frame, scale: int = 1, quality: int = 72) -> "bytes | None":
         from PIL import Image as _PImg, ImageDraw as _ImageDraw
         vs = rt._video_stream
         img = _PImg.fromarray(frame)
-        if scale > 1:
-            img = img.resize((img.width * scale, img.height * scale), _PImg.BILINEAR)
         d = _ImageDraw.Draw(img)
         fov = vs._last_fovea if vs is not None else None
         if fov:                                        # the round high-acuity focus, baked into the frame
@@ -51,7 +50,7 @@ def _pov_jpeg(rt, frame, scale: int = 1, quality: int = 72) -> "bytes | None":
             r = float(fov["r"]) * min(img.width, img.height)
             d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(70, 224, 138), width=2)
         buf = _io.BytesIO()
-        img.save(buf, "JPEG", quality=quality)
+        img.save(buf, "JPEG", quality=_POV_JPEG_Q)
         return buf.getvalue()
     except Exception:
         return None
@@ -82,7 +81,6 @@ class _RunBase:
     def _init_readout(self, rt) -> None:
         self.rt = rt
         self._torch_threads_prev = None                  # снимок потоков torch на время сессии CARLA
-        self._last_meta = None                           # последняя телеметрия шага мира
         self.stop_event = threading.Event()
         self.thread: "threading.Thread | None" = None
         self.frames = 0
@@ -99,15 +97,16 @@ class _RunBase:
         #   ещё не смотрел (толстого тика не было), и это НЕ «нет пары».
         self.paired: "bool | None" = None
         self.error: "str | None" = None
+        self.error_tb: "str | None" = None         # ⊙окно: …and WHERE — frames, not a message; читает `source_pair_probe`
 
     @property
     def running(self) -> bool:
         return bool(self.thread is not None and self.thread.is_alive())
 
-    def jpeg_frame(self, scale: int = 1, quality: int = 72) -> "bytes | None":
-        return _pov_jpeg(self.rt, self.last_frame, scale, quality)
+    def jpeg_frame(self) -> "bytes | None":
+        return _pov_jpeg(self.rt, self.last_frame)
 
-    def _state_common(self, with_pov: bool) -> dict:
+    def _state_common(self) -> dict:
         out = {
             "running": self.running, "error": self.error,
             "frames": self.frames, "sim_time": round(self.sim_time, 1),
@@ -123,16 +122,6 @@ class _RunBase:
         fov = vs._last_fovea if vs is not None else None
         if fov:
             out["fovea"] = fov
-        if with_pov and self.last_frame is not None:
-            try:
-                import base64 as _b64
-                import io as _io
-                from PIL import Image as _PImg
-                buf = _io.BytesIO()
-                _PImg.fromarray(self.last_frame).save(buf, "PNG")
-                out["pov"] = "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode()
-            except Exception:
-                swallowed()
         return out
 
 
@@ -147,11 +136,10 @@ class FreeRun(_RunBase):
     world waits for the eye instead of free-running (`world_kw["waits"]`, 09-11)."""
 
     def __init__(self, rt, thin_dt: float = 0.06,
-                 duration_s: "float | None" = None, eyes: bool = True,
+                 duration_s: "float | None" = None,
                  world_kw: "dict | None" = None, fps: float = 20.0,
                  w: int = SHARP_CAM[0], h: int = SHARP_CAM[0] * _FRAME_ASPECT[1] // _FRAME_ASPECT[0]):
         self._init_readout(rt)
-        self.eyes = bool(eyes)
         self.thin_dt = float(thin_dt) if thin_dt else 0.06
         self.duration_s = float(duration_s) if duration_s else None
         self.world_fps = 0.0
@@ -177,15 +165,15 @@ class FreeRun(_RunBase):
         from multiprocessing import shared_memory
         from pathlib import Path
         from process.drive_host import DriveRing
-        layout = DriveRing(None, w=w, h=h, K=4, eyes=self.eyes)
+        layout = DriveRing(None, w=w, h=h)
         name = f"baddle_drive_{secrets.token_hex(4)}"
         self.shm = shared_memory.SharedMemory(name=name, create=True, size=layout.total_bytes)
-        self.ring = DriveRing(self.shm, w=w, h=h, K=4, eyes=self.eyes)
+        self.ring = DriveRing(self.shm, w=w, h=h)
         # ⊙ КАДР ЖИВОГО МИРА — КАМЕРА ТЕЛА (09-10): `SHARP_CAM` (1024 при 90°) в кадре записи 16:9. ⊗ Прежде
         #   живой мир отдавал глазу 256×144 («разрешение безразлично» — довод тракта Ψ): фовея 1.44° была в
         #   4 пикселя, пара различала глубину лишь до ~30 м, и ход тела читался 0.42…0.62 истины (на камере
         #   тела — 0.81…0.96, `lived_judge_probe` Ⓓ).
-        cfg = {"w": w, "h": h, "eyes": self.eyes, "fps": float(fps), "waits": self.waits}
+        cfg = {"w": w, "h": h, "fps": float(fps), "waits": self.waits}
         for k in ("spawn", "carla_port"):
             if world_kw and world_kw.get(k) is not None:
                 cfg[k] = world_kw[k]
@@ -264,7 +252,7 @@ class FreeRun(_RunBase):
 
     # ── the MAGNO sampler — thin ticks only, never waits for recognition ────
     def _loop(self) -> None:
-        from process.drive_host import H_FPS_EMA, S_SIM_TIME
+        from process.drive_host import H_FPS_EMA, S_OFFROAD, S_SIM_TIME
         try:
             if not self._await_world():
                 return
@@ -272,7 +260,6 @@ class FreeRun(_RunBase):
             prev_seq = -1
             prev_sim = None
             prev_start = None
-            self._last_meta = None
             next_t = time.perf_counter()
             while not self.stop_event.is_set():
                 self.ring.heartbeat()
@@ -302,25 +289,25 @@ class FreeRun(_RunBase):
                 hits_head, crashed, crash_speed, crash_kinds = self.ring.hits_since(hits_head)
                 trace = self.rt.feed_video_frame(
                     slot["retina"],
-                    depth_law=self.ring.depth_law(slot["meta"]),   # ⊙ поза глаза — из меты КАДРА
+                    depth_law=self.ring.depth_law(slot["meta"]),   # ⊙ тело и поза глаза — из меты КАДРА
                     crashed=crashed, crash_speed=crash_speed, crash_kinds=crash_kinds,
+                    offroad=bool(slot["meta"][S_OFFROAD]),         # ⊙ полотно под колёсами — уровень, который хост чувствует IMU
                     dt=dt)
                 self._thin_seq = int(slot["seq"])          # тело прочувствовало этот кадр
                 m = trace["motor"]                          # тонкий ход всегда несёт команду (`_motor_emit`)
-                steer, throttle, look = float(m["steer"]), float(m["throttle"]), float(m["look"])
+                steer, throttle = float(m["steer"]), float(m["throttle"])
                 # ⊗⊗⊗⊗ ЗАДНИЙ ХОД КОЛЬЦЕВОГО ПУТИ СНЕСЁН ТЕМ ЖЕ ЗАМЕРОМ, ЧТО И ВНУТРИПРОЦЕССНЫЙ:
                 # вход по `_last_field.block == "geometry"`, а поля нет с 08-25 — ветвь не
                 # исполнялась ни разу, и внутри неё жил второй дефект (импорт несуществующего
                 # `R_MIN_U`, то есть `ImportError` ровно в тот миг, когда задний ход понадобится).
                 # Мёртвый код не просто лежит — он ПРЯЧЕТ в себе следующий дефект.
-                self.ring.write_motor(steer, throttle, look=look)   # ZOH — world holds it until the next
+                self.ring.write_motor(steer, throttle)   # ZOH — world holds it until the next
                 self.motor = {"steer": steer, "throttle": throttle}
                 _vs = self.rt._video_stream
                 fov = _vs._last_fovea if _vs is not None else None
                 if fov:                                  # the thin-owned gaze rides to the host painter
                     self.ring.write_fovea(fov["cx"], fov["cy"], fov["r"])
                 self.last_frame = slot["retina"]
-                self._last_meta = slot["meta"]
                 self._frame_seq += 1
                 self.frames += 1
                 self.sim_time = sim_t
@@ -337,7 +324,7 @@ class FreeRun(_RunBase):
         except Exception as e:                     # surface in /state — a dead loop must be visible
             import traceback as _tb
             self.error = f"{type(e).__name__}: {e}"
-            self.error_tb = _tb.format_exc()       # ⊙окно: …and WHERE — frames, not a message; читает `source_pair_probe`
+            self.error_tb = _tb.format_exc()   # ⊙окно: читает `source_pair_probe`
         finally:
             self.stop_event.set()                  # the parvo worker exits before the ring unmaps
             pt = self._parvo_thread
@@ -372,17 +359,16 @@ class FreeRun(_RunBase):
                 prev_sim = sim_t; prev_seq = slot["seq"]
                 frame = slot["retina"]
                 frame_right = None
-                law = self.ring.depth_law(slot["meta"])       # ⊙ поза глаза — из меты КАДРА
-                if self.eyes:
-                    pair = self.ring.latest_right()   # a self-consistent stereo pair (same pose)
-                    # ⊙ в мире судьи пара — ЭТОГО тика: хост пишет её сразу за кадром, и глаз её дожидается
-                    while (self.waits and not self.stop_event.is_set()
-                           and (pair is None or pair["seq"] < slot["seq"])):
-                        time.sleep(0.001)
-                        pair = self.ring.latest_right()
-                    if pair is not None:
-                        frame, frame_right = pair["left"], pair["right"]
-                        law["t"] = float(pair["sim_time"])   # ⊙ время мира — у пары, которую сравнит глаз
+                law = self.ring.depth_law(slot["meta"])       # ⊙ тело и поза глаза — из меты КАДРА
+                pair = self.ring.latest_right()   # a self-consistent stereo pair (same pose)
+                # ⊙ в мире судьи пара — ЭТОГО тика: хост пишет её сразу за кадром, и глаз её дожидается
+                while (self.waits and not self.stop_event.is_set()
+                       and (pair is None or pair["seq"] < slot["seq"])):
+                    time.sleep(0.001)
+                    pair = self.ring.latest_right()
+                if pair is not None:
+                    frame, frame_right = pair["left"], pair["right"]
+                    law["t"] = float(pair["sim_time"])   # ⊙ время мира — у пары, которую сравнит глаз
                 if self.waits:
                     # ⊙ МИР СУДЬИ ЖДЁТ (09-11): глаз берёт кадр, когда тело его прочувствовало (одни часы) и узнавание
                     #   взяло прошлый миг (ни один не пропущен), — тогда мир рендерит следующий, пока глаз смотрит этот
@@ -425,7 +411,7 @@ class FreeRun(_RunBase):
         except Exception as e:
             import traceback as _tb
             self.error = f"parvo: {type(e).__name__}: {e}"   # the wheel keeps steering on held state
-            self.error_tb = _tb.format_exc()       # ⊙окно: читает `source_pair_probe`
+            self.error_tb = _tb.format_exc()   # ⊙окно: читает `source_pair_probe`
         finally:
             self.rt._parvo_owns_scan = False
 
@@ -502,28 +488,22 @@ class FreeRun(_RunBase):
             swallowed()                                   # a straggler view — the block dies with the process
 
     # ── readout ──────────────────────────────────────────────────────────────
-    def state(self, with_pov: bool = True) -> dict:
-        out = self._state_common(with_pov)
+    def state(self) -> dict:
+        out = self._state_common()
         proc = self.proc_ema or 0.0
-        vs = self.rt._video_stream
         from process.drive_host import H_JPEG_FPS
         out.update({
             "mode": "free_run",
             "engine": "carla10",
-            "autonomous": bool(getattr(self, "autonomous", False)),   # substrate's own ride — viewer won't auto-attach
             "wall_hz": round(1.0 / max(proc, self.thin_dt), 2) if proc else 0.0,
             "thin_dt": self.thin_dt,
             "parvo_hz": round(self.parvo_hz, 2),
             "slow_hz": round(self.slow_hz, 2), "skipped": self.skipped, "recognised": self.recognised,
             "waits": self.waits,
             "thin_gap_max_ms": round(self._thin_gap_max * 1000, 1),
-            "eyes": self.eyes,
             "world_fps": round(self.world_fps, 1),
             "viewer_fps": round(float(self.ring.header[H_JPEG_FPS]), 1) if self.ring.header is not None else 0.0,
         })
-        meta = self._last_meta
-        if meta is not None:
-            out["telemetry"] = self.ring.telemetry(meta)
         return out
 
 
@@ -539,10 +519,17 @@ class ReplayRun(_RunBase):
     пары умирают ровно два чтения — дальность (`nan`) и сведение (ноль), — а личность, слот,
     заметность и цвет продолжают работать, то есть моно НЕ ВЫГЛЯДИТ сломанным. Молча принять такую
     запись значило бы отдать наружу тихо покалеченный тракт. Поэтому — исключение при старте.
+
+    ⊙⊙ ОДИН ПУТЬ ЗАПИСИ — ТОТ, КОТОРЫМ ЕЁ СУДЯТ (09-13, `scripts/lived_record_probe`): каждый кадр идёт так же, как у
+    судьи записи — каналы и часы записи ложатся в тело (`Recording.drive`), кадр идёт шагом мира парво
+    (`parvo=True`, перцепция у парво: `_parvo_owns_scan`), шаг — шаг САМОЙ записи (`Recording.dt`: 0.05 с у записи
+    живого мира, 0.2 с у `carla_full`), и время мира кадра — в законе кадра. ⊗ Прежде «по записи» шло тонким ходом
+    при 0.18 с на любой записи и без тела — зритель смотрел не то, что мерит судья.
+    ⚠ У ЗАПИСИ НЕТ РУЛЯ: парво возвращается до `_motor_emit`, и показание `motor` стоит на нуле — записи команду
+    не отдать, её ход уже прожит захватом.
     """
 
-    def __init__(self, rt, name: "str | None" = None, frame_dt: float = 0.18,
-                 loop: bool = True, n: "int | None" = None):
+    def __init__(self, rt, name: "str | None" = None, loop: bool = True, n: "int | None" = None):
         self._init_readout(rt)
         from utils.recording import open_set
         self.name = name or "carla_full"
@@ -552,12 +539,12 @@ class ReplayRun(_RunBase):
         if not self.rec.has_right:
             raise ValueError(f"запись «{self.name}» БЕЗ ПАРЫ — источником не является: "
                              "вход глаза есть два кадра, без правого нет ни дальности, ни сведения")
-        self.frame_dt = float(frame_dt)
         self.loop = bool(loop)
         self.i = 0
 
     def start(self) -> None:
         self.stop_event.clear()
+        self.rt._parvo_owns_scan = True            # перцепция у парво-пути — как у судьи записи; снимает `_loop`
         self.thread = threading.Thread(target=self._loop, daemon=True)
         self.thread.start()
         threading.Thread(target=_pov_sidecar, args=(self,), daemon=True).start()
@@ -568,51 +555,43 @@ class ReplayRun(_RunBase):
             self.thread.join(timeout=join_timeout)
 
     def _loop(self) -> None:
+        rec = self.rec
         try:
             while not self.stop_event.is_set():
-                if self.i >= self.rec.n:
+                if self.i >= rec.n:
                     if not self.loop:
                         break
                     self.i = 0
-                t0 = time.time()
-                # ⊙ ВЫБОР «ЧЕМ КОРМИТЬ» ПРИНАДЛЕЖИТ ЗАПИСИ. `gift_depth` — её собственное
-                #   свидетельство о том, что даровой глубины она НЕ даёт; в тракт он не идёт.
-                fk = {k: v for k, v in self.rec.feed_kwargs(self.i).items() if k != "gift_depth"}
-                frame = self.rec.frame(self.i)
-                tr = self.rt.feed_video_frame(
-                    frame, frame_right=fk.get("frame_right"), depth_law=fk.get("law"),
-                    frame_wide=fk.get("frame_wide"),
-                    dt=self.frame_dt)
-                m = tr.get("motor") or {}
-                if m:
-                    self.motor = {"steer": float(m["steer"]), "throttle": float(m["throttle"])}
-                # ⊗⊗ ПОКАЗУ НУЖНЫ БАЙТЫ, А СУБСТРАТУ — ТО, ЧТО ДАЁТ ЗАПИСЬ. `Recording.frame`
-                #    отдаёт float64 в диапазоне 0…255 (загрубление и передискретизация считаются
-                #    в вещественных), а `Image.fromarray` такого не берёт — падал `TypeError`,
-                #    `_pov_jpeg` глотал его и возвращал None, маршрут отвечал 404, и картинки
-                #    «что видит» не было НИ ОДНОЙ при исправно идущем прогоне. Тракт кормится
-                #    кадром КАК ЕСТЬ; в байты переводится только копия для показа.
-                if tr.get("paired") is not None:
-                    self.paired = bool(tr["paired"])
-                self.last_frame = np.clip(frame, 0, 255).astype(np.uint8)
+                t0 = time.perf_counter()
+                i = self.i
+                fk = rec.feed_kwargs(i)              # ⊙ ВЫБОР «ЧЕМ КОРМИТЬ» ПРИНАДЛЕЖИТ ЗАПИСИ
+                vs = self.rt._video_stream            # тело рождается первым кадром — каналы записи со второго
+                if vs is not None:
+                    rec.drive(vs.body, i)
+                frame = rec.frame(i)
+                tr = self.rt.feed_video_frame(frame, frame_right=fk["frame_right"], depth_law=fk["law"],
+                                              frame_wide=fk["frame_wide"], dt=rec.dt, parvo=True)
+                self.paired = bool(tr["paired"])
+                self.last_frame = frame               # uint8 как снят — показ кодирует его сбоку
                 self._frame_seq += 1
                 self.frames += 1
-                self.sim_time += self.frame_dt
+                self.sim_time += rec.dt
                 self.i += 1
-                dt = time.time() - t0
-                self.proc_ema = dt if self.proc_ema is None else 0.9 * self.proc_ema + 0.1 * dt
-                if not tr.get("thin"):
-                    self.proc_thick_ema = (dt if self.proc_thick_ema is None
-                                           else 0.9 * self.proc_thick_ema + 0.1 * dt)
-                time.sleep(max(0.0, self.frame_dt - dt))
+                proc = time.perf_counter() - t0
+                self.proc_ema = proc if self.proc_ema is None else 0.9 * self.proc_ema + 0.1 * proc
+                self.proc_thick_ema = self.proc_ema   # на записи всякий тик — миг парво
+                self.stop_event.wait(max(0.0, rec.dt - proc))   # темп — шаг записи, стенкой
         except Exception as e:                              # ⊙ причина уходит НАРУЖУ, а не в лог
+            import traceback as _tb
             self.error = f"{type(e).__name__}: {e}"
+            self.error_tb = _tb.format_exc()   # ⊙окно: читает `source_pair_probe`
+        finally:
+            self.rt._parvo_owns_scan = False
 
-    def state(self, with_pov: bool = True) -> dict:
-        out = self._state_common(with_pov)
+    def state(self) -> dict:
+        out = self._state_common()
         out.update({"mode": "replay", "engine": "recording", "record": self.name,
-                    "frame_dt": self.frame_dt, "i": self.i, "n": self.rec.n,
-                    "loop": self.loop, "eyes": True})
+                    "dt": round(self.rec.dt, 4), "i": self.i, "n": self.rec.n, "loop": self.loop})
         return out
 
 
@@ -649,7 +628,7 @@ class StereoCamRun(_RunBase):
             self.cam.release()
             raise RuntimeError("камера открыта, но ПАРЫ не даёт — источником не является: "
                                "вход глаза есть два кадра")
-        self.law = self._law_from_calibration()
+        self.law = self.cam.law                    # закон источника — из калибровки самой камеры
         if self.law is None:
             self.cam.release()
             raise RuntimeError("пара есть, а КАЛИБРОВКИ нет — поле зрения вывести не из чего, "
@@ -657,24 +636,6 @@ class StereoCamRun(_RunBase):
                                "(прогнать scripts/stereo_calib)")
         self.frame_dt = float(frame_dt)
         self.dropped = 0
-
-    @staticmethod
-    def _law_from_calibration() -> "dict | None":
-        """Закон источника ИЗ КАЛИБРОВКИ: поле по фокусу, база по |T|. None — калибровки нет."""
-        import math
-        import os
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stereo_calib.npz")
-        if not os.path.exists(path):
-            return None
-        try:
-            d = np.load(path)
-            w = int(d["imsize"][0])
-            fx = float(d["KL"][0, 0])
-            fov = 2.0 * math.degrees(math.atan(w / (2.0 * max(fx, 1e-9))))
-            return {"fov_deg": round(fov, 2),
-                    "baseline_m": round(float(np.linalg.norm(d["T"])) / 1000.0, 4)}
-        except Exception:
-            return None
 
     def start(self) -> None:
         self.stop_event.clear()
@@ -722,9 +683,9 @@ class StereoCamRun(_RunBase):
         except Exception as e:
             self.error = f"{type(e).__name__}: {e}"
 
-    def state(self, with_pov: bool = True) -> dict:
-        out = self._state_common(with_pov)
-        out.update({"mode": "stereo_cam", "engine": "camera", "eyes": True,
+    def state(self) -> dict:
+        out = self._state_common()
+        out.update({"mode": "stereo_cam", "engine": "camera",
                     "frame_dt": self.frame_dt, "dropped": self.dropped,
-                    "fov_deg": self.law.get("fov_deg"), "baseline_m": self.law.get("baseline_m")})
+                    "fov_deg": self.law["fov_deg"], "baseline": self.law["baseline"]})
         return out

@@ -80,7 +80,7 @@ def main():
     emit("---")
 
     for i, msg in enumerate(THREAD, 1):
-        resp, state, _rid, res_lines, _res_items = rt.chat(msg)
+        resp, state, _rid, res_lines = rt.chat(msg)
         sp = getattr(rt, "_last_llm_system_prompt", "") or ""
         emit()
         emit(f"### [{i}] ты: {msg}")

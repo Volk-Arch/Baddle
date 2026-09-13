@@ -12,7 +12,7 @@ function _set(id, text) { const el = document.getElementById(id); if (el) el.tex
 // Один снимок состояния → шапка: часы, состояние, чувствование.
 function renderState(s) {
   if (!s) return;
-  const clock = s.clock && (s.clock.text || s.clock.time || s.clock.label);
+  const clock = s.clock && s.clock.clock_str;
   _set('state-label', `${clock || ''} · tick ${s.tick != null ? s.tick : '—'}`);
   const named = s.named_state || '—';
   const nameEl = document.getElementById('strip-state-name');
@@ -29,8 +29,8 @@ function renderState(s) {
   if (aux.length >= 3) { _set('bp-val', (+aux[0]).toFixed(2)); _set('bp-bo', (+aux[2]).toFixed(2)); }
   if (s.chem && s.chem.length >= 3) _set('bp-aro', (+s.chem[2]).toFixed(2));
   const mem = s.memory || {};
-  _set('bp-mem', `${mem.graph_nodes || 0} узлов · ${mem.phase_memory || 0} снимков · ${mem.things || 0} вещей · ${mem.places || 0} мест`);
-  const th = (s.cortical && s.cortical.thoughts) || [];
+  _set('bp-mem', `${mem.belief_nodes || 0} узлов · ${mem.phase_memory || 0} снимков · ${mem.things || 0} вещей · ${mem.places || 0} мест`);
+  const th = s.thoughts || [];
   const tr = document.getElementById('iv-stream');
   if (tr) tr.textContent = th.length ? th.map(t => (t.itog || []).join(' · ')).join('  →  ') : '';
 }
@@ -42,8 +42,8 @@ function selectTab(name) {
   document.querySelectorAll('.tab-content').forEach(c => c.toggleAttribute('hidden', c.dataset.tab !== name));
 }
 
-// «Действия» — субстрат занят одним делом: вождение или радио; панельные поллеры гейтятся видимостью.
-let currentAct = (() => { try { return localStorage.getItem('baddleAct') || 'drive'; } catch (e) { return 'drive'; } })();
+// «Действия» — субстрат занят одним делом: глаз или радио; панельные поллеры гейтятся видимостью.
+let currentAct = (() => { try { return localStorage.getItem('baddleAct') || 'eye'; } catch (e) { return 'eye'; } })();
 function selectAct(name) {
   if (name === 'drive' || name === 'vision') name = 'eye';
   currentAct = name;
@@ -54,7 +54,7 @@ function selectAct(name) {
   if (eye) eye.toggleAttribute('hidden', name === 'radio');
 }
 document.querySelectorAll('#act-bar .act-btn').forEach(b => b.addEventListener('click', () => selectAct(b.dataset.act)));
-if (currentAct !== 'drive') selectAct(currentAct);
+selectAct(currentAct);   // старое имя из localStorage (drive/vision) сводится к «eye»; панель красится без клика
 
 async function refreshState() {
   try {

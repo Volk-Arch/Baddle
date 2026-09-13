@@ -56,7 +56,7 @@ ENTRY_DECOS = {"route", "get", "post", "put", "delete", "patch", "websocket",
                "on_event", "fixture", "task", "command", "errorhandler", "before_request",
                "after_request", "teardown_request", "cli"}
 #: ⊙ имена, которые ОБЯЗАНЫ быть живыми — канарейка ловит прибор раньше, чем он соврёт
-CANARY = {"Runtime", "MainLoop", "Stream", "snapshot", "wave_walk"}   # ⊙ 08-28: тик зовётся Stream
+CANARY = {"Runtime", "MainLoop", "Stream", "snapshot", "read_into_field"}   # ⊙ 08-28: тик зовётся Stream
 
 
 def _is_entry(node) -> bool:

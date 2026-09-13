@@ -10,8 +10,7 @@
 
     ① ПРИНЯТЬ КАДР   закон источника ⊕ своё движение от тела (`Body`)
     ② ВЗГЛЯД МИГА    шаг мира ⊕ держать фиксацию (она едет за точкой мира) или уйти — `process/saccade`
-    ③ СДВИНУТЬ МЕСТО эгодвижение двигает карту мест, а не рисует вторую
-    ④ ПОСМОТРЕТЬ     `feed_visual_field` — ОДНА фиксация этого мига, и это уже глаз
+    ③ ПОСМОТРЕТЬ     `look_moment` ⊕ `recognise_moment` — ОДНА фиксация этого мига, и это уже глаз
 
 ⊗ ЧЕГО ЗДЕСЬ НЕТ И ПОЧЕМУ (каждое — вердикт, а не забывчивость):
   · ЧТЕНИЕ СТРАНИЦЫ и ПИСЬМО — чтение есть ПОВЕДЕНИЕ, а не орган зрения; переделается от обычного
@@ -30,7 +29,6 @@ import os
 
 import numpy as np
 
-from adapters.eye import focal_px as _focal_px
 from process.body import Body
 from utils.swallow import swallowed
 
@@ -51,11 +49,10 @@ class Stream:
         self._focus_age = 0.0
         self._depth_law = None
         self._seat_pitch_prev = None      # посадка прошлого тика — смена посадки есть свой поворот по тангажу
-        self._yaw_map = 0.0               # рыскание с прошлого толстого тика — им едет карта актов
         self._frame_wide = None
-        self._last_frame_arr = None       # последний принятый кадр — созвездие перекрёстка читает его (`_route_scene_cues`)
+        self._last_frame_arr = None       # последний принятый кадр — картинку поля рисует по нему `field_picture`
 
-    def _intake(self, frame, depth_law, dt, frame_wide, parvo: bool):
+    def _intake(self, depth_law, dt, frame_wide, parvo: bool):
         """① Закон источника ⊕ своё движение ОТ ТЕЛА: перегрузка, рыскание и поза глаза суть факты
         ЭТОГО МИГА и приезжают ОДНИМ законом, а не отдельными параметрами.
         ⊙ ТЕЛО ЧУВСТВУЕТ ОДНИМ ПУТЁМ — тем, что держит его время (`dt_acc`): интеграл датчика берётся раз.
@@ -78,7 +75,6 @@ class Stream:
             if _w is None:                    # ⊙ гироскоп есть — берём его; нет — центростремительное
                 _w = (g_lat / self.body.v) if self.body.v > 0.5 else 0.0
             self.body.yaw = float(_w) * _dt
-            self._yaw_map += self.body.yaw
             # ⊙ смена посадки (тангаж) — вторая ось той же эфферентной копии; шаг мира прочтёт обе
             _sp = _bl.get("seat_pitch")
             _dp = (-(float(_sp) - float(self._seat_pitch_prev))
@@ -89,17 +85,13 @@ class Stream:
         _b = _bl.get("baseline")
         if _b is not None:
             self.body.baseline = float(_b)    # разнос глаз — масштаб тела, объявлен тем, кто ставит камеры
-        _law = depth_law or self._depth_law
-        self.body.ego_dx = (_focal_px(float(_law["fov_deg"]), np.shape(frame)[1])
-                            * math.tan(self.body.yaw_acc)
-                            if _law and abs(self.body.yaw_acc) < 1.2 else 0.0)
         if frame_wide is not None:
             self._frame_wide = frame_wide
         if depth_law is not None:
             self._depth_law = depth_law
         return _dt, rel
 
-    def _select_gaze(self, arr, right=None, wide=None, expect=(None, 0.0), ex=None, at=None):
+    def _select_gaze(self, arr, right=None, wide=None, ex=None, at=None):
         """② ВЗГЛЯД ЭТОГО МИГА → точка фиксации, ДОЛЕЙ КАДРА — та же единица, в какой её отдаёт саккадное
         поле и в какой её читает фиксация.
 
@@ -117,8 +109,8 @@ class Stream:
           точки за кадр острой камеры — держать нечего.
         ⊙ ТОРМОЖЕНИЕ ВОЗВРАТА ТОРМОЗИТ ВОЗВРАТ, А НЕ ИДУЩУЮ ФИКСАЦИЮ (`spare`, `InnerEye.inspected`).
         ⊙ ОЖИДАНИЕ И МЫСЛЬ ЦЕЛЯТ ВЗГЛЯД ЗДЕСЬ (`_gaze_bias`) — после шага мира, когда файлы вещей уже доехали.
-        `expect` — (что жду, уверенность): ожидание, с которым пришёл этот миг; `ex` — снимок ожидания этого мига
-        (`Runtime._expectation`: что впереди, что держит ядро); `at` — время мира кадра (живьём — пары глаза):
+        `ex` — снимок ожидания этого мига (`Runtime._expectation`: что впереди, что держит ядро); `at` — время мира
+        кадра (живьём — пары глаза):
         на нём шаг мира берёт интегралы тела."""
         from adapters.eye import default_eye
         from process.saccade import (bias_field, found_extent, gaze_frac, hold_gaze, saccade_field,
@@ -153,7 +145,7 @@ class Stream:
                     d0 = st["dir"] = st["cell"] = st["land"] = st["well"] = None
                     st["n"], st["extent"] = 0.0, 0.0
                 prio = saccade_field(arr, sight=_pre, field=fld, spare=d0)
-                bias = self.rt._gaze_bias(arr, *expect, ex=ex)
+                bias = self.rt._gaze_bias(arr, ex=ex)
                 # ⊗ Поле источника бралось `getattr(_pre, "half", 0.0) … or 90.0` — у взгляда такого имени нет,
                 #   и это всегда было 90; поле объявляет разложение кадра (`Frames.fov`).
                 if bias is not None:
@@ -210,58 +202,30 @@ class Stream:
     def _gaze_frac(self, _hw=None):
         return self._gaze or (0.5, 0.5)
 
-    @staticmethod
-    def _focus(fixations, expected=None):
-        """ФОКУС — САМАЯ ГРОМКАЯ ВОЛНА: сила узнавания, ПОДНЯТАЯ у неожиданного (ошибка предсказания
-        делает его громче), а не голое большинство."""
-        amps: dict = {}
-        for f in fixations:
-            c = f.get("concept")
-            if not c:
-                continue
-            amp = float(f["score"])
-            if expected and c != expected:
-                amp += 0.5                          # неожиданное → громче
-            amps[c] = max(amps.get(c, 0.0), amp)
-        return max(amps, key=amps.get) if amps else None
-
     def feed_frame(self, frame, frame_right=None, depth_law=None, dt: float = 0.18,
                    parvo: bool = False, frame_wide=None) -> dict:
-        """ОДИН ТИК → {scene, focus, thin, fixations, spatial} — ровно те ключи, у которых есть живые
-        читатели: перепись 08-28 нашла, что ВОСЕМЬ прежних ключей следа не читал никто."""
+        """ОДИН ТИК → {thin, paired} (⊕ motor и фовея кладёт `feed_video_frame`) — ровно те ключи, у которых есть
+        живые читатели: перепись 08-28 нашла, что ВОСЕМЬ прежних ключей следа не читал никто; 09-14 — scene · focus ·
+        spatial · fixations ушли с текстом эпизода и картой актов."""
         self._last_frame_arr = np.asarray(frame)
-        self._intake(frame, depth_law, dt, frame_wide, parvo)
+        self._intake(depth_law, dt, frame_wide, parvo)
         # ⊙ ЕСЛИ ПЕРЦЕПЦИЮ ДЕРЖИТ ПАРВО-ПОТОК (живой мир с парой), тонкий тик ГЛАЗА НЕ ТРОГАЕТ ВОВСЕ — он
         #   тело и руль. ⊗ Скан отсюда снят 09-02 (моно-кадр, два потока по одним органам), а выбор взгляда с
         #   шагом мира остался — живой Ⓓ 09-10: поле шагали ТРИ звонящих (тонкий моно-кадром; парво своим —
         #   тем же кадром в 912 шагах из 1150, более старым в 234; и скан парво ещё раз, когда тонкий
         #   вытеснял его разложение), время кадра шло назад в 1527 шагах из 5342, разрывов мира 423 за
         #   144 с, путь тела по минутам ×6.6 · ×0.37 · ×0.49 против позы CARLA.
-        if not parvo and getattr(self.rt, "_parvo_owns_scan", False):
+        if not parvo and self.rt._parvo_owns_scan:
             return {"thin": True}
         arr = np.asarray(frame)
         # ⊙ ЧТО ВПЕРЕДИ — ожидание, с которым пришёл этот миг: им целятся и взгляд (`_select_gaze`), и
         #   фиксация (`feed_visual_field`); общее ядро читается до шага мира — это ожидание прошлого мига.
         ex = self.rt._expectation()
-        ahead = ex["ahead"]
-        expected, conf = ahead.get("expect"), float(ahead.get("confidence") or 0.0)
-        self.rt._ahead_expect = (expected, conf)
-        gx, gy, H, W = self._select_gaze(arr, frame_right, self._frame_wide, (expected, conf), ex,
-                                         at=(depth_law or {}).get("t"))
+        gx, gy, H, W = self._select_gaze(arr, frame_right, self._frame_wide, ex, at=(depth_law or {}).get("t"))
         # ⊗ «ТОНКИЙ ТИК» (взгляд повернулся меньше фовеи ⇒ смотреть заново нечего) снят 09-11: в движущемся
         #   мире фиксация, что стоит, видит вещь в новый миг — фовея едет за ней, и вид вещи копится кадрами;
         #   прежде такой кадр не смотрел вовсе (на записи 31…44% кадров проходили без фиксации).
 
-        # ④ эгодвижение двигает КАРТУ МЕСТ, а не рисует вторую
-        # ⊙ И ДВИГАЕТ ЕЁ СВОИМ УГЛОМ. Прежде поворот переводился в ПИКСЕЛИ острого кадра
-        #   (`ego_dx = f·tan(yaw)`), делился на ширину и подавался «нормализованным смещением» —
-        #   три перевода там, где карта теперь живёт в тех же радианах, что и сам поворот.
-        _yaw, self._yaw_map = float(self._yaw_map), 0.0   # интеграл принадлежит ОДНОМУ толстому интервалу
-        if _yaw:
-            try:
-                self.rt._spatial.shift(_yaw)
-            except Exception:
-                swallowed()
         # ⊙ ТЕМП — ДОЛЯ ПРОЕКТНОЙ СКОРОСТИ ИСТОЧНИКА; источник, который не едет (настольная пара), темпа не
         #   объявляет — и тогда хода нет, а не 8.3 м/с, выдуманные неподвижному (роадмап 9: умолчание снято)
         _law = self._depth_law
@@ -281,8 +245,7 @@ class Stream:
         #   сдвиг содержимого влево — мерено на записи по позе тела. С 09-10 копию несёт само тело
         #   (накопители каналов), и шаг мира берёт её там, где делается, — в `_select_gaze`.
         m = self.rt.look_moment(arr, n_fixations=1, frame_right=frame_right, frame_wide=self._frame_wide,
-                                expect=expected, mu=conf, gaze=self._gaze_frac(), body=self.body,
-                                extent=self._extent)
+                                gaze=self._gaze_frac(), body=self.body, extent=self._extent)
         # ⊙ МЕДЛЕННЫЙ ПУТЬ МИГА — узнавание и память (`recognise_moment`): здесь же, подряд, либо поток
         #   узнавания конвейера, который берёт самый свежий миг (тогда здесь ответа нет — `None`); поправку
         #   позы, если место её положило, хозяин тела вносит сразу
@@ -292,9 +255,6 @@ class Stream:
         #   (`ThingField.step(attended=…)`), пока фиксация едет за ней
         dug = m["dug"]
         self.rt._gaze_hold["well"] = int(dug["w"]) if dug is not None else None
-        fixations = m["fix_out"]
-        return {"scene": res.get("scene", []), "focus": self._focus(fixations, expected),
-                "thin": False, "fixations": fixations, "spatial": res.get("spatial", []),
-                # ⊙ ПАРА — ЧАСТЬ СЛЕДА, а не деталь источника: по ней читатель понимает, живы ли
-                #   дальность и сведение в ЭТОМ кадре, вместо того чтобы наткнуться на `nan`.
-                "paired": bool(m["paired"])}
+        # ⊙ ПАРА — ЧАСТЬ СЛЕДА, а не деталь источника: по ней читатель понимает, живы ли дальность и сведение
+        #   в ЭТОМ кадре, вместо того чтобы наткнуться на `nan`.
+        return {"thin": False, "paired": bool(m["paired"])}

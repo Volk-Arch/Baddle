@@ -5,8 +5,6 @@ dθ_i/dt = ω_i + Σ_j K_ij · sin(θ_j - θ_i) + σ · dW
 Phase oscillators living в state_vector.body[]. Updated separately от Langevin
 step on amplitudes (chem, aux) — phases не Hopfield-style (unit circle, не
 amplitude in [0,1]).
-
-См. ../../docs/target-architecture.md § Layer 1 — body rhythm phases.
 """
 
 from __future__ import annotations
@@ -19,8 +17,7 @@ import numpy as np
 from .state_vector import BODY_PHASES, StateVector
 
 
-# V1 convention: ω_i ~ N(0, 1) / √(2π) — dimensionless «inverse coupling diameter»
-# from classical Kuramoto. Faster intrinsic drift than V2's prior 0.1 default.
+# Kuramoto convention: ω_i ~ N(0, 1) / √(2π) — dimensionless «inverse coupling diameter».
 DEFAULT_INTRINSIC_SCALE = 1.0 / math.sqrt(2.0 * math.pi)
 
 # Divergence-stuck detection — symmetric counterpart to the over-sync escape
@@ -109,16 +106,11 @@ class PhaseDynamics:
         target_ij = cos(phase_j - phase_i) — symmetric phase coherence
         (cos is even). Δ_ij = lr · (target_ij - K_ij). K drifts toward
         observed pattern: aligned pairs → positive coupling reinforced,
-        anti-aligned pairs → negative coupling.
+        anti-aligned pairs → negative coupling. Symmetric K — a current-time
+        Hebbian variant (the cortex carries the cross-time, Dale-signed STDP).
 
-        Note: V1 RelationalResonator имел STDP cross-time (asymmetric, Dale's
-        law-induced sign columns). V2's symmetric K — current-time Hebbian
-        variant. Temporal directionality dropped (cannot represent с symmetric
-        coupling без asymmetric W). При expansion phase substrate beyond N=3
-        with asymmetric K, revisit STDP cross-time form.
-
-        Caller responsible for homeostatic clipping (e.g. np.clip К [-1, 1])
-        paralleling Hebbian on `couplings.w` в Runtime.tick.
+        Caller responsible for homeostatic clipping (np.clip к [-1, 1], zero
+        diagonal) — the runtime tick and the night replay both do.
         """
         if lr <= 0:
             return
@@ -208,39 +200,32 @@ def converge_reason(
     ts: float,
     last_converge_ts: float,
     cooldown: float,
-    fragile: bool = False,
 ) -> str | None:
     """Decide whether — and why — to fire `converge_K` this tick.
 
-    Returns "stuck" (reactive — coherence already low all window), "approaching"
-    (anticipatory — coherence trending toward the floor), or "fragility"
-    (anticipatory — critical-slowing-down EWS says the substrate is brittle, so its
-    OWN self-recovery fires earlier, before a transition; NOT a quieter voice — see
-    feedback_self_recovery_anticipatory), else None. Precedence stuck > approaching
-    > fragility (the coherence signals are direct; fragility is the broader EWS).
-    ONE cooldown covers all, so an early anticipatory fire doesn't immediately
-    re-fire (converge_K is cumulative; _adaptive_sigma_phase loosens any over-lock)."""
+    Returns "stuck" (reactive — coherence already low all window) or "approaching"
+    (anticipatory — coherence trending toward the floor), else None. Precedence
+    stuck > approaching. ONE cooldown covers both, so an early anticipatory fire
+    doesn't immediately re-fire (converge_K is cumulative; _adaptive_sigma_phase
+    loosens any over-lock)."""
     if ts - last_converge_ts < cooldown:
         return None
     if is_divergence_stuck(coh_history):
         return "stuck"
     if is_divergence_approaching(coh_history):
         return "approaching"
-    if fragile:
-        return "fragility"
     return None
 
 
 def distinctness(phases: np.ndarray) -> float:
-    """Mean off-diagonal sin²(phase_j - phase_i) — V1 RelationalResonator metric.
+    """Mean off-diagonal sin²(phase_j - phase_i) — the relations metric.
 
     0 = phases identical (collapsed).
     ~0.5 = uniform random scatter.
     High = rich pattern of relations.
 
     Complementary к coherence (R): high R + high distinctness = rich
-    locked pattern. Low R + low distinctness = collapsed identity. См. V1
-    `wave_engine/resonator.py:254`.
+    locked pattern. Low R + low distinctness = collapsed identity.
     """
     if len(phases) < 2:
         return 0.0

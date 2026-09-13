@@ -102,17 +102,15 @@ def rec_frames(eye, rec, i, rng=None):
     kw = rec.feed_kwargs(i)
     fov = float(kw["law"]["fov_deg"])
     left = np.asarray(rec.frame(i), dtype=np.uint8)
-    right = kw.get("frame_right")
+    right = kw["frame_right"]
     right = None if right is None else np.asarray(right, dtype=np.uint8)
-    wide = kw.get("frame_wide")
+    wide = kw["frame_wide"]
     wide = None if wide is None else np.asarray(wide, dtype=np.uint8)
-    wl = kw.get("wide_law") or {}
-    wfov = float(wl.get("fov_deg") or 150.0)
     if rng is not None:
         left = _noisy(left, rng)
         right = None if right is None else _noisy(right, rng)
         wide = None if wide is None else _noisy(wide, rng)
-    return eye.frames(left, right, fov_deg=fov, wide=wide, wide_fov=wfov)
+    return eye.frames(left, right, fov_deg=fov, wide=wide, wide_fov=rec.wide_fov)   # угол периферии — закон записи
 
 
 def thing_dir(pose) -> tuple:
@@ -269,7 +267,7 @@ def scan_behaviour(eye, mode: str, seed: int, n_fix: int = 6) -> dict:
                 fld.percept(eye.look(fr, gaze=g))                # фиксация читает поле
                 if mode == "tract":
                     fld.inspect(g)                               # …и метит себя осмотренной
-            return None, 0.0, None
+            return None
 
         fx = saccade(arr, foveate, n_fixations=n_fix, frames_obj=fr, sight=pre, field=fld)
         acts = [tuple(f["act"]) for f in fx]

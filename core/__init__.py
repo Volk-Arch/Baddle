@@ -1,4 +1,2 @@
-"""core — substrate primitives (Hopfield/Ising lattice + Langevin dynamics).
-
-См. ../../docs/target-architecture.md § Layer 1 — Mathematical core.
-"""
+"""core — the substrate primitives: state, diffusion dynamics, body phases, the cortex, the memory
+organs, time."""

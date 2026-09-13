@@ -11,7 +11,7 @@ function renderMarkdown(src) {
 }
 
 const _liveVoices = [];          // {kind, text, ts} — голоса субстрата вне реплик (не в графе)
-const _VOICE_LABEL = { thought: 'мысль', listen_reply: 'услышал', chunk_named: 'назвал', causal_resolve: 'понял' };
+const _VOICE_LABEL = { thought: 'мысль', listen_reply: 'услышал', chunk_named: 'назвал' };
 
 function _tsEpoch(t) {
   if (typeof t === 'number') return t;
@@ -58,7 +58,7 @@ async function loadChatThread() {
 
 eventBus.on('thought', (e) => { loadChatThread(); if (e && e.text) { try { playSubstrateVoice(e.text, { skipIfBusy: true }); } catch (_) {} } });
 eventBus.on('listen_reply', (e) => {
-  if (e && e.reply) { _liveVoices.push({ kind: 'listen_reply', text: e.reply, ts: Date.now() / 1000 }); loadChatThread(); }
+  if (e && e.text) { _liveVoices.push({ kind: 'listen_reply', text: e.text, ts: Date.now() / 1000 }); loadChatThread(); }
 });
 eventBus.on('chunk_named', (e) => {
   if (e && e.name) { _liveVoices.push({ kind: 'chunk_named', text: `${e.name} ← ${(e.members || []).join(', ')}`, ts: Date.now() / 1000 }); loadChatThread(); }

@@ -1,18 +1,18 @@
-"""V1 RelationalResonator port — N=64 multi-modal phase substrate.
+"""Cortical resonator — the N=64 phase field the modalities bind in.
 
-Port of v1/src/wave_engine/resonator.py (321 LOC, 1:1 math fidelity).
-Sits orthogonal to existing N=3 body[] phases: cortical_resonator handles
-**multi-modal phase encoding** (text + HRV + audio + future video через
-24 input channels + 3 time channels). body[3] handles physical rhythms.
+Sits orthogonal to the N=3 body[] phases: the cortex takes the modalities as phase
+channels — phonemic (the one cochlea: ear, inner mouth, own motor) ⊕ body broadcast ⊕
+belief (the held portrait) ⊕ motor acts ⊕ vestibular ⊕ 3 time channels — and its
+cross-time STDP learns what follows what across them. body[3] handles physical rhythms.
 
-V1 ontology:
+Ontology:
     distinct(A≠B): pairwise sin(phase_j - phase_i) on circle
     tension:       weighted sum of distincts (extdrive + intdrive + intrinsic)
     collapse:      phase advance proportional to tension
     plasticity:    cross-time STDP — W_ij tracks how j's prev maps к i's now
 
 No magic strengths — только topology (n_units, n_channels) +
-1/√fan-in scaling + Dale's law E/I sign columns + ring locality mask.
+1/√fan-in scaling + Dale's law E/I sign columns; all-to-all internal coupling.
 """
 
 from __future__ import annotations
@@ -21,18 +21,14 @@ import numpy as np
 
 
 def cortical_input_width() -> int:
-    """The cortical INPUT width = phonemic(form) + body + belief(meaning) + motor + vestibular.
-    Text rides two pathways (todo-32): cochlear phonemic (21, «как звучит» — form/timbre) AND
-    PhaseTextAdapter (64, «что значит» — meaning), so cross-time STDP learns causal MEANING, not
-    just form-transitions. Vision has NO raw slot (09-09): the eye hands up only what
-    SETTLED — a node of the common core, through the belief slot — and its acts through the
-    motor slot. Single source of truth for soul.create_default + from_dict migration +
-    runtime slot layout. Lazy adapter imports avoid an import cycle.
-
-    BELIEF_DIM replaced RAG_DIM (2026-07-19): the memory channel used to carry a hash of a retrieved
-    graph node's id, a code with no metric — measured anti-binding (specificity −0.102). belief's own
-    phases carry distance (+0.83 against embedder cosine), and the graph is the retiring organ.
-    See adapters/phase_belief.py for why a subset rather than a projection, and why 64."""
+    """The cortical INPUT width = phonemic(form) ⊕ body ⊕ belief(meaning) ⊕ motor ⊕ vestibular.
+    Text and sound share the one cochlear phonemic slot («как звучит»); meaning enters as the
+    belief slot — the portrait the common core holds (adapters/phase_belief: a fixed subset of
+    belief's own oscillators, whose phases carry distance). Vision has NO raw slot (09-09): the eye
+    hands up only what SETTLED — a node of the common core, through the belief slot — and its acts
+    through the motor slot. Single source of truth for `Substrate.fresh` and the bundle guard in
+    `from_dict`; the runtime lays its slots out in the same order. Lazy adapter imports avoid an
+    import cycle."""
     from adapters.phase_cochlear import PHONEMIC_DIM
     from adapters.phase_belief import BELIEF_DIM
     from adapters.phase_motor import MOTOR_DIM
@@ -43,7 +39,7 @@ def cortical_input_width() -> int:
 
 
 class CorticalResonator:
-    """N-unit phase resonator с Dale's law + ring locality + STDP plasticity.
+    """N-unit phase resonator с Dale's law + all-to-all coupling + STDP plasticity.
 
     State:
       phases — (n_units,) angles ∈ [0, 2π)
@@ -51,19 +47,17 @@ class CorticalResonator:
       W_internal — (n_units, n_units) unit→unit relations (Dale columns)
       prev_phases / prev_channel_phases — для cross-time STDP
 
-    Multi-modal channels layout (caller orchestrates slot allocation):
-      [0 .. n_input_channels)         input modalities (phonemic / body / RAG)
+    Channel layout (the runtime allocates the slots in this order):
+      [0 .. n_input_channels)         phonemic ⊕ body ⊕ belief ⊕ motor ⊕ vestibular
       [n_input_channels .. n_channels) time channels (circadian/ultradian/infradian)
 
-    Default 28 input channels = 21 phonemic (text+audio shared cochlear path) +
-    3 body broadcast (breath/hr/typing) + 4 RAG (top-K retrieval node phases).
-    Каller orchestrates the slot allocation via api/runtime.py's CORTICAL_*_SLOTS.
+    `n_input_channels` = `cortical_input_width()` — the one source of the layout.
     """
 
     def __init__(
         self,
+        n_input_channels: int,
         n_units: int = 64,
-        n_input_channels: int = 28,
         n_time_channels: int = 3,
         excitatory_ratio: float | None = None,
         seed: int = 42,
@@ -83,12 +77,12 @@ class CorticalResonator:
         # Phases — random initial spread
         self.phases = rng.uniform(0, 2 * np.pi, n_units)
 
-        # Intrinsic velocity per oscillator — moderate spread (V1 convention)
+        # Intrinsic velocity per oscillator — moderate spread
         # 1/√(2π) ≈ 0.4 — physical convention для standard normal density peak height.
         self.intrinsic_velocity = rng.standard_normal(n_units) / np.sqrt(2 * np.pi)
 
         # Baseline activation — high noise default (subtractive paradigm:
-        # baseline noise gets sculpted by inhibition). In additive mode unused.
+        # baseline noise gets sculpted by inhibition).
         self.baseline_activation = rng.uniform(
             baseline_activation[0], baseline_activation[1], n_units,
         )
@@ -114,22 +108,14 @@ class CorticalResonator:
         self.W_in = (np.abs(rng.standard_normal((n_units, self.n_channels)))
                       / np.sqrt(self.n_channels))
 
-        # W_internal — Dale per source column
+        # W_internal — Dale per source column; all-to-all (no locality mask): cross-time STDP
+        # must be able to link DISTANT units — causality links exactly the distant («дождь →
+        # мокро» sit in different parts of the field); the homeostatic row-norm bounds runaway
+        # (Igor 2026-06-17 — causal in the WAVE needs distant links). Zero diagonal: no self-coupling.
         self.W_internal = (np.abs(rng.standard_normal((n_units, n_units)))
                             / np.sqrt(n_units))
         self.W_internal = self.W_internal * self._sign[None, :]
         np.fill_diagonal(self.W_internal, 0)
-
-        # All-to-all internal coupling (no ring locality). The old ring/Gaussian mask
-        # (char_length ≈ √N·2π/N) drove distant units' coupling to ~exp(−8) ≈ 0, which BARRED
-        # cross-time STDP from linking DISTANT semantic units — and causality links exactly the
-        # distant («дождь → мокро» sit in different parts of the field). With all-to-all, cross-time
-        # STDP learns causal structure (probe causal_stdp_probe: separation −0.07 → +0.26). The
-        # homeostatic row-norm still bounds runaway, so dropping locality doesn't destabilise
-        # (Igor 2026-06-17 — causal in the WAVE needs distant links).
-        self.locality_mask = np.ones((n_units, n_units))
-        np.fill_diagonal(self.locality_mask, 0)
-        self.W_internal = self.W_internal * self.locality_mask
 
         # Plasticity timescale ratio — 1/√N
         self._plasticity_scale = 1.0 / np.sqrt(n_units)
@@ -228,12 +214,11 @@ class CorticalResonator:
             target_w_in = np.abs(ch_corr)
             self.W_in += (target_w_in - self.W_in) * self._plasticity_scale * self.prev_channel_gain[None, :]
 
-            # W_internal — Dale's law per source column + locality mask
+            # W_internal — Dale's law per source column, zero diagonal
             int_corr = np.cos(self.prev_phases[None, :]
                                - self.phases[:, None])
             target_w_int = np.abs(int_corr) * self._sign[None, :]
-            dW_int = ((target_w_int - self.W_internal)
-                       * self._plasticity_scale * self.locality_mask)
+            dW_int = (target_w_int - self.W_internal) * self._plasticity_scale
             np.fill_diagonal(dW_int, 0)
             self.W_internal += dW_int
 
@@ -267,26 +252,6 @@ class CorticalResonator:
         """
         return float(np.abs(np.exp(1j * self.phases).mean()))
 
-    def distinctness(self) -> float:
-        """Mean off-diagonal sin²(phase_j - phase_i) — pairwise relations.
-
-        0 = identical phases (collapse to one state).
-        ~0.5 = uniform random scatter.
-        High = rich pattern of relations.
-        """
-        diff = self.phases[None, :] - self.phases[:, None]
-        sin_diff = np.sin(diff)
-        n = self.n_units
-        mask = ~np.eye(n, dtype=bool)
-        return float((sin_diff[mask] ** 2).mean())
-
-    def attractor_signature(self) -> np.ndarray:
-        """Sorted phases — rotation-invariant attractor pattern fingerprint.
-
-        Different inputs should produce different signatures (cone control).
-        """
-        return np.sort(self.phases)
-
     def active_unit_count(self, threshold: float = 0.3) -> int:
         """Number of units с activation > threshold (subtractive paradigm).
 
@@ -310,71 +275,39 @@ class CorticalResonator:
     # ── Persistence ──────────────────────────────────────────────────────
 
     def to_dict(self) -> dict:
+        """The learned structure only — the operating state re-settles on load (see `from_dict`)."""
         return {
             "n_units": int(self.n_units),
             "n_input_channels": int(self.n_input_channels),
             "n_time_channels": int(self.n_time_channels),
-            "phases": self.phases.tolist(),
-            "prev_phases": self.prev_phases.tolist(),
-            "prev_channel_phases": self.prev_channel_phases.tolist(),
             "W_in": self.W_in.tolist(),
             "W_internal": self.W_internal.tolist(),
             "intrinsic_velocity": self.intrinsic_velocity.tolist(),
             "is_excitatory": self.is_excitatory.tolist(),
-            "sign": self._sign.tolist(),
-            "locality_mask": self.locality_mask.tolist(),
             "baseline_activation": self.baseline_activation.tolist(),
-            "activation": self.activation.tolist(),
-            "first_step": bool(self._first_step),
         }
 
     @classmethod
     def from_dict(cls, d: dict) -> "CorticalResonator":
-        """Restore from saved dict — load structural / learned fields,
-        **re-init operating state**.
-
-        Paradigm rule: «State не persisted — substrate re-settles в
-        landscape after load». StateVector honours this (нет в bundle);
-        cortical operating state must too. So `phases` / `activation`
-        / `prev_phases` / `prev_channel_phases` / `_first_step` are
-        re-initialised from random + baseline, NOT restored от dict,
-        even though to_dict still records them (backward-compat для
-        old bundles).
-
-        Restored (structural / learned):
-        - W_in, W_internal, intrinsic_velocity, is_excitatory, _sign,
-          locality_mask, baseline_activation.
-        """
-        # Layout-change guard (todo-32): a bundle saved before the semantic input channel has a
-        # NARROWER W_in — it can't be restored into the new width. Re-init the cortex fresh at the
-        # current layout; graph + phase_memory still load, the cortex relearns its couplings from
-        # experience (its learned W was thin anyway). No silent shape crash.
-        if int(d["n_input_channels"]) != cortical_input_width():
-            return cls(
-                n_units=int(d["n_units"]), n_input_channels=cortical_input_width(),
-                n_time_channels=int(d["n_time_channels"]),
-                seed=42,
+        """Restore the learned structure (W_in, W_internal, intrinsic velocities, Dale signs,
+        baseline activation); the operating state (phases, activation, STDP traces) re-settles
+        from random — the state vector is not persisted either. A bundle whose input width
+        differs from the live slot layout refuses aloud: nothing is re-seeded in silence."""
+        n_input = int(d["n_input_channels"])
+        if n_input != cortical_input_width():
+            raise ValueError(
+                f"cortical bundle width mismatch: file={n_input}, live={cortical_input_width()}"
             )
         inst = cls.__new__(cls)
         inst.n_units = int(d["n_units"])
-        inst.n_input_channels = int(d["n_input_channels"])
+        inst.n_input_channels = n_input
         inst.n_time_channels = int(d["n_time_channels"])
         inst.W_in = np.asarray(d["W_in"], dtype=float)
         inst.W_internal = np.asarray(d["W_internal"], dtype=float)
         inst.intrinsic_velocity = np.asarray(d["intrinsic_velocity"], dtype=float)
         inst.is_excitatory = np.asarray(d["is_excitatory"], dtype=bool)
-        inst._sign = np.asarray(d["sign"], dtype=float)
-        inst.locality_mask = np.asarray(d["locality_mask"], dtype=float)
-        base = d.get("baseline_activation")
-        inst.baseline_activation = (
-            np.asarray(base, dtype=float)
-            if base is not None
-            else np.ones(inst.n_units) * 0.8
-        )
-        # Operating state — re-init, не restore. Substrate re-settles
-        # от random phases + baseline activation. Saved values в dict
-        # ignored (paradigm-purity, см. memory project_wave_persistence_
-        # violation_20260515).
+        inst._sign = np.where(inst.is_excitatory, 1.0, -1.0)
+        inst.baseline_activation = np.asarray(d["baseline_activation"], dtype=float)
         rng = np.random.default_rng()
         inst.phases = rng.uniform(0, 2 * np.pi, inst.n_units)
         inst.activation = inst.baseline_activation.copy()

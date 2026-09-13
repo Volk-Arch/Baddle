@@ -31,10 +31,14 @@ from __future__ import annotations
 
 # Structural couplings — auto-calibratable, NOT per-event magic (same status as
 # σ / γ / converge_K). Surprise ∈ [0, 1].
-# NE gain anchored to the affect floor like valence: russell arousal = (chem[2]−0.5)·2,
-# so a JOLT (surprise ≈ 0.6) reaches RUSSELL_FELT_FLOOR (0.15) when 2·NE·0.6 = 0.15 →
-# NE ≈ 0.125. A clear jolt is felt at once (a startle); typical text (surprise ~0.1–0.35)
-# still accumulates rather than spiking — arousal is tonic-by-build, phasic on a real jolt.
+# The felt floor: a Russell (valence, arousal) magnitude below this is the centre of the
+# circumplex — «нейтрально», no committed emotion. The signed and the unsigned gain both
+# anchor to it so that a real push is FELT; the number lives here, where it is used.
+FELT_FLOOR: float = 0.15
+# NE gain anchored to the felt floor: russell arousal = (chem[2]−0.5)·2, so a JOLT
+# (surprise ≈ 0.6) reaches FELT_FLOOR when 2·NE·0.6 = 0.15 → NE ≈ 0.125. A clear jolt
+# is felt at once (a startle); typical text (surprise ~0.1–0.35) still accumulates rather
+# than spiking — arousal is tonic-by-build, phasic on a real jolt.
 AROUSAL_NE: float = 0.125       # NE (aperture) gain per unit surprise
 AROUSAL_ACH: float = 0.06       # ACh (plasticity) learning-gate gain (~half NE)
 # DA (gain) novelty bonus — sibling of AROUSAL_NE: novelty and surprise are the two
@@ -42,13 +46,10 @@ AROUSAL_ACH: float = 0.06       # ACh (plasticity) learning-gate gain (~half NE)
 # novel input (novelty ≈ 0.6) lifts DA the way a jolt lifts NE. Mean-reversion decays it.
 NOVELTY_DA: float = 0.125       # DA (gain) gain per unit recognition-novelty
 VALENCE_DF_WEIGHT: float = 0.5  # weight on -ΔF (Friston preference)
-# Anchored to the affect observability floor (core.projections.RUSSELL_FELT_FLOOR
-# = 0.15): a push at the Yerkes-Dodson optimum (peak = 1.0) yields valence = this
-# weight, so peak engagement REACHES the felt floor (registers as pleasure / colours
-# the avatar), and overwhelm (YD < 0) crosses into felt unease — the «signed» half of
-# the appraisal stops being invisible. A test keeps the two values linked. Was 0.06
-# (peak 0.06 < floor → directional valence never surfaced).
-VALENCE_YD_WEIGHT: float = 0.15
+# A push at the Yerkes-Dodson optimum (peak = 1.0) yields valence = this weight, so
+# peak engagement REACHES the felt floor (registers as pleasure), and overwhelm (YD < 0)
+# crosses into felt unease — the «signed» half of the appraisal is not invisible.
+VALENCE_YD_WEIGHT: float = FELT_FLOOR
 SURPRISE_OPTIMUM: float = 0.3   # Yerkes-Dodson engagement peak (arousal optimum)
 
 
@@ -103,46 +104,3 @@ def information_gain(novelty: float, optimum: float = 1.0) -> float:
     rewarding. Reuses the surprise inverted-U. Returns ∈ [0, 1].
     """
     return max(0.0, yerkes_dodson(novelty, max(1e-6, float(optimum))))
-
-
-def precision_weighted_surprise(
-    prox_global: float,
-    prox_context: float,
-    focus: float,
-) -> float:
-    """State-conditional surprise — prediction error under the substrate's precision.
-
-    Active inference: the higher level's precision gates the lower-level prediction
-    error. Here the input is predicted by a MIXTURE of two predictors and the
-    substrate's current precision (`focus` = Q-factor ∈ [0,1]) picks between them:
-
-    - `prox_context` — closeness to the FAST «current thread» expectation (sharp,
-      local). Trusted when the substrate is sharply tuned (high Q / focused).
-    - `prox_global` — closeness to the SLOW «weather» baseline (broad). Fallen back
-      to when the substrate is diffuse / cold / open (low Q).
-
-    So a topic JUMP surprises a focused substrate (it expected the thread) but barely
-    rattles an open / cold one (it predicted broadly). Each prox ∈ [-1,1] (mean cos Δ,
-    phase_proximity); surprise = (1 − blended_prox)/2 ∈ [0,1].
-    """
-    f = max(0.0, min(1.0, float(focus)))
-    prox = f * float(prox_context) + (1.0 - f) * float(prox_global)
-    return max(0.0, min(1.0, (1.0 - prox) / 2.0))
-
-
-# Surprise-chip verdict bars — own-distribution, substrate-relative (the former
-# metrics.js 0.25/0.2/0.45 constants were unmeasured magic and unreachable in vivo). The verdict reads ONE quantity:
-# this message's surprise against the substrate's OWN running surprise
-# distribution. Focus needs no separate gate — surprise is already
-# precision-weighted (focus IS the predictor-mixture weight inside
-# precision_weighted_surprise); a gate of the form «focus ≥ own mean+kσ»
-# closes against its own stability (a steadily-focused substrate never
-# exceeds its own constant level — probed 2026-06-11). Surprise is
-# non-negative and right-skewed (tiny on-thread values + rare big jumps),
-# so the two tails take different bar shapes: upper = additive mean+kσ
-# (σ behaves in the upper tail), lower = MULTIPLICATIVE (mean−kσ goes
-# negative under skew; «notably below typical» = a fraction of one's
-# typical, the natural midpoint of scale).
-CHIP_SYNC_FRACTION: float = 0.5   # in_sync = surprise ≤ HALF own typical
-CHIP_JOLT_SIGMA: float = 2.0      # jolt    = surprise ≥ own mean + 2σ
-

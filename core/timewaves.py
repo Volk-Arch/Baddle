@@ -21,7 +21,6 @@ class TimeWaves:
         "ultradian": 90 * 60,
         "infradian": 7 * 24 * 3600,
     }
-    N_CHANNELS = len(PERIODS_SEC)
 
     def __init__(self, sync_to_now: bool = True):
         self.sync_to_now = sync_to_now
@@ -56,7 +55,7 @@ class TimeWaves:
 
         `phases()` is `phases_at(self.t_seconds)`. Lets any timestamped
         item recover its 3-channel timewave signature без storing it —
-        time itself is the address (см. tools/time_reverse_experiment.py).
+        time itself is the address (см. scripts/time_reverse_experiment.py).
         """
         t = float(t_seconds)
         return np.array([
@@ -69,7 +68,7 @@ class TimeWaves:
         return self.phases_at(self.t_seconds)
 
     def decoded_clock(self) -> dict:
-        """Reconstruct wall-clock from 3 phases (v1 parity).
+        """Reconstruct wall-clock from 3 phases.
 
         Circadian phase → seconds in day → HH:MM. Infradian phase → day-of-
         week. Ultradian → 90-min sub-cycle position (0..1). Это substrate's

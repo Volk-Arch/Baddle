@@ -1,22 +1,18 @@
 """CochlearPhaseAdapter — gammatone ERB filter bank → per-channel phase + envelope.
 
-Where the V1 audio adapter (снесён 08-09) summarised a waveform by 6
-global spectral statistics (mean energy, centroid, zcr, …) and squashes them
-into 8 phase channels, this adapter keeps the COCHLEAR identity: 24 bandpass
-filters spaced on the ERB scale (the same rate the inner ear uses), each one
-yielding its own instantaneous phase + envelope via the Hilbert transform.
-The output is a 24-dim phase vector whose channels mean «which frequency band
-just heard energy, and at what phase», not «average centroid».
+The adapter keeps the COCHLEAR identity: 24 bandpass filters spaced on the ERB
+scale (the same rate the inner ear uses), each one yielding its own instantaneous
+phase + envelope via the Hilbert transform. The output is a 24-dim phase vector
+whose channels mean «which frequency band just heard energy, and at what phase»,
+not «average centroid» — global spectral averages made «дом» and «кот» almost
+indistinguishable (similar duration + similar formant span → similar averages),
+too coarse for phoneme-level discrimination.
 
-Why we need it:
-- его глобальные средние делали «дом» и «кот» почти неразличимыми
-  (similar duration + similar formant span → similar averages). At phoneme-
-  level discrimination this is too coarse.
 - Real cochleas don't average — each hair cell rides its own channel, and the
   brain's phoneme detector reads the per-channel pattern over time.
-- For Baddle's symmetric text/audio path: text → IPA → pseudo-audio →
-  CochlearPhaseAdapter → 24 phases. Microphone → SAME adapter → 24 phases.
-  One function, two inputs — the substrate doesn't distinguish.
+- One cochlea, two inputs: the microphone and the substrate's own mouth (piper
+  reading a text, `process/hearing`) go through the SAME adapter → 24 phases.
+  The substrate doesn't distinguish.
 
 API: `encode(audio)` returns (n_channels,)
 real phase array ∈ [0, 2π). Plus `encode_complex(audio)` returns the same
@@ -71,8 +67,8 @@ class CochlearPhaseAdapter:
     """24-channel ERB gammatone bank → instantaneous phase per channel.
 
     Build the filter bank once at construction (kernels are static for a given
-    sample rate); encode() is then O(n_channels · n_samples) FFT-convolution
-    + Hilbert per channel, ~few ms for word-length audio.
+    sample rate); encode() is then a direct convolution (`np.convolve`) + Hilbert
+    per channel, ~few ms for word-length audio.
 
     Output convention: (n_channels,) phases ∈ [0, 2π), envelope-weighted
     circular mean per channel. Silent / empty input → zeros.
@@ -212,9 +208,8 @@ class CochlearPhaseAdapter:
         of phase, complex, over the [-hop/2, +hop/2] window around the centre.
 
         Returns (n_frames, n_channels) complex. Short audio → few frames,
-        long audio → many — natural-length sequence so a downstream temporal
-        model (PhonemeEnsemble) can integrate over the actual duration without
-        forced equal-N alignment.
+        long audio → many — a natural-length sequence the ear aligns by DTW
+        (`process/hearing`), no forced equal-N alignment.
         """
         if audio is None or len(audio) == 0:
             return np.zeros((0, self.n_channels), dtype=np.complex128)
@@ -350,9 +345,9 @@ def sound_resemblance(a: dict, b: dict) -> float:
     carry frames, so a sound and its time-reverse are told apart; else whole-signal
     envelope-weighted (`cochlear_proximity`). ∈ [−1, 1]; 1 = the same sound.
     """
-    af, bf = a.get("frames"), b.get("frames")
+    af, bf = a["frames"], b["frames"]
     if af is not None and bf is not None:
         af, bf = np.asarray(af), np.asarray(bf)
         if af.shape == bf.shape:
-            return cochlear_sequence_proximity(af, bf, int(a.get("n_frames", SOUND_N_FRAMES)))
+            return cochlear_sequence_proximity(af, bf, int(a["n_frames"]))
     return cochlear_proximity(np.asarray(a["complex"]), np.asarray(b["complex"]))

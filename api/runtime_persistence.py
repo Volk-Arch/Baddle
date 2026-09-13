@@ -1,4 +1,4 @@
-"""Сохранение и загрузка одного бандла: душа (субстрат) ⊕ лента реплик ⊕ органы чувств ⊕ тело ⊕ часы.
+"""Сохранение и загрузка одного бандла: душа (субстрат) ⊕ лента реплик ⊕ голоса ⊕ ухо ⊕ вещи и места ⊕ часы.
 Примитивы ввода-вывода — в `persistence_io` (лист без импорта рантайма)."""
 from __future__ import annotations
 
@@ -22,9 +22,7 @@ from utils.swallow import swallowed
 class PersistenceMixin:
     def _bundle(self) -> dict:
         """Вектор состояния не сохраняется — оседает заново каждый такт. Буферы такта тоже."""
-        import math
         import time as _time
-        last_seen = float(self.loop._last_seen_ts)
         return {
             "version": BUNDLE_VERSION,
             "saved_at": _time.time(),
@@ -39,23 +37,8 @@ class PersistenceMixin:
             },
             "hearing": self._hearing.to_dict(),
             "things": (self._things.to_dict() if self._things is not None else None),
-            "route_places": (self._route_places.to_dict() if self._route_places is not None else None),
-            "route_edges": {a: dict(nx) for a, nx in (self._route_place_edges or {}).items()},
-            "route_cue": ({"n": int(self._route_cue_n), "mean": [float(x) for x in self._route_cue_mean],
-                           "m2": [float(x) for x in self._route_cue_m2]}
-                          if self._route_cue_mean is not None else None),
-            "route_meta": dict(self._route_place_meta or {}),
-            "route_risk": dict(self._route_risk or {}),
             "scene_map": self._scene_map_to_dict(),
-            "body_model": {
-                "gain_n": int(self._gain_n),
-                "gain_mean": float(self._gain_mean),
-                "lag_n": int(self._lag_n),
-                "lag_mean": float(self._lag_mean),
-                "tau_act": float(self._tau_act),
-            },
-            "loop": {"ts": float(self.loop.ts), "tick_count": int(self.loop.tick_count),
-                     "last_seen_ts": last_seen if math.isfinite(last_seen) else None},
+            "loop": {"ts": float(self.loop.ts), "tick_count": int(self.loop.tick_count)},
         }
 
     def save(self, path: str | Path | None = None) -> dict[str, Any]:
@@ -102,37 +85,13 @@ class PersistenceMixin:
         self._active_profile = vc["active"]
         self._voice_unfamiliarity = float(vc["unfamiliarity"])
         self._hearing.load_dict(data["hearing"])
-        bm = data["body_model"]
-        self._gain_n = int(bm["gain_n"])
-        self._gain_mean = float(bm["gain_mean"])
-        self._lag_n = int(bm["lag_n"])
-        self._lag_mean = float(bm["lag_mean"])
-        self._tau_act = float(bm["tau_act"])
         tf = data.get("things")
         if tf:
             from adapters.thing_field import ThingField
             self._things = ThingField.from_dict(tf)
-        rp = data.get("route_places")
-        if rp:
-            from core.belief_core import BeliefCore as _BC
-            self._route_places = _BC.from_dict(rp)
-            self._route_places.mind = self.substrate.belief_core
-            self._route_place_edges = {a: {b: float(c) for b, c in nx.items()}
-                                       for a, nx in (data.get("route_edges") or {}).items()}
-        rc = data.get("route_cue")
-        if rc and rc.get("mean") is not None:
-            self._route_cue_n = int(rc["n"])
-            self._route_cue_mean = _np.asarray(rc.get("mean"), dtype=float)
-            self._route_cue_m2 = _np.asarray(rc.get("m2"), dtype=float)
-        if data.get("route_meta"):
-            self._route_place_meta = dict(data["route_meta"])
-        if data.get("route_risk"):
-            self._route_risk = {k: float(v) for k, v in data["route_risk"].items()}
         self._scene_map_from_dict(data.get("scene_map"))
         self.loop.ts = float(loop_data["ts"])
         self.loop.tick_count = int(loop_data["tick_count"])
-        raw_last_seen = loop_data["last_seen_ts"]
-        self.loop._last_seen_ts = float(raw_last_seen) if raw_last_seen is not None else -float("inf")
         self.data_path = source
         self._last_load_ts = _time.time()
 
@@ -149,30 +108,6 @@ class PersistenceMixin:
         except Exception as e:
             self._last_save_error = f"load failed: {e}"
             return {"ok": False, "error": str(e), "path": str(target)}
-
-    def reset(self) -> dict[str, Any]:
-        """Свежий субстрат, пустая лента, новое ухо, ноль часов; файл на диске не тронут до следующего сохранения."""
-        self.substrate = Substrate.fresh(sync_time_to_now=True)
-        self._chat_turns = []
-        self.loop.substrate = self.substrate
-        self.loop.ts = 0.0
-        self.loop.tick_count = 0
-        self.loop._last_seen_ts = -float("inf")
-        self._emitted_events.clear()
-        self._active_sessions.clear()
-        self._tick_history.clear()
-        self._last_rem_run_ts = -float("inf")
-        self._last_rem_summary = {}
-        self._things = None
-        self._places = None
-        self._route_places = None
-        self._identity_profiles = []
-        self._active_profile = None
-        from process.hearing import LearnedHearing
-        self._hearing = LearnedHearing(self)
-        self._cortical_audio_adapter = self._hearing._adapter
-        self._last_heard = None
-        return {"ok": True}
 
     def persistence_status(self) -> dict[str, Any]:
         import time as _time

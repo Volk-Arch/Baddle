@@ -1,15 +1,15 @@
 """Continuous main loop — wires substrate components per tick.
 
-Implements continuous SDE-style update loop blueprint (§ Layer 1).
 Each tick:
-  1. Posteriors update от new sensor readings (Path B Bayesian)
-  2. Denoising step on chem + aux (relax toward baseline + posterior inhibition)
-  3. Phase dynamics step (Kuramoto coupling на body phases)
-  4. TimeWaves advance (intrinsic circadian/ultradian/infradian)
-  5. Wave observer (coherence на body + TimeWaves; focus/dissonance events)
+  1. Kernel decay — every posterior bank leaks toward max-entropy
+  2. Denoising step on chem + aux (relax toward the autonomous baseline + posterior
+     inhibition; the discomfort load biases the felt tone)
+  3. Energy recovery · felt-sense update · self-signature
+  4. Phase dynamics step (Kuramoto coupling на body phases, locus-coeruleus forcing)
+  5. TimeWaves advance (intrinsic circadian/ultradian/infradian)
+  6. Wave observer (recall/snapshot on body + TimeWaves; focus/dissonance on the cortex)
 
-Workstream c.3 rewrite (2026-05-16): Langevin energy-descent → denoising
-diffusion step. Substrate's chem evolution decouples от Hopfield couplings;
+Denoising diffusion step (workstream c.3, 2026-05-16): no coupling matrix —
 inhibition kernels в SuppressionPosterior bank carry learned structure.
 """
 
@@ -42,8 +42,7 @@ class MainLoop:
     """Continuous substrate tick loop.
 
     State vector S — ephemeral (settles в landscape each tick). Slow params
-    (posteriors, couplings, phase K, observer history, time) — в `substrate`.
-
+    (posteriors, phase K, observer thresholds, memory, time) — в `substrate`.
     """
 
     def __init__(
@@ -59,7 +58,6 @@ class MainLoop:
         self.coherence_history_window = COHERENCE_HISTORY_WINDOW
         self.ts: float = 0.0
         self.tick_count: int = 0
-        self._last_seen_ts: float = -float("inf")
         # Felt-sense evidence buffers — Runtime drops event-driven evidence here
         # (valence on input appraisal, agency on action outcome); tick() consumes
         # + clears them updating the slow felt-sense. None ⇒ no evidence this tick.
@@ -93,15 +91,12 @@ class MainLoop:
         if rng is None:
             rng = np.random.default_rng()
 
-        # 2b. Slow kernel decay toward prior (Layer 2 — retire candidate в c.6).
-        # Subtractive frame: kernels accumulate с observations и should drift
-        # back toward median-person prior when input не reinforces, allowing
-        # companion's own perspective to survive sustained pathological input.
-        # Rate 1e-5/tick at 5Hz ≈ half-life 4h.
+        # 1. Kernel decay — learned inhibition fades toward max-entropy when input
+        # does not reinforce it (rate 1e-5/tick at 5Hz ≈ half-life 4h).
         for posterior in self.substrate.posteriors.values():
             posterior.decay_toward_prior()  # universal KERNEL_DECAY_PER_TICK
 
-        # 3. Denoising step — chem + aux relax toward autonomous baseline +
+        # 2. Denoising step — chem + aux relax toward autonomous baseline +
         # posterior inhibition pushes away from kernel centres. The baseline
         # composes five autonomous-life layers (docs/substrate-autonomous-
         # life.md):
@@ -113,8 +108,7 @@ class MainLoop:
         #             (substrate's natural weekly rhythm).
         #   Layer 2 — energy reservoir adds tired-vs-fresh offset
         #             (depletes per LLM call, recovers idle).
-        #   Layer 3 — valence emotional weather adds slow mood offset
-        #             (AR(1) ~30min autocorrelation).
+        #   Layer 3 — the felt-sense (slow mood) adds its offset.
         # Substrate cycles (day · 90min · week) + tires + drifts in mood
         # без user/sensor input. All 3 timewave carriers задействованы.
         try:
@@ -169,12 +163,12 @@ class MainLoop:
             for _k in list(srcs):
                 srcs[_k] *= 0.6
 
-        # 4b. Layer 2 — idle energy recovery (depletion happens push-based
+        # 3a. Layer 2 — idle energy recovery (depletion happens push-based
         # at LLMGateway.chat). Capped к 1.0 («fully rested»).
         self.substrate.energy = min(
             1.0, self.substrate.energy + ENERGY_RECOVERY_PER_TICK,
         )
-        # 4c. Felt-sense — slow 3-D interoceptive self-model (valence/agency/
+        # 3b. Felt-sense — slow 3-D interoceptive self-model (valence/agency/
         # burnout = aux). Replaces the old valence AR(1): mood is now evidence-
         # driven with an EMERGENT timescale (~1/decay ticks — the substrate's own
         # kernel-forgetting horizon, no new mood constant). `aux` relaxes toward
@@ -184,9 +178,8 @@ class MainLoop:
         from core.felt_sense import update_felt
         from core.projections import _named_state_memberships
         from core.suppression_posterior import KERNEL_DECAY_PER_TICK
-        # valence evidence — ambient goal-pressure-modulated set-point (the old
-        # AR(1) bias survives as `valence_bias_modulation`) + this tick's input
-        # appraisal if one fired.
+        # valence evidence — the ambient set-point (VALENCE_BIAS, the slight
+        # hedonic floor) + this tick's input appraisal if one fired.
         ambient_v = VALENCE_BIAS
         v_ev = ambient_v + float(self._pending_felt_valence or 0.0)
         # agency evidence — last action's outcome RPE (effective ↔ helpless);
@@ -213,7 +206,7 @@ class MainLoop:
         self._pending_felt_agency = None
         self._pending_felt_thaw = None
 
-        # 4d. Self-signature — lifetime-cumulative invariant self (core/
+        # 3c. Self-signature — lifetime-cumulative invariant self (core/
         # self_signature.py): the running mean of baddle's OWN affective phase-
         # state, and self_recognition («am I in my characteristic self»). Pure
         # measurement here — the felt-continuity payoff is wired + preview-
@@ -233,7 +226,7 @@ class MainLoop:
             self.substrate.self_signature, _cur_affect,
         )
 
-        # 5. Phase dynamics step — Kuramoto coupling + coherence-driven
+        # 4. Phase dynamics step — Kuramoto coupling + coherence-driven
         # adaptive noise. Anti-stuck pressure on phase rhythms: when
         # substrate's recent coherence sustained above HALF_SATURATED,
         # phase noise boosts (substrate avoids locking into one rhythm
@@ -242,10 +235,8 @@ class MainLoop:
         # Endogenous breath/hr rate — drive the breath (body[0]) and heart
         # (body[1]) oscillators' intrinsic frequency from `bio_rhythm` (the
         # substrate's OWN hr/breath, derived from NE arousal). The wave breath
-        # now MEANS something — it tracks arousal (faster aroused, slower calm)
-        # instead of running on a random omega. Path A (sensor RR, below) still
-        # overwrites body[0,1] when real data arrives — sensor wins; this is the
-        # no-sensor endogenous rhythm. omega[2]=typing untouched.
+        # MEANS something — it tracks arousal (faster aroused, slower calm)
+        # instead of running on a random omega. omega[2] untouched.
         from core.projections import bio_rhythm
         _bio = bio_rhythm(self.state)
         _om = self.substrate.phase_dynamics.omega
@@ -260,10 +251,10 @@ class MainLoop:
             locus_coeruleus=self.substrate.locus_coeruleus,
         )
 
-        # 6. TimeWaves advance
+        # 5. TimeWaves advance
         self.substrate.timewaves.step(dt)
 
-        # 8. Wave observer — FULL signature (body + TimeWaves) addresses the time-bound
+        # 6. Wave observer — FULL signature (body + TimeWaves) addresses the time-bound
         # recall/snapshot, but focus/dissonance coherence is over the CORTICAL field (the 64-unit
         # semantic resonator — «has a thought settled»), substrate-relative to its own baseline.
         # body+timewaves is a noisy physiological rhythm, the wrong wave for COGNITIVE focus; the
@@ -286,12 +277,6 @@ class MainLoop:
             "state": self.state,
             "events": events,
         }
-
-    # Cold-start warmup before the PROSPECTIVE-outcome LC trigger fires — sparse
-    # history + noisy initial dynamics would otherwise fire constantly («restless»
-    # fresh substrate). api/runtime._check_prospective_outcome_rpe (external action
-    # outcomes — a legitimate world-event arousal source) gates on this.
-    _PROSPECTIVE_WARMUP_TICKS: int = 100
 
     def _adaptive_sigma_phase(self) -> float:
         """Coherence-driven phase exploration noise.

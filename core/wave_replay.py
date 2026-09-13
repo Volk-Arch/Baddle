@@ -1,18 +1,12 @@
-"""Wave replay — V1 bridge.consolidate port. Hippocampal pattern reactivation.
+"""Wave replay — hippocampal pattern reactivation at night.
 
 Sample random phase_memory snapshots, force state.body to recorded phases,
-run substrate forward N ticks без external input. Hebbian plasticity on
-phase coupling K + amplitude couplings w strengthens recurring patterns
-(SP wave replay — Sharp-wave ripple analogue).
+run the body ring forward N ticks без external input; Hebbian plasticity on
+the phase coupling K strengthens recurring patterns (sharp-wave-ripple analogue).
+`replay_phonemic` does the same for heard sounds through the cortical phonemic slot.
 
-Triggered:
-  - REM cycle (24h burst replay, large n)
-  - Optional intermittent rest (low-rate во время tick, small n)
-
-V1 `wave_engine/bridge.py:consolidate(n_replays, replay_ticks)` ровно
-этот mechanism. V2 adapted к body phases (N=3) instead of N=64 resonator
-units. Cortical_resonator advance happens as side effect of regular tick
-loop when wave_replay called from outside tick — replay is body-only.
+Triggered by the REM cycle (`process/rem_cycle`). Replay is body-only: the cortex
+advances as a side effect of the regular tick loop.
 """
 
 from __future__ import annotations
@@ -23,7 +17,7 @@ from typing import Any
 import numpy as np
 
 from .phase_dynamics import PhaseDynamics
-from .phase_memory import PhaseMemory, circular_similarity
+from .phase_memory import PhaseMemory
 from .state_vector import StateVector
 
 log = logging.getLogger(__name__)
@@ -42,7 +36,6 @@ def replay(
     n_replays: int = DEFAULT_N_REPLAYS,
     replay_ticks: int = DEFAULT_REPLAY_TICKS,
     hebbian_lr: float = DEFAULT_REPLAY_LR,
-    couplings: Any = None,
     rng: np.random.Generator | None = None,
     health_score: float = 1.0,
 ) -> dict:
@@ -54,16 +47,13 @@ def replay(
       3. replay_ticks of phase_dynamics.step (no external drive, sigma=0
          — deterministic re-experience)
       4. Hebbian update K on body phases each tick
-      5. (Optional) Hebbian update couplings.w на state.units каждый tick
-      6. The snapshot counts its replays (`replays += 1`).
 
     Asymmetric coupling: `health_score` ∈ [0, 1] scales effective Hebbian
     lr — REM during pathological substrate state replays patterns with
     weaker reinforcement (won't deeply consolidate pathological associations).
-    Default 1.0 для backward compat. Per wave-paradigm.md § meta-mechanism.
 
     Returns {"replays": int, "snapshot_ts": list[float], "ticks_per": int,
-    "effective_lr": float, "consolidated_nodes": dict[int, int]}.
+    "effective_lr": float}.
     """
     if rng is None:
         rng = np.random.default_rng()
@@ -106,33 +96,8 @@ def replay(
             phase_dynamics.hebbian_update(state.body, lr=effective_lr)
             np.clip(phase_dynamics.K, -1.0, 1.0, out=phase_dynamics.K)
             np.fill_diagonal(phase_dynamics.K, 0.0)
-            # Hebbian on amplitude couplings if provided (mean-centered —
-            # см. CouplingMatrix.hebbian_update docstring)
-            if couplings is not None and np.all(np.isfinite(state.units)):
-                from .state_vector import CHEM_AXES
-                _baseline = np.zeros(state.units.shape[0])
-                _baseline[:len(CHEM_AXES)] = 0.5
-                couplings.hebbian_update(
-                    state.units, lr=effective_lr, baseline=_baseline,
-                )
-                np.clip(couplings.w, -1.0, 1.0, out=couplings.w)
-                np.fill_diagonal(couplings.w, 0.0)
         replayed_ts.append(float(snap.ts))
 
-        # Hippocampus → neocortex: this replayed felt MOMENT reactivates (strengthens) the graph
-        # nodes whose felt stamp resonates with it — the sharp-wave-ripple analogue, which reactivates
-        # the most CO-ACTIVE traces. Two corrections root-caused by hermeticity_probe T3 (the resident
-        # self-core was structurally dry — replay_touches stayed 0 forever):
-        #   · felt↔felt — the moment's signature is `context["state_phases"]` (7-d _state_phase_signature,
-        #     the SAME space as node `phases_at_creation`). `snap.phases` is the SEMANTIC text address
-        #     (TEXT_PHASE_DIM) / body⊕timewave — a different pathway («what» ≠ «how»); since `.phases`
-        #     migrated to semantics it never shape-matched the felt stamp → 0 matches always.
-        #   · top-K-by-resonance, NOT the `mean+2σ` outlier filter (`query_action_graph`, built to
-        #     surface a sharp recall to consciousness). A replayed moment co-activates its nearest
-        #     traces even when none is a 2σ outlier; the gate rejected genuine top matches (sim 0.80 <
-        #     threshold 0.95) → nothing consolidated. We strengthen the top-K above the candidates' OWN
-        #     mean resonance (substrate-relative, no magic floor). Over many replays the genuinely
-        #     co-lived nodes accrue the most touches → «кто я» (most-lived) crystallises from them.
     if replayed_ts:
         log.info(
             "[wave_replay] replayed %d snapshots × %d ticks", len(replayed_ts), replay_ticks,
@@ -197,7 +162,6 @@ def replay_phonemic(
                 cortical_resonator.step(channel)
             except Exception:
                 break
-        snap.replays += 1
         replayed_ts.append(float(snap.ts))
 
     if replayed_ts:

@@ -111,9 +111,9 @@ def scan(frames, depths, lap):
                 f = eye._visual_features(frame, gaze)
                 for s, p in projs.items():
                     objs[s].append(np.asarray(p._project(f["envelope"]), dtype=float))
-                return None, 0.0, f
+                return f
             except Exception:
-                return None, 0.0, None
+                return None
         try:
             saccade(im, foveate, n_fixations=N_FIX, bias=None)
         except Exception:

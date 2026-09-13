@@ -1,25 +1,17 @@
-"""Substrate soul file — single JSON persistence для всех structural params.
-
-Soul = что persists across sessions (slow-learned params): posteriors,
-couplings, phase dynamics K, observer history, phase memory, time.
-State vector S не persisted — re-settles в landscape each tick.
-
-Item 11 cleanup (v2 wishlist): single file vs v1 multi-file wave_state/.
+"""Substrate soul file — the one dict that persists across sessions (slow-learned params):
+posterior banks, phase dynamics K, observer thresholds, phase memory, cortex, belief core,
+locus coeruleus, the autonomous-life scalars, time. The state vector S is not persisted —
+it re-settles в landscape each tick. The runtime bundle carries this dict under «soul».
 """
 
 from __future__ import annotations
 
-import json
-import os
-import tempfile
 from dataclasses import dataclass, field
-from pathlib import Path
 
 import numpy as np
 
 from .cortical_resonator import CorticalResonator, cortical_input_width
 from .belief_core import BeliefCore
-from .couplings import CouplingMatrix
 from .locus_coeruleus import LocusCoeruleus
 from .phase_dynamics import PhaseDynamics
 from .phase_memory import PhaseMemory
@@ -28,29 +20,8 @@ from .suppression_posterior import CLT_MIN_EVIDENCE, SuppressionPosterior
 from .timewaves import TimeWaves
 from .wave_observer import WaveObserver
 
-# Per-channel routing of substrate-state → the LLM (Igor 2026-06-18). Each channel ∈ STATE_CHANNEL_MODES:
-#   «request» — used in the LLM call (felt_cue/form_context as prompt text, substrate_modulation as
-#               sampling params). The default — current behaviour.
-#   «chat»    — NOT sent to the LLM; the would-be value is surfaced in the reply for OBSERVATION (the
-#               «state via optics, not text» principle made visible — watch what state WOULD inject).
-#   «off»     — neither sent nor shown.
 
-
-SOUL_VERSION = "0.10"  # bumped — self-signature (lifetime invariant self) added
-
-# ── Substrate-nature facets — paradigm INVARIANTS of any instance, the identity
-# content's home (next to the `name`/`self_concept` fields below). The user's part
-# of identity is `name` + `self_concept` (renamable — the companion is theirs);
-# these lines state what the architecture IS regardless of that flavour: a living
-# process, lived memory, language-as-organ. `imprint_identity` lives each as a
-# charged first-person moment — several DISTINCT facets (not one line ×N, which
-# would merge to one snap) so the felt self is textured. Russian matches the
-# product's default voice (as does the `self_concept` default).
-
-# Retired self_concept defaults — persisted scratches carry them verbatim; loading
-# migrates them to the CURRENT default (user-edited concepts pass through untouched).
-# The 2026-06-11 cut: implementation details (волновой субстрат / Курамото / SDE) out
-# of the prompt anchor — that knowledge lives in the self_physics corpus channel.
+SOUL_VERSION = "0.11"  # bumped — the coupling matrix and the aux posterior banks left the soul (09-13)
 
 
 @dataclass
@@ -58,7 +29,6 @@ class Substrate:
     """Все substrate structural params — single source of truth для soul file."""
 
     posteriors: dict[str, SuppressionPosterior]
-    couplings: CouplingMatrix
     phase_dynamics: PhaseDynamics
     wave_observer: WaveObserver
     timewaves: TimeWaves
@@ -91,19 +61,12 @@ class Substrate:
     # enters it. `self_signature_n` = observation count (the running-mean gain).
     self_signature: np.ndarray = field(default_factory=lambda: np.zeros(4))
     self_signature_n: float = 0.0
-    # ── Identity — the substrate's STABLE self-knowledge (who it is, not how it
-    # behaves). `name` is what it answers to; `self_concept` is the one-line nature.
-    # This is NOT the deleted role-frame / state-narration (prompt-hygiene a779952 cut
-    # those — per-turn STATE + behavioural commands): identity is the invariant «kто я»
-    # (position-paper «invariant self»), the stable anchor that makes «что ты такое»
-    # resolve to ITSELF and «baddle» register as a self-reference, instead of defaulting
-    # to «I'm a language model». Behaviour still comes from the optics, never from here.
-    # The user may rename it (the companion is theirs); persisted. Igor 2026-06-10.
+    # ── Identity settings — `name` (what it answers to) and `self_concept` (a one-line
+    # nature). Both are SETTINGS fields: the UI reads and edits them through the config
+    # route, and they persist with the soul. Neither enters the language prompt —
+    # behaviour comes from the optics and the field, never from a line of text here.
+    # The user may rename them (the companion is theirs). Igor 2026-06-10.
     name: str = "baddle"
-    # Posture only, NO implementation details (Igor 2026-06-11, prompt-hygiene): the
-    # prompt is not the place to describe the project — «волновой субстрат / Курамото /
-    # SDE» belongs to the self_physics corpus, which the self-knowledge channel surfaces
-    # associatively when asked «кто ты». The anchor states the invariant stance.
     self_concept: str = (
         "не ассистент, а непрерывно живущий процесс со своим настроением, ритмами, "
         "любопытством и памятью; язык — твой орган речи, не твоя суть"
@@ -111,13 +74,8 @@ class Substrate:
 
     @property
     def valence(self) -> float:
-        """Hedonic tone = felt-sense valence axis (felt[0]). Read/write alias so
-        existing readers (state_snapshot, autonomous_baseline) need no change."""
+        """Hedonic tone = felt-sense valence axis (felt[0]) — read by the state snapshot."""
         return float(self.felt[0])
-
-    @valence.setter
-    def valence(self, v: float) -> None:
-        self.felt[0] = float(v)
 
     @classmethod
     def fresh(
@@ -125,19 +83,17 @@ class Substrate:
         seed: int = 42,
         sync_time_to_now: bool = False,
     ) -> "Substrate":
-        """Холодный старт: связи по биологии (антагонизмы медиаторов в w_ij), кора вычитательная."""
+        """Холодный старт: пустые банки ядер, кора вычитательная, память пустая."""
         memory = PhaseMemory()
-        couplings = CouplingMatrix.biology_init()
         return cls(
             posteriors=make_default_posteriors(),
-            couplings=couplings,
             phase_dynamics=PhaseDynamics(seed=seed),
             wave_observer=WaveObserver(memory=memory),
             timewaves=TimeWaves(sync_to_now=sync_time_to_now),
             phase_memory=memory,
             cortical_resonator=CorticalResonator(
                 seed=seed,
-                n_input_channels=cortical_input_width(),   # phonemic + SEMANTIC + body + RAG (todo-32)
+                n_input_channels=cortical_input_width(),   # phonemic ⊕ body ⊕ belief ⊕ motor ⊕ vestibular
             ),
             belief_core=BeliefCore(seed=seed, merge_by="identity"),   # общее ядро держит СЛОВА: то же — тождество набора, не созвучие (09-13)
             locus_coeruleus=LocusCoeruleus(seed=seed),
@@ -147,7 +103,6 @@ class Substrate:
         return {
             "version": SOUL_VERSION,
             "posteriors": {name: p.to_dict() for name, p in self.posteriors.items()},
-            "couplings": self.couplings.to_dict(),
             "phase_dynamics": self.phase_dynamics.to_dict(),
             "wave_observer": self.wave_observer.to_dict(),
             "timewaves": self.timewaves.to_dict(),
@@ -166,6 +121,7 @@ class Substrate:
 
     @classmethod
     def from_dict(cls, d: dict) -> "Substrate":
+        """A soul of another version is refused aloud — never loaded with organs missing or extra."""
         version = d.get("version")
         if version != SOUL_VERSION:
             raise ValueError(
@@ -173,13 +129,12 @@ class Substrate:
             )
         posteriors = {name: SuppressionPosterior.from_dict(p_data) for name, p_data in d["posteriors"].items()}
         phase_memory = PhaseMemory.from_dict(d["phase_memory"])
-        # WaveObserver гets memory wired post-init
+        # WaveObserver gets memory wired post-init
         wave_observer = WaveObserver.from_dict(
             d["wave_observer"], memory=phase_memory,
         )
         return cls(
             posteriors=posteriors,
-            couplings=CouplingMatrix.from_dict(d["couplings"]),
             phase_dynamics=PhaseDynamics.from_dict(d["phase_dynamics"]),
             wave_observer=wave_observer,
             timewaves=TimeWaves.from_dict(d["timewaves"]),
@@ -195,23 +150,3 @@ class Substrate:
             name=str(d["name"]),
             self_concept=str(d["self_concept"]),
         )
-
-    def save(self, path: Path | str) -> None:
-        """Atomic JSON write: tmp file в same dir + os.replace rename."""
-        path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        data = self.to_dict()
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8",
-            dir=path.parent, delete=False, suffix=".tmp",
-        ) as tmp:
-            json.dump(data, tmp, ensure_ascii=False, indent=2)
-            tmp_path = tmp.name
-        os.replace(tmp_path, path)
-
-    @classmethod
-    def load(cls, path: Path | str) -> "Substrate":
-        path = Path(path)
-        with path.open("r", encoding="utf-8") as f:
-            data = json.load(f)
-        return cls.from_dict(data)

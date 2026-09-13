@@ -5,10 +5,8 @@ cumulative running mean of baddle's own affective phase-state — what is invari
 ACROSS moods, the «home» it characteristically occupies in its OWN phase space.
 
 Everything here is computed on baddle itself. The user never enters it — the user
-is only a force that pushes baddle; the one place that models the user (its
-«hand») is `core/stylometry.py`, deliberately the exception. This is the mirror
-of that idea pointed at the self, but in the substrate's own currency (phase
-state), not text.
+is only a force that pushes baddle. The self is measured in the substrate's own
+currency (phase state), not text.
 
 NO decay — the cumulative mean IS the invariant identity. (Contrast: the felt-
 sense decays at the universal ~4h kernel horizon → recent mood; the self-signature

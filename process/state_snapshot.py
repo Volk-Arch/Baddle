@@ -4,10 +4,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Callable
 
 from core.phase_dynamics import distinctness, kuramoto_order_parameter
-from core.projections import (
-    aperture_radians, autonomic_tone, balance, bio_rhythm, dopamine_serotonin_profile, named_state,
-    q_factor,
-)
+from core.projections import aperture_radians, balance, bio_rhythm, named_state, q_factor
 from utils.swallow import swallowed
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -31,12 +28,12 @@ def _named(rt: "Runtime") -> dict:
     st = rt.loop.state
     qf = q_factor(rt.substrate.posteriors, body_phases=st.body)
     return {"balance": balance(st), "named_state": named_state(st), "aperture_radians": aperture_radians(st),
-            "q_factor": qf, "q_cone": float(rt._cone_q()), "sync_regime": rt._current_sync_regime()}
+            "q_factor": qf, "q_cone": float(rt._cone_q())}
 
 
 def _bio(rt: "Runtime") -> dict:
     st = rt.loop.state
-    return {"bio": {**bio_rhythm(st), "autonomic": autonomic_tone(st)}}
+    return {"bio": bio_rhythm(st)}
 
 
 def _posteriors(rt: "Runtime") -> dict:
@@ -72,9 +69,9 @@ def _cortical(rt: "Runtime") -> dict:
         "cortical": {"n_units": cr.n_units, "coherence": cr.coherence(), "active_coherence": cr.active_coherence(),
                      "active_units": cr.active_unit_count(),
                      "speed": round(float(rt._coupling_smooth or 0.0), 3),
-                     "moving": bool(getattr(rt, "_coupling_armed", False)), "channels": _channel_speeds(rt)},
+                     "moving": bool(rt._coupling_armed), "channels": _channel_speeds(rt)},
         "belief_core": {"nodes": int(bc.n_nodes), "held": len(bc.held_keys())},
-        "thoughts": list(getattr(rt, "_thought_trail", []) or [])[-6:],
+        "thoughts": list(rt._thought_trail)[-6:],
         "pattern_health": rt._current_pattern_health(),
     }
 
@@ -85,8 +82,7 @@ def _clock(rt: "Runtime") -> dict:
 
 def _life(rt: "Runtime") -> dict:
     return {"autonomous_life": {"energy": round(float(rt.substrate.energy), 4),
-                                "valence": round(float(rt.substrate.valence), 4),
-                                "profile": dopamine_serotonin_profile(rt.loop.state)},
+                                "valence": round(float(rt.substrate.valence), 4)},
             "felt": [float(v) for v in rt.substrate.felt]}
 
 

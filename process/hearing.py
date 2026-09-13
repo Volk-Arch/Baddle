@@ -47,6 +47,7 @@ from typing import Any, Optional
 import numpy as np
 
 from adapters.phase_cochlear import CochlearPhaseAdapter
+from core.voice_identity import update_signature
 
 
 def _unit(v) -> np.ndarray:
@@ -65,9 +66,8 @@ class LearnedHearing:
     # ⊗ ЗДЕСЬ БЫЛ `seed: int = 23`, И ЭТО РУЧКА, КОТОРОЙ НЕТ. Он не сохранялся и не читался ничем,
     # то есть обещал управление воспроизводимостью и не давал его — тот же класс, что `_sf`:
     # стык, отдающий правдоподобное вместо поломки. Ни один из двух вызывающих его не передавал.
-    def __init__(self, rt: Any):
-        self.rt = rt
-        self._adapter = CochlearPhaseAdapter()
+    def __init__(self):
+        self._adapter = CochlearPhaseAdapter()           # улитка уха — и её частота: волна приходит на ней
         self._last_word: Optional[str] = None
         self._trajectories: dict = {}                # word → list[[(T,ch) movement frames, weight]] — every saying, weighted
         self._n: dict = {}                           # word → exposures (the maturity gate)
@@ -105,15 +105,11 @@ class LearnedHearing:
             return np.zeros((0, self._adapter.n_channels))
         ltas = E.mean(axis=0)                         # this utterance's voice colour
         key = "me" if speaker is None else str(speaker)
-        cur = self._voice_sigs.get(key)
-        if cur is None:
+        sig, n = self._voice_sigs[key] if key in self._voice_sigs else (np.zeros(0), 0.0)
+        self._voice_sigs[key] = list(update_signature(sig, n, ltas))   # the identity organ's running mean (no decay)
+        if not n:
             sig = ltas                               # cold: no signature yet → self-normalise this once
-            self._voice_sigs[key] = [ltas.copy(), 1.0]
-        else:
-            sig = cur[0]                             # subtract the FIRMED colour (read before the update)
-            g = 1.0 / (cur[1] + 1.0)                 # a running-mean lifetime signature (no decay)
-            self._voice_sigs[key] = [(1.0 - g) * cur[0] + g * ltas, cur[1] + 1.0]
-        seq = np.asarray([_unit(e) for e in (E - sig) if np.any(e)])
+        seq = np.asarray([_unit(e) for e in (E - sig) if np.any(e)])   # else subtract the FIRMED colour (read before the update)
         # ⊙ тембр ⊕ движение (см. шапку модуля, 09-13): кадр = единичный вектор из тембра кадра и его разности с прошлым —
         #   тянущийся звук ложится тембром, переход — движением; одни разности теряли стража честности на шуме
         if len(seq) < 2:
@@ -169,13 +165,14 @@ class LearnedHearing:
         # how close this saying lands to the word's OWN existing exemplars — the running «how close a
         # word is to itself», the bar that later turns an unknown away. Ground truth is the teacher's
         # label, so it cannot self-confirm.
-        if self._trajectories.get(w):
+        if w in self._trajectories:
             d = min(self._dtw(seq, e) for e, _wt in self._trajectories[w])
             self._match_n += 1
             self._match_mean += (d - self._match_mean) / self._match_n
             self._match_m2 += (d - self._match_mean) ** 2
         self._trajectories.setdefault(w, []).append([seq, 1.0])     # вес: единица при учении, +1 за выигранное узнавание
-        self._n[w] = self._n.get(w, 0) + 1
+        self._n.setdefault(w, 0)
+        self._n[w] += 1
 
     def knows(self, word: str) -> bool:
         return str(word or "").strip().lower() in self._trajectories
@@ -185,23 +182,37 @@ class LearnedHearing:
     _SENT_RE = re.compile(r"[.!?…]+|\n\s*\n")            # точка или долгая пауза — разрыв цепи
     _WORD_RE = re.compile(r"[а-яёa-z0-9]+(?:-[а-яёa-z0-9]+)*", re.IGNORECASE)
 
-    def read(self, text: str) -> tuple:
-        """Текст как речь → ([(предложение, [слова])], сколько слов было незнакомых). Незнакомое
-        своим голосом слово произносит рот, и ухо запоминает его код; слово, которого рот не дал
-        (рта нет, немота), выпадает — узла у него нет, и это честно."""
+    def _sentences(self, text: str) -> list:
+        """Текст → [(предложение, [слова])]: точка или долгая пауза рвёт цепь."""
         sentences = []
         for raw in self._SENT_RE.split(text or ""):
             words = [w.lower() for w in self._WORD_RE.findall(raw)]
             if words:
                 sentences.append((" ".join(raw.split()), words))
+        return sentences
+
+    def _known(self, sentences: list) -> list:
+        """Незнакомое своим голосом слово произносит рот, и ухо запоминает его код; слово, которого рот
+        не дал (рта нет, немота), выпадает — узла у него нет, и это честно."""
         unknown = sorted({w for _, ws in sentences for w in ws if w not in self._codes})
-        n_words = sum(len(ws) for _, ws in sentences)
         if unknown:
             self._learn_from_mouth(unknown)
-        n_new = sum(1 for _, ws in sentences for w in ws if w in unknown)
-        self._read_words += n_words
+        return [(s, [w for w in ws if w in self._codes]) for s, ws in sentences]
+
+    def words(self, text: str) -> list:
+        """Слова текста, как их знает ухо: [(предложение, [слова])]. Это АДРЕСАЦИЯ, не чтение — в свою
+        историю новизны (`novelty_optimum`) не идёт: текст, уже прочитанный в поле, второй раз
+        не читается, а свой ответ не есть вход."""
+        return self._known(self._sentences(text))
+
+    def read(self, text: str) -> tuple:
+        """Текст как речь → ([(предложение, [слова])], сколько слов было незнакомых). Чтение считается
+        в свою историю: сколько слов встречено за жизнь и сколько из них были новыми."""
+        sentences = self._sentences(text)
+        n_new = sum(1 for _, ws in sentences for w in ws if w not in self._codes)
+        self._read_words += sum(len(ws) for _, ws in sentences)
         self._read_new += n_new
-        return [(s, [w for w in ws if w in self._codes]) for s, ws in sentences], n_new
+        return self._known(sentences), n_new
 
     def novelty_optimum(self) -> float:
         """Своя типичная новизна входа — доля незнакомых слов за жизнь: холодное ухо ждёт нового во всём,
@@ -306,15 +317,17 @@ class LearnedHearing:
         p, c = str(prev or "").strip(), str(cur or "").strip()
         if not p or not c or p == c:
             return
-        self._assoc.setdefault(p, {})
-        self._assoc[p][c] = self._assoc[p].get(c, 0.0) + 1.0
+        succ = self._assoc.setdefault(p, {})
+        succ.setdefault(c, 0.0)
+        succ[c] += 1.0
 
     def _predict_next(self, word: str) -> tuple:
         """What usually follows `word` — its most frequent successor, weighted by how consistently it
         followed (count / total). (word|None, conf). No graph, no feature blend: a Hebbian count."""
-        succ = self._assoc.get(str(word or "").strip())
-        if not succ:
+        key = str(word or "").strip()
+        if key not in self._assoc:
             return (None, 0.0)
+        succ = self._assoc[key]
         total = sum(succ.values()) or 1.0
         best = max(succ, key=succ.get)
         return (best, float(succ[best]) / total)
@@ -346,13 +359,14 @@ class LearnedHearing:
         word directly, and how the learning probes speak to it. `speaker` (from voice_identity) is
         whose voice this is; without one, a single default speaker («me»)."""
         word, score = self.recognise(wav, speaker)
-        if word is not None and self._n.get(word, 0) < self._MATURE_EXPOSURES:
+        if word is not None and self._n[word] < self._MATURE_EXPOSURES:
             word = None                       # heard it, but not yet often enough to trust myself
         source = "self"
         if word is None:
             if teacher is None:
                 from process import listen_words
-                teacher = (lambda w: listen_words.transcribe(w)) if listen_words.available() else None
+                teacher = ((lambda w: listen_words.transcribe(w, self._adapter.sr))
+                           if listen_words.available() else None)
             heard = (teacher(wav) or "").strip().lower() if teacher else ""
             heard = heard.split()[0] if heard else ""        # one utterance → its first word
             if not heard:
@@ -374,11 +388,11 @@ class LearnedHearing:
     _SIL_MS = 60           # a gap shorter than this is inside a word, not between two
     _MIN_WORD_MS = 90      # anything briefer is a click, not a word
 
-    def _segments(self, wav, sr: int) -> list:
+    def _segments(self, wav) -> list:
         """Cut an utterance at its silences. The bar is the sound's OWN quiet — a fraction of how
         loud it gets WHEN sounding — not a fixed dB floor, so a whisper and a shout segment alike."""
         x = np.asarray(wav, dtype=float).reshape(-1)
-        win = max(1, int(sr * 0.01))                            # 10 ms frames
+        win = max(1, int(self._adapter.sr * 0.01))              # 10 ms frames
         n = x.size // win
         if n < 3:
             return [x] if x.size else []
@@ -410,8 +424,9 @@ class LearnedHearing:
             segs.append(x[run * win:])
         return segs or ([x] if x.size else [])
 
-    def listen(self, wav, sr: int = 22050, teacher=None, speaker: Optional[Any] = None) -> dict:
-        """A whole spoken turn → text, hearing as much of it as it can ITSELF.
+    def listen(self, wav, teacher=None, speaker: Optional[Any] = None) -> dict:
+        """A whole spoken turn (at the cochlea's own rate — the door resamples) → text, hearing as much
+        of it as it can ITSELF.
 
         Each segment is aligned to the known words first. If the substrate recognises them all, the
         teacher is never called — that is the entire point, and what makes the atrophy curve real.
@@ -424,13 +439,13 @@ class LearnedHearing:
         turn to that person — WHO is decided upstream, this only hears WHAT.
 
         Returns {text, source: 'self'|'teacher'|'mixed'|'none', words, maturity}."""
-        segs = self._segments(wav, sr)
+        segs = self._segments(wav)
         if not segs:
             return {"text": "", "source": "none", "words": [], "maturity": self.maturity()}
 
         heard = [self.recognise(s, speaker) for s in segs]
         for i, (w, _s) in enumerate(heard):                    # green words aren't trusted alone
-            if w is not None and self._n.get(w, 0) < self._MATURE_EXPOSURES:
+            if w is not None and self._n[w] < self._MATURE_EXPOSURES:
                 heard[i] = (None, 0.0)
         words = [w for w, _ in heard]
 
@@ -445,7 +460,7 @@ class LearnedHearing:
         # word count disagrees with the split.
         if teacher is None:
             from process import listen_words
-            teacher = ((lambda w: listen_words.transcribe(w, sr))
+            teacher = ((lambda w: listen_words.transcribe(w, self._adapter.sr))
                        if listen_words.available() else None)
         told = (teacher(np.asarray(wav, dtype=float)) or "").strip().lower() if teacher else ""
         if not told:

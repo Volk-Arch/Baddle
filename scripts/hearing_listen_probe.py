@@ -82,19 +82,19 @@ class _Teacher:
 
 def main() -> None:
     print("=== The listening tract — a spoken PHRASE, not a lone word ===\n")
-    h = LearnedHearing(rt=None)
+    h = LearnedHearing()
     PHRASE = ["привет", "кот", "дом"]
     OTHER = ["вода", "рука", "хлеб"]
 
     print("=== A. an utterance is cut at its own silences ===")
-    segs = h._segments(_say(PHRASE), SR)
+    segs = h._segments(_say(PHRASE))
     print(f"   «{' '.join(PHRASE)}» → {len(segs)} segments")
     check("the phrase splits into one segment per word", len(segs) == len(PHRASE),
           f"{len(segs)} segments for {len(PHRASE)} words")
 
     print("\n=== B + C. the teacher carries it, then falls silent ===")
     t = _Teacher(" ".join(PHRASE))
-    r1 = h.listen(_say(PHRASE), SR, teacher=t)
+    r1 = h.listen(_say(PHRASE), teacher=t)
     print(f"   1st hearing: source={r1['source']!r} text={r1['text']!r}")
     check("cold: the teacher carries the phrase", r1["source"] == "teacher" and t.calls == 1)
     check("…and its words were bound to the segments", all(h.knows(w) for w in PHRASE),
@@ -103,9 +103,9 @@ def main() -> None:
     # more hearings ground the attractors (a word is not learned from one exposure — and the
     # familiarity guard is deliberately conservative, so a word earns self-recognition slowly)
     for k in range(4):
-        h.listen(_say(PHRASE, gap_ms=150 + 5 * k, noise=0.04 + 0.005 * k), SR, teacher=t)
+        h.listen(_say(PHRASE, gap_ms=150 + 5 * k, noise=0.04 + 0.005 * k), teacher=t)
     t2 = _Teacher(" ".join(PHRASE))
-    r2 = h.listen(_say(PHRASE, gap_ms=130, noise=0.06), SR, teacher=t2)
+    r2 = h.listen(_say(PHRASE, gap_ms=130, noise=0.06), teacher=t2)
     print(f"   after grounding: source={r2['source']!r} text={r2['text']!r}, "
           f"teacher called {t2.calls}×")
     check("the substrate now hears the whole phrase ITSELF", r2["source"] == "self",
@@ -114,7 +114,7 @@ def main() -> None:
     check("…and it heard the right words", r2["text"] == " ".join(PHRASE), f"«{r2['text']}»")
 
     for _ in range(3):                        # keep hearing the same phrase — the teacher should idle
-        h.listen(_say(PHRASE, gap_ms=150, noise=0.05), SR, teacher=_Teacher(" ".join(PHRASE)))
+        h.listen(_say(PHRASE, gap_ms=150, noise=0.05), teacher=_Teacher(" ".join(PHRASE)))
     mat = h.maturity()
     print(f"   maturity: {mat}")
     check("the teacher's share falls as the same phrases recur", mat["teacher_share"] < 0.5,
@@ -122,16 +122,16 @@ def main() -> None:
 
     print("\n=== an UNKNOWN phrase still goes to the teacher (no confabulation) ===")
     t3 = _Teacher(" ".join(OTHER))
-    r3 = h.listen(_say(OTHER), SR, teacher=t3)
+    r3 = h.listen(_say(OTHER), teacher=t3)
     check("words never heard are not guessed from the known ones",
           r3["source"] in ("teacher", "mixed") and t3.calls == 1, f"source={r3['source']!r}")
 
     print("\n=== D. the honest boundary — running speech with no gaps ===")
-    h2 = LearnedHearing(rt=None)
+    h2 = LearnedHearing()
     t4 = _Teacher(" ".join(PHRASE))
     run_on = _run_together(PHRASE)
-    n_seg = len(h2._segments(run_on, SR))
-    r4 = h2.listen(run_on, SR, teacher=t4)
+    n_seg = len(h2._segments(run_on))
+    r4 = h2.listen(run_on, teacher=t4)
     print(f"   no-gap speech → {n_seg} segment(s) for {len(PHRASE)} words; "
           f"learned: {h2.vocabulary}")
     check("the split does not invent word boundaries that aren't there", n_seg < len(PHRASE),

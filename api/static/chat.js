@@ -1,12 +1,3 @@
-async function tick(n) {
-  try {
-    const r = await fetch('/api/tick', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({n}) });
-    renderState(await r.json());
-    const traj = (await (await fetch('/api/trajectory?limit=200')).json()).trajectory || [];
-    renderTrajectory(traj);
-  } catch (e) { console.error(e); }
-}
-
 async function sendChat(text) {
   setResponsePending(text);
   try {
@@ -35,11 +26,7 @@ function renderResponse() {
 // Голос субстрата: текст → /api/voice/say → WAV. Просодия живая (высота и темп из состояния), кэша нет.
 let _voiceAudio = null;
 let _voicePending = false;
-let _voiceEndedAt = 0;
 function substrateVoiceBusy() { return !!(_voiceAudio || _voicePending); }
-const _VOICE_ECHO_TAIL_MS = 600;
-function substrateVoiceSpeaking() { return substrateVoiceBusy() || (Date.now() - _voiceEndedAt < _VOICE_ECHO_TAIL_MS); }
-window.substrateVoiceSpeaking = substrateVoiceSpeaking;
 async function playSubstrateVoice(text, opts) {
   opts = opts || {};
   const audioBtn = document.getElementById('audio-toggle');
@@ -55,7 +42,7 @@ async function playSubstrateVoice(text, opts) {
     const url = URL.createObjectURL(await r.blob());
     const a = new Audio(url);
     a.volume = Math.max(0, Math.min(1, gain));
-    const done = () => { try { URL.revokeObjectURL(url); } catch (e) {} if (_voiceAudio === a) _voiceAudio = null; _voiceEndedAt = Date.now(); };
+    const done = () => { try { URL.revokeObjectURL(url); } catch (e) {} if (_voiceAudio === a) _voiceAudio = null; };
     a.onended = done; a.onerror = done;
     _voiceAudio = a;
     a.play().catch(() => {});

@@ -36,8 +36,7 @@ def run_rem_cycle(substrate: Any, state: Any, *, runtime: Any = None,
         from core.wave_replay import replay as wave_replay_fn
         summary["wave_replay"] = wave_replay_fn(
             state, substrate.phase_dynamics, substrate.phase_memory,
-            n_replays=n_replays, replay_ticks=replay_ticks, couplings=substrate.couplings,
-            health_score=health_score)
+            n_replays=n_replays, replay_ticks=replay_ticks, health_score=health_score)
     except Exception as e:
         summary["wave_replay"] = {"error": str(e)}
     try:
@@ -69,8 +68,5 @@ def maybe_run(rt: Any) -> None:
         return
     if not should_run_rem(rt.substrate.timewaves, rt._last_rem_run_ts, rt.loop.ts):
         return
-    rt._last_rem_summary = run_rem_cycle(rt.substrate, rt.loop.state, runtime=rt,
-                                         health_score=rt._current_pattern_health())
+    run_rem_cycle(rt.substrate, rt.loop.state, runtime=rt, health_score=rt._current_pattern_health())
     rt._last_rem_run_ts = rt.loop.ts
-    import time as _t
-    rt._last_rem_wall_ts = _t.time()

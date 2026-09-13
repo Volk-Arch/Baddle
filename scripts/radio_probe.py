@@ -1,7 +1,8 @@
 """radio_probe — does the substrate EAT a real continuous sound stream (radio), or choke?
 
 «Дешёвые связи с реальностью»: the substrate hears a continuous stream the way the live mic does
-(process/radio.stream_into_ear → feed_audio(streaming=True)) — a FLOW, not pre-cut clips. This drives
+(`feed_audio(streaming=True)`, chunk after chunk as the mic WebSocket sends them) — a FLOW, not
+pre-cut clips. This drives
 that real path on a reproducible synthetic «radio» (a chord = music, modulated noise = speech, white
 noise = control) and checks the paradigm holds on a real stream:
 
@@ -30,9 +31,23 @@ except Exception:
 
 import numpy as np
 
-from process.radio import COCHLEAR_SR, stream_into_ear, load_audio
+from process.radio import COCHLEAR_SR, STREAM_CHUNK, load_audio
 
 SR = COCHLEAR_SR
+
+
+def stream_into_ear(rt, samples) -> int:
+    """Play a mono waveform (at the cochlear sr) into the substrate's ear EXACTLY as the live mic
+    WebSocket does — a continuous run of small chunks through `rt.feed_audio(streaming=True)`. The
+    cochlea hears the spectral evolution in real time; the VAD segments sound events out of the FLOW.
+    Returns how many chunks were fed. (The live, real-time-paced feeder is `process.radio.RadioFeed`;
+    the probe plays as fast as the ear takes it.)"""
+    samples = np.asarray(samples, dtype=np.float32)
+    fed = 0
+    for i in range(0, len(samples), STREAM_CHUNK):
+        rt.feed_audio(samples[i:i + STREAM_CHUNK], streaming=True)
+        fed += 1
+    return fed
 
 
 def _ok(c):

@@ -1,4 +1,4 @@
-"""State vector S — Hopfield-like units (chem axes + aux + body phases)."""
+"""State vector S — chem axes + aux + body phases."""
 
 from __future__ import annotations
 
@@ -16,21 +16,14 @@ BODY_PHASES = ("breath", "hr", "typing")
 class StateVector:
     """S = chem (5) + aux (3) + body phases (3, в радианах).
 
-    Body phases differentiable form (cos/sin pair) для Langevin gradient.
-    Flat layout: chem | aux | cos(body) | sin(body) — total 14 units.
+    `n_units()` is the flat width chem | aux | cos(body) | sin(body) — 14 — the size of the
+    `bias_force` vector `denoising_step` reads its chem + aux slots from.
     """
 
     chem: np.ndarray = field(default_factory=lambda: np.full(5, 0.5))
     aux: np.ndarray = field(default_factory=lambda: np.zeros(3))
     body: np.ndarray = field(default_factory=lambda: np.zeros(3))
 
-    @property
-    def units(self) -> np.ndarray:
-        body_real = np.cos(self.body)
-        body_imag = np.sin(self.body)
-        return np.concatenate([self.chem, self.aux, body_real, body_imag])
-
     @classmethod
     def n_units(cls) -> int:
         return len(CHEM_AXES) + len(AUX_AXES) + 2 * len(BODY_PHASES)
-

@@ -1,11 +1,8 @@
-"""Voice identity — «чей это голос?» by timbre, the heard-audio twin of stylometry.
+"""Voice identity — «чей это голос?» by timbre: who is speaking, by voice (the hand/stylometry
+channel it once twinned was demolished 09-12; the ear's is the one identity channel left).
 
-core/stylometry.py models the user's «hand» (text style ⊕ typing cadence). This is
-the same idea aimed at the EAR: who is speaking, by voice. The substrate already
-leans on identity — «whose hand is this?» — and this extends it to «whose voice?».
-
-Measured (scripts/voice_identity_probe.py) before building, because the obvious
-features fail or mislead:
+Measured before building (two piper voices, split-half held-out words), because the
+obvious features fail or mislead:
   - A single utterance's cochlear PHASE timbre does NOT separate speakers — it
     confounds the WORD with the VOICE (different words of one speaker sit as far
     apart as two speakers; averaging the phases is noise).
@@ -28,7 +25,7 @@ high = «свой».
 
 Honest by construction: RESONANCE/identity (timbre→felt), not transcription. It reads
 WHO from HOW the voice sounds — the substrate's STRONG axis (timbre/energy) — not WHAT
-was said (the weak phonemic axis). Relates to [[stylometry]] (the hand) and the
+was said (the weak phonemic axis). Relates to the
 sound_memory conditioning that already lets a familiar sound colour the mood.
 """
 from __future__ import annotations
@@ -36,7 +33,7 @@ from __future__ import annotations
 import numpy as np
 
 # The voice print is the adapter's LTAS — one dim per cochlear band, so its length is
-# the adapter's n_channels (21 for the substrate's cortical adapter, 24 standalone).
+# the adapter's n_channels (24 — `PHONEMIC_DIM`, the one cochlea ear, cortex and mouth share).
 _F0_LO, _F0_HI = 70.0, 320.0       # human-voice fundamental range (Hz)
 _VOICED_MIN_S = 0.12               # shorter than this isn't a voiced segment
 _VOICED_PERIODICITY = 0.30         # autocorr peak in the F0 band → glottal pulse present
@@ -105,7 +102,7 @@ def update_signature(signature, n: float, features) -> tuple[np.ndarray, float]:
 
 def voice_proximity(signature, features) -> float:
     """∈ [0,1] — «how much this voice is my person». 1 = on the running signature,
-    →0 = a stranger. Normalised euclidean (same currency as stylometry.form_distance:
+    →0 = a stranger. Normalised euclidean (
     all-positive magnitude features, so euclidean discriminates where cosine wouldn't).
     0 before any sample (signature undefined)."""
     signature = np.asarray(signature, dtype=float)

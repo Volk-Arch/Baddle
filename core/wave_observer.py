@@ -4,8 +4,6 @@ Reads phase channels, computes coherence, emits 3 event kinds:
 - dissonance — sudden coherence drop (channels conflict)
 - focus — sustained high coherence (phase lock achieved)
 - recall — past pattern surfaced (через PhaseMemory similarity retrieval)
-
-См. ../../docs/target-architecture.md § Layer 1 View B / § Layer 3c.
 """
 
 from __future__ import annotations

@@ -45,7 +45,7 @@ from utils.determinism import pin  # noqa: E402
 
 pin()
 from utils.recording import POSE_COLS, open_set  # noqa: E402
-from scripts.lived_judge_probe import judge_d, record_steps, report_d  # noqa: E402
+from scripts.lived_judge_probe import judge_d, record_places, record_steps, report_d, report_places  # noqa: E402
 
 
 def main() -> int:
@@ -57,8 +57,13 @@ def main() -> int:
     rt = Runtime(auto_load=False)
     rt._parvo_owns_scan = True
     times = rec.t[:rec.n] if rec.t is not None else np.arange(rec.n) * rec.dt
-    now = {"t": float("nan")}
+    now = {"t": float("nan"), "i": 0}
     steps = record_steps(rt, lambda: now["t"])
+    _px, _py, _pyaw, _plap = (POSE_COLS.index(c) for c in ("x", "y", "yaw", "lap"))
+    _P = rec.poses
+    # ⊙ диагноз стартов мест (роадмап 3): истина — поза и круг записи на читаемом кадре
+    places = record_places(rt, lambda: (float(_P[now["i"], _px]), float(_P[now["i"], _py]),
+                                        float(_P[now["i"], _pyaw]), int(_P[now["i"], _plap])))
     print(f"{rec.name}: {rec.n} frames · step {rec.dt:.4f} s · "
           f"{'the sensor' if rec.t is not None else 'the pose'} feels the canals", flush=True)
     t0 = time.time()
@@ -67,7 +72,7 @@ def main() -> int:
         vs = getattr(rt, "_video_stream", None)
         if vs is not None:
             rec.drive(vs.body, i)
-        now["t"] = float(times[i])
+        now["t"], now["i"] = float(times[i]), i
         rt.feed_video_frame(rec.frame(i), frame_right=fk.get("frame_right"), depth_law=fk.get("law"),
                             dt=rec.dt, parvo=True)
         if i % 400 == 0:
@@ -80,12 +85,15 @@ def main() -> int:
                fmt=["%d", "%.4f", "%.3f", "%.3f", "%.3f", "%.4f", "%.4f"])
     with open(log[:-4] + "_steps.pkl", "wb") as f:
         pickle.dump(steps, f)
+    with open(log[:-4] + "_places.pkl", "wb") as f:
+        pickle.dump(places, f)
     d = judge_d(steps, log)
     d["raw"] = log
     d["run"] = {"recognised": rec.n, "skipped": 0, "error": None, "world_s": float(times[-1] - times[0]),
                 "wall_s": wall}
     print("=" * 96)
     ok = report_d(d)
+    report_places(places)
     print("=" * 96)
     return 0 if ok else 1
 

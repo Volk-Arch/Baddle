@@ -122,9 +122,8 @@ def main() -> int:
     rt = Runtime(auto_load=False)
     for i in range(min(N, rec.n)):
         _TICK[0] = i
-        fk = {k: v for k, v in rec.feed_kwargs(i).items() if k != "gift_depth"}
-        rt.feed_video_frame(rec.frame(i), frame_right=fk.get("frame_right"),
-                            depth_law=fk.get("law"), dt=0.06)
+        fk = rec.feed_kwargs(i)
+        rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"], depth_law=fk["law"], dt=0.06)
 
     rows = []
     for nm, ticks in _CALLS.items():

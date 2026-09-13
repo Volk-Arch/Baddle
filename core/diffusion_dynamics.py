@@ -1,5 +1,5 @@
 """Diffusion dynamics — denoising step (subtractive paradigm, workstream c.3
-в `docs/diffusion-paradigm.md`).
+в `docs/diffusion-paradigm.ru.md`).
 
 ```
 du/dt = (baseline - u) · γ - ∇i_θ(u) + bias_force + σ · dW
@@ -11,26 +11,24 @@ Where:
 - `γ` — denoise rate (relax toward baseline; replaces additive anchor α).
 - `∇i_θ(u)` — gradient of suppression at `u` from `SuppressionPosterior` bank.
   Pushes state AWAY from kernel-rich regions (anti-attractor by structure).
-- `bias_force` — optional external nudge vector (general SDE input; no live
-  caller after the PE-cluster collapse, orthogonal к structural anti-attractor).
+- `bias_force` — external force vector: the discomfort load (`MainLoop.tick`)
+  holds the felt tone (aux[0]) down while it acts.
 - `σ · dW` — exploration noise (Euler-Maruyama).
 
-Per `docs/fep-subtractive-derivation.md` § 2.3 free energy form `F_sub =
+Per `docs/fep-subtractive-derivation.ru.md` § 2.3 free energy form `F_sub =
 H[q] + E_q[i(s)] + const` + § 5.3 belief-update gradient (Boltzmann-Gibbs).
 
-**Hopfield coupling dropped.** Additive frame had `du/dt = -∇U = w·u - α·u + b`
-(recurrent Hebbian + anchor + bias). Subtractive replaces this entirely:
-substrate's «free» dynamics no longer thread chem axes через coupling matrix —
-inhibition kernels carry the learned structure instead. `Substrate.couplings`
-still maintained для Hebbian updates that feed cortical / wave layers; chem
-state evolution decouples от it.
+**No coupling matrix.** The additive frame had `du/dt = -∇U = w·u - α·u + b`
+(recurrent Hebbian + anchor + bias). Subtractive replaces this entirely: the
+chem axes are not threaded through a coupling matrix — inhibition kernels
+carry the learned structure.
 
 **No magic gain knob (paradigm correction 2026-05-16).** Earlier ship had
 `inhibition_gain` ad-hoc multiplier masking unstable defaults — pure tuning
 constant, paradigm violation per `feedback_auto_calibration_pattern`.
 Removed. Stability comes от structure: kernel weights saturate ≤ 1.0 в
-`SuppressionPosterior._absorb_observation`, default width 0.4 (axis range /
-~4), cold-start posteriors empty (no planted prior kernel). With these,
+`SuppressionPosterior._absorb_observation`, the width comes from the axis
+prior, cold-start posteriors empty (no planted prior kernel). With these,
 math runs unscaled.
 
 **Body phases unchanged** — cos/sin slots evolved separately via
@@ -49,23 +47,11 @@ from .state_vector import AUX_AXES, CHEM_AXES, StateVector
 _N_CHEM = len(CHEM_AXES)  # 5
 _N_AUX = len(AUX_AXES)    # 3
 
-# Default baselines — max-entropy defaults для chem / aux ranges.
+# Max-entropy baselines для chem / aux ranges — the fallback when the caller has none.
 # chem ∈ [0, 1.5] → midpoint 0.5 (matches StateVector default).
 # aux  ∈ [-1, 1.5] → 0.0 (neutral, matches StateVector default).
-# Public: phase_space + other diagnostic projections derive от these
-# rather than duplicate the numbers (single source of truth).
-DEFAULT_BASELINE_CHEM = np.full(_N_CHEM, 0.5)
-DEFAULT_BASELINE_AUX = np.zeros(_N_AUX)
-# Mean-reversion rate, calibrated for dt = the real tick interval (0.2s @ 5Hz) so
-# model time = wall-clock. Real-time τ = 1/(gamma·dt·tick_hz) = 1/(0.125·0.2·5) ≈ 8 s
-# (unchanged from the old gamma=0.5 at dt=0.05 — same real τ, the dt-fix only made
-# body/chem run in real seconds instead of 0.25× realtime). Shared by phase_space's
-# gradient-field viz so the picture matches the live substrate.
-DEFAULT_GAMMA: float = 0.125
-
-# Back-compat aliases (private names existed pre-refactor)
-_DEFAULT_BASELINE_CHEM = DEFAULT_BASELINE_CHEM
-_DEFAULT_BASELINE_AUX = DEFAULT_BASELINE_AUX
+_DEFAULT_BASELINE_CHEM = np.full(_N_CHEM, 0.5)
+_DEFAULT_BASELINE_AUX = np.zeros(_N_AUX)
 
 
 def circadian_modulated_baseline(
@@ -161,15 +147,6 @@ def energy_baseline_offset(
     return np.array([scale, 0.0, 0.0, scale, -scale], dtype=float)
 
 
-# Layer 2 EXISTENTIAL FLOOR — homeostatic rootedness (Damasio core consciousness): the felt-
-# sense should have a real BOTTOM, not just a colour. The mild linear energy offset above is
-# «устал»; THIS is «угасаю» — a nonlinear valence dip as the reservoir nears collapse, the
-# stake that mobilises (it pushes valence down → the recovery drive fires harder, existing
-# path). Feeling = the body relative to survival.
-_EXISTENTIAL_CRITICAL: float = 0.15   # below this the reservoir is nearing collapse
-_EXISTENTIAL_MAX_DIP: float = 0.35    # full existential pull at empty (steeper than mood)
-
-
 def felt_baseline_offset(
     felt: "np.ndarray | None", amplitude: float = FELT_BASELINE_AMPLITUDE,
 ) -> np.ndarray:
@@ -180,10 +157,8 @@ def felt_baseline_offset(
     `felt` = [valence, agency, burnout]; None -> neutral (zero offset).
       - valence (good mood)  -> gain (DA) up + hyst up (drive + stability).
       - agency  (in-control) -> gain up half-weight (engaged); helpless = withdrawn.
-      - burnout (depleted)   -> gain (DA) DOWN + damping up. This wires the long-
-        intended burnout->DA pull (was dead on the decoupled Hopfield matrix;
-        см. docs/can-baddle-develop-depression.md): sustained burnout sags the DA
-        set-point, so recovery genuinely takes a while, not one good moment.
+      - burnout (depleted)   -> gain (DA) DOWN + damping up: sustained burnout sags
+        the DA set-point, so recovery genuinely takes a while, not one good moment.
     axes: gain, hyst, aperture, plasticity, damping.
     """
     if felt is None:
@@ -292,8 +267,8 @@ def autonomous_baseline(
 
 def denoising_step(
     state: StateVector,
-    posteriors: dict | None = None,
-    gamma: float = DEFAULT_GAMMA,
+    posteriors: dict,
+    gamma: float,
     bias_force: np.ndarray | None = None,
     dt: float = 0.05,
     sigma: float = 0.02,
@@ -308,11 +283,10 @@ def denoising_step(
 
     Args:
         state: current substrate state.
-        posteriors: `{axis_name: SuppressionPosterior}` — if None, treated as
-            empty (state denoises к baseline без inhibition force). Only the
-            CHEM axes exert force; aux banks are recognition stores (see § 2).
-        gamma: relax-toward-baseline rate. Substrate без input drifts к
-            baseline over ~1/γ ticks.
+        posteriors: `{axis_name: SuppressionPosterior}` — the bank of the five
+            CHEM axes; they exert the inhibition force (aux has no bank).
+        gamma: relax-toward-baseline rate (the loop's one clock, `MainLoop.GAMMA`).
+            Substrate без input drifts к baseline over ~1/γ ticks.
         bias_force: optional external force vector matching
             `StateVector.n_units()` (chem + aux + body slots). Only the
             chem + aux slots are applied; body slots ignored.
@@ -334,27 +308,19 @@ def denoising_step(
     drift_aux = (baseline_aux - state.aux) * gamma
 
     # 2. Inhibition gradient — push state away from posterior kernel centres.
-    # Per docs/fep-subtractive-derivation.md § 2.2 (q ∝ exp(-i)) and § 5.3
+    # Per docs/fep-subtractive-derivation.ru.md § 2.2 (q ∝ exp(-i)) and § 5.3
     # (Boltzmann-Gibbs gradient identity), substrate samples от q via Langevin
     # SDE `du = -∇i · dt + σ dW`. Per-axis kernel-bank gradient computed by
-    # `posterior.inhibition_gradient`. CHEM ONLY: aux posteriors exert no state force
-    # (deleted 2026-06-11). They live in the [0,1] sensor domain while
-    # state.aux is [−1,1] around neutral 0, so ANY outcome kernel (success
-    # 0.65 / miss 0.35) sat above neutral and dragged idle mood DOWN —
-    # probed: one completed goal −0.075 idle valence, 20 → −0.38; the
-    # «positive толчок» the goal docs promised was the additive-era
-    # «nudge toward» that the c.2 absorb swap silently inverted. Aux
-    # kernels remain RECOGNITION stores (capacity affect-pressure, Q-factor
-    # precision, evening diary); mood pushes live in the felt organ
-    # (outcome → _pending_felt_agency) + the goal_pressure coupling.
-    grad_i_chem = np.zeros(_N_CHEM)
-    if posteriors:
-        for i, axis in enumerate(CHEM_AXES):
-            post = posteriors.get(axis)
-            if post is not None:
-                grad_i_chem[i] = post.inhibition_gradient(state.chem[i])
+    # `posterior.inhibition_gradient`. CHEM ONLY: aux has no kernel bank — its
+    # [−1,1] felt scale never matched a [0,1] observation kernel (a bank there
+    # dragged idle mood down, probed 2026-06-11); mood pushes live in the felt
+    # organ (outcome → _pending_felt_agency).
+    grad_i_chem = np.array(
+        [posteriors[axis].inhibition_gradient(state.chem[i]) for i, axis in enumerate(CHEM_AXES)],
+        dtype=float,
+    )
 
-    # 3. External bias (optional nudge vector; no live caller). Body slots
+    # 3. External bias — the discomfort load (MainLoop.tick) on aux[0]. Body slots
     # ignored — bias_force vector matches full StateVector layout but only
     # chem + aux slots influence the step.
     if bias_force is not None:
@@ -396,27 +362,17 @@ def denoising_step(
     return StateVector(chem=new_chem, aux=new_aux, body=state.body.copy())
 
 
-def total_inhibition(state: StateVector, posteriors: dict | None) -> float:
-    """`F_sub` surrogate — sum of suppression projected at current chem + aux
-    coordinates. Replaces additive `core.energy.energy()` in ranking and
-    diagnostic contexts (`Generator.imagine` trajectory selection, runtime
-    `F` metric для tick history + summary).
+def total_inhibition(state: StateVector, posteriors: dict) -> float:
+    """`F_sub` surrogate — sum of suppression projected at the current chem
+    coordinates (the runtime's `F` metric in the tick history; the appraisal
+    reads its ΔF across an arousal shove).
 
-    Per `docs/fep-subtractive-derivation.md` § 2.3:
+    Per `docs/fep-subtractive-derivation.ru.md` § 2.3:
     `F_sub[q; x] = H[q] + E_q[i(s; x)] + const`. Evaluated at a single sample
     `s`, the data-fit term reduces to `i(s; x)` — что мы и считаем здесь.
     Entropy term `H[q]` depends on full distribution shape — omitted as
     a per-tick constant (kernel bank shape is slow-varying across one tick).
     """
-    if not posteriors:
-        return 0.0
-    total = 0.0
-    for i, axis in enumerate(CHEM_AXES):
-        post = posteriors.get(axis)
-        if post is not None:
-            total += post.project(float(state.chem[i]))
-    for i, axis in enumerate(AUX_AXES):
-        post = posteriors.get(axis)
-        if post is not None:
-            total += post.project(float(state.aux[i]))
-    return float(total)
+    return float(sum(
+        posteriors[axis].project(float(state.chem[i])) for i, axis in enumerate(CHEM_AXES)
+    ))

@@ -17,12 +17,10 @@ THE FLOW — read top to bottom:
      remember   store the cochlear trace + felt binding   → a hippocampal episode
      recognise  resemble a past sound? → «familiar» + re-awaken its felt (conditioning)
 
-  recall(waveform)  → the past sounds it resembles, with their felt context
   (consolidation = REM phonemic replay, core/wave_replay.replay_phonemic)
 
 ONE metric (`adapters.phase_cochlear.sound_resemblance`), ONE store (`phase_memory`
-audio snaps), ONE scan (`_resembling`, read by both recall and recognition). No
-second recall path — `Runtime.feed_audio` / `recall_audio` are thin delegates here.
+audio snaps), ONE scan (`_resembling`). `Runtime.feed_audio` is a thin delegate here.
 """
 from __future__ import annotations
 
@@ -74,21 +72,6 @@ class SoundMemory:
             if wf is None:
                 return False
         return self._remember(wf)
-
-    def recall(self, waveform, top_k: int = 5, min_similarity: float = 0.0) -> list:
-        """The past sounds this one resembles, ranked, with their felt context — so
-        «I've heard this before» arrives with «how I felt then». Same scan + metric
-        as recognition; substrate-relative cutoff."""
-        sig = sound_signature(self.rt._cortical_audio_adapter, np.asarray(waveform))
-        if sig is None:
-            return []
-        scored = self._resembling(sig)
-        if not scored:
-            return []
-        sims = np.array([s for s, _, _ in scored], dtype=float)
-        cutoff = adaptive_resonance_threshold(sims, hard_floor=float(min_similarity))
-        hits = sorted((t for t in scored if t[0] >= cutoff), key=lambda t: -t[0])[:top_k]
-        return [_recall_item(sim, idx, snap) for sim, idx, snap in hits]
 
     # ── stages of hear() ─────────────────────────────────────────────────
     def perceive(self, wf) -> None:
@@ -198,7 +181,7 @@ class SoundMemory:
             },
         )
 
-    # ── the one scan + metric (read by recall AND recognition) ───────────
+    # ── the one scan + metric (recognition reads it) ─────────────────────
     def _resembling(self, sig) -> list:
         """Every stored audio episode scored by `sound_resemblance` to `sig` —
         list of (sim, snapshot_idx, snap)."""
@@ -267,12 +250,3 @@ def _ctx_sig(ctx: dict) -> "dict | None":
             frames = None
     from adapters.phase_cochlear import SOUND_N_FRAMES
     return {"complex": c, "frames": frames, "n_frames": SOUND_N_FRAMES}
-
-
-def _recall_item(sim: float, idx: int, snap) -> dict:
-    ctx = snap.context or {}
-    return {
-        "similarity": float(sim), "kind": "heard_sound", "ts": float(snap.ts),
-        "valence": ctx.get("valence"), "chem": ctx.get("chem"),
-        "state_phases": ctx.get("state_phases"), "snapshot_idx": int(idx),
-    }

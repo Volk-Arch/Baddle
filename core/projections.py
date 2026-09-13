@@ -1,5 +1,5 @@
 """Derived projections from state vector — computed per tick, never stored:
-balance · named_state · activity zone · sync regime · Q-factor · the LLM sampling optics · the voice's prosody."""
+balance · named_state · Q-factor · the LLM sampling optics · the voice's prosody · the living heart's rate."""
 
 from __future__ import annotations
 
@@ -8,39 +8,24 @@ import math
 import numpy as np
 
 from .state_vector import StateVector
-
-
-def _clamp01(x: float) -> float:
-    return max(0.0, min(1.0, float(x)))
-
-
-
-NAMED_STATES = (
-    "flow", "stable", "focus", "explore",
-    "overload", "apathy", "burnout", "insight",
-)
+from utils.swallow import swallowed
 
 
 def _near(x, target):
     """Fuzzy membership «x около target» — Sugeno-style triangle peak.
 
     Returns ∈ [0, 1]: 1.0 при x == target, linear falloff к 0 over
-    distance 0.5 in either direction. Vectorized: accepts scalar OR
-    ndarray (used by `core.phase_space` для grid-sample peak derivation).
+    distance 0.5 in either direction. Vectorized: scalar OR ndarray.
     """
     return np.maximum(0.0, 1.0 - 2.0 * np.abs(np.asarray(x) - float(target)))
 
 
 # ── Named-state rules — one structured source ──────────────────────────────
-# Each named state = product of fuzzy factors over the 5 chem axes. Structured
-# (not inline products) so BOTH the membership AND the binding-constraint
-# attribution («не flow because NE off-target») derive from ONE definition —
-# no drift between «what the state is» and «what's limiting it».
+# Each named state = product of fuzzy factors over the 5 chem axes — a table a
+# reader can argue with, not inline products.
 # chem axes: 0=gain(DA/drive) · 1=hyst(5HT/stability) · 2=aperture(NE/arousal)
 #            · 3=plasticity(ACh/learning) · 4=damping(GABA/recovery).
 # factor = (axis, mode, target): mode ∈ {"hi": x, "lo": 1−x, "near": _near(x,t)}.
-_AXIS_RU = {0: "DA", 1: "5HT", 2: "NE", 3: "ACh", 4: "GABA"}
-_WANT_RU = {"hi": "выше", "lo": "ниже", "near": "≈"}
 
 _STATE_RULES: dict[str, tuple[tuple[int, str, float | None], ...]] = {
     # Engaged drive + learning, balanced arousal/stability
@@ -97,12 +82,8 @@ def _named_state_memberships(state):
 
     Vectorized: `state` may be a `StateVector` (returns dict of floats)
     OR an ndarray of shape `(..., 5)` (returns dict of ndarrays с last
-    dim collapsed — `core.phase_space` uses this for grid-sample peak
-    derivation, paradigm-clean «формулы — единственный источник правды»).
-
-    Spec consistency verified: substrate at each V1 anchor (chem profile
-    legacy table) returns the correct label as argmax. See c8 health
-    check P2 + spec sanity test.
+    dim collapsed — the felt-sense reads the burnout membership of a bare
+    chem vector this way).
     """
     chem = state.chem if hasattr(state, "chem") else np.asarray(state)
     raw = {}
@@ -142,72 +123,6 @@ def named_state(state: StateVector) -> str:
     return max(_named_state_memberships(state).items(), key=lambda kv: kv[1])[0]
 
 
-
-# Symmetric balance corridor [0.5, 2.0] in multiplicative space = ±ln2 in log.
-# `balance` is a product ratio, so «distance from healthy» belongs in log space:
-# ×k and ÷k are equal-magnitude excursions only after ln(). Shared by the
-# attribution decomposition AND the loop-engine homeostasis membership.
-BALANCE_LOG_CORRIDOR = math.log(2.0)
-
-
-_ACTIVITY_BASELINE_SUM = 5 * 0.5         # 5 chem axes × baseline midpoint
-_ACTIVITY_STEP = 0.7                     # «substantial deviation» per zone
-
-
-def activity_zone(state: StateVector) -> str:
-    """Chem-activation classification: rest / light / active / intense.
-
-    Based on L1 norm of chem (sum of all 5 neurotransmitter amplitudes).
-    Baseline sum = 5 axes × 0.5 midpoint = 2.5. Zone bounds = baseline
-    ± step (`_ACTIVITY_STEP = 0.7` = «substantial deviation»). Domain
-    calibration; «step» size operational, не paradigm threshold.
-    """
-    chem_sum = float(state.chem.sum())
-    if chem_sum < _ACTIVITY_BASELINE_SUM - _ACTIVITY_STEP:    # < 1.8
-        return "rest"
-    if chem_sum < _ACTIVITY_BASELINE_SUM:                     # < 2.5
-        return "light"
-    if chem_sum < _ACTIVITY_BASELINE_SUM + _ACTIVITY_STEP:    # < 3.2
-        return "active"
-    return "intense"
-
-
-
-SYNC_REGIMES = ("FLOW", "REST", "PROTECT", "CONFESS")
-
-
-def sync_regime(
-    state: StateVector,
-    named_state_override: str | None = None,
-) -> str:
-    """UI label — substrate's «role mode» от named_state argmax + activity zone.
-
-    Per `docs/paradigm.md` § «Две роли одного резонатора»:
-
-    | regime  | роль резонатора                                                |
-    |---------|----------------------------------------------------------------|
-    | FLOW    | Пассивный резонанс — substrate усиливает волну                 |
-    | REST    | Выход из обоих режимов — оба снижают активность                |
-    | PROTECT | Контрволна — substrate берёт управление, инвертирует хаос      |
-    | CONFESS | Обратная контрволна — substrate тормозит сам себя              |
-
-    UI label only. Pass `named_state_override` to inherit UI hysteresis instead of re-deriving raw on every read.
-
-    Returns one of {"FLOW", "REST", "PROTECT", "CONFESS"}.
-    """
-    ns = (
-        named_state_override if named_state_override is not None
-        else named_state(state)
-    )
-    if ns in ("overload", "burnout"):
-        return "PROTECT"
-    if ns == "apathy":
-        return "CONFESS"
-    if activity_zone(state) == "rest":
-        return "REST"
-    return "FLOW"
-
-
 def posterior_confidence(posterior) -> float:
     """[0, 1] — kernel-bank concentration (subtractive paradigm, c.5).
 
@@ -218,9 +133,6 @@ def posterior_confidence(posterior) -> float:
     Per `docs/paradigm.md` § Конус как резонатор: «precision задаёт
     базовую остроту настройки» — subtractive analog: «strongest learned
     inhibition kernel = sharpness of substrate's recognition».
-
-    Replaces additive `1 - safe_ci_width` derivation (CLT-floor was hidden
-    threshold semantic) с direct kernel-bank concentration measure.
     """
     if posterior is None or posterior.kernel_count == 0:
         return 0.0
@@ -238,11 +150,9 @@ def q_factor(
     сессии: precision задаёт базовую остроту настройки, а когерентность
     усиливает её... В литературе это **Q-factor** (quality factor)».
 
-    - Precision: MEAN kernel-bank confidence over the whole posterior bank
-      (chem + aux axes — every axis lived outcomes can teach). Kernels come
-      only from lived outcomes (the dialogue's own RPE, drive pain, sensors
-      when present), so a newborn honestly reads 0 and Q grows with life. The old gain-only
-      read stayed ≡ 0 in vivo — no outcome path ever seeded that one axis.
+    - Precision: MEAN kernel-bank confidence over the posterior bank (the five
+      chem axes). Kernels come only from lived outcomes (the dialogue's own
+      RPE), so a newborn honestly reads 0 and Q grows with life.
     - Coherence: Kuramoto order parameter on the BODY ring only (breath/hr/
       typing). Timewaves are wall-clock angle counters, mutually
       incommensurate by construction — they can never lock with the body
@@ -266,16 +176,6 @@ def q_factor(
         coherence = float(np.abs(np.exp(1j * phases).mean()))
 
     return float(max(0.0, min(1.0, precision * coherence)))
-
-
-# Personality-radar scale shape. Bipolar position ∈ [−1, +1]; left pole negative,
-# right positive; |position| below the threshold = «balanced» — a UI rendering
-# choice (the radar's balanced zone), paradigm-orthogonal.
-# ⊗ Жил в `core/precision_map.py` (V1-порт, 453 строки): из всего модуля наружу шла ОДНА эта
-# константа, а его публичные функции не звал никто — модуль снят 08-11 (`cohesion_probe`).
-RADAR_BALANCED_THRESHOLD = 0.3
-
-from utils.swallow import swallowed
 
 
 # LLM-sampling-param mapping for the substrate→LLM modulation port (V1 port
@@ -417,66 +317,6 @@ def substrate_voice_params(state) -> dict:
     return {"f0": round(f0, 2), "rate": round(rate, 3)}
 
 
-# Russell magnitude below this = центр circumplex = «нейтрально» (no committed
-# emotion). Doubles as the affect observability FLOOR: a (valence, arousal) shorter
-# than this doesn't surface a label / colour. The appraisal anchors its valence gain
-# to this so a push at peak engagement actually reaches it (core.appraisal —
-# VALENCE_YD_WEIGHT). One source of truth; a test asserts the two stay linked.
-RUSSELL_FELT_FLOOR: float = 0.15
-
-
-def dopamine_serotonin_profile(state) -> dict:
-    """Substrate's DA × 5HT quadrant — 4 behavioural profiles.
-
-    Reads chem[0] (DA / gain) and chem[1] (5HT / hyst). Split each
-    axis at midpoint 0.5 → quadrant ∈ {optimist, adventurer,
-    conservative, pessimist}. Igor's external LLM design 2026-05-18:
-
-      High DA + High 5HT  → Оптимист       (motivated + confident — Flow)
-      High DA + Low 5HT   → Авантюрист     (motivated + uncertain — Risk)
-      Low DA + High 5HT   → Консерватор    (settled + confident — Stable)
-      Low DA + Low 5HT    → Пессимист      (no drive + doubting — Pause)
-
-    Also answers Igor's «преобладают приоры или сенсорика?» — high
-    5HT (chem[1]) means substrate's learned posteriors dominate (priors
-    layer), low 5HT means substrate listens к fresh sensors (likelihood
-    layer). Quadrant captures both belief AND motivation in one chip.
-
-    Returns {profile, profile_label_ru, da, _5ht, da_band, _5ht_band,
-    advice_ru} — full readout for state prefix + UI surfacing.
-    """
-    import numpy as _np
-    chem = _np.asarray(state.chem, dtype=float)
-    da = float(chem[0])
-    sht = float(chem[1])
-    midpoint = 0.5
-    da_high = da >= midpoint
-    sht_high = sht >= midpoint
-    if da_high and sht_high:
-        pid, label = "optimist", "Оптимист"
-        advice = "deep analysis, confident phrasing"
-    elif da_high and not sht_high:
-        pid, label = "adventurer", "Авантюрист"
-        advice = "risky associations, explore novelty"
-    elif not da_high and sht_high:
-        pid, label = "conservative", "Консерватор"
-        advice = "use proven patterns, structured reply"
-    else:
-        pid, label = "pessimist", "Пессимист"
-        advice = "pause, ask clarifying questions"
-    return {
-        "profile": pid,
-        "profile_label_ru": label,
-        "da": round(da, 4),
-        "_5ht": round(sht, 4),
-        "da_band": "high" if da_high else "low",
-        "_5ht_band": "high" if sht_high else "low",
-        "advice_ru": advice,
-    }
-
-
-
-
 def aperture_radians(
     state: StateVector,
     min_aperture: float = math.pi / 12,   # ~15° — narrowest sustained focus
@@ -526,25 +366,3 @@ def bio_rhythm(state: StateVector) -> dict:
         "breath_hz": round(breath_pm / 60.0, 4),
         "drive": round(drive, 3),
     }
-
-
-def autonomic_tone(state: StateVector) -> dict:
-    """Sympathetic ↔ parasympathetic lean — a PROJECTION (not a new axis).
-
-    Sympathetic = aroused + low recovery (fight/flight, the R2_Stress region);
-    parasympathetic = calm + high recovery (rest/digest, B3_Recovery). The duality
-    is already in the chem axes: NE (arousal) pushes sympathetic, GABA (recovery)
-    pushes parasympathetic. value ∈ [−1, +1]: + sympathetic, − parasympathetic.
-    """
-    ne = float(state.chem[2])
-    gaba = float(state.chem[4])
-    value = max(-1.0, min(1.0, ne - gaba))
-    if value > 0.2:
-        tone, tone_ru = "sympathetic", "симпатика"
-    elif value < -0.2:
-        tone, tone_ru = "parasympathetic", "парасимпатика"
-    else:
-        tone, tone_ru = "balanced", "баланс"
-    return {"value": round(value, 3), "tone": tone, "tone_ru": tone_ru}
-
-

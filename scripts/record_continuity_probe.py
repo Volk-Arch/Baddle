@@ -60,6 +60,9 @@ def direction(P, pose):
 def main():
     from api.runtime import Runtime
     rec, rt = Recording("carla_full"), Runtime()
+    # ⊙ ИСТИНА СУДЬИ — метры записи (`depths.npy`, небо = 1000): судит перенос, органу не подаётся (орган кормится
+    #   парой через `feed_kwargs`; даровой ветви у записи нет с 09-13)
+    depths = np.load(os.path.join(rec.dir, "depths.npy"), mmap_mode="r")
     ci = {c: k for k, c in enumerate(POSE_COLS)}
     poses = rec.poses[:, [ci["x"], ci["y"], ci["yaw"]]]
     eye = default_eye()
@@ -85,10 +88,7 @@ def main():
         if a is None or b is None:
             continue
         ia, ib = a[0], b[0]
-        dm = rec.metres(ia)
-        if dm is None:
-            continue
-        dm = np.asarray(dm, dtype=float)
+        dm = np.asarray(depths[ia], dtype=float)
         px, py = a[1]
         z = float(dm[min(int(py * dm.shape[0] / shape[0]), dm.shape[0] - 1),
                     min(int(px * dm.shape[1] / shape[1]), dm.shape[1] - 1)])

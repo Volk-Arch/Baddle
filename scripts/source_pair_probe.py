@@ -45,7 +45,7 @@ def source(engine: str) -> dict:
         return m
     rt.look_moment = look_moment
     kw = {"spawn": None, "carla_port": int(os.environ.get("CL_PORT", 2000))}
-    run = FreeRun(rt, thin_dt=0.06, eyes=True, world_kw=kw, fps=20.0)
+    run = FreeRun(rt, thin_dt=0.06, world_kw=kw, fps=20.0)
     rt._drive_run = run
     run.start()
     t0 = time.time()
@@ -54,7 +54,7 @@ def source(engine: str) -> dict:
             break
         time.sleep(0.5)
     err = run.error
-    if err and getattr(run, "error_tb", None):
+    if err and run.error_tb:
         print(run.error_tb)
     paired = run.paired
     run.stop()

@@ -1,28 +1,28 @@
 """Listening turn-taking — «слушает, копит реколлы, отвечает накопившимся».
 
-Igor's process (2026-06-11): when the user SPEAKS (mic), the substrate does not
-transcribe — it LISTENS. Recalls that fire during the speech ACCUMULATE; its own
-reply is SUPPRESSED while the voice is active; at the turn boundary (silence
-after enough speech) the accumulated resonance VERBALIZES as one short reply.
-No STT — paradigm-honest: the «what» of heard speech IS what it stirred
-(resonance over phase memory), not words. The reply answers FROM that.
+Igor's process (2026-06-11): when the user SPEAKS (mic), the substrate LISTENS. Recalls
+that fire during the speech ACCUMULATE; its own reply is SUPPRESSED while the voice is
+active; at the turn boundary (silence after enough speech) the turn's audio goes to the
+EAR (`rt.hearing.listen` — the words it knows by its own alignment, the teacher for the
+rest; the same path push-to-talk takes) and the heard text takes the grounded reply path
+typed text takes («voice = keyboard»). When nothing was heard, the accumulated resonance
+VERBALIZES as one short reply instead — the honest fallback, never an invention.
 
 Mechanics (all transient, no new store):
-  - `mark_voiced(rt)` — feed_audio calls it on RMS-voiced mic chunks: opens a
-    turn (clears the buffer, un-suppresses nothing — the reply fires only at
-    the boundary) and keeps `last_voiced` fresh.
+  - `mark_voiced(rt, wf)` — feed_audio calls it on RMS-voiced mic chunks: opens a
+    turn (clears the buffers — the reply fires only at the boundary), keeps
+    `last_voiced` fresh and accumulates the turn's audio for the ear.
   - `maybe_buffer_event(rt, kind, evt)` — the `_emit_event` funnel taps recall /
     heard_familiar_sound / spontaneous TEXTS into the turn buffer while
     listening is active (one tap point — events already self-surface there).
   - `maybe_listen_reply(rt)` — per-tick watcher (beside the episode watcher):
     fires ONCE per turn when speech ≥ MIN_SPEECH_S and silence ≥ SILENCE_S;
-    skips silently when the LLM is busy/away or NOTHING resonated (a listener
-    that has nothing stirred says nothing — honest, never invents).
+    skips silently when the LLM is busy/away or NOTHING was heard nor resonated
+    (a listener that has nothing stirred says nothing — honest, never invents).
 
-The reply goes through the ordinary gateway grounding (runtime passed → anchor,
-felt cue, wave, RAG all live), lands in the chat thread as a baddle_response
-node and emits a `listen_reply` event — the client refreshes the thread and
-SPEAKS it (the voice path), closing the voice↔voice loop.
+The reply lands in the chat thread as a baddle_response node and emits a
+`listen_reply` event — the client refreshes the thread and SPEAKS it (the voice
+path), closing the voice↔voice loop.
 """
 from __future__ import annotations
 
@@ -64,7 +64,8 @@ def _state(rt: "Runtime") -> dict:
 
 def mark_voiced(rt: "Runtime", wf=None) -> None:
     """A voiced mic chunk arrived — open/extend the current listening turn, and
-    accumulate the raw audio so the WORDS can be decoded (vosk) at the boundary."""
+    accumulate the raw audio (at the cochlea's rate — the mic WS contract) so the
+    EAR can hear the words at the boundary."""
     st = _state(rt)
     now = time.time()
     if st["replied"] or now - st["last_voiced"] > LISTEN_ACTIVE_S:
@@ -75,10 +76,9 @@ def mark_voiced(rt: "Runtime", wf=None) -> None:
         st["replied"] = False
     st["last_voiced"] = now
     if wf is not None:
-        buf = st.setdefault("audio", [])
-        buf.append(wf)
-        if len(buf) > AUDIO_CHUNK_CAP:
-            buf.pop(0)
+        st["audio"].append(wf)
+        if len(st["audio"]) > AUDIO_CHUNK_CAP:
+            st["audio"].pop(0)
 
 
 def listening_active(rt: "Runtime") -> bool:
@@ -130,17 +130,18 @@ def maybe_listen_reply(rt: "Runtime") -> None:
         return
     st["replied"] = True                        # one shot per turn, whatever happens
     lines = list(st["buffer"])
-    audio = list(st.get("audio", []))
+    audio = list(st["audio"])
     st["buffer"] = []
     st["audio"] = []
     try:
         if not (rt._llm_active() and not rt._llm_busy()):
             return                              # channel busy — skip the turn
     except Exception:
+        swallowed()
         return
-    # WORDS first — the teacher (vosk) decodes the turn's speech and baddle answers it
-    # grounded, the SAME path typed text takes («voice = keyboard»). Fall back to what
-    # RESONATED (timbre) when no words decode — an honest listener never invents.
+    # WORDS first — the EAR hears the turn (what it knows by itself, the teacher for the rest)
+    # and baddle answers them grounded, the SAME path typed text takes («voice = keyboard»).
+    # Fall back to what RESONATED (timbre) when nothing was heard — an honest listener never invents.
     reply = _reply_to_words(rt, audio)
     if reply is None:
         reply = _reply_to_resonance(rt, lines)
@@ -151,25 +152,26 @@ def maybe_listen_reply(rt: "Runtime") -> None:
 
 
 def _reply_to_words(rt: "Runtime", audio: list):
-    """Decode the turn's words (vosk teacher) and answer them grounded. Returns
-    (response, node_id) or None when there's no audio / no words / no vosk."""
+    """The turn's audio → the EAR (`rt.hearing.listen`: its own alignment first, the teacher
+    for what it cannot yet match — talker-normalised to the speaker the identity organ named
+    a breath before) → the grounded reply. Returns (response, node_id) or None when there's
+    no audio / nothing heard / no reply."""
     if not audio:
         return None
+    import numpy as np
+    wf = np.concatenate([np.asarray(a, dtype=float).reshape(-1) for a in audio])
     try:
-        import numpy as np
-        from process import listen_words
-        if not listen_words.available():
-            return None
-        wf = np.concatenate([np.asarray(a, dtype=float).reshape(-1) for a in audio])
-        words = listen_words.transcribe(wf, sr=22050)
+        heard = rt.hearing.listen(wf, speaker=rt._active_profile)["text"]
     except Exception:
+        swallowed()
         return None
-    if not words:
+    if not heard:
         return None
     try:
         # rt.chat does the full grounded turn (ingest, reply node, wave) — voice = keyboard.
-        response, _state, response_id, _res, _items = rt.chat(words)
+        response, _state, response_id, _res = rt.chat(heard)
     except Exception:
+        swallowed()
         return None
     response = (response or "").strip()
     return (response, response_id) if response else None
@@ -177,7 +179,7 @@ def _reply_to_words(rt: "Runtime", audio: list):
 
 def _reply_to_resonance(rt: "Runtime", lines: list):
     """Verbalize what RESONATED while listening (the timbre path) — the words weren't
-    decoded, only the sound. Returns (response, node_id) or None."""
+    heard, only the sound. Returns (response, node_id) or None."""
     if not lines:
         return None
     prompt = (
@@ -188,11 +190,10 @@ def _reply_to_resonance(rt: "Runtime", lines: list):
           "всколыхнулось, как реплика в разговоре.)"
     )
     try:
-        response = rt.llm_gateway.chat(prompt, rt.substrate, rt.loop.state, runtime=rt, lang="ru").strip()
+        response = rt.llm_gateway.chat(prompt, rt.substrate, rt.loop.state, runtime=rt).strip()
     except Exception:
+        swallowed()
         return None
     if not response:
         return None
-    nid = rt._record_turn("baddle", response, via="listen_reply")
-    rt.llm_gateway.map_prompt_to_node(nid)
-    return (response, nid)
+    return (response, rt._record_turn("baddle", response, via="listen_reply"))

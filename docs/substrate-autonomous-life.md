@@ -64,7 +64,7 @@ gain −0.05. Damping инвертируется с половинным вес�
 
 ## Слой 2 — гомеостатический резервуар энергии
 
-`substrate.energy ∈ [0, 1]`, персистится в soul-файл (`SOUL_VERSION "0.10"`).
+`substrate.energy ∈ [0, 1]`, персистится в soul-файл (`SOUL_VERSION "0.11"`).
 
 **Истощение (push-based).** Каждый LLM-вызов стоит энергии. Единая точка на входе
 `LLMGateway.chat` — до любого сетевого вызова. Стоимость: `ENERGY_COST_LLM_CALL = 0.001`.
@@ -168,7 +168,7 @@ plasticity, сдвинутыми на `(energy-0.5) × 0.1`, и damping, сдв�
 - `core/diffusion_dynamics.py` — math слоёв, все именованные константы модульного уровня
 - `core/felt_sense.py` — `update_felt`, эмерджентный таймскейл настроения
 - `core/soul.py` — `Substrate.energy` · `.felt` · `.felt_precision` (`valence` — алиас),
-  персистентность (`SOUL_VERSION "0.10"`)
+  персистентность (`SOUL_VERSION "0.11"`)
 - `core/main_loop.py` — композирует базу, обновляет energy + felt per tick
 - `process/llm_gateway.py` — истощение энергии на входе `chat`
 - `process/state_snapshot.py` — `_life`, UI-поверхность

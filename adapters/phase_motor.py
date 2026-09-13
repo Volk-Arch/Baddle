@@ -9,8 +9,8 @@ becomes learnable, not just «this felt-state is dangerous».
 Configurable N (Igor 2026-07-01: каждую степень свободы субстрат нащупывает САМ) — add a channel to
 MOTOR_CHANNELS (e.g. "head" for a head-turn) and it gets its own slot + is nascented by the same loop,
 no new mapping. MOTOR_CHANNELS/MOTOR_DIM is the single source of truth for cortical_input_width + the
-runtime slot layout (like PHONEMIC_DIM / BODY_PHASES). A width change re-seeds W_in once (from_dict), as
-adding vision did — the graph/memory survive, the cortex relearns the motor couplings.
+runtime slot layout (like PHONEMIC_DIM / BODY_PHASES). A width change makes an old cortical bundle refuse aloud
+(`CorticalResonator.from_dict`) — the cortex is reborn at the new width.
 
 API parity with phase_visual / phase_chromatic:
   encode(command) → (n_channels,) phases ∈ [0, 2π)   — the cortical-input form

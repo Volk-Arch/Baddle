@@ -332,11 +332,9 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
             # даёт разрешение там, куда смотрит, и при этом СОХРАНЯЕТ угловой размер вещи, который
             # вырезка меняла. Мерено: буква со смещением ±40% кадра — 27.3% кропом против 75.8%
             # взглядом. Взгляд объявляется долей ПОЛУКАДРА, как всякий моторный канал.
-            res = foveate(a, (2.0 * gx - 1.0, -(2.0 * gy - 1.0)))
-            concept, score = res[0], res[1]
-            feats = res[2] if len(res) > 2 else None      # foveate may return cached features
+            feats = foveate(a, (2.0 * gx - 1.0, -(2.0 * gy - 1.0)))   # признаки взгляда (или None)
         except Exception:
-            concept, score, feats = None, 0.0, None
+            feats = None
         # ⭐⭐⭐ АКТ ПУБЛИКУЕТСЯ, А НЕ ПЕРЕ-ВЫВОДИТСЯ. Скан уже держит взгляд в радианах
         # (`g_rad`) — и до сих пор всякий потребитель добывал его обратно из ОКРУГЛЁННЫХ пикселей
         # `pos`, то есть выводил собственный вход и терял на округлении (`feed_visual_field` для
@@ -345,9 +343,7 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
         # ⊙ НУЛЕВАЯ ФИКСАЦИЯ — УНАСЛЕДОВАННЫЙ ВЗГЛЯД, ВЫБОРА В НЕЙ НЕТ: глаз смотрит оттуда, где
         # стоял. Выбор начинается с первой, и отсчёт ВЕЩИ начинается там же.
         fixations.append({"pos": (int(px), int(py)), "act": (float(g_rad[0]), float(g_rad[1])),
-                          "concept": concept,
-                          "score": float(score), "features": feats,
-                          "scale": float(_scale[0]), "launch": float(_scale[1])})
+                          "features": feats, "scale": float(_scale[0]), "launch": float(_scale[1])})
         if not _chooses or k + 1 >= max(1, n_fixations):
             break
         # ⊙ СЛЕДУЮЩИЙ ВЗГЛЯД ЧИТАЕТСЯ ОТСЮДА: вид берётся ПРИ НЫНЕШНЕМ взгляде, поле читается его

@@ -24,7 +24,7 @@ from core.projections import balance, named_state
 from core.soul import Substrate
 from process.llm_gateway import LLMConfig, LLMGateway
 
-from .runtime_sensors import SensorsMixin, _TAU_ACT_PRIOR
+from .runtime_sensors import SensorsMixin
 from .runtime_affect import AffectMixin
 from .runtime_persistence import PersistenceMixin
 from .persistence_io import default_data_path
@@ -66,14 +66,15 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._user_present_window_seconds: float = 90.0
         self._last_audio_ts: float = -float("inf")
         self._audio_active_window_s: float = 1.0
-        self.radio_station: "str | None" = None
         self._radio_feed = None
+        self._radio_error: "str | None" = None
         self._ignition_ts: float = -float("inf")
         # вход как речь (process/chat): сюрприз — причинная ошибка ядра, новизна — незнакомые слова
         self._last_input_surprise: dict | None = None
         self._last_llm_params: dict = {}                  # параметры последнего вызова языка (оптика Q → температура…)
         self._last_llm_system_prompt: str = ""            # его системный промпт (окно для проб и царь-прогона)
         self._last_heard: "tuple[str, Any] | None" = None  # последнее слово и его фазы — поле продолжает его само
+        self._last_self_estranged: bool = False           # «не я сейчас» — узнавание себя ниже своей истории (`chat._self_estranged`)
         self._theme: list = []                            # держимые слова без хабов (`field_theme`)
         self._thought_steps: int = 0                      # сколько шагов мысль прошла сама (`_think_step`)
         self._self_recognition_hist: list[float] = []
@@ -84,7 +85,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._voice_unfamiliarity: float = 0.0
         self._last_voice_identity: dict | None = None
         from process.hearing import LearnedHearing
-        self._hearing = LearnedHearing(self)              # ухо есть с рождения: текст читается им, рот учит его
+        self._hearing = LearnedHearing()                  # ухо есть с рождения: текст читается им, рот учит его
         self._speaking_until: float = 0.0
         self._own_voice_sig = None
         self._own_voice_n: float = 0.0
@@ -109,10 +110,8 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._last_response_ts: float = -float("inf")
         self._dialog_rpe_max_age_s: float = 300.0
         self._last_rem_run_ts: float = -float("inf")
-        self._last_rem_summary: dict = {}
         self._tick_thread: Optional[Any] = None
         self._tick_stop_event: Optional[Any] = None
-        self._tick_paused: bool = False
         self.tick_interval_seconds: float = 0.2
         self._emitted_events: list = []
         self._active_sessions: dict[str, list[int]] = {}
@@ -126,33 +125,14 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._settle_cooldown: int = 0
         self._frame_memorable: bool = False               # событие мира на этом кадре (`_world_step`)
         self._video_stream = None                         # живой поток кадров — рождается первым кадром (`_stream`)
-        self._lag_prev_spd: "float | None" = None
-        # мозжечок и руль (`_sense_body_lag` · `_motor_emit`): модель своего руля учится из актов
-        self._lag_cmd: deque = deque(maxlen=256)          # (t, steer) — команды на своём такте
-        self._lag_obs: deque = deque(maxlen=64)           # (t, ego_dx) — по одной на толстую публикацию
-        self._lag_seq: int = 0
-        self._lag_n: int = 0
-        self._lag_mean: float = 0.0
-        self._lag_resid: deque = deque(maxlen=12)
-        self._lag_clock: float = 0.0
-        self._tau_act: float = _TAU_ACT_PRIOR             # упреждение — тождество до прожитого свидетельства
-        self._gain_n: int = 0
-        self._gain_mean: float = 0.0
-        self._body_cmd_n: int = 0
-        self._body_cmd_mean: float = 0.0
-        self._body_err_n: int = 0
-        self._body_err_mean: float = 0.0
         self._motor_steer: float = 0.0
         self._motor_throttle: float = 0.3
         self._prev_crash_kinds: int = 0
-        self._route_step_n: int = 0
-        self._place_run: float = 0.0
         # кора: одно поле для слуха, смысла, тела, веры, акта и вестибуляра
         self._cortical_channels: _np.ndarray = _np.zeros(self.substrate.cortical_resonator.n_channels)
         self._cortical_gain: _np.ndarray = _np.ones(self.substrate.cortical_resonator.n_channels)
         self._channel_precision: _np.ndarray = _np.ones(self.substrate.cortical_resonator.n_channels)
         self._relay_wake: float = 1.0
-        self._saccading: bool = False
         self._relay_attention: dict = {"phonemic": 1.0}     # реле речи: до первого слова ничего не адаптировано
         self._relay_pe_max: dict = {}
         from adapters.phase_cochlear import PHONEMIC_DIM
@@ -176,26 +156,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._feel_gravity(fov_deg=SHARP_CAM[1])            # родился стоя, прямо и без тяги — объявлено, не подставлено
         from process.sound_memory import SoundMemory
         self.sound_memory = SoundMemory(self)
-        from adapters.act_map import ActMap
-        self._spatial = ActMap()
-        # маршрут — перекрёстки как места, ведомые собственным поворотом (runtime_sensors `_route_*`)
-        self._route_places = None
-        self._route_turn_accum = 0.0
-        self._route_armed = False
-        self._route_ctx = deque(maxlen=3)
-        self._route_prev_place = None
-        self._lived_turn = 0.0
         self._cone_seen = deque(maxlen=2048)
-        self._route_turn_seen = deque(maxlen=2048)
-        self._route_expect = None
-        self._route_cue_n = 0
-        self._route_cue_mean = None
-        self._route_cue_m2 = None
-        self._route_pending = None
-        self._route_familiarity = 0.0
-        self._route_place_meta = {}
-        self._route_risk = {}
-        self._route_recent_harm = 0.0
         self.data_path: Optional[Path] = (
             Path(data_path).expanduser().resolve() if data_path is not None
             else (default_data_path() if auto_load else None)
@@ -313,18 +274,10 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
                     except Exception:
                         swallowed()
 
-            # хеббовское — в меру здоровья паттерна, сильнее сразу после зажигания фокуса
-            from core.state_vector import CHEM_AXES
+            # хеббовское на связи тела — в меру здоровья паттерна, сильнее сразу после зажигания фокуса
+            #   (⊗ 09-14: матрица связей S1 `couplings.w` снята — училась каждый такт с 05-16 без единого читателя)
             _health = self._current_pattern_health()
             _lr_ign = 1.6 if (self.loop.ts - self._ignition_ts) < 2.0 else 1.0
-            _hebb_baseline = _np.zeros(self.loop.state.units.shape[0])
-            _hebb_baseline[:len(CHEM_AXES)] = 0.5
-            self.substrate.couplings.hebbian_update(
-                self.loop.state.units, lr=1e-5 * _health * _lr_ign, baseline=_hebb_baseline)
-            if not _np.all(_np.isfinite(self.substrate.couplings.w)):
-                self.substrate.couplings.w = _np.nan_to_num(self.substrate.couplings.w, nan=0.0, posinf=1.0, neginf=-1.0)
-            _np.clip(self.substrate.couplings.w, -1.0, 1.0, out=self.substrate.couplings.w)
-            _np.fill_diagonal(self.substrate.couplings.w, 0.0)
             self.substrate.phase_dynamics.hebbian_update(self.loop.state.body, lr=2e-5 * _health * _lr_ign)
             if not _np.all(_np.isfinite(self.substrate.phase_dynamics.K)):
                 self.substrate.phase_dynamics.K = _np.nan_to_num(self.substrate.phase_dynamics.K, nan=0.0, posinf=1.0, neginf=-1.0)
@@ -364,16 +317,6 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         from api.daemons import stop_auto_tick
         stop_auto_tick(self)
 
-    def pause_tick(self) -> None:
-        self._tick_paused = True
-
-    def resume_tick(self) -> None:
-        self._tick_paused = False
-
-    def auto_tick_status(self) -> dict[str, Any]:
-        from api.daemons import auto_tick_status
-        return auto_tick_status(self)
-
     # ── присутствие ───────────────────────────────────────────────────────────────────
 
     def _mark_user_activity(self) -> None:
@@ -398,13 +341,11 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
 
     def chat(self, text: str, session_id: str | None = None,
              prev_session_indices: list[int] | None = None,
-             history_override: list[dict] | None = None,
-             focus_thread: bool = False) -> tuple[str, dict, int, list[str], list[dict]]:
-        """Круг разговора (`process.chat.execute`). Возвращает (ответ, снимок, id узла ответа,
-        строки резонанса, элементы резонанса)."""
+             history_override: list[dict] | None = None) -> tuple[str, dict, int, list[str]]:
+        """Круг разговора (`process.chat.execute`). Возвращает (ответ, снимок, id узла ответа, строки резонанса)."""
         from process.chat import execute
         return execute(self, text, session_id=session_id, prev_session_indices=prev_session_indices,
-                       history_override=history_override, focus_thread=focus_thread)
+                       history_override=history_override)
 
     def _think_step(self, bc) -> list:
         """Один шаг мысли по `W_asym`: от самого сильного держимого слова — к тому, что за ним обычно следует
@@ -470,12 +411,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         if agency_delta <= -0.05:
             from core.state_vector import CHEM_AXES
             for i, axis in enumerate(CHEM_AXES):
-                p = self.substrate.posteriors.get(axis)
-                if p is not None:
-                    try:
-                        p.absorb(float(chem[i]))
-                    except Exception:
-                        swallowed()
+                self.substrate.posteriors[axis].absorb(float(chem[i]))
 
     def _track_response_for_dialog_rpe(self, response_text: str, chain_snap_refs: list | None = None) -> None:
         """Запомнить проекцию своего ответа и снимки, что его кормили, — судить следующим входом."""
@@ -624,8 +560,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
                   "Скажи эту мысль ОДНОЙ живой фразой от первого лица — что именно связалось или пришло; "
                   "не объясняй, не перечисляй, без кавычек.")
         try:
-            text = self.llm_gateway.chat(prompt, self.substrate, self.loop.state,
-                                         runtime=self, lang="ru").strip()
+            text = self.llm_gateway.chat(prompt, self.substrate, self.loop.state, runtime=self).strip()
         except Exception:
             return
         if not text:
@@ -660,8 +595,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
                   "Назови эту тему ОДНИМ обобщающим словом (существительное). "
                   "Только само слово — без кавычек, без пояснений.")
         try:
-            raw = self.llm_gateway.chat(prompt, self.substrate, self.loop.state,
-                                        runtime=self, lang="ru").strip()
+            raw = self.llm_gateway.chat(prompt, self.substrate, self.loop.state, runtime=self).strip()
         except Exception:
             return
         name = (raw.split()[0].strip(".,!?;:«»\"'()[]").lower() if raw else "")
@@ -734,10 +668,6 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
             return float(max(0.0, min(1.0, _coh_hist[-1])))
         except Exception:
             return 1.0
-
-    def _current_sync_regime(self) -> str:
-        from core.projections import sync_regime as _sync_regime_proj
-        return _sync_regime_proj(self.loop.state)
 
     def state_snapshot(self) -> dict[str, Any]:
         from process.state_snapshot import snapshot

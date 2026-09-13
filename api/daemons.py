@@ -4,8 +4,8 @@ Per logic audit (2026-05-15) finding G — threading plumbing
 moved off the Runtime class. Daemons are pure orchestration around
 `rt.save()` / `rt.tick(1)`; the lifecycle handles live as functions
 taking runtime as arg. Runtime still owns the `_save_thread`,
-`_tick_thread`, stop-event, paused-flag fields (state ownership stays
-there); daemons module touches them через rt reference.
+`_tick_thread` and stop-event fields (state ownership stays there);
+daemons module touches them через rt reference.
 
 Both start_* functions idempotent (no-op если thread already alive).
 Daemon threads — process exit terminates without explicit stop. Tests
@@ -69,22 +69,19 @@ def start_auto_tick(rt: "Runtime", interval_seconds: float = 0.2) -> None:
     """Spawn daemon thread that calls tick(1) каждые interval_seconds.
 
     Called explicitly от run.py для production — tests don't trigger.
-    Idempotent: no-op если thread уже running. Pauses via `pause_tick` /
-    `resume_tick` для debugging.
+    Idempotent: no-op если thread уже running.
     """
     if rt._tick_thread is not None and rt._tick_thread.is_alive():
         return  # already running
     rt.tick_interval_seconds = interval_seconds
     rt._tick_stop_event = threading.Event()
-    rt._tick_paused = False
 
     def _loop() -> None:
         while not rt._tick_stop_event.is_set():
-            if not rt._tick_paused:
-                try:
-                    rt.tick(1)
-                except Exception:
-                    swallowed()  # never break thread на single tick failure
+            try:
+                rt.tick(1)
+            except Exception:
+                swallowed()  # never break thread на single tick failure
             _time.sleep(rt.tick_interval_seconds)
 
     rt._tick_thread = threading.Thread(
@@ -98,21 +95,3 @@ def stop_auto_tick(rt: "Runtime") -> None:
     if rt._tick_stop_event is not None:
         rt._tick_stop_event.set()
     rt._tick_thread = None
-
-
-def pause_tick(rt: "Runtime") -> None:
-    rt._tick_paused = True
-
-
-def resume_tick(rt: "Runtime") -> None:
-    rt._tick_paused = False
-
-
-def auto_tick_status(rt: "Runtime") -> dict:
-    return {
-        "running": (
-            rt._tick_thread is not None and rt._tick_thread.is_alive()
-        ),
-        "paused": rt._tick_paused,
-        "interval_seconds": rt.tick_interval_seconds,
-    }

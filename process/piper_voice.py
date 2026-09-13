@@ -17,11 +17,12 @@ import subprocess
 import tempfile
 
 import numpy as np
+from utils.swallow import swallowed
 
 F0_BASE = 120.0
 PITCH_COMP = 0.40           # ресемплинг чувствителен — сжать размах высоты, чтобы эмоция слышалась без искажения
 TEMPO_COMP = 0.50
-SR = 22050                  # у medium-голосов piper
+SR = 22050                  # частота рта — та же, что у улитки; файл голоса приводится к ней (`_spoken`)
 
 _DEFAULT_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "baddle_piper")
 
@@ -58,8 +59,18 @@ def _read_wav(path: str) -> tuple[int, np.ndarray]:
     return int(sr), x.astype(np.float32)
 
 
+def _spoken(path: str) -> np.ndarray:
+    """Волна рта НА SR. Голос, рендерящий на другой частоте, приводится к ней здесь, один раз: улитка
+    (`CochlearPhaseAdapter`), ухо-ученик и код слова живут на одной частоте и частоту файла не читают."""
+    sr, x = _read_wav(path)
+    if sr != SR and x.size > 1:
+        from scipy.signal import resample
+        x = resample(x, int(round(x.size * SR / sr))).astype(np.float32)
+    return x
+
+
 def synthesize(text: str, f0: float = F0_BASE, rate: float = 1.0) -> tuple[int, np.ndarray]:
-    """Фраза наружу: text → (sr, float32 mono) с просодией состояния. Падает, если рта нет."""
+    """Фраза наружу: text → (SR, float32 mono) с просодией состояния. Падает, если рта нет."""
     from scipy.signal import resample
     p = 1.0 + (float(f0) / F0_BASE - 1.0) * PITCH_COMP
     r = 1.0 + (float(rate) - 1.0) * TEMPO_COMP
@@ -69,10 +80,10 @@ def synthesize(text: str, f0: float = F0_BASE, rate: float = 1.0) -> tuple[int, 
     subprocess.run([_exe(), "-m", _model(), "--length_scale", f"{p / r:.4f}", "-f", out],
                    input=text.encode("utf-8"), cwd=os.path.join(_dir(), "piper"),
                    capture_output=True, timeout=60, check=True)
-    sr, x = _read_wav(out)
+    x = _spoken(out)
     if abs(p - 1.0) > 1e-3 and len(x) > 1:
         x = resample(x, max(1, int(round(len(x) / p)))).astype(np.float32)
-    return sr, x
+    return SR, x
 
 
 def say_words(words: list[str]) -> dict[str, np.ndarray]:
@@ -92,7 +103,7 @@ def say_words(words: list[str]) -> dict[str, np.ndarray]:
             return {w: wav for w in words for wav in [_say_one(w)] if wav is not None}
         out = {}
         for w, f in zip(words, files):
-            _sr, x = _read_wav(f)
+            x = _spoken(f)
             if x.size > 0:
                 out[w] = x
         return out
@@ -105,7 +116,8 @@ def _say_one(word: str) -> "np.ndarray | None":
     try:
         subprocess.run([_exe(), "-m", _model(), "-f", out], input=word.encode("utf-8"),
                        cwd=os.path.join(_dir(), "piper"), capture_output=True, timeout=60, check=True)
-        _sr, x = _read_wav(out)
+        x = _spoken(out)
         return x if x.size > 0 else None
     except Exception:
+        swallowed()
         return None

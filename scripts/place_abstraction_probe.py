@@ -68,9 +68,9 @@ def scan(frames, poses):
 
         def foveate(frame, gaze):
             try:
-                return None, 0.0, eye._visual_features(frame, gaze)
+                return eye._visual_features(frame, gaze)
             except Exception:
-                return None, 0.0, None
+                return None
         try:
             fxs = saccade(im, foveate, n_fixations=N_FIX, bias=None)
         except Exception:

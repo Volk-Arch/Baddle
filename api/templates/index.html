@@ -48,7 +48,6 @@
         <div class="header-substrate hero-substrate">
           <div class="header-state-row">
             <span id="strip-state-name" class="strip-state-name" title="named_state">—</span>
-            <div id="strip-meta" class="strip-meta">◊ listening</div>
             <svg class="hdr-spark" viewBox="0 0 120 24" width="120" height="24"><polyline id="hdr-spark-line" fill="none" stroke="currentColor" stroke-width="1.2" points=""/></svg>
           </div>
           <div id="focus-chip" class="input-tone" hidden></div>
@@ -77,28 +76,15 @@
             <span class="tool-flyout-wrap">
               <button type="button" id="tool-flyout-btn" class="tool-flyout-btn" title="Инструменты">+</button>
               <div class="tool-flyout" id="tool-flyout" hidden>
-                <button type="button" class="modes-trigger" data-open-modal="ingest-modal" title="Загрузить текст в волновую память">Загрузить</button>
+                <button type="button" data-open-modal="ingest-modal" title="Загрузить текст в волновую память">Загрузить</button>
               </div>
             </span>
             <input id="chat-input" type="text" placeholder="скажи что-нибудь — baddle слушает" autofocus>
             <button type="button" id="talk-toggle" class="icon-btn talk-btn" title="Говорить голосом — нажми и держи, скажи фразу, отпусти">
-              <span id="talk-icon" class="talk-icon">🗣</span>
+              <span class="talk-icon">🗣</span>
             </button>
             <button type="submit">→</button>
           </form>
-          <video id="cam-video" autoplay playsinline muted hidden></video>
-          <canvas id="cam-capture" hidden></canvas>
-          <!-- маленькое видео-превью «что видит субстрат» прямо в чате (говорить с ним во время езды) -->
-          <div id="chat-vision-peek" hidden style="margin-top:8px;display:flex;align-items:center;gap:10px;padding:8px;background:#141519;border:1px solid #262830;border-radius:10px;">
-            <div style="position:relative;width:132px;aspect-ratio:16/9;border-radius:7px;overflow:hidden;background:#0a0a0c;border:1px solid #23242b;flex:0 0 auto;">
-              <canvas id="cam-peek" width="176" height="99" style="display:block;width:100%;height:100%;"></canvas>
-            </div>
-            <div style="min-width:0;flex:1;">
-              <div style="font-size:11px;color:#6f6f78;text-transform:uppercase;letter-spacing:.05em;">что видит субстрат</div>
-              <div id="cam-peek-meta" style="font-size:12px;color:#9a9aa2;margin-top:3px;">едет — можно спросить, что он видит</div>
-              <button type="button" id="cam-peek-open" style="margin-top:5px;background:#222530;border:1px solid #34384a;color:#dfe2ea;border-radius:7px;padding:3px 10px;font-size:11px;cursor:pointer;">во весь экран →</button>
-            </div>
-          </div>
         </section>
       </div>
     </section>
@@ -110,13 +96,11 @@
           <button type="button" class="act-btn" data-act="radio">📻 радио</button>
         </nav>
 
-        <!-- ГЛАЗ — общий для вождения и зрения (оба СМОТРЯТ; симулятор рисует POV в drive-stream,
-             камера/видео — в cam-preview). selectAct показывает его для drive+vision, прячет для radio. -->
+        <!-- ГЛАЗ — один на все источники: хост рисует POV в drive-stream. selectAct прячет его для radio. -->
         <div class="eye-shared" id="eye-shared">
           <div class="drive-view drive-view-main">
             <div class="drive-label">что видит</div>
-            <div class="drive-canvas-box" style="position:relative;"><canvas id="cam-preview" width="384" height="216"></canvas><img id="drive-stream" alt="" style="display:none;position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit;"></div>
-            <div id="cam-predict" class="muted" style="margin-top:7px;font-size:12px;min-height:16px;"></div>
+            <div class="drive-canvas-box"><img id="drive-stream" alt="" style="display:none;position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit;"></div>
             <!-- ПАРА ИЛИ ОДИН ГЛАЗ. Вход глаза есть ДВА кадра — это контракт, а не режим: без правого
                  умирают дальность и сведение, и умирают МОЛЧА (nan и ноль), пока всё остальное
                  выглядит исправным. Поэтому состояние пары стои́т рядом с картинкой, а не в логе. -->
@@ -150,18 +134,12 @@
               <div class="drive-gauge-bar"><div class="drive-gauge-mid"></div><div id="mot-throttle" class="drive-gauge-throttle"></div></div>
               <span id="mot-throttle-txt" class="drive-gauge-val">—</span>
             </div>
-            <div class="drive-gauge">
-              <span class="drive-gauge-lb">скор.</span>
-              <div class="drive-gauge-bar"><div id="mot-speed" class="drive-gauge-speed"></div></div>
-              <span id="mot-speed-txt" class="drive-gauge-val">—</span>
-            </div>
           </div>
           <nav class="data-bar" data-bar="vision">
             <button type="button" class="data-chip" data-view="recall" title="волновой recall — что субстрат запомнил из увиденного">о чём думает</button>
           </nav>
           <div class="data-view" data-view="recall" hidden>
             <div id="cam-recall" class="drive-canvas-box drive-recall"><img id="cam-field" alt="" style="width:100%;display:block"></div>
-            <div id="cam-recall-meta" style="margin-top:7px;"><span class="muted">кадр · глаз · ждало · необъяснённое — стоячее поле глаза, нарисованное его же ядрами</span></div>
           </div>
         </div>
 
@@ -182,7 +160,6 @@
       </div>
     </section>
 
-    <!-- ── Goals tab (predictive form lands in Phase 2) ─────────────── -->
     <section class="tab-content" data-tab="settings" hidden>
       <div class="settings-launcher">
         <button class="settings-launch-btn" type="button" data-settings-open="settings-llm-modal">
@@ -199,11 +176,7 @@
         <div class="modal-backdrop" data-settings-close></div>
         <div class="modal-card">
           <div class="modal-header">
-            <h2>Настройки LLM
-              <span id="llm-status" class="status-pill status-unknown" title="LLM status">
-                <span class="status-dot"></span><span class="status-text">LLM —</span>
-              </span>
-            </h2>
+            <h2>Настройки LLM</h2>
             <button class="icon-btn" data-settings-close title="Close">✕</button>
           </div>
           <div class="settings-section">
@@ -300,7 +273,6 @@
 </div>
 <script src="/static/core.js"></script>
 <script src="/static/chat.js"></script>
-<script src="/static/book-cortical.js"></script>
 <script src="/static/settings.js"></script>
 <script src="/static/radio.js"></script>
 <script src="/static/interaction.js"></script>

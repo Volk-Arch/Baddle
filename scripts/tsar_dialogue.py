@@ -194,7 +194,7 @@ def main() -> int:
             continue
         emit.note(f"▸ [{i}/{n}] {tag}… ")
         t0 = time.perf_counter()
-        resp, _snap, _rid, lines, _items = rt.chat(msg, session_id="tsar")
+        resp, _snap, _rid, lines = rt.chat(msg, session_id="tsar")
         dt = time.perf_counter() - t0
         emit.note(f"{dt:.0f}s\n")
         body = (resp or "").strip()

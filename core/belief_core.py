@@ -108,8 +108,6 @@ class BeliefCore:
         # `_ground_consequence` заземляет слово о предмете, на этаж выше.
         self._charge: dict[str, float] = {}
         self._hold_phases: dict[str, np.ndarray] = {}             # held concept's phases (for re-planting)
-        self._track_theta: np.ndarray | None = None               # standing field of `track` — «где я сейчас»
-        self._habit_z: np.ndarray | None = None                   # running mean of the superposed company
         self._chunk_src: dict[str, list] = {}                     # chunk key → [(member key, phases)] (recursive «разворот»)
         self._durable_chunks: dict[str, list] = {}                # chunk key → [phases, weight, src] — CONSOLIDATED, survives reset
         self._durable_concepts: dict[str, list] = {}              # concept nid → [phases, weight] — held-activity → WAVE resident (3a)
@@ -432,20 +430,9 @@ class BeliefCore:
             theta = (theta + self.gain * drive * scale * gate) % TWO_PI
         if _M is not None and _last_a is not None:
             self._adapt_nodes(_last_a)
-        # ⊗ «закристаллизовалось ли вообще» (`_settled_won`) снято 09-09: двоичный знак вырожден
-        #   (мерено: 100% оседаний при разбросе 0), а его единственный читатель — проба занятости
-        #   поля — ушёл со слотом сырых мод. Градация живёт в `_ev` ниже.
-        # ⊙⊙⊙ …и НАСКОЛЬКО решительно, а не только «хоть кто-нибудь». `_ev` уже считается каждый
-        # шаг как точность свидетельства для прайора (запас победителя над сильнейшим соперником,
-        # нормирован в [0,1] ПО ПОСТРОЕНИЮ) — и до сих пор наружу отдавался только его ЗНАК.
-        # ⊗ Мерено: знак ВЫРОЖДЕН — на 12-24 посаженных узлах поле выигрывает в 100.0% оседаний при
-        # разбросе 0.0000, то есть как различитель он не существует. Величина без распределения
-        # ничего не сообщает; градация — сообщает.
-        # ⊘ ЧИТАТЕЛЯ У ЭТОГО ОКНА СЕЙЧАС НЕТ. Оно заводилось под оператор расщепления, а та линия
-        # закрыта замером (`docs/differentiation.ru.md`): живого вместилища, у которого два
-        # считывания устойчиво требуют разного преобразования, в субстрате не нашлось. Величина
-        # держится потому, что она и есть носитель «тесно», и вернётся с новым вместилищем.
-        self._settled_ev = _ev   # ⊙окно: решительность оседания наружу
+        # ⊗ «закристаллизовалось ли вообще» (`_settled_won`) снято 09-09: двоичный знак вырожден (100% оседаний
+        #   при разбросе 0); решительность оседания (`_ev`, запас победителя) публиковалась окном без читателя
+        #   под оператор расщепления, закрытый замером (`docs/differentiation.ru.md`) — снята 09-14.
         return theta
 
     def _node_matrix(self):
@@ -519,50 +506,6 @@ class BeliefCore:
         settled = self._settle(np.asarray(phases, dtype=float) % TWO_PI, steps, target=target, mu=mu,
                                eps=self.SETTLE_EPS)
         return self._nearest(settled)
-
-    def track(self, phases: np.ndarray, amp: "np.ndarray | None" = None,
-               steps: int = 80, among=None) -> tuple[str | None, float]:
-        """WHERE THE FIELD IS NOW — recognition as a STANDING state nudged by CHANGE, not recomputed.
-
-        `recognize` answers «what is this percept» from scratch: it seeds the settle with the percept
-        and relaxes, so two consecutive near-identical inputs are two independent draws and can land in
-        different basins. That is the right operation for a QUESTION asked once. It is the wrong one for
-        a stream, and the difference was measured on the driven route: the place a car is in was re-derived
-        every frame and lived a median of THREE frames, 47% of visits ≤2 — the succession built on it was
-        chatter, and its order carried no more information than a shuffle of the same places (5% vs 4%).
-
-        Igor 07-29: «оно каждый раз считается заново, а мы во многих местах начинали считать что
-        ИЗМЕНИЛОСЬ в волне, вместо обсчёта каждого. Зрение у человека тоже — достраивает картинку на
-        основе active inference и саккад, но мониторит только изменения в кадре.» So the field KEEPS its
-        phase between calls and the percept enters as a top-down-shaped pull whose strength is `change`:
-        nothing new in the window → no pull, the field simply relaxes deeper into the basin it is already
-        in («узнал место — и каждый тик НЕ спрашиваешь, новое это или нет»); the company turns over →
-        the pull grows and carries the field out. Hysteresis is then PHYSICS, not a rule: no bar to tune,
-        no «don't switch unless», and `change` is a quantity the caller already computes (how much of the
-        held set is new — the same number that frays the window).
-
-        Returns the nearest node + overlap, like `recognize`; `among` reads the answer out over one
-        population (see `_nearest`). `reset` drops the standing field."""
-        p = np.asarray(phases, dtype=float) % TWO_PI
-        if self._track_theta is None or self._track_theta.shape != p.shape:
-            self._track_theta = p.copy()                  # first look — the field starts at the percept
-        # ⊙⊙⊙ WHAT PUSHES IS THE UNEXPLAINED, NOT THE INPUT (Igor 07-29: «поиск мест — это не нахождение
-        # аттрактора каждый раз, это гуляние по sym»). `change` — the share of the window that is new —
-        # pushed the state EVERY frame regardless of whether the place it is standing in already accounts
-        # for what is seen, so the field never fell into a basin at all: it named a place on 95% of asks
-        # at an overlap of 0.484, wandering the ridges between attractors and calling whichever slope was
-        # marginally nearer. Measured consequence — the A→B→A returns are between places laid a MEDIAN OF
-        # 46 m apart: not two halves of one place arguing, a state that is nowhere.
-        # Predictive coding says what the drive should be: not the percept but the RESIDUAL. A place that
-        # accounts for the window has nothing to correct, so the state stays; a window full of things this
-        # place does not contain pushes hard and carries it out. Standing then costs nothing and moving
-        # requires the world to stop being explained — a walk, not a re-derivation. No constant enters:
-        # the quantity is the field's own overlap with where it already is.
-        _cur, _ = self._nearest(self._track_theta, among=among)
-        _xi = self._nodes.get(_cur) if _cur is not None else None
-        mu = 1.0 if _xi is None else max(0.0, 1.0 - float(np.cos(p - _xi).mean()))
-        self._track_theta = self._settle(self._track_theta, steps, amp=amp, target=p, mu=mu)
-        return self._nearest(self._track_theta, among=among)
 
     def _edge_weights(self) -> tuple:
         """Суммы весов долговременных рёбер по узлу — входящих и исходящих (лениво, до первой правки рёбер)."""
@@ -712,32 +655,6 @@ class BeliefCore:
                 composite += float(w) * np.exp(1j * xi)
         return np.angle(composite) % TWO_PI, np.abs(composite)
 
-    def stands_out(self, keys, weights=None, rate: float = 0.02):
-        """WHAT STANDS OUT OF THE HABITUAL COMPANY — the superposition minus the stream's own running
-        mean of it, subtracted in the COMPLEX SUM, where the subtraction means something.
-
-        ⊙⊙⊙ This is the third place the same physics is applied, and by now it is the physics of this
-        scene rather than a trick: measured, the object address separates a thing from a stranger 0.277
-        RAW and 1.022 as a residual, the place layout 0.165 raw and 0.896 as a residual. In a city the
-        shared part overwhelms the distinguishing part, so anything compared before the habitual is
-        removed sits at 0.8-0.97 and decides nothing. The place read was the one comparison still made
-        raw — a window overlaps its best place chunk at 0.485, half-alike always, ranking correct
-        (95% recognised, 95% surviving a lap) and the MARGIN thin, so the answer flips between places
-        laid 35-46 m apart.
-        ⚠ It has to happen in the complex sum, NOT in the phases: subtracting a constant from phases
-        leaves cos(θi−θj) untouched — a no-op, measured when the place half first got its suppression.
-        Here the habitual cancels amplitude where it is present, which is also why the result carries a
-        REAL amplitude for `_settle`'s `amp` gate: the oscillators the habitual silenced are freed
-        rather than pinned, exactly what that gate is for.
-        `rate` is the same memory the object and view halves already keep (~50 looks); its length was
-        measured both ways there — slower stops the residual being about HERE."""
-        ph, amp = self.superpose(keys, weights)
-        z = np.asarray(amp, dtype=float) * np.exp(1j * np.asarray(ph, dtype=float))
-        w = self._habit_z
-        self._habit_z = z.copy() if (w is None or w.shape != z.shape) else (1.0 - rate) * w + rate * z
-        r = z - self._habit_z
-        return np.angle(r) % TWO_PI, np.abs(r)
-
     def bind(self, key_a, key_b):
         """FHRR binding (Fourier Holographic Reduced Representations, Plate) — for PHASE vectors, binding
         is element-wise phase ADDITION (= element-wise product of e^{iξ}): ξ_C = (ξ_A + ξ_B) mod 2π. A NEW
@@ -840,13 +757,7 @@ class BeliefCore:
         base = float((ov.sum() - o_max) / (len(ov) - 1))     # the input's own baseline overlap with the field
         return float(np.clip((o_max - base) / (1.0 - base + 1e-9), 0.0, 1.0))
 
-    # ── the ABSTRACTION reading — «тема = сумма волн» (Igor 2026-06-22, the missing floor) ───────────
-    # A theme is NOT one concept, and NOT the blurred superposition-MIX of its concepts (отлив's phase ≠
-    # светоросль's — averaging them is mud; the царь-прогон proved nearest-overlap blurs to ~0.5 for
-    # EVERYTHING on api). A theme is the held field's ABSTRACTION: «обычная мысль — одна волна, абстракция —
-    # СУММА волн, разложенная как Фурье на моды». The Hopfield matrix W_sym = Σ z z† IS that sum — its
-    # energy z†Wz = Σᵢ λᵢ|vᵢ†z|² is the eigenvalue-weighted projection onto the theme's MODES (the literal
-    # Фурье-разложение). NOT a second system — a READOUT of the matrix the substrate already holds.
+    # ── chunks: an abstraction is the superposition of its members, and it is read by UNFOLDING to them ──
     def _expand_chunk(self, key, _seen=None) -> "list | None":
         """Recursively expand a chunk-slot to its CONCRETE member phases (chunk-of-chunks → … → concretes);
         None if `key` is not a chunk. The recursion keeps abstraction-OVER-abstraction sharp: matching unpacks
@@ -884,69 +795,6 @@ class BeliefCore:
             out |= self._chunk_concrete_keys(mk, _seen)
         return out
 
-    def _theme_members(self):
-        """The phase patterns of the current THEME — the held portrait, with CHUNK slots EXPANDED back to
-        their member concretes (recursively: chunk-of-chunks → … → concretes). Biology: to judge «в теме ли»,
-        you unpack the abstraction to its specifics — wander UP to the chunk and back DOWN to its members
-        (Igor 2026-06-22). So STORAGE stays bounded (slots = concretes + chunks), but MATCHING is SHARP
-        (against the expanded concretes, not the blurry chunk-superposition). Else all planted nodes (cold)."""
-        out = []
-        for k, ph in self._hold_phases.items():
-            exp = self._expand_chunk(k)
-            out.extend(exp if exp else [ph])                     # разворот: chunk (any depth) → its concretes
-        return out if len(out) >= 2 else list(self._nodes.values())
-
-    def field_resonance(self, phases, members=None) -> float:
-        """How much an input resonates with the held field AS A WHOLE — mean of the POSITIVE overlaps with
-        the theme's members («в теме как целое»). NOT _nearest (MAX over ONE node — a jump can spuriously
-        match a single concept, a held-out in-theme input may match none; the царь-прогон blur). The robust
-        first-order form of the Hopfield energy z†Wz = Σᵢ λᵢ|vᵢ†z|² (projection onto the theme's Фурье-моды)."""
-        ph = np.asarray(phases, dtype=float)
-        mem = self._theme_members() if members is None else members
-        if not mem:
-            return 0.0
-        return float(np.mean([max(0.0, float(np.cos(ph - xi).mean())) for xi in mem]))
-
-    def _coherence(self, members) -> float:
-        """A theme's OWN internal coherence — mean over members of (mean positive resonance with the OTHERS,
-        leave-one-out). The substrate-relative SCALE «does X belong to this theme» is judged in."""
-        m = list(members)
-        if len(m) < 2:
-            return 0.0
-        return float(np.mean([
-            np.mean([max(0.0, float(np.cos(m[k] - m[j]).mean())) for j in range(len(m)) if j != k])
-            for k in range(len(m))]))
-
-    def _theme_clusters(self):
-        """The held memory as coherent THEME-clusters: each CHUNK expanded to its members (one aged theme) +
-        the loose recent concretes as the current cluster. Bounded storage (chunk slots) reads out as the
-        themes it holds; theme_fit takes the MAX fit over them — «belongs to ANY held theme»."""
-        clusters = []
-        for k in self._chunk_src:                                # each held chunk (any depth) → its concretes
-            if k in self._hold_phases:
-                exp = self._expand_chunk(k)
-                if exp and len(exp) >= 2:
-                    clusters.append(exp)
-        loose = [ph for k, ph in self._hold_phases.items() if k not in self._chunk_src]
-        if len(loose) >= 2:
-            clusters.append(loose)
-        return clusters or [list(self._nodes.values())]
-
-    def theme_fit(self, phases) -> float:
-        """Does an input belong to ANY held THEME — the MAX over held theme-clusters of each cluster's
-        SUBSTRATE-RELATIVE fit (field_resonance ÷ that cluster's own coherence). One theme alone = the
-        original floor. With several held (via chunks), «в теме» = fits ONE of them — biology recognises it
-        belongs to a held theme and checks by unpacking that theme-chunk to its specifics (Igor 2026-06-22).
-        MAX over COHERENT theme-clusters (a jump matches no WHOLE theme — unlike MAX-over-concepts, which
-        blurred), NOT the mean over a broad multi-theme field (denominator collapse). →1 fits a held theme,
-        →0 a topic-jump fitting none; the bar stays a scale-free RATIO. Probe: schema_abstraction_probe / царь."""
-        best = 0.0
-        for mem in self._theme_clusters():
-            scale = self._coherence(mem)
-            if scale > 1e-9:
-                best = max(best, self.field_resonance(phases, members=mem) / scale)
-        return best if best > 0.0 else 1.0                   # nothing coherent held to break — not a jump
-
     def held_portrait(self):
         """The phase PORTRAIT the working window holds — superposition of every active concept («что
         сейчас в голове целиком»). Returns (phases, amplitude, decode): the composite, its per-oscillator
@@ -957,27 +805,6 @@ class BeliefCore:
             return None
         phases, amp = self.superpose(keys)
         return phases, amp, self.decode(phases, bar=0.0)
-
-    def compose(self, max_overlap: float = 0.4):
-        """Synthesis over the held portrait — BIND the two MOST DISTANT active concepts (binding far-apart
-        ideas is the creative act; near ones are redundant), skipping causally-linked pairs (a learned
-        edge = prediction/association, not synthesis). Returns (key_a, key_b, bound_phases) or None when
-        nothing is distant enough. The drift/chat calls this on the held portrait; if `bound` resonates
-        (felt / decodes onto the lived), a metaphor/intention is born — VERTICAL synthesis, no composer."""
-        keys = [k for k in self.held_keys() if k in self._nodes]     # синтез — над держимым
-        if len(keys) < 2:
-            return None
-        best = None
-        for i, a in enumerate(keys):
-            xa = self._nodes[a]
-            for b in keys[i + 1:]:
-                ov = float(np.cos(xa - self._nodes[b]).mean())
-                if best is None or ov < best[2]:
-                    best = (a, b, ov)
-        if best is None or best[2] > max_overlap:
-            return None                      # nothing distant enough — the portrait is one coherent thing
-        a, b, _ = best
-        return a, b, self.bind(a, b)
 
     def cycle_completion(self, steps: int = 80) -> float:
         """How CLOSED the wave cycle is (Habr 962424 — a full cortical cycle → success, a cycle that
@@ -1016,8 +843,8 @@ class BeliefCore:
             if a in self._base_nodes and b in self._base_nodes:
                 za, zb = np.exp(1j * self._base_nodes[a]), np.exp(1j * self._base_nodes[b])
                 self._base_asym += np.outer(zb, za.conj()) / self.n
-        # …and the EARNED durables: a crystallised abstraction survives the working-window swap, so it
-        # re-enters compose/theme_fit next turn (grown by recognition, not pinned like the self-core).
+        # …and the EARNED durables: a crystallised abstraction survives the working-window swap (grown by
+        # recognition, not pinned like the self-core).
         for ck, entry in self._durable_chunks.items():
             self._base_plant(ck, entry)
         for k, xi in self._link_nodes.items():                    # узлы, у которых есть связи, — в базе
@@ -1071,7 +898,6 @@ class BeliefCore:
         self.W_sym = self._base_sym.copy()
         self.W_asym = self._base_asym.copy()
         self._nodes = dict(self._base_nodes)
-        self._track_theta = None                             # the window swapped — «где я» is no longer here
         # A durable that is still HELD is re-planted by the caller — take it out of the copy rather
         # than doubling its basin (the old code skipped it while re-planting everything else).
         for ck in self._hold_phases:
@@ -1097,8 +923,8 @@ class BeliefCore:
         BOUNDED by ABSTRACTION-CHUNKING (Igor 2026-06-22) — when held CONCRETES exceed `capacity` SHARP
         slots, the AGED (low-weight) excess that forms a coherent cluster is COMPRESSED into ONE chunk-slot
         = its superposition (the abstraction). Breadth SURVIVES: the chunk resonates FOR its theme and
-        decodes back to its members. Overflow→noise (царь-прогон held 47-122 → theme_fit denominator
-        collapse) is closed by ABSTRACTING UP (Miller chunking), NOT by dropping — «положить столько же
+        decodes back to its members. Overflow→noise (царь-прогон held 47-122 → the theme read
+        collapsed) is closed by ABSTRACTING UP (Miller chunking), NOT by dropping — «положить столько же
         абстракций, прибавка широты». Capacity = Miller sharp budget; the cluster bar is substrate-relative.
         The surviving held set (+ residents) is re-planted into W — working memory, not a per-input reset."""
         f = max(1.0, float(fray))
@@ -1248,7 +1074,7 @@ class BeliefCore:
             for ph in phs:
                 composite += np.exp(1j * ph)                     # the abstraction = superposition of members
             # ⊗⊗ PLANTING THE ABSTRACTION AS A RESIDUAL TOO — built both ways, measured, NOT kept.
-            # The symmetry argument is sound (the READ is a residual, `stands_out`, so the two sides of
+            # The symmetry argument is sound (the READ was a residual against the habitual, so the two sides of
             # the comparison live in different representations) and the route's order margin over its
             # shuffle does not care: 1.19× asking-only → 1.08× subtracting the running mean outright
             # (the city collapsed to SIX places, returns 25% → 47%; the bare percentage rose to 82%,
@@ -1379,19 +1205,6 @@ class BeliefCore:
                 self._durable_chunks[chunk_key] = [cph.copy(), _DURABLE_CHUNK_INIT,
                                                    list(self._chunk_src[chunk_key]), own, [own]]
                 self._base_plant(chunk_key, self._durable_chunks[chunk_key])
-
-    def durables_at(self, of_chunks: bool = False) -> dict:
-        """The durable chunks of ONE RUNG. `of_chunks=False` — those whose members are concretes (a
-        PLACE over things); `True` — those whose members are themselves chunks (a REGION over places).
-
-        The same test `_chunk_aged` already matches by, given to the READER. A rung and the rung above
-        it are distinct and must be compared like with like — the chunker obeys that, the readout did
-        not, and mixing them is not harmless: a region IS the superposition of its places, so it sits
-        near every one of them and an argmax over the whole durable set flips between «I am at this
-        corner» and «I am in this district». Measured on the driven route — A→B→A returns 34%, and the
-        settled overlap 0.372, far too shallow for a field that has actually fallen into a basin."""
-        return {k: e for k, e in self._durable_chunks.items()
-                if any(str(mk).startswith("chunk:") for mk, _ in (e[2] or ())) == bool(of_chunks)}
 
     def chunk_members(self, key: str) -> list:
         """The member keys folded into a chunk-slot — ONE level of «разворот». Empty for a concrete. For a

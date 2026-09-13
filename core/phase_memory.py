@@ -1,17 +1,16 @@
-"""PhaseMemory — Hopfield-style content-addressable phase snapshots.
+"""PhaseMemory — the hippocampal store of phase snapshots, content-addressable by circular
+similarity.
 
-Each snapshot: (phases, ts, context, weight). Retrieval via V1 circular
-similarity = |⟨e^i·(a-b)⟩| — Kuramoto order parameter of phase differences.
-1.0 = phases perfectly aligned mod 2π, 0.0 = uniformly distributed differences.
+Each snapshot: (phases, ts, context, weight). Retrieval via circular similarity =
+|⟨e^i·(a-b)⟩| — Kuramoto order parameter of phase differences. 1.0 = phases perfectly
+aligned mod 2π, 0.0 = uniformly distributed differences.
 
 Superposition on add: if incoming phases match an existing snapshot above
 `merge_threshold`, phases get circular-weighted-mean blended and weight
-incremented. Eviction prefers lowest-weight entries (least-reinforced
-patterns drop first). Repeating stimulus reinforces a single attractor
-instead of multiplying entries — memory bounded не linearly с experience.
-
-См. ../../docs/target-architecture.md § Layer 1 View B,
-v1/src/wave_engine/memory.py:circular_similarity (lines 105-111).
+incremented — a repeating stimulus reinforces one attractor instead of multiplying
+entries. Weight is what survives the night: `rem_downscale` scales every snapshot down
+and lets the ones met only once die (Tononi SHY), so the store settles at whatever
+density re-encounter sustains — there is no size cap.
 """
 
 from __future__ import annotations
@@ -22,19 +21,15 @@ from typing import Any
 import numpy as np
 
 
-# Adaptive threshold constants. Structural — `mean + 2σ` is the canonical
+# Adaptive threshold constant. Structural — `mean + 2σ` is the canonical
 # outlier criterion (≈97.5% below in a Gaussian); below 10 samples the
 # statistics are too noisy к trust, so the adaptive raise gates on size.
-# The sigma multiplier is the BASE — substrate-aware callers modulate it
-# via `confidence` (chem[1] / 5HT axis): high confidence relaxes the bar
-# (smelly recall, далёкие ассоциации); low tightens it.
 _ADAPTIVE_MIN_SAMPLES: int = 10
-_ADAPTIVE_SIGMA_K_BASE: float = 2.0
 
 # Felt-time (subjective duration) — «marks» are the episodic snapshots; felt
 # length = their count vs the baseline rate (pacemaker-accumulator / striatal
-# interval timing). Consumed by state_snapshot._felt_time (recent stretch) + the
-# recall-distance tag in llm_gateway («по ощущению давно / недавно»).
+# interval timing). Consumed by the language's recall-distance tag («по
+# ощущению давно / недавно»).
 _FELT_MIN_MARKS: int = 12               # baseline needs this many before felt-time means anything
 _FELT_RECENT_WINDOW_TS: float = 900.0   # «recent» stretch in substrate ts
 
@@ -54,7 +49,6 @@ class PhaseSnapshot:
     ts: float
     context: dict[str, Any] = field(default_factory=dict)
     weight: float = 1.0
-    replays: int = 0                      # сколько раз ночь проиграла этот снимок (`wave_replay`)
 
 
 def adaptive_resonance_threshold(
@@ -82,16 +76,12 @@ def adaptive_resonance_threshold(
         current substrate state often matches multiple past snaps strongly.
 
     `lower_tail=True` flips к the NEGATIVE tail (`center − sigma_k·spread`) для
-    outlier-LOW detection (e.g. prospective-RPE «this felt-config tended к go
-    badly» fires the hub BEFORE acting). Returns −inf when under-sampled so
-    nothing fires; the absolute floor is the caller's separate check.
+    outlier-LOW detection (a step notably shorter than the organ's own). Returns
+    −inf when under-sampled so nothing fires; the absolute floor is the caller's
+    separate check.
 
-    Callers aware of substrate's chem state pass a modulated sigma_k (e.g.
-    `2.0 · (1.5 − chem[1])` so high 5HT relaxes the bar, low tightens).
-
-    Used by `PhaseMemory.retrieve` (default mode), `wave_bridge.query_*`,
-    `action_log.query_similar`, `state_resonance_lines` (robust mode) —
-    one primitive, applied wherever resonance candidates need filtering.
+    One primitive, applied wherever resonance candidates need filtering —
+    recall, the belief core's neighbours, the ear's sound memory, the affect lines.
     """
     arr = np.asarray(sims, dtype=float)
     if arr.size < min_samples:
@@ -108,15 +98,13 @@ def adaptive_resonance_threshold(
 
 
 def circular_similarity(a: np.ndarray, b: np.ndarray) -> float:
-    """V1 circular similarity = |⟨e^i·(a-b)⟩| ∈ [0, 1].
+    """Circular similarity = |⟨e^i·(a-b)⟩| ∈ [0, 1].
 
     1.0 = perfectly aligned phase pattern (all differences ≡ 0 mod 2π).
     0.0 = phase differences uniformly distributed (no coherence).
 
     Equivalent к Kuramoto order parameter computed on `a - b`. Respects
     phase periodicity (φ и φ+2π yield identical similarity).
-
-    См. v1/src/wave_engine/memory.py:circular_similarity.
     """
     a_arr = np.asarray(a, dtype=float)
     b_arr = np.asarray(b, dtype=float)
@@ -151,7 +139,7 @@ def phase_proximity(
     ultradian swings fast within the half-hour and must not dominate.
     None / malformed / zero-sum → the equal-weight mean.
 
-    См. tools/time_reverse_experiment.py — empirical justification (V3
+    См. scripts/time_reverse_experiment.py — empirical justification (V3
     merger plan Phase 3a ⚠-item).
     """
     a_arr = np.asarray(a, dtype=float)
@@ -182,8 +170,7 @@ def _circular_weighted_mean(
 
 
 class PhaseMemory:
-    """Bounded snapshot store с superposition-on-add + circular-similarity
-    retrieval (V1 math).
+    """Snapshot store с superposition-on-add + circular-similarity retrieval.
 
     Add semantics: similar incoming pattern (sim >= merge_threshold) merges
     into existing entry — phases blend via circular weighted mean, weight
@@ -191,28 +178,19 @@ class PhaseMemory:
     имеют непустой `context.text` и они различны — merging blocked
     (semantic collision protection: same phases by accident ≠ same memory).
 
-    Eviction: lowest-weight first; ties broken by oldest. Repeated patterns
-    accumulate weight → resist eviction naturally.
+    No size cap: weight is what a snapshot lives on — merges and recalls add
+    to it, the night (`rem_downscale`) scales it down and drops what fell
+    below the floor. Repeated patterns accumulate weight → survive naturally.
     """
 
     def __init__(
         self,
-        # The store is bounded by what it COSTS, not by how many items it holds. «Days of living, not
-        # hours — RAM is cheap here» (Igor 07-25) was 400_000 snapshots, and at the time a snapshot
-        # was 8-d text: 3.2M phase values. That is the budget that was actually meant, so it is the
-        # one kept here. Counting ITEMS stopped meaning anything once one store began holding 6-d
-        # text, 24-d visual and 512-d place⊗object episodes side by side — an episode weighs 64 text
-        # snapshots, and half an hour of driving wrote 911 of them (9 MB of a 40 MB bundle) while the
-        # item counter read 2 274 of 400 000. In that currency the cap can never engage: the eviction
-        # priority below has never once run.
         merge_threshold: float = 0.85,
     ):
         self.merge_threshold = float(merge_threshold)
         self._snapshots: list[PhaseSnapshot] = []
         self._groups: "dict | None" = None      # phase shape → snapshots of that shape (see _shape_group)
         self._groups_n = -1
-        self._n_values = 0                      # running Σ phases.size (see `_values`)
-        self._n_values_len = 0
 
     def _shape_group(self, shape) -> list:
         """The snapshots a merge could possibly land on — a merge NEVER crosses phase shapes, and
@@ -310,17 +288,6 @@ class PhaseMemory:
         )
         self._snapshots.append(snap)
         self._track(snap)
-        self._n_values += int(snap.phases.size)
-        self._n_values_len = len(self._snapshots)
-
-    def _values(self) -> int:
-        """Σ phase values held. Self-healing exactly like `_shape_group`: `clear`, `from_dict` or any
-        direct mutation moves the list's length, and the sum is rebuilt then — no caller has to know
-        the running total exists."""
-        if self._n_values_len != len(self._snapshots):
-            self._n_values = sum(int(s.phases.size) for s in self._snapshots)
-            self._n_values_len = len(self._snapshots)
-        return self._n_values
 
     def retrieve(
         self,
@@ -329,35 +296,21 @@ class PhaseMemory:
         min_similarity: float = 0.7,
         min_age_seconds: float | None = None,
         now: float | None = None,
-        adaptive: bool = True,
-        confidence: float = 0.5,
         replay_boost: float = 0.1,
     ) -> list[tuple[int, float, PhaseSnapshot]]:
-        """V1 circular-similarity retrieval. Returns sorted (idx, sim, snap) desc.
+        """Circular-similarity retrieval. Returns sorted (idx, sim, snap) desc.
 
         Args:
             query_phases: current phase vector.
             top_k: max results.
-            min_similarity: hard floor (V1 circular_similarity range [0, 1]).
-                When `adaptive=True`, the effective cutoff is
-                `max(min_similarity, mean+sigma_k·σ over candidates)`, so this
-                is the floor — adaptive can only raise it.
+            min_similarity: hard floor (circular_similarity range [0, 1]). The
+                effective cutoff is `max(min_similarity, mean+2σ over candidates)`
+                — the substrate-relative outlier criterion can only raise it.
             min_age_seconds: skip snapshots newer than this.
             now: timestamp для age filter.
-            adaptive: when True (default), raise the cutoff above the
-                distribution's own background noise via the canonical
-                outlier criterion. Disable for tests / probes that want
-                raw similarity ranking.
-            confidence: substrate's confidence-in-model ∈ [0, 1] (typically
-                chem[1] / 5HT axis). Modulates sigma_k = base · (1.5 −
-                confidence). High confidence → looser threshold (smelly
-                recall, далёкие ассоциации); low → stricter (only obvious
-                resonance). Default 0.5 = neutral, behaviour unchanged
-                от substrate-agnostic callers (tests, agnostic probes).
             replay_boost: weight bump applied к each returned snapshot —
-                Hebbian replay: a recalled memory strengthens. Frequently
-                retrieved snapshots survive eviction; never-recalled fade.
-                Set 0.0 to disable.
+                Hebbian replay: a recalled memory strengthens, so what is
+                recalled survives the night. Set 0.0 to disable.
         """
         if not self._snapshots:
             return []
@@ -381,17 +334,11 @@ class PhaseMemory:
             return []
 
         # Adaptive floor via shared `adaptive_resonance_threshold` primitive
-        # (substrate-relative outlier criterion). sigma_k modulated by 5HT
-        # confidence: high → looser threshold (smelly recall), low → stricter.
-        effective_min = float(min_similarity)
-        if adaptive:
-            conf = max(0.0, min(1.0, float(confidence)))
-            sigma_k = _ADAPTIVE_SIGMA_K_BASE * (1.5 - conf)
-            effective_min = adaptive_resonance_threshold(
-                np.array([c[1] for c in candidates], dtype=float),
-                sigma_k=sigma_k,
-                hard_floor=effective_min,
-            )
+        # (substrate-relative outlier criterion, mean + 2σ over the candidates).
+        effective_min = adaptive_resonance_threshold(
+            np.array([c[1] for c in candidates], dtype=float),
+            hard_floor=float(min_similarity),
+        )
 
         hits = [(i, s, snap) for (i, s, snap) in candidates
                 if s >= effective_min]
@@ -399,7 +346,7 @@ class PhaseMemory:
         hits = hits[:top_k]
 
         # Hebbian replay — a recall strengthens the recalled snapshot.
-        # Weight feeds eviction (lowest evicted first): retrieved memories
+        # Weight is what the night's downscale judges: retrieved memories
         # accumulate weight relative к stale-and-forgotten ones, mirroring
         # consolidation-by-use в biological hippocampus.
         if replay_boost > 0.0:
@@ -415,13 +362,11 @@ class PhaseMemory:
 
         ⊙⊙⊙ Why this had to exist (Igor 07-29): «память каждые пару метров кажется излишней — если за
         это время ничего не происходит, зачем это помнить; оно должно умирать, не подкреплённое
-        выбросами ощущений или событий». The store already accumulates weight on merge and evicts by
-        LOWEST WEIGHT — the mechanism was right and had never once run, because the budget is counted
-        in phase VALUES (3.2M) and the place trace holds 134k. Measured on the driven route: HALF the
-        trace is snapshots met exactly once and never again, and dropping them costs 2 points of
-        localisation (79% → 77% within 10 m at 525 → 271 snapshots). So the honest bound is not a
-        budget number at all — it is letting the unreinforced die, and the trace then settles at
-        whatever density re-encounter sustains.
+        выбросами ощущений или событий». Measured on the driven route: HALF the trace is snapshots
+        met exactly once and never again, and dropping them costs 2 points of localisation (79% →
+        77% within 10 m at 525 → 271 snapshots). So the honest bound is not a budget number at all
+        — it is letting the unreinforced die, and the trace then settles at whatever density
+        re-encounter sustains.
 
         Returns how many snapshots atrophied."""
         if not self._snapshots:
@@ -431,7 +376,6 @@ class PhaseMemory:
             s.weight = float(s.weight) * float(factor)
             if s.weight < float(floor):
                 self._untrack(s)
-                self._n_values -= int(s.phases.size)
                 gone += 1
             else:
                 keep.append(s)
@@ -446,21 +390,10 @@ class PhaseMemory:
     def __len__(self) -> int:
         return len(self._snapshots)
 
-    def marks_between(self, t0: float, t1: float, exclude_sources: "set | None" = None) -> int:
+    def marks_between(self, t0: float, t1: float) -> int:
         """Count episodic marks (snapshots) with ts in [t0, t1] — the
         pacemaker-accumulator's pulses. Felt duration reads from these (their
-        density follows novelty), not the wall-clock.
-
-        `exclude_sources` drops marks by `context['source']`. A proactive-voice
-        cadence (reach-out / stuck / finding) paces on experience worth SHARING —
-        NOT the flood of raw driving-perception frames (source='visual', one per
-        surprising frame) that the autonomous ride-target now pours in: unfiltered,
-        40 marks pile up in seconds of driving and the cooldown fires the same
-        reach-out again and again (Igor 2026-07-05). Felt-time itself still counts
-        all marks (driving IS eventful) — only the reach-out cadence excludes them."""
-        if exclude_sources:
-            return sum(1 for s in self._snapshots
-                       if t0 <= s.ts <= t1 and (s.context or {}).get("source") not in exclude_sources)
+        density follows novelty), not the wall-clock."""
         return sum(1 for s in self._snapshots if t0 <= s.ts <= t1)
 
     def mark_rate(self) -> "float | None":
@@ -481,7 +414,6 @@ class PhaseMemory:
                     "ts": s.ts,
                     "context": dict(s.context),
                     "weight": s.weight,
-                    "replays": int(s.replays),
                 }
                 for s in self._snapshots
             ],
@@ -496,6 +428,5 @@ class PhaseMemory:
                 ts=float(s_d["ts"]),
                 context=dict(s_d["context"]),
                 weight=float(s_d["weight"]),
-                replays=int(s_d["replays"]),
             ))
         return instance

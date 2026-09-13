@@ -14,18 +14,16 @@ Architecture:
     separate `hub_amplitude` scalar — paradigm-clean: substrate's chem state IS
     the behaviour controller. Hub ignites cooperatively (Hill n>1) когда surprise
     spikes NE above baseline — receptor-honest, not a linear ramp + hard cutoff.
-  - Decay через existing chem mean-reversion (γ=0.5 → ~2s back к baseline).
+  - Decay через existing chem mean-reversion (γ=0.125/s → ~8 s back к baseline).
     No new decay mechanism.
   - Forcing added к Kuramoto coupling term в `phase_dynamics.step` —
     `amplitude · mean_k(sin(hub_k − body_i))`. Mathematically symmetric к
     a strong external oscillator entering coupling at rate proportional to
     NE excess.
 
-Trigger paths (substrate's prediction errors):
-  - Dialog RPE (api/runtime.py:_apply_dialog_feedback) — substrate predicts
-    user response, miss = surprise.
-  - Task RPE (api/runtime.py:_attribute_task_rpe) — task outcome ≠ expected.
-  - Substrate self-prediction RPE (★ open — future chunk).
+Trigger paths (the substrate's own prediction errors):
+  - Dialog RPE — the substrate predicts the reply's projection, the miss = surprise.
+  - Startle — a sharp rise of the body's discomfort load (MainLoop.tick).
 
 Hub-волна passes — substrate finds new resonance pattern bottom-up
 (cortical input still flowing). Old coherence cluster gone, new one settles.
@@ -103,7 +101,7 @@ class LocusCoeruleus:
 
     Sleeps at chem[2] baseline. Surprise → NE up → forcing emerges in
     Kuramoto coupling → fast cluster ripped apart. Decay via chem mean-
-    reversion (γ=0.5).
+    reversion (γ=0.125/s).
     """
 
     def __init__(
@@ -117,8 +115,8 @@ class LocusCoeruleus:
         self.hub_freqs = self._rng.uniform(
             HUB_FREQ_LO, HUB_FREQ_HI, self.n_hubs,
         )
-        # Last trigger event — one of the 3 RPE sources fired NE bump. UI
-        # surface via state_snapshot. Transient — не persisted across loads.
+        # Last trigger event — which source fired the NE bump (dialog / discomfort).
+        # Read by the state snapshot. Transient — не persisted across loads.
         self.last_trigger: dict | None = None
 
     def step_phases(self, dt: float) -> None:
@@ -185,7 +183,7 @@ class LocusCoeruleus:
 
         `error_magnitude` ≥ 0 (магнитуда, не signed RPE — direction is
         irrelevant for arousal, only size of mismatch). `source` labels
-        which RPE channel fired (dialog / task / self) for UI surface.
+        which channel fired (dialog / discomfort) for the state snapshot.
         """
         magnitude = float(max(0.0, error_magnitude))
         bump = float(gain) * magnitude
@@ -209,13 +207,9 @@ class LocusCoeruleus:
     @classmethod
     def from_dict(cls, d: dict) -> "LocusCoeruleus":
         instance = cls.__new__(cls)
-        instance.n_hubs = int(d.get("n_hubs", DEFAULT_N_HUBS))
-        instance.hub_phases = np.asarray(
-            d.get("hub_phases", []), dtype=float,
-        )
-        instance.hub_freqs = np.asarray(
-            d.get("hub_freqs", []), dtype=float,
-        )
+        instance.n_hubs = int(d["n_hubs"])
+        instance.hub_phases = np.asarray(d["hub_phases"], dtype=float)
+        instance.hub_freqs = np.asarray(d["hub_freqs"], dtype=float)
         # RNG state не persisted — trigger phase randomization stochastic
         # by design (each LC burst is fresh, не reproducible).
         instance._rng = np.random.default_rng()

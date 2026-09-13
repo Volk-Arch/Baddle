@@ -161,9 +161,8 @@ def main() -> int:
     rt = Runtime(auto_load=False)
     n = min(N, rec.n)
     for i in range(n):
-        fk = {k: v for k, v in rec.feed_kwargs(i).items() if k != "gift_depth"}
-        rt.feed_video_frame(rec.frame(i), frame_right=fk.get("frame_right"),
-                            depth_law=fk.get("law"), dt=0.06)
+        fk = rec.feed_kwargs(i)
+        rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"], depth_law=fk["law"], dt=0.06)
 
     if not _tick_thick:
         print("  [SKIP] ни одного толстого тика — судить нечего")

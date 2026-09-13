@@ -67,7 +67,7 @@ POSES = [(4.0, -0.45, -0.30), (8.0, 0.35, 0.25), (12.0, -0.20, 0.40), (6.0, 0.45
 
 def _nop(*_x):
     """Скан здесь не узнаёт — он только ходит: личность спрашивают ниже, и разными способами."""
-    return None, 0.0, None
+    return None
 
 
 def scene(ch: str, deg: float, cx: float, cy: float, seed: int) -> np.ndarray:

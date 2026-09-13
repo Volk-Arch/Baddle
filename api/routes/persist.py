@@ -1,4 +1,4 @@
-"""persist routes — сохранить, загрузить, очистить память, сброс."""
+"""persist routes — сохранить, загрузить, очистить память."""
 from __future__ import annotations
 
 from flask import Blueprint, jsonify, request
@@ -34,11 +34,3 @@ def api_memory_clear():
     n_before = len(rt.substrate.phase_memory)
     rt.substrate.phase_memory.clear()
     return jsonify({"ok": True, "cleared": n_before})
-
-
-@bp.route("/api/reset", methods=["POST"])
-def api_reset():
-    data = request.get_json(silent=True) or {}
-    if not data.get("confirm"):
-        return jsonify({"ok": False, "error": "missing confirm=true"}), 400
-    return jsonify(get_runtime().reset())

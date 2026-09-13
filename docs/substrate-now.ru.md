@@ -182,25 +182,7 @@ insight   = gain · plasticity · (1 - aperture)
 
 ---
 
-## 7. Sync regime — ролевой режим субстрата
-
-Чистая проекция состояния (`core/projections.py:sync_regime`):
-
-```
-if named_state ∈ {overload, burnout}: → PROTECT  # режим контр-волны
-if named_state == apathy:             → CONFESS  # обратная контр-волна
-if activity_zone == 'rest':           → REST     # оба сворачиваются
-else:                                  → FLOW     # пассивный резонанс
-```
-
-(`activity_zone` = бакет по L1-норме хим — rest / light / active / intense.)
-
-⊙ V1-дискретный **loop-движок** (4 конкурирующих петли R1_Flow / R2_Stress /
-B1_Homeostasis / B3_Recovery через нечёткую активацию Сугено + латеральное торможение +
-калибровку весов Уэлфорда) **отправлен в отставку**. Слоя решения winner-take-all
-больше нет — `sync_regime` лишь UI-ярлык.
-
----
+⊗ 09-14: ярлыки `sync_regime` / `activity_zone` и профиль DA×5HT сняты — проекции без читателя в UI.
 
 ## 9. Q-factor — острота резонатора субстрата
 
@@ -412,7 +394,7 @@ life · memory · prediction_loop · events.
 4. [fep-subtractive-derivation.md](fep-subtractive-derivation.ru.md) — формальный вывод FEP
    для статьи / теории
 5. Код: `core/diffusion_dynamics.py` → `core/suppression_posterior.py` →
-   `core/projections.py` (named_state · sync_regime · оптика сэмплинга). Читай в этом
+   `core/projections.py` (named_state · оптика сэмплинга). Читай в этом
    порядке для «математики субстрата от динамики к ярлыкам».
 
 ---

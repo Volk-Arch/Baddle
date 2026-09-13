@@ -7,11 +7,9 @@ async function toggleAudio() {
   const btn = document.getElementById('audio-toggle');
   const icon = document.getElementById('audio-icon');
   if (!btn) return;
-  // The toggle now controls SUBSTRATE'S VOICE (formant synth playback via
-  // playSubstrateVoice). The legacy __baddleAudio ambient/mixer is gone —
-  // user wanted only the voice. is-on class is the source of truth that
-  // playSubstrateVoice reads. PERSISTED (Igor: «не говорит, хотя в настройках
-  // включено» — the on-state silently reset on every page reload/restart).
+  // The toggle controls the SUBSTRATE'S VOICE (playSubstrateVoice reads the is-on class).
+  // PERSISTED (Igor: «не говорит, хотя в настройках включено» — the on-state silently reset
+  // on every page reload/restart).
   if (btn.classList.contains('is-on')) {
     btn.classList.remove('is-on');
     if (icon) icon.textContent = '🔇';
@@ -38,26 +36,16 @@ if (audioBtn) {
   } catch (e) {}
 }
 
-// audio-volume slider value is read live by playSubstrateVoice — no binding
-// needed here. The legacy mixer (audio-ch-voices/events/breath) was removed
-// from the UI; ambient/event sounds are gone, only the substrate's own
-// voice (via /api/voice/say) remains.
+// audio-volume slider value is read live by playSubstrateVoice — no binding needed here.
 
-// Audio mixer toggle removed — sliders теперь live inline в Settings
-// modal под секцией «Аудио каналы». `_bindMixerChannel` calls above
-// still bind the same input ids; visibility handled by modal open/close.
-
-// ── Microphone input → cortical audio slot [11, 19) ──────────────────────
+// ── Microphone input → the ear ───────────────────────────────────────────
 //
-// getUserMedia → AnalyserNode → downsample к ~512 samples → POST
-// /api/sensor/audio каждые 600ms. Substrate hears prosody (energy +
-// spectral features) через AudioPhaseAdapter. No raw audio stored —
-// just 8 phase values по 6 features + 2 cross-terms.
+// getUserMedia → ScriptProcessor → every 4096-sample block goes over the
+// /ws/audio WebSocket at 22050 Hz; the substrate hears the continuous stream.
 
 const micState = {
   stream: null, ctx: null, analyser: null, source: null,
   proc: null, vuId: null, running: false,
-  voiceMemoryCounter: 0,  // store phase snapshot каждые N POST cycles
 };
 
 async function startMic() {
@@ -79,18 +67,13 @@ async function startMic() {
     micState.source = micState.ctx.createMediaStreamSource(micState.stream);
     micState.analyser = micState.ctx.createAnalyser();
     // 4096 samples ≈ 90ms at 44.1k — enough для 2+ cycles at 80 Hz F0.
-    // Bigger window required для autocorrelation pitch detection на low
-    // male voices (was 1024 = 23ms, missed everything below ~250 Hz).
     micState.analyser.fftSize = 4096;
     micState.source.connect(micState.analyser);
-    // Analyser only. Mic feeds substrate via /api/sensor/audio POST loop;
-    // playback paths: 🔁 (loopback diagnostic), 🪞 (wave-echo P1 replay),
-    // both использовать stored audio clips, не real-time pass-through.
+    // Analyser only (the VU meter) — the mic feeds the substrate over the WebSocket below.
 
     const buffer = new Float32Array(micState.analyser.fftSize);
     const vuEl = document.getElementById('mic-vu');
     if (vuEl) vuEl.removeAttribute('hidden');
-    let inFlight = false;
     // VU meter — fast RMS read at 12Hz keeps indicator responsive
     micState.vuId = setInterval(() => {
       micState.analyser.getFloatTimeDomainData(buffer);
@@ -100,8 +83,7 @@ async function startMic() {
       const dbPct = Math.max(0, Math.min(100, (Math.log10(rms + 1e-6) + 3) * 50));
       if (vuEl) vuEl.style.setProperty('--vu', dbPct.toFixed(1) + '%');
     }, 80);
-    // WebSocket — continuous mic stream. Replaces 600ms POST loop с persistent
-    // connection. ~10Hz sample push (every 100ms) → substrate hears spectral
+    // WebSocket — continuous mic stream: ~5 blocks/s → substrate hears spectral
     // evolution real-time, не chunked-and-aggregated snapshots.
     try {
       const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -182,18 +164,7 @@ async function toggleMic() {
 const micBtn = document.getElementById('mic-toggle');
 if (micBtn) micBtn.addEventListener('click', toggleMic);
 
-// ── «Глаз субстрата» popup — streaming vision: object outline + label ──
-//
-// 👁 opens a floating window: live camera with the SEGMENTED object outlined
-// (the substrate draws what it separated by motion), the scene>object>parts
-// hierarchy live, and room for visual thinking. getUserMedia → 128×96 → POST
-// /api/sensor/video каждые ~180ms; the bbox + tree come back per frame.
-
-const camState = { stream: null, video: null, loopId: null, running: false, inFlight: false, bbox: null, sim: null, simRAF: null };
-const CAM_ROLE_COL = {
-  container: ['#163a30', '#5DCAA5'], centre: ['#15314f', '#85B7EB'], periphery: ['#2a2a30', '#b4b2a9'],
-};
-
+// ── Глаз — вид на то, что видит субстрат (POV хоста) ─────────────────────
 
 // Признак пары — единственное место, где о нём говорят пользователю. Молчать нельзя: одноглазый
 // вход отключает дальность и сведение, ничем этого не показывая.
@@ -205,196 +176,9 @@ function showPairState(paired) {
   el.style.color = paired ? '#7fb89a' : '#d08a6a';
 }
 
-function drawPreview() {
-  const prev = document.getElementById('cam-preview');
-  const video = camState.video;
-  if (!prev || !video || !(video.videoWidth || video.width)) return;   // <video> or a <canvas> (sim)
-  const ctx = prev.getContext('2d');
-  ctx.drawImage(video, 0, 0, prev.width, prev.height);
-  // mirror a plain copy into the small chat peek + reveal it — so you can talk to the substrate about
-  // what it sees while it drives, without opening the full «Вождение» tab
-  const peek = document.getElementById('cam-peek');
-  if (peek) peek.getContext('2d').drawImage(video, 0, 0, peek.width, peek.height);
-  const peekWrap = document.getElementById('chat-vision-peek');
-  if (peekWrap && peekWrap.hasAttribute('hidden')) peekWrap.removeAttribute('hidden');
-  const dep = camState.depth;
-  if (dep && dep.cells) {                                    // DEPTH heatmap (stereo) — near = warm, far = cool, faint
-    const dw = prev.width / dep.w, dh = prev.height / dep.h;
-    for (let i = 0; i < dep.cells.length; i++) {
-      const v = dep.cells[i] / 255;                          // 0 far → 1 near
-      ctx.fillStyle = 'rgba(' + ((230 * v) | 0) + ',' + ((70 * (1 - v)) | 0) + ',' + ((230 * (1 - v)) | 0) + ',0.20)';
-      const cx = i % dep.w, cy = (i / dep.w) | 0;
-      ctx.fillRect(cx * dw, cy * dh, dw + 0.6, dh + 0.6);
-    }
-  }
-  const m = camState.mask;
-  if (m && m.cells) {                                        // peripheral MOVEMENT — seen, drawn dim (not focus)
-    const cw = prev.width / m.w, ch = prev.height / m.h;
-    ctx.fillStyle = 'rgba(150,152,160,0.09)';
-    for (let i = 0; i < m.cells.length; i++) {
-      if (!m.cells[i]) continue;
-      const cx = i % m.w, cy = (i / m.w) | 0;
-      ctx.fillRect(cx * cw, cy * ch, cw + 0.6, ch + 0.6);
-    }
-    ctx.strokeStyle = '#8a8c95'; ctx.lineWidth = 1.5; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    ctx.beginPath();
-    for (let i = 0; i < m.cells.length; i++) {
-      const v = m.cells[i]; if (!v) continue;
-      const cx = i % m.w, cy = (i / m.w) | 0, x = cx * cw, y = cy * ch;
-      const up = cy > 0 ? m.cells[i - m.w] : 0, dn = cy < m.h - 1 ? m.cells[i + m.w] : 0;
-      const lf = cx > 0 ? m.cells[i - 1] : 0, rt = cx < m.w - 1 ? m.cells[i + 1] : 0;
-      if (up !== v) { ctx.moveTo(x, y); ctx.lineTo(x + cw, y); }
-      if (dn !== v) { ctx.moveTo(x, y + ch); ctx.lineTo(x + cw, y + ch); }
-      if (lf !== v) { ctx.moveTo(x, y); ctx.lineTo(x, y + ch); }
-      if (rt !== v) { ctx.moveTo(x + cw, y); ctx.lineTo(x + cw, y + ch); }
-    }
-    ctx.stroke();
-  }
-  const fov = camState.fovea;
-  if (fov) {                                                 // the FOVEA — a round, bright high-acuity focus
-    const r = fov.r * Math.min(prev.width, prev.height);
-    const X = fov.cx * prev.width, Y = fov.cy * prev.height;
-    ctx.beginPath(); ctx.arc(X, Y, r, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(70,224,138,0.10)'; ctx.fill();
-    ctx.strokeStyle = '#46e08a'; ctx.lineWidth = 2.5; ctx.stroke();
-  } else if (camState.bbox) {
-    const [x, y, w, h] = camState.bbox;
-    ctx.strokeStyle = '#46e08a'; ctx.lineWidth = 2;
-    ctx.strokeRect(x * prev.width, y * prev.height, w * prev.width, h * prev.height);
-  }
-  if (camState.bbox) {                                       // label at the object's top
-    const [x, y] = camState.bbox;
-    ctx.fillStyle = '#46e08a'; ctx.font = '12px sans-serif';
-    const ly = y * prev.height - 4;
-    ctx.fillText(camState.label || 'объект', x * prev.width + 3, ly > 11 ? ly : 12);
-  }
-}
-
-function _runStreamLoop() {
-  if (typeof srvState !== 'undefined' && srvState.on) stopServerDrive();   // one source: local stream replaces the server loop
-  const cap = document.getElementById('cam-capture');
-  const W = 256, H = 144;                                  // 16:9 capture — acuity/latency balance (160×90 was too coarse, 320×180 too heavy)
-  cap.width = W; cap.height = H;
-  const cctx = cap.getContext('2d', { willReadFrequently: true });
-  const status = document.getElementById('cam-status');
-  camState.loopId = setInterval(async () => {
-    const video = camState.video;
-    if (!camState.running || !video || !(video.videoWidth || video.width)) return;   // <video> or sim <canvas>
-    drawPreview();                                          // live frame (camera or video file) + outline
-    if (camState.inFlight) return;
-    cctx.drawImage(video, 0, 0, W, H);
-    const data = cctx.getImageData(0, 0, W, H).data;
-    const pixels = new Array(W * H * 3);
-    for (let i = 0, j = 0; i < data.length; i += 4) {
-      pixels[j++] = data[i]; pixels[j++] = data[i + 1]; pixels[j++] = data[i + 2];
-    }
-    const sim = camState.sim;
-    camState.inFlight = true;
-    const focus = camState.pendingFocus; camState.pendingFocus = null;   // a click → focus once, backend then follows
-    // CRASH delivery — read the LATCHED hits (sim latches ranRed/hitOncoming, which live one ~16ms physics
-    // step, until we actually send a frame), so the toll reaches the substrate 100%, not the ~2% lottery of
-    // sampling the instantaneous flags (audit 2026-07-02). Impact speed comes from the latch (speed AT hit).
-    const hitLatch = sim ? (sim.state.hitLatch || 0) : 0;
-    const crashKinds = sim ? (hitLatch | (sim.state.offroad ? 1 : 0)) : 0;   // 1 off-road · 2 red · 4 oncoming
-    const simCrashed = !!crashKinds;
-    const simCrashSpeed = simCrashed ? Math.max(sim.state.hitLatchSpeed || 0, sim.state.speed) : 0;
-    if (sim) { sim.state.hitLatch = 0; sim.state.hitLatchSpeed = 0; }
-    // dt — REAL seconds since the previous SENT frame (the server has no clock for our cadence: features
-    // like looming/zoom/gaze-trend are per-interval diffs, and the interval varies with server load).
-    const nowTs = performance.now();
-    const frameDt = camState._lastSentTs ? Math.min(2.0, (nowTs - camState._lastSentTs) / 1000) : 0.18;
-    camState._lastSentTs = nowTs;
-    try {
-      const r = await fetch('/api/sensor/video', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pixels, width: W, height: H, channels: 3, dt: +frameDt.toFixed(3), focus: focus || undefined, crashed: simCrashed || undefined, crash_speed: simCrashed ? simCrashSpeed : undefined, crash_kinds: simCrashed ? crashKinds : undefined, show_objects: (camState.showObjects === false) ? false : undefined }),
-      });
-      const res = await r.json();
-      if (res.ok) {
-        camState.bbox = res.object_bbox || null;
-        camState.mask = res.object_mask || null;
-        camState.fovea = res.object_fovea || null;       // the round high-acuity focus (saliency gaze)
-        camState.depth = res.depth || null;              // stereo depth heatmap (near warm / far cool)
-        // ⊗⊗ ПАРА ИЛИ ОДИН ГЛАЗ — СКАЗАНО ВСЛУХ. Вход глаза есть ДВА кадра; без правого умирают
-        //    ровно два чтения — дальность (nan) и сведение (ноль), — а личность, слот, заметность
-        //    и цвет продолжают работать. Именно поэтому одноглазый вход и опасен: он не выглядит
-        //    сломанным. Признак берётся у ГЛАЗА (`paired`), а не у того, кто передал кадры.
-        // ⚠ ТОНКИЙ ТИК НЕ СМОТРЕЛ, значит свежего факта о паре у него НЕТ — и `paired` в следе
-        //    отсутствует. Сказать «один глаз» здесь было бы враньём, а не осторожностью: показ
-        //    обновляется только тогда, когда глаз действительно посмотрел.
-        if (res.paired !== undefined) { camState.paired = !!res.paired; showPairState(camState.paired); }
-        if (camState.motorMode && camState.sim && res.motor) {   // MOTOR — the substrate takes the wheel
-          camState.sim.state.autopilot = true;
-          camState.sim.state.extSteer = res.motor.steer;
-          camState.sim.state.extThrottle = res.motor.throttle;
-        }
-        if (res.motor) {                                       // MOTOR gauges — руль (влево/вправо) + газ/тормоз
-          // The STEER gauge shows the WHEEL ANGLE the car actually holds (sim physics), NOT the substrate's raw
-          // FORCE command (res.motor.steer). Under force-control the two DIVERGE — force can push left while the
-          // wheels are still turned right (a counter-steer to settle), so a force-fed gauge read «влево» while the
-          // car turned right (Igor: «отображение поворота рассинхронено»). The wheel angle matches view/heading.
-          const s = (camState.sim && typeof camState.sim.state.wheel === 'number') ? camState.sim.state.wheel : res.motor.steer;
-          _updateMotorGauges(s, res.motor.throttle, camState.sim ? (camState.sim.state.speed || 0) : null);
-        }
-        // ⊗ Дерево контейнеров снято (Igor 08-01: «иерархия как будто вообще не работает и лишний
-        // функционал»). Подпись на фовее — единственное, что отсюда бралось, — приходит своим полем.
-        camState.label = res.object_label || null;
-        if (camState.showRecall === false) { /* «строить образ» off — leave the «выключено» placeholder, no swap */ }
-        const predEl = document.getElementById('cam-predict');   // active inference — «воображаю дальше: X»
-        if (predEl) predEl.innerHTML = res.predicted_next        // empty until view-transitions are learned
-          ? '<span style="color:#6f6f78;">воображаю дальше:</span> <span style="color:#85B7EB;">' + res.predicted_next + '</span>'
-          : '';
-        if (status) {
-          // ⊗ «объектов: N» и «близко впереди» сняты 08-27: очертания читались из масок Ψ (их было
-          //   ноль на каждом кадре), а близость была скаляром без бита. Осталось то, что мерено.
-          status.textContent = (camState.source || '') +
-            (res.object_new ? 'новый объект' : '');
-        }
-      }
-    } catch (e) {
-      if (status) status.textContent = 'ошибка: ' + e.message;
-    } finally {
-      camState.inFlight = false;
-    }
-  }, 180);
-}
-
-async function startCamera() {
-  const status = document.getElementById('cam-status');
-  const btn = document.getElementById('cam-toggle');
-  try {
-    if (!navigator.mediaDevices?.getUserMedia) throw new Error('getUserMedia не поддерживается');
-    camState.stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 360 } });
-    const video = camState.video = document.getElementById('cam-video');
-    video.srcObject = camState.stream; video.removeAttribute('src'); video.loop = false;
-    await video.play().catch(() => {});
-    camState.running = true; camState.source = '';
-    if (btn) btn.textContent = 'выключить камеру';
-    if (status) status.textContent = 'камера активна';
-    _runStreamLoop();
-  } catch (e) {
-    if (status) status.textContent = 'нет доступа: ' + e.message;
-  }
-}
-
-async function startVideoFile(file) {
-  if (camState.running) stopCamera();
-  const status = document.getElementById('cam-status');
-  const video = camState.video = document.getElementById('cam-video');
-  video.srcObject = null;
-  if (camState._url) URL.revokeObjectURL(camState._url);
-  camState._url = URL.createObjectURL(file);
-  video.src = camState._url; video.loop = true; video.muted = true;
-  await video.play().catch(() => {});
-  camState.running = true; camState.source = '🎞 ';
-  if (status) status.textContent = 'видео: ' + file.name;
-  _runStreamLoop();
-}
-
-// MOTOR gauges — one renderer for both loops (browser stream + server-drive viewer): wheel angle,
-// throttle/brake bar, speed. `wheel` is the held wheel ANGLE (not the raw force command — see the
-// stream-loop comment), `speed` null hides the bar.
-function _updateMotorGauges(wheel, throttle, speed) {
+// MOTOR gauges — the server-drive viewer's renderer: wheel angle, throttle/brake bar, speed.
+// `wheel` is the held wheel ANGLE (not the raw force command), `speed` null hides the bar.
+function _updateMotorGauges(wheel, throttle) {
   const cm = document.getElementById('cam-motor'); if (cm) cm.style.display = 'block';
   const ms = document.getElementById('mot-steer'); if (ms) ms.style.left = 'calc(' + (50 + Math.max(-1, Math.min(1, wheel)) * 46) + '% - 1.5px)';
   const stx = document.getElementById('mot-steer-txt'); if (stx) stx.textContent = Math.abs(wheel) < 0.05 ? 'прямо' : (wheel < 0 ? 'влево ' : 'вправо ') + Math.abs(wheel).toFixed(2);
@@ -408,21 +192,13 @@ function _updateMotorGauges(wheel, throttle, speed) {
     mt.style.background = throttle < 0 ? '#e07a7a' : '#85B7EB';
   }
   const ttx = document.getElementById('mot-throttle-txt'); if (ttx) ttx.textContent = throttle < -0.02 ? 'тормоз ' + Math.abs(throttle).toFixed(2) : throttle > 0.02 ? 'газ ' + throttle.toFixed(2) : '—';
-  const msp = document.getElementById('mot-speed'); if (msp) msp.style.width = (speed == null ? 0 : Math.min(100, speed * 90)) + '%';
-  const sptx = document.getElementById('mot-speed-txt'); if (sptx) sptx.textContent = speed == null ? '—' : Math.round(speed * 100) + ' км/ч';
 }
 
-// Live drive telemetry under the map: lap clock (running) / last / best, and the per-lap incident tallies
-// (collisions + red-light runs, reset each lap in sim.step). mm:ss.ss, or ss.ssс under a minute.
-
 // ── SERVER drive — the world↔substrate loop lives in the SERVER process (process/drive_runner);
-// the browser is a VIEWER: poll /api/sim/drive/state ~4Гц, draw the POV png + fovea ring, feed the
-// gauges. No frames cross HTTP in the control loop — the audit measured that transport stole ~390ms
-// of every 503ms browser-driven frame.
-// ⊗ БРАУЗЕРНОГО БЛИЗНЕЦА БОЛЬШЕ НЕТ. Он кормил МОНО-кадры и вёлся человеком с клавиатуры — то есть
-//   не проходил ни контракт пары, ни «субстрат едет сам», — а рисованная им трасса уезжала на
-//   сервер доводом, которого сервер не читает. Водит всегда субстрат.
-const srvState = { on: false, pollId: null, fovea: null };
+// the browser is a VIEWER: poll /api/sim/drive/state ~2Гц, draw the POV jpeg, feed the gauges.
+// No frames cross HTTP in the control loop — the audit measured that transport stole ~390ms
+// of every 503ms browser-driven frame. Водит всегда субстрат.
+const srvState = { on: false, pollId: null, say: '' };
 // The drive VIEW is a viewer's cost: 30fps POV + field + state polling. Pull frames ONLY while the
 // user is actually looking at the «Действия» tab (and the page is visible) — off-tab it idles, so a
 // server-side session (esp. the substrate's own autonomous ride) never floods the browser in the
@@ -435,9 +211,8 @@ function driveTabActive() {
           && (typeof currentAct === 'undefined' || currentAct === 'eye')     // на чужом действии не тянем
           && document.visibilityState === 'visible');
 }
-// Связанные данные — каждый data-bar (вождение · зрение) показывает ОДИН вид за раз в своей панели;
-// клик по активному чипу закрывает. Выбор переживает перезагрузку. activeView[bar] = текущий вид;
-// поллеры поля/чтения гейтятся им. Один механизм для обоих баров (per-panel).
+// Связанные данные — data-bar показывает ОДИН вид за раз в своей панели; клик по активному чипу
+// закрывает. Выбор переживает перезагрузку. activeView[bar] = текущий вид; поллер поля гейтится им.
 const activeView = {};
 function _setView(bar, name) {
   const key = bar.dataset.bar;
@@ -454,15 +229,8 @@ document.querySelectorAll('.data-bar').forEach((bar) => {
   activeView[bar.dataset.bar] = v;
   if (v) _setView(bar, v);
 });
-// helpers the drive loop uses to know which drive-view is open + open the field on «поехать»
-function selectDriveView(name) {
-  const bar = document.querySelector('.data-bar[data-bar="drive"]');
-  if (bar) _setView(bar, name);
-}
-Object.defineProperty(window, 'driveView', { get: () => activeView.drive || '' });
 async function startServerDrive(opts) {
   opts = opts || {};
-  if (camState.running) stopCamera();                      // both would feed the SAME VideoStream
   // ⊗⊗ ГОРОД И «2 ГЛАЗА» СНЯТЫ С РУЧЕК. Второй глаз — не настройка: вход глаза ЕСТЬ пара, и
   //    галочка, гасящая правый кадр, есть выключатель у ОРГАНА — она молча убивала дальность
   //    и сведение. Город же был настройкой МИРА, а не режимом субстрата.
@@ -489,19 +257,11 @@ async function startServerDrive(opts) {
 function attachServerDriveView() {
   if (srvState.on) return;
   srvState.on = true;
-  // ⊗ ВИД «ПОЛЕ» СНЯТ 08-30 ВМЕСТЕ СО СВОИМ ОРГАНОМ, И ОН СТОЯЛ ЗДЕСЬ УМОЛЧАНИЕМ. Поле
-  //   доступности снесено 08-27; `_last_field` с тех пор имеет ноль писателей (перепись 08-29),
-  //   значит маршрут отдавал 404 ВСЕГДА — и «едет → открой как понимает» открывало пустую коробку.
-  if (!driveView) selectDriveView('map');                    // едет → открой карту трассы
-  // the track map needs the local twin-sim renderer; a tab that ATTACHES (auto-start / другая вкладка /
-  // API) never ran the START path that builds it, so the map sat blank. Build it here too (built-in
-  // circuit — the attaching tab doesn't know the drawn track, но кольцо + точка честны).
-  // POV = JPEG frames pulled by FETCH → blob → objectURL (fovea baked in). Why not <img src> directly: the
-  // browser gives image loads LOW priority and starves them when the connection pool is saturated (the app's
-  // SSE + thinking-stream + pollers hold the 6 HTTP/1.1 sockets), so an <img src=frame.jpg> just hangs — even
-  // a static asset does. fetch() is high-priority and gets through; the blob loads into the <img> instantly
-  // (in-memory, no socket). A chained loop self-paces to the encode rate (~10fps) with no overlap.
-  const prev = document.getElementById('cam-preview'); if (prev) prev.style.display = 'none';
+  // POV = JPEG frames pulled by FETCH → blob → objectURL. Why not <img src> directly: the browser gives
+  // image loads LOW priority and starves them when the connection pool is saturated (the app's SSE +
+  // pollers hold the 6 HTTP/1.1 sockets), so an <img src=frame.jpg> just hangs — even a static asset
+  // does. fetch() is high-priority and gets through; the blob loads into the <img> instantly (in-memory,
+  // no socket). A chained loop self-paces to the encode rate with no overlap.
   const strm = document.getElementById('drive-stream');
   if (strm) {
     strm.style.display = 'block';
@@ -543,27 +303,25 @@ function attachServerDriveView() {
       if (fld.src && fld.src.startsWith('blob:')) { URL.revokeObjectURL(fld.src); fld.src = ''; }
     })();
   }
-  // the poll now carries ONLY gauges/map/telemetry (pov=0 → light) at a comfortable 4Hz.
+  // the poll carries ONLY the gauges at a comfortable 2Hz (the picture comes over its own stream).
   // ⊗⊗ `status` НЕ БЫЛО В ЭТОЙ ОБЛАСТИ ВИДИМОСТИ, И `catch` ЭТО ГЛОТАЛ. Опрос живёт в
   //    `attachServerDriveView`, а элемент состояния брался в `startServerDrive` — на каждом тике
   //    тело падало `ReferenceError`, глушитель молчал, и подпись навсегда застывала на «запускаю…».
   //    Прогон при этом шёл исправно, поэтому со стороны выглядело как «просто не обновляется».
   const status = document.getElementById('cam-status');
   srvState.pollId = setInterval(async () => {
-    if (!driveTabActive()) return;                         // off-tab → skip the gauge/map poll too
+    if (!driveTabActive()) return;                         // off-tab → skip the gauge poll too
     try {
-      const res = await (await fetch('/api/sim/drive/state?pov=0')).json();
+      const res = await (await fetch('/api/sim/drive/state')).json();
       if (!res.ok) return;
-      // ⊙ ПАРА ПОКАЗЫВАЕТСЯ И ПРИ СЕРВЕРНОМ ИСТОЧНИКЕ. Прежде признак обновлялся только на
-      //   браузерном пути камеры, поэтому у симулятора, записи и стереокамеры поле молчало —
-      //   а это ровно те источники, ради которых контракт и заводился.
+      // ⊙ ПАРА ПОКАЗЫВАЕТСЯ ПРИ СЕРВЕРНОМ ИСТОЧНИКЕ — у симулятора, записи и стереокамеры,
+      //   то есть ровно у тех источников, ради которых контракт и заводился.
       if (res.paired !== undefined && res.paired !== null) showPairState(!!res.paired);
       if (status) status.textContent = (srvState.say || '🏎 субстрат едет') + ' · ' +
         (res.world_fps ? 'мир ' + Math.round(res.world_fps) + 'fps · решения ' : '') +
         (res.wall_hz || 0) + ' Гц · тик ' + Math.round(res.proc_ms || 0) + 'ms' +
         (res.error ? ' · ошибка: ' + res.error : (res.running ? '' : ' · завершён'));
-      const t = res.telemetry || {};
-      if (res.motor) _updateMotorGauges(typeof t.wheel === 'number' ? t.wheel : res.motor.steer, res.motor.throttle, t.speed);
+      if (res.motor) _updateMotorGauges(res.motor.steer, res.motor.throttle);
     } catch (e) { /* keep polling */ }
   }, 500);
 }
@@ -574,114 +332,19 @@ async function stopServerDrive() {
   const status = document.getElementById('cam-status'); if (status) status.textContent = 'остановлено';
   const cm = document.getElementById('cam-motor'); if (cm) cm.style.display = 'none';
   const strm = document.getElementById('drive-stream'); if (strm) { strm.style.display = 'none'; }   // the fetch loop exits on srvState.on=false + revokes its blob
-  const prev = document.getElementById('cam-preview');
-  if (prev) { prev.style.display = ''; try { prev.getContext('2d').clearRect(0, 0, prev.width, prev.height); } catch (e) { /* ignore */ } }
 }
 
 // AUTO-ATTACH: a session the USER started elsewhere (API, a probe, an earlier tab) keeps running
 // server-side — the tab hooks its view up on sight instead of sitting empty. Gated to the «Действия»
-// tab being open (no background polling), and it SKIPS the substrate's own autonomous ride (`res.
-// autonomous`): that private joyride shouldn't seize the browser at 30fps behind an unrelated panel.
+// tab being open (no background polling).
 setInterval(async () => {
   if (srvState.on || !driveTabActive()) return;
   try {
-    const res = await (await fetch('/api/sim/drive/state?pov=0')).json();
-    if (res && res.ok && res.running && !res.autonomous) attachServerDriveView();
+    const res = await (await fetch('/api/sim/drive/state')).json();
+    if (res && res.ok && res.running) attachServerDriveView();
   } catch (e) { /* server quiet */ }
 }, 3000);
 
-// CHAT PEEK of the substrate's OWN ride — «уехал кататься» surfaces on the chat page at a GENTLE ~3fps
-// into the small peek canvas, so you can see it drove off and ask what it sees, WITHOUT the 30fps flood
-// the «Действия» tab now avoids. Only on the assistant tab + visible, and only when a webcam isn't
-// already using the peek (drawPreview owns it then). The light state probe wakes to ~3fps frames only
-// while an autonomous ride actually runs; «во весь экран» opts into the full view (below).
-(() => {
-  const peekWrap = document.getElementById('chat-vision-peek');
-  const peek = document.getElementById('cam-peek');
-  const meta = document.getElementById('cam-peek-meta');
-  if (!peekWrap || !peek) return;
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  let mine = false;                                          // is the peek showing OUR ride-frame now?
-  const chatIdle = () => (typeof currentTab !== 'undefined' && currentTab === 'assistant'
-                          && document.visibilityState === 'visible'
-                          && !(typeof camState !== 'undefined' && camState.running));
-  (async () => {
-    while (true) {
-      if (!chatIdle()) {                                     // off-chat / webcam owns the peek → yield
-        if (mine) { peekWrap.setAttribute('hidden', ''); mine = false; }
-        await sleep(1500); continue;
-      }
-      let riding = false;
-      try {
-        const st = await (await fetch('/api/sim/drive/state?pov=0')).json();
-        if (st && st.ok && st.running && st.autonomous) {    // ONLY the private ride (a user drive lives on the tab)
-          const r = await fetch('/api/sim/drive/frame.jpg?t=' + Date.now());
-          if (r.ok) {
-            const bmp = await createImageBitmap(await r.blob());
-            peek.getContext('2d').drawImage(bmp, 0, 0, peek.width, peek.height);
-            if (bmp.close) bmp.close();
-            if (peekWrap.hasAttribute('hidden')) peekWrap.removeAttribute('hidden');
-            if (meta) meta.textContent = 'уехал кататься сам — спроси, что видит';
-            mine = true; riding = true;
-          }
-        }
-      } catch (e) { /* server quiet */ }
-      if (!riding && mine) { peekWrap.setAttribute('hidden', ''); mine = false; }
-      await sleep(riding ? 320 : 2600);                      // ~3fps riding · slow probe otherwise
-    }
-  })();
-})();
-
-function stopCamera() {
-  camState.running = false; camState.bbox = null; camState.source = '';
-  const peekWrap = document.getElementById('chat-vision-peek');
-  if (peekWrap) peekWrap.setAttribute('hidden', '');           // hide the chat peek when the stream stops
-  if (camState.simRAF) { cancelAnimationFrame(camState.simRAF); camState.simRAF = null; }
-  if (camState.sim) {                                       // stop the drive simulator + its key handlers
-    document.removeEventListener('keydown', camState.sim.key);
-    document.removeEventListener('keyup', camState.sim.key);
-    camState.sim = null; camState.video = null;
-  }
-  if (camState.loopId) { clearInterval(camState.loopId); camState.loopId = null; }
-  if (camState.stream) { camState.stream.getTracks().forEach((t) => t.stop()); camState.stream = null; }
-  const video = document.getElementById('cam-video');
-  if (video) { try { video.pause(); } catch (e) { /* ignore */ } video.removeAttribute('src'); video.srcObject = null; video.loop = false; }
-  if (camState._url) { URL.revokeObjectURL(camState._url); camState._url = null; }
-  const btn = document.getElementById('cam-toggle');
-  if (btn) btn.textContent = 'включить камеру';
-  const status = document.getElementById('cam-status');
-  if (status) status.textContent = 'выключена';
-  const prev = document.getElementById('cam-preview');    // idle → clear «что видит» (no live input)
-  if (prev) { try { prev.getContext('2d').clearRect(0, 0, prev.width, prev.height); } catch (e) { /* ignore */ } }
-  camState.mask = null; camState.fovea = null; camState.bbox = null; camState.depth = null;
-  const _cm = document.getElementById('cam-motor'); if (_cm) _cm.style.display = 'none';   // hide the motor gauges
-  const pred = document.getElementById('cam-predict');    // clear «воображаю дальше» (no live stream)
-  if (pred) pred.innerHTML = '';
-}
-
-function openVision() {                                      // the 👁 button opens «Действия» → зрение (камера/видео)
-  if (typeof selectTab === 'function') selectTab('drive');
-  if (typeof selectAct === 'function') selectAct('vision');
-}
-function closeVision() {                                     // kept for callers; there is no modal to hide now
-  stopCamera();
-}
-
-const peekOpenBtn = document.getElementById('cam-peek-open');
-if (peekOpenBtn) peekOpenBtn.addEventListener('click', async () => {
-  if (typeof selectTab === 'function') selectTab('drive');
-  if (typeof selectAct === 'function') selectAct('drive');
-  // «во весь экран» = explicit opt-in to watch the ride full-rate on the tab. The auto-attach SKIPS the
-  // private ride, so attach it by hand here (a user-started drive the tab attaches on its own anyway).
-  try {
-    if (typeof srvState !== 'undefined' && !srvState.on) {
-      const s = await (await fetch('/api/sim/drive/state?pov=0')).json();
-      if (s && s.ok && s.running && typeof attachServerDriveView === 'function') attachServerDriveView();
-    }
-  } catch (e) { /* server quiet */ }
-});
-const camToggleBtn = document.getElementById('cam-toggle');
-if (camToggleBtn) camToggleBtn.addEventListener('click', () => { camState.running ? stopCamera() : startCamera(); });
 // ⊙⊙ ИСТОЧНИК ВЫБИРАЕТСЯ ОДНОЙ СТРОКОЙ КНОПОК, И КАЖДАЯ НАЗВАНА ПО ИСТОЧНИКУ, А НЕ ПО ДЕЙСТВИЮ.
 //    Прежде «поехать» скрывало выбор мира (это был MetaDrive), рядом стояли «CARLA» галочкой и
 //    «запись» кнопкой, а камера с видео жили в ДРУГОЙ вкладке — то есть один и тот же вход был
@@ -697,12 +360,11 @@ Object.keys(SOURCES).forEach((id) => {
   b.addEventListener('click', () => startSource(id));
 });
 const srcStopBtn = document.getElementById('src-stop');
-if (srcStopBtn) srcStopBtn.addEventListener('click', () => { stopCamera(); stopServerDrive(); });
+if (srcStopBtn) srcStopBtn.addEventListener('click', () => { stopServerDrive(); });
 
 async function startSource(id) {
   const src = SOURCES[id];
   if (!src) return;
-  if (camState.running) stopCamera();
   if (srvState.on) await stopServerDrive();
   const status = document.getElementById('cam-status');
   if (status) status.textContent = src.say + ' — запускаю…';
@@ -712,34 +374,6 @@ async function startSource(id) {
   });
   srvState.say = src.say;                       // подпись состояния — имя ИСТОЧНИКА, не действия
   await startServerDrive({ body: src.body, say: src.say });
-}
-// depth is the world's own geometry now, fed on every frame — no stereo toggle (the rendered pair was noise).
-// ⊗⊗ ВЫКЛЮЧАТЕЛЬ «ПОКАЗЫВАТЬ ОБЪЕКТЫ» СНЯТ. После сноса мёртвых видов он гейтил ровно ОДНУ вещь —
-//    фовею, то есть КУДА ГЛАЗ СМОТРИТ СЕЙЧАС. Это и есть то, ради чего панель существует, поэтому
-//    ручка выключала единственное, что показывает. Подпись при этом обещала пять видов, четырёх
-//    из которых нет с 08-28. Разбор идёт всегда.
-camState.showObjects = true;
-// «о чём думает» — вид data-bar (selectDriveView)
-const videoFileBtn = document.getElementById('video-file-btn');
-const videoFileInput = document.getElementById('video-file-input');
-if (videoFileBtn && videoFileInput) {
-  videoFileBtn.addEventListener('click', () => videoFileInput.click());
-  videoFileInput.addEventListener('change', (e) => {
-    const f = e.target.files && e.target.files[0];
-    if (f) startVideoFile(f);
-    e.target.value = '';
-  });
-}
-const camPreviewEl = document.getElementById('cam-preview');
-if (camPreviewEl) {
-  camPreviewEl.style.cursor = 'crosshair';
-  camPreviewEl.addEventListener('click', (e) => {           // a SACCADE — «посмотри сюда»: the gaze jumps to
-    const status = document.getElementById('cam-status');   // the click and holds ~8 frames, then saliency resumes
-    if (!status) return;
-    const rect = camPreviewEl.getBoundingClientRect();
-    camState.pendingFocus = [(e.clientX - rect.left) / rect.width, (e.clientY - rect.top) / rect.height];
-    status.textContent = '✦ перевёл взгляд сюда';
-  });
 }
 
 
@@ -790,7 +424,6 @@ async function stopTalk() {
   if (btn) { btn.classList.remove('is-recording'); btn.title = 'Говорить с baddle — нажми и держи, скажи фразу, отпусти'; }
   // Assemble the captured PCM.
   const len = talkState.chunks.reduce((a, c) => a + c.length, 0);
-  talkState.chunks = (() => { const all = talkState.chunks; return all; })();
   if (len < sr * 0.25) { talkState.chunks = []; return; }   // too short — a click, not speech
   const buf = new Float32Array(len);
   let off = 0;
@@ -804,11 +437,8 @@ async function stopTalk() {
     });
     const d = await r.json();
     if (d && d.reply) {
-      _markUserActivity();
       if (typeof loadChatThread === 'function') loadChatThread();
       if (typeof playSubstrateVoice === 'function') playSubstrateVoice(d.reply);
-    } else if (d && d.heard === '') {
-      // Heard a voice but not the words — surface the honest «звук без слов».
     }
   } catch (e) {
     console.error('talk send failed', e);
@@ -826,11 +456,9 @@ if (talkBtn) {
   talkBtn.addEventListener('touchend', (e) => { e.preventDefault(); stopTalk(); }, { passive: false });
 }
 
-// ── SSE event bus — substrate pushes events instead of UI polling ─────
-// Backend emits: wave_event (focus/dissonance/recall), intervention
-// (novelty/converge), spontaneous (z-score memory emission). Frontend
-// subscribers handle each kind via eventBus.on(kind, fn). Auto-reconnects
-// через browser EventSource retry hint от server.
+// ── SSE event bus — the substrate pushes events (thought, listen_reply, chunk_named,
+// heard_familiar_sound, voice_identity, …); subscribers handle each kind via
+// eventBus.on(kind, fn). Auto-reconnects через browser EventSource retry hint от server.
 
 const eventBus = {
   handlers: new Map(),
@@ -861,9 +489,7 @@ const eventBus = {
   },
 };
 eventBus.connect();
-// the substrate's hand, arriving on its own — a chat «напиши X» or an autonomous «хочу записать» self-goal
-// ⚡ prediction errors — WHERE the substrate was surprised (речь / зрение / моторика), how big, by what.
-// The oddball P300-analog, live: a rare/unexpected input spikes; a predicted stream stays quiet.
+
 const memoryClearBtn = document.getElementById('memory-clear');
 if (memoryClearBtn) {
   memoryClearBtn.addEventListener('click', async () => {
@@ -873,8 +499,7 @@ if (memoryClearBtn) {
     });
     const d = await r.json();
     if (d.ok) {
-      // Surface the clear ack briefly в the pending slot — thread auto-
-      // refreshes via state poll и shows the empty timeline.
+      // Surface the clear ack briefly в the pending slot.
       const slot = document.getElementById('response-meta-slot');
       if (slot) slot.textContent = `🗑 очищено ${d.cleared}`;
       if (typeof loadChatThread === 'function') loadChatThread();
@@ -882,49 +507,54 @@ if (memoryClearBtn) {
   });
 }
 
-
-let _lastSpontaneousAt = 0;
-let _lastUserActivityAt = 0;
-
-function _markUserActivity() { _lastUserActivityAt = Date.now(); }
-
-const _chatForm = document.getElementById('chat-form');
-if (_chatForm) _chatForm.addEventListener('submit', _markUserActivity);
-const _chatInput = document.getElementById('chat-input');
-if (_chatInput) _chatInput.addEventListener('input', _markUserActivity);
-
-
-// Heard a familiar sound — the substrate recognised an acoustic pattern it had
-// stored before (Runtime._match_heard_sound, the strict outlier gate). Surface
-// it like a recall: an avatar memory-ghost + the listening line.
+// Услышанное без слов — знакомый звук (process/sound_memory) и чей голос (core/voice_identity) —
+// одной строкой под лентой, там же, где «baddle думает…».
+function _sayHeard(label) {
+  const slot = document.getElementById('response-meta-slot');
+  if (slot) slot.textContent = label;
+}
 eventBus.on('heard_familiar_sound', (evt) => {
-  const sim = (evt && typeof evt.similarity === 'number')
-    ? Math.round(evt.similarity * 100) : null;
-  const label = sim != null ? `🔊 знакомый звук · ${sim}%` : '🔊 знакомый звук';
+  const sim = (evt && typeof evt.similarity === 'number') ? Math.round(evt.similarity * 100) : null;
+  _sayHeard(sim != null ? `🔊 знакомый звук · ${sim}%` : '🔊 знакомый звук');
 });
-
-// Recognised the SPEAKER by voice — «whose voice is this?» (core/voice_identity).
-// свой = the habitual person's voice, чужой = a stranger. Surface like a familiar
-// sound: an avatar ghost + a listening line. Only fires on свой/чужой (not warm-up).
 eventBus.on('voice_identity', (evt) => {
   if (!evt) return;
   const prox = typeof evt.proximity === 'number' ? Math.round(evt.proximity * 100) : null;
-  let label, line;
-  if (evt.familiar) {
-    label = prox != null ? `🎙 свой голос · ${prox}%` : '🎙 свой голос';
-    line = 'узнаю твой голос…';
-  } else if (evt.stranger) {
-    label = '🎙 незнакомый голос';
-    line = 'чей-то чужой голос…';
-  } else { return; }
+  if (evt.familiar) _sayHeard(prox != null ? `🎙 свой голос · ${prox}%` : '🎙 свой голос');
+  else if (evt.stranger) _sayHeard('🎙 незнакомый голос');
 });
 
 
 const loadLlmBtn = document.getElementById('cfg-load-llm');
 if (loadLlmBtn) loadLlmBtn.addEventListener('click', loadLlmModels);
 
-const loadEmbedBtn = document.getElementById('cfg-load-embed');
-if (loadEmbedBtn) loadEmbedBtn.addEventListener('click', loadEmbedPresets);
+// ── Книга — текст в волновую (/api/book/feed) ─────────────────────────────
+
+async function feedBookText() {
+  const textEl = document.getElementById('book-text');
+  const sourceEl = document.getElementById('book-source');
+  const statusEl = document.getElementById('book-status');
+  const text = (textEl?.value || '').trim();
+  if (!text) { statusEl.textContent = '⚠ empty text'; return; }
+  const source = (sourceEl?.value || '').trim() || 'book';
+  statusEl.textContent = 'ingesting...';
+  try {
+    const r = await fetch('/api/book/feed', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text, source}),
+    });
+    const d = await r.json();
+    if (d.ok) {
+      statusEl.textContent = `✓ ${d.count} фрагментов из «${d.source}»`;
+      textEl.value = '';
+      await refreshState();
+    } else {
+      statusEl.textContent = '⚠ ' + (d.error || 'failed');
+    }
+  } catch (e) {
+    statusEl.textContent = '⚠ ' + e.message;
+  }
+}
 
 const bookFeedBtn = document.getElementById('book-feed-btn');
 if (bookFeedBtn) bookFeedBtn.addEventListener('click', feedBookText);
@@ -979,7 +609,6 @@ function mdToParagraphs(raw) {
 // no textarea middleman. .fb2 = FictionBook XML; .txt = paragraphs split on blank
 // lines. source label = the filename (stem). Progress shown in #book-status.
 async function feedBookFile(file, opts = {}) {
-  const nodeType = opts.nodeType || 'book_text';
   const statusEl = document.getElementById('book-status');
   const sourceEl = document.getElementById('book-source');
   const stem = file.name.replace(/\.[^/.]+$/, '').trim() || 'book';
@@ -1012,7 +641,7 @@ async function feedBookFile(file, opts = {}) {
     try {
       const r = await fetch('/api/book/feed', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({text: chunk, source, max_sentences: 400, node_type: nodeType}),
+        body: JSON.stringify({text: chunk, source, max_sentences: 400}),
       });
       const d = await r.json();
       if (d.ok) total += d.count || 0;
@@ -1037,8 +666,7 @@ if (bookFileBtn && bookFileInput) {
   });
 }
 
-// Self-ingest — feed the substrate its OWN physics docs (.md) as `self_physics`:
-// excluded from analogy tuning-forks (no physics→physics bridging), still in RAG.
+// Self-ingest — feed the substrate its OWN physics docs (.md); the source is prefixed `self:`.
 const selfIngestBtn = document.getElementById('self-ingest-btn');
 const selfIngestInput = document.getElementById('self-ingest-file');
 if (selfIngestBtn && selfIngestInput) {
@@ -1048,24 +676,20 @@ if (selfIngestBtn && selfIngestInput) {
     const statusEl = document.getElementById('book-status');
     for (let i = 0; i < files.length; i++) {
       if (statusEl) statusEl.textContent = `🧠 self-ingest ${i + 1}/${files.length}: ${files[i].name}…`;
-      await feedBookFile(files[i], {nodeType: 'self_physics', sourcePrefix: 'self:'});
+      await feedBookFile(files[i], {sourcePrefix: 'self:'});
     }
     if (statusEl && files.length) statusEl.textContent = `✓ self-ingest: ${files.length} док(ов) прожито как self_physics`;
     selfIngestInput.value = '';  // reset so the same files can be re-loaded
   });
 }
 
-// Background auto-tick lives на server (run.py starts daemon thread).
-// UI просто polls /api/state каждые N ms к refresh display.
-
 // Tab nav wiring
 document.querySelectorAll('.tab').forEach(btn => {
   btn.addEventListener('click', () => selectTab(btn.dataset.tab));
 });
 
-// Tool flyout [+] — collapses the old input-actions row into one popover left
-// of send (chunk 4). The buttons keep their own handlers (by id / data-open-
-// modal); this only toggles the popover's visibility.
+// Tool flyout [+] — one popover left of send. The buttons keep their own handlers
+// (data-open-modal); this only toggles the popover's visibility.
 (() => {
   const btn = document.getElementById('tool-flyout-btn');
   const fly = document.getElementById('tool-flyout');
@@ -1077,9 +701,8 @@ document.querySelectorAll('.tab').forEach(btn => {
     fly.toggleAttribute('hidden', !willOpen);
     btn.classList.toggle('open', willOpen);
   });
-  // Close after picking a modal / breath action (modes-trigger keeps its own dropdown).
-  fly.querySelectorAll('[data-open-modal], #breath-pacer-btn').forEach((b) =>
-    b.addEventListener('click', close));
+  // Close after picking a modal.
+  fly.querySelectorAll('[data-open-modal]').forEach((b) => b.addEventListener('click', close));
   // Close on outside click.
   document.addEventListener('click', (e) => {
     if (fly.hasAttribute('hidden')) return;
@@ -1101,12 +724,11 @@ document.querySelectorAll('[data-settings-open]').forEach(btn => {
       refreshSaveStatus();   // populate the session list fresh on open
     }
     if (id === 'settings-llm-modal') {
-      // Auto-populate the model + embedder dropdowns from the live server so the
-      // user can actually pick one (Igor п3/п4) — they were empty until «Load»
-      // was clicked, so save would send an empty model.
+      // Auto-populate the model dropdown from the live server so the user can actually
+      // pick one (Igor п3/п4) — it was empty until «Load» was clicked, so save would
+      // send an empty model.
       Promise.resolve(loadConfig()).then(() => {
         if (typeof loadLlmModels === 'function') loadLlmModels();
-        if (typeof loadEmbedPresets === 'function') loadEmbedPresets();
       });
       if (typeof refreshLlmStatus === 'function') refreshLlmStatus();
     }
@@ -1119,7 +741,7 @@ document.querySelectorAll('[data-settings-close]').forEach(el => {
   });
 });
 
-// Generic modal open (Igor #1/#2) — кнопки Идея / Загрузить в Assistant.
+// Generic modal open (Igor #1/#2) — кнопка «Загрузить» в Assistant.
 document.querySelectorAll('[data-open-modal]').forEach(btn => {
   btn.addEventListener('click', () => {
     const id = btn.getAttribute('data-open-modal');
@@ -1128,6 +750,3 @@ document.querySelectorAll('[data-open-modal]').forEach(btn => {
     m.removeAttribute('hidden');
   });
 });
-
-// Analogy (камертон) — substrate conveys a concept via the user's OWN
-// well-known nodes (phase-portrait resonance). Degrades to forks-only offline.

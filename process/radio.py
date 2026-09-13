@@ -30,38 +30,12 @@ COCHLEAR_SR = 22050
 STREAM_CHUNK = 512
 
 
-def stream_into_ear(rt, samples, chunk: int = STREAM_CHUNK, on_event=None) -> int:
-    """Play a mono waveform (already at the cochlear sr) into the substrate's ear EXACTLY as the live
-    mic WebSocket does — a continuous run of small chunks through `rt.feed_audio(streaming=True)`. The
-    cochlea hears the spectral evolution in real time; the VAD segments sound events out of the FLOW.
-    Returns how many chunks were fed. `on_event(i)` (optional) is called after each chunk for a probe
-    to tick the substrate / read state between frames, mirroring the per-message live loop."""
-    samples = np.asarray(samples, dtype=np.float32)
-    fed = 0
-    for i in range(0, len(samples), chunk):
-        c = samples[i:i + chunk]
-        if c.size == 0:
-            break
-        try:
-            rt.feed_audio(c, streaming=True)
-        except Exception:
-            swallowed()
-        fed += 1
-        if on_event is not None:
-            try:
-                on_event(fed)
-            except Exception:
-                swallowed()
-    return fed
-
-
 class RadioFeed:
-    """A LIVE radio into the ear — the difference from the mic: it is a clean digital feed the
-    substrate can turn on ITSELF, without a human playing sound aloud in the room. A background
-    thread plays a source into `feed_audio(streaming=True)` at REAL-TIME pace (the cochlea hears
-    natural speed while the tick loop processes), looping the source into a continuous station and
-    ending after a bounded session — start/stop like a drive, so a self-goal can «tune in» when
-    bored + alone and the resolver closes it when the session ends (mirror of the autonomous ride).
+    """A LIVE radio into the ear — the difference from the mic: it is a clean digital feed, no human
+    playing sound aloud in the room. A background thread plays a source into
+    `feed_audio(streaming=True)` at REAL-TIME pace (the cochlea hears natural speed while the tick
+    loop processes), looping the source into a continuous station and ending after a bounded
+    session — start/stop like a drive.
 
     The perception downstream is entirely the existing organ (radio_probe verified it): the VAD
     carves sound EVENTS from the flow, sound_memory remembers + recognises them, a jingle met in a
@@ -77,8 +51,6 @@ class RadioFeed:
         self.label = str(label)
         self.stop_event = threading.Event()
         self.thread: "threading.Thread | None" = None
-        self.chunks_fed = 0
-        self.error: "str | None" = None
 
     @property
     def running(self) -> bool:
@@ -103,37 +75,31 @@ class RadioFeed:
         pos = 0
         t0 = time.perf_counter()
         next_t = t0
-        try:
-            while not self.stop_event.is_set():
-                if self.duration_s is not None and (time.perf_counter() - t0) >= self.duration_s:
-                    break
-                end = pos + self.chunk
-                c = self.samples[pos:end]
-                pos = end
-                if pos >= n:                          # ran off the end
-                    if self.loop:
-                        pos = 0                       # wrap — the station keeps playing
-                    else:
-                        if c.size:
-                            self._feed(c)
-                        break
-                if c.size:
-                    self._feed(c)
-                next_t += dt                          # pace to real time; a slow tick just shifts phase
-                delay = next_t - time.perf_counter()
-                if delay > 0:
-                    self.stop_event.wait(delay)
+        while not self.stop_event.is_set():
+            if self.duration_s is not None and (time.perf_counter() - t0) >= self.duration_s:
+                break
+            end = pos + self.chunk
+            c = self.samples[pos:end]
+            pos = end
+            if pos >= n:                              # ran off the end
+                if self.loop:
+                    pos = 0                           # wrap — the station keeps playing
                 else:
-                    next_t = time.perf_counter()
-        except Exception as e:
-            self.error = f"{type(e).__name__}: {e}"
+                    if c.size:
+                        self._feed(c)
+                    break
+            if c.size:
+                self._feed(c)
+            next_t += dt                              # pace to real time; a slow tick just shifts phase
+            delay = next_t - time.perf_counter()
+            if delay > 0:
+                self.stop_event.wait(delay)
+            else:
+                next_t = time.perf_counter()
 
     def _feed(self, c) -> None:
         try:
             self.rt.feed_audio(c, streaming=True)     # EXACTLY the mic path — perceive + VAD + remember
-            self.rt._last_stream_wall = time.time()   # a live stream = NOT rest (the ride/consolidation
-            #                                           read this; keeps ride↔radio mutually exclusive)
-            self.chunks_fed += 1
         except Exception:
             swallowed()
 

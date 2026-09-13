@@ -5,7 +5,7 @@
 Предложение ложится в гиппокамп своим адресом — суперпозицией его слов — с прожитым моментом.
 Сюрприз входа есть причинная ошибка ядра (`surprise`: что ждало после слова против того, что пришло),
 новизна — доля слов, которых ухо не знало своим голосом. Ответ даёт язык (`llm_gateway`), заземлённый
-тем, что отозвалось в гиппокампе (`wave_walk`, строки резонанса); свой ответ субстрат слышит (ухо
+тем, что отозвалось в гиппокампе (строки резонанса, один проход на круг); свой ответ субстрат слышит (ухо
 учит его слова), но в поле не сажает — язык озвучивает, а не учит (Игорь 07-23).
 ⊗ 09-12: эмбеддер на входе, граф как орган, ожидания-EMA входа сняты.
 """
@@ -15,8 +15,6 @@ import re
 from typing import TYPE_CHECKING
 
 import numpy as np
-
-from utils.swallow import swallowed
 
 if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
@@ -50,7 +48,7 @@ def word_of(key) -> str:
 
 def text_code(rt: "Runtime", text: str):
     """Адрес текста в поле — суперпозиция кодов его слов. Ухо учит незнакомые у рта; ядро не трогается."""
-    sentences, _n = rt.hearing.read(text)
+    sentences = rt.hearing.words(text)
     z = np.zeros(rt.substrate.belief_core.n, dtype=complex)
     n = 0
     for _s, words in sentences:
@@ -164,96 +162,6 @@ def field_theme(rt: "Runtime", k: int = 6) -> list:
     return out[:k]
 
 
-def wave_walk(rt: "Runtime", query_code, n_steps: int = 3, min_similarity: float = 0.20) -> list[dict]:
-    """Припоминание ПОЛЕМ — память как среда, сквозь которую волна релаксирует (07-04; проба 2/2 против
-    1/2 у жадного хода, и цепь несёт происхождение). Запрос сеет поле времени прихода над окном top-M
-    текстовых снимков; цена ребра — контраст РАНГА (по собственному распределению сходств окна); цепь =
-    первые n_steps по приходу, каждый с `via` — через что вспомнилось. Снимки цепи — на суд следующего
-    входа (LTP/LTD диалога)."""
-    from core.phase_memory import circular_similarity
-
-    if query_code is None:
-        return []
-    cursor_phases = np.asarray(query_code, dtype=float) % (2 * np.pi)
-    memory = rt.substrate.phase_memory
-    if len(memory) < 1:
-        return []
-    chain: list[dict] = []
-    chain_snap_refs: list = []
-    now = float(rt.loop.ts)
-    cands: list = []
-    for snap in memory._snapshots:
-        ctx = snap.context or {}
-        text = ctx.get("text")
-        if not text:
-            continue
-        text_str = str(text).strip()
-        if len(text_str) < 3 or is_text_polluted(text_str):
-            continue
-        if str(ctx.get("source", "")) == "voice":
-            continue
-        snap_phases = np.asarray(snap.phases, dtype=float)
-        if snap_phases.shape[0] != cursor_phases.shape[0]:
-            continue
-        sim = float(circular_similarity(cursor_phases, snap_phases))
-        if sim >= min_similarity:
-            cands.append((sim, snap, snap_phases))
-    if cands:
-        cands.sort(key=lambda c: -c[0])
-        window = cands[:48]
-        m = len(window)
-        S = np.zeros((m + 1, m + 1))
-        for i in range(m):
-            S[0, i + 1] = S[i + 1, 0] = window[i][0]
-            for j in range(i + 1, m):
-                S[i + 1, j + 1] = S[j + 1, i + 1] = float(circular_similarity(window[i][2], window[j][2]))
-        pool = np.sort(S[np.triu_indices(m + 1, k=1)])
-        import heapq as _hq
-        INF = 1e18
-        dist = [INF] * (m + 1)
-        prev_node = [-1] * (m + 1)
-        dist[0] = 0.0
-        pq = [(0.0, 0)]
-        while pq:
-            d, u = _hq.heappop(pq)
-            if d > dist[u] + 1e-12:
-                continue
-            for v in range(1, m + 1):
-                if v == u:
-                    continue
-                nd = d + float(1.0 - np.searchsorted(pool, S[u, v], side="left") / len(pool)) + 1e-3
-                if nd < dist[v] - 1e-12:
-                    dist[v] = nd
-                    prev_node[v] = u
-                    _hq.heappush(pq, (nd, v))
-        dup_thr = float(pool[-max(1, len(pool) // 100)])          # клоны сворачиваются: p99 своего окна
-        chosen_ph: list = []
-        for v in sorted(range(1, m + 1), key=lambda v: dist[v]):
-            if len(chain) >= n_steps:
-                break
-            if dist[v] >= INF / 2:
-                continue
-            sim_v, snap, _ph = window[v - 1]
-            if chosen_ph and any(float(circular_similarity(_ph, c)) >= dup_thr for c in chosen_ph):
-                continue
-            chosen_ph.append(_ph)
-            ctx = snap.context or {}
-            via = []
-            cur = prev_node[v]
-            while cur > 0:
-                via.append(str((window[cur - 1][1].context or {}).get("text", ""))[:80])
-                cur = prev_node[cur]
-            chain.append({"text": str(ctx.get("text", "")).strip()[:200],
-                          "phases": [float(p) for p in snap.phases],
-                          "similarity": round(sim_v, 3),
-                          "age_seconds": round(max(0.0, now - snap.ts), 2),
-                          "source": str(ctx.get("source", "")),
-                          "via": list(reversed(via))})
-            chain_snap_refs.append(snap)
-    rt._last_chain_snap_refs = chain_snap_refs
-    return chain
-
-
 def _self_estranged(rt: "Runtime") -> bool:
     """«Не я сейчас» — узнавание себя ниже своей же истории на 2σ → на память не опираться."""
     sr = float(rt.loop._last_self_recognition)
@@ -268,11 +176,12 @@ def _self_estranged(rt: "Runtime") -> bool:
 
 
 def execute(rt: "Runtime", text: str, session_id: str | None = None,
-            prev_session_indices: list[int] | None = None, history_override: list[dict] | None = None,
-            focus_thread: bool = False) -> tuple[str, dict, int, list[str], list[dict]]:
+            prev_session_indices: list[int] | None = None,
+            history_override: list[dict] | None = None) -> tuple[str, dict, int, list[str]]:
     """Круг разговора: вход читается в поле словами (узлы ⊕ рёбра ⊕ гиппокамп, сюрприз → химия); ошибка
-    предсказания прошлого ответа судится кодом входа; своё припоминание волной; рот со своим состоянием и
-    памятью; реплики ложатся в ленту (`_chat_turns`)."""
+    предсказания прошлого ответа судится кодом входа; своё припоминание волной — ОДИН проход, его строки
+    идут и рту, и наружу; рот со своим состоянием и памятью; реплики ложатся в ленту (`_chat_turns`).
+    Возвращает (ответ, снимок состояния, id узла ответа, строки резонанса)."""
     from process.chat_session import record_session_turn, session_history
     rt._mark_user_activity()
     read_into_field(rt, text, source="user_message")
@@ -281,23 +190,12 @@ def execute(rt: "Runtime", text: str, session_id: str | None = None,
     sess_history = (history_override if history_override is not None
                     else session_history(rt, session_id, prev_session_indices))
     lines: list[str] = []
-    items: list[dict] = []
     if query is not None:
-        from process.llm_gateway import _wave_resonance_lines, wave_resonance_lines_with_phases
-        try:
-            lines = _wave_resonance_lines(query, rt, rt.substrate, top_k=3)
-            items = wave_resonance_lines_with_phases(query, rt, rt.substrate, top_k=3)
-        except Exception:
-            lines, items = [], []
-        try:
-            wave_walk(rt, query, n_steps=3)
-        except Exception:
-            swallowed()
+        from process.llm_gateway import _wave_resonance_lines
+        lines = _wave_resonance_lines(query, rt, rt.substrate, top_k=3)
     rt._last_self_estranged = _self_estranged(rt)
-    kw = dict(runtime=rt, lang="ru", history=sess_history, query_code=query)
-    if focus_thread:
-        kw["suppress_wave"] = True
-    u_idx, r_idx, response = rt.llm_gateway.chat_and_record(text, rt.substrate, rt.loop.state, **kw)
+    u_idx, r_idx, response = rt.llm_gateway.chat_and_record(
+        text, rt.substrate, rt.loop.state, runtime=rt, history=sess_history, query_code=query, wave_lines=lines)
     record_session_turn(rt, session_id, u_idx, r_idx)
     rt._track_response_for_dialog_rpe(response or "", rt._last_chain_snap_refs)
-    return (response, rt.state_snapshot(), r_idx, lines, items)
+    return (response, rt.state_snapshot(), r_idx, lines)

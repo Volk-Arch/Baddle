@@ -38,7 +38,6 @@ except Exception:
 
 import numpy as np
 
-from core.appraisal import precision_weighted_surprise
 from core.main_loop import MainLoop
 from core.projections import posterior_confidence, q_factor
 from core.soul import Substrate
@@ -149,59 +148,7 @@ def main() -> None:
 
     checks += [d1, d2, d3, d4, d5, d6]
 
-    # ===================== AUTISM (candidate) =====================
-    print("\n=== AUTISM (candidate) — inflexible precision (Q-lock) ===")
-    # The substrate's Q-factor = precision × body-coherence (core.projections.q_factor).
-    # High Q → trusts the sharp local «thread» predictor; low Q → falls back on the broad
-    # «weather» predictor. precision_weighted_surprise(global, context, focus) blends them.
-
-    # --- mechanism (function level): focus hand-set ---
-    # A1 — surprise-intolerance: an OFF-THREAD input (low context-prox) jolts a
-    # high-focus substrate far more than a flexible one.
-    s_hi = precision_weighted_surprise(prox_global=0.3, prox_context=-0.5, focus=0.95)
-    s_lo = precision_weighted_surprise(prox_global=0.3, prox_context=-0.5, focus=0.5)
-    a1 = s_hi > s_lo + 0.1
-    print(f"   A1 off-thread surprise-intolerance: {_ok(a1)}  "
-          f"(focus0.95 surprise={s_hi:.3f} > focus0.5 {s_lo:.3f})")
-
-    # A2 — detail-over-gestalt: locally on-thread but globally novel — the high-focus
-    # substrate follows the local DETAIL (low surprise), unbothered by the gestalt mismatch.
-    g_hi = precision_weighted_surprise(prox_global=-0.5, prox_context=0.8, focus=0.95)
-    g_lo = precision_weighted_surprise(prox_global=-0.5, prox_context=0.8, focus=0.5)
-    a2 = g_hi < g_lo
-    print(f"   A2 detail-over-gestalt:             {_ok(a2)}  "
-          f"(focus0.95 surprise={g_hi:.3f} < focus0.5 {g_lo:.3f})")
-
-    # --- substrate level: focus EMERGES from real state (the q_factor) ---
-    # One substrate with a confident gain-posterior (high precision), read under a LOCKED
-    # (aligned) vs MOBILE (scattered) body-rhythm — SAME precision, only flexibility differs.
-    # The inflexible phenotype = the high-coherence lock.
-    asub = Substrate.fresh(seed=21)
-    aloop = MainLoop(asub)
-    for post in asub.posteriors.values():     # accumulate precision across the bank
-        for _ in range(120):
-            post.absorb(0.5)
-    prec = float(np.mean(
-        [posterior_confidence(p) for p in asub.posteriors.values()]))
-    locked = np.zeros_like(aloop.state.body)                                     # coherence → 1
-    mobile = np.linspace(0.0, 2 * np.pi, aloop.state.body.size, endpoint=False)  # coherence → 0
-    q_locked = q_factor(asub.posteriors, locked)
-    q_mobile = q_factor(asub.posteriors, mobile)
-
-    # A3 — the inflexible regime is a REAL substrate state: locked rhythms → high emergent Q.
-    a3 = q_locked > 0.5 and q_locked > q_mobile + 0.3
-    print(f"   A3 Q-lock emerges from state:       {_ok(a3)}  "
-          f"(precision={prec:.2f}; Q locked={q_locked:.3f} vs mobile={q_mobile:.3f})")
-
-    # A4 — surprise-intolerance EMERGES from the real Q (not hand-set): the same off-thread
-    # input is far more surprising to the locked substrate than to the mobile one.
-    su_locked = precision_weighted_surprise(0.3, -0.5, q_locked)
-    su_mobile = precision_weighted_surprise(0.3, -0.5, q_mobile)
-    a4 = su_locked > su_mobile + 0.1
-    print(f"   A4 surprise-intolerance from Q:     {_ok(a4)}  "
-          f"(locked surprise={su_locked:.3f} > mobile {su_mobile:.3f})")
-
-    checks += [a1, a2, a3, a4]
+    # ⊗ 09-14: раздел «autism / Q-lock» снят — судил `precision_weighted_surprise`, снесённый как примитив без читателя
 
     print(f"\n=== {sum(bool(x) for x in checks)}/{len(checks)} checks passed ===")
 

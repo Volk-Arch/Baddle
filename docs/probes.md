@@ -8,7 +8,7 @@
 > **мёртвые ссылки** — читает имя, которого в дереве нет.
 
 
-**130** скриптов · с баром **68** · ездовых **2**, из них на даровой глубине **0** · с мёртвой ссылкой **1**
+**119** скриптов · с баром **63** · ездовых **2**, из них на даровой глубине **0** · с мёртвой ссылкой **1**
 
 
 | прибор | вопрос | бар | глубина | мёртвые ссылки |
@@ -21,7 +21,6 @@
 | `belief_capacity_probe` | how many nodes does BeliefCore hold before attractors interfere? Capacity vs N. | — | — | — |
 | `belief_causal_probe` | п.2 (Igor 2026-06-17), на СЛОВАХ (09-12): у слова есть причина (что перед | ✔ | — | — |
 | `bind_probe` | ВЫЗОВ, КОТОРЫЙ НЕ СВЯЖЕТСЯ СО СВОЕЙ СИГНАТУРОЙ, ЕСТЬ КРАШ, А НЕ МЁРТВЫЙ ПРОВОД. | ✔ | — | — |
-| `body_forward_model_probe` | Does the motor system predict what it will SEE — or only what it will get? (Igor: «моторику доделать») | ✔ | — | — |
 | `carla_body_sense_probe` | СУДЬЯ ЗНАКОВ ТЕЛЕСНЫХ КАНАЛОВ CARLA. Спрашивает МАНЁВРОМ, а не чтением. | — | — | — |
 | `carla_drive_capture` | a CONTINUOUS driven stream: retina frames ⊕ world position. | — | — | — |
 | `carla_drive_route_capture` | the same route, but DRIVEN. The one capture that has speed in it. | — | — | — |
@@ -45,7 +44,6 @@
 | `defaulted_probe` | defaulted — ГДЕ В ТИКЕ ВОЗВРАЩАЕТСЯ УМОЛЧАНИЕ ВМЕСТО ВЕЛИЧИНЫ. Один прибор на весь класс. | ✔ | — | — |
 | `dialogue_regression` | the self-knowledge dialogue as a standing regression. | — | — | — |
 | `drive_capture_check` | is the driven capture actually what it claims to be? | ✔ | — | — |
-| `e2e_smoke` | показательный end-to-end прогон живого субстрата. | ✔ | — | — |
 | `engine_sound_probe` | Verify the engine-sound feedback loop is BIOLOGICALLY QUIET (Igor 2026-07-12: build it, but | ✔ | — | — |
 | `episode_bind_probe` | §4 of the vision pipeline: does (place ⊕ object) become an EPISODE that | ✔ | — | — |
 | `eps_axis_probe` | ОДНА ЛИ ОСЬ У ДВУХ ПОЛЕЙ ДОМА — замер на настоящем вопросе узнавания. | — | — | — |
@@ -59,7 +57,6 @@
 | `free_run_probe` | let the substrate live unattended, and look for DEGRADATION. | ✔ | — | — |
 | `gift_depth_probe` | gift_depth — КТО ЕЩЁ КОРМИТ ОРГАН ДАРОВОЙ ГЛУБИНОЙ. Гейт, а не отчёт. | ✔ | — | — |
 | `hearing_listen_probe` | The listening TRACT — does the substrate hear a spoken PHRASE, and does vosk go quiet there? | ✔ | — | — |
-| `hearing_resolution_probe` | Hearing-resolution probe — does the cochlear front discriminate WORDS? | — | — | — |
 | `hermeticity_transcript` | record a LIVE dialogue with a fresh substrate and capture not just the | — | — | — |
 | `identity_miss_probe` | ③: СКОЛЬКО ПРОМАХА ПРОЩАЕТ ЛИЧНОСТЬ ВЕЩИ, И ГДЕ ЖИВЁТ ЕЁ ХРУПКОСТЬ. | — | — | — |
 | `inner_eye_probe` | СУДЬЯ ВНУТРЕННЕГО ГЛАЗА — предсказывает ли перенос, держит ли поле, гаснет ли стоячее, | — | — | — |
@@ -83,12 +80,9 @@
 | `place_identity_probe` | do distinctive CORNERS crystallise into self-learned IDENTITIES? | ✔ | — | — |
 | `place_in_field_probe` | can a place be PLANTED among the concepts without drowning them? | ✔ | — | — |
 | `place_name_probe` | can a place be NAMED COMPOSITIONALLY? «дом рядом с заправкой». | ✔ | — | — |
-| `place_node_value_probe` | does SEATING a place as a node buy anything the address doesn't already give? | — | — | — |
 | `place_rarity_probe` | TWO gates, not one: novelty draws attention, but only the EVOKED encodes. | ✔ | — | — |
-| `place_says_itself_probe` | the place NAMES ITSELF, and says the same name next time. | ✔ | — | — |
 | `place_when_probe` | «я был там, когда случилось X»: ЧТО несёт «когда», и на каком масштабе. | ✔ | — | — |
 | `portrait_fraying_probe` | the conversation held as a phase portrait that FRAYS on a topic-jump. | ✔ | — | — |
-| `predictive_vision_probe` | Is vision a PREDICTOR now, or still a post-hoc judge? (Igor 2026-07-14, «AI как двигатель») | ✔ | — | — |
 | `primitive_probe` | primitive — ВОСПРОИЗВОДИТ ЛИ ЯДРО «задержать ⊕ сравнить» заложенные величины. | ✔ | — | — |
 | `probe_rot_probe` | probe_rot — ПРОБЫ, ССЫЛАЮЩИЕСЯ НА СНЕСЁННОЕ. Зеркало `wiring_probe`, только для приборов. | ✔ | — | — |
 | `probe_runs` | А ЗАПУСКАЕТСЯ ЛИ ПРОБА ВООБЩЕ. | ✔ | — | — |
@@ -106,18 +100,14 @@
 | `self_ingest` | скормить субстрату его СОБСТВЕННУЮ физику (docs/*.md) как | — | — | — |
 | `shape_census` | СКОЛЬКО СТРОК КОДА ЛЕЖИТ НА КАЖДОМ ЭТАЖЕ ЗРИТЕЛЬНОГО ТРАКТА. | — | — | — |
 | `shared_member_probe` | can ONE member live in TWO chunks (Igor 07-24: «лес может входить в | ✔ | — | — |
-| `sound_memory_probe` | Sound memory probe — Q1 store + audio→audio recall (+ Q10 consolidation). | ✔ | — | — |
+| `sound_memory_probe` | Sound memory probe — Q1 store + recognition of a returning sound (+ Q10 consolidation). | ✔ | — | — |
 | `source_pair_probe` | ⑩ ГЛАЗ НЕ РАЗЛИЧАЕТ ИСТОЧНИК: пара приходит от каждого из трёх. | — | — | — |
-| `source_probe` | ИСТОЧНИК ВЕЛИЧИНЫ: ЧТО ТРАКТ ИЗМЕРЯЕТ ИЗ КАРТИНКИ, ХОТЯ ТЕЛО ЭТО ЗНАЕТ О СЕБЕ. | — | — | — |
 | `spatial_probe` | is spatial cognition the SAME wave, or does it need a separate geometry? | ✔ | — | — |
-| `spont_burnout_probe` | two questions in one diverse-emotion session. | — | — | — |
 | `stage_clock_probe` | stage_clock — ЦЕНА ПО СТУПЕНЯМ ТОЛСТОГО ТИКА И МЕСТО, ГДЕ ОБСЛУЖИВАЕТСЯ РУЛЬ. | ✔ | — | — |
 | `standstill_probe` | ЧТО ДЕЛАЕТ ГЛАЗ, КОГДА ТЕЛО СТОИ́Т (план 09-09, шаг 3: «микросаккады не дают полю затухнуть»). | — | — | — |
-| `substrate_live_check` | Comprehensive live-verify suite — exercises substrate's main behaviour | — | — | — |
 | `superposition_probe` | the «last piece»: wave-algebra composition over phase concepts. | ✔ | — | — |
 | `surface_order_probe` | ⭐ КАКОГО ПОРЯДКА ОТНОШЕНИЕ «МЫ С ТОБОЙ ОДНА ПОВЕРХНОСТЬ»?  (08-20, пред-регистрировано) | — | — | — |
 | `swallowed_probe` | swallowed — ЧТО ПАДАЕТ ВНУТРИ ТИКА И БЫВАЕТ ПРОГЛОЧЕНО. Один прибор на весь класс. | ✔ | ✔ | _swallow_selftest |
-| `synthesis_test` | Final test: substrate synthesises a third sentence from two related ones. | — | — | — |
 | `theme_probe` | есть ли у темы разговора носитель в поле (роадмап 37), без рта и без графа. | ✔ | — | — |
 | `thing_boundary_probe` | РЕЖЕТ ЛИ АКТ ГРАНИЦУ ВЕЩИ, ИЛИ ЕЁ РЕЖЕТ КАРТИНКА. | — | — | — |
 | `thing_continuity_probe` | ③⊕⑦: ТА ЖЕ ВЕЩЬ ЧЕРЕЗ КАДРЫ — ОДНА ЯМА; ЗАМЕНЁННАЯ НА ТОМ ЖЕ МЕСТЕ — НОВАЯ. | — | — | — |
@@ -134,7 +124,6 @@
 | `vestibular_probe` | СУДЬЯ ВЕСТИБУЛЯРНОГО ВХОДА — несёт ли он ЖИВУЮ величину, которой в поле ещё нет. | — | — | — |
 | `vision_loop_probe` | ДОХОДИТ ЛИ УВИДЕННАЯ ВЕЩЬ ДО ПОЛЯ МЫШЛЕНИЯ, И ЧЕМ ИМЕННО. | ✔ | — | — |
 | `vision_pose_probe` | is POSE an invertible, TRANSFERABLE phase transform the substrate | ✔ | — | — |
-| `voice_identity_probe` | Voice-identity probe — does the substrate tell WHO is speaking, by voice? | ✔ | — | — |
 | `voice_prosody_probe` | Voice-prosody probe — the substrate's voice carries its STATE. | ✔ | — | — |
 | `warmup_to_llm_probe` | does warming the WAVE change the LLM's grounding? | — | — | — |
 | `wave_graph_probe` | CAN a graph live on the waves? Phase (oscillatory) associative memory: nodes = | ✔ | — | — |

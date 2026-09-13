@@ -56,7 +56,7 @@ def _say(word: str, length_scale: float) -> "np.ndarray | None":
         subprocess.run([piper_voice._exe(), "-m", piper_voice._model(), "--length_scale", f"{length_scale:.3f}", "-f", out],
                        input=word.encode("utf-8"), cwd=os.path.join(piper_voice._dir(), "piper"),
                        capture_output=True, timeout=60, check=True)
-        _sr, x = piper_voice._read_wav(out)
+        x = piper_voice._spoken(out)
         return x
     except Exception:
         return None

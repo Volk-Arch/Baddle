@@ -87,7 +87,7 @@ class _Teacher:
 
 def main() -> None:
     print("=== Learned hearing — does the substrate hear, and does vosk fall silent? ===\n")
-    h = LearnedHearing(rt=None)
+    h = LearnedHearing()
     teacher = _Teacher()
 
     print("=== A + B. binding, and the teacher going quiet ===")
@@ -139,7 +139,7 @@ def main() -> None:
 
     print("\n=== D. the top-down prior rescues a smeared word ===")
     # teach a sequence so «привет» reliably follows «кот» in this little world
-    h2 = LearnedHearing(rt=None)
+    h2 = LearnedHearing()
     t2 = _Teacher()
     for w in ("кот", "привет"):
         t2.truth = w

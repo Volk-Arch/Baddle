@@ -1,7 +1,7 @@
 """sensors routes - split from api/app.py."""
 from __future__ import annotations
 
-from flask import Blueprint, Response, jsonify, render_template, request
+from flask import Blueprint, Response, jsonify, request
 
 from .._core import get_runtime
 from utils.swallow import swallowed
@@ -63,11 +63,7 @@ def api_voice_say():
     is LIVED, not a fixed render. Headers expose the params for debugging.
 
     Body: {"text": "..."}  — typically substrate's reply / a one-shot phrase.
-    Returns: audio/wav stream (16-bit mono, 22050 Hz).
-
-    NOT TTS quality — it's a perceptual stand-in: substrate's actual
-    formant synthesis, not a neural voice model. Same coarse robot-cousin
-    sound the cochlear path hears.
+    Returns: audio/wav stream (16-bit mono, 22050 Hz — the mouth's rate, `piper_voice.SR`).
     """
     import io as _io
     from scipy.io import wavfile as _wavfile
@@ -118,12 +114,12 @@ def api_voice_listen():
     As the vocabulary matures the teacher falls silent; `maturity` reports that share,
     so «вес смещается к S1» is a measurement, not a claim.
 
-    The honest boundary (planning/learned-hearing.md): the transcript enters the SAME
-    grounded path typed text takes (`rt.chat` — anchored, felt, wave/RAG-grounded) —
-    «voice = keyboard», baddle answers as ITSELF, not a raw LLM Q&A.
+    The honest boundary: the transcript enters the SAME grounded path typed text takes
+    (`rt.chat` — read into the field, felt, wave-grounded) — «voice = keyboard», baddle
+    answers as ITSELF, not a raw LLM Q&A.
 
-    Body: {"waveform": [float…], "sr": int}  (mic/sim audio) — or {"text": "…"} to
-    bypass hearing entirely (testing). Returns {heard, reply, voice_identity, hearing}.
+    Body: {"waveform": [float…], "sr": int}  (mic audio at the device rate) — or {"text": "…"}
+    to bypass hearing entirely (testing). Returns {heard, reply, voice_identity, hearing}.
     Heard a voice but no words → honest «звук без слов» (the timbre path still ran)."""
     import numpy as _np
     data = request.get_json(silent=True) or {}
@@ -134,17 +130,20 @@ def api_voice_listen():
     wf = data.get("waveform")
     if wf:
         try:
-            x = _np.asarray(wf, dtype=float)
+            x = _np.asarray(wf, dtype=float).reshape(-1)
             sr = int(data.get("sr", 22050))
+            cochlea_sr = int(rt._cortical_audio_adapter.sr)
+            if sr != cochlea_sr and x.size > 1:    # ONE resample, at the door: the voice organ, the ear
+                from scipy.signal import resample  # and its teacher all live at the cochlea's rate
+                x = resample(x, int(round(x.size * cochlea_sr / sr)))
             rt._hear_voice(x)                      # whose voice (gated to voiced) → sets _active_profile
             voice_identity = rt._last_voice_identity
             if not heard:
                 # WHO ⊥ WHAT: the identity organ just named the speaker; the ear talker-normalises
                 # the words to THAT person, never guessing «my person» itself.
-                res = rt.hearing.listen(x, sr, speaker=rt._active_profile)  # ITS OWN ears first
-                heard = res.get("text") or ""
-                hearing_info = {"source": res.get("source"),
-                                "maturity": res.get("maturity")}
+                res = rt.hearing.listen(x, speaker=rt._active_profile)  # ITS OWN ears first
+                heard = res["text"]
+                hearing_info = {"source": res["source"], "maturity": res["maturity"]}
         except Exception:
             swallowed()
     if not heard:
@@ -154,7 +153,7 @@ def api_voice_listen():
                         "note": "звук без слов"})
     # Grounded reply — the SAME path typed text takes (voice = keyboard).
     try:
-        response, state, response_id, resonance, _items = rt.chat(heard)
+        response, state, response_id, resonance = rt.chat(heard)
     except RuntimeError as e:
         return jsonify({"ok": False, "error": str(e)}), 503
     try:
@@ -167,131 +166,9 @@ def api_voice_listen():
                     "wave_resonance": resonance})
 
 
-@bp.route("/api/sensor/audio", methods=["POST"])
-def api_sensor_audio():
-    """Push audio waveform → cortical resonator slot [0, 21) (phonemic input).
-
-    Body: {"waveform": [float, ...]}  — typically 256-2048 samples от
-    getUserMedia + AnalyserNode downsampled.
-
-    Returns: {ok, slot_start, slot_end, phases: 21 values}. Substrate hears
-    audio prosody on next tick через CochlearPhaseAdapter (same function
-    text takes — text/audio share one path).
-    """
-    import numpy as _np
-
-    data = request.get_json(silent=True) or {}
-    waveform = data.get("waveform")
-    if waveform is None or not isinstance(waveform, list) or len(waveform) == 0:
-        return jsonify({"ok": False, "error": "waveform array required"}), 400
-    try:
-        wf = _np.asarray(waveform, dtype=float)
-    except Exception as e:
-        return jsonify({"ok": False, "error": f"invalid waveform: {e}"}), 400
-    store_memory = bool(data.get("store_memory", False))
-    rt = get_runtime()
-    result = rt.feed_audio(wf, store_memory=store_memory)
-    return jsonify({"ok": True, **result})
-
-
-@bp.route("/api/sensor/image", methods=["POST"])
-def api_sensor_image():
-    """Push an image → the visual cortical slot [92, 108) (Gabor retina).
-
-    Body: {"image": [[float, ...], ...]}  — a 2-D luminance array (rows × cols), or
-    {"pixels": [...], "width": W, "height": H} flat row-major. Typically a small
-    downscaled grayscale frame от a canvas / camera.
-
-    Returns: {ok, seen, surprise, recognised, thing}. The substrate
-    SEES it on the next tick через the Gabor retina — MOTION (frame-to-frame phase change)
-    drives NE/ACh, and a felt-bound visual episode is laid (lived-vs-seen). Same appraisal
-    engine as text/audio — vision is one more modality, not a separate pipeline.
-    """
-    import numpy as _np
-
-    data = request.get_json(silent=True) or {}
-    image = data.get("image")
-    if image is None:
-        pixels, w, h = data.get("pixels"), data.get("width"), data.get("height")
-        if pixels is not None and w and h:
-            try:
-                image = _np.asarray(pixels, dtype=float).reshape(int(h), int(w))
-            except Exception as e:
-                return jsonify({"ok": False, "error": f"invalid pixels: {e}"}), 400
-    if image is None:
-        return jsonify(
-            {"ok": False, "error": "image (2-D array) or pixels+width+height required"}), 400
-    try:
-        img = _np.asarray(image, dtype=float)
-    except Exception as e:
-        return jsonify({"ok": False, "error": f"invalid image: {e}"}), 400
-    if img.ndim not in (2, 3) or img.size == 0:
-        return jsonify({"ok": False, "error": "image must be a non-empty 2-D (or HxWx3) array"}), 400
-    label = data.get("label")   # optional teacher word («это кошка») — grounds the shape, no VLM
-    rt = get_runtime()
-    result = rt.feed_image(img, label=label)
-    return jsonify({"ok": True, **result})
-
-
-@bp.route("/api/sensor/video", methods=["POST"])
-def api_sensor_video():
-    """Push a video FRAME → the STREAMING visual path (`process/stream.Stream`): one tick of the
-    its own motion, track it through view-changes as a riding attractor, build the scene>object>parts
-    container hierarchy. STATEFUL — holds the frame window + tracker across calls (unlike one-shot
-    /api/sensor/image). Body: {pixels, width, height, channels?} row-major RGB (HxWx3, channels=3) or
-    grayscale (HxW), or {image} nested array. Returns the per-frame trace {object_id, object_new,
-    n_objects, magno_startle, ...} + the live `hierarchy` tree the UI renders."""
-    import numpy as _np
-    data = request.get_json(silent=True) or {}
-    image = data.get("image")
-    if image is None:
-        pixels, w, h = data.get("pixels"), data.get("width"), data.get("height")
-        ch = int(data.get("channels", 3))
-        if pixels is not None and w and h:
-            try:
-                shape = (int(h), int(w), ch) if ch > 1 else (int(h), int(w))
-                image = _np.asarray(pixels, dtype=float).reshape(shape)
-            except Exception as e:
-                return jsonify({"ok": False, "error": f"invalid pixels: {e}"}), 400
-    if image is None:
-        return jsonify(
-            {"ok": False, "error": "pixels+width+height (+channels) or image required"}), 400
-    try:
-        img = _np.asarray(image, dtype=float)
-    except Exception as e:
-        return jsonify({"ok": False, "error": f"invalid image: {e}"}), 400
-    if img.ndim not in (2, 3) or img.size == 0:
-        return jsonify({"ok": False, "error": "image must be HxW or HxWx3"}), 400
-    rt = get_runtime()
-    focus = data.get("focus")          # [x, y] norm — a click promoting an object to focus, or null/absent
-    # optional RIGHT-eye frame → stereo depth (same body shape, *_right keys); absent → mono, unchanged
-    img_right = data.get("image_right")
-    if img_right is None:
-        rpx, rw, rh = data.get("pixels_right"), data.get("width"), data.get("height")
-        rch = int(data.get("channels", 3))
-        if rpx is not None and rw and rh:
-            try:
-                rshape = (int(rh), int(rw), rch) if rch > 1 else (int(rh), int(rw))
-                img_right = _np.asarray(rpx, dtype=float).reshape(rshape)
-            except Exception:
-                img_right = None
-    if img_right is not None:
-        try:
-            img_right = _np.asarray(img_right, dtype=float)
-        except Exception:
-            img_right = None
-    result = rt.feed_video_frame(img, focus=focus, frame_right=img_right, crashed=bool(data.get("crashed", False)),
-                                 crash_speed=float(data.get("crash_speed", 0.0) or 0.0),
-                                 crash_kinds=int(data.get("crash_kinds", 0) or 0),   # bitmask: 1 off-road · 2 red · 4 oncoming
-                                 dt=float(data.get("dt", 0.18) or 0.18),   # real seconds since the previous frame
-                                 )
-
-    return jsonify({"ok": True, **result})
-
-
 def _radio_dir():
-    """The library folder for uploaded stations — project-root `radio/`, created on demand. The
-    substrate's autonomous station points here too; drop files in by hand or upload from the UI."""
+    """The library folder for uploaded stations — project-root `radio/`, created on demand; drop
+    files in by hand or upload from the UI."""
     from pathlib import Path
     d = Path(__file__).resolve().parents[2] / "radio"
     d.mkdir(parents=True, exist_ok=True)
@@ -306,25 +183,20 @@ def _radio_files():
 def _radio_state(rt):
     feed = rt._radio_feed
     running = feed is not None and feed.running
-    from pathlib import Path
-    station = rt.radio_station
     return {
         "files": _radio_files(),
         "running": bool(running),
         "playing": (feed.label if running else None),
-        "station": (Path(station).name if station else None),   # the autonomous «хочу послушать» station
     }
 
 
 @bp.route("/api/sensor/radio", methods=["GET", "POST"])
 def api_sensor_radio():
     """Radio — a LIVE sound source into the ear, real-time paced (the substrate hears a clean digital
-    stream without a human playing it aloud, and can tune in ITSELF when bored + alone).
-      GET  → {files, running, playing, station} — the library + what's on now.
+    stream without a human playing it aloud).
+      GET  → {files, running, playing} — the library + what's on now.
       POST {"action": "play", "name": <file>}    — play a library file NOW.
            {"action": "stop"}                     — silence the radio.
-           {"action": "station", "name": <file>}  — set the autonomous station (empty name → clear it,
-                                                     the «хочу послушать» self-goal goes dormant).
     Perception is the existing sound_memory organ (segment → remember → recognise → Pavlovian felt)."""
     rt = get_runtime()
     if request.method == "GET":
@@ -334,20 +206,16 @@ def api_sensor_radio():
     if action == "stop":
         rt.stop_radio()
         return jsonify({"ok": True, **_radio_state(rt)})
-    if action == "station":
-        name = str(data.get("name") or "").strip()
-        rt.radio_station = str(_radio_dir() / name) if name else None
-        return jsonify({"ok": True, **_radio_state(rt)})
     if action == "play":
         name = str(data.get("name") or "").strip()
         if not name or name not in _radio_files():
             return jsonify({"ok": False, "error": "unknown file"}), 400
         feed = rt.tune_radio(str(_radio_dir() / name), loop=bool(data.get("loop", True)))
         if feed is None:
-            return jsonify({"ok": False, "error": getattr(rt, "_radio_error", "could not tune")}), 400
+            return jsonify({"ok": False, "error": rt._radio_error}), 400
         feed.label = name                             # so «playing» reads the file, not the default
         return jsonify({"ok": True, **_radio_state(rt)})
-    return jsonify({"ok": False, "error": "action must be play / stop / station"}), 400
+    return jsonify({"ok": False, "error": "action must be play / stop"}), 400
 
 
 @bp.route("/api/sensor/radio/upload", methods=["POST"])
@@ -405,8 +273,8 @@ def api_sensor_radio_upload():
 @bp.route("/api/sim/drive/start", methods=["POST"])
 def api_sim_drive_start():
     """Start the drive session. Body (all optional): {source: "camera"|"record", duration_s: float,
-    frame_dt: float=0.18 (the record's and the camera's pace; the live world's parvo has none), thin_dt: float=0.06,
-    eyes: bool=true, fps: float=20 (the live world), spawn,
+    frame_dt: float=0.18 (the camera's pace; a record runs at its own step, the live world's parvo has none), thin_dt: float=0.06,
+    fps: float=20 (the live world), spawn,
     carla_port, restart: bool}. The live world is CARLA (needs CarlaUnreal.exe on its port): the body's two
     eyes, its IMU and contact — no depth and no labels from the world. One session at a time; restart=true
     replaces a running one. NOTE: stop the browser's own video stream first — both feed the SAME stream."""
@@ -431,12 +299,11 @@ def api_sim_drive_start():
         rt._drive_run = run
         run.start()
         return jsonify({"ok": True, "mode": "stereo_cam",
-                        "fov_deg": run.law.get("fov_deg"), "baseline_m": run.law.get("baseline_m")})
+                        "fov_deg": run.law["fov_deg"], "baseline": run.law["baseline"]})
     if data.get("source") == "record":
         from process.drive_runner import ReplayRun
         try:
             run = ReplayRun(rt, name=data.get("record"),
-                            frame_dt=float(data.get("frame_dt", 0.18) or 0.18),
                             loop=bool(data.get("loop", True)),
                             n=data.get("n"))
         except (FileNotFoundError, ValueError) as e:
@@ -450,7 +317,6 @@ def api_sim_drive_start():
         rt,
         thin_dt=float(_thin or 0.06),
         duration_s=data.get("duration_s"),
-        eyes=bool(data.get("eyes", True)),
         # spawn omitted → the host's CURRICULUM pick: the longest pre-junction runway by the map's own
         # waypoint walk (point 0 was a pedestrian courtyard)
         world_kw={"spawn": data.get("spawn"), "carla_port": data.get("carla_port")},
@@ -459,19 +325,19 @@ def api_sim_drive_start():
         fps=float(data.get("fps") or 20.0))
     rt._drive_run = run
     run.start()
-    return jsonify({"ok": True, "mode": "free_run", "eyes": run.eyes, "duration_s": run.duration_s})
+    return jsonify({"ok": True, "mode": "free_run", "duration_s": run.duration_s})
 
 
 @bp.route("/api/sim/drive/stop", methods=["POST"])
 def api_sim_drive_stop():
-    """Stop the drive loop; returns the final state (telemetry survives until the next start)."""
+    """Stop the drive loop; returns the final state."""
     rt = get_runtime()
     run = rt._drive_run
     if run is None:
         return jsonify({"ok": True, "was_running": False})
     was = run.running
     run.stop()
-    return jsonify({"ok": True, "was_running": was, **run.state(with_pov=False)})
+    return jsonify({"ok": True, "was_running": was, **run.state()})
 
 
 @bp.route("/api/sim/drive/frame.jpg")
@@ -518,12 +384,12 @@ def api_sim_drive_field():
 
 @bp.route("/api/sim/drive/state")
 def api_sim_drive_state():
-    """Live readout the browser-viewer polls: POV png + fovea + motor + lap telemetry + wall_hz."""
+    """Live readout the browser-viewer polls: fovea + motor + wall_hz."""
     rt = get_runtime()
     run = rt._drive_run
     if run is None:
         return jsonify({"ok": True, "running": False})
-    st = run.state(with_pov=request.args.get("pov", "1") != "0")
+    st = run.state()
     # SENSORY RELAY live readout — wake (circadian ∨ arousal tone) and whether the eye is mid-scan.
     # ⊗ 09-09: зрительного слота в коре нет, значит нет и его точности — зрение входит осевшим.
     try:
