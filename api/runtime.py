@@ -348,15 +348,29 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
                        history_override=history_override)
 
     def _think_step(self, bc) -> list:
-        """Один шаг мысли по `W_asym`: от самого сильного держимого слова — к тому, что за ним обычно следует
-        (`next_of`: ребро несёт информацию, не вес — 38); усталость узла входит в сравнение, и петля из двух
-        слов сама выдыхается. Возвращает [(ключ, фазы)] для окна или [] — тогда окно только осыпается."""
+        """Один шаг мысли — один закон на двух ярусах (09-14, Игорь: «предложение кладётся как чанк, внутри него
+        слова; мышление скачет между чанками и внутренностями»). От самого сильного держимого узла — ВБОК по `W_asym`
+        среди своей популяции (слово → слово внутри предложения, чанк → чанк между предложениями; ребро несёт
+        информацию, не вес — 38; усталость узла входит в сравнение, петля выдыхается сама); слово в тупике поднимается
+        ВВЕРХ — в чанк, где стоит (оседание среди контейнеров); чанк без продолжения спускается ВНИЗ — в свежего члена.
+        Всё — резонанс: `W_asym` есть несимметричная часть связи, вверх и вниз — перекрытие суперпозиции с членом.
+        Возвращает [(ключ, фазы)] для окна или [] — мысль гаснет, окно только осыпается."""
         import numpy as _np
-        held = [k for k in bc.held_keys() if str(k).startswith("слово:")]
-        nxt, ov = None, 0.0
-        for k in held:                                # тупик (конец предложения ведёт в никуда) — перескок к следующему держимому
-            nxt, ov = bc.next_of(k)
-            if nxt is not None and ov > 0.0 and str(nxt).startswith("слово:"):
+        kinds = ("слово:", "chunk:")
+        held = [k for k in bc.held_keys() if str(k).startswith(kinds)]
+        nxt = None
+        for k in held:                                # тупик у сильнейшего — следующий держимый
+            chunk = str(k).startswith("chunk:")
+            lat, lo = bc.next_of(k, adapt=False)                                              # вбок
+            ver, vo = (bc.member_of(k, adapt=False) if chunk else bc.container_of(k, adapt=False))   # вниз · вверх
+            # ⊙ Проекция по ребру (1…3) и перекрытие суперпозиции с членом (0.2…0.5) — разные единицы, сравнивать их
+            #   нельзя (мерено 09-14: вбок всегда побеждало, мысль кружила по кольцу чанков); между ярусами решает
+            #   СВЕЖЕСТЬ — тот же закон, что гасит петлю из двух слов: пройденное устало, непройденное манит.
+            if lat is not None and lo > 0.0 and (ver is None or bc.freshness(lat) >= bc.freshness(ver)):
+                nxt = lat
+            elif ver is not None and vo > 0.0:
+                nxt = ver
+            if nxt is not None and str(nxt).startswith(kinds):
                 break
             nxt = None
         if nxt is None:                               # шаг — где ребро несёт хоть что-то (38)
@@ -366,6 +380,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         ph = bc._nodes.get(nxt)
         if ph is None:
             return []
+        bc.tire(nxt)                                  # шаг есть присутствие: пройденный узел устаёт
         self._thought_steps += 1
         return [(nxt, ph)]
 

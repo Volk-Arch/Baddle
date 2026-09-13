@@ -100,6 +100,7 @@ def read_into_field(rt: "Runtime", text: str, source: str, charge: float = 0.0,
                 for b, pb in phs[i + 1:]:
                     if a != b:
                         bc.plant_assoc(pa, pb, weight=wa, durable=(_key(a), _key(b)))
+        bc.close_sentence([(_key(w), p) for w, p in phs])       # точка: предложение — чанк, «что за чем» от прошлого (41)
         code, _amp = bc.superpose([_key(w) for w, _ in phs])
         snd = ear.sound(phs[-1][0])
         if snd is not None:
@@ -135,25 +136,32 @@ def read_into_field(rt: "Runtime", text: str, source: str, charge: float = 0.0,
             "surprise": surprise, "novelty": novelty}
 
 
-def field_theme(rt: "Runtime", k: int = 6) -> list:
-    """ТЕМА — держимые абстракции (чанки предложений, повторённые впереди) и слова без хабов: слово, чьи соседи по
-    со-удержанию не знают друг друга (кластеризация всей его звезды ниже средней), стоит в каждом предложении и темы
-    не несёт — служебное слово, выданное своей топологией (гейт старого `star`, 06-23), без списка стоп-слов.
-    ⊗ Остаток против привычной компании (`stands_out`) читал новизну, а не тему (мерено 09-12)."""
+def field_theme(rt: "Runtime", k: int = 64) -> list:
+    """ТЕМА — о чём разговор и что за чем было сказано. Сперва держимые чанки глубоким вперёд (повтор углубляет —
+    абстракция, 37), затем цепь предложений (41: от последнего чанка назад по «что за чем» среди чанков — от свежего
+    к давнему, чтобы под конечной шапкой жило недавнее; слова предложения в его порядке), затем держимые слова. Сжать двадцать
+    предложений в четыре темы полю нечем без повтора (тема из одиночных упоминаний не собирается, мерено 09-13) —
+    цепь и есть ответ «о чём мы говорили»: что за чем было сказано. Хаб — слово, чьи соседи по со-удержанию не знают
+    друг друга (кластеризация всей его звезды ниже средней): стоит в каждом предложении и темы не несёт — служебное
+    слово, выданное своей топологией (гейт старого `star`, 06-23), без списка стоп-слов."""
     bc = rt.substrate.belief_core
+    chain = bc.chunk_chain()
     words = [key for key in bc.held_keys() if str(key).startswith("слово:")]
     chunks = [key for key in bc.held_keys() if str(key).startswith("chunk:")]
-    if len(words) + len(chunks) < 2:
+    if len(words) + len(chunks) + len(chain) < 2:
         return []
     cl = {key: bc.clustering(key) for key in words}                # хаб — по всей звезде слова, не по окну
-    for ck in chunks:
+    for ck in chunks + chain:
         for m in bc._chunk_concrete_keys(ck):
             cl.setdefault(m, bc.clustering(m))
     bar = float(np.mean(list(cl.values()))) if cl else 1.0
     out: list = []
-    # абстракции первыми, глубокие (повторённые) впереди: тема — то, что складывалось не раз
     for ck in sorted(chunks, key=lambda c: -float(bc._durable_chunks.get(c, [None, 0.0])[1])):
         for m in bc._chunk_concrete_keys(ck):
+            if cl.get(m, 1.0) >= bar and word_of(m) not in out:
+                out.append(word_of(m))
+    for ck in reversed(chain):                                      # от свежего к давнему, слова предложения в их порядке
+        for m in bc.chunk_members(ck):
             if cl.get(m, 1.0) >= bar and word_of(m) not in out:
                 out.append(word_of(m))
     for key in words:
