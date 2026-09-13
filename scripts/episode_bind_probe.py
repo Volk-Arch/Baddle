@@ -79,22 +79,9 @@ def _drive(who, i):
 
 
 
-class _Eye:
-    # ⊗ ЗАГЛУШКА ОТСТАВАЛА ОТ ОРГАНА: `_scene_layout` переехал на `_eye_frame` (одно разложение
-    #   кадра на всех читателей), а здесь его не было — проба падала `AttributeError` на первом же
-    #   кадре. Тот же класс, что «гейт не импортируется»: связь есть, исполниться не может.
-    see_place = SensorsMixin.see_place
-    _place_moment = SensorsMixin._place_moment    # ⊙ 09-11: «где я» по раскладке мига — половина `see_place` после шага мира
-    # ⊙ этаж места 09-09: яма из раскладок с файлом в одометрии тела; событие кадра — у шага мира
-    _places_core = SensorsMixin._places_core
-    _place_proj = SensorsMixin._place_proj
-    _place_index = staticmethod(SensorsMixin._place_index)   # статический у органа — статический и здесь
-    _path_gap = SensorsMixin._path_gap
-    _place_phases = SensorsMixin._place_phases
-    _place_publish = SensorsMixin._place_publish
-    _world_step = SensorsMixin._world_step
-    _inner_field = SensorsMixin._inner_field
-    _eye_frame = SensorsMixin._eye_frame
+class _Eye(SensorsMixin):
+    """The organ itself, minus the runtime: a stub that copied its methods lagged behind it twice
+    (`_scene_layout` moved, then the fields the organ declares on its class) — inheriting cannot lag."""
 
     def __init__(self):
         from core.belief_core import BeliefCore as _BC
@@ -103,8 +90,6 @@ class _Eye:
             pass
         self.substrate = _Sub()                  # общее ядро — сюда садятся узлы мест и рёбра «что за чем»
         self.substrate.belief_core = _BC()
-    _scene_layout = SensorsMixin._scene_layout
-    _visual_features = SensorsMixin._visual_features
 
 
 def scan(frames, depths, lap):

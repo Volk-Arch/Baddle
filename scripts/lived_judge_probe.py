@@ -78,6 +78,9 @@ Manager берёт один и тот же поворот на каждом пе
      первого роет не больше трети ям первого — второго слоя ям нет. Печатаются без бара: невязка возврата тела к своей
      точке старта на каждом круге (м и доля круга: ровный масштаб петлю не размыкает, размыкает её курс) и путь круга
      к уровню хода. Без кругов ⑥ не судится.
+  ⑦ что впереди (09-13, роадмап 4): на входе в яму орган называет следующую (`what_is_ahead`); на кругах после
+     первого названная совпадает с той, куда тело вошло следом, чаще 0.3 и втрое чаще случая (одна из прожитых ям);
+     молчание — промах. Меньше 5 входов — не судится. Бар перенесён из `ahead_probe` до прогона.
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/lived_judge_probe.py
      CL_SECONDS — длительность условия в секундах МИРА (75) · CL_WALL_CAP — страховка стенкой · CL_PORT — порт CARLA (2000)
@@ -116,6 +119,7 @@ def record_steps(rt, sim) -> list:
     объектных файлов · метки осмотра до и после · время, съеденное шагом · место (⑥)."""
     steps: list = []
     held: dict = {}                         # метки осмотра по id: ссылка держит id уникальным
+    last = {"cur": None}                    # яма прошлого шага — вход в новую есть вопрос органу (⑦)
     _ws = rt._world_step
 
     def world_step(fr, pre, turn=None, body=None, at=None):
@@ -135,9 +139,20 @@ def record_steps(rt, sim) -> list:
             # ⊙ МЕСТО НА ЭТОМ ШАГЕ (09-12, ⑥): сколько ям, в которой тело, узнана ли, где тело по своей одометрии —
             #   пишет их узнавание, шаг мира лишь снимает
             pf = getattr(rt, "_places", None)
-            place = (None if pf is None or body is None else
-                     (int(pf.n_wells), rt._place_cur, bool(rt._place_known),
-                      float(body.x), float(body.y), float(body.heading)))
+            place = None
+            if pf is not None and body is not None:
+                cur = rt._place_cur
+                # ⊙ ЧТО ВПЕРЕДИ (09-13, роадмап 4, ⑦): на входе в яму орган называет следующую — тот же `what_is_ahead`
+                #   (шаг по `W_asym` между узлами мест), что читает руль; спрошено раз на вход, судится против ямы,
+                #   в которую тело вошло следом. ⊗ `ahead_probe` на грубом захвате маршрута (5 к/с, 2 ямы на круг) не
+                #   задавал ни одного вопроса — грань ям есть грань живого мира, и вопрос живёт у его судьи.
+                ahead = None
+                if cur is not None and cur != last["cur"]:
+                    a = rt.what_is_ahead(1)["stretch"]
+                    ahead = int(a[1:]) if a else None
+                last["cur"] = cur
+                place = (int(pf.n_wells), cur, bool(rt._place_known),
+                         float(body.x), float(body.y), float(body.heading), ahead)
             steps.append((float(sim()), y0, -float(w["shift"][0]),
                           float(body.moved) if body is not None else float("nan"),
                           float(w["explained"]),
@@ -439,6 +454,23 @@ def _laps(S, t, x, y, yaw, seg, sim, ok, moved, path) -> dict:
                             "back": float(np.hypot(b1[3] - b0[3], b1[4] - b0[4])),
                             "true": float(path[mk].sum()), "body": float(moved[mk].sum())})
     out["multi"] = int(sum(1 for v in seen.values() if len(v) >= 2))
+    # ⑦ ЧТО ВПЕРЕДИ: вход в яму — вопрос, ответ против ямы, в которую тело вошло следом, на кругах после первого
+    #   (рёбра мест есть лишь с прожитого); молчание органа — промах; случай — одна из ям, прожитых к вопросу
+    lap_of = {int(j): k for k, idx in per for j in idx}
+    ent = [j for j in range(len(pl)) if pl[j][1][1] is not None and (j == 0 or pl[j][1][1] != pl[j - 1][1][1])]
+    asked = hit = silent = 0
+    rnd, known = 0.0, set()
+    for a, b in zip(ent[:-1], ent[1:]):
+        known.add(int(pl[a][1][1]))
+        if lap_of.get(a, 0) < 1:
+            continue
+        guess = pl[a][1][6] if len(pl[a][1]) > 6 else None
+        asked += 1
+        silent += int(guess is None)
+        hit += int(guess is not None and guess == int(pl[b][1][1]))
+        rnd += 1.0 / max(1, len(known))
+    out["ahead"] = {"asked": asked, "silent": silent, "hit": hit / asked if asked else float("nan"),
+                    "rnd": rnd / asked if asked else float("nan")}
     return out
 
 
@@ -503,7 +535,14 @@ def report_d(d) -> bool:
                   f"{lp['body'] / max(lp['true'], 1e-9) / d['level']:.3f}")
     else:
         print(f"   ⑥ петля: полных кругов {len(laps)} — не судится")
-    return g0 and g1 and g2 and g3 and g4 and g5 and g6
+    ah, g7 = d.get("ahead") or {}, True
+    if ah.get("asked", 0) >= 5:
+        g7 = ah["hit"] > max(0.3, 3.0 * ah["rnd"])
+        print(f"   ⑦ что впереди: входов в ямы после первого круга {ah['asked']} · названа следующая {ah['hit']:.0%} "
+              f"(молчал {ah['silent']}) · случай {ah['rnd']:.0%} — {'PASS' if g7 else 'FAIL'} (> 0.3 и > 3× случая)")
+    else:
+        print(f"   ⑦ что впереди: входов в ямы после первого круга {ah.get('asked', 0)} — не судится")
+    return g0 and g1 and g2 and g3 and g4 and g5 and g6 and g7
 
 
 def main():

@@ -8,14 +8,13 @@
 > **мёртвые ссылки** — читает имя, которого в дереве нет.
 
 
-**130** скриптов · с баром **69** · ездовых **2**, из них на даровой глубине **0** · с мёртвой ссылкой **1**
+**128** скриптов · с баром **67** · ездовых **2**, из них на даровой глубине **0** · с мёртвой ссылкой **1**
 
 
 | прибор | вопрос | бар | глубина | мёртвые ссылки |
 |---|---|---|---|---|
 | `accretion_cost_probe` | laying a memory must not cost the whole memory. | ✔ | — | — |
 | `ach_thaw_probe` | ACh-thaw probe — the felt-sense timescale is state-dependent. | ✔ | — | — |
-| `ahead_probe` | what the road holds around the corner, as CONTENT and at a STRETCH's grain. | ✔ | — | — |
 | `allocentric_map_probe` | the biologically-correct place code: ONE allocentric map, egocentric views | — | — | — |
 | `amygdala_probe` | is conditioning ALREADY there? «этот вид → больно» in one pairing. | ✔ | — | — |
 | `arrival_centre_probe` | ③: 1.26° МЕЖДУ ОБЛИКАМИ — ЭТО ШРИФТЫ ИЛИ ПОСАДКА? | — | — | — |
@@ -102,7 +101,6 @@
 | `scan_contour_probe` | ОБХОДИТ ЛИ СКАН ВЕЩЬ ПО КОНТУРАМ — интроспекция Игоря, спрошенная у органа. | — | — | — |
 | `scene_chunk_probe` | does a view-stream discretise into scene-VIEWS, and what does it take? | ✔ | — | — |
 | `scene_map_persist_probe` | the driven MAP survives a restart. | ✔ | — | — |
-| `scene_runtime_probe` | the place memory as the RUNTIME actually runs it. | ✔ | — | — |
 | `seam_bind_probe` | ⭐ ГРАНИЦА НЕ ДЕТЕКТИРУЕТСЯ, А ЕСТЬ МЕСТО, ГДЕ НЕ СХОДЯТСЯ ДВЕ ПРИНАДЛЕЖНОСТИ  (08-20) | — | — | — |
 | `second_motion_probe` | ЕСТЬ ЛИ В ОСТАТКЕ ПЕРЕНОСА ВТОРОЕ ДВИЖЕНИЕ. | — | — | — |
 | `self_ingest` | скормить субстрату его СОБСТВЕННУЮ физику (docs/*.md) как | — | — | — |

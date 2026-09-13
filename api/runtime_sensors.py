@@ -49,6 +49,35 @@ class _MotorAct:
 
 
 class SensorsMixin:
+    # ⊙ ОРГАНЫ И СЛЕДЫ, РОЖДАЮЩИЕСЯ ПЕРВЫМ КАДРОМ ИЛИ ЗВУКОМ, — ОБЪЯВЛЕНЫ ЗДЕСЬ, не угадываются `getattr`-ом (09-12,
+    #   118 → 1). Умолчания класса, а не конструктора: методы этого органа зовут и пробы на голом стубе (`_Eye`), и
+    #   поле обязано существовать у всякого, кто носит орган. Изменяемых умолчаний здесь нет — только None.
+    _inner_eye = None                # стоячее поле (`_inner_field`)
+    _video_stream = None             # живой поток кадров — рождается первым кадром (`_stream`)
+    _things = None                   # этаж вещи (`adapters/thing_field`)
+    _places = None                   # этаж места
+    _places_proj = None
+    _place_cur = None
+    _place_prev = None
+    _episode_shape = None
+    _obj_weather = None
+    _disc_scales = None
+    _vigor_hist = None
+    _motor_acts = None
+    _motor_recent = None
+    _pending_motor_entry = None
+    _inner_frame = None
+    _gaze_hold = None                # удержание взгляда потока (`saccade.hold_gaze`)
+    _world_appraised = None
+    _seen_surprise_hist = None
+    _seen_charge_hist = None
+    _route_places = None
+    _route_place_edges = None
+    _route_expect = None
+    _eye_frame_memo = None
+    _expect_snap = None
+    _engine_phase_table = None       # гул мотора по скорости (`_engine_table`)
+
     def _prosodic_arousal(self, wf: "np.ndarray") -> float:
         """Heard PROSODY → arousal (NOT valence). Real voice carries arousal in its
         ENVELOPE DYNAMICS — agitated/exclamatory speech swings loud↔soft fast, calm

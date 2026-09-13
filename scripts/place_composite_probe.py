@@ -47,9 +47,8 @@ from process.saccade import fovea_radius       # НЕ копия: тот же р
 N_FIX, SEED = 3, 7
 
 
-class _Eye:
-    _scene_layout = SensorsMixin._scene_layout
-    _visual_features = SensorsMixin._visual_features
+class _Eye(SensorsMixin):
+    """The organ's own eye methods on production adapters — no runtime around them."""
 
 
 def attend(eye, frame, proj):

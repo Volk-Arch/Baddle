@@ -54,29 +54,8 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
     ):
         self.substrate = Substrate.fresh(sync_time_to_now=True)
         self._chat_turns: list[dict] = []                 # лента реплик — своих и собеседника (в бандле)
-        # органы и следы, рождающиеся первым кадром или звуком, — объявлены здесь, не угадываются `getattr`-ом
-        self._inner_eye = None                            # стоячее поле (`_inner_field`)
-        self._things = None                               # этаж вещи (`adapters/thing_field`)
-        self._places = None                               # этаж места
-        self._places_proj = None
-        self._place_cur = None
-        self._place_prev = None
-        self._episode_shape = None
-        self._obj_weather = None
-        self._disc_scales = None
-        self._vigor_hist = None
-        self._motor_acts = None
-        self._motor_recent = None
-        self._pending_motor_entry = None
-        self._inner_frame = None
-        self._gaze_hold = None                            # удержание взгляда потока (`saccade.hold_gaze`)
-        self._world_appraised = None
-        self._seen_surprise_hist = None
-        self._seen_charge_hist = None
-        self._route_place_edges = None
-        self._eye_frame_memo = None
-        self._expect_snap = None
-        self._engine_phase_table = None                   # гул мотора по скорости (`_engine_table`)
+        # органы и следы чувств, рождающиеся первым кадром или звуком, объявлены на самом органе (`SensorsMixin`,
+        # умолчания класса) — их читают и пробы, собирающие глаз без рантайма
         self._drive_run = None                            # живой прогон мира (`routes/sensors`)
         self._listen_turn = None                          # ход слушания (`process/listen_reply`)
         self._thought_trail: list = []                    # последние осевшие итоги
