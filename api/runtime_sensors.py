@@ -43,6 +43,7 @@ class SensorsMixin:
     _places_proj = None
     _place_cur = None
     _place_prev = None
+    _place_dug_since = 0.0             # путь тела от последнего вырытого вида места
     _episode_shape = None
     _pending_motor_entry = None
     _inner_frame = None
@@ -703,7 +704,17 @@ class SensorsMixin:
                 self._place_pos = p
                 self._place_since = 0.0
         pose = None if p is None else (float(p[0]), float(p[1]), float(body.heading))
-        w = pf.dig([f], same=same, pose=pose)
+        # ⊙ ФАЙЛ МЕСТА — ПУТЬ, НЕ ВРЕМЯ (09-14): вид роется, когда тело прошло от прошлого вырытого вида высоту своего
+        #   глаза (единица пути тела в законе источника); стоя тело вида не добавляет. ⊗ Вид на кадр: на записи со
+        #   стоянками 55% кадров стояли, норма шага поля (cos вид → следующий вид, одна на все ямы) сжималась к 1, и на
+        #   третьем круге чтение отказывало 5 стартам из 12 при кандидате в окне — отказы суть стоянки (пути 410 · 930 ·
+        #   967 кадров), мерено по сырью прогона 09-14. Первый вид места роется всегда.
+        self._place_dug_since += step
+        if cur is not None and body is not None and self._place_dug_since < float(self._video_stream._depth_law["eye_h"]):
+            w = cur
+        else:
+            w = pf.dig([f], same=same, pose=pose)
+            self._place_dug_since = 0.0
         if cur is None:
             self._place_publish(w, prev=prev)
             self._place_prev = None
