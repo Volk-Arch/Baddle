@@ -24,11 +24,11 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from process.piper_voice import synthesize as _say  # noqa: E402
+from process.piper_voice import synthesize as _piper_say  # noqa: E402
 
 
 def text_to_audio(text, **_kw):
-    return _say(text)[1]
+    return _piper_say(text)[1]
 from process.hearing import LearnedHearing  # noqa: E402
 
 RNG = np.random.default_rng(5)

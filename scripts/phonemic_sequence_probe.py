@@ -45,10 +45,10 @@ def main() -> None:
         cochlear_sequence_proximity,
     )
     from adapters.phase_cochlear import PHONEMIC_DIM
-    from process.piper_voice import synthesize as _say
+    from process.piper_voice import synthesize as _piper_say
 
     def text_to_audio(text):
-        return _say(text)[1]
+        return _piper_say(text)[1]
 
     checks: list[bool] = []
     coch = CochlearPhaseAdapter(n_channels=PHONEMIC_DIM)

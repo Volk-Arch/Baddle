@@ -46,8 +46,7 @@ def replay(
     rng: np.random.Generator | None = None,
     health_score: float = 1.0,
 ) -> dict:
-    """Replay random phase_memory snapshots — Hebbian strengthening +
-    hippocampus→neocortex consolidation when `graph` provided.
+    """Replay random phase_memory snapshots — Hebbian strengthening.
 
     Per replay:
       1. Random snapshot sampled от phase_memory
@@ -56,16 +55,7 @@ def replay(
          — deterministic re-experience)
       4. Hebbian update K on body phases each tick
       5. (Optional) Hebbian update couplings.w на state.units каждый tick
-      6. (Optional) Hippocampus→neocortex consolidation: query graph for
-         nodes whose phases_at_creation matches snap.phases via substrate-
-         relative adaptive cutoff (`mean + 2σ` on the candidate distribution —
-         см. `query_action_graph`). Matched nodes get `replay_touches += 1` +
-         last_accessed touched. Mark snap с replay_count++. Probe-verified
-         (2d2a96a): substrate-relative cutoff selects related-felt-moment
-         nodes sharply. `replay_touches` distribution → median feeds
-         pruning, replacing the V1-era arbitrary `+0.02` confidence boost
-         (Igor 2026-05-27 «node confidence should derive от lived data,
-         не stored scalar»).
+      6. The snapshot counts its replays (`replays += 1`).
 
     Asymmetric coupling: `health_score` ∈ [0, 1] scales effective Hebbian
     lr — REM during pathological substrate state replays patterns with
@@ -207,9 +197,7 @@ def replay_phonemic(
                 cortical_resonator.step(channel)
             except Exception:
                 break
-        snap.context["replay_count"] = int(
-            snap.context.get("replay_count", 0),
-        ) + 1
+        snap.replays += 1
         replayed_ts.append(float(snap.ts))
 
     if replayed_ts:

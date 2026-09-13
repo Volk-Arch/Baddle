@@ -7,24 +7,10 @@
   (divisive normalization; «прожитое» arc, f2e45f6).
 
 Composed back via `class Runtime(AffectMixin, ...)`. Only self.* + in-method
-imports — no module-level deps beyond the gain constant below.
+imports — no module-level deps.
 """
 from __future__ import annotations
 from utils.swallow import swallowed
-
-# Daydream re-evocation gain — a RECALLED feeling is fainter than a LIVED one.
-# The wave-only daydream (_daydream_drift) re-evokes a surfaced memory's mood at
-# this fraction of its stored valence, so wandering colours the mood without
-# re-living each memory at full force (rumination would otherwise run the mood
-# away). «The echo, not the event.»
-_DAYDREAM_AFFECT_GAIN = 0.35
-
-# Self-learning-at-rest — when the drift wanders onto a causally INCOMPLETE node it
-# notes its OWN gap (docs how-baddle-works § «Сны наяву»). Energy is the biological brake:
-# an exhausted substrate doesn't open new loops, and since each gap later spends a
-# scout (energy cost), gaps deplete energy → fewer gaps = an anti-storm feedback loop.
-# Energy is a RESOURCE (0..1), not a distribution, so this is an honest resource floor,
-# not a magic distance cutoff — «ниже половины сил не берёшь новых обязательств».
 
 
 class AffectMixin:

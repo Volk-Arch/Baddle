@@ -25,6 +25,19 @@ they cannot yet match to a known word. `maturity()` reports the falling teacher 
 код — траекторию улитки, приведённую к K кадрам (порядок звуков сохранён: «кот» ≠ «ток», темп снят).
 Этот код и есть слово в общем ядре (`Runtime._word_phases`): имя живёт у звука, а не у внешнего
 эмбеддера. Точка или долгая пауза — разрыв цепи слов (`read`), как событие мира кончает место.
+
+⊙ УХО ВЫРАВНИВАЕТ ТЕМБР ⊕ ДВИЖЕНИЕ ЗВУКА, И ЭКЗЕМПЛЯРЫ ЖИВУТ НОЧЬЮ (09-13, роадмап 33, мерено до правки на словах рта).
+Кадр траектории, которую ухо хранит и выравнивает, — единичный вектор из тембра кадра ⊕ его разности с прошлым
+(переходы формант, тем же законом, что код слова в ядре). Три закона кадра на ОДНИХ сказанных словах: темп ±25% на
+40 трудных словах (минимальные пары) — тембр 0.875 · разности 0.887 · тембр ⊕ разности 0.900 (бар 0.9; на 40 обычных
+словах разности дают 0.963 против 0.900 у тембра); страж честности (6 слов × 4 зашумлённых говорения, потом 8
+незнакомых) — тембр отвергает 5/8 (три названы чужим словом), разности 7/8, тембр ⊕ разности 7/8: тембр держит
+тянущийся звук и тишину шума, движение держит порядок и темп. Код ядра (K=8, косинус) узнаёт 0.39 — код узла не
+узнаватель, темп остаётся делом уха. ⊗ Кольцо из пяти экземпляров на
+слово было потолком под видом забывания: узнавание чужого голоса на неслыханных темпах росло с шестым (0.84 → 0.89),
+свой голос насыщался на 2–3. Экземпляр несёт ВЕС — единица при учении, +1 когда он выиграл узнавание, — и ночь
+спускает веса тем же законом, что рёбра ядра и снимки гиппокампа (`rem_downscale`): встреченное раз тонет за три
+ночи, выигравшее держится; слово без экземпляров ухо не узнаёт, пока учитель не научит заново (код в ядре остаётся).
 """
 from __future__ import annotations
 
@@ -47,7 +60,6 @@ class LearnedHearing:
 
     _MIN_CONTRAST = 3      # below this many words the honest answer is «не знаю» (no distribution to speak against)
     _Z_BAR = 2.0           # outlier-close / familiar-distance margin, the convention the substrate already uses
-    _MAX_EX = 5            # exemplar trajectories kept per word — a ring; recognition is nearest over them
     _MATURE_EXPOSURES = 3  # a word isn't trusted on its own until heard this many times (a child, not one hearing)
 
     # ⊗ ЗДЕСЬ БЫЛ `seed: int = 23`, И ЭТО РУЧКА, КОТОРОЙ НЕТ. Он не сохранялся и не читался ничем,
@@ -57,7 +69,7 @@ class LearnedHearing:
         self.rt = rt
         self._adapter = CochlearPhaseAdapter()
         self._last_word: Optional[str] = None
-        self._trajectories: dict = {}                # word → list[ (T,ch) trajectory exemplars ] — stored WHOLE
+        self._trajectories: dict = {}                # word → list[[(T,ch) movement frames, weight]] — every saying, weighted
         self._n: dict = {}                           # word → exposures (the maturity gate)
         self._assoc: dict = {}                       # {prev: {cur: weight}} — Hebbian succession, graph-free
         self._codes: dict = {}                       # word → its code in my OWN voice: the saying's MOVEMENT at K frames
@@ -101,8 +113,13 @@ class LearnedHearing:
             sig = cur[0]                             # subtract the FIRMED colour (read before the update)
             g = 1.0 / (cur[1] + 1.0)                 # a running-mean lifetime signature (no decay)
             self._voice_sigs[key] = [(1.0 - g) * cur[0] + g * ltas, cur[1] + 1.0]
-        seq = [_unit(e) for e in (E - sig) if np.any(e)]
-        return np.asarray(seq) if seq else np.zeros((0, self._adapter.n_channels))
+        seq = np.asarray([_unit(e) for e in (E - sig) if np.any(e)])
+        # ⊙ тембр ⊕ движение (см. шапку модуля, 09-13): кадр = единичный вектор из тембра кадра и его разности с прошлым —
+        #   тянущийся звук ложится тембром, переход — движением; одни разности теряли стража честности на шуме
+        if len(seq) < 2:
+            return np.zeros((0, 2 * self._adapter.n_channels))
+        move = np.asarray([_unit(e) for e in np.diff(seq, axis=0)])
+        return np.asarray([_unit(np.concatenate([seq[i + 1], move[i]])) for i in range(len(move))])
 
     def _frames(self, wav) -> np.ndarray:
         """Кадры улитки, 10 мс: лог-огибающая по каналам, сглаженная на ~30 мс, тихие кадры выброшены."""
@@ -139,9 +156,10 @@ class LearnedHearing:
 
     # ── learning ─────────────────────────────────────────────────────────────────────
     def learn(self, wav, word: str, speaker: Optional[Any] = None) -> None:
-        """Store THIS saying's whole trajectory under the word — the teacher's label grounds it. A ring
-        of the last few exemplars; repetition gives the word more ways it can be said. `speaker` (from
-        voice_identity) talker-normalises the stored trajectory to the right person, as recognition does."""
+        """Store THIS saying's whole trajectory under the word — the teacher's label grounds it. Every saying
+        is kept with a weight; repetition gives the word more ways it can be said, and the night keeps the ways
+        that won. `speaker` (from voice_identity) talker-normalises the stored trajectory to the right person,
+        as recognition does."""
         w = str(word or "").strip().lower()
         if not w:
             return
@@ -152,14 +170,11 @@ class LearnedHearing:
         # word is to itself», the bar that later turns an unknown away. Ground truth is the teacher's
         # label, so it cannot self-confirm.
         if self._trajectories.get(w):
-            d = min(self._dtw(seq, e) for e in self._trajectories[w])
+            d = min(self._dtw(seq, e) for e, _wt in self._trajectories[w])
             self._match_n += 1
             self._match_mean += (d - self._match_mean) / self._match_n
             self._match_m2 += (d - self._match_mean) ** 2
-        self._trajectories.setdefault(w, [])
-        self._trajectories[w].append(seq)
-        if len(self._trajectories[w]) > self._MAX_EX:
-            self._trajectories[w].pop(0)
+        self._trajectories.setdefault(w, []).append([seq, 1.0])     # вес: единица при учении, +1 за выигранное узнавание
         self._n[w] = self._n.get(w, 0) + 1
 
     def knows(self, word: str) -> bool:
@@ -263,7 +278,8 @@ class LearnedHearing:
         words = list(self._trajectories)
         if len(words) < self._MIN_CONTRAST or seq.shape[0] == 0:
             return (None, 0.0)
-        dist = np.array([min(self._dtw(seq, e) for e in self._trajectories[w]) for w in words])
+        near = [min((self._dtw(seq, e), i) for i, (e, _wt) in enumerate(self._trajectories[w])) for w in words]
+        dist = np.array([d for d, _i in near])
         decide = dist
         if expect in self._trajectories and mu > 0.0:
             decide = dist.copy()
@@ -278,6 +294,7 @@ class LearnedHearing:
             sd_m = (self._match_m2 / self._match_n) ** 0.5
             if float(dist[best]) > self._match_mean + self._Z_BAR * sd_m:
                 return (None, self._conf(dist[best]))
+        self._trajectories[words[best]][near[best][1]][1] += 1.0   # выигравший экземпляр углубляется — ночь его сохранит
         return (words[best], self._conf(dist[best]))
 
     # ── the prior, WITHOUT a graph ────────────────────────────────────────────────────
@@ -462,7 +479,7 @@ class LearnedHearing:
         talker-norm that firms with a person), and the sense of how close a word is to itself (`_match_*`
         — the guard that keeps it from confabulating). The recent-sound history is NOT stored."""
         return {
-            "trajectories": {w: [[[round(float(v), 4) for v in f] for f in ex] for ex in exs]
+            "trajectories": {w: [[[[round(float(v), 4) for v in f] for f in ex], float(wt)] for ex, wt in exs]
                              for w, exs in self._trajectories.items()},
             "n": {w: int(c) for w, c in self._n.items()},
             "assoc": {p: dict(c) for p, c in self._assoc.items()},
@@ -483,23 +500,44 @@ class LearnedHearing:
         failure mode that must be loud."""
         if not d:
             return
-        self._trajectories = {w: [np.asarray(ex, dtype=float) for ex in exs]
-                              for w, exs in (d.get("trajectories") or {}).items()}
-        self._n = {w: int(c) for w, c in (d.get("n") or {}).items()}
-        self._assoc = {p: dict(c) for p, c in (d.get("assoc") or {}).items()}
-        self._codes = {w: np.asarray(c, dtype=float) for w, c in (d.get("codes") or {}).items()}
-        self._sounds = {w: np.asarray(s, dtype=float) for w, s in (d.get("sounds") or {}).items()}
-        rd = d.get("read") or {}
-        self._read_words = int(rd.get("words", 0))
-        self._read_new = int(rd.get("new", 0))
+        self._trajectories = {w: [[np.asarray(ex, dtype=float), float(wt)] for ex, wt in exs]
+                              for w, exs in d["trajectories"].items()}
+        self._n = {w: int(c) for w, c in d["n"].items()}
+        self._assoc = {p: dict(c) for p, c in d["assoc"].items()}
+        self._codes = {w: np.asarray(c, dtype=float) for w, c in d["codes"].items()}
+        self._sounds = {w: np.asarray(s, dtype=float) for w, s in d["sounds"].items()}
+        self._read_words = int(d["read"]["words"])
+        self._read_new = int(d["read"]["new"])
         self._voice_sigs = {k: [np.asarray(sig, dtype=float), float(n)]
-                            for k, (sig, n) in (d.get("voice_sigs") or {}).items()}
-        m = d.get("match") or {}
-        self._match_n = int(m.get("n", 0))
-        self._match_mean = float(m.get("mean", 0.0))
-        self._match_m2 = float(m.get("m2", 0.0))
-        self.teacher_calls = int(d.get("teacher_calls", 0))
-        self.own_calls = int(d.get("own_calls", 0))
+                            for k, (sig, n) in d["voice_sigs"].items()}
+        self._match_n = int(d["match"]["n"])
+        self._match_mean = float(d["match"]["mean"])
+        self._match_m2 = float(d["match"]["m2"])
+        self.teacher_calls = int(d["teacher_calls"])
+        self.own_calls = int(d["own_calls"])
+
+    # ── ночь уха ──────────────────────────────────────────────────────────────────────
+    def rem_downscale(self, factor: float = 0.7, floor: float = 0.6) -> int:
+        """Ночь уха — тот же закон, что у рёбер ядра и снимков гиппокампа (Tononi SHY, Игорь «ночью связи
+        ослабевают при сне»): всякий экземпляр слабеет на `factor` в степени, обратной своей глубине, и уходит
+        ниже `floor`; выигравший узнавание за день держится, встреченный раз тонет за три ночи. Слово без
+        экземпляров ухо больше не узнаёт — учитель научит заново; его код в ядре остаётся. Возвращает число
+        ушедших экземпляров."""
+        gone = 0
+        for w in list(self._trajectories):
+            kept = []
+            for ex, wt in self._trajectories[w]:
+                depth = 1.0 + float(wt) / max(float(floor), 1e-9)
+                wt = float(wt) * float(factor) ** (1.0 / depth)
+                if wt < float(floor):
+                    gone += 1
+                else:
+                    kept.append([ex, wt])
+            if kept:
+                self._trajectories[w] = kept
+            else:
+                del self._trajectories[w]
+        return gone
 
     # ── the «weight shifts to S1» curve, for hearing ─────────────────────────────────
     def maturity(self) -> dict:

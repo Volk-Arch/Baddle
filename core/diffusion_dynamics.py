@@ -103,25 +103,16 @@ def circadian_modulated_baseline(
 # Layer 2 — homeostatic energy reservoir.
 # Energy depletes per LLM call (push-based at LLMGateway.chat entry);
 # recovers slowly while idle (per-tick in MainLoop.tick).
-# Calibration target: «substrate не выгорает от 5 задач» (Igor anchor).
-# В реальности 1 task = до 50 LLM calls (cognitive_engine.hybrid_think
-# convergence loop — «пока не сойдётся»). С учётом этого:
-#   1 task @ ceiling (50 calls × 0.001) = -0.05  (1.0 → 0.95, barely
-#                                                   noticeable nudge)
-#   5 tasks @ ceiling (~250 calls)      = -0.25  (1.0 → 0.75 — tired,
-#                                                   functional, NOT burnout)
-#   10 tasks @ ceiling (~500 calls)     = -0.50  (mid fatigue corridor)
-#   20 tasks @ ceiling (~1000 calls)    = -1.00  (burnout, recovery needed)
-# Recovery: 30min idle @ 5Hz tick ≈ 9000 ticks × 5.6e-5 ≈ 0.5 (full
-# recovery from half-depleted).
+# Calibration: one chat turn is one LLM call today (the engines that spent fifty calls per task are gone);
+# a thousand calls take the reservoir from full to empty. Recovery: 30 min idle @ 5 Hz ≈ 9000 ticks ×
+# 5.6e-5 ≈ 0.5 (full recovery from half-depleted).
 ENERGY_COST_LLM_CALL: float = 0.001
 ENERGY_RECOVERY_PER_TICK: float = 5.6e-5
 
 # Layer 3 — emotional weather (now the felt-sense, core/felt_sense.py). The
 # valence AR(1) random walk was retired: mood is evidence-driven slow state.
 # VALENCE_BIAS survives as the ambient mood set-point — the slight positive
-# «hedonic floor» (Igor's spec) the felt-sense valence drifts toward, modulated
-# by goal-pressure via substrate.valence_bias_modulation.
+# «hedonic floor» (Igor's spec) the felt-sense valence drifts toward.
 VALENCE_BIAS: float = 0.1              # slight positive ambient mood set-point
 
 # Baseline modulation amplitudes — kept small so Layers 2+3 add texture,
@@ -403,16 +394,6 @@ def denoising_step(
     np.clip(new_aux, -0.95, 1.45, out=new_aux)
 
     return StateVector(chem=new_chem, aux=new_aux, body=state.body.copy())
-
-
-# Stuck-state annealing — when the substrate is detected stuck (PE-variance
-# plateau → G8 «novelty» signal) the phase field already gets a perturb_K kick;
-# this is the chem counterpart. A one-shot stochastic shake of the chem axes to
-# escape a chem attractor (low-5HT basin / axes pinned in a corner). Annealing,
-# NOT a directed push — zero-mean noise, like the per-tick diffusion σ but
-# escalated for a detected stuck-state. Magnitude ≈ 4× the baseline diffusion
-# σ (sigma_amp ≈ 0.02), so it's a relative annealing strength, not a magic level.
-STUCK_CHEM_ANNEAL_STD: float = 0.08
 
 
 def total_inhibition(state: StateVector, posteriors: dict | None) -> float:

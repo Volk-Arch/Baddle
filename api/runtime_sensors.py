@@ -61,13 +61,10 @@ class SensorsMixin:
     _place_prev = None
     _episode_shape = None
     _obj_weather = None
-    _disc_scales = None
     _vigor_hist = None
-    _motor_acts = None
     _motor_recent = None
     _pending_motor_entry = None
     _inner_frame = None
-    _gaze_hold = None                # удержание взгляда потока (`saccade.hold_gaze`)
     _world_appraised = None
     _seen_surprise_hist = None
     _seen_charge_hist = None
@@ -394,7 +391,7 @@ class SensorsMixin:
         if t is not None:
             # ⊙ …кроме того, за которым весь шаг следил взгляд потока (`Stream._select_gaze` держит его яму)
             t.step(self._inner_field().shift_at, self._inner_field().unexplained_at,
-                   attended=(self._gaze_hold or {}).get("well"))
+                   attended=self._gaze_hold["well"])
         return self._inner_world
 
     def _visual_features(self, image, gaze=(0.0, 0.0), right=None, wide=None) -> dict:
@@ -1051,7 +1048,7 @@ class SensorsMixin:
         self._places = ThingField.from_dict(d["places"])
         self._place_cur = d.get("cur")
         self._place_known = False
-        self._place_run = float(d.get("run", 0.0))
+        self._place_run = float(d["run"])
         self._place_pos = None
         # ⊙ проснулось там, где уснуло: последнее место — ПРИОР (`cur` из связки), положение — нет
         #   (неуверенность ∞): первый же разрыв мира читает среди всех ям; судья карты после
@@ -1656,8 +1653,9 @@ class SensorsMixin:
         # ⊙⊙ И СВЕДЕНИЕ ТУТ ЖЕ, ПОТОМУ ЧТО ОНО НЕ НАЗНАЧАЕТСЯ, А ЗАРАБАТЫВАЕТСЯ: команду вергенции
         # выдаёт сам глаз по своему биению, значит и ПОЧУВСТВОВАТЬ её можно только ПОСЛЕ взгляда.
         # Прежде здесь стоял постоянный `verge: 0.0` — акт, который никогда не совершался.
+        # ⊙ сведение объявляет сам взгляд (`_visual_features` → `verge`); одиночный кадр без взгляда (роут) сведения не делал
         self._feel_act(**(act if act else {"gaze": gaze[0], "gaze_y": gaze[1],
-                                           "verge": float(feat.get("verge", 0.0) or 0.0)}))
+                                           "verge": float(feat["verge"] if "verge" in feat else 0.0)}))
         if _awake_to_frame:                      # a SEEN frame = user present, but ONLY a real
             self._mark_user_activity()           # external one: a saccade scan-fixation is the eye
         #                                          moving (not the user), and a driven car POV /
@@ -1814,8 +1812,6 @@ class SensorsMixin:
         # усталость ⊕ релаксация (`saccade.hold_gaze`). Здесь удержания не было ВОВСЕ — argmax
         # заново каждый кадр, — и карту кормил именно этот, бесстанционный глаз.
         _hold = self._gaze_hold
-        if _hold is None:
-            _hold = self._gaze_hold = {}
         # ⭐ ВЗГЛЯД, УЖЕ ВЫБРАННЫЙ НА ЭТОМ КАДРЕ, ПРИНИМАЕТСЯ, А НЕ ВЫБИРАЕТСЯ ЗАНОВО. Поток ставит
         # фовею до того, как позвать этот вход, и второй выбор дал бы ВТОРУЮ фовею на том же
         # кадре (мерено: `hold_gaze` 4.2 вызова за тик при двух состояниях). ⊗ Принятый взгляд писался
@@ -2089,10 +2085,13 @@ class SensorsMixin:
                 # ⊙ ТЕМП одной единицей: доля проектного (`video._pace_abs`). Умолчание 0.0 честно —
                 # оно означает «глаза нет», а не «стою»: без потока темп не измеряется вовсе.
                 _pace = float(min(1.2, max(0.0, float(_vs0.body.pace) if _vs0 is not None else 0.0)))
-                _gs = float((self._disc_scales or {}).get("vest_lon", 0.0)) or 1e-3
-                # ⊙ прожитое продольное — из закона источника, как и вся остальная поза тела
-                _answered = float(min(1.0, max(-1.0,
-                                               float((depth_law or {}).get("g_lon", 0.0)) / _gs)))
+                # ⊙ прожитое продольное — из закона источника, как и вся остальная поза тела. Источник без тела
+                #   (настольная пара) и педаль, чья грань ещё не бывала под нагрузкой (`vest_lon` без шкалы), не
+                #   отвечают вовсе — ноль, а не деление на выдуманную шкалу.
+                _scales = self._disc_scales
+                _answered = 0.0
+                if depth_law and "g_lon" in depth_law and "vest_lon" in _scales:
+                    _answered = float(min(1.0, max(-1.0, float(depth_law["g_lon"]) / max(float(_scales["vest_lon"]), 1e-6))))
                 prev_motor.outcome_rpe = 0.15 * (
                     (0.0 if bool(offroad) else _pace) + prev_thr * _answered)
             # ⊗ A «motor prediction error» stood here — expected rpe minus lived — and it both
@@ -2213,9 +2212,13 @@ class SensorsMixin:
                 swallowed()
         if not parvo:                        # crash channel (pain + episodes + edge state) is thin-owned
             self._prev_crash_kinds = int(crash_kinds) if crashed else 0
-            _bl = depth_law or {}            # ⊙ тело — из закона источника, не из рук зовущего
-            self._feel_load(float(_bl.get("g_lat", 0.0)), float(_bl.get("g_lon", 0.0)))
-            self._feel_gravity(_bl)          # …и ТОТ ЖЕ факт тела — модами в поле, а не только тонусом
+            # ⊙ тело — из закона источника, не из рук зовущего; источник без тела (настольная пара глаз без
+            #   отолитов и каналов) тела не даёт — и тогда нагрузка не чувствуется, а не «нагрузка ноль»
+            if depth_law and "g_lat" in depth_law:
+                self._feel_load(float(depth_law["g_lat"]), float(depth_law["g_lon"]))
+                self._feel_gravity(pitch=float(depth_law["seat_pitch"]), roll=float(depth_law["roll"]),
+                                   g_lon=float(depth_law["g_lon"]), g_lat=float(depth_law["g_lat"]),
+                                   yaw_rate=float(depth_law["yaw_rate"]), fov_deg=float(depth_law["fov_deg"]))
             # ⊙⊙ ПОЛОТНО ПОД КОЛЁСАМИ — УРОВЕНЬ, и живёт он тут, а не в маске ударов. Съезд и возврат
             # суть ДВА ПЕРЕХОДА одного уровня; наказание за состояние их не различает вовсе — оно
             # бьёт одинаково и на первом кадре в траве, и на трёхсотом, и потому не говорит, какое
@@ -2626,8 +2629,8 @@ class SensorsMixin:
         m = self._route_place_meta.get(place)
         if not m:
             return place
-        turn = "поворот направо" if m.get("side", 0.0) > 0 else "поворот налево"
-        base, left, right = self._route_cue_mean, m.get("left"), m.get("right")
+        turn = "поворот направо" if m["side"] > 0 else "поворот налево"
+        base, left, right = self._route_cue_mean, m["left"], m["right"]
         marks = []
         if left is not None and right is not None and base is not None:
             # name a built side RELATIVE to the other, not against an absolute bar the sim's faint
@@ -2856,7 +2859,7 @@ class SensorsMixin:
             # upstream, not stored as a person.)
             # Whose voice: the nearest KNOWN voice, else the active hand, else the first
             # voice births a person (cold-start — nothing to recognise yet).
-            known = [(i, p) for i, p in enumerate(profs) if p.get("voice_n", 0) > 0]
+            known = [(i, p) for i, p in enumerate(profs) if p["voice_n"] > 0]
             if known:
                 idx = max(known, key=lambda ip: voice_proximity(ip[1]["voice_sig"], feat))[0]
             elif self._active_profile is not None and self._active_profile < len(profs):
@@ -2871,10 +2874,9 @@ class SensorsMixin:
                     "profile": 0, "n": 1, "cold": True}
                 return                              # no event — cold birth isn't news
             p = profs[idx]
-            had = p.get("voice_n", 0) > 0
-            prox = voice_proximity(p.get("voice_sig", feat), feat)   # read before write
-            sig, n = update_signature(
-                p.get("voice_sig", _np.array([])), p.get("voice_n", 0.0), feat)
+            had = p["voice_n"] > 0
+            prox = voice_proximity(p["voice_sig"], feat)   # read before write
+            sig, n = update_signature(p["voice_sig"], p["voice_n"], feat)
             p["voice_sig"], p["voice_n"] = sig, n
             # Mirror the text identity: EMA of voice-surprise (1−proximity). Below the
             # familiar bar = свой, above the stranger bar = чужой; needs a little
@@ -2883,7 +2885,7 @@ class SensorsMixin:
             ua = self._identity_unfam_alpha
             self._voice_unfamiliarity = (
                 ua * self._voice_unfamiliarity + (1.0 - ua) * vs) if had else vs
-            mature = p.get("voice_n", 0) > 3
+            mature = p["voice_n"] > 3
             familiar = bool(mature and self._voice_unfamiliarity < self._voice_familiar_threshold)
             stranger = bool(mature and self._voice_unfamiliarity > self._voice_stranger_threshold)
             # Felt, gentle: свой → warmth (recognition, like a fond familiar sound);
@@ -2900,7 +2902,7 @@ class SensorsMixin:
             self._last_voice_identity = {
                 "familiar": familiar, "stranger": stranger,
                 "proximity": round(float(prox), 3),
-                "profile": int(idx), "n": int(p.get("voice_n", 0)),
+                "profile": int(idx), "n": int(p["voice_n"]),
             }
             # Only a recognition (свой) or a stranger (чужой) is news — the warm-up /
             # uncertain stream stays out of the event log (the telemetry-churn lesson);
@@ -2949,7 +2951,8 @@ class SensorsMixin:
             gn = min(garr.shape[0], slot_len)
             self._cortical_gain[start:start + gn] = garr[:gn]   # r rides beside θ; unset tail persists
 
-    def _feel_gravity(self, law: dict) -> None:
+    def _feel_gravity(self, pitch: float = 0.0, roll: float = 0.0, g_lon: float = 0.0, g_lat: float = 0.0,
+                      yaw_rate: float = 0.0, fov_deg: float = 90.0) -> None:
         """ВЕСТИБУЛЯРНЫЙ ВХОД В ПОЛЕ — из того же закона тела, каким уже приезжает поза глаза.
 
         ⊗⊗⊗⊗ ВЕЛИЧИНА БЫЛА, СЛОТА НЕ БЫЛО. `g_lat`/`g_lon`/`yaw_rate` — живой гироскоп и
@@ -2962,14 +2965,10 @@ class SensorsMixin:
         в координаты сетчатки, и его меридиан становится сравним с меридианом спиц (`adapters/eye`).
         Оттого «низ» и «клетки, смотрящие вниз» оказываются в одном алфавите."""
         from adapters.vestibular import encode as _vest
-        _half = 0.5 * float((law or {}).get("fov_deg", 90.0)) * 3.14159265 / 180.0
-        _elev = float((self._motor_acts or {}).get("gaze_y", 0.0)) * _half
-        ph, gn = _vest(pitch=float((law or {}).get("seat_pitch", 0.0)),
-                       roll=float((law or {}).get("roll", 0.0)),
-                       elev=_elev,
-                       accel_fwd=float((law or {}).get("g_lon", 0.0)),
-                       accel_lat=float((law or {}).get("g_lat", 0.0)),
-                       turn=float((law or {}).get("yaw_rate", 0.0)))
+        _half = 0.5 * float(fov_deg) * 3.14159265 / 180.0
+        _elev = float(self._motor_acts["gaze_y"]) * _half
+        ph, gn = _vest(pitch=float(pitch), roll=float(roll), elev=_elev,
+                       accel_fwd=float(g_lon), accel_lat=float(g_lat), turn=float(yaw_rate))
         self._set_cortical_input_slot(*self.CORTICAL_VESTIBULAR_SLOTS, ph, gain=gn)
 
     def _feel_act(self, **acts) -> None:
@@ -2985,8 +2984,6 @@ class SensorsMixin:
         import numpy as _np
         from adapters.phase_motor import MOTOR_CHANNELS
         st = self._motor_acts
-        if st is None or len(st) != len(MOTOR_CHANNELS):
-            st = self._motor_acts = {c: 0.0 for c in MOTOR_CHANNELS}
         for k, v in acts.items():
             if k in st:
                 st[k] = float(_np.clip(float(v), -1.0, 1.0))
@@ -3007,8 +3004,7 @@ class SensorsMixin:
         return int(read_into_field(self, text, source=source, max_sentences=max_sentences)["sentences"])
 
     def _appraise_and_apply(
-        self, surprise: float, novelty: float = 0.0,
-        novelty_optimum: float = 1.0, form_learn: float = 1.0,
+        self, surprise: float, novelty: float = 0.0, novelty_optimum: float = 1.0,
     ) -> dict:
         """Directional appraisal of an input (V3) — applied to chem.
 
@@ -3060,22 +3056,12 @@ class SensorsMixin:
         # raw novelty — noise and the radically-alien neither reward nor satiate.
         # Applied AFTER the ΔF measurement so valence stays the reaction to AROUSAL.
         gain = information_gain(novelty, novelty_optimum)
-        # STRUCTURE gate — the §7 «signal from noise» term. Novelty (distance) says
-        # «new»; form_learn (char-transition typicality vs the substrate's own corpus)
-        # says «new yet STRUCTURED». Their product is the REDUCIBLE info: a key-mash
-        # string is maximally novel but unlearnable → no DA, no satiation.
-        gain = gain * max(0.0, min(1.0, float(form_learn)))
         da = NOVELTY_DA * gain
         st.chem[0] = float(_np.clip(st.chem[0] + da, 0.05, 1.45))
-        # Only REAL information recharges the satiation high-water mark — noise leaves
-        # the substrate hungry, so the autonomic explore gate keeps it seeking. Decays in tick.
-        self.substrate.novelty_satiation = max(
-            float(self.substrate.novelty_satiation), float(gain))
         return {
             "arousal": round(float(ne), 4),
             "novelty": round(float(novelty), 4),
             "info_gain": round(float(gain), 4),
-            "form_learn": round(float(form_learn), 4),
             "da_novelty": round(float(da), 4),
             "delta_f": round(float(f1 - f0), 4),
             "valence": round(float(valence), 4),
@@ -3095,11 +3081,9 @@ class SensorsMixin:
         organ; the grains (vestibular, pressure, nearness…) just hand it a raw magnitude."""
         raw = float(raw)
         scales = self._disc_scales
-        if scales is None:
-            scales = self._disc_scales = {}
-        scale = scales.get(source, 0.0)
-        if scale < 1e-6:
-            scale = max(raw, 1e-6)                            # bootstrap on the first sample
+        scale = scales.get(source)
+        if scale is None:
+            scale = max(raw, 1e-6)                            # первая проба этой грани — её и берём шкалой
         if raw > 0.3 * scale:                                # adapt only while LOADED — rest doesn't count
             scale = scale + (raw - scale) * self._DISC_ADAPT
         scales[source] = scale

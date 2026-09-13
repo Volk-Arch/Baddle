@@ -209,11 +209,6 @@ class MainLoop:
             np.array([v_ev, a_ev, b_ev], dtype=float),
             decay=KERNEL_DECAY_PER_TICK + thaw,
         )
-        # Novelty satiation decays at the same kernel-forgetting rate — recent
-        # information fades, so curiosity returns: the autonomic explore↔elaborate
-        # gate (process/autonomic) shifts back toward exploration as the well runs
-        # dry, then toward elaboration again once new information arrives.
-        self.substrate.novelty_satiation *= (1.0 - KERNEL_DECAY_PER_TICK)
         self._pending_felt_valence = None
         self._pending_felt_agency = None
         self._pending_felt_thaw = None

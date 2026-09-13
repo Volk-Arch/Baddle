@@ -352,7 +352,7 @@ class CorticalResonator:
         if int(d["n_input_channels"]) != cortical_input_width():
             return cls(
                 n_units=int(d["n_units"]), n_input_channels=cortical_input_width(),
-                n_time_channels=int(d.get("n_time_channels", 3)),
+                n_time_channels=int(d["n_time_channels"]),
                 seed=42,
             )
         inst = cls.__new__(cls)

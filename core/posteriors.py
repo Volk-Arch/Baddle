@@ -66,10 +66,10 @@ def get_axis_prior(axis_name: str) -> tuple[float, float]:
     зарегистрирован в файле.
     """
     data = _load_prior()
-    entry = (data.get("axes") or {}).get(axis_name)
+    entry = data["axes"].get(axis_name)
     if not entry:
         return 0.5, 1.0
-    return float(entry.get("mean", 0.5)), float(entry.get("variance", 1.0))
+    return float(entry["mean"]), float(entry["variance"])
 
 
 def get_sensor_weight(sensor_name: str, axis_name: str) -> float:
@@ -213,34 +213,9 @@ class SensorCorrelationTracker:
 
 # ── Sensor value normalisation ────────────────────────────────────────────
 #
-# Sensor readings emit в native units (raw ms, ratios, counts). Posteriors
-# expect normalised values в chem-axis range [0, 1]. Pre-aggregation
-# normalisation prevents kernels from forming at out-of-range positions
-# (e.g. hrv_rmssd=30ms leaked к kernel @ chem=30 — out of [0, 1.5] clamp).
-# Per-sensor functions defined for those with non-[0,1] native ranges;
-# unknown sensors default к clamp01 (assume already normalised).
-
-
-def _normalise_hrv_rmssd(v: float) -> float:
-    """HRV RMSSD raw ms (10-80 typical adults) → [0, 1] axis position.
-    Linear cap at 80ms (Shaffer & Ginsberg 2017 upper inter-quartile)."""
-    return max(0.0, min(1.0, float(v) / 80.0))
-
-
-def _normalise_hrv_stress(v: float) -> float:
-    """LF/HF ratio (0-5+ typical) → [0, 1]. tanh(v/2) — parasympathetic
-    (v≈0) maps к 0, balanced (v≈1) к ~0.46, sympathetic (v≥3) к ~0.9+."""
-    return max(0.0, min(1.0, math.tanh(float(v) / 2.0))) if v > 0 else 0.0
-
-
-_SENSOR_NORMALISATION = {
-    "hrv_rmssd": _normalise_hrv_rmssd,
-    "hrv_stress": _normalise_hrv_stress,
-    # Other sensors emit native [0, 1] values: hrv_coherence (HeartMath
-    # convention), event-rate proxies (engagement_signal / feedback_accept_
-    # rate / etc.), sentiment values, etc. Default normaliser clamps к
-    # [0, 1] — graceful if a value drifts outside.
-}
+# Sensor readings are expected in the chem-axis range [0, 1]; a value that drifts outside is clamped.
+# (⊗ 09-13: the HRV normalisers — RMSSD ms, LF/HF ratio — went with the Polar sensor.)
+_SENSOR_NORMALISATION: dict = {}
 
 
 def normalise_sensor_value(sensor_name: str, value: float) -> float:
@@ -265,7 +240,7 @@ def aggregate_multi_source(
 
     Sensor values normalised к [0, 1] axis range via `normalise_sensor_value`
     before weighting. Prevents kernel positions от leaking out of chem-axis
-    bounds (раньше hrv_rmssd raw ms feeds → kernel @ chem=30+).
+    bounds.
 
     Returns:
         (obs_mean, obs_var) если хотя бы один sensor с positive weight для axis;

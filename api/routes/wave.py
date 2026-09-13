@@ -20,7 +20,7 @@ def api_chat_history():
     limit = int(request.args.get("limit", 50))
     turns = rt._chat_turns
     start = max(0, len(turns) - limit)
-    msgs = [{"id": i, "role": "user" if t.get("role") == "user" else "baddle", "text": str(t.get("text", "")),
-             "ts": float(t.get("ts", 0.0)), "via": str(t.get("via", ""))}
+    msgs = [{"id": i, "role": "user" if t["role"] == "user" else "baddle", "text": str(t["text"]),
+             "ts": float(t["ts"]), "via": str(t["via"])}
             for i, t in enumerate(turns[start:], start)]
     return jsonify({"messages": msgs})

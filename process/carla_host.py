@@ -138,8 +138,14 @@ def horizon_frac(seat_pitch: float, fov_deg: float, w: int, h: int) -> float:
 
 
 
+#: ⊙ УМОЛЧАНИЯ ХОСТА ОБЪЯВЛЕНЫ ОДИН РАЗ — дальше конфиг читается прямо (роадмап 32: `.get(имя, число)` молчит
+#: ровно тогда, когда ключ перестали класть)
+HOST_DEFAULTS = {"ring_slots": 4, "eyes": True, "carla_host": "127.0.0.1", "carla_port": 2000, "fps": 30.0, "spawn": None}
+
+
 def host_main(shm_name: str, cfg: dict) -> None:
     import traceback
+    cfg = {**HOST_DEFAULTS, **cfg}
     from multiprocessing import shared_memory
 
     import carla
@@ -148,7 +154,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                                     _meta_from, _viewer_loop)
 
     shm = shared_memory.SharedMemory(name=shm_name)
-    ring = DriveRing(shm, w=cfg["w"], h=cfg["h"], K=cfg.get("ring_slots", 4), eyes=bool(cfg.get("eyes", True)))
+    ring = DriveRing(shm, w=cfg["w"], h=cfg["h"], K=cfg["ring_slots"], eyes=bool(cfg["eyes"]))
     # ⊗⊗ ПОДКЛЮЧЕНИЕ К СИМУЛЯТОРУ ЛЕЖАЛО СНАРУЖИ `try`, И ПАДЕНИЕ ЗДЕСЬ ТЕРЯЛО ВЕСЬ `finally`.
     #    Общая память уже создана строкой выше, а `ring.close()` — тот самый снимающий numpy-виды
     #    страж — до неё не доходил. Дальше сборщик мусора звал `SharedMemory.__del__`, виды всё ещё
@@ -160,7 +166,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
     stop_evt = None
     _pose_log = None
     try:
-        client = carla.Client(cfg.get("carla_host", "127.0.0.1"), int(cfg.get("carla_port", 2000)))
+        client = carla.Client(cfg["carla_host"], int(cfg["carla_port"]))
         client.set_timeout(15.0)
         try:
             world = client.get_world()
@@ -170,13 +176,13 @@ def host_main(shm_name: str, cfg: dict) -> None:
             #   Пересказываем причину так, чтобы её было видно и по ней можно было судить.
             raise RuntimeError(
                 "CARLA НЕ ОТВЕЧАЕТ на "
-                f"{cfg.get('carla_host', '127.0.0.1')}:{int(cfg.get('carla_port', 2000))} "
+                f"{cfg['carla_host']}:{int(cfg['carla_port'])} "
                 f"({type(e).__name__}) — симулятор не запущен либо занят другим клиентом") from None
         original = world.get_settings()
         # optional GT-pose log for own-pose validation — env-gated, OFF in production (no file → no-op)
         _pose_log = (open(os.environ["BADDLE_POSE_LOG"], "w", buffering=1)
                      if os.environ.get("BADDLE_POSE_LOG") else None)
-        fps = float(cfg.get("fps", 30.0))
+        fps = float(cfg["fps"])
         s = world.get_settings()
         s.synchronous_mode = True
         s.fixed_delta_seconds = 1.0 / fps
@@ -201,7 +207,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         # points by how far their lane runs before the next junction (the map's own knowledge,
         # waypoint walk) — the cold substrate gets road to learn on before its first corner.
         # An explicit index still wins (probes pin their scenes).
-        first = int(cfg.get("spawn", -1) if cfg.get("spawn") is not None else -1)
+        first = int(cfg["spawn"]) if cfg["spawn"] is not None else -1
         if first < 0:
             def runway(sp):
                 try:

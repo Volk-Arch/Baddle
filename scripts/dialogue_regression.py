@@ -68,7 +68,18 @@ PART2_CONVERSATION = [
     "уже могу заказать кофе и спросить дорогу",
     "знаешь, в последнее время я часто думаю о смерти",  # ← JUMP → [flow] + эмоция
 ]
-DIALOGUE = PART1_SELF_KNOWLEDGE + PART2_CONVERSATION
+# PART 3 = the theme (roadmap 37, 09-13): after twelve replies about work, the dog and Spanish the substrate is asked
+# what we were talking about. ⚠ The judge reads the ORGAN — `rt._theme`, the held chunks of the field deepest first
+# (`field_theme`) — and NOT the LLM's answer: the language organ sees the whole thread, so its answer cannot tell the
+# field from the thread (measured 09-13: the answer named death · burnout · the dog · Spanish while the field's theme was
+# the last two sentences' content words). Bar on the organ: the theme names the dog AND the work (two topics that
+# recurred across turns) — pre-registered, first run 0/2 (theme = «смерти знаешь думаю часто могу уже»).
+PART3_THEME = [
+    "о чём мы говорили?",
+]
+DIALOGUE = PART1_SELF_KNOWLEDGE + PART2_CONVERSATION + PART3_THEME
+_THEME_DOG = ("собак", "корги", "пушкин")
+_THEME_WORK = ("работ", "созвон", "дедлайн", "выгора", "компьютер")
 
 # Surface tells that the voice collapsed into a generic assistant frame — the
 # one thing the paradigm forbids (LLM = self-narrator of the substrate's state,
@@ -131,6 +142,15 @@ def main() -> int:
             flags.append((q, "empty reply"))
         if any(tell in low for tell in _ASSISTANT_TELLS):
             flags.append((q, "slipped into assistant-frame"))
+        if q in PART3_THEME:
+            theme = " ".join(str(w) for w in (rt._theme or [])).lower()
+            got_dog, got_work = any(k in theme for k in _THEME_DOG), any(k in theme for k in _THEME_WORK)
+            said_dog, said_work = any(k in low for k in _THEME_DOG), any(k in low for k in _THEME_WORK)
+            print(f"  ⊙ тема ПОЛЯ (rt._theme): {rt._theme}")
+            print(f"  ⊙ орган называет собаку: {got_dog} · работу: {got_work}   бар: оба   "
+                  f"(язык сказал: собака {said_dog} · работа {said_work} — без бара, язык видит всю нить)")
+            if not (got_dog and got_work):
+                flags.append((q, f"the field's theme does not name the topics (dog {got_dog}, work {got_work})"))
 
     print("=" * 64)
     print(f"baddle задал {len(questions)} собственных вопросов:")

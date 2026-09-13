@@ -107,7 +107,7 @@ class TimeWaves:
     @classmethod
     def from_dict(cls, d: dict) -> "TimeWaves":
         instance = cls.__new__(cls)
-        instance.sync_to_now = bool(d.get("sync_to_now", True))
-        instance.t_seconds = float(d.get("t_seconds", 0.0))
+        instance.sync_to_now = bool(d["sync_to_now"])
+        instance.t_seconds = float(d["t_seconds"])
         instance.resync_to_wall_clock()  # no-op если sync_to_now=False
         return instance

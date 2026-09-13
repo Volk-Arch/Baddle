@@ -85,33 +85,10 @@ class PhaseDynamics:
             new_phases = new_phases + sigma * np.sqrt(dt) * rng.standard_normal(phases.shape)
         return new_phases % (2 * np.pi)
 
-    def perturb_K(
-        self,
-        magnitude: float = 0.1,
-        rng: np.random.Generator | None = None,
-    ) -> None:
-        """G8 novelty injection: random symmetric perturbation на K.
-
-        Adds Gaussian noise к K, symmetrized + zero diagonal preserved. Used
-        when Generator detects stuck-in-attractor (PE variance plateau): shake
-        coupling matrix to explore alternative attractor structure.
-
-        Magnitude small (default 0.1) — perturbation должна be enough к break
-        symmetry of stuck pattern, не enough к destroy learned structure.
-        """
-        if rng is None:
-            rng = np.random.default_rng()
-        noise = rng.standard_normal(self.K.shape) * magnitude
-        noise = (noise + noise.T) / 2.0
-        np.fill_diagonal(noise, 0.0)
-        self.K += noise
-        np.clip(self.K, -1.0, 1.0, out=self.K)
-        np.fill_diagonal(self.K, 0.0)
-
     def converge_K(self, magnitude: float = 0.1) -> None:
         """Force convergence: raise net coupling so phases pull together.
 
-        Symmetric counterpart to `perturb_K` — used when the substrate is stuck
+        Used when the substrate is stuck
         in DIVERGENCE (coherence stays low, the cone won't collapse to a
         decision). Adds a uniform positive offset to the off-diagonal coupling,
         strengthening Kuramoto attraction → faster synchronization → the cone

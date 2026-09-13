@@ -50,15 +50,6 @@ VALENCE_DF_WEIGHT: float = 0.5  # weight on -ΔF (Friston preference)
 # (peak 0.06 < floor → directional valence never surfaced).
 VALENCE_YD_WEIGHT: float = 0.15
 SURPRISE_OPTIMUM: float = 0.3   # Yerkes-Dodson engagement peak (arousal optimum)
-# Structure gate — the «is it LEARNABLE» half of signal-from-noise (the term §7
-# needs). Distance/novelty says «new»; char-transition typicality says «new yet
-# STRUCTURED, not key-mash». A noise form-typicality is an extreme OUTLIER below
-# the substrate's OWN typical input (measured: ~30σ down), so the gate lives in
-# the outlier TAIL: form within the normal band (≥ mean − OK·σ) is fully learnable;
-# only the tail down to mean − K·σ ramps to 0; key-mash sits past it. Substrate-
-# relative — mean/σ are the substrate's own running input distribution, no magic floor.
-FORM_OK_SIGMA: float = 1.0      # within-normal band — typicality ≥ mean−σ → fully learnable
-FORM_OUTLIER_K: float = 4.0     # outlier cutoff — typicality ≤ mean−K·σ → noise (zero)
 
 
 def yerkes_dodson(surprise: float, optimum: float = SURPRISE_OPTIMUM) -> float:
@@ -139,9 +130,8 @@ def precision_weighted_surprise(
     return max(0.0, min(1.0, (1.0 - prox) / 2.0))
 
 
-# Surprise-chip verdict bars — own-distribution, substrate-relative (cf.
-# FORM_OK_SIGMA above; the former metrics.js 0.25/0.2/0.45 constants were
-# unmeasured magic and unreachable in vivo). The verdict reads ONE quantity:
+# Surprise-chip verdict bars — own-distribution, substrate-relative (the former
+# metrics.js 0.25/0.2/0.45 constants were unmeasured magic and unreachable in vivo). The verdict reads ONE quantity:
 # this message's surprise against the substrate's OWN running surprise
 # distribution. Focus needs no separate gate — surprise is already
 # precision-weighted (focus IS the predictor-mixture weight inside

@@ -209,12 +209,12 @@ def hold_gaze(field: np.ndarray, state: dict, shape=(576, 1024), fov_deg: float 
     (острый кадр ⊕ широкий) клетка остаётся собой, а доля — нет."""
     r0, sp0 = np.unravel_index(int(np.argmax(field)), field.shape)
     cell = (int(r0), int(sp0))                           # сильнейший СОПЕРНИК этого кадра
-    pc = state.get("cell")
+    pc = state["cell"]
     if pc is not None and 0 <= pc[0] < field.shape[0] and 0 <= pc[1] < field.shape[1]:
         from core.suppression_posterior import HALF_SATURATED
         held_drive = float(field[pc[0], pc[1]])
-        n_held = float(state.get("n", 0.0)) + 1.0
-        mx = max(n_held, 0.99 * float(state.get("max", n_held)))
+        n_held = float(state["n"]) + 1.0
+        mx = max(n_held, 0.99 * float(state["max"]))
         state["max"] = mx
         awake = HALF_SATURATED + (1.0 - HALF_SATURATED) * (1.0 - min(1.0, n_held / mx))
         if float(field[r0, sp0]) - held_drive < awake * float(field.std()):
@@ -321,7 +321,7 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
                  -np.arctan((gy0 - 0.5) * H / max(_focal, 1e-9)))
     elif hold is not None and prio is not None:
         hold_gaze(prio, hold, a.shape[:2], _fov, sight)
-        g_rad = _land(prio, _cell_rad(*tuple(hold.get("cell", (0, 0)))), (0.0, 0.0))
+        g_rad = _land(prio, _cell_rad(*tuple(hold["cell"])), (0.0, 0.0))
 
     fixations = []
     for k in range(max(1, n_fixations)):

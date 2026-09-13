@@ -33,28 +33,7 @@ def _strip_think(text: str) -> str:
     return _THINK_RE.sub("", text or "").strip()
 
 
-# Node Beta prior α+β (2.5+2.5, see memory/graph.Node) — the «untouched» evidence
-# floor. A node whose evidence sits above it has been EXAMINED (smartdc / evidence
-# pairs moved it); at-or-below = the default prior, never deliberated on.
-_BETA_PRIOR_SUM = 5.0
 
-
-# The autonomous acts already self-surface in the EMISSIONS feed (typed + salience-gated);
-# read them as «what I was doing» via a kind→verb map — no scattered recording at each site.
-# Deliberately ABSENT kinds (silence here is a choice, not an oversight): chat — the visible
-# conversation, not «what I was doing»; draft — staged, not yet acted; life — already
-# first-person voiced (a verb prefix would double it); collapse — slated for retirement.
-# REM has no kind of its own in `emissions.collect` — its products are pump_thought nodes,
-# so dreams honestly surface as «развивал мысль».
-_EMISSION_VERB = {
-    "scout": "набрёл на мысль",
-    "pump": "развивал мысль",
-    "idea": "обдумывал идею",
-    "spontaneous": "вспомнилось",
-    "analogy_probe": "потянулся к тебе через",
-    "antenna": "заметил",
-    "briefing": "подвёл итог",
-}
 
 
 from core.projections import q_factor, substrate_llm_params
@@ -157,11 +136,8 @@ def _provenance_tag(ctx: dict) -> str:
     src = str(ctx.get("source", ""))
     return ("я про это читал, но сам не переживал" if src.startswith(("book", "self:"))
             else "мне это говорил собеседник" if src == "user_message"
-            else "это озвучил мой язык — знание могло прийти через него, как от учителя"
-            if src == "language_voiced"
             else "это моя собственная прошлая фраза" if src in ("baddle_response", "wave_response")
-            else "я сам до этого додумался, вслух этого не было"
-            if src in ("scout_seed", "pump_thought", "settled_thought")
+            else "я сам до этого додумался, вслух этого не было" if src == "settled_thought"
             else "")
 
 

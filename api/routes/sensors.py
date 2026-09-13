@@ -77,12 +77,9 @@ def api_voice_say():
     if not text:
         return jsonify({"ok": False, "error": "text required"}), 400
     rt = get_runtime()
-    try:
-        vp = substrate_voice_params(rt.loop.state)
-    except Exception:
-        vp = {}
+    vp = substrate_voice_params(rt.loop.state)
     import numpy as _np
-    f0 = float(vp.get("f0", 120.0)); rate = float(vp.get("rate", 1.0))
+    f0 = float(vp["f0"]); rate = float(vp["rate"])
     from process import piper_voice
     if not piper_voice.available():
         return jsonify({"ok": False, "error": "рта нет: piper не установлен (process/piper_voice)"}), 503

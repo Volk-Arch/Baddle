@@ -25,6 +25,10 @@
   D. **ПУСТОЙ СОСУД** — тело возвращает только пустое (`[]`, `{}`, `None`, `0.0`) на всех путях.
      ⊗ Заглушка ХУЖЕ отсутствия: отсутствие упало бы.
   E. **`getattr` С ЧИСЛОВЫМ УМОЛЧАНИЕМ** — стык, который вместо поломки отдаёт число. (`_sf`)
+  E″. **`.get("имя", число)` НА ВНУТРЕННЕМ СЛОВАРЕ** — то же умолчание в одежде словаря (роадмап 32, 09-13):
+      связка, закон источника, след мотора, состояние взгляда читаются прямо — ключ либо объявлен писателем,
+      либо его отсутствие есть поломка. Не считаются внешние входы: `os.environ`, тело HTTP-запроса
+      (`request.*`, файлы `api/routes/`) — у них писатель снаружи, и умолчание там есть протокол.
   F. **ПРОГЛОЧЕННЫЙ `except`** — `except …: pass` и голый `except:`.
 
 ## ЧЕСТНЫЕ ГРАНИЦЫ ПРИБОРА (объявлены ДО прогона)
@@ -102,6 +106,17 @@ def rel(p):
     return os.path.relpath(p, _ROOT).replace(os.sep, "/")
 
 
+def _external_source(node) -> bool:
+    """Словарь, чей писатель СНАРУЖИ организма: окружение процесса и разбор HTTP-запроса. Умолчание там — протокол."""
+    if isinstance(node, ast.Name):
+        return node.id in ("environ", "request")
+    if isinstance(node, ast.Attribute):
+        if node.attr == "environ":
+            return True
+        return isinstance(node.value, ast.Name) and node.value.id == "request"
+    return False
+
+
 #: ⊙⊙ ОБЪЯВЛЕННОЕ ОКНО. Не всякая публикация без потребителя есть дефект: МИР законно печатает
 #: истину для проб (он не орган), и у органа бывает окно для интроспекции. Но «законно» должно
 #: быть СКАЗАНО в коде и НАЗВАТЬ читателя — иначе прибор не отличит окно от забытого провода, а
@@ -147,6 +162,7 @@ class Collect(ast.NodeVisitor):
         self.funcs = []                  # (имя, узел, файл, класс)
         self.getattr_num = []            # (файл, строка, атрибут, умолчание)
         self.getattr_none = []           # (файл, строка, атрибут) — умолчание None: провод в никуда молчит
+        self.get_num = []                # (файл, строка, ключ, умолчание) — `.get("имя", число)` на своём словаре
         self.swallowed = []              # (файл, строка, тип) — МОЛЧА
         self.counted = 0                 # `except …: swallowed()` — глотает, но СЧИТАЕТСЯ
         self.dynamic = 0                 # setattr/getattr(имя-переменная)/**kwargs
@@ -211,6 +227,13 @@ class Collect(ast.NodeVisitor):
                     self.calls_kw[name].add(kw.arg)
         if name in ("setattr", "delattr"):
             self.dynamic += 1
+        # E″: `X.get("имя", число)` — умолчание на словаре; внешние входы (`environ`, `request.*`) не считаются
+        if name == "get" and isinstance(fn, ast.Attribute) and len(node.args) == 2 \
+                and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str) \
+                and isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, (int, float)) \
+                and not isinstance(node.args[1].value, bool) and not _external_source(fn.value) \
+                and "/api/routes/" not in self.path.replace(os.sep, "/"):
+            self.get_num.append((self.path, node.lineno, node.args[0].value, node.args[1].value))
         if name in ("getattr", "hasattr", "setattr", "delattr") and len(node.args) >= 2:
             a = node.args[1]
             # ⚠ ЧТЕНИЕ ЧЕРЕЗ ИМЯ-СТРОКУ ЕСТЬ ЧТЕНИЕ. Без этой строки прибор объявил бы мёртвым
@@ -349,6 +372,7 @@ def main():
     seen_by_probes = probe_reads()
     A, Aq, B, C, Cp, Cw, D, E, F = [], [], [], [], [], [], [], [], []
     En: list = []
+    Eg: list = []
     n_funcs = n_params = 0
     for c in per_file.values():
         for name, node, path, cls in c.funcs:
@@ -391,6 +415,8 @@ def main():
             E.append((f"{rel(path)}:{line}", attr, dflt))
         for path, line, attr in c.getattr_none:
             En.append((f"{rel(path)}:{line}", attr))
+        for path, line, key, dflt in c.get_num:
+            Eg.append((f"{rel(path)}:{line}", key, dflt))
         for path, line, t in c.swallowed:
             F.append((f"{rel(path)}:{line}", t))
 
@@ -424,6 +450,8 @@ def main():
          E, lambda r: f"{r[0]:<44} getattr(…, {r[1]!r}, {r[2]})")
     head("E′. `getattr` С УМОЛЧАНИЕМ None — молчит ровно тогда, когда писатель умер (09-12: `_route_scene_cues`)",
          En, lambda r: f"{r[0]:<44} getattr(…, {r[1]!r}, None)")
+    head("E″. `.get(\"имя\", число)` НА СВОЁМ СЛОВАРЕ — умолчание в одежде словаря (09-13, роадмап 32)",
+         Eg, lambda r: f"{r[0]:<44} .get({r[1]!r}, {r[2]})")
     head("F. ПРОГЛОЧЕННЫЙ МОЛЧА `except … : pass` — дефект по построению",
          F, lambda r: f"{r[0]:<44} except {r[1]}: pass")
     print(f"\n{'=' * 92}\nF′. СЧИТАЕМОЕ глотание (`except … : swallowed()`) — {n_counted}")
@@ -512,7 +540,7 @@ def main():
 
     print(f"\n{'=' * 92}\nИТОГ: A {len(set(A))} · A′ {len(set(Aq))} · B {len(set(B))} · "
           f"C {len(set(C))} · C′ {len(set(Cp))} · C″ {len(set(Cw))} · "
-          f"D {len(set(D))} · E {len(set(E))} · E′ {len(set(En))} · F {len(set(F))} · W {len(set(W))}")
+          f"D {len(set(D))} · E {len(set(E))} · E′ {len(set(En))} · E″ {len(set(Eg))} · F {len(set(F))} · W {len(set(W))}")
     print("⊙ A и C — гарантированные дефекты: кто-то верит, что соединён, и не соединён.")
     print("⊙ Числа — НИЖНЯЯ ГРАНИЦА: чтения считаются по имени по всему дереву.")
 
@@ -555,6 +583,8 @@ def main():
     ok_b = len(set(B)) == 0
     EN_BAR = 1                       # ⊙ храповик E′ (09-12): 118 → 1; остался чужой объект CARLA (`ev.other_actor`)
     ok_en = len(set(En)) <= EN_BAR
+    EG_BAR = 0                       # ⊙ храповик E″ (09-13): 91 → 0 — связка, закон источника, след мотора читаются прямо
+    ok_eg = len(set(Eg)) <= EG_BAR
     print(f"   [{'PASS' if ok_a else 'FAIL'}] A ≤ {A_BAR} — передают и не читают "
           f"(сейчас {len(set(A))}; планка держит долг движителей — см. код)")
     print(f"   [{'PASS' if ok_c else 'FAIL'}] C ≤ {C_BAR} — мёртвых публикаций не прибавилось "
@@ -571,13 +601,15 @@ def main():
           f"(сейчас {len(set(B))}; неиспользуемое по замыслу объявляется `_`-именем)")
     print(f"   [{'PASS' if ok_en else 'FAIL'}] E′ ≤ {EN_BAR} — `getattr(…, None)` не прибавилось "
           f"(сейчас {len(set(En))}; поле объявляется в конструкторе и читается прямо)")
+    print(f"   [{'PASS' if ok_eg else 'FAIL'}] E″ ≤ {EG_BAR} — `.get(\"имя\", число)` на своём словаре не прибавилось "
+          f"(сейчас {len(set(Eg))}; ключ объявляет писатель, отсутствие обязательного — поломка)")
     if ok_c and len(set(C)) < C_BAR:
         print(f"   ⊙ C опустился ниже планки ({len(set(C))} < {C_BAR}) — ОПУСТИ `C_BAR` тем же коммитом")
     if ok_p and len(set(Cp)) < CP_BAR:
         print(f"   ⊙ C′ опустился ниже планки ({len(set(Cp))} < {CP_BAR}) — ОПУСТИ `CP_BAR`")
     print("   ⊙ Новая публикация без потребителя проходит гейт ТОЛЬКО помеченной `⊙окно` с именем\n"
           "     того, кто её читает. Промолчать больше нельзя — можно только сказать вслух.")
-    return 0 if (ok_a and ok_c and ok_p and ok_f and ok_d and ok_w and ok_b and ok_en) else 1
+    return 0 if (ok_a and ok_c and ok_p and ok_f and ok_d and ok_w and ok_b and ok_en and ok_eg) else 1
 
 
 if __name__ == "__main__":

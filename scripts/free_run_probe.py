@@ -89,7 +89,6 @@ def main():
               if np.mean((chem[:, i] <= 0.051) | (chem[:, i] >= 1.449)) > 0.5]
     mem_grow = samples[-1]["mem"] - samples[0]["mem"]
     src_last = samples[-1]["by"]
-    lang = src_last.get("language_voiced", 0)
     print(f"   память {samples[0]['mem']} → {samples[-1]['mem']} (+{mem_grow}) · по источникам: {src_last}")
     print(f"   эхо языка в памяти: {lang} снимков "
           f"({'ОЖИДАЕМО 0 при выключенном эхе' if lang == 0 else '⚠ эхо всё же пишет'})")

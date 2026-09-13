@@ -45,8 +45,8 @@ def _posteriors(rt: "Runtime") -> dict:
 
 
 def _relay(rt: "Runtime") -> dict:
-    att = rt._relay_attention or {}
-    return {"relay": {"wake": round(float(rt._relay_wake), 3), "phonemic": round(float(att.get("phonemic", 1.0)), 3),
+    att = rt._relay_attention
+    return {"relay": {"wake": round(float(rt._relay_wake), 3), "phonemic": round(float(att["phonemic"]), 3),
                       "saccading": bool(rt._saccading)}}
 
 

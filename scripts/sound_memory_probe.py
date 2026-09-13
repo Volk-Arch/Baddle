@@ -96,7 +96,7 @@ def main() -> None:
         n_replays=4, replay_ticks=20, rng=np.random.default_rng(0),
     )
     d_w = float(np.abs(cort.W_in - w_before).mean())
-    counts = [int((s.context or {}).get("replay_count", 0)) for s in audio_snaps]
+    counts = [int(s.replays) for s in audio_snaps]
     print(f"   phonemic replays ran:          {res['phonemic_replays']}  "
           f"{_ok(res['phonemic_replays'] > 0)}")
     print(f"   cortical W_in changed (STDP):  mean|ΔW|={d_w:.2e}  {_ok(d_w > 0)}")
@@ -129,7 +129,7 @@ def main() -> None:
     _w = cort.W_in.copy()
     _res = replay_phonemic(cort, rt.substrate.phase_memory, phonemic_slots=(0, 21),
                            n_replays=8, replay_ticks=4, rng=np.random.default_rng(1))
-    _txt_replayed = sum(1 for s in _txt if (s.context or {}).get("replay_count"))
+    _txt_replayed = sum(1 for s in _txt if s.replays)
     print(f"   текст со звуком НЕ реплеится:  {_txt_replayed} из {len(_txt)}  "
           f"{_ok(_txt_replayed == 0)}   (реплей берёт source=audio, не kind=sentence)")
 

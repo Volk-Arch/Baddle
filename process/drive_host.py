@@ -436,8 +436,8 @@ def _viewer_loop(ring: DriveRing, shared: dict, stop_evt) -> None:
             time.sleep(0.10)
             continue
         frame = shared.get("frame")
-        ctr = shared.get("ctr", -1)
-        if frame is None or ctr == last_ctr:
+        ctr = shared.get("ctr")                     # хост пишет кадр раньше номера — до номера кадра нет
+        if frame is None or ctr is None or ctr == last_ctr:
             time.sleep(0.004)
             continue
         t0 = time.perf_counter()

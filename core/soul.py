@@ -74,12 +74,6 @@ class Substrate:
     # (subsumes the old valence AR(1) walk; felt[0] IS valence). energy + felt
     # both modulate baseline_chem via diffusion_dynamics.autonomous_baseline().
     energy: float = 1.0
-    # Novelty satiation ∈ [0,1] — recent-information high-water mark (charged by
-    # input + scout INFORMATION-gain, decays at the kernel-forgetting rate ~hours).
-    # It GATES the autonomic explore↔elaborate balance: satiated → trust the
-    # coherence route; starved (decayed low) → exploration overrides (go seek when
-    # the information's run dry — the dark-room antidote). See process/autonomic.
-    novelty_satiation: float = 0.0
     # Felt-sense — slow 3-D interoceptive self-model: felt[0] valence, felt[1]
     # agency, felt[2] burnout. `felt_precision` = accumulated evidence (inertia)
     # per axis → the emergent stickiness. See core/felt_sense.py.
@@ -97,40 +91,6 @@ class Substrate:
     # enters it. `self_signature_n` = observation count (the running-mean gain).
     self_signature: np.ndarray = field(default_factory=lambda: np.zeros(4))
     self_signature_n: float = 0.0
-    # Biological RPE — task outcome's prediction error pushes chem[0]
-    # (DA gain), not a separate scalar. Substrate's chem[1] (5HT hyst)
-    # IS the «expected confidence» — read it от state.chem[1]. After
-    # task: RPE = final_conf − chem[1]; DA bump = RPE × factor; DA-5HT
-    # coupling в biology_init carries downstream reinforcement. No
-    # `expected_task_conf` field — substrate's biology IS the memory.
-    # Sustained low DA → 5HT decays через denoise drift → «depression»
-    # emerges от dynamics. Igor 2026-05-18 paradigm correction.
-    #
-    # Consecutive count of strongly-negative RPE tasks. Resets on a
-    # positive RPE. ≥ 3 triggers а «frustrated» SSE event для user.
-    # Transient — не persisted across saves (session-scoped meta).
-    negative_rpe_streak: int = 0
-    # Layer 3 valence bias modulation — a COUPLING to measured primitives, not
-    # summed magic deltas. Recalculated periodically: valence drags ∝
-    # `process.goals.goal_pressure` (backlog load + deadline urgency) and dips ∝
-    # user-neglect (`self_goals.understimulation_offset`). Net effect: the
-    # substrate's autonomous mood baseline drifts negative under a heavy backlog
-    # / looming deadlines; completion relief emerges as the load drops. Subtle.
-    # Character — assertiveness ∈ [0,1]: how LOUDLY baddle's own voice pushes
-    # into the user's attention (self-goals, plan proposals, observations).
-    # Low = quiet/available-on-look; high = speaks up / argues. First manual
-    # «character» knob; the drive-mix (self_preservation/growth) stays auto-
-    # mirrored от the personality radar. Persisted. См. process/self_goals
-    # voice_level. Action-over-user-tasks is a later, separate capability.
-    # Whether LLM gets to see substrate's chem/biology/profile/etc lines в
-    # its prompt. Default False — substrate IS a process, не narrator of
-    # itself: its state shapes recall/dynamics/hub-волна already, без becoming
-    # conversation topic. Flip True to restore «substrate voices its felt
-    # state» behaviour (verbose; tends to make LLM responses self-referential).
-    # Igor 2026-05-28: «может ему не говорить вообще о состоянии, а только
-    # управлять параметрами».
-    # Per-channel state→LLM routing (request / chat / off) — see _DEFAULT_STATE_CHANNELS above.
-    # Default all «request» = current behaviour. Lets the optics-vs-text principle be dialed + watched.
     # ── Identity — the substrate's STABLE self-knowledge (who it is, not how it
     # behaves). `name` is what it answers to; `self_concept` is the one-line nature.
     # This is NOT the deleted role-frame / state-narration (prompt-hygiene a779952 cut
@@ -196,7 +156,6 @@ class Substrate:
             "belief_core": self.belief_core.to_dict(),
             "locus_coeruleus": self.locus_coeruleus.to_dict(),
             "energy": self.energy,
-            "novelty_satiation": float(self.novelty_satiation),
             "felt": self.felt.tolist(),
             "felt_precision": self.felt_precision.tolist(),
             "self_signature": self.self_signature.tolist(),
@@ -212,11 +171,8 @@ class Substrate:
             raise ValueError(
                 f"Soul version mismatch: file={version!r}, current={SOUL_VERSION!r}"
             )
-        posteriors = {
-            name: SuppressionPosterior.from_dict(p_data)
-            for name, p_data in d.get("posteriors", {}).items()
-        }
-        phase_memory = PhaseMemory.from_dict(d.get("phase_memory", {}))
+        posteriors = {name: SuppressionPosterior.from_dict(p_data) for name, p_data in d["posteriors"].items()}
+        phase_memory = PhaseMemory.from_dict(d["phase_memory"])
         # WaveObserver гets memory wired post-init
         wave_observer = WaveObserver.from_dict(
             d["wave_observer"], memory=phase_memory,
@@ -229,23 +185,15 @@ class Substrate:
             timewaves=TimeWaves.from_dict(d["timewaves"]),
             phase_memory=phase_memory,
             cortical_resonator=CorticalResonator.from_dict(d["cortical_resonator"]),
-            belief_core=BeliefCore.from_dict(d.get("belief_core", {})),   # additive-optional: old bundles → empty
+            belief_core=BeliefCore.from_dict(d["belief_core"]),
             locus_coeruleus=LocusCoeruleus.from_dict(d["locus_coeruleus"]),
-            energy=float(d.get("energy", 1.0)),
-            novelty_satiation=float(d.get("novelty_satiation", 0.0)),
-            felt=np.asarray(d.get("felt", [0.0, 0.0, 0.0]), dtype=float),
-            felt_precision=np.asarray(
-                d.get("felt_precision", [float(CLT_MIN_EVIDENCE)] * 3),
-                dtype=float,
-            ),
-            self_signature=np.asarray(
-                d.get("self_signature", [0.0, 0.0, 0.0, 0.0]), dtype=float,
-            ),
-            self_signature_n=float(d.get("self_signature_n", 0.0)),
-            # Additive-optional (no SOUL_VERSION bump) — pre-identity bundles load with
-            # the defaults, so an existing corpus stays loadable.
-            name=str(d.get("name") or "baddle"),
-            self_concept=str(d.get("self_concept") or "").strip() or cls.self_concept,
+            energy=float(d["energy"]),
+            felt=np.asarray(d["felt"], dtype=float),
+            felt_precision=np.asarray(d["felt_precision"], dtype=float),
+            self_signature=np.asarray(d["self_signature"], dtype=float),
+            self_signature_n=float(d["self_signature_n"]),
+            name=str(d["name"]),
+            self_concept=str(d["self_concept"]),
         )
 
     def save(self, path: Path | str) -> None:

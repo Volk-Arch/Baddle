@@ -151,13 +151,18 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._channel_precision: _np.ndarray = _np.ones(self.substrate.cortical_resonator.n_channels)
         self._relay_wake: float = 1.0
         self._saccading: bool = False
-        self._relay_attention: dict = {}
+        self._relay_attention: dict = {"phonemic": 1.0}     # реле речи: до первого слова ничего не адаптировано
         self._relay_pe_max: dict = {}
         from adapters.phase_cochlear import PHONEMIC_DIM
         from adapters.phase_belief import BELIEF_DIM
+        from adapters.eye import SHARP_CAM
         from adapters.vestibular import VESTIBULAR_DIM
-        from adapters.phase_motor import MotorPhaseAdapter, MOTOR_DIM
+        from adapters.phase_motor import MotorPhaseAdapter, MOTOR_DIM, MOTOR_CHANNELS
         self._cortical_audio_adapter = self._hearing._adapter           # одна улитка: ухо, кора, голос
+        self._motor_acts: dict = {c: 0.0 for c in MOTOR_CHANNELS}        # акты есть с рождения — все в покое
+        self._disc_scales: dict = {}                                     # шкалы покоя граней дискомфорта — первая проба грани и есть её шкала
+        # удержание взгляда потока (`saccade.hold_gaze`): клетка · сколько тактов держится · свой максимум · направление
+        self._gaze_hold: dict = {"cell": None, "n": 0.0, "max": 0.0, "dir": None, "land": None, "well": None, "extent": 0.0}
         self._cortical_motor_adapter = MotorPhaseAdapter()
         _bel_end = PHONEMIC_DIM + 3 + BELIEF_DIM
         self.CORTICAL_PHONEMIC_SLOTS = (0, PHONEMIC_DIM)                # как звучит (ухо, рот-внутри, свой мотор)
@@ -166,7 +171,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self.CORTICAL_MOTOR_SLOTS = (_bel_end, _bel_end + MOTOR_DIM)
         _mot_end = _bel_end + MOTOR_DIM
         self.CORTICAL_VESTIBULAR_SLOTS = (_mot_end, _mot_end + VESTIBULAR_DIM)
-        self._feel_gravity({})
+        self._feel_gravity(fov_deg=SHARP_CAM[1])            # родился стоя, прямо и без тяги — объявлено, не подставлено
         from process.sound_memory import SoundMemory
         self.sound_memory = SoundMemory(self)
         from adapters.act_map import ActMap
@@ -249,10 +254,10 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
                 _ready = MOSTLY_SATURATED
             _s, _e = self.CORTICAL_PHONEMIC_SLOTS
             self._channel_precision[_s:_e] = _wake * max(
-                float(self._relay_attention.get("phonemic", 1.0)), float(_ready))
+                float(self._relay_attention["phonemic"]), float(_ready))
             # одно поле: насколько мысль держит ум сейчас — восприятие и мысль соперничают
             from core.projections import _named_state_memberships as _nsm
-            _flow = float(_nsm(self.loop.state).get("flow", 0.0))
+            _flow = float(_nsm(self.loop.state)["flow"])
             # ход мысли — внутренняя речь: поле шагает по «что за чем» от самого сильного держимого слова, шаг
             # держит следующее слово (окно освежается им же), а где продолжить нечем — мысль гаснет сама
             _bc.accrete_window(self._think_step(_bc), fray=1.0, decay=0.85 + 0.15 * _flow, capacity=0, chunk_min=0,

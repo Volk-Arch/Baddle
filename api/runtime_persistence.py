@@ -32,8 +32,8 @@ class PersistenceMixin:
             "turns": list(self._chat_turns),
             "last_user_activity_ts": float(self._last_user_activity_ts),
             "voices": {
-                "profiles": [{"voice_sig": [float(x) for x in p["voice_sig"]], "voice_n": float(p.get("voice_n", 1))}
-                             for p in self._identity_profiles if p.get("voice_sig") is not None],
+                "profiles": [{"voice_sig": [float(x) for x in p["voice_sig"]], "voice_n": float(p["voice_n"])}
+                             for p in self._identity_profiles],
                 "active": self._active_profile,
                 "unfamiliarity": float(self._voice_unfamiliarity),
             },
@@ -90,26 +90,24 @@ class PersistenceMixin:
         if version != BUNDLE_VERSION:
             raise ValueError(f"Bundle version mismatch: file={version!r}, current={BUNDLE_VERSION!r}")
         new_substrate = Substrate.from_dict(data["soul"])
-        loop_data = data.get("loop", {})
+        loop_data = data["loop"]
         self.substrate = new_substrate
         self.loop.substrate = self.substrate
         self._chat_turns = [dict(t) for t in (data.get("turns") or [])]
         self._last_user_activity_ts = float(data.get("last_user_activity_ts") or 0.0)
-        vc = data.get("voices") or {}
+        vc = data["voices"]
         self._identity_profiles = [
-            {"voice_sig": _np.asarray(p["voice_sig"], dtype=float), "voice_n": float(p.get("voice_n", 1))}
-            for p in (vc.get("profiles") or []) if p.get("voice_sig")]
-        self._active_profile = vc.get("active")
-        self._voice_unfamiliarity = float(vc.get("unfamiliarity") or 0.0)
-        self._hearing.load_dict(data.get("hearing"))
-        bm = data.get("body_model") or {}
-        if bm:
-            self._gain_n = int(bm.get("gain_n", 0))
-            self._gain_mean = float(bm.get("gain_mean", 0.0))
-            self._lag_n = int(bm.get("lag_n", 0))
-            self._lag_mean = float(bm.get("lag_mean", 0.0))
-            if bm.get("tau_act"):
-                self._tau_act = float(bm["tau_act"])
+            {"voice_sig": _np.asarray(p["voice_sig"], dtype=float), "voice_n": float(p["voice_n"])}
+            for p in vc["profiles"]]
+        self._active_profile = vc["active"]
+        self._voice_unfamiliarity = float(vc["unfamiliarity"])
+        self._hearing.load_dict(data["hearing"])
+        bm = data["body_model"]
+        self._gain_n = int(bm["gain_n"])
+        self._gain_mean = float(bm["gain_mean"])
+        self._lag_n = int(bm["lag_n"])
+        self._lag_mean = float(bm["lag_mean"])
+        self._tau_act = float(bm["tau_act"])
         tf = data.get("things")
         if tf:
             from adapters.thing_field import ThingField
@@ -123,7 +121,7 @@ class PersistenceMixin:
                                        for a, nx in (data.get("route_edges") or {}).items()}
         rc = data.get("route_cue")
         if rc and rc.get("mean") is not None:
-            self._route_cue_n = int(rc.get("n", 0))
+            self._route_cue_n = int(rc["n"])
             self._route_cue_mean = _np.asarray(rc.get("mean"), dtype=float)
             self._route_cue_m2 = _np.asarray(rc.get("m2"), dtype=float)
         if data.get("route_meta"):
@@ -131,9 +129,9 @@ class PersistenceMixin:
         if data.get("route_risk"):
             self._route_risk = {k: float(v) for k, v in data["route_risk"].items()}
         self._scene_map_from_dict(data.get("scene_map"))
-        self.loop.ts = float(loop_data.get("ts", 0.0))
-        self.loop.tick_count = int(loop_data.get("tick_count", 0))
-        raw_last_seen = loop_data.get("last_seen_ts")
+        self.loop.ts = float(loop_data["ts"])
+        self.loop.tick_count = int(loop_data["tick_count"])
+        raw_last_seen = loop_data["last_seen_ts"]
         self.loop._last_seen_ts = float(raw_last_seen) if raw_last_seen is not None else -float("inf")
         self.data_path = source
         self._last_load_ts = _time.time()

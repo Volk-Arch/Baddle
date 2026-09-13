@@ -174,8 +174,6 @@ class WaveObserver:
             "window_size": self.window_size,
             "recall_min_age_seconds": self.recall_min_age_seconds,
             "record_to_memory": self.record_to_memory,
-            "_coh_history": list(self._coh_history),
-            "_consecutive_focus": self._consecutive_focus,
         }
 
     @classmethod
@@ -186,18 +184,16 @@ class WaveObserver:
         Paradigm rule: «State не persisted — substrate re-settles в
         landscape after load». `_coh_history` (recent coherence trace)
         и `_consecutive_focus` (sustained-focus counter) are operating
-        state — they rebuild от ticks. Saved values ignored even though
-        to_dict still records them (backward-compat). См. memory
-        `project_wave_persistence_violation_20260515`.
+        state — they rebuild от ticks.
         """
         instance = cls(
-            dissonance_k=float(d.get("dissonance_k", 1.5)),
-            focus_k=float(d.get("focus_k", 1.0)),
-            focus_persist_count=int(d.get("focus_persist_count", 3)),
-            window_size=int(d.get("window_size", 10)),
+            dissonance_k=float(d["dissonance_k"]),
+            focus_k=float(d["focus_k"]),
+            focus_persist_count=int(d["focus_persist_count"]),
+            window_size=int(d["window_size"]),
             memory=memory,
-            recall_min_age_seconds=float(d.get("recall_min_age_seconds", 60.0)),
-            record_to_memory=bool(d.get("record_to_memory", True)),
+            recall_min_age_seconds=float(d["recall_min_age_seconds"]),
+            record_to_memory=bool(d["record_to_memory"]),
         )
         # Operating state — re-init empty, не restore.
         instance._coh_history = []

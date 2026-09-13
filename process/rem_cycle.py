@@ -54,6 +54,8 @@ def run_rem_cycle(substrate: Any, state: Any, *, runtime: Any = None,
         n_res = bc.consolidate_wave_resident()
         summary["belief_resident"] = {"resident": n_res, "pruned": len(pruned)}
         summary["hippocampus"] = {"atrophied": substrate.phase_memory.rem_downscale()}   # не подкреплённое умирает той же ночью
+        if runtime is not None:
+            summary["hearing"] = {"atrophied": runtime.hearing.rem_downscale()}   # экземпляры слов — тем же законом
         if runtime is not None and hasattr(runtime, "sleep_wave_organs"):
             summary["wave_organs"] = runtime.sleep_wave_organs()
     except Exception as e:

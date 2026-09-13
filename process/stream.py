@@ -64,9 +64,11 @@ class Stream:
         _dt = float(dt) if dt else 0.18
         rel = float(np.clip(_dt / 0.18, 0.25, 8.0))
         _bl = depth_law or self._depth_law or {}
-        if not parvo:
+        # ⊙ источник без тела (настольная пара) отолитов не даёт: скорость между чтениями поля не ведётся, а не
+        #   «ускорение ноль» — ноль был бы утверждением о теле, которого у источника нет
+        if not parvo and "g_lon" in _bl:
             self.body.dt_rel = rel
-            g_lon, g_lat = float(_bl.get("g_lon", 0.0)), float(_bl.get("g_lat", 0.0))
+            g_lon, g_lat = float(_bl["g_lon"]), float(_bl["g_lat"])
             # ⊙ ОТОЛИТЫ ВЕДУТ СКОРОСТЬ МЕЖДУ ЧТЕНИЯМИ ПОЛЯ (09-10): интеграл продольной силы — ожидание тела,
             #   темп между шагами мира; сама скорость читается полем на шаге мира — вершиной ландшафта во всём
             #   охвате тела, без приора (09-11) — и пишется в тело там (`_world_step`). ⊗ Один интеграл отолитов
@@ -126,8 +128,6 @@ class Stream:
         rad = max(6, int(_fov_r((sh, sw), (self._depth_law or {}).get("fov_deg"))))
         rx, ry = rad / sw, rad / sh                  # орбита: фовея целиком внутри источника
         st = self.rt._gaze_hold
-        if st is None:
-            st = self.rt._gaze_hold = {}
         click, age = self._focus_point, float(self._focus_age or 0.0)
         if click is not None and age > 0:            # клик = саккада: взгляд держится ~1.5 с
             gx, gy = click
@@ -158,7 +158,7 @@ class Stream:
                 #   и это всегда было 90; поле объявляет разложение кадра (`Frames.fov`).
                 if bias is not None:
                     prio = bias_field(prio, bias, arr.shape[:2], _fr.fov, _pre)
-                held = st.get("cell")
+                held = st["cell"]
                 hold_gaze(prio, st, arr.shape[:2], _fr.fov, _pre)
                 eye = default_eye()
                 if d0 is None or st["cell"] != held:
@@ -219,7 +219,7 @@ class Stream:
             c = f.get("concept")
             if not c:
                 continue
-            amp = float(f.get("score", 0.0))
+            amp = float(f["score"])
             if expected and c != expected:
                 amp += 0.5                          # неожиданное → громче
             amps[c] = max(amps.get(c, 0.0), amp)
@@ -262,8 +262,13 @@ class Stream:
                 self.rt._spatial.shift(_yaw)
             except Exception:
                 swallowed()
-        _vd = float((self._depth_law or {}).get("v_design", 8.3)) or 8.3
-        self.body.pace = float(np.clip(abs(float(self.body.v)) / _vd, 0.0, 1.2))
+        # ⊙ ТЕМП — ДОЛЯ ПРОЕКТНОЙ СКОРОСТИ ИСТОЧНИКА; источник, который не едет (настольная пара), темпа не
+        #   объявляет — и тогда хода нет, а не 8.3 м/с, выдуманные неподвижному (роадмап 9: умолчание снято)
+        _law = self._depth_law
+        if _law and "v_design" in _law:
+            self.body.pace = float(np.clip(abs(float(self.body.v)) / float(_law["v_design"]), 0.0, 1.2))
+        else:
+            self.body.pace = 0.0
         try:
             self.rt.hear_self_motion(float(np.clip(self.body.pace, 0.05, 1.0)))
         except Exception:

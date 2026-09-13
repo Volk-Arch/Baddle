@@ -1,10 +1,9 @@
 """BeliefCore — the wave form of the neocortex: relational/causal memory as an oscillatory attractor net.
 
-The graph (`memory/graph.py`) holds relational knowledge SYMBOLICALLY (nodes + caused_by/followed_by
-edges). This is the SAME function in WAVE form: a node = a planted phase attractor, a causal edge = an
-asymmetric transition between attractors. The graph TEACHES (plants), this LEARNS; what is lived often
-enough crystallises here, and the graph atrophies — the project's scaffold→atrophy pattern, «вес к S1».
-Beliefs about self crystallise first (most-lived, most felt-charged).
+A node = a planted phase attractor (a word coded by the movement of its own sound, a place, a thing); a causal
+edge = an asymmetric transition between attractors (`W_asym`, «what follows what»); co-holding in one sentence =
+a symmetric cross-term (`W_sym`). Nothing teaches it from outside any more (⊗ 09-12: the symbolic graph is gone):
+what is lived often enough crystallises here, the night downscales what is not.
 
 Distinct from `cortical_resonator`, which is the GLOBAL coherence of the MOMENT (focus/ignition — «has a
 thought settled now»), transient, content-free. BeliefCore is the STABLE predictive structure: it
@@ -1537,8 +1536,7 @@ class BeliefCore:
 
     @classmethod
     def from_dict(cls, d: dict) -> "BeliefCore":
-        inst = cls(n_units=int(d.get("n_units", 256)),
-                   gain=float(d.get("gain", 0.1)), seed=int(d.get("seed", 42)))
+        inst = cls(n_units=int(d["n_units"]), gain=float(d["gain"]), seed=int(d["seed"]))
         try:
             inst._resident_nodes = {k: np.asarray(v, dtype=float)
                                     for k, v in d.get("resident_nodes", {}).items()}

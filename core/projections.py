@@ -1,8 +1,5 @@
-"""Derived projections from state vector — computed per tick, never stored.
-
-MVP: balance + named_state placeholder. Refinement в next waves
-(actual attractor coords, capacity_zone, frequency_regime, sync_regime).
-"""
+"""Derived projections from state vector — computed per tick, never stored:
+balance · named_state · activity zone · sync regime · Q-factor · the LLM sampling optics · the voice's prosody."""
 
 from __future__ import annotations
 
@@ -16,11 +13,6 @@ from .state_vector import StateVector
 def _clamp01(x: float) -> float:
     return max(0.0, min(1.0, float(x)))
 
-
-# The 3 capacity contours (docs/capacity-design.md): physical / emotional /
-# cognitive load. The canonical vocabulary — `process/task_power` imports
-# this so cost and pressure speak the same contours.
-CAPACITY_CONTOURS = ("phys", "affect", "cogload")
 
 
 NAMED_STATES = (
@@ -102,7 +94,6 @@ def _named_state_memberships(state):
       «X near target» = _near(X, target)
 
     Returns {name: ∈ [0, 1]} dict — 8 entries. Argmax = `named_state`.
-    Normalized = `named_state_proximities`.
 
     Vectorized: `state` may be a `StateVector` (returns dict of floats)
     OR an ndarray of shape `(..., 5)` (returns dict of ndarrays с last
@@ -151,20 +142,6 @@ def named_state(state: StateVector) -> str:
     return max(_named_state_memberships(state).items(), key=lambda kv: kv[1])[0]
 
 
-def named_state_proximities(state: StateVector) -> dict[str, float]:
-    """Probability distribution over 8 named-state memberships — normalised
-    fuzzy memberships at current state.chem. Sums к 1.
-
-    Per fuzzy inference: each rule's membership / Σ memberships.
-    Distribution shows substrate's «mix» (e.g., 0.4 flow + 0.3 focus
-    + 0.1 explore + ... = «mostly flow, leaning focus»). Replaces
-    Gaussian-projection-over-anchors (c.4) with paradigm-clean fuzzy
-    composition.
-    """
-    mem = _named_state_memberships(state)
-    total = sum(mem.values()) or 1.0
-    return {n: round(v / total, 4) for n, v in mem.items()}
-
 
 # Symmetric balance corridor [0.5, 2.0] in multiplicative space = ±ln2 in log.
 # `balance` is a product ratio, so «distance from healthy» belongs in log space:
@@ -195,8 +172,6 @@ def activity_zone(state: StateVector) -> str:
     return "intense"
 
 
-FREQUENCY_REGIMES = ("long_wave", "short_wave", "mixed", "flat")
-
 
 SYNC_REGIMES = ("FLOW", "REST", "PROTECT", "CONFESS")
 
@@ -216,10 +191,7 @@ def sync_regime(
     | PROTECT | Контрволна — substrate берёт управление, инвертирует хаос      |
     | CONFESS | Обратная контрволна — substrate тормозит сам себя              |
 
-    UI label only (Rule 8 exception). Decision-layer reads named_state
-    proximities directly via capacity_policy.get_policy(state). Pass
-    `named_state_override` to inherit
-    UI hysteresis вместо re-deriving raw на every read.
+    UI label only. Pass `named_state_override` to inherit UI hysteresis instead of re-deriving raw on every read.
 
     Returns one of {"FLOW", "REST", "PROTECT", "CONFESS"}.
     """
@@ -268,9 +240,8 @@ def q_factor(
 
     - Precision: MEAN kernel-bank confidence over the whole posterior bank
       (chem + aux axes — every axis lived outcomes can teach). Kernels come
-      only from lived outcomes (goal completions → valence/agency targets,
-      task/think negative-RPE anti-attractors → chem, sensors when present),
-      so a newborn honestly reads 0 and Q grows with life. The old gain-only
+      only from lived outcomes (the dialogue's own RPE, drive pain, sensors
+      when present), so a newborn honestly reads 0 and Q grows with life. The old gain-only
       read stayed ≡ 0 in vivo — no outcome path ever seeded that one axis.
     - Coherence: Kuramoto order parameter on the BODY ring only (breath/hr/
       typing). Timewaves are wall-clock angle counters, mutually

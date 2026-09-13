@@ -82,10 +82,10 @@ def _utterances() -> list[tuple[str, str, np.ndarray]]:
     through; the formant render is the symmetric text→audio path. Falls back to
     formant-only if Piper is absent so the probe still runs."""
     from process import piper_voice
-    from process.piper_voice import synthesize as _say
+    from process.piper_voice import synthesize as _piper_say
 
     def text_to_audio(text, **_kw):
-        return _say(text)[1]
+        return _piper_say(text)[1]
 
     have_piper = piper_voice.available("ruslan")
     out: list[tuple[str, str, np.ndarray]] = []

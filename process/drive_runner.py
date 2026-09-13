@@ -306,9 +306,8 @@ class FreeRun(_RunBase):
                     crashed=crashed, crash_speed=crash_speed, crash_kinds=crash_kinds,
                     dt=dt)
                 self._thin_seq = int(slot["seq"])          # тело прочувствовало этот кадр
-                m = trace.get("motor") or {}
-                steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
-                look = float(m.get("look", 0.0))
+                m = trace["motor"]                          # тонкий ход всегда несёт команду (`_motor_emit`)
+                steer, throttle, look = float(m["steer"]), float(m["throttle"]), float(m["look"])
                 # ⊗⊗⊗⊗ ЗАДНИЙ ХОД КОЛЬЦЕВОГО ПУТИ СНЕСЁН ТЕМ ЖЕ ЗАМЕРОМ, ЧТО И ВНУТРИПРОЦЕССНЫЙ:
                 # вход по `_last_field.block == "geometry"`, а поля нет с 08-25 — ветвь не
                 # исполнялась ни разу, и внутри неё жил второй дефект (импорт несуществующего
@@ -586,8 +585,7 @@ class ReplayRun(_RunBase):
                     dt=self.frame_dt)
                 m = tr.get("motor") or {}
                 if m:
-                    self.motor = {"steer": float(m.get("steer", 0.0)),
-                                  "throttle": float(m.get("throttle", 0.0))}
+                    self.motor = {"steer": float(m["steer"]), "throttle": float(m["throttle"])}
                 # ⊗⊗ ПОКАЗУ НУЖНЫ БАЙТЫ, А СУБСТРАТУ — ТО, ЧТО ДАЁТ ЗАПИСЬ. `Recording.frame`
                 #    отдаёт float64 в диапазоне 0…255 (загрубление и передискретизация считаются
                 #    в вещественных), а `Image.fromarray` такого не берёт — падал `TypeError`,
@@ -708,8 +706,7 @@ class StereoCamRun(_RunBase):
                                               depth_law=self.law, dt=self.frame_dt)
                 m = tr.get("motor") or {}
                 if m:
-                    self.motor = {"steer": float(m.get("steer", 0.0)),
-                                  "throttle": float(m.get("throttle", 0.0))}
+                    self.motor = {"steer": float(m["steer"]), "throttle": float(m["throttle"])}
                 if tr.get("paired") is not None:
                     self.paired = bool(tr["paired"])
                 self.last_frame = np.asarray(left, dtype=np.uint8)

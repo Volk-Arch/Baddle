@@ -335,7 +335,7 @@ class ThingField:
 
     @classmethod
     def from_dict(cls, d: dict) -> "ThingField":
-        t = cls(float(d.get("band", 0.0)))
+        t = cls(float(d["band"]))
         V = np.asarray(d.get("V") or [], dtype=np.float32)
         V = V if V.ndim == 2 else np.zeros((0, 0), dtype=np.float32)
         well = np.asarray(d.get("well") or [], dtype=np.int64)

@@ -47,16 +47,6 @@ _FELT_RECENT_WINDOW_TS: float = 900.0   # «recent» stretch in substrate ts
 # says «encode now» sets how finely. ACh baseline = 0.5 (chem max-entropy, как NE_BASELINE).
 _ENCODE_ACH_GAIN: float = 0.15
 
-# Hippocampus → neocortex consolidation. Per biology: a snap that has been
-# replayed enough times has transferred its content к semantic graph (через
-# replay-driven confidence boost — wired в core.wave_replay). Such a snap
-# is «consolidated» — eligible for release от hippocampus when capacity
-# pressure forces eviction. Threshold ≥ 3 replays approximates biological
-# multi-session consolidation (early sleep cycles strengthen recent
-# episodes; after a few cycles content settles в cortex).
-CONSOLIDATION_REPLAY_THRESHOLD: int = 3
-
-
 @dataclass
 class PhaseSnapshot:
     """One stored phase pattern + temporal + contextual metadata."""
@@ -64,6 +54,7 @@ class PhaseSnapshot:
     ts: float
     context: dict[str, Any] = field(default_factory=dict)
     weight: float = 1.0
+    replays: int = 0                      # сколько раз ночь проиграла этот снимок (`wave_replay`)
 
 
 def adaptive_resonance_threshold(
@@ -490,6 +481,7 @@ class PhaseMemory:
                     "ts": s.ts,
                     "context": dict(s.context),
                     "weight": s.weight,
+                    "replays": int(s.replays),
                 }
                 for s in self._snapshots
             ],
@@ -497,18 +489,13 @@ class PhaseMemory:
 
     @classmethod
     def from_dict(cls, d: dict) -> "PhaseMemory":
-        # A bundle written before the budget changed currency carries `max_size` (an item count) and
-        # simply gets the default — the default IS the intent that count was standing in for. An
-        # over-budget store isn't cut at load: the next `add` walks it down, so nothing disappears
-        # merely for being opened.
-        threshold = float(d.get("merge_threshold", 0.85))
-        instance = cls(
-                       merge_threshold=threshold)
-        for s_d in d.get("snapshots", []):
+        instance = cls(merge_threshold=float(d["merge_threshold"]))
+        for s_d in d["snapshots"]:
             instance._snapshots.append(PhaseSnapshot(
-                phases=np.asarray(s_d.get("phases", []), dtype=float),
-                ts=float(s_d.get("ts", 0.0)),
-                context=dict(s_d.get("context", {})),
-                weight=float(s_d.get("weight", 1.0)),
+                phases=np.asarray(s_d["phases"], dtype=float),
+                ts=float(s_d["ts"]),
+                context=dict(s_d["context"]),
+                weight=float(s_d["weight"]),
+                replays=int(s_d["replays"]),
             ))
         return instance

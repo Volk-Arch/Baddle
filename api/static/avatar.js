@@ -29,7 +29,6 @@ const avatarAnim = {
   // aperture_radians = серверная апертура по NE). Питают луч жука.
   targetQ: 0.5, curQ: 0.5,
   targetAperture: Math.PI / 4, curAperture: Math.PI / 4,
-  curCapacityPressure: {phys: 0, affect: 0, cogload: 0},
   lastFullState: null,
   curCorticalPhases: [],
   curCorticalActivation: [],
@@ -67,7 +66,6 @@ function updateAvatarTargets(s) {
   if (typeof s.aperture_radians === 'number') avatarAnim.targetAperture = s.aperture_radians;
   // Поток сознания — DMN-блуждание (spontaneous rate × focus). Жук пульсирует им.
   if (s.consciousness) avatarAnim.consciousness = s.consciousness;
-  if (s.capacity_pressure) avatarAnim.curCapacityPressure = s.capacity_pressure;
   // Living bio-rhythm — the avatar beats/breathes at the substrate's chem-modulated
   // rate (aroused → faster). EXPRESSED rate only (tick ≠ heartbeat).
   if (s.bio) {
