@@ -121,6 +121,8 @@ S_EYE_H = 6
 #   `seat_pitch` = наклон глаза ВНИЗ от своей дороги (= −тангаж UE, тот положителен носом вверх), тот же знак, что у
 #   `Recording.seat_pitch`; читают `_feel_gravity` и смена посадки в `Stream._intake`. Знак судит `carla_body_sense_probe` ①.
 S_PITCH = 7; S_ROLL = 8
+S_STEER = 9; S_THROTTLE = 10       # ⊙ 09-15: ПРИМЕНЁННЫЙ акт — чем на самом деле вели машину этот тик (руки водителя
+                                    #   под автопилотом, своя команда при своём руле); читает тонкий путь как акт (40 · 6)
 _META_N = 16
 
 
@@ -272,6 +274,8 @@ class DriveRing:
             # ⊙ ВРЕМЯ МИРА ЭТОГО КАДРА — тот же факт мига (09-11): им тело метит свои интегралы, и шаг мира берёт
             #   их на СВОЁМ кадре (`Body.take(at)`), а не в миг стенки, когда до них дошёл
             law["t"] = float(meta[S_SIM_TIME])
+            law["steer"] = float(meta[S_STEER])
+            law["throttle"] = float(meta[S_THROTTLE])
             # ⊙ высота КАДРА уточняет высоту ЗАГОЛОВКА; ноль значит «мир её не мерит»
             if float(meta[S_EYE_H]) > 0.1:
                 law["eye_h"] = float(meta[S_EYE_H])
@@ -446,5 +450,7 @@ def _meta_from(world, sim_time: float) -> "np.ndarray":
     m[S_PITCH] = float(world.seat_pitch)
     m[S_ROLL] = float(world.roll)
     m[S_EYE_H] = float(world.eye_h)
+    m[S_STEER] = float(world.steer)
+    m[S_THROTTLE] = float(world.throttle)
     return m
 

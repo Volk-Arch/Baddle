@@ -131,6 +131,8 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         # кора: одно поле для слуха, смысла, тела, веры, акта и вестибуляра
         self._cortical_channels: _np.ndarray = _np.zeros(self.substrate.cortical_resonator.n_channels)
         self._cortical_gain: _np.ndarray = _np.ones(self.substrate.cortical_resonator.n_channels)
+        import os as _os
+        self.substrate.cortical_resonator.clamped = _os.environ.get("BADDLE_CORTEX_CLAMP", "") == "1"   # судья 40: зажим
         self._channel_precision: _np.ndarray = _np.ones(self.substrate.cortical_resonator.n_channels)
         self._relay_wake: float = 1.0
         self._relay_attention: dict = {"phonemic": 1.0}     # реле речи: до первого слова ничего не адаптировано
@@ -374,6 +376,8 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
                 break
             nxt = None
         if nxt is None:                               # шаг — где ребро несёт хоть что-то (38)
+            nxt = self._cortex_reminds(bc)           # …или кора напоминает, что обычно держится при этом теле и виде (40)
+        if nxt is None:
             if bc.n_nodes:
                 bc._adapt_nodes(_np.zeros(bc.n_nodes))    # шага нет — усталость спадает тем же законом (0.99 за такт)
             return []
@@ -383,6 +387,31 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         bc.tire(nxt)                                  # шаг есть присутствие: пройденный узел устаёт
         self._thought_steps += 1
         return [(nxt, ph)]
+
+    def _cortex_reminds(self, bc) -> "str | None":
+        """ЗРЕНИЕ И ТЕЛО ДВИГАЮТ МЫСЛЬ ЧЕРЕЗ КОРУ (40; Игорь 09-15: «кора — место сцепки всего со всем»): достроенный
+        по юнитам слот веры — портрет, который кора привыкла видеть при нынешнем теле, взгляде и звуке; узел ядра, что
+        ближе всего к нему, — то, что кора напоминает. Засчитывается, когда уверенность достройки выступает над своей
+        историей и узел не хаб; читается в тупике мысли, где ребро не несёт ничего."""
+        import numpy as _np
+        cr = self.substrate.cortical_resonator
+        s, e = self.CORTICAL_BELIEF_SLOTS
+        ph, conf = cr.complete(s, e)
+        c = float(conf.mean())
+        if not cr.completion_bar("belief", c):
+            return None
+        from adapters.phase_belief import belief_taps
+        idx = belief_taps(bc.n, e - s)
+        theta = _np.zeros(bc.n)
+        theta[idx[:min(e - s, idx.size)]] = ph[:min(e - s, idx.size)]
+        best = None
+        for k, ov in bc.decode(theta, bar=0.25).items():
+            if str(k).startswith(("слово:", "chunk:")):
+                best = str(k)
+                break
+        if best is None:
+            return None
+        return best
 
     def _record_turn(self, role: str, text: str, via: str = "") -> int:
         """Реплика в ленту разговора (в бандле). Возвращает её индекс — ручку карточки и сеанса."""

@@ -38,6 +38,7 @@ class PersistenceMixin:
             "hearing": self._hearing.to_dict(),
             "things": (self._things.to_dict() if self._things is not None else None),
             "scene_map": self._scene_map_to_dict(),
+            "cerebellum": (self._cerebellum.to_dict() if self._cerebellum is not None else None),   # чем тело отвечает на свой акт
             "loop": {"ts": float(self.loop.ts), "tick_count": int(self.loop.tick_count)},
         }
 
@@ -90,6 +91,10 @@ class PersistenceMixin:
             from adapters.thing_field import ThingField
             self._things = ThingField.from_dict(tf)
         self._scene_map_from_dict(data.get("scene_map"))
+        _cb = data.get("cerebellum")
+        if _cb:
+            from process.cerebellum import Cerebellum
+            self._cerebellum = Cerebellum.from_dict(_cb)
         self.loop.ts = float(loop_data["ts"])
         self.loop.tick_count = int(loop_data["tick_count"])
         self.data_path = source

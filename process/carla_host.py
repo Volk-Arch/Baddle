@@ -356,7 +356,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
         #   что у `Recording.seat_pitch`. Читанием это не проверяется (на таком знаке горизонт прожил год перевёрнутым):
         #   ПРЕ-РЕГИСТРАЦИЯ — под тормозом нос ныряет, глаз смотрит ниже, `seat_pitch` растёт; судья —
         #   `carla_body_sense_probe` ①.
-        wt = SimpleNamespace(offroad=False, speed=0.0, eye_h=_eye_h_m(), g_lat=0.0, g_lon=0.0, yaw_rate=0.0,
+        wt = SimpleNamespace(steer=0.0, throttle=0.0,          # применённый акт этого тика (`get_control`)
+                             offroad=False, speed=0.0, eye_h=_eye_h_m(), g_lat=0.0, g_lon=0.0, yaw_rate=0.0,
                              seat_pitch=0.0, roll=0.0)
 
         # ⊙ ПРОГРЕВ — ДВА ТИКА: рывок посадки и прикрепление датчиков проживаются в них; отсчёты IMU этих тиков телу не
@@ -585,6 +586,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
                     swallowed()
             speed_u = math.sqrt(v.x ** 2 + v.y ** 2) * H_PER_M
             wt.speed = speed_u / 2.6                         # telemetry family: world speed = u/s / s-gain
+            _c = ego.get_control()                           # чем вели машину: автопилот или своя команда — одним каналом
+            wt.steer, wt.throttle = float(_c.steer), float(_c.throttle) - float(_c.brake)
             if kinds:
                 ring.push_hit(kinds, min(1.5, speed_u / max(V_DESIGN_H, 1e-6)))
             ring.publish(ctr, _meta_from(wt, sim_time), retina)

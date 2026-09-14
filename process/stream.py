@@ -70,7 +70,8 @@ class Stream:
             #   темп между шагами мира; сама скорость читается полем на шаге мира — вершиной ландшафта во всём
             #   охвате тела, без приора (09-11) — и пишется в тело там (`_world_step`). ⊗ Один интеграл отолитов
             #   плыл с тангажом.
-            self.body.v = max(0.0, float(self.body.v) + g_lon * _dt)
+            if self.body.v == self.body.v:                    # отолиты интегрируют на известную скорость; неизвестную задаёт глаз
+                self.body.v = max(0.0, float(self.body.v) + g_lon * _dt)
             _w = _bl.get("yaw_rate")
             if _w is None:                    # ⊙ гироскоп есть — берём его; нет — центростремительное
                 _w = (g_lat / self.body.v) if self.body.v > 0.5 else 0.0
@@ -229,7 +230,7 @@ class Stream:
         # ⊙ ТЕМП — ДОЛЯ ПРОЕКТНОЙ СКОРОСТИ ИСТОЧНИКА; источник, который не едет (настольная пара), темпа не
         #   объявляет — и тогда хода нет, а не 8.3 м/с, выдуманные неподвижному (роадмап 9: умолчание снято)
         _law = self._depth_law
-        if _law and "v_design" in _law:
+        if _law and "v_design" in _law and self.body.v == self.body.v:     # скорости нет — темпа нет
             self.body.pace = float(np.clip(abs(float(self.body.v)) / float(_law["v_design"]), 0.0, 1.2))
         else:
             self.body.pace = 0.0

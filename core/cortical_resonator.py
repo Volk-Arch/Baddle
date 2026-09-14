@@ -119,6 +119,12 @@ class CorticalResonator:
 
         # Plasticity timescale ratio — 1/√N
         self._plasticity_scale = 1.0 / np.sqrt(n_units)
+        # ⊙ ПАМЯТЬ ЛАГА (09-15, роадмап 40): та же EMA, что у `W_in`, но от e^{i(канал − юнит)} — синапс помнит, с каким
+        #   сдвигом фазы канал стоял к юниту (STDP с задержкой). |Z| — постоянство лага, angle Z — сам лаг. Читается
+        #   достройкой слота (`complete`); драйв идёт по величине (`W_in`), лаг в драйве — следующая форма.
+        self.Z = np.zeros((n_units, self.n_channels), dtype=complex)
+        self.clamped = False                     # 4-й критерий фальсификации: зажатая кора не учится
+        self._conf_hist: dict = {}               # слот → история уверенности достройки (бар — из своего распределения)
 
     @property
     def n_channels(self) -> int:
@@ -209,10 +215,12 @@ class CorticalResonator:
             # so a near-dead sensory channel can't imprint its noise-phase and steal row-norm budget from
             # the live ones (probe: ungated, 7 dead channels held their FULL proportional 22.6% — not the
             # ~2.5% first guessed). Biology: no presynaptic firing → no plasticity.
-            ch_corr = np.cos(self.prev_channel_phases[None, :]
-                              - self.phases[:, None])
+            ch_diff_prev = self.prev_channel_phases[None, :] - self.phases[:, None]
+            ch_corr = np.cos(ch_diff_prev)
             target_w_in = np.abs(ch_corr)
             self.W_in += (target_w_in - self.W_in) * self._plasticity_scale * self.prev_channel_gain[None, :]
+            if not self.clamped:
+                self.Z += (np.exp(1j * ch_diff_prev) - self.Z) * self._plasticity_scale * self.prev_channel_gain[None, :]
 
             # W_internal — Dale's law per source column, zero diagonal
             int_corr = np.cos(self.prev_phases[None, :]
@@ -231,6 +239,26 @@ class CorticalResonator:
         self.prev_channel_phases = channel_phases.copy()
         self.prev_channel_gain = gain.copy()
         self.prev_phases = self.phases.copy()
+
+    def complete(self, start: int, end: int) -> "tuple[np.ndarray, np.ndarray]":
+        """ДОСТРОЙКА СЛОТА [start, end) ПО ЮНИТАМ: каждый юнит голосует за фазу канала, с которой он привык стоять
+        (лаг из Z), весом постоянства; → (фазы (end−start,), уверенность (end−start,) ∈ [0, 1]). Пустая память → нули."""
+        z = self.Z[:, start:end] * np.exp(1j * self.phases)[:, None]
+        vote = z.sum(axis=0)
+        mass = np.abs(self.Z[:, start:end]).sum(axis=0)
+        conf = np.where(mass > 1e-9, np.abs(vote) / np.maximum(mass, 1e-9), 0.0)
+        return np.angle(vote) % (2 * np.pi), conf
+
+    def completion_bar(self, slot: str, conf: float) -> bool:
+        """Уверенность достройки против своей же истории (порог из распределения субстрата, а не константа):
+        достройка засчитывается, когда она выступает над обычной для этого слота. Копит историю сама."""
+        from core.phase_memory import adaptive_resonance_threshold
+        h = self._conf_hist.setdefault(slot, [])
+        h.append(float(conf))
+        if len(h) > 600:
+            del h[:len(h) - 600]
+        bar = adaptive_resonance_threshold(np.asarray(h, dtype=float), sigma_k=2.0, robust=True)
+        return bool(len(h) >= 30 and conf > bar)
 
     def _normalize_rows(self) -> None:
         """Homeostatic — row L2 norm → 1 (signs preserved)."""
@@ -281,6 +309,7 @@ class CorticalResonator:
             "n_input_channels": int(self.n_input_channels),
             "n_time_channels": int(self.n_time_channels),
             "W_in": self.W_in.tolist(),
+            "Z_re": self.Z.real.tolist(), "Z_im": self.Z.imag.tolist(),
             "W_internal": self.W_internal.tolist(),
             "intrinsic_velocity": self.intrinsic_velocity.tolist(),
             "is_excitatory": self.is_excitatory.tolist(),
@@ -303,6 +332,9 @@ class CorticalResonator:
         inst.n_input_channels = n_input
         inst.n_time_channels = int(d["n_time_channels"])
         inst.W_in = np.asarray(d["W_in"], dtype=float)
+        inst.Z = np.asarray(d["Z_re"], dtype=float) + 1j * np.asarray(d["Z_im"], dtype=float)
+        inst.clamped = False
+        inst._conf_hist = {}
         inst.W_internal = np.asarray(d["W_internal"], dtype=float)
         inst.intrinsic_velocity = np.asarray(d["intrinsic_velocity"], dtype=float)
         inst.is_excitatory = np.asarray(d["is_excitatory"], dtype=bool)

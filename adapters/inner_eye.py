@@ -161,8 +161,8 @@ class InnerEye:
         if delta is not None:
             sx, sy = sx - delta * ca, sy - delta * sa
         out = self._gather_at(sx, sy, self._width[:, None])
-        if key is not None and len(self._map) < 512:
-            self._map[key] = out
+        if key is not None:
+            self._map[key] = out                                 # карта живёт кадр (`step` её сбрасывает), не счётом
         return out
 
     def _gather_at(self, sx, sy, width):
@@ -412,6 +412,7 @@ class InnerEye:
         которых перенос НЕ ОБЪЯСНИЛ, `explained` — доля объяснённого, `surprise` — величина
         необъяснённого, `act_residual` — «ждал поворот X, мир повернулся на Y» (сколько лестница
         дочитала сверх объявленного), `advance` — прочитанный ход тела вперёд за кадр, разносов глаз."""
+        self._map = {}                                              # ⊙ 09-15 (42): карта переноса — раз на кадр; кэш по счёту (512) молчал после девяти секунд живьём
         z = np.asarray(sight.z).astype(np.complex64)
         self._take_sig(sight)
         self._g0 = (float(sight.gaze[0]), float(sight.gaze[1]))

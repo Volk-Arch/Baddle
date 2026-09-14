@@ -44,6 +44,12 @@ class SensorsMixin:
     _place_cur = None
     _place_prev = None
     _place_dug_since = 0.0             # путь тела от последнего вырытого вида места
+    _pursuit_why = ""                  # почему у руля нет цели на этом тике (прибор судьи 6)
+    _incidents: list = []              # эпизоды удара, ждущие потока ядра (пишет тонкий путь, читает узнавание)
+    _cerebellum = None                 # ожидаемое чувство своего акта против прожитого (`process.cerebellum`; рождается с потоком, как тело)
+    _crashed_now = False               # удар на этом тонком тике
+    _applied_act = None                # чем вели машину этот тик (руль, педаль) — из закона источника; None без него
+    _pursuit_geo = None                # (d, β°, κ, v, v_max) выбранной точки пути — прибор судьи, не орган
     _episode_shape = None
     _pending_motor_entry = None
     _inner_frame = None
@@ -328,8 +334,13 @@ class SensorsMixin:
                              "act_residual": w.get("act_residual"), "advance": w.get("advance")}
         if body is not None:
             adv = w.get("advance")
-            if adv is not None and adv == adv and took[2] > 0.0 and float(body.baseline) > 0.0:
-                body.v = float(adv) * float(body.baseline) / took[2]
+            if float(w["surprise"]) >= 1.0 or self._crashed_now:
+                body.v = 0.0                       # разрыв мира и удар: скорость тела неизвестна, как и место, — отолиты соберут заново
+            elif adv is not None and adv == adv and took[2] > 0.0 and float(body.baseline) > 0.0:
+                # ⊙ МОЗЖЕЧОК, СКОРОСТЬ (09-15, роадмап 6): между чтениями поля тело интегрирует отолиты (`stream.py`) —
+                #   ожидание своей скорости; ход глаза — притязание; невязка за прожитой шириной — ложь глаза (наплыв
+                #   стены как 16 м/с при отолитах в нуле), и скорость остаётся за отолитами (`process.cerebellum`)
+                body.v = self._cerebellum.speed(float(body.v), float(adv) * float(body.baseline) / took[2], self._crashed_now)
             body.advance(took[0], took[2])
         # ⊙ СОБЫТИЕ КАДРА — «из ряда вон»: неожиданность шага мира сверх нормы своего же потока
         #   (mean+2σ, примитив дома; редкие кадры — старт с голого бара). Одна калитка на всех, кто
@@ -625,6 +636,7 @@ class SensorsMixin:
             self._place_pos = p
             self._place_unc += step * self._place_rho
             self._place_since += step
+            self._place_dug_since += step
         cur = self._place_cur
         if event_since:
             # ГРАНИЦА: место кончилось, тело в переходе — до первого объяснённого кадра ничего не роется.
@@ -636,6 +648,7 @@ class SensorsMixin:
                 self._place_prev = cur
             self._place_cur, self._place_known = None, False
             cur = None
+            self._place_dug_since = 0.0                      # переход: путь до рождения нового места считается от границы
             if cut_since:
                 self._place_unc = float("inf")               # разрыв мира: ни где я, ни куда смотрю
             if event:
@@ -703,13 +716,20 @@ class SensorsMixin:
                     self._place_unc = 0.0
                 self._place_pos = p
                 self._place_since = 0.0
+        if cur is None and same is None and body is not None and self._place_dug_since < float(self._video_stream._depth_law["eye_h"]):
+            # ⊙ МЕСТО РОЖДАЕТСЯ ВТОРЫМ ВИДОМ (09-15): после границы тело в переходе — читает каждый миг среди ям в окне, а
+            #   новая яма роется, лишь когда пройдена высота глаза пути без узнавания: путь из одной точки — не место.
+            #   ⊗ Яма первым же кадром: два события мира подряд (0.2 с) рожали яму в один вид (7 из 12 ям карты круга — сироты);
+            #   сирота кончала прежнее место, и следующий старт снова видел его кандидатом — та же улица 47 м назад читалась
+            #   тем же видом, тело прыгало в неё (шов карты: +47 м, −76°); узнанная сирота давала неуверенность 0 и окно в
+            #   один шаг — после сна и загрузки 16 стартов из 18 мимо окна (сырьё судьи памяти зрения).
+            return {"view": None, "known": False, "n_views": pf.n_wells, "stretch": None}
         pose = None if p is None else (float(p[0]), float(p[1]), float(body.heading))
         # ⊙ ФАЙЛ МЕСТА — ПУТЬ, НЕ ВРЕМЯ (09-14): вид роется, когда тело прошло от прошлого вырытого вида высоту своего
         #   глаза (единица пути тела в законе источника); стоя тело вида не добавляет. ⊗ Вид на кадр: на записи со
         #   стоянками 55% кадров стояли, норма шага поля (cos вид → следующий вид, одна на все ямы) сжималась к 1, и на
         #   третьем круге чтение отказывало 5 стартам из 12 при кандидате в окне — отказы суть стоянки (пути 410 · 930 ·
         #   967 кадров), мерено по сырью прогона 09-14. Первый вид места роется всегда.
-        self._place_dug_since += step
         if cur is not None and body is not None and self._place_dug_since < float(self._video_stream._depth_law["eye_h"]):
             w = cur
         else:
@@ -972,13 +992,13 @@ class SensorsMixin:
 
 
     def _scene_map_to_dict(self) -> "dict | None":
-        """Карта мест переживает перезапуск: ямы мест с файлами (`ThingField.to_dict`), где тело стои́т,
+        """Карта мест переживает перезапуск: ямы мест с файлами (`ThingField.to_dict`), дрейф одометрии на единицу пути,
         форма эпизода. Рёбра «место → место» — долговременные в общем ядре и едут с ним. None, пока места не было."""
         pf = self._places
         if pf is None:
             return None
         es = self._episode_shape
-        return {"places": pf.to_dict(), "cur": self._place_cur,
+        return {"places": pf.to_dict(), "rho": float(self._place_rho),
                 "episode_shape": list(es) if es is not None else None}
 
     def _scene_map_from_dict(self, d: "dict | None") -> None:
@@ -986,14 +1006,12 @@ class SensorsMixin:
             return
         from adapters.thing_field import ThingField
         self._places = ThingField.from_dict(d["places"])
-        self._place_cur = d.get("cur")
-        self._place_known = False
-        self._place_pos = None
-        # ⊙ проснулось там, где уснуло: последнее место — ПРИОР (`cur` из связки), положение — нет
-        #   (неуверенность ∞): первый же разрыв мира читает среди всех ям; судья карты после
-        #   перезагрузки спрашивает «где я» до первого кадра, и молчание там было бы ложью о памяти
-        self._place_prev = None
-        self._place_unc, self._place_rho, self._place_since = float("inf"), 0.0, 0.0   # после сна тело не знает, где стои́т
+        # ⊙ ПРОСНУЛОСЬ НИГДЕ (09-15, судья памяти зрения): положение ∞, места нет — первый же кадр читает среди ВСЕХ ям,
+        #   и та, где уснуло, кандидат наравне с прочими. ⊗ «Последнее место — приор» (`cur` из связки): проснувшееся тело
+        #   рыло в него виды из новой одометрии до первого события (120 кадров), а место сна было исключено из кандидатов
+        #   как «кончившееся». Дрейф одометрии на единицу пути — прожитое свойство тела, едет со связкой (не ноль после сна).
+        self._place_cur, self._place_known, self._place_pos, self._place_prev = None, False, None, None
+        self._place_unc, self._place_rho, self._place_since = float("inf"), float(d["rho"]), 0.0
         es = d.get("episode_shape")
         if es is not None:
             self._episode_shape = tuple(es)
@@ -1086,7 +1104,26 @@ class SensorsMixin:
         bias = self._ahead_gaze(arr, ex)         # nothing named to look for → let the PLACE aim the eye
         if bias is None:
             bias = self._held_gaze(arr, ex)      # …or let the THOUGHT aim it: a held thing with a known act
+        if bias is None:
+            bias = self._cortex_gaze()           # …or let the CORTEX aim it: where the eye usually stands at this thought (40)
         return bias
+
+    def _cortex_gaze(self) -> "tuple | None":
+        """МЫСЛЬ ДВИГАЕТ ЗРЕНИЕ ЧЕРЕЗ КОРУ (40): достроенные по юнитам каналы взгляда моторного слота — куда глаз привык
+        стоять при том, что держит поле и чувствует тело; засчитывается, когда уверенность достройки выступает над своей
+        историей. Наружу — (x, y долей кадра, сила), как у места и мысли."""
+        import numpy as _np
+        from adapters.phase_motor import MOTOR_CHANNELS
+        cr = self.substrate.cortical_resonator
+        s, e = self.CORTICAL_MOTOR_SLOTS
+        ph, conf = cr.complete(s, e)
+        gi, gj = MOTOR_CHANNELS.index("gaze"), MOTOR_CHANNELS.index("gaze_y")
+        c = float(min(conf[gi], conf[gj]))
+        if not cr.completion_bar("gaze", c):
+            return None
+        gx = float(ph[gi]) / _np.pi - 1.0                     # обратно из фазы акта: [0, 2π] → [−1, 1]
+        gy = float(ph[gj]) / _np.pi - 1.0
+        return (0.5 + 0.5 * gx, 0.5 + 0.5 * gy, c)
 
     def _held_gaze(self, frame, ex: "dict | None" = None) -> "tuple | None":
         """МЫШЛЕНИЕ ЦЕЛИТ ГЛАЗ (Игорь 09-09, шестерёнка обратно): вещь, которую сейчас ДЕРЖИТ общее ядро
@@ -1174,6 +1211,7 @@ class SensorsMixin:
         сила ребра. Наружу: место (яма), уверенность и протяжённость (путь, пройденный в нём, в единицах тела).
         ⊗ Прежде здесь ходил граф перегонов со счётчиками — второй орган последовательности рядом с
           ядром, у которого «что за чем» есть примитив. Перегон и есть место между событиями."""
+        import numpy as _np
         _empty = {"stretch": None, "view": None, "confidence": 0.0, "span": None, "members": []}
         bc = self.substrate.belief_core
         cur = self._place_cur
@@ -1182,17 +1220,28 @@ class SensorsMixin:
         key, conf = f"место:p{cur}", 1.0
         for _ in range(max(1, int(steps))):
             xf = bc._nodes.get(key)
-            if xf is None:
+            M = bc._node_matrix()
+            if xf is None or M is None:
                 return dict(_empty)
-            best, sc = None, 0.0
-            for nk, xw in list(bc._nodes.items()):   # копией: медленный путь конвейера сажает узлы, пока здесь идёт numpy
-                if str(nk).startswith("место:") and nk != key:
-                    st = self._edge_strength(bc, xf, xw)
-                    if st > sc:
-                        best, sc = str(nk), st
-            if best is None or sc <= 0.0:
+            # ⊙ 09-15 (42): один шаг по `W_asym` ко всем узлам разом, маска популяции мест — та же величина, что
+            #   `_edge_strength` считал циклом по каждому узлу (Re(z_to† W_asym z_from)/n)
+            v = bc.W_asym @ _np.exp(1j * (_np.asarray(xf, dtype=float)[: bc.n] % (2 * _np.pi)))
+            try:
+                keys = list(bc._nodes)               # копией: медленный путь конвейера сажает узлы, пока здесь идёт numpy
+            except RuntimeError:
                 return dict(_empty)
-            key, conf = best, conf * min(1.0, float(sc))
+            if len(keys) != M.shape[0]:
+                return dict(_empty)
+            o = _np.real(M.conj() @ v) / bc.n
+            mask = _np.array([str(k).startswith("место:") and k != key for k in keys])
+            if not mask.any():
+                return dict(_empty)
+            o = _np.where(mask, o, -_np.inf)
+            i = int(_np.argmax(o))
+            sc = float(o[i])
+            if not _np.isfinite(sc) or sc <= 0.0:
+                return dict(_empty)
+            key, conf = str(keys[i]), conf * min(1.0, sc)
         view = key[len("место:"):]
         w = self._place_index(view)
         pf = self._places_core()
@@ -1649,6 +1698,9 @@ class SensorsMixin:
         дорожало с памятью — портрет ямы, чтение ям, слияние эпизодов идут по всему прожитому: живьём шаг мира
         вырос 0.10 → 0.20 с за семь минут, путь тела упал 0.89 → 0.66 (Ⓓ 09-11)."""
         from process.body import Pose
+        while self._incidents:                                   # эпизоды удара — в ядро его же потоком
+            from process.chat import read_into_field
+            read_into_field(self, self._incidents.pop(0), source="drive_incident", charge=1.0, tick=False)
         pose = m["pose"]
         snap = Pose(*pose) if pose is not None else None
         # WHERE AM I — read once per FRAME. A place is the whole field's layout, so it is not a per-fixation
@@ -1678,6 +1730,9 @@ class SensorsMixin:
         if vs is None:
             from process.stream import Stream
             vs = self._video_stream = Stream(self)
+            if self._cerebellum is None:                    # орган рождается вместе с телом — одно место рождения
+                from process.cerebellum import Cerebellum
+                self._cerebellum = Cerebellum()
         return vs
 
     def feed_video_frame(self, frame, focus=None, frame_right=None, depth_law=None, crashed=False, crash_speed=0.0, crash_kinds=0,
@@ -1755,8 +1810,12 @@ class SensorsMixin:
                 _answered = 0.0
                 if depth_law and "g_lon" in depth_law and "vest_lon" in _scales:
                     _answered = float(min(1.0, max(-1.0, float(depth_law["g_lon"]) / max(float(_scales["vest_lon"]), 1e-6))))
+                # ⊙ ответ руля — от мозжечка (невязка «ждал поворот — прожил» на лаге, к прожитой ширине): тот же вход
+                #   агентности, что ответ педали; пока не прожито — руль не судится
+                _turned = self._cerebellum.turn_answered() if self._cerebellum is not None else None
                 prev_motor.outcome_rpe = 0.15 * (
-                    (0.0 if bool(offroad) else _pace) + prev_thr * _answered)
+                    (0.0 if bool(offroad) else _pace) + prev_thr * _answered
+                    + (0.0 if _turned is None else abs(float(prev_motor.command[0])) * float(_turned)))
             # ⊗ A «motor prediction error» stood here — expected rpe minus lived — and it both
             # emitted a jolt and GATED the grounding of words. Measured 07-28: the expectation is
             # near-constant (−0.795) while the outcome is −1.0 on a crash and +0.1 otherwise, so
@@ -1808,17 +1867,22 @@ class SensorsMixin:
                 if parts:
                     if float(crash_speed) > 0.8:
                         parts.append("на скорости")
-                    from process.chat import read_into_field
-                    read_into_field(self, "за рулём: " + ", ".join(parts), source="drive_incident",
-                                    charge=1.0, tick=False)      # эпизод удара — заряженный момент, без вложенного такта
+                    # ⊙ 09-15: эпизод удара читается в ядро ПОТОКОМ ЯДРА (медленный путь), а не отсюда: чтение с тонкого
+                    #   потока рвало `accrete_window` узнавания («dictionary changed size») — у ядра один писатель
+                    self._incidents.append("за рулём: " + ", ".join(parts))
             except Exception:
                 swallowed()
         if not parvo:                        # crash channel (pain + episodes + edge state) is thin-owned
+            self._crashed_now = bool(crashed)
             self._prev_crash_kinds = int(crash_kinds) if crashed else 0
             # ⊙ тело — из закона источника, не из рук зовущего; источник без тела (настольная пара глаз без
             #   отолитов и каналов) тела не даёт — и тогда нагрузка не чувствуется, а не «нагрузка ноль»
             if depth_law and "g_lat" in depth_law:
                 self._feel_load(float(depth_law["g_lat"]), float(depth_law["g_lon"]))
+                self._cerebellum.feel_lateral(float(depth_law["g_lat"]), bool(crashed))
+                if "steer" in depth_law and self._video_stream is not None:    # пара «применённый руль → поворот»
+                    self._cerebellum.learn_turn(float(depth_law["steer"]), float(self._video_stream.body.v),
+                                                float(depth_law["yaw_rate"]), float(dt), bool(crashed))
                 self._feel_gravity(pitch=float(depth_law["seat_pitch"]), roll=float(depth_law["roll"]),
                                    g_lon=float(depth_law["g_lon"]), g_lat=float(depth_law["g_lat"]),
                                    yaw_rate=float(depth_law["yaw_rate"]), fov_deg=float(depth_law["fov_deg"]))
@@ -1829,13 +1893,8 @@ class SensorsMixin:
             _off = bool(offroad)
             self._offroad_entered = _off and not bool(self._offroad)
             self._offroad = _off
-            if self._offroad_entered:
-                try:                         # тот же примитив эпизода, что у ударов — но по переходу
-                    from process.chat import read_into_field
-                    read_into_field(self, "за рулём: вылетел с дороги", source="drive_incident",
-                                    charge=1.0, tick=False)
-                except Exception:
-                    swallowed()
+            if self._offroad_entered:        # тот же примитив эпизода, что у ударов — но по переходу; в ядро — его потоком
+                self._incidents.append("за рулём: вылетел с дороги")
         if focus is not None:                # a click = a SACCADE: hold the gaze there ~8 frames, then the
             try:                             # saliency map resumes choosing the most interesting point
                 vs._focus_point = (float(focus[0]), float(focus[1])) if focus else None
@@ -1848,6 +1907,8 @@ class SensorsMixin:
                               depth_law=depth_law, dt=dt, parvo=parvo,
                               frame_wide=frame_wide)
         if trace.get("thin"):             # тонкий ход: показа нет (иерархия, маски, мозаика —
+            self._applied_act = ((float(depth_law["steer"]), float(depth_law["throttle"]))
+                                 if depth_law and "steer" in depth_law else None)   # чем вели этот тик (закон источника)
             self._motor_emit(trace, dt)   # виды толстого), сразу к рулю и наружу. ⊙ Толстый ли
             return trace                  # тик, знает ТРАКТ, а не зовущий — он и говорит в следе.
         if parvo:                         # parvo publishes HELD perception state and leaves: no UI
@@ -1865,44 +1926,106 @@ class SensorsMixin:
         self._motor_emit(trace, dt)
         return trace
 
-    def _motor_emit(self, trace, dt) -> None:
-        """РУЛЬ СЕГОДНЯ — БЛУЖДАНИЕ (роадмап 6): steer и throttle — процесс Орнштейна-Уленбека, ни одного чтения
-        зрения; энергия правит лишь размахом. Акт кладётся в моторный слот коры (`_feel_act`) и ждёт исхода
-        (`_pending_motor_entry` → felt agency на следующем тонком тике). Зовётся на каждом тонком тике."""
+    def _pursuit(self, body) -> "tuple[float, float] | None":
+        """ТЕЛО ДОГОНЯЕТ ПОЛЕ (роадмап 7 · 6 · 9; Игорь 09-15: «поле уходит вперёд, что позволяет мыслить наперёд, и тело
+        подтягивается к мыслям»). Поле помнит путь — файлы мест: позы тела при видах (клетки места), — и тело едет по
+        ЗНАКОМОМУ ПУТИ ВПЕРЕДИ: среди поз всех ям в пределах досягаемости перед собой берёт точку пути в упреждении
+        (три высоты глаза ⊕ секунда своего хода). Руль — угол на неё в единице тела (полный руль — поворот радиусом в
+        высоту глаза); педаль — кривизна пути впереди против прожитого без удара бокового броска. «Когда» поворачивать
+        даёт карта, не зрение. Без знакомого пути впереди (карты ещё нет, тело перед своим же следом) руля нет —
+        блуждание, разведка.
+        ⊗ 09-15, третий живой прогон: цель бралась у «что впереди» (шаг по `W_asym` от нынешнего места) — живьём оно
+          называет следующее место верно раз из четырёх (⑦ 25% · 10%), и путь чужого места лежал позади или в стороне:
+          свой руль — behind 3497 · ok 87 тиков из 4000. Ряд мест — чтение ожидания и ⑦, а руль ведёт геометрия пути."""
         import numpy as _np
-        energy = float(self.substrate.energy)
-        # REAL inter-frame interval in 180ms design ticks (the browser stamps dt) — the trend, the OU
-        # noise and the smoothings below are per-interval processes; unscaled they'd speed up or slow
-        # down with server load (the audit measured 1.5Hz against the 5.5Hz design).
-        _rel = float(_np.clip((float(dt) if dt else 0.18) / 0.18, 0.25, 8.0))
-        # ⊙ ПЕДАЛЬ НЕ ПРЕДСКАЗЫВАЕТ СВОЙ ИСХОД: исход есть «продвинулся ли я по своему пути», и
-        # отвечает на него МИР, а не команда.
-        amp = 0.45 * max(0.3, energy)                   # foray wide enough to actually TRY the wheel (±0.6
-        #                     corners), OU std ≈ amp·1.9; depleted → smaller forays (caution), not a газ formula
-        # reflex-led steering, smoothed — a driver doesn't SAW the wheel (Igor: «маятником влево-вправо»);
-        # the foray is a SMALL dither for exploration, not a swing. Speed/gas keep the wide foray.
-        # time-honest smoothing: the inertia coefficients are per-180ms-tick → exponentiate by the real
-        # interval (a slow frame relaxes further), and the OU dither diffuses with √interval.
-        # ⚠ The wheel's dither used to be annealed by `conf` (`0.06·(1−conf)`) and never annealed,
-        # because conf never moved. It is written flat at the value that was actually in force;
-        # annealing returns if a real «how much do I know this» ever exists.
-        _a, _b = 0.40 ** _rel, 0.85 ** _rel
-        self._motor_steer = self._motor_steer * _a + _np.random.normal(0.0, 0.024 * _np.sqrt(_rel))
-        self._motor_throttle = self._motor_throttle * _b + _np.random.normal(0.0, amp * _np.sqrt(_rel))
-        # ⊗ 09-13: ожидание маршрута прайором руля (сторона поворота ожидаемого места в знаке мозжечка) построено,
-        #   судимо цепочкой автопилот → субстрат на том же квартале и снято: 21.8 удара/мин против 21.4 у голого
-        #   блуждания — ожидание «какой поворот следующий» без «когда» есть не руль, а крен (`planning/rejected.md`)
-        steer = self._motor_steer = float(_np.clip(self._motor_steer, -1.0, 1.0))
-        # FULL brake range [−1, 1] — the old −0.3 floor meant the sim's target speed never dropped
-        # below 0.415 (a human's ArrowDown reaches 0.1), so the substrate PHYSICALLY could not slow
-        # for the hairpin no matter what it learned (audit 2026-07-02). Same actuator as the human.
-        throttle = self._motor_throttle = float(_np.clip(self._motor_throttle, -1.0, 1.0))
-        # ⊙ АКТ В ПОЛЕ: команда → моторный слот коры, и та же STDP, что вяжет вид ⊕ звук ⊕ тело, вяжет
-        #   команду ⊕ вид ⊕ исход. ⊗ 09-14: упреждающий взгляд по повороту тела (`_look` через задержку
-        #   мозжечка) снят — хост его выбрасывал, а у задержки не было писателя с 08-28 (`Body.pub`);
-        #   вигор (`_pace_floor`, доля окупившихся актов) снят — читателя не было (роадмап 6: вернётся тонусом DA).
-        self._feel_act(steer=steer, throttle=throttle)
-        trace["motor"] = {"steer": round(steer, 3), "throttle": round(throttle, 3)}
+        vs = self._video_stream
+        self._pursuit_why = "no_body" if body is None or vs is None or vs._depth_law is None or self._cerebellum is None else ""   # путь впереди знаком и между местами
+        if self._pursuit_why:
+            return None
+        pf = self._places_core()
+        P = pf.pose
+        P = P[_np.isfinite(P).all(axis=1)] if P.shape[0] else P
+        if P.shape[0] == 0:
+            self._pursuit_why = "no_path"
+            return None
+        eye_h = float(vs._depth_law["eye_h"])
+        c, s = _np.cos(float(body.heading)), _np.sin(float(body.heading))
+        dx, dy = P[:, 0] - float(body.x), P[:, 1] - float(body.y)
+        along = dx * c + dy * s                       # вперёд по курсу тела
+        across = -dx * s + dy * c                     # вправо по курсу (мир левосторонний: правый поворот — across > 0, руль > 0)
+        d = _np.hypot(dx, dy)
+        reach = 3.0 * eye_h + max(0.0, float(body.v)) * 1.0      # упреждение: три высоты глаза ⊕ секунда своего хода
+        cand = _np.flatnonzero((along > 0.0) & (d <= 3.0 * reach))
+        if cand.size == 0:
+            self._pursuit_why = "behind"
+            return None                               # знакомого пути впереди нет — разведка
+        i = int(cand[_np.argmin(_np.abs(d[cand] - reach))])
+        beta = float(_np.arctan2(across[i], along[i]))
+        kappa_near = 2.0 * _np.sin(beta) / max(float(d[i]), eye_h)                 # кривизна к точке упреждения
+        # ⊙ руль — через усиление мозжечка (κ/g, выучено на своих актах и на руках водителя); пока усиления нет —
+        #   геометрическая единица тела: полный руль — радиус в высоту глаза
+        steer = self._cerebellum.steer_for(kappa_near,
+                                           float(_np.clip(2.0 * eye_h * _np.sin(beta) / max(float(d[i]), eye_h), -1.0, 1.0)))
+        # ⊙ ПЕДАЛЬ — КРИВИЗНА ПУТИ ВПЕРЕДИ ПРОТИВ ПРОЖИТОГО БОКОВОГО БРОСКА (второй живой прогон: полный ход в поворот
+        #   при мягком руле — 20 ударов в минуту, как у блуждания). Дальняя точка пути (2.5 упреждения) даёт кривизну
+        #   κ = 2·sin β / d; скорость, при которой бросок κ·v² не превысит прожитого без удара, — предел тела; пока тело
+        #   ничего не прожило — полхода. Единицы — закон источника (`v_design`, м/с; `g_lat`, м/с²).
+        j = int(cand[_np.argmin(_np.abs(d[cand] - 2.5 * reach))])
+        kappa = max(abs(2.0 * _np.sin(beta) / max(float(d[i]), eye_h)),
+                    abs(2.0 * _np.sin(float(_np.arctan2(across[j], along[j]))) / max(float(d[j]), eye_h)))
+        v_design = float(vs._depth_law["v_design"])
+        lat = self._cerebellum.lateral_limit()
+        v_max = float(_np.sqrt(lat / max(kappa, 1e-6))) if lat is not None else 0.5 * v_design
+        target_v = min(v_design, v_max)
+        throttle = float(_np.clip(2.0 * target_v / v_design - 1.0, -1.0, 1.0))
+        self._pursuit_why = "ok"
+        self._pursuit_geo = (round(float(d[i]), 2), round(float(_np.degrees(beta)), 1), round(float(kappa), 4),
+                             round(float(body.v), 2), round(float(v_max), 2))       # прибор судьи: что видел руль
+        return steer, throttle
+
+    def _habit(self) -> "tuple[float, float] | None":
+        """ПРИВЫЧКА РУЛЯ ИЗ КОРЫ (40 · 6; Игорь 09-15: «автопилотом обучить субстрат — он будет видеть, как рулить»): кора
+        сцепляет слот веры (место ⊕ что держится) ⊕ вестибуляр ⊕ тело с ПРИМЕНЁННЫМ актом (руки водителя под автопилотом,
+        своя команда при своём руле); достройка моторного слота по присутствующим слотам — «здесь крутили так». Засчитывается,
+        когда уверенность достройки выступает над своей историей; зажим `Z` её глушит (4-й критерий)."""
+        import numpy as _np
+        from adapters.phase_motor import MOTOR_CHANNELS
+        cr = self.substrate.cortical_resonator
+        s, e = self.CORTICAL_MOTOR_SLOTS
+        ph, conf = cr.complete(s, e)
+        si, ti = MOTOR_CHANNELS.index("steer"), MOTOR_CHANNELS.index("throttle")
+        if not cr.completion_bar("motor", float(min(conf[si], conf[ti]))):
+            return None
+        return float(_np.clip(float(ph[si]) / _np.pi - 1.0, -1.0, 1.0)), float(_np.clip(float(ph[ti]) / _np.pi - 1.0, -1.0, 1.0))
+
+    def _motor_emit(self, trace, dt) -> None:
+        """РУЛЬ — ТЕЛО ДОГОНЯЕТ ПОЛЕ (`_pursuit`: знакомый путь впереди), без пути — ПРИВЫЧКА КОРЫ (`_habit`: как здесь
+        крутили), без привычки — блуждание Орнштейна-Уленбека (разведка), энергия правит лишь его размахом. В моторный слот
+        коры ложится ПРИМЕНЁННЫЙ акт (`_applied_act`, чем вели машину этот тик — под автопилотом это руки водителя, и
+        кора учится у него), а не выданная команда; своя команда ждёт исхода (`_pending_motor_entry` → felt agency)."""
+        import numpy as _np
+        vs = self._video_stream
+        act = self._pursuit(vs.body if vs is not None else None)
+        if act is None:
+            act = self._habit()
+            if act is not None:
+                self._pursuit_why = "habit"
+        if act is not None:
+            steer, throttle = act
+            self._motor_steer, self._motor_throttle = steer, throttle     # блуждание продолжится с места, где руль отпустили
+        else:
+            energy = float(self.substrate.energy)
+            _rel = float(_np.clip((float(dt) if dt else 0.18) / 0.18, 0.25, 8.0))
+            amp = 0.45 * max(0.3, energy)                   # foray wide enough to actually TRY the wheel (±0.6
+            _a, _b = 0.40 ** _rel, 0.85 ** _rel
+            self._motor_steer = self._motor_steer * _a + _np.random.normal(0.0, 0.024 * _np.sqrt(_rel))
+            self._motor_throttle = self._motor_throttle * _b + _np.random.normal(0.0, amp * _np.sqrt(_rel))
+            steer = self._motor_steer = float(_np.clip(self._motor_steer, -1.0, 1.0))
+            throttle = self._motor_throttle = float(_np.clip(self._motor_throttle, -1.0, 1.0))
+        felt = self._applied_act if self._applied_act is not None else (steer, throttle)
+        self._feel_act(steer=felt[0], throttle=felt[1])
+        trace["motor"] = {"steer": round(steer, 3), "throttle": round(throttle, 3), "pursuit": act is not None,
+                          "why": self._pursuit_why, "geo": self._pursuit_geo if self._pursuit_why == "ok" else None}
         self._pending_motor_entry = _MotorAct(self.loop.ts, [steer, throttle])
 
     def _mark_speaking(self, duration_s: float) -> None:

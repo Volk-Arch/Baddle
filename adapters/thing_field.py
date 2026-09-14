@@ -331,7 +331,7 @@ class ThingField:
     def to_dict(self) -> dict:
         return {"band": self.band, "V": self.V.tolist(), "well": self.well.tolist(), "pose": self.pose.tolist(),
                 "where": self.where.tolist(), "trace": self.trace.tolist(), "lived": self.lived.tolist(),
-                "extent": self.extent.tolist()}
+                "extent": self.extent.tolist(), "steps": [float(x) for x in self.steps]}   # норма шага — часть органа
 
     @classmethod
     def from_dict(cls, d: dict) -> "ThingField":
@@ -347,4 +347,6 @@ class ThingField:
         t.trace = np.asarray(d.get("trace") or [], dtype=float)
         t.lived = np.asarray(d.get("lived") or [], dtype=float)
         t.extent = np.asarray(d.get("extent") or [0.0] * t.lived.size, dtype=float)
+        for x in (d.get("steps") or []):
+            t.steps.append(float(x))
         return t
