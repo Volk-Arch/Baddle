@@ -14,7 +14,7 @@ codebook of phonemes-first (VQ / novelty-grown sub-attractors) either drifts or 
   aligns with NOTHING known lands far from every word and is honestly «не разобрал» → the teacher.
   This is «слышу, раз знаю»: measured 61% right / 2.6% wrong on a real mouth (the static prototype was
   38% / 17%) — more right AND far more honest, because it defers what it cannot match to something known.
-- What follows what still primes it: the Hebbian succession (`_assoc`, no graph) pulls an ambiguous
+- What follows what still primes it: the core's own succession (`belief_core.next_of` through `succession`) pulls an ambiguous
   sound toward the word context expects. Double top-down — knowing the word, and knowing the context.
 
 The teacher atrophies by construction: `hear()`/`listen()` align FIRST and call vosk only for what
@@ -66,12 +66,12 @@ class LearnedHearing:
     # ⊗ ЗДЕСЬ БЫЛ `seed: int = 23`, И ЭТО РУЧКА, КОТОРОЙ НЕТ. Он не сохранялся и не читался ничем,
     # то есть обещал управление воспроизводимостью и не давал его — тот же класс, что `_sf`:
     # стык, отдающий правдоподобное вместо поломки. Ни один из двух вызывающих его не передавал.
-    def __init__(self):
+    def __init__(self, succession=None):
+        self._succession = succession                # что обычно следует за словом — читает общее ядро (`Runtime._word_after`)
         self._adapter = CochlearPhaseAdapter()           # улитка уха — и её частота: волна приходит на ней
         self._last_word: Optional[str] = None
         self._trajectories: dict = {}                # word → list[[(T,ch) movement frames, weight]] — every saying, weighted
         self._n: dict = {}                           # word → exposures (the maturity gate)
-        self._assoc: dict = {}                       # {prev: {cur: weight}} — Hebbian succession, graph-free
         self._codes: dict = {}                       # word → its code in my OWN voice: the saying's MOVEMENT at K frames
         self._sounds: dict = {}                      # word → its static timbre (24 phases) — what the cortex hears
         self._read_words = 0                         # слов прочитано за жизнь ⊕ из них незнакомых — типичная новизна
@@ -308,30 +308,8 @@ class LearnedHearing:
         self._trajectories[words[best]][near[best][1]][1] += 1.0   # выигравший экземпляр углубляется — ночь его сохранит
         return (words[best], self._conf(dist[best]))
 
-    # ── the prior, WITHOUT a graph ────────────────────────────────────────────────────
-    # «What follows what» was a followed_by edge in belief_core; the ear doesn't need one. The context
-    # is the last word; the succession is a Hebbian weight over the words themselves. Measured on real
-    # connected speech (record4) this graph-free prior matched the edge graph AND predicted cleaner.
-    def _associate(self, prev: str, cur: str) -> None:
-        """cur followed prev → strengthen their succession (Hebbian, no edge planted)."""
-        p, c = str(prev or "").strip(), str(cur or "").strip()
-        if not p or not c or p == c:
-            return
-        succ = self._assoc.setdefault(p, {})
-        succ.setdefault(c, 0.0)
-        succ[c] += 1.0
-
-    def _predict_next(self, word: str) -> tuple:
-        """What usually follows `word` — its most frequent successor, weighted by how consistently it
-        followed (count / total). (word|None, conf). No graph, no feature blend: a Hebbian count."""
-        key = str(word or "").strip()
-        if key not in self._assoc:
-            return (None, 0.0)
-        succ = self._assoc[key]
-        total = sum(succ.values()) or 1.0
-        best = max(succ, key=succ.get)
-        return (best, float(succ[best]) / total)
-
+    # ── the prior — the core's own «what follows what» (09-15: the ear's Hebbian copy of it went — one law, one store,
+    #    one night; `Runtime._word_after` reads `belief_core.next_of` for the last heard word) ──
     def recognise(self, wav, speaker: Optional[Any] = None) -> tuple:
         """Name the heard sound by aligning it to the KNOWN words, PRIMED by what usually follows the
         last word. Bottom-up aligns first; the expectation only tips a read that had no clear winner —
@@ -341,8 +319,8 @@ class LearnedHearing:
         if seq.shape[0] == 0:
             return (None, 0.0)
         word, score = self._match_word(seq)                   # bottom-up first
-        if word is None and self._last_word:                  # ambiguous → what usually follows?
-            expect, conf = self._predict_next(self._last_word)
+        if word is None and self._last_word and self._succession is not None:   # ambiguous → what usually follows?
+            expect, conf = self._succession(self._last_word)
             if expect:
                 word, score = self._match_word(seq, expect=expect, mu=max(0.0, float(conf)))
         return (word, float(score))
@@ -376,9 +354,7 @@ class LearnedHearing:
             word, source, score = heard, "teacher", 0.0
         else:
             self.own_calls += 1
-        if self._last_word and word and self._last_word != word:
-            self._associate(self._last_word, word)              # what follows what — the prior grows
-        self._last_word = word
+        self._last_word = word                                  # the succession lives in the core (what was heard is read into the field as text)
         return {"word": word, "source": source, "score": round(float(score), 3)}
 
     # ── listening to a real utterance (a PHRASE, not a single word) ──────────────────
@@ -479,25 +455,21 @@ class LearnedHearing:
 
     def _plant_sequence(self, words: list) -> None:
         """What follows what — the sequence prior grows out of ordinary listening (Hebbian, no graph)."""
-        prev = self._last_word
         for w in words:
-            if prev and w and prev != w:
-                self._associate(prev, w)
-            prev = w
-        self._last_word = prev
+            if w:
+                self._last_word = w
 
     # ── persistence — hearing must not start from zero every boot ─────────────────────
     def to_dict(self) -> dict:
         """The learned ear, so it survives a restart. Without it the atrophy curve resets every boot
         and vosk could never actually fall silent. Stored: the word TRAJECTORIES themselves, their
-        exposures, the succession (`_assoc`), the per-speaker voice signatures (`_voice_sigs` — the
+        exposures, the per-speaker voice signatures (`_voice_sigs` — the
         talker-norm that firms with a person), and the sense of how close a word is to itself (`_match_*`
         — the guard that keeps it from confabulating). The recent-sound history is NOT stored."""
         return {
             "trajectories": {w: [[[[round(float(v), 4) for v in f] for f in ex], float(wt)] for ex, wt in exs]
                              for w, exs in self._trajectories.items()},
             "n": {w: int(c) for w, c in self._n.items()},
-            "assoc": {p: dict(c) for p, c in self._assoc.items()},
             "codes": {w: [round(float(v), 4) for v in c] for w, c in self._codes.items()},
             "sounds": {w: [round(float(v), 4) for v in s] for w, s in self._sounds.items() if s is not None},
             "read": {"words": int(self._read_words), "new": int(self._read_new)},
@@ -518,7 +490,6 @@ class LearnedHearing:
         self._trajectories = {w: [[np.asarray(ex, dtype=float), float(wt)] for ex, wt in exs]
                               for w, exs in d["trajectories"].items()}
         self._n = {w: int(c) for w, c in d["n"].items()}
-        self._assoc = {p: dict(c) for p, c in d["assoc"].items()}
         self._codes = {w: np.asarray(c, dtype=float) for w, c in d["codes"].items()}
         self._sounds = {w: np.asarray(s, dtype=float) for w, s in d["sounds"].items()}
         self._read_words = int(d["read"]["words"])

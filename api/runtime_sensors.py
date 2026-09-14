@@ -912,42 +912,8 @@ class SensorsMixin:
             xt = self._thing_phases(k)
         if xt is None:
             return None, 0.0
-        keys, o = self._edge_strengths(bc, xt)          # 42: один шаг по `W_asym` ко всем узлам разом
-        best, sc = None, 0.0
-        if keys is not None:
-            for i, nk in enumerate(keys):
-                if nk.startswith("слово:") and o[i] > sc:
-                    best, sc = nk[len("слово:"):], float(o[i])
-        return (best if sc > 0.5 else None), float(sc)
-
-    @staticmethod
-    def _edge_strengths(bc, x_from):
-        """СИЛА НАПРАВЛЕННОГО РЕБРА from → КАЖДЫЙ узел ядра разом — `Re(z_to† W_asym z_from)/n` по матрице узлов: та же
-        величина, что `_edge_strength` (42: цикл по узлам считал один и тот же матвек по каждому). (имена, силы) или (None, None)."""
-        import numpy as _np
-        M = bc._node_matrix()
-        if M is None:
-            return None, None
-        try:
-            keys = [str(k) for k in bc._nodes]           # копией — ядро пишет другой поток (конвейер)
-        except RuntimeError:
-            return None, None
-        if len(keys) != M.shape[0]:
-            return None, None
-        zf = _np.exp(1j * (_np.asarray(x_from, dtype=float)[: bc.n] % (2 * _np.pi)))
-        return keys, _np.real(M.conj() @ (bc.W_asym @ zf)) / bc.n
-
-    @staticmethod
-    def _edge_strength(bc, x_from, x_to) -> float:
-        """СИЛА НАПРАВЛЕННОГО РЕБРА from → to в общем ядре — проекция одного шага по `W_asym` от узла
-        `from` на узел `to`, `Re(z_to† W_asym z_from)/n`: посаженное ребро даёт ≈ 1, его отсутствие ≈ 0.
-        ⊙ Измерение компоненты, а не оседание: `predict` сперва оседает по `W_sym` и уезжает в узел-
-          близнец (портреты вещей сцеплены), после чего направленный шаг читается от чужого узла — мерено
-          09-06: все ямы отдавали одно слово. Ядро само говорит: «a MEASUREMENT reads its component cleanly»."""
-        import numpy as _np
-        zf = _np.exp(1j * (_np.asarray(x_from, dtype=float)[: bc.n] % (2 * _np.pi)))
-        zt = _np.exp(1j * (_np.asarray(x_to, dtype=float)[: bc.n] % (2 * _np.pi)))
-        return float(_np.real(_np.conj(zt) @ (bc.W_asym @ zf)) / bc.n)
+        k, sc = bc.step_from(xt, f"вещь:{k}", lambda kk: kk.startswith("слово:"))   # одно чтение «что за чем» (09-15)
+        return (k[len("слово:"):] if k is not None and sc > 0.5 else None), float(sc)
 
     def thing_of_word(self, word: "str | None") -> "int | None":
         """ОБРАТНАЯ ШЕСТЕРЁНКА: слово учителя → яма вещи — та вещь, чьё ребро в узел слова сильнее всех.
@@ -962,22 +928,10 @@ class SensorsMixin:
         if xw is None:
             return None
         alive = set(t.alive().tolist())
-        best, sc = None, 0.0
-        # 42: сила ребра вещь → слово по всем вещам разом — Re(z_w† W_asym z_t)/n = Re(z_t† W_asym† z_w)/n
-        import numpy as _np
-        M = bc._node_matrix()
-        try:
-            keys = [str(k) for k in bc._nodes]           # копией — ядро пишет другой поток (конвейер)
-        except RuntimeError:
-            return None
-        if M is None or len(keys) != M.shape[0]:
-            return None
-        zw = _np.exp(1j * (_np.asarray(xw, dtype=float)[: bc.n] % (2 * _np.pi)))
-        o = _np.real(M @ _np.conj(bc.W_asym.T @ zw)) / bc.n
-        for i, nk in enumerate(keys):
-            if nk.startswith("вещь:t") and nk[len("вещь:t"):].isdigit() and int(nk[len("вещь:t"):]) in alive and o[i] > sc:
-                best, sc = int(nk[len("вещь:t"):]), float(o[i])
-        return best if sc > 0.5 else None
+        def _thing(kk: str) -> bool:
+            return kk.startswith("вещь:t") and kk[len("вещь:t"):].isdigit() and int(kk[len("вещь:t"):]) in alive
+        k, sc = bc.step_from(xw, f"слово:{w}", _thing, backward=True)   # обратная шестерёнка тем же чтением (09-15)
+        return int(k[len("вещь:t"):]) if k is not None and sc > 0.5 else None
 
     def sleep_wave_organs(self) -> dict:
         """НОЧЬ ДОХОДИТ ДО МЕСТ И ВЕЩЕЙ — тем же законом, что у ядра и уха (`ThingField.night`): не пережитое
@@ -1236,28 +1190,13 @@ class SensorsMixin:
         key, conf = f"место:p{cur}", 1.0
         for _ in range(max(1, int(steps))):
             xf = bc._nodes.get(key)
-            M = bc._node_matrix()
-            if xf is None or M is None:
+            if xf is None:
                 return dict(_empty)
-            # ⊙ 09-15 (42): один шаг по `W_asym` ко всем узлам разом, маска популяции мест — та же величина, что
-            #   `_edge_strength` считал циклом по каждому узлу (Re(z_to† W_asym z_from)/n)
-            v = bc.W_asym @ _np.exp(1j * (_np.asarray(xf, dtype=float)[: bc.n] % (2 * _np.pi)))
-            try:
-                keys = list(bc._nodes)               # копией: медленный путь конвейера сажает узлы, пока здесь идёт numpy
-            except RuntimeError:
+            # ⊙ 09-15: то же чтение «что за чем», что у слов, — с делением хаба и усталостью (`step_from`)
+            k, sc = bc.step_from(xf, key, lambda kk: kk.startswith("место:"), adapt=False)
+            if k is None:
                 return dict(_empty)
-            if len(keys) != M.shape[0]:
-                return dict(_empty)
-            o = _np.real(M.conj() @ v) / bc.n
-            mask = _np.array([str(k).startswith("место:") and k != key for k in keys])
-            if not mask.any():
-                return dict(_empty)
-            o = _np.where(mask, o, -_np.inf)
-            i = int(_np.argmax(o))
-            sc = float(o[i])
-            if not _np.isfinite(sc) or sc <= 0.0:
-                return dict(_empty)
-            key, conf = str(keys[i]), conf * min(1.0, sc)
+            key, conf = k, conf * min(1.0, sc)
         view = key[len("место:"):]
         w = self._place_index(view)
         pf = self._places_core()

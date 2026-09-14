@@ -566,20 +566,43 @@ class BeliefCore:
             #                         яму, и её преемники («тогда», «горе») читались следствием чего угодно
         v = (self.W_asym.conj().T if backward else self.W_asym) @ np.exp(1j * anchored)       # one DIRECTED step
         pred = np.angle(v) % TWO_PI
+        k, ov = self.step_from(anchored, start, lambda key: not key.startswith("chunk:"), backward)   # чанк своих рёбер не имеет
+        if k is None:
+            return pred, None, 0.0
+        return self._nodes[k] % TWO_PI, k, ov                # ждало — прочитанный УЗЕЛ, а не сумма всего, куда ведут рёбра
+
+    def step_from(self, x_from, start: "str | None", keep, backward: bool = False, adapt: bool = False) -> tuple:
+        """ОДИН НАПРАВЛЕННЫЙ ШАГ ПО `W_asym` ОТ УЗОРА `x_from` И ЧТЕНИЕ СРЕДИ ПОПУЛЯЦИИ `keep(ключ) → bool` — единственное
+        чтение «что за чем» в доме (09-15, аудит примитивов): слово → слово и чанк → чанк (`next_of`), причина и следствие
+        (`_predicted_next`), место → место (`what_is_ahead`), вещь → слово и обратно (`thing_word`, `thing_of_word`).
+        Проекция Re(z_k† W z)/n × усталость узла × специфичность ребра (38: хаб делится на свою звезду); сам `start` —
+        не преемник; чанк без единого ребра порядка — не преемник (41). `adapt` — победитель устаёт (шаг мысли).
+        → (ключ | None, проекция). ⊗ До этого места читались тремя копиями матвека без специфичности и усталости."""
         M = self._node_matrix()
         if M is None:
-            return pred, None, -1.0
-        keys = list(self._nodes)
-        o = np.real(M.conj() @ v) / self.n                                                    # normalised projection zₖ†(W z)/n
-        o = o * self._node_adapt(len(keys))                                                   # усталость входит в сравнение: петля выдыхается
-        o = o * self._edge_specificity(start, keys, backward)                                 # хаб делится на свою звезду (38)
-        for i, k in enumerate(keys):                                                          # чанк своих рёбер не имеет —
-            if k == start or str(k).startswith("chunk:"):                                     # его суперпозиция перехватила бы чтение
+            return None, 0.0
+        z = np.exp(1j * (np.asarray(x_from, dtype=float)[: self.n] % TWO_PI))
+        v = (self.W_asym.conj().T if backward else self.W_asym) @ z
+        try:
+            keys = [str(k) for k in self._nodes]         # копией — ядро пишет другой поток (конвейер)
+        except RuntimeError:
+            return None, 0.0
+        if len(keys) != M.shape[0]:
+            return None, 0.0
+        o = np.real(M.conj() @ v) / self.n
+        o = o * self._node_adapt(len(keys)) * self._edge_specificity(start, keys, backward)
+        s = None if start is None else str(start)
+        for i, k in enumerate(keys):
+            if k == s or not keep(k) or (k.startswith("chunk:") and k not in self._link_nodes):
                 o[i] = -np.inf
         i = int(np.argmax(o))
-        if np.isfinite(o[i]) and o[i] > 0.0:
-            pred = self._nodes[keys[i]] % TWO_PI          # ждало — прочитанный УЗЕЛ, а не сумма всего, куда ведут рёбра (38)
-        return pred, keys[i], float(o[i])
+        if not np.isfinite(o[i]) or o[i] <= 0.0:         # ни одно ребро не несёт ничего — шага нет (38)
+            return None, 0.0
+        if adapt:
+            a = np.zeros(len(keys))                      # шаг есть присутствие: пройденный узел устаёт
+            a[i] = 1.0
+            self._adapt_nodes(a)
+        return keys[i], float(o[i])
 
     def next_of(self, key, backward: bool = False, adapt: bool = True) -> tuple:
         """Что обычно следует за ИЗВЕСТНЫМ узлом (`backward` — что ему предшествует) — один направленный шаг `W_asym` от
@@ -588,32 +611,10 @@ class BeliefCore:
         предложений читается тем же законом ярусом выше. `adapt` — шаг мысли утомляет победителя; чтение (тема) — нет.
         (ключ|None, проекция)."""
         xi = self._nodes.get(str(key))
-        M = self._node_matrix()
-        if xi is None or M is None:
+        if xi is None:
             return None, 0.0
-        w_asym = self.W_asym.conj().T if backward else self.W_asym
-        v = w_asym @ np.exp(1j * xi)
-        keys = list(self._nodes)
-        o = np.real(M.conj() @ v) / self.n
-        o = o * self._node_adapt(len(keys))
-        o = o * self._edge_specificity(str(key), keys, backward)     # хаб делится на свою звезду (38)
         chunk = str(key).startswith("chunk:")
-        for i, k in enumerate(keys):
-            if k == str(key) or str(k).startswith("chunk:") != chunk:
-                o[i] = -np.inf
-            elif chunk and k not in self._link_nodes:
-                # ⊙ чанк без единого ребра порядка — не преемник и не предшественник (тот же гейт, что у слова, 38):
-                #   его сырая проекция через рёбра своих слов (7…9 против 1.0 у настоящего предшественника — мерено
-                #   09-14 на регрессии) иначе выигрывает у ребра
-                o[i] = -np.inf
-        i = int(np.argmax(o))
-        if not np.isfinite(o[i]) or o[i] <= 0.0:     # ни одно ребро не несёт ничего — шага нет (38)
-            return None, 0.0
-        if adapt:
-            a = np.zeros(len(keys))                  # шаг есть присутствие: пройденный узел устаёт, петля из двух
-            a[i] = 1.0                               # слов выдыхается сама (без оседания усталость не копилась —
-            self._adapt_nodes(a)                     # мерено: «и → дедлайны → и → …» 300 тактов подряд)
-        return keys[i], float(o[i])
+        return self.step_from(xi, str(key), lambda k: k.startswith("chunk:") == chunk, backward, adapt)
 
     def causal_completion(self, phases: np.ndarray, bar: float = 0.5) -> dict:
         """Complete the causal NEIGHBOURHOOD of a statement: predict its CAUSE (backward along learned

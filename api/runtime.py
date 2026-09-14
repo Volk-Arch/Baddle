@@ -85,7 +85,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._voice_unfamiliarity: float = 0.0
         self._last_voice_identity: dict | None = None
         from process.hearing import LearnedHearing
-        self._hearing = LearnedHearing()                  # ухо есть с рождения: текст читается им, рот учит его
+        self._hearing = LearnedHearing(succession=self._word_after)   # ухо есть с рождения: текст читается им, рот учит его
         self._speaking_until: float = 0.0
         self._own_voice_sig = None
         self._own_voice_n: float = 0.0
@@ -348,6 +348,12 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         from process.chat import execute
         return execute(self, text, session_id=session_id, prev_session_indices=prev_session_indices,
                        history_override=history_override)
+
+    def _word_after(self, word: str) -> tuple:
+        """ЧТО ОБЫЧНО СЛЕДУЕТ ЗА СЛОВОМ — ухо спрашивает общее ядро (`next_of`, тот же закон, что у мысли), а не второй
+        словарь в себе (09-15). → (слово | None, уверенность ∈ [0, 1])."""
+        k, c = self.substrate.belief_core.next_of(f"слово:{word}", adapt=False)
+        return (k[len("слово:"):] if k is not None and k.startswith("слово:") else None), float(min(1.0, max(0.0, c)))
 
     def _think_step(self, bc) -> list:
         """Один шаг мысли — один закон на двух ярусах (09-14, Игорь: «предложение кладётся как чанк, внутри него
