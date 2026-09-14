@@ -3,21 +3,17 @@
 A heard sound is a hippocampal EPISODE — a cochlear trace bound to «how I felt
 when I heard it», recalled and recognised by its envelope-weighted resemblance.
 
-Why an audio-specific organ and not the cortical resonator: the cortex is a
-SHARED workspace — audio, body rhythm, time and RAG all drive its one field, so a
-specific sound drowns in the global coherence (a trained sound and a novel one
-read the same; measured in scripts/sound_memory_probe.py). Discrete, felt-bound
-sound episodes are hippocampal — `phase_memory` — not cortical.
+Why an audio-specific organ and not one shared field: a shared workspace carries audio, body
+rhythm and time at once, so a specific sound drowns in its global coherence (a trained sound and
+a novel one read the same; measured in scripts/sound_memory_probe.py). Discrete, felt-bound sound
+episodes are hippocampal — `phase_memory`.
 
 THE FLOW — read top to bottom:
 
   hear(waveform, streaming):
-     perceive   feed the cortical phonemic slot          → the substrate hears it
      segment    (streaming) VAD accretes one sound event  → a ~100 ms frame isn't a memory
      remember   store the cochlear trace + felt binding   → a hippocampal episode
      recognise  resemble a past sound? → «familiar» + re-awaken its felt (conditioning)
-
-  (consolidation = REM phonemic replay, core/wave_replay.replay_phonemic)
 
 ONE metric (`adapters.phase_cochlear.sound_resemblance`), ONE store (`phase_memory`
 audio snaps), ONE scan (`_resembling`). `Runtime.feed_audio` is a thin delegate here.
@@ -57,16 +53,14 @@ class SoundMemory:
 
     # ── the one entry: the substrate hears a sound ───────────────────────
     def hear(self, waveform, streaming: bool = False, react: bool = True) -> bool:
-        """Perceive a sound and remember it — directly for a clip, or once-segmented
-        for the live mic stream. Returns True iff a sound event was stored.
+        """Remember a heard sound — directly for a clip, or once-segmented for the live
+        mic stream. Returns True iff a sound event was stored.
 
-        `react=False` (baddle's OWN voice) — still PERCEIVE it (the cochlea hears
-        itself, like the brain hears its inner voice) but don't remember it as an
-        external episode or read its speaker identity. «это я»."""
+        `react=False` (baddle's OWN voice) — don't remember it as an external episode
+        and don't read its speaker identity. «это я»."""
         wf = np.asarray(waveform, dtype=float)
-        self.perceive(wf)                     # always: the substrate hears it
         if not react:
-            return False                      # heard, but my own voice — no episode
+            return False                      # my own voice — no episode
         if streaming:
             wf = self._segment(wf)            # VAD — None until an event completes
             if wf is None:
@@ -74,17 +68,6 @@ class SoundMemory:
         return self._remember(wf)
 
     # ── stages of hear() ─────────────────────────────────────────────────
-    def perceive(self, wf) -> None:
-        """Encode the sound into the cortical phonemic slot — the substrate hears it
-        (text and voice share this one slot / adapter)."""
-        adapter = self.rt._cortical_audio_adapter
-        try:
-            phases = adapter.encode(wf)
-        except Exception:
-            phases = adapter.encode_silent()
-        start, end = self.rt.CORTICAL_PHONEMIC_SLOTS
-        self.rt._set_cortical_input_slot(start, end, phases=phases)
-
     def _segment(self, wf) -> "np.ndarray | None":
         """Stream VAD: accrete frames while a sound sounds, return the whole event on
         its offset (sustained silence), else None. The onset bar is substrate-relative
@@ -113,7 +96,7 @@ class SoundMemory:
     def _remember(self, wf) -> bool:
         """Recognise FIRST (read before write → no self-match), then store. A
         near-identical repeat reinforces the matched memory instead of duplicating."""
-        sig = sound_signature(self.rt._cortical_audio_adapter, wf)
+        sig = sound_signature(self.rt._cochlear_adapter, wf)
         if sig is None:                           # silent — no memory
             return False
         # Whose voice? — a whole heard event also feeds the speaker-identity channel

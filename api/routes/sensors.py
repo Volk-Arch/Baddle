@@ -132,7 +132,7 @@ def api_voice_listen():
         try:
             x = _np.asarray(wf, dtype=float).reshape(-1)
             sr = int(data.get("sr", 22050))
-            cochlea_sr = int(rt._cortical_audio_adapter.sr)
+            cochlea_sr = int(rt._cochlear_adapter.sr)
             if sr != cochlea_sr and x.size > 1:    # ONE resample, at the door: the voice organ, the ear
                 from scipy.signal import resample  # and its teacher all live at the cochlea's rate
                 x = resample(x, int(round(x.size * cochlea_sr / sr)))
@@ -390,15 +390,8 @@ def api_sim_drive_state():
     if run is None:
         return jsonify({"ok": True, "running": False})
     st = run.state()
-    # SENSORY RELAY live readout — wake (circadian ∨ arousal tone) and whether the eye is mid-scan.
-    # ⊗ 09-09: зрительного слота в коре нет, значит нет и его точности — зрение входит осевшим.
-    try:
-        st["relay"] = {
-            "wake": round(float(rt._relay_wake), 3),
-            "saccading": bool(getattr(rt, "_saccading", False)),
-        }
-    except Exception:
-        swallowed()
+    # ⊗ 09-15: сюда клался живой отсчёт РЕЛЕ (бодрствование ⊕ идёт ли скан) — реле глушило сенсорный
+    #   привод коры, а коры нет; ни одна строка вьюера его не читала.
     return jsonify({"ok": True, **st})
 
 

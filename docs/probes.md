@@ -8,7 +8,7 @@
 > **мёртвые ссылки** — читает имя, которого в дереве нет.
 
 
-**119** скриптов · с баром **63** · ездовых **2**, из них на даровой глубине **0** · с мёртвой ссылкой **1**
+**120** скриптов · с баром **64** · ездовых **2**, из них на даровой глубине **0** · с мёртвой ссылкой **1**
 
 
 | прибор | вопрос | бар | глубина | мёртвые ссылки |
@@ -44,7 +44,6 @@
 | `defaulted_probe` | defaulted — ГДЕ В ТИКЕ ВОЗВРАЩАЕТСЯ УМОЛЧАНИЕ ВМЕСТО ВЕЛИЧИНЫ. Один прибор на весь класс. | ✔ | — | — |
 | `dialogue_regression` | the self-knowledge dialogue as a standing regression. | — | — | — |
 | `drive_capture_check` | is the driven capture actually what it claims to be? | ✔ | — | — |
-| `engine_sound_probe` | Verify the engine-sound feedback loop is BIOLOGICALLY QUIET (Igor 2026-07-12: build it, but | ✔ | — | — |
 | `episode_bind_probe` | §4 of the vision pipeline: does (place ⊕ object) become an EPISODE that | ✔ | — | — |
 | `eps_axis_probe` | ОДНА ЛИ ОСЬ У ДВУХ ПОЛЕЙ ДОМА — замер на настоящем вопросе узнавания. | — | — | — |
 | `eye_probe` | СУДЬЯ НОВОГО ГЛАЗА — на его собственном этаже и за секунды. | — | — | — |
@@ -52,7 +51,7 @@
 | `field_carry_probe` | ПЕРЕЖИВАЕТ ЛИ СТОЯЧЕЕ ПОЛЕ САККАДУ, И ГДЕ ИМЕННО ОНО ТЕРЯЕТ. | — | — | — |
 | `field_relax_probe` | field_relax — ПОЛЕ, КОТОРОЕ РЕЛАКСИРУЕТ, ПРОТИВ ПОЛЯ, КОТОРОЕ ДЕТЕКТИРУЕТ. | — | — | — |
 | `field_render_probe` | ЧТО ВИДИТ ПРОЕКТ: стоячее поле `InnerEye.V` нарисовано обратно в картинку. | ✔ | — | — |
-| `focus_coherence_bug_probe` | focus/dissonance moved onto the CORTICAL field, substrate-relative. | ✔ | — | — |
+| `focus_coherence_bug_probe` | focus/dissonance on the BELIEF field's own collectedness. | ✔ | — | — |
 | `forward_speed_probe` | the EYE carries forward speed, not the throttle. | ✔ | — | — |
 | `free_run_probe` | let the substrate live unattended, and look for DEGRADATION. | ✔ | — | — |
 | `gift_depth_probe` | gift_depth — КТО ЕЩЁ КОРМИТ ОРГАН ДАРОВОЙ ГЛУБИНОЙ. Гейт, а не отчёт. | ✔ | — | — |
@@ -74,6 +73,7 @@
 | `phonemic_sequence_probe` | Phonemic-channel sequence probe — what can the shared word-form path tell apart? | ✔ | — | — |
 | `place_abstraction_probe` | is a place a DRIFTING ABSTRACTION of objects, identified by its accumulated | — | — | — |
 | `place_address_probe` | a place gets an ADDRESS in the shared field: superpose of what stands in it. | ✔ | — | — |
+| `place_album_render` | КУДА СМОТРЕЛ И ЧТО ЗАПОМНИЛ: картинка, не гейт (Игорь 09-15). | — | — | — |
 | `place_completion_probe` | is a place ONE allocentric frame completed across visits, and what carries | — | — | — |
 | `place_composite_probe` | is a place its COMPOSITE? layout ⊕ distinctive corner, each part carrying. | ✔ | — | — |
 | `place_corner_probe` | a place is anchored on its distinctive CORNER, not on the average of the scene. | ✔ | — | — |
@@ -100,7 +100,7 @@
 | `self_ingest` | скормить субстрату его СОБСТВЕННУЮ физику (docs/*.md) как | — | — | — |
 | `shape_census` | СКОЛЬКО СТРОК КОДА ЛЕЖИТ НА КАЖДОМ ЭТАЖЕ ЗРИТЕЛЬНОГО ТРАКТА. | — | — | — |
 | `shared_member_probe` | can ONE member live in TWO chunks (Igor 07-24: «лес может входить в | ✔ | — | — |
-| `sound_memory_probe` | Sound memory probe — Q1 store + recognition of a returning sound (+ Q10 consolidation). | ✔ | — | — |
+| `sound_memory_probe` | Sound memory probe — Q1 store + recognition of a returning sound. | ✔ | — | — |
 | `source_pair_probe` | ⑩ ГЛАЗ НЕ РАЗЛИЧАЕТ ИСТОЧНИК: пара приходит от каждого из трёх. | — | — | — |
 | `spatial_probe` | is spatial cognition the SAME wave, or does it need a separate geometry? | ✔ | — | — |
 | `stage_clock_probe` | stage_clock — ЦЕНА ПО СТУПЕНЯМ ТОЛСТОГО ТИКА И МЕСТО, ГДЕ ОБСЛУЖИВАЕТСЯ РУЛЬ. | ✔ | — | — |
@@ -117,14 +117,15 @@
 | `tsp_wave_probe` | — без докстринга — | — | — | — |
 | `twice_probe` | twice — ЧТО В ТРАКТЕ СЧИТАЕТСЯ ДВАЖДЫ. Одинаковый расчёт в двух местах есть ДВЕ ПРАВДЫ. | — | — | — |
 | `twin_probe` | ФУНКЦИИ-БЛИЗНЕЦЫ ПО ВСЕМУ ДЕРЕВУ — кто делает то же, что уже делает кто-то другой. | ✔ | — | — |
-| `two_focuses_probe` | there are TWO wave focuses, and the cognitive routing may read the WRONG one | — | — | — |
 | `value_census` | СКОЛЬКО ВЕЛИЧИН ТРАКТ СЧИТАЕТ И КТО ИХ ЧИТАЕТ. | — | — | — |
 | `verify_agency` | does the thread-aware agency refinement hold DA on coherent | — | — | — |
 | `vestibular_heading_probe` | does the IMU give a cleaner heading than STEER on CURVES? | ✔ | — | — |
 | `vestibular_probe` | СУДЬЯ ВЕСТИБУЛЯРНОГО ВХОДА — несёт ли он ЖИВУЮ величину, которой в поле ещё нет. | — | — | — |
 | `vision_loop_probe` | ДОХОДИТ ЛИ УВИДЕННАЯ ВЕЩЬ ДО ПОЛЯ МЫШЛЕНИЯ, И ЧЕМ ИМЕННО. | ✔ | — | — |
+| `vision_memory_probe` | ЗРЕНИЕ ПОМНИТ: круг 1 записи → связка → ночь → загрузка → круг 2 той же записи. | ✔ | — | — |
 | `vision_pose_probe` | is POSE an invertible, TRANSFERABLE phase transform the substrate | ✔ | — | — |
 | `voice_prosody_probe` | Voice-prosody probe — the substrate's voice carries its STATE. | ✔ | — | — |
+| `void_probe` | «смотришь в пустоту — мыслишь без зрения» (Игорь 09-15, роадмап 40). | ✔ | — | — |
 | `warmup_to_llm_probe` | does warming the WAVE change the LLM's grounding? | — | — | — |
 | `wave_graph_probe` | CAN a graph live on the waves? Phase (oscillatory) associative memory: nodes = | ✔ | — | — |
 | `whole_view_probe` | ③ ЦЕЛЫЙ ВИД В СЦЕНЕ: садится ли прибытие в центр вещи, и узнаёт ли тракт вещь | — | — | — |

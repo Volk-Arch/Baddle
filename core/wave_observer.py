@@ -42,9 +42,9 @@ class WaveObserver:
     - focus: coherence HOLDS a substrate-relative amount above its own recent mean for N ticks
     - recall: current phase pattern matches past snapshot (min_age gate)
 
-    focus/dissonance run over `coherence_phases` (the cortical field — «has a thought settled»),
-    substrate-RELATIVE to that field's own recent baseline (mean ± kσ), never a magic floor — see
-    observe().
+    focus/dissonance run over `coherence` (the belief field's own collectedness — «has a thought
+    settled»), substrate-RELATIVE to that field's own recent baseline (mean ± kσ), never a magic
+    floor — see observe().
     """
 
     def __init__(
@@ -76,27 +76,26 @@ class WaveObserver:
         ts: float,
         ctx: dict | None = None,
         ach: float | None = None,
-        coherence_phases: np.ndarray | None = None,
+        coherence: float | None = None,
     ) -> list[WaveEvent]:
         """Compute coherence; emit events on threshold crossings + memory match.
 
         `phases` is the FULL signature (body + timewaves) — used for the time-addressed
-        recall + snapshot (the slow clocks ARE the address). `coherence_phases`, when given, is
-        what focus/dissonance coherence is computed over: the CORTICAL field (the 64-unit semantic
-        resonator — «has a thought settled»). Two reasons it's separate: (1) body+timewaves is a
-        noisy physiological rhythm (different-period clocks, always scattered) — the wrong wave for
-        a COGNITIVE focus, and it buried focus live (0/150); (2) the cortical field is steadier
-        (probe two_focuses) and IS the «thought» signal. Falls back to `phases` when not given
-        (isolated tests)."""
-        coh = kuramoto_order_parameter(
-            phases if coherence_phases is None else coherence_phases)
+        recall + snapshot (the slow clocks ARE the address). `coherence`, when given, is the
+        SCALAR focus/dissonance runs over: how collected what the belief field holds is
+        (`BeliefCore.coherence` — «has a thought settled»). It is separate because
+        body+timewaves is a noisy physiological rhythm (different-period clocks, always
+        scattered) — the wrong wave for a COGNITIVE focus, and it buried focus live (0/150).
+        Falls back to the Kuramoto order parameter of `phases` when not given (isolated tests)."""
+        coh = (kuramoto_order_parameter(phases) if coherence is None
+               else float(coherence))
         events: list[WaveEvent] = []
 
         # Focus / dissonance are SUBSTRATE-RELATIVE — a peak / collapse of coherence vs the
         # substrate's OWN recent baseline (mean ± kσ over the window), not a magic floor. The
-        # cortical field sits at its own operating point (mean ≈ 0.55, never near an absolute
-        # 0.85); what marks a thought SETTLING (focus) or DISSOLVING (dissonance) is coherence
-        # standing out from THAT baseline. Per memory `substrate_relative_threshold`.
+        # field sits at its own operating point (never near an absolute 0.85); what marks a
+        # thought SETTLING (focus) or DISSOLVING (dissonance) is coherence standing out from
+        # THAT baseline. Per memory `substrate_relative_threshold`.
         if len(self._coh_history) >= self.window_size:
             arr = np.asarray(self._coh_history[-2 * self.window_size:], dtype=float)
             m = float(arr.mean())

@@ -21,7 +21,7 @@ function renderState(s) {
     nameEl.className = 'strip-state-name chip-named state-' + named;
   }
   const focusEl = document.getElementById('focus-chip');
-  if (focusEl) { focusEl.textContent = s.cortical && s.cortical.moving ? 'мысль движется' : 'слушаю'; focusEl.removeAttribute('hidden'); }
+  if (focusEl) { focusEl.textContent = s.belief_core && s.belief_core.moving ? 'мысль движется' : 'слушаю'; focusEl.removeAttribute('hidden'); }
   const bio = s.bio || {};
   if (typeof bio.breath_hz === 'number') _set('bp-br', `${(bio.breath_hz * 60).toFixed(0)} /мин`);
   if (typeof bio.hr_hz === 'number') _set('bp-hr', `${(bio.hr_hz * 60).toFixed(0)} уд`);

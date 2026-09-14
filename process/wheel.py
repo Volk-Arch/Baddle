@@ -170,9 +170,6 @@ class Wheel:
                 if "steer" in depth_law and self.rt._video_stream is not None:    # пара «применённый руль → поворот»
                     self.rt._cerebellum.learn_turn(float(depth_law["steer"]), float(self.rt._video_stream.body.v),
                                                    float(depth_law["yaw_rate"]), float(dt), bool(crashed))
-                self.rt._feel_gravity(pitch=float(depth_law["seat_pitch"]), roll=float(depth_law["roll"]),
-                                      g_lon=float(depth_law["g_lon"]), g_lat=float(depth_law["g_lat"]),
-                                      yaw_rate=float(depth_law["yaw_rate"]), fov_deg=float(depth_law["fov_deg"]))
             # ⊙⊙ ПОЛОТНО ПОД КОЛЁСАМИ — УРОВЕНЬ, и живёт он тут, а не в маске ударов. Съезд и возврат
             # суть ДВА ПЕРЕХОДА одного уровня; наказание за состояние их не различает вовсе — оно
             # бьёт одинаково и на первом кадре в траве, и на трёхсотом, и потому не говорит, какое
@@ -246,33 +243,16 @@ class Wheel:
                              round(float(body.v), 2), round(float(v_max), 2))       # прибор судьи: что видел руль
         return steer, throttle
 
-    def _habit(self) -> "tuple[float, float] | None":
-        """ПРИВЫЧКА РУЛЯ ИЗ КОРЫ (40 · 6; Игорь 09-15: «автопилотом обучить субстрат — он будет видеть, как рулить»): кора
-        сцепляет слот веры (место ⊕ что держится) ⊕ вестибуляр ⊕ тело с ПРИМЕНЁННЫМ актом (руки водителя под автопилотом,
-        своя команда при своём руле); достройка моторного слота по присутствующим слотам — «здесь крутили так». Засчитывается,
-        когда уверенность достройки выступает над своей историей; зажим `Z` её глушит (4-й критерий)."""
-        import numpy as _np
-        from adapters.phase_motor import MOTOR_CHANNELS
-        cr = self.rt.substrate.cortical_resonator
-        s, e = self.rt.CORTICAL_MOTOR_SLOTS
-        ph, conf = cr.complete(s, e)
-        si, ti = MOTOR_CHANNELS.index("steer"), MOTOR_CHANNELS.index("throttle")
-        if not cr.completion_bar("motor", float(min(conf[si], conf[ti]))):
-            return None
-        return float(_np.clip(float(ph[si]) / _np.pi - 1.0, -1.0, 1.0)), float(_np.clip(float(ph[ti]) / _np.pi - 1.0, -1.0, 1.0))
-
     def _motor_emit(self, trace, dt) -> None:
-        """РУЛЬ — ТЕЛО ДОГОНЯЕТ ПОЛЕ (`_pursuit`: знакомый путь впереди), без пути — ПРИВЫЧКА КОРЫ (`_habit`: как здесь
-        крутили), без привычки — блуждание Орнштейна-Уленбека (разведка), энергия правит лишь его размахом. В моторный слот
-        коры ложится ПРИМЕНЁННЫЙ акт (`_applied_act`, чем вели машину этот тик — под автопилотом это руки водителя, и
-        кора учится у него), а не выданная команда; своя команда ждёт исхода (`_pending_motor_entry` → felt agency)."""
+        """РУЛЬ — ТЕЛО ДОГОНЯЕТ ПОЛЕ (`_pursuit`: знакомый путь впереди), без пути — блуждание
+        Орнштейна-Уленбека (разведка), энергия правит лишь его размахом. Чувствуется ПРИМЕНЁННЫЙ акт
+        (`_applied_act`, чем вели машину этот тик — под автопилотом это руки водителя), а не выданная
+        команда; своя команда ждёт исхода (`_pending_motor_entry` → felt agency).
+        ⊗ 09-15: между путём и блужданием стояла ПРИВЫЧКА КОРЫ (`_habit`, достройка моторного слота
+          второй верой) — судьи у неё не было ни одного, и она ушла вместе с корой."""
         import numpy as _np
         vs = self.rt._video_stream
         act = self._pursuit(vs.body if vs is not None else None)
-        if act is None:
-            act = self._habit()
-            if act is not None:
-                self._pursuit_why = "habit"
         if act is not None:
             steer, throttle = act
             self._motor_steer, self._motor_throttle = steer, throttle     # блуждание продолжится с места, где руль отпустили

@@ -9,10 +9,10 @@
   БИЕНИЕ     несёт ли `arg(z_L·conj(z_R))` бит о дальности — и ГДЕ он живёт. Глаз не выносит
              вердикта «далеко/близко» и не спорит с плоскостью земли: он отдаёт МОДУ, а «пол»
              субстрат обязан вывести сам из всего входа сразу (для того ему и заведён
-             вестибулярный слот, `adapters/vestibular`). Вопрос поэтому не «кто победит», а «есть
+             вестибулярный вход, `adapters/vestibular`). Вопрос поэтому не «кто победит», а «есть
              ли в биении то, чего в остальном входе нет», и ответ разный в двух местах кадра.
 
-Соперники личности: нынешний вход в кору `phase_visual.encode` (24 числа, среднее по кадру) и его
+Соперники личности: прежний вход в поле `phase_visual.encode` (24 числа, среднее по кадру) и его
 локальная форма `encode_local` (сетка). Варианты самого глаза (несущая · энергия · без вырожденного
 центра) сравниваются здесь же — орган уедет с ОДНИМ, выключателя у него не будет.
 
@@ -317,9 +317,7 @@ def wired(n_read: int = 2) -> dict:
             r = rt.feed_image(im, features=feats(im))
             hit += int((r or {}).get("thing") == key_of[c])       # судится ЯМА: орган звука букв не различает
             tot += 1
-    st, en = rt.CORTICAL_MOTOR_SLOTS
-    return {"read": hit / max(1, tot), "n": tot,
-            "motor_slot": (st, en), "motor_acts": dict(getattr(rt, "_motor_acts", {}))}
+    return {"read": hit / max(1, tot), "n": tot, "motor_acts": dict(rt._motor_acts)}
 
 
 def wired_stereo(n: int = 6) -> dict:
@@ -340,7 +338,7 @@ def wired_stereo(n: int = 6) -> dict:
             verges.append(float(f.get("verge") or 0.0))
             d = f.get("depth_px")
             depths.append(float("nan") if d is None else float(d))
-        felt.append(float((getattr(rt, "_motor_acts", {}) or {}).get("verge", 0.0)))
+        felt.append(float(rt._motor_acts["verge"]))
     a, d = np.asarray(verges), np.asarray(depths)
     return {"фиксаций": int(a.size),
             "сведение ненулевое": float((np.abs(a) > 1e-9).mean()),

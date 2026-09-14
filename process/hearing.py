@@ -73,7 +73,7 @@ class LearnedHearing:
         self._trajectories: dict = {}                # word → list[[(T,ch) movement frames, weight]] — every saying, weighted
         self._n: dict = {}                           # word → exposures (the maturity gate)
         self._codes: dict = {}                       # word → its code in my OWN voice: the saying's MOVEMENT at K frames
-        self._sounds: dict = {}                      # word → its static timbre (24 phases) — what the cortex hears
+        self._sounds: dict = {}                      # word → its static timbre (24 phases); ⊗ 09-15: слушателя нет — ждёт потребителя
         self._read_words = 0                         # слов прочитано за жизнь ⊕ из них незнакомых — типичная новизна
         self._read_new = 0                           #   входа (Вундт: оптимум новизны есть своя история, не ручка)
         self._voice_sigs: dict = {}                  # speaker → [accumulated LTAS, n] — talker-norm; WHO is an
@@ -264,8 +264,9 @@ class LearnedHearing:
         return self._codes.get(w)
 
     def sound(self, word: str):
-        """Как слово звучит для коры — фазы каналов улитки по среднему кадру, тем же законом,
-        что `CochlearPhaseAdapter.encode` (лог-огибающая → z по банку → tanh → фаза)."""
+        """КАК СЛОВО ЗВУЧИТ СТАТИКОЙ — фазы каналов улитки по среднему кадру, тем же законом,
+        что `CochlearPhaseAdapter.encode` (лог-огибающая → z по банку → tanh → фаза).
+        ⊗ 09-15: это читала кора своим фонемным слотом; с ней потребитель ушёл, осталась проба."""
         w = str(word or "").strip().lower()
         if w and w not in self._codes:
             self._learn_from_mouth([w])

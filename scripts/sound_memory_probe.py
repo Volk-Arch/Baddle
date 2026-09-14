@@ -1,4 +1,4 @@
-"""Sound memory probe — Q1 store + recognition of a returning sound (+ Q10 consolidation).
+"""Sound memory probe — Q1 store + recognition of a returning sound.
 
 Run from repo root:  python scripts/sound_memory_probe.py
 
@@ -13,6 +13,9 @@ Honest scope (measured here): cochlear memory discriminates TIMBRE / spectral
 fingerprint (whistle vs hum vs noise), not phonemes — whole-signal cochlear
 averaging makes all speech look alike. That is the «how it sounded» pathway,
 distinct from the semantic «what word» (64-d) path.
+
+⊗ 09-15: Q10 «фонемный реплей коры» здесь судился третьим разделом — консолидация звука ночью
+шла через слот коры; кора снесена, и вместе с ней `wave_replay.replay_phonemic`.
 """
 from __future__ import annotations
 
@@ -28,7 +31,6 @@ except Exception:
 
 import numpy as np
 
-from adapters.phase_cochlear import PHONEMIC_DIM  # noqa: E402
 
 
 def _ok(cond: bool) -> str:
@@ -69,53 +71,6 @@ def main() -> None:
     after = len(rt.substrate.phase_memory._snapshots)
     print(f"   feed silence → stored_memory={res['stored_memory']}, "
           f"snaps {before}→{after}  {_ok(not res['stored_memory'] and after == before)}")
-
-    print("\n=== 3. Q10 — phonemic replay consolidates the acoustic pattern ===")
-    from core.wave_replay import replay_phonemic
-    cort = rt.substrate.cortical_resonator
-    w_before = cort.W_in.copy()
-    res = replay_phonemic(
-        cort, rt.substrate.phase_memory, phonemic_slots=(0, PHONEMIC_DIM),
-        n_replays=4, replay_ticks=20, rng=np.random.default_rng(0),
-    )
-    d_w = float(np.abs(cort.W_in - w_before).mean())
-    _hit = set(res["snapshot_ts"])
-    counts = [int(s.ts in _hit) for s in audio_snaps]
-    print(f"   phonemic replays ran:          {res['phonemic_replays']}  "
-          f"{_ok(res['phonemic_replays'] > 0)}")
-    print(f"   cortical W_in changed (STDP):  mean|ΔW|={d_w:.2e}  {_ok(d_w > 0)}")
-    print(f"   replayed snaps marked:         {counts}  "
-          f"{_ok(sum(c > 0 for c in counts) >= res['phonemic_replays'])}")
-    empty = replay_phonemic(cort, type(rt.substrate.phase_memory)(),
-                            phonemic_slots=(0, PHONEMIC_DIM))
-    print(f"   no audio stored → no-op:       {empty['phonemic_replays']}  "
-          f"{_ok(empty['phonemic_replays'] == 0)}")
-
-    # ⊙ ГРАНИЦА ОРГАНА, ЗАКРЕПЛЁННАЯ ЗАМЕРОМ (08-11). Отбор идёт по `source == "audio"`, а НЕ по
-    # наличию `cochlear_phases` ⇒ прочитанное и сказанное сюда не попадают, даже когда у них есть
-    # «как это звучит» (у книги оно появилось 08-11). Это НЕ дефект: реплей закрепляет
-    # АКУСТИЧЕСКИЙ паттерн, у которого другого носителя нет, а у текста носитель — семантические
-    # фазы; переигрывать синтезированное из IPA псевдо-аудио значило бы закреплять синтетику.
-    # ⚠ Строка держит границу от размывания: расширить фильтр на `kind == "sentence"` — соблазн.
-    # ⚠ ПОДСУДИМОГО ЗАВОДИМ САМИ: без текстового снимка со звуком гейт напечатал бы «0 из 0» —
-    # пустой тракт читается как здоровье. Кладём ровно то, что делает `ingest_book` после 08-11.
-    _coch = rt.hearing.sound("звуком")
-    rt.substrate.phase_memory.add(
-        np.asarray(rt.substrate.phase_memory._snapshots[0].phases, dtype=float),
-        ts=float(rt.loop.ts) + 1.0, merge=False,
-        context={"text": "проверочная фраза со звуком", "source": "probe:text",
-                 "kind": "sentence",
-                 "cochlear_phases": [float(p) for p in np.asarray(_coch, dtype=float)]},
-    )
-    _txt = [s for s in rt.substrate.phase_memory._snapshots
-            if (s.context or {}).get("kind") == "sentence"
-            and (s.context or {}).get("cochlear_phases")]
-    _w = cort.W_in.copy()
-    _res = replay_phonemic(cort, rt.substrate.phase_memory, phonemic_slots=(0, PHONEMIC_DIM),
-                           n_replays=8, replay_ticks=4, rng=np.random.default_rng(1))
-    _txt_replayed = sum(1 for s in _txt if s.ts in set(_res["snapshot_ts"]))
-    print(f"   текст со звуком НЕ реплеится:  {_txt_replayed} из {len(_txt)}  "
-          f"{_ok(_txt_replayed == 0)}   (реплей берёт source=audio, не kind=sentence)")
 
     print("\n=== 4. recognition — a near-repeat is recognised (strict gate) ===")
     def _n_fam():

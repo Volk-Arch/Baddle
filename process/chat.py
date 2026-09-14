@@ -102,9 +102,6 @@ def read_into_field(rt: "Runtime", text: str, source: str, charge: float = 0.0,
                         bc.plant_assoc(pa, pb, weight=wa, durable=(_key(a), _key(b)))
         bc.close_sentence([(_key(w), p) for w, p in phs])       # точка: предложение — чанк, «что за чем» от прошлого (41)
         code, _amp = bc.superpose([_key(w) for w, _ in phs])
-        snd = ear.sound(phs[-1][0])
-        if snd is not None:
-            rt._set_cortical_input_slot(*rt.CORTICAL_PHONEMIC_SLOTS, phases=snd)
         ev_val, ev_int = rt._evoked_affect(code)                  # чем это отозвалось в прожитом
         if ev_int > 0.0:
             rt.loop._pending_felt_valence = float(ev_val)
@@ -126,7 +123,6 @@ def read_into_field(rt: "Runtime", text: str, source: str, charge: float = 0.0,
     novelty = (n_new / n_words) if n_words else 0.0
     if n_words:
         appraisal = rt._appraise_and_apply(surprise, novelty, ear.novelty_optimum())
-        rt._relay_attend("phonemic", surprise)                    # реле: привычная речь адаптируется, сюрприз держит
         rt._last_input_surprise = {"surprise": round(surprise, 3), "novelty": round(novelty, 3),
                                    "words": int(n_words), "new_words": int(n_new), **appraisal,
                                    "ts": float(rt.loop.ts)}

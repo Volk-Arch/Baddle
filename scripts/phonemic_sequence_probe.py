@@ -57,7 +57,7 @@ def main() -> None:
         return np.asarray(text_to_audio(text), dtype=float)
 
     def slot_profile(text: str) -> np.ndarray:
-        """What the cortical slot actually receives — `encode()`'s z-scored
+        """What the cochlea actually hands on — `encode()`'s z-scored
         log-energy profile, recovered from its phase mapping (phases = (tanh(z)+1)·π
         → tanh(z) = phases/π − 1). The percept is the spectral PROFILE; comparing
         it by cosine measures the slot's information content directly."""
@@ -87,7 +87,7 @@ def main() -> None:
     anagrams = [("кот", "ток"), ("нос", "сон"), ("насос", "сосна"), ("марка", "рамка")]
     different = [("кот", "жижа"), ("нос", "щель"), ("насос", "вечер"), ("марка", "глубь")]
 
-    print("=== A. the cortical slot percept is a COARSE texture — no order, weak identity ===")
+    print("=== A. the cochlear percept is a COARSE texture — no order, weak identity ===")
     ana_w = [whole(a, b) for a, b in anagrams]
     dif_w = [whole(a, b) for a, b in different]
     # Order invisible: the cleanest anagram pair reads as the SAME percept.

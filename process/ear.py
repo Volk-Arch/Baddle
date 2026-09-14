@@ -59,13 +59,12 @@ class Ear:
         self, waveform: "np.ndarray",
         store_memory: bool = False, streaming: bool = False,
     ) -> dict:
-        """Audio path — the substrate HEARS a sound. Perception (the cochlear
-        phonemic cortical slot, shared with text) + presence; REMEMBERING it is the
-        sound-memory organ — this delegates to `self.rt.sound_memory`
+        """Audio path — the substrate HEARS a sound: presence ⊕ prosody ⊕ whose voice.
+        REMEMBERING it is the sound-memory organ — this delegates to `self.rt.sound_memory`
         (process/sound_memory.py), which holds the whole hear → remember → recognise
         flow. One place, one flow.
 
-        - default — perceive only (the mic feeding the cortex, nothing stored).
+        - default — presence and prosody only, nothing stored.
         - store_memory=True — a whole CLIP is one event; remember it (radio, probes).
         - streaming=True — the live mic's overlapping frames are segmented into
           events and remembered on each offset (/ws/audio). A frame is not a memory.
@@ -95,16 +94,13 @@ class Ear:
                     mark_voiced(rt, wf)          # accumulate turn audio for word decode
             except Exception:
                 swallowed()
-        # Cochlea ALWAYS perceives — hears itself AND others. But remembering the sound
-        # as an episode + reading the speaker identity is only for a real OTHER
-        # (`react=not is_self`): you don't store your own voice as an external sound or
-        # read it as a person. _hear_voice runs inside hear()'s _remember (react-gated).
+        # Remembering the sound as an episode + reading the speaker identity is only for a
+        # real OTHER (`react=not is_self`): you don't store your own voice as an external sound
+        # or read it as a person. _hear_voice runs inside hear()'s _remember (react-gated).
         stored = False
         try:
             if streaming or store_memory:
                 stored = rt.sound_memory.hear(wf, streaming=streaming, react=not is_self)
-            else:
-                rt.sound_memory.perceive(wf)     # perceive only — no memory
         except Exception:
             stored = False
         # Heard PROSODY → arousal (NOT valence): a real voice carries arousal in its
@@ -123,9 +119,7 @@ class Ear:
                     rt.loop._pending_felt_thaw = float(ach)
             except Exception:
                 swallowed()
-        start, end = rt.CORTICAL_PHONEMIC_SLOTS
-        return {"slot_start": start, "slot_end": end, "stored_memory": stored,
-                "is_self": bool(is_self)}
+        return {"stored_memory": stored, "is_self": bool(is_self)}
 
     # ── radio — a live sound source the substrate can feed itself ──────────────
     def tune_radio(self, source, loop: bool = True,
@@ -186,7 +180,7 @@ class Ear:
                 from core.voice_identity import is_voiced, voice_features, voice_proximity
                 w = _np.asarray(wf, dtype=float)
                 if is_voiced(w) and voice_proximity(
-                        own, voice_features(self.rt._cortical_audio_adapter, w)) > 0.94:
+                        own, voice_features(self.rt._cochlear_adapter, w)) > 0.94:
                     return True                  # near-identical to my own voice = echo
             except Exception:
                 swallowed()
@@ -202,7 +196,7 @@ class Ear:
             wf = _np.asarray(wf, dtype=float)
             if not is_voiced(wf):
                 return
-            feat = voice_features(self.rt._cortical_audio_adapter, wf)
+            feat = voice_features(self.rt._cochlear_adapter, wf)
             sig, n = update_signature(
                 self._own_voice_sig if self._own_voice_sig is not None else _np.array([]),
                 float(self._own_voice_n), feat)
@@ -234,7 +228,7 @@ class Ear:
             wf = _np.asarray(wf, dtype=float)
             if not is_voiced(wf):
                 return
-            feat = voice_features(rt._cortical_audio_adapter, wf)
+            feat = voice_features(rt._cochlear_adapter, wf)
             profs = self._identity_profiles
             # (Own voice never reaches here: feed_audio only calls _hear_voice for a
             # real OTHER — `react=not is_self` — so a self-echo is recognised as «это я»

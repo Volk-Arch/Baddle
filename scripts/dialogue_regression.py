@@ -115,7 +115,6 @@ def _build_runtime():
 def main() -> int:
     import time
     rt = _build_runtime()
-    rt._user_present_window_seconds = 600.0           # I'm here → baddle may ask back (Part 2)
     flags: list[tuple[str, str]] = []
     questions: list[tuple[str, str]] = []
     for i, q in enumerate(DIALOGUE):

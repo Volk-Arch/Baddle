@@ -107,7 +107,7 @@ class PhaseDynamics:
         (cos is even). Δ_ij = lr · (target_ij - K_ij). K drifts toward
         observed pattern: aligned pairs → positive coupling reinforced,
         anti-aligned pairs → negative coupling. Symmetric K — a current-time
-        Hebbian variant (the cortex carries the cross-time, Dale-signed STDP).
+        Hebbian variant (the belief field carries the directed, cross-time edge).
 
         Caller responsible for homeostatic clipping (np.clip к [-1, 1], zero
         diagonal) — the runtime tick and the night replay both do.

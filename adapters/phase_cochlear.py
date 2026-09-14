@@ -136,7 +136,7 @@ class CochlearPhaseAdapter:
 
         Why not Hilbert mean phase: on short signals (~300 ms) low-freq
         channels integrate too few carrier cycles for a meaningful circular
-        mean — they saturate near π regardless of input. Cortical input wants
+        mean — they saturate near π regardless of input. A field wants
         DISCRIMINATING phases, not the instantaneous phase of the analytic
         signal. encode_complex() retains the analytic form for callers that
         want envelope-weighted similarity metrics (measurement, retrieval).
@@ -316,7 +316,7 @@ def sound_signature(adapter, waveform: np.ndarray) -> "dict | None":
     """A heard sound's cochlear fingerprint — the ONE encoding the memory uses.
 
     Returns `{"phases", "complex", "frames", "n_frames"}` — the production phases
-    (`encode`, «how it sounded» / what Q10 replay feeds back to cortex), the
+    (`encode`, «how it sounded»), the
     whole-signal envelope·e^iφ, and the per-frame temporal signature — or None if
     the sound is silent. Arrays are numpy; the memory serialises them for storage.
     """

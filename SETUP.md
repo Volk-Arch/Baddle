@@ -89,7 +89,7 @@ baddle/
 ├── requirements.txt     # зависимости
 ├── api/                 # HTTP-слой: app.py + routes/ (чат, сенсоры, память) ⊕ Runtime
 ├── core/                # S1-субстрат: волна, химия, belief_core, phase_memory,
-│                        #   cortical_resonator, suppression_posterior, felt_sense…
+│                        #   suppression_posterior, felt_sense…
 ├── process/             # разговор, рот (llm_gateway), слух, ночь, миры (CARLA, запись)
 ├── memory/              # символьный неокортекс (graph.py)
 ├── adapters/            # глаз, стоячее поле, вещи и места, улитка, текст → фазы

@@ -62,9 +62,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._thought_trail: list = []                    # последние осевшие итоги
         self._settled_last_itog = None
         self._pe_last_ts: dict = {}                       # последняя ошибка предсказания по источнику
-        # присутствие собеседника — что чат и слух знают о том, кто рядом
-        self._last_user_activity_ts: float = 0.0
-        self._user_present_window_seconds: float = 90.0
+        self._last_user_activity_ts: float = 0.0          # когда собеседник был здесь в последний раз
         self._ignition_ts: float = -float("inf")
         # вход как речь (process/chat): сюрприз — причинная ошибка ядра, новизна — незнакомые слова
         self._last_input_surprise: dict | None = None
@@ -90,8 +88,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self.converge_cooldown_seconds: float = 120.0
         self.converge_K_gain: float = 0.11
         # петля разговора: субстрат предсказывает ответ, ответ его удивляет
-        import numpy as _np
-        self._last_response_phases: "_np.ndarray | None" = None
+        self._last_response_phases: "np.ndarray | None" = None
         self._last_chain_snap_refs: list = []
         self.dialog_rpe_5ht_gain: float = 0.05
         self.dialog_rpe_ltp_gain: float = 0.1
@@ -106,43 +103,22 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._active_sessions: dict[str, list[int]] = {}
         self._tick_history: deque[dict] = deque(maxlen=200)
         self._voice_thread = None
-        # осевшая мысль — движение резонатора над покоем (`_detect_settling`)
-        self._coupling_smooth: "float | None" = None
-        self._coupling_baseline: "float | None" = None
-        self._coupling_spread: float = 0.0
-        self._coupling_armed: bool = False
+        # осевшая мысль — собранность держимого над своей же базой (`_detect_settling`)
+        self._thought_rate: float = 0.0
+        self._thought_armed: bool = False
+        self._coh_smooth: "float | None" = None
+        self._coh_baseline: "float | None" = None
+        self._coh_spread: float = 0.0
         self._settle_cooldown: int = 0
         self._frame_memorable: bool = False               # событие мира на этом кадре (`_world_step`)
         self._video_stream = None                         # живой поток кадров — рождается первым кадром (`_stream`)
-        # кора: одно поле для слуха, смысла, тела, веры, акта и вестибуляра
-        self._cortical_channels: _np.ndarray = _np.zeros(self.substrate.cortical_resonator.n_channels)
-        self._cortical_gain: _np.ndarray = _np.ones(self.substrate.cortical_resonator.n_channels)
-        import os as _os
-        self.substrate.cortical_resonator.clamped = _os.environ.get("BADDLE_CORTEX_CLAMP", "") == "1"   # судья 40: зажим
-        self._channel_precision: _np.ndarray = _np.ones(self.substrate.cortical_resonator.n_channels)
-        self._relay_wake: float = 1.0
-        self._relay_attention: dict = {"phonemic": 1.0}     # реле речи: до первого слова ничего не адаптировано
-        self._relay_pe_max: dict = {}
-        from adapters.phase_cochlear import PHONEMIC_DIM
-        from adapters.phase_belief import BELIEF_DIM
-        from adapters.eye import SHARP_CAM
-        from adapters.vestibular import VESTIBULAR_DIM
-        from adapters.phase_motor import MotorPhaseAdapter, MOTOR_DIM, MOTOR_CHANNELS
-        self._cortical_audio_adapter = self._hearing._adapter           # одна улитка: ухо, кора, голос
-        self._motor_acts: dict = {c: 0.0 for c in MOTOR_CHANNELS}        # акты есть с рождения — все в покое
+        self._cochlear_adapter = self._hearing._adapter    # одна улитка: ухо и голос
+        # СВОЙ АКТ — по имени степени свободы (`_feel_act`); читают вестибуляр взгляда и пробы
+        self._motor_acts: dict = {"steer": 0.0, "throttle": 0.0, "gaze": 0.0, "gaze_y": 0.0, "verge": 0.0}
         # удержание взгляда потока (`saccade.hold_gaze`): клетка · сколько тактов держится · свой максимум · направление
         self._gaze_hold: dict = {"cell": None, "n": 0.0, "max": 0.0, "dir": None, "land": None, "well": None, "extent": 0.0}
-        self._cortical_motor_adapter = MotorPhaseAdapter()
-        _bel_end = PHONEMIC_DIM + 3 + BELIEF_DIM
-        self.CORTICAL_PHONEMIC_SLOTS = (0, PHONEMIC_DIM)                # как звучит (ухо, рот-внутри, свой мотор)
-        self.CORTICAL_BODY_SLOTS = (PHONEMIC_DIM, PHONEMIC_DIM + 3)
-        self.CORTICAL_BELIEF_SLOTS = (PHONEMIC_DIM + 3, _bel_end)       # что держит поле — и есть смысл
-        self.CORTICAL_MOTOR_SLOTS = (_bel_end, _bel_end + MOTOR_DIM)
-        _mot_end = _bel_end + MOTOR_DIM
-        self.CORTICAL_VESTIBULAR_SLOTS = (_mot_end, _mot_end + VESTIBULAR_DIM)
-        # ⊙ ОРГАНЫ ЗРЕНИЯ И ТЕЛА — здесь: слоты коры и моторные акты объявлены выше, и им есть на что сесть
+        # ⊙ ОРГАНЫ ЗРЕНИЯ И ТЕЛА — здесь: моторные акты объявлены выше, и им есть на что сесть
         self._birth_organs()
-        self._feel_gravity(fov_deg=SHARP_CAM[1])            # родился стоя, прямо и без тяги — объявлено, не подставлено
         from process.sound_memory import SoundMemory
         self.sound_memory = SoundMemory(self)
         self._cone_seen = deque(maxlen=2048)
@@ -167,9 +143,8 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
     # ── такт ──────────────────────────────────────────────────────────────────────────
 
     def tick(self, n: int = 1) -> None:
-        """Один такт: часы мира → кора (время ⊕ тело ⊕ вера в одном поле, реле сна и готовности) →
-        субстрат (`MainLoop`) → кора на тело при затянувшейся рассогласованности → события волны →
-        хеббовское → ночь → слух."""
+        """Один такт: часы мира → ход мысли по полю веры → субстрат (`MainLoop`) → стяжка связи на тело
+        при затянувшейся рассогласованности → события волны → хеббовское → ночь → слух."""
         import numpy as _np
         for _ in range(n):
             self.substrate.timewaves.resync_to_wall_clock()
@@ -181,44 +156,18 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
                 swallowed()
             from process.rem_cycle import maybe_run as maybe_rem
             maybe_rem(self)
-            n_input = self.substrate.cortical_resonator.n_input_channels
-            tw_phases = self.substrate.timewaves.phases()
-            self._cortical_channels[n_input:n_input + tw_phases.shape[0]] = tw_phases % (2 * _np.pi)
-            _bs, _be = self.CORTICAL_BODY_SLOTS
-            _body = _np.asarray(self.loop.state.body, dtype=float)
-            _n_body = min(_be - _bs, _body.shape[0])
-            if _n_body > 0:
-                self._cortical_channels[_bs:_bs + _n_body] = _body[:_n_body] % (2 * _np.pi)
-            # вера → кора: держимый портрет стоит в поле, как дыхание, — читается в начале такта
-            from adapters.phase_belief import encode_portrait
             _bc = self.substrate.belief_core
-            _hp = _bc.held_portrait()
-            _els, _ele = self.CORTICAL_BELIEF_SLOTS
-            self._cortical_channels[_els:_ele] = encode_portrait(_hp[0] if _hp else None, _ele - _els)
-            # реле: ночь и покой глушат сенсорный вход (burst), день или возбуждение держат (tonic);
-            # ожидание собеседника поднимает точность слуха
-            _circ = float((1.0 - _np.cos(float(tw_phases[0]))) / 2.0)
-            _ne_ar = min(1.0, abs(float(self.loop.state.chem[2]) - 0.5) * 2.0)
-            self._relay_wake = _wake = max(_circ, _ne_ar)
-            _ready = 0.0
-            if self.current_focus() == "собеседник":
-                from core.suppression_posterior import MOSTLY_SATURATED
-                _ready = MOSTLY_SATURATED
-            _s, _e = self.CORTICAL_PHONEMIC_SLOTS
-            self._channel_precision[_s:_e] = _wake * max(
-                float(self._relay_attention["phonemic"]), float(_ready))
             # одно поле: насколько мысль держит ум сейчас — восприятие и мысль соперничают
             from core.projections import _named_state_memberships as _nsm
             _flow = float(_nsm(self.loop.state)["flow"])
             # ход мысли — внутренняя речь: поле шагает по «что за чем» от самого сильного держимого слова, шаг
             # держит следующее слово (окно освежается им же), а где продолжить нечем — мысль гаснет сама
-            _bc.accrete_window(self._think_step(_bc), fray=1.0, decay=0.85 + 0.15 * _flow, capacity=0, chunk_min=0,
+            _step = self._think_step(_bc)
+            _bc.accrete_window(_step, fray=1.0, decay=0.85 + 0.15 * _flow, capacity=0, chunk_min=0,
                                charge=1.0 if self._frame_memorable else 0.0)
-            self.substrate.cortical_resonator.step(
-                self._cortical_channels, self._cortical_gain * self._channel_precision)
             result = self.loop.tick(dt=self.tick_interval_seconds)
 
-            # кора → тело: затянувшаяся низкая когерентность стягивает связь Курамото
+            # стяжка на тело: затянувшаяся низкая когерентность стягивает связь Курамото
             from core.phase_dynamics import converge_reason
             reason = converge_reason(
                 self.substrate.wave_observer._coh_history, self.loop.ts,
@@ -287,7 +236,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
             if len(self._emitted_events) > 100:
                 self._emitted_events = self._emitted_events[-100:]
 
-            _settled = self._detect_settling()
+            _settled = self._detect_settling(bool(_step))
             if _settled:
                 self._emit_event("settled", _settled)
                 if _settled.get("itog"):
@@ -312,16 +261,10 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         import time as _t
         self._last_user_activity_ts = _t.time()
 
-    def _user_present(self, window: float | None = None) -> bool:
-        import time as _t
-        w = self._user_present_window_seconds if window is None else window
-        if w <= 0:
-            return False
-        return (_t.time() - float(self._last_user_activity_ts)) < float(w)
-
-    def current_focus(self) -> "str | None":
-        """Один объект внимания: собеседник, пока он здесь; иначе ничего не держит сцену."""
-        return "собеседник" if self._user_present() else None
+    # ⊗ 09-15: «кто сейчас на сцене» (`current_focus` → `_user_present`) ушло вслед за корой: единственным
+    #   его читателем была ГОТОВНОСТЬ фонемного канала в реле («жду речь — слушаю точнее»), а реле глушило
+    #   сенсорный привод коры. Отметка присутствия (`_mark_user_activity`) остаётся: её пишут чат, ухо и
+    #   глаз, она едет в бандле и ждёт следующего читателя.
 
     def session_indices(self, session_id: str) -> list[int]:
         return list(self._active_sessions.get(session_id, []))
@@ -369,7 +312,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
                 break
             nxt = None
         if nxt is None:                               # шаг — где ребро несёт хоть что-то (38)
-            nxt = self._cortex_reminds(bc)           # …или кора напоминает, что обычно держится при этом теле и виде (40)
+            nxt = self._field_reminds(bc)            # …или поле напоминает, что лежит РЯДОМ с держимым
         if nxt is None:
             if bc.n_nodes:
                 bc._adapt_nodes(_np.zeros(bc.n_nodes))    # шага нет — усталость спадает тем же законом (0.99 за такт)
@@ -381,30 +324,24 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._thought_steps += 1
         return [(nxt, ph)]
 
-    def _cortex_reminds(self, bc) -> "str | None":
-        """ЗРЕНИЕ И ТЕЛО ДВИГАЮТ МЫСЛЬ ЧЕРЕЗ КОРУ (40; Игорь 09-15: «кора — место сцепки всего со всем»): достроенный
-        по юнитам слот веры — портрет, который кора привыкла видеть при нынешнем теле, взгляде и звуке; узел ядра, что
-        ближе всего к нему, — то, что кора напоминает. Засчитывается, когда уверенность достройки выступает над своей
-        историей и узел не хаб; читается в тупике мысли, где ребро не несёт ничего."""
-        import numpy as _np
-        cr = self.substrate.cortical_resonator
-        s, e = self.CORTICAL_BELIEF_SLOTS
-        ph, conf = cr.complete(s, e)
-        c = float(conf.mean())
-        if not cr.completion_bar("belief", c):
+    def _field_reminds(self, bc) -> "str | None":
+        """ЧТО ЛЕЖИТ РЯДОМ С ТЕМ, ЧТО ДЕРЖИТСЯ, — БОКОВОЕ ЧТЕНИЕ САМОГО ПОЛЯ (`related`): суперпозиция
+        держимых слов и чанков спрашивается о своей окрестности по `W_sym` — «что приходит на ум рядом»,
+        не «что за чем» (это `next_of`, оно уже сказало «ничего»). Бар — своё же распределение перекрытий
+        (робастная медиана+MAD внутри `related`), не число; берётся первое родственное слово или чанк,
+        которого сейчас в окне нет. Читается в тупике мысли, где ребро не несёт ничего.
+        ⊗ 09-15: здесь стояла достройка слота веры второй верой — корой; она сцепляла портрет с телом,
+          взглядом и звуком, но напоминала СВОИМ полем, а не тем, в котором мысль живёт."""
+        kinds = ("слово:", "chunk:")
+        held = [str(k) for k in bc.held_keys() if str(k).startswith(kinds)]
+        if not held:
             return None
-        from adapters.phase_belief import belief_taps
-        idx = belief_taps(bc.n, e - s)
-        theta = _np.zeros(bc.n)
-        theta[idx[:min(e - s, idx.size)]] = ph[:min(e - s, idx.size)]
-        best = None
-        for k, ov in bc.decode(theta, bar=0.25).items():
-            if str(k).startswith(("слово:", "chunk:")):
-                best = str(k)
-                break
-        if best is None:
-            return None
-        return best
+        cue = held if len(held) > 1 else held[0]
+        for k, _ov in bc.related(cue):
+            ks = str(k)
+            if ks.startswith(kinds) and ks not in held:
+                return ks
+        return None
 
     def _record_turn(self, role: str, text: str, via: str = "") -> int:
         """Реплика в ленту разговора (в бандле). Возвращает её индекс — ручку карточки и сеанса."""
@@ -516,43 +453,51 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
                     return concepts
         return concepts
 
-    def _detect_settling(self) -> "dict | None":
-        """«Придумал»: движение резонатора над покоем поднялось на возмущении и опустилось обратно —
-        поле сошлось. Скорость упала, не когерентность; подъём выше базы+1.5σ взводит, спад к базе даёт
-        событие один раз. Возвращает ИТОГ на фронте оседания, иначе None."""
-        import numpy as _np
-        cr = self.substrate.cortical_resonator
-        if cr.last_velocity is None:
+    def _detect_settling(self, moved: bool) -> "dict | None":
+        """«ПРИДУМАЛ»: СОБРАННОСТЬ ДЕРЖИМОГО ПРОСЕЛА НА ВОЗМУЩЕНИИ И ВЕРНУЛАСЬ — поле сошлось. Та же форма
+        (уход за 1.5σ от своей же базы взводит, возврат к базе даёт событие один раз, остыть 20 тактов, тот
+        же итог подряд не объявляется), но на САМОМ поле веры: чем стоит его перекрытие с держимым портретом
+        (`BeliefCore.coherence`), а не скорость второго поля рядом с ним.
+        ⊗ 09-15: прежде это была скорость юнитов коры над их же покоем. И БУКВАЛЬНОЕ «мысль шла и встала»
+          (шаг взводит, тупик даёт событие) сюда не годится — МЕРЕНО до правки: за 300 холостых тактов на
+          трёх размерах поля (12 реплик · мир Меори · оба) мысль шагает 300 раз из 300 и не встаёт НИ РАЗУ,
+          так что детектор тупика не сработал бы никогда; собранность же ходит (σ 0.04…0.05) и даёт 5 · 3
+          события за те же 300 тактов — столько же, сколько давала кора (9 живой · 3 зажатой).
+        `_thought_rate` — сглаженный ход мысли (шагов на такт), его показывает UI; `_thought_armed` — поле
+        стронуто и ещё не собралось («мысль движется»). Возвращает ИТОГ на фронте оседания, иначе None."""
+        self._thought_rate = 0.75 * self._thought_rate + 0.25 * (1.0 if moved else 0.0)
+        bc = self.substrate.belief_core
+        hist = self.substrate.wave_observer._coh_history     # ту же собранность уже померил наблюдатель этого такта
+        if not hist:
             return None
-        raw = float(_np.mean(_np.abs(cr.last_velocity - cr.intrinsic_velocity)))
-        sm = self._coupling_smooth
-        coupling = raw if sm is None else 0.75 * sm + 0.25 * raw
-        self._coupling_smooth = coupling
-        b = self._coupling_baseline
+        raw = float(hist[-1])
+        sm = self._coh_smooth
+        coh = raw if sm is None else 0.75 * sm + 0.25 * raw
+        self._coh_smooth = coh
+        b = self._coh_baseline
         if b is None:
-            self._coupling_baseline = coupling
-            self._coupling_spread = 0.0
-            self._coupling_armed = False
+            self._coh_baseline = coh
+            self._coh_spread = 0.0
+            self._thought_armed = False
             self._settle_cooldown = 0
             return None
         cd = self._settle_cooldown
         if cd > 0:
             self._settle_cooldown = cd - 1
-        armed = self._coupling_armed
-        sp = self._coupling_spread
-        if coupling > b + 1.5 * sp:
+        armed = self._thought_armed
+        sp = self._coh_spread
+        if coh < b - 1.5 * sp:                      # возмущение: держимое рассыпалось
             if cd <= 0:
-                self._coupling_armed = True
+                self._thought_armed = True
             return None
         if not armed:
             a = 0.05
-            self._coupling_baseline = (1 - a) * b + a * coupling
-            self._coupling_spread = (1 - a) * sp + a * abs(coupling - self._coupling_baseline)
+            self._coh_baseline = (1 - a) * b + a * coh
+            self._coh_spread = (1 - a) * sp + a * abs(coh - self._coh_baseline)
             return None
-        if coupling <= b + 0.5 * sp:
-            self._coupling_armed = False
+        if coh >= b - 0.5 * sp:                     # вернулось к своему обычному: собралось
+            self._thought_armed = False
             self._settle_cooldown = 20
-            bc = self.substrate.belief_core
             itog = None
             if bc.n_nodes >= 2:
                 try:
@@ -564,7 +509,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
                         self._settled_last_itog = tuple(itog)
                 except Exception:
                     swallowed()
-            return {"itog": itog, "coupling": round(coupling, 3)}
+            return {"itog": itog, "coherence": round(coh, 3)}
         return None
 
     def _voice_async(self, fn) -> None:

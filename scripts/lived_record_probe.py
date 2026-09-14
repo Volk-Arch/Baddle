@@ -94,7 +94,6 @@ def main() -> int:
     print("=" * 96)
     ok = report_d(d)
     report_places(places)
-    print(f"   кора целила взгляд {places.gazed['n']} раз (40, прибор без бара)")
     print("=" * 96)
     return 0 if ok else 1
 

@@ -192,9 +192,8 @@ def record_steps(rt, sim) -> list:
 
 
 class PlaceDiag(list):
-    """Строки диагноза стартов ⊕ истина видов и счёт взгляда коры; класс на уровне модуля — сырьё судьи пишется pickle."""
+    """Строки диагноза стартов ⊕ истина видов; класс на уровне модуля — сырьё судьи пишется pickle."""
     true_pose: dict = {}
-    gazed: dict = {}
 
 
 def record_places(rt, truth, seed=None) -> list:
@@ -209,14 +208,6 @@ def record_places(rt, truth, seed=None) -> list:
     diag = PlaceDiag()
     true_pose: dict = dict(seed or {})       # индекс вида → (x, y, курс, круг) по истине судьи
     _pm = rt._place_moment
-
-    gazed = {"n": 0}                                      # 40: сколько раз взгляд целила кора — прибор считает обёрткой
-    _cg = rt._cortex_gaze
-    def _cortex_gaze_counted():
-        out = _cg()
-        gazed["n"] += int(out is not None)
-        return out
-    rt._cortex_gaze = _cortex_gaze_counted
 
     def place_moment(f, body, event, event_since, cut_since):
         pf = rt._places_core()
@@ -256,7 +247,6 @@ def record_places(rt, truth, seed=None) -> list:
         return out
     rt._place_moment = place_moment
     diag.true_pose = true_pose                # истина видов — сеять диагнозу загруженной карты
-    diag.gazed = gazed
     return diag
 
 

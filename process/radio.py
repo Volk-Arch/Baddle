@@ -5,8 +5,8 @@ exists. The substrate hears a continuous stream of the real world — radio / a 
 exactly the way the live microphone does (`/ws/audio` → `feed_audio(streaming=True)`): NOT pre-cut
 snapshots, but a FLOW whose spectral evolution the cochlea follows in real time and whose sound
 EVENTS the VAD carves out itself. Everything downstream is the existing `sound_memory` organ
-(perceive → segment → remember → recognise → felt-binding), the cortex, and self-learning. The only
-new thing here is the feeder: pull a source, hand its samples to the same `feed_audio` the mic uses.
+(segment → remember → recognise → felt-binding) and self-learning. The only new thing here is the
+feeder: pull a source, hand its samples to the same `feed_audio` the mic uses.
 
 A heard sound that repeats (a jingle, a refrain) is recognised (`heard_familiar_sound`); a sound met
 in a good moment colours the mood when it returns (Pavlov, already in sound_memory). So a real audio

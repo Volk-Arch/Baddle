@@ -1,5 +1,5 @@
 """Substrate soul file — the one dict that persists across sessions (slow-learned params):
-posterior banks, phase dynamics K, observer thresholds, phase memory, cortex, belief core,
+posterior banks, phase dynamics K, observer thresholds, phase memory, belief core,
 locus coeruleus, the autonomous-life scalars, time. The state vector S is not persisted —
 it re-settles в landscape each tick. The runtime bundle carries this dict under «soul».
 """
@@ -10,7 +10,6 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .cortical_resonator import CorticalResonator, cortical_input_width
 from .belief_core import BeliefCore
 from .locus_coeruleus import LocusCoeruleus
 from .phase_dynamics import PhaseDynamics
@@ -33,7 +32,6 @@ class Substrate:
     wave_observer: WaveObserver
     timewaves: TimeWaves
     phase_memory: PhaseMemory
-    cortical_resonator: CorticalResonator
     belief_core: BeliefCore          # wave neocortex — relational/causal attractor memory (todo-32)
     locus_coeruleus: LocusCoeruleus
     # Autonomous-life scalars (Layers 2 + 3 от docs/substrate-autonomous-life.md).
@@ -83,7 +81,7 @@ class Substrate:
         seed: int = 42,
         sync_time_to_now: bool = False,
     ) -> "Substrate":
-        """Холодный старт: пустые банки ядер, кора вычитательная, память пустая."""
+        """Холодный старт: пустые банки ядер, память пустая."""
         memory = PhaseMemory()
         return cls(
             posteriors=make_default_posteriors(),
@@ -91,10 +89,6 @@ class Substrate:
             wave_observer=WaveObserver(memory=memory),
             timewaves=TimeWaves(sync_to_now=sync_time_to_now),
             phase_memory=memory,
-            cortical_resonator=CorticalResonator(
-                seed=seed,
-                n_input_channels=cortical_input_width(),   # phonemic ⊕ body ⊕ belief ⊕ motor ⊕ vestibular
-            ),
             belief_core=BeliefCore(seed=seed, merge_by="identity"),   # общее ядро держит СЛОВА: то же — тождество набора, не созвучие (09-13)
             locus_coeruleus=LocusCoeruleus(seed=seed),
         )
@@ -107,7 +101,6 @@ class Substrate:
             "wave_observer": self.wave_observer.to_dict(),
             "timewaves": self.timewaves.to_dict(),
             "phase_memory": self.phase_memory.to_dict(),
-            "cortical_resonator": self.cortical_resonator.to_dict(),
             "belief_core": self.belief_core.to_dict(),
             "locus_coeruleus": self.locus_coeruleus.to_dict(),
             "energy": self.energy,
@@ -139,7 +132,6 @@ class Substrate:
             wave_observer=wave_observer,
             timewaves=TimeWaves.from_dict(d["timewaves"]),
             phase_memory=phase_memory,
-            cortical_resonator=CorticalResonator.from_dict(d["cortical_resonator"]),
             belief_core=BeliefCore.from_dict(d["belief_core"]),
             locus_coeruleus=LocusCoeruleus.from_dict(d["locus_coeruleus"]),
             energy=float(d["energy"]),

@@ -228,10 +228,6 @@ class FreeRun(_RunBase):
             t.join(timeout=join_timeout)
         else:
             self._shutdown_world()
-        try:
-            self.rt.release_self_motion()      # engine hum off — hand the ear back at full gain
-        except Exception:
-            swallowed()
 
     def _await_world(self) -> bool:
         """Both loops park here until the host publishes (numpy import ~1s). False → don't run."""

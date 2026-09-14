@@ -5,11 +5,11 @@ edge = an asymmetric transition between attractors (`W_asym`, «what follows wha
 a symmetric cross-term (`W_sym`). Nothing teaches it from outside any more (⊗ 09-12: the symbolic graph is gone):
 what is lived often enough crystallises here, the night downscales what is not.
 
-Distinct from `cortical_resonator`, which is the GLOBAL coherence of the MOMENT (focus/ignition — «has a
-thought settled now»), transient, content-free. BeliefCore is the STABLE predictive structure: it
-recognises a state (pattern completion onto the nearest attractor) and predicts the next (asymmetric
-edge), i.e. a generative world-model in phase space — what the cortical resonator structurally COULD NOT
-be (random dense W + EMA-to-cos → one global basin; proven in scripts/causal_mechanism_probe.py).
+It is the STABLE predictive structure: it recognises a state (pattern completion onto the nearest
+attractor) and predicts the next (asymmetric edge), i.e. a generative world-model in phase space. The
+GLOBAL coherence of the MOMENT («has a thought settled now») is read off THIS field too (`coherence`) —
+⊗ 09-15: the second belief beside it, a 64-unit Kuramoto resonator with its own STDP, is gone: a random
+dense W + EMA-to-cos has one global basin and could not hold structure (scripts/causal_mechanism_probe).
 
 Mechanism (Hopfield principle, Nobel 2024, in phase form — Hoppensteadt-Izhikevich):
   · node:   z = e^{iξ};  W_sym += z z^†   (Hermitian outer-product → ξ becomes a fixed-point attractor)
@@ -389,7 +389,7 @@ class BeliefCore:
                 # (крамерсовский побег). Усталость работает потому, что АДРЕСНА: слабеет именно тот,
                 # кто держит. Не пере-пробовать в этой форме.
                 # …and FATIGUE, which is not a new mechanism either: it is the relay's own repetition
-                # suppression (`_relay_attend`) asked of a node instead of a modality. There, a channel
+                # suppression (the ear's relay, ⊗ 09-15) asked of a node instead of a modality. There, a channel
                 # carrying only ROUTINE adapts toward HALF_SATURATED and a surprise restores it. Here the
                 # routine is HOLDING STILL: a node whose presence stops changing is no longer news, so its
                 # pull halves and whatever is rising can take the field — and the moment it is displaced
@@ -463,7 +463,7 @@ class BeliefCore:
 
     def _adapt_nodes(self, a: np.ndarray) -> None:
         """One settle happened — age the nodes by it. What tires a node is BEING PRESENT, so presence
-        accumulates and fades: `f ← 0.99·f + a`, the same decaying-scale idiom `_relay_attend` uses for
+        accumulates and fades: `f ← 0.99·f + a`, the same decaying-scale idiom the relay's attention used for
         a modality's loudest surprise. Awakeness runs between HALF_SATURATED and 1 — the most-tired node
         keeps half its pull, an untouched one keeps all of it.
 
@@ -641,7 +641,7 @@ class BeliefCore:
     def surprise(self, from_phases: np.ndarray, actual_to_phases: np.ndarray) -> float:
         """Causal prediction error ∈ [0,1]: predict the next node from `from` (directed W_asym read), compare
         to what ACTUALLY followed. LOW = the transition followed the learned edge; HIGH = a causal violation. The
-        honest signal the broken `cortical_resonator.cross_time_surprise` could not be (global field ≠ specifics)."""
+        honest signal a GLOBAL field's surprise could not be (one coherence number ≠ specifics)."""
         predicted, _, _ = self._predicted_next(from_phases)
         actual = np.asarray(actual_to_phases, dtype=float) % TWO_PI
         return float((1.0 - np.cos(actual - predicted).mean()) / 2.0)
@@ -822,6 +822,23 @@ class BeliefCore:
             return None
         phases, amp = self.superpose(keys)
         return phases, amp, self.decode(phases, bar=0.0)
+
+    def coherence(self) -> float:
+        """СОБРАННОСТЬ ТОГО, ЧТО ДЕРЖИТСЯ СЕЙЧАС — среднее перекрытие каждого держимого узла с их общим
+        портретом. Единица — портрет, в котором все узлы стоят в фазе (одна мысль); около нуля — держимое
+        рассыпано, суперпозиция гасит сама себя. Это наблюдаемая МИГА, а не структуры: наблюдатель волны
+        читает ею фокус и диссонанс (подъём и обвал над собственной недавней базой), а не абсолютным полом.
+
+        0 при менее чем двух держимых узлах: об одном узле «сошлось ли» не спрашивают — перекрытие с самим
+        собой равно единице по построению и сказало бы «фокус» о пустом уме.
+        ⊗ 09-15: прежде тем же именем звался параметр порядка Курамото 64 юнитов коры — поле, которое
+          двигалось своими собственными частотами и потому давало фокус, когда в уме не было ничего."""
+        keys = [k for k in self.held_keys() if k in self._nodes]
+        if len(keys) < 2:
+            return 0.0
+        portrait, _amp = self.superpose(keys)
+        zp = np.conj(np.exp(1j * np.asarray(portrait, dtype=float)))
+        return float(np.mean([float(np.real(np.exp(1j * self._nodes[k]) * zp).mean()) for k in keys]))
 
     def cycle_completion(self, steps: int = 80) -> float:
         """How CLOSED the wave cycle is (Habr 962424 — a full cortical cycle → success, a cycle that

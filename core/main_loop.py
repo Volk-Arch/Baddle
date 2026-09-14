@@ -7,7 +7,7 @@ Each tick:
   3. Energy recovery · felt-sense update · self-signature
   4. Phase dynamics step (Kuramoto coupling на body phases, locus-coeruleus forcing)
   5. TimeWaves advance (intrinsic circadian/ultradian/infradian)
-  6. Wave observer (recall/snapshot on body + TimeWaves; focus/dissonance on the cortex)
+  6. Wave observer (recall/snapshot on body + TimeWaves; focus/dissonance on the belief field)
 
 Denoising diffusion step (workstream c.3, 2026-05-16): no coupling matrix —
 inhibition kernels в SuppressionPosterior bank carry learned structure.
@@ -255,17 +255,17 @@ class MainLoop:
         self.substrate.timewaves.step(dt)
 
         # 6. Wave observer — FULL signature (body + TimeWaves) addresses the time-bound
-        # recall/snapshot, but focus/dissonance coherence is over the CORTICAL field (the 64-unit
-        # semantic resonator — «has a thought settled»), substrate-relative to its own baseline.
-        # body+timewaves is a noisy physiological rhythm, the wrong wave for COGNITIVE focus; the
-        # cortical field is the steady «thought» signal (probe two_focuses_probe).
+        # recall/snapshot, but focus/dissonance coherence is how COLLECTED what the belief field
+        # holds is («has a thought settled» — `BeliefCore.coherence`), substrate-relative to its
+        # own baseline. body+timewaves is a noisy physiological rhythm, the wrong wave for a
+        # COGNITIVE focus (it buried focus live, 0/150).
         all_phases = np.concatenate([
             self.state.body,
             self.substrate.timewaves.phases(),
         ])
         events: list[WaveEvent] = self.substrate.wave_observer.observe(
             all_phases, ts=self.ts, ach=float(self.state.chem[3]),
-            coherence_phases=self.substrate.cortical_resonator.phases,
+            coherence=self.substrate.belief_core.coherence(),
         )
 
         self.ts += dt

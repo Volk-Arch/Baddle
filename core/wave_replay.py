@@ -3,16 +3,13 @@
 Sample random phase_memory snapshots, force state.body to recorded phases,
 run the body ring forward N ticks без external input; Hebbian plasticity on
 the phase coupling K strengthens recurring patterns (sharp-wave-ripple analogue).
-`replay_phonemic` does the same for heard sounds through the cortical phonemic slot.
 
-Triggered by the REM cycle (`process/rem_cycle`). Replay is body-only: the cortex
-advances as a side effect of the regular tick loop.
+Triggered by the REM cycle (`process/rem_cycle`). Replay is body-only.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any
 
 import numpy as np
 
@@ -109,64 +106,3 @@ def replay(
         "ticks_per": replay_ticks,
         "effective_lr": effective_lr,
     }
-
-
-def replay_phonemic(
-    cortical_resonator: Any,
-    phase_memory: PhaseMemory,
-    phonemic_slots: tuple[int, int],
-    n_replays: int = DEFAULT_N_REPLAYS,
-    replay_ticks: int = DEFAULT_REPLAY_TICKS,
-    rng: np.random.Generator | None = None,
-) -> dict:
-    """Q10 — phonemic-field consolidation: the cortical analogue of body `replay`.
-
-    Body `replay` re-experiences felt moments through `state.body` + Hebbian K.
-    A heard sound, though, lives in the cortical phonemic field, not the body
-    ring — so it never consolidated. Here a sample of stored `source="audio"`
-    snaps is replayed by feeding each one's `cochlear_phases` into the cortical
-    phonemic slot and stepping the resonator, so its STDP reinforces the acoustic
-    pattern (systems consolidation of sound). Audio snaps only; a no-op when none
-    are stored. Reuses the existing `cortical_resonator.step` — no new machinery.
-    """
-    if rng is None:
-        rng = np.random.default_rng()
-    if n_replays <= 0 or replay_ticks <= 0:
-        return {"phonemic_replays": 0, "snapshot_ts": []}
-    audio = [
-        s for s in phase_memory._snapshots
-        if (s.context or {}).get("source") == "audio"
-        and (s.context or {}).get("cochlear_phases")
-    ]
-    if not audio:
-        return {"phonemic_replays": 0, "snapshot_ts": []}
-
-    start, end = int(phonemic_slots[0]), int(phonemic_slots[1])
-    width = end - start
-    n_ch = int(cortical_resonator.n_channels)
-    picks = rng.choice(
-        len(audio), size=min(n_replays, len(audio)), replace=False,
-    )
-    replayed_ts: list[float] = []
-    for idx in picks:
-        snap = audio[int(idx)]
-        coch = np.asarray(snap.context.get("cochlear_phases"), dtype=float)
-        if coch.size != width:
-            continue
-        # Re-present the heard sound to the phonemic slot; the rest of the
-        # input is silent (zero channels contribute no drive / inhibition).
-        channel = np.zeros(n_ch, dtype=float)
-        channel[start:end] = coch % (2 * np.pi)
-        for _ in range(replay_ticks):
-            try:
-                cortical_resonator.step(channel)
-            except Exception:
-                break
-        replayed_ts.append(float(snap.ts))
-
-    if replayed_ts:
-        log.info(
-            "[wave_replay] phonemic-replayed %d audio snaps × %d ticks",
-            len(replayed_ts), replay_ticks,
-        )
-    return {"phonemic_replays": len(replayed_ts), "snapshot_ts": replayed_ts}

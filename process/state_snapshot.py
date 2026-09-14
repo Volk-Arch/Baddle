@@ -41,36 +41,15 @@ def _posteriors(rt: "Runtime") -> dict:
                            for name, p in rt.substrate.posteriors.items()}}
 
 
-def _relay(rt: "Runtime") -> dict:
-    att = rt._relay_attention
-    return {"relay": {"wake": round(float(rt._relay_wake), 3), "phonemic": round(float(att["phonemic"]), 3),
-                      "saccading": bool(rt._saccading)}}
-
-
-def _channel_speeds(rt: "Runtime") -> dict:
-    """Скорость волны по каналам коры — что движется: слух или мысль."""
-    import numpy as _np
-    cr = rt.substrate.cortical_resonator
-    if cr.last_velocity is None:
-        return {}
-    vel = _np.abs(_np.asarray(cr.last_velocity, dtype=float) - _np.asarray(cr.intrinsic_velocity, dtype=float))
-    n = len(vel)
-
-    def _ch(slots) -> float:
-        s, e = int(slots[0]), min(int(slots[1]), n)
-        return round(float(_np.mean(vel[s:e])), 3) if e > s else 0.0
-    return {"слух": _ch(rt.CORTICAL_PHONEMIC_SLOTS), "мышление": _ch(rt.CORTICAL_BELIEF_SLOTS)}
-
-
-def _cortical(rt: "Runtime") -> dict:
-    cr = rt.substrate.cortical_resonator
+def _field(rt: "Runtime") -> dict:
+    """Поле веры одним взглядом: сколько узлов, сколько держится, насколько держимое собрано
+    («мысль сошлась»), как быстро идёт мысль и идёт ли она сейчас."""
     bc = rt.substrate.belief_core
     return {
-        "cortical": {"n_units": cr.n_units, "coherence": cr.coherence(), "active_coherence": cr.active_coherence(),
-                     "active_units": cr.active_unit_count(),
-                     "speed": round(float(rt._coupling_smooth or 0.0), 3),
-                     "moving": bool(rt._coupling_armed), "channels": _channel_speeds(rt)},
-        "belief_core": {"nodes": int(bc.n_nodes), "held": len(bc.held_keys())},
+        "belief_core": {"nodes": int(bc.n_nodes), "held": len(bc.held_keys()),
+                        "coherence": round(float(bc.coherence()), 3),
+                        "speed": round(float(rt._thought_rate), 3),
+                        "moving": bool(rt._thought_armed)},
         "thoughts": list(rt._thought_trail)[-6:],
         "pattern_health": rt._current_pattern_health(),
     }
@@ -116,7 +95,7 @@ def _events(rt: "Runtime") -> dict:
 
 
 DOMAINS: list[Callable[["Runtime"], dict]] = [
-    _kinematic, _named, _bio, _posteriors, _relay, _cortical, _clock, _life, _memory, _prediction_loop, _events,
+    _kinematic, _named, _bio, _posteriors, _field, _clock, _life, _memory, _prediction_loop, _events,
 ]
 
 

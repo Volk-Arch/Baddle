@@ -183,7 +183,7 @@ class SensorsMixin:
         return self._inner_world
 
     def _visual_features(self, image, gaze=(0.0, 0.0), right=None, wide=None) -> dict:
-        """Gabor bank ⊕ chroma computed ONCE → {phases (cortical-slot input), envelope (recognition)}.
+        """Gabor bank ⊕ chroma computed ONCE → {phases (the cell's own angle), envelope (recognition)}.
         foveate + feed_image share a crop but each recomputed the Gabor pass (≈3× per fixation) — the eye's
         dominant cost; sharing these features cuts it to 1×."""
         import numpy as _np
@@ -278,36 +278,20 @@ class SensorsMixin:
         #   есть акт». Пока её нет, личность берётся у фиксации, которая вещь ВИДЕЛА фовеей.
         return {**out, "envelope": _np.concatenate([_u(sight.env), _u(sight.colour)])}
 
-    def _relay_attend(self, modality: str, surprise: float) -> None:
-        """Repetition suppression (relay attention, chunk 3) — attention as precision on prediction error
-        (Feldman-Friston). A modality carrying only ROUTINE (surprise small against its OWN loudest scale)
-        adapts and its precision falls toward HALF_SATURATED (biology's ~50% repetition suppression); a
-        surprise at that scale restores it to 1 — the loud/looming input, the lamppost, breaks through.
-        The scale is a decaying running MAX of the modality's surprise (substrate-relative, no magic bar).
-        This is what keeps a jammed field from drowning the signal (probe: overload sank it to 0.65) and
-        dims the self-driven road's routine flood without a hand-coded source filter — the flood
-        is simply predictable, so it adapts out."""
-        from core.suppression_posterior import HALF_SATURATED
-        s = max(0.0, float(surprise))
-        mx = max(s, 0.99 * float(self._relay_pe_max[modality])) if modality in self._relay_pe_max else s   # decaying «loudest surprise» scale
-        self._relay_pe_max[modality] = mx
-        self._relay_attention[modality] = HALF_SATURATED + (1.0 - HALF_SATURATED) * min(1.0, s / (mx + 1e-6))
-
     def feed_image(self, image: "np.ndarray", label: "str | None" = None,
                    features: "dict | None" = None, act: "dict | None" = None,
                    gaze=(0.0, 0.0)) -> dict:
-        """Vision path — the substrate SEES a frame (one look). Nothing raw reaches the cortex
+        """Vision path — the substrate SEES a frame (one look). Nothing raw goes up
         (09-09, Igor: «наверх — результат зрения, не сырые моды»): what settles — a thing's well — is
-        published as a node of the common core and rides the BELIEF slot; the look's own act rides
-        the motor slot; the frame's lived residue — what the standing field, transported by the
+        published as a node of the common core, and the look's own act lands in `_motor_acts`;
+        the frame's lived residue — what the standing field, transported by the
         world's motion, could NOT explain — is the surprise that moves the chemistry through the
         SAME appraisal as text/sound. Static → ~0 («мелькнуло»), a scene-cut → a jolt (NE-spike),
         the eye's own saccade → nothing: the field stands in the head frame and is only READ by a
         fixation, so own motion is subtracted by the organ, not by a switch.
 
-        The presence mark is gated by `_saccading` (a scan's fixation is the eye moving, not a person
-        at the camera); it is DISTINCT from the sleep gate, which dims the resonator DRIVE but must NOT
-        block waking, so a real frame still marks presence + can jolt NE to rouse even at night.
+        The presence mark is gated by `_saccading` — a scan's fixation is the eye moving, not a
+        person at the camera.
 
         `label` (a teacher's «это кошка») grounds the word to the frame's SHAPE ⊕ COLOUR —
         recognition runs on the orientation envelope (magno, pose-invariant) ⊕ colour opponency
@@ -315,8 +299,7 @@ class SensorsMixin:
         import numpy as _np
         # Saccadic efference (corollary discharge) — TRUE while the eye is NOT scanning. During a scan
         # the gaze crossing objects is ME moving, not the world, so «did the world change» (the NE jolt)
-        # and «is the user here» (presence) are suppressed. Distinct from the sleep gate, which dims the
-        # resonator DRIVE (_channel_precision) but must not block waking — a real frame still rouses.
+        # and «is the user here» (presence) are suppressed.
         _awake_to_frame = not bool(self._saccading)
         try:
             # ⊙ ОДИН РАСЧЁТ НА КАДР: скан приносит признаки своей фиксации, одиночный взгляд считает их здесь.
@@ -484,14 +467,12 @@ class SensorsMixin:
                             frames_obj=_fr_scan)
         # Saccadic efference (corollary discharge) — WHILE the eye scans across fixations the gaze
         # crossing objects is ME moving, not the world. `_saccading` tells each fixation's feed_image to
-        # mute its cross-fixation NE jolt + presence mark (this retired the appraise=False flag), and the
-        # visual channel's DRIVE precision drops so the scan doesn't push the resonator. Two separate
-        # effects of one efference — one on «did the world change», one on drive; both cleared after.
+        # mute its cross-fixation NE jolt + presence mark (this retired the appraise=False flag).
         # ⭐⭐⭐⭐⭐ САККАДНОЕ ПОДАВЛЕНИЕ ПРИВОДА СНЯТО, И ЭТО НЕ ОСЛАБЛЕНИЕ ГЕЙТА, А УСЛОВИЕ ОБЪЕКТА.
-        # Здесь стояло `_channel_precision[зрительные слоты] = 0` на ВСЁ время скана. Мерено
-        # перехватом записи: **0 из 9 фиксаций доезжали до резонатора** — каждая писала слот при
-        # точности ровно 0.0. То есть скан считался, сводился, вынимал дальность — и НЕ ДОХОДИЛ.
-        # ⊙ Выключатель завели, когда предсказания не было: прошлый слот КАК ЕСТЬ не различал «я
+        # Здесь стояла точность зрительного канала = 0 на ВСЁ время скана. Мерено перехватом
+        # записи: **0 из 9 фиксаций доезжали до поля** — каждая писала при точности ровно 0.0.
+        # То есть скан считался, сводился, вынимал дальность — и НЕ ДОХОДИЛ.
+        # ⊙ Выключатель завели, когда предсказания не было: прошлый вход КАК ЕСТЬ не различал «я
         # двинулся» и «мир изменился» (0.8940 в обоих случаях), и глушить приходилось всё подряд.
         # Предсказание построено и мерено (`efference_probe`: застывший мир 1.0000, живой 0.9795) —
         # остаток и есть ровно «что изменилось в мире, пока я двигал глазами». Глушить больше
@@ -666,64 +647,26 @@ class SensorsMixin:
         self.wheel._motor_emit(trace, dt)
         return trace
 
-    # ── Perception of committed input — cortical slots, tone coupling,
+    # ── Perception of committed input — own act, tone coupling,
     # form fluency, precision-weighted surprise, directional appraisal
     # (moved verbatim from the Runtime god-object, mechanical) ──
 
-    def _set_cortical_input_slot(
-        self, start: int, end: int, phases: "np.ndarray",
-        gain: "np.ndarray | None" = None,
-    ) -> None:
-        """Write phases (length end-start) к cortical channel slots [start, end).
-
-        Out-of-range slots clipped; wrong-length input zero-padded или truncated.
-        Adapters call this between ticks to drive cortical resonator inputs.
-
-        `gain` — optional per-channel drive strength (the r of the θ⊕r input: the
-        sensory ENVELOPE |c|, e.g. vision/chroma saturation). Written to the parallel
-        _cortical_gain slot so a near-dead channel drives the resonator weakly (see
-        CorticalResonator.step). None → the slot's gain is left as-is (a pure phase
-        channel keeps its ones default — no zero-clobber, exactly like the phases).
-        """
-        import numpy as _np
-        n_input = self.substrate.cortical_resonator.n_input_channels
-        start = max(0, min(start, n_input))
-        end = max(start, min(end, n_input))
-        if end <= start:
-            return
-        slot_len = end - start
-        arr = _np.asarray(phases, dtype=float).flatten()
-        if arr.shape[0] >= slot_len:
-            self._cortical_channels[start:end] = arr[:slot_len] % (2 * _np.pi)
-        else:
-            self._cortical_channels[start:start + arr.shape[0]] = (
-                arr % (2 * _np.pi)
-            )
-            # Remaining slot positions keep previous values (no zero-clobber)
-        if gain is not None:
-            garr = _np.asarray(gain, dtype=float).flatten()
-            gn = min(garr.shape[0], slot_len)
-            self._cortical_gain[start:start + gn] = garr[:gn]   # r rides beside θ; unset tail persists
-
     def _feel_act(self, **acts) -> None:
-        """СОБСТВЕННЫЙ АКТ В ПОЛЕ — по ИМЕНИ степени свободы, а не по месту в списке.
+        """СОБСТВЕННЫЙ АКТ — по ИМЕНИ степени свободы, а не по месту в списке.
 
-        Моторный слот пишется из ОДНОГО вектора состояния, а органы обновляют в нём каждый свою
-        часть: руль и педаль — этаж вождения, взгляд · сведение · аккомодация — глаз. Пока вектор
-        собирался позиционно, всякая новая степень свободы требовала правки каждого вызова, и акт,
-        который СОВЕРШАЛСЯ, но не попадал в свою позицию, субстратом не чувствовался — тот же класс,
-        что мёртвый провод, только со стороны выхода (`MOTOR_CHANNELS` — единственный источник
-        истины о степенях свободы, и теперь адресация идёт по нему же).
+        Акт состояния держится ОДНИМ словарём (`_motor_acts`), а органы обновляют в нём каждый свою
+        часть: руль и педаль — этаж вождения, взгляд · сведение — глаз. Пока вектор собирался
+        позиционно, всякая новая степень свободы требовала правки каждого вызова, и акт, который
+        СОВЕРШАЛСЯ, но не попадал в свою позицию, субстратом не чувствовался — тот же класс, что
+        мёртвый провод, только со стороны выхода. Имя, которого в словаре нет, не заводится молча.
+        ⊗ 09-15: моторного слота коры (`MotorPhaseAdapter` → фаза акта) больше нет — акт читают
+          подъём взгляда вестибуляра и пробы, прямо из словаря.
         """
         import numpy as _np
-        from adapters.phase_motor import MOTOR_CHANNELS
         st = self._motor_acts
         for k, v in acts.items():
             if k in st:
                 st[k] = float(_np.clip(float(v), -1.0, 1.0))
-        self._set_cortical_input_slot(
-            *self.CORTICAL_MOTOR_SLOTS,
-            self._cortical_motor_adapter.encode([st[c] for c in MOTOR_CHANNELS]))
 
         # …and READ it, word by word. The turn above is judged whole — one number for the message —
         # but a sentence is met by a reader running ahead of it, and an odd word planted mid-sentence
@@ -797,8 +740,8 @@ class SensorsMixin:
 
     # ── ФАСАДЫ ОРГАНОВ ───────────────────────────────────────────────────────────────────────
     # ⊙ Орган держит своё, дом отвечает своим именем. Здесь ровно те имена, которыми в органы звонят
-    #   СНАРУЖИ — роуты, тракты, пробы (часть из них пробы ПОДМЕНЯЮТ: `_place_moment`, `_cortex_gaze`,
-    #   `_dig_thing`, — поэтому свои же зовут их отсюда, а не мимо). Ни одного нового механизма.
+    #   СНАРУЖИ — роуты, тракты, пробы (часть из них пробы ПОДМЕНЯЮТ: `_place_moment`, `_dig_thing`, —
+    #   поэтому свои же зовут их отсюда, а не мимо). Ни одного нового механизма.
 
     # ── ухо (`process.ear.Ear`) ──
     def feed_audio(self, waveform: "np.ndarray", store_memory: bool = False,
@@ -1022,10 +965,6 @@ class SensorsMixin:
         """Тяга взгляда сверху — взгляду (`Gaze._gaze_bias`)."""
         return self.gaze._gaze_bias(arr, ex)
 
-    def _cortex_gaze(self) -> "tuple | None":
-        """Кора целит глаз — взгляду (`Gaze._cortex_gaze`)."""
-        return self.gaze._cortex_gaze()
-
     def what_is_ahead(self, steps: int = 1) -> dict:
         """Что впереди — взгляду (`Gaze.what_is_ahead`)."""
         return self.gaze.what_is_ahead(steps=steps)
@@ -1044,20 +983,6 @@ class SensorsMixin:
         return self.episodes.where_was_i(ts)
 
     # ── своё тело (`process.vestibular.Vestibular`) ──
-    def hear_self_motion(self, speed_frac: float) -> None:
-        """Гул своего мотора в фонемный слот — телу (`Vestibular.hear_self_motion`)."""
-        self.vestibular.hear_self_motion(speed_frac)
-
-    def release_self_motion(self) -> None:
-        """Отдать фонемный слот на полном усилении — телу (`Vestibular.release_self_motion`)."""
-        self.vestibular.release_self_motion()
-
-    def _feel_gravity(self, pitch: float = 0.0, roll: float = 0.0, g_lon: float = 0.0, g_lat: float = 0.0,
-                      yaw_rate: float = 0.0, fov_deg: float = 90.0) -> None:
-        """Вестибулярный вход в поле — телу (`Vestibular._feel_gravity`)."""
-        self.vestibular._feel_gravity(pitch=pitch, roll=roll, g_lon=g_lon, g_lat=g_lat,
-                                      yaw_rate=yaw_rate, fov_deg=fov_deg)
-
     def _feel_load(self, g_lat: float, g_lon: float) -> None:
         """Две вестибулярные грани нагрузки — телу (`Vestibular._feel_load`)."""
         self.vestibular._feel_load(g_lat, g_lon)

@@ -234,10 +234,6 @@ class Stream:
             self.body.pace = float(np.clip(abs(float(self.body.v)) / float(_law["v_design"]), 0.0, 1.2))
         else:
             self.body.pace = 0.0
-        try:
-            self.rt.hear_self_motion(float(np.clip(self.body.pace, 0.05, 1.0)))
-        except Exception:
-            swallowed()
 
         # ⑤ дальше всё делает ГЛАЗ
         # ⊙ ЭФФЕРЕНТНАЯ КОПИЯ — В ПОЛЕ (09-09): собственный поворот (интеграл рыскания ⊕ смена

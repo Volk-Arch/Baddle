@@ -1,25 +1,17 @@
-"""СВОЁ ТЕЛО — НАГРУЗКА, ПОЛ И ГУЛ СВОЕГО МОТОРА.
+"""СВОЁ ТЕЛО — НАГРУЗКА ГРАНЯМИ.
 
 ⊙ Перенесено из `api/runtime_sensors` как есть. Орган держит СВОЁ: медленные шкалы покоя граней
-дискомфорта (у каждой грани своя — единицы разные) и заранее посчитанную карту «скорость → фазы
-своего гула». Наружу отдаёт три вещи: тонус (`_feel`, `_feel_load`), направление тяги в поле
-(`_feel_gravity` → вестибулярный слот коры) и слышимую скорость (`hear_self_motion`).
+дискомфорта (у каждой грани своя — единицы разные). Наружу отдаёт тонус (`_feel`, `_feel_load`)
+и слова о нём (`how_is_my_body`).
+⊗ 09-15: с корой ушли ДВА его выхода, у которых не осталось поля: гул своего мотора в фонемный слот
+(`hear_self_motion`, слышимая скорость) и «где низ» вектором в вестибулярный слот (`_feel_gravity`,
+`adapters/vestibular.encode` — сам адаптер жив и ждёт потребителя).
 """
 from __future__ import annotations
 
-# ENGINE-SOUND (auditory speed proprioception) — the car's own engine heard faintly into the
-# phonemic slot. The cochlear response to a STEADY tone is a fixed transfer of its frequency
-# content, so the whole speed→phases map is precomputed ONCE over these bins and looked up — no
-# per-tick synth+FFT on the drive's hot thick tick.
-_ENGINE_BINS = 16
-_ENGINE_GAIN = 0.12   # how faintly the hum drives the phonemic slot — an engine you stop
-#                       noticing. Low r = weak resonator drive AND weak Hebbian imprint (§step),
-#                       so a steady note never dominates the cortical field nor spikes it into
-#                       deliberate thought; speed still binds, just slowly (habituated ambient).
-
 
 class Vestibular:
-    """Тело, каким его чувствует сам субстрат: перегрузка гранями, пол направлением, скорость звуком."""
+    """Тело, каким его чувствует сам субстрат: перегрузка гранями."""
 
     # How each grain of the discomfort organ SOUNDS when the body reports it. Not emotion words —
     # a load is not a feeling about anything, and naming it «тревога» would be the categorical
@@ -42,84 +34,6 @@ class Vestibular:
     def __init__(self, rt):
         self.rt = rt
         self._disc_scales: dict = {}     # шкалы покоя граней дискомфорта — первая проба грани и есть её шкала
-        self._engine_phase_table = None  # гул мотора по скорости (`_engine_table`)
-        self._engine_fracs = None
-        self._engine_hum_on = False      # гул мотора сейчас в фонемном слоте (`hear_self_motion`)
-
-    # ── auditory speed proprioception — the engine the car hears itself make ──
-    def _engine_table(self) -> "np.ndarray":
-        """speed_frac → the phonemic cochlear phases of my engine at that pace, precomputed once
-        (16 bins). Built lazily on the first drive tick so an idle server pays nothing."""
-        import numpy as _np
-        tbl = self._engine_phase_table
-        if tbl is not None:
-            return tbl
-        engine_tone = _engine_tone
-        ad = self.rt._cortical_audio_adapter
-        start, end = self.rt.CORTICAL_PHONEMIC_SLOTS
-        slot = end - start
-        fracs = _np.linspace(0.05, 1.0, _ENGINE_BINS)
-        tbl = _np.zeros((_ENGINE_BINS, slot))
-        for i, s in enumerate(fracs):
-            try:
-                ph = _np.asarray(ad.encode(engine_tone(float(s))), dtype=float).flatten()
-            except Exception:
-                ph = _np.asarray(ad.encode_silent(), dtype=float).flatten()
-            tbl[i, :min(slot, ph.size)] = ph[:slot]
-        self._engine_fracs = fracs
-        self._engine_phase_table = tbl
-        return tbl
-
-    def hear_self_motion(self, speed_frac: float) -> None:
-        """The substrate HEARS its own engine — a faint, steady note whose pitch/timbre rides my
-        speed, written straight to the phonemic cortical slot. NOT via feed_audio: my own engine
-        is efference-known body sound («это я еду»), so it perceives WITHOUT presence, without a
-        prosodic-arousal jolt, without a sound-memory episode. Speed binds to the sound across
-        slots (the motor + phonemic slots are co-active); effort stays in the motor slot. A REAL
-        ear event (a voice, live typing) MASKS the hum — it yields the slot back at full gain,
-        exactly as you stop hearing the engine the moment someone speaks."""
-        import numpy as _np
-        start, end = self.rt.CORTICAL_PHONEMIC_SLOTS
-        try:
-            audio_recent = (self.rt.loop.ts - self.rt._last_audio_ts) < self.rt._audio_active_window_s
-        except Exception:
-            audio_recent = False
-        if audio_recent:
-            self.release_self_motion()                 # a real sound owns the ear — hand it back
-            return
-        tbl = self._engine_table()
-        i = int(_np.argmin(_np.abs(self._engine_fracs - float(_np.clip(speed_frac, 0.05, 1.0)))))
-        self.rt._set_cortical_input_slot(start, end, phases=tbl[i],
-                                         gain=_np.full(end - start, _ENGINE_GAIN))
-        self._engine_hum_on = True
-
-    def release_self_motion(self) -> None:
-        """Drive over (or a voice took the ear) — restore the phonemic slot to full gain so a
-        later voice isn't left faint by the hum's lingering low drive. Idempotent."""
-        if self._engine_hum_on:
-            start, end = self.rt.CORTICAL_PHONEMIC_SLOTS
-            self.rt._cortical_gain[start:end] = 1.0
-            self._engine_hum_on = False
-
-    def _feel_gravity(self, pitch: float = 0.0, roll: float = 0.0, g_lon: float = 0.0, g_lat: float = 0.0,
-                      yaw_rate: float = 0.0, fov_deg: float = 90.0) -> None:
-        """ВЕСТИБУЛЯРНЫЙ ВХОД В ПОЛЕ — из того же закона тела, каким уже приезжает поза глаза.
-
-        ⊗⊗⊗⊗ ВЕЛИЧИНА БЫЛА, СЛОТА НЕ БЫЛО. `g_lat`/`g_lon`/`yaw_rate` — живой гироскоп и
-        акселерометр — доходили до `_feel_load`, то есть до ТОНУСА (грани дискомфорта) и до репера
-        маршрута; тангаж с креном не доходили никуда, кроме сдвига горизонта. Субстрат чувствовал
-        перегрузку как НАГРУЗКУ и не имел её как НАПРАВЛЕНИЕ — а «пол» есть отношение между
-        направлением тяги и тем, куда смотрят клетки. Отношения без обоих концов не бывает.
-
-        ⊙ Подъём взгляда берётся из СОБСТВЕННОГО акта (`gaze_y`), а не из картинки: вектор кладётся
-        в координаты сетчатки, и его меридиан становится сравним с меридианом спиц (`adapters/eye`).
-        Оттого «низ» и «клетки, смотрящие вниз» оказываются в одном алфавите."""
-        from adapters.vestibular import encode as _vest
-        _half = 0.5 * float(fov_deg) * 3.14159265 / 180.0
-        _elev = float(self.rt._motor_acts["gaze_y"]) * _half
-        ph, gn = _vest(pitch=float(pitch), roll=float(roll), elev=_elev,
-                       accel_fwd=float(g_lon), accel_lat=float(g_lat), turn=float(yaw_rate))
-        self.rt._set_cortical_input_slot(*self.rt.CORTICAL_VESTIBULAR_SLOTS, ph, gain=gn)
 
     def _feel(self, source: str, raw: float) -> None:
         """One grain of bodily load → the shared tonic discomfort vector. Its contribution is the
@@ -204,30 +118,3 @@ class Vestibular:
         # ⚠ Only once the body has actually been felt. A substrate whose grains have no rest-scale
         # yet has no bodily sense at all, and «ровно» would be a claim it cannot make.
         return ["в теле ровно, нагрузки нет"] if self._disc_scales else []
-
-
-def _engine_tone(speed_frac: float, dur: float = 0.25, sr: int = 22050) -> "np.ndarray":
-    """Звук своего мотора: гудение, чья высота (90→150 Гц) и тембр (резонанс 350→1600 Гц) растут со
-    скоростью, — один спектральный пик едет по каналам улитки монотонно, так скорость слышна как
-    ПОРЯДОК (мерено 07-12 на формантном рендере: Спирмен +0.98 скорость↔расстояние в улитке). Нагрузка
-    нарочно не кодируется — она в моторном слоте; звук несёт скорость."""
-    import numpy as _np
-    s = float(_np.clip(speed_frac, 0.0, 1.0))
-    f0 = 90.0 + 60.0 * s
-    f1 = 350.0 + 1250.0 * s
-    n = max(4, int(dur * sr))
-    t = _np.arange(n) / float(sr)
-    wave = _np.zeros(n)
-    k = 1
-    while k * f0 < sr / 2.0 and k <= 60:
-        f = k * f0
-        a = (1.0 / k) / (1.0 + ((f - f1) / (0.5 * f1)) ** 2)      # гармоники под одним резонансом
-        wave += a * _np.sin(2 * _np.pi * f * t)
-        k += 1
-    edge = max(1, int(0.03 * sr))                                  # мягкие фронты — нота, не щелчок
-    env = _np.ones(n)
-    env[:edge] = _np.linspace(0.0, 1.0, edge)
-    env[-edge:] = _np.linspace(1.0, 0.0, edge)
-    wave *= env
-    peak = float(_np.max(_np.abs(wave))) or 1.0
-    return (0.5 * wave / peak).astype(_np.float32)

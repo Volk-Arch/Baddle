@@ -1,7 +1,7 @@
 """ВЗГЛЯД СВЕРХУ — ЧТО ВПЕРЕДИ, ЧТО В УМЕ, И КУДА ОТ ЭТОГО ТЯНЕТ ФОВЕЮ.
 
 ⊙ Перенесено из `api/runtime_sensors` как есть. Орган держит одно — СНИМОК ОЖИДАНИЯ (`_expect_snap`),
-который выкладывает медленный путь конвейера; всё остальное он читает у места, у вещи и у коры и
+который выкладывает медленный путь конвейера; всё остальное он читает у места и у вещи и
 отдаёт наружу одной тягой (x, y, сила), которую прикладывает `saccade.bias_field`.
 """
 from __future__ import annotations
@@ -10,7 +10,7 @@ from utils.swallow import swallowed
 
 
 class Gaze:
-    """Ожидание мига и тяга взгляда сверху: место целит глаз, мысль целит глаз, кора целит глаз."""
+    """Ожидание мига и тяга взгляда сверху: место целит глаз, мысль целит глаз."""
 
     def __init__(self, rt):
         self.rt = rt
@@ -49,26 +49,9 @@ class Gaze:
         bias = self._ahead_gaze(arr, ex)         # nothing named to look for → let the PLACE aim the eye
         if bias is None:
             bias = self._held_gaze(arr, ex)      # …or let the THOUGHT aim it: a held thing with a known act
-        if bias is None:
-            bias = self.rt._cortex_gaze()        # …or let the CORTEX aim it: where the eye usually stands at this thought (40)
+        # ⊗ 09-15: третьим источником стояла кора («куда глаз привык смотреть при этой мысли», 40) — за
+        #   весь прогон записи она не целила НИ РАЗУ, и ушла вместе со вторым полем.
         return bias
-
-    def _cortex_gaze(self) -> "tuple | None":
-        """МЫСЛЬ ДВИГАЕТ ЗРЕНИЕ ЧЕРЕЗ КОРУ (40): достроенные по юнитам каналы взгляда моторного слота — куда глаз привык
-        стоять при том, что держит поле и чувствует тело; засчитывается, когда уверенность достройки выступает над своей
-        историей. Наружу — (x, y долей кадра, сила), как у места и мысли."""
-        import numpy as _np
-        from adapters.phase_motor import MOTOR_CHANNELS
-        cr = self.rt.substrate.cortical_resonator
-        s, e = self.rt.CORTICAL_MOTOR_SLOTS
-        ph, conf = cr.complete(s, e)
-        gi, gj = MOTOR_CHANNELS.index("gaze"), MOTOR_CHANNELS.index("gaze_y")
-        c = float(min(conf[gi], conf[gj]))
-        if not cr.completion_bar("gaze", c):
-            return None
-        gx = float(ph[gi]) / _np.pi - 1.0                     # обратно из фазы акта: [0, 2π] → [−1, 1]
-        gy = float(ph[gj]) / _np.pi - 1.0
-        return (0.5 + 0.5 * gx, 0.5 + 0.5 * gy, c)
 
     def _held_gaze(self, frame, ex: "dict | None" = None) -> "tuple | None":
         """МЫШЛЕНИЕ ЦЕЛИТ ГЛАЗ (Игорь 09-09, шестерёнка обратно): вещь, которую сейчас ДЕРЖИТ общее ядро

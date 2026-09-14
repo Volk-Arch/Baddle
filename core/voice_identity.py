@@ -33,7 +33,7 @@ from __future__ import annotations
 import numpy as np
 
 # The voice print is the adapter's LTAS — one dim per cochlear band, so its length is
-# the adapter's n_channels (24 — `PHONEMIC_DIM`, the one cochlea ear, cortex and mouth share).
+# the adapter's n_channels (24 — `PHONEMIC_DIM`, the one cochlea the ear and the mouth share).
 _F0_LO, _F0_HI = 70.0, 320.0       # human-voice fundamental range (Hz)
 _VOICED_MIN_S = 0.12               # shorter than this isn't a voiced segment
 _VOICED_PERIODICITY = 0.30         # autocorr peak in the F0 band → glottal pulse present
@@ -73,7 +73,7 @@ def voice_features(adapter, wf) -> np.ndarray:
     (L1-normalised per-band energy = the speaker's vocal-tract profile). Noisy for a
     single clip — the running signature is what discriminates.
 
-    `adapter` = a CochlearPhaseAdapter (the substrate's `_cortical_audio_adapter`);
+    `adapter` = a CochlearPhaseAdapter (the substrate's `_cochlear_adapter`);
     its `encode_complex` envelope magnitudes ARE the per-band energy (the LTAS).
 
     ⊗ Здесь стоял `sr`, объявленный честно — «принимается ради СИММЕТРИИ API со слуховым путём,
