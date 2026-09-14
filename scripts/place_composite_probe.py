@@ -48,7 +48,11 @@ N_FIX, SEED = 3, 7
 
 
 class _Eye(SensorsMixin):
-    """The organ's own eye methods on production adapters — no runtime around them."""
+    """The organ's own eye methods on production adapters — no runtime around them.
+    ⊙ Органы зрения и тела рождаются тем же вызовом, что у рантайма (`_birth_organs`)."""
+
+    def __init__(self):
+        self._birth_organs()
 
 
 def attend(eye, frame, proj):

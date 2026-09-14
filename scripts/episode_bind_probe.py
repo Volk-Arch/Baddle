@@ -81,7 +81,9 @@ def _drive(who, i):
 
 class _Eye(SensorsMixin):
     """The organ itself, minus the runtime: a stub that copied its methods lagged behind it twice
-    (`_scene_layout` moved, then the fields the organ declares on its class) — inheriting cannot lag."""
+    (`_scene_layout` moved, then the fields the organ declares on its class) — inheriting cannot lag.
+    ⊙ Органы зрения и тела рождаются тем же вызовом, что у рантайма (`_birth_organs`) — ухо стубу не
+    нужно, оно рождается у рта."""
 
     def __init__(self):
         from core.belief_core import BeliefCore as _BC
@@ -90,6 +92,7 @@ class _Eye(SensorsMixin):
             pass
         self.substrate = _Sub()                  # общее ядро — сюда садятся узлы мест и рёбра «что за чем»
         self.substrate.belief_core = _BC()
+        self._birth_organs()
 
 
 def scan(frames, depths, lap):

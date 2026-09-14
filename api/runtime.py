@@ -1,7 +1,8 @@
 """Runtime — ОДИН ПРОЦЕСС: субстрат ⊕ чувства ⊕ язык ⊕ память, такт 5 Гц.
 
 Здесь только сборка органов в один такт и петля самого разговора: субстрат предсказывает ответ,
-ответ его удивляет (5HT, LTP/LTD по снимкам, NE). Зрение и слух — `runtime_sensors`, прожитый момент —
+ответ его удивляет (5HT, LTP/LTD по снимкам, NE). Вход глаза и два расписания мига — `runtime_sensors`,
+сами органы (ухо · место · вещь · взгляд · руль · эпизоды · вестибуляр) — `process/`, прожитый момент —
 `runtime_affect`, сохранение — `runtime_persistence`.
 
 ⊗ 09-12: сняты слой приложения (задачи · цели · планы · калибровка · ёмкость · хрупкость · антенна ·
@@ -64,10 +65,6 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         # присутствие собеседника — что чат и слух знают о том, кто рядом
         self._last_user_activity_ts: float = 0.0
         self._user_present_window_seconds: float = 90.0
-        self._last_audio_ts: float = -float("inf")
-        self._audio_active_window_s: float = 1.0
-        self._radio_feed = None
-        self._radio_error: "str | None" = None
         self._ignition_ts: float = -float("inf")
         # вход как речь (process/chat): сюрприз — причинная ошибка ядра, новизна — незнакомые слова
         self._last_input_surprise: dict | None = None
@@ -78,19 +75,11 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._theme: list = []                            # держимые слова без хабов (`field_theme`)
         self._thought_steps: int = 0                      # сколько шагов мысль прошла сама (`_think_step`)
         self._self_recognition_hist: list[float] = []
-        # чей голос — профили людей по тембру (core/voice_identity)
-        self._identity_profiles: list[dict] = []
-        self._active_profile: int | None = None
-        self._identity_unfam_alpha: float = 0.5
-        self._voice_unfamiliarity: float = 0.0
-        self._last_voice_identity: dict | None = None
-        from process.hearing import LearnedHearing
-        self._hearing = LearnedHearing(succession=self._word_after)   # ухо есть с рождения: текст читается им, рот учит его
-        self._speaking_until: float = 0.0
-        self._own_voice_sig = None
-        self._own_voice_n: float = 0.0
-        self._voice_familiar_threshold: float = 0.15
-        self._voice_stranger_threshold: float = 0.30
+        # ⊙ УХО — ЦЕЛЫЙ ОРГАН (`process.ear.Ear`): слышимое, радио, свой голос, чей голос, книга речью.
+        #   Рождается ЗДЕСЬ, а не вместе с прочими (`_birth_organs`): ему нужна связь, которой у зрения
+        #   нет — «что обычно следует за словом» читается общим ядром рта (`_word_after`).
+        from process.ear import Ear
+        self.ear = Ear(self)
         self.llm_gateway = LLMGateway(llm_config or _default_llm_config())
         if llm_config is None:
             self._apply_runtime_config_file()
@@ -125,9 +114,6 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._settle_cooldown: int = 0
         self._frame_memorable: bool = False               # событие мира на этом кадре (`_world_step`)
         self._video_stream = None                         # живой поток кадров — рождается первым кадром (`_stream`)
-        self._motor_steer: float = 0.0
-        self._motor_throttle: float = 0.3
-        self._prev_crash_kinds: int = 0
         # кора: одно поле для слуха, смысла, тела, веры, акта и вестибуляра
         self._cortical_channels: _np.ndarray = _np.zeros(self.substrate.cortical_resonator.n_channels)
         self._cortical_gain: _np.ndarray = _np.ones(self.substrate.cortical_resonator.n_channels)
@@ -144,7 +130,6 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         from adapters.phase_motor import MotorPhaseAdapter, MOTOR_DIM, MOTOR_CHANNELS
         self._cortical_audio_adapter = self._hearing._adapter           # одна улитка: ухо, кора, голос
         self._motor_acts: dict = {c: 0.0 for c in MOTOR_CHANNELS}        # акты есть с рождения — все в покое
-        self._disc_scales: dict = {}                                     # шкалы покоя граней дискомфорта — первая проба грани и есть её шкала
         # удержание взгляда потока (`saccade.hold_gaze`): клетка · сколько тактов держится · свой максимум · направление
         self._gaze_hold: dict = {"cell": None, "n": 0.0, "max": 0.0, "dir": None, "land": None, "well": None, "extent": 0.0}
         self._cortical_motor_adapter = MotorPhaseAdapter()
@@ -155,6 +140,8 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self.CORTICAL_MOTOR_SLOTS = (_bel_end, _bel_end + MOTOR_DIM)
         _mot_end = _bel_end + MOTOR_DIM
         self.CORTICAL_VESTIBULAR_SLOTS = (_mot_end, _mot_end + VESTIBULAR_DIM)
+        # ⊙ ОРГАНЫ ЗРЕНИЯ И ТЕЛА — здесь: слоты коры и моторные акты объявлены выше, и им есть на что сесть
+        self._birth_organs()
         self._feel_gravity(fov_deg=SHARP_CAM[1])            # родился стоя, прямо и без тяги — объявлено, не подставлено
         from process.sound_memory import SoundMemory
         self.sound_memory = SoundMemory(self)
