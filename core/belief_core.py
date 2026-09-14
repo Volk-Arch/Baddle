@@ -96,7 +96,7 @@ class BeliefCore:
         self._nodes: dict[str, np.ndarray] = {}                   # key → ξ (to name what's recognised)
         self._resident_nodes: dict[str, np.ndarray] = {}          # self-core — survives reset() («кто я в RAM»)
         self._resident_edges: list[tuple[str, str]] = []          # causal edges among residents
-        self._R: np.ndarray | None = None                         # embedding→N projection (lazy, by seed)
+        self._Rs: dict = {}                                       # embedding→N projection per input dimension (lazy, by seed)
         self.phases = np.random.default_rng(seed).uniform(0, TWO_PI, self.n)
         self._hold: dict[str, float] = {}                         # working-memory hold weight per concept
         self._edge_w: "tuple | None" = None                        # суммы весов долговременных рёбер по узлу (лениво; 38)
@@ -133,7 +133,7 @@ class BeliefCore:
         self._proj_key = None                                     # memo of the last projection (input bytes → phases)
         self._proj_val = None
         self._node_mat = None                                     # planted nodes as one matrix (competition, readout)
-        self._node_mat_n = None
+        self._node_mat_keys = None                                # …и множество узлов, для которого она собрана (42)
         self._adapt = None                                        # per-node awakeness (relay's repetition suppression)
         self._adapt_f = None
         self._base_w: dict[str, float] = {}                       # chunk key → the DEPTH it is planted at
@@ -153,13 +153,14 @@ class BeliefCore:
         (recognition → plant). Same seed stream, precision far under any attractor basin."""
         e = np.asarray(embedding, dtype=np.float32)
         e = e / (np.linalg.norm(e) + 1e-9)
-        if self._R is None or self._R.shape[1] != e.shape[0]:
-            self._R = (np.random.default_rng(self._seed + 1)
-                       .standard_normal((self.n, e.shape[0])).astype(np.float32))
+        R = self._Rs.get(e.shape[0])                              # ⊙ 42: своя R на размерность входа — вещь (3500) и место
+        if R is None:                                              #   (2700) чередуются каждый кадр, один слот перерисовывал R (5 мс)
+            R = np.random.default_rng(self._seed + 1).standard_normal((self.n, e.shape[0])).astype(np.float32)
+            self._Rs[e.shape[0]] = R
         key = e.tobytes()
         if self._proj_key == key:
             return self._proj_val.copy()
-        out = ((np.tanh(self._R @ e) + 1.0) * np.pi).astype(float)
+        out = ((np.tanh(R @ e) + 1.0) * np.pi).astype(float)
         self._proj_key, self._proj_val = key, out
         return out.copy()
 
@@ -172,8 +173,10 @@ class BeliefCore:
         z = np.exp(1j * xi)
         self.W_sym += weight * np.outer(z, z.conj()) / self.n
         np.fill_diagonal(self.W_sym, 0)
-        self._nodes[key] = xi.copy()
-        self._node_mat = None                                     # node set changed → competition cache stale
+        old = self._nodes.get(key)
+        if old is None or old.shape != xi.shape or not np.array_equal(old, xi):
+            self._node_mat = None                                 # узел новый или его фазы сменились → матрица узлов устарела
+        self._nodes[key] = xi.copy()                              # (42: пересадка тех же фаз матрицу не рушит — рушила каждый кадр)
 
     def plant_edge(self, from_phases: np.ndarray, to_phases: np.ndarray, weight: float = 1.0,
                    durable: "tuple[str, str] | None" = None) -> None:
@@ -443,9 +446,10 @@ class BeliefCore:
         keys = self._nodes
         if not keys:
             return None
-        if self._node_mat_n != len(keys) or self._node_mat is None:
+        names = tuple(keys)
+        if self._node_mat is None or self._node_mat_keys != names:     # множество узлов сменилось (и по именам, не по счёту)
             self._node_mat = np.exp(1j * np.stack([keys[k] for k in keys]))
-            self._node_mat_n = len(keys)
+            self._node_mat_keys = names
         return self._node_mat
 
     def _node_adapt(self, n_nodes: int):
@@ -923,6 +927,17 @@ class BeliefCore:
         for ck, entry in self._durable_chunks.items():
             if ck not in self._hold_phases:
                 self._chunk_src[ck] = list(entry[2])
+
+    def touch(self, key: str) -> bool:
+        """ВОСПРИЯТИЕ ДЕРЖИТ УЗЕЛ В ОКНЕ: удержание освежается до полного без пересадки, углубления и заряда — это не
+        событие (вход узла в окно), а продолжение того же перцепта. ⊗ 42: публикация места каждый кадр через
+        `accrete_window` осыпала всё окно с частотой кадров, углубляла узел места на +0.3 за кадр стояния, заряжала
+        держимое покадрово и рушила матрицу узлов. False — узла в окне нет: нужен вход (`accrete_window`)."""
+        k = str(key)
+        if k not in self._hold:
+            return False
+        self._hold[k] = 1.0
+        return True
 
     def accrete_window(self, items, fray: float = 1.0, decay: float = 0.85, drop: float = 0.2,
                        capacity: int = 7, chunk_min: int = 3, charge: float = 0.0) -> None:

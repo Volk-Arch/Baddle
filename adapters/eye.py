@@ -57,6 +57,8 @@
 """
 from __future__ import annotations
 
+import cv2
+
 import numpy as np
 
 TWO_PI = 2.0 * np.pi
@@ -289,7 +291,7 @@ class Sight:
         return 0.0 if not np.isfinite(d) else float(np.arctan(d / self.focal_px))
 
 
-def _channels(frame) -> tuple:
+def _channels(frame, colour: bool = True) -> tuple:
     """ОДИН ПРОХОД ПО КАДРУ отдаёт ОБА, что глазу нужно: яркость и оппонентность. Порознь они
     читали одни и те же три плоскости дважды — по замеру 7.3 ⊕ 6.0 мс на кадре 1024×576, то есть
     больше, чем вся сетчатка вместе с габорами.
@@ -300,13 +302,11 @@ def _channels(frame) -> tuple:
     if a.ndim != 3 or a.shape[2] < 3:
         return np.asarray(a, dtype=np.float32), None
     f = a[..., :3].astype(np.float32)                        # единственный перевод по кадру
-    # ⊙ Среднее трёх плоскостей — сложением плоскостей, а не редукцией по оси цвета: побитово то же
-    #   (тот же порядок сложения во float32), но редукция по короткой внутренней оси стоила 5.6 мс
-    #   против 1.0 на кадре 1024×576 (мерено 09-11).
-    grey = f[..., 0] + f[..., 1]
-    grey += f[..., 2]
+    # ⊙ Среднее трёх плоскостей — одной свёрткой по цвету (`cv2.transform`, 42): побитово то же, что сложение
+    #   плоскостей во float32 (мерено 09-15 на кадре записи: |Δ| = 0), 1.0 мс против 3 (⊗ редукция по оси цвета 5.6 мс).
+    grey = cv2.transform(f, _GREY_ROW)
     grey /= np.float32(3.0)
-    if (a.shape[0] // 2) * 2 < 8 or (a.shape[1] // 2) * 2 < 8:
+    if not colour or (a.shape[0] // 2) * 2 < 8 or (a.shape[1] // 2) * 2 < 8:
         return grey, None
     hp = _half(f)
     rh, gh, bh = hp[..., 0], hp[..., 1], hp[..., 2]
@@ -317,7 +317,7 @@ def _channels(frame) -> tuple:
 
 
 def _grey(frame) -> np.ndarray:
-    return _channels(frame)[0]
+    return _channels(frame, colour=False)[0]       # 42: широкий кадр цвета не отдаёт — и не считает его
 
 
 def _half(a: np.ndarray) -> np.ndarray:
@@ -328,9 +328,11 @@ def _half(a: np.ndarray) -> np.ndarray:
     1024×576 против 2.4 (мерено 09-11)."""
     h, w = (a.shape[0] // 2) * 2, (a.shape[1] // 2) * 2
     q = a[:h, :w]
-    if q.ndim == 3:
-        return (((q[0::2, 0::2] + q[0::2, 1::2]) + q[1::2, 0::2]) + q[1::2, 1::2]) * np.float32(0.25)
-    return ((q[0::2, 0::2] + q[0::2, 1::2]) + (q[1::2, 0::2] + q[1::2, 1::2])) * np.float32(0.25)
+    if q.dtype.kind == "c":                              # комплексную (оппонентность) cv2 не берёт — четыре среза, как прежде
+        return ((q[0::2, 0::2] + q[0::2, 1::2]) + (q[1::2, 0::2] + q[1::2, 1::2])) * np.float32(0.25)
+    # ⊙ 42: та же арифметика через `cv2.resize(INTER_AREA)` — при ровно двукратном прореживании это среднее по 2×2,
+    #   побитово равное четырём срезам (мерено 09-15: |Δ| = 0 на кадре 1024×576×3), 0.84 мс против 5.0.
+    return cv2.resize(np.ascontiguousarray(q), (w // 2, h // 2), interpolation=cv2.INTER_AREA)
 
 
 def _octaves(g: np.ndarray) -> list:
@@ -344,6 +346,7 @@ def _octaves(g: np.ndarray) -> list:
     return out
 
 
+_GREY_ROW = np.ones((1, 3), dtype=np.float32)      # свёртка по цвету: сумма трёх плоскостей (42)
 _KER_CACHE: dict = {}
 _GAUSS_CACHE: dict = {}
 #: ⊙ Ключ ядра — σ в пикселях своей октавы с точностью 0.001, и лежит она в [2, 4): около двух тысяч
@@ -390,7 +393,9 @@ def _kernels(sigma: float):
     ph = k * (x[None] * np.cos(th)[:, None, None] + y[None] * np.sin(th)[:, None, None])
     ker = (g[None] * np.exp(1j * ph)).astype(np.complex64)
     ker -= ker.mean(axis=(1, 2), keepdims=True)
-    out = (ker.reshape(ORIENTS, -1), r, k)
+    kr = ker.reshape(ORIENTS, -1)
+    # ⊙ 42: отклик — два вещественных матмула (у патча мнимой части нет): (патч @ Re ker) ⊕ i·(патч @ Im ker)
+    out = (kr, r, k, np.ascontiguousarray(kr.real.T), np.ascontiguousarray(kr.imag.T))
     if len(_KER_CACHE) < _KER_CAP:
         _KER_CACHE[q] = out
     return out
@@ -531,7 +536,7 @@ class Eye:
         for r in range(cx.shape[0]):
             o = min(max(0, int(oct_i[r]) - base), len(octs) - 1)
             img, sc = octs[o], 2 ** (o + base)
-            ker, rad, k = _kernels(max(_SIGMA_MIN, float(sigma[r]) / sc))
+            _ker, rad, k, kre, kim = _kernels(max(_SIGMA_MIN, float(sigma[r]) / sc))
             px, py = cx[r] / sc, cy[r] / sc
             ipx, ipy = np.round(px).astype(int), np.round(py).astype(int)
             inside = (ipx >= 0) & (ipx < img.shape[1]) & (ipy >= 0) & (ipy < img.shape[0])
@@ -542,7 +547,7 @@ class Eye:
             # Край кадра продолжается СВОИМ последним отсчётом: ноль здесь означал бы чёрное,
             # то есть выдуманный контраст (закон 35 контракта).
             patch = _patches(img, ipx[j], ipy[j], rad)
-            resp = patch.astype(np.complex64) @ ker.T                       # (клетки, ориентации)
+            resp = (patch @ kre) + 1j * (patch @ kim)                       # (клетки, ориентации), complex64
             # Ядро стояло в ЦЕЛОМ отсчёте — НЕСУЩАЯ переносится в истинный центр клетки: плоская
             # волна даёт e^{i k·δ}, и это ровно тот же перенос, которым живёт диспаритет.
             dx, dy = px[j] - ipx[j], py[j] - ipy[j]
@@ -596,7 +601,7 @@ class Eye:
                       ropp=None if ropp is None else _octaves(ropp))
 
     def look(self, left, right=None, fov_deg: float = SHARP_CAM[1],
-             gaze=(0.0, 0.0), verge: float = 0.0) -> Sight:
+             gaze=(0.0, 0.0), verge: float = 0.0, colour: bool = True) -> Sight:
         """Кадр (⊕ правый) → моды. `gaze` — рад от оси источника, `verge` — угол сведения (рад).
         Всё, что глаз знает, выходит отсюда. `left` может быть уже разложенным кадром (`frames`) —
         тогда взгляд по нему бесплатен."""
@@ -623,7 +628,7 @@ class Eye:
                 mono = take                      # …эти клетки видит ТОЛЬКО широкая камера
         zl = self._decorrelate(zl) * indep[:, None, None]
         z = zl
-        hue = None if fr.opp is None else self._gather_dc(fr.opp, cx, cy, sigma, oct_i)
+        hue = None if (fr.opp is None or not colour) else self._gather_dc(fr.opp, cx, cy, sigma, oct_i)   # 42: посадка цвета не читает
         beat = None
         if fr.right is not None:
             # Правый глаз смотрит в ту же точку МИРА: его сетка повёрнута на угол сведения, поэтому
@@ -752,7 +757,7 @@ def paint(eye, V, shape, fov_deg: float, gaze) -> np.ndarray:
         o = min(max(0, int(oct_i[r])), n_oct - 1)
         sc = 2 ** o
         s_o = max(_SIGMA_MIN, float(sigma[r]) / sc)
-        ker, rad, k = _kernels(s_o)
+        ker, rad, k, _kre, _kim = _kernels(s_o)
         side = 2 * rad + 1
         kk = np.conj(ker.reshape(ORIENTS, side, side))
         yy, xx = np.mgrid[-rad:rad + 1, -rad:rad + 1].astype(np.float32)

@@ -329,13 +329,13 @@ class SensorsMixin:
         w = self._inner_field().step(pre, turn=turn, reach=reach)
         self._inner_frame = fr
         self._inner_world = {"shift": (float(w["shift"][0]), float(w["shift"][1])),
-                             "flow_conf": float(w["flow_conf"]),
                              "surprise": float(w["surprise"]), "explained": float(w["explained"]),
                              "act_residual": w.get("act_residual"), "advance": w.get("advance")}
         if body is not None:
             adv = w.get("advance")
-            if float(w["surprise"]) >= 1.0 or self._crashed_now:
-                body.v = 0.0                       # разрыв мира и удар: скорость тела неизвестна, как и место, — отолиты соберут заново
+            if body.v == body.v and (float(w["surprise"]) >= 1.0 or self._crashed_now):
+                body.v = 0.0                       # разрыв мира и удар гасят ИЗВЕСТНУЮ скорость; неизвестную (рождение, сон) первый
+                #                                    кадр не обнуляет — ноль здесь снова кормил отказ глаза у прожитого мозжечка
             elif adv is not None and adv == adv and took[2] > 0.0 and float(body.baseline) > 0.0:
                 # ⊙ МОЗЖЕЧОК, СКОРОСТЬ (09-15, роадмап 6): между чтениями поля тело интегрирует отолиты (`stream.py`) —
                 #   ожидание своей скорости; ход глаза — притязание; невязка за прожитой шириной — ложь глаза (наплыв
@@ -446,21 +446,11 @@ class SensorsMixin:
         # ⊙ Спрашиваются только те, кто МОЖЕТ ответить: диспаритет меньше пикселя источника не есть
         #   измерение (тот же закон, которым живёт `indep`) — правило дома про медиану по населению,
         #   которое ответить не может.
-        _sc = _np.nan
-        if sight.beat is not None:
-            _dall = _np.asarray(sight.disparity, dtype=float)
-            _ok = _np.isfinite(_dall) & (_dall >= 1.0)
-            if _ok.any():
-                _sc = float(_np.median(_dall[_ok]))
-        # ⊙ И СОБСТВЕННЫЙ МАСШТАБ ФОВЕАЛЬНОЙ ПОЛОСЫ — σ её клетки в пикселях ЭТОГО источника.
-        #   Это единственная величина, которой орган ограничивает свой же диспаритет: однозначность
-        #   биения ровно ±σ КЛЕТКИ. Всё, что надо зажать в (0,1), зажимается ЕЮ, а не числом.
-        _sg = float(sight.sigma_px[max(0, _BE[1] - 1)]) if _np.size(sight.sigma_px) else 0.0
+        # ⊗ 42: `depth_scene_px` (медиана диспаритета по всей сцене) и `depth_sigma_px` (σ фовеальной клетки) считались
+        #   каждую фиксацию и не читались никем — ни органом, ни пробой.
         out = {"gaze": tuple(gaze),
                "verge": sight.verge_norm,
                "depth_px": (None if not _np.isfinite(_fov) else float(_fov)),
-               "depth_scene_px": (None if not _np.isfinite(_sc) else float(_sc)),
-               "depth_sigma_px": (_sg if _sg > 0.0 else None),
                # ⊙ ПРОЖИТОЕ ЭТОГО ВЗГЛЯДА — чего поле при нём объяснить не могло. Прожитое КАДРА —
                #   шаг мира прямым взглядом (`world`): им и судится акт (роадмап ②), а не фиксацией:
                #   у фиксации тонкое необъяснено по построению, у прямого взгляда кадр к кадру
@@ -730,26 +720,31 @@ class SensorsMixin:
         #   стоянками 55% кадров стояли, норма шага поля (cos вид → следующий вид, одна на все ямы) сжималась к 1, и на
         #   третьем круге чтение отказывало 5 стартам из 12 при кандидате в окне — отказы суть стоянки (пути 410 · 930 ·
         #   967 кадров), мерено по сырью прогона 09-14. Первый вид места роется всегда.
+        dug = False
         if cur is not None and body is not None and self._place_dug_since < float(self._video_stream._depth_law["eye_h"]):
             w = cur
         else:
             w = pf.dig([f], same=same, pose=pose)
             self._place_dug_since = 0.0
+            dug = True
         if cur is None:
-            self._place_publish(w, prev=prev)
+            self._place_publish(w, prev=prev, dug=True)         # старт: узел места входит в окно
             self._place_prev = None
         else:
-            self._place_publish(w, prev=cur)
+            self._place_publish(w, prev=cur, dug=dug)
         self._place_cur, self._place_known = w, known
         return {"view": f"p{w}", "known": known, "n_views": pf.n_wells, "stretch": f"p{w}"}
 
-    def _place_publish(self, w: int, prev: "int | None") -> None:
+    def _place_publish(self, w: int, prev: "int | None", dug: bool) -> None:
         """ОСЕВШЕЕ МЕСТО — УЗЛОМ ОБЩЕГО ЯДРА, тем же путём, что вещь (`publish_thing`): узел «место:p», портрет —
         средняя раскладка ямы проекцией ядра; в кору он уезжает слотом ВЕРЫ. На смене места — направленное
         ДОЛГОВРЕМЕННОЕ ребро прежнее → новое (`plant_edge(durable=…)`): «что за чем» живёт там, где у
         дома есть этот примитив, а не во втором графе."""
         import numpy as _np
         bc = self.substrate.belief_core
+        # ⊙ 42: СОБЫТИЕ — старт и вырытый вид (портрет сменился); между ними тот же перцепт держит узел в окне (`touch`)
+        if not dug and prev == w and bc is not None and bc.touch(f"место:p{w}"):
+            return
         # ⊙ ПОРТРЕТ ДЕКОРРЕЛИРОВАН — чем это место отличается от всех виденных (зубчатая, как у вещи):
         #   раскладки мест делят дорогу и небо, и без вычитания среднего направленное ребро одного
         #   места читалось у всех (мерено 09-09: из p3 «впереди p7» при силе 1.0)
@@ -871,10 +866,10 @@ class SensorsMixin:
             return False
         # слово этой публикации — от учителя, а без него — то, что шестерёнка уже знает об этой яме
         # (ребро и узел переписываются свежими фазами вместе, иначе они разъедутся)
-        w = str(word or "").strip() or (self.thing_word(k)[0] or "")
         xi = self._thing_phases(k)
         if xi is None:
             return False
+        w = str(word or "").strip() or (self.thing_word(k, xi)[0] or "")   # 42: портрет вещи считается один раз
         items = [(f"вещь:{k}", xi)]
         wph = self._word_phases(w) if w else None
         if wph is not None:
@@ -907,7 +902,7 @@ class SensorsMixin:
             return None
         return self.substrate.belief_core._project(_np.asarray(c, dtype=float)) % (2 * _np.pi)
 
-    def thing_word(self, key: "str | None") -> "tuple[str | None, float]":
+    def thing_word(self, key: "str | None", xt=None) -> "tuple[str | None, float]":
         """СЛОВО, ДО КОТОРОГО ПРОВОРАЧИВАЕТСЯ МЫШЛЕНИЕ ОТ ВЕЩИ — один направленный шаг по `W_asym`
         общего ядра от узла вещи (`predict`). Есть ребро — узел слова и проекция ≈ 1; нет — пустота:
         (None, ≈0). Порог тот же, каким `causal_completion` читает пробел (0.5 — сходимость оседания на
@@ -916,18 +911,36 @@ class SensorsMixin:
         k = str(key or "").strip()
         if bc is None or not k:
             return None, 0.0
-        xt = bc._nodes.get(f"вещь:{k}")
+        if xt is None:
+            xt = bc._nodes.get(f"вещь:{k}")
         if xt is None:
             xt = self._thing_phases(k)
         if xt is None:
             return None, 0.0
+        keys, o = self._edge_strengths(bc, xt)          # 42: один шаг по `W_asym` ко всем узлам разом
         best, sc = None, 0.0
-        for nk, xw in list(bc._nodes.items()):       # копией — ядро пишет другой поток (конвейер)
-            if str(nk).startswith("слово:"):
-                s = self._edge_strength(bc, xt, xw)
-                if s > sc:
-                    best, sc = str(nk)[len("слово:"):], s
+        if keys is not None:
+            for i, nk in enumerate(keys):
+                if nk.startswith("слово:") and o[i] > sc:
+                    best, sc = nk[len("слово:"):], float(o[i])
         return (best if sc > 0.5 else None), float(sc)
+
+    @staticmethod
+    def _edge_strengths(bc, x_from):
+        """СИЛА НАПРАВЛЕННОГО РЕБРА from → КАЖДЫЙ узел ядра разом — `Re(z_to† W_asym z_from)/n` по матрице узлов: та же
+        величина, что `_edge_strength` (42: цикл по узлам считал один и тот же матвек по каждому). (имена, силы) или (None, None)."""
+        import numpy as _np
+        M = bc._node_matrix()
+        if M is None:
+            return None, None
+        try:
+            keys = [str(k) for k in bc._nodes]           # копией — ядро пишет другой поток (конвейер)
+        except RuntimeError:
+            return None, None
+        if len(keys) != M.shape[0]:
+            return None, None
+        zf = _np.exp(1j * (_np.asarray(x_from, dtype=float)[: bc.n] % (2 * _np.pi)))
+        return keys, _np.real(M.conj() @ (bc.W_asym @ zf)) / bc.n
 
     @staticmethod
     def _edge_strength(bc, x_from, x_to) -> float:
@@ -955,12 +968,20 @@ class SensorsMixin:
             return None
         alive = set(t.alive().tolist())
         best, sc = None, 0.0
-        for nk, xt in list(bc._nodes.items()):       # копией — ядро пишет другой поток (конвейер)
-            nk = str(nk)
-            if nk.startswith("вещь:t") and nk[len("вещь:t"):].isdigit() and int(nk[len("вещь:t"):]) in alive:
-                s = self._edge_strength(bc, xt, xw)
-                if s > sc:
-                    best, sc = int(nk[len("вещь:t"):]), s
+        # 42: сила ребра вещь → слово по всем вещам разом — Re(z_w† W_asym z_t)/n = Re(z_t† W_asym† z_w)/n
+        import numpy as _np
+        M = bc._node_matrix()
+        try:
+            keys = [str(k) for k in bc._nodes]           # копией — ядро пишет другой поток (конвейер)
+        except RuntimeError:
+            return None
+        if M is None or len(keys) != M.shape[0]:
+            return None
+        zw = _np.exp(1j * (_np.asarray(xw, dtype=float)[: bc.n] % (2 * _np.pi)))
+        o = _np.real(M @ _np.conj(bc.W_asym.T @ zw)) / bc.n
+        for i, nk in enumerate(keys):
+            if nk.startswith("вещь:t") and nk[len("вещь:t"):].isdigit() and int(nk[len("вещь:t"):]) in alive and o[i] > sc:
+                best, sc = int(nk[len("вещь:t"):]), float(o[i])
         return best if sc > 0.5 else None
 
     def sleep_wave_organs(self) -> dict:
@@ -1052,11 +1073,11 @@ class SensorsMixin:
             # the event ENDED a place (the boundary is edge-triggered since 09-09; the transition frame
             # has no place of its own): the episode binds the place just lived to what stood in it
             view = f"p{self._place_prev}"
-        ph_place = self._place_phases(view)
-        if ph_place is None:
-            return
         if not memorable:
             return                           # «смотришь ≠ запоминаешь» — a place-anchor is laid ONLY on a memorable frame
+        ph_place = self._place_phases(view)  # 42: портрет и проекция — только когда есть что класть
+        if ph_place is None:
+            return
         felt = self._felt_context()          # the «состояние» third — the moment it was lived in
         # ⊗ 09-14: «погода вещей» (медленное круговое EMA всех осмотренных) снята — её читал только адрес места по
         #   углу (`_place_address`), мёртвый с 08-31 вместе с текстом эпизода (`concept`): слово вещи в эпизод не
@@ -1914,15 +1935,8 @@ class SensorsMixin:
         if parvo:                         # parvo publishes HELD perception state and leaves: no UI
             return trace                  # payload (that feeds the browser-camera HTTP path; FreeRun
             #                               drops the trace) and no motor — the wheel is thin's organ
-        # ⊙ Осталось то, у чего источник живой: ФОВЕЯ — куда глаз смотрит сейчас.
-        try:
-            fov = vs._last_fovea
-            if fov is not None:
-                trace["object_fovea"] = fov              # {cx, cy, r} norm — the bright round high-acuity focus
-                trace["object_bbox"] = [round(fov["cx"] - fov["r"], 3), round(fov["cy"] - fov["r"], 3),
-                                        round(2 * fov["r"], 3), round(2 * fov["r"], 3)]
-        except Exception:
-            swallowed()
+        # ⊗ 42: `object_fovea`/`object_bbox` в следе — писались каждый кадр, читателя не было (фовею живой читатель берёт
+        #   у потока, `_last_fovea`).
         self._motor_emit(trace, dt)
         return trace
 

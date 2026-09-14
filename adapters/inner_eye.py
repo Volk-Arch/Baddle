@@ -87,7 +87,7 @@ class InnerEye:
     второй разметки нет; фиксация читает поле своей сеткой через ту же карту сбора."""
 
     __slots__ = ("eye", "V", "n", "_ecc", "_alpha", "_width", "_theta", "_map", "_sig",
-                 "_fovea", "acts", "_mu0", "_E0", "_s0", "_g0", "_rot", "_d0", "_area", "_P0")
+                 "_fovea", "acts", "_mu0", "_E0", "_s0", "_g0", "_rot", "_d0", "_area", "_P0", "_f32", "_k32")
 
     def __init__(self, eye=None):
         self.eye = eye if eye is not None else default_eye()
@@ -100,6 +100,11 @@ class InnerEye:
         _edge = np.asarray(self.eye._ang[1], dtype=float)
         self._area = 2.0 * np.pi * (np.cos(_edge[:-1]) - np.cos(_edge[1:])) / float(sp)   # телесный угол клетки
         self._theta = np.asarray(self.eye._theta, dtype=float)
+        # ⊙ 42: геометрия поля в float32 — раз при рождении; сбор считает в ней (закон тот же, |Δ| < 1e-5)
+        self._f32 = (self._ecc.astype(np.float32), np.cos(self._alpha).astype(np.float32),
+                     np.sin(self._alpha).astype(np.float32), self._width.astype(np.float32),
+                     np.cos(self._theta).astype(np.float32), np.sin(self._theta).astype(np.float32))
+        self._k32 = None                                          # несущая колец в float32 — с первого взгляда
         self._fovea = float(self.eye._ang[1][_BAND_EDGES[1]])    # фовеальная полоса, рад — ширина метки
         self._map: dict = {}
         self._sig = None                                          # σ клетки в РАДИАНАХ — с первого взгляда
@@ -121,6 +126,7 @@ class InnerEye:
         sig = np.arctan(np.asarray(sight.sigma_px, dtype=float) / max(float(sight.focal_px), 1e-9))
         if self._sig is None or sig.shape != self._sig.shape or not np.allclose(sig, self._sig):
             self._sig = sig
+            self._k32 = self._k().astype(np.float32)
             self._map = {}                                        # карта переноса несёт несущую — пересчёт
 
     def _k(self) -> np.ndarray:
@@ -134,11 +140,11 @@ class InnerEye:
         return np.pi / np.maximum(self._sig, 1e-9)
 
     # ── карта сбора — одна для хода мира и для чтения фиксацией ─────────────────────────
-    def _shift_map(self, d, delta=None):
+    def _shift_map(self, d, delta=None, rows=None):
         """ОТКУДА КАЖДАЯ КЛЕТКА БЕРЁТ СВОЁ СОДЕРЖИМОЕ при сдвиге содержимого на `d`, рад, ⊕ радиальном
         сдвиге `delta` (RINGS, SPOKES), своём у клетки (ход вперёд; без него — один поворот, и карта
         кэшируется), или пачке таких сдвигов (…, RINGS, SPOKES) — кандидатов ландшафта хода (`advance`):
-        → (кольцо, спица, внутри, поворот несущей, вес по масштабу).
+        → (кольцо, спица, комплексный вес соседа: поворот несущей × доля × согласие масштабов × внутри поля).
 
         ⭐⭐⭐⭐ ЭТО СОБИРАНИЕ, А НЕ РАССЕИВАНИЕ. Клетка, смотрящая теперь в θ, до сдвига смотрела в
         θ − d ⇒ спрашивать надо У НЕЁ: «кто держал это направление». Рассеивание оставляло ДЫРЫ там,
@@ -151,16 +157,18 @@ class InnerEye:
           плоскости земли он грубее ровно во столько, во сколько мир к клетке увеличился."""
         key = None
         if delta is None:
-            key = (round(float(d[0]), 6), round(float(d[1]), 6))
+            key = (round(float(d[0]), 6), round(float(d[1]), 6), rows)
             got = self._map.get(key)
             if got is not None:
                 return got
-        ex, al = self._ecc, self._alpha
+        # ⊙ 42: лестница поворота читает одну полосу колец — собирается только она (соседи берутся из всего поля)
+        lo, hi = (0, self._ecc.size) if rows is None else (int(rows[0]), int(rows[1]))
+        ex, al = self._ecc[lo:hi], self._alpha
         ca, sa = np.cos(al)[None, :], np.sin(al)[None, :]
         sx, sy = ex[:, None] * ca - float(d[0]), ex[:, None] * sa - float(d[1])
         if delta is not None:
             sx, sy = sx - delta * ca, sy - delta * sa
-        out = self._gather_at(sx, sy, self._width[:, None])
+        out = self._gather_at(sx, sy, self._width[lo:hi, None])
         if key is not None:
             self._map[key] = out                                 # карта живёт кадр (`step` её сбрасывает), не счётом
         return out
@@ -175,42 +183,62 @@ class InnerEye:
           природного содержимого (`eye.md` §4: перенос на долю клетки терял половину периферии уже при 1.9°) —
           несущая поворачивается, огибающая нет. Четыре соседа, каждый повёрнут к ТОЙ ЖЕ точке и взвешен долей,
           несут и огибающую (интерполяция струй с поправкой фазы), и это тот же закон сбора, что был."""
-        ex, al = self._ecc, self._alpha
-        ecc_s, ang_s = np.hypot(sx, sy), np.arctan2(sy, sx) % TWO_PI
-        n_r, n_s = len(ex), len(al)
-        r_lo = np.clip(np.searchsorted(ex, ecc_s, side="right") - 1, 0, n_r - 1)
+        # ⊙ 42 (09-15): тот же закон в float32 без временных массивов float64 — партия из 33 кандидатов стоила 50 мс,
+        #   и это были не вычисления, а `np.where`/`np.stack`/`exp` над complex128 (пересчёт слово в слово, |Δ| < 1e-5)
+        ex, cos_al, sin_al, width32, cos_th, sin_th = self._f32
+        sx = np.asarray(sx, dtype=np.float32)
+        sy = np.asarray(sy, dtype=np.float32)
+        ecc_s = np.hypot(sx, sy)
+        ang_s = np.arctan2(sy, sx) % np.float32(TWO_PI)
+        n_r, n_s = ex.size, cos_al.size
+        r_lo = np.searchsorted(ex, ecc_s, side="right") - 1
+        np.clip(r_lo, 0, n_r - 1, out=r_lo)
         r_hi = np.minimum(r_lo + 1, n_r - 1)
         e_lo, e_hi = ex[r_lo], ex[r_hi]
-        t_r = np.where(e_hi > e_lo, np.clip((ecc_s - e_lo) / np.maximum(e_hi - e_lo, 1e-12), 0.0, 1.0), 0.0)
-        step = TWO_PI / n_s                                            # спицы равномерны от нуля
-        f = ang_s / step
-        s_lo = np.floor(f).astype(int) % n_s
+        span = e_hi - e_lo
+        t_r = np.clip((ecc_s - e_lo) / np.maximum(span, np.float32(1e-12)), 0.0, 1.0) * (span > 0)
+        f = ang_s * np.float32(n_s / TWO_PI)                           # спицы равномерны от нуля
+        fl = np.floor(f)
+        s_lo = fl.astype(np.int64) % n_s
         s_hi = (s_lo + 1) % n_s
-        t_a = f - np.floor(f)
-        rings = np.stack([r_lo, r_lo, r_hi, r_hi], axis=-1)
-        spokes = np.stack([s_lo, s_hi, s_lo, s_hi], axis=-1)
-        bw = np.stack([(1.0 - t_r) * (1.0 - t_a), (1.0 - t_r) * t_a, t_r * (1.0 - t_a), t_r * t_a], axis=-1)
-        inside = (ecc_s <= float(ex[-1]))[..., None] & (bw > 1e-6)
-        dx = sx[..., None] - ex[rings] * np.cos(al[spokes])            # промах точки мимо центра КАЖДОГО соседа
-        dy = sy[..., None] - ex[rings] * np.sin(al[spokes])
+        t_a = f - fl
+        shp = ecc_s.shape + (4,)
+        rings = np.empty(shp, dtype=np.int64)
+        spokes = np.empty(shp, dtype=np.int64)
+        bw = np.empty(shp, dtype=np.float32)
+        rings[..., 0] = r_lo; rings[..., 1] = r_lo; rings[..., 2] = r_hi; rings[..., 3] = r_hi
+        spokes[..., 0] = s_lo; spokes[..., 1] = s_hi; spokes[..., 2] = s_lo; spokes[..., 3] = s_hi
+        u_r, u_a = 1.0 - t_r, 1.0 - t_a
+        bw[..., 0] = u_r * u_a; bw[..., 1] = u_r * t_a; bw[..., 2] = t_r * u_a; bw[..., 3] = t_r * t_a
+        inside = (ecc_s <= ex[-1])[..., None] & (bw > 1e-6)
+        e_nb = ex[rings]
+        dx = sx[..., None] - e_nb * cos_al[spokes]                    # промах точки мимо центра КАЖДОГО соседа
+        dy = sy[..., None] - e_nb * sin_al[spokes]
         # ⭐⭐⭐⭐⭐ ЗАКОН ПОПРАВКИ ИЗМЕРЕН, А НЕ ВЫВЕДЕН (09-02): фаза несущей источника меняется на
         # `k·(−ε_x·cosθ + ε_y·sinθ)`, k = π/σ ИСТОЧНИКА; знак по x обратен наивному (переписка «куда уезжает →
         # откуда берёт» переворачивает разности), по y прямой (ядро считает y вниз, поле — вверх).
-        k = self._k()[rings]
-        ramp = np.exp(1j * k[..., None] * (-dx[..., None] * np.cos(self._theta)
-                                           + dy[..., None] * np.sin(self._theta))).astype(np.complex64)
+        k = self._k32[rings][..., None]
+        phase = k * (dy[..., None] * sin_th - dx[..., None] * cos_th)
+        ramp = np.empty(phase.shape, dtype=np.complex64)
+        np.cos(phase, out=ramp.real)
+        np.sin(phase, out=ramp.imag)
         # ⭐⭐⭐⭐ вес по согласию масштабов — отношение ширин колец источника и цели (грубое в тонкое целиком
         # уносило остаток до 4.23; перекрытие спектров и ширина×увеличение отвергнуты 09-03 · 09-08)
-        wid = np.asarray(width, dtype=float)[..., None]
-        w = (np.minimum(self._width[rings], wid) / np.maximum(self._width[rings], wid)).astype(np.float32)
-        return rings, spokes, inside, ramp, (w * bw).astype(np.float32)
+        wid = np.asarray(width, dtype=np.float32)[..., None]
+        w_nb = width32[rings]
+        w = np.minimum(w_nb, wid) / np.maximum(w_nb, wid)
+        w *= bw
+        w *= inside
+        ramp *= w[..., None]                                          # один комплексный вес: поворот × доля × согласие × внутри
+        return rings, spokes, ramp
 
-    def _transport(self, F: np.ndarray, d, delta=None) -> np.ndarray:
-        """`F`, СОБРАННОЕ ПОСЛЕ СДВИГА СОДЕРЖИМОГО НА `d` ⊕ `delta` — утверждение о том, что увидит сетчатка."""
+    def _transport(self, F: np.ndarray, d, delta=None, rows=None) -> np.ndarray:
+        """`F`, СОБРАННОЕ ПОСЛЕ СДВИГА СОДЕРЖИМОГО НА `d` ⊕ `delta` — утверждение о том, что увидит сетчатка;
+        `rows` — только эта полоса колец (лестница поворота), соседи из всего `F`."""
         if self.n == 0 or self._sig is None:
-            return np.zeros_like(self.V)                          # пустому полю переносить нечего
-        ring, spoke, inside, ramp, w = self._shift_map(d, delta)
-        return np.where(inside[..., None], F[ring, spoke] * ramp * w[..., None], 0.0).sum(axis=-2).astype(np.complex64)
+            return np.zeros_like(self.V if rows is None else self.V[rows[0]:rows[1]])   # пустому полю переносить нечего
+        ring, spoke, rw = self._shift_map(d, delta, rows)
+        return (F[ring, spoke] * rw).sum(axis=-2)
 
     def read(self, gaze) -> np.ndarray:
         """ПОЛЕ ГЛАЗАМИ ФИКСАЦИИ В `gaze` (рад от оси источника) — чтение, а не состояние: взгляд
@@ -231,10 +259,14 @@ class InnerEye:
         ⊙ Пустому полю читать нечего, и честный ответ — нуль, а не выдуманный ход."""
         if self.n == 0:
             return (0.0, 0.0), 0.0
-        b = np.asarray(z) * np.conj(self.V if against is None else against)
         k = self._k()[:, None, None]
-        if rows is not None:
-            b, k = b[rows[0]:rows[1]], k[rows[0]:rows[1]]
+        if rows is None:
+            b = np.asarray(z) * np.conj(self.V if against is None else against)
+        else:
+            lo, hi = rows
+            zz = np.asarray(z)[lo:hi]
+            ag = self.V[lo:hi] if against is None else (against if against.shape[0] == zz.shape[0] else against[lo:hi])
+            b, k = zz * np.conj(ag), k[lo:hi]                    # 42: перенос уже может быть одной полосой
         amp = np.abs(b)
         if not np.isfinite(amp).any() or amp.max() <= 1e-12:
             return (0.0, 0.0), 0.0
@@ -277,7 +309,7 @@ class InnerEye:
         ⊗ Лестница от ТОЧКИ приора (до 09-11) шла за неверным числом — крупная ступень МНК дочитывала лишь часть
           промаха (запись, 10…20°/с: каналы ×0.5 — ошибка 0.49°, ×1.5 — 0.65°, нуль — 1.88° против 0.20° у точных)."""
         lo, hi = _LADDER[0]
-        b = (np.asarray(z) * np.conj(self._transport(self.V, start)))[lo:hi]
+        b = np.asarray(z)[lo:hi] * np.conj(self._transport(self.V, start, rows=(lo, hi)))
         live = np.abs(b).sum(axis=(1, 2)) > 1e-12
         if not live.any():
             return start
@@ -305,7 +337,7 @@ class InnerEye:
         rot = self._window(z, (-float(turn[0]), -float(turn[1])) if turn is not None else self._rot)
         conf = 0.0
         for j, rows in enumerate(_LADDER):
-            r, c = self.flow(z, self._transport(self.V, rot), rows)
+            r, c = self.flow(z, self._transport(self.V, rot, rows=rows), rows)
             rot = (rot[0] + r[0], rot[1] + r[1])
             conf = c if j == 0 else conf
         # ⊗ Радиальный ход, ДОЧИТАННЫЙ остатком дважды, как перенос поля (09-10): поле объясняло переносом
@@ -340,7 +372,7 @@ class InnerEye:
         ok = np.asarray(sight.seen, dtype=bool) & np.isfinite(d) & (d >= 0.5)   # полпикселя источника — предел пары
         if ok.sum() < self.V.shape[1]:
             return float("nan")
-        zc = np.asarray(sight.z).astype(np.complex64)[ok]                         # (клетки, ориентации)
+        zc = np.asarray(sight.z, dtype=np.complex64)[ok]                          # (клетки, ориентации)
         R = float(sight.focal_px) / d[ok]                                         # дальность, разносов глаз
         th = np.broadcast_to(self._ecc[:, None], ok.shape)[ok]
         al = np.broadcast_to(self._alpha[None, :], ok.shape)[ok]
@@ -349,9 +381,8 @@ class InnerEye:
 
         def land(a):
             src = np.arctan2(ys[None, :], xs[None, :] + a[:, None])               # где было содержимое до шага
-            ring, spoke, inside, ramp, w = self._gather_at(src * np.cos(al) - float(rot[0]),
-                                                           src * np.sin(al) - float(rot[1]), wd)
-            P = np.where(inside[..., None], self.V[ring, spoke] * ramp * w[..., None], 0.0).sum(axis=-2)   # (канд., клетки, ор.)
+            ring, spoke, rw = self._gather_at(src * np.cos(al) - float(rot[0]), src * np.sin(al) - float(rot[1]), wd)
+            P = (self.V[ring, spoke] * rw).sum(axis=-2)                             # (канд., клетки, ор.)
             agree = np.real((zc[None] * np.conj(P)).sum(axis=2))
             return (agree / np.maximum(np.sqrt((np.abs(P) ** 2).sum(axis=2)), 1e-12)).sum(axis=1)
 
@@ -369,7 +400,7 @@ class InnerEye:
 
     # ── остаток при взгляде — одна арифметика на шаг мира и на чтение фиксацией ─────────
     def _residual(self, sight, P):
-        z = np.asarray(sight.z).astype(np.complex64)
+        z = np.asarray(sight.z, dtype=np.complex64)
         seen = np.asarray(sight.seen, dtype=bool)
         E = (z - P).astype(np.complex64)                       # ОСТАТОК — то, чего предсказание не объяснило
         # ⭐⭐⭐⭐ ПРЕДСКАЗАНИЕ СТОИ́Т РОВНО СТОЛЬКО, НАСКОЛЬКО ОНО БЬЁТ ПУСТОЕ ПРЕДСКАЗАНИЕ.
@@ -413,12 +444,12 @@ class InnerEye:
         необъяснённого, `act_residual` — «ждал поворот X, мир повернулся на Y» (сколько лестница
         дочитала сверх объявленного), `advance` — прочитанный ход тела вперёд за кадр, разносов глаз."""
         self._map = {}                                              # ⊙ 09-15 (42): карта переноса — раз на кадр; кэш по счёту (512) молчал после девяти секунд живьём
-        z = np.asarray(sight.z).astype(np.complex64)
+        z = np.asarray(sight.z, dtype=np.complex64)
         self._take_sig(sight)
         self._g0 = (float(sight.gaze[0]), float(sight.gaze[1]))
         # ⊙ СОБСТВЕННЫЙ ПОВОРОТ ЕСТЬ СДВИГ СОДЕРЖИМОГО С ОБРАТНЫМ ЗНАКОМ: повернул голову правее — мир
         #   на сетчатке уехал левее. Поле живёт сдвигом СОДЕРЖИМОГО (его и читает `motion`).
-        rot, delta, conf = self.motion(z, turn)
+        rot, delta, _conf = self.motion(z, turn)
         moved = self.advance(sight, rot, reach) if self.n else float("nan")
         act_res = (float(np.hypot(rot[0] + float(turn[0]), rot[1] + float(turn[1])))
                    if turn is not None and self.n else None)
@@ -440,7 +471,7 @@ class InnerEye:
             self.acts = [a for a in self.acts if a[2] > 1e-2]     # учёт, не физика: истаявшее не хранится
         self._mu0 = r["mu"]
         self._E0, self._s0 = r["E"], sight
-        return {"shift": rot, "flow_conf": conf, "error": r["E"], "act_residual": act_res,
+        return {"shift": rot, "act_residual": act_res,                    # 42: `error`/`flow_conf` никто не читал
                 "explained": r["explained"], "surprise": r["surprise"], "advance": moved}
 
     def percept(self, sight) -> dict:

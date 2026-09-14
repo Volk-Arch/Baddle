@@ -166,7 +166,7 @@ class Stream:
                     # ПОПРАВКА ПОСАДКИ — корректирующий взгляд этого мига: взгляд с места, где глаз стоит,
                     # оседает в масштабе ЗАПУСКА; поправка меньше своей фовеи — посадка кончилась (тоньше глаз
                     # не правит). Протяжённость найденного мерится по нему же (`found_extent`).
-                    s_land = eye.look(_fr, gaze=st["dir"])
+                    s_land = eye.look(_fr, gaze=st["dir"], colour=False)   # 42: поправка читает только форму
                     p_land = saccade_field(arr, sight=s_land)
                     ox, oy, _ = settle_landing(p_land, (0.0, 0.0), s_land.ecc, s_land.alpha, s_land.edge,
                                                kernel=st["land"])
