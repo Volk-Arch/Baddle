@@ -74,6 +74,7 @@ from __future__ import annotations
 import numpy as np
 
 from adapters.eye import ORIENTS, TWO_PI, _BAND_EDGES, default_eye
+from core.primitives import vertex
 
 #: лестница чтения поворота — от крупных клеток к мелким, полосами самой сетчатки
 _LADDER = ((_BAND_EDGES[2], _BAND_EDGES[3]), (_BAND_EDGES[1], _BAND_EDGES[2]), (_BAND_EDGES[0], _BAND_EDGES[1]))
@@ -388,14 +389,9 @@ class InnerEye:
 
         q = float(reach) * np.linspace(0.0, 1.0, _LAND_N + 1) ** 2
         grid = np.concatenate((-q[:0:-1], q))
-        j = int(np.argmax(land(grid)))
+        _, _, j = vertex(grid, land(grid), refine=False)                          # узел вершины по всему охвату
         fine = np.linspace(grid[max(j - 1, 0)], grid[min(j + 1, grid.size - 1)], _LAND_N + 1)
-        L = land(fine)
-        i = int(np.argmax(L))
-        a = float(fine[i])
-        den = L[i - 1] - 2.0 * L[i] + L[i + 1] if 0 < i < fine.size - 1 else 0.0
-        if den < 0.0:                                                             # вершина между узлами
-            a += 0.5 * float(L[i - 1] - L[i + 1]) / float(den) * float(fine[1] - fine[0])
+        a, _, _ = vertex(fine, land(fine))                                        # вершина между соседями — параболой
         return a
 
     # ── остаток при взгляде — одна арифметика на шаг мира и на чтение фиксацией ─────────

@@ -252,13 +252,12 @@ class CorticalResonator:
     def completion_bar(self, slot: str, conf: float) -> bool:
         """Уверенность достройки против своей же истории (порог из распределения субстрата, а не константа):
         достройка засчитывается, когда она выступает над обычной для этого слота. Копит историю сама."""
-        from core.phase_memory import adaptive_resonance_threshold
-        h = self._conf_hist.setdefault(slot, [])
-        h.append(float(conf))
-        if len(h) > 600:
-            del h[:len(h) - 600]
-        bar = adaptive_resonance_threshold(np.asarray(h, dtype=float), sigma_k=2.0, robust=True)
-        return bool(len(h) >= 30 and conf > bar)
+        from core.primitives import Lived
+        h = self._conf_hist.get(slot)
+        if h is None:
+            h = self._conf_hist[slot] = Lived(600, 30, 2.0, robust=True)
+        h.add(float(conf))
+        return h.out_of_ordinary(conf)
 
     def _normalize_rows(self) -> None:
         """Homeostatic — row L2 norm → 1 (signs preserved)."""

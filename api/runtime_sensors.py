@@ -347,22 +347,17 @@ class SensorsMixin:
         #   спрашивает «стоит ли это памяти»: место кончается на событии (`see_place`), эпизод
         #   место ⊗ вещь ложится только на событие (`_lay_episodes`), аппрайзал прибавляет к нему
         #   заряд момента (`feed_image`). Смотришь ≠ запоминаешь (Игорь 07-21).
-        from collections import deque
+        from core.primitives import Lived
         hist = self._seen_surprise_hist
         if hist is None:
-            hist = self._seen_surprise_hist = deque(maxlen=120)
-        bar = 0.1
-        if len(hist) >= 30:
-            # ⊙ норма РОБАСТНА к своим же выбросам: кадр-разрыв (неожиданность ≥ 1) в окне поднимал
-            #   mean+2σ так, что 200 кадров после него событий не было вовсе (мерено 09-09 на границе
-            #   круга записи). Медиана ⊕ 2·1.4826·MAD — тот же k, устойчивый центр и разброс.
-            import numpy as _np
-            h = _np.asarray(hist, dtype=float)
-            med = float(_np.median(h))
-            bar = max(0.1, med + 2.0 * 1.4826 * float(_np.median(_np.abs(h - med))))
+            hist = self._seen_surprise_hist = Lived(120, 30, 2.0 * 1.4826, robust=True)
+        # ⊙ норма РОБАСТНА к своим же выбросам: кадр-разрыв (неожиданность ≥ 1) в окне поднимал
+        #   mean+2σ так, что 200 кадров после него событий не было вовсе (мерено 09-09 на границе
+        #   круга записи). Медиана ⊕ 2·1.4826·MAD — тот же k, устойчивый центр и разброс.
+        bar = max(0.1, hist.width()) if hist.lived else 0.1
         sp = float(self._inner_world["surprise"])
-        norm = len(hist) >= 30                      # пока нормы нет, «из ряда вон» сказать не о чем
-        hist.append(sp)
+        norm = hist.lived                           # пока нормы нет, «из ряда вон» сказать не о чем
+        hist.add(sp)
         # ⊙ ДВА ВОПРОСА — ДВА ИМЕНИ: событие МИРА (кадр не объяснён сверх нормы потока) кончает место;
         #   памятный кадр = событие мира ⊕ заряд аппрайзала (`feed_image`) — кладёт эпизод. Место не
         #   кончается от того, что тело взволновалось (мерено 09-09: путь скана и путь одного взгляда
@@ -816,7 +811,7 @@ class SensorsMixin:
         vs = [v for v in (views or []) if v is not None and _np.any(_np.asarray(v))]
         if not vs:
             return None
-        n0, steps0 = t.n, list(t.steps)
+        n0, steps0 = t.n, t.steps.to_list()
         word = str(label or "").strip()
         same = self.thing_of_word(word) if word else t.at_well(at)
         w = t.dig(vs, at=at, same=same, extent=extent)
@@ -1488,16 +1483,13 @@ class SensorsMixin:
             # …и ЗАРЯД момента делает кадр памятным сверх события мира (`_world_step`): всплеск
             #   валентности над своей нормой — тот же примитив mean+2σ
             felt = self._felt_context()
-            from collections import deque
+            from core.primitives import Lived
             c_hist = self._seen_charge_hist
             if c_hist is None:
-                c_hist = self._seen_charge_hist = deque(maxlen=120)
+                c_hist = self._seen_charge_hist = Lived(120, 30, 2.0, robust=False)   # заряд момента: среднее ⊕ 2σ своей истории
             val = abs(float(felt.get("valence") or 0.0))
-            c_bar = 0.15
-            if len(c_hist) >= 30:
-                from core.phase_memory import adaptive_resonance_threshold
-                c_bar = max(0.15, adaptive_resonance_threshold(list(c_hist), sigma_k=2.0))
-            c_hist.append(val)
+            c_bar = max(0.15, c_hist.width()) if c_hist.lived else 0.15
+            c_hist.add(val)
             if val > c_bar:
                 self._frame_memorable = True
         # ⭐⭐⭐⭐⭐ ОСМОТР КОПИТСЯ, А НЕ РЕШАЕТСЯ ПОФИКСАЦИОННО. Вещь есть бассейн над НЕСКОЛЬКИМИ

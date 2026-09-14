@@ -47,12 +47,12 @@
 """
 from __future__ import annotations
 
-from collections import deque
 
 import numpy as np
 
 from core.belief_core import _DURABLE_REM_FACTOR, _DURABLE_REM_FLOOR
 from core.phase_memory import adaptive_resonance_threshold
+from core.primitives import Lived
 from core.suppression_posterior import HALF_SATURATED
 
 #: норма одного шага — окно и мощность те же, что у события мира (`_world_step`): 120 шагов, не раньше 30
@@ -85,7 +85,7 @@ class ThingField:
         self._cnt_w = np.zeros(0)                         # видов по ямам
         self.lived = np.zeros(0, dtype=float)
         self.extent = np.zeros(0, dtype=float)                    # протяжённость файла, рад — что нашла клетка запуска
-        self.steps: deque = deque(maxlen=_STEP_WINDOW)            # cos «вид → следующий вид той же ямы» — норма одного шага
+        self.steps = Lived(_STEP_WINDOW, _STEP_MIN, 2.0 * 1.4826, robust=True, lower=True)            # cos «вид → следующий вид той же ямы» — норма одного шага
 
     # ── виды: буфер растёт вдвое, рытьё дописывает на место ──────────────────────────────
     # ⊙ ВИДЫ ЛЕЖАТ В БУФЕРЕ С ЗАПАСОМ, А ЧИСЛО ВЫРЫТОГО — В ТОМ ЖЕ КОРТЕЖЕ (09-11). Рытьё копировало ВСЕ виды на
@@ -221,7 +221,7 @@ class ThingField:
         last = Vb[k - 1] if k and int(wb[k - 1]) == int(same) else None
         for v in vs:
             if last is not None:
-                self.steps.append(float(last @ v))
+                self.steps.add(float(last @ v))
             last = v
         m = len(vs)
         if k + m > min(Vb.shape[0], wb.shape[0], pb.shape[0]):
@@ -294,9 +294,8 @@ class ThingField:
         w = int(np.argmax(ev))                                    # ничья — за старшей ямой
         # ⊙ край бассейна — норма одного шага самой вещи: медиана − 2σ (MAD, приведённая к σ) — тот же
         #   бар «из ряда вон», что у события мира; −∞, пока шагов меньше 30
-        bar = adaptive_resonance_threshold(np.asarray(self.steps if steps is None else steps, dtype=float),
-                                           sigma_k=2.0 * 1.4826,
-                                           min_samples=_STEP_MIN, robust=True, lower_tail=True)
+        bar = self.steps.width() if steps is None else adaptive_resonance_threshold(
+            np.asarray(steps, dtype=float), sigma_k=2.0 * 1.4826, min_samples=_STEP_MIN, robust=True, lower_tail=True)
         if best[w] < bar:
             return None, 0.0, ev, None
         return w, float(ev[w] / tot), ev, int(hit[w])
@@ -351,7 +350,7 @@ class ThingField:
     def to_dict(self) -> dict:
         return {"band": self.band, "V": self.V.tolist(), "well": self.well.tolist(), "pose": self.pose.tolist(),
                 "where": self.where.tolist(), "trace": self.trace.tolist(), "lived": self.lived.tolist(),
-                "extent": self.extent.tolist(), "steps": [float(x) for x in self.steps]}   # норма шага — часть органа
+                "extent": self.extent.tolist(), "steps": self.steps.to_list()}   # норма шага — часть органа
 
     @classmethod
     def from_dict(cls, d: dict) -> "ThingField":
@@ -367,7 +366,6 @@ class ThingField:
         t.trace = np.asarray(d.get("trace") or [], dtype=float)
         t.lived = np.asarray(d.get("lived") or [], dtype=float)
         t.extent = np.asarray(d.get("extent") or [0.0] * t.lived.size, dtype=float)
-        for x in (d.get("steps") or []):
-            t.steps.append(float(x))
+        t.steps.restore(d.get("steps") or [])
         t._resum()
         return t

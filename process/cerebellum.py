@@ -27,6 +27,8 @@ from collections import deque
 
 import numpy as np
 
+from core.primitives import Lived, vertex
+
 MIN_LIVED = 30          # образцов, прежде чем статистика считается прожитой (та же мера, что у нормы шага места)
 WINDOW = 600            # тонких тиков истории — 36 с при 60 мс
 
@@ -35,10 +37,10 @@ class Cerebellum:
     __slots__ = ("_v_resid", "_lat", "_turn", "_turn_resid", "eye_refused", "turn_resid", "lag", "_gain", "_t")
 
     def __init__(self) -> None:
-        self._v_resid: deque = deque(maxlen=WINDOW)     # |глаз − отолиты| по скорости, прожито без удара
-        self._lat: deque = deque(maxlen=WINDOW)         # |g_lat| без удара
+        self._v_resid = Lived(WINDOW, MIN_LIVED, 2.0 * 1.4826, robust=True)     # |глаз − отолиты| по скорости, прожито без удара
+        self._lat = Lived(WINDOW, MIN_LIVED)         # |g_lat| без удара
         self._turn: deque = deque(maxlen=WINDOW)        # (время, руль·скорость, поворот) без удара — пары для усиления и лага
-        self._turn_resid: deque = deque(maxlen=WINDOW)  # |ждал − прожил| поворота — ширина ответа руля
+        self._turn_resid = Lived(WINDOW, MIN_LIVED)  # |ждал − прожил| поворота — ширина ответа руля
         self.eye_refused = 0                            # прибор: сколько притязаний глаза отолиты отвергли
         self.turn_resid = 0.0                           # последняя невязка поворота: ждал − прожил, рад/с
         self.lag = 0.0                                  # τ: через сколько секунд поворот отвечает рулю (прожито, не объявлено)
@@ -53,26 +55,20 @@ class Cerebellum:
             return float(v_eye)                  # у тела нет ожидания (рождение, сон): притязание глаза и есть скорость — векция
         resid = abs(float(v_eye) - float(v_oto))
         if not crashed:
-            self._v_resid.append(resid)          # в историю входит ВСЯ прожитая невязка, принятая и нет: ширина, знающая
-        if len(self._v_resid) >= MIN_LIVED:      #   лишь принятое, сужалась храповиком (смоук: 312 отказов из 470 на записи)
-            from core.phase_memory import adaptive_resonance_threshold
-            width = adaptive_resonance_threshold(np.asarray(self._v_resid, dtype=float), sigma_k=2.0 * 1.4826,
-                                                 min_samples=MIN_LIVED, robust=True)   # медиана + 2σ по MAD — как норма шага места
-            if resid > width:
-                self.eye_refused += 1
-                return float(v_oto)
+            self._v_resid.add(resid)             # в историю входит ВСЯ прожитая невязка, принятая и нет: ширина, знающая
+        if self._v_resid.out_of_ordinary(resid):   #   лишь принятое, сужалась храповиком (смоук: 312 отказов из 470 на записи)
+            self.eye_refused += 1
+            return float(v_oto)
         return float(v_eye)
 
     # ── боковой бросок ──
     def feel_lateral(self, g_lat: float, crashed: bool) -> None:
         if not crashed:
-            self._lat.append(abs(float(g_lat)))
+            self._lat.add(abs(float(g_lat)))
 
     def lateral_limit(self) -> "float | None":
         """На каком боковом броске тело обычно ездит без удара — предел педали (м/с²); None, пока не прожито."""
-        if len(self._lat) < MIN_LIVED:
-            return None
-        return float(np.percentile(np.asarray(self._lat, dtype=float), 90))
+        return self._lat.percentile(90)
 
     # ── руль ──
     def learn_turn(self, steer: float, v: float, yaw_rate: float, dt: float, crashed: bool) -> None:
@@ -86,7 +82,7 @@ class Cerebellum:
         self._turn.append((self._t, x, float(yaw_rate)))
         if self._gain is not None and abs(x) > 1e-3:
             self.turn_resid = self.expect_turn() - float(yaw_rate)
-            self._turn_resid.append(abs(self.turn_resid))
+            self._turn_resid.add(abs(self.turn_resid))
         if len(self._turn) >= MIN_LIVED and len(self._turn) % MIN_LIVED == 0:
             self._fit()
 
@@ -97,13 +93,9 @@ class Cerebellum:
             return                                      # прямая без руля: опознавать нечего
         lags = np.arange(0.0, 0.91, 0.06)
         cors = np.nan_to_num(np.array([abs(float(np.corrcoef(np.interp(tt - L, tt, cmd), obs)[0, 1])) for L in lags]))
-        j = int(np.argmax(cors))
-        if not np.isfinite(cors[j]) or cors[j] < float(cors.mean()) + float(cors.std()):
+        tau, peak, _j = vertex(lags, cors)              # вершина ландшафта лагов — тот же примитив, что у хода тела
+        if not np.isfinite(peak) or peak < float(cors.mean()) + float(cors.std()):
             return                                      # пик не выступает над кривой — лаг не прожит
-        tau = float(lags[j])
-        if 0 < j < len(lags) - 1:                       # параболическое уточнение между лагами
-            d = (cors[j - 1] - cors[j + 1]) / (2.0 * (cors[j - 1] - 2.0 * cors[j] + cors[j + 1]) + 1e-9)
-            tau += float(np.clip(d, -1.0, 1.0)) * 0.06
         c_at = np.interp(tt - tau, tt, cmd)             # что командовали за τ до прожитого поворота
         den = float((c_at ** 2).sum())
         if den <= 1e-9:
@@ -124,9 +116,9 @@ class Cerebellum:
     def turn_answered(self) -> "float | None":
         """Насколько мир ответил на руль ∈ [−1, 1]: 1 — невязка нулевая, 0 — на ширине прожитого, ниже — «не слушается»;
         None, пока ширина не прожита. Читает агентность руля (тот же вход, что ответ педали)."""
-        if self._gain is None or len(self._turn_resid) < MIN_LIVED:
+        width = None if self._gain is None else self._turn_resid.percentile(90)
+        if width is None:
             return None
-        width = float(np.percentile(np.asarray(self._turn_resid, dtype=float), 90))
         if width <= 1e-9:
             return 1.0
         return float(np.clip(1.0 - abs(self.turn_resid) / width, -1.0, 1.0))
@@ -141,21 +133,18 @@ class Cerebellum:
 
     # ── связка ──
     def to_dict(self) -> dict:
-        return {"v_resid": [float(x) for x in self._v_resid], "lat": [float(x) for x in self._lat],
+        return {"v_resid": self._v_resid.to_list(), "lat": self._lat.to_list(),
                 "turn": [[float(a), float(b), float(c)] for a, b, c in self._turn],
-                "turn_resid": [float(x) for x in self._turn_resid],
+                "turn_resid": self._turn_resid.to_list(),
                 "lag": float(self.lag), "gain": self._gain, "t": float(self._t)}
 
     @classmethod
     def from_dict(cls, d: dict) -> "Cerebellum":
         c = cls()
-        for x in d["v_resid"]:
-            c._v_resid.append(float(x))
-        for x in d["lat"]:
-            c._lat.append(float(x))
+        c._v_resid.restore(d["v_resid"])
+        c._lat.restore(d["lat"])
         for a, b, y in d["turn"]:
             c._turn.append((float(a), float(b), float(y)))
-        for x in d["turn_resid"]:
-            c._turn_resid.append(float(x))
+        c._turn_resid.restore(d["turn_resid"])
         c.lag, c._gain, c._t = float(d["lag"]), (None if d["gain"] is None else float(d["gain"])), float(d["t"])
         return c

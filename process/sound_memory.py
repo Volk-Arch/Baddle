@@ -24,12 +24,12 @@ audio snaps), ONE scan (`_resembling`). `Runtime.feed_audio` is a thin delegate 
 """
 from __future__ import annotations
 
-from collections import deque
 
 import numpy as np
 
 from adapters.phase_cochlear import sound_resemblance, sound_signature
 from core.phase_memory import adaptive_resonance_threshold
+from core.primitives import Lived
 from utils.swallow import swallowed
 
 # Honest perceptual calibrations — the measured resemblance gap is wide and stable:
@@ -51,7 +51,7 @@ class SoundMemory:
         self.rt = runtime
         # Streaming VAD state (transient — not persisted; re-fills in seconds).
         self._frames: list = []
-        self._bg: deque = deque(maxlen=_BG_WINDOW)
+        self._bg = Lived(_BG_WINDOW, _BG_WARMUP, 2.0, robust=True)
         self._active = False
         self._quiet = 0
 
@@ -91,11 +91,10 @@ class SoundMemory:
         — a sound is a robust outlier over the recent background (mostly silence); a
         brief gap mid-sound is tolerated (offset hysteresis)."""
         energy = float(np.sqrt(np.mean(wf ** 2))) if wf.size else 0.0
-        self._bg.append(energy)
-        if len(self._bg) < _BG_WARMUP:
+        self._bg.add(energy)
+        if not self._bg.lived:
             return None
-        bar = adaptive_resonance_threshold(
-            np.asarray(self._bg, dtype=float), robust=True, min_samples=_BG_WARMUP)
+        bar = self._bg.width()
         if energy > bar and energy > 1e-6:        # sounding
             self._quiet = 0
             self._frames.append(wf)
