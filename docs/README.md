@@ -5,9 +5,8 @@
 подключена как **орган речи**, а не как агент. Думает субстрат, язык озвучивает его состояние. Чувства — зрение
 (стереопара мира CARLA или камера), слух (микрофон, радио), тело (каналы и отолиты источника); действие — руль.
 
-> Доки описывают то, что ЕСТЬ в коде; при расхождении верен код. Открытое, как судить и что не строить —
-> `planning/roadmap.md`, отвергнутое одной строкой на форму — `planning/rejected.md`. Числа прогонов — в коммитах. Дневников здесь нет: 09-16 сняты 24 дока-эссе и
-> дневника (в git), уцелевшие законы влиты сюда.
+> Доки описывают то, что ЕСТЬ в коде; при расхождении верен код. Открытое и как судить — `planning/roadmap.md`,
+> отвергнутое одной строкой на форму — `planning/rejected.md`. Числа прогонов — в коммитах; дневников здесь нет.
 
 ## ⊙ Ядро — что останется, если убрать всё лишнее
 
@@ -70,9 +69,4 @@
 - **etalon/** — `self_physics.md` (что я такое, от первого лица — корпус самопознания) · `world_meori.md`
   (эталонный мир для проб мысли).
 
-Снесено 09-16 (в git): позиционирование и статьи (`positioning`, `baddle-position-paper`, `protocol-vs-app`,
-`coherence-article`, `universe-as-git`, `free-will-as-phase`, `consciousness-spectrum`), линзы и дневники
-(`paradigm`, `cone`, `concepts`, `diffusion-paradigm`, `spiral-topology`, `self-organizing-wave`, `the-gap`,
-`tsp-wave`, `example-map`), доки органов, снесённых раньше (`vision-and-motor`, `spatial-cognition`, `action-loop`,
-`active-inference`, `architecture-qa`), и те, чьи законы влиты в уцелевшие (`belief-causality`, `abstraction-spiral`,
-`differentiation`, `vision-laws` → `eye.md` §13).
+Снесённое — в git: `git log --diff-filter=D --name-only -- docs`.
