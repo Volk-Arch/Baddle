@@ -108,9 +108,8 @@ class PlaceFloor:
         на обе половины эпизода место ⊗ вещь, чтобы они жили в одном пространстве."""
         pr = self._places_proj
         if pr is None:
-            from core.belief_core import BeliefCore
-            pr = self._places_proj = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED,
-                                                mind=self.rt.substrate.belief_core)
+            from core.primitives import Projector
+            pr = self._places_proj = Projector(_SCENE_UNITS, _SCENE_SEED)   # ⊗ 09-16: здесь рождалось целое второе ядро
         return pr
 
     @staticmethod
@@ -125,7 +124,7 @@ class PlaceFloor:
         look = self._places_core().portrait(w) if w is not None else None    # декоррелирован — как у вещи
         if look is None:
             return None
-        return _np.asarray(self._place_proj()._project(look), dtype=float) % (2 * _np.pi)
+        return _np.asarray(self._place_proj().project(look), dtype=float) % (2 * _np.pi)
 
     def see_place(self, image, body=None, right=None, wide=None) -> dict:
         """ОДИН КАДР ПОТОКА → ЯМА МЕСТА. `body` — тело с его одометрией (`process.body.Body`: положение и
@@ -348,7 +347,7 @@ class PlaceFloor:
         return out
 
     def sleep_places(self) -> dict:
-        """НОЧЬ ДОХОДИТ ДО МЕСТ — тем же законом, что у ядра и уха (`ThingField.night`): не пережитое
+        """НОЧЬ ДОХОДИТ ДО МЕСТ — тем же множителем, что у ядра и уха, но плоско, без закона глубины (`ThingField.night`): не пережитое
         снова уходит; ребро «место → место», ведущее в яму, которой орган больше не держит, — дорога в никуда, и
         уходит с ямой (⊗ мост через умершую яму a→b мерен и не окупился: 31% на шаг вперёд с ним и без).
         Возвращает {орган: {pruned, left}} — половину ответа `sleep_wave_organs`."""

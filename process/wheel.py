@@ -35,7 +35,6 @@ class Wheel:
         self._motor_throttle: float = 0.3
         self._prev_crash_kinds: int = 0
         self._offroad = False              # полотно под колёсами — уровень, переходы которого проживаются
-        self._offroad_entered = False
         self._incidents: deque = deque()   # эпизоды удара, ждущие потока ядра (пишет тонкий путь, читает узнавание)
 
     def live_frame(self, crashed: bool, crash_speed: float, crash_kinds: int, offroad: bool,
@@ -175,9 +174,9 @@ class Wheel:
             # бьёт одинаково и на первом кадре в траве, и на трёхсотом, и потому не говорит, какое
             # действие помогает. Переход же есть следствие АКТА, и его можно прожить.
             _off = bool(offroad)
-            self._offroad_entered = _off and not bool(self._offroad)
+            entered = _off and not bool(self._offroad)
             self._offroad = _off
-            if self._offroad_entered:        # тот же примитив эпизода, что у ударов — но по переходу; в ядро — его потоком
+            if entered:        # тот же примитив эпизода, что у ударов — но по переходу; в ядро — его потоком
                 self._incidents.append("за рулём: вылетел с дороги")
 
     def apply(self, depth_law) -> None:

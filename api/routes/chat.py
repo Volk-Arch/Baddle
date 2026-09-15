@@ -39,5 +39,4 @@ def api_chat():
     if session_id:
         result["session_id"] = session_id
         result["session_indices"] = rt.session_indices(session_id)
-    rt._mark_user_activity()
     return jsonify(result)

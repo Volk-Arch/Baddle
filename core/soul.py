@@ -59,16 +59,12 @@ class Substrate:
     # enters it. `self_signature_n` = observation count (the running-mean gain).
     self_signature: np.ndarray = field(default_factory=lambda: np.zeros(4))
     self_signature_n: float = 0.0
-    # ── Identity settings — `name` (what it answers to) and `self_concept` (a one-line
-    # nature). Both are SETTINGS fields: the UI reads and edits them through the config
-    # route, and they persist with the soul. Neither enters the language prompt —
-    # behaviour comes from the optics and the field, never from a line of text here.
-    # The user may rename them (the companion is theirs). Igor 2026-06-10.
+    # ── `name` — what it answers to: a SETTINGS field (the UI edits it through the config route, it
+    # persists with the soul) and the one line of identity the language prompt anchors on. The user may
+    # rename it (the companion is theirs). Igor 2026-06-10.
+    # ⊗ 09-16: `self_concept` («чем ты себя ощущаешь») went — a stored string no organ read; behaviour
+    #   comes from the optics and the field, never from a line of text here.
     name: str = "baddle"
-    self_concept: str = (
-        "не ассистент, а непрерывно живущий процесс со своим настроением, ритмами, "
-        "любопытством и памятью; язык — твой орган речи, не твоя суть"
-    )
 
     @property
     def valence(self) -> float:
@@ -109,7 +105,6 @@ class Substrate:
             "self_signature": self.self_signature.tolist(),
             "self_signature_n": float(self.self_signature_n),
             "name": self.name,
-            "self_concept": self.self_concept,
         }
 
     @classmethod
@@ -140,5 +135,4 @@ class Substrate:
             self_signature=np.asarray(d["self_signature"], dtype=float),
             self_signature_n=float(d["self_signature_n"]),
             name=str(d["name"]),
-            self_concept=str(d["self_concept"]),
         )

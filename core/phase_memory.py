@@ -356,9 +356,11 @@ class PhaseMemory:
         return hits
 
     def rem_downscale(self, factor: float = 0.7, floor: float = 0.6) -> int:
-        """REM synaptic homeostasis for the snapshot store — the same night `belief_core.rem_downscale`
-        gives its basins (Tononi SHY; Igor «ночью связи ослабевают при сне»), with the same constants
-        because it is the same statement: what was RE-MET survives, what was met once sinks.
+        """REM synaptic homeostasis for the snapshot store (Tononi SHY; Igor «ночью связи ослабевают при
+        сне»), the same constants as the core's night: what was RE-MET survives, what was met once sinks.
+        ⚠ A PLAIN factor, unlike the core and the ear (`core.primitives.downscaled`, deeper decays slower):
+        a snapshot met a few times dies within a week — the hippocampus is the fast store; what lasts,
+        lasts in the core. (Named 09-16; whether the two laws should be one is an open question.)
 
         ⊙⊙⊙ Why this had to exist (Igor 07-29): «память каждые пару метров кажется излишней — если за
         это время ничего не происходит, зачем это помнить; оно должно умирать, не подкреплённое

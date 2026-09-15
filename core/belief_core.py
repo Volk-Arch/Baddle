@@ -27,6 +27,7 @@ from __future__ import annotations
 import numpy as np
 
 from core.phase_memory import _ADAPTIVE_MIN_SAMPLES, adaptive_resonance_threshold
+from core.primitives import downscaled
 from utils.swallow import swallowed
 
 TWO_PI = 2 * np.pi
@@ -95,8 +96,8 @@ class BeliefCore:
         self.W_asym = np.zeros((self.n, self.n), dtype=complex)   # directed causal edges
         self._nodes: dict[str, np.ndarray] = {}                   # key → ξ (to name what's recognised)
         self._resident_nodes: dict[str, np.ndarray] = {}          # self-core — survives reset() («кто я в RAM»)
-        self._resident_edges: list[tuple[str, str]] = []          # causal edges among residents
-        self._Rs: dict = {}                                       # embedding→N projection per input dimension (lazy, by seed)
+        from core.primitives import Projector
+        self._projector = Projector(self.n, self._seed)            # вход → N фаз (одна проекция на дом, по сиду)
         self.phases = np.random.default_rng(seed).uniform(0, TWO_PI, self.n)
         self._hold: dict[str, float] = {}                         # working-memory hold weight per concept
         self._edge_w: "tuple | None" = None                        # суммы весов долговременных рёбер по узлу (лениво; 38)
@@ -130,8 +131,6 @@ class BeliefCore:
         self._assoc_nb: dict[str, set] = {}                        # узел → соседи по со-удержанию (звезда, читается прямо)
         self._link_nodes: dict[str, np.ndarray] = {}               # фазы концов рёбер и ассоциаций — по разу на узел
         self._base_nodes: dict[str, np.ndarray] = {}              # what the assembled base has planted
-        self._proj_key = None                                     # memo of the last projection (input bytes → phases)
-        self._proj_val = None
         self._node_mat = None                                     # planted nodes as one matrix (competition, readout)
         self._node_mat_keys = None                                # …и множество узлов, для которого она собрана (42)
         self._adapt = None                                        # per-node awakeness (relay's repetition suppression)
@@ -144,25 +143,8 @@ class BeliefCore:
         return max(self._hold.values()) if self._hold else 0.0
 
     def _project(self, embedding) -> np.ndarray:
-        """Fixed random projection embedding → N phases ∈ [0,2π). Unit-norm input so R@e ~ N(0,1) and
-        tanh spans the range (probe belief_core_probe: under-scaled input collapses all concepts to π).
-        R is seed-deterministic — survives a restart without being saved.
-
-        float32 + a one-slot memo: with the ~12k-d foveal features the float64 matmul read ~25MB
-        per call (9ms on the profile) and the SAME vector projects twice per thick tick
-        (recognition → plant). Same seed stream, precision far under any attractor basin."""
-        e = np.asarray(embedding, dtype=np.float32)
-        e = e / (np.linalg.norm(e) + 1e-9)
-        R = self._Rs.get(e.shape[0])                              # ⊙ 42: своя R на размерность входа — вещь (3500) и место
-        if R is None:                                              #   (2700) чередуются каждый кадр, один слот перерисовывал R (5 мс)
-            R = np.random.default_rng(self._seed + 1).standard_normal((self.n, e.shape[0])).astype(np.float32)
-            self._Rs[e.shape[0]] = R
-        key = e.tobytes()
-        if self._proj_key == key:
-            return self._proj_val.copy()
-        out = ((np.tanh(R @ e) + 1.0) * np.pi).astype(float)
-        self._proj_key, self._proj_val = key, out
-        return out.copy()
+        """Вход → N фаз — проектор дома (`core.primitives.Projector`, по сиду ядра; переживает рестарт без сохранения)."""
+        return self._projector.project(embedding)
 
     # ── planting (the graph teaches) ────────────────────────────────────────
     def plant_node(self, key: str, phases: np.ndarray, weight: float = 1.0) -> None:
@@ -873,10 +855,8 @@ class BeliefCore:
             self._base_nodes[k] = xi
             z = np.exp(1j * xi)
             self._base_sym += np.outer(z, z.conj()) / self.n
-        for a, b in self._resident_edges:
-            if a in self._base_nodes and b in self._base_nodes:
-                za, zb = np.exp(1j * self._base_nodes[a]), np.exp(1j * self._base_nodes[b])
-                self._base_asym += np.outer(zb, za.conj()) / self.n
+        # ⊗ 09-16: «рёбра между резидентами» (`_resident_edges`) не писал никто с уходом графа — список
+        #   только фильтровался и ехал в связку пустым; порядок между словами живёт в `_durable_edges`.
         # …and the EARNED durables: a crystallised abstraction survives the working-window swap (grown by
         # recognition, not pinned like the self-core).
         for ck, entry in self._durable_chunks.items():
@@ -1464,8 +1444,7 @@ class BeliefCore:
                 # хрупкого хранилища. Показатель берётся из собственных величин органа (вес против
                 # порога), новой константы нет: свежее дневное сыпется за пару ночей, твёрдое теряет
                 # проценты и держится годами, а уходит только когда его очень долго не проживают.
-                depth = 1.0 + store[k][1] / max(float(floor), 1e-9)
-                store[k][1] *= float(factor) ** (1.0 / depth)
+                store[k][1] = downscaled(store[k][1], factor, floor)
                 # ⊙⊙ НОЧЬ ТРАТИТСЯ ТАМ, ГДЕ РЕШАЕТ ИСХОД. Ослабление выше — глобальное и правильное
                 # (SHY), но поддержка шла ВЕРШИНЕ, которая выживет и так, а у порога не поддерживали
                 # никого. В биологии наоборот: шпиндели вытягивают промежуточное по силе, потому что
@@ -1491,9 +1470,7 @@ class BeliefCore:
         self._edge_w = None
         for links, arrow in ((self._durable_edges, "→"), (self._durable_assoc, "↔")):   # связи — тем же законом
             for e in list(links):
-                w = float(links[e])
-                depth = 1.0 + w / max(float(floor), 1e-9)
-                w *= float(factor) ** (1.0 / depth)
+                w = downscaled(links[e], factor, floor)
                 if w < float(floor):
                     del links[e]
                     pruned.append(f"{e[0]}{arrow}{e[1]}")
@@ -1521,8 +1498,6 @@ class BeliefCore:
             return 0
         top = list(self._durable_concepts)                       # все, кого ночь оставила: границу ставит спад, не число
         self._resident_nodes = {k: self._durable_concepts[k][0].copy() for k in top}
-        keys = set(self._resident_nodes)
-        self._resident_edges = [(a, b) for a, b in self._resident_edges if a in keys and b in keys]
         self._base_sym = None                                    # the self-core itself was swapped
         self.reset()                                             # rebuild W with the wave-chosen self-core
         return len(top)
@@ -1549,7 +1524,6 @@ class BeliefCore:
             "gain": self.gain,
             "seed": self._seed,
             "resident_nodes": {k: v.tolist() for k, v in self._resident_nodes.items()},
-            "resident_edges": [list(e) for e in self._resident_edges],
             "link_nodes": {k: np.asarray(v).tolist() for k, v in self._link_nodes.items()},
             "durable_edges": [[a, b, float(w)] for (a, b), w in self._durable_edges.items()],
             "durable_assoc": [[a, b, float(w)] for (a, b), w in self._durable_assoc.items()],
@@ -1575,7 +1549,6 @@ class BeliefCore:
         try:
             inst._resident_nodes = {k: np.asarray(v, dtype=float)
                                     for k, v in d.get("resident_nodes", {}).items()}
-            inst._resident_edges = [tuple(e) for e in d.get("resident_edges", [])]
             inst._link_nodes = {str(k): np.asarray(v, dtype=float) for k, v in d.get("link_nodes", {}).items()}
             inst._durable_edges = {(str(a), str(b)): float(w) for a, b, w in d.get("durable_edges", [])}
             inst._durable_assoc = {(str(a), str(b)): float(w) for a, b, w in d.get("durable_assoc", [])}

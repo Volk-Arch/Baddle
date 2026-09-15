@@ -90,6 +90,16 @@ def arousal_offsets(
     return ne_gain * s, ach_gain * s
 
 
+def arouse(chem, surprise: float, ne_gain: float = AROUSAL_NE, ach_gain: float = AROUSAL_ACH) -> tuple[float, float]:
+    """ВОЗБУЖДЕНИЕ НА МЕСТЕ — `arousal_offsets` приложены к химии (`nudge`, коридор живого): NE ⊕ ACh.
+    Один вход для речи, звука, голоса и кадра; прежде каждый прикладывал смещения сам (09-16). → (ne, ach)."""
+    from core.state_vector import nudge
+    ne, ach = arousal_offsets(surprise, ne_gain, ach_gain)
+    nudge(chem, 2, ne)
+    nudge(chem, 3, ach)
+    return ne, ach
+
+
 def information_gain(novelty: float, optimum: float = 1.0) -> float:
     """Reducible-uncertainty weight on novelty — the Wundt / Berlyne curiosity curve.
 

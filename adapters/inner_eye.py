@@ -566,12 +566,3 @@ class InnerEye:
         if e <= 1e-12:
             return np.zeros_like(sal)
         return (sal / e) * (1.0 - self.inspected(sight, spare))
-
-    def reset(self) -> None:
-        self.V[...] = 0
-        self.n = 0
-        self.acts = []
-        self._mu0 = None
-        self._E0 = self._s0 = None
-        self._rot, self._d0 = (0.0, 0.0), None
-        self._P0 = None

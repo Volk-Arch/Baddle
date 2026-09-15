@@ -185,10 +185,9 @@ class LocusCoeruleus:
         irrelevant for arousal, only size of mismatch). `source` labels
         which channel fired (dialog / discomfort) for the state snapshot.
         """
+        from core.state_vector import nudge
         magnitude = float(max(0.0, error_magnitude))
-        bump = float(gain) * magnitude
-        new_ne = float(chem[NE_AXIS]) + bump
-        chem[NE_AXIS] = float(max(0.05, min(1.45, new_ne)))
+        nudge(chem, NE_AXIS, float(gain) * magnitude)
         self.hub_phases = self._rng.uniform(0.0, 2.0 * np.pi, self.n_hubs)
         self.last_trigger = {
             "source": str(source),

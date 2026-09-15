@@ -7,6 +7,10 @@
   · `vertex` — «где вершина ландшафта»: сетка кандидатов → счёт → argmax → уточнение параболой по трём точкам. Ход тела
     (`advance`), лаг мозжечка, окно поворота, диспаритет — одна функция; кому парабола вредна (диспаритет, мерено 09-09),
     тот зовёт без неё.
+  · `downscaled` — ночь: «глубокое распадается медленнее» (Tononi SHY ⊕ системная консолидация) — один закон для ям и
+    рёбер ядра и для экземпляров уха (09-16; прежде три копии).
+  · `Projector` — вход произвольной размерности → N фаз одной случайной проекцией по сиду; ядро и этаж места проецируют
+    им (09-16: этаж места рождал целое второе ядро ради этой одной функции).
 Ничего нового здесь не выводится: формулы взяты у органов слово в слово (тождество проверено на тех же входах)."""
 from __future__ import annotations
 
@@ -15,6 +19,42 @@ from collections import deque
 import numpy as np
 
 from core.phase_memory import adaptive_resonance_threshold
+
+
+def downscaled(w: float, factor: float, floor: float) -> float:
+    """НОЧНОЕ ОСЛАБЛЕНИЕ, ЧИТАЮЩЕЕ ГЛУБИНУ: `w · factor^(1 / (1 + w/floor))` — свежее дневное сыпется за пару ночей,
+    твёрдое теряет проценты и держится годами (мерено 07-27: одинаковая экспонента убивала бассейн 6.0 к седьмой ночи).
+    Ниже `floor` — атрофия, это решает зовущий."""
+    depth = 1.0 + float(w) / max(float(floor), 1e-9)
+    return float(w) * float(factor) ** (1.0 / depth)
+
+
+class Projector:
+    """СЛУЧАЙНАЯ ПРОЕКЦИЯ ВХОДА В N ФАЗ ∈ [0, 2π): единичная норма входа, `R @ e ~ N(0,1)`, tanh на размах (проба
+    belief_core_probe: недомасштабированный вход сваливал все понятия в π). `R` — по сиду на размерность входа
+    (вещь 3500 и место 2700 чередуются каждый кадр — одна на всех перерисовывалась каждый раз, 42), float32 ⊕ один
+    слот памяти на последний вход (тот же вектор проецируется дважды за толстый тик: узнать → посадить)."""
+
+    __slots__ = ("n", "seed", "_Rs", "_key", "_val")
+
+    def __init__(self, n: int, seed: int):
+        self.n, self.seed = int(n), int(seed)
+        self._Rs: dict = {}
+        self._key = self._val = None
+
+    def project(self, embedding) -> np.ndarray:
+        e = np.asarray(embedding, dtype=np.float32)
+        e = e / (np.linalg.norm(e) + 1e-9)
+        R = self._Rs.get(e.shape[0])
+        if R is None:
+            R = np.random.default_rng(self.seed + 1).standard_normal((self.n, e.shape[0])).astype(np.float32)
+            self._Rs[e.shape[0]] = R
+        key = e.tobytes()
+        if self._key == key:
+            return self._val.copy()
+        out = ((np.tanh(R @ e) + 1.0) * np.pi).astype(float)
+        self._key, self._val = key, out
+        return out.copy()
 
 
 class Lived:

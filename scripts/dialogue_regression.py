@@ -122,7 +122,6 @@ def main() -> int:
             print("=" * 64)
             print("# PART 2 — живой разговор (baddle отвечает И задаёт свои вопросы)")
             print("=" * 64 + "\n")
-        rt._last_user_activity_ts = time.time()       # presence for the reactive question path
         try:
             resp, *_ = rt.chat(q, session_id="regression")
         except Exception as e:  # LLM offline / gateway error — record, keep going

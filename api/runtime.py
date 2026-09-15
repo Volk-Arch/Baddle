@@ -62,7 +62,6 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._thought_trail: list = []                    # последние осевшие итоги
         self._settled_last_itog = None
         self._pe_last_ts: dict = {}                       # последняя ошибка предсказания по источнику
-        self._last_user_activity_ts: float = 0.0          # когда собеседник был здесь в последний раз
         self._ignition_ts: float = -float("inf")
         # вход как речь (process/chat): сюрприз — причинная ошибка ядра, новизна — незнакомые слова
         self._last_input_surprise: dict | None = None
@@ -72,7 +71,9 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._last_self_estranged: bool = False           # «не я сейчас» — узнавание себя ниже своей истории (`chat._self_estranged`)
         self._theme: list = []                            # держимые слова без хабов (`field_theme`)
         self._thought_steps: int = 0                      # сколько шагов мысль прошла сама (`_think_step`)
-        self._self_recognition_hist: list[float] = []
+        from core.primitives import Lived
+        self._self_recognition = Lived(100, 30, 2.0, robust=False, lower=True)   # узнавание себя за последние 100 реплик
+        self._cone_seen = Lived(2048, 64)                 # добротность по тактам — «где стоит относительно обычного» (`_cone_q`)
         # ⊙ УХО — ЦЕЛЫЙ ОРГАН (`process.ear.Ear`): слышимое, радио, свой голос, чей голос, книга речью.
         #   Рождается ЗДЕСЬ, а не вместе с прочими (`_birth_organs`): ему нужна связь, которой у зрения
         #   нет — «что обычно следует за словом» читается общим ядром рта (`_word_after`).
@@ -82,8 +83,6 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         if llm_config is None:
             self._apply_runtime_config_file()
         self.loop = MainLoop(substrate=self.substrate)
-        self._last_wave_probe_ts: float = -float("inf")
-        self.wave_probe_cooldown_seconds: float = 90.0
         self._last_converge_ts: float = -float("inf")
         self.converge_cooldown_seconds: float = 120.0
         self.converge_K_gain: float = 0.11
@@ -121,7 +120,6 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._birth_organs()
         from process.sound_memory import SoundMemory
         self.sound_memory = SoundMemory(self)
-        self._cone_seen = deque(maxlen=2048)
         self.data_path: Optional[Path] = (
             Path(data_path).expanduser().resolve() if data_path is not None
             else (default_data_path() if auto_load else None)
@@ -150,7 +148,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
             self.substrate.timewaves.resync_to_wall_clock()
             try:
                 from core.projections import q_factor as _qf_tick
-                self._cone_seen.append(float(_qf_tick(
+                self._cone_seen.add(float(_qf_tick(
                     self.substrate.posteriors, body_phases=self.loop.state.body)))
             except Exception:
                 swallowed()
@@ -196,21 +194,8 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
                 })
                 if evt.kind == "focus":
                     self._ignition_ts = self.loop.ts
-                # диссонанс: поле спрашивает себя о причине — окно веры грузится из недавнего и
-                # достраивается по `W_asym`; найденная причина входит в волну своим текстом
-                if (evt.kind == "dissonance"
-                        and (self.loop.ts - self._last_wave_probe_ts >= self.wave_probe_cooldown_seconds)):
-                    try:
-                        if self._last_heard is not None and _bc.n_nodes >= 2:
-                            from process.chat import word_of
-                            comp = _bc.causal_completion(self._last_heard[1])
-                            if comp.get("cause"):
-                                self._emit_event("causal_resolve", {
-                                    "word": self._last_heard[0], "cause": word_of(comp["cause"][0]),
-                                    "trigger": "dissonance"})
-                                self._last_wave_probe_ts = self.loop.ts
-                    except Exception:
-                        swallowed()
+                # ⊗ 09-16: на диссонансе здесь достраивалась причина последнего слова и уходила событием
+                #   `causal_resolve` — его не читал никто (ни UI, ни проба): оседание ядра ради записи в никуда.
 
             # хеббовское на связи тела — в меру здоровья паттерна, сильнее сразу после зажигания фокуса
             #   (⊗ 09-14: матрица связей S1 `couplings.w` снята — училась каждый такт с 05-16 без единого читателя)
@@ -255,16 +240,9 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         from api.daemons import stop_auto_tick
         stop_auto_tick(self)
 
-    # ── присутствие ───────────────────────────────────────────────────────────────────
-
-    def _mark_user_activity(self) -> None:
-        import time as _t
-        self._last_user_activity_ts = _t.time()
-
-    # ⊗ 09-15: «кто сейчас на сцене» (`current_focus` → `_user_present`) ушло вслед за корой: единственным
-    #   его читателем была ГОТОВНОСТЬ фонемного канала в реле («жду речь — слушаю точнее»), а реле глушило
-    #   сенсорный привод коры. Отметка присутствия (`_mark_user_activity`) остаётся: её пишут чат, ухо и
-    #   глаз, она едет в бандле и ждёт следующего читателя.
+    # ⊗ 09-16: отметки присутствия собеседника («когда был здесь», «когда звучал») сняты вместе с их последним
+    #   читателем — готовностью фонемного канала реле, ушедшей с корой (09-15). Присутствие не хранится
+    #   числом: собеседник есть то, что он сейчас пишет и говорит, и это уже входит в поле речью.
 
     def session_indices(self, session_id: str) -> list[int]:
         return list(self._active_sessions.get(session_id, []))
@@ -370,9 +348,10 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         впитывается постериорами как состояние, которое привело к промаху."""
         if rpe is None:
             return
+        from core.state_vector import nudge
         delta = float(rpe) - 0.5
         chem = self.loop.state.chem
-        chem[1] = max(0.05, min(1.45, float(chem[1]) + self.dialog_rpe_5ht_gain * delta))
+        nudge(chem, 1, self.dialog_rpe_5ht_gain * delta)
         for snap in list(self._last_chain_snap_refs):
             try:
                 snap.weight = max(0.0, float(snap.weight) + self.dialog_rpe_ltp_gain * delta)
@@ -631,11 +610,9 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         """Собранность момента: где `q_factor` стоит относительно своего обычного, ∈ [0, 1]."""
         from core.projections import q_factor as _qf
         q = float(_qf(self.substrate.posteriors, body_phases=self.loop.state.body))
-        seen = self._cone_seen
-        if len(seen) < 64:
+        if not self._cone_seen.lived:
             return q
-        import numpy as _np
-        a = _np.fromiter(seen, dtype=float)
+        a = self._cone_seen.values()
         m, sd = float(a.mean()), float(a.std())
         if sd < 1e-9:
             return 0.5

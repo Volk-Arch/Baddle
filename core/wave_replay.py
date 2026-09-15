@@ -35,11 +35,16 @@ def replay(
     hebbian_lr: float = DEFAULT_REPLAY_LR,
     rng: np.random.Generator | None = None,
     health_score: float = 1.0,
+    phase_dim: int | None = None,
 ) -> dict:
     """Replay random phase_memory snapshots — Hebbian strengthening.
 
+    `phase_dim` — the length of the observer's own signature (body ⊕ timewaves): only THOSE snapshots
+    are the body's past and get replayed. ⊗ 09-16: without it the pick ran over the whole store, and a
+    sentence's 256 word-code phases or an audio trace were forced onto breath · heart as «the body then».
+
     Per replay:
-      1. Random snapshot sampled от phase_memory
+      1. Random snapshot sampled от phase_memory (of the body's own signature shape)
       2. state.body forced к snapshot.phases[:n_body]
       3. replay_ticks of phase_dynamics.step (no external drive, sigma=0
          — deterministic re-experience)
@@ -61,7 +66,7 @@ def replay(
         }
     effective_lr = float(hebbian_lr) * float(max(0.0, min(1.0, health_score)))
 
-    snaps = list(phase_memory._snapshots)
+    snaps = [s for s in phase_memory._snapshots if phase_dim is None or s.phases.shape[0] == int(phase_dim)]
     if not snaps:
         return {
             "replays": 0, "snapshot_ts": [], "ticks_per": replay_ticks,

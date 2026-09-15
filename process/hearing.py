@@ -73,7 +73,6 @@ class LearnedHearing:
         self._trajectories: dict = {}                # word → list[[(T,ch) movement frames, weight]] — every saying, weighted
         self._n: dict = {}                           # word → exposures (the maturity gate)
         self._codes: dict = {}                       # word → its code in my OWN voice: the saying's MOVEMENT at K frames
-        self._sounds: dict = {}                      # word → its static timbre (24 phases); ⊗ 09-15: слушателя нет — ждёт потребителя
         self._read_words = 0                         # слов прочитано за жизнь ⊕ из них незнакомых — типичная новизна
         self._read_new = 0                           #   входа (Вундт: оптимум новизны есть своя история, не ручка)
         self._voice_sigs: dict = {}                  # speaker → [accumulated LTAS, n] — talker-norm; WHO is an
@@ -238,10 +237,8 @@ class LearnedHearing:
             # нет. Разность соседних кадров (переходы формант) оставляет то, чем слово отличается от слова:
             # перекрытие +0.08, как у случайных кодов, при том же порядке звуков («кот» ≠ «ток»).
             self._codes[w] = self._resample(np.array([_unit(e) for e in np.diff(E, axis=0)]))
-            m = E.mean(axis=0)                                  # а тембр — коре, статикой (закон `encode`)
-            sd = float(m.std())
-            self._sounds[w] = (((np.tanh((m - float(m.mean())) / sd) + 1.0) * np.pi) % (2 * np.pi)
-                               if sd > 1e-9 else None)
+            # ⊗ 09-16: рядом лежал статический тембр слова (`_sounds`, `sound()`) — фонемный вход коры; с корой
+            #   (09-15) читатель ушёл, а тембр считался и ехал в связку ради никого.
             n += 1
         return n
 
@@ -262,15 +259,6 @@ class LearnedHearing:
         if w not in self._codes:
             self._learn_from_mouth([w])
         return self._codes.get(w)
-
-    def sound(self, word: str):
-        """КАК СЛОВО ЗВУЧИТ СТАТИКОЙ — фазы каналов улитки по среднему кадру, тем же законом,
-        что `CochlearPhaseAdapter.encode` (лог-огибающая → z по банку → tanh → фаза).
-        ⊗ 09-15: это читала кора своим фонемным слотом; с ней потребитель ушёл, осталась проба."""
-        w = str(word or "").strip().lower()
-        if w and w not in self._codes:
-            self._learn_from_mouth([w])
-        return self._sounds.get(w)
 
     @property
     def vocabulary(self) -> list:
@@ -472,7 +460,6 @@ class LearnedHearing:
                              for w, exs in self._trajectories.items()},
             "n": {w: int(c) for w, c in self._n.items()},
             "codes": {w: [round(float(v), 4) for v in c] for w, c in self._codes.items()},
-            "sounds": {w: [round(float(v), 4) for v in s] for w, s in self._sounds.items() if s is not None},
             "read": {"words": int(self._read_words), "new": int(self._read_new)},
             "voice_sigs": {k: [[round(float(v), 5) for v in sig], float(n)]
                            for k, (sig, n) in self._voice_sigs.items()},
@@ -492,7 +479,6 @@ class LearnedHearing:
                               for w, exs in d["trajectories"].items()}
         self._n = {w: int(c) for w, c in d["n"].items()}
         self._codes = {w: np.asarray(c, dtype=float) for w, c in d["codes"].items()}
-        self._sounds = {w: np.asarray(s, dtype=float) for w, s in d["sounds"].items()}
         self._read_words = int(d["read"]["words"])
         self._read_new = int(d["read"]["new"])
         self._voice_sigs = {k: [np.asarray(sig, dtype=float), float(n)]
@@ -510,12 +496,12 @@ class LearnedHearing:
         ниже `floor`; выигравший узнавание за день держится, встреченный раз тонет за три ночи. Слово без
         экземпляров ухо больше не узнаёт — учитель научит заново; его код в ядре остаётся. Возвращает число
         ушедших экземпляров."""
+        from core.primitives import downscaled
         gone = 0
         for w in list(self._trajectories):
             kept = []
             for ex, wt in self._trajectories[w]:
-                depth = 1.0 + float(wt) / max(float(floor), 1e-9)
-                wt = float(wt) * float(factor) ** (1.0 / depth)
+                wt = downscaled(wt, factor, floor)
                 if wt < float(floor):
                     gone += 1
                 else:

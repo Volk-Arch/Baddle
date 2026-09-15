@@ -105,11 +105,8 @@ def read_into_field(rt: "Runtime", text: str, source: str, charge: float = 0.0,
         ev_val, ev_int = rt._evoked_affect(code)                  # чем это отозвалось в прожитом
         if ev_int > 0.0:
             rt.loop._pending_felt_valence = float(ev_val)
-            from core.appraisal import arousal_offsets
-            ne, ach = arousal_offsets(ev_int)
-            st = rt.loop.state
-            st.chem[2] = float(np.clip(st.chem[2] + ne, 0.05, 1.45))
-            st.chem[3] = float(np.clip(st.chem[3] + ach, 0.05, 1.45))
+            from core.appraisal import arouse
+            arouse(rt.loop.state.chem, ev_int)
         if tick:
             rt.tick(1)
         rt.substrate.phase_memory.add(
@@ -167,16 +164,10 @@ def field_theme(rt: "Runtime", k: int = 64) -> list:
 
 
 def _self_estranged(rt: "Runtime") -> bool:
-    """«Не я сейчас» — узнавание себя ниже своей же истории на 2σ → на память не опираться."""
+    """«Не я сейчас» — узнавание себя ниже своей же прожитой истории (`Lived`, хвост снизу) → на память не опираться."""
     sr = float(rt.loop._last_self_recognition)
-    hist = rt._self_recognition_hist
-    hist.append(sr)
-    if len(hist) > 100:
-        hist.pop(0)
-    if len(hist) < 30:
-        return False
-    sa = np.asarray(hist, dtype=float)
-    return sr < float(sa.mean()) - 2.0 * float(sa.std())
+    rt._self_recognition.add(sr)
+    return rt._self_recognition.out_of_ordinary(sr)
 
 
 def execute(rt: "Runtime", text: str, session_id: str | None = None,
@@ -187,7 +178,6 @@ def execute(rt: "Runtime", text: str, session_id: str | None = None,
     идут и рту, и наружу; рот со своим состоянием и памятью; реплики ложатся в ленту (`_chat_turns`).
     Возвращает (ответ, снимок состояния, id узла ответа, строки резонанса)."""
     from process.chat_session import record_session_turn, session_history
-    rt._mark_user_activity()
     read_into_field(rt, text, source="user_message")
     query = text_code(rt, text)
     rt._apply_dialog_feedback(rt._compute_dialog_rpe(query))

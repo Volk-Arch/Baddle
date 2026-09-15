@@ -17,24 +17,22 @@ async function loadConfig() {
     const mtEl = document.getElementById('cfg-max-tokens');
     if (mtEl && d.max_tokens != null) mtEl.value = d.max_tokens;
     const nameEl = document.getElementById('cfg-self-name');
-    const conceptEl = document.getElementById('cfg-self-concept');
     if (nameEl && typeof d.name === 'string') nameEl.value = d.name;
-    if (conceptEl && typeof d.self_concept === 'string') conceptEl.value = d.self_concept;
     return d;
   } catch (e) { console.error(e); return null; }
 }
 
-// Своё «Я»: имя и само-понятие — живут строкой в промпте.
+// Своё «Я»: имя — то, на что откликается (якорь личности в промпте). ⊗ 09-16: поле «чем ты себя ощущаешь»
+// снято — строка хранилась и никуда не входила (поведение идёт из оптики и поля, не из текста).
 (() => {
   const nameEl = document.getElementById('cfg-self-name');
-  const conceptEl = document.getElementById('cfg-self-concept');
   const saveBtn = document.getElementById('cfg-identity-save');
   const status = document.getElementById('cfg-identity-status');
-  if (!nameEl || !conceptEl || !saveBtn) return;
+  if (!nameEl || !saveBtn) return;
   saveBtn.addEventListener('click', async () => {
     try {
       await fetch('/api/config', { method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({name: nameEl.value.trim(), self_concept: conceptEl.value.trim()}) });
+        body: JSON.stringify({name: nameEl.value.trim()}) });
       if (status) status.textContent = '✓ сохранено';
     } catch (e) { if (status) status.textContent = '⚠ ' + (e && e.message || e); }
   });

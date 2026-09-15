@@ -143,7 +143,6 @@ def main() -> int:
     from api.runtime import Runtime
     from process.rem_cycle import run_rem_cycle
     rt = Runtime(auto_load=False)
-    rt._last_user_activity_ts = time.time()
     if not rt._llm_active():
         emit("⚠ язык не поднят (LM Studio) — прогон без рта не показателен")
         return 1
@@ -164,9 +163,7 @@ def main() -> int:
     emit.note("▸ покой: 150 тактов, мысль идёт сама… ")
     t0 = time.perf_counter()
     n_turns0 = len(rt._chat_turns)
-    rt._last_user_activity_ts = 0.0
     rt.tick(150)
-    rt._last_user_activity_ts = time.time()
     emit.note(f"{time.perf_counter() - t0:.0f}s\n")
     emit(f"## покой ({time.perf_counter() - t0:.0f} с): шагов мысли {rt._thought_steps} · осело итогов "
          f"{len(rt._thought_trail)}")

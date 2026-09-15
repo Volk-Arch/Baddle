@@ -192,7 +192,7 @@ class ThingFloor:
         return int(k[len("вещь:t"):]) if k is not None and sc > 0.5 else None
 
     def sleep_things(self) -> dict:
-        """НОЧЬ ДОХОДИТ ДО ВЕЩЕЙ — тем же законом, что у ядра и уха (`ThingField.night`): не пережитое снова
+        """НОЧЬ ДОХОДИТ ДО ВЕЩЕЙ — тем же множителем, что у ядра и уха, но плоско, без закона глубины (`ThingField.night`): не пережитое снова
         уходит. Возвращает {орган: {pruned, left}} — половину ответа `sleep_wave_organs`."""
         out: dict = {}
         t = self._things                      # ядро вещей спит тем же законом

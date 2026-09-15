@@ -308,12 +308,12 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
         # ⊙ ПРОТЯЖЁННОСТЬ НАЙДЕННОГО — размах энергии в окне запуска, как глаз видит его с посадки
         #   (`found_extent`); ноль — у унаследованного взгляда. Один файл на вещь за 64 кадра (вместо
         #   расщепления) купился полосой связи в √2 шире клетки запуска, а не измерением вещи.
-        _scale[0], _scale[1] = 0.0, float(sig0)
+        _scale[0] = 0.0
         if _prio is not None:
             _scale[0] = found_extent(_prio, (0.0, 0.0), _ecc, _alp, _edg, sig0)
         return g_new
 
-    _scale = [0.0, 0.0]                      # [размах найденного, масштаб запуска] текущей фиксации (0 — унаследованный взгляд)
+    _scale = [0.0]                           # [размах найденного] текущей фиксации (0 — унаследованный взгляд)
     g_rad = (0.0, 0.0)                       # где глаз стои́т СЕЙЧАС, рад от оси источника
     if gaze is not None:
         gx0, gy0 = float(gaze[0]), float(gaze[1])
@@ -343,7 +343,7 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
         # ⊙ НУЛЕВАЯ ФИКСАЦИЯ — УНАСЛЕДОВАННЫЙ ВЗГЛЯД, ВЫБОРА В НЕЙ НЕТ: глаз смотрит оттуда, где
         # стоял. Выбор начинается с первой, и отсчёт ВЕЩИ начинается там же.
         fixations.append({"pos": (int(px), int(py)), "act": (float(g_rad[0]), float(g_rad[1])),
-                          "features": feats, "scale": float(_scale[0]), "launch": float(_scale[1])})
+                          "features": feats, "scale": float(_scale[0])})
         if not _chooses or k + 1 >= max(1, n_fixations):
             break
         # ⊙ СЛЕДУЮЩИЙ ВЗГЛЯД ЧИТАЕТСЯ ОТСЮДА: вид берётся ПРИ НЫНЕШНЕМ взгляде, поле читается его

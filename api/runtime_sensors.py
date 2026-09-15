@@ -230,8 +230,9 @@ class SensorsMixin:
         #   ПРОЖИТОЕ КАДРА — шагом мира в аппрайзал.
         _inner = self._inner_field()
         self._world_step(_fr, _pre)
-        _pc = _inner.percept(sight)
         _inner.inspect(sight.gaze)
+        # ⊗ 09-16: здесь же фиксация читала поле своими глазами (`percept` → остаток) ради ключа `field` в снимке
+        #   мига — его не читал никто; прожитое КАДРА живёт в шаге мира (`world`), и им судится акт (②).
 
         def _u(v):
             n = float(_np.linalg.norm(v))
@@ -254,14 +255,8 @@ class SensorsMixin:
         #   которое ответить не может.
         # ⊗ 42: `depth_scene_px` (медиана диспаритета по всей сцене) и `depth_sigma_px` (σ фовеальной клетки) считались
         #   каждую фиксацию и не читались никем — ни органом, ни пробой.
-        out = {"gaze": tuple(gaze),
-               "verge": sight.verge_norm,
+        out = {"verge": sight.verge_norm,
                "depth_px": (None if not _np.isfinite(_fov) else float(_fov)),
-               # ⊙ ПРОЖИТОЕ ЭТОГО ВЗГЛЯДА — чего поле при нём объяснить не могло. Прожитое КАДРА —
-               #   шаг мира прямым взглядом (`world`): им и судится акт (роадмап ②), а не фиксацией:
-               #   у фиксации тонкое необъяснено по построению, у прямого взгляда кадр к кадру
-               #   переносится и предсказывает.
-               "field": {"surprise": float(_pc["surprise"]), "explained": float(_pc["explained"])},
                "world": dict(self._inner_world)}
         # …и признак узнавания — модули ТЕХ ЖЕ мод ⊕ оппонентность ТЕХ ЖЕ клеток, а не второй
         # проход чужим банком по чужой сетке. Мерено против прежнего признака на тех же карточках:
@@ -290,17 +285,10 @@ class SensorsMixin:
         the eye's own saccade → nothing: the field stands in the head frame and is only READ by a
         fixation, so own motion is subtracted by the organ, not by a switch.
 
-        The presence mark is gated by `_saccading` — a scan's fixation is the eye moving, not a
-        person at the camera.
-
         `label` (a teacher's «это кошка») grounds the word to the frame's SHAPE ⊕ COLOUR —
         recognition runs on the orientation envelope (magno, pose-invariant) ⊕ colour opponency
         (parvo, the category cue), no VLM. See adapters/eye + adapters/thing_field."""
         import numpy as _np
-        # Saccadic efference (corollary discharge) — TRUE while the eye is NOT scanning. During a scan
-        # the gaze crossing objects is ME moving, not the world, so «did the world change» (the NE jolt)
-        # and «is the user here» (presence) are suppressed.
-        _awake_to_frame = not bool(self._saccading)
         try:
             # ⊙ ОДИН РАСЧЁТ НА КАДР: скан приносит признаки своей фиксации, одиночный взгляд считает их здесь.
             feat = features if features is not None else self._visual_features(image, gaze)
@@ -317,11 +305,6 @@ class SensorsMixin:
         # ⊙ сведение объявляет сам взгляд (`_visual_features` → `verge`); одиночный кадр без взгляда (роут) сведения не делал
         self._feel_act(**(act if act else {"gaze": gaze[0], "gaze_y": gaze[1],
                                            "verge": float(feat["verge"] if "verge" in feat else 0.0)}))
-        if _awake_to_frame:                      # a SEEN frame = user present, but ONLY a real
-            self._mark_user_activity()           # external one: a saccade scan-fixation is the eye
-        #                                          moving (not the user), and a driven car POV /
-        #                                          empty-room webcam are not either. Streaming
-        #                                          (the camera presence channel itself is gone).
         # ⭐ ДВИЖЕНИЕ = НЕОЖИДАННОСТЬ ШАГА МИРА (09-09). Прожитое кадра — чего стоячее поле,
         #   перенесённое ходом мира (поворот ⊕ ход вперёд; объявленный телом поворот — приором),
         #   НЕ объяснило в прямом взгляде: своё движение вычтено самим органом, остаётся ровно «что
@@ -467,7 +450,7 @@ class SensorsMixin:
                             frames_obj=_fr_scan)
         # Saccadic efference (corollary discharge) — WHILE the eye scans across fixations the gaze
         # crossing objects is ME moving, not the world. `_saccading` tells each fixation's feed_image to
-        # mute its cross-fixation NE jolt + presence mark (this retired the appraise=False flag).
+        # mute its cross-fixation NE jolt (this retired the appraise=False flag).
         # ⭐⭐⭐⭐⭐ САККАДНОЕ ПОДАВЛЕНИЕ ПРИВОДА СНЯТО, И ЭТО НЕ ОСЛАБЛЕНИЕ ГЕЙТА, А УСЛОВИЕ ОБЪЕКТА.
         # Здесь стояла точность зрительного канала = 0 на ВСЁ время скана. Мерено перехватом
         # записи: **0 из 9 фиксаций доезжали до поля** — каждая писала при точности ровно 0.0.
@@ -548,11 +531,9 @@ class SensorsMixin:
                 "pose": None if body is None else (float(body.x), float(body.y), float(body.heading)),
                 "body": body,
                 "fix_out": [{"pos": f["pos"], "act": f["act"],
-                               "scale": f.get("scale"), "launch": f.get("launch"),   # размах найденного · окно запуска, рад
+                               "scale": f.get("scale"),                             # размах найденного, рад
                                "verge": (f.get("features") or {}).get("verge"),
-                               "depth_px": (f.get("features") or {}).get("depth_px"),
-                               # ⊙ прожитое этой фиксации — чем судится акт (роадмап ②)
-                               "field": (f.get("features") or {}).get("field")}
+                               "depth_px": (f.get("features") or {}).get("depth_px")}
                               for f in fixations]}
 
     def recognise_moment(self, m: dict) -> dict:
@@ -688,19 +669,14 @@ class SensorsMixin:
         FORCE — this is the organism's OWN reaction to being moved, not an evaluation
         of the user. Theory-grounded couplings (principle #1), not magic pushes.
         Returns the components for the snapshot. See core/appraisal.py."""
-        import numpy as _np
         from core.diffusion_dynamics import total_inhibition
-        from core.appraisal import (
-            NOVELTY_DA, appraise_valence, arousal_offsets, information_gain,
-        )
+        from core.appraisal import NOVELTY_DA, appraise_valence, arouse, information_gain
+        from core.state_vector import nudge
         st = self.loop.state
         post = self.substrate.posteriors
         s = max(0.0, min(1.0, float(surprise)))
         f0 = total_inhibition(st, post)
-        ne, ach = arousal_offsets(s)
-        # CHEM_AXES = (gain[DA]=0, hyst, aperture[NE]=2, plasticity[ACh]=3, damping)
-        st.chem[2] = float(_np.clip(st.chem[2] + ne, 0.05, 1.45))
-        st.chem[3] = float(_np.clip(st.chem[3] + ach, 0.05, 1.45))
+        ne, ach = arouse(st.chem, s)              # CHEM_AXES = (gain[DA]=0, hyst, aperture[NE]=2, plasticity[ACh]=3, damping)
         f1 = total_inhibition(st, post)
         valence = appraise_valence(s, f1 - f0)
         # Valence feeds the slow felt-sense as evidence (not a direct aux bump);
@@ -728,7 +704,7 @@ class SensorsMixin:
         # Applied AFTER the ΔF measurement so valence stays the reaction to AROUSAL.
         gain = information_gain(novelty, novelty_optimum)
         da = NOVELTY_DA * gain
-        st.chem[0] = float(_np.clip(st.chem[0] + da, 0.05, 1.45))
+        nudge(st.chem, 0, da)
         return {
             "arousal": round(float(ne), 4),
             "novelty": round(float(novelty), 4),
@@ -818,18 +794,6 @@ class SensorsMixin:
     @_voice_unfamiliarity.setter
     def _voice_unfamiliarity(self, value: float) -> None:
         self.ear._voice_unfamiliarity = float(value)
-
-    @property
-    def _last_audio_ts(self) -> float:
-        return self.ear._last_audio_ts
-
-    @_last_audio_ts.setter
-    def _last_audio_ts(self, ts: float) -> None:
-        self.ear._last_audio_ts = float(ts)
-
-    @property
-    def _audio_active_window_s(self) -> float:
-        return self.ear._audio_active_window_s
 
     # ── этаж места (`process.place_floor.PlaceFloor`) ──
     def _scene_layout(self, image) -> "np.ndarray":
@@ -932,10 +896,6 @@ class SensorsMixin:
     def thing_word(self, key: "str | None", xt=None) -> "tuple[str | None, float]":
         """Вещь → слово — этажу вещи (`ThingFloor.thing_word`)."""
         return self.thing.thing_word(key, xt)
-
-    def thing_of_word(self, word: "str | None") -> "int | None":
-        """Слово → вещь — этажу вещи (`ThingFloor.thing_of_word`)."""
-        return self.thing.thing_of_word(word)
 
     @property
     def _things(self):

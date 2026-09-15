@@ -74,7 +74,7 @@ class Episodes:
             env = (f.get("features") or {}).get("envelope")
             if env is None:
                 continue
-            ph_obj = _np.asarray(place_floor._place_proj()._project(env), dtype=float)
+            ph_obj = _np.asarray(place_floor._place_proj().project(env), dtype=float)
             ctx = {"source": "episode", "view": view, **felt}
             ep = _np.concatenate([ph_place, ph_obj])
             self._episode_shape = ep.shape      # so the read side can find episodes without a full scan

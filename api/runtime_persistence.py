@@ -28,7 +28,6 @@ class PersistenceMixin:
             "saved_at": _time.time(),
             "soul": self.substrate.to_dict(),
             "turns": list(self._chat_turns),
-            "last_user_activity_ts": float(self._last_user_activity_ts),
             "voices": {
                 "profiles": [{"voice_sig": [float(x) for x in p["voice_sig"]], "voice_n": float(p["voice_n"])}
                              for p in self._identity_profiles],
@@ -78,7 +77,6 @@ class PersistenceMixin:
         self.substrate = new_substrate
         self.loop.substrate = self.substrate
         self._chat_turns = [dict(t) for t in (data.get("turns") or [])]
-        self._last_user_activity_ts = float(data.get("last_user_activity_ts") or 0.0)
         vc = data["voices"]
         self._identity_profiles = [
             {"voice_sig": _np.asarray(p["voice_sig"], dtype=float), "voice_n": float(p["voice_n"])}

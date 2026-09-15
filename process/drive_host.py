@@ -41,9 +41,8 @@ def _al(n: int) -> int:
 RING_SLOTS = 4
 
 # ── header cells ─────────────────────────────────────────────────────────────
-H_MAGIC = 0; H_WRITE_IDX = 1; H_FRAME_CTR = 2; H_FPS_EMA = 3; H_READY = 4
-H_DL_FOV = 5; H_DL_V = 6; H_DL_EYE_H = 7; H_DL_BASE = 8
-H_JPEG_FPS = 9
+H_MAGIC = 0; H_WRITE_IDX = 1; H_FPS_EMA = 3; H_READY = 4    # ⊗ 09-16: ячейка 2 (счётчик кадров) писалась, не читалась
+H_DL_FOV = 5; H_DL_V = 6; H_DL_EYE_H = 7; H_DL_BASE = 8       # ⊗ 09-16: ячейка 9 (fps зрителя) — то же
 # ⊗ `H_S` (масштаб рендера) снят 09-10: оба глаза — кадр камеры тела, и зрителю отдаётся он же
 # ⊗ геометрия (w · h · K), признак пары, шаг правого глаза, целевой fps и флаг ошибки сняты 09-13: их не читал никто
 #   (обе стороны знают w · h из конфига, K объявлен выше, пара — контракт, ошибку хоста видит `proc.poll()`)
@@ -55,13 +54,13 @@ H_JPEG_FPS = 9
 # (`MetaDriveWorld` в `drive_reference_probe`) либо по ЗАПИСЯМ, а кольцо не трогает никто. Тракт,
 # у которого нет ни одного прибора, умирает молча — и «работа, которая падает, быстрая» здесь в
 # предельной форме: она не падала, её просто не звали.
-# ⊙ Числа восстановлены из коммита-предшественника; нынешние ячейки заголовка кончаются на 9
-# (`H_JPEG_FPS`), так что 16 держит с запасом, а `H_DL_*` уже переименованы переездом.
+# ⊙ Числа восстановлены из коммита-предшественника; нынешние ячейки заголовка кончаются на 8
+# (`H_DL_BASE`), так что 16 держит с запасом, а `H_DL_*` уже переименованы переездом.
 _HEADER_N = 16
 _MAGIC = 47821.0  # 0xBADD
 
 # ── ctrl cells (субстрат → мир) ──────────────────────────────────────────────
-C_SEQ = 0; C_STEER = 1; C_THROTTLE = 2; C_STOP = 3; C_HEARTBEAT = 4
+C_STEER = 1; C_THROTTLE = 2; C_STOP = 3; C_HEARTBEAT = 4    # ⊗ 09-16: ячейка 0 (счётчик команд) писалась, не читалась
 C_FOVEA_CX = 5; C_FOVEA_CY = 6; C_FOVEA_R = 7      # взгляд, которым владеет ТОНКИЙ тик (~16 Гц)
 C_VIEW_WANTED = 8
 C_TAKEN = 9                                         # ⊙ кадр, который взял глаз (seq): мир судьи рендерит
@@ -207,7 +206,7 @@ class DriveRing:
     def init_header(self, depth_law: dict) -> None:
         hd = self.header
         hd[H_MAGIC] = _MAGIC
-        hd[H_WRITE_IDX] = -1.0; hd[H_FRAME_CTR] = 0.0
+        hd[H_WRITE_IDX] = -1.0
         # ⊙ Контракт источника — две величины и обе именованные (08-04). Прежде кольцо несло
         # пять: масштаб закона канала, темп и три числа подогнанной линейки дороги, из них
         # одно — ширина МОЕГО тела. Поле дальность у канала больше не спрашивает, линейка
@@ -232,7 +231,6 @@ class DriveRing:
         s["tail"][0] = float(ctr)
         s["seq"][0] = float(ctr)                            # valid — head last
         self.header[H_WRITE_IDX] = (int(self.header[H_WRITE_IDX]) + 1) % self.K
-        self.header[H_FRAME_CTR] = float(ctr)
 
     def publish_right(self, left, right, ctr: int, sim_time: float) -> None:
         r = self._rights[ctr % 2]
@@ -330,7 +328,6 @@ class DriveRing:
     def write_motor(self, steer: float, throttle: float) -> None:
         c = self.ctrl
         c[C_STEER] = float(steer); c[C_THROTTLE] = float(throttle)
-        c[C_SEQ] = c[C_SEQ] + 1.0
 
     def heartbeat(self) -> None:
         import time
@@ -414,7 +411,6 @@ def _viewer_loop(ring: DriveRing, shared: dict, stop_evt) -> None:
     world loop next door barely feels it — and the SERVER pays nothing at all."""
     import time
     last_ctr = -1
-    fps_ema = None
     while not stop_evt.is_set():
         if not ring.view_wanted():
             time.sleep(0.10)
@@ -424,17 +420,12 @@ def _viewer_loop(ring: DriveRing, shared: dict, stop_evt) -> None:
         if frame is None or ctr is None or ctr == last_ctr:
             time.sleep(0.004)
             continue
-        t0 = time.perf_counter()
         try:
             ring.write_jpeg(_draw_pov(frame, ring.read_fovea()))
             last_ctr = ctr
         except Exception:
             time.sleep(0.05)
             continue
-        el = time.perf_counter() - t0
-        fps = 1.0 / max(el, 1.0 / 60.0)
-        fps_ema = fps if fps_ema is None else fps_ema * 0.9 + fps * 0.1
-        ring.header[H_JPEG_FPS] = fps_ema
 
 
 # ── the frame's meta — the world host writes it with every frame ──────────────────

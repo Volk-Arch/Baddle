@@ -68,8 +68,6 @@ def api_config():
                 swallowed()
         if "name" in data and str(data.get("name") or "").strip():
             rt.substrate.name = str(data["name"]).strip()[:40]
-        if "self_concept" in data and str(data.get("self_concept") or "").strip():
-            rt.substrate.self_concept = str(data["self_concept"]).strip()[:400]
         try:
             rt.persist_runtime_config()
         except Exception:
@@ -82,5 +80,4 @@ def api_config():
         "max_tokens": int(rt.llm_gateway.config.max_tokens),
         "voice": piper_voice.voice_name() if piper_voice.available() else "",
         "name": str(rt.substrate.name),
-        "self_concept": str(rt.substrate.self_concept),
     })

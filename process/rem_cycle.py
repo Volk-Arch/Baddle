@@ -36,7 +36,8 @@ def run_rem_cycle(substrate: Any, state: Any, *, runtime: Any = None,
         from core.wave_replay import replay as wave_replay_fn
         summary["wave_replay"] = wave_replay_fn(
             state, substrate.phase_dynamics, substrate.phase_memory,
-            n_replays=n_replays, replay_ticks=replay_ticks, health_score=health_score)
+            n_replays=n_replays, replay_ticks=replay_ticks, health_score=health_score,
+            phase_dim=int(state.body.shape[0] + substrate.timewaves.phases().shape[0]))   # снимки самого наблюдателя
     except Exception as e:
         summary["wave_replay"] = {"error": str(e)}
     try:

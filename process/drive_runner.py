@@ -39,19 +39,11 @@ def _pov_jpeg(rt, frame) -> "bytes | None":
     if frame is None:
         return None
     try:
-        import io as _io
-        from PIL import Image as _PImg, ImageDraw as _ImageDraw
+        from process.drive_host import _draw_pov          # ⊙ один художник на оба процесса (09-16: был написан дважды)
         vs = rt._video_stream
-        img = _PImg.fromarray(frame)
-        d = _ImageDraw.Draw(img)
         fov = vs._last_fovea if vs is not None else None
-        if fov:                                        # the round high-acuity focus, baked into the frame
-            cx, cy = float(fov["cx"]) * img.width, float(fov["cy"]) * img.height
-            r = float(fov["r"]) * min(img.width, img.height)
-            d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(70, 224, 138), width=2)
-        buf = _io.BytesIO()
-        img.save(buf, "JPEG", quality=_POV_JPEG_Q)
-        return buf.getvalue()
+        f = (float(fov["cx"]), float(fov["cy"]), float(fov["r"])) if fov else (0.0, 0.0, 0.0)
+        return _draw_pov(frame, f, quality=_POV_JPEG_Q)
     except Exception:
         return None
 
@@ -182,7 +174,6 @@ class FreeRun(_RunBase):
         # ABI); the host module speaks the same ring contract (process/drive_host). ⊗ The numpy/MetaDrive
         # host is gone (09-10).
         root = Path(__file__).resolve().parent.parent
-        self.engine = "carla10"
         pyexe = root / ".venv-carla10" / "Scripts" / "python.exe"
         if not pyexe.exists():
             raise RuntimeError("the live world needs .venv-carla10 (py3.12 + the carla wheel)")
@@ -488,7 +479,6 @@ class FreeRun(_RunBase):
     def state(self) -> dict:
         out = self._state_common()
         proc = self.proc_ema or 0.0
-        from process.drive_host import H_JPEG_FPS
         out.update({
             "mode": "free_run",
             "engine": "carla10",
@@ -499,7 +489,6 @@ class FreeRun(_RunBase):
             "waits": self.waits,
             "thin_gap_max_ms": round(self._thin_gap_max * 1000, 1),
             "world_fps": round(self.world_fps, 1),
-            "viewer_fps": round(float(self.ring.header[H_JPEG_FPS]), 1) if self.ring.header is not None else 0.0,
         })
         return out
 

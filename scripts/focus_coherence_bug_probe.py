@@ -35,7 +35,6 @@ def main() -> None:
 
     rt = Runtime(auto_load=False)
     rt._llm_active = lambda: False               # pure wave physics, no network
-    rt._last_user_activity_ts = 0.0
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     with open(os.path.join(root, "docs", "etalon", "world_meori.md"), encoding="utf-8") as f:
         rt.ingest_book(f.read(), source="etalon:meori", max_sentences=120)

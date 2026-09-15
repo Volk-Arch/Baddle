@@ -16,9 +16,6 @@ class Ear:
 
     def __init__(self, rt):
         self.rt = rt
-        # присутствие собеседника — что слух знает о том, кто рядом
-        self._last_audio_ts: float = -float("inf")
-        self._audio_active_window_s: float = 1.0
         self._radio_feed = None
         self._radio_error: "str | None" = None
         # чей голос — профили людей по тембру (core/voice_identity)
@@ -59,12 +56,12 @@ class Ear:
         self, waveform: "np.ndarray",
         store_memory: bool = False, streaming: bool = False,
     ) -> dict:
-        """Audio path — the substrate HEARS a sound: presence ⊕ prosody ⊕ whose voice.
+        """Audio path — the substrate HEARS a sound: prosody ⊕ whose voice ⊕ the listening turn.
         REMEMBERING it is the sound-memory organ — this delegates to `self.rt.sound_memory`
         (process/sound_memory.py), which holds the whole hear → remember → recognise
         flow. One place, one flow.
 
-        - default — presence and prosody only, nothing stored.
+        - default — prosody and the turn only, nothing stored.
         - store_memory=True — a whole CLIP is one event; remember it (radio, probes).
         - streaming=True — the live mic's overlapping frames are segmented into
           events and remembered on each offset (/ws/audio). A frame is not a memory.
@@ -78,16 +75,10 @@ class Ear:
         # copy — it knows when IT is speaking, because it triggered Piper — is the
         # reliable signal; the learned voice portrait catches a reverb tail. This
         # replaces the old ear-muting echo gate: the ear stays OPEN, only the reaction
-        # (presence, turn, identity, startle, sound-memory) is withheld for own voice.
+        # (turn, identity, startle, sound-memory) is withheld for own voice.
         is_self = self._is_own_voice(wf)
         if not is_self:
-            # A real OTHER — voice IS presence (parity with typing) + open/extend a
-            # listening turn whose words get decoded at the silence boundary.
-            try:
-                self._last_audio_ts = float(rt.loop.ts)
-                rt._mark_user_activity()
-            except Exception:
-                swallowed()
+            # A real OTHER — open/extend a listening turn whose words get decoded at the silence boundary.
             try:
                 from process.listen_reply import VOICED_RMS, mark_voiced
                 if wf.size and float(_np.sqrt(_np.mean(wf.astype(float) ** 2))) > VOICED_RMS:
@@ -111,11 +102,8 @@ class Ear:
             try:
                 ar = self._prosodic_arousal(wf)
                 if ar > 0.0:
-                    from core.appraisal import arousal_offsets
-                    ne, ach = arousal_offsets(ar)
-                    stA = rt.loop.state
-                    stA.chem[2] = float(_np.clip(stA.chem[2] + ne, 0.05, 1.45))
-                    stA.chem[3] = float(_np.clip(stA.chem[3] + ach, 0.05, 1.45))
+                    from core.appraisal import arouse
+                    _ne, ach = arouse(rt.loop.state.chem, ar)
                     rt.loop._pending_felt_thaw = float(ach)
             except Exception:
                 swallowed()
@@ -271,9 +259,8 @@ class Ear:
                     rt.loop._pending_felt_valence or 0.0) + 0.12 * prox
             elif stranger:
                 from core.appraisal import arousal_offsets
-                ne, _ach = arousal_offsets(0.3)
-                stA = rt.loop.state
-                stA.chem[2] = float(_np.clip(stA.chem[2] + ne, 0.05, 1.45))
+                from core.state_vector import nudge
+                nudge(rt.loop.state.chem, 2, arousal_offsets(0.3)[0])     # чужой — только NE, без гейта учёбы
             self._active_profile = idx
             self._last_voice_identity = {
                 "familiar": familiar, "stranger": stranger,
