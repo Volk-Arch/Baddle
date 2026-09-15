@@ -27,7 +27,7 @@ class ThingFloor:
         ⚠ ЧЕГО ЗДЕСЬ НЕТ И БЫТЬ НЕ ДОЛЖНО — СЛОВ. Слово есть шестерёнка ОБЩЕГО ядра: узел ⊕ долговременное
         ребро «вещь → слово» (`publish_thing`); читается `thing_word`, обратно — `thing_of_word`.
         ⊗ 09-06 снесён этаж на словарях (`_thing_src`, `_thing_names`) с чтением «ближайший член ⊕ голос
-          ⊕ тай-брейк» — альбом с вердиктом, а не поле (⊗ `planning/roadmap.md`)."""
+          ⊕ тай-брейк» — альбом с вердиктом, а не поле (`planning/rejected.md`)."""
         t = self._things
         if t is None:
             from adapters.eye import _BAND_EDGES, default_eye

@@ -53,7 +53,7 @@ python run.py
 | [docs/brain-map.ru.md](docs/brain-map.ru.md) | что у субстрата есть от мозга и как закольцовано |
 | [docs/eye.md](docs/eye.md) | карта зрительного тракта и его законы (§13) |
 | [docs/substrate-map.ru.md](docs/substrate-map.ru.md) | петли субстрата: что во что возвращается |
-| [planning/roadmap.md](planning/roadmap.md) | открытое · как судить · ⊗ не строить |
+| [planning/roadmap.md](planning/roadmap.md) · [planning/rejected.md](planning/rejected.md) | план чуда и как судить · отвергнутое одной строкой |
 
 ## Лицензия
 
