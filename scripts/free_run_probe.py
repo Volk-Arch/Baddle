@@ -31,10 +31,7 @@ SAMPLE_S = 30.0
 
 
 def main():
-    corpus = os.path.join(_ROOT, "data", "v2", "_self_scratch.json")
-    if os.path.exists(corpus):
-        os.environ["BADDLE_DATA_PATH"] = corpus
-    from api.runtime import Runtime
+    from api.runtime import Runtime      # ⊗ 09-16: the June self-scratch corpus (bundle v2.0) fell out — the strict bundle refuses it
     rt = Runtime(auto_load=True)
     mem = rt.substrate.phase_memory
     print(f"free-run {MINUTES:.0f} мин · старт: {len(mem)} снимков, ядро {rt.substrate.belief_core.n_nodes} узлов", flush=True)

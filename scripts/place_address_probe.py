@@ -14,7 +14,7 @@ space concepts live in, so the superpose of a place's episodes is an address the
 words optional. That removes the precondition that stopped `place_says_itself_probe`: a place can be
 addressable before anything in it has a name.
 
-⊘ Not `bind`: measured and refused (`docs/vision-laws.md` §4) — a phase SUM lets the two halves'
+⊘ Not `bind`: measured and refused (`docs/eye.md` §13) — a phase SUM lets the two halves'
 errors cancel, scoring +1.000 for a pair that should be a stranger. Merging needs a conjunction;
 superpose is for the ADDRESS, which is a different job.
 

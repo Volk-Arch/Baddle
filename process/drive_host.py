@@ -10,7 +10,7 @@ numpy only: the host's interpreter has no torch.
 
 ⊗ 09-10 (Igor): the MetaDrive world and its host are gone, and the ring no longer carries the world's depth
 and semantics nor a render scale — the body has two eyes, not a depth sensor: the eye earns depth from the
-pair, the world's labels are not a judge (`vision-laws` §8), and the viewer sees the eye's own frame.
+pair, the world's labels are not a judge (`docs/eye.md` §13), and the viewer sees the eye's own frame.
 
 Shared-memory layout (one block, all offsets 8-aligned, all scalars f64 — an aligned 8-byte store
 is atomic on x86-64, and every slot is seqlock-guarded anyway):

@@ -10,7 +10,7 @@ process.drive_host imports cleanly there (numpy-only) and provides the ring prot
 SHARP_CAM`, 1024 wide at 90°, the record's camera), both NATIVE renders of one blueprint, the right one
 `CARLA_BASELINE_M` to the right, one tick per pair — the IMU (canals ⊕ otoliths ⊕ the surface jolt) and
 contact (collision ⊕ solid lane markings). ⊗ No depth camera, no semantic camera, no rear eye: depth is
-earned by the pair, the world's labels are not a judge (`vision-laws` §8), the rear view served only the
+earned by the pair, the world's labels are not a judge (`docs/eye.md` §13), the rear view served only the
 substrate's reverse manoeuvre, gone since 08-25 (the host's spinal reflex backs out blind). Measured 09-10
 (`lived_judge_probe` Ⓓ): at the old 256×144 retina the body's speed read 0.42…0.62 of the truth, at the
 body's camera 0.81…0.96.
@@ -271,7 +271,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         #   рендера одной камеры. ⊗ Прежде левый рендерился вдвое крупнее и усреднялся, правый шёл родным
         #   мелким — у пары была разная оптика, и оба были 256×144 при камере тела 1024 (ход тела 0.42…0.62).
         # ⊗ Камеры глубины, семантики и три задних сняты 09-10: глубину зарабатывает пара, семантика мира
-        #   не судья (`vision-laws` §8), задний вид жил ради заднего хода субстрата, снесённого 08-25.
+        #   не судья (`docs/eye.md` §13), задний вид жил ради заднего хода субстрата, снесённого 08-25.
         q_rgb_r = cam("sensor.camera.rgb", W, H, y=_BASE)
         hits: "queue.Queue" = queue.Queue()
         col = world.spawn_actor(bp.find("sensor.other.collision"), carla.Transform(), attach_to=ego)

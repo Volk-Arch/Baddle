@@ -65,7 +65,7 @@ class PlaceFloor:
                  курсу, решётчатые клетки), и протяжённость — сколько пути прошло, пока место длилось;
                  на втором круге кандидаты суть ямы, чей файл накрывает положение тела, и среди них
                  решает чтение раскладки. Та же — что тело ПЕРЕНЕСЛО (роадмап ⑦, тот же закон у вещи).
-        Разделение органов вынуждено семьёй признаков (`vision-laws` §6): у вещи — целый вид фовеи, у
+        Разделение органов вынуждено семьёй признаков (`docs/eye.md` §13): у вещи — целый вид фовеи, у
         места — раскладка периферии; механизм ямы один, экземпляра два.
         ⊗ Снесено 09-09: свой `BeliefCore` мест с чанкером окна (capacity 5 · chunk_min 3), погода
           EMA 0.98/0.02, граница по разбросу изменений раскладки (fray), этаж перегонов
@@ -320,7 +320,7 @@ class PlaceFloor:
     def where_am_i(self) -> dict:
         """«Где я» — the READ side of the map, which the conversation never had.
 
-        Navigation closed a while ago (`spatial-cognition` §9) and the map has been building itself
+        Navigation closed a while ago (`docs/eye.md` §8) and the map has been building itself
         every frame since, but none of it reached language: the substrate could drive through a
         corner and could not say it had been there. This is the same shape as `describe_scene` and
         the voxel's `describe` — the organ answers, the gateway only formats — and it is a pure
@@ -328,7 +328,7 @@ class PlaceFloor:
 
         ⊙ It is a SEPARATE answer from «что вижу», not a longer one. The ventral branch answers
         «что это» and the medial branch «где я»; they run on the same frame and want opposite
-        things from it (`docs/vision-laws.md` §3), so folding them into one line would be merging
+        things from it (`docs/eye.md` §13), so folding them into one line would be merging
         two organs in the prompt after keeping them apart everywhere else.
 
         ⚠ Every field can be absent and NONE is invented. `known` is DEEPENED, not «is this view in the store»:

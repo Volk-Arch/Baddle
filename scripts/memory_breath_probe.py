@@ -6,7 +6,7 @@ unbounded growth was a hard ceiling of two dozen abstractions apiece — a numbe
 belongs. A driven route offers ~92 distinguishable places; the store kept 24 and evicted the rest
 as they arrived, which is not a memory ending, it is a memory truncated.
 
-`docs/cone.md` names the rhythm this replaces: day DIVERGES (lay whatever the world offers), night
+`docs/wave-operations.ru.md` («Ритм абстракции») names the rhythm this replaces: day DIVERGES (lay whatever the world offers), night
 CONVERGES (what was not re-lived weakens and goes). So the quota is gone and the night is given to
 every wave organ.
 

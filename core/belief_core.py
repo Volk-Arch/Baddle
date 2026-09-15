@@ -777,7 +777,7 @@ class BeliefCore(Belief):
             # при `capacity=0` это уходило до 2177 и роняло процесс `RecursionError`. Обёртка не несёт
             # ни одного нового члена (`_chunk_concrete_keys` у неё те же), то есть это чистая трата.
             # ⊙ Абстракция есть суперпозиция НЕСКОЛЬКИХ; один член — это он сам, и виток спирали от
-            #   такого не делается (`docs/abstraction-spiral.ru.md` §3).
+            #   такого не делается (`docs/wave-operations.ru.md`, «Абстракция и иерархия»).
             if len(aged) == 1 and str(aged[0]).startswith("chunk:"):
                 return
             # ⊙ 09-13 (роадмап 37, Игорь: «повтор ⊕ суперпозиция — абстракции из слов должны работать»). У органа с
@@ -1120,7 +1120,7 @@ class BeliefCore(Belief):
     def chunk_name(self, key: str) -> "str | None":
         """The NAME a durable chunk has earned, or None while it is still a nameless metawell. A named
         chunk is a rung on the spiral: it reads out as ONE word instead of a member list, so it can enter
-        the next floor's superposition as an element (docs/abstraction-spiral.ru.md)."""
+        the next floor's superposition as an element (docs/wave-operations.ru.md, «Абстракция и иерархия»)."""
         return self._chunk_names.get(str(key))
 
     def name_gate(self, chunk_key: str, name_phases: np.ndarray, sigma_k: float = 1.5,

@@ -1,6 +1,6 @@
 """Clinical-perturbation probe — psychiatric regimes EMERGE from substrate dynamics.
 
-Validates baddle-position-paper.md §4.4 + §7 (the depressive basin) and the roadmap
+Validates the depressive basin (`docs/substrate-now.ru.md` § 13a: 5HT decays without Hebbian reinforcement) and the roadmap
 «Clinical-perturbation validation» candidate. No tuned pathology code: push the
 substrate with sustained appraisal and read the emergent phenomenology + recovery.
 

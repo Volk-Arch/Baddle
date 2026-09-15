@@ -2,7 +2,7 @@
 
 Two questions at once, on driving views with ground-truth depth (capture: carla_scene_capture).
 
-1. **Is the §8 driving negative a pooling artefact?** docs/spatial-cognition §8 concluded that at
+1. **Is the §8 driving negative a pooling artefact?** The old spatial-cognition §8 (now `docs/eye.md` §8) concluded that at
    the wheel a place CANNOT be given by its view — «общая компонента асфальта/неба топит ориентир»
    — and that a place must therefore be a SEQUENCE, not a snapshot. But the feature it was decided
    on pools Gabor over the WHOLE field, and under global pooling sky and asphalt necessarily

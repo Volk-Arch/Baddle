@@ -1,5 +1,5 @@
 """SuppressionPosterior — inhibition-kernel-bank posterior (subtractive
-paradigm, workstream c.2 в docs/diffusion-paradigm.ru.md).
+paradigm: docs/substrate-now.ru.md § 4).
 
 Per docs/fep-subtractive-derivation.ru.md § 7.4 sketch + § 2.2 algebra: posterior
 shape `q(s) ∝ exp(-i(s))` is realised here as a sum-of-Gaussians inhibition field:

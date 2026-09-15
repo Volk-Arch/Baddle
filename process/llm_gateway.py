@@ -473,7 +473,7 @@ class LLMGateway:
         # ONE thing that belongs in the prompt as text: without a speaker identity the LLM
         # defaults to «I'm a language model» on «что ты такое». This is NOT the deleted
         # role-frame / state-narration (those were per-turn STATE + behavioural commands,
-        # cut in a779952) — it's the invariant self (position-paper). Behaviour still comes
+        # cut in a779952) — it's the invariant self (companion paradigm, docs/README.md). Behaviour still comes
         # from the optics; the parenthetical guards the LLM from treating it as a role.
         # runtime-гейт (Igor audit 2026-06-11): якорь — идентичность ГОВОРЯЩЕГО
         # для разговорных путей. Утечка в автономные пробы (scout/pump зовут без
@@ -491,7 +491,7 @@ class LLMGateway:
                 )
 
         # WHERE AM I — the map's own read, kept a SEPARATE block from «вижу сейчас» because it is a
-        # separate organ answering a separate question (`docs/vision-laws.md` §3: «что это» wants
+        # separate organ answering a separate question (`docs/eye.md` §13: «что это» wants
         # position thrown away, «где я» IS the position). The map has been building itself every
         # frame since navigation closed and none of it ever reached language — the substrate could
         # drive through a corner and not be able to say it had been there.

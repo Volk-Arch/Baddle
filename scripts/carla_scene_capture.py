@@ -2,7 +2,7 @@
 
 Feeds `scripts/carla_scene_depth_probe.py`, which asks whether a place is better told by its
 LAYOUT measured directly (depth) than by layout inferred from a 2D Gabor arrangement — and
-re-tests the driving negative in docs/spatial-cognition §8 («вид дороги сливается, общая
+re-tests the driving negative of the old spatial-cognition §8 (now `docs/eye.md` §8: «вид дороги сливается, общая
 компонента асфальта/неба топит ориентир») against the possibility that it was an artefact of
 GLOBAL pooling rather than a property of road views.
 

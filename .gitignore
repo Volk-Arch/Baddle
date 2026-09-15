@@ -58,3 +58,6 @@ scripts/_reach.json
 scripts/_reach.json.bak
 
 scratchpad/
+
+# probe run logs — scratch of a session, not source
+runs/

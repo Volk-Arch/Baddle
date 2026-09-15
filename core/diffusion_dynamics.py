@@ -1,5 +1,5 @@
-"""Diffusion dynamics — denoising step (subtractive paradigm, workstream c.3
-в `docs/diffusion-paradigm.ru.md`).
+"""Diffusion dynamics — denoising step (subtractive paradigm: `docs/substrate-now.ru.md` § 3,
+`docs/fep-subtractive-derivation.ru.md`).
 
 ```
 du/dt = (baseline - u) · γ - ∇i_θ(u) + bias_force + σ · dW

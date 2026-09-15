@@ -92,18 +92,14 @@ _ASSISTANT_TELLS = (
 
 
 def _build_runtime():
-    """Load the RICHEST available substrate — the full-corpus self-scratch first,
-    so concepts like the attention cone keep their own optics. The bare
-    `baddle.json` default lacks the docs corpus, and «конус внимания» goes
-    generic-psychology on it (a false regression — the diagnosis that motivated
-    this). Order: BADDLE_DATA_PATH env → data/v2/_self_scratch.json (full corpus)
-    → default_data_path() → cold."""
+    """Load the saved substrate: BADDLE_DATA_PATH env → default_data_path() → cold.
+    ⊗ 09-16: the June «full-corpus self-scratch» (bundle v2.0, 81 MB) fell out — the strict bundle
+    refuses it since 09-13, so the probe ran COLD while announcing a corpus."""
     import os
     from api.persistence_io import default_data_path
     from api.runtime import Runtime
     env = os.environ.get("BADDLE_DATA_PATH", "").strip()
-    corpus = os.path.join("data", "v2", "_self_scratch.json")
-    for dp in (env, corpus, str(default_data_path())):
+    for dp in (env, str(default_data_path())):
         if dp and os.path.exists(dp):
             os.environ["BADDLE_DATA_PATH"] = dp  # Runtime(auto_load) reads it
             print(f"# loading substrate: {dp}\n")

@@ -36,7 +36,7 @@
 | `code_census` | ЧЕМ ЗАНЯТ КОД: сколько в нём физики, а сколько всего остального. | — | — | — |
 | `code_map` | Generate a code map from module docstrings + top-level defs. | — | — | — |
 | `cohesion_probe` | СЦЕПЛЕНИЕ ЧЕРЕЗ `self` — чем органы держатся друг за друга ВНУТРИ одного класса. | ✔ | — | — |
-| `consciousness_probe` | the consciousness-spectrum components, checked LIVE. | — | — | — |
+| `consciousness_probe` | what the substrate carries BY CONSTRUCTION, asked LIVE through the mouth. | — | — | — |
 | `contour_carry_probe` | ПЕРЕЖИВАЮТ ЛИ КОНТУРЫ САККАДУ, И НА КАКОМ ЭТАЖЕ. | — | — | — |
 | `dead_name_probe` | МЁРТВОЕ ПУБЛИЧНОЕ ИМЯ — функция/класс верхнего уровня, не упомянутые НИГДЕ вне своего файла. | — | — | — |
 | `defaulted_probe` | defaulted — ГДЕ В ТИКЕ ВОЗВРАЩАЕТСЯ УМОЛЧАНИЕ ВМЕСТО ВЕЛИЧИНЫ. Один прибор на весь класс. | ✔ | — | — |

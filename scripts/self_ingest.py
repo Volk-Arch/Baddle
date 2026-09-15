@@ -2,10 +2,10 @@
 `self_physics`: слова физики входят в поле как речь (рот учит ухо), и холодный
 субстрат «знает, что он такое» тем, что держит.
 
-Scope (Igor, handoff tick_storm 2026-06-09): только физика/природа — IP-граница
-«физика внутрь, код наружу» (protocol-vs-app § Self-ingest). RU-версия там, где
-есть `.ru.md`. EXCLUDED: substrate-map · protocol-vs-app · substrate-autonomous-life · README
-(impl/карты/мета).
+Scope (Igor, handoff tick_storm 2026-06-09): только физика/природа — «физика внутрь, код наружу»: холодный
+старт получает СЕБЯ, передача идёт использованием, а не документом; ров — не идеи, а собранное живое целое.
+RU-версия там, где есть `.ru.md`. EXCLUDED: карты, реестры, путеводитель, мир-эталон (impl/карты/мета).
+⊗ 09-16: восемь доков прежнего списка снесены (эссе и дневники) — читается то, что описывает организм.
 
 Markdown чистится так же, как UI self-ingest кнопка (interaction.js
 mdToParagraphs): прозу внутрь, разметку наружу.
@@ -31,16 +31,12 @@ DOCS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 # Порядок = от «что я такое» к деталям; .ru.md там, где существует.
 DOCS = [
     "how-baddle-works.md",
-    "paradigm.md",
-    "concepts.md",
-    "cone.md",
-    "diffusion-paradigm.ru.md",
-    "fep-subtractive-derivation.ru.md",
-    "baddle-position-paper.ru.md",
+    "principles.md",
+    "wave-operations.ru.md",
     "substrate-now.ru.md",
-    "coherence-article.md",
-    "universe-as-git.md",
-    "positioning.md",
+    "fep-subtractive-derivation.ru.md",
+    "eye.md",
+    "discomfort-organ.md",
 ]
 
 

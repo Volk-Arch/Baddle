@@ -107,8 +107,8 @@ plasticity, сдвинутыми на `(energy-0.5) × 0.1`, и damping, сдв�
 
 ## Что всплывает в UI
 
-`_life` в снимке состояния выставляет `{"autonomous_life": {"energy", "valence", "profile"}}`
-(profile — квадрант DA × 5HT) и сырой вектор `felt`. Слой 1 выведен из `timewaves.phases()[0]`
+`_life` в снимке состояния выставляет `{"autonomous_life": {"energy", "valence"}}` (⊗ 09-14: квадрант
+DA × 5HT снят — проекция без читателя) и сырой вектор `felt`. Слой 1 выведен из `timewaves.phases()[0]`
 и уже виден через `clock`. UI рисует валентность линией по траектории.
 
 ## Исход → биология

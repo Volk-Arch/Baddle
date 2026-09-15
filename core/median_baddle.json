@@ -1,7 +1,7 @@
 {
   "_meta": {
     "purpose": "Cold-start prior for SuppressionPosterior: one (mean, variance) per chem axis. The bank starts EMPTY — the prior only sets the kernel bandwidth (kernel_width = √variance, see SuppressionPosterior.from_prior); observations strengthen the nearest kernel or add a fresh one.",
-    "spec": "core/suppression_posterior.py + docs/diffusion-paradigm.ru.md § Workstream c",
+    "spec": "core/suppression_posterior.py + docs/substrate-now.ru.md § 4",
     "variance_convention": "variance ≈ (σ_population)². σ=0.2 (var=0.04) = wide population variability — kernel_width = √variance ≈ 0.2."
   },
 

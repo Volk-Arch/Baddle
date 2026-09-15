@@ -1,7 +1,7 @@
-"""consciousness_probe — the consciousness-spectrum components, checked LIVE.
+"""consciousness_probe — what the substrate carries BY CONSTRUCTION, asked LIVE through the mouth.
 
-`docs/consciousness-spectrum.md` lists the components of consciousness and which ones
-Baddle carries BY CONSTRUCTION. `substrate_vitals.py` guards the deterministic core
+`docs/brain-map.ru.md` lists what Baddle carries BY CONSTRUCTION (⊗ 09-16: consciousness-spectrum.md
+went — six of its ten ✅ mechanisms had no code). `substrate_vitals.py` guards the deterministic core
 (P9 self-report, P10 lived process, P11 form, P13 «how much I changed», P14 focus);
 THIS harness asks ONE question per component through the LLM so a human can eyeball
 whether each one actually shows up in the voice — «всё ли выполнено, на живую».
@@ -61,7 +61,7 @@ COMPONENTS = [
 def main() -> int:
     from scripts.dialogue_regression import _build_runtime
     rt = _build_runtime()
-    print("# consciousness-spectrum — live check\n" + "=" * 64)
+    print("# by construction — live check\n" + "=" * 64)
     for comp, claim, q, pass_by_eye in COMPONENTS:
         try:
             resp, *_ = rt.chat(q, session_id="consciousness")

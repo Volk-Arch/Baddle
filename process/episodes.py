@@ -41,7 +41,7 @@ class Episodes:
         blends and takes weight, which is exactly how a landmark selects itself over repeats.
 
         ⊙ The object half is projected WITHOUT the dentate. Sparsification buys orthogonality for
-        the settle at the cost of gradation (`docs/vision-laws.md` §3 — three decorrelators), and a merge is a graded
+        the settle at the cost of gradation (`docs/eye.md` §13 — three decorrelators), and a merge is a graded
         comparison — the separator belongs on recognition, not here.
 
         ⊙ This write is self-limiting where the ungated «seen» write is not: repetition FOLDS, so
