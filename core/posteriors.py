@@ -1,8 +1,8 @@
 """Cold-start priors for the posterior bank.
 
 `median_baddle.json` next to this module holds one (mean, variance) per chem axis — the seed
-`SuppressionPosterior.from_prior` reads to set the kernel bandwidth. The bank itself starts
-EMPTY (max-entropy): no kernel is planted from the prior; kernels come only from lived outcomes.
+`SuppressionPosterior.from_prior` reads to set the kernel bandwidth. The bank starts empty
+(max-entropy): no kernel is planted from the prior; kernels come only from lived outcomes.
 """
 from __future__ import annotations
 
@@ -28,10 +28,9 @@ def get_axis_prior(axis_name: str) -> tuple[float, float]:
 
 
 def make_default_posteriors() -> dict:
-    """The posterior bank — one empty `SuppressionPosterior` per CHEM axis, cold-started from the
-    prior. Chem only: these are the banks the SDE reads (`denoising_step`), the dialogue RPE absorbs
-    into and `q_factor` averages; aux (valence/agency/burnout) has no bank — it relaxes toward the
-    felt-sense."""
+    """The posterior bank — one empty `SuppressionPosterior` per chem axis, cold-started from the prior.
+    Read by the SDE (`denoising_step`) and `q_factor`; a surprise out of the ordinary absorbs into it.
+    Aux axes have no bank — they relax toward the felt-sense."""
     from .state_vector import CHEM_AXES
     from .suppression_posterior import SuppressionPosterior
     return {name: SuppressionPosterior.from_prior(name) for name in CHEM_AXES}

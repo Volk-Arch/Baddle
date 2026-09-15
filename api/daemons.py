@@ -1,4 +1,4 @@
-"""Фоновые потоки дома — автосохранение и ЧАСЫ СТЕНКИ.
+"""Фоновые потоки дома — автосохранение и часы стенки.
 
 Потоки держат только время и сохранение; состояние (поля потоков и их стоп-события) принадлежит рантайму.
 Оба `start_*` идемпотентны; потоки — демоны, выход процесса их гасит.
@@ -19,10 +19,9 @@ if TYPE_CHECKING:  # pragma: no cover
 
 
 def start_auto_save(rt: "Runtime", interval_seconds: float = 300.0) -> None:
-    """Spawn daemon thread saving substrate каждые N seconds.
+    """Spawn a daemon thread that saves the substrate every `interval_seconds` (not less than 10 s).
 
-    Idempotent — no-op если уже running. Default 5 min. Call от run.py;
-    tests typically skip (explicit .save() в roundtrip suites).
+    Idempotent — no-op if already running.
     """
     if rt._save_thread is not None and rt._save_thread.is_alive():
         return
@@ -58,10 +57,9 @@ def stop_auto_save(rt: "Runtime") -> None:
 
 
 def start_wall_clock(rt: "Runtime") -> None:
-    """СТЕНКА — ЧАСЫ СУБСТРАТА, КОГДА МИРА НЕТ (09-15): прожитое время отдаётся полям (`Runtime.live`), и поток спит до их
-    следующего мига. Мир с кадрами (руль, запись, камера — `rt._drive_run`) держит часы сам, временем своих кадров, и
-    стенка тогда молчит: у времени один источник. ⊗ Прежде — такт 5 Гц: `tick(1)` и сон 0.2 с после него, какова бы ни
-    была цена такта, и тот же такт шёл поверх мира со своим временем."""
+    """Часы стенки — часы субстрата, когда мира нет: прожитое время отдаётся полям (`Runtime.live`), и поток спит до
+    их следующего мига. Мир с кадрами (руль, запись, камера — `rt._drive_run`) держит часы сам, временем своих кадров,
+    и стенка тогда молчит: у времени один источник."""
     if rt._clock_thread is not None and rt._clock_thread.is_alive():
         return
     rt._clock_stop = threading.Event()

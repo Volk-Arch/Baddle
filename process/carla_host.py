@@ -1,22 +1,13 @@
-"""CARLA world HOST — the drive ring's world side (`process/drive_host.DriveRing`), the world is CARLA's UE5
-engine. The decoupling bought exactly this: the world is a process behind a seqlock ring; the substrate
-samples frames and writes motor and cannot tell a simulator from a camera or a record.
+"""CARLA world host — the world side of the drive ring (`process/drive_host.DriveRing`): the substrate samples frames
+and writes motor through a seqlock ring and cannot tell a simulator from a camera or a record.
 
-Runs on its OWN interpreter (.venv-carla10, Python 3.12 — the carla wheel's ABI), spawned by FreeRun:
+Runs on its own interpreter (.venv-carla10, Python 3.12 — the carla wheel's ABI; no torch), spawned by FreeRun:
     <.venv-carla10 python> -m process.carla_host <shm_name> <cfg-json>
-process.drive_host imports cleanly there (numpy-only) and provides the ring protocol AND the viewer painter.
-
-⊙ THE WORLD PRESENTS WHAT THE BODY HAS (09-10, Igor): two eyes — the body's sharp camera (`adapters.eye.
-SHARP_CAM`, 1024 wide at 90°, the record's camera), both NATIVE renders of one blueprint, the right one
-`CARLA_BASELINE_M` to the right, one tick per pair — the IMU (canals ⊕ otoliths ⊕ the surface jolt) and
-contact (collision ⊕ solid lane markings). ⊗ No depth camera, no semantic camera, no rear eye: depth is
-earned by the pair, the world's labels are not a judge (`docs/eye.md` §13), the rear view served only the
-substrate's reverse manoeuvre, gone since 08-25 (the host's spinal reflex backs out blind). Measured 09-10
-(`lived_judge_probe` Ⓓ): at the old 256×144 retina the body's speed read 0.42…0.62 of the truth, at the
-body's camera 0.81…0.96.
-  apply_control      → ZOH from the ctrl block: throttle ≥ 0 → gas, < 0 → brake
-  sync mode          → world.tick() paces the ring exactly like a wall clock would; the judge's world (`waits`)
-                       ticks only after the eye took the last frame (09-11) — every frame seen, one frame a step
+The world presents what the body has: two eyes (native renders of one blueprint, `CARLA_BASELINE_M` apart, one tick
+per pair), the IMU (canals ⊕ otoliths ⊕ surface jolt) and contact (collision ⊕ solid lane markings). No depth or
+semantic camera: depth is earned by the pair, the world's labels are not a judge (`docs/eye.md` §11).
+  ctrl      → throttle ∈ [−1, 1] is a target-pace lever; a P-controller with feedforward turns it into pedals
+  sync mode → world.tick() paces the ring; the judge's world (`waits`) ticks only after the eye took the last frame
 """
 from __future__ import annotations
 
@@ -30,78 +21,45 @@ import time
 import numpy as np
 from utils.swallow import swallowed
 
-# ⊙⊙ ЕДИНИЦА ДАЛЬНОСТИ — ВЫСОТА ГЛАЗА, поэтому и объявленный темп в ней же.
-# Прежде здесь жила «единица поля» (1 u = 7.5 м) — третья шкала дальности на тракте, существовавшая
-# только затем, чтобы её переводили. Снята вместе с переводом.
-EYE_H_M = 1.5                 # высота глаза — та же, которой снята вся media
+# Единица дальности — высота глаза; размах и темп объявляет мир, не занимая их у органов субстрата.
+EYE_H_M = 1.5                 # объявленная высота глаза, м — та же, которой снята media
 H_PER_M = 1.0 / EYE_H_M
-# ⊗⊗ ЭТО ЧИСЛО БОЛЬШЕ НЕ ЗАНИМАЕТСЯ У СУБСТРАТА (08-28, поле проходимости снесено). Оно прошло
-# три формы: голое `VIEW_M = 60.0` → `Z_MAX × высота глаза`, занятое у СЕТКИ ПОЛЯ → объявление
-# МИРА о собственной дальности. Третья честнее второй: занимать у органа субстрата — значит
-# связать ружьё мира с сеткой органа, и разъедутся они молча (ровно тот довод, которым вторая
-# форма и заводилась, только теперь он повёрнут на неё саму).
-# ⊗ `nearness` (метры мира → близость 0…16, канал даровой глубины) снят 09-13 вместе с даровой глубиной записи: читателя
-#   нет — глубину зарабатывает пара; размах остаётся миру как даль, до которой он ищет свой светофор (`VIEW_M`).
-_SPAN_H = 40.0                # размах в ВЫСОТАХ ГЛАЗА — объявление МИРА
-#: ⊙ ПРОЕКТНЫЙ ТЕМП В МЕТРАХ В СЕКУНДУ — одно объявление на живой закон (`init_header`) и на закон записи
-#:   (`Recording.law`): тело живёт в метрах (`Body.v` — ход поля × разнос глаз), и `Body.pace = |v| / v_design` честен
-#:   только в одной единице. ⊗ До 09-13 закон нёс `V_DESIGN_H` (высот глаза в секунду) — темп тела читался в 1.5 раза выше
-#:   (на `carla_live20s` медиана темп/поза 1.36 при половине кадров в зажиме 1.2).
-V_DESIGN_MS = 8.3             # design pace ≈ 30 km/h city cruise, in METRES/s — сторона МИРА
+_SPAN_H = 40.0                # размах мира в высотах глаза — даль, до которой он ищет свой светофор (`VIEW_M`)
+#: Проектный темп, м/с — одно объявление на живой закон (`init_header`) и закон записи (`Recording.law`): тело живёт
+#:   в метрах, и `Body.pace = |v| / v_design` честен только в одной единице.
+V_DESIGN_MS = 8.3             # design pace ≈ 30 km/h city cruise, m/s
 
-#: ⊙⊙ РАЗНОС ГЛАЗ ЭТОЙ СТОЙКИ, м — ОБЪЯВЛЕНИЕ, а не настройка. До 08-24 стояло
-#: `cfg.get("baseline", 0.12)`, но ключа `baseline` не кладёт в cfg НИ ОДНО место в дереве:
-#: умолчание и было единственным значением, лишь изображая настраиваемость. Врать константой
-#: нельзя даже себе — величина либо объявлена, либо её нет.
+#: Разнос глаз этой стойки, м — объявление источника, не настройка.
 CARLA_BASELINE_M = 0.12
 
-#: ⊙ УГОЛ ЭТОЙ КАМЕРЫ. Жил ЛОКАЛЬНОЙ переменной внутри `host_main`, поэтому субстрат
-#: объявлял его СВОИМ литералом (`drive_runner: set_optics(fov_deg=90.0)`) — второе
-#: объявление одной величины, связанное только тем, что числа совпадали.
+#: Угол поля камеры, град.
 CARLA_FOV_DEG = 90.0
 
-#: ⊙ ГДЕ КАМЕРА СТОИ́Т НА ТЕЛЕ, м (оси кузова: x вперёд, z вверх от корня). Жило литералами в `host_main`; одно
-#:   объявление на живой хост и на запись живого мира (`scripts/carla_live_capture.py`) — запись видит тем же глазом.
+#: Где камера стоит на кузове, м (x вперёд, z вверх от корня) — одно объявление на живой хост и запись живого мира
+#:   (`scripts/carla_live_capture.py`).
 CAM_X_M = 1.3
 CAM_Z_M = 1.6
 
 
 
-# ⊗⊗⊗⊗ ВЫСОТА ГЛАЗА БЫЛА ОБЪЯВЛЕНА ДВАЖДЫ, И ВТОРОЕ ОБЪЯВЛЕНИЕ ПРАВИЛО ЧУЖИМ МИРОМ. `EYE_H_M`
-# здесь — высота камеры CARLA; `metadrive_world._SENSOR_OFFSET[2]` — высота камеры MetaDrive, и
-# именно её MetaDrive отдаёт субстрату в `depth_law`. Но закон близости, проектный темп и дальность
-# навигатора MetaDrive ИМПОРТИРОВАЛ отсюда, то есть считал их по высоте ЧУЖОГО глаза. Сейчас оба
-# числа равны 1.5, поэтому расхождения не видно ВООБЩЕ; подними камеру — и субстрат получит новую
-# высоту контрактом, а канал останется на старой, молча.
-# ⇒ величины, зависящие от высоты, стали ФУНКЦИЯМИ высоты, и каждый мир подставляет СВОЮ. Ни одно
-# число не изменилось при 1.5 (40 высот × 1.5 = те же 60.0; 8.3/1.5 = тот же проектный темп) —
-# изменилось то, чьё оно.
+# Величины, зависящие от высоты глаза, — функции высоты: каждый мир подставляет свою.
 def view_m(eye_h: float = EYE_H_M) -> float:
-    """Размах канала близости в МЕТРАХ. Метры получаются только вместе с высотой ТОГО глаза,
-    который снимает: `_SPAN_H` объявлен в высотах, и каждый мир подставляет свою."""
+    """Размах мира в метрах: `_SPAN_H` высот того глаза, который снимает."""
     return float(_SPAN_H) * float(eye_h)
 
 
 def v_design_h(eye_h: float = EYE_H_M) -> float:
-    """Проектный темп в ВЫСОТАХ ГЛАЗА в секунду. Та же скорость в м/с, пересчитанная своим глазом:
-    подними камеру — и те же 8.3 м/с станут МЕНЬШИМ числом высот в секунду.
-    ⚠⚠ ФОРМА АРИФМЕТИКИ СОХРАНЕНА ДОСЛОВНО (`× (1/h)`, а не `/ h`), И ЭТО НЕ ПЕДАНТИЗМ. Здесь
-    стояло `8.3 * H_PER_M`; `8.3/1.5` отличается от `8.3·(1/1.5)` НА ОДИН ПОСЛЕДНИЙ БИТ, и этого
-    хватило: величина доходит до `_pace_abs`, оттуда до педали, и эталон уехал 1.055 → 0.993 на
-    одном сиде из трёх. Заезд к последнему биту ЧУВСТВИТЕЛЕН, поэтому сведение объявлений обязано
-    быть побитовым — иначе своя же правка неотличима от находки."""
+    """Проектный темп в высотах глаза в секунду (`V_DESIGN_MS` своим глазом). Форма `× (1/h)`, а не `/ h`, нарочно:
+    `8.3/1.5` и `8.3·(1/1.5)` расходятся в последнем бите, а заезд к нему чувствителен."""
     return V_DESIGN_MS * (1.0 / max(float(eye_h), 1e-9))
 
 
-VIEW_M = view_m()             # ⊙ CARLA-сторона: её собственный глаз, для её же путей
-V_DESIGN_H = v_design_h()     # ⊙ семейство телеметрии хоста (`push_hit`, `S_SPEED` у судьи) — в высотах глаза в секунду
-# ⊗ `horizon_frac`/`focal_w_frac` (горизонт кадра из посадки) сняты 09-13: читателя в рантайме нет — горизонт есть следствие
-#   посадки, а посадка едет своим числом (`S_PITCH`, `Recording.seat_pitch`); знак посадки судит `carla_body_sense_probe` ①.
+VIEW_M = view_m()             # свой глаз CARLA — для её же путей
+V_DESIGN_H = v_design_h()     # телеметрия хоста (`push_hit`, `S_SPEED` у судьи), высот глаза в секунду
 
 
-#: ⊙ УМОЛЧАНИЯ ХОСТА ОБЪЯВЛЕНЫ ОДИН РАЗ — дальше конфиг читается прямо (роадмап 32: `.get(имя, число)` молчит
-#: ровно тогда, когда ключ перестали класть). Кадр (w · h), темп мира и «мир ждёт» кладёт прогон (`FreeRun`); слоты
-#: кольца объявлены контрактом (`drive_host.RING_SLOTS`); пара — контракт, а не режим.
+#: Умолчания хоста — одним словарём, дальше конфиг читается прямо (`.get` молчит, когда ключ перестали класть);
+#:   кадр `w`·`h`, темп `fps` и `waits` кладёт прогон (`FreeRun`).
 HOST_DEFAULTS = {"carla_host": "127.0.0.1", "carla_port": 2000, "spawn": None, "waits": False}
 
 
@@ -118,12 +76,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
 
     shm = shared_memory.SharedMemory(name=shm_name)
     ring = DriveRing(shm, w=cfg["w"], h=cfg["h"])
-    # ⊗⊗ ПОДКЛЮЧЕНИЕ К СИМУЛЯТОРУ ЛЕЖАЛО СНАРУЖИ `try`, И ПАДЕНИЕ ЗДЕСЬ ТЕРЯЛО ВЕСЬ `finally`.
-    #    Общая память уже создана строкой выше, а `ring.close()` — тот самый снимающий numpy-виды
-    #    страж — до неё не доходил. Дальше сборщик мусора звал `SharedMemory.__del__`, виды всё ещё
-    #    держали буфер, и наружу выходило `BufferError: cannot close exported pointers exist` —
-    #    сообщение, по которому НЕ ВИДНО, что симулятор просто не запущен. Теперь всё, что может
-    #    упасть, стои́т внутри, а `finally` терпит незаведённый мир.
+    # всё, что может упасть, — внутри `try`: `finally` обязан снять numpy-виды кольца (`ring.close()`), иначе сборщик
+    #   роняет `BufferError`, за которым не видно причины; `finally` терпит незаведённый мир
     client = world = original = tm_route = None
     actors = []
     stop_evt = None
@@ -134,15 +88,14 @@ def host_main(shm_name: str, cfg: dict) -> None:
         try:
             world = client.get_world()
         except Exception as e:
-            # ⊙ СИМУЛЯТОР ОТВЕЧАЕТ ОШИБКОЙ В СИСТЕМНОЙ КОДИРОВКЕ, и питон роняет её как
-            #   `UnicodeDecodeError` — то есть «мира нет» приходит под видом поломки текста.
-            #   Пересказываем причину так, чтобы её было видно и по ней можно было судить.
+            # симулятор отвечает ошибкой в системной кодировке, и «мира нет» всплывает как `UnicodeDecodeError` —
+            #   пересказываем причину
             raise RuntimeError(
                 "CARLA НЕ ОТВЕЧАЕТ на "
                 f"{cfg['carla_host']}:{int(cfg['carla_port'])} "
                 f"({type(e).__name__}) — симулятор не запущен либо занят другим клиентом") from None
         original = world.get_settings()
-        # optional GT-pose log for own-pose validation — env-gated, OFF in production (no file → no-op)
+        # optional GT-pose log for own-pose validation — env-gated, off in production (no file → no-op)
         _pose_log = (open(os.environ["BADDLE_POSE_LOG"], "w", buffering=1)
                      if os.environ.get("BADDLE_POSE_LOG") else None)
         fps = float(cfg["fps"])
@@ -151,7 +104,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         s.fixed_delta_seconds = 1.0 / fps
         world.apply_settings(s)
         bp = world.get_blueprint_library()
-        # sweep orphans of a previous session (a killed server leaves its ego parked ON the spawn
+        # sweep orphans of a previous session (a killed server leaves its ego parked on the spawn
         # point — the next spawn collides and the host dies before the first frame)
         for a in world.get_actors().filter("*"):
             if getattr(a, "attributes", {}).get("role_name") == "baddle_ego":
@@ -159,17 +112,14 @@ def host_main(shm_name: str, cfg: dict) -> None:
                     a.destroy()
                 except Exception:
                     swallowed()
-        # the charger is the body the longitudinal hold-map was MEASURED on (step probe
-        # 2026-07-09: ff ≈ 0.28+0.045·v_t); an arbitrary garage pick handed us a Sprinter van
+        # the Charger: the longitudinal feedforward below (ff ≈ 0.28 + 0.045·v_t) was fitted on this body
         vbp = (bp.filter("vehicle.dodge.charger") or bp.filter("vehicle.*model3*")
                or bp.filter("vehicle.*"))[0]
         vbp.set_attribute("role_name", "baddle_ego")
         cmap = world.get_map()
         spawns = cmap.get_spawn_points()
-        # CURRICULUM SPAWN: born on a RUNWAY, not in a clinch. spawn=-1 (auto) ranks the
-        # points by how far their lane runs before the next junction (the map's own knowledge,
-        # waypoint walk) — the cold substrate gets road to learn on before its first corner.
-        # An explicit index still wins (probes pin their scenes).
+        # spawn None / −1: the point whose lane runs longest before a junction (waypoint walk) — the cold substrate gets
+        # road before its first corner; an explicit index wins (probes pin their scenes)
         first = int(cfg["spawn"]) if cfg["spawn"] is not None else -1
         if first < 0:
             def runway(sp):
@@ -196,8 +146,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
             raise RuntimeError("no free spawn point")
         actors.append(ego)
         try:
-            # SNAP to the nearest driving lane's centre, aligned ALONG it — a spawn that faces a
-            # kerb sends the cold substrate onto the pavement in its first blind second
+            # snap to the nearest driving lane's centre, aligned along it: a spawn facing a kerb sends the cold
+            # substrate onto the pavement in its first blind second
             wp = cmap.get_waypoint(ego.get_location(), project_to_road=True,
                                    lane_type=carla.LaneType.Driving)
             if wp is not None:
@@ -206,17 +156,14 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 ego.set_transform(tf)
         except Exception:
             swallowed()
-        # AUTOPILOT — env-gated: the CARLA Traffic Manager drives (reliable road-following that CLOSES
-        # loops through the block) while the substrate still SEES every frame (held field) and the IMU
-        # logs the real turns. For CAPTURING a loop-closing drive when the newborn policy won't gas —
-        # a data-capture aid, never the product path (the substrate drives itself in the real run).
+        # autopilot (env `BADDLE_AUTOPILOT`): the Traffic Manager drives, the substrate still sees every frame and feels
+        # the IMU — a data-capture aid, never the product path
         _autopilot = bool(os.environ.get("BADDLE_AUTOPILOT"))
-        # ⊙ МИР СУДЬИ ЖДЁТ ГЛАЗ (09-11, Игорь: «иначе получается меряют разное»; судья оценивает работу субстрата, а
-        #   не синхронизацию времени): следующий тик — когда глаз взял прошлый кадр. Живой мир кадров не ждёт.
+        # мир судьи ждёт глаз: следующий тик — когда глаз взял прошлый кадр (судья меряет субстрат, а не синхронизацию);
+        #   живой мир кадров не ждёт
         _waits = bool(cfg["waits"])
-        # ⊙ КРУГ (09-12, роадмап 3): `BADDLE_ROUTE` — поворот, который Traffic Manager берёт на КАЖДОМ перекрёстке; один
-        #   и тот же поворот обходит квартал, и место встречается снова тем же курсом, без телепорта (мерено 09-12 с этой
-        #   точки старта: круг 383 · 391 м). Без него автопилот блуждает, как прежде.
+        # круг: `BADDLE_ROUTE` — поворот, который TM берёт на каждом перекрёстке; один поворот обходит квартал, и место
+        #   встречается снова тем же курсом, без телепорта; без него автопилот блуждает
         _route = os.environ.get("BADDLE_ROUTE")
         if _autopilot:
             try:
@@ -232,18 +179,11 @@ def host_main(shm_name: str, cfg: dict) -> None:
             except Exception as _e:
                 print(f"[carla_host] autopilot failed: {_e}", flush=True)
         W, H = int(cfg["w"]), int(cfg["h"])     # оба глаза — кадр камеры тела; зрителю отдаётся он же
-        spectator = world.get_spectator()          # the UE4 window follows the ego — «в открытом
-        #                                            движке общий вид, субстрата не видно» (Igor)
+        spectator = world.get_spectator()          # the engine window follows the ego (chase cam below)
 
-        # ⊙⊙ ГЕОМЕТРИЯ ОБЪЯВЛЯЕТСЯ ТЕМ, КТО КАМЕРУ СТАВИТ. Угол и высота глаза из кадра не выводятся
-        # (см. `adapters/eye`), а входят в дальность из плоскости пола `Z = h·f/(y − y₀)` — поэтому
-        # ставятся и объявляются ОДНОЙ строкой, чтобы не разъехались. Прежде «fov 90°» лежало здесь
-        # литералом и ещё дважды комментарием, а высота глаза 1.6 молча спорила с 1.5 у захвата.
-        # ⚠⚠ ЗДЕСЬ НЕЛЬЗЯ ЗВАТЬ ЗРИТЕЛЬНЫЙ АДАПТЕР. Этот хост живёт на `.venv-carla10` (py3.12, ABI
-        # колеса carla), где TORCH НЕТ ВОВСЕ, а зрительный адаптер его импортирует — импорт убивает хост
-        # на старте. Я внёс это утром вместе с объявлением геометрии и не заметил: CARLA с тех пор не
-        # запускалась, и ни одна проба такого не видит. Мир публикует КАДРЫ; геометрию объявляет
-        # СУБСТРАТ на своей стороне (`drive_runner`, где он и знает, чем смотрит).
+        # Геометрию объявляет тот, кто ставит камеру: угол и высота глаза из кадра не выводятся, а входят в дальность из
+        # плоскости пола `Z = h·f/(y − y₀)`, поэтому ставятся и объявляются одной строкой.
+        # Зрительный адаптер здесь не импортировать: на `.venv-carla10` нет torch, импорт убьёт хост на старте.
         _CAM_FOV, _CAM_Z = CARLA_FOV_DEG, CAM_Z_M
         _BASE = CARLA_BASELINE_M                       # разнос глаз, м — геометрия источника
 
@@ -252,9 +192,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
             cb.set_attribute("image_size_x", str(w))
             cb.set_attribute("image_size_y", str(h))
             cb.set_attribute("fov", str(_CAM_FOV))
-            # RIGID explicitly: a springy attachment lets the camera nod against the body on
-            # every manoeuvre — the own hood then WANDERS across the depth frame (rows 95..143)
-            # and no standing-start body mask can pin it
+            # rigid: a springy mount lets the camera nod against the body on every manoeuvre — the own hood then
+            # wanders across the frame
             a = world.spawn_actor(cb, carla.Transform(carla.Location(x=x, y=y, z=z),
                                                       carla.Rotation(yaw=yaw)), attach_to=ego,
                                   attachment_type=carla.AttachmentType.Rigid)
@@ -264,14 +203,9 @@ def host_main(shm_name: str, cfg: dict) -> None:
             return q
 
         q_rgb = cam("sensor.camera.rgb", W, H)
-        # ⊙ ЛЕВЫЙ ГЛАЗ ЗАПОМНЕН ИМЕНЕМ: его положение в мире И ЕСТЬ высота глаза, и спросить
-        # её надо у МИРА, а не у объявления (см. `_eye_h_m` ниже).
+        # левый глаз — по имени: высоту глаза спрашиваем у мира по его позе (`_eye_h_m`)
         eye_cam = actors[-1]
-        # ⊙⊙⊙ ВТОРОЙ ГЛАЗ — ТОТ ЖЕ БЛЮПРИНТ И ТОТ ЖЕ КАДР, на разнос глаз правее (09-10): пара есть два РОДНЫХ
-        #   рендера одной камеры. ⊗ Прежде левый рендерился вдвое крупнее и усреднялся, правый шёл родным
-        #   мелким — у пары была разная оптика, и оба были 256×144 при камере тела 1024 (ход тела 0.42…0.62).
-        # ⊗ Камеры глубины, семантики и три задних сняты 09-10: глубину зарабатывает пара, семантика мира
-        #   не судья (`docs/eye.md` §13), задний вид жил ради заднего хода субстрата, снесённого 08-25.
+        # второй глаз — тот же блюпринт и тот же кадр, на разнос глаз правее: пара — два родных рендера одной камеры
         q_rgb_r = cam("sensor.camera.rgb", W, H, y=_BASE)
         hits: "queue.Queue" = queue.Queue()
         col = world.spawn_actor(bp.find("sensor.other.collision"), carla.Transform(), attach_to=ego)
@@ -279,28 +213,15 @@ def host_main(shm_name: str, cfg: dict) -> None:
         lane_q: "queue.Queue" = queue.Queue()
         lv = world.spawn_actor(bp.find("sensor.other.lane_invasion"), carla.Transform(), attach_to=ego)
         actors.append(lv); lv.listen(lane_q.put)
-        # IMU — the body's own surface sense (Igor: «машина чувствительна к любому изменению
-        # поверхности»). Probe 2026-07-10: kerb edge = 126 MADs over the road's own baseline,
-        # rolling ON the pavement = a continuous 365-MAD rumble — the jolt carries both the
-        # ENTRY event and the sustained «не моя поверхность». Subsumes the map-waypoint
-        # offroad oracle AND the lane-invasion Curb clause: the body feels it, the map needn't
-        # whisper it.
+        # IMU — the body's own surface sense: the vertical jolt carries both a kerb entry (an event) and the sustained
+        # rumble of a wrong surface; the body feels it, the map is not asked
         imu_latest = {"az": 9.81, "ay": 0.0, "gz": 0.0, "ax": 0.0}
         imu = world.spawn_actor(bp.find("sensor.other.imu"), carla.Transform(), attach_to=ego)
         actors.append(imu)
-        # az = surface rumble (offroad feel, below). ay = LATERAL specific force (otoliths) → the
-        # vestibular heading on curves: yaw-rate = G_lat / v (centripetal) — the turn sense vision
-        # lacks (steer catches the wheel, not the road's curvature). gz = gyroscope yaw-rate direct
-        # (semicircular canals), logged alongside as a cross-check. Taken from the IMU DIRECTLY —
-        # otoliths sense acceleration, not (speed−prev)/dt (which would be circular).
-        # ⊗⊗⊗⊗ ПРОДОЛЬНАЯ ОСЬ ВЫБРАСЫВАЛАСЬ ПРЯМО ЗДЕСЬ, В ЛЯМБДЕ, — и это была единственная ось,
-        # которой не хватало телу, чтобы почувствовать разгон и торможение. Датчик стоя́л на машине,
-        # слушал и отдавал всё; из шести чисел брались три, а до субстрата не доходило НИ ОДНО:
-        # у `imu_latest` было ровно два потребителя — порог тряски и строка в CSV. Мерено 08-25.
-        # ⊗ РЫВОК ПОСАДКИ — НЕ НАГРУЗКА ТЕЛА (09-11): посадку на полосу (`set_transform` выше) и прикрепление датчика
-        #   IMU мерил ускорением — |ay| 5273 м/с² в первом кадре каждого прогона, и тело чувствовало его первым кадром
-        #   (грань тонуса `vest_lat`). Телу идут только отсчёты тиков после прогрева мира (`imu_from` ставится ниже,
-        #   после двух тиков прогрева).
+        # ax · ay = longitudinal · lateral specific force (otoliths), az = surface jolt, gz = yaw rate (canals) — read
+        # from the sensor: otoliths sense acceleration, and (speed − prev)/dt would be circular.
+        # рывок посадки на полосу и прикрепления датчика — не нагрузка тела: телу идут только отсчёты после прогрева
+        #   (`imu_from` ставится после двух тиков)
         imu_from = {"frame": float("inf")}
 
         def _imu(m):
@@ -309,23 +230,12 @@ def host_main(shm_name: str, cfg: dict) -> None:
                                   ay=float(m.accelerometer.y), gz=float(m.gyroscope.z))
         imu.listen(_imu)
         from collections import deque
-        jolt_hist: "deque" = deque(maxlen=200)   # ~10s of MOVING samples — the surface's own baseline
+        jolt_hist: "deque" = deque(maxlen=200)   # ~10 s of moving samples — the surface's own baseline
         last_jolt_t = -9.0
 
         def _eye_h_m() -> float:
-            """ВЫСОТА ГЛАЗА НАД ДОРОГОЙ, м — СПРОШЕНА У МИРА, а не объявлена.
-
-            ⊗⊗⊗⊗ ЗДЕСЬ БЫЛО ТРИ РАСХОДЯЩИХСЯ ОБЪЯВЛЕНИЯ ОДНОЙ ВЕЛИЧИНЫ: `EYE_H_M = 1.5` (по ней
-            считается близость и линейка мира), `_CAM_Z = 1.6` (где камера стои́т на самом деле) и
-            `drive_runner: set_optics(eye_h=1.6)` (что говорят субстрату) ⇒ канал масштабировался
-            по одному числу, а геометрия объявлялась другим. Мерено 08-25 на Charger'е: камера при
-            монтаже 1.6 стои́т на **1.603**, то есть канал врал на −6.4%.
-            ⊙ И КОНСТАНТА ЗДЕСЬ НЕВОЗМОЖНА В ПРИНЦИПЕ: смещение корня есть свойство КУЗОВА (у
-            первой попавшейся машины −0.198 м, у Charger'а +0.003), и одно число не может быть
-            верным для двух. Замер стоил мне ложного «объявление врёт на 15%» — он был снят на
-            ЧУЖОМ кузове.
-            ⊙⊙ И ОНА ДЫШИТ: на записи мерено СКО **63.6 мм** при размахе 308 — уклон дороги плюс
-            подвеска. Поэтому едет ПОКАДРОВО, а не в заголовке, ровно как горизонт."""
+            """Высота глаза над дорогой, м — спрошена у мира: смещение корня зависит от кузова, а высота дышит с уклоном
+            и подвеской, поэтому едет покадрово. `EYE_H_M`, если мир не ответил."""
             try:
                 _cz = float(eye_cam.get_transform().location.z)
                 _wp = world.get_map().get_waypoint(ego.get_transform().location)
@@ -335,9 +245,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 swallowed()
                 return float(EYE_H_M)
 
-        # ⊗⊗⊗⊗ И ЗДЕСЬ ХОСТ ПАДАЛ ЕЩЁ РАНЬШЕ, ЧЕМ НА `eye_pose`: `init_header` читает ЧЕТЫРЕ ключа
-        # закона, а сюда подавали ДВА ⇒ `KeyError: 'eye_h'` (проверено прогоном 08-25). То есть
-        # падений подряд было ДВА, и утренняя починка назвала причиной второе.
+        # закон источника: `init_header` читает все четыре ключа
         ring.init_header({"fov_deg": _CAM_FOV, "v_design": V_DESIGN_MS,
                           "eye_h": _eye_h_m(), "baseline": CARLA_BASELINE_M})
         import threading
@@ -346,22 +254,17 @@ def host_main(shm_name: str, cfg: dict) -> None:
         threading.Thread(target=_viewer_loop, args=(ring, shared, stop_evt),
                          name="carla-host-viewer", daemon=True).start()
 
-        # ⊙ ЧТО МИР ОТДАЁТ ТЕЛУ С КАЖДЫМ КАДРОМ (`_meta_from`): полотно под колёсами, темп мира (семейство телеметрии
-        #   хоста — читает судья), высота глаза, вестибуляр и поза кузова. Вестибуляр — те же имена, какими его зовёт
-        #   потребитель (`_feel_load`; ⊗ 09-15 «где низ» вектором ушло с корой), и это показание ДАТЧИКА на машине: отолиты
-        #   чувствуют ускорение, а не разность скоростей — `(speed − prev)/dt` было бы кругом.
-        # ⊙⊙ ПОСАДКА ЕСТЬ ТАНГАЖ КУЗОВА: камера привинчена ЖЁСТКО (`AttachmentType.Rigid` — нарочно, чтобы не кивала на
-        #   манёврах) и без собственного наклона (`Rotation(yaw=yaw)`, тангаж 0) ⇒ наклон глаза от дороги есть РОВНО
-        #   тангаж кузова. В UE тангаж положителен НОСОМ ВВЕРХ, поэтому наклон глаза вниз есть `−pitch` — тот же знак,
-        #   что у `Recording.seat_pitch`. Читанием это не проверяется (на таком знаке горизонт прожил год перевёрнутым):
-        #   ПРЕ-РЕГИСТРАЦИЯ — под тормозом нос ныряет, глаз смотрит ниже, `seat_pitch` растёт; судья —
-        #   `carla_body_sense_probe` ①.
+        # Что мир отдаёт телу с каждым кадром (`_meta_from`): полотно под колёсами, темп мира (телеметрия хоста для
+        #   судьи), высоту глаза, вестибуляр с датчика (имена потребителя, `_feel_load`) и позу кузова.
+        # Посадка — тангаж кузова: камера жёсткая и без своего наклона. В UE тангаж положителен носом вверх, поэтому
+        #   наклон глаза вниз — `−pitch`, тот же знак, что у `Recording.seat_pitch`: под тормозом нос ныряет и
+        #   `seat_pitch` растёт (судья — `carla_body_sense_probe` ①).
         wt = SimpleNamespace(steer=0.0, throttle=0.0,          # применённый акт этого тика (`get_control`)
                              offroad=False, speed=0.0, eye_h=_eye_h_m(), g_lat=0.0, g_lon=0.0, yaw_rate=0.0,
                              seat_pitch=0.0, roll=0.0)
 
-        # ⊙ ПРОГРЕВ — ДВА ТИКА: рывок посадки и прикрепление датчиков проживаются в них; отсчёты IMU этих тиков телу не
-        #   идут (`imu_from`), кадры прогрева сливаются
+        # прогрев — два тика: рывок посадки и прикрепления проживаются в них; их отсчёты IMU телу не идут (`imu_from`),
+        #   кадры сливаются
         world.tick()
         imu_from["frame"] = int(world.tick())
         for q in (q_rgb, q_rgb_r):
@@ -375,13 +278,10 @@ def host_main(shm_name: str, cfg: dict) -> None:
         last_hit_t = -9.0
         stuck_since = None
         reverse_until = -1.0
-        # RED LIGHT = the sandbox's teacher (semantic 2 -> the field builds a WAIT wall; running
-        # it = kinds bit 2 through the same crash channel — no «if red» in the substrate, the
-        # world delivers the расплата and belief learns красный itself, exactly the sandbox arc)
+        # red light: running it is bit 2 of `kinds`, the same channel as a crash — no «if red» in the substrate, the
+        # world delivers the cost and belief learns red itself
         lights = world.get_actors().filter("traffic.traffic_light*")
-        # Town10HD (0.10) ships its lights FROZEN (a 10s census showed zero phase changes) — a
-        # frozen red is an ETERNAL wait, a frozen green never teaches. Wake the cycle: the same
-        # timed light the sandbox runs (its lesson needs the phase to CHANGE).
+        # Town10HD ships its lights frozen: a frozen red is an eternal wait, a frozen green never teaches — wake the cycle
         try:
             world.freeze_all_traffic_lights(False)
             for _tl in lights:
@@ -390,7 +290,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 _tl.set_yellow_time(1.5)
         except Exception:
             swallowed()
-        red_stop = None            # (x, y) of MY lane's stop line while its light is red
+        red_stop = None            # (x, y) of my lane's stop line while its light is red
         red_crossed = False
         while True:
             if _waits and ctr > 0:
@@ -407,25 +307,19 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 hb_grace = max(hb_grace, hb + 10.0)
             if time.time() > hb_grace:
                 break
-            # our throttle is the sandbox's TARGET-PACE lever, not a pedal: t=0 → cruise, t=−1 →
-            # creep-to-stop (the blocked-escape crawls at ~0.3 m/s there — raw brake=0.82 nailed
-            # the car to the kerb and the escape could never walk it out). A longitudinal
-            # P-controller turns the lever into CARLA pedals.
+            # the ctrl throttle is a target-pace lever, not a pedal (a raw brake pins the car to a kerb): target =
+            # (1 + t)/2 · V_DESIGN_MS, t = −1 → stop; a longitudinal P-controller turns it into CARLA pedals
             v_now = ego.get_velocity()
             v_ms = math.sqrt(v_now.x ** 2 + v_now.y ** 2)
-            target_ms = max(0.0, (1.0 + float(throttle)) * 0.5 * V_DESIGN_MS)   # 09-16: was the literal 8.3 beside its constant
+            target_ms = max(0.0, (1.0 + float(throttle)) * 0.5 * V_DESIGN_MS)
             if sim_time < 1.5:
-                target_ms = min(target_ms, 1.2)  # eyes open before the gas: the field needs its
-                #                                  first parvo ticks before cruise pace is honest
-            # SPINAL REVERSE — the host's own reflex: a nose pinned against a kerb and still asking to move
-            # backs out blind for 0.9 s (a reflex needs no view). ⊗ The substrate's own reverse manoeuvre and
-            # the rear eye it looked through are gone (08-25 / 09-10).
+                target_ms = min(target_ms, 1.2)  # eyes open before the gas: the field needs its first ticks
+            # spinal reverse — the host's own reflex: a nose pinned against a kerb and still asking to move backs out
+            # blind for 0.9 s (a reflex needs no view)
             now_s = sim_time
-            # pinned = ASKING to move and the body not answering (efference vs afference) — a
-            # recent hit is no longer required: a nose against a KERB below the camera's view
-            # pushes silently (no impact event, field reads free — the car sat at throttle 1.0
-            # / speed 0.03, probe 2026-07-09). A red light / field cap keeps target LOW, so
-            # the longer patience can't false-fire there.
+            # pinned = asking to move and the body not answering (efference vs afference), after a hit or without one:
+            # a nose against a kerb below the camera's view pushes silently. A red light keeps the target low, so the
+            # longer patience can't false-fire there.
             hit_pin = (target_ms > 0.3 and v_ms < 0.25 and (now_s - last_hit_t) < 0.6)
             push_pin = (target_ms > 1.0 and v_ms < 0.25)
             pinned = hit_pin or push_pin
@@ -438,19 +332,15 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 reverse_until = now_s + 0.9
                 stuck_since = None
             rev_active = now_s < reverse_until
-            # ⊙ под автопилотом ведёт TM — субстрат смотрит и чувствует, но руля не касается
+            # под автопилотом ведёт TM — субстрат смотрит и чувствует, но руля не касается
             if not _autopilot and rev_active:               # the spinal net
                 ego.apply_control(carla.VehicleControl(
-                    throttle=0.55, reverse=True,            # Chaos launches lazier than PhysX (0.4 took
-                    #                                         3.3s to 2 m/s — the runner's stall budget
-                    #                                         aborted honest manoeuvres)
+                    throttle=0.55, reverse=True,            # Chaos launches lazily: less throttle backs out too slowly
                     steer=float(np.clip(-steer, -1.0, 1.0))))
             elif not _autopilot:
                 err = target_ms - v_ms
-                # Chaos drivetrain needs FEEDFORWARD: pure P sagged far below target (step probe
-                # 2026-07-09: 0.30 throttle holds only 1.8 m/s, 0.60 holds 8.7 — the car
-                # «трогается вяло и вязнет»). Hold-map ff ≈ 0.28 + 0.045·v_target, P closes the
-                # residual; below 1 m/s stay pure P — the dead-stop creep must stay a creep.
+                # Chaos drivetrain needs feedforward (pure P sags far below target): hold-map ff ≈ 0.28 + 0.045·v_target,
+                # P closes the residual; below 1 m/s pure P — the dead-stop creep must stay a creep
                 ff = (0.28 + 0.045 * target_ms) if target_ms > 1.0 else 0.0
                 ego.apply_control(carla.VehicleControl(
                     throttle=float(np.clip(ff + 0.15 * err, 0.0, 0.85)),
@@ -470,8 +360,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 tid = getattr(other, "type_id", "") if other is not None else ""
                 kinds |= 4 if "vehicle" in tid else (16 if "walker" in tid else 1)
             if contact:
-                # contact EPISODE edge: a car pinned against a kerb fires the sensor EVERY tick
-                # (~30 события/с flooded the pain channel); scraping the same body is ONE lesson
+                # contact episode edge: a car pinned against a kerb fires the sensor every tick; scraping the same body
+                # is one lesson
                 if (sim_time - last_hit_t) > 0.5:
                     pass                                     # fresh episode → kinds stays
                 else:
@@ -479,13 +369,12 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 last_hit_t = sim_time
             while not lane_q.empty():
                 ev = lane_q.get_nowait()
-                # Solid markings = the paint-discipline lesson; the KERB is FELT now (IMU below)
+                # solid markings = the paint-discipline lesson; the kerb is felt by the IMU (below)
                 if any("Solid" in str(m.type)
                        for m in getattr(ev, "crossed_lane_markings", [])):
                     kinds |= 1
-            # RED LIGHT — the sandbox teacher, city edition. Refresh ~1.3Hz: the nearest RED
-            # light whose stop line controls MY lane ahead (stop waypoints share the approach
-            # road and lane sign). Painting/crossing below run per tick off this cache.
+            # every 15 ticks: the nearest red light whose stop line controls my lane (same road and lane id); the
+            # crossing check below runs per tick off this cache
             if ctr % 15 == 1:
                 red_stop = None
                 try:
@@ -497,13 +386,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
                         if tl.get_state() != carla.TrafficLightState.Red:
                             continue
                         for swp in tl.get_stop_waypoints():
-                            # MY LANE's light exactly (Igor: «машину и траекторию считаем
-                            # тоннелем») — a same-direction NEIGHBOUR lane's red (a turn
-                            # section) used to paint MY stop while my own light stood green.
-                            # The teacher speaks lane-language: the light belongs to the lane,
-                            # and changing lanes changes my light naturally. Substrate-side
-                            # gating by own trajectory would be creep — the teacher paints
-                            # accurately instead.
+                            # my lane's light only: a neighbour lane's red (a turn section) must not
+                            # stop me while my own light is green; changing lanes changes my light
                             if wp_e is None or swp.road_id != wp_e.road_id \
                                     or swp.lane_id != wp_e.lane_id:
                                 continue
@@ -521,39 +405,22 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 fwd_r = ego.get_transform().get_forward_vector()
                 dxr, dyr = red_stop[0] - egol_r.x, red_stop[1] - egol_r.y
                 d_stop = math.hypot(dxr, dyr)
-                # ⊗ покраска стоп-линии в семантику по глубине мира снята 09-10 вместе с обеими камерами: её
-                #   читало поле проходимости, снесённое 08-28; расплата за проезд на красный осталась
                 if ((dxr * fwd_r.x + dyr * fwd_r.y) <= 0.0 and d_stop > 1.5 and not red_crossed
                         and v_ms > 0.8):
                     kinds |= 2                   # ran the red — the world's own расплата, once
                     red_crossed = True
-            # SURFACE — the body's own read (replaces the map-waypoint offroad oracle: probe
-            # 2026-07-10 — kerb edge 126 MADs over the road's own baseline, pavement rolling a
-            # sustained 365-MAD rumble). Jolt over the surface's OWN recent baseline (median +
-            # 8·MAD of moving samples — the substrate-relative shape everywhere else): a
-            # kerb/pothole/speed bump SPIKES → the surface toll, edge-gated (collisions own
-            # their 0.5s); the pavement's rumble keeps wt.offroad up until the feeling
-            # HABITUATES (the rolling window absorbs it) — биология, не карта.
+            # surface: vertical jolt over the surface's own recent baseline (median + k·MAD of moving samples) — a kerb,
+            # pothole or bump spikes → the surface toll, edge-gated; a rough surface keeps `wt.offroad` up until the
+            # rolling window habituates to it
             jolt = abs(float(imu_latest["az"]) - 9.81)
-            # ⊙ ТЕЛО ЧУВСТВУЕТ ПЕРЕГРУЗКУ ТЕМ ЖЕ КАДРОМ, каким видит. Берётся ПРЯМО с датчика, без
-            # разности скоростей: у MetaDrive это `yaw_rate·speed` и `Δv/dt` (арифметика мира),
-            # здесь — сам отолит. ⚠⚠ ЗНАКИ ВЗЯТЫ ПО ПОСТРОЕНИЮ И ЖДУТ ЖИВОГО ЗАМЕРА, как и тангаж
-            # посадки ниже: у CARLA оси кузова x вперёд · y вправо, и `ay` объявлен боковой
-            # удельной силой ещё в докстринге самого IMU. ПРЕ-РЕГИСТРАЦИЯ: в ПРАВОМ повороте
-            # `g_lat` обязан быть того же знака, что у MetaDrive при том же повороте (там
-            # `yaw_rate·speed`); разойдутся — знак здесь, а не у потребителя. Судья —
-            # `scripts/carla_body_sense_probe.py`.
+            # перегрузка — отолит этого тика с датчика, не разность скоростей; оси кузова CARLA: x вперёд, y вправо
+            #   (знаки по построению; судья — `scripts/carla_body_sense_probe.py`)
             wt.g_lat = float(imu_latest["ay"])
             wt.g_lon = float(imu_latest["ax"])
-            # ⊙⊙⊙⊙ ПОЛУКРУЖНЫЕ КАНАЛЫ — СВОИМ ЧИСЛОМ, БЕЗ ДЕЛЕНИЯ. Гироскоп стоял на машине и
-            # писался В ЛОГ, пока субстрат восстанавливал ту же величину как `g_lat/v`. Мерено
-            # 08-25 (`carla_body_sense_probe` ②bis, 275 кадров): канал даёт corr **+0.821** с
-            # истиной мира при СКО 0.157 рад/с против её 0.158; деление — corr **+0.122** при СКО
-            # **1.229**, восьмикратно шумнее судимого. Единица подтверждена ОТНОШЕНИЕМ размахов
-            # (0.992 ⇒ рад/с), а не догадкой.
+            # полукружные каналы — гироскоп напрямую, рад/с; `g_lat / v` много шумнее
             wt.yaw_rate = float(imu_latest["gz"])
-            wt.eye_h = _eye_h_m()          # ⊙ дышит вместе с уклоном и подвеской
-            # ⊙ ПОСАДКА И КРЕН — С ПОЗЫ КУЗОВА этого тика, рад (знак посадки — см. объявление `wt` выше)
+            wt.eye_h = _eye_h_m()          # дышит с уклоном и подвеской
+            # посадка и крен — с позы кузова этого тика, рад (знак посадки — у объявления `wt`)
             _rot = ego.get_transform().rotation
             wt.seat_pitch = math.radians(-float(_rot.pitch))
             wt.roll = math.radians(float(_rot.roll))
@@ -563,10 +430,9 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 jh = np.asarray(jolt_hist)
                 med_j = float(np.median(jh))
                 mad_j = float(np.median(np.abs(jh - med_j))) + 1e-3
-                # TWO bars off the same own-distribution: FEELING rough (8·MAD — wt.offroad,
-                # habituates) vs a surface EVENT (30·MAD — the toll). The city road's own
-                # texture spikes to ~15 MADs at pace (the first bar tolled ~1/s — a pain hose,
-                # not a lesson); the kerb sits at 126 — event means СТУПЕНЬКА, not шершавость.
+                # two bars off the same own distribution: feeling rough (8·MAD, `wt.offroad`, habituates) vs a surface
+                # event (30·MAD, the toll) — the road's own texture spikes past 8·MAD at pace; an event is a step,
+                # not roughness
                 if (jolt > med_j + 30.0 * mad_j and v_ms > 1.0
                         and (sim_time - last_hit_t) > 0.5 and (sim_time - last_jolt_t) > 0.5):
                     kinds |= 1                       # the surface bit — felt, not mapped
@@ -576,28 +442,21 @@ def host_main(shm_name: str, cfg: dict) -> None:
             if _pose_log is not None:
                 try:
                     _tp = ego.get_transform()
-                    # x,y,yaw = GT (oracle — scoring only). ay,gz = the body's OWN vestibular sense
-                    # (lateral G + gyro yaw-rate), logged here for sync; the map reads THEM as the
-                    # heading sensor, never the GT pose.
+                    # x, y, yaw = ground truth (scoring only); ay, gz = the body's own vestibular sense, logged for sync
                     _pose_log.write(f"{ctr},{sim_time:.3f},{_tp.location.x:.3f},"
                                     f"{_tp.location.y:.3f},{_tp.rotation.yaw:.3f},"
                                     f"{imu_latest['ay']:.4f},{imu_latest['gz']:.4f}\n")
                 except Exception:
                     swallowed()
             speed_u = math.sqrt(v.x ** 2 + v.y ** 2) * H_PER_M
-            wt.speed = speed_u / 2.6                         # telemetry family: world speed = u/s / s-gain
+            wt.speed = speed_u / 2.6                         # host telemetry: eye heights/s ÷ 2.6 (the judge scales back)
             _c = ego.get_control()                           # чем вели машину: автопилот или своя команда — одним каналом
             wt.steer, wt.throttle = float(_c.steer), float(_c.throttle) - float(_c.brake)
             if kinds:
                 ring.push_hit(kinds, min(1.5, speed_u / max(V_DESIGN_H, 1e-6)))
             ring.publish(ctr, _meta_from(wt, sim_time), retina)
-            try:                                   # ПАРА одного мгновения — субстрат заработает глубину
-                # ⊗⊗⊗⊗ «ОДНО МГНОВЕНИЕ» БЫЛО ИМЕНЕМ, А НЕ МЕХАНИЗМОМ (живой Ⓓ 09-10). Прогрев и сброс после
-                #   него осушали очереди всех камер, кроме этой: в ней лежало 45 кадров, и петля брала по
-                #   одному самый старый — правый глаз опаздывал на 45 тиков, 2.25 с сима (NCC правого с
-                #   левым 0.55 без сдвига, 0.95 со сдвигом 45). Стоя не видно (0.88); на ходу «пара» есть
-                #   два разных места — ход тела читался 0.12 истины. Пара — кадры ОДНОГО тика: правый
-                #   берётся по номеру кадра левого.
+            try:                                   # пара одного тика — субстрат заработает глубину
+                # правый берётся по номеру кадра левого: отстав в очереди, он дал бы на ходу пару из двух разных мест
                 _rr = q_rgb_r.get(timeout=2.0)
                 while _rr.frame < rgb.frame:
                     _rr = q_rgb_r.get(timeout=2.0)
@@ -606,8 +465,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 ring.publish_right(retina, np.ascontiguousarray(_rt), ctr, sim_time)
             except Exception:
                 swallowed()
-            if ctr % 2 == 0:                       # chase-cam for the engine window — ~10Hz follow
-                #                                    (every 15 ticks JUMPED ~10m between updates)
+            if ctr % 2 == 0:                       # chase-cam for the engine window, every other tick
                 try:
                     tf = ego.get_transform()
                     yaw = math.radians(tf.rotation.yaw)
@@ -634,24 +492,21 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 time.sleep(0.15)
         except Exception:
             swallowed()
-        # ASYNC FIRST: if this process gets killed mid-cleanup, a world left in synchronous_mode
-        # with no ticker freezes the whole simulator (the next client times out on connect — hit
-        # exactly that after a 2s-wait kill). Actor sweep can fail later; the settings must not.
+        # async first: if this process is killed mid-cleanup, a world left in synchronous mode with no ticker freezes
+        # the simulator (the next client times out on connect); the actor sweep may fail, the settings must not
         try:
             if world is not None and original is not None:   # мир мог не завестись вовсе
                 world.apply_settings(original)
         except Exception:
             swallowed()
         try:
-            if tm_route is not None:                          # ⊙ круг ставил TM в такт мира — вернуть, как было
+            if tm_route is not None:                          # круг ставил TM в такт мира — вернуть
                 tm_route.set_synchronous_mode(False)
         except Exception:
             swallowed()
         for a in actors:
             try:
-                # a LISTENING sensor destroyed mid-stream is the classic UE4 crash-on-cleanup
-                # (the engine died after every session — the «restart крэшит UE4» gotcha):
-                # stop the stream first, then destroy
+                # a listening sensor destroyed mid-stream crashes the engine on cleanup: stop the stream first
                 if getattr(a, "is_listening", False):
                     a.stop()
             except Exception:

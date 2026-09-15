@@ -1,11 +1,7 @@
-"""TimeWaves — circadian / ultradian / infradian биологические rhythms.
+"""TimeWaves — circadian / ultradian / infradian rhythms as three phases.
 
-Periods (24h day cycle, 90min focus/rest, weekly rhythm) — physical
-constants биологии, не tuning. Delivered как phase channels к substrate,
-feed Layer 2 input pipeline.
-
-`sync_to_now=True` initializes phases from wall-clock — circadian phase
-отвечает реальному часу дня.
+Periods (24 h, 90 min, a week) are biological constants, not tuning. `sync_to_now=True` sets the phases from the
+wall clock, so the circadian phase matches the real hour.
 """
 
 from __future__ import annotations
@@ -39,10 +35,7 @@ class TimeWaves:
         return float(now.weekday() * 86400 + secs_today)
 
     def resync_to_wall_clock(self) -> None:
-        """Re-sync `t_seconds` к real wall-clock когда sync_to_now=True.
-
-        Без resync TimeWaves drifts между sessions (idle periods не tick'аются).
-        """
+        """Re-sync `t_seconds` to the wall clock when sync_to_now: idle time between sessions is not ticked."""
         if self.sync_to_now:
             self.t_seconds = self._wall_clock_secs_week()
 
@@ -51,12 +44,7 @@ class TimeWaves:
 
     @classmethod
     def phases_at(cls, t_seconds: float) -> np.ndarray:
-        """Timewave phases at an arbitrary moment — pure function of time.
-
-        `phases()` is `phases_at(self.t_seconds)`. Lets any timestamped
-        item recover its 3-channel timewave signature без storing it —
-        time itself is the address (см. scripts/time_reverse_experiment.py).
-        """
+        """Phases at any moment — a pure function of time, so a timestamp is its own address (nothing stored)."""
         t = float(t_seconds)
         return np.array([
             (2 * np.pi * t / period) % (2 * np.pi)
@@ -68,15 +56,7 @@ class TimeWaves:
         return self.phases_at(self.t_seconds)
 
     def decoded_clock(self) -> dict:
-        """Reconstruct wall-clock from 3 phases.
-
-        Circadian phase → seconds in day → HH:MM. Infradian phase → day-of-
-        week. Ultradian → 90-min sub-cycle position (0..1). Это substrate's
-        sense of time, encoded в waves и read обратно.
-
-        Returns {hour, minute, hour_decimal, day_of_week, ultradian_pos,
-                 clock_str, day_str}.
-        """
+        """Wall clock decoded back from the phases: circadian → HH:MM, infradian → weekday, ultradian → 0..1 of 90 min."""
         days_ru = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"]
         phs = self.phases()
         circ, ultra, infra = float(phs[0]), float(phs[1]), float(phs[2])

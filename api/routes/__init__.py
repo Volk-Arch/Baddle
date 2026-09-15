@@ -1,1 +1,1 @@
-"""Route blueprints split from api/app.py. Registered in api/app.py."""
+"""Flask route blueprints; registered in api/app.py."""

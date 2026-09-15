@@ -20,7 +20,7 @@ from .timewaves import TimeWaves
 from .wave_observer import WaveObserver
 
 
-SOUL_VERSION = "0.11"  # bumped — the coupling matrix and the aux posterior banks left the soul (09-13)
+SOUL_VERSION = "0.11"  # bump when the soul's organs change: another version is refused (`from_dict`)
 
 
 @dataclass
@@ -32,33 +32,23 @@ class Substrate:
     wave_observer: WaveObserver
     timewaves: TimeWaves
     phase_memory: PhaseMemory
-    belief_core: BeliefCore          # wave neocortex — relational/causal attractor memory (todo-32)
+    belief_core: BeliefCore          # wave neocortex — relational/causal attractor memory
     locus_coeruleus: LocusCoeruleus
-    # Autonomous-life scalars (Layers 2 + 3 от docs/substrate-autonomous-life.md).
-    # Slow-evolving substrate state — persisted с the soul. `energy` depletes
-    # за LLM calls (push at LLMGateway.chat), recovers idle (per-tick в
-    # MainLoop.tick). The felt-sense (`felt`, 3-D) is the slow interoceptive
-    # baseline `aux` relaxes toward — evidence-driven, emergent timescale
-    # (subsumes the old valence AR(1) walk; felt[0] IS valence). energy + felt
-    # both modulate baseline_chem via diffusion_dynamics.autonomous_baseline().
+    # Autonomous-life scalars (docs/substrate-autonomous-life.md), slow and persisted with the soul.
+    # `energy` is spent by LLM calls (LLMGateway.chat) and recovers idle (MainLoop.tick); energy and
+    # `felt` both modulate baseline_chem (diffusion_dynamics.autonomous_baseline).
     energy: float = 1.0
-    # Felt-sense — slow 3-D interoceptive self-model: felt[0] valence, felt[1]
-    # agency, felt[2] burnout. `felt_precision` = accumulated evidence (inertia)
-    # per axis → the emergent stickiness. See core/felt_sense.py.
+    # Felt-sense — the slow 3-D interoceptive baseline `aux` relaxes toward: felt[0] valence, felt[1] agency,
+    # felt[2] burnout; `felt_precision` is the accumulated evidence (inertia) per axis. See core/felt_sense.py.
     felt: np.ndarray = field(default_factory=lambda: np.zeros(3))
-    # Init precision = CLT_MIN_EVIDENCE (existing constant, not a new knob): the
-    # substrate starts with prior-level confidence in a neutral feeling, so no
-    # single early sample can spike it — inertia then GROWS with experience.
+    # Init precision = CLT_MIN_EVIDENCE: prior-level confidence in a neutral feeling, so no single early
+    # sample spikes it; inertia grows with experience.
     felt_precision: np.ndarray = field(
         default_factory=lambda: np.full(3, float(CLT_MIN_EVIDENCE))
     )
-    # ⊗ 09-16: the lifetime «self-signature» (a cumulative mean of the affect phases) and its «self-recognition»
-    #   went — read only by a prompt veto no judge ever asked and by the UI; the felt-sense IS the self.
-    # ── `name` — what it answers to: a SETTINGS field (the UI edits it through the config route, it
-    # persists with the soul) and the one line of identity the language prompt anchors on. The user may
-    # rename it (the companion is theirs). Igor 2026-06-10.
-    # ⊗ 09-16: `self_concept` («чем ты себя ощущаешь») went — a stored string no organ read; behaviour
-    #   comes from the optics and the field, never from a line of text here.
+    # `name` — what it answers to: a settings field (the UI edits it through the config route; the user may
+    # rename it) and the one line of identity the language prompt anchors on. No other self-description is
+    # stored: behaviour comes from the optics and the field.
     name: str = "baddle"
 
     @property
@@ -80,7 +70,7 @@ class Substrate:
             wave_observer=WaveObserver(memory=memory),
             timewaves=TimeWaves(sync_to_now=sync_time_to_now),
             phase_memory=memory,
-            belief_core=BeliefCore(seed=seed, merge_by="identity"),   # общее ядро держит СЛОВА: то же — тождество набора, не созвучие (09-13)
+            belief_core=BeliefCore(seed=seed, merge_by="identity"),   # общее ядро держит слова: «то же» — тождество набора, не созвучие
             locus_coeruleus=LocusCoeruleus(seed=seed),
         )
 

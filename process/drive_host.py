@@ -1,30 +1,12 @@
-"""THE DRIVE RING — the shared-memory protocol between the world host and the substrate (Igor's cadence
-principle: the viewer's FPS is not the decision rate). The world host (`process/carla_host`, CARLA's UE5 on
-its own interpreter) steps physics, renders the body's two eyes and publishes every frame into the ring;
-the substrate (in the server process) samples the LATEST frame at its own pace and writes motor commands
-into a control block. The world executes the last command until a new one lands — zero-order hold, the
-way a human holds the wheel between decisions. Frames wait for nobody (a real camera), motor latency is
-real — except in the judge's world, which renders the next tick only after the eye took the last frame
-(`waits`, 09-11, Igor: otherwise the judge measures the time sync, not the substrate). This module imports
-numpy only: the host's interpreter has no torch.
+"""The drive ring — the shared-memory protocol between the world host and the substrate (numpy only: the host's
+interpreter has no torch). The host (`process/carla_host`) publishes every frame of the body's two eyes; the
+substrate samples the latest at its own pace and writes motor commands the world holds until the next (zero-order
+hold). Frames wait for nobody, except in the judge's world (`waits`): the next tick renders after the eye took the last.
 
-⊗ 09-10 (Igor): the MetaDrive world and its host are gone, and the ring no longer carries the world's depth
-and semantics nor a render scale — the body has two eyes, not a depth sensor: the eye earns depth from the
-pair, the world's labels are not a judge (`docs/eye.md` §13), and the viewer sees the eye's own frame.
-
-Shared-memory layout (one block, all offsets 8-aligned, all scalars f64 — an aligned 8-byte store
-is atomic on x86-64, and every slot is seqlock-guarded anyway):
-
-  header f64[16]   magic · write_idx (last COMPLETE slot) · frame_ctr · host fps EMA · ready flag · the
-                   source's law numbers · viewer fps
-  ctrl   f64[16]   motor seq/steer/throttle · stop flag · server heartbeat (wall ts) · fovea · view wanted ·
-                   the frame the eye took
-  hits   f64[2+64*2]  crash-event ring: head counter + 64×(kinds, impact_speed) — the host queues every
-                   contact here, so a slow sampler misses nothing (it ORs kinds / maxes speed since its read)
-  slot×K           seq_head · meta f64[16] (sim_time · offroad · world speed · the body's channels · pitch/roll ·
-                   eye height) · left eye u8 · seq_tail (writer never touches write_idx's slot)
-  right×2          the stereo PAIR of ONE tick (left ⊕ right eye) on its own tiny seqlock ring — the input is
-                   a pair, there is no mono mode
+Layout — one block, offsets 8-aligned, scalars f64 (an aligned 8-byte store is atomic on x86-64; slots are
+seqlock-guarded): header f64[16] · ctrl f64[16] · hits f64[2+64·2] (crash ring: head + 64×(kinds, impact_speed),
+read as OR of kinds / max of speed since the last read) · K frame slots (seq_head · meta f64[16] · left eye u8 ·
+seq_tail) · 2 stereo-pair slots (one tick's left ⊕ right; the input is a pair, no mono mode) · 2 JPEG slots.
 """
 from __future__ import annotations
 
@@ -37,99 +19,52 @@ def _al(n: int) -> int:
     return (n + _ALIGN - 1) // _ALIGN * _ALIGN
 
 
-#: слотов кадра в кольце — ОДНО объявление на обе стороны: хост и субстрат строят одну раскладку из него
+#: слотов кадра в кольце — одно объявление, из которого хост и субстрат строят одну раскладку
 RING_SLOTS = 4
 
 # ── header cells ─────────────────────────────────────────────────────────────
-H_MAGIC = 0; H_WRITE_IDX = 1; H_FPS_EMA = 3; H_READY = 4    # ⊗ 09-16: ячейка 2 (счётчик кадров) писалась, не читалась
-H_DL_FOV = 5; H_DL_V = 6; H_DL_EYE_H = 7; H_DL_BASE = 8       # ⊗ 09-16: ячейка 9 (fps зрителя) — то же
-# ⊗ `H_S` (масштаб рендера) снят 09-10: оба глаза — кадр камеры тела, и зрителю отдаётся он же
-# ⊗ геометрия (w · h · K), признак пары, шаг правого глаза, целевой fps и флаг ошибки сняты 09-13: их не читал никто
-#   (обе стороны знают w · h из конфига, K объявлен выше, пара — контракт, ошибку хоста видит `proc.poll()`)
-# ⊗⊗⊗⊗ ЭТИ ПЯТЬ ОБЪЯВЛЕНИЙ БЫЛИ УДАЛЕНЫ ВМЕСТЕ С ПЕРЕЕЗДОМ ДАЛЬНОСТИ (`3bd1a616`), А ИХ
-# УПОТРЕБЛЕНИЯ ОСТАЛИСЬ. Пропали `_HEADER_N`, `_CTRL_N` и ВЕСЬ блок ячеек `C_*`; `DriveRing.__init__`
-# с тех пор падает `NameError` на первой же строке раскладки. Это значит, что НЕ РАБОТАЛ ни живой
-# заезд в CARLA, ни браузерный free-run — то есть весь путь через КОЛЬЦО, неделю.
-# ⚠⚠ И почему этого не заметил НИ ОДИН гейт: все ездовые пробы ходят в мир НАПРЯМУЮ
-# (`MetaDriveWorld` в `drive_reference_probe`) либо по ЗАПИСЯМ, а кольцо не трогает никто. Тракт,
-# у которого нет ни одного прибора, умирает молча — и «работа, которая падает, быстрая» здесь в
-# предельной форме: она не падала, её просто не звали.
-# ⊙ Числа восстановлены из коммита-предшественника; нынешние ячейки заголовка кончаются на 8
-# (`H_DL_BASE`), так что 16 держит с запасом, а `H_DL_*` уже переименованы переездом.
+H_MAGIC = 0; H_WRITE_IDX = 1; H_FPS_EMA = 3; H_READY = 4    # ячейка 2 свободна
+H_DL_FOV = 5; H_DL_V = 6; H_DL_EYE_H = 7; H_DL_BASE = 8       # закон источника
 _HEADER_N = 16
 _MAGIC = 47821.0  # 0xBADD
 
 # ── ctrl cells (субстрат → мир) ──────────────────────────────────────────────
-C_STEER = 1; C_THROTTLE = 2; C_STOP = 3; C_HEARTBEAT = 4    # ⊗ 09-16: ячейка 0 (счётчик команд) писалась, не читалась
-C_FOVEA_CX = 5; C_FOVEA_CY = 6; C_FOVEA_R = 7      # взгляд, которым владеет ТОНКИЙ тик (~16 Гц)
+C_STEER = 1; C_THROTTLE = 2; C_STOP = 3; C_HEARTBEAT = 4    # ячейка 0 свободна
+C_FOVEA_CX = 5; C_FOVEA_CY = 6; C_FOVEA_R = 7      # взгляд, которым владеет тонкий тик
 C_VIEW_WANTED = 8
-C_TAKEN = 9                                         # ⊙ кадр, который взял глаз (seq): мир судьи рендерит
-#                                                     следующий только после него (09-11)
-# ⊗ C_LOOK (поворот глаза, градусы) снят 09-13 с мозжечком: тонкий ход несёт руль и педаль, хост читал его и выбрасывал
-# ⊗ C_REVERSE снят 09-10: задний ход субстрата снесён 08-25, бит не поднимал никто, а задний вид хоста
-#   жил только ради него (спинальный рефлекс хоста сдаёт назад вслепую — вид ему не нужен)
-# ⊗ C_SWAY снят: стойка головы не имела читателя ни на одном этаже (см. `process/body`)
-#                                                     разнос стоек и есть БАЗА параллакса
+C_TAKEN = 9                                         # кадр (seq), который взял глаз: мир судьи рендерит
+#                                                     следующий только после него
 _CTRL_N = 16
 
 _HITS_CAP = 64
 
 # ── ready JPEG (host → server) ───────────────────────────────────────────────
-# Кадр мира кодируется СБОКУ ОТ СЕРВЕРА: PIL отпускает GIL на своих C-проходах, поэтому петля мира
-# рядом этого почти не чувствует, а сервер не платит ничем.
-# ⊗⊗⊗⊗ ЗДЕСЬ ЖИЛ ОВЕРЛЕЙ ВЬЮЕРА, И ОН БЫЛ СЛЕДОМ ПОЛЯ ПРОХОДИМОСТИ: изохроны, спуск по BEV, веер
-# возможностей, гонимые фьючерсы движущихся. Поле снесено 08-28 — а у оверлея и ДО ТОГО было НОЛЬ
-# писателей и НОЛЬ читателей: `write_overlay`/`read_overlay` не звал никто. Снят вместе со своим
-# блоком разделяемой памяти (bev · btraj · четыре полосы · movers · trow · phi на всю сетчатку).
+# Кадр мира кодирует хост: PIL отпускает GIL на своих C-проходах, петля мира рядом этого почти не
+# чувствует, а сервер не платит ничем.
 _JPEG_CAP = 768 * 1024              # кадр камеры тела 1024×576 при q72 — ~100…250 КБ
 
 # ── slot meta cells ──────────────────────────────────────────────────────────
-# ⊗ `S_NAV` СНЯТ 08-28 вместе с полем проходимости: подсказку навигатора читал ровно один
-# потребитель — поле, — а её ПОСЛЕДНИЙ вызов был тем самым, который не связывался с сигнатурой
-# и три дня валил толстый тик. Номера сдвинуты: слот, который никто не пишет, есть ложь о ширине
-# контракта. Доступ везде ПО ИМЕНИ, так что сдвиг виден только здесь.
-# ⊗ Телеметрия зрителя (колесо · x машины · доля маршрута · круги и их часы · светофор) снята 09-13: в рантайме её не
-#   читал никто, зритель читает руль из `motor`. `S_SPEED` остаётся — темп мира по позе читает СУДЬЯ
-#   (`lived_judge_probe`: высот глаза в секунду / 2.6 — семейство хоста, назад в долю проектной скорости).
-# ⊗ Горизонт и курс кадра в долях (`S_HORIZON`/`S_HEADING`) сняты 09-13: горизонт есть СЛЕДСТВИЕ посадки, а посадка
-#   едет своим числом (`S_PITCH`); читателя у долей в рантайме не было.
+# Ячейки читаются везде по имени. `S_SPEED` в рантайме не читается — его читает судья (`lived_judge_probe`).
 S_SIM_TIME = 0; S_OFFROAD = 1; S_SPEED = 2
-# ⊗⊗⊗⊗ ВЕСТИБУЛЯР ДО 08-25 В КОНТРАКТЕ НЕ БЫЛ ВОВСЕ.
-# `feed_video_frame` берёт `g_lat`/`g_lon` умолчанием `0.0`, а кольцевой путь их не передавал ⇒ на
-# ВСЯКОМ прогоне через кольцо (в том числе на всей живой CARLA) `_yaw_body = g_lat/v` был
-# тождественно НОЛЬ — та самая величина, на которой с 08-18 стои́т ВЕСЬ ПОРЯДОК ТИКА («пока своё
-# движение неизвестно, предсказывать нечем»). Внутрипроцессный путь их передаёт (`drive_runner`),
-# кольцевой молчал, и различить два пути было нечем: ноль есть законное значение на прямой.
-# ⊙ Потребители названы ДО провода и живые: `runtime_sensors._feel_load` (прожитая перегрузка, `vest_lat`/`vest_lon`)
-# и `Stream._intake` (отолиты ведут скорость тела между чтениями поля).
+# прожитая перегрузка, м/с² (IMU): отолиты ведут скорость между чтениями поля (`Stream._intake`),
+#   вестибулярные грани нагрузки (`Vestibular._feel_load`)
 S_G_LAT = 3; S_G_LON = 4
-# ⊙ РЫСКАНИЕ СВОИМ ЧИСЛОМ, а не делением. У CARLA это ГИРОСКОП (`sensor.other.imu`, полукружные
-# каналы), у MetaDrive — своё поле `yaw_rate`. Мерено 08-25 на живой CARLA: гироскоп даёт corr
-# **+0.821** с истиной мира при СКО 0.157 рад/с против её 0.158, а деление `g_lat/v` — corr **+0.122**
-# при СКО **1.229**, то есть ВОСЕМЬМЕРО шумнее судимой величины.
+# рыскание, рад/с — гироскоп IMU (полукружные каналы); `g_lat/v` в разы шумнее
 S_YAW = 5
-# ⊗⊗⊗⊗ ВЫСОТА ГЛАЗА ПЕРЕЕХАЛА ИЗ ЗАГОЛОВКА В КАДР. В `init_header` про неё написано «про ПОСАДКУ
-# камеры, она за прогон не меняется — потому и в заголовке»; мерено 08-25 на записи: **СКО 63.6 мм
-# при размахе 308** (уклон дороги ⊕ подвеска), то есть довод был неверен ровно так же, как для
-# горизонта («мир меряет его по первому кадру» — та же ложь, только медленнее).
-# ⊙ Заголовок остаётся ПЕРВЫМ объявлением (до кадров его взять неоткуда), кадр его уточняет.
+# высота глаза, м — по кадру: уклон дороги и подвеска меняют её; заголовок держит первое объявление
 S_EYE_H = 6
-# ⊙ Посадка и крен едут СВОИМИ числами, а не восстанавливаются обратным ходом из горизонта:
-# горизонт есть СЛЕДСТВИЕ посадки, и выводить причину из следствия значит завести вторую правду.
-# ⊙ Тангаж и крен КУЗОВА, рад — с позы тела, которую мир и так держит (09-13; прежде слоты стояли честно пустыми):
-#   `seat_pitch` = наклон глаза ВНИЗ от своей дороги (= −тангаж UE, тот положителен носом вверх), тот же знак, что у
-#   `Recording.seat_pitch`; читает смена посадки в `Stream._intake`. Знак судит `carla_body_sense_probe` ①.
-# ⊗ 09-15: КРЕН ЖДЁТ ПОТРЕБИТЕЛЯ. Его читал только вестибулярный слот коры (`_feel_gravity` → `adapters/vestibular`),
-#   а коры нет; канал и адаптер живы, органа, который ими чувствует «где низ», сейчас нет.
+# тангаж и крен кузова, рад, своими числами (горизонт — следствие посадки, не её источник). `seat_pitch` —
+#   наклон глаза вниз от своей дороги (= −тангаж UE), знак как у `Recording.seat_pitch` (судит
+#   `carla_body_sense_probe`); читает смена посадки в `Stream._intake`. У крена читателя сейчас нет.
 S_PITCH = 7; S_ROLL = 8
-S_STEER = 9; S_THROTTLE = 10       # ⊙ 09-15: ПРИМЕНЁННЫЙ акт — чем на самом деле вели машину этот тик (руки водителя
-                                    #   под автопилотом, своя команда при своём руле); читает тонкий путь как акт (40 · 6)
+S_STEER = 9; S_THROTTLE = 10       # применённый акт этого тика (руки автопилота или своя команда);
+                                    #   тонкий путь читает его как акт
 _META_N = 16
 
 
 class DriveRing:
-    """Both ends of the shared-memory protocol — the host WRITES, the server READS; the ctrl block
-    flows the other way. One class so the layout lives in exactly one place."""
+    """Both ends of the protocol — the host writes frames, the server reads them; the ctrl block flows the
+    other way. One class, so the layout lives in one place."""
 
     def __init__(self, shm, w: int, h: int):
         self.shm = shm
@@ -147,7 +82,7 @@ class DriveRing:
         self._so_tail = o; o += 8
         self._slot_bytes = _al(o)
         off += self._slot_bytes * K
-        # right-pair ring (2 slots): seq_head + f64[2] meta + left + right + tail
+        # right-pair ring (2 slots): hdr f64[4] (seq_head, sim_time) + left + right + tail
         self._o_right = off
         ro = _al(4 * 8)
         self._ro_left = ro; ro += _al(ret_n)
@@ -207,15 +142,8 @@ class DriveRing:
         hd = self.header
         hd[H_MAGIC] = _MAGIC
         hd[H_WRITE_IDX] = -1.0
-        # ⊙ Контракт источника — две величины и обе именованные (08-04). Прежде кольцо несло
-        # пять: масштаб закона канала, темп и три числа подогнанной линейки дороги, из них
-        # одно — ширина МОЕГО тела. Поле дальность у канала больше не спрашивает, линейка
-        # выводится из угла, тело знает себя само.
-        # ⊙ ВЫСОТА ГЛАЗА И РАЗНОС ГЛАЗ ЕДУТ ТЕМ ЖЕ КОНТРАКТОМ (08-07): орган глубины строит ими
-        # вергенцию и плоскость пола, а живой хост — единственный путь, где мир и субстрат сидят в
-        # РАЗНЫХ процессах, то есть разъехаться им проще всего. Обе величины про ПОСАДКУ камеры, она
-        # за прогон не меняется — потому и в заголовке, а не в кадре (высоту глаза кадр уточняет, `S_EYE_H`).
-        # ⊙ Проектный темп — В МЕТРАХ В СЕКУНДУ (`V_DESIGN_MS`): тело живёт в метрах, и его темп честен в одной единице.
+        # закон источника раз за прогон: поле зрения (град), проектный темп (м/с), высота глаза и база глаз (м);
+        #   высоту глаза уточняет кадр (`S_EYE_H`)
         hd[H_DL_FOV] = float(depth_law["fov_deg"]); hd[H_DL_V] = float(depth_law["v_design"])
         hd[H_DL_EYE_H] = float(depth_law["eye_h"])
         hd[H_DL_BASE] = float(depth_law["baseline"])
@@ -258,31 +186,28 @@ class DriveRing:
         return self.header is not None and self.header[H_MAGIC] == _MAGIC and self.header[H_READY] == 1.0
 
     def depth_law(self, meta=None) -> dict:
-        """Контракт кольца: оптика из заголовка (объявлена раз за прогон), тело и поза глаза — ИЗ МЕТЫ КАДРА: они
-        меняются с каждым кадром. Без меты их нет вовсе — величина, которой нет, не подставляется умолчанием."""
+        """Закон источника: оптика из заголовка (раз за прогон), тело и поза глаза — из меты кадра (меняются с
+        каждым кадром). Без меты ключей тела нет: отсутствующая величина умолчанием не подставляется."""
         hd = self.header
         law = {"fov_deg": float(hd[H_DL_FOV]), "v_design": float(hd[H_DL_V]),
                "eye_h": float(hd[H_DL_EYE_H]), "baseline": float(hd[H_DL_BASE])}
         if meta is not None:
-            # ⊙ ТЕЛО ЕДЕТ ТЕМ ЖЕ КАДРОМ, что и картинка, и по той же причине: обе суть факты
-            # ЭТОГО МИГА, и разъехаться им нельзя.
             law["g_lat"] = float(meta[S_G_LAT])
             law["g_lon"] = float(meta[S_G_LON])
             law["yaw_rate"] = float(meta[S_YAW])
             law["seat_pitch"] = float(meta[S_PITCH])
             law["roll"] = float(meta[S_ROLL])
-            # ⊙ ВРЕМЯ МИРА ЭТОГО КАДРА — тот же факт мига (09-11): им тело метит свои интегралы, и шаг мира берёт
-            #   их на СВОЁМ кадре (`Body.take(at)`), а не в миг стенки, когда до них дошёл
+            # время мира кадра: им тело метит свои интегралы, шаг мира берёт их на своём кадре (`Body.take(at)`)
             law["t"] = float(meta[S_SIM_TIME])
             law["steer"] = float(meta[S_STEER])
             law["throttle"] = float(meta[S_THROTTLE])
-            # ⊙ высота КАДРА уточняет высоту ЗАГОЛОВКА; ноль значит «мир её не мерит»
+            # высота кадра уточняет заголовок; ноль — мир её не мерит
             if float(meta[S_EYE_H]) > 0.1:
                 law["eye_h"] = float(meta[S_EYE_H])
         return law
 
     def latest(self) -> "dict | None":
-        """Copy the last COMPLETE slot out (seqlock-checked). ~0.7MB memcpy — ≈0.1ms."""
+        """Copy the last complete slot out (seqlock-checked, 4 tries); None if none is ready."""
         for _ in range(4):
             idx = int(self.header[H_WRITE_IDX])
             if idx < 0:
@@ -387,10 +312,8 @@ class DriveRing:
 # ── the viewer painter (host side) ───────────────────────────────────────────
 
 def _draw_pov(frame, fovea, quality: int = 72) -> bytes:
-    """Encode the world's fresh frame with ONLY the fovea focus ring on it. The field's waves
-    (isochrones, the chosen descent, the possibility fan, the movers' raced futures) all moved to the
-    «как понимает» isometric panel — the POV now shows just what the eye SEES plus WHERE it looks (Igor
-    2026-07-05: «раз появилась изо-карта, с картинки убрать всё кроме фовеа»)."""
+    """Encode a frame as JPEG with only the fovea ring on it — what the eye sees plus where it looks.
+    `fovea` = (cx, cy, r) as fractions of the frame; r ≤ 0 draws no ring."""
     import io
     from PIL import Image, ImageDraw
     img = Image.fromarray(frame)
@@ -406,9 +329,8 @@ def _draw_pov(frame, fovea, quality: int = 72) -> bytes:
 
 
 def _viewer_loop(ring: DriveRing, shared: dict, stop_evt) -> None:
-    """The host's encode thread: paint waves on every fresh frame while someone watches, publish
-    ready JPEG bytes into the shm double buffer. PIL releases the GIL through its C passes, so the
-    world loop next door barely feels it — and the SERVER pays nothing at all."""
+    """The host's encode thread: while someone watches, encode every fresh frame with the fovea ring into
+    the shm JPEG double buffer."""
     import time
     last_ctr = -1
     while not stop_evt.is_set():
@@ -435,8 +357,7 @@ def _meta_from(world, sim_time: float) -> "np.ndarray":
     m[S_SIM_TIME] = sim_time
     m[S_OFFROAD] = 1.0 if world.offroad else 0.0
     m[S_SPEED] = float(world.speed)
-    # ⊙ ПРОЖИТАЯ ПЕРЕГРУЗКА, ПОСАДКА И КРЕН — факты ТЕЛА, и они едут тем же кадром, что и картинка, иначе разъедутся
-    # с ней ровно как разъезжалась поза глаза до 08-14.
+    # факты тела едут тем же кадром, что и картинка, иначе разъедутся с ней
     m[S_G_LAT] = float(world.g_lat)
     m[S_G_LON] = float(world.g_lon)
     m[S_YAW] = float(world.yaw_rate)

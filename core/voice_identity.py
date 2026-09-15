@@ -1,51 +1,23 @@
-"""Voice identity — «чей это голос?» by timbre: who is speaking, by voice (the hand/stylometry
-channel it once twinned was demolished 09-12; the ear's is the one identity channel left).
+"""Voice identity — «чей это голос?» by timbre: who speaks, not what is said.
 
-Measured before building (two piper voices, split-half held-out words), because the
-obvious features fail or mislead:
-  - A single utterance's cochlear PHASE timbre does NOT separate speakers — it
-    confounds the WORD with the VOICE (different words of one speaker sit as far
-    apart as two speakers; averaging the phases is noise).
-  - F0 (pitch) is the textbook word-invariant speaker cue, BUT a crude autocorrelation
-    estimate is octave-fragile (gross harmonic errors → 6/12, near chance) and,
-    crucially, adds nothing over LTAS (LTAS+F0 = LTAS). Deferred until an octave-robust
-    pitch (YIN/cepstral) is worth its code — LTAS already carries the signal.
-
-What works (11/12 held-out speaker recognition): the LTAS — long-term average
-spectrum, the per-band ENERGY profile = the speaker's vocal-tract fingerprint.
-Word-dependent for one clip, it CONVERGES to the speaker as utterances accrue (the
-vowel-formant noise averages out). So `voice_features` is a per-utterance
-instantaneous print (noisy alone); the substrate keeps a RUNNING signature via
-cumulative mean (gain 1/(n+1), no decay = lifetime
-«whose voice»). A voice firms with exposure, the way the typing-hand rhythm does.
-
-`voice_proximity(signature, features)` ∈ [0,1] = «how much my person»; low on a fresh
-voice = «незнакомый голос» (form-surprise, the heard twin of an unfamiliar hand),
-high = «свой».
-
-Honest by construction: RESONANCE/identity (timbre→felt), not transcription. It reads
-WHO from HOW the voice sounds — the substrate's STRONG axis (timbre/energy) — not WHAT
-was said (the weak phonemic axis). Relates to the
-sound_memory conditioning that already lets a familiar sound colour the mood.
+The print is the LTAS (long-term average spectrum): per-band energy, the speaker's vocal-tract profile. One clip is
+word-dependent and noisy; the running signature (cumulative mean, no decay) converges to the speaker. A single clip's
+cochlear phase confounds the word with the voice, and a crude F0 adds nothing over LTAS — neither is used.
+`voice_proximity` ∈ [0,1]: low = «незнакомый голос», high = «свой».
 """
 from __future__ import annotations
 
 import numpy as np
 
-# The voice print is the adapter's LTAS — one dim per cochlear band, so its length is
-# the adapter's n_channels (24 — `PHONEMIC_DIM`, the one cochlea the ear and the mouth share).
 _F0_LO, _F0_HI = 70.0, 320.0       # human-voice fundamental range (Hz)
 _VOICED_MIN_S = 0.12               # shorter than this isn't a voiced segment
 _VOICED_PERIODICITY = 0.30         # autocorr peak in the F0 band → glottal pulse present
 
 
 def is_voiced(wf, sr: int = 22050) -> bool:
-    """Gate «is this a VOICE?» — only voiced speech feeds the speaker-identity channel
-    (a whistle/hum/noise is a sound_memory episode, not a person). A voice has VOICED
-    frames (vowels) with a glottal pulse: their short-frame autocorrelation peaks within
-    the human F0 band. Frame-wise MAX (not whole-signal, which averages voiced vowels
-    with unvoiced consonants and misses higher/breathier voices). Cheap, pre-semantic —
-    rejects silence (low RMS), clicks (too short) and noise (no F0 periodicity)."""
+    """Is this a voice? True when a 30 ms frame's autocorrelation peaks in the human F0 band (a glottal pulse);
+    a whistle, hum or noise is a sound_memory episode, not a person. Frame-wise, not whole-signal: the whole signal
+    averages vowels with unvoiced consonants and misses higher or breathier voices."""
     x = np.asarray(wf, dtype=float)
     if x.size < int(sr * _VOICED_MIN_S):
         return False
@@ -69,16 +41,9 @@ def is_voiced(wf, sr: int = 22050) -> bool:
 
 
 def voice_features(adapter, wf) -> np.ndarray:
-    """One utterance → (n_channels,) instantaneous voice print: the LTAS energy shape
-    (L1-normalised per-band energy = the speaker's vocal-tract profile). Noisy for a
-    single clip — the running signature is what discriminates.
-
-    `adapter` = a CochlearPhaseAdapter (the substrate's `_cochlear_adapter`);
-    its `encode_complex` envelope magnitudes ARE the per-band energy (the LTAS).
-
-    ⊗ Здесь стоял `sr`, объявленный честно — «принимается ради СИММЕТРИИ API со слуховым путём,
-    не используется». Объявление было правдивым, а обоснование пустым: симметрия НИ С КЕМ —
-    ни один из трёх вызывающих его не передаёт. Снят 08-10 переписью мёртвых параметров."""
+    """One utterance → (n_channels,) voice print: L1-normalised per-band energy (the LTAS shape). Noisy alone — the
+    running signature discriminates. `adapter` is the cochlea (`_cochlear_adapter`): its `encode_complex`
+    magnitudes are the band energies."""
     wf = np.asarray(wf, dtype=float)
     try:
         energy = np.abs(adapter.encode_complex(wf))     # (n_channels,) band envelope
@@ -89,9 +54,8 @@ def voice_features(adapter, wf) -> np.ndarray:
 
 
 def update_signature(signature, n: float, features) -> tuple[np.ndarray, float]:
-    """One cumulative-mean step (no decay — lifetime «whose voice»). Gain 1/(n+1):
-    the first utterance sets the signature, then it's the running mean of all of the
-    voice's prints, firming with exposure. Returns `(new_signature, n+1)`."""
+    """One cumulative-mean step, gain 1/(n+1), no decay: the first print sets the signature, then it is the mean of
+    all prints. Returns `(new_signature, n+1)`."""
     features = np.asarray(features, dtype=float)
     signature = np.asarray(signature, dtype=float)
     if signature.size == 0:
@@ -101,10 +65,8 @@ def update_signature(signature, n: float, features) -> tuple[np.ndarray, float]:
 
 
 def voice_proximity(signature, features) -> float:
-    """∈ [0,1] — «how much this voice is my person». 1 = on the running signature,
-    →0 = a stranger. Normalised euclidean (
-    all-positive magnitude features, so euclidean discriminates where cosine wouldn't).
-    0 before any sample (signature undefined)."""
+    """∈ [0,1] — «how much this voice is my person»: 1 on the signature, →0 a stranger, 0 before any sample.
+    Normalised euclidean: the features are all-positive magnitudes, where cosine would not discriminate."""
     signature = np.asarray(signature, dtype=float)
     features = np.asarray(features, dtype=float)
     if signature.shape != features.shape or signature.size == 0:

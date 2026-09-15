@@ -1,38 +1,10 @@
-"""Diffusion dynamics — denoising step (subtractive paradigm: `docs/substrate-now.ru.md` § 3,
-`docs/fep-subtractive-derivation.ru.md`).
+"""Diffusion dynamics — the denoising step of chem ⊕ aux and its autonomous baseline
+(`docs/fep-subtractive-derivation.ru.md`, `docs/substrate-autonomous-life.md`):
 
-```
-du/dt = (baseline - u) · γ - ∇i_θ(u) + bias_force + σ · dW
-```
+    du/dt = (baseline − u)·γ − ∇i_θ(u) + bias_force + σ·dW
 
-Where:
-- `baseline` — max-entropy default state (chem uniform 0.5, aux 0.0). Substrate's
-  «free» configuration when no posterior pressure is present.
-- `γ` — denoise rate (relax toward baseline; replaces additive anchor α).
-- `∇i_θ(u)` — gradient of suppression at `u` from `SuppressionPosterior` bank.
-  Pushes state AWAY from kernel-rich regions (anti-attractor by structure).
-- `bias_force` — external force vector: the discomfort load (`MainLoop.tick`)
-  holds the felt tone (aux[0]) down while it acts.
-- `σ · dW` — exploration noise (Euler-Maruyama).
-
-Per `docs/fep-subtractive-derivation.ru.md` § 2.3 free energy form `F_sub =
-H[q] + E_q[i(s)] + const` + § 5.3 belief-update gradient (Boltzmann-Gibbs).
-
-**No coupling matrix.** The additive frame had `du/dt = -∇U = w·u - α·u + b`
-(recurrent Hebbian + anchor + bias). Subtractive replaces this entirely: the
-chem axes are not threaded through a coupling matrix — inhibition kernels
-carry the learned structure.
-
-**No magic gain knob (paradigm correction 2026-05-16).** Earlier ship had
-`inhibition_gain` ad-hoc multiplier masking unstable defaults — pure tuning
-constant, paradigm violation per `feedback_auto_calibration_pattern`.
-Removed. Stability comes от structure: kernel weights saturate ≤ 1.0 в
-`SuppressionPosterior._absorb_observation`, the width comes from the axis
-prior, cold-start posteriors empty (no planted prior kernel). With these,
-math runs unscaled.
-
-**Body phases unchanged** — cos/sin slots evolved separately via
-`evolve_body_phases` (Kuramoto). Same as in additive frame.
+∇i_θ — the suppression kernels (`SuppressionPosterior`, chem only) push the state off learned regions. No coupling
+matrix and no gain knob: the kernels carry the structure and their weights saturate at 1. Body phases evolve separately.
 """
 
 from __future__ import annotations
@@ -47,9 +19,7 @@ from .state_vector import AUX_AXES, CHEM_AXES, StateVector
 _N_CHEM = len(CHEM_AXES)  # 5
 _N_AUX = len(AUX_AXES)    # 3
 
-# Max-entropy baselines для chem / aux ranges — the fallback when the caller has none.
-# chem ∈ [0, 1.5] → midpoint 0.5 (matches StateVector default).
-# aux  ∈ [-1, 1.5] → 0.0 (neutral, matches StateVector default).
+# Default baselines when the caller has none — the StateVector defaults (chem 0.5, aux 0).
 _DEFAULT_BASELINE_CHEM = np.full(_N_CHEM, 0.5)
 _DEFAULT_BASELINE_AUX = np.zeros(_N_AUX)
 
@@ -57,27 +27,8 @@ _DEFAULT_BASELINE_AUX = np.zeros(_N_AUX)
 def circadian_modulated_baseline(
     circadian_phase: float, amplitude: float = 0.15,
 ) -> np.ndarray:
-    """5-axis chem baseline modulated by circadian phase — substrate's «heart».
-
-    `circadian_phase` ∈ [0, 2π]: 0 = midnight, π = noon. Sourced от
-    `Substrate.timewaves.phases()[0]` (the slowest carrier).
-
-    Per-axis cosine modulation centered on time-of-day peaks (24h cycle):
-      gain (DA, drive)         peaks ~9am  — morning engagement
-      hyst (5HT, stability)    peaks ~8pm  — evening grounding
-      aperture (NE, arousal)   peaks ~1pm  — midday alertness
-      plasticity (ACh, learn)  peaks ~11am — late-morning learning
-      damping (GABA, recovery) peaks ~11pm — night quiet
-
-    Each axis: `0.5 + amplitude × cos(2π × (hour - peak_hour) / 24)`.
-    Default amplitude=0.15 keeps все axes in `[0.35, 0.65]` healthy
-    corridor — gentle modulation, not extreme. Substrate's chemistry
-    drifts с daily cycle even без user/sensor input.
-
-    Per docs/substrate-autonomous-life.md (Option A): substrate's
-    «internal driver / heart» = circadian phase. Time becomes substrate's
-    biology, not just a label.
-    """
+    """Chem baseline over the day: each axis `0.5 + amplitude·cos(2π·(hour − peak)/24)`.
+    `circadian_phase` ∈ [0, 2π): 0 = midnight, π = noon (`timewaves.phases()[0]`)."""
     hour = (float(circadian_phase) / (2 * math.pi)) * 24.0 % 24.0
     peaks = (9.0, 20.0, 13.0, 11.0, 23.0)  # gain, hyst, aperture, plasticity, damping
     return np.array([
@@ -86,61 +37,31 @@ def circadian_modulated_baseline(
     ], dtype=float)
 
 
-# Layer 2 — homeostatic energy reservoir.
-# Energy depletes per LLM call (push-based at LLMGateway.chat entry);
-# recovers slowly while idle (per-tick in MainLoop.tick).
-# Calibration: one chat turn is one LLM call today (the engines that spent fifty calls per task are gone);
-# a thousand calls take the reservoir from full to empty. Recovery: 30 min idle @ 5 Hz ≈ 9000 ticks ×
-# 5.6e-5 ≈ 0.5 (full recovery from half-depleted).
+# Energy reservoir: spent per LLM call (`LLMGateway.chat`), recovered per tick while idle (`MainLoop.tick`).
+# A thousand calls empty it; ~9000 idle ticks refill half.
 ENERGY_COST_LLM_CALL: float = 0.001
 ENERGY_RECOVERY_PER_TICK: float = 5.6e-5
 
-# Layer 3 — emotional weather (now the felt-sense, core/felt_sense.py). The
-# valence AR(1) random walk was retired: mood is evidence-driven slow state.
-# VALENCE_BIAS survives as the ambient mood set-point — the slight positive
-# «hedonic floor» (Igor's spec) the felt-sense valence drifts toward.
-VALENCE_BIAS: float = 0.1              # slight positive ambient mood set-point
+VALENCE_BIAS: float = 0.1              # ambient mood set-point — a slight hedonic floor the felt valence drifts to
 
-# Baseline modulation amplitudes — kept small so Layers 2+3 add texture,
-# Layer 1 (circadian, ±0.15) still dominates daily arc.
+# Small beside the circadian ±0.15, so the daily arc dominates.
 ENERGY_BASELINE_AMPLITUDE: float = 0.05   # max ±0.05 per axis
-FELT_BASELINE_AMPLITUDE: float = 0.04  # max ±0.04 on gain/hyst
+FELT_BASELINE_AMPLITUDE: float = 0.04
 
-# Natural-rhythm extensions — ultradian (90min BRAC) + infradian (7-day
-# week). Both subtle (±0.05) so Layer 1 circadian still dominates daily
-# arc. Together max excursion ≈ 0.34 per axis → baseline ∈ [0.16, 0.84],
-# stays inside healthy chem corridor [0.05, 1.45].
+# Ultradian (90-min BRAC) and infradian (week) rhythms, as small as energy; all layers together keep the baseline
+# well inside the chem clamp [0.05, 1.45].
 ULTRADIAN_BASELINE_AMPLITUDE: float = 0.05
 INFRADIAN_BASELINE_AMPLITUDE: float = 0.05
 
-# Infradian peak phase — Wed noon. Was π (Thu midnight) by pure offset,
-# но это оставляло Saturday в neutral inflection (Sat midnight gain
-# +0.011, fading к 0 noon). Bumped 12h earlier к (2.5/7)·2π ≈ 2.244 rad
-# так что cos trough приходится на Sun midnight (peak + π) — весь
-# weekend (Sat afternoon → Sun → Mon early morning) сидит в dip.
-#
-# Это даёт emergent «выходные = все циклы вниз»: Sun midnight совпадает
-# с circadian gain low + infradian deepest + ultradian BRAC trough →
-# substrate в максимально-rest корридоре. Понятие «weekend» получается
-# наложением трёх биологических ритмов жизни, а не отдельным флагом
-# в коде. Igor's anchor 2026-05-18.
+# Peak Wed noon: the trough (peak + π) falls on the Sat→Sun midnight, so the weekend is a dip of the rhythms, not a flag.
 INFRADIAN_PEAK_PHASE: float = (2.5 / 7.0) * 2.0 * math.pi  # ≈ 2.244 rad (Wed noon)
 
 
 def energy_baseline_offset(
     energy: float, amplitude: float = ENERGY_BASELINE_AMPLITUDE,
 ) -> np.ndarray:
-    """5-axis baseline offset от energy reservoir (Layer 2).
-
-    `energy` ∈ [0, 1]: 1.0 = full / fresh, 0.0 = burnout.
-
-    High energy → more drive (gain↑), more learning (plast↑), less rest
-    (damping↓). Low energy → opposite — substrate gets «tired когда
-    работает», pushed toward recovery corridor. Hyst + aperture left
-    untouched (energy orthogonal к stability + arousal).
-
-    Centred at `energy=0.5` → zero offset (homeostatic midpoint).
-    """
+    """Baseline offset from the energy reservoir, `energy` ∈ [0, 1] (0.5 → zero): fresh lifts gain and plasticity
+    and lowers damping, tired the opposite."""
     pivot = float(energy) - 0.5  # ∈ [-0.5, +0.5]
     scale = pivot * 2.0 * amplitude  # ∈ [-amplitude, +amplitude]
     # axes: gain, hyst, aperture, plasticity, damping
@@ -150,17 +71,8 @@ def energy_baseline_offset(
 def felt_baseline_offset(
     felt: "np.ndarray | None", amplitude: float = FELT_BASELINE_AMPLITUDE,
 ) -> np.ndarray:
-    """5-axis chem baseline offset from the felt-sense (Layer 3) — the slow
-    interoceptive state biases chemistry, so a mood has INERTIA. Replaces the
-    old valence-only AR(1) offset: now valence + agency + burnout.
-
-    `felt` = [valence, agency, burnout]; None -> neutral (zero offset).
-      - valence (good mood)  -> gain (DA) up + hyst up (drive + stability).
-      - agency  (in-control) -> gain up half-weight (engaged); helpless = withdrawn.
-      - burnout (depleted)   -> gain (DA) DOWN + damping up: sustained burnout sags
-        the DA set-point, so recovery genuinely takes a while, not one good moment.
-    axes: gain, hyst, aperture, plasticity, damping.
-    """
+    """Chem baseline offset from the felt-sense `felt` = [valence, agency, burnout] (None → zero): valence lifts gain
+    and hyst, agency lifts gain at half weight, burnout sags gain and raises damping."""
     if felt is None:
         return np.zeros(5, dtype=float)
     v = float(felt[0])
@@ -178,17 +90,8 @@ def felt_baseline_offset(
 def ultradian_modulated_baseline(
     ultradian_phase: float, amplitude: float = ULTRADIAN_BASELINE_AMPLITUDE,
 ) -> np.ndarray:
-    """5-axis baseline offset от BRAC (Basic Rest-Activity Cycle, 90min).
-
-    `ultradian_phase` ∈ [0, 2π]: 0 = start of focus phase, π = transition
-    к rest, 2π = back к next focus phase.
-
-    Biology: ultradian cycle drives intra-day attention waves. Top of
-    cycle = NE-driven focus peak (aperture↑) с mild plasticity boost
-    (learning windows). Bottom = natural rest dip (aperture↓), useful
-    к recognise когда substrate's «not lazy, just dipping into BRAC
-    trough». Sourced от `Substrate.timewaves.phases()[1]`.
-    """
+    """Baseline offset from the 90-min BRAC (`timewaves.phases()[1]`; 0 = focus peak, π = rest dip): aperture (NE)
+    follows the cycle, plasticity at half weight."""
     cos_phase = math.cos(float(ultradian_phase))
     return np.array([
         0.0,                            # gain — circadian + valence territory
@@ -202,21 +105,8 @@ def ultradian_modulated_baseline(
 def infradian_modulated_baseline(
     infradian_phase: float, amplitude: float = INFRADIAN_BASELINE_AMPLITUDE,
 ) -> np.ndarray:
-    """5-axis baseline offset от weekly cycle (7-day infradian).
-
-    `infradian_phase` ∈ [0, 2π]: 0 = Mon 0:00, π = mid-week midnight Thu,
-    2π = end of Sun. Sourced от `Substrate.timewaves.phases()[2]`.
-
-    Biology + culture: mid-working-week flow window (peak Wed noon);
-    weekend rest cycle (Sat afternoon → Sun → Mon early morning sits
-    в the trough). Damping inverts с half-weight (weekend ↑damping).
-
-    Peak phase = (2.5/7) × 2π ≈ 2.244 rad = Wed noon. Trough at
-    `peak + π` = Sun midnight. By shifting from a pure π-offset (Thu
-    midnight peak, which left Saturday neutral) к Wed noon, the entire
-    Sat-Sun span lands в the gain dip — matches Igor's «выходные = все
-    циклы падают» anchor.
-    """
+    """Baseline offset from the week (`timewaves.phases()[2]`; 0 = Mon 0:00): gain peaks Wed noon
+    (`INFRADIAN_PEAK_PHASE`) and dips over the weekend; damping the inverse at half weight."""
     cos_phase = math.cos(float(infradian_phase) - INFRADIAN_PEAK_PHASE)
     return np.array([
         cos_phase * amplitude,            # gain — Wed-noon peak / weekend trough
@@ -235,27 +125,8 @@ def autonomous_baseline(
     infradian_phase: float = 0.0,
     circadian_amplitude: float = 0.15,
 ) -> np.ndarray:
-    """Composite chem baseline — all autonomous-life layers.
-
-    Sum of five independent modulations sharing the same baseline
-    primitive:
-      - circadian   (±0.15 — Layer 1, daily arc)
-      - ultradian   (±0.05 — BRAC 90min, aperture / mild plasticity)
-      - infradian   (±0.05 — week, mid-week gain peak / weekend damping)
-      - energy      (±0.05 — Layer 2, fatigue offset)
-      - valence     (±0.04 — Layer 3, mood weather)
-
-    Max total excursion ≈ 0.34 per axis → baseline ∈ [0.16, 0.84],
-    well inside healthy chem corridor [0.05, 1.45].
-
-    Substrate's autonomous chemistry: cycles с day + 90-min BRAC +
-    weekly rhythm, tires when working, drifts in mood — all без
-    user/sensor input. См. docs/substrate-autonomous-life.md.
-
-    `ultradian_phase` + `infradian_phase` default к 0 для callers that
-    don't have them; only the circadian modulation fires (legacy
-    Layer-1-only behavior).
-    """
+    """Chem baseline of autonomous life: circadian ⊕ ultradian ⊕ infradian ⊕ energy ⊕ felt-sense offsets — the
+    substrate cycles, tires and drifts in mood without any input (`docs/substrate-autonomous-life.md`)."""
     return (
         circadian_modulated_baseline(circadian_phase, circadian_amplitude)
         + ultradian_modulated_baseline(ultradian_phase)
@@ -276,25 +147,11 @@ def denoising_step(
     baseline_chem: np.ndarray | None = None,
     baseline_aux: np.ndarray | None = None,
 ) -> StateVector:
-    """One Euler-Maruyama denoising step.
+    """One Euler–Maruyama step of chem ⊕ aux → a new `StateVector`; body phases are copied untouched.
 
-    Returns new `StateVector` with chem + aux evolved one step; body phases
-    untouched (handled separately by `evolve_body_phases` Kuramoto).
-
-    Args:
-        state: current substrate state.
-        posteriors: `{axis_name: SuppressionPosterior}` — the bank of the five
-            CHEM axes; they exert the inhibition force (aux has no bank).
-        gamma: relax-toward-baseline rate (the loop's one clock, `MainLoop.GAMMA`).
-            Substrate без input drifts к baseline over ~1/γ ticks.
-        bias_force: optional external force vector matching
-            `StateVector.n_units()` (chem + aux + body slots). Only the
-            chem + aux slots are applied; body slots ignored.
-        dt: integration step (seconds equivalent).
-        sigma: exploration noise std.
-        rng: PRNG; defaults к `np.random.default_rng()`.
-        baseline_chem: override max-entropy baseline для chem (5-vec).
-        baseline_aux: override max-entropy baseline для aux (3-vec).
+    posteriors: `{axis: SuppressionPosterior}` of the five chem axes (aux has no bank). gamma: relax rate, 1/s;
+    dt: step, s; sigma: noise std per √s. bias_force: length `StateVector.n_units()`, only the chem ⊕ aux slots act.
+    baseline_chem (5,) / baseline_aux (3,): the set-points; None → the StateVector defaults.
     """
     if rng is None:
         rng = np.random.default_rng()
@@ -303,26 +160,19 @@ def denoising_step(
     if baseline_aux is None:
         baseline_aux = _DEFAULT_BASELINE_AUX
 
-    # 1. Denoising drift — relax toward max-entropy baseline.
+    # 1. Denoising drift — relax toward the baseline.
     drift_chem = (baseline_chem - state.chem) * gamma
     drift_aux = (baseline_aux - state.aux) * gamma
 
-    # 2. Inhibition gradient — push state away from posterior kernel centres.
-    # Per docs/fep-subtractive-derivation.ru.md § 2.2 (q ∝ exp(-i)) and § 5.3
-    # (Boltzmann-Gibbs gradient identity), substrate samples от q via Langevin
-    # SDE `du = -∇i · dt + σ dW`. Per-axis kernel-bank gradient computed by
-    # `posterior.inhibition_gradient`. CHEM ONLY: aux has no kernel bank — its
-    # [−1,1] felt scale never matched a [0,1] observation kernel (a bank there
-    # dragged idle mood down, probed 2026-06-11); mood pushes live in the felt
-    # organ (outcome → _pending_felt_agency).
+    # 2. Inhibition gradient — push away from posterior kernel centres (Langevin sampling of q ∝ exp(−i),
+    #    fep-subtractive-derivation § 2.2, § 5.3). Chem only: aux's [−1, 1] felt scale does not fit a [0, 1]
+    #    observation kernel (a bank there drags idle mood down); mood moves through the felt-sense.
     grad_i_chem = np.array(
         [posteriors[axis].inhibition_gradient(state.chem[i]) for i, axis in enumerate(CHEM_AXES)],
         dtype=float,
     )
 
-    # 3. External bias — the discomfort load (MainLoop.tick) on aux[0]. Body slots
-    # ignored — bias_force vector matches full StateVector layout but only
-    # chem + aux slots influence the step.
+    # 3. External bias (the discomfort load on aux[0]); the body slots of bias_force are ignored.
     if bias_force is not None:
         bias_chem = bias_force[:_N_CHEM]
         bias_aux = bias_force[_N_CHEM:_N_CHEM + _N_AUX]
@@ -350,12 +200,7 @@ def denoising_step(
         new_chem = baseline_chem.copy()
         new_aux = baseline_aux.copy()
 
-    # 6. Clamp к biological ranges с interior margin — substrate stays
-    # «alive» в every axis, none pinned к absolute zero. Igor's «baddle
-    # must live, have internal heart». Prevents degenerate states like
-    # damping=0 → balance formula divide-by-tiny → millions. Interior
-    # floor 0.05 keeps минимальный drive в каждой axis; ceiling 1.45
-    # symmetric around midpoint 0.5 (balance corridor 0.5..1.5 healthy).
+    # 6. Clamp with an interior margin: no axis pinned at zero (damping → 0 would blow up the balance ratio).
     np.clip(new_chem, 0.05, 1.45, out=new_chem)
     np.clip(new_aux, -0.95, 1.45, out=new_aux)
 
@@ -363,16 +208,9 @@ def denoising_step(
 
 
 def total_inhibition(state: StateVector, posteriors: dict) -> float:
-    """`F_sub` surrogate — sum of suppression projected at the current chem
-    coordinates (the runtime's `F` metric in the tick history; the appraisal
-    reads its ΔF across an arousal shove).
-
-    Per `docs/fep-subtractive-derivation.ru.md` § 2.3:
-    `F_sub[q; x] = H[q] + E_q[i(s; x)] + const`. Evaluated at a single sample
-    `s`, the data-fit term reduces to `i(s; x)` — что мы и считаем здесь.
-    Entropy term `H[q]` depends on full distribution shape — omitted as
-    a per-tick constant (kernel bank shape is slow-varying across one tick).
-    """
+    """`F_sub` surrogate — the suppression at the current chem point: the data term `i(s; x)` of
+    `F_sub = H[q] + E_q[i] + const` (`docs/fep-subtractive-derivation.ru.md` § 2.3); `H[q]` changes slowly and is
+    omitted. The appraisal reads its ΔF across an arousal shove."""
     return float(sum(
         posteriors[axis].project(float(state.chem[i])) for i, axis in enumerate(CHEM_AXES)
     ))

@@ -12,11 +12,7 @@ from utils.swallow import swallowed
 
 
 def _near(x, target):
-    """Fuzzy membership «x около target» — Sugeno-style triangle peak.
-
-    Returns ∈ [0, 1]: 1.0 при x == target, linear falloff к 0 over
-    distance 0.5 in either direction. Vectorized: scalar OR ndarray.
-    """
+    """Fuzzy «x около target»: a triangle ∈ [0, 1], 1 at target, 0 at distance 0.5. Scalar or ndarray."""
     return np.maximum(0.0, 1.0 - 2.0 * np.abs(np.asarray(x) - float(target)))
 
 
@@ -32,10 +28,7 @@ _STATE_RULES: dict[str, tuple[tuple[int, str, float | None], ...]] = {
     "flow":     ((0, "hi", None), (3, "hi", None), (2, "near", 0.6), (1, "near", 0.6)),
     # Stability + rest, low arousal
     "stable":   ((1, "hi", None), (4, "hi", None), (2, "lo", None)),
-    # High arousal, no brakes (low hyst), engaged learning (ACh up — the
-    # cholinergic attention system raises ACh during sustained focus, Sarter
-    # et al.; the old near(ACh,0.4) demanded LOW ACh, biologically backwards,
-    # and let overload steal focus's NE band — fixed 2026-06-12)
+    # High arousal, no brakes (low hyst), engaged learning (ACh rises in sustained focus, Sarter et al.)
     "focus":    ((2, "near", 0.85), (1, "lo", None), (3, "hi", None)),
     # Learning, low arousal (wide cone), moderate drive
     "explore":  ((3, "hi", None), (2, "lo", None), (0, "near", 0.6)),
@@ -60,30 +53,10 @@ def _factor_value(x, mode: str, target):
 
 
 def _named_state_memberships(state):
-    """Fuzzy memberships of each named state given current chem profile.
+    """Fuzzy membership ∈ [0, 1] of each named state — the product of its `_STATE_RULES` factors.
 
-    Per Sugeno-style fuzzy inference: each state = product of fuzzy
-    memberships over chem axes. Replaces hardcoded V1 anchor table (40
-    magic chem-space coordinates) с explicit RULES that domain experts
-    can read / edit / argue about — each formula encodes a SEMANTIC
-    definition of what state means in terms of chem axis combinations.
-
-    Chem axes (5D): gain (DA = drive), hyst (5HT = stability),
-    aperture (NE = arousal/focus), plasticity (ACh = learning),
-    damping (GABA = inhibition/recovery).
-
-    Fuzzy primitives:
-      «high X»  = X            (closer к 1)
-      «low X»   = 1 - X        (closer к 0)
-      «X mid»   = _near(X, 0.5)
-      «X near target» = _near(X, target)
-
-    Returns {name: ∈ [0, 1]} dict — 8 entries. Argmax = `named_state`.
-
-    Vectorized: `state` may be a `StateVector` (returns dict of floats)
-    OR an ndarray of shape `(..., 5)` (returns dict of ndarrays с last
-    dim collapsed — the felt-sense reads the burnout membership of a bare
-    chem vector this way).
+    `state` is a `StateVector` (→ dict of floats) or a chem ndarray `(..., 5)` (→ dict of ndarrays with the
+    last dim collapsed; the felt-sense reads burnout this way). Argmax is `named_state`.
     """
     chem = state.chem if hasattr(state, "chem") else np.asarray(state)
     raw = {}
@@ -102,38 +75,19 @@ def _named_state_memberships(state):
 def balance(state: StateVector) -> float:
     """(DA · NE · ACh) / (5HT · GABA) — healthy corridor [0.5, 1.5].
 
-    Denominator floor 0.01 (was 1e-6) keeps balance в readable range
-    even при extreme chem (e.g., damping ≈ 0.05 interior clip floor →
-    max balance ≈ 80, не millions). Substrate-level fix to clip к
-    [0.05, 1.45] (see core/diffusion_dynamics.py) gives this floor
-    structural meaning: substrate stays alive в каждой axis.
+    The denominator floor 0.01 keeps the value readable at extreme chem.
     """
     gain, hyst, aperture, plasticity, damping = state.chem
     return float((gain * aperture * plasticity) / max(hyst * damping, 0.01))
 
 
 def named_state(state: StateVector) -> str:
-    """Substrate's current named state — argmax fuzzy membership.
-
-    Per fuzzy inference paradigm (c.4 + Igor's «формулы отношений»
-    follow-up): each named state has a SEMANTIC RULE describing chem-
-    profile membership; substrate's label = state-rule с highest
-    membership. Replaces V1 hardcoded anchor table (40 magic chem coords).
-    """
+    """Current named state — argmax of the fuzzy memberships (`_STATE_RULES`)."""
     return max(_named_state_memberships(state).items(), key=lambda kv: kv[1])[0]
 
 
 def posterior_confidence(posterior) -> float:
-    """[0, 1] — kernel-bank concentration (subtractive paradigm, c.5).
-
-    Substrate's «confidence» about an axis = max kernel weight в the
-    inhibition bank. Saturating updates bound weight ≤ 1.0; growth rate
-    α = 1/30 (CLT-derived). Empty bank → 0 (no learned inhibition pattern).
-
-    Per `docs/substrate-now.ru.md` § 9 (конус как резонатор): «precision задаёт
-    базовую остроту настройки» — subtractive analog: «strongest learned
-    inhibition kernel = sharpness of substrate's recognition».
-    """
+    """Confidence ∈ [0, 1] about one axis — the max kernel weight of its inhibition bank; empty bank → 0."""
     if posterior is None or posterior.kernel_count == 0:
         return 0.0
     return float(min(1.0, posterior.kernel_weights.max()))
@@ -143,24 +97,11 @@ def q_factor(
     posteriors: dict,
     body_phases: np.ndarray,
 ) -> float:
-    """Resonator quality factor — precision × coherence.
+    """Resonator quality factor ∈ [0, 1] — precision × coherence (`docs/substrate-now.ru.md` §9).
 
-    Per `docs/substrate-now.ru.md` § 9 (конус как резонатор):
-    «precision из CognitiveState, умноженная на когерентность текущей
-    сессии: precision задаёт базовую остроту настройки, а когерентность
-    усиливает её... В литературе это **Q-factor** (quality factor)».
-
-    - Precision: MEAN kernel-bank confidence over the posterior bank (the five
-      chem axes). Kernels come only from lived outcomes (the dialogue's own
-      RPE), so a newborn honestly reads 0 and Q grows with life.
-    - Coherence: Kuramoto order parameter on the BODY ring only (breath/hr/
-      typing). Timewaves are wall-clock angle counters, mutually
-      incommensurate by construction — they can never lock with the body
-      (the «циклический момент ≠ календарь» category error); including them
-      made coherence wag with the time of day instead of the session.
-
-    Returns ∈ [0, 1]. Avatar visualization scales — high Q = sharp focus
-    rendering, low Q = blurry / diffuse.
+    Precision: mean kernel-bank confidence over the chem posteriors; kernels come only from lived surprises,
+    so a newborn reads 0. Coherence: Kuramoto order parameter of the body ring only — timewaves are
+    wall-clock angles that never lock with the body and would make coherence follow the time of day.
     """
     if posteriors:
         precision = float(np.mean(
@@ -178,66 +119,31 @@ def q_factor(
     return float(max(0.0, min(1.0, precision * coherence)))
 
 
-# LLM-sampling-param mapping for the substrate→LLM modulation port (V1 port
-# audit #9). Bounds carried over from V1 horizon.to_llm_params — (b)
-# calibrated values, treated as part of the formula not free coefficients.
+# LLM sampling bounds — part of the formula (API-param ranges), not free coefficients.
 _LLM_TEMP_MIN = 0.1
 _LLM_TEMP_MAX = 1.5
 _LLM_TOP_P_MIN = 0.7
 _LLM_TOP_P_MAX = 0.95
-# Cone DEPTH (top_k) + ROTATION (penalties) — the other optics axes beyond
-# aperture (temp/top_p). Bounds are API-param ranges (part of the formula, like
-# the temp/top_p bounds), not free coefficients.
+# cone depth (top_k) and rotation (penalties) — the optics axes beyond aperture (temperature/top_p)
 _LLM_TOP_K_MIN = 20            # sharp cone — focused sampling, anti-hallucination
-_LLM_TOP_K_MAX = 100          # wide cone — peek into the "shadows" (rare tokens, DMN)
+_LLM_TOP_K_MAX = 100          # wide cone — rare tokens
 _LLM_FREQ_PENALTY_MAX = 0.6   # wide cone rotates the beam — anti-recursion/tautology
-_LLM_PRES_PENALTY_MAX = 0.6   # wide cone explores new tokens (paradigm rotation)
-_LLM_COMPLETION_TEMP = 0.3    # cycle-completion confidence (Habr 962424): a collected held portrait
-#                             # (settled onto its attractor → closed cortical cycle → success) narrows
-#                             # temperature by up to this — a SEPARATE factor from Q (cortical precision of
-#                             # the moment) and chem. «Собралась мысль → увереннее тон.» Same class as the
-#                             # chem nudges (a bounded shift atop the Q optics), here subtractive.
+_LLM_PRES_PENALTY_MAX = 0.6   # wide cone explores new tokens
+_LLM_COMPLETION_TEMP = 0.3    # max temperature drop for a collected held portrait (apart from Q and chem)
 
 
 def substrate_llm_params(q_factor_value: float, state=None,
                          collectedness: float | None = None) -> dict:
-    """Substrate Q-factor + chem state → LLM sampling params.
+    """Q-factor ⊕ chem ⊕ collectedness → LLM sampling params: state colours the decoding, never the prompt.
 
-    Three layers compose:
-    1. **Q-factor (cone optics)** — precision × coherence sharpness, projects
-       к every sampling axis (V1-port #9):
-         APERTURE:
-           temperature = clamp(1 − Q,        [0.1, 1.5])
-           top_p       = clamp(0.5 + 0.5·Q,  [0.7, 0.95])
-         DEPTH:
-           top_k       = MIN + (1−Q)·(MAX−MIN)
-         ROTATION:
-           frequency_penalty = (1−Q)·MAX
-           presence_penalty  = (1−Q)·MAX
-
-    2. **Chem-axis nudges** (Igor 2026-05-28 «не говорить о состоянии,
-       управлять параметрами»). When `state` provided, each chem axis directly
-       shifts sampling distribution без entering prompt content:
-         NE excess (chem[2] > 0.5) — temperature ↑ (surprise spreads sampling),
-                                     top_p ↓ (focus loosens)
-         5HT deficit (chem[1] < 0.5) — temperature ↑ (low confidence widens)
-         ACh excess (chem[3] > 0.5) — freq_penalty ↑ (encoding mode favours
-                                      fresh content, suppresses repetition)
-
-    3. **Collectedness** (Habr 962424, Igor 2026-06-22). The held working-memory
-       PORTRAIT's coherence (`BeliefCore.coherence`) — a SEPARATE axis from Q and
-       chem. A collected thought predicts SUCCESS → the substrate speaks with
-       confidence → temperature ↓; a scattered portrait doesn't. Neutral = a
-       scattered field (~0.5 overlap), so only collectedness ABOVE that sharpens.
-       This is NOT a reward (DA stays phasic RPE) — it is tone. The caller passes
-       it only from a rich-enough portrait (⊗ 09-16: it was the SETTLED portrait's
-       overlap with its nearest attractor — the descent is gone).
-
-    Result: substrate's neurochemistry colours response через decoding
-    distribution, не через verbal narration of its state.
+    1. Q (cone optics): temperature = 1 − Q, top_p = 0.5 + 0.5·Q; top_k and both penalties grow with 1 − Q.
+       Each is clamped to its `_LLM_*` bounds.
+    2. Chem nudges (when `state` is given): NE above 0.5 raises temperature and lowers top_p; 5HT below 0.5
+       raises temperature; ACh above 0.5 raises frequency_penalty.
+    3. Collectedness — the held portrait's coherence (`BeliefCore.coherence`), a tone, not a reward: above
+       the scattered-field level 0.5 it lowers temperature by up to `_LLM_COMPLETION_TEMP`. None → neutral.
 
     Used by `LLMGateway.chat` when `LLMConfig.substrate_modulation=True`.
-    Legacy callers без state still work (chem nudges skipped).
     """
     p = max(0.0, min(1.0, float(q_factor_value)))
     wide = 1.0 - p  # wide-cone / exploratory factor
@@ -262,9 +168,7 @@ def substrate_llm_params(q_factor_value: float, state=None,
             _LLM_FREQ_PENALTY_MAX, freq_penalty + ach_excess * 0.4,
         )
 
-    # Layer 3 — collectedness (962424), SEPARATE from Q and chem. A collected portrait
-    # (собралась мысль) speaks with confidence → narrows temperature; neutral is a
-    # scattered field (~0.5 overlap), so map [0.5,1]→[0,1] and only sharpen above it.
+    # a scattered field sits at ~0.5: map [0.5, 1] → [0, 1] and only sharpen above it
     if collectedness is not None:
         collected = max(0.0, 2.0 * float(collectedness) - 1.0)
         temperature = max(_LLM_TEMP_MIN, temperature - collected * _LLM_COMPLETION_TEMP)
@@ -278,9 +182,8 @@ def substrate_llm_params(q_factor_value: float, state=None,
     }
 
 
-# Voice prosody bounds — presentation calibration anchored at the synthesizer's
-# neutral (F0_BASE, rate 1.0), the same class as the _LLM_* sampling bounds above:
-# the state moves the voice WITHIN a humane range, it never cartoons it.
+# Voice prosody bounds around the synthesizer's neutral (F0_BASE, rate 1.0): state moves the voice
+# within a humane range.
 _VOICE_F0_SPAN = 0.12      # valence swings F0 by up to ±12% (≈ ±14 Hz at 120)
 _VOICE_F0_AROUSAL = 0.06   # arousal lifts F0 by up to +6% (excited voice sits higher)
 _VOICE_RATE_SPAN = 0.45    # arousal swings tempo: chem[2] 0→1.5 maps ≈ 0.86×..1.2×
@@ -288,20 +191,12 @@ _VOICE_RATE_MIN, _VOICE_RATE_MAX = 0.8, 1.25
 
 
 def substrate_voice_params(state) -> dict:
-    """Substrate state → the voice's prosody (f0, rate) — «как ты звучишь — из
-    состояния» taken literally. The same principle as `substrate_llm_params`
-    (chem modulates the decoding distribution, never the prompt): here chem/felt
-    modulate the FORMANT VOICE's fundamental and tempo, never the words.
+    """Substrate state → the voice's prosody {f0 (Hz), rate}: state changes how it sounds, never the words.
 
-      rate — arousal (chem[2], NE): excited speaks faster, becalmed slower.
-      f0   — valence (aux[0], the live felt tone): warm sits higher, heavy
-             lower; arousal adds a small lift on top (an excited voice rises
-             regardless of sign — Russell's two axes, audible).
+      rate — arousal (chem[2], NE): excited speaks faster.
+      f0   — valence (aux[0]): warm sits higher, heavy lower; arousal adds a small lift regardless of sign.
 
-    Neutral state (chem[2]=0.5, aux[0]=0) → exactly (F0_BASE, 1.0) — the voice
-    the substrate has had all along; prosody only DEPARTS from it with state.
-    Same phrase, different mood → audibly different utterance, so the flat
-    «робот читает» voice becomes a lived one. Malformed state → neutral."""
+    Neutral state (chem[2]=0.5, aux[0]=0) → exactly (F0_BASE, 1.0). Malformed state → neutral."""
     from process.piper_voice import F0_BASE
     f0, rate = float(F0_BASE), 1.0
     try:
@@ -320,37 +215,24 @@ def aperture_radians(
     min_aperture: float = math.pi / 12,   # ~15° — narrowest sustained focus
     max_aperture: float = math.pi / 2,    # ~90° — diffuse / scanning mode
 ) -> float:
-    """Cone aperture as radians — geometric width parameter.
+    """Cone aperture in radians: higher NE (chem[2], clamped to [0, 1]) → narrower cone.
 
-    Per `docs/substrate-now.ru.md` § 9 + § 2 (оси как параметры резонатора):
-    NE (state.chem[2]) controls aperture. **Higher NE = sharper attention
-    = narrower cone** (Yerkes-Dodson arousal → focal field). Lower NE =
-    relaxed / scanning / wide field.
-
-    Mapping: `aperture = max - (max - min) × clamp(chem[2], 0, 1)`.
-    chem[2]=0 → max_aperture (diffuse); chem[2]=1 → min_aperture (sharp).
-
-    Returns radians. UI maps к visual cone width.
+    chem[2] = 0 → `max_aperture` (diffuse); chem[2] = 1 → `min_aperture` (sharp).
     """
     ne = float(max(0.0, min(1.0, state.chem[2])))
     return float(min_aperture + (max_aperture - min_aperture) * (1.0 - ne))
 
 
 # ── Biological time — the substrate's living heart + breath ─────────────────
-# Expressed rhythm modulated by chem (a living heart, not a fixed clock). These
-# are EXPRESSED rates (Hz / per-minute) — the SDE/body integration stays at the
-# regular tick (gotcha: tick ≠ heartbeat); the avatar beats/breathes at these.
+# Expressed rates only — the avatar beats and breathes at them; they do not drive the integration.
 _HR_BPM_BASE, _HR_BPM_SPAN = 56.0, 56.0          # ~56 calm … ~112 aroused
 _BREATH_PM_BASE, _BREATH_PM_SPAN = 7.0, 11.0     # ~7 calm/deep … ~18 aroused
 
 
 def bio_rhythm(state: StateVector) -> dict:
-    """Heart + breath rate — biological time, modulated by arousal (NE).
+    """Heart and breath rate from arousal: drive = NE minus a small GABA brake, clamped to [0, 1].
 
-    Aroused (high NE) → faster heart + breath; calm → slower (recovery / GABA
-    damps the rate a touch). «drive» ∈ [0,1] = arousal minus a recovery brake.
-    Returns BPM + per-minute breath + the Hz the avatar animates at. Pure
-    projection — no new axis, no integration change (tick ≠ heartbeat).
+    Returns BPM, breaths per minute, their Hz for the avatar, and the drive. A projection only.
     """
     ne = float(state.chem[2])        # aperture / arousal
     gaba = float(state.chem[4])      # damping / recovery

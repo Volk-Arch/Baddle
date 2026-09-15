@@ -1,8 +1,7 @@
-"""ВЗГЛЯД СВЕРХУ — ЧТО ВПЕРЕДИ, ЧТО В УМЕ, И КУДА ОТ ЭТОГО ТЯНЕТ ФОВЕЮ.
+"""Взгляд сверху: что впереди, что в уме, и куда от этого тянет фовею.
 
-⊙ Перенесено из `api/runtime_sensors` как есть. Орган держит одно — СНИМОК ОЖИДАНИЯ (`_expect_snap`),
-который выкладывает медленный путь конвейера; всё остальное он читает у места и у вещи и
-отдаёт наружу одной тягой (x, y, сила), которую прикладывает `saccade.bias_field`.
+Орган держит только снимок ожидания (`_expect_snap`), который выкладывает медленный путь конвейера; остальное
+читает у места и вещи и отдаёт одной тягой (x, y, сила) для `saccade.bias_field`.
 """
 from __future__ import annotations
 
@@ -17,16 +16,15 @@ class Gaze:
         self._expect_snap = None
 
     def _expectation(self) -> dict:
-        """ЧТО ВПЕРЕДИ И ЧТО В УМЕ — для быстрого пути: снимок, который медленный путь конвейера выкладывает после
-        каждого узнавания (`_expect_snap`, `FreeRun`), а без конвейера — прямо из ядра: писать его одновременно
-        некому. ⊗ Быстрый путь не ходит по ядру, пока его пишет медленный."""
+        """Что впереди и что в уме — для быстрого пути: снимок медленного пути (`_expect_snap`), а без конвейера —
+        прямо из ядра (писать его одновременно некому). Быстрый путь не читает ядро, пока его пишет медленный."""
         snap = self._expect_snap
         return snap if snap is not None else self._expect_now()
 
     def _expect_now(self) -> dict:
         """{ahead: `what_is_ahead`, want: раскладка ожидаемого места (им целит глаз), held: вещи и места, которые
         держит ядро, с весом удержания (им целит мысль)} — одно чтение ядра на миг, под замком ядра: его пишут миг
-        мысли, узнавание и речь из своих потоков (09-15)."""
+        мысли, узнавание и речь из своих потоков."""
         with self.rt._core:
             try:
                 ahead = self.what_is_ahead(steps=1)
@@ -41,33 +39,24 @@ class Gaze:
             return {"ahead": ahead, "want": want, "held": held}
 
     def _gaze_bias(self, arr, ex: "dict | None" = None) -> "tuple | None":
-        """ТЯГА ВЗГЛЯДА СВЕРХУ — (x, y долей кадра, сила) или None; прикладывает её `saccade.bias_field`.
-        Целит МЕСТО (`_ahead_gaze`: ожидаемая раскладка против нынешней), нет его — МЫСЛЬ (`_held_gaze`: держимая
-        вещь с живым файлом). Заметность умножается сверху, и громкая неожиданность берёт своё. Зовут двое: поток,
-        выбирающий взгляд миг за мигом (`Stream._select_gaze`), и скан застывшего кадра (`feed_visual_field`).
-        ⊗ 09-14: ожидание ВЕЩИ по слову (`_spatial.where(слово)`) снято — слова ожидания не писал никто с сноса
-          `vision_concepts` (08-31), а карта актов ключевалась ямой, не словом; сама карта актов ушла с ним."""
+        """Тяга взгляда сверху — (x, y долей кадра, сила) или None; прикладывает её `saccade.bias_field`.
+        Целит место (`_ahead_gaze`: ожидаемая раскладка против нынешней), нет его — мысль (`_held_gaze`: держимая
+        вещь с живым файлом). Заметность умножается сверху, и громкая неожиданность берёт своё. Источник тяги
+        пишется в `_gaze_hold["pull"]`."""
         ex = ex if ex is not None else self._expectation()
-        bias = self._ahead_gaze(arr, ex)         # nothing named to look for → let the PLACE aim the eye
+        bias = self._ahead_gaze(arr, ex)         # the place aims the eye…
         pull = "ahead" if bias is not None else None
         if bias is None:
-            bias = self._held_gaze(arr, ex)      # …or let the THOUGHT aim it: a held thing with a known act
+            bias = self._held_gaze(arr, ex)      # …or the thought: a held thing whose object file is alive
             pull = "held" if bias is not None else None
-        # ⊗ 09-15: третьим источником стояла кора («куда глаз привык смотреть при этой мысли», 40) — за
-        #   весь прогон записи она не целила НИ РАЗУ, и ушла вместе со вторым полем.
-        self.rt._gaze_hold["pull"] = pull        # ⊙ 09-16: руль идёт за взглядом, который тянет ожидание места
+        self.rt._gaze_hold["pull"] = pull        # руль идёт за взглядом, который тянет ожидание места
         return bias
 
     def _held_gaze(self, frame, ex: "dict | None" = None) -> "tuple | None":
-        """МЫШЛЕНИЕ ЦЕЛИТ ГЛАЗ (Игорь 09-09, шестерёнка обратно): вещь, которую сейчас ДЕРЖИТ общее ядро
-        («что в голове» — окно веры, по весу удержания), тянет фовею туда, где её ОБЪЕКТНЫЙ ФАЙЛ стои́т
-        СЕЙЧАС (направление, перевезённое ходом мира, `ThingField.where`) — и только пока файл жив
-        (мир на его месте объяснён больше половины, `trace`): сменилась сцена — файл стёрт, тянуть
-        некуда. Ни одного нового канала и ни одного числа: узлы вещей уже в окне (`publish_thing`),
-        направление и жизнь файла — у этажа вещи. Сила тяги — вес удержания; заметность умножается
-        сверху, и громкая неожиданность берёт своё.
-        ⊗ Первая редакция тянула к АКТУ карты (`_spatial.where`) — где вещь видели когда-то: на новой
-          карточке взгляд шёл к месту прошлой буквы (голос прибытия 64 → 52%, мерено 09-09)."""
+        """Мысль целит глаз: вещь, которую держит общее ядро, тянет фовею туда, где её объектный файл стоит сейчас
+        (`ThingField.where`, перевезённое ходом мира), — пока файл жив (мир на его месте объяснён больше половины,
+        `trace`). Сила тяги — вес удержания. Не к месту, где вещь видели когда-то: на новой сцене взгляд ушёл бы
+        к прошлой вещи."""
         t = self.rt.thing._things
         if t is None or t.where.shape[0] == 0:
             return None
@@ -90,26 +79,15 @@ class Gaze:
         return None
 
     def _ahead_gaze(self, frame, ex: "dict | None" = None) -> "tuple | None":
-        """Let the place the road is about to become AIM THE EYE — the top half of the loop.
+        """Let the place the road is about to become aim the eye.
 
-        The object path already had this: expect a named thing, ask the map where such things sit,
-        pull the fovea there. A place cannot use that — a view has no position, it IS the whole
-        field. But the layout is RETINOTOPIC, so the predicted view says where the structure that
-        makes it that place should appear: compare what is expected against what is here, cell by
-        cell, and the biggest expected change is where to look.
-
-        This closes the loop the landmark work needs — expect → look → bind → predict better. Until
-        it was closed the gaze was chosen bottom-up on every pass, so nothing could firm up with
-        repetition and a landmark had no way to select itself (probed: object similarity at the same
-        place went 0.827 → 0.814 over four laps, drifting rather than settling).
-
-        Returns `(x, y, strength)` for `saccade(bias=…)`, or None when there is nothing to expect.
-        Salience still multiplies through, so a loud surprise keeps the right of way."""
+        A view has no position, but its layout is retinotopic: compare the expected layout against the current one
+        cell by cell in the periphery, and look where the change is biggest. Returns `(x, y, strength)` in frame
+        fractions, or None when there is nothing to expect."""
         import numpy as _np
         ex = ex if ex is not None else self._expectation()
         conf = float(ex["ahead"].get("confidence") or 0.0)
-        # …the layouts exist only once a place has been seen — an eye that has not looked yet has
-        # nothing to aim at, which is an answer, not an error
+        # no layout before a place has been seen: nothing to aim at is an answer, not an error
         want = ex["want"]
         if want is None or conf <= 0.0:
             return None
@@ -121,9 +99,8 @@ class Gaze:
             g = nr * SPOKES * ORIENTS                    # периферия глаза: кольцо × спица × ориентация
             if here.size < g or want.size < g:
                 return None
-            # ⊙ РАЗНИЦА ЖИВЁТ В КЛЕТКЕ, А КЛЕТКА ЕСТЬ НАПРАВЛЕНИЕ. Прежде она искалась в номере
-            # ячейки равномерной сетки и переводилась в долю кадра делением; теперь у клетки есть
-            # СВОЙ угол, и `_grid` переводит его в пиксели тем же телом, каким смотрит глаз.
+            # разница живёт в клетке, а клетка есть направление: `_grid` переводит её угол в пиксели той же
+            # сеткой, какой смотрит глаз
             a = _np.abs(here[:g]).reshape(nr, SPOKES, ORIENTS).mean(2)
             b = _np.abs(want[:g]).reshape(nr, SPOKES, ORIENTS).mean(2)
             d = _np.abs(b - a)
@@ -140,12 +117,8 @@ class Gaze:
             return None
 
     def what_is_ahead(self, steps: int = 1) -> dict:
-        """ЧТО ВПЕРЕДИ — ЧИТАЕТСЯ ОБЩИМ ЯДРОМ: от узла нынешнего места один направленный шаг по `W_asym` к
-        сильнейшему узлу места (та же мера ребра, что у вещь → слово), и так `steps` раз; уверенность —
-        сила ребра. Наружу: место (яма) и уверенность. ⊗ 09-16: `span` (= `extent` ямы места, которого у мест
-        никто не пишет) и `members` сняты — читателя не было.
-        ⊗ Прежде здесь ходил граф перегонов со счётчиками — второй орган последовательности рядом с
-          ядром, у которого «что за чем» есть примитив. Перегон и есть место между событиями."""
+        """Что впереди — читается общим ядром: от узла нынешнего места `steps` направленных шагов по `W_asym` к
+        сильнейшему узлу места; уверенность — произведение сил рёбер (каждая ≤ 1). Наружу: место (яма) и уверенность."""
         _empty = {"stretch": None, "view": None, "confidence": 0.0}
         bc = self.rt.substrate.belief_core
         place = self.rt.place
@@ -157,7 +130,7 @@ class Gaze:
             xf = bc._nodes.get(key)
             if xf is None:
                 return dict(_empty)
-            # ⊙ 09-15: то же чтение «что за чем», что у слов, — с делением хаба и усталостью (`step_from`)
+            # то же чтение «что за чем», что у слов (`step_from`: деление хаба, усталость узла)
             k, sc = bc.step_from(xf, key, lambda kk: kk.startswith("место:"), adapt=False)
             if k is None:
                 return dict(_empty)

@@ -1,10 +1,7 @@
-"""Wave replay — hippocampal pattern reactivation at night.
+"""Wave replay — hippocampal pattern reactivation at night (sharp-wave-ripple analogue).
 
-Sample random phase_memory snapshots, force state.body to recorded phases,
-run the body ring forward N ticks без external input; Hebbian plasticity on
-the phase coupling K strengthens recurring patterns (sharp-wave-ripple analogue).
-
-Triggered by the REM cycle (`process/rem_cycle`). Replay is body-only.
+Random body snapshots from phase_memory are forced onto state.body and run forward without input;
+Hebbian plasticity on the phase coupling K strengthens recurring patterns. Called by `process/rem_cycle`.
 """
 
 from __future__ import annotations
@@ -37,24 +34,13 @@ def replay(
     plasticity: float = 1.0,
     phase_dim: int | None = None,
 ) -> dict:
-    """Replay random phase_memory snapshots — Hebbian strengthening.
+    """Replay random body snapshots, strengthening K by Hebbian plasticity.
 
-    `phase_dim` — the length of the observer's own signature (body ⊕ timewaves): only THOSE snapshots
-    are the body's past and get replayed. ⊗ 09-16: without it the pick ran over the whole store, and a
-    sentence's 256 word-code phases or an audio trace were forced onto breath · heart as «the body then».
+    `phase_dim` — length of the observer's own signature (body ⊕ timewaves): only snapshots of that shape
+    are the body's past; others (word codes, audio traces) are never forced onto the body.
+    `plasticity` ∈ [0, 1] (ACh against its rest) scales the Hebbian lr — the same learning gate as by day.
 
-    Per replay:
-      1. Random snapshot sampled от phase_memory (of the body's own signature shape)
-      2. state.body forced к snapshot.phases[:n_body]
-      3. replay_ticks of phase_dynamics.step (no external drive, sigma=0
-         — deterministic re-experience)
-      4. Hebbian update K on body phases each tick
-
-    `plasticity` ∈ [0, 1] (ACh against its resting level) scales the effective Hebbian lr — the same
-    learning gate the day uses; a night at low plasticity consolidates weakly.
-
-    Returns {"replays": int, "snapshot_ts": list[float], "ticks_per": int,
-    "effective_lr": float}.
+    Returns {"replays": int, "snapshot_ts": list[float], "ticks_per": int, "effective_lr": float}.
     """
     if rng is None:
         rng = np.random.default_rng()
@@ -89,10 +75,8 @@ def replay(
         state.body = (snap.phases[:n_body] % (2 * np.pi)).astype(float).copy()
 
         for _ in range(replay_ticks):
-            # Advance phase substrate (no noise — biological replay is
-            # deterministic re-experience, не stochastic exploration)
+            # no noise: replay is deterministic re-experience, not exploration
             state.body = phase_dynamics.step(state.body, dt=0.05, sigma=0.0, rng=rng)
-            # Hebbian on phase K — strengthens coupling pattern (lr gated by plasticity).
             phase_dynamics.hebbian_update(state.body, lr=effective_lr)
             np.clip(phase_dynamics.K, -1.0, 1.0, out=phase_dynamics.K)
             np.fill_diagonal(phase_dynamics.K, 0.0)

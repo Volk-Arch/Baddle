@@ -1,22 +1,8 @@
-"""Sound memory — one place, one flow: the substrate hears, remembers, recognises.
+"""Sound memory: the substrate hears, remembers, recognises.
 
-A heard sound is a hippocampal EPISODE — a cochlear trace bound to «how I felt
-when I heard it», recalled and recognised by its envelope-weighted resemblance.
-
-Why an audio-specific organ and not one shared field: a shared workspace carries audio, body
-rhythm and time at once, so a specific sound drowns in its global coherence (a trained sound and
-a novel one read the same; measured in scripts/sound_memory_probe.py). Discrete, felt-bound sound
-episodes are hippocampal — `phase_memory`.
-
-THE FLOW — read top to bottom:
-
-  hear(waveform, streaming):
-     segment    (streaming) VAD accretes one sound event  → a ~100 ms frame isn't a memory
-     remember   store the cochlear trace + felt binding   → a hippocampal episode
-     recognise  resemble a past sound? → «familiar» + re-awaken its felt (conditioning)
-
-ONE metric (`adapters.phase_cochlear.sound_resemblance`), ONE store (`phase_memory`
-audio snaps), ONE scan (`_resembling`). `Runtime.feed_audio` is a thin delegate here.
+A heard sound is a hippocampal episode in `phase_memory` — a cochlear trace bound to how it felt — recognised by
+`adapters.phase_cochlear.sound_resemblance`. Its own store, not a shared field: in a field that also carries body
+rhythm and time a specific sound drowns in the global coherence. Flow: segment (streaming VAD) → recognise → store.
 """
 from __future__ import annotations
 
@@ -28,22 +14,20 @@ from core.phase_memory import adaptive_resonance_threshold
 from core.primitives import Lived
 from utils.swallow import swallowed
 
-# Honest perceptual calibrations — the measured resemblance gap is wide and stable:
-# an identical sound scores ≈1.0, a similar timbre ≈0.5–0.7, an unrelated one <0.4.
+# Resemblance scale: an identical sound ≈1.0, a similar timbre ≈0.5–0.7, an unrelated one <0.4.
 FAMILIAR_SIM = 0.5   # resembles a stored sound → recognised (surface + condition)
 IDENTITY_SIM = 0.9   # near-identical repeat → reinforce that memory, don't duplicate
 
 # Streaming voice-activity segmentation.
 _BG_WINDOW = 64      # frames of recent background energy (~6 s at ~10 Hz)
 _BG_WARMUP = 16      # learn the quiet background before segmenting
-# ⊙ 09-15: конец звука и его наименьшая длина — ВРЕМЕНЕМ, а не счётом кусков: кусок микрофона и кусок радио разной
-#   длины, и «три тихих куска подряд» значило у них разное. Пауза между фразами и слог.
+# Конец звука и его наименьшая длина — временем, а не счётом кусков: куски микрофона и радио разной длины.
 _OFFSET_QUIET_S = 0.3   # тишина внутри звука дольше этого — звук кончился
 _MIN_EVENT_S = 0.2      # звучание короче — щелчок, а не память
 
 
 class SoundMemory:
-    """All of sound memory, behind one `hear`. See the module docstring for the flow."""
+    """All of sound memory behind one `hear`."""
 
     def __init__(self, runtime) -> None:
         self.rt = runtime
@@ -56,12 +40,9 @@ class SoundMemory:
 
     # ── the one entry: the substrate hears a sound ───────────────────────
     def hear(self, waveform, streaming: bool = False, react: bool = True) -> tuple:
-        """Remember a heard sound — directly for a clip, or once-segmented for the live mic stream. → (the SOUND
-        EVENT that completed — the clip, or the segment on its offset — or None; whether it was stored as a new
-        episode). The ear hears the event's words (`Ear._hear_words`).
-
-        `react=False` (baddle's OWN voice) — don't remember it as an external episode
-        and don't read its speaker identity. «это я»."""
+        """Remember a heard sound — a clip directly, or the live mic stream once segmented. → (the completed sound
+        event — the clip, or the segment on its offset — or None; whether it was stored as a new episode). The ear
+        hears the event's words (`Ear._hear_words`). `react=False` — baddle's own voice: no episode, no speaker."""
         wf = np.asarray(waveform, dtype=float)
         if not react:
             return None, False                # my own voice — no episode
@@ -76,7 +57,7 @@ class SoundMemory:
         """Stream VAD: accrete frames while a sound sounds, return the whole event on
         its offset (sustained silence), else None. The onset bar is substrate-relative
         — a sound is a robust outlier over the recent background (mostly silence); a
-        brief gap mid-sound is tolerated (offset hysteresis — in TIME, `_OFFSET_QUIET_S`)."""
+        brief gap mid-sound is tolerated (offset hysteresis in time, `_OFFSET_QUIET_S`)."""
         energy = float(np.sqrt(np.mean(wf ** 2))) if wf.size else 0.0
         self._bg.add(energy)
         if not self._bg.lived:
@@ -105,7 +86,7 @@ class SoundMemory:
         sig = sound_signature(self.rt._cochlear_adapter, wf)
         if sig is None:                           # silent — no memory
             return False
-        # ⊙ 09-15: гиппокамп и химию пишут и миг мысли, и узнавание — сессия уха держит замок ядра
+        # гиппокамп и химию пишут и миг мысли, и узнавание — сессия уха держит замок ядра
         with self.rt._core:
             # Whose voice? — a whole heard event also feeds the speaker-identity channel
             # (gated to voiced speech inside; a whistle/noise is just a sound episode).
@@ -126,10 +107,8 @@ class SoundMemory:
             return True
 
     def _recognise(self, snap, sim: float) -> None:
-        """Surface «familiar» + re-awaken the remembered felt valence — Pavlovian:
-        a sound heard in a good moment lifts the mood when heard again, one from a
-        bad moment colours it (fed to the felt-sense like mood_recovery, no magic
-        push, scaled by recognition strength)."""
+        """Surface «familiar» and re-awaken the remembered felt valence (Pavlovian): a sound from a good moment lifts
+        the mood when heard again, one from a bad moment colours it; scaled by recognition strength."""
         ctx = snap.context or {}
         self.rt._emit_event("heard_familiar_sound", {
             "similarity": round(sim, 3),
@@ -162,9 +141,7 @@ class SoundMemory:
             ts=float(rt.loop.ts), merge=False,
             context={
                 "source": "audio", "kind": "heard",
-                # A human label so the heard sound surfaces in the memory timeline
-                # (which keys on `text`) coloured by how it felt — sounds become
-                # visible memories, not just an internal trace.
+                # human label: the memory timeline keys on `text`, so the sound shows there, coloured by how it felt
                 "text": _heard_label(valence),
                 "chem": chem, "valence": valence, "state_phases": state_phases,
                 **io,

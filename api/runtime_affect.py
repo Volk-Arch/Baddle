@@ -1,13 +1,7 @@
-"""Felt/affect organ — the substrate's felt MOMENT and its re-evocation
-(AffectMixin, extracted verbatim from the Runtime god-object).
+"""Felt/affect mixin of `Runtime`: the substrate's felt moment and its re-evocation.
 
-- `_state_phase_signature` / `_felt_context` — the felt moment as a phase
-  address / snapshot stamp («как/когда я это пережил»).
-- `_evoked_affect` — emotion RE-EVOKED by resonance with felt-bound memories
-  (divisive normalization; «прожитое» arc, f2e45f6).
-
-Composed back via `class Runtime(AffectMixin, ...)`. Only self.* + in-method
-imports — no module-level deps.
+- `_state_phase_signature` / `_felt_context` — the felt moment as a phase address / snapshot stamp.
+- `_evoked_affect` — emotion re-evoked by resonance with felt-bound memories (divisive normalization).
 """
 from __future__ import annotations
 
@@ -29,23 +23,17 @@ def affect_phase(chem: np.ndarray, aux: np.ndarray) -> np.ndarray:
 
 class AffectMixin:
     def _state_phase_signature(self) -> "np.ndarray":
-        """The substrate's felt MOMENT as PHASES — body rhythm ⊕ affect, so
-        state-resonance recall uses native `phase_proximity` («what surfaced when
-        I felt like NOW»). body[0..2] are oscillator phases; the felt-sense
-        (aux = valence/agency/burnout) plus arousal (chem[2]) are the slow affect,
-        each mapped to [0,2π]. 7-d — the WHOLE felt-sense is now part of the recall
-        address, so «when I felt like this» includes how depleted / in-control I
-        felt, not just valence. Same space store↔query (both call this)."""
+        """The felt moment as 7 phases for state-resonance recall (`phase_proximity`): body[0..2] oscillator
+        phases ⊕ the slow affect (`affect_phase`: valence, arousal, agency, burnout mapped to [0, 2π]).
+        Store and query both call this, so they share one space."""
         st = self.loop.state
         body = np.asarray(st.body, dtype=float)[:3]
         return np.concatenate([body, affect_phase(st.chem, st.aux)]) % (2 * np.pi)
 
     def _felt_context(self) -> dict:
-        """The substrate's felt MOMENT as snapshot context — chem + valence +
-        state_phases («как/когда я это пережил»). Bound to a phase_memory snap so
-        recall can tell a LIVED/felt trace from decontextualised info. ONE stamp,
-        shared by every reading (process.chat.read_into_field) — chat and book alike —
-        both mark the moment identically. Empty dict on failure (snap still stores)."""
+        """The felt moment as snapshot context — chem + valence + state_phases — bound to a phase_memory snap so
+        recall can tell a lived trace from decontextualised info. One stamp for every reading, chat and book alike
+        (`process.chat.read_into_field`). Empty dict on failure (the snap still stores)."""
         try:
             st = self.loop.state
             return {
@@ -57,16 +45,10 @@ class AffectMixin:
             return {}
 
     def _evoked_affect(self, text_phases: "np.ndarray") -> "tuple[float, float]":
-        """Emotion RE-EVOKED by resonance (limbic association) — NOT computed. The
-        content resonates (circular_similarity) with the substrate's felt-bound
-        memories and re-awakens THEIR stored affect: «огонь, крик» resonant with a
-        lived fear re-fires the fear; «стол, ваза» resonant with nothing charged →
-        flat. Resonance-weighted, kept to substrate-relative outliers
-        (adaptive_resonance_threshold). Returns (valence, intensity) — (0, 0) when
-        nothing charged resonates (cold / neutral → honestly flat). Pure wave, no LLM.
-
-        Bootstrap-honest: the substrate feels content only through what it has LIVED;
-        a substrate with no charged memories stays flat (can't feel what it never felt)."""
+        """Emotion re-evoked by resonance (limbic association), not computed: the content resonates
+        (`circular_similarity`) with felt-bound memories and re-awakens their stored affect. Returns
+        (valence, intensity ∈ [0, 1]); (0, 0) when nothing charged resonates — the substrate feels content only
+        through what it has lived. Pure wave, no LLM."""
         import numpy as _np
         from core.phase_memory import circular_similarity
         mem = self.substrate.phase_memory
@@ -88,17 +70,9 @@ class AffectMixin:
             return 0.0, 0.0
         s = _np.asarray(sims)
         v = _np.asarray(vals)
-        # CONTRAST against the background resonance: a memory contributes in
-        # proportion to how much it stands out above the mean hum (center-surround /
-        # lateral inhibition). Soft, not a hard mean+kσ cutoff — that catches a strong
-        # match but drops a milder one; graded excess catches both, while a neutral
-        # fragment (closest to the mundane bulk → valence ~0) stays flat. Substrate-
-        # relative, works from few memories up.
-        # Divisive normalization (canonical neural computation): each memory's pull =
-        # its excess over the background hum, normalized by the total. A charged
-        # fragment re-fires the resonant charge; a neutral one (closest to the mundane
-        # bulk → valence ~0) stays ~flat (a faint spurious match leaks weakly, but at
-        # low intensity = «barely felt»). Substrate-relative, works from few memories up.
+        # Divisive normalization against the background hum (lateral inhibition): each memory pulls by its excess
+        # over the mean resonance, normalized by the total. Graded, not a mean+kσ cutoff — a milder match still
+        # counts, while a neutral fragment (nearest the mundane bulk, valence ~0) stays flat.
         excess = _np.maximum(0.0, s - float(s.mean()))
         tot = float(excess.sum())
         if tot <= 0:

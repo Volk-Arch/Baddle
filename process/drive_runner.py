@@ -1,18 +1,9 @@
 """Drive loops — the live world, a record, a stereo camera; one substrate, one input (two eyes).
 
-FreeRun (the LIVE shape) — CARLA runs in its OWN process (process/carla_host): physics steps in sync mode,
-the body's two eyes land in a shared-memory ring, the last motor command is held between decisions
-(zero-order hold). TWO substrate threads sample it — magno/parvo parallel, like a brain: the thin sampler
-is the body and the wheel (its senses on every world frame, never waits for recognition; it holds the substrate's
-clock — the world's time goes to the belief field, `Runtime.live`); the parvo worker runs the
-whole perception — the world step, the gaze, one fixation — on ONE paired frame, takes the next fresh pair as
-soon as it is done (no pace of its own, 09-11) and publishes the held state the wheel steers by. Viewer FPS, the steering rate and the recognition rate are all DECOUPLED
-(Igor's principle: «FPS зрителя ≠ частота решений») — frames wait for nobody, motor latency is real. The JUDGE'S
-world waits (`world_kw["waits"]`, 09-11, Igor: «иначе получается меряют разное»): the next tick is rendered after the
-eye took the last frame, the body felt it and recognition took the last moment — every frame is seen, a world step
-is one frame, and what the substrate lives does not depend on how fast the computer is.
-ReplayRun — a record as the source (the same pair, captured earlier). StereoCamRun — the physical pair.
-⊗ DriveRun (lockstep over an in-process MetaDrive world) is gone with MetaDrive (09-10, Igor).
+FreeRun — CARLA in its own process (`process/carla_host`) behind the shared ring (`process/drive_host`); the
+body's sampler, the parvo worker and recognition run in parallel threads, so the viewer's FPS, the steering rate
+and the recognition rate are decoupled; the judge's world waits for the eye (`world_kw["waits"]`).
+ReplayRun — a record as the source. StereoCamRun — the physical pair.
 """
 from __future__ import annotations
 
@@ -31,13 +22,11 @@ _POV_JPEG_Q = 72
 # ── the POV JPEG path, shared by the record and the camera runners ──────────
 
 def _pov_jpeg(rt, frame) -> "bytes | None":
-    """A POV frame as JPEG with ONLY the fovea focus ring — the field's waves (isochrones,
-    trajectory, mover ghosts, blocked veil) moved to the «как понимает» isometric panel (Igor
-    2026-07-05), so the picture shows just what the eye SEES plus WHERE it looks. Display-side only."""
+    """A POV frame as JPEG with the fovea ring (`drive_host._draw_pov`); display only, None on failure."""
     if frame is None:
         return None
     try:
-        from process.drive_host import _draw_pov          # ⊙ один художник на оба процесса (09-16: был написан дважды)
+        from process.drive_host import _draw_pov          # один художник на оба процесса
         vs = rt._video_stream
         fov = vs._last_fovea if vs is not None else None
         f = (float(fov["cx"]), float(fov["cy"]), float(fov["r"])) if fov else (0.0, 0.0, 0.0)
@@ -47,14 +36,13 @@ def _pov_jpeg(rt, frame) -> "bytes | None":
 
 
 def _ema(prev: "float | None", x: float, a: float = 0.1) -> float:
-    """Сглаженная стоимость тика — одна форма на все прогоны (09-16: семь копий `prev·0.9 + x·0.1`)."""
+    """Сглаженная стоимость тика: `prev·(1−a) + x·a`, первый замер — как есть."""
     return float(x) if prev is None else float(prev) * (1.0 - a) + float(x) * a
 
 
 def _pov_sidecar(run) -> None:
-    """POV encoder SIDECAR thread: the overlay+JPEG cost 10ms typ/44ms p95 — inline in a drive loop
-    it skipped beats whenever someone watched. Paces itself while the frame.jpg route shows interest;
-    the route serves ready bytes (no PIL in the request path)."""
+    """POV encoder sidecar thread: encodes fresh frames off the drive loop while the frame.jpg route has asked
+    within 2 s; the route serves ready bytes, no PIL in the request path."""
     last_seq = -1
     while not run.stop_event.is_set():
         if (time.time() - run._jpeg_wanted) < 2.0 and run._frame_seq != last_seq:
@@ -69,8 +57,8 @@ def _pov_sidecar(run) -> None:
 
 
 class _RunBase:
-    """The readout surface both runners share — /state, frame.jpg, the sidecar contract."""
-    _sidecar_dt = 0.10          # ~10fps encode while watched — the loop lives elsewhere (free-run)
+    """The readout surface the runners share — /state, frame.jpg, the sidecar contract."""
+    _sidecar_dt = 0.10          # ~10 fps encode while watched
     ring = None                 # кольцо кадров хоста — есть только у живого прогона (FreeRun)
 
     def _init_readout(self, rt) -> None:
@@ -81,18 +69,16 @@ class _RunBase:
         self.frames = 0
         self.sim_time = 0.0
         self.proc_ema: "float | None" = None       # smoothed per-tick processing cost (s), all ticks
-        self.proc_thick_ema: "float | None" = None  # smoothed per-THICK-tick cost (s)
-        self.last_frame = None                    # latest POV (np.uint8 HxWx3) — PNG-encoded on request
-        self._last_jpeg: "bytes | None" = None     # POV pre-encoded by the SIDECAR for the frame.jpg route
+        self.proc_thick_ema: "float | None" = None  # smoothed per-thick-tick cost (s)
+        self.last_frame = None                    # latest POV (np.uint8 HxWx3)
+        self._last_jpeg: "bytes | None" = None     # POV pre-encoded by the sidecar for the frame.jpg route
         self._jpeg_wanted = 0.0                    # wall-ts the route last asked for a frame (gate the encode)
         self._frame_seq = 0                        # loop bumps it; the sidecar encodes only fresh frames
         self.motor = {"steer": 0.0, "throttle": 0.0}
-        # ⊙ ПАРА — СВОЙСТВО ВХОДА, А НЕ ИСТОЧНИКА, поэтому лежит на общей поверхности чтения:
-        #   спрашивать «есть ли пара» надо одинаково у камеры, симулятора и записи. None — глаз
-        #   ещё не смотрел (толстого тика не было), и это НЕ «нет пары».
+        # пара — свойство входа, одно для всех источников; None — глаз ещё не смотрел (не «нет пары»)
         self.paired: "bool | None" = None
         self.error: "str | None" = None
-        self.error_tb: "str | None" = None         # ⊙окно: …and WHERE — frames, not a message; читает `source_pair_probe`
+        self.error_tb: "str | None" = None         # ⊙окно: трейсбек причины; читает `source_pair_probe`
 
     @property
     def running(self) -> bool:
@@ -101,7 +87,7 @@ class _RunBase:
     def jpeg_frame(self) -> "bytes | None":
         return _pov_jpeg(self.rt, self.last_frame)
 
-    # ── one law for the three loops (09-16: was written three times, with the EMA spelled seven times) ──
+    # ── one law for the three loops ──
     def _tick_done(self, frame, sim_dt: "float | None", proc: float, thick: "bool | None" = None, a: float = 0.1) -> None:
         """A decision tick is over: publish the frame, count it, advance world time (`sim_dt`; None — set by the caller),
         smooth the cost (`proc`, s) into `proc_ema`, and into `proc_thick_ema` when the tick was thick (None — not this
@@ -116,7 +102,7 @@ class _RunBase:
             self.proc_thick_ema = _ema(self.proc_thick_ema, proc, a)
 
     def _fail(self, e: BaseException, where: str = "") -> None:
-        """The loop died — the cause goes OUT (`/state`), with its frames for the probes; never to a log only."""
+        """The loop died: the cause goes to `/state` (`error`), its traceback to `error_tb` for the probes."""
         import traceback as _tb
         self.error = f"{where}{type(e).__name__}: {e}"
         self.error_tb = _tb.format_exc()   # ⊙окно: читает `source_pair_probe`
@@ -143,23 +129,22 @@ class _RunBase:
             "proc_thick_ms": round((self.proc_thick_ema or 0.0) * 1000, 1),
             "motor": {"steer": round(self.motor["steer"], 3), "throttle": round(self.motor["throttle"], 3)},
             "paired": self.paired,
-            # ⊙ ТЕМП ЕСТЬ СВОЙСТВО ПРОГОНА, а не симулятора: у записи и камеры он такой же вопрос
-            #   («сколько решений в секунду»), и считается из того же сглаженного времени тика.
+            # решений в секунду — из сглаженного времени тика, одинаково у всех источников
             "wall_hz": round(1.0 / self.proc_ema, 2) if self.proc_ema else 0.0,
         }
-        return out          # ⊗ 09-16: `fovea` here had no reader — it is baked into the JPEG on both paths
+        return out
 
 
 class FreeRun(_RunBase):
-    """The live drive session: CARLA free-runs in process/carla_host (sync mode, the body's two eyes into a
-    shared ring, ZOH motor). TWO substrate threads sample it — magno/parvo as parallel paths, like a brain:
-    the SAMPLER feels every fresh world frame (the body's senses + the wheel; it never waits for recognition) and
-    hands the world's time to the belief field (`Runtime.live`, 09-15: one clock for thought, body and eye),
-    the PARVO WORKER runs the whole perception — the world step, the gaze, one fixation, on ONE paired
-    frame — takes the next fresh pair as soon as it is done, and publishes held state (field, tracker,
-    windows) the thin ticks steer by. stop() lowers
-    the ctrl flag; the host also dies on its own if our heartbeat goes stale (orphan protection). The judge's
-    world waits for the eye instead of free-running (`world_kw["waits"]`, 09-11)."""
+    """The live drive session: CARLA free-runs in `process/carla_host` (sync mode, two eyes into the shared ring,
+    zero-order-hold motor). Substrate threads run in parallel, magno/parvo like a brain:
+    - the sampler (`_loop`) feels every fresh world frame, steers, and passes the world's time to the belief
+      field (`Runtime.live`) — one clock for thought, body and eye; it never waits for recognition;
+    - the parvo worker (`_parvo_loop`) runs the whole perception on one paired frame, takes the next fresh pair
+      as soon as it is done, and publishes the held state the wheel steers by;
+    - recognition (`_slow_loop`) takes the freshest moment the parvo offers.
+    stop() ends the loops and the ring's stop flag stops the host, which also dies on a stale heartbeat. With
+    `world_kw["waits"]` the judge's world renders the next tick only after the eye took the last frame."""
 
     def __init__(self, rt, duration_s: "float | None" = None,
                  world_kw: "dict | None" = None, fps: float = 20.0,
@@ -170,7 +155,7 @@ class FreeRun(_RunBase):
         self.parvo_hz = 0.0
         self._thin_gap_max = 0.0            # decaying max of thin-to-thin gaps — the decoupling proof
         self._parvo_thread: "threading.Thread | None" = None
-        # ⊙ КОНВЕЙЕР (09-11): быстрый путь кладёт миг в ящик, поток узнавания берёт самый свежий
+        # конвейер: быстрый путь кладёт миг в ящик, поток узнавания берёт самый свежий
         self._slow_thread: "threading.Thread | None" = None
         self._mailbox = threading.Lock()                 # ящик на один миг — не замок органа
         self._moment = None
@@ -178,8 +163,8 @@ class FreeRun(_RunBase):
         self.slow_hz = 0.0
         self.skipped = 0                                 # мигов, которые узнавание не застало
         self.recognised = 0                              # мигов, которые узнавание прошло
-        # ⊙ МИР СУДЬИ ЖДЁТ (09-11): кадр рендерится, когда глаз взял прошлый; тело прочувствует кадр прежде, чем
-        #   глаз на нём шагнёт, — номер последнего прочувствованного кадра держит тонкий путь
+        # мир судьи ждёт: кадр рендерится, когда глаз взял прошлый; тело прочувствует кадр прежде, чем глаз на нём
+        #   шагнёт, — номер последнего прочувствованного кадра держит тонкий путь (`_thin_seq`)
         self.waits = bool((world_kw or {}).get("waits"))
         self._thin_seq = -1
         # ── shared ring + the world process ──
@@ -193,25 +178,20 @@ class FreeRun(_RunBase):
         name = f"baddle_drive_{secrets.token_hex(4)}"
         self.shm = shared_memory.SharedMemory(name=name, create=True, size=layout.total_bytes)
         self.ring = DriveRing(self.shm, w=w, h=h)
-        # ⊙ КАДР ЖИВОГО МИРА — КАМЕРА ТЕЛА (09-10): `SHARP_CAM` (1024 при 90°) в кадре записи 16:9. ⊗ Прежде
-        #   живой мир отдавал глазу 256×144 («разрешение безразлично» — довод тракта Ψ): фовея 1.44° была в
-        #   4 пикселя, пара различала глубину лишь до ~30 м, и ход тела читался 0.42…0.62 истины (на камере
-        #   тела — 0.81…0.96, `lived_judge_probe` Ⓓ).
+        # кадр живого мира — камера тела: `SHARP_CAM` (1024 при 90°) в кадре 16:9; на малом кадре фовея
+        #   занимает считанные пиксели, и пара теряет дальность
         cfg = {"w": w, "h": h, "fps": float(fps), "waits": self.waits}
         for k in ("spawn", "carla_port"):
             if world_kw and world_kw.get(k) is not None:
                 cfg[k] = world_kw[k]
-        # subprocess, NOT multiprocessing: a spawn child re-imports the parent's __main__ (the whole Flask
-        # server). CARLA UE5 0.10 lives on its OWN interpreter (.venv-carla10, py3.12 — the carla wheel's
-        # ABI); the host module speaks the same ring contract (process/drive_host). ⊗ The numpy/MetaDrive
-        # host is gone (09-10).
+        # subprocess, not multiprocessing: a spawn child re-imports the parent's __main__ (the whole Flask
+        # server); CARLA UE5 0.10 needs its own interpreter (.venv-carla10, py3.12 — the carla wheel's ABI)
         root = Path(__file__).resolve().parent.parent
         pyexe = root / ".venv-carla10" / "Scripts" / "python.exe"
         if not pyexe.exists():
             raise RuntimeError("the live world needs .venv-carla10 (py3.12 + the carla wheel)")
-        # UE at Low quality is CPU-BOUND (sync tick + sensor encode); our torch conv defaults to EVERY core
-        # and the parvo tick starved the engine's tick loop — client timeouts, the world died (Igor watched
-        # it in Task Manager, 2026-07-09). While a CARLA session lives, the math yields cores.
+        # UE at Low quality is CPU-bound (sync tick + sensor encode); torch on every core starves the engine's
+        # tick loop (client timeouts), so torch keeps two threads while a CARLA session lives
         try:
             import torch
             self._torch_threads_prev = torch.get_num_threads()
@@ -225,24 +205,17 @@ class FreeRun(_RunBase):
     def start(self) -> None:
         self.thread = threading.Thread(target=self._loop, name="baddle-freerun", daemon=True)
         self.thread.start()
-        # ⊙ ПЕРЦЕПЦИЯ ПРИНАДЛЕЖИТ ПАРВО-ПОТОКУ, ПОКА ОН ЖИВ. Тонкий тик — взгляд и руль; скан с
-        #   ПАРОЙ идёт здесь. Мерено 09-02 на живой CARLA: тонкий тик сканировал МОНО-кадр (23 скана
-        #   без правого против 12 с парой), и два потока ходили по одним органам разом —
-        #   `dictionary changed size during iteration`, парво умирал, а руль ехал дальше на
-        #   удержанном. Флаг есть состояние ПРОГОНА (есть ли второй поток), а не ручка органа.
+        # перцепция принадлежит парво-потоку, пока он жив: тонкий тик — взгляд и руль, скан с парой — у парво,
+        #   иначе два потока ходят по одним органам разом. Флаг — состояние прогона, а не ручка органа.
         self.rt._parvo_owns_scan = True
-        # ⊙⊙ КОНВЕЙЕР (09-11, Игорь: «быстрое зрение берёт следующее, как только обработает, медленное берёт самое
-        #   свежее быстрое, когда тоже отработает своё; медленным должно быть только узнавание»). Парво — глаз, шаг
-        #   мира, взгляд, вещь по непрерывности; поток узнавания — место, что это, ядро, эпизоды. Мерено до стройки
-        #   (живой Ⓓ 09-11, миг целиком в парво): узнавание дорожало с памятью, и шаг мира вырос 0.10 → 0.20 с за
-        #   семь минут, путь тела 0.89 → 0.66.
+        # конвейер: парво — глаз, шаг мира, взгляд, вещь по непрерывности; поток узнавания — место, что это, ядро,
+        #   эпизоды. Узнавание дорожает с памятью и не должно задерживать шаг мира.
         self.rt._stream().recognise = self._offer
         self._slow_thread = threading.Thread(target=self._slow_loop, name="baddle-recognise", daemon=True)
         self._slow_thread.start()
         self._parvo_thread = threading.Thread(target=self._parvo_loop, name="baddle-parvo", daemon=True)
         self._parvo_thread.start()
-        # no POV sidecar here: the HOST paints the waves and encodes at the world's fps — the
-        # frame.jpg route serves ready bytes straight from the ring (viewer at ~30fps, zero server PIL)
+        # no POV sidecar here: the host encodes the frame, and the frame.jpg route serves ready bytes from the ring
 
     def stop(self, join_timeout: float = 3.0) -> None:
         self.stop_event.set()
@@ -253,11 +226,9 @@ class FreeRun(_RunBase):
             self._shutdown_world()
 
     def _fresh(self, prev_seq: int, prev_sim: "float | None") -> "tuple | None":
-        """A FRESH frame from the ring, or None when the world has not published one yet → (slot, sim_t, dt):
-        dt is SIM time between the frames actually consumed — the world's own clock, jitter included (that is the
-        honesty); nothing elapsed before the first frame (0). ⊗ 09-15: dt was clamped between a quarter of the thin
-        cadence and a «host stall» of 0.72 s — in sync mode sim time moves only by the world's ticks, and a clamp on
-        the world's own time is a number laid over the world."""
+        """A fresh frame from the ring → (slot, sim_t, dt), or None when the world has not published one yet.
+        dt is sim time between the frames actually consumed, jitter included and unclamped (in sync mode it moves
+        only by the world's ticks); 0 before the first frame."""
         from process.drive_host import S_SIM_TIME
         slot = self.ring.latest()
         if slot is None or slot["seq"] == prev_seq:
@@ -267,7 +238,7 @@ class FreeRun(_RunBase):
         return slot, sim_t, (sim_t - prev_sim) if prev_sim is not None else 0.0
 
     def _await_world(self) -> bool:
-        """Both loops park here until the host publishes (numpy import ~1s). False → don't run."""
+        """Both loops park here until the host publishes; False → don't run."""
         t0 = time.time()
         while not self.ring.ready():
             if self.stop_event.is_set():
@@ -275,8 +246,7 @@ class FreeRun(_RunBase):
             if self.proc.poll() is not None:
                 self.error = "world process died on start"
                 return False
-            # ⊙ 60 с, а не 20: хост платит на старте мир, машину и камеры, и под нагрузкой (второй
-            #   прогон рядом) 20 с не хватало — «мир не поднялся» читалось как вердикт об органе (09-02).
+            # 60 с: на старте хост поднимает мир, машину и камеры, под нагрузкой это долго
             if time.time() - t0 > 60.0:
                 self.error = "world process not ready in 60s"
                 return False
@@ -316,18 +286,13 @@ class FreeRun(_RunBase):
                 hits_head, crashed, crash_speed, crash_kinds = self.ring.hits_since(hits_head)
                 trace = self.rt.feed_video_frame(
                     slot["retina"],
-                    depth_law=self.ring.depth_law(slot["meta"]),   # ⊙ тело и поза глаза — из меты КАДРА
+                    depth_law=self.ring.depth_law(slot["meta"]),   # тело и поза глаза — из меты кадра
                     crashed=crashed, crash_speed=crash_speed, crash_kinds=crash_kinds,
-                    offroad=bool(slot["meta"][S_OFFROAD]),         # ⊙ полотно под колёсами — уровень, который хост чувствует IMU
+                    offroad=bool(slot["meta"][S_OFFROAD]),         # полотно под колёсами — хост чувствует его IMU
                     dt=dt)
                 self._thin_seq = int(slot["seq"])          # тело прочувствовало этот кадр
                 m = trace["motor"]                          # тонкий ход всегда несёт команду (`_motor_emit`)
                 steer, throttle = float(m["steer"]), float(m["throttle"])
-                # ⊗⊗⊗⊗ ЗАДНИЙ ХОД КОЛЬЦЕВОГО ПУТИ СНЕСЁН ТЕМ ЖЕ ЗАМЕРОМ, ЧТО И ВНУТРИПРОЦЕССНЫЙ:
-                # вход по `_last_field.block == "geometry"`, а поля нет с 08-25 — ветвь не
-                # исполнялась ни разу, и внутри неё жил второй дефект (импорт несуществующего
-                # `R_MIN_U`, то есть `ImportError` ровно в тот миг, когда задний ход понадобится).
-                # Мёртвый код не просто лежит — он ПРЯЧЕТ в себе следующий дефект.
                 self.ring.write_motor(steer, throttle)   # ZOH — world holds it until the next
                 self.motor = {"steer": steer, "throttle": throttle}
                 _vs = self.rt._video_stream
@@ -337,9 +302,7 @@ class FreeRun(_RunBase):
                 self._tick_done(slot["retina"], None, time.perf_counter() - t_tick)
                 self.sim_time = sim_t
                 self.world_fps = float(self.ring.header[H_FPS_EMA])
-                # ⊙ ЧАСЫ СУБСТРАТА — ВРЕМЯ МИРА (09-15): тело прочувствовало кадр, поле веры проходит прожитое миром время
-                #   (`Runtime.live`) — у мысли, тела и глаза одни часы. ⊗ Прежде тонкий шёл своим темпом 0.06 с (кадр мира
-                #   в 50 мс чувствовался не всякий), а мысль — тактом стенки рядом.
+                # часы субстрата — время мира: поле веры проходит прожитое миром время, у мысли, тела и глаза одни часы
                 self.rt.live(dt)
         except Exception as e:                     # surface in /state — a dead loop must be visible
             self._fail(e)
@@ -374,50 +337,30 @@ class FreeRun(_RunBase):
                 prev_sim = sim_t; prev_seq = slot["seq"]
                 frame = slot["retina"]
                 frame_right = None
-                law = self.ring.depth_law(slot["meta"])       # ⊙ тело и поза глаза — из меты КАДРА
+                law = self.ring.depth_law(slot["meta"])       # тело и поза глаза — из меты кадра
                 pair = self.ring.latest_right()   # a self-consistent stereo pair (same pose)
-                # ⊙ в мире судьи пара — ЭТОГО тика: хост пишет её сразу за кадром, и глаз её дожидается
+                # в мире судьи пара — этого тика: хост пишет её сразу за кадром, и глаз её дожидается
                 while (self.waits and not self.stop_event.is_set()
                        and (pair is None or pair["seq"] < slot["seq"])):
                     time.sleep(0.001)
                     pair = self.ring.latest_right()
                 if pair is not None:
                     frame, frame_right = pair["left"], pair["right"]
-                    law["t"] = float(pair["sim_time"])   # ⊙ время мира — у пары, которую сравнит глаз
+                    law["t"] = float(pair["sim_time"])   # время мира — у пары, которую сравнит глаз
                 if self.waits:
-                    # ⊙ МИР СУДЬИ ЖДЁТ (09-11): глаз берёт кадр, когда тело его прочувствовало (одни часы) и узнавание
-                    #   взяло прошлый миг (ни один не пропущен), — тогда мир рендерит следующий, пока глаз смотрит этот
+                    # мир судьи ждёт: глаз берёт кадр, когда тело его прочувствовало и узнавание взяло прошлый миг
+                    #   (ни один не пропущен); мир рендерит следующий, пока глаз смотрит этот
                     while not self.stop_event.is_set() and (self._thin_seq < slot["seq"] or self._moment is not None):
                         time.sleep(0.001)
                     self.ring.mark_taken(slot["seq"])
-                # ⊗⊗⊗⊗ ЗДЕСЬ ТОЛСТЫЙ ТИК ПАДАЛ НА ПЕРВОМ ЖЕ КАДРЕ, И ПАДАЛ МОЛЧА С 08-25.
-                # `depth` снят из сигнатуры 08-18 («дарёной дальности в тракте нет»), `nav` — 08-25
-                # (`674be854`, тем же коммитом, который переписал ЭТУ строку и оставил в ней оба).
-                # Связывание не проходило ⇒ `TypeError` на первой итерации ⇒ поток восприятия умирал,
-                # исключение уходило в `self.error`, а руль продолжал ехать на УСТАРЕВШЕМ held-состоянии.
-                # ⊙ Мерено связыванием с живым классом, а не чтением: `inspect.signature(...).bind`.
-                # ⚠ Это НЕ мёртвый провод (провод был на месте) и не пойман ни одним гейтом: у
-                # `wiring` нет вопроса «свяжется ли вызов с сигнатурой», а `except Exception` съедал
-                # ответ. Прибор заведён: `scripts/bind_probe.py`.
                 _ptr = self.rt.feed_video_frame(
                     frame, frame_right=frame_right,
                     depth_law=law,
                     dt=dt, parvo=True)
                 if isinstance(_ptr, dict) and _ptr.get("paired") is not None:
-                    self.paired = bool(_ptr["paired"])       # ⊙ пара — свойство ВХОДА, читается здесь
-                # ⊗⊗ ЗДЕСЬ СТОЯЛ `skip_recall=True`, И ОН БЫЛ МЁРТВЫМ АРГУМЕНТОМ НА ВСЕХ ТРЁХ
-                # ЕЗДОВЫХ ВЫЗОВАХ. Читался он как «во время езды отзыв выключен», то есть как
-                # утверждение о ВОСПРИЯТИИ; на деле его гейты стоя́т НИЖЕ двух ранних возвратов
-                # (`if parvo: return` ⊕ `if not ui: return`) и достижимы только при `ui=True`,
-                # чего ни один ездовой путь не передаёт. А гейтят они два ВИДА — `memory_thumbs`
-                # (PNG ⊕ реконструкция на кадр) и `scene_recall` (мозаика скана), — у которых в
-                # самом коде написано «a UI view, not perception».
-                # ⇒ ИМЯ ОПЕРЕЖАЛО МЕХАНИЗМ: выключателя восприятия здесь не было никогда, был
-                # флажок ЗРИТЕЛЯ, и живёт он там, где зритель есть — в браузерном маршруте.
+                    self.paired = bool(_ptr["paired"])       # пара — свойство входа, читается здесь
                 self.proc_thick_ema = _ema(self.proc_thick_ema, time.perf_counter() - t_tick, 0.2)
-                # ⊙ ТЕМПА У ПАРВО НЕТ (09-11, Игорь: «быстрое берёт следующее, как только обработает»): миг стоит
-                #   столько, сколько стоит, и следующая свежая пара берётся сразу; руль наверху не ждёт никогда.
-                #   ⊗ Прежде парво ждал 0.18 с между мигами — при миге ~0.1 с это держало бы его на 5.5 Гц.
+                # темпа у парво нет: миг стоит столько, сколько стоит, следующая свежая пара берётся сразу
                 if prev_t is not None:
                     self.parvo_hz = 1.0 / max(t_tick - prev_t, 1e-6)
                 prev_t = t_tick
@@ -428,9 +371,9 @@ class FreeRun(_RunBase):
 
     # ── the RECOGNITION worker — the slow half of the conveyor ──
     def _offer(self, m: dict) -> None:
-        """МИГ БЫСТРОГО ПУТИ → УЗНАВАНИЮ: берётся самый свежий, пропущенные не ждут. Событие мира и разрыв
-        пропущенного мига переходят в следующий (защёлка): место кончается событием, даже если узнавание его не
-        застало. Памятность — нет: миг памятен своим содержимым, а виды пропущенного мига узнавание не увидит."""
+        """Миг быстрого пути → узнаванию: ящик держит самый свежий. Событие мира и разрыв пропущенного мига
+        переходят в следующий (защёлка) — место кончается событием, даже если узнавание его не застало;
+        памятность не переходит: миг памятен своим содержимым."""
         with self._mailbox:
             old = self._moment
             if old is not None:
@@ -441,9 +384,9 @@ class FreeRun(_RunBase):
         self._moment_ev.set()
 
     def _slow_loop(self) -> None:
-        """УЗНАВАНИЕ — второй поток конвейера: берёт самый свежий миг, как только кончил прошлый, узнаёт его
-        (`Runtime.recognise_moment`) и выкладывает быстрому пути снимок ожидания (`_expect_snap`): по ядру, которое
-        пишет узнавание, быстрый путь не ходит."""
+        """Узнавание — второй поток конвейера: берёт самый свежий миг, как только кончил прошлый
+        (`Runtime.recognise_moment`), и выкладывает быстрому пути снимок ожидания (`_expect_snap`), чтобы тот не
+        ходил по ядру, которое пишет узнавание."""
         prev_t = None
         while not self.stop_event.is_set():
             if not self._moment_ev.wait(0.1):
@@ -512,25 +455,13 @@ class FreeRun(_RunBase):
 
 
 class ReplayRun(_RunBase):
-    """ЗАПИСЬ КАК ИСТОЧНИК — та же пара, что у симулятора, только снятая заранее.
+    """Запись как источник — та же пара, что у симулятора, снятая заранее.
 
-    ⊙⊙ ИСТОЧНИК ЕСТЬ РЕАЛИЗАЦИЯ ОДНОГО КОНТРАКТА, А НЕ ОТДЕЛЬНЫЙ ВИД ВХОДА. Вход глаза — ДВА
-    кадра; откуда они пришли (симулятор, стереокамера, запись), органу знать не нужно и не дано.
-    Поэтому здесь нет ни одного своего решения о том, ЧЕМ кормить: всё берётся у самой записи
-    (`Recording.feed_kwargs`), которая уже выбирает пару, широкий кадр и закон источника.
-
-    ⊗⊗ И ОТКАЗ ГРОМКИЙ, А НЕ ТИХИЙ. Запись без правого кадра источником НЕ ЯВЛЯЕТСЯ: у глаза без
-    пары умирают ровно два чтения — дальность (`nan`) и сведение (ноль), — а личность, слот,
-    заметность и цвет продолжают работать, то есть моно НЕ ВЫГЛЯДИТ сломанным. Молча принять такую
-    запись значило бы отдать наружу тихо покалеченный тракт. Поэтому — исключение при старте.
-
-    ⊙⊙ ОДИН ПУТЬ ЗАПИСИ — ТОТ, КОТОРЫМ ЕЁ СУДЯТ (09-13, `scripts/lived_record_probe`): каждый кадр идёт так же, как у
-    судьи записи — каналы и часы записи ложатся в тело (`Recording.drive`), кадр идёт шагом мира парво
-    (`parvo=True`, перцепция у парво: `_parvo_owns_scan`), шаг — шаг САМОЙ записи (`Recording.dt`: 0.05 с у записи
-    живого мира, 0.2 с у `carla_full`), и время мира кадра — в законе кадра. ⊗ Прежде «по записи» шло тонким ходом
-    при 0.18 с на любой записи и без тела — зритель смотрел не то, что мерит судья.
-    ⚠ У ЗАПИСИ НЕТ РУЛЯ: парво возвращается до `_motor_emit`, и показание `motor` стоит на нуле — записи команду
-    не отдать, её ход уже прожит захватом.
+    Чем кормить глаз, решает запись (`Recording.feed_kwargs`: пара, широкий кадр, закон источника). Запись без
+    правого кадра отказывается громко при старте: без пары умирают только дальность и сведение, и моно не
+    выглядит сломанным. Кадр идёт так же, как у судьи записи (`scripts/lived_record_probe`): каналы записи — в
+    тело (`Recording.drive`), кадр — шагом мира парво (`parvo=True`), шаг — `Recording.dt`. Руля у записи нет:
+    парво возвращается до `_motor_emit`, и `motor` стоит на нуле.
     """
 
     def __init__(self, rt, name: "str | None" = None, loop: bool = True, n: "int | None" = None):
@@ -559,21 +490,21 @@ class ReplayRun(_RunBase):
                     self.i = 0
                 t0 = time.perf_counter()
                 i = self.i
-                fk = rec.feed_kwargs(i)              # ⊙ ВЫБОР «ЧЕМ КОРМИТЬ» ПРИНАДЛЕЖИТ ЗАПИСИ
+                fk = rec.feed_kwargs(i)              # чем кормить, решает запись
                 vs = self.rt._video_stream            # тело рождается первым кадром — каналы записи со второго
                 if vs is not None:
                     rec.drive(vs.body, i)
                 frame = rec.frame(i)
                 tr = self.rt.feed_video_frame(frame, frame_right=fk["frame_right"], depth_law=fk["law"],
                                               frame_wide=fk["frame_wide"], dt=rec.dt, parvo=True)
-                self.rt.live(rec.dt)                  # ⊙ часы — время записи: поле веры проходит прожитое миром время (09-15)
+                self.rt.live(rec.dt)                  # часы — время записи
                 self.paired = bool(tr["paired"])
                 self.i += 1
                 proc = time.perf_counter() - t0
                 self._tick_done(frame, rec.dt, proc)       # uint8 как снят — показ кодирует его сбоку
                 self.proc_thick_ema = self.proc_ema   # на записи всякий тик — миг парво
                 self.stop_event.wait(max(0.0, rec.dt - proc))   # темп — шаг записи, стенкой
-        except Exception as e:                              # ⊙ причина уходит НАРУЖУ, а не в лог
+        except Exception as e:                              # причина уходит в /state, а не в лог
             self._fail(e)
         finally:
             self.rt._parvo_owns_scan = False
@@ -586,19 +517,11 @@ class ReplayRun(_RunBase):
 
 
 class StereoCamRun(_RunBase):
-    """ЖИВАЯ СТЕРЕОПАРА — третий источник того же одного входа.
+    """Живая стереопара — третий источник того же входа. Пару открывает сервер, не браузер: одна сборка
+    и одна правда о том, какая половина кадра — левый глаз.
 
-    ⊙⊙ ПАРУ ОТКРЫВАЕТ СЕРВЕР, А НЕ БРАУЗЕР, и это не вкусовое: симулятор и запись УЖЕ отдают её
-    отсюда, а глаз сводит её сам. Браузерный путь (два `getUserMedia`) завёл бы вторую сборку
-    одного и того же — и вторую правду о том, какая половина кадра есть левый глаз.
-
-    ⊙ ГЕОМЕТРИЯ ВЫВЕДЕНА ИЗ КАЛИБРОВКИ, А НЕ НАЗНАЧЕНА. Поле зрения считается из фокуса:
-    `2·atan(w / 2f)` по родному размеру половины пары; база берётся как `|T|`. Врать константой
-    здесь нельзя — от поля зависит перевод пикселя в угол, то есть ВСЯ дальность.
-    ⚠ Без калибровки геометрии НЕТ, и придумывать её нечем: тогда отказ, а не умолчание.
-
-    ⊗ ОТКАЗ ГРОМКИЙ ПО ТОЙ ЖЕ ПРИЧИНЕ, ЧТО У ЗАПИСИ: нет камеры, нет пары, нет калибровки —
-    источником это не является, и молча отдать наружу одноглазый тракт нельзя.
+    Геометрия — из калибровки камеры (`cam.law`: поле зрения `2·atan(w / 2f)`, база `|T|`); от поля зависит
+    перевод пикселя в угол, то есть вся дальность. Нет камеры, пары или калибровки — громкий отказ, не умолчание.
     """
 
     def __init__(self, rt, index: "int | None" = None, width: int = 2560, height: int = 720):
@@ -636,22 +559,20 @@ class StereoCamRun(_RunBase):
             swallowed()
 
     def _loop(self) -> None:
-        """Темп — кадры самой камеры (`cam.read` ждёт следующую пару); время мира — время их прихода (09-15). ⊗ Цикл спал
-        до 0.18 с «темпа камеры» — число поверх источника, у которого свой темп есть."""
+        """Темп — кадры самой камеры (`cam.read` ждёт следующую пару); время мира — время их прихода."""
         try:
             t_prev = None
             while not self.stop_event.is_set():
                 left, right = self.cam.read()
                 t_now = time.time()
                 if left is None or right is None:
-                    # ⊙ ПОТЕРЯННЫЙ КАДР СЧИТАЕТСЯ, А НЕ ЗАМАЛЧИВАЕТСЯ: одноглазым тик не идёт,
-                    #   потому что вход есть ПАРА, — но и падать из-за одного пропуска незачем.
+                    # потерянный кадр считается: одноглазым тик не идёт, но и падать из-за пропуска незачем
                     self.dropped += 1
                     continue
                 dt = (t_now - t_prev) if t_prev is not None else 0.0
                 t_prev = t_now
                 tr = self.rt.feed_video_frame(left, frame_right=right, depth_law=self.law, dt=dt)
-                self.rt.live(dt)                  # ⊙ часы — время кадров камеры
+                self.rt.live(dt)                  # часы — время кадров камеры
                 m = tr.get("motor") or {}
                 if m:
                     self.motor = {"steer": float(m["steer"]), "throttle": float(m["throttle"])}

@@ -80,8 +80,6 @@ def _memory(rt: "Runtime") -> dict:
     return {"memory": out}
 
 
-# ⊗ 09-15: `prediction_loop` (голубое пятно, последний залп, удивление входа) и `recent_events` (события волны) в снимке
-#   не читал никто — ни UI, ни проба.
 DOMAINS: list[Callable[["Runtime"], dict]] = [
     _kinematic, _named, _bio, _posteriors, _field, _clock, _life, _memory,
 ]
@@ -89,7 +87,7 @@ DOMAINS: list[Callable[["Runtime"], dict]] = [
 
 def snapshot(rt: "Runtime") -> dict[str, Any]:
     out: dict[str, Any] = {}
-    with rt._core:                          # ядро пишут миг мысли, узнавание и речь из своих потоков (09-15)
+    with rt._core:                          # ядро пишут миг мысли, узнавание и речь из своих потоков
         for fn in DOMAINS:
             try:
                 out.update(fn(rt))

@@ -1,23 +1,8 @@
-"""CochlearPhaseAdapter — gammatone ERB filter bank → per-channel phase + envelope.
+"""Cochlea — a gammatone bank on the ERB scale → per-channel phase ⊕ envelope (Hilbert).
 
-The adapter keeps the COCHLEAR identity: 24 bandpass filters spaced on the ERB
-scale (the same rate the inner ear uses), each one yielding its own instantaneous
-phase + envelope via the Hilbert transform. The output is a 24-dim phase vector
-whose channels mean «which frequency band just heard energy, and at what phase»,
-not «average centroid» — global spectral averages made «дом» and «кот» almost
-indistinguishable (similar duration + similar formant span → similar averages),
-too coarse for phoneme-level discrimination.
-
-- Real cochleas don't average — each hair cell rides its own channel, and the
-  brain's phoneme detector reads the per-channel pattern over time.
-- One cochlea, two inputs: the microphone and the substrate's own mouth (piper
-  reading a text, `process/hearing`) go through the SAME adapter → 24 phases.
-  The substrate doesn't distinguish.
-
-API: `encode(audio)` returns (n_channels,)
-real phase array ∈ [0, 2π). Plus `encode_complex(audio)` returns the same
-in complex form (envelope · e^iφ) so callers can do envelope-weighted
-similarity (a quiet channel shouldn't dominate distance).
+Per band, not a global spectral average: averages make words of similar length and formant span («дом», «кот»)
+almost identical. The microphone and the substrate's own mouth (`process/hearing`) go through the same adapter.
+`encode` → (n_channels,) phases ∈ [0, 2π); `encode_complex` → envelope·e^iφ for envelope-weighted similarity.
 """
 
 from __future__ import annotations
@@ -27,7 +12,7 @@ from typing import Optional
 import numpy as np
 from scipy.signal import hilbert
 
-PHONEMIC_DIM = 24        # каналов улитки = ширина фонемного слота коры: ухо, рот-внутри и свой мотор входят одним слотом
+PHONEMIC_DIM = 24        # каналов улитки; улитка одна на ухо и рот
 
 
 def _erb_centre_freqs(low_hz: float, high_hz: float, n: int) -> np.ndarray:
@@ -64,15 +49,8 @@ def _gammatone_impulse(cf: float, sr: int, duration: float = 0.04) -> np.ndarray
 
 
 class CochlearPhaseAdapter:
-    """24-channel ERB gammatone bank → instantaneous phase per channel.
-
-    Build the filter bank once at construction (kernels are static for a given
-    sample rate); encode() is then a direct convolution (`np.convolve`) + Hilbert
-    per channel, ~few ms for word-length audio.
-
-    Output convention: (n_channels,) phases ∈ [0, 2π), envelope-weighted
-    circular mean per channel. Silent / empty input → zeros.
-    """
+    """ERB gammatone bank; kernels are built once per sample rate, encoding is a convolution ⊕ Hilbert per channel.
+    Silent or empty input → zeros."""
 
     def __init__(
         self,
@@ -97,13 +75,8 @@ class CochlearPhaseAdapter:
         return out
 
     def encode_complex(self, audio: Optional[np.ndarray]) -> np.ndarray:
-        """Returns (n_channels,) complex — envelope · e^iφ per channel.
-
-        Magnitude = how strongly the band fired during the sample (mean envelope);
-        phase = where its energy peaked in cycle terms (envelope-weighted circular
-        mean of the instantaneous phase). Quiet channels have near-zero magnitude
-        so similarity metrics built on this naturally discount them.
-        """
+        """(n_channels,) complex — envelope·e^iφ per channel: magnitude = mean envelope, phase = envelope-weighted
+        circular mean of the instantaneous phase. Quiet channels come out near zero and so weigh little."""
         if audio is None or len(audio) == 0:
             return np.zeros(self.n_channels, dtype=np.complex128)
         x = np.asarray(audio, dtype=np.float64)
@@ -115,8 +88,6 @@ class CochlearPhaseAdapter:
             analytic = hilbert(channels[i])
             envelope = np.abs(analytic)
             phase = np.angle(analytic)
-            # Energy-weighted circular sum → vector whose angle is the dominant
-            # phase, magnitude is the channel's overall presence.
             z = np.sum(envelope * np.exp(1j * phase))
             n = len(envelope)
             if n > 0:
@@ -125,36 +96,14 @@ class CochlearPhaseAdapter:
         return out
 
     def encode(self, audio: Optional[np.ndarray]) -> np.ndarray:
-        """Returns (n_channels,) phases ∈ [0, 2π).
-
-        Maps per-channel envelope ENERGY (not Hilbert circular-mean phase) to
-        phase via log-envelope + per-signal z-score + tanh. Equivalent to
-        log-mel-style features (the standard speech-processing reduction
-        that mirrors real cochlear log compression) normalised across the
-        bank так каждый сигнал использует full [0, 2π) range — quiet bands
-        sit near 0, loud bands near 2π, regardless of overall signal volume.
-
-        Why not Hilbert mean phase: on short signals (~300 ms) low-freq
-        channels integrate too few carrier cycles for a meaningful circular
-        mean — they saturate near π regardless of input. A field wants
-        DISCRIMINATING phases, not the instantaneous phase of the analytic
-        signal. encode_complex() retains the analytic form for callers that
-        want envelope-weighted similarity metrics (measurement, retrieval).
-
-        Why log + z-score: real cochlear hair-cell output is logarithmic in
-        intensity (a vowel peak vs near-silence spans ~4 orders of magnitude;
-        linear normalisation crushes everything into extremes). z-scoring on
-        the log scale then puts the channel ranking (which bands are loud
-        RELATIVE к the signal's typical loudness) into a bounded form ready
-        to map к phase via tanh.
-        """
+        """(n_channels,) phases ∈ [0, 2π) from band energy: log envelope → z-score within the signal → tanh → phase,
+        so quiet bands sit near 0 and loud ones near 2π whatever the volume. Not the Hilbert mean phase: on ~300 ms
+        signals the low channels see too few cycles and saturate near π."""
         c = self.encode_complex(audio)
         if not np.any(np.abs(c) > 1e-9):
             return np.zeros(self.n_channels)
         env = np.abs(c)
-        # Logarithmic compression — log1p so silent channels go к 0 cleanly.
-        # Scale by 1000 brings typical envelope range (~1e-4 .. ~1) into a
-        # ~7-decade log span before z-score, similar to human cochlear nucleus.
+        # log compression, as in hair cells: ×1000 spreads the envelope range ~1e-4…1 before the z-score; log1p keeps 0 at 0
         log_env = np.log1p(env * 1000.0)
         mu = float(log_env.mean())
         sigma = float(log_env.std())
@@ -170,17 +119,8 @@ class CochlearPhaseAdapter:
         audio: Optional[np.ndarray],
         n_frames: int = 5,
     ) -> np.ndarray:
-        """Time-resolved cochlear pattern: split audio into `n_frames` equal
-        segments and stack each frame's 24-dim complex vector into one flat
-        (n_frames * n_channels,) array.
-
-        WARNING: equal-N-frames mis-aligns words of different durations (a 3-phoneme
-        word and a 10-phoneme word both get 5 frames so their phonemes don't
-        line up). Use only when signals have similar length. Prefer
-        encode_complex_frames(hop_ms=…) for natural-length frame sequences;
-        time alignment then comes from a downstream model (the substrate's
-        multi-scale ensemble carries it through natural frequencies).
-        """
+        """`encode_complex` of `n_frames` equal slices, flat (n_frames · n_channels,). Equal slices align only signals of
+        similar length; natural-length sequences — `encode_complex_frames`."""
         if audio is None or len(audio) == 0:
             return np.zeros(n_frames * self.n_channels, dtype=np.complex128)
         x = np.asarray(audio, dtype=np.float64).reshape(-1)
@@ -200,31 +140,21 @@ class CochlearPhaseAdapter:
         audio: Optional[np.ndarray],
         hop_ms: float = 10.0,
     ) -> np.ndarray:
-        """Per-frame cochlear analysis at a FIXED rate (default 100 Hz / 10 ms hop).
-
-        Filter the full audio through the gammatone bank once (so each channel
-        has its full Hilbert envelope + phase), then sample at frame centres:
-        per channel at each frame the value is envelope-weighted circular mean
-        of phase, complex, over the [-hop/2, +hop/2] window around the centre.
-
-        Returns (n_frames, n_channels) complex. Short audio → few frames,
-        long audio → many — a natural-length sequence the ear aligns by DTW
-        (`process/hearing`), no forced equal-N alignment.
-        """
+        """Frames at a fixed rate (`hop_ms`) → (n_frames, n_channels) complex: the signal is filtered once, each frame is
+        the mean envelope · e^(envelope-weighted mean phase) over ±hop/2. The length follows the audio; the ear aligns
+        sequences by DTW (`process/hearing`)."""
         if audio is None or len(audio) == 0:
             return np.zeros((0, self.n_channels), dtype=np.complex128)
         x = np.asarray(audio, dtype=np.float64).reshape(-1)
         n = len(x)
         hop = max(int(self.sr * hop_ms / 1000.0), 1)
         n_frames = max((n + hop - 1) // hop, 1)
-        # Filter full audio once per channel + take Hilbert → analytic.
         out = np.zeros((n_frames, self.n_channels), dtype=np.complex128)
         for i, ir in enumerate(self._impulses):
             filtered = np.convolve(x, ir, mode="same")
             analytic = hilbert(filtered)
             envelope = np.abs(analytic)
             phase = np.angle(analytic)
-            # Frame-window each channel: centre at frame * hop, window ± hop/2.
             for f in range(n_frames):
                 lo = max(f * hop - hop // 2, 0)
                 hi = min(f * hop + hop // 2, n)
@@ -241,20 +171,9 @@ class CochlearPhaseAdapter:
 
 
 def cochlear_proximity(a: np.ndarray, b: np.ndarray) -> float:
-    """Envelope-weighted resemblance between two `encode_complex` cochlear vectors.
-
-    Both are (n_channels,) complex (envelope · e^iφ). Returns the substrate's own
-    `phase_proximity` over the per-channel phases, weighted by the SUMMED envelopes
-    so a band that was loud in EITHER signal carries the comparison and quiet bands
-    don't dilute it — the same envelope-weighted resonance the market path uses.
-    ∈ [−1, 1]; 1 = same spectral fingerprint, ≤0 = unrelated.
-
-    This is the audio path's recall metric — NOT phase_memory's `circular_similarity`
-    on `encode()` phases, which is shift-invariant and amplitude-blind, so it can't
-    tell a whistle from a hum (both reduce to one z-scored peak). Measured in
-    scripts/sound_memory_probe.py: env-weighted ranks correctly (whistle→whistle
-    +1.0, hum +0.5, noise −0.4) where circular collapses them all to ~0.9.
-    """
+    """Resemblance of two `encode_complex` vectors ∈ [−1, 1]: `phase_proximity` of the channel phases weighted by the
+    summed envelopes, so a band loud in either signal counts and quiet bands do not dilute it. Not
+    `circular_similarity` on `encode` phases — that is amplitude-blind and cannot tell a whistle from a hum."""
     from core.phase_memory import phase_proximity
 
     a = np.asarray(a)
@@ -268,27 +187,10 @@ def cochlear_proximity(a: np.ndarray, b: np.ndarray) -> float:
 def cochlear_sequence_proximity(
     a_frames: np.ndarray, b_frames: np.ndarray, n_frames: int,
 ) -> float:
-    """Temporal resemblance between two framed cochlear signatures.
-
-    Each input is a flat (n_frames · n_channels,) complex array from
-    `encode_complex_framed` — the sound split into `n_frames` equal time slices,
-    each an envelope·e^iφ cochlear vector. Returns the per-frame ENERGY-profile
-    cosine averaged frame-by-frame: how the band ENERGIES (|·|, which bands are
-    loud in each ordered slice) evolve, NOT the per-frame phase.
-
-    Why energy, not phase: the Hilbert phase of a short frame is hypersensitive to
-    exactly where the frame boundary falls in the waveform's cycles, so the same
-    sound at a slightly different pitch gives erratic per-frame phase (measured:
-    swings 0.0↔1.0 across frame counts). The band-energy profile is phase-free and
-    stable, and it is what carries temporal evolution.
-
-    What it adds over the whole-signal metric: a rising chirp and a falling chirp
-    share the SAME average spectrum (whole-signal ≈ 1) but opposite evolution —
-    frame 0 (low bands loud) of one vs frame 0 (high bands loud) of the other is a
-    poor energy match, so the sequence proximity is low. Captures temporal order
-    («кот» vs «ток») and attack/decay shape. Coarse equal-N split aligns
-    same-duration repeats; it does NOT time-warp differently-paced words. ∈ [0, 1].
-    """
+    """Temporal resemblance ∈ [0, 1] of two `encode_complex_framed` signatures: the band-energy cosine averaged over
+    the ordered slices. Tells apart sounds with one average spectrum and opposite evolution (a rising and a falling
+    chirp, «кот» and «ток»). Energy, not phase: the phase of a short frame hangs on where its boundary falls in the
+    cycle. Equal slices do not time-warp differently paced words."""
     a = np.asarray(a_frames)
     b = np.asarray(b_frames)
     if a.shape != b.shape or a.size == 0 or n_frames <= 0:
@@ -307,19 +209,13 @@ def cochlear_sequence_proximity(
     return float(np.mean(sims)) if sims else 0.0
 
 
-# Frames in a heard sound's temporal signature — 4 equal time-slices capture how
-# the sound evolves (rising vs falling, onset order); short of phoneme time-warp.
+# Equal time slices of a heard sound's signature — enough for rising vs falling and onset order.
 SOUND_N_FRAMES = 4
 
 
 def sound_signature(adapter, waveform: np.ndarray) -> "dict | None":
-    """A heard sound's cochlear fingerprint — the ONE encoding the memory uses.
-
-    Returns `{"phases", "complex", "frames", "n_frames"}` — the production phases
-    (`encode`, «how it sounded»), the
-    whole-signal envelope·e^iφ, and the per-frame temporal signature — or None if
-    the sound is silent. Arrays are numpy; the memory serialises them for storage.
-    """
+    """A heard sound's cochlear fingerprint `{"phases", "complex", "frames", "n_frames"}` — `encode`, whole-signal
+    `encode_complex` and `encode_complex_framed` as numpy arrays (the sound memory serialises them); None if silent."""
     wf = np.asarray(waveform)
     try:
         c = adapter.encode_complex(wf)
@@ -339,12 +235,8 @@ def sound_signature(adapter, waveform: np.ndarray) -> "dict | None":
 
 
 def sound_resemblance(a: dict, b: dict) -> float:
-    """How alike two `sound_signature`s are — the ONE resemblance metric.
-
-    Temporal (per-frame energy evolution, `cochlear_sequence_proximity`) when BOTH
-    carry frames, so a sound and its time-reverse are told apart; else whole-signal
-    envelope-weighted (`cochlear_proximity`). ∈ [−1, 1]; 1 = the same sound.
-    """
+    """How alike two `sound_signature`s are, ∈ [−1, 1]: temporal (`cochlear_sequence_proximity`) when both carry
+    frames of one shape, so a sound and its time-reverse differ; else whole-signal (`cochlear_proximity`)."""
     af, bf = a["frames"], b["frames"]
     if af is not None and bf is not None:
         af, bf = np.asarray(af), np.asarray(bf)

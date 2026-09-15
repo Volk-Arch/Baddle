@@ -1,9 +1,4 @@
-"""Launcher для V2 Flask UI.
-
-Run: `python run.py` from repo root. V2 lives directly at repo root
-(moved 2026-05-15); `from api.app import app` works without sys.path
-manipulation since repo root is automatically on PYTHONPATH when
-launched от there.
+"""Launcher for the Flask UI: `python run.py` from the repo root.
 
 Часы стенки стартуют сами: пока мира с кадрами нет, субстрат живёт временем стенки (`api/daemons.start_wall_clock`);
 прогон руля, запись или камера держат часы своими кадрами.
@@ -33,9 +28,7 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
 
-    # Eagerly create runtime + start the wall clock before Flask serves.
-    # get_runtime() passes auto_load=True so previous session bundle hydrates
-    # automatically — friend-opens-2nd-time continuity.
+    # Create the runtime (it auto-loads the previous session's bundle) and start the wall clock before Flask serves.
     rt = get_runtime()
     rt.start_wall_clock()
     if args.save_interval > 0:

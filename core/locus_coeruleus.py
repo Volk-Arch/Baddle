@@ -1,36 +1,9 @@
-"""LocusCoeruleus — NE-modulated slow pacemaker layer.
+"""LocusCoeruleus — NE-driven slow pacemaker (Bouret-Sara «network reset», Yu-Dayan).
 
-Biology: when surprise (prediction error) hits, the Locus Coeruleus releases
-norepinephrine system-wide — Bouret-Sara «network reset». In Kuramoto terms,
-a slow high-amplitude wave appears that, через destructive interference,
-rips apart the fast cluster that produced the wrong prediction. The substrate
-does not «decide» to reset — the new pacemaker simply outcompetes the old
-coherence pattern.
-
-Architecture:
-  - `hub_phases` — N independent slow oscillators (~10× slower than body
-    Kuramoto ω). Asleep, they drift silently.
-  - **Amplitude IS a Hill dose-response on NE excess** (`chem[2] − 0.5`). No
-    separate `hub_amplitude` scalar — paradigm-clean: substrate's chem state IS
-    the behaviour controller. Hub ignites cooperatively (Hill n>1) когда surprise
-    spikes NE above baseline — receptor-honest, not a linear ramp + hard cutoff.
-  - Decay через existing chem mean-reversion (γ=0.125/s → ~8 s back к baseline).
-    No new decay mechanism.
-  - Forcing added к Kuramoto coupling term в `phase_dynamics.step` —
-    `amplitude · mean_k(sin(hub_k − body_i))`. Mathematically symmetric к
-    a strong external oscillator entering coupling at rate proportional to
-    NE excess.
-
-Trigger paths (the substrate's own prediction errors):
-  - Dialog RPE — the substrate predicts the reply's projection, the miss = surprise.
-  - Startle — a sharp rise of the body's discomfort load (MainLoop.tick).
-
-Hub-волна passes — substrate finds new resonance pattern bottom-up
-(cortical input still flowing). Old coherence cluster gone, new one settles.
-Closing ★ confidence-from-cycle (Igor 2026-05-27).
-
-См. chat-Волновые-Системы-и-Ошибки.txt (Igor 2026-05-28) для biology refs:
-Bouret-Sara network reset hypothesis · Yu-Dayan two-uncertainties.
+Surprise raises NE; slow hub oscillators then force the body's Kuramoto phases with amplitude = Hill(NE excess over
+baseline), and the interference breaks the fast cluster that made the wrong prediction. The amplitude has no state of
+its own: it decays with the chem mean-reversion. Fired by an out-of-ordinary input surprise (`SensorsMixin._appraise`)
+and by a sharp rise of the body's discomfort load (`MainLoop.tick`).
 """
 
 from __future__ import annotations
@@ -38,71 +11,44 @@ from __future__ import annotations
 import numpy as np
 
 
-# Biology — NE axis index in chem vector.
 NE_AXIS: int = 2
 
-# NE baseline (max-entropy chem default 0.5). Hub silent at baseline;
-# excess above this drives forcing.
+# NE baseline (the chem default): the hub is silent at or below it, the excess drives forcing.
 NE_BASELINE: float = 0.5
 
-# Display-only «hub active» cutoff — the UI shows the hub as firing when its
-# Hill amplitude exceeds this (process/state_snapshot.hub_active). NOT a
-# behavioural gate anymore: the old hard `amp < FORCING_NE_THRESHOLD → silent`
-# switch is replaced by the Hill toe (smooth cooperative onset) — see `hill`.
+# «Hub active» cutoff on the Hill amplitude; not a behavioural gate (the onset is the Hill toe).
 FORCING_NE_THRESHOLD: float = 0.05
 
-# NE→forcing dose-response — the Hill equation (cooperative ligand binding,
-# Hill 1910): the biologically literal form of a chem level driving a saturating
-# response. Replaces the old `excess*2` linear scale + the hard threshold gate
-# (two magic constants) with K,n that carry physical meaning — K = NE excess at
-# half-max forcing, n = cooperativity of the LC ignition (the Bouret-Sara network
-# reset is a switch-like cooperative burst, not a linear ramp). Both measurable.
+# NE→forcing dose-response (Hill): K = NE excess at half-max forcing, n = cooperativity — the LC burst is
+# switch-like, not a linear ramp.
 NE_FORCING_K: float = 0.25      # half-max forcing at chem[2] ≈ 0.75
 NE_FORCING_N: float = 2.5       # Hill coefficient (>1 = cooperative / sigmoidal)
 
 
 def hill(x: float, k: float, n: float) -> float:
-    """Hill equation  xⁿ / (Kⁿ + xⁿ) ∈ [0, 1] — cooperative dose→response.
-
-    A «dose» is non-negative → x is clamped к ≥0 (here NE *excess* over baseline;
-    reduced NE doesn't drive forcing). n=1 → Michaelis-Menten hyperbola, n→∞ →
-    step at K. One primitive with physical parameters (K half-saturation, n
-    cooperativity) — vs a sigmoid's parameter-free math form.
-    """
+    """Hill equation xⁿ / (Kⁿ + xⁿ) ∈ [0, 1]; x is a dose, clamped to ≥ 0. n=1 → Michaelis-Menten, n→∞ → step at K."""
     x = max(0.0, float(x))
     if x <= 0.0:
         return 0.0
     xn = x ** float(n)
     return float(xn / (float(k) ** float(n) + xn))
 
-# Hub frequency range. Body Kuramoto ω ~ N(0, 1/√(2π)) ≈ 0.4 rad/s typical
-# magnitude; hubs at 0.02-0.06 rad/s are ~10× slower (theta-vs-gamma
-# biological analogue). Wide gap prevents entrainment (body locking onto
-# hub rhythm instead of being disrupted by it).
+# Hub frequencies, rad/s — ~10× slower than the body's ω (~0.4 rad/s); the wide gap keeps the body from
+# entraining to the hubs instead of being disrupted by them.
 HUB_FREQ_LO: float = 0.02
 HUB_FREQ_HI: float = 0.06
 
-# Inter-hub Kuramoto coupling — hubs synchronize amongst themselves over
-# ~50 ticks after trigger. Without this, independent hubs with uniform
-# phases mean-field-cancel к ~0 forcing on body. K=0.5 calibrated empirically
-# so the 3-phase reset emerges natural: ignition (10-20 ticks, chaotic),
-# interference (50-100 ticks, sync emerging — forcing rises к ~0.3-0.4),
-# dissolution (after NE decays back к baseline через chem mean-reversion).
+# Inter-hub coupling (empirical): after a trigger the hubs resync among themselves — independent hubs with uniform
+# phases would cancel to ~0 forcing. The reset runs ignition (chaotic) → interference (sync, forcing rises) →
+# dissolution (NE decays).
 INTER_HUB_COUPLING: float = 0.5
 
-# Number of hub oscillators. Body has 3 phases — 8 hubs gives the hub
-# layer enough internal coherence dynamics (ignition → sync → forcing →
-# decay) for the LLM-described 3-phase reset to emerge naturally.
+# Enough hubs for their own sync dynamics (the body has 3 phases).
 DEFAULT_N_HUBS: int = 8
 
 
 class LocusCoeruleus:
-    """NE-modulated slow pacemaker.
-
-    Sleeps at chem[2] baseline. Surprise → NE up → forcing emerges in
-    Kuramoto coupling → fast cluster ripped apart. Decay via chem mean-
-    reversion (γ=0.125/s).
-    """
+    """NE-modulated slow pacemaker: silent at NE baseline, forces the body phases while NE is in excess."""
 
     def __init__(
         self,
@@ -115,17 +61,11 @@ class LocusCoeruleus:
         self.hub_freqs = self._rng.uniform(
             HUB_FREQ_LO, HUB_FREQ_HI, self.n_hubs,
         )
-        # Last trigger event — which source fired the NE bump (dialog / discomfort).
-        # Read by the state snapshot. Transient — не persisted across loads.
+        # Last trigger {source, ts, magnitude, ne_after}; transient, not persisted.
         self.last_trigger: dict | None = None
 
     def step_phases(self, dt: float) -> None:
-        """Advance hub phases by dt — slow oscillators с small inter-hub
-        Kuramoto coupling. After a trigger() randomizes phases, the
-        coupling drags them к common phase over ~20 ticks (ignition phase
-        from the 3-phase reset). Without inter-coupling, uniform phases
-        would mean-field-cancel to ~0 forcing on body.
-        """
+        """Advance the hubs by dt (s): own frequency plus inter-hub coupling, which resyncs them after a trigger."""
         diff = self.hub_phases[None, :] - self.hub_phases[:, None]
         mean_field = np.sin(diff).sum(axis=1) / self.n_hubs
         drive = self.hub_freqs + INTER_HUB_COUPLING * mean_field
@@ -134,27 +74,16 @@ class LocusCoeruleus:
         ) % (2.0 * np.pi)
 
     def amplitude(self, chem: np.ndarray) -> float:
-        """Hub amplitude = a Hill dose-response on NE excess over baseline ∈ [0,1].
-
-        chem[2] ≤ 0.5 → 0 (decreased / normal NE doesn't drive forcing — only
-        excess). Above baseline the excess drives a cooperative (Hill) rise toward
-        1, half-max at excess = NE_FORCING_K (chem[2] ≈ 0.75). Receptor-honest:
-        LC ignition is cooperative binding, not the old linear `excess*2` + cutoff.
-        """
+        """Hub amplitude ∈ [0, 1] = Hill(NE excess over baseline): 0 at or below baseline, half at chem[2] ≈ 0.75."""
         excess = float(chem[NE_AXIS]) - NE_BASELINE
         return hill(excess, NE_FORCING_K, NE_FORCING_N)
 
     def forcing(
         self, body_phases: np.ndarray, chem: np.ndarray,
     ) -> "np.ndarray | None":
-        """Hub forcing term to add к Kuramoto drive для each body phase.
+        """Forcing to add to each body phase's Kuramoto drive: amplitude · mean_k(sin(hub_k − body_i)).
 
-        Returns None when NE excess below threshold (hub silent — caller
-        skips the add). Otherwise:
-            forcing_i = amplitude · mean_k(sin(hub_k − body_i))
-
-        Sign-aware: hubs pull body phases toward hub mean; destructive
-        interference with body's own coupling emerges from the difference.
+        The hubs pull the body phases toward their own; None when there is no NE excess (the caller skips the add).
         """
         amp = self.amplitude(chem)
         if amp <= 0.0:                      # no NE excess → hub silent (Hill toe → 0)
@@ -171,19 +100,11 @@ class LocusCoeruleus:
         source: str = "unknown",
         ts: float | None = None,
     ) -> None:
-        """Surprise → bump NE up + randomize hub phases. Body phases NOT
-        touched — forcing arrives через next phase_dynamics.step.
+        """Surprise: nudge NE up by gain · error_magnitude and randomise the hub phases.
 
-        Hub phase randomization gives the «ignition» phase from the 3-phase
-        reset: hubs start chaotic, sync over ~20 ticks через inter-coupling,
-        then start forcing body. Без randomization hub phase pattern persists
-        across triggers, so successive errors hit same hub configuration —
-        less «fresh» reset. Biologically: each LC burst is a coordinated
-        firing event, не continuation of previous burst's phase.
-
-        `error_magnitude` ≥ 0 (магнитуда, не signed RPE — direction is
-        irrelevant for arousal, only size of mismatch). `source` labels
-        which channel fired (dialog / discomfort) for the state snapshot.
+        Each LC burst starts fresh, not from the previous burst's phase. Body phases are untouched — the forcing
+        arrives with the next `phase_dynamics.evolve_body_phases`. `error_magnitude` ≥ 0: only the size of the
+        mismatch matters. `source` labels the channel in `last_trigger`.
         """
         from core.state_vector import nudge
         magnitude = float(max(0.0, error_magnitude))
@@ -209,8 +130,7 @@ class LocusCoeruleus:
         instance.n_hubs = int(d["n_hubs"])
         instance.hub_phases = np.asarray(d["hub_phases"], dtype=float)
         instance.hub_freqs = np.asarray(d["hub_freqs"], dtype=float)
-        # RNG state не persisted — trigger phase randomization stochastic
-        # by design (each LC burst is fresh, не reproducible).
+        # RNG state is not persisted: each burst's phases are fresh by design.
         instance._rng = np.random.default_rng()
         instance.last_trigger = None
         return instance

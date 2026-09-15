@@ -1,10 +1,7 @@
-"""УХО — ОРГАН СЛУХА ЦЕЛИКОМ: слышимое ⊕ радио ⊕ свой голос ⊕ чей голос ⊕ книга, входящая речью.
+"""Ухо — орган слуха: слышимое ⊕ радио ⊕ свой голос ⊕ чей голос ⊕ книга, входящая речью.
 
-⊙ Здесь нет ни одного нового механизма: всё перенесено из `api/runtime_sensors` как есть. Смысл
-переноса один — орган держит СВОЁ состояние (портрет своего голоса, профили говорящих, когда
-последний раз звучало, кормит ли себя радио), а не раскладывает его по рантайму, где его нельзя
-отличить от чужого. Восприятие звука как эпизода — по-прежнему `process/sound_memory`, слова — ухо
-(`process/hearing`); здесь их встреча.
+Держит своё состояние (портрет своего голоса, профили говорящих, радио). Звук как эпизод —
+`process/sound_memory`, слова — `process/hearing`; здесь их встреча.
 """
 from __future__ import annotations
 
@@ -12,15 +9,14 @@ from utils.swallow import swallowed
 
 
 class Ear:
-    """Слух одного дома. Рантайм даёт кору, химию и рот; ухо — всё остальное."""
+    """Слух одного дома; химию, память звука и рот даёт рантайм."""
 
     def __init__(self, rt):
         self.rt = rt
         self._radio_feed = None
         self._radio_error: "str | None" = None
-        # чей голос — профили людей по тембру (core/voice_identity): портрет ⊕ сколько раз слышан ⊕ ПРОЖИТАЯ близость
-        #   голоса к своему портрету (`Lived`, хвост снизу): свой — в своей ширине, чужой — из ряда вон ниже её.
-        #   ⊗ 09-16: EMA незнакомости с α 0.5 и два бара 0.15/0.30 «из головы» сняты — ширину даёт орган сам.
+        # чей голос — профили по тембру (core/voice_identity): портрет ⊕ сколько раз слышан ⊕ прожитая близость
+        #   голоса к портрету (`Lived`, хвост снизу): свой — в своей ширине, чужой — из ряда вон ниже её
         self._identity_profiles: list[dict] = []
         self._active_profile: "int | None" = None
         self._last_voice_identity: "dict | None" = None
@@ -38,12 +34,8 @@ class Ear:
         return Lived(64, 4, 2.0, robust=True, lower=True)
 
     def _prosodic_arousal(self, wf: "np.ndarray") -> float:
-        """Heard PROSODY → arousal (NOT valence). Real voice carries arousal in its
-        ENVELOPE DYNAMICS — agitated/exclamatory speech swings loud↔soft fast, calm
-        speech is steady. Coefficient of variation of short-frame energy = gain-
-        INVARIANT (a ratio, blind to mic volume). Subcortical, pre-semantic (the
-        startle path). READ text can't have this (flat TTS carries no prosody) — this
-        is the heard-audio channel. Returns ∈ [0,1]; 0 on silence / too-short."""
+        """Heard prosody → arousal (not valence): coefficient of variation of short-frame RMS — agitated speech
+        swings loud↔soft, calm speech is steady; a ratio, so blind to mic gain. ∈ [0, 1]; 0 on silence or < 2 frames."""
         import numpy as _np
         x = _np.asarray(wf, dtype=float).reshape(-1)
         F = 512                                       # ~23 ms at 22050 Hz
@@ -61,33 +53,20 @@ class Ear:
         self, waveform: "np.ndarray",
         store_memory: bool = False, streaming: bool = False,
     ) -> dict:
-        """Audio path — the substrate HEARS a sound: prosody ⊕ whose voice ⊕ the listening turn.
-        REMEMBERING it is the sound-memory organ — this delegates to `self.rt.sound_memory`
-        (process/sound_memory.py), which holds the whole hear → remember → recognise
-        flow. One place, one flow.
+        """The substrate hears a sound: prosody → arousal, a sound event → words. Remembering is
+        `rt.sound_memory` (hear → remember → recognise).
 
-        - default — prosody and the turn only, nothing stored.
-        - store_memory=True — a whole CLIP is one event; remember it (radio, probes).
-        - streaming=True — the live mic's overlapping frames are segmented into
-          events and remembered on each offset (/ws/audio). A frame is not a memory.
+        - default — prosody only, nothing stored.
+        - store_memory=True — a whole clip is one event (radio, probes).
+        - streaming=True — live mic frames are segmented into events, remembered on each offset (/ws/audio).
         """
         import numpy as _np
         rt = self.rt
         wf = _np.asarray(waveform)
-        # Self-recognition (biological) — baddle HEARS its own voice (the cochlea
-        # perceives it below, the way the brain hears its own inner voice) but
-        # recognises «это я» and doesn't REACT to it as if a person spoke. Efference
-        # copy — it knows when IT is speaking, because it triggered Piper — is the
-        # reliable signal; the learned voice portrait catches a reverb tail. This
-        # replaces the old ear-muting echo gate: the ear stays OPEN, only the reaction
-        # (turn, identity, startle, sound-memory) is withheld for own voice.
+        # the ear stays open to its own voice; only the reaction (memory, identity, startle) is withheld
         is_self = self._is_own_voice(wf)
-        # Remembering the sound as an episode + reading the speaker identity is only for a
-        # real OTHER (`react=not is_self`): you don't store your own voice as an external sound
-        # or read it as a person. _hear_voice runs inside hear()'s _remember (react-gated).
-        # ⊙ СЛОВА ЗВУЧАЩЕГО — НА КОНЦЕ ЗВУКОВОГО СОБЫТИЯ (09-15): событие режет прожитый фон комнаты (`SoundMemory._segment`),
-        #   и слова, прозвучавшие в нём, толкают поле речью (`_hear_words`). ⊗ Прежде — ход слушания (`listen_reply`):
-        #   звучащие куски копились до 1.6 с тишины, и слова слышались одним ходом внутри такта мысли.
+        # remembering and whose-voice (`_hear_voice`, inside `hear`) are for a real other only (`react`)
+        # слова звучащего — на конце звукового события (его режет прожитый фон комнаты, `SoundMemory._segment`)
         event, stored = None, False
         try:
             if streaming or store_memory:
@@ -96,16 +75,13 @@ class Ear:
             swallowed()
         if event is not None:
             self._hear_words(event)
-        # Heard PROSODY → arousal (NOT valence): a real voice carries arousal in its
-        # envelope dynamics (gain-invariant) — subcortical, pre-semantic. Only an
-        # OTHER's voice startles; my own doesn't. Drives NE/ACh; valence still comes
-        # from meaning/resonance, never from prosody.
+        # only another's voice startles; prosody drives NE/ACh, never valence
         if not is_self:
             try:
                 ar = self._prosodic_arousal(wf)
                 if ar > 0.0:
                     from core.appraisal import arouse
-                    with rt._core:                   # химию пишет и миг мысли (09-15)
+                    with rt._core:                   # химию пишет и миг мысли
                         _ne, ach = arouse(rt.loop.state.chem, ar)
                         rt.loop._pending_felt_thaw = float(ach)
             except Exception:
@@ -113,10 +89,9 @@ class Ear:
         return {"stored_memory": stored, "is_self": bool(is_self)}
 
     def _hear_words(self, wf) -> None:
-        """СЛОВА ЗВУКОВОГО СОБЫТИЯ — В ПОЛЕ РЕЧЬЮ: ухо слышит в нём, что умеет само, учитель — остальное
-        (`LearnedHearing.listen`); услышанное толкает поле тем же путём, что набранный текст (`read_into_field`), и
-        ложится репликой в ленту. Ответа ухо не ждёт и не зовёт: слова толкают бой мысли, осевший бой озвучивает рот
-        (09-15, Игорь: «внешний вход просто толкает поле»). Не голос (свист, шум) — слов нет."""
+        """Слова звукового события — в поле речью: ухо слышит, что умеет само, учитель — остальное
+        (`LearnedHearing.listen`); услышанное толкает поле тем же путём, что набранный текст (`read_into_field`),
+        и ложится репликой в ленту. Ответа ухо не зовёт. Не голос (свист, шум) — слов нет."""
         from core.voice_identity import is_voiced
         if not is_voiced(wf):
             return
@@ -130,10 +105,9 @@ class Ear:
     # ── radio — a live sound source the substrate can feed itself ──────────────
     def tune_radio(self, source, loop: bool = True,
                    duration_s: "float | None" = None) -> "object | None":
-        """Tune the ear to a LIVE stream — a clean digital feed at real-time pace, the difference
-        from the mic being that the substrate can turn it on ITSELF (no human playing sound aloud).
-        `source`: a file path (WAV via stdlib, mp3/aac via soundfile) or a mono waveform already at
-        the cochlear sr. Replaces any current feed; perception is the existing sound_memory organ."""
+        """Tune the ear to a live stream at real-time pace — a source the substrate can turn on itself.
+        `source`: a file path (WAV via stdlib, mp3/aac via soundfile) or a mono waveform at the cochlear sr.
+        Replaces any current feed; None (and `_radio_error`) when the source does not load."""
         import numpy as _np
         self.stop_radio()
         from process.radio import RadioFeed, load_audio
@@ -160,8 +134,7 @@ class Ear:
             self._radio_feed = None
 
     def _mark_speaking(self, duration_s: float) -> None:
-        """baddle started speaking — Piper playback of ~duration_s. Gate the mic for
-        that long plus a reverb tail so it never hears its own voice (echo)."""
+        """Piper plays ~duration_s of own voice: mark speaking for that long plus a 0.6 s reverb tail."""
         import time
         self._speaking_until = time.time() + max(0.0, float(duration_s)) + 0.6
 
@@ -171,12 +144,8 @@ class Ear:
         return time.time() < float(self._speaking_until)
 
     def _is_own_voice(self, wf) -> bool:
-        """Is this baddle's OWN voice — so it shouldn't REACT as if a person spoke
-        («это я»)? Efference copy — it knows when IT is speaking (it triggered Piper,
-        plus a reverb tail) — is the reliable real-time signal. The learned voice
-        portrait (`_own_voice_sig`, built from Piper output) is the backstop for an echo
-        that lingers past the tail. Biological: the brain hears its own voice but knows
-        it's self — it doesn't mute the ear, it just doesn't answer itself."""
+        """Is this baddle's own voice («это я»)? Efference copy first (it is playing Piper now); the learned
+        portrait of its own voice (`_own_voice_sig`) catches an echo that outlasts the reverb tail."""
         if self._is_speaking():                  # efference: I'm speaking right now
             return True
         own = self._own_voice_sig
@@ -193,9 +162,8 @@ class Ear:
         return False
 
     def _note_own_voice(self, wf) -> None:
-        """Build baddle's portrait of its OWN voice — accumulate the LTAS of its Piper
-        output so it can recognise itself («строишь свой портрет голоса и игнорируешь
-        его»). Same signature the identity channel uses, kept separately."""
+        """Accumulate the LTAS portrait of baddle's own Piper output (the identity channel's signature, kept
+        apart) and the lived proximity of each utterance to it."""
         import numpy as _np
         try:
             from core.voice_identity import is_voiced, update_signature, voice_features, voice_proximity
@@ -239,19 +207,13 @@ class Ear:
 
     @property
     def hearing(self):
-        """Ухо (`process/hearing`): слова своим резонансом, vosk — учитель, который отмирает. Есть с рождения
-        (`Runtime.__init__`): текст читается им, рот учит его."""
+        """Слух слов (`process/hearing`): слова своим резонансом, vosk — отмирающий учитель. Есть с рождения."""
         return self._hearing
 
     def _hear_voice(self, wf) -> None:
-        """Speaker identity from a heard VOICE — «whose voice is this?», the heard twin
-        of the typing-hand channel (core/voice_identity). Voice rides the SAME identity
-        profiles as the hand: a profile = a person (hand ⊕ voice). A heard voice
-        accumulates that person's LTAS signature and reads proximity — mirroring the
-        text channel: a recognised voice (свой) warms the mood like a familiar sound, a
-        stranger (чужой) raises form-surprise/unease. Gated to actual voiced speech
-        (a whistle/noise is a sound_memory episode, not a person). Silent on
-        non-voice / failure — the tick chain must not break."""
+        """Whose voice: the profile it belongs to accumulates its LTAS and reads proximity against its lived
+        width — свой warms the mood, чужой raises NE. Voiced speech only; silent on failure (the tick chain must
+        not break)."""
         import numpy as _np
         rt = self.rt
         try:
@@ -263,11 +225,8 @@ class Ear:
                 return
             feat = voice_features(rt._cochlear_adapter, wf)
             profs = self._identity_profiles
-            # (Own voice never reaches here: feed_audio only calls _hear_voice for a
-            # real OTHER — `react=not is_self` — so a self-echo is recognised as «это я»
-            # upstream, not stored as a person.)
-            # Whose voice: the nearest KNOWN voice, else the active hand, else the first
-            # voice births a person (cold-start — nothing to recognise yet).
+            # own voice never reaches here from `feed_audio` (`react=not is_self`)
+            # the nearest known voice, else the active profile, else the first voice births a person
             known = [(i, p) for i, p in enumerate(profs) if p["voice_n"] > 0]
             if known:
                 idx = max(known, key=lambda ip: voice_proximity(ip[1]["voice_sig"], feat))[0]
@@ -292,8 +251,7 @@ class Ear:
             lv.add(prox)
             sig, n = update_signature(p["voice_sig"], p["voice_n"], feat)
             p["voice_sig"], p["voice_n"] = sig, n
-            # Felt, gentle: свой → warmth (recognition, like a fond familiar sound);
-            # чужой → mild NE arousal (unease), the same currency the text stranger uses.
+            # свой → warmth; чужой → mild NE arousal (unease)
             if familiar:
                 rt.loop._pending_felt_valence = float(
                     rt.loop._pending_felt_valence or 0.0) + 0.12 * prox
@@ -307,8 +265,7 @@ class Ear:
                 "proximity": round(float(prox), 3),
                 "profile": int(idx), "n": int(p["voice_n"]),
             }
-            # Only a recognition (свой) or a stranger (чужой) is news — the warm-up /
-            # uncertain stream stays out of the event log (the telemetry-churn lesson).
+            # only свой or чужой is news; the uncertain warm-up stays out of the event log
             if familiar or stranger:
                 rt._emit_event("voice_identity", dict(self._last_voice_identity))
         except Exception:

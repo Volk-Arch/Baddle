@@ -1,18 +1,8 @@
 """Radio — a real continuous sound stream into the substrate's ear.
 
-«Дешёвые связи с реальностью» (roadmap): the cheapest REAL sensory feed, because the EAR already
-exists. The substrate hears a continuous stream of the real world — radio / a podcast / ambient —
-exactly the way the live microphone does (`/ws/audio` → `feed_audio(streaming=True)`): NOT pre-cut
-snapshots, but a FLOW whose spectral evolution the cochlea follows in real time and whose sound
-EVENTS the VAD carves out itself. Everything downstream is the existing `sound_memory` organ
-(segment → remember → recognise → felt-binding) and self-learning. The only new thing here is the
-feeder: pull a source, hand its samples to the same `feed_audio` the mic uses.
-
-A heard sound that repeats (a jingle, a refrain) is recognised (`heard_familiar_sound`); a sound met
-in a good moment colours the mood when it returns (Pavlov, already in sound_memory). So a real audio
-stream is a real causal world the substrate can learn from — material the drift turns into gaps.
-
-This file is JUST the source→ear feeder; the perception lives in process/sound_memory.
+Feeds a source's samples to the same `feed_audio(streaming=True)` the live microphone uses (`/ws/audio`): a flow the
+cochlea follows in real time and whose sound events the VAD carves out itself. Perception, memory and recognition live
+in `process/sound_memory`; this file is only the source → ear feeder.
 """
 from __future__ import annotations
 
@@ -25,21 +15,13 @@ from utils.swallow import swallowed
 # Cochlear sample rate (adapters/phase_cochlear.CochlearPhaseAdapter default). The stream must arrive
 # at this rate — same as the mic WS contract — so resample on load, not in the hot feed loop.
 COCHLEAR_SR = 22050
-# Chunk size handed to feed_audio per step — the mic WS sends 256-512 Float32 samples per message;
-# match it so the cochlea sees the same real-time granularity (a flow of small frames, not big clips).
+# Samples handed to feed_audio per step — a flow of small frames, not big clips.
 STREAM_CHUNK = 512
 
 
 class RadioFeed:
-    """A LIVE radio into the ear — the difference from the mic: it is a clean digital feed, no human
-    playing sound aloud in the room. A background thread plays a source into
-    `feed_audio(streaming=True)` at REAL-TIME pace (the cochlea hears natural speed while the tick
-    loop processes), looping the source into a continuous station and ending after a bounded
-    session — start/stop like a drive.
-
-    The perception downstream is entirely the existing organ (radio_probe verified it): the VAD
-    carves sound EVENTS from the flow, sound_memory remembers + recognises them, a jingle met in a
-    good moment colours the mood when it returns (Pavlov). This class is JUST the paced feeder."""
+    """Background thread that plays a source into `feed_audio(streaming=True)` at real-time pace, looping it into a
+    continuous station until `stop()` or `duration_s` runs out."""
 
     def __init__(self, rt, samples, chunk: int = STREAM_CHUNK, loop: bool = True,
                  duration_s: "float | None" = None, label: str = "radio"):
@@ -99,7 +81,7 @@ class RadioFeed:
 
     def _feed(self, c) -> None:
         try:
-            self.rt.feed_audio(c, streaming=True)     # EXACTLY the mic path — perceive + VAD + remember
+            self.rt.feed_audio(c, streaming=True)     # the mic path: perceive + VAD + remember
         except Exception:
             swallowed()
 
@@ -117,9 +99,8 @@ def _resample(x: np.ndarray, sr_in: int, sr_out: int) -> np.ndarray:
 
 
 def load_audio(path: str, target_sr: int = COCHLEAR_SR) -> np.ndarray:
-    """Decode an audio file to MONO float at the cochlear sr. WAV via the stdlib `wave` (no deps);
-    other formats (mp3/aac) try `soundfile` if present, else raise with a clear hint. Returns a 1-D
-    float32 array. Record a few minutes of radio to a .wav and point this at it for the live feed."""
+    """Decode an audio file to a mono float32 array at the cochlear rate: WAV via the stdlib `wave`, other formats
+    (mp3/aac) via `soundfile` if installed, else a clear error."""
     lower = path.lower()
     if lower.endswith(".wav"):
         import wave

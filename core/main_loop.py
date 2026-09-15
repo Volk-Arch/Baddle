@@ -1,17 +1,5 @@
-"""Continuous main loop — wires substrate components per tick.
-
-Each tick:
-  1. Kernel decay — every posterior bank leaks toward max-entropy
-  2. Denoising step on chem + aux (relax toward the autonomous baseline + posterior
-     inhibition; the discomfort load biases the felt tone)
-  3. Energy recovery · felt-sense update · self-signature
-  4. Phase dynamics step (Kuramoto coupling на body phases, locus-coeruleus forcing)
-  5. TimeWaves advance (intrinsic circadian/ultradian/infradian)
-  6. Wave observer (recall ⊕ recording on body + TimeWaves)
-
-Denoising diffusion step (workstream c.3, 2026-05-16): no coupling matrix —
-inhibition kernels в SuppressionPosterior bank carry learned structure.
-"""
+"""Main loop — one moment of the substrate: 1 kernel decay · 2 denoising of chem ⊕ aux · 3 energy ⊕ felt-sense ·
+4 body phases · 5 TimeWaves · 6 wave observer (numbered as in `MainLoop.tick`)."""
 
 from __future__ import annotations
 
@@ -28,19 +16,15 @@ from .soul import Substrate
 from .state_vector import StateVector
 from utils.swallow import swallowed
 
-#: Константы — на секунду времени мира, не на вызов: шаг идёт с `dt` мига поля веры (`Runtime.MOMENT_S`), модельное время
-#: есть время мира субстрата. Возврат химии gamma = 0.125/с; дисперсия шума sigma² = 0.01²/с (2026-06-12: одни часы).
+#: На секунду времени мира, не на вызов (`dt` — миг поля, `Runtime.MOMENT_S`): возврат химии gamma, 1/с; шум — sigma²/с.
 GAMMA = 0.125
 SIGMA_AMP = 0.01
 SIGMA_PHASE = 0.0
 
 
 class MainLoop:
-    """Continuous substrate tick loop.
-
-    State vector S — ephemeral (settles в landscape each tick). Slow params
-    (posteriors, phase K, observer thresholds, memory, time) — в `substrate`.
-    """
+    """Substrate tick loop: the fast `state` settles each tick; slow parameters (posteriors, phase K, memory, time)
+    live in `substrate`."""
 
     def __init__(
         self,
@@ -54,56 +38,31 @@ class MainLoop:
         self.sigma_phase = SIGMA_PHASE
         self.ts: float = 0.0
         self.tick_count: int = 0
-        # Felt-sense evidence buffers — Runtime drops event-driven evidence here
-        # (valence on input appraisal, agency on action outcome); tick() consumes
-        # + clears them updating the slow felt-sense. None ⇒ no evidence this tick.
+        # felt-sense evidence from Runtime (valence on appraisal, agency on outcome); tick() consumes it. None = none.
         self._pending_felt_valence: float | None = None
         self._pending_felt_agency: float | None = None
-        # Discomfort — a TONIC negative-valence load. Grains (vestibular G, peripersonal pressure,
-        # nearness; jolt/looming to follow) write per-source contributions via `_feel`; tick() takes
-        # the MAX as the current load and biases aux[0] down by it (a felt force holds the tone DOWN
-        # while it acts; drift relaxes it back when it lifts — «держится пока сила, потом норма»).
-        # Each source fades here so a grain that goes quiet lifts off. `_discomfort` = the read scalar.
+        # discomfort load per source, written by the grains (`_feel`); tick() takes the max as a tonic
+        # negative bias on aux[0] and fades each source, so a grain that goes quiet lifts off
         self._disc_sources: dict = {}
-        # ACh-thaw — a surprising input's phasic-ACh injection (AROUSAL_ACH ·
-        # surprise) lifts the felt-sense decay for one tick, so a real jolt
-        # re-opens the feeling faster (mood timescale state-dependent: idle
-        # sticky, surprised labile). Runtime._appraise_and_apply drops it here;
-        # tick() consumes it. None ⇒ no learning moment this tick. Taken at the
-        # appraisal source, not read off chem[3] (the chem-noise is inertial —
-        # indistinguishable from a real bump; see core/felt_sense).
+        # ACh-thaw from Runtime._appraise_and_apply: added to the felt-sense decay for one tick (core/felt_sense)
         self._pending_felt_thaw: float | None = None
         self._prev_disc_level: float = 0.0                 # нагрузка тела на прошлом такте — резкий подъём есть вздрагивание
 
     def tick(
         self,
-        dt: float = 0.2,   # the real tick interval (5Hz wall) → model time = real time
+        dt: float = 0.2,
         rng: np.random.Generator | None = None,
     ) -> dict:
-        """One moment of the field (`dt` — its own time, `Runtime.MOMENT_S`). Returns dict с keys: ts, tick, state."""
+        """One moment of the field; `dt` — seconds of world time (`Runtime.MOMENT_S`). → {ts, tick, state}."""
         if rng is None:
             rng = np.random.default_rng()
 
-        # 1. Kernel decay — learned inhibition fades toward max-entropy when input
-        # does not reinforce it (rate 1e-5/tick at 5Hz ≈ half-life 4h).
+        # 1. Kernel decay — learned inhibition fades toward max-entropy unless input reinforces it.
         for posterior in self.substrate.posteriors.values():
             posterior.decay_toward_prior()  # universal KERNEL_DECAY_PER_TICK
 
-        # 2. Denoising step — chem + aux relax toward autonomous baseline +
-        # posterior inhibition pushes away from kernel centres. The baseline
-        # composes five autonomous-life layers (docs/substrate-autonomous-
-        # life.md):
-        #   Layer 1 — circadian phase modulates each axis к its time-of-day
-        #             peak (morning drive, evening calm, night recovery).
-        #   Ultradian — 90-min BRAC adds aperture (NE arousal) + mild
-        #             plasticity ripples within the day.
-        #   Infradian — 7-day week adds mid-week gain peak + weekend damping
-        #             (substrate's natural weekly rhythm).
-        #   Layer 2 — energy reservoir adds tired-vs-fresh offset
-        #             (depletes per LLM call, recovers idle).
-        #   Layer 3 — the felt-sense (slow mood) adds its offset.
-        # Substrate cycles (day · 90min · week) + tires + drifts in mood
-        # без user/sensor input. All 3 timewave carriers задействованы.
+        # 2. Denoising — chem ⊕ aux relax toward the autonomous baseline (day ⊕ 90 min ⊕ week ⊕ energy ⊕ felt-sense,
+        #    docs/substrate-autonomous-life.md); posterior inhibition pushes away from kernel centres.
         try:
             phases = self.substrate.timewaves.phases()
             baseline_chem = autonomous_baseline(
@@ -116,20 +75,11 @@ class MainLoop:
         except Exception:
             baseline_chem = None  # fallback к static 0.5 if timewaves broken
 
-        # Discomfort → a TONIC bias on aux[0] (valence): a felt load holds the tone down WHILE it
-        # acts; drift_aux relaxes back to the felt baseline the moment it lifts. Oживляет the dormant
-        # bias_force channel — no new machinery, a missing driver. Written live each drive frame; here
-        # it decays so it fades when no force feeds it (a stopped drive doesn't leave the tone pinned).
+        # Discomfort — a tonic bias on aux[0] (valence) while the load acts; drift relaxes it back once it lifts.
         srcs = self._disc_sources
         disc = max(srcs.values()) if srcs else 0.0             # loudest grain = how the body feels now
-        # ⊗ Здесь публиковался `self._discomfort`, и комментарий выше звал его «the read scalar» —
-        # а не читал его НИКТО. Всю работу делает локальная `disc` строками ниже (подъём → NE,
-        # bias_force → тон). Публикация была ИМЕНЕМ без потребителя.
-        # STARTLE — a sharp RISE in the load (any grain suddenly loud) fires phasic NE: orient to the
-        # sudden BEFORE any outcome (pressure/nearness lost this when they went tonic in chunk 2;
-        # looming keeps its own innate reflex). A clean locus burst, sized by the rise — NOT via
-        # _appraise, which would let the plasticity-gate stamp a harmless spike (breaking «a load that
-        # led to nothing doesn't scar»). A jump, not a drift: only a fast rise orients.
+        # Startle — a sharp rise in the load fires a locus burst sized by the rise, before any outcome. Not via
+        # the appraisal: its plasticity gate would stamp a harmless spike as a scar.
         _prev_disc = self._prev_disc_level
         _rise = disc - _prev_disc
         self._prev_disc_level = disc
@@ -156,39 +106,27 @@ class MainLoop:
             for _k in list(srcs):
                 srcs[_k] *= 0.6
 
-        # 3a. Layer 2 — idle energy recovery (depletion happens push-based
-        # at LLMGateway.chat). Capped к 1.0 («fully rested»).
+        # 3a. Energy recovers while idle (spent per LLM call, LLMGateway.chat), capped at 1.
         self.substrate.energy = min(
             1.0, self.substrate.energy + ENERGY_RECOVERY_PER_TICK,
         )
-        # 3b. Felt-sense — slow 3-D interoceptive self-model (valence/agency/
-        # burnout = aux). Replaces the old valence AR(1): mood is now evidence-
-        # driven with an EMERGENT timescale (~1/decay ticks — the substrate's own
-        # kernel-forgetting horizon, no new mood constant). `aux` relaxes toward
-        # it (baseline_aux above) and it lives in the phase signature, so the
-        # feeling is recalled as resonant memory, never injected. See felt_sense.
+        # 3b. Felt-sense — the slow valence / agency / burnout that aux relaxes toward (core/felt_sense).
         from core.diffusion_dynamics import VALENCE_BIAS
         from core.felt_sense import update_felt
         from core.projections import _named_state_memberships
         from core.suppression_posterior import KERNEL_DECAY_PER_TICK
-        # valence evidence — the ambient set-point (VALENCE_BIAS, the slight
-        # hedonic floor) + this tick's input appraisal if one fired.
+        # valence evidence — the ambient set-point VALENCE_BIAS ⊕ this tick's appraisal, if any
         ambient_v = VALENCE_BIAS
         v_ev = ambient_v + float(self._pending_felt_valence or 0.0)
-        # agency evidence — last action's outcome RPE (effective ↔ helpless);
-        # sparse → np.nan means «no evidence this tick, axis only decays».
+        # agency evidence — the last action's outcome; nan = none this tick (the axis only decays)
         a_ev = (float(self._pending_felt_agency)
                 if self._pending_felt_agency is not None else float("nan"))
-        # burnout evidence — chem burnout-pattern membership (low DA / high NE /
-        # low ACh); energy depletion already drags chem toward this via baseline.
+        # burnout evidence — how much chem looks like the burnout pattern (low DA, high NE, low ACh)
         try:
             b_ev = float(_named_state_memberships(self.state.chem)["burnout"])
         except Exception:
             b_ev = float("nan")
-        # ACh-thaw — a surprising input's phasic-ACh injection (handed in by
-        # _appraise_and_apply) lifts the decay for this one tick so the feeling
-        # re-opens faster; idle/calm has no input → no thaw → the mood holds for
-        # hours. State-dependent timescale, no new constant. See core/felt_sense.
+        # ACh-thaw — a surprising input lifts the decay for this one tick; calm has none
         thaw = float(self._pending_felt_thaw or 0.0)
         self.substrate.felt, self.substrate.felt_precision = update_felt(
             self.substrate.felt, self.substrate.felt_precision,
@@ -198,17 +136,9 @@ class MainLoop:
         self._pending_felt_valence = None
         self._pending_felt_agency = None
         self._pending_felt_thaw = None
-        # ⊗ 09-16: здесь копилась «самоподпись» (пожизненное среднее аффекта) и «узнавание себя»; читало её только
-        #   вето памяти в промпте и снимок для UI — судьи не было. «Я» есть прожитое ощущение (`felt`), не вторая подпись.
 
-        # 4. Phase dynamics step — Kuramoto coupling ⊕ the locus coeruleus forcing ⊕ the ACh gate on K.
-        # ⊗ 09-16: «адаптивный шум фаз» по когерентности снят — с 09-15 история когерентности есть собранность
-        #   МЫСЛИ, и шуметь телу по ней было проводом в чужой орган; базовый шум фаз 0 (`SIGMA_PHASE`).
-        # Endogenous breath/hr rate — drive the breath (body[0]) and heart
-        # (body[1]) oscillators' intrinsic frequency from `bio_rhythm` (the
-        # substrate's OWN hr/breath, derived from NE arousal). The wave breath
-        # MEANS something — it tracks arousal (faster aroused, slower calm)
-        # instead of running on a random omega. omega[2] untouched.
+        # 4. Body phases — Kuramoto coupling ⊕ locus-coeruleus forcing ⊕ the ACh gate on K. Breath (body[0]) and
+        #    heart (body[1]) run at the substrate's own rates from NE arousal (`bio_rhythm`); omega[2] stays.
         from core.projections import bio_rhythm
         _bio = bio_rhythm(self.state)
         _om = self.substrate.phase_dynamics.omega
@@ -225,8 +155,7 @@ class MainLoop:
         # 5. TimeWaves advance
         self.substrate.timewaves.step(dt)
 
-        # 6. Wave observer — the FULL signature (body + TimeWaves) addresses the time-bound recall ⊕ recording
-        #    (⊗ 09-15: focus/dissonance on the belief field's coherence went — nobody read them).
+        # 6. Wave observer — the full signature (body ⊕ TimeWaves) addresses recall ⊕ recording.
         all_phases = np.concatenate([
             self.state.body,
             self.substrate.timewaves.phases(),

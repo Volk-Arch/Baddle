@@ -20,16 +20,13 @@ from .state_vector import BODY_PHASES, StateVector
 # Kuramoto convention: ω_i ~ N(0, 1) / √(2π) — dimensionless «inverse coupling diameter».
 DEFAULT_INTRINSIC_SCALE = 1.0 / math.sqrt(2.0 * math.pi)
 
-# ⊗ 09-16: the «divergence-stuck» detectors (`is_divergence_stuck` / `is_divergence_approaching` over a coherence
-#   history, floor 0.25, windows 20/10/8) and the `converge_K` escape they fired are gone: since 09-15 that history
-#   was the THOUGHT's collectedness, and tightening the body's ring by it was a wire into another organ. The ring
-#   keeps its own physics — Kuramoto coupling ⊕ the locus coeruleus forcing ⊕ the ACh gate ⊕ Hebbian K.
-
 
 class PhaseDynamics:
     """Kuramoto-style coupling на body phases.
 
-    K_ij — symmetric coupling matrix. ω_i — heterogeneous intrinsic velocities.
+    K_ij — symmetric coupling matrix. ω_i — heterogeneous intrinsic velocities. The ring keeps its own
+    physics only (coupling ⊕ locus coeruleus forcing ⊕ ACh gate ⊕ Hebbian K); the thought's coherence
+    does not drive it.
     """
 
     def __init__(
@@ -56,16 +53,10 @@ class PhaseDynamics:
         forcing: "np.ndarray | None" = None,
         k_factor: float = 1.0,
     ) -> np.ndarray:
-        """One Kuramoto step. Returns new phases ∈ [0, 2π).
+        """One Kuramoto step → new phases ∈ [0, 2π).
 
-        `forcing` — optional per-phase additive drive (e.g. LocusCoeruleus
-        hub forcing). When provided, added to drive alongside ω + Kuramoto
-        coupling. None → no external pacemaker term.
-
-        `k_factor` — scalar multiplier on the coupling matrix K. Allows
-        ACh-driven modulation of recurrent body coupling (Hasselmo
-        encoding↔retrieval gate): high ACh → reduced K → body decouples →
-        bottom-up sensory dominates. Default 1.0 — no modulation.
+        `forcing` — optional per-phase additive drive (the locus coeruleus hub); None → no pacemaker term.
+        `k_factor` — scalar multiplier on K (the ACh gate, see `evolve_body_phases`); 1.0 — no modulation.
         """
         if rng is None:
             rng = np.random.default_rng()
