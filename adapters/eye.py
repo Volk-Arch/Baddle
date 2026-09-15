@@ -402,18 +402,24 @@ def _kernels(sigma: float):
 
 
 def _patches(img, ipx, ipy, rad: int):
-    """Окрестности ±rad вокруг названных отсчётов — БЕЗ КОПИИ ВСЕГО КАДРА.
-
-    ⊗⊗ Здесь стояло `np.pad(img, rad, mode="edge")` — по разу НА КОЛЬЦО, то есть тридцать две
-    копии целого кадра за один взгляд. Профиль: **54% времени взгляда** уходило в `np.pad`, и цена
-    росла с размером источника, хотя сама выборка от него не зависит вовсе (клетка берёт свои
-    (2r+1)² отсчётов, сколько бы ни было остальных).
-    ⊙ Закон тот же и он не изменился: «край кадра продолжается СВОИМ последним отсчётом» — зажим
-    индекса даёт ровно это, только не материализуя копию."""
+    """Окрестности ±rad вокруг отсчётов (`ipx`, `ipy`) → (клетки, (2·rad+1)²). Край кадра продолжается своим последним
+    отсчётом — зажимом индекса, без копии кадра."""
     d = np.arange(-rad, rad + 1)
-    oy = np.clip(ipy[:, None] + d[None, :], 0, img.shape[0] - 1)
-    ox = np.clip(ipx[:, None] + d[None, :], 0, img.shape[1] - 1)
-    return img[oy[:, :, None], ox[:, None, :]].reshape(len(ipx), -1)
+    oy = np.minimum(np.maximum(ipy[:, None] + d, 0), img.shape[0] - 1)
+    ox = np.minimum(np.maximum(ipx[:, None] + d, 0), img.shape[1] - 1)
+    return img.ravel().take((oy * img.shape[1])[:, :, None] + ox[:, None, :]).reshape(len(ipx), -1)
+
+
+def _cell_px(octs, cx, cy, oct_i, base: int):
+    """Клетки в своих октавах: номер октавы кольца, её масштаб, центр клетки в пикселях октавы, ближайший отсчёт и
+    «центр в кадре» — для всей сетки разом."""
+    o = np.minimum(np.maximum(np.asarray(oct_i, dtype=int) - base, 0), len(octs) - 1)
+    sc = np.ldexp(1.0, o + base)
+    px, py = cx / sc[:, None], cy / sc[:, None]
+    ipx, ipy = np.round(px).astype(int), np.round(py).astype(int)
+    hw = np.array([octs[i].shape[:2] for i in o])
+    inside = (ipx >= 0) & (ipx < hw[:, 1:2]) & (ipy >= 0) & (ipy < hw[:, 0:1])
+    return o, sc, px, py, ipx, ipy, inside
 
 
 class Frames:
@@ -527,47 +533,34 @@ class Eye:
 
     # ── габор клетки: один проход, ни одного цикла по пикселям ─────────────
     def _gather(self, octs, cx, cy, sigma, oct_i, base: int = 0):
+        """Габоры всех клеток → (z (кольца, спицы, ориентации), видит ли клетка кадр). Геометрия клеток и перенос
+        несущей считаются для всей сетки разом; по кольцам идут только окрестность и её матмул (ядро у кольца своё)."""
+        o, sc, px, py, ipx, ipy, inside = _cell_px(octs, cx, cy, oct_i, base)
+        kers = [_kernels(max(_SIGMA_MIN, float(sigma[r]) / sc[r])) for r in range(cx.shape[0])]
+        k = np.array([kk[2] for kk in kers])
+        # ядро стоит в целом отсчёте — несущая переносится в истинный центр клетки плоской волной e^{ik·δ}
+        ramp = np.exp((1j * k)[:, None, None] * ((px - ipx)[..., None] * np.cos(self._theta)
+                                                 + (py - ipy)[..., None] * np.sin(self._theta)))
         z = np.zeros(cx.shape + (ORIENTS,), dtype=np.complex64)
-        seen = np.zeros(cx.shape, dtype=bool)
-        for r in range(cx.shape[0]):
-            o = min(max(0, int(oct_i[r]) - base), len(octs) - 1)
-            img, sc = octs[o], 2 ** (o + base)
-            _ker, rad, k, kre, kim = _kernels(max(_SIGMA_MIN, float(sigma[r]) / sc))
-            px, py = cx[r] / sc, cy[r] / sc
-            ipx, ipy = np.round(px).astype(int), np.round(py).astype(int)
-            inside = (ipx >= 0) & (ipx < img.shape[1]) & (ipy >= 0) & (ipy < img.shape[0])
-            seen[r] = inside
-            if not inside.any():
-                continue
-            j = np.where(inside)[0]
-            # Край кадра продолжается СВОИМ последним отсчётом: ноль здесь означал бы чёрное,
-            # то есть выдуманный контраст (закон 35 контракта).
-            patch = _patches(img, ipx[j], ipy[j], rad)
+        for r in np.flatnonzero(inside.any(axis=1)):
+            j = slice(None) if inside[r].all() else np.flatnonzero(inside[r])
+            _ker, rad, _k, kre, kim = kers[r]
+            patch = _patches(octs[o[r]], ipx[r, j], ipy[r, j], rad)
             resp = (patch @ kre) + 1j * (patch @ kim)                       # (клетки, ориентации), complex64
-            # Ядро стояло в ЦЕЛОМ отсчёте — НЕСУЩАЯ переносится в истинный центр клетки: плоская
-            # волна даёт e^{i k·δ}, и это ровно тот же перенос, которым живёт диспаритет.
-            dx, dy = px[j] - ipx[j], py[j] - ipy[j]
-            resp *= np.exp(1j * k * (dx[:, None] * np.cos(self._theta)[None]
-                                     + dy[:, None] * np.sin(self._theta)[None]))
+            resp *= ramp[r, j]
             z[r, j] = resp
-        return z, seen
+        return z, inside
 
     def _gather_dc(self, octs, cx, cy, sigma, oct_i, base: int = 1):
-        """Цвет клетки — среднее её же гауссианой по той же сетке. Один глаз, две колбочковых оси.
-        `base` — с какой октавы начинается пирамида цвета (она строится с половины)."""
+        """Цвет клетки — среднее её гауссианой по той же сетке. `base` — октава, с которой начинается пирамида цвета
+        (она строится с половины)."""
+        o, sc, _px, _py, ipx, ipy, inside = _cell_px(octs, cx, cy, oct_i, base)
         out = np.zeros(cx.shape, dtype=np.complex64)
-        for r in range(cx.shape[0]):
-            o = min(max(0, int(oct_i[r]) - base), len(octs) - 1)
-            img, sc = octs[o], 2 ** (o + base)
-            ker, rad = _gauss(max(_SIGMA_MIN, float(sigma[r]) / sc))
-            px, py = cx[r] / sc, cy[r] / sc
-            ipx, ipy = np.round(px).astype(int), np.round(py).astype(int)
-            inside = (ipx >= 0) & (ipx < img.shape[1]) & (ipy >= 0) & (ipy < img.shape[0])
-            if not inside.any():
-                continue
-            j = np.where(inside)[0]
-            out[r, j] = _patches(img, ipx[j], ipy[j], rad) @ ker
-        n = float(np.sqrt(np.mean(np.abs(out) ** 2)))    # безразмерно СВОИМ населением, как и форма
+        for r in np.flatnonzero(inside.any(axis=1)):
+            j = slice(None) if inside[r].all() else np.flatnonzero(inside[r])
+            ker, rad = _gauss(max(_SIGMA_MIN, float(sigma[r]) / sc[r]))
+            out[r, j] = _patches(octs[o[r]], ipx[r, j], ipy[r, j], rad) @ ker
+        n = float(np.sqrt(np.mean(np.abs(out) ** 2)))    # безразмерно своим населением, как и форма
         return (out / n).astype(np.complex64) if n > 1e-9 else out
 
     @staticmethod

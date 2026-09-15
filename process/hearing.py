@@ -56,6 +56,46 @@ def _unit(v) -> np.ndarray:
     return v / n if n > 1e-9 else v
 
 
+def _unit_rows(m) -> np.ndarray:
+    """Каждая строка — единичной длины; нулевая остаётся нулевой."""
+    m = np.asarray(m, dtype=float)
+    n = np.linalg.norm(m, axis=-1, keepdims=True)
+    return m / np.where(n > 1e-9, n, 1.0)
+
+
+_DTW_CELLS = 4_000_000                                   # клеток динамики за раз (память, не физика)
+
+
+def _dtw_many(a: np.ndarray, bs) -> np.ndarray:
+    """Расстояние выравнивания (DTW) траектории `a` до каждой из `bs`: цена пары кадров 1 − cos, лучший путь с
+    задержками, нормированный на n + m; пустая траектория — 9.9. Клетка (i, j) зависит лишь от двух прошлых
+    антидиагоналей, поэтому диагональ считается одним действием для всех траекторий сразу."""
+    n, K = len(a), len(bs)
+    out = np.full(K, 9.9)
+    ms = np.array([len(b) for b in bs], dtype=int)
+    if n == 0 or K == 0 or not (ms > 0).any():
+        return out
+    step = max(1, _DTW_CELLS // ((n + 1) * (int(ms.max()) + 1)))
+    for s in range(0, K, step):
+        blk, mb = bs[s:s + step], ms[s:s + step]
+        M = int(mb.max())
+        if M == 0:
+            continue
+        C = np.ones((len(blk), n, M))
+        for k, b in enumerate(blk):
+            if len(b):
+                C[k, :, :len(b)] = 1.0 - (a @ np.asarray(b).T)        # (n, m) cosine distance
+        D = np.full((len(blk), n + 1, M + 1), 1e9)
+        D[:, 0, 0] = 0.0
+        for d in range(2, n + M + 1):
+            i = np.arange(max(1, d - M), min(n, d - 1) + 1)
+            j = d - i
+            D[:, i, j] = C[:, i - 1, j - 1] + np.minimum(np.minimum(D[:, i - 1, j], D[:, i, j - 1]), D[:, i - 1, j - 1])
+        live = np.flatnonzero(mb > 0)
+        out[s + live] = D[live, n, mb[live]] / (n + mb[live])
+    return out
+
+
 class LearnedHearing:
     """Heard sound → word, by aligning the heard trajectory to the known ones. vosk teaches; it atrophies."""
 
@@ -108,42 +148,24 @@ class LearnedHearing:
         self._voice_sigs[key] = list(update_signature(sig, n, ltas))   # the identity organ's running mean (no decay)
         if not n:
             sig = ltas                               # cold: no signature yet → self-normalise this once
-        seq = np.asarray([_unit(e) for e in (E - sig) if np.any(e)])   # else subtract the FIRMED colour (read before the update)
-        # ⊙ тембр ⊕ движение (см. шапку модуля, 09-13): кадр = единичный вектор из тембра кадра и его разности с прошлым —
-        #   тянущийся звук ложится тембром, переход — движением; одни разности теряли стража честности на шуме
+        D = E - sig                                   # else subtract the FIRMED colour (read before the update)
+        seq = _unit_rows(D[np.any(D, axis=1)])
+        # кадр — единичный вектор из тембра кадра и его разности с прошлым: тянущийся звук ложится тембром, переход — движением
         if len(seq) < 2:
             return np.zeros((0, 2 * self._adapter.n_channels))
-        move = np.asarray([_unit(e) for e in np.diff(seq, axis=0)])
-        return np.asarray([_unit(np.concatenate([seq[i + 1], move[i]])) for i in range(len(move))])
+        return _unit_rows(np.concatenate([seq[1:], _unit_rows(np.diff(seq, axis=0))], axis=1))
 
     def _frames(self, wav) -> np.ndarray:
         """Кадры улитки, 10 мс: лог-огибающая по каналам, сглаженная на ~30 мс, тихие кадры выброшены."""
         F = self._adapter.encode_complex_frames(np.asarray(wav, dtype=float), hop_ms=10.0)
         E = np.log1p(np.abs(np.asarray(F, dtype=complex)) * 1000.0)
         if len(E) >= 3:                              # ~30 ms smoothing — a frame is noisy alone
-            E = np.array([E[max(0, i - 2):i + 1].mean(axis=0) for i in range(len(E))])
-        E = np.asarray([e for e in E if np.any(e)])
+            S = E.copy()
+            S[1] = (E[0] + E[1]) / 2
+            S[2:] = (E[:-2] + E[1:-1] + E[2:]) / 3
+            E = S
+        E = E[np.any(E, axis=1)]
         return E if E.shape[0] else np.zeros((0, self._adapter.n_channels))
-
-    @staticmethod
-    def _dtw(a: np.ndarray, b: np.ndarray) -> float:
-        """Dwelling-aligned distance between two trajectories: cost = 1 − cos per frame-pair, the best
-        warping path, normalised by its length. A slow saying and a quick one match because the warp
-        lets a held sound dwell — alignment is what carries the word (a fixed recurrence without it
-        scored no better than the static average)."""
-        n, m = len(a), len(b)
-        if n == 0 or m == 0:
-            return 9.9
-        cost = 1.0 - (a @ b.T)                        # (n, m) cosine distance
-        prev = np.full(m + 1, 1e9)
-        prev[0] = 0.0
-        for i in range(1, n + 1):
-            cur = np.full(m + 1, 1e9)
-            ci = cost[i - 1]
-            for j in range(1, m + 1):
-                cur[j] = ci[j - 1] + min(prev[j], cur[j - 1], prev[j - 1])
-            prev = cur
-        return float(prev[m]) / (n + m)
 
     @staticmethod
     def _conf(d: float) -> float:
@@ -165,7 +187,7 @@ class LearnedHearing:
         # word is to itself», the bar that later turns an unknown away. Ground truth is the teacher's
         # label, so it cannot self-confirm.
         if w in self._trajectories:
-            d = min(self._dtw(seq, e) for e, _wt in self._trajectories[w])
+            d = float(_dtw_many(seq, [e for e, _wt in self._trajectories[w]]).min())
             self._match_n += 1
             self._match_mean += (d - self._match_mean) / self._match_n
             self._match_m2 += (d - self._match_mean) ** 2
@@ -236,7 +258,7 @@ class LearnedHearing:
             # слову), и в ядре общий компонент перехватывал причинное чтение — «дождь» находил причину, которой
             # нет. Разность соседних кадров (переходы формант) оставляет то, чем слово отличается от слова:
             # перекрытие +0.08, как у случайных кодов, при том же порядке звуков («кот» ≠ «ток»).
-            self._codes[w] = self._resample(np.array([_unit(e) for e in np.diff(E, axis=0)]))
+            self._codes[w] = self._resample(_unit_rows(np.diff(E, axis=0)))
             # ⊗ 09-16: рядом лежал статический тембр слова (`_sounds`, `sound()`) — фонемный вход коры; с корой
             #   (09-15) читатель ушёл, а тембр считался и ехал в связку ради никого.
             n += 1
@@ -278,7 +300,9 @@ class LearnedHearing:
         words = list(self._trajectories)
         if len(words) < self._MIN_CONTRAST or seq.shape[0] == 0:
             return (None, 0.0)
-        near = [min((self._dtw(seq, e), i) for i, (e, _wt) in enumerate(self._trajectories[w])) for w in words]
+        d_all = _dtw_many(seq, [e for w in words for e, _wt in self._trajectories[w]])
+        cut = np.cumsum([len(self._trajectories[w]) for w in words])[:-1]
+        near = [(float(s.min()), int(s.argmin())) for s in np.split(d_all, cut)]   # у каждого слова — ближайший его образец
         dist = np.array([d for d, _i in near])
         decide = dist
         if expect in self._trajectories and mu > 0.0:

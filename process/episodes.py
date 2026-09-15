@@ -110,7 +110,6 @@ class Episodes:
         question the map may guess at)."""
         import numpy as _np
         from core.timewaves import TimeWaves
-        from core.phase_memory import phase_proximity
         shape = self._episode_shape
         if shape is None:
             return {}
@@ -131,5 +130,7 @@ class Episodes:
         if not (lo - margin <= float(ts) <= hi + margin):
             return {}
         q = TimeWaves.phases_at(float(ts))
-        k = int(_np.argmax([phase_proximity(q, TimeWaves.phases_at(t)) for t in stamps]))
+        periods = _np.array(list(TimeWaves.PERIODS_SEC.values()), dtype=float)
+        at = (2 * _np.pi * stamps[:, None] / periods) % (2 * _np.pi)       # фазы волн времени всех эпизодов разом
+        k = int(_np.argmax(_np.cos(q - at).mean(axis=1)))
         return {"view": eps[k][1], "ts": stamps[k]}

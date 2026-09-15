@@ -117,6 +117,7 @@ def main() -> int:
         fails.append("ⓑ порядок звуков не различает анаграммы")
 
     # ⓒ темп — ухо выравнивает (DTW) слово в другом темпе на его каноническую траекторию
+    from process.hearing import _dtw_many
     sample = keys[:40]
     canon = {}
     for w in sample:                                       # путь уха: траектория с подписью говорящего
@@ -131,7 +132,8 @@ def main() -> int:
             seq = ear._fine_seq(wav, speaker="проба") if wav is not None else None
             if seq is None or len(seq) < 2:
                 continue
-            best = min(canon, key=lambda k: ear._dtw(seq, canon[k]))
+            ks = list(canon)
+            best = ks[int(np.argmin(_dtw_many(seq, [canon[k] for k in ks])))]
             n_t += 1
             hit_t += int(best == w)
     acc_t = hit_t / max(1, n_t)

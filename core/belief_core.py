@@ -60,6 +60,8 @@ _DURABLE_REM_FLOOR = 0.6         # below this AFTER a downscale → atrophied (a
 _DURABLE_ACCEPT_MEMORY = 12      # how many accepted residuals a basin keeps — its own width is read
 #                                  from their mean − σ, so the width RECOVERS instead of ratcheting open
 _DURABLE_OUTLIER_K = 5.0         # strictness of the «is this durable an unambiguous winner» clause.
+_EDGE_BLOCK = 2048               # рёбер на одно произведение при сборке базы (память, не физика)
+_GATE_BLOCK = 256                # контрольных слов на одну стопку у ворот имени (память, не физика)
 #                                  STRICTER than the 2.5 `vision_concepts.recognize` uses for the same
 #                                  shape of question, and deliberately: naming an object wrong is cheap
 #                                  and correctable, MERGING TWO MEMORIES is not — the view that gets
@@ -92,6 +94,7 @@ class BeliefCore(Belief):
         # is this thing a variation, or another thing?
         self.merge_by = str(merge_by)
         self.W_asym = np.zeros((self.n, self.n), dtype=complex)   # directed causal edges
+        self._w_shared = False                                    # W_asym — сама база, пока окно не запишет своё ребро
         self._nodes: dict[str, np.ndarray] = {}                   # key → ξ (to name what's recognised)
         from core.primitives import Projector
         self._projector = Projector(self.n, self._seed)            # вход → N фаз (одна проекция на дом, по сиду)
@@ -164,6 +167,8 @@ class BeliefCore(Belief):
         xf = np.asarray(from_phases, dtype=float)[: self.n] % TWO_PI
         xt = np.asarray(to_phases, dtype=float)[: self.n] % TWO_PI
         zf, zt = np.exp(1j * xf), np.exp(1j * xt)
+        if self._w_shared:                                        # первое своё ребро окна — своя копия базы (до правки базы)
+            self.W_asym, self._w_shared = self.W_asym.copy(), False
         if durable is not None:
             a, b = str(durable[0]), str(durable[1])
             # хеббовское: повтор той же пары углубляет ребро на ту же долю — «что за чем» по словам
@@ -469,11 +474,10 @@ class BeliefCore(Belief):
         keys = list(keys)
         if weights is None:
             weights = [1.0] * len(keys)
+        got = [(self._nodes[k], float(w)) for k, w in zip(keys, weights) if k in self._nodes]
         composite = np.zeros(self.n, dtype=complex)
-        for k, w in zip(keys, weights):
-            xi = self._nodes.get(k)
-            if xi is not None:
-                composite += float(w) * np.exp(1j * xi)
+        if got:
+            composite += (np.array([w for _, w in got])[:, None] * np.exp(1j * np.stack([x for x, _ in got]))).sum(axis=0)
         return np.angle(composite) % TWO_PI, np.abs(composite)
 
     def bind(self, key_a, key_b):
@@ -532,17 +536,17 @@ class BeliefCore(Belief):
             xi, exclude = self.superpose(cue)[0], set(cue)     # SUPERPOSE the cues → their shared region
         else:
             xi, exclude = self._project(np.asarray(cue, dtype=float)) % TWO_PI, set()
-        if len(self._nodes) < 3:
+        if len(self._nodes) < 3 or self._node_matrix() is None:
             return []
-        others = [(k, float(np.cos(xi - x).mean())) for k, x in self._nodes.items() if k not in exclude]
+        o = self.sims(self._phasor(xi))                                    # средний cos к каждому узлу — одно плотное чтение
+        others = [(k, float(v)) for k, v in zip(self._nodes, o) if k not in exclude]
         if not others:
             return []
         bar = adaptive_resonance_threshold(np.array([o for _, o in others]), sigma_k=sigma_k, robust=True)
         rel = [(k, o) for k, o in others if o >= bar]                     # WHICH are related — raw overlap (the bar)
         # …but a FREQUENTLY-lived concept comes to mind FIRST among them (idea 4): lift the RANK by basin
         # DEPTH (grows when a concept is re-planted with weight ~ frequency), a gentle log — not a takeover.
-        # The bar above stays on RAW overlap, so depth reorders, never changes membership; `familiarity`
-        # (the absolute «have I met this») reads raw overlap too — frequency must not inflate it.
+        # The bar above stays on RAW overlap, so depth reorders, never changes membership.
         rel.sort(key=lambda t: -t[1] * (1.0 + np.log1p(self._depth(t[0]))))
         return [(k, round(o, 3)) for k, o in rel][:top_k]
 
@@ -551,30 +555,6 @@ class BeliefCore(Belief):
         (⊗ 09-16: was z†W_sym z / n of the descent's matrix). The wave's carrier of frequency."""
         e = self._durable_chunks.get(str(key))
         return float(e[1]) if e else 0.0
-
-    def familiarity(self, cue) -> float:
-        """«Have I met this?» — recognition STRENGTH ∈ [0,1], the honest novelty signal (1 − this = novel).
-        1 = a known concept: it pattern-completes onto ITS attractor (one overlap ≈ 1, the rest at the
-        field's baseline). 0 = a stranger: it settles onto nothing, every overlap sits at that baseline.
-
-        NOT `related()` — that is substrate-RELATIVE and returns the least-unrelated even for a stranger
-        («нет распределения → экстремум», measured to fire on every novel input), so it cannot answer an
-        ABSOLUTE «is this close to anything». This asks how far the BEST match stands over the input's OWN
-        baseline overlap with the field: a stranger's best barely clears its mean (→0), a known concept's
-        towers over it (→1). Substrate-relative to the field's SCALE (baseline + a saturated attractor),
-        no absolute cutoff. 0 under 3 concepts — no field to recognise against."""
-        if isinstance(cue, str):
-            xi = self._nodes.get(cue)
-            if xi is None:
-                return 0.0
-        else:
-            xi = self._project(np.asarray(cue, dtype=float)) % TWO_PI
-        if len(self._nodes) < 3:
-            return 0.0
-        ov = np.array([float(np.cos(xi - x).mean()) for x in self._nodes.values()])
-        o_max = float(ov.max())
-        base = float((ov.sum() - o_max) / (len(ov) - 1))     # the input's own baseline overlap with the field
-        return float(np.clip((o_max - base) / (1.0 - base + 1e-9), 0.0, 1.0))
 
     # ── chunks: an abstraction is the superposition of its members, and it is read by UNFOLDING to them ──
     def _expand_chunk(self, key, _seen=None) -> "list | None":
@@ -640,7 +620,7 @@ class BeliefCore(Belief):
             return 0.0
         portrait, _amp = self.superpose(keys)
         zp = np.conj(np.exp(1j * np.asarray(portrait, dtype=float)))
-        return float(np.mean([float(np.real(np.exp(1j * self._nodes[k]) * zp).mean()) for k in keys]))
+        return float(np.mean(np.real(np.exp(1j * np.stack([self._nodes[k] for k in keys])) * zp).mean(axis=1)))
 
     # ⊗ 09-16: `cycle_completion` (the held portrait SETTLED and read against its nearest attractor — the mouth's
     #   tone) went with the descent; the tone reads the same collectedness the observer reads (`coherence`).
@@ -662,9 +642,13 @@ class BeliefCore(Belief):
         for k, xi in self._link_nodes.items():                    # узлы, у которых есть связи, — в базе
             if k not in self._base_nodes:
                 self._base_nodes[k] = xi
-        for (a, b), w in self._durable_edges.items():            # «что за чем», весом
-            za, zb = np.exp(1j * self._base_nodes[a]), np.exp(1j * self._base_nodes[b])
-            self._base_asym += float(w) * np.outer(zb, za.conj()) / self.n
+        ab = list(self._durable_edges)                           # «что за чем», весом: Σ w·z_b z̄_aᵀ / n — произведением
+        for s in range(0, len(ab), _EDGE_BLOCK):                 #   на блок рёбер
+            blk = ab[s:s + _EDGE_BLOCK]
+            za = np.exp(1j * np.stack([self._base_nodes[a] for a, _ in blk]))
+            zb = np.exp(1j * np.stack([self._base_nodes[b] for _, b in blk]))
+            w = np.array([float(self._durable_edges[e]) for e in blk])
+            self._base_asym += (zb * w[:, None]).T @ za.conj() / self.n
         np.fill_diagonal(self._base_asym, 0)
 
     def _base_plant(self, ck: str, entry) -> None:
@@ -686,7 +670,7 @@ class BeliefCore(Belief):
         assembled base, the members are the base's nodes, and the held portrait is re-planted by the caller."""
         if self._base_asym is None or len(self._base_w) != len(self._durable_chunks):
             self._assemble_base()                                # first time, or the durables changed unseen
-        self.W_asym = self._base_asym.copy()
+        self.W_asym, self._w_shared = self._base_asym, True        # копия — лишь когда окно запишет ребро (`plant_edge`)
         self._nodes = dict(self._base_nodes)
         self._node_mat = None
         for ck, entry in self._durable_chunks.items():
@@ -950,7 +934,7 @@ class BeliefCore(Belief):
                     if j > 0.5 and j > best_res:
                         best_k, best_res = dk, j
         if dks:
-            sims = np.array([float(np.cos(cph - self._durable_chunks[d][0]).mean()) for d in dks])
+            sims = np.cos(cph - np.stack([self._durable_chunks[d][0] for d in dks])).mean(axis=1)
             bi = int(sims.argmax())
             rest = np.delete(sims, bi)
             matched = sims[bi] >= self._durable_chunks[dks[bi]][3]
@@ -1148,11 +1132,16 @@ class BeliefCore(Belief):
         # name matches word-against-word with the floor-1 names, exactly as the read-out climbs through the
         # rungs), an unnamed member by its own phase. Without this an L2 name is matched against the blurry
         # superpose-of-superposes and the signal vanishes (measured: right and control names both ~0.13).
-        member_phs = [self._chunk_name_ph.get(str(mk), np.asarray(mp, dtype=float)) for mk, mp in src]
+        MP = np.stack([np.asarray(self._chunk_name_ph.get(str(mk), np.asarray(mp, dtype=float)), dtype=float)
+                       for mk, mp in src])
         nph = np.asarray(name_phases, dtype=float)[: self.n] % TWO_PI
 
-        def fit(ph):                                          # SHARP: mean resonance with the members
-            return float(np.mean([float(np.cos(ph - np.asarray(mp)).mean()) for mp in member_phs]))
+        def fit(ph):                                          # средний резонанс с членами; `ph` — (n,) или стопка (k, n)
+            ph = np.asarray(ph, dtype=float)
+            if ph.ndim == 1:
+                return float(np.cos(ph - MP).mean(axis=-1).mean())
+            return np.concatenate([np.cos(ph[s:s + _GATE_BLOCK, None, :] - MP).mean(axis=-1).mean(axis=-1)
+                                   for s in range(0, len(ph), _GATE_BLOCK)])
 
         res = fit(nph)
         # exclude EVERYTHING under this chunk from the control, RECURSIVELY — its direct members AND, for a
@@ -1161,13 +1150,11 @@ class BeliefCore(Belief):
         # so no abstract L2 name can pass (measured: bar +0.279, every candidate rejected). A name is judged
         # against words OUTSIDE the abstraction, never against its own parts at any depth.
         excluded = self._chunk_concrete_keys(str(chunk_key)) | {str(mk) for mk, _ in src}
-        ctrl = [fit(np.asarray(v, dtype=float))                      # the field's OTHER known words (those with a link)
-                for k, v in self._link_nodes.items() if str(k) not in excluded]
+        ctrl = [np.asarray(v, dtype=float) for k, v in self._link_nodes.items() if str(k) not in excluded]
         if len(ctrl) >= 3:
-            a = np.asarray(ctrl)                             # how a TYPICAL known word fits these members
+            a = fit(np.stack(ctrl))                          # how a TYPICAL known word fits these members
         else:                                                # cold start — random-phase floor
-            rng = np.random.default_rng(self._seed)
-            a = np.array([fit(rng.uniform(0, TWO_PI, self.n)) for _ in range(n_rand)])
+            a = fit(np.random.default_rng(self._seed).uniform(0, TWO_PI, (n_rand, self.n)))
         bar = float(a.mean() + sigma_k * a.std())
         return res > bar and res > 0.0, res, bar
 
