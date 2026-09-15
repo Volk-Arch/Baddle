@@ -1,6 +1,7 @@
 """place_in_field_probe — can a place be PLANTED among the concepts without drowning them?
 
-This is the last step of hole §6. A place now has an address (`_place_address`), but the address is
+This is the last step of hole §6. A place is a well of the place field (its `_place_address` went with
+the old floor), and it is
 only useful in thought once it is a NODE in the same field concepts live in — then causality,
 topology and analogy work on it like on anything else.
 

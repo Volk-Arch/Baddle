@@ -127,7 +127,8 @@ class Gaze:
             r, sp = _np.unravel_index(int(_np.argmax(d)), d.shape)
             _hw = _np.shape(frame)[:2]
             eye = default_eye()
-            cx, cy, _sg, _oi, _ec, _in, _f, _e = eye._grid(_hw, 90.0, (0.0, 0.0))
+            from adapters.eye import SHARP_CAM
+            cx, cy, _sg, _oi, _ec, _in, _f, _e = eye._grid(_hw, SHARP_CAM[1], (0.0, 0.0))   # угол острой камеры — как у сетки `_eye_frame`
             return (float(cx[2 * RINGS // 3 + r, sp] / max(_hw[1], 1)),
                     float(cy[2 * RINGS // 3 + r, sp] / max(_hw[0], 1)), conf)
         except Exception:
@@ -136,10 +137,11 @@ class Gaze:
     def what_is_ahead(self, steps: int = 1) -> dict:
         """ЧТО ВПЕРЕДИ — ЧИТАЕТСЯ ОБЩИМ ЯДРОМ: от узла нынешнего места один направленный шаг по `W_asym` к
         сильнейшему узлу места (та же мера ребра, что у вещь → слово), и так `steps` раз; уверенность —
-        сила ребра. Наружу: место (яма), уверенность и протяжённость (путь, пройденный в нём, в единицах тела).
+        сила ребра. Наружу: место (яма) и уверенность. ⊗ 09-16: `span` (= `extent` ямы места, которого у мест
+        никто не пишет) и `members` сняты — читателя не было.
         ⊗ Прежде здесь ходил граф перегонов со счётчиками — второй орган последовательности рядом с
           ядром, у которого «что за чем» есть примитив. Перегон и есть место между событиями."""
-        _empty = {"stretch": None, "view": None, "confidence": 0.0, "span": None, "members": []}
+        _empty = {"stretch": None, "view": None, "confidence": 0.0}
         bc = self.rt.substrate.belief_core
         place = self.rt.place
         cur = place._place_cur
@@ -156,8 +158,4 @@ class Gaze:
                 return dict(_empty)
             key, conf = k, conf * min(1.0, sc)
         view = key[len("место:"):]
-        w = place._place_index(view)
-        pf = place._places_core()
-        span = float(pf.extent[w]) if (w is not None and w < pf.extent.size) else None
-        return {"stretch": view, "view": view, "confidence": round(float(conf), 3), "span": span,
-                "members": [view]}
+        return {"stretch": view, "view": view, "confidence": round(float(conf), 3)}

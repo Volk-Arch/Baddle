@@ -1182,12 +1182,12 @@ class BeliefCore(Belief):
             self._chunk_name_ph[str(key)] = np.asarray(name_phases, dtype=float)[: self.n] % TWO_PI
         return fits
 
-    def rem_downscale(self, factor: float = _DURABLE_REM_FACTOR, floor: float = _DURABLE_REM_FLOOR) -> int:
+    def rem_downscale(self, factor: float = _DURABLE_REM_FACTOR, floor: float = _DURABLE_REM_FLOOR) -> list:
         """REM synaptic homeostasis (Tononi SHY; Igor «ночью связи ослабевают при сне»). Every consolidated
         basin — chunk-abstraction AND concept — WEAKENS by `factor`, global and gentle («не терять сильно за
         ночь»): what the day deepened (high weight) stays above `floor`, the rarely-active sinks below and
         ATROPHIES. Two days of use → survives; a one-off day sinks. Wave-native REM consolidation replacing the
-        graph replay_touches path (belief узнаёт + кристаллизует сам). Returns the number pruned. Called from REM."""
+        graph replay_touches path (belief узнаёт + кристаллизует сам). Returns the pruned keys. Called from REM."""
         pruned: list = []
         for store in (self._durable_chunks,):
             for k in list(store):

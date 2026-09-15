@@ -1,5 +1,5 @@
 """ТЕЛО ЗА РУЛЁМ — ОДИН ОРГАН: прожитое кадра (агентность · удар · полотно) ⊕ команда (путь впереди ·
-привычка коры · блуждание).
+блуждание).
 
 ⊙ Перенесено из `api/runtime_sensors` как есть. Орган держит СВОЁ: ожидающий исхода акт, применённый
 акт, состояние блуждания, фронт удара и полотна, очередь эпизодов удара. ⊗ Очередь была ИЗМЕНЯЕМЫМ
@@ -30,7 +30,6 @@ class Wheel:
         self._pursuit_why = ""             # почему у руля нет цели на этом тике (прибор судьи 6)
         self._pursuit_geo = None           # (d, β°, κ, v, v_max) выбранной точки пути — прибор судьи, не орган
         self._pending_motor_entry = None
-        self._applied_act = None           # чем вели машину этот тик (руль, педаль) — из закона источника; None без него
         self._motor_steer: float = 0.0
         self._motor_throttle: float = 0.3
         self._prev_crash_kinds: int = 0
@@ -179,12 +178,6 @@ class Wheel:
             if entered:        # тот же примитив эпизода, что у ударов — но по переходу; в ядро — его потоком
                 self._incidents.append("за рулём: вылетел с дороги")
 
-    def apply(self, depth_law) -> None:
-        """ЧЕМ ВЕЛИ МАШИНУ ЭТОТ ТИК — применённый акт из закона источника (под автопилотом это руки
-        водителя); его кора и кладёт в моторный слот, а не выданную команду. Без закона — None."""
-        self._applied_act = ((float(depth_law["steer"]), float(depth_law["throttle"]))
-                             if depth_law and "steer" in depth_law else None)
-
     def _pursuit(self, body) -> "tuple[float, float] | None":
         """ТЕЛО ДОГОНЯЕТ ПОЛЕ (роадмап 7 · 6 · 9; Игорь 09-15: «поле уходит вперёд, что позволяет мыслить наперёд, и тело
         подтягивается к мыслям»). Поле помнит путь — файлы мест: позы тела при видах (клетки места), — и тело едет по
@@ -244,9 +237,9 @@ class Wheel:
 
     def _motor_emit(self, trace, dt) -> None:
         """РУЛЬ — ТЕЛО ДОГОНЯЕТ ПОЛЕ (`_pursuit`: знакомый путь впереди), без пути — блуждание
-        Орнштейна-Уленбека (разведка), энергия правит лишь его размахом. Чувствуется ПРИМЕНЁННЫЙ акт
-        (`_applied_act`, чем вели машину этот тик — под автопилотом это руки водителя), а не выданная
-        команда; своя команда ждёт исхода (`_pending_motor_entry` → felt agency).
+        Орнштейна-Уленбека (разведка), энергия правит лишь его размахом. Своя команда ждёт исхода
+        (`_pending_motor_entry` → felt agency). ⊗ 09-16: копия применённого акта (`apply` → `_applied_act` →
+        `_feel_act`) снята — её не читал никто.
         ⊗ 09-15: между путём и блужданием стояла ПРИВЫЧКА КОРЫ (`_habit`, достройка моторного слота
           второй верой) — судьи у неё не было ни одного, и она ушла вместе с корой."""
         import numpy as _np
@@ -264,8 +257,6 @@ class Wheel:
             self._motor_throttle = self._motor_throttle * _b + _np.random.normal(0.0, amp * _np.sqrt(_rel))
             steer = self._motor_steer = float(_np.clip(self._motor_steer, -1.0, 1.0))
             throttle = self._motor_throttle = float(_np.clip(self._motor_throttle, -1.0, 1.0))
-        felt = self._applied_act if self._applied_act is not None else (steer, throttle)
-        self.rt._feel_act(steer=felt[0], throttle=felt[1])
         trace["motor"] = {"steer": round(steer, 3), "throttle": round(throttle, 3), "pursuit": act is not None,
                           "why": self._pursuit_why, "geo": self._pursuit_geo if self._pursuit_why == "ok" else None}
         self._pending_motor_entry = _MotorAct(self.rt.loop.ts, [steer, throttle])

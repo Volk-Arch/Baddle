@@ -84,7 +84,7 @@ def main():
                         s = eye.look(fr, gaze=tuple(f_["act"]))
                         q = bc._project(np.concatenate([s.env, s.colour]))
                         k = f"{ch}@{p}@{sd}@{len(names)}"
-                        bc.plant_node(k, q, weight=1.0)
+                        bc.plant_node(k, q)
                         names[k] = ch
                         codes.setdefault(ch, []).append(q)
             # ⊙ ВОПРОС — ЧЕТВЁРТАЯ ПОЗА, ВЗГЛЯД СМЕЩЁН ОТ ВЕЩИ НА `ecc`

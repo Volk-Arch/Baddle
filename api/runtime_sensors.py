@@ -30,6 +30,8 @@ class SensorsMixin:
     _cerebellum = None                 # ожидаемое чувство своего акта против прожитого (`process.cerebellum`; рождается с потоком, как тело)
     _crashed_now = False               # удар на этом тонком тике
     _inner_frame = None
+    _inner_world = None              # прожитое последнего шага мира: shift · surprise · explained · act_residual · advance
+    _world_event = False             # событие мира на последнем шаге — неожиданность из ряда вон над своей историей
     _world_appraised = None
     _seen_surprise_hist = None
     _seen_charge_hist = None
@@ -57,7 +59,7 @@ class SensorsMixin:
     def _eye_frame(self, image, right=None, wide=None):
         """КАДР РАСКЛАДЫВАЕТСЯ ПО РАЗУ, И ПРЯМОЙ ВЗГЛЯД СНИМАЕТСЯ ПО РАЗУ → (arr, frames, взгляд).
 
-        ⊙⊙⊙ Один и тот же прямой взгляд нужен ДВОИМ, и оба брали его себе сами: `saccade.priority_map`
+        ⊙⊙⊙ Один и тот же прямой взгляд нужен ДВОИМ, и оба брали его себе сами: `saccade.saccade_field` (тогда `priority_map`)
         звал `eye.look(кадр)` ДВАЖДЫ (энергия и биение во времени), каждый раз заново раскладывая
         источник, а `_visual_features` — в третий. Четыре разложения кадра по 17 мс на тик там, где
         физика требует одного: это ровно `redundancy_probe` — орган ВЫВОДИТ свой вход вместо того,
@@ -73,7 +75,7 @@ class SensorsMixin:
         if (_memo is not None and _memo[0] is image and (right is None or _memo[3] is right)
                 and (wide is None or _memo[5] is wide)):
             return _memo[1], _memo[2], _memo[4]
-        # ⊙ глаз читает источник как есть: сетка размечена в углах (`eye.md` §3), широкий кадр — та же сетка
+        # ⊙ глаз читает источник как есть: сетка размечена в углах (`eye.md` §4), широкий кадр — та же сетка
         arr = _np.asarray(image)
         fr = default_eye().frames(arr, None if right is None else _np.asarray(right),
                                   wide=None if wide is None else _np.asarray(wide))
@@ -274,11 +276,10 @@ class SensorsMixin:
         return {**out, "envelope": _np.concatenate([_u(sight.env), _u(sight.colour)])}
 
     def feed_image(self, image: "np.ndarray", label: "str | None" = None,
-                   features: "dict | None" = None, act: "dict | None" = None,
-                   gaze=(0.0, 0.0)) -> dict:
+                   features: "dict | None" = None, gaze=(0.0, 0.0)) -> dict:
         """Vision path — the substrate SEES a frame (one look). Nothing raw goes up
         (09-09, Igor: «наверх — результат зрения, не сырые моды»): what settles — a thing's well — is
-        published as a node of the common core, and the look's own act lands in `_motor_acts`;
+        published as a node of the common core;
         the frame's lived residue — what the standing field, transported by the
         world's motion, could NOT explain — is the surprise that moves the chemistry through the
         SAME appraisal as text/sound. Static → ~0 («мелькнуло»), a scene-cut → a jolt (NE-spike),
@@ -297,14 +298,8 @@ class SensorsMixin:
         _env = _np.asarray((feat or {}).get("envelope", ()), dtype=float)
         if _env.size == 0 or not _np.any(_env):
             return {"seen": False}          # flat / blank frame — a silent channel
-        # СОБСТВЕННЫЙ АКТ ГЛАЗА В ПОЛЕ. Кадр целиком есть взгляд ПРЯМО и ШИРОКО — тоже акт, а не
-        # его отсутствие; фиксация внутри скана присылает свой (`feed_visual_field`).
-        # ⊙⊙ И СВЕДЕНИЕ ТУТ ЖЕ, ПОТОМУ ЧТО ОНО НЕ НАЗНАЧАЕТСЯ, А ЗАРАБАТЫВАЕТСЯ: команду вергенции
-        # выдаёт сам глаз по своему биению, значит и ПОЧУВСТВОВАТЬ её можно только ПОСЛЕ взгляда.
-        # Прежде здесь стоял постоянный `verge: 0.0` — акт, который никогда не совершался.
-        # ⊙ сведение объявляет сам взгляд (`_visual_features` → `verge`); одиночный кадр без взгляда (роут) сведения не делал
-        self._feel_act(**(act if act else {"gaze": gaze[0], "gaze_y": gaze[1],
-                                           "verge": float(feat["verge"] if "verge" in feat else 0.0)}))
+        # ⊗ 09-16: словарь своего акта (`_feel_act` → `_motor_acts`) снят — акт взгляда есть сама фиксация: её `gaze` и
+        #   заработанное биением сведение `verge` (`_visual_features`); читателя у копии не было.
         # ⭐ ДВИЖЕНИЕ = НЕОЖИДАННОСТЬ ШАГА МИРА (09-09). Прожитое кадра — чего стоячее поле,
         #   перенесённое ходом мира (поворот ⊕ ход вперёд; объявленный телом поворот — приором),
         #   НЕ объяснило в прямом взгляде: своё движение вычтено самим органом, остаётся ровно «что
@@ -561,7 +556,7 @@ class SensorsMixin:
         self.publish_thing(_laid.get("key"), word=m["label"])
         # …and the two branches finally MEET: where I am ⊗ what stands here, laid as one episode —
         # then the place is asked to SAY ITSELF, while the scene that makes the ordering readable is
-        # still the one in front of the eye (the spatial map is egocentric and current, §_place_name).
+        # still the one in front of the eye (the spatial map is egocentric and current).
         self.episodes._lay_episodes(place, m["fixations"], event=m["event"], memorable=m["memorable"])
         return {"n_fixations": len(m["fixations"]),
                 "paired": m["paired"],
@@ -617,7 +612,6 @@ class SensorsMixin:
                               depth_law=depth_law, dt=dt, parvo=parvo,
                               frame_wide=frame_wide)
         if trace.get("thin"):             # тонкий ход: показа нет (иерархия, маски, мозаика —
-            self.wheel.apply(depth_law)   # чем вели этот тик (закон источника)
             self.wheel._motor_emit(trace, dt)   # виды толстого), сразу к рулю и наружу. ⊙ Толстый ли
             return trace                  # тик, знает ТРАКТ, а не зовущий — он и говорит в следе.
         if parvo:                         # parvo publishes HELD perception state and leaves: no UI
@@ -628,26 +622,9 @@ class SensorsMixin:
         self.wheel._motor_emit(trace, dt)
         return trace
 
-    # ── Perception of committed input — own act, tone coupling,
+    # ── Perception of committed input — tone coupling,
     # form fluency, precision-weighted surprise, directional appraisal
     # (moved verbatim from the Runtime god-object, mechanical) ──
-
-    def _feel_act(self, **acts) -> None:
-        """СОБСТВЕННЫЙ АКТ — по ИМЕНИ степени свободы, а не по месту в списке.
-
-        Акт состояния держится ОДНИМ словарём (`_motor_acts`), а органы обновляют в нём каждый свою
-        часть: руль и педаль — этаж вождения, взгляд · сведение — глаз. Пока вектор собирался
-        позиционно, всякая новая степень свободы требовала правки каждого вызова, и акт, который
-        СОВЕРШАЛСЯ, но не попадал в свою позицию, субстратом не чувствовался — тот же класс, что
-        мёртвый провод, только со стороны выхода. Имя, которого в словаре нет, не заводится молча.
-        ⊗ 09-15: моторного слота коры (`MotorPhaseAdapter` → фаза акта) больше нет — акт читают
-          подъём взгляда вестибуляра и пробы, прямо из словаря.
-        """
-        import numpy as _np
-        st = self._motor_acts
-        for k, v in acts.items():
-            if k in st:
-                st[k] = float(_np.clip(float(v), -1.0, 1.0))
 
         # …and READ it, word by word. The turn above is judged whole — one number for the message —
         # but a sentence is met by a reader running ahead of it, and an odd word planted mid-sentence

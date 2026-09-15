@@ -501,15 +501,11 @@ class LLMGateway:
         try:
             _w = runtime.where_am_i() if runtime is not None else {}
             if _w:
-                # ⚠ A place is named BY WHAT STANDS IN IT, and the line has to SAY so. The bare
-                # noun («[где я: дом]») was read as «ты дома» — the name of the place became a
-                # claim about being at home, which is a different sentence entirely.
-                _known = "знакомое место" if _w.get("known") else "новое место, я тут впервые"
-                _parts = [_known if not _w.get("name") else f"{_known}, тут стоит: {_w['name']}"]
-                _ah = _w.get("ahead_name")
-                if _ah:
-                    _parts.append(f"за поворотом место, где стоит: {_ah}")
-                elif _w.get("ahead_confidence"):
+                # ⊗ 09-14: имени места по тексту нет (`_place_name` снесён); 09-16: рот читал `name`/`ahead_name`,
+                #   которых карта не пишет, — говорится ровно то, что карта держит: знакомо ли и есть ли место впереди.
+                _known = "знакомое место" if _w["known"] else "новое место, я тут впервые"
+                _parts = [_known]
+                if "ahead_confidence" in _w:
                     _parts.append("за поворотом — место, где я уже был")
                 place_context = f"\nЯ сейчас здесь: {'; '.join(_parts)}."
         except Exception:

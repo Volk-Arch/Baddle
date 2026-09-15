@@ -141,7 +141,7 @@ def collect(eye, views, right=None, fov=FOV):
 # ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛИ ДВА СОПЕРНИКА ЛИЧНОСТИ — `phase_visual.encode` (24 числа, среднее по кадру) и
 # `encode_local(6)`. Старый банк снесён 08-28, и соперничать больше не с кем: A/B против органа,
 # которого нет, есть соперник, который не может выиграть — зеркало ловушки, за которую дом ловил
-# себя 08-27. Числа, которыми глаз его побил, остались в `docs/eye.md` §2 (AUC 0.5219 → 0.966,
+# себя 08-27. Числа, которыми глаз его побил, остались в git (AUC 0.5219 → 0.966,
 # тракт 1.5% → 86.4%): это ИСТОРИЯ, а не действующий гейт.
 # ⊙ Живые соперники у пробы остались, и они МОГУТ выиграть: периферия против сведённого чтения,
 #   плоскость земли, вырезка против взгляда, разделитель против его отсутствия.
@@ -223,7 +223,7 @@ def beat(eye, n: int = 14, hard: bool = True) -> dict:
     truth = []
     # удержание взгляда — теми же полями, что у органа (`Runtime._gaze_hold`; заглушка, копирующая орган по одному
     # полю, отстаёт от него — 09-16: пустой словарь падал на `state["cell"]`)
-    hold, prev = {"cell": None, "n": 0.0, "max": 0.0, "dir": None, "land": None, "well": None, "extent": 0.0}, None
+    hold, prev = {"cell": None, "n": 0.0, "max": 0.0, "dir": None, "land": None, "k": 0, "well": None, "extent": 0.0}, None
     for t in np.linspace(0, len(L) - 1, n).astype(int):
         left = np.asarray(L[t])
         fr = eye.frames(left, np.asarray(R[t]), FOV)
@@ -319,7 +319,7 @@ def wired(n_read: int = 2) -> dict:
             r = rt.feed_image(im, features=feats(im))
             hit += int((r or {}).get("thing") == key_of[c])       # судится ЯМА: орган звука букв не различает
             tot += 1
-    return {"read": hit / max(1, tot), "n": tot, "motor_acts": dict(rt._motor_acts)}
+    return {"read": hit / max(1, tot), "n": tot}
 
 
 def wired_stereo(n: int = 6) -> dict:
@@ -328,26 +328,24 @@ def wired_stereo(n: int = 6) -> dict:
     ⚠⚠ Спрашивается не «умеет ли орган», а «СОВЕРШАЕТСЯ ЛИ АКТ». `Eye.frames` во всём проде звался
     один раз и всегда БЕЗ правого кадра: биение было `None` по построению, а `verge` писался
     постоянным нулём — акт, который никогда не совершался. Гейт красен, пока сведение не приходит
-    в моторный слот и дальность фиксации не ложится на ось z карты мест."""
+    самим взглядом (⊗ 09-16: моторного словаря нет — акт живёт в самой фиксации)."""
     from api.runtime import Runtime
     L = np.load("media/carla_full/frames.npy", mmap_mode="r")
     R = np.load("media/carla_full/frames_right.npy", mmap_mode="r")
     rt = Runtime()
-    verges, depths, felt = [], [], []
+    verges, depths = [], []
     for i in np.linspace(0, len(L) - 1, n).astype(int):
         res = rt.feed_visual_field(np.asarray(L[i]), n_fixations=3, frame_right=np.asarray(R[i]))
         for f in res.get("fixations", []):
             verges.append(float(f.get("verge") or 0.0))
             d = f.get("depth_px")
             depths.append(float("nan") if d is None else float(d))
-        felt.append(float(rt._motor_acts["verge"]))
     a, d = np.asarray(verges), np.asarray(depths)
     return {"фиксаций": int(a.size),
             "сведение ненулевое": float((np.abs(a) > 1e-9).mean()),
             "размах сведения (доля предела)": round(float(a.max() - a.min()), 3),
             "дальность вынута": float(np.isfinite(d).mean()),
-            "медиана дальности, px": round(float(np.nanmedian(d)), 2),
-            "дошло до моторного слота": float((np.abs(np.asarray(felt)) > 1e-9).mean())}
+            "медиана дальности, px": round(float(np.nanmedian(d)), 2)}
 
 
 def wired_scan(n_read: int = 2) -> dict:
@@ -407,13 +405,12 @@ def main():
     wd = wired()
     print("ТРАКТ ЦЕЛИКОМ — учим 33 буквы через feed_image, читаем чужим шрифтом")
     print(f"  НОВЫЙ ГЛАЗ прочитал верно: {wd['read']:.1%} из {wd['n']}")
-    # ⊗ 09-16: строка «моторный слот …» снята — слота коры нет с 09-15, акт лежит словарём (`motor_acts` ниже)
+    # ⊗ 09-16: строка «моторный слот …» снята — слота коры нет с 09-15, словаря копии акта нет с 09-16
     # ⚠ ЭТО КАРТОЧКИ, А НЕ ЕЗДА: карточка предъявляется ЦЕЛИКОМ (взгляд прямо ⇒ gaze = 0), пары у
     # неё нет (⇒ биения нет ⇒ verge = 0), руля с педалью на этом пути не существует. Нули здесь —
     # ЧЕСТНЫЙ ответ, а не мёртвый провод; акт, который МОЖЕТ быть ненулевым, судит `wired_stereo`
-    # ниже («дошло до моторного слота»). Строка подписана, потому что без подписи её читают как
+    # ниже (сведение ненулевое). Строка подписана, потому что без подписи её читают как
     # «субстрат не чувствует своего акта» — я сам так и прочитал 08-28.
-    print(f"  акты в поле НА КАРТОЧКЕ (взгляд прямо, пары нет ⇒ нули честны): {wd['motor_acts']}")
     ws = wired_scan()
     print("  вещь НЕ В ЦЕНТРЕ (до ±30% кадра), тот же тракт:")
     print(f"    со взглядом туда: {ws['gaze']:.1%}   без взгляда: {ws['straight']:.1%}   из {ws['n']}")

@@ -359,8 +359,8 @@ class FreeRun(_RunBase):
                 st.join(timeout=3.0)
             # без конвейера узнавание снова идёт подряд, и быстрый путь читает ядро сам
             self.rt._stream().recognise = self.rt.recognise_moment
-            self.rt._expect_snap = {"ahead": {"stretch": None, "view": None, "confidence": 0.0, "span": None,
-                                              "members": []}, "want": None, "held": []}   # пусто, не None: быстрый путь ядра не читает
+            self.rt._expect_snap = {"ahead": {"stretch": None, "view": None, "confidence": 0.0},
+                                    "want": None, "held": []}   # пусто, не None: быстрый путь ядра не читает
             self._shutdown_world()
 
     # ── the PARVO worker — full perception beside the wheel, publishes held state ──

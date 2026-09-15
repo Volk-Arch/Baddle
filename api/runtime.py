@@ -111,11 +111,13 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._frame_memorable: bool = False               # событие мира на этом кадре (`_world_step`)
         self._video_stream = None                         # живой поток кадров — рождается первым кадром (`_stream`)
         self._cochlear_adapter = self._hearing._adapter    # одна улитка: ухо и голос
-        # СВОЙ АКТ — по имени степени свободы (`_feel_act`); читают вестибуляр взгляда и пробы
-        self._motor_acts: dict = {"steer": 0.0, "throttle": 0.0, "gaze": 0.0, "gaze_y": 0.0, "verge": 0.0}
-        # удержание взгляда потока (`saccade.hold_gaze`): клетка · сколько тактов держится · свой максимум · направление
-        self._gaze_hold: dict = {"cell": None, "n": 0.0, "max": 0.0, "dir": None, "land": None, "well": None, "extent": 0.0}
-        # ⊙ ОРГАНЫ ЗРЕНИЯ И ТЕЛА — здесь: моторные акты объявлены выше, и им есть на что сесть
+        # ⊗ 09-16: словарь своего акта (`_motor_acts` ← `_feel_act`) снят — его не читал никто, кроме пробы; акт взгляда
+        #   живёт в самой фиксации (`gaze` · `verge`), акт руля — у руля (`_MotorAct`, ждущий исхода)
+        # удержание взгляда потока (`saccade.hold_gaze`): клетка · сколько тактов держится · свой максимум · направление ·
+        #   масштаб запуска посадки · её рунг · яма под взглядом · протяжённость найденного
+        self._gaze_hold: dict = {"cell": None, "n": 0.0, "max": 0.0, "dir": None, "land": None, "k": 0,
+                                 "well": None, "extent": 0.0}
+        # ⊙ ОРГАНЫ ЗРЕНИЯ И ТЕЛА — здесь
         self._birth_organs()
         from process.sound_memory import SoundMemory
         self.sound_memory = SoundMemory(self)

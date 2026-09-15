@@ -51,7 +51,7 @@ def run_rem_cycle(substrate: Any, state: Any, *, runtime: Any = None,
         if runtime is not None and hasattr(runtime, "sleep_wave_organs"):
             summary["wave_organs"] = runtime.sleep_wave_organs()
     except Exception as e:
-        summary["belief_resident"] = {"error": str(e)}
+        summary["error"] = str(e)
     return summary
 
 
