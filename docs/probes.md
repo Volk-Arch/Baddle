@@ -8,12 +8,11 @@
 > **мёртвые ссылки** — читает имя, которого в дереве нет.
 
 
-**120** скриптов · с баром **64** · ездовых **2**, из них на даровой глубине **0** · с мёртвой ссылкой **1**
+**117** скриптов · с баром **62** · ездовых **2**, из них на даровой глубине **0** · с мёртвой ссылкой **1**
 
 
 | прибор | вопрос | бар | глубина | мёртвые ссылки |
 |---|---|---|---|---|
-| `accretion_cost_probe` | laying a memory must not cost the whole memory. | ✔ | — | — |
 | `ach_thaw_probe` | ACh-thaw probe — the felt-sense timescale is state-dependent. | ✔ | — | — |
 | `allocentric_map_probe` | the biologically-correct place code: ONE allocentric map, egocentric views | — | — | — |
 | `amygdala_probe` | is conditioning ALREADY there? «этот вид → больно» in one pairing. | ✔ | — | — |
@@ -39,13 +38,11 @@
 | `cohesion_probe` | СЦЕПЛЕНИЕ ЧЕРЕЗ `self` — чем органы держатся друг за друга ВНУТРИ одного класса. | ✔ | — | — |
 | `consciousness_probe` | the consciousness-spectrum components, checked LIVE. | — | — | — |
 | `contour_carry_probe` | ПЕРЕЖИВАЮТ ЛИ КОНТУРЫ САККАДУ, И НА КАКОМ ЭТАЖЕ. | — | — | — |
-| `cycle_completion_probe` | does the held portrait CLOSE its cycle (Habr 962424)? | ✔ | — | — |
 | `dead_name_probe` | МЁРТВОЕ ПУБЛИЧНОЕ ИМЯ — функция/класс верхнего уровня, не упомянутые НИГДЕ вне своего файла. | — | — | — |
 | `defaulted_probe` | defaulted — ГДЕ В ТИКЕ ВОЗВРАЩАЕТСЯ УМОЛЧАНИЕ ВМЕСТО ВЕЛИЧИНЫ. Один прибор на весь класс. | ✔ | — | — |
 | `dialogue_regression` | the self-knowledge dialogue as a standing regression. | — | — | — |
 | `drive_capture_check` | is the driven capture actually what it claims to be? | ✔ | — | — |
 | `episode_bind_probe` | §4 of the vision pipeline: does (place ⊕ object) become an EPISODE that | ✔ | — | — |
-| `eps_axis_probe` | ОДНА ЛИ ОСЬ У ДВУХ ПОЛЕЙ ДОМА — замер на настоящем вопросе узнавания. | — | — | — |
 | `eye_probe` | СУДЬЯ НОВОГО ГЛАЗА — на его собственном этаже и за секунды. | — | — | — |
 | `felt_sense_probe` | Felt-sense probe — verify the slow 3-D interoceptive self-model. | — | — | — |
 | `field_carry_probe` | ПЕРЕЖИВАЕТ ЛИ СТОЯЧЕЕ ПОЛЕ САККАДУ, И ГДЕ ИМЕННО ОНО ТЕРЯЕТ. | — | — | — |
@@ -111,7 +108,7 @@
 | `theme_probe` | есть ли у темы разговора носитель в поле (роадмап 37), без рта и без графа. | ✔ | — | — |
 | `thing_boundary_probe` | РЕЖЕТ ЛИ АКТ ГРАНИЦУ ВЕЩИ, ИЛИ ЕЁ РЕЖЕТ КАРТИНКА. | — | — | — |
 | `thing_continuity_probe` | ③⊕⑦: ТА ЖЕ ВЕЩЬ ЧЕРЕЗ КАДРЫ — ОДНА ЯМА; ЗАМЕНЁННАЯ НА ТОМ ЖЕ МЕСТЕ — НОВАЯ. | — | — | — |
-| `thought_walk_probe` | ходит ли мысль сама (мышление по словам, 09-12): после чтения поле в холостом такте | ✔ | — | — |
+| `thought_walk_probe` | ходит ли мысль и встаёт ли сама (мышление по словам, 09-12; бой мысли, 09-16). | ✔ | — | — |
 | `time_reverse_experiment` | Time-reverse encoding experiment — время как content-addressable ключ. | — | — | — |
 | `tsar_dialogue` | ОДИН сквозной прогон мышления, как оно есть после 09-12/13: слово входит как речь (рот учит ухо), | — | — | — |
 | `tsp_wave_probe` | — без докстринга — | — | — | — |
