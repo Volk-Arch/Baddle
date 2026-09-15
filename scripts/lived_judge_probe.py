@@ -180,11 +180,17 @@ def record_steps(rt, sim) -> list:
                 _m = np.asarray(fld._mu0, dtype=float)
                 rings = tuple(float(1.0 - (_m[lo:hi] * _a[lo:hi]).sum() / max(float(_a[lo:hi].sum()), 1e-12))
                               for lo, hi in ((_BE[0], _BE[1]), (_BE[1], _BE[2]), (_BE[2], _BE[3])))
+            # ⊙ свободная дальность (09-16, прибор без бара): что педаль по дальности позволила бы телу здесь — пока торможение
+            #   не прожито, свободное за вычетом упреждения стоя за секунду хода; судится против истинной скорости позы
+            _free = float(w["free"])
+            _hold = (max(0.0, _free - 3.0 * rt._source_eye_h()) / 1.0
+                     if body is not None and _free == _free and getattr(rt, "_video_stream", None) is not None else float("nan"))
             steps.append((float(sim()), y0, -float(w["shift"][0]),
                           float(body.moved) if body is not None else float("nan"),
                           float(w["explained"]),
                           None if t is None else (t.trace.copy(), t.lived.copy()),
-                          [id(a) for a in before], [(id(a), float(a[2])) for a in acts], t_eat, place, rings))
+                          [id(a) for a in before], [(id(a), float(a[2])) for a in acts], t_eat, place, rings,
+                          _free, _hold))
         return w
     rt._world_step = world_step
     return steps
@@ -589,11 +595,12 @@ def judge_d(steps, pose_log) -> dict:
         rg = s[10] if (len(s) > 10 and s[10] is not None) else (float("nan"),) * 3
         rows.append((s[0], dt, d_true, s[1], s[2], s[3], s[4], float(np.interp(s[0], t, vgt)),
                      float(seg[m].sum()), float(abs(np.degrees(canal - d_true)) <= TRUTH_AGREE_DEG),
-                     float(s[8]) if len(s) > 8 else float("nan"), *rg))
+                     float(s[8]) if len(s) > 8 else float("nan"), *rg,
+                     float(s[11]) if len(s) > 11 else float("nan"), float(s[12]) if len(s) > 12 else float("nan")))
     d = {"n": len(rows)}
     if len(rows) < 10:
         return d
-    sim, dt, dtr, prior, read, moved, ex, vt, path, agree, teat, rf, rn, rp = np.array(rows, dtype=float).T
+    sim, dt, dtr, prior, read, moved, ex, vt, path, agree, teat, rf, rn, rp, free, holdv = np.array(rows, dtype=float).T
     bad = sim[agree < 0.5]
     ok = (np.min(np.abs(sim[:, None] - bad[None, :]), axis=1) > 0.5) if bad.size else np.ones(len(sim), bool)
     turn = ok & (np.degrees(np.abs(dtr)) / dt >= TURN_DEG_S)
@@ -647,6 +654,19 @@ def judge_d(steps, pose_log) -> dict:
     mv = ok & (vt > 1.0)
     d["explained_moving"] = float(ex[mv].mean()) if mv.any() else float("nan")
     d["explained_all"] = float(ex.mean())
+    # ⊙ свободная дальность на ходу (09-16, прибор без бара): читается ли, как далеко, и держала ли бы педаль по ней тело
+    #   ниже истинной скорости позы (автопилот записи не бьётся — где он ехал быстрее, чем позволила бы дальность, там
+    #   либо дальность врёт, либо автопилот жил на прожитом торможении)
+    fm = mv & np.isfinite(free)
+    d["free"] = {"read": float(np.mean(np.isfinite(free[mv]) | np.isinf(free[mv]))) if mv.any() else float("nan"),
+                 "clear": float(np.mean(np.isinf(free[mv]))) if mv.any() else float("nan"),
+                 "p10": float(np.percentile(free[fm], 10)) if fm.any() else float("nan"),
+                 "p50": float(np.percentile(free[fm], 50)) if fm.any() else float("nan"),
+                 "hold": float(np.mean(holdv[mv] < vt[mv])) if mv.any() else float("nan"),
+                 "bands": [(lo, hi, int(k.sum()), float(np.median(free[k])) if k.any() else float("nan"),
+                            float(np.mean(holdv[k] < vt[k])) if k.any() else float("nan"))
+                           for lo, hi in ((1, 3), (3, 6), (6, 9), (9, 999))
+                           for k in (fm & (vt >= lo) & (vt < hi),) if k.sum() >= 10]}
     # ⊙ остаток по кольцам (роадмап 2): объяснено на ходу по полосам сетчатки, и то же по полосам скорости
     d["rings_moving"] = tuple(float(np.nanmean(r[mv])) if mv.any() and np.isfinite(r[mv]).any() else float("nan")
                               for r in (rf, rn, rp))
@@ -795,6 +815,12 @@ def report_d(d) -> bool:
     g4 = d["explained_moving"] >= 0.67
     print(f"   ④ объяснено на ходу {d['explained_moving']:.3f} (всё {d['explained_all']:.3f}) — "
           f"{'PASS' if g4 else 'FAIL'} (≥ 0.67)")
+    fr_ = d.get("free")
+    if fr_ is not None and fr_["read"] == fr_["read"]:
+        print(f"      свободная дальность на ходу (09-16, прибор, без бара): прочитана в {fr_['read']:.0%} шагов, чисто в "
+              f"{fr_['clear']:.0%} · конечная p10 {fr_['p10']:.1f} м · медиана {fr_['p50']:.1f} м · педаль по ней держала бы "
+              f"ниже позы в {fr_['hold']:.0%} шагов · по скорости: " + " · ".join(
+                  f"{lo}…{hi if hi < 999 else ''} м/с {md:.1f} м, держала бы {hd:.0%} (n {n})" for lo, hi, n, md, hd in fr_["bands"]))
     rm = d.get("rings_moving")
     if rm is not None and np.isfinite(rm).any():
         print(f"      по кольцам на ходу (прибор, без бара): фовея {rm[0]:.3f} · окрестность {rm[1]:.3f} · периферия {rm[2]:.3f}"

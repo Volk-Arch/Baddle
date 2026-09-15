@@ -164,10 +164,12 @@ class Wheel:
             #   отолитов и каналов) тела не даёт — и тогда нагрузка не чувствуется, а не «нагрузка ноль»
             if depth_law and "g_lat" in depth_law:
                 self.rt._feel_load(float(depth_law["g_lat"]), float(depth_law["g_lon"]))
-                self.rt._cerebellum.feel_lateral(float(depth_law["g_lat"]), bool(crashed))
+                self.rt._cerebellum.feel_load(float(depth_law["g_lat"]), float(depth_law["g_lon"]), bool(crashed))
                 if "steer" in depth_law and self.rt._video_stream is not None:    # пара «применённый руль → поворот»
+                    _iw = self.rt._inner_world                                     # …берётся при согласии поля и каналов (09-16)
                     self.rt._cerebellum.learn_turn(float(depth_law["steer"]), float(self.rt._video_stream.body.v),
-                                                   float(depth_law["yaw_rate"]), float(dt), bool(crashed))
+                                                   float(depth_law["yaw_rate"]), float(dt), bool(crashed),
+                                                   disagree=None if _iw is None else _iw["act_residual"])
             # ⊙⊙ ПОЛОТНО ПОД КОЛЁСАМИ — УРОВЕНЬ, и живёт он тут, а не в маске ударов. Съезд и возврат
             # суть ДВА ПЕРЕХОДА одного уровня; наказание за состояние их не различает вовсе — оно
             # бьёт одинаково и на первом кадре в траве, и на трёхсотом, и потому не говорит, какое
@@ -202,8 +204,7 @@ class Wheel:
         #   впереди только свой; нет и его — блуждание. ⊗ Прежде руль брал позы ВСЕЙ карты в охвате — смотрел в карту,
         #   а не в то, что держит мысль, и на развилке выбирал ближайшую позу, чьей бы она ни была.
         cur = self.rt.place._place_cur
-        plan = {int(str(k)[len("место:p"):]) for k in self.rt._plan
-                if str(k).startswith("место:p") and str(k)[len("место:p"):].isdigit()}
+        plan = self.rt.place.plan_wells()
         if cur is not None:
             plan.add(int(cur))
         P = pf.pose
@@ -231,25 +232,72 @@ class Wheel:
         steer = self.rt._cerebellum.steer_for(kappa_near,
                                               float(_np.clip(2.0 * eye_h * _np.sin(beta) / max(float(d[i]), eye_h), -1.0, 1.0)))
         # ⊙ ПЕДАЛЬ — КРИВИЗНА ПУТИ ВПЕРЕДИ ПРОТИВ ПРОЖИТОГО БОКОВОГО БРОСКА (второй живой прогон: полный ход в поворот
-        #   при мягком руле — 20 ударов в минуту, как у блуждания). Дальняя точка пути (2.5 упреждения) даёт кривизну
-        #   κ = 2·sin β / d; скорость, при которой бросок κ·v² не превысит прожитого без удара, — предел тела; пока тело
-        #   ничего не прожило — полхода. Единицы — закон источника (`v_design`, м/с; `g_lat`, м/с²).
+        #   при мягком руле — 20 ударов в минуту, как у блуждания) ⊕ СВОБОДНАЯ ДАЛЬНОСТЬ ПАРЫ (09-16) — одна педаль
+        #   (`_pedal`). Дальняя точка пути (2.5 упреждения) даёт кривизну κ = 2·sin β / d.
         j = int(cand[_np.argmin(_np.abs(d[cand] - 2.5 * reach))])
         kappa = max(abs(2.0 * _np.sin(beta) / max(float(d[i]), eye_h)),
                     abs(2.0 * _np.sin(float(_np.arctan2(across[j], along[j]))) / max(float(d[j]), eye_h)))
-        v_design = float(vs._depth_law["v_design"])
-        lat = self.rt._cerebellum.lateral_limit()
-        v_max = float(_np.sqrt(lat / max(kappa, 1e-6))) if lat is not None else 0.5 * v_design
-        target_v = min(v_design, v_max)
-        throttle = float(_np.clip(2.0 * target_v / v_design - 1.0, -1.0, 1.0))
+        throttle, target_v = self._pedal(kappa)
         self._pursuit_why = "ok"
         self._pursuit_geo = (round(float(d[i]), 2), round(float(_np.degrees(beta)), 1), round(float(kappa), 4),
-                             round(float(body.v), 2), round(float(v_max), 2))       # прибор судьи: что видел руль
+                             round(float(body.v), 2), round(float(target_v), 2))    # прибор судьи: что видел руль
+        return steer, throttle
+
+    def _free_ahead(self) -> float:
+        """Свободная дальность впереди, м (шаг мира, `InnerEye.free_ahead`): `inf` — чисто, `nan` — пары нет."""
+        iw = self.rt._inner_world
+        return float("nan") if iw is None else float(iw["free"])
+
+    def _pedal(self, kappa: float) -> "tuple[float, float]":
+        """ПЕДАЛЬ — (команда −1…1, скорость, м/с): скорость, которую тело себе позволяет, — не выше проектной; не выше
+        той, на которой бросок κ·v² в поворот впереди остаётся в прожитом без удара (`lateral_limit`); не выше той, с
+        которой прожитое торможение остановит тело до стоящего впереди (09-16: свободная дальность пары за вычетом
+        упреждения стоя, `v² = 2·a·D`; ближе упреждения — стоять), а пока торможение не прожито — той, что пройдёт
+        свободное за секунду своего хода. Дальности нет (пары нет) — этого предела нет. Единицы — закон источника
+        (`v_design`, м/с; `g`, м/с²). ⊗ Половина проектной как педаль до первого прожитого броска (число) снята 09-16."""
+        import numpy as _np
+        law = self.rt._video_stream._depth_law
+        v_design, eye_h = float(law["v_design"]), float(law["eye_h"])
+        cb = self.rt._cerebellum
+        target = v_design
+        lat = cb.lateral_limit()
+        if lat is not None:
+            target = min(target, float(_np.sqrt(lat / max(abs(float(kappa)), 1e-6))))
+        free = self._free_ahead()
+        if free == free:
+            room = max(0.0, free - 3.0 * eye_h)                     # до стоящего впереди за вычетом упреждения стоя
+            dec = cb.decel_limit()
+            target = min(target, float(_np.sqrt(2.0 * dec * room)) if dec is not None else room / 1.0)
+        return float(_np.clip(2.0 * target / v_design - 1.0, -1.0, 1.0)), float(target)
+
+    def _follow_gaze(self, body) -> "tuple[float, float] | None":
+        """«КОГДА» ПОВОРАЧИВАТЬ НА УЛИЦЕ, КОТОРОЙ НЕТ В КАРТЕ (09-16): руль идёт за взглядом там, где взгляд тянет
+        ОЖИДАНИЕ — точка кадра, где ждётся перемена раскладки к следующему месту плана (`_ahead_gaze`; `_gaze_hold`:
+        «pull» = «ahead», «dir» = направление взгляда от оси головы, рад). Руль — на ту же кривизну, что и к точке пути:
+        κ = 2·sin β / упреждение, через усиление мозжечка; педаль — та же (`_pedal`). Взгляд тянет вещь или никто —
+        руля нет, блуждание."""
+        import numpy as _np
+        vs = self.rt._video_stream
+        st = self.rt._gaze_hold
+        if body is None or vs is None or vs._depth_law is None or self.rt._cerebellum is None:
+            return None
+        if st["pull"] != "ahead" or st["dir"] is None:
+            return None
+        eye_h = float(vs._depth_law["eye_h"])
+        beta = float(st["dir"][0])                                   # вправо от оси головы — правый руль
+        reach = 3.0 * eye_h + max(0.0, float(body.v)) * 1.0
+        kappa = 2.0 * _np.sin(beta) / reach
+        steer = self.rt._cerebellum.steer_for(kappa, float(_np.clip(2.0 * eye_h * _np.sin(beta) / reach, -1.0, 1.0)))
+        throttle, target_v = self._pedal(kappa)
+        self._pursuit_why = "gaze"
+        self._pursuit_geo = (round(reach, 2), round(float(_np.degrees(beta)), 1), round(float(kappa), 4),
+                             round(float(body.v), 2), round(float(target_v), 2))
         return steer, throttle
 
     def _motor_emit(self, trace, dt) -> None:
-        """РУЛЬ — ТЕЛО ДОГОНЯЕТ ПОЛЕ (`_pursuit`: знакомый путь впереди), без пути — блуждание
-        Орнштейна-Уленбека (разведка), энергия правит лишь его размахом. Своя команда ждёт исхода
+        """РУЛЬ — ТЕЛО ДОГОНЯЕТ ПОЛЕ (`_pursuit`: знакомый путь впереди), без пути — за взглядом, который тянет
+        ожидание места (`_follow_gaze`, 09-16), без него — блуждание Орнштейна-Уленбека (разведка), энергия правит лишь
+        его размахом, а педаль и в блуждании не выше свободной дальности (09-16). Своя команда ждёт исхода
         (`_pending_motor_entry` → felt agency). ⊗ 09-16: копия применённого акта (`apply` → `_applied_act` →
         `_feel_act`) снята — её не читал никто.
         ⊗ 09-15: между путём и блужданием стояла ПРИВЫЧКА КОРЫ (`_habit`, достройка моторного слота
@@ -257,6 +305,8 @@ class Wheel:
         import numpy as _np
         vs = self.rt._video_stream
         act = self._pursuit(vs.body if vs is not None else None)
+        if act is None:
+            act = self._follow_gaze(vs.body if vs is not None else None)
         if act is not None:
             steer, throttle = act
             self._motor_steer, self._motor_throttle = steer, throttle     # блуждание продолжится с места, где руль отпустили
@@ -269,6 +319,8 @@ class Wheel:
             self._motor_throttle = self._motor_throttle * _b + _np.random.normal(0.0, amp * _np.sqrt(_rel))
             steer = self._motor_steer = float(_np.clip(self._motor_steer, -1.0, 1.0))
             throttle = self._motor_throttle = float(_np.clip(self._motor_throttle, -1.0, 1.0))
+            if vs is not None and vs._depth_law is not None and self.rt._cerebellum is not None and "v_design" in vs._depth_law:
+                throttle = min(throttle, self._pedal(0.0)[0])       # и разведка не едет в стоящее впереди (09-16)
         trace["motor"] = {"steer": round(steer, 3), "throttle": round(throttle, 3), "pursuit": act is not None,
-                          "why": self._pursuit_why, "geo": self._pursuit_geo if self._pursuit_why == "ok" else None}
+                          "why": self._pursuit_why, "geo": self._pursuit_geo if self._pursuit_why in ("ok", "gaze") else None}
         self._pending_motor_entry = _MotorAct(self.rt.loop.ts, [steer, throttle])

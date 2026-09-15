@@ -47,10 +47,13 @@ class Gaze:
           `vision_concepts` (08-31), а карта актов ключевалась ямой, не словом; сама карта актов ушла с ним."""
         ex = ex if ex is not None else self._expectation()
         bias = self._ahead_gaze(arr, ex)         # nothing named to look for → let the PLACE aim the eye
+        pull = "ahead" if bias is not None else None
         if bias is None:
             bias = self._held_gaze(arr, ex)      # …or let the THOUGHT aim it: a held thing with a known act
+            pull = "held" if bias is not None else None
         # ⊗ 09-15: третьим источником стояла кора («куда глаз привык смотреть при этой мысли», 40) — за
         #   весь прогон записи она не целила НИ РАЗУ, и ушла вместе со вторым полем.
+        self.rt._gaze_hold["pull"] = pull        # ⊙ 09-16: руль идёт за взглядом, который тянет ожидание места
         return bias
 
     def _held_gaze(self, frame, ex: "dict | None" = None) -> "tuple | None":

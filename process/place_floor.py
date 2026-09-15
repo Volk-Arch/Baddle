@@ -103,6 +103,12 @@ class PlaceFloor:
         k = int(_np.argmin(d))
         return float(d[k]), arr[k]
 
+    def plan_wells(self) -> set:
+        """ЯМЫ МЕСТ, КОТОРЫЕ ДЕРЖИТ МЫСЛЬ ВПЕРЕДИ — путь последнего боя по карте (`Runtime._plan`, узлы «место:p»);
+        читают руль (путь впереди, 6) и чтение места после разрыва мира (кандидат первым делом, 09-16)."""
+        return {int(str(k)[len("место:p"):]) for k in self.rt._plan
+                if str(k).startswith("место:p") and str(k)[len("место:p"):].isdigit()}
+
     def _place_proj(self):
         """ПРОЕКТОР ГИППОКАМПА — фазы раскладки и вида в ширине эпизодов (`_SCENE_UNITS`): одна проекция
         на обе половины эпизода место ⊗ вещь, чтобы они жили в одном пространстве."""
@@ -202,6 +208,15 @@ class PlaceFloor:
                 return {"view": None, "known": False, "n_views": pf.n_wells, "stretch": None}
             # ⊙ событие было на пропущенном миге, а этот объяснён — он и есть первый кадр следующего места
         prev = self._place_prev
+        if (cur is None and prev is not None and p is not None and _np.isfinite(self._place_unc)
+                and self._path_gap(prev, p)[0] <= step + self._place_unc):
+            # ⊙ 09-16: ПЕРЕХОД ДЛИТСЯ, ПОКА ТЕЛО НА ПУТИ КОНЧИВШЕГОСЯ МЕСТА — событие кончило место, но тело ещё
+            #   идёт по его файлу: читать здесь среди других ям — узнать соседа (сырьё судьи: старты круга 1 — «прежнее»
+            #   5 из 10, 4 ↔ 5), рыть — родить яму на чужом пути (яма 6 на пути 3, кандидатов нет). Ни чтения, ни
+            #   рождения: следующее место начинается там, где путь прежнего кончился, и своя высота глаза пути
+            #   считается оттуда. Кончившееся место кандидатом при этом не бывает (⊗ 09-10).
+            self._place_dug_since = 0.0
+            return {"view": None, "known": False, "n_views": pf.n_wells, "stretch": None}
         known = False
         same = cur
         if cur is None:
@@ -217,7 +232,13 @@ class PlaceFloor:
                 #   быть тем же местом после него, узнаётся, как все, — а кончившееся место кандидатом не бывает.
                 gaps = {int(w): self._path_gap(w, p) for w in pf.alive() if w != prev}
                 near = [w for w, (dist, _q) in gaps.items() if dist <= step + self._place_unc]
-                if near:
+                # ⊙ 09-16: ПОСЛЕ РАЗРЫВА МИРА КАНДИДАТ ПЕРВЫМ ДЕЛОМ — МЕСТО, ЧТО МЫСЛЬ ДЕРЖИТ ВПЕРЕДИ (план): окно
+                #   бесконечно (ни где я, ни куда смотрю), и чтение среди всей карты путало ту же улицу 47 м назад; план —
+                #   ожидание, где тело окажется. Отказ чтения (норма шага) — и тогда среди всех, как прежде.
+                planned = [w for w in near if w in self.plan_wells()] if not _np.isfinite(self._place_unc) else []
+                if planned:
+                    same, _share, _ev, hit = pf.read([f], among=planned)
+                if same is None and near:
                     same, _share, _ev, hit = pf.read([f], among=near)
             known = same is not None
             if known:

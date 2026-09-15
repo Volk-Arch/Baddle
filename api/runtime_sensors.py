@@ -125,7 +125,7 @@ class SensorsMixin:
         (единственный путь: запись, камера)."""
         if self._inner_frame is fr:
             return self._inner_world
-        reach = took = None
+        reach = took = lane = None
         if body is not None:
             # ⊙ ОДНО ЧТЕНИЕ ИНТЕГРАЛОВ ТЕЛА НА ШАГ (`Body.take`): его поворот — приор поля, его время — масштаб
             #   хода и шаг пути; что каналы доложат, пока шаг идёт, достанется следующему. ⊗ Прежде накопители
@@ -139,11 +139,15 @@ class SensorsMixin:
             if float(body.baseline) > 0.0:
                 from process.body import V_REACH_MS
                 reach = V_REACH_MS * took[2] / float(body.baseline)   # сколько тело способно пройти за этот шаг
-        w = self._inner_field().step(pre, turn=turn, reach=reach)
+                lane = self._source_eye_h() / float(body.baseline)    # полоса тела — его же единица пути, разносов глаз
+        w = self._inner_field().step(pre, turn=turn, reach=reach, lane=lane)
         self._inner_frame = fr
+        # ⊙ свободная дальность (09-16) — наружу в метрах: разносы глаз переводит тело (`baseline`), как и ход
+        free = float(w["free"])
         self._inner_world = {"shift": (float(w["shift"][0]), float(w["shift"][1])),
                              "surprise": float(w["surprise"]), "explained": float(w["explained"]),
-                             "act_residual": w.get("act_residual"), "advance": w.get("advance")}
+                             "act_residual": w["act_residual"], "advance": w["advance"],
+                             "free": (free * float(body.baseline) if body is not None and free == free else float("nan"))}
         if body is not None:
             adv = w.get("advance")
             if body.v == body.v and (float(w["surprise"]) >= 1.0 or self._crashed_now):
@@ -152,7 +156,8 @@ class SensorsMixin:
             elif adv is not None and adv == adv and took[2] > 0.0 and float(body.baseline) > 0.0:
                 # ⊙ МОЗЖЕЧОК, СКОРОСТЬ (09-15, роадмап 6): между чтениями поля тело интегрирует отолиты (`stream.py`) —
                 #   ожидание своей скорости; ход глаза — притязание; невязка за прожитой шириной — ложь глаза (наплыв
-                #   стены как 16 м/с при отолитах в нуле), и скорость остаётся за отолитами (`process.cerebellum`)
+                #   стены как 16 м/с при отолитах в нуле), и скорость остаётся за отолитами (`process.cerebellum`);
+                #   глаз, отвергаемый подряд, всё же задаёт её — векция (09-16)
                 body.v = self._cerebellum.speed(float(body.v), float(adv) * float(body.baseline) / took[2], self._crashed_now)
             body.advance(took[0], took[2])
         # ⊙ СОБЫТИЕ КАДРА — «из ряда вон»: неожиданность шага мира сверх нормы своего же потока

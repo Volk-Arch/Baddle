@@ -119,9 +119,10 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         # ⊗ 09-16: словарь своего акта (`_motor_acts` ← `_feel_act`) снят — его не читал никто, кроме пробы; акт взгляда
         #   живёт в самой фиксации (`gaze` · `verge`), акт руля — у руля (`_MotorAct`, ждущий исхода)
         # удержание взгляда потока (`saccade.hold_gaze`): клетка · сколько тактов держится · свой максимум · направление ·
-        #   масштаб запуска посадки · её рунг · яма под взглядом · протяжённость найденного
+        #   масштаб запуска посадки · её рунг · яма под взглядом · протяжённость найденного · кто тянул взгляд сверху
+        #   («ahead» — ожидание следующего места, «held» — держимая вещь, None — никто; руль идёт за «ahead», 09-16)
         self._gaze_hold: dict = {"cell": None, "n": 0.0, "max": 0.0, "dir": None, "land": None, "k": 0,
-                                 "well": None, "extent": 0.0}
+                                 "well": None, "extent": 0.0, "pull": None}
         # ⊙ ОРГАНЫ ЗРЕНИЯ И ТЕЛА — здесь
         self._birth_organs()
         from process.sound_memory import SoundMemory

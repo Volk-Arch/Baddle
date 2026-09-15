@@ -73,7 +73,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from adapters.eye import ORIENTS, TWO_PI, _BAND_EDGES, default_eye
+from adapters.eye import ORIENTS, TWO_PI, _BAND_EDGES, _SIGMA_MIN, default_eye
 from core.primitives import vertex
 
 #: лестница чтения поворота — от крупных клеток к мелким, полосами самой сетчатки
@@ -347,6 +347,49 @@ class InnerEye:
         #   одним чтением, дочитывает для себя только чтение хода тела (`advance`).
         return rot, self._radial(z, self._transport(self.V, rot)), conf
 
+    # ── парные клетки — одно чтение пары на ход и дальность впереди ─────────
+    def _pair(self, sight) -> "tuple | None":
+        """ПАРНЫЕ КЛЕТКИ ВЗГЛЯДА: (маска (RINGS, SPOKES), дальность `f/|d|` в разносах глаз, эксцентриситет, спица) —
+        или None, если пары нет. Диспаритет меньше полупикселя источника пара от нуля не отличает — такие клетки молчат."""
+        if not sight.paired:
+            return None
+        d = np.abs(np.asarray(sight.disparity, dtype=float))
+        ok = np.asarray(sight.seen, dtype=bool) & np.isfinite(d) & (d >= 0.5)   # полпикселя источника — предел пары
+        if not ok.any():
+            return None
+        return (ok, float(sight.focal_px) / d[ok], np.broadcast_to(self._ecc[:, None], ok.shape)[ok],
+                np.broadcast_to(self._alpha[None, :], ok.shape)[ok])
+
+    def free_ahead(self, sight, h) -> float:
+        """СВОБОДНАЯ ДАЛЬНОСТЬ ВПЕРЕДИ, В РАЗНОСАХ ГЛАЗ (09-16): ближайшая парная клетка ПОЛОСЫ ТЕЛА, стоящая НАД
+        ДОРОГОЙ. Луч клетки — ось головы ⊕ её направление; на дальности `R = f/|d|` он лежит в полосе, если вбок от оси не
+        дальше `h` и не выше `h` над глазом (`h` — высота глаза источника в разносах: полоса тела шириной в его же единицу
+        пути). Клетка, глядящая под горизонт на угол ψ, стоит над дорогой на `h − R·sin ψ`; стоящим это считается, когда
+        подъём больше того, что глаз способен спутать с дорогой в этой клетке: её ширина на этой дальности (`R·w` — клетка
+        не знает, где внутри неё лежит прочитанное: широкая клетка периферии читает дорогу ближним краем, на записи 27%
+        по дальности при σ 7°) ⊕ однозначность пары `±σ_px` в дальности (`R²·σ_px·sin ψ / f`) — оба предела суть
+        разрешение самого глаза, чисел здесь нет. ⊗ Полпикселя как предел пары (09-16): на записи тени пальм на дороге
+        в периферии (повторная текстура) читались на 30…70% ближе дороги, и 25% кадров хода «стояли» в 2.6…3.5 м;
+        ⊗ и это не капот — в кадре его нет (глядел). Клетка над горизонтом дороги не видит — всё парное в полосе там
+        стоит. `inf` — в полосе ничего не стоит; `nan` — пары нет или полоса не задана."""
+        pr = self._pair(sight)
+        if pr is None or h is None or not h > 0.0 or self._sig is None:
+            return float("nan")
+        ok, R, th, al = pr
+        phi = float(sight.gaze[0]) + th * np.cos(al)                  # угол луча от оси головы: вправо
+        psi = -(float(sight.gaze[1]) + th * np.sin(al))               # …вниз (у сетки +y — вверх: `_grid.to_px`)
+        lane = (np.abs(R * np.sin(phi)) <= h) & (R * np.sin(psi) >= -h)
+        if not lane.any():
+            return float("inf")
+        R, psi = R[lane], psi[lane]
+        wd = np.broadcast_to(self._width[:, None], ok.shape)[ok][lane]
+        spx = np.broadcast_to(np.maximum(np.asarray(sight.sigma_px, dtype=float), _SIGMA_MIN)[:, None], ok.shape)[ok][lane]
+        s = np.maximum(np.sin(psi), 0.0)
+        up = h - R * s                                                  # над дорогой, разносов
+        blur = R * wd + R * R * spx * s / max(float(sight.focal_px), 1e-9)
+        stands = up > blur
+        return float(R[stands].min()) if stands.any() else float("inf")
+
     # ── ход тела вперёд — как у пчелы: радиальный ход ⊕ дальность, заработанная парой ─────────
     def advance(self, sight, rot, reach=None) -> float:
         """ХОД ТЕЛА ВПЕРЁД ЗА ЭТОТ КАДР, В РАЗНОСАХ ЕГО ЖЕ ГЛАЗ — ВЕРШИНОЙ ЛАНДШАФТА (09-11, Игорь: «строй ход
@@ -367,16 +410,13 @@ class InnerEye:
           малых кандидатов голосов больше — вся шкала ниже на 8…10 пунктов (запись: прямая 0.83, в целом 0.867 против
           0.966). Соперники медианы — без приора, порог в пиксель, взвешенный МНК, земля по высоте глаза, лестница с
           переносом по приору — `planning/rejected.md`."""
-        if not sight.paired or self._sig is None or reach is None or not reach > 0.0:
+        pr = self._pair(sight)
+        if pr is None or self._sig is None or reach is None or not reach > 0.0:
             return float("nan")
-        d = np.abs(np.asarray(sight.disparity, dtype=float))
-        ok = np.asarray(sight.seen, dtype=bool) & np.isfinite(d) & (d >= 0.5)   # полпикселя источника — предел пары
+        ok, R, th, al = pr                                                        # дальность — разносов глаз
         if ok.sum() < self.V.shape[1]:
             return float("nan")
         zc = np.asarray(sight.z, dtype=np.complex64)[ok]                          # (клетки, ориентации)
-        R = float(sight.focal_px) / d[ok]                                         # дальность, разносов глаз
-        th = np.broadcast_to(self._ecc[:, None], ok.shape)[ok]
-        al = np.broadcast_to(self._alpha[None, :], ok.shape)[ok]
         wd = np.broadcast_to(self._width[:, None], ok.shape)[ok]
         ys, xs = R * np.sin(th), R * np.cos(th)
 
@@ -426,7 +466,7 @@ class InnerEye:
                                    / max(float((np.abs(z).sum(axis=2) * a).sum()), 1e-12))
                              if tot > 0.0 else 0.0)}
 
-    def step(self, sight, turn=None, reach=None) -> dict:
+    def step(self, sight, turn=None, reach=None, lane=None) -> dict:
         """ШАГ МИРА — РАЗ НА КАДР, ПРЯМЫМ ВЗГЛЯДОМ: прочесть ход мира остатком → перенести → сравнить →
         толкнуть ОСТАТКОМ → отдать наверх НЕОБЪЯСНЁННОЕ. Метки осмотра едут вместе с миром и тают там,
         где мир снова удивил; прочитанный поворот становится приором следующего чтения.
@@ -435,10 +475,12 @@ class InnerEye:
         сетчатке уезжает ему навстречу, и он входит приором чтения. Не объявлен — приор есть ход
         прошлого кадра, и это не запасной путь, а тот же: поезду копии команды взять негде, а мир всё
         равно едет. `reach` — сколько тело способно пройти за этот кадр (в разносах своих глаз) — охват
-        ландшафта хода (`advance`); приора у чтения хода нет (09-11). Наружу: `shift` — прочитанный
+        ландшафта хода (`advance`); приора у чтения хода нет (09-11). `lane` — высота глаза источника в разносах глаз:
+        полоса тела для свободной дальности (`free_ahead`). Наружу: `shift` — прочитанный
         поворот, `explained` — доля объяснённого, `surprise` — величина
         необъяснённого, `act_residual` — «ждал поворот X, мир повернулся на Y» (сколько лестница
-        дочитала сверх объявленного), `advance` — прочитанный ход тела вперёд за кадр, разносов глаз."""
+        дочитала сверх объявленного), `advance` — прочитанный ход тела вперёд за кадр, разносов глаз, `free` —
+        свободная дальность впереди, разносов глаз."""
         self._map = {}                                              # ⊙ 09-15 (42): карта переноса — раз на кадр; кэш по счёту (512) молчал после девяти секунд живьём
         z = np.asarray(sight.z, dtype=np.complex64)
         self._take_sig(sight)
@@ -447,6 +489,11 @@ class InnerEye:
         #   на сетчатке уехал левее. Поле живёт сдвигом СОДЕРЖИМОГО (его и читает `motion`).
         rot, delta, _conf = self.motion(z, turn)
         moved = self.advance(sight, rot, reach) if self.n else float("nan")
+        free = self.free_ahead(sight, lane)
+        # ⊗ 09-16 (роадмап 2): радиальный ход ПАРНОЙ клетки геометрией пары (`θ − atan2(R·sinθ, R·cosθ + a)` от вершины
+        #   хода) вместо чтения — на записи 6…9 м/с геометрия объясняла 0.528 против 0.568 у чтения (без хода 0.447, с
+        #   обратным знаком 0.32), а |δ| ни у одной парной клетки не выходил за σ (p90 1.5°): чтение остатком в ±σ и есть
+        #   оптимум на клетку, и посылка «ход у земли больше σ» не подтвердилась — остаток ④ не в радиальном ходе.
         act_res = (float(np.hypot(rot[0] + float(turn[0]), rot[1] + float(turn[1])))
                    if turn is not None and self.n else None)
         P = self._transport(self.V, rot, delta)
@@ -468,7 +515,8 @@ class InnerEye:
         self._mu0 = r["mu"]
         self._E0, self._s0 = r["E"], sight
         return {"shift": rot, "act_residual": act_res,                    # 42: `error`/`flow_conf` никто не читал
-                "explained": r["explained"], "surprise": r["surprise"], "advance": moved}
+                "explained": r["explained"], "surprise": r["surprise"], "advance": moved,
+                "free": free}
 
     def percept(self, sight) -> dict:
         """ФИКСАЦИЯ ЧИТАЕТ ПОЛЕ: поле её глазами → остаток → впитано в ПЕРЕХОДЯЩЕЕ `A` (для слота

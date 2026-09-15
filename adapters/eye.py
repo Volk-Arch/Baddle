@@ -123,6 +123,7 @@ def retina_shape(fovea_half_deg: float = FOVEA_HALF_DEG, field_half_deg: float =
 RINGS, SPOKES = retina_shape()
 _BAND_EDGES = (0, RINGS // 3, 2 * RINGS // 3, RINGS)   # границы колец по полосам слота
 _SIGMA_MIN = 2.0                            # ниже этого габор садится на решётку пикселя
+_DISP_GRID = 81                 # точек сетки диспаритета на ±σ клетки (`Sight.disparity`)
 # ⚠ ВЫБРАНО, И МЕРЕНО (09-06): Найквист НЕСУЩЕЙ (λ = 2σ ⇒ σ ≥ 1) дал бы 1.0, но при 1.0 тракт букв
 #   84.8 → 81.8, перенос поля 0.0964 → 0.1208 (`inner_eye` ⓐ), терпимость личности к промаху на 0.67°
 #   56 → 44% (`identity_miss` ⓐ), Трокслер 0.008 → 0.014; контуры ×3.3 → ×3.6. Двойка есть σ ОГИБАЮЩЕЙ,
@@ -258,7 +259,7 @@ class Sight:
                 for r in range(self.z.shape[0]):
                     sg = max(_SIGMA_MIN, float(self.sigma_px[r]))
                     k = np.pi / sg
-                    grid = np.linspace(-sg, sg, 81)
+                    grid = np.linspace(-sg, sg, _DISP_GRID)
                     p = self.beat[r]
                     sc = (np.abs(p)[:, None, :] * np.cos(np.angle(p)[:, None, :]
                                                          - k * grid[None, :, None] * np.cos(th)[None, None, :])).sum(2)
