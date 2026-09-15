@@ -374,7 +374,7 @@ class SensorsMixin:
                 self._cerebellum = Cerebellum()
         return vs
 
-    def feed_video_frame(self, frame, focus=None, frame_right=None, depth_law=None, crashed=False, crash_speed=0.0, crash_kinds=0,
+    def feed_video_frame(self, frame, frame_right=None, depth_law=None, crashed=False, crash_speed=0.0, crash_kinds=0,
                          offroad=False,
                          dt=0.18, parvo=False,
                          # периферия — своя пара (кадр ⊕ свой закон), не подменяет острый кадр: у неё другая оптика
@@ -387,12 +387,6 @@ class SensorsMixin:
         # чем кадр прожит телом за рулём — у руля (`Wheel.live_frame`): исход прошлого акта, удар, нагрузка,
         # пара «руль → поворот» мозжечку, полотно под колёсами
         self.wheel.live_frame(crashed, crash_speed, crash_kinds, offroad, depth_law, dt, parvo)
-        if focus is not None:                # a click = a saccade: hold the gaze there ~8 frames, then the
-            try:                             # saliency map resumes choosing the most interesting point
-                vs._focus_point = (float(focus[0]), float(focus[1])) if focus else None
-                vs._focus_age = 8 if focus else 0
-            except Exception:
-                swallowed()
         # тело едет в `depth_law` рядом с позой глаза (перегрузка, рыскание): это факты этого мига, отдельных
         # доводов у них нет
         trace = vs.feed_frame(frame, frame_right=frame_right,

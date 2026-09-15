@@ -111,18 +111,17 @@ class Sight:
                 self._disp = np.full(self.z.shape[:2], np.nan)
             else:
                 th = np.arange(self.z.shape[2]) * np.pi / self.z.shape[2]
-                out = np.empty(self.z.shape[:2])
-                for r in range(self.z.shape[0]):
-                    sg = max(_SIGMA_MIN, float(self.sigma_px[r]))
-                    k = np.pi / sg
-                    grid = np.linspace(-sg, sg, _DISP_GRID)
-                    # отклик точки сетки Re Σ_θ p·e^{−ik·g·cosθ} — одним матмулом (спицы × ориентации) @ (ориентации × сетка)
-                    sc = np.real(self.beat[r] @ np.exp(-1j * k * np.cos(th)[:, None] * grid[None, :]))
-                    # беспарная клетка молчит: argmax по сплошному nan отдал бы grid[0], ближайшую дальность кольца
-                    ok = np.isfinite(sc).all(axis=1)
-                    idx = np.argmax(np.where(ok[:, None], sc, -np.inf), axis=1)
-                    out[r] = np.where(ok, grid[idx], np.nan)
-                self._disp = out + self.focal_px * np.tan(self.verge)
+                # сетка кольца — ±σ его клетки при волне k = π/σ, так что k·g = π·u на всех кольцах: одна таблица
+                #   фаз и один матмул (кольца × спицы × ориентации) @ (ориентации × сетка) дают Re Σ_θ p·e^{−ik·g·cosθ}
+                u = np.linspace(-1.0, 1.0, _DISP_GRID)
+                sc = np.real(self.beat @ np.exp(-1j * np.pi * np.cos(th)[:, None] * u[None, :]))
+                # беспарная клетка молчит: argmax по сплошному nan отдал бы край сетки, ближайшую дальность кольца
+                ok = np.isfinite(sc).all(axis=2)
+                idx = np.argmax(np.where(ok[..., None], sc, -np.inf), axis=2)
+                sg = np.fmax(_SIGMA_MIN, np.asarray(self.sigma_px, dtype=float))
+                grid = np.linspace(-sg, sg, _DISP_GRID, axis=-1)                  # (кольца, сетка), px
+                self._disp = (np.where(ok, np.take_along_axis(grid, idx, axis=1), np.nan)
+                              + self.focal_px * np.tan(self.verge))
         return self._disp
 
     def verge_for(self, gaze) -> float:

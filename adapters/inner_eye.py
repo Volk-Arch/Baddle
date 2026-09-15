@@ -375,14 +375,11 @@ class InnerEye:
         self._rot, self._d0 = rot, delta
         # метки осмотра едут с содержимым своим местным ходом и тают там, где мир снова удивил
         if self.acts:
-            mu = r["mu"]
-            sh = self.shift_at([a[:2] for a in self.acts])
-            for a, s in zip(self.acts, sh):
-                a[0] += float(s[0])
-                a[1] += float(s[1])
-                rr, ss = self._cells([a[:2]])
-                a[2] *= 1.0 - float(mu[rr[0], ss[0]])
-            self.acts = [a for a in self.acts if a[2] > 1e-2]     # учёт, не физика: истаявшее не хранится
+            a = np.asarray(self.acts, dtype=float)
+            a[:, :2] += self.shift_at(a[:, :2])
+            rr, ss = self._cells(a[:, :2])
+            a[:, 2] *= 1.0 - np.asarray(r["mu"], dtype=float)[rr, ss]
+            self.acts = a[a[:, 2] > 1e-2].tolist()                # учёт, не физика: истаявшее не хранится
         self._mu0 = r["mu"]
         self._E0, self._s0 = r["E"], sight
         return {"shift": rot, "act_residual": act_res,

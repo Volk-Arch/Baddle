@@ -138,7 +138,8 @@ def field_theme(rt: "Runtime", k: int = 64) -> list:
     cl = {key: bc.clustering(key) for key in words}                # хаб — по всей звезде слова, не по окну
     for ck in chunks + chain:
         for m in bc._chunk_concrete_keys(ck):
-            cl.setdefault(m, bc.clustering(m))
+            if m not in cl:
+                cl[m] = bc.clustering(m)
     bar = float(np.mean(list(cl.values()))) if cl else 1.0
     out: list = []
     for ck in sorted(chunks, key=lambda c: -float(bc._durable_chunks.get(c, [None, 0.0])[1])):

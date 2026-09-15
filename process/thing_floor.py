@@ -59,11 +59,11 @@ class ThingFloor:
         vs = [v for v in (views or []) if v is not None and _np.any(_np.asarray(v))]
         if not vs:
             return None
-        n0, steps0 = t.n, t.steps.to_list()
+        n0, bar0 = t.n, t.steps.width()
         word = str(label or "").strip()
         same = self.thing_of_word(word) if word else t.at_well(at)
         w = t.dig(vs, at=at, same=same, extent=extent)
-        return {"w": int(w), "same": same, "n0": n0, "steps0": steps0, "views": vs, "word": word}
+        return {"w": int(w), "same": same, "n0": n0, "bar0": bar0, "views": vs, "word": word}
 
     def _read_dug(self, dug) -> dict:
         """Медленная половина осмотра: оседание видов в ядре вещей, каким оно было до рытья (первые `n0` видов при
@@ -71,11 +71,13 @@ class ThingFloor:
         t = self._things_core()
         if dug is None:
             return {"key": None, "name": None, "known": False, "n_things": t.n_wells, "share": 0.0}
-        rw, share, _ev, _hit = t.read(dug["views"], upto=dug["n0"], steps=dug["steps0"])
+        rw, share, _ev, _hit = t.read(dug["views"], upto=dug["n0"], bar=dug["bar0"])
         read_key = f"t{rw}" if rw is not None else None
-        read_name = self.thing_word(read_key)[0] if read_key is not None else None
         key = f"t{dug['w']}"
-        name = dug["word"] or (self.thing_word(key)[0] if dug["same"] is not None else None) or read_name
+        # имя — слово учителя, иначе слово ямы, в которую легло, иначе узнанной; каждое слово читается раз
+        name = dug["word"] or (self.thing_word(key)[0] if dug["same"] is not None else None)
+        if not name and read_key is not None and not (read_key == key and dug["same"] is not None):
+            name = self.thing_word(read_key)[0]
         return {"key": key, "name": name,
                 "known": dug["same"] is not None or read_key == key, "n_things": t.n_wells,
                 "share": float(share) if rw is not None else 0.0}

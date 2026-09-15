@@ -314,8 +314,7 @@ class LearnedHearing:
         n = x.size // win
         if n < 3:
             return [x] if x.size else []
-        e = np.array([float(np.sqrt((x[i * win:(i + 1) * win] ** 2).mean() + 1e-12))
-                      for i in range(n)])
+        e = np.sqrt((x[:n * win].reshape(n, win) ** 2).mean(axis=1) + 1e-12)
         # silence is quiet relative to the speech's loud level, not to the median frame: on a mostly-pause turn
         # the median sits in the silence and the turn never splits
         med = float(np.median(e[e > 0])) if np.any(e > 0) else 0.0

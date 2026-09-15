@@ -344,11 +344,13 @@ class BeliefCore(Belief):
         живёт в своей звезде (высокая) — хаб выдаёт себя топологией, без списка стоп-слов."""
         k = str(key)
         nb = self._assoc_nb.get(k, set())
-        ns = sorted(nb if among is None else (nb & set(among)))
-        if len(ns) < 2:
+        ns = nb if among is None else (nb & set(among))
+        n = len(ns)
+        if n < 2:
             return 1.0
-        pairs = [(a, b) if a < b else (b, a) for i, a in enumerate(ns) for b in ns[i + 1:]]
-        return float(np.mean([1.0 if p in self._durable_assoc else 0.0 for p in pairs]))
+        # связанные пары среди соседей — пересечения их звёзд с соседями: пара видна с обоих концов, петля узла — не пара
+        linked = sum(len(ns & self._assoc_nb[a]) - (a in self._assoc_nb[a]) for a in ns) // 2
+        return linked / (n * (n - 1) // 2)
 
     # ── усталость узлов ───────────────────────────────────────────────────────
     def _awake(self) -> np.ndarray:

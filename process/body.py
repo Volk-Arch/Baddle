@@ -13,7 +13,7 @@ V_REACH_MS = 20.0      # охват ландшафта хода, м/с (`InnerEy
 class Body:
     """Что тело знает о собственном движении между кадрами."""
 
-    __slots__ = ("v", "yaw", "yaw_sum", "pitch_sum", "t_sum", "_seen", "pace", "dt_rel", "x", "y", "heading",
+    __slots__ = ("v", "yaw", "yaw_sum", "pitch_sum", "t_sum", "_seen", "pace", "x", "y", "heading",
                  "moved", "baseline", "_fixes", "_hist", "_seen_at")
 
     def __init__(self) -> None:
@@ -32,7 +32,6 @@ class Body:
         self._hist: deque = deque(maxlen=64)   # (время мира, поворот, тангаж, время тела) на кадрах тела
         self._seen_at = None           # время мира прошлого чтения шагом мира
         self.pace = 0.0         # доля проектной скорости — единственное имя наружу
-        self.dt_rel = 1.0       # темп тика против проектного 0.18 с
         # путь тела — одометрия (решётчатые клетки): интеграл своей скорости по своему курсу, м; ноль — где
         #   тело проснулось. Читает этаж места (`see_place(pos=…)`).
         self.x = 0.0

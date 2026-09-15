@@ -57,10 +57,10 @@ class Belief:
     @property
     def n_wells(self) -> int:
         """Живые ямы — те, у кого есть хоть один член."""
-        return int(np.unique(self.well).size) if self.n_members else 0
+        return int(np.count_nonzero(np.bincount(self.well))) if self.n_members else 0
 
     def alive(self) -> np.ndarray:
-        return np.unique(self.well) if self.n_members else np.zeros(0, dtype=np.int64)
+        return np.flatnonzero(np.bincount(self.well)) if self.n_members else np.zeros(0, dtype=np.int64)
 
     def _rows(self) -> tuple:
         Vb, wb, k = self._buf

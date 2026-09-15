@@ -11,7 +11,6 @@ import numpy as np
 
 from core.belief import Belief, unit as _unit
 from core.belief_core import _DURABLE_REM_FACTOR, _DURABLE_REM_FLOOR
-from core.phase_memory import adaptive_resonance_threshold
 from core.primitives import Lived
 from core.suppression_posterior import HALF_SATURATED
 
@@ -149,18 +148,18 @@ class ThingField(Belief):
 
     # ── читать: лучевой конец — выживает один ───────────────────────────────────────
     def read(self, views, among=None, upto: "int | None" = None,
-             steps=None) -> "tuple[int | None, float, np.ndarray, int | None]":
+             bar: "float | None" = None) -> "tuple[int | None, float, np.ndarray, int | None]":
         """(яма, доля массы в ней, массы по ямам, аттрактор). Каждый вид садится к ближайшему аттрактору
         (`argmax` — запись случившегося оседания на лучевом конце), его яма берёт массу вида; `аттрактор` —
         вид ямы-победителя, к которому осел последний вид (у места он помнит, откуда был увиден).
         `among` — ямы-кандидаты (напр. те, чей файл накрывает положение тела): чтение только среди них.
         Никто (`None`): лучший аттрактор победителя лежит дальше нормы одного шага (`steps`) — вид не в
         бассейне; пока нормы нет (меньше `_STEP_MIN` шагов), вид садится к ближайшему.
-        `upto`, `steps` — читать орган таким, каким он был до рытья осмотра: первые `upto` видов при норме шага
+        `upto`, `bar` — читать орган таким, каким он был до рытья осмотра: первые `upto` видов при норме шага
         того мига (медленный путь конвейера читает позже, чем быстрый роет, — `Runtime._read_dug`)."""
         # край бассейна — норма одного шага вещи: медиана − 2σ (MAD, приведённая к σ); −∞, пока шагов мало
-        bar = self.steps.width() if steps is None else adaptive_resonance_threshold(
-            np.asarray(steps, dtype=float), sigma_k=2.0 * 1.4826, min_samples=_STEP_MIN, robust=True, lower_tail=True)
+        if bar is None:
+            bar = self.steps.width()
         return Belief.read(self, views, among=among, upto=upto, bar=bar, m=int(self.where.shape[0]))   # одно чтение дома
 
     def mean(self, w: int) -> "np.ndarray | None":
