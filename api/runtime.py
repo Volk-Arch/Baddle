@@ -18,10 +18,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Optional
 
-from core.diffusion_dynamics import total_inhibition
 from core.main_loop import MainLoop
-from core.phase_dynamics import distinctness
-from core.projections import balance, named_state
 from core.soul import Substrate
 from process.llm_gateway import LLMConfig, LLMGateway
 
@@ -41,7 +38,6 @@ def _default_llm_config() -> LLMConfig:
     )
 
 
-_TELEMETRY_KINDS = frozenset({"input_surprise", "drawing", "prediction_error"})
 
 
 class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
@@ -58,7 +54,6 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         # органы и следы чувств, рождающиеся первым кадром или звуком, объявлены на самом органе (`SensorsMixin`,
         # умолчания класса) — их читают и пробы, собирающие глаз без рантайма
         self._drive_run = None                            # живой прогон мира (`routes/sensors`)
-        self._listen_turn = None                          # ход слушания (`process/listen_reply`)
         self._thought_trail: list = []                    # последние бои мысли — их путь словами (UI, царь)
         # ⊙ БОЙ МЫСЛИ (09-16, Игорь: «мышление толкается одним из чувств, движется, субстрат говорит, потом оседает и
         #   останавливается»): толчок чувства — узел, вошедший в окно НЕ ходом мысли — открывает бой; ход идёт от курсора
@@ -78,7 +73,6 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         #   удвоившаяся масса зовёт её в любой час (двухпроцессная модель сна: S ⊕ C). `_mass_waking` едет в связке.
         self._mass_waking: float = 0.0
         self._pressure: float = 0.0
-        self._pe_last_ts: dict = {}                       # последняя ошибка предсказания по источнику
         # вход как речь (process/chat): сюрприз — причинная ошибка ядра, новизна — незнакомые слова
         self._last_input_surprise: dict | None = None
         # ⊙ ПРОЖИТАЯ НЕОЖИДАННОСТЬ ВХОДА (09-16): вход «из ряда вон» над своей же историей — единственный учитель
@@ -106,22 +100,26 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         #   прошлому ответу) сняты: первая крутила тело по собранности МЫСЛИ (провод, трижды менявший смысл),
         #   вторая была перекрытием слов двух реплик под именем предсказания. Удивление входа — одно на всех.
         self._last_rem_run_ts: float = -float("inf")
-        self._tick_thread: Optional[Any] = None
-        self._tick_stop_event: Optional[Any] = None
-        self.tick_interval_seconds: float = 0.2
+        # ⊙ ЧАСЫ ПОЛЯ ВЕРЫ (09-15): прожитое им время мира и когда его следующий миг (`live`); держит часы источник кадров
+        #   или, без мира, стенка (`_clock_thread`, `api/daemons`)
+        self._clock: float = 0.0
+        self._moment_at: float = self.MOMENT_S
+        self._clock_thread: Optional[Any] = None
+        self._clock_stop: Optional[Any] = None
         self._emitted_events: list = []
         self._active_sessions: dict[str, list[int]] = {}
-        self._tick_history: deque[dict] = deque(maxlen=200)
+        self._moment_history: deque[dict] = deque(maxlen=200)   # лента мигов для `/api/trajectory`
         self._voice_thread = None
         self._frame_memorable: bool = False               # событие мира на этом кадре (`_world_step`)
         self._video_stream = None                         # живой поток кадров — рождается первым кадром (`_stream`)
         self._cochlear_adapter = self._hearing._adapter    # одна улитка: ухо и голос
         # ⊗ 09-16: словарь своего акта (`_motor_acts` ← `_feel_act`) снят — его не читал никто, кроме пробы; акт взгляда
         #   живёт в самой фиксации (`gaze` · `verge`), акт руля — у руля (`_MotorAct`, ждущий исхода)
-        # удержание взгляда потока (`saccade.hold_gaze`): клетка · сколько тактов держится · свой максимум · направление ·
-        #   масштаб запуска посадки · её рунг · яма под взглядом · протяжённость найденного · кто тянул взгляд сверху
-        #   («ahead» — ожидание следующего места, «held» — держимая вещь, None — никто; руль идёт за «ahead», 09-16)
-        self._gaze_hold: dict = {"cell": None, "n": 0.0, "max": 0.0, "dir": None, "land": None, "k": 0,
+        # удержание взгляда потока (`saccade.hold_gaze`): клетка · сколько секунд мира держится · свой рекорд удержания ·
+        #   направление · масштаб запуска посадки · последняя поправка посадки · яма под взглядом · протяжённость
+        #   найденного · кто тянул взгляд сверху («ahead» — ожидание следующего места, «held» — держимая вещь, None —
+        #   никто; руль идёт за «ahead»)
+        self._gaze_hold: dict = {"cell": None, "held_s": 0.0, "max": 0.0, "dir": None, "land": None, "last": None,
                                  "well": None, "extent": 0.0, "pull": None}
         # ⊙ ОРГАНЫ ЗРЕНИЯ И ТЕЛА — здесь
         self._birth_organs()
@@ -147,91 +145,89 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
 
     # ── такт ──────────────────────────────────────────────────────────────────────────
 
+    # ── время ─────────────────────────────────────────────────────────────────────────
+
+    #: ⊙ МИГ ПОЛЯ ВЕРЫ — ЕГО СОБСТВЕННЫЙ ТЕМП (09-15, Игорь: «поле живёт своим темпом, разные поля по-разному; внешний
+    #:   вход просто толкает поле; расписаний нет»). Шаг мысли, остывание окна, тело и химия, наблюдатель и ночь проходят
+    #:   раз на миг ВРЕМЕНИ МИРА, в котором субстрат живёт, — сколько бы раз и кто бы ни звал `live`. ⊗ Прежде — общий такт
+    #:   дома: поток спал 0.2 с после такта (темп стенки минус цена такта), судья записи тикал каждый 4-й кадр, чтение
+    #:   текста тикало на каждом предложении, голосовой ход ждал 1.6 с тишины и звал рот внутри такта.
+    MOMENT_S = 0.2
+
+    def live(self, dt: float) -> float:
+        """ПРОШЛО ВРЕМЯ `dt` (с, время мира): поле веры проходит свои миги — сколько их уместилось; остаток ждёт. Зовёт тот,
+        кто держит часы: источник кадров — временем кадра (руль, запись, камера), без мира — стенка (`api/daemons`).
+        → сколько осталось до следующего мига."""
+        with self._core:
+            self._clock += float(dt)
+            while self._clock >= self._moment_at - 1e-9:          # 1e-9 — округление суммы шагов, не физика
+                self._moment_at += self.MOMENT_S
+                self._moment()
+            return self._moment_at - self._clock
+
     def tick(self, n: int = 1) -> None:
-        """Один такт: часы мира → ход мысли по полю веры → субстрат (`MainLoop`) → стяжка связи на тело
-        при затянувшейся рассогласованности → события волны → хеббовское → ночь → слух."""
-        import numpy as _np
-        for _ in range(n):
-            self.substrate.timewaves.resync_to_wall_clock()
-            try:
-                from core.projections import q_factor as _qf_tick
-                self._cone_seen.add(float(_qf_tick(
-                    self.substrate.posteriors, body_phases=self.loop.state.body)))
-            except Exception:
-                swallowed()
-            from process.rem_cycle import maybe_run as maybe_rem
-            maybe_rem(self)
-            self._pressure = self._sleep_pressure()
-            _bc = self.substrate.belief_core
-            # одно поле: насколько мысль держит ум сейчас — восприятие и мысль соперничают
-            from core.projections import _named_state_memberships as _nsm
-            _flow = float(_nsm(self.loop.state)["flow"])
-            # ход мысли — внутренняя речь: от курсора боя по «что за чем», шаг несёт энергию курсора (окно им не
-            # освежается — оно остывает тем же законом), а где продолжить нечем или энергии нет — мысль гаснет сама
-            _decay = 0.85 + 0.15 * _flow
-            _step = self._think_step(_bc, _decay)
-            _bc.accrete_window(_step, fray=1.0, decay=_decay, capacity=0, chunk_min=0,
-                               charge=1.0 if self._frame_memorable else 0.0)
-            result = self.loop.tick(dt=self.tick_interval_seconds)
+        """`n` мигов поля веры — так время отдают пробы и прогоны без мира."""
+        self.live(n * self.MOMENT_S)
 
-            for evt in result["events"]:
-                recalled_text = ""
-                recalled_source = ""
-                if evt.kind == "recall":
-                    rc = (evt.context or {}).get("recalled_context", {})
-                    recalled_text = str(rc.get("text", ""))[:200]
-                    recalled_source = str(rc.get("source", ""))
-                    if recalled_source == "visual":
-                        continue
-                self._emit_event("wave_event", {
-                    "event_kind": evt.kind, "coherence": float(evt.coherence),
-                    "text": recalled_text, "source": recalled_source,
-                    "similarity": (evt.context or {}).get("similarity"), "loop_ts": float(evt.ts),
-                })
-                # ⊗ 09-16: на диссонансе здесь достраивалась причина последнего слова и уходила событием
-                #   `causal_resolve` — его не читал никто (ни UI, ни проба): оседание ядра ради записи в никуда.
+    def _moment(self) -> None:
+        """ОДИН МИГ ПОЛЯ ВЕРЫ (под замком ядра): часы суток → ночь от давления сна ⊕ часов → ход мысли по полю веры →
+        субстрат (`MainLoop`: химия, тело, наблюдатель) → события волны → хеббовское на связи тела → бой мысли."""
+        self.substrate.timewaves.resync_to_wall_clock()
+        try:
+            from core.projections import q_factor as _qf_tick
+            self._cone_seen.add(float(_qf_tick(
+                self.substrate.posteriors, body_phases=self.loop.state.body)))
+        except Exception:
+            swallowed()
+        from process.rem_cycle import maybe_run as maybe_rem
+        mass = self._mass()                                    # масса всех хранилищ — раз на миг (⊗ 09-15: считалась трижды)
+        self._pressure = 0.0 if maybe_rem(self, mass) else self._sleep_pressure(mass)
+        _bc = self.substrate.belief_core
+        # одно поле: насколько мысль держит ум сейчас — восприятие и мысль соперничают
+        from core.projections import _named_state_memberships as _nsm
+        _flow = float(_nsm(self.loop.state)["flow"])
+        # ход мысли — внутренняя речь: от курсора боя по «что за чем», шаг несёт энергию курсора (окно им не
+        # освежается — оно остывает тем же законом), а где продолжить нечем или энергии нет — мысль гаснет сама
+        _decay = 0.85 + 0.15 * _flow
+        _step = self._think_step(_bc, _decay)
+        # ⊗ 09-15: миг заряжал держимое флагом памятного КАДРА (`charge=_frame_memorable`) — вторым зарядом поверх
+        #   публикаций восприятия того же кадра, и флаг не гас, когда кадры кончались: вставший руль заряжал окно каждый миг
+        _bc.accrete_window(_step, fray=1.0, decay=_decay, capacity=0, chunk_min=0)
+        self.loop.tick(dt=self.MOMENT_S)
+        # ⊗ 09-15: здесь каждое событие наблюдателя уходило наружу `wave_event` (focus · dissonance · recall) — их не читал
+        #   никто с уходом хода слушания; наблюдатель только вспоминает и пишет (`core/wave_observer`).
 
-            # хеббовское на связи тела — в меру ПЛАСТИЧНОСТИ (ACh относительно покоя 0.5: гейт учёбы Хассельмо, та же
-            #   ось, что открывает и постериорам, и чувству). ⊗ 09-16: прежде «здоровье» = собранность МЫСЛИ ⊕ ×1.6 две
-            #   секунды после её фокуса — тело училось по чужому органу; ⊗ 09-14: `couplings.w` снята, читателя не было
-            self.substrate.phase_dynamics.hebbian_update(self.loop.state.body, lr=2e-5 * float(self.loop.state.chem[3]) / 0.5)
-            if not _np.all(_np.isfinite(self.substrate.phase_dynamics.K)):
-                self.substrate.phase_dynamics.K = _np.nan_to_num(self.substrate.phase_dynamics.K, nan=0.0, posinf=1.0, neginf=-1.0)
-            _np.clip(self.substrate.phase_dynamics.K, -1.0, 1.0, out=self.substrate.phase_dynamics.K)
-            _np.fill_diagonal(self.substrate.phase_dynamics.K, 0.0)
+        # хеббовское на связи тела — в меру ПЛАСТИЧНОСТИ (ACh относительно покоя 0.5: гейт учёбы Хассельмо, та же
+        #   ось, что открывает и постериорам, и чувству). ⊗ 09-16: прежде «здоровье» = собранность МЫСЛИ ⊕ ×1.6 две
+        #   секунды после её фокуса — тело училось по чужому органу; ⊗ 09-14: `couplings.w` снята, читателя не было.
+        #   ⊗ 09-15: следом стояла «санитария» K (`nan_to_num` · зажим [−1, 1] · нулевая диагональ) на каждом такте — шаг
+        #   Хебба есть выпуклая смесь с lr < 6·10⁻⁵ и сам держит K в [−1, 1] с нулевой диагональю, а `nan_to_num` лишь
+        #   прятал бы `nan` фаз тела — проглоченная поломка.
+        self.substrate.phase_dynamics.hebbian_update(self.loop.state.body, lr=2e-5 * float(self.loop.state.chem[3]) / 0.5)
 
-            coh = (self.substrate.wave_observer._coh_history[-1]
-                   if self.substrate.wave_observer._coh_history else 0.0)
-            self._tick_history.append({
-                "tick": self.loop.tick_count, "ts": self.loop.ts,
-                "balance": balance(self.loop.state), "coherence": float(coh),
-                "distinctness": float(distinctness(self.loop.state.body)),
-                "named_state": named_state(self.loop.state),
-                "valence": float(self.loop.state.aux[0]),
-                "F": total_inhibition(self.loop.state, self.substrate.posteriors),
-                "energy": float(self.substrate.energy),
-            })
-            if len(self._emitted_events) > 100:
-                self._emitted_events = self._emitted_events[-100:]
+        # лента мигов для `/api/trajectory` — ровно то, что UI рисует (⊗ 09-15: баланс, когерентность, различимость,
+        #   названное состояние, F и энергия считались на каждом миге для никого)
+        self._moment_history.append({"tick": self.loop.tick_count, "ts": self.loop.ts,
+                                     "valence": float(self.loop.state.aux[0])})
 
-            _settled = self._bout_tick(_bc, _step)
-            if _settled:
-                self._emit_event("settled", _settled)
-                self._thought_trail.append({"itog": list(_settled["itog"])[:5], "t": int(self.loop.tick_count)})
-                self._thought_trail = self._thought_trail[-6:]
-                if not _settled["voiced"]:
-                    self._voice_async(lambda: self._on_settle_voice(_settled))
+        _settled = self._bout_tick(_bc, _step)
+        if _settled:
+            self._emit_event("settled", _settled)
+            self._thought_trail.append({"itog": list(_settled["itog"])[:5], "t": int(self.loop.tick_count)})
+            self._thought_trail = self._thought_trail[-6:]
+            if not _settled["voiced"]:
+                self._voice_async(lambda: self._on_settle_voice(_settled))
+        # ⊗ 09-15: здесь стоял ход слушания (`listen_reply`: речь ≥ 0.9 с, тишина ≥ 1.6 с, окно 6 с, буфер реколлов) —
+        #   распознавание и рот ВНУТРИ такта, мысль замирала на секунды каждого голосового хода. Ухо теперь слышит слова
+        #   на конце звукового события и толкает ими поле (`Ear._hear_words`); ответ — осевший бой, озвученный ртом.
 
-            from process.listen_reply import maybe_listen_reply
-            maybe_listen_reply(self)
+    def start_wall_clock(self) -> None:
+        from api.daemons import start_wall_clock
+        start_wall_clock(self)
 
-    def start_auto_tick(self, interval_seconds: float = 0.2) -> None:
-        from api.daemons import start_auto_tick
-        start_auto_tick(self, interval_seconds=interval_seconds)
-
-    def stop_auto_tick(self) -> None:
-        from api.daemons import stop_auto_tick
-        stop_auto_tick(self)
+    def stop_wall_clock(self) -> None:
+        from api.daemons import stop_wall_clock
+        stop_wall_clock(self)
 
     # ⊗ 09-16: отметки присутствия собеседника («когда был здесь», «когда звучал») сняты вместе с их последним
     #   читателем — готовностью фонемного канала реле, ушедшей с корой (09-15). Присутствие не хранится
@@ -253,7 +249,8 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
     def _word_after(self, word: str) -> tuple:
         """ЧТО ОБЫЧНО СЛЕДУЕТ ЗА СЛОВОМ — ухо спрашивает общее ядро (`next_of`, тот же закон, что у мысли), а не второй
         словарь в себе (09-15). → (слово | None, уверенность ∈ [0, 1])."""
-        k, c = self.substrate.belief_core.next_of(f"слово:{word}", adapt=False)
+        with self._core:                                   # ухо спрашивает из своего потока, ядро пишет миг мысли (09-15)
+            k, c = self.substrate.belief_core.next_of(f"слово:{word}", adapt=False)
         return (k[len("слово:"):] if k is not None and k.startswith("слово:") else None), float(min(1.0, max(0.0, c)))
 
     _THOUGHT_DROP = 0.2                               # держимое ниже этого окно забывает (`accrete_window(drop=)`) — и мысль от него не идёт
@@ -313,10 +310,10 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
                 m += float(f.mass())
         return m
 
-    def _sleep_pressure(self) -> float:
-        """Прирост массы над массой пробуждения, в долях её; 0, пока пробуждения не было (первую ночь зовут часы)."""
+    def _sleep_pressure(self, mass: float) -> float:
+        """Прирост массы `mass` над массой пробуждения, в долях её; 0, пока пробуждения не было (первую ночь зовут часы)."""
         m0 = float(self._mass_waking)
-        return max(0.0, (self._mass() - m0) / m0) if m0 > 0.0 else 0.0
+        return max(0.0, (float(mass) - m0) / m0) if m0 > 0.0 else 0.0
 
     def _bout_tick(self, bc, step: list) -> "dict | None":
         """БОЙ МЫСЛИ ЗА ТАКТ: узел, вошедший в окно не ходом (речь, вещь, место, своё слово — между тактами, из любого
@@ -472,26 +469,27 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._emit_event("thought", {"text": text[:400], "itog": itog[:6], "node_id": int(mid)})
         try:
             from process.chat import read_into_field
-            read_into_field(self, text, source="settled_thought", tick=False)   # своя мысль входит в поле — «сам додумался»
-            self._bout.update(open=True, voiced=True, path=[], ticks=0,
-                              cursor=(f"слово:{self._last_heard[0]}" if self._last_heard else None))
+            read_into_field(self, text, source="settled_thought")   # своя мысль входит в поле — «сам додумался»
+            with self._core:
+                self._bout.update(open=True, voiced=True, path=[], ticks=0,
+                                  cursor=(f"слово:{self._last_heard[0]}" if self._last_heard else None))
         except Exception:
             swallowed()
 
     def _maybe_name_chunk(self) -> None:
         """Безымянному долговременному чанку — слово: язык предлагает по членам, волна принимает
         (`name_gate`) только если слово резонирует с чанком выше случайного."""
-        import numpy as _np
         bc = self.substrate.belief_core
-        if not bc._durable_chunks:
-            return
-        held = set(bc.held_keys())
-        cands = [k for k in bc._durable_chunks
-                 if str(k).startswith("chunk:") and not bc.chunk_name(k) and k in held]
-        if not cands:
-            return
-        key = cands[0]
-        members = self._readable_itog({key: None})
+        with self._core:                                       # ядро пишут миг мысли, узнавание и речь (09-15)
+            if not bc._durable_chunks:
+                return
+            held = set(bc.held_keys())
+            cands = [k for k in bc._durable_chunks
+                     if str(k).startswith("chunk:") and not bc.chunk_name(k) and k in held]
+            if not cands:
+                return
+            key = cands[0]
+            members = self._readable_itog({key: None})
         if len(members) < 2:
             return
         if not (self._llm_active() and not self._llm_busy()):
@@ -509,44 +507,27 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         nph = self._word_phases(name)                            # имя — звук в своём голосе: рот учит ухо
         if nph is None:
             return
-        if bc.name_chunk(key, name, nph):
+        with self._core:
+            named = bc.name_chunk(key, name, nph)
+        if named:
             self._emit_event("chunk_named", {"name": name, "members": members[:6], "chunk": str(key)})
 
     # ── события наружу ────────────────────────────────────────────────────────────────
 
     def _emit_event(self, kind: str, payload: dict) -> None:
-        """Событие всем подписчикам SSE (не блокирует); телеметрия в историю не пишется."""
+        """Событие всем подписчикам SSE (не блокирует) и в ленту событий (`_emitted_events` — её читают пробы)."""
         import time as _time
         evt = {**payload, "kind": kind, "ts": _time.time(), "loop_ts": float(self.loop.ts)}
-        from process.listen_reply import maybe_buffer_event
-        maybe_buffer_event(self, kind, evt)
-        if kind not in _TELEMETRY_KINDS:
-            self._emitted_events.append(evt)
+        self._emitted_events.append(evt)
+        del self._emitted_events[:-100]           # лента держит последние сто — обрезает её владелец, на месте (09-15)
         for q in list(self._event_subscribers):
             try:
                 q.put_nowait(evt)
             except Exception:
                 swallowed()
 
-    def _emit_prediction_error(self, source: str, magnitude, trigger: str = "",
-                               verdict=None, ne=None) -> None:
-        """Всплеск ошибки предсказания наружу — где удивился, насколько, чем; по источнику не чаще 0.4 с."""
-        try:
-            mag = float(magnitude)
-        except (TypeError, ValueError):
-            return
-        if mag < 0.04:
-            return
-        import time as _t
-        now = _t.time()
-        last = self._pe_last_ts
-        if now - last.get(source, 0.0) < 0.4:
-            return
-        last[source] = now
-        self._emit_event("prediction_error", {
-            "source": source, "magnitude": round(mag, 3), "trigger": str(trigger or "")[:80],
-            "verdict": verdict, "ne": round(float(ne), 3) if ne is not None else None,
-        })
+    # ⊗ 09-15: `_emit_prediction_error` (всплеск ошибки предсказания наружу, по источнику не чаще 0.4 с) снят — SSE без
+    #   читателя; удивление входа живёт в аппрайзале (химия, залп голубого пятна, постериоры).
 
     # ── чтения состояния ──────────────────────────────────────────────────────────────
 
@@ -567,4 +548,4 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         return snapshot(self)
 
     def trajectory(self, limit: int = 100) -> list[dict]:
-        return list(self._tick_history)[-limit:]
+        return list(self._moment_history)[-limit:]

@@ -223,7 +223,8 @@ def beat(eye, n: int = 14, hard: bool = True) -> dict:
     truth = []
     # удержание взгляда — теми же полями, что у органа (`Runtime._gaze_hold`; заглушка, копирующая орган по одному
     # полю, отстаёт от него — 09-16: пустой словарь падал на `state["cell"]`)
-    hold, prev = {"cell": None, "n": 0.0, "max": 0.0, "dir": None, "land": None, "k": 0, "well": None, "extent": 0.0}, None
+    hold, prev = {"cell": None, "held_s": 0.0, "max": 0.0, "dir": None, "land": None, "last": None, "well": None,
+                  "extent": 0.0}, None
     for t in np.linspace(0, len(L) - 1, n).astype(int):
         left = np.asarray(L[t])
         fr = eye.frames(left, np.asarray(R[t]), FOV)
@@ -338,8 +339,9 @@ def wired_stereo(n: int = 6) -> dict:
         res = rt.feed_visual_field(np.asarray(L[i]), n_fixations=3, frame_right=np.asarray(R[i]))
         for f in res.get("fixations", []):
             verges.append(float(f.get("verge") or 0.0))
-            d = f.get("depth_px")
-            depths.append(float("nan") if d is None else float(d))
+            s = f.get("sight")                     # ⊙ 09-15: дальность фиксации — у её взгляда (тракт её не считает)
+            from adapters.eye import _BAND_EDGES as _BE
+            depths.append(float(np.nanmedian(s.disparity[:_BE[1]])) if s is not None and s.paired else float("nan"))
     a, d = np.asarray(verges), np.asarray(depths)
     return {"фиксаций": int(a.size),
             "сведение ненулевое": float((np.abs(a) > 1e-9).mean()),

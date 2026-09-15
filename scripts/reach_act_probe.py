@@ -28,10 +28,10 @@
 ⊗ 09-13: поля вождения нет с 08-28, `pedal` в дереве не существует — канарейка «доходит» держала прибор
 сломанным две недели, и список никто не читал. ⊗ 09-14: `_lived_turn` (канарейка 09-13) и вигор `_pace_floor`
 снесены вместе с упреждением взгляда и репером маршрута — их читателями. Живая нога, что заведомо доходит:
-`_motor_steer` — состояние самого руля (`_motor_emit`); заведомо НЕ доходит: `_tick_history` —
-лента такта для `/api/trajectory`, её не читает ничто, кроме роута (⚠ «тема поля» в канарейки не годится: всё, что
+`_motor_steer` — состояние самого руля (`_motor_emit`); заведомо НЕ доходит: `_moment_history` —
+лента мигов для `/api/trajectory`, её не читает ничто, кроме роута (⚠ «тема поля» в канарейки не годится: всё, что
 идёт в рот, доходит до руля через химию → энергию → размах блуждания).
-⇒ канарейки: `_motor_steer` обязан оказаться в достигающих, `_tick_history` — вне их. Прибор, у которого
+⇒ канарейки: `_motor_steer` обязан оказаться в достигающих, `_moment_history` — вне их. Прибор, у которого
 наоборот, сломан, и списку ниже верить нельзя.
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/reach_act_probe.py
@@ -226,7 +226,7 @@ def main() -> int:
 
     #: ⊙ КАНАРЕЙКИ — известное из 08-09
     ok_pedal = "_motor_steer" in reaches_act
-    ok_vigor = "_tick_history" not in reaches_act
+    ok_vigor = "_moment_history" not in reaches_act
     print(f"имён публикуется {len(written)} · рёбер влияния {sum(len(v) for v in edges.values())}")
     print(f"канарейки: _motor_steer ДОХОДИТ = {ok_pedal} · история такта (UI) НЕ доходит = {ok_vigor}")
     if not ok_pedal or not ok_vigor:

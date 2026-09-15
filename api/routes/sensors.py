@@ -273,7 +273,7 @@ def api_sensor_radio_upload():
 @bp.route("/api/sim/drive/start", methods=["POST"])
 def api_sim_drive_start():
     """Start the drive session. Body (all optional): {source: "camera"|"record", duration_s: float,
-    frame_dt: float=0.18 (the camera's pace; a record runs at its own step, the live world's parvo has none), thin_dt: float=0.06,
+    (each source runs at its own pace — the camera's frames, the record's step, the live world's ticks),
     fps: float=20 (the live world), spawn,
     carla_port, restart: bool}. The live world is CARLA (needs CarlaUnreal.exe on its port): the body's two
     eyes, its IMU and contact — no depth and no labels from the world. One session at a time; restart=true
@@ -292,8 +292,7 @@ def api_sim_drive_start():
     if data.get("source") == "camera":
         from process.drive_runner import StereoCamRun
         try:
-            run = StereoCamRun(rt, index=data.get("index"),
-                               frame_dt=float(data.get("frame_dt", 0.18) or 0.18))
+            run = StereoCamRun(rt, index=data.get("index"))     # темп — кадры самой камеры
         except (RuntimeError, ValueError) as e:
             return jsonify({"ok": False, "error": str(e)}), 400
         rt._drive_run = run
@@ -311,11 +310,9 @@ def api_sim_drive_start():
         rt._drive_run = run
         run.start()
         return jsonify({"ok": True, "mode": "replay", "record": run.name, "n": run.rec.n})
-    _thin = data.get("thin_dt", 0.06)          # fast-thin steering cadence; 0/null → single-cadence
     from process.drive_runner import FreeRun
     run = FreeRun(
         rt,
-        thin_dt=float(_thin or 0.06),
         duration_s=data.get("duration_s"),
         # spawn omitted → the host's CURRICULUM pick: the longest pre-junction runway by the map's own
         # waypoint walk (point 0 was a pedestrian courtyard)

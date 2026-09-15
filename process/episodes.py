@@ -22,7 +22,7 @@ class Episodes:
         inc = self.rt.wheel._incidents
         while inc:
             from process.chat import read_into_field
-            read_into_field(self.rt, inc.popleft(), source="drive_incident", charge=1.0, tick=False)
+            read_into_field(self.rt, inc.popleft(), source="drive_incident", charge=1.0)
 
     def _lay_episodes(self, place: "dict | None", fixations: list, event: bool = False,
                       memorable: bool = True) -> None:

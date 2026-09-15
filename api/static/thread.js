@@ -1,4 +1,4 @@
-// Лента разговора: реплики из /api/chat-history ⊕ живые голоса субстрата по SSE (осевшая мысль, услышанное).
+// Лента разговора: реплики из /api/chat-history (набранное и услышанное) ⊕ живые голоса субстрата по SSE (осевшая мысль, названная тема).
 function renderMarkdown(src) {
   let s = escapeHtml(src || '');
   s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
@@ -11,7 +11,7 @@ function renderMarkdown(src) {
 }
 
 const _liveVoices = [];          // {kind, text, ts} — голоса субстрата вне реплик (не в графе)
-const _VOICE_LABEL = { thought: 'мысль', listen_reply: 'услышал', chunk_named: 'назвал' };
+const _VOICE_LABEL = { thought: 'мысль', chunk_named: 'назвал' };
 
 function _tsEpoch(t) {
   if (typeof t === 'number') return t;
@@ -36,7 +36,8 @@ async function loadChatThread() {
     const items = [];
     for (const m of (hist.messages || [])) {
       items.push({ role: m.role === 'user' ? 'user' : 'baddle', text: m.text || '', ts: _tsEpoch(m.ts),
-                   label: m.role === 'user' ? 'ты' : (m.via === 'settled_thought' ? 'baddle · сам' : 'baddle') });
+                   label: m.role === 'user' ? (m.via === 'voice' ? 'ты · голосом' : 'ты')
+                                            : (m.via === 'settled_thought' ? 'baddle · сам' : 'baddle') });
     }
     for (const v of _liveVoices) {
       if (v.kind === 'thought') continue;       // мысль уже лежит узлом графа — придёт из истории
@@ -57,9 +58,6 @@ async function loadChatThread() {
 }
 
 eventBus.on('thought', (e) => { loadChatThread(); if (e && e.text) { try { playSubstrateVoice(e.text, { skipIfBusy: true }); } catch (_) {} } });
-eventBus.on('listen_reply', (e) => {
-  if (e && e.text) { _liveVoices.push({ kind: 'listen_reply', text: e.text, ts: Date.now() / 1000 }); loadChatThread(); }
-});
 eventBus.on('chunk_named', (e) => {
   if (e && e.name) { _liveVoices.push({ kind: 'chunk_named', text: `${e.name} ← ${(e.members || []).join(', ')}`, ts: Date.now() / 1000 }); loadChatThread(); }
 });

@@ -1,15 +1,7 @@
-"""Background daemons — auto-save + auto-tick (extracted 2026-05-15).
+"""Фоновые потоки дома — автосохранение и ЧАСЫ СТЕНКИ.
 
-Per logic audit (2026-05-15) finding G — threading plumbing
-moved off the Runtime class. Daemons are pure orchestration around
-`rt.save()` / `rt.tick(1)`; the lifecycle handles live as functions
-taking runtime as arg. Runtime still owns the `_save_thread`,
-`_tick_thread` and stop-event fields (state ownership stays there);
-daemons module touches them через rt reference.
-
-Both start_* functions idempotent (no-op если thread already alive).
-Daemon threads — process exit terminates without explicit stop. Tests
-typically skip (explicit `.save()` / `.tick()` calls in roundtrip).
+Потоки держат только время и сохранение; состояние (поля потоков и их стоп-события) принадлежит рантайму.
+Оба `start_*` идемпотентны; потоки — демоны, выход процесса их гасит.
 """
 
 from __future__ import annotations
@@ -62,36 +54,38 @@ def stop_auto_save(rt: "Runtime") -> None:
     rt._save_thread = None
 
 
-# ── Auto-tick daemon ─────────────────────────────────────────────────────
+# ── Часы стенки ──────────────────────────────────────────────────────────
 
 
-def start_auto_tick(rt: "Runtime", interval_seconds: float = 0.2) -> None:
-    """Spawn daemon thread that calls tick(1) каждые interval_seconds.
-
-    Called explicitly от run.py для production — tests don't trigger.
-    Idempotent: no-op если thread уже running.
-    """
-    if rt._tick_thread is not None and rt._tick_thread.is_alive():
-        return  # already running
-    rt.tick_interval_seconds = interval_seconds
-    rt._tick_stop_event = threading.Event()
+def start_wall_clock(rt: "Runtime") -> None:
+    """СТЕНКА — ЧАСЫ СУБСТРАТА, КОГДА МИРА НЕТ (09-15): прожитое время отдаётся полям (`Runtime.live`), и поток спит до их
+    следующего мига. Мир с кадрами (руль, запись, камера — `rt._drive_run`) держит часы сам, временем своих кадров, и
+    стенка тогда молчит: у времени один источник. ⊗ Прежде — такт 5 Гц: `tick(1)` и сон 0.2 с после него, какова бы ни
+    была цена такта, и тот же такт шёл поверх мира со своим временем."""
+    if rt._clock_thread is not None and rt._clock_thread.is_alive():
+        return
+    rt._clock_stop = threading.Event()
 
     def _loop() -> None:
-        while not rt._tick_stop_event.is_set():
-            try:
-                rt.tick(1)
-            except Exception:
-                swallowed()  # never break thread на single tick failure
-            _time.sleep(rt.tick_interval_seconds)
+        last = _time.monotonic()
+        while not rt._clock_stop.is_set():
+            now = _time.monotonic()
+            run = rt._drive_run
+            wait = rt.MOMENT_S                     # мир держит часы — стенка лишь смотрит, не кончился ли он
+            if run is None or not run.running:
+                try:
+                    wait = rt.live(now - last)
+                except Exception:
+                    swallowed()                    # сбой мига виден прибору (`utils.swallow`); время идёт дальше
+            last = now
+            rt._clock_stop.wait(max(0.0, wait))
 
-    rt._tick_thread = threading.Thread(
-        target=_loop, daemon=True, name="baddle-auto-tick",
-    )
-    rt._tick_thread.start()
+    rt._clock_thread = threading.Thread(target=_loop, daemon=True, name="baddle-wall-clock")
+    rt._clock_thread.start()
 
 
-def stop_auto_tick(rt: "Runtime") -> None:
-    """Signal background thread to exit. Daemon so process exit kills anyway."""
-    if rt._tick_stop_event is not None:
-        rt._tick_stop_event.set()
-    rt._tick_thread = None
+def stop_wall_clock(rt: "Runtime") -> None:
+    """Остановить часы стенки. Поток — демон: выход процесса гасит его и так."""
+    if rt._clock_stop is not None:
+        rt._clock_stop.set()
+    rt._clock_thread = None

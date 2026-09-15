@@ -61,19 +61,30 @@ def text_code(rt: "Runtime", text: str):
 
 
 def read_into_field(rt: "Runtime", text: str, source: str, charge: float = 0.0,
-                    max_sentences: "int | None" = None, tick: bool = True) -> dict:
+                    max_sentences: "int | None" = None) -> dict:
     """Текст входит как речь. По предложениям: слова — в окно веры (узлы), соседние — ребром `W_asym`
     (долговременным, хеббовским), последнее слово остаётся «последним услышанным» (`_last_heard` — рот
     продолжает его по `W_asym`), предложение — в гиппокамп адресом суперпозиции слов. Причинная ошибка меряется ДО посадки ребра — это и есть сюрприз входа; доля
     незнакомых слов — новизна; обе идут в аппрайзал (NE/ACh/DA). `charge` — значимость момента по слову
-    зовущего (событие мира). Возвращает {sentences, words, new_words, surprise, novelty}."""
-    ear, bc = rt.hearing, rt.substrate.belief_core
-    sentences, n_new = ear.read(text)
+    зовущего (событие мира). Возвращает {sentences, words, new_words, surprise, novelty}.
+    ⊙ Вход толкает поле и ВРЕМЕНИ НЕ ДВИГАЕТ (09-15): миги поля идут по часам его мира (`Runtime.live`). ⊗ Прежде чтение
+      тикало мысль на каждом предложении — вторые часы рядом с часами дома; книга в 200 предложений была 200 тактами.
+    ⊙ Коды слов — звук своим голосом (рот учит ухо) — считаются ДО замка ядра: незнакомое слово рот произносит
+      секундами, и миг мысли всё это время не ждёт; сама посадка — одна сессия записи под замком (`_lay_speech`)."""
+    sentences, n_new = rt.hearing.read(text)
     if max_sentences is not None:
         sentences = sentences[:max_sentences]
+    said = [(sentence, [(w, ph) for w in words for ph in [rt._word_phases(w)] if ph is not None])
+            for sentence, words in sentences]
+    with rt._core:
+        return _lay_speech(rt, said, n_new, source, charge)
+
+
+def _lay_speech(rt: "Runtime", said: list, n_new: int, source: str, charge: float) -> dict:
+    """Посадка прочитанного в поле веры и гиппокамп — одна сессия записи ядра (`read_into_field`)."""
+    ear, bc = rt.hearing, rt.substrate.belief_core
     n_words, surprises, last = 0, [], None
-    for sentence, words in sentences:
-        phs = [(w, ph) for w in words for ph in [rt._word_phases(w)] if ph is not None]
+    for sentence, phs in said:
         if not phs:
             continue
         n_words += len(phs)
@@ -107,8 +118,6 @@ def read_into_field(rt: "Runtime", text: str, source: str, charge: float = 0.0,
             rt.loop._pending_felt_valence = float(ev_val)
             from core.appraisal import arouse
             arouse(rt.loop.state.chem, ev_int)
-        if tick:
-            rt.tick(1)
         rt.substrate.phase_memory.add(
             code, ts=float(rt.loop.ts),
             context={"text": sentence[:300], "source": source, "kind": "sentence", **rt._felt_context()})
@@ -123,9 +132,7 @@ def read_into_field(rt: "Runtime", text: str, source: str, charge: float = 0.0,
         rt._last_input_surprise = {"surprise": round(surprise, 3), "novelty": round(novelty, 3),
                                    "words": int(n_words), "new_words": int(n_new), **appraisal,
                                    "ts": float(rt.loop.ts)}
-        rt._emit_event("input_surprise", dict(rt._last_input_surprise))
-        rt._emit_prediction_error("речь", surprise, text[:120], ne=appraisal.get("arousal"))
-    return {"sentences": len(sentences), "words": n_words, "new_words": n_new,
+    return {"sentences": len(said), "words": n_words, "new_words": n_new,
             "surprise": surprise, "novelty": novelty}
 
 
@@ -180,9 +187,11 @@ def execute(rt: "Runtime", text: str, session_id: str | None = None,
     lines: list[str] = []
     if query is not None:
         from process.llm_gateway import _wave_resonance_lines
-        lines = _wave_resonance_lines(query, rt, rt.substrate, top_k=3)
+        with rt._core:                               # гиппокамп пишут миг мысли, узнавание и ухо из своих потоков (09-15)
+            lines = _wave_resonance_lines(query, rt, rt.substrate, top_k=3)
     u_idx, r_idx, response = rt.llm_gateway.chat_and_record(
         text, rt.substrate, rt.loop.state, runtime=rt, history=sess_history, query_code=query, wave_lines=lines)
     record_session_turn(rt, session_id, u_idx, r_idx)
-    rt._bout["voiced"] = True                        # ответ и есть голос этого боя мысли — второго не будет
+    with rt._core:
+        rt._bout["voiced"] = True                    # ответ и есть голос этого боя мысли — второго не будет
     return (response, rt.state_snapshot(), r_idx, lines)

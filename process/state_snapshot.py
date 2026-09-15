@@ -80,29 +80,19 @@ def _memory(rt: "Runtime") -> dict:
     return {"memory": out}
 
 
-def _prediction_loop(rt: "Runtime") -> dict:
-    from core.locus_coeruleus import FORCING_NE_THRESHOLD
-    lc = rt.substrate.locus_coeruleus
-    hub_amp = float(lc.amplitude(rt.loop.state.chem))
-    return {"prediction_loop": {"hub_amplitude": round(hub_amp, 3), "hub_active": hub_amp >= FORCING_NE_THRESHOLD,
-                                "last_trigger": lc.last_trigger},
-            "input_surprise": rt._last_input_surprise}
-
-
-def _events(rt: "Runtime") -> dict:
-    return {"recent_events": [e for e in rt._emitted_events if e.get("kind") == "wave_event"][-15:]}
-
-
+# ⊗ 09-15: `prediction_loop` (голубое пятно, последний залп, удивление входа) и `recent_events` (события волны) в снимке
+#   не читал никто — ни UI, ни проба.
 DOMAINS: list[Callable[["Runtime"], dict]] = [
-    _kinematic, _named, _bio, _posteriors, _field, _clock, _life, _memory, _prediction_loop, _events,
+    _kinematic, _named, _bio, _posteriors, _field, _clock, _life, _memory,
 ]
 
 
 def snapshot(rt: "Runtime") -> dict[str, Any]:
     out: dict[str, Any] = {}
-    for fn in DOMAINS:
-        try:
-            out.update(fn(rt))
-        except Exception:
-            swallowed()
+    with rt._core:                          # ядро пишут миг мысли, узнавание и речь из своих потоков (09-15)
+        for fn in DOMAINS:
+            try:
+                out.update(fn(rt))
+            except Exception:
+                swallowed()
     return out

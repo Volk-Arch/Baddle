@@ -92,8 +92,7 @@ def saccade_field(frame: np.ndarray, sight: "object | None" = None,
     return sal / e if e > 1e-12 else np.zeros_like(sal)
 
 
-def settle_landing(prio: np.ndarray, start, ecc, alpha, edge, kernel: "float | None" = None,
-                   max_iter: int = 8) -> tuple:
+def settle_landing(prio: np.ndarray, start, ecc, alpha, edge, kernel: "float | None" = None) -> tuple:
     """ПОСАДКА ЕСТЬ ОСЕДАНИЕ ЛАНДШАФТА, А НЕ ЕГО МАКСИМУМ (③, 09-03). Из клетки-победителя взгляд
     съезжает к центру тяжести ландшафта В МАСШТАБЕ КЛЕТКИ, в которой стои́т, и повторяет это до
     неподвижной точки — mean shift по ландшафту, сглаженному шириной своей клетки. У зверя это бугорок
@@ -106,7 +105,7 @@ def settle_landing(prio: np.ndarray, start, ecc, alpha, edge, kernel: "float | N
       же точку мира шесть раз); торможение с 09-03 есть — память об акте в стоячем поле.
     ⊙ `kernel` — масштаб, заданный снаружи (поправка посадки идёт в масштабе ЗАПУСКА); без него
       масштаб есть ширина кольца, в котором точка стои́т. Наружу — (x, y, масштаб первого шага).
-    ⚠ `max_iter` и допуск в десятую ширины — учёт сходимости, не физика."""
+    Оседание кончается у неподвижной точки (сдвиг тоньше десятой ширины) или когда сдвиги перестают сжиматься."""
     R, S = prio.shape
     ecc = np.asarray(ecc, dtype=float)
     alpha = np.asarray(alpha, dtype=float)
@@ -117,8 +116,8 @@ def settle_landing(prio: np.ndarray, start, ecc, alpha, edge, kernel: "float | N
     area = (width * ecc * (2.0 * np.pi / S))[:, None] * np.ones((1, S))
     w0 = np.clip(np.asarray(prio, dtype=float), 0.0, None) * area
     p = np.array([float(start[0]), float(start[1])])
-    sig0 = None
-    for _ in range(max(1, int(max_iter))):
+    sig0, last = None, None
+    while True:
         if kernel is not None:
             sig = max(float(kernel), 1e-9)
         else:
@@ -133,8 +132,9 @@ def settle_landing(prio: np.ndarray, start, ecc, alpha, edge, kernel: "float | N
         q = np.array([float((w * cx).sum() / tot), float((w * cy).sum() / tot)])
         moved = float(np.hypot(q[0] - p[0], q[1] - p[1]))
         p = q
-        if moved < 0.1 * sig:
+        if moved < 0.1 * sig or (last is not None and moved >= last):
             break
+        last = moved
     return float(p[0]), float(p[1]), float(sig0 if sig0 is not None else 0.0)
 
 
@@ -208,11 +208,15 @@ def fovea_radius(shape, fov_deg: "float | None" = None) -> float:
     return max(f * _m.tan(float(edge[_BAND_EDGES[1]])), 1.0)
 
 
-def hold_gaze(field: np.ndarray, state: dict, shape=(576, 1024), fov_deg: float = 90.0,
-              sight=None) -> "tuple[float, float]":
+#: за сколько секунд мира тает свой рекорд удержания — время, не число вызовов
+_HOLD_RECORD_S = 5.0
+
+
+def hold_gaze(field: np.ndarray, state: dict, shape, fov_deg: float, sight, *, dt: float) -> "tuple[float, float]":
     """ОДНА фовея, которая СТОИТ — соперничество ⊕ усталость ⊕ релаксация, три операции, которые поле
     и так крутит (`wave-operations` §6-7-9). `state` мутируется на месте: `{'cell': (r,sp)|None,
-    'n': держится тактов, 'max': свой же максимум}`. Наружу — ВЗГЛЯД долей полукадра.
+    'held_s': сколько секунд мира держится, 'max': свой рекорд удержания}`; `dt` — время мира с прошлого взгляда.
+    Наружу — ВЗГЛЯД долей полукадра.
 
     ⊙⊙⊙ Зачем это отдельная функция, а не строки внутри одного из глаз: глаз БЫЛ ДВА. `_select_gaze`
     держал взгляд состоянием (эта самая физика), а `saccade` брал argmax ЗАНОВО каждый кадр и
@@ -226,15 +230,16 @@ def hold_gaze(field: np.ndarray, state: dict, shape=(576, 1024), fov_deg: float 
     if pc is not None and 0 <= pc[0] < field.shape[0] and 0 <= pc[1] < field.shape[1]:
         from core.suppression_posterior import HALF_SATURATED
         held_drive = float(field[pc[0], pc[1]])
-        n_held = float(state["n"]) + 1.0
-        mx = max(n_held, 0.99 * float(state["max"]))
+        held = float(state["held_s"]) + float(dt)
+        mx = max(held, float(state["max"]) * float(np.exp(-float(dt) / _HOLD_RECORD_S)))
         state["max"] = mx
-        awake = HALF_SATURATED + (1.0 - HALF_SATURATED) * (1.0 - min(1.0, n_held / mx))
+        # усталость: чем ближе удержание к своему рекорду, тем легче сопернику (бодрость от единицы к половине)
+        awake = HALF_SATURATED + (1.0 - HALF_SATURATED) * (1.0 - min(1.0, held / mx)) if mx > 0.0 else 1.0
         if float(field[r0, sp0]) - held_drive < awake * float(field.std()):
             cell = tuple(pc)
-            state["n"] = n_held
+            state["held_s"] = held
         else:
-            state["n"] = 0.0
+            state["held_s"] = 0.0
     state["cell"] = cell
     return gaze_of_cell(cell[0], cell[1], shape, fov_deg, sight)
 
@@ -314,11 +319,14 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
         #   (`found_extent`, внутри `land_step`); ноль — у унаследованного взгляда. Один файл на вещь за 64 кадра
         #   (вместо расщепления) купился полосой связи в √2 шире клетки запуска, а не измерением вещи.
         _scale[0] = 0.0
-        for k in range(8 if sig0 > 0.0 else 0):     # учёт сходимости, не физика
+        last = None
+        while sig0 > 0.0:                            # поправки идут, пока сжимаются и толще фовеи — как у потока
             ox, oy, _scale[0] = land_step(_eye, frames_obj, a, g_new, sig0)
-            if k and float(np.hypot(ox, oy)) < float(_eye.thf):   # цель уже в фовее — тоньше глаз не правит
+            step = float(np.hypot(ox, oy))
+            if last is not None and (step < float(_eye.thf) or step >= last):
                 break
             g_new = (g_new[0] + ox, g_new[1] + oy)
+            last = step
         return g_new
 
     _scale = [0.0]                           # [размах найденного] текущей фиксации (0 — унаследованный взгляд)
@@ -328,7 +336,7 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
         g_rad = (np.arctan((gx0 - 0.5) * W / max(_focal, 1e-9)),
                  -np.arctan((gy0 - 0.5) * H / max(_focal, 1e-9)))
     elif hold is not None and prio is not None:
-        hold_gaze(prio, hold, a.shape[:2], _fov, sight)
+        hold_gaze(prio, hold, a.shape[:2], _fov, sight, dt=0.0)   # застывший кадр: время мира между взглядами скана не идёт
         g_rad = _land(prio, _cell_rad(*tuple(hold["cell"])), (0.0, 0.0))
 
     fixations = []

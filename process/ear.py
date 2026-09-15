@@ -82,26 +82,20 @@ class Ear:
         # replaces the old ear-muting echo gate: the ear stays OPEN, only the reaction
         # (turn, identity, startle, sound-memory) is withheld for own voice.
         is_self = self._is_own_voice(wf)
-        if not is_self:
-            # A real OTHER — open/extend a listening turn whose words get decoded at the silence boundary.
-            try:
-                from process.listen_reply import mark_voiced
-                # ⊙ звучит ли — над прожитым фоном комнаты (`SoundMemory._bg`, тот же бар, что режет звуковые события);
-                #   ⊗ 09-16: абсолютный RMS 0.012 «под железо» снят
-                bg = rt.sound_memory._bg
-                if wf.size and bg.lived and float(_np.sqrt(_np.mean(wf.astype(float) ** 2))) > bg.width():
-                    mark_voiced(rt, wf)          # accumulate turn audio for word decode
-            except Exception:
-                swallowed()
         # Remembering the sound as an episode + reading the speaker identity is only for a
         # real OTHER (`react=not is_self`): you don't store your own voice as an external sound
         # or read it as a person. _hear_voice runs inside hear()'s _remember (react-gated).
-        stored = False
+        # ⊙ СЛОВА ЗВУЧАЩЕГО — НА КОНЦЕ ЗВУКОВОГО СОБЫТИЯ (09-15): событие режет прожитый фон комнаты (`SoundMemory._segment`),
+        #   и слова, прозвучавшие в нём, толкают поле речью (`_hear_words`). ⊗ Прежде — ход слушания (`listen_reply`):
+        #   звучащие куски копились до 1.6 с тишины, и слова слышались одним ходом внутри такта мысли.
+        event, stored = None, False
         try:
             if streaming or store_memory:
-                stored = rt.sound_memory.hear(wf, streaming=streaming, react=not is_self)
+                event, stored = rt.sound_memory.hear(wf, streaming=streaming, react=not is_self)
         except Exception:
-            stored = False
+            swallowed()
+        if event is not None:
+            self._hear_words(event)
         # Heard PROSODY → arousal (NOT valence): a real voice carries arousal in its
         # envelope dynamics (gain-invariant) — subcortical, pre-semantic. Only an
         # OTHER's voice startles; my own doesn't. Drives NE/ACh; valence still comes
@@ -111,11 +105,27 @@ class Ear:
                 ar = self._prosodic_arousal(wf)
                 if ar > 0.0:
                     from core.appraisal import arouse
-                    _ne, ach = arouse(rt.loop.state.chem, ar)
-                    rt.loop._pending_felt_thaw = float(ach)
+                    with rt._core:                   # химию пишет и миг мысли (09-15)
+                        _ne, ach = arouse(rt.loop.state.chem, ar)
+                        rt.loop._pending_felt_thaw = float(ach)
             except Exception:
                 swallowed()
         return {"stored_memory": stored, "is_self": bool(is_self)}
+
+    def _hear_words(self, wf) -> None:
+        """СЛОВА ЗВУКОВОГО СОБЫТИЯ — В ПОЛЕ РЕЧЬЮ: ухо слышит в нём, что умеет само, учитель — остальное
+        (`LearnedHearing.listen`); услышанное толкает поле тем же путём, что набранный текст (`read_into_field`), и
+        ложится репликой в ленту. Ответа ухо не ждёт и не зовёт: слова толкают бой мысли, осевший бой озвучивает рот
+        (09-15, Игорь: «внешний вход просто толкает поле»). Не голос (свист, шум) — слов нет."""
+        from core.voice_identity import is_voiced
+        if not is_voiced(wf):
+            return
+        heard = self._hearing.listen(wf, speaker=self._active_profile)["text"]
+        if not heard:
+            return
+        from process.chat import read_into_field
+        read_into_field(self.rt, heard, source="user_message")
+        self.rt._record_turn("user", heard, via="voice")
 
     # ── radio — a live sound source the substrate can feed itself ──────────────
     def tune_radio(self, source, loop: bool = True,

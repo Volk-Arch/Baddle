@@ -74,13 +74,15 @@ from __future__ import annotations
 import numpy as np
 
 from adapters.eye import ORIENTS, TWO_PI, _BAND_EDGES, _SIGMA_MIN, default_eye
-from core.primitives import vertex
+from core.primitives import settle_vertex
 
 #: лестница чтения поворота — от крупных клеток к мелким, полосами самой сетчатки
 _LADDER = ((_BAND_EDGES[2], _BAND_EDGES[3]), (_BAND_EDGES[1], _BAND_EDGES[2]), (_BAND_EDGES[0], _BAND_EDGES[1]))
-#: кандидатов хода на полуось охвата (сетка квадратична — густо у нуля, где тело стоит и трогается); затем столько же —
-#: точно между соседями вершины; каждый кандидат — полный сбор поля (`_transport`)
-_LAND_N = 16
+#: ход тела читает популяция настроенных ходов: столько на полуось охвата (густо у нуля, где тело стоит и трогается,
+#: реже к охвату); меньше — и оседание изредка поднимается не на тот горб (7 узлов — промах до 0.08 разноса, 9 — до 0.02)
+_LAND_N = 4
+#: вершина ложится у отсчёта ближе этого — тысячная разноса глаз, мельче, чем пути тела есть до этого дело
+_LAND_TOL = 1e-3
 
 
 class InnerEye:
@@ -318,9 +320,11 @@ class InnerEye:
         step = 0.5 * float(sig[live].min())
         g = step * np.arange(-int(np.ceil(float(sig[live].max()) / step)), int(np.ceil(float(sig[live].max()) / step)) + 1)
         dx, dy = np.meshgrid(g, g, indexing="ij")
-        ph = k[None, None, :, None] * (dx[..., None, None] * np.cos(self._theta)
-                                       - dy[..., None, None] * np.sin(self._theta))
-        e = np.real(b.sum(axis=1)[None, None] * np.exp(-1j * ph)).sum(axis=3)      # (кандидаты², кольца)
+        # ⊙ 42 (09-15): e^{−ik(dx·cosθ − dy·sinθ)} = e^{−ik·dx·cosθ}·e^{+ik·dy·sinθ} — экспоненты по осям порознь, сумма по
+        #   ориентациям одним einsum: тот же Re Σ_θ b·e^{−iφ} на всех кандидатах, экспонент 2·G вместо G² на кольцо-ориентацию
+        ex = b.sum(axis=1)[None] * np.exp(-1j * k[None, :, None] * g[:, None, None] * np.cos(self._theta)[None, None, :])
+        ey = np.exp(1j * k[None, :, None] * g[:, None, None] * np.sin(self._theta)[None, None, :])
+        e = np.real(np.einsum("iro,jro->ijr", ex, ey))                               # (кандидаты², кольца)
         vote = (np.hypot(dx, dy)[..., None] < sig[None, None, :]) & live[None, None, :]
         i, j = np.unravel_index(int(np.argmax((e * vote).sum(axis=2))), dx.shape)
         return (float(start[0] + g[i]), float(start[1] + g[j]))
@@ -397,8 +401,8 @@ class InnerEye:
         содержимое парной клетки было на её спице ближе к оси — `atan2(R·sinθ, R·cosθ + a)` при дальности `R = f/|d|`,
         которую пара заработала биением (в разносах глаз), — и голос клетки есть согласие её вида с тем, что поле при
         этом кандидате предсказывает: косинус мод при её энергии (вес по согласию масштабов сокращается — судит фаза,
-        не громкость). Сумма голосов — ландшафт хода; тело оседает на вершине — сперва по всему охвату `reach`
-        (сколько тело способно пройти за этот шаг), густо у нуля, затем точно между соседями вершины. Приора и
+        не громкость). Сумма голосов — ландшафт хода; его спрашивает популяция ходов по всему охвату `reach` (сколько
+        тело способно пройти за этот шаг) — густо у нуля, реже к охвату, — и тело оседает к вершине от её пика. Приора и
         калитки нет: сбор сам везёт содержимое через кольца, и клетка, чей ход больше её σ, голосует тем же законом.
         Метров здесь нет: масштаб — разнос глаз тела, путь из него делает тело. Диспаритет меньше полупикселя
         источника пара от нуля не отличает, и такие клетки молчат. `nan` — парных клеток меньше кольца или охвата
@@ -427,12 +431,9 @@ class InnerEye:
             agree = np.real((zc[None] * np.conj(P)).sum(axis=2))
             return (agree / np.maximum(np.sqrt((np.abs(P) ** 2).sum(axis=2)), 1e-12)).sum(axis=1)
 
-        q = float(reach) * np.linspace(0.0, 1.0, _LAND_N + 1) ** 2
+        q = float(reach) * np.linspace(0.0, 1.0, _LAND_N + 1) ** 2               # популяция: густо у нуля, реже к охвату
         grid = np.concatenate((-q[:0:-1], q))
-        _, _, j = vertex(grid, land(grid), refine=False)                          # узел вершины по всему охвату
-        fine = np.linspace(grid[max(j - 1, 0)], grid[min(j + 1, grid.size - 1)], _LAND_N + 1)
-        a, _, _ = vertex(fine, land(fine))                                        # вершина между соседями — параболой
-        return a
+        return settle_vertex(land, grid, land(grid), _LAND_TOL)                    # от пика популяции — оседанием
 
     # ── остаток при взгляде — одна арифметика на шаг мира и на чтение фиксацией ─────────
     def _residual(self, sight, P):

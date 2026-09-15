@@ -456,7 +456,7 @@ if (talkBtn) {
   talkBtn.addEventListener('touchend', (e) => { e.preventDefault(); stopTalk(); }, { passive: false });
 }
 
-// ── SSE event bus — the substrate pushes events (thought, listen_reply, chunk_named,
+// ── SSE event bus — the substrate pushes events (thought, chunk_named,
 // heard_familiar_sound, voice_identity, …); subscribers handle each kind via
 // eventBus.on(kind, fn). Auto-reconnects через browser EventSource retry hint от server.
 

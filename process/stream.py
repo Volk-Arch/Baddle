@@ -59,7 +59,7 @@ class Stream:
         ⊙ ТЕЛО ЧУВСТВУЕТ ОДНИМ ПУТЁМ — тем, что держит его время (`dt_acc`): интеграл датчика берётся раз.
         ⊗ Живой Ⓓ 09-10: каналы интегрировали оба потока `FreeRun` — за круг квартала 363.5° тонкий и
           372.0° парво при 360.2° по позе CARLA, — и тело копило поворот вдвое."""
-        _dt = float(dt) if dt else 0.18
+        _dt = float(dt)                   # время мира с прошлого кадра; 0 — ничего не прожито (первый кадр)
         rel = float(np.clip(_dt / 0.18, 0.25, 8.0))
         _bl = depth_law or self._depth_law or {}
         # ⊙ источник без тела (настольная пара) отолитов не даёт: скорость между чтениями поля не ведётся, а не
@@ -93,7 +93,7 @@ class Stream:
             self._depth_law = depth_law
         return _dt, rel
 
-    def _select_gaze(self, arr, right=None, wide=None, ex=None, at=None):
+    def _select_gaze(self, arr, right=None, wide=None, ex=None, at=None, *, dt):
         """② ВЗГЛЯД ЭТОГО МИГА → точка фиксации, ДОЛЕЙ КАДРА — та же единица, в какой её отдаёт саккадное
         поле и в какой её читает фиксация.
 
@@ -145,15 +145,13 @@ class Stream:
                     st["cell"] = (int(rr[0]), int(ss[0]))
                 else:
                     d0 = st["dir"] = st["cell"] = st["land"] = st["well"] = None
-                    st["n"], st["extent"] = 0.0, 0.0
+                    st["held_s"], st["extent"] = 0.0, 0.0
                 prio = saccade_field(arr, sight=_pre, field=fld, spare=d0)
                 bias = self.rt._gaze_bias(arr, ex=ex)
-                # ⊗ Поле источника бралось `getattr(_pre, "half", 0.0) … or 90.0` — у взгляда такого имени нет,
-                #   и это всегда было 90; поле объявляет разложение кадра (`Frames.fov`).
-                if bias is not None:
+                if bias is not None:                 # поле зрения — у разложения кадра (`Frames.fov`)
                     prio = bias_field(prio, bias, arr.shape[:2], _fr.fov, _pre)
                 held = st["cell"]
-                hold_gaze(prio, st, arr.shape[:2], _fr.fov, _pre)
+                hold_gaze(prio, st, arr.shape[:2], _fr.fov, _pre, dt=dt)
                 eye = default_eye()
                 if d0 is None or st["cell"] != held:
                     # УХОД — саккада садится оседанием ландшафта от победителя, в масштабе его клетки
@@ -162,17 +160,18 @@ class Stream:
                                                        float(_pre.ecc[r] * np.sin(_pre.alpha[sp]))),
                                                 _pre.ecc, _pre.alpha, _pre.edge)
                     st["dir"] = (float(_pre.gaze[0]) + x, float(_pre.gaze[1]) + y)
-                    st["land"], st["k"], st["extent"] = sig0, 0, 0.0
-                if st.get("land"):
-                    # ПОПРАВКА ПОСАДКИ — корректирующий взгляд этого мига: взгляд с места, где глаз стоит,
-                    # оседает в масштабе ЗАПУСКА; поправка меньше своей фовеи — посадка кончилась (тоньше глаз
-                    # не правит). Протяжённость найденного мерится по нему же (`found_extent`).
-                    ox, oy, st["extent"] = land_step(eye, _fr, arr, st["dir"], st["land"])   # один шаг посадки дома
-                    if (st["k"] and float(np.hypot(ox, oy)) < float(eye.thf)) or st["k"] >= 8:
-                        st["land"] = None                   # учёт сходимости, не физика
+                    st["land"], st["last"], st["extent"] = sig0, None, 0.0
+                if st["land"]:
+                    # Поправка посадки — корректирующий взгляд этого мига: с места, где глаз стоит, оседает в масштабе
+                    # запуска. Посадка кончается, когда поправка стала тоньше фовеи (тоньше глаз не правит) или перестала
+                    # сжиматься (неподвижной точки нет); первая поправка — всегда. Протяжённость найденного — по ней же.
+                    ox, oy, st["extent"] = land_step(eye, _fr, arr, st["dir"], st["land"])
+                    step = float(np.hypot(ox, oy))
+                    if st["last"] is not None and (step < float(eye.thf) or step >= st["last"]):
+                        st["land"] = None
                     else:
                         st["dir"] = (st["dir"][0] + ox, st["dir"][1] + oy)
-                        st["k"] += 1
+                        st["last"] = step
                 rr, ss = fld._cells([st["dir"]])
                 st["cell"] = (int(rr[0]), int(ss[0]))
                 gx, gy = gaze_frac(st["dir"], arr.shape[:2], _fr.fov)
@@ -189,7 +188,7 @@ class Stream:
         cx, cy = float(np.clip(gx, rx, 1.0 - rx)), float(np.clip(gy, ry, 1.0 - ry))
         if (cx, cy) != (float(gx), float(gy)):       # точка ушла за кадр острой камеры — держать её нечем
             st["dir"] = st["cell"] = st["land"] = st["well"] = None
-            st["n"], st["extent"] = 0.0, 0.0
+            st["held_s"], st["extent"] = 0.0, 0.0
         gx, gy = cx, cy
         self._extent = float(st.get("extent") or 0.0)
         self._gaze = (gx, gy)                        # ⚠ ДОЛЯ КАДРА, не угол
@@ -218,7 +217,7 @@ class Stream:
         # ⊙ ЧТО ВПЕРЕДИ — ожидание, с которым пришёл этот миг: им целятся и взгляд (`_select_gaze`), и
         #   фиксация (`feed_visual_field`); общее ядро читается до шага мира — это ожидание прошлого мига.
         ex = self.rt._expectation()
-        gx, gy, H, W = self._select_gaze(arr, frame_right, self._frame_wide, ex, at=(depth_law or {}).get("t"))
+        gx, gy, H, W = self._select_gaze(arr, frame_right, self._frame_wide, ex, at=(depth_law or {}).get("t"), dt=dt)
         # ⊗ «ТОНКИЙ ТИК» (взгляд повернулся меньше фовеи ⇒ смотреть заново нечего) снят 09-11: в движущемся
         #   мире фиксация, что стоит, видит вещь в новый миг — фовея едет за ней, и вид вещи копится кадрами;
         #   прежде такой кадр не смотрел вовсе (на записи 31…44% кадров проходили без фиксации).

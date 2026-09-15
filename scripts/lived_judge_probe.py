@@ -424,8 +424,8 @@ def live(condition: str, rt=None) -> dict:
     else:
         os.environ.pop("BADDLE_ROUTE", None)
     rt = rt if rt is not None else Runtime(auto_load=False)
-    if rt._tick_thread is None or not rt._tick_thread.is_alive():
-        rt.start_auto_tick()      # ⊙ 09-16: мысль тикает и у живого судьи — тот же поток такта, что в UI; бой по карте ведёт руль
+    # ⊙ 09-15: часы субстрата держит мир — тонкий путь отдаёт полю веры время мира каждого кадра (`FreeRun._loop` → `live`);
+    #   ⊗ прежде рядом с часами мира судьи, который ждёт глаз, шёл поток такта стенки
     rec = {"surprise": [], "explained": [], "act_res": [], "pace": [], "g_lon": [], "g_lat": [], "step_pace": [],
            "world_pace": [], "step_world_pace": [],
            "yaw": [], "hits": 0, "ticks": 0, "thick": 0, "t0": None, "steps": [], "pursuit": [], "why": {}, "motor_trace": []}
@@ -494,7 +494,7 @@ def live(condition: str, rt=None) -> dict:
     rt.feed_video_frame = feed_video_frame
 
     # ⊙ МИР СУДЬИ ЖДЁТ ГЛАЗ (09-11): прожитое не зависит от того, как быстр компьютер; длительность — секунды мира
-    run = FreeRun(rt, thin_dt=0.06, duration_s=SECONDS,
+    run = FreeRun(rt, duration_s=SECONDS,
                   world_kw={"engine": "carla10", "carla_port": PORT, "spawn": None, "waits": True},
                   fps=20.0)
     _lat, _latr = run.ring.latest, run.ring.latest_right

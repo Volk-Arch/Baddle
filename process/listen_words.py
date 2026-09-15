@@ -54,8 +54,8 @@ def transcribe(wf, sr: int) -> str:
     """A whole heard utterance at `sr` → recognised words (the teacher's text), «» if none.
 
     Resamples to 16 kHz mono int16 and runs one recognition pass. Whole-clip (not
-    streaming) — the listening turn already closes at the silence boundary
-    (process/listen_reply), so a turn's audio arrives here as one utterance."""
+    streaming) — the ear hears a whole sound event, cut at its offset by the room's lived
+    background (`SoundMemory._segment`), so an event's audio arrives here as one utterance."""
     if not available():
         return ""
     try:

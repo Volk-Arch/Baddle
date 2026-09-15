@@ -260,9 +260,9 @@ class Sight:
                     sg = max(_SIGMA_MIN, float(self.sigma_px[r]))
                     k = np.pi / sg
                     grid = np.linspace(-sg, sg, _DISP_GRID)
-                    p = self.beat[r]
-                    sc = (np.abs(p)[:, None, :] * np.cos(np.angle(p)[:, None, :]
-                                                         - k * grid[None, :, None] * np.cos(th)[None, None, :])).sum(2)
+                    # ⊙ 42 (09-15): отклик точки сетки есть Re Σ_θ p·e^{−ik·g·cosθ} = Σ_θ |p|·cos(arg p − k·g·cosθ) — одним
+                    #   матмулом (спицы × ориентации) @ (ориентации × сетка) вместо косинуса на каждую точку каждой спицы
+                    sc = np.real(self.beat[r] @ np.exp(-1j * k * np.cos(th)[:, None] * grid[None, :]))
                     # ⊗⊗ БЕСПАРНАЯ КЛЕТКА ОТВЕЧАЛА `−σ`, А НЕ МОЛЧАЛА: `np.argmax` от сплошного
                     # `nan` отдаёт индекс 0, то есть `grid[0]`. Клетка без пары получала САМУЮ
                     # БЛИЗКУЮ дальность, какую кольцо умеет назвать, и наружу это выходило числом.
@@ -423,15 +423,11 @@ class Frames:
     сетчатки для периферии не заводится — клетка просто читает тот источник, который её направление
     покрывает, и своим масштабом (у широкой камеры пиксель грубее, и σ клетки там честно больше)."""
 
-    __slots__ = ("grey", "opp", "right", "ropp", "shape", "fov", "wide", "wshape", "wfov")
+    __slots__ = ("grey", "opp", "right", "shape", "fov", "wide", "wshape", "wfov")
 
-    def __init__(self, grey, opp, right, shape, fov, wide=None, wshape=None, wfov=0.0, ropp=None):
+    def __init__(self, grey, opp, right, shape, fov, wide=None, wshape=None, wfov=0.0):
         self.grey, self.opp, self.right, self.shape, self.fov = grey, opp, right, shape, fov
         self.wide, self.wshape, self.wfov = wide, wshape, float(wfov)
-        # ⊙ ЦВЕТ ПРАВОГО ГЛАЗА ДОСТАЁТСЯ ДАРОМ: `_grey(right)` есть `_channels(right)[0]`, то есть
-        #   оппонентный канал СЧИТАЛСЯ И РОНЯЛСЯ (24.7 мс на кадр 1280×720 из 96.5). Теперь он не
-        #   выбрасывается, а идёт в сведение — платится только пирамида (1.9 мс).
-        self.ropp = ropp
 
 
 class Eye:
@@ -592,13 +588,12 @@ class Eye:
         зависит — от него зависит только СЕТКА; значит скан из трёх фиксаций стои́т одного
         разложения, а не трёх."""
         g, opp = _channels(left)
-        rg, ropp = (None, None) if right is None else _channels(right)
+        rg = None if right is None else _grey(right)          # правый глаз — форма и биение; цвет берётся левым
         wg = None if wide is None else _grey(wide)
         return Frames(_octaves(g), None if opp is None else _octaves(opp),
                       None if rg is None else _octaves(rg), g.shape, float(fov_deg),
                       None if wg is None else _octaves(wg),
-                      None if wg is None else wg.shape, float(wide_fov),
-                      ropp=None if ropp is None else _octaves(ropp))
+                      None if wg is None else wg.shape, float(wide_fov))
 
     def look(self, left, right=None, fov_deg: float = SHARP_CAM[1],
              gaze=(0.0, 0.0), verge: float = 0.0, colour: bool = True) -> Sight:
@@ -662,9 +657,7 @@ class Eye:
             z = np.where(pair[:, :, None], 0.5 * (zl + zr),
                          np.where(seen[:, :, None], zl, zr)).astype(np.complex64)
             seen = seen | seen_r          # клетку, которую видит ТОЛЬКО правый, больше не теряем
-            if hue is not None and fr.ropp is not None:
-                hue_r = self._gather_dc(fr.ropp, rx, ry, rs, ro)
-                hue = np.where(pair, 0.5 * (hue + hue_r), hue).astype(np.complex64)
+            # цвет — одним глазом: в сведённой точке оба глаза видят один цвет (бинокулярный и левый совпадают до 0.999)
         return Sight(z, hue, beat, seen, ecc, sigma, (float(gaze[0]), float(gaze[1])), float(verge),
                      foc, edge, alpha=self._alpha)
 

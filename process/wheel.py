@@ -312,7 +312,7 @@ class Wheel:
             self._motor_steer, self._motor_throttle = steer, throttle     # блуждание продолжится с места, где руль отпустили
         else:
             energy = float(self.rt.substrate.energy)
-            _rel = float(_np.clip((float(dt) if dt else 0.18) / 0.18, 0.25, 8.0))
+            _rel = float(_np.clip(float(dt) / 0.18, 0.25, 8.0))
             amp = 0.45 * max(0.3, energy)                   # foray wide enough to actually TRY the wheel (±0.6
             _a, _b = 0.40 ** _rel, 0.85 ** _rel
             self._motor_steer = self._motor_steer * _a + _np.random.normal(0.0, 0.024 * _np.sqrt(_rel))

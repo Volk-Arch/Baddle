@@ -3,7 +3,8 @@
 FreeRun (the LIVE shape) — CARLA runs in its OWN process (process/carla_host): physics steps in sync mode,
 the body's two eyes land in a shared-memory ring, the last motor command is held between decisions
 (zero-order hold). TWO substrate threads sample it — magno/parvo parallel, like a brain: the thin sampler
-is the body and the wheel (its senses every ~60 ms, never waits for recognition); the parvo worker runs the
+is the body and the wheel (its senses on every world frame, never waits for recognition; it holds the substrate's
+clock — the world's time goes to the belief field, `Runtime.live`); the parvo worker runs the
 whole perception — the world step, the gaze, one fixation — on ONE paired frame, takes the next fresh pair as
 soon as it is done (no pace of its own, 09-11) and publishes the held state the wheel steers by. Viewer FPS, the steering rate and the recognition rate are all DECOUPLED
 (Igor's principle: «FPS зрителя ≠ частота решений») — frames wait for nobody, motor latency is real. The JUDGE'S
@@ -23,9 +24,6 @@ from utils.swallow import swallowed
 
 #: кадр камеры тела — 16:9, как у записи (`media/carla_full`: 1024×576)
 _FRAME_ASPECT = (16, 9)
-#: ⊙ ШАГ ДЛИННЕЕ ЭТОГО — ЗАМИНКА ХОСТА, А НЕ ШАГ МИРА: столько тело и получает (прежде — 4 × темп парво
-#:   0.18 с; темпа у парво больше нет, 09-11)
-_STALL_S = 0.72
 #: качество JPEG картинки «что видит» — показ, не тракт
 _POV_JPEG_Q = 72
 
@@ -155,19 +153,18 @@ class _RunBase:
 class FreeRun(_RunBase):
     """The live drive session: CARLA free-runs in process/carla_host (sync mode, the body's two eyes into a
     shared ring, ZOH motor). TWO substrate threads sample it — magno/parvo as parallel paths, like a brain:
-    the SAMPLER ticks thin every thin_dt (the body's senses + the wheel; it never waits for recognition),
+    the SAMPLER feels every fresh world frame (the body's senses + the wheel; it never waits for recognition) and
+    hands the world's time to the belief field (`Runtime.live`, 09-15: one clock for thought, body and eye),
     the PARVO WORKER runs the whole perception — the world step, the gaze, one fixation, on ONE paired
     frame — takes the next fresh pair as soon as it is done, and publishes held state (field, tracker,
     windows) the thin ticks steer by. stop() lowers
     the ctrl flag; the host also dies on its own if our heartbeat goes stale (orphan protection). The judge's
     world waits for the eye instead of free-running (`world_kw["waits"]`, 09-11)."""
 
-    def __init__(self, rt, thin_dt: float = 0.06,
-                 duration_s: "float | None" = None,
+    def __init__(self, rt, duration_s: "float | None" = None,
                  world_kw: "dict | None" = None, fps: float = 20.0,
                  w: int = SHARP_CAM[0], h: int = SHARP_CAM[0] * _FRAME_ASPECT[1] // _FRAME_ASPECT[0]):
         self._init_readout(rt)
-        self.thin_dt = float(thin_dt) if thin_dt else 0.06
         self.duration_s = float(duration_s) if duration_s else None
         self.world_fps = 0.0
         self.parvo_hz = 0.0
@@ -257,16 +254,17 @@ class FreeRun(_RunBase):
 
     def _fresh(self, prev_seq: int, prev_sim: "float | None") -> "tuple | None":
         """A FRESH frame from the ring, or None when the world has not published one yet → (slot, sim_t, dt):
-        dt is SIM time between the frames actually consumed — rate features ride the world's own clock, jitter
-        included (that is the honesty) — clamped between a quarter of the thin cadence and a host stall."""
+        dt is SIM time between the frames actually consumed — the world's own clock, jitter included (that is the
+        honesty); nothing elapsed before the first frame (0). ⊗ 09-15: dt was clamped between a quarter of the thin
+        cadence and a «host stall» of 0.72 s — in sync mode sim time moves only by the world's ticks, and a clamp on
+        the world's own time is a number laid over the world."""
         from process.drive_host import S_SIM_TIME
         slot = self.ring.latest()
         if slot is None or slot["seq"] == prev_seq:
             time.sleep(0.004)                  # the world hasn't published a fresh frame yet
             return None
         sim_t = float(slot["meta"][S_SIM_TIME])
-        dt = (sim_t - prev_sim) if prev_sim is not None else self.thin_dt
-        return slot, sim_t, min(max(dt, 0.25 * self.thin_dt), _STALL_S)
+        return slot, sim_t, (sim_t - prev_sim) if prev_sim is not None else 0.0
 
     def _await_world(self) -> bool:
         """Both loops park here until the host publishes (numpy import ~1s). False → don't run."""
@@ -295,7 +293,6 @@ class FreeRun(_RunBase):
             prev_seq = -1
             prev_sim = None
             prev_start = None
-            next_t = time.perf_counter()
             while not self.stop_event.is_set():
                 self.ring.heartbeat()
                 if self.duration_s is not None and self.sim_time >= self.duration_s:
@@ -312,7 +309,7 @@ class FreeRun(_RunBase):
                 slot, sim_t, dt = fresh
                 t_tick = time.perf_counter()
                 if prev_start is not None:         # thin-to-thin gap — the decoupling proof: it must
-                    gap = t_tick - prev_start      # stay ~thin_dt even while a parvo tick runs long
+                    gap = t_tick - prev_start      # stay ~ the world's frame even while a parvo tick runs long
                     self._thin_gap_max = max(gap, self._thin_gap_max * 0.98)
                 prev_start = t_tick
                 prev_sim = sim_t; prev_seq = slot["seq"]
@@ -340,13 +337,10 @@ class FreeRun(_RunBase):
                 self._tick_done(slot["retina"], None, time.perf_counter() - t_tick)
                 self.sim_time = sim_t
                 self.world_fps = float(self.ring.header[H_FPS_EMA])
-                # pace to the NEXT thin decision; a slow tick just shifts the phase (no burst). ⊙ Мир судьи ждёт
-                #   глаз, а глаз ждёт тело (09-11): там темпа у тонкого нет — кадр чувствуется, как только пришёл
-                if not self.waits:
-                    next_t = max(next_t + self.thin_dt, time.perf_counter())
-                    delay = next_t - time.perf_counter()
-                    if delay > 0:
-                        self.stop_event.wait(delay)
+                # ⊙ ЧАСЫ СУБСТРАТА — ВРЕМЯ МИРА (09-15): тело прочувствовало кадр, поле веры проходит прожитое миром время
+                #   (`Runtime.live`) — у мысли, тела и глаза одни часы. ⊗ Прежде тонкий шёл своим темпом 0.06 с (кадр мира
+                #   в 50 мс чувствовался не всякий), а мысль — тактом стенки рядом.
+                self.rt.live(dt)
         except Exception as e:                     # surface in /state — a dead loop must be visible
             self._fail(e)
         finally:
@@ -505,12 +499,9 @@ class FreeRun(_RunBase):
     # ── readout ──────────────────────────────────────────────────────────────
     def state(self) -> dict:
         out = self._state_common()
-        proc = self.proc_ema or 0.0
         out.update({
             "mode": "free_run",
             "engine": "carla10",
-            "wall_hz": round(1.0 / max(proc, self.thin_dt), 2) if proc else 0.0,
-            "thin_dt": self.thin_dt,
             "parvo_hz": round(self.parvo_hz, 2),
             "slow_hz": round(self.slow_hz, 2), "skipped": self.skipped, "recognised": self.recognised,
             "waits": self.waits,
@@ -575,6 +566,7 @@ class ReplayRun(_RunBase):
                 frame = rec.frame(i)
                 tr = self.rt.feed_video_frame(frame, frame_right=fk["frame_right"], depth_law=fk["law"],
                                               frame_wide=fk["frame_wide"], dt=rec.dt, parvo=True)
+                self.rt.live(rec.dt)                  # ⊙ часы — время записи: поле веры проходит прожитое миром время (09-15)
                 self.paired = bool(tr["paired"])
                 self.i += 1
                 proc = time.perf_counter() - t0
@@ -609,8 +601,7 @@ class StereoCamRun(_RunBase):
     источником это не является, и молча отдать наружу одноглазый тракт нельзя.
     """
 
-    def __init__(self, rt, index: "int | None" = None, frame_dt: float = 0.18,
-                 width: int = 2560, height: int = 720):
+    def __init__(self, rt, index: "int | None" = None, width: int = 2560, height: int = 720):
         self._init_readout(rt)
         try:
             from process.stereo_camera import StereoCamera
@@ -632,7 +623,6 @@ class StereoCamRun(_RunBase):
             raise RuntimeError("пара есть, а КАЛИБРОВКИ нет — поле зрения вывести не из чего, "
                                "а назначить его значило бы соврать про всю дальность "
                                "(прогнать scripts/stereo_calib)")
-        self.frame_dt = float(frame_dt)
         self.dropped = 0
 
     def start(self) -> None:
@@ -646,32 +636,33 @@ class StereoCamRun(_RunBase):
             swallowed()
 
     def _loop(self) -> None:
+        """Темп — кадры самой камеры (`cam.read` ждёт следующую пару); время мира — время их прихода (09-15). ⊗ Цикл спал
+        до 0.18 с «темпа камеры» — число поверх источника, у которого свой темп есть."""
         try:
+            t_prev = None
             while not self.stop_event.is_set():
-                t0 = time.time()
                 left, right = self.cam.read()
+                t_now = time.time()
                 if left is None or right is None:
                     # ⊙ ПОТЕРЯННЫЙ КАДР СЧИТАЕТСЯ, А НЕ ЗАМАЛЧИВАЕТСЯ: одноглазым тик не идёт,
                     #   потому что вход есть ПАРА, — но и падать из-за одного пропуска незачем.
                     self.dropped += 1
-                    time.sleep(self.frame_dt)
                     continue
-                tr = self.rt.feed_video_frame(left, frame_right=right,
-                                              depth_law=self.law, dt=self.frame_dt)
+                dt = (t_now - t_prev) if t_prev is not None else 0.0
+                t_prev = t_now
+                tr = self.rt.feed_video_frame(left, frame_right=right, depth_law=self.law, dt=dt)
+                self.rt.live(dt)                  # ⊙ часы — время кадров камеры
                 m = tr.get("motor") or {}
                 if m:
                     self.motor = {"steer": float(m["steer"]), "throttle": float(m["throttle"])}
                 if tr.get("paired") is not None:
                     self.paired = bool(tr["paired"])
-                dt = time.time() - t0
-                self._tick_done(np.asarray(left, dtype=np.uint8), self.frame_dt, dt, thick=not tr.get("thin"))
-                time.sleep(max(0.0, self.frame_dt - dt))
+                self._tick_done(np.asarray(left, dtype=np.uint8), dt, time.time() - t_now, thick=not tr.get("thin"))
         except Exception as e:
             self._fail(e)
 
     def state(self) -> dict:
         out = self._state_common()
-        out.update({"mode": "stereo_cam", "engine": "camera",
-                    "frame_dt": self.frame_dt, "dropped": self.dropped,
+        out.update({"mode": "stereo_cam", "engine": "camera", "dropped": self.dropped,
                     "fov_deg": self.law["fov_deg"], "baseline": self.law["baseline"]})
         return out

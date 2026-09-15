@@ -134,3 +134,29 @@ def vertex(grid: np.ndarray, scores: np.ndarray, refine: bool = True) -> "tuple[
         h = float(g[i + 1] - g[i])
         pos += parabola_vertex(float(s[i - 1]), float(s[i]), float(s[i + 1])) * h
     return pos, float(s[i]), i
+
+
+def settle_vertex(f, grid, scores, tol: float) -> float:
+    """Оседание к вершине ландшафта от его пика на сетке: парабола через три лучших соседних отсчёта (сетка любая,
+    шаг не обязан быть равным), её вершина — новый отсчёт `f`, и так, пока вершина не ляжет у отсчёта ближе `tol` или
+    горб не кончится (пик на краю сетки, кривизна не отрицательна). Сколько отсчётов нужно — решает форма ландшафта."""
+    xs = np.asarray(grid, dtype=float)
+    ys = np.asarray(scores, dtype=float)
+    while True:
+        o = np.argsort(xs)
+        xs, ys = xs[o], ys[o]
+        j = int(np.argmax(ys))
+        if j == 0 or j == xs.size - 1:
+            return float(xs[j])
+        x0, x1, x2 = xs[j - 1], xs[j], xs[j + 1]
+        y0, y1, y2 = ys[j - 1], ys[j], ys[j + 1]
+        den = (x0 - x1) * (x0 - x2) * (x1 - x2)
+        a = (x2 * (y1 - y0) + x1 * (y0 - y2) + x0 * (y2 - y1)) / den
+        b = (x2 * x2 * (y0 - y1) + x1 * x1 * (y2 - y0) + x0 * x0 * (y1 - y2)) / den
+        if not a < 0.0:
+            return float(x1)
+        xv = float(np.clip(-b / (2.0 * a), x0, x2))
+        if float(np.min(np.abs(xs - xv))) < tol:
+            return xv
+        xs = np.append(xs, xv)
+        ys = np.append(ys, float(np.asarray(f(np.array([xv])))[0]))

@@ -38,11 +38,17 @@ class SensorsMixin:
     _eye_frame_memo = None
     _saccading = False               # идёт скан: его фиксация — не человек у камеры (`look_moment`)
     _parvo_owns_scan = False         # живой мир: взгляд и шаг мира у парво-потока, тонкий тик — тело и руль (`FreeRun`)
+    _core = None                     # замок общего ядра и гиппокампа — рождается с органами (`_birth_organs`)
 
     def _birth_organs(self) -> None:
         """ОРГАНЫ ЗРЕНИЯ И ТЕЛА — по одному на дом, все на одном рантайме. Зовётся `Runtime.__init__`
         и пробами, собирающими глаз без рантайма (`_Eye`): орган обязан существовать у всякого, кто
-        носит этот вход. Ухо родится раньше — у него связь с ртом (`Runtime.__init__`)."""
+        носит этот вход. Ухо родится раньше — у него связь с ртом (`Runtime.__init__`).
+        ⊙ ОДНО ЯДРО — ОДИН ЗАМОК (09-15): общее ядро и гиппокамп пишут миг мысли, узнавание, чтение речи, голос и ухо —
+          каждый из своего потока; сессия записи держит замок целиком, рот и учитель уха зовутся снаружи. ⊗ Прежде
+          замка не было: пять писателей шли по одним словарям («dictionary changed size» ловили живьём 09-15)."""
+        import threading
+        self._core = threading.RLock()
         from process.episodes import Episodes
         from process.gaze import Gaze
         from process.place_floor import PlaceFloor
@@ -249,21 +255,11 @@ class SensorsMixin:
         #   голове и фиксацией только читается, а неожиданность кадра идёт от его шага (`world`).
         # ⊙ СВЕДЕНИЕ ЕСТЬ АКТ, И ГЛАЗ ДОКЛАДЫВАЕТ О НЁМ, КАК О ВСЯКОМ ДРУГОМ. Оно же и есть
         # дальность фиксируемой вещи: у пары глаз «на сколько свёлся» и «как далеко» — одно число.
-        # ⚠ ФОВЕЯ СПРАШИВАЕТСЯ У ОРГАНА, А НЕ РЕЖЕТСЯ СРЕЗОМ: `[:2]` — два кольца по НОМЕРУ, и при
-        # смене числа колец это уже другая фовея. Полоса объявлена глазом (`_BAND_EDGES`).
-        from adapters.eye import _BAND_EDGES as _BE
-        _fov = _np.nanmedian(sight.disparity[:_BE[1]]) if sight.beat is not None else _np.nan
-        # ⭐⭐⭐⭐ И РЯДОМ — ТА ЖЕ ВЕЛИЧИНА ПО ВСЕЙ СЦЕНЕ, ЧТОБЫ ПОТРЕБИТЕЛЬ МОГ СПРОСИТЬ ОТНОШЕНИЕМ.
-        # У зверя точной дальности нет (`docs/eye.md` §13), а у нашего биения мерен
-        # масштабный перекос 18% (пол 0.989 против биения 1.179). Абсолют несёт его целиком,
-        # ОТНОШЕНИЕ двух медиан ОДНОГО оценщика сокращает его по построению.
-        # ⊙ Спрашиваются только те, кто МОЖЕТ ответить: диспаритет меньше пикселя источника не есть
-        #   измерение (тот же закон, которым живёт `indep`) — правило дома про медиану по населению,
-        #   которое ответить не может.
-        # ⊗ 42: `depth_scene_px` (медиана диспаритета по всей сцене) и `depth_sigma_px` (σ фовеальной клетки) считались
-        #   каждую фиксацию и не читались никем — ни органом, ни пробой.
-        out = {"verge": sight.verge_norm,
-               "depth_px": (None if not _np.isfinite(_fov) else float(_fov)),
+        # ⊗ 09-15 (42): `depth_px` (медиана диспаритета фовеальной полосы) считался КАЖДОЙ фиксацией — вся сетка дальности
+        #   этого взгляда (~3 мс на кадр) ради чтения, которого у тракта нет: его брали две пробы. Фиксация отдаёт свой
+        #   взгляд (`sight`), и проба спрашивает дальность у него сама; сведение (`verge`) — акт, оно наверху.
+        #   (⊗ 42, прежде: `depth_scene_px` и `depth_sigma_px` — тоже каждой фиксацией и тоже для никого.)
+        out = {"verge": sight.verge_norm, "sight": sight,
                "world": dict(self._inner_world)}
         # …и признак узнавания — модули ТЕХ ЖЕ мод ⊕ оппонентность ТЕХ ЖЕ клеток, а не второй
         # проход чужим банком по чужой сетке. Мерено против прежнего признака на тех же карточках:
@@ -318,7 +314,6 @@ class SensorsMixin:
             self._world_appraised = _wf
             surprise = float(((feat or {}).get("world") or {}).get("surprise") or 0.0)
             self._appraise_and_apply(surprise, source="зрение")
-            self._emit_prediction_error("зрение", surprise, "резкая смена вида")
             # …и ЗАРЯД момента делает кадр памятным сверх события мира (`_world_step`): всплеск
             #   валентности над своей нормой — тот же примитив mean+2σ
             felt = self._felt_context()
@@ -515,7 +510,7 @@ class SensorsMixin:
         dug = self._dig_thing([v for v in _views if v is not None], label=label,
                               at=(tuple(fixations[_arr]["act"]) if fixations else None), extent=_ext)
         # ⊙ ФИКСАЦИЯ ДОКЛАДЫВАЕТ И СВОЁ СВЕДЕНИЕ. Акт не считается совершённым, пока его не видно
-        # наружу: `verge` — на сколько глаз свёлся, `depth_px` — та же величина как дальность.
+        # наружу: `verge` — на сколько глаз свёлся; дальность пробы спрашивают у взгляда фиксации (`sight`).
         # ⊗⊗⊗⊗ ПАРА ОБЪЯВЛЯЕТСЯ ВСЛУХ, И ФАКТ БЕРЁТСЯ У ГЛАЗА, А НЕ У ТОГО, КТО ПЕРЕДАЛ КАДРЫ.
         # Правый кадр может прийти и всё равно не дать биения (иная форма, иной источник), поэтому
         # «есть ли пара» спрашивается у того, кто СВОДИЛ. Без пары умирают ровно два чтения —
@@ -533,7 +528,7 @@ class SensorsMixin:
                 "fix_out": [{"pos": f["pos"], "act": f["act"],
                                "scale": f.get("scale"),                             # размах найденного, рад
                                "verge": (f.get("features") or {}).get("verge"),
-                               "depth_px": (f.get("features") or {}).get("depth_px")}
+                               "sight": (f.get("features") or {}).get("sight")}     # взгляд фиксации — пробам (дальность)
                               for f in fixations]}
 
     def recognise_moment(self, m: dict) -> dict:
@@ -545,6 +540,10 @@ class SensorsMixin:
         «медленным должно быть только узнавание, остальное до этого быстрым»). ⊗ В одном миге с глазом узнавание
         дорожало с памятью — портрет ямы, чтение ям, слияние эпизодов идут по всему прожитому: живьём шаг мира
         вырос 0.10 → 0.20 с за семь минут, путь тела упал 0.89 → 0.66 (Ⓓ 09-11)."""
+        with self._core:                                         # одна сессия записи ядра и гиппокампа (09-15)
+            return self._recognise(m)
+
+    def _recognise(self, m: dict) -> dict:
         from process.body import Pose
         self.episodes.drain_incidents()                          # эпизоды удара — в ядро его же потоком
         pose = m["pose"]
@@ -653,6 +652,10 @@ class SensorsMixin:
         FORCE — this is the organism's OWN reaction to being moved, not an evaluation
         of the user. Theory-grounded couplings (principle #1), not magic pushes.
         Returns the components for the snapshot. See core/appraisal.py."""
+        with self._core:                           # химию, постериоры и голубое пятно пишет и миг мысли (09-15)
+            return self._appraise(surprise, novelty, novelty_optimum, source)
+
+    def _appraise(self, surprise: float, novelty: float, novelty_optimum: float, source: str) -> dict:
         from core.diffusion_dynamics import total_inhibition
         from core.appraisal import AROUSAL_NE, NOVELTY_DA, appraise_valence, arouse, information_gain
         from core.state_vector import CHEM_AXES, nudge

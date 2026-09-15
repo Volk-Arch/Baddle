@@ -21,21 +21,23 @@ from utils.swallow import swallowed
 
 class PersistenceMixin:
     def _bundle(self) -> dict:
-        """Вектор состояния не сохраняется — оседает заново каждый такт. Буферы такта тоже."""
+        """Вектор состояния не сохраняется — оседает заново каждый миг. Буферы мига тоже. Снимается под замком ядра:
+        ядро и гиппокамп пишут миг мысли, узнавание, речь и ухо из своих потоков (09-15)."""
         import time as _time
-        return {
-            "version": BUNDLE_VERSION,
-            "saved_at": _time.time(),
-            "soul": self.substrate.to_dict(),
-            "turns": list(self._chat_turns),
-            "voices": self.ear.to_dict(),
-            "hearing": self._hearing.to_dict(),
-            "things": (self._things.to_dict() if self._things is not None else None),
-            "scene_map": self._scene_map_to_dict(),
-            "cerebellum": (self._cerebellum.to_dict() if self._cerebellum is not None else None),   # чем тело отвечает на свой акт
-            "loop": {"ts": float(self.loop.ts), "tick_count": int(self.loop.tick_count),
-                     "mass_waking": float(self._mass_waking)},        # давление сна считается от неё
-        }
+        with self._core:
+            return {
+                "version": BUNDLE_VERSION,
+                "saved_at": _time.time(),
+                "soul": self.substrate.to_dict(),
+                "turns": list(self._chat_turns),
+                "voices": self.ear.to_dict(),
+                "hearing": self._hearing.to_dict(),
+                "things": (self._things.to_dict() if self._things is not None else None),
+                "scene_map": self._scene_map_to_dict(),
+                "cerebellum": (self._cerebellum.to_dict() if self._cerebellum is not None else None),   # чем тело отвечает на свой акт
+                "loop": {"ts": float(self.loop.ts), "tick_count": int(self.loop.tick_count),
+                         "mass_waking": float(self._mass_waking)},        # давление сна считается от неё
+            }
 
     def save(self, path: str | Path | None = None) -> dict[str, Any]:
         target = (Path(path).expanduser().resolve() if path is not None

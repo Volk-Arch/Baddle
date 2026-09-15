@@ -49,7 +49,7 @@
   один режим, что эмерджирует, абстракция и ярусы (чанк = адрес, имя, ярус предложения), спектр организма.
 - **[substrate-now.ru.md](substrate-now.ru.md)** — чем субстрат ЯВЛЯЕТСЯ: вектор состояния, хим-оси, SDE,
   постериоры, named state, Q и оптика речи, анти-аттрактор, обучение, инварианты, чего нет.
-- **[substrate-map.ru.md](substrate-map.ru.md)** — один такт и замкнутые петли; хранилища истины.
+- **[substrate-map.ru.md](substrate-map.ru.md)** — один миг поля веры и замкнутые петли; хранилища истины.
 - **[substrate-autonomous-life.md](substrate-autonomous-life.md)** — автономная база: сутки · 90 мин · неделя ·
   энергия · ощущаемое, и происхождение её чисел.
 - **[fep-subtractive-derivation.ru.md](fep-subtractive-derivation.ru.md)** — формальный вывод: FEP в субтрактивной

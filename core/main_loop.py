@@ -7,7 +7,7 @@ Each tick:
   3. Energy recovery · felt-sense update · self-signature
   4. Phase dynamics step (Kuramoto coupling на body phases, locus-coeruleus forcing)
   5. TimeWaves advance (intrinsic circadian/ultradian/infradian)
-  6. Wave observer (recall/snapshot on body + TimeWaves; focus/dissonance on the belief field)
+  6. Wave observer (recall ⊕ recording on body + TimeWaves)
 
 Denoising diffusion step (workstream c.3, 2026-05-16): no coupling matrix —
 inhibition kernels в SuppressionPosterior bank carry learned structure.
@@ -26,12 +26,10 @@ from .diffusion_dynamics import (
 from .phase_dynamics import evolve_body_phases
 from .soul import Substrate
 from .state_vector import StateVector
-from .wave_observer import WaveEvent
 from utils.swallow import swallowed
 
-#: Константы такта, откалиброванные под dt = реальный интервал (0.2 с, 5 Гц): модельное время = время стенки,
-#: как у часов субстрата. Инварианты на реальную секунду, не зависят от частоты такта (dt = 1/tick_hz):
-#: возврат химии gamma·dt·tick_hz = 0.125/с; дисперсия шума sigma²·dt·tick_hz = 0.01²/с (2026-06-12: одни часы).
+#: Константы — на секунду времени мира, не на вызов: шаг идёт с `dt` мига поля веры (`Runtime.MOMENT_S`), модельное время
+#: есть время мира субстрата. Возврат химии gamma = 0.125/с; дисперсия шума sigma² = 0.01²/с (2026-06-12: одни часы).
 GAMMA = 0.125
 SIGMA_AMP = 0.01
 SIGMA_PHASE = 0.0
@@ -82,7 +80,7 @@ class MainLoop:
         dt: float = 0.2,   # the real tick interval (5Hz wall) → model time = real time
         rng: np.random.Generator | None = None,
     ) -> dict:
-        """One tick. Returns dict с keys: ts, tick, state, events."""
+        """One moment of the field (`dt` — its own time, `Runtime.MOMENT_S`). Returns dict с keys: ts, tick, state."""
         if rng is None:
             rng = np.random.default_rng()
 
@@ -227,19 +225,13 @@ class MainLoop:
         # 5. TimeWaves advance
         self.substrate.timewaves.step(dt)
 
-        # 6. Wave observer — FULL signature (body + TimeWaves) addresses the time-bound
-        # recall/snapshot, but focus/dissonance coherence is how COLLECTED what the belief field
-        # holds is («has a thought settled» — `BeliefCore.coherence`), substrate-relative to its
-        # own baseline. body+timewaves is a noisy physiological rhythm, the wrong wave for a
-        # COGNITIVE focus (it buried focus live, 0/150).
+        # 6. Wave observer — the FULL signature (body + TimeWaves) addresses the time-bound recall ⊕ recording
+        #    (⊗ 09-15: focus/dissonance on the belief field's coherence went — nobody read them).
         all_phases = np.concatenate([
             self.state.body,
             self.substrate.timewaves.phases(),
         ])
-        events: list[WaveEvent] = self.substrate.wave_observer.observe(
-            all_phases, ts=self.ts, ach=float(self.state.chem[3]),
-            coherence=self.substrate.belief_core.coherence(),
-        )
+        self.substrate.wave_observer.observe(all_phases, ts=self.ts, ach=float(self.state.chem[3]))
 
         self.ts += dt
         self.tick_count += 1
@@ -248,5 +240,4 @@ class MainLoop:
             "ts": self.ts,
             "tick": self.tick_count,
             "state": self.state,
-            "events": events,
         }

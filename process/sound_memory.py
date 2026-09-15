@@ -36,8 +36,10 @@ IDENTITY_SIM = 0.9   # near-identical repeat → reinforce that memory, don't du
 # Streaming voice-activity segmentation.
 _BG_WINDOW = 64      # frames of recent background energy (~6 s at ~10 Hz)
 _BG_WARMUP = 16      # learn the quiet background before segmenting
-_OFFSET_QUIET = 3    # quiet frames in a row to end a sound (~300 ms)
-_MIN_EVENT = 2       # sounding frames — a lone spike is not a memory
+# ⊙ 09-15: конец звука и его наименьшая длина — ВРЕМЕНЕМ, а не счётом кусков: кусок микрофона и кусок радио разной
+#   длины, и «три тихих куска подряд» значило у них разное. Пауза между фразами и слог.
+_OFFSET_QUIET_S = 0.3   # тишина внутри звука дольше этого — звук кончился
+_MIN_EVENT_S = 0.2      # звучание короче — щелчок, а не память
 
 
 class SoundMemory:
@@ -49,49 +51,53 @@ class SoundMemory:
         self._frames: list = []
         self._bg = Lived(_BG_WINDOW, _BG_WARMUP, 2.0, robust=True)
         self._active = False
-        self._quiet = 0
+        self._quiet_s = 0.0               # сколько длится тишина внутри звука, с
+        self._quiet_n = 0                 # …сколькими кусками — чтобы отрезать её хвост от события
 
     # ── the one entry: the substrate hears a sound ───────────────────────
-    def hear(self, waveform, streaming: bool = False, react: bool = True) -> bool:
-        """Remember a heard sound — directly for a clip, or once-segmented for the live
-        mic stream. Returns True iff a sound event was stored.
+    def hear(self, waveform, streaming: bool = False, react: bool = True) -> tuple:
+        """Remember a heard sound — directly for a clip, or once-segmented for the live mic stream. → (the SOUND
+        EVENT that completed — the clip, or the segment on its offset — or None; whether it was stored as a new
+        episode). The ear hears the event's words (`Ear._hear_words`).
 
         `react=False` (baddle's OWN voice) — don't remember it as an external episode
         and don't read its speaker identity. «это я»."""
         wf = np.asarray(waveform, dtype=float)
         if not react:
-            return False                      # my own voice — no episode
+            return None, False                # my own voice — no episode
         if streaming:
             wf = self._segment(wf)            # VAD — None until an event completes
             if wf is None:
-                return False
-        return self._remember(wf)
+                return None, False
+        return wf, self._remember(wf)
 
     # ── stages of hear() ─────────────────────────────────────────────────
     def _segment(self, wf) -> "np.ndarray | None":
         """Stream VAD: accrete frames while a sound sounds, return the whole event on
         its offset (sustained silence), else None. The onset bar is substrate-relative
         — a sound is a robust outlier over the recent background (mostly silence); a
-        brief gap mid-sound is tolerated (offset hysteresis)."""
+        brief gap mid-sound is tolerated (offset hysteresis — in TIME, `_OFFSET_QUIET_S`)."""
         energy = float(np.sqrt(np.mean(wf ** 2))) if wf.size else 0.0
         self._bg.add(energy)
         if not self._bg.lived:
             return None
         bar = self._bg.width()
         if energy > bar and energy > 1e-6:        # sounding
-            self._quiet = 0
+            self._quiet_s, self._quiet_n = 0.0, 0
             self._frames.append(wf)
             self._active = True
             return None
         if not self._active:                      # quiet background
             return None
-        self._quiet += 1                          # quiet inside a sound — tolerate a gap
+        sr = float(self.rt._cochlear_adapter.sr)
+        self._quiet_s += wf.size / sr             # quiet inside a sound — tolerate a gap
+        self._quiet_n += 1
         self._frames.append(wf)
-        if self._quiet < _OFFSET_QUIET:
+        if self._quiet_s < _OFFSET_QUIET_S:
             return None
-        body = self._frames[:-self._quiet]        # drop the trailing silence
-        self._frames, self._active, self._quiet = [], False, 0
-        return np.concatenate(body) if len(body) >= _MIN_EVENT else None
+        body = self._frames[:-self._quiet_n]      # drop the trailing silence
+        self._frames, self._active, self._quiet_s, self._quiet_n = [], False, 0.0, 0
+        return np.concatenate(body) if body and sum(f.size for f in body) / sr >= _MIN_EVENT_S else None
 
     def _remember(self, wf) -> bool:
         """Recognise FIRST (read before write → no self-match), then store. A
@@ -99,23 +105,25 @@ class SoundMemory:
         sig = sound_signature(self.rt._cochlear_adapter, wf)
         if sig is None:                           # silent — no memory
             return False
-        # Whose voice? — a whole heard event also feeds the speaker-identity channel
-        # (gated to voiced speech inside; a whistle/noise is just a sound episode).
-        try:
-            self.rt._hear_voice(wf)
-        except Exception:
-            swallowed()
-        match = self._top_resembling(sig)
-        if match is not None:
-            sim, snap = match
-            if sim >= FAMILIAR_SIM:
-                self._recognise(snap, sim)
-                if sim >= IDENTITY_SIM:           # the same sound again
-                    snap.weight += 1.0
-                    snap.ts = float(self.rt.loop.ts)
-                    return False                  # …reinforced, not duplicated
-        self._store(sig)
-        return True
+        # ⊙ 09-15: гиппокамп и химию пишут и миг мысли, и узнавание — сессия уха держит замок ядра
+        with self.rt._core:
+            # Whose voice? — a whole heard event also feeds the speaker-identity channel
+            # (gated to voiced speech inside; a whistle/noise is just a sound episode).
+            try:
+                self.rt._hear_voice(wf)
+            except Exception:
+                swallowed()
+            match = self._top_resembling(sig)
+            if match is not None:
+                sim, snap = match
+                if sim >= FAMILIAR_SIM:
+                    self._recognise(snap, sim)
+                    if sim >= IDENTITY_SIM:           # the same sound again
+                        snap.weight += 1.0
+                        snap.ts = float(self.rt.loop.ts)
+                        return False                  # …reinforced, not duplicated
+            self._store(sig)
+            return True
 
     def _recognise(self, snap, sim: float) -> None:
         """Surface «familiar» + re-awaken the remembered felt valence — Pavlovian:

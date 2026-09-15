@@ -40,12 +40,14 @@ def source(engine: str) -> dict:
     def look_moment(*a, **kw):
         # ⊙ живой поток смотрит мигами (09-11): фиксации мига — у быстрого пути, `feed_visual_field` он не зовёт
         m = _lm(*a, **kw)
-        for f in m.get("fix_out", []):                # the record carries verge/depth at top level
-            fx.append((f.get("depth_px"), f.get("verge")))
+        for f in m.get("fix_out", []):                # the record carries verge/sight at top level
+            s = f.get("sight")                         # ⊙ 09-15: дальность фиксации — у её взгляда (тракт её не считает)
+            from adapters.eye import _BAND_EDGES as _BE
+            fx.append((float(np.nanmedian(s.disparity[:_BE[1]])) if s is not None and s.paired else None, f.get("verge")))
         return m
     rt.look_moment = look_moment
     kw = {"spawn": None, "carla_port": int(os.environ.get("CL_PORT", 2000))}
-    run = FreeRun(rt, thin_dt=0.06, world_kw=kw, fps=20.0)
+    run = FreeRun(rt, world_kw=kw, fps=20.0)
     rt._drive_run = run
     run.start()
     t0 = time.time()

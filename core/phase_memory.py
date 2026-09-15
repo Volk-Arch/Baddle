@@ -252,16 +252,15 @@ class PhaseMemory:
         #   different texts (semantic distinct) → blocked
         if merge:
             best_snap, best_sim = None, -1.0
-            for snap in self._shape_group(phases.shape):
-                old_text = str((snap.context or {}).get("text", "")).strip()
-                if bool(old_text) != bool(new_text):
-                    continue
-                if old_text and new_text and old_text != new_text:
-                    continue
-                sim = circular_similarity(phases, snap.phases)
-                if sim > best_sim:
-                    best_sim = sim
-                    best_snap = snap
+            # ⊙ 09-15: право на слияние — ТОТ ЖЕ текст (оба без текста или один и тот же: два прежних условия суть одно
+            #   равенство), сходство — одним матричным проходом по снимкам той же формы (`_similarities`); первый
+            #   наибольший, как у прежнего цикла
+            elig = [s for s in self._shape_group(phases.shape)
+                    if str((s.context or {}).get("text", "")).strip() == new_text]
+            if elig:
+                sims = self._similarities(phases, elig)
+                j = int(np.argmax(sims))
+                best_snap, best_sim = elig[j], float(sims[j])
 
             # ACh modulates the merge bar — the Hasselmo encoding gate sets the
             # encoding granularity (см. _ENCODE_ACH_GAIN). Default (ach=None) = base.
@@ -289,6 +288,14 @@ class PhaseMemory:
         self._snapshots.append(snap)
         self._track(snap)
 
+    @staticmethod
+    def _similarities(q: np.ndarray, snaps: list) -> np.ndarray:
+        """`circular_similarity(q, p)` = |⟨e^{i(q − p)}⟩| для каждого снимка одной формы — одним матричным проходом
+        (09-15): наблюдатель спрашивает гиппокамп на каждом миге, и питоновский цикл по снимкам делал цену мига растущей
+        со сроком жизни."""
+        P = np.stack([np.asarray(s.phases, dtype=float).ravel() for s in snaps])
+        return np.abs(np.exp(-1j * P) @ np.exp(1j * np.asarray(q, dtype=float).ravel())) / float(P.shape[1])
+
     def retrieve(
         self,
         query_phases: np.ndarray,
@@ -297,8 +304,8 @@ class PhaseMemory:
         min_age_seconds: float | None = None,
         now: float | None = None,
         replay_boost: float = 0.1,
-    ) -> list[tuple[int, float, PhaseSnapshot]]:
-        """Circular-similarity retrieval. Returns sorted (idx, sim, snap) desc.
+    ) -> list[tuple[float, PhaseSnapshot]]:
+        """Circular-similarity retrieval. Returns sorted (sim, snap) desc.
 
         Args:
             query_phases: current phase vector.
@@ -318,31 +325,21 @@ class PhaseMemory:
         if q.size == 0:
             return []
 
-        # Pass 1 — score every shape-matching candidate (no similarity filter
-        # yet — adaptive threshold needs the full distribution).
-        candidates: list[tuple[int, float, PhaseSnapshot]] = []
-        for idx, snap in enumerate(self._snapshots):
-            if min_age_seconds is not None and now is not None:
-                if now - snap.ts < min_age_seconds:
-                    continue
-            if snap.phases.shape != q.shape:
-                continue
-            sim = circular_similarity(q, snap.phases)
-            candidates.append((idx, sim, snap))
-
-        if not candidates:
+        # Pass 1 — score every shape-matching candidate (no similarity filter yet — adaptive threshold needs the full
+        # distribution), in store order, one matrix pass (`_similarities`).
+        group = self._shape_group(q.shape)
+        if min_age_seconds is not None and now is not None:
+            group = [s for s in group if now - s.ts >= min_age_seconds]
+        if not group:
             return []
+        sims = self._similarities(q, group)
 
         # Adaptive floor via shared `adaptive_resonance_threshold` primitive
         # (substrate-relative outlier criterion, mean + 2σ over the candidates).
-        effective_min = adaptive_resonance_threshold(
-            np.array([c[1] for c in candidates], dtype=float),
-            hard_floor=float(min_similarity),
-        )
+        effective_min = adaptive_resonance_threshold(sims, hard_floor=float(min_similarity))
 
-        hits = [(i, s, snap) for (i, s, snap) in candidates
-                if s >= effective_min]
-        hits.sort(key=lambda x: x[1], reverse=True)
+        hits = [(float(s), snap) for s, snap in zip(sims, group) if s >= effective_min]
+        hits.sort(key=lambda x: x[0], reverse=True)
         hits = hits[:top_k]
 
         # Hebbian replay — a recall strengthens the recalled snapshot.
@@ -350,7 +347,7 @@ class PhaseMemory:
         # accumulate weight relative к stale-and-forgotten ones, mirroring
         # consolidation-by-use в biological hippocampus.
         if replay_boost > 0.0:
-            for _, _, snap in hits:
+            for _, snap in hits:
                 snap.weight += float(replay_boost)
 
         return hits

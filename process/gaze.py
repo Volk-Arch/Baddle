@@ -25,18 +25,20 @@ class Gaze:
 
     def _expect_now(self) -> dict:
         """{ahead: `what_is_ahead`, want: раскладка ожидаемого места (им целит глаз), held: вещи и места, которые
-        держит ядро, с весом удержания (им целит мысль)} — одно чтение ядра на миг."""
-        try:
-            ahead = self.what_is_ahead(steps=1)
-        except Exception:
-            swallowed()
-            ahead = {}
-        place = self.rt.place
-        w = place._place_index(ahead.get("view"))
-        want = place._places_core().mean(w) if w is not None else None
-        bc = self.rt.substrate.belief_core
-        held = [(k, float(bc._hold[k])) for k in bc.held_keys()] if bc is not None else []
-        return {"ahead": ahead, "want": want, "held": held}
+        держит ядро, с весом удержания (им целит мысль)} — одно чтение ядра на миг, под замком ядра: его пишут миг
+        мысли, узнавание и речь из своих потоков (09-15)."""
+        with self.rt._core:
+            try:
+                ahead = self.what_is_ahead(steps=1)
+            except Exception:
+                swallowed()
+                ahead = {}
+            place = self.rt.place
+            w = place._place_index(ahead.get("view"))
+            want = place._places_core().mean(w) if w is not None else None
+            bc = self.rt.substrate.belief_core
+            held = [(k, float(bc._hold[k])) for k in bc.held_keys()] if bc is not None else []
+            return {"ahead": ahead, "want": want, "held": held}
 
     def _gaze_bias(self, arr, ex: "dict | None" = None) -> "tuple | None":
         """ТЯГА ВЗГЛЯДА СВЕРХУ — (x, y долей кадра, сила) или None; прикладывает её `saccade.bias_field`.

@@ -8,7 +8,7 @@
 > **мёртвые ссылки** — читает имя, которого в дереве нет.
 
 
-**117** скриптов · с баром **62** · ездовых **2**, из них на даровой глубине **0** · с мёртвой ссылкой **1**
+**115** скриптов · с баром **60** · ездовых **2**, из них на даровой глубине **0** · с мёртвой ссылкой **1**
 
 
 | прибор | вопрос | бар | глубина | мёртвые ссылки |
@@ -48,7 +48,6 @@
 | `field_carry_probe` | ПЕРЕЖИВАЕТ ЛИ СТОЯЧЕЕ ПОЛЕ САККАДУ, И ГДЕ ИМЕННО ОНО ТЕРЯЕТ. | — | — | — |
 | `field_relax_probe` | field_relax — ПОЛЕ, КОТОРОЕ РЕЛАКСИРУЕТ, ПРОТИВ ПОЛЯ, КОТОРОЕ ДЕТЕКТИРУЕТ. | — | — | — |
 | `field_render_probe` | ЧТО ВИДИТ ПРОЕКТ: стоячее поле `InnerEye.V` нарисовано обратно в картинку. | ✔ | — | — |
-| `focus_coherence_bug_probe` | focus/dissonance on the BELIEF field's own collectedness. | ✔ | — | — |
 | `forward_speed_probe` | the EYE carries forward speed, not the throttle. | ✔ | — | — |
 | `free_run_probe` | let the substrate live unattended, and look for DEGRADATION. | ✔ | — | — |
 | `gift_depth_probe` | gift_depth — КТО ЕЩЁ КОРМИТ ОРГАН ДАРОВОЙ ГЛУБИНОЙ. Гейт, а не отчёт. | ✔ | — | — |
@@ -58,7 +57,6 @@
 | `inner_eye_probe` | СУДЬЯ ВНУТРЕННЕГО ГЛАЗА — предсказывает ли перенос, держит ли поле, гаснет ли стоячее, | — | — | — |
 | `landing_probe` | КУДА САДИТСЯ САККАДА: В ТОЧКУ ВЕЩИ ИЛИ КУДА ПОПАЛО ВНУТРИ НЕЁ. | — | — | — |
 | `learned_hearing_probe` | Does the substrate LEARN to hear — and does the teacher fall silent? (Igor 2026-07-14, п.2) | ✔ | — | — |
-| `listen_reply_probe` | Listen-reply probe — «слушает, копит реколлы, отвечает накопившимся». | ✔ | — | — |
 | `lived_judge_probe` | ② СУДЬЯ ВОЖДЕНИЯ ЕСТЬ ПРОЖИТОЕ, и он обязан различать три способа прожить. | ✔ | ✔ | — |
 | `lived_record_probe` | the lived judge Ⓓ on a RECORDING: the same judge (`lived_judge_probe.judge_d` · `report_d`) over | — | — | — |
 | `longitudinal_burnout_probe` | long COHERENT session, watch WHAT drifts. | ✔ | — | — |

@@ -55,16 +55,17 @@ def run_rem_cycle(substrate: Any, state: Any, *, runtime: Any = None,
     return summary
 
 
-def maybe_run(rt: Any) -> None:
-    """Такт: ночь приходит от ДАВЛЕНИЯ СНА ⊕ ЧАСОВ (двухпроцессная модель, 09-16). В циркадном окне (раз в сутки) — если
-    с пробуждения хоть что-то прибавилось; масса, удвоившаяся с пробуждения, зовёт ночь в любой час — поле забито,
-    новое сливается со старым (Игорь). После ночи масса пробуждения = масса сейчас, давление — ноль.
+def maybe_run(rt: Any, mass: float) -> bool:
+    """Миг поля: ночь приходит от ДАВЛЕНИЯ СНА ⊕ ЧАСОВ (двухпроцессная модель, 09-16). В циркадном окне (раз в сутки) —
+    если с пробуждения хоть что-то прибавилось; масса, удвоившаяся с пробуждения, зовёт ночь в любой час — поле забито,
+    новое сливается со старым (Игорь). После ночи масса пробуждения = масса сейчас, давление — ноль. `mass` — масса всех
+    хранилищ этого мига (`Runtime._mass`, считается раз на миг). → была ли ночь.
     ⊗ Прежде — только по часам: три ночи, кулдаун сутки, безразлично к тому, что накоплено."""
-    mass = rt._mass()
-    doubled = rt._sleep_pressure() >= 1.0
+    doubled = rt._sleep_pressure(mass) >= 1.0
     grown = mass > float(rt._mass_waking)
     if not (doubled or (grown and should_run_rem(rt.substrate.timewaves, rt._last_rem_run_ts, rt.loop.ts))):
-        return
+        return False
     run_rem_cycle(rt.substrate, rt.loop.state, runtime=rt)
     rt._last_rem_run_ts = rt.loop.ts
     rt._mass_waking = rt._mass()
+    return True
