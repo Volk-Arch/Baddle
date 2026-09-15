@@ -74,7 +74,7 @@ CARLA (`BADDLE_POSE_LOG` хоста: x, y, курс, гироскоп на ка�
   печатается, не судится: длины шагов мира (ждём 0.05 с почти всюду) · путь по скорости поворота (резкий ждём
   ≥ 0.85) · «не застало» у узнавания (ждём 0).
 ⚠ ПРЕ-РЕГИСТРАЦИЯ (09-12; Игорь: «зачем все эти градусы, ошибка пути в 8%… человек этого всего не считает»;
-`vision-laws` §9bis — отношение сокращает масштаб оценщика пары, абсолют несёт его целиком: пара читает диспаритет
+`docs/eye.md` §13 — отношение сокращает масштаб оценщика пары, абсолют несёт его целиком: пара читает диспаритет
 масштабом 0.86, мерено 08-28). ③ меряет не метры, а ОДНОРОДНОСТЬ масштаба — неоднородный кривит карту (прямая длиннее
 поворота), ровный её лишь растягивает, и всякое отношение, которым живёт потребитель, его сокращает:
   ③ путь тела к позе по полосам истинной скорости поворота (0…2 · 2…5 · 5…10 · 10…20 · 20…30 · 30+°/с) и скорости
@@ -222,6 +222,8 @@ def record_places(rt, truth, seed=None) -> list:
             gaps = {w: float(rt._path_gap(w, p)[0]) for w in alive if w != prev}
             before = (p, step, unc, prev, gaps, alive)
         n0 = pf.n
+        # ⊙ ПЛАН (09-16): что мысль держала впереди В МИГ ВХОДА — путь боя, толкнутого прошлым местом (место → место)
+        plan_before = list(rt._plan)
         out = _pm(f, body, event, event_since, cut_since)
         for k in range(n0, pf.n):
             true_pose[k] = (tx, ty, tyaw, int(lap))
@@ -242,7 +244,7 @@ def record_places(rt, truth, seed=None) -> list:
                          "n_alive": len(alive), "res": None if res is None else int(res), "known": bool(rt._place_known),
                          "true": best, "true_d": bd,
                          "true_gap": gaps.get(best, float("nan")) if best is not None else float("nan"),
-                         "prev": prev, "new": res is not None and int(res) not in alive})
+                         "prev": prev, "new": res is not None and int(res) not in alive, "plan": plan_before})
         return out
     rt._place_moment = place_moment
     diag.true_pose = true_pose                # истина видов — сеять диагнозу загруженной карты
@@ -277,6 +279,10 @@ def report_places(diag: list) -> dict:
             else:
                 cls["wrong"] += 1
         old = sum(cls.values()) - cls["new"]
+        # ⊙ ПЛАН (09-16, прибор без бара; ждём: на кругах после первого называет вошедшее не реже ⑦ — первый шаг тот же)
+        had = sum(1 for d in rows if d.get("plan"))
+        named = sum(1 for d in rows if d["res"] is not None and f"место:p{d['res']}" in (d.get("plan") or []))
+        first = sum(1 for d in rows if d["res"] is not None and (d.get("plan") or [None])[0] == f"место:p{d['res']}")
         line = (f"      круг {lap}: стартов {len(rows)} · прежних рядом {old} → попадание {cls['hit']} · прежнее {cls['same']} · окно {cls['window']} "
                 f"· отказ {cls['refused']} · чужая {cls['wrong']} · новое {cls['new']}")
         if misses:
@@ -285,6 +291,7 @@ def report_places(diag: list) -> dict:
             line += (f" · мимо окна: зазор по одометрии медиана {np.median(g):.1f} м (p90 {np.percentile(g, 90):.1f}) при окне "
                      f"медиана {np.median(wdw[np.isfinite(wdw)]) if np.isfinite(wdw).any() else float('nan'):.1f} м")
         print(line)
+        print(f"         план мысли в миг входа: держал места {had}/{len(rows)} · назвал вошедшее {named} · первым {first}")
         out[int(lap)] = cls
     return out
 
@@ -411,6 +418,8 @@ def live(condition: str, rt=None) -> dict:
     else:
         os.environ.pop("BADDLE_ROUTE", None)
     rt = rt if rt is not None else Runtime(auto_load=False)
+    if rt._tick_thread is None or not rt._tick_thread.is_alive():
+        rt.start_auto_tick()      # ⊙ 09-16: мысль тикает и у живого судьи — тот же поток такта, что в UI; бой по карте ведёт руль
     rec = {"surprise": [], "explained": [], "act_res": [], "pace": [], "g_lon": [], "g_lat": [], "step_pace": [],
            "world_pace": [], "step_world_pace": [],
            "yaw": [], "hits": 0, "ticks": 0, "thick": 0, "t0": None, "steps": [], "pursuit": [], "why": {}, "motor_trace": []}
@@ -604,7 +613,7 @@ def judge_d(steps, pose_log) -> dict:
     q = np.round(dt / 0.05) * 0.05
     d["steps_dt"] = ([(f"{v:.2f}", float(np.mean(np.isclose(q, v)))) for v in (0.05, 0.10, 0.15)]
                      + [("≥0.20", float(np.mean(q >= 0.2 - 1e-9)))])
-    # ③ ОДНОРОДНОСТЬ МАСШТАБА (09-12): полосы судятся к уровню всего хода, а не к единице (`vision-laws` §9bis)
+    # ③ ОДНОРОДНОСТЬ МАСШТАБА (09-12): полосы судятся к уровню всего хода, а не к единице (`docs/eye.md` §13)
     mv3 = ok & (path / dt > 3.0)
     d["level"] = float(moved[mv3].sum() / max(path[mv3].sum(), 1e-9)) if mv3.any() else float("nan")
     vel = path / dt

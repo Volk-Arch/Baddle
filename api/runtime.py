@@ -64,7 +64,12 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         #   останавливается»): толчок чувства — узел, вошедший в окно НЕ ходом мысли — открывает бой; ход идёт от курсора
         #   по «за чем», перенося энергию держимого, а не создавая её; бой кончается, когда хода нет; закрытый бой
         #   озвучивается один раз, если его не озвучил ответ собеседнику или он не есть эхо своих же слов (`voiced`).
-        self._bout: dict = {"open": False, "voiced": True, "cursor": None, "path": [], "ticks": 0}
+        self._bout: dict = {"open": False, "voiced": True, "cursor": None, "path": [], "ticks": 0, "id": 0}
+        # ⊙ ПЛАН — «куда домыслил» (09-16, Игорь: «действия направляются тем, куда домыслил, относительно сейчас»): места,
+        #   по которым прошёл ПОСЛЕДНИЙ бой, ходивший по местам, — держится, пока мысль не пройдёт по местам снова (взгляд
+        #   на вещь или слово открывает свой бой, но план не стирает). Читают руль (`Wheel._pursuit`) и судья.
+        self._plan: list = []
+        self._plan_id: int = -1                           # бой, чей путь лежит в плане
         self._held_seen: set = set()                      # что окно держало в конце прошлого такта (толчок = новое сверх этого)
         # ⊙ ДАВЛЕНИЕ СНА (09-16, Игорь: «отключать мышление по мере накопления… когда всё забито и новое сливается со
         #   старым»): масса всех хранилищ (ямы, рёбра, чанки, экземпляры уха, снимки гиппокампа, ямы вещей и мест)
@@ -259,6 +264,10 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         38; усталость узла входит в сравнение, петля выдыхается сама); слово в тупике поднимается ВВЕРХ — в чанк, где
         стоит; чанк без продолжения спускается ВНИЗ — в свежего члена; в тупике поле напоминает, что лежит рядом.
         Всё — резонанс: `W_asym` есть несимметричная часть связи, вверх и вниз — перекрытие суперпозиции с членом.
+        ⊙ ПЛАН (09-16, Игорь: «мышление уходит вперёд и возвращается в сейчас»): рода узла у шага нет — место, толкнувшее
+          бой, ходит по рёбрам место → место (карта), вещь — к своему слову; чем дальше, тем меньше перенесённой энергии,
+          и цепочка впереди гаснет сама, а «сейчас» освежает зрение. Путь боя читает руль (`Wheel._pursuit`).
+          ⊗ Прежде здесь стоял литерал родов (`слово:` · `chunk:`) — мысль по карте обрывалась на первом шаге.
         ⊙ Шаг НЕСЁТ энергию курсора (09-16): следующий узел держится тем, чем держался курсор, — энергия толчка
           переносится по ребру и остывает тем же законом, что всё окно, поэтому бой мысли кончается сам. Прежде шаг
           освежал следующий узел до полного, и мысль была своим же толчком — 300 шагов из 300, никогда не вставала.
@@ -269,7 +278,6 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         h = float(bc._hold.get(cur, 0.0)) if (b["open"] and cur is not None) else 0.0
         nxt = None
         if h >= self._THOUGHT_DROP:
-            kinds = ("слово:", "chunk:")
             chunk = str(cur).startswith("chunk:")
             lat, lo = bc.next_of(cur, adapt=False)                                                # вбок
             ver, vo = (bc.member_of(cur, adapt=False) if chunk else bc.container_of(cur, adapt=False))   # вниз · вверх
@@ -280,8 +288,6 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
                 nxt = lat
             elif ver is not None and vo > 0.0:
                 nxt = ver
-            if nxt is not None and not str(nxt).startswith(kinds):
-                nxt = None
             if nxt is None:                           # шаг — где ребро несёт хоть что-то (38)
                 nxt = self._field_reminds(bc)        # …или поле напоминает, что лежит РЯДОМ с держимым
         if nxt is None:
@@ -325,7 +331,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._held_seen = held
         if pushed:
             if not b["open"]:
-                b.update(open=True, voiced=False, path=[], ticks=0)
+                b.update(open=True, voiced=False, path=[], ticks=0, id=b["id"] + 1)
             b["cursor"] = pushed[-1]                  # последним вошедшее — конец толчка: чанк точки, узел вещи
             b["ticks"] += 1
             return None                               # такт толчка: ход начнётся следующим тактом
@@ -333,8 +339,13 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
             return None
         b["ticks"] += 1
         if step:
-            b["path"].append(str(step[0][0]))
-            b["cursor"] = str(step[0][0])
+            k = str(step[0][0])
+            b["path"].append(k)
+            b["cursor"] = k
+            if k.startswith("место:"):                 # мысль прошла по карте — это и есть план, до следующего такого боя
+                if self._plan_id != b["id"]:
+                    self._plan, self._plan_id = [], b["id"]
+                self._plan.append(k)
             return None
         out = {"itog": self._readable_itog(b["path"]) if len(b["path"]) >= 1 else [],
                "path": list(b["path"]), "steps": len(b["path"]), "ticks": int(b["ticks"]),
@@ -399,13 +410,16 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         return out
 
     def _readable_itog(self, decode) -> list:
-        """Понятия осевшего портрета словами: именованный чанк — своим словом, конкрет — своим словом."""
+        """Понятия осевшего портрета словами: именованный чанк — своим словом, конкрет — своим словом. Узлы мест и
+        вещей слов не имеют — ход мысли по карте рту и ленте не читается (09-16: бой по местам молчит)."""
         from process.chat import word_of
         concepts, seen = [], set()
         bc = self.substrate.belief_core
         keys = list(decode.keys()) if isinstance(decode, dict) else list(decode)
         for key in keys:
             for m in self._expand_keys(key):
+                if not (str(m).startswith("слово:") or str(m).startswith("chunk:")):
+                    continue
                 nm = bc.chunk_name(m)
                 w = (nm.strip() if nm else word_of(m))[:50]
                 if w and w.lower() not in seen:

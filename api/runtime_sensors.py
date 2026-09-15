@@ -249,7 +249,7 @@ class SensorsMixin:
         from adapters.eye import _BAND_EDGES as _BE
         _fov = _np.nanmedian(sight.disparity[:_BE[1]]) if sight.beat is not None else _np.nan
         # ⭐⭐⭐⭐ И РЯДОМ — ТА ЖЕ ВЕЛИЧИНА ПО ВСЕЙ СЦЕНЕ, ЧТОБЫ ПОТРЕБИТЕЛЬ МОГ СПРОСИТЬ ОТНОШЕНИЕМ.
-        # У зверя точной дальности нет (`docs/vision-laws.md` §9bis), а у нашего биения мерен
+        # У зверя точной дальности нет (`docs/eye.md` §13), а у нашего биения мерен
         # масштабный перекос 18% (пол 0.989 против биения 1.179). Абсолют несёт его целиком,
         # ОТНОШЕНИЕ двух медиан ОДНОГО оценщика сокращает его по построению.
         # ⊙ Спрашиваются только те, кто МОЖЕТ ответить: диспаритет меньше пикселя источника не есть
@@ -547,13 +547,15 @@ class SensorsMixin:
         # WHERE AM I — read once per FRAME. A place is the whole field's layout, so it is not a per-fixation
         # question: the fovea answers «what is that», the spatial envelope answers «which place is this». Two
         # reads of one frame, and they want opposite things from the same Gabor bank — hence a separate organ.
+        _laid = self._read_dug(m["dug"])
+        # ⊙⊙⊙⊙ И ВОТ ГДЕ СЦЕПЛЯЮТСЯ ШЕСТЕРЁНКИ: осевшая вещь садится узлом в ОБЩЕЕ ядро. Ни одного нового канала —
+        # см. `publish_thing`. ⊙ 09-16: вещь публикуется ПРЕЖДЕ места — конец толчка мысли есть последний вошедший в окно
+        # узел (как у речи им бывает чанк точки), и им обязана быть самая крупная единица мига: место содержит вещь.
+        # Прежде место входило первым, толчком становилась вещь, и мысль по карте не начиналась.
+        self.publish_thing(_laid.get("key"), word=m["label"])
         place = self._place_moment(m["layout"], snap, m["event"], m["event_since"], m["cut_since"])
         if snap is not None and (snap.x, snap.y, snap.heading) != tuple(pose):
             m["body"].post_fix(pose, (snap.x, snap.y, snap.heading))
-        _laid = self._read_dug(m["dug"])
-        # ⊙⊙⊙⊙ И ВОТ ГДЕ СЦЕПЛЯЮТСЯ ШЕСТЕРЁНКИ: осевшая вещь садится узлом в ОБЩЕЕ ядро, портрет
-        # которого кора читает каждый тик через слот ВЕРЫ. Ни одного нового канала — см. `publish_thing`.
-        self.publish_thing(_laid.get("key"), word=m["label"])
         # …and the two branches finally MEET: where I am ⊗ what stands here, laid as one episode —
         # then the place is asked to SAY ITSELF, while the scene that makes the ordering readable is
         # still the one in front of the eye (the spatial map is egocentric and current).

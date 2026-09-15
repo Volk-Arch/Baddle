@@ -195,10 +195,22 @@ class Wheel:
         if self._pursuit_why:
             return None
         pf = self.rt.place._places_core()
+        # ⊙ ПЛАН — КУДА ДОМЫСЛИЛ (09-16, Игорь: «действия направляются тем, куда домыслил, относительно сейчас»): руль
+        #   берёт путь только тех мест, что мысль держит впереди, — бой, толкнутый входом в место, прошёл по рёбрам
+        #   место → место (`Runtime._plan`: путь последнего боя по местам, до следующего такого) — ⊕ нынешнего места.
+        #   «Относительно сейчас» — система тела ниже. Мысль ничего не держит (ушла в слова, карты ещё нет) — путь
+        #   впереди только свой; нет и его — блуждание. ⊗ Прежде руль брал позы ВСЕЙ карты в охвате — смотрел в карту,
+        #   а не в то, что держит мысль, и на развилке выбирал ближайшую позу, чьей бы она ни была.
+        cur = self.rt.place._place_cur
+        plan = {int(str(k)[len("место:p"):]) for k in self.rt._plan
+                if str(k).startswith("место:p") and str(k)[len("место:p"):].isdigit()}
+        if cur is not None:
+            plan.add(int(cur))
         P = pf.pose
-        P = P[_np.isfinite(P).all(axis=1)] if P.shape[0] else P
+        keep = (_np.isfinite(P).all(axis=1) & _np.isin(pf.well[:P.shape[0]], list(plan))) if (P.shape[0] and plan) else _np.zeros(0, bool)
+        P = P[keep] if P.shape[0] else P
         if P.shape[0] == 0:
-            self._pursuit_why = "no_path"
+            self._pursuit_why = "no_plan" if not plan else "no_path"
             return None
         eye_h = float(vs._depth_law["eye_h"])
         c, s = _np.cos(float(body.heading)), _np.sin(float(body.heading))

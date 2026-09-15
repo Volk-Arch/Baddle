@@ -75,6 +75,9 @@ def main() -> int:
         now["t"], now["i"] = float(times[i]), i
         rt.feed_video_frame(rec.frame(i), frame_right=fk.get("frame_right"), depth_law=fk.get("law"),
                             dt=rec.dt, parvo=True)
+        if i % 4 == 0:
+            rt.tick()             # ⊙ 09-16: мысль тикает и у судьи — 5 Гц при 20 кадрах/с, синхронно (в UI — поток такта);
+            #                         бой мысли, толкнутый входом в место, ходит по карте — руль и прибор «план» читают его
         if i % 400 == 0:
             print(f"  frame {i}/{rec.n} · {time.time() - t0:.0f} s", flush=True)
     wall = time.time() - t0
