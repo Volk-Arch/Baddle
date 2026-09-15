@@ -86,11 +86,15 @@ GATHERS = ("орган", "ширина", "суперп")
 
 
 def _heaviest(mp):
-    """Карта сбора отдаёт четырёх соседей на клетку (09-13); этой пробе нужен ближайший — самый весомый."""
-    ring, spoke, inside, ramp, w = mp
+    """Карта сбора — четыре соседа на клетку, у каждого комплексный вес (поворот несущей × доля × согласие × внутри);
+    этой пробе нужен самый весомый: (кольцо, спица, внутри, поворот несущей, вес)."""
+    ring, spoke, rw = mp
+    w = np.abs(rw[..., 0])
     j = np.argmax(w, axis=-1)[..., None]
     take = lambda a: np.take_along_axis(a, j, axis=-1)[..., 0]
-    return take(ring), take(spoke), take(inside), np.take_along_axis(ramp, j[..., None], axis=-2)[..., 0, :], take(w)
+    wj = take(w)
+    rj = np.take_along_axis(rw, j[..., None], axis=-2)[..., 0, :]
+    return take(ring), take(spoke), wj > 0, rj / np.where(wj > 0, wj, 1.0)[..., None], wj
 
 def _noisy(arr, rng):
     a = np.asarray(arr, dtype=np.float32)
@@ -153,6 +157,36 @@ def pooled(fld: InnerEye, d) -> np.ndarray:
     return P.reshape(R, S, ORIENTS).astype(np.complex64)
 
 
+def width_law(fld: InnerEye, d) -> np.ndarray:
+    """ТОТ ЖЕ ЗАКОН СБОРА, СОБРАННЫЙ ЗДЕСЬ — самопроверка органа: точка-источник цели при сдвиге `d`, четыре соседние
+    клетки вокруг неё (два кольца × две спицы), у каждой — поворот несущей за свой недоезд (k источника), билинейная
+    доля по положению точки и согласие ширин колец (min/max ширин источника и цели); вне поля — ноль."""
+    ex, al, wid, k, th = fld._ecc, fld._alpha, fld._width, fld._k(), fld._theta
+    R, S = fld.V.shape[:2]
+    px = ex[:, None] * np.cos(al)[None, :] - float(d[0])
+    py = ex[:, None] * np.sin(al)[None, :] - float(d[1])
+    e_s = np.hypot(px, py)
+    a_s = np.arctan2(py, px) % (2 * np.pi)
+    r0 = np.clip(np.searchsorted(ex, e_s, side="right") - 1, 0, R - 1)
+    r1 = np.minimum(r0 + 1, R - 1)
+    span = ex[r1] - ex[r0]
+    tr = np.clip((e_s - ex[r0]) / np.maximum(span, 1e-12), 0.0, 1.0) * (span > 0)
+    f = a_s * S / (2 * np.pi)
+    s0 = np.floor(f).astype(int) % S
+    s1 = (s0 + 1) % S
+    ta = f - np.floor(f)
+    P = np.zeros((R, S, ORIENTS), dtype=complex)
+    for rr, ss, share in ((r0, s0, (1 - tr) * (1 - ta)), (r0, s1, (1 - tr) * ta),
+                          (r1, s0, tr * (1 - ta)), (r1, s1, tr * ta)):
+        inside = (e_s <= ex[-1] * (1.0 + 1e-9)) & (share > 1e-6)      # центр крайнего кольца — внутри и в float64
+        dx = px - ex[rr] * np.cos(al[ss])
+        dy = py - ex[rr] * np.sin(al[ss])
+        rot = np.exp(1j * k[rr][..., None] * (dy[..., None] * np.sin(th) - dx[..., None] * np.cos(th)))
+        q = np.minimum(wid[rr], wid[:, None]) / np.maximum(wid[rr], wid[:, None])
+        P += fld.V[rr, ss] * rot * (share * q * inside)[..., None]
+    return P
+
+
 def scale_readings(eye, fr, A, delta) -> dict:
     """Известный акт: поле впитало взгляд в A, фиксация в A+δ читает его. Остаток по группам."""
     fld = InnerEye(eye)
@@ -164,10 +198,8 @@ def scale_readings(eye, fr, A, delta) -> dict:
     ring, spoke, inside, ramp, _w = _heaviest(fld._shift_map(d))
     zz = np.abs(z).sum(axis=2)
     ok = seen & inside & (np.abs(fld.V[ring, spoke]).sum(axis=2) > 0) & (zz > 1e-9)
-    q = (np.minimum(fld._width[ring], fld._width[:, None])
-         / np.maximum(fld._width[ring], fld._width[:, None]))          # прежний вес — по ширине
     preds = {"орган": fld.read(s1.gaze),
-             "ширина": np.where(inside[:, :, None], fld.V[ring, spoke] * ramp * q[..., None], 0.0),
+             "ширина": width_law(fld, d),
              "суперп": pooled(fld, d)}
     err = {k: np.abs(z - P).sum(axis=2) for k, P in preds.items()}
     rho = fld._width[ring] / fld._width[:, None]                # ширина источника / ширина цели
@@ -335,8 +367,9 @@ def main():
         return
     print("ⓐ ЧТЕНИЕ ПО МАСШТАБУ — известный акт, тот же кадр; остаток Σ|z−P|/Σ|z| (1 = пусто, >1 хуже пустого)")
     print("   группы — по отношению ширин ИСТОЧНИК/ЦЕЛЬ под картой сбора, взвешены энергией, как ландшафт;")
-    print("   «старая фовея» — клетки, чей источник лежит в фовее взгляда, сделавшего шаг. Сборы: орган —")
-    print("   перекрытие спектров ядер · ширина — прежний вес по ширинам колец · суперп — ближайший ⊕ тонкие")
+    print("   «старая фовея» — клетки, чей источник лежит в фовее взгляда, сделавшего шаг. Сборы: орган — `read`")
+    print("   (четыре соседа: доля × согласие ширин × поворот несущей) · ширина — тот же закон, собранный пробой")
+    print("   (самопроверка: обязан совпасть с органом) · суперп — ближайший ⊕ тонкие")
     scale_table(eye, fr_rec, (0.0, 0.0), f"запись carla_full, кадр {REC_FRAME}, A = прямо (пара ⊕ широкая)")
     scale_table(eye, fr_let, A_let,
                 f"буква «{THINGS[0]}» {pose0[0]:.0f}° на фактуре, A = на букве "

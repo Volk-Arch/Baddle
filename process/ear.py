@@ -19,7 +19,6 @@ class Ear:
         #   голоса к портрету (`Lived`, хвост снизу): свой — в своей ширине, чужой — из ряда вон ниже её
         self._identity_profiles: list[dict] = []
         self._active_profile: "int | None" = None
-        self._last_voice_identity: "dict | None" = None
         from process.hearing import LearnedHearing
         self._hearing = LearnedHearing(succession=rt._word_after)   # ухо есть с рождения: текст читается им, рот учит его
         self._speaking_until: float = 0.0
@@ -237,10 +236,7 @@ class Ear:
             else:
                 profs.append({"voice_sig": feat.copy(), "voice_n": 1.0, "prox": self._prox_lived()})
                 self._active_profile = 0
-                self._last_voice_identity = {       # first voice — nothing to recognise yet
-                    "familiar": False, "stranger": False, "proximity": 0.0,
-                    "profile": 0, "n": 1, "cold": True}
-                return                              # no event — cold birth isn't news
+                return                              # first voice — nothing to recognise yet
             p = profs[idx]
             prox = voice_proximity(p["voice_sig"], feat)   # read before write
             # свой — в прожитой ширине близости этого человека к своему портрету; чужой — из ряда вон ниже её;
@@ -260,14 +256,6 @@ class Ear:
                 from core.state_vector import nudge
                 nudge(rt.loop.state.chem, 2, arousal_offsets(0.3)[0])     # чужой — только NE, без гейта учёбы
             self._active_profile = idx
-            self._last_voice_identity = {
-                "familiar": familiar, "stranger": stranger,
-                "proximity": round(float(prox), 3),
-                "profile": int(idx), "n": int(p["voice_n"]),
-            }
-            # only свой or чужой is news; the uncertain warm-up stays out of the event log
-            if familiar or stranger:
-                rt._emit_event("voice_identity", dict(self._last_voice_identity))
         except Exception:
             swallowed()
 

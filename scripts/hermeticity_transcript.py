@@ -80,7 +80,7 @@ def main():
     emit("---")
 
     for i, msg in enumerate(THREAD, 1):
-        resp, state, _rid, res_lines = rt.chat(msg)
+        resp, _rid, res_lines = rt.chat(msg)
         sp = getattr(rt, "_last_llm_system_prompt", "") or ""
         emit()
         emit(f"### [{i}] ты: {msg}")
@@ -106,8 +106,7 @@ def main():
             if c.startswith("-"):
                 surfaced.append(f"причинно — {c.lstrip('- ').strip()}")
         blocks_in = [name for name, mk in BLOCK_MARKERS.items() if mk in sp]
-        named = state.get("named_state")
-        aux = state.get("aux") or []
+        aux = [float(v) for v in rt.loop.state.aux]            # ощущаемое сейчас: valence · agency · burnout
         felt = ""
         if len(aux) >= 3:
             felt = f"valence {aux[0]:+.2f}, agency {aux[1]:+.2f}, burnout {aux[2]:+.2f}"
@@ -115,8 +114,7 @@ def main():
             emit()
             emit("> " + "  \n> ".join(surfaced))
         emit()
-        emit(f"> _внутри:_ блоки в промпте → {', '.join(blocks_in) or '—'} · "
-             f"состояние → {named or '?'} ({felt})")
+        emit(f"> _внутри:_ блоки в промпте → {', '.join(blocks_in) or '—'} · состояние → {felt or '?'}")
 
     # write the material
     path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),

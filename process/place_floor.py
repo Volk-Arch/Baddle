@@ -269,9 +269,7 @@ class PlaceFloor:
                 bc = self.rt.substrate.belief_core
                 dead = {f"место:p{w}" for w in gone}
                 if bc is not None:
-                    for ek in [k for k in bc._durable_edges if k[0] in dead or k[1] in dead]:
-                        bc._durable_edges.pop(ek, None)
-                    bc._base_asym = None
+                    bc.forget(dead)
                 if self._place_cur in gone:
                     self._place_cur = None
             out["scene_views"] = {"pruned": len(gone), "left": pf.n_wells}

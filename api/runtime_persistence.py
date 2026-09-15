@@ -117,12 +117,11 @@ class PersistenceMixin:
             for f in sorted(path.parent.glob("*.json")):
                 if f.name == "runtime_config.json":
                     continue
-                bundles.append({"name": f.stem, "path": str(f), "bytes": f.stat().st_size,
-                                "active": str(f.resolve()) == active_resolved})
+                bundles.append({"name": f.stem, "path": str(f), "active": str(f.resolve()) == active_resolved})
         except Exception:
             bundles = []
         return {
-            "path": str(path), "exists": exists, "bytes": path.stat().st_size if exists else 0,
+            "path": str(path), "exists": exists,
             "bundles": bundles, "last_save_ts": self._last_save_ts,
             "last_save_age_seconds": (now - self._last_save_ts if self._last_save_ts else None),
             "last_load_ts": self._last_load_ts, "last_error": self._last_save_error,

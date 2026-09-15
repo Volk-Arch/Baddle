@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import os
-from collections import deque
 from pathlib import Path
 from typing import Any, Optional
 
@@ -48,7 +47,6 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         # органы и следы чувств, рождающиеся первым кадром или звуком, — умолчания класса `SensorsMixin`: их читают и
         # пробы, собирающие глаз без рантайма
         self._drive_run = None                            # живой прогон мира (`routes/sensors`)
-        self._thought_trail: list = []                    # последние бои мысли — их путь словами (UI, царь)
         # бой мысли (`_bout_tick`): толчок чувства открывает бой, ход идёт от курсора по «что за чем», перенося энергию
         #   держимого, а не создавая её; бой кончается, когда хода нет; `voiced` — уже озвучен
         self._bout: dict = {"open": False, "voiced": True, "cursor": None, "path": [], "ticks": 0, "id": 0}
@@ -91,7 +89,6 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._clock_stop: Optional[Any] = None
         self._emitted_events: list = []
         self._active_sessions: dict[str, list[int]] = {}
-        self._moment_history: deque[dict] = deque(maxlen=200)   # лента мигов для `/api/trajectory`
         self._voice_thread = None
         self._frame_memorable: bool = False               # событие мира на этом кадре (`_world_step`)
         self._video_stream = None                         # живой поток кадров — рождается первым кадром (`_stream`)
@@ -174,15 +171,9 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         #   прячется.
         self.substrate.phase_dynamics.hebbian_update(self.loop.state.body, lr=2e-5 * float(self.loop.state.chem[3]) / 0.5)
 
-        # лента мигов для `/api/trajectory` — ровно то, что рисует UI
-        self._moment_history.append({"tick": self.loop.tick_count, "ts": self.loop.ts,
-                                     "valence": float(self.loop.state.aux[0])})
-
         _settled = self._bout_tick(_bc, _step)
         if _settled:
             self._emit_event("settled", _settled)
-            self._thought_trail.append({"itog": list(_settled["itog"])[:5], "t": int(self.loop.tick_count)})
-            self._thought_trail = self._thought_trail[-6:]
             if not _settled["voiced"]:
                 self._voice_async(lambda: self._on_settle_voice(_settled))
 
@@ -201,8 +192,8 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
 
     def chat(self, text: str, session_id: str | None = None,
              prev_session_indices: list[int] | None = None,
-             history_override: list[dict] | None = None) -> tuple[str, dict, int, list[str]]:
-        """Круг разговора (`process.chat.execute`). Возвращает (ответ, снимок, id узла ответа, строки резонанса)."""
+             history_override: list[dict] | None = None) -> tuple[str, int, list[str]]:
+        """Круг разговора (`process.chat.execute`). Возвращает (ответ, id узла ответа, строки резонанса)."""
         from process.chat import execute
         return execute(self, text, session_id=session_id, prev_session_indices=prev_session_indices,
                        history_override=history_override)
@@ -224,7 +215,6 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         место → место, вещь — к своему слову; путь боя читает руль (`Wheel._pursuit`). Шаг несёт энергию курсора,
         остывшую тем же законом, что всё окно, поэтому бой кончается сам. → [(ключ, фазы, энергия)] для окна или [] —
         хода нет."""
-        import numpy as _np
         b = self._bout
         cur = b["cursor"]
         h = float(bc._hold.get(cur, 0.0)) if (b["open"] and cur is not None) else 0.0
@@ -242,8 +232,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
             if nxt is None:                           # шаг — где ребро несёт хоть что-то
                 nxt = self._field_reminds(bc)        # …или поле напоминает, что лежит рядом с держимым
         if nxt is None:
-            if bc.n_nodes:
-                bc._adapt_nodes(_np.zeros(bc.n_nodes))    # шага нет — усталость спадает тем же законом (0.99 за такт)
+            bc.rest()                                     # шага нет — усталость спадает тем же законом
             return []
         ph = bc._nodes.get(nxt)
         if ph is None:
@@ -483,10 +472,3 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         if sd < 1e-9:
             return 0.5
         return float(min(1.0, max(0.0, 0.5 + (q - m) / (2.0 * 2.0 * sd))))
-
-    def state_snapshot(self) -> dict[str, Any]:
-        from process.state_snapshot import snapshot
-        return snapshot(self)
-
-    def trajectory(self, limit: int = 100) -> list[dict]:
-        return list(self._moment_history)[-limit:]

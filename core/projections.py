@@ -1,9 +1,7 @@
 """Derived projections from state vector — computed per tick, never stored:
-balance · named_state · Q-factor · the LLM sampling optics · the voice's prosody · the living heart's rate."""
+named-state memberships · Q-factor · the LLM sampling optics · the voice's prosody · the living heart's rate."""
 
 from __future__ import annotations
-
-import math
 
 import numpy as np
 
@@ -55,8 +53,8 @@ def _factor_value(x, mode: str, target):
 def _named_state_memberships(state):
     """Fuzzy membership ∈ [0, 1] of each named state — the product of its `_STATE_RULES` factors.
 
-    `state` is a `StateVector` (→ dict of floats) or a chem ndarray `(..., 5)` (→ dict of ndarrays with the
-    last dim collapsed; the felt-sense reads burnout this way). Argmax is `named_state`.
+    `state` is a `StateVector` (→ dict of floats; the thought's decay reads `flow`) or a chem ndarray `(..., 5)`
+    (→ dict of ndarrays with the last dim collapsed; the felt-sense reads burnout this way).
     """
     chem = state.chem if hasattr(state, "chem") else np.asarray(state)
     raw = {}
@@ -70,20 +68,6 @@ def _named_state_memberships(state):
     if hasattr(state, "chem"):
         return {k: float(v) for k, v in raw.items()}
     return raw
-
-
-def balance(state: StateVector) -> float:
-    """(DA · NE · ACh) / (5HT · GABA) — healthy corridor [0.5, 1.5].
-
-    The denominator floor 0.01 keeps the value readable at extreme chem.
-    """
-    gain, hyst, aperture, plasticity, damping = state.chem
-    return float((gain * aperture * plasticity) / max(hyst * damping, 0.01))
-
-
-def named_state(state: StateVector) -> str:
-    """Current named state — argmax of the fuzzy memberships (`_STATE_RULES`)."""
-    return max(_named_state_memberships(state).items(), key=lambda kv: kv[1])[0]
 
 
 def posterior_confidence(posterior) -> float:
@@ -210,21 +194,8 @@ def substrate_voice_params(state) -> dict:
     return {"f0": round(f0, 2), "rate": round(rate, 3)}
 
 
-def aperture_radians(
-    state: StateVector,
-    min_aperture: float = math.pi / 12,   # ~15° — narrowest sustained focus
-    max_aperture: float = math.pi / 2,    # ~90° — diffuse / scanning mode
-) -> float:
-    """Cone aperture in radians: higher NE (chem[2], clamped to [0, 1]) → narrower cone.
-
-    chem[2] = 0 → `max_aperture` (diffuse); chem[2] = 1 → `min_aperture` (sharp).
-    """
-    ne = float(max(0.0, min(1.0, state.chem[2])))
-    return float(min_aperture + (max_aperture - min_aperture) * (1.0 - ne))
-
-
 # ── Biological time — the substrate's living heart + breath ─────────────────
-# Expressed rates only — the avatar beats and breathes at them; they do not drive the integration.
+# The body ring's breath (body[0]) and heart (body[1]) phases run at these rates (`MainLoop.tick` sets their ω).
 _HR_BPM_BASE, _HR_BPM_SPAN = 56.0, 56.0          # ~56 calm … ~112 aroused
 _BREATH_PM_BASE, _BREATH_PM_SPAN = 7.0, 11.0     # ~7 calm/deep … ~18 aroused
 
@@ -232,7 +203,7 @@ _BREATH_PM_BASE, _BREATH_PM_SPAN = 7.0, 11.0     # ~7 calm/deep … ~18 aroused
 def bio_rhythm(state: StateVector) -> dict:
     """Heart and breath rate from arousal: drive = NE minus a small GABA brake, clamped to [0, 1].
 
-    Returns BPM, breaths per minute, their Hz for the avatar, and the drive. A projection only.
+    Returns BPM, breaths per minute, their Hz (the body ring's ω, `MainLoop.tick`), and the drive.
     """
     ne = float(state.chem[2])        # aperture / arousal
     gaba = float(state.chem[4])      # damping / recovery

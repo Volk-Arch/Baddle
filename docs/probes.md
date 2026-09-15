@@ -8,7 +8,7 @@
 > **мёртвые ссылки** — читает имя, которого в дереве нет.
 
 
-**115** скриптов · с баром **60** · ездовых **2**, из них на даровой глубине **0** · с мёртвой ссылкой **1**
+**113** скриптов · с баром **60** · ездовых **2**, из них на даровой глубине **0** · с мёртвой ссылкой **1**
 
 
 | прибор | вопрос | бар | глубина | мёртвые ссылки |
@@ -113,7 +113,6 @@
 | `twice_probe` | twice — ЧТО В ТРАКТЕ СЧИТАЕТСЯ ДВАЖДЫ. Одинаковый расчёт в двух местах есть ДВЕ ПРАВДЫ. | — | — | — |
 | `twin_probe` | ФУНКЦИИ-БЛИЗНЕЦЫ ПО ВСЕМУ ДЕРЕВУ — кто делает то же, что уже делает кто-то другой. | ✔ | — | — |
 | `value_census` | СКОЛЬКО ВЕЛИЧИН ТРАКТ СЧИТАЕТ И КТО ИХ ЧИТАЕТ. | — | — | — |
-| `verify_agency` | does the thread-aware agency refinement hold DA on coherent | — | — | — |
 | `vestibular_heading_probe` | does the IMU give a cleaner heading than STEER on CURVES? | ✔ | — | — |
 | `vestibular_probe` | СУДЬЯ ВЕСТИБУЛЯРНОГО ВХОДА — несёт ли он ЖИВУЮ величину, которой в поле ещё нет. | — | — | — |
 | `vision_loop_probe` | ДОХОДИТ ЛИ УВИДЕННАЯ ВЕЩЬ ДО ПОЛЯ МЫШЛЕНИЯ, И ЧЕМ ИМЕННО. | ✔ | — | — |
@@ -121,10 +120,9 @@
 | `vision_pose_probe` | is POSE an invertible, TRANSFERABLE phase transform the substrate | ✔ | — | — |
 | `voice_prosody_probe` | Voice-prosody probe — the substrate's voice carries its STATE. | ✔ | — | — |
 | `void_probe` | «смотришь в пустоту — мыслишь без зрения» (Игорь 09-15, роадмап 40). | ✔ | — | — |
-| `warmup_to_llm_probe` | does warming the WAVE change the LLM's grounding? | — | — | — |
 | `wave_graph_probe` | CAN a graph live on the waves? Phase (oscillatory) associative memory: nodes = | ✔ | — | — |
 | `whole_view_probe` | ③ ЦЕЛЫЙ ВИД В СЦЕНЕ: садится ли прибытие в центр вещи, и узнаёт ли тракт вещь | — | — | — |
 | `wiring_probe` | ПРОВОДКА: что ОБЪЯВЛЕНО и что ПОДКЛЮЧЕНО. Один прибор на весь класс «мёртвого провода». | ✔ | — | — |
 | `word_code_probe` | коды слов, какими их даёт рот (piper) через ухо: держит ли их общее ядро. | ✔ | — | — |
 | `word_form_probe` | СЛОВОФОРМА КАК ДРУГОЕ СЛОВО (роадмап 39, замер до стройки; 09-13 вечер). | ✔ | — | — |
-| `working_memory_probe` | the held phase PORTRAIT: superpose as working memory, bind as synthesis. | ✔ | — | — |
+| `working_memory_probe` | the held phase PORTRAIT: superpose as working memory. | ✔ | — | — |

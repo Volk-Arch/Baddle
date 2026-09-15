@@ -35,11 +35,6 @@ def _pov_jpeg(rt, frame) -> "bytes | None":
         return None
 
 
-def _ema(prev: "float | None", x: float, a: float = 0.1) -> float:
-    """Сглаженная стоимость тика: `prev·(1−a) + x·a`, первый замер — как есть."""
-    return float(x) if prev is None else float(prev) * (1.0 - a) + float(x) * a
-
-
 def _pov_sidecar(run) -> None:
     """POV encoder sidecar thread: encodes fresh frames off the drive loop while the frame.jpg route has asked
     within 2 s; the route serves ready bytes, no PIL in the request path."""
@@ -66,15 +61,12 @@ class _RunBase:
         self._torch_threads_prev = None                  # снимок потоков torch на время сессии CARLA
         self.stop_event = threading.Event()
         self.thread: "threading.Thread | None" = None
-        self.frames = 0
+        self.frames = 0                            # ⊙окно: прожитые тики; читает `lived_judge_probe` (мир поднялся)
         self.sim_time = 0.0
-        self.proc_ema: "float | None" = None       # smoothed per-tick processing cost (s), all ticks
-        self.proc_thick_ema: "float | None" = None  # smoothed per-thick-tick cost (s)
         self.last_frame = None                    # latest POV (np.uint8 HxWx3)
         self._last_jpeg: "bytes | None" = None     # POV pre-encoded by the sidecar for the frame.jpg route
         self._jpeg_wanted = 0.0                    # wall-ts the route last asked for a frame (gate the encode)
         self._frame_seq = 0                        # loop bumps it; the sidecar encodes only fresh frames
-        self.motor = {"steer": 0.0, "throttle": 0.0}
         # пара — свойство входа, одно для всех источников; None — глаз ещё не смотрел (не «нет пары»)
         self.paired: "bool | None" = None
         self.error: "str | None" = None
@@ -88,18 +80,14 @@ class _RunBase:
         return _pov_jpeg(self.rt, self.last_frame)
 
     # ── one law for the three loops ──
-    def _tick_done(self, frame, sim_dt: "float | None", proc: float, thick: "bool | None" = None, a: float = 0.1) -> None:
-        """A decision tick is over: publish the frame, count it, advance world time (`sim_dt`; None — set by the caller),
-        smooth the cost (`proc`, s) into `proc_ema`, and into `proc_thick_ema` when the tick was thick (None — not this
-        loop's business)."""
+    def _tick_done(self, frame, sim_dt: "float | None") -> None:
+        """A decision tick is over: publish the frame, count it, advance world time (`sim_dt`; None — set by the
+        caller)."""
         self.last_frame = frame
         self._frame_seq += 1
         self.frames += 1
         if sim_dt is not None:
             self.sim_time += float(sim_dt)
-        self.proc_ema = _ema(self.proc_ema, proc, a)
-        if thick:
-            self.proc_thick_ema = _ema(self.proc_thick_ema, proc, a)
 
     def _fail(self, e: BaseException, where: str = "") -> None:
         """The loop died: the cause goes to `/state` (`error`), its traceback to `error_tb` for the probes."""
@@ -121,18 +109,9 @@ class _RunBase:
         if self.thread is not None:
             self.thread.join(timeout=join_timeout)
 
-    def _state_common(self) -> dict:
-        out = {
-            "running": self.running, "error": self.error,
-            "frames": self.frames, "sim_time": round(self.sim_time, 1),
-            "proc_ms": round((self.proc_ema or 0.0) * 1000, 1),
-            "proc_thick_ms": round((self.proc_thick_ema or 0.0) * 1000, 1),
-            "motor": {"steer": round(self.motor["steer"], 3), "throttle": round(self.motor["throttle"], 3)},
-            "paired": self.paired,
-            # решений в секунду — из сглаженного времени тика, одинаково у всех источников
-            "wall_hz": round(1.0 / self.proc_ema, 2) if self.proc_ema else 0.0,
-        }
-        return out
+    def state(self) -> dict:
+        """Что читает зритель (`/api/sim/drive/state`): идёт ли прогон, причина смерти, живы ли дальность и сведение."""
+        return {"running": self.running, "error": self.error, "paired": self.paired}
 
 
 class FreeRun(_RunBase):
@@ -151,18 +130,14 @@ class FreeRun(_RunBase):
                  w: int = SHARP_CAM[0], h: int = SHARP_CAM[0] * _FRAME_ASPECT[1] // _FRAME_ASPECT[0]):
         self._init_readout(rt)
         self.duration_s = float(duration_s) if duration_s else None
-        self.world_fps = 0.0
-        self.parvo_hz = 0.0
-        self._thin_gap_max = 0.0            # decaying max of thin-to-thin gaps — the decoupling proof
         self._parvo_thread: "threading.Thread | None" = None
         # конвейер: быстрый путь кладёт миг в ящик, поток узнавания берёт самый свежий
         self._slow_thread: "threading.Thread | None" = None
         self._mailbox = threading.Lock()                 # ящик на один миг — не замок органа
         self._moment = None
         self._moment_ev = threading.Event()
-        self.slow_hz = 0.0
-        self.skipped = 0                                 # мигов, которые узнавание не застало
-        self.recognised = 0                              # мигов, которые узнавание прошло
+        self.skipped = 0                                 # ⊙окно: мигов не застало узнавание; читает `lived_judge_probe`
+        self.recognised = 0                              # ⊙окно: мигов прошло узнавание; читает `lived_judge_probe`
         # мир судьи ждёт: кадр рендерится, когда глаз взял прошлый; тело прочувствует кадр прежде, чем глаз на нём
         #   шагнёт, — номер последнего прочувствованного кадра держит тонкий путь (`_thin_seq`)
         self.waits = bool((world_kw or {}).get("waits"))
@@ -255,14 +230,13 @@ class FreeRun(_RunBase):
 
     # ── the MAGNO sampler — thin ticks only, never waits for recognition ────
     def _loop(self) -> None:
-        from process.drive_host import H_FPS_EMA, S_OFFROAD
+        from process.drive_host import S_OFFROAD
         try:
             if not self._await_world():
                 return
             hits_head = 0
             prev_seq = -1
             prev_sim = None
-            prev_start = None
             while not self.stop_event.is_set():
                 self.ring.heartbeat()
                 if self.duration_s is not None and self.sim_time >= self.duration_s:
@@ -277,11 +251,6 @@ class FreeRun(_RunBase):
                 if fresh is None:
                     continue
                 slot, sim_t, dt = fresh
-                t_tick = time.perf_counter()
-                if prev_start is not None:         # thin-to-thin gap — the decoupling proof: it must
-                    gap = t_tick - prev_start      # stay ~ the world's frame even while a parvo tick runs long
-                    self._thin_gap_max = max(gap, self._thin_gap_max * 0.98)
-                prev_start = t_tick
                 prev_sim = sim_t; prev_seq = slot["seq"]
                 hits_head, crashed, crash_speed, crash_kinds = self.ring.hits_since(hits_head)
                 trace = self.rt.feed_video_frame(
@@ -294,14 +263,12 @@ class FreeRun(_RunBase):
                 m = trace["motor"]                          # тонкий ход всегда несёт команду (`_motor_emit`)
                 steer, throttle = float(m["steer"]), float(m["throttle"])
                 self.ring.write_motor(steer, throttle)   # ZOH — world holds it until the next
-                self.motor = {"steer": steer, "throttle": throttle}
                 _vs = self.rt._video_stream
                 fov = _vs._last_fovea if _vs is not None else None
                 if fov:                                  # the thin-owned gaze rides to the host painter
                     self.ring.write_fovea(fov["cx"], fov["cy"], fov["r"])
-                self._tick_done(slot["retina"], None, time.perf_counter() - t_tick)
+                self._tick_done(slot["retina"], None)
                 self.sim_time = sim_t
-                self.world_fps = float(self.ring.header[H_FPS_EMA])
                 # часы субстрата — время мира: поле веры проходит прожитое миром время, у мысли, тела и глаза одни часы
                 self.rt.live(dt)
         except Exception as e:                     # surface in /state — a dead loop must be visible
@@ -327,13 +294,11 @@ class FreeRun(_RunBase):
                 return
             prev_seq = -1
             prev_sim = None
-            prev_t = None
             while not self.stop_event.is_set():
                 fresh = self._fresh(prev_seq, prev_sim)
                 if fresh is None:
                     continue
                 slot, sim_t, dt = fresh
-                t_tick = time.perf_counter()
                 prev_sim = sim_t; prev_seq = slot["seq"]
                 frame = slot["retina"]
                 frame_right = None
@@ -359,11 +324,7 @@ class FreeRun(_RunBase):
                     dt=dt, parvo=True)
                 if isinstance(_ptr, dict) and _ptr.get("paired") is not None:
                     self.paired = bool(_ptr["paired"])       # пара — свойство входа, читается здесь
-                self.proc_thick_ema = _ema(self.proc_thick_ema, time.perf_counter() - t_tick, 0.2)
                 # темпа у парво нет: миг стоит столько, сколько стоит, следующая свежая пара берётся сразу
-                if prev_t is not None:
-                    self.parvo_hz = 1.0 / max(t_tick - prev_t, 1e-6)
-                prev_t = t_tick
         except Exception as e:
             self._fail(e, "parvo: ")               # the wheel keeps steering on held state
         finally:
@@ -387,7 +348,6 @@ class FreeRun(_RunBase):
         """Узнавание — второй поток конвейера: берёт самый свежий миг, как только кончил прошлый
         (`Runtime.recognise_moment`), и выкладывает быстрому пути снимок ожидания (`_expect_snap`), чтобы тот не
         ходил по ядру, которое пишет узнавание."""
-        prev_t = None
         while not self.stop_event.is_set():
             if not self._moment_ev.wait(0.1):
                 continue
@@ -396,16 +356,12 @@ class FreeRun(_RunBase):
                 self._moment_ev.clear()
             if m is None:
                 continue
-            t_tick = time.perf_counter()
             try:
                 self.rt.recognise_moment(m)
                 self.rt._expect_snap = self.rt._expect_now()
                 self.recognised += 1
             except Exception as e:                 # узнавание упало — глаз и руль живут дальше, причина наружу
                 self._fail(e, "recognise: ")
-            if prev_t is not None:
-                self.slow_hz = 1.0 / max(t_tick - prev_t, 1e-6)
-            prev_t = t_tick
 
     def _shutdown_world(self) -> None:
         try:
@@ -438,20 +394,6 @@ class FreeRun(_RunBase):
                 swallowed()
         except BufferError:
             swallowed()                                   # a straggler view — the block dies with the process
-
-    # ── readout ──────────────────────────────────────────────────────────────
-    def state(self) -> dict:
-        out = self._state_common()
-        out.update({
-            "mode": "free_run",
-            "engine": "carla10",
-            "parvo_hz": round(self.parvo_hz, 2),
-            "slow_hz": round(self.slow_hz, 2), "skipped": self.skipped, "recognised": self.recognised,
-            "waits": self.waits,
-            "thin_gap_max_ms": round(self._thin_gap_max * 1000, 1),
-            "world_fps": round(self.world_fps, 1),
-        })
-        return out
 
 
 class ReplayRun(_RunBase):
@@ -500,20 +442,12 @@ class ReplayRun(_RunBase):
                 self.rt.live(rec.dt)                  # часы — время записи
                 self.paired = bool(tr["paired"])
                 self.i += 1
-                proc = time.perf_counter() - t0
-                self._tick_done(frame, rec.dt, proc)       # uint8 как снят — показ кодирует его сбоку
-                self.proc_thick_ema = self.proc_ema   # на записи всякий тик — миг парво
-                self.stop_event.wait(max(0.0, rec.dt - proc))   # темп — шаг записи, стенкой
+                self._tick_done(frame, rec.dt)       # uint8 как снят — показ кодирует его сбоку
+                self.stop_event.wait(max(0.0, rec.dt - (time.perf_counter() - t0)))   # темп — шаг записи, стенкой
         except Exception as e:                              # причина уходит в /state, а не в лог
             self._fail(e)
         finally:
             self.rt._parvo_owns_scan = False
-
-    def state(self) -> dict:
-        out = self._state_common()
-        out.update({"mode": "replay", "engine": "recording", "record": self.name,
-                    "dt": round(self.rec.dt, 4), "i": self.i, "n": self.rec.n, "loop": self.loop})
-        return out
 
 
 class StereoCamRun(_RunBase):
@@ -546,7 +480,6 @@ class StereoCamRun(_RunBase):
             raise RuntimeError("пара есть, а КАЛИБРОВКИ нет — поле зрения вывести не из чего, "
                                "а назначить его значило бы соврать про всю дальность "
                                "(прогнать scripts/stereo_calib)")
-        self.dropped = 0
 
     def start(self) -> None:
         self._start_with_sidecar()
@@ -566,24 +499,14 @@ class StereoCamRun(_RunBase):
                 left, right = self.cam.read()
                 t_now = time.time()
                 if left is None or right is None:
-                    # потерянный кадр считается: одноглазым тик не идёт, но и падать из-за пропуска незачем
-                    self.dropped += 1
+                    # потерянный кадр: одноглазым тик не идёт, но и падать из-за пропуска незачем
                     continue
                 dt = (t_now - t_prev) if t_prev is not None else 0.0
                 t_prev = t_now
                 tr = self.rt.feed_video_frame(left, frame_right=right, depth_law=self.law, dt=dt)
                 self.rt.live(dt)                  # часы — время кадров камеры
-                m = tr.get("motor") or {}
-                if m:
-                    self.motor = {"steer": float(m["steer"]), "throttle": float(m["throttle"])}
                 if tr.get("paired") is not None:
                     self.paired = bool(tr["paired"])
-                self._tick_done(np.asarray(left, dtype=np.uint8), dt, time.time() - t_now, thick=not tr.get("thin"))
+                self._tick_done(np.asarray(left, dtype=np.uint8), dt)
         except Exception as e:
             self._fail(e)
-
-    def state(self) -> dict:
-        out = self._state_common()
-        out.update({"mode": "stereo_cam", "engine": "camera", "dropped": self.dropped,
-                    "fov_deg": self.law["fov_deg"], "baseline": self.law["baseline"]})
-        return out

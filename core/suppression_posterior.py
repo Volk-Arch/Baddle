@@ -40,8 +40,8 @@ class SuppressionPosterior:
     `core/diffusion_dynamics.denoising_step`. A cold bank is empty — the posterior is uniform max-entropy.
 
     Fields: kernel_centres (K,) · kernel_weights (K,) · kernel_width (σ of every kernel) · axis_name ·
-    _evidence_count (absorbed observations) · _prior_centre / _prior_width (read by `mean`/`variance` while the bank
-    is empty, never planted as a kernel). Born only through `from_prior` (cold) or `from_dict` (a bundle).
+    _evidence_count (absorbed observations) · _prior_centre / _prior_width (the axis prior, never planted as a
+    kernel). Born only through `from_prior` (cold) or `from_dict` (a bundle).
     """
     kernel_centres: np.ndarray
     kernel_weights: np.ndarray
@@ -105,7 +105,7 @@ class SuppressionPosterior:
 
     def absorb(self, observation: float) -> None:
         """Absorb one direct observation into the kernel bank — a lived outcome
-        absorbs the chem position that led to it. Bumps evidence_count."""
+        absorbs the chem position that led to it. Bumps `_evidence_count`."""
         self._absorb_observation(float(observation))
         self._evidence_count += 1
 
@@ -144,36 +144,7 @@ class SuppressionPosterior:
             self.kernel_centres = self.kernel_centres[keep_mask]
             self.kernel_weights = self.kernel_weights[keep_mask]
 
-    # ── Derived statistics (read by the state snapshot / projections) ───
-
-    @property
-    def mean(self) -> float:
-        """Weighted mean of kernel centres; the prior centre while the bank is empty."""
-        if self.kernel_centres.size == 0:
-            return self._prior_centre
-        total_w = float(self.kernel_weights.sum())
-        if total_w <= 0:
-            return self._prior_centre
-        return float(np.dot(self.kernel_weights, self.kernel_centres) / total_w)
-
-    @property
-    def variance(self) -> float:
-        """Weighted scatter of kernel centres + kernel_width²; the prior width² while the bank is empty."""
-        if self.kernel_centres.size == 0:
-            return self._prior_width ** 2
-        total_w = float(self.kernel_weights.sum())
-        if total_w <= 0:
-            return self._prior_width ** 2
-        m = self.mean
-        centre_var = float(
-            np.dot(self.kernel_weights, (self.kernel_centres - m) ** 2) / total_w
-        )
-        return centre_var + self.kernel_width ** 2
-
-    @property
-    def evidence_count(self) -> int:
-        """Number of absorbed observations."""
-        return self._evidence_count
+    # ── Derived statistics (read by projections) ───────────────────────
 
     @property
     def kernel_count(self) -> int:

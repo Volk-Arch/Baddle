@@ -70,7 +70,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
 
     import carla
 
-    from process.drive_host import (C_HEARTBEAT, C_STOP, H_FPS_EMA, DriveRing,
+    from process.drive_host import (C_HEARTBEAT, C_STOP, DriveRing,
                                     _meta_from, _viewer_loop)
     from types import SimpleNamespace
 
@@ -272,9 +272,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 q.get_nowait()
         ctr = 0
         sim_time = 0.0
-        fps_ema = None
         hb_grace = time.time() + 30.0
-        t_prev = time.perf_counter()
         last_hit_t = -9.0
         stuck_since = None
         reverse_until = -1.0
@@ -478,11 +476,6 @@ def host_main(shm_name: str, cfg: dict) -> None:
                     swallowed()
             shared["frame"] = retina
             shared["ctr"] = ctr
-            now = time.perf_counter()
-            el = now - t_prev; t_prev = now
-            inst = 1.0 / max(el, 1e-3)
-            fps_ema = inst if fps_ema is None else fps_ema * 0.9 + inst * 0.1
-            ring.header[H_FPS_EMA] = min(fps_ema, fps)
     except Exception:
         traceback.print_exc()                     # the runner sees the death itself (`proc.poll()`), the cause is here
     finally:

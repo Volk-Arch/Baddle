@@ -1,4 +1,4 @@
-"""wave routes — траектория такта и лента разговора."""
+"""wave routes — лента разговора."""
 from __future__ import annotations
 
 from flask import Blueprint, jsonify, request
@@ -6,12 +6,6 @@ from flask import Blueprint, jsonify, request
 from .._core import get_runtime
 
 bp = Blueprint("wave", __name__)
-
-
-@bp.route("/api/trajectory")
-def api_trajectory():
-    limit = int(request.args.get("limit", 100))
-    return jsonify({"trajectory": get_runtime().trajectory(limit=limit)})
 
 
 @bp.route("/api/chat-history")

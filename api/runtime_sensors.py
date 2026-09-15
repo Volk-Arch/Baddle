@@ -80,20 +80,6 @@ class SensorsMixin:
             _inner = self._inner_eye = InnerEye()
         return _inner
 
-    def field_picture(self):
-        """Картинка поля: кадр · глаз · ждало · необъяснённое — сопряжённый глаза (`adapters.eye.field_strip`) на
-        текущем стоячем поле. None, пока глаз не смотрел."""
-        import numpy as _np
-        from adapters.eye import _grey, field_strip
-        vs, ie = self._video_stream, self._inner_eye
-        if vs is None or ie is None or ie._s0 is None or ie._P0 is None or ie._mu0 is None:
-            return None
-        if vs._last_frame_arr is None or vs._depth_law is None:
-            return None
-        g = _grey(_np.asarray(vs._last_frame_arr))
-        strip, _e, _x = field_strip(ie.eye, g, ie._s0.z, ie._P0, ie._mu0, float(vs._depth_law["fov_deg"]), ie._g0)
-        return strip
-
     def _world_step(self, fr, pre, turn=None, body=None, at=None) -> dict:
         """Шаг мира — раз на кадр (узнаётся по разложению `fr`): стоячее поле переносится ходом мира и впитывает
         прямой взгляд. `turn` — объявленный поворот головы за кадр (рад): приор чтения хода, и от своего поворота
@@ -529,10 +515,6 @@ class SensorsMixin:
     @property
     def _radio_error(self) -> "str | None":
         return self.ear._radio_error
-
-    @property
-    def _last_voice_identity(self) -> "dict | None":
-        return self.ear._last_voice_identity
 
     @property
     def _active_profile(self) -> "int | None":

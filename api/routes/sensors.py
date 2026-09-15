@@ -51,7 +51,7 @@ def api_stream_events():
 def api_voice_say():
     """The substrate's own voice: text → piper WAV, prosody from the current state (`substrate_voice_params`:
     arousal sets tempo, felt valence the fundamental). The same mouth teaches the ear the sound of the words it
-    reads (`process/hearing`). The `X-Baddle-Voice` header exposes the params.
+    reads (`process/hearing`).
 
     Body: {"text": "..."}. Returns audio/wav (16-bit mono at the mouth's rate, `piper_voice.SR`).
     """
@@ -73,7 +73,6 @@ def api_voice_say():
         sr_out, wave = piper_voice.synthesize(text, f0=f0, rate=rate)
     except Exception as e:
         return jsonify({"ok": False, "error": f"synthesis failed: {e}"}), 500
-    engine = piper_voice.voice_name()
     wave = _np.asarray(wave)
     if wave.size == 0:
         return jsonify({"ok": False, "error": "empty waveform"}), 500
@@ -88,26 +87,21 @@ def api_voice_say():
     buf = _io.BytesIO()
     _wavfile.write(buf, sr_out, pcm)
     buf.seek(0)
-    resp = Response(buf.read(), mimetype="audio/wav")
-    resp.headers["X-Baddle-Voice"] = f"engine={engine};f0={vp.get('f0')};rate={vp.get('rate')}"
-    return resp
+    return Response(buf.read(), mimetype="audio/wav")
 
 
 @bp.route("/api/voice/listen", methods=["POST"])
 def api_voice_listen():
     """Spoken turn → words → grounded reply. The voice gives the speaker identity (timbre); `rt.hearing` settles
     the words onto its own word attractors and calls the vosk teacher (`process/listen_words`) only for what it
-    cannot hear yet — `maturity` reports that share. The transcript takes the same grounded path as typed text
-    (`rt.chat`).
+    cannot hear yet. The transcript takes the same grounded path as typed text (`rt.chat`).
 
     Body: {"waveform": [float…], "sr": int} (mic audio at the device rate) or {"text": "…"} to bypass hearing.
-    Returns {heard, reply, voice_identity, hearing}; a voice without words → note «звук без слов»."""
+    Returns {heard, reply}; a voice without words — reply None."""
     import numpy as _np
     data = request.get_json(silent=True) or {}
     rt = get_runtime()
     heard = (data.get("text") or "").strip()
-    voice_identity = None
-    hearing_info = None
     wf = data.get("waveform")
     if wf:
         try:
@@ -118,32 +112,24 @@ def api_voice_listen():
                 from scipy.signal import resample  # and its teacher all live at the cochlea's rate
                 x = resample(x, int(round(x.size * cochlea_sr / sr)))
             rt._hear_voice(x)                      # whose voice (gated to voiced) → sets _active_profile
-            voice_identity = rt._last_voice_identity
             if not heard:
                 # who ⊥ what: the identity organ named the speaker; the ear normalises the words to that talker
-                res = rt.hearing.listen(x, speaker=rt._active_profile)  # its own ears first
-                heard = res["text"]
-                hearing_info = {"source": res["source"], "maturity": res["maturity"]}
+                heard = rt.hearing.listen(x, speaker=rt._active_profile)["text"]  # its own ears first
         except Exception:
             swallowed()
     if not heard:
         # a voice without words — the timbre path still ran
-        return jsonify({"ok": True, "heard": "", "reply": None,
-                        "voice_identity": voice_identity, "hearing": hearing_info,
-                        "note": "звук без слов"})
+        return jsonify({"ok": True, "heard": "", "reply": None})
     # grounded reply — the same path typed text takes
     try:
-        response, state, response_id, resonance = rt.chat(heard)
+        response, _rid, _lines = rt.chat(heard)
     except RuntimeError as e:
         return jsonify({"ok": False, "error": str(e)}), 503
     try:
         rt.save()
     except Exception:
         swallowed()
-    return jsonify({"ok": True, "heard": heard, "reply": response,
-                    "response_id": response_id, "voice_identity": voice_identity,
-                    "hearing": hearing_info,          # who heard it — the substrate or its teacher
-                    "wave_resonance": resonance})
+    return jsonify({"ok": True, "heard": heard, "reply": response})
 
 
 def _radio_dir():
@@ -312,23 +298,9 @@ def api_sim_drive_frame():
     return Response(jpg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
-@bp.route("/api/sim/drive/field.jpg")
-def api_sim_drive_field():
-    """Картинка поля: кадр · глаз · ждало · необъяснённое (`Runtime.field_picture` — сопряжённый глаза).
-    ~0.3 с на кадр: клиент тянет её раз в секунду, пока открыт вид «о чём думает»."""
-    import io as _io
-    from PIL import Image as _Image
-    pic = get_runtime().field_picture()
-    if pic is None:
-        return Response(b"", status=404)
-    buf = _io.BytesIO()
-    _Image.fromarray(pic).save(buf, format="JPEG", quality=80)
-    return Response(buf.getvalue(), mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
-
-
 @bp.route("/api/sim/drive/state")
 def api_sim_drive_state():
-    """Live readout the browser-viewer polls: fovea + motor + wall_hz."""
+    """What the browser viewer polls: running · error · paired (`_RunBase.state`)."""
     rt = get_runtime()
     run = rt._drive_run
     if run is None:

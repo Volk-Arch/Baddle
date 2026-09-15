@@ -53,7 +53,7 @@ async function loadLlmModels() {
     sel.innerHTML = '<option value="">— pick —</option>';
     for (const m of d.models) { const opt = document.createElement('option'); opt.value = m; opt.textContent = m; sel.appendChild(opt); }
     if (prev && d.models.includes(prev)) sel.value = prev;
-    status.textContent = `✓ ${d.models.length} models`;
+    status.textContent = '✓ loaded';
   } catch (e) { status.textContent = '⚠ ' + e.message; }
 }
 
@@ -70,15 +70,6 @@ async function refreshLlmStatus() {
   } catch (e) { pill.classList.add('status-err'); }
 }
 
-function _formatAge(seconds) {
-  if (seconds == null) return null;
-  const s = Math.max(0, Math.round(seconds));
-  if (s < 60) return s + 'с';
-  if (s < 3600) return Math.round(s / 60) + 'м';
-  if (s < 86400) return Math.round(s / 3600) + 'ч';
-  return Math.round(s / 86400) + 'д';
-}
-
 async function refreshSaveStatus() {
   const btn = document.getElementById('save-soul');
   const status = document.getElementById('save-status');
@@ -88,8 +79,7 @@ async function refreshSaveStatus() {
     renderSessions(d);
     btn.classList.remove('is-saving', 'is-saved', 'is-error', 'is-dirty');
     if (d.last_error) { btn.classList.add('is-error'); status.textContent = '⚠'; btn.title = 'Ошибка: ' + d.last_error; return; }
-    const ageStr = _formatAge(d.last_save_age_seconds);
-    if (ageStr) { btn.classList.add('is-saved'); status.textContent = ageStr; btn.title = `Сохранено ${ageStr} назад → ${d.path}`; }
+    if (d.last_save_age_seconds != null) { btn.classList.add('is-saved'); status.textContent = '✓'; btn.title = `Сохранено в этой сессии → ${d.path}`; }
     else if (d.exists) { status.textContent = '↻'; btn.title = `Файл существует, не сохранялся в этой сессии → ${d.path}`; }
     else { status.textContent = '—'; btn.title = `Не сохранено → ${d.path}`; }
   } catch (e) { btn.classList.add('is-error'); status.textContent = '⚠'; }
@@ -107,9 +97,8 @@ async function saveSoul() {
     btn.classList.remove('is-saving');
     if (d.ok) {
       btn.classList.add('is-saved');
-      const kb = Math.round((d.bytes || 0) / 1024);
-      status.textContent = `✓ ${kb}кб`;
-      btn.title = `Сохранено: ${d.path} (${kb} КБ)`;
+      status.textContent = '✓';
+      btn.title = `Сохранено: ${d.path}`;
       setTimeout(refreshSaveStatus, 2500);
     } else { btn.classList.add('is-error'); status.textContent = '⚠'; btn.title = 'Ошибка: ' + (d.error || 'unknown'); }
   } catch (e) { btn.classList.remove('is-saving'); btn.classList.add('is-error'); status.textContent = '⚠'; btn.title = 'Ошибка: ' + e.message; }
@@ -127,17 +116,16 @@ function renderSessions(d) {
   wrap.innerHTML = '';
   if (!bundles.length) { wrap.innerHTML = '<span class="muted" style="font-size:12px">нет сохранённых сессий</span>'; return; }
   bundles.forEach(b => {
-    const kb = Math.round((b.bytes || 0) / 1024);
     const row = document.createElement('div');
     row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:8px;border:1px solid var(--border);' +
       (b.active ? 'background:var(--bg-elev);border-color:var(--accent)' : '');
     const name = document.createElement('span');
     name.style.cssText = 'font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
-    name.textContent = b.active ? `${b.name} · активна` : b.name;
-    name.title = `${b.path} (${kb} КБ)`;
+    name.textContent = b.name;
+    name.title = b.path;
     const btn = document.createElement('button');
     btn.className = 'util-btn'; btn.type = 'button'; btn.style.flexShrink = '0';
-    btn.textContent = b.active ? `${kb}кб` : 'Загрузить';
+    btn.textContent = b.active ? 'активна' : 'Загрузить';
     btn.disabled = !!b.active;
     if (!b.active) btn.addEventListener('click', () => loadSession(b.path, b.name));
     row.appendChild(name); row.appendChild(btn); wrap.appendChild(row);

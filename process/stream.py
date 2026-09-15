@@ -33,7 +33,6 @@ class Stream:
         self._depth_law = None
         self._seat_pitch_prev = None      # посадка прошлого тика — смена посадки есть свой поворот по тангажу
         self._frame_wide = None
-        self._last_frame_arr = None       # последний принятый кадр — картинку поля рисует по нему `field_picture`
 
     def _intake(self, depth_law, dt, frame_wide, parvo: bool):
         """① Закон источника ⊕ своё движение от тела: перегрузка, рыскание и поза глаза приезжают одним законом
@@ -162,7 +161,6 @@ class Stream:
     def feed_frame(self, frame, frame_right=None, depth_law=None, dt: float = 0.18,
                    parvo: bool = False, frame_wide=None) -> dict:
         """Один тик → след {thin, paired}; motor и фовею кладёт `feed_video_frame`. В следе только ключи с читателями."""
-        self._last_frame_arr = np.asarray(frame)
         self._intake(depth_law, dt, frame_wide, parvo)
         # перцепцию держит парво-поток (живой мир с парой) — тонкий тик глаза не трогает вовсе, он тело и руль:
         #   второй звонящий шагал бы поле тем же или более старым кадром, и время кадра шло бы назад

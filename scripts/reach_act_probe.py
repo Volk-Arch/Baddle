@@ -28,11 +28,13 @@
 ⊗ 09-13: поля вождения нет с 08-28, `pedal` в дереве не существует — канарейка «доходит» держала прибор
 сломанным две недели, и список никто не читал. ⊗ 09-14: `_lived_turn` (канарейка 09-13) и вигор `_pace_floor`
 снесены вместе с упреждением взгляда и репером маршрута — их читателями. Живая нога, что заведомо доходит:
-`_motor_steer` — состояние самого руля (`_motor_emit`); заведомо НЕ доходит: `_moment_history` —
-лента мигов для `/api/trajectory`, её не читает ничто, кроме роута (⚠ «тема поля» в канарейки не годится: всё, что
-идёт в рот, доходит до руля через химию → энергию → размах блуждания).
-⇒ канарейки: `_motor_steer` обязан оказаться в достигающих, `_moment_history` — вне их. Прибор, у которого
-наоборот, сломан, и списку ниже верить нельзя.
+`_motor_steer` — состояние самого руля (`_motor_emit`). Заведомо НЕ доходит — синтетический модуль `_CANARY_SRC`,
+разобранный тем же проходом, что и организм: его акт пишет команду мотора из `_reach_canary_cmd` и тут же пишет
+`_reach_canary_side`, которую читает только показ (форма вигора: записано внутри мотора, мотором не прочитано).
+Заведомо недоходящую величину организм держать не обязан — поэтому она подложена (⚠ «тема поля» в канарейки не
+годится: всё, что идёт в рот, доходит до руля через химию → энергию → размах блуждания).
+⇒ канарейки: `_motor_steer` и `_reach_canary_cmd` обязаны оказаться в достигающих, `_reach_canary_side` — вне их.
+Прибор, у которого наоборот, сломан, и списку ниже верить нельзя.
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/reach_act_probe.py
      RA_FULL=1 — печатать все имена
@@ -107,23 +109,45 @@ def walk_files():
                     yield os.path.join(dirpath, n)
 
 
+#: ⊙ КАНАРЕЙКА «НЕ ДОХОДИТ» — синтетический модуль, разобранный ТЕМ ЖЕ проходом, что и организм (`sources`). Его акт
+#: пишет команду мотора из `_reach_canary_cmd` и тут же пишет `_reach_canary_side`, которую читает только показ —
+#: форма вигора: записано внутри мотора, мотором не прочитано. Мера обязана поставить `_reach_canary_cmd` в
+#: достигающие, а `_reach_canary_side` — вне их; имена канарейки не судятся (`CANARY_PREFIX`).
+_CANARY_SRC = '''
+class _ReachCanary:
+    def _reach_canary_act(self):
+        self._motor_steer = self._reach_canary_cmd
+        self._reach_canary_side = self._reach_canary_cmd
+
+    def _reach_canary_show(self):
+        return {"side": self._reach_canary_side}
+'''
+CANARY_PREFIX = "_reach_canary"
+
+
+def sources():
+    """(путь, дерево) — файлы организма, за ними канарейка тем же разбором."""
+    for p in walk_files():
+        try:
+            tree = ast.parse(open(p, encoding="utf-8").read())
+        except (SyntaxError, UnicodeDecodeError, OSError):
+            continue
+        yield os.path.relpath(p, _ROOT).replace(os.sep, "/"), tree
+    yield "scripts/reach_act_probe.py#canary", ast.parse(_CANARY_SRC)
+
+
 def scan():
     """(рёбра X→Y) ⊕ (имена, читаемые действующими функциями) ⊕ (все публикуемые имена)."""
     edges: dict[str, set[str]] = defaultdict(set)
     facts: dict[str, tuple] = {}
     acting: list[str] = []
     gazing: list[str] = []
-    telling: list[str] = []          # функции, чей выход уходит ЧЕЛОВЕКУ (роуты ⊕ снапшот)
+    telling: list[str] = []          # функции, чей выход уходит ЧЕЛОВЕКУ (роуты)
     reach_seed: set[str] = set()
     gaze_seed: set[str] = set()
     written: dict[str, str] = {}
     read_any: set[str] = set()
-    for p in walk_files():
-        rel = os.path.relpath(p, _ROOT).replace(os.sep, "/")
-        try:
-            tree = ast.parse(open(p, encoding="utf-8").read())
-        except (SyntaxError, UnicodeDecodeError, OSError):
-            continue
+    for rel, tree in sources():
         for fn in ast.walk(tree):
             if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
@@ -168,7 +192,7 @@ def scan():
             #: (наблюдатель длинных периодов) доходит до `recent_observations` → UI-роутов и
             #: НЕ доходит до команды. Это законная категория, а не потерянный провод: величина
             #: для отчёта. Без неё список «не доходят» смешивал бы «показано человеку» с «никуда».
-            if rel.startswith("api/routes/") or rel.endswith("state_snapshot.py"):
+            if rel.startswith("api/routes/"):
                 telling.append(fn.name)
 
     #: ⊗⊗⊗ ВЛИЯНИЕ ЧЕРЕЗ ВОЗВРАТ И ВЫЗОВ БЫЛО НЕВИДИМО — самый крупный дефект этой меры. Функция
@@ -224,17 +248,20 @@ def main() -> int:
     reaches_gaze = closure(edges, gaze_seed)
     reaches_tell = closure(edges, tell_seed)
 
-    #: ⊙ КАНАРЕЙКИ — известное из 08-09
+    #: ⊙ КАНАРЕЙКИ — живая нога организма и синтетический акт (`_CANARY_SRC`): его запись разобрана (иначе «не
+    #: доходит» было бы пустой правдой), его чтение доходит до акта, его побочная запись внутри акта — нет
     ok_pedal = "_motor_steer" in reaches_act
-    ok_vigor = "_moment_history" not in reaches_act
+    ok_parsed = "_reach_canary_side" in written and "_reach_canary_cmd" in reaches_act
+    ok_vigor = "_reach_canary_side" not in reaches_act
     print(f"имён публикуется {len(written)} · рёбер влияния {sum(len(v) for v in edges.values())}")
-    print(f"канарейки: _motor_steer ДОХОДИТ = {ok_pedal} · история такта (UI) НЕ доходит = {ok_vigor}")
-    if not ok_pedal or not ok_vigor:
-        print("⚠ МЕРА СЛОМАНА: нога, которая заведомо доходит, не найдена — списку верить нельзя")
+    print(f"канарейки: _motor_steer ДОХОДИТ = {ok_pedal} · синтетический акт разобран = {ok_parsed} · "
+          f"его побочная запись НЕ доходит = {ok_vigor}")
+    if not (ok_pedal and ok_parsed and ok_vigor):
+        print("⚠ МЕРА СЛОМАНА: канарейка легла не туда — списку верить нельзя")
         return 1
 
-    #: судим ТОЛЬКО собственные величины субстрата (`_`-имена): у чужих библиотек свои акты
-    own = {n for n in written if n.startswith("_") and not n.startswith("__")}
+    #: судим ТОЛЬКО собственные величины субстрата (`_`-имена): у чужих библиотек свои акты, у прибора — своя канарейка
+    own = {n for n in written if n.startswith("_") and not n.startswith("__") and not n.startswith(CANARY_PREFIX)}
     windows = declared_windows()
     own -= windows                       # объявленное окно — не потерянный провод
     cut = sorted(n for n in own if n not in reaches_act)
@@ -269,7 +296,10 @@ def main() -> int:
     #: ⚠ Планка держит ДОЛГ, а не здоровье: в 127 сидят место (B1) · вигор (B2) · перегоны (B7)
     #: вместе с расписанием, миром-стороной и кэшами. Она обязана ПАДАТЬ, когда органу находят
     #: адресата, и рост означает ровно одно: построен ещё один орган ВПЕРЁД потребителя.
-    BAR = 44                         # ⊙ 09-16 (одно вместилище · бой мысли · ночь от давления): 50 → 44 — ушли внутренности детектора
+    BAR = 43                         # ⊙ 09-16 (UI без метрик): 44 → 43 — ушли `_moment_history` · `_thought_trail` (их читал только показ),
+    #                                   `_last_frame_arr` (картинка поля), `_thin_gap_max` (телеметрия прогона): −4; счёт снят на дереве, где
+    #                                   параллельная правка ядра добавила `_cont` · `_cont_ver` · `_src_ver` (+3)
+    #                                ⊙ 09-16 (одно вместилище · бой мысли · ночь от давления): 50 → 44 — ушли внутренности детектора
     #                                   «придумал» (`_coh_*`, `_settle_cooldown`, `_thought_armed/_rate`), стяжки тела (`_last_converge_ts`,
     #                                   `converge_*`), диалоговой ошибки (`_last_response_*`, `dialog_rpe_*`), самоподписи и спуска (`mind`,
     #                                   `_base_sym`); пришли `_bout`, `_held_seen`, `_mass_waking`, `_pressure`, `_surprise_lived` — бой доходит

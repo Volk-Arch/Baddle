@@ -1,79 +1,33 @@
 """longitudinal_burnout_probe — long COHERENT session, watch WHAT drifts.
 
 Igor's observation: the substrate holds focus/state at first, then starts to
-burn out over a session. The agency refine holds the START (coherent input →
-agency holds). This probe isolates the SLOW drag: over a 12-turn on-topic thread
-(prox_context stays high, so agency shouldn't be the cause), which axis sags?
+burn out over a session. This probe isolates the SLOW drag: over a 12-turn
+on-topic thread, which axis sags?
 
-Logs per turn: gain(DA) · aperture · plasticity · energy · felt-agency ·
-felt-burnout · negative_rpe_streak · named_state — so the burnout CURVE and its
-driver are visible, not guessed.
+Logs per turn: gain(DA) · aperture(NE) · plasticity(ACh) · energy · felt-agency ·
+felt-burnout — read from the living runtime (the field lives on the wall clock
+between turns, as in the server), so the burnout CURVE and its driver are
+visible, not guessed.
 
-Run with the server warm: python scripts/longitudinal_burnout_probe.py
+Run (LM Studio): PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/longitudinal_burnout_probe.py
+     LB_WARM=<bundle> — start from a saved bundle instead of a newborn
 """
 
 from __future__ import annotations
 
-import json
+import os
 import sys
-import urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
-BASE = "http://127.0.0.1:5055"
 
-
-def _post(path: str, payload: dict, timeout: float = 300.0) -> dict:
-    req = urllib.request.Request(
-        BASE + path, data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.load(r)
-
-
-def _get(path: str, timeout: float = 25.0) -> dict:
-    with urllib.request.urlopen(BASE + path, timeout=timeout) as r:
-        return json.load(r)
-
-
-def _find(obj, key, _seen=None):
-    if isinstance(obj, dict):
-        if key in obj:
-            return obj[key]
-        for v in obj.values():
-            r = _find(v, key)
-            if r is not None:
-                return r
-    elif isinstance(obj, list):
-        for v in obj:
-            r = _find(v, key)
-            if r is not None:
-                return r
-    return None
-
-
-def _felt(st):
-    """Live felt affect = the top-level `aux` vector [valence, agency, burnout]."""
-    aux = _find(st, "aux") or []
-    ag = aux[1] if isinstance(aux, list) and len(aux) > 1 else None
-    bo = aux[2] if isinstance(aux, list) and len(aux) > 2 else None
-    return ag, bo
-
-
-def snap():
-    st = _get("/api/state")
-    chem = _find(st, "chem") or [None] * 5
-    ag, bo = _felt(st)
-    return {
-        "gain": chem[0], "aper": chem[2], "plast": chem[3],
-        "energy": _find(st, "energy"),
-        "agency": ag, "burnout": bo,
-        "streak": _find(st, "negative_rpe_streak"),
-        "named": _find(st, "named_state"),
-        "_raw_felt_dumped": st,
-    }
+def snap(rt) -> dict:
+    """Живое состояние: химия (DA · NE · ACh), энергия, ощущаемое (агентность · выгорание — `aux`)."""
+    chem, aux = rt.loop.state.chem, rt.loop.state.aux
+    return {"gain": float(chem[0]), "aper": float(chem[2]), "plast": float(chem[3]),
+            "energy": float(rt.substrate.energy), "agency": float(aux[1]), "burnout": float(aux[2])}
 
 
 def main():
@@ -92,35 +46,39 @@ def main():
         "И в этом есть что-то успокаивающее, правда?",
     ]
 
+    from api.runtime import Runtime
+    warm = os.environ.get("LB_WARM", "")
+    rt = Runtime(data_path=warm, auto_load=True) if warm else Runtime(auto_load=False)
+    if not rt._llm_active():
+        print("⚠ язык не поднят (LM Studio) — разговора нет, дрейф мерить не на чем")
+        return 1
+    rt.start_wall_clock()                        # поле живёт между ходами, как на сервере
+
     print("=" * 84)
     print("longitudinal_burnout_probe — coherent 12-turn thread; what sags over time?")
     print("=" * 84)
-    s0 = snap()
-    # one-time felt-shape debug so we know if agency/burnout resolved
-    if s0["agency"] is None:
-        keys = list((_find(s0["_raw_felt_dumped"], "felt_sense") or {}).keys())
-        print(f"  (felt-sense keys seen: {keys or 'none — agency/burnout unresolved'})")
+    s0 = snap(rt)
     print(f"\n  {'#':>2} {'gain':>5} {'aper':>5} {'plast':>5} {'enrgy':>5} "
-          f"{'agcy':>6} {'burn':>5} {'strk':>4} {'named':10}")
+          f"{'agcy':>6} {'burn':>5}")
 
     def row(i, s):
-        def f(x, p=2):
-            return f"{x:.{p}f}" if isinstance(x, (int, float)) else "  ?"
-        print(f"  {i:>2} {f(s['gain']):>5} {f(s['aper']):>5} {f(s['plast']):>5} "
-              f"{f(s['energy']):>5} {f(s['agency']):>6} {f(s['burnout']):>5} "
-              f"{str(s['streak']):>4} {str(s['named']):10}")
+        print(f"  {i:>2} {s['gain']:>5.2f} {s['aper']:>5.2f} {s['plast']:>5.2f} "
+              f"{s['energy']:>5.2f} {s['agency']:>6.2f} {s['burnout']:>5.2f}")
 
     row(0, s0)
     traj = [s0]
-    for i, t in enumerate(thread, 1):
-        try:
-            _post("/api/chat", {"text": t})
-        except Exception as e:  # noqa: BLE001
-            print(f"  turn {i} FAILED: {e}")
-            break
-        s = snap()
-        traj.append(s)
-        row(i, s)
+    try:
+        for i, t in enumerate(thread, 1):
+            try:
+                rt.chat(t)
+            except Exception as e:  # noqa: BLE001
+                print(f"  turn {i} FAILED: {e}")
+                break
+            s = snap(rt)
+            traj.append(s)
+            row(i, s)
+    finally:
+        rt.stop_wall_clock()
 
     # which axis drifted most start->end?
     def drift(key):
@@ -137,7 +95,8 @@ def main():
     print("\n  READ: if gain sags while energy/circadian barely move, and agency/")
     print("  burnout drift down -> it's felt-sense inertia dragging DA. If energy")
     print("  is the mover -> depletion. If nothing felt drifts -> circadian/baseline.")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

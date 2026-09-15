@@ -12,7 +12,7 @@
   чанки     — сколько долговременных чанков держит ядро и три самых глубоких (имя ртом, если дано; члены)
   причинно  — `causal_completion` от последнего услышанного слова: причина ← · следствие → по рёбрам `W_asym`
   всплыло   — строки резонанса гиппокампа с провенансом (читал · говорил собеседник · своя фраза · сам додумался)
-  felt      — валентность · агентность · выгорание (`substrate.felt`), named state, температура последнего вызова
+  felt      — валентность · агентность · выгорание (`substrate.felt`), температура последнего вызова
 
 Дуга: кто ты → чем занимался (после покоя, где мысль ходила сама) → память и время → мир Меори (введение, сольники) →
 причинный кластер Меори (отлив · костры · лодки) → край мира (Дальний камень) → пустота (Альдран не читан) → чувство →
@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import faulthandler
 import os
+import queue
 import sys
 import time
 
@@ -117,11 +118,10 @@ def _causal(rt, bc) -> str:
 
 
 def _felt(rt) -> str:
-    from core.projections import named_state
     f = rt.substrate.felt
     lp = rt._last_llm_params or {}
     t = lp.get("temperature")
-    return (f"v{float(f[0]):+.2f} a{float(f[1]):+.2f} b{float(f[2]):+.2f} · {named_state(rt.loop.state)}"
+    return (f"v{float(f[0]):+.2f} a{float(f[1]):+.2f} b{float(f[2]):+.2f}"
             + (f" · temp {float(t):.2f}" if t is not None else ""))
 
 
@@ -159,16 +159,27 @@ def main() -> int:
          f"{time.perf_counter() - t0:.0f} с; ухо знает {len(rt.hearing._codes)} слов, ядро держит "
          f"{bc.n_nodes} узлов, чанков {len(bc._durable_chunks)}\n")
 
-    # покой: мысль ходит сама (такт), осевшее озвучивается ртом
+    # покой: мысль ходит сама (такт), осевшее озвучивается ртом. Итоги боёв — события `settled`, взятые той же
+    #   подпиской, что у потока SSE: очередь без предела держит все, тогда как лента событий рантайма обрезана до ста
     emit.note("▸ покой: 150 тактов, мысль идёт сама… ")
     t0 = time.perf_counter()
     n_turns0 = len(rt._chat_turns)
-    rt.tick(150)
+    sub: queue.Queue = queue.Queue()
+    rt._event_subscribers.append(sub)
+    try:
+        rt.tick(150)
+    finally:
+        rt._event_subscribers.remove(sub)
+    settled = []
+    while not sub.empty():
+        evt = sub.get_nowait()
+        if evt["kind"] == "settled":
+            settled.append(evt)
     emit.note(f"{time.perf_counter() - t0:.0f}s\n")
     emit(f"## покой ({time.perf_counter() - t0:.0f} с): шагов мысли {rt._thought_steps} · осело итогов "
-         f"{len(rt._thought_trail)}")
-    for tr in rt._thought_trail[-3:]:
-        emit(f"  осело: {' · '.join(str(x) for x in tr.get('itog', []))}")
+         f"{len(settled)}")
+    for evt in settled[-3:]:
+        emit(f"  осело: {' · '.join(str(x) for x in evt['itog'][:5])}")
     for t in rt._chat_turns[n_turns0:]:
         emit(f"  озвучено ({t.get('via', '')}): {str(t.get('text', ''))[:200]}")
     _readout(emit, rt, bc)
@@ -191,7 +202,7 @@ def main() -> int:
             continue
         emit.note(f"▸ [{i}/{n}] {tag}… ")
         t0 = time.perf_counter()
-        resp, _snap, _rid, lines = rt.chat(msg, session_id="tsar")
+        resp, _rid, lines = rt.chat(msg, session_id="tsar")
         dt = time.perf_counter() - t0
         emit.note(f"{dt:.0f}s\n")
         body = (resp or "").strip()

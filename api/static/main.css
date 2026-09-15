@@ -55,22 +55,6 @@ body {
   min-height: 0;
 }
 
-/* Substrate status area in header (Igor pt #3/#4) — named_state + окно
-   изменений + listening. Takes the flexible middle; pushes nothing right
-   (eng-strip + actions move to Settings tab in Chunk B). */
-.header-substrate {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  flex: 1 1 320px;
-  min-width: 240px;
-}
-.header-substrate .header-state-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
 /* Eng instrumentation now lives inside Settings tab (Igor pt #1) — let it
    wrap freely instead of the old single header row. */
 .header-meta-inline { flex-wrap: wrap; gap: 12px; }
@@ -177,25 +161,6 @@ body {
   padding: 4px 8px;
 }
 .mic-btn .mic-icon { font-size: 14px; line-height: 1; }
-.mic-vu {
-  position: absolute;
-  bottom: -3px;
-  left: 4px;
-  right: 4px;
-  height: 2px;
-  background: var(--bg-elev-2);
-  border-radius: 1px;
-  overflow: hidden;
-}
-.mic-vu[hidden] { display: none; }
-.mic-vu::after {
-  content: "";
-  display: block;
-  height: 100%;
-  width: var(--vu, 0%);
-  background: linear-gradient(90deg, var(--positive), var(--accent-warm));
-  transition: width 0.08s linear;
-}
 
 /* Mic send pulse — brief gold flash когда кусок микрофона ушёл по WS */
 .mic-btn.is-sending {
@@ -479,35 +444,6 @@ button:disabled {
 /* «+» (инструменты) рядом с отправкой — поле ввода тянется слева. */
 #chat-form .tool-flyout-wrap { order: 1; }
 #chat-form button[type="submit"] { order: 2; }
-/* Внутренний голос — поток сознания про текущий фокус. Без фона (сливается с чатом),
-   место зарезервировано + opacity-fade (не дёргает layout при появлении/исчезании). */
-.inner-voice {
-  margin: 4px 6px; padding: 1px 0; min-height: 1.5em; font-size: 12px; font-style: italic;
-  color: #8b8b93; line-height: 1.5; opacity: 0; transition: opacity .6s ease;
-}
-/* named_state chip styling — same shape as sync_regime, color per state.
-   Replaces plain colored text — Igor's «Focus etc в стиле sync_regime». */
-.strip-state-name.chip-named {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 12px;
-  border-radius: 100px;            /* capsule — matches the listening pill */
-  border: 1px solid rgba(120, 130, 150, 0.35);
-  background: rgba(120, 130, 150, 0.10);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.4;
-  font-family: inherit;
-}
-.strip-state-name.state-flow     { border-color: rgba(46, 204, 113, 0.5); background: rgba(46, 204, 113, 0.10); color: #2ecc71; }
-.strip-state-name.state-stable   { border-color: rgba(52, 152, 219, 0.5); background: rgba(52, 152, 219, 0.10); color: #3498db; }
-.strip-state-name.state-focus    { border-color: rgba(155, 89, 182, 0.5); background: rgba(155, 89, 182, 0.10); color: #9b59b6; }
-.strip-state-name.state-explore  { border-color: rgba(26, 188, 156, 0.5); background: rgba(26, 188, 156, 0.10); color: #1abc9c; }
-.strip-state-name.state-overload { border-color: rgba(231, 76, 60, 0.55); background: rgba(231, 76, 60, 0.12); color: #e74c3c; }
-.strip-state-name.state-apathy   { border-color: rgba(127, 140, 141, 0.5); background: rgba(127, 140, 141, 0.10); color: #95a5a6; }
-.strip-state-name.state-burnout  { border-color: rgba(230, 126, 34, 0.5); background: rgba(230, 126, 34, 0.10); color: #e67e22; }
-.strip-state-name.state-insight  { border-color: rgba(241, 196, 15, 0.55); background: rgba(241, 196, 15, 0.10); color: #f1c40f; }
 
 /* ── Tabs navigation ────────────────────────────────────────────────── */
 
@@ -551,35 +487,17 @@ button:disabled {
 .drive-wrap { max-width: 880px; margin: 0 auto; padding: 4px 6px 44px; }
 .drive-label { font-size: 11px; color: var(--text-dim); text-transform: uppercase; letter-spacing: .05em; margin-bottom: 8px; }
 .drive-canvas-box { position: relative; width: 100%; aspect-ratio: 16/9; border-radius: 10px; overflow: hidden; background: #0a0a0c; border: 1px solid #23242b; }
-.drive-recall { display: flex; align-items: center; justify-content: center; }
-.drive-recall img { width: 100%; height: 100%; object-fit: contain; }
 .drive-controls { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; margin: 6px 0 10px; }
 .drive-btn { background: #1c1f28; border: 1px solid #34384a; color: #aeb4c2; border-radius: 8px; padding: 7px 14px; font-size: 13px; cursor: pointer; }
 .drive-btn.primary { background: #222530; color: #dfe2ea; }
 .drive-btn:hover { border-color: #464b60; }
-.drive-gauges { display: flex; gap: 26px; margin: 12px 0; max-width: 540px; }
-.drive-gauge { display: flex; align-items: center; gap: 8px; flex: 1; font-size: 12px; color: #8a8a92; }
-.drive-gauge-lb { width: 30px; }
-.drive-gauge-bar { flex: 1; height: 10px; background: #1c1f28; border-radius: 5px; position: relative; }
-.drive-gauge-mid { position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: #3a3d48; }
-.drive-gauge-steer { position: absolute; top: 0; bottom: 0; width: 3px; background: #46e08a; border-radius: 2px; left: calc(50% - 1.5px); transition: left .12s; }
-.drive-gauge-throttle { position: absolute; left: 50%; top: 0; height: 100%; width: 0; background: #85B7EB; border-radius: 5px; transition: width .12s, left .12s; }
-.drive-gauge-val { width: 76px; text-align: right; color: #aeb4c2; }
 .drive-view-main { max-width: 560px; margin-bottom: 4px; }
-/* ── Переключатели «Действий»: act-bar = ОДНО действие за раз (вождение · досягание ·
-   радио · …), data-bar = ОДИН вид связанных данных внутри действия. Заменили стопку
-   <details class="drive-collapse"> — навал панелей, из которого вкладка состояла раньше. ── */
+/* ── Переключатель «Действий»: act-bar = ОДНО действие за раз (глаз · радио). ── */
 .act-bar { display: flex; gap: 8px; flex-wrap: wrap; margin: 2px 0 16px; }
 .act-btn { background: #1c1f28; border: 1px solid #34384a; color: #aeb4c2; border-radius: 9px;
   padding: 8px 16px; font-size: 13px; cursor: pointer; transition: background .15s, border-color .15s, color .15s; }
 .act-btn:hover { border-color: #464b60; }
 .act-btn.active { background: #16241c; border-color: #2f6e4a; color: #eaf2ec; }
-.data-bar { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 14px; padding-top: 10px; border-top: 1px solid #2c2e36; }
-.data-chip { background: transparent; border: 1px solid transparent; color: var(--text-dim); border-radius: 7px;
-  padding: 4px 10px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; cursor: pointer; }
-.data-chip:hover { color: var(--text); border-color: #34384a; }
-.data-chip.active { color: #7fb89a; border-color: #2f6e4a; background: #14231a; }
-.data-view { padding: 10px 0 12px; max-width: 560px; }
 @media (max-width: 640px) {
 .drive-view-main { max-width: 100%; }
 }
@@ -812,20 +730,13 @@ main > section:hover { border: none; }
 }
 .tab-content[data-tab="assistant"] #input-panel { flex: none; }
 
-/* ── Жук-герой (canvas hero) — Assistant tab ──────────────────────────── */
+/* ── Шапка Assistant — имя и состояние рта ─────────────────────────────── */
 .tab-content[data-tab="assistant"] .hero {
   position: relative;
   flex-shrink: 0;
-  height: 176px;
-  /* НЕ overflow:hidden — оно срезало hover-выпадашки на границе героя:
-     список состояний (bm-list, ~170px от top:44) обрезался «под чатом»,
-     луна при zoom ×2.6 теряла нижние названия. Скругление живёт на самом
-     канвасе (#beetle-scene) — фону клип не нужен. */
+  height: 44px;
   border-radius: 10px;
   margin-bottom: 2px;
-}
-@media (max-height: 820px) {
-.tab-content[data-tab="assistant"] .hero { height: 160px; }
 }
 /* Уплотнить вертикаль (полировка D) — задачи ближе к жуку, чат ближе к задачам. */
 .tab-content[data-tab="assistant"] .panel-grid { gap: 6px; }
@@ -835,42 +746,9 @@ main > section:hover { border: none; }
 .tab-content[data-tab="assistant"] #emissions-panel > h2 { display: none; }
 /* Пустой чат — сообщение по центру, чтобы область читалась «на всю высоту». */
 .chat-thread .thread-empty { margin: auto; text-align: center; color: var(--text-faint); font-size: 13px; font-style: italic; max-width: 80%; }
-/* Felt-core readout — follows the cursor while hovering the beetle body. */
-.beetle-heartpop {
-  position: fixed; z-index: 60; width: 210px; padding: 14px 16px;
-  background: rgba(20, 20, 26, .96); border: 1px solid #27272a; border-radius: 14px;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, .6); display: none; pointer-events: none;
-}
-/* Thought-mote recall tooltip (полировка C) — text of a recalled memory. */
-.beetle-heartpop .bhp-ttl { font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: #71717a; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }
-.beetle-heartpop .bhp-row { display: flex; justify-content: space-between; font-size: 12px; padding: 4px 0; }
-.beetle-heartpop .bhp-row .k { color: #71717a; }
-.beetle-heartpop .bhp-row .v { color: #e4e4e7; font-variant-numeric: tabular-nums; }
-/* Бренд + часы — top-left в hero (как прототип, не отдельной строкой). */
+/* Бренд — top-left в hero (как прототип, не отдельной строкой). */
 .beetle-brand { position: absolute; left: 20px; top: 14px; z-index: 4; display: flex; align-items: baseline; gap: 7px; pointer-events: auto; }
-/* auto — наведение на baddle раскрывает brand-pop */
 .beetle-brand .bb-name { font-size: 19px; font-weight: 700; letter-spacing: -.5px; background: linear-gradient(135deg, #818cf8, #6366f1, #a78bfa); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
-.beetle-brand .bb-clock { font-size: 11px; color: #52525b; font-variant-numeric: tabular-nums; margin-left: 4px; }
-/* Лог смены состояний — СПРАВА под панелью режимов, тонкий стиль (п.2).
-   Блок listening убран (п.1 — реколлы теперь на мысли-мотыльках). */
-.hero-substrate { position: absolute; left: auto; right: 20px; top: 124px; z-index: 4; max-width: 210px; text-align: right; pointer-events: none; }
-.hero-substrate #strip-state-name { display: none; }
-/* named_state уже в панели режимов */
-.hero-substrate .header-state-row { display: none; }
-/* Держать всё в пределах max-width — `.header-substrate` ставит min-width:240, который
-   перебивал max-width:210 → блок 240px придвигался к краю. Снять min + дать перенос. */
-.hero-substrate { min-width: 0; top: 121px; }
-/* ~6/6 ровно: фокус → приятно·спокоен → внимание (Igor) */
-.hero-substrate .input-tone { max-width: 100%; box-sizing: border-box; }
-.hero-substrate #focus-chip { order: -1; margin-bottom: 1px; }
-/* внимание ВЫШЕ смены состояний */
-.hero-substrate .header-motion,
-.hero-substrate .header-forecast,
-.hero-substrate .input-tone { margin: 0; font-size: 10.5px; color: #71717a; line-height: 1.4; font-family: 'Inter', -apple-system, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* Чипы в стеке шапки (Igor: «наверх, без значков») — цвет семантический
-   ставится inline из renderIdentity/renderInputSurprise/…; пустые скрыты
-   атрибутом hidden — строку не резервируют. */
-.hero-substrate .input-tone[hidden] { display: none; }
 .thread-bubble {
   max-width: 86%;
   padding: 7px 13px;

@@ -131,7 +131,7 @@ class Gaze:
             if xf is None:
                 return dict(_empty)
             # то же чтение «что за чем», что у слов (`step_from`: деление хаба, усталость узла)
-            k, sc = bc.step_from(xf, key, lambda kk: kk.startswith("место:"), adapt=False)
+            k, sc = bc.step_from(xf, key, kind="место:", adapt=False)
             if k is None:
                 return dict(_empty)
             key, conf = k, conf * min(1.0, sc)

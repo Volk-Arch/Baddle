@@ -23,7 +23,7 @@ def _al(n: int) -> int:
 RING_SLOTS = 4
 
 # ── header cells ─────────────────────────────────────────────────────────────
-H_MAGIC = 0; H_WRITE_IDX = 1; H_FPS_EMA = 3; H_READY = 4    # ячейка 2 свободна
+H_MAGIC = 0; H_WRITE_IDX = 1; H_READY = 4    # ячейки 2 и 3 свободны
 H_DL_FOV = 5; H_DL_V = 6; H_DL_EYE_H = 7; H_DL_BASE = 8       # закон источника
 _HEADER_N = 16
 _MAGIC = 47821.0  # 0xBADD

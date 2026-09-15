@@ -55,28 +55,6 @@ class TimeWaves:
         """Returns 3 channel phases [circadian, ultradian, infradian]."""
         return self.phases_at(self.t_seconds)
 
-    def decoded_clock(self) -> dict:
-        """Wall clock decoded back from the phases: circadian → HH:MM, infradian → weekday, ultradian → 0..1 of 90 min."""
-        days_ru = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"]
-        phs = self.phases()
-        circ, ultra, infra = float(phs[0]), float(phs[1]), float(phs[2])
-        secs_in_day = (circ / (2 * np.pi)) * (24 * 3600)
-        hour_dec = secs_in_day / 3600.0
-        hour = int(hour_dec) % 24
-        minute = int((hour_dec - hour) * 60) % 60
-        day_idx = int((infra / (2 * np.pi)) * 7) % 7
-        ultra_pos = ultra / (2 * np.pi)  # 0..1 в 90-min cycle
-        return {
-            "hour": hour,
-            "minute": minute,
-            "hour_decimal": round(hour_dec, 3),
-            "day_of_week": days_ru[day_idx],
-            "day_idx": day_idx,
-            "ultradian_pos": round(ultra_pos, 3),
-            "clock_str": f"{hour:02d}:{minute:02d}",
-            "day_str": days_ru[day_idx],
-        }
-
     def to_dict(self) -> dict:
         return {
             "t_seconds": float(self.t_seconds),

@@ -6,7 +6,6 @@ async function sendChat(text) {
     if (d.error) { renderResponse('⚠ ' + d.error); return; }
     renderResponse(d.response);
     try { if (d.response) playSubstrateVoice(d.response); } catch (e) {}
-    if (d.state) renderState(d.state);
   } catch (e) {
     renderResponse('⚠ ' + e.message);
   }

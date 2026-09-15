@@ -157,10 +157,10 @@ def field_theme(rt: "Runtime", k: int = 64) -> list:
 
 def execute(rt: "Runtime", text: str, session_id: str | None = None,
             prev_session_indices: list[int] | None = None,
-            history_override: list[dict] | None = None) -> tuple[str, dict, int, list[str]]:
+            history_override: list[dict] | None = None) -> tuple[str, int, list[str]]:
     """Круг разговора: вход читается в поле, припоминание волной — один проход (строки идут и рту, и наружу), ответ
     рта — голос боя мысли, открытого входом; реплики ложатся в ленту (`_chat_turns`).
-    → (ответ, снимок состояния, id узла ответа, строки резонанса)."""
+    → (ответ, id узла ответа, строки резонанса)."""
     from process.chat_session import record_session_turn, session_history
     read_into_field(rt, text, source="user_message")
     query = text_code(rt, text)
@@ -176,4 +176,4 @@ def execute(rt: "Runtime", text: str, session_id: str | None = None,
     record_session_turn(rt, session_id, u_idx, r_idx)
     with rt._core:
         rt._bout["voiced"] = True                    # ответ и есть голос этого боя мысли — второго не будет
-    return (response, rt.state_snapshot(), r_idx, lines)
+    return (response, r_idx, lines)

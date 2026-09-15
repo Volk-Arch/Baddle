@@ -41,31 +41,11 @@
         <div class="beetle-brand">
           <div class="bb-row">
             <span class="bb-name">baddle</span>
-            <span id="state-label" class="bb-clock">—</span>
             <span id="llm-status" class="status-pill status-unknown"><span class="status-dot"></span><span class="status-text">LLM</span></span>
           </div>
         </div>
-        <div class="header-substrate hero-substrate">
-          <div class="header-state-row">
-            <span id="strip-state-name" class="strip-state-name" title="named_state">—</span>
-            <svg class="hdr-spark" viewBox="0 0 120 24" width="120" height="24"><polyline id="hdr-spark-line" fill="none" stroke="currentColor" stroke-width="1.2" points=""/></svg>
-          </div>
-          <div id="focus-chip" class="input-tone" hidden></div>
-        </div>
-        <div class="beetle-heartpop is-open">
-          <div class="bhp-ttl">чувствование</div>
-          <div class="bhp-row"><span class="k">дыхание</span><span class="v" id="bp-br">— /мин</span></div>
-          <div class="bhp-row"><span class="k">пульс</span><span class="v" id="bp-hr">— уд</span></div>
-          <div class="bhp-row"><span class="k">валентность</span><span class="v" id="bp-val">—</span></div>
-          <div class="bhp-row"><span class="k">возбуждение</span><span class="v" id="bp-aro">—</span></div>
-          <div class="bhp-row"><span class="k">выгорание</span><span class="v" id="bp-bo">—</span></div>
-          <div class="bhp-row"><span class="k">память</span><span class="v" id="bp-mem">—</span></div>
-        </div>
       </div>
       <div class="panel-grid">
-        <div id="inner-voice" class="inner-voice full-width">
-          <div class="iv-stream" id="iv-stream" title="ход мыслей — что оседало недавно"></div>
-        </div>
         <section id="emissions-panel" class="full-width">
           <h2>Разговор</h2>
           <div id="chat-thread" class="chat-thread" aria-live="polite"></div>
@@ -122,24 +102,6 @@
             <button id="src-carla" type="button" class="drive-btn" title="симулятор CARLA (UE5, Town10HD): нужен запущенный CarlaUnreal.exe на порту 2000">🏙 CARLA</button>
             <button id="src-record" type="button" class="drive-btn" title="снятая запись: та же пара, только заранее. media/carla_full — 1440 кадров с правым глазом">⏵ запись</button>
             <button id="src-stop" type="button" class="drive-btn" title="остановить текущий источник">■ стоп</button>
-          </div>
-          <div id="cam-motor" class="drive-gauges" style="display:none;">
-            <div class="drive-gauge">
-              <span class="drive-gauge-lb">руль</span>
-              <div class="drive-gauge-bar"><div class="drive-gauge-mid"></div><div id="mot-steer" class="drive-gauge-steer"></div></div>
-              <span id="mot-steer-txt" class="drive-gauge-val">прямо</span>
-            </div>
-            <div class="drive-gauge">
-              <span class="drive-gauge-lb">газ</span>
-              <div class="drive-gauge-bar"><div class="drive-gauge-mid"></div><div id="mot-throttle" class="drive-gauge-throttle"></div></div>
-              <span id="mot-throttle-txt" class="drive-gauge-val">—</span>
-            </div>
-          </div>
-          <nav class="data-bar" data-bar="vision">
-            <button type="button" class="data-chip" data-view="recall" title="волновой recall — что субстрат запомнил из увиденного">о чём думает</button>
-          </nav>
-          <div class="data-view" data-view="recall" hidden>
-            <div id="cam-recall" class="drive-canvas-box drive-recall"><img id="cam-field" alt="" style="width:100%;display:block"></div>
           </div>
         </div>
 
@@ -221,7 +183,6 @@
               <input id="audio-volume" type="range" min="0" max="100" value="70" class="audio-volume" title="Громкость голоса" />
               <button id="mic-toggle" class="icon-btn mic-btn" title="Передать звук микрофона">
                 <span id="mic-icon" class="mic-icon">🎙</span>
-                <span id="mic-vu" class="mic-vu" hidden></span>
               </button>
             </div>
           </div>

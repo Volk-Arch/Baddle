@@ -141,7 +141,7 @@ class ThingFloor:
             xt = self._thing_phases(k)
         if xt is None:
             return None, 0.0
-        k, sc = bc.step_from(xt, f"вещь:{k}", lambda kk: kk.startswith("слово:"))   # одно чтение «что за чем»
+        k, sc = bc.step_from(xt, f"вещь:{k}", kind="слово:")   # одно чтение «что за чем»
         return (k[len("слово:"):] if k is not None and sc > 0.5 else None), float(sc)
 
     def thing_of_word(self, word: "str | None") -> "int | None":
@@ -157,9 +157,7 @@ class ThingFloor:
             return None
         alive = set(t.alive().tolist())
 
-        def _thing(kk: str) -> bool:
-            return kk.startswith("вещь:t") and kk[len("вещь:t"):].isdigit() and int(kk[len("вещь:t"):]) in alive
-        k, sc = bc.step_from(xw, f"слово:{w}", _thing, backward=True)   # то же чтение, назад по ребру
+        k, sc = bc.step_from(xw, f"слово:{w}", keys=[f"вещь:t{i}" for i in sorted(alive)], backward=True)   # то же чтение, назад по ребру
         return int(k[len("вещь:t"):]) if k is not None and sc > 0.5 else None
 
     def sleep_things(self) -> dict:

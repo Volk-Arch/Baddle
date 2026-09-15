@@ -64,6 +64,5 @@ eventBus.on('chunk_named', (e) => {
 
 loadChatThread();
 setInterval(loadChatThread, 30000);
-refreshState();
 refreshLlmStatus();
 refreshSaveStatus();
