@@ -16,7 +16,7 @@ spectrum, the per-band ENERGY profile = the speaker's vocal-tract fingerprint.
 Word-dependent for one clip, it CONVERGES to the speaker as utterances accrue (the
 vowel-formant noise averages out). So `voice_features` is a per-utterance
 instantaneous print (noisy alone); the substrate keeps a RUNNING signature via
-cumulative mean — the self_signature pattern (gain 1/(n+1), no decay = lifetime
+cumulative mean (gain 1/(n+1), no decay = lifetime
 «whose voice»). A voice firms with exposure, the way the typing-hand rhythm does.
 
 `voice_proximity(signature, features)` ∈ [0,1] = «how much my person»; low on a fresh

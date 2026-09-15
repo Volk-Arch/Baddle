@@ -29,22 +29,22 @@ def should_run_rem(timewaves: Any, last_run_ts: float, current_ts: float,
 
 
 def run_rem_cycle(substrate: Any, state: Any, *, runtime: Any = None,
-                  n_replays: int = 5, replay_ticks: int = 20, health_score: float = 1.0) -> dict:
+                  n_replays: int = 5, replay_ticks: int = 20) -> dict:
     """Реплей волной → спад ям и рёбер веры, резидент → спад гиппокампа → сон органов зрения."""
     summary: dict = {}
     try:
         from core.wave_replay import replay as wave_replay_fn
         summary["wave_replay"] = wave_replay_fn(
             state, substrate.phase_dynamics, substrate.phase_memory,
-            n_replays=n_replays, replay_ticks=replay_ticks, health_score=health_score,
+            n_replays=n_replays, replay_ticks=replay_ticks,
+            plasticity=min(1.0, float(state.chem[3]) / 0.5),     # ACh — гейт учёбы и ночью (⊗ 09-16: «здоровье» = собранность мысли)
             phase_dim=int(state.body.shape[0] + substrate.timewaves.phases().shape[0]))   # снимки самого наблюдателя
     except Exception as e:
         summary["wave_replay"] = {"error": str(e)}
     try:
         bc = substrate.belief_core
         pruned = bc.rem_downscale()
-        n_res = bc.consolidate_wave_resident()
-        summary["belief_resident"] = {"resident": n_res, "pruned": len(pruned)}
+        summary["belief"] = {"pruned": len(pruned)}          # ⊗ 09-16: резидентов больше нет — база = связи и чанки
         summary["hippocampus"] = {"atrophied": substrate.phase_memory.rem_downscale()}   # не подкреплённое умирает той же ночью
         if runtime is not None:
             summary["hearing"] = {"atrophied": runtime.hearing.rem_downscale()}   # экземпляры слов — тем же законом
@@ -56,10 +56,15 @@ def run_rem_cycle(substrate: Any, state: Any, *, runtime: Any = None,
 
 
 def maybe_run(rt: Any) -> None:
-    """Такт: раз в сутки, ночью."""
-    if rt.loop.ts - rt._last_rem_run_ts < REM_COOLDOWN_HOURS * 3600.0:
+    """Такт: ночь приходит от ДАВЛЕНИЯ СНА ⊕ ЧАСОВ (двухпроцессная модель, 09-16). В циркадном окне (раз в сутки) — если
+    с пробуждения хоть что-то прибавилось; масса, удвоившаяся с пробуждения, зовёт ночь в любой час — поле забито,
+    новое сливается со старым (Игорь). После ночи масса пробуждения = масса сейчас, давление — ноль.
+    ⊗ Прежде — только по часам: три ночи, кулдаун сутки, безразлично к тому, что накоплено."""
+    mass = rt._mass()
+    doubled = rt._sleep_pressure() >= 1.0
+    grown = mass > float(rt._mass_waking)
+    if not (doubled or (grown and should_run_rem(rt.substrate.timewaves, rt._last_rem_run_ts, rt.loop.ts))):
         return
-    if not should_run_rem(rt.substrate.timewaves, rt._last_rem_run_ts, rt.loop.ts):
-        return
-    run_rem_cycle(rt.substrate, rt.loop.state, runtime=rt, health_score=rt._current_pattern_health())
+    run_rem_cycle(rt.substrate, rt.loop.state, runtime=rt)
     rt._last_rem_run_ts = rt.loop.ts
+    rt._mass_waking = rt._mass()

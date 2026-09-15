@@ -18,19 +18,24 @@ class Ear:
         self.rt = rt
         self._radio_feed = None
         self._radio_error: "str | None" = None
-        # чей голос — профили людей по тембру (core/voice_identity)
+        # чей голос — профили людей по тембру (core/voice_identity): портрет ⊕ сколько раз слышан ⊕ ПРОЖИТАЯ близость
+        #   голоса к своему портрету (`Lived`, хвост снизу): свой — в своей ширине, чужой — из ряда вон ниже её.
+        #   ⊗ 09-16: EMA незнакомости с α 0.5 и два бара 0.15/0.30 «из головы» сняты — ширину даёт орган сам.
         self._identity_profiles: list[dict] = []
         self._active_profile: "int | None" = None
-        self._identity_unfam_alpha: float = 0.5
-        self._voice_unfamiliarity: float = 0.0
         self._last_voice_identity: "dict | None" = None
         from process.hearing import LearnedHearing
         self._hearing = LearnedHearing(succession=rt._word_after)   # ухо есть с рождения: текст читается им, рот учит его
         self._speaking_until: float = 0.0
         self._own_voice_sig = None
         self._own_voice_n: float = 0.0
-        self._voice_familiar_threshold: float = 0.15
-        self._voice_stranger_threshold: float = 0.30
+        self._own_prox = self._prox_lived()       # как близок мой собственный голос к своему же портрету — эхо в этой ширине
+
+    @staticmethod
+    def _prox_lived():
+        """Прожитая близость голоса к портрету: окно 64 говорений, зрелость с четырёх, хвост снизу."""
+        from core.primitives import Lived
+        return Lived(64, 4, 2.0, robust=True, lower=True)
 
     def _prosodic_arousal(self, wf: "np.ndarray") -> float:
         """Heard PROSODY → arousal (NOT valence). Real voice carries arousal in its
@@ -80,8 +85,11 @@ class Ear:
         if not is_self:
             # A real OTHER — open/extend a listening turn whose words get decoded at the silence boundary.
             try:
-                from process.listen_reply import VOICED_RMS, mark_voiced
-                if wf.size and float(_np.sqrt(_np.mean(wf.astype(float) ** 2))) > VOICED_RMS:
+                from process.listen_reply import mark_voiced
+                # ⊙ звучит ли — над прожитым фоном комнаты (`SoundMemory._bg`, тот же бар, что режет звуковые события);
+                #   ⊗ 09-16: абсолютный RMS 0.012 «под железо» снят
+                bg = rt.sound_memory._bg
+                if wf.size and bg.lived and float(_np.sqrt(_np.mean(wf.astype(float) ** 2))) > bg.width():
                     mark_voiced(rt, wf)          # accumulate turn audio for word decode
             except Exception:
                 swallowed()
@@ -162,14 +170,14 @@ class Ear:
         if self._is_speaking():                  # efference: I'm speaking right now
             return True
         own = self._own_voice_sig
-        if own is not None and float(self._own_voice_n) > 5:
+        if own is not None and self._own_prox.lived:
             import numpy as _np
             try:
                 from core.voice_identity import is_voiced, voice_features, voice_proximity
                 w = _np.asarray(wf, dtype=float)
-                if is_voiced(w) and voice_proximity(
-                        own, voice_features(self.rt._cochlear_adapter, w)) > 0.94:
-                    return True                  # near-identical to my own voice = echo
+                if is_voiced(w) and not self._own_prox.out_of_ordinary(
+                        voice_proximity(own, voice_features(self.rt._cochlear_adapter, w))):
+                    return True                  # as close to my portrait as my own voice usually is = echo
             except Exception:
                 swallowed()
         return False
@@ -180,17 +188,44 @@ class Ear:
         его»). Same signature the identity channel uses, kept separately."""
         import numpy as _np
         try:
-            from core.voice_identity import is_voiced, update_signature, voice_features
+            from core.voice_identity import is_voiced, update_signature, voice_features, voice_proximity
             wf = _np.asarray(wf, dtype=float)
             if not is_voiced(wf):
                 return
             feat = voice_features(self.rt._cochlear_adapter, wf)
+            if self._own_voice_sig is not None and self._own_voice_sig.size:
+                self._own_prox.add(voice_proximity(self._own_voice_sig, feat))   # read before write — how close I am to me
             sig, n = update_signature(
                 self._own_voice_sig if self._own_voice_sig is not None else _np.array([]),
                 float(self._own_voice_n), feat)
             self._own_voice_sig, self._own_voice_n = sig, n
         except Exception:
             swallowed()
+
+    # ── связка: профили, свой голос ───────────────────────────────────────────────
+    def to_dict(self) -> dict:
+        return {
+            "profiles": [{"voice_sig": [float(x) for x in p["voice_sig"]], "voice_n": float(p["voice_n"]),
+                          "prox": p["prox"].to_list()} for p in self._identity_profiles],
+            "active": self._active_profile,
+            "own": {"sig": (None if self._own_voice_sig is None else [float(x) for x in self._own_voice_sig]),
+                    "n": float(self._own_voice_n), "prox": self._own_prox.to_list()},
+        }
+
+    def load_dict(self, d: dict) -> None:
+        import numpy as _np
+        profs = []
+        for p in d["profiles"]:
+            lv = self._prox_lived()
+            lv.restore(p["prox"])
+            profs.append({"voice_sig": _np.asarray(p["voice_sig"], dtype=float), "voice_n": float(p["voice_n"]), "prox": lv})
+        self._identity_profiles = profs
+        self._active_profile = d["active"]
+        own = d["own"]
+        self._own_voice_sig = None if own["sig"] is None else _np.asarray(own["sig"], dtype=float)
+        self._own_voice_n = float(own["n"])
+        self._own_prox = self._prox_lived()
+        self._own_prox.restore(own["prox"])
 
     @property
     def hearing(self):
@@ -231,27 +266,22 @@ class Ear:
             elif profs:
                 idx = 0
             else:
-                profs.append({"voice_sig": feat.copy(), "voice_n": 1.0})
+                profs.append({"voice_sig": feat.copy(), "voice_n": 1.0, "prox": self._prox_lived()})
                 self._active_profile = 0
                 self._last_voice_identity = {       # first voice — nothing to recognise yet
                     "familiar": False, "stranger": False, "proximity": 0.0,
                     "profile": 0, "n": 1, "cold": True}
                 return                              # no event — cold birth isn't news
             p = profs[idx]
-            had = p["voice_n"] > 0
             prox = voice_proximity(p["voice_sig"], feat)   # read before write
+            # свой — в прожитой ширине близости этого человека к своему портрету; чужой — из ряда вон ниже её;
+            # пока ширины нет (мало говорений), ни то ни другое
+            lv = p["prox"]
+            stranger = bool(lv.lived and lv.out_of_ordinary(prox))
+            familiar = bool(lv.lived and not stranger)
+            lv.add(prox)
             sig, n = update_signature(p["voice_sig"], p["voice_n"], feat)
             p["voice_sig"], p["voice_n"] = sig, n
-            # Mirror the text identity: EMA of voice-surprise (1−proximity). Below the
-            # familiar bar = свой, above the stranger bar = чужой; needs a little
-            # exposure first (voice_n) so a cold profile isn't judged on one clip.
-            vs = max(0.0, 1.0 - prox)
-            ua = self._identity_unfam_alpha
-            self._voice_unfamiliarity = (
-                ua * self._voice_unfamiliarity + (1.0 - ua) * vs) if had else vs
-            mature = p["voice_n"] > 3
-            familiar = bool(mature and self._voice_unfamiliarity < self._voice_familiar_threshold)
-            stranger = bool(mature and self._voice_unfamiliarity > self._voice_stranger_threshold)
             # Felt, gentle: свой → warmth (recognition, like a fond familiar sound);
             # чужой → mild NE arousal (unease), the same currency the text stranger uses.
             if familiar:

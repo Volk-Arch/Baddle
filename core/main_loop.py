@@ -35,7 +35,6 @@ from utils.swallow import swallowed
 GAMMA = 0.125
 SIGMA_AMP = 0.01
 SIGMA_PHASE = 0.0
-COHERENCE_HISTORY_WINDOW = 20      # ~4 с при 5 Гц — «недавнее пребывание в ритме»
 
 
 class MainLoop:
@@ -55,7 +54,6 @@ class MainLoop:
         self.gamma = GAMMA
         self.sigma_amp = SIGMA_AMP
         self.sigma_phase = SIGMA_PHASE
-        self.coherence_history_window = COHERENCE_HISTORY_WINDOW
         self.ts: float = 0.0
         self.tick_count: int = 0
         # Felt-sense evidence buffers — Runtime drops event-driven evidence here
@@ -77,9 +75,6 @@ class MainLoop:
         # appraisal source, not read off chem[3] (the chem-noise is inertial —
         # indistinguishable from a real bump; see core/felt_sense).
         self._pending_felt_thaw: float | None = None
-        # Self-recognition («am I in my characteristic self») — read each tick
-        # from the lifetime self-signature; exposed for the state snapshot.
-        self._last_self_recognition: float = 0.0
         self._prev_disc_level: float = 0.0                 # нагрузка тела на прошлом такте — резкий подъём есть вздрагивание
 
     def tick(
@@ -205,33 +200,12 @@ class MainLoop:
         self._pending_felt_valence = None
         self._pending_felt_agency = None
         self._pending_felt_thaw = None
+        # ⊗ 09-16: здесь копилась «самоподпись» (пожизненное среднее аффекта) и «узнавание себя»; читало её только
+        #   вето памяти в промпте и снимок для UI — судьи не было. «Я» есть прожитое ощущение (`felt`), не вторая подпись.
 
-        # 3c. Self-signature — lifetime-cumulative invariant self (core/
-        # self_signature.py): the running mean of baddle's OWN affective phase-
-        # state, and self_recognition («am I in my characteristic self»). Pure
-        # measurement here — the felt-continuity payoff is wired + preview-
-        # verified separately. All on baddle; the user never enters it.
-        from core.self_signature import (
-            affect_phase, self_recognition, update_self_signature,
-        )
-        _cur_affect = affect_phase(self.state.chem, self.state.aux)
-        self.substrate.self_signature, self.substrate.self_signature_n = (
-            update_self_signature(
-                self.substrate.self_signature,
-                self.substrate.self_signature_n,
-                _cur_affect,
-            )
-        )
-        self._last_self_recognition = self_recognition(
-            self.substrate.self_signature, _cur_affect,
-        )
-
-        # 4. Phase dynamics step — Kuramoto coupling + coherence-driven
-        # adaptive noise. Anti-stuck pressure on phase rhythms: when
-        # substrate's recent coherence sustained above HALF_SATURATED,
-        # phase noise boosts (substrate avoids locking into one rhythm
-        # indefinitely). Below midpoint → base sigma. Scaling derived
-        # от sigma_amp (substrate's «temperature» equivalence).
+        # 4. Phase dynamics step — Kuramoto coupling ⊕ the locus coeruleus forcing ⊕ the ACh gate on K.
+        # ⊗ 09-16: «адаптивный шум фаз» по когерентности снят — с 09-15 история когерентности есть собранность
+        #   МЫСЛИ, и шуметь телу по ней было проводом в чужой орган; базовый шум фаз 0 (`SIGMA_PHASE`).
         # Endogenous breath/hr rate — drive the breath (body[0]) and heart
         # (body[1]) oscillators' intrinsic frequency from `bio_rhythm` (the
         # substrate's OWN hr/breath, derived from NE arousal). The wave breath
@@ -244,10 +218,9 @@ class MainLoop:
             _om[0] = 2.0 * np.pi * float(_bio["breath_hz"])
             _om[1] = 2.0 * np.pi * float(_bio["hr_hz"])
 
-        adaptive_sigma = self._adaptive_sigma_phase()
         self.state = evolve_body_phases(
             self.state, self.substrate.phase_dynamics,
-            dt=dt, sigma=adaptive_sigma, rng=rng,
+            dt=dt, sigma=self.sigma_phase, rng=rng,
             locus_coeruleus=self.substrate.locus_coeruleus,
         )
 
@@ -277,33 +250,3 @@ class MainLoop:
             "state": self.state,
             "events": events,
         }
-
-    def _adaptive_sigma_phase(self) -> float:
-        """Coherence-driven phase exploration noise.
-
-        Reads wave_observer's recent coherence history (rolling window
-        ≈ 4s @ 5Hz). When mean coherence sustained above HALF_SATURATED
-        (structural midpoint), boost noise; below midpoint, base sigma.
-
-        Scaling: at fully locked coherence (mean → 1.0), adaptive noise
-        equals `2 × sigma_amp` (substrate's amplitude «temperature») —
-        structural equivalence, не magic.
-
-        Anti-stuck pressure on phases is paradigm-aligned: substrate
-        avoids locking indefinitely in one rhythm without forcing
-        Kuramoto replacement (biological coupling preserved для real-
-        HRV-driven phase coupling).
-        """
-        from core.suppression_posterior import HALF_SATURATED
-        history = self.substrate.wave_observer._coh_history
-        if not history:
-            return self.sigma_phase
-        recent = list(history)[-self.coherence_history_window:]
-        if not recent:
-            return self.sigma_phase
-        mean_coh = sum(recent) / len(recent)
-        excess = max(0.0, mean_coh - HALF_SATURATED)
-        # excess ∈ [0, 0.5]; boost = excess × 2 × sigma_amp.
-        # At excess=0.5 (max coherence): boost = sigma_amp (matches
-        # amplitude temperature). At excess=0: no boost.
-        return self.sigma_phase + excess * 2.0 * self.sigma_amp

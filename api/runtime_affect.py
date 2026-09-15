@@ -10,7 +10,21 @@ Composed back via `class Runtime(AffectMixin, ...)`. Only self.* + in-method
 imports — no module-level deps.
 """
 from __future__ import annotations
+
+import numpy as np
+
 from utils.swallow import swallowed
+
+
+def affect_phase(chem: np.ndarray, aux: np.ndarray) -> np.ndarray:
+    """The affective slice of the felt moment as phases [valence, arousal, agency, burnout] ∈ [0, 2π] —
+    the non-cyclic part of `_state_phase_signature`. Body phases are excluded on purpose: an oscillator's
+    phase is cyclic and has no characteristic position; the affect axes are slow values mapped to angles."""
+    val = max(-1.0, min(1.0, float(aux[0])))
+    aro = max(-1.0, min(1.0, (float(chem[2]) - 0.5) * 2.0))
+    agency = max(-1.0, min(1.0, float(aux[1])))
+    burnout = max(0.0, min(1.0, float(aux[2])))
+    return np.array([(val + 1.0) * np.pi, (aro + 1.0) * np.pi, (agency + 1.0) * np.pi, burnout * 2.0 * np.pi])
 
 
 class AffectMixin:
@@ -22,13 +36,9 @@ class AffectMixin:
         each mapped to [0,2π]. 7-d — the WHOLE felt-sense is now part of the recall
         address, so «when I felt like this» includes how depleted / in-control I
         felt, not just valence. Same space store↔query (both call this)."""
-        import numpy as _np
-        from core.self_signature import affect_phase
         st = self.loop.state
-        body = _np.asarray(st.body, dtype=float)[:3]
-        # affect = valence/arousal/agency/burnout as phases (shared with the
-        # self-signature — one mapping, one phase space).
-        return _np.concatenate([body, affect_phase(st.chem, st.aux)]) % (2 * _np.pi)
+        body = np.asarray(st.body, dtype=float)[:3]
+        return np.concatenate([body, affect_phase(st.chem, st.aux)]) % (2 * np.pi)
 
     def _felt_context(self) -> dict:
         """The substrate's felt MOMENT as snapshot context — chem + valence +

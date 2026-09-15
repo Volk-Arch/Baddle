@@ -73,7 +73,7 @@ def main() -> None:
     b4 = len(sent) == 1
     ev = [e for e in rt._emitted_events if e.get("kind") == "listen_reply"]
     b5 = (len(ev) == 1 and ev[0].get("text", "").startswith("отозвалось")
-          and ev[0].get("node_id") == 4242)
+          and isinstance(ev[0].get("node_id"), int))      # 09-16: узел ответа — индекс в ленте реплик, не 4242
     print(f"   no fire while voice active:           {_ok(b1)}")
     print(f"   fires once, grounded in the buffer:   {_ok(b2)}")
     print(f"   turn closed after the reply:          {_ok(b3)}")

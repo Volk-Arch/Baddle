@@ -21,12 +21,14 @@ import numpy as np
 from core.phase_memory import adaptive_resonance_threshold
 
 
-def downscaled(w: float, factor: float, floor: float) -> float:
+def downscaled(w, factor: float, floor: float):
     """НОЧНОЕ ОСЛАБЛЕНИЕ, ЧИТАЮЩЕЕ ГЛУБИНУ: `w · factor^(1 / (1 + w/floor))` — свежее дневное сыпется за пару ночей,
     твёрдое теряет проценты и держится годами (мерено 07-27: одинаковая экспонента убивала бассейн 6.0 к седьмой ночи).
-    Ниже `floor` — атрофия, это решает зовущий."""
-    depth = 1.0 + float(w) / max(float(floor), 1e-9)
-    return float(w) * float(factor) ** (1.0 / depth)
+    Ниже `floor` — атрофия, это решает зовущий. Один закон на все хранилища дома (09-16: ядро, ухо, гиппокамп, ямы вещей
+    и мест); скаляр или массив."""
+    a = np.asarray(w, dtype=float)
+    out = a * float(factor) ** (1.0 / (1.0 + a / max(float(floor), 1e-9)))
+    return float(out) if out.ndim == 0 else out
 
 
 class Projector:

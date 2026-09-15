@@ -34,10 +34,8 @@ if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
 
 
-# Voiced-chunk RMS gate — mic chunks are float waveforms ~[-1, 1]; speech RMS
-# runs ~0.02-0.3, room noise ~0.005. Hardware/AGC-dependent — an MVP absolute
-# gate (the cochlear path stays the perceptual judge; this only times TURNS).
-VOICED_RMS = 0.012
+# ⊗ 09-16: the absolute voiced-chunk RMS gate (0.012, «hardware-dependent») went — the ear marks a chunk
+# voiced over the room's own lived background (`SoundMemory._bg`), the bar that cuts sound events.
 # A turn needs this much speech before silence counts as a boundary (filters
 # coughs/clicks), and this much silence to close (a breath pause must not cut
 # the user off mid-sentence).

@@ -18,7 +18,6 @@ def _kinematic(rt: "Runtime") -> dict:
         "chem": [float(v) for v in rt.loop.state.chem],
         "aux": [float(v) for v in rt.loop.state.aux],
         "body": [float(v) for v in body],
-        "self_recognition": round(float(rt.loop._last_self_recognition), 4),
         "coherence_R": float(kuramoto_order_parameter(body)),
         "distinctness": float(distinctness(body)),
     }
@@ -45,13 +44,13 @@ def _field(rt: "Runtime") -> dict:
     """Поле веры одним взглядом: сколько узлов, сколько держится, насколько держимое собрано
     («мысль сошлась»), как быстро идёт мысль и идёт ли она сейчас."""
     bc = rt.substrate.belief_core
+    b = rt._bout
     return {
         "belief_core": {"nodes": int(bc.n_nodes), "held": len(bc.held_keys()),
                         "coherence": round(float(bc.coherence()), 3),
-                        "speed": round(float(rt._thought_rate), 3),
-                        "moving": bool(rt._thought_armed)},
+                        "speed": round(len(b["path"]) / max(1, int(b["ticks"])), 3),   # шагов на такт в этом бою
+                        "moving": bool(b["open"])},
         "thoughts": list(rt._thought_trail)[-6:],
-        "pattern_health": rt._current_pattern_health(),
     }
 
 

@@ -138,6 +138,19 @@ def settle_landing(prio: np.ndarray, start, ecc, alpha, edge, kernel: "float | N
     return float(p[0]), float(p[1]), float(sig0 if sig0 is not None else 0.0)
 
 
+def land_step(eye, frames_obj, arr, gaze_dir, kernel: float) -> tuple:
+    """ОДИН КОРРЕКТИРУЮЩИЙ ВЗГЛЯД ПОСАДКИ — общий скану застывшего кадра (`_land`, все рунги подряд) и потоку
+    (`Stream._select_gaze`, по рунгу на миг): взгляд с места, где глаз стоит, читает только форму (цвет посадке
+    не нужен), оседает к центру тяжести своего же ландшафта в масштабе ЗАПУСКА, и там же мерится протяжённость
+    найденного. → (поправка x, поправка y, протяжённость). ⊗ 09-16: было вписано дважды и разошлось (цвет · сетка
+    посадки · когда мерить протяжённость)."""
+    s_land = eye.look(frames_obj, gaze=gaze_dir, colour=False)
+    p_land = saccade_field(arr, sight=s_land)
+    ox, oy, _ = settle_landing(p_land, (0.0, 0.0), s_land.ecc, s_land.alpha, s_land.edge, kernel=kernel)
+    ext = found_extent(p_land, (0.0, 0.0), s_land.ecc, s_land.alpha, s_land.edge, kernel)
+    return float(ox), float(oy), float(ext)
+
+
 def found_extent(prio: np.ndarray, at, ecc, alpha, edge, sig: float) -> float:
     """ПРОТЯЖЁННОСТЬ НАЙДЕННОГО — среднеквадратичный радиус ландшафта вокруг точки `at` (рад, в системе
     того взгляда, чей ландшафт) в окне шириной `sig` (масштаб запуска); мера — якобиан сетки. Ноль — нечего
@@ -297,20 +310,15 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
         Без метки осмотра: поправка есть завершение того же выбора, а не новый."""
         dx_, dy_, sig0 = settle_landing(prio_, start, _ecc, _alp, _edg)
         g_new = (g_from[0] + dx_, g_from[1] + dy_)
-        _prio = None
+        # ⊙ ПРОТЯЖЁННОСТЬ НАЙДЕННОГО — размах энергии в окне запуска, как глаз видит его с посадки
+        #   (`found_extent`, внутри `land_step`); ноль — у унаследованного взгляда. Один файл на вещь за 64 кадра
+        #   (вместо расщепления) купился полосой связи в √2 шире клетки запуска, а не измерением вещи.
+        _scale[0] = 0.0
         for k in range(8 if sig0 > 0.0 else 0):     # учёт сходимости, не физика
-            s_land = _eye.look(frames_obj, gaze=g_new)
-            _prio = saccade_field(a, sight=s_land)
-            ox, oy, _ = settle_landing(_prio, (0.0, 0.0), _ecc, _alp, _edg, kernel=sig0)
+            ox, oy, _scale[0] = land_step(_eye, frames_obj, a, g_new, sig0)
             if k and float(np.hypot(ox, oy)) < float(_eye.thf):   # цель уже в фовее — тоньше глаз не правит
                 break
             g_new = (g_new[0] + ox, g_new[1] + oy)
-        # ⊙ ПРОТЯЖЁННОСТЬ НАЙДЕННОГО — размах энергии в окне запуска, как глаз видит его с посадки
-        #   (`found_extent`); ноль — у унаследованного взгляда. Один файл на вещь за 64 кадра (вместо
-        #   расщепления) купился полосой связи в √2 шире клетки запуска, а не измерением вещи.
-        _scale[0] = 0.0
-        if _prio is not None:
-            _scale[0] = found_extent(_prio, (0.0, 0.0), _ecc, _alp, _edg, sig0)
         return g_new
 
     _scale = [0.0]                           # [размах найденного] текущей фиксации (0 — унаследованный взгляд)

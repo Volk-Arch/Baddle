@@ -413,7 +413,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             # P-controller turns the lever into CARLA pedals.
             v_now = ego.get_velocity()
             v_ms = math.sqrt(v_now.x ** 2 + v_now.y ** 2)
-            target_ms = max(0.0, (1.0 + float(throttle)) * 0.5 * 8.3)
+            target_ms = max(0.0, (1.0 + float(throttle)) * 0.5 * V_DESIGN_MS)   # 09-16: was the literal 8.3 beside its constant
             if sim_time < 1.5:
                 target_ms = min(target_ms, 1.2)  # eyes open before the gas: the field needs its
                 #                                  first parvo ticks before cruise pace is honest

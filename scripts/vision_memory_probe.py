@@ -59,8 +59,8 @@ def main() -> int:
         _feed(rt, rec, i, now, times)
     pf = rt._places
     print(f"  после круга 1: мест {pf.n_wells} · видов {pf.n} · узлов ядра {rt.substrate.belief_core.n_nodes}")
-    summ = run_rem_cycle(rt.substrate, rt.loop.state, runtime=rt, health_score=rt._current_pattern_health())
-    print(f"  ночь: {summ.get('belief_resident')} · мест после ночи {rt._places.n_wells} · видов {rt._places.n}")
+    summ = run_rem_cycle(rt.substrate, rt.loop.state, runtime=rt)
+    print(f"  ночь: {summ.get('belief')} · мест после ночи {rt._places.n_wells} · видов {rt._places.n}")
     path = os.path.join(tempfile.gettempdir(), f"baddle_vision_memory_{os.getpid()}.json")
     r = rt.save(path)
     print(f"  связка → {path}: {r['ok']} {r.get('error') or ''} · {os.path.getsize(path) // 1024} КБ")

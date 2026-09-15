@@ -34,7 +34,7 @@ def replay(
     replay_ticks: int = DEFAULT_REPLAY_TICKS,
     hebbian_lr: float = DEFAULT_REPLAY_LR,
     rng: np.random.Generator | None = None,
-    health_score: float = 1.0,
+    plasticity: float = 1.0,
     phase_dim: int | None = None,
 ) -> dict:
     """Replay random phase_memory snapshots — Hebbian strengthening.
@@ -50,9 +50,8 @@ def replay(
          — deterministic re-experience)
       4. Hebbian update K on body phases each tick
 
-    Asymmetric coupling: `health_score` ∈ [0, 1] scales effective Hebbian
-    lr — REM during pathological substrate state replays patterns with
-    weaker reinforcement (won't deeply consolidate pathological associations).
+    `plasticity` ∈ [0, 1] (ACh against its resting level) scales the effective Hebbian lr — the same
+    learning gate the day uses; a night at low plasticity consolidates weakly.
 
     Returns {"replays": int, "snapshot_ts": list[float], "ticks_per": int,
     "effective_lr": float}.
@@ -64,7 +63,7 @@ def replay(
             "replays": 0, "snapshot_ts": [], "ticks_per": replay_ticks,
             "effective_lr": 0.0,
         }
-    effective_lr = float(hebbian_lr) * float(max(0.0, min(1.0, health_score)))
+    effective_lr = float(hebbian_lr) * float(max(0.0, min(1.0, plasticity)))
 
     snaps = [s for s in phase_memory._snapshots if phase_dim is None or s.phases.shape[0] == int(phase_dim)]
     if not snaps:
@@ -93,8 +92,7 @@ def replay(
             # Advance phase substrate (no noise — biological replay is
             # deterministic re-experience, не stochastic exploration)
             state.body = phase_dynamics.step(state.body, dt=0.05, sigma=0.0, rng=rng)
-            # Hebbian on phase K — strengthens coupling pattern.
-            # Asymmetric coupling: effective_lr = hebbian_lr × health_score.
+            # Hebbian on phase K — strengthens coupling pattern (lr gated by plasticity).
             phase_dynamics.hebbian_update(state.body, lr=effective_lr)
             np.clip(phase_dynamics.K, -1.0, 1.0, out=phase_dynamics.K)
             np.fill_diagonal(phase_dynamics.K, 0.0)

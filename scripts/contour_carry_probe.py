@@ -99,7 +99,7 @@ def main():
                 hit += int(names.get(got) == ch)
                 tot += 1
                 # ⓒ насколько бассейн ПРЕДСКАЗЫВАЕТ этот вид — свой против чужого
-                settled = bc._settle(q % (2 * np.pi), 40)
+                settled = q % (2 * np.pi)                      # ⊗ 09-16: спуска нет — читается сам вид
                 own.append(max(float(np.cos(settled - c).mean()) for c in codes[ch]))
                 _alien = [c for k2 in THINGS if k2 != ch for c in codes[k2]]
                 other.append(max(float(np.cos(settled - c).mean()) for c in _alien))

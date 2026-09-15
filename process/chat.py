@@ -119,7 +119,7 @@ def read_into_field(rt: "Runtime", text: str, source: str, charge: float = 0.0,
     surprise = float(np.mean(surprises)) if surprises else 0.0
     novelty = (n_new / n_words) if n_words else 0.0
     if n_words:
-        appraisal = rt._appraise_and_apply(surprise, novelty, ear.novelty_optimum())
+        appraisal = rt._appraise_and_apply(surprise, novelty, ear.novelty_optimum(), source="речь")
         rt._last_input_surprise = {"surprise": round(surprise, 3), "novelty": round(novelty, 3),
                                    "words": int(n_words), "new_words": int(n_new), **appraisal,
                                    "ts": float(rt.loop.ts)}
@@ -163,33 +163,26 @@ def field_theme(rt: "Runtime", k: int = 64) -> list:
     return out[:k]
 
 
-def _self_estranged(rt: "Runtime") -> bool:
-    """«Не я сейчас» — узнавание себя ниже своей же прожитой истории (`Lived`, хвост снизу) → на память не опираться."""
-    sr = float(rt.loop._last_self_recognition)
-    rt._self_recognition.add(sr)
-    return rt._self_recognition.out_of_ordinary(sr)
-
-
 def execute(rt: "Runtime", text: str, session_id: str | None = None,
             prev_session_indices: list[int] | None = None,
             history_override: list[dict] | None = None) -> tuple[str, dict, int, list[str]]:
-    """Круг разговора: вход читается в поле словами (узлы ⊕ рёбра ⊕ гиппокамп, сюрприз → химия); ошибка
-    предсказания прошлого ответа судится кодом входа; своё припоминание волной — ОДИН проход, его строки
-    идут и рту, и наружу; рот со своим состоянием и памятью; реплики ложатся в ленту (`_chat_turns`).
-    Возвращает (ответ, снимок состояния, id узла ответа, строки резонанса)."""
+    """Круг разговора: вход читается в поле словами (узлы ⊕ рёбра ⊕ гиппокамп, сюрприз → химия); своё
+    припоминание волной — ОДИН проход, его строки идут и рту, и наружу; рот со своим состоянием и памятью;
+    реплики ложатся в ленту (`_chat_turns`). Ответ и есть голос боя мысли, который вход открыл.
+    Возвращает (ответ, снимок состояния, id узла ответа, строки резонанса).
+    ⊗ 09-16: «ошибка предсказания прошлого ответа» (близость кода входа к коду своего ответа) и вето памяти
+      «не я сейчас» (узнавание себя по самоподписи) сняты — первое не было предсказанием, у второго не было судьи."""
     from process.chat_session import record_session_turn, session_history
     read_into_field(rt, text, source="user_message")
     query = text_code(rt, text)
-    rt._apply_dialog_feedback(rt._compute_dialog_rpe(query))
     sess_history = (history_override if history_override is not None
                     else session_history(rt, session_id, prev_session_indices))
     lines: list[str] = []
     if query is not None:
         from process.llm_gateway import _wave_resonance_lines
         lines = _wave_resonance_lines(query, rt, rt.substrate, top_k=3)
-    rt._last_self_estranged = _self_estranged(rt)
     u_idx, r_idx, response = rt.llm_gateway.chat_and_record(
         text, rt.substrate, rt.loop.state, runtime=rt, history=sess_history, query_code=query, wave_lines=lines)
     record_session_turn(rt, session_id, u_idx, r_idx)
-    rt._track_response_for_dialog_rpe(response or "", rt._last_chain_snap_refs)
+    rt._bout["voiced"] = True                        # ответ и есть голос этого боя мысли — второго не будет
     return (response, rt.state_snapshot(), r_idx, lines)

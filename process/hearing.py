@@ -512,6 +512,10 @@ class LearnedHearing:
                 del self._trajectories[w]
         return gone
 
+    def mass(self) -> float:
+        """Сумма весов экземпляров — доля уха в давлении сна."""
+        return float(sum(float(wt) for exs in self._trajectories.values() for _ex, wt in exs))
+
     # ── the «weight shifts to S1» curve, for hearing ─────────────────────────────────
     def maturity(self) -> dict:
         """The falling share of teacher calls — the falsifiable sign that hearing is being learned

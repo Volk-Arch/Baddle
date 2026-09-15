@@ -30,7 +30,7 @@ the chem axes and measures ΔF around it.
 from __future__ import annotations
 
 # Structural couplings — auto-calibratable, NOT per-event magic (same status as
-# σ / γ / converge_K). Surprise ∈ [0, 1].
+# σ / γ). Surprise ∈ [0, 1].
 # The felt floor: a Russell (valence, arousal) magnitude below this is the centre of the
 # circumplex — «нейтрально», no committed emotion. The signed and the unsigned gain both
 # anchor to it so that a real push is FELT; the number lives here, where it is used.

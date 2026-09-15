@@ -40,7 +40,7 @@ def capacity_at(n_units: int, ks: list[int], seed: int = 0) -> list[tuple[int, f
         correct = 0
         for i in range(K):
             cue = (bc._project(embs[i]) + rng.normal(0, NOISE, n_units)) % TWO_PI
-            got, _ = bc.recognize(cue, steps=40)
+            got, _ = bc.recognize(cue)
             correct += (got == str(i))
         out.append((K, correct / K))
     return out

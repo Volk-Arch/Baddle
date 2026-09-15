@@ -357,10 +357,9 @@ class PhaseMemory:
 
     def rem_downscale(self, factor: float = 0.7, floor: float = 0.6) -> int:
         """REM synaptic homeostasis for the snapshot store (Tononi SHY; Igor «ночью связи ослабевают при
-        сне»), the same constants as the core's night: what was RE-MET survives, what was met once sinks.
-        ⚠ A PLAIN factor, unlike the core and the ear (`core.primitives.downscaled`, deeper decays slower):
-        a snapshot met a few times dies within a week — the hippocampus is the fast store; what lasts,
-        lasts in the core. (Named 09-16; whether the two laws should be one is an open question.)
+        сне») — the ONE night law of the house (`core.primitives.downscaled`, deeper decays slower; 09-16:
+        it was a plain factor here while the core and the ear read depth — two laws under one name).
+        What was RE-MET survives, what was met once sinks.
 
         ⊙⊙⊙ Why this had to exist (Igor 07-29): «память каждые пару метров кажется излишней — если за
         это время ничего не происходит, зачем это помнить; оно должно умирать, не подкреплённое
@@ -373,9 +372,10 @@ class PhaseMemory:
         Returns how many snapshots atrophied."""
         if not self._snapshots:
             return 0
+        from core.primitives import downscaled
         keep, gone = [], 0
         for s in self._snapshots:
-            s.weight = float(s.weight) * float(factor)
+            s.weight = downscaled(s.weight, factor, floor)
             if s.weight < float(floor):
                 self._untrack(s)
                 gone += 1
@@ -388,6 +388,10 @@ class PhaseMemory:
     def clear(self) -> None:
         self._snapshots.clear()
         self._groups, self._groups_n = None, -1
+
+    def mass(self) -> float:
+        """Сумма весов снимков — доля гиппокампа в давлении сна."""
+        return float(sum(float(s.weight) for s in self._snapshots))
 
     def __len__(self) -> int:
         return len(self._snapshots)

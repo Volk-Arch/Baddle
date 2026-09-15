@@ -148,7 +148,6 @@ def _wave_resonance_lines(query_code, runtime: Any, substrate: Substrate, top_k:
     scored = _resonant_snaps(query_code, substrate)
 
     lines: list[str] = []
-    chosen_refs: list = []     # exposed для dialog RPE LTP/LTD
     seen_texts: set[str] = set()
     for sim, snap in scored:
         ctx = snap.context or {}
@@ -206,12 +205,8 @@ def _wave_resonance_lines(query_code, runtime: Any, substrate: Substrate, top_k:
         except Exception:
             swallowed()
         lines.append(f"  • {prefix}{text_str[:140]}{where}")
-        chosen_refs.append(snap)
         if len(lines) >= top_k:
             break
-    # Expose chosen snaps as the «what influenced this response» refs for the
-    # dialog-level RPE LTP/LTD on the next turn.
-    runtime._last_chain_snap_refs = list(chosen_refs)
     return lines
 
 
@@ -363,8 +358,7 @@ class LLMGateway:
         # context, NOT an output template (no sim scores, so the LLM never echoes «(0.83) …»).
         wave_context = ""
         if ((wave_lines is not None or query_code is not None) and runtime is not None
-                and len(substrate.phase_memory) > 0
-                and not runtime._last_self_estranged):
+                and len(substrate.phase_memory) > 0):
             # The substrate's recall LEADS: surface the phase_memory snaps that
             # stand out substrate-relatively — _wave_resonance_lines keeps only
             # adaptive_resonance_threshold outliers (mean+2σ over THIS query's
@@ -374,8 +368,8 @@ class LLMGateway:
             # → nothing surfaces and the LLM answers from its own knowledge. No
             # verbal hedge, no stashed scalar — the outlier filter is the gate;
             # state shapes the reply by WHAT surfaces, not by an instruction
-            # (prompt-hygiene, a779952). Estrangement («не я сейчас») vetoes the
-            # whole block (guard above).
+            # (prompt-hygiene, a779952). ⊗ 09-16: the estrangement veto («не я
+            # сейчас», self-signature) went — a gate on memory no judge ever asked.
             if wave_lines is None:
                 wave_lines = _wave_resonance_lines(query_code, runtime, substrate, top_k=3)
             if wave_lines:
@@ -579,19 +573,20 @@ class LLMGateway:
                 # на одной температуре. Без рантайма (голый вызов) остаётся прежний абсолют.
                 q = (runtime._cone_q() if runtime is not None
                      else q_factor(substrate.posteriors, body_phases=state.body))
-                # Cycle-completion (Habr 962424) — the held portrait's collectedness as a SEPARATE
-                # confidence factor (a closed cortical cycle → success → confident tone). Read only from a
+                # Collectedness (Habr 962424 «closed cycle → success → confident tone») — the held portrait's own
+                # coherence, the same quantity the wave observer reads for focus (⊗ 09-16: was a SECOND read —
+                # the portrait settled by the descent and read against its nearest attractor). Read only from a
                 # rich-enough portrait (`_CYCLE_MIN_NODES`) → None keeps tone neutral.
                 _comp = None
                 try:
                     _bc = substrate.belief_core
                     if _bc.n_nodes >= _CYCLE_MIN_NODES:
-                        _comp = _bc.cycle_completion()
+                        _comp = _bc.coherence()
                 except Exception:
                     swallowed()
                 # Pass state — chem-axis nudges layer atop Q optics
                 # (Igor 2026-05-28 «параметрами, а не текстом»).
-                params_override = substrate_llm_params(q, state=state, cycle_completion=_comp)
+                params_override = substrate_llm_params(q, state=state, collectedness=_comp)
             except Exception:
                 swallowed()   # any failure → fall back to the static config
 

@@ -184,7 +184,7 @@ def main() -> int:
             emit.note(f"{time.perf_counter() - t0:.0f}s\n")
             emit(f"\n### [{i}/{n} · {time.perf_counter() - t0:.0f}s] [{tag}] НОЧЬ (`run_rem_cycle`)")
             emit(f"  узлы {before[0]} → {after[0]} · чанки {before[1]} → {after[1]} · снимки гиппокампа {before[2]} → {after[2]}")
-            for k in ("belief_resident", "hippocampus", "hearing", "wave_replay"):
+            for k in ("belief", "hippocampus", "hearing", "wave_replay"):
                 if k in summary:
                     emit(f"  {k}: {summary[k]}")
             _readout(emit, rt, bc)

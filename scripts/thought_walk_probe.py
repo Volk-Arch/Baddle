@@ -1,5 +1,14 @@
-"""thought_walk_probe — ходит ли мысль сама (мышление по словам, 09-12): после чтения поле в холостом такте
-шагает по «что за чем» от самого сильного держимого слова, шаг освежает окно, и на тупике мысль оседает.
+"""thought_walk_probe — ходит ли мысль и встаёт ли сама (мышление по словам, 09-12; бой мысли, 09-16).
+
+⊗ ПЕРЕ-РЕГИСТРАЦИЯ 09-16 (бой мысли, Игорь: «мышление толкается одним из чувств, движется, субстрат говорит, потом
+оседает и останавливается»): шаг мысли больше не освежает окно — он переносит остывшую энергию курсора, и бой,
+открытый толчком (последнее прочитанное), кончается сам, когда энергия ушла. Прежняя проба читала «сильнейший держимый
+узел» каждого такта как след мысли (он и был курсором); теперь след — ПУТЬ боя (`settled.path`). Бары:
+  ⓐ ИДЁТ — бой после последнего толчка ≥ 8 шагов (энергия единицы на остывании 0.85…0.9 даёт ~10…15 шагов);
+  ⓑ ИДЁТ ПО СЛОВАМ, А НЕ КРУТИТСЯ — в пути боя ≥ 6 разных слов (чанки в пути раскрываются в члены);
+  ⓑ′ НЕ ПО ХАБАМ — как прежде;
+  ⓒ ВСТАЁТ — событий `settled` за 300 тактов ≥ 1 и ⓔ МОЛЧИТ ПОТОМ — за последние 100 тактов ни одного шага;
+  ⓓ ГАСНЕТ, ГДЕ ПРОДОЛЖИТЬ НЕЧЕМ — свежее поле с одним словом: шагов 0, окно пусто к 100-му такту.
 
 ⊗ ПЕРЕ-РЕГИСТРАЦИЯ 09-13 вечер (роадмап 38): прежние 300 шагов и 48 разных слов за 300 тактов были ХОДОМ ПО ХАБАМ —
 направленное чтение вело от любого слова к «и» · «не» · «у», и оттуда куда угодно; так «мысль» ходила по всему словарю.
@@ -34,16 +43,28 @@ import numpy as np  # noqa: E402
 
 
 def _idle(rt, n: int) -> tuple:
+    """(путь мысли за все бои, узлов в окне на 30-м такте, шагов за последние 100 тактов)."""
     bc = rt.substrate.belief_core
-    trail, held_100 = [], None
+    held_100, steps_tail = None, 0
+    n0 = len(rt._emitted_events)
     for i in range(n):
+        s0 = rt._thought_steps
         rt.tick(1)
-        top = bc.held_keys()[:1]
-        if top and (not trail or trail[-1] != top[0]):
-            trail.append(top[0])
+        if i >= n - 100:
+            steps_tail += rt._thought_steps - s0
         if i == 29:
             held_100 = len(bc.held_keys())
-    return trail, held_100
+    trail = []
+    for e in rt._emitted_events[n0:]:
+        if e.get("kind") == "settled":
+            for k in e.get("path") or []:
+                if str(k).startswith("chunk:"):
+                    trail.extend(m for m in bc.chunk_members(k) if str(m).startswith("слово:"))
+                else:
+                    trail.append(str(k))
+    if rt._bout["open"]:                                   # бой ещё идёт — его путь тоже след
+        trail.extend(str(k) for k in rt._bout["path"] if str(k).startswith("слово:"))
+    return trail, held_100, steps_tail
 
 
 def main() -> int:
@@ -66,7 +87,7 @@ def main() -> int:
     bc = rt.substrate.belief_core
     rt._emitted_events.clear()
     rt._thought_steps = 0
-    trail, held_100 = _idle(rt, 300)
+    trail, held_100, steps_tail = _idle(rt, 300)
     settled = sum(1 for e in rt._emitted_events if e.get("kind") == "settled")
     words = [k for k in dict.fromkeys(trail) if str(k).startswith("слово:")]
     distinct = len(words)
@@ -82,12 +103,14 @@ def main() -> int:
     print(f"  шагов {rt._thought_steps} · держится на 30-м такте {held_100} слов · разных слов {distinct} · оседаний {settled}"
           f" · служебных в ходе {len(hubs)}/{distinct} ({trail_share:.2f} против {corpus_share:.2f} в корпусе) {hubs[:5]}")
     fails = []
-    ok_a = rt._thought_steps >= 20
-    ok_b = distinct >= 12
+    ok_a = rt._thought_steps >= 8
+    ok_b = distinct >= 6
     ok_b2 = trail_share <= 1.5 * corpus_share
     ok_c = settled >= 1
-    print(f"  ⓐ жива (≥ 20 шагов): {'PASS' if ok_a else '**FAIL**'}   ⓑ разных ≥ 12: {'PASS' if ok_b else '**FAIL**'}   "
-          f"ⓑ′ не по хабам (≤ 1.5× доли корпуса): {'PASS' if ok_b2 else '**FAIL**'}   ⓒ оседаний ≥ 1: {'PASS' if ok_c else '**FAIL**'}")
+    ok_e = steps_tail == 0
+    print(f"  ⓐ идёт (≥ 8 шагов): {'PASS' if ok_a else '**FAIL**'}   ⓑ разных слов ≥ 6: {'PASS' if ok_b else '**FAIL**'}   "
+          f"ⓑ′ не по хабам (≤ 1.5× доли корпуса): {'PASS' if ok_b2 else '**FAIL**'}   ⓒ встаёт (≥ 1): {'PASS' if ok_c else '**FAIL**'}   "
+          f"ⓔ молчит потом (шагов за последние 100 тактов {steps_tail}): {'PASS' if ok_e else '**FAIL**'}")
     if not ok_a:
         fails.append("ⓐ мысль не идёт")
     if not ok_b:
@@ -95,13 +118,15 @@ def main() -> int:
     if not ok_b2:
         fails.append("ⓑ′ мысль ходит по хабам")
     if not ok_c:
-        fails.append("ⓒ мысль не оседает")
+        fails.append("ⓒ мысль не встаёт")
+    if not ok_e:
+        fails.append("ⓔ мысль не молчит после боя")
 
     rt2 = Runtime(auto_load=False)
     rt2.llm_gateway.config.api_url = ""
     read_into_field(rt2, "кот", "user_message")
     rt2._thought_steps = 0
-    _trail2, held2 = _idle(rt2, 100)
+    _trail2, held2, _tail2 = _idle(rt2, 100)
     held2 = len(rt2.substrate.belief_core.held_keys())   # к 100-му такту
     ok_d = rt2._thought_steps == 0 and (held2 or 0) == 0
     print(f"  ⓓ одно слово без продолжения: шагов {rt2._thought_steps}, окно на 100-м такте {held2}   {'PASS' if ok_d else '**FAIL**'}")

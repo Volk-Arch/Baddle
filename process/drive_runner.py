@@ -48,6 +48,11 @@ def _pov_jpeg(rt, frame) -> "bytes | None":
         return None
 
 
+def _ema(prev: "float | None", x: float, a: float = 0.1) -> float:
+    """Сглаженная стоимость тика — одна форма на все прогоны (09-16: семь копий `prev·0.9 + x·0.1`)."""
+    return float(x) if prev is None else float(prev) * (1.0 - a) + float(x) * a
+
+
 def _pov_sidecar(run) -> None:
     """POV encoder SIDECAR thread: the overlay+JPEG cost 10ms typ/44ms p95 — inline in a drive loop
     it skipped beats whenever someone watched. Paces itself while the frame.jpg route shows interest;
@@ -98,6 +103,40 @@ class _RunBase:
     def jpeg_frame(self) -> "bytes | None":
         return _pov_jpeg(self.rt, self.last_frame)
 
+    # ── one law for the three loops (09-16: was written three times, with the EMA spelled seven times) ──
+    def _tick_done(self, frame, sim_dt: "float | None", proc: float, thick: "bool | None" = None, a: float = 0.1) -> None:
+        """A decision tick is over: publish the frame, count it, advance world time (`sim_dt`; None — set by the caller),
+        smooth the cost (`proc`, s) into `proc_ema`, and into `proc_thick_ema` when the tick was thick (None — not this
+        loop's business)."""
+        self.last_frame = frame
+        self._frame_seq += 1
+        self.frames += 1
+        if sim_dt is not None:
+            self.sim_time += float(sim_dt)
+        self.proc_ema = _ema(self.proc_ema, proc, a)
+        if thick:
+            self.proc_thick_ema = _ema(self.proc_thick_ema, proc, a)
+
+    def _fail(self, e: BaseException, where: str = "") -> None:
+        """The loop died — the cause goes OUT (`/state`), with its frames for the probes; never to a log only."""
+        import traceback as _tb
+        self.error = f"{where}{type(e).__name__}: {e}"
+        self.error_tb = _tb.format_exc()   # ⊙окно: читает `source_pair_probe`
+
+    def _start_with_sidecar(self, parvo_owns_scan: bool = False) -> None:
+        """The record and the camera: one loop thread ⊕ the POV encoder sidecar."""
+        self.stop_event.clear()
+        if parvo_owns_scan:
+            self.rt._parvo_owns_scan = True        # перцепция у парво-пути — как у судьи записи; снимает `_loop`
+        self.thread = threading.Thread(target=self._loop, daemon=True)
+        self.thread.start()
+        threading.Thread(target=_pov_sidecar, args=(self,), daemon=True).start()
+
+    def stop(self, join_timeout: float = 3.0) -> None:
+        self.stop_event.set()
+        if self.thread is not None:
+            self.thread.join(timeout=join_timeout)
+
     def _state_common(self) -> dict:
         out = {
             "running": self.running, "error": self.error,
@@ -110,11 +149,7 @@ class _RunBase:
             #   («сколько решений в секунду»), и считается из того же сглаженного времени тика.
             "wall_hz": round(1.0 / self.proc_ema, 2) if self.proc_ema else 0.0,
         }
-        vs = self.rt._video_stream
-        fov = vs._last_fovea if vs is not None else None
-        if fov:
-            out["fovea"] = fov
-        return out
+        return out          # ⊗ 09-16: `fovea` here had no reader — it is baked into the JPEG on both paths
 
 
 class FreeRun(_RunBase):
@@ -220,6 +255,19 @@ class FreeRun(_RunBase):
         else:
             self._shutdown_world()
 
+    def _fresh(self, prev_seq: int, prev_sim: "float | None") -> "tuple | None":
+        """A FRESH frame from the ring, or None when the world has not published one yet → (slot, sim_t, dt):
+        dt is SIM time between the frames actually consumed — rate features ride the world's own clock, jitter
+        included (that is the honesty) — clamped between a quarter of the thin cadence and a host stall."""
+        from process.drive_host import S_SIM_TIME
+        slot = self.ring.latest()
+        if slot is None or slot["seq"] == prev_seq:
+            time.sleep(0.004)                  # the world hasn't published a fresh frame yet
+            return None
+        sim_t = float(slot["meta"][S_SIM_TIME])
+        dt = (sim_t - prev_sim) if prev_sim is not None else self.thin_dt
+        return slot, sim_t, min(max(dt, 0.25 * self.thin_dt), _STALL_S)
+
     def _await_world(self) -> bool:
         """Both loops park here until the host publishes (numpy import ~1s). False → don't run."""
         t0 = time.time()
@@ -239,7 +287,7 @@ class FreeRun(_RunBase):
 
     # ── the MAGNO sampler — thin ticks only, never waits for recognition ────
     def _loop(self) -> None:
-        from process.drive_host import H_FPS_EMA, S_OFFROAD, S_SIM_TIME
+        from process.drive_host import H_FPS_EMA, S_OFFROAD
         try:
             if not self._await_world():
                 return
@@ -258,20 +306,15 @@ class FreeRun(_RunBase):
                 if self.waits and self._parvo_thread is not None and not self._parvo_thread.is_alive():
                     self.error = self.error or "parvo gone — the waiting world has no eye to wait for"
                     break
-                slot = self.ring.latest()
-                if slot is None or slot["seq"] == prev_seq:
-                    time.sleep(0.004)              # the world hasn't published a fresh frame yet
+                fresh = self._fresh(prev_seq, prev_sim)
+                if fresh is None:
                     continue
+                slot, sim_t, dt = fresh
                 t_tick = time.perf_counter()
                 if prev_start is not None:         # thin-to-thin gap — the decoupling proof: it must
                     gap = t_tick - prev_start      # stay ~thin_dt even while a parvo tick runs long
                     self._thin_gap_max = max(gap, self._thin_gap_max * 0.98)
                 prev_start = t_tick
-                sim_t = float(slot["meta"][S_SIM_TIME])
-                # dt = SIM time between the frames actually consumed — rate features ride the
-                # world's own clock, jitter included (that is the honesty)
-                dt = (sim_t - prev_sim) if prev_sim is not None else self.thin_dt
-                dt = min(max(dt, 0.25 * self.thin_dt), _STALL_S)
                 prev_sim = sim_t; prev_seq = slot["seq"]
                 hits_head, crashed, crash_speed, crash_kinds = self.ring.hits_since(hits_head)
                 trace = self.rt.feed_video_frame(
@@ -294,12 +337,8 @@ class FreeRun(_RunBase):
                 fov = _vs._last_fovea if _vs is not None else None
                 if fov:                                  # the thin-owned gaze rides to the host painter
                     self.ring.write_fovea(fov["cx"], fov["cy"], fov["r"])
-                self.last_frame = slot["retina"]
-                self._frame_seq += 1
-                self.frames += 1
+                self._tick_done(slot["retina"], None, time.perf_counter() - t_tick)
                 self.sim_time = sim_t
-                proc = time.perf_counter() - t_tick
-                self.proc_ema = proc if self.proc_ema is None else self.proc_ema * 0.9 + proc * 0.1
                 self.world_fps = float(self.ring.header[H_FPS_EMA])
                 # pace to the NEXT thin decision; a slow tick just shifts the phase (no burst). ⊙ Мир судьи ждёт
                 #   глаз, а глаз ждёт тело (09-11): там темпа у тонкого нет — кадр чувствуется, как только пришёл
@@ -309,9 +348,7 @@ class FreeRun(_RunBase):
                     if delay > 0:
                         self.stop_event.wait(delay)
         except Exception as e:                     # surface in /state — a dead loop must be visible
-            import traceback as _tb
-            self.error = f"{type(e).__name__}: {e}"
-            self.error_tb = _tb.format_exc()   # ⊙окно: читает `source_pair_probe`
+            self._fail(e)
         finally:
             self.stop_event.set()                  # the parvo worker exits before the ring unmaps
             pt = self._parvo_thread
@@ -328,7 +365,6 @@ class FreeRun(_RunBase):
 
     # ── the PARVO worker — full perception beside the wheel, publishes held state ──
     def _parvo_loop(self) -> None:
-        from process.drive_host import S_SIM_TIME
         try:
             if not self._await_world():
                 return
@@ -336,14 +372,11 @@ class FreeRun(_RunBase):
             prev_sim = None
             prev_t = None
             while not self.stop_event.is_set():
-                slot = self.ring.latest()
-                if slot is None or slot["seq"] == prev_seq:
-                    time.sleep(0.004)
+                fresh = self._fresh(prev_seq, prev_sim)
+                if fresh is None:
                     continue
+                slot, sim_t, dt = fresh
                 t_tick = time.perf_counter()
-                sim_t = float(slot["meta"][S_SIM_TIME])
-                dt = (sim_t - prev_sim) if prev_sim is not None else self.thin_dt
-                dt = min(max(dt, 0.25 * self.thin_dt), _STALL_S)
                 prev_sim = sim_t; prev_seq = slot["seq"]
                 frame = slot["retina"]
                 frame_right = None
@@ -387,9 +420,7 @@ class FreeRun(_RunBase):
                 # самом коде написано «a UI view, not perception».
                 # ⇒ ИМЯ ОПЕРЕЖАЛО МЕХАНИЗМ: выключателя восприятия здесь не было никогда, был
                 # флажок ЗРИТЕЛЯ, и живёт он там, где зритель есть — в браузерном маршруте.
-                proc = time.perf_counter() - t_tick
-                self.proc_thick_ema = (proc if self.proc_thick_ema is None
-                                       else self.proc_thick_ema * 0.8 + proc * 0.2)
+                self.proc_thick_ema = _ema(self.proc_thick_ema, time.perf_counter() - t_tick, 0.2)
                 # ⊙ ТЕМПА У ПАРВО НЕТ (09-11, Игорь: «быстрое берёт следующее, как только обработает»): миг стоит
                 #   столько, сколько стоит, и следующая свежая пара берётся сразу; руль наверху не ждёт никогда.
                 #   ⊗ Прежде парво ждал 0.18 с между мигами — при миге ~0.1 с это держало бы его на 5.5 Гц.
@@ -397,9 +428,7 @@ class FreeRun(_RunBase):
                     self.parvo_hz = 1.0 / max(t_tick - prev_t, 1e-6)
                 prev_t = t_tick
         except Exception as e:
-            import traceback as _tb
-            self.error = f"parvo: {type(e).__name__}: {e}"   # the wheel keeps steering on held state
-            self.error_tb = _tb.format_exc()   # ⊙окно: читает `source_pair_probe`
+            self._fail(e, "parvo: ")               # the wheel keeps steering on held state
         finally:
             self.rt._parvo_owns_scan = False
 
@@ -436,9 +465,7 @@ class FreeRun(_RunBase):
                 self.rt._expect_snap = self.rt._expect_now()
                 self.recognised += 1
             except Exception as e:                 # узнавание упало — глаз и руль живут дальше, причина наружу
-                import traceback as _tb
-                self.error = f"recognise: {type(e).__name__}: {e}"
-                self.error_tb = _tb.format_exc()   # ⊙окно: читает `source_pair_probe`
+                self._fail(e, "recognise: ")
             if prev_t is not None:
                 self.slow_hz = 1.0 / max(t_tick - prev_t, 1e-6)
             prev_t = t_tick
@@ -529,16 +556,7 @@ class ReplayRun(_RunBase):
         self.i = 0
 
     def start(self) -> None:
-        self.stop_event.clear()
-        self.rt._parvo_owns_scan = True            # перцепция у парво-пути — как у судьи записи; снимает `_loop`
-        self.thread = threading.Thread(target=self._loop, daemon=True)
-        self.thread.start()
-        threading.Thread(target=_pov_sidecar, args=(self,), daemon=True).start()
-
-    def stop(self, join_timeout: float = 3.0) -> None:
-        self.stop_event.set()
-        if self.thread is not None:
-            self.thread.join(timeout=join_timeout)
+        self._start_with_sidecar(parvo_owns_scan=True)
 
     def _loop(self) -> None:
         rec = self.rec
@@ -558,19 +576,13 @@ class ReplayRun(_RunBase):
                 tr = self.rt.feed_video_frame(frame, frame_right=fk["frame_right"], depth_law=fk["law"],
                                               frame_wide=fk["frame_wide"], dt=rec.dt, parvo=True)
                 self.paired = bool(tr["paired"])
-                self.last_frame = frame               # uint8 как снят — показ кодирует его сбоку
-                self._frame_seq += 1
-                self.frames += 1
-                self.sim_time += rec.dt
                 self.i += 1
                 proc = time.perf_counter() - t0
-                self.proc_ema = proc if self.proc_ema is None else 0.9 * self.proc_ema + 0.1 * proc
+                self._tick_done(frame, rec.dt, proc)       # uint8 как снят — показ кодирует его сбоку
                 self.proc_thick_ema = self.proc_ema   # на записи всякий тик — миг парво
                 self.stop_event.wait(max(0.0, rec.dt - proc))   # темп — шаг записи, стенкой
         except Exception as e:                              # ⊙ причина уходит НАРУЖУ, а не в лог
-            import traceback as _tb
-            self.error = f"{type(e).__name__}: {e}"
-            self.error_tb = _tb.format_exc()   # ⊙окно: читает `source_pair_probe`
+            self._fail(e)
         finally:
             self.rt._parvo_owns_scan = False
 
@@ -624,15 +636,10 @@ class StereoCamRun(_RunBase):
         self.dropped = 0
 
     def start(self) -> None:
-        self.stop_event.clear()
-        self.thread = threading.Thread(target=self._loop, daemon=True)
-        self.thread.start()
-        threading.Thread(target=_pov_sidecar, args=(self,), daemon=True).start()
+        self._start_with_sidecar()
 
     def stop(self, join_timeout: float = 3.0) -> None:
-        self.stop_event.set()
-        if self.thread is not None:
-            self.thread.join(timeout=join_timeout)
+        _RunBase.stop(self, join_timeout)
         try:
             self.cam.release()
         except Exception:
@@ -656,18 +663,11 @@ class StereoCamRun(_RunBase):
                     self.motor = {"steer": float(m["steer"]), "throttle": float(m["throttle"])}
                 if tr.get("paired") is not None:
                     self.paired = bool(tr["paired"])
-                self.last_frame = np.asarray(left, dtype=np.uint8)
-                self._frame_seq += 1
-                self.frames += 1
-                self.sim_time += self.frame_dt
                 dt = time.time() - t0
-                self.proc_ema = dt if self.proc_ema is None else 0.9 * self.proc_ema + 0.1 * dt
-                if not tr.get("thin"):
-                    self.proc_thick_ema = (dt if self.proc_thick_ema is None
-                                           else 0.9 * self.proc_thick_ema + 0.1 * dt)
+                self._tick_done(np.asarray(left, dtype=np.uint8), self.frame_dt, dt, thick=not tr.get("thin"))
                 time.sleep(max(0.0, self.frame_dt - dt))
         except Exception as e:
-            self.error = f"{type(e).__name__}: {e}"
+            self._fail(e)
 
     def state(self) -> dict:
         out = self._state_common()

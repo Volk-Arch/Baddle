@@ -200,7 +200,7 @@ _LLM_COMPLETION_TEMP = 0.3    # cycle-completion confidence (Habr 962424): a col
 
 
 def substrate_llm_params(q_factor_value: float, state=None,
-                         cycle_completion: float | None = None) -> dict:
+                         collectedness: float | None = None) -> dict:
     """Substrate Q-factor + chem state → LLM sampling params.
 
     Three layers compose:
@@ -224,15 +224,14 @@ def substrate_llm_params(q_factor_value: float, state=None,
          ACh excess (chem[3] > 0.5) — freq_penalty ↑ (encoding mode favours
                                       fresh content, suppresses repetition)
 
-    3. **Cycle-completion confidence** (Habr 962424, Igor 2026-06-22). The held
-       working-memory PORTRAIT's collectedness — a SEPARATE axis from Q (cortical
-       precision of the moment) and chem. A closed cortical cycle (the thought
-       собралась, settled onto its attractor) predicts SUCCESS → the substrate
-       speaks with confidence → temperature ↓; a scattered portrait doesn't.
-       Neutral = a scattered field (~0.5 overlap), so only collectedness ABOVE
-       that sharpens. This is NOT a reward (DA stays phasic RPE) — it is tone.
-       The caller passes it only from a rich-enough portrait (a near-empty one's
-       completion is trivially 1.0 — that is emptiness, not collectedness).
+    3. **Collectedness** (Habr 962424, Igor 2026-06-22). The held working-memory
+       PORTRAIT's coherence (`BeliefCore.coherence`) — a SEPARATE axis from Q and
+       chem. A collected thought predicts SUCCESS → the substrate speaks with
+       confidence → temperature ↓; a scattered portrait doesn't. Neutral = a
+       scattered field (~0.5 overlap), so only collectedness ABOVE that sharpens.
+       This is NOT a reward (DA stays phasic RPE) — it is tone. The caller passes
+       it only from a rich-enough portrait (⊗ 09-16: it was the SETTLED portrait's
+       overlap with its nearest attractor — the descent is gone).
 
     Result: substrate's neurochemistry colours response через decoding
     distribution, не через verbal narration of its state.
@@ -263,12 +262,11 @@ def substrate_llm_params(q_factor_value: float, state=None,
             _LLM_FREQ_PENALTY_MAX, freq_penalty + ach_excess * 0.4,
         )
 
-    # Layer 3 — cycle-completion confidence (962424), SEPARATE from Q and chem.
-    # A portrait that SETTLED onto its attractor (собралась мысль) speaks with
-    # confidence → narrows temperature; neutral is a scattered field (~0.5 overlap),
-    # so map [0.5,1]→[0,1] and only sharpen above it. Caller gates on portrait richness.
-    if cycle_completion is not None:
-        collected = max(0.0, 2.0 * float(cycle_completion) - 1.0)
+    # Layer 3 — collectedness (962424), SEPARATE from Q and chem. A collected portrait
+    # (собралась мысль) speaks with confidence → narrows temperature; neutral is a
+    # scattered field (~0.5 overlap), so map [0.5,1]→[0,1] and only sharpen above it.
+    if collectedness is not None:
+        collected = max(0.0, 2.0 * float(collectedness) - 1.0)
         temperature = max(_LLM_TEMP_MIN, temperature - collected * _LLM_COMPLETION_TEMP)
 
     return {

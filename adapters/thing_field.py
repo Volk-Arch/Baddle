@@ -34,10 +34,9 @@
                         на восьмом кадре без события (мерено 09-06).
                         Порог связи — полоса фовеи глаза (различить ближе глаз не может) и середина [0, 1]
                         (`HALF_SATURATED`: мир объяснил больше половины — файл жив).
-  ⓸ НОЧЬ (`night`)    — прожитое ослабевает на тот же множитель и до того же пола, что у ядра
-                        (`_DURABLE_REM_FACTOR`, `_DURABLE_REM_FLOOR`), но ПЛОСКО, без закона глубины
-                        (`core.primitives.downscaled` у ядра и уха): яма, не пережитая снова, уходит за
-                        считанные ночи. 09-16: два закона названы; один ли они — открыто.
+  ⓸ НОЧЬ (`night`)    — прожитое ослабевает одним законом дома (`core.primitives.downscaled`: глубокое
+                        распадается медленнее; `_DURABLE_REM_FACTOR`, `_DURABLE_REM_FLOOR`): яма, не
+                        пережитая снова, уходит. 09-16: прежде плоский множитель — второй закон под одним именем.
 
 ⊗ ЧТО СНЕСЕНО (09-06, ревизия): `_thing_src`/`_thing_names` — словари как память; ближайший член по
   cos с голосом большинства и тай-брейком по индексу — альбом с вердиктом; прямые записи в
@@ -52,6 +51,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from core.belief import Belief, unit as _unit
 from core.belief_core import _DURABLE_REM_FACTOR, _DURABLE_REM_FLOOR
 from core.phase_memory import adaptive_resonance_threshold
 from core.primitives import Lived
@@ -61,25 +61,19 @@ from core.suppression_posterior import HALF_SATURATED
 _STEP_WINDOW, _STEP_MIN = 120, 30
 
 
-def _unit(v) -> np.ndarray:
-    a = np.asarray(v, dtype=np.float32).ravel()
-    n = float(np.linalg.norm(a))
-    return a / n if n > 1e-9 else a
+class ThingField(Belief):
+    """Виды-аттракторы `V` (n × D) и их ямы `well` (n,) — члены ОДНОГО вместилища дома (`core.belief.Belief`, 09-16:
+    буфер, чтение оседанием и ночь написаны там один раз для слов, вещей и мест); сверх них здесь — объектные файлы
+    ям: `where` (m × 2, рад в системе головы), `trace` (m,), прожитое `lived` (m,), протяжённость `extent` (m,), и
+    поза тела при каждом виде `pose` (n × 3). Индекс ямы устойчив: ночь очищает виды, слот остаётся, ключ вещи в
+    общем ядре — `t{индекс}`."""
 
-
-class ThingField:
-    """Виды-аттракторы `V` (n × D), их ямы `well` (n,), объектные файлы ям: `where` (m × 2, рад в
-    системе головы), `trace` (m,), прожитое `lived` (m,). Индекс ямы устойчив: ночь очищает виды, слот
-    остаётся, ключ вещи в общем ядре — `t{индекс}`."""
-
-    __slots__ = ("band", "_buf", "where", "trace", "lived", "extent", "steps", "_sum_all", "_sum_w", "_cnt_w")
+    __slots__ = ("band", "_pose", "where", "trace", "lived", "extent", "steps", "_sum_all", "_sum_w", "_cnt_w")
 
     def __init__(self, band: float):
+        Belief.__init__(self, 0, dtype=np.float32)
         self.band = float(band)                                   # полоса фовеи глаза, рад
-        # виды (n × D), их ямы (n,), откуда увиден вид (n × 3: x, y, курс тела в его одометрии; nan — не ведётся) —
-        # буферы с запасом и число вырытого, одним кортежем (см. `V`)
-        self._buf = (np.zeros((0, 0), dtype=np.float32), np.zeros(0, dtype=np.int64),
-                     np.zeros((0, 3), dtype=float), 0)
+        self._pose = np.zeros((0, 3), dtype=float)                # откуда увиден вид (x, y, курс; nan — не ведётся), буфер как у членов
         self.where = np.zeros((0, 2), dtype=float)
         self.trace = np.zeros(0, dtype=float)
         self._sum_all = np.zeros(0)                       # сумма всех видов (42: портрет за O(D))
@@ -89,57 +83,18 @@ class ThingField:
         self.extent = np.zeros(0, dtype=float)                    # протяжённость файла, рад — что нашла клетка запуска
         self.steps = Lived(_STEP_WINDOW, _STEP_MIN, 2.0 * 1.4826, robust=True, lower=True)            # cos «вид → следующий вид той же ямы» — норма одного шага
 
-    # ── виды: буфер растёт вдвое, рытьё дописывает на место ──────────────────────────────
-    # ⊙ ВИДЫ ЛЕЖАТ В БУФЕРЕ С ЗАПАСОМ, А ЧИСЛО ВЫРЫТОГО — В ТОМ ЖЕ КОРТЕЖЕ (09-11). Рытьё копировало ВСЕ виды на
-    #   каждый вид (`np.vstack`): на записи 0.2 → 3.6 мс за 720 кадров, живьём к пяти тысячам видов — десятки мс
-    #   на миг быстрого пути. Буфер растёт вдвое, новый вид пишется на место, а кортеж (буферы, число) меняется
-    #   одним присваиванием, когда виды уже дописаны: читатель из другого потока (узнавание конвейера) видит
-    #   вырытое целиком. Присваивание `V`/`well`/`pose` снаружи по-прежнему работает — заменяет свой буфер.
+    # ── виды и ямы — члены вместилища (`Belief`: буфер с запасом, кортеж публикуется целиком); поза — рядом ──
     @property
-    def V(self) -> np.ndarray:
-        b = self._buf
-        return b[0][:b[3]]
-
-    @V.setter
-    def V(self, a) -> None:
-        a = np.asarray(a, dtype=np.float32)
-        b = self._buf
-        self._buf = (a, b[1], b[2], int(a.shape[0]))
-
-    @property
-    def well(self) -> np.ndarray:
-        b = self._buf
-        return b[1][:b[3]]
-
-    @well.setter
-    def well(self, a) -> None:
-        a = np.asarray(a, dtype=np.int64)
-        b = self._buf
-        self._buf = (b[0], a, b[2], int(a.shape[0]))
+    def n(self) -> int:
+        return self.n_members
 
     @property
     def pose(self) -> np.ndarray:
-        b = self._buf
-        return b[2][:b[3]]
+        return self._pose[:self.n]
 
     @pose.setter
     def pose(self, a) -> None:
-        a = np.asarray(a, dtype=float)
-        b = self._buf
-        self._buf = (b[0], b[1], a, int(a.shape[0]))
-
-    # ── счёт ─────────────────────────────────────────────────────────────────────────
-    @property
-    def n(self) -> int:
-        return int(self._buf[3])
-
-    @property
-    def n_wells(self) -> int:
-        """Живые ямы — те, у кого есть хоть один вид."""
-        return int(np.unique(self.well).size) if self.n else 0
-
-    def alive(self) -> np.ndarray:
-        return np.unique(self.well) if self.n else np.zeros(0, dtype=np.int64)
+        self._pose = np.asarray(a, dtype=float)
 
     # ── суммы видов — портрет и средний вид за O(D), не за копию всего хранилища (42) ──
     def _resum(self) -> None:
@@ -204,11 +159,8 @@ class ThingField:
         if not vs:
             raise ValueError("осмотр без единого вида")
         D = vs[0].size
-        Vb, wb, pb, k = self._buf
-        if Vb.shape[1] != D:
-            if k:
-                raise ValueError(f"вид шириной {D} в ядро шириной {Vb.shape[1]}")
-            Vb = np.zeros((0, D), dtype=np.float32)
+        Vb, wb = self._rows()
+        k = int(Vb.shape[0])
         if same is None or int(same) >= self.where.shape[0]:
             same = int(self.where.shape[0])
             self.where = np.vstack([self.where, np.full((1, 2), np.nan)])
@@ -226,20 +178,12 @@ class ThingField:
                 self.steps.add(float(last @ v))
             last = v
         m = len(vs)
-        if k + m > min(Vb.shape[0], wb.shape[0], pb.shape[0]):
-            cap = max(16, 2 * k, k + m)                          # запас вдвое — учёт, не физика
-            nV = np.empty((cap, D), dtype=np.float32)
-            nV[:k] = Vb[:k]
-            nw = np.empty(cap, dtype=np.int64)
-            nw[:k] = wb[:k]
-            npz = np.empty((cap, 3), dtype=float)
-            npz[:k] = pb[:k]
-            Vb, wb, pb = nV, nw, npz
-        Vb[k:k + m] = np.stack(vs)
-        wb[k:k + m] = int(same)
-        q = np.full(3, np.nan) if pose is None else np.asarray(pose, dtype=float).ravel()[:3]
-        pb[k:k + m] = q
-        self._buf = (Vb, wb, pb, k + m)                          # вырытое публикуется, когда уже дописано
+        k0 = self.add(np.stack(vs), int(same))                   # члены — во вместилище (буфер с запасом)
+        if self._pose.shape[0] < self.capacity():                # поза растёт с тем же запасом
+            npz = np.full((self.capacity(), 3), np.nan)
+            npz[:k0] = self._pose[:k0]
+            self._pose = npz
+        self._pose[k0:k0 + m] = np.full(3, np.nan) if pose is None else np.asarray(pose, dtype=float).ravel()[:3]
         if self._sum_all.size != D or self._sum_w.shape != (self.where.shape[0], D) or self._cnt_w.size != self.where.shape[0]:
             self._resum()                                        # ширина или число ям разошлись — пересчёт с нуля
         else:
@@ -265,42 +209,11 @@ class ThingField:
         бассейне; пока нормы нет (меньше 30 шагов), край бассейна не известен и вид садится к ближайшему.
         `upto`, `steps` — читать орган таким, каким он был до рытья осмотра: первые `upto` видов при норме шага
         того мига (медленный путь конвейера читает позже, чем быстрый роет, — `Runtime._read_dug`)."""
-        m = self.where.shape[0]
-        V, well = self._rows()
-        if upto is not None:
-            V, well = V[:int(upto)], well[:int(upto)]
-        if V.shape[0] == 0:
-            return None, 0.0, np.zeros(m), None
-        sel = np.ones(V.shape[0], dtype=bool) if among is None else np.isin(well, list(among))
-        if not sel.any():
-            return None, 0.0, np.zeros(m), None
-        idx = np.flatnonzero(sel)
-        ev = np.zeros(m, dtype=float)
-        best = np.full(m, -np.inf)                                # лучший cos по ямам
-        hit = np.full(m, -1, dtype=np.int64)                      # и чей аттрактор его дал
-        for v in (views or []):
-            if v is None or not np.any(np.asarray(v)):
-                continue
-            x = _unit(v)
-            if x.size != V.shape[1]:
-                continue
-            sims = (V @ x) if idx.size == V.shape[0] else V[idx] @ x     # 42: без копии всего хранилища
-            j = int(np.argmax(sims))
-            w = int(well[idx[j]])
-            ev[w] += 1.0
-            if sims[j] >= best[w]:
-                best[w], hit[w] = float(sims[j]), int(idx[j])
-        tot = float(ev.sum())
-        if tot <= 0.0:
-            return None, 0.0, ev, None
-        w = int(np.argmax(ev))                                    # ничья — за старшей ямой
         # ⊙ край бассейна — норма одного шага самой вещи: медиана − 2σ (MAD, приведённая к σ) — тот же
         #   бар «из ряда вон», что у события мира; −∞, пока шагов меньше 30
         bar = self.steps.width() if steps is None else adaptive_resonance_threshold(
             np.asarray(steps, dtype=float), sigma_k=2.0 * 1.4826, min_samples=_STEP_MIN, robust=True, lower_tail=True)
-        if best[w] < bar:
-            return None, 0.0, ev, None
-        return w, float(ev[w] / tot), ev, int(hit[w])
+        return Belief.read(self, views, among=among, upto=upto, bar=bar, m=int(self.where.shape[0]))   # одно чтение дома
 
     def mean(self, w: int) -> "np.ndarray | None":
         """Средний вид ямы КАК ЕСТЬ (сумма средств, не ответ) — им место целит глаз и им же
@@ -308,14 +221,6 @@ class ThingField:
         if self.n == 0 or int(w) >= self._cnt_w.size or self._cnt_w[int(w)] <= 0.0:
             return None
         return self._sum_w[int(w)] / self._cnt_w[int(w)]           # 42: из бегущих сумм
-
-    def _rows(self) -> tuple:
-        """(виды, их ямы) — согласованным срезом: буферы и число вырытого берутся одним кортежем, а рытьё публикует
-        новый кортеж, только дописав виды (читать может другой поток — узнавание конвейера, пока быстрый путь
-        роет)."""
-        Vb, wb, _pb, k = self._buf
-        k = min(int(k), int(Vb.shape[0]), int(wb.shape[0]))
-        return Vb[:k], wb[:k]
 
     def portrait(self, w: int) -> "np.ndarray | None":
         """Портрет ямы для общего ядра — суперпозиция её видов (сумма СРЕДСТВ, не ответ), ДЕКОРРЕЛИРОВАННАЯ
@@ -338,31 +243,34 @@ class ThingField:
         """Прожитое ослабевает; яма ниже пола уходит вместе со своими видами. Наружу — ушедшие."""
         if self.where.shape[0] == 0:
             return []
-        self.lived *= float(factor)
+        from core.primitives import downscaled
+        self.lived = downscaled(self.lived, factor, floor)
         gone = [int(w) for w in self.alive() if self.lived[w] < float(floor)]
         if gone:
             keep = ~np.isin(self.well, gone)
-            self._buf = (self.V[keep], self.well[keep], self.pose[keep], int(keep.sum()))
+            self._pose = self.pose[keep].copy()
+            self.keep(keep)
             self.trace[gone] = 0.0
             self.lived[gone] = 0.0
             self._resum()
         return gone
 
+    def mass(self) -> float:
+        """Сумма прожитого по ямам — доля этого поля в давлении сна."""
+        return float(self.lived.sum()) if self.lived.size else 0.0
+
     # ── переживает перезапуск ─────────────────────────────────────────────────────────
     def to_dict(self) -> dict:
-        return {"band": self.band, "V": self.V.tolist(), "well": self.well.tolist(), "pose": self.pose.tolist(),
+        return {"band": self.band, **self.members_to_dict(), "pose": self.pose.tolist(),
                 "where": self.where.tolist(), "trace": self.trace.tolist(), "lived": self.lived.tolist(),
                 "extent": self.extent.tolist(), "steps": self.steps.to_list()}   # норма шага — часть органа
 
     @classmethod
     def from_dict(cls, d: dict) -> "ThingField":
         t = cls(float(d["band"]))
-        V = np.asarray(d.get("V") or [], dtype=np.float32)
-        V = V if V.ndim == 2 else np.zeros((0, 0), dtype=np.float32)
-        well = np.asarray(d.get("well") or [], dtype=np.int64)
+        t.members_from_dict(d)
         q = np.asarray(d.get("pose") or [], dtype=float)
-        q = q if q.ndim == 2 and q.shape[0] == well.size else np.full((well.size, 3), np.nan)
-        t._buf = (V, well, q, int(min(V.shape[0], well.size)))
+        t._pose = q if q.ndim == 2 and q.shape[0] == t.n else np.full((t.n, 3), np.nan)
         w = np.asarray(d.get("where") or [], dtype=float)
         t.where = w if w.ndim == 2 else np.zeros((0, 2), dtype=float)
         t.trace = np.asarray(d.get("trace") or [], dtype=float)

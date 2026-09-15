@@ -66,12 +66,12 @@ def offset_from_cluster(addrs):
 
 def recall_rate(field, truth, noise, rng, n=3):
     """Plant-then-recognise: settle a NOISY copy of each pattern and see if it lands on itself.
-    This is the production recognition shape — `_settle` then `_nearest`."""
+    This is the production recognition shape — the store's dense read (`_nearest`; ⊗ 09-16: no descent)."""
     ok = tot = 0
     for key, ph in truth.items():
         for _ in range(n):
             q = (ph + rng.normal(0, noise, ph.shape)) % TWO_PI
-            got, _ = field.recognize(q, steps=60)
+            got, _ = field.recognize(q)
             ok += int(got == key)
             tot += 1
     return ok / max(1, tot)

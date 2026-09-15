@@ -28,17 +28,13 @@ class PersistenceMixin:
             "saved_at": _time.time(),
             "soul": self.substrate.to_dict(),
             "turns": list(self._chat_turns),
-            "voices": {
-                "profiles": [{"voice_sig": [float(x) for x in p["voice_sig"]], "voice_n": float(p["voice_n"])}
-                             for p in self._identity_profiles],
-                "active": self._active_profile,
-                "unfamiliarity": float(self._voice_unfamiliarity),
-            },
+            "voices": self.ear.to_dict(),
             "hearing": self._hearing.to_dict(),
             "things": (self._things.to_dict() if self._things is not None else None),
             "scene_map": self._scene_map_to_dict(),
             "cerebellum": (self._cerebellum.to_dict() if self._cerebellum is not None else None),   # чем тело отвечает на свой акт
-            "loop": {"ts": float(self.loop.ts), "tick_count": int(self.loop.tick_count)},
+            "loop": {"ts": float(self.loop.ts), "tick_count": int(self.loop.tick_count),
+                     "mass_waking": float(self._mass_waking)},        # давление сна считается от неё
         }
 
     def save(self, path: str | Path | None = None) -> dict[str, Any]:
@@ -77,12 +73,7 @@ class PersistenceMixin:
         self.substrate = new_substrate
         self.loop.substrate = self.substrate
         self._chat_turns = [dict(t) for t in (data.get("turns") or [])]
-        vc = data["voices"]
-        self._identity_profiles = [
-            {"voice_sig": _np.asarray(p["voice_sig"], dtype=float), "voice_n": float(p["voice_n"])}
-            for p in vc["profiles"]]
-        self._active_profile = vc["active"]
-        self._voice_unfamiliarity = float(vc["unfamiliarity"])
+        self.ear.load_dict(data["voices"])
         self._hearing.load_dict(data["hearing"])
         tf = data.get("things")
         if tf:
@@ -95,6 +86,7 @@ class PersistenceMixin:
             self._cerebellum = Cerebellum.from_dict(_cb)
         self.loop.ts = float(loop_data["ts"])
         self.loop.tick_count = int(loop_data["tick_count"])
+        self._mass_waking = float(loop_data["mass_waking"])
         self.data_path = source
         self._last_load_ts = _time.time()
 

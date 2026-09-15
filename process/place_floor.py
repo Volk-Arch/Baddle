@@ -347,7 +347,7 @@ class PlaceFloor:
         return out
 
     def sleep_places(self) -> dict:
-        """НОЧЬ ДОХОДИТ ДО МЕСТ — тем же множителем, что у ядра и уха, но плоско, без закона глубины (`ThingField.night`): не пережитое
+        """НОЧЬ ДОХОДИТ ДО МЕСТ — одним законом дома (`ThingField.night` → `downscaled`): не пережитое
         снова уходит; ребро «место → место», ведущее в яму, которой орган больше не держит, — дорога в никуда, и
         уходит с ямой (⊗ мост через умершую яму a→b мерен и не окупился: 31% на шаг вперёд с ним и без).
         Возвращает {орган: {pruned, left}} — половину ответа `sleep_wave_organs`."""
@@ -363,7 +363,7 @@ class PlaceFloor:
                 if bc is not None:
                     for ek in [k for k in bc._durable_edges if k[0] in dead or k[1] in dead]:
                         bc._durable_edges.pop(ek, None)
-                    bc._base_sym = None
+                    bc._base_asym = None
                 if self._place_cur in gone:
                     self._place_cur = None
             out["scene_views"] = {"pruned": len(gone), "left": pf.n_wells}

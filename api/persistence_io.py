@@ -24,7 +24,7 @@ _DEFAULT_DATA_PATH = _REPO_ROOT / "data" / "v2" / "baddle.json"
 # с distinct lifecycles (config rarely changes, bundle every save_interval).
 # Precedence at boot: ENV var > config file > built-in default.
 _RUNTIME_CONFIG_PATH = _REPO_ROOT / "data" / "v2" / "runtime_config.json"
-BUNDLE_VERSION = "baddle-v2.1"   # 09-13: связка читается без умолчаний — старая (v2.0, до сноса) не грузится, а отказывает вслух
+BUNDLE_VERSION = "baddle-v2.2"   # 09-16: масса пробуждения ⊕ прожитые близости голосов; 09-13: связка без умолчаний — старая отказывает вслух
 
 
 def dumps_bundle(data: dict) -> str:

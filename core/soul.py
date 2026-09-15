@@ -52,13 +52,8 @@ class Substrate:
     felt_precision: np.ndarray = field(
         default_factory=lambda: np.full(3, float(CLT_MIN_EVIDENCE))
     )
-    # Self-signature — lifetime-cumulative invariant self (core/self_signature.py):
-    # the 4-d affective phase-state baddle characteristically occupies. NO decay —
-    # the cumulative mean IS the invariant identity («я существую»), distinct from
-    # the ~4h-decaying felt-sense (mood). All computed on baddle; the user never
-    # enters it. `self_signature_n` = observation count (the running-mean gain).
-    self_signature: np.ndarray = field(default_factory=lambda: np.zeros(4))
-    self_signature_n: float = 0.0
+    # ⊗ 09-16: the lifetime «self-signature» (a cumulative mean of the affect phases) and its «self-recognition»
+    #   went — read only by a prompt veto no judge ever asked and by the UI; the felt-sense IS the self.
     # ── `name` — what it answers to: a SETTINGS field (the UI edits it through the config route, it
     # persists with the soul) and the one line of identity the language prompt anchors on. The user may
     # rename it (the companion is theirs). Igor 2026-06-10.
@@ -102,8 +97,6 @@ class Substrate:
             "energy": self.energy,
             "felt": self.felt.tolist(),
             "felt_precision": self.felt_precision.tolist(),
-            "self_signature": self.self_signature.tolist(),
-            "self_signature_n": float(self.self_signature_n),
             "name": self.name,
         }
 
@@ -132,7 +125,5 @@ class Substrate:
             energy=float(d["energy"]),
             felt=np.asarray(d["felt"], dtype=float),
             felt_precision=np.asarray(d["felt_precision"], dtype=float),
-            self_signature=np.asarray(d["self_signature"], dtype=float),
-            self_signature_n=float(d["self_signature_n"]),
             name=str(d["name"]),
         )

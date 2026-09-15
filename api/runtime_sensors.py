@@ -317,7 +317,7 @@ class SensorsMixin:
         if _wf is not None and _wf is not self._world_appraised:
             self._world_appraised = _wf
             surprise = float(((feat or {}).get("world") or {}).get("surprise") or 0.0)
-            self._appraise_and_apply(surprise)
+            self._appraise_and_apply(surprise, source="зрение")
             self._emit_prediction_error("зрение", surprise, "резкая смена вида")
             # …и ЗАРЯД момента делает кадр памятным сверх события мира (`_world_step`): всплеск
             #   валентности над своей нормой — тот же примитив mean+2σ
@@ -656,7 +656,7 @@ class SensorsMixin:
         # stumble; the arousal is the substrate's own, so a familiar sentence costs it nothing.
 
     def _appraise_and_apply(
-        self, surprise: float, novelty: float = 0.0, novelty_optimum: float = 1.0,
+        self, surprise: float, novelty: float = 0.0, novelty_optimum: float = 1.0, source: str = "input",
     ) -> dict:
         """Directional appraisal of an input (V3) — applied to chem.
 
@@ -670,11 +670,19 @@ class SensorsMixin:
         of the user. Theory-grounded couplings (principle #1), not magic pushes.
         Returns the components for the snapshot. See core/appraisal.py."""
         from core.diffusion_dynamics import total_inhibition
-        from core.appraisal import NOVELTY_DA, appraise_valence, arouse, information_gain
-        from core.state_vector import nudge
+        from core.appraisal import AROUSAL_NE, NOVELTY_DA, appraise_valence, arouse, information_gain
+        from core.state_vector import CHEM_AXES, nudge
         st = self.loop.state
         post = self.substrate.posteriors
         s = max(0.0, min(1.0, float(surprise)))
+        # ⊙ ИЗ РЯДА ВОН — над прожитой неожиданностью входов (09-16): фазический залп голубого пятна (сброс сети) и
+        #   впитывание постериорами химии, при которой случился промах, — единственный учитель банков ядер. Тоническое
+        #   возбуждение ниже — на всякий вход, в меру удивления. Одна ось прожитого для речи, кадра и звука.
+        if self._surprise_lived.out_of_ordinary(s):
+            self.substrate.locus_coeruleus.trigger(st.chem, s, gain=AROUSAL_NE, source=source, ts=self.loop.ts)
+            for i, axis in enumerate(CHEM_AXES):
+                post[axis].absorb(float(st.chem[i]))
+        self._surprise_lived.add(s)
         f0 = total_inhibition(st, post)
         ne, ach = arouse(st.chem, s)              # CHEM_AXES = (gain[DA]=0, hyst, aperture[NE]=2, plasticity[ACh]=3, damping)
         f1 = total_inhibition(st, post)
@@ -786,14 +794,6 @@ class SensorsMixin:
     @_identity_profiles.setter
     def _identity_profiles(self, profiles: list) -> None:
         self.ear._identity_profiles = profiles
-
-    @property
-    def _voice_unfamiliarity(self) -> float:
-        return self.ear._voice_unfamiliarity
-
-    @_voice_unfamiliarity.setter
-    def _voice_unfamiliarity(self, value: float) -> None:
-        self.ear._voice_unfamiliarity = float(value)
 
     # ── этаж места (`process.place_floor.PlaceFloor`) ──
     def _scene_layout(self, image) -> "np.ndarray":

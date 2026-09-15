@@ -114,7 +114,7 @@ class Stream:
         кадра (живьём — пары глаза):
         на нём шаг мира берёт интегралы тела."""
         from adapters.eye import default_eye
-        from process.saccade import (bias_field, found_extent, gaze_frac, hold_gaze, saccade_field,
+        from process.saccade import (bias_field, gaze_frac, hold_gaze, land_step, saccade_field,
                                      settle_landing, fovea_radius as _fov_r)
         arr = np.asarray(arr)
         sh, sw = arr.shape[0], arr.shape[1]
@@ -166,12 +166,7 @@ class Stream:
                     # ПОПРАВКА ПОСАДКИ — корректирующий взгляд этого мига: взгляд с места, где глаз стоит,
                     # оседает в масштабе ЗАПУСКА; поправка меньше своей фовеи — посадка кончилась (тоньше глаз
                     # не правит). Протяжённость найденного мерится по нему же (`found_extent`).
-                    s_land = eye.look(_fr, gaze=st["dir"], colour=False)   # 42: поправка читает только форму
-                    p_land = saccade_field(arr, sight=s_land)
-                    ox, oy, _ = settle_landing(p_land, (0.0, 0.0), s_land.ecc, s_land.alpha, s_land.edge,
-                                               kernel=st["land"])
-                    st["extent"] = found_extent(p_land, (0.0, 0.0), s_land.ecc, s_land.alpha, s_land.edge,
-                                                st["land"])
+                    ox, oy, st["extent"] = land_step(eye, _fr, arr, st["dir"], st["land"])   # один шаг посадки дома
                     if (st["k"] and float(np.hypot(ox, oy)) < float(eye.thf)) or st["k"] >= 8:
                         st["land"] = None                   # учёт сходимости, не физика
                     else:
