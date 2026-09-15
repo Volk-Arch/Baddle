@@ -15,21 +15,13 @@ import numpy as np
 
 # Merge a new obs into the nearest kernel if |centre - obs| < _MERGE_K · width.
 _MERGE_K = 0.5
-# Saturation rate α = 1 / CLT minimum: each observation adds (1 − w)·α, so after N obs at one centre
+# Saturation rate α = 1/30 (the CLT minimum sample size): each observation adds (1 − w)·α, so after N obs at one centre
 # w ≈ 1 − (1 − α)^N (≈ 0.95 after ~90).
 _SATURATION_ALPHA = 1.0 / 30.0
-CLT_MIN_EVIDENCE = 30  # Welford convention; CLT minimum sample size
-
-
-# Structural confidence levels from the saturation math — used instead of magic thresholds.
 
 HALF_SATURATED = 0.5  # weight halfway to the asymptote; also the decision midpoint
 
-KERNEL_DECAY_PER_TICK = 1e-5  # forgetting leak toward the max-entropy prior (half-life ~4 h at 5 Hz);
-                              # core/felt_sense.py reuses it as the felt-sense timescale
-
-# Weight after 2 × CLT_MIN observations (≈ 0.87) — «mostly converged».
-MOSTLY_SATURATED = 1.0 - (1.0 - _SATURATION_ALPHA) ** (2 * CLT_MIN_EVIDENCE)
+KERNEL_DECAY_PER_TICK = 1e-5  # forgetting leak toward the max-entropy prior (half-life ~4 h at 5 Hz)
 
 
 @dataclass
@@ -39,35 +31,27 @@ class SuppressionPosterior:
     `i(s) = Σ weight · gauss(s; c, w)` is the inhibition field; the substrate samples `q ∝ exp(−i)` by Langevin in
     `core/diffusion_dynamics.denoising_step`. A cold bank is empty — the posterior is uniform max-entropy.
 
-    Fields: kernel_centres (K,) · kernel_weights (K,) · kernel_width (σ of every kernel) · axis_name ·
-    _evidence_count (absorbed observations) · _prior_centre / _prior_width (the axis prior, never planted as a
-    kernel). Born only through `from_prior` (cold) or `from_dict` (a bundle).
+    Fields: kernel_centres (K,) · kernel_weights (K,) · kernel_width (σ of every kernel, from the axis prior) ·
+    axis_name. Born only through `from_prior` (cold) or `from_dict` (a bundle).
     """
     kernel_centres: np.ndarray
     kernel_weights: np.ndarray
     kernel_width: float
     axis_name: str
-    _evidence_count: int
-    _prior_centre: float
-    _prior_width: float
 
     # ── Cold-start ──────────────────────────────────────────────────────
 
     @classmethod
     def from_prior(cls, axis_name: str) -> "SuppressionPosterior":
-        """Cold posterior: an empty bank; the axis prior (`get_axis_prior`) fills only `_prior_centre`/`_prior_width`.
-        Width = √(prior variance), clamped to [0.05, 0.5]."""
+        """Cold posterior: an empty bank; the axis prior (`get_axis_prior`) sets only the kernel width —
+        √(prior variance), clamped to [0.05, 0.5]."""
         from core.posteriors import get_axis_prior
-        prior_mean, prior_var = get_axis_prior(axis_name)
-        width = max(0.05, min(0.5, math.sqrt(max(prior_var, 1e-6))))
+        _prior_mean, prior_var = get_axis_prior(axis_name)
         return cls(
             kernel_centres=np.array([], dtype=float),
             kernel_weights=np.array([], dtype=float),
-            kernel_width=width,
+            kernel_width=max(0.05, min(0.5, math.sqrt(max(prior_var, 1e-6)))),
             axis_name=axis_name,
-            _evidence_count=0,
-            _prior_centre=float(prior_mean),
-            _prior_width=width,
         )
 
     # ── Core operations ────────────────────────────────────────────────
@@ -104,14 +88,10 @@ class SuppressionPosterior:
         return -float(np.dot(self.kernel_weights, gaussians * diffs / (w * w)))
 
     def absorb(self, observation: float) -> None:
-        """Absorb one direct observation into the kernel bank — a lived outcome
-        absorbs the chem position that led to it. Bumps `_evidence_count`."""
-        self._absorb_observation(float(observation))
-        self._evidence_count += 1
-
-    def _absorb_observation(self, obs: float) -> None:
-        """Strengthen the nearest kernel within merge distance (Δw = (1 − w)·α, its centre pulled toward `obs` by Δw)
+        """Absorb one direct observation into the kernel bank — a lived outcome absorbs the chem position that led to
+        it: strengthen the nearest kernel within merge distance (Δw = (1 − w)·α, its centre pulled toward `obs` by Δw)
         or add a fresh kernel at `obs` with weight α."""
+        obs = float(observation)
         merge_distance = _MERGE_K * self.kernel_width
         if self.kernel_centres.size > 0:
             distances = np.abs(self.kernel_centres - obs)
@@ -127,12 +107,8 @@ class SuppressionPosterior:
                     ) / w_new
                 self.kernel_weights[nearest_idx] = w_new
                 return
-        self.kernel_centres = np.append(
-            self.kernel_centres, float(obs),
-        )
-        self.kernel_weights = np.append(
-            self.kernel_weights, _SATURATION_ALPHA,
-        )
+        self.kernel_centres = np.append(self.kernel_centres, obs)
+        self.kernel_weights = np.append(self.kernel_weights, _SATURATION_ALPHA)
 
     def decay_toward_prior(self, rate: float = KERNEL_DECAY_PER_TICK) -> None:
         """Fade every weight by `rate` per tick toward the empty, max-entropy bank; kernels below 1e-3 are pruned."""
@@ -144,13 +120,6 @@ class SuppressionPosterior:
             self.kernel_centres = self.kernel_centres[keep_mask]
             self.kernel_weights = self.kernel_weights[keep_mask]
 
-    # ── Derived statistics (read by projections) ───────────────────────
-
-    @property
-    def kernel_count(self) -> int:
-        """Number of kernels in the bank."""
-        return int(self.kernel_centres.size)
-
     # ── Persistence ────────────────────────────────────────────────────
 
     def to_dict(self) -> dict:
@@ -159,9 +128,6 @@ class SuppressionPosterior:
             "kernel_weights": [float(w) for w in self.kernel_weights],
             "kernel_width": float(self.kernel_width),
             "axis_name": self.axis_name,
-            "evidence_count": int(self._evidence_count),
-            "_prior_centre": float(self._prior_centre),
-            "_prior_width": float(self._prior_width),
         }
 
     @classmethod
@@ -171,7 +137,4 @@ class SuppressionPosterior:
             kernel_weights=np.array(d["kernel_weights"], dtype=float),
             kernel_width=float(d["kernel_width"]),
             axis_name=str(d["axis_name"]),
-            _evidence_count=int(d["evidence_count"]),
-            _prior_centre=float(d["_prior_centre"]),
-            _prior_width=float(d["_prior_width"]),
         )

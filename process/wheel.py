@@ -1,17 +1,9 @@
-"""Тело за рулём, один орган: прожитое кадра (агентность · удар) ⊕ команда (путь впереди · взгляд ·
-блуждание). Держит своё: ожидающий исхода акт и состояние блуждания.
+"""Тело за рулём, один орган: прожитое кадра (удар · нагрузка) ⊕ команда (путь впереди · взгляд ·
+блуждание). Держит своё: состояние блуждания.
 """
 from __future__ import annotations
 
 from utils.swallow import swallowed
-
-
-class _MotorAct:
-    """Один акт руля: когда, какая команда, чем окупился (проставляется задним числом)."""
-    __slots__ = ("ts", "command", "outcome_rpe")
-
-    def __init__(self, ts: float, command: list):
-        self.ts, self.command, self.outcome_rpe = float(ts), list(command), None
 
 
 class Wheel:
@@ -21,51 +13,14 @@ class Wheel:
         self.rt = rt
         self._pursuit_why = ""             # чем правил руль на этом тике или почему нечем — прибор судьи, не орган
         self._pursuit_geo = None           # (d, β°, κ, v, v_max) выбранной точки пути — прибор судьи, не орган
-        self._pending_motor_entry = None
         self._motor_steer: float = 0.0
         self._motor_throttle: float = 0.3
 
     def live_frame(self, crashed: bool, crash_speed: float, depth_law, dt, parvo: bool) -> None:
-        """ЧЕМ ЭТОТ КАДР БЫЛ ПРОЖИТ ТЕЛОМ ЗА РУЛЁМ: исход прошлого акта (агентность), удар (боль), нагрузка и пол
-        (вестибуляр), пара «руль → поворот» мозжечку. Всё это — тонкая частота: параллельный парво-тик ни закрывает, ни
-        открывает акта."""
-        # Agency backfill: the previous tick's act gets its lived outcome stamped now and goes to felt agency.
-        prev_motor = self._pending_motor_entry
-        if prev_motor is not None and not parvo:    # the act↔outcome loop lives on the thin cadence
-            # The outcome comes from the goal — cover road without crashing: surviving fast out-rewards surviving
-            # slow, and a crash costs more the faster it was.
-            prev_thr = float(prev_motor.command[1]) if len(prev_motor.command) > 1 else 0.0
-            if crashed:
-                prev_motor.outcome_rpe = -(0.65 + 0.5 * float(crash_speed))   # faster crash → worse lesson
-            else:
-                # Исход акта = продвинулся ли я по своему пути ⊕ ответил ли мир на команду: безразмерные прожитые
-                # величины на одной шкале, без гейтов.
-                # ① ответ мира читает тело, не зум зрения (тот отвечает хуже и с обратным знаком): команда педали —
-                #   ускорение, её следствие — продольная перегрузка в шкале покоя вестибуляра `vest_lon`. Согласие —
-                #   произведение: просил и получил → плюс, не получил → минус, нет команды → ноль (не-акт не провал).
-                # ② продвижение — темп.
-                _vs0 = self.rt._video_stream
-                # темп — доля проектной скорости (`Body.pace`); 0.0 без потока значит «глаза нет», а не «стою»
-                _pace = float(min(1.2, max(0.0, float(_vs0.body.pace) if _vs0 is not None else 0.0)))
-                # продольное — из закона источника; источник без тела и грань без прожитой шкалы (`vest_lon`) не
-                #   отвечают — ноль, а не деление на выдуманную шкалу
-                _scales = self.rt.vestibular._disc_scales
-                _answered = 0.0
-                if depth_law and "g_lon" in depth_law and "vest_lon" in _scales:
-                    _answered = float(min(1.0, max(-1.0, float(depth_law["g_lon"]) / max(float(_scales["vest_lon"]), 1e-6))))
-                # ответ руля — от мозжечка (невязка «ждал поворот — прожил» на лаге, к прожитой ширине): тот же вход
-                #   агентности, что ответ педали; пока не прожито — руль не судится
-                _turned = self.rt._cerebellum.turn_answered() if self.rt._cerebellum is not None else None
-                prev_motor.outcome_rpe = 0.15 * (
-                    _pace + prev_thr * _answered
-                    + (0.0 if _turned is None else abs(float(prev_motor.command[0])) * float(_turned)))
-            # Steering is an act: its outcome feeds felt agency like a verbal reply does, so driving is felt,
-            # never told to the prompt.
-            self.rt.loop._pending_felt_agency = float(prev_motor.outcome_rpe)
-            self._pending_motor_entry = None
+        """ЧЕМ ЭТОТ КАДР БЫЛ ПРОЖИТ ТЕЛОМ ЗА РУЛЁМ: удар (боль), нагрузка и пол (вестибуляр), пара «руль → поворот»
+        мозжечку. Нагрузка и пара — тонкая частота: параллельный парво-тик их не повторяет."""
         if crashed:                          # a crash is pain, not hunger (startle, like looming)
             try:
-                # energy is not drained here: that pinned it at zero while learning went on without it
                 self.rt._appraise_and_apply(min(1.0, 0.6 + float(crash_speed)))   # harder hit → bigger startle
             except Exception:
                 swallowed()
@@ -182,8 +137,8 @@ class Wheel:
 
     def _motor_emit(self, trace, dt) -> None:
         """Команда руля в след (`trace["motor"]`): знакомый путь впереди (`_pursuit`), без него — за взглядом, который
-        тянет ожидание места (`_follow_gaze`), без него — блуждание Орнштейна-Уленбека (разведка): энергия правит его
-        размахом, педаль и тут не выше свободной дальности. Команда ждёт исхода (`_pending_motor_entry` → felt agency)."""
+        тянет ожидание места (`_follow_gaze`), без него — блуждание Орнштейна-Уленбека (разведка); педаль и тут не выше
+        свободной дальности."""
         import numpy as _np
         vs = self.rt._video_stream
         act = self._pursuit(vs.body if vs is not None else None)
@@ -193,9 +148,8 @@ class Wheel:
             steer, throttle = act
             self._motor_steer, self._motor_throttle = steer, throttle     # блуждание продолжится с места, где руль отпустили
         else:
-            energy = float(self.rt.substrate.energy)
             _rel = float(_np.clip(float(dt) / 0.18, 0.25, 8.0))
-            amp = 0.45 * max(0.3, energy)                   # throttle wander amplitude — the only thing energy governs
+            amp = 0.45                                      # размах блуждания педали
             _a, _b = 0.40 ** _rel, 0.85 ** _rel
             self._motor_steer = self._motor_steer * _a + _np.random.normal(0.0, 0.024 * _np.sqrt(_rel))
             self._motor_throttle = self._motor_throttle * _b + _np.random.normal(0.0, amp * _np.sqrt(_rel))
@@ -205,4 +159,3 @@ class Wheel:
                 throttle = min(throttle, self._pedal(0.0)[0])       # и разведка не едет в стоящее впереди
         trace["motor"] = {"steer": round(steer, 3), "throttle": round(throttle, 3), "pursuit": act is not None,
                           "why": self._pursuit_why, "geo": self._pursuit_geo if self._pursuit_why in ("ok", "gaze") else None}
-        self._pending_motor_entry = _MotorAct(self.rt.loop.ts, [steer, throttle])

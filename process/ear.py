@@ -81,8 +81,7 @@ class Ear:
                 if ar > 0.0:
                     from core.appraisal import arouse
                     with rt._core:                   # химию пишет и миг мысли
-                        _ne, ach = arouse(rt.loop.state.chem, ar)
-                        rt.loop._pending_felt_thaw = float(ach)
+                        arouse(rt.loop.state.chem, ar)
             except Exception:
                 swallowed()
         return {"stored_memory": stored, "is_self": bool(is_self)}
@@ -211,8 +210,7 @@ class Ear:
 
     def _hear_voice(self, wf) -> None:
         """Whose voice: the profile it belongs to accumulates its LTAS and reads proximity against its lived
-        width — свой warms the mood, чужой raises NE. Voiced speech only; silent on failure (the tick chain must
-        not break)."""
+        width — a stranger raises NE. Voiced speech only; silent on failure (the tick chain must not break)."""
         import numpy as _np
         rt = self.rt
         try:
@@ -239,22 +237,17 @@ class Ear:
                 return                              # first voice — nothing to recognise yet
             p = profs[idx]
             prox = voice_proximity(p["voice_sig"], feat)   # read before write
-            # свой — в прожитой ширине близости этого человека к своему портрету; чужой — из ряда вон ниже её;
-            # пока ширины нет (мало говорений), ни то ни другое
+            # чужой — из ряда вон ниже прожитой ширины близости этого человека к своему портрету; пока ширины нет (мало
+            # говорений), чужого нет
             lv = p["prox"]
             stranger = bool(lv.lived and lv.out_of_ordinary(prox))
-            familiar = bool(lv.lived and not stranger)
             lv.add(prox)
             sig, n = update_signature(p["voice_sig"], p["voice_n"], feat)
             p["voice_sig"], p["voice_n"] = sig, n
-            # свой → warmth; чужой → mild NE arousal (unease)
-            if familiar:
-                rt.loop._pending_felt_valence = float(
-                    rt.loop._pending_felt_valence or 0.0) + 0.12 * prox
-            elif stranger:
+            if stranger:                       # чужой — лёгкое возбуждение NE (настороженность), без гейта учёбы
                 from core.appraisal import arousal_offsets
                 from core.state_vector import nudge
-                nudge(rt.loop.state.chem, 2, arousal_offsets(0.3)[0])     # чужой — только NE, без гейта учёбы
+                nudge(rt.loop.state.chem, 2, arousal_offsets(0.3)[0])
             self._active_profile = idx
         except Exception:
             swallowed()

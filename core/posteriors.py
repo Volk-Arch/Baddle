@@ -29,8 +29,7 @@ def get_axis_prior(axis_name: str) -> tuple[float, float]:
 
 def make_default_posteriors() -> dict:
     """The posterior bank — one empty `SuppressionPosterior` per chem axis, cold-started from the prior.
-    Read by the SDE (`denoising_step`) and `q_factor`; a surprise out of the ordinary absorbs into it.
-    Aux axes have no bank — they relax toward the felt-sense."""
+    Read by the SDE (`denoising_step`); a surprise out of the ordinary absorbs into it. The valence has no bank."""
     from .state_vector import CHEM_AXES
     from .suppression_posterior import SuppressionPosterior
     return {name: SuppressionPosterior.from_prior(name) for name in CHEM_AXES}

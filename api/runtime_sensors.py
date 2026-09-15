@@ -199,15 +199,14 @@ class SensorsMixin:
         if _wf is not None and _wf is not self._world_appraised:
             self._world_appraised = _wf
             surprise = float(((feat or {}).get("world") or {}).get("surprise") or 0.0)
-            self._appraise_and_apply(surprise, source="зрение")
+            self._appraise_and_apply(surprise)
             # …и заряд момента делает кадр памятным сверх события мира (`_world_step`): всплеск валентности над
             # своей нормой
-            felt = self._felt_context()
             from core.primitives import Lived
             c_hist = self._seen_charge_hist
             if c_hist is None:
                 c_hist = self._seen_charge_hist = Lived(120, 30, 2.0, robust=False)   # заряд момента: среднее ⊕ 2σ своей истории
-            val = abs(float(felt.get("valence") or 0.0))
+            val = abs(float(self.loop.state.valence))
             c_bar = max(0.15, c_hist.width()) if c_hist.lived else 0.15
             c_hist.add(val)
             if val > c_bar:
@@ -402,50 +401,31 @@ class SensorsMixin:
 
     # ── Appraisal of input ──
 
-    def _appraise_and_apply(
-        self, surprise: float, novelty: float = 0.0, novelty_optimum: float = 1.0, source: str = "input",
-    ) -> dict:
+    def _appraise_and_apply(self, surprise: float, novelty: float = 0.0, novelty_optimum: float = 1.0) -> dict:
         """Directional appraisal of an input, applied to chem under the core lock; `surprise` is clamped to [0, 1].
 
         Arousal: surprise → NE + ACh (Yu-Dayan). Information gain: novelty weighted by reducible uncertainty (Wundt
-        curve, peak at `novelty_optimum`) → DA; noise and the alien don't pay. Valence: own ΔF across the arousal
-        shove (Friston) + Yerkes-Dodson — the organism's own reaction to being moved, not an evaluation of the user.
-        Returns the components. See core/appraisal.py."""
-        with self._core:                           # химию, постериоры и голубое пятно пишет и миг мысли
-            return self._appraise(surprise, novelty, novelty_optimum, source)
+        curve, peak at `novelty_optimum`) → DA; noise and the alien don't pay. Returns the components. See
+        core/appraisal.py."""
+        with self._core:                           # химию и постериоры пишет и миг мысли
+            return self._appraise(surprise, novelty, novelty_optimum)
 
-    def _appraise(self, surprise: float, novelty: float, novelty_optimum: float, source: str) -> dict:
-        from core.diffusion_dynamics import total_inhibition
-        from core.appraisal import AROUSAL_NE, NOVELTY_DA, appraise_valence, arouse, information_gain
+    def _appraise(self, surprise: float, novelty: float, novelty_optimum: float) -> dict:
+        from core.appraisal import AROUSAL_NE, NOVELTY_DA, arouse, information_gain
         from core.state_vector import CHEM_AXES, nudge
         st = self.loop.state
         post = self.substrate.posteriors
         s = max(0.0, min(1.0, float(surprise)))
-        # из ряда вон над прожитой неожиданностью входов (одна ось для речи, кадра и звука): фазический залп голубого
-        # пятна и впитывание постериорами химии промаха — единственный учитель банков ядер. Тоническое возбуждение
-        # ниже — на всякий вход, в меру удивления
+        # из ряда вон над прожитой неожиданностью входов (одна ось для речи, кадра и звука): фазический залп NE и
+        # впитывание постериорами химии промаха — единственный учитель банков ядер. Тоническое возбуждение ниже — на
+        # всякий вход, в меру удивления
         if self._surprise_lived.out_of_ordinary(s):
-            self.substrate.locus_coeruleus.trigger(st.chem, s, gain=AROUSAL_NE, source=source, ts=self.loop.ts)
+            nudge(st.chem, 2, AROUSAL_NE * s)
             for i, axis in enumerate(CHEM_AXES):
                 post[axis].absorb(float(st.chem[i]))
         self._surprise_lived.add(s)
-        f0 = total_inhibition(st, post)
-        ne, ach = arouse(st.chem, s)              # CHEM_AXES = (gain[DA]=0, hyst, aperture[NE]=2, plasticity[ACh]=3, damping)
-        f1 = total_inhibition(st, post)
-        valence = appraise_valence(s, f1 - f0)
-        # valence is evidence for the slow felt-sense, not an aux bump (aux relaxes toward the felt-sense);
-        # main_loop.tick consumes it
-        self.loop._pending_felt_valence = float(valence)
-        # plasticity gate (three-factor: trace = discomfort × surprise): a tonic load alone leaves no trace; a load
-        # bound to a surprising outcome deepens the felt evidence by surprise × the loudest grain
-        _disc = self.loop._disc_sources
-        if _disc and s > 1e-3:
-            self.loop._pending_felt_valence = float(self.loop._pending_felt_valence or 0.0) - s * max(_disc.values())
-        # ACh thaw: the phasic ACh bump also lifts the felt-sense decay for one tick (a surprise reopens the slow
-        # feeling). Handed over here, at the source: once diffused, the bump can't be told from chem noise.
-        self.loop._pending_felt_thaw = float(ach)
-        # DA ← information gain, not raw novelty; applied after the ΔF measurement so valence stays the reaction
-        # to arousal
+        ne, _ach = arouse(st.chem, s)
+        # DA ← information gain, not raw novelty
         gain = information_gain(novelty, novelty_optimum)
         da = NOVELTY_DA * gain
         nudge(st.chem, 0, da)
@@ -454,8 +434,6 @@ class SensorsMixin:
             "novelty": round(float(novelty), 4),
             "info_gain": round(float(gain), 4),
             "da_novelty": round(float(da), 4),
-            "delta_f": round(float(f1 - f0), 4),
-            "valence": round(float(valence), 4),
         }
 
     # ── ФАСАДЫ ОРГАНОВ ───────────────────────────────────────────────────────────────────────

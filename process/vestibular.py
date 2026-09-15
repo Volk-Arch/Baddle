@@ -25,7 +25,7 @@ class Vestibular:
 
     def _feel(self, source: str, raw: float) -> None:
         """One grain's raw load → its excess over the grain's slow rest-scale ∈ [0, 1], in `loop._disc_sources`.
-        main_loop takes the max across grains and lowers the felt tone aux[0] by it while the load lasts."""
+        main_loop takes the max across grains and lowers the valence by it while the load lasts."""
         raw = float(raw)
         scales = self._disc_scales
         scale = scales.get(source)
@@ -49,8 +49,7 @@ class Vestibular:
 
         The body needs its own channel: the state's valence carries the echo of the incoming message, and an organ
         with no channel gets filled by language with invented sensation. No magnitude words — the excess is already
-        relative to each grain's rest-scale. Breath is not a grain: `bio_rhythm` is a projection of NE and GABA and
-        would re-label arousal as bodily load."""
+        relative to each grain's rest-scale."""
         srcs = self.rt.loop._disc_sources or {}
         hot = sorted(((float(v), k) for k, v in srcs.items() if float(v) > 0.0), reverse=True)
         if hot:

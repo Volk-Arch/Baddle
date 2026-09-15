@@ -106,10 +106,7 @@ def main():
             if c.startswith("-"):
                 surfaced.append(f"причинно — {c.lstrip('- ').strip()}")
         blocks_in = [name for name, mk in BLOCK_MARKERS.items() if mk in sp]
-        aux = [float(v) for v in rt.loop.state.aux]            # ощущаемое сейчас: valence · agency · burnout
-        felt = ""
-        if len(aux) >= 3:
-            felt = f"valence {aux[0]:+.2f}, agency {aux[1]:+.2f}, burnout {aux[2]:+.2f}"
+        felt = f"valence {float(rt.loop.state.valence):+.2f}"            # ощущаемое сейчас
         if surfaced:
             emit()
             emit("> " + "  \n> ".join(surfaced))

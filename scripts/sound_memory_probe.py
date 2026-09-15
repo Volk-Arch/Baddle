@@ -13,9 +13,6 @@ Honest scope (measured here): cochlear memory discriminates TIMBRE / spectral
 fingerprint (whistle vs hum vs noise), not phonemes — whole-signal cochlear
 averaging makes all speech look alike. That is the «how it sounded» pathway,
 distinct from the semantic «what word» (64-d) path.
-
-⊗ 09-15: Q10 «фонемный реплей коры» здесь судился третьим разделом — консолидация звука ночью
-шла через слот коры; кора снесена, и вместе с ней `wave_replay.replay_phonemic`.
 """
 from __future__ import annotations
 
@@ -61,7 +58,7 @@ def main() -> None:
     print(f"   audio snaps stored: {len(audio_snaps)}  "
           f"{_ok(len(audio_snaps) == 4)}  (4 distinct — no false circular merge)")
     has_complex = all((s.context or {}).get("cochlear_complex") for s in audio_snaps)
-    has_felt = all("state_phases" in (s.context or {}) for s in audio_snaps)
+    has_felt = all("valence" in (s.context or {}) for s in audio_snaps)
     print(f"   each carries cochlear_complex:  {_ok(has_complex)}")
     print(f"   each carries felt binding:      {_ok(has_felt)}")
 
@@ -146,31 +143,6 @@ def main() -> None:
     print(f"   matched memory reinforced: weight {w_before}→{w_after}  "
           f"{_ok(w_after > w_before)}")
 
-    print("\n=== 8. conditioning — a recognised sound re-awakens its felt valence ===")
-    # Use timbrally-distinct broadband sounds (a low hum + noise — proven distinct
-    # in §1). Pure mid/high tones are NOT robustly distinct under the coarse 21-band
-    # timbral metric (300–7000 Hz all ≈1.0), so recall/conditioning is for «how it
-    # sounded» textures, not pitch — see the module docstring.
-    rtc = Runtime(auto_load=False)
-    specials = {
-        "pleasant": (sounds["hum150"], 0.8),       # heard while feeling good
-        "unpleasant": (sounds["rain_noise"], -0.7),  # heard while feeling bad
-    }
-    for name, (wav, v) in specials.items():
-        rtc.substrate.felt[0] = v
-        rtc.feed_audio(wav, store_memory=True)
-    n_sp = sum(1 for s in rtc.substrate.phase_memory._snapshots
-               if (s.context or {}).get("source") == "audio")
-    print(f"   2 distinct sounds stored (no collision): {n_sp}  {_ok(n_sp == 2)}")
-    rtc.substrate.felt[0] = 0.0            # back to neutral
-    for name, (wav, v) in specials.items():
-        rtc.loop._pending_felt_valence = None
-        rtc.feed_audio(wav, store_memory=True)   # recognised → conditions
-        cond = rtc.loop._pending_felt_valence
-        sign_ok = cond is not None and cond != 0.0 and (cond > 0) == (v > 0)
-        print(f"   re-hear {name:10} (stored v={v:+.1f}) → conditioned "
-              f"valence={cond:+.3f}  {_ok(sign_ok)}")
-
     print("\n=== 9. temporal — a sound and its time-reverse are kept distinct ===")
     # Two sounds with the SAME average spectrum but reversed time-order: whole-
     # signal proximity = 1.0 (would merge them as a duplicate); the per-frame
@@ -195,7 +167,7 @@ def main() -> None:
     # The memory timeline keys on context['text']; a heard sound now carries a
     # felt-toned label, so sounds surface as memories instead of an internal trace.
     rtu = Runtime(auto_load=False)
-    rtu.substrate.felt[0] = 0.6
+    rtu.loop.state.valence = 0.6
     rtu.feed_audio(np.sin(2 * np.pi * 2500 * t), store_memory=True)
     ep = next((s for s in rtu.substrate.phase_memory._snapshots
                if (s.context or {}).get("source") == "audio"), None)

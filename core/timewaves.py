@@ -1,7 +1,7 @@
-"""TimeWaves — circadian / ultradian / infradian rhythms as three phases.
+"""TimeWaves — the body's day as a phase: the circadian rhythm (24 h is a biological constant, not tuning).
 
-Periods (24 h, 90 min, a week) are biological constants, not tuning. `sync_to_now=True` sets the phases from the
-wall clock, so the circadian phase matches the real hour.
+It runs on world time (`MainLoop.tick` steps it each moment). With `sync_to_now` it sets itself from the wall clock at
+birth and on waking from a bundle, so the phase matches the real hour; time between sessions is not lived.
 """
 
 from __future__ import annotations
@@ -12,32 +12,17 @@ import numpy as np
 
 
 class TimeWaves:
-    PERIODS_SEC = {
-        "circadian": 24 * 3600,
-        "ultradian": 90 * 60,
-        "infradian": 7 * 24 * 3600,
-    }
+    PERIODS_SEC = {"circadian": 24 * 3600}
 
     def __init__(self, sync_to_now: bool = True):
         self.sync_to_now = sync_to_now
-        if sync_to_now:
-            self.t_seconds = self._wall_clock_secs_week()
-        else:
-            self.t_seconds = 0.0
+        self.t_seconds = self._wall_clock_secs() if sync_to_now else 0.0
 
     @staticmethod
-    def _wall_clock_secs_week() -> float:
-        """Current wall-clock time as week-relative offset (Monday 0:00 = 0)."""
-        import datetime as _dt
+    def _wall_clock_secs() -> float:
+        """The wall clock's time of day, s (midnight = 0)."""
         now = _dt.datetime.now()
-        secs_today = (now.hour * 3600 + now.minute * 60 + now.second
-                      + now.microsecond / 1e6)   # sub-second → continuous time
-        return float(now.weekday() * 86400 + secs_today)
-
-    def resync_to_wall_clock(self) -> None:
-        """Re-sync `t_seconds` to the wall clock when sync_to_now: idle time between sessions is not ticked."""
-        if self.sync_to_now:
-            self.t_seconds = self._wall_clock_secs_week()
+        return float(now.hour * 3600 + now.minute * 60 + now.second + now.microsecond / 1e6)
 
     def step(self, dt_seconds: float) -> None:
         self.t_seconds += dt_seconds
@@ -52,7 +37,7 @@ class TimeWaves:
         ])
 
     def phases(self) -> np.ndarray:
-        """Returns 3 channel phases [circadian, ultradian, infradian]."""
+        """The body's phases now: [circadian]."""
         return self.phases_at(self.t_seconds)
 
     def to_dict(self) -> dict:
@@ -63,8 +48,8 @@ class TimeWaves:
 
     @classmethod
     def from_dict(cls, d: dict) -> "TimeWaves":
+        """Waking from a bundle: with `sync_to_now` the clock comes back at the real hour (the gap is not lived)."""
         instance = cls.__new__(cls)
         instance.sync_to_now = bool(d["sync_to_now"])
-        instance.t_seconds = float(d["t_seconds"])
-        instance.resync_to_wall_clock()  # no-op если sync_to_now=False
+        instance.t_seconds = instance._wall_clock_secs() if instance.sync_to_now else float(d["t_seconds"])
         return instance

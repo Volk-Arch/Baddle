@@ -33,13 +33,12 @@ class Episodes:
         ph_place = place_floor._place_phases(view)  # портрет и проекция — только когда есть что класть
         if ph_place is None:
             return
-        felt = self.rt._felt_context()       # the «состояние» third — the moment it was lived in
         for f in fixations:
             env = (f.get("features") or {}).get("envelope")
             if env is None:
                 continue
             ph_obj = _np.asarray(place_floor._place_proj().project(env), dtype=float)
-            ctx = {"source": "episode", "view": view, **felt}
+            ctx = {"source": "episode", "view": view}
             ep = _np.concatenate([ph_place, ph_obj])
             self._episode_shape = ep.shape      # so the read side can find episodes without a full scan
             self.rt.substrate.phase_memory.add(

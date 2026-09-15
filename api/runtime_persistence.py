@@ -35,8 +35,7 @@ class PersistenceMixin:
                 "things": (self._things.to_dict() if self._things is not None else None),
                 "scene_map": self._scene_map_to_dict(),
                 "cerebellum": (self._cerebellum.to_dict() if self._cerebellum is not None else None),   # чем тело отвечает на свой акт
-                "loop": {"ts": float(self.loop.ts), "tick_count": int(self.loop.tick_count),
-                         "mass_waking": float(self._mass_waking)},        # давление сна считается от неё
+                "loop": {"ts": float(self.loop.ts), "mass_waking": float(self._mass_waking)},   # давление сна — от неё
             }
 
     def save(self, path: str | Path | None = None) -> dict[str, Any]:
@@ -87,7 +86,6 @@ class PersistenceMixin:
             from process.cerebellum import Cerebellum
             self._cerebellum = Cerebellum.from_dict(_cb)
         self.loop.ts = float(loop_data["ts"])
-        self.loop.tick_count = int(loop_data["tick_count"])
         self._mass_waking = float(loop_data["mass_waking"])
         self.data_path = source
         self._last_load_ts = _time.time()

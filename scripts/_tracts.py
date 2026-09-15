@@ -169,7 +169,7 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
         elif tract == "night":
             from process.rem_cycle import run_rem_cycle
             for i in range(steps):
-                run_rem_cycle(rt.substrate, rt.loop.state, runtime=rt)
+                run_rem_cycle(rt.substrate, runtime=rt)
                 _tick(i)
         elif tract == "idle":
             # ⊙⊙ У ТИКА ПОКРЫТИЕ ЖИВЁТ СОДЕРЖАНИЕМ, а не числом шагов: драйвам нужно, НАД ЧЕМ

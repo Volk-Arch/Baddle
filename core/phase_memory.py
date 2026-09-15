@@ -21,10 +21,6 @@ _ADAPTIVE_MIN_SAMPLES: int = 10
 _FELT_MIN_MARKS: int = 12               # baseline needs this many before felt-time means anything
 _FELT_RECENT_WINDOW_TS: float = 900.0   # «recent» stretch in substrate ts
 
-# Encoding granularity follows ACh (Hasselmo's encoding↔retrieval gate): the merge bar sets how densely distinct
-# marks are laid — high ACh raises it (more marks), low ACh lowers it (sparser). ACh baseline 0.5.
-_ENCODE_ACH_GAIN: float = 0.15
-
 @dataclass
 class PhaseSnapshot:
     """One stored phase pattern + temporal + contextual metadata."""
@@ -110,11 +106,11 @@ def _circular_weighted_mean(
 
 
 class PhaseMemory:
-    """Snapshot store: superposition on add, circular-similarity retrieval.
+    """Snapshot store: superposition on add, read by circular similarity.
 
     A pattern at sim ≥ the merge bar merges into the best snapshot of the same shape and the same `context.text`
     (both empty counts as the same): phases blend by circular weighted mean, weight += 1, ts refreshed; otherwise
-    it is appended. Weight is what a snapshot lives on — merges and recalls add to it, the night takes it down.
+    it is appended. Weight is what a snapshot lives on — merges add to it, the night takes it down.
     """
 
     def __init__(
@@ -158,9 +154,8 @@ class PhaseMemory:
         ts: float,
         context: dict[str, Any] | None = None,
         merge: bool = True,
-        ach: float | None = None,
     ) -> None:
-        """Merge into a similar snapshot or append a new one (see the class); `ach` shifts the merge bar.
+        """Merge into a similar snapshot or append a new one (see the class).
 
         `merge=False` always appends — the audio path: circular similarity on cochlear phases is shift-invariant
         and amplitude-blind and would fold two different sounds into one."""
@@ -181,12 +176,7 @@ class PhaseMemory:
                 j = int(np.argmax(sims))
                 best_snap, best_sim = elig[j], float(sims[j])
 
-            # ACh shifts the merge bar (`_ENCODE_ACH_GAIN`), held within [0.70, 0.97]
-            thr = self.merge_threshold
-            if ach is not None:
-                thr = min(0.97, max(0.70,
-                          self.merge_threshold + (float(ach) - 0.5) * _ENCODE_ACH_GAIN))
-            if best_snap is not None and best_sim >= thr:
+            if best_snap is not None and best_sim >= self.merge_threshold:
                 old = best_snap
                 old.phases = _circular_weighted_mean(
                     old.phases, phases, old.weight, 1.0,
@@ -207,52 +197,9 @@ class PhaseMemory:
 
     @staticmethod
     def _similarities(q: np.ndarray, snaps: list) -> np.ndarray:
-        """`circular_similarity(q, p)` для каждого снимка одной формы — одним матричным проходом (наблюдатель
-        спрашивает гиппокамп на каждом миге)."""
+        """`circular_similarity(q, p)` для каждого снимка одной формы — одним матричным проходом."""
         P = np.stack([np.asarray(s.phases, dtype=float).ravel() for s in snaps])
         return np.abs(np.exp(-1j * P) @ np.exp(1j * np.asarray(q, dtype=float).ravel())) / float(P.shape[1])
-
-    def retrieve(
-        self,
-        query_phases: np.ndarray,
-        top_k: int = 5,
-        min_similarity: float = 0.7,
-        min_age_seconds: float | None = None,
-        now: float | None = None,
-        replay_boost: float = 0.1,
-    ) -> list[tuple[float, PhaseSnapshot]]:
-        """Circular-similarity retrieval → up to `top_k` (sim, snap), by descending sim.
-
-        The cutoff is `max(min_similarity, mean + 2σ over the candidates)`. `min_age_seconds` with `now` skips
-        snapshots newer than that. `replay_boost` is added to each returned snapshot's weight (Hebbian replay);
-        0 disables it.
-        """
-        if not self._snapshots:
-            return []
-        q = np.asarray(query_phases, dtype=float)
-        if q.size == 0:
-            return []
-
-        # score every shape-matching candidate first — the adaptive bar needs the whole distribution
-        group = self._shape_group(q.shape)
-        if min_age_seconds is not None and now is not None:
-            group = [s for s in group if now - s.ts >= min_age_seconds]
-        if not group:
-            return []
-        sims = self._similarities(q, group)
-
-        effective_min = adaptive_resonance_threshold(sims, hard_floor=float(min_similarity))
-
-        hits = [(float(s), snap) for s, snap in zip(sims, group) if s >= effective_min]
-        hits.sort(key=lambda x: x[0], reverse=True)
-        hits = hits[:top_k]
-
-        # Hebbian replay: a recall strengthens what it recalled, so what is used survives the night
-        if replay_boost > 0.0:
-            for _, snap in hits:
-                snap.weight += float(replay_boost)
-
-        return hits
 
     def rem_downscale(self, factor: float = 0.7, floor: float = 0.6) -> int:
         """Night downscale (Tononi SHY) by the house's one night law, `core.primitives.downscaled` (deeper decays

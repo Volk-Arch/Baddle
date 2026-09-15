@@ -107,34 +107,18 @@ class SoundMemory:
             return True
 
     def _recognise(self, snap, sim: float) -> None:
-        """Surface «familiar» and re-awaken the remembered felt valence (Pavlovian): a sound from a good moment lifts
-        the mood when heard again, one from a bad moment colours it; scaled by recognition strength."""
+        """Surface «familiar»: the event carries how the sound was felt when it was laid."""
         ctx = snap.context or {}
         self.rt._emit_event("heard_familiar_sound", {
             "similarity": round(sim, 3),
             "past_valence": ctx.get("valence"),
             "past_ts": float(snap.ts),
         })
-        past_v = ctx.get("valence")
-        if past_v is not None:
-            self.rt.loop._pending_felt_valence = (
-                float(self.rt.loop._pending_felt_valence or 0.0) + float(past_v) * sim)
 
     def _store(self, sig) -> None:
         """A hippocampal episode — the cochlear trace bound to how it felt."""
         rt = self.rt
-        try:
-            chem = [float(x) for x in rt.loop.state.chem]
-        except Exception:
-            chem = None
-        try:
-            valence = float(rt.substrate.valence)
-        except Exception:
-            valence = None
-        try:
-            state_phases = [float(p) for p in rt._state_phase_signature()]
-        except Exception:
-            state_phases = None
+        valence = float(rt.loop.state.valence)
         io = _sig_io(sig)
         rt.substrate.phase_memory.add(
             np.asarray(io["cochlear_phases"], dtype=float),
@@ -143,7 +127,7 @@ class SoundMemory:
                 "source": "audio", "kind": "heard",
                 # human label: the memory timeline keys on `text`, so the sound shows there, coloured by how it felt
                 "text": _heard_label(valence),
-                "chem": chem, "valence": valence, "state_phases": state_phases,
+                "valence": valence,
                 **io,
             },
         )

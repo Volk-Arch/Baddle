@@ -598,16 +598,6 @@ class BeliefCore(Belief):
         phases, amp = self.superpose(keys)
         return phases, amp, self.decode(phases, bar=0.0)
 
-    def coherence(self) -> float:
-        """Собранность держимого — среднее перекрытие держимых узлов с их общим портретом: 1 — все в фазе (одна
-        мысль), около нуля — рассыпано. 0 при менее чем двух держимых."""
-        keys = [k for k in self.held_keys() if k in self._nodes]
-        if len(keys) < 2:
-            return 0.0
-        portrait, _amp = self.superpose(keys)
-        zp = np.conj(np.exp(1j * np.asarray(portrait, dtype=float)))
-        return float(np.mean(np.real(np.exp(1j * np.stack([self._nodes[k] for k in keys])) * zp).mean(axis=1)))
-
     # ── окно ──────────────────────────────────────────────────────────────────
     def touch(self, key: str) -> bool:
         """Восприятие держит узел в окне: удержание — до полного, без пересадки, углубления и заряда (продолжение того же

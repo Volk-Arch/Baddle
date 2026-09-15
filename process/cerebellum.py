@@ -20,8 +20,8 @@ LAGS = np.arange(0.0, 0.91, 0.06)   # на каких лагах поворот 
 
 
 class Cerebellum:
-    __slots__ = ("_v_resid", "_lat", "_dec", "_cmd", "_at", "_w", "_o", "_oo", "_c", "_cc", "_co", "_turn_resid",
-                 "_agree", "eye_refused", "_refused_run", "turn_resid", "lag", "_gain", "_t")
+    __slots__ = ("_v_resid", "_lat", "_dec", "_cmd", "_at", "_w", "_o", "_oo", "_c", "_cc", "_co", "_agree",
+                 "eye_refused", "_refused_run", "lag", "_gain", "_t")
 
     def __init__(self) -> None:
         self._v_resid = Lived(WINDOW, MIN_LIVED, 2.0 * 1.4826, robust=True)     # |глаз − отолиты| по скорости, прожито без удара
@@ -32,11 +32,9 @@ class Cerebellum:
         # бегущие суммы с забыванием за TAU_S: вес, поворот, его квадрат; по лагам — команда, её квадрат и произведение
         self._w = self._o = self._oo = 0.0
         self._c, self._cc, self._co = np.zeros(LAGS.size), np.zeros(LAGS.size), np.zeros(LAGS.size)
-        self._turn_resid = Lived(WINDOW, MIN_LIVED)  # |ждал − прожил| поворота — ширина ответа руля
         self._agree = Lived(WINDOW, MIN_LIVED, 2.0 * 1.4826, robust=True)   # невязка поворота поля и каналов — согласие
         self.eye_refused = 0                            # прибор: сколько притязаний глаза отолиты отвергли
         self._refused_run = 0                           # сколько тактов подряд глаз отвергнут — векция на MIN_LIVED
-        self.turn_resid = 0.0                           # последняя невязка поворота: ждал − прожил, рад/с
         self.lag = 0.0                                  # τ: через сколько секунд поворот отвечает рулю (прожито, не объявлено)
         self._gain = None                               # g: поворот = g·руль·скорость на лаге τ; None, пока не прожито
         self._t = 0.0                                   # часы органа — сумма dt тонких тиков
@@ -101,9 +99,6 @@ class Cerebellum:
         self._cmd.append((t, x))
         while len(self._cmd) > 1 and self._cmd[1][0] <= t - LAGS[-1]:
             self._cmd.popleft()                      # одна команда не новее самого долгого лага — края интерполяции
-        if self._gain is not None and abs(x) > 1e-3:
-            self.turn_resid = self.expect_turn() - obs
-            self._turn_resid.add(abs(self.turn_resid))
         h = np.asarray(self._cmd, dtype=float)
         c = np.interp(t - LAGS, h[:, 0], h[:, 1])     # что командовали за каждый лаг до этого поворота
         a = 0.0 if self._at is None else math.exp(-(t - self._at) / TAU_S)
@@ -135,25 +130,8 @@ class Cerebellum:
         self.lag = float(tau)
         self._gain = float(np.interp(tau, LAGS, self._co)) / cc
 
-    def expect_turn(self) -> float:
-        """Ожидаемый поворот сейчас: g · (руль·скорость) на τ раньше."""
-        if self._gain is None or len(self._cmd) < 2:
-            return 0.0
-        h = np.asarray(self._cmd, dtype=float)
-        return float(self._gain) * float(np.interp(self._t - self.lag, h[:, 0], h[:, 1]))
-
     def turn_gain(self) -> "float | None":
         return self._gain
-
-    def turn_answered(self) -> "float | None":
-        """Насколько мир ответил на руль ∈ [−1, 1]: 1 — невязка нулевая, 0 — на ширине прожитого, ниже — «не слушается»;
-        None, пока ширина не прожита. Читает агентность руля (тот же вход, что ответ педали)."""
-        width = None if self._gain is None else self._turn_resid.percentile(90)
-        if width is None:
-            return None
-        if width <= 1e-9:
-            return 1.0
-        return float(np.clip(1.0 - abs(self.turn_resid) / width, -1.0, 1.0))
 
     def steer_for(self, kappa: float, fallback: float) -> float:
         """Руль под нужную кривизну пути κ: нужный поворот κ·v, руль = κ·v / (g·v) = κ/g — от скорости не зависит; единица тела,
@@ -169,7 +147,7 @@ class Cerebellum:
                 "cmd": [[float(a), float(b)] for a, b in self._cmd], "at": self._at,
                 "sums": {"w": self._w, "o": self._o, "oo": self._oo,
                          "c": self._c.tolist(), "cc": self._cc.tolist(), "co": self._co.tolist()},
-                "turn_resid": self._turn_resid.to_list(), "agree": self._agree.to_list(),
+                "agree": self._agree.to_list(),
                 "lag": float(self.lag), "gain": self._gain, "t": float(self._t)}
 
     @classmethod
@@ -184,7 +162,6 @@ class Cerebellum:
         s = d["sums"]
         c._w, c._o, c._oo = float(s["w"]), float(s["o"]), float(s["oo"])
         c._c, c._cc, c._co = (np.asarray(s[k], dtype=float) for k in ("c", "cc", "co"))
-        c._turn_resid.restore(d["turn_resid"])
         c._agree.restore(d["agree"])
         c.lag, c._gain, c._t = float(d["lag"]), (None if d["gain"] is None else float(d["gain"])), float(d["t"])
         return c

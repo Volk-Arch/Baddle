@@ -8,14 +8,12 @@
 > **мёртвые ссылки** — читает имя, которого в дереве нет.
 
 
-**113** скриптов · с баром **60** · ездовых **2**, из них на даровой глубине **0** · с мёртвой ссылкой **1**
+**106** скриптов · с баром **55** · ездовых **2**, из них на даровой глубине **0** · с мёртвой ссылкой **1**
 
 
 | прибор | вопрос | бар | глубина | мёртвые ссылки |
 |---|---|---|---|---|
-| `ach_thaw_probe` | ACh-thaw probe — the felt-sense timescale is state-dependent. | ✔ | — | — |
 | `allocentric_map_probe` | the biologically-correct place code: ONE allocentric map, egocentric views | — | — | — |
-| `amygdala_probe` | is conditioning ALREADY there? «этот вид → больно» in one pairing. | ✔ | — | — |
 | `arrival_centre_probe` | ③: 1.26° МЕЖДУ ОБЛИКАМИ — ЭТО ШРИФТЫ ИЛИ ПОСАДКА? | — | — | — |
 | `belief_capacity_probe` | how many nodes does BeliefCore hold before attractors interfere? Capacity vs N. | — | — | — |
 | `belief_causal_probe` | п.2 (Igor 2026-06-17), на СЛОВАХ (09-12): у слова есть причина (что перед | ✔ | — | — |
@@ -32,7 +30,6 @@
 | `carla_wander_capture` | a LONG autopilot free-roam WITH DEPTH, for heading-different revisits. | — | — | — |
 | `chunk_hebb_probe` | should forming a chunk pull its MEMBERS together (Hebbian clustering)? | — | — | — |
 | `chunk_persistence_probe` | does a crystallised ABSTRACTION survive a save/reload? Just with | — | — | — |
-| `clinical_probe` | Clinical-perturbation probe — psychiatric regimes EMERGE from substrate dynamics. | ✔ | — | — |
 | `code_census` | ЧЕМ ЗАНЯТ КОД: сколько в нём физики, а сколько всего остального. | — | — | — |
 | `code_map` | Generate a code map from module docstrings + top-level defs. | — | — | — |
 | `cohesion_probe` | СЦЕПЛЕНИЕ ЧЕРЕЗ `self` — чем органы держатся друг за друга ВНУТРИ одного класса. | ✔ | — | — |
@@ -44,7 +41,6 @@
 | `drive_capture_check` | is the driven capture actually what it claims to be? | ✔ | — | — |
 | `episode_bind_probe` | §4 of the vision pipeline: does (place ⊕ object) become an EPISODE that | ✔ | — | — |
 | `eye_probe` | СУДЬЯ НОВОГО ГЛАЗА — на его собственном этаже и за секунды. | — | — | — |
-| `felt_sense_probe` | Felt-sense probe — verify the slow 3-D interoceptive self-model. | — | — | — |
 | `field_carry_probe` | ПЕРЕЖИВАЕТ ЛИ СТОЯЧЕЕ ПОЛЕ САККАДУ, И ГДЕ ИМЕННО ОНО ТЕРЯЕТ. | — | — | — |
 | `field_relax_probe` | field_relax — ПОЛЕ, КОТОРОЕ РЕЛАКСИРУЕТ, ПРОТИВ ПОЛЯ, КОТОРОЕ ДЕТЕКТИРУЕТ. | — | — | — |
 | `field_render_probe` | ЧТО ВИДИТ ПРОЕКТ: стоячее поле `InnerEye.V` нарисовано обратно в картинку. | ✔ | — | — |
@@ -59,7 +55,6 @@
 | `learned_hearing_probe` | Does the substrate LEARN to hear — and does the teacher fall silent? (Igor 2026-07-14, п.2) | ✔ | — | — |
 | `lived_judge_probe` | ② СУДЬЯ ВОЖДЕНИЯ ЕСТЬ ПРОЖИТОЕ, и он обязан различать три способа прожить. | ✔ | ✔ | — |
 | `lived_record_probe` | the lived judge Ⓓ on a RECORDING: the same judge (`lived_judge_probe.judge_d` · `report_d`) over | — | — | — |
-| `longitudinal_burnout_probe` | long COHERENT session, watch WHAT drifts. | ✔ | — | — |
 | `make_abc_cards` | Карточки алфавита для гейтов чтения — `media/abc/p00..p32.png`, по букве на лист. | ✔ | — | — |
 | `measure_ops` | ПРИБОРНЫЕ ОПЕРАЦИИ — «задержать и сравнить» ПЕРЕБОРОМ, и живут они у ПРИБОРОВ, а не в тракте. | — | — | — |
 | `memory_breath_probe` | the store is bounded by a NIGHT, not by a quota. | ✔ | — | — |
@@ -76,7 +71,6 @@
 | `place_in_field_probe` | can a place be PLANTED among the concepts without drowning them? | ✔ | — | — |
 | `place_name_probe` | can a place be NAMED COMPOSITIONALLY? «дом рядом с заправкой». | ✔ | — | — |
 | `place_rarity_probe` | TWO gates, not one: novelty draws attention, but only the EVOKED encodes. | ✔ | — | — |
-| `place_when_probe` | «я был там, когда случилось X»: ЧТО несёт «когда», и на каком масштабе. | ✔ | — | — |
 | `portrait_fraying_probe` | the conversation held as a phase portrait that FRAYS on a topic-jump. | ✔ | — | — |
 | `primitive_probe` | primitive — ВОСПРОИЗВОДИТ ЛИ ЯДРО «задержать ⊕ сравнить» заложенные величины. | ✔ | — | — |
 | `probe_rot_probe` | probe_rot — ПРОБЫ, ССЫЛАЮЩИЕСЯ НА СНЕСЁННОЕ. Зеркало `wiring_probe`, только для приборов. | ✔ | — | — |
@@ -107,7 +101,6 @@
 | `thing_boundary_probe` | РЕЖЕТ ЛИ АКТ ГРАНИЦУ ВЕЩИ, ИЛИ ЕЁ РЕЖЕТ КАРТИНКА. | — | — | — |
 | `thing_continuity_probe` | ③⊕⑦: ТА ЖЕ ВЕЩЬ ЧЕРЕЗ КАДРЫ — ОДНА ЯМА; ЗАМЕНЁННАЯ НА ТОМ ЖЕ МЕСТЕ — НОВАЯ. | — | — | — |
 | `thought_walk_probe` | ходит ли мысль и встаёт ли сама (мышление по словам, 09-12; бой мысли, 09-16). | ✔ | — | — |
-| `time_reverse_experiment` | Time-reverse encoding experiment — время как content-addressable ключ. | — | — | — |
 | `tsar_dialogue` | ОДИН сквозной прогон мышления, как оно есть после 09-12/13: слово входит как речь (рот учит ухо), | — | — | — |
 | `tsp_wave_probe` | — без докстринга — | — | — | — |
 | `twice_probe` | twice — ЧТО В ТРАКТЕ СЧИТАЕТСЯ ДВАЖДЫ. Одинаковый расчёт в двух местах есть ДВЕ ПРАВДЫ. | — | — | — |

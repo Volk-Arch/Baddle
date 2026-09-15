@@ -12,7 +12,6 @@
   чанки     — сколько долговременных чанков держит ядро и три самых глубоких (имя ртом, если дано; члены)
   причинно  — `causal_completion` от последнего услышанного слова: причина ← · следствие → по рёбрам `W_asym`
   всплыло   — строки резонанса гиппокампа с провенансом (читал · говорил собеседник · своя фраза · сам додумался)
-  felt      — валентность · агентность · выгорание (`substrate.felt`), температура последнего вызова
 
 Дуга: кто ты → чем занимался (после покоя, где мысль ходила сама) → память и время → мир Меори (введение, сольники) →
 причинный кластер Меори (отлив · костры · лодки) → край мира (Дальний камень) → пустота (Альдран не читан) → чувство →
@@ -117,14 +116,6 @@ def _causal(rt, bc) -> str:
     return f"{cause} ← «{word}» → {effect}"
 
 
-def _felt(rt) -> str:
-    f = rt.substrate.felt
-    lp = rt._last_llm_params or {}
-    t = lp.get("temperature")
-    return (f"v{float(f[0]):+.2f} a{float(f[1]):+.2f} b{float(f[2]):+.2f}"
-            + (f" · temp {float(t):.2f}" if t is not None else ""))
-
-
 def _readout(emit, rt, bc) -> None:
     s = rt._last_input_surprise or {}
     if s:
@@ -134,7 +125,6 @@ def _readout(emit, rt, bc) -> None:
     n, rows = _chunks(bc)
     emit(f"  чанки: {n}" + (" · " + " · ".join(rows) if rows else ""))
     emit(f"  причинно: {_causal(rt, bc)}")
-    emit(f"  felt: {_felt(rt)}")
 
 
 def main() -> int:
@@ -190,12 +180,12 @@ def main() -> int:
             emit.note(f"▸ [{i}/{n}] {tag}… ")
             t0 = time.perf_counter()
             before = (bc.n_nodes, len(bc._durable_chunks), len(rt.substrate.phase_memory._snapshots))
-            summary = run_rem_cycle(rt.substrate, rt.loop.state, runtime=rt)
+            summary = run_rem_cycle(rt.substrate, runtime=rt)
             after = (bc.n_nodes, len(bc._durable_chunks), len(rt.substrate.phase_memory._snapshots))
             emit.note(f"{time.perf_counter() - t0:.0f}s\n")
             emit(f"\n### [{i}/{n} · {time.perf_counter() - t0:.0f}s] [{tag}] НОЧЬ (`run_rem_cycle`)")
             emit(f"  узлы {before[0]} → {after[0]} · чанки {before[1]} → {after[1]} · снимки гиппокампа {before[2]} → {after[2]}")
-            for k in ("belief", "hippocampus", "hearing", "wave_replay"):
+            for k in ("belief", "hippocampus", "hearing"):
                 if k in summary:
                     emit(f"  {k}: {summary[k]}")
             _readout(emit, rt, bc)

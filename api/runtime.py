@@ -56,22 +56,22 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._plan_id: int = -1                           # бой, чей путь лежит в плане
         self._held_seen: set = set()                      # что окно держало в конце прошлого такта (толчок = новое сверх этого)
         # давление сна (SHY Тонони): прирост массы хранилищ над массой пробуждения (`_sleep_pressure`). Гасит бой мысли
-        #   (энергия шага делится на 1 + давление) и зовёт ночь: в циркадном окне — при любом приросте, в любой час — при
-        #   удвоенной массе (двухпроцессная модель сна S ⊕ C). `_mass_waking` едет в связке.
+        #   (энергия шага делится на 1 + давление) и зовёт ночь: в ночном окне суточной фазы — при любом приросте, раз за
+        #   ночь (`_slept_tonight`), в любой час — при удвоенной массе (двухпроцессная модель сна S ⊕ C). `_mass_waking`
+        #   едет в связке.
         self._mass_waking: float = 0.0
         self._pressure: float = 0.0
+        self._slept_tonight: bool = False
         # вход как речь (process/chat): сюрприз — причинная ошибка ядра, новизна — незнакомые слова
         self._last_input_surprise: dict | None = None
         # прожитая неожиданность входа: вход «из ряда вон» над своей историей учит постериоры (впитывается химия,
         #   приведшая к промаху) и даёт фазический залп голубого пятна
         from core.primitives import Lived
         self._surprise_lived = Lived(200, 30, 2.0, robust=True)
-        self._last_llm_params: dict = {}                  # параметры последнего вызова языка (оптика Q → температура…)
         self._last_llm_system_prompt: str = ""            # его системный промпт (окно для проб и царь-прогона)
         self._last_heard: "tuple[str, Any] | None" = None  # последнее слово и его фазы — поле продолжает его само
         self._theme: list = []                            # держимые слова без хабов (`field_theme`)
         self._thought_steps: int = 0                      # сколько шагов мысль прошла сама (`_think_step`)
-        self._cone_seen = Lived(2048, 64)                 # добротность по тактам — «где стоит относительно обычного» (`_cone_q`)
         # ухо (`process.ear.Ear`): слышимое, радио, свой голос, чей голос, книга речью. Рождается здесь, а не в
         #   `_birth_organs`: «что обычно следует за словом» оно читает из общего ядра (`_word_after`).
         from process.ear import Ear
@@ -80,7 +80,6 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         if llm_config is None:
             self._apply_runtime_config_file()
         self.loop = MainLoop(substrate=self.substrate)
-        self._last_rem_run_ts: float = -float("inf")
         # часы поля веры: прожитое время мира и когда следующий миг (`live`); часы держит источник кадров или, без мира,
         #   стенка (`_clock_thread`, `api/daemons`)
         self._clock: float = 0.0
@@ -143,22 +142,15 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self.live(n * self.MOMENT_S)
 
     def _moment(self) -> None:
-        """Один миг поля веры (под замком ядра): часы суток → ночь от давления сна ⊕ часов → ход мысли → субстрат
-        (`MainLoop`: химия, тело, наблюдатель) → хеббовское на связи тела → бой мысли."""
-        self.substrate.timewaves.resync_to_wall_clock()
-        try:
-            from core.projections import q_factor as _qf_tick
-            self._cone_seen.add(float(_qf_tick(
-                self.substrate.posteriors, body_phases=self.loop.state.body)))
-        except Exception:
-            swallowed()
+        """Один миг поля веры (под замком ядра): ночь от давления сна ⊕ суточной фазы → ход мысли → субстрат (`MainLoop`:
+        химия, нагрузка тела, часы тела) → бой мысли."""
         from process.rem_cycle import maybe_run as maybe_rem
         mass = self._mass()                                    # масса всех хранилищ — раз на миг
         self._pressure = 0.0 if maybe_rem(self, mass) else self._sleep_pressure(mass)
         _bc = self.substrate.belief_core
         # одно поле: насколько мысль держит ум сейчас — восприятие и мысль соперничают
-        from core.projections import _named_state_memberships as _nsm
-        _flow = float(_nsm(self.loop.state)["flow"])
+        from core.projections import flow
+        _flow = flow(self.loop.state.chem)
         # ход мысли — внутренняя речь: от курсора боя по «что за чем»; шаг несёт энергию курсора (окно им не
         # освежается — оно остывает тем же законом), а где продолжить нечем или энергии нет — мысль гаснет сама
         _decay = 0.85 + 0.15 * _flow
@@ -166,11 +158,6 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         _bc.age(_decay)                                      # окно остывает мигом — собственный темп поля
         _bc.accrete_window(_step, fray=0.0, capacity=0, chunk_min=0)
         self.loop.tick(dt=self.MOMENT_S)
-
-        # хеббовское на связи тела — в меру пластичности (ACh относительно покоя 0.5: гейт учёбы Хассельмо). Без зажима
-        #   K: шаг Хебба — выпуклая смесь с малым lr и сам держит K в [−1, 1] с нулевой диагональю, а `nan` фаз тела не
-        #   прячется.
-        self.substrate.phase_dynamics.hebbian_update(self.loop.state.body, lr=2e-5 * float(self.loop.state.chem[3]) / 0.5)
 
         _settled = self._bout_tick(_bc, _step)
         if _settled:
@@ -394,7 +381,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
                   "Скажи эту мысль ОДНОЙ живой фразой от первого лица — что именно связалось или пришло; "
                   "не объясняй, не перечисляй, без кавычек.")
         try:
-            text = self.llm_gateway.chat(prompt, self.substrate, self.loop.state, runtime=self).strip()
+            text = self.llm_gateway.chat(prompt, self.substrate, runtime=self).strip()
         except Exception:
             return
         if not text:
@@ -432,7 +419,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
                   "Назови эту тему ОДНИМ обобщающим словом (существительное). "
                   "Только само слово — без кавычек, без пояснений.")
         try:
-            raw = self.llm_gateway.chat(prompt, self.substrate, self.loop.state, runtime=self).strip()
+            raw = self.llm_gateway.chat(prompt, self.substrate, runtime=self).strip()
         except Exception:
             return
         name = (raw.split()[0].strip(".,!?;:«»\"'()[]").lower() if raw else "")
@@ -460,16 +447,3 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
             except Exception:
                 swallowed()
 
-    # ── чтения состояния ──────────────────────────────────────────────────────────────
-
-    def _cone_q(self) -> float:
-        """Собранность момента: где `q_factor` стоит относительно своего обычного, ∈ [0, 1]."""
-        from core.projections import q_factor as _qf
-        q = float(_qf(self.substrate.posteriors, body_phases=self.loop.state.body))
-        if not self._cone_seen.lived:
-            return q
-        a = self._cone_seen.values()
-        m, sd = float(a.mean()), float(a.std())
-        if sd < 1e-9:
-            return 0.5
-        return float(min(1.0, max(0.0, 0.5 + (q - m) / (2.0 * 2.0 * sd))))

@@ -101,9 +101,8 @@ def _lay_speech(rt: "Runtime", said: list, n_new: int, source: str, charge: floa
                         bc.plant_assoc(pa, pb, weight=wa, durable=(_key(a), _key(b)))
         bc.close_sentence([(_key(w), p) for w, p in phs])       # точка: предложение — чанк, «что за чем» от прошлого
         code, _amp = bc.superpose([_key(w) for w, _ in phs])
-        ev_val, ev_int = rt._evoked_affect(code)                  # чем это отозвалось в прожитом
+        ev_int = rt._evoked_affect(code)                          # как сильно это отозвалось в прожитом
         if ev_int > 0.0:
-            rt.loop._pending_felt_valence = float(ev_val)
             from core.appraisal import arouse
             arouse(rt.loop.state.chem, ev_int)
         rt.substrate.phase_memory.add(
@@ -116,7 +115,7 @@ def _lay_speech(rt: "Runtime", said: list, n_new: int, source: str, charge: floa
     surprise = float(np.mean(surprises)) if surprises else 0.0
     novelty = (n_new / n_words) if n_words else 0.0
     if n_words:
-        appraisal = rt._appraise_and_apply(surprise, novelty, ear.novelty_optimum(), source="речь")
+        appraisal = rt._appraise_and_apply(surprise, novelty, ear.novelty_optimum())
         rt._last_input_surprise = {"surprise": round(surprise, 3), "novelty": round(novelty, 3),
                                    "words": int(n_words), "new_words": int(n_new), **appraisal,
                                    "ts": float(rt.loop.ts)}
@@ -173,7 +172,7 @@ def execute(rt: "Runtime", text: str, session_id: str | None = None,
         with rt._core:                               # гиппокамп пишут и другие потоки: миг мысли, узнавание, ухо
             lines = _wave_resonance_lines(query, rt, rt.substrate, top_k=3)
     u_idx, r_idx, response = rt.llm_gateway.chat_and_record(
-        text, rt.substrate, rt.loop.state, runtime=rt, history=sess_history, query_code=query, wave_lines=lines)
+        text, rt.substrate, runtime=rt, history=sess_history, query_code=query, wave_lines=lines)
     record_session_turn(rt, session_id, u_idx, r_idx)
     with rt._core:
         rt._bout["voiced"] = True                    # ответ и есть голос этого боя мысли — второго не будет
