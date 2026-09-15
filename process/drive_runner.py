@@ -230,7 +230,6 @@ class FreeRun(_RunBase):
 
     # ── the MAGNO sampler — thin ticks only, never waits for recognition ────
     def _loop(self) -> None:
-        from process.drive_host import S_OFFROAD
         try:
             if not self._await_world():
                 return
@@ -252,12 +251,11 @@ class FreeRun(_RunBase):
                     continue
                 slot, sim_t, dt = fresh
                 prev_sim = sim_t; prev_seq = slot["seq"]
-                hits_head, crashed, crash_speed, crash_kinds = self.ring.hits_since(hits_head)
+                hits_head, crashed, crash_speed, _kinds = self.ring.hits_since(hits_head)
                 trace = self.rt.feed_video_frame(
                     slot["retina"],
                     depth_law=self.ring.depth_law(slot["meta"]),   # тело и поза глаза — из меты кадра
-                    crashed=crashed, crash_speed=crash_speed, crash_kinds=crash_kinds,
-                    offroad=bool(slot["meta"][S_OFFROAD]),         # полотно под колёсами — хост чувствует его IMU
+                    crashed=crashed, crash_speed=crash_speed,
                     dt=dt)
                 self._thin_seq = int(slot["seq"])          # тело прочувствовало этот кадр
                 m = trace["motor"]                          # тонкий ход всегда несёт команду (`_motor_emit`)

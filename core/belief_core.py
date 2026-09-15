@@ -621,13 +621,16 @@ class BeliefCore(Belief):
     def accrete_window(self, items, fray: float = 1.0, decay: float = 0.85, drop: float = 0.2,
                        capacity: int = 7, chunk_min: int = 3, charge: float = 0.0) -> None:
         """Рабочая память копит портрет, а не сбрасывается на вход. `items` — (ключ, фазы[, удержание]): вход освежает
-        удержание до полного, шаг мысли несёт энергию, с которой пришёл; всё прочее тает (× decay^fray: связное
-        продолжение почти не осыпает, скачок темы — быстро); ниже `drop` — забыто. Состарившийся связный избыток сверх
-        `capacity` сворачивается в чанк — широта держится абстракцией, а не отбрасыванием. `charge` — значимость момента
-        (событие мира): заряжает весь портрет в меру удержания."""
-        f = max(1.0, float(fray))
-        for k in list(self._hold):
-            self._hold[k] *= decay ** f
+        удержание до полного, шаг мысли несёт энергию, с которой пришёл. Новое вытесняет держимое — × decay^(fray · доля
+        нового во входе): связное продолжение почти не осыпает, скачок темы — быстро; уже держимое вход только освежает,
+        и вещь, видимая кадр за кадром, окна не старит. Остывает окно мигом (`age`). Ниже `drop` — забыто.
+        Состарившийся связный избыток сверх `capacity` сворачивается в чанк — широта держится абстракцией, а не
+        отбрасыванием. `charge` — значимость момента (событие мира): заряжает весь портрет в меру удержания."""
+        new = sum(1 for it in items if str(it[0]) not in self._hold)
+        f = max(0.0, float(fray)) * new / len(items) if items else 0.0
+        if f > 0.0:
+            for k in list(self._hold):
+                self._hold[k] *= decay ** f
         for it in items:
             key = str(it[0])
             w = float(it[2]) if len(it) > 2 else 1.0              # энергия переносится по ребру, не создаётся им
@@ -640,6 +643,12 @@ class BeliefCore(Belief):
                 self._charge[_k] = self._charge.get(_k, 0.0) + _mc * float(_w)
         self._chunk_aged(capacity, chunk_min)
         self._sync_window()
+
+    def age(self, decay: float) -> None:
+        """Миг остывания окна — собственный темп поля (`Runtime._moment`): всё держимое × `decay`; забытое ниже порога
+        снимает следующий `accrete_window`."""
+        for k in list(self._hold):
+            self._hold[k] *= decay
 
     def _chunk_aged(self, capacity: int, chunk_min: int) -> None:
         """Состарившийся избыток окна (сверх `capacity` по удержанию) сворачивается в чанк-суперпозицию; чанк сам может

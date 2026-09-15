@@ -254,13 +254,13 @@ def host_main(shm_name: str, cfg: dict) -> None:
         threading.Thread(target=_viewer_loop, args=(ring, shared, stop_evt),
                          name="carla-host-viewer", daemon=True).start()
 
-        # Что мир отдаёт телу с каждым кадром (`_meta_from`): полотно под колёсами, темп мира (телеметрия хоста для
-        #   судьи), высоту глаза, вестибуляр с датчика (имена потребителя, `_feel_load`) и позу кузова.
+        # Что мир отдаёт телу с каждым кадром (`_meta_from`): темп мира (телеметрия хоста для судьи), высоту глаза,
+        #   вестибуляр с датчика (имена потребителя, `_feel_load`) и позу кузова.
         # Посадка — тангаж кузова: камера жёсткая и без своего наклона. В UE тангаж положителен носом вверх, поэтому
         #   наклон глаза вниз — `−pitch`, тот же знак, что у `Recording.seat_pitch`: под тормозом нос ныряет и
         #   `seat_pitch` растёт (судья — `carla_body_sense_probe` ①).
         wt = SimpleNamespace(steer=0.0, throttle=0.0,          # применённый акт этого тика (`get_control`)
-                             offroad=False, speed=0.0, eye_h=_eye_h_m(), g_lat=0.0, g_lon=0.0, yaw_rate=0.0,
+                             speed=0.0, eye_h=_eye_h_m(), g_lat=0.0, g_lon=0.0, yaw_rate=0.0,
                              seat_pitch=0.0, roll=0.0)
 
         # прогрев — два тика: рывок посадки и прикрепления проживаются в них; их отсчёты IMU телу не идут (`imu_from`),
@@ -408,8 +408,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                     kinds |= 2                   # ran the red — the world's own расплата, once
                     red_crossed = True
             # surface: vertical jolt over the surface's own recent baseline (median + k·MAD of moving samples) — a kerb,
-            # pothole or bump spikes → the surface toll, edge-gated; a rough surface keeps `wt.offroad` up until the
-            # rolling window habituates to it
+            # pothole or bump spikes → the surface toll, edge-gated
             jolt = abs(float(imu_latest["az"]) - 9.81)
             # перегрузка — отолит этого тика с датчика, не разность скоростей; оси кузова CARLA: x вперёд, y вправо
             #   (знаки по построению; судья — `scripts/carla_body_sense_probe.py`)
@@ -428,14 +427,11 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 jh = np.asarray(jolt_hist)
                 med_j = float(np.median(jh))
                 mad_j = float(np.median(np.abs(jh - med_j))) + 1e-3
-                # two bars off the same own distribution: feeling rough (8·MAD, `wt.offroad`, habituates) vs a surface
-                # event (30·MAD, the toll) — the road's own texture spikes past 8·MAD at pace; an event is a step,
-                # not roughness
+                # a surface event is a step past 30·MAD of the road's own texture (which spikes past 8·MAD at pace)
                 if (jolt > med_j + 30.0 * mad_j and v_ms > 1.0
                         and (sim_time - last_hit_t) > 0.5 and (sim_time - last_jolt_t) > 0.5):
                     kinds |= 1                       # the surface bit — felt, not mapped
                     last_jolt_t = sim_time
-                wt.offroad = bool(float(np.median(jh[-10:])) > med_j + 8.0 * mad_j)
             v = ego.get_velocity()
             if _pose_log is not None:
                 try:

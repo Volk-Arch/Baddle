@@ -163,7 +163,8 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         # освежается — оно остывает тем же законом), а где продолжить нечем или энергии нет — мысль гаснет сама
         _decay = 0.85 + 0.15 * _flow
         _step = self._think_step(_bc, _decay)
-        _bc.accrete_window(_step, fray=1.0, decay=_decay, capacity=0, chunk_min=0)
+        _bc.age(_decay)                                      # окно остывает мигом — собственный темп поля
+        _bc.accrete_window(_step, fray=0.0, capacity=0, chunk_min=0)
         self.loop.tick(dt=self.MOMENT_S)
 
         # хеббовское на связи тела — в меру пластичности (ACh относительно покоя 0.5: гейт учёбы Хассельмо). Без зажима

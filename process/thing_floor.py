@@ -85,26 +85,27 @@ class ThingFloor:
     def publish_thing(self, key: "str | None", word: "str | None" = None) -> bool:
         """Осевшая вещь садится узлом в общее ядро вместе со словом; → удалось ли.
 
-        Вещь и слово («вещь:k», «слово:w») ложатся в одно окно удержания, и от вещи к слову сажается
-        долговременное направленное ребро (`plant_edge(durable=…)`), переживающее свап окна: его читает
-        `thing_word`, обратно — `thing_of_word`. Слово — от учителя этой публикации (`word`), иначе то, что
-        шестерёнка уже знает. Портрет ямы (`ThingField.portrait`) переводится в ширину ядра проекцией, не срезом."""
+        Вещь и слово («вещь:k», «слово:w») ложатся в одно окно удержания. Слово — от учителя этой публикации
+        (`word`), иначе то, что шестерёнка уже знает. Слово учителя сажает от вещи к слову долговременное направленное
+        ребро (`plant_edge(durable=…)`): его читает `thing_word`, обратно — `thing_of_word`; глубина ребра — сколько раз
+        вещь назвали, а не сколько кадров на неё смотрели. Портрет ямы (`ThingField.portrait`) переводится в ширину ядра
+        проекцией, не срезом."""
         k = str(key or "").strip()
         bc = self.rt.substrate.belief_core
         if not k or bc is None:
             return False
-        # ребро и узел переписываются свежими фазами вместе, иначе они разъедутся
         xi = self._thing_phases(k)
         if xi is None:
             return False
-        w = str(word or "").strip() or (self.thing_word(k, xi)[0] or "")   # портрет вещи считается один раз
+        taught = str(word or "").strip()
+        w = taught or (self.thing_word(k, xi)[0] or "")   # портрет вещи считается один раз
         items = [(f"вещь:{k}", xi)]
         wph = self._word_phases(w) if w else None
         if wph is not None:
             items.append((f"слово:{w}", wph))
         bc.accrete_window(items, charge=1.0 if self.rt._frame_memorable else 0.0)   # вещь ⊕ слово держатся вместе
-        if wph is not None:
-            bc.plant_edge(xi, wph, durable=(f"вещь:{k}", f"слово:{w}"))   # вещь → слово, надолго
+        if wph is not None and taught:
+            bc.plant_edge(xi, wph, durable=(f"вещь:{k}", f"слово:{w}"))   # вещь → слово: назвали — надолго
         return True
 
     def _thing_phases(self, key: "str | None"):

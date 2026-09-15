@@ -337,12 +337,13 @@ class SensorsMixin:
         замком ядра: что это (`_read_dug` — ядро вещей, каким оно было до рытья), вещь — узлом общего ядра, где я
         (`_place_moment` — по раскладке и позе того мига; поправку позы место кладёт телу, вносит её хозяин), эпизод
         место ⊗ вещь. Медленный, потому что узнавание дорожает с памятью, а глаз ждать не должен."""
+        if m["label"]:
+            self.hearing.code(m["label"])      # незнакомое слово учителя рот произносит секундами — до замка ядра
         with self._core:                                         # одна сессия записи ядра и гиппокампа
             return self._recognise(m)
 
     def _recognise(self, m: dict) -> dict:
         from process.body import Pose
-        self.episodes.drain_incidents()                          # эпизоды удара — в ядро его же потоком
         pose = m["pose"]
         snap = Pose(*pose) if pose is not None else None
         # two reads of one frame, two organs: the fovea's inspection answers «what is that», the whole field's
@@ -374,8 +375,7 @@ class SensorsMixin:
                 self._cerebellum = Cerebellum()
         return vs
 
-    def feed_video_frame(self, frame, frame_right=None, depth_law=None, crashed=False, crash_speed=0.0, crash_kinds=0,
-                         offroad=False,
+    def feed_video_frame(self, frame, frame_right=None, depth_law=None, crashed=False, crash_speed=0.0,
                          dt=0.18, parvo=False,
                          # периферия — своя пара (кадр ⊕ свой закон), не подменяет острый кадр: у неё другая оптика
                          frame_wide=None) -> dict:
@@ -385,8 +385,8 @@ class SensorsMixin:
         (`inspect.signature`): a renamed parameter silently drops out of its calls."""
         vs = self._stream()
         # чем кадр прожит телом за рулём — у руля (`Wheel.live_frame`): исход прошлого акта, удар, нагрузка,
-        # пара «руль → поворот» мозжечку, полотно под колёсами
-        self.wheel.live_frame(crashed, crash_speed, crash_kinds, offroad, depth_law, dt, parvo)
+        # пара «руль → поворот» мозжечку
+        self.wheel.live_frame(crashed, crash_speed, depth_law, dt, parvo)
         # тело едет в `depth_law` рядом с позой глаза (перегрузка, рыскание): это факты этого мига, отдельных
         # доводов у них нет
         trace = vs.feed_frame(frame, frame_right=frame_right,

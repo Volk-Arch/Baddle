@@ -379,7 +379,9 @@ class InnerEye:
             a[:, :2] += self.shift_at(a[:, :2])
             rr, ss = self._cells(a[:, :2])
             a[:, 2] *= 1.0 - np.asarray(r["mu"], dtype=float)[rr, ss]
-            self.acts = a[a[:, 2] > 1e-2].tolist()                # учёт, не физика: истаявшее не хранится
+            for m, row in zip(self.acts, a.tolist()):            # метка — тот же предмет: едет и тает на месте
+                m[:] = row
+            self.acts = [m for m in self.acts if m[2] > 1e-2]     # учёт, не физика: истаявшее не хранится
         self._mu0 = r["mu"]
         self._E0, self._s0 = r["E"], sight
         return {"shift": rot, "act_residual": act_res,

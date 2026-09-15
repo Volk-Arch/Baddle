@@ -1,10 +1,7 @@
-"""Тело за рулём, один орган: прожитое кадра (агентность · удар · полотно) ⊕ команда (путь впереди · взгляд ·
-блуждание). Держит своё: ожидающий исхода акт, состояние блуждания, фронт удара и полотна и очередь эпизодов
-удара (`deque`: пишет тонкий путь, читает поток ядра — `Episodes.drain_incidents`).
+"""Тело за рулём, один орган: прожитое кадра (агентность · удар) ⊕ команда (путь впереди · взгляд ·
+блуждание). Держит своё: ожидающий исхода акт и состояние блуждания.
 """
 from __future__ import annotations
-
-from collections import deque
 
 from utils.swallow import swallowed
 
@@ -27,15 +24,11 @@ class Wheel:
         self._pending_motor_entry = None
         self._motor_steer: float = 0.0
         self._motor_throttle: float = 0.3
-        self._prev_crash_kinds: int = 0
-        self._offroad = False              # полотно под колёсами — уровень, переходы которого проживаются
-        self._incidents: deque = deque()   # эпизоды удара, ждущие потока ядра (пишет тонкий путь, читает узнавание)
 
-    def live_frame(self, crashed: bool, crash_speed: float, crash_kinds: int, offroad: bool,
-                   depth_law, dt, parvo: bool) -> None:
-        """ЧЕМ ЭТОТ КАДР БЫЛ ПРОЖИТ ТЕЛОМ ЗА РУЛЁМ: исход прошлого акта (агентность), удар (боль ⊕ рассказ),
-        нагрузка и пол (вестибуляр), пара «руль → поворот» мозжечку, полотно под колёсами как уровень с
-        двумя переходами. Всё это — тонкая частота: параллельный парво-тик ни закрывает, ни открывает акта."""
+    def live_frame(self, crashed: bool, crash_speed: float, depth_law, dt, parvo: bool) -> None:
+        """ЧЕМ ЭТОТ КАДР БЫЛ ПРОЖИТ ТЕЛОМ ЗА РУЛЁМ: исход прошлого акта (агентность), удар (боль), нагрузка и пол
+        (вестибуляр), пара «руль → поворот» мозжечку. Всё это — тонкая частота: параллельный парво-тик ни закрывает, ни
+        открывает акта."""
         # Agency backfill: the previous tick's act gets its lived outcome stamped now and goes to felt agency.
         prev_motor = self._pending_motor_entry
         if prev_motor is not None and not parvo:    # the act↔outcome loop lives on the thin cadence
@@ -50,8 +43,7 @@ class Wheel:
                 # ① ответ мира читает тело, не зум зрения (тот отвечает хуже и с обратным знаком): команда педали —
                 #   ускорение, её следствие — продольная перегрузка в шкале покоя вестибуляра `vest_lon`. Согласие —
                 #   произведение: просил и получил → плюс, не получил → минус, нет команды → ноль (не-акт не провал).
-                # ② продвижение — темп, и он платит только на полотне: скорость по траве не засчитывается, возврат
-                #   на дорогу возвращает оплату.
+                # ② продвижение — темп.
                 _vs0 = self.rt._video_stream
                 # темп — доля проектной скорости (`Body.pace`); 0.0 без потока значит «глаза нет», а не «стою»
                 _pace = float(min(1.2, max(0.0, float(_vs0.body.pace) if _vs0 is not None else 0.0)))
@@ -65,7 +57,7 @@ class Wheel:
                 #   агентности, что ответ педали; пока не прожито — руль не судится
                 _turned = self.rt._cerebellum.turn_answered() if self.rt._cerebellum is not None else None
                 prev_motor.outcome_rpe = 0.15 * (
-                    (0.0 if bool(offroad) else _pace) + prev_thr * _answered
+                    _pace + prev_thr * _answered
                     + (0.0 if _turned is None else abs(float(prev_motor.command[0])) * float(_turned)))
             # Steering is an act: its outcome feeds felt agency like a verbal reply does, so driving is felt,
             # never told to the prompt.
@@ -77,31 +69,8 @@ class Wheel:
                 self.rt._appraise_and_apply(min(1.0, 0.6 + float(crash_speed)))   # harder hit → bigger startle
             except Exception:
                 swallowed()
-            # Incident → episode told in words, read into the core like a chat turn: recall can retell it and the
-            # spontaneous channel can surface it later — never an event→utterance hardcode.
-            try:
-                # rising edge per kind: one scrape of one wall is one lived event, not a story per frame
-                # (each retelling costs an ingest)
-                _k = int(crash_kinds) & ~int(self._prev_crash_kinds)
-                parts = []
-                if _k & 2:
-                    parts.append("проехал на красный — удар")
-                if _k & 4:
-                    parts.append("столкнулся со встречной машиной")
-                if _k & 16:
-                    parts.append("сбил пешехода")
-                # съезд — не удар: его рассказ живёт ниже, у перехода уровня полотна
-                if parts:
-                    if float(crash_speed) > 0.8:
-                        parts.append("на скорости")
-                    # в ядро эпизод читает поток ядра, а не тонкий путь: у ядра один писатель (иначе рвётся
-                    #   `accrete_window` узнавания)
-                    self._incidents.append("за рулём: " + ", ".join(parts))
-            except Exception:
-                swallowed()
-        if not parvo:                        # crash channel (pain + episodes + edge state) is thin-owned
+        if not parvo:                        # удар мига, нагрузка и пара руля — у тонкого пути
             self.rt._crashed_now = bool(crashed)
-            self._prev_crash_kinds = int(crash_kinds) if crashed else 0
             # тело — из закона источника; источник без тела (настольная пара) нагрузки не даёт — она не
             #   чувствуется, а не «нагрузка ноль»
             if depth_law and "g_lat" in depth_law:
@@ -112,13 +81,6 @@ class Wheel:
                     self.rt._cerebellum.learn_turn(float(depth_law["steer"]), float(self.rt._video_stream.body.v),
                                                    float(depth_law["yaw_rate"]), float(dt), bool(crashed),
                                                    disagree=None if _iw is None else _iw["act_residual"])
-            # полотно под колёсами — уровень, не удар: проживается переход (следствие акта), а не состояние —
-            # наказание за состояние не говорит, какое действие помогает
-            _off = bool(offroad)
-            entered = _off and not bool(self._offroad)
-            self._offroad = _off
-            if entered:        # тот же примитив эпизода, что у ударов — но по переходу; в ядро — его потоком
-                self._incidents.append("за рулём: вылетел с дороги")
 
     def _pursuit(self, body) -> "tuple[float, float] | None":
         """Тело догоняет поле: едет по знакомому пути впереди → (руль, педаль) или None (блуждание). Поле помнит путь —

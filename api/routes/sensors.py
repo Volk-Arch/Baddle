@@ -111,7 +111,8 @@ def api_voice_listen():
             if sr != cochlea_sr and x.size > 1:    # one resample, at the door: the voice organ, the ear
                 from scipy.signal import resample  # and its teacher all live at the cochlea's rate
                 x = resample(x, int(round(x.size * cochlea_sr / sr)))
-            rt._hear_voice(x)                      # whose voice (gated to voiced) → sets _active_profile
+            with rt._core:                         # голос пишет химию и профили — той же сессией, что ухо событий
+                rt._hear_voice(x)                  # whose voice (gated to voiced) → sets _active_profile
             if not heard:
                 # who ⊥ what: the identity organ named the speaker; the ear normalises the words to that talker
                 heard = rt.hearing.listen(x, speaker=rt._active_profile)["text"]  # its own ears first

@@ -45,19 +45,19 @@ _JPEG_CAP = 768 * 1024              # кадр камеры тела 1024×576 �
 
 # ── slot meta cells ──────────────────────────────────────────────────────────
 # Ячейки читаются везде по имени. `S_SPEED` в рантайме не читается — его читает судья (`lived_judge_probe`).
-S_SIM_TIME = 0; S_OFFROAD = 1; S_SPEED = 2
+S_SIM_TIME = 0; S_SPEED = 1
 # прожитая перегрузка, м/с² (IMU): отолиты ведут скорость между чтениями поля (`Stream._intake`),
 #   вестибулярные грани нагрузки (`Vestibular._feel_load`)
-S_G_LAT = 3; S_G_LON = 4
+S_G_LAT = 2; S_G_LON = 3
 # рыскание, рад/с — гироскоп IMU (полукружные каналы); `g_lat/v` в разы шумнее
-S_YAW = 5
+S_YAW = 4
 # высота глаза, м — по кадру: уклон дороги и подвеска меняют её; заголовок держит первое объявление
-S_EYE_H = 6
+S_EYE_H = 5
 # тангаж и крен кузова, рад, своими числами (горизонт — следствие посадки, не её источник). `seat_pitch` —
 #   наклон глаза вниз от своей дороги (= −тангаж UE), знак как у `Recording.seat_pitch` (судит
 #   `carla_body_sense_probe`); читает смена посадки в `Stream._intake`. У крена читателя сейчас нет.
-S_PITCH = 7; S_ROLL = 8
-S_STEER = 9; S_THROTTLE = 10       # применённый акт этого тика (руки автопилота или своя команда);
+S_PITCH = 6; S_ROLL = 7
+S_STEER = 8; S_THROTTLE = 9        # применённый акт этого тика (руки автопилота или своя команда);
                                     #   тонкий путь читает его как акт
 _META_N = 16
 
@@ -355,7 +355,6 @@ def _viewer_loop(ring: DriveRing, shared: dict, stop_evt) -> None:
 def _meta_from(world, sim_time: float) -> "np.ndarray":
     m = np.zeros(_META_N)
     m[S_SIM_TIME] = sim_time
-    m[S_OFFROAD] = 1.0 if world.offroad else 0.0
     m[S_SPEED] = float(world.speed)
     # факты тела едут тем же кадром, что и картинка, иначе разъедутся с ней
     m[S_G_LAT] = float(world.g_lat)

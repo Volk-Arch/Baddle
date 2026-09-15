@@ -13,14 +13,6 @@ class Episodes:
         self.rt = rt
         self._episode_shape = None
 
-    def drain_incidents(self) -> None:
-        """Эпизоды удара — в ядро его же потоком: тонкий путь руля кладёт рассказ в очередь (`Wheel._incidents`),
-        здесь её читает поток ядра. У ядра один писатель: чтение с тонкого потока рвёт `accrete_window`."""
-        inc = self.rt.wheel._incidents
-        while inc:
-            from process.chat import read_into_field
-            read_into_field(self.rt, inc.popleft(), source="drive_incident", charge=1.0)
-
     def _lay_episodes(self, place: "dict | None", fixations: list, event: bool = False,
                       memorable: bool = True) -> None:
         """Bind «where I am» to «what stands there»: each fixation lays concat(place, object) into `phase_memory`.
