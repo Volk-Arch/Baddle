@@ -75,8 +75,12 @@ class Recording:
         """Закон источника, которым снята запись, — оптика захвата из объявлений `carla_host`: угол камеры, высота глаза,
         разнос глаз, проектный темп в м/с. Ожидаемый ход пола — геометрия камеры, и умолчание потребителя промахивается."""
         from process.carla_host import CARLA_BASELINE_M, CARLA_FOV_DEG, EYE_H_M, V_DESIGN_MS
-        return {"fov_deg": float(CARLA_FOV_DEG), "eye_h": float(EYE_H_M), "baseline": float(CARLA_BASELINE_M),
-                "v_design": float(V_DESIGN_MS)}
+        law = {"fov_deg": float(CARLA_FOV_DEG), "eye_h": float(EYE_H_M), "baseline": float(CARLA_BASELINE_M),
+               "v_design": float(V_DESIGN_MS)}
+        wf = self.wide_fov
+        if wf is not None:
+            law["wide_fov"] = wf            # периферия объявляет свой угол сама (`wide.npy`); без неё ключа нет
+        return law
 
     def seat_pitch(self, i: int) -> "float | None":
         """Наклон глаза вниз от своей дороги на кадре `i`, рад — минус тангаж кузова (камера захвата без своего наклона,

@@ -24,7 +24,7 @@ class Episodes:
         if not place:
             return
         place_floor = self.rt.place
-        place_view = place.get("view")
+        place_view = place["view"]
         if place_view is None and event and place_floor._place_prev is not None:
             # the event ended a place (the transition frame has no place of its own): bind the place just lived
             place_view = f"p{place_floor._place_prev}"

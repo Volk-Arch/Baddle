@@ -95,7 +95,7 @@ class ThingFloor:
         wph = self._word_phases(w) if w else None
         if wph is not None:
             items.append((f"слово:{w}", wph))
-        bc.accrete_window(items, charge=1.0 if self.rt._frame_memorable else 0.0)   # вещь ⊕ слово держатся вместе
+        bc.accrete_window(items, charge=1.0 if self.rt.vision.memorable else 0.0)   # вещь ⊕ слово держатся вместе
         if wph is not None and taught:
             bc.plant_edge(xi, wph, durable=(f"вещь:{k}", f"слово:{w}"))   # вещь → слово: назвали — надолго
         return True

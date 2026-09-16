@@ -72,7 +72,7 @@ def main():
     # миг живого пути — у шва конвейера (`Stream.recognise`), как его берёт судья записи: органы не трогаются
     moments = []
     vs = rt._stream()
-    vs.recognise = lambda m, _o=rt.recognise_moment: (moments.append(m), _o(m))[1]
+    vs.recognise = lambda m, _o=rt.vision.recognise_moment: (moments.append(m), _o(m))[1]
     shape = np.asarray(rec.frame(START)).shape[:2]
     f = focal_px(90.0, shape[1])
     lands = []                                                  # (кадр, (px, py), взгляд, яма)

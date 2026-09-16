@@ -169,7 +169,7 @@ def main() -> int:
         if vs is not None:
             rec.drive(vs.body, i)
         rt.feed_video_frame(rec.frame(i), frame_right=fk.get("frame_right"), depth_law=fk.get("law"), dt=dt, parvo=True)
-        r = _readouts(rt._inner_field())
+        r = _readouts(rt.vision.field())
         for k, v in r.items():
             rows.setdefault(k, np.full(n, np.nan))[i] = v
         if i % 400 == 0:

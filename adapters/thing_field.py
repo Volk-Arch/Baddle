@@ -14,7 +14,7 @@ from core.belief_core import _DURABLE_REM_FACTOR, _DURABLE_REM_FLOOR
 from core.primitives import Lived
 from core.suppression_posterior import HALF_SATURATED
 
-#: норма одного шага — окно и минимум те же, что у события мира (`_world_step`)
+#: норма одного шага — окно и минимум те же, что у события мира (`Vision.world_step`)
 _STEP_WINDOW, _STEP_MIN = 120, 30
 
 
@@ -24,7 +24,7 @@ class ThingField(Belief):
     `lived` (m,), протяжённость `extent` (m, рад) и поза тела при каждом виде `pose` (n × 3). Индекс ямы устойчив:
     ночь очищает виды, слот остаётся; ключ вещи в общем ядре — `t{индекс}`."""
 
-    __slots__ = ("band", "_pose", "where", "trace", "lived", "extent", "steps", "_sum_all", "_sum_w", "_cnt_w")
+    __slots__ = ("band", "_pose", "where", "trace", "lived", "extent", "steps", "_sum_all", "_sum_w")
 
     def __init__(self, band: float):
         Belief.__init__(self, 0, dtype=np.float32)
@@ -33,8 +33,7 @@ class ThingField(Belief):
         self.where = np.zeros((0, 2), dtype=float)
         self.trace = np.zeros(0, dtype=float)
         self._sum_all = np.zeros(0)                       # сумма всех видов — портрет за O(D)
-        self._sum_w = np.zeros((0, 0))                    # сумма видов по ямам
-        self._cnt_w = np.zeros(0)                         # видов по ямам
+        self._sum_w = np.zeros((0, 0))                    # сумма видов по ямам (счёт видов по ямам ведёт вместилище)
         self.lived = np.zeros(0, dtype=float)
         self.extent = np.zeros(0, dtype=float)                    # протяжённость файла, рад — что нашла клетка запуска
         self.steps = Lived(_STEP_WINDOW, _STEP_MIN, 2.0 * 1.4826, robust=True, lower=True)            # cos «вид → следующий вид той же ямы» — норма одного шага
@@ -60,7 +59,6 @@ class ThingField(Belief):
         D = int(V.shape[1]) if V.ndim == 2 else 0
         self._sum_all = V.sum(axis=0, dtype=np.float64) if V.shape[0] else np.zeros(D)
         self._sum_w = np.zeros((m, D))
-        self._cnt_w = np.bincount(well, minlength=m).astype(np.float64) if well.size else np.zeros(m)
         if V.shape[0]:
             np.add.at(self._sum_w, well, V.astype(np.float64))
 
@@ -115,7 +113,6 @@ class ThingField(Belief):
             self.where = np.vstack([self.where, np.full((1, 2), np.nan)])
             self.trace = np.append(self.trace, 0.0)
             self._sum_w = np.vstack([self._sum_w, np.zeros((1, D))]) if self._sum_w.shape[1] == D else np.zeros((self.where.shape[0], D))
-            self._cnt_w = np.append(self._cnt_w, 0.0)
             self.lived = np.append(self.lived, 0.0)
             self.extent = np.append(self.extent, 0.0)
         # норма одного шага меряется на себе: вид, легший в ту же яму, что и последний вид органа, отстоит от
@@ -132,13 +129,12 @@ class ThingField(Belief):
             npz[:k0] = self._pose[:k0]
             self._pose = npz
         self._pose[k0:k0 + m] = np.full(3, np.nan) if pose is None else np.asarray(pose, dtype=float).ravel()[:3]
-        if self._sum_all.size != D or self._sum_w.shape != (self.where.shape[0], D) or self._cnt_w.size != self.where.shape[0]:
+        if self._sum_all.size != D or self._sum_w.shape != (self.where.shape[0], D):
             self._resum()                                        # ширина или число ям разошлись — пересчёт с нуля
         else:
             add = np.stack(vs).sum(axis=0, dtype=np.float64)
             self._sum_all += add
             self._sum_w[int(same)] += add
-            self._cnt_w[int(same)] += float(m)
         if at is not None and np.all(np.isfinite(np.asarray(at, dtype=float)[:2])):
             self.where[same] = (float(at[0]), float(at[1]))
             self.trace[same] = 1.0
@@ -165,9 +161,10 @@ class ThingField(Belief):
     def mean(self, w: int) -> "np.ndarray | None":
         """Средний вид ямы как есть (сумма средств, не ответ) — им место целит глаз и им же проецируется наверх;
         личность читается по членам, не по нему."""
-        if self.n == 0 or int(w) >= self._cnt_w.size or self._cnt_w[int(w)] <= 0.0:
+        c = self.well_count(w)
+        if self.n == 0 or c <= 0 or int(w) >= self._sum_w.shape[0]:
             return None
-        return self._sum_w[int(w)] / self._cnt_w[int(w)]           # из бегущих сумм
+        return self._sum_w[int(w)] / c                             # из бегущих сумм
 
     def portrait(self, w: int) -> "np.ndarray | None":
         """Портрет ямы для общего ядра — суперпозиция её видов, декоррелированная против средней вещи: наверх идёт
@@ -175,10 +172,11 @@ class ThingField(Belief):
         делят общую форму спектра, и без вычитания среднего направленное ребро одной вещи читалось бы у всех. Одна
         яма — портрет есть сама суперпозиция."""
         w = int(w)
-        if self.n == 0 or w >= self._cnt_w.size or self._cnt_w[w] <= 0.0:
+        c = self.well_count(w)
+        if self.n == 0 or c <= 0 or w >= self._sum_w.shape[0]:
             return None
-        own = self._sum_w[w] / self._cnt_w[w]                      # из бегущих сумм, не из копий хранилища
-        n_rest = float(self._cnt_w.sum() - self._cnt_w[w])
+        own = self._sum_w[w] / c                                   # из бегущих сумм, не из копий хранилища
+        n_rest = float(self.n - c)
         if n_rest <= 0.0:
             return _unit(own)
         return _unit(own - (self._sum_all - self._sum_w[w]) / n_rest)

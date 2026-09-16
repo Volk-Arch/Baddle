@@ -1,8 +1,8 @@
 """Runtime — один процесс: субстрат ⊕ чувства ⊕ язык ⊕ память; миг поля веры — `MOMENT_S` времени мира.
 
-Здесь сборка органов в один миг, бой мысли и петля разговора. Вход глаза и два расписания мига — `runtime_sensors`,
-органы (ухо · место · вещь · взгляд · руль · эпизоды · вестибуляр) — `process/`, прожитый момент — `runtime_affect`,
-сохранение — `runtime_persistence`.
+Здесь сборка органов в один миг, бой мысли и петля разговора. Дверь чувств и поток кадров — `runtime_sensors`,
+органы (зрение · ухо · место · вещь · взгляд · руль · эпизоды · вестибуляр) — `process/`, прожитый момент —
+`runtime_affect`, сохранение — `runtime_persistence`.
 """
 
 from __future__ import annotations
@@ -89,7 +89,6 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._emitted_events: list = []
         self._active_sessions: dict[str, list[int]] = {}
         self._voice_thread = None
-        self._frame_memorable: bool = False               # событие мира на этом кадре (`_world_step`)
         self._video_stream = None                         # живой поток кадров — рождается первым кадром (`_stream`)
         self._cochlear_adapter = self.ear._hearing._adapter    # одна улитка: ухо и голос
         # удержание взгляда потока (`saccade.hold_gaze`): клетка · сколько секунд мира держится · свой рекорд удержания ·

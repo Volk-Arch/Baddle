@@ -137,20 +137,20 @@ def record_steps(rt, sim) -> list:
     steps: list = []
     held: dict = {}                         # метки осмотра по id: ссылка держит id уникальным
     last = {"cur": None}                    # яма прошлого шага — вход в новую есть вопрос органу (⑦)
-    _ws = rt._world_step
+    _ws = rt.vision.world_step
 
     def world_step(fr, pre, body=None, at=None):
-        fresh = getattr(rt, "_inner_frame", None) is not fr
+        fresh = rt.vision.frame is not fr
         s0 = body._seen if body is not None else None          # поворот, съеденный шагом, — разность прочитанного
         # ⊙ метки осмотра ДО шага: всякая, что положил скан, лежит здесь хотя бы шаг — иначе истаявшая за
         #   первый же шаг не попала бы ни в один снимок и жизнь меток читалась бы длиннее, чем есть
-        before = list(rt._inner_field().acts) if fresh else []
+        before = list(rt.vision.field().acts) if fresh else []
         w = _ws(fr, pre, body=body, at=at)
         if fresh:
             y0 = (body._seen[0] - s0[0]) if body is not None else float("nan")
             t_eat = (body._seen[2] - s0[2]) if body is not None else float("nan")   # время, съеденное шагом
-            t = getattr(rt.thing, "_things", None)
-            acts = rt._inner_field().acts
+            t = rt.thing._things
+            acts = rt.vision.field().acts
             for a in before + acts:
                 held.setdefault(id(a), a)
             # ⊙ МЕСТО НА ЭТОМ ШАГЕ (09-12, ⑥): сколько ям, в которой тело, узнана ли, где тело по своей одометрии —
@@ -172,7 +172,7 @@ def record_steps(rt, sim) -> list:
                          float(body.x), float(body.y), float(body.heading), ahead)
             # ⊙ ОСТАТОК ПО КОЛЬЦАМ (09-14, роадмап 2 — прибор без бара): объяснено по полосам самой сетчатки — фовея ·
             #   окрестность · периферия, долей телесного угла, как ④; куда уходит периферия, среднее по клеткам не говорит
-            fld = rt._inner_field()
+            fld = rt.vision.field()
             rings = None
             if fld._mu0 is not None:
                 from adapters.eye import _BAND_EDGES as _BE
@@ -192,7 +192,7 @@ def record_steps(rt, sim) -> list:
                           [id(a) for a in before], [(id(a), float(a[2])) for a in acts], t_eat, place, rings,
                           _free, _hold))
         return w
-    rt._world_step = world_step
+    rt.vision.world_step = world_step
     return steps
 
 
@@ -445,10 +445,10 @@ def live(condition: str, rt=None) -> dict:
     if pose_log is not None:
         rec["steps"] = record_steps(rt, lambda: getattr(tl, "sim", float("nan")))
 
-    _ws = rt._world_step
+    _ws = rt.vision.world_step
 
     def world_step(fr, pre, body=None, at=None):
-        fresh = getattr(rt, "_inner_frame", None) is not fr
+        fresh = rt.vision.frame is not fr
         w = _ws(fr, pre, body=body, at=at)
         if fresh:
             rec["surprise"].append(float(w["surprise"]))
@@ -456,11 +456,11 @@ def live(condition: str, rt=None) -> dict:
             rec["step_world_pace"].append(world_pace_at(float(at) if at is not None                       # ход по позе мира
                                                         else float(getattr(tl, "sim", float("nan")))))
             rec["explained"].append(float(w["explained"]))
-            if w.get("act_residual") is not None:
+            if w["act_residual"] is not None:
                 rec["act_res"].append(float(w["act_residual"]))
             rec["thick"] += 1
         return w
-    rt._world_step = world_step
+    rt.vision.world_step = world_step
 
     _fvfr = rt.feed_video_frame
 

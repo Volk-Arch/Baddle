@@ -1,7 +1,8 @@
 """Этаж места: ямы из раскладок периферии, файл места — путь в одометрии тела (`docs/eye.md` §8).
 
-Орган держит своё — ямы, их файлы, одометрию с её неуверенностью, дрейф на единицу пути — и спрашивает у дома три
-вещи: разложение кадра (`_eye_frame`), шаг мира (`_world_step`) и единицу пути — высоту глаза источника (`_source_eye_h`).
+Орган держит своё — ямы, их файлы, одометрию с её неуверенностью, дрейф на единицу пути — и спрашивает у соседей три
+вещи: разложение кадра (`Vision.eye_frame`), памятность кадра (`Vision.memorable`) и единицу пути — высоту глаза
+источника (`Runtime._source_eye_h`).
 """
 from __future__ import annotations
 
@@ -29,7 +30,7 @@ class PlaceFloor:
         import numpy as _np
         from adapters.eye import RINGS
         # тот же прямой взгляд, что у саккады и сведения: он уже снят и держится с кадром
-        _, _, s = self.rt._eye_frame(image)
+        _, _, s = self.rt.vision.eye_frame(image)
 
         def _u(v):
             n = float(_np.linalg.norm(v))
@@ -67,6 +68,20 @@ class PlaceFloor:
         d = _np.hypot(arr[:, 0] - p[0], arr[:, 1] - p[1])
         k = int(_np.argmin(d))
         return float(d[k]), arr[k]
+
+    def _path_gaps(self, p, exclude: "int | None" = None) -> dict:
+        """Тот же зазор, что `_path_gap`, до файлов ВСЕХ живых мест одним чтением поз → {яма: расстояние}; `exclude` —
+        яма, которая не кандидат (кончившееся место). Яма без поз — `inf`."""
+        import numpy as _np
+        pf = self._places_core()
+        arr = pf.pose[:, :2]
+        well = pf.well
+        fin = _np.isfinite(arr).all(axis=1)
+        d = _np.hypot(arr[:, 0] - p[0], arr[:, 1] - p[1])
+        best = _np.full(int(well.max()) + 1 if well.size else 0, _np.inf)
+        _np.minimum.at(best, well[fin], d[fin])
+        return {int(w): (float(best[w]) if int(w) < best.size else float("inf"))
+                for w in pf.alive() if w != exclude}
 
     def plan_wells(self) -> set:
         """Ямы мест, которые мысль держит впереди (`Runtime._plan`, узлы «место:p»); читают руль и чтение места после
@@ -148,8 +163,8 @@ class PlaceFloor:
                 # был ли я здесь: чтение среди ям, чей путь в окне шага ⊕ неуверенности (до первого замыкания окно
                 # бесконечно). Чтение умеет отказать (норма одного шага), поэтому окно вправе быть широким.
                 # Кончившееся место не кандидат: оно побеждало бы свежестью видов, и замыкание мерило бы дрейф нулём.
-                gaps = {int(w): self._path_gap(w, p) for w in pf.alive() if w != prev}
-                near = [w for w, (dist, _q) in gaps.items() if dist <= step + self._place_unc]
+                gaps = self._path_gaps(p, exclude=prev)
+                near = [w for w, dist in gaps.items() if dist <= step + self._place_unc]
                 # после разрыва мира окно бесконечно — первыми читаются места, что мысль держит впереди (ожидание, где
                 # окажется тело); отказ — тогда среди всех
                 planned = [w for w in near if w in self.plan_wells()] if not _np.isfinite(self._place_unc) else []
@@ -224,7 +239,7 @@ class PlaceFloor:
         if bc is None or look is None:
             return
         xt = _np.asarray(bc._project(look), dtype=float) % (2 * _np.pi)
-        bc.accrete_window([(f"место:p{w}", xt)], charge=1.0 if self.rt._frame_memorable else 0.0)
+        bc.accrete_window([(f"место:p{w}", xt)], charge=1.0 if self.rt.vision.memorable else 0.0)
         if prev is not None and prev != w:
             lp = pf.portrait(prev)
             if lp is not None:

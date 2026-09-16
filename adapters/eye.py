@@ -130,12 +130,23 @@ class Sight:
         меняет смысл при смене охвата). 0 без пары."""
         if self.beat is None or self.focal_px <= 0:
             return 0.0
-        al = np.arange(self.z.shape[1]) * TWO_PI / self.z.shape[1]
-        dx = (self.gaze[0] + self.ecc[:, None] * np.cos(al)[None, :]) - float(gaze[0])
-        dy = (self.gaze[1] + self.ecc[:, None] * np.sin(al)[None, :]) - float(gaze[1])
+        ax, ay = cell_dirs(self.ecc, self.alpha, self.gaze)
+        dx, dy = ax - float(gaze[0]), ay - float(gaze[1])
         r, sp = np.unravel_index(int(np.argmin(dx * dx + dy * dy)), dx.shape)
         d = float(self.disparity[r, sp])
         return 0.0 if not np.isfinite(d) else float(np.arctan(d / self.focal_px))
+
+
+def cell_dirs(r, alpha, gaze=None) -> tuple:
+    """Направления клеток (кольца × спицы), рад от оси источника: радиус `r` (центр кольца или его край) по спице
+    `alpha`, прибавленные к взгляду `gaze` (без него — от самой оси). Одно тело этого закона на весь дом: сетка
+    глаза, сведение, метки осмотра, посадка, тяга ожидания. → (x, y) формы (|r|, |alpha|)."""
+    r = np.asarray(r, dtype=float)[:, None]
+    ax = r * np.cos(alpha)[None, :]
+    ay = r * np.sin(alpha)[None, :]
+    if gaze is None:
+        return ax, ay
+    return float(gaze[0]) + ax, float(gaze[1]) + ay
 
 
 def _channels(frame, colour: bool = True) -> tuple:
@@ -292,18 +303,16 @@ class Eye:
             return hit
         f = focal_px(fov_deg, w)                     # тот же закон, что у `gaze_px`
         ecc, edge = self._ang                    # углы у тела; источник даёт только фокус и рамку
-        ca, sa = np.cos(self._alpha), np.sin(self._alpha)
 
         def to_px(tx, ty):
             return (w * 0.5) + f * np.tan(tx), (h * 0.5) - f * np.tan(ty)
 
-        cx, cy = to_px(gaze[0] + ecc[:, None] * ca[None, :], gaze[1] + ecc[:, None] * sa[None, :])
+        cx, cy = to_px(*cell_dirs(ecc, self._alpha, gaze))
         # масштаб кольца — геометрическое среднее радиального и касательного следа клетки в пикселях
         # (одно число на кольцо — сознательное огрубление анизотропии)
-        ix, iy = to_px(gaze[0] + edge[:, None] * ca[None, :], gaze[1] + edge[:, None] * sa[None, :])
+        ix, iy = to_px(*cell_dirs(edge, self._alpha, gaze))
         rad = np.hypot(ix[1:] - ix[:-1], iy[1:] - iy[:-1]).mean(axis=1)
-        bx, by = to_px(gaze[0] + ecc[:, None] * np.cos(self._alpha + TWO_PI / self.spokes)[None, :],
-                       gaze[1] + ecc[:, None] * np.sin(self._alpha + TWO_PI / self.spokes)[None, :])
+        bx, by = to_px(*cell_dirs(ecc, self._alpha + TWO_PI / self.spokes, gaze))
         tan = np.hypot(bx - cx, by - cy).mean(axis=1)
         nat = 0.5 * np.sqrt(np.maximum(rad, 1e-3) * np.maximum(tan, 1e-3))
         # зажим: клетка крупнее кадра источник не измеряет, а у края поля tan → ∞ и σ улетает (ядро на эксабайты);
@@ -316,8 +325,9 @@ class Eye:
         indep = (np.minimum(1.0, nat / _SIGMA_MIN)
                  * np.minimum(1.0, cap / np.maximum(nat, 1e-9)))
         out = (cx, cy, sigma, oct_i, ecc, indep, f, edge)
-        if len(self._geom) < 64:
-            self._geom[key] = out
+        self._geom[key] = out
+        if len(self._geom) > 64:
+            del self._geom[next(iter(self._geom))]   # старейшая поза уходит: замёрзший кэш считал бы всякий новый взгляд заново
         return out
 
     def ecc_of(self) -> np.ndarray:

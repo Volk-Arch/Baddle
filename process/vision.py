@@ -1,0 +1,247 @@
+"""Зрение — орган одного дома (`rt.vision`): кадр раскладывается один раз, стоячее поле шагает ходом мира, быстрый путь
+смотрит (`look_moment`), медленный узнаёт (`recognise_moment`). Дому остаётся дверь пикселей (`feed_video_frame`),
+поток мигов и тело; этажи вещи и места, взгляд, эпизоды — соседние органы (`process/`).
+
+Что орган держит: разложение текущего кадра (по тождеству объекта), стоячее поле, прожитое последнего шага мира
+(`world`), событие мира и памятность кадра (`event` · `memorable`), истории неожиданности и заряда (`Lived`).
+"""
+from __future__ import annotations
+
+import numpy as np
+
+
+class Vision:
+    """От света до снимка мига и его узнавания. Состояния между кадрами — стоячее поле и прожитое шага."""
+
+    def __init__(self, rt):
+        self.rt = rt
+        self._memo = None                # разложение кадра ⊕ прямой взгляд — по тождеству кадра (`eye_frame`)
+        self._inner = None               # стоячее поле (`adapters/inner_eye`), рождается первым кадром
+        self.frame = None                # разложение кадра, которым поле шагнуло последним (`world_step` раз на кадр)
+        self.world = None                # прожитое последнего шага мира: shift · surprise · explained · act_residual · advance · free
+        self.event = False               # событие мира на последнем шаге — неожиданность из ряда вон над своей историей
+        self.memorable = False           # памятен ли кадр: событие мира ⊕ заряд разбора (`_appraise_frame`)
+        self._appraised = None           # кадр, разобранный аппрайзалом (раз на кадр)
+        self._surprise_hist = None       # прожитая неожиданность шага мира (`Lived`)
+        self._charge_hist = None         # прожитый заряд момента (`Lived`)
+
+    # ── кадр ─────────────────────────────────────────────────────────────────────────────────────
+    def eye_frame(self, image, right=None, wide=None, fov_deg=None, wide_fov=None):
+        """Кадр раскладывается и прямой взгляд снимается один раз на кадр → (arr, frames, взгляд); память — по
+        тождеству кадров. Прямой взгляд — предсаккадная периферия: ландшафт саккадного поля и грубая ступень сведения.
+        `fov_deg` · `wide_fov` — оптика источника из его закона (поток передаёт их первым чтением кадра); без закона
+        кадр читается камерами самого тела (`SHARP_CAM` · `WIDE_CAM`)."""
+        from adapters.eye import SHARP_CAM, WIDE_CAM, default_eye
+        # спрошенный без пары берёт снятый с парой: моды левого глаза от пары не зависят, только биение;
+        # обратное неверно — без пары биения взять негде
+        memo = self._memo
+        if (memo is not None and memo[0] is image and (right is None or memo[3] is right)
+                and (wide is None or memo[5] is wide)):
+            return memo[1], memo[2], memo[4]
+        # глаз читает источник как есть: сетка размечена в углах (`docs/eye.md` §4), широкий кадр — та же сетка
+        arr = np.asarray(image)
+        fr = default_eye().frames(arr, None if right is None else np.asarray(right),
+                                  fov_deg=SHARP_CAM[1] if fov_deg is None else float(fov_deg),
+                                  wide=None if wide is None else np.asarray(wide),
+                                  wide_fov=WIDE_CAM[1] if wide_fov is None else float(wide_fov))
+        pre = default_eye().look(fr)
+        self._memo = (image, arr, fr, right, pre, wide)
+        return arr, fr, pre
+
+    def field(self):
+        """Стоячее поле — одно на дом, в системе головы (`adapters/inner_eye`)."""
+        inner = self._inner
+        if inner is None:
+            from adapters.inner_eye import InnerEye
+            inner = self._inner = InnerEye()
+        return inner
+
+    # ── шаг мира ─────────────────────────────────────────────────────────────────────────────────
+    def world_step(self, fr, pre, body=None, at=None) -> dict:
+        """Шаг мира — раз на кадр (узнаётся по разложению `fr`): стоячее поле переносится ходом мира и впитывает
+        прямой взгляд. `body` (`process.body.Body`): его каналы (`Body.take`: поворот ⊕ тангаж) — поворот головы
+        за кадр (рад), приор чтения хода: от своего поворота поле не пугается; охват тела за кадр (`V_REACH_MS`, разносы
+        глаз) — диапазон ландшафта хода; прочитанный ход судит мозжечок, и тело делает шаг пути — здесь и больше нигде
+        (спидометра и компаса у тела нет). `at` — время мира кадра: на нём тело отдаёт интегралы (одни часы с глазом);
+        None — всё накопленное (запись, камера). Наружу — прожитое кадра: shift · surprise · explained · act_residual ·
+        advance · free (м, nan без тела)."""
+        if self.frame is fr:
+            return self.world
+        rt = self.rt
+        reach = took = lane = turn = None
+        if body is not None:
+            # одно чтение интегралов тела на шаг, на кадре глаза: поворот — приор поля, время — масштаб хода и шаг
+            # пути; доложенное каналами, пока шаг идёт, достанется следующему
+            body.take_fix()                    # поправки позы от узнанного места — хозяин тела вносит их здесь
+            took = body.take(at)
+            turn = took[:2]
+            if float(body.baseline) > 0.0:
+                from process.body import V_REACH_MS
+                reach = V_REACH_MS * took[2] / float(body.baseline)   # сколько тело способно пройти за этот шаг
+                lane = rt._source_eye_h() / float(body.baseline)      # полоса тела — его же единица пути, разносов глаз
+        w = self.field().step(pre, turn=turn, reach=reach, lane=lane)
+        self.frame = fr
+        # свободная дальность — наружу в метрах: разносы глаз переводит тело (`baseline`), как и ход
+        free = float(w["free"])
+        self.world = {"shift": (float(w["shift"][0]), float(w["shift"][1])),
+                      "surprise": float(w["surprise"]), "explained": float(w["explained"]),
+                      "act_residual": w["act_residual"], "advance": w["advance"],
+                      "free": (free * float(body.baseline) if body is not None and free == free else float("nan"))}
+        if body is not None:
+            adv = w["advance"]
+            if body.v == body.v and (float(w["surprise"]) >= 1.0 or rt._crashed_now):
+                body.v = 0.0                       # разрыв мира и удар гасят известную скорость; неизвестную (nan: рождение,
+                #                                    сон) не обнуляют — ноль заставил бы мозжечок отвергать глаз
+            elif adv is not None and adv == adv and took[2] > 0.0 and float(body.baseline) > 0.0:
+                # мозжечок (`process.cerebellum`): скорость по отолитам — ожидание, ход глаза (м/с) — притязание;
+                # невязка шире прожитой — ложь глаза, и скорость остаётся за отолитами; глаз, отвергаемый подряд,
+                # всё же задаёт её (векция)
+                body.v = rt._cerebellum.speed(float(body.v), float(adv) * float(body.baseline) / took[2], rt._crashed_now)
+            body.advance(took[0], took[2])
+        # событие кадра — неожиданность шага мира «из ряда вон» над нормой своего потока (`Lived`, бар не ниже 0.1);
+        # смотреть ≠ запоминать
+        from core.primitives import Lived
+        hist = self._surprise_hist
+        if hist is None:
+            hist = self._surprise_hist = Lived(120, 30, 2.0 * 1.4826, robust=True)
+        # норма робастна (медиана ⊕ 2·1.4826·MAD): кадр-разрыв в окне иначе поднимает бар и глушит события на всё окно
+        bar = max(0.1, hist.width()) if hist.lived else 0.1
+        sp = float(self.world["surprise"])
+        norm = hist.lived                           # пока нормы нет, «из ряда вон» сказать не о чем
+        hist.add(sp)
+        # два вопроса — два имени: событие мира кончает место; памятный кадр (событие ⊕ заряд разбора,
+        # `_appraise_frame`) кладёт эпизод — место не кончается от того, что тело взволновалось
+        self.event = bool(norm and sp > bar)
+        self.memorable = self.event
+        t = rt.thing._things                  # объектные файлы едут с миром и гаснут его остатком
+        if t is not None:
+            # …кроме того, за которым следил взгляд потока (`Stream._select_gaze` держит его яму)
+            fld = self.field()
+            t.step(fld.shift_at, fld.unexplained_at, attended=rt._gaze_hold["well"])
+        return self.world
+
+    # ── фиксация ─────────────────────────────────────────────────────────────────────────────────
+    def _features(self, image, gaze=(0.0, 0.0), right=None, wide=None) -> dict:
+        """Одна фиксация в направлении `gaze` (доли полукадра) → {verge, sight, world, envelope}."""
+        # размер выхода не зависит от плотности источника: сетчатка размечена в углах; на грубом источнике клетки
+        # зажимаются в `_SIGMA_MIN`, и `indep` сам снимает им вес
+        from adapters.eye import default_eye, gaze_px
+        # кадр раскладывается один раз, от взгляда зависит только сетка
+        arr, fr, pre = self.eye_frame(image, right, wide)
+        # фовеация — взгляд, а не вырезка (кроп менял бы угловой размер вещи): `gaze` в долях полукадра, разрешение
+        # туда даёт сама сетчатка. Фиксация — один акт: глаз поворачивается и сводится разом из предсаккадной
+        # периферии (`Eye.fixate`); без сведения фаза фовеи заворачивается вблизи
+        sight = default_eye().fixate(fr, gaze=gaze_px(gaze[0] * arr.shape[1] * 0.5,
+                                                      gaze[1] * arr.shape[0] * 0.5, arr.shape),
+                                     prior=pre)
+        # стоячее поле (в системе головы) шагает прямым взглядом раз на кадр (`world_step`), а не фиксацией —
+        # перенос актом саккады его разрушает; фиксация поле только читает и метит своё направление осмотренным,
+        # а тонкое содержимое уходит на этаж вещи целым видом
+        inner = self.field()
+        self.world_step(fr, pre)
+        inner.inspect(sight.gaze)
+
+        def _u(v):
+            n = float(np.linalg.norm(v))
+            return v / n if n > 1e-9 else v
+        # сведение — акт и оно же дальность фиксируемой вещи; дальность пробы спрашивают у взгляда (`sight`).
+        # Признак узнавания — модули тех же мод ⊕ оппонентность тех же клеток. Личность читается у взгляда, а не у
+        # стоячего поля: поле ретинотопно, и после саккады вещь лежит в нём на грубой периферии
+        return {"verge": sight.verge_norm, "sight": sight, "world": dict(self.world),
+                "envelope": np.concatenate([_u(sight.env), _u(sight.colour)])}
+
+    def _appraise_frame(self, feat: dict) -> None:
+        """Кадр разбирается один раз — остатком шага мира: своё движение вычло само поле, остаётся «что изменилось
+        в мире», и оно двигает химию тем же разбором, что текст и звук. Здесь же решается, памятен ли кадр. Пустой
+        (плоский) кадр — молчащий канал, разбирать в нём нечего."""
+        env = np.asarray(feat["envelope"], dtype=float)
+        if env.size == 0 or not np.any(env):
+            return
+        wf = self.frame
+        if wf is None or wf is self._appraised:
+            return
+        self._appraised = wf
+        self.rt._appraise_and_apply(float(feat["world"]["surprise"]))
+        # …и заряд момента делает кадр памятным сверх события мира (`world_step`): всплеск валентности над
+        # своей нормой
+        from core.primitives import Lived
+        c_hist = self._charge_hist
+        if c_hist is None:
+            c_hist = self._charge_hist = Lived(120, 30, 2.0, robust=False)   # заряд момента: среднее ⊕ 2σ своей истории
+        val = abs(float(self.rt.loop.state.valence))
+        c_bar = max(0.15, c_hist.width()) if c_hist.lived else 0.15
+        c_hist.add(val)
+        if val > c_bar:
+            self.memorable = True
+
+    # ── два пути мига ────────────────────────────────────────────────────────────────────────────
+    def look_moment(self, frame, label=None, frame_right=None, frame_wide=None,
+                    gaze=None, body=None, extent: float = 0.0) -> dict:
+        """Быстрый путь мига — «где»: шаг мира, один взгляд, вид в яму вещи по непрерывности, раскладка места.
+        Наружу — снимок мига: всё, что нужно медленному пути (`recognise_moment`), не заглядывая в живые органы.
+
+        Миг мира — один взгляд: куда смотреть, решил зовущий (`Stream._select_gaze`), и `gaze` приходит долей
+        кадра (нет его — взгляд прямой); `extent` — протяжённость того, на что взгляд сел (рад), мерил её тот же
+        выбор. `body` — тело с одометрией (`process.body.Body`): его каналы — поворот головы, шаг мира читает его
+        ход и двигает его, его положение — файл места. `label` — слово учителя об этом миге: оно цепляется к тому,
+        что осело (`_dig_thing`), а произносит его медленный путь."""
+        arr = np.asarray(frame)
+        gx, gy = (0.5, 0.5) if gaze is None else (float(gaze[0]), float(gaze[1]))
+        _, fr, pre = self.eye_frame(arr, frame_right, frame_wide)
+        # шаг мира — прямым взглядом, до фиксации и раз на кадр (повторный запрос отдаёт то же прожитое): перенос
+        # актом саккады поле разрушил бы, а фиксация его только читает
+        world = self.world_step(fr, pre, body)
+        # фовеация — взгляд, а не вырезка (кроп менял бы угловой размер вещи): взгляд долей полукадра, у каждой
+        # оси своё полуполе (y вверх), разрешение туда даёт сама сетчатка. Падение фиксации — падение органа, оно
+        # обязано быть видно, а не глотаться взглядом в центр
+        feat = self._features(arr, (2.0 * gx - 1.0, -(2.0 * gy - 1.0)), frame_right, frame_wide)
+        self._appraise_frame(feat)
+        view, sight = feat["envelope"], feat["sight"]
+        # взгляд в радианах берётся у самого глаза (`Sight.gaze`), а не выводится обратно из округлённой доли кадра
+        at = (float(sight.gaze[0]), float(sight.gaze[1]))
+        # вид мига идёт в яму вещи: «та же вещь» — по непрерывности взгляда, а не по имени
+        dug = self.rt.thing._dig_thing([view], label=label, at=at, extent=float(extent))
+        # снимок мига: событие и памятность — этого кадра; `*_since` медленный путь конвейера копит сам.
+        # «Есть ли пара» (`paired`) спрашивается у глаза, а не у того, кто передал кадры: правый кадр может прийти
+        # и не дать биения. Без пары дальность — nan, сведение — ноль
+        return {"layout": self.rt.place._scene_layout(arr),   # раскладка периферии прямого взгляда — вид места
+                "world": world,          # прожитое кадра: шаг мира прямым взглядом
+                "event": bool(self.event), "event_since": bool(self.event),
+                "cut_since": float(world["surprise"]) >= 1.0, "memorable": bool(self.memorable),
+                "view": view, "dug": dug, "label": label,
+                "paired": bool(pre.paired),
+                "pose": None if body is None else (float(body.x), float(body.y), float(body.heading)),
+                "body": body,
+                # взгляд этого мига наружу: куда смотрел (рад), сведение и сам взгляд — им пробы спрашивают дальность
+                "look": {"act": at, "verge": feat["verge"], "sight": sight}}
+
+    def recognise_moment(self, m: dict) -> dict:
+        """Медленный путь мига — узнавание и память по снимку мига (`look_moment`), а не по живым органам, под
+        замком ядра: что это (`_read_dug` — ядро вещей, каким оно было до рытья), вещь — узлом общего ядра, где я
+        (`_place_moment` — по раскладке и позе того мига; поправку позы место кладёт телу, вносит её хозяин), эпизод
+        место ⊗ вещь. Медленный, потому что узнавание дорожает с памятью, а глаз ждать не должен."""
+        if m["label"]:
+            self.rt.ear.hearing.code(m["label"])   # незнакомое слово учителя рот произносит секундами — до замка ядра
+        with self.rt._core:                         # одна сессия записи ядра и гиппокампа
+            return self._recognise(m)
+
+    def _recognise(self, m: dict) -> dict:
+        from process.body import Pose
+        rt = self.rt
+        pose = m["pose"]
+        snap = Pose(*pose) if pose is not None else None
+        # два чтения одного кадра, два органа: осмотр фовеи отвечает «что это», раскладка всего поля — «какое это
+        # место» (раз на кадр, не на фиксацию)
+        laid = rt.thing._read_dug(m["dug"])
+        # осевшая вещь — узлом в общее ядро, прежде места: конец толчка мысли — последний вошедший в окно узел, и им
+        # должна быть самая крупная единица мига (место содержит вещь), иначе мысль по карте не начинается
+        rt.thing.publish_thing(laid["key"], word=m["label"], seen=laid["name"])
+        place = rt.place._place_moment(m["layout"], snap, m["event"], m["event_since"], m["cut_since"])
+        if snap is not None and (snap.x, snap.y, snap.heading) != tuple(pose):
+            m["body"].post_fix(pose, (snap.x, snap.y, snap.heading))
+        # где я ⊗ что здесь стоит — один эпизод
+        rt.episodes._lay_episode(place, m["view"], event=m["event"], memorable=m["memorable"])
+        return {"paired": m["paired"],
+                "world": m["world"],     # прожитое кадра: шаг мира прямым взглядом
+                "place": place,          # какое это место — «я это видел» или только что положенный вид
+                "thing": laid["key"]}    # яма, в которую лёг осмотр (`t{n}`) — её файл держит взгляд потока

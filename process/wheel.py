@@ -3,8 +3,6 @@
 """
 from __future__ import annotations
 
-from utils.swallow import swallowed
-
 
 class Wheel:
     """Руль и педаль одного дома — и то, чем этот тик был прожит телом."""
@@ -20,10 +18,7 @@ class Wheel:
         """ЧЕМ ЭТОТ КАДР БЫЛ ПРОЖИТ ТЕЛОМ ЗА РУЛЁМ: удар (боль), нагрузка и пол (вестибуляр), пара «руль → поворот»
         мозжечку. Нагрузка и пара — тонкая частота: параллельный парво-тик их не повторяет."""
         if crashed:                          # a crash is pain, not hunger (startle, like looming)
-            try:
-                self.rt._appraise_and_apply(min(1.0, 0.6 + float(crash_speed)))   # harder hit → bigger startle
-            except Exception:
-                swallowed()
+            self.rt._appraise_and_apply(min(1.0, 0.6 + float(crash_speed)))   # harder hit → bigger startle
         if not parvo:                        # удар мига, нагрузка и пара руля — у тонкого пути
             self.rt._crashed_now = bool(crashed)
             # тело — из закона источника; источник без тела (настольная пара) нагрузки не даёт — она не
@@ -32,7 +27,7 @@ class Wheel:
                 self.rt.vestibular._feel_load(float(depth_law["g_lat"]), float(depth_law["g_lon"]))
                 self.rt._cerebellum.feel_load(float(depth_law["g_lat"]), float(depth_law["g_lon"]), bool(crashed))
                 if "steer" in depth_law and self.rt._video_stream is not None:    # пара «применённый руль → поворот»
-                    _iw = self.rt._inner_world                                     # …берётся при согласии поля и каналов
+                    _iw = self.rt.vision.world                                     # …берётся при согласии поля и каналов
                     self.rt._cerebellum.learn_turn(float(depth_law["steer"]), float(self.rt._video_stream.body.v),
                                                    float(depth_law["yaw_rate"]), float(dt), bool(crashed),
                                                    disagree=None if _iw is None else _iw["act_residual"])
@@ -90,7 +85,7 @@ class Wheel:
 
     def _free_ahead(self) -> float:
         """Свободная дальность впереди, м (шаг мира, `InnerEye.free_ahead`): `inf` — чисто, `nan` — пары нет."""
-        iw = self.rt._inner_world
+        iw = self.rt.vision.world
         return float("nan") if iw is None else float(iw["free"])
 
     def _pedal(self, kappa: float) -> "tuple[float, float]":

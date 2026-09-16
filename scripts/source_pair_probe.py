@@ -35,7 +35,7 @@ def source(engine: str) -> dict:
     from process.drive_runner import FreeRun
     rt = Runtime(auto_load=False)
     fx = []
-    _lm = rt.look_moment
+    _lm = rt.vision.look_moment
 
     def look_moment(*a, **kw):
         # ⊙ живой поток смотрит мигами (09-11): взгляд мига — у быстрого пути, один на кадр
@@ -45,7 +45,7 @@ def source(engine: str) -> dict:
         from adapters.eye import _BAND_EDGES as _BE
         fx.append((float(np.nanmedian(s.disparity[:_BE[1]])) if s is not None and s.paired else None, look["verge"]))
         return m
-    rt.look_moment = look_moment
+    rt.vision.look_moment = look_moment
     kw = {"spawn": None, "carla_port": int(os.environ.get("CL_PORT", 2000))}
     run = FreeRun(rt, world_kw=kw, fps=20.0)
     rt._drive_run = run

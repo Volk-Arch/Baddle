@@ -280,7 +280,7 @@ class FreeRun(_RunBase):
             if st is not None and st.is_alive():
                 st.join(timeout=3.0)
             # без конвейера узнавание снова идёт подряд, и быстрый путь читает ядро сам
-            self.rt._stream().recognise = self.rt.recognise_moment
+            self.rt._stream().recognise = self.rt.vision.recognise_moment
             self.rt.gaze._expect_snap = {"ahead": {"stretch": None, "view": None, "confidence": 0.0},
                                     "want": None, "held": []}   # пусто, не None: быстрый путь ядра не читает
             self._shutdown_world()
@@ -344,7 +344,7 @@ class FreeRun(_RunBase):
 
     def _slow_loop(self) -> None:
         """Узнавание — второй поток конвейера: берёт самый свежий миг, как только кончил прошлый
-        (`Runtime.recognise_moment`), и выкладывает быстрому пути снимок ожидания (`_expect_snap`), чтобы тот не
+        (`Vision.recognise_moment`), и выкладывает быстрому пути снимок ожидания (`_expect_snap`), чтобы тот не
         ходил по ядру, которое пишет узнавание."""
         while not self.stop_event.is_set():
             if not self._moment_ev.wait(0.1):
@@ -355,7 +355,7 @@ class FreeRun(_RunBase):
             if m is None:
                 continue
             try:
-                self.rt.recognise_moment(m)
+                self.rt.vision.recognise_moment(m)
                 self.rt.gaze._expect_snap = self.rt.gaze._expect_now()
                 self.recognised += 1
             except Exception as e:                 # узнавание упало — глаз и руль живут дальше, причина наружу

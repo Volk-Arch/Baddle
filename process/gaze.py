@@ -5,8 +5,6 @@
 """
 from __future__ import annotations
 
-from utils.swallow import swallowed
-
 
 class Gaze:
     """Ожидание мига и тяга взгляда сверху: место целит глаз, мысль целит глаз."""
@@ -26,13 +24,9 @@ class Gaze:
         держит ядро, с весом удержания (им целит мысль)} — одно чтение ядра на миг, под замком ядра: его пишут миг
         мысли, узнавание и речь из своих потоков."""
         with self.rt._core:
-            try:
-                ahead = self.what_is_ahead(steps=1)
-            except Exception:
-                swallowed()
-                ahead = {}
+            ahead = self.what_is_ahead(steps=1)
             place = self.rt.place
-            w = place._place_index(ahead.get("view"))
+            w = place._place_index(ahead["view"])
             want = place._places_core().mean(w) if w is not None else None
             bc = self.rt.substrate.belief_core
             held = [(k, float(bc._hold[k])) for k in bc.held_keys()] if bc is not None else []
@@ -61,21 +55,18 @@ class Gaze:
         if t is None or t.where.shape[0] == 0:
             return None
         ex = ex if ex is not None else self._expectation()
-        try:
-            import numpy as _np
-            from core.suppression_posterior import HALF_SATURATED
-            from process.saccade import gaze_frac as _gfr
-            for k, _wgt in ex["held"]:
-                ks = str(k)
-                if not ks.startswith("вещь:t") or not ks[len("вещь:t"):].isdigit():
-                    continue
-                w = int(ks[len("вещь:t"):])
-                if w >= t.where.shape[0] or t.trace[w] <= HALF_SATURATED or not _np.all(_np.isfinite(t.where[w])):
-                    continue
-                _b = _gfr(t.where[w], _np.shape(frame)[:2])
-                return (float(_b[0]), float(_b[1]), float(min(1.0, max(0.0, _wgt))))
-        except Exception:
-            swallowed()
+        import numpy as _np
+        from core.suppression_posterior import HALF_SATURATED
+        from process.saccade import gaze_frac as _gfr
+        for k, _wgt in ex["held"]:
+            ks = str(k)
+            if not ks.startswith("вещь:t") or not ks[len("вещь:t"):].isdigit():
+                continue
+            w = int(ks[len("вещь:t"):])
+            if w >= t.where.shape[0] or t.trace[w] <= HALF_SATURATED or not _np.all(_np.isfinite(t.where[w])):
+                continue
+            _b = _gfr(t.where[w], _np.shape(frame)[:2])
+            return (float(_b[0]), float(_b[1]), float(min(1.0, max(0.0, _wgt))))
         return None
 
     def _ahead_gaze(self, frame, ex: "dict | None" = None) -> "tuple | None":
@@ -86,35 +77,32 @@ class Gaze:
         fractions, or None when there is nothing to expect."""
         import numpy as _np
         ex = ex if ex is not None else self._expectation()
-        conf = float(ex["ahead"].get("confidence") or 0.0)
+        conf = float(ex["ahead"]["confidence"])
         # no layout before a place has been seen: nothing to aim at is an answer, not an error
         want = ex["want"]
         if want is None or conf <= 0.0:
             return None
-        try:
-            from adapters.eye import default_eye, RINGS, SPOKES, ORIENTS
-            here = self.rt.place._scene_layout(frame)
-            want = _np.asarray(want, dtype=float)
-            nr = RINGS - 2 * RINGS // 3
-            g = nr * SPOKES * ORIENTS                    # периферия глаза: кольцо × спица × ориентация
-            if here.size < g or want.size < g:
-                return None
-            # разница живёт в клетке, а клетка есть направление: `_grid` переводит её угол в пиксели той же
-            # сеткой, какой смотрит глаз
-            a = _np.abs(here[:g]).reshape(nr, SPOKES, ORIENTS).mean(2)
-            b = _np.abs(want[:g]).reshape(nr, SPOKES, ORIENTS).mean(2)
-            d = _np.abs(b - a)
-            if not _np.any(d):
-                return None
-            r, sp = _np.unravel_index(int(_np.argmax(d)), d.shape)
-            _hw = _np.shape(frame)[:2]
-            eye = default_eye()
-            from adapters.eye import SHARP_CAM
-            cx, cy, _sg, _oi, _ec, _in, _f, _e = eye._grid(_hw, SHARP_CAM[1], (0.0, 0.0))   # угол острой камеры — как у сетки `_eye_frame`
-            return (float(cx[2 * RINGS // 3 + r, sp] / max(_hw[1], 1)),
-                    float(cy[2 * RINGS // 3 + r, sp] / max(_hw[0], 1)), conf)
-        except Exception:
+        from adapters.eye import default_eye, RINGS, SPOKES, ORIENTS
+        here = self.rt.place._scene_layout(frame)
+        want = _np.asarray(want, dtype=float)
+        nr = RINGS - 2 * RINGS // 3
+        g = nr * SPOKES * ORIENTS                    # периферия глаза: кольцо × спица × ориентация
+        if here.size < g or want.size < g:
             return None
+        # разница живёт в клетке, а клетка есть направление: `_grid` переводит её угол в пиксели той же
+        # сеткой, какой смотрит глаз
+        a = _np.abs(here[:g]).reshape(nr, SPOKES, ORIENTS).mean(2)
+        b = _np.abs(want[:g]).reshape(nr, SPOKES, ORIENTS).mean(2)
+        d = _np.abs(b - a)
+        if not _np.any(d):
+            return None
+        r, sp = _np.unravel_index(int(_np.argmax(d)), d.shape)
+        _hw = _np.shape(frame)[:2]
+        eye = default_eye()
+        from adapters.eye import SHARP_CAM
+        cx, cy, _sg, _oi, _ec, _in, _f, _e = eye._grid(_hw, SHARP_CAM[1], (0.0, 0.0))   # угол острой камеры — как у сетки `eye_frame`
+        return (float(cx[2 * RINGS // 3 + r, sp] / max(_hw[1], 1)),
+                float(cy[2 * RINGS // 3 + r, sp] / max(_hw[0], 1)), conf)
 
     def what_is_ahead(self, steps: int = 1) -> dict:
         """Что впереди — читается общим ядром: от узла нынешнего места `steps` направленных шагов по `W_asym` к

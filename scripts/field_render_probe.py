@@ -182,15 +182,15 @@ def main() -> int:
         if vs is not None:
             rec.drive(vs.body, i)
         frame = rec.frame(i)
-        ie = rt._inner_field()
+        ie = rt.vision.field()
         V_prev = ie.V.copy()                                    # поле ДО этого взгляда — из него ждало
         rt.feed_video_frame(frame, frame_right=fk.get("frame_right"), depth_law=fk.get("law"),
                             dt=rec.dt, parvo=True)
         if i % every:
             continue
         # взгляд, которым поле шагнуло, — прямой взгляд этого кадра: разложение помнится по самому кадру
-        # (`_eye_frame`), и второй раз не считается
-        sight = rt._eye_frame(frame, fk.get("frame_right"), fk.get("frame_wide"))[2]
+        # (`Vision.eye_frame`), и второй раз не считается
+        sight = rt.vision.eye_frame(frame, fk.get("frame_right"), fk.get("frame_wide"))[2]
         if sight is None or ie._mu0 is None or ie.n < 2:
             continue
         eye = ie.eye
@@ -210,10 +210,10 @@ def main() -> int:
         den = float(np.sqrt((np.abs(z[both]) ** 2).sum() * (np.abs(z2[both]) ** 2).sum()))
         c_ren = num / den if den > 1e-12 else 0.0
         c_fld = _corr(_half(exp_img), _half(eye_img))
-        w = rt._inner_world or {}
-        rows.append((i, c_ren, c_fld, float(w.get("explained", float("nan"))), bool(rt._world_event)))
+        w = rt.vision.world or {}
+        rows.append((i, c_ren, c_fld, float(w.get("explained", float("nan"))), bool(rt.vision.event)))
         print(f"  f{i:05d}  ren {c_ren:.3f}  ждало~глаз {c_fld:+.3f}  explained {w.get('explained', float('nan')):.3f}"
-              f"{'  EVENT' if rt._world_event else ''}  · {time.time() - t0:.0f} s", flush=True)
+              f"{'  EVENT' if rt.vision.event else ''}  · {time.time() - t0:.0f} s", flush=True)
         # полоса из четырёх панелей, каждая вдвое меньше кадра; перед уменьшением — сглаживание (λ фовеи 4 px)
         pans = [_grey8(_half(g) / 255.0, signed=False), _grey8(_half(_box(eye_img, 1)), True),
                 _grey8(_half(_box(exp_img, 1)), True), _grey8(_half(mu_img), False)]

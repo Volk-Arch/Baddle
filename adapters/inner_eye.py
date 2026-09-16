@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from adapters.eye import ORIENTS, TWO_PI, _BAND_EDGES, _SIGMA_MIN, default_eye
+from adapters.eye import ORIENTS, TWO_PI, _BAND_EDGES, _SIGMA_MIN, cell_dirs, default_eye
 from core.primitives import settle_vertex
 
 #: лестница чтения поворота — от крупных клеток к мелким, полосами самой сетчатки
@@ -270,9 +270,10 @@ class InnerEye:
         pr = self._pair(sight)
         if pr is None or h is None or not h > 0.0 or self._sig is None:
             return float("nan")
-        ok, R, th, al = pr
-        phi = float(sight.gaze[0]) + th * np.cos(al)                  # угол луча от оси головы: вправо
-        psi = -(float(sight.gaze[1]) + th * np.sin(al))               # …вниз (у сетки +y — вверх: `_grid.to_px`)
+        ok, R, _th, _al = pr
+        ax, ay = cell_dirs(self._ecc, self._alpha, sight.gaze)         # направления клеток от оси головы
+        phi = ax[ok]                                                   # угол луча: вправо
+        psi = -ay[ok]                                                  # …вниз (у сетки +y — вверх: `_grid.to_px`)
         lane = (np.abs(R * np.sin(phi)) <= h) & (R * np.sin(psi) >= -h)
         if not lane.any():
             return float("inf")
@@ -432,9 +433,7 @@ class InnerEye:
             a = a[np.hypot(a[:, 0] - float(spare[0]), a[:, 1] - float(spare[1])) > self._fovea]
             if a.shape[0] == 0:
                 return np.zeros(self.V.shape[:2], dtype=np.float32)
-        gx, gy = float(sight.gaze[0]), float(sight.gaze[1])
-        cx = gx + self._ecc[:, None] * np.cos(self._alpha)[None, :]
-        cy = gy + self._ecc[:, None] * np.sin(self._alpha)[None, :]
+        cx, cy = cell_dirs(self._ecc, self._alpha, sight.gaze)
         d = np.hypot(cx[..., None] - a[None, None, :, 0], cy[..., None] - a[None, None, :, 1])
         f = (a[None, None, :, 2] * (d <= self._fovea)).sum(axis=2)
         return np.minimum(f, 1.0).astype(np.float32)

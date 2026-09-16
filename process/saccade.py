@@ -47,13 +47,13 @@ def settle_landing(prio: np.ndarray, start, ecc, alpha, edge, kernel: "float | N
     шаг спицы), иначе сотни клеток фовеи тянули бы посадку счётом, а не площадью. `kernel` — масштаб снаружи
     (поправка идёт в масштабе запуска); без него — ширина кольца под точкой. Кончается, когда сдвиг тоньше десятой
     масштаба или перестаёт сжиматься. → (x, y рад, масштаб первого шага)."""
+    from adapters.eye import cell_dirs
     R, S = prio.shape
     ecc = np.asarray(ecc, dtype=float)
     alpha = np.asarray(alpha, dtype=float)
     edge = np.asarray(edge, dtype=float)
     width = np.diff(edge)
-    cx = ecc[:, None] * np.cos(alpha)[None, :]
-    cy = ecc[:, None] * np.sin(alpha)[None, :]
+    cx, cy = cell_dirs(ecc, alpha)
     area = (width * ecc * (2.0 * np.pi / S))[:, None] * np.ones((1, S))
     w0 = np.clip(np.asarray(prio, dtype=float), 0.0, None) * area
     p = np.array([float(start[0]), float(start[1])])
@@ -95,13 +95,13 @@ def found_extent(prio: np.ndarray, at, ecc, alpha, edge, sig: float) -> float:
     """Протяжённость найденного — среднеквадратичный радиус ландшафта вокруг `at` (рад, в системе того взгляда, чей
     ландшафт) в гауссовом окне `sig` (масштаб запуска); вес — якобиан сетки. Ноль — нечего мерить. На равномерной
     энергии (шум) это √2·sig — мера окна, а не вещи."""
+    from adapters.eye import cell_dirs
     ecc = np.asarray(ecc, dtype=float)
     alpha = np.asarray(alpha, dtype=float)
     edge = np.asarray(edge, dtype=float)
     if sig <= 0.0:
         return 0.0
-    cx = ecc[:, None] * np.cos(alpha)[None, :]
-    cy = ecc[:, None] * np.sin(alpha)[None, :]
+    cx, cy = cell_dirs(ecc, alpha)
     area = (np.diff(edge) * ecc * (2.0 * np.pi / len(alpha)))[:, None] * np.ones((1, len(alpha)))
     r2 = (cx - float(at[0])) ** 2 + (cy - float(at[1])) ** 2
     w = np.clip(np.asarray(prio, dtype=float), 0.0, None) * area * np.exp(-r2 / (2.0 * sig * sig))
@@ -113,7 +113,7 @@ def bias_field(prio: np.ndarray, bias, shape, fov_deg: float = 90.0, sight=None)
     """Тяга ожидания на ландшафте: `bias` = (x, y долей кадра, сила). Тянется клетка, чьё направление — взгляд
     `sight` ⊕ смещение клетки, не одно смещение — ближе к названной точке, шириной 0.3 кадра; ландшафт умножается,
     так что громкая неожиданность берёт своё."""
-    from adapters.eye import default_eye, focal_px
+    from adapters.eye import cell_dirs, default_eye, focal_px
     bx, by, bstr = float(bias[0]), float(bias[1]), max(0.0, float(bias[2]))
     if bstr <= 0.0:
         return prio
@@ -123,8 +123,9 @@ def bias_field(prio: np.ndarray, bias, shape, fov_deg: float = 90.0, sight=None)
     g0 = sight.gaze if sight is not None else (0.0, 0.0)
     h, w = int(shape[0]), int(shape[1])
     f = focal_px(float(fov_deg), w)
-    gx = 0.5 + f * np.tan(float(g0[0]) + ecc[:, None] * np.cos(al)[None, :]) / w
-    gy = 0.5 - f * np.tan(float(g0[1]) + ecc[:, None] * np.sin(al)[None, :]) / h
+    ax, ay = cell_dirs(ecc, al, g0)
+    gx = 0.5 + f * np.tan(ax) / w
+    gy = 0.5 - f * np.tan(ay) / h
     d2 = (gx - bx) ** 2 + (gy - by) ** 2
     return prio * (1.0 + bstr * np.exp(-d2 / (2.0 * 0.3 ** 2)))
 

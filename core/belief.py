@@ -20,11 +20,12 @@ def unit(v, dtype=np.float32) -> np.ndarray:
 class Belief:
     """Члены в ямах, чтение оседанием. `dtype` — точность членов: виды сетчатки float32, фазы ядра float64."""
 
-    __slots__ = ("_buf", "_dtype")
+    __slots__ = ("_buf", "_dtype", "_wcnt")
 
     def __init__(self, D: int = 0, dtype=np.float32):
         self._dtype = dtype
         self._buf = (np.zeros((0, int(D)), dtype=dtype), np.zeros(0, dtype=np.int64), 0)
+        self._wcnt = np.zeros(0, dtype=np.int64)                # членов по ямам — счёт ведётся рытьём, не переписью
 
     # ── члены и ямы — согласованным срезом (буферы и число вырытого берутся одним кортежем) ──
     @property
@@ -37,6 +38,7 @@ class Belief:
         a = np.asarray(a, dtype=self._dtype)
         b = self._buf
         self._buf = (a, b[1], int(min(a.shape[0], b[1].shape[0])) if b[1].shape[0] else int(a.shape[0]))
+        self._recount()
 
     @property
     def well(self) -> np.ndarray:
@@ -48,6 +50,7 @@ class Belief:
         a = np.asarray(a, dtype=np.int64)
         b = self._buf
         self._buf = (b[0], a, int(min(a.shape[0], b[0].shape[0])))
+        self._recount()
 
     @property
     def n_members(self) -> int:
@@ -57,10 +60,21 @@ class Belief:
     @property
     def n_wells(self) -> int:
         """Живые ямы — те, у кого есть хоть один член."""
-        return int(np.count_nonzero(np.bincount(self.well))) if self.n_members else 0
+        return int(np.count_nonzero(self._wcnt))
 
     def alive(self) -> np.ndarray:
-        return np.flatnonzero(np.bincount(self.well)) if self.n_members else np.zeros(0, dtype=np.int64)
+        """Номера живых ям по возрастанию."""
+        return np.flatnonzero(self._wcnt)
+
+    def well_count(self, w: int) -> int:
+        """Сколько членов в яме `w`; 0 у пустой или несуществующей."""
+        w = int(w)
+        return int(self._wcnt[w]) if 0 <= w < self._wcnt.size else 0
+
+    def _recount(self) -> None:
+        """Счёт по ямам заново — после переписи членов целиком (ночь, загрузка, подмена буфера)."""
+        _, w = self._rows()
+        self._wcnt = np.bincount(w).astype(np.int64) if w.size else np.zeros(0, dtype=np.int64)
 
     def _rows(self) -> tuple:
         Vb, wb, k = self._buf
@@ -88,6 +102,10 @@ class Belief:
         Vb[k:k + m] = rows
         wb[k:k + m] = int(well)
         self._buf = (Vb, wb, k + m)
+        w = int(well)
+        if w >= self._wcnt.size:
+            self._wcnt = np.concatenate([self._wcnt, np.zeros(w + 1 - self._wcnt.size, dtype=np.int64)])
+        self._wcnt[w] += m
         return int(k)
 
     def capacity(self) -> int:
@@ -98,6 +116,7 @@ class Belief:
         V, w = self._rows()
         mask = np.asarray(mask, dtype=bool)
         self._buf = (V[mask].copy(), w[mask].copy(), int(mask.sum()))
+        self._recount()
 
     # ── чтение оседанием ──
     def sims(self, x, upto: "int | None" = None) -> np.ndarray:
@@ -167,3 +186,4 @@ class Belief:
         V = V if V.ndim == 2 else np.zeros((0, 0), dtype=self._dtype)
         well = np.asarray(d["well"] or [], dtype=np.int64)
         self._buf = (V, well, int(min(V.shape[0], well.size)))
+        self._recount()

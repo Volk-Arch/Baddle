@@ -54,18 +54,13 @@ def main():
     #   этого не хватало прежним ездовым пробам, и потому их «до/после» совпадали бит в бит.
     # органы одного пути: взгляд мига (`look_moment`) и «где я» (`_place_moment`) — их зовёт поток кадров
     seen = {"look_moment": 0, "_place_moment": 0, "earned_depth": 0, "ticks": 0}
-    for nm in ("look_moment", "_place_moment"):
-        _orig = getattr(rt, nm, None)
-        if _orig is None:
-            continue
+    for organ, nm in ((rt.vision, "look_moment"), (rt.place, "_place_moment")):   # органы зовутся по имени, не через дом
+        _orig = getattr(organ, nm)
 
         def _wrap(*a, _o=_orig, _n=nm, **kw):
             seen[_n] += 1
             return _o(*a, **kw)
-        try:
-            setattr(rt, nm, _wrap)
-        except Exception:
-            pass
+        setattr(organ, nm, _wrap)
 
     # ⊙ пара — контракт входа, а не режим (09-13): живой мир всегда отдаёт два глаза, глубина всегда заработанная
     run = FreeRun(rt, duration_s=SECONDS,

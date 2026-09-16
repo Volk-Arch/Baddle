@@ -198,7 +198,7 @@ def live_eye():
     seen = []
     vs = rt._stream()
 
-    def seam(m, _o=rt.recognise_moment):
+    def seam(m, _o=rt.vision.recognise_moment):
         out = _o(m)
         seen.append((m, out or {}))
         return out
