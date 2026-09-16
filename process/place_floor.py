@@ -241,7 +241,7 @@ class PlaceFloor:
             return {}
         v = f"p{cur}"
         out: dict = {"view": v, "known": bool(self._place_known), "n_places": pf.n_wells}
-        a = self.rt.what_is_ahead(steps=1)
+        a = self.rt.gaze.what_is_ahead(steps=1)
         if a["view"]:
             out["ahead_confidence"] = a["confidence"]
         return out

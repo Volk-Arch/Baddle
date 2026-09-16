@@ -45,10 +45,10 @@ def main() -> int:
         vs = rt._video_stream
         f = vs._last_fovea if vs is not None else None
         fov.append((f["cx"], f["cy"], f["r"]) if f else (np.nan, np.nan, np.nan))
-        place.append(rt._place_cur if rt._place_cur is not None else -1)
-        known.append(bool(rt._place_known))
+        place.append(rt.place._place_cur if rt.place._place_cur is not None else -1)
+        known.append(bool(rt.place._place_known))
         if i % 400 == 0:
-            print(f"  кадр {i}/{end2} · место {rt._place_cur}", flush=True)
+            print(f"  кадр {i}/{end2} · место {rt.place._place_cur}", flush=True)
     place = np.asarray(place); known = np.asarray(known); fov = np.asarray(fov, dtype=float)
     # первый кадр каждой ямы на круге 1 и первый кадр её узнавания на круге 2
     first_dig, first_rec = {}, {}

@@ -57,17 +57,17 @@ def main() -> int:
     print(f"{rec.name}: круг 1 — кадры 0…{end1} · ямы роются", flush=True)
     for i in range(0, end1):
         _feed(rt, rec, i, now, times)
-    pf = rt._places
+    pf = rt.place._places
     print(f"  после круга 1: мест {pf.n_wells} · видов {pf.n} · узлов ядра {rt.substrate.belief_core.n_nodes}")
     summ = run_rem_cycle(rt.substrate, runtime=rt)
-    print(f"  ночь: {summ.get('belief')} · мест после ночи {rt._places.n_wells} · видов {rt._places.n}")
+    print(f"  ночь: {summ.get('belief')} · мест после ночи {rt.place._places.n_wells} · видов {rt.place._places.n}")
     path = os.path.join(tempfile.gettempdir(), f"baddle_vision_memory_{os.getpid()}.json")
     r = rt.save(path)
     print(f"  связка → {path}: {r['ok']} {r.get('error') or ''} · {os.path.getsize(path) // 1024} КБ")
 
     rt2 = Runtime(data_path=path, auto_load=True)                 # другой процесс памяти: строгая связка
     rt2._parvo_owns_scan = True
-    pf2 = rt2._places
+    pf2 = rt2.place._places
     print(f"  загружено: мест {pf2.n_wells if pf2 else 0} · видов {pf2.n if pf2 else 0} · узлов ядра {rt2.substrate.belief_core.n_nodes}")
     if pf2 is None or pf2.n != len(diag1.true_pose):
         print(f"  ⚠ виды после загрузки {pf2.n if pf2 else 0} против {len(diag1.true_pose)} вырытых: истина видов не по порядку — диагноз кругa 2 слеп")

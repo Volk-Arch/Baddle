@@ -149,26 +149,26 @@ def record_steps(rt, sim) -> list:
         if fresh:
             y0 = (body._seen[0] - s0[0]) if body is not None else float("nan")
             t_eat = (body._seen[2] - s0[2]) if body is not None else float("nan")   # время, съеденное шагом
-            t = getattr(rt, "_things", None)
+            t = getattr(rt.thing, "_things", None)
             acts = rt._inner_field().acts
             for a in before + acts:
                 held.setdefault(id(a), a)
             # ⊙ МЕСТО НА ЭТОМ ШАГЕ (09-12, ⑥): сколько ям, в которой тело, узнана ли, где тело по своей одометрии —
             #   пишет их узнавание, шаг мира лишь снимает
-            pf = getattr(rt, "_places", None)
+            pf = getattr(rt.place, "_places", None)
             place = None
             if pf is not None and body is not None:
-                cur = rt._place_cur
+                cur = rt.place._place_cur
                 # ⊙ ЧТО ВПЕРЕДИ (09-13, роадмап 4, ⑦): на входе в яму орган называет следующую — тот же `what_is_ahead`
                 #   (шаг по `W_asym` между узлами мест), что читает руль; спрошено раз на вход, судится против ямы,
                 #   в которую тело вошло следом. ⊗ `ahead_probe` на грубом захвате маршрута (5 к/с, 2 ямы на круг) не
                 #   задавал ни одного вопроса — грань ям есть грань живого мира, и вопрос живёт у его судьи.
                 ahead = None
                 if cur is not None and cur != last["cur"]:
-                    a = rt.what_is_ahead(1)["stretch"]
+                    a = rt.gaze.what_is_ahead(1)["stretch"]
                     ahead = int(a[1:]) if a else None
                 last["cur"] = cur
-                place = (int(pf.n_wells), cur, bool(rt._place_known),
+                place = (int(pf.n_wells), cur, bool(rt.place._place_known),
                          float(body.x), float(body.y), float(body.heading), ahead)
             # ⊙ ОСТАТОК ПО КОЛЬЦАМ (09-14, роадмап 2 — прибор без бара): объяснено по полосам самой сетчатки — фовея ·
             #   окрестность · периферия, долей телесного угла, как ④; куда уходит периферия, среднее по клеткам не говорит
@@ -212,20 +212,20 @@ def record_places(rt, truth, seed=None) -> list:
     карты (индекс вида → поза), снятая тем же диагнозом на круге, где их рыли: связка хранит виды по порядку."""
     diag = PlaceDiag()
     true_pose: dict = dict(seed or {})       # индекс вида → (x, y, курс, круг) по истине судьи
-    _pm = rt._place_moment
+    _pm = rt.place._place_moment
 
     def place_moment(f, body, event, event_since, cut_since):
-        pf = rt._places_core()
+        pf = rt.place._places_core()
         tx, ty, tyaw, lap = truth()
         before = None
-        starts = (rt._place_cur is None or event_since) and not event
+        starts = (rt.place._place_cur is None or event_since) and not event
         if starts and body is not None and pf.where.shape[0] and f.size and np.any(f):
             p = np.array([float(body.x), float(body.y)])
-            step = float(np.hypot(*(p - rt._place_pos))) if rt._place_pos is not None else 0.0
-            unc = float("inf") if cut_since else float(rt._place_unc) + step * float(rt._place_rho)
-            prev = rt._place_cur if (event_since and rt._place_cur is not None) else rt._place_prev
+            step = float(np.hypot(*(p - rt.place._place_pos))) if rt.place._place_pos is not None else 0.0
+            unc = float("inf") if cut_since else float(rt.place._place_unc) + step * float(rt.place._place_rho)
+            prev = rt.place._place_cur if (event_since and rt.place._place_cur is not None) else rt.place._place_prev
             alive = {int(w) for w in pf.alive()}
-            gaps = {w: float(rt._path_gap(w, p)[0]) for w in alive if w != prev}
+            gaps = {w: float(rt.place._path_gap(w, p)[0]) for w in alive if w != prev}
             before = (p, step, unc, prev, gaps, alive)
         n0 = pf.n
         # ⊙ ПЛАН (09-16): что мысль держала впереди В МИГ ВХОДА — путь боя, толкнутого прошлым местом (место → место)
@@ -233,10 +233,10 @@ def record_places(rt, truth, seed=None) -> list:
         out = _pm(f, body, event, event_since, cut_since)
         for k in range(n0, pf.n):
             true_pose[k] = (tx, ty, tyaw, int(lap))
-        if before is not None and rt._place_cur is not None:      # старт — решение органа (узнал или вырыл); чтения перехода стартами не считаются
+        if before is not None and rt.place._place_cur is not None:      # старт — решение органа (узнал или вырыл); чтения перехода стартами не считаются
             p, step, unc, prev, gaps, alive = before
             near = [w for w, g in gaps.items() if g <= step + unc]
-            res = rt._place_cur
+            res = rt.place._place_cur
             best, bd = None, float("inf")
             well = pf.well[:n0]
             for w in alive:
@@ -247,12 +247,12 @@ def record_places(rt, truth, seed=None) -> list:
                     if dd < bd and abs((tp[2] - tyaw + 180.0) % 360.0 - 180.0) < 30.0:
                         best, bd = int(w), dd
             diag.append({"lap": int(lap), "step": step, "unc": unc, "window": step + unc, "near": near,
-                         "n_alive": len(alive), "res": None if res is None else int(res), "known": bool(rt._place_known),
+                         "n_alive": len(alive), "res": None if res is None else int(res), "known": bool(rt.place._place_known),
                          "true": best, "true_d": bd,
                          "true_gap": gaps.get(best, float("nan")) if best is not None else float("nan"),
                          "prev": prev, "new": res is not None and int(res) not in alive, "plan": plan_before})
         return out
-    rt._place_moment = place_moment
+    rt.place._place_moment = place_moment
     diag.true_pose = true_pose                # истина видов — сеять диагнозу загруженной карты
     return diag
 
@@ -861,9 +861,9 @@ def main():
     if WARM:
         from api.runtime import Runtime
         shared = Runtime(data_path=WARM, auto_load=True)
-        if shared._places is None or shared._places.n == 0:
+        if shared.place._places is None or shared.place._places.n == 0:
             raise RuntimeError(f"CL_WARM: в связке {WARM} нет карты мест — не с чего пробовать руль")
-        print(f"… связка {WARM}: мест {shared._places.n_wells} · видов {shared._places.n} · узлов ядра {shared.substrate.belief_core.n_nodes}", flush=True)
+        print(f"… связка {WARM}: мест {shared.place._places.n_wells} · видов {shared.place._places.n} · узлов ядра {shared.substrate.belief_core.n_nodes}", flush=True)
     elif os.environ.get("CL_CHAIN"):
         from api.runtime import Runtime
         shared = Runtime(auto_load=False)

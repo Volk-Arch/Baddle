@@ -49,7 +49,7 @@ def main() -> None:
     print("=== 1. store: each heard sound lands as a distinct audio snap ===")
     idx_to_name: dict[int, str] = {}
     for name, wav in sounds.items():
-        res = rt.feed_audio(wav, store_memory=True)
+        res = rt.ear.feed_audio(wav, store_memory=True)
         if res["stored_memory"]:
             idx_to_name[len(rt.substrate.phase_memory._snapshots) - 1] = name
         print(f"   feed {name:12} → stored_memory={res['stored_memory']}")
@@ -64,7 +64,7 @@ def main() -> None:
 
     print("\n=== 2. silence gate — silence leaves no trace ===")
     before = len(rt.substrate.phase_memory._snapshots)
-    res = rt.feed_audio(np.zeros(t.size), store_memory=True)
+    res = rt.ear.feed_audio(np.zeros(t.size), store_memory=True)
     after = len(rt.substrate.phase_memory._snapshots)
     print(f"   feed silence → stored_memory={res['stored_memory']}, "
           f"snaps {before}→{after}  {_ok(not res['stored_memory'] and after == before)}")
@@ -74,7 +74,7 @@ def main() -> None:
         return sum(1 for e in rt._emitted_events
                    if e.get("kind") == "heard_familiar_sound")
     before = _n_fam()
-    rt.feed_audio(np.sin(2 * np.pi * 2480 * t), store_memory=True)  # ~whistle2500
+    rt.ear.feed_audio(np.sin(2 * np.pi * 2480 * t), store_memory=True)  # ~whistle2500
     rep_events = _n_fam() - before
     fam = [e for e in rt._emitted_events
            if e.get("kind") == "heard_familiar_sound"]
@@ -98,14 +98,14 @@ def main() -> None:
     n0 = _n_audio()
     # 20 silence (learn background) + 5 sound (an event) + 3 silence (offset)
     stream = [silence] * 20 + [sound] * 5 + [silence] * 3
-    flags = [rt2.feed_audio(fr, streaming=True)["stored_memory"] for fr in stream]
+    flags = [rt2.ear.feed_audio(fr, streaming=True)["stored_memory"] for fr in stream]
     stored = _n_audio() - n0
     print(f"   {len(stream)} frames (20 silence+5 sound+3 silence) → "
           f"events stored: {stored}  {_ok(stored == 1)}  (one event, not per-frame)")
     print(f"   stored on the offset, not mid-sound: {_ok(flags.index(True) >= 25 if True in flags else False)}")
     n1 = _n_audio()
     for _ in range(30):
-        rt2.feed_audio(silence, streaming=True)
+        rt2.ear.feed_audio(silence, streaming=True)
     print(f"   silence-only stream stores nothing: {_ok(_n_audio() == n1)}")
 
     print("\n=== 6. offset hysteresis — a brief gap doesn't split a sound ===")
@@ -119,14 +119,14 @@ def main() -> None:
     stream = ([silence] * 20 + [sound] * 3 + [silence] * 2
               + [sound] * 3 + [silence] * 3)
     for fr in stream:
-        rt3.feed_audio(fr, streaming=True)
+        rt3.ear.feed_audio(fr, streaming=True)
     print(f"   sound + 2-gap + sound + offset → events: {_n3() - n0}  "
           f"{_ok(_n3() - n0 == 1)}  (the gap is tolerated, stays one event)")
 
     print("\n=== 7. repeat de-dup — an identical repeat reinforces, not duplicates ===")
     rt4 = Runtime(auto_load=False)
     for wav in sounds.values():
-        rt4.feed_audio(wav, store_memory=True)
+        rt4.ear.feed_audio(wav, store_memory=True)
     pm4 = rt4.substrate.phase_memory._snapshots
     n_before = sum(1 for s in pm4 if (s.context or {}).get("source") == "audio")
     print(f"   4 distinct sounds stored (no false de-dup): {n_before}  "
@@ -134,7 +134,7 @@ def main() -> None:
     w_idx = next(i for i, s in enumerate(pm4)
                  if (s.context or {}).get("source") == "audio")
     w_before = float(pm4[w_idx].weight)
-    res = rt4.feed_audio(sounds["whistle2500"], store_memory=True)  # identical repeat
+    res = rt4.ear.feed_audio(sounds["whistle2500"], store_memory=True)  # identical repeat
     n_after = sum(1 for s in rt4.substrate.phase_memory._snapshots
                   if (s.context or {}).get("source") == "audio")
     w_after = float(rt4.substrate.phase_memory._snapshots[w_idx].weight)
@@ -153,11 +153,11 @@ def main() -> None:
     rtt = Runtime(auto_load=False)
     A = _two_tone(440, 2500)
     B = _two_tone(2500, 440)             # same avg spectrum, reversed in time
-    rtt.feed_audio(A, store_memory=True)
-    rtt.feed_audio(sounds["hum150"], store_memory=True)  # a 2nd distinct sound
+    rtt.ear.feed_audio(A, store_memory=True)
+    rtt.ear.feed_audio(sounds["hum150"], store_memory=True)  # a 2nd distinct sound
     n_b = sum(1 for s in rtt.substrate.phase_memory._snapshots
               if (s.context or {}).get("source") == "audio")
-    rtt.feed_audio(B, store_memory=True)   # the time-reverse of A
+    rtt.ear.feed_audio(B, store_memory=True)   # the time-reverse of A
     n_a = sum(1 for s in rtt.substrate.phase_memory._snapshots
               if (s.context or {}).get("source") == "audio")
     print(f"   reversed sound kept distinct (not merged as a dup): {n_b}→{n_a}  "
@@ -168,7 +168,7 @@ def main() -> None:
     # felt-toned label, so sounds surface as memories instead of an internal trace.
     rtu = Runtime(auto_load=False)
     rtu.loop.state.valence = 0.6
-    rtu.feed_audio(np.sin(2 * np.pi * 2500 * t), store_memory=True)
+    rtu.ear.feed_audio(np.sin(2 * np.pi * 2500 * t), store_memory=True)
     ep = next((s for s in rtu.substrate.phase_memory._snapshots
                if (s.context or {}).get("source") == "audio"), None)
     label = (ep.context or {}).get("text", "") if ep else ""

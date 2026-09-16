@@ -34,7 +34,7 @@ def main() -> int:
     rt = Runtime(auto_load=False)
     rt.llm_gateway.config.api_url = ""                 # мысль не озвучивается — судим ход, не рот
     with open(os.path.join(root, "docs", "etalon", "world_meori.md"), encoding="utf-8") as f:
-        rt.ingest_book(f.read(), source="etalon:meori", max_sentences=200)
+        rt.ear.ingest_book(f.read(), source="etalon:meori", max_sentences=200)
     rt.tick(3)
     theme_before = list(rt._theme)
     reminded = {"n": 0}                                  # прибор считает подсказки поля обёрткой, орган счётчика не носит

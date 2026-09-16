@@ -127,7 +127,7 @@ def main():
     view = lambda s: unit(s.env)                                            # noqa: E731 — цвет на сером нули
 
     # ── ⓐ КРИВАЯ ───────────────────────────────────────────────────────────────
-    key_of = {ch: rt.see_thing([view(L.sight(ch, FONT_A))], label=ch)["key"] for ch in ALPHA}   # судится яма
+    key_of = {ch: rt.thing.see_thing([view(L.sight(ch, FONT_A))], label=ch)["key"] for ch in ALPHA}   # судится яма
     raw_bank = {ch: [view(L.sight(ch, FONT_A))] for ch in ALPHA}
     print("=" * 96)
     print(f"③ ЛИЧНОСТЬ ПРИ ПРОМАХЕ — {len(ALPHA)} букв 4° ({L.h} px), 33 ямы от шрифта A из центра, "
@@ -197,15 +197,15 @@ def main():
 
     queries = {ch: [rand_off() for _ in range(4)] for ch in ALPHA}
     for n_views in (1, 2, 4, 8, 16):
-        rt._things = None                                                   # свежий этаж вещей
+        rt.thing._things = None                                                   # свежий этаж вещей
         bank, comp, keys = {}, {}, {}
         for ch in ALPHA:
             vs = [view(L.sight(ch, FONT_A, *rand_off())) for _ in range(n_views)]
             bank[ch] = vs
             comp[ch] = unit(np.sum(vs, axis=0))
-            keys[ch] = rt.see_thing([vs[0]], label=ch)["key"]                  # «да» учителя — той же ямой
+            keys[ch] = rt.thing.see_thing([vs[0]], label=ch)["key"]                  # «да» учителя — той же ямой
             for v in vs[1:]:
-                rt._things.dig([v], same=int(keys[ch][1:]))
+                rt.thing._things.dig([v], same=int(keys[ch][1:]))
         hm = hs = hf = m = 0
         for ch in ALPHA:
             for dx, dy in queries[ch]:

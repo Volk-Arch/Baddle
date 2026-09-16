@@ -31,9 +31,9 @@ class PersistenceMixin:
                 "soul": self.substrate.to_dict(),
                 "turns": list(self._chat_turns),
                 "voices": self.ear.to_dict(),
-                "hearing": self._hearing.to_dict(),
-                "things": (self._things.to_dict() if self._things is not None else None),
-                "scene_map": self._scene_map_to_dict(),
+                "hearing": self.ear._hearing.to_dict(),
+                "things": (self.thing._things.to_dict() if self.thing._things is not None else None),
+                "scene_map": self.place._scene_map_to_dict(),
                 "cerebellum": (self._cerebellum.to_dict() if self._cerebellum is not None else None),   # чем тело отвечает на свой акт
                 "loop": {"ts": float(self.loop.ts), "mass_waking": float(self._mass_waking)},   # давление сна — от неё
             }
@@ -75,12 +75,12 @@ class PersistenceMixin:
         self.loop.substrate = self.substrate
         self._chat_turns = [dict(t) for t in (data.get("turns") or [])]
         self.ear.load_dict(data["voices"])
-        self._hearing.load_dict(data["hearing"])
+        self.ear._hearing.load_dict(data["hearing"])
         tf = data.get("things")
         if tf:
             from adapters.thing_field import ThingField
-            self._things = ThingField.from_dict(tf)
-        self._scene_map_from_dict(data.get("scene_map"))
+            self.thing._things = ThingField.from_dict(tf)
+        self.place._scene_map_from_dict(data.get("scene_map"))
         _cb = data.get("cerebellum")
         if _cb:
             from process.cerebellum import Cerebellum

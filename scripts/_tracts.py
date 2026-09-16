@@ -226,7 +226,7 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
                 chunk = ". ".join(sent[i * 20:(i + 1) * 20])
                 if not chunk:
                     break
-                rt.ingest_book(chunk, source=f"tracts:meori:{i}", max_sentences=20)
+                rt.ear.ingest_book(chunk, source=f"tracts:meori:{i}", max_sentences=20)
                 _tick(i)
         elif tract == "hearing":
             # ⊙ МАТЕРИАЛ — ТОТ ЖЕ, ЧТО У `sound_memory_probe`: чистые тоны ⊕ шум на 22050 Гц. Для
@@ -239,7 +239,7 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
             waves.append(_np.zeros(t.size))
             for i in range(steps):
                 w = waves[i % len(waves)]
-                rt.feed_audio(w, store_memory=(i % 2 == 0), streaming=(i % 3 == 2))
+                rt.ear.feed_audio(w, store_memory=(i % 2 == 0), streaming=(i % 3 == 2))
                 _tick(i)
         elif tract != "night":
             return False

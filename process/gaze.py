@@ -93,7 +93,7 @@ class Gaze:
             return None
         try:
             from adapters.eye import default_eye, RINGS, SPOKES, ORIENTS
-            here = self.rt._scene_layout(frame)
+            here = self.rt.place._scene_layout(frame)
             want = _np.asarray(want, dtype=float)
             nr = RINGS - 2 * RINGS // 3
             g = nr * SPOKES * ORIENTS                    # периферия глаза: кольцо × спица × ориентация

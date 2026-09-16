@@ -91,7 +91,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._voice_thread = None
         self._frame_memorable: bool = False               # событие мира на этом кадре (`_world_step`)
         self._video_stream = None                         # живой поток кадров — рождается первым кадром (`_stream`)
-        self._cochlear_adapter = self._hearing._adapter    # одна улитка: ухо и голос
+        self._cochlear_adapter = self.ear._hearing._adapter    # одна улитка: ухо и голос
         # удержание взгляда потока (`saccade.hold_gaze`): клетка · сколько секунд мира держится · свой рекорд удержания ·
         #   направление · масштаб запуска посадки · последняя поправка посадки · яма под взглядом · протяжённость
         #   найденного · кто тянул взгляд сверху («ahead» — ожидание следующего места, «held» — держимая вещь, None —
@@ -233,8 +233,8 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
 
     def _mass(self) -> float:
         """Масса всех хранилищ, которые спускает ночь: ядро, ухо, гиппокамп, ямы вещей и мест; ей живёт давление сна."""
-        m = float(self.substrate.belief_core.mass()) + float(self.hearing.mass()) + float(self.substrate.phase_memory.mass())
-        for f in (self._things, self._places):
+        m = float(self.substrate.belief_core.mass()) + float(self.ear.hearing.mass()) + float(self.substrate.phase_memory.mass())
+        for f in (self.thing._things, self.place._places):
             if f is not None:
                 m += float(f.mass())
         return m
@@ -425,7 +425,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         name = (raw.split()[0].strip(".,!?;:«»\"'()[]").lower() if raw else "")
         if not name or len(name) > 40:
             return
-        nph = self._word_phases(name)                            # имя — звук в своём голосе: рот учит ухо
+        nph = self.thing._word_phases(name)                            # имя — звук в своём голосе: рот учит ухо
         if nph is None:
             return
         with self._core:

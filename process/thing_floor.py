@@ -36,7 +36,7 @@ class ThingFloor:
         (`thing_of_word`), никогда по сходству: слияние по сходству отравляет ямы. `at` — акт прибытия осмотра
         (рад от оси источника), `extent` — масштаб его посадки (рад), протяжённость объектного файла; у карточки
         их нет. → {key, name, known, n_things, share}: сравнение, не вердикт."""
-        return self.rt._read_dug(self.rt._dig_thing(views, label, at, extent))
+        return self.rt.thing._read_dug(self.rt.thing._dig_thing(views, label, at, extent))
 
     def _dig_thing(self, views, label: "str | None" = None, at=None, extent: float = 0.0) -> "dict | None":
         """Быстрая половина осмотра: виды ложатся в яму по непрерывности (живой файл под актом) или по слову
@@ -117,7 +117,7 @@ class ThingFloor:
         """Фазы слова в общем ядре — код уха его звука (`LearnedHearing.code`; незнакомое слово произносит рот),
         спроецированный в ширину ядра. Нет рта → None: узла слова нет."""
         import numpy as _np
-        c = self.rt.hearing.code(word)
+        c = self.rt.ear.hearing.code(word)
         if c is None:
             return None
         return self.rt.substrate.belief_core._project(_np.asarray(c, dtype=float)) % (2 * _np.pi)

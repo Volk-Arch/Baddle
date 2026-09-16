@@ -44,12 +44,12 @@ def word_of(key) -> str:
 
 def text_code(rt: "Runtime", text: str):
     """Адрес текста в поле — суперпозиция кодов его слов. Ухо учит незнакомые у рта; ядро не трогается."""
-    sentences = rt.hearing.words(text)
+    sentences = rt.ear.hearing.words(text)
     z = np.zeros(rt.substrate.belief_core.n, dtype=complex)
     n = 0
     for _s, words in sentences:
         for w in words:
-            ph = rt._word_phases(w)
+            ph = rt.thing._word_phases(w)
             if ph is not None:
                 z += np.exp(1j * ph)
                 n += 1
@@ -64,10 +64,10 @@ def read_into_field(rt: "Runtime", text: str, source: str, charge: float = 0.0,
     зовущего. Вход толкает поле, но времени не двигает: миги поля идут по часам мира (`Runtime.live`).
     Коды слов считаются до замка ядра (незнакомое слово рот произносит секундами); посадка — под замком (`_lay_speech`).
     → {sentences, words, new_words, surprise, novelty}."""
-    sentences, n_new = rt.hearing.read(text)
+    sentences, n_new = rt.ear.hearing.read(text)
     if max_sentences is not None:
         sentences = sentences[:max_sentences]
-    said = [(sentence, [(w, ph) for w in words for ph in [rt._word_phases(w)] if ph is not None])
+    said = [(sentence, [(w, ph) for w in words for ph in [rt.thing._word_phases(w)] if ph is not None])
             for sentence, words in sentences]
     with rt._core:
         return _lay_speech(rt, said, n_new, source, charge)
@@ -75,7 +75,7 @@ def read_into_field(rt: "Runtime", text: str, source: str, charge: float = 0.0,
 
 def _lay_speech(rt: "Runtime", said: list, n_new: int, source: str, charge: float) -> dict:
     """Посадка прочитанного в поле веры и гиппокамп — одна сессия записи; вызывающий держит `rt._core`."""
-    ear, bc = rt.hearing, rt.substrate.belief_core
+    ear, bc = rt.ear.hearing, rt.substrate.belief_core
     n_words, surprises, last = 0, [], None
     for sentence, phs in said:
         if not phs:

@@ -227,11 +227,11 @@ class SensorsMixin:
         # взгляд в радианах берётся у самого глаза (`Sight.gaze`), а не выводится обратно из округлённой доли кадра
         _at = None if _sight is None else (float(_sight.gaze[0]), float(_sight.gaze[1]))
         # вид мига идёт в яму вещи: «та же вещь» — по непрерывности взгляда, а не по имени
-        dug = self._dig_thing([] if _view is None else [_view], label=label, at=_at, extent=float(extent))
+        dug = self.thing._dig_thing([] if _view is None else [_view], label=label, at=_at, extent=float(extent))
         # снимок мига: событие и памятность — этого кадра; `*_since` медленный путь конвейера копит сам.
         # «Есть ли пара» (`paired`) спрашивается у глаза, а не у того, кто передал кадры: правый кадр может прийти
         # и не дать биения. Без пары дальность — nan, сведение — ноль
-        return {"layout": self._scene_layout(arr),   # раскладка периферии прямого взгляда — вид места
+        return {"layout": self.place._scene_layout(arr),   # раскладка периферии прямого взгляда — вид места
                 "world": _world,         # прожитое кадра: шаг мира прямым взглядом
                 "event": bool(self._world_event), "event_since": bool(self._world_event),
                 "cut_since": float(_world["surprise"]) >= 1.0, "memorable": bool(self._frame_memorable),
@@ -248,7 +248,7 @@ class SensorsMixin:
         (`_place_moment` — по раскладке и позе того мига; поправку позы место кладёт телу, вносит её хозяин), эпизод
         место ⊗ вещь. Медленный, потому что узнавание дорожает с памятью, а глаз ждать не должен."""
         if m["label"]:
-            self.hearing.code(m["label"])      # незнакомое слово учителя рот произносит секундами — до замка ядра
+            self.ear.hearing.code(m["label"])      # незнакомое слово учителя рот произносит секундами — до замка ядра
         with self._core:                                         # одна сессия записи ядра и гиппокампа
             return self._recognise(m)
 
@@ -258,11 +258,11 @@ class SensorsMixin:
         snap = Pose(*pose) if pose is not None else None
         # two reads of one frame, two organs: the fovea's inspection answers «what is that», the whole field's
         # layout «which place is this» (once per frame, not per fixation)
-        _laid = self._read_dug(m["dug"])
+        _laid = self.thing._read_dug(m["dug"])
         # осевшая вещь — узлом в общее ядро, прежде места: конец толчка мысли — последний вошедший в окно узел, и им
         # должна быть самая крупная единица мига (место содержит вещь), иначе мысль по карте не начинается
-        self.publish_thing(_laid.get("key"), word=m["label"], seen=_laid.get("name"))
-        place = self._place_moment(m["layout"], snap, m["event"], m["event_since"], m["cut_since"])
+        self.thing.publish_thing(_laid.get("key"), word=m["label"], seen=_laid.get("name"))
+        place = self.place._place_moment(m["layout"], snap, m["event"], m["event_since"], m["cut_since"])
         if snap is not None and (snap.x, snap.y, snap.heading) != tuple(pose):
             m["body"].post_fix(pose, (snap.x, snap.y, snap.heading))
         # where I am ⊗ what stands here — one episode
@@ -346,175 +346,9 @@ class SensorsMixin:
             "da_novelty": round(float(da), 4),
         }
 
-    # ── ФАСАДЫ ОРГАНОВ ───────────────────────────────────────────────────────────────────────
-    # Имена, которыми в органы звонят снаружи (роуты, тракты, пробы). Часть их пробы подменяют (`_place_moment`,
-    # `_dig_thing`), поэтому и свои зовут их отсюда, а не мимо.
-
-    # ── ухо (`process.ear.Ear`) ──
-    def feed_audio(self, waveform: "np.ndarray", store_memory: bool = False,
-                   streaming: bool = False) -> dict:
-        """Слышимое — уху (`Ear.feed_audio`)."""
-        return self.ear.feed_audio(waveform, store_memory=store_memory, streaming=streaming)
-
-    def tune_radio(self, source, loop: bool = True,
-                   duration_s: "float | None" = None) -> "object | None":
-        """Радио — уху (`Ear.tune_radio`)."""
-        return self.ear.tune_radio(source, loop=loop, duration_s=duration_s)
-
-    def stop_radio(self) -> None:
-        """Тишина — уху (`Ear.stop_radio`)."""
-        self.ear.stop_radio()
-
-    def _mark_speaking(self, duration_s: float) -> None:
-        """Свой голос звучит — уху (`Ear._mark_speaking`)."""
-        self.ear._mark_speaking(duration_s)
-
-    def _note_own_voice(self, wf) -> None:
-        """Портрет своего голоса — уху (`Ear._note_own_voice`)."""
-        self.ear._note_own_voice(wf)
-
-    def _hear_voice(self, wf) -> None:
-        """Чей это голос — уху (`Ear._hear_voice`)."""
-        self.ear._hear_voice(wf)
-
-    def ingest_book(self, text: str, source: str = "book", max_sentences: int = 500) -> int:
-        """Книга входит речью — уху (`Ear.ingest_book`)."""
-        return self.ear.ingest_book(text, source=source, max_sentences=max_sentences)
-
-    @property
-    def hearing(self):
-        """Ухо (`process/hearing`): слова своим резонансом, vosk — учитель, который отмирает."""
-        return self.ear.hearing
-
-    @property
-    def _hearing(self):
-        return self.ear._hearing
-
-    @property
-    def _radio_feed(self):
-        return self.ear._radio_feed
-
-    @property
-    def _radio_error(self) -> "str | None":
-        return self.ear._radio_error
-
-    @property
-    def _active_profile(self) -> "int | None":
-        return self.ear._active_profile
-
-    @_active_profile.setter
-    def _active_profile(self, idx: "int | None") -> None:
-        self.ear._active_profile = idx
-
-    @property
-    def _identity_profiles(self) -> list:
-        return self.ear._identity_profiles
-
-    @_identity_profiles.setter
-    def _identity_profiles(self, profiles: list) -> None:
-        self.ear._identity_profiles = profiles
-
-    # ── этаж места (`process.place_floor.PlaceFloor`) ──
-    def _scene_layout(self, image) -> "np.ndarray":
-        """Раскладка периферии прямого взгляда — этажу места (`PlaceFloor._scene_layout`)."""
-        return self.place._scene_layout(image)
-
-    def _places_core(self):
-        """Ядро мест — этажу места (`PlaceFloor._places_core`)."""
-        return self.place._places_core()
-
-    def _path_gap(self, w, p):
-        """Зазор до файла места — этажу места (`PlaceFloor._path_gap`)."""
-        return self.place._path_gap(w, p)
-
-    def _place_phases(self, view) -> "np.ndarray | None":
-        """Фазы места для эпизодов — этажу места (`PlaceFloor._place_phases`)."""
-        return self.place._place_phases(view)
-
-    def _place_moment(self, f, body, event: bool, event_since: bool, cut_since: bool) -> dict:
-        """«Где я» по раскладке одного мига — этажу места (`PlaceFloor._place_moment`)."""
-        return self.place._place_moment(f, body, event, event_since, cut_since)
-
-    def where_am_i(self) -> dict:
-        """«Где я» словами — этажу места (`PlaceFloor.where_am_i`)."""
-        return self.place.where_am_i()
-
-    def _scene_map_to_dict(self) -> "dict | None":
-        """Карта мест в связку — этажу места (`PlaceFloor._scene_map_to_dict`)."""
-        return self.place._scene_map_to_dict()
-
-    def _scene_map_from_dict(self, d: "dict | None") -> None:
-        """Карта мест из связки — этажу места (`PlaceFloor._scene_map_from_dict`)."""
-        self.place._scene_map_from_dict(d)
-
-    @property
-    def _places(self):
-        return self.place._places
-
-    @property
-    def _place_cur(self):
-        return self.place._place_cur
-
-    @property
-    def _place_prev(self):
-        return self.place._place_prev
-
-    @property
-    def _place_known(self) -> bool:
-        return self.place._place_known
-
-    @property
-    def _place_pos(self):
-        return self.place._place_pos
-
-    @property
-    def _place_unc(self) -> float:
-        return self.place._place_unc
-
-    @property
-    def _place_rho(self) -> float:
-        return self.place._place_rho
-
-    # ── этаж вещи (`process.thing_floor.ThingFloor`) ──
-    @property
-    def n_things(self) -> int:
-        return self.thing.n_things
-
-    def _things_core(self):
-        """Ядро вещей — этажу вещи (`ThingFloor._things_core`)."""
-        return self.thing._things_core()
-
-    def see_thing(self, views, label: "str | None" = None, at=None, extent: float = 0.0) -> dict:
-        """Осмотр → яма вещи — этажу вещи (`ThingFloor.see_thing`)."""
-        return self.thing.see_thing(views, label=label, at=at, extent=extent)
-
-    def _dig_thing(self, views, label: "str | None" = None, at=None, extent: float = 0.0) -> "dict | None":
-        """Рыть — быстрая половина осмотра (`ThingFloor._dig_thing`)."""
-        return self.thing._dig_thing(views, label, at, extent)
-
-    def _read_dug(self, dug) -> dict:
-        """Читать — медленная половина осмотра (`ThingFloor._read_dug`)."""
-        return self.thing._read_dug(dug)
-
-    def publish_thing(self, key: "str | None", word: "str | None" = None, seen: "str | None" = None) -> bool:
-        """Осевшая вещь узлом в общее ядро — этажу вещи (`ThingFloor.publish_thing`)."""
-        return self.thing.publish_thing(key, word=word, seen=seen)
-
-    def _word_phases(self, word: str):
-        """Фазы слова от его звука — этажу вещи (`ThingFloor._word_phases`)."""
-        return self.thing._word_phases(word)
-
-    def thing_word(self, key: "str | None", xt=None) -> "tuple[str | None, float]":
-        """Вещь → слово — этажу вещи (`ThingFloor.thing_word`)."""
-        return self.thing.thing_word(key, xt)
-
-    @property
-    def _things(self):
-        return self.thing._things
-
-    @_things.setter
-    def _things(self, field) -> None:
-        self.thing._things = field
+    # ── ЧТО ДЕЛАЕТ САМ ДОМ ───────────────────────────────────────────────────────────────────
+    # Пробросов в органы здесь нет: у каждого органа своё имя, и зовут его по имени (`rt.place`, `rt.thing`,
+    # `rt.gaze`, `rt.ear`, `rt.episodes`, `rt.vestibular`). Дому остаётся то, что принадлежит дому.
 
     def sleep_wave_organs(self) -> dict:
         """Ночь для мест и вещей — каждый орган спит своим законом (`PlaceFloor.sleep_places`,
@@ -522,45 +356,6 @@ class SensorsMixin:
         out = self.place.sleep_places()
         out.update(self.thing.sleep_things())
         return out
-
-    # ── взгляд сверху (`process.gaze.Gaze`) ──
-    def _expectation(self) -> dict:
-        """Что впереди и что в уме — взгляду (`Gaze._expectation`)."""
-        return self.gaze._expectation()
-
-    def _expect_now(self) -> dict:
-        """Одно чтение ядра на миг — взгляду (`Gaze._expect_now`)."""
-        return self.gaze._expect_now()
-
-    def _gaze_bias(self, arr, ex: "dict | None" = None) -> "tuple | None":
-        """Тяга взгляда сверху — взгляду (`Gaze._gaze_bias`)."""
-        return self.gaze._gaze_bias(arr, ex)
-
-    def what_is_ahead(self, steps: int = 1) -> dict:
-        """Что впереди — взгляду (`Gaze.what_is_ahead`)."""
-        return self.gaze.what_is_ahead(steps=steps)
-
-    @property
-    def _expect_snap(self):
-        return self.gaze._expect_snap
-
-    @_expect_snap.setter
-    def _expect_snap(self, snap) -> None:
-        self.gaze._expect_snap = snap
-
-    # ── гиппокамп (`process.episodes.Episodes`) ──
-    def where_was_i(self, ts: float) -> dict:
-        """«Я был там, когда случилось X» — гиппокампу (`Episodes.where_was_i`)."""
-        return self.episodes.where_was_i(ts)
-
-    # ── своё тело (`process.vestibular.Vestibular`) ──
-    def _feel_load(self, g_lat: float, g_lon: float) -> None:
-        """Две вестибулярные грани нагрузки — телу (`Vestibular._feel_load`)."""
-        self.vestibular._feel_load(g_lat, g_lon)
-
-    def how_is_my_body(self) -> list:
-        """«Каково мне телом» — телу (`Vestibular.how_is_my_body`)."""
-        return self.vestibular.how_is_my_body()
 
     # ── единица пути тела, которой мерит место ──
     def _source_eye_h(self) -> float:

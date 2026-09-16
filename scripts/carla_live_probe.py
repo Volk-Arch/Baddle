@@ -183,7 +183,7 @@ def main():
     print("\n⑤ МОЖЕТ ЛИ ОН СКАЗАТЬ — тракт речи в живом заезде")
     _say = {}
     try:
-        _say["что дальше (what_is_ahead)"] = rt.what_is_ahead()
+        _say["что дальше (what_is_ahead)"] = rt.gaze.what_is_ahead()
     except Exception as e:
         _say["что дальше (what_is_ahead)"] = f"⊗ {type(e).__name__}"
     try:

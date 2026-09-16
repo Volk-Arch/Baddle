@@ -141,12 +141,12 @@ def main() -> int:
     emit.note("▸ setup: физика себя ⊕ мир Меори читаются ртом… ")
     t0 = time.perf_counter()
     with open(os.path.join(ROOT, "docs", "etalon", "self_physics.md"), encoding="utf-8") as f:
-        n_self = rt.ingest_book(f.read(), source="self:physics", max_sentences=80)
+        n_self = rt.ear.ingest_book(f.read(), source="self:physics", max_sentences=80)
     with open(os.path.join(ROOT, "docs", "etalon", "world_meori.md"), encoding="utf-8") as f:
-        n_meori = rt.ingest_book(f.read(), source="etalon:meori", max_sentences=200)
+        n_meori = rt.ear.ingest_book(f.read(), source="etalon:meori", max_sentences=200)
     emit.note(f"{time.perf_counter() - t0:.0f}s\n")
     emit(f"# setup: физика себя {n_self} предложений ⊕ Меори {n_meori} — прочитаны ртом за "
-         f"{time.perf_counter() - t0:.0f} с; ухо знает {len(rt.hearing._codes)} слов, ядро держит "
+         f"{time.perf_counter() - t0:.0f} с; ухо знает {len(rt.ear.hearing._codes)} слов, ядро держит "
          f"{bc.n_nodes} узлов, чанков {len(bc._durable_chunks)}\n")
 
     # покой: мысль ходит сама (такт), осевшее озвучивается ртом. Итоги боёв — события `settled`, взятые той же
@@ -226,7 +226,7 @@ def main() -> int:
             emit(f"  между ходами озвучено ({t.get('via', '')}): {str(t.get('text', ''))[:200]}")
 
     emit(f"\n---\nитого {time.perf_counter() - t_start:.0f} с · ходов {sum(1 for _t, m in THREAD if m)} · "
-         f"узлов {bc.n_nodes} · чанков {len(bc._durable_chunks)} · слов у уха {len(rt.hearing._codes)} · "
+         f"узлов {bc.n_nodes} · чанков {len(bc._durable_chunks)} · слов у уха {len(rt.ear.hearing._codes)} · "
          f"стенограмма {os.path.relpath(OUT_PATH, ROOT)}")
     emit.close()
     return 0

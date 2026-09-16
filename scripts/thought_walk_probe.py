@@ -83,7 +83,7 @@ def main() -> int:
     for s in PART2:                                    # разговор — раньше, мир — последним: мысль стартует из держимого,
         read_into_field(rt, s, "user_message")        #   а держится последнее прочитанное, и у мира цепи сцеплены
     with open(os.path.join(root, "docs", "etalon", "world_meori.md"), encoding="utf-8") as f:
-        rt.ingest_book(f.read(), source="etalon:meori", max_sentences=200)
+        rt.ear.ingest_book(f.read(), source="etalon:meori", max_sentences=200)
     bc = rt.substrate.belief_core
     rt._emitted_events.clear()
     rt._thought_steps = 0
@@ -96,7 +96,7 @@ def main() -> int:
             "под", "над", "тем", "чем", "там", "тут", "же", "да", "нет", "ни", "так", "уже", "ещё", "или"}
     hubs = [word_of(k) for k in words if word_of(k) in STOP]
     with open(os.path.join(root, "docs", "etalon", "world_meori.md"), encoding="utf-8") as f:
-        corpus = [w for _s, ws in rt.hearing.read(f.read())[0] for w in ws] + [w for s in PART2 for _t, ws in rt.hearing.read(s)[0] for w in ws]
+        corpus = [w for _s, ws in rt.ear.hearing.read(f.read())[0] for w in ws] + [w for s in PART2 for _t, ws in rt.ear.hearing.read(s)[0] for w in ws]
     corpus_share = sum(1 for w in corpus if w in STOP) / max(1, len(corpus))
     trail_share = len(hubs) / max(1, distinct)
     print(f"  ход: {' → '.join(word_of(k) for k in trail[:18])} …")

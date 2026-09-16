@@ -31,7 +31,7 @@ def ws_audio(ws):
                 try:
                     samples = _np.frombuffer(msg, dtype=_np.float32)
                     if samples.size > 0:
-                        rt.feed_audio(samples, streaming=True)
+                        rt.ear.feed_audio(samples, streaming=True)
                 except Exception:
                     swallowed()
     except Exception:

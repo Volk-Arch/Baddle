@@ -96,7 +96,7 @@ class Stream:
                 d0 = st["dir"] = st["cell"] = st["land"] = st["well"] = None
                 st["held_s"], st["extent"] = 0.0, 0.0
             prio = saccade_field(arr, sight=_pre, field=fld, spare=d0)
-            bias = self.rt._gaze_bias(arr, ex=ex)
+            bias = self.rt.gaze._gaze_bias(arr, ex=ex)
             if bias is not None:                 # поле зрения — у разложения кадра (`Frames.fov`)
                 prio = bias_field(prio, bias, arr.shape[:2], _fr.fov, _pre)
             held = st["cell"]
@@ -154,7 +154,7 @@ class Stream:
             return {"thin": True}
         arr = np.asarray(frame)
         # ожидание, с которым пришёл миг (ядро читается до шага мира): им целится взгляд (`_select_gaze`)
-        ex = self.rt._expectation()
+        ex = self.rt.gaze._expectation()
         gx, gy, H, W = self._select_gaze(arr, frame_right, self._frame_wide, ex, at=(depth_law or {}).get("t"), dt=dt)
         # смотрит каждый кадр, даже если взгляд стоит: в движущемся мире это новый миг, и вид вещи копится кадрами
 

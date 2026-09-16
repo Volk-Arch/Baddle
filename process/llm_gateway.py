@@ -135,7 +135,7 @@ def _wave_resonance_lines(query_code, runtime: Any, substrate: Substrate, top_k:
         # where it happened — the moment is addressable (`where_was_i`); silent unless the map was looking then
         where = ""
         try:
-            _w = runtime.where_was_i(float(snap.ts)) if runtime is not None else {}
+            _w = runtime.episodes.where_was_i(float(snap.ts)) if runtime is not None else {}
             if _w:
                 where = (f" — было это в месте: {_w['name']}" if _w.get("name")
                          else " — было это в знакомом мне месте")
@@ -233,7 +233,7 @@ class LLMGateway:
         body_context = ""
         if runtime is not None:
             try:
-                _body = runtime.how_is_my_body()
+                _body = runtime.vestibular.how_is_my_body()
                 if _body:
                     body_context = f"\nТелом мне сейчас так: {'; '.join(_body)}."
             except Exception:
@@ -243,7 +243,7 @@ class LLMGateway:
         # says only what the map holds: familiar or new, and whether a known place lies ahead
         place_context = ""
         try:
-            _w = runtime.where_am_i() if runtime is not None else {}
+            _w = runtime.place.where_am_i() if runtime is not None else {}
             if _w:
                 _known = "знакомое место" if _w["known"] else "новое место, я тут впервые"
                 _parts = [_known]

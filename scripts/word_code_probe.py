@@ -69,11 +69,11 @@ def main() -> int:
         return 1
     from api.runtime import Runtime
     rt = Runtime(auto_load=False)
-    ear, bc = rt.hearing, rt.substrate.belief_core
+    ear, bc = rt.ear.hearing, rt.substrate.belief_core
     sentences, n_new = ear.read(" ".join(WORDS))
     words = [w for _s, ws in sentences for w in ws]
     print(f"\n  слов {len(words)} (новых {n_new}), кодов {len(ear._codes)}, N={bc.n}")
-    codes = {w: rt._word_phases(w) for w in words}
+    codes = {w: rt.thing._word_phases(w) for w in words}
     codes = {w: c for w, c in codes.items() if c is not None}
     for w, c in codes.items():
         bc.plant_node(f"слово:{w}", c)
@@ -105,7 +105,7 @@ def main() -> int:
     ovs = []
     print("  ⓑ анаграммы — перекрытие кодов (случайные ≈ 0):")
     for a, b in pairs:
-        ca, cb = rt._word_phases(a), rt._word_phases(b)
+        ca, cb = rt.thing._word_phases(a), rt.thing._word_phases(b)
         if ca is None or cb is None:
             continue
         ov = float(np.cos(ca - cb).mean())

@@ -91,7 +91,7 @@ class SoundMemory:
             # Whose voice? — a whole heard event also feeds the speaker-identity channel
             # (gated to voiced speech inside; a whistle/noise is just a sound episode).
             try:
-                self.rt._hear_voice(wf)
+                self.rt.ear._hear_voice(wf)
             except Exception:
                 swallowed()
             match = self._top_resembling(sig)

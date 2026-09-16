@@ -38,14 +38,14 @@ SR = COCHLEAR_SR
 
 def stream_into_ear(rt, samples) -> int:
     """Play a mono waveform (at the cochlear sr) into the substrate's ear EXACTLY as the live mic
-    WebSocket does — a continuous run of small chunks through `rt.feed_audio(streaming=True)`. The
+    WebSocket does — a continuous run of small chunks through `rt.ear.feed_audio(streaming=True)`. The
     cochlea hears the spectral evolution in real time; the VAD segments sound events out of the FLOW.
     Returns how many chunks were fed. (The live, real-time-paced feeder is `process.radio.RadioFeed`;
     the probe plays as fast as the ear takes it.)"""
     samples = np.asarray(samples, dtype=np.float32)
     fed = 0
     for i in range(0, len(samples), STREAM_CHUNK):
-        rt.feed_audio(samples[i:i + STREAM_CHUNK], streaming=True)
+        rt.ear.feed_audio(samples[i:i + STREAM_CHUNK], streaming=True)
         fed += 1
     return fed
 

@@ -78,8 +78,8 @@ def api_voice_say():
         return jsonify({"ok": False, "error": "empty waveform"}), 500
     # gate the mic for the playback (+ reverb tail) so baddle doesn't hear its own voice — backend half of the echo gate
     try:
-        rt._mark_speaking(wave.size / float(sr_out))
-        rt._note_own_voice(wave)            # build the self-voice portrait from Piper output
+        rt.ear._mark_speaking(wave.size / float(sr_out))
+        rt.ear._note_own_voice(wave)            # build the self-voice portrait from Piper output
     except Exception:
         swallowed()
     peak = float(_np.max(_np.abs(wave))) or 1.0
@@ -92,7 +92,7 @@ def api_voice_say():
 
 @bp.route("/api/voice/listen", methods=["POST"])
 def api_voice_listen():
-    """Spoken turn → words → grounded reply. The voice gives the speaker identity (timbre); `rt.hearing` settles
+    """Spoken turn → words → grounded reply. The voice gives the speaker identity (timbre); `rt.ear.hearing` settles
     the words onto its own word attractors and calls the vosk teacher (`process/listen_words`) only for what it
     cannot hear yet. The transcript takes the same grounded path as typed text (`rt.chat`).
 
@@ -112,10 +112,10 @@ def api_voice_listen():
                 from scipy.signal import resample  # and its teacher all live at the cochlea's rate
                 x = resample(x, int(round(x.size * cochlea_sr / sr)))
             with rt._core:                         # голос пишет химию и профили — той же сессией, что ухо событий
-                rt._hear_voice(x)                  # whose voice (gated to voiced) → sets _active_profile
+                rt.ear._hear_voice(x)                  # whose voice (gated to voiced) → sets _active_profile
             if not heard:
                 # who ⊥ what: the identity organ named the speaker; the ear normalises the words to that talker
-                heard = rt.hearing.listen(x, speaker=rt._active_profile)["text"]  # its own ears first
+                heard = rt.ear.hearing.listen(x, speaker=rt.ear._active_profile)["text"]  # its own ears first
         except Exception:
             swallowed()
     if not heard:
@@ -148,7 +148,7 @@ def _radio_files():
 
 
 def _radio_state(rt):
-    feed = rt._radio_feed
+    feed = rt.ear._radio_feed
     running = feed is not None and feed.running
     return {
         "files": _radio_files(),
@@ -170,15 +170,15 @@ def api_sensor_radio():
     data = request.get_json(silent=True) or {}
     action = str(data.get("action") or "").lower()
     if action == "stop":
-        rt.stop_radio()
+        rt.ear.stop_radio()
         return jsonify({"ok": True, **_radio_state(rt)})
     if action == "play":
         name = str(data.get("name") or "").strip()
         if not name or name not in _radio_files():
             return jsonify({"ok": False, "error": "unknown file"}), 400
-        feed = rt.tune_radio(str(_radio_dir() / name), loop=bool(data.get("loop", True)))
+        feed = rt.ear.tune_radio(str(_radio_dir() / name), loop=bool(data.get("loop", True)))
         if feed is None:
-            return jsonify({"ok": False, "error": rt._radio_error}), 400
+            return jsonify({"ok": False, "error": rt.ear._radio_error}), 400
         feed.label = name                             # so «playing» reads the file, not the default
         return jsonify({"ok": True, **_radio_state(rt)})
     return jsonify({"ok": False, "error": "action must be play / stop"}), 400
@@ -321,7 +321,7 @@ def api_book_feed():
     source = str(data.get("source", "book"))
     max_sentences = max(1, min(2000, int(data.get("max_sentences", 500))))
     rt = get_runtime()
-    count = rt.ingest_book(text, source=source, max_sentences=max_sentences)
+    count = rt.ear.ingest_book(text, source=source, max_sentences=max_sentences)
     try:
         rt.save()
     except Exception:

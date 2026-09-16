@@ -281,7 +281,7 @@ class FreeRun(_RunBase):
                 st.join(timeout=3.0)
             # без конвейера узнавание снова идёт подряд, и быстрый путь читает ядро сам
             self.rt._stream().recognise = self.rt.recognise_moment
-            self.rt._expect_snap = {"ahead": {"stretch": None, "view": None, "confidence": 0.0},
+            self.rt.gaze._expect_snap = {"ahead": {"stretch": None, "view": None, "confidence": 0.0},
                                     "want": None, "held": []}   # пусто, не None: быстрый путь ядра не читает
             self._shutdown_world()
 
@@ -356,7 +356,7 @@ class FreeRun(_RunBase):
                 continue
             try:
                 self.rt.recognise_moment(m)
-                self.rt._expect_snap = self.rt._expect_now()
+                self.rt.gaze._expect_snap = self.rt.gaze._expect_now()
                 self.recognised += 1
             except Exception as e:                 # узнавание упало — глаз и руль живут дальше, причина наружу
                 self._fail(e, "recognise: ")

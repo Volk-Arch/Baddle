@@ -117,7 +117,7 @@ def main():
                 acc = own if tag == "own" else shuf
                 acc["try"] += 1
                 acc["hit"] += int(b[3] == a[3] and a[3] >= 0)
-    t = rt._things
+    t = rt.thing._things
     print("=" * 88)
     print(f"ОБЪЕКТНЫЙ ФАЙЛ НА ЗАПИСИ (роадмап 2) — кадры {START}…{START + N - 1}, 1 фиксация, поворот тела приором")
     print(f"  ⓐ посадка на точку мира, перенесённую позой ⊕ дальностью → та же яма:")

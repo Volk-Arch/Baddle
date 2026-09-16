@@ -36,7 +36,7 @@ OTHERS = [("лес", "лесть"), ("кот", "котёл"), ("мир", "мир
 
 
 def _ov(rt, a, b) -> float:
-    pa, pb = rt._word_phases(a), rt._word_phases(b)
+    pa, pb = rt.thing._word_phases(a), rt.thing._word_phases(b)
     return float("nan") if pa is None or pb is None else float(np.cos(pa - pb).mean())
 
 
@@ -53,7 +53,7 @@ def main() -> int:
         print("  [SKIP] рта нет (piper)")
         return 1
     rt = Runtime(auto_load=False)
-    ear = rt.hearing
+    ear = rt.ear.hearing
     words = sorted({w for p in FORMS + OTHERS for w in p})
     said = piper_voice.say_words(words)
     print(f"сказано ртом {len(said)} слов из {len(words)}")
@@ -83,7 +83,7 @@ def main() -> int:
     from process.chat import text_code
     from process.llm_gateway import _wave_resonance_lines
     with open(os.path.join(_ROOT, "docs", "etalon", "world_meori.md"), encoding="utf-8") as f:
-        rt.ingest_book(f.read(), source="etalon:meori", max_sentences=200)
+        rt.ear.ingest_book(f.read(), source="etalon:meori", max_sentences=200)
     print("\nⓒ гиппокамп после чтения Меори — всплывает ли предложение об отливе:")
     for q in ("почему у меори бывает большой отлив", "почему у меори бывает ночь большого отлива",
               "ночь большого отлива"):

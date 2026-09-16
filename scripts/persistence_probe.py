@@ -63,10 +63,10 @@ def main() -> None:
     rt = Runtime()
     for r in range(4):                                   # ground a vocabulary by ear
         for w in WORDS:
-            rt.hearing.learn(_say(w, noise=0.03 * r), w)
-    rt.hearing.teacher_calls, rt.hearing.own_calls = 12, 8    # a lived curve, mid-atrophy
+            rt.ear.hearing.learn(_say(w, noise=0.03 * r), w)
+    rt.ear.hearing.teacher_calls, rt.ear.hearing.own_calls = 12, 8    # a lived curve, mid-atrophy
 
-    before = rt.hearing.maturity()
+    before = rt.ear.hearing.maturity()
     print(f"   life 1: heard {before['vocabulary']} words, teacher_share={before['teacher_share']}")
     # ⊗ ЗРИТЕЛЬНАЯ ПОЛОВИНА ЭТОЙ ПРОБЫ БЫЛА ЭТАЖОМ БУКВ (`_letter_concepts` · `_letter_forms` ·
     #   `_object_forms` · `_word_memory` · кривая учителя) и ушла с ним 08-28. Вопрос «переживает ли
@@ -80,12 +80,12 @@ def main() -> None:
     rt2.load(tmp)
 
     print("\n=== A + B + C. the ear ===")
-    mat = rt2.hearing.maturity()
-    print(f"   life 2 wakes with: {rt2.hearing.vocabulary}")
-    check("the words are still there", set(rt2.hearing.vocabulary) == set(WORDS),
-          f"{len(rt2.hearing.vocabulary)}/{len(WORDS)}")
+    mat = rt2.ear.hearing.maturity()
+    print(f"   life 2 wakes with: {rt2.ear.hearing.vocabulary}")
+    check("the words are still there", set(rt2.ear.hearing.vocabulary) == set(WORDS),
+          f"{len(rt2.ear.hearing.vocabulary)}/{len(WORDS)}")
 
-    heard = [rt2.hearing.recognise(_say(w, noise=0.06))[0] for w in WORDS]
+    heard = [rt2.ear.hearing.recognise(_say(w, noise=0.06))[0] for w in WORDS]
     hits = sum(1 for a, b in zip(heard, WORDS) if a == b)
     check("…and it recognises them by its OWN resonance after the restart", hits >= 4,
           f"{hits}/{len(WORDS)} heard without a teacher")
@@ -93,22 +93,22 @@ def main() -> None:
     check("the atrophy curve CONTINUES (does not reset to 1.0)",
           abs(mat["teacher_share"] - before["teacher_share"]) < 1e-9,
           f"teacher_share {before['teacher_share']} → {mat['teacher_share']}")
-    check("the anti-confabulation guard survived", rt2.hearing._match_n >= 4,
-          f"match_n={rt2.hearing._match_n}")
+    check("the anti-confabulation guard survived", rt2.ear.hearing._match_n >= 4,
+          f"match_n={rt2.ear.hearing._match_n}")
 
-    unknown, _ = rt2.hearing.recognise(_say("самолёт"))
+    unknown, _ = rt2.ear.hearing.recognise(_say("самолёт"))
     check("…and still refuses a word it never heard", unknown is None, f"heard={unknown!r}")
 
     print("\n=== D. the eye ===")
 
     print("\n=== E. a run that never opens its eyes must not ERASE them ===")
     rt3 = Runtime()
-    rt3.load(tmp)                       # …and never touches rt3.hearing or a VideoStream
+    rt3.load(tmp)                       # …and never touches rt3.ear.hearing or a VideoStream
     rt3.save(tmp)                       # a naive save would write null over both organs here
     rt4 = Runtime()
     rt4.load(tmp)
     check("the words survive a life that never listened",
-          set(rt4.hearing.vocabulary) == set(WORDS), f"{rt4.hearing.vocabulary}")
+          set(rt4.ear.hearing.vocabulary) == set(WORDS), f"{rt4.ear.hearing.vocabulary}")
 
     print("\n" + "=" * 64)
     print(f"PERSISTENCE: {sum(RESULTS)}/{len(RESULTS)} green")
