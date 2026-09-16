@@ -72,8 +72,8 @@ def main() -> None:
         return float(pa @ pb) / (na * nb)
 
     def framed(a: str, b: str) -> float:
-        fa = coch.encode_complex_framed(audio(a), n_frames=SOUND_N_FRAMES)
-        fb = coch.encode_complex_framed(audio(b), n_frames=SOUND_N_FRAMES)
+        fa = coch.hear(audio(a)).slices(SOUND_N_FRAMES)      # доли одного прохода улитки
+        fb = coch.hear(audio(b)).slices(SOUND_N_FRAMES)
         return cochlear_sequence_proximity(fa, fb, SOUND_N_FRAMES)
 
     try:

@@ -134,9 +134,9 @@ def main() -> None:
     # ── B. timbre — music vs speech distinct; a repeat resembles MORE ──
     print("\n=== B. timbre — music ≠ speech, a repeat is closer ===")
     from process.sound_memory import sound_signature, sound_resemblance
-    sig_tune = sound_signature(rt._cochlear_adapter, tune)
-    sig_tune2 = sound_signature(rt._cochlear_adapter, _chord([220.0, 277.18, 329.63], 2.5))
-    sig_speech = sound_signature(rt._cochlear_adapter, speech)
+    sig_tune = sound_signature(rt._cochlear_adapter.hear(tune))
+    sig_tune2 = sound_signature(rt._cochlear_adapter.hear(_chord([220.0, 277.18, 329.63], 2.5)))
+    sig_speech = sound_signature(rt._cochlear_adapter.hear(speech))
     rep = sound_resemblance(sig_tune, sig_tune2)        # same tune again
     cross = sound_resemblance(sig_tune, sig_speech)     # music vs speech
     print(f"   resemblance  tune↔tune-repeat={rep:.3f}  vs  tune↔speech={cross:.3f}   {_ok(rep > cross)}")
@@ -154,7 +154,7 @@ def main() -> None:
 
     # ── D. control — noise doesn't fake familiarity with the tune ──
     print("\n=== D. control — white noise is not the tune ===")
-    sig_noise = sound_signature(rt._cochlear_adapter, noise)
+    sig_noise = sound_signature(rt._cochlear_adapter.hear(noise))
     n_cross = sound_resemblance(sig_tune, sig_noise)
     print(f"   resemblance tune↔noise={n_cross:.3f}  vs  tune-repeat={rep:.3f}   {_ok(n_cross < rep)}")
     if not n_cross < rep:

@@ -208,7 +208,7 @@ class Ear:
         """Слух слов (`process/hearing`): слова своим резонансом, vosk — отмирающий учитель. Есть с рождения."""
         return self._hearing
 
-    def _hear_voice(self, wf) -> None:
+    def _hear_voice(self, wf, heard=None) -> None:
         """Whose voice: the profile it belongs to accumulates its LTAS and reads proximity against its lived
         width — a stranger raises NE. Voiced speech only; silent on failure (the tick chain must not break)."""
         import numpy as _np
@@ -220,7 +220,7 @@ class Ear:
             wf = _np.asarray(wf, dtype=float)
             if not is_voiced(wf):
                 return
-            feat = voice_features(rt._cochlear_adapter, wf)
+            feat = voice_features(rt._cochlear_adapter, wf, heard)
             profs = self._identity_profiles
             # own voice never reaches here from `feed_audio` (`react=not is_self`)
             # the nearest known voice, else the active profile, else the first voice births a person

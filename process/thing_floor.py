@@ -36,7 +36,7 @@ class ThingFloor:
         (`thing_of_word`), никогда по сходству: слияние по сходству отравляет ямы. `at` — акт прибытия осмотра
         (рад от оси источника), `extent` — масштаб его посадки (рад), протяжённость объектного файла; у карточки
         их нет. → {key, name, known, n_things, share}: сравнение, не вердикт."""
-        return self.rt.thing._read_dug(self.rt.thing._dig_thing(views, label, at, extent))
+        return self._read_dug(self._dig_thing(views, label, at, extent))
 
     def _dig_thing(self, views, label: "str | None" = None, at=None, extent: float = 0.0) -> "dict | None":
         """Быстрая половина осмотра: виды ложатся в яму по непрерывности (живой файл под актом) или по слову

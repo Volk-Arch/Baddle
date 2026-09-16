@@ -40,17 +40,15 @@ def is_voiced(wf, sr: int = 22050) -> bool:
     return False
 
 
-def voice_features(adapter, wf) -> np.ndarray:
+def voice_features(adapter, wf, heard=None) -> np.ndarray:
     """One utterance → (n_channels,) voice print: L1-normalised per-band energy (the LTAS shape). Noisy alone — the
-    running signature discriminates. `adapter` is the cochlea (`_cochlear_adapter`): its `encode_complex`
-    magnitudes are the band energies."""
-    wf = np.asarray(wf, dtype=float)
+    running signature discriminates. `heard` — уже сделанный проход улитки (`PhaseCochlear.hear`), если звук уже
+    слушали: второй раз тот же звук не фильтруется."""
     try:
-        energy = np.abs(adapter.encode_complex(wf))     # (n_channels,) band envelope
+        h = heard if heard is not None else adapter.hear(np.asarray(wf, dtype=float))
+        return h.colour() if h is not None else np.zeros(int(adapter.n_channels))
     except Exception:
-        energy = np.zeros(int(adapter.n_channels))
-    total = float(energy.sum())
-    return energy / total if total > 1e-9 else energy   # L1 shape = vocal-tract profile
+        return np.zeros(int(adapter.n_channels))
 
 
 def update_signature(signature, n: float, features) -> tuple[np.ndarray, float]:

@@ -83,7 +83,9 @@ class SoundMemory:
     def _remember(self, wf) -> bool:
         """Recognise FIRST (read before write → no self-match), then store. A
         near-identical repeat reinforces the matched memory instead of duplicating."""
-        sig = sound_signature(self.rt._cochlear_adapter, wf)
+        # один проход улитки на событие: им же читается отпечаток, голос и слова
+        heard = self.rt._cochlear_adapter.hear(wf)
+        sig = sound_signature(heard)
         if sig is None:                           # silent — no memory
             return False
         # гиппокамп и химию пишут и миг мысли, и узнавание — сессия уха держит замок ядра
@@ -91,7 +93,7 @@ class SoundMemory:
             # Whose voice? — a whole heard event also feeds the speaker-identity channel
             # (gated to voiced speech inside; a whistle/noise is just a sound episode).
             try:
-                self.rt.ear._hear_voice(wf)
+                self.rt.ear._hear_voice(wf, heard)
             except Exception:
                 swallowed()
             match = self._top_resembling(sig)
