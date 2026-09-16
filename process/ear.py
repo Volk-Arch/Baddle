@@ -28,9 +28,10 @@ class Ear:
 
     @staticmethod
     def _prox_lived():
-        """Прожитая близость голоса к портрету: окно 64 говорений, зрелость с четырёх, хвост снизу."""
+        """Прожитая близость голоса к портрету: окно 64 говорений (единица — говорения, часы — их счёт `voice_n`),
+        зрелость с четырёх, хвост снизу."""
         from core.primitives import Lived
-        return Lived(64, 4, 2.0, robust=True, lower=True)
+        return Lived(64.0, 4, 2.0, robust=True, lower=True)
 
     def _prosodic_arousal(self, wf: "np.ndarray") -> float:
         """Heard prosody → arousal (not valence): coefficient of variation of short-frame RMS — agitated speech
@@ -179,7 +180,7 @@ class Ear:
                 return
             feat = voice_features(self.rt._cochlear_adapter, wf)
             if self._own_voice_sig is not None and self._own_voice_sig.size:
-                self._own_prox.add(voice_proximity(self._own_voice_sig, feat))   # read before write — how close I am to me
+                self._own_prox.add(voice_proximity(self._own_voice_sig, feat), float(self._own_voice_n))   # read before write — how close I am to me
             sig, n = update_signature(
                 self._own_voice_sig if self._own_voice_sig is not None else _np.array([]),
                 float(self._own_voice_n), feat)
@@ -250,7 +251,7 @@ class Ear:
             # говорений), чужого нет
             lv = p["prox"]
             stranger = bool(lv.lived and lv.out_of_ordinary(prox))
-            lv.add(prox)
+            lv.add(prox, float(p["voice_n"]))
             sig, n = update_signature(p["voice_sig"], p["voice_n"], feat)
             p["voice_sig"], p["voice_n"] = sig, n
             if stranger:                       # чужой — лёгкое возбуждение NE (настороженность), без гейта учёбы

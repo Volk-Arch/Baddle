@@ -9,6 +9,9 @@ from __future__ import annotations
 # розыгрыш случайной матрицы, и ширина этого не лечит; сид не подбирался — число любой пробы есть один розыгрыш.
 _SCENE_UNITS = 256
 _SCENE_SEED = 42
+#: окно нормы шага места — в ВИДАХ: вид места роется на каждую высоту глаза пути, так что виды и есть путь тела
+#: (120 видов ≈ 120 высот глаза); секунды тут ни при чём — стоя место видов не добавляет
+_PLACE_STEP_VIEWS = 120.0
 
 
 class PlaceFloor:
@@ -44,7 +47,7 @@ class PlaceFloor:
         pf = self._places
         if pf is None:
             from adapters.thing_field import ThingField
-            pf = self._places = ThingField(band=0.0)
+            pf = self._places = ThingField(band=0.0, span=_PLACE_STEP_VIEWS)
             self._place_cur = None             # яма, в которой тело сейчас
             self._place_known = False          # на последнем событии узнана известная яма
             self._place_pos = None             # положение тела на прошлом кадре
@@ -212,7 +215,7 @@ class PlaceFloor:
         if cur is not None and body is not None and self._place_dug_since < self.rt._source_eye_h():
             w = cur
         else:
-            w = pf.dig([f], same=same, pose=pose)
+            w = pf.dig([f], float(pf.n), same=same, pose=pose)   # часы места — его же виды
             self._place_dug_since = 0.0
             dug = True
         if cur is None:

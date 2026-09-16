@@ -24,13 +24,16 @@ class Wheel:
             # тело — из закона источника; источник без тела (настольная пара) нагрузки не даёт — она не
             #   чувствуется, а не «нагрузка ноль»
             if depth_law and "g_lat" in depth_law:
+                cb = self.rt._cerebellum
+                cb.tick(float(dt))                                             # часы тела — тонкие тики
+                # грани дискомфорта читают прожитую нагрузку ДО того, как этот тик в неё войдёт
                 self.rt.vestibular._feel_load(float(depth_law["g_lat"]), float(depth_law["g_lon"]))
-                self.rt._cerebellum.feel_load(float(depth_law["g_lat"]), float(depth_law["g_lon"]), bool(crashed))
+                cb.feel_load(float(depth_law["g_lat"]), float(depth_law["g_lon"]), bool(crashed))
                 if "steer" in depth_law and self.rt._video_stream is not None:    # пара «применённый руль → поворот»
                     _iw = self.rt.vision.world                                     # …берётся при согласии поля и каналов
-                    self.rt._cerebellum.learn_turn(float(depth_law["steer"]), float(self.rt._video_stream.body.v),
-                                                   float(depth_law["yaw_rate"]), float(dt), bool(crashed),
-                                                   disagree=None if _iw is None else _iw["act_residual"])
+                    cb.learn_turn(float(depth_law["steer"]), float(self.rt._video_stream.body.v),
+                                  float(depth_law["yaw_rate"]), bool(crashed),
+                                  disagree=None if _iw is None else _iw["act_residual"])
 
     def _pursuit(self, body) -> "tuple[float, float] | None":
         """Тело догоняет поле: едет по знакомому пути впереди → (руль, педаль) или None (блуждание). Поле помнит путь —

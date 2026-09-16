@@ -33,7 +33,8 @@ class SoundMemory:
         self.rt = runtime
         # Streaming VAD state (transient — not persisted; re-fills in seconds).
         self._frames: list = []
-        self._bg = Lived(_BG_WINDOW, _BG_WARMUP, 2.0, robust=True)
+        self._bg = Lived(float(_BG_WINDOW), _BG_WARMUP, 2.0, robust=True)
+        self._bg_n = 0                    # часы фона — счёт кусков транспорта (шаг уха: секунды)
         self._active = False
         self._quiet_s = 0.0               # сколько длится тишина внутри звука, с
         self._quiet_n = 0                 # …сколькими кусками — чтобы отрезать её хвост от события
@@ -57,7 +58,8 @@ class SoundMemory:
         — a sound is a robust outlier over the recent background (mostly silence); a
         brief gap mid-sound is tolerated (offset hysteresis in time, `_OFFSET_QUIET_S`)."""
         energy = float(np.sqrt(np.mean(wf ** 2))) if wf.size else 0.0
-        self._bg.add(energy)
+        self._bg_n += 1
+        self._bg.add(energy, float(self._bg_n))          # единица фона пока — куски транспорта (секунды — шаг уха)
         if not self._bg.lived:
             return None
         bar = self._bg.width()

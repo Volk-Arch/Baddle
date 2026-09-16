@@ -107,7 +107,8 @@ class SensorsMixin:
             nudge(st.chem, 2, AROUSAL_NE * s)
             for i, axis in enumerate(CHEM_AXES):
                 post[axis].absorb(float(st.chem[i]))
-        self._surprise_lived.add(s)
+        self._n_inputs += 1
+        self._surprise_lived.add(s, self._n_inputs)       # единица прожитого входов — сами входы
         ne, _ach = arouse(st.chem, s)
         # DA ← information gain, not raw novelty
         gain = information_gain(novelty, novelty_optimum)

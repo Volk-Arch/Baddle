@@ -9,6 +9,10 @@ from __future__ import annotations
 
 import numpy as np
 
+#: окно прожитого глаза, секунд мира: норма неожиданности шага мира (событие мира), норма заряда момента и норма
+#: одного шага вещи (`ThingField.steps` этажа вещи) — одно окно, живьём и на записи одно
+EVENT_WINDOW_S = 6.0
+
 
 class Vision:
     """От света до снимка мига и его узнавания. Состояния между кадрами — стоячее поле и прожитое шага."""
@@ -18,6 +22,7 @@ class Vision:
         self._memo = None                # разложение кадра ⊕ прямой взгляд — по тождеству кадра (`eye_frame`)
         self._inner = None               # стоячее поле (`adapters/inner_eye`), рождается первым кадром
         self.frame = None                # разложение кадра, которым поле шагнуло последним (`world_step` раз на кадр)
+        self.when = 0.0                  # часы этого кадра, с мира: время источника, иначе часы тела; без обоих часов нет
         self.world = None                # прожитое последнего шага мира: shift · surprise · explained · act_residual · advance · free
         self.event = False               # событие мира на последнем шаге — неожиданность из ряда вон над своей историей
         self.memorable = False           # памятен ли кадр: событие мира ⊕ заряд разбора (`_appraise_frame`)
@@ -68,6 +73,9 @@ class Vision:
         if self.frame is fr:
             return self.world
         rt = self.rt
+        # часы кадра — ими стареет прожитое глаза: время мира источника; без него — часы тела (сумма его тиков); у
+        #   источника без тела и без времени (карточка) часов нет — история не стареет
+        self.when = float(at) if at is not None else (float(body.t_sum) if body is not None else 0.0)
         reach = took = lane = turn = None
         if body is not None:
             # одно чтение интегралов тела на шаг, на кадре глаза: поворот — приор поля, время — масштаб хода и шаг
@@ -103,12 +111,12 @@ class Vision:
         from core.primitives import Lived
         hist = self._surprise_hist
         if hist is None:
-            hist = self._surprise_hist = Lived(120, 30, 2.0 * 1.4826, robust=True)
+            hist = self._surprise_hist = Lived(EVENT_WINDOW_S, 30, 2.0 * 1.4826, robust=True)
         # норма робастна (медиана ⊕ 2·1.4826·MAD): кадр-разрыв в окне иначе поднимает бар и глушит события на всё окно
         bar = max(0.1, hist.width()) if hist.lived else 0.1
         sp = float(self.world["surprise"])
         norm = hist.lived                           # пока нормы нет, «из ряда вон» сказать не о чем
-        hist.add(sp)
+        hist.add(sp, self.when)
         # два вопроса — два имени: событие мира кончает место; памятный кадр (событие ⊕ заряд разбора,
         # `_appraise_frame`) кладёт эпизод — место не кончается от того, что тело взволновалось
         self.event = bool(norm and sp > bar)
@@ -167,16 +175,16 @@ class Vision:
         from core.primitives import Lived
         c_hist = self._charge_hist
         if c_hist is None:
-            c_hist = self._charge_hist = Lived(120, 30, 2.0, robust=False)   # заряд момента: среднее ⊕ 2σ своей истории
+            c_hist = self._charge_hist = Lived(EVENT_WINDOW_S, 30, 2.0, robust=False)   # заряд момента: среднее ⊕ 2σ своей истории
         val = abs(float(self.rt.loop.state.valence))
         c_bar = max(0.15, c_hist.width()) if c_hist.lived else 0.15
-        c_hist.add(val)
+        c_hist.add(val, self.when)
         if val > c_bar:
             self.memorable = True
 
     # ── два пути мига ────────────────────────────────────────────────────────────────────────────
     def look_moment(self, frame, label=None, frame_right=None, frame_wide=None,
-                    gaze=None, body=None, extent: float = 0.0) -> dict:
+                    gaze=None, body=None, extent: float = 0.0, at=None) -> dict:
         """Быстрый путь мига — «где»: шаг мира, один взгляд, вид в яму вещи по непрерывности, раскладка места.
         Наружу — снимок мига: всё, что нужно медленному пути (`recognise_moment`), не заглядывая в живые органы.
 
@@ -184,13 +192,13 @@ class Vision:
         кадра (нет его — взгляд прямой); `extent` — протяжённость того, на что взгляд сел (рад), мерил её тот же
         выбор. `body` — тело с одометрией (`process.body.Body`): его каналы — поворот головы, шаг мира читает его
         ход и двигает его, его положение — файл места. `label` — слово учителя об этом миге: оно цепляется к тому,
-        что осело (`_dig_thing`), а произносит его медленный путь."""
+        что осело (`_dig_thing`), а произносит его медленный путь. `at` — время мира кадра (часы прожитого)."""
         arr = np.asarray(frame)
         gx, gy = (0.5, 0.5) if gaze is None else (float(gaze[0]), float(gaze[1]))
         _, fr, pre = self.eye_frame(arr, frame_right, frame_wide)
         # шаг мира — прямым взглядом, до фиксации и раз на кадр (повторный запрос отдаёт то же прожитое): перенос
         # актом саккады поле разрушил бы, а фиксация его только читает
-        world = self.world_step(fr, pre, body)
+        world = self.world_step(fr, pre, body, at)
         # фовеация — взгляд, а не вырезка (кроп менял бы угловой размер вещи): взгляд долей полукадра, у каждой
         # оси своё полуполе (y вверх), разрешение туда даёт сама сетчатка. Падение фиксации — падение органа, оно
         # обязано быть видно, а не глотаться взглядом в центр
@@ -198,9 +206,9 @@ class Vision:
         self._appraise_frame(feat)
         view, sight = feat["envelope"], feat["sight"]
         # взгляд в радианах берётся у самого глаза (`Sight.gaze`), а не выводится обратно из округлённой доли кадра
-        at = (float(sight.gaze[0]), float(sight.gaze[1]))
-        # вид мига идёт в яму вещи: «та же вещь» — по непрерывности взгляда, а не по имени
-        dug = self.rt.thing._dig_thing([view], label=label, at=at, extent=float(extent))
+        act = (float(sight.gaze[0]), float(sight.gaze[1]))
+        # вид мига идёт в яму вещи: «та же вещь» — по непрерывности взгляда, а не по имени; часы ямы — часы кадра
+        dug = self.rt.thing._dig_thing([view], label=label, at=act, extent=float(extent), when=self.when)
         # снимок мига: событие и памятность — этого кадра; `*_since` медленный путь конвейера копит сам.
         # «Есть ли пара» (`paired`) спрашивается у глаза, а не у того, кто передал кадры: правый кадр может прийти
         # и не дать биения. Без пары дальность — nan, сведение — ноль
@@ -213,7 +221,7 @@ class Vision:
                 "pose": None if body is None else (float(body.x), float(body.y), float(body.heading)),
                 "body": body,
                 # взгляд этого мига наружу: куда смотрел (рад), сведение и сам взгляд — им пробы спрашивают дальность
-                "look": {"act": at, "verge": feat["verge"], "sight": sight}}
+                "look": {"act": act, "verge": feat["verge"], "sight": sight}}
 
     def recognise_moment(self, m: dict) -> dict:
         """Медленный путь мига — узнавание и память по снимку мига (`look_moment`), а не по живым органам, под

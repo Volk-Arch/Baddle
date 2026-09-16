@@ -67,7 +67,8 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         # прожитая неожиданность входа: вход «из ряда вон» над своей историей учит постериоры (впитывается химия,
         #   приведшая к промаху) и даёт фазический залп голубого пятна
         from core.primitives import Lived
-        self._surprise_lived = Lived(200, 30, 2.0, robust=True)
+        self._surprise_lived = Lived(200.0, 30, 2.0, robust=True)   # единица — входы: последние двести
+        self._n_inputs: int = 0                           # часы входов — сколько их разобрано (`_appraise`)
         self._last_llm_system_prompt: str = ""            # его системный промпт (окно для проб и царь-прогона)
         self._last_heard: "tuple[str, Any] | None" = None  # последнее слово и его фазы — поле продолжает его само
         self._theme: list = []                            # держимые слова без хабов (`field_theme`)

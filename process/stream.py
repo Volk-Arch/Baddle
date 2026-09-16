@@ -155,7 +155,8 @@ class Stream:
         arr = np.asarray(frame)
         # ожидание, с которым пришёл миг (ядро читается до шага мира): им целится взгляд (`_select_gaze`)
         ex = self.rt.gaze._expectation()
-        gx, gy, H, W = self._select_gaze(arr, frame_right, self._frame_wide, ex, at=(depth_law or {}).get("t"), dt=dt)
+        at = (depth_law or {}).get("t")               # время мира кадра — часы шага мира и прожитого глаза
+        gx, gy, H, W = self._select_gaze(arr, frame_right, self._frame_wide, ex, at=at, dt=dt)
         # смотрит каждый кадр, даже если взгляд стоит: в движущемся мире это новый миг, и вид вещи копится кадрами
 
         # темп — доля проектной скорости источника; источник, который не едет (настольная пара), её не
@@ -168,7 +169,7 @@ class Stream:
 
         # ③ посмотреть — дальше всё делает глаз
         m = self.rt.vision.look_moment(arr, label=label, frame_right=frame_right, frame_wide=self._frame_wide,
-                                       gaze=self._gaze, body=self.body, extent=self._extent)
+                                       gaze=self._gaze, body=self.body, extent=self._extent, at=at)
         # медленный путь (`recognise_moment`): здесь же или потоком конвейера — тогда он ответит потом;
         #   поправку позы от места хозяин тела вносит сразу
         self.recognise(m)

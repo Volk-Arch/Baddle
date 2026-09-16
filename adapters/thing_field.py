@@ -14,8 +14,9 @@ from core.belief_core import _DURABLE_REM_FACTOR, _DURABLE_REM_FLOOR
 from core.primitives import Lived
 from core.suppression_posterior import HALF_SATURATED
 
-#: норма одного шага — окно и минимум те же, что у события мира (`Vision.world_step`)
-_STEP_WINDOW, _STEP_MIN = 120, 30
+#: норма одного шага: сколько шагов нужно прожить, прежде чем она своя (окно в своей единице объявляет орган:
+#: секунды мира у вещи — как у события мира, виды у места)
+_STEP_MIN = 30
 
 
 class ThingField(Belief):
@@ -26,7 +27,7 @@ class ThingField(Belief):
 
     __slots__ = ("band", "_pose", "where", "trace", "lived", "extent", "steps", "_sum_all", "_sum_w")
 
-    def __init__(self, band: float):
+    def __init__(self, band: float, span: float):
         Belief.__init__(self, 0, dtype=np.float32)
         self.band = float(band)                                   # полоса фовеи глаза, рад
         self._pose = np.zeros((0, 3), dtype=float)                # откуда увиден вид (x, y, курс; nan — не ведётся), буфер как у членов
@@ -36,7 +37,8 @@ class ThingField(Belief):
         self._sum_w = np.zeros((0, 0))                    # сумма видов по ямам (счёт видов по ямам ведёт вместилище)
         self.lived = np.zeros(0, dtype=float)
         self.extent = np.zeros(0, dtype=float)                    # протяжённость файла, рад — что нашла клетка запуска
-        self.steps = Lived(_STEP_WINDOW, _STEP_MIN, 2.0 * 1.4826, robust=True, lower=True)            # cos «вид → следующий вид той же ямы» — норма одного шага
+        # cos «вид → следующий вид той же ямы» — норма одного шага; `span` — окно в единице органа (`dig(when=…)`)
+        self.steps = Lived(float(span), _STEP_MIN, 2.0 * 1.4826, robust=True, lower=True)
 
     # ── виды и ямы — члены вместилища (`Belief`: буфер с запасом, кортеж публикуется целиком); поза — рядом ──
     @property
@@ -96,8 +98,9 @@ class ThingField(Belief):
         return int(np.flatnonzero(ok)[np.argmax(self.trace[ok])])
 
     # ── рыть ───────────────────────────────────────────────────────────────────────
-    def dig(self, views, at=None, same: "int | None" = None, extent: float = 0.0, pose=None) -> int:
-        """Виды одного осмотра → одна яма: `same` (по непрерывности или по слову) либо новая.
+    def dig(self, views, when: float, at=None, same: "int | None" = None, extent: float = 0.0, pose=None) -> int:
+        """Виды одного осмотра → одна яма: `same` (по непрерывности или по слову) либо новая. `when` — момент
+        осмотра в единице органа (секунды мира у вещи, виды у места): им стареет норма шага.
         Объектный файл ямы переписывается этим осмотром: направление `at`, след полный, протяжённость —
         не меньше `extent` (масштаб посадки прибытия — что нашла клетка запуска).
         `pose` — откуда тело видело эти виды (x, y, курс в его одометрии): файл места — путь тела, по точке на вид,
@@ -120,7 +123,7 @@ class ThingField(Belief):
         last = Vb[k - 1] if k and int(wb[k - 1]) == int(same) else None
         for v in vs:
             if last is not None:
-                self.steps.add(float(last @ v))
+                self.steps.add(float(last @ v), when)
             last = v
         m = len(vs)
         k0 = self.add(np.stack(vs), int(same))                   # члены — во вместилище (буфер с запасом)
@@ -204,13 +207,13 @@ class ThingField(Belief):
 
     # ── переживает перезапуск ─────────────────────────────────────────────────────────
     def to_dict(self) -> dict:
-        return {"band": self.band, **self.members_to_dict(), "pose": self.pose.tolist(),
+        return {"band": self.band, "span": float(self.steps.span), **self.members_to_dict(), "pose": self.pose.tolist(),
                 "where": self.where.tolist(), "trace": self.trace.tolist(), "lived": self.lived.tolist(),
                 "extent": self.extent.tolist(), "steps": self.steps.to_list()}   # норма шага — часть органа
 
     @classmethod
     def from_dict(cls, d: dict) -> "ThingField":
-        t = cls(float(d["band"]))
+        t = cls(float(d["band"]), float(d["span"]))
         t.members_from_dict(d)
         q = np.asarray(d.get("pose") or [], dtype=float)
         t._pose = q if q.ndim == 2 and q.shape[0] == t.n else np.full((t.n, 3), np.nan)

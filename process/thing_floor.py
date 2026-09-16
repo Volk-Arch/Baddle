@@ -26,22 +26,25 @@ class ThingFloor:
         if t is None:
             from adapters.eye import _BAND_EDGES, default_eye
             from adapters.thing_field import ThingField
-            t = self._things = ThingField(band=float(default_eye()._ang[1][_BAND_EDGES[1]]))
+            from process.vision import EVENT_WINDOW_S
+            # норма шага вещи живёт в секундах мира — тем же окном, что событие мира
+            t = self._things = ThingField(band=float(default_eye()._ang[1][_BAND_EDGES[1]]), span=EVENT_WINDOW_S)
         return t
 
-    def see_thing(self, views, label: "str | None" = None, at=None, extent: float = 0.0) -> dict:
+    def see_thing(self, views, when: float, label: "str | None" = None, at=None, extent: float = 0.0) -> dict:
         """Осмотр → яма вещи: рытьё (`_dig_thing`), затем чтение (`_read_dug`).
 
         Виды — одна вещь по непрерывности (живой объектный файл, `at_well`) либо по слову учителя
-        (`thing_of_word`), никогда по сходству: слияние по сходству отравляет ямы. `at` — акт прибытия осмотра
-        (рад от оси источника), `extent` — масштаб его посадки (рад), протяжённость объектного файла; у карточки
-        их нет. → {key, name, known, n_things, share}: сравнение, не вердикт."""
-        return self._read_dug(self._dig_thing(views, label, at, extent))
+        (`thing_of_word`), никогда по сходству: слияние по сходству отравляет ямы. `when` — часы осмотра, с мира;
+        `at` — акт прибытия осмотра (рад от оси источника), `extent` — масштаб его посадки (рад), протяжённость
+        объектного файла; у карточки их нет. → {key, name, known, n_things, share}: сравнение, не вердикт."""
+        return self._read_dug(self._dig_thing(views, label, at, extent, when))
 
-    def _dig_thing(self, views, label: "str | None" = None, at=None, extent: float = 0.0) -> "dict | None":
+    def _dig_thing(self, views, label: "str | None" = None, at=None, extent: float = 0.0,
+                   when: float = 0.0) -> "dict | None":
         """Быстрая половина осмотра: виды ложатся в яму по непрерывности (живой файл под актом) или по слову
         учителя. Отдаёт вырытое и орган до рытья (число видов, норма шага), чтобы `_read_dug` читал ядро таким,
-        каким оно было до осмотра, когда бы ни шло. `None` — видов нет."""
+        каким оно было до осмотра, когда бы ни шло. `when` — часы осмотра, с мира (`Vision.when`). `None` — видов нет."""
         import numpy as _np
         t = self._things_core()
         vs = [v for v in (views or []) if v is not None and _np.any(_np.asarray(v))]
@@ -50,7 +53,7 @@ class ThingFloor:
         n0, bar0 = t.n, t.steps.width()
         word = str(label or "").strip()
         same = self.thing_of_word(word) if word else t.at_well(at)
-        w = t.dig(vs, at=at, same=same, extent=extent)
+        w = t.dig(vs, when, at=at, same=same, extent=extent)
         return {"w": int(w), "same": same, "n0": n0, "bar0": bar0, "views": vs, "word": word}
 
     def _read_dug(self, dug) -> dict:

@@ -13,6 +13,7 @@ from .state_vector import StateVector, nudge
 GAMMA = 0.125
 SIGMA_AMP = 0.01
 STARTLE_NE = 0.3          # вздрагивание: залп NE на единицу резкого подъёма нагрузки тела
+RISE_WINDOW_S = 180.0     # прожитые подъёмы нагрузки — то же окно, что у нагрузки самого тела (`process/cerebellum`)
 
 
 class MainLoop:
@@ -33,6 +34,8 @@ class MainLoop:
         #   замолчавшая грань отпускает
         self._disc_sources: dict = {}
         self._prev_disc_level: float = 0.0                 # нагрузка тела на прошлом такте — резкий подъём есть вздрагивание
+        from core.primitives import Lived
+        self._rises = Lived(RISE_WINDOW_S)                 # прожитые подъёмы нагрузки за такт: вздрагивает «из ряда вон»
 
     def tick(
         self,
@@ -47,15 +50,16 @@ class MainLoop:
         for posterior in self.substrate.posteriors.values():
             posterior.decay_toward_prior()  # universal KERNEL_DECAY_PER_TICK
 
-        # 2. The body's load: the loudest grain lowers the valence while it acts; a sharp rise startles — an NE burst
-        #    sized by the rise, before any outcome. Not via the appraisal: its plasticity gate would stamp a harmless
-        #    spike as a scar.
+        # 2. The body's load: the loudest grain lowers the valence while it acts; a rise out of the ordinary of the
+        #    body's own lived rises startles — an NE burst sized by the rise, before any outcome. Not via the
+        #    appraisal: its plasticity gate would stamp a harmless spike as a scar.
         srcs = self._disc_sources
         disc = max(srcs.values()) if srcs else 0.0
         rise = disc - self._prev_disc_level
         self._prev_disc_level = disc
-        if rise > 0.2:
+        if rise > 0.0 and self._rises.out_of_ordinary(rise):
             nudge(self.state.chem, 2, STARTLE_NE * rise)
+        self._rises.add(rise, self.ts)
 
         # 3. Denoising — chem relaxes toward the day's baseline (the body's clock), the valence toward its set-point;
         #    posterior inhibition pushes chem away from kernel centres.

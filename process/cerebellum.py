@@ -14,30 +14,37 @@ import numpy as np
 from core.primitives import Lived, vertex
 
 MIN_LIVED = 30          # образцов, прежде чем статистика считается прожитой (та же мера, что у нормы шага места)
-WINDOW = 3000           # тонких тиков истории — три минуты при 60 мс (учёт, не физика: свойства тела живут минутами)
+WINDOW_S = 180.0        # секунд мира истории — три минуты: свойства тела живут минутами, живьём и на записи одинаково
 TAU_S = 180.0           # память руля, с мира — те же три минуты: пара старее забывается плавно, а не выпадает из окна
 LAGS = np.arange(0.0, 0.91, 0.06)   # на каких лагах поворот может отвечать рулю, с
 
 
 class Cerebellum:
-    __slots__ = ("_v_resid", "_lat", "_dec", "_cmd", "_at", "_w", "_o", "_oo", "_c", "_cc", "_co", "_agree",
+    __slots__ = ("_v_resid", "_lat", "_lon", "_dec", "_cmd", "_at", "_w", "_o", "_oo", "_c", "_cc", "_co", "_agree",
                  "eye_refused", "_refused_run", "lag", "_gain", "_t")
 
     def __init__(self) -> None:
-        self._v_resid = Lived(WINDOW, MIN_LIVED, 2.0 * 1.4826, robust=True)     # |глаз − отолиты| по скорости, прожито без удара
-        self._lat = Lived(WINDOW, MIN_LIVED)         # |g_lat| без удара
-        self._dec = Lived(WINDOW, MIN_LIVED)         # замедление (−g_lon > 0) без удара — чем тело тормозит
+        self._v_resid = Lived(WINDOW_S, MIN_LIVED, 2.0 * 1.4826, robust=True)   # |глаз − отолиты| по скорости, прожито без удара
+        # прожитая нагрузка тела по осям, без удара — ОДНА статистика на ось: вестибуляр читает из неё избыток
+        #   (дискомфорт), педаль — прожитые пределы (p90)
+        self._lat = Lived(WINDOW_S, MIN_LIVED)       # |g_lat| — ведёт вбок
+        self._lon = Lived(WINDOW_S, MIN_LIVED)       # |g_lon| — вдавливает и бросает вперёд
+        self._dec = Lived(WINDOW_S, MIN_LIVED)       # замедление (−g_lon > 0) — чем тело тормозит
         self._cmd: deque = deque()                   # (время, руль·скорость) принятых пар — на длину самого долгого лага
         self._at = None                              # время последней принятой пары: суммы забывают временем мира
         # бегущие суммы с забыванием за TAU_S: вес, поворот, его квадрат; по лагам — команда, её квадрат и произведение
         self._w = self._o = self._oo = 0.0
         self._c, self._cc, self._co = np.zeros(LAGS.size), np.zeros(LAGS.size), np.zeros(LAGS.size)
-        self._agree = Lived(WINDOW, MIN_LIVED, 2.0 * 1.4826, robust=True)   # невязка поворота поля и каналов — согласие
+        self._agree = Lived(WINDOW_S, MIN_LIVED, 2.0 * 1.4826, robust=True)   # невязка поворота поля и каналов — согласие
         self.eye_refused = 0                            # прибор: сколько притязаний глаза отолиты отвергли
         self._refused_run = 0                           # сколько тактов подряд глаз отвергнут — векция на MIN_LIVED
         self.lag = 0.0                                  # τ: через сколько секунд поворот отвечает рулю (прожито, не объявлено)
         self._gain = None                               # g: поворот = g·руль·скорость на лаге τ; None, пока не прожито
-        self._t = 0.0                                   # часы органа — сумма dt тонких тиков
+        self._t = 0.0                                   # часы органа — сумма dt тонких тиков (`tick`)
+
+    def tick(self, dt: float) -> None:
+        """Тонкий тик тела прожит: часы органа идут — до того, как этот тик прочувствован (`feel_load`, `learn_turn`)."""
+        self._t += float(dt)
 
     # ── скорость ──
     def speed(self, v_oto: float, v_eye: float, crashed: bool) -> float:
@@ -47,7 +54,7 @@ class Cerebellum:
             return float(v_eye)                  # у тела нет ожидания (рождение, сон): притязание глаза и есть скорость — векция
         resid = abs(float(v_eye) - float(v_oto))
         if not crashed:
-            self._v_resid.add(resid)             # и отвергнутая невязка: ширина по одной принятой сужалась бы храповиком
+            self._v_resid.add(resid, self._t)    # и отвергнутая невязка: ширина по одной принятой сужалась бы храповиком
         if self._v_resid.out_of_ordinary(resid):
             self.eye_refused += 1
             self._refused_run += 1
@@ -60,13 +67,26 @@ class Cerebellum:
 
     # ── нагрузка: боковой бросок ⊕ торможение ──
     def feel_load(self, g_lat: float, g_lon: float, crashed: bool) -> None:
-        """Прожитая нагрузка без удара: |боковой бросок| — предел кривизны; замедление (продольная сила назад) — чем
-        тело тормозит. Разгон торможением не считается."""
+        """Прожитая нагрузка без удара: |боковой бросок| — предел кривизны и грань «ведёт вбок»; |продольная| — грань
+        «вдавливает»; замедление (продольная сила назад) — чем тело тормозит. Разгон торможением не считается."""
         if crashed:
             return
-        self._lat.add(abs(float(g_lat)))
+        self._lat.add(abs(float(g_lat)), self._t)
+        self._lon.add(abs(float(g_lon)), self._t)
         if float(g_lon) < 0.0:
-            self._dec.add(-float(g_lon))
+            self._dec.add(-float(g_lon), self._t)
+
+    def load_excess(self, axis: str, raw: float) -> float:
+        """Избыток нагрузки `raw` над типичной прожитой по оси (`lat` · `lon`) ∈ [0, 1] — дискомфорт этой грани
+        (`Vestibular`); 0, пока нагрузка не прожита: тела, которого не чувствовал, не бывает «слишком»."""
+        c = (self._lat if axis == "lat" else self._lon).center()
+        if c is None:
+            return 0.0
+        return float(min(1.0, max(0.0, (float(raw) - c) / max(c, 1e-6))))
+
+    def load_lived(self) -> bool:
+        """Прожита ли нагрузка хоть по одной оси — есть ли у тела с чем сравнивать."""
+        return self._lat.lived or self._lon.lived
 
     def lateral_limit(self) -> "float | None":
         """На каком боковом броске тело обычно ездит без удара — предел педали, м/с²; None, пока не прожито.
@@ -79,20 +99,19 @@ class Cerebellum:
         return self._dec.percentile(90)
 
     # ── руль ──
-    def learn_turn(self, steer: float, v: float, yaw_rate: float, dt: float, crashed: bool,
+    def learn_turn(self, steer: float, v: float, yaw_rate: float, crashed: bool,
                    disagree: "float | None" = None) -> None:
         """Пара (время, руль·скорость, прожитый поворот); `steer` — применённый руль (под автопилотом — руки
         водителя). Пара входит в бегущие суммы с забыванием за TAU_S секунд мира: на каждом лаге 0…0.9 с — связь
         команды с поворотом; лаг τ — вершина корреляции по лагам, если она выступает над кривой (mean + σ), усиление
-        g — МНК на τ. Читается на каждой паре: ни истории пар, ни расписания подгонки.
+        g — МНК на τ. Читается на каждой паре: ни истории пар, ни расписания подгонки. Часы — `tick` этого тика.
         `disagree` — невязка поворота поля и каналов тела на последнем шаге мира (`act_residual`, рад): пара
         берётся, лишь когда она в прожитой ширине (где мир не слушался, руль не учится); в историю входит всякая."""
-        self._t += float(dt)
         x = float(steer) * float(v)
         if crashed or v != v:
             return                                   # без скорости пары нет
         if disagree is not None:
-            self._agree.add(float(disagree))
+            self._agree.add(float(disagree), self._t)
             if self._agree.out_of_ordinary(float(disagree)):
                 return                               # поле и каналы разошлись сверх обычного: мир не слушался — не пара
         t, obs = self._t, float(yaw_rate)
@@ -143,7 +162,8 @@ class Cerebellum:
 
     # ── связка ──
     def to_dict(self) -> dict:
-        return {"v_resid": self._v_resid.to_list(), "lat": self._lat.to_list(), "dec": self._dec.to_list(),
+        return {"v_resid": self._v_resid.to_list(), "lat": self._lat.to_list(), "lon": self._lon.to_list(),
+                "dec": self._dec.to_list(),
                 "cmd": [[float(a), float(b)] for a, b in self._cmd], "at": self._at,
                 "sums": {"w": self._w, "o": self._o, "oo": self._oo,
                          "c": self._c.tolist(), "cc": self._cc.tolist(), "co": self._co.tolist()},
@@ -155,6 +175,7 @@ class Cerebellum:
         c = cls()
         c._v_resid.restore(d["v_resid"])
         c._lat.restore(d["lat"])
+        c._lon.restore(d["lon"])
         c._dec.restore(d["dec"])
         for a, b in d["cmd"]:
             c._cmd.append((float(a), float(b)))

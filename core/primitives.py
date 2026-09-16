@@ -48,20 +48,27 @@ class Projector:
 
 
 class Lived:
-    """Прожитая статистика органа: история своих величин ⊕ ширина «из ряда вон» по ней ⊕ перцентиль.
-    `window` — сколько последних величин помнится (окно в секундах тела задаёт орган), `min_n` — сколько нужно
-    прожить, прежде чем ширина считается своей, `k` — во сколько разбросов «из ряда вон», `robust` — медиана ⊕ MAD
-    против среднего ⊕ σ, `lower` — хвост снизу (шаг короче обычного) против хвоста сверху (невязка больше обычной).
-    В историю входит вся прожитая величина, принятая и нет: ширина, знающая лишь принятое, сужается храповиком."""
+    """Прожитая статистика органа: история своих величин в окне СВОЕЙ единицы ⊕ ширина «из ряда вон» по ней ⊕
+    перцентиль. `span` — сколько своей единицы помнится (секунды мира у глаза и тела, виды у места, входы у входов —
+    единицу называет орган, и она одна живьём и на записи); `add(x, at)` — величина и её момент в той же единице
+    (момент не убывает): всё старше `at − span` уходит. `min_n` — сколько нужно прожить, прежде чем ширина считается
+    своей, `k` — во сколько разбросов «из ряда вон», `robust` — медиана ⊕ MAD против среднего ⊕ σ, `lower` — хвост
+    снизу (шаг короче обычного) против хвоста сверху (невязка больше обычной). В историю входит вся прожитая величина,
+    принятая и нет: ширина, знающая лишь принятое, сужается храповиком."""
 
-    __slots__ = ("_h", "min_n", "k", "robust", "lower")
+    __slots__ = ("_h", "span", "min_n", "k", "robust", "lower")
 
-    def __init__(self, window: int, min_n: int = 30, k: float = 2.0, robust: bool = True, lower: bool = False):
-        self._h: deque = deque(maxlen=int(window))
+    def __init__(self, span: float, min_n: int = 30, k: float = 2.0, robust: bool = True, lower: bool = False):
+        self._h: deque = deque()                                   # (момент, величина)
+        self.span = float(span)
         self.min_n, self.k, self.robust, self.lower = int(min_n), float(k), bool(robust), bool(lower)
 
-    def add(self, x: float) -> None:
-        self._h.append(float(x))
+    def add(self, x: float, at: float) -> None:
+        at = float(at)
+        self._h.append((at, float(x)))
+        lo = at - self.span
+        while self._h and self._h[0][0] <= lo:                     # старше окна — уходит
+            self._h.popleft()
 
     def __len__(self) -> int:
         return len(self._h)
@@ -71,7 +78,14 @@ class Lived:
         return len(self._h) >= self.min_n
 
     def values(self) -> np.ndarray:
-        return np.asarray(self._h, dtype=float)
+        return np.asarray([x for _, x in self._h], dtype=float)
+
+    def center(self) -> "float | None":
+        """Типичное прожитое — медиана (`robust`) или среднее; None, пока не прожито."""
+        if not self.lived:
+            return None
+        v = self.values()
+        return float(np.median(v)) if self.robust else float(v.mean())
 
     def width(self) -> float:
         """Бар «из ряда вон» по своей истории: центр ± k·разброс; пока не прожито — +∞ (−∞ при `lower`): ничто не
@@ -93,12 +107,12 @@ class Lived:
         return float(np.percentile(self.values(), q))
 
     def to_list(self) -> list:
-        return [float(x) for x in self._h]
+        return [[float(t), float(x)] for t, x in self._h]
 
-    def restore(self, xs) -> None:
+    def restore(self, pairs) -> None:
         self._h.clear()
-        for x in (xs or []):
-            self._h.append(float(x))
+        for t, x in (pairs or []):
+            self._h.append((float(t), float(x)))
 
 
 def parabola_vertex(l0: float, l1: float, l2: float) -> float:
