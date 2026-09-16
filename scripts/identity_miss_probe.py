@@ -13,7 +13,7 @@
 ⚠ ПРЕ-РЕГИСТРАЦИЯ (до прогона). Карточка 512 при 90°, буква 4° (18 px), взгляд прямо; промах = сдвиг
 буквы на целые пиксели (PIL глиф на дробные координаты не кладёт): 1 px = 0.22°.
   ⓐ КРИВАЯ. 33 ямы от вида шрифта A из центра (учитель, одна яма на букву, читается путём этажа —
-     `_read_thing`, судится ЯМА). Вопрос: тот же шрифт при промахе ε и шрифт B ⊕ масштаб 1.15 при промахе ε,
+     ядром вещей, судится ЯМА). Вопрос: тот же шрифт при промахе ε и шрифт B ⊕ масштаб 1.15 при промахе ε,
      8 направлений. Жду: свой шрифт 100% при 0, ниже 50% между 0.3° и 0.7°; чужой ~85% при 0, ~6% к 1°.
      Рядом — сырое чтение (ближайший по cos на `unit(env)`) той же кривой: проекция этажа её не
      обязана менять.
@@ -92,6 +92,13 @@ class Looker:
         return float(np.degrees(np.arctan(px / self.f)))
 
 
+def read_key(rt, view) -> "str | None":
+    """Куда осел бы этот вид в ядре вещей (`ThingField.read`) — то же чтение, каким его читает осмотр
+    (`ThingFloor._read_dug`), без рытья. → «t{n}» или None."""
+    w, _share, _ev, _hit = rt.thing._things.read([view])
+    return None if w is None else f"t{w}"
+
+
 def offsets(px, n=DIRS):
     if px == 0:
         return [(0, 0)]
@@ -135,7 +142,7 @@ def main():
             for dx, dy in offsets(px):
                 for tag, font, sc in (("A", FONT_A, 1.0), ("B", FONT_B, SCALE)):
                     v = view(L.sight(ch, font, dx, dy, sc))
-                    hits[tag][0] += int(rt._read_thing([v])[0] == key_of[ch])
+                    hits[tag][0] += int(read_key(rt, v) == key_of[ch])
                     hits[tag][1] += int(nn_read(raw_bank, v) == ch)
                 n += 1
         curve[px] = {t: (hits[t][0] / n, hits[t][1] / n) for t in hits}
@@ -205,7 +212,7 @@ def main():
                 q = view(L.sight(ch, FONT_B, dx, dy, SCALE))
                 hm += int(nn_read(bank, q) == ch)
                 hs += int(max(comp, key=lambda c: float(np.dot(comp[c], q))) == ch)
-                hf += int(rt._read_thing([q])[0] == keys[ch])
+                hf += int(read_key(rt, q) == keys[ch])
                 m += 1
         print(f"       {n_views:3d}            {hm / m:5.0%}                  {hs / m:5.0%}"
               f"                        {hf / m:5.0%}")

@@ -2,7 +2,7 @@
 
   ① принять кадр — закон источника ⊕ своё движение от тела (`Body`);
   ② взгляд мига — шаг мира ⊕ держать фиксацию (она едет за точкой мира) или уйти (`process/saccade`);
-  ③ посмотреть — `look_moment` ⊕ `recognise_moment`: одна фиксация этого мига.
+  ③ посмотреть — `look_moment` ⊕ `recognise_moment`: один взгляд этого мига.
 """
 from __future__ import annotations
 
@@ -100,7 +100,7 @@ class Stream:
             if bias is not None:                 # поле зрения — у разложения кадра (`Frames.fov`)
                 prio = bias_field(prio, bias, arr.shape[:2], _fr.fov, _pre)
             held = st["cell"]
-            hold_gaze(prio, st, arr.shape[:2], _fr.fov, _pre, dt=dt)
+            hold_gaze(prio, st, dt=dt)
             eye = default_eye()
             if d0 is None or st["cell"] != held:
                 # уход: саккада садится оседанием ландшафта от победителя, в масштабе его клетки
@@ -144,11 +144,8 @@ class Stream:
         self._last_fovea = {"cx": round(gx, 3), "cy": round(gy, 3), "r": round(rad / min(sh, sw), 3)}
         return gx, gy, sh, sw
 
-    def _gaze_frac(self, _hw=None):
-        return self._gaze or (0.5, 0.5)
-
     def feed_frame(self, frame, frame_right=None, depth_law=None, dt: float = 0.18,
-                   parvo: bool = False, frame_wide=None) -> dict:
+                   parvo: bool = False, frame_wide=None, label=None) -> dict:
         """Один тик → след {thin, paired}; motor и фовею кладёт `feed_video_frame`. В следе только ключи с читателями."""
         self._intake(depth_law, dt, frame_wide, parvo)
         # перцепцию держит парво-поток (живой мир с парой) — тонкий тик глаза не трогает вовсе, он тело и руль:
@@ -156,8 +153,7 @@ class Stream:
         if not parvo and self.rt._parvo_owns_scan:
             return {"thin": True}
         arr = np.asarray(frame)
-        # ожидание, с которым пришёл миг (ядро читается до шага мира): им целятся взгляд (`_select_gaze`) и
-        #   фиксация (`feed_visual_field`)
+        # ожидание, с которым пришёл миг (ядро читается до шага мира): им целится взгляд (`_select_gaze`)
         ex = self.rt._expectation()
         gx, gy, H, W = self._select_gaze(arr, frame_right, self._frame_wide, ex, at=(depth_law or {}).get("t"), dt=dt)
         # смотрит каждый кадр, даже если взгляд стоит: в движущемся мире это новый миг, и вид вещи копится кадрами
@@ -171,11 +167,11 @@ class Stream:
             self.body.pace = 0.0
 
         # ③ посмотреть — дальше всё делает глаз
-        m = self.rt.look_moment(arr, n_fixations=1, frame_right=frame_right, frame_wide=self._frame_wide,
-                                gaze=self._gaze_frac(), body=self.body, extent=self._extent)
-        # медленный путь (`recognise_moment`): здесь же или потоком конвейера — тогда здесь ответа нет (`None`);
+        m = self.rt.look_moment(arr, label=label, frame_right=frame_right, frame_wide=self._frame_wide,
+                                gaze=self._gaze, body=self.body, extent=self._extent)
+        # медленный путь (`recognise_moment`): здесь же или потоком конвейера — тогда он ответит потом;
         #   поправку позы от места хозяин тела вносит сразу
-        res = self.recognise(m) or {}
+        self.recognise(m)
         self.body.take_fix()
         # файл вещи, на которой стоит глаз, держит внимание: следующий шаг мира его не гасит
         #   (`ThingField.step(attended=…)`), пока фиксация едет за ней

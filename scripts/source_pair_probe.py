@@ -38,12 +38,12 @@ def source(engine: str) -> dict:
     _lm = rt.look_moment
 
     def look_moment(*a, **kw):
-        # ⊙ живой поток смотрит мигами (09-11): фиксации мига — у быстрого пути, `feed_visual_field` он не зовёт
+        # ⊙ живой поток смотрит мигами (09-11): взгляд мига — у быстрого пути, один на кадр
         m = _lm(*a, **kw)
-        for f in m.get("fix_out", []):                # the record carries verge/sight at top level
-            s = f.get("sight")                         # ⊙ 09-15: дальность фиксации — у её взгляда (тракт её не считает)
-            from adapters.eye import _BAND_EDGES as _BE
-            fx.append((float(np.nanmedian(s.disparity[:_BE[1]])) if s is not None and s.paired else None, f.get("verge")))
+        look = m["look"]
+        s = look["sight"]                              # ⊙ 09-15: дальность взгляда — у него самого (тракт её не считает)
+        from adapters.eye import _BAND_EDGES as _BE
+        fx.append((float(np.nanmedian(s.disparity[:_BE[1]])) if s is not None and s.paired else None, look["verge"]))
         return m
     rt.look_moment = look_moment
     kw = {"spawn": None, "carla_port": int(os.environ.get("CL_PORT", 2000))}

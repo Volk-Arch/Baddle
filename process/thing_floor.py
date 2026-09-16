@@ -29,18 +29,6 @@ class ThingFloor:
             t = self._things = ThingField(band=float(default_eye()._ang[1][_BAND_EDGES[1]]))
         return t
 
-    def _read_thing(self, views) -> "tuple[str | None, str | None, float]":
-        """(ключ ямы, слово шестерёнкой, доля массы) — оседание видов в ядре вещей."""
-        t = self._things
-        vs = [v for v in (views or []) if v is not None]
-        if t is None or not vs:
-            return None, None, 0.0
-        w, share, _ev, _hit = t.read(vs)
-        if w is None:
-            return None, None, 0.0
-        key = f"t{w}"
-        return key, self.thing_word(key)[0], float(share)
-
     def see_thing(self, views, label: "str | None" = None, at=None, extent: float = 0.0) -> dict:
         """Осмотр → яма вещи: рытьё (`_dig_thing`), затем чтение (`_read_dug`).
 
@@ -82,14 +70,18 @@ class ThingFloor:
                 "known": dug["same"] is not None or read_key == key, "n_things": t.n_wells,
                 "share": float(share) if rw is not None else 0.0}
 
-    def publish_thing(self, key: "str | None", word: "str | None" = None) -> bool:
+    def publish_thing(self, key: "str | None", word: "str | None" = None, seen: "str | None" = None) -> bool:
         """Осевшая вещь садится узлом в общее ядро вместе со словом; → удалось ли.
 
         Вещь и слово («вещь:k», «слово:w») ложатся в одно окно удержания. Слово — от учителя этой публикации
         (`word`), иначе то, что шестерёнка уже знает. Слово учителя сажает от вещи к слову долговременное направленное
         ребро (`plant_edge(durable=…)`): его читает `thing_word`, обратно — `thing_of_word`; глубина ребра — сколько раз
         вещь назвали, а не сколько кадров на неё смотрели. Портрет ямы (`ThingField.portrait`) переводится в ширину ядра
-        проекцией, не срезом."""
+        проекцией, не срезом.
+
+        `seen` — слово, которым вещь УЗНАНА этим осмотром (`_read_dug`). Вещь, показанная заново, — новый файл
+        (непрерывности с прошлым показом нет), и своего слова у него ещё нет; узнанное держится вместе с ним, но
+        долговременного ребра не сажает: ребро есть счёт НАЗЫВАНИЙ учителем, а не узнаваний."""
         k = str(key or "").strip()
         bc = self.rt.substrate.belief_core
         if not k or bc is None:
@@ -98,7 +90,7 @@ class ThingFloor:
         if xi is None:
             return False
         taught = str(word or "").strip()
-        w = taught or (self.thing_word(k, xi)[0] or "")   # портрет вещи считается один раз
+        w = taught or str(seen or "").strip() or (self.thing_word(k, xi)[0] or "")   # портрет вещи считается один раз
         items = [(f"вещь:{k}", xi)]
         wph = self._word_phases(w) if w else None
         if wph is not None:

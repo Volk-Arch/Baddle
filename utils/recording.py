@@ -34,7 +34,6 @@ class Recording:
     """Кадры (пара ⊕ периферия) ⊕ позы (эталон судьи, не вход узнавания) ⊕ время мира кадров."""
 
     def __init__(self, name: str, n: "int | None" = None):
-        self._bodies = None                              # тело на водителя — рождается первым звонком
         self.dir = os.path.join(_ROOT, "media", name)
         self.name = name
         self.frames = np.load(os.path.join(self.dir, "frames.npy"), mmap_mode="r")
@@ -111,28 +110,6 @@ class Recording:
                 "g_lon": (v1 - v0) / (2.0 * FRAME_DT),
                 "g_lat": float(p[j, _POSE_SPEED]) * turn,
                 "yaw_rate": turn}
-
-    def body(self):
-        """Тело на записи — своя одометрия с нуля (`process.body.Body`): курс интегрирует каналы, путь — скорость,
-        прочитанную полем (`InnerEye.advance`), масштаб — разнос глаз из закона источника. Спидометр и компас позы телу
-        не даются: тело — человек, а не машина."""
-        from process.body import Body
-        b = Body()
-        b.baseline = float(self.law["baseline"])
-        return b
-
-    def body_of(self, who, i: int):
-        """Тело, которым `who` (рантайм или заглушка судьи) едет по этой записи, доведённое до кадра `i`: у каждого
-        водителя своё тело (место правит его по-своему)."""
-        import weakref
-        if self._bodies is None:
-            self._bodies = weakref.WeakKeyDictionary()
-        pool = self._bodies
-        b = pool.get(who)
-        if b is None:
-            b = pool[who] = self.body()
-        self.drive(b, i)
-        return b
 
     def drive(self, body, i: int) -> None:
         """Каналы на кадре `i` — в интегралы тела (`Body.feel`; прочтёт шаг мира, `Body.take`): у записи по тикам —

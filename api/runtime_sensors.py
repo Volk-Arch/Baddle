@@ -30,7 +30,6 @@ class SensorsMixin:
     _seen_surprise_hist = None
     _seen_charge_hist = None
     _eye_frame_memo = None
-    _saccading = False               # идёт скан: его фиксации вещь не читают — осмотр закрывает скан (`look_moment`)
     _parvo_owns_scan = False         # живой мир: взгляд и шаг мира у парво-потока, тонкий тик — тело и руль (`FreeRun`)
     _core = None                     # замок общего ядра и гиппокампа — рождается с органами (`_birth_organs`)
 
@@ -80,25 +79,23 @@ class SensorsMixin:
             _inner = self._inner_eye = InnerEye()
         return _inner
 
-    def _world_step(self, fr, pre, turn=None, body=None, at=None) -> dict:
+    def _world_step(self, fr, pre, body=None, at=None) -> dict:
         """Шаг мира — раз на кадр (узнаётся по разложению `fr`): стоячее поле переносится ходом мира и впитывает
-        прямой взгляд. `turn` — объявленный поворот головы за кадр (рад): приор чтения хода, и от своего поворота
-        поле не пугается. `body` (`process.body.Body`): его каналы (`Body.take`: поворот ⊕ тангаж) служат поворотом,
-        когда тот не объявлен; охват тела за кадр (`V_REACH_MS`, разносы глаз) — диапазон ландшафта хода;
+        прямой взгляд. `body` (`process.body.Body`): его каналы (`Body.take`: поворот ⊕ тангаж) — поворот головы
+        за кадр (рад), приор чтения хода: от своего поворота поле не пугается; охват тела за кадр (`V_REACH_MS`, разносы глаз) — диапазон ландшафта хода;
         прочитанный ход судит мозжечок, и тело делает шаг пути — здесь и больше нигде (спидометра и компаса у тела
         нет). `at` — время мира кадра: на нём тело отдаёт интегралы (одни часы с глазом); None — всё накопленное
         (запись, камера). Наружу — прожитое кадра: shift · surprise · explained · act_residual · advance · free
         (м, nan без тела)."""
         if self._inner_frame is fr:
             return self._inner_world
-        reach = took = lane = None
+        reach = took = lane = turn = None
         if body is not None:
             # одно чтение интегралов тела на шаг, на кадре глаза: поворот — приор поля, время — масштаб хода и шаг
             # пути; доложенное каналами, пока шаг идёт, достанется следующему
             body.take_fix()                    # поправки позы от узнанного места — хозяин тела вносит их здесь
             took = body.take(at)
-            if turn is None:
-                turn = took[:2]
+            turn = took[:2]
             if float(body.baseline) > 0.0:
                 from process.body import V_REACH_MS
                 reach = V_REACH_MS * took[2] / float(body.baseline)   # сколько тело способно пройти за этот шаг
@@ -133,8 +130,8 @@ class SensorsMixin:
         sp = float(self._inner_world["surprise"])
         norm = hist.lived                           # пока нормы нет, «из ряда вон» сказать не о чем
         hist.add(sp)
-        # два вопроса — два имени: событие мира кончает место; памятный кадр (событие ⊕ заряд аппрайзала в
-        # `feed_image`) кладёт эпизод — место не кончается от того, что тело взволновалось
+        # два вопроса — два имени: событие мира кончает место; памятный кадр (событие ⊕ заряд разбора,
+        # `_appraise_frame`) кладёт эпизод — место не кончается от того, что тело взволновалось
         self._world_event = bool(norm and sp > bar)
         self._frame_memorable = self._world_event
         t = self.thing._things                # объектные файлы едут с миром и гаснут его остатком
@@ -175,145 +172,62 @@ class SensorsMixin:
         # стоячего поля: поле ретинотопно, и после саккады вещь лежит в нём на грубой периферии
         return {**out, "envelope": _np.concatenate([_u(sight.env), _u(sight.colour)])}
 
-    def feed_image(self, image: "np.ndarray", label: "str | None" = None,
-                   features: "dict | None" = None, gaze=(0.0, 0.0)) -> dict:
-        """Vision path — one look at a frame. Nothing raw goes up: a settled thing is published as a node of the
-        common core, and the frame's residue (what the standing field, carried by the world's motion, did not
-        explain) moves the chemistry through the same appraisal as text and sound — once per frame. Own saccades
-        cost nothing: the field stands in the head frame and a fixation only reads it.
-        `label` (a teacher's «это кошка») grounds the word to the view's shape ⊕ colour. See adapters/eye and
-        adapters/thing_field."""
+    def _appraise_frame(self, feat: "dict | None") -> None:
+        """Кадр разбирается один раз — остатком шага мира: своё движение вычло само поле, остаётся «что изменилось
+        в мире», и оно двигает химию тем же разбором, что текст и звук. Здесь же решается, памятен ли кадр. Пустой
+        (плоский) кадр — молчащий канал, разбирать в нём нечего."""
         import numpy as _np
-        try:
-            # скан приносит признаки своей фиксации, одиночный взгляд считает их здесь
-            feat = features if features is not None else self._visual_features(image, gaze)
-        except Exception:
-            return {"seen": False}
         _env = _np.asarray((feat or {}).get("envelope", ()), dtype=float)
         if _env.size == 0 or not _np.any(_env):
-            return {"seen": False}          # flat / blank frame — a silent channel
-        # неожиданность кадра — остаток шага мира: своё движение вычтено самим полем, остаётся «что изменилось в
-        # мире». Кадр удивляет один раз, сколько бы фиксаций скана его ни читало; здесь же решается, памятен ли он
-        surprise = 0.0
+            return
         _wf = self._inner_frame
-        if _wf is not None and _wf is not self._world_appraised:
-            self._world_appraised = _wf
-            surprise = float(((feat or {}).get("world") or {}).get("surprise") or 0.0)
-            self._appraise_and_apply(surprise)
-            # …и заряд момента делает кадр памятным сверх события мира (`_world_step`): всплеск валентности над
-            # своей нормой
-            from core.primitives import Lived
-            c_hist = self._seen_charge_hist
-            if c_hist is None:
-                c_hist = self._seen_charge_hist = Lived(120, 30, 2.0, robust=False)   # заряд момента: среднее ⊕ 2σ своей истории
-            val = abs(float(self.loop.state.valence))
-            c_bar = max(0.15, c_hist.width()) if c_hist.lived else 0.15
-            c_hist.add(val)
-            if val > c_bar:
-                self._frame_memorable = True
-        # осмотр копится: вещь — бассейн над несколькими посадками, и скан закрывает осмотр сам (`look_moment`)
-        seen_concept, _tk = None, None
-        if not self._saccading:
-            # одиночный взгляд: с учителем (`label`) заводит вещь, без учителя только читает — вопросы похожи друг
-            # на друга сильнее, чем на свои образцы, и ямы на каждый вопрос садили бы их друг на друга
-            if str(label or "").strip():
-                _l = self.see_thing([_env], label=label)
-                seen_concept, _tk = _l.get("name"), _l.get("key")
-                self.publish_thing(_tk, word=label)
-            else:
-                _tk, seen_concept, _s = self._read_thing([_env])
-                # узнанное тоже публикуется — иначе «что это» доходило бы до мышления только при учителе
-                self.publish_thing(_tk)
-        return {"seen": True, "surprise": round(float(surprise), 3),
-                "recognised": seen_concept, "thing": _tk,
-                "world": dict((feat or {}).get("world") or {})}
+        if _wf is None or _wf is self._world_appraised:
+            return
+        self._world_appraised = _wf
+        self._appraise_and_apply(float(((feat or {}).get("world") or {}).get("surprise") or 0.0))
+        # …и заряд момента делает кадр памятным сверх события мира (`_world_step`): всплеск валентности над
+        # своей нормой
+        from core.primitives import Lived
+        c_hist = self._seen_charge_hist
+        if c_hist is None:
+            c_hist = self._seen_charge_hist = Lived(120, 30, 2.0, robust=False)   # заряд момента: среднее ⊕ 2σ своей истории
+        val = abs(float(self.loop.state.valence))
+        c_bar = max(0.15, c_hist.width()) if c_hist.lived else 0.15
+        c_hist.add(val)
+        if val > c_bar:
+            self._frame_memorable = True
 
-    def feed_visual_field(self, frame: "np.ndarray", label: "str | None" = None,
-                          n_fixations: int = 1,
-                          frame_right: "np.ndarray | None" = None,
-                          frame_wide: "np.ndarray | None" = None,
-                          gaze: "tuple[float, float] | None" = None,
-                          turn: "tuple[float, float] | None" = None,
-                          body=None, extent: float = 0.0) -> dict:
-        """The eye scans a scene: saccades the fovea across it (process/saccade, docs/eye.md) and feeds each fixation
-        through feed_image; the fovea on the object resolves what a whole frame drowns in background.
+    def look_moment(self, frame, label=None, frame_right=None, frame_wide=None,
+                    gaze=None, body=None, extent: float = 0.0) -> dict:
+        """Быстрый путь мига — «где»: шаг мира, один взгляд, вид в яму вещи по непрерывности, раскладка места.
+        Наружу — снимок мига: всё, что нужно медленному пути (`recognise_moment`), не заглядывая в живые органы.
 
-        Два пути одного мига: `look_moment` — быстрый (шаг мира, фиксации, вид в яму по непрерывности),
-        `recognise_moment` — медленный (что это, ядро, место, эпизоды). Здесь они идут подряд, и поправку позы от
-        места тело получает тут же; живой мир отдаёт медленный путь своему потоку (`FreeRun`).
-        `turn` — собственный поворот головы за кадр (рад, рыскание ⊕ тангаж), если тело его объявило: эфферентная
-        копия входит приором шага мира (`_world_step`), не выключателем.
-        `body` — тело с одометрией (`process.body.Body`): его каналы — тот же поворот, когда он не объявлен; шаг мира
-        читает его ход и двигает его; его положение — файл места.
-        `extent` — протяжённость того, на что сел взгляд (рад), когда взгляд выбрал и посадил сам зовущий
-        (`Stream._select_gaze`): скан тогда не садится, и мерить её ему нечем."""
-        m = self.look_moment(frame, label=label, n_fixations=n_fixations, frame_right=frame_right,
-                             frame_wide=frame_wide, gaze=gaze, turn=turn, body=body, extent=extent)
-        out = self.recognise_moment(m)
-        if body is not None:
-            body.take_fix()
-        return out
-
-    def look_moment(self, frame, label=None, n_fixations: int = 1, frame_right=None, frame_wide=None,
-                    gaze=None, turn=None, body=None, extent: float = 0.0) -> dict:
-        """Быстрый путь мига — «где»: шаг мира, фиксации, вид в яму вещи по непрерывности, раскладка места. Наружу —
-        снимок мига: всё, что нужно медленному пути (`recognise_moment`), не заглядывая в живые органы. Доводы —
-        как у `feed_visual_field`."""
+        Миг мира — один взгляд: куда смотреть, решил зовущий (`Stream._select_gaze`), и `gaze` приходит долей
+        кадра (нет его — взгляд прямой); `extent` — протяжённость того, на что взгляд сел (рад), мерил её тот же
+        выбор. `body` — тело с одометрией (`process.body.Body`): его каналы — поворот головы, шаг мира читает его
+        ход и двигает его, его положение — файл места. `label` — слово учителя об этом миге: оно цепляется к тому,
+        что осело (`_dig_thing`), а произносит его медленный путь."""
         import numpy as _np
-        from process.saccade import saccade
         arr = _np.asarray(frame)
-        def foveate(frame, gaze):
-            """Посадка не узнаёт: один взгляд ненадёжен (саккада садится куда попало внутри вещи), и личность
-            спрашивается у осмотра один раз, когда скан кончился. Наружу — признаки взгляда или None."""
-            try:
-                return self._visual_features(frame, gaze, frame_right, frame_wide)
-            except Exception:
-                swallowed()
-                return None
-        # тяга сверху нужна только выбирающему: взгляд, выбранный зовущим (`Stream._select_gaze`), притянут уже там
-        bias = self._gaze_bias(arr) if (gaze is None or int(n_fixations) > 1) else None
-        # одна фовея, и она стоит (саккад 3-4 в секунду — меньше одной за тик): её держат соперничество ⊕
-        # усталость ⊕ релаксация (`saccade.hold_gaze`)
-        _hold = self._gaze_hold
-        # взгляд, уже выбранный на этом кадре (`gaze`), принимается, а не выбирается заново — иначе на кадре две фовеи
-        _, _fr_scan, _pre_sight = self._eye_frame(arr, frame_right, frame_wide)
-        # шаг мира — до скана и раз на кадр: остаток поля и есть предсаккадный ландшафт (что изменилось и что ново)
-        _world = self._world_step(_fr_scan, _pre_sight, turn, body)
-        fixations = saccade(arr, foveate, n_fixations=n_fixations, bias=bias, hold=_hold,
-                            gaze=gaze, sight=_pre_sight,
-                            # ландшафт скана — остаток поля без осмотренного: торможение возврата есть
-                            # память об акте, а не радиус
-                            field=self._inner_field(),
-                            # разложенный кадр: взгляды фиксаций читаются из него даром
-                            frames_obj=_fr_scan)
-        # фиксации скана вещь не читают (`feed_image`): осмотр закрывается ниже, одним рытьём по видам. Скан не
-        # глушат — своё движение глаз вычитает само стоячее поле
-        self._saccading = True
-        for k, f in enumerate(fixations):
-            # взгляд фиксации в долях полукадра, у каждой оси своё полуполе (y вверх); глазу угол считается одним
-            # фокусом по обеим осям (`adapters.eye.gaze_px`) — смешение нормировок даёт вертикали промах в W/H раз
-            _fh, _fw = arr.shape[0], arr.shape[1]
-            _gz = ((f["pos"][0] - _fw * 0.5) / max(_fw * 0.5, 1.0),
-                   -(f["pos"][1] - _fh * 0.5) / max(_fh * 0.5, 1.0))
-            # ярлык сюда не идёт: слово принадлежит осмотру и цепляется ниже, к тому, что осело
-            self.feed_image(arr, gaze=_gz, features=f.get("features"))   # reuse the look from foveate
-        self._saccading = False
-        # осмотр закрывается здесь. Прибытие — посадка самой длинной саккады: она приходит издалека, грубая клетка
-        # видит вещь целиком, и оседание (`saccade.settle_landing`) сажает её в центр вещи; следующие саккады идут
-        # по штрихам. Саккада в нулевую фиксацию считается от прямого взгляда (с `hold` нулевая и есть посадка кадра)
-        _acts = [(0.0, 0.0)] + [tuple(f["act"]) for f in fixations]
-        _amps = [float(_np.hypot(_acts[k + 1][0] - _acts[k][0], _acts[k + 1][1] - _acts[k][1]))
-                 for k in range(len(fixations))]
-        _arr = int(_np.argmax(_amps)) if fixations else 0
-        # в яму идут все виды осмотра с прибытия — та же вещь по непрерывности, — и читается она голосом по ним:
-        # один вид ненадёжен. Фиксации до прибытия — унаследованный взгляд, личности в нём нет
-        _views = [(f.get("features") or {}).get("envelope") for f in fixations[_arr:]]
-        _ext = 0.0
-        if fixations:
-            _ext = (float(extent) if (gaze is not None and _arr == 0)
-                    else float(fixations[_arr].get("scale") or 0.0))
-        dug = self._dig_thing([v for v in _views if v is not None], label=label,
-                              at=(tuple(fixations[_arr]["act"]) if fixations else None), extent=_ext)
+        gx, gy = (0.5, 0.5) if gaze is None else (float(gaze[0]), float(gaze[1]))
+        _, _fr, _pre = self._eye_frame(arr, frame_right, frame_wide)
+        # шаг мира — прямым взглядом, до фиксации и раз на кадр (повторный запрос отдаёт то же прожитое): перенос
+        # актом саккады поле разрушил бы, а фиксация его только читает
+        _world = self._world_step(_fr, _pre, body)
+        try:
+            # фовеация — взгляд, а не вырезка (кроп менял бы угловой размер вещи): взгляд долей полукадра, у каждой
+            # оси своё полуполе (y вверх), разрешение туда даёт сама сетчатка
+            feat = self._visual_features(arr, (2.0 * gx - 1.0, -(2.0 * gy - 1.0)), frame_right, frame_wide)
+        except Exception:
+            swallowed()
+            feat = None
+        self._appraise_frame(feat)
+        _view = (feat or {}).get("envelope")
+        _sight = (feat or {}).get("sight")
+        # взгляд в радианах берётся у самого глаза (`Sight.gaze`), а не выводится обратно из округлённой доли кадра
+        _at = None if _sight is None else (float(_sight.gaze[0]), float(_sight.gaze[1]))
+        # вид мига идёт в яму вещи: «та же вещь» — по непрерывности взгляда, а не по имени
+        dug = self._dig_thing([] if _view is None else [_view], label=label, at=_at, extent=float(extent))
         # снимок мига: событие и памятность — этого кадра; `*_since` медленный путь конвейера копит сам.
         # «Есть ли пара» (`paired`) спрашивается у глаза, а не у того, кто передал кадры: правый кадр может прийти
         # и не дать биения. Без пары дальность — nan, сведение — ноль
@@ -321,15 +235,12 @@ class SensorsMixin:
                 "world": _world,         # прожитое кадра: шаг мира прямым взглядом
                 "event": bool(self._world_event), "event_since": bool(self._world_event),
                 "cut_since": float(_world["surprise"]) >= 1.0, "memorable": bool(self._frame_memorable),
-                "fixations": fixations, "dug": dug, "label": label,
-                "paired": bool(_pre_sight.paired),
+                "view": _view, "dug": dug, "label": label,
+                "paired": bool(_pre.paired),
                 "pose": None if body is None else (float(body.x), float(body.y), float(body.heading)),
                 "body": body,
-                "fix_out": [{"pos": f["pos"], "act": f["act"],
-                               "scale": f.get("scale"),                             # размах найденного, рад
-                               "verge": (f.get("features") or {}).get("verge"),
-                               "sight": (f.get("features") or {}).get("sight")}     # взгляд фиксации — пробам (дальность)
-                              for f in fixations]}
+                # взгляд этого мига наружу: куда смотрел (рад), сведение и сам взгляд — им пробы спрашивают дальность
+                "look": {"act": _at, "verge": (feat or {}).get("verge"), "sight": _sight}}
 
     def recognise_moment(self, m: dict) -> dict:
         """Медленный путь мига — узнавание и память по снимку мига (`look_moment`), а не по живым органам, под
@@ -350,18 +261,16 @@ class SensorsMixin:
         _laid = self._read_dug(m["dug"])
         # осевшая вещь — узлом в общее ядро, прежде места: конец толчка мысли — последний вошедший в окно узел, и им
         # должна быть самая крупная единица мига (место содержит вещь), иначе мысль по карте не начинается
-        self.publish_thing(_laid.get("key"), word=m["label"])
+        self.publish_thing(_laid.get("key"), word=m["label"], seen=_laid.get("name"))
         place = self._place_moment(m["layout"], snap, m["event"], m["event_since"], m["cut_since"])
         if snap is not None and (snap.x, snap.y, snap.heading) != tuple(pose):
             m["body"].post_fix(pose, (snap.x, snap.y, snap.heading))
         # where I am ⊗ what stands here — one episode
-        self.episodes._lay_episodes(place, m["fixations"], event=m["event"], memorable=m["memorable"])
-        return {"n_fixations": len(m["fixations"]),
-                "paired": m["paired"],
+        self.episodes._lay_episode(place, m["view"], event=m["event"], memorable=m["memorable"])
+        return {"paired": m["paired"],
                 "world": m["world"],     # прожитое кадра: шаг мира прямым взглядом
                 "place": place,          # which place this frame is — «я это видел», or a view just laid
-                "thing": _laid.get("key"),   # яма, в которую лёг осмотр (`t{n}`) — её файл держит взгляд потока
-                "fixations": m["fix_out"]}
+                "thing": _laid.get("key")}   # яма, в которую лёг осмотр (`t{n}`) — её файл держит взгляд потока
 
     def _stream(self):
         """Поток мигов — один на дом (`process.stream.Stream`), заводится первым кадром."""
@@ -375,11 +284,12 @@ class SensorsMixin:
         return vs
 
     def feed_video_frame(self, frame, frame_right=None, depth_law=None, crashed=False, crash_speed=0.0,
-                         dt=0.18, parvo=False,
+                         dt=0.18, parvo=False, label=None,
                          # периферия — своя пара (кадр ⊕ свой закон), не подменяет острый кадр: у неё другая оптика
                          frame_wide=None) -> dict:
-        """Streaming vision — one frame of a continuous video through the stateful `Stream` (state held across
-        calls, unlike one-shot feed_image). The wheel lives the frame first and, unless parvo, acts on the trace.
+        """Streaming vision — one frame of a continuous video through the stateful `Stream` (the only way pixels
+        enter). The wheel lives the frame first and, unless parvo, acts on the trace. `label` — слово учителя об
+        этом миге («это кошка»): оно цепляется к тому, что осело, и дальше идёт одним путём.
         Returns the per-frame trace. `scripts/_tracts.py` passes only the keywords this signature names
         (`inspect.signature`): a renamed parameter silently drops out of its calls."""
         vs = self._stream()
@@ -390,7 +300,7 @@ class SensorsMixin:
         # доводов у них нет
         trace = vs.feed_frame(frame, frame_right=frame_right,
                               depth_law=depth_law, dt=dt, parvo=parvo,
-                              frame_wide=frame_wide)
+                              frame_wide=frame_wide, label=label)
         if trace.get("thin"):             # тонкий ход: без показа — сразу к рулю и наружу;
             self.wheel._motor_emit(trace, dt)   # толстый ли тик, знает тракт, а не зовущий, —
             return trace                  # он и говорит в следе
@@ -521,10 +431,6 @@ class SensorsMixin:
         """Фазы места для эпизодов — этажу места (`PlaceFloor._place_phases`)."""
         return self.place._place_phases(view)
 
-    def see_place(self, image, body=None, right=None, wide=None) -> dict:
-        """Кадр потока → яма места — этажу места (`PlaceFloor.see_place`)."""
-        return self.place.see_place(image, body=body, right=right, wide=wide)
-
     def _place_moment(self, f, body, event: bool, event_since: bool, cut_since: bool) -> dict:
         """«Где я» по раскладке одного мига — этажу места (`PlaceFloor._place_moment`)."""
         return self.place._place_moment(f, body, event, event_since, cut_since)
@@ -578,10 +484,6 @@ class SensorsMixin:
         """Ядро вещей — этажу вещи (`ThingFloor._things_core`)."""
         return self.thing._things_core()
 
-    def _read_thing(self, views) -> "tuple[str | None, str | None, float]":
-        """Оседание видов в ядре вещей — этажу вещи (`ThingFloor._read_thing`)."""
-        return self.thing._read_thing(views)
-
     def see_thing(self, views, label: "str | None" = None, at=None, extent: float = 0.0) -> dict:
         """Осмотр → яма вещи — этажу вещи (`ThingFloor.see_thing`)."""
         return self.thing.see_thing(views, label=label, at=at, extent=extent)
@@ -594,9 +496,9 @@ class SensorsMixin:
         """Читать — медленная половина осмотра (`ThingFloor._read_dug`)."""
         return self.thing._read_dug(dug)
 
-    def publish_thing(self, key: "str | None", word: "str | None" = None) -> bool:
+    def publish_thing(self, key: "str | None", word: "str | None" = None, seen: "str | None" = None) -> bool:
         """Осевшая вещь узлом в общее ядро — этажу вещи (`ThingFloor.publish_thing`)."""
-        return self.thing.publish_thing(key, word=word)
+        return self.thing.publish_thing(key, word=word, seen=seen)
 
     def _word_phases(self, word: str):
         """Фазы слова от его звука — этажу вещи (`ThingFloor._word_phases`)."""

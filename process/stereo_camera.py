@@ -7,7 +7,8 @@ split (`right_left=True`). `read()` returns the pair for `feed_video_frame(left_
 Кадры не прореживаются — плотность выбирает клетка глаза своим масштабом (`docs/eye.md` §4). Закон источника — из
 своей калибровки (`process/stereo_calib.npz`: KL, DL, KR, DR, R, T с шахматной доски, `scripts/stereo_calib/`;
 перезапустить при смене камеры или фокуса): база — |T|, угол поля — `2·atan(W/(2·fx))` от полного сенсора. Высоту
-глаза калибровка не знает — она про установку, не про камеру.
+глаза калибровка не знает — она про установку, и её объявляет тот, кто камеру поставил (`EYE_H_M`): без неё этаж
+места не мерит ни своего файла, ни рождения ямы (`Runtime._source_eye_h`), и первый же кадр падает.
 
 Capture: opencv-python-headless via DirectShow in MJPEG — per-frame JPEG keeps high frequencies far better than
 H.264, and uncompressed YUY2 at 2560×720 costs 3.7 MB a frame.
@@ -17,10 +18,14 @@ from __future__ import annotations
 import numpy as np
 from utils.swallow import swallowed
 
+#: высота глаза пары над полом, м — объявление установки (пара стои́т на столе), а не калибровки: ею этаж места
+#: мерит путь тела (`Runtime._source_eye_h`)
+EYE_H_M = 1.2
+
 
 class StereoCamera:
     """Open a side-by-side stereo webcam; `read()` → (left_eye, right_eye) RGB, нативные; `law` — закон
-    источника из калибровки (угол поля · разнос глаз, м), None без калибровки."""
+    источника (угол поля · разнос глаз, м · высота глаза, м), None без калибровки."""
 
     def __init__(self, index: "int | None" = None, width: int = 2560, height: int = 720,
                  right_left: bool = True):
@@ -32,7 +37,8 @@ class StereoCamera:
 
     @staticmethod
     def _law() -> "dict | None":
-        """Закон источника из калибровки: поле по фокусу, база по |T| (мм → м). None — калибровки нет."""
+        """Закон источника: поле по фокусу и база по |T| (мм → м) — из калибровки, высота глаза — от установки
+        (`EYE_H_M`). None — калибровки нет."""
         import math
         import os
         p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stereo_calib.npz")
@@ -42,7 +48,8 @@ class StereoCamera:
         w = int(d["imsize"][0])
         fx = float(d["KL"][0, 0])
         return {"fov_deg": round(2.0 * math.degrees(math.atan(w / (2.0 * max(fx, 1e-9)))), 2),
-                "baseline": round(float(np.linalg.norm(d["T"])) / 1000.0, 4)}
+                "baseline": round(float(np.linalg.norm(d["T"])) / 1000.0, 4),
+                "eye_h": EYE_H_M}
 
     def _open(self, index, width, height):
         cv2 = self._cv2

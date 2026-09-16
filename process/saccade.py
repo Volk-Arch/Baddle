@@ -1,4 +1,4 @@
-"""Куда смотреть: ландшафт саккадного поля, посадка, радиус фовеи, удержание взгляда и скан.
+"""Куда смотреть: ландшафт саккадного поля, посадка, радиус фовеи и удержание взгляда.
 
 Манит остаток стоячего поля (`saccade_field`) — собственное незнание. Взгляд — удерживаемое состояние, а не argmax
 по кадру: соперник должен победить держащего в разбросе кадра (`hold_gaze`).
@@ -8,24 +8,10 @@ from __future__ import annotations
 import numpy as np
 
 
-def gaze_of_cell(r: int, sp: int, shape, fov_deg: float = 90.0, sight=None):
-    """Клетка (r, sp) → взгляд долей кадра (x, y; 0.5 — центр). Направление клетки объявляет сам глаз (`ecc` ⊕
-    `alpha`), доля получается тем же фокусом, что у `gaze_px`. Доля может выйти за [0, 1]: клетка за краем
-    острого кадра — направление, которое покрывает широкая камера."""
-    import numpy as _np
-    from adapters.eye import default_eye, focal_px
-    eye = default_eye()
-    ecc = (sight.ecc if sight is not None else eye.ecc_of())[int(r)]
-    al = (sight.alpha if sight is not None else eye._alpha)[int(sp)]
-    h, w = int(shape[0]), int(shape[1])
-    f = focal_px(float(fov_deg), w)
-    gx = 0.5 + f * _np.tan(ecc * _np.cos(al)) / w
-    gy = 0.5 - f * _np.tan(ecc * _np.sin(al)) / h
-    return float(gx), float(gy)
-
-
 def gaze_frac(rad, shape, fov_deg: float = 90.0):
-    """Угол (x, y; рад от оси источника) → взгляд долей кадра — закон `gaze_of_cell` от произвольного угла."""
+    """Угол (x, y; рад от оси источника) → взгляд долей кадра: тот же фокус, каким глаз переводит пиксель в
+    угол (`adapters.eye.gaze_px`), в обратную сторону. Доля может выйти за [0, 1] — направление за краем острого
+    кадра покрывает широкая камера."""
     import numpy as _np
     from adapters.eye import focal_px
     h, w = int(shape[0]), int(shape[1])
@@ -33,20 +19,18 @@ def gaze_frac(rad, shape, fov_deg: float = 90.0):
     return (0.5 + f * _np.tan(float(rad[0])) / w, 0.5 - f * _np.tan(float(rad[1])) / h)
 
 
-def saccade_field(frame: np.ndarray, sight: "object | None" = None,
-                  field: "object | None" = None, spare=None) -> np.ndarray:
+def saccade_field(frame: np.ndarray, sight, field: "object | None" = None, spare=None) -> np.ndarray:
     """Ландшафт саккадного поля (RINGS, SPOKES) в клетках сетчатки, не в пикселях: пиксели есть только у острого
     кадра, а сетчатка шире. Ландшафт — остаток стоячего поля (`adapters/inner_eye`) при этом взгляде: манит, где мир
     не сошёлся с ожиданием, осмотренное не манит (`InnerEye.landscape`); движение уже внутри остатка. Без поля —
     энергия видимых клеток, делённая на их среднюю (у пустого поля остаток равен энергии): доля необъяснённого, не
     размах — нормировка размахом скрыто подстраивала бы усиление на каждый кадр. `sight` — уже снятый взгляд этого
-    кадра; `spare` — направление идущей фиксации (рад, система головы): её собственные метки осмотра её не тормозят
-    (`InnerEye.inspected`)."""
-    from adapters.eye import default_eye
+    кадра; `sight` — снятый взгляд этого кадра, `spare` — направление идущей фиксации (рад, система головы): её
+    собственные метки осмотра её не тормозят (`InnerEye.inspected`)."""
     a = np.asarray(frame)
     if a.ndim < 2:
         return np.zeros((1, 1))
-    s_now = sight if sight is not None else default_eye().look(a)
+    s_now = sight
     if field is not None and field.n:
         return np.asarray(field.landscape(s_now, spare=spare), dtype=float)
     z = np.asarray(s_now.z)
@@ -160,11 +144,11 @@ def fovea_radius(shape, fov_deg: "float | None" = None) -> float:
 _HOLD_RECORD_S = 5.0
 
 
-def hold_gaze(field: np.ndarray, state: dict, shape, fov_deg: float, sight, *, dt: float) -> "tuple[float, float]":
+def hold_gaze(field: np.ndarray, state: dict, *, dt: float) -> None:
     """Удержание взгляда: соперничество ⊕ усталость ⊕ релаксация (`docs/wave-operations.ru.md` §6-7-9). `state`
     мутируется на месте: `{'cell': (r, sp) | None, 'held_s': сколько секунд мира держится, 'max': свой рекорд
     удержания}`; `dt` — секунды мира с прошлого взгляда. Держится клетка, а не доля кадра: при смене источника
-    (острый ⊕ широкий) клетка остаётся собой. → взгляд долей кадра (`gaze_of_cell`)."""
+    (острый ⊕ широкий) клетка остаётся собой."""
     r0, sp0 = np.unravel_index(int(np.argmax(field)), field.shape)
     cell = (int(r0), int(sp0))                           # сильнейший соперник этого кадра
     pc = state["cell"]
@@ -182,101 +166,3 @@ def hold_gaze(field: np.ndarray, state: dict, shape, fov_deg: float, sight, *, d
         else:
             state["held_s"] = 0.0
     state["cell"] = cell
-    return gaze_of_cell(cell[0], cell[1], shape, fov_deg, sight)
-
-
-def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
-            bias: "tuple[float, float, float] | None" = None,
-            hold: "dict | None" = None,
-            gaze: "tuple[float, float] | None" = None,
-            sight: "object | None" = None,
-            fov_deg: float = 90.0,
-            field: "object | None" = None,
-            frames_obj: "object | None" = None):
-    """Jump the fovea across the saccade landscape; foveate (recognise) each fixation.
-    → [{pos: px, act: взгляд в рад от оси источника, features, scale}]; нулевая фиксация — унаследованный взгляд.
-    `n_fixations` — бюджет времени тика, а не решение о вещи."""
-    a = np.asarray(frame)
-    H, W = a.shape[:2]
-    _chooses = gaze is None or int(n_fixations) > 1
-    _fov = float(fov_deg)
-    from adapters.eye import focal_px as _fpx
-    _focal = _fpx(_fov, W)
-    prio = saccade_field(a, sight, field=field) if _chooses else None
-    if bias is not None and prio is not None:
-        prio = bias_field(prio, bias, a.shape[:2], _fov, sight)
-    # скан идёт от текущего взгляда, а не по карте, снятой один раз: ландшафт — остаток поля при этом взгляде
-    # (`InnerEye.read`), следующая саккада — относительное движение. Возвратное торможение здесь не пишется:
-    # `foveate` метит фиксацию осмотренной (`InnerEye.inspect`), и осмотренное не манит, пока мир там не удивит снова.
-    from adapters.eye import default_eye as _de
-    _eye = _de()
-    # разложенный кадр нужен скану на каждой фиксации: поданный берётся даром, иначе раскладываем сами
-    if frames_obj is None:
-        frames_obj = _eye.frames(a, fov_deg=_fov)
-    _ecc = np.asarray(sight.ecc if sight is not None else _eye.ecc_of(), dtype=float)
-    _alp = np.asarray(sight.alpha if sight is not None else _eye._alpha, dtype=float)
-    _edg = np.asarray(sight.edge if sight is not None and sight.edge is not None
-                      else _eye._ang[1], dtype=float)
-
-    def _cell_rad(r, sp):
-        return (float(_ecc[r]) * np.cos(float(_alp[sp])), float(_ecc[r]) * np.sin(float(_alp[sp])))
-
-    def _land(prio_, start, g_from):
-        """Посадка: оседание от победителя ⊕ корректирующие взгляды, пока поправка сжимается и толще фовеи.
-        Первичная саккада по грубым клеткам перелетает (клетки за вещью крупнее, энергия размазана наружу); глаз
-        смотрит с места посадки и оседает снова в масштабе запуска — у зверя это вторичная корректирующая саккада.
-        Цена: на коротких саккадах поправки могут увести по гребню в осмотренную полосу. Поправка — завершение того
-        же выбора, поэтому метку осмотра не ставит. Отвергнутые формы — `planning/rejected.md`."""
-        dx_, dy_, sig0 = settle_landing(prio_, start, _ecc, _alp, _edg)
-        g_new = (g_from[0] + dx_, g_from[1] + dy_)
-        # протяжённость найденного — размах энергии в окне запуска с места посадки (`found_extent`); ноль — у
-        # унаследованного взгляда
-        _scale[0] = 0.0
-        last = None
-        while sig0 > 0.0:                            # поправки идут, пока сжимаются и толще фовеи — как у потока
-            ox, oy, _scale[0] = land_step(_eye, frames_obj, a, g_new, sig0)
-            step = float(np.hypot(ox, oy))
-            if last is not None and (step < float(_eye.thf) or step >= last):
-                break
-            g_new = (g_new[0] + ox, g_new[1] + oy)
-            last = step
-        return g_new
-
-    _scale = [0.0]                           # [размах найденного] текущей фиксации (0 — унаследованный взгляд)
-    g_rad = (0.0, 0.0)                       # где глаз стои́т сейчас, рад от оси источника
-    if gaze is not None:
-        gx0, gy0 = float(gaze[0]), float(gaze[1])
-        g_rad = (np.arctan((gx0 - 0.5) * W / max(_focal, 1e-9)),
-                 -np.arctan((gy0 - 0.5) * H / max(_focal, 1e-9)))
-    elif hold is not None and prio is not None:
-        hold_gaze(prio, hold, a.shape[:2], _fov, sight, dt=0.0)   # застывший кадр: время мира между взглядами скана не идёт
-        g_rad = _land(prio, _cell_rad(*tuple(hold["cell"])), (0.0, 0.0))
-
-    fixations = []
-    for k in range(max(1, n_fixations)):
-        gx, gy = gaze_frac(g_rad, a.shape[:2], _fov)
-        px, py = int(round(gx * W)), int(round(gy * H))
-        try:
-            # фовеация — взгляд, а не вырезка: лог-полярная сетчатка сама даёт разрешение там, куда смотрит, и
-            # сохраняет угловой размер вещи; взгляд — долей полукадра, как всякий моторный канал
-            feats = foveate(a, (2.0 * gx - 1.0, -(2.0 * gy - 1.0)))   # признаки взгляда (или None)
-        except Exception:
-            feats = None
-        # `act` — взгляд в радианах, как у `look(gaze=…)`: потребители не выводят его обратно из округлённых `pos`
-        fixations.append({"pos": (int(px), int(py)), "act": (float(g_rad[0]), float(g_rad[1])),
-                          "features": feats, "scale": float(_scale[0])})
-        if not _chooses or k + 1 >= max(1, n_fixations):
-            break
-        # следующий взгляд читается отсюда: вид при нынешнем взгляде, максимум остатка — направление относительно него
-        s_here = _eye.look(frames_obj, gaze=g_rad)
-        prio = saccade_field(a, sight=s_here, field=field)
-        if bias is not None:
-            prio = bias_field(prio, bias, a.shape[:2], _fov, s_here)
-        if not np.any(prio > 0):
-            break
-        # правила остановки нет: остаток вне фовеи ненулевой всегда (поле держит те места грубо); уход происходит
-        # сам — осмотренное объяснено, максимум ушёл; возврат разрешён — отведённый взгляд оставляет грубую версию,
-        # и она снова удивит. `argmax` — лишь откуда начинается оседание (`_land`)
-        _r, _sp = np.unravel_index(int(np.argmax(prio)), prio.shape)
-        g_rad = _land(prio, _cell_rad(int(_r), int(_sp)), g_rad)   # саккада относительна, как у зверя
-    return fixations

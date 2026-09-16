@@ -26,7 +26,7 @@ class InnerEye:
     нет; фиксация читает поле своей сеткой через ту же карту сбора."""
 
     __slots__ = ("eye", "V", "n", "_ecc", "_alpha", "_width", "_theta", "_map", "_sig",
-                 "_fovea", "acts", "_mu0", "_E0", "_s0", "_g0", "_rot", "_d0", "_area", "_P0", "_f32", "_k32")
+                 "_fovea", "acts", "_mu0", "_E0", "_g0", "_rot", "_d0", "_area", "_P0", "_f32", "_k32")
 
     def __init__(self, eye=None):
         self.eye = eye if eye is not None else default_eye()
@@ -50,7 +50,6 @@ class InnerEye:
         self.acts: list = []                                      # осмотренные направления: [x, y, след]
         self._mu0 = None                                          # необъяснённое последнего шага мира
         self._E0 = None                                           # остаток последнего шага мира
-        self._s0 = None                                           # взгляд, которым он сделан
         self._g0 = (0.0, 0.0)                                     # ось головы = куда смотрел этот взгляд
         self._rot = (0.0, 0.0)                                    # поворот прошлого шага — приор следующего
         self._d0 = None                                           # радиальный ход этого шага на клетках-целях
@@ -159,12 +158,6 @@ class InnerEye:
             return np.zeros_like(self.V if rows is None else self.V[rows[0]:rows[1]])   # пустому полю переносить нечего
         ring, spoke, rw = self._shift_map(d, delta, rows)
         return (F[ring, spoke] * rw).sum(axis=-2)
-
-    def read(self, gaze) -> np.ndarray:
-        """Поле глазами фиксации в `gaze` (рад от оси источника) — чтение, поле не меняется: взгляд ушёл от оси
-        головы на `gaze − g0`, содержимое уехало ему навстречу, и клетка собирает у клетки головы, державшей её
-        направление. Ось головы — взгляд шага мира (в тракте прямой, (0, 0))."""
-        return self._transport(self.V, (self._g0[0] - float(gaze[0]), self._g0[1] - float(gaze[1])))
 
     # ── ход мира, прочитанный из самого поля ────────────────────────────────────────────
     def flow(self, z, against=None, rows=None) -> tuple:
@@ -383,15 +376,10 @@ class InnerEye:
                 m[:] = row
             self.acts = [m for m in self.acts if m[2] > 1e-2]     # учёт, не физика: истаявшее не хранится
         self._mu0 = r["mu"]
-        self._E0, self._s0 = r["E"], sight
+        self._E0 = r["E"]
         return {"shift": rot, "act_residual": act_res,
                 "explained": r["explained"], "surprise": r["surprise"], "advance": moved,
                 "free": free}
-
-    def percept(self, sight) -> dict:
-        """Фиксация читает поле: поле её глазами → остаток и переходящее `A`; поле не меняется. Тонкое содержимое,
-        которого у поля нет, остаётся остатком и уходит на этаж вещи целым видом."""
-        return self._residual(sight, self.read(sight.gaze))
 
     # ── осмотренное: торможение возврата как память об акте ─────────────────────────────
     def inspect(self, gaze) -> None:
@@ -454,11 +442,12 @@ class InnerEye:
     def landscape(self, sight, spare=None) -> np.ndarray:
         """Ландшафт саккады при этом взгляде — что манит фовею: остаток (чего поле здесь не объяснило) ⊕ энергия
         клетки как есть (что фовея досмотрит: тонкого остатка грубая клетка знать не может), без осмотренного;
-        безразмерно энергией вида. Прямому взгляду шага мира остаток берётся от шага, всякому другому — от чтения.
-        Одного остатка мало: только что впитанный шагом взгляд объяснён весь, и скан встал бы."""
+        безразмерно энергией вида. Остаток берётся у шага мира: ландшафт читают тем же прямым взглядом,
+        каким поле шагнуло, и одного остатка мало — впитанный шагом взгляд объяснён весь, и взгляду некуда
+        было бы уйти."""
         z = np.asarray(sight.z)
         seen = np.asarray(sight.seen, dtype=bool)
-        E = self._E0 if sight is self._s0 else self.percept(sight)["E"]
+        E = self._E0
         sal = np.where(seen, np.abs(E).sum(axis=2) + np.abs(z).sum(axis=2), 0.0)
         e = float(np.abs(z).sum(axis=2)[seen].mean()) if seen.any() else 0.0
         if e <= 1e-12:

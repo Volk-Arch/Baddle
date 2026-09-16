@@ -180,15 +180,75 @@ def places(eye, n=24, gap=4) -> dict:
 _SUPPORT_G = 9.81
 
 
+#: закон источника карточек: угол камеры ⊕ высота глаза — единица пути этажу места (без неё этаж падает)
+CARD_LAW = {"fov_deg": FOV, "eye_h": 1.5}
+#: сколько мигов даётся глазу на карточку: первый взгляд садится, следующие — поправки посадки
+CARD_MOMENTS = 3
+
+
+def live_eye():
+    """Рантайм ⊕ шов конвейера: миг и ответ узнавания берутся там же, где их берёт судья записи
+    (`Stream.recognise`), — своего входа судья не заводит. → (рантайм, «показать кадр» → (миг, узнанное)).
+
+    ⊙ Два разных ответа, и путать их нельзя: `миг["dug"]["w"]` — яма, вырытая ЭТИМ взглядом (у новой
+    карточки она всегда новая: непрерывности между карточками нет), а `узнанное["thing"]` — что это,
+    прочитанное ядром вещей медленным путём. Тракт судится вторым."""
+    from api.runtime import Runtime
+    rt = Runtime()
+    seen = []
+    vs = rt._stream()
+
+    def seam(m, _o=rt.recognise_moment):
+        out = _o(m)
+        seen.append((m, out or {}))
+        return out
+    vs.recognise = seam
+
+    def show(img, label=None, right=None, law=None, dt: float = 0.2):
+        """Один миг единственного входа. Кадр копируется: тот же объект — тот же кадр, и мир на нём не идёт."""
+        rt.feed_video_frame(np.asarray(img).copy(), frame_right=None if right is None else np.asarray(right),
+                            depth_law=law or CARD_LAW, dt=dt, parvo=True, label=label)
+        return seen[-1]
+    return rt, show
+
+
+#: цели биения — куда глаз сел сам; выбор один на прогон (`hard` его не меняет, а пере-выбор давал бы
+#: две правды о том, куда глаз смотрит)
+_TARGETS: dict = {}
+
+
+def targets(n: int, run: int = 6) -> list:
+    """Где стоял взгляд живого пути: `n` мест записи, `run` мигов подряд в каждом (глаз садится по ходу
+    мира, как в проде). → [(кадр, px, py)]."""
+    key = (int(n), int(run))
+    if key in _TARGETS:
+        return _TARGETS[key]
+    from process.saccade import gaze_frac
+    from utils.recording import Recording
+    rec = Recording("carla_full")
+    _rt, show = live_eye()
+    out = []
+    for i0 in np.linspace(0, rec.n - 1 - run, n).astype(int):
+        for i in range(int(i0), int(i0) + run):
+            m, _ = show(rec.frame(i), right=rec.right(i), law=rec.law_at(i), dt=rec.dt)
+            act = m["look"]["act"]
+            if act is None:
+                continue
+            sh = np.shape(rec.frame(i))[:2]
+            gx, gy = gaze_frac(act, sh, FOV)
+            out.append((int(i), int(round(gx * sh[1])), int(round(gy * sh[0]))))
+    _TARGETS[key] = out
+    return out
+
+
 def beat(eye, n: int = 14, hard: bool = True) -> dict:
-    """ДАЛЬНОСТЬ НА ЖИВОМ СКАНЕ: куда смотреть, выбирает ГЛАЗ, а истина только СУДИТ.
+    """ДАЛЬНОСТЬ ТАМ, КУДА ГЛАЗ СЕЛ САМ: куда смотреть, выбирает ГЛАЗ, а истина только СУДИТ.
 
     ⚠⚠ ЗДЕСЬ БЫЛА ПОДМЕНА, И ОНА ДВОЙНАЯ.
     ① Цели НАЗНАЧАЛИСЬ ИСТИНОЙ: проба брала пиксели по карте глубины и вела туда взгляд. Так
       судить нельзя — организм в мире не знает, где лежит ответ; гейт вправе предъявлять мир только
-      так, как мир себя предъявляет. Теперь фиксации выбирает саккадное поле по СОБСТВЕННОЙ энергии
-      клеток (`priority_map` ⊕ `hold_gaze`), а истина спрашивается ПОСЛЕ, в том пикселе, куда глаз
-      сам встал.
+      так, как мир себя предъявляет. Теперь цели берутся у ЖИВОГО ПУТИ (`targets`: мигами
+      `feed_video_frame`), а истина спрашивается ПОСЛЕ, в том пикселе, куда глаз сам встал.
     ② Соперником стояла ФОВЕЯ БЕЗ СВЕДЕНИЯ — то есть заведомо сломанное чтение: однозначность
       биения ровно ±σ клетки, у фовеи это ~2.8 px, и ближе двадцати метров её фаза ЗАВОРАЧИВАЕТСЯ.
       Соперник, который не может выиграть, покупает сведению победу даром. Настоящий соперник —
@@ -202,7 +262,6 @@ def beat(eye, n: int = 14, hard: bool = True) -> dict:
     # Прежде он брался константой из `phase_visual`, то есть у органа спрашивали
     # то, чего он не знает: живую оптику объявляет МИР, а запись — своя.
     BASELINE_REF_M = 0.12          # `CAP_BASELINE` съёмки media/carla_*
-    from process.saccade import saccade
     H, W = D.shape[1], D.shape[2]
     f = (W * 0.5) / np.tan(np.radians(FOV) * 0.5)
     eye_h = 1.5
@@ -221,35 +280,22 @@ def beat(eye, n: int = 14, hard: bool = True) -> dict:
     rows = {"фовея, сведения нет": [], "периферия — СОПЕРНИК": [],
             "СВЕДЁННОЕ чтение": [], "плоскость земли": []}
     truth = []
-    # удержание взгляда — теми же полями, что у органа (`Runtime._gaze_hold`; заглушка, копирующая орган по одному
-    # полю, отстаёт от него — 09-16: пустой словарь падал на `state["cell"]`)
-    hold, prev = {"cell": None, "held_s": 0.0, "max": 0.0, "dir": None, "land": None, "last": None, "well": None,
-                  "extent": 0.0}, None
-    for t in np.linspace(0, len(L) - 1, n).astype(int):
-        left = np.asarray(L[t])
-        fr = eye.frames(left, np.asarray(R[t]), FOV)
+    for t, px, py in targets(n):
+        px, py = min(max(px, 0), W - 1), min(max(py, 0), H - 1)
+        dep = float(D[t][py, px])
+        if not (4.0 < dep < 45.0):
+            continue
+        if hard and abs(dep - z_ground[py, px]) / dep <= 0.25:
+            continue
+        fr = eye.frames(np.asarray(L[t]), np.asarray(R[t]), FOV)
         pre = eye.look(fr)                                   # предсаккадная периферия — одна на кадр
-        # ⊙ ВЫБИРАЕТ ТОТ ЖЕ ОРГАН, ЧТО И В ТРАКТЕ, — со своим торможением возврата и удержанием.
-        # Своего скана судья не заводит: у кого две реализации выбора, у того две правды о том, куда
-        # глаз смотрит.
-        fixations = saccade(left, lambda *_a: None, n_fixations=6,
-                            hold=hold, sight=pre)
-        prev = pre
-        for fx in fixations:
-            px, py = int(fx["pos"][0]), int(fx["pos"][1])
-            px, py = min(max(px, 0), W - 1), min(max(py, 0), H - 1)
-            dep = float(D[t][py, px])
-            if not (4.0 < dep < 45.0):
-                continue
-            if hard and abs(dep - z_ground[py, px]) / dep <= 0.25:
-                continue
-            g = (float(np.arctan((px - W * 0.5) / f)), float(np.arctan((H * 0.5 - py) / f)))
-            truth.append(f * BASELINE_REF_M / dep)
-            rows["фовея, сведения нет"].append(fovea(eye.look(fr, gaze=g)))
-            rows["периферия — СОПЕРНИК"].append(f * np.tan(pre.verge_for(g)))
-            rows["СВЕДЁННОЕ чтение"].append(fovea(eye.fixate(fr, gaze=g, prior=pre)))
-            rows["плоскость земли"].append(f * BASELINE_REF_M / float(z_ground[py, px])
-                                           if np.isfinite(z_ground[py, px]) else np.nan)
+        g = (float(np.arctan((px - W * 0.5) / f)), float(np.arctan((H * 0.5 - py) / f)))
+        truth.append(f * BASELINE_REF_M / dep)
+        rows["фовея, сведения нет"].append(fovea(eye.look(fr, gaze=g)))
+        rows["периферия — СОПЕРНИК"].append(f * np.tan(pre.verge_for(g)))
+        rows["СВЕДЁННОЕ чтение"].append(fovea(eye.fixate(fr, gaze=g, prior=pre)))
+        rows["плоскость земли"].append(f * BASELINE_REF_M / float(z_ground[py, px])
+                                       if np.isfinite(z_ground[py, px]) else np.nan)
     truth = np.asarray(truth)
     out = {"n": int(truth.size), "hard": hard,
            "спред истины px": round(float(truth.std()), 2) if truth.size else 0.0, "методы": {}}
@@ -262,7 +308,6 @@ def beat(eye, n: int = 14, hard: bool = True) -> dict:
         out["методы"][k] = (round(float(np.corrcoef(a[m], truth[m])[0, 1]), 3),
                             round(float(np.median(e)), 2), round(float((e < 1.0).mean()), 3))
     return out
-
 
 # ── ФОВЕАЦИЯ: взглядом или кропом ──────────────────────────────────────────
 def foveation(eye) -> dict:
@@ -294,86 +339,41 @@ def foveation(eye) -> dict:
 # без разделителя 78.8%, С РАЗДЕЛИТЕЛЕМ 66.7%. Ответ органа был «нет» всегда.
 
 # ── ТРАКТ ЦЕЛИКОМ: тот же вопрос, но через живой рантайм ───────────────────
-def wired(n_read: int = 2) -> dict:
-    """Буквы учатся и читаются ЧЕРЕЗ `feed_image` — то есть через слоты, `_visual_features` и
-    ЭТАЖ ВЕЩИ, как в проде. Судится не признак, а ПУТЬ: доходит ли бит до потребителя."""
-    from api.runtime import Runtime
-    rt = Runtime()
-    eye = Eye()
-    h = key_height(eye)
-    rng = np.random.default_rng(11)
+# ⊗⊗ РАЗДЕЛ «ТРАКТ ЦЕЛИКОМ» СНЯТ ВМЕСТЕ С ОДИНОЧНЫМ КАДРОМ (09-16, одно зрение). Он учил 33 буквы
+# карточками через `feed_image` и читал их чужим шрифтом — то есть спрашивал «та же ли это вещь» ПО
+# СХОДСТВУ, законом, которого у тракта нет: вещь у субстрата та же по НЕПРЕРЫВНОСТИ живого файла
+# (`ThingFloor._dig_thing`), а между двумя карточками мира нет вовсе. Мерено при сносе: карточка,
+# показанная следом за другой, ложится в живой файл предыдущей (`same` не пуст ни разу), а пустые
+# кадры-«моргание» между ними роют свои ямы — 25 ям на 10 предъявлений, узнано 0 из 5. Осмотр
+# судится там, где есть мир: `record_continuity_probe` (файл живёт переносом мира),
+# `lived_record_probe` ⑤ (сколько шагов живёт файл), `identity_miss_probe` (узнавание после одного
+# осмотра, уровень органа). ⊙ Роадмап 10 ссылался отсюда на «тракт не ниже 84.8% из 66» — эта
+# ссылка больше не действует, и пункту нужен живой бар.
 
-    def rgb(a):
-        return np.repeat(a[:, :, None], 3, axis=2).astype(np.uint8)
-
-    def feats(img):
-        return None
-    key_of = {}
-    for c in ALPHA:                       # учитель показывает карточку и называет её
-        im = rgb(card(c, FONT_A, h))
-        key_of[c] = (rt.feed_image(im, label=c, features=feats(im)) or {}).get("thing")
-    hit = tot = 0
-    for _ in range(n_read):
-        for c in ALPHA:
-            im = rgb(card(c, FONT_B, h, dx=rng.uniform(-h * .06, h * .06),
-                          dy=rng.uniform(-h * .06, h * .06), scale=rng.uniform(.85, 1.18)))
-            r = rt.feed_image(im, features=feats(im))
-            hit += int((r or {}).get("thing") == key_of[c])       # судится ЯМА: орган звука букв не различает
-            tot += 1
-    return {"read": hit / max(1, tot), "n": tot}
-
-
-def wired_stereo(n: int = 6) -> dict:
-    """ДОХОДИТ ЛИ ВТОРОЙ ГЛАЗ ДО ПОТРЕБИТЕЛЯ — на живой стереопаре, через `feed_visual_field`.
+def wired_stereo(n: int = 6, run: int = 3) -> dict:
+    """ДОХОДИТ ЛИ ВТОРОЙ ГЛАЗ ДО ПОТРЕБИТЕЛЯ — на живой паре записи, мигами единственного входа.
 
     ⚠⚠ Спрашивается не «умеет ли орган», а «СОВЕРШАЕТСЯ ЛИ АКТ». `Eye.frames` во всём проде звался
     один раз и всегда БЕЗ правого кадра: биение было `None` по построению, а `verge` писался
     постоянным нулём — акт, который никогда не совершался. Гейт красен, пока сведение не приходит
     самим взглядом (⊗ 09-16: моторного словаря нет — акт живёт в самой фиксации)."""
-    from api.runtime import Runtime
-    L = np.load("media/carla_full/frames.npy", mmap_mode="r")
-    R = np.load("media/carla_full/frames_right.npy", mmap_mode="r")
-    rt = Runtime()
+    from adapters.eye import _BAND_EDGES as _BE
+    from utils.recording import Recording
+    rec = Recording("carla_full")
+    _rt, show = live_eye()
     verges, depths = [], []
-    for i in np.linspace(0, len(L) - 1, n).astype(int):
-        res = rt.feed_visual_field(np.asarray(L[i]), n_fixations=3, frame_right=np.asarray(R[i]))
-        for f in res.get("fixations", []):
-            verges.append(float(f.get("verge") or 0.0))
-            s = f.get("sight")                     # ⊙ 09-15: дальность фиксации — у её взгляда (тракт её не считает)
-            from adapters.eye import _BAND_EDGES as _BE
+    for i0 in np.linspace(0, rec.n - 1 - run, n).astype(int):
+        for i in range(int(i0), int(i0) + run):
+            look = show(rec.frame(i), right=rec.right(i), law=rec.law_at(i), dt=rec.dt)[0]["look"]
+            verges.append(float(look["verge"] or 0.0))
+            s = look["sight"]                      # ⊙ 09-15: дальность взгляда — у него самого (тракт её не считает)
             depths.append(float(np.nanmedian(s.disparity[:_BE[1]])) if s is not None and s.paired else float("nan"))
     a, d = np.asarray(verges), np.asarray(depths)
-    return {"фиксаций": int(a.size),
+    return {"мигов": int(a.size),
             "сведение ненулевое": float((np.abs(a) > 1e-9).mean()),
             "размах сведения (доля предела)": round(float(a.max() - a.min()), 3),
             "дальность вынута": float(np.isfinite(d).mean()),
             "медиана дальности, px": round(float(np.nanmedian(d)), 2)}
-
-
-def wired_scan(n_read: int = 2) -> dict:
-    """ТРАКТ, КОГДА ВЕЩЬ НЕ В ЦЕНТРЕ. Учим 33 буквы центрированными карточками через `feed_image`,
-    затем ту же букву кладём в случайное место кадра и читаем ДВАЖДЫ: со взглядом туда и без него.
-    Соперник здесь — тот же самый глаз, которому не сказали, куда смотреть."""
-    from api.runtime import Runtime
-    rt = Runtime()
-    eye = Eye()
-    h = key_height(eye)
-    rng = np.random.default_rng(23)
-
-    def rgb(a):
-        return np.repeat(a[:, :, None], 3, axis=2).astype(np.uint8)
-    key_of = {c: (rt.feed_image(rgb(card(c, FONT_A, h)), label=c) or {}).get("thing") for c in ALPHA}
-    hit_g = hit_0 = tot = 0
-    for _ in range(n_read):
-        for c in ALPHA:
-            dx, dy = rng.uniform(-CARD * .3, CARD * .3), rng.uniform(-CARD * .3, CARD * .3)
-            im = rgb(card(c, FONT_B, h, dx=dx, dy=dy, scale=rng.uniform(.85, 1.18)))
-            gz = (dx / (CARD * 0.5), -dy / (CARD * 0.5))
-            hit_g += int((rt.feed_image(im, gaze=gz) or {}).get("thing") == key_of[c])   # судится ЯМА
-            hit_0 += int((rt.feed_image(im) or {}).get("thing") == key_of[c])
-            tot += 1
-    return {"gaze": hit_g / max(1, tot), "straight": hit_0 / max(1, tot), "n": tot}
-
 
 def main():
     eye = Eye()
@@ -404,21 +404,8 @@ def main():
     for frac, v in fv.items():
         print(f"  смещение до ±{frac:.0%} кадра:  кроп {v['кроп']:5.1%}   взгляд {v['взгляд']:5.1%}")
     print("-" * 78)
-    wd = wired()
-    print("ТРАКТ ЦЕЛИКОМ — учим 33 буквы через feed_image, читаем чужим шрифтом")
-    print(f"  НОВЫЙ ГЛАЗ прочитал верно: {wd['read']:.1%} из {wd['n']}")
-    # ⊗ 09-16: строка «моторный слот …» снята — слота коры нет с 09-15, словаря копии акта нет с 09-16
-    # ⚠ ЭТО КАРТОЧКИ, А НЕ ЕЗДА: карточка предъявляется ЦЕЛИКОМ (взгляд прямо ⇒ gaze = 0), пары у
-    # неё нет (⇒ биения нет ⇒ verge = 0), руля с педалью на этом пути не существует. Нули здесь —
-    # ЧЕСТНЫЙ ответ, а не мёртвый провод; акт, который МОЖЕТ быть ненулевым, судит `wired_stereo`
-    # ниже (сведение ненулевое). Строка подписана, потому что без подписи её читают как
-    # «субстрат не чувствует своего акта» — я сам так и прочитал 08-28.
-    ws = wired_scan()
-    print("  вещь НЕ В ЦЕНТРЕ (до ±30% кадра), тот же тракт:")
-    print(f"    со взглядом туда: {ws['gaze']:.1%}   без взгляда: {ws['straight']:.1%}   из {ws['n']}")
-    print("-" * 78)
     st = wired_stereo()
-    print("ВТОРОЙ ГЛАЗ В ТРАКТЕ — живая пара через feed_visual_field")
+    print("ВТОРОЙ ГЛАЗ В ТРАКТЕ — пара записи мигами живого пути")
     for k, v in st.items():
         print(f"  {k:<32}{v}")
     print("=" * 78)

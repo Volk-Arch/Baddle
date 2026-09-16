@@ -2,8 +2,8 @@
 ПЕРЕНЁС. Судья — перенос ПО ПОЗЕ ТЕЛА ⊕ ДАЛЬНОСТЬ ЗАПИСИ (истина мира), НЕ семантика (`docs/eye.md` §13;
 Игорь 09-06). Глубина здесь — у судьи, не у органа (орган дальность в перенос не берёт, 09-08).
 
-Прямой участок записи, живой путь (`feed_visual_field`, 1 фиксация на кадр), поворот тела — приором
-поля. Судья переносит ПРОШЛУЮ посадку как точку мира: пиксель ⊕ дальность → точка → поза сдвинулась →
+Прямой участок записи, единственный путь входа (`feed_video_frame` → `Stream` → `look_moment`: один
+взгляд на миг), поворот тела — приором поля. Судья переносит ПРОШЛУЮ посадку как точку мира: пиксель ⊕ дальность → точка → поза сдвинулась →
 направление СЕЙЧАС. Если новая посадка легла в фовеальную полосу этого направления (глаз сел на ту же
 точку мира), вырыта ли ТА ЖЕ яма, что и прошлой посадкой? Соперник — прошлая посадка, перенесённая
 ПЕРЕПУТАННОЙ позой (сдвиг другого кадра).
@@ -30,6 +30,7 @@ os.environ.setdefault("BADDLE_VISION_DEVICE", "cpu")
 import numpy as np                                                        # noqa: E402
 
 from adapters.eye import default_eye, focal_px, _BAND_EDGES               # noqa: E402
+from process.saccade import gaze_frac                                     # noqa: E402
 from utils.recording import Recording, FRAME_DT, POSE_COLS                # noqa: E402
 
 N, START = int(os.environ.get("RC_N", 40)), int(os.environ.get("RC_START", 300))
@@ -68,19 +69,30 @@ def main():
     eye = default_eye()
     fov = float(eye._ang[1][_BAND_EDGES[1]])
     rng = np.random.default_rng(5)
-    lands = []                                                  # (кадр, px, py, act, яма)
-    for i in range(START, START + N):
-        kw = rec.feed_kwargs(i)
-        res = rt.feed_visual_field(np.asarray(rec.frame(i), np.uint8), n_fixations=1,
-                                   frame_right=np.asarray(kw["frame_right"], np.uint8),
-                                   frame_wide=kw.get("frame_wide"),
-                                   body=rec.body_of(rt, i))
-        fx = res["fixations"]
-        t = rt._things
-        w = int(t.well[-1]) if t.n else -1                       # яма, вырытая этой посадкой
-        lands.append((i, fx[0]["pos"], tuple(fx[0]["act"]), w) if fx else None)
+    # миг живого пути — у шва конвейера (`Stream.recognise`), как его берёт судья записи: органы не трогаются
+    moments = []
+    vs = rt._stream()
+    vs.recognise = lambda m, _o=rt.recognise_moment: (moments.append(m), _o(m))[1]
     shape = np.asarray(rec.frame(START)).shape[:2]
     f = focal_px(90.0, shape[1])
+    lands = []                                                  # (кадр, (px, py), взгляд, яма)
+    for i in range(START, START + N):
+        kw = rec.feed_kwargs(i)
+        rec.drive(vs.body, i)                                    # каналы кадра — телу потока
+        rt.feed_video_frame(np.asarray(rec.frame(i), np.uint8),
+                            frame_right=np.asarray(kw["frame_right"], np.uint8),
+                            frame_wide=kw.get("frame_wide"), depth_law=kw["law"], dt=rec.dt, parvo=True)
+        m = moments[-1]
+        act = m["look"]["act"]
+        dug = m["dug"]
+        if act is None:
+            lands.append(None)
+            continue
+        # пиксель посадки — из взгляда тем же законом, каким глаз переводит угол (`saccade.gaze_frac`):
+        # истина судьи лежит в пикселях записи
+        gx, gy = gaze_frac(act, shape, 90.0)
+        lands.append((i, (int(round(gx * shape[1])), int(round(gy * shape[0]))), tuple(act),
+                      int(dug["w"]) if dug is not None else -1))
     own = {"try": 0, "hit": 0}
     shuf = {"try": 0, "hit": 0}
     for k in range(1, len(lands)):

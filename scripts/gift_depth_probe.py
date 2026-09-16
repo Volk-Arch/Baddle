@@ -35,8 +35,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 #: подача органу: сюда величина попадает как ВОСПРИЯТИЕ, а не как судья
-_FEED = re.compile(r"\b(feed_video_frame|feed_visual_field|feed_frame|feed_image|see_object|"
-                   r"see_place|_segment_objects)\s*\(")
+_FEED = re.compile(r"\b(feed_video_frame|feed_frame|see_thing)\s*\(")
 #: даровая глубина: из записи, в любом из принятых видов
 _GIFT = re.compile(r"(depths\.npy|\.depth\(|rec\.depth|nearness\s*\()")
 #: правильный путь — им подача уже решена
@@ -87,10 +86,8 @@ def main() -> int:
         print("⊗ **FAIL** — на этих пробах орган судится вдвое успешнее, чем он есть.")
         print("  Лечится одной строкой: `rec.feed_kwargs(i)` вместо `depth=rec.depth(i)`.")
         print()
-        print("⊙ ⭐ ПРЕПЯТСТВИЯ БОЛЬШЕ НЕТ (08-17): пару принимают ОБА входа — `feed_video_frame`,")
-        print("  `feed_visual_field` и `see_object`, — а зарабатывает её ОДНО место на весь дом")
-        print("  (`Runtime._earn_depth`). Прежде `feed_visual_field` второго глаза не принимал вовсе,")
-        print("  и даровая там была УСТРОЙСТВОМ ВХОДА, а не небрежностью вызывающего.")
+        print("⊙ ⭐ ПРЕПЯТСТВИЯ БОЛЬШЕ НЕТ (08-17, одно зрение 09-16): вход один — `feed_video_frame`,")
+        print("  он принимает пару, и зарабатывает дальность ОДНО место на весь дом (`Runtime._earn_depth`).")
         print("  ⇒ Остаток — те, кто грузит `depths.npy` руками, минуя `Recording`: им сперва нужен")
         print("  `open_set`, и только потом `feed_kwargs`. Это по одной пробе, а не одним проходом.")
         return 1

@@ -96,17 +96,6 @@ class PlaceFloor:
             return None
         return _np.asarray(self._place_proj().project(look), dtype=float) % (2 * _np.pi)
 
-    def see_place(self, image, body=None, right=None, wide=None) -> dict:
-        """Один кадр потока → яма места: шаг мира, затем `_place_moment`. `body` — тело с одометрией
-        (`process.body.Body`); без него место живёт одной непрерывностью, и второй круг не узнаётся. `right` — второй
-        глаз, `wide` — широкий кадр: без пары ход тела не прочесть. → {view, known, n_views, stretch}."""
-        # шаг мира раз на кадр (повторный запрос отдаёт то же прожитое); тело делает шаг пути там же
-        _arr, _fr, _pre = self.rt._eye_frame(image, right, wide)
-        world = self.rt._world_step(_fr, _pre, body=body)
-        ev = bool(self.rt._world_event)
-        return self.rt._place_moment(self._scene_layout(image), body, ev, ev,
-                                     float(world["surprise"]) >= 1.0)
-
     def _place_moment(self, f, body, event: bool, event_since: bool, cut_since: bool) -> dict:
         """«Где я» по раскладке `f` одного мига. `event` — этот миг есть событие мира; `event_since` — событие было с
         прошлого чтения (медленный путь конвейера читает не каждый миг — защёлка); `cut_since` — с прошлого чтения мир

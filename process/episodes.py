@@ -13,9 +13,9 @@ class Episodes:
         self.rt = rt
         self._episode_shape = None
 
-    def _lay_episodes(self, place: "dict | None", fixations: list, event: bool = False,
-                      memorable: bool = True) -> None:
-        """Bind «where I am» to «what stands there»: each fixation lays concat(place, object) into `phase_memory`.
+    def _lay_episode(self, place: "dict | None", view, event: bool = False,
+                     memorable: bool = True) -> None:
+        """Bind «where I am» to «what stands there»: the moment's view lays concat(place, object) into `phase_memory`.
 
         The merge bar then demands both halves agree, and merge-on-add strengthens a landmark over repeats; repetition
         folds, so the store grows with distinct place⊗object pairs, not with time. The object half is projected without
@@ -24,25 +24,22 @@ class Episodes:
         if not place:
             return
         place_floor = self.rt.place
-        view = place.get("view")
-        if view is None and event and place_floor._place_prev is not None:
+        place_view = place.get("view")
+        if place_view is None and event and place_floor._place_prev is not None:
             # the event ended a place (the transition frame has no place of its own): bind the place just lived
-            view = f"p{place_floor._place_prev}"
+            place_view = f"p{place_floor._place_prev}"
         if not memorable:
             return                           # «смотришь ≠ запоминаешь»: a place-anchor is laid only on a memorable frame
-        ph_place = place_floor._place_phases(view)  # портрет и проекция — только когда есть что класть
+        ph_place = place_floor._place_phases(place_view)  # портрет и проекция — только когда есть что класть
         if ph_place is None:
             return
-        for f in fixations:
-            env = (f.get("features") or {}).get("envelope")
-            if env is None:
-                continue
-            ph_obj = _np.asarray(place_floor._place_proj().project(env), dtype=float)
-            ctx = {"source": "episode", "view": view}
-            ep = _np.concatenate([ph_place, ph_obj])
-            self._episode_shape = ep.shape      # so the read side can find episodes without a full scan
-            self.rt.substrate.phase_memory.add(
-                ep, ts=float(self.rt.loop.ts), context=ctx, merge=True)
+        if view is None:
+            return
+        ph_obj = _np.asarray(place_floor._place_proj().project(view), dtype=float)
+        ep = _np.concatenate([ph_place, ph_obj])
+        self._episode_shape = ep.shape          # so the read side can find episodes without a full scan
+        self.rt.substrate.phase_memory.add(
+            ep, ts=float(self.rt.loop.ts), context={"source": "episode", "view": place_view}, merge=True)
 
     def where_was_i(self, ts: float) -> dict:
         """The place the substrate stood at a given moment — «я был там, когда случилось X».

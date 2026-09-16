@@ -139,13 +139,13 @@ def record_steps(rt, sim) -> list:
     last = {"cur": None}                    # яма прошлого шага — вход в новую есть вопрос органу (⑦)
     _ws = rt._world_step
 
-    def world_step(fr, pre, turn=None, body=None, at=None):
+    def world_step(fr, pre, body=None, at=None):
         fresh = getattr(rt, "_inner_frame", None) is not fr
         s0 = body._seen if body is not None else None          # поворот, съеденный шагом, — разность прочитанного
         # ⊙ метки осмотра ДО шага: всякая, что положил скан, лежит здесь хотя бы шаг — иначе истаявшая за
         #   первый же шаг не попала бы ни в один снимок и жизнь меток читалась бы длиннее, чем есть
         before = list(rt._inner_field().acts) if fresh else []
-        w = _ws(fr, pre, turn=turn, body=body, at=at)
+        w = _ws(fr, pre, body=body, at=at)
         if fresh:
             y0 = (body._seen[0] - s0[0]) if body is not None else float("nan")
             t_eat = (body._seen[2] - s0[2]) if body is not None else float("nan")   # время, съеденное шагом
@@ -447,9 +447,9 @@ def live(condition: str, rt=None) -> dict:
 
     _ws = rt._world_step
 
-    def world_step(fr, pre, turn=None, body=None, at=None):
+    def world_step(fr, pre, body=None, at=None):
         fresh = getattr(rt, "_inner_frame", None) is not fr
-        w = _ws(fr, pre, turn=turn, body=body, at=at)
+        w = _ws(fr, pre, body=body, at=at)
         if fresh:
             rec["surprise"].append(float(w["surprise"]))
             rec["step_pace"].append(float(body.pace) if body is not None else float("nan"))   # чтение органа — темп тела
