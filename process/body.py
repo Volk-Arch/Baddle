@@ -49,6 +49,8 @@ class Body:
         self.pitch_sum += float(pitch)
         self.t_sum += float(dt)
         if at is not None:
+            if self._hist and float(at) < self._hist[-1][0]:
+                self._hist.clear()                       # время мира пошло назад — это другой мир: прежние кадры ему чужие
             self._hist.append((float(at), self.yaw_sum, self.pitch_sum, self.t_sum))
 
     def take(self, at: "float | None" = None) -> tuple:
@@ -58,6 +60,11 @@ class Body:
         if at is None:
             now = (self.yaw_sum, self.pitch_sum, self.t_sum)
         else:
+            if self._seen_at is not None and float(at) < self._seen_at - 1.0:
+                # время мира пошло назад на секунду и больше — другой мир (новый прогон на том же теле, 09-16: с
+                #   застрявшими часами глаз не правил скорость, и отолиты разогнали стоящее тело до 74 м/с за 300 с)
+                self._seen_at = None
+                self._seen = (self.yaw_sum, self.pitch_sum, self.t_sum)
             if self._seen_at is not None and float(at) <= self._seen_at:
                 return (0.0, 0.0, 0.0)                   # кадр не новее прочитанного — шагу нечего есть
             now = self._sums_at(float(at))

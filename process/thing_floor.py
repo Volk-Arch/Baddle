@@ -53,8 +53,10 @@ class ThingFloor:
         n0, bar0 = t.n, t.steps.width()
         word = str(label or "").strip()
         same = self.thing_of_word(word) if word else t.at_well(at)
-        w = t.dig(vs, when, at=at, same=same, extent=extent)
-        return {"w": int(w), "same": same, "n0": n0, "bar0": bar0, "views": vs, "word": word}
+        cur = self.rt.place._place_cur                            # место мига — контекст новой ямы и чтения
+        w = t.dig(vs, when, at=at, same=same, extent=extent, place=-1 if cur is None else int(cur))
+        return {"w": int(w), "same": same, "n0": n0, "bar0": bar0, "views": vs, "word": word,
+                "place": -1 if cur is None else int(cur)}
 
     def _read_dug(self, dug) -> dict:
         """Медленная половина осмотра: оседание видов в ядре вещей, каким оно было до рытья (первые `n0` видов при
@@ -62,7 +64,15 @@ class ThingFloor:
         t = self._things_core()
         if dug is None:
             return {"key": None, "name": None, "known": False, "n_things": t.n_wells, "share": 0.0}
-        rw, share, _ev, _hit = t.read(dug["views"], upto=dug["n0"], bar=dug["bar0"])
+        # место подсказывает вещь, как путь подсказывает место: сперва среди ям, вырытых в этом месте, при отказе —
+        #   среди всех (чтение умеет отказать; яма этого же осмотра ещё не в счёте — `upto`)
+        here = [int(w) for w in t.alive() if w < t.place.size and int(t.place[w]) == int(dug["place"])
+                and int(w) != int(dug["w"])] if int(dug["place"]) >= 0 else []
+        rw = None
+        if here:
+            rw, share, _ev, _hit = t.read(dug["views"], among=here, upto=dug["n0"], bar=dug["bar0"])
+        if rw is None:
+            rw, share, _ev, _hit = t.read(dug["views"], upto=dug["n0"], bar=dug["bar0"])
         read_key = f"t{rw}" if rw is not None else None
         key = f"t{dug['w']}"
         # имя — слово учителя, иначе слово ямы, в которую легло, иначе узнанной; каждое слово читается раз

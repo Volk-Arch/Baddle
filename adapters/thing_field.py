@@ -25,7 +25,7 @@ class ThingField(Belief):
     `lived` (m,), протяжённость `extent` (m, рад) и поза тела при каждом виде `pose` (n × 3). Индекс ямы устойчив:
     ночь очищает виды, слот остаётся; ключ вещи в общем ядре — `t{индекс}`."""
 
-    __slots__ = ("band", "_pose", "where", "trace", "lived", "extent", "steps", "_sum_all", "_sum_w")
+    __slots__ = ("band", "_pose", "where", "trace", "lived", "extent", "steps", "_sum_all", "_sum_w", "place")
 
     def __init__(self, band: float, span: float):
         Belief.__init__(self, 0, dtype=np.float32)
@@ -37,6 +37,7 @@ class ThingField(Belief):
         self._sum_w = np.zeros((0, 0))                    # сумма видов по ямам (счёт видов по ямам ведёт вместилище)
         self.lived = np.zeros(0, dtype=float)
         self.extent = np.zeros(0, dtype=float)                    # протяжённость файла, рад — что нашла клетка запуска
+        self.place = np.zeros(0, dtype=np.int64)                  # в каком месте вырыта яма (−1 — места не было): контекст чтения
         # cos «вид → следующий вид той же ямы» — норма одного шага; `span` — окно в единице органа (`dig(when=…)`)
         self.steps = Lived(float(span), _STEP_MIN, 2.0 * 1.4826, robust=True, lower=True)
 
@@ -70,7 +71,10 @@ class ThingField(Belief):
         за кадр, (k × 2) → (k × 2) рад, тот же, что у стоячего поля (поворот ⊕ радиальный ход: ближние быстрее);
         `mu_of(dirs)` — доля необъяснённого мира, (k × 2) → (k,). `attended` — яма, чей файл весь шаг держал взгляд:
         внимание держит файл живым, что бы поле ни объяснило вокруг (иначе на повороте файл вещи под взглядом гаснет
-        и поток роет новую яму на каждый кадр)."""
+        и поток роет новую яму на каждый кадр).
+        ⊗ Жизнь ОТНОСИТЕЛЬНО обычного необъяснённого шага (09-16): файл жил 6 шагов вместо 4, но переставал следить за
+        вещью — посадка на перенесённую точку своей позы 86% → 50%, как у перепутанной: файл жив статистикой, а не
+        вещью. Направление файла едет ходом поля и уходит с вещи; жизнь по собственному предсказанию файла — открыто."""
         if self.where.shape[0] == 0:
             return
         # едут только живые файлы: направление погасшего не читает никто, а новое рытьё его перепишет
@@ -98,9 +102,11 @@ class ThingField(Belief):
         return int(np.flatnonzero(ok)[np.argmax(self.trace[ok])])
 
     # ── рыть ───────────────────────────────────────────────────────────────────────
-    def dig(self, views, when: float, at=None, same: "int | None" = None, extent: float = 0.0, pose=None) -> int:
+    def dig(self, views, when: float, at=None, same: "int | None" = None, extent: float = 0.0, pose=None,
+            place: int = -1) -> int:
         """Виды одного осмотра → одна яма: `same` (по непрерывности или по слову) либо новая. `when` — момент
-        осмотра в единице органа (секунды мира у вещи, виды у места): им стареет норма шага.
+        осмотра в единице органа (секунды мира у вещи, виды у места): им стареет норма шага. `place` — место, в
+        котором роется новая яма (контекст чтения: место подсказывает вещь, как путь подсказывает место).
         Объектный файл ямы переписывается этим осмотром: направление `at`, след полный, протяжённость —
         не меньше `extent` (масштаб посадки прибытия — что нашла клетка запуска).
         `pose` — откуда тело видело эти виды (x, y, курс в его одометрии): файл места — путь тела, по точке на вид,
@@ -118,6 +124,7 @@ class ThingField(Belief):
             self._sum_w = np.vstack([self._sum_w, np.zeros((1, D))]) if self._sum_w.shape[1] == D else np.zeros((self.where.shape[0], D))
             self.lived = np.append(self.lived, 0.0)
             self.extent = np.append(self.extent, 0.0)
+            self.place = np.append(self.place, int(place))
         # норма одного шага меряется на себе: вид, легший в ту же яму, что и последний вид органа, отстоит от
         # него на шаг вещи — его cos к предшественнику и есть образец «та же, шагом позже»
         last = Vb[k - 1] if k and int(wb[k - 1]) == int(same) else None
@@ -209,7 +216,8 @@ class ThingField(Belief):
     def to_dict(self) -> dict:
         return {"band": self.band, "span": float(self.steps.span), **self.members_to_dict(), "pose": self.pose.tolist(),
                 "where": self.where.tolist(), "trace": self.trace.tolist(), "lived": self.lived.tolist(),
-                "extent": self.extent.tolist(), "steps": self.steps.to_list()}   # норма шага — часть органа
+                "extent": self.extent.tolist(), "place": self.place.tolist(),
+                "steps": self.steps.to_list()}   # норма шага — часть органа
 
     @classmethod
     def from_dict(cls, d: dict) -> "ThingField":
@@ -222,6 +230,7 @@ class ThingField(Belief):
         t.trace = np.asarray(d.get("trace") or [], dtype=float)
         t.lived = np.asarray(d.get("lived") or [], dtype=float)
         t.extent = np.asarray(d.get("extent") or [0.0] * t.lived.size, dtype=float)
+        t.place = np.asarray(d["place"], dtype=np.int64)
         t.steps.restore(d.get("steps") or [])
         t._resum()
         return t

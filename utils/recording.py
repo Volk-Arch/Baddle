@@ -127,6 +127,11 @@ class Recording:
             j = min(max(0, int(i)), self.n - 1)
             b = self.body_at(j)
             dp = -(float(b["seat_pitch"]) - float(self.seat_pitch(j - 1) or 0.0)) if j > 0 else 0.0
+            # отолиты ведут известную скорость между чтениями поля — как у живого тонкого тика (`Stream._intake`);
+            #   без них тело на записи держало бы последнее принятое притязание глаза (мерено 09-16: 1.4 от истины
+            #   на 3…6 м/с там, где глаз отвергнут)
+            if body.v == body.v:
+                body.v = max(0.0, float(body.v) + float(b["g_lon"]) * self.dt)
             body.feel(yaw=float(b["yaw_rate"]) * self.dt, pitch=dp, dt=self.dt, at=float(self.t[j]))
             return
         j = int(i)
@@ -134,6 +139,9 @@ class Recording:
         if 0 < j < self.n:
             y0, y1 = math.radians(float(self.poses[j - 1, _POSE_YAW])), math.radians(float(self.poses[j, _POSE_YAW]))
             dyaw = (y1 - y0 + math.pi) % (2 * math.pi) - math.pi
+        b = self.body_at(j)
+        if b and body.v == body.v:
+            body.v = max(0.0, float(body.v) + float(b["g_lon"]) * FRAME_DT)
         body.feel(yaw=dyaw, dt=FRAME_DT)
 
     def law_at(self, i: int) -> dict:
