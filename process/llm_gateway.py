@@ -17,7 +17,7 @@ from typing import Any
 import numpy as np
 
 from core.phase_memory import (
-    _FELT_RECENT_WINDOW_TS, adaptive_resonance_threshold, circular_similarity,
+    _FELT_RECENT_WINDOW_TS, adaptive_resonance_threshold,
 )
 from core.soul import Substrate
 from process.chat import is_text_polluted, word_of
@@ -51,7 +51,8 @@ class LLMConfig:
 
 def _resonant_snaps(query_code, substrate: Substrate, exclude=()) -> "list[tuple[float, object]]":
     """Text-resonance retrieval behind `_wave_resonance_lines`: text-bound phase_memory snaps whose phase dim
-    matches `query_code` (audio and observer snaps would eat the top-K), scored by `circular_similarity`, kept to
+    matches `query_code` (audio and observer snaps would eat the top-K), scored by the store's one read
+    (`PhaseMemory.resonance`), kept to
     substrate-relative outliers (`adaptive_resonance_threshold`), sorted desc. Returns [(sim, snap)]. `exclude` — the
     snaps the very input being answered laid: a message is not a memory of itself.
     """
@@ -64,24 +65,16 @@ def _resonant_snaps(query_code, substrate: Substrate, exclude=()) -> "list[tuple
     text_phases = np.asarray(query_code, dtype=float) % (2 * np.pi)
 
     skip = {id(s) for s in exclude}
-    scored: list[tuple[float, object]] = []
-    for snap in memory._snapshots:
-        if id(snap) in skip:
-            continue
-        ctx = snap.context or {}
-        text = ctx.get("text")
-        if not text or is_text_polluted(text):
-            continue
-        snap_phases = np.asarray(snap.phases, dtype=float)
-        if snap_phases.shape[0] != text_phases.shape[0]:
-            continue
-        sim = float(circular_similarity(text_phases, snap_phases))
-        scored.append((sim, snap))
 
-    if scored:
-        sims = np.array([s[0] for s in scored], dtype=float)
-        effective_min = adaptive_resonance_threshold(sims)
-        scored = [(sim, snap) for (sim, snap) in scored if sim >= effective_min]
+    def _mine(snap) -> bool:
+        """Снимок со словами, не свой собственный вход и не мусор разметки — форму сверяет само вместилище."""
+        text = (snap.context or {}).get("text")
+        return bool(text) and not is_text_polluted(text) and id(snap) not in skip
+    snaps, sims = memory.resonance(text_phases, keep=_mine)
+    if not len(snaps):
+        return []
+    bar = adaptive_resonance_threshold(sims)
+    scored = [(float(sim), snap) for sim, snap in zip(sims, snaps) if sim >= bar]
     scored.sort(key=lambda x: x[0], reverse=True)
     return scored
 

@@ -15,25 +15,12 @@ class AffectMixin:
         normalized by the total (lateral inhibition) — graded, not a mean+kσ cutoff, so a neutral fragment near the
         mundane bulk stays flat. 0 when nothing charged resonates. Pure wave, no LLM."""
         import numpy as _np
-        from core.phase_memory import circular_similarity
         mem = self.substrate.phase_memory
-        if len(mem) < 1:
+        # одно чтение вместилища: своей формы ⊕ только чувственные (valence) — остальное дом не спрашивает
+        snaps, s = mem.resonance(text_phases, keep=lambda sn: (sn.context or {}).get("valence") is not None)
+        if not snaps:
             return 0.0
-        tp = _np.asarray(text_phases, dtype=float)
-        sims: list[float] = []
-        vals: list[float] = []
-        for snap in mem._snapshots:
-            v = (snap.context or {}).get("valence")
-            if v is None:                      # only felt-bound memories carry affect
-                continue
-            sp = _np.asarray(snap.phases, dtype=float)
-            if sp.shape != tp.shape:
-                continue
-            sims.append(circular_similarity(tp, sp))
-            vals.append(float(v))
-        if not sims:
-            return 0.0
-        s = _np.asarray(sims)
+        vals = [float((sn.context or {})["valence"]) for sn in snaps]
         excess = _np.maximum(0.0, s - float(s.mean()))
         tot = float(excess.sum())
         if tot <= 0:

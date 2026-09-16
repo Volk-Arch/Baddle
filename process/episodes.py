@@ -54,7 +54,7 @@ class Episodes:
         if shape is None:
             return {}
         eps = [(float(s.ts), (s.context or {}).get("view"))
-               for s in self.rt.substrate.phase_memory._shape_group(shape)
+               for s in self.rt.substrate.phase_memory.group(shape)
                if (s.context or {}).get("source") == "episode" and (s.context or {}).get("view")]
         if len(eps) < 2:
             return {}

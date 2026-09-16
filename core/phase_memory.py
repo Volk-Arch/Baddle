@@ -119,10 +119,11 @@ class PhaseMemory:
     ):
         self.merge_threshold = float(merge_threshold)
         self._snapshots: list[PhaseSnapshot] = []
-        self._groups: "dict | None" = None      # phase shape → snapshots of that shape (see _shape_group)
+        self._groups: "dict | None" = None      # phase shape → snapshots of that shape (see group)
         self._groups_n = -1
+        self._z: dict = {}                      # phase shape → (фазоры группы, сколько строк занято) — см. `_rows`
 
-    def _shape_group(self, shape) -> list:
+    def group(self, shape) -> list:
         """The snapshots of one phase shape — a merge or a read never crosses shapes, and the store holds several
         kinds at once. Rebuilt whenever the store's length moved underneath it (clear, from_dict, direct mutation),
         so no caller has to know the index exists."""
@@ -133,12 +134,48 @@ class PhaseMemory:
             self._groups, self._groups_n = g, len(self._snapshots)
         return self._groups.get(shape, [])
 
+    def _rows(self, shape) -> np.ndarray:
+        """Фазоры снимков одной формы, e^{−iφ} строкой на снимок, — производное от самих снимков: чтение группы
+        становится одним произведением, и ни один читатель не собирает матрицу заново на каждый вызов. Буфер растёт
+        удвоением ёмкости (как у `core.belief.Belief`), в связке не хранится и поднимается с первого чтения; когда
+        группа сдвинулась под ним (ночь, очистка, загрузка), считается снова."""
+        g = self.group(shape)
+        buf, k = self._z.get(shape, (None, 0))
+        if buf is None or k != len(g):
+            n = len(g)
+            buf = np.zeros((max(8, 2 * n), int(np.prod(shape)) if n else 1), dtype=np.complex128)
+            if n:
+                buf[:n] = np.exp(-1j * np.stack([np.asarray(s.phases, dtype=float).ravel() for s in g]))
+            self._z[shape] = (buf, n)
+            k = n
+        return buf[:k]
+
+    def resonance(self, q, keep=None) -> "tuple[list, np.ndarray]":
+        """Что откликается на `q` — одно чтение вместилища на весь дом: снимки той же формы (свой отбор читателя —
+        `keep`) и их сходство (`circular_similarity`) одним произведением по фазорам. Порядок — порядок хранения;
+        бар и что делать с откликом — у читателя. → ([снимки], [сходства])."""
+        q = np.asarray(q, dtype=float).ravel()
+        g = self.group(q.shape)
+        idx = None if keep is None else [i for i, s in enumerate(g) if keep(s)]
+        snaps = g if idx is None else [g[i] for i in idx]
+        if not snaps:
+            return [], np.zeros(0, dtype=float)
+        z = self._rows(q.shape)
+        return snaps, np.abs((z if idx is None else z[idx]) @ np.exp(1j * q)) / float(q.size)
+
     def _track(self, snap: PhaseSnapshot) -> None:
         if self._groups is not None:
             self._groups.setdefault(snap.phases.shape, []).append(snap)
             self._groups_n = len(self._snapshots)
+        buf, k = self._z.get(snap.phases.shape, (None, 0))
+        if buf is not None:                      # новая строка дописывается в буфер, а не пересчитывает группу
+            if k >= buf.shape[0]:
+                buf = np.vstack([buf, np.zeros_like(buf)])
+            buf[k] = np.exp(-1j * np.asarray(snap.phases, dtype=float).ravel())
+            self._z[snap.phases.shape] = (buf, k + 1)
 
     def _untrack(self, snap: PhaseSnapshot) -> None:
+        self._z.pop(snap.phases.shape, None)
         if self._groups is not None:
             g = self._groups.get(snap.phases.shape)
             if g:
@@ -167,17 +204,11 @@ class PhaseMemory:
         # Merge only with the same text: untexted noise consolidates, a text anchor is not inflated by noise,
         # distinct texts stay distinct.
         if merge:
-            best_snap, best_sim = None, -1.0
-            # сходство — одним матричным проходом по снимкам той же формы; при равенстве берётся первый
-            elig = [s for s in self._shape_group(phases.shape)
-                    if str((s.context or {}).get("text", "")).strip() == new_text]
-            if elig:
-                sims = self._similarities(phases, elig)
-                j = int(np.argmax(sims))
-                best_snap, best_sim = elig[j], float(sims[j])
-
-            if best_snap is not None and best_sim >= self.merge_threshold:
-                old = best_snap
+            # кандидаты — тем же чтением, что у всех: своя форма ⊕ тот же текст; при равенстве берётся первый
+            cand, sims = self.resonance(
+                phases, keep=lambda s: str((s.context or {}).get("text", "")).strip() == new_text)
+            if len(cand) and float(sims.max()) >= self.merge_threshold:
+                old = cand[int(np.argmax(sims))]
                 old.phases = _circular_weighted_mean(
                     old.phases, phases, old.weight, 1.0,
                 )
@@ -187,6 +218,12 @@ class PhaseMemory:
                 for k, v in ctx.items():
                     if k != "text":
                         old.context[k] = v
+                # фазоры — производное: слитая строка переписывается на месте, как и сами фазы
+                g = self.group(old.phases.shape)
+                buf, n = self._z.get(old.phases.shape, (None, 0))
+                j = next((i for i, s in enumerate(g) if s is old), None)    # по тождеству: снимок — не значение
+                if buf is not None and n == len(g) and j is not None:
+                    buf[j] = np.exp(-1j * np.asarray(old.phases, dtype=float).ravel())
                 return
 
         snap = PhaseSnapshot(
@@ -194,12 +231,6 @@ class PhaseMemory:
         )
         self._snapshots.append(snap)
         self._track(snap)
-
-    @staticmethod
-    def _similarities(q: np.ndarray, snaps: list) -> np.ndarray:
-        """`circular_similarity(q, p)` для каждого снимка одной формы — одним матричным проходом."""
-        P = np.stack([np.asarray(s.phases, dtype=float).ravel() for s in snaps])
-        return np.abs(np.exp(-1j * P) @ np.exp(1j * np.asarray(q, dtype=float).ravel())) / float(P.shape[1])
 
     def rem_downscale(self, factor: float = 0.7, floor: float = 0.6) -> int:
         """Night downscale (Tononi SHY) by the house's one night law, `core.primitives.downscaled` (deeper decays
