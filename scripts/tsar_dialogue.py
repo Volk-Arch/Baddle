@@ -206,6 +206,24 @@ def main() -> int:
         for ln in (lines or [])[:3]:
             emit(f"  всплыло: {str(ln).strip()[:200]}")
         _readout(emit, rt, bc)
+        # между ходами идёт время мира — столько, сколько ход занял на стенке, как у сервера со стенными часами: пока
+        #   рот отвечал, поле жило (мысль ходила, окно остывало, химия возвращалась); осевшее и озвученное за это время
+        #   печатается, и следующий ход ждёт озвучивания
+        n_turns1 = len(rt._chat_turns)
+        sub = queue.Queue()
+        rt._event_subscribers.append(sub)
+        try:
+            rt.live(dt)
+        finally:
+            rt._event_subscribers.remove(sub)
+        if rt._voice_thread is not None:
+            rt._voice_thread.join(timeout=120)
+        while not sub.empty():
+            evt = sub.get_nowait()
+            if evt["kind"] == "settled":
+                emit(f"  между ходами осело: {' · '.join(str(x) for x in evt['itog'][:5])}")
+        for t in rt._chat_turns[n_turns1:]:
+            emit(f"  между ходами озвучено ({t.get('via', '')}): {str(t.get('text', ''))[:200]}")
 
     emit(f"\n---\nитого {time.perf_counter() - t_start:.0f} с · ходов {sum(1 for _t, m in THREAD if m)} · "
          f"узлов {bc.n_nodes} · чанков {len(bc._durable_chunks)} · слов у уха {len(rt.hearing._codes)} · "

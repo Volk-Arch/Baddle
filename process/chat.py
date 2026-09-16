@@ -162,7 +162,10 @@ def execute(rt: "Runtime", text: str, session_id: str | None = None,
     рта — голос боя мысли, открытого входом; реплики ложатся в ленту (`_chat_turns`).
     → (ответ, id узла ответа, строки резонанса)."""
     from process.chat_session import record_session_turn, session_history
+    mem = rt.substrate.phase_memory
+    n0 = len(mem)
     read_into_field(rt, text, source="user_message")
+    laid = mem._snapshots[n0:]                       # что положил сам этот вход — себя он не припоминает
     query = text_code(rt, text)
     sess_history = (history_override if history_override is not None
                     else session_history(rt, session_id, prev_session_indices))
@@ -170,7 +173,7 @@ def execute(rt: "Runtime", text: str, session_id: str | None = None,
     if query is not None:
         from process.llm_gateway import _wave_resonance_lines
         with rt._core:                               # гиппокамп пишут и другие потоки: миг мысли, узнавание, ухо
-            lines = _wave_resonance_lines(query, rt, rt.substrate, top_k=3)
+            lines = _wave_resonance_lines(query, rt, rt.substrate, top_k=3, exclude=laid)
     u_idx, r_idx, response = rt.llm_gateway.chat_and_record(
         text, rt.substrate, runtime=rt, history=sess_history, query_code=query, wave_lines=lines)
     record_session_turn(rt, session_id, u_idx, r_idx)

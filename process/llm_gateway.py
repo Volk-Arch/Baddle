@@ -1,8 +1,8 @@
 """LLM gateway — calls an OpenAI-compatible /v1/chat/completions endpoint (LM Studio by default).
 
 The system prompt is built from what the substrate itself holds: what resonated in the hippocampus
-(`_wave_resonance_lines`), what the field holds and expects (words, chunks, `W_asym`), body and place. Sampling is
-the static config.
+(`_wave_resonance_lines`), what the field holds and expects (words, chunks, `W_asym`), body and place; the mouth gathers
+its reply only from that and says honestly when there is nothing. Sampling is the static config.
 """
 
 from __future__ import annotations
@@ -49,10 +49,11 @@ class LLMConfig:
     no_think: bool = True
 
 
-def _resonant_snaps(query_code, substrate: Substrate) -> "list[tuple[float, object]]":
+def _resonant_snaps(query_code, substrate: Substrate, exclude=()) -> "list[tuple[float, object]]":
     """Text-resonance retrieval behind `_wave_resonance_lines`: text-bound phase_memory snaps whose phase dim
     matches `query_code` (audio and observer snaps would eat the top-K), scored by `circular_similarity`, kept to
-    substrate-relative outliers (`adaptive_resonance_threshold`), sorted desc. Returns [(sim, snap)].
+    substrate-relative outliers (`adaptive_resonance_threshold`), sorted desc. Returns [(sim, snap)]. `exclude` — the
+    snaps the very input being answered laid: a message is not a memory of itself.
     """
     memory = substrate.phase_memory
     if len(memory) < 3:
@@ -62,8 +63,11 @@ def _resonant_snaps(query_code, substrate: Substrate) -> "list[tuple[float, obje
         return []
     text_phases = np.asarray(query_code, dtype=float) % (2 * np.pi)
 
+    skip = {id(s) for s in exclude}
     scored: list[tuple[float, object]] = []
     for snap in memory._snapshots:
+        if id(snap) in skip:
+            continue
         ctx = snap.context or {}
         text = ctx.get("text")
         if not text or is_text_polluted(text):
@@ -94,21 +98,12 @@ def _provenance_tag(ctx: dict) -> str:
             else "")
 
 
-_VOID_NOTE_RU = (
-    "По этому у меня в памяти и в опыте ПУСТО — не всплыло ни одного фрагмента. Если "
-    "спросили общеизвестное (вроде столицы страны) — отвечу коротко. Но если спрашивают "
-    "про КОНКРЕТНЫЙ мир, людей, вещи или события, которых я не помню и не читал — я их "
-    "не описываю и не придумываю ни единой детали: честно скажу, что об этом у меня "
-    "ничего нет и я с этим не сталкивался. Любая выдуманная подробность здесь — ошибка, "
-    "даже красивая. И я НИКОГДА не приписываю выдумку своим воспоминаниям или прочитанному."
-)
-
-
-def _wave_resonance_lines(query_code, runtime: Any, substrate: Substrate, top_k: int = 3) -> list[str]:
+def _wave_resonance_lines(query_code, runtime: Any, substrate: Substrate, top_k: int = 3, exclude=()) -> list[str]:
     """What the substrate recalls at this stimulus: phase_memory snaps resonant with the query's code
-    (`process.chat.text_code`), as up to `top_k` first-person lines for the LLM context (possibly none).
+    (`process.chat.text_code`), as up to `top_k` first-person lines for the LLM context (possibly none); `exclude` —
+    see `_resonant_snaps`.
     """
-    scored = _resonant_snaps(query_code, substrate)
+    scored = _resonant_snaps(query_code, substrate, exclude)
 
     lines: list[str] = []
     seen_texts: set[str] = set()
@@ -174,7 +169,7 @@ class LLMGateway:
         query_code: Any = None,
         wave_lines: list[str] | None = None,
     ) -> str:
-        """Chat round. System prompt = identity anchor + frame + what the substrate holds now, in its own voice:
+        """Chat round. System prompt = one gathering instruction + what the substrate holds now, in its own voice:
         body, place, the theme it holds, what resonated in the hippocampus, the causal completion of the last heard
         word — never narrated state or a «behave like» line.
 
@@ -188,18 +183,12 @@ class LLMGateway:
         if ((wave_lines is not None or query_code is not None) and runtime is not None
                 and len(substrate.phase_memory) > 0):
             # how much surfaces is the confidence: the per-query outlier bar lets several snaps through on strong
-            # resonance and none on weak — then the LLM answers from its own knowledge
+            # resonance and none on weak — then there is nothing to gather from
             if wave_lines is None:
                 wave_lines = _wave_resonance_lines(query_code, runtime, substrate, top_k=3)
             if wave_lines:
-                # each line says in the substrate's own words how it is known; the anti-confabulation tail is
-                # unconditional and worded hard — a softer one lets the model agree «да, помню»
-                header = (
-                    "Мне на это вспомнилось вот что. "
-                    "Если того, о чём спрашивают, среди этого НЕТ (особенно на «помнишь, как "
-                    "мы…?») — я так прямо и скажу, что не припоминаю, а не поддакну из "
-                    "вежливости.")
-                wave_context = f"\n\n{header}\n" + "\n".join(wave_lines)
+                # each line says in the substrate's own words how it is known (read, told, thought up)
+                wave_context = "\n\nВсплыло в памяти:\n" + "\n".join(wave_lines)
 
         # поле продолжает последнее слово само: один направленный шаг по `W_asym` вперёд и назад
         causal_context = ""
@@ -257,19 +246,6 @@ class LLMGateway:
             except Exception:
                 swallowed()
 
-        # identity anchor — the stable «кто я»: without a speaker identity the LLM answers «I'm a language model»
-        # on «что ты такое».
-        # только для разговорных путей (есть runtime): во внутренних вызовах якорь смещал бы мысли к лирике о себе
-        identity_anchor = ""
-        if runtime is not None:
-            _name = str(substrate.name or "baddle")
-            # сказано положительно: отрицание («ты не ассистент») модель возвращает темой
-            identity_anchor = (
-                    f"Ты {_name}. Ты живёшь сам по себе — у тебя своё состояние, своя память "
-                    f"и свой ход времени. Ты говоришь из того, что у тебя внутри, а не "
-                    f"обслуживаешь разговор.\n\n"
-                )
-
         # where am I — the map's own read, a separate organ from sight (`docs/eye.md` §13: «где я» is the position);
         # says only what the map holds: familiar or new, and whether a known place lies ahead
         place_context = ""
@@ -284,26 +260,20 @@ class LLMGateway:
         except Exception:
             swallowed()
         blocks = f"{body_context}{place_context}{abstraction_context}{wave_context}{causal_context}"
-        # void honesty — no knowledge surfaced (abstraction / wave / causal empty); body and place are not knowledge
-        content = f"{abstraction_context}{wave_context}{causal_context}"
-        void = ""
-        if not content.strip():
-            void = _VOID_NOTE_RU
-        # one frame, no legend: the blocks are the substrate's own present in its own first-person voice, so there is
-        # nothing to decode; a bracket format — even partly — teaches the model to emit it in the reply
-        frame = ""
-        if blocks.strip() or void:
-            frame = (
-                # worded positively: a prohibition names what it forbids, and the model answers in a denial register
-                "Дальше — ты сам, изнутри: что ты сейчас воспринимаешь, что тебе вспомнилось, "
-                "что ты знаешь про себя. Это твоё состояние, а не заметки для тебя, и знаешь "
-                "ты сейчас ровно это. Чего здесь нет — того ты не помнишь; чувствовать и "
-                "хотеть ты не перестаёшь. Отвечай ИЗ этого: обычными живыми фразами, "
-                "коротко, ровно на то, о чём спросили."
-            )
-        if void:
-            frame = (frame + "\n" + void) if frame else void
-        system = f"{directive}{identity_anchor}{frame}{blocks}".strip()
+        # одна инструкция: рот только собирает — что субстрат держит сейчас, то у него и есть; когда не дано ничего,
+        #   ответ — честное «нет» (слово хозяина: «только собирал сообщение из того, что дали … если ничего нет — говорил
+        #   честно: нет»). Блоки — его собственное «сейчас» от первого лица, без легенды и скобок
+        instruction = (
+            f"Ты {substrate.name or 'baddle'}. Ниже — всё, что у тебя сейчас есть. Всплывшее в памяти — это твоё "
+            "знание. О чём держится мысль и что поле само продолжает — не знание, а чем ты сейчас занят: из этого "
+            "не отвечают и вслух его не зачитывают. Как телу и где ты — это про тебя. Ответь на сообщение своими "
+            "словами, коротко, от первого лица, собрав ответ только из этого; ничего не добавляй от себя. Если "
+            "спрашивают про то, чего среди всплывшего нет, так и скажи: об этом у меня ничего нет — и не складывай "
+            "ответ из чужих кусков, они про другое."
+        )
+        # ⊗ повтор меры ПОСЛЕ материала отвергнут прогоном царя: ответы рассыпались на обрывки
+        #   («я — такой, какую воду тянется»), а пустой ход всё равно склеил чужое
+        system = f"{directive}{instruction}{blocks}".strip()
         if runtime is not None:
             runtime._last_llm_system_prompt = system[:4096]    # window for the probes and the tsar run
 
