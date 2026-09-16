@@ -42,7 +42,7 @@ def _ov(rt, a, b) -> float:
 
 def _dtw(ear, said, a, b) -> float:
     from process.hearing import _dtw_many
-    sa, sb = ear._fine_seq(said[a], speaker="проба"), ear._fine_seq(said[b], speaker="проба")
+    sa, sb = ear._fine_seq(said[a]), ear._fine_seq(said[b])
     return float("nan") if len(sa) < 2 or len(sb) < 2 else float(_dtw_many(sa, [sb])[0])
 
 

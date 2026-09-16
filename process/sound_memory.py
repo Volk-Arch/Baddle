@@ -90,12 +90,6 @@ class SoundMemory:
             return False
         # гиппокамп и химию пишут и миг мысли, и узнавание — сессия уха держит замок ядра
         with self.rt._core:
-            # Whose voice? — a whole heard event also feeds the speaker-identity channel
-            # (gated to voiced speech inside; a whistle/noise is just a sound episode).
-            try:
-                self.rt.ear._hear_voice(wf, heard)
-            except Exception:
-                swallowed()
             match = self._top_resembling(sig)
             if match is not None:
                 sim, snap = match

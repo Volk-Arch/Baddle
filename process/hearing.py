@@ -12,7 +12,6 @@ from typing import Any, Optional
 import numpy as np
 
 from adapters.phase_cochlear import CochlearPhaseAdapter
-from core.voice_identity import update_signature
 
 
 def _unit(v) -> np.ndarray:
@@ -77,7 +76,6 @@ class LearnedHearing:
         self._codes: dict = {}                       # word → its code in my own voice: the saying's movement at K frames
         self._read_words = 0                         # слов прочитано за жизнь
         self._read_new = 0                           # …из них незнакомых: своя типичная новизна (`novelty_optimum`)
-        self._voice_sigs: dict = {}                  # speaker → [accumulated LTAS, n]; WHO comes from voice_identity
         # how close a word usually is to itself (Welford over DTW) — the bar that turns an unknown away
         self._match_n = 0
         self._match_mean = 0.0
@@ -86,22 +84,15 @@ class LearnedHearing:
         self.own_calls = 0
 
     # ── the continuous trajectory, talker-normalised ──────────────────────────────────
-    def _fine_seq(self, wav, speaker: Optional[Any] = None) -> np.ndarray:
-        """The word as its cochlear trajectory, talker-normalised so the flow carries the word, not the voice:
-        (T, 2·channels) unit frames of the colour ⊕ its change from the previous frame (empty under two frames).
-
-        WHO ⊥ WHAT: `speaker` is handed in by voice_identity; this subtracts that speaker's accumulated LTAS (a
-        first utterance, with no signature yet, is normalised by its own mean)."""
+    def _fine_seq(self, wav) -> np.ndarray:
+        """The word as its cochlear trajectory: (T, 2·channels) unit frames of the colour ⊕ its change from the
+        previous frame (empty under two frames). The utterance's own mean colour is subtracted — adaptation of the
+        ear within the sound, no stored portrait of anyone's voice: whose voice it is, the substrate is to tell by
+        itself, not through a function (the owner's word, 09-16)."""
         E = self._frames(wav)
         if E.shape[0] == 0:
             return np.zeros((0, self._adapter.n_channels))
-        ltas = E.mean(axis=0)                         # this utterance's voice colour
-        key = "me" if speaker is None else str(speaker)
-        sig, n = self._voice_sigs[key] if key in self._voice_sigs else (np.zeros(0), 0.0)
-        self._voice_sigs[key] = list(update_signature(sig, n, ltas))   # the identity organ's running mean (no decay)
-        if not n:
-            sig = ltas                               # cold: no signature yet → self-normalise this once
-        D = E - sig                                   # else subtract the firmed colour (read before the update)
+        D = E - E.mean(axis=0)                        # this utterance's own colour taken out
         seq = _unit_rows(D[np.any(D, axis=1)])
         # кадр — единичный вектор из тембра кадра и его разности с прошлым: тянущийся звук ложится тембром, переход — движением
         if len(seq) < 2:
@@ -125,13 +116,13 @@ class LearnedHearing:
         return round(float(max(0.0, 1.0 - d)), 3)     # DTW distance → a [0,1]-ish confidence
 
     # ── learning ─────────────────────────────────────────────────────────────────────
-    def learn(self, wav, word: str, speaker: Optional[Any] = None) -> None:
+    def learn(self, wav, word: str) -> None:
         """Store this saying's trajectory under the word (the teacher's label) at weight 1; the night keeps the
-        exemplars that win recognition. `speaker` talker-normalises it as recognition does."""
+        exemplars that win recognition."""
         w = str(word or "").strip().lower()
         if not w:
             return
-        seq = self._fine_seq(wav, speaker)
+        seq = self._fine_seq(wav)
         if seq.shape[0] == 0:
             return
         # how close this saying lands to the word's own exemplars — the running familiar distance
@@ -262,10 +253,10 @@ class LearnedHearing:
         return (words[best], self._conf(dist[best]))
 
     # ── the prior — the core's own «what follows what» (`Runtime._word_after` → `belief_core.next_of`) ──
-    def recognise(self, wav, speaker: Optional[Any] = None) -> tuple:
+    def recognise(self, wav) -> tuple:
         """Name the heard sound by aligning it to the known words; only a read with no clear winner is tipped by the
-        expectation (what usually follows the last word). `speaker` talker-normalises it. → (word|None, score)."""
-        seq = self._fine_seq(wav, speaker)
+        expectation (what usually follows the last word). → (word|None, score)."""
+        seq = self._fine_seq(wav)
         if seq.shape[0] == 0:
             return (None, 0.0)
         word, score = self._match_word(seq)                   # bottom-up first
@@ -275,12 +266,12 @@ class LearnedHearing:
                 word, score = self._match_word(seq, expect=expect, mu=max(0.0, float(conf)))
         return (word, float(score))
 
-    def hear(self, wav, teacher=None, speaker: Optional[Any] = None) -> dict:
+    def hear(self, wav, teacher=None) -> dict:
         """One word spoken alone, taken whole — the dictation path: how a word is taught directly (probes).
 
         Not a shim over `listen`: its segmenter trims a lone word's edges, and learning and hearing must see the
-        same thing. `speaker` — whose voice (from voice_identity); None is the default speaker «me»."""
-        word, score = self.recognise(wav, speaker)
+        same thing."""
+        word, score = self.recognise(wav)
         if word is not None and self._n[word] < self._MATURE_EXPOSURES:
             word = None                       # heard it, but not yet often enough to trust myself
         source = "self"
@@ -293,7 +284,7 @@ class LearnedHearing:
             heard = heard.split()[0] if heard else ""        # one utterance → its first word
             if not heard:
                 return {"word": None, "source": "none", "score": 0.0}
-            self.learn(wav, heard, speaker)
+            self.learn(wav, heard)
             self.teacher_calls += 1
             word, source, score = heard, "teacher", 0.0
         else:
@@ -339,19 +330,19 @@ class LearnedHearing:
             segs.append(x[run * win:])
         return segs or ([x] if x.size else [])
 
-    def listen(self, wav, teacher=None, speaker: Optional[Any] = None) -> dict:
+    def listen(self, wav, teacher=None) -> dict:
         """A whole spoken turn (at the cochlea's rate) → text, hearing as much of it as it can itself.
 
         Each segment is aligned to the known words first; only when one is missed does the teacher transcribe the
         turn, and its words are learned only if their count matches the segments — a wrong label would poison the
-        vocabulary. `speaker` (from voice_identity) talker-normalises the turn.
+        vocabulary.
 
         Returns {text, source: 'self'|'teacher'|'mixed'|'none', words, maturity}."""
         segs = self._segments(wav)
         if not segs:
             return {"text": "", "source": "none", "words": [], "maturity": self.maturity()}
 
-        heard = [self.recognise(s, speaker) for s in segs]
+        heard = [self.recognise(s) for s in segs]
         for i, (w, _s) in enumerate(heard):                    # green words aren't trusted alone
             if w is not None and self._n[w] < self._MATURE_EXPOSURES:
                 heard[i] = (None, 0.0)
@@ -376,7 +367,7 @@ class LearnedHearing:
         t_words = told.split()
         if len(t_words) == len(segs):                          # the split agrees → safe to bind
             for seg, w in zip(segs, t_words):
-                self.learn(seg, w, speaker)
+                self.learn(seg, w)
             self._plant_sequence(t_words)
         self.own_calls += sum(1 for w in words if w is not None)
         source = "mixed" if any(w is not None for w in words) else "teacher"
@@ -392,16 +383,13 @@ class LearnedHearing:
     # ── persistence — hearing must not start from zero every boot ─────────────────────
     def to_dict(self) -> dict:
         """The learned ear, so it survives a restart (else the atrophy curve resets every boot): the weighted word
-        trajectories, exposures, codes, reading counts, per-speaker voice signatures, the familiar-distance guard
-        and the teacher/own call counts."""
+        trajectories, exposures, codes, reading counts, the familiar-distance guard and the teacher/own call counts."""
         return {
             "trajectories": {w: [[[[round(float(v), 4) for v in f] for f in ex], float(wt)] for ex, wt in exs]
                              for w, exs in self._trajectories.items()},
             "n": {w: int(c) for w, c in self._n.items()},
             "codes": {w: [round(float(v), 4) for v in c] for w, c in self._codes.items()},
             "read": {"words": int(self._read_words), "new": int(self._read_new)},
-            "voice_sigs": {k: [[round(float(v), 5) for v in sig], float(n)]
-                           for k, (sig, n) in self._voice_sigs.items()},
             "match": {"n": int(self._match_n), "mean": float(self._match_mean),
                       "m2": float(self._match_m2)},
             "teacher_calls": int(self.teacher_calls),
@@ -419,8 +407,6 @@ class LearnedHearing:
         self._codes = {w: np.asarray(c, dtype=float) for w, c in d["codes"].items()}
         self._read_words = int(d["read"]["words"])
         self._read_new = int(d["read"]["new"])
-        self._voice_sigs = {k: [np.asarray(sig, dtype=float), float(n)]
-                            for k, (sig, n) in d["voice_sigs"].items()}
         self._match_n = int(d["match"]["n"])
         self._match_mean = float(d["match"]["mean"])
         self._match_m2 = float(d["match"]["m2"])

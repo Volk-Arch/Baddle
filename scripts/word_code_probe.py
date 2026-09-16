@@ -122,14 +122,14 @@ def main() -> int:
     canon = {}
     for w in sample:                                       # путь уха: траектория с подписью говорящего
         wav = _say(w, 1.0)
-        seq = ear._fine_seq(wav, speaker="проба") if wav is not None else None
+        seq = ear._fine_seq(wav) if wav is not None else None
         if seq is not None and len(seq) > 1:
             canon[w] = seq
     hit_t = n_t = 0
     for w in sample:
         for ls in (0.8, 1.25):
             wav = _say(w, ls)
-            seq = ear._fine_seq(wav, speaker="проба") if wav is not None else None
+            seq = ear._fine_seq(wav) if wav is not None else None
             if seq is None or len(seq) < 2:
                 continue
             ks = list(canon)

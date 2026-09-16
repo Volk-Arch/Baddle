@@ -161,26 +161,18 @@ def main() -> None:
           primed in (None, "привет"), f"primed={primed!r}")
 
     print("\n=== E. ANOTHER VOICE — the real test (taught on one mouth, heard from another) ===")
-    # WHO ⊥ WHAT: the ear does NOT decide whose voice this is — voice_identity does, and hands the
-    # speaker in. A stranger's FIRST word is genuinely hard (no signature yet → self-normalise, the
-    # per-utterance floor); as they keep talking their signature FIRMS, so their words separate better.
-    # Measured on the SAME clips (generated once — else the noise realisation, not the norm, moves the
-    # score), with no context (the prior is tested in D; here it's the talker-norm alone).
+    # The ear keeps no portrait of anyone's voice (the owner's word, 09-16: whose voice it is, the substrate is to
+    # tell by itself, not through a function); a word from another mouth is heard as it sounds — the utterance's own
+    # colour taken out, nothing else. Measured on the SAME clips (generated once — else the noise realisation, not
+    # the ear, moves the score), with no context (the prior is tested in D).
     h._last_word = None
     chance = len(WORDS) / len(h.vocabulary) + 1
     clips = [(w, _other_voice(w)) for w in WORDS]                        # the stranger's words, fixed
-    floor = sum(int(h.recognise(c, speaker=f"cold-{i}")[0] == w)        # fresh id each → never firms
-                for i, (w, c) in enumerate(clips))
-    for w in ["солнце", "город", "книга", "море", "время", "друг"]:      # the stranger keeps talking…
-        for _ in range(2):
-            h.recognise(_other_voice(w), speaker="other")               # …firming ONE signature (WHO, not WHAT)
-    firmed = sum(int(h.recognise(c, speaker="other")[0] == w) for w, c in clips)   # SAME clips, firmed voice
-    print(f"   another voice — a stranger's first words {floor}/{len(WORDS)}; "
-          f"once their voice is familiar {firmed}/{len(WORDS)}")
-    check("a familiar OTHER voice is heard better than chance", firmed > chance,
-          f"{firmed}/{len(WORDS)} (chance ≈ {chance:.1f})")
-    check("firming the speaker's own signature helps (per-speaker talker-norm, WHO fed in)",
-          firmed >= floor, f"floor {floor} → firmed {firmed}")
+    heard_other = sum(int(h.recognise(c)[0] == w) for w, c in clips)
+    print(f"   another voice — heard as it sounds {heard_other}/{len(WORDS)} (before 09-16 a firmed per-speaker "
+          f"signature gave 8/8; the drop is the price named by the owner)")
+    check("another voice is heard better than chance", heard_other > chance,
+          f"{heard_other}/{len(WORDS)} (chance ≈ {chance:.1f})")
 
     print(f"\n   maturity: {h.maturity()}")
     print("\n" + "=" * 64)

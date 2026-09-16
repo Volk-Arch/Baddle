@@ -17,8 +17,6 @@ class Ear:
         self._radio_error: "str | None" = None
         # чей голос — профили по тембру (core/voice_identity): портрет ⊕ сколько раз слышан ⊕ прожитая близость
         #   голоса к портрету (`Lived`, хвост снизу): свой — в своей ширине, чужой — из ряда вон ниже её
-        self._identity_profiles: list[dict] = []
-        self._active_profile: "int | None" = None
         from process.hearing import LearnedHearing
         self._hearing = LearnedHearing(succession=rt._word_after)   # ухо есть с рождения: текст читается им, рот учит его
         self._speaking_until: float = 0.0
@@ -102,7 +100,7 @@ class Ear:
         from core.voice_identity import is_voiced
         if not is_voiced(wf):
             return
-        heard = self._hearing.listen(wf, speaker=self._active_profile)["text"]
+        heard = self._hearing.listen(wf)["text"]
         if not heard:
             return
         from process.chat import read_into_field
@@ -191,22 +189,12 @@ class Ear:
     # ── связка: профили, свой голос ───────────────────────────────────────────────
     def to_dict(self) -> dict:
         return {
-            "profiles": [{"voice_sig": [float(x) for x in p["voice_sig"]], "voice_n": float(p["voice_n"]),
-                          "prox": p["prox"].to_list()} for p in self._identity_profiles],
-            "active": self._active_profile,
             "own": {"sig": (None if self._own_voice_sig is None else [float(x) for x in self._own_voice_sig]),
                     "n": float(self._own_voice_n), "prox": self._own_prox.to_list()},
         }
 
     def load_dict(self, d: dict) -> None:
         import numpy as _np
-        profs = []
-        for p in d["profiles"]:
-            lv = self._prox_lived()
-            lv.restore(p["prox"])
-            profs.append({"voice_sig": _np.asarray(p["voice_sig"], dtype=float), "voice_n": float(p["voice_n"]), "prox": lv})
-        self._identity_profiles = profs
-        self._active_profile = d["active"]
         own = d["own"]
         self._own_voice_sig = None if own["sig"] is None else _np.asarray(own["sig"], dtype=float)
         self._own_voice_n = float(own["n"])
@@ -217,50 +205,6 @@ class Ear:
     def hearing(self):
         """Слух слов (`process/hearing`): слова своим резонансом, vosk — отмирающий учитель. Есть с рождения."""
         return self._hearing
-
-    def _hear_voice(self, wf, heard=None) -> None:
-        """Whose voice: the profile it belongs to accumulates its LTAS and reads proximity against its lived
-        width — a stranger raises NE. Voiced speech only; silent on failure (the tick chain must not break)."""
-        import numpy as _np
-        rt = self.rt
-        try:
-            from core.voice_identity import (
-                is_voiced, update_signature, voice_features, voice_proximity,
-            )
-            wf = _np.asarray(wf, dtype=float)
-            if not is_voiced(wf):
-                return
-            feat = voice_features(rt._cochlear_adapter, wf, heard)
-            profs = self._identity_profiles
-            # own voice never reaches here from `feed_audio` (`react=not is_self`)
-            # the nearest known voice, else the active profile, else the first voice births a person
-            known = [(i, p) for i, p in enumerate(profs) if p["voice_n"] > 0]
-            if known:
-                idx = max(known, key=lambda ip: voice_proximity(ip[1]["voice_sig"], feat))[0]
-            elif self._active_profile is not None and self._active_profile < len(profs):
-                idx = self._active_profile
-            elif profs:
-                idx = 0
-            else:
-                profs.append({"voice_sig": feat.copy(), "voice_n": 1.0, "prox": self._prox_lived()})
-                self._active_profile = 0
-                return                              # first voice — nothing to recognise yet
-            p = profs[idx]
-            prox = voice_proximity(p["voice_sig"], feat)   # read before write
-            # чужой — из ряда вон ниже прожитой ширины близости этого человека к своему портрету; пока ширины нет (мало
-            # говорений), чужого нет
-            lv = p["prox"]
-            stranger = bool(lv.lived and lv.out_of_ordinary(prox))
-            lv.add(prox, float(p["voice_n"]))
-            sig, n = update_signature(p["voice_sig"], p["voice_n"], feat)
-            p["voice_sig"], p["voice_n"] = sig, n
-            if stranger:                       # чужой — лёгкое возбуждение NE (настороженность), без гейта учёбы
-                from core.appraisal import arousal_offsets
-                from core.state_vector import nudge
-                nudge(rt.loop.state.chem, 2, arousal_offsets(0.3)[0])
-            self._active_profile = idx
-        except Exception:
-            swallowed()
 
     def ingest_book(self, text: str, source: str = "book", max_sentences: int = 500) -> int:
         """Книга входит тем же путём, что реплика: слово — узел, порядок — ребро, точка — разрыв
