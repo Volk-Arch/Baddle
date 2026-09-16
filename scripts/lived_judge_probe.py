@@ -203,12 +203,12 @@ class PlaceDiag(list):
 
 def record_places(rt, truth, seed=None) -> list:
     """ДИАГНОЗ КАЖДОГО СТАРТА МЕСТА (09-14, роадмап 3 — прибор без бара): почему круг не замыкается. На старте места
-    (первый объяснённый кадр после события) снимается то, чем решает орган — окно кандидатов (шаг ⊕ неуверенность
-    одометрии), зазоры до ям по СВОЕЙ одометрии, ответ чтения — и ИСТИНА судьи: ближайшая яма, у которой есть вид с
+    (первый объяснённый кадр после события) снимается то, чем решает орган — живые ямы, зазоры до них по СВОЕЙ
+    одометрии (прибор: окна по ним у органа нет), ответ чтения — и ИСТИНА судьи: ближайшая яма, у которой есть вид с
     ПРЕЖНЕГО круга в 3 м и 30° от позы мира сейчас (виды помнят, где их рыли, — здесь по позе судьи, не по одометрии).
     `truth()` → (x, y, курс°, круг) кадра, который читается. Судит `report_places`: старт — попадание · прежнее (истинная
-    яма — только что кончившееся место: тело ещё в нём после события мира) · окно (истинная яма вне окна) · отказ (в окне,
-    а чтение сказало «никто») · чужая яма · новое место (прежних кругов рядом нет). `seed` — истина видов загруженной
+    яма — только что кончившееся место: тело ещё в нём после события мира) · отказ (прежняя есть, а чтение сказало
+    «никто») · чужая яма · новое место (прежних кругов рядом нет). `seed` — истина видов загруженной
     карты (индекс вида → поза), снятая тем же диагнозом на круге, где их рыли: связка хранит виды по порядку."""
     diag = PlaceDiag()
     true_pose: dict = dict(seed or {})       # индекс вида → (x, y, курс, круг) по истине судьи
@@ -222,11 +222,10 @@ def record_places(rt, truth, seed=None) -> list:
         if starts and body is not None and pf.where.shape[0] and f.size and np.any(f):
             p = np.array([float(body.x), float(body.y)])
             step = float(np.hypot(*(p - rt.place._place_pos))) if rt.place._place_pos is not None else 0.0
-            unc = float("inf") if cut_since else float(rt.place._place_unc) + step * float(rt.place._place_rho)
             prev = rt.place._place_cur if (event_since and rt.place._place_cur is not None) else rt.place._place_prev
             alive = {int(w) for w in pf.alive()}
             gaps = {w: float(rt.place._path_gap(w, p)[0]) for w in alive if w != prev}
-            before = (p, step, unc, prev, gaps, alive)
+            before = (p, step, prev, gaps, alive)
         n0 = pf.n
         # ⊙ ПЛАН (09-16): что мысль держала впереди В МИГ ВХОДА — путь боя, толкнутого прошлым местом (место → место)
         plan_before = list(rt._plan)
@@ -234,8 +233,7 @@ def record_places(rt, truth, seed=None) -> list:
         for k in range(n0, pf.n):
             true_pose[k] = (tx, ty, tyaw, int(lap))
         if before is not None and rt.place._place_cur is not None:      # старт — решение органа (узнал или вырыл); чтения перехода стартами не считаются
-            p, step, unc, prev, gaps, alive = before
-            near = [w for w, g in gaps.items() if g <= step + unc]
+            p, step, prev, gaps, alive = before
             res = rt.place._place_cur
             best, bd = None, float("inf")
             well = pf.well[:n0]
@@ -246,7 +244,7 @@ def record_places(rt, truth, seed=None) -> list:
                     dd = float(np.hypot(tp[0] - tx, tp[1] - ty))
                     if dd < bd and abs((tp[2] - tyaw + 180.0) % 360.0 - 180.0) < 30.0:
                         best, bd = int(w), dd
-            diag.append({"lap": int(lap), "step": step, "unc": unc, "window": step + unc, "near": near,
+            diag.append({"lap": int(lap), "step": step,
                          "n_alive": len(alive), "res": None if res is None else int(res), "known": bool(rt.place._place_known),
                          "true": best, "true_d": bd,
                          "true_gap": gaps.get(best, float("nan")) if best is not None else float("nan"),
@@ -258,18 +256,17 @@ def record_places(rt, truth, seed=None) -> list:
 
 
 def report_places(diag: list) -> dict:
-    """Старты мест по кругам: попадание · прежнее · окно · отказ · чужая · новое. Без бара — прибор к ⑥; отдаёт
+    """Старты мест по кругам: попадание · прежнее · отказ · чужая · новое. Без бара — прибор к ⑥; отдаёт
     классы по кругам — судьи считают от них, а не вторым классификатором."""
     if not diag:
         print("   старты мест: нет записей — диагноз не снят")
         return {}
     laps = sorted({d["lap"] for d in diag})
-    print("   старты мест (истина — яма прежних кругов в 3 м и 30°): круг → попадание · прежнее · окно · отказ · чужая · новое")
+    print("   старты мест (истина — яма прежних кругов в 3 м и 30°): круг → попадание · прежнее · отказ · чужая · новое")
     out = {}
     for lap in laps:
         rows = [d for d in diag if d["lap"] == lap]
-        cls = {"hit": 0, "same": 0, "window": 0, "refused": 0, "wrong": 0, "new": 0}
-        misses = []
+        cls = {"hit": 0, "same": 0, "refused": 0, "wrong": 0, "new": 0}
         for d in rows:
             if d["true"] is None or d["true_d"] > 3.0:
                 cls["new"] += 1
@@ -277,9 +274,6 @@ def report_places(diag: list) -> dict:
                 cls["hit"] += 1
             elif d["true"] == d["prev"]:
                 cls["same"] += 1               # тело ещё в кончившемся месте: кандидатом оно не бывает (правило органа)
-            elif d["true"] not in d["near"]:
-                cls["window"] += 1
-                misses.append((d["true_gap"], d["window"]))
             elif d["new"] or d["res"] is None:
                 cls["refused"] += 1
             else:
@@ -289,13 +283,12 @@ def report_places(diag: list) -> dict:
         had = sum(1 for d in rows if d.get("plan"))
         named = sum(1 for d in rows if d["res"] is not None and f"место:p{d['res']}" in (d.get("plan") or []))
         first = sum(1 for d in rows if d["res"] is not None and (d.get("plan") or [None])[0] == f"место:p{d['res']}")
-        line = (f"      круг {lap}: стартов {len(rows)} · прежних рядом {old} → попадание {cls['hit']} · прежнее {cls['same']} · окно {cls['window']} "
+        gaps = np.array([d["true_gap"] for d in rows if d["true"] is not None and d["true_d"] <= 3.0 and np.isfinite(d["true_gap"])])
+        line = (f"      круг {lap}: стартов {len(rows)} · прежних рядом {old} → попадание {cls['hit']} · прежнее {cls['same']} "
                 f"· отказ {cls['refused']} · чужая {cls['wrong']} · новое {cls['new']}")
-        if misses:
-            g = np.array([m[0] for m in misses])
-            wdw = np.array([m[1] for m in misses])
-            line += (f" · мимо окна: зазор по одометрии медиана {np.median(g):.1f} м (p90 {np.percentile(g, 90):.1f}) при окне "
-                     f"медиана {np.median(wdw[np.isfinite(wdw)]) if np.isfinite(wdw).any() else float('nan'):.1f} м")
+        if gaps.size:
+            # зазор своей одометрии до истинной ямы — прибор: окна по нему у органа нет (09-16), но дрейф тела виден
+            line += f" · зазор одометрии до истинной ямы медиана {np.median(gaps):.1f} м (p90 {np.percentile(gaps, 90):.1f})"
         print(line)
         print(f"         план мысли в миг входа: держал места {had}/{len(rows)} · назвал вошедшее {named} · первым {first}")
         out[int(lap)] = cls

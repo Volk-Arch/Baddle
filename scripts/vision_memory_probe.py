@@ -5,8 +5,8 @@
 памяти — то, что не переехало, забыто честно), и второй круг той же записи судится тем же диагнозом стартов, что ⑥:
 истина — яма прежнего круга в 3 м и 30° по позе мира, которую орган не видит.
 Бар (пре-регистрировано): на втором круге после сна и загрузки попадание ≥ 50% стартов, у которых прежняя яма рядом (как
-без сна на `carla_live20`: 85% третий круг, 52% второй — берём второй), чужих ≤ 1, промахов «окно» ≤ 2; классы — те же,
-что у ⑥ (`report_places`), не второй классификатор. Истина загруженных видов — поза кадра, где их рыли на первом круге.
+без сна на `carla_live20`: 85% третий круг, 52% второй — берём второй), чужих ≤ 1; классы — те же, что у ⑥
+(`report_places`), не второй классификатор (окна кандидатов по одометрии у органа нет с 09-16 — класса «окно» нет). Истина загруженных видов — поза кадра, где их рыли на первом круге.
 Run: PYTHONIOENCODING=utf-8 RT_SET=carla_live20 .venv/Scripts/python.exe scripts/vision_memory_probe.py  (~12 мин)
 """
 from __future__ import annotations
@@ -75,15 +75,15 @@ def main() -> int:
     print(f"  круг 2 — кадры {end1}…{end2} · узнаёт после сна и загрузки", flush=True)
     for i in range(end1, end2):
         _feed(rt2, rec, i, now, times)
-    cls = report_places(diag2).get(1, {"hit": 0, "same": 0, "window": 0, "refused": 0, "wrong": 0, "new": 0})
+    cls = report_places(diag2).get(1, {"hit": 0, "same": 0, "refused": 0, "wrong": 0, "new": 0})
     n = sum(cls.values())
     old = n - cls["new"]
-    hits, foreign, window = cls["hit"], cls["wrong"], cls["window"]
+    hits, foreign = cls["hit"], cls["wrong"]
     share = hits / max(old, 1)
-    ok = old > 0 and share >= 0.5 and foreign <= 1 and window <= 2
+    ok = old > 0 and share >= 0.5 and foreign <= 1
     print(f"\n  ⊙ ЗРЕНИЕ ПОМНИТ: стартов на втором круге {n} · прежних рядом {old} · попадание {hits} ({100 * share:.0f}%) · "
-          f"прежнее {cls['same']} · чужих {foreign} · мимо окна {window} · отказ {cls['refused']}"
-          f"   бар: попадание ≥ 50% · чужих ≤ 1 · окно ≤ 2 → {'PASS' if ok else '**FAIL**'}")
+          f"прежнее {cls['same']} · чужих {foreign} · отказ {cls['refused']}"
+          f"   бар: попадание ≥ 50% · чужих ≤ 1 → {'PASS' if ok else '**FAIL**'}")
     print("\n=== verdict ===")
     print("  PASS — после ночи и загрузки второй круг узнаёт места первого" if ok else "  **FAIL**")
     sys.stdout.flush()
