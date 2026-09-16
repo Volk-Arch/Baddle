@@ -38,21 +38,19 @@ class SoundMemory:
         self._quiet_s = 0.0               # сколько длится тишина внутри звука, с
         self._quiet_n = 0                 # …сколькими кусками — чтобы отрезать её хвост от события
 
-    # ── the one entry: the substrate hears a sound ───────────────────────
-    def hear(self, waveform, streaming: bool = False, react: bool = True) -> tuple:
-        """Remember a heard sound — a clip directly, or the live mic stream once segmented. → (the completed sound
-        event — the clip, or the segment on its offset — or None; whether it was stored as a new episode). The ear
-        hears the event's words (`Ear._hear_words`). `react=False` — baddle's own voice: no episode, no speaker."""
+    # ── два входа: что уже прозвучало, и что с этим делать ───────────────
+    def segment(self, waveform, streaming: bool = False) -> "np.ndarray | None":
+        """Завершённое звуковое событие — весь клип или отрезок живого потока на его затихании (VAD); None, пока
+        событие не кончилось. Кусок транспорта звуком ещё не является, и реагировать на него не на что."""
         wf = np.asarray(waveform, dtype=float)
-        if not react:
-            return None, False                # my own voice — no episode
-        if streaming:
-            wf = self._segment(wf)            # VAD — None until an event completes
-            if wf is None:
-                return None, False
-        return wf, self._remember(wf)
+        return self._segment(wf) if streaming else wf
 
-    # ── stages of hear() ─────────────────────────────────────────────────
+    def remember(self, event, heard=None) -> bool:
+        """Событие — эпизодом гиппокампа: узнать раньше, чем положить (иначе оно узнает само себя). `heard` — уже
+        сделанный проход улитки (`PhaseCochlear.hear`). → положено ли новым эпизодом."""
+        return self._remember(np.asarray(event, dtype=float), heard)
+
+    # ── stages ───────────────────────────────────────────────────────────
     def _segment(self, wf) -> "np.ndarray | None":
         """Stream VAD: accrete frames while a sound sounds, return the whole event on
         its offset (sustained silence), else None. The onset bar is substrate-relative
@@ -80,11 +78,11 @@ class SoundMemory:
         self._frames, self._active, self._quiet_s, self._quiet_n = [], False, 0.0, 0
         return np.concatenate(body) if body and sum(f.size for f in body) / sr >= _MIN_EVENT_S else None
 
-    def _remember(self, wf) -> bool:
+    def _remember(self, wf, heard=None) -> bool:
         """Recognise FIRST (read before write → no self-match), then store. A
         near-identical repeat reinforces the matched memory instead of duplicating."""
         # один проход улитки на событие: им же читается отпечаток, голос и слова
-        heard = self.rt._cochlear_adapter.hear(wf)
+        heard = heard if heard is not None else self.rt._cochlear_adapter.hear(wf)
         sig = sound_signature(heard)
         if sig is None:                           # silent — no memory
             return False

@@ -90,6 +90,12 @@ def main() -> None:
     ft = np.linspace(0, 0.093, 2048, endpoint=False)  # 2048-sample frames, live-mic size
     silence = np.zeros(2048)
     sound = np.sin(2 * np.pi * 600 * ft)
+    # ⊗ затишье орган мерит СЕКУНДАМИ мира (`_OFFSET_QUIET_S`), а проба отсчитывала кадры: три кадра по 2048
+    #   сэмплов — 0.279 с, на волос меньше бара, и событие не кончалось ни разу. Число кадров спрашивается
+    #   у самого органа, а не назначается здесь
+    from process.sound_memory import _OFFSET_QUIET_S
+    _SR = float(rt2._cochlear_adapter.sr)
+    OFFSET_FRAMES = int(np.ceil(_OFFSET_QUIET_S * _SR / 2048))     # столько кадров тишины = затихание
 
     def _n_audio():
         return sum(1 for s in rt2.substrate.phase_memory._snapshots
@@ -97,10 +103,10 @@ def main() -> None:
 
     n0 = _n_audio()
     # 20 silence (learn background) + 5 sound (an event) + 3 silence (offset)
-    stream = [silence] * 20 + [sound] * 5 + [silence] * 3
+    stream = [silence] * 20 + [sound] * 5 + [silence] * OFFSET_FRAMES
     flags = [rt2.ear.feed_audio(fr, streaming=True)["stored_memory"] for fr in stream]
     stored = _n_audio() - n0
-    print(f"   {len(stream)} frames (20 silence+5 sound+3 silence) → "
+    print(f"   {len(stream)} frames (20 silence+5 sound+{OFFSET_FRAMES} silence) → "
           f"events stored: {stored}  {_ok(stored == 1)}  (one event, not per-frame)")
     print(f"   stored on the offset, not mid-sound: {_ok(flags.index(True) >= 25 if True in flags else False)}")
     n1 = _n_audio()
@@ -115,12 +121,12 @@ def main() -> None:
         return sum(1 for s in rt3.substrate.phase_memory._snapshots
                    if (s.context or {}).get("source") == "audio")
     n0 = _n3()
-    # warmup + sound + 2-frame gap (< hysteresis 3) + more sound + 3-frame offset
-    stream = ([silence] * 20 + [sound] * 3 + [silence] * 2
-              + [sound] * 3 + [silence] * 3)
+    # warmup + sound + gap shorter than the hysteresis + more sound + a real offset
+    stream = ([silence] * 20 + [sound] * 3 + [silence] * (OFFSET_FRAMES - 1)
+              + [sound] * 3 + [silence] * OFFSET_FRAMES)
     for fr in stream:
         rt3.ear.feed_audio(fr, streaming=True)
-    print(f"   sound + 2-gap + sound + offset → events: {_n3() - n0}  "
+    print(f"   sound + {OFFSET_FRAMES - 1}-gap + sound + offset → events: {_n3() - n0}  "
           f"{_ok(_n3() - n0 == 1)}  (the gap is tolerated, stays one event)")
 
     print("\n=== 7. repeat de-dup — an identical repeat reinforces, not duplicates ===")

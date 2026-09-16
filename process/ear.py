@@ -34,7 +34,8 @@ class Ear:
 
     def _prosodic_arousal(self, wf: "np.ndarray") -> float:
         """Heard prosody → arousal (not valence): coefficient of variation of short-frame RMS — agitated speech
-        swings loud↔soft, calm speech is steady; a ratio, so blind to mic gain. ∈ [0, 1]; 0 on silence or < 2 frames."""
+        swings loud↔soft, calm speech is steady; a ratio, so blind to mic gain. ∈ [0, 1]; 0 on silence or < 2 frames.
+        Спрашивается у СОБЫТИЯ: на куске транспорта кадров не набирается, и размах говорит о нарезке, а не о речи."""
         import numpy as _np
         x = _np.asarray(wf, dtype=float).reshape(-1)
         F = 512                                       # ~23 ms at 22050 Hz
@@ -52,39 +53,46 @@ class Ear:
         self, waveform: "np.ndarray",
         store_memory: bool = False, streaming: bool = False,
     ) -> dict:
-        """The substrate hears a sound: prosody → arousal, a sound event → words. Remembering is
-        `rt.sound_memory` (hear → remember → recognise).
+        """Ухо слышит звук. Кусок транспорта звуком ещё не является: он идёт сегментатору, а всё остальное —
+        просодия, чей это голос, слова, эпизод — случается ОДИН раз, на завершённом событии.
 
-        - default — prosody only, nothing stored.
-        - store_memory=True — a whole clip is one event (radio, probes).
-        - streaming=True — live mic frames are segmented into events, remembered on each offset (/ws/audio).
-        """
+        - `store_memory=True` — весь клип есть одно событие (радио, пробы);
+        - `streaming=True` — живые куски режутся событиями (`/ws/audio`, `process/radio`).
+
+        ⊗ Прежде просодия и проверка своего голоса считались на КАЖДОМ куске: у радио (512 сэмплов) просодия всегда
+        выходила нулём — один кадр, — а на речи в микрофон норадреналин держался у потолка, +0.067 за кусок против
+        расслабления 0.125/с. Событие — то, что прозвучало; кусок — то, как оно доехало."""
         import numpy as _np
         rt = self.rt
-        wf = _np.asarray(waveform)
-        # the ear stays open to its own voice; only the reaction (memory, identity, startle) is withheld
-        is_self = self._is_own_voice(wf)
-        # remembering and whose-voice (`_hear_voice`, inside `hear`) are for a real other only (`react`)
-        # слова звучащего — на конце звукового события (его режет прожитый фон комнаты, `SoundMemory._segment`)
-        event, stored = None, False
+        event = None
         try:
-            if streaming or store_memory:
-                event, stored = rt.sound_memory.hear(wf, streaming=streaming, react=not is_self)
+            event = rt.sound_memory.segment(_np.asarray(waveform), streaming=streaming) \
+                if (streaming or store_memory) else None
         except Exception:
             swallowed()
-        if event is not None:
-            self._hear_words(event)
-        # only another's voice startles; prosody drives NE/ACh, never valence
-        if not is_self:
-            try:
-                ar = self._prosodic_arousal(wf)
-                if ar > 0.0:
-                    from core.appraisal import arouse
-                    with rt._core:                   # химию пишет и миг мысли
-                        arouse(rt.loop.state.chem, ar)
-            except Exception:
-                swallowed()
-        return {"stored_memory": stored, "is_self": bool(is_self)}
+        if event is None:
+            return {"stored_memory": False, "is_self": False}
+        # один проход улитки на событие — им читают и отпечаток, и голос, и слова
+        heard = rt._cochlear_adapter.hear(event)
+        # ухо остаётся открытым своему голосу; удерживается только ответ на него (память, личность, испуг)
+        if self._is_own_voice(event, heard):
+            return {"stored_memory": False, "is_self": True}
+        stored = False
+        try:
+            stored = rt.sound_memory.remember(event, heard)
+        except Exception:
+            swallowed()
+        self._hear_words(event)
+        # просодия события двигает NE/ACh, но никогда не валентность
+        try:
+            ar = self._prosodic_arousal(event)
+            if ar > 0.0:
+                from core.appraisal import arouse
+                with rt._core:                   # химию пишет и миг мысли
+                    arouse(rt.loop.state.chem, ar)
+        except Exception:
+            swallowed()
+        return {"stored_memory": bool(stored), "is_self": False}
 
     def _hear_words(self, wf) -> None:
         """Слова звукового события — в поле речью: ухо слышит, что умеет само, учитель — остальное
@@ -141,9 +149,10 @@ class Ear:
         import time
         return time.time() < float(self._speaking_until)
 
-    def _is_own_voice(self, wf) -> bool:
+    def _is_own_voice(self, wf, heard=None) -> bool:
         """Is this baddle's own voice («это я»)? Efference copy first (it is playing Piper now); the learned
-        portrait of its own voice (`_own_voice_sig`) catches an echo that outlasts the reverb tail."""
+        portrait of its own voice (`_own_voice_sig`) catches an echo that outlasts the reverb tail. `heard` — уже
+        сделанный проход улитки этого события: второй раз тот же звук не фильтруется."""
         if self._is_speaking():                  # efference: I'm speaking right now
             return True
         own = self._own_voice_sig
@@ -153,7 +162,7 @@ class Ear:
                 from core.voice_identity import is_voiced, voice_features, voice_proximity
                 w = _np.asarray(wf, dtype=float)
                 if is_voiced(w) and not self._own_prox.out_of_ordinary(
-                        voice_proximity(own, voice_features(self.rt._cochlear_adapter, w))):
+                        voice_proximity(own, voice_features(self.rt._cochlear_adapter, w, heard))):
                     return True                  # as close to my portrait as my own voice usually is = echo
             except Exception:
                 swallowed()
