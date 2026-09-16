@@ -1,4 +1,4 @@
-"""State vector S — Hopfield-like units (chem axes + aux + body phases)."""
+"""State vector S — chem axes ⊕ the felt valence."""
 
 from __future__ import annotations
 
@@ -7,41 +7,23 @@ from dataclasses import dataclass, field
 import numpy as np
 
 
-CHEM_AXES = ("gain", "hyst", "aperture", "plasticity", "damping")  # DA, 5HT, NE, ACh, GABA
-AUX_AXES = ("valence", "agency", "burnout")
-BODY_PHASES = ("breath", "hr", "typing")
+CHEM_AXES = ("gain", "hyst", "aperture", "plasticity")  # DA, 5HT, NE, ACh
+
+#: коридор живой химии: ни одна ось не пришпилена к нулю; в него же `denoising_step` зажимает шаг диффузии
+CHEM_LO, CHEM_HI = 0.05, 1.45
+
+
+def nudge(chem: np.ndarray, axis: int, delta: float) -> float:
+    """Толчок одной оси химии на месте: прибавка и зажим в коридор [CHEM_LO, CHEM_HI] → новое значение.
+    Один закон для всех, кто толкает химию событием."""
+    v = float(min(CHEM_HI, max(CHEM_LO, float(chem[axis]) + float(delta))))
+    chem[axis] = v
+    return v
 
 
 @dataclass
 class StateVector:
-    """S = chem (5) + aux (3) + body phases (3, в радианах).
+    """S = chem (4) ⊕ valence — быстрое чувство: диффузия тянет его к точке покоя, нагрузка тела — вниз."""
 
-    Body phases differentiable form (cos/sin pair) для Langevin gradient.
-    Flat layout: chem | aux | cos(body) | sin(body) — total 14 units.
-    """
-
-    chem: np.ndarray = field(default_factory=lambda: np.full(5, 0.5))
-    aux: np.ndarray = field(default_factory=lambda: np.zeros(3))
-    body: np.ndarray = field(default_factory=lambda: np.zeros(3))
-
-    @property
-    def units(self) -> np.ndarray:
-        body_real = np.cos(self.body)
-        body_imag = np.sin(self.body)
-        return np.concatenate([self.chem, self.aux, body_real, body_imag])
-
-    @classmethod
-    def n_units(cls) -> int:
-        return len(CHEM_AXES) + len(AUX_AXES) + 2 * len(BODY_PHASES)
-
-    @classmethod
-    def from_units(cls, u: np.ndarray) -> "StateVector":
-        n_chem = len(CHEM_AXES)
-        n_aux = len(AUX_AXES)
-        n_body = len(BODY_PHASES)
-        chem = u[:n_chem]
-        aux = u[n_chem : n_chem + n_aux]
-        body_real = u[n_chem + n_aux : n_chem + n_aux + n_body]
-        body_imag = u[n_chem + n_aux + n_body :]
-        body = np.arctan2(body_imag, body_real) % (2 * np.pi)
-        return cls(chem=chem, aux=aux, body=body)
+    chem: np.ndarray = field(default_factory=lambda: np.full(len(CHEM_AXES), 0.5))
+    valence: float = 0.0

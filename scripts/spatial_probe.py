@@ -45,8 +45,8 @@ def main() -> None:
     ph = {p: np.random.RandomState(10 + i).uniform(0, TWO_PI, 64) for i, p in enumerate(places)}
     for p in places:
         bc.plant_node(p, ph[p])
-    bc.plant_edge(ph["диван"], ph["дверь"])      # a path, NO direct диван→кухня
-    bc.plant_edge(ph["дверь"], ph["кухня"])
+    bc.plant_edge(ph["диван"], ph["дверь"], durable=("диван", "дверь"))      # a path, NO direct диван→кухня
+    bc.plant_edge(ph["дверь"], ph["кухня"], durable=("дверь", "кухня"))
     route, theta, seen = ["диван"], ph["диван"].copy(), {"диван"}
     for _ in range(4):
         nxt, ov = bc.predict(theta)

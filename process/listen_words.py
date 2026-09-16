@@ -1,20 +1,9 @@
-"""Vosk STT — the WORD-teacher of «learned hearing» (a scaffold meant to atrophy).
+"""Vosk STT — the word teacher of learned hearing, a scaffold meant to atrophy.
 
-The substrate hears a VOICE as timbre/resonance (process/sound_memory, core/
-voice_identity) but cannot yet decode the WORDS — that's the weak phonemic axis
-(scripts/hearing_resolution_probe). So a teacher carries the words for now: vosk
-transcribes a heard utterance to text, exactly the role the LLM plays teaching
-semantics. The honest boundary (planning/learned-hearing.md): the transcript feeds
-the substrate's RESONANCE — it enters the ordinary grounded reply path, the same
-one typed text takes — NOT a raw chat-Q&A with the LLM at the wheel. As the binding
-loop matures the substrate will recognise words itself and the teacher will be
-called less (the «weight shifts to S1» curve, for hearing).
-
-Self-contained, like process/piper_voice: vosk + a local RU model, no cloud (the
-voice never leaves the machine). Model on disk at $BADDLE_VOSK_DIR (default
-%LOCALAPPDATA%/baddle_vosk) / vosk-model-small-ru-0.22 — NOT in the repo (44 MB).
-If absent, `available()` is False and callers fall back to «heard the sound, not
-the words» (the timbre/resonance path still works).
+The ear (`process/hearing.LearnedHearing`) calls it only for what it cannot match itself and binds the teacher's words
+to the heard segments (`maturity()` reports the teacher's falling share). Local only: vosk + the RU model at
+$BADDLE_VOSK_DIR (default %LOCALAPPDATA%/baddle_vosk) / vosk-model-small-ru-0.22, not in the repo; without it
+`available()` is False and what the ear cannot match stays unheard.
 """
 from __future__ import annotations
 
@@ -22,6 +11,7 @@ import json
 import os
 
 import numpy as np
+from utils.swallow import swallowed
 
 _DEFAULT_DIR = os.path.join(
     os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "baddle_vosk")
@@ -38,7 +28,7 @@ def available() -> bool:
     """The vosk package AND the RU model are both present."""
     try:
         import vosk  # noqa: F401
-    except Exception:
+    except ImportError:
         return False
     return os.path.isdir(_model_dir())
 
@@ -51,12 +41,11 @@ def _get_model():
     return _model
 
 
-def transcribe(wf, sr: int = 22050) -> str:
-    """A whole heard utterance → recognised words (the teacher's text), «» if none.
+def transcribe(wf, sr: int) -> str:
+    """A whole heard utterance at `sr` → the recognised words, «» if none.
 
-    Resamples to 16 kHz mono int16 and runs one recognition pass. Whole-clip (not
-    streaming) — the listening turn already segments speech at the silence boundary
-    (process/listen_reply), so a turn's audio arrives here as one utterance."""
+    One whole-clip pass at 16 kHz mono int16: the ear hands over a whole sound event, cut at its offset by the room's
+    lived background (`SoundMemory._segment`)."""
     if not available():
         return ""
     try:
@@ -72,4 +61,5 @@ def transcribe(wf, sr: int = 22050) -> str:
         rec.AcceptWaveform(pcm)
         return (json.loads(rec.FinalResult()).get("text") or "").strip()
     except Exception:
+        swallowed()
         return ""

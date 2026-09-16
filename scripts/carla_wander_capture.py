@@ -106,7 +106,7 @@ def main() -> int:
 
         # spawn points to CYCLE through — the autopilot gets stuck (a junction it can't resolve,
         # a collision), and a stuck camera captures nothing. On a stall, or every SEG_TICKS for
-        # coverage, teleport to the next spawn point and drive on. Re-spawn cuts are fine: see_place
+        # coverage, teleport to the next spawn point and drive on. Re-spawn cuts are fine: место
         # segments on fray, and revisits are read from poses, not from stream continuity. Cycling the
         # 155 points is what makes the SAME junction get crossed from DIFFERENT approaches.
         spawns = list(world.get_map().get_spawn_points())

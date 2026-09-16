@@ -131,7 +131,8 @@ def main() -> int:
                 # её по путевым точкам (`veh.set_transform` выше). Руля и педали не существует, и
                 # писать нули значило бы соврать судье вождения — пишется `nan`, то есть «не было».
                 poses[k] = (loc.x, loc.y, rot.yaw, lap, 0.0, rot.pitch, rot.roll, 0.0,
-                            float("nan"), float("nan"))
+                            float("nan"), float("nan"),
+                            float("nan"), float("nan"), float("nan"))   # инерциалки у ведомой машины нет — «не было»
                 k += 1
             print(f"[route] lap {lap} captured ({k} frames)", flush=True)
         np.save(os.path.join(OUT, "frames.npy"), frames[:k])

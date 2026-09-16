@@ -1,1 +1,1 @@
-"""adapters — external input encoders (text, audio, HRV, etc.)."""
+"""adapters — sensory encoders: eye, standing field, thing field, cochlea, vestibular."""

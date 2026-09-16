@@ -1,5 +1,4 @@
-// Радио — действие во вкладке «Действия» (act-bar): загрузка файлов + запуск сейчас + автономная
-// станция ⭐ (субстрат включит её сам, когда заскучает один). Хост: /api/sensor/radio*
+// Радио — действие во вкладке «Действия» (act-bar): загрузка файлов + запуск сейчас. Хост: /api/sensor/radio*
 // (api/routes/sensors.py). Поллер живёт только при ВИДИМОЙ панели — иначе ничего не тянет.
 (() => {
   const $ = id => document.getElementById(id);
@@ -12,13 +11,12 @@
     body: JSON.stringify(body || {})
   }).then(r => r.json());
 
-  let state = {files: [], running: false, playing: null, station: null};
+  let state = {files: [], running: false, playing: null};
 
   const render = () => {
     $('radio-status').textContent = state.running
       ? ('▶ играет: ' + (state.playing || '—'))
-      : (state.station ? ('станция ⭐ ' + state.station + ' — включит сам, когда один')
-                       : 'молчит');
+      : 'молчит';
     const list = $('radio-list');
     if (!state.files.length) {
       list.innerHTML = '<span class="muted" style="font-size:12px;">пока пусто — добавь файл</span>';
@@ -26,7 +24,7 @@
     }
     list.innerHTML = '';
     state.files.forEach(name => {
-      const on = name === state.playing, star = name === state.station;
+      const on = name === state.playing;
       const row = document.createElement('div');
       row.style.cssText = 'display:flex;gap:8px;align-items:center;padding:5px 8px;border-radius:7px;border:1px solid '
         + (on ? '#2f6b46;background:#14261a;' : '#23242b;background:#0c0d10;');
@@ -39,14 +37,7 @@
       const lb = document.createElement('span');
       lb.textContent = name;
       lb.style.cssText = 'flex:1;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
-      const st = document.createElement('button');
-      st.className = 'drive-btn';
-      st.style.cssText = 'padding:3px 10px;min-width:0;' + (star ? 'color:#f5c542;' : '');
-      st.textContent = star ? '⭐' : '☆';
-      st.title = star ? 'убрать из автономных станций'
-                      : 'сделать станцией — субстрат включит сам, когда заскучает один';
-      st.onclick = () => post({action: 'station', name: star ? '' : name}).then(apply);
-      row.append(play, lb, st);
+      row.append(play, lb);
       list.appendChild(row);
     });
   };

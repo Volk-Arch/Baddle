@@ -1,694 +1,566 @@
-"""BeliefCore — the wave form of the neocortex: relational/causal memory as an oscillatory attractor net.
+"""Общее ядро дома — вместилище узлов (слово, место, вещь, чанк) и их связей.
 
-The graph (`memory/graph.py`) holds relational knowledge SYMBOLICALLY (nodes + caused_by/followed_by
-edges). This is the SAME function in WAVE form: a node = a planted phase attractor, a causal edge = an
-asymmetric transition between attractors. The graph TEACHES (plants), this LEARNS; what is lived often
-enough crystallises here, and the graph atrophies — the project's scaffold→atrophy pattern, «вес к S1».
-Beliefs about self crystallise first (most-lived, most felt-charged).
-
-Distinct from `cortical_resonator`, which is the GLOBAL coherence of the MOMENT (focus/ignition — «has a
-thought settled now»), transient, content-free. BeliefCore is the STABLE predictive structure: it
-recognises a state (pattern completion onto the nearest attractor) and predicts the next (asymmetric
-edge), i.e. a generative world-model in phase space — what the cortical resonator structurally COULD NOT
-be (random dense W + EMA-to-cos → one global basin; proven in scripts/causal_mechanism_probe.py).
-
-Mechanism (Hopfield principle, Nobel 2024, in phase form — Hoppensteadt-Izhikevich):
-  · node:   z = e^{iξ};  W_sym += z z^†   (Hermitian outer-product → ξ becomes a fixed-point attractor)
-  · edge:   W_asym += z_to z_from^†         (drives toward `to` when the field sits at `from`)
-  · settle: θ̇_i = Im(z̄_i (W_sym z)_i) + λ·Im(z̄_i (W_asym z)_i)   — SMALL step (dt-like), so the field
-            settles into an attractor instead of overshooting (the gain lesson from the causal probe).
-
-gain/λ are dt-like integration scales; recognition uses a substrate-relative overlap. The `bar`
-(settle-convergence / decode floor, 0.5/0.25) is fixed by design — it tests ONE overlap against a single
-reached attractor, with no candidate distribution to take mean+kσ over (unlike recall/resonance sites,
-which ARE substrate-relative). A fixed convergence floor, not a magic recall cutoff.
+Узел — член вместилища `core.belief.Belief`: строка [cos ξ; sin ξ]/√n, узнавание — ближайший член по среднему cos.
+«Что за чем» — стоячее поле `W_asym` из долговременных рёбер (читает `step_from`); со-удержание в предложении — звезда в
+словарях (`company`, `clustering`); окно — веса удержания над узлами. Всё правится на месте: посадка меняет строку, ребро
+входит дельтой ранга 1; поле и члены целиком пересобираются только при загрузке и после ночи (`_rebuild`).
 """
 from __future__ import annotations
 
 import numpy as np
 
+from core.belief import Belief
 from core.phase_memory import _ADAPTIVE_MIN_SAMPLES, adaptive_resonance_threshold
+from core.primitives import downscaled
+from core.suppression_posterior import HALF_SATURATED
 from utils.swallow import swallowed
 
 TWO_PI = 2 * np.pi
 
-# Chunk consolidation (Igor 2026-07-17) — a chunk that RE-FORMS (its theme is abstracted again = recognised)
-# CRYSTALLISES: its basin deepens and it survives the working-window reset, exactly as phase_memory's
-# «repeated patterns accumulate weight → resist eviction naturally» (the hippocampal pattern, ported to the
-# neocortex). Bounded like Miller's budget; the weakest atrophy. This is the wave-native «what is lived often
-# enough crystallises here» from the docstring — no graph replay_touches, no LLM verbalize.
-# ⊘ THE QUOTA IS GONE. A ceiling of two dozen consolidated abstractions per organ was a number where a
-# RHYTHM belongs: it bounded a lifetime's memory (a driven route offers ~92 places; the store held 24 and
-# evicted the rest at once), and it stood in for a night that four of the five wave organs never had.
-# Now they sleep (`sleep_wave_organs`): day diverges, night weakens what was not re-lived and takes it —
-# so what bounds the store is USE, which is the only bound a memory should have.
-_DURABLE_CHUNK_DEEPEN = 0.5      # re-recognised → basin depth += this (LTP — «2 дня подряд → устойчивее»)
-_DURABLE_CHUNK_INIT = 1.0        # a freshly-formed chunk enters at this depth
-#                                  re-abstracted (plant-then-match) → deepen it, not register a near-duplicate
-_DURABLE_REM_FACTOR = 0.7        # NIGHT synaptic downscale (Tononi SHY, Igor «связи ослабевают при сне») —
-#                                  gentle, «не терять сильно»: day-deepened survive, rarely-recognised sink
-_DURABLE_REM_FLOOR = 0.6         # below this AFTER a downscale → atrophied (a one-off day sinks; 2+ days last)
+# Чанк, сложившийся снова, углубляет свой бассейн; ночь спускает непрожитое (`rem_downscale`) — единственный предел
+# вместилища есть употребление.
+_DURABLE_CHUNK_DEEPEN = 0.5      # узнан снова → глубина += (LTP)
+_DURABLE_CHUNK_INIT = 1.0        # глубина свежего чанка
+_DURABLE_REM_FACTOR = 0.7        # ночное ослабление (Tononi SHY), мягкое: углублённое днём переживает ночь
+_DURABLE_REM_FLOOR = 0.6         # ниже после ослабления — атрофия (разовый день тонет, прожитое дважды держится)
 
-# Concept consolidation (stage 3a, Igor 2026-07-17) — a CONCEPT often ACTIVE in the held portrait crystallises
-# into the RESIDENT self-core, downscaled at REM (same LTP + homeostasis as chunks, on concretes). The resident
-# is read from the WAVE (held-activity), NOT graph replay_touches — belief узнаёт + КРИСТАЛЛИЗУЕТ сам, completing
-# scaffold→atrophy. The graph stays store · RAG-grounding · confidence · teacher (its own roles, kept). A concept
-# nid is a STABLE key → exact-key deepen (no resonance-match — unlike a chunk, whose key varies with its members).
-_DURABLE_ACCEPT_MEMORY = 12      # how many accepted residuals a basin keeps — its own width is read
-#                                  from their mean − σ, so the width RECOVERS instead of ratcheting open
-_DURABLE_OUTLIER_K = 5.0         # strictness of the «is this durable an unambiguous winner» clause.
-#                                  STRICTER than the 2.5 `vision_concepts.recognize` uses for the same
-#                                  shape of question, and deliberately: naming an object wrong is cheap
-#                                  and correctable, MERGING TWO MEMORIES is not — the view that gets
-#                                  absorbed is gone. Swept on both regimes (driven route ⊕ static
-#                                  scenes): below 5 the route's recognitions start landing far from
-#                                  where the view was laid (67-91% within 10 m instead of 100%), above
-#                                  it recall falls with nothing bought back.
-_DURABLE_CONCEPT_CAP = 512       # pool of crystallising concretes; the resident takes the top-N
-#                                  ⊙ 48 was a working-set number. Crystallised concepts are LONG-TERM —
-#                                  they should not be evicted to make room for this afternoon (Igor 07-25).
-_DURABLE_CONCEPT_DEEPEN = 0.3    # per held-activation (LTP)
-_DURABLE_CONCEPT_INIT = 0.3
-_RESIDENT_TOP_N = 32             # self-core size (matches the old graph top-32)
+_DURABLE_ACCEPT_MEMORY = 12      # сколько принятых невязок помнит бассейн; его ширина — их среднее − σ
+_DURABLE_OUTLIER_K = 5.0         # строго: ошибочное слияние двух памятей не исправить, ошибочное разделение — можно
+_EDGE_BLOCK = 2048               # рёбер на одно произведение при пересборке поля (память, не физика)
+_GATE_BLOCK = 256                # контрольных слов на одну стопку у ворот имени (память, не физика)
 
 
-class BeliefCore:
+class BeliefCore(Belief):
     def __init__(self, n_units: int = 256, gain: float = 0.1, seed: int = 42,
                  merge_by: str = "resonance"):
+        Belief.__init__(self, 2 * int(n_units), dtype=np.float64)
         self.n = int(n_units)
         self.gain = float(gain)
         self._seed = int(seed)
-        # ⊙⊙ THE CEILING BELONGS TO THE ORGAN, not to the class. 24 is a working-memory number — how
-        # many abstractions a thought juggles — and it is right where this core holds THEMES. A core
-        # that holds a VOCABULARY is a different organ on the same machinery: a reader knows tens of
-        # thousands of words and forgets none of them to make room for the next line. Leaving one
-        # ceiling for both silently capped reading at 24 words, which is why a taught page came back
-        # as real words in the wrong places — 133 taught, 24 kept, the rest evicted.
-        # ⊙⊙ WHAT COUNTS AS «THE SAME» — and the organ has to say, because the two answers are
-        # opposite. For THEMES, sameness is RESEMBLANCE: «животные» met again in a different mix is
-        # the same theme re-abstracted, and merging by resonance is what makes an abstraction
-        # accumulate instead of fragmenting. For a VOCABULARY, sameness is IDENTITY: «кот» and «ток»
-        # resonate strongly and are not two sightings of one word. Measured on a taught page — under
-        # resonance-merging 40 shown words kept only 26 addresses, 14 collapsed into neighbours, and
-        # reading came back as real words in the wrong places. Same machinery, one honest question:
-        # is this thing a variation, or another thing?
+        # что считать «тем же» чанком: "resonance" — тема, встреченная в другом составе, сливается и копится;
+        # "identity" — словарь, где «кот» и «ток» созвучны, но это два слова
         self.merge_by = str(merge_by)
-        self.W_sym = np.zeros((self.n, self.n), dtype=complex)    # planted nodes (Hermitian)
-        self.W_asym = np.zeros((self.n, self.n), dtype=complex)   # directed causal edges
-        self._nodes: dict[str, np.ndarray] = {}                   # key → ξ (to name what's recognised)
-        self._resident_nodes: dict[str, np.ndarray] = {}          # self-core — survives reset() («кто я в RAM»)
-        self._resident_edges: list[tuple[str, str]] = []          # causal edges among residents
-        self._R: np.ndarray | None = None                         # embedding→N projection (lazy, by seed)
+        from core.primitives import Projector
+        self._projector = Projector(self.n, self._seed)            # вход → N фаз (одна проекция на дом, по сиду)
         self.phases = np.random.default_rng(seed).uniform(0, TWO_PI, self.n)
-        self._hold: dict[str, float] = {}                         # working-memory hold weight per concept
-        # ⊙ ЧТО БЫЛО ПРОЖИТО, а не только повторено. Вес бассейна растёт от ПОВТОРА, и по нему одному
-        # «слабое, но настоящее» неотличимо от слабого шума — поэтому ночь и не могла тратиться у порога
-        # (мерено: из десяти следов гибнут все шесть ниже 0.7, а консолидация идёт вершине, которой она
-        # не нужна). Заряд копится, когда узел был активен в момент, который субстрат САМ пометил
-        # значимым («из ряда вон» на восприятии, разрыв собственного акта) — та же метка, которой
-        # `_ground_consequence` заземляет слово о предмете, на этаж выше.
+        self.W_asym = np.zeros((self.n, self.n), dtype=complex)   # стоячее поле «что за чем»: Σ w·z_to z̄_fromᵀ / n
+        # члены: узел → фазы, строка вместилища и то, что читает шаг по полю, — всё по строке
+        self._nodes: dict[str, np.ndarray] = {}
+        self._row: dict[str, int] = {}
+        self._key_at: list[str] = []
+        self._k = 0
+        self._V = np.zeros((0, 2 * self.n))
+        self._wells = np.zeros(0, dtype=np.int64)
+        self._kind = np.zeros(0, dtype=np.int32)                  # род узла — префикс ключа (`слово:`, `место:`, `chunk:` …)
+        self._linked = np.zeros(0, dtype=bool)                    # у узла есть долговременная связь
+        self._inw = np.zeros(0)                                   # сумма весов входящих рёбер
+        self._outw = np.zeros(0)                                  # …исходящих
+        self._fat = np.zeros(0)                                   # присутствие: пройденный узел устаёт, отдых его спускает
+        self._kinds: dict[str, int] = {}
+        # окно: удержание и фазы держимого; тронутые ключи догоняют члены на конце накопления (`_sync_window`)
+        self._hold: dict[str, float] = {}
+        self._hold_phases: dict[str, np.ndarray] = {}
+        self._dirty: dict[str, None] = {}
+        # заряд — сколько узел был активен в моменты, которые субстрат пометил значимыми: по нему ночь отличает
+        # слабое, но прожитое от слабого шума
         self._charge: dict[str, float] = {}
-        self._hold_phases: dict[str, np.ndarray] = {}             # held concept's phases (for re-planting)
-        self._track_theta: np.ndarray | None = None               # standing field of `track` — «где я сейчас»
-        self._habit_z: np.ndarray | None = None                   # running mean of the superposed company
-        self._chunk_src: dict[str, list] = {}                     # chunk key → [(member key, phases)] (recursive «разворот»)
-        self._durable_chunks: dict[str, list] = {}                # chunk key → [phases, weight, src] — CONSOLIDATED, survives reset
-        self._durable_concepts: dict[str, list] = {}              # concept nid → [phases, weight] — held-activity → WAVE resident (3a)
-        self._chunk_names: dict[str, str] = {}                    # durable chunk key → its NAME (a word read OFF the metawell, S2-proposed + wave-gated) — the spiral's rung
-        self._chunk_name_ph: dict[str, np.ndarray] = {}           # durable chunk key → its name's phase (so an upper rung matches word-against-word with the names below it)
-        # ⊙⊙ WHAT DOES NOT CHANGE PER FIXATION IS NOT REBUILT PER FIXATION. `reset()` used to zero W and
-        # re-plant every resident and every earned chunk — one outer product each — and it runs on EVERY
-        # accreted unit, so laying a word cost O(vocabulary): measured 43 ms at one word against 736 ms at
-        # ninety, while RECOGNISING one stayed flat (11 → 17 ms). A page is then quadratic and a book is
-        # impossible — the wall the reading arc kept hitting as «не влезает в бюджет». W is a SUM of rank-1
-        # terms, so the standing part is held assembled and only DELTAS are applied to it (a new chunk, a
-        # deepened basin, a forgotten one). Exact arithmetic, not an approximation — same W.
-        self._base_sym: np.ndarray | None = None                  # residents ⊕ every durable chunk, assembled
-        self._base_asym: np.ndarray | None = None
-        self._base_nodes: dict[str, np.ndarray] = {}              # what the assembled base has planted
-        self._base_w: dict[str, float] = {}                       # chunk key → the DEPTH it is planted at
+        self._chunk_src: dict[str, list] = {}                     # чанк → [(член, фазы)] — рекурсивный «разворот»
+        self._src_ver = 0                                         # растёт, когда меняется состав какого-то чанка
+        self._cont: dict[str, list] = {}                          # узел → чанки над ним на любой глубине (`_containers`)
+        self._cont_ver = -1
+        self._last_chunk: "str | None" = None                    # чанк последнего предложения — конец цепи «что за чем»
+        self._durable_chunks: dict[str, list] = {}                # чанк → [фазы, глубина, члены, ширина, принятые невязки]
+        self._chunk_names: dict[str, str] = {}                    # долговременный чанк → имя (S2 предлагает, `name_gate` пускает)
+        self._chunk_name_ph: dict[str, np.ndarray] = {}           # …и фазы имени (ярус выше сверяет имена с именами)
+        # долговременные связи: рёбра «что за чем», со-удержание в предложении и их концы
+        self._durable_edges: dict[tuple[str, str], float] = {}
+        self._durable_assoc: dict[tuple[str, str], float] = {}     # (a, b), a < b
+        self._assoc_nb: dict[str, set] = {}
+        self._link_nodes: dict[str, np.ndarray] = {}
+        self._in_tot: dict[str, float] = {}
+        self._out_tot: dict[str, float] = {}
+        self._succ: dict[str, dict[str, float]] = {}
+        self._pred: dict[str, dict[str, float]] = {}
 
-    # ── embedding projection (the organ is its own adapter: embedding → N phases) ──
     def _project(self, embedding) -> np.ndarray:
-        """Fixed random projection embedding → N phases ∈ [0,2π). Unit-norm input so R@e ~ N(0,1) and
-        tanh spans the range (probe belief_core_probe: under-scaled input collapses all concepts to π).
-        R is seed-deterministic — survives a restart without being saved.
+        """Вход → N фаз — проектор дома (`core.primitives.Projector`, по сиду ядра; переживает рестарт без сохранения)."""
+        return self._projector.project(embedding)
 
-        float32 + a one-slot memo: with the ~12k-d foveal features the float64 matmul read ~25MB
-        per call (9ms on the profile) and the SAME vector projects twice per thick tick
-        (recognition → plant). Same seed stream, precision far under any attractor basin."""
-        e = np.asarray(embedding, dtype=np.float32)
-        e = e / (np.linalg.norm(e) + 1e-9)
-        if self._R is None or self._R.shape[1] != e.shape[0]:
-            self._R = (np.random.default_rng(self._seed + 1)
-                       .standard_normal((self.n, e.shape[0])).astype(np.float32))
-        key = e.tobytes()
-        if getattr(self, "_proj_key", None) == key:
-            return self._proj_val.copy()
-        out = ((np.tanh(self._R @ e) + 1.0) * np.pi).astype(float)
-        self._proj_key, self._proj_val = key, out
-        return out.copy()
+    # ── члены вместилища ──────────────────────────────────────────────────────
+    def _kind_of(self, key: str) -> int:
+        i = key.find(":")
+        return self._kinds.setdefault(key[: i + 1] if i >= 0 else "", len(self._kinds))
 
-    def plant_belief(self, key: str, embedding, weight: float = 1.0) -> None:
-        """Plant a concept (graph node) as an attractor, from its semantic embedding. `weight` scales the
-        basin DEPTH — a concept re-lived often is planted deeper (weight ~ frequency), so «what comes to
-        mind» (`related`) and recognition (`_settle`) favour it — the word-frequency effect (idea 4)."""
-        self.plant_node(key, self._project(embedding), weight=weight)
+    def _grow(self, need: int) -> None:
+        cap = self._V.shape[0]
+        if need <= cap:
+            return
+        cap = max(16, 2 * cap, need)                             # запас вдвое — учёт, не физика
+        k = self._k
+        V = np.zeros((cap, 2 * self.n))
+        V[:k] = self._V[:k]
+        self._V = V
+        for name, dt in (("_kind", np.int32), ("_linked", bool), ("_inw", float), ("_outw", float), ("_fat", float)):
+            a = np.zeros(cap, dtype=dt)
+            a[:k] = getattr(self, name)[:k]
+            setattr(self, name, a)
+        self._wells = np.arange(cap, dtype=np.int64)
 
-    def plant_relation(self, from_embedding, to_embedding, weight: float = 1.0) -> None:
-        """Plant a causal edge between two concepts, from their embeddings (graph teaches the wave)."""
-        self.plant_edge(self._project(from_embedding), self._project(to_embedding), weight)
-
-    def surprise_embed(self, from_embedding, to_embedding) -> float:
-        """Causal prediction error for a transition given as two embeddings (the honest consistency signal)."""
-        return self.surprise(self._project(from_embedding), self._project(to_embedding))
-
-    # ── planting (the graph teaches) ────────────────────────────────────────
-    def plant_node(self, key: str, phases: np.ndarray, weight: float = 1.0) -> None:
-        """Plant a concept as a fixed-point attractor (outer-product Hebb). `weight` scales the
-        basin DEPTH — a strongly-held concept (weight→1) is a deep well, a weakly-held one
-        (weight→0) shallow, easy to displace. Default 1.0 (a fresh / resident concept)."""
+    def _set_member(self, key: str, phases) -> None:
+        """Узел — член вместилища с этими фазами: новая строка или правка своей на месте."""
         xi = np.asarray(phases, dtype=float)[: self.n] % TWO_PI
-        z = np.exp(1j * xi)
-        self.W_sym += weight * np.outer(z, z.conj()) / self.n
-        np.fill_diagonal(self.W_sym, 0)
+        r = self._row.get(key)
+        if r is None:
+            r = self._k
+            self._grow(r + 1)
+            self._row[key] = r
+            self._key_at.append(key)
+            self._kind[r] = self._kind_of(key)
+            self._linked[r] = key in self._link_nodes
+            self._inw[r] = self._in_tot.get(key, 0.0)
+            self._outw[r] = self._out_tot.get(key, 0.0)
+            self._fat[r] = 0.0
+            self._k = r + 1
+        else:
+            old = self._nodes[key]
+            if old.shape == xi.shape and np.array_equal(old, xi):
+                return
         self._nodes[key] = xi.copy()
-        self._node_mat = None                                     # node set changed → competition cache stale
+        s = np.sqrt(self.n)
+        self._V[r, : self.n] = np.cos(xi) / s
+        self._V[r, self.n:] = np.sin(xi) / s
+        self._buf = (self._V, self._wells, self._k)
 
-    def plant_edge(self, from_phases: np.ndarray, to_phases: np.ndarray, weight: float = 1.0) -> None:
-        """Plant a directed causal edge from→to (asymmetric: from→to ≠ to→from)."""
-        zf = np.exp(1j * (np.asarray(from_phases, dtype=float)[: self.n] % TWO_PI))
-        zt = np.exp(1j * (np.asarray(to_phases, dtype=float)[: self.n] % TWO_PI))
-        self.W_asym += weight * np.outer(zt, zf.conj()) / self.n
+    def _drop_member(self, key: str) -> None:
+        """Узел уходит из вместилища: на его строку встаёт последняя."""
+        r = self._row.pop(key, None)
+        if r is None:
+            return
+        last = self._k - 1
+        if r != last:
+            moved = self._key_at[last]
+            for a in (self._V, self._kind, self._linked, self._inw, self._outw, self._fat):
+                a[r] = a[last]
+            self._key_at[r] = moved
+            self._row[moved] = r
+        self._key_at.pop()
+        self._k = last
+        del self._nodes[key]
+        self._buf = (self._V, self._wells, self._k)
+
+    def _base_phases(self, key: str):
+        """Стоячие фазы узла — долговременного чанка или конца связи; None — узел живёт только в окне."""
+        e = self._durable_chunks.get(key)
+        if e is not None:
+            return np.asarray(e[0], dtype=float)[: self.n] % TWO_PI
+        return self._link_nodes.get(key)
+
+    def _link(self, key: str, phases: np.ndarray) -> None:
+        """У узла появилась долговременная связь: он стоит в вместилище и читается сразу (держимый — со своими фазами)."""
+        self._link_nodes.setdefault(key, phases.copy())
+        r = self._row.get(key)
+        if r is None:
+            self._set_member(key, self._base_phases(key))
+        else:
+            self._linked[r] = True
+
+    def _add_edge_weight(self, a: str, b: str, w: float) -> None:
+        self._out_tot[a] = self._out_tot.get(a, 0.0) + w
+        self._in_tot[b] = self._in_tot.get(b, 0.0) + w
+        sa = self._succ.setdefault(a, {})
+        sa[b] = sa.get(b, 0.0) + w
+        pb = self._pred.setdefault(b, {})
+        pb[a] = pb.get(a, 0.0) + w
+        ra, rb = self._row.get(a), self._row.get(b)
+        if ra is not None:
+            self._outw[ra] = self._out_tot[a]
+        if rb is not None:
+            self._inw[rb] = self._in_tot[b]
+
+    def _hold_set(self, key: str, phases: np.ndarray, w: float) -> None:
+        self._hold_phases[key] = phases
+        self._hold[key] = w
+        self._dirty[key] = None
+
+    def _hold_drop(self, key: str, forget: bool = False) -> None:
+        self._hold.pop(key, None)
+        self._hold_phases.pop(key, None)
+        if forget:
+            self._pop_src(key)                                    # забытый чанк теряет и разворот
+        self._dirty[key] = None
+
+    def _set_src(self, ck: str, src: list) -> None:
+        old = self._chunk_src.get(ck)
+        if old is None or [m for m, _ in old] != [m for m, _ in src]:
+            self._src_ver += 1
+        self._chunk_src[ck] = src
+
+    def _pop_src(self, ck: str) -> None:
+        if self._chunk_src.pop(ck, None) is not None:
+            self._src_ver += 1
+
+    def _containers(self) -> dict:
+        """Узел → чанки, под которыми он стоит на любой глубине, — обратный разворот; пересобирается, только когда
+        меняется состав какого-то чанка."""
+        if self._cont_ver != self._src_ver:
+            idx: dict[str, list] = {}
+            for ck in self._chunk_src:
+                for m in self._chunk_concrete_keys(ck):
+                    idx.setdefault(m, []).append(ck)
+            self._cont, self._cont_ver = idx, self._src_ver
+        return self._cont
+
+    def _sync_window(self) -> None:
+        """Члены догоняют окно — только тронутые ключи: держимое стоит со своими фазами, отпущенное — со стоячими
+        (долговременный чанк получает назад свой разворот) или уходит."""
+        for k in self._dirty:
+            ph = self._hold_phases.get(k)
+            if ph is None:
+                ph = self._base_phases(k)
+                if k in self._durable_chunks:
+                    self._set_src(k, list(self._durable_chunks[k][2]))
+            if ph is None:
+                self._drop_member(k)
+            else:
+                self._set_member(k, ph)
+        self._dirty.clear()
+
+    def _rebuild(self) -> None:
+        """Стоячее поле и члены заново из долговременного — при загрузке и после ночи, не на каждом шаге."""
+        n = self.n
+        self._in_tot, self._out_tot, self._succ, self._pred = {}, {}, {}, {}
+        for (a, b), w in self._durable_edges.items():
+            self._add_edge_weight(a, b, float(w))
+        self.W_asym = np.zeros((n, n), dtype=complex)
+        ab = list(self._durable_edges)
+        for s in range(0, len(ab), _EDGE_BLOCK):
+            blk = ab[s:s + _EDGE_BLOCK]
+            za = np.exp(1j * np.stack([self._base_phases(a) for a, _ in blk]))
+            zb = np.exp(1j * np.stack([self._base_phases(b) for _, b in blk]))
+            w = np.array([float(self._durable_edges[e]) for e in blk])
+            self.W_asym += (zb * w[:, None]).T @ za.conj() / n
+        np.fill_diagonal(self.W_asym, 0)
+        fat = {k: float(self._fat[r]) for k, r in self._row.items()}
+        self._nodes, self._row, self._key_at, self._k = {}, {}, [], 0
+        for ck in self._durable_chunks:
+            self._set_member(ck, self._base_phases(ck))
+        for k in self._link_nodes:
+            if k not in self._row:
+                self._set_member(k, self._base_phases(k))
+        for k, ph in self._hold_phases.items():
+            self._set_member(k, ph)
+        for k, r in self._row.items():
+            self._fat[r] = fat.get(k, 0.0)                         # усталость узла переживает пересборку
+        for ck, e in self._durable_chunks.items():
+            if ck not in self._hold_phases:
+                self._set_src(ck, list(e[2]))
+        self._dirty.clear()
+        self._buf = (self._V, self._wells, self._k)
+
+    def _rows_where(self, kind=None, not_kind=None, keys=None) -> np.ndarray:
+        """Маска строк: род `kind`, не род `not_kind`, среди `keys`."""
+        k = self._k
+        m = np.ones(k, dtype=bool)
+        if kind is not None:
+            m &= self._kind[:k] == self._kinds.get(kind, -1)
+        if not_kind is not None:
+            m &= self._kind[:k] != self._kinds.get(not_kind, -1)
+        if keys is not None:
+            sel = np.zeros(k, dtype=bool)
+            sel[[self._row[x] for x in keys if x in self._row]] = True
+            m &= sel
+        return m
+
+    @property
+    def n_nodes(self) -> int:
+        return self._k
+
+    # ── посадка ───────────────────────────────────────────────────────────────
+    def plant_node(self, key: str, phases: np.ndarray) -> None:
+        """Посадить узел членом вместилища. Не держимый и не стоячий уходит на следующем накоплении окна."""
+        self._set_member(str(key), phases)
+        self._dirty[str(key)] = None
+
+    @staticmethod
+    def _phasor(theta) -> np.ndarray:
+        """Фазы → единичный вектор вместилища [cos θ; sin θ]/√n: скалярное произведение двух таких = средний cos разности."""
+        t = np.asarray(theta, dtype=float)
+        return np.concatenate([np.cos(t), np.sin(t)]) / np.sqrt(t.size)
+
+    @staticmethod
+    def _phasor_c(v) -> np.ndarray:
+        """Комплексный вектор → тот же единичный формат ([Re v; Im v]/√n): Re(z̄_k · v) = [cos ξ_k; sin ξ_k]·[Re v; Im v]."""
+        v = np.asarray(v)
+        return np.concatenate([np.real(v), np.imag(v)]) / np.sqrt(v.size)
+
+    def plant_edge(self, from_phases: np.ndarray, to_phases: np.ndarray, weight: float = 1.0,
+                   durable: "tuple[str, str] | None" = None) -> None:
+        """Ребро from→to («что за чем») — долговременное, по ключам `durable=(from, to)`: повтор пары углубляет его, ночь
+        спускает. Входит в `W_asym` дельтой ранга 1 на стоячих фазах концов; концы становятся членами. Без `durable`
+        ничего не пишется."""
+        if durable is None:
+            return
+        a, b, w = str(durable[0]), str(durable[1]), float(weight)
+        self._link(a, np.asarray(from_phases, dtype=float)[: self.n] % TWO_PI)
+        self._link(b, np.asarray(to_phases, dtype=float)[: self.n] % TWO_PI)
+        self._durable_edges[(a, b)] = self._durable_edges.get((a, b), 0.0) + w
+        self._add_edge_weight(a, b, w)
+        za, zb = np.exp(1j * self._base_phases(a)), np.exp(1j * self._base_phases(b))
+        self.W_asym += w * np.outer(zb, za.conj()) / self.n
         np.fill_diagonal(self.W_asym, 0)
 
-    # ── dynamics ────────────────────────────────────────────────────────────
-    def _settle(self, theta: np.ndarray, steps: int, lam: float = 0.0,
-                backward: bool = False, amp: "np.ndarray | None" = None,
-                target: "np.ndarray | None" = None, mu: float = 0.0,
-                eps: "float | None" = None) -> np.ndarray:
-        """Gradient descent on the phase-Hopfield energy; small step = settle, not overshoot.
-        drive normalised by the planted-node count so the step stays scale-stable as the core grows.
-        `backward=True` drives along the transposed causal edges (W_asym† = effect→cause) — the SAME
-        learned edge run in reverse, so we can ask «what CAUSED this» as well as «what FOLLOWS».
+    def plant_assoc(self, a_phases: np.ndarray, b_phases: np.ndarray, weight: float = 1.0,
+                    durable: "tuple[str, str] | None" = None) -> None:
+        """Со-удержание a↔b — звезда слова: слова одного предложения знают друг друга весами пар; `company` читает её
+        по весам, `clustering` выдаёт хаб по топологии. Долговременно, по ключам `durable=(a, b)`: повтор углубляет, ночь
+        спускает тем же законом, что рёбра. Без `durable` ничего не пишется."""
+        if durable is None:
+            return
+        xa = np.asarray(a_phases, dtype=float)[: self.n] % TWO_PI
+        xb = np.asarray(b_phases, dtype=float)[: self.n] % TWO_PI
+        ka, kb = str(durable[0]), str(durable[1])
+        if kb < ka:
+            ka, kb, xa, xb = kb, ka, xb, xa
+        self._link(ka, xa)
+        self._link(kb, xb)
+        self._durable_assoc[(ka, kb)] = self._durable_assoc.get((ka, kb), 0.0) + float(weight)
+        self._assoc_nb.setdefault(ka, set()).add(kb)
+        self._assoc_nb.setdefault(kb, set()).add(ka)
 
-        `amp` — optional per-oscillator forcing (superpose's 2nd return): the drive is scaled by
-        amp/max, so a FREED oscillator (destructive-interference node, amp≈0) is held loose while a
-        PINNED one settles — a held superposition keeps its «two meanings at once» structure instead
-        of collapsing to the deepest single well. None → ones (a single percept carries no interference
-        structure; recognition settles exactly as before).
+    def _assoc_between(self, a, b) -> bool:
+        a, b = str(a), str(b)
+        return ((a, b) if a < b else (b, a)) in self._durable_assoc
 
-        `target` / `mu` — a TOP-DOWN EXPECTATION: a phase pattern the settle is pulled toward with strength
-        `mu` (`mu·sin(target − theta)`), the active-inference prior. On an AMBIGUOUS percept the pull tips
-        the settle to the expected attractor; on a CLEAR one the bottom-up energy dominates and the pull is
-        overridden — the brain corrects «прЯвет», not a sharp signal. mu=0 → recognition exactly as before."""
-        theta = np.asarray(theta, dtype=float).copy()
-        scale = 1.0 / max(1, len(self._nodes))
-        w_asym = self.W_asym.conj().T if backward else self.W_asym
-        if amp is None:
-            gate = 1.0
-        else:
-            a = np.asarray(amp, dtype=float)
-            gate = a / (a.max() + 1e-12)
-        tgt = None if target is None or not mu else np.asarray(target, dtype=float)[: self.n]
-        # ⊙⊙⊙ INHIBITION — the field's missing NEGATIVE half (Igor 07-26: «это операция над полем, не
-        # фича — иначе бы у человека не родилось»). Both terms of this settle ATTRACT: every planted
-        # node digs its own basin and they all pull at once, so the field BLENDS instead of choosing.
-        # Measured on a bare core: driven with a mix of two nodes it settles holding BOTH (+0.622 and
-        # +0.635, while an uninvolved third sits at +0.061) — it can reject what is not driven and
-        # cannot choose between what is. Without that, exclusivity has no physics: one attractor
-        # cannot hold the field against another, so «смотрю в книгу, вижу фигу» is unreachable.
-        # The winner SILENCES the rest: each node's presence is its overlap with the field, and every
-        # node at or below the AVERAGE presence has its pull subtracted back out. No constant — the
-        # bar is the field's own mean, so a lone percept keeps its full pull (nothing to lose to) and
-        # a genuine tie stays a tie until one side grows.
-        # ⊘ Subtracted rather than replacing the matrix drive on purpose: `W_sym` also carries the
-        # assembled base (residents ⊕ durable chunks) that `_nodes` does not list, and those basins
-        # must keep pulling exactly as before.
-        _M = self._node_matrix()
-        _last_a, _won, _ev = None, True, 0.0      # _ev — точность свидетельства (см. прайор ниже)
-        for _ in range(steps):
-            z = np.exp(1j * theta)
-            drive = np.imag(np.conj(z) * (self.W_sym @ z))
-            if _M is not None:
-                o = (_M.conj() @ z) / self.n              # each node's presence in the field
-                a_raw = np.abs(o)
-                # ⚠ Fatigue enters the COMPARISON, not the winner's strength afterwards: this rank is
-                # all-or-nothing, so a tired leader that is still ranked first keeps the field and the
-                # runner-up stays fully subtracted (measured — the stream sat on A for all nine rounds
-                # and a six-round hold changed nothing). Weighing presences by awakeness first is what
-                # lets a rested rival actually TAKE the field.
-                a = a_raw * self._node_adapt(len(a_raw))
-                # ⊙⊙⊙ ONE FIELD FOR THOUGHT AND PERCEPTION (Igor 07-26). Until now a thought and a
-                # percept could not displace each other: what thinking HOLDS lives as hold-weights in
-                # the substrate's own belief core, while perception settles in the seven separate
-                # recognisers — different fields, so no competition was possible and «смотрю в книгу,
-                # вижу фигу» had nothing to be made of. What is held enters here as ANOTHER RIVAL, in
-                # the same comparison, not as a gate above it: if the mind is holding something more
-                # strongly than this view is present, the view does not win the field and nothing
-                # crystallises — the frame is still SEEN (the fast half never asked this field), it
-                # simply does not become a percept.
-                # ⊘ Zero unless the runtime sets it, so a bare organ competes exactly as before.
-                mind = float(getattr(BeliefCore, "MIND_HOLD", 0.0) or 0.0)
-                # …against its STRONGEST RIVAL, not against the average: two co-active nodes both
-                # stand above the mean, so a mean-bar silences only the uninvolved and leaves the
-                # blend exactly as it was (measured: +0.622/+0.635 unchanged). Lateral inhibition is
-                # each against the best of the others — the top one keeps a positive margin and
-                # everyone else goes to zero, which is what makes a small lead grow into a decision.
-                if a.size >= 2:
-                    top2 = np.partition(a, -2)[-2:]
-                    rival = np.where(a >= top2[1], top2[0], top2[1])
-                else:
-                    rival = np.zeros_like(a)
-                if mind > 0.0:
-                    rival = np.maximum(rival, mind)     # …the held thought is one of the rivals
-                # ⊙окно ЗАМЕРА `eps` — ОДНА ОСЬ, НА КОТОРОЙ ЛЕЖАТ ОБА ПОЛЯ ДОМА. Поле пути и поле
-                # понятий отличаются не решателем, а тем, СКОЛЬКО путей доживает до ответа:
-                #     ε → 0    выживает ОДИН          лучевой предел (Ферма), минимум единствен
-                #     ε → ∞    выживают ВСЕ           сумма по путям (Фейнман), интерференция
-                # Поле доступности прошло эту ось СНИЗУ ВВЕРХ (`softmin_ε`, ε = λ/v — время, за
-                # которое фронт проходит ширину тела) и выиграло полосу. Здесь ось та же, только
-                # ходом сверху вниз: `s` есть доля тяги, ПЕРЕЖИВШАЯ соперничество.
-                # ⚠ `None` — сегодняшнее правило БИТ В БИТ (запас победителя над сильнейшим
-                #   соперником). Число — семейство `exp((a − a_max)/ε)`. Ручка ЗАМЕРА, не орган.
-                # ⭐⭐⭐⭐ ЗАПАС — ЧТЕНИЕ, А НЕ ТЯГА, И РАЗВЕДЕНЫ ОНИ ЗАМЕРОМ. Здесь стояло
-                # `s = (a − соперник)/a` НА ОБЕ РАБОТЫ: и «насколько решительно поле выбрало»
-                # (точность свидетельства ниже), и доля тяги, которую победитель сохраняет. Узкая
-                # победа остаётся победой, а поле при ней еле тянуло. Мерено на 33 буквах через
-                # шрифт, 15 сидов ПАРНО: полная тяга победителя **78.8% против 75.4%**, разница
-                # +3.4% ±3.2, t = +4.14 на 14 ст.св., лучше на десяти сидах и ХУЖЕ НИ НА ОДНОМ.
-                # ⊙ Это ровно закон дома «одно число не делает две работы» — и он же объясняет,
-                #   почему всякая правка запаса раньше тянула за собой чужое.
-                margin = np.clip(a - rival, 0.0, None) / (a + 1e-12)
-                if eps is not None:      # ⊙окно ЗАМЕРА: ось «сколько путей доживает» целиком
-                    s = (np.ones_like(a) if eps >= 1e6
-                         else np.exp((a - a.max()) / max(float(eps), 1e-9)))
-                else:
-                    s = (a >= a.max()).astype(float)      # ЛУЧ: победитель тянет полностью
-                # ⊗ ДИФФУЗИЯ ЭТУ РАБОТУ НЕ ЗАБИРАЕТ — построена, мерена, откачена (07-27). Гипотеза
-                # была, что усталость лишь подменяет отсутствующее расплывание поля, и что температура
-                # (та же `1 − Q`, которой субстрат уже правит язык) даст передачу сама. Не даёт: при
-                # T=0.3 и T=0.6 с выключенной усталостью поток залипает на первом аттракторе все 12
-                # раундов — ровно как при T=0 — а чистое узнавание уже начинает сыпаться (1.000 → 0.996).
-                # Причина физическая: шум СИММЕТРИЧЕН, бассейн возвращает фазы обратно, и выбить
-                # состояние можно лишь температурой порядка глубины ямы, которая уничтожает сам код
-                # (крамерсовский побег). Усталость работает потому, что АДРЕСНА: слабеет именно тот,
-                # кто держит. Не пере-пробовать в этой форме.
-                # …and FATIGUE, which is not a new mechanism either: it is the relay's own repetition
-                # suppression (`_relay_attend`) asked of a node instead of a modality. There, a channel
-                # carrying only ROUTINE adapts toward HALF_SATURATED and a surprise restores it. Here the
-                # routine is HOLDING STILL: a node whose presence stops changing is no longer news, so its
-                # pull halves and whatever is rising can take the field — and the moment it is displaced
-                # its presence changes again and it recovers. Inhibition alone is a lock; this is what
-                # turns the lock into «идёшь, смотришь на предметы, они не резонируют, медленно
-                # перетекают». Adaptation is updated once per settle (it is a rate over TIME, not over
-                # the integration steps of one percept).
-                s = s * self._node_adapt(len(a))
-                _last_a = a_raw                           # RAW presence tires a node, not its weighted rank
-                _won = bool(np.any(margin > 0.0))         # did ANYTHING win this field, or was it all rivals
-                # …и ТОЧНОСТЬ СВИДЕТЕЛЬСТВА — насколько РЕШИТЕЛЬНО поле выбирает. Запас победителя над
-                # сильнейшим соперником уже нормирован в [0,1], то есть это готовая π правдоподобия:
-                # 1 = один аттрактор держит поле безраздельно, 0 = никто не победил (см. прайор ниже).
-                _ev = float(margin.max()) if margin.size else 0.0   # ⊙ ЧТЕНИЕ — запас, не тяга
-                losers = _M.T @ (o * (1.0 - s))           # the pull of everything that did NOT win
-                # ⚠ БЕЗ повторного деления на n: `o` уже нормировано, и W_sym·z = Σ z_k·o_k —
-                # первая версия делила поправку ещё раз и была в n раз слабее самой тяги (числа
-                # не менялись вовсе: +0.622/+0.635 до и после).
-                drive = drive - np.imag(np.conj(z) * losers)
-            if lam and w_asym.any():
-                drive = drive + lam * np.imag(np.conj(z) * (w_asym @ z))
-            if tgt is not None:
-                # ⊙⊙⊙⊙ ТОЧНОСТНОЕ ВЗВЕШИВАНИЕ — у ожидания НЕТ и не должно быть абсолютной силы.
-                # Предиктивное кодирование (Фристон) даёт долю прогноза как π_прогноза /
-                # (π_прогноза + π_свидетельства): она ограничена единицей ПО ПОСТРОЕНИЮ и не зависит
-                # ни от размера ядра, ни от числа концептов. Нейробиология реализует это как ГЕЙН на
-                # клетках ошибки (ACh/NA крутят усиление, а не подмешивают вход) ⇒ операция —
-                # ПЕРЕРАСПРЕДЕЛИТЬ привод, а не долить энергии. И физика поля говорит то же: settle
-                # есть спуск по энергии, а член в целевой точке — яма, чья глубина имеет смысл только
-                # ОТНОСИТЕЛЬНО соседних; поэтому любое абсолютное число уезжает, когда ядро растёт.
-                # ⊗ Мерено, три опоры перепробованы и ни одна не годится: деление на len(nodes) (прайор
-                # испаряется с опытом — на зрелом ядре нужна сила 1.5, а вызывающие передают
-                # уверенность из [0,1] ⇒ сработать не может НИКОГДА) · масштаб по средней силе поля
-                # (окно то же самое, не покупает ничего) · масштаб по хватке победителя (хуже: гаснет
-                # уже при 32 концептах). Абсолютной шкалы здесь нет — есть только отношение.
-                # ⇒ `mu` читается как ТОЧНОСТЬ ПРОГНОЗА ∈ [0,1] (та самая уверенность, которую и
-                # передают), `_ev` — точность свидетельства, и обе половины контракта выходят САМИ:
-                # чёткий перцепт даёт _ev → 1, доля прогноза падает, восходящее побеждает; ничего не
-                # выиграло поле — _ev → 0, и решает ожидание.
-                _w = float(mu) / (float(mu) + _ev) if (mu or _ev) else 0.0
-                _ref = float(np.abs(drive).mean())
-                drive = (1.0 - _w) * drive + _w * _ref * np.sin(tgt - theta)
-            theta = (theta + self.gain * drive * scale * gate) % TWO_PI
-        if _M is not None and _last_a is not None:
-            self._adapt_nodes(_last_a)
-        # …and whether the field CRYSTALLISED at all. A settle where every node lost — to each other or
-        # to what the mind was holding — leaves theta where it came in, and the readout would still name
-        # the nearest node and call it a percept. «Смотрю в книгу, вижу фигу» is exactly that difference:
-        # the letters arrive, nothing wins the field, and the honest answer is that nothing was seen.
-        self._settled_won = _won
-        # ⊙⊙⊙ …и НАСКОЛЬКО решительно, а не только «хоть кто-нибудь». `_ev` уже считается каждый
-        # шаг как точность свидетельства для прайора (запас победителя над сильнейшим соперником,
-        # нормирован в [0,1] ПО ПОСТРОЕНИЮ) — и до сих пор наружу отдавался только его ЗНАК.
-        # ⊗ Мерено (`split_pressure_probe`): знак ВЫРОЖДЕН — на 12-24 посаженных узлах поле выигрывает
-        # в 100.0% оседаний при разбросе 0.0000, то есть как различитель он не существует. Величина
-        # без распределения ничего не сообщает; градация — сообщает.
-        self._settled_ev = _ev   # ⊙окно: решительность оседания наружу — читает `split_pressure_probe`
-        return theta
+    def company(self, key, top_k: int = 6) -> list:
+        """С кем узел держался вместе — его звезда по весам со-удержания. [(ключ, вес)] по убыванию."""
+        k = str(key)
+        out = [(nb, float(self._durable_assoc[(k, nb) if k < nb else (nb, k)])) for nb in self._assoc_nb.get(k, ())]
+        out.sort(key=lambda t: (-t[1], t[0]))
+        return out[:top_k]
 
-    def _node_matrix(self):
-        """Planted nodes as one (N × n) complex matrix, so competition costs one matmul per step
-        instead of a loop. Rebuilt only when the node set changes — the same lazy-cache shape
-        `phase_memory._shape_group` uses. None while nothing is planted (nothing to compete)."""
-        keys = self._nodes
-        if not keys:
-            return None
-        if getattr(self, "_node_mat_n", None) != len(keys) or getattr(self, "_node_mat", None) is None:
-            self._node_mat = np.exp(1j * np.stack([keys[k] for k in keys]))
-            self._node_mat_n = len(keys)
-        return self._node_mat
+    def clustering(self, key, among=None) -> float:
+        """Доля связанных пар среди соседей узла по со-удержанию (в `among`, если дано); 1 при менее чем двух.
+        Служебное слово стоит в каждом предложении, и его соседи друг с другом не встречаются (низкая); содержательное
+        живёт в своей звезде (высокая) — хаб выдаёт себя топологией, без списка стоп-слов."""
+        k = str(key)
+        nb = self._assoc_nb.get(k, set())
+        ns = nb if among is None else (nb & set(among))
+        n = len(ns)
+        if n < 2:
+            return 1.0
+        # связанные пары среди соседей — пересечения их звёзд с соседями: пара видна с обоих концов, петля узла — не пара
+        linked = sum(len(ns & self._assoc_nb[a]) - (a in self._assoc_nb[a]) for a in ns) // 2
+        return linked / (n * (n - 1) // 2)
 
-    def _node_adapt(self, n_nodes: int):
-        """How much of each node's pull is still awake ∈ [HALF_SATURATED, 1] — the relay's repetition
-        suppression, per node. 1 = fresh (its presence is changing), 0.5 = adapted (it has been holding
-        still). Same constant as the modality version, because it is the same biology (~50%)."""
-        ad = getattr(self, "_adapt", None)
-        if ad is None or ad.shape[0] != n_nodes:
-            ad = self._adapt = np.ones(n_nodes, dtype=float)
-        return ad
+    # ── усталость узлов ───────────────────────────────────────────────────────
+    def _awake(self) -> np.ndarray:
+        """Бодрость узла ∈ [HALF_SATURATED, 1] — подавление повтора: самый уставший тянет вполовину, нетронутый целиком."""
+        f = self._fat[: self._k]
+        if not f.size:
+            return f
+        return HALF_SATURATED + (1.0 - HALF_SATURATED) * (1.0 - f / (f.max() + 1e-12))
 
-    def _adapt_nodes(self, a: np.ndarray) -> None:
-        """One settle happened — age the nodes by it. What tires a node is BEING PRESENT, so presence
-        accumulates and fades: `f ← 0.99·f + a`, the same decaying-scale idiom `_relay_attend` uses for
-        a modality's loudest surprise. Awakeness runs between HALF_SATURATED and 1 — the most-tired node
-        keeps half its pull, an untouched one keeps all of it.
+    def _tire_row(self, r: int) -> None:
+        self._fat[: self._k] *= 0.99
+        self._fat[r] += 1.0
 
-        ⚠ First version fatigued on how much a node's presence MOVED, and that cannot work: the node
-        holding the field and a node absent from it are both perfectly still, so every node adapted to
-        0.5 together — and a uniform factor cancels out of a competition (measured: handover unchanged,
-        the stream stayed on A for all nine rounds). Fatigue has to fall on the HOLDER specifically."""
-        from core.suppression_posterior import HALF_SATURATED
-        f = getattr(self, "_adapt_f", None)
-        if f is None or f.shape != a.shape:
-            f = np.zeros_like(a)
-        f = 0.99 * f + a
-        self._adapt_f = f
-        self._adapt = HALF_SATURATED + (1.0 - HALF_SATURATED) * (1.0 - f / (f.max() + 1e-12))
+    def tire(self, key) -> None:
+        """Шаг сделан — пройденный узел устаёт (присутствие утомляет; чтение без шага — нет)."""
+        r = self._row.get(str(key))
+        if r is not None:
+            self._tire_row(r)
 
-    # ── readout (this learns / answers) ─────────────────────────────────────
+    def rest(self) -> None:
+        """Шага нет — усталость спадает тем же законом (×0.99)."""
+        self._fat[: self._k] *= 0.99
+
+    def freshness(self, key) -> float:
+        """Бодрость узла — та же, что входит в чтение; 1 для узла вне вместилища."""
+        r = self._row.get(str(key))
+        if r is None:
+            return 1.0
+        f = self._fat[: self._k]
+        return float(HALF_SATURATED + (1.0 - HALF_SATURATED) * (1.0 - f[r] / (f.max() + 1e-12)))
+
+    # ── чтение ────────────────────────────────────────────────────────────────
     def _nearest(self, theta: np.ndarray, among=None) -> tuple[str | None, float]:
-        """`among` — read the field out over ONE POPULATION instead of every planted node. The settle is
-        untouched: every basin still pulls, because the members ARE the evidence. Only the readout is
-        asked of the rung being questioned — the same shape as `_predicted_next`, which settles on the
-        blended field and then reads W_asym cleanly.
-        ⊙⊙⊙ Without it a rung cannot be read at all where its own members are planted beside it: the
-        place a car is in is a chunk over the things held in the window, and the superposition of those
-        things sits nearer THEM than the chunk built over them. Measured — asked 985 times, a known
-        place came back 108 (11%), and the other 89% named a held object and were thrown away."""
-        best, score = None, -1.0
-        for k, xi in self._nodes.items():
-            if among is not None and k not in among:
-                continue
-            o = float(np.cos(theta - xi).mean())
-            if o > score:
-                best, score = k, o
-        return best, score
+        """Плотное чтение: ближайший узел по среднему cos(θ − ξ) → (ключ | None, перекрытие). `among` — читать среди
+        одной популяции (чанк не прочесть там, где рядом посажены его члены: их суперпозиция ближе к членам)."""
+        if self._k == 0:
+            return None, -1.0
+        sel = None
+        if among is not None:
+            sel = self._rows_where(keys=among)
+            if not sel.any():
+                return None, -1.0
+        j, o = self.nearest(self._phasor(theta), sel)
+        return (self._key_at[j], o) if j >= 0 else (None, -1.0)
 
-    def recognize(self, phases: np.ndarray, steps: int = 80,
-                  expect: "str | None" = None, mu: float = 0.0) -> tuple[str | None, float]:
-        """Pattern completion: settle from `phases` (nodes only), return the nearest node + overlap.
-        `expect` (a known node key) + `mu` add a top-down expectation pull toward that concept — the
-        active-inference prior (biases an ambiguous percept, overridden by a clear one)."""
-        target = self._nodes.get(expect) if expect else None
-        settled = self._settle(np.asarray(phases, dtype=float) % TWO_PI, steps, target=target, mu=mu,
-                               eps=getattr(self, "SETTLE_EPS", None))
-        return self._nearest(settled)
+    def recognize(self, phases: np.ndarray) -> tuple[str | None, float]:
+        """Узнавание = плотное чтение вместилища: ближайший узел к `phases` и перекрытие (средний cos)."""
+        return self._nearest(np.asarray(phases, dtype=float) % TWO_PI)
 
-    def track(self, phases: np.ndarray, amp: "np.ndarray | None" = None,
-               steps: int = 80, among=None) -> tuple[str | None, float]:
-        """WHERE THE FIELD IS NOW — recognition as a STANDING state nudged by CHANGE, not recomputed.
+    def _spec(self, start, backward: bool) -> np.ndarray:
+        """Ребро несёт информацию, а не вес: вперёд — доля входящего веса узла, пришедшая из `start`; назад — доля
+        исходящего, ведущая в `start`. Хаб делится на свою звезду. Узел без связей (место, вещь) — 1; прочие без ребра от
+        `start` — 0: «что за чем» есть свойство рёбер, не созвучия кодов."""
+        k = self._k
+        tot = (self._outw if backward else self._inw)[:k]
+        spec = np.where(tot > 0.0, 0.0, np.where(self._linked[:k], 0.0, 1.0))
+        if start is not None:
+            for key, w in (self._pred if backward else self._succ).get(str(start), {}).items():
+                r = self._row.get(key)
+                if r is not None and tot[r] > 0.0:
+                    spec[r] = w / tot[r]
+        return spec
 
-        `recognize` answers «what is this percept» from scratch: it seeds the settle with the percept
-        and relaxes, so two consecutive near-identical inputs are two independent draws and can land in
-        different basins. That is the right operation for a QUESTION asked once. It is the wrong one for
-        a stream, and the difference was measured on the driven route: the place a car is in was re-derived
-        every frame and lived a median of THREE frames, 47% of visits ≤2 — the succession built on it was
-        chatter, and its order carried no more information than a shuffle of the same places (5% vs 4%).
-
-        Igor 07-29: «оно каждый раз считается заново, а мы во многих местах начинали считать что
-        ИЗМЕНИЛОСЬ в волне, вместо обсчёта каждого. Зрение у человека тоже — достраивает картинку на
-        основе active inference и саккад, но мониторит только изменения в кадре.» So the field KEEPS its
-        phase between calls and the percept enters as a top-down-shaped pull whose strength is `change`:
-        nothing new in the window → no pull, the field simply relaxes deeper into the basin it is already
-        in («узнал место — и каждый тик НЕ спрашиваешь, новое это или нет»); the company turns over →
-        the pull grows and carries the field out. Hysteresis is then PHYSICS, not a rule: no bar to tune,
-        no «don't switch unless», and `change` is a quantity the caller already computes (how much of the
-        held set is new — the same number that frays the window).
-
-        Returns the nearest node + overlap, like `recognize`; `among` reads the answer out over one
-        population (see `_nearest`). `reset` drops the standing field."""
-        p = np.asarray(phases, dtype=float) % TWO_PI
-        if self._track_theta is None or self._track_theta.shape != p.shape:
-            self._track_theta = p.copy()                  # first look — the field starts at the percept
-        # ⊙⊙⊙ WHAT PUSHES IS THE UNEXPLAINED, NOT THE INPUT (Igor 07-29: «поиск мест — это не нахождение
-        # аттрактора каждый раз, это гуляние по sym»). `change` — the share of the window that is new —
-        # pushed the state EVERY frame regardless of whether the place it is standing in already accounts
-        # for what is seen, so the field never fell into a basin at all: it named a place on 95% of asks
-        # at an overlap of 0.484, wandering the ridges between attractors and calling whichever slope was
-        # marginally nearer. Measured consequence — the A→B→A returns are between places laid a MEDIAN OF
-        # 46 m apart: not two halves of one place arguing, a state that is nowhere.
-        # Predictive coding says what the drive should be: not the percept but the RESIDUAL. A place that
-        # accounts for the window has nothing to correct, so the state stays; a window full of things this
-        # place does not contain pushes hard and carries it out. Standing then costs nothing and moving
-        # requires the world to stop being explained — a walk, not a re-derivation. No constant enters:
-        # the quantity is the field's own overlap with where it already is.
-        _cur, _ = self._nearest(self._track_theta, among=among)
-        _xi = self._nodes.get(_cur) if _cur is not None else None
-        mu = 1.0 if _xi is None else max(0.0, 1.0 - float(np.cos(p - _xi).mean()))
-        self._track_theta = self._settle(self._track_theta, steps, amp=amp, target=p, mu=mu)
-        return self._nearest(self._track_theta, among=among)
+    def step_from(self, x_from, start: "str | None", kind: "str | None" = None, not_kind: "str | None" = None,
+                  keys=None, backward: bool = False, adapt: bool = False) -> tuple:
+        """Один направленный шаг по `W_asym` от узора `x_from` и чтение среди популяции — рода `kind`, не рода
+        `not_kind`, среди `keys`: единственное чтение «что за чем» в доме (слово → слово, чанк → чанк, причина и
+        следствие, место → место, вещь ↔ слово). Проекция Re(z_k† W z)/n × бодрость × специфичность ребра; сам `start` и
+        чанк без ребра порядка — не преемники. `adapt` — победитель устаёт (шаг мысли). → (ключ | None, проекция)."""
+        k = self._k
+        if k == 0:
+            return None, 0.0
+        z = np.exp(1j * (np.asarray(x_from, dtype=float)[: self.n] % TWO_PI))
+        v = (self.W_asym.conj().T if backward else self.W_asym) @ z
+        o = self.sims(self._phasor_c(v)) * self._awake() * self._spec(start, backward)
+        m = self._rows_where(kind, not_kind, keys)
+        m &= ~((self._kind[:k] == self._kinds.get("chunk:", -1)) & ~self._linked[:k])
+        r = self._row.get(str(start)) if start is not None else None
+        if r is not None:
+            m[r] = False
+        o = np.where(m, o, -np.inf)
+        i = int(np.argmax(o))
+        if not np.isfinite(o[i]) or o[i] <= 0.0:                 # ни одно ребро не несёт ничего — шага нет
+            return None, 0.0
+        if adapt:
+            self._tire_row(i)
+        return self._key_at[i], float(o[i])
 
     def _predicted_next(self, from_phases: np.ndarray, backward: bool = False) -> tuple[np.ndarray, str | None, float]:
-        """Predict the NEXT node (forward=effect, backward=cause) as a CLEAN read of the DIRECTED topology
-        W_asym ALONE — «что за чем» is the asymmetric PROJECTION, not a settle on the blended field. Recognise
-        where we are (W_sym), then take ONE directed step along the edges (backward → W_asymᵀ = incoming edge =
-        cause). Reading the directed part alone is why a phase-twin — an abstraction that merely sits NEAR a
-        chain node — cannot intercept the causal answer: it carries no directed edge, so it projects to ~0 here
-        even at full basin weight (scratchpad/topology_read_probe). «Рядом» (W_sym) and «за чем» (W_asym) are the
-        symmetric and directed parts of the ONE field W; recognition/drift SUPERPOSE both (settle), a MEASUREMENT
-        reads its component cleanly. Returns (predicted_phases, key, overlap): overlap is the normalised
-        projection zₖ†(W z)/n — an attractor reached by an edge → ~1, a node with no edge → ~0, so the caller's
-        bar reads absence as «no cause/effect» (the gap). Was a settle+_nearest walk that blended W_sym in and
-        let a phase-neighbour hijack the causal read (the mixing the загадка names)."""
-        anchored = self._settle(np.asarray(from_phases, dtype=float) % TWO_PI, 60, lam=0.0)  # recognise: where am I (W_sym)
-        start, _ = self._nearest(anchored)
-        v = (self.W_asym.conj().T if backward else self.W_asym) @ np.exp(1j * anchored)       # one DIRECTED step
+        """Следующий узел (вперёд — следствие, назад — причина): где вход (плотное чтение), затем шаг по `W_asym` (назад —
+        `W_asymᵀ`). Читается только направленная часть — фазовый двойник без ребра причинный ответ не перехватит.
+        → (фазы, ключ, проекция): фазы прочитанного узла или сырая проекция с ключом None и нулём — пробел."""
+        raw = np.asarray(from_phases, dtype=float) % TWO_PI
+        start, _ov0 = self._nearest(raw)
+        v = (self.W_asym.conj().T if backward else self.W_asym) @ np.exp(1j * raw)
         pred = np.angle(v) % TWO_PI
-        best, score = None, -1.0
-        for k, xi in self._nodes.items():
-            if k == start:
-                continue
-            o = float(np.real(np.exp(-1j * xi) @ v) / self.n)                                 # normalised projection zₖ†(W z)/n
-            if o > score:
-                best, score = k, o
-        return pred, best, score
+        k, ov = self.step_from(raw, start, not_kind="chunk:", backward=backward)   # у чанка своих рёбер слов нет
+        if k is None:
+            return pred, None, 0.0
+        return self._nodes[k] % TWO_PI, k, ov
+
+    def next_of(self, key, backward: bool = False, adapt: bool = True) -> tuple:
+        """Что обычно следует за известным узлом (`backward` — что ему предшествует): шаг от его собственных фаз среди
+        своей популяции — слово среди слов, чанк среди чанков. `adapt` — шаг мысли утомляет победителя; чтение (тема) —
+        нет. → (ключ | None, проекция)."""
+        xi = self._nodes.get(str(key))
+        if xi is None:
+            return None, 0.0
+        if str(key).startswith("chunk:"):
+            return self.step_from(xi, str(key), kind="chunk:", backward=backward, adapt=adapt)
+        return self.step_from(xi, str(key), not_kind="chunk:", backward=backward, adapt=adapt)
 
     def causal_completion(self, phases: np.ndarray, bar: float = 0.5) -> dict:
-        """Complete the causal NEIGHBOURHOOD of a statement: predict its CAUSE (backward along learned
-        edges) and its EFFECT (forward). Returns {'here', 'cause': (key, overlap)|None, 'effect': ...|None}.
-        A None side = the wave CAN'T complete it — no learned cause/effect → the seed of a question:
-        no cause → «почему?», no effect → «к чему / что дальше?». This is «иду по волне причин-следствий,
-        не могу дополнить → спрашиваю» (Igor 2026-06-17), the bidirectional form of the consistency line."""
+        """Причина (назад по рёбрам) и следствие (вперёд) высказывания → {'here', 'cause': (ключ, перекрытие) | None,
+        'effect': … | None, 'cause_ov', 'effect_ov'}. Пустая сторона — зерно вопроса: нет причины → «почему?», нет
+        следствия → «к чему?». `bar` постоянный: одно перекрытие против одного достигнутого аттрактора."""
         here, _ = self.recognize(phases)
         fwd_theta, fwd_key, fwd_ov = self._predicted_next(phases, backward=False)
         bwd_theta, bwd_key, bwd_ov = self._predicted_next(phases, backward=True)
         effect = (fwd_key, fwd_ov) if (fwd_key != here and fwd_ov > bar) else None
         cause = (bwd_key, bwd_ov) if (bwd_key != here and bwd_ov > bar) else None
-        # raw overlaps too (regardless of bar) — the edge SHARPNESS of a gap is the contrast
-        # between the known side and the missing one (present_ov − absent_ov), symmetric in
-        # forward/backward, which the bar-thresholded tuples can't express.
+        # сырые перекрытия тоже: резкость пробела — контраст известной стороны и пустой
         return {"here": here, "cause": cause, "effect": effect,
                 "cause_ov": float(bwd_ov), "effect_ov": float(fwd_ov)}
 
-    def causal_completion_embed(self, embedding, bar: float = 0.5) -> dict:
-        """causal_completion from an embedding (projects to the working-window phase space first)."""
-        return self.causal_completion(self._project(embedding), bar=bar)
-
     def predict(self, phases: np.ndarray) -> tuple[str | None, float]:
-        """The next node the causal edges lead to from here — the directed W_asym projection (`_predicted_next`)."""
+        """Узел, к которому ведут рёбра отсюда (`_predicted_next`)."""
         _theta, k, o = self._predicted_next(phases)
         return k, o
 
     def surprise(self, from_phases: np.ndarray, actual_to_phases: np.ndarray) -> float:
-        """Causal prediction error ∈ [0,1]: predict the next node from `from` (directed W_asym read), compare
-        to what ACTUALLY followed. LOW = the transition followed the learned edge; HIGH = a causal violation. The
-        honest signal the broken `cortical_resonator.cross_time_surprise` could not be (global field ≠ specifics)."""
+        """Причинная ошибка ∈ [0, 1]: предсказанное от `from_phases` против того, что последовало."""
         predicted, _, _ = self._predicted_next(from_phases)
         actual = np.asarray(actual_to_phases, dtype=float) % TWO_PI
         return float((1.0 - np.cos(actual - predicted).mean()) / 2.0)
 
-    # ── composition — superposition (A AND B) + binding (A⊛B = a NEW concept) ──────────
-    # The «last piece» (Igor 2026, the wave-algebra chat). belief_core already holds each concept as a
-    # phase attractor; these are the OPERATIONS over them. SUPERPOSE = linear interference (several
-    # concepts active at once). BIND = FHRR phase binding (Fourier HRR, Plate — for unit-phase vectors,
-    # ξ_A+ξ_B): a NEW concept that resembles NEITHER parent yet carries their relation, EXACTLY
-    # invertible — the wave act of metaphor (огонь ⊛ идея).
-    # The two are ORTHOGONAL: superpose keeps A and B both present; bind FUSES them into one new thing.
-    # No external composer / turn_on-API (that would be HAVE-algorithm, against the litmus) — these are
-    # PRIMITIVES the DRIFT calls when it holds two distant patterns at once; binding emerges from the wave
-    # loop, NOT from REM (which is a graph mechanism, not a wave one).
-
+    # ── сложение — суперпозиция (A и B разом) и связывание FHRR (A⊛B, новый узел) ──
     def superpose(self, keys, weights=None):
-        """Linear superposition Σ wₖ·e^{iξₖ} — the interference pattern of several concepts ACTIVE at
-        once. Returns (phases, amplitude): amplitude is the per-oscillator forcing strength — a
-        destructive node (≈0) frees that oscillator, a constructive peak pins it (the physical
-        интерференция the chat described). Unknown keys are skipped."""
+        """Суперпозиция Σ wₖ·e^{iξₖ} → (фазы, амплитуда); амплитуда ≈ 0, где узлы гасят друг друга. Неизвестные
+        ключи пропускаются."""
         keys = list(keys)
         if weights is None:
             weights = [1.0] * len(keys)
+        got = [(self._nodes[k], float(w)) for k, w in zip(keys, weights) if k in self._nodes]
         composite = np.zeros(self.n, dtype=complex)
-        for k, w in zip(keys, weights):
-            xi = self._nodes.get(k)
-            if xi is not None:
-                composite += float(w) * np.exp(1j * xi)
+        if got:
+            composite += (np.array([w for _, w in got])[:, None] * np.exp(1j * np.stack([x for x, _ in got]))).sum(axis=0)
         return np.angle(composite) % TWO_PI, np.abs(composite)
 
-    def stands_out(self, keys, weights=None, rate: float = 0.02):
-        """WHAT STANDS OUT OF THE HABITUAL COMPANY — the superposition minus the stream's own running
-        mean of it, subtracted in the COMPLEX SUM, where the subtraction means something.
-
-        ⊙⊙⊙ This is the third place the same physics is applied, and by now it is the physics of this
-        scene rather than a trick: measured, the object address separates a thing from a stranger 0.277
-        RAW and 1.022 as a residual, the place layout 0.165 raw and 0.896 as a residual. In a city the
-        shared part overwhelms the distinguishing part, so anything compared before the habitual is
-        removed sits at 0.8-0.97 and decides nothing. The place read was the one comparison still made
-        raw — a window overlaps its best place chunk at 0.485, half-alike always, ranking correct
-        (95% recognised, 95% surviving a lap) and the MARGIN thin, so the answer flips between places
-        laid 35-46 m apart.
-        ⚠ It has to happen in the complex sum, NOT in the phases: subtracting a constant from phases
-        leaves cos(θi−θj) untouched — a no-op, measured when the place half first got its suppression.
-        Here the habitual cancels amplitude where it is present, which is also why the result carries a
-        REAL amplitude for `_settle`'s `amp` gate: the oscillators the habitual silenced are freed
-        rather than pinned, exactly what that gate is for.
-        `rate` is the same memory the object and view halves already keep (~50 looks); its length was
-        measured both ways there — slower stops the residual being about HERE."""
-        ph, amp = self.superpose(keys, weights)
-        z = np.asarray(amp, dtype=float) * np.exp(1j * np.asarray(ph, dtype=float))
-        w = self._habit_z
-        self._habit_z = z.copy() if (w is None or w.shape != z.shape) else (1.0 - rate) * w + rate * z
-        r = z - self._habit_z
-        return np.angle(r) % TWO_PI, np.abs(r)
-
     def bind(self, key_a, key_b):
-        """FHRR binding (Fourier Holographic Reduced Representations, Plate) — for PHASE vectors, binding
-        is element-wise phase ADDITION (= element-wise product of e^{iξ}): ξ_C = (ξ_A + ξ_B) mod 2π. A NEW
-        concept resembling NEITHER parent (a random per-oscillator phase offset), yet EXACTLY invertible —
-        the canonical wave-algebra binding, simpler and cleaner than spatial circular convolution which
-        loses magnitude on a unit-phase substrate. Метафора: огонь ⊛ идея. Missing key → None."""
+        """Связывание FHRR (Plate): ξ_C = (ξ_A + ξ_B) mod 2π — новый узел, ни на кого не похожий и точно обратимый
+        (`unbind`). None без ключа."""
         za, zb = self._nodes.get(key_a), self._nodes.get(key_b)
         if za is None or zb is None:
             return None
         return (za + zb) % TWO_PI
 
     def unbind(self, bound_phases, key_b):
-        """Recover A from C = A⊛B: ξ_A = (ξ_C − ξ_B) mod 2π — EXACT for FHRR phase binding (subtract B's
-        phase). `decode`/`recognize` then names the recovered parent («развязал метафору»). Missing → None."""
+        """A из C = A⊛B: ξ_A = (ξ_C − ξ_B) mod 2π. None без ключа."""
         zb = self._nodes.get(key_b)
         if zb is None:
             return None
         return (np.asarray(bound_phases, dtype=float) - zb) % TWO_PI
 
     def decode(self, phases, bar: float = 0.25):
-        """Which planted concepts a phase field carries — overlap (mean cos) with each node above `bar`.
-        «Что сейчас в голове»: reads a superposition (both parents present) or a recovered pattern.
-        Returns {key: overlap} sorted desc."""
-        ph = np.asarray(phases, dtype=float)
-        out = {k: float(np.cos(ph - xi).mean()) for k, xi in self._nodes.items()}
-        return {k: round(v, 3) for k, v in sorted(out.items(), key=lambda t: -t[1]) if v > bar}
+        """Какие узлы несёт фазовое поле — перекрытие выше `bar`. → {ключ: перекрытие} по убыванию."""
+        if self._k == 0:
+            return {}
+        o = self.sims(self._phasor(phases))
+        order = np.argsort(-o)
+        return {self._key_at[i]: round(float(o[i]), 3) for i in order[o[order] > bar]}
 
-    # ── the CONNECTIONS radial — «what is RELATED», the star's third read ──────────────────────────
-    # Recognition settles onto the ONE nearest attractor; cause/effect walk the directed edges. This
-    # reads the LATERAL neighbourhood — the concepts a cue phase-OVERLAPS, «what comes to mind» beside
-    # what caused it and what follows. A READOUT of W_sym (the same field the organ already holds), the
-    # wave twin of the graph's cosine retrieval: measured, the phase overlap recovers embedding
-    # relatedness as an associative GIST — loose by nature (that IS association), sharper as the field's
-    # resolution grows. Precise retrieval stays indexed; this is the mind's «что рядом», not exact RAG.
     def related(self, cue, top_k: int = 5, sigma_k: float = 1.0) -> list:
-        """The concepts most RELATED to `cue` — the lateral read. `cue` is a planted concept KEY (its
-        neighbourhood), a LIST of keys (their SUPERPOSITION — «what is near ALL of these», a multi-cue
-        context query the graph's single-vector cosine cannot do; measured to surface the shared region,
-        even soft-analogy: {москва,франция}→париж), or a query EMBEDDING (projected in, the cosine twin).
-        Substrate-relative: outliers over the field's OWN overlap distribution (robust median+MAD — a few
-        related among many unrelated), not a magic cutoff. Returns [(key, overlap)] desc, cue(s) excluded,
-        at most `top_k`; [] under 3 concepts (no distribution to speak against).
-
-        (Linear analogy by phase arithmetic — c+b−a — does NOT survive the tanh/phase projection, measured
-        0/6; superposition is the wave's combinational query, arithmetic stays on the raw embedding.)"""
+        """Что рядом с `cue` — ключом (его окрестность), списком ключей (их суперпозиция: что рядом со всеми) или
+        вложением (спроецированным). Родственные — выбросы над собственным распределением перекрытий (медиана + MAD),
+        порядок — перекрытие, приподнятое глубиной бассейна. → [(ключ, перекрытие)], без самих cue, не больше `top_k`;
+        [] при менее чем трёх узлах."""
         if isinstance(cue, str):
             xi, exclude = self._nodes.get(cue), {cue}
             if xi is None:
                 return []
         elif isinstance(cue, (list, tuple)) and cue and all(isinstance(c, str) for c in cue):
-            xi, exclude = self.superpose(cue)[0], set(cue)     # SUPERPOSE the cues → their shared region
+            xi, exclude = self.superpose(cue)[0], set(cue)
         else:
             xi, exclude = self._project(np.asarray(cue, dtype=float)) % TWO_PI, set()
-        if len(self._nodes) < 3:
+        if self._k < 3:
             return []
-        others = [(k, float(np.cos(xi - x).mean())) for k, x in self._nodes.items() if k not in exclude]
-        if not others:
+        o = self.sims(self._phasor(xi))
+        keep = np.ones(self._k, dtype=bool)
+        for c in exclude:
+            r = self._row.get(c)
+            if r is not None:
+                keep[r] = False
+        if not keep.any():
             return []
-        bar = adaptive_resonance_threshold(np.array([o for _, o in others]), sigma_k=sigma_k, robust=True)
-        rel = [(k, o) for k, o in others if o >= bar]                     # WHICH are related — raw overlap (the bar)
-        # …but a FREQUENTLY-lived concept comes to mind FIRST among them (idea 4): lift the RANK by basin
-        # DEPTH (grows when a concept is re-planted with weight ~ frequency), a gentle log — not a takeover.
-        # The bar above stays on RAW overlap, so depth reorders, never changes membership; `familiarity`
-        # (the absolute «have I met this») reads raw overlap too — frequency must not inflate it.
+        bar = adaptive_resonance_threshold(o[keep], sigma_k=sigma_k, robust=True)
+        rel = [(self._key_at[i], float(o[i])) for i in np.flatnonzero(keep & (o >= bar))]
+        # бар — по сырому перекрытию; глубина только переставляет прошедших: прожитое чаще приходит на ум первым
         rel.sort(key=lambda t: -t[1] * (1.0 + np.log1p(self._depth(t[0]))))
         return [(k, round(o, 3)) for k, o in rel][:top_k]
 
     def _depth(self, key) -> float:
-        """Basin depth of a planted concept = z†W_sym z / n — how strongly the field holds it. Grows when
-        the concept is re-planted (weight ~ frequency); ≈1 for a once-lived concept. The wave's carrier of
-        frequency, where the graph used node multiplicity."""
-        z = np.exp(1j * self._nodes[key])
-        return float(np.real(np.conj(z) @ (self.W_sym @ z)) / self.n)
+        """Глубина узла — сколько его проживали: вес долговременного чанка, 0 для слова."""
+        e = self._durable_chunks.get(str(key))
+        return float(e[1]) if e else 0.0
 
-    def familiarity(self, cue) -> float:
-        """«Have I met this?» — recognition STRENGTH ∈ [0,1], the honest novelty signal (1 − this = novel).
-        1 = a known concept: it pattern-completes onto ITS attractor (one overlap ≈ 1, the rest at the
-        field's baseline). 0 = a stranger: it settles onto nothing, every overlap sits at that baseline.
-
-        NOT `related()` — that is substrate-RELATIVE and returns the least-unrelated even for a stranger
-        («нет распределения → экстремум», measured to fire on every novel input), so it cannot answer an
-        ABSOLUTE «is this close to anything». This asks how far the BEST match stands over the input's OWN
-        baseline overlap with the field: a stranger's best barely clears its mean (→0), a known concept's
-        towers over it (→1). Substrate-relative to the field's SCALE (baseline + a saturated attractor),
-        no absolute cutoff. 0 under 3 concepts — no field to recognise against."""
-        if isinstance(cue, str):
-            xi = self._nodes.get(cue)
-            if xi is None:
-                return 0.0
-        else:
-            xi = self._project(np.asarray(cue, dtype=float)) % TWO_PI
-        if len(self._nodes) < 3:
-            return 0.0
-        ov = np.array([float(np.cos(xi - x).mean()) for x in self._nodes.values()])
-        o_max = float(ov.max())
-        base = float((ov.sum() - o_max) / (len(ov) - 1))     # the input's own baseline overlap with the field
-        return float(np.clip((o_max - base) / (1.0 - base + 1e-9), 0.0, 1.0))
-
-    # ── the ABSTRACTION reading — «тема = сумма волн» (Igor 2026-06-22, the missing floor) ───────────
-    # A theme is NOT one concept, and NOT the blurred superposition-MIX of its concepts (отлив's phase ≠
-    # светоросль's — averaging them is mud; the царь-прогон proved nearest-overlap blurs to ~0.5 for
-    # EVERYTHING on api). A theme is the held field's ABSTRACTION: «обычная мысль — одна волна, абстракция —
-    # СУММА волн, разложенная как Фурье на моды». The Hopfield matrix W_sym = Σ z z† IS that sum — its
-    # energy z†Wz = Σᵢ λᵢ|vᵢ†z|² is the eigenvalue-weighted projection onto the theme's MODES (the literal
-    # Фурье-разложение). NOT a second system — a READOUT of the matrix the substrate already holds.
+    # ── чанки: абстракция — суперпозиция членов, читается разворотом к ним ──
     def _expand_chunk(self, key, _seen=None) -> "list | None":
-        """Recursively expand a chunk-slot to its CONCRETE member phases (chunk-of-chunks → … → concretes);
-        None if `key` is not a chunk. The recursion keeps abstraction-OVER-abstraction sharp: matching unpacks
-        every floor down to specifics (Igor 2026-07-17), never against the blurry top superposition. A `_seen`
-        path-guard makes a self-referential chunk key terminate (its member phase stands in for the cycle) —
-        the theme-read must never recurse without bound on a nested key."""
+        """Чанк → фазы его конкретных членов рекурсивно (чанк чанков → … → конкретные); None, если это не чанк.
+        Сравнение идёт по конкретным членам, не по размытой верхней суперпозиции; `_seen` обрывает цикл."""
         src = self._chunk_src.get(key)
         if not src:
             return None
@@ -704,9 +576,7 @@ class BeliefCore:
         return out
 
     def _chunk_concrete_keys(self, key, _seen=None) -> set:
-        """The set of CONCRETE member keys a chunk abstracts (recursively; a concrete returns itself). Lets
-        chunking RECOGNISE what an abstraction already covers, so a concrete already folded into a chunk of
-        the same cluster is not re-abstracted alongside it (the self-wrap runaway, chunk_runaway_probe)."""
+        """Конкретные ключи под чанком (рекурсивно; конкретный отдаёт себя) — чтобы уже свёрнутое не сворачивать снова."""
         if _seen is None:
             _seen = set()
         if key in _seen:
@@ -714,298 +584,112 @@ class BeliefCore:
         _seen.add(key)
         src = self._chunk_src.get(key)
         if not src:
-            return {key}                                     # a concrete
+            return {key}
         out: set = set()
         for mk, _ in src:
             out |= self._chunk_concrete_keys(mk, _seen)
         return out
 
-    def _theme_members(self):
-        """The phase patterns of the current THEME — the held portrait, with CHUNK slots EXPANDED back to
-        their member concretes (recursively: chunk-of-chunks → … → concretes). Biology: to judge «в теме ли»,
-        you unpack the abstraction to its specifics — wander UP to the chunk and back DOWN to its members
-        (Igor 2026-06-22). So STORAGE stays bounded (slots = concretes + chunks), but MATCHING is SHARP
-        (against the expanded concretes, not the blurry chunk-superposition). Else all planted nodes (cold)."""
-        out = []
-        for k, ph in self._hold_phases.items():
-            exp = self._expand_chunk(k)
-            out.extend(exp if exp else [ph])                     # разворот: chunk (any depth) → its concretes
-        return out if len(out) >= 2 else list(self._nodes.values())
-
-    def field_resonance(self, phases, members=None) -> float:
-        """How much an input resonates with the held field AS A WHOLE — mean of the POSITIVE overlaps with
-        the theme's members («в теме как целое»). NOT _nearest (MAX over ONE node — a jump can spuriously
-        match a single concept, a held-out in-theme input may match none; the царь-прогон blur). The robust
-        first-order form of the Hopfield energy z†Wz = Σᵢ λᵢ|vᵢ†z|² (projection onto the theme's Фурье-моды)."""
-        ph = np.asarray(phases, dtype=float)
-        mem = self._theme_members() if members is None else members
-        if not mem:
-            return 0.0
-        return float(np.mean([max(0.0, float(np.cos(ph - xi).mean())) for xi in mem]))
-
-    def _coherence(self, members) -> float:
-        """A theme's OWN internal coherence — mean over members of (mean positive resonance with the OTHERS,
-        leave-one-out). The substrate-relative SCALE «does X belong to this theme» is judged in."""
-        m = list(members)
-        if len(m) < 2:
-            return 0.0
-        return float(np.mean([
-            np.mean([max(0.0, float(np.cos(m[k] - m[j]).mean())) for j in range(len(m)) if j != k])
-            for k in range(len(m))]))
-
-    def _theme_clusters(self):
-        """The held memory as coherent THEME-clusters: each CHUNK expanded to its members (one aged theme) +
-        the loose recent concretes as the current cluster. Bounded storage (chunk slots) reads out as the
-        themes it holds; theme_fit takes the MAX fit over them — «belongs to ANY held theme»."""
-        clusters = []
-        for k in self._chunk_src:                                # each held chunk (any depth) → its concretes
-            if k in self._hold_phases:
-                exp = self._expand_chunk(k)
-                if exp and len(exp) >= 2:
-                    clusters.append(exp)
-        loose = [ph for k, ph in self._hold_phases.items() if k not in self._chunk_src]
-        if len(loose) >= 2:
-            clusters.append(loose)
-        return clusters or [list(self._nodes.values())]
-
-    def theme_fit(self, phases) -> float:
-        """Does an input belong to ANY held THEME — the MAX over held theme-clusters of each cluster's
-        SUBSTRATE-RELATIVE fit (field_resonance ÷ that cluster's own coherence). One theme alone = the
-        original floor. With several held (via chunks), «в теме» = fits ONE of them — biology recognises it
-        belongs to a held theme and checks by unpacking that theme-chunk to its specifics (Igor 2026-06-22).
-        MAX over COHERENT theme-clusters (a jump matches no WHOLE theme — unlike MAX-over-concepts, which
-        blurred), NOT the mean over a broad multi-theme field (denominator collapse). →1 fits a held theme,
-        →0 a topic-jump fitting none; the bar stays a scale-free RATIO. Probe: schema_abstraction_probe / царь."""
-        best = 0.0
-        for mem in self._theme_clusters():
-            scale = self._coherence(mem)
-            if scale > 1e-9:
-                best = max(best, self.field_resonance(phases, members=mem) / scale)
-        return best if best > 0.0 else 1.0                   # nothing coherent held to break — not a jump
-
     def held_portrait(self):
-        """The phase PORTRAIT the working window holds — superposition of every active concept («что
-        сейчас в голове целиком»). Returns (phases, amplitude, decode): the composite, its per-oscillator
-        forcing, and which concepts read out of it. This is the working-memory state the drift/chat works
-        with; it grows as concepts are added and frays as coherence drops (the held-portrait layer above)."""
-        keys = list(self._nodes.keys())
+        """Портрет окна — суперпозиция держимого → (фазы, амплитуда, что из неё читается)."""
+        keys = [k for k in self.held_keys() if k in self._nodes]
         if not keys:
             return None
         phases, amp = self.superpose(keys)
         return phases, amp, self.decode(phases, bar=0.0)
 
-    def compose(self, max_overlap: float = 0.4):
-        """Synthesis over the held portrait — BIND the two MOST DISTANT active concepts (binding far-apart
-        ideas is the creative act; near ones are redundant), skipping causally-linked pairs (a learned
-        edge = prediction/association, not synthesis). Returns (key_a, key_b, bound_phases) or None when
-        nothing is distant enough. The drift/chat calls this on the held portrait; if `bound` resonates
-        (felt / decodes onto the lived), a metaphor/intention is born — VERTICAL synthesis, no composer."""
-        keys = list(self._nodes.keys())
-        if len(keys) < 2:
-            return None
-        best = None
-        for i, a in enumerate(keys):
-            xa = self._nodes[a]
-            for b in keys[i + 1:]:
-                ov = float(np.cos(xa - self._nodes[b]).mean())
-                if best is None or ov < best[2]:
-                    best = (a, b, ov)
-        if best is None or best[2] > max_overlap:
-            return None                      # nothing distant enough — the portrait is one coherent thing
-        a, b, _ = best
-        return a, b, self.bind(a, b)
-
-    def cycle_completion(self, steps: int = 80) -> float:
-        """How CLOSED the wave cycle is (Habr 962424 — a full cortical cycle → success, a cycle that
-        breaks after ~30° → error/lost focus). Superpose the held portrait and let it SETTLE: does the
-        field lock onto a coherent attractor (the thought собралась, cycle closed) or stay scattered
-        (it fell apart)? Returned ∈ [0,1] as the settled portrait's overlap with its nearest attractor —
-        high = closed/held/успех, low = fraying/lost. Drives an INTERNAL fray (a portrait that won't
-        close осыпается of itself) + a success signal, alongside the external thread-surprise fray."""
-        if not self._nodes:
-            return 0.0
-        portrait, amp = self.superpose(list(self._nodes.keys()))
-        # settle RESPECTING the interference amplitude: a scattered field (much destructive
-        # interference → low amp) no longer collapses to the deepest single well and falsely reads
-        # «coherent» — the freed oscillators stay loose, so «did the thought собраться» is honest.
-        settled = self._settle(np.asarray(portrait, dtype=float) % TWO_PI, steps, amp=amp)
-        _, overlap = self._nearest(settled)
-        return max(0.0, float(overlap))
-
-    @property
-    def n_nodes(self) -> int:
-        return len(self._nodes)
-
-    def _assemble_base(self) -> None:
-        """Build the STANDING field once — residents ⊕ every earned chunk. Called when it is missing
-        or when the residents themselves are swapped; a single chunk's arrival, deepening or loss is a
-        rank-1 delta instead (`_base_plant` / `_base_unplant`)."""
-        self._base_sym = np.zeros((self.n, self.n), dtype=complex)
-        self._base_asym = np.zeros((self.n, self.n), dtype=complex)
-        self._base_nodes, self._base_w = {}, {}
-        for k, xi in self._resident_nodes.items():               # the resident self-core
-            self._base_nodes[k] = xi
-            z = np.exp(1j * xi)
-            self._base_sym += np.outer(z, z.conj()) / self.n
-        for a, b in self._resident_edges:
-            if a in self._base_nodes and b in self._base_nodes:
-                za, zb = np.exp(1j * self._base_nodes[a]), np.exp(1j * self._base_nodes[b])
-                self._base_asym += np.outer(zb, za.conj()) / self.n
-        # …and the EARNED durables: a crystallised abstraction survives the working-window swap, so it
-        # re-enters compose/theme_fit next turn (grown by recognition, not pinned like the self-core).
-        for ck, entry in self._durable_chunks.items():
-            self._base_plant(ck, entry)
-        np.fill_diagonal(self._base_sym, 0)
-        np.fill_diagonal(self._base_asym, 0)
-
-    def _base_plant(self, ck: str, entry) -> None:
-        """A chunk enters the standing field, or deepens in it — the DELTA only. A basin already at
-        full depth costs nothing at all, which is the common case once a word has been met a few times."""
-        if self._base_sym is None:
-            return                                               # nothing assembled yet — it will be, whole
-        w = min(float(entry[1]), 1.0)
-        xi = np.asarray(entry[0], dtype=float)[: self.n] % TWO_PI
-        old = self._base_w.get(ck)
-        if old is not None and abs(w - old) < 1e-12 and np.array_equal(self._base_nodes.get(ck), xi):
-            return
-        if old is not None:                                      # re-planted deeper (or moved): take the old out
-            zo = np.exp(1j * self._base_nodes[ck])
-            self._base_sym -= old * np.outer(zo, zo.conj()) / self.n
-        z = np.exp(1j * xi)
-        self._base_sym += w * np.outer(z, z.conj()) / self.n
-        np.fill_diagonal(self._base_sym, 0)
-        self._base_nodes[ck], self._base_w[ck] = xi.copy(), w
-
-    def _base_unplant(self, ck: str) -> None:
-        """A chunk is forgotten — its well leaves the standing field."""
-        if self._base_sym is None or ck not in self._base_w:
-            return
-        z = np.exp(1j * self._base_nodes[ck])
-        self._base_sym -= self._base_w[ck] * np.outer(z, z.conj()) / self.n
-        np.fill_diagonal(self._base_sym, 0)
-        self._base_nodes.pop(ck, None)
-        self._base_w.pop(ck, None)
-
-    def reset(self) -> None:
-        """Swap OUT the working window (RAM swap); the resident self-core STAYS. W rebuilt from the
-        resident base (the graph reloads the rest of the context next). «Кто я» always in RAM, the
-        topic loads on top. With no residents this empties everything (pure working window)."""
-        if self._base_sym is None or len(self._base_w) != len(self._durable_chunks):
-            self._assemble_base()                                # first time, or the durables changed unseen
-        self.W_sym = self._base_sym.copy()
-        self.W_asym = self._base_asym.copy()
-        self._nodes = dict(self._base_nodes)
-        self._track_theta = None                             # the window swapped — «где я» is no longer here
-        # A durable that is still HELD is re-planted by the caller — take it out of the copy rather
-        # than doubling its basin (the old code skipped it while re-planting everything else).
-        for ck in self._hold_phases:
-            w = self._base_w.get(ck)
-            if w is None:
-                continue
-            z = np.exp(1j * self._base_nodes[ck])
-            self.W_sym -= w * np.outer(z, z.conj()) / self.n
-            self._nodes.pop(ck, None)
-        np.fill_diagonal(self.W_sym, 0)
-        for ck, entry in self._durable_chunks.items():
-            if ck not in self._hold_phases:
-                self._chunk_src[ck] = list(entry[2])
+    # ── окно ──────────────────────────────────────────────────────────────────
+    def touch(self, key: str) -> bool:
+        """Восприятие держит узел в окне: удержание — до полного, без пересадки, углубления и заряда (продолжение того же
+        перцепта, не вход). False — узла в окне нет: нужен вход (`accrete_window`)."""
+        k = str(key)
+        if k not in self._hold:
+            return False
+        self._hold[k] = 1.0
+        return True
 
     def accrete_window(self, items, fray: float = 1.0, decay: float = 0.85, drop: float = 0.2,
-                       capacity: int = 7, chunk_min: int = 3) -> None:
-        """Working-memory accretion (Igor 2026-06-22) — the window is NO LONGER reset per input; it
-        ACCRETES into a held phase PORTRAIT. `items` = (key, phases) currently RESONANT (this input's RAG
-        hits): their hold weight refreshes to 1. Everything else DECAYS (× decay^fray): a coherent
-        continuation (fray≈1) barely frays the portrait, a hard topic-jump (fray>1) осыпает it fast.
-        Concepts whose hold falls below `drop` are FORGOTTEN (drop out → «забыл, о чём говорили»).
-
-        BOUNDED by ABSTRACTION-CHUNKING (Igor 2026-06-22) — when held CONCRETES exceed `capacity` SHARP
-        slots, the AGED (low-weight) excess that forms a coherent cluster is COMPRESSED into ONE chunk-slot
-        = its superposition (the abstraction). Breadth SURVIVES: the chunk resonates FOR its theme and
-        decodes back to its members. Overflow→noise (царь-прогон held 47-122 → theme_fit denominator
-        collapse) is closed by ABSTRACTING UP (Miller chunking), NOT by dropping — «положить столько же
-        абстракций, прибавка широты». Capacity = Miller sharp budget; the cluster bar is substrate-relative.
-        The surviving held set (+ residents) is re-planted into W — working memory, not a per-input reset."""
-        f = max(1.0, float(fray))
-        for k in list(self._hold):
-            self._hold[k] *= decay ** f                          # everything decays…
-        for key, phases in items:
-            key = str(key)
-            self._hold_phases[key] = np.asarray(phases, dtype=float) % TWO_PI
-            self._hold[key] = 1.0                                 # …the resonant refresh to full hold
-            # WAVE RESIDENT (3a) — an ACTIVE concept crystallises: held-activity deepens its durable weight, so
-            # the often-active concretes become the self-core (consolidate_wave_resident) instead of graph
-            # replay_touches. concretes only (chunks consolidate via _durable_chunks); exact nid key — a
-            # concept's identity is stable, unlike a chunk's varying member key.
-            if not key.startswith("chunk:"):
-                dc = self._durable_concepts.get(key)
-                if dc is not None:
-                    dc[0] = self._hold_phases[key]
-                    dc[1] += _DURABLE_CONCEPT_DEEPEN
-                else:
-                    self._durable_concepts[key] = [self._hold_phases[key].copy(), _DURABLE_CONCEPT_INIT]
-                    if len(self._durable_concepts) > _DURABLE_CONCEPT_CAP:
-                        weakest = min(self._durable_concepts, key=lambda k: self._durable_concepts[k][1])
-                        del self._durable_concepts[weakest]
+                       capacity: int = 7, chunk_min: int = 3, charge: float = 0.0) -> None:
+        """Рабочая память копит портрет, а не сбрасывается на вход. `items` — (ключ, фазы[, удержание]): вход освежает
+        удержание до полного, шаг мысли несёт энергию, с которой пришёл. Новое вытесняет держимое — × decay^(fray · доля
+        нового во входе): связное продолжение почти не осыпает, скачок темы — быстро; уже держимое вход только освежает,
+        и вещь, видимая кадр за кадром, окна не старит. Остывает окно мигом (`age`). Ниже `drop` — забыто.
+        Состарившийся связный избыток сверх `capacity` сворачивается в чанк — широта держится абстракцией, а не
+        отбрасыванием. `charge` — значимость момента (событие мира): заряжает весь портрет в меру удержания."""
+        new = sum(1 for it in items if str(it[0]) not in self._hold)
+        f = max(0.0, float(fray)) * new / len(items) if items else 0.0
+        if f > 0.0:
+            for k in list(self._hold):
+                self._hold[k] *= decay ** f
+        for it in items:
+            key = str(it[0])
+            w = float(it[2]) if len(it) > 2 else 1.0              # энергия переносится по ребру, не создаётся им
+            self._hold_set(key, np.asarray(it[1], dtype=float) % TWO_PI, max(self._hold.get(key, 0.0), w))
         for k in [k for k, w in self._hold.items() if w < drop]:
-            self._hold.pop(k, None)                               # forgotten — out of the portrait
-            self._hold_phases.pop(k, None)
-            self._chunk_src.pop(k, None)                          # a forgotten chunk drops its expansion too
-        # ⊙⊙⊙ ЗАРЯД ЗНАЧИМОГО МОМЕНТА ИДЁТ ПО ВСЕМУ ПОРТРЕТУ, В МЕРУ УДЕРЖАНИЯ (Igor 07-27, волновая
-        # картинка: «текущее — гребень; прошлое — место, через которое гребень прошёл, но до нуля ещё не
-        # опустилось; при этом гребень поднимает и будущее постепенно»). Заряд получало только то, что
-        # обновилось В ЭТОТ момент, то есть один гребень, — и «помнишь всю минуту ДО того, как чуть не
-        # влетел» было невозможно. А эта минута физически ЗДЕСЬ: хвост держится в окне затухающим весом,
-        # и длина у него теперь правильная (релаксация читает состояние). Поэтому behavioral tagging —
-        # не отдельный механизм: сильный момент заряжает портрет в меру того, насколько что держится.
-        # Гребень полной мерой, хвост сколько от него осталось, осыпавшееся — ничего; поднятое впереди
-        # по `W_asym` входит в окно на общих правах и заряжается так же.
-        _mc = float(getattr(BeliefCore, "MOMENT_CHARGE", 0.0) or 0.0)
+            self._hold_drop(k, forget=True)
+        _mc = float(charge)
         if _mc > 0.0:
             for _k, _w in self._hold.items():
                 self._charge[_k] = self._charge.get(_k, 0.0) + _mc * float(_w)
-        self._chunk_aged(capacity, chunk_min)                    # abstract the aged excess UP into chunk-slots
-        self.reset()                                             # residents only…
-        for key, phases in self._hold_phases.items():
-            # …then re-plant the held portrait — DEPTH = its hold weight, so a concept fading toward
-            # `drop` is a SHALLOWER well than a freshly-refreshed one (forgetting is gradual, not a cliff;
-            # the `_hold` weight the window already tracks now shapes the basin, not just the drop-decision).
-            self.plant_node(key, phases, weight=self._hold.get(key, 1.0))
+        self._chunk_aged(capacity, chunk_min)
+        self._sync_window()
+
+    def age(self, decay: float) -> None:
+        """Миг остывания окна — собственный темп поля (`Runtime._moment`): всё держимое × `decay`; забытое ниже порога
+        снимает следующий `accrete_window`."""
+        for k in list(self._hold):
+            self._hold[k] *= decay
 
     def _chunk_aged(self, capacity: int, chunk_min: int) -> None:
-        """Compress the AGED coherent excess of working memory into chunk-slots (abstractions). Keep the
-        top-`capacity` concretes by hold weight SHARP; among the aged tail, repeatedly take the DENSEST
-        coherent cluster (mutual resonance > mean+σ — substrate-relative) of size ≥ `chunk_min` and replace
-        it with ONE superposition node = its abstraction. Breadth survives (the chunk resonates + decodes to
-        members via the graph); held stays bounded by ABSTRACTING UP, not dropping. RECURSIVE — a chunk is
-        itself eligible, so an aged cluster of sub-chunks compresses into a chunk-of-chunks (abstraction over
-        abstraction, Igor 2026-07-17); `_chunk_src` carries members for the recursive «разворот» to concretes."""
-        for _ in range(self.n):                                  # compress until held is back under capacity
-            concretes = sorted(
-                ((self._hold.get(k, 0.0), k) for k in self._hold_phases),   # chunks included → recursion
-                reverse=True)
+        """Состарившийся избыток окна (сверх `capacity` по удержанию) сворачивается в чанк-суперпозицию; чанк сам может
+        войти в следующий — абстракция над абстракцией. Отбор — само со-удержание: что пережило остывание вместе, то и
+        есть со-активный набор."""
+        if chunk_min <= 0:
+            return                                               # окно без абстракции: держится и осыпается, не сворачивается
+        for _ in range(self.n):
+            concretes = sorted(((self._hold.get(k, 0.0), k) for k in self._hold_phases), reverse=True)
             if len(concretes) <= capacity:
                 return
-            aged = [k for _, k in concretes[capacity:]]          # the low-weight tail (out of sharp focus)
+            aged = [k for _, k in concretes[capacity:]]
             if len(aged) < chunk_min:
                 return
-            # ⊙⊙ NO MEMBERSHIP TEST — what survived the decay TOGETHER is already the coactive set.
-            # There used to be one: build the tail's mutual-resonance matrix and keep whoever cleared
-            # mean+σ. Two things were wrong with it. It asked who is EXCEPTIONAL, which is the wrong
-            # question for a cluster (a cluster is who is mutually close), and on a UNIFORM tail —
-            # what a still camera produces, every frame a copy — the spread collapses, the bar lands
-            # on the mean, and NOBODY clears it: 0 of 20 pairs, so a perfect cluster was rejected for
-            # being perfect and a static scene laid no view at all. Asking «who belongs» instead
-            # (mean−σ) scores identically to asking nothing, which is the tell: the test was a second
-            # filter on a selection the window had already made. Hebb's selection is the coactivity,
-            # and `fray` is what decides where one view ends — not a bar over the survivors.
+            if len(aged) == 1 and str(aged[0]).startswith("chunk:"):
+                return                                           # чанк из одного чанка ничего не абстрагирует
+            if self._durable_assoc:
+                # у органа со-удержания хвост — слова последнего предложения и прежние чанки: чужой чанк входит в новую
+                # абстракцию, только если его члены стоят рядом с новыми словами
+                held_chunks = [k for k in self._hold_phases if str(k).startswith("chunk:")]
+                aged_c = [k for k in aged if not str(k).startswith("chunk:")]
+                covered_all: set = set()
+                for ck in held_chunks:
+                    mem = self._chunk_concrete_keys(ck)
+                    again = [k for k in aged_c if k in mem]
+                    if again and len(again) >= 0.5 * len(mem):
+                        # повтор держит чанк, а состарившиеся члены отпускаются без углубления: повтор узнаётся на точке
+                        self._hold[ck] = max(self._hold.get(ck, 0.0), max(self._hold.get(k, 0.0) for k in again))
+                    covered_all |= set(again)
+                if covered_all:
+                    for k in sorted(covered_all):
+                        self._hold_drop(k)
+                    continue
+                fresh_c = [k for k in aged if not str(k).startswith("chunk:")]
+                # хаб (служебное слово) стоит рядом со всем: связь считается только между не-хабами
+                cl = {k: self.clustering(k) for k in fresh_c}
+                bar = float(np.mean(list(cl.values()))) if cl else 1.0
+                fresh_nh = [k for k in fresh_c if cl[k] >= bar]
+                kept = []
+                for k in aged:
+                    if str(k).startswith("chunk:"):
+                        members = [m for m in self._chunk_concrete_keys(k) if self.clustering(m) >= bar]
+                        if not any(self._assoc_between(m, c) for m in members for c in fresh_nh):
+                            continue
+                    kept.append(k)
+                aged = kept
+                if len(fresh_c) < chunk_min:
+                    return
             phs = [self._hold_phases[k] for k in aged]
             mkeys = list(aged)
-            # BIOLOGY — recognise, don't re-wrap. A concrete already covered by a CHUNK member of this SAME
-            # cluster is REDUNDANT (its abstraction is held) — DROP it, don't re-abstract «chunk:c6|c7» + c6,c7
-            # into «chunk:c6|c7|chunk:c6|c7» every accrete (chunk_runaway_probe: _chunk_src grew unbounded,
-            # depth ≈ #accretes → theme-read mud). Dropping the dup SHRINKS held (bounded WM), then we re-
-            # evaluate the tail; a genuine super-chunk (distinct sub-chunks / fresh concretes) carries no
-            # redundancy → compressed as before, so real chunk-of-chunks still forms.
+            # конкретное, уже покрытое чанком того же хвоста, избыточно — отпускается, а не заворачивается ещё раз
             covered: set = set()
             for k in mkeys:
                 if str(k).startswith("chunk:"):
@@ -1013,348 +697,313 @@ class BeliefCore:
             redundant = [k for k in mkeys if not str(k).startswith("chunk:") and k in covered]
             if redundant:
                 for k in redundant:
-                    self._hold.pop(k, None)                       # the abstraction already holds it — let the dup go
-                    self._hold_phases.pop(k, None)
-                continue                                          # held shrank; re-evaluate the aged excess
-            composite = np.zeros(self.n, dtype=complex)
-            for ph in phs:
-                composite += np.exp(1j * ph)                     # the abstraction = superposition of members
-            # ⊗⊗ PLANTING THE ABSTRACTION AS A RESIDUAL TOO — built both ways, measured, NOT kept.
-            # The symmetry argument is sound (the READ is a residual, `stands_out`, so the two sides of
-            # the comparison live in different representations) and the route's order margin over its
-            # shuffle does not care: 1.19× asking-only → 1.08× subtracting the running mean outright
-            # (the city collapsed to SIX places, returns 25% → 47%; the bare percentage rose to 82%,
-            # which is what a permutation does with six nodes — the control is printed for exactly this)
-            # → 1.22× projecting the shared DIRECTION out (scale-free, so it survives the magnitude
-            # mismatch between a window of seven weighted members and a composite of ~3 unit ones).
-            # 1.19 → 1.22 is nothing, and the composition paid for it: places minted on the last lap
-            # 6% → 19%, surviving a lap 95% → 90%. A change that does not move the claim and destabilises
-            # what works does not stay.
-            # ⊘ What this does NOT close: the read being a residual is a clear gain (37% → 43% against
-            # a 36% shuffle). It is the PLANT side that has no honest form yet.
-            chunk_key = "chunk:" + "|".join(sorted(str(k) for k in mkeys))
-            chunk_w = max(self._hold.get(k, 0.0) for k in mkeys)
-            member_phases = [ph.copy() for ph in phs]            # keep the specifics for «разворот»
-            for k in mkeys:
-                self._hold.pop(k, None)
-                self._hold_phases.pop(k, None)
-            self._hold[chunk_key] = chunk_w
-            self._hold_phases[chunk_key] = np.angle(composite) % TWO_PI
-            self._chunk_src[chunk_key] = list(zip(mkeys, member_phases))   # (member key, phases) — recursively expandable
-            # CONSOLIDATE — a forming chunk is RECOGNISED by RESONANCE against the durable set (plant-then-
-            # match: the SAME theme re-abstracted even if its member set drifted — chunks form from varying
-            # aged clusters, so an EXACT key rarely recurs). A resonant match deepens that durable's basin (LTP,
-            # «2 дня подряд → устойчивее»); else it's a fresh abstraction → register; evict the weakest over
-            # the cap (unimportant отмирает). phase_memory-style weight accretion, ported to the neocortex.
-            # The match bar is the basin's OWN WIDTH, not a constant: a chunk IS the superposition of
-            # its members, so how tightly they sit on it is the natural «how close counts as the same»
-            # — a candidate is that abstraction when it falls inside the basin the members themselves
-            # define. The old fixed 0.5 held only while the corpus was text concepts; on a sensory
-            # stream two DIFFERENT city streets resonate ~0.53, so the bar sat under the noise, every
-            # forming chunk matched the first durable, and ONE view ate a whole route (carla_view_
-            # stream_probe: 1 view over 341 m, recognition at chance). Substrate-relative, per the
-            # house rule that a threshold comes from the substrate's own distribution.
-            # ⊙⊙ THE BASIN WIDENS WITH EXPERIENCE. Its width starts as the spread of the members that
-            # built it — but those are CONSECUTIVE samples, ~0.98 apart, while the same scene met again
-            # later sits near 0.80: a bar read off frame-jitter is far tighter than how much a thing
-            # actually varies between encounters, so nothing is ever re-recognised. A durable therefore
-            # REMEMBERS the width at which it has accepted, and every acceptance widens it — the
-            # tolerance is learned from meetings, not assumed. (Same shape as phase_memory's weight
-            # accretion, which this block already borrows for depth.)
-            # Two ways in, and they cover the two regimes:
-            #   · INSIDE the learned width — a duplicate, or a variation this basin already admits;
-            #   · an unambiguous OUTLIER among the durables — a revisit the basin has NOT learned yet.
-            # The outlier clause alone was tried and failed: consecutive chunks are near-duplicates, so
-            # half the distribution is the candidate's own siblings and a cluster of duplicates HIDES
-            # ITSELF, driving the bar to ~1.0. It works only BECAUSE the width clause keeps the durable
-            # set deduplicated. With no distribution yet, the floor disables the outlier clause and the
-            # conservative width alone decides — a wrong MERGE is unrecoverable (one view ate a whole
-            # route), a wrong SPLIT costs a slot a later meeting can still deepen.
-            cph = self._hold_phases[chunk_key]
-            own = min(float(np.cos(cph - np.asarray(p)).mean())
-                      for _, p in self._chunk_src[chunk_key])
-            best_k, best_res = None, own
-            # ⊙⊙ MATCH ONLY WITHIN THE SAME HIERARCHY LEVEL. A chunk-of-chunks (its members are chunks) is
-            # NOT a re-visit of a floor-1 chunk it superposes: superpose(животные,растения,еда) resonates
-            # with «животные» above its width, so the matcher would DEEPEN «животные» and the L2 abstraction
-            # «существа» would never crystallise (spiral_recursion_probe: L2 stuck in held over 6 reps, the
-            # spiral read but did not climb). A rung and the rung above it are distinct — compare like with
-            # like (members-are-chunks vs members-are-concretes).
-            cand_l2 = any(str(mk).startswith("chunk:") for mk, _ in self._chunk_src[chunk_key])
-            dks = [d for d, e in self._durable_chunks.items()
-                   if any(str(mk).startswith("chunk:") for mk, _ in e[2]) == cand_l2]
-            if self.merge_by == "identity":
-                # the SAME members in the same places, or nothing — a lexicon deepens a word it has
-                # met before and registers a new one otherwise; it never lets a neighbour absorb it
-                dks = []
-                if chunk_key in self._durable_chunks:
-                    best_k, best_res = chunk_key, 1.0
-            if dks:
-                sims = np.array([float(np.cos(cph - self._durable_chunks[d][0]).mean()) for d in dks])
-                bi = int(sims.argmax())
-                rest = np.delete(sims, bi)
-                matched = sims[bi] >= self._durable_chunks[dks[bi]][3]
-                if not matched and rest.size >= _ADAPTIVE_MIN_SAMPLES:
-                    # ⚠ hard_floor is a FLOOR ON THE RETURNED THRESHOLD, not an under-sampled
-                    # fallback — passing anything high here silently pins the bar above every
-                    # candidate and the clause never fires (it cost two rounds to notice). The
-                    # under-sampled case is gated by `rest.size` instead, so a young durable set
-                    # is judged by the conservative width alone.
-                    matched = sims[bi] >= adaptive_resonance_threshold(
-                        rest, sigma_k=_DURABLE_OUTLIER_K, hard_floor=0.0, robust=True)
-                if matched:
-                    best_k, best_res = dks[bi], float(sims[bi])
-            if best_k is not None:
-                # RECOGNISED → deepen the basin (LTP). Keep phases + src STABLE: refreshing them to each latest
-                # instance accretes nesting (durable maxDepth 16→24 on a long drift — a durable-side runaway).
-                # An abstraction is STABLE — recognition strengthens it, it does not restructure it.
-                self._durable_chunks[best_k][1] += _DURABLE_CHUNK_DEEPEN
-                self._base_plant(best_k, self._durable_chunks[best_k])   # the standing field deepens with it
-                # …and re-read the basin's width from the SPREAD of what it has accepted.
-                # ⊙⊙ THE COMPARATOR. `best_res` is the residual this merge was accepted at, and the
-                # code used to throw it away. It is an error signal: measured against ground-truth
-                # position on a driven route, merges that landed on the WRONG place carry a
-                # residual 1.7-2.5 pooled sd above the ones that landed right (r = +0.62…+0.75
-                # across merge rates). That is CA1's job — compare what was predicted against what
-                # arrived — and the quantity was already in hand.
-                # ⚠ It replaces a RATCHET. `width = min(width, res)` only ever opened, so ONE
-                # distant merge widened the basin permanently and the next distant one widened it
-                # again — «one view eats the world» with extra steps, and this project has been
-                # bitten by exactly that shape before (a forecast that only moved down → «tired»
-                # forever). Mean − σ over the accepted set recovers: a run of good merges pulls the
-                # width back in, and a single outlier cannot pry it open for good.
-                acc = self._durable_chunks[best_k][4]
-                acc.append(best_res)
-                if len(acc) > _DURABLE_ACCEPT_MEMORY:
-                    acc.pop(0)
-                a = np.asarray(acc, dtype=float)
-                self._durable_chunks[best_k][3] = float(a.mean() - a.std())
+                    self._hold_drop(k)
+                continue
+            self._lay_chunk(mkeys, phs)
+
+    def _lay_chunk(self, mkeys, phs) -> str:
+        """Положить чанк — суперпозицию членов — в окно (члены уходят из удержания, чанк держит их весом сильнейшего) с
+        разворотом и долговременной консолидацией. Один закон для хвоста окна, точки предложения и чанка из чанков.
+        → ключ долговременного чанка — свой или тот, в который слился."""
+        composite = np.zeros(self.n, dtype=complex)
+        for ph in phs:
+            composite += np.exp(1j * ph)
+        chunk_key = "chunk:" + "|".join(sorted(str(k) for k in mkeys))
+        chunk_w = max(self._hold.get(k, 0.0) for k in mkeys)
+        member_phases = [ph.copy() for ph in phs]
+        for k in mkeys:
+            self._hold_drop(k)
+        self._hold_set(chunk_key, np.angle(composite) % TWO_PI, chunk_w)
+        self._set_src(chunk_key, list(zip(mkeys, member_phases)))
+        # узнать среди долговременных: бар — собственная ширина бассейна (как тесно на нём сидят принятые), ⊕
+        # однозначный выброс среди долговременных — возврат, которого бассейн ещё не выучил
+        cph = self._hold_phases[chunk_key]
+        own = min(float(np.cos(cph - np.asarray(p)).mean())
+                  for _, p in self._chunk_src[chunk_key])
+        best_k, best_res = None, own
+        # сравнение только внутри яруса: чанк чанков — не возврат чанка, который он суперпонирует
+        cand_l2 = any(str(mk).startswith("chunk:") for mk, _ in self._chunk_src[chunk_key])
+        dks = [d for d, e in self._durable_chunks.items()
+               if any(str(mk).startswith("chunk:") for mk, _ in e[2]) == cand_l2]
+        if self.merge_by == "identity":
+            # словарь: тот же набор с точностью до случайного слова — доля общих членов, не созвучие суперпозиций
+            dks = []
+            if chunk_key in self._durable_chunks:
+                best_k, best_res = chunk_key, 1.0
             else:
-                self._durable_chunks[chunk_key] = [cph.copy(), _DURABLE_CHUNK_INIT,
-                                                   list(self._chunk_src[chunk_key]), own, [own]]
-                self._base_plant(chunk_key, self._durable_chunks[chunk_key])
+                mine = set(self._chunk_concrete_keys(chunk_key))
+                for dk, entry in self._durable_chunks.items():
+                    theirs = {m for m, _ in entry[2] if not str(m).startswith("chunk:")}
+                    if not theirs or not mine:
+                        continue
+                    j = len(mine & theirs) / len(mine | theirs)
+                    if j > 0.5 and j > best_res:
+                        best_k, best_res = dk, j
+        if dks:
+            sims = np.cos(cph - np.stack([self._durable_chunks[d][0] for d in dks])).mean(axis=1)
+            bi = int(sims.argmax())
+            rest = np.delete(sims, bi)
+            matched = sims[bi] >= self._durable_chunks[dks[bi]][3]
+            if not matched and rest.size >= _ADAPTIVE_MIN_SAMPLES:
+                # hard_floor — пол возвращаемого бара, не запасной путь: молодой набор решает ширина
+                matched = sims[bi] >= adaptive_resonance_threshold(
+                    rest, sigma_k=_DURABLE_OUTLIER_K, hard_floor=0.0, robust=True)
+            if matched:
+                best_k, best_res = dks[bi], float(sims[bi])
+        if best_k is not None:
+            # узнан → бассейн углубляется; фазы и члены стабильны (иначе копится вложенность), ширина — среднее − σ
+            # принятых невязок: хорошие слияния стягивают её, одиночный выброс не раскрывает навсегда
+            self._durable_chunks[best_k][1] += _DURABLE_CHUNK_DEEPEN
+            acc = self._durable_chunks[best_k][4]
+            acc.append(best_res)
+            if len(acc) > _DURABLE_ACCEPT_MEMORY:
+                acc.pop(0)
+            a = np.asarray(acc, dtype=float)
+            self._durable_chunks[best_k][3] = float(a.mean() - a.std())
+        else:
+            self._durable_chunks[chunk_key] = [cph.copy(), _DURABLE_CHUNK_INIT,
+                                               list(self._chunk_src[chunk_key]), own, [own]]
+        return best_k if best_k is not None else chunk_key
 
-    def durables_at(self, of_chunks: bool = False) -> dict:
-        """The durable chunks of ONE RUNG. `of_chunks=False` — those whose members are concretes (a
-        PLACE over things); `True` — those whose members are themselves chunks (a REGION over places).
+    def close_sentence(self, items) -> "str | None":
+        """Точка кладёт предложение чанком — суперпозицией его слов — тут же: слова остаются в окне, чанк держит их сверху.
+        От чанка прошлого предложения к этому ложится «что за чем» тем же законом, что между словами — по нему мысль ходит
+        между предложениями и читается тема разговора (`chunk_chain`). Одно слово чанком не бывает."""
+        keys, phs = [], []
+        for key, ph in items:
+            key = str(key)
+            if key in keys:
+                continue
+            keys.append(key)
+            phs.append(np.asarray(ph, dtype=float) % TWO_PI)
+        if len(keys) < 2:
+            return None
+        ck = self._lay_chunk(keys, phs)
+        for key, ph in zip(keys, phs):                          # внутренность остаётся горячей
+            self._hold_set(key, ph, 1.0)
+        held_key = "chunk:" + "|".join(sorted(keys))
+        self.plant_node(held_key, self._hold_phases[held_key])
+        prev = self._last_chunk
+        if prev is not None and prev != ck:
+            pp, cp = self._chunk_phases(prev), self._chunk_phases(ck)
+            if pp is not None and cp is not None:
+                self.plant_edge(pp, cp, durable=(prev, ck))
+        self._last_chunk = ck
+        return ck
 
-        The same test `_chunk_aged` already matches by, given to the READER. A rung and the rung above
-        it are distinct and must be compared like with like — the chunker obeys that, the readout did
-        not, and mixing them is not harmless: a region IS the superposition of its places, so it sits
-        near every one of them and an argmax over the whole durable set flips between «I am at this
-        corner» and «I am in this district». Measured on the driven route — A→B→A returns 34%, and the
-        settled overlap 0.372, far too shallow for a field that has actually fallen into a basin."""
-        return {k: e for k, e in self._durable_chunks.items()
-                if any(str(mk).startswith("chunk:") for mk, _ in (e[2] or ())) == bool(of_chunks)}
+    def _chunk_phases(self, key):
+        """Фазы чанка по ключу: долговременные, держимые или конца связи — где он ещё есть."""
+        entry = self._durable_chunks.get(str(key))
+        if entry is not None:
+            return np.asarray(entry[0], dtype=float)
+        ph = self._hold_phases.get(str(key))
+        if ph is None:
+            ph = self._link_nodes.get(str(key))
+        return None if ph is None else np.asarray(ph, dtype=float)
+
+    def chunk_chain(self, depth: int = 24) -> list:
+        """Цепь предложений — от последнего чанка назад по «что за чем» среди чанков, в порядке разговора. Чтение, не
+        ход: начинается со свежего поля и усталости после себя не оставляет, но внутри чтения пройденное устаёт — от
+        повторённого чанка назад ведут два ребра, и обход достаёт обе ветви."""
+        k = self._k
+        saved = self._fat[:k].copy()
+        self._fat[:k] = 0.0
+        cur, out = self._last_chunk, []
+        while cur is not None and len(out) < int(depth):
+            out.append(cur)
+            cur, _ = self.next_of(cur, backward=True, adapt=True)
+        self._fat[:k] = saved
+        seen: set = set()
+        chain = []
+        for c in reversed(out):
+            if c not in seen:
+                seen.add(c)
+                chain.append(c)
+        return chain
+
+    def _read_among(self, theta, cands, adapt: bool = True) -> tuple:
+        """Чтение среди `cands`: перекрытие × бодрость; `adapt` — победитель устаёт (ход), иначе чтение."""
+        if self._k == 0 or not cands:
+            return None, 0.0
+        o = self.sims(self._phasor(theta)) * self._awake()
+        o = np.where(self._rows_where(keys=cands), o, -np.inf)
+        i = int(np.argmax(o))
+        if not np.isfinite(o[i]) or o[i] <= 0.0:
+            return None, 0.0
+        if adapt:
+            self._tire_row(i)
+        return self._key_at[i], float(o[i])
+
+    def container_of(self, key, adapt: bool = True) -> tuple:
+        """Вверх: чанк, внутри которого стоит узел, — чтение среди чанков-контейнеров (слово в трёх предложениях — три
+        контейнера, выбирает свежее)."""
+        xi = self._nodes.get(str(key))
+        if xi is None:
+            return None, 0.0
+        return self._read_among(xi, self._containers().get(str(key), ()), adapt=adapt)
+
+    def member_of(self, key, adapt: bool = True) -> tuple:
+        """Вниз: свежий член чанка — чтение среди его членов от фаз суперпозиции."""
+        xi = self._nodes.get(str(key))
+        if xi is None:
+            return None, 0.0
+        cands = [m for m, _ in (self._chunk_src.get(str(key)) or []) if m in self._nodes]
+        return self._read_among(xi, cands, adapt=adapt)
 
     def chunk_members(self, key: str) -> list:
-        """The member keys folded into a chunk-slot — ONE level of «разворот». Empty for a concrete. For a
-        chunk-of-chunks these are sub-chunk keys (recurse for deeper, or `_expand_chunk` straight to the
-        concrete phases). Reads `_chunk_src` — the exact membership the chunk was built from."""
+        """Ключи, свёрнутые в чанк, — один уровень разворота; пусто для конкретного."""
         src = self._chunk_src.get(str(key))
         return [mk for mk, _ in src] if src else []
 
     def chunk_name(self, key: str) -> "str | None":
-        """The NAME a durable chunk has earned, or None while it is still a nameless metawell. A named
-        chunk is a rung on the spiral: it reads out as ONE word instead of a member list, so it can enter
-        the next floor's superposition as an element (docs/abstraction-spiral.ru.md)."""
+        """Имя, заработанное долговременным чанком, или None: названный чанк входит в суперпозицию яруса выше одним
+        словом (`docs/wave-operations.ru.md`, «Абстракция и иерархия»)."""
         return self._chunk_names.get(str(key))
 
     def name_gate(self, chunk_key: str, name_phases: np.ndarray, sigma_k: float = 1.5,
                   n_rand: int = 48) -> "tuple[bool, float, float]":
-        """The WAVE GATE on an S2-PROPOSED name (name_resonance_probe: S2 generates, the wave gates). A
-        name is accepted only when it fits the metawell above how a TYPICAL known word does — honest-by-
-        construction, the place_says_itself rule made mechanical: the word is read OFF the result, never
-        asserted into it. Its job is to catch an S2 MISFIRE, not to judge aesthetics.
-
-        Two design choices the probes forced:
-          · SHARP, not blurry — resonance is measured against the members (the unfolded concretes), NOT
-            the superposition-metawell. Averaging phases is «муть» (wave-operations); a name resonates
-            with the SPECIFICS it names. Mean over members = sharp matching.
-          · a REAL-WORD control, not random phases — an unrelated WORD resonates ~0.1-0.18 (embeddings
-            share structure), while random phases resonate ~0 and scale as 1/√n, so a random-phase bar
-            collapses in a large belief and lets any word through (measured: bar +0.056 at n=256). The
-            control is the field's OTHER known concepts — how a typical word sits on these members — with
-            this chunk's own members excluded (a member fits trivially: the ceiling, not a control). Bar =
-            mean+kσ. Random phases are only the cold-start fallback (< 3 other concepts known).
-        Returns (fits, resonance, bar)."""
+        """Волновые ворота имени, предложенного S2: имя принимается, если оно ложится на членов чанка выше, чем типичное
+        знакомое слово (бар — среднее + kσ по контрольным словам поля без членов этого чанка на любой глубине; случайные
+        фазы — лишь на холодном старте). Резонанс — с членами, не с размытой суперпозицией. → (принято, резонанс, бар)."""
         src = self._chunk_src.get(str(chunk_key))
         if not src:
             return False, 0.0, 0.0
-        # a member is represented by what it IS in the field: a NAMED sub-chunk by its NAME-phase (so an L2
-        # name matches word-against-word with the floor-1 names, exactly as the read-out climbs through the
-        # rungs), an unnamed member by its own phase. Without this an L2 name is matched against the blurry
-        # superpose-of-superposes and the signal vanishes (measured: right and control names both ~0.13).
-        member_phs = [self._chunk_name_ph.get(str(mk), np.asarray(mp, dtype=float)) for mk, mp in src]
+        # член представлен тем, что он есть в поле: названный подчанк — фазами имени, прочий — своими фазами
+        MP = np.stack([np.asarray(self._chunk_name_ph.get(str(mk), np.asarray(mp, dtype=float)), dtype=float)
+                       for mk, mp in src])
         nph = np.asarray(name_phases, dtype=float)[: self.n] % TWO_PI
 
-        def fit(ph):                                          # SHARP: mean resonance with the members
-            return float(np.mean([float(np.cos(ph - np.asarray(mp)).mean()) for mp in member_phs]))
+        def fit(ph):                                          # средний резонанс с членами; `ph` — (n,) или стопка (k, n)
+            ph = np.asarray(ph, dtype=float)
+            if ph.ndim == 1:
+                return float(np.cos(ph - MP).mean(axis=-1).mean())
+            return np.concatenate([np.cos(ph[s:s + _GATE_BLOCK, None, :] - MP).mean(axis=-1).mean(axis=-1)
+                                   for s in range(0, len(ph), _GATE_BLOCK)])
 
         res = fit(nph)
-        # exclude EVERYTHING under this chunk from the control, RECURSIVELY — its direct members AND, for a
-        # chunk-of-chunks, the concretes of its sub-chunks. Else a sub-chunk's own members (собака under the
-        # «животные» rung of an L2) sit in the control, resonate high with the metawell, and inflate the bar
-        # so no abstract L2 name can pass (measured: bar +0.279, every candidate rejected). A name is judged
-        # against words OUTSIDE the abstraction, never against its own parts at any depth.
         excluded = self._chunk_concrete_keys(str(chunk_key)) | {str(mk) for mk, _ in src}
-        ctrl = [fit(np.asarray(v[0], dtype=float))
-                for k, v in self._durable_concepts.items() if str(k) not in excluded]
+        ctrl = [np.asarray(v, dtype=float) for k, v in self._link_nodes.items() if str(k) not in excluded]
         if len(ctrl) >= 3:
-            a = np.asarray(ctrl)                             # how a TYPICAL known word fits these members
-        else:                                                # cold start — random-phase floor
-            rng = np.random.default_rng(self._seed)
-            a = np.array([fit(rng.uniform(0, TWO_PI, self.n)) for _ in range(n_rand)])
+            a = fit(np.stack(ctrl))
+        else:
+            a = fit(np.random.default_rng(self._seed).uniform(0, TWO_PI, (n_rand, self.n)))
         bar = float(a.mean() + sigma_k * a.std())
         return res > bar and res > 0.0, res, bar
 
     def name_chunk(self, key: str, name: str, name_phases: np.ndarray,
                    sigma_k: float = 1.0) -> bool:
-        """Give a durable chunk a name IF it passes `name_gate`. The name is stored as a read-off label,
-        NOT written into the chunk key (which stays the member-address «chunk:…|…»): place_says_itself —
-        merging discovers sameness, the name is read off the result. Returns True if the name took."""
+        """Дать долговременному чанку имя, если оно проходит `name_gate`; имя — прочитанная метка, ключ чанка остаётся
+        адресом членов. → принято ли."""
         fits, _res, _bar = self.name_gate(key, name_phases, sigma_k=sigma_k)
         if fits and str(key) in self._durable_chunks:
             self._chunk_names[str(key)] = name
             self._chunk_name_ph[str(key)] = np.asarray(name_phases, dtype=float)[: self.n] % TWO_PI
         return fits
 
-    def rem_downscale(self, factor: float = _DURABLE_REM_FACTOR, floor: float = _DURABLE_REM_FLOOR) -> int:
-        """REM synaptic homeostasis (Tononi SHY; Igor «ночью связи ослабевают при сне»). Every consolidated
-        basin — chunk-abstraction AND concept — WEAKENS by `factor`, global and gentle («не терять сильно за
-        ночь»): what the day deepened (high weight) stays above `floor`, the rarely-active sinks below and
-        ATROPHIES. Two days of use → survives; a one-off day sinks. Wave-native REM consolidation replacing the
-        graph replay_touches path (belief узнаёт + кристаллизует сам). Returns the number pruned. Called from REM."""
+    # ── ночь ──────────────────────────────────────────────────────────────────
+    def rem_downscale(self, factor: float = _DURABLE_REM_FACTOR, floor: float = _DURABLE_REM_FLOOR) -> list:
+        """Ночь (Tononi SHY): каждый долговременный бассейн и каждая связь слабеют законом глубины (`downscaled`:
+        глубокое распадается медленнее); заряженное у порога добирается (решает исход ровно у порога), ниже `floor` —
+        атрофия. После ночи поле и члены пересобираются. → ключи ушедшего."""
         pruned: list = []
-        for store in (self._durable_chunks, self._durable_concepts):
+        for store in (self._durable_chunks,):
             for k in list(store):
-                # ⊙⊙⊙ ГЛУБОКОЕ РАСПАДАЕТСЯ МЕДЛЕННЕЕ (Igor 07-27: «сильные знания живут долго, за десять
-                # ночей не должны совсем умереть; умирает в основном то, что было днём, либо прошло
-                # очень много времени»). Ослабление было ОДИНАКОВЫМ для всех, то есть чистая экспонента:
-                # мерено — даже твёрдый бассейн 6.0 умирал к седьмой ночи, а через десять не оставалось
-                # ничего. Это и есть системная консолидация: чем глубже след, тем меньше он зависит от
-                # хрупкого хранилища. Показатель берётся из собственных величин органа (вес против
-                # порога), новой константы нет: свежее дневное сыпется за пару ночей, твёрдое теряет
-                # проценты и держится годами, а уходит только когда его очень долго не проживают.
-                depth = 1.0 + store[k][1] / max(float(floor), 1e-9)
-                store[k][1] *= float(factor) ** (1.0 / depth)
-                # ⊙⊙ НОЧЬ ТРАТИТСЯ ТАМ, ГДЕ РЕШАЕТ ИСХОД. Ослабление выше — глобальное и правильное
-                # (SHY), но поддержка шла ВЕРШИНЕ, которая выживет и так, а у порога не поддерживали
-                # никого. В биологии наоборот: шпиндели вытягивают промежуточное по силе, потому что
-                # сильное удержится само. Здесь добор идёт заряженным — тем, что было прожито в
-                # значимый момент, — и только пока они у порога: доля добора падает по мере того, как
-                # бассейн от порога уходит. Незаряженный слабый след гибнет, как гиб: ночь, спасающая
-                # всё подряд, сохранила бы шум.
+                store[k][1] = downscaled(store[k][1], factor, floor)
                 q = float(self._charge.get(k, 0.0))
                 if q > 0.0:
-                    # ⚠ Добор ПИКОМ У ПОРОГА, а не «чем слабее, тем больше»: первая формула давала
-                    # тем больше, чем ниже след, и спасала шум, а пограничных не вытягивала (мерено:
-                    # 0.12 выжил, 0.25 умер). Ночь решает исход ровно у порога — глубоко внизу она
-                    # уже не спасёт, наверху не нужна.
                     _f = max(float(floor), 1e-9)
-                    near = max(0.0, 1.0 - abs(store[k][1] - _f) / _f)
+                    near = max(0.0, 1.0 - abs(store[k][1] - _f) / _f)   # добор пиком у порога, не «чем слабее, тем больше»
                     store[k][1] += q * _f * near
                     self._charge[k] = q * float(factor)           # заряд и сам тает за ночь
                 if store[k][1] < float(floor):
                     del store[k]
-                    self._chunk_names.pop(k, None)               # a pruned chunk loses its name (use-it-or-lose-it)
+                    self._chunk_names.pop(k, None)               # ушедший чанк теряет имя
                     self._chunk_name_ph.pop(k, None)
                     pruned.append(k)
-        self._base_sym = None            # sleep re-weighted EVERY basin — the standing field is re-assembled
-        # ⊙ WHAT DIED IS NAMED, not just counted: an abstraction rarely lives alone — a place is a node
-        # in a route, a word sits in a succession — and whoever holds those edges has to hear about it,
-        # or the graph keeps pointing at a well that is no longer there.
+        for links, arrow in ((self._durable_edges, "→"), (self._durable_assoc, "↔")):   # связи — тем же законом
+            for e in list(links):
+                w = downscaled(links[e], factor, floor)
+                if w < float(floor):
+                    del links[e]
+                    pruned.append(f"{e[0]}{arrow}{e[1]}")
+                else:
+                    links[e] = w
+        alive = {k for e in list(self._durable_edges) + list(self._durable_assoc) for k in e}
+        for k in [k for k in self._link_nodes if k not in alive]:   # узел без единой связи уходит из стоячих
+            del self._link_nodes[k]
+        self._assoc_nb = {}
+        for a, b in self._durable_assoc:
+            self._assoc_nb.setdefault(a, set()).add(b)
+            self._assoc_nb.setdefault(b, set()).add(a)
+        self._rebuild()
         return pruned
 
-    def consolidate_wave_resident(self, top_n: int = _RESIDENT_TOP_N) -> int:
-        """Stage 3a — the RESIDENT self-core read from the WAVE, not graph replay_touches: the most-often-ACTIVE
-        concepts (highest held-activity weight) crystallise as resident («кто я» = what surfaces most). belief
-        узнаёт + КРИСТАЛЛИЗУЕТ сам — completing scaffold→atrophy; the graph keeps its own roles (store · RAG ·
-        confidence · teacher). Resident edges that still join two residents survive. Idempotent, called from REM."""
-        if not self._durable_concepts:
-            return 0
-        top = sorted(self._durable_concepts, key=lambda k: self._durable_concepts[k][1], reverse=True)[:top_n]
-        self._resident_nodes = {k: self._durable_concepts[k][0].copy() for k in top}
-        keys = set(self._resident_nodes)
-        self._resident_edges = [(a, b) for a, b in self._resident_edges if a in keys and b in keys]
-        self._base_sym = None                                    # the self-core itself was swapped
-        self.reset()                                             # rebuild W with the wave-chosen self-core
-        return len(top)
+    def forget(self, keys) -> None:
+        """Узлы ушли из мира (умерла яма места): их долговременные рёбра уходят с ними, связанные только ими концы — тоже;
+        поле пересобирается."""
+        dead = {str(k) for k in keys}
+        for e in [e for e in self._durable_edges if e[0] in dead or e[1] in dead]:
+            del self._durable_edges[e]
+        alive = {k for e in list(self._durable_edges) + list(self._durable_assoc) for k in e}
+        for k in dead:
+            if k not in alive:
+                self._link_nodes.pop(k, None)
+        self._rebuild()
 
     def held_keys(self) -> list:
-        """Concepts currently held in working memory, by descending hold weight («что держится в уме»)."""
+        """Держимое окна по убыванию удержания («что держится в уме»)."""
         return [k for k, _ in sorted(self._hold.items(), key=lambda t: -t[1])]
 
-    def set_resident_core(self, node_embeddings: dict, edges: list | None = None) -> None:
-        """Pin the self-core — the most-lived beliefs that stay in RAM across context swaps. Re-projected
-        + planted; survives reset(). Called from consolidation with the substrate's most-replayed nodes
-        («кто я» = what surfaces most often). Replaces the whole resident set each call (idempotent)."""
-        self._resident_nodes = {str(k): self._project(e) for k, e in node_embeddings.items()
-                                if e is not None and len(e)}
-        keys = set(self._resident_nodes)
-        self._resident_edges = [(str(a), str(b)) for a, b in (edges or [])
-                                if str(a) in keys and str(b) in keys]
-        self._base_sym = None                                    # a new self-core — re-assemble the standing field
-        self.reset()                                             # rebuild W with the new resident base
+    def mass(self) -> float:
+        """Сумма всего, что ночь спускает: рёбра, звёзды, чанки — доля ядра в давлении сна."""
+        return float(sum(self._durable_edges.values()) + sum(self._durable_assoc.values())
+                     + sum(float(e[1]) for e in self._durable_chunks.values()))
 
-    # ── persistence — only the RESIDENT self-core is durable; the working window is ephemeral
-    # (reloads from the graph on the next context), so W is NOT saved (smaller bundle, RAM-model honest).
+    # ── связка: сохраняется долговременное (концы связей, рёбра, звёзды, чанки с именами); поле и члены — пересборка
     def to_dict(self) -> dict:
-        # ⊙⊙ The CONSOLIDATED layer is durable across a RELOAD, not just a within-session reset()
-        # (Igor 07-23: «chunk of chunks должно сохраняться»). The old bundle saved only the resident
-        # self-core, on the bet that the wave rebuilds its abstractions from the GRAPH — but a
-        # chunk-of-chunks is a wave-native crystallisation (a place, a letter form, a self-learned
-        # identity) with NO graph text behind it, so it could not be rebuilt and was simply lost at
-        # every session boundary. `chunk_persistence_probe` measured it on plain concepts: 4 chunks
-        # recognising their theme at +0.94 → 0 after reload. A self-learned abstraction that vanishes
-        # at a boundary was never really learned. So the earned durables persist too. `_chunk_src` is
-        # NOT saved separately — its members ride in each durable's entry[2], and reset() restores it.
         return {
             "n_units": self.n,
             "gain": self.gain,
             "seed": self._seed,
-            "resident_nodes": {k: v.tolist() for k, v in self._resident_nodes.items()},
-            "resident_edges": [list(e) for e in self._resident_edges],
+            "link_nodes": {k: np.asarray(v).tolist() for k, v in self._link_nodes.items()},
+            "durable_edges": [[a, b, float(w)] for (a, b), w in self._durable_edges.items()],
+            "durable_assoc": [[a, b, float(w)] for (a, b), w in self._durable_assoc.items()],
             "durable_chunks": {
                 k: [np.asarray(v[0]).tolist(), float(v[1]),
                     [[str(mk), np.asarray(mp).tolist()] for mk, mp in v[2]],
                     float(v[3]), [float(x) for x in v[4]]]
                 for k, v in self._durable_chunks.items()
             },
-            "durable_concepts": {k: [np.asarray(v[0]).tolist(), float(v[1])]
-                                 for k, v in self._durable_concepts.items()},
-            # a named metawell is a spiral rung — its name must outlive the reload alongside its body
-            # (same gap the 07-24 audit closed for the body: «existing ≠ persisted»).
             "chunk_names": dict(self._chunk_names),
             "chunk_name_ph": {k: np.asarray(v).tolist() for k, v in self._chunk_name_ph.items()},
+            "last_chunk": self._last_chunk,
+            "merge_by": self.merge_by,
         }
 
     @classmethod
     def from_dict(cls, d: dict) -> "BeliefCore":
-        inst = cls(n_units=int(d.get("n_units", 256)),
-                   gain=float(d.get("gain", 0.1)), seed=int(d.get("seed", 42)))
+        inst = cls(n_units=int(d["n_units"]), gain=float(d["gain"]), seed=int(d["seed"]), merge_by=str(d["merge_by"]))
         try:
-            inst._resident_nodes = {k: np.asarray(v, dtype=float)
-                                    for k, v in d.get("resident_nodes", {}).items()}
-            inst._resident_edges = [tuple(e) for e in d.get("resident_edges", [])]
-            # Restore the consolidated layer BEFORE reset() — reset() re-plants each durable chunk
-            # into W and rebuilds `_chunk_src` from its members (entry[2]), so the abstraction is
-            # not just present but WORKS (recognises its theme) the moment the core loads.
+            inst._link_nodes = {str(k): np.asarray(v, dtype=float) for k, v in d.get("link_nodes", {}).items()}
+            inst._durable_edges = {(str(a), str(b)): float(w) for a, b, w in d.get("durable_edges", [])}
+            inst._durable_assoc = {(str(a), str(b)): float(w) for a, b, w in d.get("durable_assoc", [])}
+            for a, b in inst._durable_assoc:
+                inst._assoc_nb.setdefault(a, set()).add(b)
+                inst._assoc_nb.setdefault(b, set()).add(a)
             inst._durable_chunks = {
                 k: [np.asarray(v[0], dtype=float), float(v[1]),
                     [(str(mk), np.asarray(mp, dtype=float)) for mk, mp in v[2]],
                     float(v[3]), [float(x) for x in v[4]]]
                 for k, v in d.get("durable_chunks", {}).items()
             }
-            inst._durable_concepts = {k: [np.asarray(v[0], dtype=float), float(v[1])]
-                                      for k, v in d.get("durable_concepts", {}).items()}
-            # names ride alongside — only for chunks that actually reloaded (a stale name has no body)
+            # имена — только у чанков, что загрузились (у имени без тела читателя нет)
             inst._chunk_names = {str(k): str(v) for k, v in d.get("chunk_names", {}).items()
                                  if str(k) in inst._durable_chunks}
             inst._chunk_name_ph = {str(k): np.asarray(v, dtype=float)
                                    for k, v in d.get("chunk_name_ph", {}).items()
                                    if str(k) in inst._durable_chunks}
-            inst.reset()                                  # rebuild W from resident + durable chunks
+            inst._last_chunk = d["last_chunk"]
+            inst._rebuild()
         except Exception:
-            swallowed()                                          # corrupt/old bundle → empty core, relearns
+            swallowed()                                          # битая или старая связка → пустое ядро, учится заново
         return inst

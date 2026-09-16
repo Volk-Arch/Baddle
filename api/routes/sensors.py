@@ -1,163 +1,18 @@
-"""sensors routes - split from api/app.py."""
+"""Sensor routes: event stream, voice, radio, drive session, book feed."""
 from __future__ import annotations
 
-from flask import Blueprint, Response, jsonify, render_template, request
+from flask import Blueprint, Response, jsonify, request
 
 from .._core import get_runtime
 from utils.swallow import swallowed
 
 bp = Blueprint("sensors", __name__)
 
-@bp.route("/api/input/live", methods=["POST"])
-def api_input_live():
-    """Continuous input — the current (uncommitted) chat buffer colours the
-    cortical text slot live via the char encoder. TRANSIENT (no phase_memory) — the
-    text is committed to memory only on send, so it never self-surfaces in RAG.
-    Body: {buffer: str}. См. Runtime.feed_live_text."""
-    rt = get_runtime()
-    data = request.get_json(silent=True) or {}
-    return jsonify(rt.feed_live_text(str(data.get("buffer", ""))))
-
-
-@bp.route("/api/sensor/keystroke", methods=["POST"])
-def api_sensor_keystroke():
-    """Push batched keystroke events → body[2] typing_rate phase.
-
-    Body: {"events": [{"char": "a"}, ...]} OR {"n": 5, "chars": "hello"}
-
-    Each request stored as one SensorReading(kind="keystroke") с aggregated
-    `n` + concatenated `chars`. typing_phase adapter reads `n` from recent
-    readings; future char-level encoder reads `chars`. Reading.ts stamped
-    с current runtime time (frontend clock skew avoided).
-    """
-    from sensors.stream import SensorReading
-
-    data = request.get_json(silent=True) or {}
-    rt = get_runtime()
-
-    events = data.get("events")
-    if isinstance(events, list) and events:
-        chars = "".join(
-            str(e.get("char", ""))[:1] for e in events if isinstance(e, dict)
-        )
-        n = len(events)
-    else:
-        chars = str(data.get("chars", ""))
-        n = int(data.get("n", len(chars) or 0))
-
-    if n <= 0:
-        return jsonify({"ok": False, "reason": "no_events"}), 400
-
-    reading = SensorReading(
-        ts=rt.loop.ts,
-        source="user_keystroke",
-        kind="keystroke",
-        metrics={"n": n, "chars": chars},
-        confidence=1.0,
-    )
-    rt.sensor_stream.push(reading)
-    return jsonify({"ok": True, "n": n, "stream_size": len(rt.sensor_stream)})
-
-
-# ── Polar H10 — real HR/HRV → the same sensor_stream the simulator feeds.
-# The user's heart wave influences the substrate ORGANICALLY (no formula): Path A
-# (RR → body[0]/body[1] breath/hr phase → Kuramoto + coherence) + Path B (HRV →
-# posteriors → chem). The adapter runs its own asyncio loop in a daemon thread;
-# BLE deps (bleak/bleakheart) are the adapter's lazy import. См. adapters/polar.py.
-@bp.route("/api/sensor/polar/connect", methods=["POST"])
-def api_polar_connect():
-    """Start the Polar H10 BLE adapter (scan + connect + stream) in the background."""
-    import asyncio
-    import threading
-    import sys
-    rt = get_runtime()
-    existing = getattr(rt, "_polar_adapter", None)
-    if existing is not None and existing.is_connected:
-        return jsonify({"ok": True, "already_connected": True,
-                        "battery": existing.battery_level})
-    # Stop any stale adapter/thread before starting a fresh one.
-    if existing is not None:
-        prev_loop = getattr(rt, "_polar_loop", None)
-        try:
-            if prev_loop is not None:
-                prev_loop.call_soon_threadsafe(existing.request_stop)
-            else:
-                existing.request_stop()
-        except Exception:
-            swallowed()
-    try:
-        from adapters.polar import PolarH10Adapter
-    except Exception as e:
-        return jsonify({"ok": False, "error": f"polar import failed: {e}"}), 500
-    adapter = PolarH10Adapter(rt.sensor_stream)
-    rt._polar_adapter = adapter
-
-    def _runner():
-        # bleak's BLE backend on Windows needs the Proactor loop (V1 HRVManager
-        # did the same) — without it the connect silently fails on Windows.
-        if sys.platform.startswith("win") and hasattr(asyncio, "ProactorEventLoop"):
-            loop = asyncio.ProactorEventLoop()
-        else:
-            loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        rt._polar_loop = loop
-        try:
-            if loop.run_until_complete(adapter.connect()):
-                loop.run_until_complete(adapter.run())
-        except Exception:
-            swallowed()
-        finally:
-            try:
-                loop.run_until_complete(adapter.disconnect())
-            except Exception:
-                swallowed()
-            loop.close()
-            rt._polar_loop = None
-
-    t = threading.Thread(target=_runner, name="polar-h10", daemon=True)
-    rt._polar_thread = t
-    t.start()
-    # connect() scans up to ~10s asynchronously — return now; client polls /status.
-    return jsonify({"ok": True, "connecting": True})
-
-
-@bp.route("/api/sensor/polar/disconnect", methods=["POST"])
-def api_polar_disconnect():
-    """Signal the Polar adapter to stop (thread-safe) + BLE disconnect."""
-    rt = get_runtime()
-    adapter = getattr(rt, "_polar_adapter", None)
-    loop = getattr(rt, "_polar_loop", None)
-    if adapter is not None:
-        if loop is not None:
-            loop.call_soon_threadsafe(adapter.request_stop)
-        else:
-            adapter.request_stop()
-    return jsonify({"ok": True})
-
-
-@bp.route("/api/sensor/polar/status", methods=["GET"])
-def api_polar_status():
-    """Polar connection + live HR / coherence (UI status + entrainment readout)."""
-    rt = get_runtime()
-    adapter = getattr(rt, "_polar_adapter", None)
-    hrv = rt._latest_hrv()
-    return jsonify({
-        "connected": bool(adapter is not None and adapter.is_connected),
-        "battery": getattr(adapter, "battery_level", None) if adapter else None,
-        "rr_buffer": len(adapter.rr_buffer) if adapter is not None else 0,
-        "hr": hrv.get("heart_rate"),
-        "coherence": hrv.get("hrv_coherence"),
-        "rmssd": hrv.get("hrv_rmssd"),
-    })
-
-
 @bp.route("/api/stream/events")
 def api_stream_events():
-    """SSE — push substrate events к client as they fire. Used by frontend
-    eventBus к surface spontaneous emissions + wave events + interventions
-    в real time (replaces polling).
+    """SSE: push substrate events to the client (the frontend eventBus) as they fire.
 
-    Heartbeat 15s. Auto-reconnects via retry hint.
+    Heartbeat 15 s; the client reconnects via the retry hint.
     """
     import json as _json
     import queue as _queue
@@ -194,67 +49,37 @@ def api_stream_events():
 
 @bp.route("/api/voice/say", methods=["POST"])
 def api_voice_say():
-    """Substrate's own voice — text → formant-synthesised WAV, prosody from STATE.
+    """The substrate's own voice: text → piper WAV, prosody from the current state (`substrate_voice_params`:
+    arousal sets tempo, felt valence the fundamental). The same mouth teaches the ear the sound of the words it
+    reads (`process/hearing`).
 
-    Symmetry: substrate hears AND speaks through the same phoneme path.
-    Microphone audio → CochlearPhaseAdapter → cortex; cortex's textual
-    output → phoneme_synthesizer.text_to_audio → audible waveform → user's
-    ears. Same function in both directions.
-
-    Prosody: `substrate_voice_params` maps the CURRENT state into the voice —
-    arousal (NE) sets tempo, felt valence sets the fundamental («как ты
-    звучишь — из состояния», the substrate_llm_params principle made audible).
-    The same reply in a different mood is a different utterance, so the voice
-    is LIVED, not a fixed render. Headers expose the params for debugging.
-
-    Body: {"text": "..."}  — typically substrate's reply / a one-shot phrase.
-    Returns: audio/wav stream (16-bit mono, 22050 Hz).
-
-    NOT TTS quality — it's a perceptual stand-in: substrate's actual
-    formant synthesis, not a neural voice model. Same coarse robot-cousin
-    sound the cochlear path hears.
+    Body: {"text": "..."}. Returns audio/wav (16-bit mono at the mouth's rate, `piper_voice.SR`).
     """
     import io as _io
     from scipy.io import wavfile as _wavfile
-    from core.phoneme_synthesizer import text_to_audio, SR, VOICE_BRIGHT
     from core.projections import substrate_voice_params
     data = request.get_json(silent=True) or {}
     text = (data.get("text") or "").strip()
     if not text:
         return jsonify({"ok": False, "error": "text required"}), 400
     rt = get_runtime()
-    try:
-        vp = substrate_voice_params(rt.loop.state)
-    except Exception:
-        vp = {}
+    vp = substrate_voice_params(rt.loop.state)
     import numpy as _np
-    f0 = float(vp.get("f0", 120.0)); rate = float(vp.get("rate", 1.0))
-    voice = str(getattr(rt, "voice", "ruslan"))
-    # Piper (intelligible) carries the substrate's prosody when the chosen voice is
-    # installed; otherwise the formant synth — the perceptual cousin the cochlea
-    # hears (process/piper_voice docstring). Both take f0/rate from substrate state.
-    sr_out, wave, engine = SR, None, "formant"
+    f0 = float(vp["f0"]); rate = float(vp["rate"])
+    from process import piper_voice
+    if not piper_voice.available():
+        return jsonify({"ok": False, "error": "рта нет: piper не установлен (process/piper_voice)"}), 503
     try:
-        from process import piper_voice
-        if piper_voice.available(voice):
-            sr_out, wave = piper_voice.synthesize(text, f0=f0, rate=rate, voice=voice)
-            engine = voice
-    except Exception:
-        wave = None
-    if wave is None:
-        try:
-            wave = text_to_audio(text, f0=f0, rate=rate, bright=VOICE_BRIGHT)
-            sr_out = SR
-        except Exception as e:
-            return jsonify({"ok": False, "error": f"synthesis failed: {e}"}), 500
+        sr_out, wave = piper_voice.synthesize(text, f0=f0, rate=rate)
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"synthesis failed: {e}"}), 500
     wave = _np.asarray(wave)
     if wave.size == 0:
         return jsonify({"ok": False, "error": "empty waveform"}), 500
-    # baddle is about to speak — gate the mic for the playback duration (+ reverb
-    # tail) so it doesn't hear its own voice (echo). Backend half of the echo gate.
+    # gate the mic for the playback (+ reverb tail) so baddle doesn't hear its own voice — backend half of the echo gate
     try:
-        rt._mark_speaking(wave.size / float(sr_out))
-        rt._note_own_voice(wave)            # build the self-voice portrait from Piper output
+        rt.ear._mark_speaking(wave.size / float(sr_out))
+        rt.ear._note_own_voice(wave)            # build the self-voice portrait from Piper output
     except Exception:
         swallowed()
     peak = float(_np.max(_np.abs(wave))) or 1.0
@@ -262,199 +87,55 @@ def api_voice_say():
     buf = _io.BytesIO()
     _wavfile.write(buf, sr_out, pcm)
     buf.seek(0)
-    resp = Response(buf.read(), mimetype="audio/wav")
-    resp.headers["X-Baddle-Voice"] = f"engine={engine};f0={vp.get('f0')};rate={vp.get('rate')}"
-    return resp
+    return Response(buf.read(), mimetype="audio/wav")
 
 
 @bp.route("/api/voice/listen", methods=["POST"])
 def api_voice_listen():
-    """Spoken turn → words → grounded reply (the voice half of «learned hearing»).
+    """Spoken turn → words → grounded reply. The voice gives the speaker identity (timbre); `rt.ear.hearing` settles
+    the words onto its own word attractors and calls the vosk teacher (`process/listen_words`) only for what it
+    cannot hear yet. The transcript takes the same grounded path as typed text (`rt.chat`).
 
-    The substrate hears the VOICE (timbre → identity) and now the WORDS: `rt.hearing`
-    settles each segment of the turn onto its own word attractors, and vosk — the
-    teacher (process/listen_words) — is called only for what it cannot yet hear itself.
-    As the vocabulary matures the teacher falls silent; `maturity` reports that share,
-    so «вес смещается к S1» is a measurement, not a claim.
-
-    The honest boundary (planning/learned-hearing.md): the transcript enters the SAME
-    grounded path typed text takes (`rt.chat` — anchored, felt, wave/RAG-grounded) —
-    «voice = keyboard», baddle answers as ITSELF, not a raw LLM Q&A.
-
-    Body: {"waveform": [float…], "sr": int}  (mic/sim audio) — or {"text": "…"} to
-    bypass hearing entirely (testing). Returns {heard, reply, voice_identity, hearing}.
-    Heard a voice but no words → honest «звук без слов» (the timbre path still ran)."""
+    Body: {"waveform": [float…], "sr": int} (mic audio at the device rate) or {"text": "…"} to bypass hearing.
+    Returns {heard, reply}; a voice without words — reply None."""
     import numpy as _np
     data = request.get_json(silent=True) or {}
     rt = get_runtime()
     heard = (data.get("text") or "").strip()
-    voice_identity = None
-    hearing_info = None
     wf = data.get("waveform")
     if wf:
         try:
-            x = _np.asarray(wf, dtype=float)
+            x = _np.asarray(wf, dtype=float).reshape(-1)
             sr = int(data.get("sr", 22050))
-            rt._hear_voice(x)                      # whose voice (gated to voiced) → sets _active_profile
-            voice_identity = rt._last_voice_identity
+            cochlea_sr = int(rt._cochlear_adapter.sr)
+            if sr != cochlea_sr and x.size > 1:    # one resample, at the door: the voice organ, the ear
+                from scipy.signal import resample  # and its teacher all live at the cochlea's rate
+                x = resample(x, int(round(x.size * cochlea_sr / sr)))
+            with rt._core:                         # голос пишет химию и профили — той же сессией, что ухо событий
+                rt.ear._hear_voice(x)                  # whose voice (gated to voiced) → sets _active_profile
             if not heard:
-                # WHO ⊥ WHAT: the identity organ just named the speaker; the ear talker-normalises
-                # the words to THAT person, never guessing «my person» itself.
-                res = rt.hearing.listen(x, sr, speaker=rt._active_profile)  # ITS OWN ears first
-                heard = res.get("text") or ""
-                hearing_info = {"source": res.get("source"),
-                                "maturity": res.get("maturity")}
+                # who ⊥ what: the identity organ named the speaker; the ear normalises the words to that talker
+                heard = rt.ear.hearing.listen(x, speaker=rt.ear._active_profile)["text"]  # its own ears first
         except Exception:
             swallowed()
     if not heard:
-        # Heard a voice but not the words — honest (the timbre/resonance path still ran).
-        return jsonify({"ok": True, "heard": "", "reply": None,
-                        "voice_identity": voice_identity, "hearing": hearing_info,
-                        "note": "звук без слов"})
-    # Grounded reply — the SAME path typed text takes (voice = keyboard). prefer_chat:
-    # «just talk», never surprise-run a think cycle on a spoken turn.
+        # a voice without words — the timbre path still ran
+        return jsonify({"ok": True, "heard": "", "reply": None})
+    # grounded reply — the same path typed text takes
     try:
-        response, state, response_id, resonance, _items = rt.chat(heard, prefer_chat=True)
+        response, _rid, _lines = rt.chat(heard)
     except RuntimeError as e:
         return jsonify({"ok": False, "error": str(e)}), 503
     try:
         rt.save()
     except Exception:
         swallowed()
-    return jsonify({"ok": True, "heard": heard, "reply": response,
-                    "response_id": response_id, "voice_identity": voice_identity,
-                    "hearing": hearing_info,          # who heard it — the substrate or its teacher
-                    "wave_resonance": resonance})
-
-
-@bp.route("/api/sensor/audio", methods=["POST"])
-def api_sensor_audio():
-    """Push audio waveform → cortical resonator slot [0, 21) (phonemic input).
-
-    Body: {"waveform": [float, ...]}  — typically 256-2048 samples от
-    getUserMedia + AnalyserNode downsampled.
-
-    Returns: {ok, slot_start, slot_end, phases: 21 values}. Substrate hears
-    audio prosody on next tick через CochlearPhaseAdapter (same function
-    text takes — text/audio share one path).
-    """
-    import numpy as _np
-
-    data = request.get_json(silent=True) or {}
-    waveform = data.get("waveform")
-    if waveform is None or not isinstance(waveform, list) or len(waveform) == 0:
-        return jsonify({"ok": False, "error": "waveform array required"}), 400
-    try:
-        wf = _np.asarray(waveform, dtype=float)
-    except Exception as e:
-        return jsonify({"ok": False, "error": f"invalid waveform: {e}"}), 400
-    store_memory = bool(data.get("store_memory", False))
-    rt = get_runtime()
-    result = rt.feed_audio(wf, store_memory=store_memory)
-    return jsonify({"ok": True, **result})
-
-
-@bp.route("/api/sensor/image", methods=["POST"])
-def api_sensor_image():
-    """Push an image → the visual cortical slot [92, 108) (Gabor retina).
-
-    Body: {"image": [[float, ...], ...]}  — a 2-D luminance array (rows × cols), or
-    {"pixels": [...], "width": W, "height": H} flat row-major. Typically a small
-    downscaled grayscale frame от a canvas / camera.
-
-    Returns: {ok, seen, surprise, evoked_valence, slot_start, slot_end}. The substrate
-    SEES it on the next tick через the Gabor retina — MOTION (frame-to-frame phase change)
-    drives NE/ACh, and a felt-bound visual episode is laid (lived-vs-seen). Same appraisal
-    engine as text/audio — vision is one more modality, not a separate pipeline.
-    """
-    import numpy as _np
-
-    data = request.get_json(silent=True) or {}
-    image = data.get("image")
-    if image is None:
-        pixels, w, h = data.get("pixels"), data.get("width"), data.get("height")
-        if pixels is not None and w and h:
-            try:
-                image = _np.asarray(pixels, dtype=float).reshape(int(h), int(w))
-            except Exception as e:
-                return jsonify({"ok": False, "error": f"invalid pixels: {e}"}), 400
-    if image is None:
-        return jsonify(
-            {"ok": False, "error": "image (2-D array) or pixels+width+height required"}), 400
-    try:
-        img = _np.asarray(image, dtype=float)
-    except Exception as e:
-        return jsonify({"ok": False, "error": f"invalid image: {e}"}), 400
-    if img.ndim not in (2, 3) or img.size == 0:
-        return jsonify({"ok": False, "error": "image must be a non-empty 2-D (or HxWx3) array"}), 400
-    label = data.get("label")   # optional teacher word («это кошка») — grounds the shape, no VLM
-    rt = get_runtime()
-    result = rt.feed_image(img, label=label)
-    return jsonify({"ok": True, **result})
-
-
-@bp.route("/api/sensor/video", methods=["POST"])
-def api_sensor_video():
-    """Push a video FRAME → the STREAMING visual path (`process/stream.Stream`): one tick of the
-    its own motion, track it through view-changes as a riding attractor, build the scene>object>parts
-    container hierarchy. STATEFUL — holds the frame window + tracker across calls (unlike one-shot
-    /api/sensor/image). Body: {pixels, width, height, channels?} row-major RGB (HxWx3, channels=3) or
-    grayscale (HxW), or {image} nested array. Returns the per-frame trace {object_id, object_new,
-    n_objects, magno_startle, ...} + the live `hierarchy` tree the UI renders."""
-    import numpy as _np
-    data = request.get_json(silent=True) or {}
-    image = data.get("image")
-    if image is None:
-        pixels, w, h = data.get("pixels"), data.get("width"), data.get("height")
-        ch = int(data.get("channels", 3))
-        if pixels is not None and w and h:
-            try:
-                shape = (int(h), int(w), ch) if ch > 1 else (int(h), int(w))
-                image = _np.asarray(pixels, dtype=float).reshape(shape)
-            except Exception as e:
-                return jsonify({"ok": False, "error": f"invalid pixels: {e}"}), 400
-    if image is None:
-        return jsonify(
-            {"ok": False, "error": "pixels+width+height (+channels) or image required"}), 400
-    try:
-        img = _np.asarray(image, dtype=float)
-    except Exception as e:
-        return jsonify({"ok": False, "error": f"invalid image: {e}"}), 400
-    if img.ndim not in (2, 3) or img.size == 0:
-        return jsonify({"ok": False, "error": "image must be HxW or HxWx3"}), 400
-    rt = get_runtime()
-    focus = data.get("focus")          # [x, y] norm — a click promoting an object to focus, or null/absent
-    # optional RIGHT-eye frame → stereo depth (same body shape, *_right keys); absent → mono, unchanged
-    img_right = data.get("image_right")
-    if img_right is None:
-        rpx, rw, rh = data.get("pixels_right"), data.get("width"), data.get("height")
-        rch = int(data.get("channels", 3))
-        if rpx is not None and rw and rh:
-            try:
-                rshape = (int(rh), int(rw), rch) if rch > 1 else (int(rh), int(rw))
-                img_right = _np.asarray(rpx, dtype=float).reshape(rshape)
-            except Exception:
-                img_right = None
-    if img_right is not None:
-        try:
-            img_right = _np.asarray(img_right, dtype=float)
-        except Exception:
-            img_right = None
-    result = rt.feed_video_frame(img, focus=focus, frame_right=img_right, crashed=bool(data.get("crashed", False)),
-                                 crash_speed=float(data.get("crash_speed", 0.0) or 0.0),
-                                 crash_kinds=int(data.get("crash_kinds", 0) or 0),   # bitmask: 1 off-road · 2 red · 4 oncoming
-                                 dt=float(data.get("dt", 0.18) or 0.18),   # real seconds since the previous frame
-                                 ui=True,   # ⊙ на этом конце ЕСТЬ зритель — виды нужны
-                                 # ⊙ а ЧТО он хочет видеть — его галочка, и она доходит СЮДА, а не
-                                 # гаснет в браузере: смысл выключателя в том, чтобы НЕ СЧИТАТЬ.
-                                 objects=bool(data.get("show_objects", True)))
-
-    return jsonify({"ok": True, **result})
+    return jsonify({"ok": True, "heard": heard, "reply": response})
 
 
 def _radio_dir():
-    """The library folder for uploaded stations — project-root `radio/`, created on demand. The
-    substrate's autonomous station points here too; drop files in by hand or upload from the UI."""
+    """The library folder for uploaded stations — project-root `radio/`, created on demand; drop
+    files in by hand or upload from the UI."""
     from pathlib import Path
     d = Path(__file__).resolve().parents[2] / "radio"
     d.mkdir(parents=True, exist_ok=True)
@@ -467,50 +148,40 @@ def _radio_files():
 
 
 def _radio_state(rt):
-    feed = getattr(rt, "_radio_feed", None)
+    feed = rt.ear._radio_feed
     running = feed is not None and feed.running
-    from pathlib import Path
-    station = getattr(rt, "radio_station", None)
     return {
         "files": _radio_files(),
         "running": bool(running),
         "playing": (feed.label if running else None),
-        "station": (Path(station).name if station else None),   # the autonomous «хочу послушать» station
     }
 
 
 @bp.route("/api/sensor/radio", methods=["GET", "POST"])
 def api_sensor_radio():
-    """Radio — a LIVE sound source into the ear, real-time paced (the substrate hears a clean digital
-    stream without a human playing it aloud, and can tune in ITSELF when bored + alone).
-      GET  → {files, running, playing, station} — the library + what's on now.
-      POST {"action": "play", "name": <file>}    — play a library file NOW.
+    """Radio — a live sound source into the ear, paced in real time.
+      GET  → {files, running, playing} — the library and what's on now.
+      POST {"action": "play", "name": <file>}    — play a library file now.
            {"action": "stop"}                     — silence the radio.
-           {"action": "station", "name": <file>}  — set the autonomous station (empty name → clear it,
-                                                     the «хочу послушать» self-goal goes dormant).
-    Perception is the existing sound_memory organ (segment → remember → recognise → Pavlovian felt)."""
+    Perception is `process/sound_memory`."""
     rt = get_runtime()
     if request.method == "GET":
         return jsonify({"ok": True, **_radio_state(rt)})
     data = request.get_json(silent=True) or {}
     action = str(data.get("action") or "").lower()
     if action == "stop":
-        rt.stop_radio()
-        return jsonify({"ok": True, **_radio_state(rt)})
-    if action == "station":
-        name = str(data.get("name") or "").strip()
-        rt.radio_station = str(_radio_dir() / name) if name else None
+        rt.ear.stop_radio()
         return jsonify({"ok": True, **_radio_state(rt)})
     if action == "play":
         name = str(data.get("name") or "").strip()
         if not name or name not in _radio_files():
             return jsonify({"ok": False, "error": "unknown file"}), 400
-        feed = rt.tune_radio(str(_radio_dir() / name), loop=bool(data.get("loop", True)))
+        feed = rt.ear.tune_radio(str(_radio_dir() / name), loop=bool(data.get("loop", True)))
         if feed is None:
-            return jsonify({"ok": False, "error": getattr(rt, "_radio_error", "could not tune")}), 400
+            return jsonify({"ok": False, "error": rt.ear._radio_error}), 400
         feed.label = name                             # so «playing» reads the file, not the default
         return jsonify({"ok": True, **_radio_state(rt)})
-    return jsonify({"ok": False, "error": "action must be play / stop / station"}), 400
+    return jsonify({"ok": False, "error": "action must be play / stop"}), 400
 
 
 @bp.route("/api/sensor/radio/upload", methods=["POST"])
@@ -534,126 +205,85 @@ def api_sensor_radio_upload():
     return jsonify({"ok": True, "name": name, **_radio_state(get_runtime())})
 
 
-# ⊗ МАРШРУТ `/api/vision/teach` СНЕСЁН 08-27 вместе с лицевым этажом вещи (грани читались из масок Ψ).
-
-# ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛИ ДЕСЯТЬ МАРШРУТОВ ЧТЕНИЯ И РИСОВАНИЯ (`teach_reading` · `learn_alphabet` ·
-#   `read_aloud` · `teach_form` · `recognise` · `read_word` · `think_read` · `teach_word` ·
-#   `teach_pointing` · `draw`). Все они звали `VideoStream`, то есть этаж букв, снесённый 08-28:
-#   чтение есть ПОВЕДЕНИЕ, а не орган зрения, и переделается от обычного зрения (Игорь).
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-# ── Server-side drive. realtime=true (default) → FreeRun: the world in its OWN process (30fps
-# shared-memory ring, ZOH motor), the substrate samples at its own cadence — viewer FPS and decision
-# rate decoupled. realtime=false → DriveRun: lockstep fast-forward прожитый опыт (fills action_log
-# faster than real time — the forward brake's food) + every seeded/deterministic probe.
+# ── Server-side drive. FreeRun: the live world (CARLA) in its own process (a shared-memory ring, ZOH
+# motor); the substrate samples at its own cadence, so viewer FPS and decision rate are decoupled. A record
+# or the stereo camera enter by the same route as sources.
 @bp.route("/api/sim/drive/start", methods=["POST"])
 def api_sim_drive_start():
-    """Start the drive session. Body (all optional): {realtime: bool=true, duration_s: float,
-    seed: int, frame_dt: float=0.18, thin_dt: float=0.06, track: [curv…] (drawn track), lights:
-    [{frac,color}…], city: bool, eyes: bool=true, fps: float=30 (free-run world), restart: bool}.
-    Depth source (DEFAULT since 08-12): «с двух глаз» — the textured pair → block-matching EARNS the
-    depth, the real stereo-camera chain. eyes=false falls back to the world's own geometry riding
-    every render for free; that is the ground-truth sandbox channel, and the whole tempo law reads
-    depth, so on it the substrate lives in a world it has not earned. One session
-    at a time; restart=true replaces a running one. NOTE: stop the browser's own video stream
-    first — both feed the SAME stream."""
+    """Start the drive session. Body (all optional): {source: "camera"|"record", duration_s: float,
+    fps: float=20 (the live world), spawn, carla_port, restart: bool}; each source runs at its own pace (the
+    camera's frames, the record's step, the live world's ticks). The live world is CARLA (CarlaUnreal.exe on its
+    port): the body's two eyes, its IMU and contact — no depth and no labels from the world. One session at a
+    time; restart=true replaces a running one. Stop the browser's own video stream first — both feed one stream."""
     data = request.get_json(silent=True) or {}
     rt = get_runtime()
-    existing = getattr(rt, "_drive_run", None)
+    existing = rt._drive_run
     if existing is not None and existing.running:
         if not data.get("restart"):
             return jsonify({"ok": True, "already_running": True})
         existing.stop()
-    _thin = data.get("thin_dt", 0.06)          # fast-thin steering cadence; 0/null → single-cadence
-    _eng = data.get("engine")
-    world_kw = {"lights": data.get("lights"),
-                "seed": data.get("seed"), "city": bool(data.get("city", False)),
-                "engine": _eng,                 # "carla10" (UE5) / "carla" (UE4) за тем же кольцом
-                # spawn omitted → the host's CURRICULUM pick: the longest pre-junction runway
-                # by the map's own waypoint walk (point 0 was a pedestrian courtyard)
-                "spawn": data.get("spawn"),
-                "carla_port": data.get("carla_port")}
-    if bool(data.get("realtime", True)):
-        from process.drive_runner import FreeRun
-        run = FreeRun(
-            rt,
-            frame_dt=float(data.get("frame_dt", 0.18) or 0.18),
-            thin_dt=float(_thin or 0.06),
-            duration_s=data.get("duration_s"),
-            eyes=bool(data.get("eyes", True)),
-            # the CARLA world is CPU-bound in sync mode (tick + sensor encode) and the UE5
-            # viewport adds its own load when the window is open — 20fps is the probed-solid
-            # pace (the default 30 crawled to 7 world-fps with the window up, 2026-07-09)
-            world_kw=world_kw, fps=float(data.get("fps") or
-                                         (20.0 if _eng in ("carla", "carla10") else 30.0)),
-            # the retina stays 256×144 (field/depth statistics are resolution-free); the CARLA
-            # viewer frame rides the engine's GPU — crisper for free
-            render_scale=(3 if world_kw.get("engine") in ("carla", "carla10") else 2))
-    else:
-        from process.drive_runner import DriveRun
-        from process.metadrive_world import MetaDriveWorld
-        world = MetaDriveWorld(
-            w=256, h=144, lights=world_kw["lights"],
-            seed=world_kw["seed"], city=world_kw["city"])
-        run = DriveRun(
-            rt, world,
-            frame_dt=float(data.get("frame_dt", 0.18) or 0.18),
-            duration_s=data.get("duration_s"),
-            thin_dt=(float(_thin) if _thin else None),
-            eyes=bool(data.get("eyes", True)))
+    # запись и камера — источники того же маршрута, что и живой мир (органу не дано знать, откуда пришла пара);
+    # источник без правого кадра отказывает громко — причина уходит наружу текстом
+    if data.get("source") == "camera":
+        from process.drive_runner import StereoCamRun
+        try:
+            run = StereoCamRun(rt, index=data.get("index"))     # темп — кадры самой камеры
+        except (RuntimeError, ValueError) as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        rt._drive_run = run
+        run.start()
+        return jsonify({"ok": True, "mode": "stereo_cam",
+                        "fov_deg": run.law["fov_deg"], "baseline": run.law["baseline"]})
+    if data.get("source") == "record":
+        from process.drive_runner import ReplayRun
+        try:
+            run = ReplayRun(rt, name=data.get("record"),
+                            loop=bool(data.get("loop", True)),
+                            n=data.get("n"))
+        except (FileNotFoundError, ValueError) as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        rt._drive_run = run
+        run.start()
+        return jsonify({"ok": True, "mode": "replay", "record": run.name, "n": run.rec.n})
+    from process.drive_runner import FreeRun
+    run = FreeRun(
+        rt,
+        duration_s=data.get("duration_s"),
+        # spawn omitted → the host picks the longest pre-junction runway by the map's own waypoint walk
+        # (point 0 is a pedestrian courtyard)
+        world_kw={"spawn": data.get("spawn"), "carla_port": data.get("carla_port")},
+        # CARLA is CPU-bound in sync mode (tick + sensor encode, plus the UE5 viewport when open): 20 fps holds,
+        # 30 does not
+        fps=float(data.get("fps") or 20.0))
     rt._drive_run = run
-    vs = getattr(rt, "_video_stream", None)
-    if vs is not None:
-        vs._voxel_drive = None        # a fresh world = a fresh held volume (units/scene change)
     run.start()
-    return jsonify({"ok": True, "mode": ("free_run" if bool(data.get("realtime", True)) else "lockstep"),
-                    "eyes": run.eyes, "duration_s": run.duration_s})
+    return jsonify({"ok": True, "mode": "free_run", "duration_s": run.duration_s})
 
 
 @bp.route("/api/sim/drive/stop", methods=["POST"])
 def api_sim_drive_stop():
-    """Stop the drive loop; returns the final state (telemetry survives until the next start)."""
+    """Stop the drive loop; returns the final state."""
     rt = get_runtime()
-    run = getattr(rt, "_drive_run", None)
+    run = rt._drive_run
     if run is None:
         return jsonify({"ok": True, "was_running": False})
     was = run.running
     run.stop()
-    return jsonify({"ok": True, "was_running": was, **run.state(with_pov=False)})
+    return jsonify({"ok": True, "was_running": was, **run.state()})
 
 
 @bp.route("/api/sim/drive/frame.jpg")
 def api_sim_drive_frame():
-    """The latest POV as a single JPEG (waves + fovea baked in). The UI chains these via <img>.onload
-    for a smooth stream WITHOUT holding a worker thread — a long-lived MJPEG stream starves the Flask
-    dev server (SSE + pollers already use threads), so short one-shot requests are the right shape.
-    FreeRun: the HOST paints and encodes at the world's ~30fps — ready bytes straight from the shm
-    ring, zero PIL under the server's GIL. DriveRun (lockstep): the sidecar thread as before."""
+    """The latest POV as one JPEG (waves + fovea baked in). The UI chains these via <img>.onload: a long-lived
+    MJPEG stream would hold a worker thread and starve the Flask dev server (SSE and pollers already use threads).
+    FreeRun: the host paints and encodes, ready bytes come straight from the shm ring (no PIL under the server's
+    GIL); a record or the camera: the sidecar thread."""
     import time as _time
     rt = get_runtime()
-    run = getattr(rt, "_drive_run", None)
+    run = rt._drive_run
     if run is None:
         return Response(b"", status=404)
-    ring = getattr(run, "ring", None)
+    ring = run.ring
     if ring is not None:                                   # FreeRun — the host is the painter
         ring.set_view_wanted()
         jpg = ring.read_jpeg()
@@ -661,7 +291,7 @@ def api_sim_drive_frame():
             return Response(b"", status=404)               # first frames still cooking — JS retries
         return Response(jpg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
     run._jpeg_wanted = _time.time()                       # ask the loop to keep pre-encoding (throttled there)
-    jpg = run._last_jpeg                                   # ready bytes only — NO encode in the request path
+    jpg = run._last_jpeg                                   # ready bytes only — no encode in the request path
     if jpg is None:                                        # (a thick vision tick would block it, starving the
         jpg = run.jpeg_frame()                            # drive); encode once here only until the loop primes it
     if jpg is None:
@@ -669,85 +299,33 @@ def api_sim_drive_frame():
     return Response(jpg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
-@bp.route("/api/sim/drive/depth.jpg")
-def api_sim_drive_depth():
-    """The depth eye as the substrate carries it (nearness, warm=near) — the CARLA own-body
-    leak was caught with exactly this view; loop-side bytes, nothing encoded here."""
-    rt = get_runtime()
-    vs = getattr(rt, "_video_stream", None)
-    jpg = getattr(vs, "_depth_jpg", None) if vs is not None else None
-    if jpg is None:
-        return Response(b"", status=404)
-    return Response(jpg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
-
-
 @bp.route("/api/sim/drive/state")
 def api_sim_drive_state():
-    """Live readout the browser-viewer polls: POV png + fovea + motor + lap telemetry + wall_hz."""
+    """What the browser viewer polls: running · error · paired (`_RunBase.state`)."""
     rt = get_runtime()
-    run = getattr(rt, "_drive_run", None)
+    run = rt._drive_run
     if run is None:
         return jsonify({"ok": True, "running": False})
-    st = run.state(with_pov=request.args.get("pov", "1") != "0")
-    # SENSORY RELAY live readout — the top-down precision the relay applies to the input right now:
-    # wake (circadian ∨ arousal tone), the visual attention (routine self-flow dims, a mover breaks
-    # through), the applied visual precision (wake × attention), and whether the eye is mid-saccade.
-    try:
-        import numpy as _np
-        _att = getattr(rt, "_relay_attention", {}) or {}
-        _vs = getattr(rt, "CORTICAL_VISUAL_SLOTS", None)
-        _vprec = (float(_np.asarray(rt._channel_precision[_vs[0]:_vs[1]]).mean())
-                  if _vs is not None else 1.0)
-        st["relay"] = {
-            "wake": round(float(getattr(rt, "_relay_wake", 1.0)), 3),
-            "visual_attention": round(float(_att.get("visual", 1.0)), 3),
-            "visual_precision": round(_vprec, 3),
-            "saccading": bool(getattr(rt, "_saccading", False)),
-            "expected_visual": round(float(getattr(rt, "_relay_expected_visual", 0.0)), 3),
-        }
-    except Exception:
-        swallowed()
+    st = run.state()
     return jsonify({"ok": True, **st})
-
-
-@bp.route("/api/sensor/daydream")
-def api_sensor_daydream():
-    """Idle visual daydream — a held образ surfaces, drifting + fading with recency (#1). The UI polls
-    this when the eye is idle (no live frame), so «о чём думает» wanders the substrate's held images."""
-    return jsonify({"ok": True, **get_runtime().daydream_image()})
 
 
 @bp.route("/api/book/feed", methods=["POST"])
 def api_book_feed():
     """Ingest long-form text → substrate. Body: {text, source?, max_sentences?}.
-    Returns {ok, count, source} с new graph node ids."""
+    Returns {ok, count, source}."""
     data = request.get_json(silent=True) or {}
     text = (data.get("text") or "").strip()
     if not text:
         return jsonify({"ok": False, "error": "text required"}), 400
     source = str(data.get("source", "book"))
-    # node_type: "book_text" (default, a known fork-source) or the self-physics
-    # corpus type (analogy.SELF_CORPUS_NODE_TYPE) → kept out of the analogy forks.
-    node_type = str(data.get("node_type", "book_text"))
     max_sentences = max(1, min(2000, int(data.get("max_sentences", 500))))
     rt = get_runtime()
-    new_ids = rt.ingest_book(
-        text, source=source, max_sentences=max_sentences, node_type=node_type)
-    # Char encoder absorbs book text — large corpus feed accelerates basis growth
-    try:
-        rt.char_encoder.absorb(text)
-    except Exception:
-        swallowed()
+    count = rt.ear.ingest_book(text, source=source, max_sentences=max_sentences)
     try:
         rt.save()
     except Exception:
         swallowed()
-    return jsonify({
-        "ok": True,
-        "count": len(new_ids),
-        "source": source,
-        "first_id": new_ids[0] if new_ids else None,
-        "last_id": new_ids[-1] if new_ids else None,
-    })
+    return jsonify({"ok": True, "count": count, "source": source})
 
 

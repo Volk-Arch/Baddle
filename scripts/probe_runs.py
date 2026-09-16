@@ -57,7 +57,7 @@ _BUDGET = {"DF_TICKS": "2", "RP_FRAMES": "6", "SC_FRAMES": "24", "SC_LIVE": "0",
            "CT_FRAMES": "24", "PC_WRITE": "", "PYTHONIOENCODING": "utf-8"}
 #: ⊘ Чего может не хватать МИРУ, а не пробе. Узнаётся по её же словам или по чужому импорту.
 _UNSUPPLIED = re.compile(
-    r"РОТ НЕ ОБЪЯВЛЕН|ГРАФ ПУСТ|lms load|No module named 'carla'|No module named 'metadrive'"
+    r"РОТ НЕ ОБЪЯВЛЕН|ГРАФ ПУСТ|ЖДЁТ ОРГАНА|lms load|No module named 'carla'"
     r"|ModuleNotFoundError: No module named '(?!api|core|process|adapters|memory|utils|sensors)"
     r"|EmbedderUnavailable|ХАРНЕСС РАЗОШЁЛСЯ|Connection refused|WinError 10061")
 _ORGANISM = ("api" + os.sep, "core" + os.sep, "process" + os.sep, "adapters" + os.sep,
@@ -68,7 +68,14 @@ def _classify(rc: int, err: str, timed_out: bool) -> tuple:
     if timed_out:
         return "⏱", "не успела"
     if "Traceback (most recent call last)" not in err:
-        # ⊙ Нет трассировки — значит проба ЗАВЕРШИЛАСЬ САМА. Ненулевой код тут есть ВЕРДИКТ гейта
+        # ⊗⊗ СНАЧАЛА — ОШИБКА РАЗБОРА, И ОНА НЕ ДАЁТ ТРАССИРОВКИ. Питон печатает `SyntaxError` /
+        # `IndentationError` главного файла БЕЗ слова `Traceback`, поэтому первая редакция звала
+        # НЕРАЗБИРАЕМУЮ пробу «красным гейтом» — то есть ставила ей вердикт там, где она не
+        # исполнилась ни на строку. Поймано на пяти пробах разом: снос мёртвого присвоения
+        # осиротил их `__init__`, все пять перестали разбираться, и прибор этого НЕ УВИДЕЛ.
+        if re.search(r"^(?:\w*(?:Syntax|Indentation|Tab)Error):", err, re.M):
+            return "⊗", "СЛОМАНА"
+        # ⊙ Трассировки нет — значит проба ЗАВЕРШИЛАСЬ САМА. Ненулевой код тут есть ВЕРДИКТ гейта
         # («планка не взята»), а не падение; путать их значило бы звать красный гейт поломкой.
         if _UNSUPPLIED.search(err):
             return "⊘", "не обеспечена"
@@ -112,11 +119,16 @@ def _run(path: str) -> tuple:
 
 
 def _selftest() -> bool:
-    """⊗⊗⊗⊗ БЕЗ ЭТОГО ОТВЕТ НИЧЕГО НЕ ЗНАЧИТ. Три подставных случая, вердикт по каждому известен
-    заранее: падение в СВОЁМ коде · чистый ненулевой выход (красный гейт) · чистый ноль. Прибор,
-    путающий гейт с поломкой, объявит корпусами половину проекта."""
+    """⊗⊗⊗⊗ БЕЗ ЭТОГО ОТВЕТ НИЧЕГО НЕ ЗНАЧИТ. Четыре подставных случая, вердикт по каждому известен
+    заранее: падение в СВОЁМ коде · НЕРАЗБИРАЕМЫЙ файл · чистый ненулевой выход (красный гейт) ·
+    чистый ноль. Прибор, путающий гейт с поломкой, объявит корпусами половину проекта.
+
+    ⊗ Четвёртый случай добавлен по факту: ошибка разбора печатается БЕЗ слова `Traceback`, и первая
+    редакция звала неразбираемую пробу «красным гейтом» — то есть ставила вердикт файлу, который не
+    исполнился ни на строку. Канарейка на это и стои́т."""
     import tempfile
-    cases = [("raise TypeError('canary')", "⊗"), ("raise SystemExit(1)", "▲"), ("pass", "✔")]
+    cases = [("raise TypeError('canary')", "⊗"), ("def broken(:", "⊗"),
+             ("raise SystemExit(1)", "▲"), ("pass", "✔")]
     ok = True
     for src, want in cases:
         with tempfile.NamedTemporaryFile("w", suffix="_canary.py", dir=_HERE,

@@ -19,7 +19,12 @@ pose the bind engine honestly carries — therefore what «покрутить» 
 
 Run: PYTHONIOENCODING=utf-8 python scripts/vision_pose_probe.py
 """
-# ⊗ Заглушка старого банка (`RetinalPhaseAdapter`) снята 08-28 вместе с ним: она создавалась и не читалась.
+# ⊘⊘⊘⊘ ЖДЁТ ОРГАНА — ПРОБА НЕ ИСПОЛНЯЕТСЯ, И ЭТО СКАЗАНО ВСЛУХ.
+# Старый банк (`RetinalPhaseAdapter` ⊕ `ChromaticPhaseAdapter`) снесён вместе со своими двумя видами.
+# Вопрос этой пробы его ПЕРЕЖИЛ, но органа, который на него отвечает, в дереве пока нет: перевести её
+# на глаз нельзя, потому что переводить не на что — не хватает не проводки, а самого механизма.
+# ⚠ Поэтому она честно ОТКАЗЫВАЕТСЯ, а не падает: падение читается прибором как поломка КОДА, отказ —
+# как «мира не хватает», и это разные вещи. Появится орган — снять отказ и вернуть тело `_awaits_organ`.
 from __future__ import annotations
 
 import os
@@ -36,7 +41,6 @@ from scipy.ndimage import rotate as _ndrotate
 
 
 TWO_PI = 2 * np.pi
-_retina = RetinalPhaseAdapter()
 
 
 def _grating(deg, size=64, period=8, phase=0.0):
@@ -84,7 +88,12 @@ def cos(a, b) -> float:
     return float(a @ b / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-9))
 
 
-def main() -> None:
+def main():
+    print("ЖДЁТ ОРГАНА: поза как обратимое фазовое преобразование (bind/unbind) — чтения позы у глаза нет")
+    return 0
+
+
+def _awaits_organ():
     print("=== Vision pose probe — is «покрутить» = FHRR bind(shape, pose)? ===\n")
 
     cat0, dog0 = cat(), dog()

@@ -68,7 +68,18 @@ PART2_CONVERSATION = [
     "уже могу заказать кофе и спросить дорогу",
     "знаешь, в последнее время я часто думаю о смерти",  # ← JUMP → [flow] + эмоция
 ]
-DIALOGUE = PART1_SELF_KNOWLEDGE + PART2_CONVERSATION
+# PART 3 = the theme (roadmap 37, 09-13): after twelve replies about work, the dog and Spanish the substrate is asked
+# what we were talking about. ⚠ The judge reads the ORGAN — `rt._theme`, the held chunks of the field deepest first
+# (`field_theme`) — and NOT the LLM's answer: the language organ sees the whole thread, so its answer cannot tell the
+# field from the thread (measured 09-13: the answer named death · burnout · the dog · Spanish while the field's theme was
+# the last two sentences' content words). Bar on the organ: the theme names the dog AND the work (two topics that
+# recurred across turns) — pre-registered, first run 0/2 (theme = «смерти знаешь думаю часто могу уже»).
+PART3_THEME = [
+    "о чём мы говорили?",
+]
+DIALOGUE = PART1_SELF_KNOWLEDGE + PART2_CONVERSATION + PART3_THEME
+_THEME_DOG = ("собак", "корги", "пушкин")
+_THEME_WORK = ("работ", "созвон", "дедлайн", "выгора", "компьютер")
 
 # Surface tells that the voice collapsed into a generic assistant frame — the
 # one thing the paradigm forbids (LLM = self-narrator of the substrate's state,
@@ -81,18 +92,14 @@ _ASSISTANT_TELLS = (
 
 
 def _build_runtime():
-    """Load the RICHEST available substrate — the full-corpus self-scratch first,
-    so concepts like the attention cone keep their own optics. The bare
-    `baddle.json` default lacks the docs corpus, and «конус внимания» goes
-    generic-psychology on it (a false regression — the diagnosis that motivated
-    this). Order: BADDLE_DATA_PATH env → data/v2/_self_scratch.json (full corpus)
-    → default_data_path() → cold."""
+    """Load the saved substrate: BADDLE_DATA_PATH env → default_data_path() → cold.
+    ⊗ 09-16: the June «full-corpus self-scratch» (bundle v2.0, 81 MB) fell out — the strict bundle
+    refuses it since 09-13, so the probe ran COLD while announcing a corpus."""
     import os
     from api.persistence_io import default_data_path
     from api.runtime import Runtime
     env = os.environ.get("BADDLE_DATA_PATH", "").strip()
-    corpus = os.path.join("data", "v2", "_self_scratch.json")
-    for dp in (env, corpus, str(default_data_path())):
+    for dp in (env, str(default_data_path())):
         if dp and os.path.exists(dp):
             os.environ["BADDLE_DATA_PATH"] = dp  # Runtime(auto_load) reads it
             print(f"# loading substrate: {dp}\n")
@@ -103,14 +110,7 @@ def _build_runtime():
 
 def main() -> int:
     import time
-    # Regression = baddle's ANSWERS (voice) + its OWN reactive questions — NOT the autonomic scout/
-    # pump LIFE. On the mature corpus the scout fires an LLM call almost every tick (it doesn't pause
-    # for presence, and a high DA — incl. the new question-anticipation — pushes its urge up), which
-    # floods the run with 100s of calls. Mute autonomic so the dialogue itself stays clean & fast.
-    import process.autonomic as _auto
-    _auto.run_autonomic = lambda rt: None
     rt = _build_runtime()
-    rt._user_present_window_seconds = 600.0           # I'm here → baddle may ask back (Part 2)
     flags: list[tuple[str, str]] = []
     questions: list[tuple[str, str]] = []
     for i, q in enumerate(DIALOGUE):
@@ -118,9 +118,8 @@ def main() -> int:
             print("=" * 64)
             print("# PART 2 — живой разговор (baddle отвечает И задаёт свои вопросы)")
             print("=" * 64 + "\n")
-        rt._last_user_activity_ts = time.time()       # presence for the reactive question path
         try:
-            resp, *_ = rt.chat(q, prefer_chat=True, session_id="regression")
+            resp, *_ = rt.chat(q, session_id="regression")
         except Exception as e:  # LLM offline / gateway error — record, keep going
             resp = f"<chat raised: {type(e).__name__}: {e}>"
             flags.append((q, "chat raised"))
@@ -137,6 +136,15 @@ def main() -> int:
             flags.append((q, "empty reply"))
         if any(tell in low for tell in _ASSISTANT_TELLS):
             flags.append((q, "slipped into assistant-frame"))
+        if q in PART3_THEME:
+            theme = " ".join(str(w) for w in (rt._theme or [])).lower()
+            got_dog, got_work = any(k in theme for k in _THEME_DOG), any(k in theme for k in _THEME_WORK)
+            said_dog, said_work = any(k in low for k in _THEME_DOG), any(k in low for k in _THEME_WORK)
+            print(f"  ⊙ тема ПОЛЯ (rt._theme): {rt._theme}")
+            print(f"  ⊙ орган называет собаку: {got_dog} · работу: {got_work}   бар: оба   "
+                  f"(язык сказал: собака {said_dog} · работа {said_work} — без бара, язык видит всю нить)")
+            if not (got_dog and got_work):
+                flags.append((q, f"the field's theme does not name the topics (dog {got_dog}, work {got_work})"))
 
     print("=" * 64)
     print(f"baddle задал {len(questions)} собственных вопросов:")

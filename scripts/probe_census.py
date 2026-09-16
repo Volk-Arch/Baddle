@@ -214,7 +214,7 @@ def main():
         # ⊙ ХАРНЕСС. Ездовая — та, что КОРМИТ СУБСТРАТ, а не просто поднимает мир: `earned_depth_probe`
         # строит мир и сверяет два канала глубины напрямую, субстрат в этом не участвует, и вопрос
         # «на чём он мерит» к ней не относится. Честный харнесс = `depth=None` ⊕ правый глаз.
-        drives = "feed_video_frame" in src and ("MetaDriveWorld(" in src or "CarlaWorld(" in src)
+        drives = "feed_video_frame" in src and ("FreeRun(" in src or "Recording(" in src)
         # ⊗ ПРЯМОЙ ПРИЗНАК ВМЕСТО КОСВЕННОГО. Стояло «earned = есть `depth=None` И есть
         # `render_right`», и `false_mass_probe` числился даровым, будучи ПЕРЕВЕДЁННЫМ: он подаёт
         # `depth=None` и снимает истину до правого глаза, а самого `render_right` не зовёт — ему не

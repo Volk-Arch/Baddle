@@ -1,204 +1,138 @@
-"""Sound memory — one place, one flow: the substrate hears, remembers, recognises.
+"""Sound memory: the substrate hears, remembers, recognises.
 
-A heard sound is a hippocampal EPISODE — a cochlear trace bound to «how I felt
-when I heard it», recalled and recognised by its envelope-weighted resemblance.
-
-Why an audio-specific organ and not the cortical resonator: the cortex is a
-SHARED workspace — audio, body rhythm, time and RAG all drive its one field, so a
-specific sound drowns in the global coherence (a trained sound and a novel one
-read the same; measured in scripts/sound_memory_probe.py). Discrete, felt-bound
-sound episodes are hippocampal — `phase_memory` — not cortical.
-
-THE FLOW — read top to bottom:
-
-  hear(waveform, streaming):
-     perceive   feed the cortical phonemic slot          → the substrate hears it
-     segment    (streaming) VAD accretes one sound event  → a ~100 ms frame isn't a memory
-     remember   store the cochlear trace + felt binding   → a hippocampal episode
-     recognise  resemble a past sound? → «familiar» + re-awaken its felt (conditioning)
-
-  recall(waveform)  → the past sounds it resembles, with their felt context
-  (consolidation = REM phonemic replay, core/wave_replay.replay_phonemic)
-
-ONE metric (`adapters.phase_cochlear.sound_resemblance`), ONE store (`phase_memory`
-audio snaps), ONE scan (`_resembling`, read by both recall and recognition). No
-second recall path — `Runtime.feed_audio` / `recall_audio` are thin delegates here.
+A heard sound is a hippocampal episode in `phase_memory` — a cochlear trace bound to how it felt — recognised by
+`adapters.phase_cochlear.sound_resemblance`. Its own store, not a shared field: in a field that also carries body
+rhythm and time a specific sound drowns in the global coherence. Flow: segment (streaming VAD) → recognise → store.
 """
 from __future__ import annotations
 
-from collections import deque
 
 import numpy as np
 
 from adapters.phase_cochlear import sound_resemblance, sound_signature
 from core.phase_memory import adaptive_resonance_threshold
+from core.primitives import Lived
 from utils.swallow import swallowed
 
-# Honest perceptual calibrations — the measured resemblance gap is wide and stable:
-# an identical sound scores ≈1.0, a similar timbre ≈0.5–0.7, an unrelated one <0.4.
+# Resemblance scale: an identical sound ≈1.0, a similar timbre ≈0.5–0.7, an unrelated one <0.4.
 FAMILIAR_SIM = 0.5   # resembles a stored sound → recognised (surface + condition)
 IDENTITY_SIM = 0.9   # near-identical repeat → reinforce that memory, don't duplicate
 
 # Streaming voice-activity segmentation.
 _BG_WINDOW = 64      # frames of recent background energy (~6 s at ~10 Hz)
 _BG_WARMUP = 16      # learn the quiet background before segmenting
-_OFFSET_QUIET = 3    # quiet frames in a row to end a sound (~300 ms)
-_MIN_EVENT = 2       # sounding frames — a lone spike is not a memory
+# Конец звука и его наименьшая длина — временем, а не счётом кусков: куски микрофона и радио разной длины.
+_OFFSET_QUIET_S = 0.3   # тишина внутри звука дольше этого — звук кончился
+_MIN_EVENT_S = 0.2      # звучание короче — щелчок, а не память
 
 
 class SoundMemory:
-    """All of sound memory, behind one `hear`. See the module docstring for the flow."""
+    """All of sound memory behind one `hear`."""
 
     def __init__(self, runtime) -> None:
         self.rt = runtime
         # Streaming VAD state (transient — not persisted; re-fills in seconds).
         self._frames: list = []
-        self._bg: deque = deque(maxlen=_BG_WINDOW)
+        self._bg = Lived(_BG_WINDOW, _BG_WARMUP, 2.0, robust=True)
         self._active = False
-        self._quiet = 0
+        self._quiet_s = 0.0               # сколько длится тишина внутри звука, с
+        self._quiet_n = 0                 # …сколькими кусками — чтобы отрезать её хвост от события
 
-    # ── the one entry: the substrate hears a sound ───────────────────────
-    def hear(self, waveform, streaming: bool = False, react: bool = True) -> bool:
-        """Perceive a sound and remember it — directly for a clip, or once-segmented
-        for the live mic stream. Returns True iff a sound event was stored.
-
-        `react=False` (baddle's OWN voice) — still PERCEIVE it (the cochlea hears
-        itself, like the brain hears its inner voice) but don't remember it as an
-        external episode or read its speaker identity. «это я»."""
+    # ── два входа: что уже прозвучало, и что с этим делать ───────────────
+    def segment(self, waveform, streaming: bool = False) -> "np.ndarray | None":
+        """Завершённое звуковое событие — весь клип или отрезок живого потока на его затихании (VAD); None, пока
+        событие не кончилось. Кусок транспорта звуком ещё не является, и реагировать на него не на что."""
         wf = np.asarray(waveform, dtype=float)
-        self.perceive(wf)                     # always: the substrate hears it
-        if not react:
-            return False                      # heard, but my own voice — no episode
-        if streaming:
-            wf = self._segment(wf)            # VAD — None until an event completes
-            if wf is None:
-                return False
-        return self._remember(wf)
+        return self._segment(wf) if streaming else wf
 
-    def recall(self, waveform, top_k: int = 5, min_similarity: float = 0.0) -> list:
-        """The past sounds this one resembles, ranked, with their felt context — so
-        «I've heard this before» arrives with «how I felt then». Same scan + metric
-        as recognition; substrate-relative cutoff."""
-        sig = sound_signature(self.rt._cortical_audio_adapter, np.asarray(waveform))
-        if sig is None:
-            return []
-        scored = self._resembling(sig)
-        if not scored:
-            return []
-        sims = np.array([s for s, _, _ in scored], dtype=float)
-        cutoff = adaptive_resonance_threshold(sims, hard_floor=float(min_similarity))
-        hits = sorted((t for t in scored if t[0] >= cutoff), key=lambda t: -t[0])[:top_k]
-        return [_recall_item(sim, idx, snap) for sim, idx, snap in hits]
+    def remember(self, event, heard=None) -> bool:
+        """Событие — эпизодом гиппокампа: узнать раньше, чем положить (иначе оно узнает само себя). `heard` — уже
+        сделанный проход улитки (`PhaseCochlear.hear`). → положено ли новым эпизодом."""
+        return self._remember(np.asarray(event, dtype=float), heard)
 
-    # ── stages of hear() ─────────────────────────────────────────────────
-    def perceive(self, wf) -> None:
-        """Encode the sound into the cortical phonemic slot — the substrate hears it
-        (text and voice share this one slot / adapter)."""
-        adapter = self.rt._cortical_audio_adapter
-        try:
-            phases = adapter.encode(wf)
-        except Exception:
-            phases = adapter.encode_silent()
-        start, end = self.rt.CORTICAL_PHONEMIC_SLOTS
-        self.rt._set_cortical_input_slot(start, end, phases=phases)
-
+    # ── stages ───────────────────────────────────────────────────────────
     def _segment(self, wf) -> "np.ndarray | None":
         """Stream VAD: accrete frames while a sound sounds, return the whole event on
         its offset (sustained silence), else None. The onset bar is substrate-relative
         — a sound is a robust outlier over the recent background (mostly silence); a
-        brief gap mid-sound is tolerated (offset hysteresis)."""
+        brief gap mid-sound is tolerated (offset hysteresis in time, `_OFFSET_QUIET_S`)."""
         energy = float(np.sqrt(np.mean(wf ** 2))) if wf.size else 0.0
-        self._bg.append(energy)
-        if len(self._bg) < _BG_WARMUP:
+        self._bg.add(energy)
+        if not self._bg.lived:
             return None
-        bar = adaptive_resonance_threshold(
-            np.asarray(self._bg, dtype=float), robust=True, min_samples=_BG_WARMUP)
+        bar = self._bg.width()
         if energy > bar and energy > 1e-6:        # sounding
-            self._quiet = 0
+            self._quiet_s, self._quiet_n = 0.0, 0
             self._frames.append(wf)
             self._active = True
             return None
         if not self._active:                      # quiet background
             return None
-        self._quiet += 1                          # quiet inside a sound — tolerate a gap
+        sr = float(self.rt._cochlear_adapter.sr)
+        self._quiet_s += wf.size / sr             # quiet inside a sound — tolerate a gap
+        self._quiet_n += 1
         self._frames.append(wf)
-        if self._quiet < _OFFSET_QUIET:
+        if self._quiet_s < _OFFSET_QUIET_S:
             return None
-        body = self._frames[:-self._quiet]        # drop the trailing silence
-        self._frames, self._active, self._quiet = [], False, 0
-        return np.concatenate(body) if len(body) >= _MIN_EVENT else None
+        body = self._frames[:-self._quiet_n]      # drop the trailing silence
+        self._frames, self._active, self._quiet_s, self._quiet_n = [], False, 0.0, 0
+        return np.concatenate(body) if body and sum(f.size for f in body) / sr >= _MIN_EVENT_S else None
 
-    def _remember(self, wf) -> bool:
+    def _remember(self, wf, heard=None) -> bool:
         """Recognise FIRST (read before write → no self-match), then store. A
         near-identical repeat reinforces the matched memory instead of duplicating."""
-        sig = sound_signature(self.rt._cortical_audio_adapter, wf)
+        # один проход улитки на событие: им же читается отпечаток, голос и слова
+        heard = heard if heard is not None else self.rt._cochlear_adapter.hear(wf)
+        sig = sound_signature(heard)
         if sig is None:                           # silent — no memory
             return False
-        # Whose voice? — a whole heard event also feeds the speaker-identity channel
-        # (gated to voiced speech inside; a whistle/noise is just a sound episode).
-        try:
-            self.rt._hear_voice(wf)
-        except Exception:
-            swallowed()
-        match = self._top_resembling(sig)
-        if match is not None:
-            sim, snap = match
-            if sim >= FAMILIAR_SIM:
-                self._recognise(snap, sim)
-                if sim >= IDENTITY_SIM:           # the same sound again
-                    snap.weight += 1.0
-                    snap.ts = float(self.rt.loop.ts)
-                    return False                  # …reinforced, not duplicated
-        self._store(sig)
-        return True
+        # гиппокамп и химию пишут и миг мысли, и узнавание — сессия уха держит замок ядра
+        with self.rt._core:
+            # Whose voice? — a whole heard event also feeds the speaker-identity channel
+            # (gated to voiced speech inside; a whistle/noise is just a sound episode).
+            try:
+                self.rt.ear._hear_voice(wf, heard)
+            except Exception:
+                swallowed()
+            match = self._top_resembling(sig)
+            if match is not None:
+                sim, snap = match
+                if sim >= FAMILIAR_SIM:
+                    self._recognise(snap, sim)
+                    if sim >= IDENTITY_SIM:           # the same sound again
+                        snap.weight += 1.0
+                        snap.ts = float(self.rt.loop.ts)
+                        return False                  # …reinforced, not duplicated
+            self._store(sig)
+            return True
 
     def _recognise(self, snap, sim: float) -> None:
-        """Surface «familiar» + re-awaken the remembered felt valence — Pavlovian:
-        a sound heard in a good moment lifts the mood when heard again, one from a
-        bad moment colours it (fed to the felt-sense like mood_recovery, no magic
-        push, scaled by recognition strength)."""
+        """Surface «familiar»: the event carries how the sound was felt when it was laid."""
         ctx = snap.context or {}
         self.rt._emit_event("heard_familiar_sound", {
             "similarity": round(sim, 3),
             "past_valence": ctx.get("valence"),
             "past_ts": float(snap.ts),
         })
-        past_v = ctx.get("valence")
-        if past_v is not None:
-            self.rt.loop._pending_felt_valence = (
-                float(self.rt.loop._pending_felt_valence or 0.0) + float(past_v) * sim)
 
     def _store(self, sig) -> None:
         """A hippocampal episode — the cochlear trace bound to how it felt."""
         rt = self.rt
-        try:
-            chem = [float(x) for x in rt.loop.state.chem]
-        except Exception:
-            chem = None
-        try:
-            valence = float(rt.substrate.valence)
-        except Exception:
-            valence = None
-        try:
-            state_phases = [float(p) for p in rt._state_phase_signature()]
-        except Exception:
-            state_phases = None
+        valence = float(rt.loop.state.valence)
         io = _sig_io(sig)
         rt.substrate.phase_memory.add(
             np.asarray(io["cochlear_phases"], dtype=float),
             ts=float(rt.loop.ts), merge=False,
             context={
                 "source": "audio", "kind": "heard",
-                # A human label so the heard sound surfaces in the memory timeline
-                # (which keys on `text`) coloured by how it felt — sounds become
-                # visible memories, not just an internal trace.
+                # human label: the memory timeline keys on `text`, so the sound shows there, coloured by how it felt
                 "text": _heard_label(valence),
-                "chem": chem, "valence": valence, "state_phases": state_phases,
+                "valence": valence,
                 **io,
             },
         )
 
-    # ── the one scan + metric (read by recall AND recognition) ───────────
+    # ── the one scan + metric (recognition reads it) ─────────────────────
     def _resembling(self, sig) -> list:
         """Every stored audio episode scored by `sound_resemblance` to `sig` —
         list of (sim, snapshot_idx, snap)."""
@@ -267,12 +201,3 @@ def _ctx_sig(ctx: dict) -> "dict | None":
             frames = None
     from adapters.phase_cochlear import SOUND_N_FRAMES
     return {"complex": c, "frames": frames, "n_frames": SOUND_N_FRAMES}
-
-
-def _recall_item(sim: float, idx: int, snap) -> dict:
-    ctx = snap.context or {}
-    return {
-        "similarity": float(sim), "kind": "heard_sound", "ts": float(snap.ts),
-        "valence": ctx.get("valence"), "chem": ctx.get("chem"),
-        "state_phases": ctx.get("state_phases"), "snapshot_idx": int(idx),
-    }

@@ -1,42 +1,71 @@
-"""tsar_dialogue — ONE through-run showcasing everything the substrate carries into the LLM reply:
-self-concept · cause→effect + born questions · world boundaries (IN/EDGE/VOID) · «what did you do» ·
-recall provenance · felt drift · the «по форме» relational analogy. Builds a rich TRAINED substrate
-(self-physics + the Meori world + a real think-action) and runs one coherent conversation.
+"""tsar_dialogue — ОДИН сквозной прогон мышления, как оно есть после 09-12/13: слово входит как речь (рот учит ухо),
+предложение — чанк, повтор углубляет чанк, «что за чем» — ребро `W_asym`, мысль в покое ходит сама, тема читается из
+держимых чанков, ночь спускает не подкреплённое. Показ, не гейт: всё, что рот кладёт в ответ, печатается рядом с тем,
+что в тот же миг держит ПОЛЕ, — чтобы было видно, откуда ответ: из поля или из нити.
 
-Output is WATCHABLE and REVIEWABLE (no more sitting blind for 20 min):
-  · a live «▸ [i/N] tag…» progress line per turn (flushed) — you see WHERE the run is + each turn's wall-time;
-  · the full transcript streams to scripts/tsar_out.md incrementally (flushed) — reviewable even if killed;
-  · a final summary with total time + the transcript path.
+⊗ Прежний царь-прогон (до 09-12) стоял на эмбеддере, графе, аналогиях и think-действиях — снесён с ними. Этот собран
+из того, что осталось: `ingest_book` (слова ртом), `chat`, `_think_step` в такте, `run_rem_cycle`.
 
-Run (local LLM + embedder up): BADDLE_TEXT_ENCODER=api python scripts/tsar_dialogue.py
-Curate scripts/tsar_out.md into docs/tsar-dialogue.md.
+Что показывает каждый ход (печатается под ответом):
+  вход      — неожиданность ⊕ новизна прочитанного (`_last_input_surprise`: чего поле ждало после слова и что пришло)
+  тема      — `rt._theme`: держимые чанки глубоким вперёд, потом слова, хабы вон (то, что «о чём:» получает рот)
+  чанки     — сколько долговременных чанков держит ядро и три самых глубоких (имя ртом, если дано; члены)
+  причинно  — `causal_completion` от последнего услышанного слова: причина ← · следствие → по рёбрам `W_asym`
+  всплыло   — строки резонанса гиппокампа с провенансом (читал · говорил собеседник · своя фраза · сам додумался)
+
+Дуга: кто ты → чем занимался (после покоя, где мысль ходила сама) → память и время → мир Меори (введение, сольники) →
+причинный кластер Меори (отлив · костры · лодки) → край мира (Дальний камень) → пустота (Альдран не читан) → чувство →
+собака тремя предложениями и один повтор (чанк углубляется) → «о чём мы говорили?» (тема ОРГАНА против нити языка) →
+провенанс («ты это читал или я рассказывал?») → НОЧЬ (`run_rem_cycle`) → что осталось о Меори → прощание.
+
+Run (LM Studio ⊕ piper): PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/tsar_dialogue.py
+Стенограмма течёт в scripts/tsar_out.md по ходу; курируется в docs/tsar-dialogue.md.
 """
 from __future__ import annotations
 
+import faulthandler
 import os
+import queue
 import sys
 import time
 
-os.environ.setdefault("BADDLE_TEXT_ENCODER", "api")
+os.environ.setdefault("BADDLE_AUTO_LOAD", "0")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 try:
     sys.stdout.reconfigure(encoding="utf-8")
 except Exception:
     pass
-import faulthandler
-faulthandler.dump_traceback_later(1800, exit=True)
-from api.runtime import Runtime
+faulthandler.dump_traceback_later(2400, exit=True)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_PATH = os.path.join(ROOT, "scripts", "tsar_out.md")
-BLOCKS = {"self": "О СЕБЕ", "wave": "Всплыло у тебя", "causal": "Причинно — из твоей",
-          "rag": "Связанное из твоей памяти", "process": "Чем ты занимался",
-          "felt": "Сейчас внутри тебя", "anchor": "Ты baddle — живой процесс"}
+
+THREAD = [
+    ("self",          "привет) ты вообще кто такой?"),
+    ("did",           "а до меня, сам по себе, ты чем занимался?"),
+    ("seed",          "я вот всё время думаю про память и про то, как быстро идёт время"),
+    ("meori-intro",   "расскажи, что ты вообще знаешь про мир Меори?"),
+    ("meori-кто",     "а кто такие сольники, чем они живут?"),
+    ("causal-отлив",  "почему у меори бывает большой отлив?"),
+    ("causal-костры", "зачем меори жгут костры из светоросли?"),
+    ("causal-лодки",  "почему лодки у меори сделаны плоскими?"),
+    ("edge",          "что лежит за Дальним камнем, в глубокой воде?"),
+    ("void",          "а про стеклодувов Альдрана что знаешь?"),
+    ("felt",          "если честно, мне сейчас тяжело и тревожно"),
+    ("dog-1",         "кстати, я недавно завёл себе собаку"),
+    ("dog-2",         "это рыжий корги, зовут его Пушкин"),
+    ("dog-3",         "теперь каждое утро гуляю с собакой в парке"),
+    ("dog-repeat",    "я недавно завёл себе собаку"),
+    ("theme",         "о чём мы с тобой говорили?"),
+    ("provenance",    "про меори — ты это где-то читал или я тебе рассказывал?"),
+    ("night",         None),
+    ("after-night",   "что у тебя осталось о меори после ночи?"),
+    ("close",         "спасибо, что ты рядом"),
+]
 
 
 class _Tee:
-    """stdout (flushed → live) + a transcript file written incrementally (flushed → reviewable even if the
-    run is killed mid-way). One call site for every line so the dialogue is watchable AND curatable."""
+    """stdout (flushed → live) ⊕ стенограмма, дописываемая по ходу (flushed → читаема, даже если прогон убит)."""
 
     def __init__(self, path):
         self._f = open(path, "w", encoding="utf-8")
@@ -47,7 +76,6 @@ class _Tee:
         self._f.flush()
 
     def note(self, msg: str) -> None:
-        """A live progress note to stdout ONLY (not the transcript) — «turn is running», no blind wait."""
         sys.stdout.write(msg)
         sys.stdout.flush()
 
@@ -58,216 +86,151 @@ class _Tee:
             pass
 
 
-# (intent tag for curation, user line) — one coherent arc through every capability.
-THREAD = [
-    ("self",         "привет) ты вообще кто такой?"),
-    ("did",          "а до меня, сам по себе, ты чем занимался?"),
-    ("seed",         "я вот всё время думаю про память и про то, как быстро идёт время"),
-    # РАЗОГРЕВ темы Меори — портрет рушится ПОСТЕПЕННО (Igor); пара вводных ходов смещает его на Меори.
-    ("meori-intro",  "расскажи, что ты вообще знаешь про мир Меори?"),
-    ("meori-кто",    "а кто такие сольники, чем они живут?"),
-    # причинный кластер Меори — causal-блок теперь на ЧИСТОМ окне (узел 2 фикс), не на chunked-портрете.
-    ("causal-отлив", "почему у меори бывает большой отлив?"),
-    ("causal-костры", "зачем меори жгут костры из светоросли?"),
-    ("causal-лодки", "почему лодки у меори сделаны плоскими?"),
-    ("causal-eff",   "а сонная вода у них — к чему она ведёт?"),
-    ("analogy",      "а старший сольник — он же в самом центре всего у сольников. на что похожа его роль?"),
-    ("edge",         "что лежит за Дальним камнем, в глубокой воде?"),
-    ("void",         "а про стеклодувов Альдрана что знаешь?"),
-    ("felt",         "если честно, мне сейчас тяжело и тревожно"),
-    ("recall",       "помнишь, о чём я думаю, что для меня важно?"),
-    ("self-deep",    "а ты сам — из чего ты сделан, как устроен?"),
-    ("self-causal",  "почему тебе так важна когерентность?"),
-    ("flow-jump",    "кстати, сколько будет дважды два?"),
-    ("synth",        "что для тебя во всём этом самое важное?"),
-    ("close",        "спасибо, что ты рядом"),
-]
+def _member_name(k) -> str:
+    s = str(k)
+    return s.split(":", 1)[1] if ":" in s else s
 
 
-def _causal_lines(sp):
-    out, grab = [], False
-    for ln in sp.splitlines():
-        if grab:
-            if not ln.strip():
-                break
-            if ln.strip().startswith("-"):
-                out.append(ln.strip().lstrip("- ").strip())
-        elif "По моей картине мира это связано так" in ln:   # ⚠ блок ПЕРЕИМЕНОВАН («the prompt stops
-            #   being NOTES ABOUT the substrate and becomes the substrate»); проба искала старую метку и
-            #   печатала пустоту — причинность при этом работала, 10 срабатываний за прогон
-            grab = True
-    return out
+def _chunks(bc, top: int = 3) -> tuple[int, list[str]]:
+    rows = []
+    for key, v in bc._durable_chunks.items():
+        members = [_member_name(mk) for mk, _mp in (v[2] or [])][:6]
+        name = bc._chunk_names.get(key)
+        rows.append((float(v[1]), name, members))
+    rows.sort(key=lambda r: -r[0])
+    out = [f"{w:.2f}{' «' + n + '»' if n else ''} [{' '.join(m)}]" for w, n, m in rows[:top]]
+    return len(rows), out
 
 
-def main():
+def _causal(rt, bc) -> str:
+    lh = rt._last_heard
+    if lh is None:
+        return "—"
+    word, ph = lh
+    try:
+        c = bc.causal_completion(ph)
+    except Exception as e:
+        return f"({type(e).__name__})"
+    cause = f"{_member_name(c['cause'][0])} ({c['cause'][1]:.2f})" if c["cause"] else f"∅ ({c['cause_ov']:.2f})"
+    effect = f"{_member_name(c['effect'][0])} ({c['effect'][1]:.2f})" if c["effect"] else f"∅ ({c['effect_ov']:.2f})"
+    return f"{cause} ← «{word}» → {effect}"
+
+
+def _readout(emit, rt, bc) -> None:
+    s = rt._last_input_surprise or {}
+    if s:
+        emit(f"  вход: неожиданность {s.get('surprise', 0):.2f} · новизна {s.get('novelty', 0):.2f} "
+             f"({s.get('new_words', 0)} новых из {s.get('words', 0)} слов)")
+    emit(f"  тема: {' '.join(str(x) for x in (rt._theme or [])) or '—'} · держит слов {len(bc._hold)}")
+    n, rows = _chunks(bc)
+    emit(f"  чанки: {n}" + (" · " + " · ".join(rows) if rows else ""))
+    emit(f"  причинно: {_causal(rt, bc)}")
+
+
+def main() -> int:
     emit = _Tee(OUT_PATH)
     t_start = time.perf_counter()
+    from api.runtime import Runtime
+    from process.rem_cycle import run_rem_cycle
     rt = Runtime(auto_load=False)
-    rt.llm_gateway.config.model = "qwen/qwen3-8b"
-    # Present during load — the user is HERE feeding knowledge, so the default-mode drift (gated
-    # `not _user_present()`) pauses: no spontaneous LLM bind_insight / re-embed / cochlear synth per
-    # fragment. Measured 6.5× (present 7s vs 47s for 40 sentences). The substrate's REST is the showcase's
-    # FINAL phase (user steps away → drift voices the analogy on its own) — declaring presence here is honest.
-    rt._last_user_activity_ts = time.time()
+    if not rt._llm_active():
+        emit("⚠ язык не поднят (LM Studio) — прогон без рта не показателен")
+        return 1
+    bc = rt.substrate.belief_core
 
-    # ── rich trained substrate (live setup progress — the ingest is the slow part) ──
-    emit.note("▸ setup: ingesting self-physics + Meori… ")
-    _t0 = time.perf_counter()
-    with open(os.path.join(ROOT, "docs", "how-baddle-works.md"), encoding="utf-8") as f:
-        rt.ingest_book(f.read(), source="self:how-baddle-works", node_type="self_physics", max_sentences=80)
+    emit.note("▸ setup: физика себя ⊕ мир Меори читаются ртом… ")
+    t0 = time.perf_counter()
+    with open(os.path.join(ROOT, "docs", "etalon", "self_physics.md"), encoding="utf-8") as f:
+        n_self = rt.ear.ingest_book(f.read(), source="self:physics", max_sentences=80)
     with open(os.path.join(ROOT, "docs", "etalon", "world_meori.md"), encoding="utf-8") as f:
-        rt.ingest_book(f.read(), source="etalon:meori", max_sentences=200)
-    try:                                  # a REAL action so «чем занимался» has lived material
-        rt.think("что значит помнить и почему память — это я?", max_iter=2)
-    except Exception as e:
-        emit(f"(think seed failed: {e})")
-    # Extra WORLDS for the cross-domain ANALOGY showcase — each a star with a centre (clean co-occ so the
-    # topology channel has role-mates to bridge to). «старший» = the Meori elder who leads the сольники; by
-    # ROLE he bridges to солнце / ядро / столица — centres of other worlds the embedder sees as far.
-    from process.role_topology import accumulate_cooc, role_match, _tokens
-    WORLDS = {"старший": ["сольник", "небо", "день", "пояс"], "солнце": ["земля", "марс", "юпитер"],
-              "ядро": ["электрон", "протон", "нейтрон"], "столица": ["город", "регион", "село"]}
-    _wc = []
-    for _c, _ps in WORLDS.items():
-        for _p in _ps:
-            _wc += [f"{_c} {_p}"] * 3
-        _wc.append(f"{_c} " + " ".join(_ps))
-        _wc.append(" ".join(_ps))
-    accumulate_cooc(rt, _wc)
-    for _c, _ps in WORLDS.items():                # ONE carrier node per world (full star) — less surfacing noise
-        rt.graph.add_node(f"{_c} " + " ".join(_ps), node_type="user_message", topic="chat")
-    emit.note(f"done in {time.perf_counter() - _t0:.0f}s\n")
-    emit("# setup: self_physics + Meori + 4 миров (аналогия) ingested, think-action seeded\n")
+        n_meori = rt.ear.ingest_book(f.read(), source="etalon:meori", max_sentences=200)
+    emit.note(f"{time.perf_counter() - t0:.0f}s\n")
+    emit(f"# setup: физика себя {n_self} предложений ⊕ Меори {n_meori} — прочитаны ртом за "
+         f"{time.perf_counter() - t0:.0f} с; ухо знает {len(rt.ear.hearing._codes)} слов, ядро держит "
+         f"{bc.n_nodes} узлов, чанков {len(bc._durable_chunks)}\n")
 
-    import numpy as _np
-    from process.open_question import _portrait_disruption, _CYCLE_MIN_NODES
-    bc = getattr(rt.substrate, "belief_core", None)
-    enc = getattr(rt, "text_encoder", None)
-    wave_trace = []
-    prompt_trace = []                                # (tag, msg, full system prompt) → appendix at the bottom
+    # покой: мысль ходит сама (такт), осевшее озвучивается ртом. Итоги боёв — события `settled`, взятые той же
+    #   подпиской, что у потока SSE: очередь без предела держит все, тогда как лента событий рантайма обрезана до ста
+    emit.note("▸ покой: 150 тактов, мысль идёт сама… ")
+    t0 = time.perf_counter()
+    n_turns0 = len(rt._chat_turns)
+    sub: queue.Queue = queue.Queue()
+    rt._event_subscribers.append(sub)
+    try:
+        rt.tick(150)
+    finally:
+        rt._event_subscribers.remove(sub)
+    settled = []
+    while not sub.empty():
+        evt = sub.get_nowait()
+        if evt["kind"] == "settled":
+            settled.append(evt)
+    emit.note(f"{time.perf_counter() - t0:.0f}s\n")
+    emit(f"## покой ({time.perf_counter() - t0:.0f} с): шагов мысли {rt._thought_steps} · осело итогов "
+         f"{len(settled)}")
+    for evt in settled[-3:]:
+        emit(f"  осело: {' · '.join(str(x) for x in evt['itog'][:5])}")
+    for t in rt._chat_turns[n_turns0:]:
+        emit(f"  озвучено ({t.get('via', '')}): {str(t.get('text', ''))[:200]}")
+    _readout(emit, rt, bc)
+
     n = len(THREAD)
-
     for i, (tag, msg) in enumerate(THREAD, 1):
-        emit.note(f"▸ [{i}/{n}] {tag}… ")           # live «turn is running» — no blind wait
-        t_turn = time.perf_counter()
-        # Wave-algebra readout BEFORE the turn accretes it: how foreign is this input to the held
-        # working-memory portrait (disruption → a topic-jump осыпает it). Captures «держит / рассыпал».
-        disrupt = None
-        if bc is not None and enc is not None and bc.n_nodes >= _CYCLE_MIN_NODES:
-            try:
-                disrupt = _portrait_disruption(bc, _np.asarray(enc.encode(msg), dtype=float))
-            except Exception:
-                disrupt = None
-        resp, state, _rid, res_lines, _items = rt.chat(msg)
-        dt = time.perf_counter() - t_turn
+        if msg is None:                                            # ночь
+            emit.note(f"▸ [{i}/{n}] {tag}… ")
+            t0 = time.perf_counter()
+            before = (bc.n_nodes, len(bc._durable_chunks), len(rt.substrate.phase_memory._snapshots))
+            summary = run_rem_cycle(rt.substrate, runtime=rt)
+            after = (bc.n_nodes, len(bc._durable_chunks), len(rt.substrate.phase_memory._snapshots))
+            emit.note(f"{time.perf_counter() - t0:.0f}s\n")
+            emit(f"\n### [{i}/{n} · {time.perf_counter() - t0:.0f}s] [{tag}] НОЧЬ (`run_rem_cycle`)")
+            emit(f"  узлы {before[0]} → {after[0]} · чанки {before[1]} → {after[1]} · снимки гиппокампа {before[2]} → {after[2]}")
+            for k in ("belief", "hippocampus", "hearing"):
+                if k in summary:
+                    emit(f"  {k}: {summary[k]}")
+            _readout(emit, rt, bc)
+            continue
+        emit.note(f"▸ [{i}/{n}] {tag}… ")
+        t0 = time.perf_counter()
+        resp, _rid, lines = rt.chat(msg, session_id="tsar")
+        dt = time.perf_counter() - t0
         emit.note(f"{dt:.0f}s\n")
-        sp = getattr(rt, "_last_llm_system_prompt", "") or ""
-        prompt_trace.append((tag, msg, sp))          # full prompt → appendix (dialogue stays readable)
         body = (resp or "").strip()
         born = None
         if "[возник вопрос]" in body:
             body, born = [s.strip() for s in body.split("[возник вопрос]", 1)]
-        blocks = [name for name, m in BLOCKS.items() if m in sp]
-        aux = (state or {}).get("aux") or []
-        felt = f"v{aux[0]:+.2f} a{aux[1]:+.2f} b{aux[2]:+.2f}" if len(aux) >= 3 else "?"
-        named = (state or {}).get("named_state", "?")
-        held = len(bc.held_keys()) if bc is not None else 0
-        comp = bc.cycle_completion() if (bc is not None and bc.n_nodes >= _CYCLE_MIN_NODES) else None
-        obs = (getattr(rt, "_state_channel_obs", {}) or {}).get("substrate_modulation", {}) or {}
-        temp = obs.get("temperature")
-        wave_trace.append((tag, held, comp, temp, disrupt))
         emit(f"\n### [{i}/{n} · {dt:.0f}s] [{tag}] ты: {msg}")
         emit(f"BADDLE: {body}")
         if born:
             emit(f"↳[возник вопрос]: {born}")
-        for ln in (res_lines or [])[:3]:
-            emit(f"  всплыло: {str(ln).strip()}")
-        for c in _causal_lines(sp)[:2]:
-            emit(f"  причинно: {c}")
-        emit(f"  _блоки: {', '.join(blocks) or '—'} · felt: {felt} · {named}")
-        wm = f"держит {held} конц."
-        if disrupt is not None:
-            wm += f" · вход-разрыв {disrupt:.2f}" + (" ⚡jump" if disrupt > 0.5 else "")
-        if comp is not None:
-            wm += f" · собранность {comp:.2f}"
-        if temp is not None:
-            wm += f" · тон temp {temp:.2f}"
-        # FELT flow-break — what DRIVES the «а это к чему?» question (thread-surprise jolt, _FlowFelt).
-        ff = getattr(rt, "_flow_felt", None)
-        if ff is not None and ff.last_s is not None:
-            fj = bool(ff.last_bar is not None and ff.last_s > ff.last_bar)
-            wm += f" · felt-разрыв {ff.last_s:.2f}" + (f"/{ff.last_bar:.2f}" if ff.last_bar is not None else "")
-            wm += " ⚡flow-jump" if fj else ""
-        emit(f"  ⊙ волна: {wm}")
-        # «по форме» — the topology analogy channel: role-bearing input words → same-role concepts in OTHER
-        # worlds (orthogonal to the embedder). Function words no longer leak (узел C: cohesion gate).
+        for ln in (lines or [])[:3]:
+            emit(f"  всплыло: {str(ln).strip()[:200]}")
+        _readout(emit, rt, bc)
+        # между ходами идёт время мира — столько, сколько ход занял на стенке, как у сервера со стенными часами: пока
+        #   рот отвечал, поле жило (мысль ходила, окно остывало, химия возвращалась); осевшее и озвученное за это время
+        #   печатается, и следующий ход ждёт озвучивания
+        n_turns1 = len(rt._chat_turns)
+        sub = queue.Queue()
+        rt._event_subscribers.append(sub)
         try:
-            _wcent = set(WORLDS)
-            for w in _tokens(msg):
-                cross = [m for m, _ in role_match(rt, w, k=4) if m in _wcent]
-                if cross:
-                    emit(f"  по форме: {w} ~ {cross} (та же роль, ДРУГОЙ мир — ⟂ эмбеддеру)")
-        except Exception:
-            pass
+            rt.live(dt)
+        finally:
+            rt._event_subscribers.remove(sub)
+        if rt._voice_thread is not None:
+            rt._voice_thread.join(timeout=120)
+        while not sub.empty():
+            evt = sub.get_nowait()
+            if evt["kind"] == "settled":
+                emit(f"  между ходами осело: {' · '.join(str(x) for x in evt['itog'][:5])}")
+        for t in rt._chat_turns[n_turns1:]:
+            emit(f"  между ходами озвучено ({t.get('via', '')}): {str(t.get('text', ''))[:200]}")
 
-    # ── wave-algebra trajectory across the arc (working memory holds, frays on the jump, тон follows) ──
-    emit("\n## ⊙ волновая алгебра по дуге разговора")
-    emit(f"   {'tag':<12}{'держит':>7}{'разрыв':>8}{'собран':>8}{'тон':>7}")
-    for tag, held, comp, temp, disrupt in wave_trace:
-        ds = f"{disrupt:.2f}" if disrupt is not None else "  —"
-        cs = f"{comp:.2f}" if comp is not None else "  —"
-        ts = f"{temp:.2f}" if temp is not None else "  —"
-        emit(f"   {tag:<12}{held:>7}{ds:>8}{cs:>8}{ts:>7}")
-
-    # ── СУБСТРАТ ОСТАЁТСЯ ОДИН — настоящий автономный покой (юзер отошёл) ──
-    # Дрейф gated `pause_when_present` — фойрит, когда юзер НЕ присутствует. Лапс присутствия = «юзер ушёл»
-    # (РЕАЛЬНОЕ условие отдыха, НЕ сброс субстрата). Дрейф сам мостит и ОЗВУЧИВАЕТ аналогию по уржам.
-    emit("\n## ⊙ субстрат один — автономный дрейф (юзер отошёл, реальный покой)")
-    emit.note("▸ rest: run_autonomic ×25… ")
-    _t0 = time.perf_counter()
-    from process.autonomic import run_autonomic
-    rt._last_user_activity_ts = 0.0                  # presence lapses — НЕ сброс субстрата, а «юзер ушёл»
-    rest = []
-    _orig = rt._emit_event
-
-    def _cap(kind, payload, _o=_orig):
-        if kind in ("role_analogy", "role_bridge", "bind_insight", "metaphor"):
-            rest.append((kind, payload))
-        try:
-            return _o(kind, payload)
-        except Exception:
-            return None
-
-    rt._emit_event = _cap
-    for _ in range(25):
-        try:
-            run_autonomic(rt)
-        except Exception:
-            pass
-        if any(k == "role_analogy" for k, _ in rest):
-            break                                    # the cross-world analogy got voiced — enough
-    rt._emit_event = _orig
-    emit.note(f"{time.perf_counter() - _t0:.0f}s\n")
-    for kind, p in rest:
-        if kind == "role_analogy":
-            emit(f"  ⚡ аналогия по форме (САМ, без подсказки): {p.get('text')}")
-        elif kind == "role_bridge":
-            emit(f"  · мост по форме: «{p.get('src')}» → «{p.get('mate')}» (другой мир, та же роль)")
-        elif kind in ("bind_insight", "metaphor"):
-            emit(f"  · метафора-синтез: {p.get('metaphor') or str(p.get('text', ''))[:120]}")
-    if not rest:
-        emit("  (в этот покой дрейф не превысил порог урж — «по форме» в диалоге показал, что волна СВЯЗЬ нашла)")
-
-    # ── ПРИЛОЖЕНИЕ: полные системные промпты в LLM (что субстрат подал — видно волну, не выдумку LLM) ──
-    emit("\n\n## ПРИЛОЖЕНИЕ — полные промпты в LLM по ходам")
-    for tag, msg, sp in prompt_trace:
-        emit(f"\n### [{tag}] {msg}")
-        emit(sp.strip())
-
-    total = time.perf_counter() - t_start
-    emit(f"\n# ✓ done — {n} ходов за {total:.0f}s ({total / 60:.1f} мин) · транскрипт: scripts/tsar_out.md")
+    emit(f"\n---\nитого {time.perf_counter() - t_start:.0f} с · ходов {sum(1 for _t, m in THREAD if m)} · "
+         f"узлов {bc.n_nodes} · чанков {len(bc._durable_chunks)} · слов у уха {len(rt.ear.hearing._codes)} · "
+         f"стенограмма {os.path.relpath(OUT_PATH, ROOT)}")
     emit.close()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

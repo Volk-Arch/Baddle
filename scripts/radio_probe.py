@@ -1,7 +1,8 @@
 """radio_probe — does the substrate EAT a real continuous sound stream (radio), or choke?
 
 «Дешёвые связи с реальностью»: the substrate hears a continuous stream the way the live mic does
-(process/radio.stream_into_ear → feed_audio(streaming=True)) — a FLOW, not pre-cut clips. This drives
+(`feed_audio(streaming=True)`, chunk after chunk as the mic WebSocket sends them) — a FLOW, not
+pre-cut clips. This drives
 that real path on a reproducible synthetic «radio» (a chord = music, modulated noise = speech, white
 noise = control) and checks the paradigm holds on a real stream:
 
@@ -22,7 +23,6 @@ from __future__ import annotations
 import os
 import sys
 
-os.environ.setdefault("BADDLE_TEXT_ENCODER", "char")   # no LLM needed — this is the EAR, not S2
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -31,9 +31,23 @@ except Exception:
 
 import numpy as np
 
-from process.radio import COCHLEAR_SR, stream_into_ear, load_audio
+from process.radio import COCHLEAR_SR, STREAM_CHUNK, load_audio
 
 SR = COCHLEAR_SR
+
+
+def stream_into_ear(rt, samples) -> int:
+    """Play a mono waveform (at the cochlear sr) into the substrate's ear EXACTLY as the live mic
+    WebSocket does — a continuous run of small chunks through `rt.ear.feed_audio(streaming=True)`. The
+    cochlea hears the spectral evolution in real time; the VAD segments sound events out of the FLOW.
+    Returns how many chunks were fed. (The live, real-time-paced feeder is `process.radio.RadioFeed`;
+    the probe plays as fast as the ear takes it.)"""
+    samples = np.asarray(samples, dtype=np.float32)
+    fed = 0
+    for i in range(0, len(samples), STREAM_CHUNK):
+        rt.ear.feed_audio(samples[i:i + STREAM_CHUNK], streaming=True)
+        fed += 1
+    return fed
 
 
 def _ok(c):
@@ -120,9 +134,9 @@ def main() -> None:
     # ── B. timbre — music vs speech distinct; a repeat resembles MORE ──
     print("\n=== B. timbre — music ≠ speech, a repeat is closer ===")
     from process.sound_memory import sound_signature, sound_resemblance
-    sig_tune = sound_signature(rt._cortical_audio_adapter, tune)
-    sig_tune2 = sound_signature(rt._cortical_audio_adapter, _chord([220.0, 277.18, 329.63], 2.5))
-    sig_speech = sound_signature(rt._cortical_audio_adapter, speech)
+    sig_tune = sound_signature(rt._cochlear_adapter.hear(tune))
+    sig_tune2 = sound_signature(rt._cochlear_adapter.hear(_chord([220.0, 277.18, 329.63], 2.5)))
+    sig_speech = sound_signature(rt._cochlear_adapter.hear(speech))
     rep = sound_resemblance(sig_tune, sig_tune2)        # same tune again
     cross = sound_resemblance(sig_tune, sig_speech)     # music vs speech
     print(f"   resemblance  tune↔tune-repeat={rep:.3f}  vs  tune↔speech={cross:.3f}   {_ok(rep > cross)}")
@@ -140,7 +154,7 @@ def main() -> None:
 
     # ── D. control — noise doesn't fake familiarity with the tune ──
     print("\n=== D. control — white noise is not the tune ===")
-    sig_noise = sound_signature(rt._cortical_audio_adapter, noise)
+    sig_noise = sound_signature(rt._cochlear_adapter.hear(noise))
     n_cross = sound_resemblance(sig_tune, sig_noise)
     print(f"   resemblance tune↔noise={n_cross:.3f}  vs  tune-repeat={rep:.3f}   {_ok(n_cross < rep)}")
     if not n_cross < rep:

@@ -80,7 +80,7 @@ print("\n" + ("✓ RECTIFIED — epipolars horizontal, SGBM unblocked" if good
              else "✗ still off — inspect correspondence / poses"))
 print("saved rectify.npz")
 
-# a GOOD fit goes live: process/stereo_calib.npz is what StereoCamera._load_rectify reads —
+# a GOOD fit goes live: process/stereo_calib.npz is what StereoCamera.law reads (fov from KL, baseline from T) —
 # the arc ends here (the manual «copy it over» step used to be the gap between a fit and a
 # working eye). A bad fit must NOT overwrite a working one.
 if good:

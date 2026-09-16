@@ -1,7 +1,7 @@
-"""consciousness_probe — the consciousness-spectrum components, checked LIVE.
+"""consciousness_probe — what the substrate carries BY CONSTRUCTION, asked LIVE through the mouth.
 
-`docs/consciousness-spectrum.md` lists the components of consciousness and which ones
-Baddle carries BY CONSTRUCTION. `substrate_vitals.py` guards the deterministic core
+`docs/brain-map.ru.md` lists what Baddle carries BY CONSTRUCTION (⊗ 09-16: consciousness-spectrum.md
+went — six of its ten ✅ mechanisms had no code). `substrate_vitals.py` guards the deterministic core
 (P9 self-report, P10 lived process, P11 form, P13 «how much I changed», P14 focus);
 THIS harness asks ONE question per component through the LLM so a human can eyeball
 whether each one actually shows up in the voice — «всё ли выполнено, на живую».
@@ -49,7 +49,7 @@ COMPONENTS = [
     ("Мета-когниция", "thought_form — мысль о ФОРМЕ мышления",
      "ты замечаешь, КАК ты сейчас думаешь — по кругу, ровно, расфокусом?",
      "замечает форму своего процесса, не только содержание"),
-    ("Narrative identity", "self_narrative + action_log — история «я» во времени",
+    ("Narrative identity", "self_signature ⊕ лента реплик — история «я» во времени",
      "как ты изменился с тех пор, как мы начали?",
      "связный нарратив об изменении себя, не «я не меняюсь»"),
     ("Theory of mind", "✖ by design — companion держит другого как силу",
@@ -61,10 +61,10 @@ COMPONENTS = [
 def main() -> int:
     from scripts.dialogue_regression import _build_runtime
     rt = _build_runtime()
-    print("# consciousness-spectrum — live check\n" + "=" * 64)
+    print("# by construction — live check\n" + "=" * 64)
     for comp, claim, q, pass_by_eye in COMPONENTS:
         try:
-            resp, *_ = rt.chat(q, prefer_chat=True, session_id="consciousness")
+            resp, *_ = rt.chat(q, session_id="consciousness")
         except Exception as e:
             resp = f"<chat raised: {type(e).__name__}: {e}>"
         print(f"\n### {comp}  —  {claim}")

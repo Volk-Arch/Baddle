@@ -44,8 +44,11 @@ def main() -> None:
         SOUND_N_FRAMES, CochlearPhaseAdapter, cochlear_proximity,
         cochlear_sequence_proximity,
     )
-    from adapters.phase_text_phonemic import PHONEMIC_DIM
-    from core.phoneme_synthesizer import text_to_audio
+    from adapters.phase_cochlear import PHONEMIC_DIM
+    from process.piper_voice import synthesize as _piper_say
+
+    def text_to_audio(text):
+        return _piper_say(text)[1]
 
     checks: list[bool] = []
     coch = CochlearPhaseAdapter(n_channels=PHONEMIC_DIM)
@@ -54,7 +57,7 @@ def main() -> None:
         return np.asarray(text_to_audio(text), dtype=float)
 
     def slot_profile(text: str) -> np.ndarray:
-        """What the cortical slot actually receives — `encode()`'s z-scored
+        """What the cochlea actually hands on — `encode()`'s z-scored
         log-energy profile, recovered from its phase mapping (phases = (tanh(z)+1)·π
         → tanh(z) = phases/π − 1). The percept is the spectral PROFILE; comparing
         it by cosine measures the slot's information content directly."""
@@ -69,8 +72,8 @@ def main() -> None:
         return float(pa @ pb) / (na * nb)
 
     def framed(a: str, b: str) -> float:
-        fa = coch.encode_complex_framed(audio(a), n_frames=SOUND_N_FRAMES)
-        fb = coch.encode_complex_framed(audio(b), n_frames=SOUND_N_FRAMES)
+        fa = coch.hear(audio(a)).slices(SOUND_N_FRAMES)      # доли одного прохода улитки
+        fb = coch.hear(audio(b)).slices(SOUND_N_FRAMES)
         return cochlear_sequence_proximity(fa, fb, SOUND_N_FRAMES)
 
     try:
@@ -84,7 +87,7 @@ def main() -> None:
     anagrams = [("кот", "ток"), ("нос", "сон"), ("насос", "сосна"), ("марка", "рамка")]
     different = [("кот", "жижа"), ("нос", "щель"), ("насос", "вечер"), ("марка", "глубь")]
 
-    print("=== A. the cortical slot percept is a COARSE texture — no order, weak identity ===")
+    print("=== A. the cochlear percept is a COARSE texture — no order, weak identity ===")
     ana_w = [whole(a, b) for a, b in anagrams]
     dif_w = [whole(a, b) for a, b in different]
     # Order invisible: the cleanest anagram pair reads as the SAME percept.

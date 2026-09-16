@@ -54,8 +54,8 @@ LOOKUPS: set = set()   # ⊗ прежде здесь ловились чтени
 # столбец ИЗБЫТОК по именам, и только вместе со списком, на котором он снят.
 WATCH = [
     # ⊗ `process.retina_ops` снесён 08-27 вместе с Ψ; уцелевшее переехало к хозяевам.
-    ("adapters.eye", "focal_px"), ("adapters.eye", "fovea_deg"), ("adapters.eye", "_grey"),
-    ("adapters.eye", "retina_shape"), ("adapters.eye", "slot_phases"),
+    ("adapters.eye", "focal_px"), ("adapters.eye", "_grey"),
+    ("adapters.eye", "retina_shape"),
     ("process.saccade", "fovea_radius"), ("process.saccade", "saccade_field"),
     # ⊙ БАНК — общий орган ДВУХ этажей: зрение спрашивает у него энергию грани для паспорта Ψ,
     #   буквы — ту же энергию как «удержанную волну» для пера (`letters._held_ink_field`). Вопрос:
@@ -122,9 +122,8 @@ def main() -> int:
     rt = Runtime(auto_load=False)
     for i in range(min(N, rec.n)):
         _TICK[0] = i
-        fk = {k: v for k, v in rec.feed_kwargs(i).items() if k != "gift_depth"}
-        rt.feed_video_frame(rec.frame(i), frame_right=fk.get("frame_right"),
-                            depth_law=fk.get("law"), dt=0.06)
+        fk = rec.feed_kwargs(i)
+        rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"], depth_law=fk["law"], dt=0.06)
 
     rows = []
     for nm, ticks in _CALLS.items():

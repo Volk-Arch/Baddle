@@ -25,6 +25,10 @@
   D. **ПУСТОЙ СОСУД** — тело возвращает только пустое (`[]`, `{}`, `None`, `0.0`) на всех путях.
      ⊗ Заглушка ХУЖЕ отсутствия: отсутствие упало бы.
   E. **`getattr` С ЧИСЛОВЫМ УМОЛЧАНИЕМ** — стык, который вместо поломки отдаёт число. (`_sf`)
+  E″. **`.get("имя", число)` НА ВНУТРЕННЕМ СЛОВАРЕ** — то же умолчание в одежде словаря (роадмап 32, 09-13):
+      связка, закон источника, след мотора, состояние взгляда читаются прямо — ключ либо объявлен писателем,
+      либо его отсутствие есть поломка. Не считаются внешние входы: `os.environ`, тело HTTP-запроса
+      (`request.*`, файлы `api/routes/`) — у них писатель снаружи, и умолчание там есть протокол.
   F. **ПРОГЛОЧЕННЫЙ `except`** — `except …: pass` и голый `except:`.
 
 ## ЧЕСТНЫЕ ГРАНИЦЫ ПРИБОРА (объявлены ДО прогона)
@@ -42,6 +46,7 @@ Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/wiring_probe.py
 """
 import ast
 import os
+import re
 import sys
 from collections import defaultdict
 
@@ -101,6 +106,17 @@ def rel(p):
     return os.path.relpath(p, _ROOT).replace(os.sep, "/")
 
 
+def _external_source(node) -> bool:
+    """Словарь, чей писатель СНАРУЖИ организма: окружение процесса и разбор HTTP-запроса. Умолчание там — протокол."""
+    if isinstance(node, ast.Name):
+        return node.id in ("environ", "request")
+    if isinstance(node, ast.Attribute):
+        if node.attr == "environ":
+            return True
+        return isinstance(node.value, ast.Name) and node.value.id == "request"
+    return False
+
+
 #: ⊙⊙ ОБЪЯВЛЕННОЕ ОКНО. Не всякая публикация без потребителя есть дефект: МИР законно печатает
 #: истину для проб (он не орган), и у органа бывает окно для интроспекции. Но «законно» должно
 #: быть СКАЗАНО в коде и НАЗВАТЬ читателя — иначе прибор не отличит окно от забытого провода, а
@@ -109,6 +125,28 @@ WINDOW_MARK = "⊙окно"
 #: ⊙ И то же для МОЛЧАНИЯ: `pass` законен ровно там, где сторож защищает ПРЕДМЕТ от ПРИБОРА.
 #: Промолчать нельзя — можно только сказать вслух, назвав причину.
 SILENT_MARK = "⊙молчит"
+#: ⊙ ЧИТАТЕЛЬ ОКНА — проба или гейт из `scripts/`, названный в самой строке объявления.
+READER = re.compile(r"([a-z_]+(?:_probe|_gate))")
+SELF_ATTR = re.compile(r"self\.(\w+)")
+
+
+def window_decl(lines, lineno):
+    """Строка, объявляющая окно у публикации в строке `lineno`: она сама, если метка стоит на ней,
+    или строка НАД ней, если метка висит там без собственного `self.X` (так объявлено
+    `_place_next` → `ahead_probe`, и первая редакция W из-за этого ловила два случая из трёх).
+    None — окна нет.
+
+    ⊗ МЕТКУ ЧИТАЛИ ДВАЖДЫ, И ЧТЕНИЯ РАЗОШЛИСЬ (09-10): класс публикации смотрел только строку
+    публикации и принимал любую метку, а W искал читателя сам и окно без имени пропускал с
+    пометкой «его ловит C′». Не ловил никто: окно без читателя проходило гейт как объявленное,
+    а окно строкой выше падало в C′. Теперь чтение одно, и оба класса берут его отсюда."""
+    ln = lines[lineno - 1] if 0 < lineno <= len(lines) else ""
+    if WINDOW_MARK in ln:
+        return ln
+    up = lines[lineno - 2] if 2 <= lineno <= len(lines) + 1 else ""
+    if WINDOW_MARK in up and not SELF_ATTR.search(up):
+        return up
+    return None
 
 
 class Collect(ast.NodeVisitor):
@@ -118,11 +156,13 @@ class Collect(ast.NodeVisitor):
         self.path = path
         self.src_lines = open(path, encoding="utf-8").read().splitlines()
         self.attr_reads = set()          # имена, прочитанные как `.X`
-        self.attr_writes = []            # (имя, файл, строка, класс)
+        self.attr_writes = []            # (имя, файл, строка, класс, читатели окна | None)
         self.calls_kw = defaultdict(set)  # имя функции → переданные ключевые слова
         self.called = set()              # имена, встреченные как вызов/ссылка
         self.funcs = []                  # (имя, узел, файл, класс)
         self.getattr_num = []            # (файл, строка, атрибут, умолчание)
+        self.getattr_none = []           # (файл, строка, атрибут) — умолчание None: провод в никуда молчит
+        self.get_num = []                # (файл, строка, ключ, умолчание) — `.get("имя", число)` на своём словаре
         self.swallowed = []              # (файл, строка, тип) — МОЛЧА
         self.counted = 0                 # `except …: swallowed()` — глотает, но СЧИТАЕТСЯ
         self.dynamic = 0                 # setattr/getattr(имя-переменная)/**kwargs
@@ -166,11 +206,10 @@ class Collect(ast.NodeVisitor):
             self.attr_reads.add(node.attr)
         elif isinstance(node.ctx, ast.Store) and isinstance(node.value, ast.Name) \
                 and node.value.id in ("self", "cls"):
-            _ln = (self.src_lines[node.lineno - 1]
-                   if 0 < node.lineno <= len(self.src_lines) else "")
+            _decl = window_decl(self.src_lines, node.lineno)
             self.attr_writes.append((node.attr, self.path, node.lineno,
                                      self._cls[-1] if self._cls else None,
-                                     WINDOW_MARK in _ln))
+                                     None if _decl is None else tuple(READER.findall(_decl))))
         else:                            # del / store не на self — читаем как чтение
             self.attr_reads.add(node.attr)
         self.generic_visit(node)
@@ -188,6 +227,13 @@ class Collect(ast.NodeVisitor):
                     self.calls_kw[name].add(kw.arg)
         if name in ("setattr", "delattr"):
             self.dynamic += 1
+        # E″: `X.get("имя", число)` — умолчание на словаре; внешние входы (`environ`, `request.*`) не считаются
+        if name == "get" and isinstance(fn, ast.Attribute) and len(node.args) == 2 \
+                and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str) \
+                and isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, (int, float)) \
+                and not isinstance(node.args[1].value, bool) and not _external_source(fn.value) \
+                and "/api/routes/" not in self.path.replace(os.sep, "/"):
+            self.get_num.append((self.path, node.lineno, node.args[0].value, node.args[1].value))
         if name in ("getattr", "hasattr", "setattr", "delattr") and len(node.args) >= 2:
             a = node.args[1]
             # ⚠ ЧТЕНИЕ ЧЕРЕЗ ИМЯ-СТРОКУ ЕСТЬ ЧТЕНИЕ. Без этой строки прибор объявил бы мёртвым
@@ -203,6 +249,8 @@ class Collect(ast.NodeVisitor):
                     and isinstance(node.args[2].value, (int, float)) \
                     and not isinstance(node.args[2].value, bool):
                 self.getattr_num.append((self.path, node.lineno, a.value, node.args[2].value))
+            elif len(node.args) == 3 and isinstance(node.args[2], ast.Constant) and node.args[2].value is None:
+                self.getattr_none.append((self.path, node.lineno, a.value))
         self.generic_visit(node)
 
     def visit_Name(self, node):
@@ -323,6 +371,8 @@ def main():
 
     seen_by_probes = probe_reads()
     A, Aq, B, C, Cp, Cw, D, E, F = [], [], [], [], [], [], [], [], []
+    En: list = []
+    Eg: list = []
     n_funcs = n_params = 0
     for c in per_file.values():
         for name, node, path, cls in c.funcs:
@@ -348,13 +398,25 @@ def main():
             ev = empty_vessel(node)
             if ev and not DUNDER(name):
                 D.append((f"{rel(path)}:{node.lineno}", f"{cls + '.' if cls else ''}{name}", ev))
-        for attr, path, line, cls, is_win in c.attr_writes:
+        for attr, path, line, cls, readers in c.attr_writes:
             if attr in all_reads or attr in all_strs or DUNDER(attr):
                 continue
             row = (f"{rel(path)}:{line}", f"{cls or '?'}.{attr}")
-            (Cw if is_win else (Cp if attr in seen_by_probes else C)).append(row)
+            # ⊗ ОКНО БЕЗ ИМЕНИ ЧИТАТЕЛЯ — НЕ ОКНО. Метка снимает вопрос к публикации, лишь назвав
+            # того, кто её читает (его и проверяет W); без имени она ничего не объявляет, и
+            # публикация судится как необъявленная — C′, если её читает проба, иначе C.
+            if readers:
+                Cw.append(row)
+            else:
+                if readers is not None:
+                    row = (row[0], row[1] + f"   {WINDOW_MARK} без имени читателя")
+                (Cp if attr in seen_by_probes else C).append(row)
         for path, line, attr, dflt in c.getattr_num:
             E.append((f"{rel(path)}:{line}", attr, dflt))
+        for path, line, attr in c.getattr_none:
+            En.append((f"{rel(path)}:{line}", attr))
+        for path, line, key, dflt in c.get_num:
+            Eg.append((f"{rel(path)}:{line}", key, dflt))
         for path, line, t in c.swallowed:
             F.append((f"{rel(path)}:{line}", t))
 
@@ -380,12 +442,16 @@ def main():
          C, lambda r: f"{r[0]:<44} {r[1]}")
     head("C′. ПУБЛИКАЦИЯ ДЛЯ ПРИБОРА, НЕ ОБЪЯВЛЕННАЯ ОКНОМ — вопрос: чей это орган и кто его читает",
          Cp, lambda r: f"{r[0]:<44} {r[1]}")
-    head(f"C″. объявленное ОКНО (`{WINDOW_MARK}` в строке) — сказано вслух, вопросом не считается",
+    head(f"C″. объявленное ОКНО (`{WINDOW_MARK}` с именем читателя) — сказано вслух, вопросом не считается",
          Cw, lambda r: f"{r[0]:<44} {r[1]}")
     head("D. ПУСТОЙ СОСУД — возвращает только пустое на всех путях",
          D, lambda r: f"{r[0]:<44} {r[1]} → {r[2]}")
     head("E. `getattr` С ЧИСЛОВЫМ УМОЛЧАНИЕМ — стык, отдающий число вместо поломки",
          E, lambda r: f"{r[0]:<44} getattr(…, {r[1]!r}, {r[2]})")
+    head("E′. `getattr` С УМОЛЧАНИЕМ None — молчит ровно тогда, когда писатель умер (09-12: `_route_scene_cues`)",
+         En, lambda r: f"{r[0]:<44} getattr(…, {r[1]!r}, None)")
+    head("E″. `.get(\"имя\", число)` НА СВОЁМ СЛОВАРЕ — умолчание в одежде словаря (09-13, роадмап 32)",
+         Eg, lambda r: f"{r[0]:<44} .get({r[1]!r}, {r[2]})")
     head("F. ПРОГЛОЧЕННЫЙ МОЛЧА `except … : pass` — дефект по построению",
          F, lambda r: f"{r[0]:<44} except {r[1]}: pass")
     print(f"\n{'=' * 92}\nF′. СЧИТАЕМОЕ глотание (`except … : swallowed()`) — {n_counted}")
@@ -454,43 +520,27 @@ def main():
     # ⊙⊙ Это тот же класс, что «доктрина архитектуры врёт как число в доке», но ВНУТРИ прибора,
     # которым мы ловим враньё. Проверяется он тем же вопросом: КТО ЧИТАЕТ — и теперь спрашивается
     # у самой пробы, а не у комментария рядом с публикацией.
-    import re as _re
+    # ⊙ Читатели берутся из `window_decl` — того же чтения метки, что решает класс публикации;
+    # окно без имени читателя сюда не попадает, его судят C′/C. Проверяется КАЖДОЕ имя строки
+    # (`self.a = self.b = …` — оба), а не только первое, как при разборе текста.
     W = []
-    for _root in ROOTS:
-        for _p in _walk(os.path.join(_ROOT, _root.strip())):
-            try:
-                with open(_p, encoding="utf-8", errors="ignore") as _fh:
-                    _src = _fh.read().splitlines()
-            except OSError:
-                continue
-            for _i, _ln in enumerate(_src, 1):
-                if WINDOW_MARK not in _ln:
-                    continue
-                # ⊙ ИМЯ ИЩЕТСЯ И НА СОСЕДНЕЙ СТРОКЕ: объявление окна часто висит НАД публикацией
-                # (`# ⊙окно: …` строкой выше `self.X = …`), и первая редакция ловила два случая из
-                # трёх ровно поэтому — третий (`_place_next` → `ahead_probe`) объявлен сверху.
-                _ctx = _ln if _re.search(r"self\.(\w+)", _ln) else (
-                    _ln + " " + (_src[_i] if _i < len(_src) else ""))
-                _m = _re.search(r"self\.(\w+)", _ctx)
-                _who = _re.findall(r"([a-z_]+(?:_probe|_gate))", _ln)
-                if not _m or not _who:
-                    continue                  # окно без имени читателя ловит C′, не этот класс
-                _attr = _m.group(1)
-                for _nm in _who:
-                    _f = os.path.join(_ROOT, "scripts", f"{_nm}.py")
-                    _txt = ""
-                    if os.path.exists(_f):
-                        with open(_f, encoding="utf-8", errors="ignore") as _fh:
-                            _txt = _fh.read()
-                    if _attr.lstrip("_") not in _txt:
-                        W.append((f"{rel(_p)}:{_i}", _attr, _nm,
-                                  "нет файла" if not _txt else "не читает"))
+    for c in per_file.values():
+        for attr, path, line, _cl, readers in c.attr_writes:
+            for nm in readers or ():
+                f_ = os.path.join(_ROOT, "scripts", f"{nm}.py")
+                txt = ""
+                if os.path.exists(f_):
+                    with open(f_, encoding="utf-8", errors="ignore") as fh:
+                        txt = fh.read()
+                if attr.lstrip("_") not in txt:
+                    W.append((f"{rel(path)}:{line}", attr, nm,
+                              "нет файла" if not txt else "не читает"))
     head("W. ОКНО, НАЗВАВШЕЕ ЧИТАТЕЛЯ, КОТОРЫЙ ЕГО НЕ ЧИТАЕТ — объявление, не исполненное кодом",
          W, lambda r: f"{r[0]:<44} self.{r[1]} → {r[2]} ({r[3]})")
 
     print(f"\n{'=' * 92}\nИТОГ: A {len(set(A))} · A′ {len(set(Aq))} · B {len(set(B))} · "
           f"C {len(set(C))} · C′ {len(set(Cp))} · C″ {len(set(Cw))} · "
-          f"D {len(set(D))} · E {len(set(E))} · F {len(set(F))} · W {len(set(W))}")
+          f"D {len(set(D))} · E {len(set(E))} · E′ {len(set(En))} · E″ {len(set(Eg))} · F {len(set(F))} · W {len(set(W))}")
     print("⊙ A и C — гарантированные дефекты: кто-то верит, что соединён, и не соединён.")
     print("⊙ Числа — НИЖНЯЯ ГРАНИЦА: чтения считаются по имени по всему дереву.")
 
@@ -531,6 +581,10 @@ def main():
     # нуждается в общем контексте). Механизм объявления в приборе уже стоял — он и так пропускает
     # `_`-параметры, ровно как `⊙окно` пропускает публикацию для прибора.
     ok_b = len(set(B)) == 0
+    EN_BAR = 1                       # ⊙ храповик E′ (09-12): 118 → 1; остался чужой объект CARLA (`ev.other_actor`)
+    ok_en = len(set(En)) <= EN_BAR
+    EG_BAR = 0                       # ⊙ храповик E″ (09-13): 91 → 0 — связка, закон источника, след мотора читаются прямо
+    ok_eg = len(set(Eg)) <= EG_BAR
     print(f"   [{'PASS' if ok_a else 'FAIL'}] A ≤ {A_BAR} — передают и не читают "
           f"(сейчас {len(set(A))}; планка держит долг движителей — см. код)")
     print(f"   [{'PASS' if ok_c else 'FAIL'}] C ≤ {C_BAR} — мёртвых публикаций не прибавилось "
@@ -545,13 +599,17 @@ def main():
           f"(сейчас {len(set(D))})")
     print(f"   [{'PASS' if ok_b else 'FAIL'}] B = 0 — ни одного мёртвого параметра "
           f"(сейчас {len(set(B))}; неиспользуемое по замыслу объявляется `_`-именем)")
+    print(f"   [{'PASS' if ok_en else 'FAIL'}] E′ ≤ {EN_BAR} — `getattr(…, None)` не прибавилось "
+          f"(сейчас {len(set(En))}; поле объявляется в конструкторе и читается прямо)")
+    print(f"   [{'PASS' if ok_eg else 'FAIL'}] E″ ≤ {EG_BAR} — `.get(\"имя\", число)` на своём словаре не прибавилось "
+          f"(сейчас {len(set(Eg))}; ключ объявляет писатель, отсутствие обязательного — поломка)")
     if ok_c and len(set(C)) < C_BAR:
         print(f"   ⊙ C опустился ниже планки ({len(set(C))} < {C_BAR}) — ОПУСТИ `C_BAR` тем же коммитом")
     if ok_p and len(set(Cp)) < CP_BAR:
         print(f"   ⊙ C′ опустился ниже планки ({len(set(Cp))} < {CP_BAR}) — ОПУСТИ `CP_BAR`")
     print("   ⊙ Новая публикация без потребителя проходит гейт ТОЛЬКО помеченной `⊙окно` с именем\n"
           "     того, кто её читает. Промолчать больше нельзя — можно только сказать вслух.")
-    return 0 if (ok_a and ok_c and ok_p and ok_f and ok_d and ok_w and ok_b) else 1
+    return 0 if (ok_a and ok_c and ok_p and ok_f and ok_d and ok_w and ok_b and ok_en and ok_eg) else 1
 
 
 if __name__ == "__main__":

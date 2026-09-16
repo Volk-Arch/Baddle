@@ -9,7 +9,7 @@ three chat turns cannot.
 What counts as rot, defined BEFORE the run so the reading can't be talked into being fine:
   · memory unbounded, or grown by ONE source that swamps the rest
   · a chem axis PINNED at its clip for a long stretch (0.05 / 1.45) — a saturated axis is dead
-  · aux[0] (felt tone) stuck at an extreme rather than moving
+  · the felt valence stuck at an extreme rather than moving
   · exceptions during ticks
   · no autonomous thought at all across the whole run — a substrate that never speaks to itself
 
@@ -31,14 +31,10 @@ SAMPLE_S = 30.0
 
 
 def main():
-    corpus = os.path.join(_ROOT, "data", "v2", "_self_scratch.json")
-    if os.path.exists(corpus):
-        os.environ["BADDLE_DATA_PATH"] = corpus
-    from api.runtime import Runtime
+    from api.runtime import Runtime      # ⊗ 09-16: the June self-scratch corpus (bundle v2.0) fell out — the strict bundle refuses it
     rt = Runtime(auto_load=True)
     mem = rt.substrate.phase_memory
-    print(f"free-run {MINUTES:.0f} мин · s2_teaches={getattr(rt, 's2_teaches', None)} · "
-          f"старт: {len(mem)} снимков, граф {len(rt.graph.nodes)} узлов", flush=True)
+    print(f"free-run {MINUTES:.0f} мин · старт: {len(mem)} снимков, ядро {rt.substrate.belief_core.n_nodes} узлов", flush=True)
 
     t0 = time.time()
     nxt = t0 + SAMPLE_S
@@ -71,33 +67,32 @@ def main():
                 by[k] = by.get(k, 0) + 1
             samples.append({
                 "t": round(time.time() - t0),
-                "mem": len(mem), "graph": len(rt.graph.nodes),
+                "mem": len(mem), "nodes": rt.substrate.belief_core.n_nodes,
                 "chem": [round(float(x), 3) for x in st.chem],
-                "aux0": round(float(st.aux[0]), 3),
+                "valence": round(float(st.valence), 3),
                 "by": by, "thoughts": thoughts,
             })
             s = samples[-1]
             print(f"   t={s['t']:>4}s  память {s['mem']:>5}  граф {s['graph']:>5}  "
-                  f"chem {s['chem']}  aux0 {s['aux0']:+.3f}  мыслей {s['thoughts']}", flush=True)
+                  f"chem {s['chem']}  чувство {s['valence']:+.3f}  мыслей {s['thoughts']}", flush=True)
 
     print(f"\n=== итог: {ticks} тиков, {errs} ошибок ===")
     if not samples:
         print("   INCONCLUSIVE — прогон короче одной выборки")
         return 1
     chem = np.array([s["chem"] for s in samples])
-    aux = np.array([s["aux0"] for s in samples])
+    val = np.array([s["valence"] for s in samples])
     pinned = [i for i in range(chem.shape[1])
               if np.mean((chem[:, i] <= 0.051) | (chem[:, i] >= 1.449)) > 0.5]
     mem_grow = samples[-1]["mem"] - samples[0]["mem"]
     src_last = samples[-1]["by"]
-    lang = src_last.get("language_voiced", 0)
     print(f"   память {samples[0]['mem']} → {samples[-1]['mem']} (+{mem_grow}) · по источникам: {src_last}")
     print(f"   эхо языка в памяти: {lang} снимков "
           f"({'ОЖИДАЕМО 0 при выключенном эхе' if lang == 0 else '⚠ эхо всё же пишет'})")
-    print(f"   aux0 разброс {aux.min():+.3f}…{aux.max():+.3f} (σ={aux.std():.3f})")
+    print(f"   чувство разброс {val.min():+.3f}…{val.max():+.3f} (σ={val.std():.3f})")
     print(f"   химия прижата к клипу: {pinned or 'нет'}")
     print(f"   автономных мыслей: {samples[-1]['thoughts']}")
-    ok = (errs == 0 and not pinned and float(aux.std()) > 1e-4)
+    ok = (errs == 0 and not pinned and float(val.std()) > 1e-4)
     print(f"\n   {'PASS' if ok else 'FAIL'} — без ошибок, ни одна ось не насыщена, тон живой")
     return 0 if ok else 1
 

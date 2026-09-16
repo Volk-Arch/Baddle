@@ -2,7 +2,7 @@
 
 Two questions at once, on driving views with ground-truth depth (capture: carla_scene_capture).
 
-1. **Is the §8 driving negative a pooling artefact?** docs/spatial-cognition §8 concluded that at
+1. **Is the §8 driving negative a pooling artefact?** The old spatial-cognition §8 (now `docs/eye.md` §8) concluded that at
    the wheel a place CANNOT be given by its view — «общая компонента асфальта/неба топит ориентир»
    — and that a place must therefore be a SEQUENCE, not a snapshot. But the feature it was decided
    on pools Gabor over the WHOLE field, and under global pooling sky and asphalt necessarily
@@ -23,7 +23,12 @@ A «revisit» is the same pose jittered by a couple of metres and a few degrees 
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/carla_scene_depth_probe.py
 """
-# ⊗ Заглушка старого банка (`RetinalPhaseAdapter`) снята 08-28 вместе с ним: она создавалась и не читалась.
+# ⊘⊘⊘⊘ ЖДЁТ ОРГАНА — ПРОБА НЕ ИСПОЛНЯЕТСЯ, И ЭТО СКАЗАНО ВСЛУХ.
+# Старый банк (`RetinalPhaseAdapter` ⊕ `ChromaticPhaseAdapter`) снесён вместе со своими двумя видами.
+# Вопрос этой пробы его ПЕРЕЖИЛ, но органа, который на него отвечает, в дереве пока нет: перевести её
+# на глаз нельзя, потому что переводить не на что — не хватает не проводки, а самого механизма.
+# ⚠ Поэтому она честно ОТКАЗЫВАЕТСЯ, а не падает: падение читается прибором как поломка КОДА, отказ —
+# как «мира не хватает», и это разные вещи. Появится орган — снять отказ и вернуть тело `_awaits_organ`.
 import os
 import sys
 import glob
@@ -44,7 +49,6 @@ _REF_BAR = 0.5
 DATA = os.path.join(_ROOT, "media", "carla_scenes")
 GRID = 6
 
-_ret, _chrom = RetinalPhaseAdapter(), ChromaticPhaseAdapter()
 
 
 def _u(v):
@@ -98,6 +102,11 @@ def layout_plus_geometry(rgb, depth):
 
 
 def main():
+    print("ЖДЁТ ОРГАНА: место по дальности против места по виду — оба чтения ждут своего органа")
+    return 0
+
+
+def _awaits_organ():
     rgbs = sorted(glob.glob(os.path.join(DATA, "p*_v*_rgb.npy")))
     if not rgbs:
         print("  [SKIP] no capture — run scripts/carla_scene_capture.py on .venv-carla10 first")

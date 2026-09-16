@@ -27,9 +27,6 @@ requests>=2.28       # HTTP client for the OpenAI-compatible LLM/embedding endpo
 # cuda whenever torch reports it (BADDLE_VISION_DEVICE overrides).
 torch>=2.0
 torchvision>=0.15
-# Optional — DINOv2 ventral stream (opt-in `use_ventral`, adapters/visual_ventral):
-# a category teacher that fades as the learned eye takes over. Off by default.
-transformers>=4.30
 
 # ── Stereo camera — physical side-by-side / dual-lens capture via Python ────
 # opencv reads the stereo camera (one wide side-by-side device → split L|R, or two
@@ -43,17 +40,12 @@ vosk>=0.3.45
 # NOT a pip package: the intelligible VOICE (process/piper_voice) calls the standalone
 # piper.exe binary via subprocess — install it into $BADDLE_PIPER_DIR
 # (default %LOCALAPPDATA%/baddle_piper: piper/piper.exe + voices/<model>.onnx). Without
-# it the substrate falls back to its own formant synth. See process/piper_voice.py.
+# it the substrate has no mouth: it can neither read words (the mouth teaches the ear the
+# sound of every word) nor speak. See process/piper_voice.py and process/hearing.py.
 # text→phonemic cortical channel — text synthesised to pseudo-audio through the same
 # cochlear adapter as the mic. Needs the system espeak-ng binary too (Windows «eSpeak
 # NG»; Linux `apt install espeak-ng`). See adapters/phase_text_phonemic.py.
 phonemizer>=3.0
-
-# ── Real Polar H10 BLE heart sensor (optional) ─────────────────────────────
-# Without these, simulator HR mode works; polar mode warns + returns False.
-# See adapters/polar.py.
-bleak>=0.20
-bleakheart>=0.1
 
 # ── Dev / analysis scripts only (not needed at runtime) ────────────────────
 # matplotlib>=3.5    # scripts/phoneme_to_phases.py and other offline plots

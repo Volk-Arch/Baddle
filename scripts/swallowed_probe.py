@@ -89,7 +89,7 @@ def main() -> int:
     print("=" * 88)
 
     from api.runtime import Runtime
-    from process.metadrive_world import MetaDriveWorld
+    from utils.recording import FRAME_DT, Recording
 
     if not _self_test():
         print("⊗ **FAIL** — САМОПРОВЕРКА НЕ ПРОШЛА: трассировщик не увидел заведомо проглоченного")
@@ -98,48 +98,46 @@ def main() -> int:
     print("⊙ самопроверка прошла: трассировщик видит проглоченное\n")
 
     rt = Runtime(auto_load=False)
-    world = MetaDriveWorld(lights=[], city=True, seed=2)
-    steer = throttle = 0.0
+    # ⊙ ЕЗДА ПО ЗАПИСИ (09-10: MetaDrive снесён): тот же вход, что у живого мира, — пара ⊕ широкий кадр ⊕
+    #   закон источника (`Recording.feed_kwargs`); мотор уходит в никуда, тик идёт тем же путём.
+    rec = Recording("carla_full")
+    # ⚠ ДОВОДЫ ФИЛЬТРУЮТСЯ ПО СИГНАТУРЕ — приём дома. Он же и ОПАСЕН: исчезнувший довод выбрасывается
+    #   МОЛЧА, и проба идёт зелёной без своего входа. Здесь это безвредно (нужен сам ТИК), но там, где
+    #   довод и есть вопрос, — гейт над пустотой.
+    _ok = set(__import__('inspect').signature(rt.feed_video_frame).parameters)
+
+    def _feed(j, dt):
+        fk = rec.feed_kwargs(j)
+        _kw = dict(depth_law=fk["law"], frame_right=fk.get("frame_right"),
+                   frame_wide=fk.get("frame_wide"), dt=dt)
+        return rt.feed_video_frame(rec.frame(j), **{k: v for k, v in _kw.items() if k in _ok})
+
+    j = 300                                               # прямая первого круга — мир едет
     for i in range(2):                                    # прогрев — БЕЗ трассировки
-        world.step(0.06, steer=steer, throttle=throttle)
-        # ⚠ ДОВОДЫ ФИЛЬТРУЮТСЯ ПО СИГНАТУРЕ — приём дома. Он же и ОПАСЕН: исчезнувший
-        #   довод выбрасывается МОЛЧА, и проба идёт зелёной без своего входа. Здесь это
-        #   безвредно (нужен сам ТИК), но там, где довод и есть вопрос, — гейт над пустотой.
-        _kw = dict(nav=float(world.nav_hint()), depth_law=world.depth_law(), dt=0.06)
-        _ok = set(__import__('inspect').signature(rt.feed_video_frame).parameters)
-        rt.feed_video_frame(world.render(), **{k: v for k, v in _kw.items() if k in _ok})
+        _feed(j, FRAME_DT)
+        j += 1
     for i in range(TICKS):
-        world.step(0.06, steer=steer, throttle=throttle)
-        fr, dep, sem = world.render(), world.depth, world.semantic
-        nav, law = float(world.nav_hint()), world.depth_law()
         sys.settrace(_tracer)
         try:
-            _kw = dict(nav=nav, depth_law=law, dt=0.06, frame_right=world.render_right())
-            _ok = set(__import__('inspect').signature(rt.feed_video_frame).parameters)
-            tr = rt.feed_video_frame(fr, **{k: v for k, v in _kw.items() if k in _ok})
+            _feed(j, FRAME_DT)
         finally:
             sys.settrace(None)
-        m = tr.get("motor") or {}
-        steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
+        j += 1
 
-    # ── ВТОРОЙ ЭТАП: ПУТЬ ПАМЯТИ. Езда всегда идёт со `skip_recall=True` (все четыре вызова в
-    # `drive_runner`), поэтому первый этап НЕ КАСАЕТСЯ узнавания, мозаики саккад и вспоминания —
-    # а это большой кусок поверхности. ⊙⊙ Мерено 08-06 статически: из 398 проглоченных `except`
-    # **378 суть `except Exception: pass`**, то есть по тексту не отличимые друг от друга; типом
-    # их не разделить, и остаётся один вопрос — КАКИЕ СРАБАТЫВАЮТ. Значит покрытие прибора и есть
-    # предмет работы: «ноль» стоит ровно столько, сколько путей он прошёл.
+    # ── ВТОРОЙ ЭТАП: толстый шаг (0.18 с). ⊙⊙ Мерено 08-06 статически: из 398 проглоченных `except`
+    # **378 суть `except Exception: pass`**, то есть по тексту не отличимые друг от друга; типом их не
+    # разделить, и остаётся один вопрос — КАКИЕ СРАБАТЫВАЮТ. Значит покрытие прибора и есть предмет работы:
+    # «ноль» стоит ровно столько, сколько путей он прошёл.
     n_drive = sum(SEEN.values())
     for i in range(max(2, TICKS // 2)):
-        world.step(0.06, steer=steer, throttle=throttle)
-        fr, dep, sem = world.render(), world.depth, world.semantic
         sys.settrace(_tracer)
         try:
-            rt.feed_video_frame(fr, depth_law=world.depth_law(), dt=0.18)
+            _feed(j, 0.18)
         finally:
             sys.settrace(None)
+        j += 1
     n_recall = sum(SEEN.values()) - n_drive
-    world.close()
-    print(f"   покрыто: тик езды (skip_recall=True) · тик ПАМЯТИ (skip_recall=False)")
+    print(f"   покрыто: тик езды по записи · второй этап с толстым шагом (0.18 с)")
     print(f"   возбуждений: на езде {n_drive} · на памяти {n_recall}")
     print("   ⚠ НЕ покрыто и потому не судится: чат · LLM · задачи · ночь/консолидация\n")
 

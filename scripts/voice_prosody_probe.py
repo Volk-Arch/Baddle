@@ -3,9 +3,8 @@
 «Говорить не до конца может» (Igor 2026-06-10): the formant voice existed but was
 FLAT — F0_BASE constant, fixed tempo, no state in the sound. Now
 `substrate_voice_params` (core/projections.py) maps the live state into the
-utterance — arousal (chem[2]) → tempo, felt valence (aux[0]) → fundamental —
-the substrate_llm_params principle («состояние управляет параметрами, не
-текстом») made audible. This probe asserts the whole chain:
+utterance — arousal (chem[2]) → tempo, felt valence → fundamental — the state
+steers parameters, not text, made audible. This probe asserts the whole chain:
 
   A. the mapping — neutral state → exactly (F0_BASE, 1.0); arousal speeds,
      valence raises/lowers; bounds hold at extremes.
@@ -38,8 +37,8 @@ def _ok(cond: bool) -> str:
 
 class _FakeState:
     def __init__(self, ne: float = 0.5, valence: float = 0.0):
-        self.chem = np.array([0.5, 0.5, ne, 0.5, 0.5])
-        self.aux = np.array([valence, 0.0])
+        self.chem = np.array([0.5, 0.5, ne, 0.5])
+        self.valence = valence
 
 
 def _pitch_estimate(wave: np.ndarray, sr: int) -> float:
@@ -61,7 +60,10 @@ def _pitch_estimate(wave: np.ndarray, sr: int) -> float:
 
 
 def main() -> None:
-    from core.phoneme_synthesizer import F0_BASE, SR, text_to_audio
+    from process.piper_voice import F0_BASE, SR, synthesize
+
+    def text_to_audio(text, f0=F0_BASE, rate=1.0, **_kw):
+        return synthesize(text, f0=f0, rate=rate)[1]
     from core.projections import substrate_voice_params
 
     checks: list[bool] = []

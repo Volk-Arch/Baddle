@@ -24,7 +24,11 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from core.phoneme_synthesizer import text_to_audio  # noqa: E402
+from process.piper_voice import synthesize as _piper_say  # noqa: E402
+
+
+def text_to_audio(text, **_kw):
+    return _piper_say(text)[1]
 from process.hearing import LearnedHearing  # noqa: E402
 
 RNG = np.random.default_rng(3)
@@ -83,7 +87,7 @@ class _Teacher:
 
 def main() -> None:
     print("=== Learned hearing — does the substrate hear, and does vosk fall silent? ===\n")
-    h = LearnedHearing(rt=None)
+    h = LearnedHearing()
     teacher = _Teacher()
 
     print("=== A + B. binding, and the teacher going quiet ===")
@@ -135,7 +139,7 @@ def main() -> None:
 
     print("\n=== D. the top-down prior rescues a smeared word ===")
     # teach a sequence so «привет» reliably follows «кот» in this little world
-    h2 = LearnedHearing(rt=None)
+    h2 = LearnedHearing()
     t2 = _Teacher()
     for w in ("кот", "привет"):
         t2.truth = w

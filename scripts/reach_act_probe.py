@@ -24,9 +24,17 @@
 
 ## ПРЕ-РЕГИСТРАЦИЯ (бар проговорён)
 
-Известно из 08-09: `pedal` и `v_open` ДОХОДЯТ (обе ноги поля), вигор (`_pace_floor`) — НЕТ.
-⇒ канарейки: `pedal` обязан оказаться в достигающих, `_pace_floor` — вне их. Прибор, у которого
-наоборот, сломан, и списку ниже верить нельзя.
+Известно из 08-09: `pedal` и `v_open` ДОХОДИЛИ (обе ноги поля), вигор (`_pace_floor`) — НЕТ.
+⊗ 09-13: поля вождения нет с 08-28, `pedal` в дереве не существует — канарейка «доходит» держала прибор
+сломанным две недели, и список никто не читал. ⊗ 09-14: `_lived_turn` (канарейка 09-13) и вигор `_pace_floor`
+снесены вместе с упреждением взгляда и репером маршрута — их читателями. Живая нога, что заведомо доходит:
+`_motor_steer` — состояние самого руля (`_motor_emit`). Заведомо НЕ доходит — синтетический модуль `_CANARY_SRC`,
+разобранный тем же проходом, что и организм: его акт пишет команду мотора из `_reach_canary_cmd` и тут же пишет
+`_reach_canary_side`, которую читает только показ (форма вигора: записано внутри мотора, мотором не прочитано).
+Заведомо недоходящую величину организм держать не обязан — поэтому она подложена (⚠ «тема поля» в канарейки не
+годится: всё, что идёт в рот, доходит до руля через химию → энергию → размах блуждания).
+⇒ канарейки: `_motor_steer` и `_reach_canary_cmd` обязаны оказаться в достигающих, `_reach_canary_side` — вне их.
+Прибор, у которого наоборот, сломан, и списку ниже верить нельзя.
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/reach_act_probe.py
      RA_FULL=1 — печатать все имена
@@ -53,16 +61,16 @@ SKIP = {"__pycache__", "worktrees", ".venv", ".venv-carla10", ".git", "media", "
 ORGANISM = ("api", "core", "process", "memory", "utils", "sensors", "adapters", "radio")
 
 #: ЧЕМ СУБСТРАТ ДЕЙСТВУЕТ НА МИР. Список объявлен явно — это не «важные имена», а ВЫХОДЫ:
-#: за ними мира больше нет, дальше только среда.
+#: за ними мира больше нет, дальше только среда. Слова рта уходят наружу вызовом языка (`_call_api`).
 ACT_WRITES = {"_motor_steer", "_motor_throttle"}
-ACT_CALLS = {"_record_action", "say", "speak", "_say_text", "draw", "write",
+ACT_CALLS = {"_record_action", "say", "speak", "_say_text", "draw", "write", "_call_api",
              "push_command", "apply_control"}
 #: ⊙ Взгляд — тоже акт (саккада есть действие), но ОТДЕЛЬНЫЙ: орган, доходящий только до взгляда,
 #: участвует в восприятии, а не в поведении. Печатается отдельной строкой, а не смешивается.
 #: ⊗ ИМЕНА ВЫХОДА ПРОВЕРЯЮТСЯ ПО ДЕРЕВУ, А НЕ БЕРУТСЯ ИЗ ПАМЯТИ: первая редакция взяла
 #: `_look_target`/`_gaze`/`_fixation` из хэндоффа, и ни одного из них в коде НЕТ — секция «доходят
 #: до взгляда» печатала ноль не потому, что таких органов нет, а потому что список был выдуман.
-GAZE_WRITES = {"_last_fixations", "_focus_point", "_focus_age"}
+GAZE_WRITES = {"_gaze"}
 
 
 #: ⊙⊙ У ПРОЕКТА УЖЕ ЕСТЬ КОНВЕНЦИЯ ДЛЯ ЭТОГО СЛУЧАЯ: `⊙окно` в строке присваивания значит
@@ -101,23 +109,45 @@ def walk_files():
                     yield os.path.join(dirpath, n)
 
 
+#: ⊙ КАНАРЕЙКА «НЕ ДОХОДИТ» — синтетический модуль, разобранный ТЕМ ЖЕ проходом, что и организм (`sources`). Его акт
+#: пишет команду мотора из `_reach_canary_cmd` и тут же пишет `_reach_canary_side`, которую читает только показ —
+#: форма вигора: записано внутри мотора, мотором не прочитано. Мера обязана поставить `_reach_canary_cmd` в
+#: достигающие, а `_reach_canary_side` — вне их; имена канарейки не судятся (`CANARY_PREFIX`).
+_CANARY_SRC = '''
+class _ReachCanary:
+    def _reach_canary_act(self):
+        self._motor_steer = self._reach_canary_cmd
+        self._reach_canary_side = self._reach_canary_cmd
+
+    def _reach_canary_show(self):
+        return {"side": self._reach_canary_side}
+'''
+CANARY_PREFIX = "_reach_canary"
+
+
+def sources():
+    """(путь, дерево) — файлы организма, за ними канарейка тем же разбором."""
+    for p in walk_files():
+        try:
+            tree = ast.parse(open(p, encoding="utf-8").read())
+        except (SyntaxError, UnicodeDecodeError, OSError):
+            continue
+        yield os.path.relpath(p, _ROOT).replace(os.sep, "/"), tree
+    yield "scripts/reach_act_probe.py#canary", ast.parse(_CANARY_SRC)
+
+
 def scan():
     """(рёбра X→Y) ⊕ (имена, читаемые действующими функциями) ⊕ (все публикуемые имена)."""
     edges: dict[str, set[str]] = defaultdict(set)
     facts: dict[str, tuple] = {}
     acting: list[str] = []
     gazing: list[str] = []
-    telling: list[str] = []          # функции, чей выход уходит ЧЕЛОВЕКУ (роуты ⊕ снапшот)
+    telling: list[str] = []          # функции, чей выход уходит ЧЕЛОВЕКУ (роуты)
     reach_seed: set[str] = set()
     gaze_seed: set[str] = set()
     written: dict[str, str] = {}
     read_any: set[str] = set()
-    for p in walk_files():
-        rel = os.path.relpath(p, _ROOT).replace(os.sep, "/")
-        try:
-            tree = ast.parse(open(p, encoding="utf-8").read())
-        except (SyntaxError, UnicodeDecodeError, OSError):
-            continue
+    for rel, tree in sources():
         for fn in ast.walk(tree):
             if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
@@ -148,7 +178,14 @@ def scan():
             read_any |= reads
             for w in published:
                 written.setdefault(w, f"{rel}:{fn.lineno}")
-            facts[fn.name] = (reads, writes, calls)
+            #: ⊗ ОДНО ИМЯ — ОДИН УЗЕЛ, И ЭТО ОБЪЕДИНЕНИЕ, А НЕ ПОСЛЕДНИЙ. Вызовы разбираются голым
+            #: именем (`self.x.step(…)` → `step`), а `step` в дереве несколько (поле · файлы вещей ·
+            #: часы); присваивание оставляло факты ПОСЛЕДНЕГО, и цепочка через любой другой рвалась
+            #: молча. Поймано сносом скана: телесный угол клетки (`InnerEye._area`) доходил до акта
+            #: через `percept`, а после сноса — только через `InnerEye.step`, чьи факты затёр чужой
+            #: `step`. Мера и без того ЗАВЫШАЕТ связность — объединение честнее потери ребра.
+            r0, w0, c0 = facts.get(fn.name, (set(), set(), set()))
+            facts[fn.name] = (r0 | reads, w0 | writes, c0 | calls)
             #: ⊗ В SEED ИДУТ ТОЛЬКО ЧТЕНИЯ. Первая редакция сыпала туда и `writes`, и вторая
             #: канарейка сразу поймала: вигор (`_pace_floor`) ЗАПИСЫВАЕТСЯ внутри мотора, но
             #: мотором не читается («его читают пробы» — сказано прямо в коде), а прибор объявил
@@ -162,7 +199,7 @@ def scan():
             #: (наблюдатель длинных периодов) доходит до `recent_observations` → UI-роутов и
             #: НЕ доходит до команды. Это законная категория, а не потерянный провод: величина
             #: для отчёта. Без неё список «не доходят» смешивал бы «показано человеку» с «никуда».
-            if rel.startswith("api/routes/") or rel.endswith("state_snapshot.py"):
+            if rel.startswith("api/routes/"):
                 telling.append(fn.name)
 
     #: ⊗⊗⊗ ВЛИЯНИЕ ЧЕРЕЗ ВОЗВРАТ И ВЫЗОВ БЫЛО НЕВИДИМО — самый крупный дефект этой меры. Функция
@@ -218,17 +255,20 @@ def main() -> int:
     reaches_gaze = closure(edges, gaze_seed)
     reaches_tell = closure(edges, tell_seed)
 
-    #: ⊙ КАНАРЕЙКИ — известное из 08-09
-    ok_pedal = "pedal" in reaches_act
-    ok_vigor = "_pace_floor" not in reaches_act
+    #: ⊙ КАНАРЕЙКИ — живая нога организма и синтетический акт (`_CANARY_SRC`): его запись разобрана (иначе «не
+    #: доходит» было бы пустой правдой), его чтение доходит до акта, его побочная запись внутри акта — нет
+    ok_pedal = "_motor_steer" in reaches_act
+    ok_parsed = "_reach_canary_side" in written and "_reach_canary_cmd" in reaches_act
+    ok_vigor = "_reach_canary_side" not in reaches_act
     print(f"имён публикуется {len(written)} · рёбер влияния {sum(len(v) for v in edges.values())}")
-    print(f"канарейки: pedal ДОХОДИТ = {ok_pedal} · вигор НЕ доходит = {ok_vigor}")
-    if not ok_pedal:
-        print("⚠ МЕРА СЛОМАНА: нога, которая заведомо доходит, не найдена — списку верить нельзя")
+    print(f"канарейки: _motor_steer ДОХОДИТ = {ok_pedal} · синтетический акт разобран = {ok_parsed} · "
+          f"его побочная запись НЕ доходит = {ok_vigor}")
+    if not (ok_pedal and ok_parsed and ok_vigor):
+        print("⚠ МЕРА СЛОМАНА: канарейка легла не туда — списку верить нельзя")
         return 1
 
-    #: судим ТОЛЬКО собственные величины субстрата (`_`-имена): у чужих библиотек свои акты
-    own = {n for n in written if n.startswith("_") and not n.startswith("__")}
+    #: судим ТОЛЬКО собственные величины субстрата (`_`-имена): у чужих библиотек свои акты, у прибора — своя канарейка
+    own = {n for n in written if n.startswith("_") and not n.startswith("__") and not n.startswith(CANARY_PREFIX)}
     windows = declared_windows()
     own -= windows                       # объявленное окно — не потерянный провод
     cut = sorted(n for n in own if n not in reaches_act)
@@ -263,7 +303,34 @@ def main() -> int:
     #: ⚠ Планка держит ДОЛГ, а не здоровье: в 127 сидят место (B1) · вигор (B2) · перегоны (B7)
     #: вместе с расписанием, миром-стороной и кэшами. Она обязана ПАДАТЬ, когда органу находят
     #: адресата, и рост означает ровно одно: построен ещё один орган ВПЕРЁД потребителя.
-    BAR = 127
+    BAR = 14                         # ⊙ одно вместилище: 15 → 14 — чтение склада одним произведением, и последний
+                                     #   питоновский цикл по снимкам ушёл вместе со своей величиной
+                                     # ⊙ одно зрение: 42 → 15 — ПОЧИНЕН ПРИБОР, а не субстрат. Снос скана оставил телесный
+                                     #   угол клетки (`InnerEye._area`) «не доходящим»: к акту он шёл через `percept`, а
+                                     #   после сноса — через `InnerEye.step`, чьи факты затирал одноимённый чужой `step`
+                                     #   (узлы графа — голые имена). Факты одного имени теперь объединяются; 44 → 15, и
+                                     #   планка встаёт на новое число тем же коммитом. Канарейки все три в силе.
+                                     # ⊙ физиология (снос по потребителю): 43 → 42 — рот говорит вызовом языка `_call_api`, это
+    #                                   его акт (раньше рот «доходил до акта» лишь списанием энергии, которую читало блуждание
+    #                                   педали); ушли `_last_llm_params` · `_evidence_count`
+    #                                ⊙ 09-16 (UI без метрик): 44 → 43 — ушли `_moment_history` · `_thought_trail` (их читал только показ),
+    #                                   `_last_frame_arr` (картинка поля), `_thin_gap_max` (телеметрия прогона): −4; счёт снят на дереве, где
+    #                                   параллельная правка ядра добавила `_cont` · `_cont_ver` · `_src_ver` (+3)
+    #                                ⊙ 09-16 (одно вместилище · бой мысли · ночь от давления): 50 → 44 — ушли внутренности детектора
+    #                                   «придумал» (`_coh_*`, `_settle_cooldown`, `_thought_armed/_rate`), стяжки тела (`_last_converge_ts`,
+    #                                   `converge_*`), диалоговой ошибки (`_last_response_*`, `dialog_rpe_*`), самоподписи и спуска (`mind`,
+    #                                   `_base_sym`); пришли `_bout`, `_held_seen`, `_mass_waking`, `_pressure`, `_surprise_lived` — бой доходит
+    #                                   до рта той же лямбдой `_voice_async`, давление — до шага мысли
+    #                                ⊙ 09-16 (унификация): 49 → 50 — `_projector` (один проектор дома в ядре, `core.primitives.Projector`):
+    #                                   его выход уходит ВОЗВРАТОМ в `plant_node`, а граф прибора возвратов не видит; на месте `_proj_key`/`_proj_val`
+    #                                   стоят `_key`/`_val` того же проектора (счёт тот же). Долг по существу не вырос — вырос счёт имён у слепого места.
+    #                                ⊙ 09-15 (белиф одним классом, ⑤): 52 → 49 — с корой ушли её внутренности (`Z`, `W_in`, `_sign`, базовая
+    #                                   активация), реле точности и окно присутствия; вернулись под своими именами три величины детектора оседания
+    #                                   (`_coh_smooth`/`_coh_baseline`/`_coh_spread` вместо `_coupling_*`): до рта они доходят ЧЕРЕЗ лямбду
+    #                                   `_voice_async`, которой граф прибора не видит — то же слепое место, что и у прежней тройки
+    #                                ⊙ 09-15 (42): 51 → 52 — `_last_fovea` (взгляд для показа: UI, альбом) к акту не ведёт по замыслу; до него
+    #                                   считался дошедшим через мёртвый ключ следа `object_fovea`, который снят. ⊙ 09-14: 62 → 51 после второго сноса (канарейки `_motor_steer` / `_tick_history`); 29 «никуда» — потоки, часы, буферы,
+    #                                   счётчики Уэлфорда — оснастка, не органы вперёд потребителя
     ok = len(cut) <= BAR
     print(f"\n{'PASS' if ok else '**FAIL**'} — не доходят до акта {len(cut)} при планке {BAR}"
           f"{'' if ok else ' ⇒ ДОЛГ ВЫРОС: орган построен вперёд потребителя'}")

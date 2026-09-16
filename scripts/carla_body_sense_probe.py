@@ -1,17 +1,17 @@
 """carla_body_sense_probe — СУДЬЯ ЗНАКОВ ТЕЛЕСНЫХ КАНАЛОВ CARLA. Спрашивает МАНЁВРОМ, а не чтением.
 
 ⊗⊗⊗⊗ ЗАЧЕМ. 08-25 у CARLA впервые проведены до субстрата три величины тела — наклон посадки
-(`carla_host._W.eye_pose`) и прожитая перегрузка (`wt.g_lat`/`g_lon` из IMU). Все три взяты ПО
-ПОСТРОЕНИЮ: в UE тангаж положителен носом вверх, оси кузова x вперёд · y вправо. Читанием кода это
+(`carla_host`: `S_PITCH` = −тангаж кузова, рад, положителен вниз) и прожитая перегрузка (`wt.g_lat`/`g_lon` из IMU).
+Все три взяты ПО ПОСТРОЕНИЮ: в UE тангаж положителен носом вверх, оси кузова x вперёд · y вправо. Читанием кода это
 не проверяется НИ В КАКУЮ сторону, и цена ошибки известна поимённо: у `metadrive_world.eye_pose`
 знак курса простоял ПЕРЕВЁРНУТЫМ ГОД, потому что `look` никто не звал и обе редакции давали ровно
 0.5. Знак спрашивается ТОЛЬКО манёвром — на прямой все редакции согласны.
 
 ⊙⊙ И У КАЖДОГО ВОПРОСА ЗДЕСЬ ЕСТЬ ВНЕШНЯЯ ОПОРА, а не мнение соседнего органа:
 
-    тангаж      против ГЕОМЕТРИИ: под тормозом нос ныряет ⇒ глаз смотрит вниз ⇒ горизонт обязан
-                уехать ВВЕРХ по кадру (`hf < 0.5`). Мир заодно отдаёт `get_transform().rotation`
-                истиной — оракул, годный СУДЬЁЙ, но не входом органа
+    тангаж      против ГЕОМЕТРИИ: под тормозом нос ныряет ⇒ глаз смотрит ниже ⇒ посадка
+                (`seat_pitch = −pitch`, положительна вниз) обязана ВЫРАСТИ. Мир заодно отдаёт
+                `get_transform().rotation` истиной — оракул, годный СУДЬЁЙ, но не входом органа
     g_lat       против КИНЕМАТИКИ мира: `yaw_rate·v`, где `yaw_rate` берётся из
                 `get_angular_velocity().z`, а не из разности курсов. Это ТА ЖЕ формула, которой
                 живёт MetaDrive (`metadrive_world:777`), то есть сравниваются ДВА мира одной меркой
@@ -35,11 +35,9 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from process.carla_host import horizon_frac  # noqa: E402
 
 FPS = 20.0
 SECONDS = float(sys.argv[1]) if len(sys.argv) > 1 else 40.0
-W, H, FOV = 256, 144, 90.0
 _CAM_Z = 1.6                      # ⊙ высота камеры ЖИВОГО хоста; у захвата своя (1.5) — узел C
 
 
@@ -105,7 +103,7 @@ def main() -> int:
             elif ph < 5.0:   plan.append((-0.5, 0.4, 0.0))     # ЛЕВЫЙ поворот
             else:            plan.append((0.0, 0.0, 0.6))      # остановка
 
-        rec = {k: [] for k in ("pitch", "hf", "ay", "ax", "gz", "w_world", "v",
+        rec = {k: [] for k in ("pitch", "sp", "ay", "ax", "gz", "w_world", "v",
                                "kin_lat", "kin_lon", "brake", "steer")}
         v_prev = None
         for i in range(n):
@@ -121,7 +119,7 @@ def main() -> int:
                 v_prev = v_ms
                 continue
             rec["pitch"].append(float(t.rotation.pitch))
-            rec["hf"].append(horizon_frac(math.radians(-float(t.rotation.pitch)), FOV, W, H))
+            rec["sp"].append(math.radians(-float(t.rotation.pitch)))   # посадка глаза, как её кладёт хост (`S_PITCH`)
             rec["ay"].append(float(imu_latest["ay"]))
             rec["ax"].append(float(imu_latest["ax"]))
             # ⚠ ЕДИНИЦУ НЕ УГАДЫВАТЬ. Здесь на минуту стоял порог «если больше 6.5, значит
@@ -138,21 +136,21 @@ def main() -> int:
             v_prev = v_ms
 
         r = {k: np.asarray(v, float) for k, v in rec.items()}
-        print(f"\nКАДРОВ {len(r['pitch'])} · камера z={_CAM_Z} м · FOV {FOV}°\n")
+        print(f"\nКАДРОВ {len(r['pitch'])} · камера z={_CAM_Z} м\n")
 
-        print("① ТАНГАЖ → ГОРИЗОНТ  (пре-регистрация: под тормозом нос вниз ⇒ hf < 0.5)")
+        print("① ТАНГАЖ → ПОСАДКА ГЛАЗА  (пре-регистрация: под тормозом нос вниз ⇒ seat_pitch растёт)")
         brk = r["brake"] > 0.5
         fre = (r["brake"] < 0.1) & (np.abs(r["steer"]) < 0.1)
         if brk.sum() >= 4 and fre.sum() >= 4:
             print(f"   тангаж   под тормозом {r['pitch'][brk].mean():+7.4f}°   "
                   f"накатом {r['pitch'][fre].mean():+7.4f}°")
-            print(f"   горизонт под тормозом {r['hf'][brk].mean():.5f}    "
-                  f"накатом {r['hf'][fre].mean():.5f}")
-            d = r["hf"][brk].mean() - r["hf"][fre].mean()
-            print(f"   ⇒ сдвиг {d:+.5f} доли кадра = {d * H:+.2f} строки из {H}")
-            print("   " + ("✅ горизонт УЕХАЛ ВВЕРХ под тормозом — знак тангажа верен"
-                           if d < 0 else
-                           "⊗⊗⊗⊗ горизонт уехал ВНИЗ — знак тангажа ПЕРЕВЁРНУТ в `_W.eye_pose`"))
+            print(f"   посадка  под тормозом {r['sp'][brk].mean():+8.5f} рад   "
+                  f"накатом {r['sp'][fre].mean():+8.5f} рад")
+            d = r["sp"][brk].mean() - r["sp"][fre].mean()
+            print(f"   ⇒ сдвиг посадки {d:+.5f} рад = {math.degrees(d):+.3f}°")
+            print("   " + ("✅ глаз СМОТРИТ НИЖЕ под тормозом — знак посадки верен"
+                           if d > 0 else
+                           "⊗⊗⊗⊗ глаз смотрит ВЫШЕ под тормозом — знак посадки ПЕРЕВЁРНУТ в `carla_host` (`wt.seat_pitch`)"))
         else:
             print("   ⊘ фаз торможения/наката не набралось")
 

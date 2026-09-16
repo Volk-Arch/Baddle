@@ -3,7 +3,7 @@ reply but WHAT SURFACED inside it: recalled fragments (with provenance), causal 
 question, and the felt state. Companion to hermeticity_probe (which measures growth); this shows the
 lived texture of that growth, in the style of docs/voice-example.md. Material for a write-up.
 
-Run: BADDLE_TEXT_ENCODER=api python scripts/hermeticity_transcript.py
+Run: python scripts/hermeticity_transcript.py
 Writes docs/hermeticity-dialogue.md and prints the same.
 """
 from __future__ import annotations
@@ -11,7 +11,6 @@ from __future__ import annotations
 import os
 import sys
 
-os.environ.setdefault("BADDLE_TEXT_ENCODER", "api")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -81,7 +80,7 @@ def main():
     emit("---")
 
     for i, msg in enumerate(THREAD, 1):
-        resp, state, _rid, res_lines, _res_items = rt.chat(msg)
+        resp, _rid, res_lines = rt.chat(msg)
         sp = getattr(rt, "_last_llm_system_prompt", "") or ""
         emit()
         emit(f"### [{i}] ты: {msg}")
@@ -107,17 +106,12 @@ def main():
             if c.startswith("-"):
                 surfaced.append(f"причинно — {c.lstrip('- ').strip()}")
         blocks_in = [name for name, mk in BLOCK_MARKERS.items() if mk in sp]
-        named = state.get("named_state")
-        aux = state.get("aux") or []
-        felt = ""
-        if len(aux) >= 3:
-            felt = f"valence {aux[0]:+.2f}, agency {aux[1]:+.2f}, burnout {aux[2]:+.2f}"
+        felt = f"valence {float(rt.loop.state.valence):+.2f}"            # ощущаемое сейчас
         if surfaced:
             emit()
             emit("> " + "  \n> ".join(surfaced))
         emit()
-        emit(f"> _внутри:_ блоки в промпте → {', '.join(blocks_in) or '—'} · "
-             f"состояние → {named or '?'} ({felt})")
+        emit(f"> _внутри:_ блоки в промпте → {', '.join(blocks_in) or '—'} · состояние → {felt or '?'}")
 
     # write the material
     path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),

@@ -1,1 +1,1 @@
-"""process — Layer 3 decision/dispatch layer (см. ../../docs/target-architecture.md § Layer 3)."""
+"""process — разговор, слух, рот, поток кадров, мир (CARLA и записи), ночь."""

@@ -1,204 +1,168 @@
-"""Куда смотреть: карта заметности, радиус фовеи, удержание взгляда и скан страницы.
+"""Куда смотреть: ландшафт саккадного поля, посадка, радиус фовеи и удержание взгляда.
 
-Взгляд есть УДЕРЖИВАЕМОЕ состояние, а не argmax по стопке: соперник должен победить держащего в
-его же разбросе кадра (`hold_gaze`). Заметность — только холодный старт; в проде побуждает
-собственное незнание (`video._gaze_priority`).
+Манит остаток стоячего поля (`saccade_field`) — собственное незнание. Взгляд — удерживаемое состояние, а не argmax
+по кадру: соперник должен победить держащего в разбросе кадра (`hold_gaze`).
 """
 from __future__ import annotations
 
 import numpy as np
 
 
-def gaze_of_cell(r: int, sp: int, shape, fov_deg: float = 90.0, sight=None):
-    """КЛЕТКА → ВЗГЛЯД, долей полукадра. Направление клетки объявляет САМ ГЛАЗ (`ecc` ⊕ `alpha`), а
-    доля получается тем же фокусом, каким живёт `gaze_px`.
-
-    ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛ ОБРАТНЫЙ ХОД — `_cell_of_pixel`, «какой клетке принадлежит каждый пиксель», —
-    и им саккадный ландшафт РАСКЛАДЫВАЛСЯ ПО ПИКСЕЛЯМ ОСТРОГО КАДРА. Мерено 08-28 на `carla_full`:
-    глаз ВИДИТ 99% своих 550 клеток (острая ⊕ широкая), а прицелиться поле могло в **455 из 550
-    (83%)** — те, у кого есть пиксель в остром кадре; **12.4% салиентности лежало вне досягаемости
-    выбора**, весь внешний пояс поля тела. То есть широкий кадр доходил до ГЛАЗА и не доходил до
-    ВЫБОРА: сетчатка 150°, а выбирать можно было в 90°.
-    ⊙ Доля может выйти за ±1 — и это верно: клетка за краем острого кадра есть направление, которое
-    покрывает широкая камера, а `gaze_px` переводит долю в угол арктангенсом и края не знает."""
+def gaze_frac(rad, shape, fov_deg: float = 90.0):
+    """Угол (x, y; рад от оси источника) → взгляд долей кадра: тот же фокус, каким глаз переводит пиксель в
+    угол (`adapters.eye.gaze_px`), в обратную сторону. Доля может выйти за [0, 1] — направление за краем острого
+    кадра покрывает широкая камера."""
     import numpy as _np
-    from adapters.eye import default_eye, focal_px
-    eye = default_eye()
-    ecc = (sight.ecc if sight is not None else eye.ecc_of())[int(r)]
-    al = (sight.alpha if sight is not None else eye._alpha)[int(sp)]
+    from adapters.eye import focal_px
     h, w = int(shape[0]), int(shape[1])
     f = focal_px(float(fov_deg), w)
-    gx = 0.5 + f * _np.tan(ecc * _np.cos(al)) / w
-    gy = 0.5 - f * _np.tan(ecc * _np.sin(al)) / h
-    return float(gx), float(gy)
+    return (0.5 + f * _np.tan(float(rad[0])) / w, 0.5 - f * _np.tan(float(rad[1])) / h)
 
 
-def saccade_field(frame: np.ndarray, prev: "object | None" = None,
-                  sight: "object | None" = None) -> np.ndarray:
-    """ЛАНДШАФТ САККАДНОГО ПОЛЯ — (RINGS, SPOKES), В КЛЕТКАХ САМОЙ СЕТЧАТКИ.
-
-    ⊗⊗⊗⊗ ПРЕЖДЕ ОН ОТДАВАЛСЯ В ПИКСЕЛЯХ (`priority_map`), и это стоило поля тела: пиксели есть
-    только у ОСТРОГО кадра, значит выбрать взгляд можно было лишь там, куда достаёт 90°, тогда как
-    сетчатка размечена на 150° и широкая камера её кормит. Мерено: видит 99% клеток, прицелиться
-    может в 83%, вне выбора 12.4% салиентности. Ландшафт — свойство СЕТЧАТКИ, и живёт он на ней.
-    ⊙ Салиентность есть СОБСТВЕННАЯ энергия клетки (Σ|z| по ориентациям) — та самая, которой глаз
-    отвечает на всё остальное. Цвет входит сам: оппонентность лежит на тех же клетках.
-    ⊙ ДВИЖЕНИЕ — то же БИЕНИЕ, что и у пары глаз, только во ВРЕМЕНИ: `z(t)·conj(z(t−1))`.
-    ⊙ Взгляд сюда ПРИНОСЯТ (`sight`/`prev` — уже снятые взгляды этого и прошлого кадра), а не
-    выводят заново: четыре разложения кадра на тик там, где физика требует одного."""
-    from adapters.eye import default_eye
+def saccade_field(frame: np.ndarray, sight, field: "object | None" = None, spare=None) -> np.ndarray:
+    """Ландшафт саккадного поля (RINGS, SPOKES) в клетках сетчатки, не в пикселях: пиксели есть только у острого
+    кадра, а сетчатка шире. Ландшафт — остаток стоячего поля (`adapters/inner_eye`) при этом взгляде: манит, где мир
+    не сошёлся с ожиданием, осмотренное не манит (`InnerEye.landscape`); движение уже внутри остатка. Без поля —
+    энергия видимых клеток, делённая на их среднюю (у пустого поля остаток равен энергии): доля необъяснённого, не
+    размах — нормировка размахом скрыто подстраивала бы усиление на каждый кадр. `sight` — уже снятый взгляд этого
+    кадра; `sight` — снятый взгляд этого кадра, `spare` — направление идущей фиксации (рад, система головы): её
+    собственные метки осмотра её не тормозят (`InnerEye.inspected`)."""
     a = np.asarray(frame)
     if a.ndim < 2:
         return np.zeros((1, 1))
-    s_now = sight if sight is not None else default_eye().look(a)
-    sal = np.asarray(s_now.salience, dtype=float)
-    if (prev is not None and getattr(prev, "z", None) is not None
-            and prev.z.shape == s_now.z.shape):
-        sal = sal + np.abs(s_now.z * np.conj(prev.z)).sum(axis=2)   # биение во времени = движение
-    sal = np.where(np.asarray(s_now.seen, dtype=bool), sal, 0.0)    # чего глаз не видит — не манит
-    lo, hi = float(sal.min()), float(sal.max())
-    return (sal - lo) / (hi - lo) if hi > lo else np.zeros_like(sal)
+    s_now = sight
+    if field is not None and field.n:
+        return np.asarray(field.landscape(s_now, spare=spare), dtype=float)
+    z = np.asarray(s_now.z)
+    seen = np.asarray(s_now.seen, dtype=bool)
+    sal = np.where(seen, np.abs(z).sum(axis=2), 0.0)               # чего глаз не видит — не манит
+    e = float(np.abs(z).sum(axis=2)[seen].mean()) if seen.any() else 0.0
+    return sal / e if e > 1e-12 else np.zeros_like(sal)
 
 
-def fovea_radius(shape, law) -> float:
-    """Радиус фовеи В ПИКСЕЛЯХ этой сетки — из угла САМОЙ СЕТЧАТКИ, а не из оптики Ψ.
+def settle_landing(prio: np.ndarray, start, ecc, alpha, edge, kernel: "float | None" = None) -> tuple:
+    """Посадка — оседание ландшафта, а не его максимум: из `start` (рад) взгляд съезжает к центру тяжести ландшафта
+    в масштабе клетки, в которой стоит, до неподвижной точки (mean shift; у зверя — global effect верхних бугорков).
+    `argmax` сел бы на край вещи: энергия живёт на краях. Вес клетки — якобиан лог-полярной сетки (ширина кольца ×
+    шаг спицы), иначе сотни клеток фовеи тянули бы посадку счётом, а не площадью. `kernel` — масштаб снаружи
+    (поправка идёт в масштабе запуска); без него — ширина кольца под точкой. Кончается, когда сдвиг тоньше десятой
+    масштаба или перестаёт сжиматься. → (x, y рад, масштаб первого шага)."""
+    R, S = prio.shape
+    ecc = np.asarray(ecc, dtype=float)
+    alpha = np.asarray(alpha, dtype=float)
+    edge = np.asarray(edge, dtype=float)
+    width = np.diff(edge)
+    cx = ecc[:, None] * np.cos(alpha)[None, :]
+    cy = ecc[:, None] * np.sin(alpha)[None, :]
+    area = (width * ecc * (2.0 * np.pi / S))[:, None] * np.ones((1, S))
+    w0 = np.clip(np.asarray(prio, dtype=float), 0.0, None) * area
+    p = np.array([float(start[0]), float(start[1])])
+    sig0, last = None, None
+    while True:
+        if kernel is not None:
+            sig = max(float(kernel), 1e-9)
+        else:
+            r = int(np.clip(np.searchsorted(edge, float(np.hypot(p[0], p[1])), side="right") - 1, 0, R - 1))
+            sig = max(float(width[r]), 1e-9)
+        if sig0 is None:
+            sig0 = sig
+        w = w0 * np.exp(-((cx - p[0]) ** 2 + (cy - p[1]) ** 2) / (2.0 * sig * sig))
+        tot = float(w.sum())
+        if tot <= 1e-12:
+            break
+        q = np.array([float((w * cx).sum() / tot), float((w * cy).sum() / tot)])
+        moved = float(np.hypot(q[0] - p[0], q[1] - p[1]))
+        p = q
+        if moved < 0.1 * sig or (last is not None and moved >= last):
+            break
+        last = moved
+    return float(p[0]), float(p[1]), float(sig0 if sig0 is not None else 0.0)
 
-    ⊙ Фовея есть внутренняя треть колец (`_BAND_EDGES`), то есть та же граница, по которой глаз
-    делит слот на полосы; брать её у чужого органа значило бы завести вторую фовею."""
+
+def land_step(eye, frames_obj, arr, gaze_dir, kernel: float) -> tuple:
+    """Один корректирующий взгляд посадки — общий скану застывшего кадра (`_land`) и потоку (`Stream._select_gaze`):
+    взгляд с места, где глаз стоит, читает только форму (цвет посадке не нужен), оседает к центру тяжести своего
+    ландшафта в масштабе запуска `kernel` и там же мерит протяжённость найденного. → (поправка x, поправка y,
+    протяжённость), рад."""
+    s_land = eye.look(frames_obj, gaze=gaze_dir, colour=False)
+    p_land = saccade_field(arr, sight=s_land)
+    ox, oy, _ = settle_landing(p_land, (0.0, 0.0), s_land.ecc, s_land.alpha, s_land.edge, kernel=kernel)
+    ext = found_extent(p_land, (0.0, 0.0), s_land.ecc, s_land.alpha, s_land.edge, kernel)
+    return float(ox), float(oy), float(ext)
+
+
+def found_extent(prio: np.ndarray, at, ecc, alpha, edge, sig: float) -> float:
+    """Протяжённость найденного — среднеквадратичный радиус ландшафта вокруг `at` (рад, в системе того взгляда, чей
+    ландшафт) в гауссовом окне `sig` (масштаб запуска); вес — якобиан сетки. Ноль — нечего мерить. На равномерной
+    энергии (шум) это √2·sig — мера окна, а не вещи."""
+    ecc = np.asarray(ecc, dtype=float)
+    alpha = np.asarray(alpha, dtype=float)
+    edge = np.asarray(edge, dtype=float)
+    if sig <= 0.0:
+        return 0.0
+    cx = ecc[:, None] * np.cos(alpha)[None, :]
+    cy = ecc[:, None] * np.sin(alpha)[None, :]
+    area = (np.diff(edge) * ecc * (2.0 * np.pi / len(alpha)))[:, None] * np.ones((1, len(alpha)))
+    r2 = (cx - float(at[0])) ** 2 + (cy - float(at[1])) ** 2
+    w = np.clip(np.asarray(prio, dtype=float), 0.0, None) * area * np.exp(-r2 / (2.0 * sig * sig))
+    t = float(w.sum())
+    return float(np.sqrt((w * r2).sum() / t)) if t > 1e-12 else 0.0
+
+
+def bias_field(prio: np.ndarray, bias, shape, fov_deg: float = 90.0, sight=None) -> np.ndarray:
+    """Тяга ожидания на ландшафте: `bias` = (x, y долей кадра, сила). Тянется клетка, чьё направление — взгляд
+    `sight` ⊕ смещение клетки, не одно смещение — ближе к названной точке, шириной 0.3 кадра; ландшафт умножается,
+    так что громкая неожиданность берёт своё."""
+    from adapters.eye import default_eye, focal_px
+    bx, by, bstr = float(bias[0]), float(bias[1]), max(0.0, float(bias[2]))
+    if bstr <= 0.0:
+        return prio
+    eye = default_eye()
+    ecc = np.asarray(sight.ecc if sight is not None else eye.ecc_of(), dtype=float)
+    al = np.asarray(sight.alpha if sight is not None else eye._alpha, dtype=float)
+    g0 = sight.gaze if sight is not None else (0.0, 0.0)
+    h, w = int(shape[0]), int(shape[1])
+    f = focal_px(float(fov_deg), w)
+    gx = 0.5 + f * np.tan(float(g0[0]) + ecc[:, None] * np.cos(al)[None, :]) / w
+    gy = 0.5 - f * np.tan(float(g0[1]) + ecc[:, None] * np.sin(al)[None, :]) / h
+    d2 = (gx - bx) ** 2 + (gy - by) ** 2
+    return prio * (1.0 + bstr * np.exp(-d2 / (2.0 * 0.3 ** 2)))
+
+
+def fovea_radius(shape, fov_deg: "float | None" = None) -> float:
+    """Радиус фовеи в пикселях сетки `shape` — из угла самой сетчатки: граница первой полосы колец (`_BAND_EDGES`),
+    та же, по которой глаз делит слот на полосы."""
     import math as _m
-    from adapters.eye import default_eye, focal_px, _BAND_EDGES
-    fov = float((law or {}).get("fov_deg", 90.0))
-    _, edge = default_eye()._angles()      # углы у ТЕЛА, не у кадра
-    f = focal_px(fov, int(shape[1]))       # ⊙ фокус — ОДНИМ телом закона (`adapters/eye`)
+    from adapters.eye import SHARP_CAM, default_eye, focal_px, _BAND_EDGES
+    fov = float(SHARP_CAM[1] if fov_deg is None else fov_deg)
+    _, edge = default_eye()._angles()      # углы у тела, не у кадра
+    f = focal_px(fov, int(shape[1]))       # фокус — тот же закон, что у глаза
     return max(f * _m.tan(float(edge[_BAND_EDGES[1]])), 1.0)
 
 
-def hold_gaze(field: np.ndarray, state: dict, shape=(576, 1024), fov_deg: float = 90.0,
-              sight=None) -> "tuple[float, float]":
-    """ОДНА фовея, которая СТОИТ — соперничество ⊕ усталость ⊕ релаксация, три операции, которые поле
-    и так крутит (`wave-operations` §6-7-9). `state` мутируется на месте: `{'cell': (r,sp)|None,
-    'n': держится тактов, 'max': свой же максимум}`. Наружу — ВЗГЛЯД долей полукадра.
+#: за сколько секунд мира тает свой рекорд удержания — время, не число вызовов
+_HOLD_RECORD_S = 5.0
 
-    ⊙⊙⊙ Зачем это отдельная функция, а не строки внутри одного из глаз: глаз БЫЛ ДВА. `_select_gaze`
-    держал взгляд состоянием (эта самая физика), а `saccade` брал argmax ЗАНОВО каждый кадр и
-    склеивал непрерывность гауссианой вокруг прошлого выбора — приём, который сам же и был признан
-    подделкой. Теперь физика одна и живёт в одном месте.
-    ⊙ Держится КЛЕТКА, а не доля кадра: удержание есть свойство сетчатки, и при смене источника
-    (острый кадр ⊕ широкий) клетка остаётся собой, а доля — нет."""
+
+def hold_gaze(field: np.ndarray, state: dict, *, dt: float) -> None:
+    """Удержание взгляда: соперничество ⊕ усталость ⊕ релаксация (`docs/wave-operations.ru.md` §6-7-9). `state`
+    мутируется на месте: `{'cell': (r, sp) | None, 'held_s': сколько секунд мира держится, 'max': свой рекорд
+    удержания}`; `dt` — секунды мира с прошлого взгляда. Держится клетка, а не доля кадра: при смене источника
+    (острый ⊕ широкий) клетка остаётся собой."""
     r0, sp0 = np.unravel_index(int(np.argmax(field)), field.shape)
-    cell = (int(r0), int(sp0))                           # сильнейший СОПЕРНИК этого кадра
-    pc = state.get("cell")
+    cell = (int(r0), int(sp0))                           # сильнейший соперник этого кадра
+    pc = state["cell"]
     if pc is not None and 0 <= pc[0] < field.shape[0] and 0 <= pc[1] < field.shape[1]:
         from core.suppression_posterior import HALF_SATURATED
         held_drive = float(field[pc[0], pc[1]])
-        n_held = float(state.get("n", 0.0)) + 1.0
-        mx = max(n_held, 0.99 * float(state.get("max", n_held)))
+        held = float(state["held_s"]) + float(dt)
+        mx = max(held, float(state["max"]) * float(np.exp(-float(dt) / _HOLD_RECORD_S)))
         state["max"] = mx
-        awake = HALF_SATURATED + (1.0 - HALF_SATURATED) * (1.0 - min(1.0, n_held / mx))
+        # усталость: чем ближе удержание к своему рекорду, тем легче сопернику (бодрость от единицы к половине)
+        awake = HALF_SATURATED + (1.0 - HALF_SATURATED) * (1.0 - min(1.0, held / mx)) if mx > 0.0 else 1.0
         if float(field[r0, sp0]) - held_drive < awake * float(field.std()):
             cell = tuple(pc)
-            state["n"] = n_held
+            state["held_s"] = held
         else:
-            state["n"] = 0.0
+            state["held_s"] = 0.0
     state["cell"] = cell
-    return gaze_of_cell(cell[0], cell[1], shape, fov_deg, sight)
-
-
-def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
-            prev: "object | None" = None,
-            fovea_px: "tuple[int, int] | None" = None,
-            bias: "tuple[float, float, float] | None" = None,
-            hold: "dict | None" = None,
-            gaze: "tuple[float, float] | None" = None,
-            sight: "object | None" = None,
-            fov_deg: float = 90.0):
-    """Jump the fovea across the priority map; foveate (recognise) each fixation;
-    inhibit-of-return."""
-    a = np.asarray(frame)
-    H, W = a.shape[:2]
-    # ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛО `fovea_px = (79, 102)` УМОЛЧАНИЕМ, И ПЕРЕДАВАТЬ ЕГО НЕ БЫЛО НИКОМУ — то
-    # есть ВСЯКИЙ живой скан жил на этой паре. Два назначенных числа в органе, у которого фовея
-    # ВЫВОДИТСЯ (`fovea_radius` — угол внутренней трети колец, взятый у самой сетчатки), и они
-    # НЕ ДВИГАЛИСЬ ВМЕСТЕ С МИРОМ: 79×102 и на кадре 512, и на 1024, и на 2048.
-    #     выведено:  12.87 px на 1024 · 6.44 на 512 · 25.75 на 2048
-    #     зашито:    полу-стороны 39.5 и 51 — ВТРОЕ и ВЧЕТВЕРО шире, при любом источнике
-    # ⊙ Ныне этим числом задаётся ТОЛЬКО вырезка-картинка для мозаики: торможение живёт в клетках.
-    if fovea_px is None:
-        _r = fovea_radius(a.shape, None)
-        fovea_px = (int(round(2.0 * _r)), int(round(2.0 * _r)))   # квадратна, как и клетка сетчатки
-    fh, fw = max(1, min(int(fovea_px[0]), H)), max(1, min(int(fovea_px[1]), W))
-    _chooses = gaze is None or int(n_fixations) > 1
-    _fov = float(fov_deg)
-    prio = saccade_field(a, prev, sight) if _chooses else None
-    ph, pw = (prio.shape[0], prio.shape[1]) if prio is not None else (H, W)
-    if bias is not None and prio is not None:
-        # ⊙ ТЯГА ОЖИДАНИЯ ПРИХОДИТ ДОЛЕЙ КАДРА, А ЛАНДШАФТ ТЕПЕРЬ В КЛЕТКАХ ⇒ тянется та клетка,
-        #   чьё НАПРАВЛЕНИЕ ближе к названному, и ширина тяги — в клетках, а не в пикселях.
-        bx, by, bstr = float(bias[0]), float(bias[1]), max(0.0, float(bias[2]))
-        if bstr > 0.0:
-            _cells = np.array([[gaze_of_cell(r, sp, a.shape[:2], _fov, sight)
-                                for sp in range(pw)] for r in range(ph)], dtype=float)
-            d2 = ((_cells[:, :, 0] - bx) ** 2 + (_cells[:, :, 1] - by) ** 2)
-            prio = prio * (1.0 + bstr * np.exp(-d2 / (2.0 * 0.3 ** 2)))
-    fixations = []
-    for _ in range(max(1, n_fixations)):
-        if prio is not None and not np.any(prio > 0):
-            break
-        cell = None
-        if gaze is not None and not fixations:
-            gx, gy = float(gaze[0]), float(gaze[1])
-        elif hold is not None and not fixations:
-            gx, gy = hold_gaze(prio, hold, a.shape[:2], _fov, sight)
-            cell = tuple(hold.get("cell", (0, 0)))
-        else:
-            _r, _sp = np.unravel_index(int(np.argmax(prio)), prio.shape)
-            cell = (int(_r), int(_sp))
-            gx, gy = gaze_of_cell(_r, _sp, a.shape[:2], _fov, sight)
-        px, py = int(round(gx * W)), int(round(gy * H))
-        y = int(np.clip(py - fh // 2, 0, max(0, H - fh)))
-        x = int(np.clip(px - fw // 2, 0, max(0, W - fw)))
-        crop = a[y:y + fh, x:x + fw]          # …остаётся КАРТИНКОЙ для мозаики, не восприятием
-        try:
-            # ⭐ ФОВЕАЦИЯ ЕСТЬ ВЗГЛЯД, А НЕ ВЫРЕЗКА. Лог-полярной сетчатке кроп не нужен: она сама
-            # даёт разрешение там, куда смотрит, и при этом СОХРАНЯЕТ угловой размер вещи, который
-            # вырезка меняла. Мерено: буква со смещением ±40% кадра — 27.3% кропом против 75.8%
-            # взглядом. Взгляд объявляется долей ПОЛУКАДРА, как всякий моторный канал.
-            res = foveate(a, (2.0 * gx - 1.0, -(2.0 * gy - 1.0)))
-            concept, score = res[0], res[1]
-            feats = res[2] if len(res) > 2 else None      # foveate may return cached features (Gabor dedup)
-        except Exception:
-            concept, score, feats = None, 0.0, None
-        fixations.append({"pos": (int(px), int(py)), "concept": concept,
-                          "score": float(score), "foveal": crop, "features": feats})
-        if prio is None or cell is None:
-            break                       # ⊙ одна фовея по названному взгляду — возвращать некуда
-        # ⭐⭐⭐⭐ ВОЗВРАТНОЕ ТОРМОЖЕНИЕ ЖИВЁТ ТАМ ЖЕ, ГДЕ ЛАНДШАФТ, — В КЛЕТКАХ СЕТЧАТКИ.
-        # ⊗ Прежде гасился прямоугольник в ПИКСЕЛЯХ от `fovea_px`, и 08-28 мерено, что это половина
-        #   пары: падение гейта вещи (83% → 29%) возвращается только вместе со старой сетчаткой
-        #   (16×16@90° ⊕ 39 px → 80%), порознь ни одно не даёт ничего (18% и 30%). Пиксельный радиус
-        #   был настроен под ПРЕЖНИЙ масштаб ландшафта и с сетчаткой не переехал.
-        # ⊙ Гасится ТА клетка, на которую сел глаз, и её соседи по кольцу и спице: соседи входят не
-        #   по вкусу — габор клетки по построению опирается на них своим же σ.
-        # ⚠ Первая попытка объявить торможение в клетках была ОТВЕРГНУТА замером (10% при случайных
-        #   10%), и причина названа: тогда ландшафт ещё жил В ПИКСЕЛЯХ, а карта клеток строилась от
-        #   ЦЕНТРА КАДРА, так что «та же клетка» была лог-полярным КЛИНОМ. Теперь ландшафт САМ в
-        #   клетках, и клетка есть клетка.
-        # ⚠ ГАСИТСЯ УГЛОВАЯ ОБЛАСТЬ, А НЕ СОСЕДИ ПО НОМЕРУ. Индексная окрестность на лог-полярной
-        #   сетке дико неравномерна: ±1 кольцо у фовеи есть доли градуса, у края — двадцать. Область
-        #   внимания — величина УГЛОВАЯ, и её масштаб объявляет сам орган: внешний край ФОВЕАЛЬНОЙ
-        #   ПОЛОСЫ (`_BAND_EDGES[1]` — та же граница, по которой глаз делит слот на полосы).
-        from adapters.eye import default_eye as _de, _BAND_EDGES as _BE
-        _eye = _de()
-        _ecc, _edge = _eye._ang
-        _al = _eye._alpha
-        _r0, _sp0 = cell
-        _t0 = np.array([_ecc[_r0] * np.cos(_al[_sp0]), _ecc[_r0] * np.sin(_al[_sp0])])
-        _tx = _ecc[:, None] * np.cos(_al)[None, :]
-        _ty = _ecc[:, None] * np.sin(_al)[None, :]
-        _ang = np.hypot(_tx - _t0[0], _ty - _t0[1])
-        prio[_ang <= float(_edge[_BE[1]])] = 0.0
-    return fixations
-
-
-# ⊗ `reading_scan` СНЯТ 08-28 вместе с чтением: саккадный ход ПО СТРОКЕ есть
-#   поведение чтения, а не физика поля с одним минимумом. Вернётся от обычного зрения.
