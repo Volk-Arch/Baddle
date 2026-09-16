@@ -68,7 +68,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
     from types import SimpleNamespace
 
     shm = shared_memory.SharedMemory(name=shm_name)
-    ring = DriveRing(shm, w=cfg["w"], h=cfg["h"])
+    ring = DriveRing(shm, w=cfg["w"], h=cfg["h"], ww=cfg["ww"], wh=cfg["wh"])
     # всё, что может упасть, — внутри `try`: `finally` обязан снять numpy-виды кольца (`ring.close()`), иначе сборщик
     #   роняет `BufferError`, за которым не видно причины; `finally` терпит незаведённый мир
     client = world = original = tm_route = None
@@ -172,6 +172,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             except Exception as _e:
                 print(f"[carla_host] autopilot failed: {_e}", flush=True)
         W, H = int(cfg["w"]), int(cfg["h"])     # оба глаза — кадр камеры тела; зрителю отдаётся он же
+        WW, WH, WFOV = int(cfg["ww"]), int(cfg["wh"]), float(cfg["wfov"])   # периферия — широкая камера тела
         spectator = world.get_spectator()          # the engine window follows the ego (chase cam below)
 
         # Геометрию объявляет тот, кто ставит камеру: угол и высота глаза из кадра не выводятся, а входят в дальность из
@@ -180,11 +181,11 @@ def host_main(shm_name: str, cfg: dict) -> None:
         _CAM_FOV, _CAM_Z = CARLA_FOV_DEG, CAM_Z_M
         _BASE = CARLA_BASELINE_M                       # разнос глаз, м — геометрия источника
 
-        def cam(kind, w, h, x=CAM_X_M, z=_CAM_Z, yaw=0.0, y=0.0):
+        def cam(kind, w, h, x=CAM_X_M, z=_CAM_Z, yaw=0.0, y=0.0, fov=_CAM_FOV):
             cb = bp.find(kind)
             cb.set_attribute("image_size_x", str(w))
             cb.set_attribute("image_size_y", str(h))
-            cb.set_attribute("fov", str(_CAM_FOV))
+            cb.set_attribute("fov", str(fov))
             # rigid: a springy mount lets the camera nod against the body on every manoeuvre — the own hood then
             # wanders across the frame
             a = world.spawn_actor(cb, carla.Transform(carla.Location(x=x, y=y, z=z),
@@ -200,6 +201,9 @@ def host_main(shm_name: str, cfg: dict) -> None:
         eye_cam = actors[-1]
         # второй глаз — тот же блюпринт и тот же кадр, на разнос глаз правее: пара — два родных рендера одной камеры
         q_rgb_r = cam("sensor.camera.rgb", W, H, y=_BASE)
+        # периферия — широкая камера там же, где острая (те же x · z · курс): свои у неё только угол и размер
+        #   (`adapters.eye.WIDE_CAM` — камера тела); сетчатка одна на обе, клетку вне острого кадра читает она
+        q_wide = cam("sensor.camera.rgb", WW, WH, fov=WFOV)
         hits: "queue.Queue" = queue.Queue()
         col = world.spawn_actor(bp.find("sensor.other.collision"), carla.Transform(), attach_to=ego)
         actors.append(col); col.listen(hits.put)
@@ -238,9 +242,9 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 swallowed()
                 return float(EYE_H_M)
 
-        # закон источника: `init_header` читает все четыре ключа
+        # закон источника: оптика обеих камер, темп, высота глаза, база
         ring.init_header({"fov_deg": _CAM_FOV, "v_design": V_DESIGN_MS,
-                          "eye_h": _eye_h_m(), "baseline": CARLA_BASELINE_M})
+                          "eye_h": _eye_h_m(), "baseline": CARLA_BASELINE_M, "wide_fov": WFOV})
         import threading
         shared: dict = {"frame": None, "ctr": None}
         stop_evt = threading.Event()
@@ -260,7 +264,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         #   кадры сливаются
         world.tick()
         imu_from["frame"] = int(world.tick())
-        for q in (q_rgb, q_rgb_r):
+        for q in (q_rgb, q_rgb_r, q_wide):
             while not q.empty():
                 q.get_nowait()
         ctr = 0
@@ -391,14 +395,20 @@ def host_main(shm_name: str, cfg: dict) -> None:
             if kinds:
                 ring.push_hit(kinds, min(1.5, speed_u / max(V_DESIGN_H, 1e-6)))
             ring.publish(ctr, _meta_from(wt, sim_time), retina)
-            try:                                   # пара одного тика — субстрат заработает глубину
-                # правый берётся по номеру кадра левого: отстав в очереди, он дал бы на ходу пару из двух разных мест
+            try:                                   # пара одного тика ⊕ периферия — субстрат заработает глубину и края
+                # правый и широкий берутся по номеру кадра левого: отстав в очереди, они дали бы на ходу пару из
+                #   двух разных мест
                 _rr = q_rgb_r.get(timeout=2.0)
                 while _rr.frame < rgb.frame:
                     _rr = q_rgb_r.get(timeout=2.0)
                 _rt = np.frombuffer(_rr.raw_data, np.uint8
                                     ).reshape(H, W, 4)[:, :, [2, 1, 0]]
-                ring.publish_right(retina, np.ascontiguousarray(_rt), ctr, sim_time)
+                _wr = q_wide.get(timeout=2.0)
+                while _wr.frame < rgb.frame:
+                    _wr = q_wide.get(timeout=2.0)
+                _wt = np.frombuffer(_wr.raw_data, np.uint8
+                                    ).reshape(WH, WW, 4)[:, :, [2, 1, 0]]
+                ring.publish_pair(retina, np.ascontiguousarray(_rt), np.ascontiguousarray(_wt), ctr, sim_time)
             except Exception:
                 swallowed()
             if ctr % 2 == 0:                       # chase-cam for the engine window, every other tick

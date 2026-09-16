@@ -25,6 +25,7 @@ RING_SLOTS = 4
 # ── header cells ─────────────────────────────────────────────────────────────
 H_MAGIC = 0; H_WRITE_IDX = 1; H_READY = 4    # ячейки 2 и 3 свободны
 H_DL_FOV = 5; H_DL_V = 6; H_DL_EYE_H = 7; H_DL_BASE = 8       # закон источника
+H_DL_WFOV = 9                                                 # угол широкой камеры, град; 0 — периферии у мира нет
 _HEADER_N = 16
 _MAGIC = 47821.0  # 0xBADD
 
@@ -66,11 +67,14 @@ class DriveRing:
     """Both ends of the protocol — the host writes frames, the server reads them; the ctrl block flows the
     other way. One class, so the layout lives in one place."""
 
-    def __init__(self, shm, w: int, h: int):
+    def __init__(self, shm, w: int, h: int, ww: int = 0, wh: int = 0):
+        """`w × h` — кадр острой камеры (оба глаза); `ww × wh` — кадр широкой камеры (периферия тела), 0 — её нет."""
         self.shm = shm
         self.w, self.h, self.K = int(w), int(h), RING_SLOTS
+        self.ww, self.wh = int(ww), int(wh)
         K = self.K
         ret_n = h * w * 3
+        wide_n = self.wh * self.ww * 3
         off = 0
         self._o_header = off; off += _al(_HEADER_N * 8)
         self._o_ctrl = off; off += _al(_CTRL_N * 8)
@@ -82,11 +86,12 @@ class DriveRing:
         self._so_tail = o; o += 8
         self._slot_bytes = _al(o)
         off += self._slot_bytes * K
-        # right-pair ring (2 slots): hdr f64[4] (seq_head, sim_time) + left + right + tail
+        # pair ring (2 slots): hdr f64[4] (seq_head, sim_time) + left + right + wide (periphery of the same tick) + tail
         self._o_right = off
         ro = _al(4 * 8)
         self._ro_left = ro; ro += _al(ret_n)
         self._ro_right = ro; ro += _al(ret_n)
+        self._ro_wide = ro; ro += _al(wide_n)
         self._ro_tail = ro; ro += 8
         self._right_bytes = _al(ro)
         off += self._right_bytes * 2
@@ -121,6 +126,8 @@ class DriveRing:
                 "hdr": f8(b, 4),   # [seq_head, sim_time, pad, pad]
                 "left": np.frombuffer(buf, np.uint8, h * w * 3, offset=b + self._ro_left).reshape(h, w, 3),
                 "right": np.frombuffer(buf, np.uint8, h * w * 3, offset=b + self._ro_right).reshape(h, w, 3),
+                "wide": (np.frombuffer(buf, np.uint8, self.wh * self.ww * 3, offset=b + self._ro_wide)
+                         .reshape(self.wh, self.ww, 3) if self.wh * self.ww else None),
                 "tail": f8(b + self._ro_tail, 1),
             })
         self._jpgs = []
@@ -147,6 +154,7 @@ class DriveRing:
         hd[H_DL_FOV] = float(depth_law["fov_deg"]); hd[H_DL_V] = float(depth_law["v_design"])
         hd[H_DL_EYE_H] = float(depth_law["eye_h"])
         hd[H_DL_BASE] = float(depth_law["baseline"])
+        hd[H_DL_WFOV] = float(depth_law["wide_fov"]) if "wide_fov" in depth_law else 0.0   # мир без периферии — 0
         hd[H_READY] = 1.0
 
     def publish(self, ctr: int, meta: "np.ndarray", retina) -> None:
@@ -160,11 +168,14 @@ class DriveRing:
         s["seq"][0] = float(ctr)                            # valid — head last
         self.header[H_WRITE_IDX] = (int(self.header[H_WRITE_IDX]) + 1) % self.K
 
-    def publish_right(self, left, right, ctr: int, sim_time: float) -> None:
+    def publish_pair(self, left, right, wide, ctr: int, sim_time: float) -> None:
+        """Пара одного тика ⊕ периферия того же тика (`wide` — None у мира без широкой камеры)."""
         r = self._rights[ctr % 2]
         r["hdr"][0] = 0.0
         r["hdr"][1] = sim_time
         r["left"][:] = left; r["right"][:] = right
+        if wide is not None and r["wide"] is not None:
+            r["wide"][:] = wide
         r["tail"][0] = float(ctr); r["hdr"][0] = float(ctr)
 
     def push_hit(self, kinds: int, speed: float) -> None:
@@ -191,6 +202,8 @@ class DriveRing:
         hd = self.header
         law = {"fov_deg": float(hd[H_DL_FOV]), "v_design": float(hd[H_DL_V]),
                "eye_h": float(hd[H_DL_EYE_H]), "baseline": float(hd[H_DL_BASE])}
+        if float(hd[H_DL_WFOV]) > 0.0:
+            law["wide_fov"] = float(hd[H_DL_WFOV])     # периферия объявляет свой угол; без неё ключа нет
         if meta is not None:
             law["g_lat"] = float(meta[S_G_LAT])
             law["g_lon"] = float(meta[S_G_LON])
@@ -235,7 +248,8 @@ class DriveRing:
             return None
         seq = float(best["hdr"][0])
         out = {"seq": int(seq), "sim_time": float(best["hdr"][1]),
-               "left": best["left"].copy(), "right": best["right"].copy()}
+               "left": best["left"].copy(), "right": best["right"].copy(),
+               "wide": None if best["wide"] is None else best["wide"].copy()}
         return out if float(best["tail"][0]) == seq and float(best["hdr"][0]) == seq else None
 
     def hits_since(self, last_head: int) -> "tuple[int, bool, float, int]":

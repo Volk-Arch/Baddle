@@ -307,13 +307,19 @@ class Eye:
         def to_px(tx, ty):
             return (w * 0.5) + f * np.tan(tx), (h * 0.5) - f * np.tan(ty)
 
-        cx, cy = to_px(*cell_dirs(ecc, self._alpha, gaze))
+        ax, ay = cell_dirs(ecc, self._alpha, gaze)
+        cx, cy = to_px(ax, ay)
         # масштаб кольца — геометрическое среднее радиального и касательного следа клетки в пикселях
         # (одно число на кольцо — сознательное огрубление анизотропии)
         ix, iy = to_px(*cell_dirs(edge, self._alpha, gaze))
         rad = np.hypot(ix[1:] - ix[:-1], iy[1:] - iy[:-1]).mean(axis=1)
         bx, by = to_px(*cell_dirs(ecc, self._alpha + TWO_PI / self.spokes, gaze))
         tan = np.hypot(bx - cx, by - cy).mean(axis=1)
+        # направление дальше четверти оборота от оси камеры она не изображает: тангенс заворачивается, и у широкой
+        # камеры (150°) клетка на 120° от оси легла бы в кадр с ЧУЖОЙ стороны; у острой (90°) заворот и так за кадром
+        beyond = (np.abs(ax) >= 0.5 * np.pi) | (np.abs(ay) >= 0.5 * np.pi)
+        cx = np.where(beyond, -1e9, cx)
+        cy = np.where(beyond, -1e9, cy)
         nat = 0.5 * np.sqrt(np.maximum(rad, 1e-3) * np.maximum(tan, 1e-3))
         # зажим: клетка крупнее кадра источник не измеряет, а у края поля tan → ∞ и σ улетает (ядро на эксабайты);
         # клетка при этом остаётся невидящей (`seen` False) — зажим спасает только от аллокации
@@ -399,6 +405,8 @@ class Eye:
         cx, cy, sigma, oct_i, ecc, indep, foc, edge = self._grid(fr.shape, fov_deg, gaze)
         zl, seen = self._gather(fr.grey, cx, cy, sigma, oct_i)
         mono = None
+        # вес независимости — на клетку: у одного кольца часть спиц читает острая камера, часть — широкая
+        ind = np.broadcast_to(indep[:, None], seen.shape)
         # клетку вне острого кадра читает широкий — та же сетка, свой источник и масштаб (`indep` сам решает,
         # независимо ли измерение)
         if fr.wide is not None:
@@ -407,10 +415,10 @@ class Eye:
             take = (~seen) & wseen
             if take.any():
                 zl = np.where(take[:, :, None], zw, zl)
-                indep = np.where(take.any(axis=1), wind, indep)
+                ind = np.where(take, wind[:, None], ind)     # клетка, взятая широкой, — с её весом, а не всё кольцо
                 seen = seen | take
                 mono = take                      # эти клетки видит только широкая камера
-        zl = self._decorrelate(zl) * indep[:, None, None]
+        zl = self._decorrelate(zl) * ind[:, :, None]
         z = zl
         hue = None if (fr.opp is None or not colour) else self._gather_dc(fr.opp, cx, cy, sigma, oct_i)   # посадка цвета не читает
         beat = None
