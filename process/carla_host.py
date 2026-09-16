@@ -24,7 +24,6 @@ from utils.swallow import swallowed
 # Единица дальности — высота глаза; размах и темп объявляет мир, не занимая их у органов субстрата.
 EYE_H_M = 1.5                 # объявленная высота глаза, м — та же, которой снята media
 H_PER_M = 1.0 / EYE_H_M
-_SPAN_H = 40.0                # размах мира в высотах глаза — даль, до которой он ищет свой светофор (`VIEW_M`)
 #: Проектный темп, м/с — одно объявление на живой закон (`init_header`) и закон записи (`Recording.law`): тело живёт
 #:   в метрах, и `Body.pace = |v| / v_design` честен только в одной единице.
 V_DESIGN_MS = 8.3             # design pace ≈ 30 km/h city cruise, m/s
@@ -43,18 +42,12 @@ CAM_Z_M = 1.6
 
 
 # Величины, зависящие от высоты глаза, — функции высоты: каждый мир подставляет свою.
-def view_m(eye_h: float = EYE_H_M) -> float:
-    """Размах мира в метрах: `_SPAN_H` высот того глаза, который снимает."""
-    return float(_SPAN_H) * float(eye_h)
-
-
 def v_design_h(eye_h: float = EYE_H_M) -> float:
     """Проектный темп в высотах глаза в секунду (`V_DESIGN_MS` своим глазом). Форма `× (1/h)`, а не `/ h`, нарочно:
     `8.3/1.5` и `8.3·(1/1.5)` расходятся в последнем бите, а заезд к нему чувствителен."""
     return V_DESIGN_MS * (1.0 / max(float(eye_h), 1e-9))
 
 
-VIEW_M = view_m()             # свой глаз CARLA — для её же путей
 V_DESIGN_H = v_design_h()     # телеметрия хоста (`push_hit`, `S_SPEED` у судьи), высот глаза в секунду
 
 
@@ -276,20 +269,6 @@ def host_main(shm_name: str, cfg: dict) -> None:
         last_hit_t = -9.0
         stuck_since = None
         reverse_until = -1.0
-        # red light: running it is bit 2 of `kinds`, the same channel as a crash — no «if red» in the substrate, the
-        # world delivers the cost and belief learns red itself
-        lights = world.get_actors().filter("traffic.traffic_light*")
-        # Town10HD ships its lights frozen: a frozen red is an eternal wait, a frozen green never teaches — wake the cycle
-        try:
-            world.freeze_all_traffic_lights(False)
-            for _tl in lights:
-                _tl.set_green_time(8.0)
-                _tl.set_red_time(6.0)
-                _tl.set_yellow_time(1.5)
-        except Exception:
-            swallowed()
-        red_stop = None            # (x, y) of my lane's stop line while its light is red
-        red_crossed = False
         while True:
             if _waits and ctr > 0:
                 while ring.taken() < ctr:                  # глаз ещё не взял прошлый кадр — мир стоит
@@ -316,8 +295,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             # blind for 0.9 s (a reflex needs no view)
             now_s = sim_time
             # pinned = asking to move and the body not answering (efference vs afference), after a hit or without one:
-            # a nose against a kerb below the camera's view pushes silently. A red light keeps the target low, so the
-            # longer patience can't false-fire there.
+            # a nose against a kerb below the camera's view pushes silently.
             hit_pin = (target_ms > 0.3 and v_ms < 0.25 and (now_s - last_hit_t) < 0.6)
             push_pin = (target_ms > 1.0 and v_ms < 0.25)
             pinned = hit_pin or push_pin
@@ -371,42 +349,6 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 if any("Solid" in str(m.type)
                        for m in getattr(ev, "crossed_lane_markings", [])):
                     kinds |= 1
-            # every 15 ticks: the nearest red light whose stop line controls my lane (same road and lane id); the
-            # crossing check below runs per tick off this cache
-            if ctr % 15 == 1:
-                red_stop = None
-                try:
-                    egol_r = ego.get_location()
-                    wp_e = cmap.get_waypoint(egol_r, project_to_road=True,
-                                             lane_type=carla.LaneType.Driving)
-                    best_d = None
-                    for tl in lights:
-                        if tl.get_state() != carla.TrafficLightState.Red:
-                            continue
-                        for swp in tl.get_stop_waypoints():
-                            # my lane's light only: a neighbour lane's red (a turn section) must not
-                            # stop me while my own light is green; changing lanes changes my light
-                            if wp_e is None or swp.road_id != wp_e.road_id \
-                                    or swp.lane_id != wp_e.lane_id:
-                                continue
-                            sl = swp.transform.location
-                            d = math.hypot(sl.x - egol_r.x, sl.y - egol_r.y)
-                            if d < VIEW_M and (best_d is None or d < best_d):
-                                best_d = d
-                                red_stop = (sl.x, sl.y)
-                except Exception:
-                    red_stop = None
-                if red_stop is None:
-                    red_crossed = False
-            if red_stop is not None and not rev_active:
-                egol_r = ego.get_location()
-                fwd_r = ego.get_transform().get_forward_vector()
-                dxr, dyr = red_stop[0] - egol_r.x, red_stop[1] - egol_r.y
-                d_stop = math.hypot(dxr, dyr)
-                if ((dxr * fwd_r.x + dyr * fwd_r.y) <= 0.0 and d_stop > 1.5 and not red_crossed
-                        and v_ms > 0.8):
-                    kinds |= 2                   # ran the red — the world's own расплата, once
-                    red_crossed = True
             # surface: vertical jolt over the surface's own recent baseline (median + k·MAD of moving samples) — a kerb,
             # pothole or bump spikes → the surface toll, edge-gated
             jolt = abs(float(imu_latest["az"]) - 9.81)
