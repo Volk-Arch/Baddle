@@ -81,7 +81,11 @@ class ThingFloor:
 
         `seen` — слово, которым вещь УЗНАНА этим осмотром (`_read_dug`). Вещь, показанная заново, — новый файл
         (непрерывности с прошлым показом нет), и своего слова у него ещё нет; узнанное держится вместе с ним, но
-        долговременного ребра не сажает: ребро есть счёт НАЗЫВАНИЙ учителем, а не узнаваний."""
+        долговременного ребра не сажает: ребро есть счёт НАЗЫВАНИЙ учителем, а не узнаваний.
+
+        Кого публиковать, решает зовущий (`Vision._recognise`: по праву — слово, имя или памятный кадр). Окно от глаза
+        не сворачивает чанков (`chunk_min=0`): взгляды — не предложение, и чанк из них никто не читает; заряда узлам
+        вещи не даётся — его читает только ночь чанков."""
         k = str(key or "").strip()
         bc = self.rt.substrate.belief_core
         if not k or bc is None:
@@ -95,7 +99,7 @@ class ThingFloor:
         wph = self._word_phases(w) if w else None
         if wph is not None:
             items.append((f"слово:{w}", wph))
-        bc.accrete_window(items, charge=1.0 if self.rt.vision.memorable else 0.0)   # вещь ⊕ слово держатся вместе
+        bc.accrete_window(items, chunk_min=0)                     # вещь ⊕ слово держатся вместе
         if wph is not None and taught:
             bc.plant_edge(xi, wph, durable=(f"вещь:{k}", f"слово:{w}"))   # вещь → слово: назвали — надолго
         return True

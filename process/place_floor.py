@@ -1,8 +1,7 @@
 """Этаж места: ямы из раскладок периферии, файл места — путь в одометрии тела (`docs/eye.md` §8).
 
-Орган держит своё — ямы, их файлы, одометрию с её неуверенностью, дрейф на единицу пути — и спрашивает у соседей три
-вещи: разложение кадра (`Vision.eye_frame`), памятность кадра (`Vision.memorable`) и единицу пути — высоту глаза
-источника (`Runtime._source_eye_h`).
+Орган держит своё — ямы, их файлы, одометрию с её неуверенностью, дрейф на единицу пути — и спрашивает у соседей две
+вещи: разложение кадра (`Vision.eye_frame`) и единицу пути — высоту глаза источника (`Runtime._source_eye_h`).
 """
 from __future__ import annotations
 
@@ -239,7 +238,8 @@ class PlaceFloor:
         if bc is None or look is None:
             return
         xt = _np.asarray(bc._project(look), dtype=float) % (2 * _np.pi)
-        bc.accrete_window([(f"место:p{w}", xt)], charge=1.0 if self.rt.vision.memorable else 0.0)
+        # окно от глаза не сворачивает чанков и заряда узлу места не даёт (его читает только ночь чанков)
+        bc.accrete_window([(f"место:p{w}", xt)], chunk_min=0)
         if prev is not None and prev != w:
             lp = pf.portrait(prev)
             if lp is not None:
