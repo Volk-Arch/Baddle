@@ -19,20 +19,20 @@ def gaze_frac(rad, shape, fov_deg: float = 90.0):
     return (0.5 + f * _np.tan(float(rad[0])) / w, 0.5 - f * _np.tan(float(rad[1])) / h)
 
 
-def saccade_field(frame: np.ndarray, sight, field: "object | None" = None, spare=None) -> np.ndarray:
+def saccade_field(frame: np.ndarray, sight, field: "object | None" = None, spare=None, want=None) -> np.ndarray:
     """Ландшафт саккадного поля (RINGS, SPOKES) в клетках сетчатки, не в пикселях: пиксели есть только у острого
     кадра, а сетчатка шире. Ландшафт — остаток стоячего поля (`adapters/inner_eye`) при этом взгляде: манит, где мир
-    не сошёлся с ожиданием, осмотренное не манит (`InnerEye.landscape`); движение уже внутри остатка. Без поля —
-    энергия видимых клеток, делённая на их среднюю (у пустого поля остаток равен энергии): доля необъяснённого, не
-    размах — нормировка размахом скрыто подстраивала бы усиление на каждый кадр. `sight` — уже снятый взгляд этого
-    кадра; `sight` — снятый взгляд этого кадра, `spare` — направление идущей фиксации (рад, система головы): её
-    собственные метки осмотра её не тормозят (`InnerEye.inspected`)."""
+    не сошёлся с ожиданием, осмотренное не манит (`InnerEye.landscape`); движение уже внутри остатка; `want` —
+    ожидаемая раскладка места впереди, входит остатком против памяти. Без поля — энергия видимых клеток, делённая на
+    их среднюю (у пустого поля остаток равен энергии): доля необъяснённого, не размах — нормировка размахом скрыто
+    подстраивала бы усиление на каждый кадр. `sight` — снятый взгляд этого кадра, `spare` — направление идущей
+    фиксации (рад, система головы): её собственные метки осмотра её не тормозят (`InnerEye.inspected`)."""
     a = np.asarray(frame)
     if a.ndim < 2:
         return np.zeros((1, 1))
     s_now = sight
     if field is not None and field.n:
-        return np.asarray(field.landscape(s_now, spare=spare), dtype=float)
+        return np.asarray(field.landscape(s_now, spare=spare, want=want), dtype=float)
     z = np.asarray(s_now.z)
     seen = np.asarray(s_now.seen, dtype=bool)
     sal = np.where(seen, np.abs(z).sum(axis=2), 0.0)               # чего глаз не видит — не манит

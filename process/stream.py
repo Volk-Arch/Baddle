@@ -99,10 +99,16 @@ class Stream:
         else:
             d0 = st["dir"] = st["cell"] = st["land"] = st["well"] = None
             st["held_s"], st["extent"] = 0.0, 0.0
-        prio = saccade_field(arr, sight=_pre, field=fld, spare=d0)
+        # ожидание места впереди — предсказанием в поле (остаток против ожидаемой раскладки); держимая вещь — целью
+        #   (тяга сверху, `bias_field`): предсказание — в поле, цель — множитель
+        want = self.rt.gaze.expected_layout(ex)
+        prio = saccade_field(arr, sight=_pre, field=fld, spare=d0, want=want)
         bias = self.rt.gaze._gaze_bias(arr, ex=ex)
         if bias is not None:                 # поле зрения — у разложения кадра (`Frames.fov`)
             prio = bias_field(prio, bias, arr.shape[:2], _fr.fov, _pre)
+        # кто ведёт взгляд (`Wheel._follow_gaze` идёт за ним лишь при «ahead»): вещь-цель сверху — «held»; иначе, когда
+        #   впереди ждётся место, взгляд ведёт ландшафт с предсказанием — «ahead»; иначе никто
+        st["pull"] = "held" if bias is not None else ("ahead" if want is not None else None)
         held = st["cell"]
         hold_gaze(prio, st, dt=dt)
         eye = default_eye()

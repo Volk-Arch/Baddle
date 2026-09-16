@@ -1,13 +1,15 @@
-"""Взгляд сверху: что впереди, что в уме, и куда от этого тянет фовею.
+"""Взгляд сверху: что впереди, что в уме, и куда от этого идёт фовея.
 
 Орган держит только снимок ожидания (`_expect_snap`), который выкладывает медленный путь конвейера; остальное
-читает у места и вещи и отдаёт одной тягой (x, y, сила) для `saccade.bias_field`.
+читает у места и вещи. Место впереди отдаёт ПРЕДСКАЗАНИЕ — ожидаемую раскладку, которая входит в ландшафт взгляда
+остатком против памяти (`expected_layout` → `InnerEye.landscape`); вещь отдаёт ЦЕЛЬ — одну тягу (x, y, сила) для
+`saccade.bias_field`.
 """
 from __future__ import annotations
 
 
 class Gaze:
-    """Ожидание мига и тяга взгляда сверху: место целит глаз, мысль целит глаз."""
+    """Ожидание мига: место предсказывает взгляду, вещь целит его."""
 
     def __init__(self, rt):
         self.rt = rt
@@ -32,19 +34,21 @@ class Gaze:
             held = [(k, float(bc._hold[k])) for k in bc.held_keys()] if bc is not None else []
             return {"ahead": ahead, "want": want, "held": held}
 
-    def _gaze_bias(self, arr, ex: "dict | None" = None) -> "tuple | None":
-        """Тяга взгляда сверху — (x, y долей кадра, сила) или None; прикладывает её `saccade.bias_field`.
-        Целит место (`_ahead_gaze`: ожидаемая раскладка против нынешней), нет его — мысль (`_held_gaze`: держимая
-        вещь с живым файлом). Заметность умножается сверху, и громкая неожиданность берёт своё. Источник тяги
-        пишется в `_gaze_hold["pull"]`."""
+    def expected_layout(self, ex: "dict | None" = None):
+        """Ожидаемая раскладка периферии — средний вид места, куда ведёт ребро от нынешнего (`what_is_ahead`), или
+        None, когда впереди ничего не ждётся. Входит в ландшафт взгляда ПРЕДСКАЗАНИЕМ (`InnerEye.landscape(want=…)`):
+        где нынешняя раскладка расходится с ожидаемой, там мир меняется в место — а не множителем на ландшафт."""
         ex = ex if ex is not None else self._expectation()
-        bias = self._ahead_gaze(arr, ex)         # the place aims the eye…
-        pull = "ahead" if bias is not None else None
-        if bias is None:
-            bias = self._held_gaze(arr, ex)      # …or the thought: a held thing whose object file is alive
-            pull = "held" if bias is not None else None
-        self.rt._gaze_hold["pull"] = pull        # руль идёт за взглядом, который тянет ожидание места
-        return bias
+        if float(ex["ahead"]["confidence"]) <= 0.0:
+            return None
+        return ex["want"]
+
+    def _gaze_bias(self, arr, ex: "dict | None" = None) -> "tuple | None":
+        """Тяга взгляда сверху — цель, не предсказание: (x, y долей кадра, сила) или None; прикладывает её
+        `saccade.bias_field`. Целит вещь (`_held_gaze`: держимая мыслью или живая своим файлом). Заметность
+        умножается сверху, и громкая неожиданность берёт своё. Кто ведёт взгляд, пишет поток (`_gaze_hold["pull"]`)."""
+        ex = ex if ex is not None else self._expectation()
+        return self._held_gaze(arr, ex)          # the thought or the eye's own object attention
 
     def _held_gaze(self, frame, ex: "dict | None" = None) -> "tuple | None":
         """Вещь целит глаз — двумя правами. Мысль: вещь, которую держит общее ядро, тянет фовею туда, где её объектный
@@ -80,41 +84,6 @@ class Gaze:
         w = int(_np.flatnonzero(alive)[_np.argmax(t.trace[alive])])
         _b = _gfr(t.where[w], _np.shape(frame)[:2])
         return (float(_b[0]), float(_b[1]), float(t.trace[w]))
-
-    def _ahead_gaze(self, frame, ex: "dict | None" = None) -> "tuple | None":
-        """Let the place the road is about to become aim the eye.
-
-        A view has no position, but its layout is retinotopic: compare the expected layout against the current one
-        cell by cell in the periphery, and look where the change is biggest. Returns `(x, y, strength)` in frame
-        fractions, or None when there is nothing to expect."""
-        import numpy as _np
-        ex = ex if ex is not None else self._expectation()
-        conf = float(ex["ahead"]["confidence"])
-        # no layout before a place has been seen: nothing to aim at is an answer, not an error
-        want = ex["want"]
-        if want is None or conf <= 0.0:
-            return None
-        from adapters.eye import default_eye, RINGS, SPOKES, ORIENTS
-        here = self.rt.place._scene_layout(frame)
-        want = _np.asarray(want, dtype=float)
-        nr = RINGS - 2 * RINGS // 3
-        g = nr * SPOKES * ORIENTS                    # периферия глаза: кольцо × спица × ориентация
-        if here.size < g or want.size < g:
-            return None
-        # разница живёт в клетке, а клетка есть направление: `_grid` переводит её угол в пиксели той же
-        # сеткой, какой смотрит глаз
-        a = _np.abs(here[:g]).reshape(nr, SPOKES, ORIENTS).mean(2)
-        b = _np.abs(want[:g]).reshape(nr, SPOKES, ORIENTS).mean(2)
-        d = _np.abs(b - a)
-        if not _np.any(d):
-            return None
-        r, sp = _np.unravel_index(int(_np.argmax(d)), d.shape)
-        _hw = _np.shape(frame)[:2]
-        eye = default_eye()
-        from adapters.eye import SHARP_CAM
-        cx, cy, _sg, _oi, _ec, _in, _f, _e = eye._grid(_hw, SHARP_CAM[1], (0.0, 0.0))   # угол острой камеры — как у сетки `eye_frame`
-        return (float(cx[2 * RINGS // 3 + r, sp] / max(_hw[1], 1)),
-                float(cy[2 * RINGS // 3 + r, sp] / max(_hw[0], 1)), conf)
 
     def what_is_ahead(self, steps: int = 1) -> dict:
         """Что впереди — читается общим ядром: от узла нынешнего места `steps` направленных шагов по `W_asym` к
