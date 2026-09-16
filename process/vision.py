@@ -23,6 +23,7 @@ class Vision:
         self._inner = None               # стоячее поле (`adapters/inner_eye`), рождается первым кадром
         self.frame = None                # разложение кадра, которым поле шагнуло последним (`world_step` раз на кадр)
         self.when = 0.0                  # часы этого кадра, с мира: время источника, иначе часы тела; без обоих часов нет
+        self._when_prev = None           # часы прошлого шага — их разность есть время шага для стоячего поля
         self.world = None                # прожитое последнего шага мира: shift · surprise · explained · act_residual · advance · free
         self.event = False               # событие мира на последнем шаге — неожиданность из ряда вон над своей историей
         self.memorable = False           # памятен ли кадр: событие мира ⊕ заряд разбора (`_appraise_frame`)
@@ -76,6 +77,8 @@ class Vision:
         # часы кадра — ими стареет прожитое глаза: время мира источника; без него — часы тела (сумма его тиков); у
         #   источника без тела и без времени (карточка) часов нет — история не стареет
         self.when = float(at) if at is not None else (float(body.t_sum) if body is not None else 0.0)
+        step_s = 0.0 if self._when_prev is None else max(0.0, self.when - self._when_prev)   # секунд мира за шаг
+        self._when_prev = self.when
         reach = took = lane = turn = None
         if body is not None:
             # одно чтение интегралов тела на шаг, на кадре глаза: поворот — приор поля, время — масштаб хода и шаг
@@ -87,7 +90,7 @@ class Vision:
                 from process.body import V_REACH_MS
                 reach = V_REACH_MS * took[2] / float(body.baseline)   # сколько тело способно пройти за этот шаг
                 lane = rt._source_eye_h() / float(body.baseline)      # полоса тела — его же единица пути, разносов глаз
-        w = self.field().step(pre, turn=turn, reach=reach, lane=lane)
+        w = self.field().step(pre, turn=turn, reach=reach, lane=lane, dt=step_s)
         self.frame = fr
         # свободная дальность — наружу в метрах: разносы глаз переводит тело (`baseline`), как и ход
         free = float(w["free"])

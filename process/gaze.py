@@ -47,10 +47,13 @@ class Gaze:
         return bias
 
     def _held_gaze(self, frame, ex: "dict | None" = None) -> "tuple | None":
-        """Мысль целит глаз: вещь, которую держит общее ядро, тянет фовею туда, где её объектный файл стоит сейчас
-        (`ThingField.where`, перевезённое ходом мира), — пока файл жив (мир на его месте объяснён больше половины,
-        `trace`). Сила тяги — вес удержания. Не к месту, где вещь видели когда-то: на новой сцене взгляд ушёл бы
-        к прошлой вещи."""
+        """Вещь целит глаз — двумя правами. Мысль: вещь, которую держит общее ядро, тянет фовею туда, где её объектный
+        файл стоит сейчас (`ThingField.where`, перевезённое ходом мира), пока файл жив (мир на его месте объяснён
+        больше половины, `trace`); сила тяги — вес удержания. Глаз сам: живой объектный файл, за которым взгляд не
+        стоит, тянет его к себе силой своей жизни — объектное внимание, которое у зверя держит предмет через саккады в
+        сторону и возвращает к нему (Kahneman & Treisman 1992, объектные файлы; Pylyshyn 1989, слежение за несколькими
+        предметами до ~4), и оно доязыковое: имени вещи не нужно. Не к месту, где вещь видели когда-то: на новой сцене
+        взгляд ушёл бы к прошлой вещи."""
         t = self.rt.thing._things
         if t is None or t.where.shape[0] == 0:
             return None
@@ -67,7 +70,16 @@ class Gaze:
                 continue
             _b = _gfr(t.where[w], _np.shape(frame)[:2])
             return (float(_b[0]), float(_b[1]), float(min(1.0, max(0.0, _wgt))))
-        return None
+        # глаз сам: самый живой файл, на котором взгляд сейчас не стоит (стоящий держит `hold_gaze`)
+        att = self.rt._gaze_hold["well"]
+        alive = (t.trace > HALF_SATURATED) & _np.isfinite(t.where).all(axis=1)
+        if att is not None and 0 <= int(att) < alive.size:
+            alive[int(att)] = False
+        if not alive.any():
+            return None
+        w = int(_np.flatnonzero(alive)[_np.argmax(t.trace[alive])])
+        _b = _gfr(t.where[w], _np.shape(frame)[:2])
+        return (float(_b[0]), float(_b[1]), float(t.trace[w]))
 
     def _ahead_gaze(self, frame, ex: "dict | None" = None) -> "tuple | None":
         """Let the place the road is about to become aim the eye.
