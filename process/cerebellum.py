@@ -20,14 +20,14 @@ LAGS = np.arange(0.0, 0.91, 0.06)   # на каких лагах поворот 
 
 
 class Cerebellum:
-    __slots__ = ("_lat", "_lon", "_dec", "_cmd", "_at", "_w", "_o", "_oo", "_c", "_cc", "_co", "lag", "_gain", "_t")
+    __slots__ = ("_lat", "_lon", "_loom", "_cmd", "_at", "_w", "_o", "_oo", "_c", "_cc", "_co", "lag", "_gain", "_t")
 
     def __init__(self) -> None:
         # прожитая нагрузка тела по осям, без удара — ОДНА статистика на ось: вестибуляр читает из неё избыток
         #   (дискомфорт), педаль — прожитые пределы (p90)
         self._lat = Lived(WINDOW_S, MIN_LIVED)       # |g_lat| — ведёт вбок
         self._lon = Lived(WINDOW_S, MIN_LIVED)       # |g_lon| — вдавливает и бросает вперёд
-        self._dec = Lived(WINDOW_S, MIN_LIVED)       # замедление (−g_lon > 0) — чем тело тормозит
+        self._loom = Lived(WINDOW_S, MIN_LIVED)      # набегание по ходу, 1/с, без удара — норма ног (`Wheel._feet`)
         self._cmd: deque = deque()                   # (время, руль·скорость) принятых пар — на длину самого долгого лага
         self._at = None                              # время последней принятой пары: суммы забывают временем мира
         # бегущие суммы с забыванием за TAU_S: вес, поворот, его квадрат; по лагам — команда, её квадрат и произведение
@@ -43,14 +43,24 @@ class Cerebellum:
 
     # ── нагрузка: боковой бросок ⊕ торможение ──
     def feel_load(self, g_lat: float, g_lon: float, crashed: bool) -> None:
-        """Прожитая нагрузка без удара: |боковой бросок| — предел кривизны и грань «ведёт вбок»; |продольная| — грань
-        «вдавливает»; замедление (продольная сила назад) — чем тело тормозит. Разгон торможением не считается."""
+        """Прожитая нагрузка без удара: |боковой бросок| — предел намеренной дуги и грань «ведёт вбок»; |продольная| —
+        грань «вдавливает» и предел толчка, сверх которого нога отпускает газ."""
         if crashed:
             return
         self._lat.add(abs(float(g_lat)), self._t)
         self._lon.add(abs(float(g_lon)), self._t)
-        if float(g_lon) < 0.0:
-            self._dec.add(-float(g_lon), self._t)
+
+    def feel_loom(self, lam: float, crashed: bool) -> None:
+        """Прожитое набегание по ходу (обратное время до касания стоящего впереди), без удара: пока тело везут, это норма
+        учителя; своя безударная езда её продолжает."""
+        if not crashed:
+            self._loom.add(float(lam), self._t)
+
+    def loom_limit(self) -> "float | None":
+        """Как близко по времени к стоящему впереди тело обычно живёт без удара, 1/с — девятый дециль прожитого
+        набегания: ниже него нога жмёт газ, у него отпускает; None, пока не прожито (тело, которого не возили, само
+        не едет)."""
+        return self._loom.percentile(90)
 
     def load_excess(self, axis: str, raw: float) -> float:
         """Избыток нагрузки `raw` над типичной прожитой по оси (`lat` · `lon`) ∈ [0, 1] — дискомфорт этой грани
@@ -69,10 +79,10 @@ class Cerebellum:
         Девятый дециль, не максимум: один всплеск держал бы педаль на полном ходу."""
         return self._lat.percentile(90)
 
-    def decel_limit(self) -> "float | None":
-        """Каким замедлением тело обычно тормозит без удара, м/с² — предел педали перед стоящим впереди;
-        None, пока не прожито."""
-        return self._dec.percentile(90)
+    def push_limit(self) -> "float | None":
+        """Каким продольным толчком (разгон и торможение) тело обычно живёт без удара, м/с² — девятый дециль: сверх
+        него нога отпускает газ; None, пока не прожито."""
+        return self._lon.percentile(90)
 
     # ── руль ──
     def learn_turn(self, steer: float, v: float, yaw_rate: float, crashed: bool) -> None:
@@ -133,15 +143,11 @@ class Cerebellum:
             return float(fallback)
         return float(kappa) / g
 
-    def kappa_of(self, steer: float, fallback: float) -> float:
-        """Кривизна, которую даст руль `steer` (обратное `steer_for`): g·руль; пока усиления нет — `fallback`."""
-        g = self.turn_gain()
-        return float(fallback) if g is None or abs(g) < 1e-6 else float(steer) * g
 
     # ── связка ──
     def to_dict(self) -> dict:
         return {"lat": self._lat.to_list(), "lon": self._lon.to_list(),
-                "dec": self._dec.to_list(),
+                "loom": self._loom.to_list(),
                 "cmd": [[float(a), float(b)] for a, b in self._cmd], "at": self._at,
                 "sums": {"w": self._w, "o": self._o, "oo": self._oo,
                          "c": self._c.tolist(), "cc": self._cc.tolist(), "co": self._co.tolist()},
@@ -152,7 +158,7 @@ class Cerebellum:
         c = cls()
         c._lat.restore(d["lat"])
         c._lon.restore(d["lon"])
-        c._dec.restore(d["dec"])
+        c._loom.restore(d["loom"])
         for a, b in d["cmd"]:
             c._cmd.append((float(a), float(b)))
         c._at = None if d["at"] is None else float(d["at"])

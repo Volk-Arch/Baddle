@@ -17,6 +17,8 @@ from core.suppression_posterior import HALF_SATURATED
 #: норма одного шага: сколько шагов нужно прожить, прежде чем она своя (окно в своей единице объявляет орган:
 #: секунды мира у вещи — как у события мира, виды у места)
 _STEP_MIN = 30
+#: запись при виде: x · y · курс · прожитая кривизна отрезка, что привёл к виду
+_POSE_W = 4
 
 
 class ThingField(Belief):
@@ -30,7 +32,9 @@ class ThingField(Belief):
     def __init__(self, band: float, span: float):
         Belief.__init__(self, 0, dtype=np.float32)
         self.band = float(band)                                   # полоса фовеи глаза, рад
-        self._pose = np.zeros((0, 3), dtype=float)                # откуда увиден вид (x, y, курс; nan — не ведётся), буфер как у членов
+        # откуда увиден вид и что тело чувствовало, идя к нему: x · y · курс · кривизна прожитого отрезка (nan — не
+        #   ведётся); буфер как у членов
+        self._pose = np.zeros((0, _POSE_W), dtype=float)
         self.where = np.zeros((0, 2), dtype=float)
         self.trace = np.zeros(0, dtype=float)
         self._sum_all = np.zeros(0)                       # сумма всех видов — портрет за O(D)
@@ -135,10 +139,14 @@ class ThingField(Belief):
         m = len(vs)
         k0 = self.add(np.stack(vs), int(same))                   # члены — во вместилище (буфер с запасом)
         if self._pose.shape[0] < self.capacity():                # поза растёт с тем же запасом
-            npz = np.full((self.capacity(), 3), np.nan)
+            npz = np.full((self.capacity(), _POSE_W), np.nan)
             npz[:k0] = self._pose[:k0]
             self._pose = npz
-        self._pose[k0:k0 + m] = np.full(3, np.nan) if pose is None else np.asarray(pose, dtype=float).ravel()[:3]
+        row = np.full(_POSE_W, np.nan)
+        if pose is not None:
+            q = np.asarray(pose, dtype=float).ravel()[:_POSE_W]
+            row[:q.size] = q
+        self._pose[k0:k0 + m] = row
         if self._sum_all.size != D or self._sum_w.shape != (self.where.shape[0], D):
             self._resum()                                        # ширина или число ям разошлись — пересчёт с нуля
         else:
@@ -236,7 +244,7 @@ class ThingField(Belief):
         t = cls(float(d["band"]), float(d["span"]))
         t.members_from_dict(d)
         q = np.asarray(d.get("pose") or [], dtype=float)
-        t._pose = q if q.ndim == 2 and q.shape[0] == t.n else np.full((t.n, 3), np.nan)
+        t._pose = q if q.ndim == 2 and q.shape == (t.n, _POSE_W) else np.full((t.n, _POSE_W), np.nan)
         w = np.asarray(d.get("where") or [], dtype=float)
         t.where = w if w.ndim == 2 else np.zeros((0, 2), dtype=float)
         t.trace = np.asarray(d.get("trace") or [], dtype=float)

@@ -106,9 +106,6 @@ class Stream:
         bias = self.rt.gaze._gaze_bias(arr, ex=ex)
         if bias is not None:                 # поле зрения — у разложения кадра (`Frames.fov`)
             prio = bias_field(prio, bias, arr.shape[:2], _fr.fov, _pre)
-        # кто ведёт взгляд (`Wheel._follow_gaze` идёт за ним лишь при «ahead»): вещь-цель сверху — «held»; иначе, когда
-        #   впереди ждётся место, взгляд ведёт ландшафт с предсказанием — «ahead»; иначе никто
-        st["pull"] = "held" if bias is not None else ("ahead" if want is not None else None)
         held = st["cell"]
         hold_gaze(prio, st, dt=dt)
         eye = default_eye()

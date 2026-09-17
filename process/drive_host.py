@@ -26,6 +26,7 @@ RING_SLOTS = 4
 H_MAGIC = 0; H_WRITE_IDX = 1; H_READY = 4    # ячейки 2 и 3 свободны
 H_DL_FOV = 5; H_DL_V = 6; H_DL_EYE_H = 7; H_DL_BASE = 8       # закон источника
 H_DL_WFOV = 9                                                 # угол широкой камеры, град; 0 — периферии у мира нет
+H_DL_NOSE = 10                                                # перёд тела впереди глаза, м; 0 — источник не объявил
 _HEADER_N = 16
 _MAGIC = 47821.0  # 0xBADD
 
@@ -155,6 +156,7 @@ class DriveRing:
         hd[H_DL_EYE_H] = float(depth_law["eye_h"])
         hd[H_DL_BASE] = float(depth_law["baseline"])
         hd[H_DL_WFOV] = float(depth_law["wide_fov"]) if "wide_fov" in depth_law else 0.0   # мир без периферии — 0
+        hd[H_DL_NOSE] = float(depth_law["nose"]) if "nose" in depth_law else 0.0           # геометрия тела, как высота глаза
         hd[H_READY] = 1.0
 
     def publish(self, ctr: int, meta: "np.ndarray", retina) -> None:
@@ -204,6 +206,8 @@ class DriveRing:
                "eye_h": float(hd[H_DL_EYE_H]), "baseline": float(hd[H_DL_BASE])}
         if float(hd[H_DL_WFOV]) > 0.0:
             law["wide_fov"] = float(hd[H_DL_WFOV])     # периферия объявляет свой угол; без неё ключа нет
+        if float(hd[H_DL_NOSE]) > 0.0:
+            law["nose"] = float(hd[H_DL_NOSE])         # где у тела перёд относительно глаза; без объявления ключа нет
         if meta is not None:
             law["g_lat"] = float(meta[S_G_LAT])
             law["g_lon"] = float(meta[S_G_LON])

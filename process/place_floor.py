@@ -13,6 +13,8 @@ _SCENE_SEED = 42
 #: окно нормы шага места — в ВИДАХ: вид места роется на каждую высоту глаза пути, так что виды и есть путь тела
 #: (120 видов ≈ 120 высот глаза); секунды тут ни при чём — стоя место видов не добавляет
 _PLACE_STEP_VIEWS = 120.0
+#: на сколько видов вперёд руль читает память маршрута — три высоты глаза пути: упреждение руля в единице тела
+_ROUTE_VIEWS = 3
 
 
 class PlaceFloor:
@@ -44,7 +46,8 @@ class PlaceFloor:
         """Ядро мест — второй экземпляр органа ям вещи (`ThingField`), рождается лениво; вид — раскладка (`_scene_layout`).
         «То же место» решают непрерывность (пока шаг мира объясняет кадр, место длится) и чтение раскладки среди всех
         живых ям (норма одного шага отказывает, не сходство); файл — путь тела при видах ямы в его одометрии — правит
-        одометрию узнанным видом и ведёт руль (`Wheel._pursuit`).
+        одометрию узнанным видом; руль ведёт не он, а память руля при виде (`route_kappa`: что тело чувствовало на
+        следующих видах прошлого прохода).
         Экземпляра два, потому что семьи признаков разные (`docs/eye.md` §13); «что за чем» — ребро общего ядра."""
         pf = self._places
         if pf is None:
@@ -56,9 +59,30 @@ class PlaceFloor:
             self._place_lost = True            # тело не знает, где оно (рождение · разрыв мира · пробуждение): читать сперва план
             self._place_tent = None            # яма, рождённая новой на этом входе: пока место длится, она спрашивает знакомых
             self._place_n0 = 0                 # сколько видов было во вместилище, когда тело вошло в нынешнее место
+            self._place_at = None              # на каком ПРЕЖНЕМ виде тело сейчас (индекс во вместилище) — память маршрута
+            self._place_dug_head = None        # курс тела у прошлого вырытого вида этого захода — кривизна отрезка
             self._place_from = None            # место, из которого тело вошло в нынешнее, — начало ребра при слиянии
             self._place_prev = None            # место, кончившееся последним событием — начало ребра
         return pf
+
+    def route_kappa(self, views: int = _ROUTE_VIEWS, strongest: bool = False) -> "float | None":
+        """Куда идёт дорога отсюда — по памяти руля при виде: кривизна, которую тело чувствовало на отрезках к СЛЕДУЮЩИМ
+        видам того прохода, чей вид узнан сейчас (`_place_at`), среднее по `views` видам вперёд (рукам — три высоты
+        глаза пути); `strongest` — сильнейшая по модулю на этом отрезке (ногам: самый крутой изгиб впереди); 1/ед. пути
+        тела, вправо — плюс. None — тело не на знакомом виде или дальше память не ведёт. Ни позы, ни курса в чужой системе: мерено на
+        записи против кривизны хорошего водителя — r +0.87, знак на поворотах 100% (точка пути в своей одометрии — r
+        +0.02; курс маршрута по сохранённым курсам — r +0.59, втрое больше нужного)."""
+        import numpy as _np
+        pf = self._places                       # этаж рождается лениво, и с ним его состояние
+        if pf is None or self._place_at is None:
+            return None
+        at = self._place_at
+        hi = min(int(at) + 1 + max(1, int(views)), int(self._place_n0), int(pf.n))
+        k = pf.pose[int(at) + 1:hi, 3] if hi > int(at) + 1 else _np.zeros(0)
+        k = k[_np.isfinite(k)]
+        if not k.size:
+            return None
+        return float(k[_np.argmax(_np.abs(k))]) if strongest else float(k.mean())
 
     def plan_wells(self) -> set:
         """Ямы мест, которые мысль держит впереди (`Runtime._plan`, узлы «место:p»); читают руль и чтение места после
@@ -117,7 +141,7 @@ class PlaceFloor:
             if cur is not None:
                 self._place_prev = cur
             self._place_cur, self._place_known = None, False
-            self._place_tent = None
+            self._place_tent, self._place_at, self._place_dug_head = None, None, None
             cur = None
             self._place_dug_since = 0.0                      # переход: путь до рождения нового места считается от границы
             if cut_since:
@@ -156,12 +180,13 @@ class PlaceFloor:
             if known:
                 # узнанный вид помнит, откуда увиден: положение и курс тела — его поза, целиком (клетки направления головы
                 # садятся по знакомому виду); вид, вырытый без тела, позы не несёт
-                q = _np.asarray(pf.pose[int(hit)], dtype=float)
+                q = _np.asarray(pf.pose[int(hit)][:3], dtype=float)
                 if body is not None and _np.isfinite(q).all():
                     body.x, body.y, body.heading = float(q[0]), float(q[1]), float(q[2]) % (2 * _np.pi)
                     p = q[:2].copy()
                     self._place_pos = p
                 self._place_lost = False
+                self._place_at, self._place_dug_head = int(hit), None     # «я на этом прежнем виде»; позу переставили
         if cur is None and same is None and body is not None and self._place_dug_since < self.rt._source_eye_h():
             # место рождается вторым видом: новая яма роется, лишь когда без узнавания пройдена высота глаза пути —
             # путь из одной точки не место (ямы-сироты в один вид сбивали бы узнавание и окно)
@@ -175,6 +200,9 @@ class PlaceFloor:
             # виды соседа, — тело перешло, ребро прежнее → новое. Границы кругов повторяются по видам, а не по тому, где
             # на этот раз случилось событие (мерено: длящееся место рыло себя поверх соседа — 86 м чужого перегона).
             k, _share, _ev, h = pf.read([f], upto=self._place_n0)
+            # память маршрута: узнанный прежний вид — «я здесь»; не узнан — тело на следующем (виды идут через высоту
+            # глаза и тогда, и теперь)
+            self._place_at = int(h) if k is not None else (None if self._place_at is None else self._place_at + 1)
             if k is not None and int(k) != int(cur):
                 if cur == self._place_tent:
                     pf.merge(int(cur), int(k))
@@ -184,7 +212,7 @@ class PlaceFloor:
                     origin = self._place_from
                 else:
                     origin = int(cur)
-                q = _np.asarray(pf.pose[int(h)], dtype=float)
+                q = _np.asarray(pf.pose[int(h)][:3], dtype=float)
                 if _np.isfinite(q).all():
                     body.x, body.y, body.heading = float(q[0]), float(q[1]), float(q[2]) % (2 * _np.pi)
                     p = q[:2].copy()
@@ -192,8 +220,16 @@ class PlaceFloor:
                 self._place_publish(int(k), prev=origin, dug=True)
                 self._place_cur = cur = same = int(k)
                 self._place_from, self._place_n0 = origin, int(pf.n)
+                self._place_dug_head = None                  # поза переставлена — отрезок к этому виду не прожит
                 known, self._place_tent, self._place_lost = True, None, False
-        pose = None if p is None else (float(p[0]), float(p[1]), float(body.heading))
+        # вид помнит, что тело ЧУВСТВОВАЛО, идя к нему: поворот каналов на единицу своего пути за отрезок от прошлого
+        # вида этого захода (курс — интеграл каналов; позу переставили — отрезок не прожит). Память руля при виде:
+        # «здесь дорога шла так» — без позы и без метров положения.
+        felt = float("nan")
+        if body is not None and self._place_dug_head is not None and self._place_dug_since > 0.0:
+            dh = (float(body.heading) - self._place_dug_head + _np.pi) % (2 * _np.pi) - _np.pi
+            felt = float(dh) / float(self._place_dug_since)
+        pose = None if p is None else (float(p[0]), float(p[1]), float(body.heading), felt)
         # файл места — путь, не время: вид роется, когда тело прошло от прошлого вида высоту своего глаза; стоя вида
         # не добавляет (виды стоянок сжали бы норму шага, и чтение отказывало бы). Первый вид места роется всегда.
         dug = False
@@ -202,6 +238,7 @@ class PlaceFloor:
         else:
             w = pf.dig([f], float(pf.n), same=same, pose=pose)   # часы места — его же виды
             self._place_dug_since = 0.0
+            self._place_dug_head = None if body is None else float(body.heading)
             dug = True
         if cur is None:
             self._place_publish(w, prev=prev, dug=True)         # старт: узел места входит в окно
@@ -287,7 +324,7 @@ class PlaceFloor:
         # приором рыло бы в себя виды новой одометрии)
         self._place_cur, self._place_known, self._place_pos, self._place_prev = None, False, None, None
         self._place_lost, self._place_tent, self._place_from = True, None, None
-        self._place_n0 = 0
+        self._place_n0, self._place_at, self._place_dug_head = 0, None, None
         es = d.get("episode_shape")
         if es is not None:
             self.rt.episodes._episode_shape = tuple(es)

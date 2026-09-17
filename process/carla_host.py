@@ -6,7 +6,7 @@ Runs on its own interpreter (.venv-carla10, Python 3.12 — the carla wheel's AB
 The world presents what the body has: two eyes (native renders of one blueprint, `CARLA_BASELINE_M` apart, one tick
 per pair), the IMU (canals ⊕ otoliths ⊕ surface jolt) and contact (collision ⊕ solid lane markings). No depth or
 semantic camera: depth is earned by the pair, the world's labels are not a judge (`docs/eye.md` §11).
-  ctrl      → throttle ∈ [−1, 1] is a target-pace lever; a P-controller with feedforward turns it into pedals
+  ctrl      → throttle ∈ [−1, 1] is the body's PEDAL: plus is gas, minus is brake — the feet belong to the body
   sync mode → world.tick() paces the ring; the judge's world (`waits`) ticks only after the eye took the last frame
 """
 from __future__ import annotations
@@ -243,8 +243,11 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 return float(EYE_H_M)
 
         # закон источника: оптика обеих камер, темп, высота глаза, база
+        # …и геометрия тела: где его перёд относительно глаза (половина длины кузова ⊕ сдвиг его центра − вынос камеры)
+        _bb = ego.bounding_box
         ring.init_header({"fov_deg": _CAM_FOV, "v_design": V_DESIGN_MS,
-                          "eye_h": _eye_h_m(), "baseline": CARLA_BASELINE_M, "wide_fov": WFOV})
+                          "eye_h": _eye_h_m(), "baseline": CARLA_BASELINE_M, "wide_fov": WFOV,
+                          "nose": max(0.0, float(_bb.location.x) + float(_bb.extent.x) - CAM_X_M)})
         import threading
         shared: dict = {"frame": None, "ctr": None}
         stop_evt = threading.Event()
@@ -288,20 +291,19 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 hb_grace = max(hb_grace, hb + 10.0)
             if time.time() > hb_grace:
                 break
-            # the ctrl throttle is a target-pace lever, not a pedal (a raw brake pins the car to a kerb): target =
-            # (1 + t)/2 · V_DESIGN_MS, t = −1 → stop; a longitudinal P-controller turns it into CARLA pedals
+            # the ctrl throttle is the body's pedal: plus — gas, minus — brake (09-17: the feet belong to the body; the pace
+            # lever, the P-controller with its hold-map and the «eyes open before the gas» cap are gone — a body that has
+            # no lived norm does not press the gas, and a standing body has no looming to brake on)
             v_now = ego.get_velocity()
             v_ms = math.sqrt(v_now.x ** 2 + v_now.y ** 2)
-            target_ms = max(0.0, (1.0 + float(throttle)) * 0.5 * V_DESIGN_MS)
-            if sim_time < 1.5:
-                target_ms = min(target_ms, 1.2)  # eyes open before the gas: the field needs its first ticks
+            pedal = float(np.clip(throttle, -1.0, 1.0))
             # spinal reverse — the host's own reflex: a nose pinned against a kerb and still asking to move backs out
             # blind for 0.9 s (a reflex needs no view)
             now_s = sim_time
             # pinned = asking to move and the body not answering (efference vs afference), after a hit or without one:
             # a nose against a kerb below the camera's view pushes silently.
-            hit_pin = (target_ms > 0.3 and v_ms < 0.25 and (now_s - last_hit_t) < 0.6)
-            push_pin = (target_ms > 1.0 and v_ms < 0.25)
+            hit_pin = (pedal > 0.0 and v_ms < 0.25 and (now_s - last_hit_t) < 0.6)
+            push_pin = (pedal > 0.3 and v_ms < 0.25)
             pinned = hit_pin or push_pin
             if pinned and stuck_since is None:
                 stuck_since = now_s
@@ -318,13 +320,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
                     throttle=0.55, reverse=True,            # Chaos launches lazily: less throttle backs out too slowly
                     steer=float(np.clip(-steer, -1.0, 1.0))))
             elif not _autopilot:
-                err = target_ms - v_ms
-                # Chaos drivetrain needs feedforward (pure P sags far below target): hold-map ff ≈ 0.28 + 0.045·v_target,
-                # P closes the residual; below 1 m/s pure P — the dead-stop creep must stay a creep
-                ff = (0.28 + 0.045 * target_ms) if target_ms > 1.0 else 0.0
                 ego.apply_control(carla.VehicleControl(
-                    throttle=float(np.clip(ff + 0.15 * err, 0.0, 0.85)),
-                    brake=float(np.clip(-0.35 * err, 0.0, 1.0)) if err < -0.3 else 0.0,
+                    throttle=max(0.0, pedal), brake=max(0.0, -pedal),
                     steer=float(np.clip(steer, -1.0, 1.0))))
             world.tick()
             sim_time += 1.0 / fps

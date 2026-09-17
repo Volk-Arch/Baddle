@@ -24,7 +24,6 @@ class Vision:
         self.frame = None                # разложение кадра, которым поле шагнуло последним (`world_step` раз на кадр)
         self.when = 0.0                  # часы этого кадра, с мира: время источника, иначе часы тела; без обоих часов нет
         self._when_prev = None           # часы прошлого шага — их разность есть время шага для стоячего поля
-        self.step_s = 0.0                # секунд мира в последнем шаге (между взглядами тело идёт вслепую)
         self.world = None                # прожитое последнего шага мира: shift · surprise · explained · act_residual · advance · free
         self.event = False               # событие мира на последнем шаге — неожиданность из ряда вон над своей историей
         self.memorable = False           # памятен ли кадр: событие мира ⊕ заряд разбора (`_appraise_frame`)
@@ -80,7 +79,6 @@ class Vision:
         self.when = float(at) if at is not None else (float(body.t_sum) if body is not None else 0.0)
         step_s = 0.0 if self._when_prev is None else max(0.0, self.when - self._when_prev)   # секунд мира за шаг
         self._when_prev = self.when
-        self.step_s = step_s                  # сколько мира тело проходит вслепую между взглядами — запас педали
         reach = took = lane = turn = None
         if body is not None:
             # одно чтение интегралов тела на шаг, на кадре глаза: поворот — приор поля, время — масштаб хода и шаг

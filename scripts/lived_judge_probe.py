@@ -467,9 +467,21 @@ class _Dump:
             _np.save(os.path.join(self.dir, "wide.npy"), _np.asarray(self.wide_law, dtype=float))
         _np.save(os.path.join(self.dir, "poses.npy"), poses)
         _np.save(os.path.join(self.dir, "times.npy"), law[:, 0].copy())
-        del self.frames, self.rights, self.wides
+        # черновые memmap держат файлы открытыми, пока жив хоть один их массив (на Windows `rmtree` молча оставлял
+        #   25 ГБ черновика на прогон — 09-17): закрыть отображения явно, потом сносить папку
+        import gc
+        mms = [a._mmap for a in (self.frames, self.rights, self.wides) if a is not None]
+        del arr, self.frames, self.rights, self.wides
         self.frames = self.rights = self.wides = None
+        gc.collect()
+        for mm in mms:
+            try:
+                mm.close()
+            except BufferError as e:            # отображение ещё кем-то держится — черновик останется, и это видно ниже
+                print(f"   [dump {self.name}] отображение не закрылось: {e}")
         shutil.rmtree(self.tmp, ignore_errors=True)
+        if os.path.isdir(self.tmp) and os.listdir(self.tmp):
+            print(f"   [dump {self.name}] ⚠ черновик не снят: {self.tmp}")
         dts = _np.diff(law[:, 0])
         print(f"   [dump {self.name}] {k} кадров, взятых парво · кругов {lap} · {travelled:.0f} м · шаг мира медиана "
               f"{_np.median(dts):.4f} с (макс {dts.max():.3f}) · поза к кадру не хуже {miss:.3f} с → media/{self.name}")
@@ -570,8 +582,8 @@ def live(condition: str, rt=None) -> dict:
         rec["g_lon"].append(abs(float(law.get("g_lon", 0.0))))
         rec["g_lat"].append(abs(float(law.get("g_lat", 0.0))))
         rec["yaw"].append(abs(float(law.get("yaw_rate", 0.0))))
-        if isinstance(tr, dict) and "motor" in tr and "pursuit" in tr["motor"]:   # ⊙ руль: была ли у него цель (6)
-            rec["pursuit"].append(bool(tr["motor"]["pursuit"]))
+        if isinstance(tr, dict) and "motor" in tr and "route" in tr["motor"]:     # ⊙ руль: вела ли его память маршрута (6)
+            rec["pursuit"].append(bool(tr["motor"]["route"]))
             rec["why"][tr["motor"]["why"]] = rec["why"].get(tr["motor"]["why"], 0) + 1
             _b = getattr(getattr(rt, "_video_stream", None), "body", None)
             rec["motor_trace"].append((float(getattr(tl, "sim", float("nan"))), tr["motor"]["steer"], tr["motor"]["throttle"],
