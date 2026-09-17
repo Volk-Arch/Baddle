@@ -1,7 +1,8 @@
 """Этаж места: ямы из раскладок периферии, файл места — путь в одометрии тела (`docs/eye.md` §8).
 
-Орган держит своё — ямы, их файлы, одометрию с её неуверенностью, дрейф на единицу пути — и спрашивает у соседей две
-вещи: разложение кадра (`Vision.eye_frame`) и единицу пути — высоту глаза источника (`Runtime._source_eye_h`).
+Орган держит своё — ямы и их файлы — и спрашивает у соседей две вещи: разложение кадра (`Vision.eye_frame`) и единицу
+пути — высоту глаза источника (`Runtime._source_eye_h`). Узнаёт и держит переход ВИДОМ; одометрию тела правит, но ею
+не судит.
 """
 from __future__ import annotations
 
@@ -42,8 +43,8 @@ class PlaceFloor:
     def _places_core(self):
         """Ядро мест — второй экземпляр органа ям вещи (`ThingField`), рождается лениво; вид — раскладка (`_scene_layout`).
         «То же место» решают непрерывность (пока шаг мира объясняет кадр, место длится) и чтение раскладки среди всех
-        живых ям (норма одного шага отказывает, не сходство); файл — путь тела при видах ямы в его одометрии — держит
-        переход и правит одометрию узнанным видом.
+        живых ям (норма одного шага отказывает, не сходство); файл — путь тела при видах ямы в его одометрии — правит
+        одометрию узнанным видом и ведёт руль (`Wheel._pursuit`).
         Экземпляра два, потому что семьи признаков разные (`docs/eye.md` §13); «что за чем» — ребро общего ядра."""
         pf = self._places
         if pf is None:
@@ -52,25 +53,11 @@ class PlaceFloor:
             self._place_cur = None             # яма, в которой тело сейчас
             self._place_known = False          # на последнем событии узнана известная яма
             self._place_pos = None             # положение тела на прошлом кадре
-            self._place_unc = float("inf")     # неуверенность одометрии с последнего замыкания, ед. тела — до первого ∞
-            self._place_rho = 0.0              # худший дрейф на единицу пути из измеренных замыканиями
-            self._place_since = 0.0            # путь с последнего замыкания
+            self._place_lost = True            # тело не знает, где оно (рождение · разрыв мира · пробуждение): читать сперва план
+            self._place_tent = None            # яма, рождённая новой на этом входе: пока место длится, она спрашивает знакомых
+            self._place_from = None            # место, из которого тело вошло в нынешнее, — начало ребра при слиянии
             self._place_prev = None            # место, кончившееся последним событием — начало ребра
         return pf
-
-    def _path_gap(self, w, p):
-        """Зазор от положения `p` до файла места `w` — пути тела при видах ямы (`ThingField.pose`) → (расстояние,
-        ближайшая точка); (inf, None) — поз нет. Файл — точки пути, не диск (петля вокруг квартала накрыла бы диском
-        всю карту); курс путь не отдаёт — его отдаёт узнанный вид."""
-        import numpy as _np
-        pf = self._places_core()
-        arr = pf.pose[pf.well == int(w)][:, :2]
-        arr = arr[_np.isfinite(arr).all(axis=1)]
-        if arr.shape[0] == 0:
-            return float("inf"), None
-        d = _np.hypot(arr[:, 0] - p[0], arr[:, 1] - p[1])
-        k = int(_np.argmin(d))
-        return float(d[k]), arr[k]
 
     def plan_wells(self) -> set:
         """Ямы мест, которые мысль держит впереди (`Runtime._plan`, узлы «место:p»); читают руль и чтение места после
@@ -107,8 +94,8 @@ class PlaceFloor:
         поправку вносит хозяин (`Body.take_fix`); второй системы координат нет.
         Событие кончает место, и ряд необъяснённых кадров — одна граница. Затем чтение раскладки среди всех живых ям
         (кроме кончившегося места) может отказать, и тогда, пройдя высоту глаза, тело роет новую яму.
-        Узнанный вид правит положение и курс тела своей позой; неуверенность растёт с путём по худшему дрейфу и
-        держит только переход (тело на пути кончившегося места) и порядок чтения после разрыва.
+        Узнанный вид правит положение и курс тела своей позой. Переход после события длится, пока раскладка ещё
+        читается кончившимся местом; узнаёт только орган с прожитой нормой шага.
         → {view, known, n_views, stretch}."""
         import numpy as _np
         pf = self._places_core()
@@ -121,8 +108,6 @@ class PlaceFloor:
             if self._place_pos is not None:
                 step = float(_np.hypot(*(p - self._place_pos)))
             self._place_pos = p
-            self._place_unc += step * self._place_rho
-            self._place_since += step
             self._place_dug_since += step
         cur = self._place_cur
         if event_since:
@@ -131,72 +116,75 @@ class PlaceFloor:
             if cur is not None:
                 self._place_prev = cur
             self._place_cur, self._place_known = None, False
+            self._place_tent = None
             cur = None
             self._place_dug_since = 0.0                      # переход: путь до рождения нового места считается от границы
             if cut_since:
-                self._place_unc = float("inf")               # разрыв мира: ни где я, ни куда смотрю
+                self._place_lost = True                      # разрыв мира: ни где я, ни куда смотрю
             if event:
                 return {"view": None, "known": False, "n_views": pf.n_wells, "stretch": None}
             # событие было на пропущенном миге, а этот объяснён — он и есть первый кадр следующего места
         prev = self._place_prev
-        if (cur is None and prev is not None and p is not None and _np.isfinite(self._place_unc)
-                and self._path_gap(prev, p)[0] <= step + self._place_unc):
-            # переход длится, пока тело на пути кончившегося места: чтение здесь узнало бы соседа, рытьё родило бы яму
-            # на чужом пути. Следующее место начинается, где путь прежнего кончился; оттуда и считается высота глаза.
+        # узнаёт только орган с прожитой нормой шага: без неё чтение не отказывает (вид садится к ближайшему), и «узнал»
+        #   значило бы «ближайшая яма» (мерено 09-17 живьём: на 25-м метре жизни, стоя у светофора, тело «узнало» яму
+        #   спавна и встало в её позу)
+        reads = bool(pf.steps.lived) and bool(pf.where.shape[0])
+        if cur is None and prev is not None and reads and pf.read([f], among=[int(prev)])[0] is not None:
+            # переход длится, пока раскладка ещё читается кончившимся местом: чтение здесь узнало бы соседа, рытьё родило
+            # бы яму на чужом пути. Следующее место начинается там, где вид перестал быть прежним; оттуда и считается
+            # высота глаза. Судит вид, не одометрия (⊗ зазор до пути ≤ шаг ⊕ неуверенность — `planning/rejected.md`).
             self._place_dug_since = 0.0
             return {"view": None, "known": False, "n_views": pf.n_wells, "stretch": None}
         known = False
         same = cur
         if cur is None:
             same, hit = None, None
-            if p is not None and pf.where.shape[0]:
+            if reads:
                 # был ли я здесь: чтение раскладки среди ВСЕХ живых ям — отказывает только норма одного шага. Окна по
-                # одометрии (шаг ⊕ неуверенность) нет: место узнаётся видом, и узнанный вид правит одометрию, не она
-                # его (мерено 09-16 на живом пути: зазор одометрии до истинной ямы 8…27 м при окне 2…5 м — круг рыл
-                # 7 новых ям, без окна 2; `planning/rejected.md`). Кончившееся место не кандидат: оно побеждало бы
-                # свежестью видов, и замыкание мерило бы дрейф нулём.
+                # одометрии нет: место узнаётся видом, и узнанный вид правит одометрию, не она его (`planning/rejected.md`).
+                # Кончившееся место не кандидат: оно побеждало бы свежестью видов.
                 cands = [w for w in pf.alive() if w != prev]
-                # после разрыва мира первыми читаются места, что мысль держит впереди (ожидание, где окажется тело);
+                # потерявшееся тело первыми читает места, что мысль держит впереди (ожидание, где оно окажется);
                 # отказ — тогда среди всех
-                planned = [w for w in cands if w in self.plan_wells()] if not _np.isfinite(self._place_unc) else []
+                planned = [w for w in cands if w in self.plan_wells()] if self._place_lost else []
                 if planned:
                     same, _share, _ev, hit = pf.read([f], among=planned)
                 if same is None and cands:
                     same, _share, _ev, hit = pf.read([f], among=cands)
             known = same is not None
             if known:
-                if not _np.isfinite(self._place_unc):
-                    # переставленное тело узнало вид, а вид помнит, откуда увиден: положение и курс — его поза,
-                    # неуверенность — размах пути места (ближайшая точка пути не точнее любой другой)
-                    q = _np.asarray(pf.pose[int(hit)], dtype=float)
+                # узнанный вид помнит, откуда увиден: положение и курс тела — его поза, целиком (клетки направления головы
+                # садятся по знакомому виду); вид, вырытый без тела, позы не несёт
+                q = _np.asarray(pf.pose[int(hit)], dtype=float)
+                if body is not None and _np.isfinite(q).all():
                     body.x, body.y, body.heading = float(q[0]), float(q[1]), float(q[2]) % (2 * _np.pi)
                     p = q[:2].copy()
-                    pts = pf.pose[pf.well == int(same)][:, :2]
-                    pts = pts[_np.isfinite(pts).all(axis=1)]
-                    self._place_unc = float(_np.hypot(pts[:, 0] - q[0], pts[:, 1] - q[1]).max()) if pts.size else 0.0
-                else:
-                    # замыкание петли: узнанный вид даёт положение своей позой — и вдоль пути, не только поперёк.
-                    # Поправка — избыток за шагом: ближе шага положение не уточняется. Дрейф мерится с точностью до шага:
-                    # замыкание без избытка значит «дрейф меньше шага», а не «нет дрейфа» (ρ = 0 сжало бы окно до шага).
-                    q = _np.asarray(pf.pose[int(hit)][:2], dtype=float)
-                    dist = float(_np.hypot(*(q - p)))
-                    corr = (q - p) * (max(0.0, dist - step) / dist) if dist > step else (q - p) * 0.0
-                    if self._place_since > 0.0:
-                        # худший дрейф, не последний: окно вправе быть широким — отказать умеет чтение
-                        self._place_rho = max(self._place_rho,
-                                              max(float(_np.hypot(*corr)), step) / float(self._place_since))
-                    body.x, body.y = float(body.x + corr[0]), float(body.y + corr[1])
-                    p = p + corr
-                    # курс правит узнанный вид, полностью (клетки направления головы садятся по знакомому виду): иначе
-                    # курс плывёт от круга к кругу и одометрия уходит за окно
-                    body.heading = float(pf.pose[int(hit)][2]) % (2 * _np.pi)
-                    self._place_unc = 0.0
-                self._place_pos = p
-                self._place_since = 0.0
+                    self._place_pos = p
+                self._place_lost = False
         if cur is None and same is None and body is not None and self._place_dug_since < self.rt._source_eye_h():
             # место рождается вторым видом: новая яма роется, лишь когда без узнавания пройдена высота глаза пути —
             # путь из одной точки не место (ямы-сироты в один вид сбивали бы узнавание и окно)
             return {"view": None, "known": False, "n_views": pf.n_wells, "stretch": None}
+        if (cur is not None and cur == self._place_tent and reads and body is not None
+                and self._place_dug_since >= self.rt._source_eye_h()):
+            # яма роется медленно (Игорь 09-17: «не всегда попадание или отказ — похоже, но не совсем — не углубляет яму,
+            # а расширяет»): место, рождённое новым, на каждом своём виде спрашивает знакомые ямы. Узнала — оно и было ею
+            # с рождения (старт пришёлся на кромку, где прошлый круг не рыл): его виды расширяют знакомую яму, вмятина
+            # уходит из карты. Мерено: отказ на кромке рыл новую яму на весь следующий перегон (102 м поверх знакомого).
+            k, _share, _ev, h = pf.read([f], among=[w for w in pf.alive() if w != cur])
+            if k is not None:
+                pf.merge(int(cur), int(k))
+                bc = self.rt.substrate.belief_core
+                if bc is not None:
+                    bc.forget({f"место:p{int(cur)}"})
+                q = _np.asarray(pf.pose[int(h)], dtype=float)
+                if _np.isfinite(q).all():
+                    body.x, body.y, body.heading = float(q[0]), float(q[1]), float(q[2]) % (2 * _np.pi)
+                    p = q[:2].copy()
+                    self._place_pos = p
+                self._place_publish(int(k), prev=self._place_from, dug=True)
+                self._place_cur = cur = same = int(k)
+                known, self._place_tent, self._place_lost = True, None, False
         pose = None if p is None else (float(p[0]), float(p[1]), float(body.heading))
         # файл места — путь, не время: вид роется, когда тело прошло от прошлого вида высоту своего глаза; стоя вида
         # не добавляет (виды стоянок сжали бы норму шага, и чтение отказывало бы). Первый вид места роется всегда.
@@ -209,6 +197,7 @@ class PlaceFloor:
             dug = True
         if cur is None:
             self._place_publish(w, prev=prev, dug=True)         # старт: узел места входит в окно
+            self._place_tent, self._place_from = (None if known else w), prev
             self._place_prev = None
         else:
             self._place_publish(w, prev=cur, dug=dug)
@@ -272,24 +261,23 @@ class PlaceFloor:
         return out
 
     def _scene_map_to_dict(self) -> "dict | None":
-        """Карта мест для связки: ямы с файлами, дрейф одометрии на единицу пути, форма эпизода (она у `Episodes`, но
-        без места половины эпизода нет); рёбра «место → место» едут с общим ядром. None, пока места не было."""
+        """Карта мест для связки: ямы с файлами, форма эпизода (она у `Episodes`, но без места половины эпизода нет);
+        рёбра «место → место» едут с общим ядром. None, пока места не было."""
         pf = self._places
         if pf is None:
             return None
         es = self.rt.episodes._episode_shape
-        return {"places": pf.to_dict(), "rho": float(self._place_rho),
-                "episode_shape": list(es) if es is not None else None}
+        return {"places": pf.to_dict(), "episode_shape": list(es) if es is not None else None}
 
     def _scene_map_from_dict(self, d: "dict | None") -> None:
         if not d or not d.get("places"):
             return
         from adapters.thing_field import ThingField
         self._places = ThingField.from_dict(d["places"])
-        # просыпается нигде: неуверенность ∞, места нет — первый кадр читает среди всех ям, место сна наравне с прочими
-        # (место сна приором рыло бы в себя виды новой одометрии). Дрейф на единицу пути — свойство тела, едет со связкой.
+        # просыпается нигде: места нет — первый кадр читает среди всех ям, место сна наравне с прочими (место сна
+        # приором рыло бы в себя виды новой одометрии)
         self._place_cur, self._place_known, self._place_pos, self._place_prev = None, False, None, None
-        self._place_unc, self._place_rho, self._place_since = float("inf"), float(d["rho"]), 0.0
+        self._place_lost, self._place_tent, self._place_from = True, None, None
         es = d.get("episode_shape")
         if es is not None:
             self.rt.episodes._episode_shape = tuple(es)

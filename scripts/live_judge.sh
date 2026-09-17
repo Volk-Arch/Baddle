@@ -4,6 +4,7 @@
 # Needs ONE CARLA on port 2000 — run `scripts/carla_watchdog.sh` beside it (the judge only waits for the port).
 # Detach on Windows: PowerShell `Start-Process "C:\Program Files\Git\usr\bin\bash.exe" -ArgumentList scripts/live_judge.sh
 # -WindowStyle Hidden` (Git Bash has no setsid; a tool's background run is capped at 10 minutes). Log: $1.
+export PATH="/usr/bin:/mingw64/bin:$PATH"   # a bare bash.exe (Start-Process) has no coreutils on PATH: date, dirname, sleep were missing
 LOG="${1:-$TEMP/baddle_live_judge.log}"; OUT="$(dirname "$LOG")"
 cd "$(dirname "$0")/.." || exit 1
 export PYTHONIOENCODING=utf-8 CL_CHAIN=1 CL_ONLY="${CL_ONLY:-autopilot,substrate}" CL_SECONDS="${CL_SECONDS:-300}" CL_ROUTE="${CL_ROUTE:-Right}"

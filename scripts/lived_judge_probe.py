@@ -201,6 +201,13 @@ class PlaceDiag(list):
     true_pose: dict = {}
 
 
+def _odo_gap(pf, w, p) -> float:
+    """Зазор своей одометрии тела до файла места `w` (позы его видов), м — прибор судьи: орган им не судит (09-17)."""
+    arr = pf.pose[pf.well == int(w)][:, :2]
+    arr = arr[np.isfinite(arr).all(axis=1)]
+    return float(np.hypot(arr[:, 0] - p[0], arr[:, 1] - p[1]).min()) if arr.shape[0] else float("inf")
+
+
 def record_places(rt, truth, seed=None) -> list:
     """ДИАГНОЗ КАЖДОГО СТАРТА МЕСТА (09-14, роадмап 3 — прибор без бара): почему круг не замыкается. На старте места
     (первый объяснённый кадр после события) снимается то, чем решает орган — живые ямы, зазоры до них по СВОЕЙ
@@ -224,7 +231,7 @@ def record_places(rt, truth, seed=None) -> list:
             step = float(np.hypot(*(p - rt.place._place_pos))) if rt.place._place_pos is not None else 0.0
             prev = rt.place._place_cur if (event_since and rt.place._place_cur is not None) else rt.place._place_prev
             alive = {int(w) for w in pf.alive()}
-            gaps = {w: float(rt.place._path_gap(w, p)[0]) for w in alive if w != prev}
+            gaps = {w: _odo_gap(pf, w, p) for w in alive if w != prev}
             before = (p, step, prev, gaps, alive)
         n0 = pf.n
         # ⊙ ПЛАН (09-16): что мысль держала впереди В МИГ ВХОДА — путь боя, толкнутого прошлым местом (место → место)
@@ -382,10 +389,11 @@ class _Dump:
         self.dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "media", self.name)
         self.tmp = os.path.join(self.dir, ".tmp")
         os.makedirs(self.tmp, exist_ok=True)
-        self.frames = self.rights = None
+        self.frames = self.rights = self.wides = None
+        self.wide_law = None                                         # периферия: угол · ширина · высота (`wide.npy`)
         self.law = _np.zeros((self.cap, 7))                          # t · g_lat · g_lon · yaw_rate · seat_pitch · roll · eye_h
 
-    def take(self, frame, right, law: dict) -> None:
+    def take(self, frame, right, law: dict, wide=None) -> None:
         import numpy as _np
         if self.k >= self.cap:
             return
@@ -394,6 +402,13 @@ class _Dump:
             shape = (self.cap,) + tuple(f.shape)
             self.frames = _np.lib.format.open_memmap(os.path.join(self.tmp, "frames.npy"), mode="w+", dtype=_np.uint8, shape=shape)
             self.rights = _np.lib.format.open_memmap(os.path.join(self.tmp, "frames_right.npy"), mode="w+", dtype=_np.uint8, shape=shape)
+        if wide is not None:                                         # периферия живого мира — той же записью, что у захвата
+            wd = _np.asarray(wide)
+            if self.wides is None:
+                self.wides = _np.lib.format.open_memmap(os.path.join(self.tmp, "frames_wide.npy"), mode="w+", dtype=_np.uint8,
+                                                        shape=(self.cap,) + tuple(wd.shape))
+                self.wide_law = (float(law["wide_fov"]), float(wd.shape[1]), float(wd.shape[0]))
+            self.wides[self.k] = wd.astype(_np.uint8)
         self.frames[self.k] = f.astype(_np.uint8)
         self.rights[self.k] = _np.asarray(right).astype(_np.uint8)
         self.law[self.k] = (float(law["t"]), float(law["g_lat"]), float(law["g_lon"]), float(law["yaw_rate"]),
@@ -438,17 +453,21 @@ class _Dump:
             poses[i] = (x, y, yaw, lap, speed, -math.degrees(law[i, 4]), math.degrees(law[i, 5]), law[i, 6],
                         0.0, 0.0, law[i, 1], law[i, 2], law[i, 3])
         assert tuple(POSE_COLS[-3:]) == ("g_lat", "g_lon", "yaw_rate"), POSE_COLS
-        for name, arr in (("frames", self.frames), ("frames_right", self.rights)):
+        for name, arr in (("frames", self.frames), ("frames_right", self.rights), ("frames_wide", self.wides)):
+            if arr is None:
+                continue                                             # у мира без периферии записи периферии нет
             dst = _np.lib.format.open_memmap(os.path.join(self.dir, name + ".npy"), mode="w+", dtype=arr.dtype,
                                              shape=(k,) + arr.shape[1:])
             for s in range(0, k, 64):
                 dst[s:s + 64] = arr[s:min(s + 64, k)]
             dst.flush()
             del dst
+        if self.wide_law is not None:
+            _np.save(os.path.join(self.dir, "wide.npy"), _np.asarray(self.wide_law, dtype=float))
         _np.save(os.path.join(self.dir, "poses.npy"), poses)
         _np.save(os.path.join(self.dir, "times.npy"), law[:, 0].copy())
-        del self.frames, self.rights
-        self.frames = self.rights = None
+        del self.frames, self.rights, self.wides
+        self.frames = self.rights = self.wides = None
         shutil.rmtree(self.tmp, ignore_errors=True)
         dts = _np.diff(law[:, 0])
         print(f"   [dump {self.name}] {k} кадров, взятых парво · кругов {lap} · {travelled:.0f} м · шаг мира медиана "
@@ -486,6 +505,11 @@ def live(condition: str, rt=None) -> dict:
     else:
         os.environ.pop("BADDLE_AUTOPILOT", None)
         os.environ.pop("BADDLE_POSE_LOG", None)
+        if DUMP and condition == "substrate":
+            # ⊙ 09-17: свой руль тоже пишется записью (`<имя>_own`) — чем тело ударилось, видно только по кадрам перед
+            #   ударом; судьёй зрения эта нога не судится (истина судьи — путь хорошего водителя), это сырьё
+            pose_log = os.path.join(tempfile.gettempdir(), f"baddle_lived_pose_{os.getpid()}_own.csv")
+            os.environ["BADDLE_POSE_LOG"] = pose_log
     # ⊙ КРУГ (09-12, ⑥): `CL_ROUTE` — поворот на каждом перекрёстке (`carla_host`: `BADDLE_ROUTE`); без него автопилот блуждает
     if condition == "autopilot" and os.environ.get("CL_ROUTE"):
         os.environ["BADDLE_ROUTE"] = os.environ["CL_ROUTE"]
@@ -497,7 +521,8 @@ def live(condition: str, rt=None) -> dict:
     rec = {"surprise": [], "explained": [], "act_res": [], "pace": [], "g_lon": [], "g_lat": [], "step_pace": [],
            "world_pace": [], "step_world_pace": [],
            "yaw": [], "hits": 0, "ticks": 0, "thick": 0, "t0": None, "steps": [], "pursuit": [], "why": {}, "motor_trace": []}
-    dump = _Dump(DUMP, SECONDS) if (DUMP and pose_log is not None) else None   # что взял парво — записью (3)
+    dump = (_Dump(DUMP if condition == "autopilot" else DUMP + "_own", SECONDS)
+            if (DUMP and pose_log is not None) else None)                       # что взял парво — записью (3)
     tl = threading.local()                  # время кадра, который несёт этот поток
     # ⊙ ТЕМП МИРА — по позе мира (09-13): скорость кадра из меты кольца, тем же даром судьи, что и лог позы; собственное
     #   чтение темпа субстратом у стены наплывает (таран читается ходом), и судить им нельзя. (время кадра, темп мира)
@@ -534,7 +559,7 @@ def live(condition: str, rt=None) -> dict:
 
     def feed_video_frame(*a, **kw):
         if dump is not None and kw.get("parvo") and kw.get("frame_right") is not None:
-            dump.take(a[0], kw["frame_right"], kw["depth_law"])
+            dump.take(a[0], kw["frame_right"], kw["depth_law"], kw.get("frame_wide"))
         tr = _fvfr(*a, **kw)
         if rec["t0"] is None:
             rec["t0"] = time.time()

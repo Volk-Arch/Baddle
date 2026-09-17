@@ -111,6 +111,14 @@ class Belief:
     def capacity(self) -> int:
         return int(self._buf[0].shape[0])
 
+    def relabel(self, old: int, new: int) -> None:
+        """Члены ямы `old` становятся членами ямы `new` — новым кортежем, как всякая правка вместилища."""
+        Vb, wb, k = self._buf
+        wb = wb.copy()
+        wb[:k][wb[:k] == int(old)] = int(new)
+        self._buf = (Vb, wb, k)
+        self._recount()
+
     def keep(self, mask) -> None:
         """Оставить членов по маске (ночь) — компактным новым кортежем."""
         V, w = self._rows()

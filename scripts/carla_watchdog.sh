@@ -2,6 +2,7 @@
 # scripts/carla_watchdog.sh — keeps ONE CarlaUnreal alive on port 2000 until the stop file appears. ⚠ 09-16: the first edition started a new engine
 # every loop while the port was still closed (an engine takes ~60 s to open it) — fifteen UE instances froze the machine.
 # Rules now: never start while any Carla process exists; at most one start per 3 minutes; log every decision.
+export PATH="/usr/bin:/mingw64/bin:$PATH"   # a bare bash.exe (Start-Process) has no coreutils on PATH: date, dirname, sleep were missing
 STOP="${1:-$TEMP/baddle_carla_stop}"; LOG="${2:-$TEMP/baddle_carla_watchdog.log}"
 PY=/c/git/Baddle/.venv/Scripts/python.exe
 last_start=0

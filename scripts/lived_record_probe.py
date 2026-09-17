@@ -77,8 +77,8 @@ def main() -> int:
         if vs is not None:
             rec.drive(vs.body, i)
         now["t"], now["i"] = float(times[i]), i
-        rt.feed_video_frame(rec.frame(i), frame_right=fk.get("frame_right"), depth_law=fk.get("law"),
-                            dt=rec.dt, parvo=True)
+        rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"], frame_wide=fk["frame_wide"],
+                            depth_law=fk["law"], dt=rec.dt, parvo=True)      # периферия — если запись её несёт
         # ⊙ 09-15: часы субстрата — время записи: поле веры проходит свои миги по времени мира кадров (`Runtime.live`); бой
         #   мысли, толкнутый входом в место, ходит по карте — руль и прибор «план» читают его. ⊗ Было «каждый 4-й кадр».
         rt.live(float(times[i] - times[i - 1]) if i else 0.0)

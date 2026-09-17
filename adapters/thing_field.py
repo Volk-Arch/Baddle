@@ -152,6 +152,18 @@ class ThingField(Belief):
         self.lived[same] += 1.0
         return int(same)
 
+    def merge(self, old: int, new: int) -> None:
+        """Яма `old` оказалась ямой `new`: её виды расширяют ту (край бассейна, увиденный иначе), прожитое
+        складывается, объектный файл и слот `old` пустеют. Третий исход чтения рядом с «попал» и «никто»: похоже, но не
+        совсем — не вторая яма на том же, а та же яма шире."""
+        old, new = int(old), int(new)
+        self.relabel(old, new)
+        self._sum_w[new] += self._sum_w[old]
+        self._sum_w[old] = 0.0
+        self.lived[new] += self.lived[old]
+        self.lived[old] = 0.0
+        self.trace[old] = 0.0
+
     # ── читать: лучевой конец — выживает один ───────────────────────────────────────
     def read(self, views, among=None, upto: "int | None" = None,
              bar: "float | None" = None) -> "tuple[int | None, float, np.ndarray, int | None]":
