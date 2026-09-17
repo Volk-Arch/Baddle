@@ -181,9 +181,10 @@ def record_steps(rt, sim) -> list:
                 rings = tuple(float(1.0 - (_m[lo:hi] * _a[lo:hi]).sum() / max(float(_a[lo:hi].sum()), 1e-12))
                               for lo, hi in ((_BE[0], _BE[1]), (_BE[1], _BE[2]), (_BE[2], _BE[3])))
             # ⊙ свободная дальность (09-16, прибор без бара): что педаль по дальности позволила бы телу здесь — пока торможение
-            #   не прожито, свободное за вычетом упреждения стоя за секунду хода; судится против истинной скорости позы
+            #   не прожито, свободное за секунду хода (метрического запаса у педали нет с 09-17); судится против истинной
+            #   скорости позы
             _free = float(w["free"])
-            _hold = (max(0.0, _free - 3.0 * rt._source_eye_h()) / 1.0
+            _hold = (_free / 1.0
                      if body is not None and _free == _free and getattr(rt, "_video_stream", None) is not None else float("nan"))
             steps.append((float(sim()), y0, -float(w["shift"][0]),
                           float(body.moved) if body is not None else float("nan"),
@@ -576,7 +577,8 @@ def live(condition: str, rt=None) -> dict:
             rec["motor_trace"].append((float(getattr(tl, "sim", float("nan"))), tr["motor"]["steer"], tr["motor"]["throttle"],
                                        tr["motor"]["why"], tr["motor"]["geo"],
                                        None if _b is None else (float(_b.x), float(_b.y), float(_b.heading), float(_b.v)),
-                                       float(law["g_lat"]) if "g_lat" in law else float("nan"), bool(kw.get("crashed"))))
+                                       float(law["g_lat"]) if "g_lat" in law else float("nan"), bool(kw.get("crashed")),
+                                       tr["motor"]["avoid"]))           # кривизна отворота рук, 1/м
         vs = getattr(rt, "_video_stream", None)
         rec["pace"].append(float(getattr(getattr(vs, "body", None), "pace", 0.0) or 0.0))
         rec["world_pace"].append(world_pace_at(float(getattr(tl, "sim", float("nan")))))
@@ -651,7 +653,6 @@ def live(condition: str, rt=None) -> dict:
            "lat_limit": (None if rt._cerebellum is None or rt._cerebellum.lateral_limit() is None else round(rt._cerebellum.lateral_limit(), 2)),
            "turn_gain": (None if rt._cerebellum is None or rt._cerebellum.turn_gain() is None else round(rt._cerebellum.turn_gain(), 4)),
            "turn_lag": (None if rt._cerebellum is None else round(rt._cerebellum.lag, 2)),
-           "v_eye_refused": (0 if rt._cerebellum is None else int(rt._cerebellum.eye_refused)),
            "motor_trace": rec["motor_trace"]}
     if pose_log is not None and os.path.exists(pose_log):
         import pickle
@@ -978,7 +979,7 @@ def main():
     by = {r["condition"]: r for r in rows}
     for r in rows:                                   # ⊙ руль: почему не было цели (6) · где упало узнавание
         print(f"   {r['condition']}: цель руля по тикам — " + " · ".join(f"{k} {v}" for k, v in sorted(r['why'].items(), key=lambda kv: -kv[1]))
-              + f" · мозжечок: боковой предел {r['lat_limit']} м/с² · усиление руля {r['turn_gain']} на лаге {r['turn_lag']} с · отолиты отвергли глаз {r['v_eye_refused']} раз")
+              + f" · мозжечок: боковой предел {r['lat_limit']} м/с² · усиление руля {r['turn_gain']} на лаге {r['turn_lag']} с")
         import pickle, tempfile
         _mp = os.path.join(tempfile.gettempdir(), f"baddle_lived_motor_{r['condition']}_{os.getpid()}.pkl")
         with open(_mp, "wb") as _f:

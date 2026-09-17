@@ -55,6 +55,7 @@ class PlaceFloor:
             self._place_pos = None             # положение тела на прошлом кадре
             self._place_lost = True            # тело не знает, где оно (рождение · разрыв мира · пробуждение): читать сперва план
             self._place_tent = None            # яма, рождённая новой на этом входе: пока место длится, она спрашивает знакомых
+            self._place_n0 = 0                 # сколько видов было во вместилище, когда тело вошло в нынешнее место
             self._place_from = None            # место, из которого тело вошло в нынешнее, — начало ребра при слиянии
             self._place_prev = None            # место, кончившееся последним событием — начало ребра
         return pf
@@ -165,25 +166,32 @@ class PlaceFloor:
             # место рождается вторым видом: новая яма роется, лишь когда без узнавания пройдена высота глаза пути —
             # путь из одной точки не место (ямы-сироты в один вид сбивали бы узнавание и окно)
             return {"view": None, "known": False, "n_views": pf.n_wells, "stretch": None}
-        if (cur is not None and cur == self._place_tent and reads and body is not None
-                and self._place_dug_since >= self.rt._source_eye_h()):
-            # яма роется медленно (Игорь 09-17: «не всегда попадание или отказ — похоже, но не совсем — не углубляет яму,
-            # а расширяет»): место, рождённое новым, на каждом своём виде спрашивает знакомые ямы. Узнала — оно и было ею
-            # с рождения (старт пришёлся на кромку, где прошлый круг не рыл): его виды расширяют знакомую яму, вмятина
-            # уходит из карты. Мерено: отказ на кромке рыл новую яму на весь следующий перегон (102 м поверх знакомого).
-            k, _share, _ev, h = pf.read([f], among=[w for w in pf.alive() if w != cur])
-            if k is not None:
-                pf.merge(int(cur), int(k))
-                bc = self.rt.substrate.belief_core
-                if bc is not None:
-                    bc.forget({f"место:p{int(cur)}"})
+        if cur is not None and reads and body is not None and self._place_dug_since >= self.rt._source_eye_h():
+            # ГДЕ Я, решает вид — на каждом виде, который место роет: спрашивается вместилище, каким оно было, когда тело
+            # вошло сюда (`upto`: виды этого захода не голосуют — свежее побеждало бы всегда). Никто или нынешнее место —
+            # оно длится. Другая знакомая яма: место, рождённое новым на этом входе, ею и было (яма роется медленно —
+            # Игорь 09-17: «похоже, но не совсем — не углубляет яму, а расширяет»; старт пришёлся на кромку, где прошлый
+            # круг не рыл): его виды расширяют её, вмятина уходит из карты; а знакомое место кончилось там, где начались
+            # виды соседа, — тело перешло, ребро прежнее → новое. Границы кругов повторяются по видам, а не по тому, где
+            # на этот раз случилось событие (мерено: длящееся место рыло себя поверх соседа — 86 м чужого перегона).
+            k, _share, _ev, h = pf.read([f], upto=self._place_n0)
+            if k is not None and int(k) != int(cur):
+                if cur == self._place_tent:
+                    pf.merge(int(cur), int(k))
+                    bc = self.rt.substrate.belief_core
+                    if bc is not None:
+                        bc.forget({f"место:p{int(cur)}"})
+                    origin = self._place_from
+                else:
+                    origin = int(cur)
                 q = _np.asarray(pf.pose[int(h)], dtype=float)
                 if _np.isfinite(q).all():
                     body.x, body.y, body.heading = float(q[0]), float(q[1]), float(q[2]) % (2 * _np.pi)
                     p = q[:2].copy()
                     self._place_pos = p
-                self._place_publish(int(k), prev=self._place_from, dug=True)
+                self._place_publish(int(k), prev=origin, dug=True)
                 self._place_cur = cur = same = int(k)
+                self._place_from, self._place_n0 = origin, int(pf.n)
                 known, self._place_tent, self._place_lost = True, None, False
         pose = None if p is None else (float(p[0]), float(p[1]), float(body.heading))
         # файл места — путь, не время: вид роется, когда тело прошло от прошлого вида высоту своего глаза; стоя вида
@@ -198,6 +206,7 @@ class PlaceFloor:
         if cur is None:
             self._place_publish(w, prev=prev, dug=True)         # старт: узел места входит в окно
             self._place_tent, self._place_from = (None if known else w), prev
+            self._place_n0 = int(pf.n) - 1                     # вместилище до первого вида этого захода
             self._place_prev = None
         else:
             self._place_publish(w, prev=cur, dug=dug)
@@ -278,6 +287,7 @@ class PlaceFloor:
         # приором рыло бы в себя виды новой одометрии)
         self._place_cur, self._place_known, self._place_pos, self._place_prev = None, False, None, None
         self._place_lost, self._place_tent, self._place_from = True, None, None
+        self._place_n0 = 0
         es = d.get("episode_shape")
         if es is not None:
             self.rt.episodes._episode_shape = tuple(es)

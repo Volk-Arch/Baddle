@@ -263,32 +263,43 @@ class InnerEye:
         return (ok, float(sight.focal_px) / d[ok], np.broadcast_to(self._ecc[:, None], ok.shape)[ok],
                 np.broadcast_to(self._alpha[None, :], ok.shape)[ok])
 
-    def free_ahead(self, sight, h) -> float:
-        """Свободная дальность впереди, разносов глаз: ближайшая парная клетка полосы тела, стоящая над дорогой.
+    def free_ahead(self, sight, h) -> tuple:
+        """Свободная дальность впереди, разносов глаз: ближайшая парная клетка полосы тела, стоящая над дорогой, — и ДВЕ
+        РУКИ от того же чтения: стоящее справа в полосе тянет левую руку, стоящее слева — правую, силой кривизны дуги,
+        которая обходит клетку на полуширину полосы: `2·(h − |y|)/x²` (x — вперёд, y — вбок, разносов; 1/разнос). Пара
+        антагонистов одной степени свободы: разность рук — отворот (муха: разбегание с одной стороны → поворот прочь),
+        обе разом — стена впереди, дело педали. → (дальность, тяга левой, тяга правой).
         Луч клетки (ось головы ⊕ её направление) на дальности `R = f/|d|` лежит в полосе, если вбок не дальше `h` и
         не выше `h` над глазом (`h` — высота глаза источника, разносов). Клетка под горизонтом на угол ψ стоит над
         дорогой на `h − R·sin ψ` и считается стоящей, когда это больше того, что глаз может спутать с дорогой: ширины
         клетки на этой дальности (`R·w`) ⊕ однозначности пары в дальности (`R²·σ_px·sin ψ / f`) — одного полупикселя
         мало, повторная текстура дороги в периферии читается ближе. Над горизонтом всё парное в полосе стоит.
-        `inf` — в полосе ничего не стоит; `nan` — пары нет или полоса не задана."""
+        Дальность `inf` — в полосе ничего не стоит; `nan` — пары нет или полоса не задана (руки тогда молчат)."""
         pr = self._pair(sight)
         if pr is None or h is None or not h > 0.0 or self._sig is None:
-            return float("nan")
+            return float("nan"), 0.0, 0.0
         ok, R, _th, _al = pr
         ax, ay = cell_dirs(self._ecc, self._alpha, sight.gaze)         # направления клеток от оси головы
         phi = ax[ok]                                                   # угол луча: вправо
         psi = -ay[ok]                                                  # …вниз (у сетки +y — вверх: `_grid.to_px`)
         lane = (np.abs(R * np.sin(phi)) <= h) & (R * np.sin(psi) >= -h)
         if not lane.any():
-            return float("inf")
-        R, psi = R[lane], psi[lane]
+            return float("inf"), 0.0, 0.0
+        R, psi, phi = R[lane], psi[lane], phi[lane]
         wd = np.broadcast_to(self._width[:, None], ok.shape)[ok][lane]
         spx = np.broadcast_to(np.maximum(np.asarray(sight.sigma_px, dtype=float), _SIGMA_MIN)[:, None], ok.shape)[ok][lane]
         s = np.maximum(np.sin(psi), 0.0)
         up = h - R * s                                                  # над дорогой, разносов
         blur = R * wd + R * R * spx * s / max(float(sight.focal_px), 1e-9)
         stands = up > blur
-        return float(R[stands].min()) if stands.any() else float("inf")
+        if not stands.any():
+            return float("inf"), 0.0, 0.0
+        y = (R * np.sin(phi))[stands]                                  # вбок, вправо — плюс
+        x = np.maximum((R * np.cos(phi) * np.cos(psi))[stands], 1e-9)  # вперёд
+        pull = 2.0 * (h - np.abs(y)) / (x * x)
+        right = y >= 0.0
+        return (float(R[stands].min()), float(pull[right].max()) if right.any() else 0.0,
+                float(pull[~right].max()) if (~right).any() else 0.0)
 
     # ── ход тела вперёд — как у пчелы: радиальный ход ⊕ дальность, заработанная парой ─────────
     def advance(self, sight, rot, reach=None) -> float:
@@ -359,7 +370,7 @@ class InnerEye:
         без часов метки временем не тают). → {`shift` — прочитанный поворот; `act_residual` —
         сколько лестница дочитала сверх объявленного `turn` (None без него); `explained` — доля объяснённого;
         `surprise` — величина необъяснённого; `advance` — ход тела за кадр, разносов; `free` — свободная дальность
-        впереди, разносов}."""
+        впереди, разносов; `pull` — тяги левой и правой руки, 1/разнос (`free_ahead`)}."""
         self._map = {}                                              # кэш карты переноса — на кадр: между кадрами ключи не повторяются
         z = np.asarray(sight.z, dtype=np.complex64)
         self._take_sig(sight)
@@ -368,7 +379,7 @@ class InnerEye:
         #   `motion` читает сдвиг содержимого
         rot, delta, _conf = self.motion(z, turn)
         moved = self.advance(sight, rot, reach) if self.n else float("nan")
-        free = self.free_ahead(sight, lane)
+        free, pull_l, pull_r = self.free_ahead(sight, lane)
         act_res = (float(np.hypot(rot[0] + float(turn[0]), rot[1] + float(turn[1])))
                    if turn is not None and self.n else None)
         P = self._transport(self.V, rot, delta)
@@ -391,7 +402,7 @@ class InnerEye:
         self._E0 = r["E"]
         return {"shift": rot, "act_residual": act_res,
                 "explained": r["explained"], "surprise": r["surprise"], "advance": moved,
-                "free": free}
+                "free": free, "pull": (pull_l, pull_r)}
 
     # ── осмотренное: торможение возврата как память об акте ─────────────────────────────
     def inspect(self, gaze) -> None:

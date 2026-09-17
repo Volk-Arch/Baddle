@@ -1,5 +1,5 @@
 """Тело за рулём, один орган: прожитое кадра (удар · нагрузка) ⊕ команда (путь впереди · взгляд ·
-блуждание). Держит своё: состояние блуждания.
+блуждание) ⊕ две руки — отворот от стоящего в полосе тела, поверх любого источника. Держит своё: состояние блуждания.
 """
 from __future__ import annotations
 
@@ -30,10 +30,8 @@ class Wheel:
                 self.rt.vestibular._feel_load(float(depth_law["g_lat"]), float(depth_law["g_lon"]))
                 cb.feel_load(float(depth_law["g_lat"]), float(depth_law["g_lon"]), bool(crashed))
                 if "steer" in depth_law and self.rt._video_stream is not None:    # пара «применённый руль → поворот»
-                    _iw = self.rt.vision.world                                     # …берётся при согласии поля и каналов
                     cb.learn_turn(float(depth_law["steer"]), float(self.rt._video_stream.body.v),
-                                  float(depth_law["yaw_rate"]), bool(crashed),
-                                  disagree=None if _iw is None else _iw["act_residual"])
+                                  float(depth_law["yaw_rate"]), bool(crashed))
 
     def _pursuit(self, body) -> "tuple[float, float] | None":
         """Тело догоняет поле: едет по знакомому пути впереди → (руль, педаль) или None (блуждание). Поле помнит путь —
@@ -93,9 +91,11 @@ class Wheel:
 
     def _pedal(self, kappa: float) -> "tuple[float, float]":
         """Педаль → (команда −1…1, целевая скорость, м/с). Цель — наименьшая из: проектной (`v_design`); той, при
-        которой бросок κ·v² остаётся в прожитом без удара (`lateral_limit`); той, с которой прожитое торможение
-        остановит тело до стоящего впереди (`v² = 2·a·D`, D — свободная дальность за вычетом упреждения стоя;
-        пока торможение не прожито — D за секунду хода). Пары нет — последнего предела нет."""
+        которой бросок κ·v² остаётся в прожитом без удара (`lateral_limit`); той, при которой время до касания
+        стоящего впереди не меньше прожитого времени остановки: `τ = D/v ≥ v/2a`, то есть `v² = 2·a·D` — набегание
+        относительно, метров запаса нет (Lee 1976; так садится пчела). Запас — путь вслепую между взглядами (`v·шаг
+        глаза`): у стоящего тела τ = ∞, и оно трогается само (⊗ запас в три высоты глаза: у препятствия цель была
+        ноль навсегда — живьём 274 с стояния). Торможение не прожито — D за секунду хода. Пары нет — предела нет."""
         import numpy as _np
         law = self.rt._video_stream._depth_law
         v_design, eye_h = float(law["v_design"]), float(law["eye_h"])
@@ -106,10 +106,21 @@ class Wheel:
             target = min(target, float(_np.sqrt(lat / max(abs(float(kappa)), 1e-6))))
         free = self._free_ahead()
         if free == free:
-            room = max(0.0, free - 3.0 * eye_h)                     # до стоящего впереди за вычетом упреждения стоя
             dec = cb.decel_limit()
-            target = min(target, float(_np.sqrt(2.0 * dec * room)) if dec is not None else room / 1.0)
+            if dec is not None and _np.isfinite(free):
+                blind = float(dec) * float(self.rt.vision.step_s)     # v² = 2·a·(D − v·шаг): корень квадратного уравнения
+                target = min(target, float(-blind + _np.sqrt(blind * blind + 2.0 * float(dec) * free)))
+            elif dec is None:
+                target = min(target, free / 1.0)
         return float(_np.clip(2.0 * target / v_design - 1.0, -1.0, 1.0)), float(target)
+
+    def _hands(self) -> float:
+        """Две руки → кривизна отворота, 1/м, вправо — плюс: стоящее справа в полосе тела тянет левую руку, стоящее
+        слева — правую (`InnerEye.free_ahead` → `Vision.world["pull"]`), разность рук и есть поворот. Пара
+        антагонистов одной степени свободы, как мышцы сустава и крылья мухи; на пути хорошего водителя молчит
+        (мерено: p90 0.002 1/м при его собственных поворотах 0.04…0.09). Глаза нет — 0."""
+        iw = self.rt.vision.world
+        return 0.0 if iw is None else float(iw["pull"][1]) - float(iw["pull"][0])
 
     def _follow_gaze(self, body) -> "tuple[float, float] | None":
         """Руль за взглядом, где пути в карте нет: взгляд ведёт ландшафт с предсказанием места — ожидаемая раскладка
@@ -136,8 +147,8 @@ class Wheel:
 
     def _motor_emit(self, trace, dt) -> None:
         """Команда руля в след (`trace["motor"]`): знакомый путь впереди (`_pursuit`), без него — за взглядом, который
-        тянет ожидание места (`_follow_gaze`), без него — блуждание Орнштейна-Уленбека (разведка); педаль и тут не выше
-        свободной дальности."""
+        ведёт предсказание места (`_follow_gaze`), без него — блуждание Орнштейна-Уленбека (разведка); педаль и тут не
+        выше свободной дальности. Поверх любого источника — руки (`_hands`): отворот от стоящего в полосе."""
         import numpy as _np
         vs = self.rt._video_stream
         act = self._pursuit(vs.body if vs is not None else None)
@@ -156,5 +167,12 @@ class Wheel:
             throttle = self._motor_throttle = float(_np.clip(self._motor_throttle, -1.0, 1.0))
             if vs is not None and vs._depth_law is not None and self.rt._cerebellum is not None and "v_design" in vs._depth_law:
                 throttle = min(throttle, self._pedal(0.0)[0])       # и разведка не едет в стоящее впереди
+        avoid = self._hands()
+        if avoid != 0.0 and vs is not None and vs._depth_law is not None and self.rt._cerebellum is not None:
+            # руки — поверх источника, не в его памяти: блуждание продолжится со своего места
+            eye_h = float(vs._depth_law["eye_h"])
+            steer = float(_np.clip(steer + self.rt._cerebellum.steer_for(avoid, float(_np.clip(avoid * eye_h, -1.0, 1.0))),
+                                   -1.0, 1.0))
         trace["motor"] = {"steer": round(steer, 3), "throttle": round(throttle, 3), "pursuit": act is not None,
-                          "why": self._pursuit_why, "geo": self._pursuit_geo if self._pursuit_why in ("ok", "gaze") else None}
+                          "why": self._pursuit_why, "geo": self._pursuit_geo if self._pursuit_why in ("ok", "gaze") else None,
+                          "avoid": round(avoid, 4)}

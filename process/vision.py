@@ -24,6 +24,7 @@ class Vision:
         self.frame = None                # разложение кадра, которым поле шагнуло последним (`world_step` раз на кадр)
         self.when = 0.0                  # часы этого кадра, с мира: время источника, иначе часы тела; без обоих часов нет
         self._when_prev = None           # часы прошлого шага — их разность есть время шага для стоячего поля
+        self.step_s = 0.0                # секунд мира в последнем шаге (между взглядами тело идёт вслепую)
         self.world = None                # прожитое последнего шага мира: shift · surprise · explained · act_residual · advance · free
         self.event = False               # событие мира на последнем шаге — неожиданность из ряда вон над своей историей
         self.memorable = False           # памятен ли кадр: событие мира ⊕ заряд разбора (`_appraise_frame`)
@@ -79,6 +80,7 @@ class Vision:
         self.when = float(at) if at is not None else (float(body.t_sum) if body is not None else 0.0)
         step_s = 0.0 if self._when_prev is None else max(0.0, self.when - self._when_prev)   # секунд мира за шаг
         self._when_prev = self.when
+        self.step_s = step_s                  # сколько мира тело проходит вслепую между взглядами — запас педали
         reach = took = lane = turn = None
         if body is not None:
             # одно чтение интегралов тела на шаг, на кадре глаза: поворот — приор поля, время — масштаб хода и шаг
@@ -94,20 +96,23 @@ class Vision:
         self.frame = fr
         # свободная дальность — наружу в метрах: разносы глаз переводит тело (`baseline`), как и ход
         free = float(w["free"])
+        bl = float(body.baseline) if body is not None else 0.0
         self.world = {"shift": (float(w["shift"][0]), float(w["shift"][1])),
                       "surprise": float(w["surprise"]), "explained": float(w["explained"]),
                       "act_residual": w["act_residual"], "advance": w["advance"],
-                      "free": (free * float(body.baseline) if body is not None and free == free else float("nan"))}
+                      "free": (free * bl if body is not None and free == free else float("nan")),
+                      # руки — кривизной в 1/м: разносы переводит тело, как дальность и ход
+                      "pull": ((float(w["pull"][0]) / bl, float(w["pull"][1]) / bl) if bl > 0.0 else (0.0, 0.0))}
         if body is not None:
             adv = w["advance"]
             if body.v == body.v and (float(w["surprise"]) >= 1.0 or rt._crashed_now):
                 body.v = 0.0                       # разрыв мира и удар гасят известную скорость; неизвестную (nan: рождение,
                 #                                    сон) не обнуляют — ноль заставил бы мозжечок отвергать глаз
             elif adv is not None and adv == adv and took[2] > 0.0 and float(body.baseline) > 0.0:
-                # мозжечок (`process.cerebellum`): скорость по отолитам — ожидание, ход глаза (м/с) — притязание;
-                # невязка шире прожитой — ложь глаза, и скорость остаётся за отолитами; глаз, отвергаемый подряд,
-                # всё же задаёт её (векция)
-                body.v = rt._cerebellum.speed(float(body.v), float(adv) * float(body.baseline) / took[2], rt._crashed_now)
+                # скорость принадлежит глазу (Игорь 09-17: «вождение — по зрению ⊕ неудобности от отолитов»): ход поля за
+                # шаг и есть скорость; отолиты ведут её лишь между взглядами (тонкий тик) и дают неудобство. ⊗ Калитка,
+                # где отолиты отвергали глаз: живьём 38…56% шагов, на записи держала 3…6 м/с на 1.10 уровня (③)
+                body.v = float(adv) * float(body.baseline) / took[2]
             body.advance(took[0], took[2])
         # событие кадра — неожиданность шага мира «из ряда вон» над нормой своего потока (`Lived`, бар не ниже 0.1);
         # смотреть ≠ запоминать
