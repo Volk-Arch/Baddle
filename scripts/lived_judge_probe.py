@@ -529,6 +529,9 @@ def live(condition: str, rt=None) -> dict:
     else:
         os.environ.pop("BADDLE_ROUTE", None)
     rt = rt if rt is not None else Runtime(auto_load=False)
+    # обёртки этого условия снимаются в его конце: на одном рантайме (CL_CHAIN) следующее условие ставило свои ПОВЕРХ
+    #   прежних, и кадры второй ноги текли в уже закрытую запись первой (её черновик `.tmp` рос заново на 25 ГБ — 09-17)
+    _unwrapped = (rt.feed_video_frame, rt.vision.world_step)
     # ⊙ 09-15: часы субстрата держит мир — тонкий путь отдаёт полю веры время мира каждого кадра (`FreeRun._loop` → `live`);
     #   ⊗ прежде рядом с часами мира судьи, который ждёт глаз, шёл поток такта стенки
     rec = {"surprise": [], "explained": [], "act_res": [], "pace": [], "g_lon": [], "g_lat": [], "step_pace": [],
@@ -634,6 +637,7 @@ def live(condition: str, rt=None) -> dict:
     while time.time() - t1 < WALL_CAP_S and run.running:      # прогон сам кончается на `duration_s` мира
         time.sleep(0.5)
     run.stop()
+    rt.feed_video_frame, rt.vision.world_step = _unwrapped
     wall = max(1e-6, (time.time() - rec["t0"]) if rec["t0"] else 1e-6)
     world_s = max(1e-6, float(run.sim_time))
     _wp = np.asarray(rec["step_world_pace"], dtype=float)
