@@ -13,6 +13,7 @@ class Wheel:
         self._pursuit_geo = None           # (d, β°, κ, v, v_max) выбранной точки пути — прибор судьи, не орган
         self._motor_steer: float = 0.0
         self._motor_throttle: float = 0.3
+        self.kappa_src: float = 0.0        # кривизна, которой руль намерен идти (без рук), 1/м — полоса глаза гнётся по ней
 
     def live_frame(self, crashed: bool, crash_speed: float, depth_law, dt, parvo: bool) -> None:
         """ЧЕМ ЭТОТ КАДР БЫЛ ПРОЖИТ ТЕЛОМ ЗА РУЛЁМ: удар (боль), нагрузка и пол (вестибуляр), пара «руль → поворот»
@@ -72,8 +73,8 @@ class Wheel:
         kappa_near = 2.0 * _np.sin(beta) / max(float(d[i]), eye_h)                 # кривизна к точке упреждения
         # руль — через усиление мозжечка (κ/g, выучено на своих актах и на руках водителя); пока усиления нет —
         #   геометрическая единица тела: полный руль — радиус в высоту глаза
-        steer = self.rt._cerebellum.steer_for(kappa_near,
-                                              float(_np.clip(2.0 * eye_h * _np.sin(beta) / max(float(d[i]), eye_h), -1.0, 1.0)))
+        steer = self.rt._cerebellum.steer_for(kappa_near, 2.0 * eye_h * float(_np.sin(beta)) / max(float(d[i]), eye_h))
+        self.kappa_src = float(kappa_near)
         # педаль (`_pedal`) — по большей кривизне ближней точки и дальней (2.5 упреждения), κ = 2·sin β / d
         j = int(cand[_np.argmin(_np.abs(d[cand] - 2.5 * reach))])
         kappa = max(abs(2.0 * _np.sin(beta) / max(float(d[i]), eye_h)),
@@ -118,7 +119,8 @@ class Wheel:
         """Две руки → кривизна отворота, 1/м, вправо — плюс: стоящее справа в полосе тела тянет левую руку, стоящее
         слева — правую (`InnerEye.free_ahead` → `Vision.world["pull"]`), разность рук и есть поворот. Пара
         антагонистов одной степени свободы, как мышцы сустава и крылья мухи; на пути хорошего водителя молчит
-        (мерено: p90 0.002 1/м при его собственных поворотах 0.04…0.09). Глаза нет — 0."""
+        (мерено: p90 0.002 1/м при его собственных поворотах 0.04…0.09). Тяга мерится от дуги, которой руль намерен
+        идти (`kappa_src` → полоса глаза гнётся по ней): это кривизна СВЕРХ намеренной. Глаза нет — 0."""
         iw = self.rt.vision.world
         return 0.0 if iw is None else float(iw["pull"][1]) - float(iw["pull"][0])
 
@@ -138,7 +140,8 @@ class Wheel:
         beta = float(st["dir"][0])                                   # вправо от оси головы — правый руль
         reach = 3.0 * eye_h + max(0.0, float(body.v)) * 1.0
         kappa = 2.0 * _np.sin(beta) / reach
-        steer = self.rt._cerebellum.steer_for(kappa, float(_np.clip(2.0 * eye_h * _np.sin(beta) / reach, -1.0, 1.0)))
+        steer = self.rt._cerebellum.steer_for(kappa, 2.0 * eye_h * float(_np.sin(beta)) / reach)
+        self.kappa_src = float(kappa)
         throttle, target_v = self._pedal(kappa)
         self._pursuit_why = "gaze"
         self._pursuit_geo = (round(reach, 2), round(float(_np.degrees(beta)), 1), round(float(kappa), 4),
@@ -156,7 +159,8 @@ class Wheel:
             act = self._follow_gaze(vs.body if vs is not None else None)
         if act is not None:
             steer, throttle = act
-            self._motor_steer, self._motor_throttle = steer, throttle     # блуждание продолжится с места, где руль отпустили
+            # блуждание продолжится с места, где руль отпустили
+            self._motor_steer, self._motor_throttle = float(_np.clip(steer, -1.0, 1.0)), throttle
         else:
             _rel = float(_np.clip(float(dt) / 0.18, 0.25, 8.0))
             amp = 0.45                                      # размах блуждания педали
@@ -167,12 +171,16 @@ class Wheel:
             throttle = self._motor_throttle = float(_np.clip(self._motor_throttle, -1.0, 1.0))
             if vs is not None and vs._depth_law is not None and self.rt._cerebellum is not None and "v_design" in vs._depth_law:
                 throttle = min(throttle, self._pedal(0.0)[0])       # и разведка не едет в стоящее впереди
+                eye_h = float(vs._depth_law["eye_h"])
+                self.kappa_src = self.rt._cerebellum.kappa_of(steer, steer / eye_h)   # куда блуждание ведёт тело
         avoid = self._hands()
         if avoid != 0.0 and vs is not None and vs._depth_law is not None and self.rt._cerebellum is not None:
-            # руки — поверх источника, не в его памяти: блуждание продолжится со своего места
+            # руки — поверх источника, не в его памяти (блуждание продолжится со своего места); слагаемые — КРИВИЗНАМИ,
+            # зажим один: вблизи стоящего отворот растёт как 1/x² и перевешивает цель (⊗ зажим слагаемых порознь:
+            # «путь вправо» и «отворот влево» давали прямой руль — живьём 60 тычков в одно препятствие)
             eye_h = float(vs._depth_law["eye_h"])
-            steer = float(_np.clip(steer + self.rt._cerebellum.steer_for(avoid, float(_np.clip(avoid * eye_h, -1.0, 1.0))),
-                                   -1.0, 1.0))
+            steer = steer + self.rt._cerebellum.steer_for(avoid, avoid * eye_h)
+        steer = float(_np.clip(steer, -1.0, 1.0))
         trace["motor"] = {"steer": round(steer, 3), "throttle": round(throttle, 3), "pursuit": act is not None,
                           "why": self._pursuit_why, "geo": self._pursuit_geo if self._pursuit_why in ("ok", "gaze") else None,
                           "avoid": round(avoid, 4)}

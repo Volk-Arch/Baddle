@@ -125,11 +125,18 @@ class Cerebellum:
 
     def steer_for(self, kappa: float, fallback: float) -> float:
         """Руль под нужную кривизну пути κ: нужный поворот κ·v, руль = κ·v / (g·v) = κ/g — от скорости не зависит; единица тела,
-        выученная на своих актах; пока усиления нет — `fallback` (геометрическая единица зовущего)."""
+        выученная на своих актах; пока усиления нет — `fallback` (геометрическая единица зовущего). БЕЗ зажима: слагаемые
+        руля складываются кривизнами и зажимаются раз, у выдачи (`Wheel._motor_emit`) — два зажатых по отдельности
+        слагаемых гасили друг друга в прямой руль."""
         g = self.turn_gain()
         if g is None or abs(g) < 1e-6:
             return float(fallback)
-        return float(np.clip(float(kappa) / g, -1.0, 1.0))
+        return float(kappa) / g
+
+    def kappa_of(self, steer: float, fallback: float) -> float:
+        """Кривизна, которую даст руль `steer` (обратное `steer_for`): g·руль; пока усиления нет — `fallback`."""
+        g = self.turn_gain()
+        return float(fallback) if g is None or abs(g) < 1e-6 else float(steer) * g
 
     # ── связка ──
     def to_dict(self) -> dict:

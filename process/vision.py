@@ -92,7 +92,9 @@ class Vision:
                 from process.body import V_REACH_MS
                 reach = V_REACH_MS * took[2] / float(body.baseline)   # сколько тело способно пройти за этот шаг
                 lane = rt._source_eye_h() / float(body.baseline)      # полоса тела — его же единица пути, разносов глаз
-        w = self.field().step(pre, turn=turn, reach=reach, lane=lane, dt=step_s)
+        # копия намерения руля — глазу: полоса тела гнётся по дуге, которой руль намерен идти (1/разнос)
+        bend = float(rt.wheel.kappa_src) * float(body.baseline) if body is not None else 0.0
+        w = self.field().step(pre, turn=turn, reach=reach, lane=lane, dt=step_s, bend=bend)
         self.frame = fr
         # свободная дальность — наружу в метрах: разносы глаз переводит тело (`baseline`), как и ход
         free = float(w["free"])
