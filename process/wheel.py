@@ -81,19 +81,21 @@ class Wheel:
         vs = self.rt._video_stream
         v = float(vs.body.v) if vs is not None and vs.body.v == vs.body.v else float("nan")
         gas = max(0.0, float(law["throttle"])) if "throttle" in law else 0.0
-        if self._backing > 0.0:
-            self._backing = max(0.0, self._backing - cb.repaid(gas) * dt)
+        g_lon, due = float(law["g_lon"]), cb.pushed(gas)
+        if self._backing > 0.0:                                   # пятится: долг отдаётся тем же прожитым ответом газу
+            self._backing = max(0.0, self._backing - (due or 0.0) * dt)
             return
-        cb.feel_pace(v, gas, float(law["g_lon"]), crashed)
+        cb.feel_pace(v, gas, crashed)
         own, usual = cb.own_pace(), cb.pace_typical()
         if own is None or (v == v and v >= own):
             self._owed = 0.0
             return
-        owed = cb.owed(gas, float(law["g_lon"]))
-        if owed is None:
-            return
-        self._owed += owed * dt
-        if self._owed > usual:
+        if due is not None:
+            # долг знаковый: тело, которое газу отвечает, отдаёт его само
+            self._owed = max(0.0, self._owed + (due - g_lon) * dt)
+        if self._owed <= 0.0:
+            cb.feel_push(gas, g_lon, crashed)
+        elif self._owed > usual:
             self._backing, self._owed = self._owed, 0.0
 
     def _hands(self) -> float:
@@ -107,7 +109,7 @@ class Wheel:
 
     def _lean(self, k_route: "float | None") -> float:
         """Вид дороги → кривизна, 1/м, вправо — плюс: голова накренена вправо от оси улицы на δ — руки гасят то, что
-        сверх прожитого предела крена (`Cerebellum.lean_limit`: на пути хорошего водителя чувство шумит на градусы, и
+        сверх обычного прожитого крена (`Cerebellum.lean_usual`: на пути хорошего водителя чтение шумит на градус, и
         это норма), дугой, что доворачивает тело на −δ за свой взгляд вперёд — те же три высоты глаза пути, которыми
         руки читают память (`_ROUTE_VIEWS`). Вид не прожит или у ландшафта нет горба — 0. И 0, когда память просит
         ВЕТКУ: доворот, намеренный на этом взгляде вперёд (`κ·L`), больше обычного крена — уход от оси улицы есть
@@ -115,7 +117,7 @@ class Wheel:
         едва тело довернёт `κ·L`)."""
         iw, vs, cb = self.rt.vision.world, self.rt._video_stream, self.rt._cerebellum
         d = None if iw is None else iw["lean"]
-        lim = None if cb is None else cb.lean_limit()
+        lim = None if cb is None else cb.lean_usual()
         if d is None or lim is None or vs is None or vs._depth_law is None:
             return 0.0
         from process.place_floor import _ROUTE_VIEWS

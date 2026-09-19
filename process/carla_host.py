@@ -112,41 +112,32 @@ def host_main(shm_name: str, cfg: dict) -> None:
         vbp.set_attribute("role_name", "baddle_ego")
         cmap = world.get_map()
         spawns = cmap.get_spawn_points()
-        # spawn None / −1: the point whose lane runs longest before a junction (waypoint walk) — the cold substrate gets
-        # road before its first corner; an explicit index wins (probes pin their scenes)
-        first = int(cfg["spawn"]) if cfg["spawn"] is not None else -1
-        if first < 0:
-            def runway(sp):
-                try:
-                    wp = cmap.get_waypoint(sp.location, project_to_road=True,
-                                           lane_type=carla.LaneType.Driving)
-                    d = 0.0
-                    for _ in range(12):                      # walk up to 120m ahead
-                        nxt = wp.next(10.0)
-                        if not nxt or nxt[0].is_junction:
-                            break
-                        wp = nxt[0]
-                        d += 10.0
-                    return d
-                except Exception:
-                    return 0.0
-            first = max(range(len(spawns)), key=lambda i: runway(spawns[i]))
-        ego = None
+        # маршрут — точкой старта: `spawn` None — полоса у начала координат мира (первый маршрут живого судьи и всех живых
+        #   записей: квартал с четырьмя правыми поворотами); индекс — эта точка спавна карты (второй маршрут — кольцо с
+        #   изгибами вне перекрёстков)
+        first = 0 if cfg["spawn"] is None else int(cfg["spawn"])
+        ego = at = None
         for k in range(len(spawns)):           # the wanted point first, then walk the list
-            ego = world.try_spawn_actor(vbp, spawns[(first + k) % len(spawns)])
+            at = spawns[(first + k) % len(spawns)]
+            ego = world.try_spawn_actor(vbp, at)
             if ego is not None:
                 break
         if ego is None:
             raise RuntimeError("no free spawn point")
         actors.append(ego)
         try:
-            # snap to the nearest driving lane's centre, aligned along it: a spawn facing a kerb sends the cold
-            # substrate onto the pavement in its first blind second
-            wp = cmap.get_waypoint(ego.get_location(), project_to_road=True,
+            # snap to the driving lane's centre, aligned along it: a spawn facing a kerb sends the cold substrate onto
+            # the pavement in its first blind second. ⊗ `ego.get_location()`: до первого тика синхронного мира это
+            # (0, 0, 0) — тело прилипало к полосе у начала координат при ЛЮБОЙ точке спавна
+            wp = cmap.get_waypoint(carla.Location() if cfg["spawn"] is None else at.location, project_to_road=True,
                                    lane_type=carla.LaneType.Driving)
             if wp is not None:
                 tf = wp.transform
+                print(f"[carla_host] старт: ({tf.location.x:.1f}, {tf.location.y:.1f}), курс {tf.rotation.yaw:.1f}°"
+                      + ("" if cfg["spawn"] is None else f" — точка спавна {first}"), flush=True)
                 tf.location.z += 0.3
+                # ситуация судьи «носом к стене»: тело ставится поперёк полосы (градусы от её оси)
+                tf.rotation.yaw += float(os.environ.get("BADDLE_SPAWN_YAW") or 0.0)
                 ego.set_transform(tf)
         except Exception:
             swallowed()

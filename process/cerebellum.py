@@ -64,34 +64,31 @@ class Cerebellum:
         """Прожитый |крен| езды без боли: пока тело везут, это шум чувства на пути учителя."""
         self._lean.add(float(lean), self._t)
 
-    def lean_limit(self) -> "float | None":
-        """С каким креном головы от оси улицы тело обычно живёт без боли, рад — девятый дециль: сверх него руки
-        доворачивают; None, пока не прожито."""
-        return self._lean.percentile(90)
+    def lean_usual(self) -> "float | None":
+        """С каким креном головы от оси улицы тело обычно живёт без боли, рад — МЕДИАНА: шум чтения на прямой; сверх
+        неё руки доворачивают. Не девятый дециль: в прожитом сидят повороты учителя на перекрёстках (живьём дециль
+        5.4° при медиане 1.2° — тело сползало из полосы под верно прочитанным креном −2.7°). None, пока не прожито."""
+        return self._lean.center()
 
-    def feel_pace(self, v: float, gas: float, g_lon: float, crashed: bool) -> None:
-        """Ход тела под газом и — на ходу ниже своего — чем тело отвечает газу (толчок отолитов на единицу газа)."""
-        if crashed or not gas > 0.0 or v != v:
-            return
-        own = self.own_pace()
-        self._pace.add(float(v), self._t)
-        if own is not None and v < own:
+    def feel_pace(self, v: float, gas: float, crashed: bool) -> None:
+        """Ход тела под газом, без удара."""
+        if not crashed and gas > 0.0 and v == v:
+            self._pace.add(float(v), self._t)
+
+    def feel_push(self, gas: float, g_lon: float, crashed: bool) -> None:
+        """Чем тело отвечает газу на ходу ниже своего: толчок отолитов на единицу газа. Живёт из ответов — зовущий не
+        кормит его, пока тело в долгу (упор ответа не учит)."""
+        if not crashed and gas > 0.0:
             self._push.add(float(g_lon) / float(gas), self._t)
 
     def own_pace(self) -> "float | None":
         """Каким ходом тело «едет», м/с — нижний дециль прожитого хода под газом; None, пока не прожито."""
         return self._pace.percentile(10)
 
-    def owed(self, gas: float, g_lon: float) -> "float | None":
-        """Ускорение, которое газ должен был дать и не дал, м/с²: прожитый ответ тела газу (девятый дециль — на что тело
-        способно; упор его не роняет) минус то, что чувствуют отолиты; None, пока ответ не прожит."""
-        a = self._push.percentile(90)
-        return None if a is None else max(0.0, a * float(gas) - float(g_lon))
-
-    def repaid(self, gas: float) -> float:
-        """Ускорение, которое газ даёт по прожитому, м/с² — им тело отдаёт долг, пятясь."""
-        a = self._push.percentile(90)
-        return 0.0 if a is None else a * float(gas)
+    def pushed(self, gas: float) -> "float | None":
+        """Ускорение, которое газ обычно даёт телу на малом ходу, м/с² (типичный прожитый ответ); None, пока не прожито."""
+        a = self._push.center()
+        return None if a is None else a * float(gas)
 
     def pace_typical(self) -> "float | None":
         return self._pace.center()

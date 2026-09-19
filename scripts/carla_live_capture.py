@@ -9,7 +9,8 @@ world gives what the live world cannot: the same frames twice, for two forms of 
 The same as the live host (`process/carla_host`): the pair — one body camera `SHARP_CAM` in the 16:9 frame of
 `drive_runner`, the right eye `CARLA_BASELINE_M` to the right, both rigid at `CAM_X_M` / `CAM_Z_M`; the world's tick
 (`FPS`, synchronous); the IMU as the body feels it, the samples of the two warm-up ticks withheld; the Traffic Manager
-drives from the host's own spawn (the lane that runs longest), snapped to the lane centre.
+drives from the host's own start (the lane nearest the world's origin, or the spawn point `CAP_SPAWN`), snapped to the
+lane centre.
 Different, and why: the Traffic Manager takes the same turn at every junction (`set_route`), so the car circles one
 block — a CLOSED loop driven continuously, a revisit is a real revisit without a teleport (09-12: 383 · 391 m a lap
 from that spawn); lights are OBEYED by default since 09-13 (`CAP_LIGHTS=0` ignores them — the stops are what the live
@@ -41,6 +42,7 @@ from utils.recording import POSE_COLS, POSE_N  # noqa: E402
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "media",
                    os.environ.get("CAP_SET", "carla_live20"))
 LAPS = int(os.environ.get("CAP_LAPS", 3))
+SPAWN = int(os.environ["CAP_SPAWN"]) if os.environ.get("CAP_SPAWN") else None   # the second route: a spawn point of the map
 TURN = os.environ.get("CAP_TURN", "Right")          # the same turn at every junction ⇒ one block, circled
 FPS = 20.0                                          # the live world's tick (`lived_judge_probe`: FreeRun at 20)
 MAX_S = float(os.environ.get("CAP_MAX_S", 300.0))   # world seconds — the buffer is preallocated on disk
@@ -78,30 +80,23 @@ def main() -> int:
         cmap = world.get_map()
         spawns = cmap.get_spawn_points()
 
-        def runway(sp):                        # the live host's spawn: the lane that runs longest before a junction
-            wp = cmap.get_waypoint(sp.location, project_to_road=True, lane_type=carla.LaneType.Driving)
-            d = 0.0
-            for _ in range(12):
-                nxt = wp.next(10.0)
-                if not nxt or nxt[0].is_junction:
-                    break
-                wp = nxt[0]
-                d += 10.0
-            return d
-
-        first = max(range(len(spawns)), key=lambda i: runway(spawns[i]))
+        first = 0 if SPAWN is None else SPAWN
         vbp = (bp.filter("vehicle.dodge.charger") or bp.filter("vehicle.*"))[0]
         vbp.set_attribute("role_name", "baddle_live_capture")
-        ego = None
+        ego = at = None
         for k in range(len(spawns)):
-            ego = world.try_spawn_actor(vbp, spawns[(first + k) % len(spawns)])
+            at = spawns[(first + k) % len(spawns)]
+            ego = world.try_spawn_actor(vbp, at)
             if ego is not None:
                 break
         if ego is None:
             print("[live] no free spawn point", flush=True)
             return 1
         actors.append(ego)
-        wp = cmap.get_waypoint(ego.get_location(), project_to_road=True, lane_type=carla.LaneType.Driving)
+        # the host's start: no spawn asked — the lane nearest the world's origin (the block of every live record); an
+        # index — that spawn point's own lane (⊗ `ego.get_location()` before the first tick is the origin)
+        wp = cmap.get_waypoint(carla.Location() if SPAWN is None else at.location, project_to_road=True,
+                               lane_type=carla.LaneType.Driving)
         if wp is not None:                     # the host snaps to the lane centre, aligned along it
             tf = wp.transform
             tf.location.z += 0.3

@@ -123,6 +123,7 @@ PORT = int(os.environ.get("CL_PORT", 2000))
 ONLY = os.environ.get("CL_ONLY")
 DUMP = os.environ.get("CL_DUMP")             # роадмап 3: имя записи, куда лечь тому, что парво взял живьём
 WARM = os.environ.get("CL_WARM")             # роадмап 6: связка после круга автопилота — карта строится раз, руль пробуется коротко
+SPAWN = int(os.environ["CL_SPAWN"]) if os.environ.get("CL_SPAWN") else None   # роадмап 5: точка старта — второй маршрут (без неё хост берёт самую длинную полосу до перекрёстка)
 SAVE = os.environ.get("CL_SAVE")             # …и куда её сохранить после условия «автопилот»
 PACE_BANDS = ((0.1, 0.2), (0.2, 0.35), (0.35, 0.5), (0.5, 9.9))   # полосы темпа мира для неожиданности на ходу (5)
 TURN_DEG_S = 5.0        # «тело повернуло»: истинная скорость курса на интервале шага (объявлено до прогона 1)
@@ -524,6 +525,11 @@ def live(condition: str, rt=None) -> dict:
             #   (истина судьи — путь хорошего водителя)
             pose_log = os.path.join(tempfile.gettempdir(), f"baddle_lived_pose_{os.getpid()}_own.csv")
             os.environ["BADDLE_POSE_LOG"] = pose_log
+    # ситуация ступени 51: своя нога стартует носом к стене (`CL_NOSE` — градусы от оси полосы); учитель — как всегда
+    if condition == "substrate" and os.environ.get("CL_NOSE"):
+        os.environ["BADDLE_SPAWN_YAW"] = os.environ["CL_NOSE"]
+    else:
+        os.environ.pop("BADDLE_SPAWN_YAW", None)
     # ⊙ КРУГ (09-12, ⑥): `CL_ROUTE` — поворот на каждом перекрёстке (`carla_host`: `BADDLE_ROUTE`); без него автопилот блуждает
     if condition == "autopilot" and os.environ.get("CL_ROUTE"):
         os.environ["BADDLE_ROUTE"] = os.environ["CL_ROUTE"]
@@ -609,7 +615,7 @@ def live(condition: str, rt=None) -> dict:
 
     # ⊙ МИР СУДЬИ ЖДЁТ ГЛАЗ (09-11): прожитое не зависит от того, как быстр компьютер; длительность — секунды мира
     run = FreeRun(rt, duration_s=SECONDS,
-                  world_kw={"engine": "carla10", "carla_port": PORT, "spawn": None, "waits": True},
+                  world_kw={"engine": "carla10", "carla_port": PORT, "spawn": SPAWN, "waits": True},
                   fps=20.0)
     _lat, _latr = run.ring.latest, run.ring.latest_right
     _hs = run.ring.hits_since
