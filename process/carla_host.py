@@ -64,7 +64,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
 
     import carla
 
-    from process.drive_host import (C_HEARTBEAT, C_STOP, HIT_KERB, HIT_PAINT, HIT_STATIC, HIT_VEHICLE, HIT_WALKER,
+    from process.drive_host import (C_HEARTBEAT, C_REVERSE, C_STOP, HIT_KERB, HIT_PAINT, HIT_STATIC, HIT_VEHICLE, HIT_WALKER,
                                     DriveRing, _meta_from, _viewer_loop)
     from types import SimpleNamespace
 
@@ -277,8 +277,6 @@ def host_main(shm_name: str, cfg: dict) -> None:
         sim_time = 0.0
         hb_grace = time.time() + 30.0
         last_hit_t = -9.0
-        stuck_since = None
-        reverse_until = -1.0
         while True:
             if _waits and ctr > 0:
                 while ring.taken() < ctr:                  # глаз ещё не взял прошлый кадр — мир стоит
@@ -300,31 +298,11 @@ def host_main(shm_name: str, cfg: dict) -> None:
             v_now = ego.get_velocity()
             v_ms = math.sqrt(v_now.x ** 2 + v_now.y ** 2)
             pedal = float(np.clip(throttle, -1.0, 1.0))
-            # spinal reverse — the host's own reflex: a nose pinned against a kerb and still asking to move backs out
-            # blind for 0.9 s (a reflex needs no view)
-            now_s = sim_time
-            # pinned = asking to move and the body not answering (efference vs afference), after a hit or without one:
-            # a nose against a kerb below the camera's view pushes silently.
-            hit_pin = (pedal > 0.0 and v_ms < 0.25 and (now_s - last_hit_t) < 0.6)
-            push_pin = (pedal > 0.3 and v_ms < 0.25)
-            pinned = hit_pin or push_pin
-            if pinned and stuck_since is None:
-                stuck_since = now_s
-            elif not pinned:
-                stuck_since = None
-            patience = 0.7 if hit_pin else 2.0
-            if stuck_since is not None and (now_s - stuck_since) > patience and now_s > reverse_until:
-                reverse_until = now_s + 0.9
-                stuck_since = None
-            rev_active = now_s < reverse_until
-            # под автопилотом ведёт TM — субстрат смотрит и чувствует, но руля не касается
-            if not _autopilot and rev_active:               # the spinal net
+            # the gear is the body's own act (`Wheel`: «I press and the body does not answer» → back): the host applies it
+            # and has no reflex of its own. Under the autopilot the TM drives — the substrate watches and feels
+            if not _autopilot:
                 ego.apply_control(carla.VehicleControl(
-                    throttle=0.55, reverse=True,            # Chaos launches lazily: less throttle backs out too slowly
-                    steer=float(np.clip(-steer, -1.0, 1.0))))
-            elif not _autopilot:
-                ego.apply_control(carla.VehicleControl(
-                    throttle=max(0.0, pedal), brake=max(0.0, -pedal),
+                    throttle=max(0.0, pedal), brake=max(0.0, -pedal), reverse=bool(ring.ctrl[C_REVERSE]),
                     steer=float(np.clip(steer, -1.0, 1.0))))
             world.tick()
             sim_time += 1.0 / fps

@@ -31,7 +31,7 @@ _HEADER_N = 16
 _MAGIC = 47821.0  # 0xBADD
 
 # ── ctrl cells (субстрат → мир) ──────────────────────────────────────────────
-C_STEER = 1; C_THROTTLE = 2; C_STOP = 3; C_HEARTBEAT = 4    # ячейка 0 свободна
+C_REVERSE = 0; C_STEER = 1; C_THROTTLE = 2; C_STOP = 3; C_HEARTBEAT = 4    # 0 — передача: тело пятится само
 C_FOVEA_CX = 5; C_FOVEA_CY = 6; C_FOVEA_R = 7      # взгляд, которым владеет тонкий тик
 C_VIEW_WANTED = 8
 C_TAKEN = 9                                         # кадр (seq), который взял глаз: мир судьи рендерит
@@ -273,9 +273,9 @@ class DriveRing:
             kinds |= int(self.hits[2 + i * 2]); speed = max(speed, float(self.hits[3 + i * 2]))
         return head, bool(kinds & HIT_PAIN), speed, kinds
 
-    def write_motor(self, steer: float, throttle: float) -> None:
+    def write_motor(self, steer: float, throttle: float, reverse: bool = False) -> None:
         c = self.ctrl
-        c[C_STEER] = float(steer); c[C_THROTTLE] = float(throttle)
+        c[C_STEER] = float(steer); c[C_THROTTLE] = float(throttle); c[C_REVERSE] = 1.0 if reverse else 0.0
 
     def heartbeat(self) -> None:
         import time

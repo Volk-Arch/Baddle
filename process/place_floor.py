@@ -29,6 +29,7 @@ class PlaceFloor:
         self._place_dug_since = 0.0        # путь тела от последнего вырытого вида места
         self._place_at = None              # на каком прежнем виде тело сейчас — память маршрута (читают руль и судья)
         self._at_path = 0.0                # …и сколько пути пройдено от него: положение на маршруте держится ПУТЁМ
+        self._at_head = None               # …и курс тела на нём: поворот перехода кончается своим доворотом, не одометрией
         self._felt_head = None             # курс тела у прошлого вырытого вида (любого места); None — отрезок не прожит
         self._felt_path = 0.0              # путь тела от прошлого вырытого вида — через границы мест
 
@@ -98,6 +99,13 @@ class PlaceFloor:
             return None
         return float(best) if strongest else num / den
 
+    def _route_wells(self, pf) -> list:
+        """Ямы, которых ждёт маршрут: вида, на котором тело стоит на прошлом проходе, и следующего за ним."""
+        if self._place_at is None:
+            return []
+        n = min(int(self._place_n0), int(pf.n))
+        return sorted({int(pf.well[j]) for j in (int(self._place_at), int(self._place_at) + 1) if 0 <= j < n})
+
     def plan_wells(self) -> set:
         """Ямы мест, которые мысль держит впереди (`Runtime._plan`, узлы «место:p»); читают руль и чтение места после
         разрыва мира."""
@@ -150,13 +158,23 @@ class PlaceFloor:
             self._place_dug_since += step
             self._felt_path += step
             self._at_path += step
-            # положение на маршруте держится путём: пройден отрезок к следующему виду прошлого прохода — тело на нём
+            # положение на маршруте держится путём: пройден отрезок к следующему виду прошлого прохода — тело на нём.
+            # Отрезок ПЕРЕХОДА (длиннее обычного шага видов) несёт поворот перекрёстка, и кончает его свой доворот по
+            # каналам: в крутом повороте глаз недочитывает путь (живьём 3.6 м/с при истинных 6.5), тело считало себя в
+            # начале отрезка и доворачивало лишнее — 117° при 87° учителя
+            eye_h = float(self.rt._source_eye_h())
             while (self._place_at is not None and self._place_at + 1 < min(int(self._place_n0), int(pf.n))):
-                ell = float(pf.pose[self._place_at + 1, 4])
-                ell = ell if ell == ell else float(self.rt._source_eye_h())
-                if self._at_path < ell:
+                k, ell = float(pf.pose[self._place_at + 1, 3]), float(pf.pose[self._place_at + 1, 4])
+                ell = ell if ell == ell else eye_h
+                turn = k * ell
+                if ell > 2.0 * eye_h and turn == turn and self._at_head is not None:
+                    done = abs((float(body.heading) - self._at_head + _np.pi) % (2 * _np.pi) - _np.pi) >= abs(turn)
+                else:
+                    done = self._at_path >= ell
+                if not done:
                     break
-                self._place_at, self._at_path = self._place_at + 1, self._at_path - ell
+                self._place_at, self._at_path = self._place_at + 1, max(0.0, self._at_path - ell)
+                self._at_head = float(body.heading)
         cur = self._place_cur
         if event_since:
             # граница: место кончилось, тело в переходе — до первого объяснённого кадра ничего не роется. Границу
@@ -195,10 +213,16 @@ class PlaceFloor:
                 # одометрии нет: место узнаётся видом, и узнанный вид правит одометрию, не она его (`planning/rejected.md`).
                 # Кончившееся место не кандидат: оно побеждало бы свежестью видов.
                 cands = [w for w in pf.alive() if w != prev]
+                # первым читается место, которого ждёт маршрут (яма вида впереди положения на прошлом проходе): улицы
+                # похожи, и среди всех ям вид садился к двойнику с чужой улицы — память руля играла её прямую, и тело
+                # проезжало свой поворот (живьём 09-19)
+                ahead = [w for w in self._route_wells(pf) if w in cands]
+                if ahead:
+                    same, _share, _ev, hit = pf.read([f], among=ahead)
                 # потерявшееся тело первыми читает места, что мысль держит впереди (ожидание, где оно окажется);
                 # отказ — тогда среди всех
                 planned = [w for w in cands if w in self.plan_wells()] if self._place_lost else []
-                if planned:
+                if same is None and planned:
                     same, _share, _ev, hit = pf.read([f], among=planned)
                 if same is None and cands:
                     same, _share, _ev, hit = pf.read([f], among=cands)
@@ -213,6 +237,7 @@ class PlaceFloor:
                     self._place_pos = p
                 self._place_lost = False
                 self._place_at, self._at_path = int(hit), 0.0            # «я на этом прежнем виде»
+                self._at_head = None if body is None else float(body.heading)
                 self._felt_head, self._felt_path = None, 0.0             # позу переставили — отрезок не прожит
         if cur is None and same is None and body is not None and self._place_dug_since < self.rt._source_eye_h():
             # место рождается вторым видом: новая яма роется, лишь когда без узнавания пройдена высота глаза пути —
@@ -229,7 +254,10 @@ class PlaceFloor:
             k, _share, _ev, h = pf.read([f], upto=self._place_n0)
             # память маршрута: узнанный прежний вид — «я здесь»; не узнан — положение ведёт пройденный путь
             if k is not None:
-                self._place_at, self._at_path = int(h), 0.0
+                ahead = self._route_wells(pf)
+                if (not ahead or int(k) in ahead
+                        or pf.read([f], among=ahead, upto=self._place_n0)[0] is None):
+                    self._place_at, self._at_path, self._at_head = int(h), 0.0, float(body.heading)
             if k is not None and int(k) != int(cur):
                 if cur == self._place_tent:
                     pf.merge(int(cur), int(k))
@@ -352,7 +380,7 @@ class PlaceFloor:
         # приором рыло бы в себя виды новой одометрии)
         self._place_cur, self._place_known, self._place_pos, self._place_prev = None, False, None, None
         self._place_lost, self._place_tent, self._place_from = True, None, None
-        self._place_n0, self._place_at, self._at_path = 0, None, 0.0
+        self._place_n0, self._place_at, self._at_path, self._at_head = 0, None, 0.0, None
         self._felt_head, self._felt_path = None, 0.0
         es = d.get("episode_shape")
         if es is not None:

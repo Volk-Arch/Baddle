@@ -20,7 +20,8 @@ LAGS = np.arange(0.0, 0.91, 0.06)   # на каких лагах поворот 
 
 
 class Cerebellum:
-    __slots__ = ("_lat", "_lon", "_loom", "_cmd", "_at", "_w", "_o", "_oo", "_c", "_cc", "_co", "lag", "_gain", "_t")
+    __slots__ = ("_lat", "_lon", "_loom", "_speed", "_start", "_push", "_cmd", "_at", "_w", "_o", "_oo", "_c", "_cc", "_co", "lag",
+                 "_gain", "_t")
 
     def __init__(self) -> None:
         # прожитая нагрузка тела по осям, без удара — ОДНА статистика на ось: вестибуляр читает из неё избыток
@@ -28,6 +29,10 @@ class Cerebellum:
         self._lat = Lived(WINDOW_S, MIN_LIVED)       # |g_lat| — ведёт вбок
         self._lon = Lived(WINDOW_S, MIN_LIVED)       # |g_lon| — вдавливает и бросает вперёд
         self._loom = Lived(WINDOW_S, MIN_LIVED)      # набегание по ходу, 1/с, без удара — норма ног (`Wheel._feet`)
+        self._speed = Lived(WINDOW_S, MIN_LIVED)     # ход тела под газом, м/с, без удара — каким ходом тело живёт
+        self._start = Lived(float(MIN_LIVED), 3)     # сколько газа тело вкладывает БЕЗ ОТВЕТА, трогаясь (∫газ·dt, пока отолиты
+        #                                              молчат); окно — в своих событиях: последние MIN_LIVED троганий
+        self._push = Lived(WINDOW_S, MIN_LIVED)      # чем тело отвечает газу на малом ходу: толчок отолитов на единицу газа
         self._cmd: deque = deque()                   # (время, руль·скорость) принятых пар — на длину самого долгого лага
         self._at = None                              # время последней принятой пары: суммы забывают временем мира
         # бегущие суммы с забыванием за TAU_S: вес, поворот, его квадрат; по лагам — команда, её квадрат и произведение
@@ -55,6 +60,37 @@ class Cerebellum:
         учителя; своя безударная езда её продолжает."""
         if not crashed:
             self._loom.add(float(lam), self._t)
+
+    def feel_pace(self, v: float, crashed: bool) -> None:
+        """Ход тела под газом, без удара."""
+        if not crashed and v == v:
+            self._speed.add(float(v), self._t)
+
+    def under_way(self) -> "float | None":
+        """С какого хода тело «едет», м/с — половина типичного прожитого хода под газом; None, пока не прожито."""
+        c = self._speed.center()
+        return None if c is None else 0.5 * c
+
+    def feel_push(self, gas: float, g_lon: float, crashed: bool) -> None:
+        """Ответ тела газу на малом ходу, без удара: продольный толчок на единицу газа."""
+        if not crashed and gas > 0.0:
+            self._push.add(float(g_lon) / float(gas), self._t)
+
+    def answers(self, gas: float, g_lon: float) -> bool:
+        """Отвечает ли тело газу — толкают ли отолиты хоть вполовину прожитого; пока ответ не прожит — отвечает."""
+        a = self._push.center()
+        return a is None or not a > 0.0 or float(g_lon) >= 0.5 * a * float(gas)
+
+    def feel_start(self, effort: float) -> None:
+        """Тело тронулось: столько газа (∫газ·dt, с) вложено, пока ход не стал своим (`under_way`)."""
+        n = (self._start._h[-1][0] + 1.0) if len(self._start) else 0.0
+        self._start.add(float(effort), n)
+
+    def start_patience(self) -> float:
+        """Сколько газа без ответа тело терпит, с газа: ширина «из ряда вон» прожитых троганий, но не меньше срока, за
+        который тело вообще способно ответить, — самого долгого лага органа (`LAGS`); вложено больше — «жму, а тело не
+        отвечает»."""
+        return max(self._start.width() if self._start.lived else 0.0, float(LAGS[-1]))
 
     def loom_limit(self) -> "float | None":
         """Как близко по времени к стоящему впереди тело обычно живёт без удара, 1/с — девятый дециль прожитого
@@ -147,7 +183,8 @@ class Cerebellum:
     # ── связка ──
     def to_dict(self) -> dict:
         return {"lat": self._lat.to_list(), "lon": self._lon.to_list(),
-                "loom": self._loom.to_list(),
+                "loom": self._loom.to_list(), "speed": self._speed.to_list(), "start": self._start.to_list(),
+                "push": self._push.to_list(),
                 "cmd": [[float(a), float(b)] for a, b in self._cmd], "at": self._at,
                 "sums": {"w": self._w, "o": self._o, "oo": self._oo,
                          "c": self._c.tolist(), "cc": self._cc.tolist(), "co": self._co.tolist()},
@@ -159,6 +196,9 @@ class Cerebellum:
         c._lat.restore(d["lat"])
         c._lon.restore(d["lon"])
         c._loom.restore(d["loom"])
+        c._speed.restore(d["speed"])
+        c._start.restore(d["start"])
+        c._push.restore(d["push"])
         for a, b in d["cmd"]:
             c._cmd.append((float(a), float(b)))
         c._at = None if d["at"] is None else float(d["at"])

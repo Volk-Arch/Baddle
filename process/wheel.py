@@ -11,6 +11,9 @@
 """
 from __future__ import annotations
 
+#: газ заднего хода — вполсилы: назад глаз не смотрит, и тело пятится осторожно
+_BACK_GAS = 0.5
+
 
 class Wheel:
     """Руки и ноги одного дома — и то, чем этот тик был прожит телом."""
@@ -21,12 +24,17 @@ class Wheel:
         self._motor_throttle: float = 0.0  # где нога держит педаль (газ плюс, тормоз минус)
         self.kappa_src: float = 0.0        # кривизна, которой руль намерен идти (без рук), 1/м — полоса глаза гнётся по ней
         self._g_lon: float = 0.0           # последняя прожитая продольная нагрузка, м/с² — неудобство, что правит газ
+        self._pressing: float = 0.0        # сколько газа вложено (∫газ·dt) без ответа отолитов — «жму, а тело не отвечает»
+        self._unanswered: float = 0.0      # …всего с тех пор, как тело последний раз ехало своим ходом: столько же — назад
+        self._under: bool = False          # едет ли тело своим ходом (`Cerebellum.under_way`)
+        self._backing: float = 0.0         # сколько газа ещё вложить назад
 
     def looming(self) -> "float | None":
         """Набегание по ходу, 1/с — обратное время до касания стоящего в полосе тела: скорость глаза / свободная дальность
         от ПЕРЕДА тела (`nose` — где у тела перёд относительно глаза, геометрия тела из закона источника, как высота
-        глаза). Оба сомножителя — в масштабе тела, он сокращается: величина относительна. 0 — впереди чисто; ∞ — перёд у
-        стоящего; None — глаз не читал (пары нет) или скорость неизвестна."""
+        глаза). Оба сомножителя — в масштабе тела, он сокращается: величина относительна. 0 — впереди чисто, и 0 у
+        СТОЯЩЕГО тела: стоящему ничто не набегает (⊗ ∞ при нулевой скорости: живьём тело 26 с стояло с полным тормозом
+        перед тем, во что упёрлось); None — глаз не читал (пары нет) или скорость неизвестна."""
         vs = self.rt._video_stream
         iw = self.rt.vision.world
         if vs is None or vs._depth_law is None or iw is None:
@@ -34,10 +42,10 @@ class Wheel:
         free, v = float(iw["free"]), float(vs.body.v)
         if free != free or v != v:
             return None
+        if not v > 0.0:
+            return 0.0
         room = free - (float(vs._depth_law["nose"]) if "nose" in vs._depth_law else 0.0)
-        if room <= 0.0:
-            return float("inf")
-        return max(0.0, v) / room                     # free = ∞ → 0
+        return v / max(room, 1e-9)                    # free = ∞ → 0; перёд уже у стоящего — время до касания ноль
 
     def live_frame(self, crashed: bool, crash_speed: float, depth_law, dt, parvo: bool) -> None:
         """ЧЕМ ЭТОТ КАДР БЫЛ ПРОЖИТ ТЕЛОМ ЗА РУЛЁМ: удар (боль), нагрузка и пол (вестибуляр), набегание без удара (норма
@@ -56,11 +64,45 @@ class Wheel:
                 cb.feel_load(float(depth_law["g_lat"]), float(depth_law["g_lon"]), bool(crashed))
                 self._g_lon = float(depth_law["g_lon"])
                 lam = self.looming()
-                if lam is not None and lam < float("inf"):
+                if lam is not None:
                     cb.feel_loom(lam, bool(crashed))       # как близко по времени тело живёт к стоящему впереди — без удара
+                self._live_start(cb, depth_law, float(dt), bool(crashed))
                 if "steer" in depth_law and self.rt._video_stream is not None:    # пара «применённый руль → поворот»
                     cb.learn_turn(float(depth_law["steer"]), float(self.rt._video_stream.body.v),
                                   float(depth_law["yaw_rate"]), bool(crashed))
+
+    def _live_start(self, cb, law, dt: float, crashed: bool) -> None:
+        """«Жму, а тело не отвечает» — чувство ног против прожитого: пока газ нажат, хода меньше своего (`under_way`) и
+        отолиты не толкают хоть вполовину прожитого ответа газу (`answers`), копится вложенный без ответа газ (∫газ·dt);
+        тело поехало — он входит в прожитое (`feel_start`: пока тело везут, это трогания учителя); вложено больше
+        прожитого «из ряда вон» (`start_patience`) — путь вперёд закрыт: тело пятится, рулём наоборот, пока не вложит
+        назад столько, сколько вложило без ответа с тех пор, как последний раз ехало своим ходом (упёрлось снова — пятится
+        дальше), и пробует снова. Пятится ТЕЛО: у хоста своего рефлекса нет."""
+        vs = self.rt._video_stream
+        v = float(vs.body.v) if vs is not None and vs.body.v == vs.body.v else float("nan")
+        gas = max(0.0, float(law["throttle"])) if "throttle" in law else 0.0
+        g_lon = float(law["g_lon"])
+        if self._backing > 0.0:
+            self._backing = max(0.0, self._backing - gas * dt)
+            return
+        if gas > 0.0:
+            cb.feel_pace(v, crashed)
+        way = cb.under_way()
+        if way is None or not gas > 0.0:
+            return
+        if v == v and v >= way:                              # едет своим ходом: трогание прожито, счёт безответного снят
+            if not self._under:
+                cb.feel_start(self._pressing)
+            self._under, self._pressing, self._unanswered = True, 0.0, 0.0
+            return
+        self._under = False
+        if cb.answers(gas, g_lon):
+            cb.feel_push(gas, g_lon, crashed)                # ответ тела газу живёт из ответов: упор его не учит
+            return
+        self._pressing += gas * dt
+        self._unanswered += gas * dt
+        if self._pressing > cb.start_patience():
+            self._backing, self._pressing = self._unanswered, 0.0
 
     def _hands(self) -> float:
         """Две руки → кривизна отворота, 1/м, вправо — плюс: стоящее справа в полосе тела тянет левую руку, стоящее
@@ -133,7 +175,7 @@ class Wheel:
         if vs is None or vs._depth_law is None or self.rt._cerebellum is None:
             self._motor_steer = self._motor_throttle = 0.0
             trace["motor"] = {"steer": 0.0, "throttle": 0.0, "route": False, "why": "no_body", "geo": None, "avoid": 0.0,
-                              "road": 0.0}
+                              "road": 0.0, "reverse": False}
             return
         eye_h = float(vs._depth_law["eye_h"])
         k_route = self.rt.place.route_kappa()
@@ -143,9 +185,12 @@ class Wheel:
         kappa = self.kappa_src + avoid
         self._motor_steer = float(_np.clip(self.rt._cerebellum.steer_for(kappa, kappa * eye_h), -1.0, 1.0))
         self._motor_throttle, gas, brake = self._feet(kappa)
+        back = self._backing > 0.0
+        if back:                                   # тело пятится: газ назад, руль наоборот — перёд уходит от того, во что упёрся
+            self._motor_steer, self._motor_throttle = -self._motor_steer, _BACK_GAS
         why = ("blind" if self.looming() is None else "route" if k_route is not None
                else "road" if self.rt.vision.world["road"] is not None else "free")
         trace["motor"] = {"steer": round(self._motor_steer, 3), "throttle": round(self._motor_throttle, 3),
                           "route": k_route is not None, "why": why,
                           "geo": (round(self.kappa_src, 4), round(avoid, 4), round(gas, 2), round(brake, 2)),
-                          "avoid": round(avoid, 4), "road": round(road, 4)}
+                          "avoid": round(avoid, 4), "road": round(road, 4), "reverse": back}
