@@ -161,20 +161,26 @@ class Wheel:
         v = float(vs.body.v)
         if strange is None or lat is None or not lim or not (v == v and v > 0.0):
             return 0.0
-        # потолок дуги — самая крутая, какой тело живёт без боли на СВОЁМ обычном ходу: на малом ходу `ход²` в
-        #   знаменателе взрывался, и руки выкручивали руль у почти стоящего тела
-        pace = cb.pace_typical()
-        top = lat / max(v, pace if pace is not None else v) ** 2
-        now, usual, n = float(cb._t), float(cb.novel_usual()), float(iw["novel"])
-        self._swing.append((now, -math.cos(self._phase), n))            # курс отстаёт от качания руля на четверть периода
+        # потолок дуги — самая крутая, какой тело живёт без боли на ЭТОМ ходу, но не ниже своего малого хода (на ползке
+        #   `ход²` в знаменателе взрывался, и руки выкручивали руль у почти стоящего тела; от ОБЫЧНОГО хода потолок 0.022
+        #   1/м выходил ниже кривизны изгиба — а ноги перед дугой ход сбрасывают сами)
+        own = cb.own_pace()
+        top = lat / max(v, own if own is not None else v) ** 2
+        now, usual, n = float(cb._t), cb.novel_usual(), float(iw["novel"])
+        # качание есть всегда (муравей качается и на знакомом пути, на незнакомом — шире): без него на дороге сторон не
+        #   сравнить; сторона — по ПРОЧУВСТВОВАННОМУ курсу (каналы), со снятым трендом поворота, а не по фазе команды
+        self._swing.append((now, float(vs.body.heading), n))
         self._swing = [x for x in self._swing if x[0] > now - 1.0 / lim]
-        right = [x[2] for x in self._swing if x[1] > 0.0]
-        left = [x[2] for x in self._swing if x[1] < 0.0]
         lean = 0.0
-        if right and left:
-            r_, l_ = sum(right) / len(right), sum(left) / len(left)
-            lean = (l_ - r_) / (l_ + r_ + usual)                         # слева незнакомее — дорога справа
-        return top * (strange * math.sin(self._phase) + lean)
+        if len(self._swing) >= 8:
+            import numpy as _np
+            t, h, nn = (_np.asarray(c, dtype=float) for c in zip(*self._swing))
+            h = _np.unwrap(h)
+            swing = h - _np.polyval(_np.polyfit(t - t[0], h, 1), t - t[0])
+            right, left = nn[swing > 0.0], nn[swing < 0.0]
+            if right.size and left.size and float(left.mean() + right.mean()) > 0.0:
+                lean = float((left.mean() - right.mean()) / (left.mean() + right.mean()))   # слева незнакомее — дорога справа
+        return top * (max(n, usual if usual is not None else n) * math.sin(self._phase) + lean)
 
     def _feet(self, kappa: float) -> "tuple[float, float, float]":
         """Две ноги → педаль −1…1 (газ плюс, тормоз минус), ⊕ газ и тормоз порознь — прибору судьи. Один закон на каждое
