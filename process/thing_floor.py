@@ -12,6 +12,7 @@ class ThingFloor:
     def __init__(self, rt):
         self.rt = rt
         self._things = None                # этаж вещи (`adapters/thing_field`)
+        self._dug_at: dict = {}            # яма → где было тело, когда в неё лёг последний вид (x, y его одометрии)
 
     @property
     def n_things(self) -> int:
@@ -26,25 +27,25 @@ class ThingFloor:
         if t is None:
             from adapters.eye import _BAND_EDGES, default_eye
             from adapters.thing_field import ThingField
-            from process.vision import EVENT_WINDOW_S
-            # норма шага вещи живёт в секундах мира — тем же окном, что событие мира
-            t = self._things = ThingField(band=float(default_eye()._ang[1][_BAND_EDGES[1]]), span=EVENT_WINDOW_S)
+            from process.place_floor import _PLACE_STEP_VIEWS
+            # норма шага вещи живёт в СВОИХ ШАГАХ, окном того же числа, что у места: вид ложится путём тела, а не
+            #   кадром, и окно в секундах мира не набирало тридцати шагов — норма не проживалась, чтение не умело отказать
+            t = self._things = ThingField(band=float(default_eye()._ang[1][_BAND_EDGES[1]]), span=_PLACE_STEP_VIEWS)
         return t
 
-    def see_thing(self, views, when: float, label: "str | None" = None, at=None, extent: float = 0.0) -> dict:
+    def see_thing(self, views, label: "str | None" = None, at=None, extent: float = 0.0) -> dict:
         """Осмотр → яма вещи: рытьё (`_dig_thing`), затем чтение (`_read_dug`).
 
         Виды — одна вещь по непрерывности (живой объектный файл, `at_well`) либо по слову учителя
-        (`thing_of_word`), никогда по сходству: слияние по сходству отравляет ямы. `when` — часы осмотра, с мира;
+        (`thing_of_word`), никогда по сходству: слияние по сходству отравляет ямы.
         `at` — акт прибытия осмотра (рад от оси источника), `extent` — масштаб его посадки (рад), протяжённость
         объектного файла; у карточки их нет. → {key, name, known, n_things, share}: сравнение, не вердикт."""
-        return self._read_dug(self._dig_thing(views, label, at, extent, when))
+        return self._read_dug(self._dig_thing(views, label, at, extent))
 
-    def _dig_thing(self, views, label: "str | None" = None, at=None, extent: float = 0.0,
-                   when: float = 0.0) -> "dict | None":
+    def _dig_thing(self, views, label: "str | None" = None, at=None, extent: float = 0.0) -> "dict | None":
         """Быстрая половина осмотра: виды ложатся в яму по непрерывности (живой файл под актом) или по слову
         учителя. Отдаёт вырытое и орган до рытья (число видов, норма шага), чтобы `_read_dug` читал ядро таким,
-        каким оно было до осмотра, когда бы ни шло. `when` — часы осмотра, с мира (`Vision.when`). `None` — видов нет."""
+        каким оно было до осмотра, когда бы ни шло. Часы нормы шага — свои виды органа. `None` — видов нет."""
         import numpy as _np
         t = self._things_core()
         vs = [v for v in (views or []) if v is not None and _np.any(_np.asarray(v))]
@@ -54,9 +55,23 @@ class ThingFloor:
         word = str(label or "").strip()
         same = self.thing_of_word(word) if word else t.at_well(at)
         cur = self.rt.place._place_cur                            # место мига — контекст новой ямы и чтения
-        w = t.dig(vs, when, at=at, same=same, extent=extent, place=-1 if cur is None else int(cur))
-        return {"w": int(w), "same": same, "n0": n0, "bar0": bar0, "views": vs, "word": word,
-                "place": -1 if cur is None else int(cur)}
+        place = -1 if cur is None else int(cur)
+        # файл вещи — путь, не время (закон мест): вид ложится в новую яму, по слову учителя, у источника без тела —
+        #   или когда тело прошло высоту глаза с прошлого вида этой ямы; между видами файл держится взглядом
+        #   (`attend`). ⊗ Вид на каждый миг: за 150 с учителя 3001 вид в 544 ямах, связка — сотни мегабайт, а стоя
+        #   одинаковые виды сжимали норму шага
+        vs_ = self.rt._video_stream
+        here = None if vs_ is None or vs_._depth_law is None or "eye_h" not in vs_._depth_law else (
+            float(vs_.body.x), float(vs_.body.y))
+        last = self._dug_at[int(same)] if same is not None and int(same) in self._dug_at else None
+        if not word and here is not None and last is not None and _np.hypot(
+                here[0] - last[0], here[1] - last[1]) < self.rt._source_eye_h():
+            t.attend(int(same), at, extent)
+            return {"w": int(same), "same": same, "n0": n0, "bar0": bar0, "views": vs, "word": word, "place": place}
+        w = t.dig(vs, None, at=at, same=same, extent=extent, place=place)
+        if here is not None:
+            self._dug_at[int(w)] = here
+        return {"w": int(w), "same": same, "n0": n0, "bar0": bar0, "views": vs, "word": word, "place": place}
 
     def _read_dug(self, dug) -> dict:
         """Медленная половина осмотра: оседание видов в ядре вещей, каким оно было до рытья (первые `n0` видов при

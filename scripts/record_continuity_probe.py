@@ -33,7 +33,7 @@ from adapters.eye import default_eye, focal_px, _BAND_EDGES               # noqa
 from process.saccade import gaze_frac                                     # noqa: E402
 from utils.recording import Recording, FRAME_DT, POSE_COLS                # noqa: E402
 
-N, START = int(os.environ.get("RC_N", 40)), int(os.environ.get("RC_START", 300))
+N, START = int(os.environ.get("RC_N", 160)), int(os.environ.get("RC_START", 300))   # на 40 кадрах возвратов взгляда нет — судить нечего
 
 
 def world_point(px, py, z, pose, shape, f):
@@ -85,7 +85,7 @@ def main():
         m = moments[-1]
         act = m["look"]["act"]
         dug = m["dug"]
-        if act is None:
+        if act is None or dug is None:             # взгляд в полёте ямы не роет — это не посадка
             lands.append(None)
             continue
         # пиксель посадки — из взгляда тем же законом, каким глаз переводит угол (`saccade.gaze_frac`):

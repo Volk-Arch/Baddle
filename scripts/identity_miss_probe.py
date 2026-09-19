@@ -127,7 +127,7 @@ def main():
     view = lambda s: unit(s.env)                                            # noqa: E731 — цвет на сером нули
 
     # ── ⓐ КРИВАЯ ───────────────────────────────────────────────────────────────
-    key_of = {ch: rt.thing.see_thing([view(L.sight(ch, FONT_A))], float(i), label=ch)["key"]
+    key_of = {ch: rt.thing.see_thing([view(L.sight(ch, FONT_A))], label=ch)["key"]
               for i, ch in enumerate(ALPHA)}   # судится яма; часы осмотра — счёт карточек
     raw_bank = {ch: [view(L.sight(ch, FONT_A))] for ch in ALPHA}
     print("=" * 96)
@@ -204,10 +204,9 @@ def main():
             vs = [view(L.sight(ch, FONT_A, *rand_off())) for _ in range(n_views)]
             bank[ch] = vs
             comp[ch] = unit(np.sum(vs, axis=0))
-            t0 = float(i_ch * n_views)                                                # часы осмотра — счёт карточек
-            keys[ch] = rt.thing.see_thing([vs[0]], t0, label=ch)["key"]              # «да» учителя — той же ямой
+            keys[ch] = rt.thing.see_thing([vs[0]], label=ch)["key"]              # «да» учителя — той же ямой
             for k, v in enumerate(vs[1:], 1):
-                rt.thing._things.dig([v], t0 + k, same=int(keys[ch][1:]))
+                rt.thing._things.dig([v], float(rt.thing._things.n), same=int(keys[ch][1:]))
         hm = hs = hf = m = 0
         for ch in ALPHA:
             for dx, dy in queries[ch]:

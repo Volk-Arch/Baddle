@@ -106,7 +106,7 @@ class ThingField(Belief):
         return int(np.flatnonzero(ok)[np.argmax(self.trace[ok])])
 
     # ── рыть ───────────────────────────────────────────────────────────────────────
-    def dig(self, views, when: float, at=None, same: "int | None" = None, extent: float = 0.0, pose=None,
+    def dig(self, views, when: "float | None", at=None, same: "int | None" = None, extent: float = 0.0, pose=None,
             place: int = -1) -> int:
         """Виды одного осмотра → одна яма: `same` (по непрерывности или по слову) либо новая. `when` — момент
         осмотра в единице органа (секунды мира у вещи, виды у места): им стареет норма шага. `place` — место, в
@@ -134,7 +134,10 @@ class ThingField(Belief):
         last = Vb[k - 1] if k and int(wb[k - 1]) == int(same) else None
         for v in vs:
             if last is not None:
-                self.steps.add(float(last @ v), when)
+                # часы нормы называет орган: место — свои виды (`when`), вещь — свои ШАГИ (`when=None`): у вещи вид
+                #   ложится путём тела и большинство ям держат один вид — в окне видов шагов не набиралось
+                self.steps.add(float(last @ v), float(when) if when is not None
+                               else (self.steps._h[-1][0] + 1.0 if len(self.steps) else 0.0))
             last = v
         m = len(vs)
         k0 = self.add(np.stack(vs), int(same))                   # члены — во вместилище (буфер с запасом)
@@ -153,12 +156,18 @@ class ThingField(Belief):
             add = np.stack(vs).sum(axis=0, dtype=np.float64)
             self._sum_all += add
             self._sum_w[int(same)] += add
+        self.attend(int(same), at, extent)
+        return int(same)
+
+    def attend(self, same: int, at=None, extent: float = 0.0) -> None:
+        """Файл ямы `same` под взглядом этого мига: направление, полный след, протяжённость, прожитое — БЕЗ нового вида.
+        Смотрит глаз каждый миг, а яма роется путём тела (`ThingFloor._dig_thing`): прожитое ямы — сколько на неё
+        смотрели, а не сколько видов в ней лежит."""
         if at is not None and np.all(np.isfinite(np.asarray(at, dtype=float)[:2])):
             self.where[same] = (float(at[0]), float(at[1]))
             self.trace[same] = 1.0
             self.extent[same] = max(float(self.extent[same]), float(extent or 0.0))
         self.lived[same] += 1.0
-        return int(same)
 
     def merge(self, old: int, new: int) -> None:
         """Яма `old` оказалась ямой `new`: её виды расширяют ту (край бассейна, увиденный иначе), прожитое

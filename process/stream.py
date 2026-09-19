@@ -22,6 +22,7 @@ class Stream:
         self.body = Body()
         self._gaze = (0.5, 0.5)
         self._extent = 0.0                # протяжённость того, на что сел держимый взгляд, рад
+        self._settled = True              # осел ли взгляд этого мига (посадка кончена): у осевшего читается личность
         # медленный путь мига (узнавание и память) — здесь же, подряд; живой мир подменяет его потоком
         #   конвейера (`FreeRun`), который берёт самый свежий миг
         self.recognise = rt.vision.recognise_moment
@@ -143,6 +144,7 @@ class Stream:
             st["held_s"], st["extent"] = 0.0, 0.0
         gx, gy = cx, cy
         self._extent = float(st["extent"])
+        self._settled = st["land"] is None           # посадка кончена — взгляд осел на том, на что сел
         self._gaze = (gx, gy)                        # доля кадра, не угол
         self._last_fovea = {"cx": round(gx, 3), "cy": round(gy, 3), "r": round(rad / min(sh, sw), 3)}
         return gx, gy, sh, sw
@@ -172,7 +174,8 @@ class Stream:
 
         # ③ посмотреть — дальше всё делает глаз
         m = self.rt.vision.look_moment(arr, label=label, frame_right=frame_right, frame_wide=self._frame_wide,
-                                       gaze=self._gaze, body=self.body, extent=self._extent, at=at)
+                                       gaze=self._gaze, body=self.body, extent=self._extent, at=at,
+                                       settled=self._settled)
         # медленный путь (`recognise_moment`): здесь же или потоком конвейера — тогда он ответит потом;
         #   поправку позы от места хозяин тела вносит сразу
         self.recognise(m)
