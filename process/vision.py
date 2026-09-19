@@ -24,7 +24,7 @@ class Vision:
         self.frame = None                # разложение кадра, которым поле шагнуло последним (`world_step` раз на кадр)
         self.when = 0.0                  # часы этого кадра, с мира: время источника, иначе часы тела; без обоих часов нет
         self._when_prev = None           # часы прошлого шага — их разность есть время шага для стоячего поля
-        self.world = None                # прожитое последнего шага мира: shift · surprise · explained · act_residual · advance · free · pull · lean
+        self.world = None                # прожитое последнего шага мира: shift · surprise · explained · act_residual · advance · free · pull · side · flow
         self.event = False               # событие мира на последнем шаге — неожиданность из ряда вон над своей историей
         self.memorable = False           # памятен ли кадр: событие мира ⊕ заряд разбора (`_appraise_frame`)
         self._appraised = None           # кадр, разобранный аппрайзалом (раз на кадр)
@@ -92,10 +92,10 @@ class Vision:
                 lane = rt._source_eye_h() / float(body.baseline)      # полоса тела — его же единица пути, разносов глаз
         # копия намерения руля — глазу: полоса тела гнётся по дуге, которой руль намерен идти (1/разнос)
         bend = float(rt.wheel.kappa_src) * float(body.baseline) if body is not None else 0.0
-        # прожитый вид поля учит путь, пройденный без боли: стоянка и удар его не учат
+        # память сторон мозжечка учит путь, пройденный без боли: стоянка и удар её не учат
         moved = (max(0.0, float(body.v)) * took[2]
                  if body is not None and body.v == body.v and not rt._crashed_now else 0.0)
-        w = self.field().step(pre, turn=turn, reach=reach, lane=lane, dt=step_s, bend=bend, live=moved)
+        w = self.field().step(pre, turn=turn, reach=reach, lane=lane, dt=step_s, bend=bend)
         self.frame = fr
         # свободная дальность — наружу в метрах: разносы глаз переводит тело (`baseline`), как и ход
         free = float(w["free"])
@@ -106,19 +106,18 @@ class Vision:
                       "free": (free * bl if body is not None and free == free else float("nan")),
                       # руки — кривизной в 1/м: разносы переводит тело, как дальность и ход
                       "pull": ((float(w["pull"][0]) / bl, float(w["pull"][1]) / bl) if bl > 0.0 else (0.0, 0.0)),
-                      "lean": w["lean"],                # крен головы от оси улицы против прожитого вида, рад
-                      "bend": None,                     # поворот, который вид предсказывает телу, 1/м
+                      "side": None,                     # сигнал памяти сторон мозжечка ∈ [−1, 1], вправо — плюс
                       "flow": float("nan")}             # поток сцены, 1/с: ход глаза / обычная дальность видимого парой
         cb = rt._cerebellum
-        if w["lean"] is not None and moved > 0.0 and cb is not None:
-            cb.feel_lean(abs(float(w["lean"])))                # каким креном тело живёт без боли — предел рук
-        if w["apart"] is not None and cb is not None:
-            self.world["bend"] = cb.bend_for(w["apart"])       # читается до того, как кадр войдёт в прожитое
-            lim = cb.loom_limit()
-            if moved > 0.0 and lim:
-                # поворот, который тело почувствовало на метр пройденного пути; кадр правит долю ошибки, равную его
-                #   доле в прожитом времени до касания стоящего впереди — единственный масштаб секунд, которым живёт тело
-                cb.feel_bend(w["apart"], took[0] / moved, took[2] * lim)
+        if w["lay"] is not None and cb is not None:
+            side = self.world["side"] = cb.side(w["lay"])      # читается до того, как кадр войдёт в прожитое
+            if moved > 0.0:
+                fld = self.field()
+                # учитель не ошибается — ошибку тело воображает: вид, повёрнутый влево и вправо самим полем
+                cb.live_view([(float(q), fld._turned(w["lay"], -float(q)), fld._turned(w["lay"], float(q)))
+                              for q in fld.turns()])
+                if side is not None:
+                    cb.feel_side(side)
         if body is not None:
             adv = w["advance"]
             if body.v == body.v and (float(w["surprise"]) >= 1.0 or rt._crashed_now):

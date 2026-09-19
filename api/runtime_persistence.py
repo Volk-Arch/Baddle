@@ -35,7 +35,6 @@ class PersistenceMixin:
                 "things": (self.thing._things.to_dict() if self.thing._things is not None else None),
                 "scene_map": self.place._scene_map_to_dict(),
                 "cerebellum": (self._cerebellum.to_dict() if self._cerebellum is not None else None),   # чем тело отвечает на свой акт
-                "field_prior": self.vision.field().prior_to_dict(),                                     # прожитый вид поля
                 "loop": {"ts": float(self.loop.ts), "mass_waking": float(self._mass_waking)},   # давление сна — от неё
             }
 
@@ -86,9 +85,6 @@ class PersistenceMixin:
         if _cb:
             from process.cerebellum import Cerebellum
             self._cerebellum = Cerebellum.from_dict(_cb)
-        _fp = data.get("field_prior")
-        if _fp:
-            self.vision.field().prior_from_dict(_fp)
         self.loop.ts = float(loop_data["ts"])
         self._mass_waking = float(loop_data["mass_waking"])
         self.data_path = source

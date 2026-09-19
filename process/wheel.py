@@ -1,7 +1,8 @@
 """Тело за рулём, один орган: чем кадр прожит телом (удар · нагрузка · набегание) ⊕ команда — руки и ноги.
 
-Вождение — по зрению ⊕ неудобности от отолитов; метров положения у руля нет. РУКИ: дорогу ведёт вид — крен головы от оси
-улицы, который поле читает против своего прожитого вида (`InnerEye.lean` → `Vision.world["lean"]`), гасится сверх обычного прожитого, и изгиб — поворот, который вид предсказывает телу по прожитой связи (`Cerebellum.bend_for`); ветку на развилке
+Вождение — по зрению ⊕ неудобности от отолитов; метров положения у руля нет. РУКИ: дорогу ведёт вид — память сторон
+мозжечка (`Cerebellum.side` → `Vision.world["side"]`: знакомость вида левой и правой памяти), сигнал гасится сверх
+обычного прожитого; ветку на развилке
 говорит память руля при виде (`PlaceFloor.route_kappa`: что тело чувствовало на следующих видах прошлого прохода);
 поверх — отворот от стоящего в полосе тела (`InnerEye.free_ahead` → `Vision.world["pull"]`); слагаемые — кривизнами,
 зажим один. НОГИ —
@@ -134,28 +135,29 @@ class Wheel:
         return self._hand * self._grip
 
     def _road(self, k_route: "float | None") -> float:
-        """Вид дороги → кривизна, 1/м, вправо — плюс, два слагаемых одного рода (каждое — сверх своего обычного прожитого):
-        ИЗГИБ — поворот, который вид предсказывает телу (`Cerebellum.bend_for`: прожитая связь того, что руки чувствуют
-        порознь, с поворотом, который тело при этом чувствовало), руки его исполняют; КРЕН — голова накренена вправо от
-        оси улицы на δ — руки гасят то, что
-        сверх обычного прожитого крена (`Cerebellum.lean_usual`: на пути хорошего водителя чтение шумит на градус, и
-        это норма), дугой, что доворачивает тело на −δ за свой взгляд вперёд — те же три высоты глаза пути, которыми
-        руки читают память (`_ROUTE_VIEWS`). Вид не прожит или у ландшафта нет горба — 0. И 0, когда память просит
-        ВЕТКУ: доворот, намеренный на этом взгляде вперёд (`κ·L`), больше обычного крена — уход от оси улицы есть
-        намерение, и чувство с ним не спорит (реафференция: сумма `κ_памяти − δ/L` гасила бы поворот на перекрёстке,
-        едва тело довернёт `κ·L`)."""
+        """Вид дороги → кривизна, 1/м, вправо — плюс: ПАМЯТЬ СТОРОН мозжечка (`Cerebellum.side`) — вид знаком левой
+        памяти (виды, какими дорога выглядит при голове, повёрнутой влево) — рукам вправо, правой — влево. Сигнал сверх
+        обычного прожитого переводится в ошибку курса своей калибровкой (сколько сигнала даёт воображаемый поворот на
+        известный угол, `side_per_rad`), и руки гасят её дугой за свой взгляд вперёд — те же три высоты глаза пути,
+        которыми они читают память маршрута (`_ROUTE_VIEWS`). Память не прожита — 0. И 0, когда память маршрута просит
+        ВЕТКУ: доворот, намеренный на этом взгляде вперёд (`κ·L`), больше обычной ошибки — уход от дороги есть намерение,
+        и сигнал с ним не спорит (реафференция: иначе сумма гасила бы поворот на перекрёстке, едва тело довернёт)."""
         iw, vs, cb = self.rt.vision.world, self.rt._video_stream, self.rt._cerebellum
         if iw is None or cb is None or vs is None or vs._depth_law is None:
             return 0.0
         from process.place_floor import _ROUTE_VIEWS
         reach = _ROUTE_VIEWS * float(vs._depth_law["eye_h"])
-        d, lim = iw["lean"], cb.lean_usual()
-        b, usual = iw["bend"], cb.bend_usual()
-        if k_route is not None and lim is not None and abs(float(k_route)) * reach > lim:
+        # память сторон: сигнал сверх обычного — ошибка курса в радианах своей калибровкой (сколько сигнала даёт
+        #   воображаемый поворот на известный угол); руки гасят её дугой за свой взгляд вперёд. Когда память маршрута
+        #   просит ВЕТКУ (намеренный доворот `κ·L` больше обычной ошибки), сигнал с намерением не спорит — реафференция.
+        #   ⊗ Крен против прожитого среднего вида: в изгибе он читал мусор (на кадрах самого учителя p90 0.035 1/м,
+        #   знак случаен) и живьём уводил тело с дороги
+        sd, usual, per_rad = iw["side"], cb.side_usual(), cb.side_per_rad()
+        if sd is None or usual is None or per_rad is None:
             return 0.0
-        lean = 0.0 if d is None or lim is None else -math.copysign(max(0.0, abs(float(d)) - lim), float(d)) / reach
-        bend = 0.0 if b is None or usual is None else math.copysign(max(0.0, abs(float(b)) - usual), float(b))
-        return lean + bend
+        if k_route is not None and abs(float(k_route)) * reach > usual / per_rad:
+            return 0.0
+        return math.copysign(max(0.0, abs(float(sd)) - usual), float(sd)) / per_rad / reach
 
     def _feet(self, kappa: float) -> "tuple[float, float, float]":
         """Две ноги → педаль −1…1 (газ плюс, тормоз минус), ⊕ газ и тормоз порознь — прибору судьи. Один закон на каждое
@@ -220,8 +222,7 @@ class Wheel:
         if back:                                   # тело пятится: газ назад, руль наоборот — перёд уходит от того, во что упёрся
             self._motor_steer, self._motor_throttle = -self._motor_steer, _BACK_GAS
         why = ("blind" if self.looming() is None else "route" if k_route is not None
-               else "road" if (self.rt.vision.world["lean"] is not None
-                               or self.rt.vision.world["bend"] is not None) else "free")
+               else "road" if self.rt.vision.world["side"] is not None else "free")
         trace["motor"] = {"steer": round(self._motor_steer, 3), "throttle": round(self._motor_throttle, 3),
                           "route": k_route is not None, "why": why,
                           "geo": (round(self.kappa_src, 4), round(avoid, 4), round(gas, 2), round(brake, 2)),
