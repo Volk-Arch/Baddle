@@ -237,13 +237,10 @@ class InnerEye:
         ландшафта нет горба (вершина на краю охвата: перекрёсток посреди поворота). Весов и учителя нет, рад — по
         построению."""
         p = self.prior
-        if p["n"] < PRIOR_MIN or self._sig is None:
+        prec = self._precision()
+        if prec is None:
             return None
         mean = np.where(p["w"] > 0.0, p["m"] / np.maximum(p["w"], 1e-12), np.nan)
-        e1 = p["o1"] / np.maximum(p["ow"], 1e-12)
-        var = p["o2"] / np.maximum(p["ow"], 1e-12) - e1 * e1
-        lived = (p["ow"] > 0.0) & np.isfinite(var)
-        prec = np.where(lived, 1.0 / np.maximum(var + (float(np.median(var[lived])) if lived.any() else 0.0), 1e-12), 0.0)
         o = self._odd(s)
 
         def land(cands, keep=False):
@@ -259,6 +256,26 @@ class InnerEye:
         grid = np.concatenate((-q[:0:-1], q))
         d = float(settle_vertex(land, grid, land(grid, keep=True), _LAND_TOL))
         return None if abs(d) >= float(q[-1]) - _LAND_TOL else d
+
+    def _precision(self) -> "np.ndarray | None":
+        """Точность клетки — обратный прожитый разброс её нечётной части ⊕ медиана разброса населения (делительная
+        нормировка, как у глаза); None, пока вид не прожит."""
+        p = self.prior
+        if p["n"] < PRIOR_MIN or self._sig is None:
+            return None
+        e1 = p["o1"] / np.maximum(p["ow"], 1e-12)
+        var = p["o2"] / np.maximum(p["ow"], 1e-12) - e1 * e1
+        lived = (p["ow"] > 0.0) & np.isfinite(var)
+        return np.where(lived, 1.0 / np.maximum(var + (float(np.median(var[lived])) if lived.any() else 0.0), 1e-12), 0.0)
+
+    def apart(self, s) -> "np.ndarray | None":
+        """Что две руки чувствуют порознь — нечётная часть вида `s` в единицах своего прожитого разброса, плоским
+        вектором (нечитанная клетка молчит нулём): вход мозжечку, который живёт связь вида с поворотом тела
+        (`Cerebellum.feel_bend`). None, пока вид не прожит."""
+        prec = self._precision()
+        if prec is None:
+            return None
+        return np.nan_to_num(self._odd(s) * np.sqrt(prec), nan=0.0).ravel()
 
     def prior_to_dict(self) -> "dict | None":
         p = self.prior
@@ -482,7 +499,7 @@ class InnerEye:
         гнётся по ней). `dt` — секунд мира с прошлого шага (0 — у источника
         без часов метки временем не тают). `live` — вес, которым этот кадр входит в прожитый вид (пройденный без боли
         путь; 0 — кадр вида не учит). → {`lean` — крен головы от оси улицы против прожитого вида (None — не прожит или
-        горба нет); `shift` — прочитанный поворот; `act_residual` —
+        горба нет); `apart` — что две руки чувствуют порознь (`apart`; None — вид не прожит); `shift` — прочитанный поворот; `act_residual` —
         сколько лестница дочитала сверх объявленного `turn` (None без него); `explained` — доля объяснённого;
         `surprise` — величина необъяснённого; `advance` — ход тела за кадр, разносов; `free` — свободная дальность
         впереди, разносов; `pull` — тяги левой и правой руки, 1/разнос (`free_ahead`)}."""
@@ -502,12 +519,13 @@ class InnerEye:
         self._P0 = P
         self.V = r["A"]
         s = sight.surface
-        lean = None
+        lean = apart = None
         if s is not None:                                           # поверхность толкается той же долей необъяснённого
             read = np.isfinite(s)
             Ps = np.where(read, Ps + r["mu"][:, :, None] * (np.where(read, s, 0.0) - Ps), Ps).astype(np.float32)
             lay = np.where(read, Ps, np.nan)                        # раскладка там, где взгляд её читал
             lean = self.lean(lay)                                   # крен читается до того, как кадр войдёт в прожитое
+            apart = self.apart(lay)
             self.live(lay, float(live), float(dt))
         self.S = Ps
         self.n += 1
@@ -526,7 +544,7 @@ class InnerEye:
         self._E0 = r["E"]
         return {"shift": rot, "act_residual": act_res,
                 "explained": r["explained"], "surprise": r["surprise"], "advance": moved,
-                "free": free, "pull": (pull_l, pull_r), "lean": lean}
+                "free": free, "pull": (pull_l, pull_r), "lean": lean, "apart": apart}
 
     # ── осмотренное: торможение возврата как память об акте ─────────────────────────────
     def inspect(self, gaze) -> None:

@@ -106,9 +106,18 @@ class Vision:
                       "free": (free * bl if body is not None and free == free else float("nan")),
                       # руки — кривизной в 1/м: разносы переводит тело, как дальность и ход
                       "pull": ((float(w["pull"][0]) / bl, float(w["pull"][1]) / bl) if bl > 0.0 else (0.0, 0.0)),
-                      "lean": w["lean"]}                # крен головы от оси улицы против прожитого вида, рад
-        if w["lean"] is not None and moved > 0.0 and rt._cerebellum is not None:
-            rt._cerebellum.feel_lean(abs(float(w["lean"])))    # каким креном тело живёт без боли — предел рук
+                      "lean": w["lean"],                # крен головы от оси улицы против прожитого вида, рад
+                      "bend": None}                     # поворот, который вид предсказывает телу, 1/м
+        cb = rt._cerebellum
+        if w["lean"] is not None and moved > 0.0 and cb is not None:
+            cb.feel_lean(abs(float(w["lean"])))                # каким креном тело живёт без боли — предел рук
+        if w["apart"] is not None and cb is not None:
+            self.world["bend"] = cb.bend_for(w["apart"])       # читается до того, как кадр войдёт в прожитое
+            lim = cb.loom_limit()
+            if moved > 0.0 and lim:
+                # поворот, который тело почувствовало на метр пройденного пути; кадр правит долю ошибки, равную его
+                #   доле в прожитом времени до касания стоящего впереди — единственный масштаб секунд, которым живёт тело
+                cb.feel_bend(w["apart"], took[0] / moved, took[2] * lim)
         if body is not None:
             adv = w["advance"]
             if body.v == body.v and (float(w["surprise"]) >= 1.0 or rt._crashed_now):

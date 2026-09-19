@@ -25,6 +25,8 @@ _POSE_YAW = POSE_COLS.index("yaw")
 _POSE_G_LAT = POSE_COLS.index("g_lat")
 _POSE_G_LON = POSE_COLS.index("g_lon")
 _POSE_YAW_RATE = POSE_COLS.index("yaw_rate")
+_POSE_STEER = POSE_COLS.index("steer")
+_POSE_THROTTLE = POSE_COLS.index("throttle")
 # Шаг захвата записей без `times.npy`, с — по замеру самой записи (|Δпозы| / скорость), а не по декларации захвата;
 #   от него все производные тела (перегрузка, рыскание, проезд за кадр).
 FRAME_DT = 0.2
@@ -101,7 +103,10 @@ class Recording:
                     "roll": math.radians(float(p[j, _POSE_ROLL])),
                     "g_lon": float(p[j, _POSE_G_LON]),
                     "g_lat": float(p[j, _POSE_G_LAT]),
-                    "yaw_rate": float(p[j, _POSE_YAW_RATE])}
+                    "yaw_rate": float(p[j, _POSE_YAW_RATE]),
+                    # чем тело вели на этом тике — тем же законом, что живьём (`carla_host`): мозжечку пара «руль →
+                    #   поворот» и ход под газом
+                    "steer": float(p[j, _POSE_STEER]), "throttle": float(p[j, _POSE_THROTTLE])}
         # запись без датчика: перегрузка — производная позы на шаге `FRAME_DT` (продольная dv/dt, боковая v·dψ/dt)
         j = min(max(1, int(i)), self.n - 2)
         p = self.poses
