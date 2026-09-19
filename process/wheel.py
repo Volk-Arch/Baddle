@@ -1,8 +1,7 @@
 """Тело за рулём, один орган: чем кадр прожит телом (удар · нагрузка · набегание) ⊕ команда — руки и ноги.
 
-Вождение — по зрению ⊕ неудобности от отолитов; метров положения у руля нет. РУКИ: дорогу ведёт вид — память сторон
-мозжечка (`Cerebellum.side` → `Vision.world["side"]`: знакомость вида левой и правой памяти), сигнал гасится сверх
-обычного прожитого; ветку на развилке
+Вождение — по зрению ⊕ неудобности от отолитов; метров положения у руля нет. РУКИ: дорогу ведёт вид — одна память
+знакомости мозжечка (`Cerebellum.novelty`) ⊕ собственное качание рук «лево-право»: где знакомее — туда дорога; ветку на развилке
 говорит память руля при виде (`PlaceFloor.route_kappa`: что тело чувствовало на следующих видах прошлого прохода);
 поверх — отворот от стоящего в полосе тела (`InnerEye.free_ahead` → `Vision.world["pull"]`); слагаемые — кривизнами,
 зажим один. НОГИ —
@@ -30,6 +29,8 @@ class Wheel:
         self._g_lon: float = 0.0           # последняя прожитая продольная нагрузка, м/с² — неудобство, что правит газ
         self._owed: float = 0.0            # ход, который газ должен был дать и не дал, м/с — «жму, а тело не отвечает»
         self._backing: float = 0.0         # сколько этого долга ещё отдать, пятясь, м/с
+        self._phase: float = 0.0           # фаза собственного качания рук «лево-право», рад (`_road`)
+        self._swing: list = []             # (часы тела, куда качнулся курс, новизна) за последний период качания
         self._hand: int = 0                # какая рука держит руль: −1 левая · +1 правая · 0 никакая (`_hands`)
         self._grip: float = 0.0            # какой кривизной она его держит, 1/м
 
@@ -68,6 +69,8 @@ class Wheel:
                 self.rt.vestibular._feel_load(float(depth_law["g_lat"]), float(depth_law["g_lon"]))
                 cb.feel_load(float(depth_law["g_lat"]), float(depth_law["g_lon"]), bool(crashed))
                 self._g_lon = float(depth_law["g_lon"])
+                if cb.loom_limit():                        # период качания рук — прожитое время до касания
+                    self._phase = (self._phase + 2.0 * math.pi * float(dt) * cb.loom_limit()) % (2.0 * math.pi)
                 lam = self.looming()
                 if lam is not None:
                     cb.feel_loom(lam, bool(crashed))       # как близко по времени тело живёт к стоящему впереди — без удара
@@ -134,30 +137,44 @@ class Wheel:
             self._grip = max(pull)
         return self._hand * self._grip
 
-    def _road(self, k_route: "float | None") -> float:
-        """Вид дороги → кривизна, 1/м, вправо — плюс: ПАМЯТЬ СТОРОН мозжечка (`Cerebellum.side`) — вид знаком левой
-        памяти (виды, какими дорога выглядит при голове, повёрнутой влево) — рукам вправо, правой — влево. Сигнал сверх
-        обычного прожитого переводится в ошибку курса своей калибровкой (сколько сигнала даёт воображаемый поворот на
-        известный угол, `side_per_rad`), и руки гасят её дугой за свой взгляд вперёд — те же три высоты глаза пути,
-        которыми они читают память маршрута (`_ROUTE_VIEWS`). Память не прожита — 0. И 0, когда память маршрута просит
-        ВЕТКУ: доворот, намеренный на этом взгляде вперёд (`κ·L`), больше обычной ошибки — уход от дороги есть намерение,
-        и сигнал с ним не спорит (реафференция: иначе сумма гасила бы поворот на перекрёстке, едва тело довернёт)."""
+    def _strange(self) -> "float | None":
+        """Новизна вида из ряда вон ∈ [0, 1): новизна против своего прожитого уровня на дороге, контрастом Вебера
+        `(n − обычная)/(n + обычная)`; None — память знакомости не прожита."""
+        iw, cb = self.rt.vision.world, self.rt._cerebellum
+        if iw is None or cb is None or iw["novel"] is None or cb.novel_usual() is None:
+            return None
+        n, usual = float(iw["novel"]), float(cb.novel_usual())
+        return max(0.0, (n - usual) / max(n + usual, 1e-9))
+
+    def _road(self) -> float:
+        """Вид дороги → кривизна, 1/м, вправо — плюс. ОДНА память знакомости (`Cerebellum.novelty`: узнаёт, а вспомнить не
+        может) ⊕ собственное качание рук «лево-право»: новизна — скаляр (на сырье своей ноги растёт с настоящим уходом
+        от прожитой дороги, r +0.93), а СТОРОНУ даёт само тело — руль качается с периодом прожитого времени до касания,
+        размах растёт с новизной из ряда вон (на знакомом руки почти стоят), и за период сравнивается новизна, встреченная,
+        пока КУРС качался вправо, с встреченной, пока влево (курс отстаёт от кривизны на четверть периода): где знакомее —
+        туда дорога. Так идут муравьи (внутренний осциллятор ⊕ знакомость вида); воображаемых видов нет — только
+        настоящие. Потолок дуги — самая крутая, какой тело живёт без боли на своём обычном ходу (боковой предел / ход²). С памятью маршрута не спорит: наученный поворот знаком, и качание на нём молчит."""
         iw, vs, cb = self.rt.vision.world, self.rt._video_stream, self.rt._cerebellum
         if iw is None or cb is None or vs is None or vs._depth_law is None:
             return 0.0
-        from process.place_floor import _ROUTE_VIEWS
-        reach = _ROUTE_VIEWS * float(vs._depth_law["eye_h"])
-        # память сторон: сигнал сверх обычного — ошибка курса в радианах своей калибровкой (сколько сигнала даёт
-        #   воображаемый поворот на известный угол); руки гасят её дугой за свой взгляд вперёд. Когда память маршрута
-        #   просит ВЕТКУ (намеренный доворот `κ·L` больше обычной ошибки), сигнал с намерением не спорит — реафференция.
-        #   ⊗ Крен против прожитого среднего вида: в изгибе он читал мусор (на кадрах самого учителя p90 0.035 1/м,
-        #   знак случаен) и живьём уводил тело с дороги
-        sd, usual, per_rad = iw["side"], cb.side_usual(), cb.side_per_rad()
-        if sd is None or usual is None or per_rad is None:
+        strange, lat, lim = self._strange(), cb.lateral_limit(), cb.loom_limit()
+        v = float(vs.body.v)
+        if strange is None or lat is None or not lim or not (v == v and v > 0.0):
             return 0.0
-        if k_route is not None and abs(float(k_route)) * reach > usual / per_rad:
-            return 0.0
-        return math.copysign(max(0.0, abs(float(sd)) - usual), float(sd)) / per_rad / reach
+        # потолок дуги — самая крутая, какой тело живёт без боли на СВОЁМ обычном ходу: на малом ходу `ход²` в
+        #   знаменателе взрывался, и руки выкручивали руль у почти стоящего тела
+        pace = cb.pace_typical()
+        top = lat / max(v, pace if pace is not None else v) ** 2
+        now, usual, n = float(cb._t), float(cb.novel_usual()), float(iw["novel"])
+        self._swing.append((now, -math.cos(self._phase), n))            # курс отстаёт от качания руля на четверть периода
+        self._swing = [x for x in self._swing if x[0] > now - 1.0 / lim]
+        right = [x[2] for x in self._swing if x[1] > 0.0]
+        left = [x[2] for x in self._swing if x[1] < 0.0]
+        lean = 0.0
+        if right and left:
+            r_, l_ = sum(right) / len(right), sum(left) / len(left)
+            lean = (l_ - r_) / (l_ + r_ + usual)                         # слева незнакомее — дорога справа
+        return top * (strange * math.sin(self._phase) + lean)
 
     def _feet(self, kappa: float) -> "tuple[float, float, float]":
         """Две ноги → педаль −1…1 (газ плюс, тормоз минус), ⊕ газ и тормоз порознь — прибору судьи. Один закон на каждое
@@ -191,6 +208,11 @@ class Wheel:
             gas, brake = min(gas, float(_np.clip(1.0 - load, 0.0, 1.0))), max(brake, float(_np.clip(load - 1.0, 0.0, 1.0)))
         if push is not None and push > 0.0:
             gas *= float(_np.clip(2.0 - abs(self._g_lon) / push, 0.0, 1.0))   # толчок сверх прожитого — газ отпускается
+        strange, own = self._strange(), cb.own_pace()
+        if strange is not None and own is not None and v > own:
+            # на незнакомом газ отпускается — но не ниже своего малого хода: тело идёт медленно, но идёт (⊗ до нуля:
+            #   стоящее тело курсом не качает, сторону узнать нечем — тупик)
+            gas = min(gas, 1.0 - strange)
         flow, stream = float(self.rt.vision.world["flow"]), cb.flow_limit()
         if flow == flow and stream is not None and stream > 0.0:
             # поток сцены у прожитого предела — газ отпускается (пчела держит поток, не скорость): в узком медленнее, на
@@ -212,7 +234,7 @@ class Wheel:
             return
         eye_h = float(vs._depth_law["eye_h"])
         k_route = self.rt.place.route_kappa()
-        road = self._road(k_route)
+        road = self._road()
         self.kappa_src = (0.0 if k_route is None else float(k_route)) + road     # намерение: ветка памяти ⊕ ход дороги
         avoid = self._hands()
         kappa = self.kappa_src + avoid
@@ -222,7 +244,7 @@ class Wheel:
         if back:                                   # тело пятится: газ назад, руль наоборот — перёд уходит от того, во что упёрся
             self._motor_steer, self._motor_throttle = -self._motor_steer, _BACK_GAS
         why = ("blind" if self.looming() is None else "route" if k_route is not None
-               else "road" if self.rt.vision.world["side"] is not None else "free")
+               else "road" if self.rt.vision.world["novel"] is not None else "free")
         trace["motor"] = {"steer": round(self._motor_steer, 3), "throttle": round(self._motor_throttle, 3),
                           "route": k_route is not None, "why": why,
                           "geo": (round(self.kappa_src, 4), round(avoid, 4), round(gas, 2), round(brake, 2)),

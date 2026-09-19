@@ -23,7 +23,7 @@ _GRANULE, _FAN, _ACTIVE = 20000, 6, 50
 
 
 class Cerebellum:
-    __slots__ = ("_lat", "_lon", "_loom", "_flow", "_pull", "_side", "_per_rad", "_gran", "_ltd", "_views", "_known", "_whole", "_pace", "_push", "_cmd", "_at", "_w", "_o", "_oo", "_c", "_cc", "_co",
+    __slots__ = ("_lat", "_lon", "_loom", "_flow", "_pull", "_novel", "_gran", "_ltd", "_views", "_pace", "_push", "_cmd", "_at", "_w", "_o", "_oo", "_c", "_cc", "_co",
                  "lag", "_gain", "_t")
 
     def __init__(self) -> None:
@@ -34,13 +34,10 @@ class Cerebellum:
         self._loom = Lived(WINDOW_S, MIN_LIVED)      # набегание по ходу, 1/с, без удара — норма ног (`Wheel._feet`)
         self._flow = Lived(WINDOW_S, MIN_LIVED)      # поток сцены, 1/с (ход глаза / обычная дальность видимого), без удара — норма ног
         self._pull = Lived(WINDOW_S, MIN_LIVED)      # тяга рук (сильнейшая из двух), 1/м, без удара — норма рук (`Wheel._hands`)
-        self._side = Lived(WINDOW_S, MIN_LIVED)      # |сигнал знакомости сторон| езды без боли — норма рук (`Wheel._road`)
-        self._per_rad = Lived(WINDOW_S, MIN_LIVED)   # сколько сигнала сторон даёт радиан поворота головы — калибровка воображаемыми поворотами
+        self._novel = Lived(WINDOW_S, MIN_LIVED)     # новизна вида на прожитой дороге (пока тело везут) — шум чувства, норма рук и ног
         self._gran = None                            # зернистый слой: из каких клеток вида собирает каждая зернистая клетка
-        self._ltd = None                             # две памяти (левая · правая): веса зернистых клеток, ослабленные прожитым
-        self._views = 0                              # сколько видов прожито памятью сторон
-        self._known = 0.0                            # насколько вид этого кадра знаком лучшей из двух памятей, 0…1 (`side`)
-        self._whole = None                           # где вид есть при ЛЮБОМ воображаемом повороте — только там он кодируется
+        self._ltd = None                             # память знакомости: веса зернистых клеток, ослабленные прожитыми видами
+        self._views = 0                              # сколько видов прожито
         self._pace = Lived(WINDOW_S, MIN_LIVED)      # ход тела под газом, м/с, без удара — каким ходом тело живёт
         self._push = Lived(WINDOW_S, MIN_LIVED)      # чем тело отвечает газу на малом ходу: толчок отолитов на единицу газа
         self._cmd: deque = deque()                   # (время, руль·скорость) принятых пар — на длину самого долгого лага
@@ -96,10 +93,6 @@ class Cerebellum:
         нормированы своим размахом этого кадра (делительная нормировка), ON и OFF порознь, каждая зернистая клетка
         складывает свои `_FAN` случайных входов, активны `_ACTIVE` сильнейших."""
         x = np.asarray(view, dtype=np.float32)
-        if self._whole is not None and self._whole.shape == x.shape:
-            # воображаемый вид и настоящий — одного рода: у повёрнутого полем вида край пуст (и зона цвета сдвинута), у
-            #   настоящего — нет; память, учившаяся на «полосах», живьём давала сигнал обратного знака (r −0.53)
-            x = np.where(self._whole, x, np.nan)
         rms = np.sqrt(np.nanmean(x * x, axis=(0, 1)))
         x = np.nan_to_num(x / np.maximum(rms, 1e-9), nan=0.0).ravel()
         code = np.concatenate([np.maximum(x, 0.0), np.maximum(-x, 0.0)])
@@ -107,60 +100,25 @@ class Cerebellum:
             self._gran = np.random.default_rng(0).integers(0, code.size, size=(_GRANULE, _FAN))
         return np.argpartition(code[self._gran].sum(axis=1), -_ACTIVE)[-_ACTIVE:]
 
-    def live_view(self, pairs) -> None:
-        """Кадр езды без боли прожит памятью сторон: вид, каким он был бы при голове, повёрнутой ВЛЕВО от дороги,
-        ослабляет веса своих зернистых клеток в левой памяти, повёрнутой вправо — в правой (`pairs` — [(угол,
-        влево, вправо), …] по воображаемым углам; поворачивает вид само поле). Учитель не ошибается — ошибку тело воображает.
-        Память — веса фиксированного размера, видов она не хранит: узнаёт, а вспомнить не может."""
+    def novelty(self, view, write: bool) -> "float | None":
+        """Новизна вида ∈ [0, 1]: доля его активных зернистых клеток с ещё не ослабленным весом, долей того, что дал бы
+        вовсе непрожитый вид. `write` — тело ВЕЗУТ (руль крутят не его руки): вид проживается — веса его активных клеток
+        ослабляются. Своя езда памяти не пишет: уходя с дороги, тело переписало бы дорогу под свою ошибку. Память —
+        веса фиксированного размера, видов она не хранит: узнаёт, а вспомнить не может. None, пока не прожита."""
         if self._ltd is None:
-            self._ltd = np.ones((2, _GRANULE), dtype=bool)
-        from core.suppression_posterior import HALF_SATURATED
-        self._whole = np.all([np.isfinite(v) for _q, left, right in pairs for v in (left, right)], axis=0)
-        contrast, slopes = float(self._ltd.mean()), []
-        # память пишет только НОВОЕ: вид, знакомый хоть одной из памятей больше чем наполовину, не переписывается —
-        #   своя нога, уходя с курса, переучивала память под свою ошибку за секунду, и сигнал гас
-        fresh = self._views < MIN_LIVED or self._known < HALF_SATURATED
-        for q, left, right in pairs:
-            al, ar = self._granule(left), self._granule(right)
-            if self._views >= MIN_LIVED and contrast > 0.0:
-                # прежде чем воображаемый вид проживётся, памяти спрошены, что они на него говорят: сигнал, который даёт
-                #   поворот головы на ИЗВЕСТНЫЙ угол q, — калибровка рук без констант
-                said = ((self._ltd[1][al].mean() - self._ltd[0][al].mean())
-                        - (self._ltd[1][ar].mean() - self._ltd[0][ar].mean())) / contrast
-                slopes.append(float(said) / (2.0 * float(q)))
-            if fresh:
-                self._ltd[0][al] = False
-                self._ltd[1][ar] = False
-        if slopes:
-            self._per_rad.add(float(np.median(slopes)), self._t)
-        self._views += int(fresh)
-
-    def side(self, view) -> "float | None":
-        """Сигнал сторон ∈ [−1, 1], вправо — плюс: новизна вида для правой памяти минус для левой, долей контраста
-        памяти (непрожитое минус прожитое). Плюс — вид знаком ЛЕВОЙ памяти: голова повёрнута влево от дороги, рукам —
-        вправо. None, пока память не прожита."""
-        if self._ltd is None or self._views < MIN_LIVED:
-            return None
+            self._ltd = np.ones(_GRANULE, dtype=bool)
         a = self._granule(view)
-        contrast = float(self._ltd.mean())                       # доля ещё не ослабленных весов — потолок новизны
-        if not contrast > 0.0:
-            return None
-        left, right = float(self._ltd[0][a].mean()), float(self._ltd[1][a].mean())
-        self._known = float(np.clip(1.0 - min(left, right) / contrast, 0.0, 1.0))
-        return float(np.clip((right - left) / contrast, -1.0, 1.0))
+        blank = float(self._ltd.mean())
+        n = float(np.clip(self._ltd[a].mean() / blank, 0.0, 1.0)) if blank > 0.0 else 0.0
+        if write:
+            self._ltd[a] = False
+            self._views += 1
+            self._novel.add(n, self._t)
+        return n if self._views >= MIN_LIVED else None
 
-    def feel_side(self, side: float) -> None:
-        """Прожитый |сигнал сторон| езды без боли — его шум на пути хорошего водителя."""
-        self._side.add(abs(float(side)), self._t)
-
-    def side_usual(self) -> "float | None":
-        return self._side.center()
-
-    def side_per_rad(self) -> "float | None":
-        """Сколько сигнала сторон даёт радиан поворота головы от дороги (прожито воображаемыми поворотами); None, пока
-        не прожито или память сторон не различает."""
-        g = self._per_rad.center()
-        return g if g is not None and g > 0.0 else None
+    def novel_usual(self) -> "float | None":
+        """Какой новизной вид обычно встречает тело на прожитой дороге — девятый дециль: ниже него вид знаком."""
+        return self._novel.percentile(90)
 
     def feel_pace(self, v: float, gas: float, crashed: bool) -> None:
         """Ход тела под газом, без удара."""
@@ -278,9 +236,9 @@ class Cerebellum:
         return {"lat": self._lat.to_list(), "lon": self._lon.to_list(),
                 "loom": self._loom.to_list(), "flow": self._flow.to_list(), "pull": self._pull.to_list(),
                 "pace": self._pace.to_list(),
-                "side": self._side.to_list(), "per_rad": self._per_rad.to_list(), "views": int(self._views),
-                # память сторон — биты (вес зернистой клетки ослаблен или нет); зернистый слой — анатомия, не память
-                "ltd": None if self._ltd is None else [np.packbits(m).tobytes().hex() for m in self._ltd],
+                "novel": self._novel.to_list(), "views": int(self._views),
+                # память знакомости — биты (вес зернистой клетки ослаблен или нет); зернистый слой — анатомия, не память
+                "ltd": None if self._ltd is None else np.packbits(self._ltd).tobytes().hex(),
                 "push": self._push.to_list(),
                 "cmd": [[float(a), float(b)] for a, b in self._cmd], "at": self._at,
                 "sums": {"w": self._w, "o": self._o, "oo": self._oo,
@@ -295,14 +253,10 @@ class Cerebellum:
         c._loom.restore(d["loom"])
         c._flow.restore(d["flow"])
         c._pull.restore(d["pull"])
-        c._side.restore(d["side"])
-        c._per_rad.restore(d["per_rad"])
+        c._novel.restore(d["novel"])
         c._views = int(d["views"])
         if d["ltd"] is not None:
-            c._ltd = np.stack([np.unpackbits(np.frombuffer(bytes.fromhex(h), dtype=np.uint8))[:_GRANULE].astype(bool)
-                               for h in d["ltd"]])
-        c._pace.restore(d["pace"])
-        c._push.restore(d["push"])
+            c._ltd = np.unpackbits(np.frombuffer(bytes.fromhex(d["ltd"]), dtype=np.uint8))[:_GRANULE].astype(bool)
         for a, b in d["cmd"]:
             c._cmd.append((float(a), float(b)))
         c._at = None if d["at"] is None else float(d["at"])

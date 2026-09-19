@@ -34,7 +34,7 @@ class InnerEye:
     """Стоячее поле мод в системе головы. Клетки те же, что у сетчатки при прямом взгляде, — второй разметки
     нет; фиксация читает поле своей сеткой через ту же карту сбора."""
 
-    __slots__ = ("eye", "V", "S", "_turns", "n", "_ecc", "_alpha", "_width", "_theta", "_map", "_sig",
+    __slots__ = ("eye", "V", "S", "n", "_ecc", "_alpha", "_width", "_theta", "_map", "_sig",
                  "_fovea", "acts", "_mu0", "_E0", "_g0", "_rot", "_d0", "_area", "_P0", "_f32", "_k32")
 
     def __init__(self, eye=None):
@@ -42,7 +42,6 @@ class InnerEye:
         r, sp = self.eye.rings, self.eye.spokes
         self.V = np.zeros((r, sp, ORIENTS), dtype=np.complex64)   # что поле держит = предсказание
         self.S = np.zeros((r, sp, 3), dtype=np.float32)           # поверхность клетки: яркость ⊕ цвет (Re, Im) — `Sight.surface`
-        self._turns: dict = {}                                    # карты сбора поворотов головы и зеркала — на геометрию
         self.n = 0                                                # прожито кадров
         self._ecc = np.asarray(self.eye.ecc_of(), dtype=float)
         self._alpha = np.asarray(self.eye._alpha, dtype=float)
@@ -76,7 +75,6 @@ class InnerEye:
             self._sig = sig
             self._k32 = self._k().astype(np.float32)
             self._map = {}                                        # карта переноса несёт несущую — пересчёт
-            self._turns = {}
 
     def _k(self) -> np.ndarray:
         """(RINGS,) — несущая кольца, рад⁻¹: `π/σ`, как у ядра клетки (не `π / ширина кольца`: несущая у клетки
@@ -179,31 +177,6 @@ class InnerEye:
             return np.zeros_like(self.V), np.zeros_like(self.S)
         ring, spoke, rw = self._shift_map(d, delta)
         return (self.V[ring, spoke] * rw).sum(axis=-2), (self.S[ring, spoke] * np.abs(rw[..., :1])).sum(axis=-2)
-
-    # ── вид, повёрнутый самим полем (воображаемый поворот головы — памяти сторон мозжечка) ──────────
-    def _turned(self, s, d: "float | None", keep: bool = True) -> np.ndarray:
-        """Раскладка поверхностей после поворота головы на `d` вправо (содержимое едет влево); `d = None` — зеркало
-        лево-право (спиц нечётное число, перестановкой клеток оно не берётся). Тем же сбором четырёх соседей, без
-        несущей; нечитанный сосед (`nan`) не голосует, без опоры клетка — `nan`."""
-        key = None if d is None else round(float(d), 6)
-        m = self._turns.get(key)
-        if m is None:
-            ex, al = self._ecc[:, None], self._alpha[None, :]
-            sx = -ex * np.cos(al) if d is None else ex * np.cos(al) + float(d)
-            ring, spoke, rw = self._gather_at(sx, ex * np.sin(al), self._width[:, None])
-            m = (ring, spoke, np.abs(rw[..., :1]))
-            if keep:
-                self._turns[key] = m
-        ring, spoke, w = m
-        nb = s[ring, spoke]
-        ok = np.isfinite(nb)
-        sup = (w * ok).sum(axis=2)
-        return np.where(sup > 1e-6, (w * np.where(ok, nb, 0.0)).sum(axis=2) / np.maximum(sup, 1e-6), np.nan)
-
-    def turns(self) -> np.ndarray:
-        """Популяция воображаемых поворотов головы, рад — того же рода, что у хода тела (густо у нуля, до ширины клетки
-        внешнего кольца), без нуля: на эти углы поле поворачивает вид для памяти сторон (`Cerebellum.live_view`)."""
-        return (float(self._width[-1]) * np.linspace(0.0, 1.0, _LAND_N + 1) ** 2)[1:]
 
     # ── ход мира, прочитанный из самого поля ────────────────────────────────────────────
     def flow(self, z, against=None, rows=None) -> tuple:

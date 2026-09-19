@@ -24,7 +24,7 @@ class Vision:
         self.frame = None                # разложение кадра, которым поле шагнуло последним (`world_step` раз на кадр)
         self.when = 0.0                  # часы этого кадра, с мира: время источника, иначе часы тела; без обоих часов нет
         self._when_prev = None           # часы прошлого шага — их разность есть время шага для стоячего поля
-        self.world = None                # прожитое последнего шага мира: shift · surprise · explained · act_residual · advance · free · pull · side · flow
+        self.world = None                # прожитое последнего шага мира: shift · surprise · explained · act_residual · advance · free · pull · novel · flow
         self.event = False               # событие мира на последнем шаге — неожиданность из ряда вон над своей историей
         self.memorable = False           # памятен ли кадр: событие мира ⊕ заряд разбора (`_appraise_frame`)
         self._appraised = None           # кадр, разобранный аппрайзалом (раз на кадр)
@@ -106,18 +106,13 @@ class Vision:
                       "free": (free * bl if body is not None and free == free else float("nan")),
                       # руки — кривизной в 1/м: разносы переводит тело, как дальность и ход
                       "pull": ((float(w["pull"][0]) / bl, float(w["pull"][1]) / bl) if bl > 0.0 else (0.0, 0.0)),
-                      "side": None,                     # сигнал памяти сторон мозжечка ∈ [−1, 1], вправо — плюс
+                      "novel": None,                    # новизна вида для памяти знакомости мозжечка, 0…1
                       "flow": float("nan")}             # поток сцены, 1/с: ход глаза / обычная дальность видимого парой
         cb = rt._cerebellum
         if w["lay"] is not None and cb is not None:
-            side = self.world["side"] = cb.side(w["lay"])      # читается до того, как кадр войдёт в прожитое
-            if moved > 0.0:
-                fld = self.field()
-                # учитель не ошибается — ошибку тело воображает: вид, повёрнутый влево и вправо самим полем
-                cb.live_view([(float(q), fld._turned(w["lay"], -float(q)), fld._turned(w["lay"], float(q)))
-                              for q in fld.turns()])
-                if side is not None:
-                    cb.feel_side(side)
+            law = rt._video_stream._depth_law if rt._video_stream is not None else None
+            # память знакомости живёт, пока тело ВЕЗУТ (закон источника говорит, чьи руки на руле) и едут без боли
+            self.world["novel"] = cb.novelty(w["lay"], write=bool(law and "driven" in law and law["driven"] and moved > 0.0))
         if body is not None:
             adv = w["advance"]
             if body.v == body.v and (float(w["surprise"]) >= 1.0 or rt._crashed_now):
