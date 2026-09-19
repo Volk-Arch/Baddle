@@ -44,12 +44,13 @@ _OCTAVES = 6
 class Sight:
     """Что глаз отдаёт за один взгляд; производные чтения считаются по разу и держатся."""
 
-    __slots__ = ("z", "hue", "beat", "seen", "ecc", "alpha", "sigma_px", "gaze", "verge",
+    __slots__ = ("z", "hue", "lum", "beat", "seen", "ecc", "alpha", "sigma_px", "gaze", "verge",
                  "focal_px", "edge", "_disp")
 
-    def __init__(self, z, hue, beat, seen, ecc, sigma_px, gaze, verge, focal_px=0.0, edge=None, alpha=None):
+    def __init__(self, z, hue, beat, seen, ecc, sigma_px, gaze, verge, focal_px=0.0, edge=None, alpha=None, lum=None):
         self.z = z                  # (RINGS, SPOKES, ORIENTS) complex — моды сетчатки
         self.hue = hue              # (RINGS, SPOKES) complex — оппонентный цвет тех же клеток (или None)
+        self.lum = lum              # (RINGS, SPOKES) — яркость клетки контрастом Вебера к населению; `nan` — не читана
         self.beat = beat            # то же или None — биение двух глаз (арг = диспаритет)
         self.seen = seen            # (RINGS, SPOKES) bool — клетка попала в кадр источника
         self.ecc = ecc              # (RINGS,) рад — эксцентриситет кольца
@@ -97,6 +98,18 @@ class Sight:
         if self.hue is None:
             return np.zeros(2 * self.z.shape[0] * self.z.shape[1], dtype=float)
         return np.concatenate([self.hue.real.ravel(), self.hue.imag.ravel()]).astype(float)
+
+    @property
+    def surface(self) -> "np.ndarray | None":
+        """(RINGS, SPOKES, 3) — ПОВЕРХНОСТЬ клетки: яркость ⊕ оппонентный цвет (Re, Im). Мода клетки среднего не несёт
+        (у габора оно снято), а курс улицы живёт как раз в нём: на незнакомой улице он читается из поверхностей уже при
+        550 клетках, из краёв — только мелкими клетками. `nan` — клетка поверхности не читала (её видел лишь правый глаз
+        или не видел никто); None — взгляд поверхностей не читал вовсе (посадка)."""
+        if self.lum is None:
+            return None
+        h = self.hue if self.hue is not None else np.zeros(self.lum.shape, dtype=np.complex64)
+        ok = np.isfinite(self.lum)
+        return np.stack([self.lum, np.where(ok, h.real, np.nan), np.where(ok, h.imag, np.nan)], axis=2).astype(np.float32)
 
     @property
     def disparity(self) -> np.ndarray:
@@ -360,16 +373,21 @@ class Eye:
             z[r, j] = resp
         return z, inside
 
-    def _gather_dc(self, octs, cx, cy, sigma, oct_i, base: int = 1):
-        """Цвет клетки — среднее её гауссианой по той же сетке. `base` — октава, с которой начинается пирамида цвета
-        (она строится с половины)."""
+    def _gather_mean(self, octs, cx, cy, sigma, oct_i, base: int):
+        """Среднее клетки её гауссианой по той же сетке → (средние, видит ли клетка кадр). `base` — октава, с которой
+        начинается пирамида источника (цвет строится с половины, яркость — с полного кадра)."""
         o, sc, _px, _py, ipx, ipy, inside = _cell_px(octs, cx, cy, oct_i, base)
-        out = np.zeros(cx.shape, dtype=np.complex64)
+        out = np.zeros(cx.shape, dtype=np.result_type(octs[0].dtype, np.float32))
         for r in np.flatnonzero(inside.any(axis=1)):
             j = slice(None) if inside[r].all() else np.flatnonzero(inside[r])
             ker, rad = _gauss(max(_SIGMA_MIN, float(sigma[r]) / sc[r]))
             out[r, j] = _patches(octs[o[r]], ipx[r, j], ipy[r, j], rad) @ ker
-        n = float(np.sqrt(np.mean(np.abs(out) ** 2)))    # безразмерно своим населением, как и форма
+        return out, inside
+
+    def _gather_dc(self, octs, cx, cy, sigma, oct_i, base: int = 1):
+        """Цвет клетки — её среднее по пирамиде оппонентности, безразмерное своим населением, как и форма."""
+        out = self._gather_mean(octs, cx, cy, sigma, oct_i, base)[0]
+        n = float(np.sqrt(np.mean(np.abs(out) ** 2)))
         return (out / n).astype(np.complex64) if n > 1e-9 else out
 
     @staticmethod
@@ -405,6 +423,7 @@ class Eye:
         cx, cy, sigma, oct_i, ecc, indep, foc, edge = self._grid(fr.shape, fov_deg, gaze)
         zl, seen = self._gather(fr.grey, cx, cy, sigma, oct_i)
         mono = None
+        lm = self._gather_mean(fr.grey, cx, cy, sigma, oct_i, 0)[0] if colour else None   # яркость — тем же левым глазом
         # вес независимости — на клетку: у одного кольца часть спиц читает острая камера, часть — широкая
         ind = np.broadcast_to(indep[:, None], seen.shape)
         # клетку вне острого кадра читает широкий — та же сетка, свой источник и масштаб (`indep` сам решает,
@@ -416,11 +435,18 @@ class Eye:
             if take.any():
                 zl = np.where(take[:, :, None], zw, zl)
                 ind = np.where(take, wind[:, None], ind)     # клетка, взятая широкой, — с её весом, а не всё кольцо
+                if lm is not None:
+                    lm = np.where(take, self._gather_mean(fr.wide, wx, wy, wsg, woi, 0)[0], lm)
                 seen = seen | take
                 mono = take                      # эти клетки видит только широкая камера
         zl = self._decorrelate(zl) * ind[:, :, None]
         z = zl
         hue = None if (fr.opp is None or not colour) else self._gather_dc(fr.opp, cx, cy, sigma, oct_i)   # посадка цвета не читает
+        lum = None
+        if lm is not None:
+            # контраст Вебера к населению видящих клеток: общая яркость кадра (экспозиция, время суток) выпадает
+            mean = float(lm[seen].mean()) if seen.any() else 0.0
+            lum = np.where(seen, (lm - mean) / mean if mean > 1e-9 else 0.0, np.nan).astype(np.float32)
         beat = None
         if fr.right is not None:
             # правый глаз смотрит в ту же точку мира: его сетка повёрнута на угол сведения, поэтому ноль биения
@@ -440,7 +466,7 @@ class Eye:
             seen = seen | seen_r          # клетку, которую видит только правый, тоже держим
             # цвет — одним глазом: в сведённой точке оба видят один цвет
         return Sight(z, hue, beat, seen, ecc, sigma, (float(gaze[0]), float(gaze[1])), float(verge),
-                     foc, edge, alpha=self._alpha)
+                     foc, edge, alpha=self._alpha, lum=lum)
 
     def fixate(self, frames, gaze=(0.0, 0.0), fov_deg: float = SHARP_CAM[1], prior=None) -> Sight:
         """Фиксация — один акт: глаз поворачивается и сводится разом.

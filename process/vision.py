@@ -24,7 +24,7 @@ class Vision:
         self.frame = None                # разложение кадра, которым поле шагнуло последним (`world_step` раз на кадр)
         self.when = 0.0                  # часы этого кадра, с мира: время источника, иначе часы тела; без обоих часов нет
         self._when_prev = None           # часы прошлого шага — их разность есть время шага для стоячего поля
-        self.world = None                # прожитое последнего шага мира: shift · surprise · explained · act_residual · advance · free
+        self.world = None                # прожитое последнего шага мира: shift · surprise · explained · act_residual · advance · free · pull · road
         self.event = False               # событие мира на последнем шаге — неожиданность из ряда вон над своей историей
         self.memorable = False           # памятен ли кадр: событие мира ⊕ заряд разбора (`_appraise_frame`)
         self._appraised = None           # кадр, разобранный аппрайзалом (раз на кадр)
@@ -102,7 +102,8 @@ class Vision:
                       "act_residual": w["act_residual"], "advance": w["advance"],
                       "free": (free * bl if body is not None and free == free else float("nan")),
                       # руки — кривизной в 1/м: разносы переводит тело, как дальность и ход
-                      "pull": ((float(w["pull"][0]) / bl, float(w["pull"][1]) / bl) if bl > 0.0 else (0.0, 0.0))}
+                      "pull": ((float(w["pull"][0]) / bl, float(w["pull"][1]) / bl) if bl > 0.0 else (0.0, 0.0)),
+                      "road": None}
         if body is not None:
             adv = w["advance"]
             if body.v == body.v and (float(w["surprise"]) >= 1.0 or rt._crashed_now):
@@ -114,6 +115,15 @@ class Vision:
                 # где отолиты отвергали глаз: живьём 38…56% шагов, на записи держала 3…6 м/с на 1.10 уровня (③)
                 body.v = float(adv) * float(body.baseline) / took[2]
             body.advance(took[0], took[2])
+            # дорога как вид: раскладка поверхностей поля там, где взгляд их читал; кадр езды без боли входит в прожитое
+            #   весом пройденного пути, и тем же кадром читается курс — насколько голова повёрнута от оси улицы
+            surf = pre.surface
+            if rt.road is not None and surf is not None:
+                fld = self.field()
+                lay = np.where(np.isfinite(surf), fld.S, np.nan)
+                self.world["road"] = rt.road.heading(fld, lay)
+                if body.v == body.v:
+                    rt.road.live(fld, lay, float(body.v) * took[2], self.when, rt._crashed_now)
         # событие кадра — неожиданность шага мира «из ряда вон» над нормой своего потока (`Lived`, бар не ниже 0.1);
         # смотреть ≠ запоминать
         from core.primitives import Lived

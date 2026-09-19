@@ -1,7 +1,8 @@
 """Внутренний глаз: стоячее поле мод в системе головы — память о мире, которой у глаза нет (`Sight` считается
 заново каждый кадр). Раз на кадр прямым взглядом ход мира (поворот ⊕ радиальный ход клетки) читается из биения
 во времени остатком против предсказания; перенесённое им поле есть предсказание; толкает остаток, а не вход
-(где предсказание право, клетка не шевелится); наверх идёт необъяснённое. Фиксация поле только читает (`read`)
+(где предсказание право, клетка не шевелится); наверх идёт необъяснённое. Рядом с модами поле держит ПОВЕРХНОСТЬ клетки
+(яркость ⊕ цвет, `S`): она едет тем же сбором без несущей и толкается той же долей необъяснённого. Фиксация поле только читает (`read`)
 и метит своё направление осмотренным (`inspect`) — метка едет с миром и тает там, где мир снова удивил.
 Имени поле не знает. Законы — `docs/eye.md` §5.
 """
@@ -29,13 +30,14 @@ class InnerEye:
     """Стоячее поле мод в системе головы. Клетки те же, что у сетчатки при прямом взгляде, — второй разметки
     нет; фиксация читает поле своей сеткой через ту же карту сбора."""
 
-    __slots__ = ("eye", "V", "n", "_ecc", "_alpha", "_width", "_theta", "_map", "_sig",
+    __slots__ = ("eye", "V", "S", "n", "_ecc", "_alpha", "_width", "_theta", "_map", "_sig",
                  "_fovea", "acts", "_mu0", "_E0", "_g0", "_rot", "_d0", "_area", "_P0", "_f32", "_k32")
 
     def __init__(self, eye=None):
         self.eye = eye if eye is not None else default_eye()
         r, sp = self.eye.rings, self.eye.spokes
         self.V = np.zeros((r, sp, ORIENTS), dtype=np.complex64)   # что поле держит = предсказание
+        self.S = np.zeros((r, sp, 3), dtype=np.float32)           # поверхность клетки: яркость ⊕ цвет (Re, Im) — `Sight.surface`
         self.n = 0                                                # прожито кадров
         self._ecc = np.asarray(self.eye.ecc_of(), dtype=float)
         self._alpha = np.asarray(self.eye._alpha, dtype=float)
@@ -162,6 +164,15 @@ class InnerEye:
             return np.zeros_like(self.V if rows is None else self.V[rows[0]:rows[1]])   # пустому полю переносить нечего
         ring, spoke, rw = self._shift_map(d, delta, rows)
         return (F[ring, spoke] * rw).sum(axis=-2)
+
+    def _carry(self, d, delta) -> tuple:
+        """Поле, перенесённое ходом мира, — одним сбором → (предсказание мод, предсказание поверхностей). Поверхность
+        несущей не имеет и едет модулем того же веса; где опоры мало (сосед иного масштаба, край поля), предсказание
+        оседает к нулю — к средней яркости населения, как мода там теряет громкость."""
+        if self.n == 0 or self._sig is None:
+            return np.zeros_like(self.V), np.zeros_like(self.S)
+        ring, spoke, rw = self._shift_map(d, delta)
+        return (self.V[ring, spoke] * rw).sum(axis=-2), (self.S[ring, spoke] * np.abs(rw[..., :1])).sum(axis=-2)
 
     # ── ход мира, прочитанный из самого поля ────────────────────────────────────────────
     def flow(self, z, against=None, rows=None) -> tuple:
@@ -388,10 +399,15 @@ class InnerEye:
         free, pull_l, pull_r = self.free_ahead(sight, lane, bend)
         act_res = (float(np.hypot(rot[0] + float(turn[0]), rot[1] + float(turn[1])))
                    if turn is not None and self.n else None)
-        P = self._transport(self.V, rot, delta)
+        P, Ps = self._carry(rot, delta)
         r = self._residual(sight, P)
         self._P0 = P
         self.V = r["A"]
+        s = sight.surface
+        if s is not None:                                           # поверхность толкается той же долей необъяснённого
+            read = np.isfinite(s[:, :, :1])
+            Ps = np.where(read, Ps + r["mu"][:, :, None] * (np.where(read, s, 0.0) - Ps), Ps).astype(np.float32)
+        self.S = Ps
         self.n += 1
         self._rot, self._d0 = rot, delta
         # метки осмотра едут с содержимым своим местным ходом, тают там, где мир снова удивил, и тают временем —

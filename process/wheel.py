@@ -1,8 +1,10 @@
 """Тело за рулём, один орган: чем кадр прожит телом (удар · нагрузка · набегание) ⊕ команда — руки и ноги.
 
-Вождение — по зрению ⊕ неудобности от отолитов; метров положения у руля нет. РУКИ: куда идёт дорога, говорит память
-руля при виде (`PlaceFloor.route_kappa`: что тело чувствовало на следующих видах прошлого прохода), поверх — отворот от
-стоящего в полосе тела (`InnerEye.free_ahead` → `Vision.world["pull"]`); слагаемые — кривизнами, зажим один. НОГИ —
+Вождение — по зрению ⊕ неудобности от отолитов; метров положения у руля нет. РУКИ: дорогу ведёт вид — курс против оси
+улицы, прочитанный из поверхностей поля, гасится (`RoadView.heading` → `Vision.world["road"]`); ветку на развилке
+говорит память руля при виде (`PlaceFloor.route_kappa`: что тело чувствовало на следующих видах прошлого прохода);
+поверх — отворот от стоящего в полосе тела (`InnerEye.free_ahead` → `Vision.world["pull"]`); слагаемые — кривизнами,
+зажим один. НОГИ —
 пара антагонистов вокруг прожитых пределов: набегание ниже предела — газ, сверх него — тормоз; то же боковой бросок
 намеренной дуги, а продольный толчок отпускает газ. Держит своё: намерение руля (по нему гнётся полоса глаза) и последнюю продольную
 нагрузку.
@@ -69,6 +71,21 @@ class Wheel:
         iw = self.rt.vision.world
         return 0.0 if iw is None else float(iw["pull"][1]) - float(iw["pull"][0])
 
+    def _road(self) -> float:
+        """Дорога как вид → кривизна, 1/м, вправо — плюс: голова повёрнута вправо от оси улицы на δ̂ — руки гасят его
+        дугой, что доворачивает тело на −δ̂ за путь, которым тело живёт: пройденный за прожитое время до касания
+        (`v / loom_limit`), но не короче взгляда рук в память (`_ROUTE_VIEWS` высот глаза) — на ползке дуга не рвёт руль.
+        Дорога не прожита или глаз не читал — 0."""
+        iw, vs, cb = self.rt.vision.world, self.rt._video_stream, self.rt._cerebellum
+        d = None if iw is None else iw["road"]
+        if d is None or vs is None or vs._depth_law is None:
+            return 0.0
+        from process.place_floor import _ROUTE_VIEWS
+        lim = cb.loom_limit() if cb is not None else None
+        v = max(0.0, float(vs.body.v)) if vs.body.v == vs.body.v else 0.0
+        reach = max(v / lim if lim is not None and lim > 0.0 else 0.0, _ROUTE_VIEWS * float(vs._depth_law["eye_h"]))
+        return -float(d) / reach
+
     def _feet(self, kappa: float) -> "tuple[float, float, float]":
         """Две ноги → педаль −1…1 (газ плюс, тормоз минус), ⊕ газ и тормоз порознь — прибору судьи. Один закон на каждое
         чувство — держать его у ПРОЖИТОГО предела: ниже предела нога жмёт газ, сверх предела тормозит. Набегание по
@@ -107,23 +124,25 @@ class Wheel:
     def _motor_emit(self, trace) -> None:
         """Команда в след (`trace["motor"]`): руль — кривизна памяти маршрута (`route_kappa`; её нет — прямо) ⊕ руки,
         зажим один, через усиление мозжечка (κ/g; пока не прожито — геометрическая единица тела: полный руль — радиус
-        в высоту глаза); педаль — ноги (`_feet`). `why`: «route» — дорогу ведёт память, «free» — памяти нет, ведут одни
-        руки, «blind» — глаз не читал, «no_body» — тела нет."""
+        в высоту глаза); педаль — ноги (`_feet`). `why`: «route» — ветку говорит память, «road» — памяти нет, ведёт вид
+        дороги, «free» — нет ни памяти, ни прожитой дороги, «blind» — глаз не читал, «no_body» — тела нет."""
         import numpy as _np
         vs = self.rt._video_stream
         if vs is None or vs._depth_law is None or self.rt._cerebellum is None:
             self._motor_steer = self._motor_throttle = 0.0
-            trace["motor"] = {"steer": 0.0, "throttle": 0.0, "route": False, "why": "no_body", "geo": None, "avoid": 0.0}
+            trace["motor"] = {"steer": 0.0, "throttle": 0.0, "route": False, "why": "no_body", "geo": None, "avoid": 0.0,
+                              "road": 0.0}
             return
         eye_h = float(vs._depth_law["eye_h"])
-        k_route = self.rt.place.route_kappa()
-        self.kappa_src = 0.0 if k_route is None else float(k_route)
+        k_route, road = self.rt.place.route_kappa(), self._road()
+        self.kappa_src = (0.0 if k_route is None else float(k_route)) + road     # намерение: ветка памяти ⊕ ход дороги
         avoid = self._hands()
         kappa = self.kappa_src + avoid
         self._motor_steer = float(_np.clip(self.rt._cerebellum.steer_for(kappa, kappa * eye_h), -1.0, 1.0))
         self._motor_throttle, gas, brake = self._feet(kappa)
-        why = "blind" if self.looming() is None else ("route" if k_route is not None else "free")
+        why = ("blind" if self.looming() is None else "route" if k_route is not None
+               else "road" if self.rt.vision.world["road"] is not None else "free")
         trace["motor"] = {"steer": round(self._motor_steer, 3), "throttle": round(self._motor_throttle, 3),
                           "route": k_route is not None, "why": why,
                           "geo": (round(self.kappa_src, 4), round(avoid, 4), round(gas, 2), round(brake, 2)),
-                          "avoid": round(avoid, 4)}
+                          "avoid": round(avoid, 4), "road": round(road, 4)}
