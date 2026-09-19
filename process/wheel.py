@@ -1,7 +1,8 @@
 """Тело за рулём, один орган: чем кадр прожит телом (удар · нагрузка · набегание) ⊕ команда — руки и ноги.
 
-Вождение — по зрению ⊕ неудобности от отолитов; метров положения у руля нет. РУКИ: дорогу ведёт вид — курс против оси
-улицы, прочитанный из поверхностей поля, гасится (`RoadView.heading` → `Vision.world["road"]`); ветку на развилке
+Вождение — по зрению ⊕ неудобности от отолитов; метров положения у руля нет. РУКИ: дорогу ведёт вид — крен головы от оси
+улицы, который поле читает против своего прожитого вида (`InnerEye.lean` → `Vision.world["lean"]`), гасится сверх
+прожитого предела; ветку на развилке
 говорит память руля при виде (`PlaceFloor.route_kappa`: что тело чувствовало на следующих видах прошлого прохода);
 поверх — отворот от стоящего в полосе тела (`InnerEye.free_ahead` → `Vision.world["pull"]`); слагаемые — кривизнами,
 зажим один. НОГИ —
@@ -10,6 +11,8 @@
 нагрузку.
 """
 from __future__ import annotations
+
+import math
 
 #: газ заднего хода — вполсилы: назад глаз не смотрит, и тело пятится осторожно
 _BACK_GAS = 0.5
@@ -24,10 +27,8 @@ class Wheel:
         self._motor_throttle: float = 0.0  # где нога держит педаль (газ плюс, тормоз минус)
         self.kappa_src: float = 0.0        # кривизна, которой руль намерен идти (без рук), 1/м — полоса глаза гнётся по ней
         self._g_lon: float = 0.0           # последняя прожитая продольная нагрузка, м/с² — неудобство, что правит газ
-        self._pressing: float = 0.0        # сколько газа вложено (∫газ·dt) без ответа отолитов — «жму, а тело не отвечает»
-        self._unanswered: float = 0.0      # …всего с тех пор, как тело последний раз ехало своим ходом: столько же — назад
-        self._under: bool = False          # едет ли тело своим ходом (`Cerebellum.under_way`)
-        self._backing: float = 0.0         # сколько газа ещё вложить назад
+        self._owed: float = 0.0            # ход, который газ должен был дать и не дал, м/с — «жму, а тело не отвечает»
+        self._backing: float = 0.0         # сколько этого долга ещё отдать, пятясь, м/с
 
     def looming(self) -> "float | None":
         """Набегание по ходу, 1/с — обратное время до касания стоящего в полосе тела: скорость глаза / свободная дальность
@@ -72,37 +73,28 @@ class Wheel:
                                   float(depth_law["yaw_rate"]), bool(crashed))
 
     def _live_start(self, cb, law, dt: float, crashed: bool) -> None:
-        """«Жму, а тело не отвечает» — чувство ног против прожитого: пока газ нажат, хода меньше своего (`under_way`) и
-        отолиты не толкают хоть вполовину прожитого ответа газу (`answers`), копится вложенный без ответа газ (∫газ·dt);
-        тело поехало — он входит в прожитое (`feel_start`: пока тело везут, это трогания учителя); вложено больше
-        прожитого «из ряда вон» (`start_patience`) — путь вперёд закрыт: тело пятится, рулём наоборот, пока не вложит
-        назад столько, сколько вложило без ответа с тех пор, как последний раз ехало своим ходом (упёрлось снова — пятится
-        дальше), и пробует снова. Пятится ТЕЛО: у хоста своего рефлекса нет."""
+        """«Жму, а тело не отвечает» — ожидание своего акта против прожитого: на ходу ниже своего (`own_pace`) газ
+        должен толкать тело, как толкал всегда (`Cerebellum.owed`); чего отолиты не дочувствовали, копится ходом,
+        который газ должен был дать и не дал. Долг больше обычного хода тела — путь вперёд закрыт: тело ПЯТИТСЯ (газ
+        вполсилы, руль наоборот), пока не отдаст долг, и пробует снова; поехало своим ходом — долга нет. Пятится тело:
+        у хоста своего рефлекса нет."""
         vs = self.rt._video_stream
         v = float(vs.body.v) if vs is not None and vs.body.v == vs.body.v else float("nan")
         gas = max(0.0, float(law["throttle"])) if "throttle" in law else 0.0
-        g_lon = float(law["g_lon"])
         if self._backing > 0.0:
-            self._backing = max(0.0, self._backing - gas * dt)
+            self._backing = max(0.0, self._backing - cb.repaid(gas) * dt)
             return
-        if gas > 0.0:
-            cb.feel_pace(v, crashed)
-        way = cb.under_way()
-        if way is None or not gas > 0.0:
+        cb.feel_pace(v, gas, float(law["g_lon"]), crashed)
+        own, usual = cb.own_pace(), cb.pace_typical()
+        if own is None or (v == v and v >= own):
+            self._owed = 0.0
             return
-        if v == v and v >= way:                              # едет своим ходом: трогание прожито, счёт безответного снят
-            if not self._under:
-                cb.feel_start(self._pressing)
-            self._under, self._pressing, self._unanswered = True, 0.0, 0.0
+        owed = cb.owed(gas, float(law["g_lon"]))
+        if owed is None:
             return
-        self._under = False
-        if cb.answers(gas, g_lon):
-            cb.feel_push(gas, g_lon, crashed)                # ответ тела газу живёт из ответов: упор его не учит
-            return
-        self._pressing += gas * dt
-        self._unanswered += gas * dt
-        if self._pressing > cb.start_patience():
-            self._backing, self._pressing = self._unanswered, 0.0
+        self._owed += owed * dt
+        if self._owed > usual:
+            self._backing, self._owed = self._owed, 0.0
 
     def _hands(self) -> float:
         """Две руки → кривизна отворота, 1/м, вправо — плюс: стоящее справа в полосе тела тянет левую руку, стоящее
@@ -113,23 +105,24 @@ class Wheel:
         iw = self.rt.vision.world
         return 0.0 if iw is None else float(iw["pull"][1]) - float(iw["pull"][0])
 
-    def _road(self, k_route: "float | None") -> float:
-        """Дорога как вид → кривизна, 1/м, вправо — плюс: голова повёрнута вправо от оси улицы на δ (сверх прожитого
-        шума чувства, `RoadView.excess`) — руки гасят его дугой, что доворачивает тело на −δ за свой взгляд вперёд: те же
-        три высоты глаза пути, которыми руки читают память (`_ROUTE_VIEWS`). Дорога не прожита, глаз не читал или у
-        ландшафта нет горба — 0. И 0, когда память просит ВЕТКУ: доворот, намеренный на этом взгляде вперёд (`κ·L`),
-        больше шума самого чувства — уход от оси улицы есть намерение, и чувство с ним не спорит (принцип реафференции:
-        ожидаемое от своего акта из ошибки вычитается; сумма `κ_памяти − δ/L` гасила бы поворот на перекрёстке, едва тело
-        довернёт `κ·L`). ⊗ Путь `v / loom_limit`: живьём 26…100 м — чувство до рук не доходило вовсе."""
-        iw, vs = self.rt.vision.world, self.rt._video_stream
-        d = None if iw is None else iw["road"]
-        if d is None or vs is None or vs._depth_law is None:
+    def _lean(self, k_route: "float | None") -> float:
+        """Вид дороги → кривизна, 1/м, вправо — плюс: голова накренена вправо от оси улицы на δ — руки гасят то, что
+        сверх прожитого предела крена (`Cerebellum.lean_limit`: на пути хорошего водителя чувство шумит на градусы, и
+        это норма), дугой, что доворачивает тело на −δ за свой взгляд вперёд — те же три высоты глаза пути, которыми
+        руки читают память (`_ROUTE_VIEWS`). Вид не прожит или у ландшафта нет горба — 0. И 0, когда память просит
+        ВЕТКУ: доворот, намеренный на этом взгляде вперёд (`κ·L`), больше обычного крена — уход от оси улицы есть
+        намерение, и чувство с ним не спорит (реафференция: сумма `κ_памяти − δ/L` гасила бы поворот на перекрёстке,
+        едва тело довернёт `κ·L`)."""
+        iw, vs, cb = self.rt.vision.world, self.rt._video_stream, self.rt._cerebellum
+        d = None if iw is None else iw["lean"]
+        lim = None if cb is None else cb.lean_limit()
+        if d is None or lim is None or vs is None or vs._depth_law is None:
             return 0.0
         from process.place_floor import _ROUTE_VIEWS
         reach = _ROUTE_VIEWS * float(vs._depth_law["eye_h"])
-        if k_route is not None and abs(float(k_route)) * reach > self.rt.road._norm.width():
+        if k_route is not None and abs(float(k_route)) * reach > lim:
             return 0.0
-        return -float(d) / reach
+        return -math.copysign(max(0.0, abs(float(d)) - lim), float(d)) / reach
 
     def _feet(self, kappa: float) -> "tuple[float, float, float]":
         """Две ноги → педаль −1…1 (газ плюс, тормоз минус), ⊕ газ и тормоз порознь — прибору судьи. Один закон на каждое
@@ -179,7 +172,7 @@ class Wheel:
             return
         eye_h = float(vs._depth_law["eye_h"])
         k_route = self.rt.place.route_kappa()
-        road = self._road(k_route)
+        road = self._lean(k_route)
         self.kappa_src = (0.0 if k_route is None else float(k_route)) + road     # намерение: ветка памяти ⊕ ход дороги
         avoid = self._hands()
         kappa = self.kappa_src + avoid
@@ -189,7 +182,7 @@ class Wheel:
         if back:                                   # тело пятится: газ назад, руль наоборот — перёд уходит от того, во что упёрся
             self._motor_steer, self._motor_throttle = -self._motor_steer, _BACK_GAS
         why = ("blind" if self.looming() is None else "route" if k_route is not None
-               else "road" if self.rt.vision.world["road"] is not None else "free")
+               else "road" if self.rt.vision.world["lean"] is not None else "free")
         trace["motor"] = {"steer": round(self._motor_steer, 3), "throttle": round(self._motor_throttle, 3),
                           "route": k_route is not None, "why": why,
                           "geo": (round(self.kappa_src, 4), round(avoid, 4), round(gas, 2), round(brake, 2)),

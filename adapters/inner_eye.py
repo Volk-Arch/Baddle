@@ -2,7 +2,10 @@
 заново каждый кадр). Раз на кадр прямым взглядом ход мира (поворот ⊕ радиальный ход клетки) читается из биения
 во времени остатком против предсказания; перенесённое им поле есть предсказание; толкает остаток, а не вход
 (где предсказание право, клетка не шевелится); наверх идёт необъяснённое. Рядом с модами поле держит ПОВЕРХНОСТЬ клетки
-(яркость ⊕ цвет, `S`): она едет тем же сбором без несущей и толкается той же долей необъяснённого. Фиксация поле только читает (`read`)
+(яркость ⊕ цвет, `S`): она едет тем же сбором без несущей и толкается той же долей необъяснённого. У поля ДВА масштаба
+времени: быстрое предсказание — вид мига назад, перенесённый ходом мира, и медленный ПРИОР — прожитый вид езды без боли
+(`prior`). Всякое чтение поля есть ландшафт по своей степени свободы тела против предсказания, осевший к вершине: поворот
+мира и ход тела — против быстрого, КРЕН головы от оси улицы (`lean`) — против медленного. Фиксация поле только читает (`read`)
 и метит своё направление осмотренным (`inspect`) — метка едет с миром и тает там, где мир снова удивил.
 Имени поле не знает. Законы — `docs/eye.md` §5.
 """
@@ -24,13 +27,17 @@ _LAND_TOL = 1e-3
 #: за ~3 с (Posner & Cohen 1984; Klein 2000, обзор; Samuel & Kat 2003, ход во времени) — метка, тающая лишь остатком
 #: мира, на ровной дороге не таяла вовсе, и глазу было некуда вернуться, пока файл вещи жив (роадмап 47)
 IOR_TAU_S = 1.0
+#: прожитый вид забывается за те же три минуты мира, что и прожитое тела (мозжечок)
+PRIOR_TAU_S = 180.0
+#: сколько кадров езды надо прожить, прежде чем у поля есть прожитый вид (та же мера, что у тела)
+PRIOR_MIN = 30
 
 
 class InnerEye:
     """Стоячее поле мод в системе головы. Клетки те же, что у сетчатки при прямом взгляде, — второй разметки
     нет; фиксация читает поле своей сеткой через ту же карту сбора."""
 
-    __slots__ = ("eye", "V", "S", "n", "_ecc", "_alpha", "_width", "_theta", "_map", "_sig",
+    __slots__ = ("eye", "V", "S", "prior", "_turns", "n", "_ecc", "_alpha", "_width", "_theta", "_map", "_sig",
                  "_fovea", "acts", "_mu0", "_E0", "_g0", "_rot", "_d0", "_area", "_P0", "_f32", "_k32")
 
     def __init__(self, eye=None):
@@ -38,6 +45,10 @@ class InnerEye:
         r, sp = self.eye.rings, self.eye.spokes
         self.V = np.zeros((r, sp, ORIENTS), dtype=np.complex64)   # что поле держит = предсказание
         self.S = np.zeros((r, sp, 3), dtype=np.float32)           # поверхность клетки: яркость ⊕ цвет (Re, Im) — `Sight.surface`
+        # медленный приор — прожитый вид: бегущие суммы по клеткам с забыванием за `PRIOR_TAU_S` (вес · вид · вес нечётной
+        #   части · она · её квадрат) ⊕ сколько кадров прожито; живёт в связке (`prior_to_dict`)
+        self.prior = {"n": 0, "w": None, "m": None, "ow": None, "o1": None, "o2": None}
+        self._turns: dict = {}                                    # карты сбора поворотов головы и зеркала — на геометрию
         self.n = 0                                                # прожито кадров
         self._ecc = np.asarray(self.eye.ecc_of(), dtype=float)
         self._alpha = np.asarray(self.eye._alpha, dtype=float)
@@ -71,6 +82,7 @@ class InnerEye:
             self._sig = sig
             self._k32 = self._k().astype(np.float32)
             self._map = {}                                        # карта переноса несёт несущую — пересчёт
+            self._turns = {}
 
     def _k(self) -> np.ndarray:
         """(RINGS,) — несущая кольца, рад⁻¹: `π/σ`, как у ядра клетки (не `π / ширина кольца`: несущая у клетки
@@ -173,6 +185,89 @@ class InnerEye:
             return np.zeros_like(self.V), np.zeros_like(self.S)
         ring, spoke, rw = self._shift_map(d, delta)
         return (self.V[ring, spoke] * rw).sum(axis=-2), (self.S[ring, spoke] * np.abs(rw[..., :1])).sum(axis=-2)
+
+    # ── медленный приор: прожитый вид и крен головы против него ─────────────────────────
+    def _turned(self, s, d: "float | None", keep: bool = True) -> np.ndarray:
+        """Раскладка поверхностей после поворота головы на `d` вправо (содержимое едет влево); `d = None` — зеркало
+        лево-право (спиц нечётное число, перестановкой клеток оно не берётся). Тем же сбором четырёх соседей, без
+        несущей; нечитанный сосед (`nan`) не голосует, без опоры клетка — `nan`."""
+        key = None if d is None else round(float(d), 6)
+        m = self._turns.get(key)
+        if m is None:
+            ex, al = self._ecc[:, None], self._alpha[None, :]
+            sx = -ex * np.cos(al) if d is None else ex * np.cos(al) + float(d)
+            ring, spoke, rw = self._gather_at(sx, ex * np.sin(al), self._width[:, None])
+            m = (ring, spoke, np.abs(rw[..., :1]))
+            if keep:
+                self._turns[key] = m
+        ring, spoke, w = m
+        nb = s[ring, spoke]
+        ok = np.isfinite(nb)
+        sup = (w * ok).sum(axis=2)
+        return np.where(sup > 1e-6, (w * np.where(ok, nb, 0.0)).sum(axis=2) / np.maximum(sup, 1e-6), np.nan)
+
+    def _odd(self, s) -> np.ndarray:
+        """Лево минус право — что чувствуют две руки порознь: у зеркальной в среднем улицы это и есть крен головы."""
+        return 0.5 * (s - self._turned(s, None))
+
+    def live(self, s, weight: float, dt: float) -> None:
+        """Кадр прожит: раскладка `s` (`nan` — клетка не читана) входит в медленный приор весом `weight` — пройденным
+        без боли путём (стоянка и удар вида не учат: вес у зовущего ноль)."""
+        if not weight > 0.0 or self._sig is None:
+            return
+        p = self.prior
+        if p["w"] is None:
+            for k in ("w", "m", "ow", "o1", "o2"):
+                p[k] = np.zeros(s.shape, dtype=np.float64)
+        keep = float(np.exp(-max(0.0, float(dt)) / PRIOR_TAU_S))
+        o = self._odd(s)
+        ok, oko = np.isfinite(s), np.isfinite(o)
+        p["w"] = p["w"] * keep + weight * ok
+        p["m"] = p["m"] * keep + weight * np.where(ok, s, 0.0)
+        p["ow"] = p["ow"] * keep + weight * oko
+        p["o1"] = p["o1"] * keep + weight * np.where(oko, o, 0.0)
+        p["o2"] = p["o2"] * keep + weight * np.where(oko, o * o, 0.0)
+        p["n"] += 1
+
+    def lean(self, s) -> "float | None":
+        """Крен головы от оси улицы, рад, вправо — плюс: поворот, при котором нечётная часть вида `s` совпадает с
+        нечётной частью прожитого вида, повёрнутого на тот же угол; клетка голосует точностью прожитого разброса своей
+        нечётной части, `1/(σ² ⊕ медиана σ² населения)` (делительная нормировка, как у глаза). Популяция поворотов густо
+        у нуля по охвату внешнего кольца ⊕ оседание вершины — как ход тела (`advance`). None — вид ещё не прожит или у
+        ландшафта нет горба (вершина на краю охвата: перекрёсток посреди поворота). Весов и учителя нет, рад — по
+        построению."""
+        p = self.prior
+        if p["n"] < PRIOR_MIN or self._sig is None:
+            return None
+        mean = np.where(p["w"] > 0.0, p["m"] / np.maximum(p["w"], 1e-12), np.nan)
+        e1 = p["o1"] / np.maximum(p["ow"], 1e-12)
+        var = p["o2"] / np.maximum(p["ow"], 1e-12) - e1 * e1
+        lived = (p["ow"] > 0.0) & np.isfinite(var)
+        prec = np.where(lived, 1.0 / np.maximum(var + (float(np.median(var[lived])) if lived.any() else 0.0), 1e-12), 0.0)
+        o = self._odd(s)
+
+        def land(cands, keep=False):
+            out = np.zeros(len(cands))
+            for j, d in enumerate(cands):
+                diff = o - self._odd(self._turned(mean, float(d), keep))
+                ok = np.isfinite(diff)
+                w = np.where(ok, prec, 0.0)
+                out[j] = -float((w * np.where(ok, diff, 0.0) ** 2).sum() / max(float(w.sum()), 1e-12))
+            return out
+
+        q = float(self._width[-1]) * np.linspace(0.0, 1.0, _LAND_N + 1) ** 2
+        grid = np.concatenate((-q[:0:-1], q))
+        d = float(settle_vertex(land, grid, land(grid, keep=True), _LAND_TOL))
+        return None if abs(d) >= float(q[-1]) - _LAND_TOL else d
+
+    def prior_to_dict(self) -> "dict | None":
+        p = self.prior
+        if p["w"] is None:
+            return None
+        return {"n": int(p["n"]), **{k: p[k].astype(np.float32).tolist() for k in ("w", "m", "ow", "o1", "o2")}}
+
+    def prior_from_dict(self, d: dict) -> None:
+        self.prior = {"n": int(d["n"]), **{k: np.asarray(d[k], dtype=np.float64) for k in ("w", "m", "ow", "o1", "o2")}}
 
     # ── ход мира, прочитанный из самого поля ────────────────────────────────────────────
     def flow(self, z, against=None, rows=None) -> tuple:
@@ -375,7 +470,8 @@ class InnerEye:
                                    / max(float((np.abs(z).sum(axis=2) * a).sum()), 1e-12))
                              if tot > 0.0 else 0.0)}
 
-    def step(self, sight, turn=None, reach=None, lane=None, dt: float = 0.0, bend: float = 0.0) -> dict:
+    def step(self, sight, turn=None, reach=None, lane=None, dt: float = 0.0, bend: float = 0.0,
+             live: float = 0.0) -> dict:
         """Шаг мира, раз на кадр прямым взглядом: прочесть ход мира остатком → перенести → сравнить → толкнуть
         остатком → отдать наверх необъяснённое. Метки осмотра едут с миром и тают, где мир снова удивил, и тают
         временем (`IOR_TAU_S`); прочитанный поворот — приор следующего чтения.
@@ -384,7 +480,9 @@ class InnerEye:
         ход прошлого кадра). `reach` — сколько тело может пройти за кадр, разносов глаз (охват `advance`). `lane` —
         высота глаза источника, разносов (полоса `free_ahead`), `bend` — кривизна намерения руля, 1/разнос (полоса
         гнётся по ней). `dt` — секунд мира с прошлого шага (0 — у источника
-        без часов метки временем не тают). → {`shift` — прочитанный поворот; `act_residual` —
+        без часов метки временем не тают). `live` — вес, которым этот кадр входит в прожитый вид (пройденный без боли
+        путь; 0 — кадр вида не учит). → {`lean` — крен головы от оси улицы против прожитого вида (None — не прожит или
+        горба нет); `shift` — прочитанный поворот; `act_residual` —
         сколько лестница дочитала сверх объявленного `turn` (None без него); `explained` — доля объяснённого;
         `surprise` — величина необъяснённого; `advance` — ход тела за кадр, разносов; `free` — свободная дальность
         впереди, разносов; `pull` — тяги левой и правой руки, 1/разнос (`free_ahead`)}."""
@@ -404,9 +502,13 @@ class InnerEye:
         self._P0 = P
         self.V = r["A"]
         s = sight.surface
+        lean = None
         if s is not None:                                           # поверхность толкается той же долей необъяснённого
-            read = np.isfinite(s[:, :, :1])
+            read = np.isfinite(s)
             Ps = np.where(read, Ps + r["mu"][:, :, None] * (np.where(read, s, 0.0) - Ps), Ps).astype(np.float32)
+            lay = np.where(read, Ps, np.nan)                        # раскладка там, где взгляд её читал
+            lean = self.lean(lay)                                   # крен читается до того, как кадр войдёт в прожитое
+            self.live(lay, float(live), float(dt))
         self.S = Ps
         self.n += 1
         self._rot, self._d0 = rot, delta
@@ -424,7 +526,7 @@ class InnerEye:
         self._E0 = r["E"]
         return {"shift": rot, "act_residual": act_res,
                 "explained": r["explained"], "surprise": r["surprise"], "advance": moved,
-                "free": free, "pull": (pull_l, pull_r)}
+                "free": free, "pull": (pull_l, pull_r), "lean": lean}
 
     # ── осмотренное: торможение возврата как память об акте ─────────────────────────────
     def inspect(self, gaze) -> None:

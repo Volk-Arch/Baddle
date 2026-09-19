@@ -21,7 +21,6 @@ class SensorsMixin:
     # (`_Eye`). Только None и False — изменяемое умолчание класса делили бы все экземпляры
     _video_stream = None             # живой поток кадров — рождается первым кадром (`_stream`)
     _cerebellum = None               # ожидаемое чувство своего акта против прожитого (`process.cerebellum`); рождается с потоком
-    road = None                      # дорога как вид: прожитая раскладка поверхностей ⊕ чувство курса (`process.road_view`); рождается с потоком
     _crashed_now = False             # удар на этом тонком тике
     _parvo_owns_scan = False         # живой мир: взгляд и шаг мира у парво-потока, тонкий тик — тело и руль (`FreeRun`)
     _core = None                     # замок общего ядра и гиппокампа — рождается с органами (`_birth_organs`)
@@ -56,9 +55,6 @@ class SensorsMixin:
             if self._cerebellum is None:                    # орган рождается вместе с телом — одно место рождения
                 from process.cerebellum import Cerebellum
                 self._cerebellum = Cerebellum()
-            if self.road is None:
-                from process.road_view import RoadView
-                self.road = RoadView()
         return vs
 
     def feed_video_frame(self, frame, frame_right=None, depth_law=None, crashed=False, crash_speed=0.0,

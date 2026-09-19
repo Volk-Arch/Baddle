@@ -1,23 +1,23 @@
-"""road_view_probe — ДОРОГА КАК ВИД (роадмап 54): читает ли орган `process.road_view.RoadView` курс улицы там, где тело
-не возили, — без учителя, без памяти места и без выученных весов.
+"""road_view_probe — ДОРОГА КАК ВИД (роадмап 54): читает ли стоячее поле крен головы от оси улицы (`InnerEye.lean`)
+там, где тело не возили, — без учителя, без памяти места и без выученных весов.
 
-Закон органа: дорога — то, по чему я проехал без боли. Прожитое — раскладка поверхностей по клеткам (яркость ⊕ цвет,
-`Sight.surface`): среднее вида ⊕ разброс его зеркально-нечётной части. Чувство курса — поворот головы, при котором
-нечётная часть нынешнего вида совпадает с нечётной частью прожитого среднего, повёрнутого на тот же угол сбором самого
-поля; клетка голосует точностью `1/σ²`. Проба кормит орган раскладками записи (весом пройденного пути, временем мира)
-и судит его только по местам, которых он не прожил:
+У поля два масштаба времени: быстрое предсказание и медленный приор — прожитый вид езды без боли (раскладка поверхностей
+по клеткам: среднее ⊕ разброс зеркально-нечётной части). Крен — поворот головы, при котором нечётная часть нынешнего вида
+совпадает с нечётной частью прожитого вида, повёрнутого на тот же угол сбором самого поля; клетка голосует точностью
+прожитого разброса. Проба даёт полю прожить раскладки записи (весом пройденного пути, временем мира) и судит чтение
+только по местам, которых поле не прожило:
   ⓐ ОШИБКА КУРСА — глаз повёрнут на известный δ ≤ 10° там, где учитель едет прямо (взгляд с `gaze = (δ, 0)` и есть
      поворот головы; клетка, чей след вылез за кадр, не читана): прожиты три улицы квартала — судится четвёртая;
      ⊕ чужой маршрут: прожита `carla_full` → судится `carla_live20`, и обратно.
-     БАР (пре-регистрация роадмапа): наклон δ̂ против δ в 0.5…1.5 · знак ≥ 90% при |δ| ≥ 3°.
-  ⓑ ПОВОРОТЫ `carla_full` — печатается без вердикта чувству: почти все они — развилки и площади (план, видом не
-     читается), чистого изгиба дороги в записях нет; бар изгиба ждёт второго маршрута (роадмап 5).
-Мерено 09-19: три улицы → четвёртая наклон +1.12 · знак 90% · r +0.61; `carla_full` → `carla_live20` +1.17 · 84% ·
-+0.57; обратно +0.67 · 88% · +0.69 — у потолка линейки для трёх прожитых улиц (знак 85%, `planning/roadmap.md`).
-Что пробовано и снято замером той же пробой: вид против прожитого среднего без зеркала (знак 66%, r +0.23: симметричная
-непохожесть улицы на среднюю глушит курс) · линейная проекция на чувствительность от переноса среднего (49%) · та же от
-своих каналов (r −0.53: тело доворачивает только на перекрёстках, а там сцена — не улица) · поворот, делающий сам вид
-зеркальным, без прожитого (73%) · азимут дорогоподобной земли по прожитому виду земли у переда (63…96%: тени).
+     БАР (пре-регистрация роадмапа): наклон δ̂ против δ в 0.5…1.5 · знак ≥ 90% при |δ| ≥ 3°; молчание чувства (у
+     ландшафта нет горба) судье — промах, а рядом печатается, как часто оно говорит и каков знак сказанного.
+  ⓑ ПОВОРОТЫ `carla_full` — печатается без вердикта: почти все они — развилки и площади (план, видом не читается),
+     чистого изгиба дороги в записях нет; бар изгиба ждёт второго маршрута (роадмап 5).
+Мерено 09-19, три улицы → четвёртая: говорит в 60% кадров, и тогда знак 98.6% · наклон +0.98 · r +0.84 · медиана ошибки
+2.4°; со счётом молчания за промах — 65.8%.
+Что пробовано и снято замером той же пробой (`planning/rejected.md`): вид против прожитого среднего без зеркала ·
+чувствительность от своих каналов · поворот, делающий зеркальным сам вид · азимут дорогоподобной земли · точность
+ландшафта как «молчи на перекрёстке» · отдельный орган рядом с полем.
 Сырьё — `media/road_view/<set>.npz` (раскладки прямого и повёрнутого взгляда; media вне git).
 
 usage: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/road_view_probe.py   [RV_FRESH=1 — снять сырьё заново]
@@ -43,7 +43,6 @@ from utils.determinism import pin  # noqa: E402
 pin()
 from adapters.eye import Eye  # noqa: E402
 from adapters.inner_eye import InnerEye  # noqa: E402
-from process.road_view import RoadView  # noqa: E402
 from utils.recording import Recording  # noqa: E402
 
 SETS = (("carla_live20", 2), ("carla_full", 1))              # (запись, каждый n-й кадр)
@@ -106,20 +105,17 @@ def raw(name: str, every: int) -> dict:
     return out
 
 
-# ── прожитое и чувство — сам орган (`process.road_view.RoadView`), полю здесь нужна только геометрия ────────────────────
-def field_of(eye) -> InnerEye:
+# ── прожитое и чтение — само поле (`InnerEye.live` · `InnerEye.lean`); пробе от него нужна только геометрия ───────────
+def lived(eye, D, keep) -> InnerEye:
+    """Поле, прожившее кадры `keep` записи `D` — весом пройденного пути, временем мира записи."""
     fld = InnerEye(eye)
     fld._take_sig(eye.look(np.zeros((576, 1024, 3), np.uint8), None, fov_deg=90.0, colour=False))
-    return fld
-
-
-def lived(fld, D, keep) -> RoadView:
-    """Орган, проживший кадры `keep` записи `D` — весом пройденного пути, временем мира записи."""
-    road = RoadView()
-    dt = float(np.median(np.diff(D["t"])))
+    step = float(np.median(np.diff(D["t"])))
+    last = None
     for j in np.flatnonzero(keep):
-        road.live(fld, D["s0"][j].astype(np.float64), float(D["v"][j]) * dt, float(D["t"][j]), False)
-    return road
+        fld.live(D["s0"][j].astype(np.float64), float(D["v"][j]) * step, 0.0 if last is None else float(D["t"][j] - last))
+        last = float(D["t"][j])
+    return fld
 
 
 # ── судьи ────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -147,42 +143,55 @@ def _said(d) -> float:
     return 0.0 if d is None else float(d)
 
 
+def _spoken(said, d) -> None:
+    """Как часто чувство говорит и каков знак и наклон сказанного — рядом с баром, без вердикта."""
+    p = np.array([np.nan if x is None else float(x) for x in said])
+    ok = np.isfinite(p)
+    big = ok & (np.abs(d) >= np.radians(3.0))
+    if big.any():
+        print(f"  {'':50s} говорит в {ok.mean() * 100:.0f}% кадров; сказанное: знак "
+              f"{(np.sign(p[big]) == np.sign(d[big])).mean() * 100:.1f}% · наклон {(p[ok] * d[ok]).sum() / (d[ok] ** 2).sum():+.2f}"
+              f" · медиана |ошибки| {np.degrees(np.median(np.abs(p[ok] - d[ok]))):.1f}°")
+
+
 def streets(yaw) -> np.ndarray:
     return np.round(np.degrees(yaw) / 90.0).astype(int) % 4
 
 
 def main() -> int:
     D = {name: raw(name, every) for name, every in SETS}
-    fld = field_of(Eye())
+    eye = Eye()
     verdicts = []
 
-    def judge(tag, road, b, js):
-        pred = np.array([_said(road.heading(fld, b["sd"][j].astype(np.float64))) for j in js])
-        ok, txt = bar_heading(pred, b["delta"][js])
+    def judge(tag, fld, b, js):
+        said = [fld.lean(b["sd"][j].astype(np.float64)) for j in js]
+        ok, txt = bar_heading(np.array([_said(d) for d in said]), b["delta"][js])
         verdicts.append((tag, ok))
         print(f"  {tag:50s} {txt}")
+        _spoken(said, b["delta"][js])
 
     print("ⓐ ОШИБКА КУРСА — бар: наклон 0.5…1.5 · знак ≥ 90% при |δ| ≥ 3°")
     a = D["carla_live20"]
     st = streets(a["yaw"])
-    pred, d = [], []
+    said, d = [], []
     for g in np.unique(st):
-        road = lived(fld, a, st != g)
+        fld = lived(eye, a, st != g)
         for j in np.flatnonzero((st == g) & a["straight"]):
-            pred.append(_said(road.heading(fld, a["sd"][j].astype(np.float64))))
+            said.append(fld.lean(a["sd"][j].astype(np.float64)))
             d.append(a["delta"][j])
-    ok, txt = bar_heading(np.array(pred), np.array(d))
+    ok, txt = bar_heading(np.array([_said(x) for x in said]), np.array(d))
     verdicts.append(("ⓐ прожиты три улицы квартала → четвёртая", ok))
     print(f"  {'прожиты три улицы квартала → четвёртая':50s} {txt}")
+    _spoken(said, np.array(d))
     for src, dst in (("carla_full", "carla_live20"), ("carla_live20", "carla_full")):
-        judge(f"ⓐ прожита {src} → {dst}", lived(fld, D[src], np.ones(len(D[src]["v"]), bool)), D[dst],
+        judge(f"ⓐ прожита {src} → {dst}", lived(eye, D[src], np.ones(len(D[src]["v"]), bool)), D[dst],
               np.flatnonzero(D[dst]["straight"]))
 
     print("ⓑ ПОВОРОТЫ carla_full (развилки и площади — без вердикта чувству: бар изгиба ждёт второго маршрута)")
     b = D["carla_full"]
     mov = np.flatnonzero(b["v"] > 1.0)
-    road = lived(fld, a, np.ones(len(a["v"]), bool))
-    pred = np.array([_said(road.heading(fld, b["s0"][j].astype(np.float64))) for j in mov])
+    fld = lived(eye, a, np.ones(len(a["v"]), bool))
+    pred = np.array([_said(fld.lean(b["s0"][j].astype(np.float64))) for j in mov])
     for tag, k in (("сейчас", b["k0"]), ("через 1 с", b["k1"])):
         print(f"  {'прожита carla_live20 → carla_full · κ учителя ' + tag:50s} {bar_bend(-pred, k[mov])[1]}")
     print("=" * 110)
