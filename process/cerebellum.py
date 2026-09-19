@@ -23,7 +23,7 @@ _GRANULE, _FAN, _ACTIVE = 20000, 6, 50
 
 
 class Cerebellum:
-    __slots__ = ("_lat", "_lon", "_loom", "_flow", "_pull", "_side", "_per_rad", "_gran", "_ltd", "_views", "_known", "_pace", "_push", "_cmd", "_at", "_w", "_o", "_oo", "_c", "_cc", "_co",
+    __slots__ = ("_lat", "_lon", "_loom", "_flow", "_pull", "_side", "_per_rad", "_gran", "_ltd", "_views", "_known", "_whole", "_pace", "_push", "_cmd", "_at", "_w", "_o", "_oo", "_c", "_cc", "_co",
                  "lag", "_gain", "_t")
 
     def __init__(self) -> None:
@@ -40,6 +40,7 @@ class Cerebellum:
         self._ltd = None                             # две памяти (левая · правая): веса зернистых клеток, ослабленные прожитым
         self._views = 0                              # сколько видов прожито памятью сторон
         self._known = 0.0                            # насколько вид этого кадра знаком лучшей из двух памятей, 0…1 (`side`)
+        self._whole = None                           # где вид есть при ЛЮБОМ воображаемом повороте — только там он кодируется
         self._pace = Lived(WINDOW_S, MIN_LIVED)      # ход тела под газом, м/с, без удара — каким ходом тело живёт
         self._push = Lived(WINDOW_S, MIN_LIVED)      # чем тело отвечает газу на малом ходу: толчок отолитов на единицу газа
         self._cmd: deque = deque()                   # (время, руль·скорость) принятых пар — на длину самого долгого лага
@@ -95,6 +96,10 @@ class Cerebellum:
         нормированы своим размахом этого кадра (делительная нормировка), ON и OFF порознь, каждая зернистая клетка
         складывает свои `_FAN` случайных входов, активны `_ACTIVE` сильнейших."""
         x = np.asarray(view, dtype=np.float32)
+        if self._whole is not None and self._whole.shape == x.shape:
+            # воображаемый вид и настоящий — одного рода: у повёрнутого полем вида край пуст (и зона цвета сдвинута), у
+            #   настоящего — нет; память, учившаяся на «полосах», живьём давала сигнал обратного знака (r −0.53)
+            x = np.where(self._whole, x, np.nan)
         rms = np.sqrt(np.nanmean(x * x, axis=(0, 1)))
         x = np.nan_to_num(x / np.maximum(rms, 1e-9), nan=0.0).ravel()
         code = np.concatenate([np.maximum(x, 0.0), np.maximum(-x, 0.0)])
@@ -110,6 +115,7 @@ class Cerebellum:
         if self._ltd is None:
             self._ltd = np.ones((2, _GRANULE), dtype=bool)
         from core.suppression_posterior import HALF_SATURATED
+        self._whole = np.all([np.isfinite(v) for _q, left, right in pairs for v in (left, right)], axis=0)
         contrast, slopes = float(self._ltd.mean()), []
         # память пишет только НОВОЕ: вид, знакомый хоть одной из памятей больше чем наполовину, не переписывается —
         #   своя нога, уходя с курса, переучивала память под свою ошибку за секунду, и сигнал гас
