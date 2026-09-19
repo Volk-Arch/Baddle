@@ -531,6 +531,11 @@ def live(condition: str, rt=None) -> dict:
         os.environ["BADDLE_SPAWN_YAW"] = os.environ["CL_NOSE"]
     else:
         os.environ.pop("BADDLE_SPAWN_YAW", None)
+    # ситуация ступени 52: на своей ноге в наученной полосе стоит машина (`CL_OBSTACLE` = «метров вперёд:метров вправо»)
+    if condition == "substrate" and os.environ.get("CL_OBSTACLE"):
+        os.environ["BADDLE_OBSTACLE"] = os.environ["CL_OBSTACLE"]
+    else:
+        os.environ.pop("BADDLE_OBSTACLE", None)
     # ⊙ КРУГ (09-12, ⑥): `CL_ROUTE` — поворот на каждом перекрёстке (`carla_host`: `BADDLE_ROUTE`); без него автопилот блуждает
     if condition == "autopilot" and os.environ.get("CL_ROUTE"):
         os.environ["BADDLE_ROUTE"] = os.environ["CL_ROUTE"]

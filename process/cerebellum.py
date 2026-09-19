@@ -20,7 +20,7 @@ LAGS = np.arange(0.0, 0.91, 0.06)   # на каких лагах поворот 
 
 
 class Cerebellum:
-    __slots__ = ("_lat", "_lon", "_loom", "_lean", "_bend", "_bend_w", "_pace", "_push", "_cmd", "_at", "_w", "_o", "_oo", "_c", "_cc", "_co",
+    __slots__ = ("_lat", "_lon", "_loom", "_flow", "_pull", "_lean", "_bend", "_bend_w", "_felt", "_pace", "_push", "_cmd", "_at", "_w", "_o", "_oo", "_c", "_cc", "_co",
                  "lag", "_gain", "_t")
 
     def __init__(self) -> None:
@@ -29,8 +29,11 @@ class Cerebellum:
         self._lat = Lived(WINDOW_S, MIN_LIVED)       # |g_lat| — ведёт вбок
         self._lon = Lived(WINDOW_S, MIN_LIVED)       # |g_lon| — вдавливает и бросает вперёд
         self._loom = Lived(WINDOW_S, MIN_LIVED)      # набегание по ходу, 1/с, без удара — норма ног (`Wheel._feet`)
+        self._flow = Lived(WINDOW_S, MIN_LIVED)      # поток сцены, 1/с (ход глаза / обычная дальность видимого), без удара — норма ног
+        self._pull = Lived(WINDOW_S, MIN_LIVED)      # тяга рук (сильнейшая из двух), 1/м, без удара — норма рук (`Wheel._hands`)
         self._lean = Lived(WINDOW_S, MIN_LIVED)      # |крен головы от оси улицы|, рад, езды без боли — норма рук (`Wheel._lean`)
         self._bend = Lived(WINDOW_S, MIN_LIVED)      # |поворот, который вид предсказал|, 1/м, езды без боли — норма рук
+        self._felt = Lived(WINDOW_S, MIN_LIVED)      # |поворот, который тело чувствовало на метр пути|, 1/м — потолок того, что просит вид
         self._bend_w = None                          # прожитая связь «что руки чувствуют порознь → поворот тела» (`feel_bend`)
         self._pace = Lived(WINDOW_S, MIN_LIVED)      # ход тела под газом, м/с, без удара — каким ходом тело живёт
         self._push = Lived(WINDOW_S, MIN_LIVED)      # чем тело отвечает газу на малом ходу: толчок отолитов на единицу газа
@@ -62,6 +65,26 @@ class Cerebellum:
         if not crashed:
             self._loom.add(float(lam), self._t)
 
+    def feel_flow(self, flow: float, crashed: bool) -> None:
+        """Прожитый поток сцены без удара: каким потоком тело живёт — пчела держит поток, не скорость."""
+        if not crashed and flow == flow:
+            self._flow.add(float(flow), self._t)
+
+    def flow_limit(self) -> "float | None":
+        """При каком потоке сцены тело обычно живёт без удара, 1/с — девятый дециль: ниже него нога жмёт газ, у него
+        отпускает; None, пока не прожито."""
+        return self._flow.percentile(90)
+
+    def feel_pull(self, pull: float, crashed: bool) -> None:
+        """Прожитая тяга рук без удара: стоящее у края полосы, мимо которого хороший водитель едет не сворачивая."""
+        if not crashed:
+            self._pull.add(float(pull), self._t)
+
+    def pull_limit(self) -> "float | None":
+        """Какой тягой руки обычно живут без удара, 1/м — девятый дециль: сверх него стоящее в полосе берёт руль; None,
+        пока не прожито."""
+        return self._pull.percentile(90)
+
     def feel_lean(self, lean: float) -> None:
         """Прожитый |крен| езды без боли: пока тело везут, это шум чувства на пути учителя."""
         self._lean.add(float(lean), self._t)
@@ -75,9 +98,11 @@ class Cerebellum:
     def bend_for(self, apart) -> "float | None":
         """Поворот, который вид предсказывает телу, 1/м, вправо — плюс: прожитая связь того, что две руки чувствуют
         порознь (`InnerEye.apart`), с поворотом, который тело при этом чувствовало каналами. None, пока не прожито."""
-        if self._bend_w is None or not self._bend.lived:
+        top = self._felt.percentile(90)
+        if self._bend_w is None or top is None:
             return None
-        return float(self._bend_w @ apart)
+        # вид не просит поворота круче, чем тело чувствовало: на непрожитом виде линейная связь экстраполирует
+        return float(np.clip(self._bend_w @ apart, -top, top))
 
     def feel_bend(self, apart, kappa: float, share: float) -> None:
         """Кадр езды без боли прожит: дельта-правило — связь правится на долю `share` ошибки между поворотом, который
@@ -90,6 +115,7 @@ class Cerebellum:
         if n2 > 1e-12:
             self._bend_w += float(share) * (float(kappa) - said) * apart / n2
         self._bend.add(abs(said), self._t)
+        self._felt.add(abs(float(kappa)), self._t)
 
     def bend_usual(self) -> "float | None":
         """Каким предсказанным поворотом тело обычно живёт без боли, 1/м — медиана (шум чтения на прямой); сверх неё
@@ -210,8 +236,9 @@ class Cerebellum:
     # ── связка ──
     def to_dict(self) -> dict:
         return {"lat": self._lat.to_list(), "lon": self._lon.to_list(),
-                "loom": self._loom.to_list(), "lean": self._lean.to_list(), "pace": self._pace.to_list(),
-                "bend": self._bend.to_list(), "bend_w": None if self._bend_w is None else self._bend_w.tolist(),
+                "loom": self._loom.to_list(), "flow": self._flow.to_list(), "pull": self._pull.to_list(),
+                "lean": self._lean.to_list(), "pace": self._pace.to_list(),
+                "bend": self._bend.to_list(), "felt": self._felt.to_list(), "bend_w": None if self._bend_w is None else self._bend_w.tolist(),
                 "push": self._push.to_list(),
                 "cmd": [[float(a), float(b)] for a, b in self._cmd], "at": self._at,
                 "sums": {"w": self._w, "o": self._o, "oo": self._oo,
@@ -224,8 +251,11 @@ class Cerebellum:
         c._lat.restore(d["lat"])
         c._lon.restore(d["lon"])
         c._loom.restore(d["loom"])
+        c._flow.restore(d["flow"])
+        c._pull.restore(d["pull"])
         c._lean.restore(d["lean"])
         c._bend.restore(d["bend"])
+        c._felt.restore(d["felt"])
         c._bend_w = None if d["bend_w"] is None else np.asarray(d["bend_w"], dtype=float)
         c._pace.restore(d["pace"])
         c._push.restore(d["push"])

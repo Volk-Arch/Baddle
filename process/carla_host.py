@@ -101,7 +101,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         # sweep orphans of a previous session (a killed server leaves its ego parked on the spawn
         # point — the next spawn collides and the host dies before the first frame)
         for a in world.get_actors().filter("*"):
-            if getattr(a, "attributes", {}).get("role_name") == "baddle_ego":
+            if str(getattr(a, "attributes", {}).get("role_name")).startswith("baddle_"):
                 try:
                     a.destroy()
                 except Exception:
@@ -139,6 +139,24 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 # ситуация судьи «носом к стене»: тело ставится поперёк полосы (градусы от её оси)
                 tf.rotation.yaw += float(os.environ.get("BADDLE_SPAWN_YAW") or 0.0)
                 ego.set_transform(tf)
+                # ситуация судьи «объезд» (роадмап 52): машина стоит в полосе тела — `BADDLE_OBSTACLE` = «метров
+                #   вперёд:метров вправо от оси полосы»
+                if os.environ.get("BADDLE_OBSTACLE"):
+                    ahead, side = (float(x) for x in os.environ["BADDLE_OBSTACLE"].split(":"))
+                    otf = wp.next(ahead)[0].transform
+                    rv = otf.get_right_vector()
+                    otf.location.x += rv.x * side
+                    otf.location.y += rv.y * side
+                    otf.location.z += 0.3
+                    cars = [b for b in bp.filter("vehicle.*") if b.has_attribute("number_of_wheels")
+                            and int(b.get_attribute("number_of_wheels")) == 4 and b.id != vbp.id]
+                    cars[0].set_attribute("role_name", "baddle_obstacle")
+                    car = world.try_spawn_actor(cars[0], otf)
+                    if car is not None:
+                        actors.append(car)
+                        car.apply_control(carla.VehicleControl(hand_brake=True))
+                    print(f"[carla_host] объезд: {cars[0].id} в {ahead:.0f} м, {side:+.1f} м от оси полосы — "
+                          f"{'стоит' if car is not None else 'НЕ ВСТАЛА'}", flush=True)
         except Exception:
             swallowed()
         # autopilot (env `BADDLE_AUTOPILOT`): the Traffic Manager drives, the substrate still sees every frame and feels

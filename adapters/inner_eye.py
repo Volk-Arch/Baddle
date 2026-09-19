@@ -502,7 +502,8 @@ class InnerEye:
         горба нет); `apart` — что две руки чувствуют порознь (`apart`; None — вид не прожит); `shift` — прочитанный поворот; `act_residual` —
         сколько лестница дочитала сверх объявленного `turn` (None без него); `explained` — доля объяснённого;
         `surprise` — величина необъяснённого; `advance` — ход тела за кадр, разносов; `free` — свободная дальность
-        впереди, разносов; `pull` — тяги левой и правой руки, 1/разнос (`free_ahead`)}."""
+        впереди, разносов; `pull` — тяги левой и правой руки, 1/разнос (`free_ahead`); `around` — обычная (медианная)
+        дальность того, что видит пара, разносов (`nan` без пары): знаменатель потока сцены}."""
         self._map = {}                                              # кэш карты переноса — на кадр: между кадрами ключи не повторяются
         z = np.asarray(sight.z, dtype=np.complex64)
         self._take_sig(sight)
@@ -512,6 +513,8 @@ class InnerEye:
         rot, delta, _conf = self.motion(z, turn)
         moved = self.advance(sight, rot, reach) if self.n else float("nan")
         free, pull_l, pull_r = self.free_ahead(sight, lane, bend)
+        pr = self._pair(sight)
+        around = float(np.median(pr[1])) if pr is not None else float("nan")   # обычная дальность видимого парой, разносов
         act_res = (float(np.hypot(rot[0] + float(turn[0]), rot[1] + float(turn[1])))
                    if turn is not None and self.n else None)
         P, Ps = self._carry(rot, delta)
@@ -544,7 +547,7 @@ class InnerEye:
         self._E0 = r["E"]
         return {"shift": rot, "act_residual": act_res,
                 "explained": r["explained"], "surprise": r["surprise"], "advance": moved,
-                "free": free, "pull": (pull_l, pull_r), "lean": lean, "apart": apart}
+                "free": free, "pull": (pull_l, pull_r), "around": around, "lean": lean, "apart": apart}
 
     # ── осмотренное: торможение возврата как память об акте ─────────────────────────────
     def inspect(self, gaze) -> None:

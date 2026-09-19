@@ -107,7 +107,8 @@ class Vision:
                       # руки — кривизной в 1/м: разносы переводит тело, как дальность и ход
                       "pull": ((float(w["pull"][0]) / bl, float(w["pull"][1]) / bl) if bl > 0.0 else (0.0, 0.0)),
                       "lean": w["lean"],                # крен головы от оси улицы против прожитого вида, рад
-                      "bend": None}                     # поворот, который вид предсказывает телу, 1/м
+                      "bend": None,                     # поворот, который вид предсказывает телу, 1/м
+                      "flow": float("nan")}             # поток сцены, 1/с: ход глаза / обычная дальность видимого парой
         cb = rt._cerebellum
         if w["lean"] is not None and moved > 0.0 and cb is not None:
             cb.feel_lean(abs(float(w["lean"])))                # каким креном тело живёт без боли — предел рук
@@ -129,6 +130,11 @@ class Vision:
                 # где отолиты отвергали глаз: живьём 38…56% шагов, на записи держала 3…6 м/с на 1.10 уровня (③)
                 body.v = float(adv) * float(body.baseline) / took[2]
             body.advance(took[0], took[2])
+            around = float(w["around"]) * bl
+            if body.v == body.v and around == around and around > 0.0:
+                # поток сцены — того же рода, что набегание (ход / дальность), но по всему видимому, не по полосе: в
+                #   узком месте он велик при том же ходе — второе чувство ног (`Wheel._feet`)
+                self.world["flow"] = max(0.0, float(body.v)) / around
         # событие кадра — неожиданность шага мира «из ряда вон» над нормой своего потока (`Lived`, бар не ниже 0.1);
         # смотреть ≠ запоминать
         from core.primitives import Lived

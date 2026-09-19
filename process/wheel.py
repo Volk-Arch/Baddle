@@ -5,7 +5,8 @@
 говорит память руля при виде (`PlaceFloor.route_kappa`: что тело чувствовало на следующих видах прошлого прохода);
 поверх — отворот от стоящего в полосе тела (`InnerEye.free_ahead` → `Vision.world["pull"]`); слагаемые — кривизнами,
 зажим один. НОГИ —
-пара антагонистов вокруг прожитых пределов: набегание ниже предела — газ, сверх него — тормоз; то же боковой бросок
+пара антагонистов вокруг прожитых пределов: набегание ниже предела — газ, сверх него — тормоз; поток сцены у
+предела отпускает газ; то же боковой бросок
 намеренной дуги, а продольный толчок отпускает газ. Держит своё: намерение руля (по нему гнётся полоса глаза) и последнюю продольную
 нагрузку.
 """
@@ -28,6 +29,8 @@ class Wheel:
         self._g_lon: float = 0.0           # последняя прожитая продольная нагрузка, м/с² — неудобство, что правит газ
         self._owed: float = 0.0            # ход, который газ должен был дать и не дал, м/с — «жму, а тело не отвечает»
         self._backing: float = 0.0         # сколько этого долга ещё отдать, пятясь, м/с
+        self._hand: int = 0                # какая рука держит руль: −1 левая · +1 правая · 0 никакая (`_hands`)
+        self._grip: float = 0.0            # какой кривизной она его держит, 1/м
 
     def looming(self) -> "float | None":
         """Набегание по ходу, 1/с — обратное время до касания стоящего в полосе тела: скорость глаза / свободная дальность
@@ -40,10 +43,11 @@ class Wheel:
         if vs is None or vs._depth_law is None or iw is None:
             return None
         free, v = float(iw["free"]), float(vs.body.v)
+        if v == v and not v > 0.0:
+            return 0.0                                # стоящему ничто не набегает — и когда глаз не читает (⊗ вплотную к
+            #                                           стене пара слепа: «глаз не читал — стой» держало тормоз без конца)
         if free != free or v != v:
             return None
-        if not v > 0.0:
-            return 0.0
         room = free - (float(vs._depth_law["nose"]) if "nose" in vs._depth_law else 0.0)
         return v / max(room, 1e-9)                    # free = ∞ → 0; перёд уже у стоящего — время до касания ноль
 
@@ -66,6 +70,10 @@ class Wheel:
                 lam = self.looming()
                 if lam is not None:
                     cb.feel_loom(lam, bool(crashed))       # как близко по времени тело живёт к стоящему впереди — без удара
+                iw = self.rt.vision.world
+                if iw is not None:                         # поток сцены и тяга рук — чем тело живёт без удара
+                    cb.feel_flow(float(iw["flow"]), bool(crashed))
+                    cb.feel_pull(max(float(iw["pull"][0]), float(iw["pull"][1])), bool(crashed))
                 self._live_start(cb, depth_law, float(dt), bool(crashed))
                 if "steer" in depth_law and self.rt._video_stream is not None:    # пара «применённый руль → поворот»
                     cb.learn_turn(float(depth_law["steer"]), float(self.rt._video_stream.body.v),
@@ -88,8 +96,11 @@ class Wheel:
         if own is None or (v == v and v >= own):
             self._owed = 0.0
         elif due is not None:
-            # долг знаковый: тело, которое газу отвечает, отдаёт его само
-            self._owed = max(0.0, self._owed + (due - g_lon) * dt)
+            # долг знаковый: тело, которое газу отвечает, отдаёт его само — толчком отолитов и самим ходом, который
+            #   видит глаз (доля хода за прожитое время до касания: ⊗ без неё малая ошибка ожидания «газ → толчок» при
+            #   неполном газе копилась в ложный долг, и тело пятилось, ползя в своей полосе)
+            seen = (v * cb.loom_limit()) if v == v and cb.loom_limit() else 0.0
+            self._owed = max(0.0, self._owed + (due - g_lon - seen) * dt)
         if self._owed <= 0.0:
             # свой ход и ответ газу живутся, пока тело не в долгу: упор не учит ни тому, ни другому (⊗ ход под газом в
             #   упоре — нули: нижний дециль падал в ноль, «ход не ниже своего» сбывалось у стоящего, и тело не пятилось)
@@ -101,12 +112,26 @@ class Wheel:
 
     def _hands(self) -> float:
         """Две руки → кривизна отворота, 1/м, вправо — плюс: стоящее справа в полосе тела тянет левую руку, стоящее
-        слева — правую (`InnerEye.free_ahead` → `Vision.world["pull"]`), разность рук и есть поворот. Пара
-        антагонистов одной степени свободы, как мышцы сустава и крылья мухи; на пути хорошего водителя молчит
-        (мерено: p90 0.002 1/м при его собственных поворотах 0.04…0.09). Тяга мерится от дуги, которой руль намерен
-        идти (`kappa_src` → полоса глаза гнётся по ней): это кривизна СВЕРХ намеренной. Глаза нет — 0."""
-        iw = self.rt.vision.world
-        return 0.0 if iw is None else float(iw["pull"][1]) - float(iw["pull"][0])
+        слева — правую (`InnerEye.free_ahead` → `Vision.world["pull"]`). Пара антагонистов одной степени свободы СО
+        ВЗАИМНЫМ ТОРМОЖЕНИЕМ: рука, взявшая руль, держит его и глушит другую, пока её саму тянет, — и пока путь вперёд
+        закрыт (долг хода, пячение: вплотную пара слепа, и решение не пересматривается); руль никем не взят — берёт та,
+        которую тянет сильнее. Так выбирает сторону человек, когда на него выезжают: резко и до конца. ⊗ Разность рук:
+        стена поперёк полосы тянет обе поровну — ноль, тело ехало в стену, а пятясь, возвращалось в неё же. Тянет то,
+        что сверх тяги, прожитой без боли (`Cerebellum.pull_limit`): дальний столб у края полосы руль не берёт. Тяга
+        мерится от дуги, которой руль намерен идти (`kappa_src` → полоса глаза гнётся по ней): это кривизна СВЕРХ
+        намеренной. Глаза нет — 0."""
+        iw, cb = self.rt.vision.world, self.rt._cerebellum
+        if iw is None or cb is None:
+            return 0.0
+        lim = cb.pull_limit()
+        pull = [max(0.0, float(p) - (0.0 if lim is None else lim)) for p in iw["pull"]]   # левая рука · правая рука
+        held = pull[self._hand > 0] if self._hand else 0.0
+        if held > 0.0:
+            self._grip = held
+        elif not (self._owed > 0.0 or self._backing > 0.0):
+            self._hand = 0 if not max(pull) > 0.0 else (1 if pull[1] >= pull[0] else -1)
+            self._grip = max(pull)
+        return self._hand * self._grip
 
     def _road(self, k_route: "float | None") -> float:
         """Вид дороги → кривизна, 1/м, вправо — плюс, два слагаемых одного рода (каждое — сверх своего обычного прожитого):
@@ -164,6 +189,11 @@ class Wheel:
             gas, brake = min(gas, float(_np.clip(1.0 - load, 0.0, 1.0))), max(brake, float(_np.clip(load - 1.0, 0.0, 1.0)))
         if push is not None and push > 0.0:
             gas *= float(_np.clip(2.0 - abs(self._g_lon) / push, 0.0, 1.0))   # толчок сверх прожитого — газ отпускается
+        flow, stream = float(self.rt.vision.world["flow"]), cb.flow_limit()
+        if flow == flow and stream is not None and stream > 0.0:
+            # поток сцены у прожитого предела — газ отпускается (пчела держит поток, не скорость): в узком медленнее, на
+            #   широком быстрее при том же пределе; тормоза у потока нет — тормозят набегание и дуга
+            gas = min(gas, float(_np.clip(1.0 - flow / stream, 0.0, 1.0)))
         return float(gas * (1.0 - brake) - brake), gas, brake
 
     def _motor_emit(self, trace) -> None:
