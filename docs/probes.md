@@ -8,15 +8,17 @@
 > **мёртвые ссылки** — читает имя, которого в дереве нет.
 
 
-**83** скриптов · с баром **43** · ездовых **4**, из них на даровой глубине **0** · с мёртвой ссылкой **1**
+**87** скриптов · с баром **43** · ездовых **4**, из них на даровой глубине **0** · с мёртвой ссылкой **2**
 
 
 | прибор | вопрос | бар | глубина | мёртвые ссылки |
 |---|---|---|---|---|
+| `advance_probe` | ③ прибор без бара: где стоит ход тела, прочитанный глазом, против истины позы — вершина оседания | — | — | — |
 | `allocentric_map_probe` | the biologically-correct place code: ONE allocentric map, egocentric views | — | — | — |
 | `belief_capacity_probe` | how many nodes does BeliefCore hold before attractors interfere? Capacity vs N. | — | — | — |
 | `belief_causal_probe` | п.2 (Igor 2026-06-17), на СЛОВАХ (09-12): у слова есть причина (что перед | ✔ | — | — |
 | `bind_probe` | ВЫЗОВ, КОТОРЫЙ НЕ СВЯЖЕТСЯ СО СВОЕЙ СИГНАТУРОЙ, ЕСТЬ КРАШ, А НЕ МЁРТВЫЙ ПРОВОД. | ✔ | — | — |
+| `blindspot_probe` | СЛЕПОЕ ПЯТНО: достраивает ли стоячее поле то, чего глаз не видит (прибор без бара ⊕ картинка). | — | — | — |
 | `carla_body_sense_probe` | СУДЬЯ ЗНАКОВ ТЕЛЕСНЫХ КАНАЛОВ CARLA. Спрашивает МАНЁВРОМ, а не чтением. | — | — | — |
 | `carla_drive_capture` | a CONTINUOUS driven stream: retina frames ⊕ world position. | — | — | — |
 | `carla_drive_route_capture` | the same route, but DRIVEN. The one capture that has speed in it. | — | — | — |
@@ -48,7 +50,7 @@
 | `identity_miss_probe` | ③: СКОЛЬКО ПРОМАХА ПРОЩАЕТ ЛИЧНОСТЬ ВЕЩИ, И ГДЕ ЖИВЁТ ЕЁ ХРУПКОСТЬ. | — | — | — |
 | `inner_eye_probe` | СУДЬЯ ВНУТРЕННЕГО ГЛАЗА — предсказывает ли перенос, держит ли поле, гаснет ли стоячее, | — | — | — |
 | `learned_hearing_probe` | Does the substrate LEARN to hear — and does the teacher fall silent? (Igor 2026-07-14, п.2) | ✔ | — | — |
-| `lived_judge_probe` | ② СУДЬЯ ВОЖДЕНИЯ ЕСТЬ ПРОЖИТОЕ, и он обязан различать три способа прожить. | ✔ | ✔ | — |
+| `lived_judge_probe` | ② СУДЬЯ ВОЖДЕНИЯ ЕСТЬ ПРОЖИТОЕ, и он обязан различать три способа прожить. | ✔ | ✔ | _mmap |
 | `lived_record_probe` | the lived judge Ⓓ on a RECORDING: the same judge (`lived_judge_probe.judge_d` · `report_d`) over | — | — | — |
 | `make_abc_cards` | Карточки алфавита для гейтов чтения — `media/abc/p00..p32.png`, по букве на лист. | ✔ | — | — |
 | `measure_ops` | ПРИБОРНЫЕ ОПЕРАЦИИ — «задержать и сравнить» ПЕРЕБОРОМ, и живут они у ПРИБОРОВ, а не в тракте. | — | — | — |
@@ -64,10 +66,12 @@
 | `reach_probe` | reach — БЫЛА ЛИ СТРОКА ДОСТИГНУТА. Мера, которой не хватало, чтобы снести 398 сторожей. | — | — | — |
 | `record_continuity_probe` | ОБЪЕКТНЫЙ ФАЙЛ НА ЗАПИСИ (роадмап 2): вещь есть то, на что села саккада; «та же» — что мир | — | ✔ | — |
 | `redundancy_probe` | redundancy — СКОЛЬКО РАЗ ЗА ТИК ОДИН И ТОТ ЖЕ ВЫВОД СЧИТАЕТСЯ ЗАНОВО. | — | — | — |
+| `residual_probe` | ④ прибор без бара: из чего состоит необъяснённый остаток на ходу — амплитуда · фаза · ориентации. | — | — | — |
 | `road_lead_probe` | ЧТО В СТОЯЧЕМ ПОЛЕ ОПЕРЕЖАЕТ РУЛЬ (роадмап 6, замер до стройки; 09-13 вечер). | — | — | — |
 | `scene_chunk_probe` | does a view-stream discretise into scene-VIEWS, and what does it take? | ✔ | — | — |
 | `seam_bind_probe` | ⭐ ГРАНИЦА НЕ ДЕТЕКТИРУЕТСЯ, А ЕСТЬ МЕСТО, ГДЕ НЕ СХОДЯТСЯ ДВЕ ПРИНАДЛЕЖНОСТИ  (08-20) | — | — | — |
 | `second_motion_probe` | ЕСТЬ ЛИ В ОСТАТКЕ ПЕРЕНОСА ВТОРОЕ ДВИЖЕНИЕ. | — | — | — |
+| `see_layers_render` | КАК ВИДИТ СУБСТРАТ: один кадр записи, разложенный по слоям тракта (картинка, не гейт). | — | — | — |
 | `self_ingest` | скормить субстрату его СОБСТВЕННУЮ физику (docs/*.md) как | — | — | — |
 | `shape_census` | СКОЛЬКО СТРОК КОДА ЛЕЖИТ НА КАЖДОМ ЭТАЖЕ ЗРИТЕЛЬНОГО ТРАКТА. | — | — | — |
 | `shared_member_probe` | can ONE member live in TWO chunks (Igor 07-24: «лес может входить в | ✔ | — | — |
