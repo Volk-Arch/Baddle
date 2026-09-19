@@ -44,12 +44,14 @@ _OCTAVES = 6
 class Sight:
     """Что глаз отдаёт за один взгляд; производные чтения считаются по разу и держатся."""
 
-    __slots__ = ("z", "hue", "lum", "beat", "seen", "ecc", "alpha", "sigma_px", "gaze", "verge",
+    __slots__ = ("z", "hue", "hue_read", "lum", "beat", "seen", "ecc", "alpha", "sigma_px", "gaze", "verge",
                  "focal_px", "edge", "_disp")
 
-    def __init__(self, z, hue, beat, seen, ecc, sigma_px, gaze, verge, focal_px=0.0, edge=None, alpha=None, lum=None):
+    def __init__(self, z, hue, beat, seen, ecc, sigma_px, gaze, verge, focal_px=0.0, edge=None, alpha=None, lum=None,
+                 hue_read=None):
         self.z = z                  # (RINGS, SPOKES, ORIENTS) complex — моды сетчатки
         self.hue = hue              # (RINGS, SPOKES) complex — оппонентный цвет тех же клеток (или None)
+        self.hue_read = hue_read    # (RINGS, SPOKES) bool — клетка читала цвет (острая камера; широкая бесцветна)
         self.lum = lum              # (RINGS, SPOKES) — яркость клетки контрастом Вебера к населению; `nan` — не читана
         self.beat = beat            # то же или None — биение двух глаз (арг = диспаритет)
         self.seen = seen            # (RINGS, SPOKES) bool — клетка попала в кадр источника
@@ -108,7 +110,9 @@ class Sight:
         if self.lum is None:
             return None
         h = self.hue if self.hue is not None else np.zeros(self.lum.shape, dtype=np.complex64)
-        ok = np.isfinite(self.lum)
+        # цвет, которого клетка не читала, — `nan`, не ноль: ноль с ничтожным разбросом есть «бесконечная точность» того,
+        #   чего никто не мерил (живьём клетки широкой камеры прибивали чувство курса к нулю)
+        ok = np.isfinite(self.lum) & (self.hue_read if self.hue_read is not None else False)
         return np.stack([self.lum, np.where(ok, h.real, np.nan), np.where(ok, h.imag, np.nan)], axis=2).astype(np.float32)
 
     @property
@@ -385,10 +389,11 @@ class Eye:
         return out, inside
 
     def _gather_dc(self, octs, cx, cy, sigma, oct_i, base: int = 1):
-        """Цвет клетки — её среднее по пирамиде оппонентности, безразмерное своим населением, как и форма."""
-        out = self._gather_mean(octs, cx, cy, sigma, oct_i, base)[0]
+        """Цвет клетки — её среднее по пирамиде оппонентности, безразмерное своим населением, как и форма →
+        (цвет, читала ли клетка)."""
+        out, inside = self._gather_mean(octs, cx, cy, sigma, oct_i, base)
         n = float(np.sqrt(np.mean(np.abs(out) ** 2)))
-        return (out / n).astype(np.complex64) if n > 1e-9 else out
+        return ((out / n).astype(np.complex64) if n > 1e-9 else out), inside
 
     @staticmethod
     def _decorrelate(z: np.ndarray) -> np.ndarray:
@@ -441,7 +446,8 @@ class Eye:
                 mono = take                      # эти клетки видит только широкая камера
         zl = self._decorrelate(zl) * ind[:, :, None]
         z = zl
-        hue = None if (fr.opp is None or not colour) else self._gather_dc(fr.opp, cx, cy, sigma, oct_i)   # посадка цвета не читает
+        hue, hue_read = ((None, None) if (fr.opp is None or not colour)                 # посадка цвета не читает
+                         else self._gather_dc(fr.opp, cx, cy, sigma, oct_i))
         lum = None
         if lm is not None:
             # контраст Вебера к населению видящих клеток: общая яркость кадра (экспозиция, время суток) выпадает
@@ -466,7 +472,7 @@ class Eye:
             seen = seen | seen_r          # клетку, которую видит только правый, тоже держим
             # цвет — одним глазом: в сведённой точке оба видят один цвет
         return Sight(z, hue, beat, seen, ecc, sigma, (float(gaze[0]), float(gaze[1])), float(verge),
-                     foc, edge, alpha=self._alpha, lum=lum)
+                     foc, edge, alpha=self._alpha, lum=lum, hue_read=hue_read)
 
     def fixate(self, frames, gaze=(0.0, 0.0), fov_deg: float = SHARP_CAM[1], prior=None) -> Sight:
         """Фиксация — один акт: глаз поворачивается и сводится разом.

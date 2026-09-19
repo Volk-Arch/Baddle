@@ -121,9 +121,10 @@ class Vision:
             if rt.road is not None and surf is not None:
                 fld = self.field()
                 lay = np.where(np.isfinite(surf), fld.S, np.nan)
-                self.world["road"] = rt.road.heading(fld, lay)
+                head = rt.road.heading(fld, lay)
+                self.world["road"] = rt.road.excess(head)              # рукам — курс сверх прожитого шума чувства
                 if body.v == body.v:
-                    rt.road.live(fld, lay, float(body.v) * took[2], self.when, rt._crashed_now)
+                    rt.road.live(fld, lay, float(body.v) * took[2], self.when, rt._crashed_now, head)
         # событие кадра — неожиданность шага мира «из ряда вон» над нормой своего потока (`Lived`, бар не ниже 0.1);
         # смотреть ≠ запоминать
         from core.primitives import Lived

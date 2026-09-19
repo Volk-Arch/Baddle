@@ -4,7 +4,8 @@ and writes motor through a seqlock ring and cannot tell a simulator from a camer
 Runs on its own interpreter (.venv-carla10, Python 3.12 — the carla wheel's ABI; no torch), spawned by FreeRun:
     <.venv-carla10 python> -m process.carla_host <shm_name> <cfg-json>
 The world presents what the body has: two eyes (native renders of one blueprint, `CARLA_BASELINE_M` apart, one tick
-per pair), the IMU (canals ⊕ otoliths ⊕ surface jolt) and contact (collision ⊕ solid lane markings). No depth or
+per pair), the IMU (canals ⊕ otoliths ⊕ surface jolt) and contact — collision, kerb jolt and a crossed solid marking
+as separate bits (`drive_host.HIT_*`): paint is told to the judge and does not hurt. No depth or
 semantic camera: depth is earned by the pair, the world's labels are not a judge (`docs/eye.md` §11).
   ctrl      → throttle ∈ [−1, 1] is the body's PEDAL: plus is gas, minus is brake — the feet belong to the body
   sync mode → world.tick() paces the ring; the judge's world (`waits`) ticks only after the eye took the last frame
@@ -63,8 +64,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
 
     import carla
 
-    from process.drive_host import (C_HEARTBEAT, C_STOP, DriveRing,
-                                    _meta_from, _viewer_loop)
+    from process.drive_host import (C_HEARTBEAT, C_STOP, HIT_KERB, HIT_PAINT, HIT_STATIC, HIT_VEHICLE, HIT_WALKER,
+                                    DriveRing, _meta_from, _viewer_loop)
     from types import SimpleNamespace
 
     shm = shared_memory.SharedMemory(name=shm_name)
@@ -165,6 +166,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
                     tm_route.set_synchronous_mode(True)      # мир синхронный — без этого TM не идёт в такт
                     ego.set_autopilot(True, tm_route.get_port())
                     tm_route.set_route(ego, [_route] * 256)
+                    if os.environ.get("BADDLE_LIGHTS") == "0":   # короткая цепочка судьи: учитель не стоит на красном
+                        tm_route.ignore_lights_percentage(ego, 100.0)
                 else:
                     ego.set_autopilot(True)
                 print("[carla_host] AUTOPILOT on — TM drives" + (f" «{_route}» at every junction" if _route else "")
@@ -335,7 +338,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 contact = True
                 other = getattr(ev, "other_actor", None)
                 tid = getattr(other, "type_id", "") if other is not None else ""
-                kinds |= 4 if "vehicle" in tid else (16 if "walker" in tid else 1)
+                kinds |= HIT_VEHICLE if "vehicle" in tid else (HIT_WALKER if "walker" in tid else HIT_STATIC)
             if contact:
                 # contact episode edge: a car pinned against a kerb fires the sensor every tick; scraping the same body
                 # is one lesson
@@ -346,10 +349,10 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 last_hit_t = sim_time
             while not lane_q.empty():
                 ev = lane_q.get_nowait()
-                # solid markings = the paint-discipline lesson; the kerb is felt by the IMU (below)
+                # a crossed solid marking is told to the judge, apart; paint has no bodily signal and is not pain
                 if any("Solid" in str(m.type)
                        for m in getattr(ev, "crossed_lane_markings", [])):
-                    kinds |= 1
+                    kinds |= HIT_PAINT
             # surface: vertical jolt over the surface's own recent baseline (median + k·MAD of moving samples) — a kerb,
             # pothole or bump spikes → the surface toll, edge-gated
             jolt = abs(float(imu_latest["az"]) - 9.81)
@@ -373,16 +376,19 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 # a surface event is a step past 30·MAD of the road's own texture (which spikes past 8·MAD at pace)
                 if (jolt > med_j + 30.0 * mad_j and v_ms > 1.0
                         and (sim_time - last_hit_t) > 0.5 and (sim_time - last_jolt_t) > 0.5):
-                    kinds |= 1                       # the surface bit — felt, not mapped
+                    kinds |= HIT_KERB                # the surface bit — felt, not mapped
                     last_jolt_t = sim_time
             v = ego.get_velocity()
             if _pose_log is not None:
                 try:
                     _tp = ego.get_transform()
-                    # x, y, yaw = ground truth (scoring only); ay, gz = the body's own vestibular sense, logged for sync
+                    # x, y, yaw = ground truth (scoring only); ay, gz = the body's own vestibular sense, logged for sync;
+                    # the last column — metres from the axis of the nearest driving lane (the judge's «holds the lane»)
+                    _wl = cmap.get_waypoint(_tp.location, project_to_road=True, lane_type=carla.LaneType.Driving)
+                    _off = _tp.location.distance(_wl.transform.location) if _wl is not None else float("nan")
                     _pose_log.write(f"{ctr},{sim_time:.3f},{_tp.location.x:.3f},"
                                     f"{_tp.location.y:.3f},{_tp.rotation.yaw:.3f},"
-                                    f"{imu_latest['ay']:.4f},{imu_latest['gz']:.4f}\n")
+                                    f"{imu_latest['ay']:.4f},{imu_latest['gz']:.4f},{_off:.3f}\n")
                 except Exception:
                     swallowed()
             speed_u = math.sqrt(v.x ** 2 + v.y ** 2) * H_PER_M

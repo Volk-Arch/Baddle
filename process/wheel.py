@@ -71,19 +71,22 @@ class Wheel:
         iw = self.rt.vision.world
         return 0.0 if iw is None else float(iw["pull"][1]) - float(iw["pull"][0])
 
-    def _road(self) -> float:
-        """Дорога как вид → кривизна, 1/м, вправо — плюс: голова повёрнута вправо от оси улицы на δ̂ — руки гасят его
-        дугой, что доворачивает тело на −δ̂ за путь, которым тело живёт: пройденный за прожитое время до касания
-        (`v / loom_limit`), но не короче взгляда рук в память (`_ROUTE_VIEWS` высот глаза) — на ползке дуга не рвёт руль.
-        Дорога не прожита или глаз не читал — 0."""
-        iw, vs, cb = self.rt.vision.world, self.rt._video_stream, self.rt._cerebellum
+    def _road(self, k_route: "float | None") -> float:
+        """Дорога как вид → кривизна, 1/м, вправо — плюс: голова повёрнута вправо от оси улицы на δ (сверх прожитого
+        шума чувства, `RoadView.excess`) — руки гасят его дугой, что доворачивает тело на −δ за свой взгляд вперёд: те же
+        три высоты глаза пути, которыми руки читают память (`_ROUTE_VIEWS`). Дорога не прожита, глаз не читал или у
+        ландшафта нет горба — 0. И 0, когда память просит ВЕТКУ: доворот, намеренный на этом взгляде вперёд (`κ·L`),
+        больше шума самого чувства — уход от оси улицы есть намерение, и чувство с ним не спорит (принцип реафференции:
+        ожидаемое от своего акта из ошибки вычитается; сумма `κ_памяти − δ/L` гасила бы поворот на перекрёстке, едва тело
+        довернёт `κ·L`). ⊗ Путь `v / loom_limit`: живьём 26…100 м — чувство до рук не доходило вовсе."""
+        iw, vs = self.rt.vision.world, self.rt._video_stream
         d = None if iw is None else iw["road"]
         if d is None or vs is None or vs._depth_law is None:
             return 0.0
         from process.place_floor import _ROUTE_VIEWS
-        lim = cb.loom_limit() if cb is not None else None
-        v = max(0.0, float(vs.body.v)) if vs.body.v == vs.body.v else 0.0
-        reach = max(v / lim if lim is not None and lim > 0.0 else 0.0, _ROUTE_VIEWS * float(vs._depth_law["eye_h"]))
+        reach = _ROUTE_VIEWS * float(vs._depth_law["eye_h"])
+        if k_route is not None and abs(float(k_route)) * reach > self.rt.road._norm.width():
+            return 0.0
         return -float(d) / reach
 
     def _feet(self, kappa: float) -> "tuple[float, float, float]":
@@ -112,8 +115,7 @@ class Wheel:
         if lat is not None and lat > 0.0:
             # ноги смотрят в память маршрута на своё время до касания: самый крутой изгиб на пути, который тело пройдёт
             # за прожитое время до касания (в видах — высотах глаза пути)
-            eye_h = float(vs._depth_law["eye_h"])
-            far = self.rt.place.route_kappa(views=int(_np.ceil(v / (lim * eye_h))), strongest=True)
+            far = self.rt.place.route_kappa(reach=v / lim, strongest=True)
             bend = max(abs(float(kappa)), 0.0 if far is None else abs(far))
             load = bend * v * v / lat                                 # боковой бросок этой дуги долей прожитого
             gas, brake = min(gas, float(_np.clip(1.0 - load, 0.0, 1.0))), max(brake, float(_np.clip(load - 1.0, 0.0, 1.0)))
@@ -134,7 +136,8 @@ class Wheel:
                               "road": 0.0}
             return
         eye_h = float(vs._depth_law["eye_h"])
-        k_route, road = self.rt.place.route_kappa(), self._road()
+        k_route = self.rt.place.route_kappa()
+        road = self._road(k_route)
         self.kappa_src = (0.0 if k_route is None else float(k_route)) + road     # намерение: ветка памяти ⊕ ход дороги
         avoid = self._hands()
         kappa = self.kappa_src + avoid

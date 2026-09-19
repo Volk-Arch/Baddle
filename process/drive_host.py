@@ -39,6 +39,10 @@ C_TAKEN = 9                                         # кадр (seq), котор
 _CTRL_N = 16
 
 _HITS_CAP = 64
+#: Чем тело коснулось мира — битами порознь: у каждого свой телесный сигнал и свой счёт у судьи. Краска телесного сигнала
+#:   не имеет (Игорь 09-18: «краска — не боль»): судье она строка без бара, телу — ничего.
+HIT_STATIC = 1; HIT_KERB = 2; HIT_VEHICLE = 4; HIT_PAINT = 8; HIT_WALKER = 16
+HIT_PAIN = HIT_STATIC | HIT_KERB | HIT_VEHICLE | HIT_WALKER      # что болит
 
 # ── ready JPEG (host → server) ───────────────────────────────────────────────
 # Кадр мира кодирует хост: PIL отпускает GIL на своих C-проходах, петля мира рядом этого почти не
@@ -257,7 +261,8 @@ class DriveRing:
         return out if float(best["tail"][0]) == seq and float(best["hdr"][0]) == seq else None
 
     def hits_since(self, last_head: int) -> "tuple[int, bool, float, int]":
-        """All crash events past last_head: (new_head, crashed, max_speed, OR-kinds)."""
+        """All contact events past last_head: (new_head, crashed, max_speed, OR-kinds). `crashed` is pain only
+        (`HIT_PAIN`): a crossed solid marking rides in the kinds for the judge and does not hurt."""
         head = int(self.hits[0])
         if head <= last_head:
             return head, False, 0.0, 0
@@ -266,7 +271,7 @@ class DriveRing:
         for c in range(first, head):
             i = c % _HITS_CAP
             kinds |= int(self.hits[2 + i * 2]); speed = max(speed, float(self.hits[3 + i * 2]))
-        return head, bool(kinds), speed, kinds
+        return head, bool(kinds & HIT_PAIN), speed, kinds
 
     def write_motor(self, steer: float, throttle: float) -> None:
         c = self.ctrl

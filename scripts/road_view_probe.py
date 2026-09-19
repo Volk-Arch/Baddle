@@ -142,6 +142,11 @@ def bar_bend(pred, k) -> tuple:
     return ok, f"r {r:+.2f} · знак {sign * 100:3.0f}% · прямая/поворот {quiet:.2f}"
 
 
+def _said(d) -> float:
+    """Чувство промолчало (у ландшафта нет горба) — судье это ноль: знак не угадан."""
+    return 0.0 if d is None else float(d)
+
+
 def streets(yaw) -> np.ndarray:
     return np.round(np.degrees(yaw) / 90.0).astype(int) % 4
 
@@ -152,7 +157,7 @@ def main() -> int:
     verdicts = []
 
     def judge(tag, road, b, js):
-        pred = np.array([road.heading(fld, b["sd"][j].astype(np.float64)) for j in js])
+        pred = np.array([_said(road.heading(fld, b["sd"][j].astype(np.float64))) for j in js])
         ok, txt = bar_heading(pred, b["delta"][js])
         verdicts.append((tag, ok))
         print(f"  {tag:50s} {txt}")
@@ -164,7 +169,7 @@ def main() -> int:
     for g in np.unique(st):
         road = lived(fld, a, st != g)
         for j in np.flatnonzero((st == g) & a["straight"]):
-            pred.append(road.heading(fld, a["sd"][j].astype(np.float64)))
+            pred.append(_said(road.heading(fld, a["sd"][j].astype(np.float64))))
             d.append(a["delta"][j])
     ok, txt = bar_heading(np.array(pred), np.array(d))
     verdicts.append(("ⓐ прожиты три улицы квартала → четвёртая", ok))
@@ -177,7 +182,7 @@ def main() -> int:
     b = D["carla_full"]
     mov = np.flatnonzero(b["v"] > 1.0)
     road = lived(fld, a, np.ones(len(a["v"]), bool))
-    pred = np.array([road.heading(fld, b["s0"][j].astype(np.float64)) for j in mov])
+    pred = np.array([_said(road.heading(fld, b["s0"][j].astype(np.float64))) for j in mov])
     for tag, k in (("сейчас", b["k0"]), ("через 1 с", b["k1"])):
         print(f"  {'прожита carla_live20 → carla_full · κ учителя ' + tag:50s} {bar_bend(-pred, k[mov])[1]}")
     print("=" * 110)
