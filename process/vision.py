@@ -20,6 +20,7 @@ class Vision:
     def __init__(self, rt):
         self.rt = rt
         self._memo = None                # разложение кадра ⊕ прямой взгляд — по тождеству кадра (`eye_frame`)
+        self._fine = None                # (разложение кадра, прямой взгляд ТОНКОГО пути) — по тождеству разложения (`look_fine`)
         self._inner = None               # стоячее поле (`adapters/inner_eye`), рождается первым кадром
         self.frame = None                # разложение кадра, которым поле шагнуло последним (`world_step` раз на кадр)
         self.when = 0.0                  # часы этого кадра, с мира: время источника, иначе часы тела; без обоих часов нет
@@ -55,6 +56,17 @@ class Vision:
         pre = default_eye().look(fr)
         self._memo = (image, arr, fr, right, pre, wide)
         return arr, fr, pre
+
+    def look_fine(self, fr):
+        """Прямой взгляд ТОНКОГО пути глаза (E₂ = 2.5°) по тому же разложению кадра — раз на кадр, по требованию: форма и
+        поверхности, без пары (биение читает грубый путь — поле и набегание)."""
+        if self._fine is not None and self._fine[0] is fr:
+            return self._fine[1]
+        from adapters.eye import Frames, parvo_eye
+        one = Frames(fr.grey, fr.opp, None, fr.shape, fr.fov, fr.wide, fr.wshape, fr.wfov)
+        sight = parvo_eye().look(one)
+        self._fine = (fr, sight)
+        return sight
 
     def field(self):
         """Стоячее поле — одно на дом, в системе головы (`adapters/inner_eye`)."""
@@ -118,7 +130,7 @@ class Vision:
                 # где отолиты отвергали глаз: живьём 38…56% шагов, на записи держала 3…6 м/с на 1.10 уровня (③)
                 body.v = float(adv) * float(body.baseline) / took[2]
             body.advance(took[0], took[2])
-            self._expect_bend(pre, body)
+            self._expect_bend(self.look_fine(fr), body)
             around = float(w["around"]) * bl
             if body.v == body.v and around == around and around > 0.0:
                 # поток сцены — того же рода, что набегание (ход / дальность), но по всему видимому, не по полосе: в
