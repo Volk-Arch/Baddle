@@ -20,7 +20,7 @@ class Vision:
     def __init__(self, rt):
         self.rt = rt
         self._memo = None                # разложение кадра ⊕ прямой взгляд — по тождеству кадра (`eye_frame`)
-        self._fine = None                # (разложение кадра, прямой взгляд ТОНКОГО пути) — по тождеству разложения (`look_fine`)
+        self._fine = None                # (разложение кадра, азимут, взгляд ТОНКОГО пути) — по тождеству разложения (`look_fine`)
         self._inner = None               # стоячее поле (`adapters/inner_eye`), рождается первым кадром
         self.frame = None                # разложение кадра, которым поле шагнуло последним (`world_step` раз на кадр)
         self.when = 0.0                  # часы этого кадра, с мира: время источника, иначе часы тела; без обоих часов нет
@@ -33,6 +33,7 @@ class Vision:
         self._surprise_hist = None       # прожитая неожиданность шага мира (`Lived`)
         self._charge_hist = None         # прожитый заряд момента (`Lived`)
         self._way: list = []             # (путь, интеграл каналов, что взгляд говорил порознь) — виды пути за прожитое время до касания
+        self._way_az = None              # где путь, азимут от оси головы, рад — как его в последний раз прочёл взгляд, служащий пути
         self._path = 0.0                 # пройденный путь тела, м — счёт видов пути
 
     # ── кадр ─────────────────────────────────────────────────────────────────────────────────────
@@ -58,15 +59,16 @@ class Vision:
         self._memo = (image, arr, fr, right, pre, wide)
         return arr, fr, pre
 
-    def look_fine(self, fr):
-        """Прямой взгляд ТОНКОГО пути глаза (E₂ = 2.5°) по тому же разложению кадра — раз на кадр, по требованию: форма и
-        поверхности, без пары (биение читает грубый путь — поле и набегание)."""
-        if self._fine is not None and self._fine[0] is fr:
-            return self._fine[1]
+    def look_fine(self, fr, az: float = 0.0):
+        """Взгляд ТОНКОГО пути глаза (E₂ = 2.5°) по тому же разложению кадра — раз на кадр, по требованию: форма и
+        поверхности, без пары (биение читает грубый путь — поле и набегание). `az` — азимут взгляда от оси головы, рад:
+        зрение центрировано на взгляде, не на оси головы."""
+        if self._fine is not None and self._fine[0] is fr and self._fine[1] == az:
+            return self._fine[2]
         from adapters.eye import Frames, parvo_eye
         one = Frames(fr.grey, fr.opp, None, fr.shape, fr.fov, fr.wide, fr.wshape, fr.wfov)
-        sight = parvo_eye().look(one)
-        self._fine = (fr, sight)
+        sight = parvo_eye().look(one, gaze=(float(az), 0.0))
+        self._fine = (fr, az, sight)
         return sight
 
     def field(self):
@@ -125,7 +127,8 @@ class Vision:
                       # руки — кривизной в 1/м: разносы переводит тело, как дальность и ход
                       "pull": ((float(w["pull"][0]) / bl, float(w["pull"][1]) / bl) if bl > 0.0 else (0.0, 0.0)),
                       "flow": float("nan"),             # поток сцены, 1/с: ход глаза / обычная дальность видимого парой
-                      "bend": None}                     # поворот на метр пути, который вид сулит телу впереди, 1/м
+                      "bend": None,                     # (поворот на метр пути, который вид сулит от взгляда, 1/м · азимут того взгляда)
+                      "way": None}                      # где путь: азимут точки пути от оси головы, рад (`_expect_bend`)
         if body is not None:
             adv = w["advance"]
             if body.v == body.v and (float(w["surprise"]) >= 1.0 or rt._crashed_now):
@@ -137,7 +140,7 @@ class Vision:
                 # где отолиты отвергали глаз: живьём 38…56% шагов, на записи держала 3…6 м/с на 1.10 уровня (③)
                 body.v = float(adv) * float(body.baseline) / took[2]
             body.advance(took[0], took[2])
-            self._expect_bend(self.look_fine(fr), body, 0.0 if neck is None else float(neck))
+            self._expect_bend(fr, body, 0.0 if neck is None else float(neck))
             around = float(w["around"]) * bl
             if body.v == body.v and around == around and around > 0.0:
                 # поток сцены — того же рода, что набегание (ход / дальность), но по всему видимому, не по полосе: в
@@ -165,24 +168,51 @@ class Vision:
             t.step(fld.shift_at, fld.unexplained_at, attended=rt._gaze_hold["well"])
         return self.world
 
-    def _expect_bend(self, pre, body, neck: float) -> None:
-        """Вид говорит мышце рук, чего ждать: `world["bend"]` — поворот на метр пути, который тело почувствует на пути до
-        точки, куда оно смотрит на ходу (`Gaze._going`). Учит его сам пройденный путь: вид, снятый за прожитое время до
-        касания отсюда, связывается с поворотом каналов на метр пути, прочувствованным С ТЕХ ПОР (`Muscle.teach`; доля —
+    def _expect_bend(self, fr, body, neck: float) -> None:
+        """Вид говорит мышце рук, чего ждать: `world["bend"]` — (поворот на метр пути, азимут взгляда, от которого он
+        сказан): куда путь уходит ОТ ВЗГЛЯДА. ЗРЕНИЕ ЦЕНТРИРОВАНО НА ВЗГЛЯДЕ: тонкий взгляд снимается вдоль азимута, куда
+        смотрит глаз, и вид, центрированный на точке пути, не зависит от того, как стоит тело, — ошибку курса чувствуют руки
+        через угол взгляда от тела (`Wheel._gaze_kappa`), а не посул. Учит его сам пройденный путь: вид, снятый за прожитое
+        время до касания отсюда, связывается с поворотом каналов на метр пути, прочувствованным С ТЕХ ПОР, минус то,
+        насколько взгляд тогда уже был повёрнут к пути (`2·(взгляд ⊕ шея)/путь` в единице кривизны; `Muscle.teach`; доля —
         время шага в прожитых временах до касания); удар не учит. Ни поз, ни метров мира — свой путь и свои каналы.
-        Вид снят в системе ГОЛОВЫ — и посул говорит, куда путь уходит от оси головы: поворот тела с тех пор минус то, насколько
-        голова тогда уже была повёрнута к пути (`2·шея/путь` в единице кривизны); так связь вида с путём не зависит от того,
-        куда смотрела голова."""
+        ⊗ Посул вдоль оси головы (мерено 09-20 на сырье: на прямой он возвращал тело на путь, а В ИЗГИБЕ был ШАБЛОНОМ вида
+        учителя — падал в обе стороны от него: +0.015 на оси, +0.007 при −4°, −0.007 при −8°; недорулил на 6° → посул гас →
+        тело выносило; учёба на взглядах в сторону дала из позы −8° дугу +0.016 вместо +0.004 при нужной 0.024)."""
         cb = self.rt._cerebellum
-        ctx = pre.apart
-        if cb is None or ctx is None or not (body.v == body.v):
+        if cb is None or not (body.v == body.v):
             return
-        self.world["bend"] = cb.hands.expect(ctx)
+        hold = self.rt._gaze_hold
+        d0 = hold["dir"]
+        # куда смотрит глаз, азимут от оси головы; глаз никуда не смотрит — вдоль оси головы: путь читается заново (⊗ смотреть
+        #   туда, где путь был прочитан в последний раз: молодая связь увела «где путь» на +91°, за поле зрения, слепой взгляд
+        #   говорил «ноль — ты на пути», и состояние стояло там всю ногу учителя — живьём 09-20)
+        look = float(d0[0]) if d0 is not None else 0.0
+        ctx = self.look_fine(fr, look).apart
+        if ctx is None:
+            return
+        said = cb.hands.expect(ctx)
+        self.world["bend"] = None if said is None else (said, look)
         lim = cb.loom_limit()
+        if said is not None and lim and (hold["way"] or d0 is None or self._way_az is None):
+            # ГДЕ ПУТЬ, перечитывает только взгляд, который пути служит: взгляд на заметное в стороне УЧИТ (урок — тот же
+            #   путь из другой позы взгляда), но путь не двигает — взглянув в сторону, водитель помнит, где дорога (⊗ живьём
+            #   09-20: взгляд на −35° утаскивал «где путь» за собой — издали связь говорит меньше геометрического, — и руки
+            #   дёргали руль в сторону каждого взгляда: краска 21/мин)
+            own = cb.own_pace()
+            reach = max(float(body.v), own if own is not None else 0.0) / float(lim)
+            # …и живёт «где путь» в ОРБИТЕ глаза (фовея целиком в кадре острой камеры): дальше глаз не посмотрит — излишек
+            #   берёт шея, и путь возвращается в орбиту поворотом головы
+            import math
+            from process.saccade import fovea_radius as _fov_r
+            sw = int(fr.shape[1])
+            edge = math.atan((0.5 - max(6, int(_fov_r(fr.shape[:2], fr.fov))) / sw) * 2.0 * math.tan(math.radians(0.5 * float(fr.fov))))
+            self._way_az = max(-edge, min(edge, look + 0.5 * float(said) * reach))
+        self.world["way"] = self._way_az
         if self.rt._crashed_now or not lim or not body.moved > 0.0:
             return
         self._path += float(body.moved)
-        self._way.append((self._path, float(body.yaw_sum), ctx, float(neck)))
+        self._way.append((self._path, float(body.yaw_sum), ctx, float(neck) + look))   # …взгляд тогда — от оси ТЕЛА
         reach = float(body.v) / float(lim)
         while len(self._way) > 1 and self._path - self._way[1][0] >= reach:
             self._way.pop(0)                               # самый старый вид — тот, что снят ровно за охват отсюда
