@@ -8,13 +8,15 @@
 движения — против дуги самого учителя и против прямой. Не «повторяют ли руки кривизну учителя»: водитель держится в поле
 безопасной езды (Gibson & Crooks 1938), и судится, вписывается ли дуга.
 Первый круг — земля не прожита, память мест молчит: ведёт вид. Дальше память может говорить — тело как оно есть.
+`RA_WARM=<запись>` — тело сперва проживает ДРУГИЕ улицы (учителем той записи), память мест стирается, и первый круг
+судимой записи отвечает на главный вопрос: ведёт ли вид там, где тело не возили (Игорь 09-18).
 
 БАРЫ (пре-регистрация 09-20, дуги — до 30 м; кадры вне перекрёстков, ход > 2 м/с):
   ① в изгибах (|κ учителя| > 0.01 1/м) свободный ход по дуге рук не короче хода по ПРЯМОЙ в ≥ 80% кадров, и его медиана
     ≥ 0.8 медианы хода по дуге учителя — порознь для первого круга (ведёт вид) и для остального;
   ② на прямых (|κ учителя| < 0.003) дуга рук держит ≥ 0.9 хода учителя в ≥ 90% кадров — руки не портят прямую.
 
-usage: сперва истина карты — PYTHONIOENCODING=utf-8 .venv-carla10/Scripts/python.exe scripts/map_truth.py carla_ring_0919
+usage: [RA_WARM=carla_live_0917] — см. выше; сперва истина карты — PYTHONIOENCODING=utf-8 .venv-carla10/Scripts/python.exe scripts/map_truth.py carla_ring_0919
        затем судья      — PYTHONIOENCODING=utf-8 RT_SET=carla_ring_0919 .venv/Scripts/python.exe scripts/road_arcs_probe.py
 """
 import os
@@ -40,7 +42,20 @@ from utils import recording as R  # noqa: E402
 from utils.recording import Recording  # noqa: E402
 
 SET = os.environ.get("RT_SET", "carla_ring_0919")
+WARM = os.environ.get("RA_WARM", "")
 CAP_M = 30.0
+
+
+def feed(rt, rec, i) -> dict:
+    """Кадр записи — через живой тракт, руль говорит свою команду."""
+    fk = rec.feed_kwargs(i)
+    rec.drive(rt._video_stream.body, i)
+    rt.wheel.live_frame(False, 0.0, fk["law"], rec.dt, parvo=False)
+    rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"], depth_law=fk["law"], dt=rec.dt, parvo=True,
+                        frame_wide=fk["frame_wide"])
+    tr = {}
+    rt.wheel._motor_emit(tr)
+    return tr
 
 
 def main() -> int:
@@ -58,16 +73,18 @@ def main() -> int:
     rt = Runtime(auto_load=False)
     rt._parvo_owns_scan = True
     rt._stream()
+    if WARM:
+        warm = Recording(WARM)
+        for i in range(warm.n):
+            feed(rt, warm, i)
+        from process.place_floor import PlaceFloor
+        rt.place = PlaceFloor(rt)                                  # мест тело не помнит; прожитое мышц и посул вида остаются
+        rt.vision._way = []
+        print(f"   тело прожило {WARM} ({warm.n * warm.dt:.0f} с учителя), память мест стёрта — судится {SET}", flush=True)
     lap = rec.poses[:, R.POSE_COLS.index("lap")]
     rows = []
     for i in range(rec.n):
-        fk = rec.feed_kwargs(i)
-        rec.drive(rt._video_stream.body, i)
-        rt.wheel.live_frame(False, 0.0, fk["law"], rec.dt, parvo=False)
-        rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"], depth_law=fk["law"], dt=rec.dt, parvo=True,
-                            frame_wide=fk["frame_wide"])
-        tr = {}
-        rt.wheel._motor_emit(tr)
+        tr = feed(rt, rec, i)
         v = float(rec.poses[i, R._POSE_SPEED])
         if i not in at or v <= 2.0 or body[at[i], 0] > 0.5:
             continue

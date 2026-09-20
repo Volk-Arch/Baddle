@@ -6,7 +6,9 @@
 забыванием за `TAU_S` секунд мира; лаг — вершина корреляции по лагам, если она выступает над кривой (mean + σ),
 усиление — МНК на этом лаге. Лаг и есть место мышцы в цепи движений: быстрая действует первой, медленная гасит её
 отклонение от покоя (`Wheel`). ЧЕГО ЖДАТЬ, мышце говорит вид: связь «контекст → что тело потом почувствовало» живётся дельта-правилом
-(`teach` · `expect`: так учится лазающее волокно мозжечка — ни матриц, ни истории кадров); пока тело везут, её учит
+(`teach` · `expect`: так учится лазающее волокно мозжечка — ни матриц, ни истории кадров; РАЗМЕР посула мышца сверяет с
+прожитым: отношение прочувствованного к обещанному по всем прожитым парам — малый шаг правила в широком контексте учит знак
+раньше величины, живьём 09-20 посул был верен знаком и втрое мал); пока тело везут, её учит
 учитель, на своей езде — собственные поправки тела (ошибка между прочувствованным и ожидавшимся и есть то, что добавил
 рефлекс; Kawato: feedback-error learning). Пока прожито меньше `MIN_LIVED` пар, мышца о себе не знает (`gain()` — None),
 и зовущий даёт геометрическую единицу тела.
@@ -26,7 +28,7 @@ LAGS = np.arange(0.0, 0.91, 0.06)    # на каких лагах тело мо�
 
 
 class Muscle:
-    __slots__ = ("_cmd", "_at", "_w", "_o", "_oo", "_c", "_cc", "_co", "lag", "_gain", "_ctx_w", "_ctx_n")
+    __slots__ = ("_cmd", "_at", "_w", "_o", "_oo", "_c", "_cc", "_co", "lag", "_gain", "_ctx_w", "_ctx_n", "_said2", "_said_felt")
 
     def __init__(self) -> None:
         self._cmd: deque = deque()                   # (время, тяга) принятых пар — на длину самого долгого лага
@@ -38,6 +40,7 @@ class Muscle:
         self._gain = None                            # g: чувство = g·тяга на лаге τ; None, пока не прожито
         self._ctx_w = None                           # прожитая связь «контекст → прочувствованное»: веса по входам контекста
         self._ctx_n = 0                              # сколько раз она правилась
+        self._said2 = self._said_felt = 0.0          # прожитые суммы «обещанное²» и «обещанное × прочувствованное» — размер посула
 
     def feel(self, pull: float, felt: float, t: float, pain: bool) -> None:
         """Прожитая пара: `pull` — тяга в той единице, в которой ответ линеен (у рук — руль·скорость), `felt` — что тело
@@ -94,15 +97,20 @@ class Muscle:
             self._ctx_w, self._ctx_n = np.zeros(x.size), 0
         n2 = float(x @ x)
         if n2 > 1e-12 and felt == felt:
-            self._ctx_w += float(share) * (float(felt) - float(self._ctx_w @ x)) * x / n2
+            said = float(self._ctx_w @ x)                    # что связь обещала ДО того, как этот путь её поправил
+            self._said2 += said * said
+            self._said_felt += said * float(felt)
+            self._ctx_w += float(share) * (float(felt) - said) * x / n2
             self._ctx_n += 1
 
     def expect(self, ctx) -> "float | None":
         """Что тело почувствует по этому контексту; None, пока связь не прожита."""
-        if self._ctx_w is None or self._ctx_n < MIN_LIVED:
-            return None
+        if self._ctx_w is None or self._ctx_n < MIN_LIVED or not self._said_felt > 0.0:
+            return None                              # связь не прожита — или обещанное ещё не сходилось с прочувствованным
         x = np.asarray(ctx, dtype=np.float64)
-        return float(self._ctx_w @ x) if x.size == self._ctx_w.size else None
+        if x.size != self._ctx_w.size:
+            return None
+        return float(self._ctx_w @ x) * self._said_felt / self._said2   # посул в прожитом размере
 
     def pull(self, wanted: float, fallback: float) -> float:
         """Тяга под нужное чувство: `wanted / g`; пока усиления нет — `fallback` (геометрическая единица зовущего). БЕЗ
@@ -119,7 +127,8 @@ class Muscle:
                 "sums": {"w": self._w, "o": self._o, "oo": self._oo,
                          "c": self._c.tolist(), "cc": self._cc.tolist(), "co": self._co.tolist()},
                 "lag": float(self.lag), "gain": self._gain,
-                "ctx_w": None if self._ctx_w is None else [float(a) for a in self._ctx_w], "ctx_n": int(self._ctx_n)}
+                "ctx_w": None if self._ctx_w is None else [float(a) for a in self._ctx_w], "ctx_n": int(self._ctx_n),
+                "said": [float(self._said2), float(self._said_felt)]}
 
     @classmethod
     def from_dict(cls, d: dict) -> "Muscle":
@@ -133,4 +142,5 @@ class Muscle:
         m.lag, m._gain = float(d["lag"]), (None if d["gain"] is None else float(d["gain"]))
         m._ctx_w = None if d["ctx_w"] is None else np.asarray(d["ctx_w"], dtype=np.float64)
         m._ctx_n = int(d["ctx_n"])
+        m._said2, m._said_felt = float(d["said"][0]), float(d["said"][1])
         return m

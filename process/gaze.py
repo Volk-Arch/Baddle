@@ -72,13 +72,16 @@ class Gaze:
         if not lim or not go > 0.0 or (not (v == v and v > 0.0) and own is None):
             return None
         reach = max(v if v == v else 0.0, own if own is not None else 0.0) / float(lim)   # докуда тело дойдёт за своё время до касания, м
-        k = self.rt.place.route_kappa(reach=reach)
-        if k is None and self.rt.vision.world is not None:
-            k = self.rt.vision.world["bend"]                     # память молчит — поворот сулит сам вид (`Vision._expect_bend`)
-        az = 0.0 if k is None else 0.5 * float(k) * reach        # направление на точку дуги на этой дальности
-        dep = math.atan2(float(vs._depth_law["eye_h"]), reach)   # …и её угол под горизонтом
         neck = float(vs._depth_law["neck"]) if "neck" in vs._depth_law else 0.0
-        return (float(az) - neck, -float(dep), float(go))                # от оси тела → в систему головы, где стоит глаз
+        k = self.rt.place.route_kappa(reach=reach)
+        if k is not None:
+            az = 0.5 * float(k) * reach - neck                   # память говорит от оси ТЕЛА → в систему головы, где стоит глаз
+        else:
+            # память молчит — куда уходит путь, сулит сам вид (`Vision._expect_bend`), и говорит он уже от оси ГОЛОВЫ
+            bend = self.rt.vision.world["bend"] if self.rt.vision.world is not None else None
+            az = (0.5 * float(bend) * reach) if bend is not None else -neck
+        dep = math.atan2(float(vs._depth_law["eye_h"]), reach)   # …и её угол под горизонтом
+        return (float(az), -float(dep), float(go))
 
     def _held_gaze(self, frame, ex: "dict | None" = None) -> "tuple | None":
         """Вещь целит глаз — двумя правами. Мысль: вещь, которую держит общее ядро, тянет фовею туда, где её объектный

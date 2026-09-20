@@ -107,17 +107,29 @@ class Stream:
         bias = self.rt.gaze._gaze_bias(arr, ex=ex)
         if bias is not None:                 # поле зрения — у разложения кадра (`Frames.fov`)
             prio = bias_field(prio, bias, arr.shape[:2], _fr.fov, _pre)
-        going = self.rt.gaze._going()
+        going, going_cell = self.rt.gaze._going(), None
         if going is not None and float(prio.max()) > 0.0:
             # идущее тело целит взгляд туда, куда идёт: клетка этого направления получает вес темпа тела в единице
             #   самого ландшафта (его вершины) — на полном ходу путь весит как самое заметное в поле
             gr, gs = fld._cells([going[:2]])
+            going_cell = (int(gr[0]), int(gs[0]))
+            if d0 is not None and st["cell"] is not None and float(np.hypot(d0[0] - going[0], d0[1] - going[1])) <= fld._fovea:
+                # глаз уже смотрит туда, куда тело идёт (точка пути в полосе его фовеи): вес пути — держимой клетке, и взгляд
+                #   ВЕДЁТ точку мира, а не скачет за дрожью посула от кадра к кадру (мерено 09-20: без этого руки на прямых
+                #   просили p90 0.008…0.014 1/м); точка подъедет и выйдет из полосы — взгляд перескочит дальше по пути
+                going_cell = (int(st["cell"][0]), int(st["cell"][1]))
             prio = prio.copy()
-            prio[int(gr[0]), int(gs[0])] += going[2] * float(prio.max())
+            prio[going_cell] += going[2] * float(prio.max())
         held = st["cell"]
         hold_gaze(prio, st, dt=dt)
         eye = default_eye()
-        if d0 is None or st["cell"] != held:
+        if (d0 is None or st["cell"] != held) and st["cell"] == going_cell:
+            # взгляд ушёл ТУДА, КУДА ТЕЛО ИДЁТ, — это взгляд к цели, а не к заметному: он садится в саму точку пути и осел
+            #   сразу (мерено 09-20 на записи: оседая по заметности, взгляд на дальний азимут изгиба поднимался с земли на
+            #   фасады — точки земли не держал, и руки замирали на трети нужной кривизны)
+            st["dir"] = (float(going[0]), float(going[1]))
+            st["land"], st["last"], st["extent"] = None, None, 0.0
+        elif d0 is None or st["cell"] != held:
             # уход: саккада садится оседанием ландшафта от победителя, в масштабе его клетки
             r, sp = st["cell"]
             ax, ay = cell_dirs(_pre.ecc[r:r + 1], _pre.alpha[sp:sp + 1])     # направление клетки-победителя

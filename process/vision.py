@@ -137,7 +137,7 @@ class Vision:
                 # где отолиты отвергали глаз: живьём 38…56% шагов, на записи держала 3…6 м/с на 1.10 уровня (③)
                 body.v = float(adv) * float(body.baseline) / took[2]
             body.advance(took[0], took[2])
-            self._expect_bend(self.look_fine(fr), body)
+            self._expect_bend(self.look_fine(fr), body, 0.0 if neck is None else float(neck))
             around = float(w["around"]) * bl
             if body.v == body.v and around == around and around > 0.0:
                 # поток сцены — того же рода, что набегание (ход / дальность), но по всему видимому, не по полосе: в
@@ -165,11 +165,14 @@ class Vision:
             t.step(fld.shift_at, fld.unexplained_at, attended=rt._gaze_hold["well"])
         return self.world
 
-    def _expect_bend(self, pre, body) -> None:
+    def _expect_bend(self, pre, body, neck: float) -> None:
         """Вид говорит мышце рук, чего ждать: `world["bend"]` — поворот на метр пути, который тело почувствует на пути до
         точки, куда оно смотрит на ходу (`Gaze._going`). Учит его сам пройденный путь: вид, снятый за прожитое время до
         касания отсюда, связывается с поворотом каналов на метр пути, прочувствованным С ТЕХ ПОР (`Muscle.teach`; доля —
-        время шага в прожитых временах до касания); удар не учит. Ни поз, ни метров мира — свой путь и свои каналы."""
+        время шага в прожитых временах до касания); удар не учит. Ни поз, ни метров мира — свой путь и свои каналы.
+        Вид снят в системе ГОЛОВЫ — и посул говорит, куда путь уходит от оси головы: поворот тела с тех пор минус то, насколько
+        голова тогда уже была повёрнута к пути (`2·шея/путь` в единице кривизны); так связь вида с путём не зависит от того,
+        куда смотрела голова."""
         cb = self.rt._cerebellum
         ctx = pre.apart
         if cb is None or ctx is None or not (body.v == body.v):
@@ -179,13 +182,13 @@ class Vision:
         if self.rt._crashed_now or not lim or not body.moved > 0.0:
             return
         self._path += float(body.moved)
-        self._way.append((self._path, float(body.yaw_sum), ctx))
+        self._way.append((self._path, float(body.yaw_sum), ctx, float(neck)))
         reach = float(body.v) / float(lim)
         while len(self._way) > 1 and self._path - self._way[1][0] >= reach:
             self._way.pop(0)                               # самый старый вид — тот, что снят ровно за охват отсюда
-        p0, y0, c0 = self._way[0]
+        p0, y0, c0, n0 = self._way[0]
         if self._path - p0 >= reach:
-            cb.hands.teach(c0, (float(body.yaw_sum) - y0) / (self._path - p0), float(body.moved) / reach)
+            cb.hands.teach(c0, (float(body.yaw_sum) - y0 - 2.0 * n0) / (self._path - p0), float(body.moved) / reach)
 
     # ── фиксация ─────────────────────────────────────────────────────────────────────────────────
     def _features(self, image, gaze=(0.0, 0.0), right=None, wide=None) -> dict:
