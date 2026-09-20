@@ -603,7 +603,7 @@ def live(condition: str, rt=None) -> dict:
             rec["pursuit"].append(bool(tr["motor"]["route"]))
             rec["why"][tr["motor"]["why"]] = rec["why"].get(tr["motor"]["why"], 0) + 1
             rec["story"].append((float(getattr(tl, "sim", float("nan"))), tr["motor"]["why"], float(tr["motor"]["throttle"]),
-                                 rt.place._place_at, float(tr["motor"]["road"]), bool(tr["motor"]["reverse"])))
+                                 rt.place._place_at, bool(tr["motor"]["reverse"])))
             _b = getattr(getattr(rt, "_video_stream", None), "body", None)
             rec["motor_trace"].append((float(getattr(tl, "sim", float("nan"))), tr["motor"]["steer"], tr["motor"]["throttle"],
                                        tr["motor"]["why"], tr["motor"]["geo"],
@@ -752,8 +752,7 @@ def story(rec: dict, world_v: list, pose_log) -> list:
         inw = (wv[:, 0] >= lo) & (wv[:, 0] < lo + 10.0) if len(wv) else np.zeros(0, dtype=bool)
         row = {"t": float(lo), "why": {k: v / m.size for k, v in why.items()},
                "pedal": float(np.mean([st[i][2] for i in m])),
-               "road": float(np.median([abs(st[i][4]) for i in m])),
-               "back": float(np.mean([st[i][5] for i in m])),
+               "back": float(np.mean([st[i][4] for i in m])),
                "place": (int(places[0]), int(places[-1])) if places else None,
                "v": float(np.mean(wv[inw, 1]) * V_DESIGN_MS) if inw.any() else float("nan"),
                "hits": {k: sum(1 for tt, kk in rec["kinds"] if lo <= tt < lo + 10.0 and kk & b) for k, b in
@@ -1111,8 +1110,8 @@ def main():
                     off += f" · от оси полосы {w['lane'][0]:.1f} м (макс {w['lane'][1]:.1f}; в 1.5 м {w['lane'][2] * 100:.0f}%)"
                 hits = " ".join(f"{k} {v}" for k, v in w["hits"].items() if v)
                 back = f" · пятится {w['back'] * 100:.0f}%" if w["back"] else ""
-                print(f"      {w['t']:4.0f}…{w['t'] + 10:<4.0f} вёл: {who:32s} ход {w['v']:4.1f} м/с · педаль {w['pedal']:+.2f} · "
-                      f"|дорога| {w['road']:.4f} 1/м{back} · место {w['place']}{off}{' · ' + hits if hits else ''}")
+                print(f"      {w['t']:4.0f}…{w['t'] + 10:<4.0f} вёл: {who:32s} ход {w['v']:4.1f} м/с · педаль {w['pedal']:+.2f}"
+                      f"{back} · место {w['place']}{off}{' · ' + hits if hits else ''}")
             for key, name in (("off", "пути учителя"), ("lane", "оси полосы")):
                 offs = [w[key] for w in r["story"] if key in w]
                 if offs:

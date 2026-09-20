@@ -273,8 +273,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         #   `seat_pitch` растёт (судья — `carla_body_sense_probe` ①).
         wt = SimpleNamespace(steer=0.0, throttle=0.0,          # применённый акт этого тика (`get_control`)
                              speed=0.0, eye_h=_eye_h_m(), g_lat=0.0, g_lon=0.0, yaw_rate=0.0,
-                             seat_pitch=0.0, roll=0.0,
-                             driven=1.0 if _autopilot else 0.0)   # чьи руки на руле: учителя или свои
+                             seat_pitch=0.0, roll=0.0)
 
         # прогрев — два тика: рывок посадки и прикрепления проживаются в них; их отсчёты IMU телу не идут (`imu_from`),
         #   кадры сливаются

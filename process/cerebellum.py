@@ -17,13 +17,10 @@ MIN_LIVED = 30          # образцов, прежде чем статисти
 WINDOW_S = 180.0        # секунд мира истории — три минуты: свойства тела живут минутами, живьём и на записи одинаково
 TAU_S = 180.0           # память руля, с мира — те же три минуты: пара старее забывается плавно, а не выпадает из окна
 LAGS = np.arange(0.0, 0.91, 0.06)   # на каких лагах поворот может отвечать рулю, с
-# анатомия зернистого слоя (как у мозжечка и грибовидного тела: редкое случайное расширение входа): сколько зернистых
-#   клеток, со скольких клеток вида собирает каждая, сколько из них активны разом (k победителей)
-_GRANULE, _FAN, _ACTIVE = 20000, 6, 50
 
 
 class Cerebellum:
-    __slots__ = ("_lat", "_lon", "_loom", "_flow", "_pull", "_novel", "_gran", "_ltd", "_views", "_pace", "_push", "_cmd", "_at", "_w", "_o", "_oo", "_c", "_cc", "_co",
+    __slots__ = ("_lat", "_lon", "_loom", "_flow", "_pull", "_pace", "_push", "_cmd", "_at", "_w", "_o", "_oo", "_c", "_cc", "_co",
                  "lag", "_gain", "_t")
 
     def __init__(self) -> None:
@@ -34,10 +31,6 @@ class Cerebellum:
         self._loom = Lived(WINDOW_S, MIN_LIVED)      # набегание по ходу, 1/с, без удара — норма ног (`Wheel._feet`)
         self._flow = Lived(WINDOW_S, MIN_LIVED)      # поток сцены, 1/с (ход глаза / обычная дальность видимого), без удара — норма ног
         self._pull = Lived(WINDOW_S, MIN_LIVED)      # тяга рук (сильнейшая из двух), 1/м, без удара — норма рук (`Wheel._hands`)
-        self._novel = Lived(WINDOW_S, MIN_LIVED)     # новизна вида на прожитой дороге (пока тело везут) — шум чувства, норма рук и ног
-        self._gran = None                            # зернистый слой: из каких клеток вида собирает каждая зернистая клетка
-        self._ltd = None                             # память знакомости: веса зернистых клеток, ослабленные прожитыми видами
-        self._views = 0                              # сколько видов прожито
         self._pace = Lived(WINDOW_S, MIN_LIVED)      # ход тела под газом, м/с, без удара — каким ходом тело живёт
         self._push = Lived(WINDOW_S, MIN_LIVED)      # чем тело отвечает газу на малом ходу: толчок отолитов на единицу газа
         self._cmd: deque = deque()                   # (время, руль·скорость) принятых пар — на длину самого долгого лага
@@ -87,38 +80,6 @@ class Cerebellum:
         """Какой тягой руки обычно живут без удара, 1/м — девятый дециль: сверх него стоящее в полосе берёт руль; None,
         пока не прожито."""
         return self._pull.percentile(90)
-
-    def _granule(self, view) -> np.ndarray:
-        """Вид (раскладка поверхностей поля, `nan` — клетка не читана) → какие зернистые клетки активны: каналы
-        нормированы своим размахом этого кадра (делительная нормировка), ON и OFF порознь, каждая зернистая клетка
-        складывает свои `_FAN` случайных входов, активны `_ACTIVE` сильнейших."""
-        x = np.asarray(view, dtype=np.float32)
-        rms = np.sqrt(np.nanmean(x * x, axis=(0, 1)))
-        x = np.nan_to_num(x / np.maximum(rms, 1e-9), nan=0.0).ravel()
-        code = np.concatenate([np.maximum(x, 0.0), np.maximum(-x, 0.0)])
-        if self._gran is None:
-            self._gran = np.random.default_rng(0).integers(0, code.size, size=(_GRANULE, _FAN))
-        return np.argpartition(code[self._gran].sum(axis=1), -_ACTIVE)[-_ACTIVE:]
-
-    def novelty(self, view, write: bool) -> "float | None":
-        """Новизна вида ∈ [0, 1]: доля его активных зернистых клеток с ещё не ослабленным весом, долей того, что дал бы
-        вовсе непрожитый вид. `write` — тело ВЕЗУТ (руль крутят не его руки): вид проживается — веса его активных клеток
-        ослабляются. Своя езда памяти не пишет: уходя с дороги, тело переписало бы дорогу под свою ошибку. Память —
-        веса фиксированного размера, видов она не хранит: узнаёт, а вспомнить не может. None, пока не прожита."""
-        if self._ltd is None:
-            self._ltd = np.ones(_GRANULE, dtype=bool)
-        a = self._granule(view)
-        blank = float(self._ltd.mean())
-        n = float(np.clip(self._ltd[a].mean() / blank, 0.0, 1.0)) if blank > 0.0 else 0.0
-        if write:
-            self._ltd[a] = False
-            self._views += 1
-            self._novel.add(n, self._t)
-        return n if self._views >= MIN_LIVED else None
-
-    def novel_usual(self) -> "float | None":
-        """Какой новизной вид обычно встречает тело на прожитой дороге — девятый дециль: ниже него вид знаком."""
-        return self._novel.percentile(90)
 
     def feel_pace(self, v: float, gas: float, crashed: bool) -> None:
         """Ход тела под газом, без удара."""
@@ -236,9 +197,6 @@ class Cerebellum:
         return {"lat": self._lat.to_list(), "lon": self._lon.to_list(),
                 "loom": self._loom.to_list(), "flow": self._flow.to_list(), "pull": self._pull.to_list(),
                 "pace": self._pace.to_list(),
-                "novel": self._novel.to_list(), "views": int(self._views),
-                # память знакомости — биты (вес зернистой клетки ослаблен или нет); зернистый слой — анатомия, не память
-                "ltd": None if self._ltd is None else np.packbits(self._ltd).tobytes().hex(),
                 "push": self._push.to_list(),
                 "cmd": [[float(a), float(b)] for a, b in self._cmd], "at": self._at,
                 "sums": {"w": self._w, "o": self._o, "oo": self._oo,
@@ -253,10 +211,6 @@ class Cerebellum:
         c._loom.restore(d["loom"])
         c._flow.restore(d["flow"])
         c._pull.restore(d["pull"])
-        c._novel.restore(d["novel"])
-        c._views = int(d["views"])
-        if d["ltd"] is not None:
-            c._ltd = np.unpackbits(np.frombuffer(bytes.fromhex(d["ltd"]), dtype=np.uint8))[:_GRANULE].astype(bool)
         for a, b in d["cmd"]:
             c._cmd.append((float(a), float(b)))
         c._at = None if d["at"] is None else float(d["at"])

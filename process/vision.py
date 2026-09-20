@@ -24,7 +24,7 @@ class Vision:
         self.frame = None                # разложение кадра, которым поле шагнуло последним (`world_step` раз на кадр)
         self.when = 0.0                  # часы этого кадра, с мира: время источника, иначе часы тела; без обоих часов нет
         self._when_prev = None           # часы прошлого шага — их разность есть время шага для стоячего поля
-        self.world = None                # прожитое последнего шага мира: shift · surprise · explained · act_residual · advance · free · pull · novel · flow
+        self.world = None                # прожитое последнего шага мира: shift · surprise · explained · act_residual · advance · free · pull · flow
         self.event = False               # событие мира на последнем шаге — неожиданность из ряда вон над своей историей
         self.memorable = False           # памятен ли кадр: событие мира ⊕ заряд разбора (`_appraise_frame`)
         self._appraised = None           # кадр, разобранный аппрайзалом (раз на кадр)
@@ -92,9 +92,6 @@ class Vision:
                 lane = rt._source_eye_h() / float(body.baseline)      # полоса тела — его же единица пути, разносов глаз
         # копия намерения руля — глазу: полоса тела гнётся по дуге, которой руль намерен идти (1/разнос)
         bend = float(rt.wheel.kappa_src) * float(body.baseline) if body is not None else 0.0
-        # память сторон мозжечка учит путь, пройденный без боли: стоянка и удар её не учат
-        moved = (max(0.0, float(body.v)) * took[2]
-                 if body is not None and body.v == body.v and not rt._crashed_now else 0.0)
         w = self.field().step(pre, turn=turn, reach=reach, lane=lane, dt=step_s, bend=bend)
         self.frame = fr
         # свободная дальность — наружу в метрах: разносы глаз переводит тело (`baseline`), как и ход
@@ -106,13 +103,7 @@ class Vision:
                       "free": (free * bl if body is not None and free == free else float("nan")),
                       # руки — кривизной в 1/м: разносы переводит тело, как дальность и ход
                       "pull": ((float(w["pull"][0]) / bl, float(w["pull"][1]) / bl) if bl > 0.0 else (0.0, 0.0)),
-                      "novel": None,                    # новизна вида для памяти знакомости мозжечка, 0…1
                       "flow": float("nan")}             # поток сцены, 1/с: ход глаза / обычная дальность видимого парой
-        cb = rt._cerebellum
-        if w["lay"] is not None and cb is not None:
-            law = rt._video_stream._depth_law if rt._video_stream is not None else None
-            # память знакомости живёт, пока тело ВЕЗУТ (закон источника говорит, чьи руки на руле) и едут без боли
-            self.world["novel"] = cb.novelty(w["lay"], write=bool(law and "driven" in law and law["driven"] and moved > 0.0))
         if body is not None:
             adv = w["advance"]
             if body.v == body.v and (float(w["surprise"]) >= 1.0 or rt._crashed_now):

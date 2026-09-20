@@ -63,7 +63,6 @@ S_EYE_H = 5
 #   наклон глаза вниз от своей дороги (= −тангаж UE), знак как у `Recording.seat_pitch` (судит
 #   `carla_body_sense_probe`); читает смена посадки в `Stream._intake`. У крена читателя сейчас нет.
 S_PITCH = 6; S_ROLL = 7
-S_DRIVEN = 10                      # тело ВЕЗУТ: руль крутят не его руки (автопилот-учитель)
 S_STEER = 8; S_THROTTLE = 9        # применённый акт этого тика (руки автопилота или своя команда);
                                     #   тонкий путь читает его как акт
 _META_N = 16
@@ -223,7 +222,6 @@ class DriveRing:
             law["t"] = float(meta[S_SIM_TIME])
             law["steer"] = float(meta[S_STEER])
             law["throttle"] = float(meta[S_THROTTLE])
-            law["driven"] = bool(meta[S_DRIVEN])
             # высота кадра уточняет заголовок; ноль — мир её не мерит
             if float(meta[S_EYE_H]) > 0.1:
                 law["eye_h"] = float(meta[S_EYE_H])
@@ -390,6 +388,5 @@ def _meta_from(world, sim_time: float) -> "np.ndarray":
     m[S_EYE_H] = float(world.eye_h)
     m[S_STEER] = float(world.steer)
     m[S_THROTTLE] = float(world.throttle)
-    m[S_DRIVEN] = float(world.driven)
     return m
 
