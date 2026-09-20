@@ -1,18 +1,20 @@
-"""Этаж вещи: ямы из целых видов фовеи ⊕ шестерёнка «вещь ↔ слово» в общем ядре.
+"""Этаж вещи: объектные файлы ⊕ знакомость вида по словам ⊕ шестерёнка «вещь ↔ слово» в общем ядре.
 
-Орган держит только своё ядро ям (`adapters/thing_field`). Слов здесь нет: узел слова и долговременное
-ребро «вещь → слово» живут в общем ядре, а звук слова берётся у уха (`LearnedHearing.code`).
+УЗНАВАНИЕ — ЗНАКОМОСТЬ, НЕ АЛЬБОМ: видов вещей этаж не хранит. «Та же вещь» — непрерывность объектного файла или слово
+учителя (`adapters/thing_field.ObjectFiles`), «что это» — слово, чьей памяти вид знаком (`Familiar`: зернистый слой ⊕ биты
+на слово; узнаёт, а вспомнить не может). Слов здесь нет: узел слова и долговременное ребро «вещь → слово» живут в общем
+ядре, звук слова берётся у уха (`LearnedHearing.code`).
 """
 from __future__ import annotations
 
 
 class ThingFloor:
-    """«Что это» одного дома: ямы вещей, их объектные файлы и шестерёнка вещь ↔ слово."""
+    """«Что это» одного дома: объектные файлы вещей, знакомость их видов по словам и шестерёнка вещь ↔ слово."""
 
     def __init__(self, rt):
         self.rt = rt
-        self._things = None                # этаж вещи (`adapters/thing_field`)
-        self._dug_at: dict = {}            # яма → где было тело, когда в неё лёг последний вид (x, y его одометрии)
+        self._things = None                # объектные файлы (`adapters/thing_field.ObjectFiles`)
+        self._fam = None                   # знакомость вида по словам (`adapters/thing_field.Familiar`)
 
     @property
     def n_things(self) -> int:
@@ -20,109 +22,102 @@ class ThingFloor:
         return int(t.n_wells) if t is not None else 0
 
     def _things_core(self):
-        """Ядро вещей (`adapters/thing_field`), создаётся при первом обращении. Своё, как у места и у слова:
-        периринальная кора (непространственная личность) отдельна от парагиппокампальной (место) и сходится
-        с ней в энторинальной (`docs/brain-map.ru.md`). Слов в нём нет — слово живёт в общем ядре (`publish_thing`)."""
+        """Объектные файлы вещей, создаются при первом обращении. Этаж свой, как у места и у слова: периринальная кора
+        (непространственная личность) отдельна от парагиппокампальной (место) и сходится с ней в энторинальной
+        (`docs/brain-map.ru.md`)."""
         t = self._things
         if t is None:
             from adapters.eye import _BAND_EDGES, default_eye
-            from adapters.thing_field import ThingField
-            from process.place_floor import _PLACE_STEP_VIEWS
-            # норма шага вещи живёт в СВОИХ ШАГАХ, окном того же числа, что у места: вид ложится путём тела, а не
-            #   кадром, и окно в секундах мира не набирало тридцати шагов — норма не проживалась, чтение не умело отказать
-            t = self._things = ThingField(band=float(default_eye()._ang[1][_BAND_EDGES[1]]), span=_PLACE_STEP_VIEWS)
+            from adapters.thing_field import ObjectFiles
+            t = self._things = ObjectFiles(band=float(default_eye()._ang[1][_BAND_EDGES[1]]))
         return t
 
-    def see_thing(self, views, label: "str | None" = None, at=None, extent: float = 0.0) -> dict:
-        """Осмотр → яма вещи: рытьё (`_dig_thing`), затем чтение (`_read_dug`).
+    def _familiar(self):
+        f = self._fam
+        if f is None:
+            from adapters.thing_field import Familiar
+            f = self._fam = Familiar()
+        return f
 
-        Виды — одна вещь по непрерывности (живой объектный файл, `at_well`) либо по слову учителя
-        (`thing_of_word`), никогда по сходству: слияние по сходству отравляет ямы.
-        `at` — акт прибытия осмотра (рад от оси источника), `extent` — масштаб его посадки (рад), протяжённость
-        объектного файла; у карточки их нет. → {key, name, known, n_things, share}: сравнение, не вердикт."""
+    def see_thing(self, views, label: "str | None" = None, at=None, extent: float = 0.0) -> dict:
+        """Осмотр → объектный файл (`_dig_thing`), затем чтение (`_read_dug`). `at` — акт прибытия осмотра (рад от оси
+        источника), `extent` — масштаб его посадки (рад); у карточки их нет. → {key, name, known, n_things, share}:
+        сравнение, не вердикт."""
         return self._read_dug(self._dig_thing(views, label, at, extent))
 
     def _dig_thing(self, views, label: "str | None" = None, at=None, extent: float = 0.0) -> "dict | None":
-        """Быстрая половина осмотра: виды ложатся в яму по непрерывности (живой файл под актом) или по слову
-        учителя. Отдаёт вырытое и орган до рытья (число видов, норма шага), чтобы `_read_dug` читал ядро таким,
-        каким оно было до осмотра, когда бы ни шло. Часы нормы шага — свои виды органа. `None` — видов нет."""
+        """Быстрая половина осмотра: взгляд ложится в объектный файл — по слову учителя (`thing_of_word`), иначе по
+        непрерывности (живой файл под актом, `at_well`), иначе открывается новый; по сходству — никогда. Слово учителя
+        проживает вид в памяти знакомости этого слова. `None` — видов нет."""
         import numpy as _np
         t = self._things_core()
         vs = [v for v in (views or []) if v is not None and _np.any(_np.asarray(v))]
         if not vs:
             return None
-        n0, bar0 = t.n, t.steps.width()
         word = str(label or "").strip()
         same = self.thing_of_word(word) if word else t.at_well(at)
-        cur = self.rt.place._place_cur                            # место мига — контекст новой ямы и чтения
-        place = -1 if cur is None else int(cur)
-        # файл вещи — путь, не время (закон мест): вид ложится в новую яму, по слову учителя, у источника без тела —
-        #   или когда тело прошло высоту глаза с прошлого вида этой ямы; между видами файл держится взглядом
-        #   (`attend`). ⊗ Вид на каждый миг: за 150 с учителя 3001 вид в 544 ямах, связка — сотни мегабайт, а стоя
-        #   одинаковые виды сжимали норму шага
-        vs_ = self.rt._video_stream
-        here = None if vs_ is None or vs_._depth_law is None or "eye_h" not in vs_._depth_law else (
-            float(vs_.body.x), float(vs_.body.y))
-        last = self._dug_at[int(same)] if same is not None and int(same) in self._dug_at else None
-        if not word and here is not None and last is not None and _np.hypot(
-                here[0] - last[0], here[1] - last[1]) < self.rt._source_eye_h():
-            t.attend(int(same), at, extent)
-            return {"w": int(same), "same": same, "n0": n0, "bar0": bar0, "views": vs, "word": word, "place": place}
-        w = t.dig(vs, None, at=at, same=same, extent=extent, place=place)
-        if here is not None:
-            self._dug_at[int(w)] = here
-        return {"w": int(w), "same": same, "n0": n0, "bar0": bar0, "views": vs, "word": word, "place": place}
+        cur = self.rt.place._place_cur                            # место мига — где файл открыт
+        if same is None:
+            w = t.open(at, extent, place=-1 if cur is None else int(cur))
+        else:
+            w = int(same)
+            t.attend(w, at, extent)
+        if word:
+            fam = self._familiar()
+            for v in vs:
+                fam.live(word, v)
+        return {"w": int(w), "same": same, "views": vs, "word": word}
 
     def _read_dug(self, dug) -> dict:
-        """Медленная половина осмотра: оседание видов в ядре вещей, каким оно было до рытья (первые `n0` видов при
-        норме шага того мига), и слово шестерёнкой. → {key, name, known, n_things, share}: сравнение, не вердикт."""
+        """Медленная половина осмотра: имя — слово учителя, иначе слово файла по шестерёнке (непрерывность: это та же
+        названная вещь — её новый вид проживается в памяти её слова, так копится терпимость к промаху взгляда), иначе —
+        слово, чьей памяти вид знаком (`Familiar.read`; без «да» учителя и без непрерывности память НЕ пишется: узнанное
+        по сходству отравляло бы её). → {key, name, known, n_things, share}: сравнение, не вердикт."""
         t = self._things_core()
         if dug is None:
             return {"key": None, "name": None, "known": False, "n_things": t.n_wells, "share": 0.0}
-        # место подсказывает вещь, как путь подсказывает место: сперва среди ям, вырытых в этом месте, при отказе —
-        #   среди всех (чтение умеет отказать; яма этого же осмотра ещё не в счёте — `upto`)
-        here = [int(w) for w in t.alive() if w < t.place.size and int(t.place[w]) == int(dug["place"])
-                and int(w) != int(dug["w"])] if int(dug["place"]) >= 0 else []
-        rw = None
-        if here:
-            rw, share, _ev, _hit = t.read(dug["views"], among=here, upto=dug["n0"], bar=dug["bar0"])
-        if rw is None:
-            rw, share, _ev, _hit = t.read(dug["views"], upto=dug["n0"], bar=dug["bar0"])
-        read_key = f"t{rw}" if rw is not None else None
         key = f"t{dug['w']}"
-        # имя — слово учителя, иначе слово ямы, в которую легло, иначе узнанной; каждое слово читается раз
-        name = dug["word"] or (self.thing_word(key)[0] if dug["same"] is not None else None)
-        if not name and read_key is not None and not (read_key == key and dug["same"] is not None):
-            name = self.thing_word(read_key)[0]
-        return {"key": key, "name": name,
-                "known": dug["same"] is not None or read_key == key, "n_things": t.n_wells,
-                "share": float(share) if rw is not None else 0.0}
+        fam = self._familiar()
+        name, share = dug["word"] or None, 1.0 if dug["word"] else 0.0
+        if not name and dug["same"] is not None:
+            name = self.thing_word(key)[0]
+            if name:
+                share = 1.0
+                for v in dug["views"]:
+                    fam.live(name, v)
+        if not name:
+            name, share = fam.read(dug["views"][-1])
+        return {"key": key, "name": name, "known": dug["same"] is not None or name is not None,
+                "n_things": t.n_wells, "share": float(share)}
 
-    def publish_thing(self, key: "str | None", word: "str | None" = None, seen: "str | None" = None) -> bool:
+    def name_of(self, view) -> "tuple[str | None, float]":
+        """Чьей памяти знаком этот вид — чтение без осмотра (ничего не открывает и не пишет)."""
+        return self._familiar().read(view)
+
+    def publish_thing(self, key: "str | None", word: "str | None" = None, seen: "str | None" = None, view=None) -> bool:
         """Осевшая вещь садится узлом в общее ядро вместе со словом; → удалось ли.
 
-        Вещь и слово («вещь:k», «слово:w») ложатся в одно окно удержания. Слово — от учителя этой публикации
-        (`word`), иначе то, что шестерёнка уже знает. Слово учителя сажает от вещи к слову долговременное направленное
-        ребро (`plant_edge(durable=…)`): его читает `thing_word`, обратно — `thing_of_word`; глубина ребра — сколько раз
-        вещь назвали, а не сколько кадров на неё смотрели. Портрет ямы (`ThingField.portrait`) переводится в ширину ядра
-        проекцией, не срезом.
+        Вещь и слово («вещь:k», «слово:w») ложатся в одно окно удержания. Слово — от учителя этой публикации (`word`),
+        иначе то, что шестерёнка уже знает. Слово учителя сажает от вещи к слову долговременное направленное ребро
+        (`plant_edge(durable=…)`): его читает `thing_word`, обратно — `thing_of_word`; глубина ребра — сколько раз вещь
+        назвали, а не сколько кадров на неё смотрели. Портрет вещи — её НЫНЕШНИЙ вид против среднего всего виденного
+        (`view`, проекцией в ширину ядра): альбома видов нет, узел вещи есть то, что глаз видит сейчас; вид не дан, а узел
+        уже в ядре — освежается он.
 
-        `seen` — слово, которым вещь УЗНАНА этим осмотром (`_read_dug`). Вещь, показанная заново, — новый файл
-        (непрерывности с прошлым показом нет), и своего слова у него ещё нет; узнанное держится вместе с ним, но
+        `seen` — слово, которым вещь УЗНАНА этим осмотром (`_read_dug`). Узнанное держится вместе с вещью, но
         долговременного ребра не сажает: ребро есть счёт НАЗЫВАНИЙ учителем, а не узнаваний.
 
         Кого публиковать, решает зовущий (`Vision._recognise`: по праву — слово, имя или памятный кадр). Окно от глаза
-        не сворачивает чанков (`chunk_min=0`): взгляды — не предложение, и чанк из них никто не читает; заряда узлам
-        вещи не даётся — его читает только ночь чанков."""
+        не сворачивает чанков (`chunk_min=0`); заряда узлам вещи не даётся — его читает только ночь чанков."""
         k = str(key or "").strip()
         bc = self.rt.substrate.belief_core
         if not k or bc is None:
             return False
-        xi = self._thing_phases(k)
+        xi = self._thing_phases(k, view)
         if xi is None:
             return False
         taught = str(word or "").strip()
-        w = taught or str(seen or "").strip() or (self.thing_word(k, xi)[0] or "")   # портрет вещи считается один раз
+        w = taught or str(seen or "").strip() or (self.thing_word(k, xi)[0] or "")
         items = [(f"вещь:{k}", xi)]
         wph = self._word_phases(w) if w else None
         if wph is not None:
@@ -132,18 +127,21 @@ class ThingFloor:
             bc.plant_edge(xi, wph, durable=(f"вещь:{k}", f"слово:{w}"))   # вещь → слово: назвали — надолго
         return True
 
-    def _thing_phases(self, key: "str | None"):
-        """Портрет ямы в фазах общего ядра — проекцией портрета (`ThingField.portrait`)."""
+    def _thing_phases(self, key: "str | None", view=None):
+        """Фазы вещи в общем ядре: её нынешний вид против среднего всего виденного — проекцией; без вида — фазы узла,
+        если он уже в ядре."""
         import numpy as _np
         k = str(key or "").strip()
-        t = self._things
         bc = self.rt.substrate.belief_core
-        if not k.startswith("t") or not k[1:].isdigit() or t is None or bc is None:
+        if not k.startswith("t") or not k[1:].isdigit() or bc is None:
             return None
-        pt = t.portrait(int(k[1:]))
-        if pt is None:
-            return None
-        return bc._project(pt) % (2 * _np.pi)
+        if view is None:
+            return bc._nodes.get(f"вещь:{k}")
+        from core.belief import unit as _unit
+        f = self._familiar()
+        v = _unit(view).astype(float)
+        pt = v - f._mean if f._mean is not None and f._mean.size == v.size else v
+        return bc._project(_unit(pt)) % (2 * _np.pi)
 
     def _word_phases(self, word: str):
         """Фазы слова в общем ядре — код уха его звука (`LearnedHearing.code`; незнакомое слово произносит рот),
@@ -165,14 +163,12 @@ class ThingFloor:
         if xt is None:
             xt = bc._nodes.get(f"вещь:{k}")
         if xt is None:
-            xt = self._thing_phases(k)
-        if xt is None:
             return None, 0.0
         k, sc = bc.step_from(xt, f"вещь:{k}", kind="слово:")   # одно чтение «что за чем»
         return (k[len("слово:"):] if k is not None and sc > 0.5 else None), float(sc)
 
     def thing_of_word(self, word: "str | None") -> "int | None":
-        """Обратная шестерёнка: слово учителя → живая яма вещи с сильнейшим ребром в узел слова. Незнакомое
+        """Обратная шестерёнка: слово учителя → живой файл вещи с сильнейшим ребром в узел слова. Незнакомое
         слово (узла нет) → None: новая вещь. Порог 0.5 — тот же, что у `thing_word`."""
         w = str(word or "").strip()
         t = self._things
@@ -183,12 +179,11 @@ class ThingFloor:
         if xw is None:
             return None
         alive = set(t.alive().tolist())
-
         k, sc = bc.step_from(xw, f"слово:{w}", keys=[f"вещь:t{i}" for i in sorted(alive)], backward=True)   # то же чтение, назад по ребру
         return int(k[len("вещь:t"):]) if k is not None and sc > 0.5 else None
 
     def sleep_things(self) -> dict:
-        """Ночь для вещей (`ThingField.night` → `downscaled`): не пережитое снова уходит. → {орган: {pruned, left}} —
+        """Ночь для вещей (`ObjectFiles.night` → `downscaled`): не пережитое снова уходит. → {орган: {pruned, left}} —
         часть ответа `sleep_wave_organs`."""
         out: dict = {}
         t = self._things

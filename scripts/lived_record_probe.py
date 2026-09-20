@@ -45,8 +45,8 @@ from utils.determinism import pin  # noqa: E402
 
 pin()
 from utils.recording import POSE_COLS, open_set  # noqa: E402
-from scripts.lived_judge_probe import (judge_d, record_places, record_steps, record_things,  # noqa: E402
-                                       report_d, report_places, report_things)
+from scripts.lived_judge_probe import (judge_d, record_places, record_steps,  # noqa: E402
+                                       report_d, report_places)
 
 
 def main() -> int:
@@ -67,7 +67,6 @@ def main() -> int:
                       float(_P[now["i"], _pyaw]), int(_P[now["i"], _plap]))
     places = record_places(rt, _truth)
     # ⊙ диагноз чтения вещи (роадмап 10, прибор без бара): узнаёт ли чтение вещь прежнего круга — та же истина позы
-    things = record_things(rt, _truth)
     print(f"{rec.name}: {rec.n} frames · step {rec.dt:.4f} s · "
           f"{'the sensor' if rec.t is not None else 'the pose'} feels the canals", flush=True)
     t0 = time.time()
@@ -94,8 +93,6 @@ def main() -> int:
         pickle.dump(steps, f)
     with open(log[:-4] + "_places.pkl", "wb") as f:
         pickle.dump(places, f)
-    with open(log[:-4] + "_things.pkl", "wb") as f:
-        pickle.dump(things, f)
     d = judge_d(steps, log)
     d["raw"] = log
     d["run"] = {"recognised": rec.n, "skipped": 0, "error": None, "world_s": float(times[-1] - times[0]),
@@ -103,7 +100,6 @@ def main() -> int:
     print("=" * 96)
     ok = report_d(d)
     report_places(places)
-    report_things(things)
     print("=" * 96)
     return 0 if ok else 1
 

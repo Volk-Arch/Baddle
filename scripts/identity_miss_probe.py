@@ -93,10 +93,9 @@ class Looker:
 
 
 def read_key(rt, view) -> "str | None":
-    """Куда осел бы этот вид в ядре вещей (`ThingField.read`) — то же чтение, каким его читает осмотр
-    (`ThingFloor._read_dug`), без рытья. → «t{n}» или None."""
-    w, _share, _ev, _hit = rt.thing._things.read([view])
-    return None if w is None else f"t{w}"
+    """Чьей памяти знаком этот вид (`ThingFloor.name_of` — то же чтение, каким его читает осмотр, без осмотра) →
+    слово или None (честное НИКТО)."""
+    return rt.thing.name_of(view)[0]
 
 
 def offsets(px, n=DIRS):
@@ -127,8 +126,8 @@ def main():
     view = lambda s: unit(s.env)                                            # noqa: E731 — цвет на сером нули
 
     # ── ⓐ КРИВАЯ ───────────────────────────────────────────────────────────────
-    key_of = {ch: rt.thing.see_thing([view(L.sight(ch, FONT_A))], label=ch)["key"]
-              for i, ch in enumerate(ALPHA)}   # судится яма; часы осмотра — счёт карточек
+    key_of = {ch: (rt.thing.see_thing([view(L.sight(ch, FONT_A))], label=ch), ch)[1]
+              for i, ch in enumerate(ALPHA)}   # судится СЛОВО, которым этаж называет вид
     raw_bank = {ch: [view(L.sight(ch, FONT_A))] for ch in ALPHA}
     print("=" * 96)
     print(f"③ ЛИЧНОСТЬ ПРИ ПРОМАХЕ — {len(ALPHA)} букв 4° ({L.h} px), 33 ямы от шрифта A из центра, "
@@ -198,15 +197,15 @@ def main():
 
     queries = {ch: [rand_off() for _ in range(4)] for ch in ALPHA}
     for n_views in (1, 2, 4, 8, 16):
-        rt.thing._things = None                                                   # свежий этаж вещей
+        rt.thing._things = rt.thing._fam = None                                   # свежий этаж вещей
         bank, comp, keys = {}, {}, {}
         for i_ch, ch in enumerate(ALPHA):
             vs = [view(L.sight(ch, FONT_A, *rand_off())) for _ in range(n_views)]
             bank[ch] = vs
             comp[ch] = unit(np.sum(vs, axis=0))
-            keys[ch] = rt.thing.see_thing([vs[0]], label=ch)["key"]              # «да» учителя — той же ямой
-            for k, v in enumerate(vs[1:], 1):
-                rt.thing._things.dig([v], float(rt.thing._things.n), same=int(keys[ch][1:]))
+            keys[ch] = ch
+            for v in vs:
+                rt.thing.see_thing([v], label=ch)                                # «да» учителя — каждый вид под своим словом
         hm = hs = hf = m = 0
         for ch in ALPHA:
             for dx, dy in queries[ch]:

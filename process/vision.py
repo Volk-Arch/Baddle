@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import numpy as np
 
-#: окно прожитого глаза, секунд мира: норма неожиданности шага мира (событие мира), норма заряда момента и норма
-#: одного шага вещи (`ThingField.steps` этажа вещи) — одно окно, живьём и на записи одно
+#: окно прожитого глаза, секунд мира: норма неожиданности шага мира (событие мира) и норма заряда момента — одно окно,
+#: живьём и на записи одно
 EVENT_WINDOW_S = 6.0
 
 
@@ -308,7 +308,7 @@ class Vision:
         # своём этаже и мысль не толкает. Вещь — прежде места: конец толчка мысли — последний вошедший в окно узел, и
         # им должна быть самая крупная единица мига (место содержит вещь), иначе мысль по карте не начинается
         if m["label"] or laid["name"] or m["memorable"]:
-            rt.thing.publish_thing(laid["key"], word=m["label"], seen=laid["name"])
+            rt.thing.publish_thing(laid["key"], word=m["label"], seen=laid["name"], view=m["view"])
         place = rt.place._place_moment(m["layout"], snap, m["event"], m["event_since"], m["cut_since"])
         if snap is not None and (snap.x, snap.y, snap.heading) != tuple(pose):
             m["body"].post_fix(pose, (snap.x, snap.y, snap.heading))

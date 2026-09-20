@@ -1,8 +1,8 @@
-"""Ядро вещей (периринальная кора: «что это» без «где» и без слова): ямы из целых видов, объектные файлы в системе
-головы, чтение оседанием. `dig` — виды одного осмотра в одну яму, по непрерывности или по слову учителя, не по
-сходству; `read` — лучевой конец `softmin_ε` (`docs/eye.md` §13) с краем бассейна по норме одного шага вещи;
-`step` — файлы едут с миром и живут его объяснённостью; `night` — прожитое ослабевает (`core.primitives.downscaled`).
-Отвергнутые формы (мягкое чтение, след файла с памятью, нуль как средний вид …) — `planning/rejected.md`.
+"""Два органа памяти зрения. МЕСТА — поле ям (`ThingField`): ямы из целых видов, чтение оседанием (`read` — лучевой
+конец `softmin_ε`, `docs/eye.md` §13, с краем бассейна по норме одного шага), `dig` — виды одного осмотра в одну яму,
+`night` — прожитое ослабевает (`core.primitives.downscaled`). ВЕЩИ — без альбома (09-20): объектные файлы в системе головы
+(`ObjectFiles`: едут с миром и живут его объяснённостью) ⊕ знакомость вида по словам (`Familiar`: узнаёт, а вспомнить не
+может). Отвергнутые формы (альбом видов вещи, мягкое чтение, след файла с памятью …) — `planning/rejected.md`.
 """
 from __future__ import annotations
 
@@ -68,42 +68,6 @@ class ThingField(Belief):
         self._sum_w = np.zeros((m, D))
         if V.shape[0]:
             np.add.at(self._sum_w, well, V.astype(np.float64))
-
-    # ── шаг мира: объектные файлы едут с миром и гаснут его остатком ─────────────────
-    def step(self, shift_of, mu_of, attended: "int | None" = None) -> None:
-        """Объектные файлы (Kahneman & Treisman) едут с миром и живут его объяснённостью. `shift_of(dirs)` — ход мира
-        за кадр, (k × 2) → (k × 2) рад, тот же, что у стоячего поля (поворот ⊕ радиальный ход: ближние быстрее);
-        `mu_of(dirs)` — доля необъяснённого мира, (k × 2) → (k,). `attended` — яма, чей файл весь шаг держал взгляд:
-        внимание держит файл живым, что бы поле ни объяснило вокруг (иначе на повороте файл вещи под взглядом гаснет
-        и поток роет новую яму на каждый кадр).
-        ⊗ Жизнь ОТНОСИТЕЛЬНО обычного необъяснённого шага (09-16): файл жил 6 шагов вместо 4, но переставал следить за
-        вещью — посадка на перенесённую точку своей позы 86% → 50%, как у перепутанной: файл жив статистикой, а не
-        вещью. Направление файла едет ходом поля и уходит с вещи; жизнь по собственному предсказанию файла — открыто."""
-        if self.where.shape[0] == 0:
-            return
-        # едут только живые файлы: направление погасшего не читает никто, а новое рытьё его перепишет
-        fin = np.isfinite(self.where).all(axis=1) & (self.trace > 0.0)
-        if fin.any():
-            self.where[fin] += np.asarray(shift_of(self.where[fin]), dtype=float).reshape(-1, 2)
-        live = self.trace > 0.0
-        if live.any():
-            mu = np.clip(np.asarray(mu_of(self.where[live]), dtype=float), 0.0, 1.0)
-            self.trace[live] = 1.0 - mu                          # жив, насколько мир здесь объяснён сейчас, без памяти
-        if attended is not None and 0 <= int(attended) < self.trace.size and self.trace[int(attended)] > 0.0:
-            self.trace[int(attended)] = 1.0
-
-    def at_well(self, at) -> "int | None":
-        """Самая живая яма, чей объектный файл накрывает направление `at` в своей протяжённости (не у́же полосы
-        фовеи — иначе части крупной вещи роют по яме на часть) и ещё жив (мир объяснил больше половины); иначе
-        `None`."""
-        if self.where.shape[0] == 0 or at is None:
-            return None
-        d = np.hypot(self.where[:, 0] - float(at[0]), self.where[:, 1] - float(at[1]))
-        ok = (d <= np.maximum(self.band, self.extent)) & (self.trace > HALF_SATURATED) \
-            & np.isin(np.arange(self.where.shape[0]), self.alive())
-        if not ok.any():
-            return None
-        return int(np.flatnonzero(ok)[np.argmax(self.trace[ok])])
 
     # ── рыть ───────────────────────────────────────────────────────────────────────
     def dig(self, views, when: "float | None", at=None, same: "int | None" = None, extent: float = 0.0, pose=None,
@@ -263,3 +227,185 @@ class ThingField(Belief):
         t.steps.restore(d.get("steps") or [])
         t._resum()
         return t
+
+
+class ObjectFiles:
+    """Объектные файлы вещей (Kahneman & Treisman): направление в системе головы `where` (m × 2, рад), жизнь `trace`,
+    протяжённость `extent`, прожитое `lived` (сколько на вещь смотрели) и место, где файл открыт. Видов файл НЕ хранит:
+    «та же вещь» — непрерывность файла или слово учителя, узнавание — знакомость (`Familiar`). Индекс файла устойчив;
+    ключ вещи в общем ядре — `t{индекс}`."""
+
+    __slots__ = ("band", "where", "trace", "lived", "extent", "place")
+
+    def __init__(self, band: float):
+        self.band = float(band)                                   # полоса фовеи глаза, рад
+        self.where = np.zeros((0, 2), dtype=float)
+        self.trace = np.zeros(0, dtype=float)
+        self.lived = np.zeros(0, dtype=float)
+        self.extent = np.zeros(0, dtype=float)
+        self.place = np.zeros(0, dtype=np.int64)
+
+    @property
+    def n_wells(self) -> int:
+        return int((self.lived > 0.0).sum())
+
+    def alive(self) -> np.ndarray:
+        return np.flatnonzero(self.lived > 0.0)
+
+    def open(self, at=None, extent: float = 0.0, place: int = -1) -> int:
+        """Новый файл под взглядом этого мига → его индекс."""
+        w = int(self.where.shape[0])
+        self.where = np.vstack([self.where, np.full((1, 2), np.nan)])
+        self.trace = np.append(self.trace, 0.0)
+        self.lived = np.append(self.lived, 0.0)
+        self.extent = np.append(self.extent, 0.0)
+        self.place = np.append(self.place, int(place))
+        self.attend(w, at, extent)
+        return w
+
+    def attend(self, w: int, at=None, extent: float = 0.0) -> None:
+        """Файл `w` под взглядом этого мига: направление, полный след, протяжённость, прожитое."""
+        if at is not None and np.all(np.isfinite(np.asarray(at, dtype=float)[:2])):
+            self.where[w] = (float(at[0]), float(at[1]))
+            self.trace[w] = 1.0
+            self.extent[w] = max(float(self.extent[w]), float(extent or 0.0))
+        self.lived[w] += 1.0
+
+    def step(self, shift_of, mu_of, attended: "int | None" = None) -> None:
+        """Файлы едут с миром и живут его объяснённостью. `shift_of(dirs)` — ход мира за кадр, тот же, что у стоячего
+        поля; `mu_of(dirs)` — доля необъяснённого мира. `attended` — файл, который весь шаг держал взгляд: внимание
+        держит его живым, что бы поле ни объяснило вокруг. ⊗ Жизнь относительно обычного необъяснённого шага —
+        `planning/rejected.md`."""
+        if self.where.shape[0] == 0:
+            return
+        fin = np.isfinite(self.where).all(axis=1) & (self.trace > 0.0)
+        if fin.any():
+            self.where[fin] += np.asarray(shift_of(self.where[fin]), dtype=float).reshape(-1, 2)
+        live = self.trace > 0.0
+        if live.any():
+            mu = np.clip(np.asarray(mu_of(self.where[live]), dtype=float), 0.0, 1.0)
+            self.trace[live] = 1.0 - mu                          # жив, насколько мир здесь объяснён сейчас, без памяти
+        if attended is not None and 0 <= int(attended) < self.trace.size and self.trace[int(attended)] > 0.0:
+            self.trace[int(attended)] = 1.0
+
+    def at_well(self, at) -> "int | None":
+        """Самый живой файл, накрывающий направление `at` в своей протяжённости (не у́же полосы фовеи) и ещё живой
+        (мир объяснил больше половины); иначе `None`."""
+        if self.where.shape[0] == 0 or at is None:
+            return None
+        d = np.hypot(self.where[:, 0] - float(at[0]), self.where[:, 1] - float(at[1]))
+        ok = (d <= np.maximum(self.band, self.extent)) & (self.trace > HALF_SATURATED) & (self.lived > 0.0)
+        if not ok.any():
+            return None
+        return int(np.flatnonzero(ok)[np.argmax(self.trace[ok])])
+
+    def night(self, factor: float = _DURABLE_REM_FACTOR, floor: float = _DURABLE_REM_FLOOR) -> list:
+        """Прожитое ослабевает одним законом ночи; файл ниже пола уходит. Наружу — ушедшие."""
+        if self.lived.size == 0:
+            return []
+        from core.primitives import downscaled
+        self.lived = downscaled(self.lived, factor, floor)
+        gone = [int(w) for w in np.flatnonzero((self.lived > 0.0) & (self.lived < float(floor)))]
+        self.lived[gone] = 0.0
+        self.trace[gone] = 0.0
+        return gone
+
+    def mass(self) -> float:
+        return float(self.lived.sum()) if self.lived.size else 0.0
+
+    def to_dict(self) -> dict:
+        return {"band": self.band, "where": self.where.tolist(), "trace": self.trace.tolist(),
+                "lived": self.lived.tolist(), "extent": self.extent.tolist(), "place": self.place.tolist()}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "ObjectFiles":
+        t = cls(float(d["band"]))
+        w = np.asarray(d["where"], dtype=float)
+        t.where = w if w.ndim == 2 else np.zeros((0, 2), dtype=float)
+        t.trace = np.asarray(d["trace"], dtype=float)
+        t.lived = np.asarray(d["lived"], dtype=float)
+        t.extent = np.asarray(d["extent"], dtype=float)
+        t.place = np.asarray(d["place"], dtype=np.int64)
+        return t
+
+
+#: анатомия зернистого слоя (периринальная кора, грибовидное тело: редкое случайное расширение входа): сколько зернистых
+#: клеток, со скольких входов вида собирает каждая, сколько из них активны разом (k победителей)
+_GRANULE, _FAN, _ACTIVE = 20000, 6, 400    # активны ~2% — как у клеток Кеньона; мерено на карточках 09-20: 50 → 64%, 400 → 70%, 2000 → 62%
+
+
+class Familiar:
+    """УЗНАВАНИЕ — ЗНАКОМОСТЬ, НЕ АЛЬБОМ (Игорь 09-19: «узнаём точно, а вспомнить не можем — хранится не картинка»). Вид
+    проходит редкое случайное расширение (зернистый слой, активны сильнейшие), и у слова ослабляются веса клеток, которые
+    сработали на его видах: память слова — `_GRANULE` бит, видов она не хранит и с числом взглядов не растёт (Bogacz &
+    Brown 2003: ёмкость «видел / не видел» на порядки выше ёмкости воспроизведения). Вид кодируется тем, чем он отличается
+    от среднего всего виденного (разделение образов: виды разных вещей делят общую форму спектра) — среднее одно, размера
+    вида. Чтение: слово, чьей памяти вид знакомее всех, — если эта знакомость есть ВЫБРОС среди прочих слов (медиана ⊕
+    2·MAD их знакомостей) и не слабее, чем подтверждённое учителем бывало знакомо своему слову (`_sure`, нижний хвост);
+    иначе честное НИКТО. Знакомость невиденного вида мала по абсолюту (другой шрифт, промах взгляда) — судит отношение."""
+
+    __slots__ = ("_gran", "_mean", "_n", "words", "_sure")
+
+    def __init__(self) -> None:
+        self._gran = None                          # зернистый слой: из каких входов вида собирает каждая зернистая клетка
+        self._mean = None                          # средний вид всего виденного (единичные виды) — против него кодируется вид
+        self._n = 0
+        self.words: dict = {}                      # слово → биты: вес зернистой клетки ещё цел (True) или ослаблен его видами
+        self._sure = Lived(float(_STEP_MIN * 4), _STEP_MIN, 2.0 * 1.4826, robust=True, lower=True)   # знакомость подтверждённого
+
+    def _active(self, view, learn: bool) -> np.ndarray:
+        v = _unit(view).astype(np.float64)
+        if self._mean is None or self._mean.size != v.size:
+            self._mean, self._n, self._gran = np.zeros(v.size), 0, None
+        x = v - self._mean
+        if learn:
+            self._n += 1
+            self._mean += (v - self._mean) / self._n
+        code = np.concatenate([np.maximum(x, 0.0), np.maximum(-x, 0.0)])
+        if self._gran is None:
+            self._gran = np.random.default_rng(0).integers(0, code.size, size=(_GRANULE, _FAN))
+        return np.argpartition(code[self._gran].sum(axis=1), -_ACTIVE)[-_ACTIVE:]
+
+    def live(self, word: str, view) -> None:
+        """Вид прожит под словом `word` (слово учителя или непрерывность названного файла): веса его клеток у слова
+        ослабляются. Прежде чем вид войдёт, меряется, насколько он был знаком своему слову, — норма подтверждённого."""
+        a = self._active(view, learn=True)
+        bits = self.words.get(word)
+        if bits is None:
+            bits = self.words[word] = np.ones(_GRANULE, dtype=bool)
+        else:
+            self._sure.add(float(1.0 - bits[a].mean()), float(self._n))
+        bits[a] = False
+
+    def read(self, view) -> "tuple[str | None, float]":
+        """(слово или None, знакомость вида этому слову ∈ [0, 1])."""
+        if not self.words:
+            return None, 0.0
+        a = self._active(view, learn=False)
+        fam = {w: float(1.0 - b[a].mean()) for w, b in self.words.items()}
+        best = max(fam, key=fam.get)
+        f = fam[best]
+        rest = np.array([x for w, x in fam.items() if w != best])
+        if rest.size >= 2:
+            med = float(np.median(rest))
+            out = f > med + 2.0 * 1.4826 * float(np.median(np.abs(rest - med)))      # выброс среди известного
+        else:
+            out = self._sure.lived                                                   # одно-два слова: судит лишь норма подтверждённого
+        if not out or not f > 0.0 or f < self._sure.width():
+            return None, f
+        return best, f
+
+    def to_dict(self) -> dict:
+        return {"mean": None if self._mean is None else [float(a) for a in self._mean], "n": int(self._n),
+                "words": {w: np.packbits(b).tobytes().hex() for w, b in self.words.items()},
+                "sure": self._sure.to_list()}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Familiar":
+        f = cls()
+        f._mean = None if d["mean"] is None else np.asarray(d["mean"], dtype=np.float64)
+        f._n = int(d["n"])
+        f.words = {w: np.unpackbits(np.frombuffer(bytes.fromhex(h), dtype=np.uint8))[:_GRANULE].astype(bool)
+                   for w, h in d["words"].items()}
+        f._sure.restore(d["sure"])
+        return f

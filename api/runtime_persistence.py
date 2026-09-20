@@ -33,6 +33,7 @@ class PersistenceMixin:
                 "voices": self.ear.to_dict(),
                 "hearing": self.ear._hearing.to_dict(),
                 "things": (self.thing._things.to_dict() if self.thing._things is not None else None),
+                "familiar": (self.thing._fam.to_dict() if self.thing._fam is not None else None),   # знакомость видов по словам
                 "scene_map": self.place._scene_map_to_dict(),
                 "cerebellum": (self._cerebellum.to_dict() if self._cerebellum is not None else None),   # чем тело отвечает на свой акт
                 "loop": {"ts": float(self.loop.ts), "mass_waking": float(self._mass_waking)},   # давление сна — от неё
@@ -78,8 +79,12 @@ class PersistenceMixin:
         self.ear._hearing.load_dict(data["hearing"])
         tf = data.get("things")
         if tf:
-            from adapters.thing_field import ThingField
-            self.thing._things = ThingField.from_dict(tf)
+            from adapters.thing_field import ObjectFiles
+            self.thing._things = ObjectFiles.from_dict(tf)
+        fm = data.get("familiar")
+        if fm:
+            from adapters.thing_field import Familiar
+            self.thing._fam = Familiar.from_dict(fm)
         self.place._scene_map_from_dict(data.get("scene_map"))
         _cb = data.get("cerebellum")
         if _cb:
