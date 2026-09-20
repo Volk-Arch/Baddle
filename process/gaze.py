@@ -76,9 +76,9 @@ class Gaze:
         # руль ведёт ДОРОГА, память только помогает (Игорь 09-18): куда уходит путь, сулит сам вид (`Vision._expect_bend`,
         #   говорит от оси ГОЛОВЫ); память руля при виде говорит, пока вид молчит (живьём 09-20: место-двойник «прямая»
         #   отвечало в изгибе 93% тиков и перекрывало вид)
-        way = self.rt.vision.world["way"] if self.rt.vision.world is not None else None
-        if way is not None:
-            az = float(way)                                      # где путь, говорит вид — взглядом, который пути служит (`Vision._expect_bend`)
+        bend = self.rt.vision.world["bend"] if self.rt.vision.world is not None else None
+        if bend is not None:
+            az = 0.5 * float(bend) * reach
         else:
             k = self.rt.place.route_kappa(reach=reach)
             az = (0.5 * float(k) * reach - neck) if k is not None else -neck     # память говорит от оси ТЕЛА → в систему головы

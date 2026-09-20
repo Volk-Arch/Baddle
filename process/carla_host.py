@@ -193,6 +193,17 @@ def host_main(shm_name: str, cfg: dict) -> None:
                       + ", substrate observes + IMU logs", flush=True)
             except Exception as _e:
                 print(f"[carla_host] autopilot failed: {_e}", flush=True)
+        # ИНСТРУКТОР С ДВОЙНЫМ УПРАВЛЕНИЕМ (env `BADDLE_INSTRUCTOR` = сколько метров от оси полосы он терпит; маршрут —
+        #   `BADDLE_ROUTE`): ведёт СВОЯ нога; ушла с полосы — руль берёт TM и возвращает тело на ось, вернул и выровнял —
+        #   отдаёт. Идеальный учитель никогда не показывает поз, в которые попадает ученик (мерено 09-20: посул вида в изгибе —
+        #   шаблон вида учителя, недорулил на 6° → посул гаснет); инструктор показывает именно их, и возврат тело ЧУВСТВУЕТ —
+        #   поворотом каналов, тем же уроком «поворот с тех пор». У субстрата правок нет: так учат водить людей
+        _instr = (float(os.environ["BADDLE_INSTRUCTOR"]) if os.environ.get("BADDLE_INSTRUCTOR") and not _autopilot else None)
+        _tm_i, _holds, _calm, _takes = None, False, 0, 0
+        if _instr is not None:
+            _tm_i = client.get_trafficmanager(8000)
+            _tm_i.set_synchronous_mode(True)
+            print(f"[carla_host] ИНСТРУКТОР: берёт руль дальше {_instr:.1f} м от оси полосы, отдаёт на оси", flush=True)
         W, H = int(cfg["w"]), int(cfg["h"])     # оба глаза — кадр камеры тела; зрителю отдаётся он же
         WW, WH, WFOV = int(cfg["ww"]), int(cfg["wh"]), float(cfg["wfov"])   # периферия — широкая камера тела
         spectator = world.get_spectator()          # the engine window follows the ego (chase cam below)
@@ -331,7 +342,29 @@ def host_main(shm_name: str, cfg: dict) -> None:
             pedal = float(np.clip(throttle, -1.0, 1.0))
             # the gear is the body's own act (`Wheel`: «I press and the body does not answer» → back): the host applies it
             # and has no reflex of its own. Under the autopilot the TM drives — the substrate watches and feels
-            if not _autopilot:
+            if _instr is not None:
+                _tp_i = ego.get_transform()
+                _wl_i = cmap.get_waypoint(_tp_i.location, project_to_road=True, lane_type=carla.LaneType.Driving)
+                _off_i = _tp_i.location.distance(_wl_i.transform.location) if _wl_i is not None else 99.0
+                _dh_i = (abs(((_tp_i.rotation.yaw - _wl_i.transform.rotation.yaw + 180.0) % 360.0) - 180.0)
+                         if _wl_i is not None else 180.0)
+                # только уход с оси полосы: курс против ближайшей полосы в перекрёстке ничего не значит — там полосы лежат
+                #   крест-накрест (⊗ 09-20: «курс 147°» в 0.7 м от оси — перехват посреди перекрёстка, TM не нашёл пути и УБРАЛ тело)
+                if not _holds and _off_i > _instr:
+                    _holds, _calm, _takes = True, 0, _takes + 1
+                    ego.set_autopilot(True, _tm_i.get_port())
+                    if _route:
+                        _tm_i.set_route(ego, [_route] * 256)
+                    if os.environ.get("BADDLE_LIGHTS") == "0":
+                        _tm_i.ignore_lights_percentage(ego, 100.0)
+                    print(f"[carla_host] инструктор ВЗЯЛ руль t={sim_time:.1f} (от оси {_off_i:.1f} м, курс {_dh_i:.0f}°) — {_takes}-й раз", flush=True)
+                elif _holds:
+                    _calm = _calm + 1 if (_off_i < 0.3 and _dh_i < 3.0) else 0
+                    if _calm >= int(fps):                  # секунду на оси и по курсу — руль возвращается ученику
+                        _holds = False
+                        ego.set_autopilot(False, _tm_i.get_port())
+                        print(f"[carla_host] инструктор ОТДАЛ руль t={sim_time:.1f}", flush=True)
+            if not _autopilot and not _holds:
                 ego.apply_control(carla.VehicleControl(
                     throttle=max(0.0, pedal), brake=max(0.0, -pedal), reverse=bool(ring.ctrl[C_REVERSE]),
                     steer=float(np.clip(steer, -1.0, 1.0))))

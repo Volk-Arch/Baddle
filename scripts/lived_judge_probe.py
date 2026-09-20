@@ -468,10 +468,17 @@ def live(condition: str, rt=None) -> dict:
     else:
         os.environ.pop("BADDLE_OBSTACLE", None)
     # ⊙ КРУГ (09-12, ⑥): `CL_ROUTE` — поворот на каждом перекрёстке (`carla_host`: `BADDLE_ROUTE`); без него автопилот блуждает
-    if condition == "autopilot" and os.environ.get("CL_ROUTE"):
+    # ⊙ ИНСТРУКТОР (09-20, `CL_INSTRUCTOR` = метров от оси полосы): на своей ноге руль берёт мир, когда тело ушло с полосы,
+    #   и отдаёт, вернув на ось (`carla_host`: `BADDLE_INSTRUCTOR`) — уроки возврата из поз самого ученика
+    _instructed = condition == "substrate" and bool(os.environ.get("CL_INSTRUCTOR"))
+    if (condition == "autopilot" or _instructed) and os.environ.get("CL_ROUTE"):
         os.environ["BADDLE_ROUTE"] = os.environ["CL_ROUTE"]
     else:
         os.environ.pop("BADDLE_ROUTE", None)
+    if _instructed:
+        os.environ["BADDLE_INSTRUCTOR"] = os.environ["CL_INSTRUCTOR"]
+    else:
+        os.environ.pop("BADDLE_INSTRUCTOR", None)
     rt = rt if rt is not None else Runtime(auto_load=False)
     # обёртки этого условия снимаются в его конце: на одном рантайме (CL_CHAIN) следующее условие ставило свои ПОВЕРХ
     #   прежних, и кадры второй ноги текли в уже закрытую запись первой (её черновик `.tmp` рос заново на 25 ГБ — 09-17)
@@ -1016,6 +1023,9 @@ def main():
         if SAVE and c == "autopilot" and shared is not None:
             r = shared.save(SAVE)
             print(f"… связка после автопилота → {SAVE}: {r['ok']} {r.get('error') or ''}", flush=True)
+        if os.environ.get("CL_SAVE_OWN") and c == "substrate" and shared is not None:
+            r = shared.save(os.environ["CL_SAVE_OWN"])                   # связка после своей ноги (с инструктором — выученное у него)
+            print(f"… связка после своей ноги → {os.environ['CL_SAVE_OWN']}: {r['ok']} {r.get('error') or ''}", flush=True)
     print("=" * 96)
     print("СУДЬЯ = ПРОЖИТОЕ — три способа прожить один и тот же мир")
     print(f"{'условие':<11}{'шагов':>8}{'удары/мин':>11}{'темп мира':>10}{'на ходу':>9}{'доля хода':>10}{'неожид.':>9}"
