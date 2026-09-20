@@ -692,8 +692,8 @@ def live(condition: str, rt=None) -> dict:
            "pursuit_share": float(np.mean(rec["pursuit"])) if rec["pursuit"] else float("nan"),
            "why": dict(rec["why"]), "error_tb": run.error_tb,
            "lat_limit": (None if rt._cerebellum is None or rt._cerebellum.lateral_limit() is None else round(rt._cerebellum.lateral_limit(), 2)),
-           "turn_gain": (None if rt._cerebellum is None or rt._cerebellum.turn_gain() is None else round(rt._cerebellum.turn_gain(), 4)),
-           "turn_lag": (None if rt._cerebellum is None else round(rt._cerebellum.lag, 2)),
+           "turn_gain": (None if rt._cerebellum is None or rt._cerebellum.hands.gain() is None else round(rt._cerebellum.hands.gain(), 4)),
+           "turn_lag": (None if rt._cerebellum is None else round(rt._cerebellum.hands.lag, 2)),
            "motor_trace": rec["motor_trace"],
            "touch": touches(rec["kinds"], world_s), "story": story(rec, world_v, pose_log)}
     if condition == "autopilot" and pose_log is not None and os.path.exists(pose_log):

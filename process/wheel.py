@@ -72,9 +72,11 @@ class Wheel:
                     cb.feel_flow(float(iw["flow"]), bool(crashed))
                     cb.feel_pull(max(float(iw["pull"][0]), float(iw["pull"][1])), bool(crashed))
                 self._live_start(cb, depth_law, float(dt), bool(crashed))
-                if "steer" in depth_law and self.rt._video_stream is not None:    # пара «применённый руль → поворот»
-                    cb.learn_turn(float(depth_law["steer"]), float(self.rt._video_stream.body.v),
-                                  float(depth_law["yaw_rate"]), bool(crashed))
+                if "steer" in depth_law and self.rt._video_stream is not None:
+                    # пара мышцы рук «тяга → прочувствованное»: применённый руль (под автопилотом — руки водителя) на
+                    #   скорости → поворот каналов; без скорости пары нет (`nan`)
+                    cb.hands.feel(float(depth_law["steer"]) * float(self.rt._video_stream.body.v),
+                                  float(depth_law["yaw_rate"]), cb._t, bool(crashed))
 
     def _live_start(self, cb, law, dt: float, crashed: bool) -> None:
         """«Жму, а тело не отвечает» — ожидание своего акта против прожитого: на ходу ниже своего (`own_pace`) газ
@@ -186,7 +188,7 @@ class Wheel:
         self.kappa_src = 0.0 if k_route is None else float(k_route)              # намерение: ветка памяти
         avoid = self._hands()
         kappa = self.kappa_src + avoid
-        self._motor_steer = float(_np.clip(self.rt._cerebellum.steer_for(kappa, kappa * eye_h), -1.0, 1.0))
+        self._motor_steer = float(_np.clip(self.rt._cerebellum.hands.pull(kappa, kappa * eye_h), -1.0, 1.0))
         self._motor_throttle, gas, brake = self._feet(kappa)
         back = self._backing > 0.0
         if back:                                   # тело пятится: газ назад, руль наоборот — перёд уходит от того, во что упёрся
