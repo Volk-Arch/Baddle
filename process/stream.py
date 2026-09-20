@@ -107,6 +107,13 @@ class Stream:
         bias = self.rt.gaze._gaze_bias(arr, ex=ex)
         if bias is not None:                 # поле зрения — у разложения кадра (`Frames.fov`)
             prio = bias_field(prio, bias, arr.shape[:2], _fr.fov, _pre)
+        going = self.rt.gaze._going()
+        if going is not None and float(prio.max()) > 0.0:
+            # идущее тело целит взгляд туда, куда идёт: клетка этого направления получает вес темпа тела в единице
+            #   самого ландшафта (его вершины) — на полном ходу путь весит как самое заметное в поле
+            gr, gs = fld._cells([going[:2]])
+            prio = prio.copy()
+            prio[int(gr[0]), int(gs[0])] += going[2] * float(prio.max())
         held = st["cell"]
         hold_gaze(prio, st, dt=dt)
         eye = default_eye()

@@ -5,8 +5,10 @@
 своём лаге — ПРОЖИТО, не объявлено: всякая безударная пара «тяга → прочувствованное» входит в бегущие суммы с
 забыванием за `TAU_S` секунд мира; лаг — вершина корреляции по лагам, если она выступает над кривой (mean + σ),
 усиление — МНК на этом лаге. Лаг и есть место мышцы в цепи движений: быстрая действует первой, медленная гасит её
-отклонение от покоя (`Wheel`). Пока прожито меньше `MIN_LIVED` пар, мышца о себе не знает (`gain()` — None), и зовущий
-даёт геометрическую единицу тела.
+отклонение от покоя (`Wheel`). ГРАНИЦУ мышца чувствует сама: как быстро менялось то, что она даёт телу почувствовать, пока
+жилось без боли (`_rate`, девятый дециль) — быстрее этого свою ПРОИЗВОЛЬНУЮ тягу она не меняет (`ease`); рефлекс этой
+границей не связан. Пока прожито меньше `MIN_LIVED` пар, мышца о себе не знает (`gain()` — None), и зовущий даёт
+геометрическую единицу тела.
 """
 from __future__ import annotations
 
@@ -15,7 +17,7 @@ from collections import deque
 
 import numpy as np
 
-from core.primitives import vertex
+from core.primitives import Lived, vertex
 
 MIN_LIVED = 30                       # пар, прежде чем ответ считается прожитым (та же мера, что у прожитых статистик тела)
 TAU_S = 180.0                        # память мышцы, с мира — три минуты: пара старее забывается плавно, а не выпадает из окна
@@ -23,7 +25,7 @@ LAGS = np.arange(0.0, 0.91, 0.06)    # на каких лагах тело мо�
 
 
 class Muscle:
-    __slots__ = ("_cmd", "_at", "_w", "_o", "_oo", "_c", "_cc", "_co", "lag", "_gain")
+    __slots__ = ("_cmd", "_at", "_w", "_o", "_oo", "_c", "_cc", "_co", "lag", "_gain", "_rate", "_felt", "_want")
 
     def __init__(self) -> None:
         self._cmd: deque = deque()                   # (время, тяга) принятых пар — на длину самого долгого лага
@@ -33,6 +35,9 @@ class Muscle:
         self._c, self._cc, self._co = np.zeros(LAGS.size), np.zeros(LAGS.size), np.zeros(LAGS.size)
         self.lag = 0.0                               # τ: через сколько секунд тело отвечает тяге (прожито, не объявлено)
         self._gain = None                            # g: чувство = g·тяга на лаге τ; None, пока не прожито
+        self._rate = Lived(TAU_S, MIN_LIVED)         # как быстро менялось прочувствованное, без боли, в секунду — граница мышцы
+        self._felt = None                            # (часы, чувство) прошлой пары — из разности рождается скорость перемены
+        self._want = None                            # (часы, нужное чувство) прошлой произвольной тяги (`ease`)
 
     def feel(self, pull: float, felt: float, t: float, pain: bool) -> None:
         """Прожитая пара: `pull` — тяга в той единице, в которой ответ линеен (у рук — руль·скорость), `felt` — что тело
@@ -41,7 +46,11 @@ class Muscle:
         `planning/rejected.md`). Читается на каждой паре: ни истории пар, ни расписания подгонки."""
         x, obs, t = float(pull), float(felt), float(t)
         if pain or x != x:
+            self._felt = None
             return                                   # без тяги пары нет; удар пару не даёт
+        if self._felt is not None and t > self._felt[0]:
+            self._rate.add(abs(obs - self._felt[1]) / (t - self._felt[0]), t)
+        self._felt = (t, obs)
         self._cmd.append((t, x))
         while len(self._cmd) > 1 and self._cmd[1][0] <= t - LAGS[-1]:
             self._cmd.popleft()                      # одна тяга не новее самого долгого лага — края интерполяции
@@ -79,6 +88,18 @@ class Muscle:
     def gain(self) -> "float | None":
         return self._gain
 
+    def ease(self, wanted: float, per: float, t: float) -> float:
+        """Произвольная тяга меняется не быстрее, чем тело жило без боли: `wanted` — нужное чувство на единицу `per` (у
+        рук — кривизна, `per` — ход: вместе они поворот каналов), `t` — часы тела. → `wanted`, подведённое к прошлому
+        нужному не дальше прожитой скорости перемены. Границы нет (не прожита, тело стоит) — как спрошено."""
+        w, t = float(wanted), float(t)
+        lim = self._rate.percentile(90)
+        if lim is not None and per == per and per > 0.0 and self._want is not None and t > self._want[0]:
+            room = lim * (t - self._want[0]) / float(per)
+            w = min(max(w, self._want[1] - room), self._want[1] + room)
+        self._want = (t, w)
+        return w
+
     def pull(self, wanted: float, fallback: float) -> float:
         """Тяга под нужное чувство: `wanted / g`; пока усиления нет — `fallback` (геометрическая единица зовущего). БЕЗ
         зажима: слагаемые складываются в единице чувства и зажимаются раз, у выдачи — два зажатых по отдельности
@@ -93,7 +114,7 @@ class Muscle:
         return {"cmd": [[float(a), float(b)] for a, b in self._cmd], "at": self._at,
                 "sums": {"w": self._w, "o": self._o, "oo": self._oo,
                          "c": self._c.tolist(), "cc": self._cc.tolist(), "co": self._co.tolist()},
-                "lag": float(self.lag), "gain": self._gain}
+                "lag": float(self.lag), "gain": self._gain, "rate": self._rate.to_list()}
 
     @classmethod
     def from_dict(cls, d: dict) -> "Muscle":
@@ -105,4 +126,5 @@ class Muscle:
         m._w, m._o, m._oo = float(s["w"]), float(s["o"]), float(s["oo"])
         m._c, m._cc, m._co = (np.asarray(s[k], dtype=float) for k in ("c", "cc", "co"))
         m.lag, m._gain = float(d["lag"]), (None if d["gain"] is None else float(d["gain"]))
+        m._rate.restore(d["rate"])
         return m

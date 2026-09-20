@@ -2,8 +2,8 @@
 
 Орган держит только снимок ожидания (`_expect_snap`), который выкладывает медленный путь конвейера; остальное
 читает у места и вещи. Место впереди отдаёт ПРЕДСКАЗАНИЕ — ожидаемую раскладку, которая входит в ландшафт взгляда
-остатком против памяти (`expected_layout` → `InnerEye.landscape`); вещь отдаёт ЦЕЛЬ — одну тягу (x, y, сила) для
-`saccade.bias_field`.
+остатком против памяти (`expected_layout` → `InnerEye.landscape`); вещь отдаёт ЦЕЛЬ — тягу (x, y, сила) для
+`saccade.bias_field`; идущее тело целит взгляд ТУДА, КУДА ИДЁТ (`_going`) — первое звено цепи движений «глаз → руки».
 """
 from __future__ import annotations
 
@@ -46,9 +46,31 @@ class Gaze:
     def _gaze_bias(self, arr, ex: "dict | None" = None) -> "tuple | None":
         """Тяга взгляда сверху — цель, не предсказание: (x, y долей кадра, сила) или None; прикладывает её
         `saccade.bias_field`. Целит вещь (`_held_gaze`: держимая мыслью или живая своим файлом). Заметность
-        умножается сверху, и громкая неожиданность берёт своё. Кто ведёт взгляд, пишет поток (`_gaze_hold["pull"]`)."""
+        умножается сверху, и громкая неожиданность берёт своё."""
         ex = ex if ex is not None else self._expectation()
         return self._held_gaze(arr, ex)          # the thought or the eye's own object attention
+
+    def _going(self) -> "tuple | None":
+        """Идущее тело смотрит туда, куда идёт: точка земли, до которой оно дойдёт за своё прожитое время до касания
+        (`ход / Cerebellum.loom_limit`), по дуге, которую оно на этом пути ждёт почувствовать (память руля при виде,
+        `PlaceFloor.route_kappa`; памяти нет — прямо, в фокус разбегания). → (направление x, y в системе головы, рад;
+        сила = темп тела): стоящее смотрит куда хочет, на ходу взгляд стянут к пути (у водителя с ходом взгляд
+        сужается к дороге). Цель входит в ландшафт СЛАГАЕМЫМ своей клетки, не множителем: гладкая дорога объяснена и
+        пуста, и множить на ней нечего (мерено 09-20: с множителем взгляд стоял на земле впереди 23…36% кадров, руки не
+        просили ничего). Руки идут за взглядом (`Wheel._gaze_kappa`) — так память и вид ведут руль одним путём. None —
+        тело не едет или его не возили."""
+        import math
+        vs, cb = self.rt._video_stream, self.rt._cerebellum
+        if vs is None or cb is None or vs._depth_law is None or "eye_h" not in vs._depth_law:
+            return None
+        v, lim = float(vs.body.v), cb.loom_limit()
+        if not (v == v and v > 0.0) or not lim or not float(vs.body.pace) > 0.0:
+            return None
+        reach = v / float(lim)                                   # докуда тело дойдёт за своё время до касания, м
+        k = self.rt.place.route_kappa(reach=reach)
+        az = 0.0 if k is None else 0.5 * float(k) * reach        # направление на точку дуги на этой дальности
+        dep = math.atan2(float(vs._depth_law["eye_h"]), reach)   # …и её угол под горизонтом
+        return (float(az), -float(dep), float(vs.body.pace))
 
     def _held_gaze(self, frame, ex: "dict | None" = None) -> "tuple | None":
         """Вещь целит глаз — двумя правами. Мысль: вещь, которую держит общее ядро, тянет фовею туда, где её объектный
