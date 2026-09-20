@@ -15,7 +15,7 @@ WINDOW_S = 180.0        # секунд мира истории — три мин
 
 
 class Cerebellum:
-    __slots__ = ("_lat", "_lon", "_loom", "_flow", "_pull", "_pace", "hands", "feet", "neck", "_t")
+    __slots__ = ("_lat", "_lon", "_loom", "_flow", "_pull", "_pace", "_eye", "hands", "feet", "neck", "_t")
 
     def __init__(self) -> None:
         # прожитая нагрузка тела по осям, без удара — ОДНА статистика на ось: вестибуляр читает из неё избыток
@@ -26,6 +26,7 @@ class Cerebellum:
         self._flow = Lived(WINDOW_S, MIN_LIVED)      # поток сцены, 1/с (ход глаза / обычная дальность видимого), без удара — норма ног
         self._pull = Lived(WINDOW_S, MIN_LIVED)      # тяга рук (сильнейшая из двух), 1/м, без удара — норма рук (`Wheel._hands`)
         self._pace = Lived(WINDOW_S, MIN_LIVED)      # ход тела под газом, м/с, без удара — каким ходом тело живёт
+        self._eye = Lived(WINDOW_S, MIN_LIVED)       # |отклонение глаза в голове|, рад, без удара — привычный диапазон глаза (`Wheel._neck`)
         self.hands = Muscle()                        # руки: тяга — руль·скорость, чувство — поворот каналов (`Wheel.live_frame`)
         self.feet = Muscle()                         # ноги: тяга — газ, чувство — продольный толчок отолитов (`Wheel._live_start`)
         self.neck = Muscle()                         # шея: тяга — её команда, чувство — поворот головы на теле, рад/с (`Wheel.live_frame`)
@@ -75,6 +76,17 @@ class Cerebellum:
         if not crashed and gas > 0.0 and v == v:
             self._pace.add(float(v), self._t)
 
+    def feel_eye(self, off: float, crashed: bool) -> None:
+        """Прожитое отклонение держимого взгляда от оси головы, без удара."""
+        if not crashed:
+            self._eye.add(abs(float(off)), self._t)
+
+    def eye_range(self) -> "float | None":
+        """Привычный диапазон глаза в голове, рад — девятый дециль прожитого отклонения: в нём глаз смотрит сам, сверх
+        него излишек берёт шея (у человека голова подключается к большим поворотам взгляда, и диапазон «одним глазом» у
+        каждого свой, привычный); None, пока не прожито."""
+        return self._eye.percentile(90)
+
     def own_pace(self) -> "float | None":
         """Каким ходом тело «едет», м/с — нижний дециль прожитого хода под газом; None, пока не прожито."""
         return self._pace.percentile(10)
@@ -101,9 +113,13 @@ class Cerebellum:
         return self._lat.lived or self._lon.lived
 
     def lateral_limit(self) -> "float | None":
-        """На каком боковом броске тело обычно ездит без удара — предел педали, м/с²; None, пока не прожито.
-        Девятый дециль, не максимум: один всплеск держал бы педаль на полном ходу."""
-        return self._lat.percentile(90)
+        """Какой боковой бросок тело ПРОЖИВАЛО без удара — верхний край прожитого, м/с²; None, пока не прожито. Это край, а
+        не обычное: нагрузка почти всё время около нуля и велика только в дугах, и дециль ПО ВРЕМЕНИ зависит от того, сколько
+        на маршруте прямых, — на кольце девятый дециль (1.39) равен МЕДИАНЕ броска учителя в его же изгибах (1.35…1.62, до
+        2.5): телу запрещалась половина того, что учитель делал в каждом изгибе, — руки упирались в предел, ноги тормозили
+        в пол уже в дуге, и тело уходило наружу (живьём 09-20). 99-й перцентиль, не максимум: один всплеск отолита не
+        держит педаль на полном ходу."""
+        return self._lat.percentile(99)
 
     def push_limit(self) -> "float | None":
         """Каким продольным толчком (разгон и торможение) тело обычно живёт без удара, м/с² — девятый дециль: сверх
@@ -114,7 +130,7 @@ class Cerebellum:
     def to_dict(self) -> dict:
         return {"lat": self._lat.to_list(), "lon": self._lon.to_list(),
                 "loom": self._loom.to_list(), "flow": self._flow.to_list(), "pull": self._pull.to_list(),
-                "pace": self._pace.to_list(),
+                "pace": self._pace.to_list(), "eye": self._eye.to_list(),
                 "hands": self.hands.to_dict(), "feet": self.feet.to_dict(), "neck": self.neck.to_dict(),
                 "t": float(self._t)}
 
@@ -127,6 +143,7 @@ class Cerebellum:
         c._flow.restore(d["flow"])
         c._pull.restore(d["pull"])
         c._pace.restore(d["pace"])
+        c._eye.restore(d["eye"])
         c.hands, c.feet, c.neck = Muscle.from_dict(d["hands"]), Muscle.from_dict(d["feet"]), Muscle.from_dict(d["neck"])
         c._t = float(d["t"])
         return c

@@ -52,8 +52,8 @@ class Gaze:
 
     def _going(self) -> "tuple | None":
         """Идущее тело смотрит туда, куда идёт: точка земли, до которой оно дойдёт за своё прожитое время до касания
-        (`ход / Cerebellum.loom_limit`), по дуге, которую оно на этом пути ждёт почувствовать (память руля при виде,
-        `PlaceFloor.route_kappa`; память молчит — что сулит сам вид, `Vision.world["bend"]`; нет и его — прямо, в фокус
+        (`ход / Cerebellum.loom_limit`), по дуге, которую оно на этом пути ждёт почувствовать (что сулит сам вид,
+        `Vision.world["bend"]`; вид молчит — память руля при виде, `PlaceFloor.route_kappa`; нет и её — прямо, в фокус
         разбегания). → (направление x, y в системе головы, рад;
         сила = темп тела): стоящее смотрит куда хочет, на ходу взгляд стянут к пути (у водителя с ходом взгляд
         сужается к дороге). Цель входит в ландшафт СЛАГАЕМЫМ своей клетки, не множителем: гладкая дорога объяснена и
@@ -73,13 +73,15 @@ class Gaze:
             return None
         reach = max(v if v == v else 0.0, own if own is not None else 0.0) / float(lim)   # докуда тело дойдёт за своё время до касания, м
         neck = float(vs._depth_law["neck"]) if "neck" in vs._depth_law else 0.0
-        k = self.rt.place.route_kappa(reach=reach)
-        if k is not None:
-            az = 0.5 * float(k) * reach - neck                   # память говорит от оси ТЕЛА → в систему головы, где стоит глаз
+        # руль ведёт ДОРОГА, память только помогает (Игорь 09-18): куда уходит путь, сулит сам вид (`Vision._expect_bend`,
+        #   говорит от оси ГОЛОВЫ); память руля при виде говорит, пока вид молчит (живьём 09-20: место-двойник «прямая»
+        #   отвечало в изгибе 93% тиков и перекрывало вид)
+        bend = self.rt.vision.world["bend"] if self.rt.vision.world is not None else None
+        if bend is not None:
+            az = 0.5 * float(bend) * reach
         else:
-            # память молчит — куда уходит путь, сулит сам вид (`Vision._expect_bend`), и говорит он уже от оси ГОЛОВЫ
-            bend = self.rt.vision.world["bend"] if self.rt.vision.world is not None else None
-            az = (0.5 * float(bend) * reach) if bend is not None else -neck
+            k = self.rt.place.route_kappa(reach=reach)
+            az = (0.5 * float(k) * reach - neck) if k is not None else -neck     # память говорит от оси ТЕЛА → в систему головы
         dep = math.atan2(float(vs._depth_law["eye_h"]), reach)   # …и её угол под горизонтом
         return (float(az), -float(dep), float(go))
 

@@ -137,7 +137,7 @@ def record_steps(rt, sim) -> list:
     объектных файлов · метки осмотра до и после · время, съеденное шагом · место (⑥)."""
     steps: list = []
     held: dict = {}                         # метки осмотра по id: ссылка держит id уникальным
-    last = {"cur": None}                    # яма прошлого шага — вход в новую есть вопрос органу (⑦)
+    last = {"cur": None, "neck": None}      # яма прошлого шага — вход в новую есть вопрос органу (⑦) · шея прошлого шага
     _ws = rt.vision.world_step
 
     def world_step(fr, pre, body=None, at=None, neck=None):
@@ -149,6 +149,11 @@ def record_steps(rt, sim) -> list:
         w = _ws(fr, pre, body=body, at=at, neck=neck)
         if fresh:
             y0 = (body._seen[0] - s0[0]) if body is not None else float("nan")
+            # поле стоит в системе ГОЛОВЫ: его поворот за шаг есть поворот тела ⊕ поворот шеи. Судья ① сверяет чтение с
+            #   позой ТЕЛА — поворот шеи за шаг (её проприоцепция, тем же, чем орган сам строит приор) из чтения вычтен
+            #   (⊗ 09-20: без этого ① показывал 2.27° на теле с шеей — скорость головы, а не промах поля)
+            dneck = 0.0 if neck is None or last["neck"] is None else float(neck) - last["neck"]
+            last["neck"] = None if neck is None else float(neck)
             t_eat = (body._seen[2] - s0[2]) if body is not None else float("nan")   # время, съеденное шагом
             t = rt.thing._things
             acts = rt.vision.field().acts
@@ -187,7 +192,7 @@ def record_steps(rt, sim) -> list:
             _free = float(w["free"])
             _hold = (_free / 1.0
                      if body is not None and _free == _free and getattr(rt, "_video_stream", None) is not None else float("nan"))
-            steps.append((float(sim()), y0, -float(w["shift"][0]),
+            steps.append((float(sim()), y0, -float(w["shift"][0]) - dneck,
                           float(body.moved) if body is not None else float("nan"),
                           float(w["explained"]),
                           None if t is None else (t.trace.copy(), t.lived.copy()),
@@ -535,7 +540,12 @@ def live(condition: str, rt=None) -> dict:
                                        tr["motor"]["why"], tr["motor"]["geo"],
                                        None if _b is None else (float(_b.x), float(_b.y), float(_b.heading), float(_b.v)),
                                        float(law["g_lat"]) if "g_lat" in law else float("nan"), bool(kw.get("crashed")),
-                                       tr["motor"]["avoid"]))           # кривизна отворота рук, 1/м
+                                       tr["motor"]["avoid"],            # кривизна отворота рук, 1/м
+                                       # цепь «глаз → шея → руки» порознь: где голова, куда смотрит глаз (в голове), что
+                                       #   сулит вид этим кадром, тяга шеи
+                                       (float(law["neck"]) if "neck" in law else float("nan"), rt._gaze_hold["dir"],
+                                        rt.vision.world["bend"] if rt.vision.world is not None else None,
+                                        tr["motor"]["neck"])))
         vs = getattr(rt, "_video_stream", None)
         rec["pace"].append(float(getattr(getattr(vs, "body", None), "pace", 0.0) or 0.0))
         rec["world_pace"].append(world_pace_at(float(getattr(tl, "sim", float("nan")))))

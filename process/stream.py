@@ -99,7 +99,7 @@ class Stream:
             st["cell"] = (int(rr[0]), int(ss[0]))
         else:
             d0 = st["dir"] = st["cell"] = st["land"] = st["well"] = None
-            st["held_s"], st["extent"] = 0.0, 0.0
+            st["held_s"], st["extent"], st["way"] = 0.0, 0.0, False
         # ожидание места впереди — предсказанием в поле (остаток против ожидаемой раскладки); держимая вещь — целью
         #   (тяга сверху, `bias_field`): предсказание — в поле, цель — множитель
         want = self.rt.gaze.expected_layout(ex)
@@ -113,15 +113,13 @@ class Stream:
             #   самого ландшафта (его вершины) — на полном ходу путь весит как самое заметное в поле
             gr, gs = fld._cells([going[:2]])
             going_cell = (int(gr[0]), int(gs[0]))
-            if d0 is not None and st["cell"] is not None and float(np.hypot(d0[0] - going[0], d0[1] - going[1])) <= fld._fovea:
-                # глаз уже смотрит туда, куда тело идёт (точка пути в полосе его фовеи): вес пути — держимой клетке, и взгляд
-                #   ВЕДЁТ точку мира, а не скачет за дрожью посула от кадра к кадру (мерено 09-20: без этого руки на прямых
-                #   просили p90 0.008…0.014 1/м); точка подъедет и выйдет из полосы — взгляд перескочит дальше по пути
-                going_cell = (int(st["cell"][0]), int(st["cell"][1]))
             prio = prio.copy()
             prio[going_cell] += going[2] * float(prio.max())
         held = st["cell"]
         hold_gaze(prio, st, dt=dt)
+        # взгляд служит ПУТИ, когда соперничество выиграла клетка, которой «куда иду» отдало свой вес: за таким взглядом
+        #   идут руки (`Wheel._motor_emit`); взгляд на заметное в стороне — взгляд, не путь
+        st["way"] = going_cell is not None and st["cell"] == going_cell
         eye = default_eye()
         if (d0 is None or st["cell"] != held) and st["cell"] == going_cell:
             # взгляд ушёл ТУДА, КУДА ТЕЛО ИДЁТ, — это взгляд к цели, а не к заметному: он садится в саму точку пути и осел
@@ -160,7 +158,7 @@ class Stream:
         cx, cy = float(np.clip(gx, rx, 1.0 - rx)), float(np.clip(gy, ry, 1.0 - ry))
         if (cx, cy) != (float(gx), float(gy)):       # точка ушла за кадр острой камеры — держать её нечем
             st["dir"] = st["cell"] = st["land"] = st["well"] = None
-            st["held_s"], st["extent"] = 0.0, 0.0
+            st["held_s"], st["extent"], st["way"] = 0.0, 0.0, False
         gx, gy = cx, cy
         self._extent = float(st["extent"])
         self._settled = st["land"] is None           # посадка кончена — взгляд осел на том, на что сел
