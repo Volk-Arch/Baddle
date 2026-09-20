@@ -326,10 +326,15 @@ def host_main(shm_name: str, cfg: dict) -> None:
             _pull = float(np.clip(ring.ctrl[C_NECK], -1.0, 1.0))
             if _pull != 0.0 or wt.neck != 0.0:
                 wt.neck = float(np.clip(wt.neck + _pull * NECK_RATE_RAD_S / fps, -NECK_MAX_RAD, NECK_MAX_RAD))
-                _c, _s = math.cos(wt.neck), math.sin(wt.neck)
+                # `set_transform` прикреплённого датчика здесь МИРОВОЙ, не относительный (проверено живьём 09-20: относительная
+                #   поза уводила глаз на 60 м от тела) — мировая поза составляется из позы тела; прикрепление держит новый
+                #   относительный сдвиг, и глаз дальше едет с телом (после 5.6 м пути — тот же +30.0° и то же место в теле)
+                _c, _s, _et = math.cos(wt.neck), math.sin(wt.neck), ego.get_transform()
                 for _eye, _ey, _ez in eyes:
-                    _eye.set_transform(carla.Transform(carla.Location(x=CAM_X_M - _ey * _s, y=_ey * _c, z=_ez),
-                                                       carla.Rotation(yaw=math.degrees(wt.neck))))
+                    _eye.set_transform(carla.Transform(
+                        _et.transform(carla.Location(x=CAM_X_M - _ey * _s, y=_ey * _c, z=_ez)),
+                        carla.Rotation(pitch=_et.rotation.pitch, yaw=_et.rotation.yaw + math.degrees(wt.neck),
+                                       roll=_et.rotation.roll)))
             world.tick()
             sim_time += 1.0 / fps
             ctr += 1

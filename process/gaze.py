@@ -65,16 +65,20 @@ class Gaze:
         if vs is None or cb is None or vs._depth_law is None or "eye_h" not in vs._depth_law:
             return None
         v, lim = float(vs.body.v), cb.loom_limit()
-        if not (v == v and v > 0.0) or not lim or not float(vs.body.pace) > 0.0:
+        # идёт тело — или собралось идти: нога уже жмёт газ (трогаясь, человек смотрит туда, куда поедет, ДО того как
+        #   тронется; живьём 09-20 взгляд стоящего тела блуждал, и руки уводили его с места в сторону)
+        go = max(float(vs.body.pace), max(0.0, float(self.rt.wheel._motor_throttle)))
+        own = cb.own_pace()
+        if not lim or not go > 0.0 or (not (v == v and v > 0.0) and own is None):
             return None
-        reach = v / float(lim)                                   # докуда тело дойдёт за своё время до касания, м
+        reach = max(v if v == v else 0.0, own if own is not None else 0.0) / float(lim)   # докуда тело дойдёт за своё время до касания, м
         k = self.rt.place.route_kappa(reach=reach)
         if k is None and self.rt.vision.world is not None:
             k = self.rt.vision.world["bend"]                     # память молчит — поворот сулит сам вид (`Vision._expect_bend`)
         az = 0.0 if k is None else 0.5 * float(k) * reach        # направление на точку дуги на этой дальности
         dep = math.atan2(float(vs._depth_law["eye_h"]), reach)   # …и её угол под горизонтом
         neck = float(vs._depth_law["neck"]) if "neck" in vs._depth_law else 0.0
-        return (float(az) - neck, -float(dep), float(vs.body.pace))      # от оси тела → в систему головы, где стоит глаз
+        return (float(az) - neck, -float(dep), float(go))                # от оси тела → в систему головы, где стоит глаз
 
     def _held_gaze(self, frame, ex: "dict | None" = None) -> "tuple | None":
         """Вещь целит глаз — двумя правами. Мысль: вещь, которую держит общее ядро, тянет фовею туда, где её объектный
