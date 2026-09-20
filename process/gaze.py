@@ -73,7 +73,8 @@ class Gaze:
             k = self.rt.vision.world["bend"]                     # память молчит — поворот сулит сам вид (`Vision._expect_bend`)
         az = 0.0 if k is None else 0.5 * float(k) * reach        # направление на точку дуги на этой дальности
         dep = math.atan2(float(vs._depth_law["eye_h"]), reach)   # …и её угол под горизонтом
-        return (float(az), -float(dep), float(vs.body.pace))
+        neck = float(vs._depth_law["neck"]) if "neck" in vs._depth_law else 0.0
+        return (float(az) - neck, -float(dep), float(vs.body.pace))      # от оси тела → в систему головы, где стоит глаз
 
     def _held_gaze(self, frame, ex: "dict | None" = None) -> "tuple | None":
         """Вещь целит глаз — двумя правами. Мысль: вещь, которую держит общее ядро, тянет фовею туда, где её объектный

@@ -1,9 +1,10 @@
 """Тело за рулём, один орган: чем кадр прожит телом (удар · нагрузка · набегание) ⊕ команда — руки и ноги.
 
-Вождение — по зрению ⊕ неудобности от отолитов; метров положения у руля нет. РУКИ — второе звено цепи движений «глаз →
-руки»: быстрый глаз смотрит туда, куда тело идёт (`Gaze._going`: память руля при виде тянет взгляд в наученный поворот),
+Вождение — по зрению ⊕ неудобности от отолитов; метров положения у руля нет. ЦЕПЬ ДВИЖЕНИЙ «глаз → шея → руки»: каждое
+звено — мышца одного закона (`process/muscle`), медленное гасит отклонение быстрого от покоя. Быстрый глаз смотрит туда,
+куда тело идёт (`Gaze._going`: память руля при виде тянет взгляд в наученный поворот),
 а руки гасят его отклонение от покоя — поворачивают тело так, чтобы пройти через точку земли, которую держит взгляд
-(`_gaze_kappa`), меняя тягу не быстрее, чем тело жило без боли (`Muscle.ease`); поверх — рефлекс: отворот от стоящего в
+(`_gaze_kappa`); поверх — рефлекс: отворот от стоящего в
 полосе тела (`InnerEye.free_ahead` → `Vision.world["pull"]`); слагаемые — кривизнами, зажим один. НОГИ —
 пара антагонистов вокруг прожитых пределов: набегание ниже предела — газ, сверх него — тормоз; поток сцены у
 предела отпускает газ; то же боковой бросок
@@ -27,8 +28,11 @@ class Wheel:
         self._motor_throttle: float = 0.0  # где нога держит педаль (газ плюс, тормоз минус)
         self.kappa_src: float = 0.0        # кривизна, которой руль намерен идти (без рук), 1/м — полоса глаза гнётся по ней
         self._g_lon: float = 0.0           # последняя прожитая продольная нагрузка, м/с² — неудобство, что правит газ
+        self._dt: float = 0.0              # шаг последнего тонкого тика, с — быстрее него ни одна петля тела не замыкается
         self._owed: float = 0.0            # ход, который газ должен был дать и не дал, м/с — «жму, а тело не отвечает»
         self._backing: float = 0.0         # сколько этого долга ещё отдать, пятясь, м/с
+        self._motor_neck: float = 0.0      # куда и как сильно тянет мышца шеи, −1…1 (вправо — плюс)
+        self._neck_was = None              # (часы тела, угол шеи) прошлого тика — из разности рождается прочувствованный поворот головы
         self._hand: int = 0                # какая рука держит руль: −1 левая · +1 правая · 0 никакая (`_hands`)
         self._grip: float = 0.0            # какой кривизной она его держит, 1/м
 
@@ -63,6 +67,7 @@ class Wheel:
             if depth_law and "g_lat" in depth_law:
                 cb = self.rt._cerebellum
                 cb.tick(float(dt))                                             # часы тела — тонкие тики
+                self._dt = float(dt)
                 # грани дискомфорта читают прожитую нагрузку ДО того, как этот тик в неё войдёт
                 self.rt.vestibular._feel_load(float(depth_law["g_lat"]), float(depth_law["g_lon"]))
                 cb.feel_load(float(depth_law["g_lat"]), float(depth_law["g_lon"]), bool(crashed))
@@ -75,6 +80,12 @@ class Wheel:
                     cb.feel_flow(float(iw["flow"]), bool(crashed))
                     cb.feel_pull(max(float(iw["pull"][0]), float(iw["pull"][1])), bool(crashed))
                 self._live_start(cb, depth_law, float(dt), bool(crashed))
+                if "neck" in depth_law:
+                    # пара мышцы шеи «тяга → прочувствованный поворот головы на теле» (проприоцепция шеи)
+                    if self._neck_was is not None and cb._t > self._neck_was[0]:
+                        cb.neck.feel(self._motor_neck, (float(depth_law["neck"]) - self._neck_was[1]) / (cb._t - self._neck_was[0]),
+                                     cb._t, bool(crashed))
+                    self._neck_was = (cb._t, float(depth_law["neck"]))
                 if "steer" in depth_law and self.rt._video_stream is not None:
                     # пара мышцы рук «тяга → прочувствованное»: применённый руль (под автопилотом — руки водителя) на
                     #   скорости → поворот каналов; без скорости пары нет (`nan`)
@@ -150,7 +161,23 @@ class Wheel:
         dep = -float(d0[1])
         if not dep > 0.0:
             return None
-        return 2.0 * math.sin(float(d0[0])) * math.tan(dep) / float(vs._depth_law["eye_h"])
+        # руки гасят отклонение от покоя и глаза, и шеи: азимут точки — от оси ТЕЛА (взгляд в голове ⊕ голова на теле)
+        az = float(d0[0]) + (float(vs._depth_law["neck"]) if "neck" in vs._depth_law else 0.0)
+        return 2.0 * math.sin(az) * math.tan(dep) / float(vs._depth_law["eye_h"])
+
+    def _neck(self, law, dt: float) -> float:
+        """Шея — среднее звено цепи: гасит отклонение ГЛАЗА от покоя — поворачивает голову туда, куда глаз отведён
+        (глаз никуда не смотрит — голова возвращается к оси тела), так быстро, как позволяет её собственная задержка:
+        петля с задержкой τ гасит отклонение без перелёта не быстрее `1/(e·τ)`, и τ не короче самого тика. Нужное
+        чувство — скорость поворота головы, рад/с; тяга — через прожитое усиление мышцы (`Cerebellum.neck`; пока не
+        прожито — геометрия тела из закона источника, `neck_rate`). ⊗ Ограничение скорости перемены тяги её же прожитым
+        девятым децилем (`ease`): поверх петли положения оно даёт перелёт (на симуляции петли голова ушла за цель до
+        −64°), а предел, учимый на собственных ограниченных движениях, только сжимается. → тяга −1…1, вправо — плюс."""
+        cb = self.rt._cerebellum
+        d0 = self.rt._gaze_hold["dir"]
+        off = float(d0[0]) if d0 is not None else -float(law["neck"])
+        wanted = off / (math.e * max(float(cb.neck.lag), float(dt), 1e-3))
+        return max(-1.0, min(1.0, cb.neck.pull(wanted, wanted / float(law["neck_rate"]))))
 
     def _feet(self, kappa: float) -> "tuple[float, float, float]":
         """Две ноги → педаль −1…1 (газ плюс, тормоз минус), ⊕ газ и тормоз порознь — прибору судьи. Один закон на каждое
@@ -189,10 +216,6 @@ class Wheel:
             # поток сцены у прожитого предела — газ отпускается (пчела держит поток, не скорость): в узком медленнее, на
             #   широком быстрее при том же пределе; тормоза у потока нет — тормозят набегание и дуга
             gas = min(gas, float(_np.clip(1.0 - flow / stream, 0.0, 1.0)))
-        # произвольный газ меняется не быстрее, чем тело жило без боли (мышца чувствует свою границу); тормоз — рефлекс
-        push_g = cb.feet.gain()
-        if push_g is not None and push_g > 0.0:
-            gas = float(_np.clip(cb.feet.ease(gas, push_g, cb._t), 0.0, 1.0))
         return float(gas * (1.0 - brake) - brake), gas, brake
 
     def _motor_emit(self, trace) -> None:
@@ -205,18 +228,18 @@ class Wheel:
         if vs is None or vs._depth_law is None or self.rt._cerebellum is None:
             self._motor_steer = self._motor_throttle = 0.0
             trace["motor"] = {"steer": 0.0, "throttle": 0.0, "route": False, "why": "no_body", "geo": None, "avoid": 0.0,
-                              "reverse": False}
+                              "reverse": False, "neck": 0.0}
             return
         eye_h = float(vs._depth_law["eye_h"])
         k_route = self.rt.place.route_kappa()                   # говорит ли память (она тянет взгляд, `Gaze._going`)
         cb = self.rt._cerebellum
-        # намерение: руки идут за взглядом — не быстрее, чем тело жило без боли; рефлекс отворота этой плавностью не связан
+        # намерение: руки идут за взглядом; рефлекс отворота — поверх
         k_gaze, lat, v = self._gaze_kappa(), cb.lateral_limit(), float(vs.body.v)
         # идти можно лишь туда, куда тело на этом ходу способно: точка, дуга к которой бросает вбок сильнее прожитого
         #   предела, — взгляд, не путь (взглянув на бордюр рядом, водитель в него не рулит; мерено 09-20 на записи: без
         #   этой границы взгляд на землю в 3 м сбоку просил 0.14…0.40 1/м, и руки держали это секундами)
         if k_gaze is not None and not (lat is not None and v == v and abs(k_gaze) * v * v > lat):
-            self.kappa_src = cb.hands.ease(k_gaze, v, cb._t)
+            self.kappa_src = k_gaze
         avoid = self._hands()
         kappa = self.kappa_src + avoid
         self._motor_steer = float(_np.clip(cb.hands.pull(kappa, kappa * eye_h), -1.0, 1.0))
@@ -225,7 +248,8 @@ class Wheel:
         if back:                                   # тело пятится: газ назад, руль наоборот — перёд уходит от того, во что упёрся
             self._motor_steer, self._motor_throttle = -self._motor_steer, _BACK_GAS
         why = "blind" if self.looming() is None else "route" if k_route is not None else "free"
+        self._motor_neck = self._neck(vs._depth_law, self._dt) if "neck" in vs._depth_law else 0.0
         trace["motor"] = {"steer": round(self._motor_steer, 3), "throttle": round(self._motor_throttle, 3),
                           "route": k_route is not None, "why": why,
                           "geo": (round(self.kappa_src, 4), round(avoid, 4), round(gas, 2), round(brake, 2)),
-                          "avoid": round(avoid, 4), "reverse": back}
+                          "avoid": round(avoid, 4), "reverse": back, "neck": round(self._motor_neck, 3)}

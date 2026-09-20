@@ -27,6 +27,7 @@ _POSE_G_LON = POSE_COLS.index("g_lon")
 _POSE_YAW_RATE = POSE_COLS.index("yaw_rate")
 _POSE_STEER = POSE_COLS.index("steer")
 _POSE_THROTTLE = POSE_COLS.index("throttle")
+_POSE_NECK = POSE_N                 # необязательный столбец ЗА раскладкой: угол шеи, рад — его пишет только дамп своей ноги судьи
 # Шаг захвата записей без `times.npy`, с — по замеру самой записи (|Δпозы| / скорость), а не по декларации захвата;
 #   от него все производные тела (перегрузка, рыскание, проезд за кадр).
 FRAME_DT = 0.2
@@ -99,14 +100,17 @@ class Recording:
             # запись по тикам: отолиты и каналы — показание датчика этого тика, как у живого хоста, а не производная позы
             j = min(max(0, int(i)), self.n - 1)
             p = self.poses
-            return {"seat_pitch": self.seat_pitch(j) or 0.0,
-                    "roll": math.radians(float(p[j, _POSE_ROLL])),
-                    "g_lon": float(p[j, _POSE_G_LON]),
-                    "g_lat": float(p[j, _POSE_G_LAT]),
-                    "yaw_rate": float(p[j, _POSE_YAW_RATE]),
-                    # чем тело вели на этом тике — тем же законом, что живьём (`carla_host`): мозжечку пара «руль →
-                    #   поворот» и ход под газом
-                    "steer": float(p[j, _POSE_STEER]), "throttle": float(p[j, _POSE_THROTTLE])}
+            out = {"seat_pitch": self.seat_pitch(j) or 0.0,
+                   "roll": math.radians(float(p[j, _POSE_ROLL])),
+                   "g_lon": float(p[j, _POSE_G_LON]),
+                   "g_lat": float(p[j, _POSE_G_LAT]),
+                   "yaw_rate": float(p[j, _POSE_YAW_RATE]),
+                   # чем тело вели на этом тике — тем же законом, что живьём (`carla_host`): мозжечку пара «руль →
+                   #   поворот» и ход под газом
+                   "steer": float(p[j, _POSE_STEER]), "throttle": float(p[j, _POSE_THROTTLE])}
+            if p.shape[1] > _POSE_NECK:
+                out["neck"] = float(p[j, _POSE_NECK])   # запись с головой на шее; у прежних записей шеи нет — ключа нет
+            return out
         # запись без датчика: перегрузка — производная позы на шаге `FRAME_DT` (продольная dv/dt, боковая v·dψ/dt)
         j = min(max(1, int(i)), self.n - 2)
         p = self.poses

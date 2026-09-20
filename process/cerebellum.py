@@ -15,7 +15,7 @@ WINDOW_S = 180.0        # секунд мира истории — три мин
 
 
 class Cerebellum:
-    __slots__ = ("_lat", "_lon", "_loom", "_flow", "_pull", "_pace", "hands", "feet", "_t")
+    __slots__ = ("_lat", "_lon", "_loom", "_flow", "_pull", "_pace", "hands", "feet", "neck", "_t")
 
     def __init__(self) -> None:
         # прожитая нагрузка тела по осям, без удара — ОДНА статистика на ось: вестибуляр читает из неё избыток
@@ -28,6 +28,7 @@ class Cerebellum:
         self._pace = Lived(WINDOW_S, MIN_LIVED)      # ход тела под газом, м/с, без удара — каким ходом тело живёт
         self.hands = Muscle()                        # руки: тяга — руль·скорость, чувство — поворот каналов (`Wheel.live_frame`)
         self.feet = Muscle()                         # ноги: тяга — газ, чувство — продольный толчок отолитов (`Wheel._live_start`)
+        self.neck = Muscle()                         # шея: тяга — её команда, чувство — поворот головы на теле, рад/с (`Wheel.live_frame`)
         self._t = 0.0                                   # часы органа — сумма dt тонких тиков (`tick`)
 
     def tick(self, dt: float) -> None:
@@ -114,7 +115,8 @@ class Cerebellum:
         return {"lat": self._lat.to_list(), "lon": self._lon.to_list(),
                 "loom": self._loom.to_list(), "flow": self._flow.to_list(), "pull": self._pull.to_list(),
                 "pace": self._pace.to_list(),
-                "hands": self.hands.to_dict(), "feet": self.feet.to_dict(), "t": float(self._t)}
+                "hands": self.hands.to_dict(), "feet": self.feet.to_dict(), "neck": self.neck.to_dict(),
+                "t": float(self._t)}
 
     @classmethod
     def from_dict(cls, d: dict) -> "Cerebellum":
@@ -125,6 +127,6 @@ class Cerebellum:
         c._flow.restore(d["flow"])
         c._pull.restore(d["pull"])
         c._pace.restore(d["pace"])
-        c.hands, c.feet = Muscle.from_dict(d["hands"]), Muscle.from_dict(d["feet"])
+        c.hands, c.feet, c.neck = Muscle.from_dict(d["hands"]), Muscle.from_dict(d["feet"]), Muscle.from_dict(d["neck"])
         c._t = float(d["t"])
         return c

@@ -25,6 +25,7 @@ class Vision:
         self.frame = None                # разложение кадра, которым поле шагнуло последним (`world_step` раз на кадр)
         self.when = 0.0                  # часы этого кадра, с мира: время источника, иначе часы тела; без обоих часов нет
         self._when_prev = None           # часы прошлого шага — их разность есть время шага для стоячего поля
+        self._neck_prev = None           # где голова стояла на теле на прошлом шаге мира, рад
         self.world = None                # прожитое последнего шага мира: shift · surprise · explained · act_residual · advance · free · pull · flow · bend
         self.event = False               # событие мира на последнем шаге — неожиданность из ряда вон над своей историей
         self.memorable = False           # памятен ли кадр: событие мира ⊕ заряд разбора (`_appraise_frame`)
@@ -77,7 +78,7 @@ class Vision:
         return inner
 
     # ── шаг мира ─────────────────────────────────────────────────────────────────────────────────
-    def world_step(self, fr, pre, body=None, at=None) -> dict:
+    def world_step(self, fr, pre, body=None, at=None, neck=None) -> dict:
         """Шаг мира — раз на кадр (узнаётся по разложению `fr`): стоячее поле переносится ходом мира и впитывает
         прямой взгляд. `body` (`process.body.Body`): его каналы (`Body.take`: поворот ⊕ тангаж) — поворот головы
         за кадр (рад), приор чтения хода: от своего поворота поле не пугается; охват тела за кадр (`V_REACH_MS`, разносы
@@ -100,13 +101,19 @@ class Vision:
             body.take_fix()                    # поправки позы от узнанного места — хозяин тела вносит их здесь
             took = body.take(at)
             turn = took[:2]
+            if neck is not None:
+                # голова на шее: каналы чувствуют поворот ТЕЛА, а поле стоит в системе ГОЛОВЫ — его приор есть поворот
+                #   тела ⊕ поворот шеи за тот же шаг (путь и курс тела шея не трогает: `body.advance` берёт одни каналы)
+                turn = (turn[0] + (0.0 if self._neck_prev is None else float(neck) - self._neck_prev), turn[1])
+                self._neck_prev = float(neck)
             if float(body.baseline) > 0.0:
                 from process.body import V_REACH_MS
                 reach = V_REACH_MS * took[2] / float(body.baseline)   # сколько тело способно пройти за этот шаг
                 lane = rt._source_eye_h() / float(body.baseline)      # полоса тела — его же единица пути, разносов глаз
         # копия намерения руля — глазу: полоса тела гнётся по дуге, которой руль намерен идти (1/разнос)
         bend = float(rt.wheel.kappa_src) * float(body.baseline) if body is not None else 0.0
-        w = self.field().step(pre, turn=turn, reach=reach, lane=lane, dt=step_s, bend=bend)
+        w = self.field().step(pre, turn=turn, reach=reach, lane=lane, dt=step_s, bend=bend,
+                              neck=0.0 if neck is None else float(neck))
         self.frame = fr
         # свободная дальность — наружу в метрах: разносы глаз переводит тело (`baseline`), как и ход
         free = float(w["free"])

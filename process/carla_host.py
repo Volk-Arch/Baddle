@@ -38,6 +38,10 @@ CARLA_FOV_DEG = 90.0
 #: Где камера стоит на кузове, м (x вперёд, z вверх от корня) — одно объявление на живой хост и запись живого мира
 #:   (`scripts/carla_live_capture.py`).
 CAM_X_M = 1.3
+# Шея тела: как быстро полная тяга поворачивает голову и докуда она поворачивается — геометрия тела, как высота глаза
+#   (взяты человеческими: удобный поворот головы ~90°/с, предел ~70°); чем шея отвечает тяге, мышца проживает сама
+NECK_RATE_RAD_S = 1.5
+NECK_MAX_RAD = 1.2
 CAM_Z_M = 1.6
 
 
@@ -64,7 +68,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
 
     import carla
 
-    from process.drive_host import (C_HEARTBEAT, C_REVERSE, C_STOP, HIT_KERB, HIT_PAINT, HIT_STATIC, HIT_VEHICLE, HIT_WALKER,
+    from process.drive_host import (C_HEARTBEAT, C_NECK, C_REVERSE, C_STOP, HIT_KERB, HIT_PAINT, HIT_STATIC, HIT_VEHICLE, HIT_WALKER,
                                     DriveRing, _meta_from, _viewer_loop)
     from types import SimpleNamespace
 
@@ -193,6 +197,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
         _CAM_FOV, _CAM_Z = CARLA_FOV_DEG, CAM_Z_M
         _BASE = CARLA_BASELINE_M                       # разнос глаз, м — геометрия источника
 
+        eyes: list = []
+
         def cam(kind, w, h, x=CAM_X_M, z=_CAM_Z, yaw=0.0, y=0.0, fov=_CAM_FOV):
             cb = bp.find(kind)
             cb.set_attribute("image_size_x", str(w))
@@ -204,6 +210,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                                                       carla.Rotation(yaw=yaw)), attach_to=ego,
                                   attachment_type=carla.AttachmentType.Rigid)
             actors.append(a)
+            eyes.append((a, float(y), float(z)))          # глаза головы: шея поворачивает их вокруг левого глаза
             q: "queue.Queue" = queue.Queue()
             a.listen(q.put)
             return q
@@ -259,7 +266,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
         _bb = ego.bounding_box
         ring.init_header({"fov_deg": _CAM_FOV, "v_design": V_DESIGN_MS,
                           "eye_h": _eye_h_m(), "baseline": CARLA_BASELINE_M, "wide_fov": WFOV,
-                          "nose": max(0.0, float(_bb.location.x) + float(_bb.extent.x) - CAM_X_M)})
+                          "nose": max(0.0, float(_bb.location.x) + float(_bb.extent.x) - CAM_X_M),
+                          "neck_rate": NECK_RATE_RAD_S})
         import threading
         shared: dict = {"frame": None, "ctr": None}
         stop_evt = threading.Event()
@@ -273,7 +281,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         #   `seat_pitch` растёт (судья — `carla_body_sense_probe` ①).
         wt = SimpleNamespace(steer=0.0, throttle=0.0,          # применённый акт этого тика (`get_control`)
                              speed=0.0, eye_h=_eye_h_m(), g_lat=0.0, g_lon=0.0, yaw_rate=0.0,
-                             seat_pitch=0.0, roll=0.0)
+                             seat_pitch=0.0, roll=0.0, neck=0.0)
 
         # прогрев — два тика: рывок посадки и прикрепления проживаются в них; их отсчёты IMU телу не идут (`imu_from`),
         #   кадры сливаются
@@ -313,6 +321,15 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 ego.apply_control(carla.VehicleControl(
                     throttle=max(0.0, pedal), brake=max(0.0, -pedal), reverse=bool(ring.ctrl[C_REVERSE]),
                     steer=float(np.clip(steer, -1.0, 1.0))))
+            # шея: тяга мышцы поворачивает голову с глазами вокруг левого глаза (правый глаз идёт по дуге — разнос глаз
+            #   остаётся поперёк взгляда); под автопилотом голова тоже своя
+            _pull = float(np.clip(ring.ctrl[C_NECK], -1.0, 1.0))
+            if _pull != 0.0 or wt.neck != 0.0:
+                wt.neck = float(np.clip(wt.neck + _pull * NECK_RATE_RAD_S / fps, -NECK_MAX_RAD, NECK_MAX_RAD))
+                _c, _s = math.cos(wt.neck), math.sin(wt.neck)
+                for _eye, _ey, _ez in eyes:
+                    _eye.set_transform(carla.Transform(carla.Location(x=CAM_X_M - _ey * _s, y=_ey * _c, z=_ez),
+                                                       carla.Rotation(yaw=math.degrees(wt.neck))))
             world.tick()
             sim_time += 1.0 / fps
             ctr += 1

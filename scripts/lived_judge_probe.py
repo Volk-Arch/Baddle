@@ -393,7 +393,7 @@ class _Dump:
         os.makedirs(self.tmp, exist_ok=True)
         self.frames = self.rights = self.wides = None
         self.wide_law = None                                         # периферия: угол · ширина · высота (`wide.npy`)
-        self.law = _np.zeros((self.cap, 9))          # t · g_lat · g_lon · yaw_rate · seat_pitch · roll · eye_h · steer · throttle
+        self.law = _np.zeros((self.cap, 10))         # t · g_lat · g_lon · yaw_rate · seat_pitch · roll · eye_h · steer · throttle · neck
 
     def take(self, frame, right, law: dict, wide=None) -> None:
         import numpy as _np
@@ -415,7 +415,8 @@ class _Dump:
         self.rights[self.k] = _np.asarray(right).astype(_np.uint8)
         self.law[self.k] = (float(law["t"]), float(law["g_lat"]), float(law["g_lon"]), float(law["yaw_rate"]),
                             float(law["seat_pitch"]), float(law["roll"]), float(law["eye_h"]),
-                            float(law["steer"]), float(law["throttle"]))     # чем тело вели — тем же законом, что живьём
+                            float(law["steer"]), float(law["throttle"]),     # чем тело вели — тем же законом, что живьём
+                            float(law["neck"]) if "neck" in law else 0.0)
         self.k += 1
 
     def finish(self, pose_log: str, world_pace_at) -> None:
@@ -436,7 +437,7 @@ class _Dump:
         j = _np.where(_np.abs(pt[j - 1] - law[:, 0]) < _np.abs(pt[j] - law[:, 0]), j - 1, j)
         miss = float(_np.abs(pt[j] - law[:, 0]).max())
         LAP_R, LAP_AWAY, LAP_MIN_M = 8.0, 50.0, 100.0                     # правило круга захвата
-        poses = _np.zeros((k, POSE_N))
+        poses = _np.zeros((k, POSE_N + 1))
         lap, far, start, s_at, travelled, prev = 0, False, None, 0.0, 0.0, None
         for i in range(k):
             x, y, yaw = float(px[j[i]]), float(py[j[i]]), float(pyaw[j[i]])
@@ -454,7 +455,7 @@ class _Dump:
             pace = world_pace_at(float(law[i, 0]))
             speed = (pace if _np.isfinite(pace) else 0.0) * V_DESIGN_MS              # темп мира → м/с (проектная скорость)
             poses[i] = (x, y, yaw, lap, speed, -math.degrees(law[i, 4]), math.degrees(law[i, 5]), law[i, 6],
-                        law[i, 7], law[i, 8], law[i, 1], law[i, 2], law[i, 3])
+                        law[i, 7], law[i, 8], law[i, 1], law[i, 2], law[i, 3], law[i, 9])   # ⊕ шея — столбец за раскладкой
         assert tuple(POSE_COLS[-3:]) == ("g_lat", "g_lon", "yaw_rate"), POSE_COLS
         for name, arr in (("frames", self.frames), ("frames_right", self.rights), ("frames_wide", self.wides)):
             if arr is None:
