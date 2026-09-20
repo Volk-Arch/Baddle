@@ -283,13 +283,13 @@ def _kernels(sigma: float):
     return out
 
 
-def _patches(img, ipx, ipy, rad: int):
-    """Окрестности ±rad вокруг отсчётов (`ipx`, `ipy`) → (клетки, (2·rad+1)²). Край кадра продолжается своим последним
-    отсчётом — зажимом индекса, без копии кадра."""
+def _patch_index(shape, ipx, ipy, rad: int) -> np.ndarray:
+    """Адреса окрестностей ±rad вокруг отсчётов (`ipx`, `ipy`) в плоском кадре формы `shape` → (клетки, (2·rad+1)²). Край
+    кадра продолжается своим последним отсчётом — зажимом индекса, без копии кадра."""
     d = np.arange(-rad, rad + 1)
-    oy = np.minimum(np.maximum(ipy[:, None] + d, 0), img.shape[0] - 1)
-    ox = np.minimum(np.maximum(ipx[:, None] + d, 0), img.shape[1] - 1)
-    return img.ravel().take((oy * img.shape[1])[:, :, None] + ox[:, None, :]).reshape(len(ipx), -1)
+    oy = np.minimum(np.maximum(ipy[:, None] + d, 0), shape[0] - 1)
+    ox = np.minimum(np.maximum(ipx[:, None] + d, 0), shape[1] - 1)
+    return ((oy * shape[1])[:, :, None] + ox[:, None, :]).reshape(len(ipx), -1)
 
 
 def _cell_px(octs, cx, cy, oct_i, base: int):
@@ -325,6 +325,7 @@ class Eye:
         self._alpha = np.arange(self.spokes) * TWO_PI / self.spokes
         self._theta = np.arange(ORIENTS) * np.pi / ORIENTS
         self._geom: dict = {}
+        self._addr: dict = {}                    # адреса окрестностей клеток прямого взгляда, по источнику (`_keep`)
         self._ang = self._angles(self.ext)
 
     # ── сетчатка: углы объявляются здесь и больше нигде ────────────────────
@@ -385,40 +386,76 @@ class Eye:
         return self._ang[0]
 
     # ── габор клетки: один проход, ни одного цикла по пикселям ─────────────
-    def _gather(self, octs, cx, cy, sigma, oct_i, base: int = 0):
-        """Габоры всех клеток → (z (кольца, спицы, ориентации), видит ли клетка кадр). Геометрия клеток и перенос
-        несущей считаются для всей сетки разом; по кольцам идут только окрестность и её матмул (ядро у кольца своё)."""
+    def _gather(self, octs, cx, cy, sigma, oct_i, base: int = 0, mean: bool = False, only=None, keep=None):
+        """Габоры всех клеток → (z (кольца, спицы, ориентации), видит ли клетка кадр[, средние клеток]). Геометрия клеток
+        и перенос несущей считаются для всей сетки разом; по кольцам идут только окрестность и её матмул (ядро у кольца
+        своё). `mean` — отдать и среднее клетки её гауссианой: оно читается из ТОЙ ЖЕ окрестности, что и габор (тот же
+        масштаб, та же октава, тот же радиус) — одно извлечение вместо двух. `only` — читать лишь эти клетки (широкую
+        камеру спрашивают только о тех, кого острая не видит). `keep` — словарь геометрии прямого взгляда: адреса
+        окрестностей от кадра не зависят и держатся вместе с сеткой."""
         o, sc, px, py, ipx, ipy, inside = _cell_px(octs, cx, cy, oct_i, base)
+        if only is not None:
+            inside = inside & only
         kers = [_kernels(max(_SIGMA_MIN, float(sigma[r]) / sc[r])) for r in range(cx.shape[0])]
         k = np.array([kk[2] for kk in kers])
         # ядро стоит в целом отсчёте — несущая переносится в истинный центр клетки плоской волной e^{ik·δ}
         ramp = np.exp((1j * k)[:, None, None] * ((px - ipx)[..., None] * np.cos(self._theta)
                                                  + (py - ipy)[..., None] * np.sin(self._theta)))
         z = np.zeros(cx.shape + (ORIENTS,), dtype=np.complex64)
+        means = np.zeros(cx.shape, dtype=np.result_type(octs[0].dtype, np.float32)) if mean else None
         for r in np.flatnonzero(inside.any(axis=1)):
             j = slice(None) if inside[r].all() else np.flatnonzero(inside[r])
             _ker, rad, _k, kre, kim = kers[r]
-            patch = _patches(octs[o[r]], ipx[r, j], ipy[r, j], rad)
+            img = octs[o[r]]
+            idx = keep.get(r) if keep is not None else None
+            if idx is None:
+                idx = _patch_index(img.shape, ipx[r, j], ipy[r, j], rad)
+                if keep is not None:
+                    keep[r] = idx
+            patch = img.ravel().take(idx)
             resp = (patch @ kre) + 1j * (patch @ kim)                       # (клетки, ориентации), complex64
             resp *= ramp[r, j]
             z[r, j] = resp
-        return z, inside
+            if mean:
+                means[r, j] = patch @ _gauss(max(_SIGMA_MIN, float(sigma[r]) / sc[r]))[0]
+        return (z, inside, means) if mean else (z, inside)
 
-    def _gather_mean(self, octs, cx, cy, sigma, oct_i, base: int):
+    def _keep(self, fr, fov_deg: float, gaze):
+        """Хранилище адресов окрестностей прямого взгляда (взгляд по оси): у него сетка одна на всю жизнь источника, и
+        адреса окрестностей его клеток от кадра не зависят. Взгляду в сторону (фиксации) хранилища нет — его сетка своя
+        у каждого акта. → функция «имя источника → словарь кольцо → адреса» (или None)."""
+        if float(gaze[0]) != 0.0 or float(gaze[1]) != 0.0:
+            return lambda _name: None
+        key = (tuple(fr.shape), round(float(fov_deg), 4), None if fr.wshape is None else tuple(fr.wshape), round(float(fr.wfov), 4))
+        store = self._addr.get(key)
+        if store is None:
+            if len(self._addr) > 4:
+                self._addr.clear()
+            store = self._addr[key] = {}
+        return lambda name: store.setdefault(name, {})
+
+    def _gather_mean(self, octs, cx, cy, sigma, oct_i, base: int, keep=None):
         """Среднее клетки её гауссианой по той же сетке → (средние, видит ли клетка кадр). `base` — октава, с которой
-        начинается пирамида источника (цвет строится с половины, яркость — с полного кадра)."""
+        начинается пирамида источника (цвет строится с половины, яркость — с полного кадра); `keep` — хранилище адресов
+        окрестностей прямого взгляда (`_keep`)."""
         o, sc, _px, _py, ipx, ipy, inside = _cell_px(octs, cx, cy, oct_i, base)
         out = np.zeros(cx.shape, dtype=np.result_type(octs[0].dtype, np.float32))
         for r in np.flatnonzero(inside.any(axis=1)):
             j = slice(None) if inside[r].all() else np.flatnonzero(inside[r])
             ker, rad = _gauss(max(_SIGMA_MIN, float(sigma[r]) / sc[r]))
-            out[r, j] = _patches(octs[o[r]], ipx[r, j], ipy[r, j], rad) @ ker
+            img = octs[o[r]]
+            idx = keep.get(r) if keep is not None else None
+            if idx is None:
+                idx = _patch_index(img.shape, ipx[r, j], ipy[r, j], rad)
+                if keep is not None:
+                    keep[r] = idx
+            out[r, j] = img.ravel().take(idx) @ ker
         return out, inside
 
-    def _gather_dc(self, octs, cx, cy, sigma, oct_i, base: int = 1):
+    def _gather_dc(self, octs, cx, cy, sigma, oct_i, base: int = 1, keep=None):
         """Цвет клетки — её среднее по пирамиде оппонентности, безразмерное своим населением, как и форма →
         (цвет, читала ли клетка)."""
-        out, inside = self._gather_mean(octs, cx, cy, sigma, oct_i, base)
+        out, inside = self._gather_mean(octs, cx, cy, sigma, oct_i, base, keep)
         n = float(np.sqrt(np.mean(np.abs(out) ** 2)))
         return ((out / n).astype(np.complex64) if n > 1e-9 else out), inside
 
@@ -453,28 +490,33 @@ class Eye:
         fr = left if isinstance(left, Frames) else self.frames(left, right, fov_deg)
         fov_deg = fr.fov
         cx, cy, sigma, oct_i, ecc, indep, foc, edge = self._grid(fr.shape, fov_deg, gaze)
-        zl, seen = self._gather(fr.grey, cx, cy, sigma, oct_i)
+        straight = self._keep(fr, fov_deg, gaze)              # адреса окрестностей прямого взгляда — с геометрией сетки
+        if colour:                                            # яркость — тем же левым глазом, из тех же окрестностей
+            zl, seen, lm = self._gather(fr.grey, cx, cy, sigma, oct_i, mean=True, keep=straight("grey"))
+        else:
+            (zl, seen), lm = self._gather(fr.grey, cx, cy, sigma, oct_i, keep=straight("grey")), None
         mono = None
-        lm = self._gather_mean(fr.grey, cx, cy, sigma, oct_i, 0)[0] if colour else None   # яркость — тем же левым глазом
         # вес независимости — на клетку: у одного кольца часть спиц читает острая камера, часть — широкая
         ind = np.broadcast_to(indep[:, None], seen.shape)
         # клетку вне острого кадра читает широкий — та же сетка, свой источник и масштаб (`indep` сам решает,
         # независимо ли измерение)
         if fr.wide is not None:
             wx, wy, wsg, woi, _we, wind, _wf, _wd = self._grid(fr.wshape, fr.wfov, gaze)
-            zw, wseen = self._gather(fr.wide, wx, wy, wsg, woi)
+            # широкую камеру спрашивают только о клетках, которых острая не видит
+            wg = self._gather(fr.wide, wx, wy, wsg, woi, mean=lm is not None, only=~seen, keep=straight("wide"))
+            zw, wseen = wg[0], wg[1]
             take = (~seen) & wseen
             if take.any():
                 zl = np.where(take[:, :, None], zw, zl)
                 ind = np.where(take, wind[:, None], ind)     # клетка, взятая широкой, — с её весом, а не всё кольцо
                 if lm is not None:
-                    lm = np.where(take, self._gather_mean(fr.wide, wx, wy, wsg, woi, 0)[0], lm)
+                    lm = np.where(take, wg[2], lm)
                 seen = seen | take
                 mono = take                      # эти клетки видит только широкая камера
         zl = self._decorrelate(zl) * ind[:, :, None]
         z = zl
         hue, hue_read = ((None, None) if (fr.opp is None or not colour)                 # посадка цвета не читает
-                         else self._gather_dc(fr.opp, cx, cy, sigma, oct_i))
+                         else self._gather_dc(fr.opp, cx, cy, sigma, oct_i, keep=straight("opp")))
         lum = None
         if lm is not None:
             # контраст Вебера к населению видящих клеток: общая яркость кадра (экспозиция, время суток) выпадает
