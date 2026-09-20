@@ -116,6 +116,21 @@ class Sight:
         return np.stack([self.lum, np.where(ok, h.real, np.nan), np.where(ok, h.imag, np.nan)], axis=2).astype(np.float32)
 
     @property
+    def apart(self) -> "np.ndarray | None":
+        """Что две стороны взгляда говорят ПОРОЗНЬ — лево минус право поверхностей, плоским вектором; None без
+        поверхностей. Зеркало — по самой сетке (зеркальный угол `π − α`). Клетка, не читанная с любой из сторон, молчит нулём. Прямая улица в среднем
+        зеркальна, и нечётная часть её вида есть то, куда дорога уходит от оси тела (линейкой на незнакомой улице курс из
+        поверхностей r +0.83…0.90, мерено 09-19): вход мышце рук, которая живёт связь вида с поворотом тела."""
+        sf = self.surface
+        if sf is None:
+            return None
+        n = sf.shape[1]
+        k = np.arange(n)
+        # зеркальный угол π − α: при чётном числе спиц — спица n/2 − k, при нечётном — ровно между двумя соседними
+        mirror = sf[:, (n // 2 - k) % n] if n % 2 == 0 else 0.5 * (sf[:, (n // 2 - k) % n] + sf[:, (n // 2 + 1 - k) % n])
+        return np.nan_to_num(0.5 * (sf - mirror), nan=0.0).ravel().astype(np.float32)
+
+    @property
     def disparity(self) -> np.ndarray:
         """(RINGS, SPOKES) px — абсолютный диспаритет клетки; `nan`, если клетка беспарна.
 
