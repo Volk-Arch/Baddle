@@ -50,39 +50,41 @@ class Gaze:
         ex = ex if ex is not None else self._expectation()
         return self._held_gaze(arr, ex)          # the thought or the eye's own object attention
 
-    def _going(self) -> "tuple | None":
-        """Идущее тело смотрит туда, куда идёт: точка земли, до которой оно дойдёт за своё прожитое время до касания
-        (`ход / Cerebellum.loom_limit`), по дуге, которую оно на этом пути ждёт почувствовать (что сулит сам вид,
-        `Vision.world["bend"]`; вид молчит — память руля при виде, `PlaceFloor.route_kappa`; нет и её — прямо, в фокус
-        разбегания). → (направление x, y в системе головы, рад;
-        сила = темп тела): стоящее смотрит куда хочет, на ходу взгляд стянут к пути (у водителя с ходом взгляд
-        сужается к дороге). Цель входит в ландшафт СЛАГАЕМЫМ своей клетки, не множителем: гладкая дорога объяснена и
-        пуста, и множить на ней нечего (мерено 09-20: с множителем взгляд стоял на земле впереди 23…36% кадров, руки не
-        просили ничего). Руки идут за взглядом (`Wheel._gaze_kappa`) — так память и вид ведут руль одним путём. None —
-        тело не едет или его не возили."""
-        import math
+    def way(self) -> "tuple | None":
+        """КУДА УХОДИТ ПУТЬ — одна причина у глаза и у рук: глаз смотрит вдоль него (`_going`), руки доворачивают к нему колесо
+        (`Wheel._motor_emit`), шея берёт излишек глаза. Говорит его сам ВИД (`Vision.world["bend"]`: поворот на метр пути,
+        сказанный от оси ГОЛОВЫ, — к оси тела его приводит проприоцепция шеи); вид молчит — память руля при виде
+        (`PlaceFloor.route_kappa`, от оси тела): руль ведёт дорога, память только помогает (Игорь 09-18). → (дуга пути от
+        оси ТЕЛА, 1/м, — None, если её никто не говорит; охват — докуда тело дойдёт за своё прожитое время до касания, м;
+        темп — идёт тело или собралось идти; где голова стоит на теле, рад). None — тело не едет или его не возили."""
         vs, cb = self.rt._video_stream, self.rt._cerebellum
         if vs is None or cb is None or vs._depth_law is None or "eye_h" not in vs._depth_law:
             return None
         v, lim = float(vs.body.v), cb.loom_limit()
-        # идёт тело — или собралось идти: нога уже жмёт газ (трогаясь, человек смотрит туда, куда поедет, ДО того как
-        #   тронется; живьём 09-20 взгляд стоящего тела блуждал, и руки уводили его с места в сторону)
+        # идёт тело — или собралось идти: нога уже жмёт газ (трогаясь, человек смотрит туда, куда поедет, ДО того как тронется)
         go = max(float(vs.body.pace), max(0.0, float(self.rt.wheel._motor_throttle)))
         own = cb.own_pace()
         if not lim or not go > 0.0 or (not (v == v and v > 0.0) and own is None):
             return None
-        reach = max(v if v == v else 0.0, own if own is not None else 0.0) / float(lim)   # докуда тело дойдёт за своё время до касания, м
+        reach = max(v if v == v else 0.0, own if own is not None else 0.0) / float(lim)
         neck = float(vs._depth_law["neck"]) if "neck" in vs._depth_law else 0.0
-        # руль ведёт ДОРОГА, память только помогает (Игорь 09-18): куда уходит путь, сулит сам вид (`Vision._expect_bend`,
-        #   говорит от оси ГОЛОВЫ); память руля при виде говорит, пока вид молчит (живьём 09-20: место-двойник «прямая»
-        #   отвечало в изгибе 93% тиков и перекрывало вид)
         bend = self.rt.vision.world["bend"] if self.rt.vision.world is not None else None
-        if bend is not None:
-            az = 0.5 * float(bend) * reach
-        else:
-            k = self.rt.place.route_kappa(reach=reach)
-            az = (0.5 * float(k) * reach - neck) if k is not None else -neck     # память говорит от оси ТЕЛА → в систему головы
-        dep = math.atan2(float(vs._depth_law["eye_h"]), reach)   # …и её угол под горизонтом
+        k = (float(bend) + 2.0 * neck / reach) if bend is not None else self.rt.place.route_kappa(reach=reach)
+        return (None if k is None else float(k), float(reach), float(go), neck)
+
+    def _going(self) -> "tuple | None":
+        """Идущее тело смотрит туда, куда идёт: точка земли, до которой оно дойдёт за своё прожитое время до касания, на
+        дуге пути (`way`; дугу никто не говорит — прямо, в фокус разбегания). → (направление x, y в системе головы, рад;
+        сила = темп тела): стоящее смотрит куда хочет, на ходу взгляд стянут к пути (у водителя с ходом взгляд сужается к
+        дороге). Цель входит в ландшафт СЛАГАЕМЫМ своей клетки, не множителем: гладкая дорога объяснена и пуста, и множить
+        на ней нечего (мерено 09-20: с множителем взгляд стоял на земле впереди 23…36% кадров)."""
+        import math
+        w = self.way()
+        if w is None:
+            return None
+        k, reach, go, neck = w
+        az = (0.5 * k * reach if k is not None else 0.0) - neck                  # точка дуги от оси тела → в систему головы
+        dep = math.atan2(float(self.rt._video_stream._depth_law["eye_h"]), reach)
         return (float(az), -float(dep), float(go))
 
     def _held_gaze(self, frame, ex: "dict | None" = None) -> "tuple | None":

@@ -99,7 +99,7 @@ class Stream:
             st["cell"] = (int(rr[0]), int(ss[0]))
         else:
             d0 = st["dir"] = st["cell"] = st["land"] = st["well"] = None
-            st["held_s"], st["extent"], st["way"] = 0.0, 0.0, False
+            st["held_s"], st["extent"] = 0.0, 0.0
         # ожидание места впереди — предсказанием в поле (остаток против ожидаемой раскладки); держимая вещь — целью
         #   (тяга сверху, `bias_field`): предсказание — в поле, цель — множитель
         want = self.rt.gaze.expected_layout(ex)
@@ -117,9 +117,6 @@ class Stream:
             prio[going_cell] += going[2] * float(prio.max())
         held = st["cell"]
         hold_gaze(prio, st, dt=dt)
-        # взгляд служит ПУТИ, когда соперничество выиграла клетка, которой «куда иду» отдало свой вес: за таким взглядом
-        #   идут руки (`Wheel._motor_emit`); взгляд на заметное в стороне — взгляд, не путь
-        st["way"] = going_cell is not None and st["cell"] == going_cell
         eye = default_eye()
         if (d0 is None or st["cell"] != held) and st["cell"] == going_cell:
             # взгляд ушёл ТУДА, КУДА ТЕЛО ИДЁТ, — это взгляд к цели, а не к заметному: он садится в саму точку пути и осел
@@ -158,7 +155,7 @@ class Stream:
         cx, cy = float(np.clip(gx, rx, 1.0 - rx)), float(np.clip(gy, ry, 1.0 - ry))
         if (cx, cy) != (float(gx), float(gy)):       # точка ушла за кадр острой камеры — держать её нечем
             st["dir"] = st["cell"] = st["land"] = st["well"] = None
-            st["held_s"], st["extent"], st["way"] = 0.0, 0.0, False
+            st["held_s"], st["extent"] = 0.0, 0.0
         gx, gy = cx, cy
         self._extent = float(st["extent"])
         self._settled = st["land"] is None           # посадка кончена — взгляд осел на том, на что сел

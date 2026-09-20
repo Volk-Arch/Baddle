@@ -48,6 +48,11 @@ CAM_X_M = 1.3
 NECK_RATE_RAD_S = float(os.environ.get("BADDLE_NECK_RATE", 1.5))
 NECK_MAX_RAD = 1.2
 NECK_TAU_S = 0.15
+# Масса рулевого колеса (`BADDLE_STEER_TAU`, с): применённый руль выходит на тягу рук не сразу. По умолчанию её НЕТ — руки
+#   сами доворачивают колесо со скоростью своего звена (`Wheel._motor_emit`: руль — состояние, а не пересчёт), и вторая
+#   инерция поверх первой лишняя. Мерено 09-20 парой от одной связки: с массой 0.3 с (затухание Fajen & Warren 3.25 1/с) и
+#   без неё тело уходило в первом изгибе одинаково — посул молчал вне прожитых поз, мигание было следствием
+STEER_TAU_S = float(os.environ.get("BADDLE_STEER_TAU", 0.0))
 CAM_Z_M = 1.6
 
 
@@ -317,6 +322,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 q.get_nowait()
         ctr = 0
         sim_time = 0.0
+        _steer_now = 0.0                                   # где стоит рулевое колесо: у него масса, за тягой рук оно идёт не сразу
         hb_grace = time.time() + 30.0
         last_hit_t = -9.0
         while True:
@@ -365,9 +371,13 @@ def host_main(shm_name: str, cfg: dict) -> None:
                         ego.set_autopilot(False, _tm_i.get_port())
                         print(f"[carla_host] инструктор ОТДАЛ руль t={sim_time:.1f}", flush=True)
             if not _autopilot and not _holds:
+                _keep_s = math.exp(-(1.0 / fps) / STEER_TAU_S) if STEER_TAU_S > 0.0 else 0.0
+                _steer_now = _steer_now * _keep_s + float(np.clip(steer, -1.0, 1.0)) * (1.0 - _keep_s)
                 ego.apply_control(carla.VehicleControl(
                     throttle=max(0.0, pedal), brake=max(0.0, -pedal), reverse=bool(ring.ctrl[C_REVERSE]),
-                    steer=float(np.clip(steer, -1.0, 1.0))))
+                    steer=_steer_now))
+            else:
+                _steer_now = float(ego.get_control().steer)  # руль в чужих руках: вернут — колесо стоит там, где его оставили
             # шея: тяга мышцы поворачивает голову с глазами вокруг левого глаза (правый глаз идёт по дуге — разнос глаз
             #   остаётся поперёк взгляда); под автопилотом голова тоже своя
             _pull = float(np.clip(ring.ctrl[C_NECK], -1.0, 1.0))
