@@ -346,6 +346,10 @@ def host_main(shm_name: str, cfg: dict) -> None:
             v_now = ego.get_velocity()
             v_ms = math.sqrt(v_now.x ** 2 + v_now.y ** 2)
             pedal = float(np.clip(throttle, -1.0, 1.0))
+            # зажим ЗАМЕРА (`BADDLE_PACE_CAP`, м/с): выше этого хода газ не проходит — отделить «тело входит в изгиб быстрее
+            #   учителя» от «руки не знают изгиба»; органом не является
+            if os.environ.get("BADDLE_PACE_CAP") and v_ms > float(os.environ["BADDLE_PACE_CAP"]):
+                pedal = min(pedal, 0.0)
             # the gear is the body's own act (`Wheel`: «I press and the body does not answer» → back): the host applies it
             # and has no reflex of its own. Under the autopilot the TM drives — the substrate watches and feels
             if _instr is not None:

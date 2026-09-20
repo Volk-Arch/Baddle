@@ -166,7 +166,6 @@ class Wheel:
         neck, rest = float(law["neck"]), 0.0
         if d0 is not None:
             usual = cb.eye_range()
-            cb.feel_eye(float(d0[0]), bool(self.rt._crashed_now))
             if usual is not None:
                 gaze = float(d0[0]) + neck                              # куда смотрит глаз — от оси ТЕЛА
                 rest = min(max(0.0, gaze - usual), gaze + usual)
@@ -251,6 +250,11 @@ class Wheel:
         if back:
             self._motor_throttle = _BACK_GAS
         why = "blind" if self.looming() is None else "route" if k_route is not None else "free"
+        # привычный диапазон глаза проживается всяким телом, у которого есть взгляд (шея есть или нет): им живут и шея, и
+        #   уроки посула на взглядах в сторону (`Vision._expect_bend`)
+        d0 = self.rt._gaze_hold["dir"]
+        if d0 is not None:
+            cb.feel_eye(float(d0[0]), bool(self.rt._crashed_now))
         # шея тянет, когда источник объявил её геометрию (`neck_rate`): запись несёт лишь угол головы — тянуть там нечего
         self._motor_neck = self._neck(vs._depth_law, self._dt) if "neck_rate" in vs._depth_law else 0.0
         trace["motor"] = {"steer": round(self._motor_steer, 3), "throttle": round(self._motor_throttle, 3),
