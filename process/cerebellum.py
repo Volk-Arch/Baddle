@@ -1,7 +1,8 @@
 """Мозжечок: ожидаемое чувство собственного акта против прожитого, на прожитых статистиках без констант.
 
 Чем тело отвечает на тягу каждой своей мышцы (усиление на своём лаге) — у самой мышцы (`process/muscle.Muscle`; руки —
-`hands`: поворот = g·руль·скорость на лаге τ, читатель берёт руль = κ/g); боковой бросок и торможение — пределы педали.
+`hands`: поворот = g·руль·скорость на лаге τ, читатель берёт руль = κ/g; ноги — `feet`: толчок отолитов = g·газ); боковой
+бросок и торможение — пределы педали.
 Пишет тонкий путь каждый тик; пока прожито меньше MIN_LIVED образцов, орган молчит (None), и читатель живёт без него.
 См. `docs/eye.md` §9.
 """
@@ -14,7 +15,7 @@ WINDOW_S = 180.0        # секунд мира истории — три мин
 
 
 class Cerebellum:
-    __slots__ = ("_lat", "_lon", "_loom", "_flow", "_pull", "_pace", "_push", "hands", "_t")
+    __slots__ = ("_lat", "_lon", "_loom", "_flow", "_pull", "_pace", "hands", "feet", "_t")
 
     def __init__(self) -> None:
         # прожитая нагрузка тела по осям, без удара — ОДНА статистика на ось: вестибуляр читает из неё избыток
@@ -25,8 +26,8 @@ class Cerebellum:
         self._flow = Lived(WINDOW_S, MIN_LIVED)      # поток сцены, 1/с (ход глаза / обычная дальность видимого), без удара — норма ног
         self._pull = Lived(WINDOW_S, MIN_LIVED)      # тяга рук (сильнейшая из двух), 1/м, без удара — норма рук (`Wheel._hands`)
         self._pace = Lived(WINDOW_S, MIN_LIVED)      # ход тела под газом, м/с, без удара — каким ходом тело живёт
-        self._push = Lived(WINDOW_S, MIN_LIVED)      # чем тело отвечает газу на малом ходу: толчок отолитов на единицу газа
         self.hands = Muscle()                        # руки: тяга — руль·скорость, чувство — поворот каналов (`Wheel.live_frame`)
+        self.feet = Muscle()                         # ноги: тяга — газ, чувство — продольный толчок отолитов (`Wheel._live_start`)
         self._t = 0.0                                   # часы органа — сумма dt тонких тиков (`tick`)
 
     def tick(self, dt: float) -> None:
@@ -73,20 +74,9 @@ class Cerebellum:
         if not crashed and gas > 0.0 and v == v:
             self._pace.add(float(v), self._t)
 
-    def feel_push(self, gas: float, g_lon: float, crashed: bool) -> None:
-        """Чем тело отвечает газу на ходу ниже своего: толчок отолитов на единицу газа. Живёт из ответов — зовущий не
-        кормит его, пока тело в долгу (упор ответа не учит)."""
-        if not crashed and gas > 0.0:
-            self._push.add(float(g_lon) / float(gas), self._t)
-
     def own_pace(self) -> "float | None":
         """Каким ходом тело «едет», м/с — нижний дециль прожитого хода под газом; None, пока не прожито."""
         return self._pace.percentile(10)
-
-    def pushed(self, gas: float) -> "float | None":
-        """Ускорение, которое газ обычно даёт телу на малом ходу, м/с² (типичный прожитый ответ); None, пока не прожито."""
-        a = self._push.center()
-        return None if a is None else a * float(gas)
 
     def pace_typical(self) -> "float | None":
         return self._pace.center()
@@ -124,8 +114,7 @@ class Cerebellum:
         return {"lat": self._lat.to_list(), "lon": self._lon.to_list(),
                 "loom": self._loom.to_list(), "flow": self._flow.to_list(), "pull": self._pull.to_list(),
                 "pace": self._pace.to_list(),
-                "push": self._push.to_list(),
-                "hands": self.hands.to_dict(), "t": float(self._t)}
+                "hands": self.hands.to_dict(), "feet": self.feet.to_dict(), "t": float(self._t)}
 
     @classmethod
     def from_dict(cls, d: dict) -> "Cerebellum":
@@ -135,8 +124,7 @@ class Cerebellum:
         c._loom.restore(d["loom"])
         c._flow.restore(d["flow"])
         c._pull.restore(d["pull"])
-        c._pace.restore(d["pace"])                   # писались в связку и не читались обратно: тело после загрузки
-        c._push.restore(d["push"])                   #   забывало свой ход и ответ газу
-        c.hands = Muscle.from_dict(d["hands"])
+        c._pace.restore(d["pace"])
+        c.hands, c.feet = Muscle.from_dict(d["hands"]), Muscle.from_dict(d["feet"])
         c._t = float(d["t"])
         return c

@@ -53,6 +53,9 @@ class Muscle:
         if pain or x != x:
             self._felt = None
             return                                   # без тяги пары нет; удар пару не даёт
+        if self._cmd and t - self._cmd[-1][0] > float(LAGS[-1]):
+            self._cmd.clear()                        # пары шли не подряд (мышцу не кормили): через разрыв тягу не интерполируют
+            self._felt = None
         if self._felt is not None and t > self._felt[0]:
             self._rate.add(abs(obs - self._felt[1]) / (t - self._felt[0]), t)
         self._felt = (t, obs)

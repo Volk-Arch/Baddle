@@ -83,14 +83,15 @@ class Wheel:
 
     def _live_start(self, cb, law, dt: float, crashed: bool) -> None:
         """«Жму, а тело не отвечает» — ожидание своего акта против прожитого: на ходу ниже своего (`own_pace`) газ
-        должен толкать тело, как толкал всегда (`Cerebellum.pushed`); чего отолиты не дочувствовали, копится ходом,
+        должен толкать тело, как толкал всегда (усиление мышцы ног, `Cerebellum.feet`); чего отолиты не дочувствовали, копится ходом,
         который газ должен был дать и не дал. Долг больше обычного хода тела — путь вперёд закрыт: тело ПЯТИТСЯ (газ
         вполсилы, руль наоборот), пока не отдаст долг, и пробует снова; поехало своим ходом — долга нет. Пятится тело:
         у хоста своего рефлекса нет."""
         vs = self.rt._video_stream
         v = float(vs.body.v) if vs is not None and vs.body.v == vs.body.v else float("nan")
         gas = max(0.0, float(law["throttle"])) if "throttle" in law else 0.0
-        g_lon, due = float(law["g_lon"]), cb.pushed(gas)
+        g_lon, push = float(law["g_lon"]), cb.feet.gain()
+        due = None if push is None else push * gas                # толчок, который этот газ обычно даёт телу
         if self._backing > 0.0:                                   # пятится: долг отдаётся тем же прожитым ответом газу
             self._backing = max(0.0, self._backing - (due or 0.0) * dt)
             return
@@ -108,7 +109,7 @@ class Wheel:
             #   упоре — нули: нижний дециль падал в ноль, «ход не ниже своего» сбывалось у стоящего, и тело не пятилось)
             cb.feel_pace(v, gas, crashed)
             if own is not None and v == v and v < own:
-                cb.feel_push(gas, g_lon, crashed)
+                cb.feet.feel(gas, g_lon, cb._t, crashed)          # пара мышцы ног «газ → толчок отолитов»; упор её не учит
         elif self._owed > usual:
             self._backing, self._owed = self._owed, 0.0
 
@@ -188,6 +189,10 @@ class Wheel:
             # поток сцены у прожитого предела — газ отпускается (пчела держит поток, не скорость): в узком медленнее, на
             #   широком быстрее при том же пределе; тормоза у потока нет — тормозят набегание и дуга
             gas = min(gas, float(_np.clip(1.0 - flow / stream, 0.0, 1.0)))
+        # произвольный газ меняется не быстрее, чем тело жило без боли (мышца чувствует свою границу); тормоз — рефлекс
+        push_g = cb.feet.gain()
+        if push_g is not None and push_g > 0.0:
+            gas = float(_np.clip(cb.feet.ease(gas, push_g, cb._t), 0.0, 1.0))
         return float(gas * (1.0 - brake) - brake), gas, brake
 
     def _motor_emit(self, trace) -> None:
