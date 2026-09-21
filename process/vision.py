@@ -209,6 +209,8 @@ class Vision:
         self._path += float(body.moved)
         self._way.append((self._path, float(body.yaw_sum), ctx, float(neck), aside))
         reach = float(body.v) / float(lim)
+        if not reach > 0.0:
+            return                                         # ход обнулён неожиданностью шага мира (удар о стену): охвата нет — урока нет
         own = cb.own_pace()
         hor = max(float(body.v), own if own is not None else 0.0) * cb.hands_horizon(self.rt.wheel._dt)   # ход — не ниже своего малого
         far = max(hor, max(float(body.v), own if own is not None else 0.0) / float(lim))                  # охват ног — время до касания
