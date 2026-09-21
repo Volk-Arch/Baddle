@@ -68,11 +68,10 @@ class PlaceFloor:
             self._place_prev = None            # место, кончившееся последним событием — начало ребра
         return pf
 
-    def route_kappa(self, reach: "float | None" = None, strongest: bool = False) -> "float | None":
+    def route_kappa(self, reach: "float | None" = None) -> "float | None":
         """Куда идёт дорога отсюда — по памяти руля при виде: кривизна, которую тело чувствовало на отрезках прошлого
         прохода ВПЕРЕДИ своего положения на нём (вид `_place_at` ⊕ путь от него `_at_path`), среднее по пути `reach`
-        вперёд — отрезок весом своей длины (рукам — три высоты глаза пути); `strongest` — сильнейшая по модулю на этом
-        пути (ногам: самый крутой изгиб впереди); 1/ед. пути тела, вправо — плюс. Отрезок через переход между местами
+        вперёд — отрезок весом своей длины (рукам — три высоты глаза пути); 1/ед. пути тела, вправо — плюс. Отрезок через переход между местами
         длинен и несёт поворот перекрёстка целиком. None — тело не на знакомом пути или дальше память не ведёт. Ни позы,
         ни курса в чужой системе (точка пути в своей одометрии — r +0.02; курс маршрута по сохранённым курсам — r +0.59,
         втрое больше нужного)."""
@@ -82,7 +81,7 @@ class PlaceFloor:
             return None
         eye_h = float(self.rt._source_eye_h())
         left = _ROUTE_VIEWS * eye_h if reach is None else float(reach)
-        off, num, den, best = float(self._at_path), 0.0, 0.0, None
+        off, num, den = float(self._at_path), 0.0, 0.0
         pose = pf.pose
         for j in range(int(self._place_at) + 1, min(int(self._place_n0), int(pf.n))):
             if not left > 0.0:
@@ -93,11 +92,10 @@ class PlaceFloor:
             k = float(pose[j, 3])
             if take > 0.0 and k == k:
                 num, den = num + k * take, den + take
-                best = k if best is None or abs(k) > abs(best) else best
             left -= take
         if den <= 0.0:
             return None
-        return float(best) if strongest else num / den
+        return num / den
 
     def _route_wells(self, pf) -> list:
         """Ямы, которых ждёт маршрут: вида, на котором тело стоит на прошлом проходе, и следующего за ним."""

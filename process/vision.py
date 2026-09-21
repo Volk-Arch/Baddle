@@ -126,7 +126,8 @@ class Vision:
                       # руки — кривизной в 1/м: разносы переводит тело, как дальность и ход
                       "pull": ((float(w["pull"][0]) / bl, float(w["pull"][1]) / bl) if bl > 0.0 else (0.0, 0.0)),
                       "flow": float("nan"),             # поток сцены, 1/с: ход глаза / обычная дальность видимого парой
-                      "bend": None}                     # поворот на метр пути, который вид сулит телу впереди, 1/м
+                      "bend": None,                     # поворот на метр пути, который вид сулит телу впереди, 1/м
+                      "bend_far": None}                 # самая крутая дуга на пути за время до касания — вид ногам, 1/м
         if body is not None:
             adv = w["advance"]
             if body.v == body.v and (float(w["surprise"]) >= 1.0 or rt._crashed_now):
@@ -191,6 +192,10 @@ class Vision:
         if ctx is None:
             return
         self.world["bend"] = cb.hands.expect(ctx)
+        # НОГИ читают ТОТ ЖЕ вид на СВОЁМ горизонте — времени до касания: какая самая крутая дуга ждёт тело на пути, который
+        #   оно пройдёт за это время (боковой бросок `дуга·v²` против прожитого — `Wheel._feet`). Без этого ноги узнавали об
+        #   изгибе от рук на самом входе, жали до прожитых пределов и входили на 10…12 м/с при 8.2 у учителя (09-21)
+        self.world["bend_far"] = cb.feet.expect(ctx)
         lim = cb.loom_limit()
         if self.rt._crashed_now or not lim or not body.moved > 0.0:
             return
@@ -206,14 +211,33 @@ class Vision:
         reach = float(body.v) / float(lim)
         own = cb.own_pace()
         hor = max(float(body.v), own if own is not None else 0.0) * cb.hands_horizon(self.rt.wheel._dt)   # ход — не ниже своего малого
-        while len(self._way) > 1 and self._path - self._way[1][0] >= hor:
-            self._way.pop(0)                               # самый старый вид — тот, что снят ровно за горизонт рук отсюда
-        p0, y0, c0, n0, a0 = self._way[0]
-        if self._path - p0 >= hor:
-            turn, gone, share = float(body.yaw_sum) - y0, self._path - p0, float(body.moved) / reach
+        far = max(hor, max(float(body.v), own if own is not None else 0.0) / float(lim))                  # охват ног — время до касания
+        while len(self._way) > 1 and self._path - self._way[1][0] >= far:
+            self._way.pop(0)                               # самый старый вид — тот, что снят ровно за охват ног отсюда
+        share = float(body.moved) / reach
+        # урок РУКАМ: вид, снятый за горизонт рук отсюда, — поворотом, прочувствованным с тех пор
+        near = max((k for k in range(len(self._way)) if self._path - self._way[k][0] >= hor), default=None)
+        if near is not None:
+            p0, y0, c0, n0, a0 = self._way[near]
+            turn, gone = float(body.yaw_sum) - y0, self._path - p0
             cb.hands.teach(c0, turn / gone - 2.0 * n0 / reach, share)
             if a0 is not None and a0[0] is not None:
                 cb.hands.teach(a0[0], turn / gone - 2.0 * (n0 + a0[1]) / reach, share)
+        # урок НОГАМ: вид, снятый за охват ног отсюда, — самой крутой дугой, прочувствованной на этом пути (дуги — на
+        #   горизонте рук, без знака: ногам важен боковой бросок); взгляду в сторону — та же цель: ошибка курса дороги
+        #   впереди не меняет
+        p0, _y0, c0, _n0, a0 = self._way[0]
+        if self._path - p0 >= far:
+            strongest, b = 0.0, 0
+            for a in range(len(self._way)):
+                while b < len(self._way) - 1 and self._way[b][0] - self._way[a][0] < hor:
+                    b += 1
+                run = self._way[b][0] - self._way[a][0]
+                if run >= hor:
+                    strongest = max(strongest, abs(self._way[b][1] - self._way[a][1]) / run)
+            cb.feet.teach(c0, strongest, share)
+            if a0 is not None and a0[0] is not None:
+                cb.feet.teach(a0[0], strongest, share)
 
     # ── фиксация ─────────────────────────────────────────────────────────────────────────────────
     def _features(self, image, gaze=(0.0, 0.0), right=None, wide=None) -> dict:
