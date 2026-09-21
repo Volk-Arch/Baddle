@@ -45,17 +45,20 @@ class ThingFloor:
         сравнение, не вердикт."""
         return self._read_dug(self._dig_thing(views, label, at, extent))
 
-    def _dig_thing(self, views, label: "str | None" = None, at=None, extent: float = 0.0) -> "dict | None":
+    def _dig_thing(self, views, label: "str | None" = None, at=None, extent: float = 0.0,
+                   attended: "int | None" = None) -> "dict | None":
         """Быстрая половина осмотра: взгляд ложится в объектный файл — по слову учителя (`thing_of_word`), иначе по
         непрерывности (живой файл под актом, `at_well`), иначе открывается новый; по сходству — никогда. Слово учителя
-        проживает вид в памяти знакомости этого слова. `None` — видов нет."""
+        проживает вид в памяти знакомости этого слова. `attended` — файл, который взгляд уже держит (`name_attended`):
+        слово, сказанное вслед взгляду, ложится в него самого — файл слова сюда не переезжает, второй рядом не открывается.
+        `None` — видов нет."""
         import numpy as _np
         t = self._things_core()
         vs = [v for v in (views or []) if v is not None and _np.any(_np.asarray(v))]
         if not vs:
             return None
         word = str(label or "").strip()
-        same = self.thing_of_word(word) if word else t.at_well(at)
+        same = attended if attended is not None else (self.thing_of_word(word) if word else t.at_well(at))
         cur = self.rt.place._place_cur                            # место мига — где файл открыт
         if same is None:
             w = t.open(at, extent, place=-1 if cur is None else int(cur))
@@ -107,8 +110,9 @@ class ThingFloor:
         `seen` — слово, которым вещь УЗНАНА этим осмотром (`_read_dug`). Узнанное держится вместе с вещью, но
         долговременного ребра не сажает: ребро есть счёт НАЗЫВАНИЙ учителем, а не узнаваний.
 
-        Кого публиковать, решает зовущий (`Vision._recognise`: по праву — слово, имя или памятный кадр). Окно от глаза
-        не сворачивает чанков (`chunk_min=0`); заряда узлам вещи не даётся — его читает только ночь чанков."""
+        Кого публиковать, решает зовущий (`Vision._recognise`: по праву — слово, имя или памятный кадр; `name_attended`:
+        слово, сказанное вслед взгляду). Окно от глаза не сворачивает чанков (`chunk_min=0`); заряда узлам вещи не даётся —
+        его читает только ночь чанков."""
         k = str(key or "").strip()
         bc = self.rt.substrate.belief_core
         if not k or bc is None:
@@ -181,6 +185,35 @@ class ThingFloor:
         alive = set(t.alive().tolist())
         k, sc = bc.step_from(xw, f"слово:{w}", keys=[f"вещь:t{i}" for i in sorted(alive)], backward=True)   # то же чтение, назад по ребру
         return int(k[len("вещь:t"):]) if k is not None and sc > 0.5 else None
+
+    def _attended(self) -> "int | None":
+        """Файл, который взгляд потока держит сейчас (`Runtime._gaze_hold["well"]`), пока он жив — мир на его месте
+        объяснён больше половины, как у `at_well`; иначе None (файл могла снять ночь, этаж — сменить связка)."""
+        from core.suppression_posterior import HALF_SATURATED
+        t, w = self._things, self.rt._gaze_hold["well"]
+        if t is None or w is None or not 0 <= int(w) < t.trace.size or not t.trace[int(w)] > HALF_SATURATED:
+            return None
+        return int(w)
+
+    def looking_at(self) -> "str | None":
+        """«На что я смотрю» — слово вещи, которую глаз держит сейчас, по шестерёнке (`thing_word`): сторона чтения для
+        рта (`llm_gateway`). None — глаз ничего не держит или вещь не названа: безымянное рту не выдумывается."""
+        w = self._attended()
+        return None if w is None else self.thing_word(f"t{w}")[0]
+
+    def name_attended(self, word: str) -> bool:
+        """Совместное внимание: слово учителя, сказанное одно, пока глаз держит живой файл, называет ЭТУ вещь — тем же
+        путём, что слово при кадре: вид проживается в памяти знакомости слова (`_dig_thing`), вещь и слово садятся в ядро
+        с долговременным ребром (`publish_thing`). Вид — тот, что поток держит рядом с файлом (`_gaze_hold["view"]`): слово
+        приходит между взглядами, а видов этаж не хранит. Зовущий держит `rt._core`, и код слова уже у уха
+        (`read_into_field` читает слово до замка) — порядок `recognise_moment`. → названа ли вещь; глаз ничего не держит —
+        слово никого не называет."""
+        w = self._attended()
+        if w is None:
+            return False
+        view = self.rt._gaze_hold["view"]
+        dug = self._dig_thing([view], label=word, attended=w)
+        return dug is not None and self.publish_thing(f"t{dug['w']}", word=word, view=view)
 
     def sleep_things(self) -> dict:
         """Ночь для вещей (`ObjectFiles.night` → `downscaled`): не пережитое снова уходит. → {орган: {pruned, left}} —

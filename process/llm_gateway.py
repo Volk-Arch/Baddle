@@ -163,8 +163,8 @@ class LLMGateway:
         wave_lines: list[str] | None = None,
     ) -> str:
         """Chat round. System prompt = one gathering instruction + what the substrate holds now, in its own voice:
-        body, place, the theme it holds, what resonated in the hippocampus, the causal completion of the last heard
-        word — never narrated state or a «behave like» line.
+        body, place, the named thing the eye holds, the theme it holds, what resonated in the hippocampus, the causal
+        completion of the last heard word — never narrated state or a «behave like» line.
 
         `history` — prior {role, content} messages between the system prompt and the user message; None = one turn.
         `wave_lines` — hippocampal resonance the caller already computed this turn (`process.chat.execute`);
@@ -252,7 +252,17 @@ class LLMGateway:
                 place_context = f"\nЯ сейчас здесь: {'; '.join(_parts)}."
         except Exception:
             swallowed()
-        blocks = f"{body_context}{place_context}{abstraction_context}{wave_context}{causal_context}"
+
+        # на что смотрю — слово вещи, которую глаз держит сейчас (`ThingFloor.looking_at`: шестерёнка вещь → слово,
+        #   названное учителем); безымянная вещь молчит — рту нечего выдумывать
+        thing_context = ""
+        try:
+            _t = runtime.thing.looking_at() if runtime is not None else None
+            if _t:
+                thing_context = f"\nЯ сейчас смотрю на: {_t}."
+        except Exception:
+            swallowed()
+        blocks = f"{body_context}{place_context}{thing_context}{abstraction_context}{wave_context}{causal_context}"
         # одна инструкция: рот только собирает — что субстрат держит сейчас, то у него и есть; когда не дано ничего,
         #   ответ — честное «нет» (слово хозяина: «только собирал сообщение из того, что дали … если ничего нет — говорил
         #   честно: нет»). Блоки — его собственное «сейчас» от первого лица, без легенды и скобок

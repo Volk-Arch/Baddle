@@ -63,14 +63,20 @@ def read_into_field(rt: "Runtime", text: str, source: str, charge: float = 0.0,
     ребра (сюрприз), доля незнакомых слов — новизна; обе идут в аппрайзал. `charge` — значимость момента по слову
     зовущего. Вход толкает поле, но времени не двигает: миги поля идут по часам мира (`Runtime.live`).
     Коды слов считаются до замка ядра (незнакомое слово рот произносит секундами); посадка — под замком (`_lay_speech`).
+    Одно слово собеседника, сказанное, пока глаз держит живую вещь, — её имя (совместное внимание,
+    `ThingFloor.name_attended`); фраза — обычная речь и никого не называет.
     → {sentences, words, new_words, surprise, novelty}."""
     sentences, n_new = rt.ear.hearing.read(text)
     if max_sentences is not None:
         sentences = sentences[:max_sentences]
     said = [(sentence, [(w, ph) for w in words for ph in [rt.thing._word_phases(w)] if ph is not None])
             for sentence, words in sentences]
+    heard = [w for _s, phs in said for w, _p in phs]
     with rt._core:
-        return _lay_speech(rt, said, n_new, source, charge)
+        laid = _lay_speech(rt, said, n_new, source, charge)
+        if source == "user_message" and len(heard) == 1:
+            rt.thing.name_attended(heard[0])              # та же сессия записи: слово в поле и имя вещи — один вход
+        return laid
 
 
 def _lay_speech(rt: "Runtime", said: list, n_new: int, source: str, charge: float) -> dict:

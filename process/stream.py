@@ -196,8 +196,10 @@ class Stream:
         self.recognise(m)
         self.body.take_fix()
         # файл вещи, на которой стоит глаз, держит внимание: следующий шаг мира его не гасит
-        #   (`ThingField.step(attended=…)`), пока фиксация едет за ней
+        #   (`ThingField.step(attended=…)`), пока фиксация едет за ней; рядом — её вид этого мига: слово учителя,
+        #   сказанное вслед взгляду, назовёт вещь им (`ThingFloor.name_attended`)
         dug = m["dug"]
-        self.rt._gaze_hold["well"] = int(dug["w"]) if dug is not None else None
+        st = self.rt._gaze_hold
+        st["well"], st["view"] = (int(dug["w"]), m["view"]) if dug is not None else (None, None)
         # `paired` в следе: читатель видит, живы ли дальность и сведение в этом кадре, а не натыкается на `nan`
         return {"thin": False, "paired": bool(m["paired"])}
