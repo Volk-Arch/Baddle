@@ -400,33 +400,41 @@ class BeliefCore(Belief):
         """Узнавание = плотное чтение вместилища: ближайший узел к `phases` и перекрытие (средний cos)."""
         return self._nearest(np.asarray(phases, dtype=float) % TWO_PI)
 
-    def _spec(self, start, backward: bool) -> np.ndarray:
+    def _spec(self, start, backward: bool, own: bool = False) -> np.ndarray:
         """Ребро несёт информацию, а не вес: вперёд — доля входящего веса узла, пришедшая из `start`; назад — доля
         исходящего, ведущая в `start`. Хаб делится на свою звезду. Узел без ребра от `start` — 0, и узел без единой
         связи — тоже 0: «что за чем» есть свойство рёбер, не созвучия кодов (узел без рёбер со специфичностью 1
-        давал мысли под ездой пинг-понг между взглядами по случайному отклику поля — 205 шагов за круг, 0 без него)."""
+        давал мысли под ездой пинг-понг между взглядами по случайному отклику поля — 205 шагов за круг, 0 без него).
+        `own` — доля собственного веса `start`: так читается ИМЯ, P(слово | вещь) — из того, как эту вещь называли, каким
+        словом. У мысли хаб делится; имя не делят ни речь, где слово звучит (каждое предложение со словом растит его
+        входящий вес), ни вторая вещь того же слова — «дом» для двух домов остаётся именем каждого."""
         k = self._k
-        tot = (self._outw if backward else self._inw)[:k]
         spec = np.zeros(k)
-        if start is not None:
-            for key, w in (self._pred if backward else self._succ).get(str(start), {}).items():
-                r = self._row.get(key)
-                if r is not None and tot[r] > 0.0:
-                    spec[r] = w / tot[r]
+        if start is None:
+            return spec
+        s = str(start)
+        tot = (self._outw if backward else self._inw)[:k]
+        mine = (self._in_tot if backward else self._out_tot).get(s, 0.0)
+        for key, w in (self._pred if backward else self._succ).get(s, {}).items():
+            r = self._row.get(key)
+            t = mine if own else (tot[r] if r is not None else 0.0)
+            if r is not None and t > 0.0:
+                spec[r] = w / t
         return spec
 
     def step_from(self, x_from, start: "str | None", kind: "str | None" = None, not_kind: "str | None" = None,
-                  keys=None, backward: bool = False, adapt: bool = False) -> tuple:
+                  keys=None, backward: bool = False, adapt: bool = False, own: bool = False) -> tuple:
         """Один направленный шаг по `W_asym` от узора `x_from` и чтение среди популяции — рода `kind`, не рода
         `not_kind`, среди `keys`: единственное чтение «что за чем» в доме (слово → слово, чанк → чанк, причина и
         следствие, место → место, вещь ↔ слово). Проекция Re(z_k† W z)/n × бодрость × специфичность ребра; сам `start` и
-        чанк без ребра порядка — не преемники. `adapt` — победитель устаёт (шаг мысли). → (ключ | None, проекция)."""
+        чанк без ребра порядка — не преемники. `adapt` — победитель устаёт (шаг мысли); `own` — специфичность долей
+        собственного веса `start` (имя, `_spec`). → (ключ | None, проекция)."""
         k = self._k
         if k == 0:
             return None, 0.0
         z = np.exp(1j * (np.asarray(x_from, dtype=float)[: self.n] % TWO_PI))
         v = (self.W_asym.conj().T if backward else self.W_asym) @ z
-        o = self.sims(self._phasor_c(v)) * self._awake() * self._spec(start, backward)
+        o = self.sims(self._phasor_c(v)) * self._awake() * self._spec(start, backward, own)
         m = self._rows_where(kind, not_kind, keys)
         m &= ~((self._kind[:k] == self._kinds.get("chunk:", -1)) & ~self._linked[:k])
         r = self._row.get(str(start)) if start is not None else None

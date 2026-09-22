@@ -66,7 +66,6 @@ def main() -> int:
     _truth = lambda: (float(_P[now["i"], _px]), float(_P[now["i"], _py]),          # noqa: E731
                       float(_P[now["i"], _pyaw]), int(_P[now["i"], _plap]))
     places = record_places(rt, _truth)
-    # ⊙ диагноз чтения вещи (роадмап 10, прибор без бара): узнаёт ли чтение вещь прежнего круга — та же истина позы
     print(f"{rec.name}: {rec.n} frames · step {rec.dt:.4f} s · "
           f"{'the sensor' if rec.t is not None else 'the pose'} feels the canals", flush=True)
     t0 = time.time()

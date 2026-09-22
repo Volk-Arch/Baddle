@@ -103,9 +103,9 @@ class ThingFloor:
         Вещь и слово («вещь:k», «слово:w») ложатся в одно окно удержания. Слово — от учителя этой публикации (`word`),
         иначе то, что шестерёнка уже знает. Слово учителя сажает от вещи к слову долговременное направленное ребро
         (`plant_edge(durable=…)`): его читает `thing_word`, обратно — `thing_of_word`; глубина ребра — сколько раз вещь
-        назвали, а не сколько кадров на неё смотрели. Портрет вещи — её НЫНЕШНИЙ вид против среднего всего виденного
-        (`view`, проекцией в ширину ядра): альбома видов нет, узел вещи есть то, что глаз видит сейчас; вид не дан, а узел
-        уже в ядре — освежается он.
+        назвали, а не сколько кадров на неё смотрели. Код вещи в ядре (`_thing_phases`): названная стоит своими стоячими
+        фазами, неназванная — её НЫНЕШНИЙ вид против виденного до него (`view`, проекцией в ширину ядра): альбома видов нет;
+        вид не дан, а узел уже в ядре — освежается он.
 
         `seen` — слово, которым вещь УЗНАНА этим осмотром (`_read_dug`). Узнанное держится вместе с вещью, но
         долговременного ребра не сажает: ребро есть счёт НАЗЫВАНИЙ учителем, а не узнаваний.
@@ -121,7 +121,7 @@ class ThingFloor:
         if xi is None:
             return False
         taught = str(word or "").strip()
-        w = taught or str(seen or "").strip() or (self.thing_word(k, xi)[0] or "")
+        w = taught or str(seen or "").strip() or (self.thing_word(k)[0] or "")
         items = [(f"вещь:{k}", xi)]
         wph = self._word_phases(w) if w else None
         if wph is not None:
@@ -132,19 +132,25 @@ class ThingFloor:
         return True
 
     def _thing_phases(self, key: "str | None", view=None):
-        """Фазы вещи в общем ядре: её нынешний вид против среднего всего виденного — проекцией; без вида — фазы узла,
-        если он уже в ядре."""
+        """Фазы вещи в общем ядре. Названная вещь СТОИТ в ядре своими стоячими фазами — теми, на которых посажены её рёбра
+        (`BeliefCore._base_phases`): имя есть ребро от ЭТОГО кода, а вид от взгляда к взгляду другой (без альбома портрет
+        перестал быть средним ямы, и ребро, читаемое с нынешнего вида, жило 1…2 взгляда). Неназванная — её нынешний вид
+        против виденного ДО него, проекцией: знакомость, прожившая только этот вид, среднего ещё не имеет — портрет есть сам
+        вид (первый названный вид холодного этажа давал ноль, все фазы π). Без вида — фазы узла, если он уже в ядре."""
         import numpy as _np
         k = str(key or "").strip()
         bc = self.rt.substrate.belief_core
         if not k.startswith("t") or not k[1:].isdigit() or bc is None:
             return None
+        stand = bc._base_phases(f"вещь:{k}")
+        if stand is not None:
+            return stand
         if view is None:
             return bc._nodes.get(f"вещь:{k}")
         from core.belief import unit as _unit
         f = self._familiar()
         v = _unit(view).astype(float)
-        pt = v - f._mean if f._mean is not None and f._mean.size == v.size else v
+        pt = v - f._mean if f._n > 1 and f._mean.size == v.size else v
         return bc._project(_unit(pt)) % (2 * _np.pi)
 
     def _word_phases(self, word: str):
@@ -156,19 +162,19 @@ class ThingFloor:
             return None
         return self.rt.substrate.belief_core._project(_np.asarray(c, dtype=float)) % (2 * _np.pi)
 
-    def thing_word(self, key: "str | None", xt=None) -> "tuple[str | None, float]":
-        """Слово вещи — один направленный шаг по `W_asym` общего ядра от узла вещи (`step_from`); `xt` — фазы
-        вещи, если уже посчитаны. → (слово, проекция); без ребра — (None, ≈0). Порог 0.5 — сходимость на один
-        аттрактор (как у `causal_completion`), не бар отзыва."""
+    def thing_word(self, key: "str | None") -> "tuple[str | None, float]":
+        """Слово вещи — один направленный шаг по `W_asym` общего ядра от узла вещи (`step_from`) с долей имени от ВЕЩИ,
+        P(слово | вещь) (`own`: речь и вторая вещь того же слова имени не делят; обратная шестерёнка меряет ту же долю).
+        Шаг идёт от фаз узла: у названной вещи они стоячие — те, на которых посажено ребро. → (слово, проекция); без
+        ребра — (None, ≈0). Порог 0.5 — сходимость на один аттрактор (как у `causal_completion`), не бар отзыва."""
         bc = self.rt.substrate.belief_core
         k = str(key or "").strip()
         if bc is None or not k:
             return None, 0.0
-        if xt is None:
-            xt = bc._nodes.get(f"вещь:{k}")
+        xt = bc._nodes.get(f"вещь:{k}")
         if xt is None:
             return None, 0.0
-        k, sc = bc.step_from(xt, f"вещь:{k}", kind="слово:")   # одно чтение «что за чем»
+        k, sc = bc.step_from(xt, f"вещь:{k}", kind="слово:", own=True)   # одно чтение «что за чем»
         return (k[len("слово:"):] if k is not None and sc > 0.5 else None), float(sc)
 
     def thing_of_word(self, word: "str | None") -> "int | None":
@@ -196,10 +202,14 @@ class ThingFloor:
         return int(w)
 
     def looking_at(self) -> "str | None":
-        """«На что я смотрю» — слово вещи, которую глаз держит сейчас, по шестерёнке (`thing_word`): сторона чтения для
-        рта (`llm_gateway`). None — глаз ничего не держит или вещь не названа: безымянное рту не выдумывается."""
+        """«На что я смотрю» — имя вещи, которую глаз держит сейчас, тем чтением, каким её читает осмотр (`_read_dug`):
+        слово файла по шестерёнке (`thing_word`), иначе слово, чьей памяти знаком её вид этого мига (`Familiar.read`) —
+        так рот знает и вещь прошлого круга, у файла которой ребра нет. Сторона чтения для рта (`llm_gateway`). None —
+        глаз ничего не держит или вещь безымянна: безымянное рту не выдумывается."""
         w = self._attended()
-        return None if w is None else self.thing_word(f"t{w}")[0]
+        if w is None:
+            return None
+        return self.thing_word(f"t{w}")[0] or self.name_of(self.rt._gaze_hold["view"])[0]
 
     def name_attended(self, word: str) -> bool:
         """Совместное внимание: слово учителя, сказанное одно, пока глаз держит живой файл, называет ЭТУ вещь — тем же
