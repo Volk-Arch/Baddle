@@ -16,7 +16,7 @@ _DEFAULT_DATA_PATH = _REPO_ROOT / "data" / "v2" / "baddle.json"
 # Runtime config — the LLM settings the user chose, kept apart from the bundle (app settings, not lived state).
 # Precedence at boot: config file > ENV var > built-in default; an explicit `llm_config` skips the file.
 _RUNTIME_CONFIG_PATH = _REPO_ROOT / "data" / "v2" / "runtime_config.json"
-BUNDLE_VERSION = "baddle-v3.6"   # связку другой версии загрузка отказывает вслух (`ValueError`); v3.1 — ответ тела на тягу живёт у мышц (`Muscle`: руки · ноги · шея), у вещей — объектные файлы ⊕ знакомость по словам вместо альбома видов; v3.5 — посул вида сулит поворот на горизонте рук, а не ног; v3.6 — ноги читают тот же вид на своём горизонте (связь у мышцы ног)
+BUNDLE_VERSION = "baddle-v3.7"   # связку другой версии загрузка отказывает вслух (`ValueError`); v3.1 — ответ тела на тягу живёт у мышц (`Muscle`: руки · ноги · шея), у вещей — объектные файлы ⊕ знакомость по словам вместо альбома видов; v3.5 — посул вида сулит поворот на горизонте рук, а не ног; v3.6 — ноги читают тот же вид на своём горизонте (связь у мышцы ног); v3.7 — связь полосы (ближняя земля взгляда) у мозжечка
 
 
 def dumps_bundle(data: dict) -> str:

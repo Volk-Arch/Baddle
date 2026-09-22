@@ -66,6 +66,7 @@ S_EYE_H = 5
 #   `carla_body_sense_probe`); читает смена посадки в `Stream._intake`. У крена читателя сейчас нет.
 S_PITCH = 6; S_ROLL = 7
 S_NECK = 10                        # угол шеи, рад (вправо — плюс): где голова стоит на теле — проприоцепция этого кадра
+S_DRIVEN = 11                      # тело ВЕЗЁТ УЧИТЕЛЬ (на своей линии): уставку полосы пишет только он (`Vision._expect_bend`)
 S_STEER = 8; S_THROTTLE = 9        # применённый акт этого тика (руки автопилота или своя команда);
                                     #   тонкий путь читает его как акт
 _META_N = 16
@@ -226,6 +227,7 @@ class DriveRing:
             law["t"] = float(meta[S_SIM_TIME])
             law["steer"] = float(meta[S_STEER])
             law["throttle"] = float(meta[S_THROTTLE])
+            law["driven"] = bool(meta[S_DRIVEN])
             if float(hd[H_DL_NECK]) > 0.0:             # у тела есть шея: где голова стоит на теле и чем шея отвечает полной тяге
                 law["neck"], law["neck_rate"] = float(meta[S_NECK]), float(hd[H_DL_NECK])
             # высота кадра уточняет заголовок; ноль — мир её не мерит
@@ -396,5 +398,6 @@ def _meta_from(world, sim_time: float) -> "np.ndarray":
     m[S_STEER] = float(world.steer)
     m[S_THROTTLE] = float(world.throttle)
     m[S_NECK] = float(world.neck)
+    m[S_DRIVEN] = float(world.driven)
     return m
 

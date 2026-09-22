@@ -247,7 +247,16 @@ class Wheel:
         if way is not None and way[0] is not None:
             self.kappa_src = float(way[0])
         avoid = self._hands()
-        kappa = self.kappa_src + avoid
+        # ПОЛОСУ ДЕРЖИТ БЛИЖНЯЯ ТОЧКА: куда ближний путь уходит от оси ТЕЛА (`world["lane"]` — от оси головы, к оси тела его
+        #   приводит шея, как посул) руки берут дугой как есть, без интеграла: вместе с ответом посула на ошибку курса петля
+        #   «курс ⊕ снос» затухает сама (при 8 м/с ω ≈ 0.54 рад/с, ζ ≈ 0.55 — мерено 09-22: −0.0046 на метр сноса). ⊗ Интеграл
+        #   ошибки ближнего пути (09-21) — раскачка до предела на первой прямой. Везёт учитель, ближняя земля молчит или путь
+        #   никто не говорит — полосы нет
+        near = self.rt.vision.world["lane"] if self.rt.vision.world is not None else None
+        driven = "driven" in vs._depth_law and vs._depth_law["driven"]
+        lane = (float(near) + 2.0 * float(way[3]) / float(way[1])
+                if near is not None and way is not None and way[1] > 0.0 and not driven else 0.0)
+        kappa = self.kappa_src + lane + avoid
         back = self._backing > 0.0
         # РУЛЬ — СОСТОЯНИЕ, А НЕ ПЕРЕСЧЁТ (Игорь 09-20: «каждая секунда — продолжение того, что было»): руки чувствуют, где
         #   колесо стоит (проприоцепция — применённый руль из закона источника), и доворачивают его туда, где ему стоять для
@@ -287,5 +296,5 @@ class Wheel:
         self._motor_neck = self._neck(vs._depth_law, self._dt) if "neck_rate" in vs._depth_law else 0.0
         trace["motor"] = {"steer": round(self._motor_steer, 3), "throttle": round(self._motor_throttle, 3),
                           "route": k_route is not None, "why": why,
-                          "geo": (round(self.kappa_src, 4), round(avoid, 4), round(gas, 2), round(brake, 2)),
+                          "geo": (round(self.kappa_src, 4), round(avoid, 4), round(gas, 2), round(brake, 2), round(lane, 4)),
                           "avoid": round(avoid, 4), "reverse": back, "neck": round(self._motor_neck, 3)}

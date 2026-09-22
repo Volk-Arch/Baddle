@@ -309,7 +309,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
         #   `seat_pitch` растёт (судья — `carla_body_sense_probe` ①).
         wt = SimpleNamespace(steer=0.0, throttle=0.0,          # применённый акт этого тика (`get_control`)
                              speed=0.0, eye_h=_eye_h_m(), g_lat=0.0, g_lon=0.0, yaw_rate=0.0,
-                             seat_pitch=0.0, roll=0.0, neck=0.0, neck_w=0.0)
+                             seat_pitch=0.0, roll=0.0, neck=0.0, neck_w=0.0,
+                             driven=1.0 if _autopilot else 0.0)   # тело везёт УЧИТЕЛЬ — на своей линии (инструктор везёт с оси)
 
         # прогрев — пока тело не СЕЛО на дорогу: мир ставит кузов над землёй, и он падает на подвеску (09-20 на сырье своей
         #   ноги: первые кадры глаз стоял на 1.78 м против 1.51 севшего, пара читала дорогу «стоящим в 3.6 м» — рука брала
