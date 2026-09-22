@@ -198,6 +198,12 @@ def host_main(shm_name: str, cfg: dict) -> None:
                       + ", substrate observes + IMU logs", flush=True)
             except Exception as _e:
                 print(f"[carla_host] autopilot failed: {_e}", flush=True)
+        # ЗАМЕР БОКОВОГО СНОСА (роадмап I · 56; env `BADDLE_LANE_OFFSET` = «метров:секунд»): учитель ведёт по расписанию
+        #   ноль → вправо → ноль → влево от оси полосы, по четверти периода, с 10-й секунды мира — кадры НАСТОЯЩЕГО бокового
+        #   сноса при известном знаковом сносе (столбец 8 лога позы); органом не является
+        _lane_off = (tuple(float(x) for x in os.environ["BADDLE_LANE_OFFSET"].split(":"))
+                     if _autopilot and _route and os.environ.get("BADDLE_LANE_OFFSET") else None)
+        _lane_off_now = 0.0
         # ИНСТРУКТОР С ДВОЙНЫМ УПРАВЛЕНИЕМ (env `BADDLE_INSTRUCTOR` = сколько метров от оси полосы он терпит; маршрут —
         #   `BADDLE_ROUTE`): ведёт СВОЯ нога; ушла с полосы — руль берёт TM и возвращает тело на ось, вернул и выровнял —
         #   отдаёт. Идеальный учитель никогда не показывает поз, в которые попадает ученик (мерено 09-20: посул вида в изгибе —
@@ -401,6 +407,13 @@ def host_main(shm_name: str, cfg: dict) -> None:
                         _et.transform(carla.Location(x=CAM_X_M - _ey * _s, y=_ey * _c, z=_ez)),
                         carla.Rotation(pitch=_et.rotation.pitch, yaw=_et.rotation.yaw + math.degrees(wt.neck),
                                        roll=_et.rotation.roll)))
+            if _lane_off is not None and sim_time >= 10.0:
+                _q = int((sim_time - 10.0) // (_lane_off[1] / 4.0)) % 4
+                _off_want = (0.0, _lane_off[0], 0.0, -_lane_off[0])[_q]
+                if _off_want != _lane_off_now:
+                    tm_route.vehicle_lane_offset(ego, _off_want)
+                    _lane_off_now = _off_want
+                    print(f"[carla_host] учитель: снос от оси полосы {_off_want:+.1f} м с t={sim_time:.1f}", flush=True)
             world.tick()
             sim_time += 1.0 / fps
             ctr += 1
@@ -458,12 +471,18 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 try:
                     _tp = ego.get_transform()
                     # x, y, yaw = ground truth (scoring only); ay, gz = the body's own vestibular sense, logged for sync;
-                    # the last column — metres from the axis of the nearest driving lane (the judge's «holds the lane»)
+                    # column 7 — metres from the axis of the nearest driving lane (the judge's «holds the lane»), column 8 —
+                    # the same signed, right of the lane's direction plus, column 9 — the lane's own yaw (the lateral step
+                    # and the heading error the lane probe measures)
                     _wl = cmap.get_waypoint(_tp.location, project_to_road=True, lane_type=carla.LaneType.Driving)
                     _off = _tp.location.distance(_wl.transform.location) if _wl is not None else float("nan")
+                    _rv = _wl.transform.get_right_vector() if _wl is not None else None
+                    _side = ((_tp.location.x - _wl.transform.location.x) * _rv.x
+                             + (_tp.location.y - _wl.transform.location.y) * _rv.y) if _rv is not None else float("nan")
+                    _lyaw = _wl.transform.rotation.yaw if _wl is not None else float("nan")
                     _pose_log.write(f"{ctr},{sim_time:.3f},{_tp.location.x:.3f},"
                                     f"{_tp.location.y:.3f},{_tp.rotation.yaw:.3f},"
-                                    f"{imu_latest['ay']:.4f},{imu_latest['gz']:.4f},{_off:.3f}\n")
+                                    f"{imu_latest['ay']:.4f},{imu_latest['gz']:.4f},{_off:.3f},{_side:.3f},{_lyaw:.3f}\n")
                 except Exception:
                     swallowed()
             speed_u = math.sqrt(v.x ** 2 + v.y ** 2) * H_PER_M

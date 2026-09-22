@@ -467,6 +467,12 @@ def live(condition: str, rt=None) -> dict:
         os.environ["BADDLE_OBSTACLE"] = os.environ["CL_OBSTACLE"]
     else:
         os.environ.pop("BADDLE_OBSTACLE", None)
+    # замер ступени 56: учитель ведёт со сносом от оси полосы по расписанию (`CL_LANE_OFFSET` = «метров:секунд»; `carla_host`:
+    #   `BADDLE_LANE_OFFSET`) — кадры настоящего бокового сноса, знаковый снос в столбце 8 лога позы
+    if condition == "autopilot" and os.environ.get("CL_LANE_OFFSET"):
+        os.environ["BADDLE_LANE_OFFSET"] = os.environ["CL_LANE_OFFSET"]
+    else:
+        os.environ.pop("BADDLE_LANE_OFFSET", None)
     # ⊙ КРУГ (09-12, ⑥): `CL_ROUTE` — поворот на каждом перекрёстке (`carla_host`: `BADDLE_ROUTE`); без него автопилот блуждает
     # ⊙ ИНСТРУКТОР (09-20, `CL_INSTRUCTOR` = метров от оси полосы): на своей ноге руль берёт мир, когда тело ушло с полосы,
     #   и отдаёт, вернув на ось (`carla_host`: `BADDLE_INSTRUCTOR`) — уроки возврата из поз самого ученика
