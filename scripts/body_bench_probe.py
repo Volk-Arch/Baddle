@@ -41,9 +41,9 @@
      открытая дорога (набегание 0.3, бросок 0.1, поток 0.2 предела) → газ 0.7, тормоз 0; набегание 1.5 → газ 0, тормоз 0.5;
      бросок 1.2 → газ 0, тормоз 0.2; толчок 1.4 → газ 0.6; долг рук 2 меры → газ 0; ничего не прожито → газ 1 (своё намерение
      ног), тормоз 0; руки: отворот 0.3 ⊕ бок 0.2 ⊕ изгиб 0.1 вправо → вправо 0.6; отворот 2 → вправо 1 (ход кончился).
-  ⓝ ЦЕНТРОВКА (пчела в коридоре): руки прожиты пробой (ⓖ), коридор ±3.5 м, стены — бока глаза стенда (сильнейший угловой поток
-     стоящего `|y|/(x²+y²)` в ±45° от курса); старт в 1.2 м правее середины на 8 м/с, путь молчит → первая просьба рук —
-     влево; 20 с без касания стен (|y| ≤ 3.5 − 0.9); в конце |y| ≤ 0.6 м и курс в 3° (центровка гасит, а не раскачивает).
+  ⓝ ЦЕНТРОВКА между линиями дороги: руки прожиты пробой (ⓖ), дорога ±3.5 м, её кромки — линии глаза стенда (точки кромок в
+     ближней полосе 2…5 высот глаза вперёд, весом `1/вбок²`, с курсом); старт в 1.2 м правее середины на 8 м/с, путь молчит →
+     первая просьба рук — влево; 20 с без выезда за кромку (|y| ≤ 3.5 − 0.9); в конце |y| ≤ 0.6 м и курс в 3°.
   ⓞ отворот и путь — той же таблицей: стоящее слева в полосе (тяга правой руки) → дуга рук вправо; путь 0.02 1/м вправо →
      дуга вправо 0.02 ±10%; полоса глаза (`kappa_src`) гнётся по пути ⊕ центровке, отворот в неё не входит.
   ⓟ за машиной, стоящей в полосе (09-23 живьём): ноги с прожитым порогом газа хотят 0.2 полного толчка → педаль за порогом
@@ -99,7 +99,8 @@ def house(going=None, cb=None, v=V_BODY):
                          gaze=SimpleNamespace(_going=going if going is not None else (lambda: None),
                                               way=lambda: (way["k"], 8.0, 1.0, 0.0)),
                          place=SimpleNamespace(route_kappa=lambda reach=None: None),
-                         vision=SimpleNamespace(world={"free": float("inf"), "flanks": (0.0, 0.0), "pull": (0.0, 0.0),
+                         vision=SimpleNamespace(world={"free": float("inf"), "flanks": (0.0, 0.0), "lines": (0.0, 0.0),
+                                                       "pull": (0.0, 0.0),
                                                        "flow": float("nan"), "bend_far": None}),
                          vestibular=SimpleNamespace(_feel_load=lambda a, b: None),
                          _gaze_hold={"dir": None}, _crashed_now=False, _appraise_and_apply=lambda x: None)
@@ -114,7 +115,9 @@ def house(going=None, cb=None, v=V_BODY):
 
 def feet_of(wheel, path=0.0, avoid=0.0):
     """Педаль ног стенда тем же путём, что живьём: чувства → таблица векторов → пара антагонистов."""
-    return wheel._feet(vectors.settle(wheel._senses(path, avoid)))
+    senses = {s: None for s in vectors.SENSES}
+    senses.update(wheel._senses(path, avoid))
+    return wheel._feet(vectors.settle(senses))
 
 
 def flanks(car, half):
@@ -129,6 +132,22 @@ def flanks(car, half):
         seen = (fwd > 0.0) & (np.abs(np.arctan2(lat, fwd)) <= math.radians(45.0))
         out.append(float((np.abs(lat[seen]) / (fwd[seen] ** 2 + lat[seen] ** 2)).max()) if seen.any() else 0.0)
     return out[0], out[1]
+
+
+def road_lines(car, half, eye_h=1.5):
+    """Линии дороги глаза стенда в коридоре ±`half` м: кромки коридора — прямые линии вдоль него; точки кромок в ближней
+    полосе (2…5 высот глаза вперёд, 0.2…3 вбок, в системе тела — с курсом), каждая весом близости `1/вбок²`, по сторонам."""
+    xs = car.x + np.arange(0.25, 30.0, 0.25)
+    c, s = math.cos(car.yaw), math.sin(car.yaw)
+    out = []
+    for edge in (-half, half):
+        dx, dy = xs - car.x, edge - car.y
+        fwd, lat = dx * c + dy * s, -dx * s + dy * c
+        near = (fwd >= 2.0 * eye_h) & (fwd <= 5.0 * eye_h) & (np.abs(lat) >= 0.2 * eye_h) & (np.abs(lat) <= 3.0 * eye_h)
+        out.append(lat[near])
+    lat = np.concatenate(out)
+    w = 1.0 / (lat * lat) if lat.size else lat
+    return float(w[lat < 0.0].sum()) if lat.size else 0.0, float(w[lat > 0.0].sum()) if lat.size else 0.0
 
 
 def law_of(head, **kw):
@@ -149,7 +168,7 @@ def tick(rt, wheel, head, a_lat, a_ahead, a_lon=0.0, pedal=0.0, gas_asked=0.0, f
     wheel._posture_lessons(cb, DT)
     law = law_of(head, g_lat=float(a_lat), g_lon=float(a_lon), foreign=bool(foreign))
     wheel._motor_throttle = float(pedal)
-    wheel._posture(law, float(a_ahead) / (V_BODY * V_BODY))
+    wheel._head(law, float(a_ahead) / (V_BODY * V_BODY))
     wheel._try(wheel._trial(law, gas_asked), 0.0, gas_asked, 0.0)
     head.step(wheel._pose["neck"]["pull"], wheel._pose["tilt"]["pull"], wheel._pose["nod"]["pull"], a_lat, a_lon, DT)
 
@@ -541,7 +560,7 @@ def main() -> int:
         check(lab, all(abs(got[k] - v) <= 1e-9 for k, v in want.items()),
               " · ".join(f"{k} {got[k]:.2f}" for k in want))
 
-    print("ⓝ центровка — пчела в коридоре: бока толкают руку другой стороны")
+    print("ⓝ центровка между линиями дороги: более близкие линии толкают руку другой стороны")
     rtn, wheeln, wayn = house(v=V_BODY, cb=cb5)
     cbn = rtn._cerebellum
     for i in range(600):
@@ -553,12 +572,13 @@ def main() -> int:
     half, touched, first = 3.5, False, None
     for k in range(int(20.0 / DT)):
         rtn.vision.world["flanks"] = flanks(carn, half)
+        rtn.vision.world["lines"] = road_lines(carn, half)
         m = drive(rtn, wheeln, carn)
         if first is None and abs(wheeln._arc) > 0.0:
             first = wheeln._arc
         touched = touched or abs(carn.y) > half - 0.9
     check("первая просьба рук — к середине (влево)", first is not None and first < 0.0, f"дуга {first}")
-    check("20 с без касания стен", not touched, f"|y| в конце {abs(carn.y):.2f} м")
+    check("20 с без выезда за кромку", not touched, f"|y| в конце {abs(carn.y):.2f} м")
     check("в конце |y| ≤ 0.6 м и курс в 3°", abs(carn.y) <= 0.6 and abs(math.degrees(carn.yaw)) <= 3.0,
           f"y {carn.y:+.2f} м · курс {math.degrees(carn.yaw):+.2f}°")
 
