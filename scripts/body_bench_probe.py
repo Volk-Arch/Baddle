@@ -30,6 +30,13 @@
   ⓘ ④ ноги: стена (тело стоит, газ полный, толчка нет) → тело пятится ≤ 5 с; ход учителя, что держит ход без толчка
      (8.2 м/с, газ 0.18, толчок +0.03 м/с²), 60 с → не пятится, долг ≤ 1 м/с; ⓘ′ стена, у которой педаль мерцает тормозом
      (тик тормоза на пять тиков газа — дрожь хода глаза при нулевой дальности, живьём 09-23) → тело пятится ≤ 5 с.
+  ⓔ′ ② ответ — прямая с порогом: ноги с порогом газа 0.15 (у кузова CARLA ~0.15, мерено на записях учителя), старт своим
+     газом 0.3…1.0 → наклон ответа в ±25% от K, порог −b/g в 0.15 ± 0.1.
+  ⓚ ④ долг позы отпускает газ (ступень 59): бросок 30 м/с² (шея держит до ~20) 2 с → долг наклона перерастает двойную меру,
+     газ ног ≤ 0.05; то же у кивка при торможении −30 м/с².
+  ⓛ ① ③ боковой предел — бросок, которым тело живёт, когда он есть (ступень 53): прожито 70% прямой (0.1 м/с²) и 30% изгибов
+     (2.2 м/с²) → предел 2.0 ±0.1; дуга впереди 0.026 1/м (угол кольца) на 9.4 м/с → газ ≤ 0.05 ДО изгиба, на 8.2 м/с → газ
+     ≤ 0.5, на прямой (дуга 0.002) на 9.4 м/с → газ ≥ 0.9.
   ⓙ ② держимое звено пар не живёт (09-23 живьём): тело стоит, колесо застыло в упоре, голова начала пробу, ноги просят газ,
      глаз читает ложный ход 0.3…0.9 м/с → голова пробует все три звена подряд (≤ 15 с), и всё это время ответ рук НЕ прожит;
      через 2 с после проб головы (глаз 0…0.3 м/с) проба рук не будится (толчок пробы не укладывается в ход колеса).
@@ -87,6 +94,8 @@ def house(going=None, cb=None, v=V_BODY):
         for _ in range(40):
             rt._cerebellum.feel_eye(RANGE, False)              # у живого тела привычный диапазон глаза прожит (~15°)
             rt._cerebellum.feel_loom(0.1, False)               # …и норма набегания: на открытой дороге ноги просят газ
+            if v > 0.0:
+                rt._cerebellum.feel_pace(float(v), 0.3, False)   # …и свой ход — тот, каким тело здесь едет
     return rt, Wheel(rt), way
 
 
@@ -431,6 +440,56 @@ def main() -> int:
         tries.append(m["trial"])
     check("через 2 с после проб головы проба рук не будится", "hands" not in tries and cb8.hands.gain() is None,
           f"звенья {[n for n in dict.fromkeys(tries)]} · руки {cb8.hands.gain()}")
+
+    print("ⓔ′ ② ответ — прямая с порогом: ноги с порогом газа 0.15, старт своим газом 0.3…1.0")
+    from process.muscle import Muscle
+    feet = Muscle(1)
+    rng9 = np.random.default_rng(1)
+    v9, t9, g9 = 0.0, 0.0, 0.0
+    for i in range(int(12.0 / DT)):
+        if i % 10 == 0:
+            g9 = float(rng9.choice([0.3, 0.45, 0.6, 0.8, 1.0]))     # газ старта то выше, то ниже — серво ног
+        a9 = K_FEET * max(0.0, g9 - 0.15) - (ROLL if v9 > 0.0 else 0.0)
+        t9 += DT
+        feet.feel(g9, a9, t9, False)
+        v9 = max(0.0, v9 + a9 * DT)
+    gf = feet.gain()
+    thr9 = (-feet.bias / gf) if gf else None
+    check("наклон ответа ног в ±25% от K, порог газа 0.15 ± 0.1",
+          gf is not None and abs(gf / K_FEET - 1.0) <= 0.25 and thr9 is not None and abs(thr9 - 0.15) <= 0.1,
+          f"наклон {gf} при K {K_FEET} · порог {thr9}")
+
+    print("ⓚ ④ долг позы отпускает газ — бросок, которого шея не держит")
+    for name, a_lat, a_lon in (("tilt", 30.0, 0.0), ("nod", 0.0, -30.0)):
+        rtk, wheelk, _w = house(v=V_BODY, cb=cb)
+        rtk._video_stream._depth_law = {"nose": 1.0, "eye_h": 1.5}
+        headk = Head()
+        getattr(cb, name).forgive()
+        for _ in range(int(2.0 / DT)):
+            tick(rtk, wheelk, headk, a_lat, a_lat, a_lon=a_lon, pedal=-1.0 if a_lon < 0 else 0.0, gas_asked=1.0)
+        gas_k = wheelk._feet(0.0)[1]
+        m = getattr(cb, name)
+        check(f"{name}: долг перерос двойную меру, газ ног ≤ 0.05", m.debt >= 2.0 * cb.eye_range() and gas_k <= 0.05,
+              f"долг {m.debt:.2f} рад при мере {cb.eye_range():.2f} · газ {gas_k:.2f} · угол {math.degrees(getattr(headk, name)):+.1f}°")
+        m.forgive()
+
+    print("ⓛ ① ③ боковой предел — бросок, которым тело живёт, когда он есть; газ уходит ДО изгиба")
+    rtl, wheell, _w = house(v=9.4)
+    cbl = rtl._cerebellum
+    for i in range(600):
+        cbl.tick(DT)
+        cbl.feel_load(0.1 if i % 10 < 7 else 2.2, 0.0, False)          # 70% прямой, 30% изгибов
+    lim_l = cbl.lateral_limit()
+    check("предел 2.0 ± 0.1 м/с²", lim_l is not None and abs(lim_l - 2.0) <= 0.1, f"{lim_l}")
+    rtl._video_stream._depth_law = {"nose": 1.0, "eye_h": 1.5}
+    out = {}
+    for lab, v_l, far in (("вход 9.4 м/с", 9.4, 0.026), ("учитель 8.2 м/с", 8.2, 0.026), ("прямая 9.4 м/с", 9.4, 0.002)):
+        rtl._video_stream.body.v = v_l
+        rtl.vision.world["bend_far"] = far
+        out[lab] = wheell._feet(0.0)[1]
+    check("газ ≤ 0.05 до изгиба на 9.4 м/с, ≤ 0.5 на 8.2 м/с, ≥ 0.9 на прямой",
+          out["вход 9.4 м/с"] <= 0.05 and out["учитель 8.2 м/с"] <= 0.5 and out["прямая 9.4 м/с"] >= 0.9,
+          " · ".join(f"{k}: {x:.2f}" for k, x in out.items()))
 
     ok = all(OK)
     print(f"\nВЕРДИКТ: {'PASS' if ok else 'FAIL'} ({sum(OK)}/{len(OK)})")

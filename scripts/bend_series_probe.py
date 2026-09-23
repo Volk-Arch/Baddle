@@ -119,6 +119,13 @@ def main() -> int:
         print(f"      ход на входе {v_in:.1f} м/с при {v_in_t:.1f} у учителя · подъезд (3 с до входа) от пути учителя "
               f"{np.median(off[(t >= t_in - 3.0) & (t < t_in)]):.2f} м · шея в углу p50 {np.nanmedian(neck[corner]):+.1f}° · "
               f"дуга рук в углу p50 {np.median(arc[corner]):+.4f}")
+
+        def pace(at_s):
+            """Свой ход за секунду до `at_s`, м/с (путь позы)."""
+            a, b = np.searchsorted(t, at_s - 1.0), min(np.searchsorted(t, at_s), len(t) - 1)
+            return float((own_s[b] - own_s[a]) / max(t[b] - t[a], 1e-6))
+        print(f"      ход (53, ступень ходом): за 3 с до входа {pace(t_in - 3.0):.1f} · на входе {pace(t_in):.1f} · на выходе "
+              f"{pace(t_out):.1f} · через 3 с после выхода {pace(t_out + 3.0):.1f} м/с")
     if judged == 0:
         print("FAIL — нога не дошла ни до одного изгиба пути учителя (или кончилась раньше выхода)")
         return 1

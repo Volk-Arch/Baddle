@@ -1015,6 +1015,10 @@ def main():
     if WARM:
         from api.runtime import Runtime
         shared = Runtime(data_path=WARM, auto_load=True)
+        if shared._last_save_error:
+            # отказ авто-загрузки молчалив: карта мест грузится раньше мозжечка, и при отказе на нём нога ехала бы холодным
+            #   телом с тёплыми местами (09-23: связка без ключа `sides` — свой ход 0, деление на ноль в охвате пути)
+            raise RuntimeError(f"CL_WARM: связка {WARM} не загрузилась — {shared._last_save_error}")
         if shared.place._places is None or shared.place._places.n == 0:
             raise RuntimeError(f"CL_WARM: в связке {WARM} нет карты мест — не с чего пробовать руль")
         if os.path.exists(WARM + ".teacher.npy"):

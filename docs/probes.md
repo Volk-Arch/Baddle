@@ -8,7 +8,7 @@
 > **мёртвые ссылки** — читает имя, которого в дереве нет.
 
 
-**75** скриптов · с баром **44** · ездовых **5**, из них на даровой глубине **0** · с мёртвой ссылкой **2**
+**76** скриптов · с баром **44** · ездовых **5**, из них на даровой глубине **0** · с мёртвой ссылкой **2**
 
 
 | прибор | вопрос | бар | глубина | мёртвые ссылки |
@@ -40,6 +40,7 @@
 | `gift_depth_probe` | gift_depth — КТО ЕЩЁ КОРМИТ ОРГАН ДАРОВОЙ ГЛУБИНОЙ. Гейт, а не отчёт. | ✔ | — | — |
 | `hearing_listen_probe` | The listening TRACT — does the substrate hear a spoken PHRASE, and does vosk go quiet there? | ✔ | — | — |
 | `hermeticity_transcript` | record a LIVE dialogue with a fresh substrate and capture not just the | — | — | — |
+| `host_truth_probe` | ИСТИНА ХОСТА для ответов звеньев тела: чем кузов CARLA отвечает педали и рулю (роадмап II · 58). | — | — | — |
 | `identity_miss_probe` | ③: СКОЛЬКО ПРОМАХА ПРОЩАЕТ ЛИЧНОСТЬ ВЕЩИ, И ГДЕ ЖИВЁТ ЕЁ ХРУПКОСТЬ. | — | — | — |
 | `inner_eye_probe` | СУДЬЯ ВНУТРЕННЕГО ГЛАЗА — предсказывает ли перенос, держит ли поле, гаснет ли стоячее, | — | — | — |
 | `learned_hearing_probe` | Does the substrate LEARN to hear — and does the teacher fall silent? (Igor 2026-07-14, п.2) | ✔ | — | — |

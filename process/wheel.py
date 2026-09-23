@@ -159,7 +159,11 @@ class Wheel:
 
     def _feel_joint(self, m: Muscle, angle: float, was, pull: float, intent: float, crashed: bool, dt: float) -> tuple:
         """Звено позы прожило тик: ④ долг намерения — упор хода копит его сам: тяга есть, хода нет; ② ⑥ пара «тяга →
-        прочувствованный ход головы на теле» (мышца читает из неё и усиление, и нагрузку) — пока звено не упёрлось: УПОР НЕ
+        прочувствованный ход головы на теле» (мышца читает из неё и усиление, и нагрузку) — пока звено не упёрлось и пока его
+        тяга — СВОЙ акт, а не противодействие миру: звено, что держит голову против ожидаемой нагрузки больше, чем ведёт её к
+        покою (|тяга − намерение| > |намерение|), тянет коллинеарно контексту нагрузки, и пара его ответа не несёт (⊗ 09-23
+        стенд: пары «тяну −1, а голову почти не ведёт» под долгим броском роняли усиление кивка впятеро; ⊗ вычитать ожидаемую
+        нагрузку из пары — усиление и ожидание на одних данных разнесли связь наклона до 10⁶⁵). УПОР НЕ
         УЧИТ ни ответу, ни нагрузке (тот же закон, что у ног). Упёрлось — долг перерос меру, которой потребитель отпускает
         акт (привычный диапазон глаза, `release`); малый долг — не упор: у звена позы под нагрузкой он копится всегда, пока
         звено не выучило её держать (09-23: «в долгу не учиться» запирало выучку нагрузки, а упор без запрета проживался
@@ -169,7 +173,7 @@ class Wheel:
             felt = (float(angle) - was[1]) / (cb._t - was[0])
             m.owe(intent, felt, cb._t, dt)
             if not self._stuck(m):
-                m.feel(pull, felt, cb._t, crashed)
+                m.feel(pull, felt, cb._t, crashed, own=abs(float(pull) - float(intent)) <= abs(float(intent)))
         return (cb._t, float(angle))
 
     def _held(self, name: str) -> bool:
@@ -198,13 +202,19 @@ class Wheel:
             m = getattr(cb, name)
             if m.load is None or self._stuck(m) or self._trying == name:
                 continue                                  # упёршееся звено нагрузки не проживает (упор не учит)
-            then = None
-            for t, c in self._ctx:
-                if t > cb._t - float(m.lag):
-                    break
-                then = c
+            then = self._ctx_then(float(m.lag))
             if then is not None:
                 m.brace.teach(then[axis], float(m.load), float(dt) / (math.e * max(float(m.lag), float(dt), 1e-3)), cb._t, G)
+
+    def _ctx_then(self, lag: float) -> "dict | None":
+        """Контекст нагрузки (`_load_ctx`), каким он был лаг назад: тогда тянуть и надо было, чтобы тяга подействовала вовремя,
+        и по нему звено ждёт нагрузку, которую чувствует сейчас. Памяти нет — None."""
+        now, then = self.rt._cerebellum._t, None
+        for t, c in self._ctx:
+            if t > now - lag:
+                break
+            then = c
+        return then
 
     def _feel_feet(self, cb, law, dt: float, crashed: bool, foreign: bool) -> None:
         """Ноги прожили тик — теми же операциями, что всякое звено. ⑦ Пары пробы — толчки газа из покоя. ④ ДОЛГ — «жму, а тело
@@ -220,12 +230,16 @@ class Wheel:
         нет."""
         vs = self.rt._video_stream
         v = float(vs.body.v) if vs is not None and vs.body.v == vs.body.v else float("nan")
-        gas = max(0.0, float(law["throttle"])) if "throttle" in law else 0.0
+        pedal = float(law["throttle"]) if "throttle" in law else 0.0
+        gas = max(0.0, pedal)
         g_lon, push = float(law["g_lon"]), cb.feet.gain()
-        if self._trying == "feet":
+        # ответ ГАЗУ живётся, пока тормоз не действует: тормоз — другой антагонист, и под ним толчок не ответ газу (прямая с
+        #   порогом легла бы на торможение: газ ноль — толчок −5)
+        braked = pedal < 0.0
+        if self._trying == "feet" and not braked:
             cb.feet.feel(gas, g_lon, cb._t, crashed)              # ⑦ пары пробы ног — толчки газа из покоя
         if self._backing > 0.0:                                   # пятится: долг отдаётся тем же прожитым ответом газу
-            self._backing = max(0.0, self._backing - (0.0 if push is None else push * gas) * dt)
+            self._backing = max(0.0, self._backing - (0.0 if push is None else max(0.0, push * gas + cb.feet.bias)) * dt)
             return
         if foreign:
             cb.feet.forgive()
@@ -238,7 +252,8 @@ class Wheel:
             #   упоре — нули: нижний дециль падал в ноль, «ход не ниже своего» сбывалось у стоящего, и тело не пятилось)
             cb.feel_pace(v, gas, crashed)
             own = cb.own_pace()
-            if self._trying != "feet" and not self._held("feet") and own is not None and v == v and v < own:
+            if (self._trying != "feet" and not self._held("feet") and not braked and own is not None and v == v
+                    and v < own):
                 cb.feet.feel(gas, g_lon, cb._t, crashed)          # пара мышцы ног «газ → толчок отолитов»; упор её не учит
             return
         usual = cb.pace_typical()
@@ -335,8 +350,8 @@ class Wheel:
         оставалось без пробы). Руль и педаль в чужих руках не пробуются: их ход до тела не доходит. Ноги — из покоя,
         когда они никуда не просят и впереди свободно дальше высоты глаза за передом тела (толчок газа тело проедет), пока
         свободно дальше переда (у стоящего тела свободная дальность дрожит: без запаса проба ног рвалась, 81 обрывок за 10 с). Руки —
-        когда тело идёт: их тяга — руль·ход, у стоящего тела её нет, и толчок пробы — один и тот же поворот тела на любом
-        ходу. → имя пробующего звена или None."""
+        когда тело идёт своими ногами и своим ходом — тем, на котором руками живут (ответ руля зависит от рабочей точки): их
+        тяга — руль·ход, толчок пробы — один и тот же поворот тела. → имя пробующего звена или None."""
         cb = self.rt._cerebellum
         if self._trying in dict(POSTURE):
             for name, _axis in POSTURE:
@@ -358,11 +373,13 @@ class Wheel:
             nose = float(law["nose"]) if "nose" in law else 0.0
             if free > nose + (0.0 if self._trying == "feet" else float(law["eye_h"])):
                 return "feet"
-        if cb.hands.gain() is None and v >= HALF and gas > 0.0 and not self._held("feet"):
-            # руки пробуют, пока тело идёт СВОИМИ ногами: ноги жмут газ и не стоят на тормозе чужой пробы (в тик после проб
-            #   головы тело ещё стоит, и ход глаза — дрожь, а не ход); толчок пробы (руль·ход = HALF) укладывается в ход
-            #   колеса (|руль| ≤ 1) только у идущего тела: у стоящего и ползущего колесо било бы в упор без единой пары
-            #   (09-23 живьём: ложный ход глаза стоя, 0.1…0.9 м/с, будил пробу рук на 12 с обрывками)
+        own = cb.own_pace()
+        if cb.hands.gain() is None and own is not None and v >= own and gas > 0.0 and not self._held("feet"):
+            # руки пробуют, пока тело идёт СВОИМИ ногами (ноги жмут газ и не стоят на тормозе чужой пробы: в тик после проб
+            #   головы тело ещё стоит, и ход глаза — дрожь, а не ход) и идёт СВОИМ ходом — тем, на котором руками живут: ответ
+            #   руля зависит от рабочей точки (09-23: толчок пробы на 1 м/с — полруля, прямая 0.145; на своём ходу при руле
+            #   0.05…0.15 — 0.07…0.08; проба на старте дала рукам вдвое завышенный ответ, дуга недоворачивала, и тело ушло с
+            #   полосы на 10-й секунде); на своём ходу толчок (руль·ход = HALF) укладывается в ход колеса с запасом
             return "hands"
         return None
 
@@ -380,7 +397,7 @@ class Wheel:
                 m.trial_end()
         if trying is None:
             return gas, brake
-        pulse = links[trying].trial(cb._t, 1 if trying == "feet" else 2)
+        pulse = links[trying].trial(cb._t)
         if trying == "hands":
             self._motor_steer = float(np.clip(pulse / float(self.rt._video_stream.body.v), -1.0, 1.0))
             self._hands_ask = 0.0
@@ -501,11 +518,10 @@ class Wheel:
             #   на что). ⊗ Колесо туда, где ему стоять «по усилению»: живьём 09-21 тело чувствовало 0.28 прошенного поворота
             #   на прямой (малый руль почти не отвечает) и 0.77 в углу — и недостающего никто не добирал
             own = cb.own_pace()
-            err = kappa * v - float(law["yaw_rate"])
             ahead = max(v, own if own is not None else 0.0, 1e-3)
-            p = cb.hands.pull(err)
-            self._motor_steer = felt if p is None else float(_np.clip(felt + p / ahead * rate, -1.0, 1.0))
             ask = cb.hands.pull(kappa * v)                        # ④ какой тяги просит нужный поворот — мера долга рук
+            now = cb.hands.pull(float(law["yaw_rate"]))            # …и какой тяге отвечает нынешний поворот каналов
+            self._motor_steer = felt if ask is None else float(_np.clip(felt + (ask - now) / ahead * rate, -1.0, 1.0))
             self._hands_ask = 0.0 if ask is None else float(ask)
         self._motor_throttle, gas, brake = self._feet(kappa)
         if back:

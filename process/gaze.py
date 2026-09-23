@@ -67,6 +67,8 @@ class Gaze:
         if not lim or not go > 0.0 or (not (v == v and v > 0.0) and own is None):
             return None
         reach = max(v if v == v else 0.0, own if own is not None else 0.0) / float(lim)
+        if not reach > 0.0:
+            return None                    # охвата нет (стоящее тело, свой ход прожит нулём) — докуда идти, не сказано
         neck = float(vs._depth_law["neck"]) if "neck" in vs._depth_law else 0.0
         bend = self.rt.vision.world["bend"] if self.rt.vision.world is not None else None
         k = (float(bend) + 2.0 * neck / reach) if bend is not None else self.rt.place.route_kappa(reach=reach)
