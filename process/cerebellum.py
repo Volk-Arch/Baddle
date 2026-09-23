@@ -106,6 +106,15 @@ class Cerebellum:
     def pace_typical(self) -> "float | None":
         return self._pace.center()
 
+    def pace_time(self) -> "float | None":
+        """За сколько секунд тело само меняет свой ход, с: обычный ход под газом на обычный продольный толчок (центр хода /
+        девятый дециль толчка). Быстрее тело своего хода не меняет — что в чтении глаза меняется быстрее и не толкнуло
+        тело, то не его ход (`Vision.world_step`); None, пока ход и толчок не прожиты."""
+        v, push = self.pace_typical(), self.push_limit()
+        if v is None or push is None or not push > 0.0:
+            return None
+        return float(v) / float(push)
+
     def loom_limit(self) -> "float | None":
         """Как близко по времени к стоящему впереди тело обычно живёт без удара, 1/с — девятый дециль прожитого
         набегания: ниже него нога жмёт газ, у него отпускает; None, пока не прожито (тело, которого не возили, само
