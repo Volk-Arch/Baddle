@@ -33,7 +33,7 @@ class InnerEye:
     нет; фиксация читает поле своей сеткой через ту же карту сбора."""
 
     __slots__ = ("eye", "V", "n", "_ecc", "_alpha", "_width", "_theta", "_map", "_sig",
-                 "_fovea", "acts", "_mu0", "_E0", "_g0", "_rot", "_d0", "_area", "_P0", "_f32", "_k32")
+                 "_fovea", "acts", "_mu0", "_E0", "_g0", "_rot", "_roll", "_d0", "_area", "_P0", "_f32", "_k32")
 
     def __init__(self, eye=None):
         self.eye = eye if eye is not None else default_eye()
@@ -59,6 +59,7 @@ class InnerEye:
         self._E0 = None                                           # остаток последнего шага мира
         self._g0 = (0.0, 0.0)                                     # ось головы = куда смотрел этот взгляд
         self._rot = (0.0, 0.0)                                    # поворот прошлого шага — приор следующего
+        self._roll = 0.0                                          # крен головы за прошлый шаг, рад (наклон шеи): им вращалось содержимое
         self._d0 = None                                           # радиальный ход этого шага на клетках-целях
         self._P0 = None                                           # что поле ждало на этом шаге (перенос прошлого)
 
@@ -79,10 +80,13 @@ class InnerEye:
         return np.pi / np.maximum(self._sig, 1e-9)
 
     # ── карта сбора — одна для хода мира и для чтения фиксацией ─────────────────────────
-    def _shift_map(self, d, delta=None, rows=None):
+    def _shift_map(self, d, delta=None, rows=None, roll: float = 0.0):
         """Откуда каждая клетка берёт содержимое при сдвиге содержимого на `d`, рад, ⊕ радиальном сдвиге `delta`
-        (RINGS, SPOKES), своём у клетки (ход вперёд; без него карта кэшируется до следующего шага); `rows` — только
-        эта полоса колец → (кольца, спицы, комплексный вес), см. `_gather_at`.
+        (RINGS, SPOKES), своём у клетки (ход вперёд; без него карта кэшируется до следующего шага), ⊕ повороте содержимого
+        вокруг оси головы на `roll` (крен головы: наклон к правому плечу вращает содержимое против часовой — клетка берёт
+        с того места, что на её спице минус крен); `rows` — только эта полоса колец → (кольца, спицы, комплексный вес), см.
+        `_gather_at`. Ориентации клеток крен не переставляет: при наклоне головы в градусы полоса ориентации (±11°) его
+        держит.
 
         Собирание, а не рассеивание: клетка, смотрящая теперь в θ, спрашивает ту, что держала θ − d (рассеивание
         оставляет дыры там, где цель плотнее источника, — в фовее). Одна карта на два вопроса: мир уехал на `d` и
@@ -90,13 +94,13 @@ class InnerEye:
         источник на спице ближе к оси грубее ровно во столько, во сколько мир к клетке увеличился."""
         key = None
         if delta is None:
-            key = (round(float(d[0]), 6), round(float(d[1]), 6), rows)
+            key = (round(float(d[0]), 6), round(float(d[1]), 6), rows, round(float(roll), 6))
             got = self._map.get(key)
             if got is not None:
                 return got
         # лестница поворота читает одну полосу колец — собирается только она (соседи — из всего поля)
         lo, hi = (0, self._ecc.size) if rows is None else (int(rows[0]), int(rows[1]))
-        ex, al = self._ecc[lo:hi], self._alpha
+        ex, al = self._ecc[lo:hi], self._alpha - float(roll)
         ca, sa = np.cos(al)[None, :], np.sin(al)[None, :]
         sx, sy = ex[:, None] * ca - float(d[0]), ex[:, None] * sa - float(d[1])
         if delta is not None:
@@ -158,12 +162,12 @@ class InnerEye:
         ramp *= w[..., None]                                          # один комплексный вес: поворот × доля × согласие × внутри
         return rings, spokes, ramp
 
-    def _transport(self, F: np.ndarray, d, delta=None, rows=None) -> np.ndarray:
-        """`F`, собранное после сдвига содержимого на `d` ⊕ `delta`, — утверждение о том, что увидит сетчатка;
+    def _transport(self, F: np.ndarray, d, delta=None, rows=None, roll: float = 0.0) -> np.ndarray:
+        """`F`, собранное после сдвига содержимого на `d` ⊕ `delta` ⊕ крена `roll`, — утверждение о том, что увидит сетчатка;
         `rows` — только эта полоса колец (лестница поворота), соседи из всего `F`."""
         if self.n == 0 or self._sig is None:
             return np.zeros_like(self.V if rows is None else self.V[rows[0]:rows[1]])   # пустому полю переносить нечего
-        ring, spoke, rw = self._shift_map(d, delta, rows)
+        ring, spoke, rw = self._shift_map(d, delta, rows, roll)
         return (F[ring, spoke] * rw).sum(axis=-2)
 
     # ── ход мира, прочитанный из самого поля ────────────────────────────────────────────
@@ -212,14 +216,14 @@ class InnerEye:
         ok = den > 1e-12
         return np.where(ok, num / np.where(ok, den, 1.0), 0.0)
 
-    def _window(self, z, start) -> tuple:
+    def _window(self, z, start, roll: float = 0.0) -> tuple:
         """Поворот из окна вокруг приора — вершиной интерференции крупных колец. Приор (каналы тела или прошлый
         поворот) ставит центр окна: он вектор, а не точное число, и лестница от точки дочитала бы лишь часть промаха.
         Ширина окна — σ крупнейшей видимой клетки, шаг кандидатов — половина σ мельчайшей в той же ступени (оттуда
         лестница дочитывает без завёртки). Кольцо складывает биение своих клеток (радиальный ход по спицам гасит себя
         сам) и голосует фазой несущей в своей однозначности ±σ; вершина суммы — начало лестницы."""
         lo, hi = _LADDER[0]
-        b = np.asarray(z)[lo:hi] * np.conj(self._transport(self.V, start, rows=(lo, hi)))
+        b = np.asarray(z)[lo:hi] * np.conj(self._transport(self.V, start, rows=(lo, hi), roll=roll))
         live = np.abs(b).sum(axis=(1, 2)) > 1e-12
         if not live.any():
             return start
@@ -236,22 +240,24 @@ class InnerEye:
         i, j = np.unravel_index(int(np.argmax((e * vote).sum(axis=2))), dx.shape)
         return (float(start[0] + g[i]), float(start[1] + g[j]))
 
-    def motion(self, z, turn=None) -> tuple:
+    def motion(self, z, turn=None, roll: float = 0.0) -> tuple:
         """Ход мира за кадр, прочитанный остатком → (поворот (2,), радиальный ход на клетку (RINGS, SPOKES),
         уверенность). Приор поворота — поворот прошлого кадра или объявленный телом `turn`: поворот находится в
         окне приора (`_window`) и дочитывается лестницей полос от крупных клеток к мелким, каждая ступень против
-        накопленного предсказания. Радиальный ход — на клетку против предсказания поворота, без памяти."""
+        накопленного предсказания. Крен головы (`roll`) не читается — его объявляет тело (проприоцепция шеи), и перенос
+        вращает содержимое на него при всяком кандидате. Радиальный ход — на клетку против предсказания поворота, без
+        памяти."""
         if self.n == 0 or self._sig is None:
             return (0.0, 0.0), np.zeros(self.V.shape[:2]), 0.0
-        rot = self._window(z, (-float(turn[0]), -float(turn[1])) if turn is not None else self._rot)
+        rot = self._window(z, (-float(turn[0]), -float(turn[1])) if turn is not None else self._rot, roll)
         conf = 0.0
         for j, rows in enumerate(_LADDER):
-            r, c = self.flow(z, self._transport(self.V, rot, rows=rows), rows)
+            r, c = self.flow(z, self._transport(self.V, rot, rows=rows, roll=roll), rows)
             rot = (rot[0] + r[0], rot[1] + r[1])
             conf = c if j == 0 else conf
         # радиальный ход — одним чтением: дочитывание глубже σ ищет содержимое, а не ход, и объясняло бы
         #   переносом смену вещи
-        return rot, self._radial(z, self._transport(self.V, rot)), conf
+        return rot, self._radial(z, self._transport(self.V, rot, roll=roll)), conf
 
     # ── парные клетки — одно чтение пары на ход и дальность впереди ─────────
     def _pair(self, sight) -> "tuple | None":
@@ -266,7 +272,7 @@ class InnerEye:
         return (ok, float(sight.focal_px) / d[ok], np.broadcast_to(self._ecc[:, None], ok.shape)[ok],
                 np.broadcast_to(self._alpha[None, :], ok.shape)[ok])
 
-    def free_ahead(self, sight, h, bend: float = 0.0, neck: float = 0.0) -> tuple:
+    def free_ahead(self, sight, h, bend: float = 0.0, neck: float = 0.0, tilt: float = 0.0) -> tuple:
         """Свободная дальность впереди, разносов глаз: ближайшая парная клетка полосы тела, стоящая над дорогой, — и ДВЕ
         РУКИ от того же чтения: стоящее справа в полосе тянет левую руку, стоящее слева — правую, силой кривизны дуги,
         которая обходит клетку на полуширину полосы: `2·(h − |y|)/x²` (x — вперёд, y — вбок, разносов; 1/разнос). Пара
@@ -286,6 +292,8 @@ class InnerEye:
             return float("nan"), 0.0, 0.0
         ok, R, _th, _al = pr
         ax, ay = cell_dirs(self._ecc, self._alpha, sight.gaze)         # направления клеток от оси головы
+        ct, st = np.cos(float(tilt)), np.sin(float(tilt))              # голова наклонена к плечу — назад в систему тела
+        ax, ay = ax * ct + ay * st, ay * ct - ax * st
         phi = ax[ok] + float(neck)                                     # угол луча вправо — от оси ТЕЛА (голова стоит на шее)
         psi = -ay[ok]                                                  # …вниз (у сетки +y — вверх: `_grid.to_px`)
         x_all = R * np.cos(phi) * np.cos(psi)                          # вперёд
@@ -310,7 +318,7 @@ class InnerEye:
                 float(pull[~right].max()) if (~right).any() else 0.0)
 
     # ── ход тела вперёд — как у пчелы: радиальный ход ⊕ дальность, заработанная парой ─────────
-    def advance(self, sight, rot, reach=None) -> float:
+    def advance(self, sight, rot, reach=None, roll: float = 0.0) -> float:
         """Ход тела вперёд за этот кадр, разносов его глаз, — вершиной ландшафта. Кандидат хода `a` везёт поле тем же
         законом сбора, что ход мира: до шага содержимое парной клетки было на её спице ближе к оси —
         `atan2(R·sinθ, R·cosθ + a)` при дальности пары `R = f/|d|`; голос клетки — согласие её вида с предсказанием
@@ -327,6 +335,7 @@ class InnerEye:
         zc = np.asarray(sight.z, dtype=np.complex64)[ok]                          # (клетки, ориентации)
         wd = np.broadcast_to(self._width[:, None], ok.shape)[ok]
         ys, xs = R * np.sin(th), R * np.cos(th)
+        al = al - float(roll)                                                     # крен головы вращает содержимое
 
         def land(a):
             # ландшафт скошен сбором: пик стоит на +0.30 разноса за шаг ОДНОРОДНО по скоростям и поворотам (мерено 09-16,
@@ -368,7 +377,7 @@ class InnerEye:
                              if tot > 0.0 else 0.0)}
 
     def step(self, sight, turn=None, reach=None, lane=None, dt: float = 0.0, bend: float = 0.0,
-             neck: float = 0.0) -> dict:
+             neck: float = 0.0, tilt: float = 0.0, roll: float = 0.0) -> dict:
         """Шаг мира, раз на кадр прямым взглядом: прочесть ход мира остатком → перенести → сравнить → толкнуть
         остатком → отдать наверх необъяснённое. Метки осмотра едут с миром и тают, где мир снова удивил, и тают
         временем (`IOR_TAU_S`); прочитанный поворот — приор следующего чтения.
@@ -376,7 +385,9 @@ class InnerEye:
         `turn` — собственный поворот головы за кадр, рад, если тело его объявило (входит приором; без него приор —
         ход прошлого кадра). `reach` — сколько тело может пройти за кадр, разносов глаз (охват `advance`). `lane` —
         высота глаза источника, разносов (полоса `free_ahead`), `bend` — кривизна намерения руля, 1/разнос (полоса
-        гнётся по ней), `neck` — где голова стоит на теле, рад (полоса тела спрашивается от оси ТЕЛА). `dt` — секунд мира с прошлого шага (0 — у источника
+        гнётся по ней), `neck` — где голова стоит на теле, рад (полоса тела спрашивается от оси ТЕЛА), `tilt` — насколько
+        голова наклонена к плечу, рад, `roll` — насколько она наклонилась за этот шаг (содержимое вращается на него: приор
+        крена — проприоцепция шеи, не чтение). `dt` — секунд мира с прошлого шага (0 — у источника
         без часов метки временем не тают). → {`shift` — прочитанный поворот; `act_residual` —
         сколько лестница дочитала сверх объявленного `turn` (None без него); `explained` — доля объяснённого;
         `surprise` — величина необъяснённого; `advance` — ход тела за кадр, разносов; `free` — свободная дальность
@@ -388,19 +399,19 @@ class InnerEye:
         self._g0 = (float(sight.gaze[0]), float(sight.gaze[1]))
         # собственный поворот — сдвиг содержимого с обратным знаком (голова правее — мир на сетчатке левее);
         #   `motion` читает сдвиг содержимого
-        rot, delta, _conf = self.motion(z, turn)
-        moved = self.advance(sight, rot, reach) if self.n else float("nan")
-        free, pull_l, pull_r = self.free_ahead(sight, lane, bend, neck)
+        rot, delta, _conf = self.motion(z, turn, roll)
+        moved = self.advance(sight, rot, reach, roll) if self.n else float("nan")
+        free, pull_l, pull_r = self.free_ahead(sight, lane, bend, neck, tilt)
         pr = self._pair(sight)
         around = float(np.median(pr[1])) if pr is not None else float("nan")   # обычная дальность видимого парой, разносов
         act_res = (float(np.hypot(rot[0] + float(turn[0]), rot[1] + float(turn[1])))
                    if turn is not None and self.n else None)
-        P = self._transport(self.V, rot, delta)
+        P = self._transport(self.V, rot, delta, roll=roll)
         r = self._residual(sight, P)
         self._P0 = P
         self.V = r["A"]
         self.n += 1
-        self._rot, self._d0 = rot, delta
+        self._rot, self._d0, self._roll = rot, delta, float(roll)
         # метки осмотра едут с содержимым своим местным ходом, тают там, где мир снова удивил, и тают временем —
         #   торможение возврата у зверя держится секунды, не пока мир не удивит
         if self.acts:
@@ -439,6 +450,10 @@ class InnerEye:
         out = np.zeros_like(a)
         out[:, 0] += self._rot[0]
         out[:, 1] += self._rot[1]
+        if self._roll != 0.0:                                          # крен головы вращает содержимое вокруг её оси
+            cr, sr = np.cos(self._roll), np.sin(self._roll)
+            out[:, 0] += a[:, 0] * (cr - 1.0) - a[:, 1] * sr
+            out[:, 1] += a[:, 0] * sr + a[:, 1] * (cr - 1.0)
         if self._d0 is not None and a.shape[0]:
             ring, spoke = self._cells(a)
             d = self._d0[ring, spoke]

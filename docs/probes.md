@@ -8,7 +8,7 @@
 > **мёртвые ссылки** — читает имя, которого в дереве нет.
 
 
-**74** скриптов · с баром **43** · ездовых **5**, из них на даровой глубине **0** · с мёртвой ссылкой **2**
+**75** скриптов · с баром **44** · ездовых **5**, из них на даровой глубине **0** · с мёртвой ссылкой **2**
 
 
 | прибор | вопрос | бар | глубина | мёртвые ссылки |
@@ -37,6 +37,7 @@
 | `forward_speed_probe` | the EYE carries forward speed, not the throttle. | ✔ | — | — |
 | `free_run_probe` | let the substrate live unattended, and look for DEGRADATION. | ✔ | — | — |
 | `gift_depth_probe` | gift_depth — КТО ЕЩЁ КОРМИТ ОРГАН ДАРОВОЙ ГЛУБИНОЙ. Гейт, а не отчёт. | ✔ | — | — |
+| `head_bench_probe` | head_bench — голова-тело и семь операций звена на известном теле: держит ли закон звена то, что обещает (секун | ✔ | — | — |
 | `hearing_listen_probe` | The listening TRACT — does the substrate hear a spoken PHRASE, and does vosk go quiet there? | ✔ | — | — |
 | `hermeticity_transcript` | record a LIVE dialogue with a fresh substrate and capture not just the | — | — | — |
 | `identity_miss_probe` | ③: СКОЛЬКО ПРОМАХА ПРОЩАЕТ ЛИЧНОСТЬ ВЕЩИ, И ГДЕ ЖИВЁТ ЕЁ ХРУПКОСТЬ. | — | — | — |

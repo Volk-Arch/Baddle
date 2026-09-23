@@ -30,6 +30,7 @@ class Vision:
         self.when = 0.0                  # часы этого кадра, с мира: время источника, иначе часы тела; без обоих часов нет
         self._when_prev = None           # часы прошлого шага — их разность есть время шага для стоячего поля
         self._neck_prev = None           # где голова стояла на теле на прошлом шаге мира, рад
+        self._tilt_prev = None           # насколько голова была наклонена к плечу на прошлом шаге мира, рад
         self.world = None                # прожитое последнего шага мира: shift · surprise · explained · act_residual · advance · free · pull · flow · bend
         self.event = False               # событие мира на последнем шаге — неожиданность из ряда вон над своей историей
         self.memorable = False           # памятен ли кадр: событие мира ⊕ заряд разбора (`_appraise_frame`)
@@ -83,14 +84,15 @@ class Vision:
         return inner
 
     # ── шаг мира ─────────────────────────────────────────────────────────────────────────────────
-    def world_step(self, fr, pre, body=None, at=None, neck=None) -> dict:
+    def world_step(self, fr, pre, body=None, at=None, neck=None, tilt=None) -> dict:
         """Шаг мира — раз на кадр (узнаётся по разложению `fr`): стоячее поле переносится ходом мира и впитывает
         прямой взгляд. `body` (`process.body.Body`): его каналы (`Body.take`: поворот ⊕ тангаж) — поворот головы
         за кадр (рад), приор чтения хода: от своего поворота поле не пугается; охват тела за кадр (`V_REACH_MS`, разносы
         глаз) — диапазон ландшафта хода; прочитанный ход судит мозжечок, и тело делает шаг пути — здесь и больше нигде
         (спидометра и компаса у тела нет). `at` — время мира кадра: на нём тело отдаёт интегралы (одни часы с глазом);
-        None — всё накопленное (запись, камера). Наружу — прожитое кадра: shift · surprise · explained · act_residual ·
-        advance · free (м, nan без тела)."""
+        None — всё накопленное (запись, камера). `neck` · `tilt` — где голова стоит на теле (поворот и наклон к плечу, рад;
+        проприоцепция шеи): поворот шеи входит в приор хода мира, наклон вращает содержимое поля (у тела без наклона ключа
+        нет). Наружу — прожитое кадра: shift · surprise · explained · act_residual · advance · free (м, nan без тела)."""
         if self.frame is fr:
             return self.world
         rt = self.rt
@@ -117,8 +119,16 @@ class Vision:
                 lane = rt._source_eye_h() / float(body.baseline)      # полоса тела — его же единица пути, разносов глаз
         # копия намерения руля — глазу: полоса тела гнётся по дуге, которой руль намерен идти (1/разнос)
         bend = float(rt.wheel.kappa_src) * float(body.baseline) if body is not None else 0.0
+        # наклон головы за шаг вращает содержимое поля вокруг её оси (приор — проприоцепция шеи, как у поворота): без него
+        #   наклон виду был остатком, и стоящее тело читало ход (09-23 живьём: 0.3…1.1 м/с на тормозе, пока шея пробовала
+        #   наклон)
+        roll = 0.0
+        if tilt is not None:
+            roll = 0.0 if self._tilt_prev is None else float(tilt) - self._tilt_prev
+            self._tilt_prev = float(tilt)
         w = self.field().step(pre, turn=turn, reach=reach, lane=lane, dt=step_s, bend=bend,
-                              neck=0.0 if neck is None else float(neck))
+                              neck=0.0 if neck is None else float(neck), tilt=0.0 if tilt is None else float(tilt),
+                              roll=roll)
         self.frame = fr
         # свободная дальность — наружу в метрах: разносы глаз переводит тело (`baseline`), как и ход
         free = float(w["free"])

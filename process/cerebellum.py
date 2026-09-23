@@ -1,8 +1,8 @@
 """Мозжечок: ожидаемое чувство собственного акта против прожитого, на прожитых статистиках без констант.
 
 Чем тело отвечает на тягу каждой своей мышцы (усиление на своём лаге) — у самой мышцы (`process/muscle.Muscle`; руки —
-`hands`: поворот = g·руль·скорость на лаге τ, читатель берёт руль = κ/g; ноги — `feet`: толчок отолитов = g·газ); боковой
-бросок и торможение — пределы педали.
+`hands`: поворот = g·руль·скорость на лаге τ, читатель берёт руль = κ/g; ноги — `feet`: толчок отолитов = g·газ; шея — `neck`
+и `tilt`: поворот и наклон головы на туловище); боковой бросок и торможение — пределы педали.
 Пишет тонкий путь каждый тик; пока прожито меньше MIN_LIVED образцов, орган молчит (None), и читатель живёт без него.
 См. `docs/eye.md` §9.
 """
@@ -15,7 +15,7 @@ WINDOW_S = 180.0        # секунд мира истории — три мин
 
 
 class Cerebellum:
-    __slots__ = ("_lat", "_lon", "_loom", "_flow", "_pull", "_pace", "_eye", "hands", "feet", "neck", "lane", "_t")
+    __slots__ = ("_lat", "_lon", "_loom", "_flow", "_pull", "_pace", "_eye", "hands", "feet", "neck", "tilt", "lane", "_t")
 
     def __init__(self) -> None:
         # прожитая нагрузка тела по осям, без удара — ОДНА статистика на ось: вестибуляр читает из неё избыток
@@ -30,6 +30,7 @@ class Cerebellum:
         self.hands = Muscle()                        # руки: тяга — руль·скорость, чувство — поворот каналов (`Wheel.live_frame`)
         self.feet = Muscle()                         # ноги: тяга — газ, чувство — продольный толчок отолитов (`Wheel._live_start`)
         self.neck = Muscle()                         # шея: тяга — её команда, чувство — поворот головы на теле, рад/с (`Wheel.live_frame`)
+        self.tilt = Muscle()                         # наклон головы к плечу: тяга — её команда, чувство — наклон на теле, рад/с
         self.lane = Muscle()                         # полоса: одна связь «ближняя земля взгляда → куда ближний путь уходит от оси головы» (`Vision._expect_bend`)
         self._t = 0.0                                   # часы органа — сумма dt тонких тиков (`tick`)
 
@@ -140,7 +141,8 @@ class Cerebellum:
         return {"lat": self._lat.to_list(), "lon": self._lon.to_list(),
                 "loom": self._loom.to_list(), "flow": self._flow.to_list(), "pull": self._pull.to_list(),
                 "pace": self._pace.to_list(), "eye": self._eye.to_list(),
-                "hands": self.hands.to_dict(), "feet": self.feet.to_dict(), "neck": self.neck.to_dict(), "lane": self.lane.to_dict(),
+                "hands": self.hands.to_dict(), "feet": self.feet.to_dict(), "neck": self.neck.to_dict(),
+                "tilt": self.tilt.to_dict(), "lane": self.lane.to_dict(),
                 "t": float(self._t)}
 
     @classmethod
@@ -154,6 +156,7 @@ class Cerebellum:
         c._pace.restore(d["pace"])
         c._eye.restore(d["eye"])
         c.hands, c.feet, c.neck = Muscle.from_dict(d["hands"]), Muscle.from_dict(d["feet"]), Muscle.from_dict(d["neck"])
+        c.tilt = Muscle.from_dict(d["tilt"])
         c.lane = Muscle.from_dict(d["lane"])
         c._t = float(d["t"])
         return c

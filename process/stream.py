@@ -62,7 +62,7 @@ class Stream:
         if depth_law is not None:
             self._depth_law = depth_law
 
-    def _select_gaze(self, arr, right=None, wide=None, ex=None, at=None, neck=None, *, dt):
+    def _select_gaze(self, arr, right=None, wide=None, ex=None, at=None, neck=None, tilt=None, *, dt):
         """② Взгляд этого мига → точка фиксации долей кадра (та же единица, что у саккадного поля и фиксации).
 
         Миг мира — одна фиксация: решается одно — держать её или уйти (`hold_gaze`: соперничество ⊕ усталость ⊕
@@ -89,7 +89,7 @@ class Stream:
         _, _fr, _pre = vision.eye_frame(arr, right, wide, fov_deg=fov, wide_fov=wfov)
         # шаг мира — здесь, раз на кадр: каналы тела входят приором поворота, и тело делает шаг пути;
         #   ландшафт взгляда — остаток стоячего поля без осмотренного
-        vision.world_step(_fr, _pre, body=self.body, at=at, neck=neck)
+        vision.world_step(_fr, _pre, body=self.body, at=at, neck=neck, tilt=tilt)
         fld = vision.field()
         d0 = st["dir"]
         if d0 is not None and float(vision.world["surprise"]) < 1.0:
@@ -176,7 +176,8 @@ class Stream:
         ex = self.rt.gaze._expectation()
         at = (depth_law or {}).get("t")               # время мира кадра — часы шага мира и прожитого глаза
         neck = (depth_law or {}).get("neck")          # где голова стояла на теле на ЭТОМ кадре (у тела без шеи ключа нет)
-        gx, gy, H, W = self._select_gaze(arr, frame_right, self._frame_wide, ex, at=at, neck=neck, dt=dt)
+        tilt = (depth_law or {}).get("tilt")          # насколько голова наклонена к плечу на этом кадре (у тела без наклона ключа нет)
+        gx, gy, H, W = self._select_gaze(arr, frame_right, self._frame_wide, ex, at=at, neck=neck, tilt=tilt, dt=dt)
         # смотрит каждый кадр, даже если взгляд стоит: в движущемся мире это новый миг, и вид вещи копится кадрами
 
         # темп — доля проектной скорости источника; источник, который не едет (настольная пара), её не

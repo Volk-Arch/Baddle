@@ -44,17 +44,51 @@ CAM_X_M = 1.3
 #   инерции головы к вязкости шеи, у человека ~0.1…0.3 с). ⊗ Голова без массы (тяга = скорость сразу): прожитый лаг мышцы —
 #   один тик, петля «шея гасит отклонение глаза» шла с постоянной 0.15 с, и голова металась за каждой фиксацией на полной
 #   скорости (живьём 09-20, нога учителя: 37% шагов голова шла быстрее 2.5°/шаг, объяснённое поля 0.54 → 0.27)
-#   `BADDLE_NECK_RATE=0` — зажим ЗАМЕРА: тело без шеи (заголовок объявляет скорость 0 — ключей шеи в законе нет)
-NECK_RATE_RAD_S = float(os.environ.get("BADDLE_NECK_RATE", 1.5))
+NECK_RATE_RAD_S = 1.5
 NECK_MAX_RAD = 1.2
 NECK_TAU_S = 0.15
-# Масса рулевого колеса (`BADDLE_STEER_TAU`, с): применённый руль выходит на тягу рук не сразу. По умолчанию её НЕТ — руки
-#   сами доворачивают колесо со скоростью своего звена (`Wheel._motor_emit`: руль — состояние, а не пересчёт), и вторая
-#   инерция поверх первой лишняя. Мерено 09-20 парой от одной связки: с массой 0.3 с (затухание Fajen & Warren 3.25 1/с) и
-#   без неё тело уходило в первом изгибе одинаково — посул молчал вне прожитых поз, мигание было следствием
-STEER_TAU_S = float(os.environ.get("BADDLE_STEER_TAU", 0.0))
+#: ГОЛОВА — ТЕЛО НА ШЕЕ (09-23; Игорь 09-22: «в углу центробежная сила выносит голову наружу, шея её держит и на выходе
+#:   отпускает»). Боковой бросок кузова валит голову НАКЛОНОМ к наружному плечу: у пассажира она уходит туда сама, с
+#:   запаздыванием, а водитель держит её и наклоняет в поворот (Wada et al. 2012, Human Factors 54: 226; у водителя наклон
+#:   следует видимой кривизне дороги, не силе — Zikovitz & Harris 1999, Ergonomics 42: 740). Наклон — вторая ось той же шеи:
+#:   полная тяга наклоняет голову с той же скоростью, что поворачивает (`NECK_RATE_RAD_S`), масса та же (`NECK_TAU_S`), упор —
+#:   `TILT_MAX_RAD`; расслабленная шея сама приходит к равновесию под нагрузкой за `TILT_RELAX_S`, и это равновесие — наклон
+#:   наружу на `TILT_LOAD` радиан на каждый м/с² бокового броска (взято по порядку величины пассивного крена головы пассажира:
+#:   градусы при 0.2 g). У поворота головы нагрузки нет: центр масс головы почти на его оси
+TILT_MAX_RAD = 0.7                   # докуда голова наклоняется к плечу — ~40°, человеческий диапазон
+TILT_LOAD = 0.037                    # пассивный наклон наружу, рад на м/с² бокового броска: ~4° при 1.9 м/с²
+TILT_RELAX_S = 0.5                   # за сколько расслабленная шея приходит к равновесию под нагрузкой, с (у пассажира — с запаздыванием)
+TILT_PIVOT_M = 0.2                   # ось наклона — на столько ниже глаз (нижний шейный отдел), м
 CAM_Z_M = 1.6
 
+
+class Head:
+    """Голова на шее — мир хоста, не орган субстрата: две оси, поворот и наклон к плечу; у обеих масса (скорость выходит на
+    тягу мышцы за `NECK_TAU_S`) и упор (упор гасит скорость). Наклон ещё толкает боковой бросок кузова и держит упругость
+    шеи. Субстрат чувствует углы (проприоцепция шеи) и тянет мышцами (`C_NECK` · `C_TILT`); нагрузки числом он не получает —
+    голова ей просто уходит."""
+
+    __slots__ = ("yaw", "yaw_w", "tilt", "tilt_w")
+
+    def __init__(self) -> None:
+        self.yaw = self.yaw_w = self.tilt = self.tilt_w = 0.0      # углы на туловище, рад, и их скорости, рад/с
+
+    def step(self, pull_yaw: float, pull_tilt: float, g_lat: float, dt: float) -> None:
+        """Тик мира: тяги мышц −1…1 (поворот вправо — плюс; наклон к правому плечу — плюс), боковой бросок кузова, м/с²
+        (вправо — плюс: в правом повороте голову валит влево, к наружному плечу)."""
+        keep = math.exp(-float(dt) / NECK_TAU_S)
+        py, pt = max(-1.0, min(1.0, float(pull_yaw))), max(-1.0, min(1.0, float(pull_tilt)))
+        self.yaw_w = self.yaw_w * keep + py * NECK_RATE_RAD_S * (1.0 - keep)
+        self.yaw, self.yaw_w = self._stop(self.yaw + self.yaw_w * float(dt), self.yaw_w, NECK_MAX_RAD)
+        want = pt * NECK_RATE_RAD_S - (self.tilt + TILT_LOAD * float(g_lat)) / TILT_RELAX_S
+        self.tilt_w = self.tilt_w * keep + want * (1.0 - keep)
+        self.tilt, self.tilt_w = self._stop(self.tilt + self.tilt_w * float(dt), self.tilt_w, TILT_MAX_RAD)
+
+    @staticmethod
+    def _stop(angle: float, rate: float, limit: float) -> tuple:
+        if abs(angle) >= limit:
+            return math.copysign(limit, angle), 0.0                   # упор шеи гасит скорость
+        return angle, rate
 
 
 # Величины, зависящие от высоты глаза, — функции высоты: каждый мир подставляет свою.
@@ -79,8 +113,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
 
     import carla
 
-    from process.drive_host import (C_HEARTBEAT, C_NECK, C_REVERSE, C_STOP, HIT_KERB, HIT_PAINT, HIT_STATIC, HIT_VEHICLE, HIT_WALKER,
-                                    DriveRing, _meta_from, _viewer_loop)
+    from process.drive_host import (C_HEARTBEAT, C_NECK, C_REVERSE, C_STOP, C_TILT, HIT_KERB, HIT_PAINT, HIT_STATIC, HIT_VEHICLE,
+                                    HIT_WALKER, DriveRing, _meta_from, _viewer_loop)
     from types import SimpleNamespace
 
     shm = shared_memory.SharedMemory(name=shm_name)
@@ -238,7 +272,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                                                       carla.Rotation(yaw=yaw)), attach_to=ego,
                                   attachment_type=carla.AttachmentType.Rigid)
             actors.append(a)
-            eyes.append((a, float(y), float(z)))          # глаза головы: шея поворачивает их вокруг левого глаза
+            eyes.append((a, float(y), float(z)))          # глаза головы: шея поворачивает их вокруг левого глаза и наклоняет
             q: "queue.Queue" = queue.Queue()
             a.listen(q.put)
             return q
@@ -295,7 +329,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         ring.init_header({"fov_deg": _CAM_FOV, "v_design": V_DESIGN_MS,
                           "eye_h": _eye_h_m(), "baseline": CARLA_BASELINE_M, "wide_fov": WFOV,
                           "nose": max(0.0, float(_bb.location.x) + float(_bb.extent.x) - CAM_X_M),
-                          "neck_rate": NECK_RATE_RAD_S})
+                          "neck_rate": NECK_RATE_RAD_S, "tilt_rate": NECK_RATE_RAD_S})
         import threading
         shared: dict = {"frame": None, "ctr": None}
         stop_evt = threading.Event()
@@ -309,7 +343,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         #   `seat_pitch` растёт (судья — `carla_body_sense_probe` ①).
         wt = SimpleNamespace(steer=0.0, throttle=0.0,          # применённый акт этого тика (`get_control`)
                              speed=0.0, eye_h=_eye_h_m(), g_lat=0.0, g_lon=0.0, yaw_rate=0.0,
-                             seat_pitch=0.0, roll=0.0, neck=0.0, neck_w=0.0,
+                             seat_pitch=0.0, roll=0.0, neck=0.0, tilt=0.0,
                              driven=1.0 if _autopilot else 0.0)   # тело везёт УЧИТЕЛЬ — на своей линии (инструктор везёт с оси)
 
         # прогрев — пока тело не СЕЛО на дорогу: мир ставит кузов над землёй, и он падает на подвеску (09-20 на сырье своей
@@ -329,7 +363,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 q.get_nowait()
         ctr = 0
         sim_time = 0.0
-        _steer_now = 0.0                                   # где стоит рулевое колесо: у него масса, за тягой рук оно идёт не сразу
+        head = Head()                                      # голова на шее — поворот и наклон, с массой и нагрузкой
         hb_grace = time.time() + 30.0
         last_hit_t = -9.0
         while True:
@@ -353,10 +387,6 @@ def host_main(shm_name: str, cfg: dict) -> None:
             v_now = ego.get_velocity()
             v_ms = math.sqrt(v_now.x ** 2 + v_now.y ** 2)
             pedal = float(np.clip(throttle, -1.0, 1.0))
-            # зажим ЗАМЕРА (`BADDLE_PACE_CAP`, м/с): выше этого хода газ не проходит — отделить «тело входит в изгиб быстрее
-            #   учителя» от «руки не знают изгиба»; органом не является
-            if os.environ.get("BADDLE_PACE_CAP") and v_ms > float(os.environ["BADDLE_PACE_CAP"]):
-                pedal = min(pedal, 0.0)
             # the gear is the body's own act (`Wheel`: «I press and the body does not answer» → back): the host applies it
             # and has no reflex of its own. Under the autopilot the TM drives — the substrate watches and feels
             if _instr is not None:
@@ -382,32 +412,28 @@ def host_main(shm_name: str, cfg: dict) -> None:
                         ego.set_autopilot(False, _tm_i.get_port())
                         print(f"[carla_host] инструктор ОТДАЛ руль t={sim_time:.1f}", flush=True)
             if not _autopilot and not _holds:
-                _keep_s = math.exp(-(1.0 / fps) / STEER_TAU_S) if STEER_TAU_S > 0.0 else 0.0
-                _steer_now = _steer_now * _keep_s + float(np.clip(steer, -1.0, 1.0)) * (1.0 - _keep_s)
                 ego.apply_control(carla.VehicleControl(
                     throttle=max(0.0, pedal), brake=max(0.0, -pedal), reverse=bool(ring.ctrl[C_REVERSE]),
-                    steer=_steer_now))
-            else:
-                _steer_now = float(ego.get_control().steer)  # руль в чужих руках: вернут — колесо стоит там, где его оставили
-            # шея: тяга мышцы поворачивает голову с глазами вокруг левого глаза (правый глаз идёт по дуге — разнос глаз
-            #   остаётся поперёк взгляда); под автопилотом голова тоже своя
-            _pull = float(np.clip(ring.ctrl[C_NECK], -1.0, 1.0))
-            _keep = math.exp(-(1.0 / fps) / NECK_TAU_S)       # масса головы: скорость поворота выходит на тягу не сразу
-            wt.neck_w = wt.neck_w * _keep + _pull * NECK_RATE_RAD_S * (1.0 - _keep)
-            if wt.neck_w != 0.0 or wt.neck != 0.0:
-                _n = wt.neck + wt.neck_w / fps
-                if abs(_n) >= NECK_MAX_RAD:                   # упор шеи гасит скорость
-                    wt.neck_w = 0.0
-                wt.neck = float(np.clip(_n, -NECK_MAX_RAD, NECK_MAX_RAD))
-                # `set_transform` прикреплённого датчика здесь МИРОВОЙ, не относительный (проверено живьём 09-20: относительная
-                #   поза уводила глаз на 60 м от тела) — мировая поза составляется из позы тела; прикрепление держит новый
-                #   относительный сдвиг, и глаз дальше едет с телом (после 5.6 м пути — тот же +30.0° и то же место в теле)
-                _c, _s, _et = math.cos(wt.neck), math.sin(wt.neck), ego.get_transform()
+                    steer=float(np.clip(steer, -1.0, 1.0))))
+            # голова: мышцы шеи поворачивают и наклоняют её тягой (под автопилотом голова тоже своя), боковой бросок кузова
+            #   валит её к наружному плечу; бросок — отолит прошлого тика (IMU кузова)
+            head.step(float(ring.ctrl[C_NECK]), float(ring.ctrl[C_TILT]), float(imu_latest["ay"]), 1.0 / fps)
+            wt.neck, wt.tilt = head.yaw, head.tilt
+            if head.yaw != 0.0 or head.tilt != 0.0:
+                # глаза поворачиваются вокруг левого глаза (правый идёт по дуге — разнос глаз остаётся поперёк взгляда) и
+                #   наклоняются вокруг оси на `TILT_PIVOT_M` ниже них. `set_transform` прикреплённого датчика здесь МИРОВОЙ, не
+                #   относительный (проверено живьём 09-20: относительная поза уводила глаз на 60 м от тела) — мировая поза
+                #   составляется из позы тела; прикрепление держит новый относительный сдвиг, и глаз дальше едет с телом.
+                #   Крен UE положителен правым боком вниз — тот же знак, что у наклона к правому плечу
+                _c, _s, _et = math.cos(head.yaw), math.sin(head.yaw), ego.get_transform()
+                _ct, _st = math.cos(head.tilt), math.sin(head.tilt)
                 for _eye, _ey, _ez in eyes:
+                    _yh = _ey * _ct + TILT_PIVOT_M * _st           # вбок в голове после наклона
+                    _zh = _ez - _ey * _st + TILT_PIVOT_M * (_ct - 1.0)
                     _eye.set_transform(carla.Transform(
-                        _et.transform(carla.Location(x=CAM_X_M - _ey * _s, y=_ey * _c, z=_ez)),
-                        carla.Rotation(pitch=_et.rotation.pitch, yaw=_et.rotation.yaw + math.degrees(wt.neck),
-                                       roll=_et.rotation.roll)))
+                        _et.transform(carla.Location(x=CAM_X_M - _yh * _s, y=_yh * _c, z=_zh)),
+                        carla.Rotation(pitch=_et.rotation.pitch, yaw=_et.rotation.yaw + math.degrees(head.yaw),
+                                       roll=_et.rotation.roll + math.degrees(head.tilt))))
             if _lane_off is not None and sim_time >= 10.0:
                 _q = int((sim_time - 10.0) // (_lane_off[1] / 4.0)) % 4
                 _off_want = (0.0, _lane_off[0], 0.0, -_lane_off[0])[_q]

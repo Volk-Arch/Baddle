@@ -140,13 +140,13 @@ def record_steps(rt, sim) -> list:
     last = {"cur": None, "neck": None}      # яма прошлого шага — вход в новую есть вопрос органу (⑦) · шея прошлого шага
     _ws = rt.vision.world_step
 
-    def world_step(fr, pre, body=None, at=None, neck=None):
+    def world_step(fr, pre, body=None, at=None, neck=None, tilt=None):
         fresh = rt.vision.frame is not fr
         s0 = body._seen if body is not None else None          # поворот, съеденный шагом, — разность прочитанного
         # ⊙ метки осмотра ДО шага: всякая, что положил скан, лежит здесь хотя бы шаг — иначе истаявшая за
         #   первый же шаг не попала бы ни в один снимок и жизнь меток читалась бы длиннее, чем есть
         before = list(rt.vision.field().acts) if fresh else []
-        w = _ws(fr, pre, body=body, at=at, neck=neck)
+        w = _ws(fr, pre, body=body, at=at, neck=neck, tilt=tilt)
         if fresh:
             y0 = (body._seen[0] - s0[0]) if body is not None else float("nan")
             # поле стоит в системе ГОЛОВЫ: его поворот за шаг есть поворот тела ⊕ поворот шеи. Судья ① сверяет чтение с
@@ -514,9 +514,9 @@ def live(condition: str, rt=None) -> dict:
 
     _ws = rt.vision.world_step
 
-    def world_step(fr, pre, body=None, at=None, neck=None):
+    def world_step(fr, pre, body=None, at=None, neck=None, tilt=None):
         fresh = rt.vision.frame is not fr
-        w = _ws(fr, pre, body=body, at=at, neck=neck)
+        w = _ws(fr, pre, body=body, at=at, neck=neck, tilt=tilt)
         if fresh:
             rec["surprise"].append(float(w["surprise"]))
             rec["step_pace"].append(float(body.pace) if body is not None else float("nan"))   # чтение органа — темп тела
@@ -555,16 +555,19 @@ def live(condition: str, rt=None) -> dict:
                                        float(law["g_lat"]) if "g_lat" in law else float("nan"), bool(kw.get("crashed")),
                                        tr["motor"]["avoid"],            # кривизна отворота рук, 1/м
                                        # цепь «глаз → шея → руки» порознь: где голова, куда смотрит глаз (в голове), что
-                                       #   сулит вид этим кадром, тяга шеи
+                                       #   сулит вид этим кадром, тяга шеи; наклон головы и его тяга; какое звено пробует себя
                                        (float(law["neck"]) if "neck" in law else float("nan"), rt._gaze_hold["dir"],
                                         rt.vision.world["bend"] if rt.vision.world is not None else None,
-                                        tr["motor"]["neck"])))
+                                        tr["motor"]["neck"],
+                                        float(law["tilt"]) if "tilt" in law else float("nan"), tr["motor"]["tilt"],
+                                        tr["motor"]["trial"])))
         vs = getattr(rt, "_video_stream", None)
         rec["pace"].append(float(getattr(getattr(vs, "body", None), "pace", 0.0) or 0.0))
         rec["world_pace"].append(world_pace_at(float(getattr(tl, "sim", float("nan")))))
-        if condition == "standing":                       # зажим ЗАМЕРА: тело стоит, глаз живёт
-            tr = dict(tr or {})
-            tr["motor"] = {"steer": 0.0, "throttle": -1.0}
+        if condition == "standing" and isinstance(tr, dict) and "motor" in tr:
+            # зажим ЗАМЕРА: тело стоит (колесо и педаль держит мир), глаз и голова живут — шея и наклон тянут свои тяги
+            tr = dict(tr)
+            tr["motor"] = {**tr["motor"], "steer": 0.0, "throttle": -1.0, "reverse": False}
         return tr
     rt.feed_video_frame = feed_video_frame
 

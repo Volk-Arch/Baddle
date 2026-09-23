@@ -48,8 +48,10 @@ except Exception:
     pass
 
 MIN_LINES = int(os.environ.get("DN_MIN", "3"))
+# `scratchpad` — черновики вне дерева (git их не знает): связки на сотни мегабайт делали скан часовым, а черновой скрипт
+#   держал бы мёртвое имя «живым» (09-23)
 SKIP = {"__pycache__", "worktrees", ".venv", ".venv-carla10", ".git", "media", "data",
-        "metadrive-src", "node_modules", ".claude", "Carla2"}
+        "metadrive-src", "node_modules", ".claude", "Carla2", "scratchpad"}
 PKGS = ("api", "core", "process", "memory", "utils", "sensors", "adapters", "radio")
 #: декоратор, по которому имя зовёт ФРЕЙМВОРК, а не код
 ENTRY_DECOS = {"route", "get", "post", "put", "delete", "patch", "websocket",

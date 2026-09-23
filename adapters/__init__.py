@@ -1,1 +1,1 @@
-"""adapters — sensory encoders: eye, standing field, thing field, cochlea, vestibular."""
+"""adapters — sensory encoders: eye, standing field, thing field, cochlea."""
