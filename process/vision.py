@@ -31,6 +31,7 @@ class Vision:
         self._when_prev = None           # часы прошлого шага — их разность есть время шага для стоячего поля
         self._neck_prev = None           # где голова стояла на теле на прошлом шаге мира, рад
         self._tilt_prev = None           # насколько голова была наклонена к плечу на прошлом шаге мира, рад
+        self._nod_prev = None            # насколько голова была кивнута на прошлом шаге мира, рад (подбородок вниз — плюс)
         self.world = None                # прожитое последнего шага мира: shift · surprise · explained · act_residual · advance · free · pull · flow · bend
         self.event = False               # событие мира на последнем шаге — неожиданность из ряда вон над своей историей
         self.memorable = False           # памятен ли кадр: событие мира ⊕ заряд разбора (`_appraise_frame`)
@@ -84,15 +85,15 @@ class Vision:
         return inner
 
     # ── шаг мира ─────────────────────────────────────────────────────────────────────────────────
-    def world_step(self, fr, pre, body=None, at=None, neck=None, tilt=None) -> dict:
+    def world_step(self, fr, pre, body=None, at=None, neck=None, tilt=None, nod=None) -> dict:
         """Шаг мира — раз на кадр (узнаётся по разложению `fr`): стоячее поле переносится ходом мира и впитывает
         прямой взгляд. `body` (`process.body.Body`): его каналы (`Body.take`: поворот ⊕ тангаж) — поворот головы
         за кадр (рад), приор чтения хода: от своего поворота поле не пугается; охват тела за кадр (`V_REACH_MS`, разносы
         глаз) — диапазон ландшафта хода; прочитанный ход судит мозжечок, и тело делает шаг пути — здесь и больше нигде
         (спидометра и компаса у тела нет). `at` — время мира кадра: на нём тело отдаёт интегралы (одни часы с глазом);
-        None — всё накопленное (запись, камера). `neck` · `tilt` — где голова стоит на теле (поворот и наклон к плечу, рад;
-        проприоцепция шеи): поворот шеи входит в приор хода мира, наклон вращает содержимое поля (у тела без наклона ключа
-        нет). Наружу — прожитое кадра: shift · surprise · explained · act_residual · advance · free (м, nan без тела)."""
+        None — всё накопленное (запись, камера). `neck` · `tilt` · `nod` — где голова стоит на теле (поворот, наклон к плечу и
+        кивок, рад; проприоцепция шеи): поворот и кивок шеи входят в приор хода мира, как поворот и тангаж тела, наклон вращает
+        содержимое поля (у тела без оси ключа нет). Наружу — прожитое кадра: shift · surprise · explained · act_residual · advance · free (м, nan без тела)."""
         if self.frame is fr:
             return self.world
         rt = self.rt
@@ -113,6 +114,10 @@ class Vision:
                 #   тела ⊕ поворот шеи за тот же шаг (путь и курс тела шея не трогает: `body.advance` берёт одни каналы)
                 turn = (turn[0] + (0.0 if self._neck_prev is None else float(neck) - self._neck_prev), turn[1])
                 self._neck_prev = float(neck)
+            if nod is not None:
+                # кивок шеи — тот же тангаж глаза, что посадка кузова (вниз — минус приора: `Stream._intake`)
+                turn = (turn[0], turn[1] - (0.0 if self._nod_prev is None else float(nod) - self._nod_prev))
+                self._nod_prev = float(nod)
             if float(body.baseline) > 0.0:
                 from process.body import V_REACH_MS
                 reach = V_REACH_MS * took[2] / float(body.baseline)   # сколько тело способно пройти за этот шаг
@@ -128,7 +133,7 @@ class Vision:
             self._tilt_prev = float(tilt)
         w = self.field().step(pre, turn=turn, reach=reach, lane=lane, dt=step_s, bend=bend,
                               neck=0.0 if neck is None else float(neck), tilt=0.0 if tilt is None else float(tilt),
-                              roll=roll)
+                              nod=0.0 if nod is None else float(nod), roll=roll)
         self.frame = fr
         # свободная дальность — наружу в метрах: разносы глаз переводит тело (`baseline`), как и ход
         free = float(w["free"])
@@ -224,11 +229,11 @@ class Vision:
         ctx = self.look_fine(fr).apart
         if ctx is None:
             return
-        self.world["bend"] = cb.hands.expect(ctx)
+        self.world["bend"] = cb.hands.promise.expect(ctx)
         # НОГИ читают ТОТ ЖЕ вид на СВОЁМ горизонте — времени до касания: какая самая крутая дуга ждёт тело на пути, который
         #   оно пройдёт за это время (боковой бросок `дуга·v²` против прожитого — `Wheel._feet`). Без этого ноги узнавали об
         #   изгибе от рук на самом входе, жали до прожитых пределов и входили на 10…12 м/с при 8.2 у учителя (09-21)
-        self.world["bend_far"] = cb.feet.expect(ctx)
+        self.world["bend_far"] = cb.feet.promise.expect(ctx)
         # ПОЛОСА — ближняя точка закона двух точек (Land & Horwood 1995; Salvucci & Gray 2004): погоня за одной дальней точкой
         #   ОБЯЗАНА дрейфовать, положение держит ближний путь. Читает его ближняя земля того же взгляда: наученная одними
         #   поворотами взгляда, она читает и настоящий боковой шаг (мерено 09-22 на учителе со сносом ±1 м: частная r −0.82,
@@ -248,10 +253,14 @@ class Vision:
             aside = (parvo_eye().look(one, gaze=(n, 0.0)).apart, n)
         self._path += float(body.moved)
         self._way.append((self._path, float(body.yaw_sum), ctx, float(neck), aside))
-        reach = float(body.v) / float(lim)
+        # охват — тот же, что у пути (`Gaze.way`): ход не ниже своего малого. ⊗ Охват по ходу глаза без пола (до 09-23): у
+        #   стоящего и ползущего тела цель урока `2·шея/охват` росла без меры (живьём носом к стене — ход глаза 0.1…1.9 м/с от
+        #   дрожи, посул ±16 1/м, руль бил в упор то влево, то вправо), а путь брал тот же угол шеи с полом — урок и путь мерили
+        #   разными охватами
+        own = cb.own_pace()
+        reach = max(float(body.v), own if own is not None else 0.0) / float(lim)
         if not reach > 0.0:
             return                                         # ход обнулён неожиданностью шага мира (удар о стену): охвата нет — урока нет
-        own = cb.own_pace()
         hor = max(float(body.v), own if own is not None else 0.0) * cb.hands_horizon(self.rt.wheel._dt)   # ход — не ниже своего малого
         far = max(hor, max(float(body.v), own if own is not None else 0.0) / float(lim))                  # охват ног — время до касания
         while len(self._way) > 1 and self._path - self._way[1][0] >= far:
@@ -264,18 +273,18 @@ class Vision:
         #   шея входила в дугу неснятой — голова качалась втрое, смена полосы в 4 ногах из 5 против 0 из 5 без полосы. На
         #   своей езде уставку не пишет никто, иначе она уплыла бы за телом
         if ground is not None and "driven" in law and law["driven"]:
-            cb.lane.teach(ground, 0.0, share)
+            cb.lane.teach(ground, 0.0, share, cb._t)
             na = self._near(aside[0], law) if aside is not None and aside[0] is not None else None
             if na is not None:
-                cb.lane.teach(na, -2.0 * aside[1] / reach, share)
+                cb.lane.teach(na, -2.0 * aside[1] / reach, share, cb._t)
         # урок РУКАМ: вид, снятый за горизонт рук отсюда, — поворотом, прочувствованным с тех пор
         near = max((k for k in range(len(self._way)) if self._path - self._way[k][0] >= hor), default=None)
         if near is not None:
             p0, y0, c0, n0, a0 = self._way[near]
             turn, gone = float(body.yaw_sum) - y0, self._path - p0
-            cb.hands.teach(c0, turn / gone - 2.0 * n0 / reach, share)
+            cb.hands.promise.teach(c0, turn / gone - 2.0 * n0 / reach, share, cb._t)
             if a0 is not None and a0[0] is not None:
-                cb.hands.teach(a0[0], turn / gone - 2.0 * (n0 + a0[1]) / reach, share)
+                cb.hands.promise.teach(a0[0], turn / gone - 2.0 * (n0 + a0[1]) / reach, share, cb._t)
         # урок НОГАМ: вид, снятый за охват ног отсюда, — самой крутой дугой, прочувствованной на этом пути (дуги — на
         #   горизонте рук, без знака: ногам важен боковой бросок); взгляду в сторону — та же цель: ошибка курса дороги
         #   впереди не меняет
@@ -288,9 +297,9 @@ class Vision:
                 run = self._way[b][0] - self._way[a][0]
                 if run >= hor:
                     strongest = max(strongest, abs(self._way[b][1] - self._way[a][1]) / run)
-            cb.feet.teach(c0, strongest, share)
+            cb.feet.promise.teach(c0, strongest, share, cb._t)
             if a0 is not None and a0[0] is not None:
-                cb.feet.teach(a0[0], strongest, share)
+                cb.feet.promise.teach(a0[0], strongest, share, cb._t)
 
     # ── фиксация ─────────────────────────────────────────────────────────────────────────────────
     def _features(self, image, gaze=(0.0, 0.0), right=None, wide=None) -> dict:

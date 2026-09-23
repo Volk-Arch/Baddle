@@ -140,13 +140,13 @@ def record_steps(rt, sim) -> list:
     last = {"cur": None, "neck": None}      # яма прошлого шага — вход в новую есть вопрос органу (⑦) · шея прошлого шага
     _ws = rt.vision.world_step
 
-    def world_step(fr, pre, body=None, at=None, neck=None, tilt=None):
+    def world_step(fr, pre, body=None, at=None, neck=None, tilt=None, nod=None):
         fresh = rt.vision.frame is not fr
         s0 = body._seen if body is not None else None          # поворот, съеденный шагом, — разность прочитанного
         # ⊙ метки осмотра ДО шага: всякая, что положил скан, лежит здесь хотя бы шаг — иначе истаявшая за
         #   первый же шаг не попала бы ни в один снимок и жизнь меток читалась бы длиннее, чем есть
         before = list(rt.vision.field().acts) if fresh else []
-        w = _ws(fr, pre, body=body, at=at, neck=neck, tilt=tilt)
+        w = _ws(fr, pre, body=body, at=at, neck=neck, tilt=tilt, nod=nod)
         if fresh:
             y0 = (body._seen[0] - s0[0]) if body is not None else float("nan")
             # поле стоит в системе ГОЛОВЫ: его поворот за шаг есть поворот тела ⊕ поворот шеи. Судья ① сверяет чтение с
@@ -514,9 +514,9 @@ def live(condition: str, rt=None) -> dict:
 
     _ws = rt.vision.world_step
 
-    def world_step(fr, pre, body=None, at=None, neck=None, tilt=None):
+    def world_step(fr, pre, body=None, at=None, neck=None, tilt=None, nod=None):
         fresh = rt.vision.frame is not fr
-        w = _ws(fr, pre, body=body, at=at, neck=neck, tilt=tilt)
+        w = _ws(fr, pre, body=body, at=at, neck=neck, tilt=tilt, nod=nod)
         if fresh:
             rec["surprise"].append(float(w["surprise"]))
             rec["step_pace"].append(float(body.pace) if body is not None else float("nan"))   # чтение органа — темп тела
@@ -560,7 +560,11 @@ def live(condition: str, rt=None) -> dict:
                                         rt.vision.world["bend"] if rt.vision.world is not None else None,
                                         tr["motor"]["neck"],
                                         float(law["tilt"]) if "tilt" in law else float("nan"), tr["motor"]["tilt"],
-                                        tr["motor"]["trial"])))
+                                        tr["motor"]["trial"],
+                                        float(law["nod"]) if "nod" in law else float("nan"), tr["motor"]["nod"],
+                                        # продольный бросок тика и прожитые усиления рук и ног — когда звено себя узнало
+                                        float(law["g_lon"]) if "g_lon" in law else float("nan"),
+                                        rt._cerebellum.hands.gain(), rt._cerebellum.feet.gain())))
         vs = getattr(rt, "_video_stream", None)
         rec["pace"].append(float(getattr(getattr(vs, "body", None), "pace", 0.0) or 0.0))
         rec["world_pace"].append(world_pace_at(float(getattr(tl, "sim", float("nan")))))

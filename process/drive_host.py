@@ -29,6 +29,7 @@ H_DL_WFOV = 9                                                 # угол шир�
 H_DL_NOSE = 10                                                # перёд тела впереди глаза, м; 0 — источник не объявил
 H_DL_NECK = 11                                                # как быстро полная тяга поворачивает голову, рад/с; 0 — шеи у тела нет
 H_DL_TILT = 12                                                # как быстро полная тяга наклоняет голову к плечу, рад/с; 0 — наклона нет
+H_DL_NOD = 13                                                 # как быстро полная тяга кивает головой, рад/с; 0 — кивка нет
 _HEADER_N = 16
 _MAGIC = 47821.0  # 0xBADD
 
@@ -39,6 +40,7 @@ C_VIEW_WANTED = 8
 C_TAKEN = 9                                         # кадр (seq), который взял глаз: мир судьи рендерит
 C_NECK = 10                                         # тяга мышцы шеи −1…1 (вправо — плюс): тело поворачивает голову само
 C_TILT = 11                                         # тяга мышцы наклона головы −1…1 (к правому плечу — плюс): тело держит голову само
+C_NOD = 12                                          # тяга мышцы кивка −1…1 (подбородок вниз — плюс): тело держит голову само
 #                                                     следующий только после него
 _CTRL_N = 16
 
@@ -70,6 +72,8 @@ S_PITCH = 6; S_ROLL = 7
 S_NECK = 10                        # угол шеи, рад (вправо — плюс): где голова стоит на теле — проприоцепция этого кадра
 S_DRIVEN = 11                      # тело ВЕЗЁТ УЧИТЕЛЬ (на своей линии): уставку полосы пишет только он (`Vision._expect_bend`)
 S_TILT = 12                        # наклон головы на туловище, рад (правое ухо вниз — плюс): проприоцепция этого кадра
+S_NOD = 13                         # кивок головы на туловище, рад (подбородок вниз — плюс): проприоцепция этого кадра
+S_FOREIGN = 14                     # руль и педаль этого тика в ЧУЖИХ руках (учитель · инструктор): их ход — не тяга рук и ног
 S_STEER = 8; S_THROTTLE = 9        # применённый акт этого тика (руки автопилота или своя команда);
                                     #   тонкий путь читает его как акт
 _META_N = 16
@@ -170,6 +174,7 @@ class DriveRing:
         hd[H_DL_NOSE] = float(depth_law["nose"]) if "nose" in depth_law else 0.0           # геометрия тела, как высота глаза
         hd[H_DL_NECK] = float(depth_law["neck_rate"]) if "neck_rate" in depth_law else 0.0
         hd[H_DL_TILT] = float(depth_law["tilt_rate"]) if "tilt_rate" in depth_law else 0.0
+        hd[H_DL_NOD] = float(depth_law["nod_rate"]) if "nod_rate" in depth_law else 0.0
         hd[H_READY] = 1.0
 
     def publish(self, ctr: int, meta: "np.ndarray", retina) -> None:
@@ -232,10 +237,13 @@ class DriveRing:
             law["steer"] = float(meta[S_STEER])
             law["throttle"] = float(meta[S_THROTTLE])
             law["driven"] = bool(meta[S_DRIVEN])
+            law["foreign"] = bool(meta[S_FOREIGN])
             if float(hd[H_DL_NECK]) > 0.0:             # у тела есть шея: где голова стоит на теле и чем шея отвечает полной тяге
                 law["neck"], law["neck_rate"] = float(meta[S_NECK]), float(hd[H_DL_NECK])
             if float(hd[H_DL_TILT]) > 0.0:             # голова наклоняется к плечу: насколько наклонена и чем отвечает полной тяге
                 law["tilt"], law["tilt_rate"] = float(meta[S_TILT]), float(hd[H_DL_TILT])
+            if float(hd[H_DL_NOD]) > 0.0:              # голова кивает: насколько кивнута и чем отвечает полной тяге
+                law["nod"], law["nod_rate"] = float(meta[S_NOD]), float(hd[H_DL_NOD])
             # высота кадра уточняет заголовок; ноль — мир её не мерит
             if float(meta[S_EYE_H]) > 0.1:
                 law["eye_h"] = float(meta[S_EYE_H])
@@ -287,10 +295,10 @@ class DriveRing:
             kinds |= int(self.hits[2 + i * 2]); speed = max(speed, float(self.hits[3 + i * 2]))
         return head, bool(kinds & HIT_PAIN), speed, kinds
 
-    def write_motor(self, steer: float, throttle: float, reverse: bool, neck: float, tilt: float) -> None:
+    def write_motor(self, steer: float, throttle: float, reverse: bool, neck: float, tilt: float, nod: float) -> None:
         c = self.ctrl
         c[C_STEER] = float(steer); c[C_THROTTLE] = float(throttle); c[C_REVERSE] = 1.0 if reverse else 0.0
-        c[C_NECK] = float(neck); c[C_TILT] = float(tilt)
+        c[C_NECK] = float(neck); c[C_TILT] = float(tilt); c[C_NOD] = float(nod)
 
     def heartbeat(self) -> None:
         import time
@@ -405,6 +413,8 @@ def _meta_from(world, sim_time: float) -> "np.ndarray":
     m[S_THROTTLE] = float(world.throttle)
     m[S_NECK] = float(world.neck)
     m[S_TILT] = float(world.tilt)
+    m[S_NOD] = float(world.nod)
     m[S_DRIVEN] = float(world.driven)
+    m[S_FOREIGN] = float(world.foreign)
     return m
 

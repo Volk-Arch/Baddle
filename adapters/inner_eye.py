@@ -272,7 +272,7 @@ class InnerEye:
         return (ok, float(sight.focal_px) / d[ok], np.broadcast_to(self._ecc[:, None], ok.shape)[ok],
                 np.broadcast_to(self._alpha[None, :], ok.shape)[ok])
 
-    def free_ahead(self, sight, h, bend: float = 0.0, neck: float = 0.0, tilt: float = 0.0) -> tuple:
+    def free_ahead(self, sight, h, bend: float = 0.0, neck: float = 0.0, tilt: float = 0.0, nod: float = 0.0) -> tuple:
         """Свободная дальность впереди, разносов глаз: ближайшая парная клетка полосы тела, стоящая над дорогой, — и ДВЕ
         РУКИ от того же чтения: стоящее справа в полосе тянет левую руку, стоящее слева — правую, силой кривизны дуги,
         которая обходит клетку на полуширину полосы: `2·(h − |y|)/x²` (x — вперёд, y — вбок, разносов; 1/разнос). Пара
@@ -295,7 +295,7 @@ class InnerEye:
         ct, st = np.cos(float(tilt)), np.sin(float(tilt))              # голова наклонена к плечу — назад в систему тела
         ax, ay = ax * ct + ay * st, ay * ct - ax * st
         phi = ax[ok] + float(neck)                                     # угол луча вправо — от оси ТЕЛА (голова стоит на шее)
-        psi = -ay[ok]                                                  # …вниз (у сетки +y — вверх: `_grid.to_px`)
+        psi = float(nod) - ay[ok]                                      # …вниз (у сетки +y — вверх: `_grid.to_px`; кивок — вниз)
         x_all = R * np.cos(phi) * np.cos(psi)                          # вперёд
         y_all = R * np.sin(phi) - 0.5 * float(bend) * x_all * x_all    # вбок от дуги намерения, вправо — плюс
         lane = (np.abs(y_all) <= h) & (R * np.sin(psi) >= -h) & (x_all > 0.0)
@@ -377,7 +377,7 @@ class InnerEye:
                              if tot > 0.0 else 0.0)}
 
     def step(self, sight, turn=None, reach=None, lane=None, dt: float = 0.0, bend: float = 0.0,
-             neck: float = 0.0, tilt: float = 0.0, roll: float = 0.0) -> dict:
+             neck: float = 0.0, tilt: float = 0.0, nod: float = 0.0, roll: float = 0.0) -> dict:
         """Шаг мира, раз на кадр прямым взглядом: прочесть ход мира остатком → перенести → сравнить → толкнуть
         остатком → отдать наверх необъяснённое. Метки осмотра едут с миром и тают, где мир снова удивил, и тают
         временем (`IOR_TAU_S`); прочитанный поворот — приор следующего чтения.
@@ -386,7 +386,7 @@ class InnerEye:
         ход прошлого кадра). `reach` — сколько тело может пройти за кадр, разносов глаз (охват `advance`). `lane` —
         высота глаза источника, разносов (полоса `free_ahead`), `bend` — кривизна намерения руля, 1/разнос (полоса
         гнётся по ней), `neck` — где голова стоит на теле, рад (полоса тела спрашивается от оси ТЕЛА), `tilt` — насколько
-        голова наклонена к плечу, рад, `roll` — насколько она наклонилась за этот шаг (содержимое вращается на него: приор
+        голова наклонена к плечу, рад, `nod` — насколько кивнута (подбородок вниз — плюс), рад, `roll` — насколько она наклонилась за этот шаг (содержимое вращается на него: приор
         крена — проприоцепция шеи, не чтение). `dt` — секунд мира с прошлого шага (0 — у источника
         без часов метки временем не тают). → {`shift` — прочитанный поворот; `act_residual` —
         сколько лестница дочитала сверх объявленного `turn` (None без него); `explained` — доля объяснённого;
@@ -401,7 +401,7 @@ class InnerEye:
         #   `motion` читает сдвиг содержимого
         rot, delta, _conf = self.motion(z, turn, roll)
         moved = self.advance(sight, rot, reach, roll) if self.n else float("nan")
-        free, pull_l, pull_r = self.free_ahead(sight, lane, bend, neck, tilt)
+        free, pull_l, pull_r = self.free_ahead(sight, lane, bend, neck, tilt, nod)
         pr = self._pair(sight)
         around = float(np.median(pr[1])) if pr is not None else float("nan")   # обычная дальность видимого парой, разносов
         act_res = (float(np.hypot(rot[0] + float(turn[0]), rot[1] + float(turn[1])))

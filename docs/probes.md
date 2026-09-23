@@ -19,6 +19,7 @@
 | `bend_series_probe` | ВЗЯТ ЛИ ИЗГИБ своей ногой: вход, сам угол и ВЫХОД, судимые ОТ ПУТИ УЧИТЕЛЯ (роадмап I · 54 · 56 · 53). | ✔ | — | — |
 | `bind_probe` | ВЫЗОВ, КОТОРЫЙ НЕ СВЯЖЕТСЯ СО СВОЕЙ СИГНАТУРОЙ, ЕСТЬ КРАШ, А НЕ МЁРТВЫЙ ПРОВОД. | ✔ | — | — |
 | `blindspot_probe` | СЛЕПОЕ ПЯТНО: достраивает ли стоячее поле то, чего глаз не видит (прибор без бара ⊕ картинка). | — | — | — |
+| `body_bench_probe` | body_bench — звенья тела и их семь операций на известном теле: держит ли закон звена то, что обещает (секунды, | ✔ | — | — |
 | `carla_body_sense_probe` | СУДЬЯ ЗНАКОВ ТЕЛЕСНЫХ КАНАЛОВ CARLA. Спрашивает МАНЁВРОМ, а не чтением. | — | — | — |
 | `carla_live_capture` | the LIVING world recorded the way the body lives it (09-12). | — | — | — |
 | `carla_route_capture` | the SAME route driven several times, so a revisit is a real revisit. | — | — | — |
@@ -37,7 +38,6 @@
 | `forward_speed_probe` | the EYE carries forward speed, not the throttle. | ✔ | — | — |
 | `free_run_probe` | let the substrate live unattended, and look for DEGRADATION. | ✔ | — | — |
 | `gift_depth_probe` | gift_depth — КТО ЕЩЁ КОРМИТ ОРГАН ДАРОВОЙ ГЛУБИНОЙ. Гейт, а не отчёт. | ✔ | — | — |
-| `head_bench_probe` | head_bench — голова-тело и семь операций звена на известном теле: держит ли закон звена то, что обещает (секун | ✔ | — | — |
 | `hearing_listen_probe` | The listening TRACT — does the substrate hear a spoken PHRASE, and does vosk go quiet there? | ✔ | — | — |
 | `hermeticity_transcript` | record a LIVE dialogue with a fresh substrate and capture not just the | — | — | — |
 | `identity_miss_probe` | ③: СКОЛЬКО ПРОМАХА ПРОЩАЕТ ЛИЧНОСТЬ ВЕЩИ, И ГДЕ ЖИВЁТ ЕЁ ХРУПКОСТЬ. | — | — | — |
