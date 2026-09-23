@@ -9,13 +9,13 @@
 from __future__ import annotations
 
 from core.primitives import Lived
-from process.muscle import MIN_LIVED, Assoc, Muscle
+from process.muscle import MIN_LIVED, Muscle
 
 WINDOW_S = 180.0        # секунд мира истории — три минуты: свойства тела живут минутами, живьём и на записи одинаково
 
 
 class Cerebellum:
-    __slots__ = ("_lat", "_lon", "_loom", "_flow", "_pull", "_pace", "_eye", "hands", "feet", "neck", "tilt", "nod", "lane",
+    __slots__ = ("_lat", "_lon", "_loom", "_flow", "_pull", "_pace", "_eye", "hands", "feet", "neck", "tilt", "nod",
                  "_t")
 
     def __init__(self) -> None:
@@ -33,7 +33,6 @@ class Cerebellum:
         self.neck = Muscle(2)                         # шея: тяга — её команда, чувство — поворот головы на теле, рад/с (`Wheel.live_frame`)
         self.tilt = Muscle(2)                         # наклон головы к плечу: тяга — её команда, чувство — наклон на теле, рад/с
         self.nod = Muscle(2)                          # кивок головы: тяга — её команда, чувство — кивок на теле, рад/с (подбородок вниз — плюс)
-        self.lane = Assoc()                          # полоса — связь, не мышца: «ближняя земля взгляда → куда ближний путь уходит от оси тела» (`Vision._expect_bend`)
         self._t = 0.0                                   # часы органа — сумма dt тонких тиков (`tick`)
 
     def tick(self, dt: float) -> None:
@@ -157,7 +156,7 @@ class Cerebellum:
                 "loom": self._loom.to_list(), "flow": self._flow.to_list(), "pull": self._pull.to_list(),
                 "pace": self._pace.to_list(), "eye": self._eye.to_list(),
                 "hands": self.hands.to_dict(), "feet": self.feet.to_dict(), "neck": self.neck.to_dict(),
-                "tilt": self.tilt.to_dict(), "nod": self.nod.to_dict(), "lane": self.lane.to_dict(),
+                "tilt": self.tilt.to_dict(), "nod": self.nod.to_dict(),
                 "t": float(self._t)}
 
     @classmethod
@@ -172,6 +171,5 @@ class Cerebellum:
         c._eye.restore(d["eye"])
         c.hands, c.feet, c.neck = Muscle.from_dict(d["hands"]), Muscle.from_dict(d["feet"]), Muscle.from_dict(d["neck"])
         c.tilt, c.nod = Muscle.from_dict(d["tilt"]), Muscle.from_dict(d["nod"])
-        c.lane = Assoc.from_dict(d["lane"])
         c._t = float(d["t"])
         return c

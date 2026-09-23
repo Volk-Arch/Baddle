@@ -242,12 +242,39 @@ def host_main(shm_name: str, cfg: dict) -> None:
                       + ", substrate observes + IMU logs", flush=True)
             except Exception as _e:
                 print(f"[carla_host] autopilot failed: {_e}", flush=True)
-        # ЗАМЕР БОКОВОГО СНОСА (роадмап I · 56; env `BADDLE_LANE_OFFSET` = «метров:секунд»): учитель ведёт по расписанию
-        #   ноль → вправо → ноль → влево от оси полосы, по четверти периода, с 10-й секунды мира — кадры НАСТОЯЩЕГО бокового
-        #   сноса при известном знаковом сносе (столбец 8 лога позы); органом не является
-        _lane_off = (tuple(float(x) for x in os.environ["BADDLE_LANE_OFFSET"].split(":"))
-                     if _autopilot and _route and os.environ.get("BADDLE_LANE_OFFSET") else None)
-        _lane_off_now = 0.0
+        # ДРУГИЕ НА ДОРОГЕ (судья элементарных реакций, Игорь 09-23: «главное, чтобы не сталкивалось с другими»; env
+        #   `BADDLE_TRAFFIC` = сколько машин): живые машины под Traffic Manager в такт мира, на ближайших к старту точках спавна
+        #   дальше 15 м; ведут себя сами, красный свет — как у учителя (`BADDLE_LIGHTS`); органом не являются
+        _npc = int(os.environ.get("BADDLE_TRAFFIC") or 0)
+        if _npc > 0:
+            try:
+                if tm_route is None:
+                    tm_route = client.get_trafficmanager(8000)
+                    tm_route.set_synchronous_mode(True)
+                import random as _random
+                _rng = _random.Random(0)
+                _cars = [b for b in bp.filter("vehicle.*") if b.has_attribute("number_of_wheels")
+                         and int(b.get_attribute("number_of_wheels")) == 4 and b.id != vbp.id]
+                _near = sorted(spawns, key=lambda s: s.location.distance(at.location))
+                _put = 0
+                for s in _near:
+                    if _put >= _npc:
+                        break
+                    if s.location.distance(at.location) < 15.0:
+                        continue
+                    b = _rng.choice(_cars)
+                    b.set_attribute("role_name", "baddle_other")
+                    car = world.try_spawn_actor(b, s)
+                    if car is None:
+                        continue
+                    actors.append(car)
+                    car.set_autopilot(True, tm_route.get_port())
+                    if os.environ.get("BADDLE_LIGHTS") == "0":
+                        tm_route.ignore_lights_percentage(car, 100.0)
+                    _put += 1
+                print(f"[carla_host] другие на дороге: {_put} машин под TM", flush=True)
+            except Exception as _e:
+                print(f"[carla_host] другие на дороге не встали: {_e}", flush=True)
         # ИНСТРУКТОР С ДВОЙНЫМ УПРАВЛЕНИЕМ (env `BADDLE_INSTRUCTOR` = сколько метров от оси полосы он терпит; маршрут —
         #   `BADDLE_ROUTE`): ведёт СВОЯ нога; ушла с полосы — руль берёт TM и возвращает тело на ось, вернул и выровнял —
         #   отдаёт. Идеальный учитель никогда не показывает поз, в которые попадает ученик (мерено 09-20: посул вида в изгибе —
@@ -454,13 +481,6 @@ def host_main(shm_name: str, cfg: dict) -> None:
                         carla.Rotation(pitch=_et.rotation.pitch - math.degrees(head.nod),
                                        yaw=_et.rotation.yaw + math.degrees(head.yaw),
                                        roll=_et.rotation.roll + math.degrees(head.tilt))))
-            if _lane_off is not None and sim_time >= 10.0:
-                _q = int((sim_time - 10.0) // (_lane_off[1] / 4.0)) % 4
-                _off_want = (0.0, _lane_off[0], 0.0, -_lane_off[0])[_q]
-                if _off_want != _lane_off_now:
-                    tm_route.vehicle_lane_offset(ego, _off_want)
-                    _lane_off_now = _off_want
-                    print(f"[carla_host] учитель: снос от оси полосы {_off_want:+.1f} м с t={sim_time:.1f}", flush=True)
             world.tick()
             sim_time += 1.0 / fps
             ctr += 1

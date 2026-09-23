@@ -9,9 +9,6 @@ from __future__ import annotations
 
 import numpy as np
 
-#: ближняя точка закона двух точек, м пути: земля ближе неё держит ПОЛОСУ (~1 с хода; Salvucci & Gray 2004 — 10 м)
-_NEAR_M = 10.0
-
 #: окно прожитого глаза, секунд мира: норма неожиданности шага мира (событие мира) и норма заряда момента — одно окно,
 #: живьём и на записи одно
 EVENT_WINDOW_S = 6.0
@@ -24,7 +21,6 @@ class Vision:
         self.rt = rt
         self._memo = None                # разложение кадра ⊕ прямой взгляд — по тождеству кадра (`eye_frame`)
         self._fine = None                # (разложение кадра, прямой взгляд ТОНКОГО пути) — по тождеству разложения (`look_fine`)
-        self._near_mask = None           # какие числа взгляда «порознь» принадлежат ближней земле (`_near`)
         self._inner = None               # стоячее поле (`adapters/inner_eye`), рождается первым кадром
         self.frame = None                # разложение кадра, которым поле шагнуло последним (`world_step` раз на кадр)
         self.when = 0.0                  # часы этого кадра, с мира: время источника, иначе часы тела; без обоих часов нет
@@ -144,10 +140,11 @@ class Vision:
                       "free": (free * bl if body is not None and free == free else float("nan")),
                       # руки — кривизной в 1/м: разносы переводит тело, как дальность и ход
                       "pull": ((float(w["pull"][0]) / bl, float(w["pull"][1]) / bl) if bl > 0.0 else (0.0, 0.0)),
+                      # бока — сильнейший угловой поток стоящего слева и справа от полосы на единицу хода, 1/м: центровке рук
+                      "flanks": ((float(w["flanks"][0]) / bl, float(w["flanks"][1]) / bl) if bl > 0.0 else (0.0, 0.0)),
                       "flow": float("nan"),             # поток сцены, 1/с: ход глаза / обычная дальность видимого парой
                       "bend": None,                     # поворот на метр пути, который вид сулит телу впереди, 1/м
-                      "bend_far": None,                 # самая крутая дуга на пути за время до касания — вид ногам, 1/м
-                      "lane": None}                     # где тело на полосе: куда БЛИЖНИЙ путь уходит от оси ТЕЛА, 1/м
+                      "bend_far": None}                 # самая крутая дуга на пути за время до касания — вид ногам, 1/м
         if body is not None:
             adv = w["advance"]
             if body.v == body.v and float(w["surprise"]) >= 1.0:
@@ -198,24 +195,6 @@ class Vision:
             t.step(fld.shift_at, fld.unexplained_at, attended=rt._gaze_hold["well"])
         return self.world
 
-    def _near(self, apart, law):
-        """Ближняя земля взгляда — те числа «порознь», чьи клетки смотрят на землю ближе ближней точки (`_NEAR_M`); земля —
-        из объявленной высоты глаза, округлённой до дециметра: набор клеток строится раз, а у ног одной связки высота разнится
-        подвеской на миллиметры (09-21: связь, прожитая на другом наборе, молча отвечала «не прожита»). Глаза или высоты
-        нет — None."""
-        if apart is None or law is None or "eye_h" not in law:
-            return None
-        if self._near_mask is None:
-            from adapters.eye import cell_dirs, parvo_eye
-            e = parvo_eye()
-            _ax, ay = cell_dirs(e._ang[0], e._alpha)
-            h = round(float(law["eye_h"]), 1)
-            with np.errstate(divide="ignore", invalid="ignore"):
-                dist = np.where(ay < 0.0, h / np.tan(-ay), np.inf)
-            cell = (dist < _NEAR_M).ravel()
-            self._near_mask = np.concatenate([np.repeat(cell, 3), np.repeat(cell, (apart.size - 3 * cell.size) // cell.size)])
-        return apart[self._near_mask] if self._near_mask.size == apart.size else None
-
     def _expect_bend(self, fr, body, neck: float) -> None:
         """Вид говорит мышце рук, чего ждать: `world["bend"]` — поворот на метр пути, который тело почувствует на пути до
         точки, куда оно смотрит на ходу (`Gaze.way`). Учит его сам пройденный путь: вид, снятый за прожитое время до
@@ -245,13 +224,6 @@ class Vision:
         #   оно пройдёт за это время (боковой бросок `дуга·v²` против прожитого — `Wheel._feet`). Без этого ноги узнавали об
         #   изгибе от рук на самом входе, жали до прожитых пределов и входили на 10…12 м/с при 8.2 у учителя (09-21)
         self.world["bend_far"] = cb.feet.promise.expect(ctx)
-        # ПОЛОСА — ближняя точка закона двух точек (Land & Horwood 1995; Salvucci & Gray 2004): погоня за одной дальней точкой
-        #   ОБЯЗАНА дрейфовать, положение держит ближний путь. Читает его ближняя земля того же взгляда: наученная одними
-        #   поворотами взгляда, она читает и настоящий боковой шаг (мерено 09-22 на учителе со сносом ±1 м: частная r −0.82,
-        #   −0.0046 на метр, ноль на оси; дальняя земля и всё выше горизонта отвечают сносу обратным знаком)
-        law = self.rt._video_stream._depth_law
-        ground = self._near(ctx, law)
-        self.world["lane"] = cb.lane.expect(ground) if ground is not None else None
         lim = cb.loom_limit()
         if self.rt._crashed_now or not lim or not body.moved > 0.0:
             return
@@ -277,17 +249,6 @@ class Vision:
         while len(self._way) > 1 and self._path - self._way[1][0] >= far:
             self._way.pop(0)                               # самый старый вид — тот, что снят ровно за охват ног отсюда
         share = float(body.moved) / reach
-        # урок ПОЛОСЕ — только пока тело везёт УЧИТЕЛЬ: на его линии тело на оси полосы, что бы ни делала голова, — прямой
-        #   взгляд учится НУЛЁМ, отведённый на n — `−2n/охват` (поворот самого взгляда: им ближняя земля и учится сдвигу, а
-        #   настоящий боковой шаг читает как его часть). Ближняя земля — читатель ПОЛОЖЕНИЯ: поворота головы она почти не
-        #   видит (мерено 09-22 на настоящем сносе: ~0.2 идеала). ⊗ Цель `−2·шея/охват` с приведением шеей в дуге рук (09-22):
-        #   шея входила в дугу неснятой — голова качалась втрое, смена полосы в 4 ногах из 5 против 0 из 5 без полосы. На
-        #   своей езде уставку не пишет никто, иначе она уплыла бы за телом
-        if ground is not None and "driven" in law and law["driven"]:
-            cb.lane.teach(ground, 0.0, share, cb._t)
-            na = self._near(aside[0], law) if aside is not None and aside[0] is not None else None
-            if na is not None:
-                cb.lane.teach(na, -2.0 * aside[1] / reach, share, cb._t)
         # урок РУКАМ: вид, снятый за горизонт рук отсюда, — поворотом, прочувствованным с тех пор
         near = max((k for k in range(len(self._way)) if self._path - self._way[k][0] >= hor), default=None)
         if near is not None:

@@ -452,7 +452,7 @@ def live(condition: str, rt=None) -> dict:
         os.environ.pop("BADDLE_AUTOPILOT", None)
         os.environ.pop("BADDLE_POSE_LOG", None)
         if condition == "substrate":
-            # поза мира своей ноги — рассказу прогона (сколько от пути учителя); с `CL_DUMP` нога пишется и записью
+            # поза мира своей ноги — рассказу прогона и судье элементарных реакций (на дороге ли); с `CL_DUMP` нога пишется и записью
             #   (`<имя>_own`): чем тело ударилось, видно только по кадрам перед ударом. Судьёй зрения эта нога не судится
             #   (истина судьи — путь хорошего водителя)
             pose_log = os.path.join(tempfile.gettempdir(), f"baddle_lived_pose_{os.getpid()}_own.csv")
@@ -467,12 +467,11 @@ def live(condition: str, rt=None) -> dict:
         os.environ["BADDLE_OBSTACLE"] = os.environ["CL_OBSTACLE"]
     else:
         os.environ.pop("BADDLE_OBSTACLE", None)
-    # замер ступени 56: учитель ведёт со сносом от оси полосы по расписанию (`CL_LANE_OFFSET` = «метров:секунд»; `carla_host`:
-    #   `BADDLE_LANE_OFFSET`) — кадры настоящего бокового сноса, знаковый снос в столбце 8 лога позы
-    if condition == "autopilot" and os.environ.get("CL_LANE_OFFSET"):
-        os.environ["BADDLE_LANE_OFFSET"] = os.environ["CL_LANE_OFFSET"]
+    # судья элементарных реакций: другие на дороге (`CL_TRAFFIC` = сколько живых машин; `carla_host`: `BADDLE_TRAFFIC`)
+    if os.environ.get("CL_TRAFFIC"):
+        os.environ["BADDLE_TRAFFIC"] = os.environ["CL_TRAFFIC"]
     else:
-        os.environ.pop("BADDLE_LANE_OFFSET", None)
+        os.environ.pop("BADDLE_TRAFFIC", None)
     # ⊙ КРУГ (09-12, ⑥): `CL_ROUTE` — поворот на каждом перекрёстке (`carla_host`: `BADDLE_ROUTE`); без него автопилот блуждает
     # ⊙ ИНСТРУКТОР (09-20, `CL_INSTRUCTOR` = метров от оси полосы): на своей ноге руль берёт мир, когда тело ушло с полосы,
     #   и отдаёт, вернув на ось (`carla_host`: `BADDLE_INSTRUCTOR`) — уроки возврата из поз самого ученика
@@ -651,11 +650,8 @@ def live(condition: str, rt=None) -> dict:
            "turn_gain": (None if rt._cerebellum is None or rt._cerebellum.hands.gain() is None else round(rt._cerebellum.hands.gain(), 4)),
            "turn_lag": (None if rt._cerebellum is None else round(rt._cerebellum.hands.lag, 2)),
            "motor_trace": rec["motor_trace"],
-           "touch": touches(rec["kinds"], world_s), "story": story(rec, world_v, pose_log)}
-    if condition == "autopilot" and pose_log is not None and os.path.exists(pose_log):
-        _TEACHER["xy"] = np.loadtxt(pose_log, delimiter=",", ndmin=2)[:, 2:4]     # путь учителя — своей ноге этой цепочки
-        if SAVE:
-            np.save(SAVE + ".teacher.npy", _TEACHER["xy"])
+           "touch": touches(rec["kinds"], world_s), "story": story(rec, world_v, pose_log),
+           "elementary": elementary(rec["kinds"], pose_log)}
     if pose_log is not None and os.path.exists(pose_log):
         import pickle
         with open(pose_log[:-4] + "_steps.pkl", "wb") as f:     # сырьё: переигровка судьи офлайн — секунды
@@ -668,7 +664,42 @@ def live(condition: str, rt=None) -> dict:
     return out
 
 
-_TEACHER = {"xy": None}       # путь учителя (x, y мира): нога автопилота этой цепочки или `<CL_WARM>.teacher.npy`
+#: на дороге — центр тела не дальше этого от оси ближайшей полосы проезжей части, м: полуширина полосы (~1.75) ⊕ колесо за
+#:   бордюром; полосы любые — встречная тоже дорога
+ON_ROAD_M = 2.5
+
+
+def elementary(kinds: list, pose_log) -> dict:
+    """СУДЬЯ ЭЛЕМЕНТАРНЫХ РЕАКЦИЙ (Игорь 09-23: «оно либо едет, и не важно, по полосам или нет, — главное, чтобы не
+    сталкивалось с другими и поворачивало»): чем тело ударилось — другие (машины, люди) · стоящее (дома, столбы) · бордюр
+    (край дороги, событий); ехало ли — доля тиков с ходом мира больше 1 м/с после первого хода и самая долгая стоянка после
+    него, с; осталось ли на дороге — доля тиков в `ON_ROAD_M` от оси ближайшей полосы; путь, м, и сколько повернуло, град. Без
+    полос и без метров от учителя (⊗ до 09-23: изгиб судился выходом в 1.5 м от пути учителя и курсом в 15° от его курса —
+    судья мерил подражание, а не езду)."""
+    from process.drive_host import HIT_KERB, HIT_STATIC, HIT_VEHICLE, HIT_WALKER
+    out = {"others": sum(1 for _t, k in kinds if k & (HIT_VEHICLE | HIT_WALKER)),
+           "static": sum(1 for _t, k in kinds if k & HIT_STATIC),
+           "kerb": sum(1 for _t, k in kinds if k & HIT_KERB)}
+    if pose_log is None or not os.path.exists(pose_log):
+        return out
+    P = np.loadtxt(pose_log, delimiter=",", ndmin=2)
+    if len(P) < 3:
+        return out
+    t, x, y = P[:, 1], P[:, 2], P[:, 3]
+    v = np.hypot(np.gradient(x, t), np.gradient(y, t))
+    go = np.flatnonzero(v > 1.0)
+    stop, longest = 0.0, 0.0
+    if go.size:
+        for k in range(int(go[0]) + 1, len(t)):
+            stop = stop + (t[k] - t[k - 1]) if v[k] <= 1.0 else 0.0
+            longest = max(longest, stop)
+    out["moving"] = float((v[int(go[0]):] > 1.0).mean()) if go.size else 0.0
+    out["stop_s"] = float(longest) if go.size else float(t[-1] - t[0])
+    out["on_road"] = float((P[:, 7] <= ON_ROAD_M).mean()) if P.shape[1] > 7 else float("nan")
+    out["path_m"] = float(np.hypot(np.diff(x), np.diff(y)).sum())
+    out["turned_deg"] = float(np.degrees(np.abs(np.diff(np.unwrap(np.radians(P[:, 4])))).sum()))
+    out["world_s"] = float(t[-1] - t[0])
+    return out
 
 
 def touches(kinds: list, world_s: float) -> dict:
@@ -681,7 +712,7 @@ def touches(kinds: list, world_s: float) -> dict:
 
 
 def story(rec: dict, world_v: list, pose_log) -> list:
-    """Рассказ прогона десятисекундными окнами мира: кто вёл · ход · педаль · место · сколько от пути учителя · чем
+    """Рассказ прогона десятисекундными окнами мира: кто вёл · ход · педаль · место · сколько от оси полосы · чем
     коснулось. Уход с пути на десятой секунде виден строкой, а не разбором сырья на другой день."""
     from process.carla_host import V_DESIGN_MS
     from process.drive_host import HIT_KERB, HIT_PAINT, HIT_STATIC, HIT_VEHICLE, HIT_WALKER
@@ -689,12 +720,10 @@ def story(rec: dict, world_v: list, pose_log) -> list:
     if not st:
         return []
     t = np.array([r[0] for r in st], dtype=float)
-    own = teacher = lane = None
+    lane = None
     if pose_log is not None and os.path.exists(pose_log):
         P = np.loadtxt(pose_log, delimiter=",", ndmin=2)              # ctr · sim · x · y · yaw · ay · gz · от оси полосы
         lane = P[:, [1, 7]] if P.shape[1] > 7 else None
-        if _TEACHER["xy"] is not None:
-            own, teacher = P[:, 1:4], np.asarray(_TEACHER["xy"], dtype=float)
     wv = np.array(world_v, dtype=float) if world_v else np.zeros((0, 2))
     out = []
     for lo in np.arange(0.0, float(np.nanmax(t)) + 1e-6, 10.0):
@@ -713,15 +742,10 @@ def story(rec: dict, world_v: list, pose_log) -> list:
                "v": float(np.mean(wv[inw, 1]) * V_DESIGN_MS) if inw.any() else float("nan"),
                "hits": {k: sum(1 for tt, kk in rec["kinds"] if lo <= tt < lo + 10.0 and kk & b) for k, b in
                         (("столкн", HIT_STATIC | HIT_VEHICLE | HIT_WALKER), ("бордюр", HIT_KERB), ("краска", HIT_PAINT))}}
-        if own is not None:
-            w = own[(own[:, 0] >= lo) & (own[:, 0] < lo + 10.0)]
-            if len(w):
-                d = np.sqrt(((w[:, None, 1:3] - teacher[None, ::4, :]) ** 2).sum(axis=2)).min(axis=1)
-                row["off"] = (float(np.median(d)), float(d.max()), float((d <= 1.5).mean()))
         if lane is not None:
             w = lane[(lane[:, 0] >= lo) & (lane[:, 0] < lo + 10.0), 1]
             if len(w):
-                row["lane"] = (float(np.nanmedian(w)), float(np.nanmax(w)), float((w <= 1.5).mean()))
+                row["lane"] = (float(np.nanmedian(w)), float(np.nanmax(w)), float((w <= ON_ROAD_M).mean()))
         out.append(row)
     return out
 
@@ -1021,8 +1045,6 @@ def main():
             raise RuntimeError(f"CL_WARM: связка {WARM} не загрузилась — {shared._last_save_error}")
         if shared.place._places is None or shared.place._places.n == 0:
             raise RuntimeError(f"CL_WARM: в связке {WARM} нет карты мест — не с чего пробовать руль")
-        if os.path.exists(WARM + ".teacher.npy"):
-            _TEACHER["xy"] = np.load(WARM + ".teacher.npy")
         print(f"… связка {WARM}: мест {shared.place._places.n_wells} · видов {shared.place._places.n} · узлов ядра {shared.substrate.belief_core.n_nodes}", flush=True)
     elif os.environ.get("CL_CHAIN"):
         from api.runtime import Runtime
@@ -1063,23 +1085,21 @@ def main():
         tc = r["touch"]
         print(f"   чем коснулось, событий/мин мира: столкновение {tc['collision']:.2f} · бордюр {tc['kerb']:.2f} · "
               f"краска {tc['paint']:.2f} (краска — без бара: у неё нет телесного сигнала)")
+        el = r["elementary"]
+        if "moving" in el:
+            print(f"   ЭЛЕМЕНТАРНО: другие {el['others']} · стоящее {el['static']} · бордюр {el['kerb']} · ехало "
+                  f"{el['moving'] * 100:.0f}% (самая долгая стоянка {el['stop_s']:.1f} с) · на дороге {el['on_road'] * 100:.0f}% · "
+                  f"путь {el['path_m']:.0f} м · повернуло {el['turned_deg']:.0f}° · мира {el['world_s']:.0f} с")
         if r["condition"] == "substrate" and r["story"]:
             print("   рассказ прогона, окнами по 10 с мира:")
             for w in r["story"]:
                 who = " ".join(f"{k} {v * 100:.0f}%" for k, v in sorted(w["why"].items(), key=lambda kv: -kv[1]))
-                off = (f" · от пути учителя {w['off'][0]:.1f} м (макс {w['off'][1]:.1f}; в 1.5 м {w['off'][2] * 100:.0f}%)"
-                       if "off" in w else "")
-                if "lane" in w:
-                    off += f" · от оси полосы {w['lane'][0]:.1f} м (макс {w['lane'][1]:.1f}; в 1.5 м {w['lane'][2] * 100:.0f}%)"
+                off = (f" · от оси полосы {w['lane'][0]:.1f} м (макс {w['lane'][1]:.1f}; в {ON_ROAD_M} м "
+                       f"{w['lane'][2] * 100:.0f}%)" if "lane" in w else "")
                 hits = " ".join(f"{k} {v}" for k, v in w["hits"].items() if v)
                 back = f" · пятится {w['back'] * 100:.0f}%" if w["back"] else ""
                 print(f"      {w['t']:4.0f}…{w['t'] + 10:<4.0f} вёл: {who:32s} ход {w['v']:4.1f} м/с · педаль {w['pedal']:+.2f}"
                       f"{back} · место {w['place']}{off}{' · ' + hits if hits else ''}")
-            for key, name in (("off", "пути учителя"), ("lane", "оси полосы")):
-                offs = [w[key] for w in r["story"] if key in w]
-                if offs:
-                    print(f"   ⇒ в 1.5 м от {name}: {np.mean([o[2] for o in offs]) * 100:.0f}% тиков "
-                          f"(бар 54 живьём: ≥ 80% при 0 ударов за 60 с)")
         if r["error_tb"]:
             print("   первая ошибка прогона (где):\n" + "\n".join("      " + l for l in str(r["error_tb"]).strip().splitlines()[-8:]))
     if {"autopilot", "substrate"} <= by.keys():
