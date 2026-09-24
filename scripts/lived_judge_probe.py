@@ -653,7 +653,7 @@ def live(condition: str, rt=None) -> dict:
            "touch": touches(rec["kinds"], world_s), "story": story(rec, world_v, pose_log),
            "elementary": elementary(rec["kinds"], pose_log),
            "standing": standing(rec),
-           "hands": hands_acts(rec, world_s, rt)}
+           "hands": hands_acts(rec, world_s)}
     if pose_log is not None and os.path.exists(pose_log):
         import pickle
         with open(pose_log[:-4] + "_steps.pkl", "wb") as f:     # сырьё: переигровка судьи офлайн — секунды
@@ -715,14 +715,14 @@ def standing(rec: dict) -> dict:
     return {"n": int(m.sum()), "p90": float(np.percentile(p[m], 90) * V_DESIGN_MS) if m.any() else float("nan")}
 
 
-def hands_acts(rec: dict, world_s: float, rt) -> dict:
-    """РУКИ — ПРЯМО ⊕ АКТЫ (09-24): доля тиков, где колесо ровно в нуле (прямо), сколько раз оно из нуля ушло (актов) — в
-    минуту мира, и прожитая доля возврата колеса."""
+def hands_acts(rec: dict, world_s: float) -> dict:
+    """РУКИ — ПРЯМО ⊕ АКТЫ (09-24): руление — ступеньки колеса, которые держатся (Markkula и др. 2018): доля тиков, где колесо
+    держится (не движется), и сколько раз оно тронулось к новой ступеньке (актов) — в минуту мира."""
     st = [float(m[1]) for m in rec["motor_trace"]]
-    starts = sum(1 for a, b in zip(st, st[1:]) if a == 0.0 and b != 0.0)
-    return {"straight": (sum(1 for x in st if x == 0.0) / len(st)) if st else float("nan"),
-            "acts_per_min": 60.0 * starts / max(world_s, 1e-6),
-            "lead": None if rt._cerebellum is None else round(rt._cerebellum.act_lead(), 2)}
+    moving = [abs(b - a) > 1e-6 for a, b in zip(st, st[1:])]
+    starts = sum(1 for a, b in zip(moving, moving[1:]) if b and not a)
+    return {"held": (1.0 - sum(moving) / len(moving)) if moving else float("nan"),
+            "acts_per_min": 60.0 * starts / max(world_s, 1e-6)}
 
 
 def touches(kinds: list, world_s: float) -> dict:
@@ -1116,7 +1116,7 @@ def main():
         sd = r["standing"]
         print(f"   СТОЯ: ход тела p90 {sd['p90']:.2f} м/с на {sd['n']} шагах мира стоя" if sd["n"] else "   СТОЯ: шагов стоя нет")
         ha = r["hands"]
-        print(f"   РУКИ: прямо {ha['straight'] * 100:.0f}% тиков · актов {ha['acts_per_min']:.1f} в минуту · доля возврата {ha['lead']}")
+        print(f"   РУКИ: колесо держится {ha['held'] * 100:.0f}% тиков · актов {ha['acts_per_min']:.1f} в минуту")
         if r["condition"] == "substrate" and r["story"]:
             print("   рассказ прогона, окнами по 10 с мира:")
             for w in r["story"]:

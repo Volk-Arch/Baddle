@@ -126,7 +126,9 @@ class Sight:
         (зеркальный угол `π − α`). Клетка, не читанная с любой из сторон, молчит нулём. Прямая улица в среднем зеркальна,
         и нечётная часть её вида есть то, куда дорога уходит от оси тела (линейкой на незнакомой улице курс из
         поверхностей r +0.83…0.90 при любой сетчатке, из краёв — только тонкими клетками: +0.15 · +0.52 · +0.89 при фовее
-        0.3° · 1.0° · 2.5°, мерено 09-19): вход мышце рук, которая живёт связь вида с поворотом тела."""
+        0.3° · 1.0° · 2.5°, мерено 09-19): вход мышце рук, которая живёт связь вида с поворотом тела. НАПРАВЛЕНИЕМ — единичным
+        вектором, как всякий член ядра: связь читает, КУДА вид несимметричен, а не сколько в нём энергии (⊗ сырым вектором до
+        09-24: посул рос с энергией вида — у фургона вплотную сбоку −0.24 1/м)."""
         sf = self.surface
         if sf is None:
             return None
@@ -140,7 +142,9 @@ class Sight:
         amp = np.where(np.asarray(self.seen, dtype=bool)[:, :, None], np.abs(self.z), np.nan).astype(np.float32)
         o = amp.shape[2]
         odd = [0.5 * (sf - mirrored(sf)), 0.5 * (amp - mirrored(amp)[:, :, (o - np.arange(o)) % o])]
-        return np.nan_to_num(np.concatenate([a.ravel() for a in odd]), nan=0.0).astype(np.float32)
+        v = np.nan_to_num(np.concatenate([a.ravel() for a in odd]), nan=0.0).astype(np.float32)
+        n = float(np.linalg.norm(v))
+        return v / n if n > 0.0 else v
 
     @property
     def disparity(self) -> np.ndarray:

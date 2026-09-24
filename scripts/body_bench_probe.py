@@ -22,9 +22,10 @@
   ⓔ ⑦ проба ног: свежие ноги, впереди свободно → ответ газу прожит не позже 10 с; усиление 0.6…1.2 × K; тело прокатилось
      не дальше 15 м.
   ⓕ ② своя тяга: тело везёт учитель (`foreign`) 20 с — руль качается ±0.2, газ 0.3 → ответ рук и ног НЕ прожит, долгов нет.
-  ⓥ РУКИ — ПРЯМО ⊕ АКТЫ (09-24, `Wheel._act`): тело идёт 5 м/с, ошибка, которую держит хорошая езда стенда, — 0.02 рад;
-     10 с спроса-шума (дуга пути N(0, 0.004) 1/м каждый тик) → колесо прямо (ровно ноль) ≥ 80% тиков, актов ≤ 1 за 2 с; изгиб
-     0.02 1/м → акт не позже 1 с, держит дугу ±15% одним актом; изгиб кончился → прямо не позже 2 с.
+  ⓥ РУКИ — СТУПЕНЬКИ, КОТОРЫЕ ДЕРЖАТСЯ (09-24, `Wheel._act`, Markkula и др. 2018): тело идёт 5 м/с, ошибка, которую держит
+     хорошая езда стенда, — 0.02 рад; 10 с спроса-шума (дуга пути N(0, 0.004) 1/м каждый тик) → колесо прямо (ровно ноль) ≥ 80%
+     тиков, актов ≤ 1 за 2 с; изгиб 0.02 1/м → первый акт не позже 1 с, дуга за 4…8 с в ±15% изгиба; изгиб кончился → колесо в
+     осторожном шаге звена от прямой (|руль| ≤ 0.02) не позже трёх горизонтов рук.
   ⓗ ④ долг рук — акт у предела броска на ходу: боковой предел прожит (~1.8 м/с²), 5 м/с, путь просит 0.3 1/м → акт держит у
      предела, долг перерастает двойную меру ≤ 3 с, газ ног отпущен (≤ 0.05); тот же спрос на 2 м/с — акт в упоре колеса (бросок
      ниже предела): долга нет, газ не погашен (⊗ 09-24 живьём: долг в упоре у фургона — газ ноль, 98 с стоя); посильный изгиб
@@ -63,10 +64,11 @@
      линий центровка молчит (баланс просил бы влево); со старта в 1 м левее середины за 20 с — к своему месту (|y − 0.8| ≤
      0.4 м, без выезда за кромку); далеко за левой кромкой (3.8 м за ней) первая просьба рук — к дороге, вправо (баланс
      гнал бы влево).
-  ⓩ АКТЫ НА РУЛЕ-КВАДРАТЕ (09-24): кузов с рулём хоста — кривизна КВАДРАТ команды (κ = 0.32·руль·|руль|), ход 5 м/с, формы
-     руля тело не знает → изгиб 0.04 держится одним актом ±15%; десять актов «поворот ~17° — прямо» → промах приземления
-     последних трёх ≤ 20% цели (долю возврата колеса учит приземление); РАЗМАХ ПО ЦЕЛИ: свежие руки (лаг не прожит) на 1.5 м/с,
-     цель ~4° → за первые 0.5 с акта руль ≤ 0.3 (осторожно до прожитого лага), пик руля ≤ 0.5, приземление ±30% цели.
+  ⓩ АКТЫ НА РУЛЕ, ЧЬЕЙ ФОРМЫ ТЕЛО НЕ ЗНАЕТ (09-24): у кузова стенда малый руль почти не отвечает, большой — сверх меры
+     (кривизна растёт быстрее руля), ход 5 м/с; спрос пути — дальняя точка дороги: её кривизна ⊕ ошибка курса на охвате (2·ошибка/
+     охват, как `Gaze.way`) → изгиб 0.04 за 4…8 с в ±15%; десять «поворотов дороги ~17° — прямо» → курс тела через 4 с после
+     поворота в ±20% поворота дороги в последних трёх; свежие руки (ответ не прожит) на 1.5 м/с, поворот дороги ~4° → за первые
+     0.5 с после первого акта руль ≤ 0.3, пик руля ≤ 0.5, курс не уходит дальше 1.3 поворота дороги и за 15 с в ±30% его.
   ⓠ НЕПОДВИЖНОЕ СИДЕНЬЕ (`Stream._intake`, 62): прожитый продольный толчок 0.93 м/с²; тело встало на уклоне 0.9° (сила на
      отолитах 0.156 м/с² тик в тик та же) с чтением 0.8 м/с → через 1 с ход 0 (старый закон — 0.96, уклон нёсся); катящееся
      (сила дрожит тик от тика, в среднем +0.5 м/с²) → за 1 с ход +0.5 ±2%; одиночный тик тишины на 8 м/с стоит ≤ толчок·тик;
@@ -101,7 +103,7 @@ V_BODY = 8.0               # ход тела в изгибах стенда, м/
 LEAD_S = 0.3               # насколько команда соседа (дуга рук, педаль) опережает бросок, что тело почувствует
 K_FEET, V_FEET, ROLL = 3.0, 20.0, 0.15    # ноги стенда: разгон на единицу газа, м/с²; предел хода, м/с; качение, м/с²
 G_TRUE, TAU_CAR = 0.12, 0.15              # кузов стенда: кривизна на единицу руля, 1/м (мерено на записи); запаздывание колёс, с
-QUAD = 0.32                               # руль хоста: кривизна = QUAD·руль·|руль|, 1/м (мерено 09-23 на 1797 парах своих ног)
+QUAD = 0.32                               # руль стенда, которого тело не знает: кривизна = QUAD·руль·|руль|, 1/м
 RANGE = 0.26               # привычный диапазон глаза живого тела, рад (~15°)
 ASK_ORD = 0.02             # ошибка рук, которую держит хорошая езда стенда, рад (~1°) — порог акта (`ask_limit`)
 
@@ -225,6 +227,13 @@ class Car:
         self.x += self.v * math.cos(self.yaw) * DT
         self.y += self.v * math.sin(self.yaw) * DT
         return w
+
+
+def far_point(way, car, road, k_road, reach=8.0):
+    """Дальняя точка дороги стенда — спрос пути, как его говорит вид (`Gaze.way`): кривизна дороги ⊕ ошибка курса тела против
+    курса дороги на охвате `reach` (дуга, что за охват приводит курс к дороге: 2·ошибка/охват)."""
+    road["psi"] += k_road * car.v * DT
+    way["k"] = k_road + 2.0 * (road["psi"] - car.yaw) / reach
 
 
 def drive(rt, wheel, car, foreign=False, teacher_steer=0.0, teacher_gas=0.0, head=None, eye_v=None):
@@ -415,32 +424,32 @@ def main() -> int:
     cb5 = rt5._cerebellum
     car = Car(5.0)
     rng_v = np.random.default_rng(1)
-    n_v, still, acts, was = int(10.0 / DT), 0, 0, False
+    n_v, still, acts0 = int(10.0 / DT), 0, wheel5._acts
     for i in range(n_v):
         way5["k"] = float(rng_v.normal(0.0, 0.004))
         drive(rt5, wheel5, car)
         still += wheel5._motor_steer == 0.0
-        now = wheel5._act_state is not None
-        acts += now and not was
-        was = now
+    acts = wheel5._acts - acts0
     check("шум спроса: колесо прямо ≥ 80% тиков, актов ≤ 1 за 2 с", still >= 0.8 * n_v and acts <= n_v * DT / 2.0,
           f"прямо {still / n_v:.0%} · актов {acts} за {n_v * DT:.0f} с")
-    way5["k"], started, turns = 0.02, None, []
+    way5["k"], started, turns, acts0 = 0.02, None, [], wheel5._acts
     for i in range(int(8.0 / DT)):
         drive(rt5, wheel5, car)
-        if started is None and wheel5._act_state is not None:
+        if started is None and wheel5._acts > acts0:
             started = (i + 1) * DT
         if i * DT >= 4.0:
             turns.append(car.turn)
-    check("изгиб 0.02: акт не позже 1 с, держит дугу ±15% одним актом",
+    check("изгиб 0.02: первый акт не позже 1 с, дуга за 4…8 с в ±15%",
           started is not None and started <= 1.0 and abs(float(np.mean(turns)) / 0.02 - 1.0) <= 0.15,
           f"акт с {started} с · дуга {float(np.mean(turns)):.4f} · руль {car.wheel:+.3f}")
     way5["k"], straight = 0.0, None
-    for i in range(int(4.0 / DT)):
+    loops = 3.0 * math.e * math.e * max(float(cb5.hands.lag), DT)
+    for i in range(int((loops + 2.0) / DT)):
         drive(rt5, wheel5, car)
-        if straight is None and wheel5._act_state is None and wheel5._motor_steer == 0.0:
+        if straight is None and abs(wheel5._motor_steer) <= 0.02:
             straight = (i + 1) * DT
-    check("изгиб кончился — прямо не позже 2 с", straight is not None and straight <= 2.0, f"за {straight} с")
+    check("изгиб кончился — колесо у прямой (|руль| ≤ 0.02) не позже трёх горизонтов рук", straight is not None and straight <= loops,
+          f"за {straight} с при {loops:.1f} с (лаг рук {cb5.hands.lag:.2f} с, руль {wheel5._motor_steer:+.3f})")
 
     print("ⓗ ④ долг рук — у предела броска на ходу: растёт и отпускает газ; в упоре колеса и на посильном изгибе — долга нет")
     for i in range(600):
@@ -802,61 +811,57 @@ def main() -> int:
     check("далеко за кромкой первая просьба — к дороге (вправо)", first_f is not None and first_f > 0.0,
           f"дуга {first_f} · линии слева {lf[0]:.3f} · справа {lf[1]:.3f}")
 
-    print("ⓩ акты на руле-квадрате: изгиб держится без формы руля, приземление учит долю возврата")
+    print("ⓩ акты на руле, чьей формы тело не знает: спрос пути — дальняя точка дороги")
     rtu, wheelu, wayu = house(v=5.0)
     caru = Car(5.0, quad=True)
-    wayu["k"], turns_u = 0.04, []
+    roadu, turns_u = {"psi": 0.0}, []
     for i in range(int(8.0 / DT)):
+        far_point(wayu, caru, roadu, 0.04)
         drive(rtu, wheelu, caru)
         if i * DT >= 4.0:
             turns_u.append(caru.turn)
-    check("изгиб 0.04 держится одним актом ±15%", abs(float(np.mean(turns_u)) / 0.04 - 1.0) <= 0.15,
+    check("изгиб 0.04 за 4…8 с в ±15%", abs(float(np.mean(turns_u)) / 0.04 - 1.0) <= 0.15,
           f"дуга {float(np.mean(turns_u)):.4f} · руль {caru.wheel:+.3f}")
     miss = []
     for ep in range(10):
-        wayu["k"] = 0.0
         for i in range(int(3.0 / DT)):
+            far_point(wayu, caru, roadu, 0.0)
             drive(rtu, wheelu, caru)
-        yaw0, goal, t_end = caru.yaw, None, None
-        wayu["k"] = 0.06
+        yaw0, road0 = caru.yaw, roadu["psi"]
         for i in range(int(1.0 / DT)):
+            far_point(wayu, caru, roadu, 0.06)
             drive(rtu, wheelu, caru)
-            if wheelu._act_state is not None:
-                goal = wheelu._act_state["goal"]
-        wayu["k"] = 0.0
         for i in range(int(4.0 / DT)):
+            far_point(wayu, caru, roadu, 0.0)
             drive(rtu, wheelu, caru)
-            if wheelu._act_state is not None:
-                goal = wheelu._act_state["goal"]
-            elif goal is not None and t_end is None:
-                t_end = i
-            if t_end is not None and (i - t_end) * DT >= max(float(rtu._cerebellum.hands.lag), DT):
-                break
-        if goal:
-            miss.append(abs((caru.yaw - yaw0) - goal) / abs(goal))
-    check("промах приземления последних трёх актов ≤ 20% цели", len(miss) >= 3 and float(np.mean(miss[-3:])) <= 0.2,
-          f"промахи {[round(m, 2) for m in miss]} · доля возврата {rtu._cerebellum.act_lead():.2f}")
+        miss.append(abs((caru.yaw - yaw0) - (roadu["psi"] - road0)) / abs(roadu["psi"] - road0))
+    check("курс через 4 с после поворота дороги ~17° в ±20% его — в последних трёх", float(np.mean(miss[-3:])) <= 0.2,
+          f"промахи {[round(m, 2) for m in miss]} · лаг рук {rtu._cerebellum.hands.lag:.2f} с")
     rts, wheels, ways = house(v=1.5)
     cars = Car(1.5, quad=True)
-    ways["k"] = 0.0
+    roads = {"psi": 0.0}
     for i in range(int(1.0 / DT)):
+        far_point(ways, cars, roads, 0.0)
         drive(rts, wheels, cars)
-    yaw_s, goal_s, t_s, early, peak_s = cars.yaw, None, None, 0.0, 0.0
-    ways["k"] = 0.07 / (1.5 * 1.0)                                  # ~4° спроса за секунду хода
-    for i in range(int(6.0 / DT)):
-        if i * DT >= 1.0:
-            ways["k"] = 0.0
+    yaw_s, road_s, t_s, early, peak_s, over_s = cars.yaw, roads["psi"], None, 0.0, 0.0, 0.0
+    acts0 = wheels._acts
+    for i in range(int(15.0 / DT)):
+        far_point(ways, cars, roads, 0.07 / 1.5 if i * DT < 1.0 else 0.0)   # ~4° поворота дороги за секунду хода
         drive(rts, wheels, cars)
-        if wheels._act_state is not None:
-            goal_s = wheels._act_state["goal"]
-            t_s = i * DT if t_s is None else t_s
-            if i * DT - t_s <= 0.5:
-                early = max(early, abs(cars.wheel))
+        if t_s is None and wheels._acts > acts0:
+            t_s = i * DT
+        if t_s is not None and i * DT - t_s <= 0.5:
+            early = max(early, abs(cars.wheel))
         peak_s = max(peak_s, abs(cars.wheel))
-    land_s = abs((cars.yaw - yaw_s) - goal_s) / abs(goal_s) if goal_s else None
-    check("малая цель на 1.5 м/с: руль за 0.5 с ≤ 0.3, пик ≤ 0.5, приземление ±30%",
-          goal_s is not None and early <= 0.3 and peak_s <= 0.5 and land_s is not None and land_s <= 0.3,
-          f"цель {goal_s} рад · руль за 0.5 с {early:.2f} · пик {peak_s:.2f} · промах {land_s}")
+        turn_road = roads["psi"] - road_s
+        if turn_road:
+            over_s = max(over_s, (cars.yaw - yaw_s) / turn_road)
+    turn_road = roads["psi"] - road_s
+    land_s = abs((cars.yaw - yaw_s) - turn_road) / abs(turn_road)
+    check("свежие руки, поворот дороги ~4° на 1.5 м/с: руль за 0.5 с ≤ 0.3, пик ≤ 0.5, курс ≤ 1.3 поворота, за 15 с в ±30%",
+          t_s is not None and early <= 0.3 and peak_s <= 0.5 and over_s <= 1.3 and land_s <= 0.3,
+          f"поворот дороги {turn_road:.3f} рад · первый акт {t_s} с · руль за 0.5 с {early:.2f} · пик {peak_s:.2f} · курс до "
+          f"{over_s:.2f} поворота · промах {land_s:.2f}")
 
     ok = all(OK)
     print(f"\nВЕРДИКТ: {'PASS' if ok else 'FAIL'} ({sum(OK)}/{len(OK)})")
