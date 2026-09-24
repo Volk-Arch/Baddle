@@ -649,6 +649,8 @@ def live(condition: str, rt=None) -> dict:
            "lat_limit": (None if rt._cerebellum is None or rt._cerebellum.lateral_limit() is None else round(rt._cerebellum.lateral_limit(), 2)),
            "turn_gain": (None if rt._cerebellum is None or rt._cerebellum.hands.gain() is None else round(rt._cerebellum.hands.gain(), 4)),
            "turn_lag": (None if rt._cerebellum is None else round(rt._cerebellum.hands.lag, 2)),
+           "turn_power": (None if rt._cerebellum is None or rt._cerebellum.hands.gain() is None
+                          else round(rt._cerebellum.hands.power, 2)),
            "motor_trace": rec["motor_trace"],
            "touch": touches(rec["kinds"], world_s), "story": story(rec, world_v, pose_log),
            "elementary": elementary(rec["kinds"], pose_log),
@@ -1088,7 +1090,8 @@ def main():
     by = {r["condition"]: r for r in rows}
     for r in rows:                                   # ⊙ руль: почему не было цели (6) · где упало узнавание
         print(f"   {r['condition']}: цель руля по тикам — " + " · ".join(f"{k} {v}" for k, v in sorted(r['why'].items(), key=lambda kv: -kv[1]))
-              + f" · мозжечок: боковой предел {r['lat_limit']} м/с² · усиление руля {r['turn_gain']} на лаге {r['turn_lag']} с")
+              + f" · мозжечок: боковой предел {r['lat_limit']} м/с² · усиление руля {r['turn_gain']} на лаге {r['turn_lag']} с"
+                f" · степень ответа руля {r['turn_power']}")
         import pickle, tempfile
         _mp = os.path.join(tempfile.gettempdir(), f"baddle_lived_motor_{r['condition']}_{os.getpid()}.pkl")
         with open(_mp, "wb") as _f:

@@ -49,6 +49,19 @@
   ⓟ за машиной, стоящей в полосе (09-23 живьём): ноги с прожитым порогом газа хотят 0.2 полного толчка → педаль за порогом
      (порог + 0.2·(1 − порог) ±0.02), не под ним; руки не прожиты, тело идёт своими ногами 2 м/с (ниже своего хода 8) → руки
      пробуют себя; машина посреди полосы тянет обе руки поровну, правый бок ближе левого → руль берёт ЛЕВАЯ рука.
+  ⓡ НОРМЫ — МИРА (09-24): тело, чьи руки прожиты, само идёт дугой 0.06 1/м на 8 м/с (бросок ~3.8 м/с²) 8 с — боковой предел
+     не сдвинулся ни на йоту; та же дуга 8 с, когда тело везёт мир (`foreign`), — сдвинулся.
+  ⓢ ПОСУЛ УЧИТСЯ ОШИБКОЙ (09-24, `Vision._expect_bend` на заглушке глаза): кольцо «прямая 40 м ⊕ изгиб 60 м с κ 0.02», вид —
+     доля изгиба на горизонте рук впереди, центровка — PD по сносу и курсу от дороги; 12 кругов → посул на виде изгиба 0.02
+     ±30%, на виде прямой |посул| ≤ 0.004; средняя |поправка| центровки в изгибе последнего круга ≤ 30% первого; круг, где
+     руки заняты ситуацией, и круг под учителем посула не правят (веса те же).
+  ⓣ ЦЕНТРОВКА С УСТАВКОЙ (09-24): дорога ±3 м, тело живёт в 0.8 м правее середины (линии прожиты там); на своей близости
+     линий центровка молчит (баланс просил бы влево); со старта в 1 м левее середины за 20 с — к своему месту (|y − 0.8| ≤
+     0.4 м, без выезда за кромку); далеко за левой кромкой (3.8 м за ней) первая просьба рук — к дороге, вправо (баланс
+     гнал бы влево).
+  ⓤ ФОРМА ОТВЕТА РУК (58, 09-24): кузов с рулём хоста — кривизна КВАДРАТ команды (κ = 0.32·руль·|руль|), ход 5 м/с; руки
+     пробуют себя, затем идут дугами 0.02 · 0.06 · 0.12 · 0 по 6 с → прожитая степень 2 ± 0.3, ответ на полный руль·ход в
+     ±25% от истины (0.32/ход); затем дуга 0.04: достигнута ±10% не позже 3 с, перелёт ≤ 25%.
   ⓠ НЕПОДВИЖНОЕ СИДЕНЬЕ (`Stream._intake`, 62): прожитый продольный толчок 0.93 м/с²; тело встало на уклоне 0.9° (сила на
      отолитах 0.156 м/с² тик в тик та же) с чтением 0.8 м/с → через 1 с ход 0 (старый закон — 0.96, уклон нёсся); катящееся
      (сила дрожит тик от тика, в среднем +0.5 м/с²) → за 1 с ход +0.5 ±2%; одиночный тик тишины на 8 м/с стоит ≤ толчок·тик.
@@ -74,6 +87,7 @@ import numpy as np  # noqa: E402
 from process.carla_host import NECK_LOAD, NECK_MAX_RAD, NECK_RATE_RAD_S, Head  # noqa: E402
 from process import vectors  # noqa: E402
 from process.cerebellum import Cerebellum  # noqa: E402
+from process.muscle import Muscle  # noqa: E402
 from process.wheel import POSTURE, Wheel  # noqa: E402
 
 DT = 0.05                  # тик мира живого судьи, с
@@ -81,6 +95,7 @@ V_BODY = 8.0               # ход тела в изгибах стенда, м/
 LEAD_S = 0.3               # насколько команда соседа (дуга рук, педаль) опережает бросок, что тело почувствует
 K_FEET, V_FEET, ROLL = 3.0, 20.0, 0.15    # ноги стенда: разгон на единицу газа, м/с²; предел хода, м/с; качение, м/с²
 G_TRUE, TAU_CAR = 0.12, 0.15              # кузов стенда: кривизна на единицу руля, 1/м (мерено на записи); запаздывание колёс, с
+QUAD = 0.32                               # руль хоста: кривизна = QUAD·руль·|руль|, 1/м (мерено 09-23 на 1797 парах своих ног)
 RANGE = 0.26               # привычный диапазон глаза живого тела, рад (~15°)
 
 OK = []
@@ -186,14 +201,17 @@ def hump(t0, t, top, ramp, hold):
 
 
 class Car:
-    """Кузов стенда: колесо в упоре ±1, кривизна колёс идёт за ним с запаздыванием, ход держит мир стенда."""
+    """Кузов стенда: колесо в упоре ±1, кривизна колёс идёт за ним с запаздыванием, ход держит мир стенда; `quad` — руль
+    хоста: кривизна — квадрат команды."""
 
-    def __init__(self, v: float):
+    def __init__(self, v: float, quad: bool = False):
         self.v, self.wheel, self.turn, self.yaw, self.x, self.y = float(v), 0.0, 0.0, 0.0, 0.0, 0.0
+        self.quad = bool(quad)
 
     def step(self, cmd: float) -> float:
         self.wheel = float(np.clip(cmd, -1.0, 1.0))
-        self.turn += (G_TRUE * self.wheel - self.turn) * (1.0 - math.exp(-DT / TAU_CAR))
+        aim = QUAD * self.wheel * abs(self.wheel) if self.quad else G_TRUE * self.wheel
+        self.turn += (aim - self.turn) * (1.0 - math.exp(-DT / TAU_CAR))
         w = self.turn * self.v
         self.yaw += w * DT
         self.x += self.v * math.cos(self.yaw) * DT
@@ -566,10 +584,12 @@ def main() -> int:
     print("ⓝ центровка между линиями дороги: более близкие линии толкают руку другой стороны")
     rtn, wheeln, wayn = house(v=V_BODY, cb=cb5)
     cbn = rtn._cerebellum
+    mid = road_lines(Car(V_BODY), 3.5)                                   # линии посреди дороги — там тело везёт мир
     for i in range(600):
         cbn.tick(DT)
         cbn.feel_load(0.1 if i % 10 < 7 else 2.2, 0.0, False)          # боковой предел прожит (~2 м/с²)
         cbn.feel_pace(V_BODY, 0.3, False)
+        cbn.feel_lines(mid[0], mid[1], False)                           # уставка центровки
     carn = Car(V_BODY)
     carn.y = 1.2
     half, touched, first = 3.5, False, None
@@ -646,6 +666,146 @@ def main() -> int:
           f"ход {rolled:.3f} м/с")
     once = seat(8.0, [(0.2, 0.01)], prev=(0.2, 0.01))
     check("одиночный тик тишины на 8 м/с стоит ≤ толчок·тик", 0.0 < 8.0 - once <= 0.93 * DT + 1e-9, f"ход {once:.4f} м/с")
+
+    print("ⓡ нормы — мира: своя езда их не двигает, езда, которой везёт мир, — двигает")
+    rtw, wheelw, wayw = house(v=V_BODY, cb=Cerebellum.from_dict(cb5.to_dict()))
+    cbw = rtw._cerebellum
+    carw = Car(V_BODY)
+    lim0 = cbw.lateral_limit()
+    wayw["k"], peak = 0.06, 0.0
+    for i in range(int(8.0 / DT)):
+        drive(rtw, wheelw, carw)
+        peak = max(peak, abs(carw.turn) * carw.v * carw.v)
+    lim1 = cbw.lateral_limit()
+    wayw["k"] = 0.0
+    for i in range(int(8.0 / DT)):
+        drive(rtw, wheelw, carw, foreign=True, teacher_steer=0.5)
+    lim2 = cbw.lateral_limit()
+    check("своя дуга нормы не двигает", lim1 == lim0, f"боковой предел {lim0} → {lim1} (свой бросок до {peak:.2f} м/с²)")
+    check("та же дуга, которой везёт мир, — двигает", lim2 is not None and lim2 != lim1, f"{lim1} → {lim2}")
+
+    print("ⓢ посул рук учится ошибкой: поправкой центровки там, где путь вела дорога")
+    from process.vision import Vision
+    cbv = Cerebellum()
+    for _ in range(40):
+        cbv.feel_loom(0.1, False)
+        cbv.feel_pace(V_BODY, 0.3, False)
+    whv = SimpleNamespace(_dt=DT, _center=None, kappa_src=0.0, _situational=False)
+    eyev = SimpleNamespace(rt=SimpleNamespace(_cerebellum=cbv, _crashed_now=False, wheel=whv,
+                                              _video_stream=SimpleNamespace(_depth_law={"foreign": False})),
+                           world={}, look_fine=lambda ctx: SimpleNamespace(apart=ctx), _path=0.0, _way=[], _fb=0.0,
+                           _road=0.0, _sit=0.0, _aside=None)
+    lap, straight, kr, ky, kpsi, ds = 100.0, 40.0, 0.02, 0.01, 0.2, V_BODY * DT
+    hor_v = V_BODY * cbv.hands_horizon(DT)
+
+    def bend_share(s):
+        u = np.linspace(s, s + hor_v, 12) % lap
+        return float((u >= straight).mean())
+
+    st = {"s": 0.0, "y": 0.0, "psi": 0.0}
+
+    def lap_run(situational=False, foreign=False, kick=0.0):
+        whv._situational = bool(situational)
+        eyev.rt._video_stream._depth_law = {"foreign": bool(foreign)}
+        fbs = []
+        for _ in range(int(lap / ds)):
+            ctx = np.array([1.0, bend_share(st["s"])])
+            Vision._expect_bend(eyev, ctx, SimpleNamespace(v=V_BODY, moved=ds))
+            said = eyev.world["bend"]
+            fb = -(ky * st["y"] + kpsi * st["psi"]) + kick
+            whv._center, whv.kappa_src = fb, (0.0 if said is None else float(said)) + fb
+            road = kr if (st["s"] % lap) >= straight else 0.0
+            st["psi"] += ((0.0 if said is None else float(said)) + fb - road) * ds
+            st["y"] += st["psi"] * ds
+            st["s"] += ds
+            if road > 0.0:
+                fbs.append(abs(fb))
+        return float(np.mean(fbs))
+
+    first = lap_run()
+    for _ in range(10):
+        lap_run()
+    last = lap_run()
+    on_bend, on_straight = cbv.hands.promise.expect([1.0, 1.0]), cbv.hands.promise.expect([1.0, 0.0])
+    check("посул на виде изгиба 0.02 ±30%", on_bend is not None and abs(on_bend / kr - 1.0) <= 0.3, f"{on_bend}")
+    check("посул на виде прямой |·| ≤ 0.004", on_straight is not None and abs(on_straight) <= 0.004, f"{on_straight}")
+    check("поправка центровки в изгибе ≤ 30% первого круга", last <= 0.3 * first, f"{first:.4f} → {last:.4f}")
+    w0 = np.array(cbv.hands.promise.w)
+    lap_run(situational=True, kick=0.03)
+    w1 = np.array(cbv.hands.promise.w)
+    lap_run(foreign=True, kick=0.03)
+    w2 = np.array(cbv.hands.promise.w)
+    check("круг ситуации и круг под учителем посула не правят", np.array_equal(w0, w1) and np.array_equal(w1, w2),
+          f"веса {w0} → {w1} → {w2}")
+
+    print("ⓣ центровка с уставкой: у своей близости линий — ноль; внутри дороги — к своему месту; далеко за кромкой — к дороге")
+    cbt = Cerebellum()                                                  # свежие нормы мира; руки — прожитые в ⓖ
+    cbt.hands = Muscle.from_dict(cb5.hands.to_dict())
+    rtt, wheelt, wayt = house(v=V_BODY, cb=cbt)
+    half_t, y_l = 3.0, 0.8
+    lived_car = Car(V_BODY)
+    lived_car.y = y_l
+    lc = road_lines(lived_car, half_t)
+    for i in range(600):
+        cbt.tick(DT)
+        cbt.feel_load(0.1 if i % 10 < 7 else 2.2, 0.0, False)
+        cbt.feel_pace(V_BODY, 0.3, False)
+        cbt.feel_lines(lc[0], lc[1], False)
+    rtt.vision.world["lines"] = lc
+    rtt._video_stream._depth_law = {"eye_h": 1.5, "nose": 1.0}
+    wheelt._senses(0.0, 0.0)
+    old = (lc[0] - lc[1]) / (lc[0] + lc[1])
+    check("на своей близости линий центровка молчит (баланс просил бы влево)",
+          wheelt._center is not None and abs(wheelt._center) <= 1e-9 and old < 0.0, f"поправка {wheelt._center} · баланс {old:+.2f}")
+    cart = Car(V_BODY)
+    cart.y = -1.0
+    touched_t = False
+    for k in range(int(20.0 / DT)):
+        rtt.vision.world["lines"] = road_lines(cart, half_t)
+        drive(rtt, wheelt, cart)
+        touched_t = touched_t or abs(cart.y) > half_t - 0.9
+    check("внутри дороги — к своему месту за 20 с без выезда", abs(cart.y - y_l) <= 0.4 and not touched_t,
+          f"y {cart.y:+.2f} м (своё {y_l}) · курс {math.degrees(cart.yaw):+.2f}°")
+    rtf, wheelf, wayf = house(v=V_BODY, cb=Cerebellum.from_dict(cbt.to_dict()))
+    carf = Car(V_BODY)
+    carf.y = -half_t - 3.8
+    first_f = None
+    for k in range(int(2.0 / DT)):
+        rtf.vision.world["lines"] = road_lines(carf, half_t)
+        drive(rtf, wheelf, carf)
+        if first_f is None and abs(wheelf._arc) > 0.0:
+            first_f = wheelf._arc
+    lf = road_lines(SimpleNamespace(x=0.0, y=-half_t - 3.8, yaw=0.0), half_t)
+    check("далеко за кромкой первая просьба — к дороге (вправо)", first_f is not None and first_f > 0.0,
+          f"дуга {first_f} · линии слева {lf[0]:.3f} · справа {lf[1]:.3f}")
+
+    print("ⓤ форма ответа рук на руле-квадрате: степень прожита, рефлекторная дуга не перекручивает")
+    rtu, wheelu, wayu = house(v=5.0)
+    cbu = rtu._cerebellum
+    caru = Car(5.0, quad=True)
+    tu, lived_u = 0.0, None
+    while tu < 30.0 and lived_u is None:
+        drive(rtu, wheelu, caru)
+        tu += DT
+        if cbu.hands.gain() is not None:
+            lived_u = tu
+    for k in (0.02, 0.06, 0.12, 0.0):
+        wayu["k"] = k
+        for i in range(int(6.0 / DT)):
+            drive(rtu, wheelu, caru)
+    p_u, g_u = cbu.hands.power, cbu.hands.gain()
+    check("степень ответа рук 2 ± 0.3", abs(p_u - 2.0) <= 0.3, f"{p_u:.3f} (ответ прожит за {lived_u} с)")
+    check("ответ на полный руль·ход в ±25% от истины (0.32/ход)", g_u is not None and abs(g_u / (QUAD / 5.0) - 1.0) <= 0.25,
+          f"{g_u} при {QUAD / 5.0:.3f}")
+    wayu["k"] = 0.04
+    reached, top = None, 0.0
+    for i in range(int(6.0 / DT)):
+        drive(rtu, wheelu, caru)
+        if reached is None and abs(caru.turn / 0.04 - 1.0) <= 0.1:
+            reached = (i + 1) * DT
+        top = max(top, caru.turn)
+    check("дуга 0.04 достигнута ±10% ≤ 3 с, перелёт ≤ 25%", reached is not None and reached <= 3.0 and top <= 1.25 * 0.04,
+          f"за {reached} с · вершина {top:.4f}")
 
     ok = all(OK)
     print(f"\nВЕРДИКТ: {'PASS' if ok else 'FAIL'} ({sum(OK)}/{len(OK)})")

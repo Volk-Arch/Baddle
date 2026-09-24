@@ -2,8 +2,8 @@
 геометрию в законе источника, мышцу и кого она разгружает).
 
 У мысли — поле и операции над ним; у тела — звенья, и над КАЖДЫМ одни и те же семь операций (09-23):
-  ① тянуть к нужному чувству — `pull`: тяга = нужное чувство / прожитое усиление;
-  ② прожить ответ тела — `feel`: усиление и лаг из своих пар «тяга → прочувствованное»;
+  ① тянуть к нужному чувству — `pull`: тяга — обратная ФОРМА прожитого ответа;
+  ② прожить ответ тела — `feel`: форма (усиление ⊕ степень у звена двух сторон), лаг — из своих пар «тяга → прочувствованное»;
   ③ ждать своё чувство — `promise`: связь «вид → что звено потом почувствует»;
   ④ долг несбывшегося — `owe`: тянул, а тело не ответило, — копится и отпускает акт у потребителя (упор хода — тоже он);
   ⑤ разгружать звено до себя — где звену стоять, говорит предыдущее в цепи (у зовущего, `Wheel`);
@@ -76,6 +76,14 @@ class Assoc:
             self.w += float(share) * (float(felt) - said) * x / n2
             self.n += 1
 
+    def said(self, ctx) -> float:
+        """Что связь обещает по контексту сейчас — сырой вес, без размера: урок ОШИБКОЙ (`Vision._expect_bend`) правит
+        обещанное на поправку, которую пришлось сделать обратной связи. Связь не училась — не обещает ничего."""
+        x = np.asarray(ctx, dtype=np.float64)
+        if self.w is None or self.w.size != x.size:
+            return 0.0
+        return float(self.w @ x)
+
     def expect(self, ctx) -> "float | None":
         """Что тело почувствует по этому контексту; None, пока связь не прожита."""
         if self.w is None or self.n < MIN_LIVED or not self.said_felt > 0.0:
@@ -100,8 +108,8 @@ class Assoc:
 
 
 class Muscle:
-    __slots__ = ("sides", "_cmd", "_at", "_w", "_wa", "_o", "_oo", "_c", "_cc", "_co", "lag", "_gain", "bias", "promise",
-                 "brace", "debt", "side", "_asked", "load", "_trial_t0")
+    __slots__ = ("sides", "_cmd", "_at", "_w", "_wa", "_o", "_oo", "_c", "_cc", "_co", "_lw", "_lx", "_lxx", "_ly", "_lyy",
+                 "_lxy", "lag", "_gain", "bias", "power", "promise", "brace", "debt", "side", "_asked", "load", "_trial_t0")
 
     def __init__(self, sides: int) -> None:
         # ГЕОМЕТРИЯ ЗВЕНА — сколько сторон у его хода: 2 — сустав или руль (тяга в обе стороны, ответ нечётен вокруг нуля),
@@ -113,9 +121,14 @@ class Muscle:
         self._w = self._o = self._oo = 0.0
         self._wa = 0.0                               # вес пар, где звено ТЯНУЛО (не меньше половины толчка пробы): ответ — тягой
         self._c, self._cc, self._co = np.zeros(LAGS.size), np.zeros(LAGS.size), np.zeros(LAGS.size)
+        # ФОРМА ответа звена двух сторон: по лагам — вес пар, где звено тянуло и тело ответило в ту же сторону, и суммы
+        #   log|тяги|, log|чувства|, их квадратов и произведения (`_read`)
+        self._lw, self._lx, self._lxx = np.zeros(LAGS.size), np.zeros(LAGS.size), np.zeros(LAGS.size)
+        self._ly, self._lyy, self._lxy = np.zeros(LAGS.size), np.zeros(LAGS.size), np.zeros(LAGS.size)
         self.lag = 0.0                               # τ: через сколько секунд тело отвечает тяге (прожито, не объявлено)
-        self._gain = None                            # g: чувство = g·тяга + b на лаге τ; None, пока не прожито
+        self._gain = None                            # g: ответ на полную тягу (|тяга| = 1) на лаге τ; None, пока не прожито
         self.bias = 0.0                              # b: что тело чувствует при нулевой тяге на прожитой прямой (у педали — порог)
+        self.power = 1.0                             # p: степень ответа звена двух сторон — чувство = g·знак·|тяга|^p (прожита)
         self.promise = Assoc()                       # ③ что ВИД сулит звену почувствовать (руки — поворот, ноги — дугу впереди)
         self.brace = Assoc()                         # ⑥ какую нагрузку мир добавит звену (звенья позы — бросок кузова)
         self.debt = 0.0                              # ДОЛГ АКТА: что тяга должна была дать телу и не дала, в единице ∫чувства (`owe`)
@@ -125,8 +138,8 @@ class Muscle:
         self._trial_t0 = None                        # часы тела, с которых идёт проба (`trial`); None — звено не пробует
 
     def feel(self, pull: float, felt: float, t: float, pain: bool, own: bool = True) -> None:
-        """Прожитая пара: `pull` — СВОЯ тяга в той единице, в которой ответ линеен (у рук — руль·скорость), `felt` — что
-        тело почувствовало (у рук — поворот каналов), `t` — часы тела. Берётся всякая безударная пара своей тяги: связь
+        """Прожитая пара: `pull` — СВОЯ тяга (у рук — руль·скорость: толчок пробы — один и тот же поворот тела на любом
+        ходу), `felt` — что тело почувствовало (у рук — поворот каналов), `t` — часы тела. Берётся всякая безударная пара своей тяги: связь
         нелинейна (малая тяга почти не отвечает), и усиление, выученное без больших тяг, занижено (⊗ гейт согласия поля и
         каналов — `planning/rejected.md`). Читается на каждой паре: ни истории пар, ни расписания подгонки. Тем же
         чтением — ⑥ НАГРУЗКА: чувство минус то, что тяга лаг назад дала бы по прожитому ответу, — что мир добавил звену
@@ -154,9 +167,20 @@ class Muscle:
             self._c = a * self._c + c
             self._cc = a * self._cc + c * c
             self._co = a * self._co + c * obs
+            if self.sides == 2:
+                # ФОРМА — из пар, где звено ТЯНУЛО (не меньше половины толчка пробы) и тело ответило в ту же сторону
+                ok = (np.abs(c) >= 0.5 * HALF) & (c * obs > 0.0)
+                lx = np.log(np.where(ok, np.abs(c), 1.0))
+                ly = math.log(abs(obs)) if obs != 0.0 else 0.0
+                self._lw = a * self._lw + ok
+                self._lx = a * self._lx + ok * lx
+                self._lxx = a * self._lxx + ok * lx * lx
+                self._ly = a * self._ly + ok * ly
+                self._lyy = a * self._lyy + ok * ly * ly
+                self._lxy = a * self._lxy + ok * lx * ly
             self._read()
         if self._gain is not None:
-            self.load = obs - (self._gain * float(np.interp(t - self.lag, h[:, 0], h[:, 1])) + self.bias)
+            self.load = obs - self.answer(float(np.interp(t - self.lag, h[:, 0], h[:, 1])))
 
     def _read(self) -> None:
         """Лаг, усиление и порог из бегущих сумм — корреляция тяги с чувством на каждом лаге. Прожито — когда звено ТЯНУЛО не
@@ -192,9 +216,38 @@ class Muscle:
         self.lag = float(tau)
         self._gain = (float(np.interp(tau, LAGS, self._co)) / w - c_m * o_m) / var
         self.bias = o_m - self._gain * c_m
+        self.power = 1.0
+        if self.sides == 2:
+            # ФОРМА ОТВЕТА (58, 09-24): у звена двух сторон ответ — СТЕПЕНЬ тяги на том же лаге, прожитая парами тяги
+            #   разной силы: log|чувство| = log g + p·log|тяга|. Хост поворачивает путь КВАДРАТОМ руля (κ = 0.32·руль·|руль|),
+            #   и прямая жила там, где руки успели пожить: усиление от ноги к ноге 0.001…0.10, рефлекторная дуга на большом
+            #   руле перекручивала ×3…17 и раскачивала тело. Степень берётся, только когда пары ОТЛИЧАЮТ её от прямой —
+            #   сверх двух разбросов своей оценки (та же мера «из ряда вон», что у прожитых статистик): пары одной силы
+            #   (одни толчки пробы) степени не говорят, а разброс от массы звена — не форма (09-24, стенд: шея из 38 пар
+            #   силы 0.3…0.5 «прожила» степень 0.58 — голова набирает ход, а не отвечает слабее)
+            lw = float(np.interp(tau, LAGS, self._lw))
+            if lw >= MIN_LIVED:
+                mx = float(np.interp(tau, LAGS, self._lx)) / lw
+                vx = float(np.interp(tau, LAGS, self._lxx)) / lw - mx * mx
+                if vx > 1e-6:
+                    my = float(np.interp(tau, LAGS, self._ly)) / lw
+                    vy = float(np.interp(tau, LAGS, self._lyy)) / lw - my * my
+                    p = (float(np.interp(tau, LAGS, self._lxy)) / lw - mx * my) / vx
+                    spread = math.sqrt(max(0.0, vy - p * p * vx) / (lw * vx))       # разброс оценки степени
+                    if p > 0.0 and abs(p - 1.0) > 2.0 * spread:
+                        self.power = p
+                        self._gain = math.exp(my - p * mx)
 
     def gain(self) -> "float | None":
         return self._gain
+
+    def answer(self, pull: float) -> float:
+        """Что тело почувствует на тягу `pull` по прожитому ответу: у звена двух сторон — степень тяги (нечётна вокруг
+        нуля: `g·знак·|тяга|^p`), у педали — прямая с порогом (`g·тяга + b`). Зовут, когда ответ прожит (`gain`)."""
+        x = float(pull)
+        if self.sides == 2:
+            return math.copysign(self._gain * abs(x) ** self.power, x) if x != 0.0 else 0.0
+        return self._gain * x + self.bias
 
     def owe(self, pull: float, felt: float, t: float, dt: float) -> float:
         """④ ДОЛГ АКТА — «тяну, а тело не отвечает» (Игорь 09-21: «упёрся — не газуй дальше, попробуй другое»; у рыбы
@@ -227,7 +280,7 @@ class Muscle:
                 self.debt, self.side = 0.0, 0.0      # акт молчит весь самый долгий лаг — кончился, и долг его с ним
                 return self.debt
             p = float(np.interp(t - self.lag, h[:, 0], h[:, 1]))
-            want = g * p + self.bias if p != 0.0 else 0.0
+            want = self.answer(p) if p != 0.0 else 0.0
             if want * p <= 0.0:
                 return self.debt                     # пауза акта (тяга ноль или ниже порога): тело ещё может отвечать — долг ждёт
             side = math.copysign(1.0, want)
@@ -241,8 +294,8 @@ class Muscle:
         self.debt = 0.0
 
     def pull(self, wanted: float) -> "float | None":
-        """① Тяга под нужное чувство: `(wanted − b) / g` — по прожитой прямой с её порогом (приращение чувства — разность двух
-        тяг: порог сокращается). Ответ не прожит — или прожит не в сторону тяги (не положительно: тянуть по нему значило бы
+        """① Тяга под нужное чувство — обратная ФОРМА прожитого ответа: у звена двух сторон `знак·(|wanted|/g)^(1/p)`, у
+        педали `(wanted − b) / g` (приращение чувства — разность двух тяг: порог сокращается). Ответ не прожит — или прожит не в сторону тяги (не положительно: тянуть по нему значило бы
         тянуть наоборот) — тянуть нечем: None, и звено пробует себя (`trial`) или держит, где стоит.
         ⊗ Геометрическая единица тела вместо прожитого (до 09-23: полный руль — радиус в высоту глаза, 0.67 1/м при
         прожитых 0.12 — руки поворачивали колесо впятеро медленнее нужного, пока пары не проживались на первом же изгибе).
@@ -251,7 +304,10 @@ class Muscle:
         g = self._gain
         if g is None or not g > 1e-6:
             return None
-        return (float(wanted) - self.bias) / g
+        w = float(wanted)
+        if self.sides == 2:
+            return math.copysign((abs(w) / g) ** (1.0 / self.power), w) if w != 0.0 else 0.0   # обратная степень
+        return (w - self.bias) / g
 
     def trial(self, t: float) -> float:
         """⑦ ПРОБА — толчок из покоя (Held & Hein 1963: калибрует только своё движение; Blumberg 2013: подёргивания —
@@ -279,7 +335,9 @@ class Muscle:
         return {"sides": self.sides, "cmd": [[float(a), float(b)] for a, b in self._cmd], "at": self._at,
                 "sums": {"w": self._w, "wa": self._wa, "o": self._o, "oo": self._oo,
                          "c": self._c.tolist(), "cc": self._cc.tolist(), "co": self._co.tolist()},
-                "lag": float(self.lag), "gain": self._gain, "bias": float(self.bias),
+                "form": {"w": self._lw.tolist(), "x": self._lx.tolist(), "xx": self._lxx.tolist(), "y": self._ly.tolist(),
+                         "yy": self._lyy.tolist(), "xy": self._lxy.tolist()},
+                "lag": float(self.lag), "gain": self._gain, "bias": float(self.bias), "power": float(self.power),
                 "promise": self.promise.to_dict(), "brace": self.brace.to_dict()}
 
     @classmethod
@@ -291,7 +349,9 @@ class Muscle:
         s = d["sums"]
         m._w, m._wa, m._o, m._oo = float(s["w"]), float(s["wa"]), float(s["o"]), float(s["oo"])
         m._c, m._cc, m._co = (np.asarray(s[k], dtype=float) for k in ("c", "cc", "co"))
+        f = d["form"]
+        m._lw, m._lx, m._lxx, m._ly, m._lyy, m._lxy = (np.asarray(f[k], dtype=float) for k in ("w", "x", "xx", "y", "yy", "xy"))
         m.lag, m._gain = float(d["lag"]), (None if d["gain"] is None else float(d["gain"]))
-        m.bias = float(d["bias"])
+        m.bias, m.power = float(d["bias"]), float(d["power"])
         m.promise, m.brace = Assoc.from_dict(d["promise"]), Assoc.from_dict(d["brace"])
         return m

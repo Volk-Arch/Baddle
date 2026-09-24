@@ -1,9 +1,11 @@
 """Мозжечок: ожидаемое чувство собственного акта против прожитого, на прожитых статистиках без констант.
 
-Чем тело отвечает на тягу каждой своей мышцы (усиление на своём лаге) — у самой мышцы (`process/muscle.Muscle`; руки —
-`hands`: поворот = g·руль·скорость на лаге τ, читатель берёт руль = κ/g; ноги — `feet`: толчок отолитов = g·газ; шея — `neck`,
-`tilt` и `nod`: поворот, наклон к плечу и кивок головы на туловище); боковой бросок и торможение — пределы педали.
-Пишет тонкий путь каждый тик; пока прожито меньше MIN_LIVED образцов, орган молчит (None), и читатель живёт без него.
+Чем тело отвечает на тягу каждой своей мышцы (форма ответа на своём лаге) — у самой мышцы (`process/muscle.Muscle`; руки —
+`hands`: поворот каналов = g·знак·|руль·ход|^p на лаге τ, читатель берёт руль обратной формой; ноги — `feet`: толчок отолитов =
+g·газ + порог; шея — `neck`, `tilt` и `nod`: поворот, наклон к плечу и кивок головы на туловище); боковой бросок и
+торможение — пределы педали. НОРМЫ — МИРА (09-24, Игорь: «учиться только ошибкой»): пределы, которыми тело живёт, проживаются,
+пока тело везёт мир (учитель, закон источника `foreign`), — своя езда их только читает (`Wheel.live_frame`); пока прожито
+меньше MIN_LIVED образцов, орган молчит (None), и читатель живёт без него.
 См. `docs/eye.md` §9.
 """
 from __future__ import annotations
@@ -15,8 +17,8 @@ WINDOW_S = 180.0        # секунд мира истории — три мин
 
 
 class Cerebellum:
-    __slots__ = ("_lat", "_lon", "_loom", "_flow", "_pull", "_pace", "_eye", "hands", "feet", "neck", "tilt", "nod",
-                 "_t")
+    __slots__ = ("_lat", "_lon", "_loom", "_flow", "_pull", "_pace", "_eye", "_line_l", "_line_r", "hands", "feet", "neck",
+                 "tilt", "nod", "_t")
 
     def __init__(self) -> None:
         # прожитая нагрузка тела по осям, без удара — ОДНА статистика на ось: вестибуляр читает из неё избыток
@@ -28,6 +30,10 @@ class Cerebellum:
         self._pull = Lived(WINDOW_S, MIN_LIVED)      # тяга рук (сильнейшая из двух), 1/м, без удара — норма рук (`Wheel._hands`)
         self._pace = Lived(WINDOW_S, MIN_LIVED)      # ход тела под газом, м/с, без удара — каким ходом тело живёт
         self._eye = Lived(WINDOW_S, MIN_LIVED)       # |отклонение глаза в голове|, рад, без удара — привычный диапазон глаза (`Wheel._neck`)
+        # линии дороги слева · справа (1/разнос², `Vision.world["lines"]`), без удара — между какими линиями тело живёт, пока его
+        #   везёт мир: уставка центровки рук (`Wheel._senses`)
+        self._line_l = Lived(WINDOW_S, MIN_LIVED)
+        self._line_r = Lived(WINDOW_S, MIN_LIVED)
         self.hands = Muscle(2)                        # руки: тяга — руль·скорость, чувство — поворот каналов (`Wheel.live_frame`)
         self.feet = Muscle(1)                         # ноги: тяга — газ, чувство — продольный толчок отолитов (`Wheel._feel_feet`)
         self.neck = Muscle(2)                         # шея: тяга — её команда, чувство — поворот головы на теле, рад/с (`Wheel.live_frame`)
@@ -83,6 +89,20 @@ class Cerebellum:
         """Прожитое отклонение держимого взгляда от оси головы, без удара."""
         if not crashed:
             self._eye.add(abs(float(off)), self._t)
+
+    def feel_lines(self, left: float, right: float, crashed: bool) -> None:
+        """Прожитые линии дороги по сторонам без удара — между какими линиями тело живёт."""
+        if not crashed:
+            self._line_l.add(float(left), self._t)
+            self._line_r.add(float(right), self._t)
+
+    def lines_lived(self) -> "tuple | None":
+        """Уставка центровки — обычные линии дороги слева и справа, 1/разнос² (центр прожитого); None, пока не прожиты или
+        с какой-то стороны тело линий не видело."""
+        a, b = self._line_l.center(), self._line_r.center()
+        if a is None or b is None or not (a > 0.0 and b > 0.0):
+            return None
+        return float(a), float(b)
 
     def eye_range(self) -> "float | None":
         """Привычный диапазон глаза в голове, рад — девятый дециль прожитого отклонения: в нём глаз смотрит сам (у человека
@@ -155,6 +175,7 @@ class Cerebellum:
         return {"lat": self._lat.to_list(), "lon": self._lon.to_list(),
                 "loom": self._loom.to_list(), "flow": self._flow.to_list(), "pull": self._pull.to_list(),
                 "pace": self._pace.to_list(), "eye": self._eye.to_list(),
+                "line_l": self._line_l.to_list(), "line_r": self._line_r.to_list(),
                 "hands": self.hands.to_dict(), "feet": self.feet.to_dict(), "neck": self.neck.to_dict(),
                 "tilt": self.tilt.to_dict(), "nod": self.nod.to_dict(),
                 "t": float(self._t)}
@@ -169,6 +190,8 @@ class Cerebellum:
         c._pull.restore(d["pull"])
         c._pace.restore(d["pace"])
         c._eye.restore(d["eye"])
+        c._line_l.restore(d["line_l"])
+        c._line_r.restore(d["line_r"])
         c.hands, c.feet, c.neck = Muscle.from_dict(d["hands"]), Muscle.from_dict(d["feet"]), Muscle.from_dict(d["neck"])
         c.tilt, c.nod = Muscle.from_dict(d["tilt"]), Muscle.from_dict(d["nod"])
         c._t = float(d["t"])
