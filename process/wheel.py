@@ -68,6 +68,7 @@ class Wheel:
         self._act_debt: float = 0.0        # ДОЛГ РУК, рад: чего акт у предела броска не довернул — ногам (`_senses`)
         self._dt: float = 0.0              # шаг последнего тонкого тика, с — быстрее него ни одна петля тела не замыкается
         self._backing: float = 0.0         # сколько этого долга ещё отдать, пятясь, м/с
+        self._backed: float = 0.0          # сколько тело уже отошло назад, пятясь, м (своим ходом со знаком)
         # звенья позы головы (`POSTURE`): тяга мышцы −1…1 (вправо · к правому плечу · подбородок вниз — плюс), намерение — та
         #   часть тяги, что должна двигать голову (мера долга), и (часы тела, угол) прошлого тика — из разности рождается
         #   прочувствованный ход звена
@@ -229,8 +230,16 @@ class Wheel:
         braked = pedal < 0.0
         if self._trying == "feet" and not braked:
             cb.feet.feel(gas, g_lon, cb._t, crashed)              # ⑦ пары пробы ног — толчки газа из покоя
-        if self._backing > 0.0:                                   # пятится: долг отдаётся тем же прожитым ответом газу
+        if self._backing > 0.0:
+            # ПЯТИТСЯ — на комнату тела для поворота (перёд за глазом ⊕ высота глаза — та же, что у пробы ног), мерой своего хода
+            #   назад (ход со знаком), — или пока долг не отдан прожитым ответом газу (застрявшему и назад пути нет). ⊗ Пятиться
+            #   только по часам долга (до 09-24): ход вперёд-только не видел хода назад, и тело отходило до 5 м/с на десятки
+            #   метров
+            self._backed += (max(0.0, -v) if v == v else 0.0) * dt
+            room = float(law["nose"]) + float(law["eye_h"]) if "nose" in law and "eye_h" in law else None
             self._backing = max(0.0, self._backing - (0.0 if push is None else max(0.0, push * gas + cb.feet.bias)) * dt)
+            if room is not None and self._backed >= room:
+                self._backing = 0.0
             return
         if foreign:
             cb.feet.forgive()
@@ -247,7 +256,7 @@ class Wheel:
             return
         usual = cb.pace_typical()
         if usual is not None and cb.feet.debt > usual:
-            self._backing = cb.feet.debt
+            self._backing, self._backed = cb.feet.debt, 0.0
             cb.feet.forgive()
 
     def _hands(self) -> float:
@@ -490,7 +499,10 @@ class Wheel:
         всяким шумом). Тело стоит — ошибка не копится (пути нет). → руль этого тика."""
         cb, dt = self.rt._cerebellum, self._dt
         yaw = float(law["yaw_rate"])
-        rate = dt / (math.e * max(float(cb.hands.lag), dt, 1e-3))     # ход колеса за тик — скорость своего звена
+        # ход колеса за тик — скорость своего звена; пока лаг рук не прожит — с самым долгим лагом, каким тело может ответить
+        #   (⊗ 09-24 живьём: в начале ноги лаг ноль — колесо в упоре за три тика, малая цель стала полным упором)
+        lag = float(cb.hands.lag) if cb.hands.gain() is not None else float(LAGS[-1])
+        rate = dt / (math.e * max(lag, dt, 1e-3))
         steer = self._motor_steer
         self._ask += demand * max(0.0, v) * dt - self._ask * min(1.0, dt / cb.hands_horizon(dt))
         if self._landing is not None:                             # приземление прошлого акта: ждёт свой лаг — и учит
@@ -523,7 +535,15 @@ class Wheel:
             lat = cb.lateral_limit()
             braced = steer * sg > 0.0 and lat is not None and abs(float(law["g_lat"])) >= lat
             self._act_debt = abs(a["goal"] - a["psi"]) if braced and v > 0.0 else 0.0
-            return steer if braced or steer * sg >= 1.0 else steer + max(-rate, min(rate, sg - steer))
+            # РАЗМАХ ПО ЦЕЛИ (как у саккады: большая — быстрее, малая — тише): нужная кривизна — остаток поворота на горизонт рук;
+            #   колесо идёт наружу, пока прочувствованная кривизна (поворот каналов на единицу хода) до неё не дотянулась, и
+            #   держит; стоящему кривизны не прочесть — колесо держит (⊗ 09-24 живьём: наружу до отпуска — цель 4° на 1.5 м/с
+            #   уходила в полный упор, курс +11° → −46°)
+            own = cb.own_pace()
+            span = max(max(0.0, v), own if own is not None else 0.0) * cb.hands_horizon(dt)
+            reached = v > 0.0 and span > 0.0 and sg * yaw / v >= sg * (a["goal"] - a["psi"]) / span
+            hold = braced or steer * sg >= 1.0 or reached or not v > 0.0
+            return steer if hold else steer + max(-rate, min(rate, sg - steer))
         self._act_debt = 0.0
         if err >= -band and steer != 0.0:
             return steer                                          # в пределах обычного — держит: изгиб — один акт
@@ -531,7 +551,7 @@ class Wheel:
             a["rel"] = (a["psi"], rest)                           # миг отпуска: сколько повёрнуто и сколько сулит возврат
         new = steer + max(-rate, min(rate, -steer))
         if new == 0.0:                                            # опять прямо: акт кончен, приземление учит долю возврата
-            self._landing = {"psi": a["psi"], "rel": a["rel"][0], "rest": a["rel"][1], "wait": float(cb.hands.lag)}
+            self._landing = {"psi": a["psi"], "rel": a["rel"][0], "rest": a["rel"][1], "wait": lag}
             self._act_state = None
         return new
 

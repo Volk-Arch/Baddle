@@ -7,6 +7,8 @@
 """
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 #: окно прожитого глаза, секунд мира: норма неожиданности шага мира (событие мира) и норма заряда момента — одно окно,
@@ -278,10 +280,14 @@ class Vision:
         if near is not None and not foreign:
             p0, _r0, c0, f0, s0, a0 = self._way[near]
             if self._sit == s0:
+                # посул учится на петле ВОКРУГ петли актов: доля урока в e² раз меньше доли пути в охвате ног — переходное
+                #   одного акта (перелёт и его поправка) тонет, изгиб повторяется на каждом проходе (⊗ 09-24 живьём: доля пути в
+                #   охвате — посул за 2 с выучивал поправку перелёта первого акта и гнал тело по кругу)
+                slow = share / (math.e * math.e)
                 right = cb.hands.promise.said(c0) + (self._fb - f0) / (self._path - p0)
-                cb.hands.promise.teach(c0, right, share, cb._t)
+                cb.hands.promise.teach(c0, right, slow, cb._t)
                 if a0 is not None and a0[0] is not None:
-                    cb.hands.promise.teach(a0[0], right - 2.0 * a0[1] / reach, share, cb._t)
+                    cb.hands.promise.teach(a0[0], right - 2.0 * a0[1] / reach, slow, cb._t)
         # урок НОГАМ: вид, снятый за охват ног отсюда, — самой крутой дугой, которую ДОРОГА просила у рук на этом пути (дуги
         #   — на горизонте рук, без знака: ногам важен боковой бросок), если путь вела дорога; взгляду в сторону — та же цель:
         #   ошибка курса дороги впереди не меняет

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import os
 
+import math
+
 import numpy as np
 
 from process.body import Body
@@ -52,11 +54,17 @@ class Stream:
             #   и набегание на ложном ходу тормозило каждый трог за фургоном (09-23 живьём)
             still = self._g_prev == (g_lon, g_lat)
             self._g_prev = (g_lon, g_lat)
+            # ХОД СО ЗНАКОМ (09-24): назад — минус; отолиты несут его в обе стороны (⊗ ход вперёд-только, до 09-24: пятящееся
+            #   тело читало ход 0 на 5 м/с назад, а шум силы у стоящего, обрезанный нулём, копился в ложный ход вперёд)
             if self.body.v == self.body.v:                    # отолиты интегрируют на известную скорость; неизвестную задаёт глаз
-                cb = self.rt._cerebellum
-                stop = cb.push_limit() if still and cb is not None else None
-                push = g_lon if not still else (-float(stop) if stop is not None else 0.0)
-                self.body.v = max(0.0, float(self.body.v) + push * _dt)
+                v0 = float(self.body.v)
+                if still:
+                    cb = self.rt._cerebellum
+                    stop = cb.push_limit() if cb is not None else None
+                    fall = float(stop) * _dt if stop is not None else 0.0
+                    self.body.v = v0 - math.copysign(min(abs(v0), fall), v0)    # к покою — с любой стороны
+                else:
+                    self.body.v = v0 + g_lon * _dt
             _w = _bl.get("yaw_rate")
             if _w is None:                    # гироскопа нет — центростремительное
                 _w = (g_lat / self.body.v) if self.body.v > 0.5 else 0.0
