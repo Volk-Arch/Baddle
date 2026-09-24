@@ -25,7 +25,11 @@
   ⓥ РУКИ — СТУПЕНЬКИ, КОТОРЫЕ ДЕРЖАТСЯ (09-24, `Wheel._act`, Markkula и др. 2018): тело идёт 5 м/с, ошибка, которую держит
      хорошая езда стенда, — 0.02 рад; 10 с спроса-шума (дуга пути N(0, 0.004) 1/м каждый тик) → колесо прямо (ровно ноль) ≥ 80%
      тиков, актов ≤ 1 за 2 с; изгиб 0.02 1/м → первый акт не позже 1 с, дуга за 4…8 с в ±15% изгиба; изгиб кончился → колесо в
-     осторожном шаге звена от прямой (|руль| ≤ 0.02) не позже трёх горизонтов рук.
+     осторожном шаге звена от прямой (|руль| ≤ 0.02) не позже трёх горизонтов рук. Живьём 09-24 (свой ход тела 8 м/с):
+     молодые руки на 2 м/с, отворот −3.3 1/м ОДИН тик → за 2 с колесо не дальше 0.05 от прямой, курс не ушёл больше 1° (⊗ цель
+     «дорога» +1.4 рад из всплеска — докручивали до упора не в ту сторону); ползком 0.4 м/с за стоящим (отворот −0.2 1/м
+     держится), порог акта живой — 0.07 рад → первый акт не позже 1 с, колесо влево до −0.3 за 3 с, курс влево ≥ 10° за 8 с
+     (⊗ накопитель, забывающий по времени, до порога не дотягивал — стоянки 22 и 29 с).
   ⓗ ④ долг рук — акт у предела броска на ходу: боковой предел прожит (~1.8 м/с²), 5 м/с, путь просит 0.3 1/м → акт держит у
      предела, долг перерастает двойную меру ≤ 3 с, газ ног отпущен (≤ 0.05); тот же спрос на 2 м/с — акт в упоре колеса (бросок
      ниже предела): долга нет, газ не погашен (⊗ 09-24 живьём: долг в упоре у фургона — газ ноль, 98 с стоя); посильный изгиб
@@ -451,11 +455,45 @@ def main() -> int:
     check("изгиб кончился — колесо у прямой (|руль| ≤ 0.02) не позже трёх горизонтов рук", straight is not None and straight <= loops,
           f"за {straight} с при {loops:.1f} с (лаг рук {cb5.hands.lag:.2f} с, руль {wheel5._motor_steer:+.3f})")
 
+    # живьём 09-24: свой ход тела прожит 8 м/с, ход ниже; отворот — спросом рук этого тика (глаз стенда не нужен)
+    rt6, wheel6, _w6 = house(v=V_BODY)
+    avoid6 = {"k": 0.0}
+    wheel6._hands = lambda: avoid6["k"]
+    car = Car(2.0)
+    rt6._video_stream.body.v = 2.0
+    for i in range(int(1.0 / DT)):
+        drive(rt6, wheel6, car)
+    yaw0, worst6 = car.yaw, 0.0
+    for i in range(int(2.0 / DT)):
+        avoid6["k"] = -3.3 if i == 0 else 0.0
+        drive(rt6, wheel6, car)
+        worst6 = max(worst6, abs(wheel6._motor_steer))
+    check("молодые руки, отворот −3.3 1/м один тик на 2 м/с: колесо ≤ 0.05 от прямой за 2 с, курс ≤ 1°",
+          worst6 <= 0.05 and abs(math.degrees(car.yaw - yaw0)) <= 1.0,
+          f"руль до {worst6:.3f} · курс {math.degrees(car.yaw - yaw0):+.2f}° · ответ рук {rt6._cerebellum.hands.gain()}")
+    rt6, wheel6, _w6 = house(v=V_BODY)
+    for _ in range(400):
+        rt6._cerebellum.feel_ask(0.07, False)                          # порог акта — живой (связка учителя 09-24)
+    avoid6 = {"k": -0.2}
+    wheel6._hands = lambda: avoid6["k"]
+    car = Car(0.4)
+    rt6._video_stream.body.v = 0.4
+    first6, left6 = None, None
+    for i in range(int(8.0 / DT)):
+        drive(rt6, wheel6, car)
+        if first6 is None and wheel6._acts > 0:
+            first6 = (i + 1) * DT
+        if left6 is None and wheel6._motor_steer <= -0.3:
+            left6 = (i + 1) * DT
+    check("ползком 0.4 м/с за стоящим, порог 0.07 рад: акт ≤ 1 с, колесо до −0.3 за 3 с, курс влево ≥ 10° за 8 с",
+          first6 is not None and first6 <= 1.0 and left6 is not None and left6 <= 3.0 and math.degrees(car.yaw) <= -10.0,
+          f"акт с {first6} с · руль −0.3 с {left6} с · курс {math.degrees(car.yaw):+.1f}° · порог {rt6._cerebellum.ask_limit():.3f}")
+
     print("ⓗ ④ долг рук — у предела броска на ходу: растёт и отпускает газ; в упоре колеса и на посильном изгибе — долга нет")
     for i in range(600):
         cb5.tick(DT)
         cb5.feel_load(2.0 if i % 10 < 3 else 0.1, 0.0, False)          # боковой предел прожит (~1.8 м/с²)
-    wheel5._act_state, wheel5._ask, wheel5._motor_steer = None, 0.0, 0.0
+    wheel5._acting, wheel5._ask, wheel5._motor_steer = False, 0.0, 0.0
     car = Car(5.0)
     way5["k"], over = 0.3, None
     for i in range(int(3.0 / DT)):
@@ -466,7 +504,7 @@ def main() -> int:
     check("у предела броска долг перерос двойную меру ≤ 3 с, газ отпущен", over is not None and over <= 3.0 and gas_h <= 0.05,
           f"за {over} с (руль {car.wheel:+.2f}, бросок {abs(car.turn) * car.v * car.v:.2f} при пределе {cb5.lateral_limit():.2f}, "
           f"долг {wheel5._act_debt:.2f} рад, газ {gas_h:.2f})")
-    wheel5._act_state, wheel5._ask, wheel5._motor_steer = None, 0.0, 0.0
+    wheel5._acting, wheel5._ask, wheel5._motor_steer = False, 0.0, 0.0
     car = Car(2.0)
     rt5._video_stream.body.v = 2.0
     worst_s = 0.0
@@ -476,7 +514,7 @@ def main() -> int:
     gas_s = feet_of(wheel5)[1]
     check("в упоре колеса (бросок ниже предела) долга нет, газ не погашен", worst_s == 0.0 and gas_s > 0.05,
           f"руль {car.wheel:+.2f} · бросок {abs(car.turn) * car.v * car.v:.2f} · долг {worst_s:.3f} · газ {gas_s:.2f}")
-    wheel5._act_state, wheel5._ask, wheel5._motor_steer = None, 0.0, 0.0
+    wheel5._acting, wheel5._ask, wheel5._motor_steer = False, 0.0, 0.0
     car = Car(5.0)
     way5["k"], worst = 0.05, 0.0
     for i in range(int(6.0 / DT)):
