@@ -22,11 +22,11 @@
   ⓔ ⑦ проба ног: свежие ноги, впереди свободно → ответ газу прожит не позже 10 с; усиление 0.6…1.2 × K; тело прокатилось
      не дальше 15 м.
   ⓕ ② своя тяга: тело везёт учитель (`foreign`) 20 с — руль качается ±0.2, газ 0.3 → ответ рук и ног НЕ прожит, долгов нет.
-  ⓖ ⑦ проба рук на ходу: тело идёт 5 м/с, руки не прожиты, руль свой → ответ рук прожит пробой ≤ 10 с, усиление в ±25% от
-     `G_TRUE`, курс за пробу не дальше 5° от начального, в конце пробы — в 2°, снос ≤ 1 м.
-  ⓗ ④ долг рук — прошенный поворот: руки прожиты (ⓖ); путь просит дугу 0.3 1/м при 5 м/с — нужно 1.5 рад/с, колесо в упоре
-     даёт G_TRUE·5 = 0.6 → долг рук перерастает двойную меру (газ отпущен целиком) ≤ 3 с; путь выпрямился → долг ниже меры
-     ≤ 2 с. Контроль: посильный изгиб 0.05 1/м — долг меры не перерастает.
+  ⓥ РУКИ — ПРЯМО ⊕ АКТЫ (09-24, `Wheel._act`): тело идёт 5 м/с, ошибка, которую держит хорошая езда стенда, — 0.02 рад;
+     10 с спроса-шума (дуга пути N(0, 0.004) 1/м каждый тик) → колесо прямо (ровно ноль) ≥ 80% тиков, актов ≤ 1 за 2 с; изгиб
+     0.02 1/м → акт не позже 1 с, держит дугу ±15% одним актом; изгиб кончился → прямо не позже 2 с.
+  ⓗ ④ долг рук — акт у упора: путь просит 0.3 1/м (колесо в упоре даёт 0.12) → долг перерастает двойную меру ≤ 3 с, газ ног
+     отпущен (≤ 0.05); посильный изгиб 0.05 1/м с прямого — долга нет.
   ⓘ ④ ноги: стена (тело стоит, газ полный, толчка нет) → тело пятится ≤ 5 с; ход учителя, что держит ход без толчка
      (8.2 м/с, газ 0.18, толчок +0.03 м/с²), 60 с → не пятится, долг ≤ 1 м/с; ⓘ′ стена, у которой педаль мерцает тормозом
      (тик тормоза на пять тиков газа — дрожь хода глаза при нулевой дальности, живьём 09-23) → тело пятится ≤ 5 с.
@@ -41,14 +41,14 @@
      открытая дорога (набегание 0.3, бросок 0.1, поток 0.2 предела) → газ 0.7, тормоз 0; набегание 1.5 → газ 0, тормоз 0.5;
      бросок 1.2 → газ 0, тормоз 0.2; толчок 1.4 → газ 0.6; долг рук 2 меры → газ 0; ничего не прожито → газ 1 (своё намерение
      ног), тормоз 0; руки: отворот 0.3 ⊕ бок 0.2 ⊕ изгиб 0.1 вправо → вправо 0.6; отворот 2 → вправо 1 (ход кончился).
-  ⓝ ЦЕНТРОВКА между линиями дороги: руки прожиты пробой (ⓖ), дорога ±3.5 м, её кромки — линии глаза стенда (точки кромок в
+  ⓝ ЦЕНТРОВКА между линиями дороги: руки — актами (ⓥ), дорога ±3.5 м, её кромки — линии глаза стенда (точки кромок в
      ближней полосе 2…5 высот глаза вперёд, весом `1/вбок²`, с курсом); старт в 1.2 м правее середины на 8 м/с, путь молчит →
      первая просьба рук — влево; 20 с без выезда за кромку (|y| ≤ 3.5 − 0.9); в конце |y| ≤ 0.6 м и курс в 3°.
-  ⓞ отворот и путь — той же таблицей: стоящее слева в полосе (тяга правой руки) → дуга рук вправо; путь 0.02 1/м вправо →
-     дуга вправо 0.02 ±10%; полоса глаза (`kappa_src`) гнётся по пути ⊕ центровке, отворот в неё не входит.
+  ⓞ отворот и путь — одним спросом рук: стоящее слева в полосе (тяга правой руки) → спрос вправо; путь 0.02 1/м вправо →
+     спрос вправо 0.02 ±10%; полоса глаза (`kappa_src`) гнётся по пути ⊕ центровке, отворот в неё не входит.
   ⓟ за машиной, стоящей в полосе (09-23 живьём): ноги с прожитым порогом газа хотят 0.2 полного толчка → педаль за порогом
-     (порог + 0.2·(1 − порог) ±0.02), не под ним; руки не прожиты, тело идёт своими ногами 2 м/с (ниже своего хода 8) → руки
-     пробуют себя; машина посреди полосы тянет обе руки поровну, правый бок ближе левого → руль берёт ЛЕВАЯ рука.
+     (порог + 0.2·(1 − порог) ±0.02), не под ним; машина посреди полосы тянет обе руки поровну, правый бок ближе левого → руль
+     берёт ЛЕВАЯ рука.
   ⓡ НОРМЫ — МИРА (09-24): тело, чьи руки прожиты, само идёт дугой 0.06 1/м на 8 м/с (бросок ~3.8 м/с²) 8 с — боковой предел
      не сдвинулся ни на йоту; та же дуга 8 с, когда тело везёт мир (`foreign`), — сдвинулся.
   ⓢ ПОСУЛ УЧИТСЯ ОШИБКОЙ (09-24, `Vision._expect_bend` на заглушке глаза): кольцо «прямая 40 м ⊕ изгиб 60 м с κ 0.02», вид —
@@ -59,9 +59,9 @@
      линий центровка молчит (баланс просил бы влево); со старта в 1 м левее середины за 20 с — к своему месту (|y − 0.8| ≤
      0.4 м, без выезда за кромку); далеко за левой кромкой (3.8 м за ней) первая просьба рук — к дороге, вправо (баланс
      гнал бы влево).
-  ⓤ ФОРМА ОТВЕТА РУК (58, 09-24): кузов с рулём хоста — кривизна КВАДРАТ команды (κ = 0.32·руль·|руль|), ход 5 м/с; руки
-     пробуют себя, затем идут дугами 0.02 · 0.06 · 0.12 · 0 по 6 с → прожитая степень 2 ± 0.3, ответ на полный руль·ход в
-     ±25% от истины (0.32/ход); затем дуга 0.04: достигнута ±10% не позже 3 с, перелёт ≤ 25%.
+  ⓩ АКТЫ НА РУЛЕ-КВАДРАТЕ (09-24): кузов с рулём хоста — кривизна КВАДРАТ команды (κ = 0.32·руль·|руль|), ход 5 м/с, формы
+     руля тело не знает → изгиб 0.04 держится одним актом ±15%; десять актов «поворот ~17° — прямо» → промах приземления
+     последних трёх ≤ 20% цели (долю возврата колеса учит приземление).
   ⓠ НЕПОДВИЖНОЕ СИДЕНЬЕ (`Stream._intake`, 62): прожитый продольный толчок 0.93 м/с²; тело встало на уклоне 0.9° (сила на
      отолитах 0.156 м/с² тик в тик та же) с чтением 0.8 м/с → через 1 с ход 0 (старый закон — 0.96, уклон нёсся); катящееся
      (сила дрожит тик от тика, в среднем +0.5 м/с²) → за 1 с ход +0.5 ±2%; одиночный тик тишины на 8 м/с стоит ≤ толчок·тик.
@@ -97,6 +97,7 @@ K_FEET, V_FEET, ROLL = 3.0, 20.0, 0.15    # ноги стенда: разгон 
 G_TRUE, TAU_CAR = 0.12, 0.15              # кузов стенда: кривизна на единицу руля, 1/м (мерено на записи); запаздывание колёс, с
 QUAD = 0.32                               # руль хоста: кривизна = QUAD·руль·|руль|, 1/м (мерено 09-23 на 1797 парах своих ног)
 RANGE = 0.26               # привычный диапазон глаза живого тела, рад (~15°)
+ASK_ORD = 0.02             # ошибка рук, которую держит хорошая езда стенда, рад (~1°) — порог акта (`ask_limit`)
 
 OK = []
 
@@ -126,15 +127,16 @@ def house(going=None, cb=None, v=V_BODY):
         for _ in range(40):
             rt._cerebellum.feel_eye(RANGE, False)              # у живого тела привычный диапазон глаза прожит (~15°)
             rt._cerebellum.feel_loom(0.1, False)               # …и норма набегания: на открытой дороге ноги просят газ
+            rt._cerebellum.feel_ask(ASK_ORD, False)            # …и ошибка рук хорошей езды — порог акта
             if v > 0.0:
                 rt._cerebellum.feel_pace(float(v), 0.3, False)   # …и свой ход — тот, каким тело здесь едет
     return rt, Wheel(rt), way
 
 
-def feet_of(wheel, path=0.0, avoid=0.0):
+def feet_of(wheel):
     """Педаль ног стенда тем же путём, что живьём: чувства → таблица векторов → пара антагонистов."""
     senses = {s: None for s in vectors.SENSES}
-    senses.update(wheel._senses(path, avoid))
+    senses.update(wheel._senses())
     return wheel._feet(vectors.settle(senses))
 
 
@@ -402,52 +404,54 @@ def main() -> int:
     check("долгов у рук и ног нет", cb4.hands.debt == 0.0 and cb4.feet.debt == 0.0,
           f"руки {cb4.hands.debt:.3f} · ноги {cb4.feet.debt:.3f}")
 
-    print("ⓖ ⑦ проба рук на ходу — тело идёт 5 м/с, руль свой")
+    print("ⓥ руки — прямо ⊕ акты: шум спроса колесо не качает, спрос из ряда вон — акт, изгиб — один акт, потом снова прямо")
     rt5, wheel5, way5 = house(v=5.0)
     cb5 = rt5._cerebellum
     car = Car(5.0)
-    t5, lived_h, swing, tried = 0.0, None, 0.0, False
-    while t5 < 20.0 and lived_h is None:
-        m = drive(rt5, wheel5, car)
-        t5 += DT
-        tried = tried or m["trial"] == "hands"
-        swing = max(swing, abs(car.yaw))
-        if cb5.hands.gain() is not None:
-            lived_h = t5
-    g_h = cb5.hands.gain()
-    check("руки пробовали себя", tried, f"звено пробы {wheel5._trying}")
-    check("ответ рук прожит пробой ≤ 10 с", lived_h is not None and lived_h <= 10.0, f"за {lived_h} с")
-    check("усиление рук в ±25% от G_TRUE", g_h is not None and abs(g_h / G_TRUE - 1.0) <= 0.25,
-          f"{g_h} при {G_TRUE} (лаг {cb5.hands.lag:.2f} с)")
-    check("курс за пробу ≤ 5°, в конце ≤ 2°, снос ≤ 1 м",
-          math.degrees(swing) <= 5.0 and abs(math.degrees(car.yaw)) <= 2.0 and abs(car.y) <= 1.0,
-          f"размах {math.degrees(swing):.2f}° · в конце {math.degrees(car.yaw):+.2f}° · снос {car.y:+.2f} м")
-
-    print("ⓗ ④ долг рук — прошенный поворот, которого колесо в упоре не даёт")
-    way5["k"] = 0.3
-    over, t6 = None, 0.0
-    for i in range(int(6.0 / DT)):
+    rng_v = np.random.default_rng(1)
+    n_v, still, acts, was = int(10.0 / DT), 0, 0, False
+    for i in range(n_v):
+        way5["k"] = float(rng_v.normal(0.0, 0.004))
         drive(rt5, wheel5, car)
-        t6 += DT
-        if over is None and cb5.hands.debt >= 2.0 * cb5.eye_range():
-            over = t6
-    check("долг рук перерос двойную меру ≤ 3 с", over is not None and over <= 3.0,
-          f"за {over} с (руль {car.wheel:+.2f}, долг {cb5.hands.debt:.2f} рад при мере {cb5.eye_range():.2f})")
-    way5["k"] = 0.0
-    paid, t6 = None, 0.0
+        still += wheel5._motor_steer == 0.0
+        now = wheel5._act_state is not None
+        acts += now and not was
+        was = now
+    check("шум спроса: колесо прямо ≥ 80% тиков, актов ≤ 1 за 2 с", still >= 0.8 * n_v and acts <= n_v * DT / 2.0,
+          f"прямо {still / n_v:.0%} · актов {acts} за {n_v * DT:.0f} с")
+    way5["k"], started, turns = 0.02, None, []
+    for i in range(int(8.0 / DT)):
+        drive(rt5, wheel5, car)
+        if started is None and wheel5._act_state is not None:
+            started = (i + 1) * DT
+        if i * DT >= 4.0:
+            turns.append(car.turn)
+    check("изгиб 0.02: акт не позже 1 с, держит дугу ±15% одним актом",
+          started is not None and started <= 1.0 and abs(float(np.mean(turns)) / 0.02 - 1.0) <= 0.15,
+          f"акт с {started} с · дуга {float(np.mean(turns)):.4f} · руль {car.wheel:+.3f}")
+    way5["k"], straight = 0.0, None
     for i in range(int(4.0 / DT)):
         drive(rt5, wheel5, car)
-        t6 += DT
-        if paid is None and cb5.hands.debt <= cb5.eye_range():
-            paid = t6
-    check("путь выпрямился — долг ниже меры ≤ 2 с", paid is not None and paid <= 2.0, f"за {paid} с")
-    way5["k"] = 0.05
-    worst = 0.0
+        if straight is None and wheel5._act_state is None and wheel5._motor_steer == 0.0:
+            straight = (i + 1) * DT
+    check("изгиб кончился — прямо не позже 2 с", straight is not None and straight <= 2.0, f"за {straight} с")
+
+    print("ⓗ ④ долг рук — акт у упора не доворачивает: долг растёт и отпускает газ; посильный изгиб — долга нет")
+    way5["k"], over = 0.3, None
+    for i in range(int(3.0 / DT)):
+        drive(rt5, wheel5, car)
+        if over is None and wheel5._act_debt >= 2.0 * cb5.eye_range():
+            over = (i + 1) * DT
+    gas_h = feet_of(wheel5)[1]
+    check("долг рук перерос двойную меру ≤ 3 с, газ отпущен", over is not None and over <= 3.0 and gas_h <= 0.05,
+          f"за {over} с (руль {car.wheel:+.2f}, долг {wheel5._act_debt:.2f} рад при мере {cb5.eye_range():.2f}, газ {gas_h:.2f})")
+    wheel5._act_state, wheel5._ask, wheel5._motor_steer = None, 0.0, 0.0
+    car = Car(5.0)
+    way5["k"], worst = 0.05, 0.0
     for i in range(int(6.0 / DT)):
         drive(rt5, wheel5, car)
-        worst = max(worst, cb5.hands.debt)
-    check("посильный изгиб — долг меры не перерос", worst <= cb5.eye_range(),
-          f"долг до {worst:.3f} рад при мере {cb5.eye_range():.2f}")
+        worst = max(worst, wheel5._act_debt)
+    check("посильный изгиб — долга нет", worst == 0.0, f"долг до {worst:.3f} рад · руль {car.wheel:+.2f}")
 
     print("ⓘ ④ ноги — стена и ход учителя")
     rt7, wheel7, _w = house(v=0.0, cb=cb3)                           # ноги прожиты пробой (ⓔ)
@@ -574,9 +578,7 @@ def main() -> int:
              ("бросок сверх", st(loom=0.2, throw=1.2), {"gas": 0.0, "brake": 0.2}),
              ("толчок сверх", st(loom=0.2, push=1.4), {"gas": 0.6}),
              ("долг рук", st(debt_hands=2.0), {"gas": 0.0}),
-             ("ничего не прожито", st(), {"gas": 1.0, "brake": 0.0, "right": 0.0, "left": 0.0}),
-             ("руки: три причины вправо", st(avoid_right=0.3, side_left=0.2, bend_right=0.1), {"right": 0.6, "left": 0.0}),
-             ("руки: ход кончился", st(avoid_right=2.0), {"right": 1.0}))
+             ("ничего не прожито", st(), {"gas": 1.0, "brake": 0.0}))
     for lab, got, want in cases:
         check(lab, all(abs(got[k] - v) <= 1e-9 for k, v in want.items()),
               " · ".join(f"{k} {got[k]:.2f}" for k in want))
@@ -605,38 +607,31 @@ def main() -> int:
     check("в конце |y| ≤ 0.6 м и курс в 3°", abs(carn.y) <= 0.6 and abs(math.degrees(carn.yaw)) <= 3.0,
           f"y {carn.y:+.2f} м · курс {math.degrees(carn.yaw):+.2f}°")
 
-    print("ⓞ отворот и путь — той же таблицей; полоса глаза гнётся по пути, отворот в неё не входит")
+    print("ⓞ отворот и путь — одним спросом рук; полоса глаза гнётся по пути, отворот в неё не входит")
     rto, wheelo, wayo = house(v=V_BODY, cb=cb5)
     rto.vision.world["flanks"] = (1.0, 1.0)
     rto.vision.world["pull"] = (0.0, 0.3)                           # стоящее слева в полосе — тянет правую руку
     caro = Car(V_BODY)
     drive(rto, wheelo, caro)
     arc_avoid, src_avoid = wheelo._arc, wheelo.kappa_src
-    check("стоящее слева → дуга рук вправо, полоса глаза без отворота", arc_avoid > 0.0 and abs(src_avoid) < 1e-9,
+    check("стоящее слева → спрос рук вправо, полоса глаза без отворота", arc_avoid > 0.0 and abs(src_avoid) < 1e-9,
           f"дуга {arc_avoid:+.4f} · полоса глаза {src_avoid:+.4f}")
     rto.vision.world["pull"] = (0.0, 0.0)
     wayo["k"] = 0.02
     wheelo._hand, wheelo._grip = 0, 0.0
     drive(rto, wheelo, caro)
-    check("путь 0.02 вправо → дуга вправо 0.02 ±10%", abs(wheelo._arc / 0.02 - 1.0) <= 0.1,
+    check("путь 0.02 вправо → спрос вправо 0.02 ±10%", abs(wheelo._arc / 0.02 - 1.0) <= 0.1,
           f"дуга {wheelo._arc:+.4f} · полоса глаза {wheelo.kappa_src:+.4f}")
 
-    print("ⓟ за машиной, стоящей в полосе: педаль за порогом, проба рук ниже своего хода, объезд в просторную сторону")
+    print("ⓟ за машиной, стоящей в полосе: педаль за порогом, объезд в просторную сторону")
     rtp, wheelp, _w = house(v=V_BODY)
     rtp._cerebellum.feet = feet                                        # ноги, прожитые с порогом газа (ⓔ′)
     rtp._video_stream._depth_law = {"nose": 1.0, "eye_h": 1.5}
-    base = {k: 0.0 for k in ("gas", "brake", "right", "left")}
+    base = {k: 0.0 for k in ("gas", "brake")}
     thr_p = -feet.bias / feet.gain()
     ped = wheelp._feet({**base, "gas": 0.2})[1]
     check("ноги хотят 0.2 толчка → педаль за порогом", abs(ped - (thr_p + 0.2 * (1.0 - thr_p))) <= 0.02 and ped > thr_p,
           f"педаль {ped:.3f} при пороге {thr_p:.3f}")
-    rtq, wheelq, _w = house(v=2.0)
-    for _ in range(40):
-        rtq._cerebellum.feel_pace(8.0, 0.3, False)                    # свой ход тела — 8 м/с, тело же идёт 2
-    rtq._video_stream._depth_law = {"nose": 1.0, "eye_h": 1.5}
-    tried_q = wheelq._trial({"eye_h": 1.5, "nose": 1.0}, 0.5)
-    check("руки не прожиты, тело идёт 2 м/с своими ногами ниже своего хода → руки пробуют", tried_q == "hands",
-          f"проба {tried_q}")
     rtr, wheelr, _w = house(v=3.0)
     rtr.vision.world["pull"] = (0.12, 0.12)                           # машина посреди полосы
     rtr.vision.world["flanks"] = (0.02, 0.10)                         # правый бок ближе
@@ -751,9 +746,10 @@ def main() -> int:
         cbt.feel_load(0.1 if i % 10 < 7 else 2.2, 0.0, False)
         cbt.feel_pace(V_BODY, 0.3, False)
         cbt.feel_lines(lc[0], lc[1], False)
+        cbt.feel_ask(ASK_ORD, False)                                     # порог акта рук — ошибка хорошей езды
     rtt.vision.world["lines"] = lc
     rtt._video_stream._depth_law = {"eye_h": 1.5, "nose": 1.0}
-    wheelt._senses(0.0, 0.0)
+    wheelt._senses()
     old = (lc[0] - lc[1]) / (lc[0] + lc[1])
     check("на своей близости линий центровка молчит (баланс просил бы влево)",
           wheelt._center is not None and abs(wheelt._center) <= 1e-9 and old < 0.0, f"поправка {wheelt._center} · баланс {old:+.2f}")
@@ -779,33 +775,40 @@ def main() -> int:
     check("далеко за кромкой первая просьба — к дороге (вправо)", first_f is not None and first_f > 0.0,
           f"дуга {first_f} · линии слева {lf[0]:.3f} · справа {lf[1]:.3f}")
 
-    print("ⓤ форма ответа рук на руле-квадрате: степень прожита, рефлекторная дуга не перекручивает")
+    print("ⓩ акты на руле-квадрате: изгиб держится без формы руля, приземление учит долю возврата")
     rtu, wheelu, wayu = house(v=5.0)
-    cbu = rtu._cerebellum
     caru = Car(5.0, quad=True)
-    tu, lived_u = 0.0, None
-    while tu < 30.0 and lived_u is None:
+    wayu["k"], turns_u = 0.04, []
+    for i in range(int(8.0 / DT)):
         drive(rtu, wheelu, caru)
-        tu += DT
-        if cbu.hands.gain() is not None:
-            lived_u = tu
-    for k in (0.02, 0.06, 0.12, 0.0):
-        wayu["k"] = k
-        for i in range(int(6.0 / DT)):
+        if i * DT >= 4.0:
+            turns_u.append(caru.turn)
+    check("изгиб 0.04 держится одним актом ±15%", abs(float(np.mean(turns_u)) / 0.04 - 1.0) <= 0.15,
+          f"дуга {float(np.mean(turns_u)):.4f} · руль {caru.wheel:+.3f}")
+    miss = []
+    for ep in range(10):
+        wayu["k"] = 0.0
+        for i in range(int(3.0 / DT)):
             drive(rtu, wheelu, caru)
-    p_u, g_u = cbu.hands.power, cbu.hands.gain()
-    check("степень ответа рук 2 ± 0.3", abs(p_u - 2.0) <= 0.3, f"{p_u:.3f} (ответ прожит за {lived_u} с)")
-    check("ответ на полный руль·ход в ±25% от истины (0.32/ход)", g_u is not None and abs(g_u / (QUAD / 5.0) - 1.0) <= 0.25,
-          f"{g_u} при {QUAD / 5.0:.3f}")
-    wayu["k"] = 0.04
-    reached, top = None, 0.0
-    for i in range(int(6.0 / DT)):
-        drive(rtu, wheelu, caru)
-        if reached is None and abs(caru.turn / 0.04 - 1.0) <= 0.1:
-            reached = (i + 1) * DT
-        top = max(top, caru.turn)
-    check("дуга 0.04 достигнута ±10% ≤ 3 с, перелёт ≤ 25%", reached is not None and reached <= 3.0 and top <= 1.25 * 0.04,
-          f"за {reached} с · вершина {top:.4f}")
+        yaw0, goal, t_end = caru.yaw, None, None
+        wayu["k"] = 0.06
+        for i in range(int(1.0 / DT)):
+            drive(rtu, wheelu, caru)
+            if wheelu._act_state is not None:
+                goal = wheelu._act_state["goal"]
+        wayu["k"] = 0.0
+        for i in range(int(4.0 / DT)):
+            drive(rtu, wheelu, caru)
+            if wheelu._act_state is not None:
+                goal = wheelu._act_state["goal"]
+            elif goal is not None and t_end is None:
+                t_end = i
+            if t_end is not None and (i - t_end) * DT >= max(float(rtu._cerebellum.hands.lag), DT):
+                break
+        if goal:
+            miss.append(abs((caru.yaw - yaw0) - goal) / abs(goal))
+    check("промах приземления последних трёх актов ≤ 20% цели", len(miss) >= 3 and float(np.mean(miss[-3:])) <= 0.2,
+          f"промахи {[round(m, 2) for m in miss]} · доля возврата {rtu._cerebellum.act_lead():.2f}")
 
     ok = all(OK)
     print(f"\nВЕРДИКТ: {'PASS' if ok else 'FAIL'} ({sum(OK)}/{len(OK)})")

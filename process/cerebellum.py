@@ -1,7 +1,8 @@
 """Мозжечок: ожидаемое чувство собственного акта против прожитого, на прожитых статистиках без констант.
 
 Чем тело отвечает на тягу каждой своей мышцы (форма ответа на своём лаге) — у самой мышцы (`process/muscle.Muscle`; руки —
-`hands`: поворот каналов = g·знак·|руль·ход|^p на лаге τ, читатель берёт руль обратной формой; ноги — `feet`: толчок отолитов =
+`hands`: поворот каналов = g·руль·ход на лаге τ — руки им не рулят, их лаг — скорость звена актов (`Wheel._act`); ноги —
+`feet`: толчок отолитов =
 g·газ + порог; шея — `neck`, `tilt` и `nod`: поворот, наклон к плечу и кивок головы на туловище); боковой бросок и
 торможение — пределы педали. НОРМЫ — МИРА (09-24, Игорь: «учиться только ошибкой»): пределы, которыми тело живёт, проживаются,
 пока тело везёт мир (учитель, закон источника `foreign`), — своя езда их только читает (`Wheel.live_frame`); пока прожито
@@ -17,8 +18,8 @@ WINDOW_S = 180.0        # секунд мира истории — три мин
 
 
 class Cerebellum:
-    __slots__ = ("_lat", "_lon", "_loom", "_flow", "_pull", "_pace", "_eye", "_line_l", "_line_r", "hands", "feet", "neck",
-                 "tilt", "nod", "_t")
+    __slots__ = ("_lat", "_lon", "_loom", "_flow", "_pull", "_pace", "_eye", "_line_l", "_line_r", "_ask", "_lead", "hands",
+                 "feet", "neck", "tilt", "nod", "_t")
 
     def __init__(self) -> None:
         # прожитая нагрузка тела по осям, без удара — ОДНА статистика на ось: вестибуляр читает из неё избыток
@@ -34,6 +35,12 @@ class Cerebellum:
         #   везёт мир: уставка центровки рук (`Wheel._senses`)
         self._line_l = Lived(WINDOW_S, MIN_LIVED)
         self._line_r = Lived(WINDOW_S, MIN_LIVED)
+        # |накопленная ошибка рук| (рад, `Wheel._ask`), без удара, пока тело везёт мир, — какую ошибку держит хорошая езда: порог
+        #   акта рук (`ask_limit`)
+        self._ask = Lived(WINDOW_S, MIN_LIVED)
+        # какую долю «поворот × время возврата колеса» доворачивает сам возврат (`Wheel._act`): прожито приземлениями актов
+        #   (`learn_lead`); None — ни одного приземления
+        self._lead = None
         self.hands = Muscle(2)                        # руки: тяга — руль·скорость, чувство — поворот каналов (`Wheel.live_frame`)
         self.feet = Muscle(1)                         # ноги: тяга — газ, чувство — продольный толчок отолитов (`Wheel._feel_feet`)
         self.neck = Muscle(2)                         # шея: тяга — её команда, чувство — поворот головы на теле, рад/с (`Wheel.live_frame`)
@@ -103,6 +110,26 @@ class Cerebellum:
         if a is None or b is None or not (a > 0.0 and b > 0.0):
             return None
         return float(a), float(b)
+
+    def feel_ask(self, ask: float, crashed: bool) -> None:
+        """Прожитая |накопленная ошибка рук| без удара — пока тело везёт мир (`Wheel.live_frame`)."""
+        if not crashed:
+            self._ask.add(float(ask), self._t)
+
+    def ask_limit(self) -> "float | None":
+        """Порог акта рук, рад — девятый дециль ошибки, которую держит хорошая езда: сверх него ошибка из ряда вон, и руки
+        делают акт; None, пока не прожито (тело, которого не возили, само не рулит)."""
+        return self._ask.percentile(90)
+
+    def act_lead(self) -> float:
+        """Какую долю «поворот × время возврата колеса» доворачивает сам возврат — прожитую приземлениями актов; пока ни одного —
+        половину (возврат по прямой при руле, что поворачивает путь пропорционально: треугольник)."""
+        return 0.5 if self._lead is None else float(self._lead)
+
+    def learn_lead(self, ratio: float) -> None:
+        """Приземление акта: возврат колеса довернул в `ratio` раз больше, чем сулила прожитая доля, — доля правится на
+        полпути в отношении (как размер саккады по промаху её приземления)."""
+        self._lead = self.act_lead() * float(ratio) ** 0.5
 
     def eye_range(self) -> "float | None":
         """Привычный диапазон глаза в голове, рад — девятый дециль прожитого отклонения: в нём глаз смотрит сам (у человека
@@ -176,6 +203,7 @@ class Cerebellum:
                 "loom": self._loom.to_list(), "flow": self._flow.to_list(), "pull": self._pull.to_list(),
                 "pace": self._pace.to_list(), "eye": self._eye.to_list(),
                 "line_l": self._line_l.to_list(), "line_r": self._line_r.to_list(),
+                "ask": self._ask.to_list(), "lead": self._lead,
                 "hands": self.hands.to_dict(), "feet": self.feet.to_dict(), "neck": self.neck.to_dict(),
                 "tilt": self.tilt.to_dict(), "nod": self.nod.to_dict(),
                 "t": float(self._t)}
@@ -192,6 +220,8 @@ class Cerebellum:
         c._eye.restore(d["eye"])
         c._line_l.restore(d["line_l"])
         c._line_r.restore(d["line_r"])
+        c._ask.restore(d["ask"])
+        c._lead = None if d["lead"] is None else float(d["lead"])
         c.hands, c.feet, c.neck = Muscle.from_dict(d["hands"]), Muscle.from_dict(d["feet"]), Muscle.from_dict(d["neck"])
         c.tilt, c.nod = Muscle.from_dict(d["tilt"]), Muscle.from_dict(d["nod"])
         c._t = float(d["t"])
