@@ -651,7 +651,8 @@ def live(condition: str, rt=None) -> dict:
            "turn_lag": (None if rt._cerebellum is None else round(rt._cerebellum.hands.lag, 2)),
            "motor_trace": rec["motor_trace"],
            "touch": touches(rec["kinds"], world_s), "story": story(rec, world_v, pose_log),
-           "elementary": elementary(rec["kinds"], pose_log)}
+           "elementary": elementary(rec["kinds"], pose_log),
+           "standing": standing(rec)}
     if pose_log is not None and os.path.exists(pose_log):
         import pickle
         with open(pose_log[:-4] + "_steps.pkl", "wb") as f:     # сырьё: переигровка судьи офлайн — секунды
@@ -700,6 +701,17 @@ def elementary(kinds: list, pose_log) -> dict:
     out["turned_deg"] = float(np.degrees(np.abs(np.diff(np.unwrap(np.radians(P[:, 4])))).sum()))
     out["world_s"] = float(t[-1] - t[0])
     return out
+
+
+def standing(rec: dict) -> dict:
+    """Ход СТОЯЩЕГО тела (62): чтение тела на шагах мира, где поза мира стоит (ход мира < 0.05 м/с), м/с — девятый дециль и
+    сколько таких шагов. Стоящее тело хода не читает (⊗ до 09-24: 0.5…0.8 м/с за фургоном — отолиты несли наклон дороги)."""
+    from process.carla_host import V_DESIGN_MS
+    p, w = np.asarray(rec["step_pace"], dtype=float), np.asarray(rec["step_world_pace"], dtype=float)
+    if p.size != w.size or not p.size:
+        return {"n": 0}
+    m = np.isfinite(p) & np.isfinite(w) & (w * V_DESIGN_MS < 0.05)
+    return {"n": int(m.sum()), "p90": float(np.percentile(p[m], 90) * V_DESIGN_MS) if m.any() else float("nan")}
 
 
 def touches(kinds: list, world_s: float) -> dict:
@@ -1090,6 +1102,8 @@ def main():
             print(f"   ЭЛЕМЕНТАРНО: другие {el['others']} · стоящее {el['static']} · бордюр {el['kerb']} · ехало "
                   f"{el['moving'] * 100:.0f}% (самая долгая стоянка {el['stop_s']:.1f} с) · на дороге {el['on_road'] * 100:.0f}% · "
                   f"путь {el['path_m']:.0f} м · повернуло {el['turned_deg']:.0f}° · мира {el['world_s']:.0f} с")
+        sd = r["standing"]
+        print(f"   СТОЯ: ход тела p90 {sd['p90']:.2f} м/с на {sd['n']} шагах мира стоя" if sd["n"] else "   СТОЯ: шагов стоя нет")
         if r["condition"] == "substrate" and r["story"]:
             print("   рассказ прогона, окнами по 10 с мира:")
             for w in r["story"]:
