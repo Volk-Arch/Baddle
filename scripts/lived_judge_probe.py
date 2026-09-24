@@ -554,16 +554,17 @@ def live(condition: str, rt=None) -> dict:
                                        float(law["g_lat"]) if "g_lat" in law else float("nan"), bool(kw.get("crashed")),
                                        tr["motor"]["avoid"],            # кривизна отворота рук, 1/м
                                        # цепь «глаз → шея → руки» порознь: где голова, куда смотрит глаз (в голове), что
-                                       #   сулит вид этим кадром, тяга шеи; наклон головы и его тяга; какое звено пробует себя
+                                       #   сулит вид ногам этим кадром, тяга шеи; наклон головы и его тяга; какое звено пробует себя
                                        (float(law["neck"]) if "neck" in law else float("nan"), rt._gaze_hold["dir"],
-                                        rt.vision.world["bend"] if rt.vision.world is not None else None,
+                                        rt.vision.world["bend_far"] if rt.vision.world is not None else None,
                                         tr["motor"]["neck"],
                                         float(law["tilt"]) if "tilt" in law else float("nan"), tr["motor"]["tilt"],
                                         tr["motor"]["trial"],
                                         float(law["nod"]) if "nod" in law else float("nan"), tr["motor"]["nod"],
                                         # продольный бросок тика и прожитые усиления рук и ног — когда звено себя узнало
                                         float(law["g_lon"]) if "g_lon" in law else float("nan"),
-                                        rt._cerebellum.hands.gain(), rt._cerebellum.feet.gain())))
+                                        rt._cerebellum.hands.gain(), rt._cerebellum.feet.gain()),
+                                       tr["motor"]["eye"]))                # сырое чтение глаза: дальность, тяги рук, линии
         vs = getattr(rt, "_video_stream", None)
         rec["pace"].append(float(getattr(getattr(vs, "body", None), "pace", 0.0) or 0.0))
         rec["world_pace"].append(world_pace_at(float(getattr(tl, "sim", float("nan")))))
