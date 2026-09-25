@@ -20,7 +20,7 @@ class Vision:
     def __init__(self, rt):
         self.rt = rt
         self._memo = None                # разложение кадра ⊕ прямой взгляд — по тождеству кадра (`eye_frame`)
-        self._fine = None                # (разложение кадра, прямой взгляд ТОНКОГО пути) — по тождеству разложения (`look_fine`)
+        self._form = None                # (разложение кадра, путь формы на устройстве) — по тождеству разложения (`form_of`)
         self._inner = None               # стоячее поле (`adapters/inner_eye`), рождается первым кадром
         self.frame = None                # разложение кадра, которым поле шагнуло последним (`world_step` раз на кадр)
         self.when = 0.0                  # часы этого кадра, с мира: время источника, иначе часы тела; без обоих часов нет
@@ -34,9 +34,7 @@ class Vision:
         self._appraised = None           # кадр, разобранный аппрайзалом (раз на кадр)
         self._surprise_hist = None       # прожитая неожиданность шага мира (`Lived`)
         self._charge_hist = None         # прожитый заряд момента (`Lived`)
-        self._way: list = []             # (путь, ∫нагрузки, вид, ∫ситуации, вид в сторону) — виды пути за охват ног
-        self._view = None                # вид тонкого пути, удержанный за миг: (сумма взглядов, их вес) — его читают ноги
-        self._aside = np.random.default_rng(0)   # куда тонкий глаз взглянет в сторону (`_expect_load`: уроки из повёрнутой головы)
+        self._way: list = []             # (путь, ∫нагрузки, вид, ∫ситуации) — виды пути за охват ног
         self._path = 0.0                 # пройденный путь тела, м — счёт видов пути
         self._load = 0.0                 # ∫ боковой нагрузки, прочувствованной по пути (отолиты, м/с²) — урок ног
         self._sit = 0.0                  # путь, где руки были заняты ситуацией (`Wheel._situational`) — там посул не учится
@@ -62,18 +60,21 @@ class Vision:
                                   wide_fov=WIDE_CAM[1] if wide_fov is None else float(wide_fov))
         pre = default_eye().look(fr)
         self._memo = (image, arr, fr, right, pre, wide)
+        # мелкие клетки той же карты читают кадр следом (`form_of`): устройство считает их, пока хост читает ход мира
+        #   крупными — назад они не едут, их чтения берут земля и вид после шага мира
+        self.form_of(fr)
         return arr, fr, pre
 
-    def look_fine(self, fr):
-        """Прямой взгляд ТОНКОГО пути глаза (E₂ = 2.5°) по тому же разложению кадра — раз на кадр: форма и поверхности
-        (линии дороги — рукам, вид — посулу ног), без пары (биение читает грубый путь — поле и набегание)."""
-        if self._fine is not None and self._fine[0] is fr:
-            return self._fine[1]
-        from adapters.eye import Frames, parvo_eye
-        one = Frames(fr.grey, fr.opp, None, fr.shape, fr.fov, fr.wide, fr.wshape, fr.wfov)
-        sight = parvo_eye().look(one)
-        self._fine = (fr, sight)
-        return sight
+    def form_of(self, fr):
+        """Путь ФОРМЫ разложения кадра — мелкие клетки той же карты (`Eye.form`, E₂ = 2.5°), раз на разложение: они
+        остаются там, где их читали (на устройстве), и их читают земля поля (линии дороги — рукам) и вид за миг (посул ног);
+        пары у них нет — биение читают крупные клетки (поле хода и набегание)."""
+        if self._form is not None and self._form[0] is fr:
+            return self._form[1]
+        from adapters.eye import parvo_eye
+        form = parvo_eye().form(fr)
+        self._form = (fr, form)
+        return form
 
     def field(self):
         """Стоячее поле — одно на дом, в системе головы (`adapters/inner_eye`)."""
@@ -210,7 +211,7 @@ class Vision:
         seen = fld.seen_stands(pre, lane, *head)
         if seen is not None:
             ground.see_stands(seen[0], seen[1], seen[2])
-        lines = fld.seen_lines(self.look_fine(fr), lane, *head)
+        lines = fld.seen_lines(self.form_of(fr), lane, *head)
         if lines is not None:
             ground.lines.see(lines[0], lines[1], lines[2], total=True)
         # полоса тела гнётся по дуге, которой руль намерен идти (копия намерения руля, 1/м → 1/высота глаза)
@@ -231,48 +232,32 @@ class Vision:
         `Wheel._senses`). Без этого ноги узнавали об изгибе от рук на самом входе, жали до прожитых пределов и входили на
         10…12 м/с при 8.2 у учителя (09-21). УЧИТ МИР: вид, снятый за охват ног отсюда, — сильнейшей нагрузкой, прочувствованной
         отолитами на этом пути (средней за горизонт рук), если весь этот путь вела дорога (путь, где руки были заняты
-        ситуацией, — отворот, пячение, — не учит; удар не учит). Каждый кадр тонкий глаз ещё и взглядывает в сторону в пределах
-        привычного диапазона (`Cerebellum.eye_range`) — нагрузка дороги впереди от взгляда не меняется, цель та же.
+        ситуацией, — отворот, пячение, — не учит; удар не учит). ВИД ДЕРЖИТ ПОЛЕ — за миг, как положение в земле поля
+        (`InnerEye.hold_view`): ноги читают удержанное. Урок — не больше всей поправки (⊗ доля пути в охвате без меры: норма
+        набегания 4.7·10⁹ дала доле 2·10⁸, и связь ушла в бесконечность и `nan`, prereg12). ⊗ Уроки на взглядах в сторону
+        (тонкий глаз каждый кадр ещё и взглядывал вбок в пределах привычного диапазона, та же цель; до 09-25): без них посул
+        нагрузки впереди на записи кольца r +0.739 против +0.687 с ними — вид держит само поле, отдельного взгляда ему не нужно.
         ⊗ Дуга целью и бросок `дуга·v²` у ног (до 09-25) — формула квадрата, которой тело не знает (Игорь 09-25): нагрузку оно
         чувствует; ⊗ самая крутая прочувствованная дуга целью (до 09-24): объезды и перекрут хоста учили ноги тормозить там,
         где тело само вильнуло; ⊗ ПОСУЛ РУК (до 09-24 ночи) — память видов, учимая шумом центровки, увела тело с дороги: руки
-        ведёт то, что видно сейчас (`Wheel._act`), посул у ног — помощь, не руль (Игорь 09-18). ВИД ДЕРЖИТСЯ ЗА МИГ, как
-        положение в земле поля: взгляды складываются и стекают по времени (`Runtime.MOMENT_S`), ноги читают удержанное (Игорь
-        09-25: «брать с сырого кадра неправильно»; ⊗ вид кадра как есть: посул ногам мерцал 0.53 м/с² за тик при 0.43 обычных,
-        prereg12). Урок — не больше всей поправки (⊗ доля пути в охвате без меры: норма набегания 4.7·10⁹ дала доле 2·10⁸, и
-        связь ушла в бесконечность и `nan`, prereg12)."""
+        ведёт то, что видно сейчас (`Wheel._act`), посул у ног — помощь, не руль (Игорь 09-18)."""
         cb = self.rt._cerebellum
         if cb is None or not (body.v == body.v):
             return
-        now = self.look_fine(fr).apart
-        if now is None:
-            return
-        keep = float(np.exp(-float(step_s) / self.rt.MOMENT_S))
-        s0, w0 = self._view if self._view is not None and self._view[0].size == now.size else (0.0, 0.0)
-        self._view = (s0 * keep + now, w0 * keep + 1.0)
-        held = self._view[0] / self._view[1]
-        n = float(np.linalg.norm(held))
-        ctx = held / n if n > 0.0 else held
+        ctx = self.field().hold_view(self.form_of(fr), step_s, self.rt.MOMENT_S)
         # НОГИ читают вид на СВОЁМ горизонте — времени до касания: какая нагрузка ждёт тело на пути, который оно пройдёт за
         #   это время
         self.world["load_far"] = cb.feet.promise.expect(ctx)
         lim = cb.loom_limit()
         if self.rt._crashed_now or not lim or not body.moved > 0.0:
             return
-        span = cb.eye_range()
-        aside = None
-        if span:
-            from adapters.eye import Frames, parvo_eye
-            n = float(self._aside.uniform(-span, span))
-            one = Frames(fr.grey, fr.opp, None, fr.shape, fr.fov, fr.wide, fr.wshape, fr.wfov)
-            aside = (parvo_eye().look(one, gaze=(n, 0.0)).apart, n)
         wh, moved = self.rt.wheel, float(body.moved)
         self._path += moved
         # НАГРУЗКА по пути — интегралом (отолиты: что тело прочувствовало) ⊕ путь, где руки были заняты ситуацией
         law = self.rt._video_stream._depth_law
         self._load += (abs(float(law["g_lat"])) if law is not None and "g_lat" in law else 0.0) * moved
         self._sit += moved if wh._situational else 0.0
-        self._way.append((self._path, self._load, ctx, self._sit, aside))
+        self._way.append((self._path, self._load, ctx, self._sit))
         # охват — ход не ниже своего малого (⊗ охват по ходу глаза без пола, до 09-23: у стоящего и ползущего тела урок рос
         #   без меры)
         own = cb.own_pace()
@@ -286,8 +271,8 @@ class Vision:
             self._way.pop(0)                               # самый старый вид — тот, что снят ровно за охват ног отсюда
         share = min(1.0, moved / reach)
         # урок НОГАМ: вид, снятый за охват ног отсюда, — сильнейшей нагрузкой, прочувствованной на этом пути, если путь вела
-        #   дорога; взгляду в сторону — та же цель
-        p0, _r0, c0, s0, a0 = self._way[0]
+        #   дорога
+        p0, _r0, c0, s0 = self._way[0]
         if self._path - p0 >= far and self._sit == s0:
             strongest, b = 0.0, 0
             for a in range(len(self._way)):
@@ -297,8 +282,6 @@ class Vision:
                 if run >= hor:
                     strongest = max(strongest, abs(self._way[b][1] - self._way[a][1]) / run)
             cb.feet.promise.teach(c0, strongest, share, cb._t)
-            if a0 is not None and a0[0] is not None:
-                cb.feet.promise.teach(a0[0], strongest, share, cb._t)
 
     # ── фиксация ─────────────────────────────────────────────────────────────────────────────────
     def _features(self, image, gaze=(0.0, 0.0), right=None, wide=None) -> dict:

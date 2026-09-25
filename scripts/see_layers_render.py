@@ -134,7 +134,8 @@ def main() -> int:
     shape = _grey(frame).shape
     fr = eye.frames(frame, None, fov_deg=fov)
     cx, cy, sigma, oct_i, *_rest = eye._grid(shape, fov, gaze)
-    z_raw, seen = eye._gather(fr.grey, cx, cy, sigma, oct_i)
+    z_raw, _m, seen = eye._gather_t(fr.grey, cx, cy, sigma, oct_i)
+    z_raw = z_raw.cpu().numpy()
     print(f"{rec.name} f{at}: {eye.rings} x {eye.spokes} = {eye.rings * eye.spokes} cells, seen {int(seen.sum())} · "
           f"half of the rings lie inside {np.degrees(eye._ang[1][eye.rings // 2]):.1f} deg · "
           f"cell at 15 deg is {_width_at(eye, 15.0):.1f} deg wide", flush=True)
