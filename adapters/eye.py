@@ -563,15 +563,28 @@ class Eye:
 
         ax, ay = cell_dirs(ecc, self._alpha, gaze)
         cx, cy = to_px(ax, ay)
-        # масштаб кольца — геометрическое среднее радиального и касательного следа клетки в пикселях
-        # (одно число на кольцо — сознательное огрубление анизотропии)
-        ix, iy = to_px(*cell_dirs(edge, self._alpha, gaze))
-        rad = np.hypot(ix[1:] - ix[:-1], iy[1:] - iy[:-1]).mean(axis=1)
-        bx, by = to_px(*cell_dirs(ecc, self._alpha + TWO_PI / self.spokes, gaze))
-        tan = np.hypot(bx - cx, by - cy).mean(axis=1)
         # направление дальше четверти оборота от оси камеры она не изображает: тангенс заворачивается, и у широкой
         # камеры (150°) клетка на 120° от оси легла бы в кадр с ЧУЖОЙ стороны; у острой (90°) заворот и так за кадром
-        beyond = (np.abs(ax) >= 0.5 * np.pi) | (np.abs(ay) >= 0.5 * np.pi)
+        def far(tx, ty):
+            return (np.abs(tx) >= 0.5 * np.pi) | (np.abs(ty) >= 0.5 * np.pi)
+        beyond = far(ax, ay)
+        # масштаб кольца — геометрическое среднее радиального и касательного следа клетки в пикселях (одно число на кольцо:
+        #   на прямом взгляде след клетки от следа кольца не отходит и на 4%) — по его клеткам, что лежат в кадре этой камеры:
+        #   за кадром тангенс растёт без меры (за четвертью оборота заворачивается), и у взгляда в сторону (20°) внешние
+        #   кольца раздувались до полукадра — клетка в кадре читала габором в полкадра (⊗ до 09-25: след по всем спицам)
+        ex, ey = cell_dirs(edge, self._alpha, gaze)
+        ix, iy = to_px(ex, ey)
+        nx, ny = cell_dirs(ecc, self._alpha + TWO_PI / self.spokes, gaze)
+        bx, by = to_px(nx, ny)
+        imaged = (~(beyond | far(ex[:-1], ey[:-1]) | far(ex[1:], ey[1:]) | far(nx, ny))
+                  & (cx >= 0.0) & (cx < w) & (cy >= 0.0) & (cy < h))
+        k = imaged.sum(axis=1)
+        whole = (k == self.spokes) | (k == 0)            # кольцо в кадре целиком (или вовсе нет) — среднее всех спиц
+
+        def ring_mean(a):
+            return np.where(whole, a.mean(axis=1), np.where(imaged, a, 0.0).sum(axis=1) / np.maximum(k, 1))
+        rad = ring_mean(np.hypot(ix[1:] - ix[:-1], iy[1:] - iy[:-1]))
+        tan = ring_mean(np.hypot(bx - cx, by - cy))
         cx = np.where(beyond, -1e9, cx)
         cy = np.where(beyond, -1e9, cy)
         nat = 0.5 * np.sqrt(np.maximum(rad, 1e-3) * np.maximum(tan, 1e-3))
