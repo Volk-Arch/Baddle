@@ -210,7 +210,7 @@ class Vision:
         head = (0.0 if neck is None else float(neck), 0.0 if tilt is None else float(tilt), 0.0 if nod is None else float(nod))
         seen = fld.seen_stands(pre, lane, *head)
         if seen is not None:
-            ground.see_stands(seen[0], seen[1], seen[2])
+            ground.see_stands(*seen)
         lines = fld.seen_lines(self.form_of(fr), lane, *head)
         if lines is not None:
             ground.lines.see(lines[0], lines[1], lines[2], total=True)
