@@ -14,7 +14,7 @@ import math
 import cv2
 import numpy as np
 
-from adapters.eye import ORIENTS, TWO_PI, _BAND_EDGES, _SIGMA_MIN, _torch, cell_dirs, default_eye
+from adapters.eye import ORIENTS, TWO_PI, _BAND_EDGES, _SIGMA_MIN, cell_dirs, default_eye
 from core.primitives import settle_vertex
 from core.suppression_posterior import HALF_SATURATED
 
@@ -181,18 +181,13 @@ class InnerEye:
     """Стоячее поле мод в системе головы. Клетки те же, что у сетчатки при прямом взгляде, — второй разметки
     нет; фиксация читает поле своей сеткой через ту же карту сбора."""
 
-    __slots__ = ("eye", "_Vd", "_Vh", "n", "_ecc", "_alpha", "_width", "_theta", "_map", "_sig",
-                 "_fovea", "acts", "_mu0", "_E0", "_g0", "_rot", "_roll", "_d0", "_area", "_P0", "_f32", "_k32", "_kd", "_geo",
-                 "ground")
+    __slots__ = ("eye", "V", "n", "_ecc", "_alpha", "_width", "_theta", "_map", "_sig",
+                 "_fovea", "acts", "_mu0", "_E0", "_g0", "_rot", "_roll", "_d0", "_area", "_P0", "_f32", "_k32", "ground")
 
     def __init__(self, eye=None):
-        torch, dev = _torch()
         self.eye = eye if eye is not None else default_eye()
         r, sp = self.eye.rings, self.eye.spokes
-        # ПОЛЕ ЖИВЁТ НА УСТРОЙСТВЕ (Игорь 09-25: «загрузить поле на видеокарту и обновлять его, а не считать постоянно»):
-        #   держимое — там между кадрами; хосту — его зеркала для читателей (`V`, `_mu0`, `_E0`, `_d0`)
-        self._Vd = torch.zeros((r, sp, ORIENTS), dtype=torch.complex64, device=dev)   # что поле держит = предсказание
-        self._Vh = None                                           # зеркало держимого на хосте — по требованию читателя
+        self.V = np.zeros((r, sp, ORIENTS), dtype=np.complex64)   # что поле держит = предсказание
         self.n = 0                                                # прожито кадров
         self._ecc = np.asarray(self.eye.ecc_of(), dtype=float)
         self._alpha = np.asarray(self.eye._alpha, dtype=float)
@@ -200,13 +195,11 @@ class InnerEye:
         _edge = np.asarray(self.eye._ang[1], dtype=float)
         self._area = 2.0 * np.pi * (np.cos(_edge[:-1]) - np.cos(_edge[1:])) / float(sp)   # телесный угол клетки
         self._theta = np.asarray(self.eye._theta, dtype=float)
-        # геометрия поля в float32 — раз при рождении, на устройстве; сбор считает в ней
-        f32 = lambda a: torch.as_tensor(np.asarray(a, dtype=np.float32), device=dev)
-        self._f32 = (f32(self._ecc), f32(np.cos(self._alpha)), f32(np.sin(self._alpha)), f32(self._width),
-                     f32(np.cos(self._theta)), f32(np.sin(self._theta)))
-        self._geo = {"alpha": f32(self._alpha), "theta": f32(self._theta), "area": f32(self._area)}
+        # геометрия поля в float32 — раз при рождении; сбор считает в ней
+        self._f32 = (self._ecc.astype(np.float32), np.cos(self._alpha).astype(np.float32),
+                     np.sin(self._alpha).astype(np.float32), self._width.astype(np.float32),
+                     np.cos(self._theta).astype(np.float32), np.sin(self._theta).astype(np.float32))
         self._k32 = None                                          # несущая колец в float32 — с первого взгляда
-        self._kd = None                                           # она же — чтению хода (float32, на устройстве)
         self._fovea = float(self.eye._ang[1][_BAND_EDGES[1]])    # фовеальная полоса, рад — ширина метки
         self._map: dict = {}
         self._sig = None                                          # σ клетки, рад — с первого взгляда
@@ -220,20 +213,6 @@ class InnerEye:
         self._P0 = None                                           # что поле ждало на этом шаге (перенос прошлого)
         self.ground = Ground()                                    # земля поля: что лежит и стоит впереди, в системе тела
 
-    @property
-    def V(self) -> np.ndarray:
-        """Держимое поля на хосте — зеркало того, что живёт на устройстве (читателям и приборам)."""
-        if self._Vh is None:
-            self._Vh = self._Vd.cpu().numpy()
-        return self._Vh
-
-    @V.setter
-    def V(self, value) -> None:
-        torch, dev = _torch()
-        self._Vd = (value.to(dev) if isinstance(value, torch.Tensor)
-                    else torch.as_tensor(np.asarray(value, dtype=np.complex64), device=dev))
-        self._Vh = None
-
     # ── несущая клетки — у глаза, а не из ширины кольца ───────────
     def _take_sig(self, sight) -> None:
         """Взять σ каждого кольца на этом источнике, рад: несущая клетки — `π/σ` её габора (`Eye._kernels`), и σ
@@ -241,10 +220,8 @@ class InnerEye:
         сбрасывает карту переноса."""
         sig = np.arctan(np.asarray(sight.sigma_px, dtype=float) / max(float(sight.focal_px), 1e-9))
         if self._sig is None or sig.shape != self._sig.shape or not np.allclose(sig, self._sig):
-            torch, dev = _torch()
             self._sig = sig
-            self._k32 = torch.as_tensor(self._k().astype(np.float32), device=dev)
-            self._kd = self._k32
+            self._k32 = self._k().astype(np.float32)
             self._map = {}                                        # карта переноса несёт несущую — пересчёт
 
     def _k(self) -> np.ndarray:
@@ -272,16 +249,13 @@ class InnerEye:
             if got is not None:
                 return got
         # лестница поворота читает одну полосу колец — собирается только она (соседи — из всего поля)
-        torch, dev = _torch()
         lo, hi = (0, self._ecc.size) if rows is None else (int(rows[0]), int(rows[1]))
-        # точка источника — в двойной точности (сбор сам переводит её во float32): держимое копит ошибку точки шаг за шагом
-        ex = torch.as_tensor(self._ecc[lo:hi], dtype=torch.float64, device=dev)
-        al = torch.as_tensor(self._alpha, dtype=torch.float64, device=dev) - float(roll)
-        ca, sa = torch.cos(al)[None, :], torch.sin(al)[None, :]
+        ex, al = self._ecc[lo:hi], self._alpha - float(roll)
+        ca, sa = np.cos(al)[None, :], np.sin(al)[None, :]
         sx, sy = ex[:, None] * ca - float(d[0]), ex[:, None] * sa - float(d[1])
         if delta is not None:
             sx, sy = sx - delta * ca, sy - delta * sa
-        out = self._gather_at(sx, sy, self._f32[3][lo:hi, None])
+        out = self._gather_at(sx, sy, self._width[lo:hi, None])
         if key is not None:
             self._map[key] = out                                 # карта живёт кадр: `step` её сбрасывает
         return out
@@ -292,29 +266,32 @@ class InnerEye:
         оси соседей. Вес — поворот несущей соседа к той же точке × билинейная доля × согласие масштабов × внутри поля:
         так едут и несущая, и огибающая (одна ближайшая клетка несла бы только несущую). Один закон для карты хода
         мира (`_shift_map`) и кандидатов хода тела (`advance`)."""
-        # на устройстве, float32: все точки сбора разом; прибор, спросивший хостом, получает хост
-        torch, dev = _torch()
-        host = isinstance(sx, np.ndarray)
+        # float32 и запись на месте: временные массивы complex128 стоили дороже самих вычислений
         ex, cos_al, sin_al, width32, cos_th, sin_th = self._f32
-        sx = torch.as_tensor(sx, dtype=torch.float32, device=dev)
-        sy = torch.as_tensor(sy, dtype=torch.float32, device=dev)
-        ecc_s = torch.hypot(sx, sy)
-        ang_s = torch.remainder(torch.atan2(sy, sx), TWO_PI)
-        n_r, n_s = int(ex.numel()), int(cos_al.numel())
-        r_lo = torch.clamp(torch.searchsorted(ex, ecc_s.contiguous(), right=True) - 1, 0, n_r - 1)
-        r_hi = torch.clamp(r_lo + 1, max=n_r - 1)
+        sx = np.asarray(sx, dtype=np.float32)
+        sy = np.asarray(sy, dtype=np.float32)
+        ecc_s = np.hypot(sx, sy)
+        ang_s = np.arctan2(sy, sx) % np.float32(TWO_PI)
+        n_r, n_s = ex.size, cos_al.size
+        r_lo = np.searchsorted(ex, ecc_s, side="right") - 1
+        np.clip(r_lo, 0, n_r - 1, out=r_lo)
+        r_hi = np.minimum(r_lo + 1, n_r - 1)
         e_lo, e_hi = ex[r_lo], ex[r_hi]
         span = e_hi - e_lo
-        t_r = torch.clamp((ecc_s - e_lo) / torch.clamp(span, min=1e-12), 0.0, 1.0) * (span > 0)
-        f = ang_s * (n_s / TWO_PI)                                    # спицы равномерны от нуля
-        fl = torch.floor(f)
-        s_lo = torch.remainder(fl.long(), n_s)
-        s_hi = torch.remainder(s_lo + 1, n_s)
+        t_r = np.clip((ecc_s - e_lo) / np.maximum(span, np.float32(1e-12)), 0.0, 1.0) * (span > 0)
+        f = ang_s * np.float32(n_s / TWO_PI)                           # спицы равномерны от нуля
+        fl = np.floor(f)
+        s_lo = fl.astype(np.int64) % n_s
+        s_hi = (s_lo + 1) % n_s
         t_a = f - fl
+        shp = ecc_s.shape + (4,)
+        rings = np.empty(shp, dtype=np.int64)
+        spokes = np.empty(shp, dtype=np.int64)
+        bw = np.empty(shp, dtype=np.float32)
+        rings[..., 0] = r_lo; rings[..., 1] = r_lo; rings[..., 2] = r_hi; rings[..., 3] = r_hi
+        spokes[..., 0] = s_lo; spokes[..., 1] = s_hi; spokes[..., 2] = s_lo; spokes[..., 3] = s_hi
         u_r, u_a = 1.0 - t_r, 1.0 - t_a
-        rings = torch.stack([r_lo, r_lo, r_hi, r_hi], dim=-1)
-        spokes = torch.stack([s_lo, s_hi, s_lo, s_hi], dim=-1)
-        bw = torch.stack([u_r * u_a, u_r * t_a, t_r * u_a, t_r * t_a], dim=-1)
+        bw[..., 0] = u_r * u_a; bw[..., 1] = u_r * t_a; bw[..., 2] = t_r * u_a; bw[..., 3] = t_r * t_a
         inside = (ecc_s <= ex[-1])[..., None] & (bw > 1e-6)
         e_nb = ex[rings]
         dx = sx[..., None] - e_nb * cos_al[spokes]                    # промах точки мимо центра каждого соседа
@@ -323,29 +300,25 @@ class InnerEye:
         # обратен наивному (сбор «откуда берёт» переворачивает разности), по y прямой (ядро считает y вниз, поле — вверх)
         k = self._k32[rings][..., None]
         phase = k * (dy[..., None] * sin_th - dx[..., None] * cos_th)
+        ramp = np.empty(phase.shape, dtype=np.complex64)
+        np.cos(phase, out=ramp.real)
+        np.sin(phase, out=ramp.imag)
         # вес по согласию масштабов — отношение ширин колец источника и цели: грубое в тонкое целиком раздувает остаток
-        wid = torch.as_tensor(width, dtype=torch.float32, device=dev)[..., None]
+        wid = np.asarray(width, dtype=np.float32)[..., None]
         w_nb = width32[rings]
-        w = torch.minimum(w_nb, wid) / torch.maximum(w_nb, wid) * bw * inside
-        ramp = torch.polar(w[..., None].expand_as(phase).contiguous(), phase)   # поворот × доля × согласие × внутри
-        if host:
-            return rings.cpu().numpy(), spokes.cpu().numpy(), ramp.cpu().numpy()
+        w = np.minimum(w_nb, wid) / np.maximum(w_nb, wid)
+        w *= bw
+        w *= inside
+        ramp *= w[..., None]                                          # один комплексный вес: поворот × доля × согласие × внутри
         return rings, spokes, ramp
 
     def _transport(self, F: np.ndarray, d, delta=None, rows=None, roll: float = 0.0) -> np.ndarray:
         """`F`, собранное после сдвига содержимого на `d` ⊕ `delta` ⊕ крена `roll`, — утверждение о том, что увидит сетчатка;
         `rows` — только эта полоса колец (лестница поворота), соседи из всего `F`."""
-        torch, dev = _torch()
-        host = isinstance(F, np.ndarray)                          # прибор спрашивает хостом — хостом и ответ
-        Fd = torch.as_tensor(F, device=dev) if host else F
-        if delta is not None and isinstance(delta, np.ndarray):
-            delta = torch.as_tensor(delta.astype(np.float32), device=dev)
         if self.n == 0 or self._sig is None:
-            out = torch.zeros_like(Fd if rows is None else Fd[rows[0]:rows[1]])      # пустому полю переносить нечего
-        else:
-            ring, spoke, rw = self._shift_map(d, delta, rows, roll)
-            out = (Fd[ring, spoke] * rw).sum(dim=-2)
-        return out.cpu().numpy() if host else out
+            return np.zeros_like(self.V if rows is None else self.V[rows[0]:rows[1]])   # пустому полю переносить нечего
+        ring, spoke, rw = self._shift_map(d, delta, rows, roll)
+        return (F[ring, spoke] * rw).sum(axis=-2)
 
     # ── ход мира, прочитанный из самого поля ────────────────────────────────────────────
     def flow(self, z, against=None, rows=None) -> tuple:
@@ -355,26 +328,23 @@ class InnerEye:
         Пустому полю — нуль."""
         if self.n == 0:
             return (0.0, 0.0), 0.0
-        torch, dev = _torch()
-        z = torch.as_tensor(z, device=dev)
-        k = self._kd.double()[:, None, None]                    # суммы МНК — в двойной точности, как было
+        k = self._k()[:, None, None]
         if rows is None:
-            b = z * torch.conj(self._Vd if against is None else against)
+            b = np.asarray(z) * np.conj(self.V if against is None else against)
         else:
             lo, hi = rows
-            zz = z[lo:hi]
-            ag = self._Vd[lo:hi] if against is None else (against if against.shape[0] == zz.shape[0] else against[lo:hi])
-            b, k = zz * torch.conj(ag), k[lo:hi]                 # перенос может быть уже одной полосой
-        amp = b.abs().double()
-        ph = torch.angle(b).double()
-        th = self._geo["theta"].double()
-        a1 = k * torch.cos(th)
-        a2 = -k * torch.sin(th)
-        sums = torch.stack([(amp * a1 * a1).sum(), (amp * a1 * a2).sum(), (amp * a2 * a2).sum(), (amp * a1 * ph).sum(),
-                            (amp * a2 * ph).sum(), amp.max(), amp.mean(), torch.isfinite(amp).any().float()])
-        s11, s12, s22, t1, t2, amax, amean, fin = (float(v) for v in sums.double().cpu().numpy())   # одна передача
-        if not fin > 0.0 or amax <= 1e-12:
+            zz = np.asarray(z)[lo:hi]
+            ag = self.V[lo:hi] if against is None else (against if against.shape[0] == zz.shape[0] else against[lo:hi])
+            b, k = zz * np.conj(ag), k[lo:hi]                    # перенос может быть уже одной полосой
+        amp = np.abs(b)
+        if not np.isfinite(amp).any() or amp.max() <= 1e-12:
             return (0.0, 0.0), 0.0
+        ph = np.angle(b)
+        a1 = np.broadcast_to(k * np.cos(self._theta), b.shape)
+        a2 = np.broadcast_to(-k * np.sin(self._theta), b.shape)
+        s11 = float((amp * a1 * a1).sum()); s12 = float((amp * a1 * a2).sum())
+        s22 = float((amp * a2 * a2).sum())
+        t1 = float((amp * a1 * ph).sum()); t2 = float((amp * a2 * ph).sum())
         det = s11 * s22 - s12 * s12
         if abs(det) < 1e-12:
             return (0.0, 0.0), 0.0
@@ -382,20 +352,19 @@ class InnerEye:
         dy = (t2 * s11 - t1 * s12) / det
         # зажим шириной внешнего кольца — однозначность фазы: дальше ответ заворачивается
         lim = float(self._width[-1])
-        return (float(np.clip(dx, -lim, lim)), float(np.clip(dy, -lim, lim))), amean
+        return (float(np.clip(dx, -lim, lim)), float(np.clip(dy, -lim, lim))), float(amp.mean())
 
     def _radial(self, z, against) -> np.ndarray:
         """Ход вперёд на клетку (RINGS, SPOKES): остаток биения `z` против предсказания `against` вдоль её спицы —
         сдвиг δ по спице α поворачивает фазу на `k·δ·cos(α + θ)`, одна неизвестная на восемь ориентаций, тот же
         взвешенный МНК. Радиальный край радиального сдвига не несёт (апертура), и он ему не нужен."""
-        torch, dev = _torch()
-        b = torch.as_tensor(z, device=dev) * torch.conj(against)
-        amp, ph = b.abs().double(), torch.angle(b).double()
-        k = self._kd.double()[:, None, None]
-        a = k * torch.cos(self._geo["alpha"].double()[None, :, None] + self._geo["theta"].double()[None, None, :])
+        b = np.asarray(z) * np.conj(against)
+        amp, ph = np.abs(b), np.angle(b)
+        k = self._k()[:, None, None]
+        a = k * np.cos(self._alpha[None, :, None] + self._theta[None, None, :])
         num, den = (amp * a * ph).sum(2), (amp * a * a).sum(2)
         ok = den > 1e-12
-        return torch.where(ok, num / torch.where(ok, den, torch.ones_like(den)), torch.zeros_like(num))
+        return np.where(ok, num / np.where(ok, den, 1.0), 0.0)
 
     def _window(self, z, start, roll: float = 0.0) -> tuple:
         """Поворот из окна вокруг приора — вершиной интерференции крупных колец. Приор (каналы тела или прошлый
@@ -403,10 +372,9 @@ class InnerEye:
         Ширина окна — σ крупнейшей видимой клетки, шаг кандидатов — половина σ мельчайшей в той же ступени (оттуда
         лестница дочитывает без завёртки). Кольцо складывает биение своих клеток (радиальный ход по спицам гасит себя
         сам) и голосует фазой несущей в своей однозначности ±σ; вершина суммы — начало лестницы."""
-        torch, dev = _torch()
         lo, hi = _LADDER[0]
-        b = torch.as_tensor(z, device=dev)[lo:hi] * torch.conj(self._transport(self._Vd, start, rows=(lo, hi), roll=roll))
-        live = (b.abs().sum(dim=(1, 2)) > 1e-12).cpu().numpy()
+        b = np.asarray(z)[lo:hi] * np.conj(self._transport(self.V, start, rows=(lo, hi), roll=roll))
+        live = np.abs(b).sum(axis=(1, 2)) > 1e-12
         if not live.any():
             return start
         sig, k = self._sig[lo:hi], self._k()[lo:hi]
@@ -415,13 +383,11 @@ class InnerEye:
         dx, dy = np.meshgrid(g, g, indexing="ij")
         # e^{−ik(dx·cosθ − dy·sinθ)} = e^{−ik·dx·cosθ}·e^{+ik·dy·sinθ}: экспоненты по осям порознь, сумма по ориентациям
         #   одним einsum — 2·G экспонент вместо G² на кольцо-ориентацию
-        kg = torch.as_tensor(k[None, :, None] * g[:, None, None], dtype=torch.float64, device=dev)   # (G, кольца, 1)
-        th = self._geo["theta"].double()
-        ex = b.to(torch.complex128).sum(dim=1)[None] * torch.polar(torch.ones_like(kg * th), -kg * torch.cos(th))
-        ey = torch.polar(torch.ones_like(kg * th), kg * torch.sin(th))
-        e = torch.real(torch.einsum("iro,jro->ijr", ex, ey))                         # (кандидаты², кольца)
-        vote = torch.as_tensor((np.hypot(dx, dy)[..., None] < sig[None, None, :]) & live[None, None, :], device=dev)
-        i, j = np.unravel_index(int(torch.argmax((e * vote).sum(dim=2))), dx.shape)
+        ex = b.sum(axis=1)[None] * np.exp(-1j * k[None, :, None] * g[:, None, None] * np.cos(self._theta)[None, None, :])
+        ey = np.exp(1j * k[None, :, None] * g[:, None, None] * np.sin(self._theta)[None, None, :])
+        e = np.real(np.einsum("iro,jro->ijr", ex, ey))                               # (кандидаты², кольца)
+        vote = (np.hypot(dx, dy)[..., None] < sig[None, None, :]) & live[None, None, :]
+        i, j = np.unravel_index(int(np.argmax((e * vote).sum(axis=2))), dx.shape)
         return (float(start[0] + g[i]), float(start[1] + g[j]))
 
     def motion(self, z, turn=None, roll: float = 0.0) -> tuple:
@@ -431,19 +397,17 @@ class InnerEye:
         накопленного предсказания. Крен головы (`roll`) не читается — его объявляет тело (проприоцепция шеи), и перенос
         вращает содержимое на него при всяком кандидате. Радиальный ход — на клетку против предсказания поворота, без
         памяти."""
-        torch, dev = _torch()
         if self.n == 0 or self._sig is None:
-            return (0.0, 0.0), torch.zeros(tuple(self._Vd.shape[:2]), device=dev), 0.0
+            return (0.0, 0.0), np.zeros(self.V.shape[:2]), 0.0
         rot = self._window(z, (-float(turn[0]), -float(turn[1])) if turn is not None else self._rot, roll)
         conf = 0.0
         for j, rows in enumerate(_LADDER):
-            r, c = self.flow(z, self._transport(self._Vd, rot, rows=rows, roll=roll), rows)
+            r, c = self.flow(z, self._transport(self.V, rot, rows=rows, roll=roll), rows)
             rot = (rot[0] + r[0], rot[1] + r[1])
             conf = c if j == 0 else conf
         # радиальный ход — одним чтением: дочитывание глубже σ ищет содержимое, а не ход, и объясняло бы
         #   переносом смену вещи
-        delta = self._radial(z, self._transport(self._Vd, rot, roll=roll))
-        return rot, (delta.cpu().numpy() if isinstance(z, np.ndarray) else delta), conf   # прибору — хостом
+        return rot, self._radial(z, self._transport(self.V, rot, roll=roll)), conf
 
     # ── парные клетки — одно чтение пары на ход и дальность впереди ─────────
     def _pair(self, sight) -> "tuple | None":
@@ -531,14 +495,12 @@ class InnerEye:
         if pr is None or self._sig is None or reach is None or not reach > 0.0:
             return float("nan")
         ok, R, th, al = pr                                                        # дальность — разносов глаз
-        if ok.sum() < self._Vd.shape[1]:
+        if ok.sum() < self.V.shape[1]:
             return float("nan")
-        torch, dev = _torch()
-        dv = lambda a: torch.as_tensor(np.asarray(a, dtype=np.float64), device=dev)   # точки — в двойной, сбор сам во float32
-        zc = torch.as_tensor(np.asarray(sight.z, dtype=np.complex64)[ok], device=dev)   # (клетки, ориентации)
-        wd = dv(np.broadcast_to(self._width[:, None], ok.shape)[ok])
-        ys, xs = dv(R * np.sin(th)), dv(R * np.cos(th))
-        ca, sa = torch.cos(dv(al - float(roll))), torch.sin(dv(al - float(roll)))    # крен головы вращает содержимое
+        zc = np.asarray(sight.z, dtype=np.complex64)[ok]                          # (клетки, ориентации)
+        wd = np.broadcast_to(self._width[:, None], ok.shape)[ok]
+        ys, xs = R * np.sin(th), R * np.cos(th)
+        al = al - float(roll)                                                     # крен головы вращает содержимое
 
         def land(a):
             # ландшафт скошен сбором: пик стоит на +0.30 разноса за шаг ОДНОРОДНО по скоростям и поворотам (мерено 09-16,
@@ -546,12 +508,11 @@ class InnerEye:
             #   судья не судит (абсолют несёт масштаб оценщика). ⊗ Сравнение в обе стороны (⊕ вид, перенесённый назад к
             #   полю) снимало уровень до 1.03, но вносило зависимость от скорости: +0.24 разноса на 3…5 м/с против +0.04
             #   на 7…9 — судья ③ хуже, `vision_memory` 5/6 → 3/6. Отношение важнее абсолюта.
-            aa = dv(np.atleast_1d(a))
-            src = torch.atan2(ys[None, :], xs[None, :] + aa[:, None])             # где было содержимое до шага
-            ring, spoke, rw = self._gather_at(src * ca - float(rot[0]), src * sa - float(rot[1]), wd)
-            P = (self._Vd[ring, spoke] * rw).sum(dim=-2)                            # (канд., клетки, ор.)
-            agree = torch.real((zc[None] * torch.conj(P)).sum(dim=2))
-            return (agree / torch.clamp(torch.sqrt((P.abs() ** 2).sum(dim=2)), min=1e-12)).sum(dim=1).double().cpu().numpy()
+            src = np.arctan2(ys[None, :], xs[None, :] + a[:, None])               # где было содержимое до шага
+            ring, spoke, rw = self._gather_at(src * np.cos(al) - float(rot[0]), src * np.sin(al) - float(rot[1]), wd)
+            P = (self.V[ring, spoke] * rw).sum(axis=-2)                             # (канд., клетки, ор.)
+            agree = np.real((zc[None] * np.conj(P)).sum(axis=2))
+            return (agree / np.maximum(np.sqrt((np.abs(P) ** 2).sum(axis=2)), 1e-12)).sum(axis=1)
 
         q = float(reach) * np.linspace(0.0, 1.0, _LAND_N + 1) ** 2               # популяция: густо у нуля, реже к охвату
         grid = np.concatenate((-q[:0:-1], q))
@@ -559,29 +520,26 @@ class InnerEye:
 
     # ── остаток при взгляде — одна арифметика на шаг мира и на чтение фиксацией ─────────
     def _residual(self, sight, P):
-        torch, dev = _torch()
-        if isinstance(P, np.ndarray):                          # прибор спрашивает хостом — хостом и ответ
-            r = self._residual(sight, torch.as_tensor(P.astype(np.complex64), device=dev))
-            return {**r, **{k: r[k].cpu().numpy() for k in ("E", "A", "mu")}}
-        z = torch.as_tensor(np.asarray(sight.z, dtype=np.complex64), device=dev)
-        seen = torch.as_tensor(np.asarray(sight.seen, dtype=bool), device=dev)
-        E = z - P                                              # остаток — то, чего предсказание не объяснило
+        z = np.asarray(sight.z, dtype=np.complex64)
+        seen = np.asarray(sight.seen, dtype=bool)
+        E = (z - P).astype(np.complex64)                       # остаток — то, чего предсказание не объяснило
         # доля остатка — относительно самого измерения `|z − P| / |z|`: относительно суммы обоих новизна занижена
         # по построению (два несвязанных поля дают ≈ 0.7), а когерентность у восьми ориентаций даёт ≈ 1/√8 и
         # случайным векторам. Своё предсказание даёт 0, чужое ≥ 1 зажимается в единицу, пустое — ровно 1.
-        zz = z.abs().sum(dim=2)
-        mu = torch.clamp(E.abs().sum(dim=2) / torch.clamp(zz, min=1e-12), 0.0, 1.0)
-        mu = torch.where(zz > 1e-9, mu, torch.ones_like(mu))
-        A = torch.where(seen[:, :, None], P + mu[:, :, None] * E, P)
+        zz = np.abs(z).sum(axis=2)
+        mu = np.clip(np.abs(E).sum(axis=2) / np.maximum(zz, 1e-12), 0.0, 1.0)
+        mu = np.where(zz > 1e-9, mu, 1.0)
+        A = np.where(seen[:, :, None], P + mu[:, :, None] * E, P).astype(np.complex64)
         # неожиданность безразмерна энергией вида (иначе зависела бы от контраста кадра); 1.0 — «предсказание
         # бесполезно». Доля мира — по телесному углу клетки, не по счёту: треть клеток лежит в фовее, которую
         # всякий поворот шире её заменяет целиком, и счёт по клеткам мерил бы поворот, а не мир.
-        a = self._geo["area"].double()[:, None] * seen
-        sums = torch.stack([a.sum(), (mu.double() * a).sum(), (E.abs().sum(dim=2).double() * a).sum(), (zz.double() * a).sum()])
-        tot, mua, ea, za = (float(v) for v in sums.double().cpu().numpy())
+        a = self._area[:, None] * seen
+        tot = float(a.sum())
         return {"E": E, "A": A, "mu": mu,
-                "explained": float(1.0 - mua / tot) if tot > 0.0 else 0.0,
-                "surprise": (ea / max(za, 1e-12)) if tot > 0.0 else 0.0}
+                "explained": float(1.0 - (mu * a).sum() / tot) if tot > 0.0 else 0.0,
+                "surprise": (float((np.abs(E).sum(axis=2) * a).sum()
+                                   / max(float((np.abs(z).sum(axis=2) * a).sum()), 1e-12))
+                             if tot > 0.0 else 0.0)}
 
     def step(self, sight, turn=None, reach=None, dt: float = 0.0, roll: float = 0.0) -> dict:
         """Шаг мира, раз на кадр прямым взглядом: прочесть ход мира остатком → перенести → сравнить → толкнуть
@@ -597,8 +555,7 @@ class InnerEye:
         лежит и стоит впереди и как близко то, что видит пара, — у ЗЕМЛИ поля (`ground`): её переносит и кормит зрение
         (`Vision.world_step`)."""
         self._map = {}                                              # кэш карты переноса — на кадр: между кадрами ключи не повторяются
-        torch, dev = _torch()
-        z = torch.as_tensor(np.asarray(sight.z, dtype=np.complex64), device=dev)
+        z = np.asarray(sight.z, dtype=np.complex64)
         self._take_sig(sight)
         self._g0 = (float(sight.gaze[0]), float(sight.gaze[1]))
         # собственный поворот — сдвиг содержимого с обратным знаком (голова правее — мир на сетчатке левее);
@@ -607,17 +564,12 @@ class InnerEye:
         moved = self.advance(sight, rot, reach, roll) if self.n else float("nan")
         act_res = (float(np.hypot(rot[0] + float(turn[0]), rot[1] + float(turn[1])))
                    if turn is not None and self.n else None)
-        P = self._transport(self._Vd, rot, delta, roll=roll)
+        P = self._transport(self.V, rot, delta, roll=roll)
         r = self._residual(sight, P)
         self._P0 = P
-        self._Vd, self._Vh = r["A"], None
+        self.V = r["A"]
         self.n += 1
-        # зеркала читателям — одной передачей: необъяснённое, остаток, радиальный ход
-        back = torch.cat([r["mu"].reshape(-1), torch.view_as_real(r["E"]).reshape(-1), delta.reshape(-1).float()]).cpu().numpy()
-        m, e = r["mu"].numel(), 2 * r["E"].numel()
-        r["mu"] = back[:m].reshape(tuple(r["mu"].shape))
-        r["E"] = back[m:m + e].reshape(tuple(r["E"].shape) + (2,)).view(np.complex64)[..., 0]
-        self._rot, self._d0, self._roll = rot, back[m + e:].reshape(tuple(delta.shape)), float(roll)
+        self._rot, self._d0, self._roll = rot, delta, float(roll)
         # метки осмотра едут с содержимым своим местным ходом, тают там, где мир снова удивил, и тают временем —
         #   торможение возврата у зверя держится секунды, не пока мир не удивит
         if self.acts:
@@ -682,12 +634,12 @@ class InnerEye:
         вокруг него не в счёт — торможение тормозит возврат, а не взгляд, который ещё стоит (иначе в потоке фиксация
         сбрасывала бы себя с вещи на следующем кадре)."""
         if not self.acts:
-            return np.zeros(tuple(self._Vd.shape[:2]), dtype=np.float32)
+            return np.zeros(self.V.shape[:2], dtype=np.float32)
         a = np.asarray(self.acts, dtype=float)
         if spare is not None:
             a = a[np.hypot(a[:, 0] - float(spare[0]), a[:, 1] - float(spare[1])) > self._fovea]
             if a.shape[0] == 0:
-                return np.zeros(tuple(self._Vd.shape[:2]), dtype=np.float32)
+                return np.zeros(self.V.shape[:2], dtype=np.float32)
         cx, cy = cell_dirs(self._ecc, self._alpha, sight.gaze)
         d = np.hypot(cx[..., None] - a[None, None, :, 0], cy[..., None] - a[None, None, :, 1])
         f = (a[None, None, :, 2] * (d <= self._fovea)).sum(axis=2)
