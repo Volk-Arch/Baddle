@@ -89,7 +89,8 @@ class Ground:
     (Игорь 09-25: «брать с сырого кадра неправильно — мы сводим в стоячее поле, и только оно доступно»). Тело прошло и
     повернуло — неподвижный мир уехал назад и повернулся: земля переносится своим ходом (`carry`: путь ⊕ поворот каналов), а
     увиденное ложится в свои клетки — линии дороги с тонкого пути (форма, `InnerEye.seen_lines`), стоящее и дорога с пары
-    (дальность, `InnerEye.seen_stands`). Клетка держит СРЕДНЕЕ того, что о ней видели, и взгляды стекают по времени (`relax`) —
+    (дальность, `InnerEye.seen_stands`), и сколько сетчатки пары смотрело в клетку (`seen` — вес её дальности в потоке сцены).
+    Клетка держит СРЕДНЕЕ того, что о ней видели, и взгляды стекают по времени (`relax`) —
     релаксация поля: «поле отпускает, когда давление ушло, — по времени» (`docs/wave-operations.ru.md` §9). Линии — за МИГ:
     ближний пояс виден каждый кадр, вспышка одного взгляда тонет в соседних, переменившееся видно через миг. Стоящее — за
     время, за которое тело своим ходом дошло бы до него (время до касания, Lee 1976): далёкое держится, пока до него далеко, и
@@ -110,6 +111,7 @@ class Ground:
     def __init__(self):
         self.lines = _Layer(*Ground.LINES)
         self.stands = _Layer(*Ground.STANDS)
+        self.seen = _Layer(*Ground.STANDS)                        # сколько клеток сетчатки пары смотрело сюда за взгляд
         self.front = 0.0                                          # где перёд тела, высот глаза вперёд от глаза: ближе — само тело
 
     def carry(self, path: float, turn: float, step: float, moment: float, pace: "float | None", front: float) -> None:
@@ -120,19 +122,24 @@ class Ground:
         self.lines.relax(math.exp(-step / moment))
         st = self.stands
         reach = np.hypot(st.x, st.y) / float(pace) if pace else 0.0
-        st.relax(np.exp(-step / np.maximum(moment, reach)))
-        for layer in (self.lines, self.stands):
+        keep = np.exp(-step / np.maximum(moment, reach))
+        for layer in (self.stands, self.seen):
+            layer.relax(keep)
+        for layer in (self.lines, self.stands, self.seen):
             layer.carry(path, turn)
         self.front = float(front)
         body = (st.x < self.front) & (np.abs(st.y) <= 1.0)
-        st.sum[body] = 0.0
-        st.n[body] = 0.0
+        for layer in (self.stands, self.seen):
+            layer.sum[body] = 0.0
+            layer.n[body] = 0.0
 
     def see_stands(self, x, y, stands) -> None:
-        """Взгляд пары этого кадра — в стоящее земли (среднее: стоит ли); ближе переда в своей полосе — само тело, не мир."""
+        """Взгляд пары этого кадра — в стоящее земли (среднее: стоит ли) и в то, сколько сетчатки туда смотрело (сумма клеток);
+        ближе переда в своей полосе — само тело, не мир."""
         x, y = np.asarray(x), np.asarray(y)
         world = ~((x < self.front) & (np.abs(y) <= 1.0))
         self.stands.see(x[world], y[world], np.asarray(stands, dtype=float)[world], total=False)
+        self.seen.see(x[world], y[world], np.ones(int(world.sum())), total=True)
 
     def read(self, bend: float = 0.0) -> tuple:
         """Чувства тела из земли → (линии слева, линии справа — энергия вдоль хода в ближнем поясе, 2…5 высот глаза вперёд и
@@ -140,9 +147,11 @@ class Ground:
         чисто, `nan` пара ещё не видела; тяга левой и правой руки — углом обхода, рад: стоящее справа в полосе тянет левую руку,
         стоящее слева — правую, `atan2(1 − |y|, x)`: на сколько повернуть курс, чтобы ось тела прошла его на полуширине полосы;
         поток левого и правого бока — сильнейший угловой поток стоящего вне полосы на единицу хода, `|y|/(x² + y²)`, 1/высота:
-        так течёт по сетчатке стоящее сбоку у идущего тела, Srinivasan 1991). Полоса — ±1 высота глаза вбок от дуги
-        намерения `bend` (1/высота глаза, копия намерения руля): `y − bend·x²/2`. Стоит там, где это видели не реже половины
-        взглядов и хотя бы на пол-взгляда за последний миг."""
+        так течёт по сетчатке стоящее сбоку у идущего тела, Srinivasan 1991; близость того, что видит пара, — средняя обратная
+        дальность земли, взвешенная тем, сколько сетчатки туда смотрело (`seen`), 1/высота: ход на неё — поток сцены, каким
+        его видит сетчатка, — `nan`, пока пара не видела ничего). Полоса — ±1 высота глаза вбок от дуги намерения `bend`
+        (1/высота глаза, копия намерения руля): `y − bend·x²/2`. Стоит там, где это видели не реже половины взглядов и хотя бы
+        на пол-взгляда за последний миг."""
         la = self.lines
         band = ((la.n > 0.0) & (la.x >= NEAR_BAND[0]) & (la.x <= NEAR_BAND[1]) & (np.abs(la.y) >= 0.2)
                 & (np.abs(la.y) <= 3.0))
@@ -150,18 +159,21 @@ class Ground:
         line_l, line_r = float(w[band & (la.y < 0.0)].sum()), float(w[band & (la.y > 0.0)].sum())
         st = self.stands
         if not (st.n > 0.0).any():
-            return line_l, line_r, float("nan"), 0.0, 0.0, 0.0, 0.0
+            return line_l, line_r, float("nan"), 0.0, 0.0, 0.0, 0.0, float("nan")
         x = np.broadcast_to(st.x, st.n.shape)
         y = st.y - 0.5 * float(bend) * st.x * st.x                               # вбок от дуги намерения
+        pts = self.seen.sum
+        near = float((pts / np.hypot(x, st.y)).sum() / pts.sum()) if pts.sum() > 0.0 else float("nan")
         stands = (st.sum >= HALF_SATURATED) & (st.mean() >= HALF_SATURATED)
         lane, side = stands & (np.abs(y) <= 1.0), stands & (np.abs(y) > 1.0)
         flow = np.where(side, np.abs(y) / (x * x + y * y), 0.0)
         flanks = (float(flow[y < 0.0].max(initial=0.0)), float(flow[y > 0.0].max(initial=0.0)))
         if not lane.any():
-            return (line_l, line_r, float("inf"), 0.0, 0.0) + flanks
+            return (line_l, line_r, float("inf"), 0.0, 0.0) + flanks + (near,)
         pull = np.where(lane, np.arctan2(1.0 - np.abs(y), x), 0.0)
         free = float(np.hypot(x, st.y)[lane].min())
-        return (line_l, line_r, free, float(pull[y >= 0.0].max(initial=0.0)), float(pull[y < 0.0].max(initial=0.0))) + flanks
+        return ((line_l, line_r, free, float(pull[y >= 0.0].max(initial=0.0)), float(pull[y < 0.0].max(initial=0.0)))
+                + flanks + (near,))
 
 
 
@@ -539,9 +551,9 @@ class InnerEye:
         насколько голова наклонилась за этот шаг (содержимое вращается на него: приор крена — проприоцепция шеи, не
         чтение). `dt` — секунд мира с прошлого шага (0 — у источника без часов метки временем не тают). → {`shift` —
         прочитанный поворот; `act_residual` — сколько лестница дочитала сверх объявленного `turn` (None без него);
-        `explained` — доля объяснённого; `surprise` — величина необъяснённого; `advance` — ход тела за кадр, разносов;
-        `around` — обычная (медианная) дальность того, что видит пара, разносов (`nan` без пары): знаменатель потока
-        сцены}. Что лежит и стоит впереди — у ЗЕМЛИ поля (`ground`): её переносит и кормит зрение (`Vision.world_step`)."""
+        `explained` — доля объяснённого; `surprise` — величина необъяснённого; `advance` — ход тела за кадр, разносов}. Что
+        лежит и стоит впереди и как близко то, что видит пара, — у ЗЕМЛИ поля (`ground`): её переносит и кормит зрение
+        (`Vision.world_step`)."""
         self._map = {}                                              # кэш карты переноса — на кадр: между кадрами ключи не повторяются
         z = np.asarray(sight.z, dtype=np.complex64)
         self._take_sig(sight)
@@ -550,8 +562,6 @@ class InnerEye:
         #   `motion` читает сдвиг содержимого
         rot, delta, _conf = self.motion(z, turn, roll)
         moved = self.advance(sight, rot, reach, roll) if self.n else float("nan")
-        pr = self._pair(sight)
-        around = float(np.median(pr[1])) if pr is not None else float("nan")   # обычная дальность видимого парой, разносов
         act_res = (float(np.hypot(rot[0] + float(turn[0]), rot[1] + float(turn[1])))
                    if turn is not None and self.n else None)
         P = self._transport(self.V, rot, delta, roll=roll)
@@ -573,7 +583,7 @@ class InnerEye:
         self._mu0 = r["mu"]
         self._E0 = r["E"]
         return {"shift": rot, "act_residual": act_res,
-                "explained": r["explained"], "surprise": r["surprise"], "advance": moved, "around": around}
+                "explained": r["explained"], "surprise": r["surprise"], "advance": moved}
 
     # ── осмотренное: торможение возврата как память об акте ─────────────────────────────
     def inspect(self, gaze) -> None:

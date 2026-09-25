@@ -35,6 +35,7 @@ class Vision:
         self._surprise_hist = None       # прожитая неожиданность шага мира (`Lived`)
         self._charge_hist = None         # прожитый заряд момента (`Lived`)
         self._way: list = []             # (путь, ∫нагрузки, вид, ∫ситуации, вид в сторону) — виды пути за охват ног
+        self._view = None                # вид тонкого пути, удержанный за миг: (сумма взглядов, их вес) — его читают ноги
         self._aside = np.random.default_rng(0)   # куда тонкий глаз взглянет в сторону (`_expect_load`: уроки из повёрнутой головы)
         self._path = 0.0                 # пройденный путь тела, м — счёт видов пути
         self._load = 0.0                 # ∫ боковой нагрузки, прочувствованной по пути (отолиты, м/с²) — урок ног
@@ -138,7 +139,7 @@ class Vision:
                       "pull": (0.0, 0.0),               # тяги рук — углом обхода, рад: единица курса
                       "flanks": (0.0, 0.0),             # бока — сильнейший угловой поток стоящего вне полосы на единицу хода, 1/м
                       "lines": (0.0, 0.0),              # линии дороги слева и справа — центровке рук
-                      "flow": float("nan"),             # поток сцены, 1/с: ход глаза / обычная дальность видимого парой
+                      "flow": float("nan"),             # поток сцены, 1/с: ход ⊕ близость того, что видит пара (земля поля)
                       "load_far": None}                 # сильнейшая боковая нагрузка на пути за время до касания — вид ногам, м/с²
         if body is not None:
             adv = w["advance"]
@@ -164,12 +165,7 @@ class Vision:
             body.advance(took[0], took[2])
             if lane is not None:
                 self._ground_step(fr, pre, body, took, step_s, lane, neck, tilt, nod)
-            self._expect_load(fr, body)
-            around = float(w["around"]) * bl
-            if body.v == body.v and around == around and around > 0.0:
-                # поток сцены — того же рода, что набегание (ход / дальность), но по всему видимому, не по полосе: в
-                #   узком месте он велик при том же ходе — второе чувство ног (`Wheel._feet`)
-                self.world["flow"] = max(0.0, float(body.v)) / around
+            self._expect_load(fr, body, step_s)
         # событие кадра — неожиданность шага мира «из ряда вон» над нормой своего потока (`Lived`, бар не ниже 0.1);
         # смотреть ≠ запоминать
         from core.primitives import Lived
@@ -218,13 +214,18 @@ class Vision:
         if lines is not None:
             ground.lines.see(lines[0], lines[1], lines[2], total=True)
         # полоса тела гнётся по дуге, которой руль намерен идти (копия намерения руля, 1/м → 1/высота глаза)
-        line_l, line_r, free, pull_l, pull_r, flank_l, flank_r = ground.read(float(self.rt.wheel.kappa_src) * eye_h)
+        line_l, line_r, free, pull_l, pull_r, flank_l, flank_r, near = ground.read(float(self.rt.wheel.kappa_src) * eye_h)
         self.world["lines"] = (line_l, line_r)
         self.world["free"] = free * eye_h if free == free else float("nan")          # высот глаза → м
         self.world["pull"] = (pull_l, pull_r)
         self.world["flanks"] = (flank_l / eye_h, flank_r / eye_h)                   # 1/высота глаза → 1/м
+        if body.v == body.v and near == near:
+            # ПОТОК СЦЕНЫ — того же рода, что набегание (ход / дальность), но по всему, что видит пара, не по полосе: в узком
+            #   месте он велик при том же ходе — второе чувство ног (`Wheel._feet`); близость — земли поля, взвешенная сетчаткой.
+            #   ⊗ Медиана дальности пары кадра (до 09-25): порядковая статистика по сырому кадру, 18% за тик (p90, запись кольца)
+            self.world["flow"] = max(0.0, float(body.v)) * near / eye_h
 
-    def _expect_load(self, fr, body) -> None:
+    def _expect_load(self, fr, body, step_s: float) -> None:
         """Вид говорит НОГАМ, какой нагрузки ждать: `world["load_far"]` — сильнейшая боковая нагрузка, которую тело почувствует на
         пути, пройденном за прожитое время до касания (правило гонщика: оттормозился ДО угла; против прожитого предела —
         `Wheel._senses`). Без этого ноги узнавали об изгибе от рук на самом входе, жали до прожитых пределов и входили на
@@ -235,13 +236,23 @@ class Vision:
         ⊗ Дуга целью и бросок `дуга·v²` у ног (до 09-25) — формула квадрата, которой тело не знает (Игорь 09-25): нагрузку оно
         чувствует; ⊗ самая крутая прочувствованная дуга целью (до 09-24): объезды и перекрут хоста учили ноги тормозить там,
         где тело само вильнуло; ⊗ ПОСУЛ РУК (до 09-24 ночи) — память видов, учимая шумом центровки, увела тело с дороги: руки
-        ведёт то, что видно сейчас (`Wheel._act`), посул у ног — помощь, не руль (Игорь 09-18)."""
+        ведёт то, что видно сейчас (`Wheel._act`), посул у ног — помощь, не руль (Игорь 09-18). ВИД ДЕРЖИТСЯ ЗА МИГ, как
+        положение в земле поля: взгляды складываются и стекают по времени (`Runtime.MOMENT_S`), ноги читают удержанное (Игорь
+        09-25: «брать с сырого кадра неправильно»; ⊗ вид кадра как есть: посул ногам мерцал 0.53 м/с² за тик при 0.43 обычных,
+        prereg12). Урок — не больше всей поправки (⊗ доля пути в охвате без меры: норма набегания 4.7·10⁹ дала доле 2·10⁸, и
+        связь ушла в бесконечность и `nan`, prereg12)."""
         cb = self.rt._cerebellum
         if cb is None or not (body.v == body.v):
             return
-        ctx = self.look_fine(fr).apart
-        if ctx is None:
+        now = self.look_fine(fr).apart
+        if now is None:
             return
+        keep = float(np.exp(-float(step_s) / self.rt.MOMENT_S))
+        s0, w0 = self._view if self._view is not None and self._view[0].size == now.size else (0.0, 0.0)
+        self._view = (s0 * keep + now, w0 * keep + 1.0)
+        held = self._view[0] / self._view[1]
+        n = float(np.linalg.norm(held))
+        ctx = held / n if n > 0.0 else held
         # НОГИ читают вид на СВОЁМ горизонте — времени до касания: какая нагрузка ждёт тело на пути, который оно пройдёт за
         #   это время
         self.world["load_far"] = cb.feet.promise.expect(ctx)
@@ -273,7 +284,7 @@ class Vision:
         far = max(hor, reach)                              # охват ног — время до касания
         while len(self._way) > 1 and self._path - self._way[1][0] >= far:
             self._way.pop(0)                               # самый старый вид — тот, что снят ровно за охват ног отсюда
-        share = moved / reach
+        share = min(1.0, moved / reach)
         # урок НОГАМ: вид, снятый за охват ног отсюда, — сильнейшей нагрузкой, прочувствованной на этом пути, если путь вела
         #   дорога; взгляду в сторону — та же цель
         p0, _r0, c0, s0, a0 = self._way[0]
