@@ -492,12 +492,43 @@ def main() -> int:
     for i in range(n_v):
         lr = straight_road.lines(car)
         rtq.vision.world["lines"] = (lr[0] * rng_v.uniform(0.5, 1.5), lr[1] * rng_v.uniform(0.5, 1.5))
+        s0 = wheelq._motor_steer
         drive(rtq, wheelq, car)
-        still += wheelq._motor_steer == 0.0
+        still += abs(wheelq._motor_steer - s0) < 1e-9
     acts = wheelq._acts - acts0
-    check("шум линий: колесо прямо ≥ 80% тиков, актов ≤ 1 за 2 с", still >= 0.8 * n_v and acts <= n_v * DT / 2.0,
-          f"прямо {still / n_v:.0%} · актов {acts} за {n_v * DT:.0f} с · порог, прожитый под миром с тем же шумом, "
+    check("шум линий: колесо не меняется ≥ 80% тиков, актов ≤ 1 за 2 с", still >= 0.8 * n_v and acts <= n_v * DT / 2.0,
+          f"стоит {still / n_v:.0%} · актов {acts} за {n_v * DT:.0f} с · порог, прожитый под миром с тем же шумом, "
           f"{rtq._cerebellum.ask_limit():.3f} рад")
+    # живьём (prereg11 E1, 09-25): линии БЛУЖДАЛИ — грубым путём логарифм показания гулял с разбросом 0.94 (в 0.2…3 раза),
+    #   жил ~7 тиков, — и руки строчили 108 актов в минуту; тонкий путь читает их втрое ровнее от тика к тику, земля поля — ещё
+    #   вдвое (запись со сносом): блуждание чувства, прожитое под миром, — не событие; руки его не качают
+    rtb, wheelb = on_road(2.5, straight_road)
+    rng_b = np.random.default_rng(7)
+    wander = np.zeros(2)
+
+    def wandering(lr):
+        wander[:] = 0.85 * wander + math.sqrt(1.0 - 0.85 ** 2) * 0.15 * rng_b.standard_normal(2)
+        return lr[0] * math.exp(wander[0]), lr[1] * math.exp(wander[1])
+
+    carb = Car(2.5)
+    for i in range(int(10.0 / DT)):
+        rtb.vision.world["lines"] = wandering(straight_road.lines(carb))
+        drive(rtb, wheelb, carb, foreign=True, teacher_steer=0.0, teacher_gas=0.3)
+    carb = Car(2.5)
+    n_b, still_b, acts_b, worst_b = int(30.0 / DT), 0, None, 0.0
+    for i in range(n_b):
+        rtb.vision.world["lines"] = wandering(straight_road.lines(carb))
+        s0 = wheelb._motor_steer
+        drive(rtb, wheelb, carb)
+        worst_b = max(worst_b, abs(straight_road.at(carb)[0]))
+        if i * DT >= 10.0:
+            acts_b = wheelb._acts if acts_b is None else acts_b
+            still_b += abs(wheelb._motor_steer - s0) < 1e-9
+    n_last = n_b - int(10.0 / DT)
+    check("блуждающие линии (земля поля: разброс 0.15 в логарифме, ~7 тиков), 30 с на 2.5 м/с: за последние 20 с актов ≤ 4, колесо не "
+          "меняется ≥ 80% тиков, в своей полосе", wheelb._acts - acts_b <= 4 and still_b >= 0.8 * n_last and worst_b <= 1.75 - 0.9,
+          f"актов {wheelb._acts - acts_b} · стоит {still_b / n_last:.0%} · снос до {worst_b:.2f} м · порог, прожитый под миром с тем "
+          f"же блужданием, {rtb._cerebellum.ask_limit():.3f} рад")
     bend = Road(1.75, bends=[(20.0, 40.0, 0.02)])                      # та же дорога — с изгибом: уставка прожита на прямой
     car = Car(5.0)
     worst_off, end_err, after = 0.0, None, None
@@ -570,7 +601,7 @@ def main() -> int:
     avoid5 = {"k": 0.0}
     wheel5._hands = lambda: avoid5["k"]
     rt5.vision.world["lines"] = (0.0, 0.0)                              # линии молчат — спрос рук один отворот
-    wheel5._acting, wheel5._motor_steer = False, 0.0
+    wheel5._acting, wheel5._motor_steer, wheel5._act_debt = False, 0.0, 0.0
     wheel5._place, wheel5._evidence = 0.0, 0.0                         # случай с чистого листа: и место, что руки видели
     car = Car(5.0)
     avoid5["k"], over = 1.2, None
@@ -582,7 +613,7 @@ def main() -> int:
     check("у предела броска долг перерос двойную меру ≤ 3 с, газ отпущен", over is not None and over <= 3.0 and gas_h <= 0.05,
           f"за {over} с (руль {car.wheel:+.2f}, бросок {abs(car.turn) * car.v * car.v:.2f} при пределе {cb5.lateral_limit():.2f}, "
           f"долг {wheel5._act_debt:.2f} рад, газ {gas_h:.2f})")
-    wheel5._acting, wheel5._motor_steer = False, 0.0
+    wheel5._acting, wheel5._motor_steer, wheel5._act_debt = False, 0.0, 0.0
     wheel5._place, wheel5._evidence = 0.0, 0.0                         # случай с чистого листа: и место, что руки видели
     car = Car(2.0)
     rt5._video_stream.body.v = 2.0
@@ -593,7 +624,7 @@ def main() -> int:
     gas_s = feet_of(wheel5)[1]
     check("в упоре колеса (бросок ниже предела) долга нет, газ не погашен", worst_s == 0.0 and gas_s > 0.05,
           f"руль {car.wheel:+.2f} · бросок {abs(car.turn) * car.v * car.v:.2f} · долг {worst_s:.3f} · газ {gas_s:.2f}")
-    wheel5._acting, wheel5._motor_steer = False, 0.0
+    wheel5._acting, wheel5._motor_steer, wheel5._act_debt = False, 0.0, 0.0
     wheel5._place, wheel5._evidence = 0.0, 0.0                         # случай с чистого листа: и место, что руки видели
     car = Car(5.0)
     rt5._video_stream.body.v = 5.0

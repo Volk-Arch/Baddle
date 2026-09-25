@@ -64,8 +64,8 @@ class Vision:
         return arr, fr, pre
 
     def look_fine(self, fr):
-        """Прямой взгляд ТОНКОГО пути глаза (E₂ = 2.5°) по тому же разложению кадра — раз на кадр, по требованию: форма и
-        поверхности, без пары (биение читает грубый путь — поле и набегание)."""
+        """Прямой взгляд ТОНКОГО пути глаза (E₂ = 2.5°) по тому же разложению кадра — раз на кадр: форма и поверхности
+        (линии дороги — рукам, вид — посулу ног), без пары (биение читает грубый путь — поле и набегание)."""
         if self._fine is not None and self._fine[0] is fr:
             return self._fine[1]
         from adapters.eye import Frames, parvo_eye
@@ -120,8 +120,6 @@ class Vision:
                 from process.body import V_REACH_MS
                 reach = V_REACH_MS * took[2] / float(body.baseline)   # сколько тело способно пройти за этот шаг
                 lane = rt._source_eye_h() / float(body.baseline)      # полоса тела — его же единица пути, разносов глаз
-        # копия намерения руля — глазу: полоса тела гнётся по дуге, которой руль намерен идти (1/разнос)
-        bend = float(rt.wheel.kappa_src) * float(body.baseline) if body is not None else 0.0
         # наклон головы за шаг вращает содержимое поля вокруг её оси (приор — проприоцепция шеи, как у поворота): без него
         #   наклон виду был остатком, и стоящее тело читало ход (09-23 живьём: 0.3…1.1 м/с на тормозе, пока шея пробовала
         #   наклон)
@@ -129,23 +127,17 @@ class Vision:
         if tilt is not None:
             roll = 0.0 if self._tilt_prev is None else float(tilt) - self._tilt_prev
             self._tilt_prev = float(tilt)
-        w = self.field().step(pre, turn=turn, reach=reach, lane=lane, dt=step_s, bend=bend,
-                              neck=0.0 if neck is None else float(neck), tilt=0.0 if tilt is None else float(tilt),
-                              nod=0.0 if nod is None else float(nod), roll=roll)
+        w = self.field().step(pre, turn=turn, reach=reach, dt=step_s, roll=roll)
         self.frame = fr
-        # свободная дальность — наружу в метрах: разносы глаз переводит тело (`baseline`), как и ход
-        free = float(w["free"])
         bl = float(body.baseline) if body is not None else 0.0
+        # что лежит и стоит впереди — у ЗЕМЛИ поля (`InnerEye.ground`): её чтения кладутся ниже, когда тело сделало шаг
         self.world = {"shift": (float(w["shift"][0]), float(w["shift"][1])),
                       "surprise": float(w["surprise"]), "explained": float(w["explained"]),
                       "act_residual": w["act_residual"], "advance": w["advance"],
-                      "free": (free * bl if body is not None and free == free else float("nan")),
-                      # руки — углом обхода, рад: единица курса, в ней разносов нет
-                      "pull": (float(w["pull"][0]), float(w["pull"][1])),
-                      # бока — сильнейший угловой поток стоящего слева и справа от полосы на единицу хода, 1/м: центровке рук
-                      "flanks": ((float(w["flanks"][0]) / bl, float(w["flanks"][1]) / bl) if bl > 0.0 else (0.0, 0.0)),
-                      # линии дороги слева и справа (разметка, кромка — энергия вдоль хода в ближней полосе): центровке рук
-                      "lines": (float(w["lines"][0]), float(w["lines"][1])),
+                      "free": float("nan"),             # свободная дальность до стоящего в полосе, м
+                      "pull": (0.0, 0.0),               # тяги рук — углом обхода, рад: единица курса
+                      "flanks": (0.0, 0.0),             # бока — сильнейший угловой поток стоящего вне полосы на единицу хода, 1/м
+                      "lines": (0.0, 0.0),              # линии дороги слева и справа — центровке рук
                       "flow": float("nan"),             # поток сцены, 1/с: ход глаза / обычная дальность видимого парой
                       "load_far": None}                 # сильнейшая боковая нагрузка на пути за время до касания — вид ногам, м/с²
         if body is not None:
@@ -170,6 +162,8 @@ class Vision:
                 body.v = (seen if tau is None or not (body.v == body.v)
                           else float(body.v) + (seen - float(body.v)) * min(1.0, took[2] / tau))
             body.advance(took[0], took[2])
+            if lane is not None:
+                self._ground_step(fr, pre, body, took, step_s, lane, neck, tilt, nod)
             self._expect_load(fr, body)
             around = float(w["around"]) * bl
             if body.v == body.v and around == around and around > 0.0:
@@ -197,6 +191,35 @@ class Vision:
             fld = self.field()
             t.step(fld.shift_at, fld.unexplained_at, attended=rt._gaze_hold["well"])
         return self.world
+
+    def _ground_step(self, fr, pre, body, took, step_s: float, lane: float, neck, tilt, nod) -> None:
+        """ЗЕМЛЯ ПОЛЯ — шаг: тело сделало свой шаг (путь ⊕ поворот каналов) — земля едет его ходом; что увидел этот кадр —
+        в неё (линии — тонкий путь, стоящее и дорога — пара); тело читает только её (`world`: линии, свободная дальность, тяги
+        рук, бока). Взгляды клетки стекают по времени (`Ground.carry`): у линий — за МИГ (`Runtime.MOMENT_S`, 0.2 с), у стоящего —
+        за время, за которое тело своим прожитым ходом дошло бы до него. ⊗ Среднее за время, за которое тело проходит ближний
+        пояс, и держать невиданное, пока его несёт ход (09-25): линии против сноса r −0.68 при −0.78 у кадра — сеткой (средним
+        клеток сетчатки вместо их суммы), стоящее, увиденное раз, жило в полосе секундами — тяги в 92% тиков (Игорь: «поле должно
+        быть острее и быстрее меняться»); ⊗ всё за миг — далёкое, которое грубая пара видит не каждый кадр, мигало, как в кадре
+        (тяги 1.07 переключения в секунду)."""
+        fld, cb = self.field(), self.rt._cerebellum
+        eye_h = float(lane) * float(body.baseline)                  # высота глаза, м
+        ground = fld.ground
+        own = cb.own_pace() if cb is not None else None
+        ground.carry(float(body.moved) / eye_h, float(took[0]), step_s, self.rt.MOMENT_S,
+                     float(own) / eye_h if own else None)
+        head = (0.0 if neck is None else float(neck), 0.0 if tilt is None else float(tilt), 0.0 if nod is None else float(nod))
+        seen = fld.seen_stands(pre, lane, *head)
+        if seen is not None:
+            ground.stands.see(seen[0], seen[1], seen[2].astype(float), total=False)
+        lines = fld.seen_lines(self.look_fine(fr), lane, *head)
+        if lines is not None:
+            ground.lines.see(lines[0], lines[1], lines[2], total=True)
+        # полоса тела гнётся по дуге, которой руль намерен идти (копия намерения руля, 1/м → 1/высота глаза)
+        line_l, line_r, free, pull_l, pull_r, flank_l, flank_r = ground.read(float(self.rt.wheel.kappa_src) * eye_h)
+        self.world["lines"] = (line_l, line_r)
+        self.world["free"] = free * eye_h if free == free else float("nan")          # высот глаза → м
+        self.world["pull"] = (pull_l, pull_r)
+        self.world["flanks"] = (flank_l / eye_h, flank_r / eye_h)                   # 1/высота глаза → 1/м
 
     def _expect_load(self, fr, body) -> None:
         """Вид говорит НОГАМ, какой нагрузки ждать: `world["load_far"]` — сильнейшая боковая нагрузка, которую тело почувствует на

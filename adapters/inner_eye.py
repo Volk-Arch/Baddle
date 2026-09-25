@@ -9,10 +9,14 @@
 """
 from __future__ import annotations
 
+import math
+
+import cv2
 import numpy as np
 
 from adapters.eye import ORIENTS, TWO_PI, _BAND_EDGES, _SIGMA_MIN, cell_dirs, default_eye
 from core.primitives import settle_vertex
+from core.suppression_posterior import HALF_SATURATED
 
 #: лестница чтения поворота — от крупных клеток к мелким, полосами самой сетчатки
 _LADDER = ((_BAND_EDGES[2], _BAND_EDGES[3]), (_BAND_EDGES[1], _BAND_EDGES[2]), (_BAND_EDGES[0], _BAND_EDGES[1]))
@@ -25,9 +29,122 @@ _LAND_TOL = 1e-3
 #: за ~3 с (Posner & Cohen 1984; Klein 2000, обзор; Samuel & Kat 2003, ход во времени) — метка, тающая лишь остатком
 #: мира, на ровной дороге не таяла вовсе, и глазу было некуда вернуться, пока файл вещи жив (роадмап 47)
 IOR_TAU_S = 1.0
-#: БЛИЖНИЙ ПОЯС, где глаз читает линии дороги (`_lines`): вперёд, высот глаза, — ближняя точка водителя (Land & Horwood 1995:
+#: БЛИЖНИЙ ПОЯС, где тело читает линии дороги (`Ground.read`): вперёд, высот глаза, — ближняя точка водителя (Land & Horwood 1995:
 #:   ближняя дорога держит положение); его середина — та даль, на которой центровка просит курс (`Wheel._senses`)
 NEAR_BAND = (2.0, 5.0)
+
+
+class _Layer:
+    """Слой земли поля: сумма и число взглядов на клетку сетки (вперёд · вбок, высот глаза) — среднее того, что там видели."""
+
+    def __init__(self, fwd, side):
+        (self.x0, x1, self.dx), (ym, self.dy) = fwd, side
+        self.y0 = -ym
+        self.nx, self.ny = int(round((x1 - self.x0) / self.dx)), int(round(2.0 * ym / self.dy))
+        self.sum = np.zeros((self.nx, self.ny), dtype=np.float32)
+        self.n = np.zeros((self.nx, self.ny), dtype=np.float32)
+        self.x = (self.x0 + (np.arange(self.nx) + 0.5) * self.dx)[:, None]      # центры клеток: вперёд (столбец) …
+        self.y = (self.y0 + (np.arange(self.ny) + 0.5) * self.dy)[None, :]      # … и вбок (строка), вправо — плюс
+
+    def carry(self, path: float, turn: float) -> None:
+        """Тело прошло `path` высот глаза и повернуло на `turn` рад (вправо — плюс): клетка берёт то, что лежало там, где её
+        место было до шага, — `(path, 0) + поворот(turn)·(x, y)`; пришедшее из-за края сетки — невиданное."""
+        if path == 0.0 and turn == 0.0:
+            return
+        c, s = math.cos(turn), math.sin(turn)
+        xc, yc = self.x0 + 0.5 * self.dx, self.y0 + 0.5 * self.dy               # центр первой клетки
+        m = np.array([[c, self.dx / self.dy * s, (xc * s + yc * c - self.y0) / self.dy - 0.5],
+                      [-self.dy / self.dx * s, c, (path + xc * c - yc * s - self.x0) / self.dx - 0.5]], dtype=np.float64)
+        flags = cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP
+        self.sum = cv2.warpAffine(self.sum, m, (self.ny, self.nx), flags=flags, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        self.n = cv2.warpAffine(self.n, m, (self.ny, self.nx), flags=flags, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+
+    def see(self, x, y, value, total: bool) -> None:
+        """Взгляд этого кадра: точки (вперёд, вбок, высот глаза) и что в них увидено → каждой видевшей клетке один взгляд —
+        сумма её точек кадра (`total`: сколько увидели все клетки сетчатки, что на неё смотрят, — где сетчатка гуще, там
+        видно больше) или их среднее (доля: стоит ли)."""
+        v = np.floor((np.asarray(x) - self.x0) / self.dx).astype(np.int64)
+        u = np.floor((np.asarray(y) - self.y0) / self.dy).astype(np.int64)
+        ok = (v >= 0) & (v < self.nx) & (u >= 0) & (u < self.ny)
+        if not ok.any():
+            return
+        at = v[ok] * self.ny + u[ok]
+        got = np.bincount(at, weights=np.asarray(value, dtype=float)[ok], minlength=self.nx * self.ny).reshape(self.nx, self.ny)
+        k = np.bincount(at, minlength=self.nx * self.ny).reshape(self.nx, self.ny)
+        seen = k > 0
+        self.sum[seen] += got[seen] if total else got[seen] / k[seen]
+        self.n[seen] += 1.0
+
+    def relax(self, keep) -> None:
+        """Невиданное отпускается: взгляды клетки стекают долей `keep` за шаг (число или на клетку)."""
+        self.sum *= np.asarray(keep, dtype=np.float32)
+        self.n *= np.asarray(keep, dtype=np.float32)
+
+    def mean(self) -> np.ndarray:
+        return np.where(self.n > 0.0, self.sum / np.maximum(self.n, 1e-9), 0.0)
+
+
+class Ground:
+    """ЗЕМЛЯ ПОЛЯ — что лежит и стоит впереди, в системе ТЕЛА, в высотах глаза (вперёд · вбок): держимое, а не чтение кадра
+    (Игорь 09-25: «брать с сырого кадра неправильно — мы сводим в стоячее поле, и только оно доступно»). Тело прошло и
+    повернуло — неподвижный мир уехал назад и повернулся: земля переносится своим ходом (`carry`: путь ⊕ поворот каналов), а
+    увиденное ложится в свои клетки — линии дороги с тонкого пути (форма, `InnerEye.seen_lines`), стоящее и дорога с пары
+    (дальность, `InnerEye.seen_stands`). Клетка держит СРЕДНЕЕ того, что о ней видели, и взгляды стекают по времени (`relax`) —
+    релаксация поля: «поле отпускает, когда давление ушло, — по времени» (`docs/wave-operations.ru.md` §9). Линии — за МИГ:
+    ближний пояс виден каждый кадр, вспышка одного взгляда тонет в соседних, переменившееся видно через миг. Стоящее — за
+    время, за которое тело своим ходом дошло бы до него (время до касания, Lee 1976): далёкое держится, пока до него далеко, и
+    подтверждается по мере подхода, ближнее отпускается быстро (но его и видно каждый кадр); быстрее мига — никогда. Тело
+    читает только её (`read`).
+    ⊗ Чувства из сырого кадра (до 09-25): дальность до стоящего скакала в 2…3.7 раза за тик, тяги рук вспыхивали на тик-два,
+    линии блуждали в 0.2…3 раза — и у учителя; ноги меняли газ на тормоз в 18…32% тиков, руки строчили 108 актов в минуту."""
+
+    #: сетка слоя: (вперёд от, до, шаг), (вбок до, шаг) — высот глаза; линиям — ближний пояс с запасом, стоящему — даль пары
+    LINES = ((0.0, 6.0, 0.1), (3.5, 0.1))
+    STANDS = ((0.0, 40.0, 0.25), (8.0, 0.25))
+
+    def __init__(self):
+        self.lines = _Layer(*Ground.LINES)
+        self.stands = _Layer(*Ground.STANDS)
+
+    def carry(self, path: float, turn: float, step: float, moment: float, pace: "float | None") -> None:
+        """Шаг тела: прошло `path` высот глаза и повернуло на `turn` рад (вправо — плюс) за `step` секунд; взгляды стекают — у
+        линий за миг `moment` (с), у стоящего — за время, за которое тело своим ходом `pace` (высот глаза в секунду; не прожит
+        — миг) дошло бы до клетки, но не быстрее мига."""
+        self.lines.relax(math.exp(-step / moment))
+        st = self.stands
+        reach = np.hypot(st.x, st.y) / float(pace) if pace else 0.0
+        st.relax(np.exp(-step / np.maximum(moment, reach)))
+        for layer in (self.lines, self.stands):
+            layer.carry(path, turn)
+
+    def read(self, bend: float = 0.0) -> tuple:
+        """Чувства тела из земли → (линии слева, линии справа — энергия вдоль хода в ближнем поясе, 2…5 высот глаза вперёд и
+        0.2…3 вбок, с весом близости в квадрате, 1/высота²; свободная дальность до стоящего в полосе, высот глаза — `inf`
+        чисто, `nan` пара ещё не видела; тяга левой и правой руки — углом обхода, рад: стоящее справа в полосе тянет левую руку,
+        стоящее слева — правую, `atan2(1 − |y|, x)`: на сколько повернуть курс, чтобы ось тела прошла его на полуширине полосы;
+        поток левого и правого бока — сильнейший угловой поток стоящего вне полосы на единицу хода, `|y|/(x² + y²)`, 1/высота:
+        так течёт по сетчатке стоящее сбоку у идущего тела, Srinivasan 1991). Полоса — ±1 высота глаза вбок от дуги
+        намерения `bend` (1/высота глаза, копия намерения руля): `y − bend·x²/2`. Стоит там, где это видели не реже половины
+        взглядов и хотя бы на пол-взгляда за последний миг."""
+        la = self.lines
+        band = ((la.n > 0.0) & (la.x >= NEAR_BAND[0]) & (la.x <= NEAR_BAND[1]) & (np.abs(la.y) >= 0.2)
+                & (np.abs(la.y) <= 3.0))
+        w = la.mean() / (la.y * la.y)
+        line_l, line_r = float(w[band & (la.y < 0.0)].sum()), float(w[band & (la.y > 0.0)].sum())
+        st = self.stands
+        if not (st.n > 0.0).any():
+            return line_l, line_r, float("nan"), 0.0, 0.0, 0.0, 0.0
+        x = np.broadcast_to(st.x, st.n.shape)
+        y = st.y - 0.5 * float(bend) * st.x * st.x                               # вбок от дуги намерения
+        stands = (st.sum >= HALF_SATURATED) & (st.mean() >= HALF_SATURATED)
+        lane, side = stands & (np.abs(y) <= 1.0), stands & (np.abs(y) > 1.0)
+        flow = np.where(side, np.abs(y) / (x * x + y * y), 0.0)
+        flanks = (float(flow[y < 0.0].max(initial=0.0)), float(flow[y > 0.0].max(initial=0.0)))
+        if not lane.any():
+            return (line_l, line_r, float("inf"), 0.0, 0.0) + flanks
+        pull = np.where(lane, np.arctan2(1.0 - np.abs(y), x), 0.0)
+        free = float(np.hypot(x, st.y)[lane].min())
+        return (line_l, line_r, free, float(pull[y >= 0.0].max(initial=0.0)), float(pull[y < 0.0].max(initial=0.0))) + flanks
 
 
 
@@ -36,7 +153,7 @@ class InnerEye:
     нет; фиксация читает поле своей сеткой через ту же карту сбора."""
 
     __slots__ = ("eye", "V", "n", "_ecc", "_alpha", "_width", "_theta", "_map", "_sig",
-                 "_fovea", "acts", "_mu0", "_E0", "_g0", "_rot", "_roll", "_d0", "_area", "_P0", "_f32", "_k32")
+                 "_fovea", "acts", "_mu0", "_E0", "_g0", "_rot", "_roll", "_d0", "_area", "_P0", "_f32", "_k32", "ground")
 
     def __init__(self, eye=None):
         self.eye = eye if eye is not None else default_eye()
@@ -65,6 +182,7 @@ class InnerEye:
         self._roll = 0.0                                          # крен головы за прошлый шаг, рад (наклон шеи): им вращалось содержимое
         self._d0 = None                                           # радиальный ход этого шага на клетках-целях
         self._P0 = None                                           # что поле ждало на этом шаге (перенос прошлого)
+        self.ground = Ground()                                    # земля поля: что лежит и стоит впереди, в системе тела
 
     # ── несущая клетки — у глаза, а не из ширины кольца ───────────
     def _take_sig(self, sight) -> None:
@@ -275,89 +393,65 @@ class InnerEye:
         return (ok, float(sight.focal_px) / d[ok], np.broadcast_to(self._ecc[:, None], ok.shape)[ok],
                 np.broadcast_to(self._alpha[None, :], ok.shape)[ok])
 
-    def free_ahead(self, sight, h, bend: float = 0.0, neck: float = 0.0, tilt: float = 0.0, nod: float = 0.0) -> tuple:
-        """Свободная дальность впереди, разносов глаз: ближайшая парная клетка полосы тела, стоящая над дорогой, — и ДВЕ
-        РУКИ от того же чтения: стоящее справа в полосе тянет левую руку, стоящее слева — правую, УГЛОМ ОБХОДА — на сколько
-        повернуть курс, чтобы ось тела прошла клетку на полуширине полосы: `atan2(h − |y|, x)` (x — вперёд, y — вбок, разносов;
-        рад). Угол — единица курса, которым руки и меряют акт; он спадает с дальностью как направление (1/x), а вплотную не
-        больше прямого: ⊗ кривизна обходящей дуги `2·(h − |y|)/x²` (до 09-24) — дальнее стоящее просило курса меньше нужного
-        (объезд поздно), ближнее взрывалось (живьём 09-24 −3.3 1/м на один тик: пара вплотную мигает). Пара антагонистов одной
-        степени свободы: разность рук — отворот (муха: разбегание с одной стороны → поворот прочь), обе разом — стена впереди,
-        дело педали. `bend` — кривизна дуги, которой тело намерено идти (1/разнос, вправо — плюс; копия намерения руля):
-        полоса гнётся по ней, глаз смотрит В поворот, и вбок мерится от дуги —
-        `y − bend·x²/2` (⊗ прямая полоса в повороте: стоящее на внутренней стороне входило в неё за секунду до удара).
-        БОКА — то же чтение ВНЕ полосы: сильнейший угловой поток стоящего слева и справа от неё на единицу хода,
-        `|y|/(x² + y²)` (1/разнос): так течёт по сетчатке стоящее сбоку у идущего тела (пчела в коридоре держит равными потоки
-        боков — Srinivasan 1991), и ход в их соотношении сокращается; земля не стоит — её в боках нет. Мерено 09-23 на кольце
-        учителя: баланс боков (левый минус правый к сумме) идёт с поворотом дороги, r +0.33, знак на правых изгибах 67%.
-        ЛИНИИ ДОРОГИ — то же чтение по ВСЕЙ земле (пара не нужна: земля плоская по высоте глаза): энергия клетки вдоль
-        прямой линии потока идущего тела в её точке земли (`cos 2·(линия моды − линия потока)`; линии, параллельные ходу, —
-        разметка, кромка, край — идут по линиям потока, Lee & Lishman 1977; угол их сведения держит водителя на дороге — Beall &
-        Loomis 1996) в ближней полосе (2…5 высот глаза вперёд, 0.2…3 вбок), с весом близости линии в квадрате, по сторонам.
-        Мерено 09-23 на учителе со сносом ±1 м (`carla_offset_0922`): баланс линий отвечает сносу, r −0.45, медианы +0.69 · +0.34
-        · −0.03 на −1 · 0 · +1 м (слева у полосы больше линий — равновесие правее её оси, ближе к кромке); ⊗ баланс боков по
-        СТОЯЩЕМУ (дома за тротуаром): живьём с пустым левым боком тело уходило с дороги.
-        → (дальность, тяга левой, тяга правой, поток левого бока, поток правого бока, линии слева, линии справа).
-        Луч клетки (ось головы ⊕ её направление) на дальности `R = f/|d|` лежит в полосе, если вбок не дальше `h` и
-        не выше `h` над глазом (`h` — высота глаза источника, разносов). Клетка под горизонтом на угол ψ стоит над
-        дорогой на `h − R·sin ψ` и считается стоящей, когда это больше того, что глаз может спутать с дорогой: ширины
-        клетки на этой дальности (`R·w`) ⊕ однозначности пары в дальности (`R²·σ_px·sin ψ / f`) — одного полупикселя
-        мало, повторная текстура дороги в периферии читается ближе. Над горизонтом всё парное в полосе стоит.
-        Дальность `inf` — в полосе ничего не стоит; `nan` — пары нет или полоса не задана (руки тогда молчат)."""
+    def seen_stands(self, sight, h, neck: float = 0.0, tilt: float = 0.0, nod: float = 0.0) -> "tuple | None":
+        """Что пара этого взгляда видит на земле впереди — ЗЕМЛЕ поля (`Ground.see_stands`): точки впереди тела, вперёд · вбок,
+        высот глаза, и стоит ли над дорогой то, что там. Луч клетки (ось головы ⊕ её направление) на дальности `R = f/|d|`
+        (разносов); клетка под горизонтом на угол ψ стоит над дорогой на `h − R·sin ψ` и считается стоящей, когда это больше
+        того, что глаз может спутать с дорогой: ширины клетки на этой дальности (`R·w`) ⊕ однозначности пары в дальности
+        (`R²·σ_px·sin ψ / f`) — одного полупикселя мало, повторная текстура дороги в периферии читается ближе; над горизонтом
+        всё парное стоит (не выше глаза на его высоту); прочее под горизонтом — дорога. `h` — высота глаза источника, разносов;
+        `neck` · `tilt` · `nod` — где голова стоит на теле, рад: земля спрашивается от оси ТЕЛА. None — пары нет."""
         if h is None or not h > 0.0 or self._sig is None:
-            return float("nan"), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+            return None
+        pr = self._pair(sight)
+        if pr is None:
+            return None
         ax, ay = cell_dirs(self._ecc, self._alpha, sight.gaze)         # направления клеток от оси головы
         ct, st = np.cos(float(tilt)), np.sin(float(tilt))              # голова наклонена к плечу — назад в систему тела
         ax, ay = ax * ct + ay * st, ay * ct - ax * st
-        lines = self._lines(sight, ax + float(neck), float(nod) - ay, h)
-        pr = self._pair(sight)
-        if pr is None:
-            return (float("nan"), 0.0, 0.0, 0.0, 0.0) + lines
         ok, R, _th, _al = pr
         phi = ax[ok] + float(neck)                                     # угол луча вправо — от оси ТЕЛА (голова стоит на шее)
         psi = float(nod) - ay[ok]                                      # …вниз (у сетки +y — вверх: `_grid.to_px`; кивок — вниз)
-        x_all = R * np.cos(phi) * np.cos(psi)                          # вперёд
-        y_all = R * np.sin(phi) - 0.5 * float(bend) * x_all * x_all    # вбок от дуги намерения, вправо — плюс
+        x = R * np.cos(phi) * np.cos(psi)                              # вперёд
+        y = R * np.sin(phi)                                            # вбок, вправо — плюс
         wd = np.broadcast_to(self._width[:, None], ok.shape)[ok]
         spx = np.broadcast_to(np.maximum(np.asarray(sight.sigma_px, dtype=float), _SIGMA_MIN)[:, None], ok.shape)[ok]
         s = np.maximum(np.sin(psi), 0.0)
-        up = h - R * s                                                  # над дорогой, разносов
         blur = R * wd + R * R * spx * s / max(float(sight.focal_px), 1e-9)
-        stands = (up > blur) & (R * np.sin(psi) >= -h) & (x_all > 0.0)  # стоит, впереди, не выше глаза на его высоту
-        lane = stands & (np.abs(y_all) <= h)
-        side = stands & ~lane
-        flow = np.abs(y_all[side]) / (x_all[side] ** 2 + y_all[side] ** 2)
-        left = y_all[side] < 0.0
-        flanks = (float(flow[left].max()) if left.any() else 0.0, float(flow[~left].max()) if (~left).any() else 0.0)
-        if not lane.any():
-            return (float("inf"), 0.0, 0.0) + flanks + lines
-        y = y_all[lane]
-        x = np.maximum(x_all[lane], 1e-9)
-        pull = np.arctan2(h - np.abs(y), x)
-        right = y >= 0.0
-        return (float(R[lane].min()), float(pull[right].max()) if right.any() else 0.0,
-                float(pull[~right].max()) if (~right).any() else 0.0) + flanks + lines
+        stands = (h - R * s > blur) & (R * np.sin(psi) >= -h)          # над дорогой выше, чем глаз путает, и не выше глаза на h
+        keep = (x > 0.0) & (stands | (psi > 0.0))                      # впереди: стоящее — или дорога под горизонтом
+        return x[keep] / h, y[keep] / h, stands[keep]
 
-    def _lines(self, sight, phi, psi, h) -> tuple:
-        """Линии дороги слева и справа (`free_ahead`): клетки земли ближней полосы — их точка на плоской земле по высоте глаза
-        `h` (разносов), энергия мод вдоль прямой линии потока в этой точке (в кадре x вправо, y вниз: `(вбок, h)`), вес — близость
-        линии в квадрате `1/вбок²`. → (левые, правые), 1/разнос²."""
+    def seen_lines(self, sight, h, neck: float = 0.0, tilt: float = 0.0, nod: float = 0.0) -> "tuple | None":
+        """ЛИНИИ ДОРОГИ, как их видит этот взгляд, — ЗЕМЛЕ поля (`Ground.see_lines`): клетки земли (пара не нужна: земля плоская
+        по высоте глаза `h`, разносов) — их точка вперёд · вбок, высот глаза, и энергия мод вдоль прямой линии потока идущего тела
+        в этой точке (`cos 2·(линия моды − линия потока)`; линии, параллельные ходу, — разметка, кромка, край — идут по линиям
+        потока, Lee & Lishman 1977; угол их сведения держит водителя на дороге — Beall & Loomis 1996). Разметка — тонкая ФОРМА,
+        её читает тонкий путь глаза (`Vision.look_fine`, E₂ = 2.5°): мерено 09-25 на учителе со сносом ±1 м
+        (`carla_offset_0922`) на одних кадрах — баланс линий против сноса на прямых r −0.77 у тонкой сетчатки против −0.53 у
+        грубой, скачок от тика к тику втрое меньше. ⊗ Линии грубым путём (до 09-25): в ближней полосе у 550 клеток единицы
+        клеток, вес близости в квадрате отдаёт показание ближайшей — оно блуждало в 0.2…3 раза за треть секунды и у учителя, и
+        у своей ноги. `neck` · `tilt` · `nod` — где голова стоит на теле, рад. None — полоса не задана."""
+        if h is None or not h > 0.0:
+            return None
+        ax, ay = cell_dirs(np.asarray(sight.ecc), np.asarray(sight.alpha), sight.gaze)   # клетки этого взгляда от оси головы
+        ct, st = np.cos(float(tilt)), np.sin(float(tilt))              # голова наклонена к плечу — назад в систему тела
+        ax, ay = ax * ct + ay * st, ay * ct - ax * st
+        phi, psi = ax + float(neck), float(nod) - ay
         ground = psi > 0.0
-        rg = np.where(ground, h / np.maximum(np.sin(psi), 1e-6), np.inf)
+        rg = np.where(ground, 1.0 / np.maximum(np.sin(psi), 1e-6), np.inf)   # до земли, высот глаза
         fwd = rg * np.cos(psi) * np.cos(phi)
         side = rg * np.cos(psi) * np.sin(phi)
-        near = (ground & (fwd >= NEAR_BAND[0] * h) & (fwd <= NEAR_BAND[1] * h) & (np.abs(side) >= 0.2 * h)
-                & (np.abs(side) <= 3.0 * h))
+        near = ground & (fwd > 0.0) & (fwd <= Ground.LINES[0][1]) & (np.abs(side) <= Ground.LINES[1][0])
         if not near.any():
-            return 0.0, 0.0
+            return np.zeros(0), np.zeros(0), np.zeros(0)
         e = np.abs(np.asarray(sight.z)[near]).astype(float) ** 2      # (клетки, ориентации)
         y = side[near]
-        n = np.hypot(y, h)
-        dx, dy = y / n, h / n                                          # линия потока прямого хода в точке земли
+        n = np.hypot(y, 1.0)
+        dx, dy = y / n, 1.0 / n                                        # линия потока прямого хода в точке земли
         th = self._theta
         c2 = 2.0 * ((-np.sin(th))[None, :] * dx[:, None] + np.cos(th)[None, :] * dy[:, None]) ** 2 - 1.0
-        w = np.maximum((e * c2).sum(axis=1), 0.0) / (y * y)
-        return float(w[y < 0.0].sum()), float(w[y > 0.0].sum())
+        return fwd[near], y, np.maximum((e * c2).sum(axis=1), 0.0)
 
     # ── ход тела вперёд — как у пчелы: радиальный ход ⊕ дальность, заработанная парой ─────────
     def advance(self, sight, rot, reach=None, roll: float = 0.0) -> float:
@@ -418,25 +512,19 @@ class InnerEye:
                                    / max(float((np.abs(z).sum(axis=2) * a).sum()), 1e-12))
                              if tot > 0.0 else 0.0)}
 
-    def step(self, sight, turn=None, reach=None, lane=None, dt: float = 0.0, bend: float = 0.0,
-             neck: float = 0.0, tilt: float = 0.0, nod: float = 0.0, roll: float = 0.0) -> dict:
+    def step(self, sight, turn=None, reach=None, dt: float = 0.0, roll: float = 0.0) -> dict:
         """Шаг мира, раз на кадр прямым взглядом: прочесть ход мира остатком → перенести → сравнить → толкнуть
         остатком → отдать наверх необъяснённое. Метки осмотра едут с миром и тают, где мир снова удивил, и тают
         временем (`IOR_TAU_S`); прочитанный поворот — приор следующего чтения.
 
         `turn` — собственный поворот головы за кадр, рад, если тело его объявило (входит приором; без него приор —
-        ход прошлого кадра). `reach` — сколько тело может пройти за кадр, разносов глаз (охват `advance`). `lane` —
-        высота глаза источника, разносов (полоса `free_ahead`), `bend` — кривизна намерения руля, 1/разнос (полоса
-        гнётся по ней), `neck` — где голова стоит на теле, рад (полоса тела спрашивается от оси ТЕЛА), `tilt` — насколько
-        голова наклонена к плечу, рад, `nod` — насколько кивнута (подбородок вниз — плюс), рад, `roll` — насколько она наклонилась за этот шаг (содержимое вращается на него: приор
-        крена — проприоцепция шеи, не чтение). `dt` — секунд мира с прошлого шага (0 — у источника
-        без часов метки временем не тают). → {`shift` — прочитанный поворот; `act_residual` —
-        сколько лестница дочитала сверх объявленного `turn` (None без него); `explained` — доля объяснённого;
-        `surprise` — величина необъяснённого; `advance` — ход тела за кадр, разносов; `free` — свободная дальность
-        впереди, разносов; `pull` — тяги левой и правой руки, углом обхода, рад (`free_ahead`); `flanks` — сильнейший угловой поток
-        стоящего слева и справа от полосы на единицу хода, 1/разнос (`free_ahead`); `lines` — линии дороги слева и справа
-        (`_lines`); `around` — обычная (медианная)
-        дальность того, что видит пара, разносов (`nan` без пары): знаменатель потока сцены}."""
+        ход прошлого кадра). `reach` — сколько тело может пройти за кадр, разносов глаз (охват `advance`). `roll` —
+        насколько голова наклонилась за этот шаг (содержимое вращается на него: приор крена — проприоцепция шеи, не
+        чтение). `dt` — секунд мира с прошлого шага (0 — у источника без часов метки временем не тают). → {`shift` —
+        прочитанный поворот; `act_residual` — сколько лестница дочитала сверх объявленного `turn` (None без него);
+        `explained` — доля объяснённого; `surprise` — величина необъяснённого; `advance` — ход тела за кадр, разносов;
+        `around` — обычная (медианная) дальность того, что видит пара, разносов (`nan` без пары): знаменатель потока
+        сцены}. Что лежит и стоит впереди — у ЗЕМЛИ поля (`ground`): её переносит и кормит зрение (`Vision.world_step`)."""
         self._map = {}                                              # кэш карты переноса — на кадр: между кадрами ключи не повторяются
         z = np.asarray(sight.z, dtype=np.complex64)
         self._take_sig(sight)
@@ -445,7 +533,6 @@ class InnerEye:
         #   `motion` читает сдвиг содержимого
         rot, delta, _conf = self.motion(z, turn, roll)
         moved = self.advance(sight, rot, reach, roll) if self.n else float("nan")
-        free, pull_l, pull_r, side_l, side_r, line_l, line_r = self.free_ahead(sight, lane, bend, neck, tilt, nod)
         pr = self._pair(sight)
         around = float(np.median(pr[1])) if pr is not None else float("nan")   # обычная дальность видимого парой, разносов
         act_res = (float(np.hypot(rot[0] + float(turn[0]), rot[1] + float(turn[1])))
@@ -469,9 +556,7 @@ class InnerEye:
         self._mu0 = r["mu"]
         self._E0 = r["E"]
         return {"shift": rot, "act_residual": act_res,
-                "explained": r["explained"], "surprise": r["surprise"], "advance": moved,
-                "free": free, "pull": (pull_l, pull_r), "flanks": (side_l, side_r), "lines": (line_l, line_r),
-                "around": around}
+                "explained": r["explained"], "surprise": r["surprise"], "advance": moved, "around": around}
 
     # ── осмотренное: торможение возврата как память об акте ─────────────────────────────
     def inspect(self, gaze) -> None:
