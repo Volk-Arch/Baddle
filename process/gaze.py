@@ -43,10 +43,10 @@ class Gaze:
             return None
         return ex["want"]
 
-    def _gaze_bias(self, arr, ex: "dict | None" = None) -> "tuple | None":
-        """Тяга взгляда сверху — цель, не предсказание: (x, y долей кадра, сила) или None; прикладывает её
-        `saccade.bias_field`. Целит вещь (`_held_gaze`: держимая мыслью или живая своим файлом). Заметность
-        умножается сверху, и громкая неожиданность берёт своё."""
+    def _gaze_bias(self, arr, ex: "dict | None" = None) -> list:
+        """Тяги взгляда сверху — цели, не предсказание: [(x, y долей кадра, сила), …] (пусто — никто не тянет); прикладывает
+        их `saccade.bias_field`. Целят вещи (`_held_gaze`: держимые мыслью и живые своими файлами). Заметность умножается
+        сверху, и громкая неожиданность берёт своё."""
         ex = ex if ex is not None else self._expectation()
         return self._held_gaze(arr, ex)          # the thought or the eye's own object attention
 
@@ -89,21 +89,23 @@ class Gaze:
         dep = math.atan2(float(self.rt._video_stream._depth_law["eye_h"]), reach)
         return (float(az), -float(dep), float(go))
 
-    def _held_gaze(self, frame, ex: "dict | None" = None) -> "tuple | None":
+    def _held_gaze(self, frame, ex: "dict | None" = None) -> list:
         """Вещь целит глаз — двумя правами. Мысль: вещь, которую держит общее ядро, тянет фовею туда, где её объектный
         файл стоит сейчас (`ThingField.where`, перевезённое ходом мира), пока файл жив (мир на его месте объяснён
         больше половины, `trace`); сила тяги — вес удержания. Глаз сам: живой объектный файл, за которым взгляд не
         стоит, тянет его к себе силой своей жизни — объектное внимание, которое у зверя держит предмет через саккады в
         сторону и возвращает к нему (Kahneman & Treisman 1992, объектные файлы; Pylyshyn 1989, слежение за несколькими
         предметами до ~4), и оно доязыковое: имени вещи не нужно. Не к месту, где вещь видели когда-то: на новой сцене
-        взгляд ушёл бы к прошлой вещи."""
+        взгляд ушёл бы к прошлой вещи. Тянут ВСЕ — каждая своей силой, как популяция (⊗ одна вещь: первая держимая мыслью или
+        самый живой файл, до 09-25 — выбор, а не процесс; Игорь: «никаких аргмаксов»)."""
         t = self.rt.thing._things
         if t is None or t.where.shape[0] == 0:
-            return None
+            return []
         ex = ex if ex is not None else self._expectation()
         import numpy as _np
         from core.suppression_posterior import HALF_SATURATED
         from process.saccade import gaze_frac as _gfr
+        pulls, thought = [], set()
         for k, _wgt in ex["held"]:
             ks = str(k)
             if not ks.startswith("вещь:t") or not ks[len("вещь:t"):].isdigit():
@@ -112,17 +114,18 @@ class Gaze:
             if w >= t.where.shape[0] or t.trace[w] <= HALF_SATURATED or not _np.all(_np.isfinite(t.where[w])):
                 continue
             _b = _gfr(t.where[w], _np.shape(frame)[:2])
-            return (float(_b[0]), float(_b[1]), float(min(1.0, max(0.0, _wgt))))
-        # глаз сам: самый живой файл, на котором взгляд сейчас не стоит (стоящий держит `hold_gaze`)
+            pulls.append((float(_b[0]), float(_b[1]), float(min(1.0, max(0.0, _wgt)))))
+            thought.add(w)
+        # глаз сам: живые файлы, на которых взгляд сейчас не стоит (стоящий держит процесс взгляда), — каждый силой своей жизни
         att = self.rt._gaze_hold["well"]
         alive = (t.trace > HALF_SATURATED) & _np.isfinite(t.where).all(axis=1)
         if att is not None and 0 <= int(att) < alive.size:
             alive[int(att)] = False
-        if not alive.any():
-            return None
-        w = int(_np.flatnonzero(alive)[_np.argmax(t.trace[alive])])
-        _b = _gfr(t.where[w], _np.shape(frame)[:2])
-        return (float(_b[0]), float(_b[1]), float(t.trace[w]))
+        for w in _np.flatnonzero(alive):
+            if int(w) not in thought:
+                _b = _gfr(t.where[w], _np.shape(frame)[:2])
+                pulls.append((float(_b[0]), float(_b[1]), float(t.trace[w])))
+        return pulls
 
     def what_is_ahead(self, steps: int = 1) -> dict:
         """Что впереди — читается общим ядром: от узла нынешнего места `steps` направленных шагов по `W_asym` к

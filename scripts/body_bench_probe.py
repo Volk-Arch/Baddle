@@ -141,7 +141,8 @@ def house(going=None, cb=None, v=V_BODY):
         for _ in range(40):
             rt._cerebellum.feel_eye(RANGE, False)              # у живого тела привычный диапазон глаза прожит (~15°)
             rt._cerebellum.feel_loom(0.1, False)               # …и норма набегания: на открытой дороге ноги просят газ
-            rt._cerebellum.feel_ask(ASK_ORD, False)            # …и ошибка рук хорошей езды — порог акта
+            rt._cerebellum.feel_ask(ASK_ORD, False)            # …и ошибка рук хорошей езды — край обычного
+            rt._cerebellum.feel_evidence(0.5 * ASK_ORD, False)  # …и её свидетельство (ответ, насыщенный у края наполовину)
             if v > 0.0:
                 rt._cerebellum.feel_pace(float(v), 0.3, False)   # …и свой ход — тот, каким тело здесь едет
     return rt, Wheel(rt)
@@ -578,7 +579,8 @@ def main() -> int:
           f"руль до {worst6:.3f} · курс {math.degrees(car.yaw - yaw0):+.2f}° · лаг рук {cb5.hands.lag:.2f} с")
     rt6, wheel6 = house(v=V_BODY)
     for _ in range(400):
-        rt6._cerebellum.feel_ask(0.07, False)                          # порог акта — живой (связка учителя 09-24)
+        rt6._cerebellum.feel_ask(0.07, False)                          # край обычного — живой (связка учителя 09-24)
+        rt6._cerebellum.feel_evidence(0.035, False)                    # …и свидетельство этой ошибки (наполовину насыщенное)
     avoid6 = {"k": -0.36}
     wheel6._hands = lambda: avoid6["k"]
     car = Car(0.4)
@@ -891,7 +893,8 @@ def main() -> int:
         cbt.feel_pace(V_BODY, 0.3, False)
         cbt.feel_lines(lc[0], lc[1], False)
         cbt.feel_eye(RANGE, False)                                       # привычный диапазон глаза — живёт всякое тело со взглядом
-        cbt.feel_ask(ASK_ORD, False)                                     # порог акта рук — ошибка хорошей езды
+        cbt.feel_ask(ASK_ORD, False)                                     # край обычного — ошибка хорошей езды
+        cbt.feel_evidence(0.5 * ASK_ORD, False)                          # …и её свидетельство (наполовину насыщенное)
     rtt.vision.world["lines"] = lc
     rtt._video_stream._depth_law = {"eye_h": 1.5, "nose": 1.0}
     wheelt._senses()

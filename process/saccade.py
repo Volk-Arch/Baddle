@@ -1,7 +1,7 @@
-"""Куда смотреть: ландшафт саккадного поля, посадка, радиус фовеи и удержание взгляда.
+"""Куда смотреть: ландшафт саккадного поля, посадка, радиус фовеи и взгляд как процесс.
 
-Манит остаток стоячего поля (`saccade_field`) — собственное незнание. Взгляд — удерживаемое состояние, а не argmax
-по кадру: соперник должен победить держащего в разбросе кадра (`hold_gaze`).
+Манит остаток стоячего поля (`saccade_field`) — собственное незнание. Взгляд — процесс, не выбор (`gaze_process`): мысль
+ведёт его, саккады рождаются накоплением до порога, и он стоит на том, на что сел.
 """
 from __future__ import annotations
 
@@ -109,13 +109,13 @@ def found_extent(prio: np.ndarray, at, ecc, alpha, edge, sig: float) -> float:
     return float(np.sqrt((w * r2).sum() / t)) if t > 1e-12 else 0.0
 
 
-def bias_field(prio: np.ndarray, bias, shape, fov_deg: float = 90.0, sight=None) -> np.ndarray:
-    """Тяга ожидания на ландшафте: `bias` = (x, y долей кадра, сила). Тянется клетка, чьё направление — взгляд
-    `sight` ⊕ смещение клетки, не одно смещение — ближе к названной точке, шириной 0.3 кадра; ландшафт умножается,
-    так что громкая неожиданность берёт своё."""
+def bias_field(prio: np.ndarray, pulls, shape, fov_deg: float = 90.0, sight=None) -> np.ndarray:
+    """Тяги ожидания на ландшафте: `pulls` = [(x, y долей кадра, сила), …]. Тянется клетка, чьё направление — взгляд
+    `sight` ⊕ смещение клетки, не одно смещение — ближе к названной точке, шириной 0.3 кадра; тяги складываются, ландшафт
+    умножается на единицу ⊕ их сумму, так что громкая неожиданность берёт своё."""
     from adapters.eye import cell_dirs, default_eye, focal_px
-    bx, by, bstr = float(bias[0]), float(bias[1]), max(0.0, float(bias[2]))
-    if bstr <= 0.0:
+    pulls = [(float(p[0]), float(p[1]), max(0.0, float(p[2]))) for p in pulls]
+    if not any(p[2] > 0.0 for p in pulls):
         return prio
     eye = default_eye()
     ecc = np.asarray(sight.ecc if sight is not None else eye.ecc_of(), dtype=float)
@@ -126,8 +126,8 @@ def bias_field(prio: np.ndarray, bias, shape, fov_deg: float = 90.0, sight=None)
     ax, ay = cell_dirs(ecc, al, g0)
     gx = 0.5 + f * np.tan(ax) / w
     gy = 0.5 - f * np.tan(ay) / h
-    d2 = (gx - bx) ** 2 + (gy - by) ** 2
-    return prio * (1.0 + bstr * np.exp(-d2 / (2.0 * 0.3 ** 2)))
+    pull = sum(s * np.exp(-((gx - bx) ** 2 + (gy - by) ** 2) / (2.0 * 0.3 ** 2)) for bx, by, s in pulls)
+    return prio * (1.0 + pull)
 
 
 def fovea_radius(shape, fov_deg: "float | None" = None) -> float:
@@ -141,29 +141,53 @@ def fovea_radius(shape, fov_deg: "float | None" = None) -> float:
     return max(f * _m.tan(float(edge[_BAND_EDGES[1]])), 1.0)
 
 
-#: за сколько секунд мира тает свой рекорд удержания — время, не число вызовов
-_HOLD_RECORD_S = 5.0
-
-
-def hold_gaze(field: np.ndarray, state: dict, *, dt: float) -> None:
-    """Удержание взгляда: соперничество ⊕ усталость ⊕ релаксация (`docs/wave-operations.ru.md` §6-7-9). `state`
-    мутируется на месте: `{'cell': (r, sp) | None, 'held_s': сколько секунд мира держится, 'max': свой рекорд
-    удержания}`; `dt` — секунды мира с прошлого взгляда. Держится клетка, а не доля кадра: при смене источника
-    (острый ⊕ широкий) клетка остаётся собой."""
-    r0, sp0 = np.unravel_index(int(np.argmax(field)), field.shape)
-    cell = (int(r0), int(sp0))                           # сильнейший соперник этого кадра
-    pc = state["cell"]
-    if pc is not None and 0 <= pc[0] < field.shape[0] and 0 <= pc[1] < field.shape[1]:
-        from core.suppression_posterior import HALF_SATURATED
-        held_drive = float(field[pc[0], pc[1]])
-        held = float(state["held_s"]) + float(dt)
-        mx = max(held, float(state["max"]) * float(np.exp(-float(dt) / _HOLD_RECORD_S)))
-        state["max"] = mx
-        # усталость: чем ближе удержание к своему рекорду, тем легче сопернику (бодрость от единицы к половине)
-        awake = HALF_SATURATED + (1.0 - HALF_SATURATED) * (1.0 - min(1.0, held / mx)) if mx > 0.0 else 1.0
-        if float(field[r0, sp0]) - held_drive < awake * float(field.std()):
-            cell = tuple(pc)
-            state["held_s"] = held
-        else:
-            state["held_s"] = 0.0
-    state["cell"] = cell
+def gaze_process(drive: np.ndarray, rest, state: dict, region, dirs, *, dt: float, moment: float) -> "tuple | None":
+    """ВЗГЛЯД — ПРОЦЕСС, а не выбор (Игорь 09-25: «это процесс, его грани; никаких аргмаксов»). Одно поле накопления над
+    клетками прямого взгляда, три грани: (1) ВЕДЁТ МЫСЛЬ — держимая мыслью вещь и путь тела входят в побуждение сверху
+    (`bias_field`, `Stream._select_gaze`); (2) САККАДЫ САМИ — каждое место копит за миг `moment`, насколько его побуждение
+    выше того, что держит фиксация (накопление до порога — нейроны накопления верхних бугорков: Carpenter & Williams 1995,
+    LATER; Trappenberg и др. 2001), и место, накопившее обычное побуждение поля (среднее по видимым клеткам), зажигает
+    саккаду — взгляд уходит в популяционный вектор накопленного сверх порога (Lee, Rohrer & Sparks 1988: саккада — среднее
+    популяции, не победитель). Клетка карты — её нейрон: популяция считается клетками, и центр, как у сетчатки и бугорков,
+    увеличен (⊗ телесным углом, 09-25: пятно пути у фовеи весило горсть клеток против периферии — взгляд у пути 1% тиков);
+    (3) ВЗГЛЯД СТОИТ на том, на что сел: держимое (фовея ⊕ протяжённость найденного)
+    держит своё побуждение, бодрость его спадает от единицы к половине за время торможения возврата (`IOR_TAU_S`), — в мире,
+    который объяснён, идущий и думающий смотрит, куда смотрел, и накоплению не из чего расти. ПОКОЙ ВЗГЛЯДА — путь тела
+    (`rest`): его тяга входит в то, что предлагает место, но держимое её не устаёт — отдыхать не значит всматриваться; взгляд,
+    ушедший к вещи, устаёт и возвращается к пути.
+    `drive` — побуждение (RINGS, SPOKES); `rest` — тяга покоя (та же форма; нули — покоя нет); `region` — клетки держимого или
+    None (фиксации нет); `dirs` — (x, y) клеток, рад.
+    `state` мутируется: `build` — накопленное, `held_s` — сколько секунд мира держится фиксация.
+    → направление саккады (x, y), рад, или None — взгляд держит.
+    ⊗ Держать клетку и соперник-argmax (до 09-25): посадка оседала с вершины на соседнюю клетку, вершина тут же её
+    побеждала — на записи кольца 10.9 ухода в секунду, фиксация держалась один тик (p50); ⊗ соперник в разбросе кадра и
+    усталость против своего рекорда удержания — рекорд, прожитый короткими фиксациями, сам их укорачивал (храповик)."""
+    from adapters.inner_eye import IOR_TAU_S
+    from core.suppression_posterior import HALF_SATURATED
+    r = np.clip(np.asarray(rest, dtype=float), 0.0, None)
+    d = np.clip(np.asarray(drive, dtype=float), 0.0, None)
+    a = (d > 0.0).astype(float)                                   # видящие клетки — нейроны карты
+    if not a.sum() > 0.0:
+        state["build"] = None
+        return None
+    ordinary = float((d * a).sum() / a.sum())                    # обычное побуждение поля
+    ax, ay = np.asarray(dirs[0], dtype=float), np.asarray(dirs[1], dtype=float)
+    if region is None:
+        # держать нечего: взгляд садится в популяционный вектор того, что места предлагают сверх обычного
+        w = np.clip(d + r - ordinary, 0.0, None) * a
+        state["build"], state["held_s"] = None, 0.0
+        return (float((w * ax).sum() / w.sum()), float((w * ay).sum() / w.sum())) if w.sum() > 0.0 else None
+    held = np.asarray(region, dtype=bool)
+    awake = HALF_SATURATED + (1.0 - HALF_SATURATED) * float(np.exp(-float(state["held_s"]) / IOR_TAU_S))
+    ha = a[held].sum()
+    hold = (awake * float((d[held] * a[held]).sum() / ha) + float((r[held] * a[held]).sum() / ha)
+            if ha > 0.0 else 0.0)                                                   # что держит фиксация
+    excess = np.where(held, 0.0, np.clip(d + r - hold, 0.0, None))
+    build = state["build"] if state["build"] is not None and state["build"].shape == d.shape else np.zeros_like(d)
+    build = build + (excess - build) * min(1.0, float(dt) / float(moment))
+    over = np.clip(build - ordinary, 0.0, None) * a
+    if not over.sum() > 0.0:
+        state["build"], state["held_s"] = build, float(state["held_s"]) + float(dt)
+        return None
+    state["build"], state["held_s"] = None, 0.0                  # вспышка тратит накопленное; новая фиксация свежа
+    return float((over * ax).sum() / over.sum()), float((over * ay).sum() / over.sum())

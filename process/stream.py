@@ -87,15 +87,15 @@ class Stream:
     def _select_gaze(self, arr, right=None, wide=None, ex=None, at=None, neck=None, tilt=None, nod=None, *, dt):
         """② Взгляд этого мига → точка фиксации долей кадра (та же единица, что у саккадного поля и фиксации).
 
-        Миг мира — одна фиксация: решается одно — держать её или уйти (`hold_gaze`: соперничество ⊕ усталость ⊕
-        релаксация). Уход сажается этим же мигом оседанием ландшафта от победителя, поправки посадки — следующими
+        Взгляд — процесс (`saccade.gaze_process`): держит то, на что сел, пока накопление побуждения не зажжёт саккаду; уход
+        сажается этим же мигом оседанием ландшафта от популяционного вектора накопленного, поправки посадки — следующими
         мигами, как корректирующий взгляд зверя. Держимая фиксация едет за точкой мира (VOR ⊕ OKR ⊕ слежение) тем же
         ходом, что метки осмотра (`InnerEye.shift_at`); разрыв мира (неожиданность ≥ 1) или уход точки за кадр острой
-        камеры — держать нечего. Торможение возврата не гасит идущую фиксацию (`spare`). Ожидание и мысль целят взгляд
-        после шага мира (`_gaze_bias`). `ex` — снимок ожидания этого мига (`Runtime._expectation`); `at` — время
+        камеры — держать нечего. Торможение возврата не гасит идущую фиксацию (`spare`). Мысль, вещи и путь тянут взгляд
+        сверху (`_gaze_bias`, путь — слагаемым). `ex` — снимок ожидания этого мига (`Runtime._expectation`); `at` — время
         мира кадра: на нём шаг мира берёт интегралы тела."""
         from adapters.eye import cell_dirs, default_eye
-        from process.saccade import (bias_field, gaze_frac, hold_gaze, land_step, saccade_field,
+        from process.saccade import (bias_field, gaze_frac, gaze_process, land_step, saccade_field,
                                      settle_landing, fovea_radius as _fov_r)
         arr = np.asarray(arr)
         sh, sw = arr.shape[0], arr.shape[1]
@@ -117,41 +117,44 @@ class Stream:
         if d0 is not None and float(vision.world["surprise"]) < 1.0:
             s = fld.shift_at([d0])[0]
             d0 = st["dir"] = (float(d0[0] + s[0]), float(d0[1] + s[1]))
-            rr, ss = fld._cells([d0])
-            st["cell"] = (int(rr[0]), int(ss[0]))
         else:
-            d0 = st["dir"] = st["cell"] = st["land"] = st["well"] = None
+            d0 = st["dir"] = st["land"] = st["well"] = st["build"] = None
             st["held_s"], st["extent"] = 0.0, 0.0
-        # ожидание места впереди — предсказанием в поле (остаток против ожидаемой раскладки); держимая вещь — целью
-        #   (тяга сверху, `bias_field`): предсказание — в поле, цель — множитель
+        # ПОБУЖДЕНИЕ ВЗГЛЯДА — всё со стоячего поля: остаток ⊕ энергия ⊕ остаток против ожидаемой раскладки места (предсказание —
+        #   в поле); МЫСЛЬ ВЕДЁТ — держимая мыслью вещь тянет сверху (`bias_field`, множитель — цель)
         want = self.rt.gaze.expected_layout(ex)
         prio = saccade_field(arr, sight=_pre, field=fld, spare=d0, want=want)
-        bias = self.rt.gaze._gaze_bias(arr, ex=ex)
-        if bias is not None:                 # поле зрения — у разложения кадра (`Frames.fov`)
-            prio = bias_field(prio, bias, arr.shape[:2], _fr.fov, _pre)
-        going, going_cell = self.rt.gaze._going(), None
-        if going is not None and float(prio.max()) > 0.0:
-            # идущее тело целит взгляд туда, куда идёт: клетка этого направления получает вес темпа тела в единице
-            #   самого ландшафта (его вершины) — на полном ходу путь весит как самое заметное в поле
-            gr, gs = fld._cells([going[:2]])
-            going_cell = (int(gr[0]), int(gs[0]))
-            prio = prio.copy()
-            prio[going_cell] += going[2] * float(prio.max())
-        held = st["cell"]
-        hold_gaze(prio, st, dt=dt)
+        pulls = self.rt.gaze._gaze_bias(arr, ex=ex)
+        if pulls:                            # поле зрения — у разложения кадра (`Frames.fov`)
+            prio = bias_field(prio, pulls, arr.shape[:2], _fr.fov, _pre)
+        cx, cy = cell_dirs(_pre.ecc, _pre.alpha, _pre.gaze)
+        going = self.rt.gaze._going()
+        if going is not None:
+            # ИДУЩЕЕ ТЕЛО ТЯНЕТ ВЗГЛЯД ТУДА, КУДА ИДЁТ — это покой взгляда идущего: путь входит слагаемым, пятном шириной фовеи
+            #   вокруг точки пути, и на полном ходу весит как самое заметное в поле (мера, не выбор); гладкая дорога объяснена и
+            #   пуста, множить на ней нечего (мерено 09-20: с множителем взгляд стоял на земле впереди 23…36% кадров)
+            d2 = (cx - float(going[0])) ** 2 + (cy - float(going[1])) ** 2
+            rest = float(going[2]) * float(prio.max()) * np.exp(-d2 / (2.0 * float(fld._fovea) ** 2))
+        else:
+            rest = np.zeros_like(prio)
+        region = None
+        if d0 is not None:
+            reach = max(float(fld._fovea), float(st["extent"]))
+            if going is not None and float(np.hypot(float(going[0]) - d0[0], float(going[1]) - d0[1])) <= reach:
+                # ВЗГЛЯД ОТДЫХАЕТ НА ПУТИ: фиксация, держащая точку пути, не едет с дорогой (дорога течёт под взглядом) — она
+                #   оседает на точку пути за миг: идущий и думающий смотрит туда, куда идёт, и почти не двигает глазами
+                k = min(1.0, float(dt) / float(self.rt.MOMENT_S))
+                d0 = st["dir"] = (d0[0] + (float(going[0]) - d0[0]) * k, d0[1] + (float(going[1]) - d0[1]) * k)
+            # держимое идущей фиксации — фовея ⊕ протяжённость того, на что она села (`land_step`), вокруг её точки
+            region = np.hypot(cx - float(d0[0]), cy - float(d0[1])) <= reach
+        # ВЗГЛЯД — ПРОЦЕСС (`gaze_process`): держит, пока накопление не зажжёт саккаду; уходит в популяционный вектор
+        target = gaze_process(prio, rest, st, region, (cx, cy), dt=dt, moment=self.rt.MOMENT_S)
         eye = default_eye()
-        if (d0 is None or st["cell"] != held) and st["cell"] == going_cell:
-            # взгляд ушёл ТУДА, КУДА ТЕЛО ИДЁТ, — это взгляд к цели, а не к заметному: он садится в саму точку пути и осел
-            #   сразу (мерено 09-20 на записи: оседая по заметности, взгляд на дальний азимут изгиба поднимался с земли на
-            #   фасады — точки земли не держал, и руки замирали на трети нужной кривизны)
-            st["dir"] = (float(going[0]), float(going[1]))
-            st["land"], st["last"], st["extent"] = None, None, 0.0
-        elif d0 is None or st["cell"] != held:
-            # уход: саккада садится оседанием ландшафта от победителя, в масштабе его клетки
-            r, sp = st["cell"]
-            ax, ay = cell_dirs(_pre.ecc[r:r + 1], _pre.alpha[sp:sp + 1])     # направление клетки-победителя
-            x, y, sig0 = settle_landing(prio, (float(ax[0, 0]), float(ay[0, 0])), _pre.ecc, _pre.alpha, _pre.edge)
-            st["dir"] = (float(_pre.gaze[0]) + x, float(_pre.gaze[1]) + y)
+        if target is not None:
+            # саккада садится оседанием ландшафта от популяционного вектора, в масштабе клетки под ним
+            g0 = (float(_pre.gaze[0]), float(_pre.gaze[1]))
+            x, y, sig0 = settle_landing(prio + rest, (target[0] - g0[0], target[1] - g0[1]), _pre.ecc, _pre.alpha, _pre.edge)
+            st["dir"] = (g0[0] + x, g0[1] + y)
             st["land"], st["last"], st["extent"] = sig0, None, 0.0
         if st["land"]:
             # Поправка посадки — корректирующий взгляд этого мига: с места, где глаз стоит, оседает в масштабе
@@ -164,8 +167,8 @@ class Stream:
             else:
                 st["dir"] = (st["dir"][0] + ox, st["dir"][1] + oy)
                 st["last"] = step
-        rr, ss = fld._cells([st["dir"]])
-        st["cell"] = (int(rr[0]), int(ss[0]))
+        if st["dir"] is None:                        # взгляду не на что сесть (ни поля, ни побуждения) — смотрит прямо
+            st["dir"] = (float(_pre.gaze[0]), float(_pre.gaze[1]))
         gx, gy = gaze_frac(st["dir"], arr.shape[:2], _fr.fov)
         # BADDLE_EYE_POSE для замеров: `random` — слепой соперник взгляда; `0` — взгляд прямо (парный замер
         #   на одном населении клеток)
@@ -176,7 +179,7 @@ class Stream:
             gx, gy = 0.5, 0.5
         cx, cy = float(np.clip(gx, rx, 1.0 - rx)), float(np.clip(gy, ry, 1.0 - ry))
         if (cx, cy) != (float(gx), float(gy)):       # точка ушла за кадр острой камеры — держать её нечем
-            st["dir"] = st["cell"] = st["land"] = st["well"] = None
+            st["dir"] = st["land"] = st["well"] = st["build"] = None
             st["held_s"], st["extent"] = 0.0, 0.0
         gx, gy = cx, cy
         self._extent = float(st["extent"])
