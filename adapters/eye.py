@@ -242,58 +242,91 @@ def _octaves(g: np.ndarray) -> list:
 
 
 _GREY_ROW = np.ones((1, 3), dtype=np.float32)      # свёртка по цвету: сумма трёх плоскостей
-_KER_CACHE: dict = {}
-_GAUSS_CACHE: dict = {}
-#: Предел кэшей ядер — всё пространство ключей: σ своей октавы с точностью 0.001 в [2, 4) (σ зависит от взгляда).
-_KER_CAP = 4096
 
 
-def _gauss(sigma: float):
-    """Гауссово ядро без несущей — им берётся цвет: оппонентность живёт в постоянной составляющей клетки,
-    и снять у неё среднее, как у габора, значило бы стереть сам цвет."""
-    q = round(float(sigma), 3)
-    hit = _GAUSS_CACHE.get(q)
-    if hit is not None:
-        return hit
-    r = max(2, int(round(2.5 * q)))
-    y, x = np.mgrid[-r:r + 1, -r:r + 1].astype(np.float32)
-    g = np.exp(-(x * x + y * y) / (2.0 * q * q))
-    out = ((g / g.sum()).ravel().astype(np.float32), r)
-    if len(_GAUSS_CACHE) < _KER_CAP:
-        _GAUSS_CACHE[q] = out
-    return out
+_TORCH = None
+
+
+def _torch():
+    """(torch, устройство): сетчатка — параллельный орган, все её клетки читают разом — на видеокарте, если она есть."""
+    global _TORCH
+    if _TORCH is None:
+        import torch
+        _TORCH = (torch, torch.device("cuda" if torch.cuda.is_available() else "cpu"))
+    return _TORCH
+
+
+def _ring_kernels(q) -> tuple:
+    """Ядра клеток всех колец разом, на устройстве (`_torch`). Клетка — комплексный габор: гаусс × несущая, λ = 2σ,
+    среднее снято — у клетки нет отклика на постоянный свет (центр-окружение, линейно); и гауссиана без несущей — ею
+    берутся яркость и цвет (оппонентность живёт в постоянной составляющей клетки, и снять у неё среднее, как у габора,
+    значило бы стереть сам цвет). `q` — масштаб клетки в её октаве, σ отсчётов (до 0.001), окрестность — ±max(2,
+    round(2.5σ)) отсчётов; окрестности колец стоят в одной — самого крупного кольца, чужие отсчёты у ядра нулевые.
+    → (ядра (кольца, окрестность, Re ⊕ Im по ориентациям ⊕ гауссиана), радиус общей окрестности, волновые числа
+    несущей k = π/σ)."""
+    torch, dev = _torch()
+    q = np.array([round(float(v), 3) for v in np.atleast_1d(q)])
+    rad = np.array([max(2, int(round(2.5 * v))) for v in q], dtype=float)
+    rm = int(rad.max())
+    d = torch.arange(-rm, rm + 1, device=dev, dtype=torch.float32)
+    y, x = d.repeat_interleave(2 * rm + 1), d.repeat(2 * rm + 1)            # окрестность: строки — y, в строке — x
+    qr = torch.as_tensor(np.stack([q, rad]), device=dev, dtype=torch.float32)  # одна передача
+    own = qr[1][:, None]
+    sup = ((y.abs()[None] <= own) & (x.abs()[None] <= own)).to(torch.float32)   # своя окрестность кольца
+    qt = qr[0][:, None]
+    g = torch.exp(-(x * x + y * y)[None] / (2.0 * qt * qt)) * sup
+    th = torch.arange(ORIENTS, device=dev, dtype=torch.float32) * float(np.pi / ORIENTS)
+    ph = (float(np.pi) / qt)[..., None] * (x[None, :, None] * torch.cos(th) + y[None, :, None] * torch.sin(th))
+    n = sup.sum(dim=1)[:, None, None]
+    re, im = g[..., None] * torch.cos(ph), g[..., None] * torch.sin(ph)
+    re = (re - re.sum(dim=1, keepdim=True) / n) * sup[..., None]
+    im = (im - im.sum(dim=1, keepdim=True) / n) * sup[..., None]
+    ker = torch.cat([re, im, (g / g.sum(dim=1, keepdim=True))[..., None]], dim=2)
+    return ker, rm, np.pi / q
+
+
+_TABLE = None                    # ядра всех масштабов клетки с окрестностью до ±10 отсчётов (σ 2…4.199 шагом 0.001) — на устройстве, раз на процесс
+
+
+def _bank(q) -> tuple:
+    """Ядра колец масштабов `q` (σ отсчётов в своей октаве) → (ядра, радиус общей окрестности): строкой таблицы, если
+    масштаб в ней (так живёт видящая клетка — её масштаб в октаве от 2 до 4 с небольшим), иначе — прямо из закона клетки."""
+    global _TABLE
+    q = np.round(np.asarray(q, dtype=float), 3)
+    if q.min() < 2.0 or q.max() > 4.199:
+        return _ring_kernels(q)[:2]
+    if _TABLE is None:
+        _TABLE = _ring_kernels(np.arange(2000, 4200) / 1000.0)[:2]
+    torch, dev = _torch()
+    return _TABLE[0][torch.as_tensor(np.rint((q - 2.0) * 1000.0).astype(np.int64), device=dev)], _TABLE[1]
 
 
 def _kernels(sigma: float):
-    """Комплексный габор клетки: гаусс × несущая, λ = 2σ, среднее снято — у клетки нет отклика на постоянный
-    свет (центр-окружение, линейно). → (ядро (ORIENTS, px), радиус, k, Re ядраᵀ, Im ядраᵀ); кэш по σ."""
-    q = round(float(sigma), 3)
-    hit = _KER_CACHE.get(q)
-    if hit is not None:
-        return hit
-    r = max(2, int(round(2.5 * q)))
-    y, x = np.mgrid[-r:r + 1, -r:r + 1].astype(np.float32)
-    g = np.exp(-(x * x + y * y) / (2.0 * q * q))
-    k = np.pi / q
-    th = (np.arange(ORIENTS) * np.pi / ORIENTS).astype(np.float32)
-    ph = k * (x[None] * np.cos(th)[:, None, None] + y[None] * np.sin(th)[:, None, None])
-    ker = (g[None] * np.exp(1j * ph)).astype(np.complex64)
-    ker -= ker.mean(axis=(1, 2), keepdims=True)
-    kr = ker.reshape(ORIENTS, -1)
-    # отклик — два вещественных матмула (у патча мнимой части нет): (патч @ Re ker) ⊕ i·(патч @ Im ker)
-    out = (kr, r, k, np.ascontiguousarray(kr.real.T), np.ascontiguousarray(kr.imag.T))
-    if len(_KER_CACHE) < _KER_CAP:
-        _KER_CACHE[q] = out
-    return out
+    """Габор одной клетки масштаба `sigma` (`_ring_kernels`) → (ядро (ORIENTS, окрестность), радиус, k, Re ядраᵀ,
+    Im ядраᵀ) — прибору, рисующему клетку."""
+    ker, rm, k = _ring_kernels([sigma])
+    kre, kim = ker[0, :, :ORIENTS].cpu().numpy(), ker[0, :, ORIENTS:2 * ORIENTS].cpu().numpy()
+    return (kre + 1j * kim).T.astype(np.complex64), rm, float(k[0]), kre, kim
 
 
-def _patch_index(shape, ipx, ipy, rad: int) -> np.ndarray:
-    """Адреса окрестностей ±rad вокруг отсчётов (`ipx`, `ipy`) в плоском кадре формы `shape` → (клетки, (2·rad+1)²). Край
-    кадра продолжается своим последним отсчётом — зажимом индекса, без копии кадра."""
-    d = np.arange(-rad, rad + 1)
-    oy = np.minimum(np.maximum(ipy[:, None] + d, 0), shape[0] - 1)
-    ox = np.minimum(np.maximum(ipx[:, None] + d, 0), shape[1] - 1)
-    return ((oy * shape[1])[:, :, None] + ox[:, None, :]).reshape(len(ipx), -1)
+_PYR: dict = {}                  # id(пирамиды) → (пирамида, буфер на устройстве, смещения октав, формы) — по тождеству
+
+
+def _pyramid(octs) -> tuple:
+    """Пирамида кадра на устройстве одним буфером — октавы подряд, комплексная (цвет) парами (Re, Im); раз на пирамиду,
+    по её тождеству (кадр раскладывается раз, взгляды по нему ходят даром) → (буфер, смещения октав, формы октав)."""
+    hit = _PYR.get(id(octs))
+    if hit is not None and hit[0] is octs:
+        return hit[1:]
+    torch, dev = _torch()
+    flat = np.concatenate([np.ascontiguousarray(a).ravel() for a in octs])
+    off = np.cumsum([0] + [int(a.size) for a in octs[:-1]]).astype(np.int64)
+    buf = torch.from_numpy(flat.view(np.float32).reshape(-1, 2) if np.iscomplexobj(flat)
+                           else flat.astype(np.float32, copy=False)).to(dev)
+    if len(_PYR) >= 8:
+        _PYR.pop(next(iter(_PYR)))
+    _PYR[id(octs)] = (octs, buf, off, [a.shape[:2] for a in octs])
+    return buf, off, _PYR[id(octs)][3]
 
 
 def _cell_px(octs, cx, cy, oct_i, base: int):
@@ -389,45 +422,66 @@ class Eye:
         """Эксцентриситеты колец, рад — они у тела и от источника не зависят."""
         return self._ang[0]
 
-    # ── габор клетки: один проход, ни одного цикла по пикселям ─────────────
-    def _gather(self, octs, cx, cy, sigma, oct_i, base: int = 0, mean: bool = False, only=None, keep=None):
-        """Габоры всех клеток → (z (кольца, спицы, ориентации), видит ли клетка кадр[, средние клеток]). Геометрия клеток
-        и перенос несущей считаются для всей сетки разом; по кольцам идут только окрестность и её матмул (ядро у кольца
-        своё). `mean` — отдать и среднее клетки её гауссианой: оно читается из ТОЙ ЖЕ окрестности, что и габор (тот же
-        масштаб, та же октава, тот же радиус) — одно извлечение вместо двух. `only` — читать лишь эти клетки (широкую
-        камеру спрашивают только о тех, кого острая не видит). `keep` — словарь геометрии прямого взгляда: адреса
-        окрестностей от кадра не зависят и держатся вместе с сеткой."""
+    # ── габор клетки: все клетки разом — одно извлечение окрестностей и один матмул ─────────────
+    def _plan(self, octs, cx, cy, sigma, oct_i, base: int, only):
+        """Сетка → как её клетки читают кадр: адреса окрестностей всех клеток на устройстве (кольца × спицы × окрестность
+        самого крупного кольца; край кадра продолжается своим последним отсчётом — зажимом индекса), ядра колец (габор Re ·
+        Im ⊕ гауссиана среднего — в той же окрестности, у меньших колец дополнены нулями), перенос несущей в истинный центр
+        клетки и видит ли клетка кадр. Геометрия от кадра не зависит — у прямого взгляда план держится с сеткой."""
+        torch, dev = _torch()
         o, sc, px, py, ipx, ipy, inside = _cell_px(octs, cx, cy, oct_i, base)
         if only is not None:
             inside = inside & only
-        kers = [_kernels(max(_SIGMA_MIN, float(sigma[r]) / sc[r])) for r in range(cx.shape[0])]
-        k = np.array([kk[2] for kk in kers])
+        q = np.round(np.maximum(_SIGMA_MIN, np.asarray(sigma, dtype=float) / sc), 3)   # масштаб клетки в её октаве
+        q = np.where(inside.any(axis=1), q, _SIGMA_MIN)       # кольцо, не видящее кадра, окрестности не раздувает
+        ker, rm = _bank(q)
+        k = np.pi / q
+        side = 2 * rm + 1
+        _buf, off, shapes = _pyramid(octs)
+        hw = np.array([shapes[i] for i in o], dtype=float)
+        # всё о клетках — одной передачей: сдвиг до истинного центра, ближайший отсчёт, видит ли; о кольцах — волна,
+        #   начало октавы в буфере, её высота и ширина
+        n = cx.size
+        host = np.concatenate([np.stack([px - ipx, py - ipy, ipx, ipy, inside]).ravel(),
+                               np.stack([k, off[o], hw[:, 0], hw[:, 1]]).ravel()])
+        t = torch.as_tensor(host, device=dev)
+        cell, ring = t[:5 * n].view((5,) + cx.shape), t[5 * n:].view(4, -1)
         # ядро стоит в целом отсчёте — несущая переносится в истинный центр клетки плоской волной e^{ik·δ}
-        ramp = np.exp((1j * k)[:, None, None] * ((px - ipx)[..., None] * np.cos(self._theta)
-                                                 + (py - ipy)[..., None] * np.sin(self._theta)))
-        z = np.zeros(cx.shape + (ORIENTS,), dtype=np.complex64)
-        means = np.zeros(cx.shape, dtype=np.result_type(octs[0].dtype, np.float32)) if mean else None
-        for r in np.flatnonzero(inside.any(axis=1)):
-            j = slice(None) if inside[r].all() else np.flatnonzero(inside[r])
-            _ker, rad, _k, kre, kim = kers[r]
-            img = octs[o[r]]
-            idx = keep.get(r) if keep is not None else None
-            if idx is None:
-                idx = _patch_index(img.shape, ipx[r, j], ipy[r, j], rad)
-                if keep is not None:
-                    keep[r] = idx
-            patch = img.ravel().take(idx)
-            resp = (patch @ kre) + 1j * (patch @ kim)                       # (клетки, ориентации), complex64
-            resp *= ramp[r, j]
-            z[r, j] = resp
-            if mean:
-                means[r, j] = patch @ _gauss(max(_SIGMA_MIN, float(sigma[r]) / sc[r]))[0]
-        return (z, inside, means) if mean else (z, inside)
+        th = torch.arange(ORIENTS, device=dev, dtype=torch.float64) * (np.pi / ORIENTS)
+        a = (ring[0][:, None, None] * (cell[0, ..., None] * torch.cos(th) + cell[1, ..., None] * torch.sin(th))).float()
+        ramp = torch.complex(torch.cos(a), torch.sin(a))
+        # адрес отсчёта окрестности — начало октавы ⊕ строка·ширина ⊕ столбец; строки и столбцы окрестности зажаты порознь
+        d = torch.arange(-rm, rm + 1, device=dev)
+        h, w = ring[2].long()[:, None, None], ring[3].long()[:, None, None]
+        rows = torch.minimum(torch.clamp(cell[3].long()[..., None] + d, min=0), h - 1)
+        cols = torch.minimum(torch.clamp(cell[2].long()[..., None] + d, min=0), w - 1)
+        idx = ((ring[1].long()[:, None, None] + rows * w)[..., :, None] + cols[..., None, :]).flatten(2)
+        return idx, ker, ramp, inside, cell[4] > 0.5
+
+    def _gather(self, octs, cx, cy, sigma, oct_i, base: int = 0, mean: bool = False, only=None, keep=None):
+        """Габоры всех клеток → (z (кольца, спицы, ориентации), видит ли клетка кадр[, средние клеток]). Все клетки читают
+        кадр разом (`_plan`): окрестности — одним извлечением, отклики — одним матмулом на кольцо. `mean` — отдать и
+        среднее клетки её гауссианой: оно читается из ТОЙ ЖЕ окрестности, что и габор. `only` — читать лишь эти клетки
+        (широкую камеру спрашивают только о тех, кого острая не видит). `keep` — хранилище геометрии прямого взгляда:
+        план от кадра не зависит и держится вместе с сеткой."""
+        torch, _dev = _torch()
+        plan = keep.get("plan") if keep is not None else None
+        if plan is None:
+            plan = self._plan(octs, cx, cy, sigma, oct_i, base, only)
+            if keep is not None:
+                keep["plan"] = plan
+        idx, ker, ramp, inside, seen = plan
+        out = torch.bmm(_pyramid(octs)[0][idx], ker)                            # (кольца, спицы, Re · Im · среднее)
+        z = torch.complex(out[..., :ORIENTS], out[..., ORIENTS:2 * ORIENTS]) * ramp * seen[..., None]
+        back = torch.cat([torch.view_as_real(z).flatten(2), (out[..., 2 * ORIENTS:] * seen[..., None])], dim=2)
+        back = back.cpu().numpy()                                               # одна передача назад
+        z = back[..., :2 * ORIENTS].reshape(cx.shape + (ORIENTS, 2)).view(np.complex64)[..., 0]
+        return (z, inside, back[..., 2 * ORIENTS]) if mean else (z, inside)
 
     def _keep(self, fr, fov_deg: float, gaze):
         """Хранилище адресов окрестностей прямого взгляда (взгляд по оси): у него сетка одна на всю жизнь источника, и
         адреса окрестностей его клеток от кадра не зависят. Взгляду в сторону (фиксации) хранилища нет — его сетка своя
-        у каждого акта. → функция «имя источника → словарь кольцо → адреса» (или None)."""
+        у каждого акта. → функция «имя источника → хранилище его плана» (или None)."""
         if float(gaze[0]) != 0.0 or float(gaze[1]) != 0.0:
             return lambda _name: None
         key = (tuple(fr.shape), round(float(fov_deg), 4), None if fr.wshape is None else tuple(fr.wshape), round(float(fr.wfov), 4))
@@ -442,19 +496,20 @@ class Eye:
         """Среднее клетки её гауссианой по той же сетке → (средние, видит ли клетка кадр). `base` — октава, с которой
         начинается пирамида источника (цвет строится с половины, яркость — с полного кадра); `keep` — хранилище адресов
         окрестностей прямого взгляда (`_keep`)."""
-        o, sc, _px, _py, ipx, ipy, inside = _cell_px(octs, cx, cy, oct_i, base)
-        out = np.zeros(cx.shape, dtype=np.result_type(octs[0].dtype, np.float32))
-        for r in np.flatnonzero(inside.any(axis=1)):
-            j = slice(None) if inside[r].all() else np.flatnonzero(inside[r])
-            ker, rad = _gauss(max(_SIGMA_MIN, float(sigma[r]) / sc[r]))
-            img = octs[o[r]]
-            idx = keep.get(r) if keep is not None else None
-            if idx is None:
-                idx = _patch_index(img.shape, ipx[r, j], ipy[r, j], rad)
-                if keep is not None:
-                    keep[r] = idx
-            out[r, j] = img.ravel().take(idx) @ ker
-        return out, inside
+        torch, _dev = _torch()
+        plan = keep.get("plan") if keep is not None else None
+        if plan is None:
+            plan = self._plan(octs, cx, cy, sigma, oct_i, base, None)
+            if keep is not None:
+                keep["plan"] = plan
+        idx, ker, _ramp, inside, seen = plan
+        g = ker[..., 2 * ORIENTS:]                                             # гауссиана среднего, (кольца, окрестность, 1)
+        buf = _pyramid(octs)[0]
+        if buf.dim() == 2:                                                     # комплексная пирамида (цвет): Re и Im порознь
+            out = torch.complex(torch.bmm(buf[:, 0][idx], g)[..., 0], torch.bmm(buf[:, 1][idx], g)[..., 0])
+        else:
+            out = torch.bmm(buf[idx], g)[..., 0]
+        return (out * seen).cpu().numpy(), inside
 
     def _gather_dc(self, octs, cx, cy, sigma, oct_i, base: int = 1, keep=None):
         """Цвет клетки — её среднее по пирамиде оппонентности, безразмерное своим населением, как и форма →
