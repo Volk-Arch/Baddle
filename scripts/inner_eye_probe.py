@@ -48,12 +48,11 @@ _ROOT = os.path.dirname(_HERE)
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 os.environ.setdefault("BADDLE_AUTO_LOAD", "0")
-os.environ.setdefault("BADDLE_VISION_DEVICE", "cpu")
 
 import numpy as np                                                        # noqa: E402
 
-from adapters.eye import Eye, _BAND_EDGES                                 # noqa: E402
-from adapters.inner_eye import InnerEye                                   # noqa: E402
+from adapters.eye import Eye, _BAND_EDGES, _torch                         # noqa: E402
+from adapters.inner_eye import InnerEye, _LADDER                          # noqa: E402
 from core.suppression_posterior import HALF_SATURATED                     # noqa: E402
 from utils.recording import Recording, POSE_COLS                          # noqa: E402
 
@@ -82,13 +81,39 @@ def body_shift(rec, i):
     return (-(yaw[i + 1] - yaw[i]), -(pitch[i + 1] - pitch[i]))
 
 
+def host(t) -> np.ndarray:
+    """Чтение с устройства, где живёт поле."""
+    return t.cpu().numpy()
+
+
+def dev(a, dtype=None):
+    torch, d = _torch()
+    return torch.as_tensor(np.asarray(a) if dtype is None else np.asarray(a, dtype=dtype), device=d)
+
+
+def motion(fld, s) -> tuple:
+    """Ход мира, как его читает орган (`InnerEye._motion`: окно у прошлого поворота ⊕ лестница ⊕ радиальный ход) →
+    (поворот (2,), радиальный ход (RINGS, SPOKES)) — на устройстве."""
+    z, _seen, _disp = fld._sight_t(s)
+    lo, hi = _LADDER[0]
+    w = fld._window_grid(np.asarray(s.seen, dtype=bool)[lo:hi].any(axis=1))
+    return fld._motion(z, dev(fld._rot, float), 0.0, w)
+
+
+def single(fld, s):
+    """Поворот одним чтением против голого поля по всем кольцам (`flow` без лестницы) — орган до 09-08."""
+    z, _seen, _disp = fld._sight_t(s)
+    return fld.flow(z, fld.V, fld._dev().k64)[0]
+
+
 def absorb(fld, s, P):
     """Шаг поля с ДАННЫМ предсказанием — то же впитывание, что у `step`, для соперников."""
-    r = fld._residual(s, P)
-    fld.V = r["A"]
+    z, seen, _disp = fld._sight_t(s)
+    mu, _ee, A, _explained, surprise = fld._residual(z, seen, P)
+    fld.V.copy_(A)
     fld.n += 1
-    fld._mu0 = r["mu"]
-    return r
+    fld._mu0 = host(mu)
+    return {"surprise": float(surprise)}
 
 
 def by_band(z, P, seen):
@@ -112,13 +137,14 @@ def walk(rec, eye, S, i0, mode):
             fld.step(s)
             continue
         if mode == "орган":
-            rot, delta, _c = fld.motion(z)
+            rot, delta = motion(fld, s)
         elif mode == "одно чтение":
-            rot, delta = fld.flow(z)[0], None
+            rot, delta = single(fld, s), None
         else:
-            rot, delta = (0.0, 0.0), None
+            rot, delta = dev((0.0, 0.0), float), None
         P = fld._transport(fld.V, rot, delta)
-        rows.append(by_band(z, P, seen))
+        rows.append(by_band(z, host(P), seen))
+        rot = host(rot)
         truth = body_shift(rec, i0 + k - 1)
         rot_err.append(np.degrees(np.hypot(rot[0] - truth[0], rot[1] - truth[1])))
         r = fld.step(s) if mode == "орган" else absorb(fld, s, P)
@@ -135,32 +161,32 @@ def main():
           f"собственного акта у глаза НЕТ — поезд\n")
 
     # ── ⓐ собственное чтение против одного чтения, нулевого и случайного ─────────
-    own, single, zero, rand, shifts = [], [], [], [], []
+    own, one, zero, rand, shifts = [], [], [], [], []
     fld = InnerEye(eye)
     for s in S:
         z = np.asarray(s.z).astype(np.complex64)
         seen = np.asarray(s.seen, dtype=bool)
         if fld.n:
-            rot, delta, _c = fld.motion(z)
-            d1, _ = fld.flow(z)
-            mag = float(np.hypot(*rot))
+            rot, delta = motion(fld, s)
+            d1 = single(fld, s)
+            mag = float(np.hypot(*host(rot)))
             ang = float(rng.uniform(0, 2 * np.pi))
-            dsh = rng.permutation(delta.ravel()).reshape(delta.shape)
+            dsh = dev(rng.permutation(host(delta).ravel()).reshape(tuple(delta.shape)))
             for acc, P in ((own, fld._transport(fld.V, rot, delta)),
-                           (single, fld._transport(fld.V, d1)),
-                           (zero, np.zeros_like(fld.V)),
-                           (rand, fld._transport(fld.V, (mag * np.cos(ang), mag * np.sin(ang)), dsh))):
-                acc.append(float(np.abs(z - P)[seen].mean()))
+                           (one, fld._transport(fld.V, d1)),
+                           (zero, fld.V * 0.0),
+                           (rand, fld._transport(fld.V, dev((mag * np.cos(ang), mag * np.sin(ang))), dsh))):
+                acc.append(float(np.abs(z - host(P))[seen].mean()))
             shifts.append(np.degrees(mag))
         fld.step(s)                                    # шаг идёт СВОИМ путём
     print("ⓐ ПЕРЕНОС — средняя неожиданность (меньше = предсказано лучше)")
     print(f"     СОБСТВЕННОЕ чтение  {np.mean(own):.4f}   (поворот лестницей ⊕ ход вперёд на клетку)")
-    print(f"     поворот ОДНИМ чтением {np.mean(single):.4f}   (орган до 09-08)")
+    print(f"     поворот ОДНИМ чтением {np.mean(one):.4f}   (орган до 09-08)")
     print(f"     сдвиг НУЛЕВОЙ       {np.mean(zero):.4f}   (поле просто стои́т)")
     print(f"     сдвиг СЛУЧАЙНЫЙ     {np.mean(rand):.4f}   (той же величины, ход вперёд перемешан)")
     print(f"     читанный поворот: медиана {np.median(shifts):.3f}°, "
           f"кольцо фовеи {np.degrees(eye.thf):.2f}°")
-    ok_a = np.mean(own) < min(np.mean(single), np.mean(zero), np.mean(rand))
+    ok_a = np.mean(own) < min(np.mean(one), np.mean(zero), np.mean(rand))
     print(f"  ⇒ {'ПЕРЕНОС ПРЕДСКАЗЫВАЕТ' if ok_a else '⊗ перенос не выигрывает'}\n")
 
     # ── ⓑ поле против перемешанного ──────────────────────────────────────────
@@ -170,8 +196,8 @@ def main():
         z = np.asarray(s.z).astype(np.complex64)
         seen = np.asarray(s.seen, dtype=bool)
         if fld.n:
-            rot, delta, _c = fld.motion(z)
-            P = fld._transport(fld.V, rot, delta)         # ⊙ судится ШАГ — то, чем он живёт
+            rot, delta = motion(fld, s)
+            P = host(fld._transport(fld.V, rot, delta))   # ⊙ судится ШАГ — то, чем он живёт
             flat = P.reshape(-1, P.shape[2])
             Ps = flat[rng.permutation(flat.shape[0])].reshape(P.shape)
             real.append(float(np.abs(z - P)[seen].mean()))

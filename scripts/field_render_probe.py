@@ -175,7 +175,6 @@ def main() -> int:
     print(f"{rec.name}: {n} of {rec.n} frames · every {every} → {out_dir}", flush=True)
     t0 = time.time()
     rows: list = []
-    V_prev = None
     for i in range(n):
         fk = rec.feed_kwargs(i)
         vs = getattr(rt, "_video_stream", None)
@@ -183,7 +182,6 @@ def main() -> int:
             rec.drive(vs.body, i)
         frame = rec.frame(i)
         ie = rt.vision.field()
-        V_prev = ie.V.copy()                                    # поле ДО этого взгляда — из него ждало
         rt.feed_video_frame(frame, frame_right=fk.get("frame_right"), depth_law=fk.get("law"),
                             dt=rec.dt, parvo=True)
         if i % every:
@@ -194,11 +192,11 @@ def main() -> int:
         if sight is None or ie._mu0 is None or ie.n < 2:
             continue
         eye = ie.eye
-        g = _grey(frame)
+        g = _grey(frame).cpu().numpy()
         shape = g.shape
         gaze = ie._g0
         z = np.asarray(sight.z)
-        P = ie._transport(V_prev, ie._rot, ie._d0)              # то же предсказание, что стояло в `step`
+        P = ie._P0.cpu().numpy()                                # что поле ждало на этом шаге — его предсказание
         eye_img = synth(eye, z, shape, fov, gaze)
         exp_img = synth(eye, P, shape, fov, gaze)
         mu_img = blobs(eye, ie._mu0, shape, fov, gaze)

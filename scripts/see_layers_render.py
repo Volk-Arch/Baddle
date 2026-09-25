@@ -39,7 +39,7 @@ import numpy as np  # noqa: E402
 from utils.determinism import pin  # noqa: E402
 
 pin()
-from adapters.eye import Eye, _grey, focal_px, retina_shape  # noqa: E402
+from adapters.eye import Eye, _decorrelate_t, _grey, focal_px, retina_shape  # noqa: E402
 from field_render_probe import synth  # noqa: E402
 from utils.recording import open_set  # noqa: E402
 
@@ -134,8 +134,8 @@ def main() -> int:
     shape = _grey(frame).shape
     fr = eye.frames(frame, None, fov_deg=fov)
     cx, cy, sigma, oct_i, *_rest = eye._grid(shape, fov, gaze)
-    z_raw, _m, seen = eye._gather_t(fr.grey, cx, cy, sigma, oct_i)
-    z_raw = z_raw.cpu().numpy()
+    z_raw_t, _m, seen = eye._gather_t(fr.grey, cx, cy, sigma, oct_i)
+    z_raw, z_norm = z_raw_t.cpu().numpy(), _decorrelate_t(z_raw_t).cpu().numpy()
     print(f"{rec.name} f{at}: {eye.rings} x {eye.spokes} = {eye.rings * eye.spokes} cells, seen {int(seen.sum())} · "
           f"half of the rings lie inside {np.degrees(eye._ang[1][eye.rings // 2]):.1f} deg · "
           f"cell at 15 deg is {_width_at(eye, 15.0):.1f} deg wide", flush=True)
@@ -146,8 +146,8 @@ def main() -> int:
     pans = [label(frame, "1 camera"),
             label(mosaic(frame, eye, fov), f"2 cell mosaic: {eye.rings * eye.spokes} cells"),
             label(grey3(signed8(synth(eye, z_raw, shape, fov, gaze))), "3 gabors, raw"),
-            label(grey3(signed8(synth(eye, eye._decorrelate(z_raw), shape, fov, gaze))), "4 gabors, normalised (eye)"),
-            label(grey3(signed8(synth(eye, np.asarray(ie.V), shape, fov, gaze))), "5 standing field V"),
+            label(grey3(signed8(synth(eye, z_norm, shape, fov, gaze))), "4 gabors, normalised (eye)"),
+            label(grey3(signed8(synth(eye, ie.V.cpu().numpy(), shape, fov, gaze))), "5 standing field V"),
             label(cv2.resize(cortex(frame, eye, fov), (shape[1], shape[0]), interpolation=cv2.INTER_NEAREST),
                   "6 cortex: rows = log eccentricity, cols = angle")]
     grid = np.concatenate([np.concatenate(pans[j:j + 2], axis=1) for j in (0, 2, 4)], axis=0)

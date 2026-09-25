@@ -54,10 +54,9 @@ _ROOT = os.path.dirname(_HERE)
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 os.environ.setdefault("BADDLE_AUTO_LOAD", "0")
-os.environ.setdefault("BADDLE_VISION_DEVICE", "cpu")
 
-from adapters.eye import Eye, focal_px                                     # noqa: E402
-from adapters.inner_eye import InnerEye                                    # noqa: E402
+from adapters.eye import Eye, _torch, focal_px                             # noqa: E402
+from adapters.inner_eye import InnerEye, _LADDER                           # noqa: E402
 from utils.recording import POSE_COLS, FRAME_DT                            # noqa: E402
 
 REC = os.path.join(_ROOT, "media", "carla_full")
@@ -68,7 +67,7 @@ MOVABLE = {12, 13, 14, 15, 16, 17, 18, 19, 21}
 
 def cell_shift(fld: InnerEye, z) -> tuple:
     """Δ НА КАЖДУЮ КЛЕТКУ — тот же взвешенный МНК, что у `flow`, но без свёртки по полю."""
-    b = np.asarray(z) * np.conj(fld.V)
+    b = np.asarray(z) * np.conj(fld.V.cpu().numpy())                  # поле живёт на устройстве — чтение домой
     amp, ph = np.abs(b), np.angle(b)
     k = fld._k()[:, None, None]                                  # несущая клетки — π/σ, как у органа (09-02)
     a1 = np.broadcast_to(k * np.cos(fld._theta), b.shape)
@@ -80,6 +79,17 @@ def cell_shift(fld: InnerEye, z) -> tuple:
     dx = np.where(ok, (t1 * s22 - t2 * s12) / np.where(ok, det, 1.0), np.nan)
     dy = np.where(ok, (t2 * s11 - t1 * s12) / np.where(ok, det, 1.0), np.nan)
     return dx, dy, amp.mean(2)
+
+
+def motion(fld: InnerEye, s) -> tuple:
+    """Ход мира, как его читает орган (`InnerEye._motion`: окно у прошлого поворота ⊕ лестница ⊕ радиальный ход) — там,
+    где живёт поле, → (поворот (2,), радиальный ход (RINGS, SPOKES)) домой."""
+    torch, dev = _torch()
+    z, _seen, _disp = fld._sight_t(s)
+    lo, hi = _LADDER[0]
+    w = fld._window_grid(np.asarray(s.seen, dtype=bool)[lo:hi].any(axis=1))
+    rot, delta = fld._motion(z, torch.as_tensor(fld._rot, dtype=torch.float64, device=dev), 0.0, w)
+    return rot.cpu().numpy(), delta.cpu().numpy()
 
 
 def _pairs(d, idx_a, idx_b):
@@ -113,7 +123,7 @@ def main() -> int:
         # ⊙ С 09-08 опора — ход мира, КАК ЕГО ЧИТАЕТ ОРГАН: поворот лестницей ⊕ радиальный ход на
         #   клетку (③bis). Прежде опорой был один глобальный Δ, и «уход» мерил непригодность модели
         #   (35.3% на повороте = 34.3% на прямой), а не второе движение.
-        rot, rdelta, _c = fld.motion(np.asarray(s1.z))
+        rot, rdelta = motion(fld, s1)
         gdx = rot[0] + rdelta * np.cos(fld._alpha)[None, :]
         gdy = rot[1] + rdelta * np.sin(fld._alpha)[None, :]
         dx, dy, w = cell_shift(fld, np.asarray(s1.z))
@@ -157,7 +167,9 @@ def main() -> int:
             away.append(float(far.sum()) / float(m.sum()))
             # ⊙ КОНТРОЛЬ: то же поле, перенесённое ИЗВЕСТНЫМ Δ — движение ровно одно, перекрытие
             #   рецептивных полей то же. Чем реальная пара его превысит, то и есть второе движение.
-            cdx, cdy, _cw = cell_shift(fld_of[i], np.asarray(fld_of[i]._transport(fld_of[i].V, rot, rdelta)))
+            torch, dev = _torch()
+            moved = fld_of[i]._transport(fld_of[i].V, torch.as_tensor(rot, device=dev), torch.as_tensor(rdelta, device=dev))
+            cdx, cdy, _cw = cell_shift(fld_of[i], moved.cpu().numpy())
             cm = m & np.isfinite(cdx) & np.isfinite(cdy)
             cm2 = cm & np.roll(cm, -1, axis=1)
             if cm2.any():

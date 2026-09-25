@@ -108,17 +108,16 @@ def main() -> int:
     snaps_at = [int(s) for s in os.environ.get("BS_SNAPS", "1,4,10,25,60,150,300").split(",") if s.strip()]
     truth_eye = _eye.Eye()
     hole = asked_cells(truth_eye)
-    gather = _eye.Eye._gather
+    gather = _eye.Eye._gather_t
+    torch, dev = _eye._torch()
+    lit = torch.as_tensor(~hole, device=dev)
 
     class TractEye(_eye.Eye):
         """Глаз тракта с дырой в сетчатке: клетка пятна молчит и объявляет себя невидящей."""
 
-        def _gather(self, octs, cx, cy, sigma, oct_i, base=0):
-            z, inside = gather(self, octs, cx, cy, sigma, oct_i, base)
-            z, inside = z.copy(), inside.copy()
-            z[hole] = 0.0
-            inside[hole] = False
-            return z, inside
+        def _gather_t(self, octs, cx, cy, sigma, oct_i, base=0, only=None, keep=None):
+            z, mean, inside = gather(self, octs, cx, cy, sigma, oct_i, base, only, keep)
+            return z * lit[..., None], mean * lit, inside & ~hole
 
     _eye._DEFAULT = TractEye()                                # у тракта — глаз с пятном; `truth_eye` нетронут
     from api.runtime import Runtime
@@ -146,7 +145,7 @@ def main() -> int:
         wide = fk.get("frame_wide")
         truth = truth_eye.look(truth_eye.frames(frame, fk.get("frame_right"), fov_deg=fov, wide=wide,
                                                 wide_fov=law["wide_fov"] if wide is not None else 150.0), gaze=ie._g0)
-        V, Z = np.asarray(ie.V), np.asarray(truth.z)
+        V, Z = ie.V.cpu().numpy(), np.asarray(truth.z)
         spot = hole & np.asarray(truth.seen, dtype=bool)
         seen = np.asarray(pre.seen, dtype=bool)
         if not spot.any():

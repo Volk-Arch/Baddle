@@ -46,7 +46,7 @@ _OCTAVES = 6
 class Sight:
     """Что глаз отдаёт за один взгляд; производные чтения считаются по разу и держатся."""
 
-    __slots__ = ("z", "hue", "beat", "seen", "ecc", "alpha", "sigma_px", "gaze", "verge", "focal_px", "edge", "_disp")
+    __slots__ = ("z", "hue", "beat", "seen", "ecc", "alpha", "sigma_px", "gaze", "verge", "focal_px", "edge", "_disp", "dev")
 
     def __init__(self, z, hue, beat, seen, ecc, sigma_px, gaze, verge, focal_px=0.0, edge=None, alpha=None):
         self.z = z                  # (RINGS, SPOKES, ORIENTS) complex — моды сетчатки
@@ -62,6 +62,7 @@ class Sight:
         self.focal_px = focal_px    # px на единицу тангенса — оптика источника этого взгляда
         self.edge = edge            # (RINGS+1,) рад — границы колец
         self._disp = None
+        self.dev = None             # (моды, видит ли клетка, диспаритет) там, где их читали (на устройстве) — стоячему полю
 
     @property
     def paired(self) -> bool:
@@ -101,7 +102,8 @@ class Sight:
 
     @property
     def disparity(self) -> np.ndarray:
-        """(RINGS, SPOKES) px — абсолютный диспаритет клетки; `nan`, если клетка беспарна.
+        """(RINGS, SPOKES) px — абсолютный диспаритет клетки; `nan`, если клетка беспарна. Взгляд глаза читает его там же, где
+        моды (`_disparity_t`), и привозит с ними; здесь — для взгляда, собранного не глазом.
 
         Горизонтальный сдвиг поворачивает фазу клетки на k·d·cosθ; сложение фазоров по ориентациям и есть
         взвешивание апертурой. Однозначность ±σ клетки: периферия груба, фовея тонка. Биение меряет остаток от
@@ -341,16 +343,76 @@ def _kernels(sigma: float):
 
 
 def _back(part: dict) -> dict:
-    """Чтения взгляда с устройства на хост ОДНОЙ передачей → те же имена, numpy тех же форм и типов (комплексные — complex64)."""
+    """Чтения с устройства на хост ОДНОЙ передачей → те же имена, numpy тех же форм и типов (значения — до бита: float32 и
+    complex64 едут в float64 без потерь); None остаётся None."""
     torch, _dev = _torch()
-    real = {k: (torch.view_as_real(t) if t.is_complex() else t) for k, t in part.items()}
-    host = torch.cat([t.reshape(-1) for t in real.values()]).cpu().numpy()
-    out, at = {}, 0
+    live = {k: t for k, t in part.items() if t is not None}
+    real = {k: (torch.view_as_real(t) if t.is_complex() else t) for k, t in live.items()}
+    host = torch.cat([t.reshape(-1).to(torch.float64) for t in real.values()]).cpu().numpy() if real else np.zeros(0)
+    out, at = {k: None for k in part}, 0
     for k, t in real.items():
         a = host[at:at + t.numel()].reshape(tuple(t.shape))
         at += t.numel()
-        out[k] = a.view(np.complex64)[..., 0] if part[k].is_complex() else a
+        src = live[k].dtype
+        if live[k].is_complex():
+            a = a.view(np.complex128)[..., 0]
+            out[k] = a.astype(np.complex64) if src == torch.complex64 else a
+        else:
+            out[k] = a.astype(bool) if src == torch.bool else (a.astype(np.float32) if src == torch.float32 else a)
     return out
+
+
+def _mask(post, name: str, host):
+    """Маска клеток взгляда на устройстве: у прямого взгляда держится с его хранилищем (сетка одна на жизнь источника), у
+    взгляда в сторону — свежая."""
+    torch, dev = _torch()
+    if post is not None and name in post:
+        return post[name]
+    t = torch.as_tensor(np.ascontiguousarray(host), device=dev)
+    if post is not None:
+        post[name] = t
+    return t
+
+
+def _weights(post, name: str, host):
+    """Веса независимости клеток взгляда на устройстве (float32) — как `_mask`."""
+    torch, dev = _torch()
+    if post is not None and name in post:
+        return post[name]
+    t = torch.as_tensor(np.ascontiguousarray(host), dtype=torch.float32, device=dev)
+    if post is not None:
+        post[name] = t
+    return t
+
+
+def _decorrelate_t(z):
+    """Делительная нормировка на амплитудах (у фазы делить нечего), на устройстве: знаменатель — энергия клетки ⊕ rms всего
+    населения мод, свободного числа нет, и контраст из кода выпадает."""
+    torch, _dev = _torch()
+    a2 = z.real * z.real + z.imag * z.imag
+    den = torch.sqrt(a2.mean()) + torch.sqrt(a2.sum(dim=2, keepdim=True))
+    return z / torch.clamp(den, min=1e-12)
+
+
+_DISP_T = None                   # (сетка ±1 однозначности, фазы восьми ориентаций на ней) — на устройстве, раз на процесс
+
+
+def _disparity_t(beat, sigma_px, focal: float, verge: float):
+    """Диспаритет клетки, px, из биения — на устройстве (закон `Sight.disparity`): сетка ±σ клетки при волне k = π/σ даёт
+    k·g = π·u на всех кольцах — одна таблица фаз и один матмул (кольца × спицы × ориентации) @ (ориентации × сетка) дают
+    Re Σ_θ b·e^{−ik·g·cosθ}; вершина по сетке (без пары — `nan`) ⊕ f·tan(сведения)."""
+    global _DISP_T
+    torch, dev = _torch()
+    if _DISP_T is None:
+        th = torch.arange(ORIENTS, device=dev, dtype=torch.float64) * (np.pi / ORIENTS)
+        u = torch.linspace(-1.0, 1.0, _DISP_GRID, device=dev, dtype=torch.float64)
+        _DISP_T = (u, torch.exp(-1j * np.pi * torch.cos(th)[:, None].to(torch.complex128) * u[None, :]))
+    u, table = _DISP_T
+    sc = (beat.to(torch.complex128) @ table).real
+    ok = torch.isfinite(sc).all(dim=2)
+    idx = torch.argmax(torch.where(ok[..., None], sc, torch.full_like(sc, -float("inf"))), dim=2)
+    sg = torch.clamp(torch.as_tensor(np.asarray(sigma_px, dtype=float), device=dev), min=_SIGMA_MIN)
+    return torch.where(ok, sg[:, None] * u[idx], torch.full_like(sc[..., 0], float("nan"))) + float(focal) * np.tan(float(verge))
 
 
 _PYR: dict = {}                  # id(пирамиды) → (пирамида, буфер на устройстве, смещения октав, формы) — по тождеству
@@ -612,15 +674,6 @@ class Eye:
         n = torch.sqrt((out.abs() ** 2).mean())
         return torch.where(n > 1e-9, out / n, out), inside
 
-    @staticmethod
-    def _decorrelate(z: np.ndarray) -> np.ndarray:
-        """Делительная нормировка на амплитудах (у фазы делить нечего): знаменатель — энергия клетки ⊕ rms всего
-        населения мод, свободного числа нет, и контраст из кода выпадает."""
-        a = np.abs(z)
-        pop = float(np.sqrt(np.mean(a * a))) if a.size else 0.0
-        den = pop + np.sqrt((a * a).sum(axis=2, keepdims=True))
-        return (z / np.maximum(den, 1e-12)).astype(np.complex64)
-
 
     # ── кадр ⊕ взгляд ──────────────────────────────────────────────────────
     def frames(self, left, right=None, fov_deg: float = SHARP_CAM[1],
@@ -653,8 +706,8 @@ class Eye:
         fov_deg = fr.fov
         cx, cy, sigma, oct_i, ecc, indep, foc, edge = self._grid(fr.shape, fov_deg, gaze)
         straight = self._keep(fr, fov_deg, gaze)              # адреса окрестностей прямого взгляда — с геометрией сетки
-        # все источники взгляда читают кадр разом на устройстве, назад — одной передачей (`_back`): левый глаз ⊕ широкая
-        #   камера за острым кадром (её спрашивают только о клетках, которых острая не видит) ⊕ цвет ⊕ правый глаз
+        # все источники взгляда читают кадр разом на устройстве: левый глаз ⊕ широкая камера за острым кадром (её спрашивают
+        #   только о клетках, которых острая не видит) ⊕ цвет ⊕ правый глаз
         zl, _m, seen = self._gather_t(fr.grey, cx, cy, sigma, oct_i, keep=straight("grey"))
         part = {"left": zl}
         if fr.wide is not None:
@@ -669,9 +722,11 @@ class Eye:
             rx, ry, rs, ro, _, ri, _, _ = self._grid(fr.shape, fov_deg, (gaze[0] - verge, gaze[1]))
             part["right"], _m, seen_r = self._gather_t(fr.right, rx, ry, rs, ro,
                                                        keep=straight("right") if verge == 0.0 else None)
-        part = _back(part)
-        zl = part["left"]
-        mono = None
+        # всё, что после сбора, — там же, где читали (на устройстве): широкая камера за острым кадром, нормировка, пара,
+        #   перцепт, диспаритет; назад — одной передачей (`_back`)
+        post = straight("post") if verge == 0.0 else None   # маски прямого взгляда держатся с его хранилищем
+        torch, dev = _torch()
+        zl, mono = part["left"], None
         # вес независимости — на клетку: у одного кольца часть спиц читает острая камера, часть — широкая
         ind = np.broadcast_to(indep[:, None], seen.shape)
         # клетку вне острого кадра читает широкий — та же сетка, свой источник и масштаб (`indep` сам решает,
@@ -679,29 +734,32 @@ class Eye:
         if fr.wide is not None:
             take = (~seen) & wseen
             if take.any():
-                zl = np.where(take[:, :, None], part["wide"], zl)
+                zl = torch.where(_mask(post, "take", take)[..., None], part["wide"], zl)
                 ind = np.where(take, wind[:, None], ind)     # клетка, взятая широкой, — с её весом, а не всё кольцо
                 seen = seen | take
                 mono = take                      # эти клетки видит только широкая камера
-        zl = self._decorrelate(zl) * ind[:, :, None]
-        z = zl
-        hue = part.get("hue")
-        beat = None
+        zl = _decorrelate_t(zl) * _weights(post, "ind", ind)[..., None]
+        z, beat, disp = zl, None, None
         if fr.right is not None:
-            zr = self._decorrelate(part["right"]) * ri[:, None, None]
-            beat = (zl * np.conj(zr)).astype(np.complex64)
+            zr = _decorrelate_t(part["right"]) * _weights(post, "ri", np.broadcast_to(ri[:, None], seen.shape))[..., None]
             # биение — только где оба глаза видели один источник: периферия одноглаза (широкая камера одна), а клетке,
             # чья правая сетка ушла за кадр, отвечать нечем — `nan`, а не число
             pair = seen & seen_r if mono is None else (seen & seen_r & ~mono)
-            beat = np.where(pair[:, :, None], beat, np.nan).astype(np.complex64)
+            pt = _mask(post, "pair", pair)[..., None]
+            beat = torch.where(pt, zl * torch.conj(zr), torch.full_like(zl, float("nan")))
             # перцепт — сложение глаз после сведения: на горизонте фиксации фазы совпадают и складываются, прочь от
             # него гасят друг друга (зона Панума как следствие); среднее, а не сумма — яркость не несёт «есть ли пара»
-            z = np.where(pair[:, :, None], 0.5 * (zl + zr),
-                         np.where(seen[:, :, None], zl, zr)).astype(np.complex64)
+            z = torch.where(pt, 0.5 * (zl + zr), torch.where(_mask(post, "seen", seen)[..., None], zl, zr))
             seen = seen | seen_r          # клетку, которую видит только правый, тоже держим
+            disp = _disparity_t(beat, sigma, foc, verge)
             # цвет — одним глазом: в сведённой точке оба видят один цвет
-        return Sight(z, hue, beat, seen, ecc, sigma, (float(gaze[0]), float(gaze[1])), float(verge),
-                     foc, edge, alpha=self._alpha)
+        host = _back({"z": z, "beat": beat, "hue": part.get("hue"), "disp": disp})
+        sight = Sight(host["z"], host["hue"], host["beat"], seen, ecc, sigma, (float(gaze[0]), float(gaze[1])), float(verge),
+                      foc, edge, alpha=self._alpha)
+        if disp is not None:
+            sight._disp = host["disp"]
+        sight.dev = (z, _mask(post, "seen_all", seen), disp)
+        return sight
 
     def form(self, fr: "Frames") -> "Form":
         """Прямой взгляд пути ФОРМЫ — тем же разложением кадра, что и взгляды пути движения, и там, где его читали (на
@@ -729,10 +787,7 @@ class Eye:
             z = torch.where(const["take"][..., None], wide[0], z)
             lm = torch.where(const["take"], wide[1], lm)
         seen = const["seen"]
-        # делительная нормировка на амплитудах (`_decorrelate`): знаменатель — энергия клетки ⊕ rms всего населения мод
-        a2 = z.real * z.real + z.imag * z.imag
-        den = torch.sqrt(a2.mean()) + torch.sqrt(a2.sum(dim=2, keepdim=True))
-        z = z / torch.clamp(den, min=1e-12) * const["ind"]
+        z = _decorrelate_t(z) * const["ind"]
         hue = hue_read = None
         if fr.opp is not None:
             hue, inside = self._gather_dc_t(fr.opp, cx, cy, sigma, oct_i, keep=straight("opp"))

@@ -23,11 +23,13 @@ rec = open_set(); P = rec.poses; times = rec.t[:rec.n]
 ix_x, ix_y = POSE_COLS.index("x"), POSE_COLS.index("y")
 cur = {"i": 0}
 rows = []      # (i, v_true, band, mu_raw, mu_amp, mu_phase, mu_orient)
-_res = ie.InnerEye._residual
-def residual(self, sight, Pp):
-    r = _res(self, sight, Pp)
+_step = ie.InnerEye.step
+def step(self, sight, *a, **k):
+    n0 = self.n
+    r = _step(self, sight, *a, **k)
     i = cur["i"]
-    if i > 0 and self.n > 0:
+    if i > 0 and n0 > 0:
+        Pp = self._P0.cpu().numpy()                     # что поле ждало на этом шаге — шаг идёт одной записью на устройстве
         z = np.asarray(sight.z, dtype=np.complex64); seen = np.asarray(sight.seen, dtype=bool)
         az, ap = np.abs(z), np.abs(Pp)
         zz = az.sum(axis=2)
@@ -47,7 +49,7 @@ def residual(self, sight, Pp):
             if tot <= 0: continue
             rows.append((i, v, b, *(float((m[lo:hi] * w).sum() / tot) for m in (mu_raw, mu_amp, mu_phase, mu_orient))))
     return r
-ie.InnerEye._residual = residual
+ie.InnerEye.step = step
 
 rt = Runtime(auto_load=False); rt._parvo_owns_scan = True
 t0 = time.time()

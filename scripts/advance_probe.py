@@ -1,6 +1,7 @@
 """advance_probe — ③ прибор без бара: где стоит ход тела, прочитанный глазом, против истины позы — вершина оседания
-population (`settle_vertex`) and the peak of a FINE landscape, per step, by true speed band. Replays the first N frames
-of carla_live20 through the tract, wrapping `InnerEye.advance` to also score a fine grid of candidates."""
+population (`InnerEye._settle`) and the peak of a FINE landscape, per step, by true speed band. Replays the first N frames
+of carla_live20 through the tract, wrapping `InnerEye.step` to also score a fine grid of candidates on the field before the
+step (the step is one record on the device: the landscape is asked again, `InnerEye._advance_land`)."""
 import os, sys, time
 os.environ.setdefault("BADDLE_AUTO_LOAD", "0")
 os.environ.setdefault("RT_SET", "carla_live20")
@@ -14,7 +15,7 @@ pin()
 from utils.recording import open_set, POSE_COLS
 from api.runtime import Runtime
 import adapters.inner_eye as ie
-from core.primitives import settle_vertex
+from adapters.eye import _torch
 
 N = int(os.environ.get("N_FRAMES", 700))
 rec = open_set()
@@ -23,27 +24,23 @@ ix_x, ix_y = POSE_COLS.index("x"), POSE_COLS.index("y")
 rows = []          # (i, v_true, adv_true_bl, vertex_bl, fine_peak_bl, reach_bl)
 cur = {"i": 0}
 
-_adv = ie.InnerEye.advance
-def advance(self, sight, rot, reach=None):
-    out = _adv(self, sight, rot, reach)
+_step = ie.InnerEye.step
+def step(self, sight, turn=None, reach=None, dt=0.0, roll=0.0):
+    held = None if self.n == 0 else self.V.clone()               # поле до шага — из него ждал ход тела
+    got = _step(self, sight, turn, reach, dt, roll)
+    out = got["advance"]
     i = cur["i"]
-    pr = self._pair(sight)
-    if pr is None or self._sig is None or reach is None or not reach > 0.0 or out != out or i == 0:
-        return out
-    ok, R, th, al = pr
-    if ok.sum() < self.V.shape[1]:
-        return out
-    zc = np.asarray(sight.z, dtype=np.complex64)[ok]
-    wd = np.broadcast_to(self._width[:, None], ok.shape)[ok]
-    ys, xs = R * np.sin(th), R * np.cos(th)
-    def land(a):
-        src = np.arctan2(ys[None, :], xs[None, :] + a[:, None])
-        ring, spoke, rw = self._gather_at(src * np.cos(al) - float(rot[0]), src * np.sin(al) - float(rot[1]), wd)
-        Pp = (self.V[ring, spoke] * rw).sum(axis=-2)
-        agree = np.real((zc[None] * np.conj(Pp)).sum(axis=2))
-        return (agree / np.maximum(np.sqrt((np.abs(Pp) ** 2).sum(axis=2)), 1e-12)).sum(axis=1)
+    if held is None or reach is None or not reach > 0.0 or out != out or i == 0:
+        return got
+    torch, dev = _torch()
+    now = self.V.clone()
+    self.V.copy_(held)
+    z, seen, disp = self._sight_t(sight)
+    land, _paired = self._advance_land(z, disp, seen, torch.as_tensor(got["shift"], dtype=torch.float64, device=dev),
+                                       float(roll), float(sight.focal_px))
     fine = np.linspace(0.0, float(reach), 81)
-    sc = land(fine)
+    sc = land(torch.as_tensor(fine, device=dev)).cpu().numpy()
+    self.V.copy_(now)
     j = int(np.argmax(sc))
     # parabola through the fine peak's neighbours
     peak = float(fine[j])
@@ -52,10 +49,10 @@ def advance(self, sight, rot, reach=None):
         if den < 0: peak += float(np.clip(0.5 * (y0 - y2) / den, -1, 1)) * (fine[1] - fine[0])
     # truth: the pose displacement over this frame, in baselines
     d = float(np.hypot(P[i, ix_x] - P[i - 1, ix_x], P[i, ix_y] - P[i - 1, ix_y]))
-    dt = float(times[i] - times[i - 1])
-    rows.append((i, d / max(dt, 1e-6), d / 0.12, float(out), peak, float(reach), float(sc[j]), float(sc[0])))
-    return out
-ie.InnerEye.advance = advance
+    dt_ = float(times[i] - times[i - 1])
+    rows.append((i, d / max(dt_, 1e-6), d / 0.12, float(out), peak, float(reach), float(sc[j]), float(sc[0])))
+    return got
+ie.InnerEye.step = step
 
 rt = Runtime(auto_load=False); rt._parvo_owns_scan = True
 t0 = time.time()
