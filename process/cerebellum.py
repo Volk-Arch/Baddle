@@ -17,7 +17,7 @@ WINDOW_S = 180.0        # секунд мира истории — три мин
 
 
 class Cerebellum:
-    __slots__ = ("_lat", "_lon", "_loom", "_flow", "_pull", "_pace", "_eye", "_line_l", "_line_r", "_ask", "_evid", "hands",
+    __slots__ = ("_lat", "_lon", "_loom", "_flow", "_pull", "_pace", "_eye", "_line_l", "_line_r", "hands",
                  "feet", "neck", "tilt", "nod", "_t")
 
     def __init__(self) -> None:
@@ -34,12 +34,6 @@ class Cerebellum:
         #   везёт мир: уставка центровки рук (`Wheel._senses`)
         self._line_l = Lived(WINDOW_S, MIN_LIVED)
         self._line_r = Lived(WINDOW_S, MIN_LIVED)
-        # |ошибка рук, что останется через их петлю| (рад, `Wheel._act`), без удара, пока тело везёт мир, — какую ошибку держит хорошая
-        #   езда: порог акта рук (`ask_limit`)
-        self._ask = Lived(WINDOW_S, MIN_LIVED)
-        # |свидетельство рук| — ошибка, накопленная за время звена (`Wheel._act`), без удара, пока тело везёт мир: край обычного
-        #   в той же мере, в какой его проверяет акт (из ряда вон — медиана ⊕ 2σ робастно, как у события мира)
-        self._evid = Lived(WINDOW_S, MIN_LIVED, 2.0 * 1.4826, robust=True)
         self.hands = Muscle(2)                        # руки: тяга — руль·скорость, чувство — поворот каналов (`Wheel.live_frame`)
         self.feet = Muscle(1)                         # ноги: тяга — газ, чувство — продольный толчок отолитов (`Wheel._feel_feet`)
         self.neck = Muscle(2)                         # шея: тяга — её команда, чувство — поворот головы на теле, рад/с (`Wheel.live_frame`)
@@ -109,27 +103,6 @@ class Cerebellum:
         if a is None or b is None or not (a > 0.0 and b > 0.0):
             return None
         return float(a), float(b)
-
-    def feel_ask(self, ask: float, crashed: bool) -> None:
-        """Прожитая |накопленная ошибка рук| без удара — пока тело везёт мир (`Wheel.live_frame`)."""
-        if not crashed:
-            self._ask.add(float(ask), self._t)
-
-    def feel_evidence(self, ev: float, crashed: bool) -> None:
-        """Прожитое |свидетельство рук| без удара — пока тело везёт мир (`Wheel._act`)."""
-        if not crashed:
-            self._evid.add(float(ev), self._t)
-
-    def evidence_limit(self) -> "float | None":
-        """Край обычного свидетельства рук, рад: накопленное сверх него — событие, акт (`Wheel._act`); None, пока не прожито."""
-        return self._evid.width() if self._evid.lived else None
-
-    def ask_limit(self) -> "float | None":
-        """Край обычного мгновенной ошибки рук, рад — ошибки, которую держит хорошая езда (медиана ⊕ разброс прожитого): у него
-        ответ свидетельству насыщен наполовину — миг, как бы велик ни был, весит не больше обычного; None, пока не прожито (тело,
-        которого не возили, само не рулит). ⊗ Девятый дециль порогом акта (до 09-25): край, у которого по построению живёт
-        десятая доля своего же шума."""
-        return self._ask.width() if self._ask.lived else None
 
     def eye_range(self) -> "float | None":
         """Привычный диапазон глаза в голове, рад — девятый дециль прожитого отклонения: в нём глаз смотрит сам (у человека
@@ -203,7 +176,6 @@ class Cerebellum:
                 "loom": self._loom.to_list(), "flow": self._flow.to_list(), "pull": self._pull.to_list(),
                 "pace": self._pace.to_list(), "eye": self._eye.to_list(),
                 "line_l": self._line_l.to_list(), "line_r": self._line_r.to_list(),
-                "ask": self._ask.to_list(), "evid": self._evid.to_list(),
                 "hands": self.hands.to_dict(), "feet": self.feet.to_dict(), "neck": self.neck.to_dict(),
                 "tilt": self.tilt.to_dict(), "nod": self.nod.to_dict(),
                 "t": float(self._t)}
@@ -220,8 +192,6 @@ class Cerebellum:
         c._eye.restore(d["eye"])
         c._line_l.restore(d["line_l"])
         c._line_r.restore(d["line_r"])
-        c._ask.restore(d["ask"])
-        c._evid.restore(d["evid"])
         c.hands, c.feet, c.neck = Muscle.from_dict(d["hands"]), Muscle.from_dict(d["feet"]), Muscle.from_dict(d["neck"])
         c.tilt, c.nod = Muscle.from_dict(d["tilt"]), Muscle.from_dict(d["nod"])
         c._t = float(d["t"])
