@@ -6,8 +6,6 @@
 """
 from __future__ import annotations
 
-import cv2
-
 import numpy as np
 
 TWO_PI = 2.0 * np.pi
@@ -198,39 +196,36 @@ def cell_dirs(r, alpha, gaze=None) -> tuple:
 
 
 def _channels(frame, colour: bool = True) -> tuple:
-    """Один проход по кадру → (яркость, оппонентность). Цвет строится сразу с половины разрешения: парво несёт тон,
-    а не край. Серый кадр отдаёт цвет None."""
+    """Один проход по кадру → (яркость, оппонентность) — на устройстве (`_torch`): туда уходит сырой свет кадра (uint8, одна
+    передача), а яркость, цвет и октавы делаются там же, где их читают клетки. Цвет строится сразу с половины разрешения:
+    парво несёт тон, а не край. Серый кадр отдаёт цвет None."""
+    torch, dev = _torch()
     a = np.asarray(frame)
     if a.ndim != 3 or a.shape[2] < 3:
-        return np.asarray(a, dtype=np.float32), None
-    f = a[..., :3].astype(np.float32)                        # единственный перевод по кадру
-    # среднее трёх плоскостей одной свёрткой по цвету — побитово то же, что их сумма во float32
-    grey = cv2.transform(f, _GREY_ROW)
-    grey /= np.float32(3.0)
+        return torch.as_tensor(np.asarray(a, dtype=np.float32), device=dev), None
+    f = torch.from_numpy(np.require(a[..., :3], requirements=["C", "W"])).to(dev).to(torch.float32)   # один перевод
+    grey = (f[..., 0] + f[..., 1] + f[..., 2]) / 3.0          # среднее трёх плоскостей
     if not colour or (a.shape[0] // 2) * 2 < 8 or (a.shape[1] // 2) * 2 < 8:
         return grey, None
     hp = _half(f)
     rh, gh, bh = hp[..., 0], hp[..., 1], hp[..., 2]
     # модуль — насыщенность, аргумент — тон: цветовой круг цикличен, и фаза ему родная; серый кадр — None
-    opp = ((rh - gh) + 1j * (0.5 * (rh + gh) - bh)).astype(np.complex64)
-    return grey, (opp if np.any(np.abs(opp) > 1e-6) else None)
+    opp = torch.complex(rh - gh, 0.5 * (rh + gh) - bh)
+    return grey, (opp if bool((opp.abs() > 1e-6).any()) else None)
 
 
-def _grey(frame) -> np.ndarray:
+def _grey(frame):
     return _channels(frame, colour=False)[0]       # только яркость: цвет берётся левым кадром
 
 
-def _half(a: np.ndarray) -> np.ndarray:
+def _half(a):
     """Среднее по 2×2 по первым двум осям (цвет, если есть, — третьей); нечётный край отбрасывается."""
     h, w = (a.shape[0] // 2) * 2, (a.shape[1] // 2) * 2
     q = a[:h, :w]
-    if q.dtype.kind == "c":                              # комплексную (оппонентность) cv2 не берёт — четырьмя срезами
-        return ((q[0::2, 0::2] + q[0::2, 1::2]) + (q[1::2, 0::2] + q[1::2, 1::2])) * np.float32(0.25)
-    # INTER_AREA при ровно двукратном прореживании — то же среднее по 2×2, побитово
-    return cv2.resize(np.ascontiguousarray(q), (w // 2, h // 2), interpolation=cv2.INTER_AREA)
+    return ((q[0::2, 0::2] + q[0::2, 1::2]) + (q[1::2, 0::2] + q[1::2, 1::2])) * 0.25
 
 
-def _octaves(g: np.ndarray) -> list:
+def _octaves(g) -> list:
     """Пирамида средним по 2×2 — и сглаживание, и прореживание одним действием."""
     out = [g]
     for _ in range(_OCTAVES - 1):
@@ -239,9 +234,6 @@ def _octaves(g: np.ndarray) -> list:
             break
         out.append(_half(a))
     return out
-
-
-_GREY_ROW = np.ones((1, 3), dtype=np.float32)      # свёртка по цвету: сумма трёх плоскостей
 
 
 _TORCH = None
@@ -313,19 +305,19 @@ _PYR: dict = {}                  # id(пирамиды) → (пирамида, �
 
 
 def _pyramid(octs) -> tuple:
-    """Пирамида кадра на устройстве одним буфером — октавы подряд, комплексная (цвет) парами (Re, Im); раз на пирамиду,
-    по её тождеству (кадр раскладывается раз, взгляды по нему ходят даром) → (буфер, смещения октав, формы октав)."""
+    """Пирамида кадра одним буфером на устройстве — октавы подряд, комплексная (цвет) парами (Re, Im); раз на пирамиду,
+    по её тождеству (кадр раскладывается раз, взгляды по нему ходят даром) → (буфер, смещения октав, формы октав). Октавы уже
+    там (`_channels`): буфер собирается на месте, назад и туда ничего не едет."""
     hit = _PYR.get(id(octs))
     if hit is not None and hit[0] is octs:
         return hit[1:]
-    torch, dev = _torch()
-    flat = np.concatenate([np.ascontiguousarray(a).ravel() for a in octs])
-    off = np.cumsum([0] + [int(a.size) for a in octs[:-1]]).astype(np.int64)
-    buf = torch.from_numpy(flat.view(np.float32).reshape(-1, 2) if np.iscomplexobj(flat)
-                           else flat.astype(np.float32, copy=False)).to(dev)
+    torch, _dev = _torch()
+    flat = torch.cat([a.reshape(-1) for a in octs])
+    off = np.cumsum([0] + [int(a.numel()) for a in octs[:-1]]).astype(np.int64)
+    buf = torch.view_as_real(flat) if flat.is_complex() else flat
     if len(_PYR) >= 8:
         _PYR.pop(next(iter(_PYR)))
-    _PYR[id(octs)] = (octs, buf, off, [a.shape[:2] for a in octs])
+    _PYR[id(octs)] = (octs, buf, off, [tuple(a.shape[:2]) for a in octs])
     return buf, off, _PYR[id(octs)][3]
 
 
@@ -336,7 +328,7 @@ def _cell_px(octs, cx, cy, oct_i, base: int):
     sc = np.ldexp(1.0, o + base)
     px, py = cx / sc[:, None], cy / sc[:, None]
     ipx, ipy = np.round(px).astype(int), np.round(py).astype(int)
-    hw = np.array([octs[i].shape[:2] for i in o])
+    hw = np.array([tuple(octs[i].shape[:2]) for i in o])
     inside = (ipx >= 0) & (ipx < hw[:, 1:2]) & (ipy >= 0) & (ipy < hw[:, 0:1])
     return o, sc, px, py, ipx, ipy, inside
 
@@ -537,9 +529,9 @@ class Eye:
         rg = None if right is None else _grey(right)          # правый глаз — форма и биение; цвет берётся левым
         wg = None if wide is None else _grey(wide)
         return Frames(_octaves(g), None if opp is None else _octaves(opp),
-                      None if rg is None else _octaves(rg), g.shape, float(fov_deg),
+                      None if rg is None else _octaves(rg), tuple(g.shape), float(fov_deg),
                       None if wg is None else _octaves(wg),
-                      None if wg is None else wg.shape, float(wide_fov))
+                      None if wg is None else tuple(wg.shape), float(wide_fov))
 
     def look(self, left, right=None, fov_deg: float = SHARP_CAM[1],
              gaze=(0.0, 0.0), verge: float = 0.0, colour: bool = True) -> Sight:
