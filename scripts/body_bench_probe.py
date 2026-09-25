@@ -571,7 +571,7 @@ def main() -> int:
     wheel5._hands = lambda: avoid5["k"]
     rt5.vision.world["lines"] = (0.0, 0.0)                              # линии молчат — спрос рук один отворот
     wheel5._acting, wheel5._motor_steer = False, 0.0
-    wheel5._place._h.clear()                                           # случай с чистого листа: и место, что руки видели
+    wheel5._place, wheel5._evidence = 0.0, 0.0                         # случай с чистого листа: и место, что руки видели
     car = Car(5.0)
     avoid5["k"], over = 1.2, None
     for i in range(int(3.0 / DT)):
@@ -583,7 +583,7 @@ def main() -> int:
           f"за {over} с (руль {car.wheel:+.2f}, бросок {abs(car.turn) * car.v * car.v:.2f} при пределе {cb5.lateral_limit():.2f}, "
           f"долг {wheel5._act_debt:.2f} рад, газ {gas_h:.2f})")
     wheel5._acting, wheel5._motor_steer = False, 0.0
-    wheel5._place._h.clear()                                           # случай с чистого листа: и место, что руки видели
+    wheel5._place, wheel5._evidence = 0.0, 0.0                         # случай с чистого листа: и место, что руки видели
     car = Car(2.0)
     rt5._video_stream.body.v = 2.0
     worst_s = 0.0
@@ -594,7 +594,7 @@ def main() -> int:
     check("в упоре колеса (бросок ниже предела) долга нет, газ не погашен", worst_s == 0.0 and gas_s > 0.05,
           f"руль {car.wheel:+.2f} · бросок {abs(car.turn) * car.v * car.v:.2f} · долг {worst_s:.3f} · газ {gas_s:.2f}")
     wheel5._acting, wheel5._motor_steer = False, 0.0
-    wheel5._place._h.clear()                                           # случай с чистого листа: и место, что руки видели
+    wheel5._place, wheel5._evidence = 0.0, 0.0                         # случай с чистого листа: и место, что руки видели
     car = Car(5.0)
     rt5._video_stream.body.v = 5.0
     avoid5["k"], worst = 0.185, 0.0
@@ -780,8 +780,8 @@ def main() -> int:
     rto.vision.world["flanks"] = (1.0, 1.0)
     rto.vision.world["pull"] = (0.0, 0.3)                           # стоящее слева в полосе — тянет правую руку
     caro = Car(V_BODY)
-    for _ in range(3):
-        drive(rto, wheelo, caro)                                       # руки видят место медианой за свою петлю
+    for _ in range(int(0.5 / DT)):
+        drive(rto, wheelo, caro)                                       # решение копит свидетельство за петлю рук
     arc_avoid, src_avoid = wheelo._arc, wheelo.kappa_src
     check("стоящее слева → спрос рук вправо, полоса глаза без отворота", arc_avoid > 0.0 and abs(src_avoid) < 1e-9,
           f"дуга {arc_avoid:+.4f} · полоса глаза {src_avoid:+.4f}")
