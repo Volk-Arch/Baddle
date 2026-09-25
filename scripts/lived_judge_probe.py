@@ -556,7 +556,7 @@ def live(condition: str, rt=None) -> dict:
                                        # цепь «глаз → шея → руки» порознь: где голова, куда смотрит глаз (в голове), что
                                        #   сулит вид ногам этим кадром, тяга шеи; наклон головы и его тяга; какое звено пробует себя
                                        (float(law["neck"]) if "neck" in law else float("nan"), rt._gaze_hold["dir"],
-                                        rt.vision.world["bend_far"] if rt.vision.world is not None else None,
+                                        rt.vision.world["load_far"] if rt.vision.world is not None else None,
                                         tr["motor"]["neck"],
                                         float(law["tilt"]) if "tilt" in law else float("nan"), tr["motor"]["tilt"],
                                         tr["motor"]["trial"],

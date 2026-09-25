@@ -120,7 +120,7 @@ class Cerebellum:
     def eye_range(self) -> "float | None":
         """Привычный диапазон глаза в голове, рад — девятый дециль прожитого отклонения: в нём глаз смотрит сам (у человека
         диапазон «одним глазом» у каждого свой, привычный), и в нём же тонкий глаз взглядывает в сторону на уроках посула
-        (`Vision._expect_bend`); None, пока не прожито."""
+        (`Vision._expect_load`); None, пока не прожито."""
         return self._eye.percentile(90)
 
     def hands_horizon(self, dt: float) -> float:

@@ -25,6 +25,9 @@ _LAND_TOL = 1e-3
 #: за ~3 с (Posner & Cohen 1984; Klein 2000, обзор; Samuel & Kat 2003, ход во времени) — метка, тающая лишь остатком
 #: мира, на ровной дороге не таяла вовсе, и глазу было некуда вернуться, пока файл вещи жив (роадмап 47)
 IOR_TAU_S = 1.0
+#: БЛИЖНИЙ ПОЯС, где глаз читает линии дороги (`_lines`): вперёд, высот глаза, — ближняя точка водителя (Land & Horwood 1995:
+#:   ближняя дорога держит положение); его середина — та даль, на которой центровка просит курс (`Wheel._senses`)
+NEAR_BAND = (2.0, 5.0)
 
 
 
@@ -343,7 +346,8 @@ class InnerEye:
         rg = np.where(ground, h / np.maximum(np.sin(psi), 1e-6), np.inf)
         fwd = rg * np.cos(psi) * np.cos(phi)
         side = rg * np.cos(psi) * np.sin(phi)
-        near = ground & (fwd >= 2.0 * h) & (fwd <= 5.0 * h) & (np.abs(side) >= 0.2 * h) & (np.abs(side) <= 3.0 * h)
+        near = (ground & (fwd >= NEAR_BAND[0] * h) & (fwd <= NEAR_BAND[1] * h) & (np.abs(side) >= 0.2 * h)
+                & (np.abs(side) <= 3.0 * h))
         if not near.any():
             return 0.0, 0.0
         e = np.abs(np.asarray(sight.z)[near]).astype(float) ** 2      # (клетки, ориентации)
