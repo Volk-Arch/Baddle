@@ -205,12 +205,15 @@ class Vision:
         eye_h = float(lane) * float(body.baseline)                  # высота глаза, м
         ground = fld.ground
         own = cb.own_pace() if cb is not None else None
+        # перёд тела — геометрия тела из закона источника (как высота глаза); не объявлен — тела впереди глаза нет
+        law = self.rt._video_stream._depth_law
+        front = float(law["nose"]) / eye_h if "nose" in law else 0.0
         ground.carry(float(body.moved) / eye_h, float(took[0]), step_s, self.rt.MOMENT_S,
-                     float(own) / eye_h if own else None)
+                     float(own) / eye_h if own else None, front)
         head = (0.0 if neck is None else float(neck), 0.0 if tilt is None else float(tilt), 0.0 if nod is None else float(nod))
         seen = fld.seen_stands(pre, lane, *head)
         if seen is not None:
-            ground.stands.see(seen[0], seen[1], seen[2].astype(float), total=False)
+            ground.see_stands(seen[0], seen[1], seen[2])
         lines = fld.seen_lines(self.look_fine(fr), lane, *head)
         if lines is not None:
             ground.lines.see(lines[0], lines[1], lines[2], total=True)
