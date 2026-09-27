@@ -14,7 +14,7 @@ import threading
 import time
 from utils.swallow import swallowed
 
-#: кадр камеры тела — 16:9, как у записи (`media/carla_full`: 1024×576)
+#: кадр камеры тела — 16:9, как у записи (`media/carla_live2048`: 2048×1152)
 _FRAME_ASPECT = (16, 9)
 #: качество JPEG картинки «что видит» — показ, не тракт
 _POV_JPEG_Q = 72
@@ -155,8 +155,9 @@ class FreeRun(_RunBase):
         name = f"baddle_drive_{secrets.token_hex(4)}"
         self.shm = shared_memory.SharedMemory(name=name, create=True, size=layout.total_bytes)
         self.ring = DriveRing(self.shm, w=w, h=h, ww=ww, wh=wh)
-        # кадр живого мира — камера тела: `SHARP_CAM` (1024 при 90°) в кадре 16:9; на малом кадре фовея
-        #   занимает считанные пиксели, и пара теряет дальность; периферия — `WIDE_CAM` (512 при 150°)
+        # кадр живого мира — камера тела: `SHARP_CAM` (2048 при 90°) в кадре 16:9; на малом кадре фовея
+        #   занимает считанные пиксели, пара теряет дальность, а тонкая фиксация — личность вещи; периферия — `WIDE_CAM`
+        #   (512 при 150°)
         cfg = {"w": w, "h": h, "ww": ww, "wh": wh, "wfov": float(wfov), "fps": float(fps), "waits": self.waits}
         for k in ("spawn", "carla_port"):
             if world_kw and world_kw.get(k) is not None:

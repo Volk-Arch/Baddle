@@ -40,7 +40,7 @@ import numpy as np  # noqa: E402
 from utils.determinism import pin  # noqa: E402
 
 pin()
-from adapters.eye import (LARGE_CELL_DEG, PIXEL_DEG, Eye, _decorrelate_t, _grey, _pyramid, _read, _torch,  # noqa: E402
+from adapters.eye import (FINE_CELL_DEG, LARGE_CELL_DEG, Eye, _decorrelate_t, _grey, _pyramid, _read, _torch,  # noqa: E402
                           focal_px)
 from field_render_probe import synth  # noqa: E402
 from utils.recording import open_set  # noqa: E402
@@ -158,7 +158,7 @@ def main() -> int:
     cv2.imwrite(path, cv2.cvtColor(grid, cv2.COLOR_RGB2BGR))
     print("saved", path)
 
-    cells = [float(s) for s in os.environ.get("SL_CELLS", f"{PIXEL_DEG},{LARGE_CELL_DEG}").split(",") if s.strip()]
+    cells = [float(s) for s in os.environ.get("SL_CELLS", f"{FINE_CELL_DEG},{LARGE_CELL_DEG}").split(",") if s.strip()]
     if cells:
         strip = []
         for c in cells:
