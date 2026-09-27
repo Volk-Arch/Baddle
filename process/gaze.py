@@ -49,7 +49,10 @@ class Gaze:
         память видов, учимая шумом центровки: ожил с перекосом ±0.07 1/м и увёл тело на 50…65° с дороги; ⊗ память руля при
         виде как голос пути (09-23 живьём: после объезда повторяла отворот и уводила тело на 4.9 м с дороги). → (охват —
         докуда тело дойдёт за своё прожитое время до касания, м; темп — идёт тело или собралось идти; где голова стоит на
-        теле, рад). None — тело не едет или его не возили."""
+        теле, рад). Время до касания не прожито (свежее тело) — охват бесконечен: идущее смотрит на ход тела на горизонте
+        (точку схода, фокус расширения; у человека точка схода сама тянет взгляд — Ebrahimpour и др. 2016), а не никуда (⊗ до
+        09-27: без прожитой нормы набегания тяги пути не было вовсе, и у одного взгляда на миг глаз гулял по энергичной
+        периферии — на 40° от пути, p50, и поле читало ход с боку). None — тело не едет или его не возили."""
         vs, cb = self.rt._video_stream, self.rt._cerebellum
         if vs is None or cb is None or vs._depth_law is None or "eye_h" not in vs._depth_law:
             return None
@@ -57,9 +60,9 @@ class Gaze:
         # идёт тело — или собралось идти: нога уже жмёт газ (трогаясь, человек смотрит туда, куда поедет, ДО того как тронется)
         go = max(float(vs.body.pace), max(0.0, float(self.rt.wheel._motor_throttle)))
         own = cb.own_pace()
-        if not lim or not go > 0.0 or (not (v == v and v > 0.0) and own is None):
+        if not go > 0.0 or (not (v == v and v > 0.0) and own is None):
             return None
-        reach = max(v if v == v else 0.0, own if own is not None else 0.0) / float(lim)
+        reach = max(v if v == v else 0.0, own if own is not None else 0.0) / float(lim) if lim else float("inf")
         if not reach > 0.0:
             return None                    # охвата нет (стоящее тело, свой ход прожит нулём) — докуда идти, не сказано
         neck = float(vs._depth_law["neck"]) if "neck" in vs._depth_law else 0.0
@@ -76,6 +79,8 @@ class Gaze:
         if w is None:
             return None
         reach, go, neck = w
+        if not math.isfinite(reach):
+            return (-float(neck), 0.0, float(go))                                # ход тела на горизонте — в системе головы
         k = float(self.rt.wheel.kappa_src)
         az = 0.5 * k * reach - neck                                             # точка дуги от оси тела → в систему головы
         dep = math.atan2(float(self.rt._video_stream._depth_law["eye_h"]), reach)

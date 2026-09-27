@@ -19,11 +19,11 @@ def gaze_frac(rad, shape, fov_deg: float = 90.0):
     return (0.5 + f * _np.tan(float(rad[0])) / w, 0.5 - f * _np.tan(float(rad[1])) / h)
 
 
-def saccade_field(frame: np.ndarray, sight, field: "object | None" = None, spare=None, want=None) -> np.ndarray:
+def saccade_field(frame: np.ndarray, sight, field: "object | None" = None, spare=None, mem=None) -> np.ndarray:
     """Ландшафт саккадного поля (RINGS, SPOKES) в клетках сетчатки, не в пикселях: пиксели есть только у острого
     кадра, а сетчатка шире. Ландшафт — остаток стоячего поля (`adapters/inner_eye`) при этом взгляде: манит, где мир
-    не сошёлся с ожиданием, осмотренное не манит (`InnerEye.landscape`); движение уже внутри остатка; `want` —
-    ожидаемая раскладка места впереди, входит остатком против памяти. Без поля — энергия видимых клеток, делённая на
+    не сошёлся с ожиданием, осмотренное не манит (`InnerEye.landscape`); движение уже внутри остатка; `mem` — остаток
+    против ожидаемой раскладки места впереди на клетку взгляда (`InnerEye.want_cells`). Без поля — энергия видимых клеток, делённая на
     их среднюю (у пустого поля остаток равен энергии): доля необъяснённого, не размах — нормировка размахом скрыто
     подстраивала бы усиление на каждый кадр. `sight` — снятый взгляд этого кадра, `spare` — направление идущей
     фиксации (рад, система головы): её собственные метки осмотра её не тормозят (`InnerEye.inspected`)."""
@@ -32,7 +32,7 @@ def saccade_field(frame: np.ndarray, sight, field: "object | None" = None, spare
         return np.zeros((1, 1))
     s_now = sight
     if field is not None and field.n:
-        return np.asarray(field.landscape(s_now, spare=spare, want=want), dtype=float)
+        return np.asarray(field.landscape(s_now, spare=spare, mem=mem), dtype=float)
     z = np.asarray(s_now.z)
     seen = np.asarray(s_now.seen, dtype=bool)
     sal = np.where(seen, np.abs(z).sum(axis=2), 0.0)               # чего глаз не видит — не манит
@@ -80,8 +80,8 @@ def settle_landing(prio: np.ndarray, start, ecc, alpha, edge, kernel: "float | N
 
 
 def land_step(arr, seen, kernel: float) -> tuple:
-    """Поправка посадки из взгляда, которым глаз сел (`seen` — фиксация прошлого мига, её крупные клетки; `arr` — кадр): оседание
-    к центру тяжести её ландшафта в масштабе запуска `kernel` и протяжённость найденного там же. → (поправка x, поправка y,
+    """Поправка посадки из взгляда, которым глаз сел (`seen` — взгляд этого мига, его крупные клетки; `arr` — кадр): оседание к
+    центру тяжести его ландшафта в масштабе запуска `kernel` и протяжённость найденного там же. → (поправка x, поправка y,
     протяжённость), рад — от точки, куда смотрел тот взгляд."""
     s_land = seen
     p_land = saccade_field(arr, sight=s_land)

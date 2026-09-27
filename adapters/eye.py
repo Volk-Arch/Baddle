@@ -389,13 +389,15 @@ def _disparity_t(beat, sg, shift):
     return torch.where(ok, sg[:, None] * u[idx], torch.full_like(sc[..., 0], float("nan"))) + shift
 
 
-def _percept(zl, zw, zr, take, ind, ri, pair, seen, sg, shift) -> tuple:
+def _percept(zl, zw, zr, take, ind, ri, pair, sg, shift) -> tuple:
     """Всё, что после сбора, — там же, где читали (на устройстве): клетку вне острого кадра берёт широкая камера (`take`),
     делительная нормировка с весом независимости клетки (`ind`, `ri`), биение — только где оба глаза видели один источник
-    (`pair`; прочим — `nan`, а не число), перцепт — полусумма глаз после сведения (на горизонте фиксации фазы складываются,
-    прочь от него гасят друг друга — зона Панума как следствие; среднее, а не сумма — яркость не несёт «есть ли пара»;
-    клетку одного глаза — этим глазом, `seen` — видит ли левый), диспаритет (`_disparity_t`) → (перцепт, биение, диспаритет);
-    без правого глаза — (перцепт, None, None)."""
+    (`pair`; прочим — `nan`, а не число), диспаритет (`_disparity_t`) → (моды ведущего глаза, биение, диспаритет); без
+    правого глаза — (моды, None, None). МОДЫ — ОДНОГО ГЛАЗА: форма и ход мира читаются левым, правый — только дальность
+    (как у мелких клеток). ⊗ Перцепт — полусумма глаз после сведения (до 09-27): на горизонте фиксации фазы складывались,
+    прочь от него гасли; у одного взгляда на миг сведение меняется с каждой фиксацией, и фаза перцепта вне горизонта
+    менялась вместе с ним — ложный ход мира (на записи кольца с глазом по оси: сведение прошлого взгляда вместо нуля — поворот
+    0.017° → 0.038°, полоса масштаба 2…5°/с 1.053 → 1.328)."""
     torch, _dev = _torch()
     if take is not None:
         zl = torch.where(take[..., None], zw, zl)
@@ -403,10 +405,8 @@ def _percept(zl, zw, zr, take, ind, ri, pair, seen, sg, shift) -> tuple:
     if zr is None:
         return zl, None, None
     zr = _decorrelate_t(zr) * ri[..., None]
-    pt = pair[..., None]
-    beat = torch.where(pt, zl * torch.conj(zr), torch.full_like(zl, float("nan")))
-    z = torch.where(pt, 0.5 * (zl + zr), torch.where(seen[..., None], zl, zr))
-    return z, beat, _disparity_t(beat, sg, shift)
+    beat = torch.where(pair[..., None], zl * torch.conj(zr), torch.full_like(zl, float("nan")))
+    return zl, beat, _disparity_t(beat, sg, shift)
 
 
 _PYR: dict = {}                  # id(пирамиды) → (пирамида, буфер на устройстве, смещения октав, формы) — по тождеству
@@ -485,7 +485,7 @@ def _addresses(cell, ring, rm: int) -> tuple:
     rows = (off + torch.minimum(torch.clamp(cell[4][..., None] + d, min=0.0), h - 1.0) * w).long()
     cols = torch.minimum(torch.clamp(cell[3][..., None] + d, min=0.0), w - 1.0).long()
     cth, sth = _orients()
-    a = (ring[3][:, None, None] * (cell[0][..., None] * cth + cell[1][..., None] * sth)).float()
+    a = (-ring[3][:, None, None] * (cell[0][..., None] * cth + cell[1][..., None] * sth)).float()
     return (rows[..., :, None] + cols[..., None, :]).flatten(2), torch.complex(torch.cos(a), torch.sin(a)), cell[2] > 0.5
 
 
@@ -812,7 +812,11 @@ class Eye:
         if colour and fr.opp is not None:
             w["hue"] = self._plan(fr.opp, grid, 1)
         if fr.right is not None:
-            w["rgrid"] = self._grid_t(fr.shape, fr.fov, torch.stack((g[0] - verge, g[1])))
+            # клетка одна на оба глаза: сведение ставит её правый след в другое место кадра, а масштаб (σ, октава, вес
+            #   независимости) — тот же, что у левого (⊗ свой у правой сетки до 09-27: масштаб кольца считался по ЕЁ клеткам в
+            #   кадре, у внешних колец габоры глаз расходились, и сведение на s px двигало их диспаритет на 2s)
+            rg = self._grid_t(fr.shape, fr.fov, torch.stack((g[0] - verge, g[1])))
+            w["rgrid"] = (rg[0], rg[1], grid[2], grid[3], grid[4])
             w["right"] = self._plan(fr.right, w["rgrid"])
         if fine is not None:
             fgrid = fine._grid_t(fr.shape, fr.fov, g)
@@ -843,19 +847,16 @@ class Eye:
             seen = seen | take
         hue = _read_dc(_pyramid(fr.opp)[0], w["hue"][0], w["hue"][1], w["hue"][3]) if "hue" in w else None
         zr = pair = ri = None
-        seen_all = seen
         if "right" in w:
             zr, _mr = _read(_pyramid(fr.right)[0], *w["right"])
-            seen_r = w["right"][3]
             # биение — только где оба глаза видели один источник: периферия одноглаза (широкая камера одна)
-            pair = seen & seen_r if take is None else seen & seen_r & ~take
+            pair = seen & w["right"][3] if take is None else seen & w["right"][3] & ~take
             ri = w["rgrid"][4][:, None].expand_as(seen).float()
-            seen_all = seen | seen_r                          # клетку, которую видит только правый, тоже держим
-        z, beat, disp = _percept(zl, zw, zr, take, ind.float(), ri, pair, seen, torch.clamp(grid[2], min=_SIGMA_MIN),
+        z, beat, disp = _percept(zl, zw, zr, take, ind.float(), ri, pair, torch.clamp(grid[2], min=_SIGMA_MIN),
                                  focal_px(fr.fov, fr.shape[1]) * torch.tan(inp[2]))
-        row = [z] + [t for t in (beat, hue, disp) if t is not None] + [seen_all, grid[2]]
+        row = [z] + [t for t in (beat, hue, disp) if t is not None] + [seen, grid[2]]
         out = {"row": torch.cat([(torch.view_as_real(t) if t.is_complex() else t).reshape(-1).to(torch.float64) for t in row]),
-               "z": z, "seen": seen_all, "disp": disp}
+               "z": z, "seen": seen, "disp": disp}
         if fine is not None:
             out.update(fine._read_form(fr, w["fine"]))
         return out

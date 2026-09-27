@@ -33,19 +33,20 @@ class PlaceFloor:
         self._felt_head = None             # курс тела у прошлого вырытого вида (любого места); None — отрезок не прожит
         self._felt_path = 0.0              # путь тела от прошлого вырытого вида — через границы мест
 
-    def _scene_layout(self, image) -> "np.ndarray":
-        """Раскладка места — периферия прямого взгляда (внешняя треть колец) ⊕ цвет тех же клеток, каждая половина
-        единичной. Место есть геометрия всего поля, а не фовеированная сцена: фовея мест не различает. Равномерная
-        сетка точнее, но у её клеток нет эксцентриситета, а значит и масштаба — это второй глаз (`planning/rejected.md`)."""
+    def _scene_layout(self, hv) -> "np.ndarray":
+        """Раскладка места — периферия КАРТЫ ГОЛОВЫ (`InnerEye.head_view`: внешняя треть колец — громкость мод) ⊕ цвет тех же
+        клеток, каждая половина единичной: куда бы ни смотрел глаз, место одно (сцену узнают за одну фиксацию по грубой
+        периферии). Место есть геометрия всего поля, а не фовеированная сцена: фовея мест не различает. Равномерная сетка
+        точнее, но у её клеток нет эксцентриситета, а значит и масштаба — это второй глаз (`planning/rejected.md`)."""
         import numpy as _np
         from adapters.eye import RINGS
-        # тот же прямой взгляд, что у саккады и сведения: он уже снят и держится с кадром
-        _, _, s = self.rt.vision.eye_frame(image)
 
         def _u(v):
             n = float(_np.linalg.norm(v))
             return v / n if n > 1e-9 else v
-        return _np.concatenate([_u(_np.abs(s.z[2 * RINGS // 3:]).ravel()), _u(s.colour)])
+        col = (_np.zeros(2 * hv.amp.shape[0] * hv.amp.shape[1]) if hv.hue is None
+               else _np.concatenate([hv.hue.real.ravel(), hv.hue.imag.ravel()]).astype(float))
+        return _np.concatenate([_u(hv.amp[2 * RINGS // 3:].ravel()), _u(col)])
 
     def _places_core(self):
         """Ядро мест — второй экземпляр органа ям вещи (`ThingField`), рождается лениво; вид — раскладка (`_scene_layout`).

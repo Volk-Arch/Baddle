@@ -140,21 +140,21 @@ def record_steps(rt, sim) -> list:
     last = {"cur": None, "neck": None}      # яма прошлого шага — вход в новую есть вопрос органу (⑦) · шея прошлого шага
     _ws = rt.vision.world_step
 
-    def world_step(fr, pre, body=None, at=None, neck=None, tilt=None, nod=None):
+    def world_step(fr, sight, own, body=None, eye=(0.0, 0.0), saccade=False, neck=None, tilt=None, nod=None):
         fresh = rt.vision.frame is not fr
-        s0 = body._seen if body is not None else None          # поворот, съеденный шагом, — разность прочитанного
         # ⊙ метки осмотра ДО шага: всякая, что положил скан, лежит здесь хотя бы шаг — иначе истаявшая за
         #   первый же шаг не попала бы ни в один снимок и жизнь меток читалась бы длиннее, чем есть
         before = list(rt.vision.field().acts) if fresh else []
-        w = _ws(fr, pre, body=body, at=at, neck=neck, tilt=tilt, nod=nod)
+        w = _ws(fr, sight, own, body=body, eye=eye, saccade=saccade, neck=neck, tilt=tilt, nod=nod)
         if fresh:
-            y0 = (body._seen[0] - s0[0]) if body is not None else float("nan")
+            took = own["took"]                                   # поворот и время, съеденные шагом (`Vision.feel`)
+            y0 = float(took[0]) if took is not None else float("nan")
             # поле стоит в системе ГОЛОВЫ: его поворот за шаг есть поворот тела ⊕ поворот шеи. Судья ① сверяет чтение с
             #   позой ТЕЛА — поворот шеи за шаг (её проприоцепция, тем же, чем орган сам строит приор) из чтения вычтен
             #   (⊗ 09-20: без этого ① показывал 2.27° на теле с шеей — скорость головы, а не промах поля)
             dneck = 0.0 if neck is None or last["neck"] is None else float(neck) - last["neck"]
             last["neck"] = None if neck is None else float(neck)
-            t_eat = (body._seen[2] - s0[2]) if body is not None else float("nan")   # время, съеденное шагом
+            t_eat = float(took[2]) if took is not None else float("nan")   # время, съеденное шагом
             t = rt.thing._things
             acts = rt.vision.field().acts
             for a in before + acts:
@@ -180,9 +180,9 @@ def record_steps(rt, sim) -> list:
             #   окрестность · периферия, долей телесного угла, как ④; куда уходит периферия, среднее по клеткам не говорит
             fld = rt.vision.field()
             rings = None
-            if fld._mu0 is not None:
+            if fld._mu0 is not None and not w["suppressed"]:      # магно молчало (саккада) — остатка не мерили
                 from adapters.eye import _BAND_EDGES as _BE
-                _a = fld._area[:, None] * np.asarray(pre.seen, dtype=bool)
+                _a = fld._area[:, None] * np.asarray(sight.seen, dtype=bool)
                 _m = np.asarray(fld._mu0, dtype=float)
                 rings = tuple(float(1.0 - (_m[lo:hi] * _a[lo:hi]).sum() / max(float(_a[lo:hi].sum()), 1e-12))
                               for lo, hi in ((_BE[0], _BE[1]), (_BE[1], _BE[2]), (_BE[2], _BE[3])))
@@ -192,7 +192,8 @@ def record_steps(rt, sim) -> list:
             _free = float(w["free"])
             _hold = (_free / 1.0
                      if body is not None and _free == _free and getattr(rt, "_video_stream", None) is not None else float("nan"))
-            steps.append((float(sim()), y0, -float(w["shift"][0]) - dneck,
+            # поворот, прочитанный полем: на шаге, где магно молчало, не читан (поворот мира там — объявленный телом)
+            steps.append((float(sim()), y0, float("nan") if w["suppressed"] else -float(w["shift"][0]) - dneck,
                           float(body.moved) if body is not None else float("nan"),
                           float(w["explained"]),
                           None if t is None else (t.trace.copy(), t.lived.copy()),
@@ -516,11 +517,13 @@ def live(condition: str, rt=None) -> dict:
 
     _ws = rt.vision.world_step
 
-    def world_step(fr, pre, body=None, at=None, neck=None, tilt=None, nod=None):
+    def world_step(fr, sight, own, body=None, eye=(0.0, 0.0), saccade=False, neck=None, tilt=None, nod=None):
         fresh = rt.vision.frame is not fr
-        w = _ws(fr, pre, body=body, at=at, neck=neck, tilt=tilt, nod=nod)
+        w = _ws(fr, sight, own, body=body, eye=eye, saccade=saccade, neck=neck, tilt=tilt, nod=nod)
+        at = own["at"]
         if fresh:
-            rec["surprise"].append(float(w["surprise"]))
+            # шаг, где магно молчало (саккада), неожиданности не мерил
+            rec["surprise"].append(float("nan") if w["suppressed"] else float(w["surprise"]))
             rec["step_pace"].append(float(body.pace) if body is not None else float("nan"))   # чтение органа — темп тела
             rec["step_world_pace"].append(world_pace_at(float(at) if at is not None                       # ход по позе мира
                                                         else float(getattr(tl, "sim", float("nan")))))
@@ -631,16 +634,19 @@ def live(condition: str, rt=None) -> dict:
     if _wp.size == _su.size:
         for lo, hi in PACE_BANDS:                                                # полосы темпа мира (5)
             m = (_wp >= lo) & (_wp < hi)
-            bands[f"{lo:.2f}…{hi:.2f}"] = (float(_su[m].mean()) if m.any() else float("nan"), int(m.sum()))
+            bands[f"{lo:.2f}…{hi:.2f}"] = (float(np.nanmean(_su[m])) if (m & np.isfinite(_su)).any() else float("nan"),
+                                           int(m.sum()))
     if dump is not None:
         dump.finish(pose_log, world_pace_at)
     _wpa = np.asarray(rec["world_pace"], dtype=float)
     out = {"condition": condition, "thick": rec["thick"], "ticks": rec["ticks"],
-           "surprise": float(np.mean(rec["surprise"])) if rec["surprise"] else float("nan"),
-           "surprise_move": float(_su[_mv].mean()) if _mv.any() else float("nan"),   # на ходу — то, чем живёт вождение
+           "surprise": float(np.nanmean(_su)) if np.isfinite(_su).any() else float("nan"),
+           "surprise_move": (float(np.nanmean(_su[_mv])) if (_mv & np.isfinite(_su)).any()
+                             else float("nan")),   # на ходу — то, чем живёт вождение
            "moving_share": float(_mv.mean()) if _mv.size else float("nan"),
            "bands": bands,
-           "explained": float(np.mean(rec["explained"])) if rec["explained"] else float("nan"),
+           "explained": (float(np.nanmean(rec["explained"])) if np.isfinite(np.asarray(rec["explained"], dtype=float)).any()
+                         else float("nan")),
            "act_res_deg": float(np.degrees(np.mean(rec["act_res"]))) if rec["act_res"] else float("nan"),
            "pace": float(np.mean(rec["pace"])) if rec["pace"] else float("nan"),                    # чтение органа
            "world_pace": float(np.nanmean(_wpa)) if _wpa.size and np.isfinite(_wpa).any() else float("nan"),
@@ -807,7 +813,7 @@ def judge_d(steps, pose_log) -> dict:
     sim, dt, dtr, prior, read, moved, ex, vt, path, agree, teat, rf, rn, rp, free, holdv = np.array(rows, dtype=float).T
     bad = sim[agree < 0.5]
     ok = (np.min(np.abs(sim[:, None] - bad[None, :]), axis=1) > 0.5) if bad.size else np.ones(len(sim), bool)
-    turn = ok & (np.degrees(np.abs(dtr)) / dt >= TURN_DEG_S)
+    turn = ok & (np.degrees(np.abs(dtr)) / dt >= TURN_DEG_S) & np.isfinite(read)   # шаг, где магно молчало, поворота не читал
     e_read = np.degrees(np.abs(read - dtr))
     d.update(dropped=float(1.0 - ok.mean()), n_turn=int(turn.sum()),
              fovea=float(np.degrees(default_eye().thf)),
@@ -856,8 +862,9 @@ def judge_d(steps, pose_log) -> dict:
         if mk.any() and np.all(ok[mk]) and path[mk].sum() >= 20.0:
             d["minutes"].append((float(moved[mk].sum()), float(path[mk].sum())))
     mv = ok & (vt > 1.0)
-    d["explained_moving"] = float(ex[mv].mean()) if mv.any() else float("nan")
-    d["explained_all"] = float(ex.mean())
+    d["explained_moving"] = float(np.nanmean(ex[mv])) if mv.any() and np.isfinite(ex[mv]).any() else float("nan")
+    d["explained_all"] = float(np.nanmean(ex)) if np.isfinite(ex).any() else float("nan")
+    d["suppressed"] = float(np.mean(~np.isfinite(ex)))                      # доля шагов, где магно молчало (саккады)
     # ⊙ свободная дальность на ходу (09-16, прибор без бара): читается ли, как далеко, и держала ли бы педаль по ней тело
     #   ниже истинной скорости позы (автопилот записи не бьётся — где он ехал быстрее, чем позволила бы дальность, там
     #   либо дальность врёт, либо автопилот жил на прожитом торможении)
