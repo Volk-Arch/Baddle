@@ -21,6 +21,9 @@ Records per tick: frames.npy · frames_right.npy (uint8 H×W×3) · poses.npy (`
 return to the start, the IMU in g_lat · g_lon · yaw_rate) · times.npy (the world time of the frame: a per-tick record
 declares its step by it, and `Recording` feels its canals from the sensor, as the live body does).
 
+`CAP_W` — the pair's width in pixels (the body's camera `SHARP_CAM` by default; 09-27: a 2048 record for the small cells'
+fixation — the step-55 identity was capped by the source's pixel floor, σ = 2 px).
+
 ⚠ Runs on .venv-carla10:  CAP_SET=carla_live20 CAP_LAPS=3 .venv-carla10/Scripts/python.exe scripts/carla_live_capture.py
 """
 from __future__ import annotations
@@ -48,7 +51,7 @@ FPS = 20.0                                          # the live world's tick (`li
 MAX_S = float(os.environ.get("CAP_MAX_S", 300.0))   # world seconds — the buffer is preallocated on disk
 LIGHTS = os.environ.get("CAP_LIGHTS", "1") != "0"    # ⊙ 09-13 (роадмап 3): по умолчанию светофоры ДЕРЖАТ, как живьём —
 #                                                     стоянка и есть то, чего у прежней записи не было; CAP_LIGHTS=0 — прежняя
-W = int(SHARP_CAM[0])
+W = int(os.environ.get("CAP_W", SHARP_CAM[0]))
 H = W * _FRAME_ASPECT[1] // _FRAME_ASPECT[0]
 LAP_R, LAP_AWAY, LAP_MIN_M = 8.0, 50.0, 100.0      # back within LAP_R of the start (heading within 30°), after
 #                                                     having been LAP_AWAY from it and LAP_MIN_M of path since
