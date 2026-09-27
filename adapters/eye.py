@@ -162,48 +162,51 @@ def cell_dirs(r, alpha, gaze=None) -> tuple:
     return float(gaze[0]) + ax, float(gaze[1]) + ay
 
 
-def _channels(frame, colour: bool = True) -> tuple:
+def _channels(frame, colour: bool = True, planes: str = "RGB") -> tuple:
     """Один проход по кадру → (яркость, оппонентность) — на устройстве (`_torch`): туда уходит сырой свет кадра (uint8, одна
-    передача), а яркость, цвет и октавы делаются там же, где их читают клетки. Цвет строится сразу с половины разрешения:
-    парво несёт тон, а не край. Серый кадр отдаёт цвет None."""
+    передача, плоскости как их отдал источник — `planes`, `_light`), а яркость, цвет и октавы делаются там же, где их читают
+    клетки. Цвет строится сразу с половины разрешения: парво несёт тон, а не край. Серый кадр отдаёт цвет None."""
     torch, dev = _torch()
     a = np.asarray(frame)
     if a.ndim != 3 or a.shape[2] < 3:
         return torch.as_tensor(np.asarray(a, dtype=np.float32), device=dev), None
-    f = torch.from_numpy(np.require(a[..., :3], requirements=["C", "W"])).to(dev).to(torch.float32)   # один перевод
-    grey, opp = _light(f)
+    f = torch.from_numpy(np.require(a, requirements=["C", "W"])).to(dev).to(torch.float32)   # один перевод
+    grey, opp = _light(f, planes)
     if not colour or (a.shape[0] // 2) * 2 < 8 or (a.shape[1] // 2) * 2 < 8:
         return grey, None
     opp = opp()
     return grey, (opp if bool((opp.abs() > 1e-6).any()) else None)
 
 
-def _light(f) -> tuple:
-    """Свет трёх плоскостей на устройстве (float) → (яркость — среднее плоскостей, цвет по требованию): модуль — насыщенность,
-    аргумент — тон (цветовой круг цикличен, и фаза ему родная); цвет — с половины разрешения."""
+def _light(f, planes: str = "RGB") -> tuple:
+    """Свет плоскостей источника на устройстве (float) → (яркость — среднее красного, зелёного и синего, цвет по требованию):
+    модуль — насыщенность, аргумент — тон (цветовой круг цикличен, и фаза ему родная); цвет — с половины разрешения.
+    `planes` — порядок плоскостей, как их отдаёт источник («RGB» дома, «BGRA» у движка мира): цвета берутся по нему там же, где
+    их читают. ⊗ До 09-27 хост мира переставлял плоскости на хосте выборкой — 17 мс на глаз на кадр 2048, в петле мира."""
     torch, _dev = _torch()
-    grey = (f[..., 0] + f[..., 1] + f[..., 2]) / 3.0          # среднее трёх плоскостей
+    ri, gi, bi = (planes.index(c) for c in "RGB")
+    grey = (f[..., ri] + f[..., gi] + f[..., bi]) / 3.0      # среднее трёх цветов
 
     def opp():
         hp = _half(f)
-        rh, gh, bh = hp[..., 0], hp[..., 1], hp[..., 2]
+        rh, gh, bh = hp[..., ri], hp[..., gi], hp[..., bi]
         return torch.complex(rh - gh, 0.5 * (rh + gh) - bh)
     return grey, opp
 
 
-def _grey(frame):
-    return _channels(frame, colour=False)[0]       # только яркость: цвет берётся левым кадром
+def _grey(frame, planes: str = "RGB"):
+    return _channels(frame, colour=False, planes=planes)[0]       # только яркость: цвет берётся левым кадром
 
 
 _RECORDED: dict = {}             # раскладка источника (формы кадров глаз) → записанное разложение кадра: граф ⊕ свет ⊕ октавы
 _SIGHTED: dict = {}              # раскладки, виденные раз: записывается та, что повторилась (поток), а не всякий кадр своей формы
 
 
-def _recorded(eyes) -> "dict | None":
+def _recorded(eyes, planes: str = "RGB") -> "dict | None":
     """РАЗЛОЖЕНИЕ КАДРА ЗАПИСАНО: раскладка источника, повторившаяся, записана графом устройства — каждый следующий кадр есть
     копия сырого света глаз (uint8) в закреплённую память хоста и один повтор записи (передача ⊕ яркость ⊕ цвет ⊕ октавы ⊕
-    буферы пирамид — те же действия, что в `_channels` и `_octaves`, числа те же до бита). `eyes` — [(глаз, кадр или None),
-    левый первым] → {глаз: октавы, "opp": октавы цвета, "any": есть ли цвет (на устройстве)} — или None, когда записи не
+    буферы пирамид — те же действия, что в `_channels` и `_octaves`, числа те же до бита; плоскости едут как их отдал источник,
+    `planes`). `eyes` — [(глаз, кадр или None), левый первым] → {глаз: октавы, "opp": октавы цвета, "any": есть ли цвет (на устройстве)} — или None, когда записи не
     место (не видеокарта; свет не uint8 трёх плоскостей; кадр мельче октавы) или раскладка ещё не повторилась: записывается
     раскладка, увиденная второй раз, — поток источника; кадр своей формы (карточка, вырезка пробы) раскладывается прямо, а
     записей держится не больше четырёх. Следующий кадр пишет в закреплённую память, когда прошлое уже доехало: его чтения тик
@@ -215,7 +218,7 @@ def _recorded(eyes) -> "dict | None":
     a = eyes[0][1]
     if (a.shape[0] // 2) * 2 < 8 or (a.shape[1] // 2) * 2 < 8:
         return None
-    key = tuple(None if x is None else x.shape for _k, x in eyes)
+    key = (planes,) + tuple(None if x is None else x.shape for _k, x in eyes)
     rec = _RECORDED.get(key)
     fresh = rec is None
     if fresh and _SIGHTED.setdefault(key, 0) < 1:
@@ -228,18 +231,18 @@ def _recorded(eyes) -> "dict | None":
             old = _RECORDED.pop(next(iter(_RECORDED)))
             for k in old["out"]["flat"]:
                 del _KEPT[id(old["out"][k])]
-        rec = {"pins": {k: torch.empty(x[..., :3].shape, dtype=torch.uint8, pin_memory=True) for k, x in eyes if x is not None}}
+        rec = {"pins": {k: torch.empty(x.shape, dtype=torch.uint8, pin_memory=True) for k, x in eyes if x is not None}}
     for k, x in eyes:
         if x is not None:
-            np.copyto(rec["pins"][k].numpy(), x[..., :3])
+            np.copyto(rec["pins"][k].numpy(), x)                    # плоскости как есть — одна сплошная копия
     if fresh:
         def decompose():
-            grey, opp = _light(rec["pins"]["left"].to(dev, non_blocking=True).to(torch.float32))
+            grey, opp = _light(rec["pins"]["left"].to(dev, non_blocking=True).to(torch.float32), planes)
             opp = opp()
             out = {"left": _octaves(grey), "opp": _octaves(opp), "any": (opp.abs() > 1e-6).any()}
             for k in rec["pins"]:
                 if k != "left":
-                    out[k] = _octaves(_light(rec["pins"][k].to(dev, non_blocking=True).to(torch.float32))[0])
+                    out[k] = _octaves(_light(rec["pins"][k].to(dev, non_blocking=True).to(torch.float32), planes)[0])
             out["flat"] = {k: _flat(out[k]) for k in list(rec["pins"]) + ["opp"]}
             return out
         side = torch.cuda.Stream()
@@ -700,21 +703,22 @@ class Eye:
 
     # ── кадр ⊕ взгляд ──────────────────────────────────────────────────────
     def frames(self, left, right=None, fov_deg: float = SHARP_CAM[1],
-               wide=None, wide_fov: float = WIDE_CAM[1]) -> "Frames":
+               wide=None, wide_fov: float = WIDE_CAM[1], planes: str = "RGB") -> "Frames":
         """Кадр раскладывается по разу, взгляды ходят по нему даром: пирамида от взгляда не зависит, от него
         зависит только сетка. Раскладка источника, повторившаяся (поток), записана (`_recorded`): разложение живёт в буферах
-        записи до следующего кадра той же раскладки — взгляды по кадру снимаются, пока он текущий."""
+        записи до следующего кадра той же раскладки — взгляды по кадру снимаются, пока он текущий. `planes` — порядок плоскостей
+        источника (`_light`)."""
         eyes = [("left", np.asarray(left)), ("right", None if right is None else np.asarray(right)),
                 ("wide", None if wide is None else np.asarray(wide))]
-        rec = _recorded(eyes)
+        rec = _recorded(eyes, planes)
         if rec is not None:                                   # раскладка источника записана — один повтор на кадр
             w = rec.get("wide")
             return Frames(rec["left"], rec["opp"] if bool(rec["any"]) else None, rec.get("right"),
                           tuple(rec["left"][0].shape), float(fov_deg), w, None if w is None else tuple(w[0].shape),
                           float(wide_fov))
-        g, opp = _channels(eyes[0][1])
-        rg = None if right is None else _grey(eyes[1][1])     # правый глаз — форма и биение; цвет берётся левым
-        wg = None if wide is None else _grey(eyes[2][1])
+        g, opp = _channels(eyes[0][1], planes=planes)
+        rg = None if right is None else _grey(eyes[1][1], planes)     # правый глаз — форма и биение; цвет берётся левым
+        wg = None if wide is None else _grey(eyes[2][1], planes)
         return Frames(_octaves(g), None if opp is None else _octaves(opp),
                       None if rg is None else _octaves(rg), tuple(g.shape), float(fov_deg),
                       None if wg is None else _octaves(wg),

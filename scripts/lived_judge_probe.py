@@ -329,7 +329,10 @@ class _Dump:
         import numpy as _np
         if self.k >= self.cap:
             return
-        f = _np.asarray(frame)
+        # запись — светом дома (RGB), как у захвата: кольцо везёт кадр движка как есть (`law["planes"]`)
+        rgb = [law["planes"].index(c) for c in "RGB"]
+        f, right = _np.asarray(frame)[..., rgb], _np.asarray(right)[..., rgb]
+        wide = None if wide is None else _np.asarray(wide)[..., rgb]
         if self.frames is None:
             shape = (self.cap,) + tuple(f.shape)
             self.frames = _np.lib.format.open_memmap(os.path.join(self.tmp, "frames.npy"), mode="w+", dtype=_np.uint8, shape=shape)

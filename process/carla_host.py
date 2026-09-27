@@ -485,7 +485,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             sim_time += 1.0 / fps
             ctr += 1
             rgb = q_rgb.get(timeout=2.0)
-            retina = np.frombuffer(rgb.raw_data, np.uint8).reshape(H, W, 4)[:, :, [2, 1, 0]].copy()
+            retina = np.frombuffer(rgb.raw_data, np.uint8).reshape(H, W, 4)     # как отдал движок (`drive_host.PLANES`)
             kinds = 0
             contact = False
             while not hits.empty():
@@ -565,14 +565,12 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 _rr = q_rgb_r.get(timeout=2.0)
                 while _rr.frame < rgb.frame:
                     _rr = q_rgb_r.get(timeout=2.0)
-                _rt = np.frombuffer(_rr.raw_data, np.uint8
-                                    ).reshape(H, W, 4)[:, :, [2, 1, 0]]
+                _rt = np.frombuffer(_rr.raw_data, np.uint8).reshape(H, W, 4)
                 _wr = q_wide.get(timeout=2.0)
                 while _wr.frame < rgb.frame:
                     _wr = q_wide.get(timeout=2.0)
-                _wt = np.frombuffer(_wr.raw_data, np.uint8
-                                    ).reshape(WH, WW, 4)[:, :, [2, 1, 0]]
-                ring.publish_pair(retina, np.ascontiguousarray(_rt), np.ascontiguousarray(_wt), ctr, sim_time)
+                _wt = np.frombuffer(_wr.raw_data, np.uint8).reshape(WH, WW, 4)
+                ring.publish_pair(retina, _rt, _wt, ctr, sim_time)
             except Exception:
                 swallowed()
             if ctr % 2 == 0:                       # chase-cam for the engine window, every other tick

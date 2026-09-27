@@ -6,7 +6,8 @@ hold). Frames wait for nobody, except in the judge's world (`waits`): the next t
 Layout — one block, offsets 8-aligned, scalars f64 (an aligned 8-byte store is atomic on x86-64; slots are
 seqlock-guarded): header f64[16] · ctrl f64[16] · hits f64[2+64·2] (crash ring: head + 64×(kinds, impact_speed),
 read as OR of kinds / max of speed since the last read) · K frame slots (seq_head · meta f64[16] · left eye u8 ·
-seq_tail) · 2 stereo-pair slots (one tick's left ⊕ right; the input is a pair, no mono mode) · 2 JPEG slots.
+seq_tail) · 2 stereo-pair slots (one tick's left ⊕ right; the input is a pair, no mono mode) · 2 JPEG slots. Frames ride as
+the engine gives them (`PLANES`), one plain copy each way: the eye takes the colours by the planes where it reads them.
 """
 from __future__ import annotations
 
@@ -21,6 +22,10 @@ def _al(n: int) -> int:
 
 #: слотов кадра в кольце — одно объявление, из которого хост и субстрат строят одну раскладку
 RING_SLOTS = 4
+#: плоскости кадра в кольце — как их отдаёт движок мира: кадр едет как есть, сплошной копией, и закон источника объявляет их
+#:   порядок глазу (`depth_law`), который берёт цвета по нему там же, где их читает. ⊗ До 09-27 хост переставлял плоскости в RGB
+#:   выборкой — 17 мс на глаз на кадр 2048, в петле мира
+PLANES = "BGRA"
 
 # ── header cells ─────────────────────────────────────────────────────────────
 H_MAGIC = 0; H_WRITE_IDX = 1; H_READY = 4    # ячейки 2 и 3 свободны
@@ -53,7 +58,7 @@ HIT_PAIN = HIT_STATIC | HIT_KERB | HIT_VEHICLE | HIT_WALKER      # что бол
 # ── ready JPEG (host → server) ───────────────────────────────────────────────
 # Кадр мира кодирует хост: PIL отпускает GIL на своих C-проходах, петля мира рядом этого почти не
 # чувствует, а сервер не платит ничем.
-_JPEG_CAP = 768 * 1024              # кадр камеры тела 1024×576 при q72 — ~100…250 КБ
+_JPEG_CAP = 2 * 1024 * 1024         # кадр камеры тела 2048×1152 при q72 — вчетверо больше, чем у 1024 (там 100…250 КБ)
 
 # ── slot meta cells ──────────────────────────────────────────────────────────
 # Ячейки читаются везде по имени. `S_SPEED` в рантайме не читается — его читает судья (`lived_judge_probe`).
@@ -89,8 +94,8 @@ class DriveRing:
         self.w, self.h, self.K = int(w), int(h), RING_SLOTS
         self.ww, self.wh = int(ww), int(wh)
         K = self.K
-        ret_n = h * w * 3
-        wide_n = self.wh * self.ww * 3
+        ret_n = h * w * len(PLANES)
+        wide_n = self.wh * self.ww * len(PLANES)
         off = 0
         self._o_header = off; off += _al(_HEADER_N * 8)
         self._o_ctrl = off; off += _al(_CTRL_N * 8)
@@ -132,7 +137,7 @@ class DriveRing:
             b = self._o_slot + i * self._slot_bytes
             self._slots.append({
                 "seq": f8(b, 1), "meta": f8(b + 8, _META_N),
-                "ret": np.frombuffer(buf, np.uint8, h * w * 3, offset=b + self._so_ret).reshape(h, w, 3),
+                "ret": np.frombuffer(buf, np.uint8, h * w * len(PLANES), offset=b + self._so_ret).reshape(h, w, len(PLANES)),
                 "tail": f8(b + self._so_tail, 1),
             })
         self._rights = []
@@ -140,10 +145,10 @@ class DriveRing:
             b = self._o_right + i * self._right_bytes
             self._rights.append({
                 "hdr": f8(b, 4),   # [seq_head, sim_time, pad, pad]
-                "left": np.frombuffer(buf, np.uint8, h * w * 3, offset=b + self._ro_left).reshape(h, w, 3),
-                "right": np.frombuffer(buf, np.uint8, h * w * 3, offset=b + self._ro_right).reshape(h, w, 3),
-                "wide": (np.frombuffer(buf, np.uint8, self.wh * self.ww * 3, offset=b + self._ro_wide)
-                         .reshape(self.wh, self.ww, 3) if self.wh * self.ww else None),
+                "left": np.frombuffer(buf, np.uint8, h * w * len(PLANES), offset=b + self._ro_left).reshape(h, w, len(PLANES)),
+                "right": np.frombuffer(buf, np.uint8, h * w * len(PLANES), offset=b + self._ro_right).reshape(h, w, len(PLANES)),
+                "wide": (np.frombuffer(buf, np.uint8, self.wh * self.ww * len(PLANES), offset=b + self._ro_wide)
+                         .reshape(self.wh, self.ww, len(PLANES)) if self.wh * self.ww else None),
                 "tail": f8(b + self._ro_tail, 1),
             })
         self._jpgs = []
@@ -221,7 +226,7 @@ class DriveRing:
         каждым кадром). Без меты ключей тела нет: отсутствующая величина умолчанием не подставляется."""
         hd = self.header
         law = {"fov_deg": float(hd[H_DL_FOV]), "v_design": float(hd[H_DL_V]),
-               "eye_h": float(hd[H_DL_EYE_H]), "baseline": float(hd[H_DL_BASE])}
+               "eye_h": float(hd[H_DL_EYE_H]), "baseline": float(hd[H_DL_BASE]), "planes": PLANES}
         if float(hd[H_DL_WFOV]) > 0.0:
             law["wide_fov"] = float(hd[H_DL_WFOV])     # периферия объявляет свой угол; без неё ключа нет
         if float(hd[H_DL_NOSE]) > 0.0:
@@ -357,12 +362,13 @@ class DriveRing:
 
 # ── the viewer painter (host side) ───────────────────────────────────────────
 
-def _draw_pov(frame, fovea, quality: int = 72) -> bytes:
+def _draw_pov(frame, fovea, quality: int = 72, planes: str = "RGB") -> bytes:
     """Encode a frame as JPEG with only the fovea ring on it — what the eye sees plus where it looks.
-    `fovea` = (cx, cy, r) as fractions of the frame; r ≤ 0 draws no ring."""
+    `fovea` = (cx, cy, r) as fractions of the frame; r ≤ 0 draws no ring; `planes` — the frame's plane order (`PLANES` for
+    the ring's frames)."""
     import io
     from PIL import Image, ImageDraw
-    img = Image.fromarray(frame)
+    img = Image.fromarray(frame if planes == "RGB" else np.ascontiguousarray(frame[..., [planes.index(c) for c in "RGB"]]))
     d = ImageDraw.Draw(img)
     cx, cy, r = fovea
     if r > 0:                                              # the round high-acuity focus
@@ -389,7 +395,7 @@ def _viewer_loop(ring: DriveRing, shared: dict, stop_evt) -> None:
             time.sleep(0.004)
             continue
         try:
-            ring.write_jpeg(_draw_pov(frame, ring.read_fovea()))
+            ring.write_jpeg(_draw_pov(frame, ring.read_fovea(), planes=PLANES))
             last_ctr = ctr
         except Exception:
             time.sleep(0.05)

@@ -99,13 +99,13 @@ class Stream:
         # оптика — из закона источника (протокол: чего источник не объявил, того нет); без закона глаз читает кадр
         #   камерами самого тела
         law = self._depth_law or {}
-        fov, wfov = law.get("fov_deg"), law.get("wide_fov")
+        fov, wfov, planes = law.get("fov_deg"), law.get("wide_fov"), law.get("planes")
         rad = max(6, int(_fov_r((sh, sw), fov)))
         rx, ry = rad / sw, rad / sh                  # орбита: фовея целиком внутри источника
         st = self.rt._gaze_hold
         vision = self.rt.vision
         # падение взгляда — падение органа: оно обязано быть видно, а не глотаться взглядом в центр кадра
-        _, _fr, _pre = vision.eye_frame(arr, right, wide, fov_deg=fov, wide_fov=wfov)
+        _, _fr, _pre = vision.eye_frame(arr, right, wide, fov_deg=fov, wide_fov=wfov, planes=planes)
         # шаг мира — здесь, раз на кадр: каналы тела входят приором поворота, и тело делает шаг пути;
         #   ландшафт взгляда — остаток стоячего поля без осмотренного
         vision.world_step(_fr, _pre, body=self.body, at=at, neck=neck, tilt=tilt, nod=nod)

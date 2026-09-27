@@ -39,11 +39,11 @@ class Vision:
         self._sit = 0.0                  # путь, где руки были заняты ситуацией (`Wheel._situational`) — там посул не учится
 
     # ── кадр ─────────────────────────────────────────────────────────────────────────────────────
-    def eye_frame(self, image, right=None, wide=None, fov_deg=None, wide_fov=None):
+    def eye_frame(self, image, right=None, wide=None, fov_deg=None, wide_fov=None, planes=None):
         """Кадр раскладывается и прямой взгляд снимается один раз на кадр → (arr, frames, взгляд); память — по
         тождеству кадров. Прямой взгляд — предсаккадная периферия: ландшафт саккадного поля и грубая ступень сведения.
-        `fov_deg` · `wide_fov` — оптика источника из его закона (поток передаёт их первым чтением кадра); без закона
-        кадр читается камерами самого тела (`SHARP_CAM` · `WIDE_CAM`)."""
+        `fov_deg` · `wide_fov` · `planes` — оптика источника и порядок плоскостей его кадра из его закона (поток передаёт их
+        первым чтением кадра); без закона кадр читается камерами самого тела (`SHARP_CAM` · `WIDE_CAM`), плоскостями дома (RGB)."""
         from adapters.eye import SHARP_CAM, WIDE_CAM, default_eye, parvo_eye
         # спрошенный без пары берёт снятый с парой: моды левого глаза от пары не зависят, только биение;
         # обратное неверно — без пары биения взять негде
@@ -56,7 +56,8 @@ class Vision:
         fr = default_eye().frames(arr, None if right is None else np.asarray(right),
                                   fov_deg=SHARP_CAM[1] if fov_deg is None else float(fov_deg),
                                   wide=None if wide is None else np.asarray(wide),
-                                  wide_fov=WIDE_CAM[1] if wide_fov is None else float(wide_fov))
+                                  wide_fov=WIDE_CAM[1] if wide_fov is None else float(wide_fov),
+                                  planes="RGB" if planes is None else str(planes))
         # прямой взгляд — оба класса клеток одним чтением кадра (`Eye.look`): крупные — ход мира, пара, ландшафт взгляда;
         #   мелкие — путь формы (`form_of`)
         pre = default_eye().look(fr, fine=parvo_eye())

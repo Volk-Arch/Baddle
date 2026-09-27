@@ -8,6 +8,7 @@ ReplayRun — a record as the source. StereoCamRun — the physical pair.
 from __future__ import annotations
 
 from adapters.eye import SHARP_CAM, WIDE_CAM
+from process.drive_host import PLANES
 import numpy as np
 import threading
 import time
@@ -21,8 +22,9 @@ _POV_JPEG_Q = 72
 
 # ── the POV JPEG path, shared by the record and the camera runners ──────────
 
-def _pov_jpeg(rt, frame) -> "bytes | None":
-    """A POV frame as JPEG with the fovea ring (`drive_host._draw_pov`); display only, None on failure."""
+def _pov_jpeg(rt, frame, planes: str = "RGB") -> "bytes | None":
+    """A POV frame as JPEG with the fovea ring (`drive_host._draw_pov`); display only, None on failure. `planes` — the
+    frame's plane order."""
     if frame is None:
         return None
     try:
@@ -30,7 +32,7 @@ def _pov_jpeg(rt, frame) -> "bytes | None":
         vs = rt._video_stream
         fov = vs._last_fovea if vs is not None else None
         f = (float(fov["cx"]), float(fov["cy"]), float(fov["r"])) if fov else (0.0, 0.0, 0.0)
-        return _draw_pov(frame, f, quality=_POV_JPEG_Q)
+        return _draw_pov(frame, f, quality=_POV_JPEG_Q, planes=planes)
     except Exception:
         return None
 
@@ -55,6 +57,7 @@ class _RunBase:
     """The readout surface the runners share — /state, frame.jpg, the sidecar contract."""
     _sidecar_dt = 0.10          # ~10 fps encode while watched
     ring = None                 # кольцо кадров хоста — есть только у живого прогона (FreeRun)
+    planes = "RGB"              # порядок плоскостей кадров, которые прогон показывает (у кольца — как отдаёт движок)
 
     def _init_readout(self, rt) -> None:
         self.rt = rt
@@ -63,7 +66,7 @@ class _RunBase:
         self.thread: "threading.Thread | None" = None
         self.frames = 0                            # ⊙окно: прожитые тики; читает `lived_judge_probe` (мир поднялся)
         self.sim_time = 0.0
-        self.last_frame = None                    # latest POV (np.uint8 HxWx3)
+        self.last_frame = None                    # latest POV (np.uint8 H×W×плоскости, `planes`)
         self._last_jpeg: "bytes | None" = None     # POV pre-encoded by the sidecar for the frame.jpg route
         self._jpeg_wanted = 0.0                    # wall-ts the route last asked for a frame (gate the encode)
         self._frame_seq = 0                        # loop bumps it; the sidecar encodes only fresh frames
@@ -77,7 +80,7 @@ class _RunBase:
         return bool(self.thread is not None and self.thread.is_alive())
 
     def jpeg_frame(self) -> "bytes | None":
-        return _pov_jpeg(self.rt, self.last_frame)
+        return _pov_jpeg(self.rt, self.last_frame, self.planes)
 
     # ── one law for the three loops ──
     def _tick_done(self, frame, sim_dt: "float | None") -> None:
@@ -126,6 +129,7 @@ class FreeRun(_RunBase):
       is done, and publishes the held state the wheel steers by.
     stop() ends the loops and the ring's stop flag stops the host, which also dies on a stale heartbeat. With
     `world_kw["waits"]` the judge's world renders the next tick only after the eye took the last frame."""
+    planes = PLANES                               # кольцо везёт кадр движка как есть
 
     def __init__(self, rt, duration_s: "float | None" = None,
                  world_kw: "dict | None" = None, fps: float = 20.0,
