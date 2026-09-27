@@ -25,9 +25,6 @@ class Stream:
         self._gaze = (0.5, 0.5)
         self._extent = 0.0                # протяжённость того, на что сел держимый взгляд, рад
         self._settled = True              # осел ли взгляд этого мига (посадка кончена): у осевшего читается личность
-        # медленный путь мига (узнавание и память) — здесь же, подряд; живой мир подменяет его потоком
-        #   конвейера (`FreeRun`), который берёт самый свежий миг
-        self.recognise = rt.vision.recognise_moment
         self._last_fovea: dict = {}
         self._depth_law = None
         self._seat_pitch_prev = None      # посадка прошлого тика — смена посадки есть свой поворот по тангажу
@@ -218,9 +215,8 @@ class Stream:
         m = self.rt.vision.look_moment(arr, label=label, frame_right=frame_right, frame_wide=self._frame_wide,
                                        gaze=self._gaze, body=self.body, extent=self._extent, at=at,
                                        settled=self._settled)
-        # медленный путь (`recognise_moment`): здесь же или потоком конвейера — тогда он ответит потом;
-        #   поправку позы от места хозяин тела вносит сразу
-        self.recognise(m)
+        # узнавание мига (`recognise_moment`) — здесь же, подряд: поправку позы от места хозяин тела вносит сразу
+        self.rt.vision.recognise_moment(m)
         self.body.take_fix()
         # файл вещи, на которой стоит глаз, держит внимание: следующий шаг мира его не гасит
         #   (`ThingField.step(attended=…)`), пока фиксация едет за ней; рядом — её вид этого мига: слово учителя,

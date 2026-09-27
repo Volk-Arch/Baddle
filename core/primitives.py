@@ -20,10 +20,21 @@ def downscaled(w, factor: float, floor: float):
     return float(out) if out.ndim == 0 else out
 
 
+def _wide_device():
+    """Где живут широкие матмулы — на видеокарте, если она есть (иначе None — на хосте)."""
+    import importlib.util
+    if importlib.util.find_spec("torch") is None:
+        return None
+    import torch
+    return torch.device("cuda") if torch.cuda.is_available() else None
+
+
 class Projector:
     """Случайная проекция входа в N фаз ∈ [0, 2π): единичная норма входа, `R @ e ~ N(0,1)`, tanh на размах
     (недомасштабированный вход сваливает все фазы в π). `R` — своя на каждую размерность входа (вещь и место
-    чередуются каждый кадр), float32; последний вход кешируется (тот же вектор проецируется дважды за тик)."""
+    чередуются каждый кадр), float32, и живёт там же, где взгляд (на видеокарте, если она есть: вид вещи мелкими клетками —
+    108 тыс. чисел, и на хосте проекция стоила 3 мс на вызов); последний вход кешируется (тот же вектор проецируется дважды
+    за тик)."""
 
     __slots__ = ("n", "seed", "_Rs", "_key", "_val")
 
@@ -35,14 +46,23 @@ class Projector:
     def project(self, embedding) -> np.ndarray:
         e = np.asarray(embedding, dtype=np.float32)
         e = e / (np.linalg.norm(e) + 1e-9)
-        R = self._Rs.get(e.shape[0])
-        if R is None:
-            R = np.random.default_rng(self.seed + 1).standard_normal((self.n, e.shape[0])).astype(np.float32)
-            self._Rs[e.shape[0]] = R
         key = e.tobytes()
         if self._key == key:
             return self._val.copy()
-        out = ((np.tanh(R @ e) + 1.0) * np.pi).astype(float)
+        R = self._Rs.get(e.shape[0])
+        if R is None:
+            R = np.random.default_rng(self.seed + 1).standard_normal((self.n, e.shape[0])).astype(np.float32)
+            dev = _wide_device()
+            if dev is not None:
+                import torch
+                R = torch.as_tensor(R, device=dev)
+            self._Rs[e.shape[0]] = R
+        if isinstance(R, np.ndarray):
+            y = R @ e
+        else:
+            import torch
+            y = (R @ torch.as_tensor(e, device=R.device)).cpu().numpy()
+        out = ((np.tanh(y) + 1.0) * np.pi).astype(float)
         self._key, self._val = key, out
         return out.copy()
 

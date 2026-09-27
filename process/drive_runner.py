@@ -116,12 +116,14 @@ class _RunBase:
 
 class FreeRun(_RunBase):
     """The live drive session: CARLA free-runs in `process/carla_host` (sync mode, two eyes into the shared ring,
-    zero-order-hold motor). Substrate threads run in parallel, magno/parvo like a brain:
+    zero-order-hold motor). Two substrate threads, magno/parvo like a brain:
     - the sampler (`_loop`) feels every fresh world frame, steers, and passes the world's time to the belief
-      field (`Runtime.live`) — one clock for thought, body and eye; it never waits for recognition;
-    - the parvo worker (`_parvo_loop`) runs the whole perception on one paired frame, takes the next fresh pair
-      as soon as it is done, and publishes the held state the wheel steers by;
-    - recognition (`_slow_loop`) takes the freshest moment the parvo offers.
+      field (`Runtime.live`) — one clock for thought, body and eye;
+    - the parvo worker (`_parvo_loop`) runs the whole perception on one paired frame — the look, the world's step, the
+      fixation and the moment's RECOGNITION in line (the place, what it is, the core, the episode: ~0.4 ms a moment,
+      measured 09-27 on the ring record; ⊗ a recognition thread taking the freshest moment, until 09-27 — moments it
+      did not catch were skipped, and the fast path read the core by a snapshot) — takes the next fresh pair as soon as it
+      is done, and publishes the held state the wheel steers by.
     stop() ends the loops and the ring's stop flag stops the host, which also dies on a stale heartbeat. With
     `world_kw["waits"]` the judge's world renders the next tick only after the eye took the last frame."""
 
@@ -134,13 +136,6 @@ class FreeRun(_RunBase):
         self._init_readout(rt)
         self.duration_s = float(duration_s) if duration_s else None
         self._parvo_thread: "threading.Thread | None" = None
-        # конвейер: быстрый путь кладёт миг в ящик, поток узнавания берёт самый свежий
-        self._slow_thread: "threading.Thread | None" = None
-        self._mailbox = threading.Lock()                 # ящик на один миг — не замок органа
-        self._moment = None
-        self._moment_ev = threading.Event()
-        self.skipped = 0                                 # ⊙окно: мигов не застало узнавание; читает `lived_judge_probe`
-        self.recognised = 0                              # ⊙окно: мигов прошло узнавание; читает `lived_judge_probe`
         # мир судьи ждёт: кадр рендерится, когда глаз взял прошлый; тело прочувствует кадр прежде, чем глаз на нём
         #   шагнёт, — номер последнего прочувствованного кадра держит тонкий путь (`_thin_seq`)
         self.waits = bool((world_kw or {}).get("waits"))
@@ -186,11 +181,6 @@ class FreeRun(_RunBase):
         # перцепция принадлежит парво-потоку, пока он жив: тонкий тик — взгляд и руль, скан с парой — у парво,
         #   иначе два потока ходят по одним органам разом. Флаг — состояние прогона, а не ручка органа.
         self.rt._parvo_owns_scan = True
-        # конвейер: парво — глаз, шаг мира, взгляд, вещь по непрерывности; поток узнавания — место, что это, ядро,
-        #   эпизоды. Узнавание дорожает с памятью и не должно задерживать шаг мира.
-        self.rt._stream().recognise = self._offer
-        self._slow_thread = threading.Thread(target=self._slow_loop, name="baddle-recognise", daemon=True)
-        self._slow_thread.start()
         self._parvo_thread = threading.Thread(target=self._parvo_loop, name="baddle-parvo", daemon=True)
         self._parvo_thread.start()
         # no POV sidecar here: the host encodes the frame, and the frame.jpg route serves ready bytes from the ring
@@ -280,13 +270,6 @@ class FreeRun(_RunBase):
             pt = self._parvo_thread
             if pt is not None and pt.is_alive():
                 pt.join(timeout=3.0)
-            st = self._slow_thread
-            if st is not None and st.is_alive():
-                st.join(timeout=3.0)
-            # без конвейера узнавание снова идёт подряд, и быстрый путь читает ядро сам
-            self.rt._stream().recognise = self.rt.vision.recognise_moment
-            self.rt.gaze._expect_snap = {"ahead": {"stretch": None, "view": None, "confidence": 0.0},
-                                    "want": None, "held": []}   # пусто, не None: быстрый путь ядра не читает
             self._shutdown_world()
 
     # ── the PARVO worker — full perception beside the wheel, publishes held state ──
@@ -315,9 +298,9 @@ class FreeRun(_RunBase):
                     frame, frame_right, frame_wide = pair["left"], pair["right"], pair["wide"]
                     law["t"] = float(pair["sim_time"])   # время мира — у пары, которую сравнит глаз
                 if self.waits:
-                    # мир судьи ждёт: глаз берёт кадр, когда тело его прочувствовало и узнавание взяло прошлый миг
-                    #   (ни один не пропущен); мир рендерит следующий, пока глаз смотрит этот
-                    while not self.stop_event.is_set() and (self._thin_seq < slot["seq"] or self._moment is not None):
+                    # мир судьи ждёт: глаз берёт кадр, когда тело его прочувствовало (ни один не пропущен); мир рендерит
+                    #   следующий, пока глаз смотрит этот
+                    while not self.stop_event.is_set() and self._thin_seq < slot["seq"]:
                         time.sleep(0.001)
                     self.ring.mark_taken(slot["seq"])
                 _ptr = self.rt.feed_video_frame(
@@ -331,39 +314,6 @@ class FreeRun(_RunBase):
             self._fail(e, "parvo: ")               # the wheel keeps steering on held state
         finally:
             self.rt._parvo_owns_scan = False
-
-    # ── the RECOGNITION worker — the slow half of the conveyor ──
-    def _offer(self, m: dict) -> None:
-        """Миг быстрого пути → узнаванию: ящик держит самый свежий. Событие мира и разрыв пропущенного мига
-        переходят в следующий (защёлка) — место кончается событием, даже если узнавание его не застало;
-        памятность не переходит: миг памятен своим содержимым."""
-        with self._mailbox:
-            old = self._moment
-            if old is not None:
-                m["event_since"] = bool(m["event_since"] or old["event_since"])
-                m["cut_since"] = bool(m["cut_since"] or old["cut_since"])
-                self.skipped += 1
-            self._moment = m
-        self._moment_ev.set()
-
-    def _slow_loop(self) -> None:
-        """Узнавание — второй поток конвейера: берёт самый свежий миг, как только кончил прошлый
-        (`Vision.recognise_moment`), и выкладывает быстрому пути снимок ожидания (`_expect_snap`), чтобы тот не
-        ходил по ядру, которое пишет узнавание."""
-        while not self.stop_event.is_set():
-            if not self._moment_ev.wait(0.1):
-                continue
-            with self._mailbox:
-                m, self._moment = self._moment, None
-                self._moment_ev.clear()
-            if m is None:
-                continue
-            try:
-                self.rt.vision.recognise_moment(m)
-                self.rt.gaze._expect_snap = self.rt.gaze._expect_now()
-                self.recognised += 1
-            except Exception as e:                 # узнавание упало — глаз и руль живут дальше, причина наружу
-                self._fail(e, "recognise: ")
 
     def _shutdown_world(self) -> None:
         try:

@@ -94,7 +94,7 @@ def main() -> int:
         pickle.dump(places, f)
     d = judge_d(steps, log)
     d["raw"] = log
-    d["run"] = {"recognised": rec.n, "skipped": 0, "error": None, "world_s": float(times[-1] - times[0]),
+    d["run"] = {"error": None, "world_s": float(times[-1] - times[0]),
                 "wall_s": wall}
     print("=" * 96)
     ok = report_d(d)

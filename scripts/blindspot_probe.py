@@ -108,16 +108,16 @@ def main() -> int:
     snaps_at = [int(s) for s in os.environ.get("BS_SNAPS", "1,4,10,25,60,150,300").split(",") if s.strip()]
     truth_eye = _eye.Eye()
     hole = asked_cells(truth_eye)
-    gather = _eye.Eye._gather_t
+    plan = _eye.Eye._plan
     torch, dev = _eye._torch()
     lit = torch.as_tensor(~hole, device=dev)
 
     class TractEye(_eye.Eye):
-        """Глаз тракта с дырой в сетчатке: клетка пятна молчит и объявляет себя невидящей."""
+        """Глаз тракта с дырой в сетчатке: клетка пятна молчит и объявляет себя невидящей (её план не видит кадра)."""
 
-        def _gather_t(self, octs, cx, cy, sigma, oct_i, base=0, only=None, keep=None):
-            z, mean, inside = gather(self, octs, cx, cy, sigma, oct_i, base, only, keep)
-            return z * lit[..., None], mean * lit, inside & ~hole
+        def _plan(self, octs, grid, base=0, only=None, rings=None):
+            idx, ker, ramp, seen = plan(self, octs, grid, base, only, rings)
+            return idx, ker, ramp, seen & lit
 
     _eye._DEFAULT = TractEye()                                # у тракта — глаз с пятном; `truth_eye` нетронут
     from api.runtime import Runtime

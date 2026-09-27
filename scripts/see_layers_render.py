@@ -40,7 +40,8 @@ import numpy as np  # noqa: E402
 from utils.determinism import pin  # noqa: E402
 
 pin()
-from adapters.eye import LARGE_CELL_DEG, PIXEL_DEG, Eye, _decorrelate_t, _grey, focal_px  # noqa: E402
+from adapters.eye import (LARGE_CELL_DEG, PIXEL_DEG, Eye, _decorrelate_t, _grey, _pyramid, _read, _torch,  # noqa: E402
+                          focal_px)
 from field_render_probe import synth  # noqa: E402
 from utils.recording import open_set  # noqa: E402
 
@@ -134,9 +135,10 @@ def main() -> int:
     eye, gaze = ie.eye, ie._g0
     shape = _grey(frame).shape
     fr = eye.frames(frame, None, fov_deg=fov)
-    cx, cy, sigma, oct_i, *_rest = eye._grid(shape, fov, gaze)
-    z_raw_t, _m, seen = eye._gather_t(fr.grey, cx, cy, sigma, oct_i)
-    z_raw, z_norm = z_raw_t.cpu().numpy(), _decorrelate_t(z_raw_t).cpu().numpy()
+    torch, dev = _torch()
+    idx, ker, ramp, seen = eye._plan(fr.grey, eye._grid_t(shape, fov, torch.as_tensor(np.asarray(gaze, dtype=float), device=dev)))
+    z_raw_t, _m = _read(_pyramid(fr.grey)[0], idx, ker, ramp, seen)
+    z_raw, z_norm, seen = z_raw_t.cpu().numpy(), _decorrelate_t(z_raw_t).cpu().numpy(), seen.cpu().numpy()
     print(f"{rec.name} f{at}: {eye.rings} x {eye.spokes} = {eye.rings * eye.spokes} cells, seen {int(seen.sum())} · "
           f"half of the rings lie inside {np.degrees(eye._ang[1][eye.rings // 2]):.1f} deg · "
           f"cell at 15 deg is {_width_at(eye, 15.0):.1f} deg wide", flush=True)
