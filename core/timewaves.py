@@ -7,6 +7,7 @@ birth and on waking from a bundle, so the phase matches the real hour; time betw
 from __future__ import annotations
 
 import datetime as _dt
+import os
 
 import numpy as np
 
@@ -20,7 +21,11 @@ class TimeWaves:
 
     @staticmethod
     def _wall_clock_secs() -> float:
-        """The wall clock's time of day, s (midnight = 0)."""
+        """The wall clock's time of day, s (midnight = 0) — or the time of day the run declares (`BADDLE_DAY_S`: a pinned
+        run, `utils.determinism.pin`, is born at a declared hour, so two runs of a judge live the same day)."""
+        day = os.environ.get("BADDLE_DAY_S")
+        if day is not None:
+            return float(day)
         now = _dt.datetime.now()
         return float(now.hour * 3600 + now.minute * 60 + now.second + now.microsecond / 1e6)
 

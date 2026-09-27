@@ -30,6 +30,10 @@ class MainLoop:
         self.gamma = GAMMA
         self.sigma_amp = SIGMA_AMP
         self.ts: float = 0.0
+        # шум поля — один генератор на организм, из случайного состояния процесса: живьём — своя энтропия, у судьи —
+        #   пришпиленная (`utils.determinism.pin`); ⊗ свежий несеянный генератор на каждый такт (до 09-27): два прогона судьи
+        #   записи на одном коде расходились с 17-го кадра мыслью (держимое место 0.8545 против 0.8530), затем взглядом
+        self._rng = np.random.default_rng(np.random.randint(0, 2 ** 31 - 1))
         # нагрузка тела по граням, пишут грани (`_feel`): миг берёт громкую как тонический спуск чувства и гасит каждую —
         #   замолчавшая грань отпускает
         self._disc_sources: dict = {}
@@ -44,7 +48,7 @@ class MainLoop:
     ) -> None:
         """One moment of the field; `dt` — seconds of world time (`Runtime.MOMENT_S`)."""
         if rng is None:
-            rng = np.random.default_rng()
+            rng = self._rng
 
         # 1. Kernel decay — learned inhibition fades toward max-entropy unless input reinforces it.
         for posterior in self.substrate.posteriors.values():

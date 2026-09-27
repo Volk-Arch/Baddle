@@ -15,6 +15,9 @@ def pin(seed: int | None = None) -> int:
 
     s = int(os.environ.get("DRIVE_RNG", 12345) if seed is None else seed)
     np.random.seed(s)
+    # третий источник вне субстрата — часы стены: суточная волна тела рождается по часу стены (`TimeWaves`), и два прогона
+    #   судьи в разное время дня расходились мыслью; у пришпиленного заезда время дня объявлено — полдень
+    os.environ["BADDLE_DAY_S"] = str(12 * 3600)
     try:
         import torch
         torch.manual_seed(s)
