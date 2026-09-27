@@ -73,7 +73,7 @@ def main():
                 "by": by, "thoughts": thoughts,
             })
             s = samples[-1]
-            print(f"   t={s['t']:>4}s  память {s['mem']:>5}  граф {s['graph']:>5}  "
+            print(f"   t={s['t']:>4}s  память {s['mem']:>5}  узлов {s['nodes']:>5}  "
                   f"chem {s['chem']}  чувство {s['valence']:+.3f}  мыслей {s['thoughts']}", flush=True)
 
     print(f"\n=== итог: {ticks} тиков, {errs} ошибок ===")

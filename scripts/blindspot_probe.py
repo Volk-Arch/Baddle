@@ -141,7 +141,7 @@ def main() -> int:
         ie = rt.vision.field()
         if ie.n < 2:
             continue
-        pre = rt.vision.eye_frame(frame, fk.get("frame_right"), fk.get("frame_wide"))[2]
+        pre = rt.vision._look[1]                            # взгляд мига, которым поле шагнуло
         wide = fk.get("frame_wide")
         truth = truth_eye.look(truth_eye.frames(frame, fk.get("frame_right"), fov_deg=fov, wide=wide,
                                                 wide_fov=law["wide_fov"] if wide is not None else 150.0), gaze=ie._g0)

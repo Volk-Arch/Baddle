@@ -238,8 +238,14 @@ def _recorded(eyes, planes: str = "RGB") -> "dict | None":
     if fresh:
         if len(_RECORDED) >= 4:                             # старейшая запись уходит вместе со своими буферами
             old = _RECORDED.pop(next(iter(_RECORDED)))
+            gone = set()
             for k in old["out"]["flat"]:
+                gone.add(id(_KEPT[id(old["out"][k])][1]))
                 del _KEPT[id(old["out"][k])]
+            # …и с записями взглядов по этим буферам: адрес освобождённого буфера достаётся новому, и старая запись взгляда
+            #   читала бы чужую память (⊗ до 09-27: карточки разных размеров в `eye_probe` — сбой устройства)
+            for key in [key for key in _LOOKS if any(i in gone for i in key[2])]:
+                del _LOOKS[key]
         rec = {"pins": {k: torch.empty(x.shape, dtype=torch.uint8, pin_memory=True) for k, x in eyes if x is not None}}
     for k, x in eyes:
         if x is not None:
@@ -892,7 +898,11 @@ class Eye:
         держится не больше восьми записей, старейшая уходит."""
         torch, dev = _torch()
         rec = {"host": torch.zeros(3, dtype=torch.float64, pin_memory=True),
-               "inp": torch.zeros(3, dtype=torch.float64, device=dev)}
+               "inp": torch.zeros(3, dtype=torch.float64, device=dev),
+               # где лежат октавы источников — запись читает эти тензоры по адресу, и держит их сама: из общей памяти
+               #   раскладок (`_META`) они вытесняются (⊗ до 09-27: карточки разных размеров вытесняли их, и запись читала
+               #   освобождённую память — сбой устройства в `eye_probe`)
+               "hold": [_octaves_t(o) for o in (fr.grey, fr.wide, fr.opp, fr.right) if o is not None]}
         if still:
             rec["where"] = self._where(fr, rec["inp"], colour, fine, rings)
 

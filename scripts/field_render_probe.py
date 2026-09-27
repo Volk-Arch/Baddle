@@ -186,9 +186,8 @@ def main() -> int:
                             dt=rec.dt, parvo=True)
         if i % every:
             continue
-        # взгляд, которым поле шагнуло, — прямой взгляд этого кадра: разложение помнится по самому кадру
-        # (`Vision.eye_frame`), и второй раз не считается
-        sight = rt.vision.eye_frame(frame, fk.get("frame_right"), fk.get("frame_wide"))[2]
+        # взгляд, которым поле шагнуло, — взгляд этого мига (`Vision.look`), и второй раз не считается
+        sight = rt.vision._look[1]
         if sight is None or ie._mu0 is None or ie.n < 2:
             continue
         eye = ie.eye

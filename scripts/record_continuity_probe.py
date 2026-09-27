@@ -69,10 +69,10 @@ def main():
     eye = default_eye()
     fov = float(eye._ang[1][_BAND_EDGES[1]])
     rng = np.random.default_rng(5)
-    # миг живого пути — у шва конвейера (`Stream.recognise`), как его берёт судья записи: органы не трогаются
+    # миг живого пути — у его узнавания (`Vision.recognise_moment`), как его берёт судья записи: органы не трогаются
     moments = []
     vs = rt._stream()
-    vs.recognise = lambda m, _o=rt.vision.recognise_moment: (moments.append(m), _o(m))[1]
+    rt.vision.recognise_moment = lambda m, _o=rt.vision.recognise_moment: (moments.append(m), _o(m))[1]
     shape = np.asarray(rec.frame(START)).shape[:2]
     f = focal_px(90.0, shape[1])
     lands = []                                                  # (кадр, (px, py), взгляд, яма)
