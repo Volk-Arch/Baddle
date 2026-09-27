@@ -19,7 +19,7 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 
-from adapters.eye import TWO_PI, _BAND_EDGES, _SIGMA_MIN, _torch, cell_dirs, default_eye
+from adapters.eye import TWO_PI, _BAND_EDGES, _SIGMA_MIN, Form, _torch, cell_dirs, default_eye
 from core.suppression_posterior import HALF_SATURATED
 
 #: лестница чтения поворота — от крупных клеток к мелким, полосами самой сетчатки
@@ -195,7 +195,7 @@ class InnerEye:
     ландшафт взгляда."""
 
     __slots__ = ("eye", "V", "n", "_ecc", "_alpha", "_width", "_theta", "_sig", "_c", "_rec",
-                 "_fovea", "acts", "_mu0", "_e0", "_g0", "_rot", "_roll", "_d0", "_area", "_P0", "ground", "_view")
+                 "_fovea", "acts", "_mu0", "_e0", "_g0", "_rot", "_roll", "_d0", "_area", "_P0", "ground", "_lines", "_view")
 
     def __init__(self, eye=None):
         self.eye = eye if eye is not None else default_eye()
@@ -221,7 +221,8 @@ class InnerEye:
         self._d0 = None                                           # радиальный ход этого шага на клетках-целях
         self._P0 = None                                           # что поле ждало на этом шаге (перенос прошлого) — на устройстве
         self.ground = Ground()                                    # земля поля: что лежит и стоит впереди, в системе тела
-        self._view = None                                         # вид за миг — (сумма взглядов, их вес), на устройстве
+        self._lines = None                                        # запись линий ближней земли — на форму взгляда
+        self._view = None                                         # запись вида за миг — на форму взгляда: сумма взглядов и их вес там же
 
     # ── несущая клетки — у глаза, а не из ширины кольца ───────────
     def _take_sig(self, sight) -> None:
@@ -688,12 +689,36 @@ class InnerEye:
         `tilt` · `nod` — где голова стоит на теле, рад. None — полоса не задана."""
         if h is None or not h > 0.0:
             return None
+        torch, dev = _torch()
+        io = self._lines
+        key = (tuple(form.z.shape), tuple(form.gaze))
+        if io is None or io.key != key:
+            cuda = dev.type == "cuda"
+            io = self._lines = SimpleNamespace(
+                key=key, form=Form(form.z.clone(), None, None, None, None, form.ecc, form.alpha, form.gaze, form.geo),
+                args=torch.zeros(4, dtype=torch.float64, device=dev),
+                host=torch.zeros(4, dtype=torch.float64, pin_memory=cuda), out=None, graph=None)
+            self._capture(io, self._lines_t)
+        io.form.z.copy_(form.z)
+        io.host.numpy()[:] = (float(neck), float(np.cos(tilt)), float(np.sin(tilt)), float(nod))
+        io.args.copy_(io.host, non_blocking=True)
+        if io.graph is not None:
+            io.graph.replay()
+        else:
+            io.out = self._lines_t(io)
+        pts, near = io.out
+        got = pts[:, near].cpu().numpy()                             # одна передача — ближняя земля
+        return got[0], got[1], got[2]
+
+    def _lines_t(self, io) -> tuple:
+        """Линии ближней земли по буферам записи (`io.form` — мелкие клетки взгляда; `io.args` — шея, cos и sin наклона, кивок,
+        рад) → (точка вперёд · вбок и энергия вдоль линии потока (3, кольца, спицы), смотрит ли клетка на ближнюю землю)."""
         torch, _dev = _torch()
         c = self._dev()
-        ax, ay = form.dirs()                                          # клетки от оси головы
-        ct, st = float(np.cos(tilt)), float(np.sin(tilt))            # голова наклонена к плечу — назад в систему тела
-        ax, ay = ax * ct + ay * st, ay * ct - ax * st
-        phi, psi = ax + float(neck), float(nod) - ay
+        neck, ct, st, nod = io.args[0], io.args[1], io.args[2], io.args[3]
+        ax, ay = io.form.dirs()                                       # клетки от оси головы
+        ax, ay = ax * ct + ay * st, ay * ct - ax * st                 # голова наклонена к плечу — назад в систему тела
+        phi, psi = ax + neck, nod - ay
         ground = psi > 0.0
         s = torch.sin(psi)
         rg = torch.where(ground, 1.0 / torch.clamp(s, min=1e-6), torch.full_like(s, float("inf")))   # до земли, высот глаза
@@ -703,10 +728,9 @@ class InnerEye:
         n = torch.hypot(side, torch.ones_like(side))
         dx, dy = side / n, 1.0 / n                                    # линия потока прямого хода в точке земли
         c2 = 2.0 * ((-c.sin_th64) * dx[..., None] + c.cos_th64 * dy[..., None]) ** 2 - 1.0
-        z = form.z
+        z = io.form.z
         e = torch.clamp(((z.real * z.real + z.imag * z.imag).double() * c2).sum(dim=2), min=0.0)
-        got = torch.stack([fwd[near], side[near], e[near]]).cpu().numpy()   # одна передача — ближняя земля
-        return got[0], got[1], got[2]
+        return torch.stack([fwd, side, e]), near
 
     def hold_view(self, form, step: float, moment: float):
         """ВИД ЗА МИГ — что две стороны взгляда говорят порознь (`Form.apart`), удержанное полем: взгляды складываются и
@@ -714,17 +738,66 @@ class InnerEye:
         кадр (Игорь 09-25: «брать с сырого кадра неправильно»; ⊗ вид кадра как есть: посул ногам мерцал 0.53 м/с² за тик при
         0.43 обычных, prereg12). Держится там, где его читали (на устройстве), и там же его читают ноги (`muscle.Assoc`: веса
         связи живут с контекстом) — единичный вектор удержанного вида на устройстве (⊗ до 09-27 — на хост каждый миг, 197 тыс.
-        чисел, и в памяти пути ног — по такому на каждый шаг охвата)."""
-        now = form.apart()
-        keep = float(np.exp(-float(step) / float(moment)))
-        if self._view is None or self._view[0].shape != now.shape:
-            self._view = (now * 0.0, 0.0)
-        s, w = self._view[0] * keep + now, self._view[1] * keep + 1.0
-        self._view = (s, w)
+        чисел, и в памяти пути ног — по такому на каждый шаг охвата). Шаг вида — одна запись устройства на форму взгляда (как и
+        линии, `seen_lines`): десятки мелких действий над клетками стоили такту 2 мс вызовов."""
+        torch, dev = _torch()
+        io = self._view
+        key = (tuple(form.z.shape), form.hue is None)
+        if io is None or io.key != key:
+            cuda = dev.type == "cuda"
+            f = Form(form.z.clone(), form.lum.clone(), None if form.hue is None else form.hue.clone(),
+                     None if form.hue_read is None else form.hue_read.clone(), form.seen.clone(), form.ecc, form.alpha,
+                     form.gaze, form.geo)
+            io = self._view = SimpleNamespace(
+                key=key, form=f, sum=torch.zeros_like(f.apart()), weight=torch.zeros((), dtype=torch.float64, device=dev),
+                args=torch.zeros(1, dtype=torch.float64, device=dev),
+                host=torch.zeros(1, dtype=torch.float64, pin_memory=cuda), out=None, graph=None)
+            self._capture(io, self._view_t, (io.sum, io.weight))
+        f = io.form
+        f.z.copy_(form.z)
+        f.lum.copy_(form.lum)
+        f.seen.copy_(form.seen)
+        if f.hue is not None:
+            f.hue.copy_(form.hue)
+            f.hue_read.copy_(form.hue_read)
+        io.host.numpy()[0] = float(np.exp(-float(step) / float(moment)))
+        io.args.copy_(io.host, non_blocking=True)
+        if io.graph is not None:
+            io.graph.replay()
+        else:
+            io.out = self._view_t(io)
+        return io.out.clone()                                         # ноги держат его дольше мига (путь охвата)
+
+    @staticmethod
+    def _view_t(io):
+        """Шаг вида за миг по буферам записи: вид порознь сторон формы вливается в удержанное, удержанное стекает долей
+        `io.args[0]` → удержанный вид единичным вектором."""
         torch, _dev = _torch()
-        held = s / w
+        keep = io.args[0]
+        io.sum.mul_(keep.float()).add_(io.form.apart())
+        io.weight.mul_(keep).add_(1.0)
+        held = io.sum * (1.0 / io.weight).float()                    # деление на число — умножение на его обратное
         n = torch.linalg.vector_norm(held)
         return torch.where(n > 0.0, held / n, held)
+
+    @staticmethod
+    def _capture(io, body, held=()) -> None:
+        """Записать `body(io)` графом устройства → `io.graph`, `io.out`: разогрев на боковом потоке (состояние записи `held` он не
+        двигает), запись. Без видеокарты — ничего: зовущий делает то же прямо."""
+        torch, dev = _torch()
+        if dev.type != "cuda":
+            return
+        kept = [t.clone() for t in held]
+        side = torch.cuda.Stream()
+        side.wait_stream(torch.cuda.current_stream())
+        with torch.cuda.stream(side):
+            body(io)                                                  # разогрев вне записи
+        torch.cuda.current_stream().wait_stream(side)
+        for t, k in zip(held, kept):
+            t.copy_(k)
+        io.graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(io.graph, capture_error_mode="thread_local"):
+            io.out = body(io)
 
     # ── осмотренное: торможение возврата как память об акте ─────────────────────────────
     def inspect(self, gaze) -> None:
