@@ -36,6 +36,14 @@ def _model() -> str:
     return voices[0] if voices else ""
 
 
+def _voice() -> list:
+    """Голос рта: модель ⊕ шум её генератора — свой у piper (слово всякий раз звучит чуть иначе: другая длина и волна), или
+    объявленный прогоном (`BADDLE_VOICE_NOISE`: пришпиленный прогон, `utils.determinism.pin`, говорит без шума — слово звучит
+    одинаково, и судья, у которого учитель говорит слова, повторяем; 09-27: три прогона одного кода называли своё 30 · 0 · 0)."""
+    noise = os.environ.get("BADDLE_VOICE_NOISE")
+    return ["-m", _model()] + ([] if noise is None else ["--noise_scale", noise, "--noise_w", noise])
+
+
 def available() -> bool:
     return os.path.exists(_exe()) and bool(_model())
 
@@ -71,7 +79,7 @@ def synthesize(text: str, f0: float = F0_BASE, rate: float = 1.0) -> tuple[int, 
     p = max(0.7, min(1.4, p))
     r = max(0.7, min(1.4, r))
     out = os.path.join(tempfile.gettempdir(), f"baddle_piper_out_{os.getpid()}.wav")   # свой файл на процесс
-    subprocess.run([_exe(), "-m", _model(), "--length_scale", f"{p / r:.4f}", "-f", out],
+    subprocess.run([_exe()] + _voice() + ["--length_scale", f"{p / r:.4f}", "-f", out],
                    input=text.encode("utf-8"), cwd=os.path.join(_dir(), "piper"),
                    capture_output=True, timeout=60, check=True)
     x = _spoken(out)
@@ -88,7 +96,7 @@ def say_words(words: list[str]) -> dict[str, np.ndarray]:
         return {}
     out_dir = tempfile.mkdtemp(prefix="baddle_piper_words_")   # своя папка на партию: рты разных процессов не мешают друг другу
     try:
-        subprocess.run([_exe(), "-m", _model(), "--output_dir", out_dir],
+        subprocess.run([_exe()] + _voice() + ["--output_dir", out_dir],
                        input=("\n".join(words) + "\n").encode("utf-8"), cwd=os.path.join(_dir(), "piper"),
                        capture_output=True, timeout=60 + 2 * len(words), check=True)
         files = sorted(glob.glob(os.path.join(out_dir, "*.wav")))
@@ -107,7 +115,7 @@ def say_words(words: list[str]) -> dict[str, np.ndarray]:
 def _say_one(word: str) -> "np.ndarray | None":
     out = os.path.join(tempfile.gettempdir(), f"baddle_piper_word_{os.getpid()}.wav")
     try:
-        subprocess.run([_exe(), "-m", _model(), "-f", out], input=word.encode("utf-8"),
+        subprocess.run([_exe()] + _voice() + ["-f", out], input=word.encode("utf-8"),
                        cwd=os.path.join(_dir(), "piper"), capture_output=True, timeout=60, check=True)
         x = _spoken(out)
         return x if x.size > 0 else None
