@@ -27,9 +27,9 @@ class ThingFloor:
         (`docs/brain-map.ru.md`)."""
         t = self._things
         if t is None:
-            from adapters.eye import _BAND_EDGES, default_eye
+            from adapters.eye import default_eye
             from adapters.thing_field import ObjectFiles
-            t = self._things = ObjectFiles(band=float(default_eye()._ang[1][_BAND_EDGES[1]]))
+            t = self._things = ObjectFiles(band=float(default_eye().thf))    # фовея — полоса файла
         return t
 
     def _familiar(self):

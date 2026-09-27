@@ -53,7 +53,7 @@ CARLA (`BADDLE_POSE_LOG` хоста: x, y, курс, гироскоп на ка�
 ⚠ ПРЕ-РЕГИСТРАЦИЯ (09-10, после двух правок живого пути: тело чувствует тонким путём, глаз — только парво;
 пара — кадры одного тика):
   ① где тело повернуло (истинная скорость курса ≥ `TURN_DEG_S` на интервале шага): чтение поля против
-     позы — медиана меньше полосы фовеи (1.44°); ⊗ невязка |прочитанное − объявленное| судьёй не служит:
+     позы — медиана меньше фовеи (2.5°; до 09-27, пока «фовей» было три, — края полосы 1.44°); ⊗ невязка |прочитанное − объявленное| судьёй не служит:
      она мала и тогда, когда чтение идёт за неверным приором (до правок: 0.26° при чтении 0.39 поворота);
   ② курс тела против позы: наклон Σ объявленного на Σ истинный по секундным окнам — в пределах ±5%;
   ③ путь тела за минуту против позы — в пределах ±8% (как на записи);
@@ -776,7 +776,7 @@ def story(rec: dict, world_v: list, pose_log) -> list:
 
 def judge_d(steps, pose_log) -> dict:
     """Живой тракт — зрение без руля против позы CARLA. Интервал поля — от кадра прошлого шага мира до кадра этого."""
-    from adapters.eye import _BAND_EDGES, default_eye
+    from adapters.eye import default_eye
     from core.suppression_posterior import HALF_SATURATED
     P = np.loadtxt(pose_log, delimiter=",", ndmin=2)
     P = P[np.argsort(P[:, 1], kind="stable")]
@@ -808,7 +808,7 @@ def judge_d(steps, pose_log) -> dict:
     turn = ok & (np.degrees(np.abs(dtr)) / dt >= TURN_DEG_S)
     e_read = np.degrees(np.abs(read - dtr))
     d.update(dropped=float(1.0 - ok.mean()), n_turn=int(turn.sum()),
-             fovea=float(np.degrees(default_eye()._ang[1][_BAND_EDGES[1]])),
+             fovea=float(np.degrees(default_eye().thf)),
              move_s=float(dt[ok & (vt > 1.0)].sum()))
     # ⓪ ОДНИ ЧАСЫ (09-11): каналы и время, съеденные шагом мира, — на интервале кадров, которые сравнил глаз
     rate = np.degrees(np.abs(dtr)) / dt
@@ -998,7 +998,7 @@ def report_d(d) -> bool:
           f"(p90 {d.get('clock_yaw_p90', float('nan')):.2f}°) — прибор, без бара")
     g1 = d["read_err"] < d["fovea"]
     print(f"   ① поворот, где тело повернуло (истинный {d['true_turn']:.2f}°/шаг): чтение поля против позы "
-          f"{d['read_err']:.3f}° (p90 {d['read_p90']:.2f}°) при полосе фовеи {d['fovea']:.2f}° — "
+          f"{d['read_err']:.3f}° (p90 {d['read_p90']:.2f}°) при фовее {d['fovea']:.2f}° — "
           f"{'PASS' if g1 else 'FAIL'}   (невязка органа {d['act']:.3f}° — сама себя судить не может)")
     g2 = abs(d["heading"] - 1.0) <= 0.05
     print(f"   ② курс тела против позы по секундным окнам: наклон {d['heading']:.3f} — {'PASS' if g2 else 'FAIL'} (±5%)")

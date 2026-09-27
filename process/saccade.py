@@ -131,14 +131,12 @@ def bias_field(prio: np.ndarray, pulls, shape, fov_deg: float = 90.0, sight=None
 
 
 def fovea_radius(shape, fov_deg: "float | None" = None) -> float:
-    """Радиус фовеи в пикселях сетки `shape` — из угла самой сетчатки: граница первой полосы колец (`_BAND_EDGES`),
-    та же, по которой глаз делит слот на полосы."""
+    """Радиус фовеи в пикселях сетки `shape` — из угла самой сетчатки (её фовея, `FOVEA_HALF_DEG`)."""
     import math as _m
-    from adapters.eye import SHARP_CAM, default_eye, focal_px, _BAND_EDGES
+    from adapters.eye import SHARP_CAM, default_eye, focal_px
     fov = float(SHARP_CAM[1] if fov_deg is None else fov_deg)
-    _, edge = default_eye()._angles()      # углы у тела, не у кадра
     f = focal_px(fov, int(shape[1]))       # фокус — тот же закон, что у глаза
-    return max(f * _m.tan(float(edge[_BAND_EDGES[1]])), 1.0)
+    return max(f * _m.tan(float(default_eye().thf)), 1.0)      # фовея — угол у тела, не у кадра
 
 
 def gaze_process(drive: np.ndarray, rest, state: dict, region, dirs, *, dt: float, moment: float) -> "tuple | None":

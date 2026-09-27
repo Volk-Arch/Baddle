@@ -11,13 +11,14 @@
     5 field V         синтез стоячего поля — что субстрат ДЕРЖИТ к этому мигу
     6 cortex          кадр в координатах самого поля: строка — логарифм эксцентриситета (фовея сверху), столбец — угол;
                       поле живёт здесь, в плоскость кадра его разворачивает только художник
-Вторая картинка — та же мозаика при других фовеях (`SL_FOVEAS`): сетчатка выводится из одного числа
-(`adapters.eye.FOVEA_HALF_DEG`) и пикселя камеры, и видно, что даёт клетка помельче. Мелкой сетчаткой шаг мира не
-шагает (короткая несущая заворачивает фазу тем же ходом мира за кадр) — это взгляд формы, не поля.
+Вторая картинка — та же мозаика у обоих классов клеток одной сетчатки (`SL_CELLS` — клетка в центре, град): сетчатка
+выводится из фовеи (`adapters.eye.FOVEA_HALF_DEG`) и клетки в центре — у мелких это пиксель камеры, у крупных
+`LARGE_CELL_DEG`. Мелкими клетками шаг мира не шагает (короткая несущая заворачивает фазу тем же ходом мира за кадр) — это
+путь формы, не поля.
 
 Файлы: `media/see_layers/<set>_f<кадр>.png` ⊕ `…_retinas.png` (media вне git).
 
-usage: RT_SET=carla_live20 [AT=100] [SL_FOVEAS=0.3,1.0,2.5] PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/see_layers_render.py
+usage: RT_SET=carla_live20 [AT=100] [SL_CELLS=0.088,0.7] PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/see_layers_render.py
 """
 import os
 import sys
@@ -39,7 +40,7 @@ import numpy as np  # noqa: E402
 from utils.determinism import pin  # noqa: E402
 
 pin()
-from adapters.eye import Eye, _decorrelate_t, _grey, focal_px, retina_shape  # noqa: E402
+from adapters.eye import LARGE_CELL_DEG, PIXEL_DEG, Eye, _decorrelate_t, _grey, focal_px  # noqa: E402
 from field_render_probe import synth  # noqa: E402
 from utils.recording import open_set  # noqa: E402
 
@@ -155,14 +156,13 @@ def main() -> int:
     cv2.imwrite(path, cv2.cvtColor(grid, cv2.COLOR_RGB2BGR))
     print("saved", path)
 
-    foveas = [float(s) for s in os.environ.get("SL_FOVEAS", "0.3,1.0,2.5").split(",") if s.strip()]
-    if foveas:
+    cells = [float(s) for s in os.environ.get("SL_CELLS", f"{PIXEL_DEG},{LARGE_CELL_DEG}").split(",") if s.strip()]
+    if cells:
         strip = []
-        for thf in foveas:
-            rings, spokes = retina_shape(thf)
-            e2 = Eye(fovea_half_deg=thf)
+        for c in cells:
+            e2 = Eye(c)
             strip.append(label(mosaic(frame, e2, fov, dark=0.8),
-                               f"fovea {thf} deg: {rings}x{spokes} = {rings * spokes} cells, "
+                               f"cell in the centre {c:.2f} deg: {e2.rings}x{e2.spokes} = {e2.rings * e2.spokes} cells, "
                                f"cell at 15 deg = {_width_at(e2, 15.0):.1f} deg"))
         path = os.path.join(out_dir, f"{rec.name}_f{at:05d}_retinas.png")
         cv2.imwrite(path, cv2.cvtColor(np.concatenate(strip, axis=0), cv2.COLOR_RGB2BGR))

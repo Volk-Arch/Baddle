@@ -31,7 +31,7 @@ class ThingField(Belief):
 
     def __init__(self, band: float, span: float):
         Belief.__init__(self, 0, dtype=np.float32)
-        self.band = float(band)                                   # полоса фовеи глаза, рад
+        self.band = float(band)                                   # фовея глаза, рад
         # откуда увиден вид и что тело чувствовало, идя к нему: x · y · курс · кривизна прожитого отрезка (nan — не
         #   ведётся); буфер как у членов
         self._pose = np.zeros((0, _POSE_W), dtype=float)
@@ -238,7 +238,7 @@ class ObjectFiles:
     __slots__ = ("band", "where", "trace", "lived", "extent", "place")
 
     def __init__(self, band: float):
-        self.band = float(band)                                   # полоса фовеи глаза, рад
+        self.band = float(band)                                   # фовея глаза, рад
         self.where = np.zeros((0, 2), dtype=float)
         self.trace = np.zeros(0, dtype=float)
         self.lived = np.zeros(0, dtype=float)
@@ -289,7 +289,7 @@ class ObjectFiles:
             self.trace[int(attended)] = 1.0
 
     def at_well(self, at) -> "int | None":
-        """Самый живой файл, накрывающий направление `at` в своей протяжённости (не у́же полосы фовеи) и ещё живой
+        """Самый живой файл, накрывающий направление `at` в своей протяжённости (не у́же фовеи) и ещё живой
         (мир объяснил больше половины); иначе `None`."""
         if self.where.shape[0] == 0 or at is None:
             return None
