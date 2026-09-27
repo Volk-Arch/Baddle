@@ -195,8 +195,7 @@ class InnerEye:
     ландшафт взгляда."""
 
     __slots__ = ("eye", "V", "n", "_ecc", "_alpha", "_width", "_theta", "_sig", "_c", "_rec",
-                 "_fovea", "acts", "_mu0", "_e0", "_g0", "_rot", "_roll", "_d0", "_area", "_P0", "ground",
-                 "_lines_at", "_view")
+                 "_fovea", "acts", "_mu0", "_e0", "_g0", "_rot", "_roll", "_d0", "_area", "_P0", "ground", "_view")
 
     def __init__(self, eye=None):
         self.eye = eye if eye is not None else default_eye()
@@ -222,7 +221,6 @@ class InnerEye:
         self._d0 = None                                           # радиальный ход этого шага на клетках-целях
         self._P0 = None                                           # что поле ждало на этом шаге (перенос прошлого) — на устройстве
         self.ground = Ground()                                    # земля поля: что лежит и стоит впереди, в системе тела
-        self._lines_at = None                                     # (поза головы, клетки ближней земли, их точки и линии потока)
         self._view = None                                         # вид за миг — (сумма взглядов, их вес), на устройстве
 
     # ── несущая клетки — у глаза, а не из ширины кольца ───────────
@@ -683,40 +681,40 @@ class InnerEye:
         Loomis 1996). Разметка — тонкая ФОРМА, её читают мелкие клетки (E₂ = 2.5°): мерено 09-25 на учителе со сносом ±1 м
         (`carla_offset_0922`) на одних кадрах — баланс линий против сноса на прямых r −0.77 у мелких клеток против −0.53 у
         крупных, скачок от тика к тику втрое меньше. Клетки, что смотрят на ближнюю землю, и линии потока в их точках — геометрия
-        головы на теле, а не кадра: она держится, пока голова стоит; с устройства едет только энергия этих клеток. ⊗ Линии
-        крупными клетками (до 09-25): в ближней полосе у 550 клеток единицы клеток, вес близости в квадрате отдаёт показание
-        ближайшей — оно блуждало в 0.2…3 раза за треть секунды и у учителя, и у своей ноги. `neck` · `tilt` · `nod` — где
-        голова стоит на теле, рад. None — полоса не задана."""
+        головы на теле: она считается там же, где лежат моды (на устройстве), каждый кадр — голова живьём движется каждый тик (⊗ до
+        09-27 — на хосте, с памятью по позе головы: 2.9 мс на кадр у движущейся головы); наружу едут только клетки ближней земли —
+        их точка и энергия. ⊗ Линии крупными клетками (до 09-25): в ближней полосе у 550 клеток единицы клеток, вес близости в
+        квадрате отдаёт показание ближайшей — оно блуждало в 0.2…3 раза за треть секунды и у учителя, и у своей ноги. `neck` ·
+        `tilt` · `nod` — где голова стоит на теле, рад. None — полоса не задана."""
         if h is None or not h > 0.0:
             return None
-        pose = (float(neck), float(tilt), float(nod))
-        if self._lines_at is None or self._lines_at[0] != pose or self._lines_at[1] is not form.ecc:
-            ax, ay = cell_dirs(np.asarray(form.ecc), np.asarray(form.alpha), form.gaze)   # клетки от оси головы
-            ct, st = np.cos(pose[1]), np.sin(pose[1])                 # голова наклонена к плечу — назад в систему тела
-            ax, ay = ax * ct + ay * st, ay * ct - ax * st
-            phi, psi = ax + pose[0], pose[2] - ay
-            ground = psi > 0.0
-            rg = np.where(ground, 1.0 / np.maximum(np.sin(psi), 1e-6), np.inf)   # до земли, высот глаза
-            fwd = rg * np.cos(psi) * np.cos(phi)
-            side = rg * np.cos(psi) * np.sin(phi)
-            near = ground & (fwd > 0.0) & (fwd <= Ground.LINES[0][1]) & (np.abs(side) <= Ground.LINES[1][0])
-            y = side[near]
-            n = np.hypot(y, 1.0)
-            dx, dy = y / n, 1.0 / n                                    # линия потока прямого хода в точке земли
-            th = self._theta
-            c2 = 2.0 * ((-np.sin(th))[None, :] * dx[:, None] + np.cos(th)[None, :] * dy[:, None]) ** 2 - 1.0
-            torch, dev = _torch()
-            self._lines_at = (pose, form.ecc, torch.as_tensor(np.flatnonzero(near), device=dev), fwd[near], y, c2)
-        _pose, _ecc, cells, fwd, y, c2 = self._lines_at
-        if y.size == 0:
-            return np.zeros(0), np.zeros(0), np.zeros(0)
-        return fwd, y, np.maximum((form.energy(cells) * c2).sum(axis=1), 0.0)
+        torch, _dev = _torch()
+        c = self._dev()
+        ax, ay = form.dirs()                                          # клетки от оси головы
+        ct, st = float(np.cos(tilt)), float(np.sin(tilt))            # голова наклонена к плечу — назад в систему тела
+        ax, ay = ax * ct + ay * st, ay * ct - ax * st
+        phi, psi = ax + float(neck), float(nod) - ay
+        ground = psi > 0.0
+        s = torch.sin(psi)
+        rg = torch.where(ground, 1.0 / torch.clamp(s, min=1e-6), torch.full_like(s, float("inf")))   # до земли, высот глаза
+        fwd = rg * torch.cos(psi) * torch.cos(phi)
+        side = rg * torch.cos(psi) * torch.sin(phi)
+        near = ground & (fwd > 0.0) & (fwd <= Ground.LINES[0][1]) & (side.abs() <= Ground.LINES[1][0])
+        n = torch.hypot(side, torch.ones_like(side))
+        dx, dy = side / n, 1.0 / n                                    # линия потока прямого хода в точке земли
+        c2 = 2.0 * ((-c.sin_th64) * dx[..., None] + c.cos_th64 * dy[..., None]) ** 2 - 1.0
+        z = form.z
+        e = torch.clamp(((z.real * z.real + z.imag * z.imag).double() * c2).sum(dim=2), min=0.0)
+        got = torch.stack([fwd[near], side[near], e[near]]).cpu().numpy()   # одна передача — ближняя земля
+        return got[0], got[1], got[2]
 
-    def hold_view(self, form, step: float, moment: float) -> np.ndarray:
+    def hold_view(self, form, step: float, moment: float):
         """ВИД ЗА МИГ — что две стороны взгляда говорят порознь (`Form.apart`), удержанное полем: взгляды складываются и
         стекают долей `e^(−step/moment)` за шаг (`moment` — миг, с; закон земли для положения), и тело читает удержанное, а не
         кадр (Игорь 09-25: «брать с сырого кадра неправильно»; ⊗ вид кадра как есть: посул ногам мерцал 0.53 м/с² за тик при
-        0.43 обычных, prereg12). Держится там, где его читали (на устройстве); наружу — единичный вектор удержанного вида."""
+        0.43 обычных, prereg12). Держится там, где его читали (на устройстве), и там же его читают ноги (`muscle.Assoc`: веса
+        связи живут с контекстом) — единичный вектор удержанного вида на устройстве (⊗ до 09-27 — на хост каждый миг, 197 тыс.
+        чисел, и в памяти пути ног — по такому на каждый шаг охвата)."""
         now = form.apart()
         keep = float(np.exp(-float(step) / float(moment)))
         if self._view is None or self._view[0].shape != now.shape:
@@ -726,7 +724,7 @@ class InnerEye:
         torch, _dev = _torch()
         held = s / w
         n = torch.linalg.vector_norm(held)
-        return torch.where(n > 0.0, held / n, held).cpu().numpy()
+        return torch.where(n > 0.0, held / n, held)
 
     # ── осмотренное: торможение возврата как память об акте ─────────────────────────────
     def inspect(self, gaze) -> None:

@@ -37,6 +37,13 @@ LAGS = np.arange(0.0, 0.91, 0.06)    # на каких лагах тело мо�
 HALF = 0.5
 
 
+def _on(ctx):
+    """Контекст float64 там, где он живёт: массив хоста — на хосте, тензор устройства — на устройстве (вид, `InnerEye.hold_view`)."""
+    if isinstance(ctx, np.ndarray) or not hasattr(ctx, "numel"):
+        return np.asarray(ctx, dtype=np.float64)
+    return ctx.double()
+
+
 def _forget(at, t: float) -> float:
     """Доля прожитого, что остаётся через время мира от `at` до `t`: память `TAU_S`; часы, пошедшие назад (другой мир),
     не забывают и не раздувают прожитое."""
@@ -48,8 +55,14 @@ class Assoc:
     дельта-правило (так учится лазающее волокно мозжечка — ни матриц, ни истории кадров) ⊕ РАЗМЕР посула, сверенный с
     прожитым: отношение прочувствованного к обещанному по прожитым урокам — малый шаг правила в широком контексте учит знак
     раньше величины (живьём 09-20 посул был верен знаком и втрое мал). Суммы размера забывают за `TAU_S` секунд мира, как
-    суммы ответа: ранние дикие веса молодой связи не травят размер навсегда."""
+    суммы ответа: ранние дикие веса молодой связи не травят размер навсегда. Веса живут там же, где контекст (вид — на
+    устройстве, нагрузки звеньев — на хосте); связка хранит их на хосте."""
     __slots__ = ("w", "n", "said2", "said_felt", "at")
+
+    def _with(self, x) -> None:
+        """Веса — туда, где живёт контекст `x` (связка поднимает их на хосте, вид живёт на устройстве)."""
+        if self.w is not None and isinstance(self.w, np.ndarray) != isinstance(x, np.ndarray):
+            self.w = x.new_tensor(self.w) if isinstance(self.w, np.ndarray) else self.w.cpu().numpy()
 
     def __init__(self) -> None:
         self.w = None                                # веса по входам контекста; None — связь ещё не училась
@@ -63,9 +76,10 @@ class Assoc:
         контекста с физической единицей — отолиты в g): сигнал много меньше единицы учит в меру себя, а не нормированно
         (09-23 живьём: шум отолитов стоящего кузова, 0.02 м/с², давал шагу нормированного правила гигантский размах, и
         шея дёргала голову тягой ±1). `t` — часы тела."""
-        x = np.asarray(ctx, dtype=np.float64)
-        if self.w is None or self.w.size != x.size:
-            self.w, self.n = np.zeros(x.size), 0
+        x = _on(ctx)
+        self._with(x)
+        if self.w is None or self.w.shape[0] != x.shape[0]:
+            self.w, self.n = (np.zeros(x.shape[0]) if isinstance(x, np.ndarray) else x.new_zeros(x.shape[0])), 0
         n2 = max(float(x @ x), float(unit) ** 2)
         if n2 > 1e-12 and felt == felt:
             said = float(self.w @ x)                     # что связь обещала ДО того, как этот урок её поправил
@@ -79,8 +93,9 @@ class Assoc:
     def said(self, ctx) -> float:
         """Что связь обещает по контексту сейчас — сырой вес, без размера: урок ОШИБКОЙ (`Vision._expect_load`) правит
         обещанное на поправку, которую пришлось сделать обратной связи. Связь не училась — не обещает ничего."""
-        x = np.asarray(ctx, dtype=np.float64)
-        if self.w is None or self.w.size != x.size:
+        x = _on(ctx)
+        self._with(x)
+        if self.w is None or self.w.shape[0] != x.shape[0]:
             return 0.0
         return float(self.w @ x)
 
@@ -88,13 +103,15 @@ class Assoc:
         """Что тело почувствует по этому контексту; None, пока связь не прожита."""
         if self.w is None or self.n < MIN_LIVED or not self.said_felt > 0.0:
             return None                              # связь не прожита — или обещанное ещё не сходилось с прочувствованным
-        x = np.asarray(ctx, dtype=np.float64)
-        if x.size != self.w.size:
+        x = _on(ctx)
+        self._with(x)
+        if x.shape[0] != self.w.shape[0]:
             return None
         return float(self.w @ x) * self.said_felt / self.said2   # посул в прожитом размере
 
     def to_dict(self) -> dict:
-        return {"w": None if self.w is None else [float(a) for a in self.w], "n": int(self.n),
+        w = None if self.w is None else (self.w if isinstance(self.w, np.ndarray) else self.w.cpu().numpy())
+        return {"w": None if w is None else [float(a) for a in w], "n": int(self.n),
                 "said": [float(self.said2), float(self.said_felt)], "at": self.at}
 
     @classmethod

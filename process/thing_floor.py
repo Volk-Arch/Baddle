@@ -54,7 +54,7 @@ class ThingFloor:
         `None` — видов нет."""
         import numpy as _np
         t = self._things_core()
-        vs = [v for v in (views or []) if v is not None and _np.any(_np.asarray(v))]
+        vs = [v for v in (views or []) if v is not None and bool(v.any())]
         if not vs:
             return None
         word = str(label or "").strip()
@@ -147,11 +147,11 @@ class ThingFloor:
             return stand
         if view is None:
             return bc._nodes.get(f"вещь:{k}")
-        from core.belief import unit as _unit
+        from adapters.thing_field import _device_unit
         f = self._familiar()
-        v = _unit(view).astype(float)
-        pt = v - f._mean if f._n > 1 and f._mean.size == v.size else v
-        return bc._project(_unit(pt)) % (2 * _np.pi)
+        v = _device_unit(view)
+        pt = v - f._mean if f._n > 1 and f._mean.shape[0] == v.shape[0] else v
+        return bc._project(pt) % (2 * _np.pi)
 
     def _word_phases(self, word: str):
         """Фазы слова в общем ядре — код уха его звука (`LearnedHearing.code`; незнакомое слово произносит рот),

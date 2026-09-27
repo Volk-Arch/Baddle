@@ -532,9 +532,9 @@ class Form:
     земля поля в системе тела (линии дороги, `InnerEye.seen_lines`) и вид за миг (`InnerEye.hold_view`) — наружу едут
     только эти чтения."""
 
-    __slots__ = ("z", "lum", "hue", "hue_read", "seen", "ecc", "alpha", "gaze")
+    __slots__ = ("z", "lum", "hue", "hue_read", "seen", "ecc", "alpha", "gaze", "geo")
 
-    def __init__(self, z, lum, hue, hue_read, seen, ecc, alpha, gaze=(0.0, 0.0)):
+    def __init__(self, z, lum, hue, hue_read, seen, ecc, alpha, gaze, geo):
         self.z = z                  # (кольца, спицы, ориентации) complex — моды тонких клеток (на устройстве)
         self.lum = lum              # (кольца, спицы) — яркость контрастом Вебера к населению видящих; `nan` — не читана
         self.hue = hue              # (кольца, спицы) complex или None — оппонентный цвет тех же клеток
@@ -543,10 +543,19 @@ class Form:
         self.ecc = ecc              # (кольца,) рад — эксцентриситет кольца (у тела)
         self.alpha = alpha          # (спицы,) рад — азимут спицы
         self.gaze = gaze            # (2,) рад — куда смотрели (прямой взгляд — ось головы)
+        self.geo = geo              # углы клеток класса на устройстве (`Eye._geom_t`)
 
-    def view(self) -> np.ndarray:
+    def dirs(self) -> tuple:
+        """Направления клеток от оси головы (взгляд ⊕ клетка), рад, на устройстве — (x, y) формы (кольца, спицы), float64; тот
+        же закон, что `cell_dirs`."""
+        n = len(self.ecc)
+        g = self.geo
+        return float(self.gaze[0]) + g.ecc[:n, None] * g.ca, float(self.gaze[1]) + g.ecc[:n, None] * g.sa
+
+    def view(self):
         """ВИД ВЕЩИ для узнавания — что видят эти клетки: модуль спектра огибающей по кольцам (сдвиг по кольцам — масштаб вещи —
-        прощён; поворот по спицам нет: «Ь»/«Ъ») ⊕ цвет тех же клеток, каждый единичным вектором; на хост — одной передачей.
+        прощён; поворот по спицам нет: «Ь»/«Ъ») ⊕ цвет тех же клеток, каждый единичным вектором, — на устройстве: его читают там же
+        знакомость (`Familiar`) и проекции в ядро (`Projector`); ⊗ до 09-27 — на хост каждый миг, 108 тыс. чисел.
         Вентральный путь зверя — мелкие клетки: крупные несут вещь хуже (09-27, одна сетчатка: на 364 крупных клетках рот на
         следующих кругах назвал своё 0 раз из 177, мелкими — 39)."""
         torch, _dev = _torch()
@@ -558,13 +567,7 @@ class Form:
             v = v.double()
             m = torch.linalg.vector_norm(v)
             return torch.where(m > 1e-9, v / torch.clamp(m, min=1e-12), v)
-        return torch.cat([unit(env), unit(col)]).cpu().numpy()
-
-    def energy(self, cells) -> np.ndarray:
-        """Энергия мод клеток `cells` (плоские номера клеток на устройстве) по ориентациям → (клетки, ориентации) на
-        хосте — одна передача."""
-        z = self.z.reshape(-1, self.z.shape[2])[cells]
-        return (z.real * z.real + z.imag * z.imag).cpu().numpy().astype(float)
+        return torch.cat([unit(env), unit(col)])
 
     def apart(self):
         """Что две стороны взгляда говорят ПОРОЗНЬ — лево минус право, плоским вектором на устройстве: поверхности клеток
@@ -791,7 +794,7 @@ class Eye:
         if fine is not None:
             n = int(out["fz"].shape[0])                       # колец мелких клеток, что читал взгляд
             sight.fine = Form(out["fz"], out["flum"], out["fhue"], out["fhue_read"], out["fseen"],
-                              fine._ang[0] if n == fine.rings else fine._ang[0][:n], fine._alpha, g)
+                              fine._ang[0] if n == fine.rings else fine._ang[0][:n], fine._alpha, g, fine._geom_t())
         return sight
 
     def _where(self, fr, inp, colour: bool, fine, rings) -> dict:

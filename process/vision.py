@@ -314,8 +314,7 @@ class Vision:
         """Кадр разбирается один раз — остатком шага мира: своё движение вычло само поле, остаётся «что изменилось
         в мире», и оно двигает химию тем же разбором, что текст и звук. Здесь же решается, памятен ли кадр. Пустой
         (плоский) кадр — молчащий канал, разбирать в нём нечего."""
-        env = np.asarray(feat["envelope"], dtype=float)
-        if env.size == 0 or not np.any(env):
+        if not bool(feat["envelope"].any()):         # вид на устройстве (`Form.view`)
             return
         wf = self.frame
         if wf is None or wf is self._appraised:

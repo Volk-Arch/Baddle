@@ -113,10 +113,7 @@ def main() -> int:
             if nm:
                 kind, truth = "named", min(nm)[1]
         fam = rt.thing._familiar()
-        fams = {}
-        if fam.words:
-            a = fam._active(rt._gaze_hold["view"], learn=False)
-            fams = {wd: float(1.0 - b[a].mean()) for wd, b in fam.words.items()}
+        fams = fam.known(rt._gaze_hold["view"])
         top = max(fams, key=fams.get) if fams else None
         judged.append((lap, kind, truth, said, top, fams.get(top, 0.0), fams.get(truth, 0.0) if truth else 0.0))
     out = os.path.join(tempfile.gettempdir(), f"baddle_name_laps_{rec.name}_{os.getpid()}.npy")

@@ -334,6 +334,17 @@ class ObjectFiles:
 _GRANULE, _FAN, _ACTIVE = 20000, 6, 400    # активны ~2% — как у клеток Кеньона; мерено на карточках 09-20: 50 → 64%, 400 → 70%, 2000 → 62%
 
 
+def _device_unit(view):
+    """Вид единичным вектором float64 там, где его читают (на устройстве, `adapters.eye._torch`): тензор взгляда — как есть,
+    массив хоста — одной передачей; нулевой остаётся нулевым."""
+    from adapters.eye import _torch
+    torch, dev = _torch()
+    v = (torch.as_tensor(np.asarray(view, dtype=np.float64), device=dev) if isinstance(view, np.ndarray) or not hasattr(view, "numel")
+         else view).reshape(-1).double()
+    n = torch.linalg.vector_norm(v)
+    return torch.where(n > 1e-9, v / torch.clamp(n, min=1e-12), v)
+
+
 class Familiar:
     """УЗНАВАНИЕ — ЗНАКОМОСТЬ, НЕ АЛЬБОМ (Игорь 09-19: «узнаём точно, а вспомнить не можем — хранится не картинка»). Вид
     проходит редкое случайное расширение (зернистый слой, активны сильнейшие), и у слова ослабляются веса клеток, которые
@@ -342,7 +353,9 @@ class Familiar:
     от среднего всего виденного (разделение образов: виды разных вещей делят общую форму спектра) — среднее одно, размера
     вида. Чтение: слово, чьей памяти вид знакомее всех, — если эта знакомость есть ВЫБРОС среди прочих слов (медиана ⊕
     2·MAD их знакомостей) и не слабее, чем подтверждённое учителем бывало знакомо своему слову (`_sure`, нижний хвост);
-    иначе честное НИКТО. Знакомость невиденного вида мала по абсолюту (другой шрифт, промах взгляда) — судит отношение."""
+    иначе честное НИКТО. Знакомость невиденного вида мала по абсолюту (другой шрифт, промах взгляда) — судит отношение.
+    Живёт там же, где вид (на устройстве: вид мелких клеток — 108 тыс. чисел): зернистый слой, средний вид и биты слов — там, на
+    хост едут только знакомости слов (⊗ до 09-27 — вид на хост каждый миг и слой на хосте)."""
 
     __slots__ = ("_gran", "_mean", "_n", "words", "_sure")
 
@@ -353,36 +366,53 @@ class Familiar:
         self.words: dict = {}                      # слово → биты: вес зернистой клетки ещё цел (True) или ослаблен его видами
         self._sure = Lived(float(_STEP_MIN * 4), _STEP_MIN, 2.0 * 1.4826, robust=True, lower=True)   # знакомость подтверждённого
 
-    def _active(self, view, learn: bool) -> np.ndarray:
-        v = _unit(view).astype(np.float64)
-        if self._mean is None or self._mean.size != v.size:
-            self._mean, self._n, self._gran = np.zeros(v.size), 0, None
+    def _active(self, view, learn: bool):
+        """Зернистые клетки, сработавшие на вид (номера на устройстве): вид против среднего виденного, k сильнейших."""
+        import torch
+        v = _device_unit(view)
+        if self._mean is None or self._mean.shape[0] != v.shape[0]:
+            self._mean, self._n, self._gran = torch.zeros_like(v), 0, None
         x = v - self._mean
         if learn:
             self._n += 1
             self._mean += (v - self._mean) / self._n
-        code = np.concatenate([np.maximum(x, 0.0), np.maximum(-x, 0.0)])
+        code = torch.cat([torch.clamp(x, min=0.0), torch.clamp(-x, min=0.0)])
         if self._gran is None:
-            self._gran = np.random.default_rng(0).integers(0, code.size, size=(_GRANULE, _FAN))
-        return np.argpartition(code[self._gran].sum(axis=1), -_ACTIVE)[-_ACTIVE:]
+            self._gran = torch.as_tensor(np.random.default_rng(0).integers(0, code.shape[0], size=(_GRANULE, _FAN)),
+                                         device=v.device)
+        g = code[self._gran]
+        s = g[:, 0]
+        for k in range(1, _FAN):                     # сумма входов клетки подряд — как её складывает хост
+            s = s + g[:, k]
+        return torch.topk(s, _ACTIVE, sorted=False).indices
 
     def live(self, word: str, view) -> None:
         """Вид прожит под словом `word` (слово учителя или непрерывность названного файла): веса его клеток у слова
         ослабляются. Прежде чем вид войдёт, меряется, насколько он был знаком своему слову, — норма подтверждённого."""
+        import torch
         a = self._active(view, learn=True)
         bits = self.words.get(word)
         if bits is None:
-            bits = self.words[word] = np.ones(_GRANULE, dtype=bool)
+            bits = self.words[word] = torch.ones(_GRANULE, dtype=torch.bool, device=a.device)
         else:
-            self._sure.add(float(1.0 - bits[a].mean()), float(self._n))
+            self._sure.add(float(1.0 - bits[a].double().mean()), float(self._n))
         bits[a] = False
+
+    def known(self, view) -> dict:
+        """Знакомость вида каждому слову ∈ [0, 1] — доля сработавших клеток, чьи веса у слова ослаблены; одна передача на хост."""
+        if not self.words:
+            return {}
+        import torch
+        a = self._active(view, learn=False)
+        names = list(self.words)
+        f = (1.0 - torch.stack([self.words[w][a] for w in names]).double().mean(dim=1)).cpu().numpy()
+        return {w: float(x) for w, x in zip(names, f)}
 
     def read(self, view) -> "tuple[str | None, float]":
         """(слово или None, знакомость вида этому слову ∈ [0, 1])."""
-        if not self.words:
+        fam = self.known(view)
+        if not fam:
             return None, 0.0
-        a = self._active(view, learn=False)
-        fam = {w: float(1.0 - b[a].mean()) for w, b in self.words.items()}
         best = max(fam, key=fam.get)
         f = fam[best]
         rest = np.array([x for w, x in fam.items() if w != best])
@@ -396,16 +426,19 @@ class Familiar:
         return best, f
 
     def to_dict(self) -> dict:
-        return {"mean": None if self._mean is None else [float(a) for a in self._mean], "n": int(self._n),
-                "words": {w: np.packbits(b).tobytes().hex() for w, b in self.words.items()},
+        return {"mean": None if self._mean is None else [float(a) for a in self._mean.cpu().numpy()], "n": int(self._n),
+                "words": {w: np.packbits(b.cpu().numpy()).tobytes().hex() for w, b in self.words.items()},
                 "sure": self._sure.to_list()}
 
     @classmethod
     def from_dict(cls, d: dict) -> "Familiar":
+        from adapters.eye import _torch
+        torch, dev = _torch()
         f = cls()
-        f._mean = None if d["mean"] is None else np.asarray(d["mean"], dtype=np.float64)
+        f._mean = None if d["mean"] is None else torch.as_tensor(np.asarray(d["mean"], dtype=np.float64), device=dev)
         f._n = int(d["n"])
-        f.words = {w: np.unpackbits(np.frombuffer(bytes.fromhex(h), dtype=np.uint8))[:_GRANULE].astype(bool)
+        f.words = {w: torch.as_tensor(np.unpackbits(np.frombuffer(bytes.fromhex(h), dtype=np.uint8))[:_GRANULE].astype(bool),
+                                      device=dev)
                    for w, h in d["words"].items()}
         f._sure.restore(d["sure"])
         return f
