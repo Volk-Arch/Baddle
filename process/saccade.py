@@ -79,12 +79,11 @@ def settle_landing(prio: np.ndarray, start, ecc, alpha, edge, kernel: "float | N
     return float(p[0]), float(p[1]), float(sig0 if sig0 is not None else 0.0)
 
 
-def land_step(eye, frames_obj, arr, gaze_dir, kernel: float) -> tuple:
-    """Один корректирующий взгляд посадки — общий скану застывшего кадра (`_land`) и потоку (`Stream._select_gaze`):
-    взгляд с места, где глаз стоит, читает только форму (цвет посадке не нужен), оседает к центру тяжести своего
-    ландшафта в масштабе запуска `kernel` и там же мерит протяжённость найденного. → (поправка x, поправка y,
-    протяжённость), рад."""
-    s_land = eye.look(frames_obj, gaze=gaze_dir, colour=False)
+def land_step(arr, seen, kernel: float) -> tuple:
+    """Поправка посадки из взгляда, которым глаз сел (`seen` — фиксация прошлого мига, её крупные клетки; `arr` — кадр): оседание
+    к центру тяжести её ландшафта в масштабе запуска `kernel` и протяжённость найденного там же. → (поправка x, поправка y,
+    протяжённость), рад — от точки, куда смотрел тот взгляд."""
+    s_land = seen
     p_land = saccade_field(arr, sight=s_land)
     ox, oy, _ = settle_landing(p_land, (0.0, 0.0), s_land.ecc, s_land.alpha, s_land.edge, kernel=kernel)
     ext = found_extent(p_land, (0.0, 0.0), s_land.ecc, s_land.alpha, s_land.edge, kernel)

@@ -94,9 +94,10 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._cochlear_adapter = self.ear._hearing._adapter    # одна улитка: ухо и голос
         # взгляд потока — процесс (`saccade.gaze_process`): накопленное побуждение · сколько секунд мира держится фиксация ·
         #   направление · масштаб запуска посадки · последняя поправка посадки · яма под взглядом · протяжённость найденного ·
-        #   вид вещи под взглядом (им слово, сказанное вслед взгляду, называет её — `ThingFloor.name_attended`)
+        #   вид вещи под взглядом (им слово, сказанное вслед взгляду, называет её — `ThingFloor.name_attended`) · фиксация
+        #   прошлого мига (ею глаз поправляет посадку — `Stream._select_gaze`)
         self._gaze_hold: dict = {"build": None, "held_s": 0.0, "dir": None, "land": None, "last": None,
-                                 "well": None, "extent": 0.0, "view": None}
+                                 "well": None, "extent": 0.0, "view": None, "seen": None}
         # органы зрения и тела
         self._birth_organs()
         from process.sound_memory import SoundMemory
