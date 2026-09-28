@@ -274,8 +274,6 @@ class LLMGateway:
             "спрашивают про то, чего среди всплывшего нет, так и скажи: об этом у меня ничего нет — и не складывай "
             "ответ из чужих кусков, они про другое."
         )
-        # ⊗ повтор меры ПОСЛЕ материала отвергнут прогоном царя: ответы рассыпались на обрывки
-        #   («я — такой, какую воду тянется»), а пустой ход всё равно склеил чужое
         system = f"{directive}{instruction}{blocks}".strip()
         if runtime is not None:
             runtime._last_llm_system_prompt = system[:4096]    # window for the probes and the tsar run

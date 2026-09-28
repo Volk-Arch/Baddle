@@ -124,8 +124,7 @@ class FreeRun(_RunBase):
       field (`Runtime.live`) — one clock for thought, body and eye;
     - the parvo worker (`_parvo_loop`) runs the whole perception on one paired frame — the look, the world's step, the
       fixation and the moment's RECOGNITION in line (the place, what it is, the core, the episode: ~0.4 ms a moment,
-      measured 09-27 on the ring record; ⊗ a recognition thread taking the freshest moment, until 09-27 — moments it
-      did not catch were skipped, and the fast path read the core by a snapshot) — takes the next fresh pair as soon as it
+      measured 09-27 on the ring record) — takes the next fresh pair as soon as it
       is done, and publishes the held state the wheel steers by.
     stop() ends the loops and the ring's stop flag stops the host, which also dies on a stale heartbeat. With
     `world_kw["waits"]` the judge's world renders the next tick only after the eye took the last frame."""

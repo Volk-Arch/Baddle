@@ -168,7 +168,7 @@ class PlaceFloor:
         if cur is None and prev is not None and reads and pf.read([f], among=[int(prev)])[0] is not None:
             # переход длится, пока раскладка ещё читается кончившимся местом: чтение здесь узнало бы соседа, рытьё родило
             # бы яму на чужом пути. Следующее место начинается там, где вид перестал быть прежним; оттуда и считается
-            # высота глаза. Судит вид, не одометрия (⊗ зазор до пути ≤ шаг ⊕ неуверенность — `planning/rejected.md`).
+            # высота глаза. Судит вид, не одометрия.
             self._place_dug_since = 0.0
             return {"view": None, "known": False, "n_views": pf.n_wells, "stretch": None}
         known = False
