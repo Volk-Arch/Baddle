@@ -10,10 +10,10 @@
 """
 from __future__ import annotations
 
-from core.primitives import Lived
+from core.primitives import BODY_WINDOW_S, Lived
 from process.muscle import MIN_LIVED, Muscle
 
-WINDOW_S = 180.0        # секунд мира истории — три минуты: свойства тела живут минутами, живьём и на записи одинаково
+WINDOW_S = BODY_WINDOW_S   # секунд мира истории — минуты тела (`core.primitives.BODY_WINDOW_S`)
 
 
 class Cerebellum:

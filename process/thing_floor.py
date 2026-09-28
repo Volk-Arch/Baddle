@@ -89,7 +89,7 @@ class ThingFloor:
                 for v in dug["views"]:
                     fam.live(name, v)
         if not name:
-            name, share = fam.read(dug["views"][-1])
+            name, share = fam.read(dug["views"][-1], at=self.rt._clock)   # узнавание — акт органа: знакомость в обычное
         return {"key": key, "name": name, "known": dug["same"] is not None or name is not None,
                 "n_things": t.n_wells, "share": float(share)}
 

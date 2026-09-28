@@ -125,7 +125,7 @@ def main() -> int:
 def report(named: dict, cont: dict, judged: list, fam) -> bool:
     print("=" * 100)
     print(f"названо на нулевом круге: {len(named)} · знакомость: слов {len(fam.words)}, прожито видов {fam._n}, норма "
-          f"подтверждённого {'прожита' if fam._sure.lived else 'не прожита'}")
+          f"обычного {'прожита' if fam._ordinary.lived else 'не прожита'}")
     tot = sum(len(v) for v in cont.values())
     hit = sum(sum(1 for s in v if s == named[w]) for w, v in cont.items())
     r1 = tot > 0 and hit >= 0.9 * tot
