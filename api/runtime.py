@@ -311,11 +311,6 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
             return True
         return bool(getattr(cfg, "api_key", ""))
 
-    def _llm_busy(self) -> bool:
-        """Один рот: пока голос производится, второй не начинается."""
-        t = self._voice_thread
-        return t is not None and t.is_alive()
-
     # ── осевшая мысль → слово ─────────────────────────────────────────────────────────
 
     def _expand_keys(self, key, _depth: int = 0) -> list:
@@ -370,21 +365,26 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._maybe_voice_settled(settled)
 
     def _maybe_voice_settled(self, settled: dict) -> None:
-        """Бой мысли кончился — язык кладёт его путь в слова; сказанное входит в волну как своё («сам додумался»)
-        и продолжает бой уже озвученным: эхо своих слов второго голоса не рождает."""
+        """Бой мысли кончился — его путь выходит словами. Язык кладёт путь в живую фразу, и сказанное входит в волну как
+        своё («сам додумался») и продолжает бой уже озвученным: эхо своих слов второго голоса не рождает. Без языка (рта
+        нет или он не ответил) мысль пишется, как думается, — путь боя словами, как её печатает царь-прогон, — и в поле
+        заново не входит: эти слова в нём уже есть. Зовётся голосом (`_voice_async`), второго голоса тот не начнёт."""
         itog = settled.get("itog") or []
         if len(itog) < 2:
             return
-        if not (self._llm_active() and not self._llm_busy()):
-            return
-        prompt = (f"У тебя прошла мысль, она шла так: {' → '.join(str(x)[:40] for x in itog[:6])}. "
-                  "Скажи эту мысль ОДНОЙ живой фразой от первого лица — что именно связалось или пришло; "
-                  "не объясняй, не перечисляй, без кавычек.")
-        try:
-            text = self.llm_gateway.chat(prompt, self.substrate, runtime=self).strip()
-        except Exception:
-            return
+        path = " → ".join(str(x)[:40] for x in itog[:6])
+        text = ""
+        if self._llm_active():
+            prompt = (f"У тебя прошла мысль, она шла так: {path}. "
+                      "Скажи эту мысль ОДНОЙ живой фразой от первого лица — что именно связалось или пришло; "
+                      "не объясняй, не перечисляй, без кавычек.")
+            try:
+                text = self.llm_gateway.chat(prompt, self.substrate, runtime=self).strip()
+            except Exception:
+                swallowed()
         if not text:
+            mid = self._record_turn("baddle", path, via="settled_thought")
+            self._emit_event("thought", {"text": path, "itog": itog[:6], "node_id": int(mid)})
             return
         mid = self._record_turn("baddle", text[:300], via="settled_thought")
         self._emit_event("thought", {"text": text[:400], "itog": itog[:6], "node_id": int(mid)})
@@ -411,9 +411,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
                 return
             key = cands[0]
             members = self._readable_itog({key: None})
-        if len(members) < 2:
-            return
-        if not (self._llm_active() and not self._llm_busy()):
+        if len(members) < 2 or not self._llm_active():
             return
         prompt = (f"Набор понятий, которые сошлись в одну тему: {', '.join(members[:6])}. "
                   "Назови эту тему ОДНИМ обобщающим словом (существительное). "
