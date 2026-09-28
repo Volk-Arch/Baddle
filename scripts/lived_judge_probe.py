@@ -557,22 +557,22 @@ def live(condition: str, rt=None) -> dict:
                                  rt.place._place_at, bool(tr["motor"]["reverse"])))
             _b = getattr(getattr(rt, "_video_stream", None), "body", None)
             rec["motor_trace"].append((float(getattr(tl, "sim", float("nan"))), tr["motor"]["steer"], tr["motor"]["throttle"],
-                                       tr["motor"]["why"], tr["motor"]["geo"],
+                                       tr["motor"]["why"],
+                                       # поле дуг, как его прочли руки и ноги: свободная дальность и край своей земли по
+                                       #   своей дуге (м), куда открыто (1/м), настойчивость, спрос (1/м), газ, тормоз
+                                       tr["motor"]["field"],
                                        None if _b is None else (float(_b.x), float(_b.y), float(_b.heading), float(_b.v)),
                                        float(law["g_lat"]) if "g_lat" in law else float("nan"), bool(kw.get("crashed")),
-                                       tr["motor"]["avoid"],            # кривизна отворота рук, 1/м
-                                       # цепь «глаз → шея → руки» порознь: где голова, куда смотрит глаз (в голове), что
-                                       #   сулит вид ногам этим кадром, тяга шеи; наклон головы и его тяга; какое звено пробует себя
+                                       # цепь «глаз → шея → руки» порознь: где голова, куда смотрит глаз (в голове), тяга шеи;
+                                       #   наклон головы и его тяга; какое звено пробует себя
                                        (float(law["neck"]) if "neck" in law else float("nan"), rt._gaze_hold["dir"],
-                                        rt.vision.world["load_far"] if rt.vision.world is not None else None,
                                         tr["motor"]["neck"],
                                         float(law["tilt"]) if "tilt" in law else float("nan"), tr["motor"]["tilt"],
                                         tr["motor"]["trial"],
                                         float(law["nod"]) if "nod" in law else float("nan"), tr["motor"]["nod"],
                                         # продольный бросок тика и прожитые усиления рук и ног — когда звено себя узнало
                                         float(law["g_lon"]) if "g_lon" in law else float("nan"),
-                                        rt._cerebellum.hands.gain(), rt._cerebellum.feet.gain()),
-                                       tr["motor"]["eye"]))                # сырое чтение глаза: дальность, тяги рук, линии
+                                        rt._cerebellum.hands.gain(), rt._cerebellum.feet.gain())))
         vs = getattr(rt, "_video_stream", None)
         rec["pace"].append(float(getattr(getattr(vs, "body", None), "pace", 0.0) or 0.0))
         rec["world_pace"].append(world_pace_at(float(getattr(tl, "sim", float("nan")))))
@@ -728,8 +728,8 @@ def standing(rec: dict) -> dict:
 
 
 def hands_acts(rec: dict, world_s: float) -> dict:
-    """РУКИ — ПРЯМО ⊕ АКТЫ (09-24): руление — ступеньки колеса, которые держатся (Markkula и др. 2018): доля тиков, где колесо
-    держится (не движется), и сколько раз оно тронулось к новой ступеньке (актов) — в минуту мира."""
+    """РУКИ — как колесо живёт: доля тиков, где оно держится (не движется), и сколько раз оно трогается с места — в минуту
+    мира (у водителя руление — ступеньки, которые держатся: Markkula и др. 2018)."""
     st = [float(m[1]) for m in rec["motor_trace"]]
     moving = [abs(b - a) > 1e-6 for a, b in zip(st, st[1:])]
     starts = sum(1 for a, b in zip(moving, moving[1:]) if b and not a)
@@ -1128,7 +1128,7 @@ def main():
         sd = r["standing"]
         print(f"   СТОЯ: ход тела p90 {sd['p90']:.2f} м/с на {sd['n']} шагах мира стоя" if sd["n"] else "   СТОЯ: шагов стоя нет")
         ha = r["hands"]
-        print(f"   РУКИ: колесо держится {ha['held'] * 100:.0f}% тиков · актов {ha['acts_per_min']:.1f} в минуту")
+        print(f"   РУКИ: колесо держится {ha['held'] * 100:.0f}% тиков · трогается {ha['acts_per_min']:.1f} раз в минуту")
         if r["condition"] == "substrate" and r["story"]:
             print("   рассказ прогона, окнами по 10 с мира:")
             for w in r["story"]:

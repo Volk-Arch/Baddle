@@ -3,7 +3,10 @@
 в системе тела — теменная кора (peripersonal space: VIP, F4 — Graziano & Gross; кошка помнит препятствие, через которое
 перешагнула передними лапами, и проносит над ним задние, не видя его, — McVea & Pearson 2009; Drew & Marigold 2015). Игорь
 09-28: «делай теменную кору». Кормится ОРГАНОМ, а не кадром: дальностью, которую держит стоячее поле (`InnerEye.R` — пара едет
-с содержимым), и мелкими клетками мига на ближней земле (линии дороги). Руки и ноги читают только её (`read`).
+с содержимым), и мелкими клетками мига на земле (линии дороги). Руки, ноги и взгляд читают её ОДНИМ чтением — ПОЛЕМ ДУГ (`field`):
+где открыто и как быстро схлопывается (Игорь 09-28: «всё должно читаться со стоячего поля или теменной — это всё чтения поля,
+скоростные рефлекторные»; поле безопасной езды — Gibson & Crooks 1938; одна карта тектума ведёт глаза, ориентирование и
+избегание — Saitoh, Ménard & Grillner 2007; курс тянет открытое и отталкивает близкое — Fajen & Warren 2003).
 
 Тело прошло и повернуло — неподвижный мир уехал назад и повернулся: пространство переносится своим ходом (`carry`: путь ⊕
 поворот каналов), а увиденное ложится в свои клетки — линии дороги с тонкого пути (форма, `lines`), стоящее и дорога с дальности
@@ -36,9 +39,34 @@ import numpy as np
 
 from core.suppression_posterior import HALF_SATURATED
 
-#: БЛИЖНИЙ ПОЯС, где тело читает линии дороги (`Parietal.read`): вперёд, высот глаза, — ближняя точка водителя (Land & Horwood
-#:   1995: ближняя дорога держит положение); его середина — та даль, на которой центровка просит курс (`Wheel._senses`)
-NEAR_BAND = (2.0, 5.0)
+#: БЛИЖНЯЯ ТОЧКА — откуда глаз видит землю перед телом (вперёд, высот глаза; ближняя точка водителя — Land & Horwood 1995): с
+#:   неё поле дуг начинает путь (ближе — капот и то, чего глаз под телом не видит)
+NEAR_POINT = 2.0
+#: ПОЛЕ ДУГ — популяция путей, которые тело может пройти: кривизна дуги, 1/высота глаза (±0.12 — радиус 8 высот; угол кольца
+#:   ~0.06; поворот на перекрёстке — намерение памяти, не рефлекс, `planning/rejected.md`); клетка карты — её нейрон. Густо у
+#:   прямой, реже к краю (квадрат равномерной сетки — как популяция хода тела у стоячего поля): ровный шаг 0.005 уводил соседнюю
+#:   с прямой дугу на 4 м вбок за 50 м — объезд дальнего стоящего и держание полосы вдали не различались (стенд 09-28); вес
+#:   нейрона — ширина его клетки (`ARC_W`), иначе густота у прямой тянула бы популяцию счётом, а не мерой
+_Q = np.linspace(-1.0, 1.0, 49)
+ARCS = 0.12 * np.sign(_Q) * _Q * _Q
+ARC_W = np.gradient(ARCS)
+#: ТЕЛО на дуге — ±½ высоты глаза вбок (линия под ним — край своей земли); что стоит в ±1 высоте от его пути — у него на пути
+#:   (полоса тела); поперёк коридора — девять точек
+BODY_HALF, LANE_HALF, ACROSS = 0.5, 1.0, np.linspace(-1.0, 1.0, 9)
+
+
+def reach_of(pace: float, loom_limit) -> float:
+    """ОХВАТ ПОЛЯ ДУГ, м: докуда тело дойдёт своим ходом `pace` (м/с) за прожитое время до касания (`Cerebellum.loom_limit`,
+    1/с); не прожито или тело стоит — всё пространство (`inf`)."""
+    return float(pace) / float(loom_limit) if loom_limit and pace > 0.0 else float("inf")
+
+
+def ask_of(toward: float, insist: float, norm) -> "float | None":
+    """СПРОС ПОЛЯ — куда открыто (`toward`), в мере прожитой настойчивости (`norm` — `Cerebellum.insist_limit`): поле,
+    настаивающее как обычно настаивает, когда настаивает (изгиб, стоящее на пути), просит всю дугу, ровное — почти ничего
+    (мерено 09-28 на записи кольца: без меры на прямых p50 0.013 1/м, в мере — 0.006, в изгибах величина 0.84…1.1 поворота
+    учителя). Мера не прожита — спроса нет (None)."""
+    return float(toward) * min(1.0, float(insist) / float(norm)) if norm else None
 
 
 class _Layer:
@@ -95,8 +123,9 @@ class Parietal:
     """Ближнее пространство тела: слои линий, стоящего и того, сколько сетчатки туда смотрело; перёд тела; чтения органа в
     него — дальность стоячего поля и мелкие клетки мига."""
 
-    #: сетка слоя: (вперёд от, до, шаг), (вбок до, шаг) — высот глаза; линиям — ближний пояс с запасом, стоящему — даль пары
-    LINES = ((0.0, 6.0, 0.1), (3.5, 0.1))
+    #: сетка слоя: (вперёд от, до, шаг), (вбок до, шаг) — высот глаза; линиям — до дальней точки (дальняя земля 10…16 высот несёт
+    #:   изгиб: центр линий против поворота тела через секунду r −0.60 на записи кольца, ближняя 2…5 — −0.36), стоящему — даль пары
+    LINES = ((0.0, 16.0, 0.1), (3.5, 0.1))
     STANDS = ((0.0, 40.0, 0.25), (8.0, 0.25))
 
     def __init__(self):
@@ -105,6 +134,7 @@ class Parietal:
         self.seen = _Layer(*Parietal.STANDS)                      # сколько клеток сетчатки смотрело сюда за взгляд
         self.front = 0.0                                          # где перёд тела, высот глаза вперёд от глаза: ближе — само тело
         self._rec = None                                          # запись линий ближней земли — на форму взгляда
+        self._arcs = None                                         # клетки слоёв под коридорами дуг поля — геометрия карты, раз
 
     def carry(self, path: float, turn: float, step: float, moment: float, pace: "float | None", front: float) -> None:
         """Шаг тела: прошло `path` высот глаза и повернуло на `turn` рад (вправо — плюс) за `step` секунд; взгляды стекают — у
@@ -136,63 +166,122 @@ class Parietal:
         self.stands.see(x[world], y[world], np.asarray(stands, dtype=float)[world], total=False)
         self.seen.see(x[world], y[world], np.ones(int(world.sum())), total=True)
 
-    def read(self, bend: float = 0.0) -> tuple:
-        """Чувства тела из пространства → (линии слева, линии справа — энергия вдоль хода в ближнем поясе, 2…5 высот глаза вперёд
-        и 0.2…3 вбок, с весом близости в квадрате, 1/высота²; свободная дальность до стоящего в полосе, высот глаза — `inf`
-        чисто, `nan` пара ещё не видела; тяга левой и правой руки — углом обхода, рад: стоящее справа в полосе тянет левую руку,
-        стоящее слева — правую, `atan2(1 − |y|, x)`: на сколько повернуть курс, чтобы ось тела прошла его на полуширине полосы;
-        поток левого и правого бока — сильнейший угловой поток стоящего вне полосы на единицу хода, `|y|/(x² + y²)`, 1/высота:
-        так течёт по сетчатке стоящее сбоку у идущего тела, Srinivasan 1991; близость того, что видит пара, — средняя обратная
-        дальность пространства, взвешенная тем, сколько сетчатки туда смотрело (`seen`), 1/высота: ход на неё — поток сцены, каким
-        его видит сетчатка, — `nan`, пока пара не видела ничего). Полоса — ±1 высота глаза вбок от дуги намерения `bend`
-        (1/высота глаза, копия намерения рук): `y − bend·x²/2`. Стоит там, где это видели не реже половины взглядов и хотя бы
-        на пол-взгляда за последний миг. ⊗ Больше одного взгляда (09-25): дальнее стоящее грубая пара видит не каждый кадр — на
-        записи со сносом свободная дальность известна 43% тиков вместо 53%, а одиночный ложный взгляд у бампера ход тела и так
-        уносит внутрь тела за кадр."""
-        la = self.lines
-        band = ((la.n > 0.0) & (la.x >= NEAR_BAND[0]) & (la.x <= NEAR_BAND[1]) & (np.abs(la.y) >= 0.2)
-                & (np.abs(la.y) <= 3.0))
-        w = la.mean() / (la.y * la.y)
-        line_l, line_r = float(w[band & (la.y < 0.0)].sum()), float(w[band & (la.y > 0.0)].sum())
-        st = self.stands
-        if not (st.n > 0.0).any():
-            return line_l, line_r, float("nan"), 0.0, 0.0, 0.0, 0.0, float("nan")
-        x = np.broadcast_to(st.x, st.n.shape)
-        y = st.y - 0.5 * float(bend) * st.x * st.x                               # вбок от дуги намерения
-        pts = self.seen.sum
-        near = float((pts / np.hypot(x, st.y)).sum() / pts.sum()) if pts.sum() > 0.0 else float("nan")
-        stands = (st.sum >= HALF_SATURATED) & (st.mean() >= HALF_SATURATED)
-        lane, side = stands & (np.abs(y) <= 1.0), stands & (np.abs(y) > 1.0)
-        flow = np.where(side, np.abs(y) / (x * x + y * y), 0.0)
-        flanks = (float(flow[y < 0.0].max(initial=0.0)), float(flow[y > 0.0].max(initial=0.0)))
-        if not lane.any():
-            return (line_l, line_r, float("inf"), 0.0, 0.0) + flanks + (near,)
-        pull = np.where(lane, np.arctan2(1.0 - np.abs(y), x), 0.0)
-        free = float(np.hypot(x, st.y)[lane].min())
-        return ((line_l, line_r, free, float(pull[y >= 0.0].max(initial=0.0)), float(pull[y < 0.0].max(initial=0.0)))
-                + flanks + (near,))
+    def _arcs_geo(self) -> SimpleNamespace:
+        """Клетки слоёв под коридорами дуг поля (`ARCS`) — геометрия карты, раз на пространство: путь вдоль дуги шагом клетки
+        стоящего до конца его сетки; поперёк — полоса тела (±`LANE_HALF`) на сетке стоящего и само тело (±`BODY_HALF`) на
+        сетке линий."""
+        g = self._arcs
+        if g is not None:
+            return g
+        st, la = self.stands, self.lines
+        step = float(st.dx)
+        s = np.arange(step, float(st.x0 + st.nx * st.dx) + 1e-9, step)
+        k = ARCS[:, None]
+        ks = k * s[None, :]
+        flat = np.abs(k) < 1e-9
+        x = np.where(flat, s[None, :], np.sin(ks) / np.where(flat, 1.0, k))
+        y = np.where(flat, 0.5 * k * s[None, :] ** 2, (1.0 - np.cos(ks)) / np.where(flat, 1.0, k))
+        nx, ny = -np.sin(ks)[..., None], np.cos(ks)[..., None]
 
-    def live(self, sight, held, body, took, step_s: float, lane: float, head, law, own, moment: float, bend: float) -> dict:
+        def cells(layer, half):
+            px, py = x[..., None] + half * ACROSS * nx, y[..., None] + half * ACROSS * ny
+            v = np.floor((px - layer.x0) / layer.dx).astype(np.int64)
+            u = np.floor((py - layer.y0) / layer.dy).astype(np.int64)
+            ok = (v >= 0) & (v < layer.nx) & (u >= 0) & (u < layer.ny)
+            return np.where(ok, v, 0), np.where(ok, u, 0), ok
+        g = self._arcs = SimpleNamespace(s=s, step=step, lane=cells(st, LANE_HALF), body=cells(la, BODY_HALF))
+        return g
+
+    def field(self, reach: float, arc: float) -> tuple:
+        """ПОЛЕ ДУГ — ГДЕ ОТКРЫТО И КАК БЫСТРО СХЛОПЫВАЕТСЯ: одно чтение пространства для рук, ног и взгляда. Каждая дуга, которую
+        тело может пройти (`ARCS`), платит за то, что её коридор встречает на пути от ближней точки (`NEAR_POINT`, не ближе
+        переда) до охвата `reach` (высот глаза; время до касания своим ходом): долю ширины полосы тела под стоящим и половину
+        доли ширины самого тела на линии (линия — мягкий край своей земли: дуга за ней открыта вполовину), и всякая встреча
+        стоит тем больше, чем она ближе (1/путь — закон набегания, Lee 1976). Открытость дуги — `1/(1 + цена)`; куда открыто
+        — популяционный вектор дуг, открытых СВЕРХ ОБЫЧНОГО (тот же закон, что у саккады, `saccade.gaze_process`: среднее
+        популяции, не победитель — Lee, Rohrer & Sparks 1988); НАСТОЙЧИВОСТЬ — доля открытости сверх обычного во всей: ровное
+        поле (всё открыто или всё закрыто) не настаивает ни на чём. Стоит там, где это видели не реже половины взглядов и хотя
+        бы на пол-взгляда за последний миг; линия — клетка, где энергия вдоль хода не ниже половины сильнейшей в пространстве
+        (99-й перцентиль видевших клеток: масштаб — у самого поля). Мерено 09-28 на записи кольца (открытая дуга против поворота
+        учителя): знак в изгибах 92%, r +0.52, на прямых p50 0.006 1/м в мере прожитой настойчивости; судья карты мира
+        (`road_arcs_probe`) — PASS обоих кругов против FAIL прежних рук. ⊗ «Невиданное — не свободно» (клетка, куда сетчатка
+        смотрела меньше половины взгляда, закрывает дугу): всё закрыто в 4 м; ⊗ коридор линий в полосу тела (±1): всякая дуга
+        касается линий с первого шага; ⊗ линии на оси тела без его ширины — знак 85%, r +0.32; ⊗ простор по популяции дуг
+        СЫРОЙ ПАРОЙ без края своей земли (09-19…20, `planning/rejected.md`): вне прямой полосы пара слепа, плоский край не
+        виден. `arc` — дуга, которой тело идёт сейчас (поворот каналов на путь), 1/высота: по ней — свободная дальность ногам.
+        → (куда открыто — кривизна, 1/высота глаза; настойчивость 0…1; свободная дальность по своей дуге до стоящего в полосе,
+        высот глаза — `inf` чисто, `nan` пара ещё не видела; край своей земли по своей дуге — через сколько высот глаза тело на
+        ней ляжет на линию, `inf` — не ляжет в пространстве, `nan` — линий не видели; близость того, что видит пара — средняя обратная дальность,
+        взвешенная тем, сколько сетчатки туда смотрело, 1/высота: ход на неё — поток сцены; `nan`, пока пара не видела ничего)."""
+        g = self._arcs_geo()
+        st, la = self.stands, self.lines
+        stand = (st.sum >= HALF_SATURATED) & (st.mean() >= HALF_SATURATED)
+        lm = la.mean()
+        looked = la.n >= HALF_SATURATED                              # хотя бы пол-взгляда (перенос размазывает клетки)
+        ref = float(np.percentile(lm[looked], 99)) if looked.any() else 0.0
+        line = looked & (lm >= HALF_SATURATED * ref) if ref > 0.0 else np.zeros(looked.shape, dtype=bool)
+        (sv, su, sok), (lv, lu, lok) = g.lane, g.body
+        s = g.s
+        walk = (s >= max(self.front, NEAR_POINT)) & (s <= float(reach))
+        # СКОЛЬКО ДУГИ ОТКРЫТО: её полосу проходит то, что не стоит, — каждое стоящее отнимает свою долю ширины от всего, что
+        #   дальше (стена поперёк — ноль, одиночная клетка — девятую часть, машина в трети полосы на свою длину — почти всё); за
+        #   линией, которой тело коснулось, земля уже не своя — остаток открыт вполовину
+        passing = np.cumprod(1.0 - (stand[sv, su] & sok).mean(axis=2) * walk[None, :], axis=1)
+        beyond = np.maximum.accumulate((line[lv, lu] & lok).any(axis=2) & walk[None, :], axis=1)
+        opened = (passing * np.where(beyond, HALF_SATURATED, 1.0) * walk[None, :]).sum(axis=1) * g.step
+        over = np.clip(opened - float((opened * ARC_W).sum() / ARC_W.sum()), 0.0, None) * ARC_W
+        tot = float(over.sum())
+        toward = float((over * ARCS).sum() / tot) if tot > 0.0 else 0.0
+        insist = tot / float((opened * ARC_W).sum())
+        # НОГАМ — по дуге, которой тело идёт сейчас: как скоро её полоса встретит стоящее (свободная дальность) и как скоро
+        #   тело на ней покинет свою землю (линия под ним — время до пересечения линии, Godthelp 1984)
+        ks = float(arc) * s
+        flat = abs(float(arc)) < 1e-9
+        x = s if flat else np.sin(ks) / float(arc)
+        y = 0.5 * float(arc) * s * s if flat else (1.0 - np.cos(ks)) / float(arc)
+
+        def first(layer, mask, half, start):
+            px = x[:, None] - half * ACROSS[None, :] * np.sin(ks)[:, None]
+            py = y[:, None] + half * ACROSS[None, :] * np.cos(ks)[:, None]
+            v = np.floor((px - layer.x0) / layer.dx).astype(np.int64)
+            u = np.floor((py - layer.y0) / layer.dy).astype(np.int64)
+            ok = (v >= 0) & (v < layer.nx) & (u >= 0) & (u < layer.ny)
+            hit = (mask[np.where(ok, v, 0), np.where(ok, u, 0)] & ok).any(axis=1) & (s >= start)
+            return float(s[hit.argmax()]) if hit.any() else float("inf")
+        free = first(st, stand, LANE_HALF, 0.0) if (st.n > 0.0).any() else float("nan")
+        edge = first(la, line, BODY_HALF, NEAR_POINT) if looked.any() else float("nan")
+        pts = self.seen.sum
+        near = (float((pts / np.hypot(np.broadcast_to(st.x, pts.shape), st.y)).sum() / pts.sum()) if pts.sum() > 0.0
+                else float("nan"))
+        return toward, insist, free, edge, near
+
+    def live(self, sight, held, body, took, step_s: float, lane: float, head, law, own, moment: float, reach: float) -> dict:
         """ШАГ ПРОСТРАНСТВА: тело сделало свой шаг (путь ⊕ поворот каналов `took`) — пространство едет его ходом; что держит поле
         этим взглядом (`held` — дальность по лучу на клетках взгляда, разносов, `InnerEye.R`) и что мелкие клетки мига видят на
-        ближней земле — в него; наружу — чувства тела (линии, свободная дальность, тяги рук, бока, поток сцены). Взгляды клетки
-        стекают по времени (`carry`): у линий — за МИГ (`moment`, 0.2 с), у стоящего — за время, за которое тело своим прожитым
-        ходом `own` (м/с) дошло бы до него. `lane` — высота глаза, разносов; `head` — (шея, наклон, кивок), рад; `law` — закон
-        источника (перёд тела `nose`, м); `bend` — дуга намерения рук, 1/м."""
+        земле — в него; наружу — ПОЛЕ ДУГ (`field`: куда открыто, 1/м, и насколько поле на этом настаивает; свободная дальность
+        и край своей земли по своей дуге, м; поток сцены). Взгляды клетки стекают по времени (`carry`): у линий — за МИГ (`moment`, 0.2 с), у
+        стоящего — за время, за которое тело своим прожитым ходом `own` (м/с) дошло бы до него. `lane` — высота глаза, разносов;
+        `head` — (шея, наклон, кивок), рад; `law` — закон источника (перёд тела `nose`, м); `reach` — охват поля, м: докуда тело
+        дойдёт за своё прожитое время до касания (`inf` — не прожито). ⊗ Полоса, гнутая намерением рук, и чтения порознь —
+        линии слева и справа (уставка центровки), тяги рук углом обхода, бока (до 09-28): между полем и звеньями стояли органы-
+        алгоритмы (посул, уставка, акт); поле дуг несёт и изгиб, и полосу, и объезд одним чтением."""
         eye_h = float(lane) * float(body.baseline)                  # высота глаза, м
         # перёд тела — геометрия тела из закона источника (как высота глаза); не объявлен — тела впереди глаза нет
         front = float(law["nose"]) / eye_h if "nose" in law else 0.0
-        self.carry(float(body.moved) / eye_h, float(took[0]), step_s, moment, float(own) / eye_h if own else None, front)
+        moved = float(body.moved) / eye_h
+        self.carry(moved, float(took[0]), step_s, moment, float(own) / eye_h if own else None, front)
         seen = Parietal.stands_of(held, sight.gaze, sight.sigma, lane, *head)
         if seen is not None:
             self.see_stands(*seen)
         lines = self.lines_of(sight.fine, lane, *head)
         if lines is not None:
             self.lines.see(lines[0], lines[1], lines[2], total=True)
-        # полоса тела гнётся по дуге, которой руки намерены идти (копия намерения рук, 1/м → 1/высота глаза)
-        line_l, line_r, free, pull_l, pull_r, flank_l, flank_r, near = self.read(float(bend) * eye_h)
-        out = {"lines": (line_l, line_r), "free": free * eye_h if free == free else float("nan"),   # высот глаза → м
-               "pull": (pull_l, pull_r), "flanks": (flank_l / eye_h, flank_r / eye_h)}           # 1/высота глаза → 1/м
+        # дуга, которой тело идёт сейчас, — поворот каналов на путь шага (стоящее — прямо)
+        arc = float(took[0]) / moved if moved > 0.0 else 0.0
+        toward, insist, free, edge, near = self.field(float(reach) / eye_h, arc)
+        out = {"open": toward / eye_h, "insist": insist,                                   # 1/высота глаза → 1/м
+               "free": free * eye_h if free == free else float("nan"),                    # высот глаза → м
+               "edge": edge * eye_h if edge == edge else float("nan")}
         if body.v == body.v and near == near:
             # ПОТОК СЦЕНЫ — того же рода, что набегание (ход / дальность), но по всему, что видит пара, не по полосе: в узком
             #   месте он велик при том же ходе — второе чувство ног (`Wheel._feet`); близость — пространства, взвешенная сетчаткой.

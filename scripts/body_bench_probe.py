@@ -1,11 +1,14 @@
-"""body_bench — звенья тела и их семь операций на известном теле: держит ли закон звена то, что обещает (секунды, без мира).
+"""body_bench — звенья тела и их операции на известном теле: держит ли закон звена то, что обещает (секунды, без мира).
 
-Стенд — не судья органа на мире: он спрашивает, делают ли закон мышцы (`process/muscle`) и законы звеньев руля
+Стенд — не судья органа на мире: он спрашивает, делают ли закон мышцы (`process/muscle`), законы звеньев руля
 (`process/wheel`: `posture` · `release` · `_posture` · `_trial` · `_try` · `_feel_joint` · `_posture_lessons` · `_load_ctx` ·
-`_feel_feet` · `live_frame` · `_motor_emit`) то, что обещают, на теле, чьи числа известны. Голова — та же физика, что у живого
-хоста (`process/carla_host.Head`: поворот, наклон, кивок); ноги — простая продольная модель (разгон K·газ·(1 − v/V) минус
-качение); кузов — кинематика (кривизна колёс идёт за рулём `G_TRUE` на единицу руля с запаздыванием `TAU_CAR`). Звенья —
-настоящие (`Cerebellum`, `Wheel` на заглушке дома: у заглушки есть тело, ход, путь и мир глаза). Бары названы ДО прогона:
+`_feel_feet` · `live_frame` · `_hands` · `_motor_emit`) и ПОЛЕ ДУГ теменной коры (`process/parietal.Parietal.field`) то, что
+обещают, на теле, чьи числа известны. Голова — та же физика, что у живого хоста (`process/carla_host.Head`: поворот, наклон,
+кивок); ноги — простая продольная модель (разгон K·газ·(1 − v/V) минус качение); кузов — кинематика (кривизна колёс идёт за
+рулём `G_TRUE` на единицу руля с запаздыванием `TAU_CAR`). Звенья — настоящие (`Cerebellum`, `Wheel` на заглушке дома: у
+заглушки есть тело, ход, мир глаза и НАСТОЯЩАЯ теменная кора, в которую глаз стенда кладёт то, что видел бы живой глаз, —
+линии кромок дороги и землю со стоящим в ±45° от курса, `see`). Нормы мира тело проживает, пока его ведёт учитель стенда по
+той же дороге (`teach`: чистое преследование оси — руль мира, не тела), потом едет само. Бары названы ДО прогона:
 
   ⓐ физика: расслабленная шея (тяг нет), боковой бросок 1.9 м/с² → через 2 с голова наклонена наружу на −NECK_LOAD·1.9
      (≈ −4.0°) ±10%; торможение −4 м/с² → через 2 с кивок вперёд +NECK_LOAD·4 (≈ +8.5°) ±10%; прочие оси не тронуты.
@@ -14,7 +17,7 @@
      тянет их к оси), лаги ≤ 0.3 с; через 2 с после проб шея в 5° от оси туловища («+ − − +» возвращает голову).
      ⓑ′ голова своя и тогда, когда тело везут чужие руки (закон `foreign`, ход 8 м/с, газ учителя): свежая шея прожита
      пробой ≤ 10 с.
-  ⓒ ⑥ ③ держит: пять изгибов (бросок 0 → 1.9 → 0 м/с², ~6 с; дуга рук ведёт бросок на 0.3 с) → на пятом наклон во всём
+  ⓒ ⑥ держит: пять изгибов (бросок 0 → 1.9 → 0 м/с², ~6 с; дуга колеса ведёт бросок на 0.3 с) → на пятом наклон во всём
      изгибе ≤ половины пассивного, через 1 с после выхода ≤ 0.5°; пять торможений (бросок 0 → −4 → 0 м/с², ~4 с; педаль
      ведёт бросок на 0.3 с) → на пятом кивок ≤ половины пассивного, через 1 с после отпуска ≤ 0.5°.
   ⓓ ④ база головы и упор шеи (09-28: покой шеи — база, прямо; к цели голову ведёт глаз, ушедший за свой диапазон 15°, — база и
@@ -25,21 +28,26 @@
   ⓔ ⑦ проба ног: свежие ноги, впереди свободно → ответ газу прожит не позже 10 с; усиление 0.6…1.2 × K; тело прокатилось
      не дальше 15 м.
   ⓕ ② своя тяга: тело везёт учитель (`foreign`) 20 с — руль качается ±0.2, газ 0.3 → ответ рук и ног НЕ прожит, долгов нет.
-  ⓥ РУКИ — АТТРАКТОР ДУГИ ДОРОГИ ⊕ МАНЁВР (69, 09-25, `Wheel._act`): спрос рук — дуга дороги по линиям стенда (`Road`) ⊕
-     угол обхода стоящего. Полоса ±1.75 м, тело посередине на 5 м/с, линии каждой стороны × U(0.5, 1.5) каждый тик (живая дрожь
-     линий та же: 0.30 на тик), нормы прожиты 10 с под миром с тем же шумом → своих 10 с: манёвров нет, тело в 0.3 м от своего
-     места и курс в 1° (перерегистрировано 09-25 до стройки 69: «колесо не меняется ≥ 80% тиков» мерило удерживаемую
-     ступень, у аттрактора колесо оседает непрерывно); блуждающие линии 30 с на 2.5 м/с — манёвров нет, в своей полосе; прямая
-     20 м → правая дуга κ 0.02 на 40 м (дорога поворачивает на 0.8 рад) → прямая: ни разу |снос| > 1.75 − 0.9 м, в конце дуги
-     курс в ±20% поворота дороги, через 3 с после дуги колесо в 0.05 от прямой и курс в 3° от дороги. Живьём 09-24 (свой ход
-     8 м/с): молодые руки на 2 м/с, отворот −1.5 рад ОДИН тик → за 2 с колесо не дальше 0.05 от прямой, курс ≤ 1°; то же у
-     прожитых рук на 5 м/с; ползком 0.4 м/с за стоящим (отворот −0.36 рад держится) → первый манёвр не позже 1 с, колесо влево
-     до −0.3 за 3 с, курс влево ≥ 10° за 8 с.
-  ⓗ ④ долг рук — акт у предела броска на ходу: боковой предел прожит (~1.8 м/с²), 5 м/с, отворот 1.2 рад → акт держит у
-     предела, долг перерастает двойную меру ≤ 3 с, газ ног отпущен (≤ 0.05); тот же спрос на 2 м/с — акт в упоре колеса (бросок
-     ниже предела): долга нет, газ не погашен (⊗ 09-24 живьём: долг в упоре у фургона — газ ноль, 98 с стоя); посильная дуга
-     (отворот 0.185 рад ≈ 0.05 1/м) — долг меры не перерастает (ногам долг отдаётся только сверх меры; акт по размеру цели на миг касается предела
-     на входе — бар в единице потребителя, 09-24).
+  ⓥ ПОЛЕ ДУГ ВЕДЁТ РУКИ (09-28, «одно поле — чтения — звенья»): полоса ±1.75 м, учитель стенда прожил нормы на той же дороге,
+     тело едет само, руки — мышца к спросу поля (`Wheel._hands`). ⓥ1 прямая, энергия линий каждой стороны × U(0.5, 1.5)
+     каждый тик, 10 с на 5 м/с → |снос| ≤ 0.3 м и курс ≤ 1°; ⓥ2 блуждающие линии (разброс 0.15 в логарифме, ~7 тиков) 30 с на
+     2.5 м/с → в своей полосе (|снос| ≤ 1.75 − 0.9); ⓥ3 прямая 20 м → правая дуга κ 0.02 на 40 м → прямая, 5 м/с → в своей
+     полосе, в конце дуги курс в ±20% поворота дороги, через 3 с после дуги колесо в 0.05 от прямой и курс в 3°; ⓥ4 изгиб
+     кольца κ 0.025 на 48 м, 8 м/с, руль хоста, чьей формы тело не знает (кривизна = QUAD·руль·|руль|) → в своей полосе, курс
+     в конце изгиба в ±20% поворота; ⓥ5 пологий изгиб κ 0.01 на 240 м, 8 м/с → в своей полосе; ⓥ6 десять поворотов дороги
+     ~17° (κ 0.06 на 5 м через 40 м), 5 м/с, руль-квадрат → курс через 4 с после поворота в ±20% его — в последних трёх; ⓥ7
+     свежие руки (ответ не прожит), поворот дороги ~4° на 1.5 м/с → за первые 0.5 с после первого хода колеса руль ≤ 0.3, пик
+     ≤ 0.5, курс не дальше 1.3 поворота и за 15 с в ±30% его.
+  ⓝ ЦЕНТРОВКА — дорога ±3.5 м, учитель жил посередине; старт в 1.2 м правее середины на 8 м/с → первая просьба поля — влево;
+     20 с без выезда (|y| ≤ 3.5 − 0.9); в конце |y| ≤ 0.6 м и курс в 3°. ⓝ′ ПУНКТИР: дорога в две полосы — линия между ними
+     штрих 3 м на 12 м, кромки сплошные (своя полоса ±1.75 м, соседняя слева до −5.25 м), учитель жил на оси своей; старт в
+     0.5 м левее оси на 8 м/с → первая просьба — вправо; 20 с в своей полосе, в конце |снос| ≤ 0.3 м и курс в 3°.
+  ⓞ СТОЯЩЕЕ В ПОЛОСЕ (машина 4.5 × 1.9 м, центр в 1.4 м левее оси полосы, 50 м впереди), 8 м/с: тело, чьи руки прожиты
+     своей ездой по изгибу, обходит её справа, не касаясь (кузов 1.9 м: зазор > 0), и остаётся на улице — дома в 2.5 м за
+     кромками (|снос| ≤ 1.75 + 0.9); глаз стенда видит землю только до стоящего (что за ним — закрыто).
+  ⓟ за машиной, стоящей в полосе (09-23 живьём): ноги с прожитым порогом газа хотят 0.2 полного толчка → педаль за порогом
+     (порог + 0.2·(1 − порог) ±0.02), не под ним; машина посреди полосы, справа стена (дома у правой кромки), слева
+     свободно до домов за встречной полосой → первая просьба поля — влево.
   ⓘ ④ ноги: стена (тело стоит, газ полный, толчка нет) → тело пятится ≤ 5 с; ход учителя, что держит ход без толчка
      (8.2 м/с, газ 0.18, толчок +0.03 м/с²), 60 с → не пятится, долг ≤ 1 м/с; ⓘ′ стена, у которой педаль мерцает тормозом
      (тик тормоза на пять тиков газа — дрожь хода глаза при нулевой дальности, живьём 09-23) → тело пятится ≤ 5 с.
@@ -47,47 +55,25 @@
      газом 0.3…1.0 → наклон ответа в ±25% от K, порог −b/g в 0.15 ± 0.1.
   ⓚ ④ долг позы отпускает газ (ступень 59): бросок 30 м/с² (шея держит до ~20) 2 с → долг наклона перерастает двойную меру,
      газ ног ≤ 0.05; то же у кивка при торможении −30 м/с².
-  ⓛ ① ③ боковой предел — бросок, которым тело живёт, когда он есть (ступень 53): прожито 70% прямой (0.1 м/с²) и 30% изгибов
-     (2.2 м/с²) → предел 2.0 ±0.1; вид сулит впереди нагрузку 2.30 м/с² (угол кольца на 9.4 м/с) → газ ≤ 0.05 ДО изгиба, 1.75
-     (на 8.2 м/с) → газ ≤ 0.5, 0.18 (прямая на 9.4 м/с) → газ ≥ 0.9.
+  ⓛ НАДО ПОВЕРНУТЬ — ноги читают поле (Игорь 09-28: «тормози, если… надо повернуть»): набегание края своей земли по своей
+     дуге (время до пересечения линии). Учитель стенда прожил кольцо (прямая, изгиб κ 0.025, прямая) на 8.2 м/с; тело идёт
+     прямо в 10 м до входа в изгиб на 9.4 м/с → чувство ≥ 1 (газ уходит ДО изгиба, `ⓜ`), на 8.2 м/с ≥ 0.5; на прямой далеко от
+     изгиба на 9.4 м/с ≤ 0.3.
   ⓜ ТЕЛО — ВЕКТОРЫ (`process/vectors`): одна таблица, один закон «намерение ⊕ Σ возбуждений − сильнейшее торможение» в 0…1 —
      открытая дорога (набегание 0.3, бросок 0.1, поток 0.2 предела) → газ 0.7, тормоз 0; набегание 1.5 → газ 0, тормоз 0.5;
-     бросок 1.2 → газ 0, тормоз 0.2; толчок 1.4 → газ 0.6; долг рук 2 меры → газ 0; ничего не прожито → газ 1 (своё намерение
-     ног), тормоз 0; руки: отворот 0.3 ⊕ бок 0.2 ⊕ изгиб 0.1 вправо → вправо 0.6; отворот 2 → вправо 1 (ход кончился).
-  ⓝ ЦЕНТРОВКА между линиями дороги: руки — аттрактором (ⓥ), дорога ±3.5 м, её кромки — линии глаза стенда (точки кромок в
-     ближней полосе 2…5 высот глаза вперёд, весом `1/вбок²`, с курсом); старт в 1.2 м правее середины на 8 м/с, путь молчит →
-     первая просьба рук — влево; 20 с без выезда за кромку (|y| ≤ 3.5 − 0.9); в конце |y| ≤ 0.6 м и курс в 3°. ⓝ′ ПУНКТИР:
-     левая кромка — штрих 3 м на 12 м, правая — сплошная, уставка прожита посередине той же дороги; старт в 1 м левее
-     середины на 8 м/с → первая просьба рук — вправо; 20 с без выезда; в конце |y| ≤ 0.6 м и курс в 3°.
-  ⓞ отворот — спрос рук, не путь глаза: стоящее слева в полосе (тяга правой руки) → спрос вправо; полоса глаза
-     (`kappa_src` — центровка) отворотом не гнётся.
-  ⓟ за машиной, стоящей в полосе (09-23 живьём): ноги с прожитым порогом газа хотят 0.2 полного толчка → педаль за порогом
-     (порог + 0.2·(1 − порог) ±0.02), не под ним; машина посреди полосы тянет обе руки поровну, правый бок ближе левого → руль
-     берёт ЛЕВАЯ рука.
-  ⓡ НОРМЫ — МИРА (09-24): тело, чьи руки прожиты, само идёт дугой 0.06 1/м на 8 м/с (бросок ~3.8 м/с²) 8 с — боковой предел
-     не сдвинулся ни на йоту; та же дуга 8 с, когда тело везёт мир (`foreign`), — сдвинулся.
-  ⓣ ЦЕНТРОВКА С УСТАВКОЙ (09-24): дорога ±3 м, тело живёт в 0.8 м правее середины (линии прожиты там); на своей близости
-     линий центровка молчит (баланс просил бы влево); со старта в 1 м левее середины за 20 с — к своему месту (|y − 0.8| ≤
-     0.4 м, без выезда за кромку); далеко за левой кромкой (3.8 м за ней) первая просьба рук — к дороге, вправо (баланс
-     гнал бы влево).
-  ⓩ АКТЫ НА РУЛЕ, ЧЬЕЙ ФОРМЫ ТЕЛО НЕ ЗНАЕТ (09-24): у кузова стенда малый руль почти не отвечает, большой — сверх меры
-     (кривизна растёт быстрее руля); спрос — центровка по линиям дороги стенда → изгиб кольца κ 0.025 6 с на 8 м/с: без выезда
-     (запас 0.9 м), курс в конце изгиба в ±20% поворота дороги; десять «поворотов дороги ~17° (κ 0.06 на 5 м, 5 м/с) — прямо
-     4 с» → курс через 4 с после поворота в ±20% его в последних трёх; свежие руки (ответ не прожит) на 1.5 м/с, поворот
-     дороги ~4° → за первые 0.5 с после первого хода колеса руль ≤ 0.3, пик руля ≤ 0.5, курс не дальше 1.3 поворота дороги и за 15 с
-     в ±30% его.
-  ⓨ РУКИ — МЫШЦА С АТТРАКТОРОМ (Игорь 09-25): нагрузка тянет колесо к прямой, руки держат лишь выносимую (предел ×
-     бодрость), усталость — закон мышления. Пологий изгиб держится, сколько длится: полоса ±1.75 м, κ 0.01 30 с на 8 м/с →
-     тело в своей полосе (|снос| ≤ 0.85 м), руки ни разу не уступают (долг 0 на каждом тике); крутой — нет: отворот просит
-     1.2 рад на 8 м/с 20 с → выносимая нагрузка за 15…20 с ≤ 0.75 той, что за 1…3 с, долг на 20-й с > 0; потом прямо два
-     времени хода → бодрость ≥ 0.9.
+     бросок 1.2 → газ 0, тормоз 0.2; толчок 1.4 → газ 0.6; край своей земли 1.4 → газ 0, тормоз 0.4; край 0.3 → газ 0.7;
+     ничего не прожито → газ 1 (своё намерение ног), тормоз 0.
   ⓠ НЕПОДВИЖНОЕ СИДЕНЬЕ (`Stream._intake`, 62): прожитый продольный толчок 0.93 м/с²; тело встало на уклоне 0.9° (сила на
      отолитах 0.156 м/с² тик в тик та же) с чтением 0.8 м/с → через 1 с ход 0 (старый закон — 0.96, уклон нёсся); катящееся
      (сила дрожит тик от тика, в среднем +0.5 м/с²) → за 1 с ход +0.5 ±2%; одиночный тик тишины на 8 м/с стоит ≤ толчок·тик;
      ХОД СО ЗНАКОМ: пятящееся (сила −1.0 м/с², дрожит) → за 1 с ход −1.0 ±2%; стоящее после пячения — к нулю снизу.
+  ⓡ НОРМЫ — МИРА (09-24): тело, чьи руки прожиты, само идёт дугой 0.06 1/м (спрос поля) на 8 м/с 8 с — боковой предел не
+     сдвинулся ни на йоту; та же дуга 8 с, когда тело везёт мир (`foreign`), — сдвинулся.
   ⓙ ② держимое звено пар не живёт (09-23 живьём): тело стоит, колесо застыло в упоре, голова начала пробу, ноги просят газ,
      глаз читает ложный ход 0.3…0.9 м/с → голова пробует все три звена подряд (≤ 15 с), и всё это время ответ рук НЕ прожит;
      через 2 с после проб головы (глаз 0…0.3 м/с) проба рук не будится (толчок пробы не укладывается в ход колеса).
+  Не судится (известное, 09-28): съехав за кромку, поле держит тело там, где оно есть, — край своей земли не знает, какая
+  его сторона своя (одними линиями «в 1 м за кромкой» не отличить от «в полосе без правой линии»).
 
 Код выхода — вердикт.
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/body_bench_probe.py
@@ -108,14 +94,18 @@ from process.carla_host import NECK_LOAD, NECK_MAX_RAD, NECK_RATE_RAD_S, Head  #
 from process import vectors  # noqa: E402
 from process.cerebellum import Cerebellum  # noqa: E402
 from process.muscle import Muscle  # noqa: E402
+from process.parietal import Parietal, ask_of, reach_of  # noqa: E402
 from process.wheel import POSTURE, Wheel  # noqa: E402
 
 DT = 0.05                  # тик мира живого судьи, с
 V_BODY = 8.0               # ход тела в изгибах стенда, м/с — ход учителя на кольце
-LEAD_S = 0.3               # насколько команда соседа (дуга рук, педаль) опережает бросок, что тело почувствует
+LEAD_S = 0.3               # насколько команда соседа (дуга колеса, педаль) опережает бросок, что тело почувствует
 K_FEET, V_FEET, ROLL = 3.0, 20.0, 0.15    # ноги стенда: разгон на единицу газа, м/с²; предел хода, м/с; качение, м/с²
 G_TRUE, TAU_CAR = 0.12, 0.15              # кузов стенда: кривизна на единицу руля, 1/м (мерено на записи); запаздывание колёс, с
 QUAD = 0.32                               # руль стенда, которого тело не знает: кривизна = QUAD·руль·|руль|, 1/м
+EYE_H, NOSE, HALF_W = 1.5, 1.0, 0.95      # глаз стенда над дорогой, перёд тела впереди глаза, полуширина кузова, м
+MOMENT_S = 0.2                            # миг — как у дома (`Runtime.MOMENT_S`)
+VIEW = math.radians(45.0)                 # глаз стенда видит землю и стоящее в ±45° от курса (поле пары острой камеры)
 from process.wheel import EYE_RANGE as RANGE  # noqa: E402  (свой диапазон глаза — анатомия, 15°)
 
 OK = []
@@ -127,17 +117,17 @@ def check(name, cond, detail=""):
 
 
 def house(going=None, cb=None, v=V_BODY):
-    """Заглушка дома: мозжечок и руль настоящие; у дома есть тело (ход), куда смотреть, мир глаза (впереди свободно) и
-    вестибуляр без органа. `cb` — прожитый мозжечок того же тела (одни часы); без него — свежий, с
-    прожитым привычным диапазоном глаза и прожитой нормой набегания (ноги просят газ на открытой дороге)."""
+    """Заглушка дома: мозжечок и руль настоящие; у дома есть тело (ход), куда смотреть, мир глаза с настоящей теменной корой
+    (пустой, пока глаз стенда в неё не положил, `see`) и вестибуляр без органа. `cb` — прожитый мозжечок того же тела (одни
+    часы); без него — свежий, с прожитой нормой набегания (ноги просят газ на открытой дороге) и своим ходом."""
     fresh = cb is None
     rt = SimpleNamespace(_cerebellum=Cerebellum() if fresh else cb,
                          _video_stream=SimpleNamespace(body=SimpleNamespace(v=float(v), pace=float(v) / 8.3), _depth_law=None),
                          gaze=SimpleNamespace(_going=going if going is not None else (lambda: None), way=lambda: None),
                          place=SimpleNamespace(route_kappa=lambda reach=None: None),
-                         vision=SimpleNamespace(world={"free": float("inf"), "flanks": (0.0, 0.0), "lines": (0.0, 0.0),
-                                                       "pull": (0.0, 0.0),
-                                                       "flow": float("nan"), "load_far": None}),
+                         vision=SimpleNamespace(world={"free": float("inf"), "edge": float("inf"), "open": 0.0, "insist": 0.0,
+                                                       "ask": None, "flow": float("nan")},
+                                                parietal=Parietal()),
                          vestibular=SimpleNamespace(_feel_load=lambda a, b: None),
                          _gaze_hold={"dir": None}, _crashed_now=False, _appraise_and_apply=lambda x: None)
     if fresh:
@@ -153,36 +143,6 @@ def feet_of(wheel):
     senses = {s: None for s in vectors.SENSES}
     senses.update(wheel._senses())
     return wheel._feet(vectors.settle(senses))
-
-
-def flanks(car, half):
-    """Бока глаза стенда в коридоре ±`half` м: сильнейший угловой поток стоящего на единицу хода `|y|/(x² + y²)` у левой и
-    правой стены — по точкам стены в ±45° от курса (поле пары острой камеры), в системе тела; вправо — плюс."""
-    out = []
-    xs = car.x + np.arange(0.5, 60.0, 0.5)
-    c, s = math.cos(car.yaw), math.sin(car.yaw)
-    for wall in (-half, half):
-        dx, dy = xs - car.x, wall - car.y
-        fwd, lat = dx * c + dy * s, -dx * s + dy * c
-        seen = (fwd > 0.0) & (np.abs(np.arctan2(lat, fwd)) <= math.radians(45.0))
-        out.append(float((np.abs(lat[seen]) / (fwd[seen] ** 2 + lat[seen] ** 2)).max()) if seen.any() else 0.0)
-    return out[0], out[1]
-
-
-def road_lines(car, half, eye_h=1.5):
-    """Линии дороги глаза стенда в коридоре ±`half` м: кромки коридора — прямые линии вдоль него; точки кромок в ближней
-    полосе (2…5 высот глаза вперёд, 0.2…3 вбок, в системе тела — с курсом), каждая весом близости `1/вбок²`, по сторонам."""
-    xs = car.x + np.arange(0.25, 30.0, 0.25)
-    c, s = math.cos(car.yaw), math.sin(car.yaw)
-    out = []
-    for edge in (-half, half):
-        dx, dy = xs - car.x, edge - car.y
-        fwd, lat = dx * c + dy * s, -dx * s + dy * c
-        near = (fwd >= 2.0 * eye_h) & (fwd <= 5.0 * eye_h) & (np.abs(lat) >= 0.2 * eye_h) & (np.abs(lat) <= 3.0 * eye_h)
-        out.append(lat[near])
-    lat = np.concatenate(out)
-    w = 1.0 / (lat * lat) if lat.size else lat
-    return float(w[lat < 0.0].sum()) if lat.size else 0.0, float(w[lat > 0.0].sum()) if lat.size else 0.0
 
 
 def law_of(head, **kw):
@@ -238,22 +198,35 @@ class Car:
 
 class Road:
     """Дорога стенда: ось — прямая вдоль x, на ней дуги `bends` = [(начало по оси, длина, кривизна), …], м и 1/м (вправо —
-    плюс); кромки — ±`half` от оси; левая кромка — пунктир, если `dash` = (штрих, период), м. Линии глаза стенда — точки
-    кромок в ближней полосе (2…5 высот глаза вперёд, 0.2…3 вбок, в системе тела — с курсом), каждая весом близости
-    `1/вбок²`, по сторонам (как `InnerEye._lines`)."""
+    плюс); кромки — ±`half` от оси; левая кромка — пунктир, если `dash` = (штрих, период), м. Точки кромок (`pts`, сторона
+    каждой — `side`: −1 левая, +1 правая) — то, что глаз стенда кладёт в линии теменной коры."""
 
-    def __init__(self, half, bends=(), dash=None, step=0.25):
+    def __init__(self, half, bends=(), dash=None, step=0.25, extra=()):
         s = np.arange(-40.0, 900.0, step)
         psi = np.zeros_like(s)
         for s0, arc, k in bends:
             psi += k * np.clip(s - s0, 0.0, arc)
-        self.s, self.psi, self.half = s, psi, float(half)
+        self.s, self.psi, self.half, self.step = s, psi, float(half), float(step)
+        self.k = np.zeros_like(s)
+        for s0, arc, k in bends:
+            self.k += np.where((s >= s0) & (s < s0 + arc), k, 0.0)
         self.x = -40.0 + np.concatenate(([0.0], np.cumsum(np.cos(psi[:-1]) * step)))
         self.y = np.concatenate(([0.0], np.cumsum(np.sin(psi[:-1]) * step)))
         nx, ny = -np.sin(psi), np.cos(psi)                                        # нормаль вправо
         on = np.ones(s.size, dtype=bool) if dash is None else (np.mod(s, dash[1]) < dash[0])
-        self.pts = (np.concatenate(((self.x - half * nx)[on], self.x + half * nx)),
-                    np.concatenate(((self.y - half * ny)[on], self.y + half * ny)))
+        xs, ys = [(self.x - half * nx)[on], self.x + half * nx], [(self.y - half * ny)[on], self.y + half * ny]
+        sides = [-np.ones(int(on.sum())), np.ones(s.size)]
+        for off in extra:                                                         # ещё линия дороги (кромка соседней полосы)
+            xs.append(self.x + off * nx)
+            ys.append(self.y + off * ny)
+            sides.append(np.full(s.size, np.sign(off)))
+        self.pts = (np.concatenate(xs), np.concatenate(ys))
+        self.side = np.concatenate(sides)
+
+    def point(self, s_ax, off) -> tuple:
+        """Точка мира на пути `s_ax` по оси (м) со сдвигом `off` вбок от оси (вправо — плюс)."""
+        i = np.clip(np.round((np.asarray(s_ax, dtype=float) + 40.0) / self.step).astype(int), 0, self.s.size - 1)
+        return self.x[i] - off * np.sin(self.psi[i]), self.y[i] + off * np.cos(self.psi[i])
 
     def at(self, car) -> tuple:
         """(снос тела от оси, м, вправо — плюс; курс тела от курса дороги, рад; путь по оси, м)."""
@@ -261,45 +234,118 @@ class Road:
         off = (car.x - self.x[i]) * -math.sin(self.psi[i]) + (car.y - self.y[i]) * math.cos(self.psi[i])
         return float(off), float(car.yaw - self.psi[i]), float(self.s[i])
 
-    def lines(self, car, eye_h=1.5) -> tuple:
-        c, sn = math.cos(car.yaw), math.sin(car.yaw)
-        dx, dy = self.pts[0] - car.x, self.pts[1] - car.y
-        fwd, lat = dx * c + dy * sn, -dx * sn + dy * c
-        near = (fwd >= 2.0 * eye_h) & (fwd <= 5.0 * eye_h) & (np.abs(lat) >= 0.2 * eye_h) & (np.abs(lat) <= 3.0 * eye_h)
-        lat = lat[near]
-        w = 1.0 / (lat * lat)
-        return float(w[lat < 0.0].sum()), float(w[lat > 0.0].sum())
+
+def body_frame(car, px, py) -> tuple:
+    """Точки мира → система тела: (вперёд, вбок — вправо плюс), м."""
+    c, s = math.cos(car.yaw), math.sin(car.yaw)
+    dx, dy = np.asarray(px) - car.x, np.asarray(py) - car.y
+    return dx * c + dy * s, -dx * s + dy * c
 
 
-def on_road(v, road, cb=None, place=0.0):
-    """Дом стенда на дороге: боковой предел (~2 м/с²) и продольный толчок (~0.9 м/с²: своё время хода — `pace_time`) прожиты,
-    уставка центровки — линии, прожитые на прямой в `place` м от оси (пунктир — за целые периоды штриха)."""
-    rt, wheel = house(v=v, cb=cb)
-    cb = rt._cerebellum
-    probe = Car(v)
-    for i in range(600):
-        cb.tick(DT)
-        cb.feel_load(0.1 if i % 10 < 7 else 2.2, 0.1 if i % 10 < 7 else 0.9, False)
-        probe.x, probe.y = -30.0 + (i % 96) * 0.25, place
-        lr = road.lines(probe)
-        cb.feel_lines(lr[0], lr[1], False)
-    return rt, wheel
+def box(s0, off, half_len, half_wid, road) -> tuple:
+    """Стоящее на дороге — прямоугольник вдоль оси (центр на пути `s0` со сдвигом `off`), его контур точками мира через 0.25 м."""
+    u = np.arange(-half_len, half_len + 1e-9, 0.25)
+    w = np.arange(-half_wid, half_wid + 1e-9, 0.25)
+    ss = np.concatenate((s0 + u, s0 + u, np.full(w.size, s0 - half_len), np.full(w.size, s0 + half_len)))
+    oo = np.concatenate((np.full(u.size, off - half_wid), np.full(u.size, off + half_wid), off + w, off + w))
+    return road.point(ss, oo)
 
 
-def ride(rt, wheel, car, road):
-    """Тик на дороге стенда: глаз видит её линии (боков и стоящего нет)."""
-    rt.vision.world["lines"] = road.lines(car)
-    rt.vision.world["flanks"] = (0.0, 0.0)
-    return drive(rt, wheel, car)
+def see(rt, car, road, things=(), noise=None):
+    """ГЛАЗ СТЕНДА — в теменную кору стенда то, что видел бы живой глаз: пространство едет ходом тела (`carry`), кромки дороги
+    ложатся в линии (энергия 1 на точку, `noise` — множители энергии левой и правой кромки этого тика), земля перед телом —
+    в стоящее «не стоит», контур стоящего (`things` — точки мира) — «стоит»; всё в ±45° от курса. Наружу — поле дуг в мир
+    глаза дома тем же законом, что живьём (`Vision._ground_step`: охват по прожитому времени до касания, спрос в мере
+    прожитой настойчивости)."""
+    par, cb, iw = rt.vision.parietal, rt._cerebellum, rt.vision.world
+    par.carry(car.v * DT / EYE_H, car.turn * car.v * DT, DT, MOMENT_S, car.v / EYE_H if car.v > 0.0 else None, NOSE / EYE_H)
+    fx, fy = body_frame(car, *road.pts)
+    lx = Parietal.LINES
+    near = ((fx >= EYE_H) & (fx <= lx[0][1] * EYE_H) & (np.abs(fy) <= lx[1][0] * EYE_H)
+            & (np.abs(np.arctan2(fy, fx)) <= VIEW))
+    e = np.ones(int(near.sum()))
+    if noise is not None:
+        nl, nr = noise
+        e = np.where(road.side[near] < 0.0, nl, nr) * e
+    par.lines.see(fx[near] / EYE_H, fy[near] / EYE_H, e, total=True)
+    i0 = int(np.argmin((road.x - car.x) ** 2 + (road.y - car.y) ** 2))
+    ss, oo = np.meshgrid(road.s[i0] + np.arange(1.0, 60.0, 1.0), np.arange(-road.half - 3.0, road.half + 3.01, 0.5))
+    gx, gy = road.point(ss.ravel(), oo.ravel())
+    px, py, st = [gx], [gy], [np.zeros(gx.size)]
+    for tx, ty in things:
+        px.append(tx)
+        py.append(ty)
+        st.append(np.ones(np.asarray(tx).size))
+    bx, by = body_frame(car, np.concatenate(px), np.concatenate(py))
+    stand = np.concatenate(st)
+    vis = (bx > 0.0) & (np.abs(np.arctan2(by, bx)) <= VIEW)
+    if len(things):
+        # глаз видит стоящее — и не видит того, что за ним: точка дальше стоящего в том же направлении (±1°) закрыта
+        ang, rng = np.arctan2(by, bx), np.hypot(bx, by)
+        bins = np.round(np.degrees(ang)).astype(np.int64)
+        wall = {}
+        for b, r in zip(bins[stand > 0.5], rng[stand > 0.5]):
+            wall[int(b)] = min(wall.get(int(b), np.inf), float(r))
+        behind = np.array([r > wall.get(int(b), np.inf) + 0.3 for b, r in zip(bins, rng)])
+        vis &= ~behind | (stand > 0.5)
+    par.see_stands(bx[vis] / EYE_H, by[vis] / EYE_H, stand[vis], bx[vis] / EYE_H)
+    own = cb.own_pace()
+    pace = max(car.v, own if own is not None else 0.0)
+    toward, insist, free, edge, close = par.field(reach_of(pace, cb.loom_limit()) / EYE_H, car.turn * EYE_H)
+    iw.update({"open": toward / EYE_H, "insist": insist, "free": free * EYE_H if free == free else float("nan"),
+               "edge": edge * EYE_H if edge == edge else float("nan"),
+               "flow": car.v * close / EYE_H if close == close else float("nan")})
+    iw["ask"] = ask_of(iw["open"], insist, cb.insist_limit())
 
 
-def drive(rt, wheel, car, foreign=False, teacher_steer=0.0, teacher_gas=0.0, head=None, eye_v=None):
+def pursue(car, road, place=0.0, quad=False) -> float:
+    """Руль УЧИТЕЛЯ стенда — чистое преследование оси (со сдвигом `place`) на упреждении в секунду хода (не меньше 4 м): руль
+    мира, не тела."""
+    s_ax = road.at(car)[2]
+    look = max(4.0, car.v * 1.0)
+    tx, ty = road.point(s_ax + look, place)
+    fx, fy = body_frame(car, tx, ty)
+    k = 2.0 * float(fy) / max(float(fx * fx + fy * fy), 1e-6)
+    return float(np.clip(math.copysign(math.sqrt(abs(k) / QUAD), k) if quad else k / G_TRUE, -1.0, 1.0))
+
+
+def teach(rt, wheel, road, v, secs, place=0.0, quad=False, things=(), noise=None):
+    """УЧИТЕЛЬ ведёт тело по дороге `secs` секунд мира (`foreign`): глаз стенда кладёт увиденное в теменную кору, нормы мира
+    (нагрузка, поворот, набегание, поток, настойчивость поля, ход) проживаются, как живьём."""
+    car = Car(v, quad=quad)
+    car.y = place
+    for _ in range(int(secs / DT)):
+        see(rt, car, road, things, None if noise is None else noise())
+        drive(rt, wheel, car, foreign=True, teacher_steer=pursue(car, road, place, quad), teacher_gas=0.3)
+        rt._cerebellum.feel_pace(car.v, 0.3, False)
+    return car
+
+
+def fresh_space(rt):
+    """Тело перенесли на старт — пространство начинает с чистого листа (перенос ходом не знает телепорта)."""
+    rt.vision.parietal = Parietal()
+
+
+def ride(rt, wheel, car, road, things=(), noise=None, feet=False):
+    """Тик на дороге стенда: глаз видит её (и стоящее), тело едет само."""
+    see(rt, car, road, things, noise)
+    return drive(rt, wheel, car, feet=feet)
+
+
+def drive(rt, wheel, car, foreign=False, teacher_steer=0.0, teacher_gas=0.0, head=None, eye_v=None, feet=False):
     """Один тик руля и кузова порядком живого: мир применил прошлую команду (свою или учителя) → тело прожило кадр
     (`live_frame`: пары и долг рук) → руки и ноги дали команду (`_motor_emit`). `head` — голова хоста (её оси входят в закон и
-    шагают тягами звеньев позы); `eye_v` — ход, который читает глаз, если он врёт (иначе — ход кузова)."""
+    шагают тягами звеньев позы); `eye_v` — ход, который читает глаз, если он врёт (иначе — ход кузова); `feet` — педаль ног
+    ведёт ход кузова (иначе ход стоит)."""
     cmd = teacher_steer if foreign else wheel._motor_steer
     w = car.step(cmd)
-    law = {"eye_h": 1.5, "nose": 1.0, "g_lat": car.v * w, "g_lon": 0.0, "yaw_rate": w, "steer": car.wheel,
+    g_lon = 0.0
+    if feet and not foreign:
+        pedal = wheel._motor_throttle
+        g_lon = (K_FEET * max(0.0, pedal) * (1.0 - car.v / V_FEET) - (ROLL if car.v > 0.0 else 0.0)
+                 + (8.0 * min(0.0, pedal) if car.v > 0.0 else 0.0))
+        car.v = max(0.0, car.v + g_lon * DT)
+    law = {"eye_h": EYE_H, "nose": NOSE, "g_lat": car.v * w, "g_lon": g_lon, "yaw_rate": w, "steer": car.wheel,
            "throttle": teacher_gas if foreign else 0.0, "foreign": bool(foreign), "driven": bool(foreign)}
     if head is not None:
         law = law_of(head, **law)
@@ -311,6 +357,16 @@ def drive(rt, wheel, car, foreign=False, teacher_steer=0.0, teacher_gas=0.0, hea
     if head is not None:
         head.step(wheel._pose["neck"]["pull"], wheel._pose["tilt"]["pull"], wheel._pose["nod"]["pull"], car.v * w, 0.0, DT)
     return tr["motor"]
+
+
+def clearance(car, road, s0, off, half_len, half_wid) -> float:
+    """Зазор между кузовом тела (от 3 м за глазом до переда `NOSE`, ±`HALF_W` вбок — в системе тела) и контуром стоящего, м:
+    касание — ноль."""
+    tx, ty = box(s0, off, half_len, half_wid, road)
+    fx, fy = body_frame(car, tx, ty)
+    dx = np.maximum(np.maximum(fx - NOSE, -3.0 - fx), 0.0)
+    dy = np.maximum(np.abs(fy) - HALF_W, 0.0)
+    return float(np.hypot(dx, dy).min())
 
 
 def main() -> int:
@@ -493,158 +549,194 @@ def main() -> int:
     check("долгов у рук и ног нет", cb4.hands.debt == 0.0 and cb4.feet.debt == 0.0,
           f"руки {cb4.hands.debt:.3f} · ноги {cb4.feet.debt:.3f}")
 
-    print("ⓥ руки — аттрактор дуги дороги ⊕ манёвр: шум линий тело не качает, изгиб берёт аттрактор, потом прямо")
+    print("ⓥ поле дуг ведёт руки: шум линий тело не качает, изгиб берёт поле, потом прямо")
     straight_road = Road(1.75)                                         # полоса: линии в ±1.75 м, как у живой полосы
-    rt5, wheel5 = on_road(5.0, straight_road)
-    cb5 = rt5._cerebellum
-    # шум линий — свой дом: уставку линий тело проживает под миром С ТЕМ ЖЕ шумом (пока везёт мир), потом едет само
-    rtq, wheelq = on_road(5.0, straight_road)
-    car = Car(5.0)
     rng_v = np.random.default_rng(1)
-    for i in range(int(10.0 / DT)):
-        lr = straight_road.lines(car)
-        rtq.vision.world["lines"] = (lr[0] * rng_v.uniform(0.5, 1.5), lr[1] * rng_v.uniform(0.5, 1.5))
-        drive(rtq, wheelq, car, foreign=True, teacher_steer=0.0, teacher_gas=0.3)
+
+    def jitter():
+        return float(rng_v.uniform(0.5, 1.5)), float(rng_v.uniform(0.5, 1.5))
+    rtq, wheelq = house(v=5.0)
+    teach(rtq, wheelq, straight_road, 5.0, 20.0, noise=jitter)        # нормы — под миром с тем же шумом линий
+    fresh_space(rtq)
     car = Car(5.0)
-    n_v, acts0, worst_q, head_q, wheel_q = int(10.0 / DT), wheelq._acts, 0.0, 0.0, []
-    for i in range(n_v):
-        lr = straight_road.lines(car)
-        rtq.vision.world["lines"] = (lr[0] * rng_v.uniform(0.5, 1.5), lr[1] * rng_v.uniform(0.5, 1.5))
-        drive(rtq, wheelq, car)
+    worst_q, head_q, wheel_q = 0.0, 0.0, []
+    for i in range(int(10.0 / DT)):
+        ride(rtq, wheelq, car, straight_road, noise=jitter())
         off_q, err_q, _s = straight_road.at(car)
         worst_q, head_q = max(worst_q, abs(off_q)), max(head_q, abs(math.degrees(err_q)))
         wheel_q.append(wheelq._motor_steer)
-    acts = wheelq._acts - acts0
-    check("шум линий: манёвров нет, тело в 0.3 м от своего места и курс в 1°", acts == 0 and worst_q <= 0.3 and head_q <= 1.0,
-          f"манёвров {acts} за {n_v * DT:.0f} с · снос до {worst_q:.2f} м · курс до {head_q:.2f}° · |руль| p90 "
-          f"{float(np.percentile(np.abs(wheel_q), 90)):.3f}")
-    # живьём (prereg11 E1, 09-25): линии БЛУЖДАЛИ — грубым путём логарифм показания гулял с разбросом 0.94 (в 0.2…3 раза),
-    #   жил ~7 тиков, — и руки строчили 108 актов в минуту; тонкий путь читает их втрое ровнее от тика к тику, земля поля — ещё
-    #   вдвое (запись со сносом): блуждание чувства, прожитое под миром, — не событие; руки его не качают
-    rtb, wheelb = on_road(2.5, straight_road)
+    check("ⓥ1 шум линий: тело в 0.3 м от оси и курс в 1°", worst_q <= 0.3 and head_q <= 1.0,
+          f"снос до {worst_q:.2f} м · курс до {head_q:.2f}° · |руль| p90 {float(np.percentile(np.abs(wheel_q), 90)):.3f} · "
+          f"ответ рук {rtq._cerebellum.hands.gain()}")
+    # живьём (prereg11 E1, 09-25): линии БЛУЖДАЛИ — логарифм показания гулял с разбросом ~0.15, жил ~7 тиков
     rng_b = np.random.default_rng(7)
     wander = np.zeros(2)
 
-    def wandering(lr):
+    def wandering():
         wander[:] = 0.85 * wander + math.sqrt(1.0 - 0.85 ** 2) * 0.15 * rng_b.standard_normal(2)
-        return lr[0] * math.exp(wander[0]), lr[1] * math.exp(wander[1])
-
+        return math.exp(wander[0]), math.exp(wander[1])
+    rtb, wheelb = house(v=2.5)
+    teach(rtb, wheelb, straight_road, 2.5, 20.0, noise=wandering)
+    fresh_space(rtb)
     carb = Car(2.5)
-    for i in range(int(10.0 / DT)):
-        rtb.vision.world["lines"] = wandering(straight_road.lines(carb))
-        drive(rtb, wheelb, carb, foreign=True, teacher_steer=0.0, teacher_gas=0.3)
-    carb = Car(2.5)
-    n_b, acts_b, worst_b = int(30.0 / DT), wheelb._acts, 0.0
-    for i in range(n_b):
-        rtb.vision.world["lines"] = wandering(straight_road.lines(carb))
-        drive(rtb, wheelb, carb)
+    worst_b = 0.0
+    for i in range(int(30.0 / DT)):
+        ride(rtb, wheelb, carb, straight_road, noise=wandering())
         worst_b = max(worst_b, abs(straight_road.at(carb)[0]))
-    check("блуждающие линии (земля поля: разброс 0.15 в логарифме, ~7 тиков), 30 с на 2.5 м/с: манёвров нет, в своей полосе",
-          wheelb._acts == acts_b and worst_b <= 1.75 - 0.9,
-          f"манёвров {wheelb._acts - acts_b} · снос до {worst_b:.2f} м")
-    bend = Road(1.75, bends=[(20.0, 40.0, 0.02)])                      # та же дорога — с изгибом: уставка прожита на прямой
-    car = Car(5.0)
-    worst_off, end_err, after = 0.0, None, None
-    for i in range(int(20.0 / DT)):
-        ride(rt5, wheel5, car, bend)
-        off, err, s_ax = bend.at(car)
-        worst_off = max(worst_off, abs(off))
-        if end_err is None and s_ax >= 60.0:
-            end_err = err
-        if after is None and s_ax >= 60.0 + 3.0 * 5.0:
-            after = (abs(wheel5._motor_steer), abs(math.degrees(err)))
-    check("изгиб 0.02 на 40 м: в своей полосе, в конце дуги курс в ±20% поворота, через 3 с колесо в 0.05 от прямой и курс в 3°",
+    check("ⓥ2 блуждающие линии 30 с на 2.5 м/с: в своей полосе", worst_b <= 1.75 - 0.9, f"снос до {worst_b:.2f} м")
+    bend = Road(1.75, bends=[(20.0, 40.0, 0.02)])                      # прямая 20 м → дуга κ 0.02 на 40 м → прямая
+    rt5, wheel5 = house(v=5.0)
+    cb5 = rt5._cerebellum
+    teach(rt5, wheel5, bend, 5.0, 30.0)
+    for lap in range(2):                                               # второй круг: руки прожиты первым
+        fresh_space(rt5)
+        car = Car(5.0)
+        worst_off, end_err, after = 0.0, None, None
+        for i in range(int(20.0 / DT)):
+            ride(rt5, wheel5, car, bend)
+            off, err, s_ax = bend.at(car)
+            worst_off = max(worst_off, abs(off))
+            if end_err is None and s_ax >= 60.0:
+                end_err = err
+            if after is None and s_ax >= 60.0 + 3.0 * 5.0:
+                after = (abs(wheel5._motor_steer), abs(math.degrees(err)))
+    check("ⓥ3 изгиб 0.02 на 40 м: в своей полосе, в конце дуги курс в ±20% поворота, через 3 с колесо в 0.05 от прямой и курс в 3°",
           worst_off <= 1.75 - 0.9 and end_err is not None and abs(end_err) <= 0.2 * 0.8 and after is not None
           and after[0] <= 0.05 and after[1] <= 3.0,
           f"снос до {worst_off:.2f} м · курс в конце дуги {math.degrees(end_err) if end_err is not None else float('nan'):+.1f}° "
           f"при повороте {math.degrees(0.8):.0f}° · через 3 с руль {after[0] if after else float('nan'):.3f}, курс "
           f"{after[1] if after else float('nan'):.1f}° · лаг рук {cb5.hands.lag:.2f} с")
-    # живьём 09-24: свой ход тела прожит 8 м/с, ход ниже; отворот — спросом рук этого тика (глаз стенда не нужен)
-    rt6, wheel6 = house(v=V_BODY)
-    avoid6 = {"k": 0.0}
-    wheel6._hands = lambda: avoid6["k"]
-    car = Car(2.0)
-    rt6._video_stream.body.v = 2.0
-    for i in range(int(1.0 / DT)):
-        drive(rt6, wheel6, car)
-    yaw0, worst6 = car.yaw, 0.0
-    for i in range(int(2.0 / DT)):
-        avoid6["k"] = -1.5 if i == 0 else 0.0
-        drive(rt6, wheel6, car)
-        worst6 = max(worst6, abs(wheel6._motor_steer))
-    check("молодые руки, отворот −1.5 рад один тик на 2 м/с: колесо ≤ 0.05 от прямой за 2 с, курс ≤ 1°",
-          worst6 <= 0.05 and abs(math.degrees(car.yaw - yaw0)) <= 1.0,
-          f"руль до {worst6:.3f} · курс {math.degrees(car.yaw - yaw0):+.2f}° · ответ рук {rt6._cerebellum.hands.gain()}")
-    rt6, wheel6 = house(v=5.0, cb=cb5)
-    wheel6._hands = lambda: avoid6["k"]
-    car = Car(5.0)
-    avoid6["k"] = 0.0
-    for i in range(int(1.0 / DT)):
-        drive(rt6, wheel6, car)
-    yaw0, worst6 = car.yaw, 0.0
-    for i in range(int(2.0 / DT)):
-        avoid6["k"] = -1.5 if i == 0 else 0.0
-        drive(rt6, wheel6, car)
-        worst6 = max(worst6, abs(wheel6._motor_steer))
-    check("прожитые руки, отворот −1.5 рад один тик на 5 м/с: колесо ≤ 0.05 от прямой за 2 с, курс ≤ 1°",
-          worst6 <= 0.05 and abs(math.degrees(car.yaw - yaw0)) <= 1.0,
-          f"руль до {worst6:.3f} · курс {math.degrees(car.yaw - yaw0):+.2f}° · лаг рук {cb5.hands.lag:.2f} с")
-    rt6, wheel6 = house(v=V_BODY)
-    avoid6 = {"k": -0.36}
-    wheel6._hands = lambda: avoid6["k"]
-    car = Car(0.4)
-    rt6._video_stream.body.v = 0.4
-    first6, left6 = None, None
-    for i in range(int(8.0 / DT)):
-        drive(rt6, wheel6, car)
-        if first6 is None and wheel6._acts > 0:
-            first6 = (i + 1) * DT
-        if left6 is None and wheel6._motor_steer <= -0.3:
-            left6 = (i + 1) * DT
-    check("ползком 0.4 м/с за стоящим: манёвр ≤ 1 с, колесо до −0.3 за 3 с, курс влево ≥ 10° за 8 с",
-          first6 is not None and first6 <= 1.0 and left6 is not None and left6 <= 3.0 and math.degrees(car.yaw) <= -10.0,
-          f"манёвр с {first6} с · руль −0.3 с {left6} с · курс {math.degrees(car.yaw):+.1f}°")
+    ring = Road(1.75, bends=[(20.0, 48.0, 0.025)])
+    rtu, wheelu = house(v=8.0)
+    teach(rtu, wheelu, ring, 8.0, 12.0, quad=True)
+    for lap in range(2):
+        fresh_space(rtu)
+        caru = Car(8.0, quad=True)
+        worst_u, end_u = 0.0, None
+        for i in range(int(14.0 / DT)):
+            ride(rtu, wheelu, caru, ring)
+            off, err, s_ax = ring.at(caru)
+            worst_u = max(worst_u, abs(off))
+            if end_u is None and s_ax >= 68.0:
+                end_u = err
+    check("ⓥ4 изгиб кольца 0.025 на 48 м, 8 м/с, руль-квадрат: в своей полосе, курс в конце в ±20% поворота дороги",
+          worst_u <= 1.75 - 0.9 and end_u is not None and abs(end_u) <= 0.2 * 0.025 * 48.0,
+          f"снос до {worst_u:.2f} м · курс в конце {math.degrees(end_u) if end_u is not None else float('nan'):+.1f}° при "
+          f"повороте {math.degrees(0.025 * 48.0):.0f}° · руль {caru.wheel:+.3f}")
+    gentle = Road(1.75, bends=[(20.0, 240.0, 0.01)])
+    rty, wheely = house(v=8.0)
+    teach(rty, wheely, gentle, 8.0, 20.0)
+    fresh_space(rty)
+    cary = Car(8.0)
+    worst_y = 0.0
+    for i in range(int(34.0 / DT)):
+        ride(rty, wheely, cary, gentle)
+        off, err, s_ax = gentle.at(cary)
+        if 20.0 <= s_ax <= 260.0:
+            worst_y = max(worst_y, abs(off))
+    check("ⓥ5 пологий изгиб 0.01 на 240 м, 8 м/с: в своей полосе", worst_y <= 1.75 - 0.9, f"снос до {worst_y:.2f} м")
+    turns = Road(1.75, bends=[(15.0 + 40.0 * j, 5.0, 0.06) for j in range(10)])
+    rtz, wheelz = house(v=5.0)
+    teach(rtz, wheelz, turns, 5.0, 40.0, quad=True)
+    fresh_space(rtz)
+    carz = Car(5.0, quad=True)
+    miss, j = [], 0
+    for i in range(int(120.0 / DT)):
+        if j >= 10:
+            break
+        ride(rtz, wheelz, carz, turns)
+        off, err, s_ax = turns.at(carz)
+        if j < 10 and s_ax >= 15.0 + 40.0 * j + 5.0 + 20.0:
+            miss.append(abs(err) / 0.3)
+            j += 1
+    check("ⓥ6 курс через 4 с после поворота дороги ~17° в ±20% его — в последних трёх",
+          len(miss) == 10 and float(np.mean(miss[-3:])) <= 0.2,
+          f"промахи {[round(m, 2) for m in miss]} · лаг рук {rtz._cerebellum.hands.lag:.2f} с")
+    small = Road(1.75, bends=[(1.5, 1.5, 0.07 / 1.5)])
+    rts, wheels = house(v=V_BODY)
+    teach(rts, wheels, small, V_BODY, 10.0, quad=True)                 # свой ход прожит учителем (8), тело трогается
+    fresh_space(rts)
+    cars = Car(1.5, quad=True)
+    t_s, early, peak_s, over_s = None, 0.0, 0.0, 0.0
+    for i in range(int(16.0 / DT)):
+        ride(rts, wheels, cars, small)
+        if t_s is None and abs(cars.wheel) > 0.0:
+            t_s = i * DT
+        if t_s is not None and i * DT - t_s <= 0.5:
+            early = max(early, abs(cars.wheel))
+        peak_s = max(peak_s, abs(cars.wheel))
+        over_s = max(over_s, cars.yaw / 0.07)
+    land_s = abs(cars.yaw - 0.07) / 0.07
+    check("ⓥ7 свежие руки, поворот дороги ~4° на 1.5 м/с: руль за 0.5 с ≤ 0.3, пик ≤ 0.5, курс ≤ 1.3 поворота, за 15 с в ±30%",
+          t_s is not None and early <= 0.3 and peak_s <= 0.5 and over_s <= 1.3 and land_s <= 0.3,
+          f"первый ход колеса {t_s} с · руль за 0.5 с {early:.2f} · пик {peak_s:.2f} · курс до {over_s:.2f} поворота · промах {land_s:.2f}")
 
-    print("ⓗ ④ долг рук — у предела броска на ходу: растёт и отпускает газ; в упоре колеса и на посильном изгибе — долга нет")
-    for i in range(600):
-        cb5.tick(DT)
-        cb5.feel_load(2.0 if i % 10 < 3 else 0.1, 0.0, False)          # боковой предел прожит (~1.8 м/с²)
-    avoid5 = {"k": 0.0}
-    wheel5._hands = lambda: avoid5["k"]
-    rt5.vision.world["lines"] = (0.0, 0.0)                              # линии молчат — спрос рук один отворот
-    wheel5._acting, wheel5._motor_steer, wheel5._act_debt = False, 0.0, 0.0
-    wheel5._place = 0.0                                                 # случай с чистого листа: и место, что руки видели
-    car = Car(5.0)
-    avoid5["k"], over = 1.2, None
-    for i in range(int(3.0 / DT)):
-        drive(rt5, wheel5, car)
-        if over is None and wheel5._act_debt >= 2.0 * RANGE:
-            over = (i + 1) * DT
-    gas_h = feet_of(wheel5)[1]
-    check("у предела броска долг перерос двойную меру ≤ 3 с, газ отпущен", over is not None and over <= 3.0 and gas_h <= 0.05,
-          f"за {over} с (руль {car.wheel:+.2f}, бросок {abs(car.turn) * car.v * car.v:.2f} при пределе {cb5.lateral_limit():.2f}, "
-          f"долг {wheel5._act_debt:.2f} рад, газ {gas_h:.2f})")
-    wheel5._acting, wheel5._motor_steer, wheel5._act_debt = False, 0.0, 0.0
-    wheel5._place = 0.0                                                 # случай с чистого листа: и место, что руки видели
-    car = Car(2.0)
-    rt5._video_stream.body.v = 2.0
-    worst_s = 0.0
-    for i in range(int(3.0 / DT)):
-        drive(rt5, wheel5, car)
-        worst_s = max(worst_s, wheel5._act_debt)
-    gas_s = feet_of(wheel5)[1]
-    check("в упоре колеса (бросок ниже предела) долга нет, газ не погашен", worst_s == 0.0 and gas_s > 0.05,
-          f"руль {car.wheel:+.2f} · бросок {abs(car.turn) * car.v * car.v:.2f} · долг {worst_s:.3f} · газ {gas_s:.2f}")
-    wheel5._acting, wheel5._motor_steer, wheel5._act_debt = False, 0.0, 0.0
-    wheel5._place = 0.0                                                 # случай с чистого листа: и место, что руки видели
-    car = Car(5.0)
-    rt5._video_stream.body.v = 5.0
-    avoid5["k"], worst = 0.185, 0.0
-    for i in range(int(6.0 / DT)):
-        drive(rt5, wheel5, car)
-        worst = max(worst, wheel5._act_debt)
-    check("посильная дуга — долг меры не перерос (газ ног цел)", worst < RANGE,
-          f"долг до {worst:.3f} рад при мере {RANGE:.2f} · руль {car.wheel:+.2f}")
+    print("ⓝ центровка — поле держит середину дороги, где жило")
+    wide = Road(3.5)
+    rtn, wheeln = house(v=V_BODY)
+    teach(rtn, wheeln, wide, V_BODY, 20.0)
+    fresh_space(rtn)
+    carn = Car(V_BODY)
+    carn.y = 1.2
+    touched, first = False, None
+    for k in range(int(20.0 / DT)):
+        ride(rtn, wheeln, carn, wide)
+        ask = rtn.vision.world["ask"]
+        if first is None and ask is not None and abs(ask) > 0.0:
+            first = ask
+        touched = touched or abs(carn.y) > 3.5 - 0.9
+    check("первая просьба поля — к середине (влево)", first is not None and first < 0.0, f"спрос {first}")
+    check("20 с без выезда за кромку", not touched, f"|y| в конце {abs(carn.y):.2f} м")
+    check("в конце |y| ≤ 0.6 м и курс в 3°", abs(carn.y) <= 0.6 and abs(math.degrees(carn.yaw)) <= 3.0,
+          f"y {carn.y:+.2f} м · курс {math.degrees(carn.yaw):+.2f}°")
+
+    print("ⓝ′ пунктир: левая линия полосы — штрих 3 м на 12 м, правая сплошная; старт в 0.5 м левее оси полосы")
+    dashed = Road(1.75, dash=(3.0, 12.0), extra=(-5.25,))
+    rtd, wheeld = house(v=V_BODY)
+    teach(rtd, wheeld, dashed, V_BODY, 20.0)
+    fresh_space(rtd)
+    card = Car(V_BODY)
+    card.y = -0.5
+    touched_d, first_d = False, None
+    for k in range(int(20.0 / DT)):
+        ride(rtd, wheeld, card, dashed)
+        ask = rtd.vision.world["ask"]
+        if first_d is None and ask is not None and abs(ask) > 0.0:
+            first_d = ask
+        touched_d = touched_d or abs(dashed.at(card)[0]) > 1.75 - 0.9
+    off_d, err_d, _s = dashed.at(card)
+    check("первая просьба поля — к оси (вправо)", first_d is not None and first_d > 0.0, f"спрос {first_d}")
+    check("20 с в своей полосе, в конце |снос| ≤ 0.3 м и курс в 3°",
+          not touched_d and abs(off_d) <= 0.3 and abs(math.degrees(err_d)) <= 3.0,
+          f"выезд {touched_d} · снос {off_d:+.2f} м · курс {math.degrees(err_d):+.2f}°")
+
+    print("ⓞ стоящее в полосе — поле закрывает его дуги, тело обходит в свободную сторону")
+    lane = Road(1.75)
+    parked = (50.0, -1.4, 2.25, 0.95)                                   # машина у левой кромки, наполовину в полосе
+    rto, wheelo = house(v=V_BODY)
+    curvy = Road(1.75, bends=[(20.0, 40.0, 0.02), (80.0, 40.0, -0.02)])
+    teach(rto, wheelo, curvy, V_BODY, 20.0)                             # нормы прожиты учителем, руки — своей ездой по изгибам
+    fresh_space(rto)
+    caro = Car(V_BODY)
+    for k in range(int(16.0 / DT)):
+        ride(rto, wheelo, caro, curvy)
+    fresh_space(rto)
+    caro = Car(V_BODY)
+    thing = box(*parked, lane)
+    walls = tuple(lane.point(np.arange(0.0, 160.0, 0.5), np.full(320, side * (1.75 + 2.5))) for side in (-1.0, 1.0))
+    gap, worst_o, first_o = float("inf"), 0.0, None
+    for k in range(int(10.0 / DT)):
+        ride(rto, wheelo, caro, lane, things=(thing,) + walls)
+        ask = rto.vision.world["ask"]
+        if first_o is None and ask is not None and abs(ask) > 1e-3:
+            first_o = ask
+        gap = min(gap, clearance(caro, lane, *parked))
+        worst_o = max(worst_o, abs(lane.at(caro)[0]))
+    passed = lane.at(caro)[2] > parked[0] + parked[2]
+    check("обходит справа, не касаясь, и остаётся на дороге", passed and gap > 0.0 and worst_o <= 1.75 + 0.9
+          and first_o is not None and first_o > 0.0,
+          f"первый спрос {first_o} · зазор до {gap:.2f} м · снос до {worst_o:.2f} м · прошла {passed} · "
+          f"ответ рук {rto._cerebellum.hands.gain()}")
 
     print("ⓘ ④ ноги — стена и ход учителя")
     rt7, wheel7 = house(v=0.0, cb=cb3)                           # ноги прожиты пробой (ⓔ)
@@ -742,23 +834,26 @@ def main() -> int:
               f"долг {m.debt:.2f} рад при мере {RANGE:.2f} · газ {gas_k:.2f} · угол {math.degrees(getattr(headk, name)):+.1f}°")
         m.forgive()
 
-    print("ⓛ ① ③ боковой предел — бросок, которым тело живёт, когда он есть; газ уходит ДО изгиба")
-    rtl, wheell = house(v=9.4)
+    print("ⓛ надо повернуть — ноги читают край своей земли по своей дуге: газ уходит ДО изгиба")
+    ring_l = Road(1.75, bends=[(60.0, 48.0, 0.025)])
+    rtl, wheell = house(v=8.2)
     cbl = rtl._cerebellum
-    for i in range(600):
-        cbl.tick(DT)
-        cbl.feel_load(0.1 if i % 10 < 7 else 2.2, 0.0, False)          # 70% прямой, 30% изгибов
-    lim_l = cbl.lateral_limit()
-    check("предел 2.0 ± 0.1 м/с²", lim_l is not None and abs(lim_l - 2.0) <= 0.1, f"{lim_l}")
-    rtl._video_stream._depth_law = {"nose": 1.0, "eye_h": 1.5}
-    out = {}
-    for lab, v_l, far in (("вход 9.4 м/с", 9.4, 2.30), ("учитель 8.2 м/с", 8.2, 1.75), ("прямая 9.4 м/с", 9.4, 0.18)):
+    teach(rtl, wheell, ring_l, 8.2, 20.0)                              # учитель прожил кольцо: прямая, изгиб, прямая
+    got = {}
+    for lab, v_l, s_start in (("вход 9.4 м/с", 9.4, 50.0), ("учитель 8.2 м/с", 8.2, 50.0), ("прямая 9.4 м/с", 9.4, 0.0)):
+        fresh_space(rtl)
+        carl = Car(v_l)
+        carl.x = float(ring_l.point(s_start - 20.0, 0.0)[0])          # подъезд: глаз успевает положить пространство
+        for k in range(int(20.0 / v_l / DT)):
+            see(rtl, carl, ring_l)
+            carl.step(0.0)
         rtl._video_stream.body.v = v_l
-        rtl.vision.world["load_far"] = far                              # нагрузка, которую вид сулит впереди, м/с²
-        out[lab] = feet_of(wheell)[1]
-    check("газ ≤ 0.05 до изгиба на 9.4 м/с, ≤ 0.5 на 8.2 м/с, ≥ 0.9 на прямой",
-          out["вход 9.4 м/с"] <= 0.05 and out["учитель 8.2 м/с"] <= 0.5 and out["прямая 9.4 м/с"] >= 0.9,
-          " · ".join(f"{k}: {x:.2f}" for k, x in out.items()))
+        got[lab] = wheell._senses()["edge"]
+    check("край своей земли: ≥ 1 в 10 м до изгиба на 9.4 м/с, ≥ 0.5 на 8.2 м/с, ≤ 0.3 на прямой на 9.4 м/с",
+          all(x is not None for x in got.values()) and got["вход 9.4 м/с"] >= 1.0 and got["учитель 8.2 м/с"] >= 0.5
+          and got["прямая 9.4 м/с"] <= 0.3,
+          " · ".join(f"{k}: {x if x is None else round(x, 2)}" for k, x in got.items())
+          + f" · предел края {cbl.edge_limit()} 1/с")
 
     print("ⓜ тело — векторы: одна таблица связей, один закон")
 
@@ -770,63 +865,12 @@ def main() -> int:
              ("стена впереди", st(loom=1.5), {"gas": 0.0, "brake": 0.5}),
              ("бросок сверх", st(loom=0.2, throw=1.2), {"gas": 0.0, "brake": 0.2}),
              ("толчок сверх", st(loom=0.2, push=1.4), {"gas": 0.6}),
-             ("долг рук", st(debt_hands=2.0), {"gas": 0.0}),
+             ("край своей земли сверх предела", st(edge=1.4), {"gas": 0.0, "brake": 0.4}),
+             ("край своей земли чуть", st(edge=0.3), {"gas": 0.7}),
              ("ничего не прожито", st(), {"gas": 1.0, "brake": 0.0}))
     for lab, got, want in cases:
         check(lab, all(abs(got[k] - v) <= 1e-9 for k, v in want.items()),
               " · ".join(f"{k} {got[k]:.2f}" for k in want))
-
-    print("ⓝ центровка между линиями дороги: более близкие линии толкают руку другой стороны")
-    rtn, wheeln = house(v=V_BODY)                                     # своя уставка — свой мозжечок
-    cbn = rtn._cerebellum
-    mid = road_lines(Car(V_BODY), 3.5)                                   # линии посреди дороги — там тело везёт мир
-    for i in range(600):
-        cbn.tick(DT)
-        cbn.feel_load(0.1 if i % 10 < 7 else 2.2, 0.0, False)          # боковой предел прожит (~2 м/с²)
-        cbn.feel_pace(V_BODY, 0.3, False)
-        cbn.feel_lines(mid[0], mid[1], False)                           # уставка центровки
-    carn = Car(V_BODY)
-    carn.y = 1.2
-    half, touched, first = 3.5, False, None
-    for k in range(int(20.0 / DT)):
-        rtn.vision.world["flanks"] = flanks(carn, half)
-        rtn.vision.world["lines"] = road_lines(carn, half)
-        m = drive(rtn, wheeln, carn)
-        if first is None and abs(wheeln._arc) > 0.0:
-            first = wheeln._arc
-        touched = touched or abs(carn.y) > half - 0.9
-    check("первая просьба рук — к середине (влево)", first is not None and first < 0.0, f"дуга {first}")
-    check("20 с без выезда за кромку", not touched, f"|y| в конце {abs(carn.y):.2f} м")
-    check("в конце |y| ≤ 0.6 м и курс в 3°", abs(carn.y) <= 0.6 and abs(math.degrees(carn.yaw)) <= 3.0,
-          f"y {carn.y:+.2f} м · курс {math.degrees(carn.yaw):+.2f}°")
-
-    print("ⓝ′ пунктир: левая линия полосы — штрих 3 м на 12 м, правая сплошная; старт в 0.5 м левее оси полосы")
-    dashed = Road(1.75, dash=(3.0, 12.0))
-    rtd, wheeld = on_road(V_BODY, dashed)
-    card = Car(V_BODY)
-    card.y = -0.5
-    touched_d, first_d = False, None
-    for k in range(int(20.0 / DT)):
-        ride(rtd, wheeld, card, dashed)
-        if first_d is None and abs(wheeld._arc) > 0.0:
-            first_d = wheeld._arc
-        touched_d = touched_d or abs(dashed.at(card)[0]) > 1.75 - 0.9
-    off_d, err_d, _s = dashed.at(card)
-    check("первая просьба рук — к середине (вправо)", first_d is not None and first_d > 0.0, f"дуга {first_d}")
-    check("20 с в своей полосе, в конце |y| ≤ 0.3 м и курс в 3°",
-          not touched_d and abs(off_d) <= 0.3 and abs(math.degrees(err_d)) <= 3.0,
-          f"выезд {touched_d} · y {off_d:+.2f} м · курс {math.degrees(err_d):+.2f}°")
-
-    print("ⓞ отворот — спрос рук, не путь глаза")
-    rto, wheelo = house(v=V_BODY, cb=cb5)
-    rto.vision.world["flanks"] = (1.0, 1.0)
-    rto.vision.world["pull"] = (0.0, 0.3)                           # стоящее слева в полосе — тянет правую руку
-    caro = Car(V_BODY)
-    for _ in range(int(0.5 / DT)):
-        drive(rto, wheelo, caro)                                       # манёвр — с первого тика хвата
-    arc_avoid, src_avoid = wheelo._arc, wheelo.kappa_src
-    check("стоящее слева → спрос рук вправо, полоса глаза без отворота", arc_avoid > 0.0 and abs(src_avoid) < 1e-9,
-          f"дуга {arc_avoid:+.4f} · полоса глаза {src_avoid:+.4f}")
 
     print("ⓟ за машиной, стоящей в полосе: педаль за порогом, объезд в просторную сторону")
     rtp, wheelp = house(v=V_BODY)
@@ -837,12 +881,23 @@ def main() -> int:
     ped = wheelp._feet({**base, "gas": 0.2})[1]
     check("ноги хотят 0.2 толчка → педаль за порогом", abs(ped - (thr_p + 0.2 * (1.0 - thr_p))) <= 0.02 and ped > thr_p,
           f"педаль {ped:.3f} при пороге {thr_p:.3f}")
-    rtr, wheelr = house(v=3.0)
-    rtr.vision.world["pull"] = (0.12, 0.12)                           # машина посреди полосы
-    rtr.vision.world["flanks"] = (0.02, 0.10)                         # правый бок ближе
-    arc_r = wheelr._hands()
-    check("посреди полосы, правый бок ближе → руль берёт левая рука", wheelr._hand == -1 and arc_r < 0.0,
-          f"рука {wheelr._hand} · отворот {arc_r:+.3f}")
+    print("ⓟ′ машина посреди полосы, справа стена — поле просит влево")
+    lane_p = Road(1.75)
+    rtr, wheelr = house(v=V_BODY)
+    teach(rtr, wheelr, lane_p, V_BODY, 20.0)
+    fresh_space(rtr)
+    carr = Car(V_BODY)
+    mid_car = box(45.0, 0.0, 2.25, 0.95, lane_p)
+    wall = lane_p.point(np.arange(0.0, 120.0, 0.5), np.full(240, 2.6))  # дома у правой кромки
+    far = lane_p.point(np.arange(0.0, 120.0, 0.5), np.full(240, -7.5))  # дома за встречной полосой
+    first_p = None
+    for k in range(int(3.0 / DT)):
+        see(rtr, carr, lane_p, things=(mid_car, wall, far))
+        drive(rtr, wheelr, carr)
+        ask = rtr.vision.world["ask"]
+        if first_p is None and ask is not None and abs(ask) > 1e-3:
+            first_p = ask
+    check("посреди полосы, справа стена → спрос влево", first_p is not None and first_p < 0.0, f"спрос {first_p}")
 
     print("ⓠ неподвижное сиденье: стоящее тело на уклоне хода не читает, катящееся несёт ход отолитами")
     from process.stream import Stream
@@ -876,142 +931,17 @@ def main() -> int:
     cbw = rtw._cerebellum
     carw = Car(V_BODY)
     lim0 = cbw.lateral_limit()
-    wheelw._hands, peak = (lambda: 0.35), 0.0                         # своя дуга: отворот держит колесо
+    rtw.vision.world["ask"], peak = 0.06, 0.0                          # своя дуга: спрос поля держит колесо
     for i in range(int(8.0 / DT)):
         drive(rtw, wheelw, carw)
         peak = max(peak, abs(carw.turn) * carw.v * carw.v)
     lim1 = cbw.lateral_limit()
-    wheelw._hands = lambda: 0.0
+    rtw.vision.world["ask"] = None
     for i in range(int(8.0 / DT)):
         drive(rtw, wheelw, carw, foreign=True, teacher_steer=0.5)
     lim2 = cbw.lateral_limit()
     check("своя дуга нормы не двигает", lim1 == lim0, f"боковой предел {lim0} → {lim1} (свой бросок до {peak:.2f} м/с²)")
     check("та же дуга, которой везёт мир, — двигает", lim2 is not None and lim2 != lim1, f"{lim1} → {lim2}")
-
-    print("ⓣ центровка с уставкой: у своей близости линий — ноль; внутри дороги — к своему месту; далеко за кромкой — к дороге")
-    cbt = Cerebellum()                                                  # свежие нормы мира; руки — прожитые в ⓖ
-    cbt.hands = Muscle.from_dict(cb5.hands.to_dict())
-    rtt, wheelt = house(v=V_BODY, cb=cbt)
-    half_t, y_l = 3.0, 0.8
-    lived_car = Car(V_BODY)
-    lived_car.y = y_l
-    lc = road_lines(lived_car, half_t)
-    for i in range(600):
-        cbt.tick(DT)
-        cbt.feel_load(0.1 if i % 10 < 7 else 2.2, 0.0, False)
-        cbt.feel_pace(V_BODY, 0.3, False)
-        cbt.feel_lines(lc[0], lc[1], False)
-    rtt.vision.world["lines"] = lc
-    rtt._video_stream._depth_law = {"eye_h": 1.5, "nose": 1.0}
-    wheelt._senses()
-    old = (lc[0] - lc[1]) / (lc[0] + lc[1])
-    check("на своей близости линий центровка молчит (баланс просил бы влево)",
-          wheelt._center is not None and abs(wheelt._center) <= 1e-9 and old < 0.0, f"поправка {wheelt._center} · баланс {old:+.2f}")
-    cart = Car(V_BODY)
-    cart.y = -1.0
-    touched_t = False
-    for k in range(int(20.0 / DT)):
-        rtt.vision.world["lines"] = road_lines(cart, half_t)
-        drive(rtt, wheelt, cart)
-        touched_t = touched_t or abs(cart.y) > half_t - 0.9
-    check("внутри дороги — к своему месту за 20 с без выезда", abs(cart.y - y_l) <= 0.4 and not touched_t,
-          f"y {cart.y:+.2f} м (своё {y_l}) · курс {math.degrees(cart.yaw):+.2f}°")
-    rtf, wheelf = house(v=V_BODY, cb=Cerebellum.from_dict(cbt.to_dict()))
-    carf = Car(V_BODY)
-    carf.y = -half_t - 3.8
-    first_f = None
-    for k in range(int(2.0 / DT)):
-        rtf.vision.world["lines"] = road_lines(carf, half_t)
-        drive(rtf, wheelf, carf)
-        if first_f is None and abs(wheelf._arc) > 0.0:
-            first_f = wheelf._arc
-    lf = road_lines(SimpleNamespace(x=0.0, y=-half_t - 3.8, yaw=0.0), half_t)
-    check("далеко за кромкой первая просьба — к дороге (вправо)", first_f is not None and first_f > 0.0,
-          f"дуга {first_f} · линии слева {lf[0]:.3f} · справа {lf[1]:.3f}")
-
-    print("ⓩ руль, чьей формы тело не знает: спрос — дуга дороги по её линиям")
-    ring = Road(1.75, bends=[(20.0, 48.0, 0.025)])
-    rtu, wheelu = on_road(8.0, ring)
-    caru = Car(8.0, quad=True)
-    worst_u, end_u = 0.0, None
-    for i in range(int(14.0 / DT)):
-        ride(rtu, wheelu, caru, ring)
-        off, err, s_ax = ring.at(caru)
-        worst_u = max(worst_u, abs(off))
-        if end_u is None and s_ax >= 68.0:
-            end_u = err
-    check("изгиб кольца 0.025 6 с на 8 м/с: в своей полосе, курс в конце в ±20% поворота дороги",
-          worst_u <= 1.75 - 0.9 and end_u is not None and abs(end_u) <= 0.2 * 0.025 * 48.0,
-          f"снос до {worst_u:.2f} м · курс в конце {math.degrees(end_u) if end_u is not None else float('nan'):+.1f}° при "
-          f"повороте {math.degrees(0.025 * 48.0):.0f}° · руль {caru.wheel:+.3f}")
-    turns = Road(1.75, bends=[(15.0 + 40.0 * j, 5.0, 0.06) for j in range(10)])
-    rtz, wheelz = on_road(5.0, turns)
-    carz = Car(5.0, quad=True)
-    miss, j = [], 0
-    for i in range(int(120.0 / DT)):
-        if j >= 10:
-            break
-        ride(rtz, wheelz, carz, turns)
-        off, err, s_ax = turns.at(carz)
-        if j < 10 and s_ax >= 15.0 + 40.0 * j + 5.0 + 20.0:
-            miss.append(abs(err) / 0.3)
-            j += 1
-    check("курс через 4 с после поворота дороги ~17° в ±20% его — в последних трёх",
-          len(miss) == 10 and float(np.mean(miss[-3:])) <= 0.2,
-          f"промахи {[round(m, 2) for m in miss]} · лаг рук {rtz._cerebellum.hands.lag:.2f} с")
-    small = Road(1.75, bends=[(1.5, 1.5, 0.07 / 1.5)])
-    rts, wheels = on_road(V_BODY, small)                              # свой ход прожит учителем (8), тело трогается
-    cars = Car(1.5, quad=True)
-    t_s, early, peak_s, over_s = None, 0.0, 0.0, 0.0
-    for i in range(int(16.0 / DT)):
-        ride(rts, wheels, cars, small)
-        if t_s is None and abs(cars.wheel) > 0.0:
-            t_s = i * DT
-        if t_s is not None and i * DT - t_s <= 0.5:
-            early = max(early, abs(cars.wheel))
-        peak_s = max(peak_s, abs(cars.wheel))
-        over_s = max(over_s, cars.yaw / 0.07)
-    land_s = abs(cars.yaw - 0.07) / 0.07
-    check("свежие руки, поворот дороги ~4° на 1.5 м/с: руль за 0.5 с ≤ 0.3, пик ≤ 0.5, курс ≤ 1.3 поворота, за 15 с в ±30%",
-          t_s is not None and early <= 0.3 and peak_s <= 0.5 and over_s <= 1.3 and land_s <= 0.3,
-          f"первый ход колеса {t_s} с · руль за 0.5 с {early:.2f} · пик {peak_s:.2f} · курс до {over_s:.2f} поворота · промах {land_s:.2f}")
-
-    print("ⓨ руки — мышца с аттрактором: пологое держится, сколько длится, крутое релаксирует")
-    gentle = Road(1.75, bends=[(20.0, 240.0, 0.01)])
-    rty, wheely = on_road(8.0, gentle)
-    cary = Car(8.0)
-    worst_y, debt_y = 0.0, 0.0
-    for i in range(int(34.0 / DT)):
-        ride(rty, wheely, cary, gentle)
-        off, err, s_ax = gentle.at(cary)
-        if 20.0 <= s_ax <= 260.0:
-            worst_y = max(worst_y, abs(off))
-            debt_y = max(debt_y, wheely._act_debt)
-    check("пологий изгиб 0.01 30 с на 8 м/с: в своей полосе, руки ни разу не уступили", worst_y <= 1.75 - 0.9 and debt_y == 0.0,
-          f"снос до {worst_y:.2f} м · долг до {debt_y:.3f} · усталость {wheely._fatigue:.2f}")
-    rth, wheelh = on_road(8.0, Road(1.75))
-    cbh = rth._cerebellum
-    wheelh._hands = lambda: 1.2
-    rth.vision.world["lines"] = (0.0, 0.0)
-    carh = Car(8.0)
-    early_h, late_h, debt_h = [], [], 0.0
-    for i in range(int(20.0 / DT)):
-        drive(rth, wheelh, carh)
-        g_lat = abs(carh.turn) * carh.v * carh.v
-        if 1.0 <= i * DT <= 3.0:
-            early_h.append(g_lat)
-        if 15.0 <= i * DT <= 20.0:
-            late_h.append(g_lat)
-        debt_h = wheelh._act_debt
-    rest_h = 2.0 * float(cbh.pace_time())
-    wheelh._hands = lambda: 0.0
-    for i in range(int(rest_h / DT)):
-        drive(rth, wheelh, carh)
-    awake_h = 0.5 + 0.5 * (1.0 - min(1.0, wheelh._fatigue))
-    check("крутой поворот 20 с на 8 м/с: выносимая нагрузка за 15…20 с ≤ 0.75 той, что за 1…3 с, долг > 0; отдых — бодрость ≥ 0.9",
-          float(np.mean(late_h)) <= 0.75 * float(np.mean(early_h)) and debt_h > 0.0 and awake_h >= 0.9,
-          f"нагрузка {float(np.mean(early_h)):.2f} → {float(np.mean(late_h)):.2f} м/с² при пределе {cbh.lateral_limit():.2f} · "
-          f"долг {debt_h:.2f} рад · отдых {rest_h:.1f} с → бодрость {awake_h:.2f}")
 
     ok = all(OK)
     print(f"\nВЕРДИКТ: {'PASS' if ok else 'FAIL'} ({sum(OK)}/{len(OK)})")

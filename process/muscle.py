@@ -1,10 +1,11 @@
 """Мышца: одно движение тела — закон один на все (руки · ноги · шея: поворот, наклон, кивок; новое звено — объявить его
 геометрию в законе источника, мышцу и кого она разгружает).
 
-У мысли — поле и операции над ним; у тела — звенья, и над КАЖДЫМ одни и те же семь операций (09-23):
+У мысли — поле и операции над ним; у тела — звенья, и над КАЖДЫМ одни и те же операции (09-23):
   ① тянуть к нужному чувству — `pull`: тяга = нужное чувство / прожитое усиление;
   ② прожить ответ тела — `feel`: усиление и лаг из своих пар «тяга → прочувствованное»;
-  ③ ждать своё чувство — `promise`: связь «вид → что звено потом почувствует»;
+  ③ ⊗ ждать своё чувство по виду — посул «вид → что звено потом почувствует» (до 09-28): руки и ноги читают поле дуг, а не
+    память видов (Игорь 09-28: «всё читать со стоячего поля или теменной»);
   ④ долг несбывшегося — `owe`: тянул, а тело не ответило, — копится и отпускает акт у потребителя (упор хода — тоже он);
   ⑤ разгружать звено до себя — где звену стоять, говорит предыдущее в цепи (у зовущего, `Wheel`);
   ⑥ держать против нагрузки — `load` ⊕ `brace`: что мир добавил звену сверх ответа на тягу, и чего от мира ждать;
@@ -37,12 +38,6 @@ LAGS = np.arange(0.0, 0.91, 0.06)    # на каких лагах тело мо�
 HALF = 0.5
 
 
-def _on(ctx):
-    """Контекст float64 там, где он живёт: массив хоста — на хосте, тензор устройства — на устройстве (вид, `InnerEye.hold_view`)."""
-    if isinstance(ctx, np.ndarray) or not hasattr(ctx, "numel"):
-        return np.asarray(ctx, dtype=np.float64)
-    return ctx.double()
-
 
 def _forget(at, t: float) -> float:
     """Доля прожитого, что остаётся через время мира от `at` до `t`: память `TAU_S`; часы, пошедшие назад (другой мир),
@@ -51,18 +46,12 @@ def _forget(at, t: float) -> float:
 
 
 class Assoc:
-    """Связь «контекст → что звено потом почувствовало» — ③ посул вида и ⑥ ожидание нагрузки живут одним законом:
-    дельта-правило (так учится лазающее волокно мозжечка — ни матриц, ни истории кадров) ⊕ РАЗМЕР посула, сверенный с
+    """Связь «контекст → что звено потом почувствовало» — ⑥ ожидание нагрузки:
+    дельта-правило (так учится лазающее волокно мозжечка — ни матриц, ни истории кадров) ⊕ РАЗМЕР ожидания, сверенный с
     прожитым: отношение прочувствованного к обещанному по прожитым урокам — малый шаг правила в широком контексте учит знак
     раньше величины (живьём 09-20 посул был верен знаком и втрое мал). Суммы размера забывают за `TAU_S` секунд мира, как
-    суммы ответа: ранние дикие веса молодой связи не травят размер навсегда. Веса живут там же, где контекст (вид — на
-    устройстве, нагрузки звеньев — на хосте); связка хранит их на хосте."""
+    суммы ответа: ранние дикие веса молодой связи не травят размер навсегда."""
     __slots__ = ("w", "n", "said2", "said_felt", "at")
-
-    def _with(self, x) -> None:
-        """Веса — туда, где живёт контекст `x` (связка поднимает их на хосте, вид живёт на устройстве)."""
-        if self.w is not None and isinstance(self.w, np.ndarray) != isinstance(x, np.ndarray):
-            self.w = x.new_tensor(self.w) if isinstance(self.w, np.ndarray) else self.w.cpu().numpy()
 
     def __init__(self) -> None:
         self.w = None                                # веса по входам контекста; None — связь ещё не училась
@@ -76,10 +65,9 @@ class Assoc:
         контекста с физической единицей — отолиты в g): сигнал много меньше единицы учит в меру себя, а не нормированно
         (09-23 живьём: шум отолитов стоящего кузова, 0.02 м/с², давал шагу нормированного правила гигантский размах, и
         шея дёргала голову тягой ±1). `t` — часы тела."""
-        x = _on(ctx)
-        self._with(x)
+        x = np.asarray(ctx, dtype=np.float64)
         if self.w is None or self.w.shape[0] != x.shape[0]:
-            self.w, self.n = (np.zeros(x.shape[0]) if isinstance(x, np.ndarray) else x.new_zeros(x.shape[0])), 0
+            self.w, self.n = np.zeros(x.shape[0]), 0
         n2 = max(float(x @ x), float(unit) ** 2)
         if n2 > 1e-12 and felt == felt:
             said = float(self.w @ x)                     # что связь обещала ДО того, как этот урок её поправил
@@ -90,28 +78,17 @@ class Assoc:
             self.w += float(share) * (float(felt) - said) * x / n2
             self.n += 1
 
-    def said(self, ctx) -> float:
-        """Что связь обещает по контексту сейчас — сырой вес, без размера: урок ОШИБКОЙ (`Vision._expect_load`) правит
-        обещанное на поправку, которую пришлось сделать обратной связи. Связь не училась — не обещает ничего."""
-        x = _on(ctx)
-        self._with(x)
-        if self.w is None or self.w.shape[0] != x.shape[0]:
-            return 0.0
-        return float(self.w @ x)
-
     def expect(self, ctx) -> "float | None":
         """Что тело почувствует по этому контексту; None, пока связь не прожита."""
         if self.w is None or self.n < MIN_LIVED or not self.said_felt > 0.0:
             return None                              # связь не прожита — или обещанное ещё не сходилось с прочувствованным
-        x = _on(ctx)
-        self._with(x)
+        x = np.asarray(ctx, dtype=np.float64)
         if x.shape[0] != self.w.shape[0]:
             return None
-        return float(self.w @ x) * self.said_felt / self.said2   # посул в прожитом размере
+        return float(self.w @ x) * self.said_felt / self.said2   # ожидание в прожитом размере
 
     def to_dict(self) -> dict:
-        w = None if self.w is None else (self.w if isinstance(self.w, np.ndarray) else self.w.cpu().numpy())
-        return {"w": None if w is None else [float(a) for a in w], "n": int(self.n),
+        return {"w": None if self.w is None else [float(a) for a in self.w], "n": int(self.n),
                 "said": [float(self.said2), float(self.said_felt)], "at": self.at}
 
     @classmethod
@@ -125,7 +102,7 @@ class Assoc:
 
 
 class Muscle:
-    __slots__ = ("sides", "_cmd", "_at", "_w", "_wa", "_o", "_oo", "_c", "_cc", "_co", "lag", "_gain", "bias", "promise",
+    __slots__ = ("sides", "_cmd", "_at", "_w", "_wa", "_o", "_oo", "_c", "_cc", "_co", "lag", "_gain", "bias",
                  "brace", "debt", "side", "_asked", "load", "_trial_t0")
 
     def __init__(self, sides: int) -> None:
@@ -141,7 +118,6 @@ class Muscle:
         self.lag = 0.0                               # τ: через сколько секунд тело отвечает тяге (прожито, не объявлено)
         self._gain = None                            # g: чувство = g·тяга + b на лаге τ; None, пока не прожито
         self.bias = 0.0                              # b: что тело чувствует при нулевой тяге на прожитой прямой (у педали — порог)
-        self.promise = Assoc()                       # ③ что ВИД сулит звену почувствовать (руки — поворот, ноги — дугу впереди)
         self.brace = Assoc()                         # ⑥ какую нагрузку мир добавит звену (звенья позы — бросок кузова)
         self.debt = 0.0                              # ДОЛГ АКТА: что тяга должна была дать телу и не дала, в единице ∫чувства (`owe`)
         self.side = 0.0                              # в какую сторону тянул акт, копящий долг (знак тяги; 0 — ещё ни в какую)
@@ -305,7 +281,7 @@ class Muscle:
                 "sums": {"w": self._w, "wa": self._wa, "o": self._o, "oo": self._oo,
                          "c": self._c.tolist(), "cc": self._cc.tolist(), "co": self._co.tolist()},
                 "lag": float(self.lag), "gain": self._gain, "bias": float(self.bias),
-                "promise": self.promise.to_dict(), "brace": self.brace.to_dict()}
+                "brace": self.brace.to_dict()}
 
     @classmethod
     def from_dict(cls, d: dict) -> "Muscle":
@@ -318,5 +294,5 @@ class Muscle:
         m._c, m._cc, m._co = (np.asarray(s[k], dtype=float) for k in ("c", "cc", "co"))
         m.lag, m._gain = float(d["lag"]), (None if d["gain"] is None else float(d["gain"]))
         m.bias = float(d["bias"])
-        m.promise, m.brace = Assoc.from_dict(d["promise"]), Assoc.from_dict(d["brace"])
+        m.brace = Assoc.from_dict(d["brace"])
         return m

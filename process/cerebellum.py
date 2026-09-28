@@ -1,7 +1,7 @@
 """Мозжечок: ожидаемое чувство собственного акта против прожитого, на прожитых статистиках без констант.
 
 Чем тело отвечает на тягу каждой своей мышцы (прожитая прямая на своём лаге) — у самой мышцы (`process/muscle.Muscle`; руки —
-`hands`: поворот каналов = g·руль·ход на лаге τ — по ней акт рук переводит нужную дугу в шаг колеса (`Wheel._act`); ноги —
+`hands`: поворот каналов = g·руль·ход на лаге τ — по ней руки переводят спрос поля дуг в ход колеса (`Wheel._hands`); ноги —
 `feet`: толчок отолитов = g·газ + порог; шея — `neck`, `tilt` и `nod`: поворот, наклон к плечу и кивок головы на туловище);
 боковой бросок и торможение — пределы педали. НОРМЫ — МИРА (09-24, Игорь: «учиться только ошибкой»): пределы, которыми тело живёт, проживаются,
 пока тело везёт мир (учитель, закон источника `foreign`), — своя езда их только читает (`Wheel.live_frame`); пока прожито
@@ -17,8 +17,7 @@ WINDOW_S = BODY_WINDOW_S   # секунд мира истории — минут
 
 
 class Cerebellum:
-    __slots__ = ("_lat", "_lon", "_loom", "_flow", "_pull", "_pace", "_line_l", "_line_r", "hands",
-                 "feet", "neck", "tilt", "nod", "_t")
+    __slots__ = ("_lat", "_lon", "_loom", "_flow", "_edge", "_insist", "_pace", "hands", "feet", "neck", "tilt", "nod", "_t")
 
     def __init__(self) -> None:
         # прожитая нагрузка тела по осям, без удара — ОДНА статистика на ось: вестибуляр читает из неё избыток
@@ -27,12 +26,9 @@ class Cerebellum:
         self._lon = Lived(WINDOW_S, MIN_LIVED)       # |g_lon| — вдавливает и бросает вперёд
         self._loom = Lived(WINDOW_S, MIN_LIVED)      # набегание по ходу, 1/с, без удара — норма ног (`Wheel._feet`)
         self._flow = Lived(WINDOW_S, MIN_LIVED)      # поток сцены, 1/с (ход глаза / обычная дальность видимого), без удара — норма ног
-        self._pull = Lived(WINDOW_S, MIN_LIVED)      # тяга рук (сильнейшая из двух), 1/м, без удара — норма рук (`Wheel._hands`)
+        self._edge = Lived(WINDOW_S, MIN_LIVED)      # набегание края своей земли по ходу, 1/с, без удара — норма ног
+        self._insist = Lived(WINDOW_S, MIN_LIVED)    # настойчивость поля дуг, без удара — мера спроса поля (`Vision._ground_step`)
         self._pace = Lived(WINDOW_S, MIN_LIVED)      # ход тела под газом, м/с, без удара — каким ходом тело живёт
-        # линии дороги слева · справа (1/разнос², `Vision.world["lines"]`), без удара — между какими линиями тело живёт, пока его
-        #   везёт мир: уставка центровки рук (`Wheel._senses`)
-        self._line_l = Lived(WINDOW_S, MIN_LIVED)
-        self._line_r = Lived(WINDOW_S, MIN_LIVED)
         self.hands = Muscle(2)                        # руки: тяга — руль·скорость, чувство — поворот каналов (`Wheel.live_frame`)
         self.feet = Muscle(1)                         # ноги: тяга — газ, чувство — продольный толчок отолитов (`Wheel._feel_feet`)
         self.neck = Muscle(2)                         # шея: тяга — её команда, чувство — поворот головы на теле, рад/с (`Wheel.live_frame`)
@@ -69,42 +65,31 @@ class Cerebellum:
         отпускает; None, пока не прожито."""
         return self._flow.percentile(90)
 
-    def feel_pull(self, pull: float, crashed: bool) -> None:
-        """Прожитая тяга рук без удара: стоящее у края полосы, мимо которого хороший водитель едет не сворачивая."""
-        if not crashed:
-            self._pull.add(float(pull), self._t)
+    def feel_edge(self, lam: float, crashed: bool) -> None:
+        """Прожитое набегание края своей земли (обратное время до пересечения линии своей дугой) без удара."""
+        if not crashed and lam == lam:
+            self._edge.add(float(lam), self._t)
 
-    def pull_limit(self) -> "float | None":
-        """Какой тягой руки обычно живут без удара, рад (угол обхода) — девятый дециль: сверх него стоящее в полосе берёт
-        руль; None, пока не прожито."""
-        return self._pull.percentile(90)
+    def edge_limit(self) -> "float | None":
+        """Как скоро по времени тело обычно подходит к краю своей земли, 1/с — девятый дециль прожитого набегания края: сверх
+        него на своей дуге — «надо повернуть», газ уходит (`Wheel._senses`); None, пока не прожито."""
+        return self._edge.percentile(90)
+
+    def feel_insist(self, insist: float, crashed: bool) -> None:
+        """Прожитая настойчивость поля дуг без удара — как поле обычно настаивает, пока тело ведёт мир."""
+        if not crashed and insist == insist:
+            self._insist.add(float(insist), self._t)
+
+    def insist_limit(self) -> "float | None":
+        """Как поле дуг настаивает, когда настаивает, — девятый дециль прожитой настойчивости: в его мере поле просит дугу
+        (`Vision._ground_step`: ровное поле почти ничего, настаивающее как в изгибе — всю); None, пока не прожито."""
+        return self._insist.percentile(90)
 
     def feel_pace(self, v: float, gas: float, crashed: bool) -> None:
         """Ход тела под газом, без удара."""
         if not crashed and gas > 0.0 and v == v:
             self._pace.add(float(v), self._t)
 
-    def feel_lines(self, left: float, right: float, crashed: bool) -> None:
-        """Прожитые линии дороги по сторонам без удара — между какими линиями тело живёт."""
-        if not crashed:
-            self._line_l.add(float(left), self._t)
-            self._line_r.add(float(right), self._t)
-
-    def lines_lived(self) -> "tuple | None":
-        """Уставка центровки — обычные линии дороги слева и справа, 1/разнос² (центр прожитого); None, пока не прожиты или
-        с какой-то стороны тело линий не видело."""
-        a, b = self._line_l.center(), self._line_r.center()
-        if a is None or b is None or not (a > 0.0 and b > 0.0):
-            return None
-        return float(a), float(b)
-
-    def hands_horizon(self, dt: float) -> float:
-        """Горизонт рук, секунд: колесо руки доворачивают не быстрее `1/(e·лаг)` (`Wheel._motor_emit`), а петля вокруг этой
-        петли — «вид → место → колесо → поворот тела» — гасит отклонение ещё в e раз медленнее: `e·e·лаг`, и лаг не короче
-        самого тика. Своим ходом он — досягаемость рук: за неё место просит курс и акт ставит дугу (`Wheel._act`); за него же
-        руки видят место медианой — миг короче половины петли не виден."""
-        import math
-        return math.e * math.e * max(float(self.hands.lag), float(dt), 1e-3)
 
     def own_pace(self) -> "float | None":
         """Каким ходом тело «едет», м/с — нижний дециль прожитого хода под газом; None, пока не прожито."""
@@ -161,9 +146,8 @@ class Cerebellum:
     # ── связка ──
     def to_dict(self) -> dict:
         return {"lat": self._lat.to_list(), "lon": self._lon.to_list(),
-                "loom": self._loom.to_list(), "flow": self._flow.to_list(), "pull": self._pull.to_list(),
-                "pace": self._pace.to_list(),
-                "line_l": self._line_l.to_list(), "line_r": self._line_r.to_list(),
+                "loom": self._loom.to_list(), "flow": self._flow.to_list(), "edge": self._edge.to_list(),
+                "insist": self._insist.to_list(), "pace": self._pace.to_list(),
                 "hands": self.hands.to_dict(), "feet": self.feet.to_dict(), "neck": self.neck.to_dict(),
                 "tilt": self.tilt.to_dict(), "nod": self.nod.to_dict(),
                 "t": float(self._t)}
@@ -175,10 +159,9 @@ class Cerebellum:
         c._lon.restore(d["lon"])
         c._loom.restore(d["loom"])
         c._flow.restore(d["flow"])
-        c._pull.restore(d["pull"])
+        c._edge.restore(d["edge"])
+        c._insist.restore(d["insist"])
         c._pace.restore(d["pace"])
-        c._line_l.restore(d["line_l"])
-        c._line_r.restore(d["line_r"])
         c.hands, c.feet, c.neck = Muscle.from_dict(d["hands"]), Muscle.from_dict(d["feet"]), Muscle.from_dict(d["neck"])
         c.tilt, c.nod = Muscle.from_dict(d["tilt"]), Muscle.from_dict(d["nod"])
         c._t = float(d["t"])
