@@ -2,12 +2,12 @@
 
 Стенд — не судья органа на мире: он спрашивает, делают ли закон мышцы (`process/muscle`), законы звеньев руля
 (`process/wheel`: `posture` · `release` · `_posture` · `_trial` · `_try` · `_feel_joint` · `_posture_lessons` · `_load_ctx` ·
-`_feel_feet` · `live_frame` · `_hands` · `_motor_emit`) и ПОЛЕ ДУГ теменной коры (`process/parietal.Parietal.field`) то, что
-обещают, на теле, чьи числа известны. Голова — та же физика, что у живого хоста (`process/carla_host.Head`: поворот, наклон,
+`_feel_feet` · `live_frame` · `_hands` · `_motor_emit`) и ПУТЬ, который зрение читает из набегания клеток поля
+(`process.vision.way_of`), то, что обещают, на теле, чьи числа известны. Голова — та же физика, что у живого хоста (`process/carla_host.Head`: поворот, наклон,
 кивок); ноги — простая продольная модель (разгон K·газ·(1 − v/V) минус качение); кузов — кинематика (кривизна колёс идёт за
 рулём `G_TRUE` на единицу руля с запаздыванием `TAU_CAR`). Звенья — настоящие (`Cerebellum`, `Wheel` на заглушке дома: у
-заглушки есть тело, ход, мир глаза и НАСТОЯЩАЯ теменная кора, в которую глаз стенда кладёт то, что видел бы живой глаз, —
-линии кромок дороги и землю со стоящим в ±45° от курса, `see`). Нормы мира тело проживает, пока его ведёт учитель стенда по
+заглушки есть тело, ход и мир глаза; глаз стенда отдаёт то, что прочло бы живое поле, — набегание каждой крупной клетки
+сетчатки на оси тела (земля, свой капот, стоящее) и линии кромок в углах, `see`, — и путь читается тем же законом, что живьём). Нормы мира тело проживает, пока его ведёт учитель стенда по
 той же дороге (`teach`: чистое преследование оси — руль мира, не тела), потом едет само. Бары названы ДО прогона:
 
   ⓐ физика: расслабленная шея (тяг нет), боковой бросок 1.9 м/с² → через 2 с голова наклонена наружу на −NECK_LOAD·1.9
@@ -94,7 +94,8 @@ from process.carla_host import NECK_LOAD, NECK_MAX_RAD, NECK_RATE_RAD_S, Head  #
 from process import vectors  # noqa: E402
 from process.cerebellum import Cerebellum  # noqa: E402
 from process.muscle import Muscle  # noqa: E402
-from process.parietal import Parietal, ask_of, reach_of  # noqa: E402
+from process.vision import SPOKES_LEAST, ground_of, way_of  # noqa: E402
+from adapters.eye import cell_dirs, default_eye  # noqa: E402
 from process.wheel import POSTURE, Wheel  # noqa: E402
 
 DT = 0.05                  # тик мира живого судьи, с
@@ -105,7 +106,13 @@ G_TRUE, TAU_CAR = 0.12, 0.15              # кузов стенда: криви�
 QUAD = 0.32                               # руль стенда, которого тело не знает: кривизна = QUAD·руль·|руль|, 1/м
 EYE_H, NOSE, HALF_W = 1.5, 1.0, 0.95      # глаз стенда над дорогой, перёд тела впереди глаза, полуширина кузова, м
 MOMENT_S = 0.2                            # миг — как у дома (`Runtime.MOMENT_S`)
-VIEW = math.radians(45.0)                 # глаз стенда видит землю и стоящее в ±45° от курса (поле пары острой камеры)
+VIEW = math.radians(75.0)                 # глаз стенда видит землю и стоящее в ±75° от курса (полуполе сетчатки)
+H_THING = 1.5                             # высота стоящего стенда (машина, стена), м
+_EYE = default_eye()
+CX, CY = cell_dirs(np.asarray(_EYE.ecc_of(), dtype=float), np.asarray(_EYE._alpha, dtype=float))   # клетки на оси тела, рад
+CW = np.broadcast_to(np.diff(np.asarray(_EYE._ang[1], dtype=float))[:, None], CX.shape)            # их ширина, рад
+_EDGE = np.asarray(_EYE._ang[1], dtype=float)
+AREA = np.broadcast_to((2.0 * np.pi * (np.cos(_EDGE[:-1]) - np.cos(_EDGE[1:])) / CX.shape[1])[:, None], CX.shape)
 from process.wheel import EYE_RANGE as RANGE  # noqa: E402  (свой диапазон глаза — анатомия, 15°)
 
 OK = []
@@ -124,9 +131,8 @@ def house(going=None, cb=None, v=V_BODY):
     rt = SimpleNamespace(_cerebellum=Cerebellum() if fresh else cb,
                          _video_stream=SimpleNamespace(body=SimpleNamespace(v=float(v), pace=float(v) / 8.3), _depth_law=None),
                          gaze=SimpleNamespace(_going=going if going is not None else (lambda: None), way=lambda: None),
-                         vision=SimpleNamespace(world={"free": float("inf"), "edge": float("inf"), "open": 0.0, "insist": 0.0,
-                                                       "ask": None, "flow": float("nan")},
-                                                parietal=Parietal()),
+                         vision=SimpleNamespace(world={"loom": 0.0, "edge": 0.0, "flow": float("nan"), "ground": float("nan"),
+                                                       "way": None, "ask": None, "insist": float("nan")}),
                          vestibular=SimpleNamespace(_feel_load=lambda a, b: None),
                          _gaze_hold={"dir": None}, _crashed_now=False, _appraise_and_apply=lambda x: None)
     if fresh:
@@ -251,50 +257,45 @@ def box(s0, off, half_len, half_wid, road) -> tuple:
 
 
 def see(rt, car, road, things=(), noise=None):
-    """ГЛАЗ СТЕНДА — в теменную кору стенда то, что видел бы живой глаз: пространство едет ходом тела (`carry`), кромки дороги
-    ложатся в линии (энергия 1 на точку, `noise` — множители энергии левой и правой кромки этого тика), земля перед телом —
-    в стоящее «не стоит», контур стоящего (`things` — точки мира) — «стоит»; всё в ±45° от курса. Наружу — поле дуг в мир
-    глаза дома тем же законом, что живьём (`Vision._ground_step`: охват по прожитому времени до касания, спрос в мере
-    прожитой настойчивости)."""
-    par, cb, iw = rt.vision.parietal, rt._cerebellum, rt.vision.world
-    par.carry(car.v * DT / EYE_H, car.turn * car.v * DT, DT, MOMENT_S, car.v / EYE_H if car.v > 0.0 else None, NOSE / EYE_H)
+    """ГЛАЗ СТЕНДА — то, что прочло бы живое поле: у каждой крупной клетки сетчатки (центр — на оси тела, в ±75° от курса) доля
+    пути до того, что она видит, за тик — земля (`h/sin γ` по лучу), свой капот (земля ближе переда: едет с телом — ноль),
+    стоящее (`things` — точки контура, высотой `H_THING`; ближнее в своём направлении закрывает дальнее); линии — точки кромок
+    дороги в углах (вправо, ниже горизонта; `noise` — множители энергии левой и правой кромки этого тика, линия — не слабее
+    половины сильнейшей). Путь — тем же законом, что живьём (`way_of`)."""
+    cb, iw = rt._cerebellum, rt.vision.world
+    a = car.v * DT
+    gam = -CY
+    tg = np.tan(np.maximum(gam, 1e-9))
+    fwd_g = np.where(gam > 0.0, EYE_H / tg, np.inf)
+    R = np.where(gam > 0.0, np.hypot(np.hypot(fwd_g, fwd_g * np.tan(CX)), EYE_H), np.inf)
+    body = (gam > 0.0) & (fwd_g < NOSE)                                # под капотом — свой капот: едет с телом
+    if len(things):
+        tx = np.concatenate([np.asarray(t[0], dtype=float).ravel() for t in things])
+        ty = np.concatenate([np.asarray(t[1], dtype=float).ravel() for t in things])
+        bx, by = body_frame(car, tx, ty)
+        f = bx > 0.0
+        az, rng = np.arctan2(by[f], bx[f]), np.hypot(bx[f], by[f])
+        top, base = np.arctan2(EYE_H - H_THING, rng), np.arctan2(EYE_H, rng)
+        hw = 0.5 * CW[..., None]
+        hit = ((np.abs(az - CX[..., None]) <= hw) & (gam[..., None] >= top - hw) & (gam[..., None] <= base + hw))
+        r_t = np.where(hit, rng / np.cos(np.clip(gam, -1.0, 1.0))[..., None], np.inf).min(axis=-1)
+        R = np.minimum(R, r_t)
+        body &= ~np.isfinite(r_t)
+    q = np.where(np.isfinite(R) & ~body, a / np.maximum(R, 1e-9), 0.0)
+    ok = np.abs(CX) <= VIEW
     fx, fy = body_frame(car, *road.pts)
-    lx = Parietal.LINES
-    near = ((fx >= EYE_H) & (fx <= lx[0][1] * EYE_H) & (np.abs(fy) <= lx[1][0] * EYE_H)
-            & (np.abs(np.arctan2(fy, fx)) <= VIEW))
-    e = np.ones(int(near.sum()))
+    vis = (fx > NOSE) & (np.abs(np.arctan2(fy, fx)) <= VIEW)
+    e = np.ones(int(vis.sum()))
     if noise is not None:
         nl, nr = noise
-        e = np.where(road.side[near] < 0.0, nl, nr) * e
-    par.lines.see(fx[near] / EYE_H, fy[near] / EYE_H, e, total=True)
-    i0 = int(np.argmin((road.x - car.x) ** 2 + (road.y - car.y) ** 2))
-    ss, oo = np.meshgrid(road.s[i0] + np.arange(1.0, 60.0, 1.0), np.arange(-road.half - 3.0, road.half + 3.01, 0.5))
-    gx, gy = road.point(ss.ravel(), oo.ravel())
-    px, py, st = [gx], [gy], [np.zeros(gx.size)]
-    for tx, ty in things:
-        px.append(tx)
-        py.append(ty)
-        st.append(np.ones(np.asarray(tx).size))
-    bx, by = body_frame(car, np.concatenate(px), np.concatenate(py))
-    stand = np.concatenate(st)
-    vis = (bx > 0.0) & (np.abs(np.arctan2(by, bx)) <= VIEW)
-    if len(things):
-        # глаз видит стоящее — и не видит того, что за ним: точка дальше стоящего в том же направлении (±1°) закрыта
-        ang, rng = np.arctan2(by, bx), np.hypot(bx, by)
-        bins = np.round(np.degrees(ang)).astype(np.int64)
-        wall = {}
-        for b, r in zip(bins[stand > 0.5], rng[stand > 0.5]):
-            wall[int(b)] = min(wall.get(int(b), np.inf), float(r))
-        behind = np.array([r > wall.get(int(b), np.inf) + 0.3 for b, r in zip(bins, rng)])
-        vis &= ~behind | (stand > 0.5)
-    par.see_stands(bx[vis] / EYE_H, by[vis] / EYE_H, stand[vis], bx[vis] / EYE_H)
-    own = cb.own_pace()
-    pace = max(car.v, own if own is not None else 0.0)
-    toward, insist, free, edge, close = par.field(reach_of(pace, cb.loom_limit()) / EYE_H, car.turn * EYE_H)
-    iw.update({"open": toward / EYE_H, "insist": insist, "free": free * EYE_H if free == free else float("nan"),
-               "edge": edge * EYE_H if edge == edge else float("nan"),
-               "flow": car.v * close / EYE_H if close == close else float("nan")})
-    iw["ask"] = ask_of(iw["open"], insist, cb.insist_limit())
+        e = np.where(road.side[vis] < 0.0, nl, nr) * e
+    line = e >= 0.5 * np.percentile(e, 99) if e.size else np.zeros(0, dtype=bool)
+    lx, lg = np.arctan2(fy[vis], fx[vis])[line], np.arctan2(EYE_H, fx[vis])[line]
+    got = ground_of(gam, q, ok, SPOKES_LEAST)
+    G, spread = got if got is not None else (float("nan"), 0.0)
+    lims = [v for v in (cb.loom_limit(), cb.edge_limit()) if v]
+    iw.update(way_of(G, spread, CX, gam, q, ok, lx, lg, car.turn * car.v * DT, DT, max(lims) if lims else None,
+                     cb.insist_limit(), AREA * ok))
 
 
 def pursue(car, road, place=0.0, quad=False) -> float:
@@ -309,8 +310,8 @@ def pursue(car, road, place=0.0, quad=False) -> float:
 
 
 def teach(rt, wheel, road, v, secs, place=0.0, quad=False, things=(), noise=None):
-    """УЧИТЕЛЬ ведёт тело по дороге `secs` секунд мира (`foreign`): глаз стенда кладёт увиденное в теменную кору, нормы мира
-    (нагрузка, поворот, набегание, поток, настойчивость поля, ход) проживаются, как живьём."""
+    """УЧИТЕЛЬ ведёт тело по дороге `secs` секунд мира (`foreign`): глаз стенда читает путь, нормы мира (нагрузка, поворот,
+    набегание, поток, настойчивость пути, ход) проживаются, как живьём."""
     car = Car(v, quad=quad)
     car.y = place
     for _ in range(int(secs / DT)):
@@ -318,11 +319,6 @@ def teach(rt, wheel, road, v, secs, place=0.0, quad=False, things=(), noise=None
         drive(rt, wheel, car, foreign=True, teacher_steer=pursue(car, road, place, quad), teacher_gas=0.3)
         rt._cerebellum.feel_pace(car.v, 0.3, False)
     return car
-
-
-def fresh_space(rt):
-    """Тело перенесли на старт — пространство начинает с чистого листа (перенос ходом не знает телепорта)."""
-    rt.vision.parietal = Parietal()
 
 
 def ride(rt, wheel, car, road, things=(), noise=None, feet=False):
@@ -556,7 +552,6 @@ def main() -> int:
         return float(rng_v.uniform(0.5, 1.5)), float(rng_v.uniform(0.5, 1.5))
     rtq, wheelq = house(v=5.0)
     teach(rtq, wheelq, straight_road, 5.0, 20.0, noise=jitter)        # нормы — под миром с тем же шумом линий
-    fresh_space(rtq)
     car = Car(5.0)
     worst_q, head_q, wheel_q = 0.0, 0.0, []
     for i in range(int(10.0 / DT)):
@@ -576,7 +571,6 @@ def main() -> int:
         return math.exp(wander[0]), math.exp(wander[1])
     rtb, wheelb = house(v=2.5)
     teach(rtb, wheelb, straight_road, 2.5, 20.0, noise=wandering)
-    fresh_space(rtb)
     carb = Car(2.5)
     worst_b = 0.0
     for i in range(int(30.0 / DT)):
@@ -588,7 +582,6 @@ def main() -> int:
     cb5 = rt5._cerebellum
     teach(rt5, wheel5, bend, 5.0, 30.0)
     for lap in range(2):                                               # второй круг: руки прожиты первым
-        fresh_space(rt5)
         car = Car(5.0)
         worst_off, end_err, after = 0.0, None, None
         for i in range(int(20.0 / DT)):
@@ -609,7 +602,6 @@ def main() -> int:
     rtu, wheelu = house(v=8.0)
     teach(rtu, wheelu, ring, 8.0, 12.0, quad=True)
     for lap in range(2):
-        fresh_space(rtu)
         caru = Car(8.0, quad=True)
         worst_u, end_u = 0.0, None
         for i in range(int(14.0 / DT)):
@@ -625,7 +617,6 @@ def main() -> int:
     gentle = Road(1.75, bends=[(20.0, 240.0, 0.01)])
     rty, wheely = house(v=8.0)
     teach(rty, wheely, gentle, 8.0, 20.0)
-    fresh_space(rty)
     cary = Car(8.0)
     worst_y = 0.0
     for i in range(int(34.0 / DT)):
@@ -637,7 +628,6 @@ def main() -> int:
     turns = Road(1.75, bends=[(15.0 + 40.0 * j, 5.0, 0.06) for j in range(10)])
     rtz, wheelz = house(v=5.0)
     teach(rtz, wheelz, turns, 5.0, 40.0, quad=True)
-    fresh_space(rtz)
     carz = Car(5.0, quad=True)
     miss, j = [], 0
     for i in range(int(120.0 / DT)):
@@ -654,7 +644,6 @@ def main() -> int:
     small = Road(1.75, bends=[(1.5, 1.5, 0.07 / 1.5)])
     rts, wheels = house(v=V_BODY)
     teach(rts, wheels, small, V_BODY, 10.0, quad=True)                 # свой ход прожит учителем (8), тело трогается
-    fresh_space(rts)
     cars = Car(1.5, quad=True)
     t_s, early, peak_s, over_s = None, 0.0, 0.0, 0.0
     for i in range(int(16.0 / DT)):
@@ -674,7 +663,6 @@ def main() -> int:
     wide = Road(3.5)
     rtn, wheeln = house(v=V_BODY)
     teach(rtn, wheeln, wide, V_BODY, 20.0)
-    fresh_space(rtn)
     carn = Car(V_BODY)
     carn.y = 1.2
     touched, first = False, None
@@ -693,7 +681,6 @@ def main() -> int:
     dashed = Road(1.75, dash=(3.0, 12.0), extra=(-5.25,))
     rtd, wheeld = house(v=V_BODY)
     teach(rtd, wheeld, dashed, V_BODY, 20.0)
-    fresh_space(rtd)
     card = Car(V_BODY)
     card.y = -0.5
     touched_d, first_d = False, None
@@ -715,11 +702,9 @@ def main() -> int:
     rto, wheelo = house(v=V_BODY)
     curvy = Road(1.75, bends=[(20.0, 40.0, 0.02), (80.0, 40.0, -0.02)])
     teach(rto, wheelo, curvy, V_BODY, 20.0)                             # нормы прожиты учителем, руки — своей ездой по изгибам
-    fresh_space(rto)
     caro = Car(V_BODY)
     for k in range(int(16.0 / DT)):
         ride(rto, wheelo, caro, curvy)
-    fresh_space(rto)
     caro = Car(V_BODY)
     thing = box(*parked, lane)
     walls = tuple(lane.point(np.arange(0.0, 160.0, 0.5), np.full(320, side * (1.75 + 2.5))) for side in (-1.0, 1.0))
@@ -840,7 +825,6 @@ def main() -> int:
     teach(rtl, wheell, ring_l, 8.2, 20.0)                              # учитель прожил кольцо: прямая, изгиб, прямая
     got = {}
     for lab, v_l, s_start in (("вход 9.4 м/с", 9.4, 50.0), ("учитель 8.2 м/с", 8.2, 50.0), ("прямая 9.4 м/с", 9.4, 0.0)):
-        fresh_space(rtl)
         carl = Car(v_l)
         carl.x = float(ring_l.point(s_start - 20.0, 0.0)[0])          # подъезд: глаз успевает положить пространство
         for k in range(int(20.0 / v_l / DT)):
@@ -884,7 +868,6 @@ def main() -> int:
     lane_p = Road(1.75)
     rtr, wheelr = house(v=V_BODY)
     teach(rtr, wheelr, lane_p, V_BODY, 20.0)
-    fresh_space(rtr)
     carr = Car(V_BODY)
     mid_car = box(45.0, 0.0, 2.25, 0.95, lane_p)
     wall = lane_p.point(np.arange(0.0, 120.0, 0.5), np.full(240, 2.6))  # дома у правой кромки
@@ -930,7 +913,7 @@ def main() -> int:
     cbw = rtw._cerebellum
     carw = Car(V_BODY)
     lim0 = cbw.lateral_limit()
-    rtw.vision.world["ask"], peak = 0.06, 0.0                          # своя дуга: спрос поля держит колесо
+    rtw.vision.world["ask"], rtw.vision.world["ground"], peak = 0.06 * EYE_H, V_BODY / EYE_H, 0.0   # своя дуга: спрос пути держит колесо
     for i in range(int(8.0 / DT)):
         drive(rtw, wheelw, carw)
         peak = max(peak, abs(carw.turn) * carw.v * carw.v)
