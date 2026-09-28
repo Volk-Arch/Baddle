@@ -50,24 +50,32 @@ def ground_of(gam, q, ok, least: int) -> "tuple | None":
     return g, 1.4826 * float(np.median(np.abs(r - g)))
 
 
-def way_of(G, spread, x, gam, q, ok, lx, lg, turn, step_s, lim, norm, area=None) -> dict:
+def around(m):
+    """Клетки сетчатки (кольца × спицы) ⊕ их соседи — кольцо и спица (спицы замкнуты)."""
+    return (m | np.roll(m, 1, axis=1) | np.roll(m, -1, axis=1) | np.pad(m, ((1, 0), (0, 0)))[:-1]
+            | np.pad(m, ((0, 1), (0, 0)))[1:])
+
+
+def way_of(G, spread, x, gam, q, ok, lx, lg, turn, step_s, lim, norm, area=None, stood=None) -> dict:
     """ПУТЬ — ЗАКОН ЧТЕНИЯ, без метров (Игорь 09-28: «человек не считает дальность, он смотрит скорость набегания»). Клетки:
     места от оси тела (`x` — вправо, `gam` — ниже, рад), доля пути до содержимого за шаг `q`, читает ли клетка (`ok`); линии
     мелких клеток (`lx`, `lg`, рад); свой поворот за шаг `turn` (рад, вправо — плюс); поток земли `G` (доля высоты глаза за
     шаг) и его разброс; нормы мира — прожитое время до касания `lim` (1/с: стоящего или края своей земли — что ближе) и
-    настойчивость `norm`; `area` — телесный угол читающих
-    клеток (поток сцены). Что набегает быстрее земли на своём месте сверх её разброса — СТОИТ; как далеко оно — отношение
+    настойчивость `norm`; `area` — телесный угол читающих клеток (поток сцены); `stood` — что стояло на прошлом шаге. Что
+    набегает быстрее земли на своём месте сверх её разброса — СТОИТ, и только как вещь: вещь накрывает не одну клетку и
+    держится во времени; как далеко оно — отношение
     потоков `G/q` (высот глаза), линия лежит на земле — `1/tg γ`. Свой ход — дуга поворота на поток земли. НОГАМ — набегание
     стоящего (не одной клетки: вещь накрывает соседние) в полосе своего хода (±1 высота глаза) и края своей земли (линия, которую тело на своём ходу пересечёт, дальше
     ближней точки), 1/с; РУКАМ И ВЗГЛЯДУ — поле безопасного хода (Gibson & Crooks 1938): популяция дуг (`ARCS`), каждую
     закрывает стоящее в её полосе, за линией, которую тело на ней пересечёт, она открыта наполовину; горизонт — докуда
     тело дойдёт за прожитое время до касания, но не дальше, чем глаз видит линии; куда открыто — популяционный вектор дуг,
     открытых сверх обычного (среднее популяции, не победитель — Lee, Rohrer & Sparks 1988), настойчивость — их доля во всей
-    открытости. → {`loom`, `edge` (1/с; None — глаз не читал, 0 — мир не течёт), `flow`, `ground` (1/с), `ask` — куда открыто в
+    открытости. → {`loom`, `edge` (1/с; None — глаз не читал, 0 — мир не течёт), `flow`, `ground` (1/с), `stood` — что стоит
+    на этом шаге (клетки), `ask` — куда открыто в
     мере прожитой настойчивости, дуга, 1/высота глаза (None — не прожито), `way` — хорда этой дуги на горизонте, рад от оси
     тела (глазу), `insist`}."""
     out = {"loom": None, "edge": None, "flow": float("nan"), "ground": float("nan"), "way": None, "ask": None,
-           "insist": float("nan")}
+           "insist": float("nan"), "stood": None}
     if q is None:
         return out
     if area is not None:
@@ -77,12 +85,14 @@ def way_of(G, spread, x, gam, q, ok, lx, lg, turn, step_s, lim, norm, area=None)
         return out
     out["ground"] = G / step_s
     stand = ok & (q > (G + 2.0 * spread) * np.maximum(np.sin(gam), 0.0)) & (q > 0.0)
-    # стоящее — вещь, а вещь накрывает не одну клетку: клетка стоит, если стоит и соседняя по сетчатке (кольцо ⊕ спица;
-    #   одиночная клетка — шум чтения, ⊗ 09-28 на записи кольца: максимум по одиночным клеткам давал набегание 3…20 1/с на
-    #   пустой прямой, норма набегания раздувалась, горизонт схлопывался за ближнюю точку, и путь молчал)
-    nb = (np.roll(stand, 1, axis=1) | np.roll(stand, -1, axis=1) | np.pad(stand, ((1, 0), (0, 0)))[:-1]
-          | np.pad(stand, ((0, 1), (0, 0)))[1:])
-    stand &= nb
+    # стоящее — вещь: накрывает не одну клетку (стоит и соседняя по сетчатке) и держится во времени (стояло и на прошлом шаге —
+    #   здесь или по соседству: за шаг вещь уходит не дальше соседней клетки). Одиночная клетка одного мига — шум чтения (⊗ 09-28
+    #   на записи кольца: без соседства — набегание 3…20 1/с на пустой прямой; без времени — «стоящее набегает» в 98% шагов,
+    #   p50 1.04 1/с; норма набегания раздувалась, горизонт схлопывался за ближнюю точку, путь молчал)
+    stand &= (np.roll(stand, 1, axis=1) | np.roll(stand, -1, axis=1) | np.pad(stand, ((1, 0), (0, 0)))[:-1]
+              | np.pad(stand, ((0, 1), (0, 0)))[1:])
+    out["stood"] = stand.copy()
+    stand &= around(stood) if stood is not None else np.zeros_like(stand)
     D = G / q[stand]                                                  # высот глаза: отношение потоков
     fwd, side, qs = D * np.cos(x[stand]), D * np.sin(x[stand]), q[stand]
     lf = 1.0 / np.tan(lg)                                             # линия лежит на земле: угол под горизонтом
@@ -134,6 +144,7 @@ class Vision:
         self._nod_prev = None            # насколько голова была кивнута на прошлом шаге мира, рад (подбородок вниз — плюс)
         self.world = None                # прожитое последнего шага мира: shift · surprise · explained · act_residual · advance · путь
         self._ground = float("nan")      # поток земли за шаг, доля высоты глаза — состояние: меняется не быстрее хода тела
+        self._stood = None               # что стояло на прошлом шаге (клетки взгляда): вещь держится во времени
         self.event = False               # событие мира на последнем шаге — неожиданность из ряда вон над своей историей
         self.memorable = False           # памятен ли кадр: событие мира ⊕ заряд разбора (`_appraise_frame`)
         self._appraised = None           # кадр, разобранный аппрайзалом (раз на кадр)
@@ -314,7 +325,10 @@ class Vision:
         fx, fy = fld._foe
         px, py = cell_dirs(fld._ecc, fld._alpha)
         x, gam = px - fx, fy - py                                     # вправо от оси тела · ниже неё, рад
-        ok = np.asarray(sight.seen, dtype=bool) & (np.asarray(mu, dtype=float) < HALF_SATURATED) & np.isfinite(q)
+        # набегание знает клетка, которую видит источник, чьё содержимое поле объяснило и от которой фокус расширения дальше её
+        #   ширины (у самого фокуса рычага нет — `InnerEye._looming`)
+        ok = (np.asarray(sight.seen, dtype=bool) & (np.asarray(mu, dtype=float) < HALF_SATURATED) & np.isfinite(q)
+              & (np.hypot(x, gam) >= fld._width[:, None]))
         seen_g = ground_of(gam, q, ok, SPOKES_LEAST)
         G, spread = self._ground, 0.0
         if seen_g is not None:
@@ -325,9 +339,11 @@ class Vision:
         lx, lg = self._lines(sight, (fx, fy))
         area = fld._area[:, None] * ok
         lims = [v for v in ((cb.loom_limit(), cb.edge_limit()) if cb is not None else ()) if v]
-        return way_of(G if seen_g is not None else float("nan"), spread, x, gam, q, ok, lx, lg,
-                      float(took[0]) if took is not None else 0.0, step_s, max(lims) if lims else None,
-                      cb.insist_limit() if cb is not None else None, area)
+        out = way_of(G if seen_g is not None else float("nan"), spread, x, gam, q, ok, lx, lg,
+                     float(took[0]) if took is not None else 0.0, step_s, max(lims) if lims else None,
+                     cb.insist_limit() if cb is not None else None, area, self._stood)
+        self._stood = out["stood"]
+        return out
 
     @staticmethod
     def _lines(sight, foe) -> tuple:

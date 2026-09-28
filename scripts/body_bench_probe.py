@@ -132,7 +132,8 @@ def house(going=None, cb=None, v=V_BODY):
                          _video_stream=SimpleNamespace(body=SimpleNamespace(v=float(v), pace=float(v) / 8.3), _depth_law=None),
                          gaze=SimpleNamespace(_going=going if going is not None else (lambda: None), way=lambda: None),
                          vision=SimpleNamespace(world={"loom": 0.0, "edge": 0.0, "flow": float("nan"), "ground": float("nan"),
-                                                       "way": None, "ask": None, "insist": float("nan")}),
+                                                       "way": None, "ask": None, "insist": float("nan"),
+                                                       "stood": None}),
                          vestibular=SimpleNamespace(_feel_load=lambda a, b: None),
                          _gaze_hold={"dir": None}, _crashed_now=False, _appraise_and_apply=lambda x: None)
     if fresh:
@@ -265,10 +266,10 @@ def see(rt, car, road, things=(), noise=None):
     cb, iw = rt._cerebellum, rt.vision.world
     a = car.v * DT
     gam = -CY
-    tg = np.tan(np.maximum(gam, 1e-9))
-    fwd_g = np.where(gam > 0.0, EYE_H / tg, np.inf)
-    R = np.where(gam > 0.0, np.hypot(np.hypot(fwd_g, fwd_g * np.tan(CX)), EYE_H), np.inf)
-    body = (gam > 0.0) & (fwd_g < NOSE)                                # под капотом — свой капот: едет с телом
+    low = gam > 1e-6                                                   # под горизонтом — земля (на самой его линии — небо)
+    fwd_g = np.where(low, EYE_H / np.tan(np.where(low, gam, 1.0)), np.inf)
+    R = np.where(low, np.hypot(np.hypot(fwd_g, fwd_g * np.tan(CX)), EYE_H), np.inf)
+    body = low & (fwd_g < NOSE)                                        # под капотом — свой капот: едет с телом
     if len(things):
         tx = np.concatenate([np.asarray(t[0], dtype=float).ravel() for t in things])
         ty = np.concatenate([np.asarray(t[1], dtype=float).ravel() for t in things])
@@ -295,7 +296,7 @@ def see(rt, car, road, things=(), noise=None):
     G, spread = got if got is not None else (float("nan"), 0.0)
     lims = [v for v in (cb.loom_limit(), cb.edge_limit()) if v]
     iw.update(way_of(G, spread, CX, gam, q, ok, lx, lg, car.turn * car.v * DT, DT, max(lims) if lims else None,
-                     cb.insist_limit(), AREA * ok))
+                     cb.insist_limit(), AREA * ok, iw["stood"]))
 
 
 def pursue(car, road, place=0.0, quad=False) -> float:
