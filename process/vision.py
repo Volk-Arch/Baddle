@@ -370,7 +370,7 @@ class Vision:
                 "view": view, "dug": dug, "label": label,
                 "paired": bool(sight.paired),
                 "pose": None if body is None else (float(body.x), float(body.y), float(body.heading)),
-                "body": body, "fov": float(fr.fov),
+                "body": body,
                 # взгляд этого мига наружу: куда смотрел (рад), сведение и сам взгляд — им пробы спрашивают дальность
                 "look": {"act": act, "verge": sight.verge_norm, "sight": sight}}
 

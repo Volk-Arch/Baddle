@@ -83,26 +83,17 @@ class Stream:
         if depth_law is not None:
             self._depth_law = depth_law
 
-    def _orbit(self, arr) -> tuple:
-        """Орбита глаза у этого источника → (радиус фовеи, px; её доли по осям): фовея целиком внутри острого кадра."""
-        from process.saccade import fovea_radius
-        sh, sw = arr.shape[0], arr.shape[1]
-        rad = max(6, int(fovea_radius((sh, sw), (self._depth_law or {}).get("fov_deg"))))
-        return rad, rad / sw, rad / sh
-
-    def _gaze_now(self, arr, own) -> tuple:
+    def _gaze_now(self, own) -> tuple:
         """② Куда глаз смотрит в этот миг → (взгляд, рад в системе головы; поворот глаза в голове с прошлого мига; прыгнул ли).
 
         Держимая (или намеченная) точка мира за шаг уехала по голове на её собственный поворот — глаз поворачивается навстречу
         (VOR, каналы тела ⊕ шея, `Vision.feel`), и точка остаётся на фовее. Прыжок глаза дальше фовеи — акт взгляда, наметивший
         его прошлым мигом (`_gaze_next`: саккада или поправка посадки): на нём магно молчит. Держать нечего — глаз стоит, где
-        стоял (в первый миг — прямо). Точка вышла за орбиту (фовея за краем острого кадра) — держать её нечем.
+        стоял (в первый миг — прямо). Точка вышла за орбиту глаза (`EYE_ORBIT_DEG`, орбита тела, не кадра) — держать её нечем.
         BADDLE_EYE_POSE для замеров: `random` — слепой соперник взгляда; `0` — взгляд прямо (прежний прямой взгляд поля)."""
-        from adapters.eye import SHARP_CAM, default_eye, gaze_px
-        from process.saccade import gaze_frac
+        from adapters.eye import EYE_ORBIT_DEG, default_eye
         st = self.rt._gaze_hold
-        rad, rx, ry = self._orbit(arr)
-        fov = (self._depth_law or {}).get("fov_deg") or SHARP_CAM[1]
+        orb = float(np.radians(EYE_ORBIT_DEG))
         turn = own["turn"] if own["turn"] is not None else (0.0, 0.0)
         if st["dir"] is not None:
             st["dir"] = (st["dir"][0] - float(turn[0]), st["dir"][1] - float(turn[1]))     # глаз навстречу голове
@@ -111,28 +102,34 @@ class Stream:
             g = self._eye if self._eye is not None else (0.0, 0.0)
         jump = float(st["jump"])
         st["jump"] = 0.0
-        gx, gy = gaze_frac(g, arr.shape[:2], fov)
         _pose = os.environ.get("BADDLE_EYE_POSE", "1")
         if _pose == "random":
-            gx, gy = float(np.random.uniform(rx, 1.0 - rx)), float(np.random.uniform(ry, 1.0 - ry))
+            g = (float(np.random.uniform(-orb, orb)), float(np.random.uniform(-orb, orb)))
         elif _pose == "0":
-            gx, gy = 0.5, 0.5
-        cx, cy = float(np.clip(gx, rx, 1.0 - rx)), float(np.clip(gy, ry, 1.0 - ry))
-        if (cx, cy) != (float(gx), float(gy)) and st["dir"] is not None:   # точка ушла за орбиту — держать её нечем
+            g = (0.0, 0.0)
+        c = (float(np.clip(g[0], -orb, orb)), float(np.clip(g[1], -orb, orb)))
+        if c != (float(g[0]), float(g[1])) and st["dir"] is not None:   # точка ушла за орбиту — держать её нечем
             st["dir"] = st["land"] = st["well"] = st["build"] = None
             st["held_s"], st["extent"] = 0.0, 0.0
-        if (cx, cy) != (float(g[0]), float(g[1])) or _pose != "1":
-            g = gaze_px((cx - 0.5) * arr.shape[1], (0.5 - cy) * arr.shape[0], arr.shape, fov)
         prev = self._eye
-        eye = (0.0, 0.0) if prev is None else (float(g[0]) - prev[0], float(g[1]) - prev[1])
+        eye = (0.0, 0.0) if prev is None else (c[0] - prev[0], c[1] - prev[1])
         # прыжок — акт взгляда дальше фовеи, который глаз сделал (или первый взгляд): поле берёт его заново; глаз, прибитый
         #   замером к оси, не прыгает
         saccade = prev is None or (_pose == "1" and jump > float(default_eye().thf)) or _pose == "random"
-        self._eye = (float(g[0]), float(g[1]))
-        self._last_fovea = {"cx": round(cx, 3), "cy": round(cy, 3), "r": round(rad / min(arr.shape[0], arr.shape[1]), 3)}
+        self._eye = c
         return self._eye, eye, saccade
 
-    def _gaze_next(self, arr, m, ex, own, *, dt) -> None:
+    def _fovea_shown(self, arr) -> dict:
+        """Где фовея лежит на остром кадре — рисовальщику ленты (`drive_runner`): доли кадра и радиус фовеи долей его меньшей
+        стороны. Пиксели — у рисовальщика; взгляду они не нужны."""
+        from adapters.eye import SHARP_CAM, default_eye, focal_px
+        from process.saccade import gaze_frac
+        fov = (self._depth_law or {}).get("fov_deg") or SHARP_CAM[1]
+        gx, gy = gaze_frac(self._eye, arr.shape[:2], fov)
+        rad = focal_px(fov, arr.shape[1]) * math.tan(float(default_eye().thf))
+        return {"cx": round(float(gx), 3), "cy": round(float(gy), 3), "r": round(rad / min(arr.shape[0], arr.shape[1]), 3)}
+
+    def _gaze_next(self, m, ex, own, *, dt) -> None:
         """④ Куда смотреть следующим мигом — процесс взгляда (`saccade.gaze_process`) по ЭТОМУ взгляду (`m` — снимок мига).
 
         СЛЕЖЕНИЕ: держимая точка мира уехала за шаг сверх поворота головы, на который глаз уже повернулся (VOR): остаток
@@ -144,7 +141,7 @@ class Stream:
         увидел, поправляется следующим мигом, как корректирующая саккада зверя). Торможение возврата не гасит идущую фиксацию
         (`spare`). `ex` — ожидание мига (`Gaze._expectation`)."""
         from adapters.eye import cell_dirs, default_eye
-        from process.saccade import bias_field, gaze_process, land_step, saccade_field, settle_landing
+        from process.saccade import bias_field, gaze_process, land_step, saccade_field, settle_landing, spot
         st = self.rt._gaze_hold
         vision = self.rt.vision
         fld = vision.field()
@@ -159,18 +156,18 @@ class Stream:
             d0 = st["dir"] = st["land"] = st["well"] = st["build"] = None
             st["held_s"], st["extent"] = 0.0, 0.0
         mem = fld.want_cells(m["head"], self.rt.gaze.expected_layout(ex))
-        prio = saccade_field(arr, sight=sight, field=fld, spare=d0, mem=mem)
-        pulls = self.rt.gaze._gaze_bias(arr, ex=ex)
+        prio = saccade_field(sight, field=fld, spare=d0, mem=mem)
+        pulls = self.rt.gaze._gaze_bias(ex=ex)
         if pulls:
-            prio = bias_field(prio, pulls, arr.shape[:2], m["fov"], sight)
+            prio = bias_field(prio, pulls, sight)
         cx, cy = cell_dirs(sight.ecc, sight.alpha, sight.gaze)
         going = self.rt.gaze._going()
         if going is not None:
-            # ИДУЩЕЕ ТЕЛО ТЯНЕТ ВЗГЛЯД ТУДА, КУДА ИДЁТ — это покой взгляда идущего: путь входит слагаемым, пятном шириной фовеи
-            #   вокруг точки пути, и на полном ходу весит как самое заметное в поле (мера, не выбор); гладкая дорога объяснена и
-            #   пуста, множить на ней нечего (мерено 09-20: с множителем взгляд стоял на земле впереди 23…36% кадров)
-            d2 = (cx - float(going[0])) ** 2 + (cy - float(going[1])) ** 2
-            rest = float(going[2]) * float(prio.max()) * np.exp(-d2 / (2.0 * float(fld._fovea) ** 2))
+            # ИДУЩЕЕ ТЕЛО ТЯНЕТ ВЗГЛЯД ТУДА, КУДА ИДЁТ — это покой взгляда идущего: путь входит слагаемым, пятном карты у точки
+            #   пути (`spot`: шириной её клетки, не уже фовеи), и на полном ходу весит как самое заметное в поле (мера, не выбор);
+            #   гладкая дорога объяснена и пуста, множить на ней нечего (мерено 09-20: с множителем взгляд стоял на земле впереди
+            #   23…36% кадров)
+            rest = float(going[2]) * float(prio.max()) * spot(sight, going)
         else:
             rest = np.zeros_like(prio)
         region = None
@@ -198,7 +195,7 @@ class Stream:
             # ПОПРАВКА ПОСАДКИ — из этого взгляда: глаз сел, увидел — и поправляется следующим мигом (корректирующая саккада
             #   зверя идёт после взгляда). Посадка кончается, когда поправка стала тоньше фовеи (тоньше глаз не правит) или
             #   перестала сжиматься (неподвижной точки нет); первая поправка — всегда. Протяжённость найденного — по ней же.
-            ox, oy, st["extent"] = land_step(arr, sight, st["land"])
+            ox, oy, st["extent"] = land_step(sight, st["land"])
             step = float(np.hypot(ox, oy))
             if st["last"] is not None and (step < float(eye.thf) or step >= st["last"]):
                 st["land"] = None
@@ -225,7 +222,8 @@ class Stream:
         nod = (depth_law or {}).get("nod")            # насколько голова кивнута на этом кадре (у тела без кивка ключа нет)
         vision = self.rt.vision
         own = vision.feel(self.body, at, neck, tilt, nod)       # своё движение за шаг — прежде, чем глаз двинется
-        gaze, eye, saccade = self._gaze_now(arr, own)
+        gaze, eye, saccade = self._gaze_now(own)
+        self._last_fovea = self._fovea_shown(arr)
         # смотрит каждый кадр, даже если взгляд стоит: в движущемся мире это новый миг, и вид вещи копится кадрами
 
         # темп — доля проектной скорости источника; источник, который не едет (настольная пара), её не
@@ -252,6 +250,6 @@ class Stream:
         st = self.rt._gaze_hold
         st["well"], st["view"] = (int(dug["w"]), m["view"]) if dug is not None else (None, None)
         # ④ куда смотреть дальше — по этому взгляду
-        self._gaze_next(arr, m, ex, own, dt=dt)
+        self._gaze_next(m, ex, own, dt=dt)
         # `paired` в следе: читатель видит, живы ли дальность и сведение в этом кадре, а не натыкается на `nan`
         return {"thin": False, "paired": bool(m["paired"])}

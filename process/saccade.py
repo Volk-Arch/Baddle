@@ -19,17 +19,14 @@ def gaze_frac(rad, shape, fov_deg: float = 90.0):
     return (0.5 + f * _np.tan(float(rad[0])) / w, 0.5 - f * _np.tan(float(rad[1])) / h)
 
 
-def saccade_field(frame: np.ndarray, sight, field: "object | None" = None, spare=None, mem=None) -> np.ndarray:
-    """Ландшафт саккадного поля (RINGS, SPOKES) в клетках сетчатки, не в пикселях: пиксели есть только у острого
-    кадра, а сетчатка шире. Ландшафт — остаток стоячего поля (`adapters/inner_eye`) при этом взгляде: манит, где мир
-    не сошёлся с ожиданием, осмотренное не манит (`InnerEye.landscape`); движение уже внутри остатка; `mem` — остаток
-    против ожидаемой раскладки места впереди на клетку взгляда (`InnerEye.want_cells`). Без поля — энергия видимых клеток, делённая на
-    их среднюю (у пустого поля остаток равен энергии): доля необъяснённого, не размах — нормировка размахом скрыто
-    подстраивала бы усиление на каждый кадр. `sight` — снятый взгляд этого кадра, `spare` — направление идущей
-    фиксации (рад, система головы): её собственные метки осмотра её не тормозят (`InnerEye.inspected`)."""
-    a = np.asarray(frame)
-    if a.ndim < 2:
-        return np.zeros((1, 1))
+def saccade_field(sight, field: "object | None" = None, spare=None, mem=None) -> np.ndarray:
+    """Ландшафт саккадного поля (RINGS, SPOKES) в клетках сетчатки: пикселей у взгляда нет. Ландшафт — остаток стоячего
+    поля (`adapters/inner_eye`) при этом взгляде: манит, где мир не сошёлся с ожиданием, осмотренное не манит
+    (`InnerEye.landscape`); движение уже внутри остатка; `mem` — остаток против ожидаемой раскладки места впереди на клетку
+    взгляда (`InnerEye.want_cells`). Без поля — энергия видимых клеток, делённая на их среднюю (у пустого поля остаток равен
+    энергии): доля необъяснённого, не размах — нормировка размахом скрыто подстраивала бы усиление на каждый кадр. `sight` —
+    снятый взгляд этого кадра, `spare` — направление идущей фиксации (рад, система головы): её собственные метки осмотра её
+    не тормозят (`InnerEye.inspected`)."""
     s_now = sight
     if field is not None and field.n:
         return np.asarray(field.landscape(s_now, spare=spare, mem=mem), dtype=float)
@@ -79,12 +76,12 @@ def settle_landing(prio: np.ndarray, start, ecc, alpha, edge, kernel: "float | N
     return float(p[0]), float(p[1]), float(sig0 if sig0 is not None else 0.0)
 
 
-def land_step(arr, seen, kernel: float) -> tuple:
-    """Поправка посадки из взгляда, которым глаз сел (`seen` — взгляд этого мига, его крупные клетки; `arr` — кадр): оседание к
-    центру тяжести его ландшафта в масштабе запуска `kernel` и протяжённость найденного там же. → (поправка x, поправка y,
+def land_step(seen, kernel: float) -> tuple:
+    """Поправка посадки из взгляда, которым глаз сел (`seen` — взгляд этого мига, его крупные клетки): оседание к центру
+    тяжести его ландшафта в масштабе запуска `kernel` и протяжённость найденного там же. → (поправка x, поправка y,
     протяжённость), рад — от точки, куда смотрел тот взгляд."""
     s_land = seen
-    p_land = saccade_field(arr, sight=s_land)
+    p_land = saccade_field(s_land)
     ox, oy, _ = settle_landing(p_land, (0.0, 0.0), s_land.ecc, s_land.alpha, s_land.edge, kernel=kernel)
     ext = found_extent(p_land, (0.0, 0.0), s_land.ecc, s_land.alpha, s_land.edge, kernel)
     return float(ox), float(oy), float(ext)
@@ -108,34 +105,30 @@ def found_extent(prio: np.ndarray, at, ecc, alpha, edge, sig: float) -> float:
     return float(np.sqrt((w * r2).sum() / t)) if t > 1e-12 else 0.0
 
 
-def bias_field(prio: np.ndarray, pulls, shape, fov_deg: float = 90.0, sight=None) -> np.ndarray:
-    """Тяги ожидания на ландшафте: `pulls` = [(x, y долей кадра, сила), …]. Тянется клетка, чьё направление — взгляд
-    `sight` ⊕ смещение клетки, не одно смещение — ближе к названной точке, шириной 0.3 кадра; тяги складываются, ландшафт
-    умножается на единицу ⊕ их сумму, так что громкая неожиданность берёт своё."""
-    from adapters.eye import cell_dirs, default_eye, focal_px
+def spot(sight, at) -> np.ndarray:
+    """ЦЕЛЬ СВЕРХУ — ПОПУЛЯЦИЯ КАРТЫ (RINGS, SPOKES): точка `at` (x, y, рад в системе головы) входит в карту пятном шириной
+    клетки карты у этой точки — не шире фовеи вблизи взгляда и шириной своего кольца дальше. Пятно цели на карте бугорков
+    одного размера в самой карте (лог-полярной), а не в градусах поля: далёкая цель зовёт столько же нейронов, сколько близкая
+    (⊗ до 09-28 — пятно в градусах: путь шириной фовеи на 40° от взгляда попадал в одну клетку периферии и почти не голосовал;
+    вещь — шириной 0.3 острого кадра, 34° × 19° в долях 16:9)."""
+    from adapters.eye import cell_dirs, default_eye
+    ecc = np.asarray(sight.ecc, dtype=float)
+    edge = np.asarray(sight.edge, dtype=float)
+    cx, cy = cell_dirs(ecc, np.asarray(sight.alpha, dtype=float), sight.gaze)
+    far = float(np.hypot(float(at[0]) - float(sight.gaze[0]), float(at[1]) - float(sight.gaze[1])))
+    r = int(np.clip(np.searchsorted(edge, far, side="right") - 1, 0, ecc.size - 1))
+    sig = max(float(default_eye().thf), float(edge[r + 1] - edge[r]))
+    return np.exp(-((cx - float(at[0])) ** 2 + (cy - float(at[1])) ** 2) / (2.0 * sig * sig))
+
+
+def bias_field(prio: np.ndarray, pulls, sight) -> np.ndarray:
+    """Тяги ожидания на ландшафте: `pulls` = [(x, y рад в системе головы, сила), …]. Каждая цель — пятно карты (`spot`); тяги
+    складываются, ландшафт умножается на единицу ⊕ их сумму, так что громкая неожиданность берёт своё."""
     pulls = [(float(p[0]), float(p[1]), max(0.0, float(p[2]))) for p in pulls]
     if not any(p[2] > 0.0 for p in pulls):
         return prio
-    eye = default_eye()
-    ecc = np.asarray(sight.ecc if sight is not None else eye.ecc_of(), dtype=float)
-    al = np.asarray(sight.alpha if sight is not None else eye._alpha, dtype=float)
-    g0 = sight.gaze if sight is not None else (0.0, 0.0)
-    h, w = int(shape[0]), int(shape[1])
-    f = focal_px(float(fov_deg), w)
-    ax, ay = cell_dirs(ecc, al, g0)
-    gx = 0.5 + f * np.tan(ax) / w
-    gy = 0.5 - f * np.tan(ay) / h
-    pull = sum(s * np.exp(-((gx - bx) ** 2 + (gy - by) ** 2) / (2.0 * 0.3 ** 2)) for bx, by, s in pulls)
+    pull = sum(s * spot(sight, (bx, by)) for bx, by, s in pulls)
     return prio * (1.0 + pull)
-
-
-def fovea_radius(shape, fov_deg: "float | None" = None) -> float:
-    """Радиус фовеи в пикселях сетки `shape` — из угла самой сетчатки (её фовея, `FOVEA_HALF_DEG`)."""
-    import math as _m
-    from adapters.eye import SHARP_CAM, default_eye, focal_px
-    fov = float(SHARP_CAM[1] if fov_deg is None else fov_deg)
-    f = focal_px(fov, int(shape[1]))       # фокус — тот же закон, что у глаза
-    return max(f * _m.tan(float(default_eye().thf)), 1.0)      # фовея — угол у тела, не у кадра
 
 
 def gaze_process(drive: np.ndarray, rest, state: dict, region, dirs, *, dt: float, moment: float) -> "tuple | None":

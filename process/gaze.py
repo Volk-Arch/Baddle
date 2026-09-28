@@ -35,12 +35,12 @@ class Gaze:
             return None
         return ex["want"]
 
-    def _gaze_bias(self, arr, ex: "dict | None" = None) -> list:
-        """Тяги взгляда сверху — цели, не предсказание: [(x, y долей кадра, сила), …] (пусто — никто не тянет); прикладывает
-        их `saccade.bias_field`. Целят вещи (`_held_gaze`: держимые мыслью и живые своими файлами). Заметность умножается
-        сверху, и громкая неожиданность берёт своё."""
+    def _gaze_bias(self, ex: "dict | None" = None) -> list:
+        """Тяги взгляда сверху — цели, не предсказание: [(x, y рад в системе головы, сила), …] (пусто — никто не тянет);
+        прикладывает их `saccade.bias_field` пятнами карты. Целят вещи (`_held_gaze`: держимые мыслью и живые своими файлами).
+        Заметность умножается сверху, и громкая неожиданность берёт своё."""
         ex = ex if ex is not None else self._expectation()
-        return self._held_gaze(arr, ex)          # the thought or the eye's own object attention
+        return self._held_gaze(ex)               # the thought or the eye's own object attention
 
     def way(self) -> "tuple | None":
         """КУДА ИДЁТ ТЕЛО — охват и темп взгляда вперёд: глаз смотрит вдоль дуги, которую держат руки (`_going`), голова идёт
@@ -86,7 +86,7 @@ class Gaze:
         dep = math.atan2(float(self.rt._video_stream._depth_law["eye_h"]), reach)
         return (float(az), -float(dep), float(go))
 
-    def _held_gaze(self, frame, ex: "dict | None" = None) -> list:
+    def _held_gaze(self, ex: "dict | None" = None) -> list:
         """Вещь целит глаз — двумя правами. Мысль: вещь, которую держит общее ядро, тянет фовею туда, где её объектный
         файл стоит сейчас (`ThingField.where`, перевезённое ходом мира), пока файл жив (мир на его месте объяснён
         больше половины, `trace`); сила тяги — вес удержания. Глаз сам: живой объектный файл, за которым взгляд не
@@ -101,7 +101,6 @@ class Gaze:
         ex = ex if ex is not None else self._expectation()
         import numpy as _np
         from core.suppression_posterior import HALF_SATURATED
-        from process.saccade import gaze_frac as _gfr
         pulls, thought = [], set()
         for k, _wgt in ex["held"]:
             ks = str(k)
@@ -110,8 +109,7 @@ class Gaze:
             w = int(ks[len("вещь:t"):])
             if w >= t.where.shape[0] or t.trace[w] <= HALF_SATURATED or not _np.all(_np.isfinite(t.where[w])):
                 continue
-            _b = _gfr(t.where[w], _np.shape(frame)[:2])
-            pulls.append((float(_b[0]), float(_b[1]), float(min(1.0, max(0.0, _wgt)))))
+            pulls.append((float(t.where[w, 0]), float(t.where[w, 1]), float(min(1.0, max(0.0, _wgt)))))
             thought.add(w)
         # глаз сам: живые файлы, на которых взгляд сейчас не стоит (стоящий держит процесс взгляда), — каждый силой своей жизни
         att = self.rt._gaze_hold["well"]
@@ -120,8 +118,7 @@ class Gaze:
             alive[int(att)] = False
         for w in _np.flatnonzero(alive):
             if int(w) not in thought:
-                _b = _gfr(t.where[w], _np.shape(frame)[:2])
-                pulls.append((float(_b[0]), float(_b[1]), float(t.trace[w])))
+                pulls.append((float(t.where[w, 0]), float(t.where[w, 1]), float(t.trace[w])))
         return pulls
 
     def what_is_ahead(self, steps: int = 1) -> dict:

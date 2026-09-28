@@ -56,7 +56,7 @@ WATCH = [
     # ⊗ `process.retina_ops` снесён 08-27 вместе с Ψ; уцелевшее переехало к хозяевам.
     ("adapters.eye", "focal_px"), ("adapters.eye", "_grey"),
     ("adapters.eye", "retina_shape"),
-    ("process.saccade", "fovea_radius"), ("process.saccade", "saccade_field"),
+    ("process.saccade", "saccade_field"), ("process.saccade", "spot"),
     # ⊙ БАНК — общий орган ДВУХ этажей: зрение спрашивает у него энергию грани для паспорта Ψ,
     #   буквы — ту же энергию как «удержанную волну» для пера (`letters._held_ink_field`). Вопрос:
     #   считается ли она дважды за тик.
