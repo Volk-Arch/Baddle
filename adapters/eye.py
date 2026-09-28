@@ -533,17 +533,12 @@ class Form:
     взгляд на 0.30 — хуже, чем не двигая вовсе, 0.32; земля под колёсами — на 0.07…0.10). Их держит то, у чего ход известен:
     путь (линии дороги, `process.vision.Vision._lines`) — наружу едут только его чтения; и вид вещи (`view`)."""
 
-    __slots__ = ("z", "lum", "hue", "hue_read", "seen", "ecc", "alpha", "gaze", "geo")
+    __slots__ = ("z", "hue", "seen", "geo")
 
-    def __init__(self, z, lum, hue, hue_read, seen, ecc, alpha, gaze, geo):
+    def __init__(self, z, hue, seen, geo):
         self.z = z                  # (кольца, спицы, ориентации) complex — моды тонких клеток (на устройстве)
-        self.lum = lum              # (кольца, спицы) — яркость контрастом Вебера к населению видящих; `nan` — не читана
         self.hue = hue              # (кольца, спицы) complex или None — оппонентный цвет тех же клеток
-        self.hue_read = hue_read    # (кольца, спицы) bool или None — клетка читала цвет (острая камера; широкая бесцветна)
         self.seen = seen            # (кольца, спицы) bool — клетка попала в кадр источника
-        self.ecc = ecc              # (кольца,) рад — эксцентриситет кольца (у тела)
-        self.alpha = alpha          # (спицы,) рад — азимут спицы
-        self.gaze = gaze            # (2,) рад — куда смотрели (прямой взгляд — ось головы)
         self.geo = geo              # углы клеток класса на устройстве (`Eye._geom_t`)
 
     def view(self):
@@ -754,8 +749,7 @@ class Eye:
         sight.dev = (out["z"], out["seen"], out["disp"])
         if fine is not None:
             n = int(out["fz"].shape[0])                       # колец мелких клеток, что читал взгляд
-            sight.fine = Form(out["fz"], out["flum"], out["fhue"], out["fhue_read"], out["fseen"],
-                              fine._ang[0] if n == fine.rings else fine._ang[0][:n], fine._alpha, g, fine._geom_t())
+            sight.fine = Form(out["fz"], out["fhue"], out["fseen"], fine._geom_t())
         return sight
 
     def _where(self, fr, inp, colour: bool, fine, rings) -> dict:
@@ -828,28 +822,21 @@ class Eye:
 
     def _read_form(self, fr, w) -> dict:
         """Путь ФОРМЫ этого класса по его планам: левый глаз ⊕ широкая камера за острым кадром ⊕ цвет; пары нет — биение читают
-        крупные клетки. Яркость — контрастом Вебера к населению видящих клеток: общая яркость кадра (экспозиция, время
-        суток) выпадает."""
+        крупные клетки."""
         torch, _dev = _torch()
-        z, lm = _read(_pyramid(fr.grey)[0], *w["left"])
+        z, _lm = _read(_pyramid(fr.grey)[0], *w["left"])
         seen = w["left"][3]
         n = seen.shape[0]
         ind = w["grid"][4][:n, None].expand_as(seen)
         if "wide" in w:
-            zw, lw = _read(_pyramid(fr.wide)[0], *w["wide"])
+            zw, _lw = _read(_pyramid(fr.wide)[0], *w["wide"])
             take = (~seen) & w["wide"][3]
             z = torch.where(take[..., None], zw, z)
-            lm = torch.where(take, lw, lm)
             ind = torch.where(take, w["wgrid"][4][:n, None], ind)   # клетка, взятая широкой, — с её весом, а не всё кольцо
             seen = seen | take
         z = _decorrelate_t(z) * ind.float()[..., None]
-        hue = hue_read = None
-        if "hue" in w:
-            hue, hue_read = _read_dc(_pyramid(fr.opp)[0], w["hue"][0], w["hue"][1], w["hue"][3]), w["hue"][3]
-        mean = (lm * seen).sum() / torch.clamp(seen.sum(), min=1)
-        lum = torch.where(seen, torch.where(mean > 1e-9, (lm - mean) / mean, torch.zeros_like(lm)),
-                          torch.full_like(lm, float("nan")))
-        return {"fz": z, "flum": lum, "fhue": hue, "fhue_read": hue_read, "fseen": seen}
+        hue = _read_dc(_pyramid(fr.opp)[0], w["hue"][0], w["hue"][1], w["hue"][3]) if "hue" in w else None
+        return {"fz": z, "fhue": hue, "fseen": seen}
 
     def _look_record(self, key, fr, colour: bool, fine, rings, still: bool) -> SimpleNamespace:
         """Запись взгляда (`look`): закреплённый вход (взгляд ⊕ сведение) и его буфер на устройстве, граф — одним законом

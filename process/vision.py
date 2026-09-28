@@ -139,7 +139,7 @@ class Vision:
         self._neck_prev = None           # где голова стояла на теле на прошлом шаге мира, рад
         self._tilt_prev = None           # насколько голова была наклонена к плечу на прошлом шаге мира, рад
         self._nod_prev = None            # насколько голова была кивнута на прошлом шаге мира, рад (подбородок вниз — плюс)
-        self.world = None                # прожитое последнего шага мира: shift · surprise · explained · act_residual · путь
+        self.world = None                # прожитое последнего шага мира: shift · surprise · explained · путь
         self._stood = None               # что стояло на прошлом шаге (клетки взгляда): вещь держится во времени
         self.event = False               # событие мира на последнем шаге — неожиданность из ряда вон над своей историей
         self.memorable = False           # памятен ли кадр: событие мира ⊕ заряд разбора (`_appraise_frame`)
@@ -207,7 +207,6 @@ class Vision:
         if body is not None:
             # одно чтение интегралов тела на шаг, на кадре глаза: поворот — приор поля, время — масштаб хода и шаг
             # пути; доложенное каналами, пока шаг идёт, достанется следующему
-            body.take_fix()                    # поправки позы от узнанного места — хозяин тела вносит их здесь
             took = body.take(at)
             turn = took[:2]
             if neck is not None:
@@ -235,7 +234,7 @@ class Vision:
         пугается), охват тела — диапазон ландшафта хода; `eye` — поворот глаза в голове за шаг, рад (копия команды); `saccade`
         — глаз прыгнул: магно молчит (`InnerEye.step`). Прочитанный ход судит мозжечок, и тело делает шаг пути — здесь и больше
         нигде. `neck` · `tilt` · `nod` — где голова стоит на теле: куда идёт тело в системе головы (фокус расширения). Наружу —
-        прожитое кадра: shift · surprise · explained · act_residual · путь (`_way`) · suppressed."""
+        прожитое кадра: shift · surprise · explained · путь (`_way`) · suppressed."""
         if self.frame is fr:
             return self.world
         rt = self.rt
@@ -245,7 +244,7 @@ class Vision:
         from process.body import on_head
         forward = on_head(0.0, 0.0, 0.0 if neck is None else float(neck), 0.0 if tilt is None else float(tilt),
                           0.0 if nod is None else float(nod))
-        w = self.field().step(sight, turn=turn, dt=step_s, roll=roll, eye=eye, saccade=saccade, forward=forward)
+        w = self.field().step(sight, turn=turn, roll=roll, eye=eye, saccade=saccade, forward=forward)
         fld = self.field()
         self.marks.carry(fld.shift_at, fld.unexplained_at, step_s)   # метки осмотра едут с миром этого шага и тают его остатком
         self.frame = fr
@@ -253,7 +252,6 @@ class Vision:
         #   не должен
         self.world = {"shift": (float(w["shift"][0]), float(w["shift"][1])),
                       "surprise": float(w["surprise"]), "explained": float(w["explained"]),
-                      "act_residual": w["act_residual"],
                       "suppressed": bool(w["suppressed"]),   # магно молчало (саккада): хода мира этот шаг не читали
                       **self._way(sight, took, step_s)}
         if body is not None:
@@ -400,7 +398,7 @@ class Vision:
         return {"layout": self.rt.place._scene_layout(head),   # раскладка места — периферия карты головы
                 "head": head,            # карта головы этого взгляда — ожидание места ему (`Stream`)
                 "world": world,          # прожитое кадра: шаг мира взглядом мига
-                "event": bool(self.event), "event_since": bool(self.event),
+                "event": bool(self.event),
                 "cut_since": float(world["surprise"]) >= 1.0, "memorable": bool(self.memorable),
                 "view": view, "dug": dug, "label": label,
                 "paired": bool(sight.paired),
@@ -433,7 +431,7 @@ class Vision:
         # им должна быть самая крупная единица мига (место содержит вещь), иначе мысль по карте не начинается
         if m["label"] or laid["name"] or m["memorable"]:
             rt.thing.publish_thing(laid["key"], word=m["label"], seen=laid["name"], view=m["view"])
-        place = rt.place._place_moment(m["layout"], snap, m["event"], m["event_since"], m["cut_since"])
+        place = rt.place._place_moment(m["layout"], snap, m["event"], m["cut_since"])
         if snap is not None and (snap.x, snap.y, snap.heading) != tuple(pose):
             m["body"].post_fix(pose, (snap.x, snap.y, snap.heading))
         # где я ⊗ что здесь стоит — один эпизод

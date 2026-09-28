@@ -131,7 +131,7 @@ def house(going=None, cb=None, v=V_BODY):
                                                        "way": None, "ask": None, "insist": float("nan"),
                                                        "stood": None}),
                          vestibular=SimpleNamespace(_feel_load=lambda a, b: None),
-                         _gaze_hold={"dir": None}, _crashed_now=False, _appraise_and_apply=lambda x: None)
+                         _gaze_hold={"dir": None}, _appraise_and_apply=lambda x: None)
     if fresh:
         for _ in range(40):
             rt._cerebellum.feel_loom(0.1, False)               # …и норма набегания: на открытой дороге ноги просят газ
@@ -165,7 +165,7 @@ def tick(rt, wheel, head, a_lat, a_ahead, a_lon=0.0, pedal=0.0, gas_asked=0.0, f
     wheel._posture_lessons(cb, DT)
     law = law_of(head, g_lat=float(a_lat), g_lon=float(a_lon), foreign=bool(foreign))
     wheel._motor_throttle = float(pedal)
-    wheel._head(law, float(a_ahead) / (V_BODY * V_BODY))
+    wheel._head(law, float(a_ahead) / V_BODY)             # поворот, который даст копия команды рук, рад/с
     wheel._try(wheel._trial(law, gas_asked), 0.0, gas_asked, 0.0)
     head.step(wheel._pose["neck"]["pull"], wheel._pose["tilt"]["pull"], wheel._pose["nod"]["pull"], a_lat, a_lon, DT)
 

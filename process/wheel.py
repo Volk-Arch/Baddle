@@ -86,7 +86,6 @@ class Wheel:
         if crashed:                          # a crash is pain, not hunger (startle, like looming)
             self.rt._appraise_and_apply(min(1.0, 0.6 + float(crash_speed)))   # harder hit → bigger startle
         if not parvo:                        # удар мига, нагрузка и пара руля — у тонкого пути
-            self.rt._crashed_now = bool(crashed)
             # тело — из закона источника; источник без тела (настольная пара) нагрузки не даёт — она не
             #   чувствуется, а не «нагрузка ноль»
             if depth_law and "g_lat" in depth_law:
@@ -124,9 +123,7 @@ class Wheel:
                 if "steer" in depth_law and self.rt._video_stream is not None:
                     iw = self.rt.vision.world
                     ground = float(iw["ground"]) if iw is not None else float("nan")
-                    if foreign:
-                        cb.hands.forgive()                 # колесо в чужих руках: ни пар, ни долга у рук
-                    elif ground > 0.0 and not self._held("hands"):
+                    if not foreign and ground > 0.0 and not self._held("hands"):
                         # ② пара мышцы рук «своя тяга → прочувствованное»: руль на потоке земли (1/с; метров нет) → поворот
                         #   каналов; мир не течёт — пары нет; колесо, которое руки держат, пока пробует другое звено, пар не
                         #   живёт (`_held`)
@@ -231,7 +228,7 @@ class Wheel:
         lim, push_lim = cb.loom_limit(), cb.push_limit()
         usual = float(push_lim) / float(lim) if lim and push_lim else None
         if usual is not None and cb.feet.debt > usual:
-            self._backing, self._backed = cb.feet.debt, 0.0
+            self._backing = cb.feet.debt
             cb.feet.forgive()
 
     def _posture_senses(self, law, ctx) -> dict:

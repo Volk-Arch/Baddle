@@ -171,7 +171,7 @@ def record_steps(rt, sim) -> list:
                 #   задавал ни одного вопроса — грань ям есть грань живого мира, и вопрос живёт у его судьи.
                 ahead = None
                 if cur is not None and cur != last["cur"]:
-                    a = rt.gaze.what_is_ahead(1)["stretch"]
+                    a = rt.gaze.what_is_ahead()["view"]
                     ahead = int(a[1:]) if a else None
                 last["cur"] = cur
                 place = (int(pf.n_wells), cur, bool(rt.place._place_known),
@@ -232,22 +232,22 @@ def record_places(rt, truth, seed=None) -> list:
     true_pose: dict = dict(seed or {})       # индекс вида → (x, y, курс, круг) по истине судьи
     _pm = rt.place._place_moment
 
-    def place_moment(f, body, event, event_since, cut_since):
+    def place_moment(f, body, event, cut_since):
         pf = rt.place._places_core()
         tx, ty, tyaw, lap = truth()
         before = None
-        starts = (rt.place._place_cur is None or event_since) and not event
+        starts = rt.place._place_cur is None and not event
         if starts and body is not None and pf.where.shape[0] and f.size and np.any(f):
             p = np.array([float(body.x), float(body.y)])
             step = float(np.hypot(*(p - rt.place._place_pos))) if rt.place._place_pos is not None else 0.0
-            prev = rt.place._place_cur if (event_since and rt.place._place_cur is not None) else rt.place._place_prev
+            prev = rt.place._place_prev
             alive = {int(w) for w in pf.alive()}
             gaps = {w: _odo_gap(pf, w, p) for w in alive if w != prev}
             before = (p, step, prev, gaps, alive)
         n0 = pf.n
         # ⊙ ПЛАН (09-16): что мысль держала впереди В МИГ ВХОДА — путь боя, толкнутого прошлым местом (место → место)
         plan_before = list(rt._plan)
-        out = _pm(f, body, event, event_since, cut_since)
+        out = _pm(f, body, event, cut_since)
         for k in range(n0, pf.n):
             true_pose[k] = (tx, ty, tyaw, int(lap))
         if before is not None and rt.place._place_cur is not None:      # старт — решение органа (узнал или вырыл); чтения перехода стартами не считаются
@@ -536,8 +536,10 @@ def live(condition: str, rt=None) -> dict:
             rec["step_world_pace"].append(world_pace_at(float(at) if at is not None                       # ход по позе мира
                                                         else float(getattr(tl, "sim", float("nan")))))
             rec["explained"].append(float(w["explained"]))
-            if w["act_residual"] is not None:
-                rec["act_res"].append(float(w["act_residual"]))
+            # сколько лестница поля дочитала сверх объявленного телом поворота головы — прибор судьи, не чтение органа
+            _turn = own["turn"]
+            if _turn is not None and not w["suppressed"]:
+                rec["act_res"].append(float(np.hypot(w["shift"][0] + _turn[0], w["shift"][1] + _turn[1])))
             rec["thick"] += 1
         return w
     rt.vision.world_step = world_step

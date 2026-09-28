@@ -8,8 +8,6 @@
 """
 from __future__ import annotations
 
-import os
-
 import math
 
 import numpy as np
@@ -56,8 +54,7 @@ class Stream:
         Держимая (или намеченная) точка мира за шаг уехала по голове на её собственный поворот — глаз поворачивается навстречу
         (VOR, каналы тела ⊕ шея, `Vision.feel`), и точка остаётся на фовее. Прыжок глаза дальше фовеи — акт взгляда, наметивший
         его прошлым мигом (`_gaze_next`: саккада или поправка посадки): на нём магно молчит. Держать нечего — глаз стоит, где
-        стоял (в первый миг — прямо). Точка вышла за орбиту глаза (`EYE_ORBIT_DEG`, орбита тела, не кадра) — держать её нечем.
-        BADDLE_EYE_POSE для замеров: `random` — слепой соперник взгляда; `0` — взгляд прямо (прежний прямой взгляд поля)."""
+        стоял (в первый миг — прямо). Точка вышла за орбиту глаза (`EYE_ORBIT_DEG`, орбита тела, не кадра) — держать её нечем."""
         from adapters.eye import EYE_ORBIT_DEG, default_eye
         st = self.rt._gaze_hold
         orb = float(np.radians(EYE_ORBIT_DEG))
@@ -69,20 +66,14 @@ class Stream:
             g = self._eye if self._eye is not None else (0.0, 0.0)
         jump = float(st["jump"])
         st["jump"] = 0.0
-        _pose = os.environ.get("BADDLE_EYE_POSE", "1")
-        if _pose == "random":
-            g = (float(np.random.uniform(-orb, orb)), float(np.random.uniform(-orb, orb)))
-        elif _pose == "0":
-            g = (0.0, 0.0)
         c = (float(np.clip(g[0], -orb, orb)), float(np.clip(g[1], -orb, orb)))
         if c != (float(g[0]), float(g[1])) and st["dir"] is not None:   # точка ушла за орбиту — держать её нечем
             st["dir"] = st["land"] = st["well"] = st["build"] = None
             st["held_s"], st["extent"] = 0.0, 0.0
         prev = self._eye
         eye = (0.0, 0.0) if prev is None else (c[0] - prev[0], c[1] - prev[1])
-        # прыжок — акт взгляда дальше фовеи, который глаз сделал (или первый взгляд): поле берёт его заново; глаз, прибитый
-        #   замером к оси, не прыгает
-        saccade = prev is None or (_pose == "1" and jump > float(default_eye().thf)) or _pose == "random"
+        # прыжок — акт взгляда дальше фовеи, который глаз сделал (или первый взгляд): поле берёт его заново
+        saccade = prev is None or jump > float(default_eye().thf)
         self._eye = c
         return self._eye, eye, saccade
 

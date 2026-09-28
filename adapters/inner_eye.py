@@ -22,7 +22,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from adapters.eye import TWO_PI, _BAND_EDGES, Form, _torch, cell_dirs, default_eye
+from adapters.eye import TWO_PI, _BAND_EDGES, _torch, cell_dirs, default_eye
 from core.suppression_posterior import HALF_SATURATED
 
 #: лестница чтения поворота — от крупных клеток к мелким, полосами самой сетчатки
@@ -41,8 +41,8 @@ class InnerEye:
     __slots__ = ("eye", "V", "n", "_ecc", "_alpha", "_width", "_theta", "_sig", "_c", "_rec",
                  "_mu0", "_e0", "_g0", "_rot", "_roll", "_d0", "_q0", "_foe", "_u", "_area", "_P0", "loom")
 
-    def __init__(self, eye=None):
-        self.eye = eye if eye is not None else default_eye()
+    def __init__(self):
+        self.eye = default_eye()
         sp = self.eye.spokes
         self.V = None                                             # что поле держит = предсказание — на устройстве, с первого взгляда
         self.loom = None                                          # набегание клетки — доля пути до содержимого за шаг (0 — не набегает)
@@ -101,12 +101,12 @@ class InnerEye:
         k = self._k()
         q = np.linspace(0.0, 1.0, _LAND_N + 1) ** 2               # популяция ходов на охват: густо у нуля, реже к охвату
         self._c = SimpleNamespace(
-            ecc32=t(self._ecc, f32), ecc64=t(self._ecc, f64), alpha64=t(self._alpha, f64),
+            ecc32=t(self._ecc, f32),
             cos_al32=t(np.cos(self._alpha), f32), sin_al32=t(np.sin(self._alpha), f32),
             cos_al64=t(np.cos(self._alpha)[None, :], f64), sin_al64=t(np.sin(self._alpha)[None, :], f64),
             px64=t(self._ecc[:, None] * np.cos(self._alpha)[None, :], f64),
             py64=t(self._ecc[:, None] * np.sin(self._alpha)[None, :], f64),
-            width32=t(self._width, f32), width64=t(self._width, f64), theta64=t(self._theta, f64),
+            width32=t(self._width, f32), width64=t(self._width, f64),
             cos_th32=t(np.cos(self._theta), f32), sin_th32=t(np.sin(self._theta), f32),
             cos_th64=t(np.cos(self._theta), f64), sin_th64=t(np.sin(self._theta), f64),
             k32=t(k, f32), k64=t(k, f64), area64=t(self._area, f64),
@@ -119,8 +119,7 @@ class InnerEye:
         вдоль луча от него через клетку, а не по спице взгляда; крен головы вращает содержимое вокруг оси ГОЛОВЫ (`pivot` — она
         в системе взгляда). У взгляда по оси головы без шеи обе точки — центр сетчатки, и это прежние спицы. Плоскость углов —
         тот же закон, каким поле везёт поворот. → (положения клеток после крена px · py, направление хода от фокуса там ux · uy
-        и угол от фокуса psi; направление хода у клеток до крена u0x · u0y — им читается ход клетки; фокус fx · fy; во сколько
-        раз луч клетки длиннее глубины по оси камеры, `ray`: пара меряет глубину `f·B/d` по оси, а ход уносит точку по лучу)."""
+        и угол от фокуса psi; фокус fx · fy)."""
         torch, _dev = _torch()
         c = self._dev()
         cr, sr = torch.cos(roll), torch.sin(roll)
@@ -135,10 +134,7 @@ class InnerEye:
             return (torch.where(at, vx / one, c.cos_al64.expand_as(vx)), torch.where(at, vy / one, c.sin_al64.expand_as(vy)),
                     psi)
         ux, uy, psi = away(px, py)
-        u0x, u0y, _psi0 = away(c.px64, c.py64)
-        # направление клетки в системе головы — её место на сетчатке ⊕ взгляд (ось головы в системе взгляда — `pivot`)
-        ray = torch.sqrt(1.0 + torch.tan(c.px64 - pivot[0]) ** 2 + torch.tan(c.py64 - pivot[1]) ** 2)
-        return SimpleNamespace(px=px, py=py, ux=ux, uy=uy, psi=psi, u0x=u0x, u0y=u0y, fx=foe[0], fy=foe[1], ray=ray)
+        return SimpleNamespace(px=px, py=py, ux=ux, uy=uy, psi=psi, fx=foe[0], fy=foe[1])
 
     def _flow_of(self, q, geo):
         """Ход клетки от фокуса расширения при набегании `q` (доля пути до содержимого за шаг): до шага содержимое было на
@@ -242,7 +238,7 @@ class InnerEye:
         lim = float(self._width[-1])
         dxy = torch.stack((torch.clamp((t1 * s22 - t2 * s12) / det, -lim, lim),
                            torch.clamp((t2 * s11 - t1 * s12) / det, -lim, lim)))
-        return torch.where(ok, dxy, torch.zeros_like(dxy)), amp.mean()
+        return torch.where(ok, dxy, torch.zeros_like(dxy))
 
     def _window_grid(self, live) -> SimpleNamespace:
         """Кандидаты окна поворота (`_window`) — от σ крупнейшей и мельчайшей живой клетки полосы (живые — кольца, которые
@@ -297,7 +293,7 @@ class InnerEye:
         rot = self._window(z, start, geo, w, own)
         for rows in _LADDER:
             lo, hi = rows
-            r, _conf = self.flow(z[lo:hi], self._transport(self.V, rot, geo, delta=own, rows=rows), c.k64[lo:hi])
+            r = self.flow(z[lo:hi], self._transport(self.V, rot, geo, delta=own, rows=rows), c.k64[lo:hi])
             rot = rot + r
         return rot
 
@@ -418,7 +414,7 @@ class InnerEye:
             seen = torch.as_tensor(np.asarray(sight.seen, dtype=bool), device=dev)
         return z.to(torch.complex64), seen
 
-    def step(self, sight, turn=None, dt: float = 0.0, roll: float = 0.0, eye=(0.0, 0.0), saccade: bool = False,
+    def step(self, sight, turn=None, roll: float = 0.0, eye=(0.0, 0.0), saccade: bool = False,
              forward=(0.0, 0.0)) -> dict:
         """Шаг мира, раз на кадр ВЗГЛЯДОМ МИГА (сетчатка там, куда смотрит глаз): прочесть ход мира остатком → перенести →
         сравнить → толкнуть остатком → отдать наверх необъяснённое. Поле шагает там, где живёт (`_recorded`); назад едут
@@ -431,8 +427,7 @@ class InnerEye:
         перенос на скачок подменил бы фовею грубой периферией). `forward` — куда идёт тело в системе головы, рад (−шея ⊕ кивок):
         фокус расширения хода; ось головы — там, куда крен вращает содержимое; `roll` — насколько голова наклонилась за шаг; `dt` — секунд мира с прошлого
         шага. → {`shift` — поворот
-        мира в системе ГОЛОВЫ (свой поворот глаза вычтен); `act_residual` — сколько лестница дочитала сверх объявленного
-        `turn`; `explained` — доля объяснённого (`nan` — магно молчало); `surprise`; `advance` — ход тела за кадр, разносов;
+        мира в системе ГОЛОВЫ (свой поворот глаза вычтен); `explained` — доля объяснённого (`nan` — магно молчало); `surprise`;
         `suppressed` — магно молчало}. Набегание клеток шага — `_q0` (доля пути за шаг), фокус расширения — `_foe`: ими живут
         звенья тела (`process.vision`)."""
         torch, dev = _torch()
@@ -480,7 +475,7 @@ class InnerEye:
             self._d0, mu = own_t.cpu().numpy(), np.zeros(shape)    # ничего не судилось: метки и файлы не тают остатком
             self._e0 = ee.double().cpu().numpy()
             self._mu0 = mu
-            return {"shift": self._rot, "act_residual": None, "explained": float("nan"), "surprise": 0.0,
+            return {"shift": self._rot, "explained": float("nan"), "surprise": 0.0,
                     "suppressed": True}
         io = self._recorded(sight, z, seen)
         io.z.copy_(z)
@@ -491,7 +486,6 @@ class InnerEye:
         P, out = replay(io)
         got = out.cpu().numpy()                                  # одна передача назад — чтения шага
         rot = (float(got[0]) + ex, float(got[1]) + ey)           # поворот мира в системе головы: свой поворот глаза вычтен
-        act_res = float(np.hypot(rot[0] + head[0], rot[1] + head[1])) if turn is not None else None
         self._P0 = P
         self.n += 1
         self._rot, self._d0, self._roll = rot, got[4:4 + cells].reshape(shape), float(roll)
@@ -499,7 +493,7 @@ class InnerEye:
         mu = got[4 + 2 * cells:4 + 3 * cells].reshape(shape)
         self._mu0 = mu
         self._e0 = got[4 + 3 * cells:].reshape(shape)
-        return {"shift": rot, "act_residual": act_res, "explained": float(got[2]), "surprise": float(got[3]),
+        return {"shift": rot, "explained": float(got[2]), "surprise": float(got[3]),
                 "suppressed": False}
 
     # ── чтения поля в направлениях — им едут метки осмотра взгляда и файлы вещей ────────────────────

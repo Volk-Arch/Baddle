@@ -101,20 +101,19 @@ class PlaceFloor:
             return None
         return _np.asarray(self._place_proj().project(look), dtype=float) % (2 * _np.pi)
 
-    def _place_moment(self, f, body, event: bool, event_since: bool, cut_since: bool) -> dict:
-        """«Где я» по раскладке `f` одного мига. `event` — этот миг есть событие мира; `event_since` — событие было с
-        прошлого чтения (медленный путь конвейера читает не каждый миг — защёлка); `cut_since` — с прошлого чтения мир
-        рвался (неожиданность ≥ 1). `body` — тело либо поза мига (`process.body.Pose`): место правит её, в живое тело
+    def _place_moment(self, f, body, event: bool, cut_since: bool) -> dict:
+        """«Где я» по раскладке `f` одного мига. `event` — этот миг есть событие мира; `cut_since` — мир рвался (неожиданность
+        ≥ 1). `body` — тело либо поза мига (`process.body.Pose`): место правит её, в живое тело
         поправку вносит хозяин (`Body.take_fix`); второй системы координат нет.
         Событие кончает место, и ряд необъяснённых кадров — одна граница. Затем чтение раскладки среди всех живых ям
         (кроме кончившегося места) может отказать, и тогда, пройдя высоту глаза, тело роет новую яму.
         Узнанный вид правит положение и курс тела своей позой. Переход после события длится, пока раскладка ещё
         читается кончившимся местом; узнаёт только орган с прожитой нормой шага.
-        → {view, known, n_views, stretch}."""
+        → {view}."""
         import numpy as _np
         pf = self._places_core()
         if f.size == 0 or not _np.any(f):
-            return {"view": None, "known": False, "n_views": pf.n_wells, "stretch": None}
+            return {"view": None}
         p = None
         step = 0.0
         if body is not None:
@@ -142,7 +141,7 @@ class PlaceFloor:
                 self._place_at, self._at_path = self._place_at + 1, max(0.0, self._at_path - ell)
                 self._at_head = float(body.heading)
         cur = self._place_cur
-        if event_since:
+        if event:
             # граница: место кончилось, тело в переходе — до первого объяснённого кадра ничего не роется. Границу
             # ставит событие мира, не сходство раскладок: раскладка меняется медленно, и места сцепились бы.
             if cur is not None:
@@ -157,7 +156,7 @@ class PlaceFloor:
                 self._place_lost = True                      # разрыв мира: ни где я, ни куда смотрю
                 self._place_at, self._felt_head = None, None
             if event:
-                return {"view": None, "known": False, "n_views": pf.n_wells, "stretch": None}
+                return {"view": None}
             # событие было на пропущенном миге, а этот объяснён — он и есть первый кадр следующего места
         prev = self._place_prev
         # узнаёт только орган с прожитой нормой шага: без неё чтение не отказывает (вид садится к ближайшему), и «узнал»
@@ -169,7 +168,7 @@ class PlaceFloor:
             # бы яму на чужом пути. Следующее место начинается там, где вид перестал быть прежним; оттуда и считается
             # высота глаза. Судит вид, не одометрия.
             self._place_dug_since = 0.0
-            return {"view": None, "known": False, "n_views": pf.n_wells, "stretch": None}
+            return {"view": None}
         known = False
         same = cur
         if cur is None:
@@ -208,7 +207,7 @@ class PlaceFloor:
         if cur is None and same is None and body is not None and self._place_dug_since < 1.0:
             # место рождается вторым видом: новая яма роется, лишь когда без узнавания пройдена высота глаза пути —
             # путь из одной точки не место (ямы-сироты в один вид сбивали бы узнавание и окно)
-            return {"view": None, "known": False, "n_views": pf.n_wells, "stretch": None}
+            return {"view": None}
         if cur is not None and reads and body is not None and self._place_dug_since >= 1.0:
             # ГДЕ Я, решает вид — на каждом виде, который место роет: спрашивается вместилище, каким оно было, когда тело
             # вошло сюда (`upto`: виды этого захода не голосуют — свежее побеждало бы всегда). Никто или нынешнее место —
@@ -270,7 +269,7 @@ class PlaceFloor:
         else:
             self._place_publish(w, prev=cur, dug=dug)
         self._place_cur, self._place_known = w, known
-        return {"view": f"p{w}", "known": known, "n_views": pf.n_wells, "stretch": f"p{w}"}
+        return {"view": f"p{w}"}
 
     def _place_publish(self, w: int, prev: "int | None", dug: bool) -> None:
         """Осевшее место — узлом общего ядра, как вещь (`publish_thing`): узел «место:p», портрет — средняя раскладка
@@ -305,7 +304,7 @@ class PlaceFloor:
             return {}
         v = f"p{cur}"
         out: dict = {"view": v, "known": bool(self._place_known), "n_places": pf.n_wells}
-        a = self.rt.gaze.what_is_ahead(steps=1)
+        a = self.rt.gaze.what_is_ahead()
         if a["view"]:
             out["ahead_confidence"] = a["confidence"]
         return out

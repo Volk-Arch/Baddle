@@ -18,7 +18,7 @@ class Gaze:
         места, которые держит ядро, с весом удержания (им целит мысль)} — одно чтение ядра на миг, под замком ядра: его
         пишут миг мысли и речь из своих потоков (узнавание — в такте глаза, подряд)."""
         with self.rt._core:
-            ahead = self.what_is_ahead(steps=1)
+            ahead = self.what_is_ahead()
             place = self.rt.place
             w = place._place_index(ahead["view"])
             want = place._places_core().mean(w) if w is not None else None
@@ -129,24 +129,21 @@ class Gaze:
                 pulls.append((float(t.where[w, 0]), float(t.where[w, 1]), float(t.trace[w])))
         return pulls
 
-    def what_is_ahead(self, steps: int = 1) -> dict:
-        """Что впереди — читается общим ядром: от узла нынешнего места `steps` направленных шагов по `W_asym` к
-        сильнейшему узлу места; уверенность — произведение сил рёбер (каждая ≤ 1). Наружу: место (яма) и уверенность."""
-        _empty = {"stretch": None, "view": None, "confidence": 0.0}
+    def what_is_ahead(self) -> dict:
+        """Что впереди — читается общим ядром: от узла нынешнего места шаг по `W_asym` к сильнейшему узлу места;
+        уверенность — сила ребра (≤ 1). Наружу: место (яма) и уверенность."""
+        _empty = {"view": None, "confidence": 0.0}
         bc = self.rt.substrate.belief_core
         place = self.rt.place
         cur = place._place_cur
         if bc is None or cur is None:
             return dict(_empty)
-        key, conf = f"место:p{cur}", 1.0
-        for _ in range(max(1, int(steps))):
-            xf = bc._nodes.get(key)
-            if xf is None:
-                return dict(_empty)
-            # то же чтение «что за чем», что у слов (`step_from`: деление хаба, усталость узла)
-            k, sc = bc.step_from(xf, key, kind="место:", adapt=False)
-            if k is None:
-                return dict(_empty)
-            key, conf = k, conf * min(1.0, sc)
-        view = key[len("место:"):]
-        return {"stretch": view, "view": view, "confidence": round(float(conf), 3)}
+        key = f"место:p{cur}"
+        xf = bc._nodes.get(key)
+        if xf is None:
+            return dict(_empty)
+        # то же чтение «что за чем», что у слов (`step_from`: деление хаба, усталость узла)
+        k, sc = bc.step_from(xf, key, kind="место:", adapt=False)
+        if k is None:
+            return dict(_empty)
+        return {"view": k[len("место:"):], "confidence": round(float(min(1.0, sc)), 3)}
