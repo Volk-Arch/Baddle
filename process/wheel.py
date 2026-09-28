@@ -492,18 +492,16 @@ class Wheel:
 
     def _motor_emit(self, trace) -> None:
         """Команда в след (`trace["motor"]`): руль — мышца рук к спросу поля дуг (`_hands`); педаль — ноги (`_feet`); тяги звеньев
-        позы головы (`posture`). `why`: «route» — память места знает путь отсюда (руля она не ведёт), «free» — не знает, «blind»
-        — глаз не читал, «no_body» — тела нет."""
+        позы головы (`posture`). `why`: «free» — глаз читает, «blind» — не читал, «no_body» — тела нет."""
         import numpy as _np
         vs = self.rt._video_stream
         if vs is None or vs._depth_law is None or self.rt._cerebellum is None:
             self._motor_steer = self._motor_throttle = 0.0
             for p in self._pose.values():
                 p["pull"] = 0.0
-            trace["motor"] = {"steer": 0.0, "throttle": 0.0, "route": False, "why": "no_body", "field": None,
+            trace["motor"] = {"steer": 0.0, "throttle": 0.0, "why": "no_body", "field": None,
                               "reverse": False, "neck": 0.0, "tilt": 0.0, "nod": 0.0, "trial": None}
             return
-        k_route = self.rt.place.route_kappa()                   # знает ли память места путь отсюда (судье; руля не ведёт)
         cb = self.rt._cerebellum
         # ВСЕ ВЕКТОРЫ ТЕЛА — ОДНИМ ВЫЗОВОМ: ноги и голова читают чувства этого тика; голова ждёт нагрузку по копиям команд
         #   прошлого тика (дуга, которую даёт колесо, педаль ног — `_load_ctx`)
@@ -531,11 +529,11 @@ class Wheel:
         self._motor_throttle, gas, brake = self._feet(vec)
         if back:
             self._motor_throttle = HALF
-        why = "blind" if self.looming() is None else "route" if k_route is not None else "free"
+        why = "blind" if self.looming() is None else "free"
         self._posture(law, vec)
         gas, brake = self._try(self._trial(law, gas), felt, gas, brake)
         trace["motor"] = {"steer": round(self._motor_steer, 3), "throttle": round(self._motor_throttle, 3),
-                          "route": k_route is not None, "why": why,
+                          "why": why,
                           # поле дуг, как его прочли руки и ноги этого тика — прибору судьи: свободная дальность и край своей
                           #   земли по своей дуге (м), куда открыто (1/м), настойчивость, спрос (1/м), газ и тормоз
                           "field": (None if iw is None else (round(float(iw["free"]), 2), round(float(iw["edge"]), 2),

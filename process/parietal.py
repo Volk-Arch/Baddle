@@ -51,8 +51,17 @@ _Q = np.linspace(-1.0, 1.0, 49)
 ARCS = 0.12 * np.sign(_Q) * _Q * _Q
 ARC_W = np.gradient(ARCS)
 #: ТЕЛО на дуге — ±½ высоты глаза вбок (линия под ним — край своей земли); что стоит в ±1 высоте от его пути — у него на пути
-#:   (полоса тела); поперёк коридора — девять точек
-BODY_HALF, LANE_HALF, ACROSS = 0.5, 1.0, np.linspace(-1.0, 1.0, 9)
+#:   (полоса тела)
+BODY_HALF, LANE_HALF = 0.5, 1.0
+
+
+def across(half: float, cell: float) -> np.ndarray:
+    """Поперёк коридора ±`half` — по центру каждой клетки слоя, что в нём лежит (шаг слоя `cell`): коридор — ровно те клетки,
+    что внутри, как у полосы, которую переносом чистит своё тело и не берёт пара. ⊗ Девять точек на ±1 с краями на самой
+    границе (09-28 живьём): правая крайняя падала в клетку уже за полосой, где жил край капота, — набегание у бампера
+    раздуло норму ног, охват поля упал в полметра, поле молчало."""
+    n = int(round(2.0 * half / cell))
+    return (np.arange(n) + 0.5) * cell - half
 
 
 def reach_of(pace: float, loom_limit) -> float:
@@ -184,7 +193,8 @@ class Parietal:
         nx, ny = -np.sin(ks)[..., None], np.cos(ks)[..., None]
 
         def cells(layer, half):
-            px, py = x[..., None] + half * ACROSS * nx, y[..., None] + half * ACROSS * ny
+            off = across(half, layer.dy)
+            px, py = x[..., None] + off * nx, y[..., None] + off * ny
             v = np.floor((px - layer.x0) / layer.dx).astype(np.int64)
             u = np.floor((py - layer.y0) / layer.dy).astype(np.int64)
             ok = (v >= 0) & (v < layer.nx) & (u >= 0) & (u < layer.ny)
@@ -242,8 +252,9 @@ class Parietal:
         y = 0.5 * float(arc) * s * s if flat else (1.0 - np.cos(ks)) / float(arc)
 
         def first(layer, mask, half, start):
-            px = x[:, None] - half * ACROSS[None, :] * np.sin(ks)[:, None]
-            py = y[:, None] + half * ACROSS[None, :] * np.cos(ks)[:, None]
+            off = across(half, layer.dy)[None, :]
+            px = x[:, None] - off * np.sin(ks)[:, None]
+            py = y[:, None] + off * np.cos(ks)[:, None]
             v = np.floor((px - layer.x0) / layer.dx).astype(np.int64)
             u = np.floor((py - layer.y0) / layer.dy).astype(np.int64)
             ok = (v >= 0) & (v < layer.nx) & (u >= 0) & (u < layer.ny)

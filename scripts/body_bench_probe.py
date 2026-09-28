@@ -124,7 +124,6 @@ def house(going=None, cb=None, v=V_BODY):
     rt = SimpleNamespace(_cerebellum=Cerebellum() if fresh else cb,
                          _video_stream=SimpleNamespace(body=SimpleNamespace(v=float(v), pace=float(v) / 8.3), _depth_law=None),
                          gaze=SimpleNamespace(_going=going if going is not None else (lambda: None), way=lambda: None),
-                         place=SimpleNamespace(route_kappa=lambda reach=None: None),
                          vision=SimpleNamespace(world={"free": float("inf"), "edge": float("inf"), "open": 0.0, "insist": 0.0,
                                                        "ask": None, "flow": float("nan")},
                                                 parietal=Parietal()),

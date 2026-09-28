@@ -497,7 +497,7 @@ def live(condition: str, rt=None) -> dict:
     #   ⊗ прежде рядом с часами мира судьи, который ждёт глаз, шёл поток такта стенки
     rec = {"surprise": [], "explained": [], "act_res": [], "pace": [], "g_lon": [], "g_lat": [], "step_pace": [],
            "world_pace": [], "step_world_pace": [],
-           "yaw": [], "hits": 0, "ticks": 0, "thick": 0, "t0": None, "steps": [], "pursuit": [], "why": {}, "motor_trace": [],
+           "yaw": [], "hits": 0, "ticks": 0, "thick": 0, "t0": None, "steps": [], "why": {}, "motor_trace": [],
            "kinds": [], "story": []}
     dump = (_Dump(DUMP if condition == "autopilot" else DUMP + "_own", SECONDS)
             if (DUMP and pose_log is not None) else None)                       # что взял парво — записью (3)
@@ -550,8 +550,7 @@ def live(condition: str, rt=None) -> dict:
         rec["g_lon"].append(abs(float(law.get("g_lon", 0.0))))
         rec["g_lat"].append(abs(float(law.get("g_lat", 0.0))))
         rec["yaw"].append(abs(float(law.get("yaw_rate", 0.0))))
-        if isinstance(tr, dict) and "motor" in tr and "route" in tr["motor"]:     # ⊙ руль: вела ли его память маршрута (6)
-            rec["pursuit"].append(bool(tr["motor"]["route"]))
+        if isinstance(tr, dict) and "motor" in tr and "why" in tr["motor"]:       # ⊙ руль: читал ли глаз (6)
             rec["why"][tr["motor"]["why"]] = rec["why"].get(tr["motor"]["why"], 0) + 1
             rec["story"].append((float(getattr(tl, "sim", float("nan"))), tr["motor"]["why"], float(tr["motor"]["throttle"]),
                                  rt.place._place_at, bool(tr["motor"]["reverse"])))
@@ -657,7 +656,6 @@ def live(condition: str, rt=None) -> dict:
            "g_lat": float(np.mean(rec["g_lat"])) if rec["g_lat"] else float("nan"),
            "yaw": float(np.mean(rec["yaw"])) if rec["yaw"] else float("nan"),
            "hits_per_min": 60.0 * rec["hits"] / world_s, "wall_s": wall, "world_s": world_s,
-           "pursuit_share": float(np.mean(rec["pursuit"])) if rec["pursuit"] else float("nan"),
            "why": dict(rec["why"]), "error_tb": run.error_tb,
            "lat_limit": (None if rt._cerebellum is None or rt._cerebellum.lateral_limit() is None else round(rt._cerebellum.lateral_limit(), 2)),
            "turn_gain": (None if rt._cerebellum is None or rt._cerebellum.hands.gain() is None else round(rt._cerebellum.hands.gain(), 4)),
@@ -1103,11 +1101,11 @@ def main():
     print("=" * 96)
     print("СУДЬЯ = ПРОЖИТОЕ — три способа прожить один и тот же мир")
     print(f"{'условие':<11}{'шагов':>8}{'удары/мин':>11}{'темп мира':>10}{'на ходу':>9}{'доля хода':>10}{'неожид.':>9}"
-          f"{'объясн.':>9}{'темп тела':>10}{'невязка°':>10}{'|g_lat|':>9}{'цель':>7}")
+          f"{'объясн.':>9}{'темп тела':>10}{'невязка°':>10}{'|g_lat|':>9}")
     for r in rows:
         print(f"{r['condition']:<11}{r['thick']:>8}{r['hits_per_min']:>11.2f}{r['world_pace']:>10.3f}{r['surprise_move']:>9.4f}"
               f"{r['moving_share']:>10.2f}{r['surprise']:>9.4f}{r['explained']:>9.4f}{r['pace']:>10.3f}"
-              f"{r['act_res_deg']:>10.3f}{r['g_lat']:>9.3f}{r['pursuit_share']:>7.2f}")
+              f"{r['act_res_deg']:>10.3f}{r['g_lat']:>9.3f}")
     by = {r["condition"]: r for r in rows}
     for r in rows:                                   # ⊙ руль: почему не было цели (6) · где упало узнавание
         print(f"   {r['condition']}: цель руля по тикам — " + " · ".join(f"{k} {v}" for k, v in sorted(r['why'].items(), key=lambda kv: -kv[1]))
