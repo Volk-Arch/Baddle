@@ -260,11 +260,13 @@ class Vision:
         fld = self.field()
         self.marks.carry(fld.shift_at, fld.unexplained_at, step_s)   # метки осмотра едут с миром этого шага и тают его остатком
         self.frame = fr
+        # прожитое кадра — одним присвоением: тонкий тик тела читает его из своего потока, и словаря без ключей пути он видеть
+        #   не должен (⊗ 09-28 живьём: словарь, дополненный путём после присвоения, — KeyError в ногах на втором такте)
         self.world = {"shift": (float(w["shift"][0]), float(w["shift"][1])),
                       "surprise": float(w["surprise"]), "explained": float(w["explained"]),
                       "act_residual": w["act_residual"], "advance": w["advance"],
-                      "suppressed": bool(w["suppressed"])}   # магно молчало (саккада): хода мира этот шаг не читали
-        self.world.update(self._way(sight, took, step_s))
+                      "suppressed": bool(w["suppressed"]),   # магно молчало (саккада): хода мира этот шаг не читали
+                      **self._way(sight, took, step_s)}
         if body is not None:
             adv = w["advance"]
             if body.v == body.v and float(w["surprise"]) >= 1.0:
