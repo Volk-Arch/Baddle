@@ -18,6 +18,10 @@ while [ ! -f "$STOP" ]; do
   else
     echo "$(date +%T) starting ONE CarlaUnreal.exe -RenderOffScreen" >> "$LOG"
     last_start=$(date +%s)
+    # the world's look is declared here, not left in the engine's user folder: no Lumen, no virtual shadows (09-28, Igor:
+    #   «пожертвовать в carla качеством, чтобы стало легче» — the pair ⊕ the wide camera 123 → 81 ms a tick, 12.4 → 9.0 GB)
+    mkdir -p "$LOCALAPPDATA/CarlaUnreal/Saved/Config/Windows"
+    cp /c/git/Baddle/scripts/carla_engine.ini "$LOCALAPPDATA/CarlaUnreal/Saved/Config/Windows/Engine.ini"
     (cd /c/git/Baddle/Carla2 && ./CarlaUnreal.exe -RenderOffScreen > /dev/null 2>&1 &)
     sleep 60
   fi
