@@ -44,7 +44,7 @@
 | `lived_record_probe` | the lived judge Ⓓ on a RECORDING: the same judge (`lived_judge_probe.judge_d` · `report_d`) over | — | — | — |
 | `map_truth` | ИСТИНА КАРТЫ МИРА ВДОЛЬ ДУГ для записи: где можно ехать, спрашивается у самой карты мира, офлайн. | — | — | — |
 | `measure_ops` | ПРИБОРНЫЕ ОПЕРАЦИИ — «задержать и сравнить» ПЕРЕБОРОМ, и живут они у ПРИБОРОВ, а не в тракте. | — | — | — |
-| `name_laps_probe` | НАЗВАННОЕ НА ПРОШЛОМ КРУГЕ НАЗВАНО СВОИМ СЛОВОМ: учитель слов на записи, рот судится позой (роадмап V · 10 · 6 | ✔ | — | — |
+| `name_laps_probe` | НАЗВАННОЕ НА ПРОШЛОМ КРУГЕ НАЗВАНО СВОИМ СЛОВОМ: учитель слов на записи, рот судится позой (роадмап 10 · 60). | ✔ | — | — |
 | `persistence_probe` | Does what the senses LEARNED survive a restart? (Igor 2026-07-14, «персистентность в первую очередь») | ✔ | — | — |
 | `phonemic_sequence_probe` | Phonemic-channel sequence probe — what can the shared word-form path tell apart? | ✔ | — | — |
 | `place_album_render` | КУДА СМОТРЕЛ И ЧТО ЗАПОМНИЛ: картинка, не гейт (Игорь 09-15). | — | — | — |
