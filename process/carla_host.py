@@ -384,7 +384,6 @@ def host_main(shm_name: str, cfg: dict) -> None:
         wt = SimpleNamespace(steer=0.0, throttle=0.0,          # применённый акт этого тика (`get_control`)
                              speed=0.0, eye_h=_eye_h_m(), g_lat=0.0, g_lon=0.0, yaw_rate=0.0, pitch_rate=0.0,
                              pose_pitch=0.0, pose_roll=0.0, neck=0.0, tilt=0.0, nod=0.0,
-                             driven=1.0 if _autopilot else 0.0,   # тело везёт УЧИТЕЛЬ — на своей линии (инструктор везёт с оси)
                              foreign=1.0 if _autopilot else 0.0)  # руль и педаль в чужих руках этого тика (учитель · инструктор)
 
         # прогрев — пока тело не СЕЛО на дорогу: мир ставит кузов над землёй, и он падает на подвеску (09-20 на сырье своей

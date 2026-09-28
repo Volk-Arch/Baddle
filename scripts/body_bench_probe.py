@@ -346,7 +346,7 @@ def drive(rt, wheel, car, foreign=False, teacher_steer=0.0, teacher_gas=0.0, hea
                  + (8.0 * min(0.0, pedal) if car.v > 0.0 else 0.0))
         car.v = max(0.0, car.v + g_lon * DT)
     law = {"eye_h": EYE_H, "nose": NOSE, "g_lat": car.v * w, "g_lon": g_lon, "yaw_rate": w, "steer": car.wheel,
-           "throttle": teacher_gas if foreign else 0.0, "foreign": bool(foreign), "driven": bool(foreign)}
+           "throttle": teacher_gas if foreign else 0.0, "foreign": bool(foreign)}
     if head is not None:
         law = law_of(head, **law)
     rt._video_stream._depth_law = law

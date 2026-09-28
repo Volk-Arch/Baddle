@@ -76,7 +76,6 @@ S_PITCH = 6
 #   (`lived_judge_probe`: запись своей ноги несёт позу, как запись захвата)
 S_POSE_PITCH = 7; S_POSE_ROLL = 15
 S_NECK = 10                        # угол шеи, рад (вправо — плюс): где голова стоит на теле — проприоцепция этого кадра
-S_DRIVEN = 11                      # тело ВЕЗЁТ УЧИТЕЛЬ (на своей линии): нормы тела проживаются, пока его везёт мир
 S_TILT = 12                        # наклон головы на туловище, рад (правое ухо вниз — плюс): проприоцепция этого кадра
 S_NOD = 13                         # кивок головы на туловище, рад (подбородок вниз — плюс): проприоцепция этого кадра
 S_FOREIGN = 14                     # руль и педаль этого тика в ЧУЖИХ руках (учитель · инструктор): их ход — не тяга рук и ног
@@ -241,7 +240,6 @@ class DriveRing:
             law["t"] = float(meta[S_SIM_TIME])
             law["steer"] = float(meta[S_STEER])
             law["throttle"] = float(meta[S_THROTTLE])
-            law["driven"] = bool(meta[S_DRIVEN])
             law["foreign"] = bool(meta[S_FOREIGN])
             if float(hd[H_DL_NECK]) > 0.0:             # у тела есть шея: где голова стоит на теле и чем шея отвечает полной тяге
                 law["neck"], law["neck_rate"] = float(meta[S_NECK]), float(hd[H_DL_NECK])
@@ -421,7 +419,6 @@ def _meta_from(world, sim_time: float) -> "np.ndarray":
     m[S_NECK] = float(world.neck)
     m[S_TILT] = float(world.tilt)
     m[S_NOD] = float(world.nod)
-    m[S_DRIVEN] = float(world.driven)
     m[S_FOREIGN] = float(world.foreign)
     return m
 

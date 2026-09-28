@@ -249,7 +249,10 @@ class Parietal:
             ok = (v >= 0) & (v < layer.nx) & (u >= 0) & (u < layer.ny)
             hit = (mask[np.where(ok, v, 0), np.where(ok, u, 0)] & ok).any(axis=1) & (s >= start)
             return float(s[hit.argmax()]) if hit.any() else float("inf")
-        free = first(st, stand, LANE_HALF, 0.0) if (st.n > 0.0).any() else float("nan")
+        # своя длина тела — не мир: путь ногам — от переда (⊗ от глаза, 09-28 живьём: стоящее у края полосы в 0.75 м от глаза —
+        #   внутри своего переда 1.2 м — давало набегание 10¹⁰, норма набегания учителя отравилась им, охват поля упал в ноль,
+        #   и поле молчало в 94% тиков)
+        free = first(st, stand, LANE_HALF, self.front) if (st.n > 0.0).any() else float("nan")
         edge = first(la, line, BODY_HALF, NEAR_POINT) if looked.any() else float("nan")
         pts = self.seen.sum
         near = (float((pts / np.hypot(np.broadcast_to(st.x, pts.shape), st.y)).sum() / pts.sum()) if pts.sum() > 0.0
