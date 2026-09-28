@@ -291,7 +291,7 @@ def beat(eye, n: int = 14, hard: bool = True) -> dict:
         truth.append(f * BASELINE_REF_M / dep)
         rows["фовея, сведения нет"].append(fovea(eye.look(fr, gaze=g)))
         rows["периферия — СОПЕРНИК"].append(f * np.tan(pre.verge_for(g)))
-        rows["СВЕДЁННОЕ чтение"].append(fovea(eye.fixate(fr, gaze=g, prior=pre)))
+        rows["СВЕДЁННОЕ чтение"].append(fovea(eye.look(fr, gaze=g, verge=pre.verge_for(g))))   # сведение от прошлого взгляда (`Vision.look`)
         rows["плоскость земли"].append(f * BASELINE_REF_M / float(z_ground[py, px])
                                        if np.isfinite(z_ground[py, px]) else np.nan)
     truth = np.asarray(truth)

@@ -121,14 +121,6 @@ class Sight:
         return np.abs(np.fft.rfft(np.abs(self.z), axis=0)).ravel()
 
     @property
-    def colour(self) -> np.ndarray:
-        """(2·RINGS·SPOKES,) — оппонентность как вектор (Re ⊕ Im). Серый кадр отдаёт нули: молчащий
-        канал, который всякая мера сходства сама и обесценит."""
-        if self.hue is None:
-            return np.zeros(2 * self.z.shape[0] * self.z.shape[1], dtype=float)
-        return np.concatenate([self.hue.real.ravel(), self.hue.imag.ravel()]).astype(float)
-
-    @property
     def disparity(self) -> np.ndarray:
         """(RINGS, SPOKES) — абсолютный диспаритет клетки в тангенсе угла; `nan`, если клетка беспарна (или, у взгляда глаза,
         её диспаритет тоньше полупикселя источника — пара его от нуля не отличает). Взгляд глаза читает его там же, где моды
@@ -564,13 +556,6 @@ class Form:
         self.gaze = gaze            # (2,) рад — куда смотрели (прямой взгляд — ось головы)
         self.geo = geo              # углы клеток класса на устройстве (`Eye._geom_t`)
 
-    def dirs(self) -> tuple:
-        """Направления клеток от оси головы (взгляд ⊕ клетка), рад, на устройстве — (x, y) формы (кольца, спицы), float64; тот
-        же закон, что `cell_dirs`."""
-        n = len(self.ecc)
-        g = self.geo
-        return float(self.gaze[0]) + g.ecc[:n, None] * g.ca, float(self.gaze[1]) + g.ecc[:n, None] * g.sa
-
     def view(self):
         """ВИД ВЕЩИ для узнавания — что видят эти клетки: модуль спектра огибающей по кольцам (сдвиг по кольцам — масштаб вещи —
         прощён; поворот по спицам нет: «Ь»/«Ъ») ⊕ цвет тех же клеток, каждый единичным вектором, — на устройстве: его читают там же
@@ -673,7 +658,7 @@ class Eye:
         torch, _dev = _torch()
         c = self._geom_t()
         h, w = int(shape[0]), int(shape[1])
-        f = focal_px(fov_deg, w)                     # тот же закон, что у `gaze_px`
+        f = focal_px(fov_deg, w)                     # один фокус на обе оси — закон дырочной камеры
         gx, gy = gaze[0], gaze[1]
 
         def to_px(tx, ty):
@@ -938,32 +923,10 @@ class Eye:
         _LOOKS[key] = rec
         return rec
 
-    def fixate(self, frames, gaze=(0.0, 0.0), fov_deg: float = SHARP_CAM[1], prior=None, fine: "Eye | None" = None,
-               reach: "float | None" = None) -> Sight:
-        """Фиксация — один акт: глаз поворачивается и сводится разом.
-
-        Сведение — лестница: однозначность биения ±σ клетки, и у фовеи близкая цель заворачивает фазу. Поэтому
-        дальность цели сперва грубо называет крупная периферийная клетка (`prior.verge_for`), глаз сводится, и фовея
-        меряет малый остаток — как вергенция, программируемая вместе с саккадой из предсаккадного сигнала.
-        `prior` — взгляд, из которого совершается этот; нет его — прямой взгляд по этому же кадру. `fine` — мелкие клетки,
-        читаемые тем же актом в пределах `reach` от взгляда (вид вещи — `Sight.fine`)."""
-        fr = frames if isinstance(frames, Frames) else self.frames(frames, None, fov_deg)
-        if fr.right is None:                      # одного глаза нет — сводить нечем, и это ответ
-            return self.look(fr, gaze=gaze, fine=fine, reach=reach)
-        pre = prior if prior is not None else self.look(fr)
-        return self.look(fr, gaze=gaze, verge=pre.verge_for(gaze), fine=fine, reach=reach)
-
-
-def gaze_px(dx: float, dy: float, shape, fov_deg: float = SHARP_CAM[1]) -> tuple:
-    """Смещение в пикселях от центра кадра → угол взгляда (рад). У дырочной камеры один фокус на обе оси
-    (`x = W/2 + f·tanθ`), поэтому обе оси переводятся одним `f`, а не долями полукадра."""
-    f = focal_px(fov_deg, float(shape[1]))
-    return (float(np.arctan(float(dx) / f)), float(np.arctan(float(dy) / f)))
-
 
 def gaze_frac(rad, shape, fov_deg: float = SHARP_CAM[1]):
-    """Угол (x, y; рад от оси источника) → доля кадра: тот же фокус, каким глаз переводит пиксель в угол (`gaze_px`), в обратную
-    сторону — рисовальщику и приборам, что рисуют кадр (взгляду кадр не нужен). Доля может выйти за [0, 1] — направление за
+    """Угол (x, y; рад от оси источника) → доля кадра: тот же фокус, каким глаз переводит угол в пиксель (`focal_px`, `x = W/2 +
+    f·tanθ`) — рисовальщику и приборам, что рисуют кадр (взгляду кадр не нужен). Доля может выйти за [0, 1] — направление за
     краем острого кадра покрывает широкая камера."""
     h, w = int(shape[0]), int(shape[1])
     f = focal_px(float(fov_deg), w)
