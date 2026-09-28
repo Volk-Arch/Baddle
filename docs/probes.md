@@ -39,7 +39,7 @@
 | `host_truth_probe` | ИСТИНА ХОСТА для ответов звеньев тела: чем кузов CARLA отвечает педали и рулю (роадмап II · 58). | — | — | — |
 | `identity_miss_probe` | ③: СКОЛЬКО ПРОМАХА ПРОЩАЕТ ЛИЧНОСТЬ ВЕЩИ, И ГДЕ ЖИВЁТ ЕЁ ХРУПКОСТЬ. | — | — | — |
 | `learned_hearing_probe` | Does the substrate LEARN to hear — and does the teacher fall silent? (Igor 2026-07-14, п.2) | ✔ | — | — |
-| `lines_offset_probe` | ЛИНИИ ДОРОГИ ЗНАЮТ, ГДЕ ТЕЛО В ПОЛОСЕ: баланс линий земли поля (левые против правых, `Ground.read`) против | ✔ | — | — |
+| `lines_offset_probe` | ЛИНИИ ДОРОГИ ЗНАЮТ, ГДЕ ТЕЛО В ПОЛОСЕ: баланс линий дороги (левые против правых, `Parietal.read`) против | ✔ | — | — |
 | `lived_judge_probe` | ② СУДЬЯ ВОЖДЕНИЯ ЕСТЬ ПРОЖИТОЕ, и он обязан различать три способа прожить. | ✔ | ✔ | _mmap |
 | `lived_record_probe` | the lived judge Ⓓ on a RECORDING: the same judge (`lived_judge_probe.judge_d` · `report_d`) over | — | — | — |
 | `map_truth` | ИСТИНА КАРТЫ МИРА ВДОЛЬ ДУГ для записи: где можно ехать, спрашивается у самой карты мира, офлайн. | — | — | — |

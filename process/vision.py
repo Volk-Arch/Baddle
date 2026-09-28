@@ -23,10 +23,12 @@ class Vision:
         self._memo = None                # разложение кадра — по тождеству кадра (`eye_frame`)
         self._look = None                # (разложение, взгляд мига) — прошлый даёт сведение следующему (`look`)
         self._inner = None               # стоячее поле (`adapters/inner_eye`), рождается первым кадром
+        from process.parietal import Parietal
         from process.saccade import Marks
         from process.senses import View
         self.marks = Marks()             # метки осмотра — память актов взгляда (`process.saccade.Marks`)
         self.view = View()               # вид за миг — ногам (`process.senses.View`)
+        self.parietal = Parietal()       # ближнее пространство тела — теменная кора (`process.parietal`)
         self.frame = None                # разложение кадра, которым поле шагнуло последним (`world_step` раз на кадр)
         self.when = 0.0                  # часы этого кадра, с мира: время источника, иначе часы тела; без обоих часов нет
         self._when_prev = None           # часы прошлого шага — их разность есть время шага для стоячего поля
@@ -159,7 +161,8 @@ class Vision:
         self.marks.carry(fld.shift_at, fld.unexplained_at, step_s)   # метки осмотра едут с миром этого шага и тают его остатком
         self.frame = fr
         bl = float(body.baseline) if body is not None else 0.0
-        # что лежит и стоит впереди — у ЗЕМЛИ поля (`InnerEye.ground`): её чтения кладутся ниже, когда тело сделало шаг
+        # что лежит и стоит вокруг — у ближнего пространства тела (`process.parietal`): его чтения кладутся ниже, когда тело
+        #   сделало шаг
         self.world = {"shift": (float(w["shift"][0]), float(w["shift"][1])),
                       "surprise": float(w["surprise"]), "explained": float(w["explained"]),
                       "act_residual": w["act_residual"], "advance": w["advance"],
@@ -219,41 +222,16 @@ class Vision:
         return self.world
 
     def _ground_step(self, sight, body, took, step_s: float, lane: float, neck, tilt, nod) -> None:
-        """ЗЕМЛЯ ПОЛЯ — шаг: тело сделало свой шаг (путь ⊕ поворот каналов) — земля едет его ходом; что увидел этот кадр —
-        в неё (линии — тонкий путь, стоящее и дорога — пара); тело читает только её (`world`: линии, свободная дальность, тяги
-        рук, бока). Взгляды клетки стекают по времени (`Ground.carry`): у линий — за МИГ (`Runtime.MOMENT_S`, 0.2 с), у стоящего —
-        за время, за которое тело своим прожитым ходом дошло бы до него. ⊗ Среднее за время, за которое тело проходит ближний
-        пояс, и держать невиданное, пока его несёт ход (09-25): линии против сноса r −0.68 при −0.78 у кадра — сеткой (средним
-        клеток сетчатки вместо их суммы), стоящее, увиденное раз, жило в полосе секундами — тяги в 92% тиков (Игорь: «поле должно
-        быть острее и быстрее меняться»); ⊗ всё за миг — далёкое, которое грубая пара видит не каждый кадр, мигало, как в кадре
-        (тяги 1.07 переключения в секунду)."""
-        fld, cb = self.field(), self.rt._cerebellum
-        eye_h = float(lane) * float(body.baseline)                  # высота глаза, м
-        ground = fld.ground
+        """БЛИЖНЕЕ ПРОСТРАНСТВО ТЕЛА — шаг (`process.parietal.Parietal.live`): тело сделало свой шаг — пространство едет его
+        ходом, дальность, которую держит стоячее поле этим взглядом, и мелкие клетки мига на ближней земле ложатся в него, и его
+        чтения — телу (`world`: линии, свободная дальность, тяги рук, бока, поток сцены)."""
+        cb = self.rt._cerebellum
         own = cb.own_pace() if cb is not None else None
-        # перёд тела — геометрия тела из закона источника (как высота глаза); не объявлен — тела впереди глаза нет
-        law = self.rt._video_stream._depth_law
-        front = float(law["nose"]) / eye_h if "nose" in law else 0.0
-        ground.carry(float(body.moved) / eye_h, float(took[0]), step_s, self.rt.MOMENT_S,
-                     float(own) / eye_h if own else None, front)
         head = (0.0 if neck is None else float(neck), 0.0 if tilt is None else float(tilt), 0.0 if nod is None else float(nod))
-        seen = fld.seen_stands(sight, lane, *head)
-        if seen is not None:
-            ground.see_stands(*seen)
-        lines = fld.seen_lines(sight.fine, lane, *head)
-        if lines is not None:
-            ground.lines.see(lines[0], lines[1], lines[2], total=True)
-        # полоса тела гнётся по дуге, которой руль намерен идти (копия намерения руля, 1/м → 1/высота глаза)
-        line_l, line_r, free, pull_l, pull_r, flank_l, flank_r, near = ground.read(float(self.rt.wheel.kappa_src) * eye_h)
-        self.world["lines"] = (line_l, line_r)
-        self.world["free"] = free * eye_h if free == free else float("nan")          # высот глаза → м
-        self.world["pull"] = (pull_l, pull_r)
-        self.world["flanks"] = (flank_l / eye_h, flank_r / eye_h)                   # 1/высота глаза → 1/м
-        if body.v == body.v and near == near:
-            # ПОТОК СЦЕНЫ — того же рода, что набегание (ход / дальность), но по всему, что видит пара, не по полосе: в узком
-            #   месте он велик при том же ходе — второе чувство ног (`Wheel._feet`); близость — земли поля, взвешенная сетчаткой.
-            #   ⊗ Медиана дальности пары кадра (до 09-25): порядковая статистика по сырому кадру, 18% за тик (p90, запись кольца)
-            self.world["flow"] = max(0.0, float(body.v)) * near / eye_h
+        held = self.field().R
+        self.world.update(self.parietal.live(sight, None if held is None else held.cpu().numpy(), body, took, step_s, lane,
+                                             head, self.rt._video_stream._depth_law, own, self.rt.MOMENT_S,
+                                             float(self.rt.wheel.kappa_src)))
 
     def _expect_load(self, sight, body, step_s: float) -> None:
         """Вид говорит НОГАМ, какой нагрузки ждать: `world["load_far"]` — сильнейшая боковая нагрузка, которую тело почувствует на
