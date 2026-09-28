@@ -566,10 +566,11 @@ def live(condition: str, rt=None) -> dict:
             _b = getattr(getattr(rt, "_video_stream", None), "body", None)
             rec["motor_trace"].append((float(getattr(tl, "sim", float("nan"))), tr["motor"]["steer"], tr["motor"]["throttle"],
                                        tr["motor"]["why"],
-                                       # поле дуг, как его прочли руки и ноги: свободная дальность и край своей земли по
-                                       #   своей дуге (м), куда открыто (1/м), настойчивость, спрос (1/м), газ, тормоз
+                                       # путь, как его прочли руки и ноги: набегание стоящего и края своей земли (1/с), куда
+                                       #   открыто (рад), настойчивость, спрос (1/высота глаза), газ, тормоз
                                        tr["motor"]["field"],
-                                       None if _b is None else (float(_b.x), float(_b.y), float(_b.heading), float(_b.v)),
+                                       # поза тела (высот глаза) и его поток земли (1/с)
+                                       None if _b is None else (float(_b.x), float(_b.y), float(_b.heading), float(_b.flow)),
                                        float(law["g_lat"]) if "g_lat" in law else float("nan"), bool(kw.get("crashed")),
                                        # цепь «глаз → шея → руки» порознь: где голова, куда смотрит глаз (в голове), тяга шеи;
                                        #   наклон головы и его тяга; какое звено пробует себя
