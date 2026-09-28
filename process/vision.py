@@ -141,11 +141,11 @@ class Vision:
         rt = self.rt
         step_s, took, turn, roll, reach, lane = (own["step_s"], own["took"], own["turn"], own["roll"], own["reach"],
                                                  own["lane"])
-        # куда идёт тело — в системе головы: вперёд тела лежит против поворота шеи и по кивку (голова наклонена к плечу —
-        #   повёрнуто и это направление)
-        n0, d0 = (0.0 if neck is None else float(neck)), (0.0 if nod is None else float(nod))
-        ct, st = float(np.cos(0.0 if tilt is None else float(tilt))), float(np.sin(0.0 if tilt is None else float(tilt)))
-        forward = (-n0 * ct - d0 * st, d0 * ct - n0 * st)
+        # куда идёт тело — в системе головы (`body.on_head`): вперёд тела лежит против поворота шеи и по кивку (голова
+        #   наклонена к плечу — повёрнуто и это направление)
+        from process.body import on_head
+        forward = on_head(0.0, 0.0, 0.0 if neck is None else float(neck), 0.0 if tilt is None else float(tilt),
+                          0.0 if nod is None else float(nod))
         # свой ход вперёд за шаг — состояние тела (отолиты ⊕ прожитый ход, `Body.v`) в разносах глаз: его поток — приор поля
         ahead = (float(body.v) * step_s / float(body.baseline)
                  if body is not None and body.v == body.v and float(body.baseline) > 0.0 else None)

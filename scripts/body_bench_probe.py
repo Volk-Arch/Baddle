@@ -852,7 +852,7 @@ def main() -> int:
 
     def seat(v0, forces, prev=None):
         body = SimpleNamespace(v=float(v0), yaw=0.0, baseline=0.12, feel=lambda **kw: None)
-        me = SimpleNamespace(body=body, rt=SimpleNamespace(_cerebellum=cbs), _g_prev=prev, _seat_pitch_prev=None,
+        me = SimpleNamespace(body=body, rt=SimpleNamespace(_cerebellum=cbs), _g_prev=prev,
                              _depth_law=None, _frame_wide=None)
         for g in forces:
             Stream._intake(me, {"g_lon": g[0], "g_lat": g[1], "yaw_rate": 0.0}, DT, None, False)

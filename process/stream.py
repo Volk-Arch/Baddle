@@ -29,7 +29,6 @@ class Stream:
         self._settled = True              # осел ли взгляд этого мига (посадка кончена): у осевшего читается личность
         self._last_fovea: dict = {}
         self._depth_law = None
-        self._seat_pitch_prev = None      # посадка прошлого тика — смена посадки есть свой поворот по тангажу
         self._g_prev = None               # сила на отолитах прошлого тика — та же тик в тик: сиденье неподвижно
         self._frame_wide = None
 
@@ -68,11 +67,9 @@ class Stream:
             if _w is None:                    # гироскопа нет — центростремительное
                 _w = (g_lat / self.body.v) if self.body.v > 0.5 else 0.0
             self.body.yaw = float(_w) * _dt
-            # смена посадки (тангаж) — вторая ось той же эфферентной копии; шаг мира прочтёт обе
-            _sp = _bl.get("seat_pitch")
-            _dp = (-(float(_sp) - float(self._seat_pitch_prev))
-                   if _sp is not None and self._seat_pitch_prev is not None else 0.0)
-            self._seat_pitch_prev = None if _sp is None else float(_sp)
+            # тангаж — второй канал той же эфферентной копии (гироскоп, носом вверх — плюс); шаг мира прочтёт оба. Позы
+            #   тело не спрашивает: глаз держит мир сам (⊗ до 09-28 — смена посадки кузова с позы мира)
+            _dp = float(_bl["pitch_rate"]) * _dt if "pitch_rate" in _bl else 0.0
             # приращение помечено временем мира своего кадра: шаг мира возьмёт интегралы на своём
             self.body.feel(yaw=self.body.yaw, pitch=_dp, dt=_dt, at=(depth_law or {}).get("t"))
         _b = _bl.get("baseline")

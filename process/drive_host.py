@@ -70,10 +70,11 @@ S_G_LAT = 2; S_G_LON = 3
 S_YAW = 4
 # высота глаза, м — по кадру: уклон дороги и подвеска меняют её; заголовок держит первое объявление
 S_EYE_H = 5
-# тангаж и крен кузова, рад, своими числами (горизонт — следствие посадки, не её источник). `seat_pitch` —
-#   наклон глаза вниз от своей дороги (= −тангаж UE), знак как у `Recording.seat_pitch` (судит
-#   `carla_body_sense_probe`); читает смена посадки в `Stream._intake`. У крена читателя сейчас нет.
-S_PITCH = 6; S_ROLL = 7
+# тангаж, рад/с — гироскоп IMU (второй канал, носом вверх — плюс; судит `carla_body_sense_probe` ①); читает `Stream._intake`
+S_PITCH = 6
+# поза кузова — тангаж и крен, град., как их отдаёт мир: в рантайме не читается (в законе источника её нет), её читает судья
+#   (`lived_judge_probe`: запись своей ноги несёт позу, как запись захвата)
+S_POSE_PITCH = 7; S_POSE_ROLL = 15
 S_NECK = 10                        # угол шеи, рад (вправо — плюс): где голова стоит на теле — проприоцепция этого кадра
 S_DRIVEN = 11                      # тело ВЕЗЁТ УЧИТЕЛЬ (на своей линии): нормы тела проживаются, пока его везёт мир
 S_TILT = 12                        # наклон головы на туловище, рад (правое ухо вниз — плюс): проприоцепция этого кадра
@@ -235,8 +236,7 @@ class DriveRing:
             law["g_lat"] = float(meta[S_G_LAT])
             law["g_lon"] = float(meta[S_G_LON])
             law["yaw_rate"] = float(meta[S_YAW])
-            law["seat_pitch"] = float(meta[S_PITCH])
-            law["roll"] = float(meta[S_ROLL])
+            law["pitch_rate"] = float(meta[S_PITCH])
             # время мира кадра: им тело метит свои интегралы, шаг мира берёт их на своём кадре (`Body.take(at)`)
             law["t"] = float(meta[S_SIM_TIME])
             law["steer"] = float(meta[S_STEER])
@@ -412,8 +412,9 @@ def _meta_from(world, sim_time: float) -> "np.ndarray":
     m[S_G_LAT] = float(world.g_lat)
     m[S_G_LON] = float(world.g_lon)
     m[S_YAW] = float(world.yaw_rate)
-    m[S_PITCH] = float(world.seat_pitch)
-    m[S_ROLL] = float(world.roll)
+    m[S_PITCH] = float(world.pitch_rate)
+    m[S_POSE_PITCH] = float(world.pose_pitch)
+    m[S_POSE_ROLL] = float(world.pose_roll)
     m[S_EYE_H] = float(world.eye_h)
     m[S_STEER] = float(world.steer)
     m[S_THROTTLE] = float(world.throttle)

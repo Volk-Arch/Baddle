@@ -1,17 +1,18 @@
 """carla_body_sense_probe — СУДЬЯ ЗНАКОВ ТЕЛЕСНЫХ КАНАЛОВ CARLA. Спрашивает МАНЁВРОМ, а не чтением.
 
-⊗⊗⊗⊗ ЗАЧЕМ. 08-25 у CARLA впервые проведены до субстрата три величины тела — наклон посадки
-(`carla_host`: `S_PITCH` = −тангаж кузова, рад, положителен вниз) и прожитая перегрузка (`wt.g_lat`/`g_lon` из IMU).
-Все три взяты ПО ПОСТРОЕНИЮ: в UE тангаж положителен носом вверх, оси кузова x вперёд · y вправо. Читанием кода это
+⊗⊗⊗⊗ ЗАЧЕМ. 08-25 у CARLA впервые проведены до субстрата три величины тела — тангаж (с 09-28 — канал: гироскоп IMU,
+`carla_host`: `S_PITCH` = свой тангаж, рад/с, носом вверх — плюс; до 09-28 — поза кузова `seat_pitch`) и прожитая перегрузка
+(`wt.g_lat`/`g_lon` из IMU). Все три взяты ПО ПОСТРОЕНИЮ: в UE тангаж положителен носом вверх, оси кузова x вперёд · y вправо. Читанием кода это
 не проверяется НИ В КАКУЮ сторону, и цена ошибки известна поимённо: у `metadrive_world.eye_pose`
 знак курса простоял ПЕРЕВЁРНУТЫМ ГОД, потому что `look` никто не звал и обе редакции давали ровно
 0.5. Знак спрашивается ТОЛЬКО манёвром — на прямой все редакции согласны.
 
 ⊙⊙ И У КАЖДОГО ВОПРОСА ЗДЕСЬ ЕСТЬ ВНЕШНЯЯ ОПОРА, а не мнение соседнего органа:
 
-    тангаж      против ГЕОМЕТРИИ: под тормозом нос ныряет ⇒ глаз смотрит ниже ⇒ посадка
-                (`seat_pitch = −pitch`, положительна вниз) обязана ВЫРАСТИ. Мир заодно отдаёт
-                `get_transform().rotation` истиной — оракул, годный СУДЬЁЙ, но не входом органа
+    тангаж      канал против ХОДА ПОЗЫ: свой тангаж — гироскоп (`−gyroscope.y`, носом вверх — плюс; в
+                левой системе UE `ω × r` у оси y несёт нос вниз) против изменения тангажа позы мира; под
+                тормозом нос ныряет ⇒ канал уходит в минус. Поза мира (`get_transform().rotation`) —
+                оракул, годный СУДЬЁЙ, но не входом органа (⊗ до 09-28 органу шла сама поза)
     g_lat       против КИНЕМАТИКИ мира: `yaw_rate·v`, где `yaw_rate` берётся из
                 `get_angular_velocity().z`, а не из разности курсов. Это ТА ЖЕ формула, которой
                 живёт MetaDrive (`metadrive_world:777`), то есть сравниваются ДВА мира одной меркой
@@ -83,12 +84,12 @@ def main() -> int:
         ego = world.spawn_actor(vbp, sp)
         actors.append(ego)
 
-        imu_latest = {"ax": 0.0, "ay": 0.0, "az": 9.81, "gz": 0.0}
+        imu_latest = {"ax": 0.0, "ay": 0.0, "az": 9.81, "gy": 0.0, "gz": 0.0}
         imu = world.spawn_actor(bp.find("sensor.other.imu"), carla.Transform(), attach_to=ego)
         actors.append(imu)
         imu.listen(lambda m: imu_latest.update(
             ax=float(m.accelerometer.x), ay=float(m.accelerometer.y),
-            az=float(m.accelerometer.z), gz=float(m.gyroscope.z)))
+            az=float(m.accelerometer.z), gy=float(m.gyroscope.y), gz=float(m.gyroscope.z)))
 
         # ⊙ МАНЁВР ПРЕДПИСАН, А НЕ СЛУЧАЕН: на прямой все редакции знака согласны, поэтому здесь
         # НАРОЧНО есть разгон, торможение и повороты в ОБЕ стороны. Иначе проба «согласится» ни с чем.
@@ -103,9 +104,9 @@ def main() -> int:
             elif ph < 5.0:   plan.append((-0.5, 0.4, 0.0))     # ЛЕВЫЙ поворот
             else:            plan.append((0.0, 0.0, 0.6))      # остановка
 
-        rec = {k: [] for k in ("pitch", "sp", "ay", "ax", "gz", "w_world", "v",
+        rec = {k: [] for k in ("pitch", "gy", "dpitch", "ay", "ax", "gz", "w_world", "v",
                                "kin_lat", "kin_lon", "brake", "steer")}
-        v_prev = None
+        v_prev = pitch_prev = None
         for i in range(n):
             st, th, br = plan[i]
             ego.apply_control(carla.VehicleControl(throttle=th, steer=st, brake=br))
@@ -116,10 +117,12 @@ def main() -> int:
             v_ms = math.sqrt(v.x ** 2 + v.y ** 2)
             yaw_rate = math.radians(float(wv.z))
             if v_prev is None:
-                v_prev = v_ms
+                v_prev, pitch_prev = v_ms, float(t.rotation.pitch)
                 continue
             rec["pitch"].append(float(t.rotation.pitch))
-            rec["sp"].append(math.radians(-float(t.rotation.pitch)))   # посадка глаза, как её кладёт хост (`S_PITCH`)
+            rec["gy"].append(float(imu_latest["gy"]))                  # канал тангажа, как его берёт хост (`S_PITCH` = −gy)
+            rec["dpitch"].append(math.radians(float(t.rotation.pitch) - pitch_prev) * FPS)   # ход позы мира, рад/с — судья
+            pitch_prev = float(t.rotation.pitch)
             rec["ay"].append(float(imu_latest["ay"]))
             rec["ax"].append(float(imu_latest["ax"]))
             # ⚠ ЕДИНИЦУ НЕ УГАДЫВАТЬ. Здесь на минуту стоял порог «если больше 6.5, значит
@@ -138,19 +141,30 @@ def main() -> int:
         r = {k: np.asarray(v, float) for k, v in rec.items()}
         print(f"\nКАДРОВ {len(r['pitch'])} · камера z={_CAM_Z} м\n")
 
-        print("① ТАНГАЖ → ПОСАДКА ГЛАЗА  (пре-регистрация: под тормозом нос вниз ⇒ seat_pitch растёт)")
+        print("① ТАНГАЖ КАНАЛОМ — ГИРОСКОП ПРОТИВ ХОДА ПОЗЫ  (пре-регистрация: свой тангаж `−gy`, носом вверх — плюс,")
+        print("   идёт с ходом тангажа позы мира; под тормозом нос ныряет ⇒ накопленный канал ниже, чем накатом)")
+        q = -r["gy"]
+        ok = np.abs(q) < 5.0                                        # рывок посадки на полосу — не тангаж кузова
+        # судится на ПРЯМЫХ фазах: канал меряет поворот вокруг оси кузова, а поза — угол Эйлера; на повороте кузов накренён,
+        #   и рыскание входит в канал тангажа (θ̇ = q·cos φ − r·sin φ) — это физика кузова, не ошибка оси (мерено 09-28:
+        #   прямые 0.883, повороты 0.524, весь манёвр 0.747)
+        line = ok & (np.abs(r["steer"]) < 0.1)
+        c_q = _corr(q[line], r["dpitch"][line])
+        _sq = q[line].std() / max(r["dpitch"][line].std(), 1e-9)
+        print(f"   −gy против хода тангажа позы на прямых   corr {c_q:+.3f}   отношение размахов {_sq:.3f}"
+              f"  ⇒ {'рад/с' if _sq < 5 else 'ГРАДУСЫ/с' if _sq > 20 else 'единица неясна'}"
+              f"   (весь манёвр {_corr(q[ok], r['dpitch'][ok]):+.3f})")
+        print("   " + _verdict(c_q, "тангаж каналом (носом вверх — плюс)"))
         brk = r["brake"] > 0.5
         fre = (r["brake"] < 0.1) & (np.abs(r["steer"]) < 0.1)
         if brk.sum() >= 4 and fre.sum() >= 4:
-            print(f"   тангаж   под тормозом {r['pitch'][brk].mean():+7.4f}°   "
-                  f"накатом {r['pitch'][fre].mean():+7.4f}°")
-            print(f"   посадка  под тормозом {r['sp'][brk].mean():+8.5f} рад   "
-                  f"накатом {r['sp'][fre].mean():+8.5f} рад")
-            d = r["sp"][brk].mean() - r["sp"][fre].mean()
-            print(f"   ⇒ сдвиг посадки {d:+.5f} рад = {math.degrees(d):+.3f}°")
-            print("   " + ("✅ глаз СМОТРИТ НИЖЕ под тормозом — знак посадки верен"
-                           if d > 0 else
-                           "⊗⊗⊗⊗ глаз смотрит ВЫШЕ под тормозом — знак посадки ПЕРЕВЁРНУТ в `carla_host` (`wt.seat_pitch`)"))
+            ang = np.cumsum(np.where(ok, q, 0.0)) / FPS              # накопленный канал, рад (носом вверх — плюс)
+            d = ang[brk].mean() - ang[fre].mean()
+            print(f"   тангаж позы под тормозом {r['pitch'][brk].mean():+7.4f}°   накатом {r['pitch'][fre].mean():+7.4f}°")
+            print(f"   ⇒ канал под тормозом против наката {math.degrees(d):+.3f}°"
+                  f"   (поза {r['pitch'][brk].mean() - r['pitch'][fre].mean():+.3f}°)")
+            print("   " + ("✅ нос НИЖЕ под тормозом и по каналу — знак канала верен" if d < 0 else
+                           "⊗⊗⊗⊗ канал говорит «нос выше» под тормозом — знак ПЕРЕВЁРНУТ в `carla_host` (`wt.pitch_rate`)"))
         else:
             print("   ⊘ фаз торможения/наката не набралось")
 

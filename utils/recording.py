@@ -93,16 +93,15 @@ class Recording:
         return math.radians(-float(self.poses[i, _POSE_PITCH]))
 
     def body_at(self, i: int) -> dict:
-        """Тело на кадре `i`: посадка, крен, перегрузка и рыскание — с датчика записи или производными позы; {} без позы."""
+        """Тело на кадре `i`: перегрузка и рыскание (и чем тело вели) — с датчика записи или производными позы; {} без позы.
+        Позы кузова в законе нет, как и живьём (`carla_host`): её смену тангажом телу даёт `drive` — заместитель канала."""
         if self.poses is None or self.poses.shape[1] <= _POSE_ROLL or self.n < 3:
             return {}
         if self.t is not None:
             # запись по тикам: отолиты и каналы — показание датчика этого тика, как у живого хоста, а не производная позы
             j = min(max(0, int(i)), self.n - 1)
             p = self.poses
-            out = {"seat_pitch": self.seat_pitch(j) or 0.0,
-                   "roll": math.radians(float(p[j, _POSE_ROLL])),
-                   "g_lon": float(p[j, _POSE_G_LON]),
+            out = {"g_lon": float(p[j, _POSE_G_LON]),
                    "g_lat": float(p[j, _POSE_G_LAT]),
                    "yaw_rate": float(p[j, _POSE_YAW_RATE]),
                    # чем тело вели на этом тике — тем же законом, что живьём (`carla_host`); ведёт ЗАПИСЬ — руль и педаль в
@@ -119,9 +118,7 @@ class Recording:
         y0, y1 = math.radians(float(p[j - 1, _POSE_YAW])), math.radians(float(p[j + 1, _POSE_YAW]))
         dy = (y1 - y0 + math.pi) % (2 * math.pi) - math.pi          # поворот — по кругу
         turn = dy / (2.0 * FRAME_DT)
-        return {"seat_pitch": self.seat_pitch(j) or 0.0,
-                "roll": math.radians(float(p[j, _POSE_ROLL])),
-                "g_lon": (v1 - v0) / (2.0 * FRAME_DT),
+        return {"g_lon": (v1 - v0) / (2.0 * FRAME_DT),
                 "g_lat": float(p[j, _POSE_SPEED]) * turn,
                 "yaw_rate": turn, "foreign": True}
 
@@ -132,11 +129,12 @@ class Recording:
         if self.poses is None or self.poses.shape[1] <= _POSE_YAW:
             return
         if self.t is not None:
-            # запись по тикам: каналы — гироскоп тика на шаг записи, тангаж — смена посадки (арифметика живого тела,
-            #   `Stream._intake`); приращение помечено временем мира кадра
+            # запись по тикам: каналы — гироскоп тика на шаг записи, тангаж — смена записанной позы (заместитель канала:
+            #   гироскопа по тангажу запись не несёт; живое тело берёт его с датчика, `carla_host`); приращение помечено
+            #   временем мира кадра
             j = min(max(0, int(i)), self.n - 1)
             b = self.body_at(j)
-            dp = -(float(b["seat_pitch"]) - float(self.seat_pitch(j - 1) or 0.0)) if j > 0 else 0.0
+            dp = -(float(self.seat_pitch(j) or 0.0) - float(self.seat_pitch(j - 1) or 0.0)) if j > 0 else 0.0
             # отолиты ведут известную скорость между чтениями поля — как у живого тонкого тика (`Stream._intake`);
             #   без них тело на записи держало бы последнее принятое притязание глаза (мерено 09-16: 1.4 от истины
             #   на 3…6 м/с там, где глаз отвергнут)

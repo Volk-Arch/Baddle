@@ -330,11 +330,13 @@ def host_main(shm_name: str, cfg: dict) -> None:
         actors.append(lv); lv.listen(lane_q.put)
         # IMU — the body's own surface sense: the vertical jolt carries both a kerb entry (an event) and the sustained
         # rumble of a wrong surface; the body feels it, the map is not asked
-        imu_latest = {"az": 9.81, "ay": 0.0, "gz": 0.0, "ax": 0.0}
+        imu_latest = {"az": 9.81, "ay": 0.0, "gy": 0.0, "gz": 0.0, "ax": 0.0}
         imu = world.spawn_actor(bp.find("sensor.other.imu"), carla.Transform(), attach_to=ego)
         actors.append(imu)
-        # ax · ay = longitudinal · lateral specific force (otoliths), az = surface jolt, gz = yaw rate (canals) — read
-        # from the sensor: otoliths sense acceleration, and (speed − prev)/dt would be circular.
+        # ax · ay = longitudinal · lateral specific force (otoliths), az = surface jolt, gz = yaw rate · gy = pitch rate
+        # (canals; nose up is −gy: in UE's left-handed frame ω × r about +y carries the nose down — judged by
+        # `carla_body_sense_probe` ①) — read from the sensor: otoliths sense acceleration, and (speed − prev)/dt would be
+        # circular.
         # рывок посадки на полосу и прикрепления датчика — не нагрузка тела: телу идут только отсчёты после прогрева
         #   (`imu_from` ставится после двух тиков)
         imu_from = {"frame": float("inf")}
@@ -342,7 +344,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         def _imu(m):
             if m.frame > imu_from["frame"]:
                 imu_latest.update(ax=float(m.accelerometer.x), az=float(m.accelerometer.z),
-                                  ay=float(m.accelerometer.y), gz=float(m.gyroscope.z))
+                                  ay=float(m.accelerometer.y), gy=float(m.gyroscope.y), gz=float(m.gyroscope.z))
         imu.listen(_imu)
         from collections import deque
         jolt_hist: "deque" = deque(maxlen=200)   # ~10 s of moving samples — the surface's own baseline
@@ -374,13 +376,14 @@ def host_main(shm_name: str, cfg: dict) -> None:
                          name="carla-host-viewer", daemon=True).start()
 
         # Что мир отдаёт телу с каждым кадром (`_meta_from`): темп мира (телеметрия хоста для судьи), высоту глаза,
-        #   вестибуляр с датчика (имена потребителя, `_feel_load`) и позу кузова.
-        # Посадка — тангаж кузова: камера жёсткая и без своего наклона. В UE тангаж положителен носом вверх, поэтому
-        #   наклон глаза вниз — `−pitch`, тот же знак, что у `Recording.seat_pitch`: под тормозом нос ныряет и
-        #   `seat_pitch` растёт (судья — `carla_body_sense_probe` ①).
+        #   вестибуляр с датчика (имена потребителя, `_feel_load`) — отолиты и оба канала, рыскание и тангаж.
+        # Тангаж телу — КАНАЛ (гироскоп), носом вверх — плюс, как у живого тела: глаз держит мир сам (VOR ⊕ проскальзывание,
+        #   что читает поле), позы он не спрашивает (Игорь 09-28: «процесс независимый от тангажа… сам рассчитываться»).
+        #   Поза кузова (тангаж и крен, град., как их отдаёт UE) — только судье и записи судьи (`pose_pitch` ·
+        #   `pose_roll`, в законе источника их нет); ⊗ до 09-28 телу шла сама поза — посадка `seat_pitch`.
         wt = SimpleNamespace(steer=0.0, throttle=0.0,          # применённый акт этого тика (`get_control`)
-                             speed=0.0, eye_h=_eye_h_m(), g_lat=0.0, g_lon=0.0, yaw_rate=0.0,
-                             seat_pitch=0.0, roll=0.0, neck=0.0, tilt=0.0, nod=0.0,
+                             speed=0.0, eye_h=_eye_h_m(), g_lat=0.0, g_lon=0.0, yaw_rate=0.0, pitch_rate=0.0,
+                             pose_pitch=0.0, pose_roll=0.0, neck=0.0, tilt=0.0, nod=0.0,
                              driven=1.0 if _autopilot else 0.0,   # тело везёт УЧИТЕЛЬ — на своей линии (инструктор везёт с оси)
                              foreign=1.0 if _autopilot else 0.0)  # руль и педаль в чужих руках этого тика (учитель · инструктор)
 
@@ -517,11 +520,11 @@ def host_main(shm_name: str, cfg: dict) -> None:
             wt.g_lon = float(imu_latest["ax"])
             # полукружные каналы — гироскоп напрямую, рад/с; `g_lat / v` много шумнее
             wt.yaw_rate = float(imu_latest["gz"])
+            wt.pitch_rate = -float(imu_latest["gy"])      # носом вверх — плюс (знак судит `carla_body_sense_probe` ①)
             wt.eye_h = _eye_h_m()          # дышит с уклоном и подвеской
-            # посадка и крен — с позы кузова этого тика, рад (знак посадки — у объявления `wt`)
+            # поза кузова этого тика — судье (истина мира, не вход органа), град., как её отдаёт UE
             _rot = ego.get_transform().rotation
-            wt.seat_pitch = math.radians(-float(_rot.pitch))
-            wt.roll = math.radians(float(_rot.roll))
+            wt.pose_pitch, wt.pose_roll = float(_rot.pitch), float(_rot.roll)
             if v_ms > 1.0:
                 jolt_hist.append(jolt)
             if len(jolt_hist) >= 40:

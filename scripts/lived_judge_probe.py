@@ -324,9 +324,10 @@ class _Dump:
         os.makedirs(self.tmp, exist_ok=True)
         self.frames = self.rights = self.wides = None
         self.wide_law = None                                         # периферия: угол · ширина · высота (`wide.npy`)
-        self.law = _np.zeros((self.cap, 10))         # t · g_lat · g_lon · yaw_rate · seat_pitch · roll · eye_h · steer · throttle · neck
+        self.law = _np.zeros((self.cap, 10))         # t · g_lat · g_lon · yaw_rate · тангаж · крен позы (град.) · eye_h · steer · throttle · neck
 
-    def take(self, frame, right, law: dict, wide=None) -> None:
+    def take(self, frame, right, law: dict, pose, wide=None) -> None:
+        """`pose` — поза кузова этого кадра (тангаж, крен, град.) из мета кольца: истина мира судье, в законе органа её нет."""
         import numpy as _np
         if self.k >= self.cap:
             return
@@ -348,7 +349,7 @@ class _Dump:
         self.frames[self.k] = f.astype(_np.uint8)
         self.rights[self.k] = _np.asarray(right).astype(_np.uint8)
         self.law[self.k] = (float(law["t"]), float(law["g_lat"]), float(law["g_lon"]), float(law["yaw_rate"]),
-                            float(law["seat_pitch"]), float(law["roll"]), float(law["eye_h"]),
+                            float(pose[0]), float(pose[1]), float(law["eye_h"]),
                             float(law["steer"]), float(law["throttle"]),     # чем тело вели — тем же законом, что живьём
                             float(law["neck"]) if "neck" in law else 0.0)
         self.k += 1
@@ -388,7 +389,7 @@ class _Dump:
                     lap, s_at, far = lap + 1, travelled, False
             pace = world_pace_at(float(law[i, 0]))
             speed = (pace if _np.isfinite(pace) else 0.0) * V_DESIGN_MS              # темп мира → м/с (проектная скорость)
-            poses[i] = (x, y, yaw, lap, speed, -math.degrees(law[i, 4]), math.degrees(law[i, 5]), law[i, 6],
+            poses[i] = (x, y, yaw, lap, speed, law[i, 4], law[i, 5], law[i, 6],
                         law[i, 7], law[i, 8], law[i, 1], law[i, 2], law[i, 3], law[i, 9])   # ⊕ шея — столбец за раскладкой
         assert tuple(POSE_COLS[-3:]) == ("g_lat", "g_lon", "yaw_rate"), POSE_COLS
         for name, arr in (("frames", self.frames), ("frames_right", self.rights), ("frames_wide", self.wides)):
@@ -443,7 +444,7 @@ def live(condition: str, rt=None) -> dict:
     import tempfile
     _wait_carla(PORT)
     from api.runtime import Runtime
-    from process.drive_host import S_SIM_TIME, S_SPEED
+    from process.drive_host import S_POSE_PITCH, S_POSE_ROLL, S_SIM_TIME, S_SPEED
     from process.carla_host import V_DESIGN_H
     from process.drive_runner import FreeRun
     pose_log = None
@@ -538,7 +539,8 @@ def live(condition: str, rt=None) -> dict:
 
     def feed_video_frame(*a, **kw):
         if dump is not None and kw.get("parvo") and kw.get("frame_right") is not None:
-            dump.take(a[0], kw["frame_right"], kw["depth_law"], kw.get("frame_wide"))
+            dump.take(a[0], kw["frame_right"], kw["depth_law"], (float(tl.meta[S_POSE_PITCH]), float(tl.meta[S_POSE_ROLL])),
+                      kw.get("frame_wide"))
         tr = _fvfr(*a, **kw)
         if rec["t0"] is None:
             rec["t0"] = time.time()
@@ -600,6 +602,7 @@ def live(condition: str, rt=None) -> dict:
         s = _lat()
         if s is not None:
             tl.sim = float(s["meta"][S_SIM_TIME])
+            tl.meta = s["meta"]                  # мета кадра этого потока — поза кузова судье (записи своей ноги)
             # семейство телеметрии хоста: `S_SPEED` = высот глаза в секунду / 2.6 — назад в долю проектной скорости
             world_v.append((tl.sim, 2.6 * float(s["meta"][S_SPEED]) / V_DESIGN_H))
         return s
