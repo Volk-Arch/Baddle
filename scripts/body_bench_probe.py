@@ -17,8 +17,11 @@
   ⓒ ⑥ ③ держит: пять изгибов (бросок 0 → 1.9 → 0 м/с², ~6 с; дуга рук ведёт бросок на 0.3 с) → на пятом наклон во всём
      изгибе ≤ половины пассивного, через 1 с после выхода ≤ 0.5°; пять торможений (бросок 0 → −4 → 0 м/с², ~4 с; педаль
      ведёт бросок на 0.3 с) → на пятом кивок ≤ половины пассивного, через 1 с после отпуска ≤ 0.5°.
-  ⓓ ④ упор шеи: покой поворота за упором (1.5 рад при упоре 1.2) → голова в упоре, тяга в упор гаснет до ≤ 0.1 не позже
-     2 с упора; покой повернул на −0.5 рад → голова приходит к −0.5 ±0.05 рад не позже пяти петель звена (5·e²·лаг шеи).
+  ⓓ ④ база головы и упор шеи (09-28: покой шеи — база, прямо; к цели голову ведёт глаз, ушедший за свой диапазон 15°, — база и
+     глаз делят излишек, и голова встаёт на его середине; до упора её ведёт лишь точка далеко за плечом): голова в упоре (1.2),
+     глаз держит точку мира за плечом (2.9 рад) → тяга в упор гаснет до ≤ 0.1 не позже 2 с; точка на
+     −0.5 рад → голова поворачивается к ней и разгружает глаз не меньше чем на треть его излишка над своим диапазоном не позже
+     пяти петель звена (5·e²·лаг шеи); взгляд вернулся в центр → голова у базы (≤ 0.05 рад) не позже пяти петель.
   ⓔ ⑦ проба ног: свежие ноги, впереди свободно → ответ газу прожит не позже 10 с; усиление 0.6…1.2 × K; тело прокатилось
      не дальше 15 м.
   ⓕ ② своя тяга: тело везёт учитель (`foreign`) 20 с — руль качается ±0.2, газ 0.3 → ответ рук и ног НЕ прожит, долгов нет.
@@ -113,7 +116,7 @@ LEAD_S = 0.3               # насколько команда соседа (д�
 K_FEET, V_FEET, ROLL = 3.0, 20.0, 0.15    # ноги стенда: разгон на единицу газа, м/с²; предел хода, м/с; качение, м/с²
 G_TRUE, TAU_CAR = 0.12, 0.15              # кузов стенда: кривизна на единицу руля, 1/м (мерено на записи); запаздывание колёс, с
 QUAD = 0.32                               # руль стенда, которого тело не знает: кривизна = QUAD·руль·|руль|, 1/м
-RANGE = 0.26               # привычный диапазон глаза живого тела, рад (~15°)
+from process.wheel import EYE_RANGE as RANGE  # noqa: E402  (свой диапазон глаза — анатомия, 15°)
 
 OK = []
 
@@ -139,7 +142,6 @@ def house(going=None, cb=None, v=V_BODY):
                          _gaze_hold={"dir": None}, _crashed_now=False, _appraise_and_apply=lambda x: None)
     if fresh:
         for _ in range(40):
-            rt._cerebellum.feel_eye(RANGE, False)              # у живого тела привычный диапазон глаза прожит (~15°)
             rt._cerebellum.feel_loom(0.1, False)               # …и норма набегания: на открытой дороге ноги просят газ
             if v > 0.0:
                 rt._cerebellum.feel_pace(float(v), 0.3, False)   # …и свой ход — тот, каким тело здесь едет
@@ -412,13 +414,19 @@ def main() -> int:
           f"{peaks[-1]:.2f}° при пассивном {passive:.2f}°")
     check("через 1 с после отпуска голова в 0.5° от оси", after[-1] <= 0.5, f"{after[-1]:.2f}°")
 
-    print("ⓓ ④ упор шеи — долг отпускает тягу в упор, в другую сторону шея тянет свободно")
-    target = {"body": 1.5}
-    rt2, wheel2 = house(going=lambda: (target["body"] - head2.yaw, -0.1, 1.0), cb=cb)   # то же тело, прожитые звенья
+    print("ⓓ ④ база головы и упор шеи — глаз за своим диапазоном тянет голову, долг отпускает тягу в упор, без глаза — база")
+    target = {"body": 2.9}
+    rt2, wheel2 = house(cb=cb)                                   # то же тело, прожитые звенья; пути нет — голову ведёт глаз
     head2 = Head()
+    head2.yaw = NECK_MAX_RAD                                     # голова уже в упоре — судится, как тяга в него гаснет
     cb2 = rt2._cerebellum
+
+    def hold_eye():
+        # глаз держит точку мира `target` (в системе тела): в голове она там, где её оставил поворот головы (VOR)
+        rt2._gaze_hold["dir"] = None if target["body"] is None else (target["body"] - head2.yaw, 0.0)
     t2, at_stop, released = 0.0, None, None
     while t2 < 12.0:
+        hold_eye()
         tick(rt2, wheel2, head2, 0.0, 0.0, gas_asked=1.0)
         t2 += DT
         if at_stop is None and abs(head2.yaw) >= NECK_MAX_RAD:
@@ -427,18 +435,29 @@ def main() -> int:
             released = t2 - at_stop
         if released is not None and t2 - at_stop > released + 1.0:
             break
-    check("голова дошла до упора", at_stop is not None, f"за {at_stop} с")
     check("тяга в упор гаснет ≤ 2 с упора", released is not None and released <= 2.0,
           f"за {released} с, долг {cb2.neck.debt:.2f} рад")
-    target["body"] = -0.5
-    back = None
-    for i in range(int(6.0 / DT)):
-        tick(rt2, wheel2, head2, 0.0, 0.0, gas_asked=1.0)
-        if back is None and abs(head2.yaw + 0.5) <= 0.05:
-            back = (i + 1) * DT
+    from process.wheel import EYE_RANGE
     loops = 5.0 * math.e * math.e * max(cb2.neck.lag, DT)
-    check("путь повернул — голова пришла к −0.5 рад не позже пяти петель звена", back is not None and back <= loops,
-          f"за {back} с при {loops:.1f} с, голова {head2.yaw:+.3f}")
+    target["body"] = -0.5
+    turned = None
+    for i in range(int(loops / DT) + 1):
+        hold_eye()
+        tick(rt2, wheel2, head2, 0.0, 0.0, gas_asked=1.0)
+        if turned is None and head2.yaw <= -(0.5 - EYE_RANGE) / 3.0:
+            turned = (i + 1) * DT
+    check("глаз за своим диапазоном на −0.5 рад — голова разгружает его на треть излишка не позже пяти петель звена",
+          turned is not None, f"за {turned} с при {loops:.1f} с, голова {head2.yaw:+.3f} рад, глаз в голове "
+          f"{-0.5 - head2.yaw:+.3f} рад")
+    target["body"] = None
+    home = None
+    for i in range(int(loops / DT) + 1):
+        hold_eye()
+        tick(rt2, wheel2, head2, 0.0, 0.0, gas_asked=1.0)
+        if home is None and abs(head2.yaw) <= 0.05:
+            home = (i + 1) * DT
+    check("взгляд вернулся в центр — голова у базы не позже пяти петель звена", home is not None,
+          f"за {home} с при {loops:.1f} с, голова {head2.yaw:+.3f} рад")
 
     print("ⓔ ⑦ проба ног — толчки газа из покоя, впереди свободно")
     rt3, wheel3 = house(v=0.0)
@@ -599,7 +618,7 @@ def main() -> int:
     avoid5["k"], over = 1.2, None
     for i in range(int(3.0 / DT)):
         drive(rt5, wheel5, car)
-        if over is None and wheel5._act_debt >= 2.0 * cb5.eye_range():
+        if over is None and wheel5._act_debt >= 2.0 * RANGE:
             over = (i + 1) * DT
     gas_h = feet_of(wheel5)[1]
     check("у предела броска долг перерос двойную меру ≤ 3 с, газ отпущен", over is not None and over <= 3.0 and gas_h <= 0.05,
@@ -624,8 +643,8 @@ def main() -> int:
     for i in range(int(6.0 / DT)):
         drive(rt5, wheel5, car)
         worst = max(worst, wheel5._act_debt)
-    check("посильная дуга — долг меры не перерос (газ ног цел)", worst < cb5.eye_range(),
-          f"долг до {worst:.3f} рад при мере {cb5.eye_range():.2f} · руль {car.wheel:+.2f}")
+    check("посильная дуга — долг меры не перерос (газ ног цел)", worst < RANGE,
+          f"долг до {worst:.3f} рад при мере {RANGE:.2f} · руль {car.wheel:+.2f}")
 
     print("ⓘ ④ ноги — стена и ход учителя")
     rt7, wheel7 = house(v=0.0, cb=cb3)                           # ноги прожиты пробой (ⓔ)
@@ -719,8 +738,8 @@ def main() -> int:
             tick(rtk, wheelk, headk, a_lat, a_lat, a_lon=a_lon, pedal=-1.0 if a_lon < 0 else 0.0, gas_asked=1.0)
         gas_k = feet_of(wheelk)[1]
         m = getattr(cb, name)
-        check(f"{name}: долг перерос двойную меру, газ ног ≤ 0.05", m.debt >= 2.0 * cb.eye_range() and gas_k <= 0.05,
-              f"долг {m.debt:.2f} рад при мере {cb.eye_range():.2f} · газ {gas_k:.2f} · угол {math.degrees(getattr(headk, name)):+.1f}°")
+        check(f"{name}: долг перерос двойную меру, газ ног ≤ 0.05", m.debt >= 2.0 * RANGE and gas_k <= 0.05,
+              f"долг {m.debt:.2f} рад при мере {RANGE:.2f} · газ {gas_k:.2f} · угол {math.degrees(getattr(headk, name)):+.1f}°")
         m.forgive()
 
     print("ⓛ ① ③ боковой предел — бросок, которым тело живёт, когда он есть; газ уходит ДО изгиба")
@@ -882,7 +901,6 @@ def main() -> int:
         cbt.feel_load(0.1 if i % 10 < 7 else 2.2, 0.0, False)
         cbt.feel_pace(V_BODY, 0.3, False)
         cbt.feel_lines(lc[0], lc[1], False)
-        cbt.feel_eye(RANGE, False)                                       # привычный диапазон глаза — живёт всякое тело со взглядом
     rtt.vision.world["lines"] = lc
     rtt._video_stream._depth_law = {"eye_h": 1.5, "nose": 1.0}
     wheelt._senses()

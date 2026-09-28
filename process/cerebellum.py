@@ -17,7 +17,7 @@ WINDOW_S = 180.0        # секунд мира истории — три мин
 
 
 class Cerebellum:
-    __slots__ = ("_lat", "_lon", "_loom", "_flow", "_pull", "_pace", "_eye", "_line_l", "_line_r", "hands",
+    __slots__ = ("_lat", "_lon", "_loom", "_flow", "_pull", "_pace", "_line_l", "_line_r", "hands",
                  "feet", "neck", "tilt", "nod", "_t")
 
     def __init__(self) -> None:
@@ -29,7 +29,6 @@ class Cerebellum:
         self._flow = Lived(WINDOW_S, MIN_LIVED)      # поток сцены, 1/с (ход глаза / обычная дальность видимого), без удара — норма ног
         self._pull = Lived(WINDOW_S, MIN_LIVED)      # тяга рук (сильнейшая из двух), 1/м, без удара — норма рук (`Wheel._hands`)
         self._pace = Lived(WINDOW_S, MIN_LIVED)      # ход тела под газом, м/с, без удара — каким ходом тело живёт
-        self._eye = Lived(WINDOW_S, MIN_LIVED)       # |отклонение глаза в голове|, рад, без удара — привычный диапазон глаза (`Wheel._neck`)
         # линии дороги слева · справа (1/разнос², `Vision.world["lines"]`), без удара — между какими линиями тело живёт, пока его
         #   везёт мир: уставка центровки рук (`Wheel._senses`)
         self._line_l = Lived(WINDOW_S, MIN_LIVED)
@@ -85,11 +84,6 @@ class Cerebellum:
         if not crashed and gas > 0.0 and v == v:
             self._pace.add(float(v), self._t)
 
-    def feel_eye(self, off: float, crashed: bool) -> None:
-        """Прожитое отклонение держимого взгляда от оси головы, без удара."""
-        if not crashed:
-            self._eye.add(abs(float(off)), self._t)
-
     def feel_lines(self, left: float, right: float, crashed: bool) -> None:
         """Прожитые линии дороги по сторонам без удара — между какими линиями тело живёт."""
         if not crashed:
@@ -103,12 +97,6 @@ class Cerebellum:
         if a is None or b is None or not (a > 0.0 and b > 0.0):
             return None
         return float(a), float(b)
-
-    def eye_range(self) -> "float | None":
-        """Привычный диапазон глаза в голове, рад — девятый дециль прожитого отклонения: в нём глаз смотрит сам (у человека
-        диапазон «одним глазом» у каждого свой, привычный), и в нём же тонкий глаз взглядывает в сторону на уроках посула
-        (`Vision._expect_load`); None, пока не прожито."""
-        return self._eye.percentile(90)
 
     def hands_horizon(self, dt: float) -> float:
         """Горизонт рук, секунд: колесо руки доворачивают не быстрее `1/(e·лаг)` (`Wheel._motor_emit`), а петля вокруг этой
@@ -174,7 +162,7 @@ class Cerebellum:
     def to_dict(self) -> dict:
         return {"lat": self._lat.to_list(), "lon": self._lon.to_list(),
                 "loom": self._loom.to_list(), "flow": self._flow.to_list(), "pull": self._pull.to_list(),
-                "pace": self._pace.to_list(), "eye": self._eye.to_list(),
+                "pace": self._pace.to_list(),
                 "line_l": self._line_l.to_list(), "line_r": self._line_r.to_list(),
                 "hands": self.hands.to_dict(), "feet": self.feet.to_dict(), "neck": self.neck.to_dict(),
                 "tilt": self.tilt.to_dict(), "nod": self.nod.to_dict(),
@@ -189,7 +177,6 @@ class Cerebellum:
         c._flow.restore(d["flow"])
         c._pull.restore(d["pull"])
         c._pace.restore(d["pace"])
-        c._eye.restore(d["eye"])
         c._line_l.restore(d["line_l"])
         c._line_r.restore(d["line_r"])
         c.hands, c.feet, c.neck = Muscle.from_dict(d["hands"]), Muscle.from_dict(d["feet"]), Muscle.from_dict(d["neck"])
