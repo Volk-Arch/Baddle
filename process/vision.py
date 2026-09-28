@@ -41,7 +41,7 @@ class Vision:
         self._appraised = None           # кадр, разобранный аппрайзалом (раз на кадр)
         self._surprise_hist = None       # прожитая неожиданность шага мира (`Lived`)
         self._charge_hist = None         # прожитый заряд момента (`Lived`)
-        self._way: list = []             # (путь, ∫нагрузки, вид, ∫ситуации) — виды пути за охват ног
+        self._way: list = []             # (путь, ∫нагрузки, вид, ∫ситуации, ∫поворота каналов, шея) — виды пути за охват ног
         self._path = 0.0                 # пройденный путь тела, м — счёт видов пути
         self._load = 0.0                 # ∫ боковой нагрузки, прочувствованной по пути (отолиты, м/с²) — урок ног
         self._sit = 0.0                  # путь, где руки были заняты ситуацией (`Wheel._situational`) — там посул не учится
@@ -255,6 +255,9 @@ class Vision:
         # НОГИ читают вид на СВОЁМ горизонте — времени до касания: какая нагрузка ждёт тело на пути, который оно пройдёт за
         #   это время
         self.world["load_far"] = cb.feet.promise.expect(ctx)
+        # РУКИ читают тот же вид на СВОЁМ горизонте: какой поворот на метр пути тело почувствует за горизонт рук — от оси
+        #   ГОЛОВЫ (вид держится на карте головы; к оси тела поворот приводит шея, `Gaze.way`)
+        self.world["bend"] = cb.hands.promise.expect(ctx)
         lim = cb.loom_limit()
         if self.rt._crashed_now or not lim or not body.moved > 0.0:
             return
@@ -264,7 +267,8 @@ class Vision:
         law = self.rt._video_stream._depth_law
         self._load += (abs(float(law["g_lat"])) if law is not None and "g_lat" in law else 0.0) * moved
         self._sit += moved if wh._situational else 0.0
-        self._way.append((self._path, self._load, ctx, self._sit))
+        neck = float(law["neck"]) if law is not None and "neck" in law else 0.0
+        self._way.append((self._path, self._load, ctx, self._sit, float(body.yaw_sum), neck))
         # охват — ход не ниже своего малого (⊗ охват по ходу глаза без пола, до 09-23: у стоящего и ползущего тела урок рос
         #   без меры)
         own = cb.own_pace()
@@ -277,9 +281,21 @@ class Vision:
         while len(self._way) > 1 and self._path - self._way[1][0] >= far:
             self._way.pop(0)                               # самый старый вид — тот, что снят ровно за охват ног отсюда
         share = min(1.0, moved / reach)
+        # урок РУКАМ (09-21, цепочка, бравшая изгиб кольца 5 ног из 5): вид, снятый за горизонт рук отсюда, — поворотом каналов
+        #   на метр пути, прочувствованным с тех пор, от оси головы того вида (шея тогда уже несла `2·шея/охват`). Учит только
+        #   МИР — пока тело везут чужие руки (учитель): свой поворот тела — не урок (храповик своего виляния); путь, где руки
+        #   были заняты ситуацией, не учит. ⊗ Посул рук «обещанное ⊕ поправка центровки» (09-24): интегратор шума центровки —
+        #   ожил с перекосом ±0.07 1/м и увёл тело на 50…65° с дороги
+        if law is not None and "foreign" in law and bool(law["foreign"]):
+            near = max((k for k in range(len(self._way)) if self._path - self._way[k][0] >= hor), default=None)
+            if near is not None:
+                p1, _r1, c1, s1, y1, n1 = self._way[near]
+                gone = self._path - p1
+                if gone > 0.0 and self._sit == s1:
+                    cb.hands.promise.teach(c1, (float(body.yaw_sum) - y1) / gone - 2.0 * n1 / reach, share, cb._t)
         # урок НОГАМ: вид, снятый за охват ног отсюда, — сильнейшей нагрузкой, прочувствованной на этом пути, если путь вела
         #   дорога
-        p0, _r0, c0, s0 = self._way[0]
+        p0, _r0, c0, s0, _y0, _n0 = self._way[0]
         if self._path - p0 >= far and self._sit == s0:
             strongest, b = 0.0, 0
             for a in range(len(self._way)):
