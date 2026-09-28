@@ -1,7 +1,7 @@
 """Взгляд сверху: что впереди, что в уме, и куда от этого идёт фовея.
 
 Своего состояния у органа нет: ожидание мига он читает у ядра, места и вещи. Место впереди отдаёт ПРЕДСКАЗАНИЕ — ожидаемую раскладку, которая входит в ландшафт взгляда
-остатком против памяти (`expected_layout` → `InnerEye.landscape`); вещь отдаёт ЦЕЛЬ — тягу (x, y, сила) для
+остатком против памяти (`expected_layout` → `want_cells` → `saccade.saccade_field`); вещь отдаёт ЦЕЛЬ — тягу (x, y, сила) для
 `saccade.bias_field`; идущее тело целит взгляд ТУДА, КУДА ИДЁТ (`_going`) — первое звено цепи движений «глаз → руки».
 """
 from __future__ import annotations
@@ -28,12 +28,30 @@ class Gaze:
 
     def expected_layout(self, ex: "dict | None" = None):
         """Ожидаемая раскладка периферии — средний вид места, куда ведёт ребро от нынешнего (`what_is_ahead`), или
-        None, когда впереди ничего не ждётся. Входит в ландшафт взгляда ПРЕДСКАЗАНИЕМ (`InnerEye.landscape(want=…)`):
+        None, когда впереди ничего не ждётся. Входит в ландшафт взгляда ПРЕДСКАЗАНИЕМ (`want_cells` → `saccade_field`):
         где нынешняя раскладка расходится с ожидаемой, там мир меняется в место — а не множителем на ландшафт."""
         ex = ex if ex is not None else self._expectation()
         if float(ex["ahead"]["confidence"]) <= 0.0:
             return None
         return ex["want"]
+
+    def want_cells(self, hv, want) -> "np.ndarray | None":
+        """Ожидание места против нынешней раскладки — на карте головы (`hv`, внешняя треть её колец: громкость мод единичным
+        вектором, как у раскладки места), назад на клетки взгляда, каждой — её клетки головы: где раскладка расходится с
+        ожидаемой, там мир меняется в место (слагаемым ландшафта, `saccade.saccade_field`). None — ожидания нет."""
+        import numpy as np
+        from adapters.eye import _BAND_EDGES
+        if want is None:
+            return None
+        lo = _BAND_EDGES[2]
+        a = hv.amp[lo:].ravel()
+        w = np.asarray(want, dtype=float).ravel()[:a.size]
+        na, nw = float(np.linalg.norm(a)), float(np.linalg.norm(w))
+        if not (na > 1e-9 and nw > 1e-9 and w.size == a.size):
+            return None
+        mem = np.zeros(hv.amp.shape[:2])
+        mem[lo:] = (na * np.abs(a / na - w / nw)).reshape(hv.amp[lo:].shape).sum(axis=2)
+        return np.where(hv.back >= 0, mem.reshape(-1)[np.maximum(hv.back, 0)], 0.0)
 
     def _gaze_bias(self, ex: "dict | None" = None) -> list:
         """Тяги взгляда сверху — цели, не предсказание: [(x, y рад в системе головы, сила), …] (пусто — никто не тянет);

@@ -548,7 +548,7 @@ class Form:
     ход мира и стоячее поле, мелкие — форму. Стоячим полем мелкие клетки не держатся: ход мира за кадр заворачивает их фазу,
     чей бы ход её ни предсказывал (мерено 09-25 на записи кольца: перенесённые ходом крупных клеток, они объясняют следующий
     взгляд на 0.30 — хуже, чем не двигая вовсе, 0.32; земля под колёсами — на 0.07…0.10). Их держит то, у чего ход известен:
-    земля поля в системе тела (линии дороги, `InnerEye.seen_lines`) и вид за миг (`InnerEye.hold_view`) — наружу едут
+    земля поля в системе тела (линии дороги, `InnerEye.seen_lines`) и вид за миг (`process.senses.View`) — наружу едут
     только эти чтения."""
 
     __slots__ = ("z", "lum", "hue", "hue_read", "seen", "ecc", "alpha", "gaze", "geo")
@@ -778,12 +778,12 @@ class Eye:
             if rec is None:
                 rec = self._look_record(key, fr, colour, fine, rings, still)
             if not still:
-                rec["host"].numpy()[:] = (g[0], g[1], v)
-                rec["inp"].copy_(rec["host"], non_blocking=True)
-            rec["graph"].replay()
+                rec.host.numpy()[:] = (g[0], g[1], v)
+                rec.inp.copy_(rec.host, non_blocking=True)
+            from adapters.device import replay
             # чтения взгляда — его собственные: буферы записи следующий повтор перепишет, а взгляд держат дольше (поле шагает
             #   им, проба копит их рядом)
-            out = {k: (v.clone() if hasattr(v, "clone") else v) for k, v in rec["out"].items()}
+            out = {k: (v.clone() if hasattr(v, "clone") else v) for k, v in replay(rec).items()}
         else:
             inp = torch.tensor((g[0], g[1], v), dtype=torch.float64, device=dev)
             out = self._read_look(fr, self._where(fr, inp, colour, fine, rings), inp, fine)
@@ -910,33 +910,29 @@ class Eye:
                           torch.full_like(lm, float("nan")))
         return {"fz": z, "flum": lum, "fhue": hue, "fhue_read": hue_read, "fseen": seen}
 
-    def _look_record(self, key, fr, colour: bool, fine, rings, still: bool) -> dict:
-        """Запись взгляда (`look`): закреплённый вход (взгляд ⊕ сведение) и его буфер на устройстве, граф — разогрев вне
-        записи, запись. У прямого взгляда «где» от кадра не зависит — считается раз, до записи, и запись только читает;
-        держится не больше восьми записей, старейшая уходит."""
+    def _look_record(self, key, fr, colour: bool, fine, rings, still: bool) -> SimpleNamespace:
+        """Запись взгляда (`look`): закреплённый вход (взгляд ⊕ сведение) и его буфер на устройстве, граф — одним законом
+        устройства (`adapters.device`). У прямого взгляда «где» от кадра не зависит — считается раз, до записи, и запись только
+        читает; держится не больше восьми записей, старейшая уходит."""
+        from adapters.device import capture
         torch, dev = _torch()
-        rec = {"host": torch.zeros(3, dtype=torch.float64, pin_memory=True),
-               "inp": torch.zeros(3, dtype=torch.float64, device=dev),
-               # где лежат октавы источников — запись читает эти тензоры по адресу, и держит их сама: из общей памяти
-               #   раскладок (`_META`) они вытесняются (⊗ до 09-27: карточки разных размеров вытесняли их, и запись читала
-               #   освобождённую память — сбой устройства в `eye_probe`)
-               "hold": [_octaves_t(o) for o in (fr.grey, fr.wide, fr.opp, fr.right) if o is not None]}
+        rec = SimpleNamespace(host=torch.zeros(3, dtype=torch.float64, pin_memory=True),
+                              inp=torch.zeros(3, dtype=torch.float64, device=dev),
+                              # где лежат октавы источников — запись читает эти тензоры по адресу, и держит их сама: из
+                              #   общей памяти раскладок (`_META`) они вытесняются (⊗ до 09-27: карточки разных размеров
+                              #   вытесняли их, и запись читала освобождённую память — сбой устройства в `eye_probe`)
+                              hold=[_octaves_t(o) for o in (fr.grey, fr.wide, fr.opp, fr.right) if o is not None],
+                              where=None, out=None, graph=None, body=None)
         if still:
-            rec["where"] = self._where(fr, rec["inp"], colour, fine, rings)
+            rec.where = self._where(fr, rec.inp, colour, fine, rings)
 
-            def body():
-                return self._read_look(fr, rec["where"], rec["inp"], fine)
+            def body(io):
+                return self._read_look(fr, io.where, io.inp, fine)
         else:
-            def body():
-                return self._read_look(fr, self._where(fr, rec["inp"], colour, fine, rings), rec["inp"], fine)
-        side = torch.cuda.Stream()
-        side.wait_stream(torch.cuda.current_stream())
-        with torch.cuda.stream(side):
-            body()                                            # разогрев вне записи
-        torch.cuda.current_stream().wait_stream(side)
-        rec["graph"] = torch.cuda.CUDAGraph()
-        with torch.cuda.graph(rec["graph"], capture_error_mode="thread_local"):
-            rec["out"] = body()
+            def body(io):
+                return self._read_look(fr, self._where(fr, io.inp, colour, fine, rings), io.inp, fine)
+        rec.body = body
+        capture(rec, body)
         if len(_LOOKS) >= 8:
             _LOOKS.pop(next(iter(_LOOKS)))
         _LOOKS[key] = rec
@@ -965,10 +961,53 @@ def gaze_px(dx: float, dy: float, shape, fov_deg: float = SHARP_CAM[1]) -> tuple
     return (float(np.arctan(float(dx) / f)), float(np.arctan(float(dy) / f)))
 
 
+def gaze_frac(rad, shape, fov_deg: float = SHARP_CAM[1]):
+    """Угол (x, y; рад от оси источника) → доля кадра: тот же фокус, каким глаз переводит пиксель в угол (`gaze_px`), в обратную
+    сторону — рисовальщику и приборам, что рисуют кадр (взгляду кадр не нужен). Доля может выйти за [0, 1] — направление за
+    краем острого кадра покрывает широкая камера."""
+    h, w = int(shape[0]), int(shape[1])
+    f = focal_px(float(fov_deg), w)
+    return (0.5 + f * np.tan(float(rad[0])) / w, 0.5 - f * np.tan(float(rad[1])) / h)
+
+
 def focal_px(fov_deg: float, width: float) -> float:
     """Фокус в пикселях из поля зрения, градусы (`width = 1` — в долях ширины); один на обе оси. Одно тело этого
     закона на весь дом."""
     return 0.5 * float(width) / max(np.tan(np.radians(float(fov_deg)) * 0.5), 1e-9)
+
+
+# ── КАРТА ГОЛОВЫ — что этот взгляд говорит о направлениях головы ─────────────────────────────────
+def _look_cell(x, y) -> tuple:
+    """Крупная клетка сетчатки вокруг её центра, покрывающая направление (x, y), рад от центра: кольцо — по краям колец, спица —
+    ближайшая → (плоский номер, внутри ли поля)."""
+    eye = default_eye()
+    n_r, n_s = eye.rings, eye.spokes
+    e = np.hypot(x, y)
+    a = np.remainder(np.arctan2(y, x), TWO_PI)
+    r = np.searchsorted(np.asarray(eye._ang[1], dtype=float), e, side="right") - 1
+    ok = (r >= 0) & (r < n_r)
+    sp = np.remainder(np.floor(a / (TWO_PI / n_s) + 0.5).astype(np.int64), n_s)
+    return np.clip(r, 0, n_r - 1) * n_s + sp, ok
+
+
+def head_view(sight) -> SimpleNamespace:
+    """КАРТА ГОЛОВЫ — что этот взгляд говорит о направлениях ГОЛОВЫ: крупные клетки сетки головы (та же сетчатка с фовеей на
+    оси головы) берут громкость мод, цвет и «видит ли» у клетки взгляда, что покрывает их направление. Сцену узнают за одну
+    фиксацию по грубой периферии (Larson & Loschky 2009; PPA — в поясе периферии, где поля широки), и куда бы ни смотрел
+    глаз, место одно: раскладка места и ожидание места живут на карте головы. У взгляда по оси головы карта и взгляд — одно.
+    → (громкость (R, S, O), цвет (R, S) или None, видит ли (R, S), клетка головы у каждой клетки взгляда (R, S; −1 — вне
+    поля) — обратный путь)."""
+    eye = default_eye()
+    ecc, alpha = np.asarray(eye.ecc_of(), dtype=float), np.asarray(eye._alpha, dtype=float)
+    g = (float(sight.gaze[0]), float(sight.gaze[1]))
+    hx, hy = cell_dirs(ecc, alpha)                                  # центры клеток головы
+    idx, ok = _look_cell(hx - g[0], hy - g[1])                      # клетка взгляда, покрывающая направление
+    z = np.abs(np.asarray(sight.z))
+    amp = np.where(ok[..., None], z.reshape(-1, z.shape[2])[idx], 0.0)
+    hue = None if sight.hue is None else np.where(ok, np.asarray(sight.hue).reshape(-1)[idx], 0.0)
+    seen = ok & np.asarray(sight.seen, dtype=bool).reshape(-1)[idx]
+    back, bok = _look_cell(*cell_dirs(ecc, alpha, g))               # клетки взгляда в системе головы
+    return SimpleNamespace(amp=amp, hue=hue, seen=seen, back=np.where(bok, back, -1))
 
 
 _DEFAULT: "Eye | None" = None

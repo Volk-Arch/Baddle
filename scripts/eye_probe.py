@@ -221,7 +221,7 @@ def targets(n: int, run: int = 6) -> list:
     key = (int(n), int(run))
     if key in _TARGETS:
         return _TARGETS[key]
-    from process.saccade import gaze_frac
+    from adapters.eye import gaze_frac
     from utils.recording import Recording
     rec = Recording("carla_full")
     _rt, show = live_eye()

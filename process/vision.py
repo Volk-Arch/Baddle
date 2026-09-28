@@ -23,6 +23,10 @@ class Vision:
         self._memo = None                # разложение кадра — по тождеству кадра (`eye_frame`)
         self._look = None                # (разложение, взгляд мига) — прошлый даёт сведение следующему (`look`)
         self._inner = None               # стоячее поле (`adapters/inner_eye`), рождается первым кадром
+        from process.saccade import Marks
+        from process.senses import View
+        self.marks = Marks()             # метки осмотра — память актов взгляда (`process.saccade.Marks`)
+        self.view = View()               # вид за миг — ногам (`process.senses.View`)
         self.frame = None                # разложение кадра, которым поле шагнуло последним (`world_step` раз на кадр)
         self.when = 0.0                  # часы этого кадра, с мира: время источника, иначе часы тела; без обоих часов нет
         self._when_prev = None           # часы прошлого шага — их разность есть время шага для стоячего поля
@@ -151,6 +155,8 @@ class Vision:
                  if body is not None and body.v == body.v and float(body.baseline) > 0.0 else None)
         w = self.field().step(sight, turn=turn, reach=reach, dt=step_s, roll=roll, eye=eye, saccade=saccade, forward=forward,
                               ahead=ahead)
+        fld = self.field()
+        self.marks.carry(fld.shift_at, fld.unexplained_at, step_s)   # метки осмотра едут с миром этого шага и тают его остатком
         self.frame = fr
         bl = float(body.baseline) if body is not None else 0.0
         # что лежит и стоит впереди — у ЗЕМЛИ поля (`InnerEye.ground`): её чтения кладутся ниже, когда тело сделало шаг
@@ -256,7 +262,7 @@ class Vision:
         10…12 м/с при 8.2 у учителя (09-21). УЧИТ МИР: вид, снятый за охват ног отсюда, — сильнейшей нагрузкой, прочувствованной
         отолитами на этом пути (средней за горизонт рук), если весь этот путь вела дорога (путь, где руки были заняты
         ситуацией, — отворот, пячение, — не учит; удар не учит). ВИД ДЕРЖИТ ПОЛЕ — за миг, как положение в земле поля
-        (`InnerEye.hold_view`, на карте головы: стороны — тела, куда бы ни смотрел глаз): ноги читают удержанное. Урок — не больше всей поправки (⊗ доля пути в охвате без меры: норма
+        (`senses.View`, на карте головы: стороны — тела, куда бы ни смотрел глаз): ноги читают удержанное. Урок — не больше всей поправки (⊗ доля пути в охвате без меры: норма
         набегания 4.7·10⁹ дала доле 2·10⁸, и связь ушла в бесконечность и `nan`, prereg12). ⊗ Уроки на взглядах в сторону
         (тонкий глаз каждый кадр ещё и взглядывал вбок в пределах привычного диапазона, та же цель; до 09-25): без них посул
         нагрузки впереди на записи кольца r +0.739 против +0.687 с ними — вид держит само поле, отдельного взгляда ему не нужно.
@@ -267,7 +273,7 @@ class Vision:
         cb = self.rt._cerebellum
         if cb is None or not (body.v == body.v):
             return
-        ctx = self.field().hold_view(sight.fine, step_s, self.rt.MOMENT_S)
+        ctx = self.view.hold(sight.fine, step_s, self.rt.MOMENT_S)
         # НОГИ читают вид на СВОЁМ горизонте — времени до касания: какая нагрузка ждёт тело на пути, который оно пройдёт за
         #   это время
         self.world["load_far"] = cb.feet.promise.expect(ctx)
@@ -347,8 +353,7 @@ class Vision:
         own = own if own is not None else self.feel(body, at, neck, tilt, nod)
         sight = self.look(fr, gaze)
         world = self.world_step(fr, sight, own, body, eye, saccade, neck, tilt, nod)
-        inner = self.field()
-        inner.inspect(sight.gaze)
+        self.marks.inspect(sight.gaze)
         # ЛИЧНОСТЬ ВЕЩИ — мелкими клетками взгляда (вентральный путь — парво), всем их полем (`Form.view`): слова учителя — места
         #   и вещи сцены, и узнаются они всем видом (мерено 09-27, `name_laps_probe` на `carla_live20`: фовея 2.5° — своё 1 ·
         #   чужое 10 из 284; 8° — 3 · 0 из 372; всё поле — 39 · 3 из 239)
@@ -359,7 +364,8 @@ class Vision:
         #   (⊗ яма на каждый взгляд в полёте: 56% проходов взгляда по яме длились ОДИН кадр, 78% — не больше трёх)
         dug = (self.rt.thing._dig_thing([view], label=label, at=act, extent=float(extent))
                if settled or label else None)
-        head = inner.head_view(sight)
+        from adapters.eye import head_view
+        head = head_view(sight)
         # снимок мига: событие и памятность — этого кадра. «Есть ли пара» (`paired`) спрашивается у глаза, а не у того, кто
         # передал кадры: правый кадр может прийти и не дать биения. Без пары дальность — nan, сведение — ноль
         return {"layout": self.rt.place._scene_layout(head),   # раскладка места — периферия карты головы

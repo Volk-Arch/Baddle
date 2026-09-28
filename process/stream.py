@@ -119,8 +119,7 @@ class Stream:
     def _fovea_shown(self, arr) -> dict:
         """Где фовея лежит на остром кадре — рисовальщику ленты (`drive_runner`): доли кадра и радиус фовеи долей его меньшей
         стороны. Пиксели — у рисовальщика; взгляду они не нужны."""
-        from adapters.eye import SHARP_CAM, default_eye, focal_px
-        from process.saccade import gaze_frac
+        from adapters.eye import SHARP_CAM, default_eye, focal_px, gaze_frac
         fov = (self._depth_law or {}).get("fov_deg") or SHARP_CAM[1]
         gx, gy = gaze_frac(self._eye, arr.shape[:2], fov)
         rad = focal_px(fov, arr.shape[1]) * math.tan(float(default_eye().thf))
@@ -132,7 +131,7 @@ class Stream:
         СЛЕЖЕНИЕ: держимая точка мира уехала за шаг сверх поворота головы, на который глаз уже повернулся (VOR): остаток
         поворота мира ⊕ ход вперёд в её клетке (`InnerEye.shift_at`) — туда глаз пойдёт; разрыв мира (неожиданность ≥ 1) —
         держать нечего. ПОБУЖДЕНИЕ — со стоячего поля этого взгляда: остаток ⊕ энергия ⊕ остаток против ожидаемой раскладки
-        места (на карте головы, `InnerEye.want_cells`); МЫСЛЬ ВЕДЁТ — держимая мыслью вещь тянет сверху (`bias_field`);
+        места (на карте головы, `Gaze.want_cells`); МЫСЛЬ ВЕДЁТ — держимая мыслью вещь тянет сверху (`bias_field`);
         ИДУЩЕЕ ТЕЛО тянет взгляд туда, куда идёт (путь — слагаемым). Взгляд держит, пока накопление не зажжёт саккаду; уход
         сажается оседанием ландшафта от популяционного вектора накопленного; ПОПРАВКА ПОСАДКИ — из этого же взгляда (глаз сел,
         увидел, поправляется следующим мигом, как корректирующая саккада зверя). Торможение возврата не гасит идущую фиксацию
@@ -152,8 +151,8 @@ class Stream:
         else:
             d0 = st["dir"] = st["land"] = st["well"] = st["build"] = None
             st["held_s"], st["extent"] = 0.0, 0.0
-        mem = fld.want_cells(m["head"], self.rt.gaze.expected_layout(ex))
-        prio = saccade_field(sight, field=fld, spare=d0, mem=mem)
+        mem = self.rt.gaze.want_cells(m["head"], self.rt.gaze.expected_layout(ex))
+        prio = saccade_field(sight, field=fld, marks=vision.marks, spare=d0, mem=mem)
         pulls = self.rt.gaze._gaze_bias(ex=ex)
         if pulls:
             prio = bias_field(prio, pulls, sight)
@@ -175,7 +174,7 @@ class Stream:
         rest = rest + ordinary * spot(sight, (0.0, 0.0))
         region = None
         if d0 is not None:
-            reach = max(float(fld._fovea), float(st["extent"]))
+            reach = max(float(eye.thf), float(st["extent"]))
             if going is not None and float(np.hypot(float(going[0]) - d0[0], float(going[1]) - d0[1])) <= reach:
                 # ВЗГЛЯД ОТДЫХАЕТ НА ПУТИ: фиксация, держащая точку пути, не едет с дорогой (дорога течёт под взглядом) — она
                 #   оседает на точку пути за миг: идущий и думающий смотрит туда, куда идёт, и почти не двигает глазами

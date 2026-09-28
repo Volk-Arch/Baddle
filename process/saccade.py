@@ -1,35 +1,89 @@
-"""Куда смотреть: ландшафт саккадного поля, посадка, радиус фовеи и взгляд как процесс.
+"""Куда смотреть: ландшафт саккадного поля, память актов взгляда, посадка и взгляд как процесс.
 
-Манит остаток стоячего поля (`saccade_field`) — собственное незнание. Взгляд — процесс, не выбор (`gaze_process`): мысль
-ведёт его, саккады рождаются накоплением до порога, и он стоит на том, на что сел.
+Манит остаток стоячего поля (`saccade_field`) — собственное незнание; осмотренное не манит (`Marks` — метки осмотра едут с миром
+чтениями поля). Взгляд — процесс, не выбор (`gaze_process`): мысль ведёт его, саккады рождаются накоплением до порога, и он
+стоит на том, на что сел.
 """
 from __future__ import annotations
 
 import numpy as np
 
 
-def gaze_frac(rad, shape, fov_deg: float = 90.0):
-    """Угол (x, y; рад от оси источника) → взгляд долей кадра: тот же фокус, каким глаз переводит пиксель в
-    угол (`adapters.eye.gaze_px`), в обратную сторону. Доля может выйти за [0, 1] — направление за краем острого
-    кадра покрывает широкая камера."""
-    import numpy as _np
-    from adapters.eye import focal_px
-    h, w = int(shape[0]), int(shape[1])
-    f = focal_px(float(fov_deg), w)
-    return (0.5 + f * _np.tan(float(rad[0])) / w, 0.5 - f * _np.tan(float(rad[1])) / h)
+#: торможение возврата тает и ВРЕМЕНЕМ, с мира: у человека IOR появляется через ~300 мс после ухода внимания и сходит
+#: за ~3 с (Posner & Cohen 1984; Klein 2000, обзор; Samuel & Kat 2003, ход во времени) — метка, тающая лишь остатком
+#: мира, на ровной дороге не таяла вовсе, и глазу было некуда вернуться, пока файл вещи жив (роадмап 47)
+IOR_TAU_S = 1.0
 
 
-def saccade_field(sight, field: "object | None" = None, spare=None, mem=None) -> np.ndarray:
-    """Ландшафт саккадного поля (RINGS, SPOKES) в клетках сетчатки: пикселей у взгляда нет. Ландшафт — остаток стоячего
-    поля (`adapters/inner_eye`) при этом взгляде: манит, где мир не сошёлся с ожиданием, осмотренное не манит
-    (`InnerEye.landscape`); движение уже внутри остатка; `mem` — остаток против ожидаемой раскладки места впереди на клетку
-    взгляда (`InnerEye.want_cells`). Без поля — энергия видимых клеток, делённая на их среднюю (у пустого поля остаток равен
-    энергии): доля необъяснённого, не размах — нормировка размахом скрыто подстраивала бы усиление на каждый кадр. `sight` —
-    снятый взгляд этого кадра, `spare` — направление идущей фиксации (рад, система головы): её собственные метки осмотра её
-    не тормозят (`InnerEye.inspected`)."""
+class Marks:
+    """МЕТКИ ОСМОТРА — торможение возврата как память об акте взгляда: фиксация метит своё направление осмотренным — в
+    координатах акта (система головы), шириной фовеи, а не полем на клетках: в периферии клетки шире метки. Метка едет с миром
+    (`carry` — ходом мира в её направлении, чтением стоячего поля), тает там, где мир снова удивил, и тает временем
+    (`IOR_TAU_S`)."""
+
+    def __init__(self):
+        self.acts: list = []          # осмотренные направления: [x, y, след]
+
+    def inspect(self, gaze) -> None:
+        """Фиксация метит своё направление осмотренным."""
+        self.acts.append([float(gaze[0]), float(gaze[1]), 1.0])
+
+    def carry(self, shift_at, unexplained_at, dt: float) -> None:
+        """Шаг мира: метки едут с содержимым своим местным ходом (`shift_at` — ход мира в направлениях, чтение поля), тают там,
+        где мир снова удивил (`unexplained_at` — необъяснённое у клетки, что держит направление), и тают временем — торможение
+        возврата у зверя держится секунды, не пока мир не удивит. `dt` — секунд мира шага."""
+        if not self.acts:
+            return
+        a = np.asarray(self.acts, dtype=float)
+        a[:, :2] += shift_at(a[:, :2])
+        a[:, 2] *= (1.0 - unexplained_at(a[:, :2])) * float(np.exp(-max(0.0, float(dt)) / IOR_TAU_S))
+        for m, row in zip(self.acts, a.tolist()):            # метка — тот же предмет: едет и тает на месте
+            m[:] = row
+        self.acts = [m for m in self.acts if m[2] > 1e-2]     # учёт, не физика: истаявшее не хранится
+
+    def covered(self, sight, spare=None) -> np.ndarray:
+        """(RINGS, SPOKES) — доля направления каждой клетки взгляда `sight`, уже накрытая осмотром: след акта на всём, что легло
+        в его фовею (фовея сетчатки), и ничего вне её; сумма по актам, зажатая единицей. `spare` — направление идущей фиксации
+        (система головы, рад): метки в фовее вокруг него не в счёт — торможение тормозит возврат, а не взгляд, который ещё стоит
+        (иначе в потоке фиксация сбрасывала бы себя с вещи на следующем кадре)."""
+        from adapters.eye import cell_dirs, default_eye
+        ecc, alpha = np.asarray(sight.ecc, dtype=float), np.asarray(sight.alpha, dtype=float)
+        if not self.acts:
+            return np.zeros((ecc.size, alpha.size), dtype=np.float32)
+        fovea = float(default_eye().thf)
+        a = np.asarray(self.acts, dtype=float)
+        if spare is not None:
+            a = a[np.hypot(a[:, 0] - float(spare[0]), a[:, 1] - float(spare[1])) > fovea]
+            if a.shape[0] == 0:
+                return np.zeros((ecc.size, alpha.size), dtype=np.float32)
+        cx, cy = cell_dirs(ecc, alpha, sight.gaze)
+        d = np.hypot(cx[..., None] - a[None, None, :, 0], cy[..., None] - a[None, None, :, 1])
+        f = (a[None, None, :, 2] * (d <= fovea)).sum(axis=2)
+        return np.minimum(f, 1.0).astype(np.float32)
+
+
+def saccade_field(sight, field: "object | None" = None, marks: "Marks | None" = None, spare=None, mem=None) -> np.ndarray:
+    """Ландшафт саккадного поля (RINGS, SPOKES) в клетках сетчатки: пикселей у взгляда нет. Ландшафт при этом взгляде — что
+    манит фовею: остаток стоячего поля (`InnerEye.residual`: чего поле здесь не объяснило; ландшафт читают тем же взглядом,
+    каким поле шагнуло — после саккады весь взгляд новое, и манит энергия) ⊕ энергия клетки как есть (что фовея досмотрит:
+    тонкого остатка грубая клетка знать не может) ⊕ остаток против ПАМЯТИ (`mem` — на клетку взгляда, `Gaze.want_cells`: где
+    раскладка на карте головы расходится с ожидаемой, там мир меняется в место, и туда тянет; ожидание входит предсказанием в
+    тех же единицах энергии, а не множителем на ландшафт), без осмотренного (`marks` — метки осмотра; `spare` — направление
+    идущей фиксации, рад, система головы: её собственные метки её не тормозят); безразмерно энергией вида. Без поля — энергия
+    видимых клеток, делённая на их среднюю (у пустого поля остаток равен энергии): доля необъяснённого, не размах —
+    нормировка размахом скрыто подстраивала бы усиление на каждый кадр."""
     s_now = sight
     if field is not None and field.n:
-        return np.asarray(field.landscape(s_now, spare=spare, mem=mem), dtype=float)
+        z = np.asarray(s_now.z)
+        seen = np.asarray(s_now.seen, dtype=bool)
+        sal = np.where(seen, field.residual() + np.abs(z).sum(axis=2), 0.0)
+        if mem is not None:
+            sal = sal + np.where(seen, mem, 0.0)
+        e = float(np.abs(z).sum(axis=2)[seen].mean()) if seen.any() else 0.0
+        if e <= 1e-12:
+            return np.zeros_like(sal)
+        return np.asarray((sal / e) * (1.0 - (marks.covered(s_now, spare) if marks is not None
+                                               else np.zeros(sal.shape, dtype=np.float32))), dtype=float)
     z = np.asarray(s_now.z)
     seen = np.asarray(s_now.seen, dtype=bool)
     sal = np.where(seen, np.abs(z).sum(axis=2), 0.0)               # чего глаз не видит — не манит
@@ -152,7 +206,6 @@ def gaze_process(drive: np.ndarray, rest, state: dict, region, dirs, *, dt: floa
     ⊗ Держать клетку и соперник-argmax (до 09-25): посадка оседала с вершины на соседнюю клетку, вершина тут же её
     побеждала — на записи кольца 10.9 ухода в секунду, фиксация держалась один тик (p50); ⊗ соперник в разбросе кадра и
     усталость против своего рекорда удержания — рекорд, прожитый короткими фиксациями, сам их укорачивал (храповик)."""
-    from adapters.inner_eye import IOR_TAU_S
     from core.suppression_posterior import HALF_SATURATED
     r = np.clip(np.asarray(rest, dtype=float), 0.0, None)
     d = np.clip(np.asarray(drive, dtype=float), 0.0, None)

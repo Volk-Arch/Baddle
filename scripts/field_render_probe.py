@@ -221,7 +221,7 @@ def main() -> int:
         ox, oy = 2 * pw + pw * 0.5, ph * 0.5                    # панель ЖДАЛО
         d.line([(ox - 6, oy), (ox + 6, oy)], fill=255)
         d.line([(ox, oy - 6), (ox, oy + 6)], fill=255)
-        for a in ie.acts:                                       # метки осмотра — направления головы, рад
+        for a in rt.vision.marks.acts:                          # метки осмотра — направления головы, рад
             ax = ox + f_px * np.tan(float(a[0]) - float(gaze[0]))
             ay = oy - f_px * np.tan(float(a[1]) - float(gaze[1]))
             rr = 3 + 6 * float(a[2])

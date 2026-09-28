@@ -144,7 +144,7 @@ def record_steps(rt, sim) -> list:
         fresh = rt.vision.frame is not fr
         # ⊙ метки осмотра ДО шага: всякая, что положил скан, лежит здесь хотя бы шаг — иначе истаявшая за
         #   первый же шаг не попала бы ни в один снимок и жизнь меток читалась бы длиннее, чем есть
-        before = list(rt.vision.field().acts) if fresh else []
+        before = list(rt.vision.marks.acts) if fresh else []
         w = _ws(fr, sight, own, body=body, eye=eye, saccade=saccade, neck=neck, tilt=tilt, nod=nod)
         if fresh:
             took = own["took"]                                   # поворот и время, съеденные шагом (`Vision.feel`)
@@ -156,7 +156,7 @@ def record_steps(rt, sim) -> list:
             last["neck"] = None if neck is None else float(neck)
             t_eat = float(took[2]) if took is not None else float("nan")   # время, съеденное шагом
             t = rt.thing._things
-            acts = rt.vision.field().acts
+            acts = rt.vision.marks.acts
             for a in before + acts:
                 held.setdefault(id(a), a)
             # ⊙ МЕСТО НА ЭТОМ ШАГЕ (09-12, ⑥): сколько ям, в которой тело, узнана ли, где тело по своей одометрии —

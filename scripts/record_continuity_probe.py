@@ -30,7 +30,7 @@ os.environ.setdefault("BADDLE_VISION_DEVICE", "cpu")
 import numpy as np                                                        # noqa: E402
 
 from adapters.eye import default_eye, focal_px, _BAND_EDGES               # noqa: E402
-from process.saccade import gaze_frac                                     # noqa: E402
+from adapters.eye import gaze_frac                                     # noqa: E402
 from utils.recording import Recording, FRAME_DT, POSE_COLS                # noqa: E402
 
 N, START = int(os.environ.get("RC_N", 160)), int(os.environ.get("RC_START", 300))   # на 40 кадрах возвратов взгляда нет — судить нечего
