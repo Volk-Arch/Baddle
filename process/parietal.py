@@ -230,9 +230,10 @@ class Parietal:
         beyond = np.maximum.accumulate((line[lv, lu] & lok).any(axis=2) & walk[None, :], axis=1)
         opened = (passing * np.where(beyond, HALF_SATURATED, 1.0) * walk[None, :]).sum(axis=1) * g.step
         over = np.clip(opened - float((opened * ARC_W).sum() / ARC_W.sum()), 0.0, None) * ARC_W
-        tot = float(over.sum())
+        tot, whole = float(over.sum()), float((opened * ARC_W).sum())
         toward = float((over * ARCS).sum() / tot) if tot > 0.0 else 0.0
-        insist = tot / float((opened * ARC_W).sum())
+        # охват не дотянулся до ближней точки (тело трогается или стоит — дойдёт раньше, чем глаз видит землю): поле молчит
+        insist = tot / whole if whole > 0.0 else 0.0
         # НОГАМ — по дуге, которой тело идёт сейчас: как скоро её полоса встретит стоящее (свободная дальность) и как скоро
         #   тело на ней покинет свою землю (линия под ним — время до пересечения линии, Godthelp 1984)
         ks = float(arc) * s

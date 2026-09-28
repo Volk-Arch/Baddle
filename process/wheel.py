@@ -455,12 +455,13 @@ class Wheel:
         steer = self._motor_steer
         iw = self.rt.vision.world
         ask = iw["ask"] if iw is not None else None
+        pulled = None if ask is None else cb.hands.pull(float(ask))      # ход, которым прожитая прямая рук даёт эту дугу
         if "foreign" in law and bool(law["foreign"]):
             to = steer                                            # колесо в чужих руках — держат его они
         elif ask is None:
             to = 0.0                                              # спроса нет — к базе
-        elif lived:
-            to = max(-1.0, min(1.0, float(cb.hands.pull(float(ask)))))   # ход, которым прожитая прямая рук даёт эту дугу
+        elif pulled is not None:
+            to = max(-1.0, min(1.0, float(pulled)))
         else:
             yaw = float(law["yaw_rate"])
             to = steer + (rate if yaw < float(ask) * v else -rate) if v > 0.0 else steer
