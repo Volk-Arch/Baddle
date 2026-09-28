@@ -63,10 +63,6 @@
      открытая дорога (набегание 0.3, бросок 0.1, поток 0.2 предела) → газ 0.7, тормоз 0; набегание 1.5 → газ 0, тормоз 0.5;
      бросок 1.2 → газ 0, тормоз 0.2; толчок 1.4 → газ 0.6; край своей земли 1.4 → газ 0, тормоз 0.4; край 0.3 → газ 0.7;
      ничего не прожито → газ 1 (своё намерение ног), тормоз 0.
-  ⓠ НЕПОДВИЖНОЕ СИДЕНЬЕ (`Stream._intake`, 62): прожитый продольный толчок 0.93 м/с²; тело встало на уклоне 0.9° (сила на
-     отолитах 0.156 м/с² тик в тик та же) с чтением 0.8 м/с → через 1 с ход 0 (старый закон — 0.96, уклон нёсся); катящееся
-     (сила дрожит тик от тика, в среднем +0.5 м/с²) → за 1 с ход +0.5 ±2%; одиночный тик тишины на 8 м/с стоит ≤ толчок·тик;
-     ХОД СО ЗНАКОМ: пятящееся (сила −1.0 м/с², дрожит) → за 1 с ход −1.0 ±2%; стоящее после пячения — к нулю снизу.
   ⓡ НОРМЫ — МИРА (09-24): тело, чьи руки прожиты, само идёт дугой 0.06 1/м (спрос поля) на 8 м/с 8 с — боковой предел не
      сдвинулся ни на йоту; та же дуга 8 с, когда тело везёт мир (`foreign`), — сдвинулся.
   ⓙ ② держимое звено пар не живёт (09-23 живьём): тело стоит, колесо застыло в упоре, голова начала пробу, ноги просят газ,
@@ -129,7 +125,7 @@ def house(going=None, cb=None, v=V_BODY):
     часы); без него — свежий, с прожитой нормой набегания (ноги просят газ на открытой дороге) и своим ходом."""
     fresh = cb is None
     rt = SimpleNamespace(_cerebellum=Cerebellum() if fresh else cb,
-                         _video_stream=SimpleNamespace(body=SimpleNamespace(v=float(v), pace=float(v) / 8.3), _depth_law=None),
+                         _video_stream=SimpleNamespace(body=SimpleNamespace(flow=float(v) / EYE_H), _depth_law=None),
                          gaze=SimpleNamespace(_going=going if going is not None else (lambda: None), way=lambda: None),
                          vision=SimpleNamespace(world={"loom": 0.0, "edge": 0.0, "flow": float("nan"), "ground": float("nan"),
                                                        "way": None, "ask": None, "insist": float("nan"),
@@ -140,7 +136,7 @@ def house(going=None, cb=None, v=V_BODY):
         for _ in range(40):
             rt._cerebellum.feel_loom(0.1, False)               # …и норма набегания: на открытой дороге ноги просят газ
             if v > 0.0:
-                rt._cerebellum.feel_pace(float(v), 0.3, False)   # …и свой ход — тот, каким тело здесь едет
+                rt._cerebellum.feel_pace(float(v) / EYE_H, 0.3, False)   # …и свой ход — поток земли, каким тело здесь едет
     return rt, Wheel(rt)
 
 
@@ -318,7 +314,7 @@ def teach(rt, wheel, road, v, secs, place=0.0, quad=False, things=(), noise=None
     for _ in range(int(secs / DT)):
         see(rt, car, road, things, None if noise is None else noise())
         drive(rt, wheel, car, foreign=True, teacher_steer=pursue(car, road, place, quad), teacher_gas=0.3)
-        rt._cerebellum.feel_pace(car.v, 0.3, False)
+        rt._cerebellum.feel_pace(car.v / EYE_H, 0.3, False)
     return car
 
 
@@ -346,7 +342,7 @@ def drive(rt, wheel, car, foreign=False, teacher_steer=0.0, teacher_gas=0.0, hea
     if head is not None:
         law = law_of(head, **law)
     rt._video_stream._depth_law = law
-    rt._video_stream.body.v = car.v if eye_v is None else float(eye_v)
+    rt._video_stream.body.flow = (car.v if eye_v is None else float(eye_v)) / EYE_H   # свой ход — поток земли
     wheel.live_frame(False, 0.0, law, DT, parvo=False)
     tr = {}
     wheel._motor_emit(tr)
@@ -425,7 +421,7 @@ def main() -> int:
     check("шея прожита пробой под чужими руками ≤ 10 с", lived_f is not None and lived_f <= 10.0, f"за {lived_f} с")
 
     print("ⓒ ⑥ ③ держит голову — пять изгибов и пять торможений подряд")
-    rt._video_stream.body.v = V_BODY                                   # тело едет: копия дуги рук — κ·v²
+    rt._video_stream.body.flow = V_BODY / EYE_H                                   # тело едет: копия дуги рук — κ·v²
     peaks, after = [], []
     for b in range(5):
         t0 = t + 1.0
@@ -520,7 +516,7 @@ def main() -> int:
     while t3 < 20.0 and lived_f is None:
         a = K_FEET * max(0.0, pedal) * (1.0 - v / V_FEET) - (ROLL if v > 0.0 else 0.0) + (8.0 * min(0.0, pedal) if v > 0.0 else 0.0)
         cb3.tick(DT)
-        rt3._video_stream.body.v = v
+        rt3._video_stream.body.flow = v / EYE_H
         wheel3._feel_feet(cb3, {"throttle": pedal, "g_lon": a}, DT, False, False)
         wheel3._try(wheel3._trial({"eye_h": 1.5, "nose": 1.0}, 0.0), 0.0, 0.0, 0.0)
         pedal = wheel3._motor_throttle
@@ -727,24 +723,25 @@ def main() -> int:
     rt7, wheel7 = house(v=0.0, cb=cb3)                           # ноги прожиты пробой (ⓔ)
     cb7 = rt7._cerebellum
     for _ in range(40):
-        cb7.feel_pace(8.2, 0.3, False)                                # обычный ход тела прожит
+        cb7.feel_pace(8.2 / EYE_H, 0.3, False)                                # обычный ход тела прожит
         cb7.feel_loom(0.1, False)
+        cb7.feel_load(0.0, 0.93, False)                                       # и обычный продольный толчок (связка учителя)
     backed, t7 = None, 0.0
     for i in range(int(8.0 / DT)):
         cb7.tick(DT)
-        rt7._video_stream.body.v = 0.0
+        rt7._video_stream.body.flow = 0.0 / EYE_H
         wheel7._feel_feet(cb7, {"throttle": 1.0, "g_lon": 0.0}, DT, False, False)
         t7 += DT
         if backed is None and wheel7._backing > 0.0:
             backed = t7
     check("у стены тело пятится ≤ 5 с", backed is not None and backed <= 5.0,
-          f"за {backed} с (обычный ход {cb7.pace_typical():.1f} м/с)")
+          f"за {backed} с (обычный поток земли {cb7.pace_typical():.2f} 1/с)")
     wheel7._backing = 0.0
     cb7.feet.forgive()
     worst, backed = 0.0, None
     for i in range(int(60.0 / DT)):
         cb7.tick(DT)
-        rt7._video_stream.body.v = 8.2
+        rt7._video_stream.body.flow = 8.2 / EYE_H
         wheel7._feel_feet(cb7, {"throttle": 0.18, "g_lon": 0.03}, DT, False, False)
         worst = max(worst, cb7.feet.debt)
         if backed is None and wheel7._backing > 0.0:
@@ -756,7 +753,7 @@ def main() -> int:
     backed, t7 = None, 0.0
     for i in range(int(8.0 / DT)):
         cb7.tick(DT)
-        rt7._video_stream.body.v = 0.0
+        rt7._video_stream.body.flow = 0.0 / EYE_H
         wheel7._feel_feet(cb7, {"throttle": -1.0 if i % 6 == 5 else 1.0, "g_lon": 0.0}, DT, False, False)
         t7 += DT
         if backed is None and wheel7._backing > 0.0:
@@ -831,7 +828,7 @@ def main() -> int:
         for k in range(int(20.0 / v_l / DT)):
             see(rtl, carl, ring_l)
             carl.step(0.0)
-        rtl._video_stream.body.v = v_l
+        rtl._video_stream.body.flow = v_l / EYE_H
         got[lab] = wheell._senses()["edge"]
     check("край своей земли: ≥ 1 в 10 м до изгиба на 9.4 м/с, ≥ 0.5 на 8.2 м/с, ≤ 0.3 на прямой на 9.4 м/с",
           all(x is not None for x in got.values()) and got["вход 9.4 м/с"] >= 1.0 and got["учитель 8.2 м/с"] >= 0.5
@@ -881,33 +878,6 @@ def main() -> int:
         if first_p is None and ask is not None and abs(ask) > 1e-3:
             first_p = ask
     check("посреди полосы, справа стена → спрос влево", first_p is not None and first_p < 0.0, f"спрос {first_p}")
-
-    print("ⓠ неподвижное сиденье: стоящее тело на уклоне хода не читает, катящееся несёт ход отолитами")
-    from process.stream import Stream
-    cbs = Cerebellum()
-    for _ in range(40):
-        cbs.feel_load(0.0, 0.93, False)                                # прожитый продольный толчок — 0.93 м/с² (связка учителя)
-
-    def seat(v0, forces, prev=None):
-        body = SimpleNamespace(v=float(v0), yaw=0.0, baseline=0.12, feel=lambda **kw: None)
-        me = SimpleNamespace(body=body, rt=SimpleNamespace(_cerebellum=cbs), _g_prev=prev,
-                             _depth_law=None, _frame_wide=None)
-        for g in forces:
-            Stream._intake(me, {"g_lon": g[0], "g_lat": g[1], "yaw_rate": 0.0}, DT, None, False)
-        return body.v
-    n1 = int(round(1.0 / DT))
-    stood = seat(0.8, [(0.156, 0.0)] * n1)
-    check("встало на уклоне 0.9° с чтением 0.8 м/с → через 1 с ход 0", stood == 0.0,
-          f"ход {stood:.3f} м/с (старый закон: {0.8 + 0.156 * n1 * DT:.2f})")
-    rolled = seat(0.8, [(0.5 + (0.01 if k % 2 else -0.01), 0.0) for k in range(n1)])
-    check("катящееся несёт ход отолитами: +0.5 м/с за 1 с ±2%", abs((rolled - 0.8) / 0.5 - 1.0) <= 0.02,
-          f"ход {rolled:.3f} м/с")
-    once = seat(8.0, [(0.2, 0.01)], prev=(0.2, 0.01))
-    check("одиночный тик тишины на 8 м/с стоит ≤ толчок·тик", 0.0 < 8.0 - once <= 0.93 * DT + 1e-9, f"ход {once:.4f} м/с")
-    backed = seat(0.0, [(-1.0 + (0.01 if k % 2 else -0.01), 0.0) for k in range(n1)])
-    settled = seat(-0.4, [(0.02, 0.0)] * n1)
-    check("пятящееся читает ход назад: −1.0 ±2% за 1 с; стоящее после пячения — к нулю снизу",
-          abs(backed / -1.0 - 1.0) <= 0.02 and settled == 0.0, f"ход назад {backed:.3f} м/с · после {settled:.3f}")
 
     print("ⓡ нормы — мира: своя езда их не двигает, езда, которой везёт мир, — двигает")
     rtw, wheelw = house(v=V_BODY, cb=Cerebellum.from_dict(cb5.to_dict()))

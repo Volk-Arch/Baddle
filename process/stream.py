@@ -29,7 +29,6 @@ class Stream:
         self._settled = True              # осел ли взгляд этого мига (посадка кончена): у осевшего читается личность
         self._last_fovea: dict = {}
         self._depth_law = None
-        self._g_prev = None               # сила на отолитах прошлого тика — та же тик в тик: сиденье неподвижно
         self._frame_wide = None
 
     def _intake(self, depth_law, dt, frame_wide, parvo: bool):
@@ -37,40 +36,15 @@ class Stream:
         этого мига. Тело чувствует одним путём — тонким (`parvo` не чувствует): иначе поворот копился бы вдвое."""
         _dt = float(dt)                   # время мира с прошлого кадра; 0 — ничего не прожито (первый кадр)
         _bl = depth_law or self._depth_law or {}
-        # источник без тела (настольная пара) отолитов не даёт: скорость не ведётся вовсе, а не «ускорение ноль»
-        if not parvo and "g_lon" in _bl:
-            g_lon, g_lat = float(_bl["g_lon"]), float(_bl["g_lat"])
-            # отолиты ведут скорость между чтениями поля — ожидание тела; саму скорость читает поле на шаге мира
-            #   (`Vision.world_step`): один интеграл отолитов плывёт с тангажом
-            # НЕПОДВИЖНОЕ СИДЕНЬЕ — тело стоит (62, 09-24): катящееся колесо трясёт кузов всегда, стоящего не трясёт ничто, и
-            #   сила на отолитах тик в тик та же (мерено на десяти записях: у стоящего тела 94% тиков, на ходу — 2 из 20 тыс.).
-            #   Постоянная сила неподвижного сиденья — наклон дороги, не толчок: её отолиты не несут, а ход падает к покою не
-            #   быстрее, чем тело само останавливается, — прожитым продольным толчком (`Cerebellum.push_limit`; не прожит —
-            #   ход стоит): одиночный тик тишины на ходу стоит ~0.05 м/с, а не хода.
-            still = self._g_prev == (g_lon, g_lat)
-            self._g_prev = (g_lon, g_lat)
-            # ХОД СО ЗНАКОМ (09-24): назад — минус; отолиты несут его в обе стороны
-            if self.body.v == self.body.v:                    # отолиты интегрируют на известную скорость; неизвестную задаёт глаз
-                v0 = float(self.body.v)
-                if still:
-                    cb = self.rt._cerebellum
-                    stop = cb.push_limit() if cb is not None else None
-                    fall = float(stop) * _dt if stop is not None else 0.0
-                    self.body.v = v0 - math.copysign(min(abs(v0), fall), v0)    # к покою — с любой стороны
-                else:
-                    self.body.v = v0 + g_lon * _dt
-            _w = _bl.get("yaw_rate")
-            if _w is None:                    # гироскопа нет — центростремительное
-                _w = (g_lat / self.body.v) if self.body.v > 0.5 else 0.0
-            self.body.yaw = float(_w) * _dt
+        # каналы — у источника с телом (гироскоп): поворот за тик; своего хода тело не интегрирует — его читает глаз (поток
+        #   земли, `Vision._way`), отолиты несут нагрузку и толчок (дискомфорт, пределы ног), не скорость
+        if not parvo and "yaw_rate" in _bl:
+            self.body.yaw = float(_bl["yaw_rate"]) * _dt
             # тангаж — второй канал той же эфферентной копии (гироскоп, носом вверх — плюс); шаг мира прочтёт оба. Позы
             #   тело не спрашивает: глаз держит мир сам
             _dp = float(_bl["pitch_rate"]) * _dt if "pitch_rate" in _bl else 0.0
             # приращение помечено временем мира своего кадра: шаг мира возьмёт интегралы на своём
             self.body.feel(yaw=self.body.yaw, pitch=_dp, dt=_dt, at=(depth_law or {}).get("t"))
-        _b = _bl.get("baseline")
-        if _b is not None:
-            self.body.baseline = float(_b)    # разнос глаз — масштаб тела, объявлен тем, кто ставит камеры
         if frame_wide is not None:
             self._frame_wide = frame_wide
         if depth_law is not None:
@@ -222,14 +196,6 @@ class Stream:
         gaze, eye, saccade = self._gaze_now(own)
         self._last_fovea = self._fovea_shown(arr)
         # смотрит каждый кадр, даже если взгляд стоит: в движущемся мире это новый миг, и вид вещи копится кадрами
-
-        # темп — доля проектной скорости источника; источник, который не едет (настольная пара), её не
-        #   объявляет — тогда темп ноль, а не выдуманный ход
-        _law = self._depth_law
-        if _law and "v_design" in _law and self.body.v == self.body.v:     # скорости нет — темпа нет
-            self.body.pace = float(np.clip(abs(float(self.body.v)) / float(_law["v_design"]), 0.0, 1.2))
-        else:
-            self.body.pace = 0.0
 
         # ③ посмотреть — один взгляд этого мига; дальше всё делает глаз
         law = self._depth_law or {}

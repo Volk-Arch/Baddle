@@ -190,9 +190,14 @@ def record_steps(rt, sim) -> list:
             #   набегает, и поток земли против хода позы
             _loom = float("nan") if w["loom"] is None else float(w["loom"])
             _ground = float(w["ground"])
+            # путь тела за шаг — его поток земли × время шага, высот глаза; метры знает прибор (высота глаза закона источника)
+            _law = rt._video_stream._depth_law if getattr(rt, "_video_stream", None) is not None else None
+            _eh = float(_law["eye_h"]) if _law and "eye_h" in _law else float("nan")
+            _moved = (float(body.flow) * t_eat * _eh if body is not None and body.flow == body.flow
+                      else (0.0 if body is not None else float("nan")))
             # поворот, прочитанный полем: на шаге, где магно молчало, не читан (поворот мира там — объявленный телом)
             steps.append((float(sim()), y0, float("nan") if w["suppressed"] else -float(w["shift"][0]) - dneck,
-                          float(body.moved) if body is not None else float("nan"),
+                          _moved,
                           float(w["explained"]),
                           None if t is None else (t.trace.copy(), t.lived.copy()),
                           [id(a) for a in before], [(id(a), float(a[2])) for a in acts], t_eat, place, rings,
@@ -523,7 +528,11 @@ def live(condition: str, rt=None) -> dict:
         if fresh:
             # шаг, где магно молчало (саккада), неожиданности не мерил
             rec["surprise"].append(float("nan") if w["suppressed"] else float(w["surprise"]))
-            rec["step_pace"].append(float(body.pace) if body is not None else float("nan"))   # чтение органа — темп тела
+            # чтение органа — темп тела: поток земли в доле проектного хода (метры и проектный ход знает прибор)
+            _law = rt._video_stream._depth_law if getattr(rt, "_video_stream", None) is not None else None
+            rec["step_pace"].append(float(body.flow) * float(_law["eye_h"]) / float(_law["v_design"])
+                                    if body is not None and _law and "v_design" in _law and body.flow == body.flow
+                                    else float("nan"))
             rec["step_world_pace"].append(world_pace_at(float(at) if at is not None                       # ход по позе мира
                                                         else float(getattr(tl, "sim", float("nan")))))
             rec["explained"].append(float(w["explained"]))

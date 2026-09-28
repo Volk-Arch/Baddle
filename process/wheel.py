@@ -60,8 +60,7 @@ class Wheel:
         self._g_lon: float = 0.0           # последняя прожитая продольная нагрузка, м/с² — неудобство, что правит газ
         self._g_lat: float = 0.0           # последняя прожитая боковая нагрузка, м/с² — бросок, что чувствуют ноги (`_senses`)
         self._dt: float = 0.0              # шаг последнего тонкого тика, с — быстрее него ни одна петля тела не замыкается
-        self._backing: float = 0.0         # сколько этого долга ещё отдать, пятясь, м/с
-        self._backed: float = 0.0          # сколько тело уже отошло назад, пятясь, м (своим ходом со знаком)
+        self._backing: float = 0.0         # сколько этого долга ещё отдать, пятясь (∫ толчка, м/с — чувство отолитов)
         # звенья позы головы (`POSTURE`): тяга мышцы −1…1 (вправо · к правому плечу · подбородок вниз — плюс), намерение — та
         #   часть тяги, что должна двигать голову (мера долга), и (часы тела, угол) прошлого тика — из разности рождается
         #   прочувствованный ход звена
@@ -200,7 +199,7 @@ class Wheel:
         ни долга; ход, которым тело везут, — норма мира, как набегание и поток. Пятится тело само: у хоста своего рефлекса
         нет. Тело, идущее своим ходом, газу отвечает — упора нет, и долга там нет."""
         vs = self.rt._video_stream
-        v = float(vs.body.v) if vs is not None and vs.body.v == vs.body.v else float("nan")
+        v = float(vs.body.flow) if vs is not None else float("nan")      # свой ход — поток земли, 1/с
         pedal = float(law["throttle"]) if "throttle" in law else 0.0
         gas = max(0.0, pedal)
         g_lon, push = float(law["g_lon"]), cb.feet.gain()
@@ -210,13 +209,8 @@ class Wheel:
         if self._trying == "feet" and not braked:
             cb.feet.feel(gas, g_lon, cb._t, crashed)              # ⑦ пары пробы ног — толчки газа из покоя
         if self._backing > 0.0:
-            # ПЯТИТСЯ — на комнату тела для поворота (перёд за глазом ⊕ высота глаза — та же, что у пробы ног), мерой своего хода
-            #   назад (ход со знаком), — или пока долг не отдан прожитым ответом газу (застрявшему и назад пути нет).
-            self._backed += (max(0.0, -v) if v == v else 0.0) * dt
-            room = float(law["nose"]) + float(law["eye_h"]) if "nose" in law and "eye_h" in law else None
+            # ПЯТИТСЯ, пока долг не отдан прожитым ответом газу
             self._backing = max(0.0, self._backing - (0.0 if push is None else max(0.0, push * gas + cb.feet.bias)) * dt)
-            if room is not None and self._backed >= room:
-                self._backing = 0.0
             return
         if foreign:
             cb.feet.forgive()
@@ -233,7 +227,9 @@ class Wheel:
                     and v < own):
                 cb.feet.feel(gas, g_lon, cb._t, crashed)          # пара мышцы ног «газ → толчок отолитов»; упор её не учит
             return
-        usual = cb.pace_typical()
+        # путь вперёд закрыт, когда долг перерос то, что обычный толчок даёт за прожитое время до касания
+        lim, push_lim = cb.loom_limit(), cb.push_limit()
+        usual = float(push_lim) / float(lim) if lim and push_lim else None
         if usual is not None and cb.feet.debt > usual:
             self._backing, self._backed = cb.feet.debt, 0.0
             cb.feet.forgive()
@@ -331,7 +327,7 @@ class Wheel:
                 if name + "_rate" in law and getattr(cb, name).gain() is None:
                     return name                           # начатая проба головы идёт до конца ВСЕЙ головы: звенья подряд
         foreign = "foreign" in law and bool(law["foreign"])
-        v = float(self.rt._video_stream.body.v)
+        v = float(self.rt._video_stream.body.flow)
         if foreign or not (v > 0.0 and gas > 0.0):        # голову путь не держит: тело стоит или его везут чужие руки
             for name, _axis in POSTURE:
                 if name + "_rate" in law and getattr(cb, name).gain() is None:

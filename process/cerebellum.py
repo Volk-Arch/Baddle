@@ -28,7 +28,7 @@ class Cerebellum:
         self._flow = Lived(WINDOW_S, MIN_LIVED)      # поток сцены, 1/с (ход глаза / обычная дальность видимого), без удара — норма ног
         self._edge = Lived(WINDOW_S, MIN_LIVED)      # набегание края своей земли по ходу, 1/с, без удара — норма ног
         self._insist = Lived(WINDOW_S, MIN_LIVED)    # настойчивость поля дуг, без удара — мера спроса поля (`Vision._ground_step`)
-        self._pace = Lived(WINDOW_S, MIN_LIVED)      # ход тела под газом, м/с, без удара — каким ходом тело живёт
+        self._pace = Lived(WINDOW_S, MIN_LIVED)      # поток земли под газом, 1/с, без удара — каким ходом тело живёт
         self.hands = Muscle(2)                        # руки: тяга — руль·скорость, чувство — поворот каналов (`Wheel.live_frame`)
         self.feet = Muscle(1)                         # ноги: тяга — газ, чувство — продольный толчок отолитов (`Wheel._feel_feet`)
         self.neck = Muscle(2)                         # шея: тяга — её команда, чувство — поворот головы на теле, рад/с (`Wheel.live_frame`)
@@ -85,27 +85,18 @@ class Cerebellum:
         (`process.vision.way_of`: ровный почти ничего, настаивающий как в изгибе — всю); None, пока не прожито."""
         return self._insist.percentile(90)
 
-    def feel_pace(self, v: float, gas: float, crashed: bool) -> None:
-        """Ход тела под газом, без удара."""
-        if not crashed and gas > 0.0 and v == v:
-            self._pace.add(float(v), self._t)
-
+    def feel_pace(self, flow: float, gas: float, crashed: bool) -> None:
+        """Ход тела под газом — поток земли (доля высоты глаза в секунду), без удара."""
+        if not crashed and gas > 0.0 and flow == flow:
+            self._pace.add(float(flow), self._t)
 
     def own_pace(self) -> "float | None":
-        """Каким ходом тело «едет», м/с — нижний дециль прожитого хода под газом; None, пока не прожито."""
+        """Каким ходом тело «едет», 1/с — нижний дециль прожитого потока земли под газом; None, пока не прожито."""
         return self._pace.percentile(10)
 
     def pace_typical(self) -> "float | None":
+        """Обычный ход тела под газом, 1/с (центр прожитого потока земли); None, пока не прожит."""
         return self._pace.center()
-
-    def pace_time(self) -> "float | None":
-        """За сколько секунд тело само меняет свой ход, с: обычный ход под газом на обычный продольный толчок (центр хода /
-        девятый дециль толчка). Быстрее тело своего хода не меняет — что в чтении глаза меняется быстрее и не толкнуло
-        тело, то не его ход (`Vision.world_step`); None, пока ход и толчок не прожиты."""
-        v, push = self.pace_typical(), self.push_limit()
-        if v is None or push is None or not push > 0.0:
-            return None
-        return float(v) / float(push)
 
     def loom_limit(self) -> "float | None":
         """Как близко по времени к стоящему впереди тело обычно живёт без удара, 1/с — девятый дециль прожитого

@@ -139,8 +139,7 @@ class Vision:
         self._neck_prev = None           # где голова стояла на теле на прошлом шаге мира, рад
         self._tilt_prev = None           # насколько голова была наклонена к плечу на прошлом шаге мира, рад
         self._nod_prev = None            # насколько голова была кивнута на прошлом шаге мира, рад (подбородок вниз — плюс)
-        self.world = None                # прожитое последнего шага мира: shift · surprise · explained · act_residual · advance · путь
-        self._ground = float("nan")      # поток земли за шаг, доля высоты глаза — состояние: меняется не быстрее хода тела
+        self.world = None                # прожитое последнего шага мира: shift · surprise · explained · act_residual · путь
         self._stood = None               # что стояло на прошлом шаге (клетки взгляда): вещь держится во времени
         self.event = False               # событие мира на последнем шаге — неожиданность из ряда вон над своей историей
         self.memorable = False           # памятен ли кадр: событие мира ⊕ заряд разбора (`_appraise_frame`)
@@ -195,17 +194,16 @@ class Vision:
     def feel(self, body=None, at=None, neck=None, tilt=None, nod=None) -> dict:
         """СВОЁ ДВИЖЕНИЕ ЗА ШАГ — раз на кадр, прежде чем глаз двинется (им глаз и поворачивается навстречу, VOR): часы кадра,
         интегралы тела (`Body.take`: поворот ⊕ тангаж каналов, время), поворот и кивок шеи — вместе поворот головы за кадр;
-        наклон головы (крен содержимого); охват тела за кадр (`V_REACH_MS`, разносы глаз) и полоса. `at` — время мира кадра: на
-        нём тело отдаёт интегралы (одни часы с глазом); None — всё накопленное (запись, камера). `neck` · `tilt` · `nod` — где
-        голова стоит на теле (поворот, наклон к плечу и кивок, рад; проприоцепция шеи). → {step_s, took, turn, roll, reach,
-        lane, at} (без тела — поворота, охвата и полосы нет)."""
+        наклон головы (крен содержимого). `at` — время мира кадра: на нём тело отдаёт интегралы (одни часы с глазом); None —
+        всё накопленное (запись, камера). `neck` · `tilt` · `nod` — где голова стоит на теле (поворот, наклон к плечу и кивок,
+        рад; проприоцепция шеи). → {step_s, took, turn, roll, at} (без тела — поворота нет)."""
         rt = self.rt
         # часы кадра — ими стареет прожитое глаза: время мира источника; без него — часы тела (сумма его тиков); у
         #   источника без тела и без времени (карточка) часов нет — история не стареет
         self.when = float(at) if at is not None else (float(body.t_sum) if body is not None else 0.0)
         step_s = 0.0 if self._when_prev is None else max(0.0, self.when - self._when_prev)   # секунд мира за шаг
         self._when_prev = self.when
-        reach = took = lane = turn = None
+        took = turn = None
         if body is not None:
             # одно чтение интегралов тела на шаг, на кадре глаза: поворот — приор поля, время — масштаб хода и шаг
             # пути; доложенное каналами, пока шаг идёт, достанется следующему
@@ -221,10 +219,6 @@ class Vision:
                 # кивок шеи — тот же тангаж глаза, что посадка кузова (вниз — минус приора: `Stream._intake`)
                 turn = (turn[0], turn[1] - (0.0 if self._nod_prev is None else float(nod) - self._nod_prev))
                 self._nod_prev = float(nod)
-            if float(body.baseline) > 0.0:
-                from process.body import V_REACH_MS
-                reach = V_REACH_MS * took[2] / float(body.baseline)   # сколько тело способно пройти за этот шаг
-                lane = rt._source_eye_h() / float(body.baseline)      # полоса тела — его же единица пути, разносов глаз
         # наклон головы за шаг вращает содержимое поля вокруг её оси (приор — проприоцепция шеи, как у поворота): без него
         #   наклон виду был остатком, и стоящее тело читало ход (09-23 живьём: 0.3…1.1 м/с на тормозе, пока шея пробовала
         #   наклон)
@@ -232,7 +226,7 @@ class Vision:
         if tilt is not None:
             roll = 0.0 if self._tilt_prev is None else float(tilt) - self._tilt_prev
             self._tilt_prev = float(tilt)
-        return {"step_s": step_s, "took": took, "turn": turn, "roll": roll, "reach": reach, "lane": lane, "at": at}
+        return {"step_s": step_s, "took": took, "turn": turn, "roll": roll, "at": at}
 
     def world_step(self, fr, sight, own, body=None, eye=(0.0, 0.0), saccade: bool = False, neck=None, tilt=None,
                    nod=None) -> dict:
@@ -241,18 +235,17 @@ class Vision:
         пугается), охват тела — диапазон ландшафта хода; `eye` — поворот глаза в голове за шаг, рад (копия команды); `saccade`
         — глаз прыгнул: магно молчит (`InnerEye.step`). Прочитанный ход судит мозжечок, и тело делает шаг пути — здесь и больше
         нигде. `neck` · `tilt` · `nod` — где голова стоит на теле: куда идёт тело в системе головы (фокус расширения). Наружу —
-        прожитое кадра: shift · surprise · explained · act_residual · advance · путь (`_way`) · suppressed."""
+        прожитое кадра: shift · surprise · explained · act_residual · путь (`_way`) · suppressed."""
         if self.frame is fr:
             return self.world
         rt = self.rt
-        step_s, took, turn, roll, reach, lane = (own["step_s"], own["took"], own["turn"], own["roll"], own["reach"],
-                                                 own["lane"])
+        step_s, took, turn, roll = own["step_s"], own["took"], own["turn"], own["roll"]
         # куда идёт тело — в системе головы (`body.on_head`): вперёд тела лежит против поворота шеи и по кивку (голова
         #   наклонена к плечу — повёрнуто и это направление)
         from process.body import on_head
         forward = on_head(0.0, 0.0, 0.0 if neck is None else float(neck), 0.0 if tilt is None else float(tilt),
                           0.0 if nod is None else float(nod))
-        w = self.field().step(sight, turn=turn, reach=reach, dt=step_s, roll=roll, eye=eye, saccade=saccade, forward=forward)
+        w = self.field().step(sight, turn=turn, dt=step_s, roll=roll, eye=eye, saccade=saccade, forward=forward)
         fld = self.field()
         self.marks.carry(fld.shift_at, fld.unexplained_at, step_s)   # метки осмотра едут с миром этого шага и тают его остатком
         self.frame = fr
@@ -260,27 +253,14 @@ class Vision:
         #   не должен
         self.world = {"shift": (float(w["shift"][0]), float(w["shift"][1])),
                       "surprise": float(w["surprise"]), "explained": float(w["explained"]),
-                      "act_residual": w["act_residual"], "advance": w["advance"],
+                      "act_residual": w["act_residual"],
                       "suppressed": bool(w["suppressed"]),   # магно молчало (саккада): хода мира этот шаг не читали
                       **self._way(sight, took, step_s)}
         if body is not None:
-            adv = w["advance"]
-            if body.v == body.v and float(w["surprise"]) >= 1.0:
-                # разрыв мира (предсказание поля бесполезно): ход тела неизвестен — его заново ставит глаз. Удар хода не гасит:
-                #   его чувствуют отолиты, как всякий толчок
-                body.v = float("nan")
-            elif adv is not None and adv == adv and took[2] > 0.0 and float(body.baseline) > 0.0:
-                # ХОД — СОСТОЯНИЕ ТЕЛА (Игорь 09-23): его несёт перегрузка — отолиты каждый тонкий тик (`Stream._intake`), а
-                #   глаз тянет его к своему чтению не быстрее, чем тело само меняет ход (`Cerebellum.pace_time`: обычный ход на
-                #   обычный толчок). Что меняется быстрее и не толкнуло тело — не его ход, а мир или шум глаза: на зебре полосы
-                #   перехода повторяются вдоль пути, ландшафт хода расплывается и садится вдвое выше (09-23: ×1.7…2.2 при ровном
-                #   ходе учителя, на всех масштабах клеток — полосы Дентона), и тело, бравшее число глаза целиком каждый кадр,
-                #   тормозило на выходе из изгиба. Уровень хода по-прежнему у глаза (Игорь 09-17: «вождение — по зрению ⊕
-                #   неудобности от отолитов»); тело, не прожившее своего хода, верит глазу целиком.
-                seen = float(adv) * float(body.baseline) / took[2]
-                tau = rt._cerebellum.pace_time() if rt._cerebellum is not None else None
-                body.v = (seen if tau is None or not (body.v == body.v)
-                          else float(body.v) + (seen - float(body.v)) * min(1.0, took[2] / tau))
+            # свой ход вперёд — поток земли (метров нет): им тело делает шаг пути, здесь и больше нигде; шаг, на котором глаз
+            #   земли не прочёл (крутой поворот, земля закрыта), ход не отменяет — тело держит прожитый
+            if self.world["ground"] == self.world["ground"]:
+                body.flow = float(self.world["ground"])
             body.advance(took[0], took[2])
         # событие кадра — неожиданность шага мира «из ряда вон» над нормой своего потока (`Lived`, бар не ниже 0.1);
         # смотреть ≠ запоминать. Шаг, на котором магно молчало (саккада), неожиданности не знает — и в её норму не входит
@@ -308,9 +288,7 @@ class Vision:
     def _way(self, sight, took, step_s: float) -> dict:
         """ПУТЬ — ЧТЕНИЕ ПОЛЯ (`way_of`): набегание клеток (`InnerEye._q0`, доля пути до содержимого за шаг) у объяснённых
         клеток взгляда, их места от оси тела (фокус расширения — `InnerEye._foe`), линии мелких клеток (`_lines`), свой
-        поворот за шаг (`took`, каналы). ПОТОК ЗЕМЛИ — состояние: глаз тянет его к своему чтению (`ground_of`) не быстрее, чем
-        тело само меняет ход (`Cerebellum.pace_time` — тот же закон, что у хода тела, `world_step`; не прожито — берёт
-        чтение); чтения нет — держит своё. Глаз не читал — всё None."""
+        поворот за шаг (`took`, каналы); поток земли — чтение этого шага (`ground_of`). Глаз не читал — всё None."""
         from adapters.eye import cell_dirs
         fld, cb = self.field(), self.rt._cerebellum
         q, mu = fld._q0, fld._mu0
@@ -325,16 +303,11 @@ class Vision:
         ok = (np.asarray(sight.seen, dtype=bool) & (np.asarray(mu, dtype=float) < HALF_SATURATED) & np.isfinite(q)
               & (np.hypot(x, gam) >= fld._width[:, None]))
         seen_g = ground_of(gam, q, ok, SPOKES_LEAST)
-        G, spread = self._ground, 0.0
-        if seen_g is not None:
-            tau = cb.pace_time() if cb is not None else None
-            G = seen_g[0] if tau is None or not G == G else G + (seen_g[0] - G) * min(1.0, step_s / float(tau))
-            spread = seen_g[1]
-            self._ground = G
+        G, spread = seen_g if seen_g is not None else (float("nan"), 0.0)
         lx, lg = self._lines(sight, (fx, fy))
         area = fld._area[:, None] * ok
         lims = [v for v in ((cb.loom_limit(), cb.edge_limit()) if cb is not None else ()) if v]
-        out = way_of(G if seen_g is not None else float("nan"), spread, x, gam, q, ok, lx, lg,
+        out = way_of(G, spread, x, gam, q, ok, lx, lg,
                      float(took[0]) if took is not None else 0.0, step_s, max(lims) if lims else None,
                      cb.insist_limit() if cb is not None else None, area, self._stood)
         self._stood = out["stood"]

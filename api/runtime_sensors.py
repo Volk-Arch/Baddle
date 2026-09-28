@@ -131,9 +131,3 @@ class SensorsMixin:
         out = self.place.sleep_places()
         out.update(self.thing.sleep_things())
         return out
-
-    # ── единица пути тела, которой мерит место ──
-    def _source_eye_h(self) -> float:
-        """Высота глаза источника — единица пути тела (закон источника, приезжает с кадром); ею этаж места мерит
-        свой файл и рождение ямы. Спрашивается у принимающего кадры, а не читается из чужого потока."""
-        return float(self._video_stream._depth_law["eye_h"])

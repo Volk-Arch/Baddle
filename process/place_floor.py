@@ -1,8 +1,8 @@
 """Этаж места: ямы из раскладок периферии, файл места — путь в одометрии тела (`docs/eye.md` §8).
 
-Орган держит своё — ямы и их файлы — и спрашивает у соседей две вещи: разложение кадра (`Vision.eye_frame`) и единицу
-пути — высоту глаза источника (`Runtime._source_eye_h`). Узнаёт и держит переход ВИДОМ; одометрию тела правит, но ею
-не судит.
+Орган держит своё — ямы и их файлы — и спрашивает у соседей разложение кадра (`Vision.eye_frame`); путь тела — в высотах
+глаза (поток земли, `Body.flow`), вид роется раз на высоту глаза пути. Узнаёт и держит переход ВИДОМ; одометрию тела правит,
+но ею не судит.
 """
 from __future__ import annotations
 
@@ -129,12 +129,11 @@ class PlaceFloor:
             # Отрезок ПЕРЕХОДА (длиннее обычного шага видов) несёт поворот перекрёстка, и кончает его свой доворот по
             # каналам: в крутом повороте глаз недочитывает путь (живьём 3.6 м/с при истинных 6.5), тело считало себя в
             # начале отрезка и доворачивало лишнее — 117° при 87° учителя
-            eye_h = float(self.rt._source_eye_h())
             while (self._place_at is not None and self._place_at + 1 < min(int(self._place_n0), int(pf.n))):
                 k, ell = float(pf.pose[self._place_at + 1, 3]), float(pf.pose[self._place_at + 1, 4])
-                ell = ell if ell == ell else eye_h
+                ell = ell if ell == ell else 1.0
                 turn = k * ell
-                if ell > 2.0 * eye_h and turn == turn and self._at_head is not None:
+                if ell > 2.0 and turn == turn and self._at_head is not None:
                     done = abs((float(body.heading) - self._at_head + _np.pi) % (2 * _np.pi) - _np.pi) >= abs(turn)
                 else:
                     done = self._at_path >= ell
@@ -206,11 +205,11 @@ class PlaceFloor:
                 self._place_at, self._at_path = int(hit), 0.0            # «я на этом прежнем виде»
                 self._at_head = None if body is None else float(body.heading)
                 self._felt_head, self._felt_path = None, 0.0             # позу переставили — отрезок не прожит
-        if cur is None and same is None and body is not None and self._place_dug_since < self.rt._source_eye_h():
+        if cur is None and same is None and body is not None and self._place_dug_since < 1.0:
             # место рождается вторым видом: новая яма роется, лишь когда без узнавания пройдена высота глаза пути —
             # путь из одной точки не место (ямы-сироты в один вид сбивали бы узнавание и окно)
             return {"view": None, "known": False, "n_views": pf.n_wells, "stretch": None}
-        if cur is not None and reads and body is not None and self._place_dug_since >= self.rt._source_eye_h():
+        if cur is not None and reads and body is not None and self._place_dug_since >= 1.0:
             # ГДЕ Я, решает вид — на каждом виде, который место роет: спрашивается вместилище, каким оно было, когда тело
             # вошло сюда (`upto`: виды этого захода не голосуют — свежее побеждало бы всегда). Никто или нынешнее место —
             # оно длится. Другая знакомая яма: место, рождённое новым на этом входе, ею и было (яма роется медленно —
@@ -256,7 +255,7 @@ class PlaceFloor:
         # файл места — путь, не время: вид роется, когда тело прошло от прошлого вида высоту своего глаза; стоя вида
         # не добавляет (виды стоянок сжали бы норму шага, и чтение отказывало бы). Первый вид места роется всегда.
         dug = False
-        if cur is not None and body is not None and self._place_dug_since < self.rt._source_eye_h():
+        if cur is not None and body is not None and self._place_dug_since < 1.0:
             w = cur
         else:
             w = pf.dig([f], float(pf.n), same=same, pose=pose)   # часы места — его же виды
