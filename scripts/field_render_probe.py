@@ -49,7 +49,7 @@ import numpy as np  # noqa: E402
 from utils.determinism import pin  # noqa: E402
 
 pin()
-from adapters.eye import ORIENTS, _SIGMA_MIN, _grey, _kernels, _octaves  # noqa: E402
+from adapters.eye import ORIENTS, _SIGMA_MIN, _grey, _kernels, _octaves, focal_px  # noqa: E402
 from utils.recording import open_set  # noqa: E402
 
 
@@ -217,7 +217,7 @@ def main() -> int:
         strip = Image.fromarray(np.concatenate(pans, axis=1))
         d = ImageDraw.Draw(strip)
         ph, pw = pans[0].shape
-        f_px = float(sight.focal_px) * 0.5                      # фокус на половинной панели
+        f_px = focal_px(fov, shape[1]) * 0.5                    # фокус источника на половинной панели (прибор рисует пиксели)
         ox, oy = 2 * pw + pw * 0.5, ph * 0.5                    # панель ЖДАЛО
         d.line([(ox - 6, oy), (ox + 6, oy)], fill=255)
         d.line([(ox, oy - 6), (ox, oy + 6)], fill=255)

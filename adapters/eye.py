@@ -14,9 +14,10 @@ TWO_PI = 2.0 * np.pi
 
 ORIENTS = 8          # ориентаций габора (22.5°)
 
-# Оптика тела — объявленные числа; кольца и спицы выводятся из них (`retina_shape`), и больше клеток даёт только
-# более плотная камера. Разметка принадлежит телу, а не кадру: источник решает лишь, в какой пиксель попадает
-# направление клетки и попадает ли вообще.
+# Сетчатка — постоянная тела в углах: фовея, полуполе и клетка в центре каждого класса объявлены здесь, кольца и спицы
+# выводятся из них (`retina_shape`). Камера — только свет: источник решает, в какой пиксель попадает направление клетки,
+# попадает ли вообще и насколько резко (габор не тоньше `_SIGMA_MIN` его отсчётов); устройство сетчатки от камеры не зависит,
+# и дальше сбора клеток пикселей нет (Игорь 09-28: «субстрат не должен чувствовать разрешения вообще»).
 # СЕТЧАТКА ОДНА, ФОВЕЯ ОДНА: у человека острота падает вдвое на E₂ ≈ 2.5° от центра (MAR₀·(1 + e/E₂)) — это и радиус фовеи;
 #   клетки обоих классов растут с эксцентриситетом одним законом от неё (`Eye._angles`). ⊗ До 09-27 — три «фовеи» у одного
 #   глаза: крупные клетки со своим коленом 0.3°, мелкие с коленом 2.5° и полоса «фовеи» 1.44° (край первой трети крупных колец)
@@ -26,17 +27,16 @@ FOVEA_HALF_DEG = 2.5
 # Острая камера 2048 (09-27, Игорь: «камеру 2048 насовсем»): плотность источника — рычаг тонкой фиксации (запись квартала
 #   `carla_live2048`, пять сидов: своё на следующих кругах 104 из 602 взглядов в названное; те же кадры, сжатые до 1024, — 1 из 683:
 #   там клетки фовеи упирались в пол пикселя).
-SHARP_CAM = (2048, 90.0)   # острая камера тела: ширина в пикселях ⊕ поле в градусах
-WIDE_CAM = (512, 150.0)    # широкая камера тела; сетчатка одна на обе камеры
-FIELD_HALF_DEG = WIDE_CAM[1] * 0.5   # полуполе тела — докуда сетчатка простирается вообще
-PIXEL_DEG = SHARP_CAM[1] / SHARP_CAM[0]   # пиксель острой камеры
-_SIGMA_MIN = 2.0                            # ниже этого габор садится на решётку пикселя (σ огибающей, не несущей)
-# Тончайшее, что источник несёт, — габор σ_MIN пикселей (несущая λ = 2σ_MIN); МЕЛКАЯ клетка в центре — шаг Найквиста этой
-#   несущей, λ/2 = σ_MIN пикселей (у камеры 2048 — 0.088°, 99 × 181 клеток). Мерено 09-27 на записи квартала 2048
-#   (`carla_live2048`, пять сидов; своё на следующих кругах из взглядов в названное) и на учителе со сносом (`carla_offset_0922`,
-#   линии против сноса на прямых): клетка в центре 1 px (197 × 360) — 12%, такт +10.7 мс (28.3 против 17.6); 2 px — 17%, r −0.737;
-#   4 px (51 × 93: клетка шириной своего поля, как всюду дальше от фовеи) — 12%, r −0.713, скачок линий от тика к тику +30%.
-FINE_CELL_DEG = _SIGMA_MIN * PIXEL_DEG
+SHARP_CAM = (2048, 90.0)   # острая камера тела: ширина в пикселях ⊕ поле в градусах (знание хоста о камере, не сетчатки)
+WIDE_CAM = (512, 150.0)    # широкая камера тела; обе камеры сводятся в одну сетчатку
+FIELD_HALF_DEG = 75.0      # полуполе тела — докуда сетчатка простирается вообще (у человека височная сторона ~90…100°)
+_SIGMA_MIN = 2.0           # сбор клетки: ниже этого габор садится на решётку пикселя (σ огибающей, не несущей)
+# МЕЛКАЯ клетка в центре — 0.088° (99 × 181 клеток). Выбрана по острой камере тела: у 2048 на 90° это шаг Найквиста тончайшего
+#   габора, какой она несёт (σ_MIN пикселей). Мерено 09-27 на записи квартала 2048 (`carla_live2048`, пять сидов; своё на следующих
+#   кругах из взглядов в названное) и на учителе со сносом (`carla_offset_0922`, линии против сноса на прямых): клетка в центре
+#   1 px (197 × 360) — 12%, такт +10.7 мс; 2 px — 17%, r −0.737; 4 px (51 × 93) — 12%, r −0.713, скачок линий +30%. Камера
+#   грубее просто отдаёт этим клеткам размытый свет — сетчатка та же.
+FINE_CELL_DEG = 0.088
 # Классов клеток два, как у зверя (карликовые и зонтичные ганглиозные клетки одной сетчатки): у МЕЛКИХ клетка в центре —
 #   `FINE_CELL_DEG` — путь ФОРМЫ (`parvo_eye`); у КРУПНЫХ клетка в центре 0.70° — путь ДВИЖЕНИЯ (`default_eye`):
 #   мельче стоячее поле не держат, фаза мелкой клетки заворачивается на ходе мира за кадр (мерено 09-27 на законе фовеи, запись
@@ -63,21 +63,22 @@ _OCTAVES = 6
 class Sight:
     """Что глаз отдаёт за один взгляд; производные чтения считаются по разу и держатся."""
 
-    __slots__ = ("z", "hue", "beat", "seen", "ecc", "alpha", "sigma_px", "gaze", "verge", "focal_px", "edge", "_disp", "dev",
+    __slots__ = ("z", "hue", "beat", "seen", "ecc", "alpha", "sigma", "acuity", "gaze", "verge", "edge", "_disp", "dev",
                  "fine")
 
-    def __init__(self, z, hue, beat, seen, ecc, sigma_px, gaze, verge, focal_px=0.0, edge=None, alpha=None):
+    def __init__(self, z, hue, beat, seen, ecc, sigma, gaze, verge, acuity=0.0, edge=None, alpha=None):
         self.z = z                  # (RINGS, SPOKES, ORIENTS) complex — моды сетчатки
         self.hue = hue              # (RINGS, SPOKES) complex — оппонентный цвет тех же клеток (или None)
         self.beat = beat            # то же или None — биение двух глаз (арг = диспаритет)
         self.seen = seen            # (RINGS, SPOKES) bool — клетка попала в кадр источника
         self.ecc = ecc              # (RINGS,) рад — эксцентриситет кольца
         self.alpha = alpha          # (SPOKES,) рад — азимут спицы
-        self.sigma_px = sigma_px    # (RINGS,) px — собственный масштаб клетки на этом источнике
+        # ПИКСЕЛЕЙ НАРУЖУ НЕТ: масштаб клетки и диспаритет — в тангенсе угла (пиксели сбора / фокус источника)
+        self.sigma = sigma          # (RINGS,) — собственный масштаб клетки на этом источнике (огибающая её габора)
+        self.acuity = float(acuity)  # острота источника — тончайшая огибающая, какую он несёт (`_SIGMA_MIN` его пикселей)
         # акт хранится в радианах; безразмерное сведение выводит `verge_norm`
         self.gaze = gaze            # (2,) рад — куда смотрю, от оси источника
         self.verge = float(verge)   # рад — на какой дальности свожу
-        self.focal_px = focal_px    # px на единицу тангенса — оптика источника этого взгляда
         self.edge = edge            # (RINGS+1,) рад — границы колец
         self._disp = None
         self.dev = None             # (моды, видит ли клетка, диспаритет) там, где их читали (на устройстве) — стоячему полю
@@ -93,8 +94,7 @@ class Sight:
     def verge_max(self) -> float:
         """Предел сведения, рад — угол, который ещё проверяет самая крупная клетка: за её σ биение заворачивается
         у всех сразу. Охват задаёт грубейшая клетка, а не фовея (та говорит точность)."""
-        return float(np.arctan(max(float(self.sigma_px[-1]), _SIGMA_MIN)
-                               / max(self.focal_px, 1e-9)))
+        return float(np.arctan(float(self.sigma[-1])))
 
     @property
     def verge_norm(self) -> float:
@@ -121,12 +121,13 @@ class Sight:
 
     @property
     def disparity(self) -> np.ndarray:
-        """(RINGS, SPOKES) px — абсолютный диспаритет клетки; `nan`, если клетка беспарна. Взгляд глаза читает его там же, где
-        моды (`_disparity_t`), и привозит с ними; здесь — для взгляда, собранного не глазом.
+        """(RINGS, SPOKES) — абсолютный диспаритет клетки в тангенсе угла; `nan`, если клетка беспарна (или, у взгляда глаза,
+        её диспаритет тоньше полупикселя источника — пара его от нуля не отличает). Взгляд глаза читает его там же, где моды
+        (`_disparity_t`), и привозит с ними; здесь — для взгляда, собранного не глазом.
 
         Горизонтальный сдвиг поворачивает фазу клетки на k·d·cosθ; сложение фазоров по ориентациям и есть
         взвешивание апертурой. Однозначность ±σ клетки: периферия груба, фовея тонка. Биение меряет остаток от
-        точки сведения, поэтому к нему прибавлен f·tan(verge). Популяция каналов дальности вместо argmax по
+        точки сведения, поэтому к нему прибавлен tan(verge). Популяция каналов дальности вместо argmax по
         сетке — `planning/rejected.md`."""
         if self._disp is None:
             if self.beat is None:
@@ -140,23 +141,22 @@ class Sight:
                 # беспарная клетка молчит: argmax по сплошному nan отдал бы край сетки, ближайшую дальность кольца
                 ok = np.isfinite(sc).all(axis=2)
                 idx = np.argmax(np.where(ok[..., None], sc, -np.inf), axis=2)
-                sg = np.fmax(_SIGMA_MIN, np.asarray(self.sigma_px, dtype=float))
-                grid = np.linspace(-sg, sg, _DISP_GRID, axis=-1)                  # (кольца, сетка), px
-                self._disp = (np.where(ok, np.take_along_axis(grid, idx, axis=1), np.nan)
-                              + self.focal_px * np.tan(self.verge))
+                sg = np.asarray(self.sigma, dtype=float)
+                grid = np.linspace(-sg, sg, _DISP_GRID, axis=-1)                  # (кольца, сетка), тангенс угла
+                self._disp = np.where(ok, np.take_along_axis(grid, idx, axis=1), np.nan) + np.tan(self.verge)
         return self._disp
 
     def verge_for(self, gaze) -> float:
         """Угол сведения, рад, который просит направление `gaze`, как его видно отсюда — грубая ступень лестницы:
         цель ещё на периферии, у крупной клетки однозначность ±σ широка. Клетка ищется углом, а не номером (номер
         меняет смысл при смене охвата). 0 без пары."""
-        if self.beat is None or self.focal_px <= 0:
+        if self.beat is None:
             return 0.0
         ax, ay = cell_dirs(self.ecc, self.alpha, self.gaze)
         dx, dy = ax - float(gaze[0]), ay - float(gaze[1])
         r, sp = np.unravel_index(int(np.argmin(dx * dx + dy * dy)), dx.shape)
         d = float(self.disparity[r, sp])
-        return 0.0 if not np.isfinite(d) else float(np.arctan(d / self.focal_px))
+        return 0.0 if not np.isfinite(d) else float(np.arctan(d))
 
 
 def cell_dirs(r, alpha, gaze=None) -> tuple:
@@ -324,14 +324,18 @@ def _ring_kernels(q) -> tuple:
     own = qr[1][:, None]
     sup = ((y.abs()[None] <= own) & (x.abs()[None] <= own)).to(torch.float32)   # своя окрестность кольца
     qt = qr[0][:, None]
+    # клетка собирает своё поле средним, а не суммой отсчётов: огибающая единичной суммы — отклик есть контраст на телесный угол
+    #   клетки, сколько бы отсчётов источник ни положил в её поле (⊗ до 09-28: огибающая с вершиной 1 — отклик рос как q² внутри
+    #   октавы, пилой до ×4.4 по кольцам, и одна угловая клетка из острой и широкой камеры читалась разным усилением — шов)
     g = torch.exp(-(x * x + y * y)[None] / (2.0 * qt * qt)) * sup
+    g = g / g.sum(dim=1, keepdim=True)
     th = torch.arange(ORIENTS, device=dev, dtype=torch.float32) * float(np.pi / ORIENTS)
     ph = (float(np.pi) / qt)[..., None] * (x[None, :, None] * torch.cos(th) + y[None, :, None] * torch.sin(th))
     n = sup.sum(dim=1)[:, None, None]
     re, im = g[..., None] * torch.cos(ph), g[..., None] * torch.sin(ph)
     re = (re - re.sum(dim=1, keepdim=True) / n) * sup[..., None]
     im = (im - im.sum(dim=1, keepdim=True) / n) * sup[..., None]
-    ker = torch.cat([re, im, (g / g.sum(dim=1, keepdim=True))[..., None]], dim=2)
+    ker = torch.cat([re, im, g[..., None]], dim=2)
     return ker, rm, np.pi / q
 
 
@@ -793,7 +797,7 @@ class Eye:
         seen = take(r * sp).reshape(r, sp) > 0.5
         sigma = take(r).copy()
         ecc, edge = self._ang
-        sight = Sight(z, hue, beat, seen, ecc, sigma, g, v, focal_px(fr.fov, fr.shape[1]), edge, alpha=self._alpha)
+        sight = Sight(z, hue, beat, seen, ecc, sigma, g, v, _SIGMA_MIN / focal_px(fr.fov, fr.shape[1]), edge, alpha=self._alpha)
         if disp is not None:
             sight._disp = disp
         sight.dev = (out["z"], out["seen"], out["disp"])
@@ -858,9 +862,14 @@ class Eye:
             # биение — только где оба глаза видели один источник: периферия одноглаза (широкая камера одна)
             pair = seen & w["right"][3] if take is None else seen & w["right"][3] & ~take
             ri = w["rgrid"][4][:, None].expand_as(seen).float()
+        f = focal_px(fr.fov, fr.shape[1])
         z, beat, disp = _percept(zl, zw, zr, take, ind.float(), ri, pair, torch.clamp(grid[2], min=_SIGMA_MIN),
-                                 focal_px(fr.fov, fr.shape[1]) * torch.tan(inp[2]))
-        row = [z] + [t for t in (beat, hue, disp) if t is not None] + [seen, grid[2]]
+                                 f * torch.tan(inp[2]))
+        if disp is not None:
+            # ПАРА — В УГЛЕ: наружу диспаритет едет тангенсом угла (пиксели / фокус); тоньше полупикселя источника пара от нуля
+            #   не отличает — такая клетка молчит здесь, у сбора, и дальше порога в пикселях нет
+            disp = torch.where(disp.abs() >= 0.5, disp / f, torch.full_like(disp, float("nan")))
+        row = [z] + [t for t in (beat, hue, disp) if t is not None] + [seen, grid[2] / f]
         out = {"row": torch.cat([(torch.view_as_real(t) if t.is_complex() else t).reshape(-1).to(torch.float64) for t in row]),
                "z": z, "seen": seen, "disp": disp}
         if fine is not None:
