@@ -20,6 +20,8 @@ Crooks 1938: популяция направлений, которые закр�
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 
 from core.suppression_posterior import HALF_SATURATED
@@ -243,6 +245,7 @@ class Vision:
         self._stood = None               # что стояло на прошлом шаге (клетки взгляда): вещь держится во времени
         self._held = None                # просвет, который поле дуг выбрало прошлым шагом: выбор держится, пока открыт
         self._carried = None             # стоявшее прежде: вперёд · вбок · ниже глаза, высот глаза — едет с моим ходом
+        self._lines_held = None          # линии на земле, что глаз видел: вперёд · вбок · след клетки, высот глаза — едут с ходом
         self._reach = None               # докуда глаз видит линии вдоль хода — прожитое глаза (`Lived`, окно глаза)
         self._witness = None             # свидетели пути: точность хода и глаз по кольцам ⊕ узор земли глаз (`_way`)
         self.event = False               # событие мира на последнем шаге — неожиданность из ряда вон над своей историей
@@ -423,19 +426,21 @@ class Vision:
                 if flows:
                     wit["eyes"].live(xd, fused & ground, self.when)
                 ed, sd = xd / D, wit["eyes"].of() / D
-        lx, lg = self._lines(sight, (fx, fy))
+        now = self._lines(sight, (fx, fy))
         # ГОРИЗОНТ — докуда глаз видит линии вдоль хода: верхний дециль их дальности (самая дальняя лежит у точки схода — сотни и
         #   тысячи высот глаза, и при ней всякая дуга, пересекающая линию, открыта одинаково: дорога не тянет, мерено 09-29),
         #   прожитый за окно глаза: вещь, заслонившая дорогу на миг, горизонта не сжимает (у фургона вплотную дальние линии
         #   прячутся за ним, и горизонт этого шага ложился на сам фургон — поле замолкало)
         if self._reach is None:
             self._reach = Lived(EVENT_WINDOW_S)
-        if lg.size:
-            self._reach.add(float(np.percentile(1.0 / np.tan(lg), 90)), self.when)
+        if now.b.size:
+            self._reach.add(float(np.percentile(1.0 / np.tan(now.b), 90)), self.when)
         asked = self.world["ask"] if self.world is not None and self.world["ask"] is not None else 0.0
         turn = float(took[0]) if took is not None else 0.0
-        carried, cells = self._carry(float(body.flow) * step_s if body is not None else (G if flows else 0.0), turn, x,
-                                     gam, fld._width, ed, sd, eq, sq)
+        step = float(body.flow) * step_s if body is not None else (G if flows else 0.0)
+        pts = self._carry_lines(step, turn, now, (fx, fy))
+        lx, lg = np.arctan2(pts[:, 1], pts[:, 0]), np.arctan2(1.0, pts[:, 0])
+        carried, cells = self._carry(step, turn, x, gam, fld._width, ed, sd, eq, sq)
         out = way_of(G, x, gam, q, nearer(ed, sd, eq, sq, gam.shape), lx, lg, turn, step_s,
                      cb.limit("insist") if cb is not None else None, fld._area[:, None] * moves, self._stood, self._held,
                      asked, carried, self._reach.center())
@@ -483,12 +488,49 @@ class Vision:
             return None, None
         return c, (r, k, seen)                                       # вне взгляда оно держится памятью хода
 
-    @staticmethod
-    def _lines(sight, foe) -> tuple:
-        """ЛИНИИ ДОРОГИ — форма вдоль своего хода: мелкие клетки взгляда под горизонтом, чья энергия лежит вдоль луча от фокуса
-        расширения через клетку (у прямого хода линии, параллельные ему, — разметка, кромка, край — идут по этим лучам, Lee &
-        Lishman 1977; угол их сведения держит водителя на дороге — Beall & Loomis 1996); линия — клетка, где эта энергия не
-        ниже половины сильнейшей в кадре (99-й перцентиль). → (вправо от оси тела, ниже неё — рад) линий."""
+    def _carry_lines(self, step, turn, now, foe) -> np.ndarray:
+        """ЛИНИИ ЕДУТ С МОИМ ХОДОМ (Игорь 09-29: «в следующий миг это кусок того же самого + сдвиг + новое»): прежние точки
+        линий лежат на земле и сдвигаются на шаг тела `step` и поворот каналов `turn` — на земле скачок глаза масштаба не
+        меняет, и то же остаётся тем же (на сетчатке тот же кусок после скачка ложится на клетки другого размера и звучит
+        иначе: плотный слой мелких клеток переставлял линии на шаге саккады, как и мгновенный взгляд, — 97 клеток против 18,
+        мерено 09-29); новое — линии, что глаз видит сейчас (`now`), — встаёт на их место, а прежнюю точку снимает лишь
+        свидетель не грубее: клетка этого взгляда, чей след на земле не шире её следа, видит там не линию (склейка через саккаду
+        по надёжности — Wolf & Schütz 2015; Ganmor, Landy & Simoncelli 2015); минованное (позади глаза) уходит. → (вперёд ·
+        вбок · след клетки, высот глаза) — держимые и свежие."""
+        from adapters.eye import TWO_PI, parvo_eye
+        fr = 1.0 / np.tan(now.b)
+        fresh = np.stack([fr, fr * np.tan(now.x), now.foot], axis=1)
+        c = self._lines_held
+        if c is not None and len(c):
+            f, s = c[:, 0] - step, c[:, 1]
+            ct, st = np.cos(turn), np.sin(turn)
+            c = np.stack([f * ct + s * st, -f * st + s * ct, c[:, 2]], axis=1)
+            c = c[c[:, 0] > 0.0]
+            # где каждая держимая точка лежит на мелкой сетке этого взгляда
+            gx, gy = np.arctan2(c[:, 1], c[:, 0]) + float(foe[0]), float(foe[1]) - np.arctan2(1.0, c[:, 0])
+            edge = np.asarray(parvo_eye()._ang[1], dtype=float)
+            r = np.searchsorted(edge, np.hypot(gx, gy), side="right") - 1
+            step_a = TWO_PI / float(now.line.shape[1])
+            k = (np.floor((np.arctan2(gy, gx) % TWO_PI + 0.5 * step_a) / step_a).astype(int)) % now.line.shape[1]
+            inside = (r >= 0) & (r < now.line.shape[0])
+            ri, ki = np.where(inside, r, 0), np.where(inside, k, 0)
+            witness = inside & now.seen[ri, ki] & (now.line[ri, ki] | (now.foot_all[ri, ki] <= c[:, 2]))
+            c, cell = c[~witness], np.where(inside, ri * now.line.shape[1] + ki, -1)[~witness]
+            # держимое одной клетки — одно: самое резкое
+            o = np.lexsort((c[:, 2], cell))
+            c, cell = c[o], cell[o]
+            first = (cell < 0) | np.r_[True, cell[1:] != cell[:-1]]
+            fresh = np.r_[fresh, c[first]]
+        self._lines_held = fresh
+        return fresh
+
+    def _lines(self, sight, foe) -> SimpleNamespace:
+        """ЛИНИИ ДОРОГИ, КОТОРЫЕ ГЛАЗ ВИДИТ СЕЙЧАС — форма вдоль своего хода: мелкие клетки взгляда под горизонтом, чья энергия
+        лежит вдоль луча от фокуса расширения через клетку (у прямого хода линии, параллельные ему, — разметка, кромка, край —
+        идут по этим лучам, Lee & Lishman 1977; угол их сведения держит водителя на дороге — Beall & Loomis 1996); линия —
+        клетка, где эта энергия не ниже половины сильнейшей в кадре (99-й перцентиль); след клетки на земле — её ширина на
+        дальности её луча, высот глаза. → (вправо · ниже фокуса линий `x` · `b`, рад; их след `foot`; мелкая сетка этого
+        взгляда — видит ли клетка землю `seen`, линия ли она `line`, её след `foot_all`)."""
         from adapters.eye import _torch, default_eye
         torch, dev = _torch()
         form = sight.fine
@@ -505,12 +547,11 @@ class Vision:
         c2 = 2.0 * ((-st) * ux[..., None] + ct * uy[..., None]) ** 2 - 1.0
         z = form.z
         e = torch.clamp(((z.real * z.real + z.imag * z.imag).double() * c2).sum(dim=2), min=0.0)
-        keep = form.seen & (b > 0.0)
-        x, b, e = x[keep].cpu().numpy(), b[keep].cpu().numpy(), e[keep].cpu().numpy()
-        if e.size == 0:
-            return x, b
-        line = e >= HALF_SATURATED * float(np.percentile(e, 99))
-        return x[line], b[line]
+        keep = (form.seen & (b > 0.0)).cpu().numpy()
+        x, b, e = x.cpu().numpy(), b.cpu().numpy(), e.cpu().numpy()
+        foot = np.diff(g.edge.cpu().numpy())[:n, None] / np.sin(np.clip(b, 1e-6, None))
+        line = keep & (e >= HALF_SATURATED * float(np.percentile(e[keep], 99))) if keep.any() else keep
+        return SimpleNamespace(x=x[line], b=b[line], foot=foot[line], seen=keep, line=line, foot_all=foot)
 
     # ── фиксация ─────────────────────────────────────────────────────────────────────────────────
     def _appraise_frame(self, view) -> None:

@@ -6,13 +6,13 @@
 мелкие (парво) — путь ФОРМЫ. Раз на кадр ход мира (поворот ⊕ ход клетки от фокуса) читается крупными клетками из биения во
 времени остатком против предсказания; перенесённое им поле мод есть предсказание; толкает остаток, а не вход (где
 предсказание право, клетка не шевелится); наверх идёт необъяснённое. Мелкие клетки ходом не держатся — фаза мелкой клетки
-заворачивается на ходе мира за кадр, чей бы ход её ни предсказывал: их читает тело за миг (линии дороги — `process.vision`);
-но ЦВЕТ и ФАКТУРУ их следа поле держит (Игорь 09-29: «поле, основное для внутреннего глаза, слепое» — было): у каждой
-клетки поля — средний оппонентный цвет её мелких клеток, что читают цвет, и средняя их энергия по ориентациям (сводка
-фактуры следа, как у периферии человека — Freeman & Simoncelli 2011); фаз в них нет, и ход мира везёт их той же картой
-сбора, что моды, а впитываются они тем же законом. Где глаз цвета не читает (за острой камерой), клетка держит то, что
-видели ближе к центру: периферия достраивается переносом (у человека цветна лишь фовеа, остальное достраивает мозг —
-Otten и др. 2017; переназначение на саккаде — Duhamel, Colby & Goldberg 1992).
+заворачивается на ходе мира за кадр, чей бы ход её ни предсказывал. Но в ЭНЕРГИИ мелкой клетки по ориентациям и в её
+ЦВЕТЕ фаз нет, и поле держит их ПЛОТНЫМ СЛОЕМ на сетке самих мелких клеток (Игорь 09-29: «поле, основное для внутреннего
+глаза, слепое»; «вживую поле меняется непрерывно, а у нас скачками — должно стать более плотное поле, и читать с него»): тот
+же ход мира везёт слой — поворот, ход вперёд от фокуса (набегание родительской крупной клетки), крен — и переназначает на
+скачке глаза, а впитывает он прочитанное законом мод. Где глаз цвета не читает (за острой камерой), слой держит то, что
+видели ближе к центру: периферия достраивается переносом (у человека цветна лишь фовеа — Otten и др. 2017; переназначение —
+Duhamel, Colby & Goldberg 1992); линии дороги читаются из слоя (`process.vision`), и раскладка с глазом не прыгает.
 НАБЕГАНИЕ — чтение самого поля (Игорь 09-28: «человек не считает дальность, он смотрит скорость набегания»): у каждой клетки —
 какую долю пути до её содержимого тело прошло за шаг (Lee 1976: обратное время до касания), популяцией этой доли: близкое
 набегает быстро, далёкое медленно, едущее вместе с телом (свой капот, машина впереди на том же ходу) — не набегает вовсе.
@@ -52,8 +52,8 @@ class InnerEye:
         sp = self.eye.spokes
         self.V = None                                             # что поле держит = предсказание — на устройстве, с первого взгляда
         self.loom = None                                          # набегание клетки — доля пути до содержимого за шаг (0 — не набегает)
-        self.tex = None                                           # фактура клетки — энергия её мелких клеток по ориентациям
-        self.hue = None                                           # цвет клетки — оппонентный цвет её мелких клеток
+        self.tex = None                                           # плотный слой: энергия мелкой клетки по ориентациям
+        self.hue = None                                           # плотный слой: оппонентный цвет мелкой клетки
         self.n = 0                                                # прожито кадров
         self._ecc = np.asarray(self.eye.ecc_of(), dtype=float)
         self._alpha = np.asarray(self.eye._alpha, dtype=float)
@@ -108,20 +108,21 @@ class InnerEye:
             return torch.as_tensor(np.ascontiguousarray(a), dtype=dt, device=dev)
         f32, f64 = torch.float32, torch.float64
         k = self._k()
-        # СЛЕД КЛЕТКИ В МЕЛКИХ: сетки подобны (у каждой клетки поля ~49 мелких), и мелкая клетка принадлежит той, в чьё кольцо
-        #   и на чью спицу (± полшага) она легла; пустое место — индекс за концом сетки (ноль)
+        # МЕЛКАЯ СЕТКА плотного слоя: её углы и ширины колец; у каждой мелкой клетки — родитель, крупная клетка, в чьё кольцо
+        #   и на чью спицу (± полшага) она легла: набегание мелкой клетки — набегание родителя (сетки подобны, у крупной ~49 мелких)
         fe = np.asarray(parvo_eye().ecc_of(), dtype=float)
         fa = np.asarray(parvo_eye()._alpha, dtype=float)
+        fw = np.diff(np.asarray(parvo_eye()._ang[1], dtype=float))
         edge = np.asarray(self.eye._ang[1], dtype=float)
         sp = self._alpha.size
         step = TWO_PI / float(sp)
-        own = (np.clip(np.searchsorted(edge, fe, side="right") - 1, 0, self._ecc.size - 1)[:, None] * sp
-               + (np.floor((fa + 0.5 * step) / step).astype(int) % sp)[None, :])
-        own = np.where((fe <= edge[-1])[:, None], own, -1).ravel()
-        members = [np.flatnonzero(own == j) for j in range(self._ecc.size * sp)]
-        pool = np.full((len(members), max(len(m) for m in members)), own.size, dtype=np.int64)
-        for j, m in enumerate(members):
-            pool[j, :len(m)] = m
+        parent = (np.clip(np.searchsorted(edge, fe, side="right") - 1, 0, self._ecc.size - 1)[:, None] * sp
+                  + (np.floor((fa + 0.5 * step) / step).astype(int) % sp)[None, :])
+        fine = SimpleNamespace(ecc32=t(fe, f32), cos_al32=t(np.cos(fa), f32), sin_al32=t(np.sin(fa), f32),
+                               cos_al64=t(np.cos(fa)[None, :], f64), sin_al64=t(np.sin(fa)[None, :], f64),
+                               px64=t(fe[:, None] * np.cos(fa)[None, :], f64), py64=t(fe[:, None] * np.sin(fa)[None, :], f64),
+                               width32=t(fw, f32), width64=t(fw, f64), parent=t(parent, torch.long),
+                               shape=(fe.size, fa.size))
         q = np.linspace(0.0, 1.0, _LAND_N + 1) ** 2               # популяция ходов на охват: густо у нуля, реже к охвату
         self._c = SimpleNamespace(
             ecc32=t(self._ecc, f32),
@@ -133,9 +134,7 @@ class InnerEye:
             cos_th32=t(np.cos(self._theta), f32), sin_th32=t(np.sin(self._theta), f32),
             cos_th64=t(np.cos(self._theta), f64), sin_th64=t(np.sin(self._theta), f64),
             k32=t(k, f32), k64=t(k, f64), area64=t(self._area, f64),
-            pop=t(np.concatenate((-q[:0:-1], q)), f64), win={}, acuity=None,
-            pool=t(pool, torch.long), pool_n=t([max(1, len(m)) for m in members], f32),
-            fine=(fe.size, fa.size))
+            pop=t(np.concatenate((-q[:0:-1], q)), f64), win={}, acuity=None, fine=fine)
         return self._c
 
     def _geo_t(self, foe, pivot, roll) -> SimpleNamespace:
@@ -145,8 +144,12 @@ class InnerEye:
         в системе взгляда). У взгляда по оси головы без шеи обе точки — центр сетчатки, и это прежние спицы. Плоскость углов —
         тот же закон, каким поле везёт поворот. → (положения клеток после крена px · py, направление хода от фокуса там ux · uy
         и угол от фокуса psi; фокус fx · fy)."""
+        return self._geo_cells(self._dev(), foe, pivot, roll)
+
+    @staticmethod
+    def _geo_cells(c, foe, pivot, roll) -> SimpleNamespace:
+        """Геометрия шага (`_geo_t`) для клеток сетки `c` — крупной или мелкой (плотный слой)."""
         torch, _dev = _torch()
-        c = self._dev()
         cr, sr = torch.cos(roll), torch.sin(roll)
         qx, qy = c.px64 - pivot[0], c.py64 - pivot[1]
         px, py = pivot[0] + qx * cr + qy * sr, pivot[1] - qx * sr + qy * cr      # содержимое повёрнуто на −крен вокруг оси головы
@@ -188,25 +191,6 @@ class InnerEye:
         return torch.where(some, num / torch.where(some, tot.reshape(tot.shape + tail), torch.ones_like(num.real)),
                            torch.zeros_like(num))
 
-    def _pool(self, fz, fhue, fseen) -> tuple:
-        """ЧТО ВИДЯТ МЕЛКИЕ КЛЕТКИ СЛЕДА клетки поля → (фактура — средняя энергия по ориентациям видящих (кольца, спицы,
-        ориентации), доля следа, что видела; цвет — средний оппонентный цвет тех, что читают цвет (кольца, спицы), доля
-        следа, что его читала)."""
-        torch, _dev = _torch()
-        c = self._dev()
-        shape = (self._ecc.size, self._alpha.size)
-        seen = fseen.reshape(-1).to(torch.float32)
-        hue = fhue.reshape(-1)
-        col = seen * (hue.abs() > 0.0).to(torch.float32)
-        e = (fz.real * fz.real + fz.imag * fz.imag).reshape(seen.numel(), -1) * seen[:, None]
-
-        def by_cell(v):
-            return torch.cat((v, torch.zeros_like(v[:1])))[c.pool].sum(dim=1)
-        ns, nc = by_cell(seen), by_cell(col)
-        tex = (by_cell(e) / torch.clamp(ns, min=1.0)[:, None]).reshape(shape + (-1,))
-        hc = (by_cell(hue * col) / torch.clamp(nc, min=1.0)).reshape(shape)
-        return tex, (ns / c.pool_n).reshape(shape), hc, (nc / c.pool_n).reshape(shape)
-
     @staticmethod
     def _absorb(P, R, share):
         """Впитать прочитанное `R` в перенесённое `P` законом мод (`_residual`): толкает остаток — доля необъяснённого
@@ -221,20 +205,30 @@ class InnerEye:
         g = (share * mu).to(rn.dtype)
         return P + (g[..., None] if vec else g) * E
 
-    def _surface(self, fine, map_=None) -> None:
-        """ЦВЕТ И ФАКТУРА ПОЛЯ ЗА ШАГ: перенесённые ходом мира (карта сбора шага `map_` — кольца, спицы, вес без несущей; нет —
-        на месте), они впитывают то, что видят мелкие клетки следа (`fine` — моды, цвет, видит ли мелкая клетка)."""
-        tex, ts, hue, hs = self._pool(*fine)
-        pt = self.tex if map_ is None else self._plain(self.tex, *map_)
-        ph = self.hue if map_ is None else self._plain(self.hue, *map_)
-        self.tex.copy_(self._absorb(pt, tex, ts))
-        self.hue.copy_(self._absorb(ph, hue, hs))
+    def _surface(self, fine, d, args, q) -> None:
+        """ПЛОТНЫЙ СЛОЙ ЗА ШАГ: энергия по ориентациям и цвет мелких клеток, перенесённые ходом мира — сдвигом `d` (поворот
+        мира шага или скачок глаза; None — первый шаг, переносить нечего), ходом вперёд от фокуса расширения (набегание
+        родительской крупной клетки, `q`) и креном (`args` шага: крен · фокус · ось головы), — впитывают то, что видят мелкие
+        клетки этого взгляда (`fine` — моды, цвет, видит ли мелкая клетка)."""
+        torch, _dev = _torch()
+        fz, fhue, fseen = fine
+        pt, ph = self.tex, self.hue
+        if d is not None:
+            c = self._dev().fine
+            geo = self._geo_cells(c, args[3:5], args[5:7], args[2])
+            delta = self._flow_of(q.reshape(-1)[c.parent], geo)
+            rings, spokes, w, _dx, _dy = self._nb(geo.px - d[0] - delta * geo.ux, geo.py - d[1] - delta * geo.uy,
+                                                  c.width64[:, None], c)
+            pt, ph = self._plain(self.tex, rings, spokes, w), self._plain(self.hue, rings, spokes, w)
+        seen = fseen.to(torch.float32)
+        self.tex.copy_(self._absorb(pt, fz.real * fz.real + fz.imag * fz.imag, seen))
+        self.hue.copy_(self._absorb(ph, fhue, seen * (fhue.abs() > 0.0).to(torch.float32)))
 
     def _fine_t(self, sight) -> tuple:
         """Мелкие клетки того же взгляда (`Sight.fine`) там, где их читали, на всю их сетку: колец, которых взгляд не читал,
         и цвета у серого источника нет — нули."""
         torch, dev = _torch()
-        fr, fs = self._dev().fine
+        fr, fs = self._dev().fine.shape
         fz = torch.zeros((fr, fs, self._theta.size), dtype=torch.complex64, device=dev)
         fh = torch.zeros((fr, fs), dtype=torch.complex64, device=dev)
         fn = torch.zeros((fr, fs), dtype=torch.bool, device=dev)
@@ -273,6 +267,18 @@ class InnerEye:
         мира (`_shift_map`) и кандидатов набегания (`_looming`); сбор считает во float32."""
         torch, _dev = _torch()
         c = self._dev()
+        rings, spokes, w, dx, dy = self._nb(sx, sy, width, c)
+        # поправка фазы несущей источника (закон измерен): `k·(−ε_x·cosθ + ε_y·sinθ)`, k = π/σ источника; знак по x
+        # обратен наивному (сбор «откуда берёт» переворачивает разности), по y прямой (ядро считает y вниз, поле — вверх)
+        phase = c.k32[rings][..., None] * (dy[..., None] * c.sin_th32 - dx[..., None] * c.cos_th32)
+        return rings, spokes, torch.complex(torch.cos(phase), torch.sin(phase)) * w[..., None], w
+
+    @staticmethod
+    def _nb(sx, sy, width, c):
+        """Четыре соседние клетки сетки `c` (крупной или мелкой) вокруг точки (`sx`, `sy`), рад, для клетки-цели ширины
+        `width` → (кольца, спицы, вес — билинейная доля × согласие масштабов × внутри поля, промах точки мимо центров
+        соседей dx · dy)."""
+        torch, _dev = _torch()
         ex = c.ecc32
         sx, sy = sx.to(torch.float32), sy.to(torch.float32)
         ecc_s = torch.hypot(sx, sy)
@@ -296,14 +302,11 @@ class InnerEye:
         e_nb = ex[rings]
         dx = sx[..., None] - e_nb * c.cos_al32[spokes]                # промах точки мимо центра каждого соседа
         dy = sy[..., None] - e_nb * c.sin_al32[spokes]
-        # поправка фазы несущей источника (закон измерен): `k·(−ε_x·cosθ + ε_y·sinθ)`, k = π/σ источника; знак по x
-        # обратен наивному (сбор «откуда берёт» переворачивает разности), по y прямой (ядро считает y вниз, поле — вверх)
-        phase = c.k32[rings][..., None] * (dy[..., None] * c.sin_th32 - dx[..., None] * c.cos_th32)
         # вес по согласию масштабов — отношение ширин колец источника и цели: грубое в тонкое целиком раздувает остаток
         w_nb = c.width32[rings]
         wid = width.to(torch.float32)[..., None]
         w = torch.minimum(w_nb, wid) / torch.maximum(w_nb, wid) * bw * inside
-        return rings, spokes, torch.complex(torch.cos(phase), torch.sin(phase)) * w[..., None], w
+        return rings, spokes, w, dx, dy
 
     def _transport(self, F, d, geo, delta=None, rows=None):
         """`F`, собранное после сдвига содержимого на `d` ⊕ хода `delta` ⊕ крена (`geo`), — утверждение о том, что увидит
@@ -470,12 +473,11 @@ class InnerEye:
         q = self._looming(io.z, rot, geo)
         q = torch.where(io.seen & torch.isfinite(q), q, self.loom)
         delta = self._flow_of(q, geo)
-        ring, spoke, rw, w = self._shift_map(rot, geo, delta)
-        P = (self.V[ring, spoke] * rw).sum(dim=-2)
+        P = self._transport(self.V, rot, geo, delta=delta)
         mu, ee, A, explained, surprise = self._residual(io.z, io.seen, P)
         self.V.copy_(A)
         self.loom.copy_(q)
-        self._surface((io.fz, io.fhue, io.fseen), (ring, spoke, w))
+        self._surface((io.fz, io.fhue, io.fseen), rot, io.args, q)
         return P, self._readings(rot, explained, surprise, delta, q, mu, ee)
 
     def _recorded(self, sight, z, seen, fine) -> SimpleNamespace:
@@ -554,21 +556,20 @@ class InnerEye:
             if self.V is None or tuple(self.V.shape) != tuple(z.shape):
                 self.V, self._rec = torch.zeros_like(z), {}
                 self.loom = torch.zeros(tuple(z.shape[:2]), dtype=torch.float64, device=dev)
-                self.tex = torch.zeros(tuple(z.shape), dtype=torch.float32, device=dev)
-                self.hue = torch.zeros(tuple(z.shape[:2]), dtype=torch.complex64, device=dev)
+                self.tex = torch.zeros(self._dev().fine.shape + (int(z.shape[2]),), dtype=torch.float32, device=dev)
+                self.hue = torch.zeros(self._dev().fine.shape, dtype=torch.complex64, device=dev)
             t = torch.as_tensor(np.array([prior[0], prior[1], float(roll), foe[0], foe[1], -g[0], -g[1]]),
                                 dtype=torch.float64, device=dev)
             geo = self._geo_t(t[3:5], t[5:7], t[2])
             if self.n == 0:
-                P, map_ = torch.zeros_like(z), None
+                P = torch.zeros_like(z)
             else:
                 self.loom.copy_(self._carry(self.loom, t[:2], geo))   # набегание едет со своим содержимым на скачок глаза
-                ring, spoke, rw, w = self._shift_map(t[:2], geo, self._flow_of(self.loom, geo))
-                P, map_ = (self.V[ring, spoke] * rw).sum(dim=-2), (ring, spoke, w)
+                P = self._transport(self.V, t[:2], geo, delta=self._flow_of(self.loom, geo))
             own_t = self._flow_of(self.loom, geo)
             _mu, ee, A, _ex, _sp = self._residual(z, seen, P)
             self.V.copy_(A)
-            self._surface(fine, map_)                             # цвет и фактура едут на скачок глаза тем же переносом
+            self._surface(fine, t[:2] if self.n else None, t, self.loom)   # плотный слой переназначается на скачок глаза
             self._P0 = P
             self.n += 1
             self._rot, self._roll = (prior[0] + ex, prior[1] + ey), float(roll)
