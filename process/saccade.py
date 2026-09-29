@@ -134,12 +134,17 @@ def bias_field(prio: np.ndarray, pulls, sight) -> np.ndarray:
     return prio * (1.0 + pull)
 
 
-def gaze_process(drive: np.ndarray, rest, state: dict, region, dirs, *, dt: float, moment: float) -> "tuple | None":
+def gaze_process(drive: np.ndarray, rest, state: dict, region, dirs, *, dt: float, moment: float,
+                 taken: float) -> "tuple | None":
     """ВЗГЛЯД — ПРОЦЕСС, а не выбор (Игорь 09-25: «это процесс, его грани; никаких аргмаксов»). Одно поле накопления над
     клетками прямого взгляда, три грани: (1) ВЕДЁТ МЫСЛЬ — держимая мыслью вещь и путь тела входят в побуждение сверху
     (`bias_field`, `Stream._select_gaze`); (2) САККАДЫ САМИ — каждое место копит за миг `moment`, насколько его побуждение
     выше того, что держит фиксация (накопление до порога — нейроны накопления верхних бугорков: Carpenter & Williams 1995,
-    LATER; Trappenberg и др. 2001), и место, накопившее обычное побуждение поля (среднее по видимым клеткам), зажигает
+    LATER; Trappenberg и др. 2001), и копит в меру того, сколько вида фиксации поле уже взяло (`taken`: после саккады
+    1 − Π(1 − μ держимого) по шагам — вид впитывается законом поля; Игорь 09-29: «время на одном месте завязано на физику,
+    за сколько поле обновляется»; мерено 09-29 на кольце: необъяснённое фовеи оседает ~0.3 с, взгляд уходил через 0.1 с):
+    глаз не хочет в другое место, пока не взял этот вид; и место, накопившее обычное побуждение поля (среднее по видимым
+    клеткам), зажигает
     саккаду — взгляд уходит в популяционный вектор накопленного сверх порога (Lee, Rohrer & Sparks 1988: саккада — среднее
     популяции, не победитель). Клетка карты — её нейрон: популяция считается клетками, и центр, как у сетчатки и бугорков,
     увеличен;
@@ -150,6 +155,7 @@ def gaze_process(drive: np.ndarray, rest, state: dict, region, dirs, *, dt: floa
     ушедший к вещи, устаёт и возвращается к пути.
     `drive` — побуждение (RINGS, SPOKES); `rest` — тяга покоя (та же форма; нули — покоя нет); `region` — клетки держимого или
     None (фиксации нет); `dirs` — (x, y) клеток, рад.
+    `taken` — доля вида фиксации, которую поле уже впитало (0…1).
     `state` мутируется: `build` — накопленное, `held_s` — сколько секунд мира держится фиксация.
     → направление саккады (x, y), рад, или None — взгляд держит.
     """
@@ -174,7 +180,7 @@ def gaze_process(drive: np.ndarray, rest, state: dict, region, dirs, *, dt: floa
             if ha > 0.0 else 0.0)                                                   # что держит фиксация
     excess = np.where(held, 0.0, np.clip(d + r - hold, 0.0, None))
     build = state["build"] if state["build"] is not None and state["build"].shape == d.shape else np.zeros_like(d)
-    build = build + (excess - build) * min(1.0, float(dt) / float(moment))
+    build = build + (excess - build) * min(1.0, float(dt) / float(moment)) * float(taken)
     over = np.clip(build - ordinary, 0.0, None) * a
     if not over.sum() > 0.0:
         state["build"], state["held_s"] = build, float(state["held_s"]) + float(dt)

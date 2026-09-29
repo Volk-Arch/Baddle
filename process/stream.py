@@ -75,7 +75,7 @@ class Stream:
         c = (float(np.clip(g[0], -orb, orb)), float(np.clip(g[1], -orb, orb)))
         if c != (float(g[0]), float(g[1])) and st["dir"] is not None:   # точка ушла за орбиту — держать её нечем
             st["dir"] = st["well"] = st["build"] = None
-            st["held_s"], st["extent"] = 0.0, 0.0
+            st["held_s"], st["extent"], st["taken"] = 0.0, 0.0, 0.0
         prev = self._eye
         eye = (0.0, 0.0) if prev is None else (c[0] - prev[0], c[1] - prev[1])
         # прыжок — акт взгляда дальше фовеи, который глаз сделал (или первый взгляд): поле берёт его заново
@@ -116,7 +116,7 @@ class Stream:
             d0 = st["dir"] = (float(d0[0] + s[0] + turn[0]), float(d0[1] + s[1] + turn[1]))
         else:
             d0 = st["dir"] = st["well"] = st["build"] = None
-            st["held_s"], st["extent"] = 0.0, 0.0
+            st["held_s"], st["extent"], st["taken"] = 0.0, 0.0, 0.0
         mem = self.rt.gaze.want_cells(m["head"], self.rt.gaze.expected_layout(ex))
         prio = saccade_field(sight, field=fld, marks=vision.marks, spare=d0, mem=mem)
         pulls = self.rt.gaze._gaze_bias(ex=ex)
@@ -145,8 +145,13 @@ class Stream:
             #   пила водителя (Lappi & Lehtonen 2013; Authié & Mestre 2011)
             reach = max(float(eye.thf), float(st["extent"]))
             region = np.hypot(cx - float(d0[0]), cy - float(d0[1])) <= reach
+            # СКОЛЬКО ВИДА ПОЛЕ УЖЕ ВЗЯЛО: за шаг поле впитывает долю μ своей ошибки (`A = P + μE`) — на держимом взятое растёт
+            #   как 1 − Π(1 − μ); шаг саккады вида не судил (μ = 0) и не берёт
+            held = region & np.asarray(sight.seen, dtype=bool)
+            if fld._mu0 is not None and bool(held.any()):
+                st["taken"] = 1.0 - (1.0 - float(st["taken"])) * (1.0 - float(np.asarray(fld._mu0)[held].mean()))
         # ВЗГЛЯД — ПРОЦЕСС (`gaze_process`): держит, пока накопление не зажжёт саккаду; уходит в популяционный вектор
-        target = gaze_process(prio, rest, st, region, (cx, cy), dt=dt, moment=self.rt.MOMENT_S)
+        target = gaze_process(prio, rest, st, region, (cx, cy), dt=dt, moment=self.rt.MOMENT_S, taken=float(st["taken"]))
         g0 = (float(sight.gaze[0]), float(sight.gaze[1]))
         if target is not None:
             # САККАДА САДИТСЯ ТУДА, КУДА ЗОВЁТ ПОПУЛЯЦИЯ (Lee, Rohrer & Sparks 1988); промах поправит следующее накопление, как
@@ -156,6 +161,7 @@ class Stream:
             base = d0 if d0 is not None else g0
             st["jump"] = float(np.hypot(float(target[0]) - base[0], float(target[1]) - base[1]))
             st["dir"] = (float(target[0]), float(target[1]))
+            st["taken"] = 0.0                                    # новый вид — поле его ещё не брало
             st["extent"] = found_extent(prio + rest, at, sight.ecc, sight.alpha, sight.edge,
                                         float(sight.edge[r + 1] - sight.edge[r]))
         self._extent = float(st["extent"])

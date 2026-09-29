@@ -95,9 +95,10 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         # взгляд потока — процесс (`saccade.gaze_process`): накопленное побуждение · сколько секунд мира держится фиксация ·
         #   направление · яма под взглядом · протяжённость найденного ·
         #   вид вещи под взглядом (им слово, сказанное вслед взгляду, называет её — `ThingFloor.name_attended`) · прыжок глаза,
-        #   намеченный на следующий миг (дальше фовеи — саккада: магно молчит, `Stream._gaze_now`)
+        #   намеченный на следующий миг (дальше фовеи — саккада: магно молчит, `Stream._gaze_now`) · сколько вида фиксации
+        #   поле уже взяло (`saccade.gaze_process`: время на месте — физика поля)
         self._gaze_hold: dict = {"build": None, "held_s": 0.0, "dir": None, "well": None, "extent": 0.0, "view": None,
-                                 "jump": 0.0}
+                                 "jump": 0.0, "taken": 0.0}
         # органы зрения и тела
         self._birth_organs()
         from process.sound_memory import SoundMemory
