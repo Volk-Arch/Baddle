@@ -8,7 +8,7 @@
 > **мёртвые ссылки** — читает имя, которого в дереве нет.
 
 
-**63** скриптов · с баром **36** · ездовых **5**, из них на даровой глубине **0** · с мёртвой ссылкой **2**
+**61** скриптов · с баром **35** · ездовых **5**, из них на даровой глубине **0** · с мёртвой ссылкой **2**
 
 
 | прибор | вопрос | бар | глубина | мёртвые ссылки |
@@ -17,7 +17,6 @@
 | `belief_causal_probe` | п.2 (Igor 2026-06-17), на СЛОВАХ (09-12): у слова есть причина (что перед | ✔ | — | — |
 | `bind_probe` | ВЫЗОВ, КОТОРЫЙ НЕ СВЯЖЕТСЯ СО СВОЕЙ СИГНАТУРОЙ, ЕСТЬ КРАШ, А НЕ МЁРТВЫЙ ПРОВОД. | ✔ | — | — |
 | `blindspot_probe` | СЛЕПОЕ ПЯТНО: достраивает ли стоячее поле то, чего глаз не видит (прибор без бара ⊕ картинка). | — | — | — |
-| `body_bench_probe` | body_bench — звенья тела и их операции на известном теле: держит ли закон звена то, что обещает (секунды, без  | ✔ | — | — |
 | `carla_body_sense_probe` | СУДЬЯ ЗНАКОВ ТЕЛЕСНЫХ КАНАЛОВ CARLA. Спрашивает МАНЁВРОМ, а не чтением. | — | — | — |
 | `carla_live_capture` | the LIVING world recorded the way the body lives it (09-12). | — | — | — |
 | `carla_route_capture` | the SAME route driven several times, so a revisit is a real revisit. | — | — | — |
@@ -36,7 +35,6 @@
 | `gift_depth_probe` | gift_depth — КТО ЕЩЁ КОРМИТ ОРГАН ДАРОВОЙ ГЛУБИНОЙ. Гейт, а не отчёт. | ✔ | — | — |
 | `hearing_listen_probe` | The listening TRACT — does the substrate hear a spoken PHRASE, and does vosk go quiet there? | ✔ | — | — |
 | `hermeticity_transcript` | record a LIVE dialogue with a fresh substrate and capture not just the | — | — | — |
-| `host_truth_probe` | ИСТИНА ХОСТА для ответов звеньев тела: чем кузов CARLA отвечает педали и рулю (роадмап II · 58). | — | — | — |
 | `identity_miss_probe` | ③: СКОЛЬКО ПРОМАХА ПРОЩАЕТ ЛИЧНОСТЬ ВЕЩИ, И ГДЕ ЖИВЁТ ЕЁ ХРУПКОСТЬ. | — | — | — |
 | `learned_hearing_probe` | Does the substrate LEARN to hear — and does the teacher fall silent? (Igor 2026-07-14, п.2) | ✔ | — | — |
 | `lived_judge_probe` | ② СУДЬЯ ВОЖДЕНИЯ ЕСТЬ ПРОЖИТОЕ, и он обязан различать три способа прожить. | ✔ | ✔ | _mmap |
