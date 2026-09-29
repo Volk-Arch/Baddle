@@ -60,8 +60,8 @@ class Stream:
         Держимая (или намеченная) точка мира за шаг уехала по голове на её собственный поворот — глаз поворачивается навстречу
         (VOR, каналы тела ⊕ шея, `Vision.feel`), и точка остаётся на фовее. Прыжок глаза дальше фовеи — акт взгляда, наметивший
         его прошлым мигом (`_gaze_next`: саккада): на нём магно молчит. Держать нечего — глаз стоит, где
-        стоял (в первый миг — прямо). Точка вышла за орбиту глаза (`EYE_ORBIT_DEG`, орбита тела, не кадра) — держать её нечем."""
-        from adapters.eye import EYE_ORBIT_DEG, default_eye
+        стоял (в первый миг — в покое глаза, `EYE_REST_DEG`). Точка вышла за орбиту глаза (`EYE_ORBIT_DEG`, орбита тела, не кадра) — держать её нечем."""
+        from adapters.eye import EYE_ORBIT_DEG, EYE_REST_DEG, default_eye
         st = self.rt._gaze_hold
         orb = float(np.radians(EYE_ORBIT_DEG))
         turn = own["turn"] if own["turn"] is not None else (0.0, 0.0)
@@ -69,7 +69,7 @@ class Stream:
             st["dir"] = (st["dir"][0] - float(turn[0]), st["dir"][1] - float(turn[1]))     # глаз навстречу голове
             g = st["dir"]
         else:
-            g = self._eye if self._eye is not None else (0.0, 0.0)
+            g = self._eye if self._eye is not None else (0.0, -float(np.radians(EYE_REST_DEG)))
         jump = float(st["jump"])
         st["jump"] = 0.0
         c = (float(np.clip(g[0], -orb, orb)), float(np.clip(g[1], -orb, orb)))
@@ -102,7 +102,7 @@ class Stream:
         ИДУЩЕЕ ТЕЛО тянет взгляд туда, куда идёт (путь — слагаемым). Взгляд держит, пока накопление не зажжёт саккаду; уход
         садится в популяционный вектор накопленного — промах поправит следующее накопление. Торможение возврата не гасит идущую
         фиксацию (`spare`). `ex` — ожидание мига (`Gaze._expectation`)."""
-        from adapters.eye import cell_dirs, default_eye
+        from adapters.eye import EYE_REST_DEG, cell_dirs, default_eye
         from process.saccade import bias_field, found_extent, gaze_process, saccade_field, spot
         st = self.rt._gaze_hold
         vision = self.rt.vision
@@ -132,20 +132,18 @@ class Stream:
             rest = float(going[2]) * float(prio.max()) * spot(sight, going)
         else:
             rest = np.zeros_like(prio)
-        # БАЗА ГЛАЗА — центр орбиты (Игорь 09-28: звено само стремится к базе, поворот — акт, который стоит усилия): пятно карты в
-        #   центре орбиты весом обычного побуждения поля, всегда — где ничего необычного не зовёт, взгляд возвращается домой, и
-        #   стоящее тело не остаётся у края орбиты; идущему путь весит больше — как самое заметное в поле
+        # БАЗА ГЛАЗА — покой глаза (Игорь 09-28: звено само стремится к базе, поворот — акт, который стоит усилия; 09-29: у
+        #   расслабленного глаза — на пару градусов ниже прямого, `EYE_REST_DEG`): пятно карты там весом обычного побуждения поля,
+        #   всегда — где ничего необычного не зовёт, взгляд возвращается домой, и стоящее тело не остаётся у края орбиты; идущему
+        #   путь весит больше — как самое заметное в поле
         ordinary = float(prio[prio > 0.0].mean()) if bool((prio > 0.0).any()) else 0.0
-        rest = rest + ordinary * spot(sight, (0.0, 0.0))
+        rest = rest + ordinary * spot(sight, (0.0, -float(np.radians(EYE_REST_DEG))))
         region = None
         if d0 is not None:
+            # держимое идущей фиксации — фовея ⊕ протяжённость того, на что она села, вокруг её точки. Фиксация на пути едет с
+            #   дорогой, как всякая держимая точка мира (оптокинетическое слежение): точка пути тянет взгляд назад саккадой —
+            #   пила водителя (Lappi & Lehtonen 2013; Authié & Mestre 2011)
             reach = max(float(eye.thf), float(st["extent"]))
-            if going is not None and float(np.hypot(float(going[0]) - d0[0], float(going[1]) - d0[1])) <= reach:
-                # ВЗГЛЯД ОТДЫХАЕТ НА ПУТИ: фиксация, держащая точку пути, не едет с дорогой (дорога течёт под взглядом) — она
-                #   оседает на точку пути за миг: идущий и думающий смотрит туда, куда идёт, и почти не двигает глазами
-                k = min(1.0, float(dt) / float(self.rt.MOMENT_S))
-                d0 = st["dir"] = (d0[0] + (float(going[0]) - d0[0]) * k, d0[1] + (float(going[1]) - d0[1]) * k)
-            # держимое идущей фиксации — фовея ⊕ протяжённость того, на что она села, вокруг её точки
             region = np.hypot(cx - float(d0[0]), cy - float(d0[1])) <= reach
         # ВЗГЛЯД — ПРОЦЕСС (`gaze_process`): держит, пока накопление не зажжёт саккаду; уходит в популяционный вектор
         target = gaze_process(prio, rest, st, region, (cx, cy), dt=dt, moment=self.rt.MOMENT_S)
