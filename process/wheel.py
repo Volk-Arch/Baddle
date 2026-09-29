@@ -2,8 +2,8 @@
 
 Звенья читают путь, который зрение читает из стоячего поля (`Vision._way`), напрямую — две популяции одной карты (Игорь 09-29:
 «субстрат с базовыми принципами и рефлексами»): К ОТКРЫТОМУ — руки ведут курс туда, где открыто (`world["ask"]`); ОТ
-НАБЕГАЮЩЕГО — ноги тормозят то, что приближается по своему ходу, и край своей земли, который ход пересечёт (`world["loom"]` ·
-`world["edge"]`), против прожитых пределов (`vectors`). Звенья — мышцы у базы: руки прямо, ноги отпущены, голова прямо; чтения
+НАБЕГАЮЩЕГО — ноги тормозят то, что приближается по своему ходу (`world["loom"]`), и поворот, которого путь просит на их ходу
+(«надо повернуть»), — против прожитых пределов (`vectors`). Звенья — мышцы у базы: руки прямо, ноги отпущены, голова прямо; чтения
 их возбуждают, мир замыкает петлю — каналы рукам, отолиты ногам. Мозжечок подстраивает силу по ошибке: прожитая прямая мышцы
 (`process/muscle`) ставит звено сразу, петля мира дотягивает; пока прямая не прожита, звено ведёт одна петля.
 
@@ -39,19 +39,13 @@ class Wheel:
         self._g_lat = self._g_lon = 0.0  # последняя прожитая нагрузка, м/с² — бросок и толчок, что чувствуют ноги
         self._dt = 0.0                   # шаг последнего тонкого тика, с — быстрее него ни одна петля тела не замыкается
         self._backing = 0.0              # сколько долга ног ещё отдать, пятясь (∫ толчка, м/с — чувство отолитов)
-        self._tail: deque = deque()      # (часы тела, набегание, край) за самый долгий лаг — то, чему учит удар
+        self._tail: deque = deque()      # (часы тела, набегание) за самый долгий лаг — то, чему учит удар
         self._hit = False                # был ли удар на прошлом тике: учит начало удара, а не прижатость
 
     def looming(self) -> "float | None":
         """Набегание стоящего на своём ходу, 1/с (`Vision._way`); 0 — ничего не набегает; None — глаз не читал."""
         iw = self.rt.vision.world
         return None if iw is None or iw["loom"] is None else float(iw["loom"])
-
-    def edging(self) -> "float | None":
-        """Набегание края своей земли, 1/с — как быстро свой ход подходит к линии, которую пересечёт (Godthelp 1984); 0 — не
-        подходит; None — глаз не читал."""
-        iw = self.rt.vision.world
-        return None if iw is None or iw["edge"] is None else float(iw["edge"])
 
     def _pace(self) -> float:
         """Ход тела, 1/с (`Body.flow`: несут отолиты, тянет глаз)."""
@@ -73,11 +67,11 @@ class Wheel:
         g_lat, g_lon = float(depth_law["g_lat"]), float(depth_law["g_lon"])
         self.rt.vestibular._feel_load(g_lat, g_lon)    # грани дискомфорта читают прожитое ДО этого тика
         self._g_lat, self._g_lon = g_lat, g_lon
-        loom, edge = self.looming(), self.edging()
+        loom = self.looming()
         if bool(crashed) and not self._hit:
             self._learn_hit(cb)
         self._hit = bool(crashed)
-        self._tail.append((cb._t, loom, edge))
+        self._tail.append((cb._t, loom))
         while self._tail and self._tail[0][0] < cb._t - float(LAGS[-1]):
             self._tail.popleft()
         if foreign:
@@ -86,8 +80,8 @@ class Wheel:
             cb.live("lon", abs(g_lon), bool(crashed))
             if loom is not None:
                 cb.live("loom", loom, bool(crashed))
-            if edge is not None:
-                cb.live("edge", edge, bool(crashed))
+            if "yaw_rate" in depth_law:
+                cb.live("turn", abs(float(depth_law["yaw_rate"])), bool(crashed))   # как тело поворачивает, когда поворачивает
             iw = self.rt.vision.world
             if iw is not None:
                 cb.live("flow", float(iw["flow"]), bool(crashed))
@@ -100,15 +94,12 @@ class Wheel:
             cb.hands.feel(float(depth_law["steer"]) * pace, float(depth_law["yaw_rate"]), cb._t, bool(crashed))
 
     def _learn_hit(self, cb) -> None:
-        """УДАР УЧИТ (`Cerebellum.hurt`): набегание и край, какими тело жило самый долгий свой лаг до удара — то, на что оно ещё
-        могло ответить, — тише всего за это время, «слишком». Удар метит то, что держалось (было больше половины хвоста):
-        мелькнувшее не учит, и где ничего не набегало (тело стояло, его толкнули), учиться нечему."""
-        tail = {}
-        for name, i in (("loom", 1), ("edge", 2)):
-            seen = [float(r[i]) for r in self._tail if r[i] is not None and r[i] > 0.0]
-            if seen and len(seen) > HALF_SATURATED * len(self._tail):
-                tail[name] = min(seen)
-        cb.hurt(tail)
+        """УДАР УЧИТ (`Cerebellum.hurt`): набегание, каким тело жило самый долгий свой лаг до удара — то, на что оно ещё могло
+        ответить, — тише всего за это время, «слишком». Удар метит то, что держалось (было больше половины хвоста): мелькнувшее не
+        учит, и где ничего не набегало (тело стояло, его толкнули), учиться нечему."""
+        seen = [float(r[1]) for r in self._tail if r[1] is not None and r[1] > 0.0]
+        if seen and len(seen) > HALF_SATURATED * len(self._tail):
+            cb.hurt({"loom": min(seen)})
 
     def _feel_feet(self, cb, law, dt: float, crashed: bool, foreign: bool) -> None:
         """Ноги прожили тик. ② Пары «газ → толчок отолитов» — на ходу ниже своего (там ответ газу линеен; на своём ходу газ
@@ -147,15 +138,17 @@ class Wheel:
     def _senses(self) -> dict:
         """ЧУВСТВА НОГ — каждое в единице своего ПРОЖИТОГО предела (`Cerebellum.limit`: 1 — у предела, с которым тело жило без
         боли); не прожитое — None и не действует. Набегание стоящего по своему ходу (так пчела держит поток, а не скорость —
-        скорость не задана, она выходит из открытости сцены); НАДО ПОВЕРНУТЬ — набегание края своей земли (газ уходит ДО изгиба;
-        Игорь 09-28: «тормози, если видишь что-то сильно приближающееся или надо повернуть»); бросок и толчок отолитов; поток
-        сцены."""
+        скорость не задана, она выходит из открытости сцены); НАДО ПОВЕРНУТЬ — какой поворот путь просит на этом ходу (спрос поля
+        дуг × ход, рад/с) против поворота, которым тело жило: газ уходит ДО изгиба и в объезде (Игорь 09-28: «тормози, если
+        видишь что-то сильно приближающееся или надо повернуть»); бросок и толчок отолитов; поток сцены."""
         cb, iw = self.rt._cerebellum, self.rt.vision.world
+        ask, pace = (iw["ask"] if iw is not None else None), self._pace()
 
         def unit(x, name):
             lim = cb.limit(name)
             return None if x is None or x != x or not lim else float(x) / lim
-        return {"loom": unit(self.looming(), "loom"), "edge": unit(self.edging(), "edge"),
+        return {"loom": unit(self.looming(), "loom"),
+                "turn": unit(abs(float(ask)) * pace if ask is not None and pace > 0.0 else None, "turn"),
                 "throw": unit(abs(self._g_lat), "lat"), "push": unit(abs(self._g_lon), "lon"),
                 "flow": unit(float(iw["flow"]) if iw is not None else None, "flow")}
 
@@ -245,10 +238,9 @@ class Wheel:
         iw = self.rt.vision.world
         trace["motor"] = {"steer": round(self._motor_steer, 3), "throttle": round(self._motor_throttle, 3),
                           "why": "blind" if self.looming() is None else "free",
-                          # путь, как его прочли звенья: набегание стоящего и края своей земли (1/с), куда открыто (рад),
-                          #   настойчивость, спрос (1/высота глаза), газ и тормоз
+                          # путь, как его прочли звенья: набегание стоящего (1/с), куда открыто (рад), настойчивость, спрос
+                          #   (1/высота глаза), газ и тормоз
                           "field": (None if iw is None else (None if iw["loom"] is None else round(float(iw["loom"]), 3),
-                                                             None if iw["edge"] is None else round(float(iw["edge"]), 3),
                                                              None if iw["way"] is None else round(float(iw["way"]), 4),
                                                              round(float(iw["insist"]), 4),
                                                              None if iw["ask"] is None else round(float(iw["ask"]), 4),
