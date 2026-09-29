@@ -7,7 +7,8 @@ The world presents what the body has: two eyes (native renders of one blueprint,
 per pair), the IMU (canals ⊕ otoliths ⊕ surface jolt) and contact — collision, kerb jolt and a crossed solid marking
 as separate bits (`drive_host.HIT_*`): paint is told to the judge and does not hurt. No depth or
 semantic camera: depth is earned by the pair, the world's labels are not a judge (`docs/eye.md` §11).
-  ctrl      → throttle ∈ [−1, 1] is the body's PEDAL: plus is gas, minus is brake — the feet belong to the body
+  ctrl      → throttle ∈ [−1, 1] is the body's PEDAL: plus is gas, minus is brake — the feet belong to the body; the gear is
+              the world's: a brake held at rest longer than `REVERSE_HOLD_S` goes back, and the same brake pushes
   sync mode → world.tick() paces the ring; the judge's world (`waits`) ticks only after the eye took the last frame
 """
 from __future__ import annotations
@@ -45,58 +46,31 @@ CAM_X_M = 1.3
 NECK_RATE_RAD_S = 1.5
 NECK_MAX_RAD = 1.2
 NECK_TAU_S = 0.15
-#: ГОЛОВА — ТЕЛО НА ШЕЕ (09-23; Игорь 09-22: «в углу центробежная сила выносит голову наружу, шея её держит и на выходе
-#:   отпускает»). Бросок кузова уводит голову на упругой шее: боковой — НАКЛОНОМ к наружному плечу (у пассажира она уходит туда
-#:   сама, с запаздыванием, а водитель держит её и наклоняет в поворот — Wada et al. 2012, Human Factors 54: 226; у водителя
-#:   наклон следует видимой кривизне дороги, не силе — Zikovitz & Harris 1999, Ergonomics 42: 740), продольный — КИВКОМ
-#:   (торможение — подбородок вниз, разгон — назад). Наклон и кивок — вторая и третья оси той же шеи: полная тяга ведёт голову
-#:   с той же скоростью, что поворачивает (`NECK_RATE_RAD_S`), масса та же (`NECK_TAU_S`), упоры — `TILT_MAX_RAD` ·
-#:   `NOD_MAX_RAD`; расслабленная шея сама приходит к равновесию под нагрузкой за `NECK_RELAX_S`, и это равновесие — уход
-#:   головы на `NECK_LOAD` радиан на каждый м/с² броска (взято по порядку величины пассивного крена головы пассажира: градусы
-#:   при 0.2 g; шея одна — упругость одна на обе оси). У поворота головы нагрузки нет: центр масс головы почти на его оси
-TILT_MAX_RAD = 0.7                   # докуда голова наклоняется к плечу — ~40°, человеческий диапазон
-NOD_MAX_RAD = 0.7                    # докуда голова кивает вперёд и назад — ~40°, человеческий удобный диапазон
-NECK_LOAD = 0.037                    # пассивный уход головы, рад на м/с² броска: ~4° при 1.9 м/с²
-NECK_RELAX_S = 0.5                   # за сколько расслабленная шея приходит к равновесию под нагрузкой, с (у пассажира — с запаздыванием)
-NECK_PIVOT_M = 0.2                   # ось наклона и кивка — на столько ниже глаз (нижний шейный отдел), м
 CAM_Z_M = 1.6
+#: ЗАДНИЙ ХОД — у мира, не у тела (Игорь 09-29: «можно сделать долгим удержанием тормоза»): тормоз, продержанный на месте
+#:   дольше `REVERSE_HOLD_S`, включает заднюю передачу, и тот же тормоз толкает тело назад; тормоз отпущен — передача вперёд.
+#:   «На месте» — медленнее `STILL_MS`. Выбрано как устройство машины (коробка), не органа
+REVERSE_HOLD_S = 1.0
+STILL_MS = 0.1
 
 
 class Head:
-    """Голова на шее — мир хоста, не орган субстрата: три оси — поворот, наклон к плечу и кивок; у всех масса (скорость
-    выходит на тягу мышцы за `NECK_TAU_S`) и упор (упор гасит скорость). Наклон ещё валит боковой бросок кузова, кивок —
-    продольный, и обе держит упругость шеи. Субстрат чувствует углы (проприоцепция шеи) и тянет мышцами (`C_NECK` · `C_TILT`
-    · `C_NOD`); нагрузки числом он не получает — голова ей просто уходит."""
+    """Голова на шее — мир хоста, не орган субстрата: одна ось — поворот; у неё масса (скорость выходит на тягу мышцы за
+    `NECK_TAU_S`) и упор (упор гасит скорость). Субстрат чувствует угол (проприоцепция шеи) и тянет мышцей (`C_NECK`)."""
 
-    __slots__ = ("yaw", "yaw_w", "tilt", "tilt_w", "nod", "nod_w")
+    __slots__ = ("yaw", "yaw_w")
 
     def __init__(self) -> None:
-        self.yaw = self.yaw_w = self.tilt = self.tilt_w = self.nod = self.nod_w = 0.0   # углы на туловище, рад, и скорости, рад/с
+        self.yaw = self.yaw_w = 0.0      # угол на туловище, рад, и скорость, рад/с
 
-    def step(self, pull_yaw: float, pull_tilt: float, pull_nod: float, g_lat: float, g_lon: float, dt: float) -> None:
-        """Тик мира: тяги мышц −1…1 (поворот вправо · наклон к правому плечу · подбородок вниз — плюс), бросок кузова, м/с²:
-        боковой вправо — плюс (в правом повороте голову валит влево, к наружному плечу), продольный вперёд — плюс (торможение —
-        минус: голова кивает вперёд)."""
+    def step(self, pull_yaw: float, dt: float) -> None:
+        """Тик мира: тяга мышцы −1…1 (поворот вправо — плюс)."""
         keep = math.exp(-float(dt) / NECK_TAU_S)
         py = max(-1.0, min(1.0, float(pull_yaw)))
         self.yaw_w = self.yaw_w * keep + py * NECK_RATE_RAD_S * (1.0 - keep)
-        self.yaw, self.yaw_w = self._stop(self.yaw + self.yaw_w * float(dt), self.yaw_w, NECK_MAX_RAD)
-        self.tilt, self.tilt_w = self._loaded(self.tilt, self.tilt_w, pull_tilt, g_lat, keep, dt, TILT_MAX_RAD)
-        self.nod, self.nod_w = self._loaded(self.nod, self.nod_w, pull_nod, g_lon, keep, dt, NOD_MAX_RAD)
-
-    @classmethod
-    def _loaded(cls, angle: float, rate: float, pull: float, throw: float, keep: float, dt: float, limit: float) -> tuple:
-        """Ось под нагрузкой: скорость выходит на тягу мышцы за массу головы, а упругость шеи тянет её к равновесию под
-        броском — уходу на `NECK_LOAD` против броска."""
-        want = max(-1.0, min(1.0, float(pull))) * NECK_RATE_RAD_S - (angle + NECK_LOAD * float(throw)) / NECK_RELAX_S
-        rate = rate * keep + want * (1.0 - keep)
-        return cls._stop(angle + rate * float(dt), rate, limit)
-
-    @staticmethod
-    def _stop(angle: float, rate: float, limit: float) -> tuple:
-        if abs(angle) >= limit:
-            return math.copysign(limit, angle), 0.0                   # упор шеи гасит скорость
-        return angle, rate
+        self.yaw += self.yaw_w * float(dt)
+        if abs(self.yaw) >= NECK_MAX_RAD:
+            self.yaw, self.yaw_w = math.copysign(NECK_MAX_RAD, self.yaw), 0.0   # упор шеи гасит скорость
 
 
 # Величины, зависящие от высоты глаза, — функции высоты: каждый мир подставляет свою.
@@ -121,8 +95,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
 
     import carla
 
-    from process.drive_host import (C_HEARTBEAT, C_NECK, C_NOD, C_REVERSE, C_STOP, C_TILT, HIT_KERB, HIT_PAINT, HIT_STATIC,
-                                    HIT_VEHICLE, HIT_WALKER, DriveRing, _meta_from, _viewer_loop)
+    from process.drive_host import (C_HEARTBEAT, C_NECK, C_STOP, HIT_KERB, HIT_PAINT, HIT_STATIC, HIT_VEHICLE, HIT_WALKER,
+                                    DriveRing, _meta_from, _viewer_loop)
     from types import SimpleNamespace
 
     shm = shared_memory.SharedMemory(name=shm_name)
@@ -364,7 +338,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         ring.init_header({"fov_deg": _CAM_FOV, "v_design": V_DESIGN_MS,
                           "eye_h": _eye_h_m(), "baseline": CARLA_BASELINE_M, "wide_fov": WFOV,
                           "nose": max(0.0, float(_bb.location.x) + float(_bb.extent.x) - CAM_X_M),
-                          "neck_rate": NECK_RATE_RAD_S, "tilt_rate": NECK_RATE_RAD_S, "nod_rate": NECK_RATE_RAD_S})
+                          "neck_rate": NECK_RATE_RAD_S})
         import threading
         shared: dict = {"frame": None, "ctr": None}
         stop_evt = threading.Event()
@@ -379,7 +353,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         #   `pose_roll`, в законе источника их нет).
         wt = SimpleNamespace(steer=0.0, throttle=0.0,          # применённый акт этого тика (`get_control`)
                              speed=0.0, eye_h=_eye_h_m(), g_lat=0.0, g_lon=0.0, yaw_rate=0.0, pitch_rate=0.0,
-                             pose_pitch=0.0, pose_roll=0.0, neck=0.0, tilt=0.0, nod=0.0,
+                             pose_pitch=0.0, pose_roll=0.0, neck=0.0,
                              foreign=1.0 if _autopilot else 0.0)  # руль и педаль в чужих руках этого тика (учитель · инструктор)
 
         # прогрев — пока тело не СЕЛО на дорогу: мир ставит кузов над землёй, и он падает на подвеску (09-20 на сырье своей
@@ -399,7 +373,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 q.get_nowait()
         ctr = 0
         sim_time = 0.0
-        head = Head()                                      # голова на шее — поворот, наклон и кивок, с массой и нагрузкой
+        head = Head()                                      # голова на шее — поворот, с массой
+        held_s, back = 0.0, False                          # сколько тормоз держится на месте; задняя ли передача
         hb_grace = time.time() + 30.0
         last_hit_t = -9.0
         while True:
@@ -423,8 +398,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
             v_now = ego.get_velocity()
             v_ms = math.sqrt(v_now.x ** 2 + v_now.y ** 2)
             pedal = float(np.clip(throttle, -1.0, 1.0))
-            # the gear is the body's own act (`Wheel`: «I press and the body does not answer» → back): the host applies it
-            # and has no reflex of its own. Under the autopilot the TM drives — the substrate watches and feels
+            # the gear is the world's (`REVERSE_HOLD_S`): a brake held at rest goes back. Under the autopilot the TM drives —
+            # the substrate watches and feels
             if _instr is not None:
                 _tp_i = ego.get_transform()
                 _wl_i = cmap.get_waypoint(_tp_i.location, project_to_road=True, lane_type=carla.LaneType.Driving)
@@ -451,34 +426,24 @@ def host_main(shm_name: str, cfg: dict) -> None:
             #   живёт только своими руками (`Wheel.live_frame`)
             wt.foreign = 1.0 if (_autopilot or _holds) else 0.0
             if not _autopilot and not _holds:
+                held_s = held_s + 1.0 / fps if pedal < 0.0 and (v_ms < STILL_MS or back) else 0.0
+                back = held_s >= REVERSE_HOLD_S
                 ego.apply_control(carla.VehicleControl(
-                    throttle=max(0.0, pedal), brake=max(0.0, -pedal), reverse=bool(ring.ctrl[C_REVERSE]),
+                    throttle=-pedal if back else max(0.0, pedal), brake=0.0 if back else max(0.0, -pedal), reverse=back,
                     steer=float(np.clip(steer, -1.0, 1.0))))
-            # голова: мышцы шеи поворачивают, наклоняют и кивают ею тягой (под автопилотом голова тоже своя), бросок кузова
-            #   валит её — боковой к наружному плечу, продольный кивком; бросок — отолиты прошлого тика (IMU кузова)
-            head.step(float(ring.ctrl[C_NECK]), float(ring.ctrl[C_TILT]), float(ring.ctrl[C_NOD]), float(imu_latest["ay"]),
-                      float(imu_latest["ax"]), 1.0 / fps)
-            wt.neck, wt.tilt, wt.nod = head.yaw, head.tilt, head.nod
-            if head.yaw != 0.0 or head.tilt != 0.0 or head.nod != 0.0:
-                # глаза поворачиваются вокруг левого глаза (правый идёт по дуге — разнос глаз остаётся поперёк взгляда),
-                #   наклоняются и кивают вокруг оси на `NECK_PIVOT_M` ниже них. `set_transform` прикреплённого датчика здесь
-                #   МИРОВОЙ, не относительный (проверено живьём 09-20: относительная поза уводила глаз на 60 м от тела) —
-                #   мировая поза составляется из позы тела; прикрепление держит новый относительный сдвиг, и глаз дальше едет с
-                #   телом. Крен UE положителен правым боком вниз — тот же знак, что у наклона к правому плечу; тангаж UE
-                #   положителен носом вверх — кивок вниз его уменьшает
+            # голова: мышца шеи поворачивает её тягой (под автопилотом голова тоже своя)
+            head.step(float(ring.ctrl[C_NECK]), 1.0 / fps)
+            wt.neck = head.yaw
+            if head.yaw != 0.0:
+                # глаза поворачиваются вокруг левого глаза (правый идёт по дуге — разнос глаз остаётся поперёк взгляда).
+                #   `set_transform` прикреплённого датчика здесь МИРОВОЙ, не относительный (проверено живьём 09-20:
+                #   относительная поза уводила глаз на 60 м от тела) — мировая поза составляется из позы тела
                 _c, _s, _et = math.cos(head.yaw), math.sin(head.yaw), ego.get_transform()
-                _ct, _st = math.cos(head.tilt), math.sin(head.tilt)
-                _cn, _sn = math.cos(head.nod), math.sin(head.nod)
                 for _eye, _ey, _ez in eyes:
-                    _yh = _ey * _ct + NECK_PIVOT_M * _st           # вбок в голове после наклона
-                    _up = NECK_PIVOT_M * _ct - _ey * _st           # глаз над осью шеи после наклона
-                    _xh = _up * _sn                                # кивок вниз несёт глаза вперёд
-                    _zh = _ez + _up * _cn - NECK_PIVOT_M
                     _eye.set_transform(carla.Transform(
-                        _et.transform(carla.Location(x=CAM_X_M + _xh * _c - _yh * _s, y=_xh * _s + _yh * _c, z=_zh)),
-                        carla.Rotation(pitch=_et.rotation.pitch - math.degrees(head.nod),
-                                       yaw=_et.rotation.yaw + math.degrees(head.yaw),
-                                       roll=_et.rotation.roll + math.degrees(head.tilt))))
+                        _et.transform(carla.Location(x=CAM_X_M - _ey * _s, y=_ey * _c, z=_ez)),
+                        carla.Rotation(pitch=_et.rotation.pitch, yaw=_et.rotation.yaw + math.degrees(head.yaw),
+                                       roll=_et.rotation.roll)))
             world.tick()
             sim_time += 1.0 / fps
             ctr += 1

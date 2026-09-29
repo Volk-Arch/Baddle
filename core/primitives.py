@@ -137,6 +137,10 @@ class Lived:
             return None
         return float(np.percentile(self.values(), q))
 
+    def forget_above(self, x: float) -> None:
+        """Прожитое не ниже `x` уходит из истории: мир показал, что так — «слишком» (удар — `Cerebellum.hurt`)."""
+        self._h = deque((t, v) for t, v in self._h if v < float(x))
+
     def to_list(self) -> list:
         return [[float(t), float(x)] for t, x in self._h]
 

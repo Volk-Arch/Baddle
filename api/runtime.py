@@ -93,11 +93,11 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._video_stream = None                         # живой поток кадров — рождается первым кадром (`_stream`)
         self._cochlear_adapter = self.ear._hearing._adapter    # одна улитка: ухо и голос
         # взгляд потока — процесс (`saccade.gaze_process`): накопленное побуждение · сколько секунд мира держится фиксация ·
-        #   направление · масштаб запуска посадки · последняя поправка посадки · яма под взглядом · протяжённость найденного ·
+        #   направление · яма под взглядом · протяжённость найденного ·
         #   вид вещи под взглядом (им слово, сказанное вслед взгляду, называет её — `ThingFloor.name_attended`) · прыжок глаза,
         #   намеченный на следующий миг (дальше фовеи — саккада: магно молчит, `Stream._gaze_now`)
-        self._gaze_hold: dict = {"build": None, "held_s": 0.0, "dir": None, "land": None, "last": None,
-                                 "well": None, "extent": 0.0, "view": None, "jump": 0.0}
+        self._gaze_hold: dict = {"build": None, "held_s": 0.0, "dir": None, "well": None, "extent": 0.0, "view": None,
+                                 "jump": 0.0}
         # органы зрения и тела
         self._birth_organs()
         from process.sound_memory import SoundMemory

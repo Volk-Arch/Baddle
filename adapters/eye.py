@@ -1,8 +1,8 @@
 """Глаз: свет → лог-полярная сетчатка от взгляда → габор в собственном масштабе клетки → делительная нормировка
 амплитуд → комплексные моды z (`docs/eye.md` §4). Масштаб — не отдельная ось, а эксцентриситет: клетка дальше от
 фовеи крупнее, её габор длиннее. Модуль моды несёт «что» (`env`, `colour` → `adapters/thing_field`), биение двух глаз
-`beat = z_L·conj(z_R)` — «где» (`disparity` в px → `InnerEye.advance`, сведение `verge`); энергию Σ|z| читает
-`saccade_field`.
+`beat = z_L·conj(z_R)` — «где» и «одно ли видят оба глаза» (`disparity` — в тангенсе угла, сведение `verge`, слияние `fuse`);
+энергию Σ|z| читает `saccade_field`.
 """
 from __future__ import annotations
 
@@ -68,7 +68,7 @@ class Sight:
     """Что глаз отдаёт за один взгляд; производные чтения считаются по разу и держатся."""
 
     __slots__ = ("z", "hue", "beat", "seen", "ecc", "alpha", "sigma", "acuity", "gaze", "verge", "edge", "_disp", "dev",
-                 "fine")
+                 "fine", "fuse")
 
     def __init__(self, z, hue, beat, seen, ecc, sigma, gaze, verge, acuity=0.0, edge=None, alpha=None):
         self.z = z                  # (RINGS, SPOKES, ORIENTS) complex — моды сетчатки
@@ -87,6 +87,9 @@ class Sight:
         self._disp = None
         self.dev = None             # (моды, видит ли клетка, диспаритет) там, где их читали (на устройстве) — стоячему полю
         self.fine = None            # мелкие клетки той же сетчатки, прочитанные тем же взглядом (`Form`), — если их спросили
+        # (RINGS, SPOKES) — СЛИЯНИЕ: какая доля биения клетки сходится на её диспаритете (1 — оба глаза видят одно; мало — не
+        #   сходятся: своё тело вблизи, блик в одном глазу, край заслона); None без пары (`_disparity_t`)
+        self.fuse = None
 
     @property
     def paired(self) -> bool:
@@ -380,7 +383,8 @@ def _disparity_t(beat, sg, shift):
     """Диспаритет клетки, px, из биения — на устройстве (закон `Sight.disparity`): сетка ±σ клетки при волне k = π/σ даёт
     k·g = π·u на всех кольцах — одна таблица фаз и один матмул (кольца × спицы × ориентации) @ (ориентации × сетка) дают
     Re Σ_θ b·e^{−ik·g·cosθ}; вершина по сетке (без пары — `nan`) ⊕ `shift` = f·tan(сведения). `sg` — σ колец, px, не мельче
-    `_SIGMA_MIN`, на устройстве."""
+    `_SIGMA_MIN`, на устройстве. Тем же чтением — СЛИЯНИЕ: вершина против Σ_θ |b| — какая доля биения сходится на этом сдвиге
+    (оба глаза видят одно — единица). → (диспаритет, слияние)."""
     global _DISP_T
     torch, dev = _torch()
     if _DISP_T is None:
@@ -391,24 +395,28 @@ def _disparity_t(beat, sg, shift):
     sc = (beat.to(torch.complex128) @ table).real
     ok = torch.isfinite(sc).all(dim=2)
     idx = torch.argmax(torch.where(ok[..., None], sc, torch.full_like(sc, -float("inf"))), dim=2)
-    return torch.where(ok, sg[:, None] * u[idx], torch.full_like(sc[..., 0], float("nan"))) + shift
+    nan = torch.full_like(sc[..., 0], float("nan"))
+    amp = torch.abs(beat).double().sum(dim=2)
+    fuse = torch.where(ok & (amp > 1e-12), sc.gather(2, idx[..., None])[..., 0] / torch.clamp(amp, min=1e-12), nan)
+    return torch.where(ok, sg[:, None] * u[idx], nan) + shift, fuse
 
 
 def _percept(zl, zw, zr, take, ind, ri, pair, sg, shift) -> tuple:
     """Всё, что после сбора, — там же, где читали (на устройстве): клетку вне острого кадра берёт широкая камера (`take`),
     делительная нормировка с весом независимости клетки (`ind`, `ri`), биение — только где оба глаза видели один источник
-    (`pair`; прочим — `nan`, а не число), диспаритет (`_disparity_t`) → (моды ведущего глаза, биение, диспаритет); без
-    правого глаза — (моды, None, None). МОДЫ — ОДНОГО ГЛАЗА: форма и ход мира читаются левым, правый — только дальность
-    (как у мелких клеток). """
+    (`pair`; прочим — `nan`, а не число), диспаритет и слияние (`_disparity_t`) → (моды ведущего глаза, биение, диспаритет,
+    слияние); без правого глаза — (моды, None, None, None). МОДЫ — ОДНОГО ГЛАЗА: форма и ход мира читаются левым, правый — только
+    биение (как у мелких клеток). """
     torch, _dev = _torch()
     if take is not None:
         zl = torch.where(take[..., None], zw, zl)
     zl = _decorrelate_t(zl) * ind[..., None]
     if zr is None:
-        return zl, None, None
+        return zl, None, None, None
     zr = _decorrelate_t(zr) * ri[..., None]
     beat = torch.where(pair[..., None], zl * torch.conj(zr), torch.full_like(zl, float("nan")))
-    return zl, beat, _disparity_t(beat, sg, shift)
+    disp, fuse = _disparity_t(beat, sg, shift)
+    return zl, beat, disp, fuse
 
 
 _PYR: dict = {}                  # id(пирамиды) → (пирамида, буфер на устройстве, смещения октав, формы) — по тождеству
@@ -740,12 +748,14 @@ class Eye:
         beat = modes((r, sp, ORIENTS)) if fr.right is not None else None
         hue = modes((r, sp)) if colour and fr.opp is not None else None
         disp = take(r * sp).reshape(r, sp) if fr.right is not None else None
+        fuse = take(r * sp).reshape(r, sp) if fr.right is not None else None
         seen = take(r * sp).reshape(r, sp) > 0.5
         sigma = take(r).copy()
         ecc, edge = self._ang
         sight = Sight(z, hue, beat, seen, ecc, sigma, g, v, _SIGMA_MIN / focal_px(fr.fov, fr.shape[1]), edge, alpha=self._alpha)
         if disp is not None:
             sight._disp = disp
+        sight.fuse = fuse
         sight.dev = (out["z"], out["seen"], out["disp"])
         if fine is not None:
             n = int(out["fz"].shape[0])                       # колец мелких клеток, что читал взгляд
@@ -807,13 +817,13 @@ class Eye:
             pair = seen & w["right"][3] if take is None else seen & w["right"][3] & ~take
             ri = w["rgrid"][4][:, None].expand_as(seen).float()
         f = focal_px(fr.fov, fr.shape[1])
-        z, beat, disp = _percept(zl, zw, zr, take, ind.float(), ri, pair, torch.clamp(grid[2], min=_SIGMA_MIN),
-                                 f * torch.tan(inp[2]))
+        z, beat, disp, fuse = _percept(zl, zw, zr, take, ind.float(), ri, pair, torch.clamp(grid[2], min=_SIGMA_MIN),
+                                       f * torch.tan(inp[2]))
         if disp is not None:
             # ПАРА — В УГЛЕ: наружу диспаритет едет тангенсом угла (пиксели / фокус); тоньше полупикселя источника пара от нуля
             #   не отличает — такая клетка молчит здесь, у сбора, и дальше порога в пикселях нет
             disp = torch.where(disp.abs() >= 0.5, disp / f, torch.full_like(disp, float("nan")))
-        row = [z] + [t for t in (beat, hue, disp) if t is not None] + [seen, grid[2] / f]
+        row = [z] + [t for t in (beat, hue, disp, fuse) if t is not None] + [seen, grid[2] / f]
         out = {"row": torch.cat([(torch.view_as_real(t) if t.is_complex() else t).reshape(-1).to(torch.float64) for t in row]),
                "z": z, "seen": seen, "disp": disp}
         if fine is not None:

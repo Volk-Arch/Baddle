@@ -140,12 +140,12 @@ def record_steps(rt, sim) -> list:
     last = {"cur": None, "neck": None}      # яма прошлого шага — вход в новую есть вопрос органу (⑦) · шея прошлого шага
     _ws = rt.vision.world_step
 
-    def world_step(fr, sight, own, body=None, eye=(0.0, 0.0), saccade=False, neck=None, tilt=None, nod=None):
+    def world_step(fr, sight, own, body=None, eye=(0.0, 0.0), saccade=False, neck=None):
         fresh = rt.vision.frame is not fr
         # ⊙ метки осмотра ДО шага: всякая, что положил скан, лежит здесь хотя бы шаг — иначе истаявшая за
         #   первый же шаг не попала бы ни в один снимок и жизнь меток читалась бы длиннее, чем есть
         before = list(rt.vision.marks.acts) if fresh else []
-        w = _ws(fr, sight, own, body=body, eye=eye, saccade=saccade, neck=neck, tilt=tilt, nod=nod)
+        w = _ws(fr, sight, own, body=body, eye=eye, saccade=saccade, neck=neck)
         if fresh:
             took = own["took"]                                   # поворот и время, съеденные шагом (`Vision.feel`)
             y0 = float(took[0]) if took is not None else float("nan")
@@ -521,9 +521,9 @@ def live(condition: str, rt=None) -> dict:
 
     _ws = rt.vision.world_step
 
-    def world_step(fr, sight, own, body=None, eye=(0.0, 0.0), saccade=False, neck=None, tilt=None, nod=None):
+    def world_step(fr, sight, own, body=None, eye=(0.0, 0.0), saccade=False, neck=None):
         fresh = rt.vision.frame is not fr
-        w = _ws(fr, sight, own, body=body, eye=eye, saccade=saccade, neck=neck, tilt=tilt, nod=nod)
+        w = _ws(fr, sight, own, body=body, eye=eye, saccade=saccade, neck=neck)
         at = own["at"]
         if fresh:
             # шаг, где магно молчало (саккада), неожиданности не мерил
@@ -562,7 +562,7 @@ def live(condition: str, rt=None) -> dict:
         if isinstance(tr, dict) and "motor" in tr and "why" in tr["motor"]:       # ⊙ руль: читал ли глаз (6)
             rec["why"][tr["motor"]["why"]] = rec["why"].get(tr["motor"]["why"], 0) + 1
             rec["story"].append((float(getattr(tl, "sim", float("nan"))), tr["motor"]["why"], float(tr["motor"]["throttle"]),
-                                 rt.place._place_at, bool(tr["motor"]["reverse"])))
+                                 rt.place._place_at, bool(rt.wheel._backing > 0.0)))
             _b = getattr(getattr(rt, "_video_stream", None), "body", None)
             rec["motor_trace"].append((float(getattr(tl, "sim", float("nan"))), tr["motor"]["steer"], tr["motor"]["throttle"],
                                        tr["motor"]["why"],
@@ -572,13 +572,9 @@ def live(condition: str, rt=None) -> dict:
                                        # поза тела (высот глаза) и его поток земли (1/с)
                                        None if _b is None else (float(_b.x), float(_b.y), float(_b.heading), float(_b.flow)),
                                        float(law["g_lat"]) if "g_lat" in law else float("nan"), bool(kw.get("crashed")),
-                                       # цепь «глаз → шея → руки» порознь: где голова, куда смотрит глаз (в голове), тяга шеи;
-                                       #   наклон головы и его тяга; какое звено пробует себя
+                                       # цепь «глаз → шея → руки» порознь: где голова, куда смотрит глаз (в голове), тяга шеи
                                        (float(law["neck"]) if "neck" in law else float("nan"), rt._gaze_hold["dir"],
                                         tr["motor"]["neck"],
-                                        float(law["tilt"]) if "tilt" in law else float("nan"), tr["motor"]["tilt"],
-                                        tr["motor"]["trial"],
-                                        float(law["nod"]) if "nod" in law else float("nan"), tr["motor"]["nod"],
                                         # продольный бросок тика и прожитые усиления рук и ног — когда звено себя узнало
                                         float(law["g_lon"]) if "g_lon" in law else float("nan"),
                                         rt._cerebellum.hands.gain(), rt._cerebellum.feet.gain())))
@@ -588,7 +584,7 @@ def live(condition: str, rt=None) -> dict:
         if condition == "standing" and isinstance(tr, dict) and "motor" in tr:
             # зажим ЗАМЕРА: тело стоит (колесо и педаль держит мир), глаз и голова живут — шея и наклон тянут свои тяги
             tr = dict(tr)
-            tr["motor"] = {**tr["motor"], "steer": 0.0, "throttle": -1.0, "reverse": False}
+            tr["motor"] = {**tr["motor"], "steer": 0.0, "throttle": 0.0}   # долгий тормоз на месте мир обратил бы в задний ход
         return tr
     rt.feed_video_frame = feed_video_frame
 
@@ -667,7 +663,7 @@ def live(condition: str, rt=None) -> dict:
            "yaw": float(np.mean(rec["yaw"])) if rec["yaw"] else float("nan"),
            "hits_per_min": 60.0 * rec["hits"] / world_s, "wall_s": wall, "world_s": world_s,
            "why": dict(rec["why"]), "error_tb": run.error_tb,
-           "lat_limit": (None if rt._cerebellum is None or rt._cerebellum.lateral_limit() is None else round(rt._cerebellum.lateral_limit(), 2)),
+           "lat_limit": (None if rt._cerebellum is None or rt._cerebellum.limit("lat") is None else round(rt._cerebellum.limit("lat"), 2)),
            "turn_gain": (None if rt._cerebellum is None or rt._cerebellum.hands.gain() is None else round(rt._cerebellum.hands.gain(), 4)),
            "turn_lag": (None if rt._cerebellum is None else round(rt._cerebellum.hands.lag, 2)),
            "motor_trace": rec["motor_trace"],

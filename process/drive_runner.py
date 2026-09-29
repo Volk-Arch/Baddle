@@ -257,8 +257,7 @@ class FreeRun(_RunBase):
                 self._thin_seq = int(slot["seq"])          # тело прочувствовало этот кадр
                 m = trace["motor"]                          # тонкий ход всегда несёт команду (`_motor_emit`)
                 steer, throttle = float(m["steer"]), float(m["throttle"])
-                self.ring.write_motor(steer, throttle, bool(m["reverse"]), float(m["neck"]), float(m["tilt"]),
-                                      float(m["nod"]))   # ZOH — world holds it until the next
+                self.ring.write_motor(steer, throttle, float(m["neck"]))   # ZOH — world holds it until the next
                 _vs = self.rt._video_stream
                 fov = _vs._last_fovea if _vs is not None else None
                 if fov:                                  # the thin-owned gaze rides to the host painter

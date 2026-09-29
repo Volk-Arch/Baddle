@@ -1,8 +1,9 @@
-"""Куда смотреть: ландшафт саккадного поля, память актов взгляда, посадка и взгляд как процесс.
+"""Куда смотреть: ландшафт саккадного поля, память актов взгляда и взгляд как процесс.
 
 Манит остаток стоячего поля (`saccade_field`) — собственное незнание; осмотренное не манит (`Marks` — метки осмотра едут с миром
 чтениями поля). Взгляд — процесс, не выбор (`gaze_process`): мысль ведёт его, саккады рождаются накоплением до порога, и он
-стоит на том, на что сел.
+стоит на том, на что сел; саккада садится туда, куда зовёт популяция, и протяжённость найденного меряется там же
+(`found_extent`).
 """
 from __future__ import annotations
 
@@ -91,59 +92,9 @@ def saccade_field(sight, field: "object | None" = None, marks: "Marks | None" = 
     return sal / e if e > 1e-12 else np.zeros_like(sal)
 
 
-def settle_landing(prio: np.ndarray, start, ecc, alpha, edge, kernel: "float | None" = None) -> tuple:
-    """Посадка — оседание ландшафта, а не его максимум: из `start` (рад) взгляд съезжает к центру тяжести ландшафта
-    в масштабе клетки, в которой стоит, до неподвижной точки (mean shift; у зверя — global effect верхних бугорков).
-    `argmax` сел бы на край вещи: энергия живёт на краях. Вес клетки — якобиан лог-полярной сетки (ширина кольца ×
-    шаг спицы), иначе сотни клеток фовеи тянули бы посадку счётом, а не площадью. `kernel` — масштаб снаружи
-    (поправка идёт в масштабе запуска); без него — ширина кольца под точкой. Кончается, когда сдвиг тоньше десятой
-    масштаба или перестаёт сжиматься. → (x, y рад, масштаб первого шага)."""
-    from adapters.eye import cell_dirs
-    R, S = prio.shape
-    ecc = np.asarray(ecc, dtype=float)
-    alpha = np.asarray(alpha, dtype=float)
-    edge = np.asarray(edge, dtype=float)
-    width = np.diff(edge)
-    cx, cy = cell_dirs(ecc, alpha)
-    area = (width * ecc * (2.0 * np.pi / S))[:, None] * np.ones((1, S))
-    w0 = np.clip(np.asarray(prio, dtype=float), 0.0, None) * area
-    p = np.array([float(start[0]), float(start[1])])
-    sig0, last = None, None
-    while True:
-        if kernel is not None:
-            sig = max(float(kernel), 1e-9)
-        else:
-            r = int(np.clip(np.searchsorted(edge, float(np.hypot(p[0], p[1])), side="right") - 1, 0, R - 1))
-            sig = max(float(width[r]), 1e-9)
-        if sig0 is None:
-            sig0 = sig
-        w = w0 * np.exp(-((cx - p[0]) ** 2 + (cy - p[1]) ** 2) / (2.0 * sig * sig))
-        tot = float(w.sum())
-        if tot <= 1e-12:
-            break
-        q = np.array([float((w * cx).sum() / tot), float((w * cy).sum() / tot)])
-        moved = float(np.hypot(q[0] - p[0], q[1] - p[1]))
-        p = q
-        if moved < 0.1 * sig or (last is not None and moved >= last):
-            break
-        last = moved
-    return float(p[0]), float(p[1]), float(sig0 if sig0 is not None else 0.0)
-
-
-def land_step(seen, kernel: float) -> tuple:
-    """Поправка посадки из взгляда, которым глаз сел (`seen` — взгляд этого мига, его крупные клетки): оседание к центру
-    тяжести его ландшафта в масштабе запуска `kernel` и протяжённость найденного там же. → (поправка x, поправка y,
-    протяжённость), рад — от точки, куда смотрел тот взгляд."""
-    s_land = seen
-    p_land = saccade_field(s_land)
-    ox, oy, _ = settle_landing(p_land, (0.0, 0.0), s_land.ecc, s_land.alpha, s_land.edge, kernel=kernel)
-    ext = found_extent(p_land, (0.0, 0.0), s_land.ecc, s_land.alpha, s_land.edge, kernel)
-    return float(ox), float(oy), float(ext)
-
-
 def found_extent(prio: np.ndarray, at, ecc, alpha, edge, sig: float) -> float:
     """Протяжённость найденного — среднеквадратичный радиус ландшафта вокруг `at` (рад, в системе того взгляда, чей
-    ландшафт) в гауссовом окне `sig` (масштаб запуска); вес — якобиан сетки. Ноль — нечего мерить. На равномерной
+    ландшафт) в гауссовом окне `sig` (масштаб клетки под целью); вес — якобиан сетки. Ноль — нечего мерить. На равномерной
     энергии (шум) это √2·sig — мера окна, а не вещи."""
     from adapters.eye import cell_dirs
     ecc = np.asarray(ecc, dtype=float)

@@ -1,156 +1,86 @@
-"""Мозжечок: ожидаемое чувство собственного акта против прожитого, на прожитых статистиках без констант.
+"""Мозжечок: чем тело живёт без боли и чем оно отвечает на свою тягу — прожитые статистики без констант.
 
-Чем тело отвечает на тягу каждой своей мышцы (прожитая прямая на своём лаге) — у самой мышцы (`process/muscle.Muscle`; руки —
-`hands`: поворот каналов = g·руль·поток земли на лаге τ — по ней руки переводят спрос пути в ход колеса (`Wheel._hands`); ноги —
-`feet`: толчок отолитов = g·газ + порог; шея — `neck`, `tilt` и `nod`: поворот, наклон к плечу и кивок головы на туловище);
-боковой бросок и торможение — пределы педали. НОРМЫ — МИРА (09-24, Игорь: «учиться только ошибкой»): пределы, которыми тело живёт, проживаются,
-пока тело везёт мир (учитель, закон источника `foreign`), — своя езда их только читает (`Wheel.live_frame`); пока прожито
-меньше MIN_LIVED образцов, орган молчит (None), и читатель живёт без него.
-См. `docs/eye.md` §9.
+НОРМЫ — что тело прожило без удара, по имени (`NORMS`), и ПРЕДЕЛ у всех один — девятый дециль прожитого, когда оно было
+(`limit`): у предела тело живёт без боли, сверх — «слишком». Нормы — МИРА (09-24, Игорь: «учиться только ошибкой»): проживаются, пока тело везёт
+мир (учитель, закон источника `foreign`), своя езда их только читает (`Wheel.live_frame`); а ошибка мира — УДАР — их ужимает
+(`hurt`): что тело прожило перед ударом, то и «слишком». Пока прожито меньше MIN_LIVED образцов, норма молчит (None), и читатель
+живёт без неё. Ответ тела на тягу — у мышц рук и ног (`process/muscle.Muscle`: руки — поворот каналов = g·руль·ход; ноги —
+толчок отолитов = g·газ + порог).
 """
 from __future__ import annotations
+
+import numpy as np
 
 from core.primitives import BODY_WINDOW_S, Lived
 from process.muscle import MIN_LIVED, Muscle
 
 WINDOW_S = BODY_WINDOW_S   # секунд мира истории — минуты тела (`core.primitives.BODY_WINDOW_S`)
 
+#: НОРМЫ ТЕЛА — что тело прожило без удара, по имени: боковой бросок и продольный толчок отолитов (модуль, м/с²), набегание
+#:   стоящего по ходу и края своей земли (1/с), поток сцены (1/с), настойчивость поля дуг, ход тела под газом (1/с)
+NORMS = ("lat", "lon", "loom", "edge", "flow", "insist", "pace")
+
 
 class Cerebellum:
-    __slots__ = ("_lat", "_lon", "_loom", "_flow", "_edge", "_insist", "_pace", "hands", "feet", "neck", "tilt", "nod", "_t")
+    __slots__ = ("_norms", "hands", "feet", "_t")
 
     def __init__(self) -> None:
-        # прожитая нагрузка тела по осям, без удара — ОДНА статистика на ось: вестибуляр читает из неё избыток
-        #   (дискомфорт), педаль — прожитые пределы (p90)
-        self._lat = Lived(WINDOW_S, MIN_LIVED)       # |g_lat| — ведёт вбок
-        self._lon = Lived(WINDOW_S, MIN_LIVED)       # |g_lon| — вдавливает и бросает вперёд
-        self._loom = Lived(WINDOW_S, MIN_LIVED)      # набегание по ходу, 1/с, без удара — норма ног (`Wheel._feet`)
-        self._flow = Lived(WINDOW_S, MIN_LIVED)      # поток сцены, 1/с (ход глаза / обычная дальность видимого), без удара — норма ног
-        self._edge = Lived(WINDOW_S, MIN_LIVED)      # набегание края своей земли по ходу, 1/с, без удара — норма ног
-        self._insist = Lived(WINDOW_S, MIN_LIVED)    # настойчивость поля дуг, без удара — мера спроса поля (`Vision._ground_step`)
-        self._pace = Lived(WINDOW_S, MIN_LIVED)      # поток земли под газом, 1/с, без удара — каким ходом тело живёт
-        self.hands = Muscle(2)                        # руки: тяга — руль·скорость, чувство — поворот каналов (`Wheel.live_frame`)
+        self._norms = {k: Lived(WINDOW_S, MIN_LIVED) for k in NORMS}
+        self.hands = Muscle(2)                        # руки: тяга — руль·ход, чувство — поворот каналов (`Wheel.live_frame`)
         self.feet = Muscle(1)                         # ноги: тяга — газ, чувство — продольный толчок отолитов (`Wheel._feel_feet`)
-        self.neck = Muscle(2)                         # шея: тяга — её команда, чувство — поворот головы на теле, рад/с (`Wheel.live_frame`)
-        self.tilt = Muscle(2)                         # наклон головы к плечу: тяга — её команда, чувство — наклон на теле, рад/с
-        self.nod = Muscle(2)                          # кивок головы: тяга — её команда, чувство — кивок на теле, рад/с (подбородок вниз — плюс)
         self._t = 0.0                                   # часы органа — сумма dt тонких тиков (`tick`)
 
     def tick(self, dt: float) -> None:
-        """Тонкий тик тела прожит: часы органа идут — до того, как этот тик прочувствован (`feel_load`, `learn_turn`)."""
+        """Тонкий тик тела прожит: часы органа идут — до того, как этот тик прочувствован."""
         self._t += float(dt)
 
-    # ── нагрузка: боковой бросок ⊕ торможение ──
-    def feel_load(self, g_lat: float, g_lon: float, crashed: bool) -> None:
-        """Прожитая нагрузка без удара: |боковой бросок| — предел намеренной дуги и грань «ведёт вбок»; |продольная| —
-        грань «вдавливает» и предел толчка, сверх которого нога отпускает газ."""
-        if crashed:
-            return
-        self._lat.add(abs(float(g_lat)), self._t)
-        self._lon.add(abs(float(g_lon)), self._t)
+    def live(self, name: str, x: float, crashed: bool) -> None:
+        """Норма `name` (`NORMS`) прожила величину `x` — без удара: удар — боль, а не норма; nan — не прожито."""
+        if not crashed and x == x:
+            self._norms[name].add(float(x), self._t)
 
-    def feel_loom(self, lam: float, crashed: bool) -> None:
-        """Прожитое набегание по ходу (обратное время до касания стоящего впереди), без удара: пока тело везут, это норма
-        учителя; своя безударная езда её продолжает."""
-        if not crashed:
-            self._loom.add(float(lam), self._t)
+    def hurt(self, tail: dict) -> None:
+        """УДАР УЧИТ: `tail` — {норма: чем тело её прожило перед ударом, тише всего за то время, на которое оно ещё могло
+        ответить}; всё прожитое не тише этого уходит из нормы — так было «слишком», и предел ужимается (как заряд значимого
+        момента у мысли: удар метит хвост, а не сам миг)."""
+        for name, x in tail.items():
+            self._norms[name].forget_above(float(x))
 
-    def feel_flow(self, flow: float, crashed: bool) -> None:
-        """Прожитый поток сцены без удара: каким потоком тело живёт — пчела держит поток, не скорость."""
-        if not crashed and flow == flow:
-            self._flow.add(float(flow), self._t)
-
-    def flow_limit(self) -> "float | None":
-        """При каком потоке сцены тело обычно живёт без удара, 1/с — девятый дециль: ниже него нога жмёт газ, у него
-        отпускает; None, пока не прожито."""
-        return self._flow.percentile(90)
-
-    def feel_edge(self, lam: float, crashed: bool) -> None:
-        """Прожитое набегание края своей земли (обратное время до пересечения линии своей дугой) без удара."""
-        if not crashed and lam == lam:
-            self._edge.add(float(lam), self._t)
-
-    def edge_limit(self) -> "float | None":
-        """Как скоро по времени тело обычно подходит к краю своей земли, 1/с — девятый дециль прожитого набегания края: сверх
-        него на своей дуге — «надо повернуть», газ уходит (`Wheel._senses`); None, пока не прожито."""
-        return self._edge.percentile(90)
-
-    def feel_insist(self, insist: float, crashed: bool) -> None:
-        """Прожитая настойчивость поля дуг без удара — как поле обычно настаивает, пока тело ведёт мир."""
-        if not crashed and insist == insist:
-            self._insist.add(float(insist), self._t)
-
-    def insist_limit(self) -> "float | None":
-        """Как путь настаивает, когда настаивает, — девятый дециль прожитой настойчивости: в его мере путь просит дугу
-        (`process.vision.way_of`: ровный почти ничего, настаивающий как в изгибе — всю); None, пока не прожито."""
-        return self._insist.percentile(90)
-
-    def feel_pace(self, flow: float, gas: float, crashed: bool) -> None:
-        """Ход тела под газом — поток земли (доля высоты глаза в секунду), без удара."""
-        if not crashed and gas > 0.0 and flow == flow:
-            self._pace.add(float(flow), self._t)
+    def limit(self, name: str) -> "float | None":
+        """ПРЕДЕЛ НОРМЫ — девятый дециль прожитого, КОГДА ОНО БЫЛО (ноль — чувства не было: у чистого набегания так почти каждый
+        шаг, и дециль всего прожитого был бы нулём): у предела тело живёт без боли, сверх — «слишком» (ноги отпускают газ, поле
+        настаивает в меру предела); None, пока не прожито MIN_LIVED раз."""
+        v = self._norms[name].values()
+        v = v[v > 0.0]
+        return float(np.percentile(v, 90)) if v.size >= MIN_LIVED else None
 
     def own_pace(self) -> "float | None":
-        """Каким ходом тело «едет», 1/с — нижний дециль прожитого потока земли под газом; None, пока не прожито."""
-        return self._pace.percentile(10)
-
-    def pace_typical(self) -> "float | None":
-        """Обычный ход тела под газом, 1/с (центр прожитого потока земли); None, пока не прожит."""
-        return self._pace.center()
-
-    def loom_limit(self) -> "float | None":
-        """Как близко по времени к стоящему впереди тело обычно живёт без удара, 1/с — девятый дециль прожитого
-        набегания: ниже него нога жмёт газ, у него отпускает; None, пока не прожито (тело, которого не возили, само
-        не едет)."""
-        return self._loom.percentile(90)
+        """Каким ходом тело «едет», 1/с — нижний дециль прожитого хода под газом: идёт своим ходом — не ниже; None, пока не
+        прожито."""
+        return self._norms["pace"].percentile(10)
 
     def load_excess(self, axis: str, raw: float) -> float:
         """Избыток нагрузки `raw` над типичной прожитой по оси (`lat` · `lon`) ∈ [0, 1] — дискомфорт этой грани
         (`Vestibular`); 0, пока нагрузка не прожита: тела, которого не чувствовал, не бывает «слишком»."""
-        c = (self._lat if axis == "lat" else self._lon).center()
+        c = self._norms[axis].center()
         if c is None:
             return 0.0
         return float(min(1.0, max(0.0, (float(raw) - c) / max(c, 1e-6))))
 
     def load_lived(self) -> bool:
         """Прожита ли нагрузка хоть по одной оси — есть ли у тела с чем сравнивать."""
-        return self._lat.lived or self._lon.lived
-
-    def lateral_limit(self) -> "float | None":
-        """Каким боковым броском тело ЖИВЁТ, КОГДА ОН ЕСТЬ, м/с² — среднее броска, взвешенное самим броском (Σg²/Σg по
-        прожитому без удара): прямые с броском около нуля в него почти не входят, изгибы входят целиком, и порога «изгиб ли
-        это» не нужно. Так мерится удобный бросок водителя — у учителя кольца 2.0 м/с², 0.2 g, классический порог комфорта; им
-        живут ноги: дуга впереди сулит больше — газ уходит ДО изгиба (правило гонщика). None, пока не прожито. """
-        if not self._lat.lived:
-            return None
-        g = self._lat.values()
-        return float((g * g).sum() / max(float(g.sum()), 1e-9))
-
-    def push_limit(self) -> "float | None":
-        """Каким продольным толчком (разгон и торможение) тело обычно живёт без удара, м/с² — девятый дециль: сверх
-        него нога отпускает газ; None, пока не прожито."""
-        return self._lon.percentile(90)
+        return self._norms["lat"].lived or self._norms["lon"].lived
 
     # ── связка ──
     def to_dict(self) -> dict:
-        return {"lat": self._lat.to_list(), "lon": self._lon.to_list(),
-                "loom": self._loom.to_list(), "flow": self._flow.to_list(), "edge": self._edge.to_list(),
-                "insist": self._insist.to_list(), "pace": self._pace.to_list(),
-                "hands": self.hands.to_dict(), "feet": self.feet.to_dict(), "neck": self.neck.to_dict(),
-                "tilt": self.tilt.to_dict(), "nod": self.nod.to_dict(),
-                "t": float(self._t)}
+        return {**{k: self._norms[k].to_list() for k in NORMS},
+                "hands": self.hands.to_dict(), "feet": self.feet.to_dict(), "t": float(self._t)}
 
     @classmethod
     def from_dict(cls, d: dict) -> "Cerebellum":
         c = cls()
-        c._lat.restore(d["lat"])
-        c._lon.restore(d["lon"])
-        c._loom.restore(d["loom"])
-        c._flow.restore(d["flow"])
-        c._edge.restore(d["edge"])
-        c._insist.restore(d["insist"])
-        c._pace.restore(d["pace"])
-        c.hands, c.feet, c.neck = Muscle.from_dict(d["hands"]), Muscle.from_dict(d["feet"]), Muscle.from_dict(d["neck"])
-        c.tilt, c.nod = Muscle.from_dict(d["tilt"]), Muscle.from_dict(d["nod"])
+        for k in NORMS:
+            c._norms[k].restore(d[k])
+        c.hands, c.feet = Muscle.from_dict(d["hands"]), Muscle.from_dict(d["feet"])
         c._t = float(d["t"])
         return c

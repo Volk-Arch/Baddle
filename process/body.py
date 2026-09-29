@@ -9,14 +9,11 @@ import math
 from collections import deque
 
 
-def on_head(az: float, el: float, neck: float, tilt: float, nod: float) -> tuple:
+def on_head(az: float, el: float, neck: float) -> tuple:
     """Направление тела (вправо `az` · вверх `el`, рад от его оси) → в систему ГОЛОВЫ, что стоит на шее: поворот шеи
-    вычитается, кивок (подбородок вниз — плюс) поднимает направление в голове, наклон к плечу (правое ухо вниз — плюс)
-    поворачивает его вокруг оси головы. Один закон — фокусу расширения поля (`Vision.world_step`: куда идёт тело) и цели
-    взгляда идущего тела (`Gaze._going`); чем голова стоит — проприоцепция шеи."""
-    x, y = float(az) - float(neck), float(el) + float(nod)
-    ct, st = math.cos(float(tilt)), math.sin(float(tilt))
-    return x * ct - y * st, x * st + y * ct
+    вычитается. Один закон — фокусу расширения поля (`Vision.world_step`: куда идёт тело) и цели взгляда идущего тела
+    (`Gaze._going`); где голова стоит — проприоцепция шеи."""
+    return float(az) - float(neck), float(el)
 
 
 class Body:

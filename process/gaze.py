@@ -62,7 +62,7 @@ class Gaze:
 
     def way(self) -> "tuple | None":
         """ИДЁТ ЛИ ТЕЛО — темп идущего и где голова стоит на теле: идёт тело — или собралось идти (нога уже жмёт газ: трогаясь,
-        человек смотрит туда, куда поедет, ДО того как тронется). → (темп; шея, наклон, кивок, рад) или None — тело не едет."""
+        человек смотрит туда, куда поедет, ДО того как тронется). → (темп, шея рад) или None — тело не едет."""
         vs, cb = self.rt._video_stream, self.rt._cerebellum
         if vs is None or vs._depth_law is None:
             return None
@@ -73,7 +73,7 @@ class Gaze:
         if not go > 0.0:
             return None
         law = vs._depth_law                # где голова стоит на теле — проприоцепция шеи; тела без шеи голова прямо
-        return float(go), tuple(float(law[k]) if k in law else 0.0 for k in ("neck", "tilt", "nod"))
+        return float(go), float(law["neck"]) if "neck" in law else 0.0
 
     def _going(self) -> "tuple | None":
         """Идущее тело смотрит туда, куда идёт, — в ФОКУС РАСШИРЕНИЯ, откуда течёт мир (Gibson 1950; у человека точка схода
@@ -87,10 +87,10 @@ class Gaze:
         w = self.way()
         if w is None:
             return None
-        go, head = w
+        go, neck = w
         iw = self.rt.vision.world
         way = iw["way"] if iw is not None else None
-        x, y = on_head(0.0 if way is None else float(way), 0.0, *head)
+        x, y = on_head(0.0 if way is None else float(way), 0.0, neck)
         return (float(x), float(y), float(go))
 
     def _held_gaze(self, ex: "dict | None" = None) -> list:
