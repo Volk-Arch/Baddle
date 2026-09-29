@@ -129,12 +129,14 @@ def around(m):
             | np.pad(m, ((0, 1), (0, 0)))[1:])
 
 
-def way_of(G, x, gam, q, near, lx, lg, turn, step_s, norm, area=None, stood=None) -> dict:
+def way_of(G, x, gam, q, near, lx, lg, turn, step_s, norm, area=None, stood=None, held=None, asked=0.0) -> dict:
     """ПУТЬ — ЗАКОН ЧТЕНИЯ, без метров (Игорь 09-28: «человек не считает дальность, он смотрит скорость набегания»). Клетки:
     места от оси тела (`x` — вправо, `gam` — ниже, рад), доля пути до содержимого за шаг `q`; `near` — насколько содержимое
     клеток ближе земли на своём месте, его точность и судится ли клетка (`nearer`); линии мелких клеток (`lx`, `lg`, рад);
     свой поворот за шаг `turn` (рад, вправо — плюс); ход тела `G` (доля высоты глаза за шаг); прожитая настойчивость поля
-    `norm`; `area` — телесный угол клеток, читающих набегание (поток сцены); `stood` — что стояло на прошлом шаге.
+    `norm`; `area` — телесный угол клеток, читающих набегание (поток сцены); `stood` — что стояло на прошлом шаге; `held` —
+    просвет, который поле держало прошлым шагом (дуги); `asked` — дуга, которую путь просил прошлым шагом, 1/высота глаза:
+    стоящее тело пойдёт по ней.
 
     СТОИТ то, что ближе земли на своём месте сверх двух своих точностей, на росте тела (ниже горизонта глаза: что выше,
     проходит над ним), и только как вещь — накрывает не одну клетку и держится во времени. Как далеко — `1/(чтение + sin γ)`,
@@ -143,14 +145,19 @@ def way_of(G, x, gam, q, near, lx, lg, turn, step_s, norm, area=None, stood=None
     набегания его клеток: мир, текущий мимо, внимания не стоит (Игорь 09-29). РУКАМ, ВЗГЛЯДУ И «НАДО ПОВЕРНУТЬ» НОГ — поле
     безопасного хода (Gibson & Crooks 1938): популяция дуг (`ARCS`), каждую закрывает стоящее в её полосе с зазором (±1 высота
     глаза), за линией вдоль хода, которую тело на ней пересечёт, она открыта наполовину, а дальше, чем глаз видит линии,
-    открытость не судится; куда открыто — популяционный вектор дуг, открытых сверх обычного (не победитель — Lee, Rohrer &
-    Sparks 1988), настойчивость — их доля во всей открытости. Стоящему телу путь читают одни глаза. → {`loom` (1/с; None —
+    открытость не судится; просветы — холмы популяции (подряд открытые сверх обычного дуги), и между ними ЛАТЕРАЛЬНОЕ
+    ТОРМОЖЕНИЕ: холм, чья опора сильнее — вход ⊕ то, что поле держало прошлым шагом, — гасит прочие (двухолмие усредняет
+    близкие цели и выбирает одну из далёких — Ottes, Van Gisbergen & Eggermont 1984; поле с латеральным торможением —
+    Trappenberg et al. 2001; мерено 09-29: у фургона оба обхода открыты одинаково в 100% шагов — вектор всей популяции
+    гасил их в ноль); куда открыто — популяционный вектор выбранного холма (не победитель-дуга — Lee, Rohrer & Sparks 1988),
+    настойчивость — доля всего открытого сверх обычного во всей открытости. Стоящему телу путь читают одни глаза, а своя дуга
+    стоящего — та, которую путь просит: по ней оно пойдёт. → {`loom` (1/с; None —
     глаз не читал, 0 — ничего не набегает), `near` — насколько близко то, что стоит в полосе тела, 1/высота глаза (медиана
     `1/R`; 0 — ничего не стоит; читается и стоя — глазами), `flow`, `ground` (1/с), `stood` (клетки), `ask` — куда открыто в мере прожитой
     настойчивости, 1/высота глаза (None — не прожито), `way` — хорда этой дуги на горизонте, рад от оси тела (глазу),
-    `insist`}."""
+    `insist`, `held` — выбранный просвет (дуги)}."""
     out = {"loom": None, "near": None, "flow": float("nan"), "ground": float("nan"), "way": None, "ask": None,
-           "insist": float("nan"), "stood": None}
+           "insist": float("nan"), "stood": None, "held": None}
     if q is None:
         return out
     if area is not None:
@@ -171,7 +178,8 @@ def way_of(G, x, gam, q, near, lx, lg, turn, step_s, norm, area=None, stood=None
     fwd, side = R * np.cos(x[stand]), R * np.sin(x[stand])
     lf = 1.0 / np.tan(lg)                                             # линия лежит на земле: угол под горизонтом
     ls = lf * np.tan(lx)
-    k = max(-ARCS[-1], min(ARCS[-1], float(turn) / G)) if flows else 0.0   # своя дуга: поворот на ход, не круче дуг тела
+    # своя дуга: поворот на ход, не круче дуг тела; стоящее тело пойдёт по дуге, которую путь просит
+    k = max(-ARCS[-1], min(ARCS[-1], float(turn) / G if flows else float(asked)))
     ahead = np.abs(side - 0.5 * k * fwd * fwd) < BODY_HALF        # стоит в полосе самого тела на своей дуге
     if ahead.any():
         out["near"] = float(np.median(1.0 / R[ahead]))
@@ -192,8 +200,15 @@ def way_of(G, x, gam, q, near, lx, lg, turn, step_s, norm, area=None, stood=None
     opened = (np.minimum(s_ln, stop) + HALF_SATURATED * np.maximum(0.0, stop - s_ln)) / hor
     over = np.clip(opened - float((opened * ARC_W).sum() / ARC_W.sum()), 0.0, None) * ARC_W
     tot, whole = float(over.sum()), float((opened * ARC_W).sum())
-    toward = float((over * ARCS).sum() / tot) if tot > 0.0 else 0.0
     out["insist"] = tot / whole if whole > 0.0 else 0.0
+    # холмы популяции — подряд открытые сверх обычного дуги; опора холма — его вход ⊕ то, что поле держало там прошлым шагом
+    on = over > 0.0
+    hill = np.where(on, np.cumsum(on & ~np.r_[False, on[:-1]]), 0)
+    support = np.bincount(hill, weights=over + (held if held is not None else 0.0), minlength=int(hill.max()) + 1)
+    support[0] = 0.0
+    chosen = over * (hill == int(np.argmax(support))) if tot > 0.0 else over
+    out["held"] = chosen
+    toward = float((chosen * ARCS).sum() / chosen.sum()) if chosen.sum() > 0.0 else 0.0
     if norm:
         ask = toward * min(1.0, out["insist"] / float(norm))
         out["ask"], out["way"] = ask, 0.5 * ask * hor
@@ -216,6 +231,7 @@ class Vision:
         self._neck_prev = None           # где голова стояла на теле на прошлом шаге мира, рад
         self.world = None                # прожитое последнего шага мира: shift · surprise · explained · путь
         self._stood = None               # что стояло на прошлом шаге (клетки взгляда): вещь держится во времени
+        self._held = None                # просвет, который поле дуг выбрало прошлым шагом: выбор держится, пока открыт
         self._witness = None             # свидетели пути: точность хода и глаз по кольцам ⊕ узор земли глаз (`_way`)
         self.event = False               # событие мира на последнем шаге — неожиданность из ряда вон над своей историей
         self.memorable = False           # памятен ли кадр: событие мира ⊕ заряд разбора (`_appraise_frame`)
@@ -396,10 +412,11 @@ class Vision:
                     wit["eyes"].live(xd, fused & ground, self.when)
                 ed, sd = xd / D, wit["eyes"].of() / D
         lx, lg = self._lines(sight, (fx, fy))
+        asked = self.world["ask"] if self.world is not None and self.world["ask"] is not None else 0.0
         out = way_of(G, x, gam, q, nearer(ed, sd, eq, sq, gam.shape), lx, lg,
                      float(took[0]) if took is not None else 0.0, step_s, cb.limit("insist") if cb is not None else None,
-                     fld._area[:, None] * moves, self._stood)
-        self._stood = out["stood"]
+                     fld._area[:, None] * moves, self._stood, self._held, asked)
+        self._stood, self._held = out["stood"], out["held"]
         if body is not None:
             out["ground"] = float(body.flow)       # ход тела, 1/с — и стоящего, и пятящегося
         return out
