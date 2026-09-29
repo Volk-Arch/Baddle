@@ -145,16 +145,17 @@ def way_of(G, x, gam, q, near, lx, lg, turn, step_s, norm, area=None, stood=None
     глаза), за линией вдоль хода, которую тело на ней пересечёт, она открыта наполовину, а дальше, чем глаз видит линии,
     открытость не судится; куда открыто — популяционный вектор дуг, открытых сверх обычного (не победитель — Lee, Rohrer &
     Sparks 1988), настойчивость — их доля во всей открытости. Стоящему телу путь читают одни глаза. → {`loom` (1/с; None —
-    глаз не читал, 0 — ничего не набегает), `flow`, `ground` (1/с), `stood` (клетки), `ask` — куда открыто в мере прожитой
+    глаз не читал, 0 — ничего не набегает), `near` — насколько близко то, что стоит в полосе тела, 1/высота глаза (медиана
+    `1/R`; 0 — ничего не стоит; читается и стоя — глазами), `flow`, `ground` (1/с), `stood` (клетки), `ask` — куда открыто в мере прожитой
     настойчивости, 1/высота глаза (None — не прожито), `way` — хорда этой дуги на горизонте, рад от оси тела (глазу),
     `insist`}."""
-    out = {"loom": None, "flow": float("nan"), "ground": float("nan"), "way": None, "ask": None, "insist": float("nan"),
-           "stood": None}
+    out = {"loom": None, "near": None, "flow": float("nan"), "ground": float("nan"), "way": None, "ask": None,
+           "insist": float("nan"), "stood": None}
     if q is None:
         return out
     if area is not None:
         out["flow"] = float((area * np.maximum(np.nan_to_num(q), 0.0)).sum() / max(float(area.sum()), 1e-12)) / step_s
-    out["loom"] = 0.0                                                 # ничего не набегает
+    out["loom"], out["near"] = 0.0, 0.0                              # ничего не набегает, ничего не стоит
     flows = G > 0.0
     if flows:
         out["ground"] = G / step_s
@@ -171,7 +172,10 @@ def way_of(G, x, gam, q, near, lx, lg, turn, step_s, norm, area=None, stood=None
     lf = 1.0 / np.tan(lg)                                             # линия лежит на земле: угол под горизонтом
     ls = lf * np.tan(lx)
     k = max(-ARCS[-1], min(ARCS[-1], float(turn) / G)) if flows else 0.0   # своя дуга: поворот на ход, не круче дуг тела
-    qs = q[stand][np.abs(side - 0.5 * k * fwd * fwd) < BODY_HALF]
+    ahead = np.abs(side - 0.5 * k * fwd * fwd) < BODY_HALF        # стоит в полосе самого тела на своей дуге
+    if ahead.any():
+        out["near"] = float(np.median(1.0 / R[ahead]))
+    qs = q[stand][ahead]
     qs = qs[np.isfinite(qs)]
     if flows and qs.size:
         out["loom"] = max(0.0, float(np.median(qs))) / step_s
