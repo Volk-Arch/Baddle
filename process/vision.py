@@ -37,16 +37,23 @@ from adapters.eye import SPOKES as SPOKES_LEAST  # noqa: E402
 
 def ground_of(gam, q, ok, least: int) -> "tuple | None":
     """ПОТОК ЗЕМЛИ, как его читают клетки: земля набегает по своему узору `G·sin γ` (γ — ниже горизонта), и у объяснённой клетки
-    под горизонтом, чья доля пути за шаг `q` известна и положительна, `q / sin γ` — её чтение G; то, что едет с телом (свой
-    капот), земли не несёт — его чтение ниже половины медианы и уходит. → (медиана, робастный разброс 1.4826·MAD), доля высоты
-    глаза за шаг; None — клеток меньше `least` (мир не течёт: тело стоит, или глаз не видит земли)."""
-    cand = ok & (gam > 0.0) & (q > 0.0)
-    if int(cand.sum()) < least:
+    под горизонтом, чья доля пути за шаг `q` известна, `q / sin γ` — её чтение G, КАКОГО УГОДНО ЗНАКА. Медиана всех — у
+    стоящего тела ноль: земля не набегает, то, что едет само, — меньшинство. Мир течёт (вперёд или назад: медиана дальше от
+    нуля, чем две её ошибки, `√(π/2)·разброс/√n`) — то, что едет с телом (свой капот), земли не несёт: чтения ближе к нулю,
+    чем половина медианы, уходят, и медиана читается снова. → (медиана, робастный разброс 1.4826·MAD), доля высоты глаза за
+    шаг; None — клеток меньше `least` (глаз не видит земли)."""
+    cand = ok & (gam > 0.0)
+    n = int(cand.sum())
+    if n < least:
         return None
     r = q[cand] / np.sin(gam[cand])
-    r = r[r >= HALF_SATURATED * np.median(r)]
     g = float(np.median(r))
-    return g, 1.4826 * float(np.median(np.abs(r - g)))
+    s = 1.4826 * float(np.median(np.abs(r - g)))
+    if abs(g) > 2.0 * np.sqrt(0.5 * np.pi) * s / np.sqrt(n):
+        r = r[r * np.sign(g) >= HALF_SATURATED * abs(g)]
+        g = float(np.median(r))
+        s = 1.4826 * float(np.median(np.abs(r - g)))
+    return g, s
 
 
 def around(m):
@@ -253,13 +260,9 @@ class Vision:
         self.world = {"shift": (float(w["shift"][0]), float(w["shift"][1])),
                       "surprise": float(w["surprise"]), "explained": float(w["explained"]),
                       "suppressed": bool(w["suppressed"]),   # магно молчало (саккада): хода мира этот шаг не читали
-                      **self._way(sight, took, step_s)}
+                      **self._way(sight, took, step_s, body)}
         if body is not None:
-            # свой ход вперёд — поток земли (метров нет): им тело делает шаг пути, здесь и больше нигде; шаг, на котором глаз
-            #   земли не прочёл (крутой поворот, земля закрыта), ход не отменяет — тело держит прожитый
-            if self.world["ground"] == self.world["ground"]:
-                body.flow = float(self.world["ground"])
-            body.advance(took[0], took[2])
+            body.advance(took[0], took[2])        # шаг пути — ходом тела, здесь и больше нигде
         # событие кадра — неожиданность шага мира «из ряда вон» над нормой своего потока (`Lived`, бар не ниже 0.1);
         # смотреть ≠ запоминать. Шаг, на котором магно молчало (саккада), неожиданности не знает — и в её норму не входит
         from core.primitives import Lived
@@ -283,15 +286,20 @@ class Vision:
             t.step(fld.shift_at, fld.unexplained_at, attended=rt._gaze_hold["well"])
         return self.world
 
-    def _way(self, sight, took, step_s: float) -> dict:
+    def _way(self, sight, took, step_s: float, body=None) -> dict:
         """ПУТЬ — ЧТЕНИЕ ПОЛЯ (`way_of`): набегание клеток (`InnerEye._q0`, доля пути до содержимого за шаг) у объяснённых
         клеток взгляда, их места от оси тела (фокус расширения — `InnerEye._foe`), линии мелких клеток (`_lines`), свой
-        поворот за шаг (`took`, каналы); поток земли — чтение этого шага (`ground_of`). Глаз не читал — всё None."""
+        поворот за шаг (`took`, каналы); поток земли — ХОД ТЕЛА (`Body.flow`): глаз тянет его к своему чтению этого шага
+        (`ground_of`, `Body.see`), между взглядами его несут отолиты; без тела — чтение глаза как есть. Земли глаз не прочёл —
+        пути этот шаг нет; `ground` — ход тела и тогда."""
         from adapters.eye import cell_dirs
         fld, cb = self.field(), self.rt._cerebellum
         q, mu = fld._q0, fld._mu0
         if q is None or mu is None or not step_s > 0.0:
-            return way_of(float("nan"), 0.0, None, None, None, None, None, None, 0.0, step_s, None, None)
+            out = way_of(float("nan"), 0.0, None, None, None, None, None, None, 0.0, step_s, None, None)
+            if body is not None:
+                out["ground"] = float(body.flow)
+            return out
         q = np.asarray(q, dtype=float)
         fx, fy = fld._foe
         px, py = cell_dirs(fld._ecc, fld._alpha)
@@ -301,7 +309,12 @@ class Vision:
         ok = (np.asarray(sight.seen, dtype=bool) & (np.asarray(mu, dtype=float) < HALF_SATURATED) & np.isfinite(q)
               & (np.hypot(x, gam) >= fld._width[:, None]))
         seen_g = ground_of(gam, q, ok, SPOKES_LEAST)
-        G, spread = seen_g if seen_g is not None else (float("nan"), 0.0)
+        if seen_g is None:
+            G, spread = float("nan"), 0.0
+        else:
+            if body is not None:
+                body.see(seen_g[0] / step_s, step_s)
+            G, spread = (float(body.flow) * step_s if body is not None else seen_g[0]), seen_g[1]
         lx, lg = self._lines(sight, (fx, fy))
         area = fld._area[:, None] * ok
         lims = [v for v in ((cb.loom_limit(), cb.edge_limit()) if cb is not None else ()) if v]
@@ -309,6 +322,8 @@ class Vision:
                      float(took[0]) if took is not None else 0.0, step_s, max(lims) if lims else None,
                      cb.insist_limit() if cb is not None else None, area, self._stood)
         self._stood = out["stood"]
+        if body is not None:
+            out["ground"] = float(body.flow)       # ход тела, 1/с — и стоящего, и пятящегося
         return out
 
     @staticmethod

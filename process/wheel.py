@@ -121,11 +121,10 @@ class Wheel:
                                                     p["intent"], bool(crashed), float(dt))
                 self._posture_lessons(cb, float(dt))
                 if "steer" in depth_law and self.rt._video_stream is not None:
-                    iw = self.rt.vision.world
-                    ground = float(iw["ground"]) if iw is not None else float("nan")
+                    ground = float(self.rt._video_stream.body.flow)
                     if not foreign and ground > 0.0 and not self._held("hands"):
-                        # ② пара мышцы рук «своя тяга → прочувствованное»: руль на потоке земли (1/с; метров нет) → поворот
-                        #   каналов; мир не течёт — пары нет; колесо, которое руки держат, пока пробует другое звено, пар не
+                        # ② пара мышцы рук «своя тяга → прочувствованное»: руль на ходу тела (1/с; метров нет) → поворот
+                        #   каналов; тело не идёт — пары нет; колесо, которое руки держат, пока пробует другое звено, пар не
                         #   живёт (`_held`)
                         cb.hands.feel(float(depth_law["steer"]) * ground, float(depth_law["yaw_rate"]), cb._t, bool(crashed))
 
@@ -393,8 +392,8 @@ class Wheel:
         steer = self._motor_steer
         iw = self.rt.vision.world
         ask = iw["ask"] if iw is not None else None
-        ground = float(iw["ground"]) if iw is not None else float("nan")
-        # поворот, который даёт спрошенная дуга, — дуга на поток земли; ход колеса под него — по прожитой прямой рук
+        ground = float(self.rt._video_stream.body.flow)
+        # поворот, который даёт спрошенная дуга, — дуга на ход тела; ход колеса под него — по прожитой прямой рук
         turn = float(ask) * ground if ask is not None and ground > 0.0 else None
         pulled = None if turn is None else cb.hands.pull(turn)
         if "foreign" in law and bool(law["foreign"]):

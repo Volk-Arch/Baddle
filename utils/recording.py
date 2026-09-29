@@ -123,9 +123,11 @@ class Recording:
                 "yaw_rate": turn, "foreign": True}
 
     def drive(self, body, i: int) -> None:
-        """Каналы на кадре `i` — в интегралы тела (`Body.feel`; прочтёт шаг мира, `Body.take`): у записи по тикам —
+        """Каналы и отолиты на кадре `i` — в тело (`Body.feel`; каналы прочтёт шаг мира, `Body.take`): у записи по тикам —
         гироскоп тика, иначе приращение записанного курса за кадр (i−1 → i] как заместитель гироскопа. Разность назад,
-        не центральная: телепорт круга — скачок курса тем же кадром, что рвёт мир, и тело теряется, а не едет вкось."""
+        не центральная: телепорт круга — скачок курса тем же кадром, что рвёт мир, и тело теряется, а не едет вкось.
+        Отолиты — продольный толчок кадра (`body_at`) в мере роста тела (высота глаза кадра): они несут ход между
+        взглядами, как у живого тонкого тика (`Stream._intake`)."""
         if self.poses is None or self.poses.shape[1] <= _POSE_YAW:
             return
         if self.t is not None:
@@ -135,14 +137,17 @@ class Recording:
             j = min(max(0, int(i)), self.n - 1)
             b = self.body_at(j)
             dp = -(float(self.seat_pitch(j) or 0.0) - float(self.seat_pitch(j - 1) or 0.0)) if j > 0 else 0.0
-            body.feel(yaw=float(b["yaw_rate"]) * self.dt, pitch=dp, dt=self.dt, at=float(self.t[j]))
+            body.feel(yaw=float(b["yaw_rate"]) * self.dt, pitch=dp, dt=self.dt, at=float(self.t[j]),
+                      push=float(b["g_lon"]) / float(self.law_at(j)["eye_h"]))
             return
         j = int(i)
         dyaw = 0.0
         if 0 < j < self.n:
             y0, y1 = math.radians(float(self.poses[j - 1, _POSE_YAW])), math.radians(float(self.poses[j, _POSE_YAW]))
             dyaw = (y1 - y0 + math.pi) % (2 * math.pi) - math.pi
-        body.feel(yaw=dyaw, dt=FRAME_DT)
+        b = self.body_at(j)
+        body.feel(yaw=dyaw, dt=FRAME_DT,
+                  push=float(b["g_lon"]) / float(self.law_at(min(j, self.n - 1))["eye_h"]) if "g_lon" in b else 0.0)
 
     def law_at(self, i: int) -> dict:
         """Закон источника на кадре `i`: оптика ⊕ покадровое — высота глаза, мерённая захватом (без неё — объявленная),

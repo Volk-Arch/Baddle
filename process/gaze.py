@@ -66,9 +66,7 @@ class Gaze:
         vs, cb = self.rt._video_stream, self.rt._cerebellum
         if vs is None or vs._depth_law is None:
             return None
-        # темп идущего — свой поток земли против своего хода (нижний дециль прожитого под газом): на своём ходу — полный, ниже —
-        #   меньше (⊗ против обычного, медианы: поток дрожит вокруг неё, и тяга пути на взгляде дрожала — поворот ① 0.050° →
-        #   0.074°, объяснено 0.664 → 0.609 на записи кольца)
+        # темп идущего — ход тела против своего хода (нижний дециль прожитого под газом): на своём ходу — полный, ниже — меньше
         flow, own = float(vs.body.flow), (cb.own_pace() if cb is not None else None)
         pace = (min(1.0, flow / float(own)) if own else 1.0) if flow > 0.0 else 0.0
         go = max(pace, max(0.0, float(self.rt.wheel._motor_throttle)))
