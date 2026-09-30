@@ -308,9 +308,10 @@ def way_of(G, x, gam, q, near, lines, turn, step_s, norm, area=None, stood=None,
         if (goal[0] < NEAR_POINT or abs(goal[1]) < BODY_HALF or tot <= 0.0
                 or s_st[int(np.argmin(np.abs(ARCS - kg))), -1] < s_goal):
             goal = None
-    if (goal is None and tot > 0.0 and hill[straight] != best and held is not None
+    if (goal is None and tot > 0.0 and opened[straight] < opened.max() and held is not None
             and bool(((held > 0.0) & (chosen > 0.0)).any())):
-        # ПРЯМО НЕЛЬЗЯ — прямой нет в сильнейшем просвете, и этот просвет держится второй шаг: цель — на его путях там, где они
+        # ПРЯМО НЕЛЬЗЯ — что-то открыто сильнее прямого пути (холм сплошной по кривизне: прямой, закрытый фургоном, лежит в одном
+        #   холме с открытым обходом — live13y E1 стоял за ним с нулевым спросом), и сильнейший просвет держится второй шаг: цель — на его путях там, где они
         #   выпрямляются (выход поворота), или до первой линии, что пересекут, или докуда открыты — что ближе; популяцией путей
         w = chosen
         idx = np.flatnonzero(w > 0.0)

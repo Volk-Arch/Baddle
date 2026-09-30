@@ -22,10 +22,14 @@ NORMS = ("lat", "lon", "loom", "turn", "flow", "insist", "pace")
 
 
 class Cerebellum:
-    __slots__ = ("_norms", "hands", "feet", "_t")
+    __slots__ = ("_norms", "_ceil", "hands", "feet", "_t")
 
     def __init__(self) -> None:
         self._norms = {k: Lived(WINDOW_S, MIN_LIVED) for k in NORMS}
+        # где удар сказал «слишком» — тише всего, что тело прожило перед ним; предел не выше этого, даже когда прожитого ниже
+        #   не осталось (live13y 09-30: удар о бордюр стёр норму набегания учителя — 12 ненулевых отсчётов из 3595, — предела не
+        #   стало, и ноги 90 с не давали ни газа, ни тормоза)
+        self._ceil = {k: float("inf") for k in NORMS}
         self.hands = Muscle(2)                        # руки: тяга — руль·ход, чувство — поворот каналов (`Wheel.live_frame`)
         self.feet = Muscle(1)                         # ноги: тяга — газ, чувство — продольный толчок отолитов (`Wheel._feel_feet`)
         self._t = 0.0                                   # часы органа — сумма dt тонких тиков (`tick`)
@@ -45,6 +49,7 @@ class Cerebellum:
         момента у мысли: удар метит хвост, а не сам миг)."""
         for name, x in tail.items():
             self._norms[name].forget_above(float(x))
+            self._ceil[name] = min(self._ceil[name], float(x))
 
     def limit(self, name: str) -> "float | None":
         """ПРЕДЕЛ НОРМЫ — девятый дециль прожитого, КОГДА ОНО БЫЛО (ноль — чувства не было: у набегания того, что стоит в полосе
@@ -55,7 +60,10 @@ class Cerebellum:
         if v.size < MIN_LIVED:
             return None
         v = v[v > 0.0]
-        return float(np.percentile(v, 90)) if v.size else None
+        ceil = self._ceil[name]
+        if not v.size:
+            return ceil if np.isfinite(ceil) else None
+        return min(float(np.percentile(v, 90)), ceil)
 
     def own_pace(self) -> "float | None":
         """Каким ходом тело «едет», 1/с — нижний дециль прожитого хода под газом: идёт своим ходом — не ниже; None, пока не
@@ -76,7 +84,7 @@ class Cerebellum:
 
     # ── связка ──
     def to_dict(self) -> dict:
-        return {**{k: self._norms[k].to_list() for k in NORMS},
+        return {**{k: self._norms[k].to_list() for k in NORMS}, "ceil": {k: self._ceil[k] for k in NORMS},
                 "hands": self.hands.to_dict(), "feet": self.feet.to_dict(), "t": float(self._t)}
 
     @classmethod
@@ -84,6 +92,8 @@ class Cerebellum:
         c = cls()
         for k in NORMS:
             c._norms[k].restore(d[k])
+        if "ceil" in d:                                # связка старше 09-30 потолков не несёт — ударов не было
+            c._ceil.update({k: float(d["ceil"][k]) for k in NORMS})
         c.hands, c.feet = Muscle.from_dict(d["hands"]), Muscle.from_dict(d["feet"])
         c._t = float(d["t"])
         return c
