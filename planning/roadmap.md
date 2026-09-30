@@ -8,7 +8,7 @@
 
 Миры живого судьи (`scripts/live_judge.sh`, `lived_judge_probe`; CARLA — один экземпляр, сторож `carla_watchdog.sh`):
 КВАРТАЛ — старт у начала координат, четыре правых поворота, улицы кончаются Т-образно · КОЛЬЦО — `CL_SPAWN=82
-CL_ROUTE=Straight`, изгибы вне перекрёстков (κ ≈ 0.025 1/м). Ручки: `CL_SECONDS` · `CL_COLD_PLACES=1` · `CL_NOSE=90` ·
+CL_ROUTE=Straight`, изгибы вне перекрёстков (κ ≈ 0.025 1/м; первый правый изгиб — на 108…137 м от старта, перекрёстка там нет). Ручки: `CL_SECONDS` · `CL_COLD_PLACES=1` · `CL_NOSE=90` ·
 `CL_OBSTACLE=40:0.0` · `CL_TRAFFIC=<сколько машин>` · `CL_DUMP=<имя>` · `CL_WARM` · `CL_SAVE` · `CL_INSTRUCTOR`.
 Записи: `carla_live2048` (квартал, камера 2048) · `carla_ring_0919` (кольцо) · `van0929_own` (своя нога: подъезд к фургону,
 20 с) · `detour0929_own` (своя нога: объезд фургона, 25 с).

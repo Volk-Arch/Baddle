@@ -562,7 +562,7 @@ def live(condition: str, rt=None) -> dict:
         if isinstance(tr, dict) and "motor" in tr and "why" in tr["motor"]:       # ⊙ руль: читал ли глаз (6)
             rec["why"][tr["motor"]["why"]] = rec["why"].get(tr["motor"]["why"], 0) + 1
             rec["story"].append((float(getattr(tl, "sim", float("nan"))), tr["motor"]["why"], float(tr["motor"]["throttle"]),
-                                 rt.place._place_at, bool(rt.wheel._backing > 0.0)))
+                                 rt.place._place_at, bool(rt.wheel._motor_throttle < 0.0 and not rt.wheel._pace() > 0.0)))
             _b = getattr(getattr(rt, "_video_stream", None), "body", None)
             rec["motor_trace"].append((float(getattr(tl, "sim", float("nan"))), tr["motor"]["steer"], tr["motor"]["throttle"],
                                        tr["motor"]["why"],
