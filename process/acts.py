@@ -56,6 +56,7 @@ class Acts:
         self._sight = None               # взгляд этого мига — чтения мест
         self._geo = None                 # углы мелких клеток и их телесный угол — на устройстве взгляда
         self._acts: dict = {}            # акты, которые мир применял, — их и спрашивает взгляд
+        self._elsewhere = 0.0            # прожитая тяга акта там, где он нужнее всего вне держимого (карта взгляда этого мига)
         self._mu = None                  # прожитый остаток у места взгляда: обычное «мир здесь не менялся»
         # ПОЛ СХОДСТВА — обычное сходство вида у места взгляда с видами прочих мест того же поля зрения (разные вещи одного
         #   мига): что значит «не похоже» для этого кода; знакомость ситуации — её лучший эпизод над полом
@@ -248,7 +249,10 @@ class Acts:
         if self._now is None or self._now["what"] is None:
             return 0.0
         fam, known = self._read(self._now["what"], self.code(act))
-        return float(fam[0] * known[0] + 1.0 - fam[0])
+        here = float(fam[0] * known[0] + 1.0 - fam[0])
+        # АКТЫ СОПЕРНИЧАЮТ (Cisek 2007: выбор — соревнование возможностей): здесь тянет за вычетом того, насколько там, куда глаз
+        #   может перевести руку, этот акт нужнее по прожитому — смотреть туда, а не жать здесь
+        return max(0.0, here - max(0.0, self._elsewhere - here))
 
     def pulls(self, acts: dict) -> dict:
         """Звенья тянут в меру тяги своих актов отсюда: `acts` — {имя: акт} → {имя: тяга 0…1}. Тянул ли звено ход (`PULLED`) и
@@ -285,5 +289,6 @@ class Acts:
         g = self._now["gaze"]
         reach = max(float(default_eye().thf), float(self.rt._gaze_hold["extent"]))
         seen = np.asarray(sight.seen, dtype=float) * (np.hypot(cx - g[0], cy - g[1]) > reach)
+        self._elsewhere = float((best.reshape(cx.shape) * seen).max())
         return (np.clip(best - here, 0.0, None).reshape(cx.shape) * seen,
                 np.clip(ask - here_ask, 0.0, None).reshape(cx.shape) * seen)
