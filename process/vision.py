@@ -45,12 +45,64 @@ def ordinary():
 BODY_HALF, LANE_HALF = 0.5, 1.0
 #: БЛИЖНЯЯ ТОЧКА — откуда глаз видит землю перед телом, высот глаза (Land & Horwood 1995): ближе — капот и то, что под телом
 NEAR_POINT = 2.0
-#: ДУГИ ХОДА — популяция путей поля безопасного хода, кривизна, 1/высота глаза (±0.12 — радиус 8 высот; поворот на
-#:   перекрёстке — намерение памяти, не рефлекс): густо у прямой, реже к краю (квадрат равномерной сетки), вес — ширина своей
-#:   клетки.
+#: ПУТИ ХОДА — популяция поля безопасного хода: дуга кривизны k (1/высота глаза) до курса θ, дальше прямо — поворот кончается,
+#:   когда путь выпрямился в открытое (Wann & Swapp 2000; Fajen & Warren 2003), и «повернуть в улицу, потом прямо» — один путь.
+#:   Кривизна — до полного поворота руля (анатомия машины: разворот в ~3 высоты глаза), густо у прямой, реже к краю (квадрат
+#:   равномерной сетки): путь — нейрон популяции, голос у каждого один, и густота у прямой — её приор (главное движение —
+#:   прямо; ⊗ вес — ширина клетки по кривизне: редкие крутые пути голосовали за десятки прямых, крутая просьба на прямых
+#:   кольца 1.2% → 0.1% без него, 09-30); курс, где путь выпрямляется, — восьмая, четверть, половина оборота и разворот. Какую крутизну тело возьмёт на своём ходу, решают ноги (строка «надо повернуть» — спрос на ходу против прожитого
+#:   поворота): поле видит все пути, ход падает, пока нужный поворот не станет посильным.
+FULL_LOCK = 0.3
 _U = np.linspace(-1.0, 1.0, 49)
-ARCS = 0.12 * np.sign(_U) * _U * _U
-ARC_W = np.gradient(ARCS)
+ARCS = FULL_LOCK * np.sign(_U) * _U * _U
+TURNS = np.pi * np.array([0.125, 0.25, 0.5, 1.0])
+_K = np.broadcast_to(ARCS[:, None], (ARCS.size, TURNS.size))       # (кривизна × курс)
+_TH = np.sign(_K) * TURNS[None, :]                                  # курс — в сторону своей дуги; у прямой ноль
+_CURVED = _K != 0.0
+_R = np.where(_CURVED, 1.0 / np.where(_CURVED, _K, 1.0), 1.0)       # радиус со знаком (у прямой не читается)
+_S_END = np.where(_CURVED, np.abs(_TH * _R), 0.0)                  # длина дуги до выпрямления, высот глаза
+_E = np.stack([np.where(_CURVED, _R * np.sin(_TH), 0.0),           # где путь выпрямляется: вперёд · вбок
+               np.where(_CURVED, _R * (1.0 - np.cos(_TH)), 0.0)])
+_UD = np.stack([np.cos(_TH), np.sin(_TH)])                          # и куда дальше прямо
+
+
+def along_paths(fwd, side, half) -> np.ndarray:
+    """ГДЕ ПУТИ ВСТРЕЧАЮТ ТОЧКИ ЗЕМЛИ (вперёд `fwd` · вбок `side`, высот глаза): (кривизна × курс × точка) — длина пути до
+    места, где точка лежит в его полосе ±`half`, высот глаза; ∞ — путь мимо. Путь — дуга до своего курса, дальше прямо."""
+    f, s = np.asarray(fwd, dtype=float)[None, None, :], np.asarray(side, dtype=float)[None, None, :]
+    R = _R[..., None]
+    # дуга: где точка лежит по ходу дуги (угол у центра поворота) и как далеко от неё поперёк
+    phi = np.arctan2(f / R, (R - s) / R)
+    s_arc = phi * R
+    on_arc = (_CURVED[..., None] & (s_arc >= 0.0) & (np.abs(phi) <= np.abs(_TH)[..., None])
+              & (np.abs(np.hypot(f, s - R) - np.abs(R)) < half))
+    # прямая после выпрямления
+    dx, dy = f - _E[0][..., None], s - _E[1][..., None]
+    t = dx * _UD[0][..., None] + dy * _UD[1][..., None]
+    on_line = (t >= 0.0) & (np.abs(dy * _UD[0][..., None] - dx * _UD[1][..., None]) < half)
+    return np.minimum(np.where(on_arc, s_arc, np.inf), np.where(on_line, _S_END[..., None] + t, np.inf))
+
+
+def path_in_view(hor: float) -> np.ndarray:
+    """(кривизна × курс) — длина пути, пока он не ушёл дальше горизонта `hor` (высот глаза): дальше открытость не судится."""
+    R = np.abs(_R)
+    phi = 2.0 * np.arcsin(np.minimum(1.0, hor / (2.0 * R)))           # дуга уходит за горизонт на этом угле у центра
+    ex, eu = _E[0] * _UD[0] + _E[1] * _UD[1], _E[0] ** 2 + _E[1] ** 2
+    t = -ex + np.sqrt(np.maximum(0.0, ex * ex - eu + hor * hor))    # прямая после выпрямления — до горизонта
+    arc_out = _CURVED & (hor < 2.0 * R) & (phi <= np.abs(_TH))
+    return np.where(arc_out, phi * R, _S_END + t)
+
+
+def path_point(i: int, j: int, s: float) -> tuple:
+    """Точка пути (кривизна `i`, курс `j`) на длине `s`: (вперёд, вбок), высот глаза."""
+    r = float(_R[i, j])
+    if not _CURVED[i, j]:
+        return float(s), 0.0
+    if s <= float(_S_END[i, j]):
+        a = s / r
+        return r * np.sin(a), r * (1.0 - np.cos(a))
+    d = s - float(_S_END[i, j])
+    return float(_E[0][i, j] + d * _UD[0][i, j]), float(_E[1][i, j] + d * _UD[1][i, j])
 #: меньше клеток земли, чем спиц в кольце сетчатки, — поток земли не читается (мир не течёт: тело стоит)
 from adapters.eye import SPOKES as SPOKES_LEAST  # noqa: E402
 
@@ -131,37 +183,41 @@ def around(m):
             | np.pad(m, ((0, 1), (0, 0)))[1:])
 
 
-def way_of(G, x, gam, q, near, lx, lg, turn, step_s, norm, area=None, stood=None, held=None, asked=0.0,
+def way_of(G, x, gam, q, near, lines, turn, step_s, norm, area=None, stood=None, held=None, asked=0.0,
            carried=None, hor=None) -> dict:
     """ПУТЬ — ЗАКОН ЧТЕНИЯ, без метров (Игорь 09-28: «человек не считает дальность, он смотрит скорость набегания»). Клетки:
     места от оси тела (`x` — вправо, `gam` — ниже, рад), доля пути до содержимого за шаг `q`; `near` — насколько содержимое
-    клеток ближе земли на своём месте, его точность и судится ли клетка (`nearer`); линии мелких клеток (`lx`, `lg`, рад);
-    свой поворот за шаг `turn` (рад, вправо — плюс); ход тела `G` (доля высоты глаза за шаг); прожитая настойчивость поля
-    `norm`; `area` — телесный угол клеток, читающих набегание (поток сцены); `stood` — что стояло на прошлом шаге; `held` —
-    просвет, который поле держало прошлым шагом (дуги); `asked` — дуга, которую путь просил прошлым шагом, 1/высота глаза:
-    стоящее тело пойдёт по ней; `carried` — стоявшее прежде, увезённое моим ходом туда, где оно теперь (вперёд · вбок · ниже
-    глаза, высот глаза; `Vision._carry`): стоит, пока свидетель не увидит там землю; `hor` — докуда глаз видит линии вдоль
-    хода, высот глаза (прожитое, `Vision._way`; не дано — верхний дециль линий этого шага).
+    клеток ближе земли на своём месте, его точность и судится ли клетка (`nearer`); линии на земле `lines` (вперёд · вбок,
+    высот глаза: видимые и те, что едут с моим ходом); свой поворот за шаг `turn` (рад, вправо — плюс); ход тела `G` (доля
+    высоты глаза за шаг); прожитая настойчивость поля `norm`; `area` — телесный угол клеток, читающих набегание (поток сцены);
+    `stood` — что стояло на прошлом шаге; `held` — просвет, который поле держало прошлым шагом (кривизны); `asked` — кривизна,
+    которую путь просил прошлым шагом, 1/высота глаза: стоящее тело пойдёт по ней; `carried` — стоявшее прежде, увезённое моим
+    ходом туда, где оно теперь (вперёд · вбок · ниже глаза, высот глаза; `Vision._carry`): стоит, пока свидетель не увидит там
+    землю; `hor` — докуда глаз видит линии вдоль хода, высот глаза (прожитое, `Vision._way`; не дано — верхний дециль линий).
 
     СТОИТ то, что ближе земли на своём месте сверх двух своих точностей, на росте тела (ниже горизонта глаза: что выше,
     проходит над ним), и только как вещь — накрывает не одну клетку и держится во времени. Как далеко — `1/(чтение + sin γ)`,
-    высот глаза; линия лежит на земле — `1/tg γ`; своя дуга — поворот на ход, не круче дуг самого тела (на малом ходу поворот на
-    ход — шум). НОГАМ — набегание того, что стоит в полосе САМОГО ТЕЛА на своей дуге (±½ высоты глаза), 1/с — медиана
-    набегания его клеток: мир, текущий мимо, внимания не стоит (Игорь 09-29). РУКАМ, ВЗГЛЯДУ И «НАДО ПОВЕРНУТЬ» НОГ — поле
-    безопасного хода (Gibson & Crooks 1938): популяция дуг (`ARCS`), каждую закрывает стоящее в её полосе с зазором (±1 высота
-    глаза), за линией вдоль хода, которую тело на ней пересечёт, она открыта наполовину, а дальше, чем глаз видит линии,
-    открытость не судится; просветы — холмы популяции (подряд открытые сверх обычного дуги), и между ними ЛАТЕРАЛЬНОЕ
-    ТОРМОЖЕНИЕ: холм, чья опора сильнее — вход ⊕ то, что поле держало прошлым шагом, — гасит прочие (двухолмие усредняет
-    близкие цели и выбирает одну из далёких — Ottes, Van Gisbergen & Eggermont 1984; поле с латеральным торможением —
-    Trappenberg et al. 2001; мерено 09-29: у фургона оба обхода открыты одинаково в 100% шагов — вектор всей популяции
-    гасил их в ноль); куда открыто — популяционный вектор выбранного холма (не победитель-дуга — Lee, Rohrer & Sparks 1988),
-    настойчивость — доля всего открытого сверх обычного во всей открытости. Стоящему телу путь читают одни глаза, а своя дуга
-    стоящего — та, которую путь просит: по ней оно пойдёт. → {`loom` (1/с; None —
+    высот глаза; своя дуга — поворот на ход, не круче полного поворота руля (на малом ходу поворот на ход — шум). НОГАМ —
+    набегание того, что стоит в полосе САМОГО ТЕЛА на своей дуге (±½ высоты глаза), 1/с — медиана набегания его клеток: мир,
+    текущий мимо, внимания не стоит (Игорь 09-29). РУКАМ, ВЗГЛЯДУ И «НАДО ПОВЕРНУТЬ» НОГ — поле безопасного хода (Gibson &
+    Crooks 1938): популяция путей (`ARCS` × `TURNS` — дуга до курса, дальше прямо), каждый закрывает стоящее в его полосе с
+    зазором (±1 высота глаза), за линией, которую тело на нём пересечёт, он открыт наполовину, а дальше горизонта открытость
+    не судится; открытость пути — докуда он открыт, в мере того, сколько его в виду (крутой путь в улицу открыт так же, как
+    прямой вдоль улицы); каждая кривизна выпрямляется туда, где открыта сильнее. Просветы — холмы популяции (подряд открытые
+    сверх обычного кривизны), и между ними ЛАТЕРАЛЬНОЕ ТОРМОЖЕНИЕ: холм, чья опора сильнее — вход ⊕ то, что поле держало
+    прошлым шагом, — гасит прочие (двухолмие усредняет близкие цели и выбирает одну из далёких — Ottes, Van Gisbergen &
+    Eggermont 1984; поле с латеральным торможением — Trappenberg et al. 2001; мерено 09-29: у фургона оба обхода открыты
+    одинаково в 100% шагов — вектор всей популяции гасил их в ноль); куда открыто — популяционный вектор выбранного холма (не
+    победитель — Lee, Rohrer & Sparks 1988), настойчивость — доля всего открытого сверх обычного во всей открытости. Стоящему
+    телу путь читают одни глаза, а своя дуга стоящего — та, которую путь просит: по ней оно пойдёт. → {`loom` (1/с; None —
     глаз не читал, 0 — ничего не набегает), `near` — насколько близко то, что стоит в полосе тела, 1/высота глаза (медиана
-    `1/R`; 0 — ничего не стоит; читается и стоя — глазами), `flow`, `ground` (1/с), `stood` (клетки), `ask` — куда открыто в мере прожитой
-    настойчивости, 1/высота глаза (None — не прожито), `way` — хорда этой дуги на горизонте, рад от оси тела (глазу),
-    `insist`, `held` — выбранный просвет (дуги), `points` — стоящее этого шага (вперёд · вбок · ниже глаза, высот глаза)}."""
-    out = {"loom": None, "near": None, "flow": float("nan"), "ground": float("nan"), "way": None, "ask": None,
+    `1/R`; 0 — ничего не стоит; читается и стоя — глазами), `flow`, `ground` (1/с), `stood` (клетки), `ask` — куда открыто в
+    мере прожитой настойчивости, 1/высота глаза (None — не прожито), `way` — докуда открыт выбранный путь: направление его
+    дальней открытой точки в той же мере, рад от оси тела (глазу: смотрят туда, куда идут, так далеко, как открыто), `ways` —
+    дальние точки прочих просветов с их опорой в доле выбранного [(рад, доля), …] (К ОТКРЫТОМУ — курс и взгляд: курс берёт
+    выбранный, взгляд зовут все), `insist`, `held` — выбранный просвет (кривизны), `points` — стоящее этого шага (вперёд ·
+    вбок · ниже глаза, высот глаза)}."""
+    out = {"loom": None, "near": None, "flow": float("nan"), "ground": float("nan"), "way": None, "ways": [], "ask": None,
            "insist": float("nan"), "stood": None, "held": None, "points": None}
     if q is None:
         return out
@@ -187,10 +243,9 @@ def way_of(G, x, gam, q, near, lx, lg, turn, step_s, norm, area=None, stood=None
         # стоявшее прежде стоит там, куда его увёз мой ход: у бока тела, где глаза не видят парой, — тоже (околотелесное)
         fwd, side = np.r_[fwd, carried[:, 0]], np.r_[side, carried[:, 1]]
         R = np.r_[R, np.hypot(carried[:, 0], carried[:, 1])]
-    lf = 1.0 / np.tan(lg)                                             # линия лежит на земле: угол под горизонтом
-    ls = lf * np.tan(lx)
-    # своя дуга: поворот на ход, не круче дуг тела; стоящее тело пойдёт по дуге, которую путь просит
-    k = max(-ARCS[-1], min(ARCS[-1], float(turn) / G if flows else float(asked)))
+    lines = np.zeros((0, 2)) if lines is None else np.asarray(lines, dtype=float)
+    # своя дуга: поворот на ход, не круче полного поворота руля; стоящее тело пойдёт по дуге, которую путь просит
+    k = max(-FULL_LOCK, min(FULL_LOCK, float(turn) / G if flows else float(asked)))
     ahead = (np.abs(side - 0.5 * k * fwd * fwd) < BODY_HALF) & (fwd > 0.0)   # стоит в полосе самого тела на своей дуге
     if ahead.any():
         out["near"] = float(np.median(1.0 / R[ahead]))
@@ -198,32 +253,45 @@ def way_of(G, x, gam, q, near, lx, lg, turn, step_s, norm, area=None, stood=None
     qs = qs[np.isfinite(qs)]
     if flows and qs.size:
         out["loom"] = max(0.0, float(np.median(qs))) / step_s
-    # горизонт — докуда глаз видит линии вдоль хода: дальше открытость не судится. Дуга вдоль дороги пересекает линии позже
-    #   всех — она и открыта сильнее: дорога тянет
-    if not lf.size:
+    # горизонт — докуда глаз видит линии вдоль хода: дальше открытость не судится. Путь вдоль дороги пересекает линии позже
+    #   всех — он и открыт сильнее: дорога тянет
+    if not len(lines):
         return out
-    hor = float(hor) if hor else float(np.percentile(lf, 90))
-    kk = ARCS[:, None]
-    across = side[None] - 0.5 * kk * fwd[None] * fwd[None]
-    s_st = np.where((np.abs(across) < LANE_HALF) & (fwd[None] > 0.0), fwd[None], np.inf).min(axis=1, initial=np.inf)
-    across = ls[None] - 0.5 * kk * lf[None] * lf[None]
-    s_ln = np.where((np.abs(across) < BODY_HALF) & (lf[None] >= NEAR_POINT), lf[None], np.inf).min(axis=1, initial=np.inf)
-    stop = np.minimum(s_st, hor)
-    opened = (np.minimum(s_ln, stop) + HALF_SATURATED * np.maximum(0.0, stop - s_ln)) / hor
-    over = np.clip(opened - float((opened * ARC_W).sum() / ARC_W.sum()), 0.0, None) * ARC_W
-    tot, whole = float(over.sum()), float((opened * ARC_W).sum())
+    hor = float(hor) if hor else float(np.percentile(lines[:, 0], 90))
+    far = np.hypot(lines[:, 0], lines[:, 1]) >= NEAR_POINT                # ближе ближней точки — капот и то, что под телом
+    s_st = along_paths(fwd, side, LANE_HALF).min(axis=2, initial=np.inf)
+    s_ln = along_paths(lines[far, 0], lines[far, 1], BODY_HALF).min(axis=2, initial=np.inf)
+    view = path_in_view(hor)
+    stop = np.minimum(s_st, view)
+    # докуда путь открыт, в мере того, сколько его в виду: до линии — целиком, за ней — наполовину
+    opens = (np.minimum(s_ln, stop) + HALF_SATURATED * np.maximum(0.0, stop - s_ln)) / view
+    # каждая кривизна выпрямляется туда, где открыта сильнее
+    j = opens.argmax(axis=1)
+    rows = np.arange(ARCS.size)
+    opened, reach = opens[rows, j], stop[rows, j]
+    over = np.clip(opened - float(opened.mean()), 0.0, None)
+    tot, whole = float(over.sum()), float(opened.sum())
     out["insist"] = tot / whole if whole > 0.0 else 0.0
-    # холмы популяции — подряд открытые сверх обычного дуги; опора холма — его вход ⊕ то, что поле держало там прошлым шагом
+    # холмы популяции — подряд открытые сверх обычного кривизны; опора холма — его вход ⊕ то, что поле держало там прошлым шагом
     on = over > 0.0
     hill = np.where(on, np.cumsum(on & ~np.r_[False, on[:-1]]), 0)
     support = np.bincount(hill, weights=over + (held if held is not None else 0.0), minlength=int(hill.max()) + 1)
     support[0] = 0.0
-    chosen = over * (hill == int(np.argmax(support))) if tot > 0.0 else over
+    best = int(np.argmax(support))
+    chosen = over * (hill == best) if tot > 0.0 else over
     out["held"] = chosen
     toward = float((chosen * ARCS).sum() / chosen.sum()) if chosen.sum() > 0.0 else 0.0
+
+    def aim(w) -> float:
+        """Направление дальней открытой точки просвета — популяцией его путей, рад от оси тела."""
+        a = np.array([np.arctan2(*path_point(i, int(j[i]), float(reach[i]))[::-1]) for i in np.flatnonzero(w > 0.0)])
+        return float((w[w > 0.0] * a).sum() / w[w > 0.0].sum())
     if norm:
-        ask = toward * min(1.0, out["insist"] / float(norm))
-        out["ask"], out["way"] = ask, 0.5 * ask * hor
+        scale = min(1.0, out["insist"] / float(norm))
+        out["ask"] = toward * scale
+        out["way"] = aim(chosen) * scale if chosen.sum() > 0.0 else 0.0
+        out["ways"] = [(aim(over * (hill == h)), float(support[h] / support[best]))
+                       for h in range(1, int(hill.max()) + 1) if h != best and support[h] > 0.0]
     return out
 
 
@@ -385,7 +453,7 @@ class Vision:
         fld, cb = self.field(), self.rt._cerebellum
         q, mu = fld._q0, fld._mu0
         if q is None or mu is None or not step_s > 0.0:
-            out = way_of(float("nan"), None, None, None, None, None, None, 0.0, step_s, None)
+            out = way_of(float("nan"), None, None, None, None, None, 0.0, step_s, None)
             if body is not None:
                 out["ground"] = float(body.flow)
             return out
@@ -439,9 +507,8 @@ class Vision:
         turn = float(took[0]) if took is not None else 0.0
         step = float(body.flow) * step_s if body is not None else (G if flows else 0.0)
         pts = self._carry_lines(step, turn, now, (fx, fy))
-        lx, lg = np.arctan2(pts[:, 1], pts[:, 0]), np.arctan2(1.0, pts[:, 0])
         carried, cells = self._carry(step, turn, x, gam, fld._width, ed, sd, eq, sq)
-        out = way_of(G, x, gam, q, nearer(ed, sd, eq, sq, gam.shape), lx, lg, turn, step_s,
+        out = way_of(G, x, gam, q, nearer(ed, sd, eq, sq, gam.shape), pts[:, :2], turn, step_s,
                      cb.limit("insist") if cb is not None else None, fld._area[:, None] * moves, self._stood, self._held,
                      asked, carried, self._reach.center())
         self._stood, self._held = out["stood"], out["held"]
@@ -603,9 +670,16 @@ class Vision:
         dug = self.rt.thing._dig_thing([view], label=label, at=act, extent=float(extent))
         from adapters.eye import head_view
         head = head_view(sight)
+        layout = self.rt.place._scene_layout(head)
+        # матрицы проекций узнавания (вид вещи и раскладка места — в ядро и гиппокамп) строятся здесь, вне замка ядра: узнавание
+        #   под замком их только читает
+        bc = self.rt.substrate.belief_core
+        for p in ([bc._projector] if bc is not None else []) + [self.rt.place._place_proj()]:
+            p.prepare(int(view.numel()) if hasattr(view, "numel") else int(np.asarray(view).size))
+            p.prepare(int(layout.size))
         # снимок мига: событие и памятность — этого кадра. «Есть ли пара» (`paired`) спрашивается у глаза, а не у того, кто
         # передал кадры: правый кадр может прийти и не дать биения. Без пары дальность — nan, сведение — ноль
-        return {"layout": self.rt.place._scene_layout(head),   # раскладка места — периферия карты головы
+        return {"layout": layout,                 # раскладка места — периферия карты головы
                 "head": head,            # карта головы этого взгляда — ожидание места ему (`Stream`)
                 "world": world,          # прожитое кадра: шаг мира взглядом мига
                 "event": bool(self.event),

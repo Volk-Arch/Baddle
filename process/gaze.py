@@ -2,7 +2,8 @@
 
 Своего состояния у органа нет: ожидание мига он читает у ядра, места и вещи. Место впереди отдаёт ПРЕДСКАЗАНИЕ — ожидаемую раскладку, которая входит в ландшафт взгляда
 остатком против памяти (`expected_layout` → `want_cells` → `saccade.saccade_field`); вещь отдаёт ЦЕЛЬ — тягу (x, y, сила) для
-`saccade.bias_field`; идущее тело целит взгляд ТУДА, КУДА ИДЁТ (`_going`) — первое звено цепи движений «глаз → руки».
+`saccade.bias_field`; идущее тело целит взгляд ТУДА, КУДА ИДЁТ (`_going`), прочие просветы поля путей зовут его тоже
+(`_openings`). Руки взгляда не читают: курс берёт поле.
 """
 from __future__ import annotations
 
@@ -23,7 +24,12 @@ class Gaze:
             w = place._place_index(ahead["view"])
             want = place._places_core().mean(w) if w is not None else None
             bc = self.rt.substrate.belief_core
-            held = [(k, float(bc._hold[k])) for k in bc.held_keys()] if bc is not None else []
+            held = []
+            for k in (bc.held_keys() if bc is not None else []):
+                # слово в уме ведёт взгляд к своей вещи (обратная шестерёнка `thing_of_word`: «дом» — к файлу дома); слово без
+                #   живой вещи — просто слово
+                t = self.rt.thing.thing_of_word(str(k)[len("слово:"):]) if str(k).startswith("слово:") else None
+                held.append((f"вещь:t{t}" if t is not None else k, float(bc._hold[k])))
             return {"ahead": ahead, "want": want, "held": held}
 
     def expected_layout(self, ex: "dict | None" = None):
@@ -97,6 +103,21 @@ class Gaze:
         x, y = on_head(0.0 if way is None else float(way), -radians(EYE_REST_DEG), neck)
         return (float(x), float(y), float(go))
 
+    def _openings(self) -> list:
+        """ПРОЧИЕ ПРОСВЕТЫ ЗОВУТ ВЗГЛЯД (К ОТКРЫТОМУ — две популяции одной карты: курс берёт выбранный просвет, взгляд зовут все):
+        дальняя открытая точка каждого невыбранного просвета поля путей (`world["ways"]`) — в систему головы на высоте покоя глаза,
+        сила — опора просвета в доле выбранного. Тягу пути ослабляет спад хода, эту — нет: притормозил — посмотрел, куда ещё можно
+        (Игорь 09-30). → [(x, y рад, доля), …]."""
+        from math import radians
+
+        from adapters.eye import EYE_REST_DEG
+        from process.body import on_head
+        vs, iw = self.rt._video_stream, self.rt.vision.world
+        if vs is None or vs._depth_law is None or iw is None:
+            return []
+        neck = float(vs._depth_law["neck"]) if "neck" in vs._depth_law else 0.0
+        return [(*on_head(float(a), -radians(EYE_REST_DEG), neck), float(s)) for a, s in iw["ways"]]
+
     def _held_gaze(self, ex: "dict | None" = None) -> list:
         """Вещь целит глаз — двумя правами. Мысль: вещь, которую держит общее ядро, тянет фовею туда, где её объектный
         файл стоит сейчас (`ThingField.where`, перевезённое ходом мира), пока файл жив (мир на его месте объяснён
@@ -104,14 +125,28 @@ class Gaze:
         стоит, тянет его к себе силой своей жизни — объектное внимание, которое у зверя держит предмет через саккады в
         сторону и возвращает к нему (Kahneman & Treisman 1992, объектные файлы; Pylyshyn 1989, слежение за несколькими
         предметами до ~4), и оно доязыковое: имени вещи не нужно. Не к месту, где вещь видели когда-то: на новой сцене
-        взгляд ушёл бы к прошлой вещи. Тянут ВСЕ — каждая своей силой, как популяция."""
+        взгляд ушёл бы к прошлой вещи. МЕСТО, которое держит мысль (план по карте мест), тянет глаз туда, где его вход лежит от
+        меня (`PlaceFloor.toward`): глаз заглядывает туда, куда ведёт маршрут, раньше, чем тело там (Lappi 2018; Lehtonen et al.
+        2014); руки его не читают — путь берёт только то, что поле видит открытым. Тянут ВСЕ — каждая своей силой, как популяция."""
+        import numpy as _np
+        from math import radians
+
+        from adapters.eye import EYE_REST_DEG
+        from core.suppression_posterior import HALF_SATURATED
+        from process.body import on_head
+        ex = ex if ex is not None else self._expectation()
+        pulls, thought = [], set()
+        vs = self.rt._video_stream
+        neck = float(vs._depth_law["neck"]) if vs is not None and vs._depth_law is not None and "neck" in vs._depth_law else 0.0
+        for k, _wgt in ex["held"]:
+            ks = str(k)
+            if ks.startswith("место:p") and ks[len("место:p"):].isdigit():
+                az = self.rt.place.toward(int(ks[len("место:p"):]))
+                if az is not None:
+                    pulls.append((*on_head(az, -radians(EYE_REST_DEG), neck), float(min(1.0, max(0.0, _wgt)))))
         t = self.rt.thing._things
         if t is None or t.where.shape[0] == 0:
-            return []
-        ex = ex if ex is not None else self._expectation()
-        import numpy as _np
-        from core.suppression_posterior import HALF_SATURATED
-        pulls, thought = [], set()
+            return pulls
         for k, _wgt in ex["held"]:
             ks = str(k)
             if not ks.startswith("вещь:t") or not ks[len("вещь:t"):].isdigit():

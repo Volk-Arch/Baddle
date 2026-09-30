@@ -294,6 +294,24 @@ class PlaceFloor:
                 xf = _np.asarray(bc._project(lp), dtype=float) % (2 * _np.pi)
                 bc.plant_edge(xf, xt, durable=(f"место:p{prev}", f"место:p{w}"))
 
+    def toward(self, w: int) -> "float | None":
+        """ГДЕ МЕСТО ОТ МЕНЯ — перевод «от мира к себе» (ретроспленальная кора: Vann, Aggleton & Maguire 2009; гонщик смотрит в
+        поворот раньше, чем тот виден): направление на вход в место `w` — первый вид ямы в файле, поза в одометрии тела, — от
+        оси тела, рад (вправо — плюс). None — ямы нет, вид без позы, тело в этом месте или оно позади (туда глаз не посмотрит)."""
+        import numpy as _np
+        pf, vs = self._places, self.rt._video_stream
+        if pf is None or vs is None or w == self._place_cur:
+            return None
+        views = _np.flatnonzero(_np.asarray(pf.well[:pf.n]) == int(w))
+        if not views.size:
+            return None
+        q = _np.asarray(pf.pose[int(views[0])][:2], dtype=float)
+        b = vs.body
+        if not _np.isfinite(q).all() or not float(_np.hypot(q[0] - b.x, q[1] - b.y)) > 0.0:
+            return None
+        az = (float(_np.arctan2(q[1] - b.y, q[0] - b.x)) - float(b.heading) + _np.pi) % (2.0 * _np.pi) - _np.pi
+        return az if abs(az) < 0.5 * _np.pi else None
+
     def where_am_i(self) -> dict:
         """«Где я» — the read side of the place map: {view, known, n_places[, ahead_confidence]}; {} while there is no
         place. `known` — the place was recognised on entry, not merely stored. A separate answer from «что вижу»
