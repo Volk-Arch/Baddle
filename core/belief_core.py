@@ -16,6 +16,9 @@ from core.suppression_posterior import HALF_SATURATED
 from utils.swallow import swallowed
 
 TWO_PI = 2 * np.pi
+#: УСТАЛОСТЬ ПРОЙДЕННОГО — что остаётся от неё за миг (`Runtime.MOMENT_S`); присутствие за миг прибавляет единицу. Один закон
+#:   на узлы мысли (`_tire_row`) и на акты тела (`process.wheel.Wheel`: ожидание)
+FATIGUE_KEEP = 0.99
 
 # Чанк, сложившийся снова, углубляет свой бассейн; ночь спускает непрожитое (`rem_downscale`) — единственный предел
 # вместилища есть употребление.
@@ -361,7 +364,7 @@ class BeliefCore(Belief):
         return HALF_SATURATED + (1.0 - HALF_SATURATED) * (1.0 - f / (f.max() + 1e-12))
 
     def _tire_row(self, r: int) -> None:
-        self._fat[: self._k] *= 0.99
+        self._fat[: self._k] *= FATIGUE_KEEP
         self._fat[r] += 1.0
 
     def tire(self, key) -> None:
@@ -371,8 +374,8 @@ class BeliefCore(Belief):
             self._tire_row(r)
 
     def rest(self) -> None:
-        """Шага нет — усталость спадает тем же законом (×0.99)."""
-        self._fat[: self._k] *= 0.99
+        """Шага нет — усталость спадает тем же законом (×`FATIGUE_KEEP`)."""
+        self._fat[: self._k] *= FATIGUE_KEEP
 
     def freshness(self, key) -> float:
         """Бодрость узла — та же, что входит в чтение; 1 для узла вне вместилища."""

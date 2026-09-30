@@ -185,7 +185,7 @@ def around(m):
 
 
 def way_of(G, x, gam, q, near, lines, turn, step_s, norm, area=None, stood=None, held=None, carried=None, hor=None,
-           looked=None) -> dict:
+           looked=None, tired=0.0) -> dict:
     """ПУТЬ — ЗАКОН ЧТЕНИЯ, без метров (Игорь 09-28: «человек не считает дальность, он смотрит скорость набегания»). Клетки:
     места от оси тела (`x` — вправо, `gam` — ниже, рад), доля пути до содержимого за шаг `q`; `near` — насколько содержимое
     клеток ближе земли на своём месте, его точность и судится ли клетка (`nearer`); края на земле `lines` (вперёд · вбок,
@@ -195,7 +195,8 @@ def way_of(G, x, gam, q, near, lines, turn, step_s, norm, area=None, stood=None,
     стоявшее прежде, увезённое моим ходом туда, где оно теперь (вперёд · вбок · ниже глаза, высот глаза; `Vision._carry`):
     стоит, пока свидетель не увидит там землю; `hor` — докуда глаз видит края на земле, высот глаза (прожитое, `Vision._way`;
     не дано — верхний дециль краёв этого шага); `looked(рад)` — смотрел ли глаз недавно в это направление, 0…1 (метки
-    осмотра). Всё — в системе ХОДА: вперёд — туда, куда тело идёт (глядя назад — назад).
+    осмотра); `tired` — насколько устало ожидание тела (0…1, `Wheel.tired`). Всё — в системе ХОДА: вперёд — туда, куда тело
+    идёт (глядя назад — назад).
 
     СТОИТ то, что ближе земли на своём месте сверх двух своих точностей, на росте тела (ниже горизонта глаза: что выше,
     проходит над ним), и только как вещь — накрывает не одну клетку и держится во времени. Как далеко — `1/(чтение + sin γ)`,
@@ -315,17 +316,18 @@ def way_of(G, x, gam, q, near, lines, turn, step_s, norm, area=None, stood=None,
         out["held"] = chosen
         toward = float((chosen * ARCS).sum() / chosen.sum()) if chosen.sum() > 0.0 else 0.0
         if norm:
-            # спрос — в мере прожитой настойчивости поля ⊕ того, насколько закрыт путь самого тела: прямо нельзя — открытое
-            #   зовёт в полную силу (Игорь 09-30: «объезды — только если нельзя прямо»); стоящее тело ставит колесо туда, куда
-            #   пойдёт
-            scale = min(1.0, out["insist"] / float(norm) + 1.0 - opened_to(ahead)) if flows else 1.0
+            # спрос — в мере прожитой настойчивости поля ⊕ того, насколько закрыт путь самого тела, В МЕРЕ УСТАЛОСТИ ОЖИДАНИЯ:
+            #   закрытое впереди тело сперва ждёт — за машиной едут, и это нормально (Игорь 10-01: «главное — стартовать, если
+            #   поехала другая»), — и лишь ожидание, которому мир не ответил, отдаёт курс обходу (live15f E1: обход сразу увёл
+            #   тело на встречку, 13 касаний); стоящее тело ставит колесо туда, куда пойдёт, в той же мере
+            scale = min(1.0, out["insist"] / float(norm) + (1.0 - opened_to(ahead)) * float(tired)) if flows else float(tired)
             out["ask"] = toward * scale
             out["way"] = aim(chosen) * scale if chosen.sum() > 0.0 else 0.0
             # прочие просветы зовут взгляд своей силой в доле выбранного — непосмотренный в полную, посмотренный вполовину
             out["ways"] = [(aim(over * (hill == h)), min(1.0, float(raw[h] / raw[best])) * (1.0 - HALF_SATURATED * seen_h[h]))
                            for h in range(1, nh + 1) if h != best and raw[h] > 0.0]
     if not flows:
-        ahead = own(toward)                                          # стоящее тело пойдёт туда, куда поле открыто на этом шаге
+        ahead = own(out["ask"] if out["ask"] is not None else 0.0)   # стоящее тело пойдёт туда, куда поставит колесо
     out["open"] = opened_to(ahead)
     qs = q[stand][ahead[:fresh]]
     qs = qs[np.isfinite(qs)]
@@ -575,7 +577,7 @@ class Vision:
             return float(min(1.0, m[near, 2].max())) if near.any() else 0.0
         out = way_of(G, x, gam, q, nearer(ed, sd, eq, sq, gam.shape), pts[:, :2], turn, step_s,
                      cb.limit("insist") if cb is not None else None, fld._area[:, None] * moves, self._stood, self._held,
-                     carried, self._reach.center(), looked)
+                     carried, self._reach.center(), looked, self.rt.wheel.tired())
         self._stood, self._held = out["stood"], out["held"]
         # ПРИЗРАКИ — что один свидетель видит ближе земли, а поле не судит стоящим (далеко от фовеи клетка груба, едущее само
         #   свидетели не согласуют): тело знает, что там что-то есть, но не оценивает, пока не посмотрит (Игорь 10-01: «фургон
