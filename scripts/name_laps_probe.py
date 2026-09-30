@@ -89,7 +89,7 @@ def main() -> int:
         if w is None or t is None:
             continue
         ax, ay = float(t.where[w, 0]), float(t.where[w, 1])
-        said = rt.thing.looking_at()
+        said = rt.thing.looking_at()[0]
         if lap == 0:
             lap0.append((x, y, yaw, ax, ay, int(w)))
             if w in named:

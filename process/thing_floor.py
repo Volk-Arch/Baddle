@@ -201,15 +201,34 @@ class ThingFloor:
             return None
         return int(w)
 
-    def looking_at(self) -> "str | None":
-        """«На что я смотрю» — имя вещи, которую глаз держит сейчас, тем чтением, каким её читает осмотр (`_read_dug`):
-        слово файла по шестерёнке (`thing_word`), иначе слово, чьей памяти знаком её вид этого мига (`Familiar.read`) —
-        так рот знает и вещь прошлого круга, у файла которой ребра нет. Сторона чтения для рта (`llm_gateway`). None —
-        глаз ничего не держит или вещь безымянна: безымянное рту не выдумывается."""
+    def looking_at(self) -> "tuple[str | None, str | None]":
+        """«На что я смотрю и где оно» — чтение для рта (`llm_gateway`) → (слово, сторона). Слово — имя вещи, которую глаз
+        держит сейчас, тем чтением, каким её читает осмотр (`_read_dug`): слово файла по шестерёнке (`thing_word`), иначе
+        слово, чьей памяти знаком её вид этого мига (`Familiar.read`) — так рот знает и вещь прошлого круга, у файла которой
+        ребра нет; None — вещь безымянна: безымянное рту не выдумывается. Сторона — `_side`. Глаз ничего не держит —
+        (None, None)."""
         w = self._attended()
         if w is None:
+            return None, None
+        return self.thing_word(f"t{w}")[0] or self.name_of(self.rt._gaze_hold["view"])[0], self._side(w)
+
+    def _side(self, w: int) -> "str | None":
+        """С какой стороны ТЕЛА вещь `w` — «прямо» · «справа» · «слева»: направление её файла (система головы, вправо — плюс)
+        ⊕ где голова стоит на теле (шея закона источника: тело = голова ⊕ шея, обратное `body.on_head`); у источника без шеи
+        голова и есть тело. Файл без направления (карточка: осмотр без акта прибытия) стороны не имеет → None."""
+        import math
+        from adapters.eye import EYE_RANGE_DEG
+        x = float(self._things.where[w, 0])
+        if not math.isfinite(x):
             return None
-        return self.thing_word(f"t{w}")[0] or self.name_of(self.rt._gaze_hold["view"])[0]
+        vs = self.rt._video_stream
+        law = vs._depth_law if vs is not None else None
+        az = x + (float(law["neck"]) if law is not None and "neck" in law else 0.0)
+        # «прямо» — что глаз берёт от оси тела сам, без головы (`EYE_RANGE_DEG`, тот же край, за которым взгляд зовёт шею,
+        #   `Wheel._neck_pull`); дальше к вещи поворачивают голову — она сбоку
+        if abs(az) <= math.radians(EYE_RANGE_DEG):
+            return "прямо"
+        return "справа" if az > 0.0 else "слева"
 
     def name_attended(self, word: str) -> bool:
         """Совместное внимание: слово учителя, сказанное одно, пока глаз держит живой файл, называет ЭТУ вещь — тем же

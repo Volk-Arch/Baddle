@@ -253,13 +253,13 @@ class LLMGateway:
         except Exception:
             swallowed()
 
-        # на что смотрю — слово вещи, которую глаз держит сейчас (`ThingFloor.looking_at`: шестерёнка вещь → слово,
-        #   названное учителем); безымянная вещь молчит — рту нечего выдумывать
+        # на что смотрю и где оно — слово вещи, которую глаз держит сейчас, и сторона тела, где она (`ThingFloor.looking_at`:
+        #   шестерёнка вещь → слово, названное учителем; угол взгляда ⊕ шея); безымянная вещь молчит — рту нечего выдумывать
         thing_context = ""
         try:
-            _t = runtime.thing.looking_at() if runtime is not None else None
+            _t, _s = runtime.thing.looking_at() if runtime is not None else (None, None)
             if _t:
-                thing_context = f"\nЯ сейчас смотрю на: {_t}."
+                thing_context = f"\nЯ сейчас смотрю на: {_t}" + (f", {_s}" if _s else "") + "."
         except Exception:
             swallowed()
         blocks = f"{body_context}{place_context}{thing_context}{abstraction_context}{wave_context}{causal_context}"
