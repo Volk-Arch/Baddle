@@ -167,7 +167,13 @@ class Wheel:
             lim = cb.limit(name)
             return None if x is None or x != x or not lim else float(x) / lim
         away = self._read("away")
+        # КАТИТСЯ НЕ ТУДА, КУДА СМОТРИТ — сперва стоп (live15h E3: голова вернулась вперёд, а тело укатилось назад ещё на 8 м в
+        #   очередь, 10 касаний): ход против взгляда сверх «стоит» (половина ближней точки за секунду — ниже шум хода стоящего), в
+        #   той же мере
+        still = HALF_SATURATED * NEAR_POINT
+        against = min(1.0, max(0.0, -self._travel() - still) / still)
         return {"open": self._read("open"), "away": None if away is None else (away if pace > 0.0 else HALF_SATURATED * away),
+                "against": against,
                 "loom": unit(held if pace > 0.0 else 0.0, "loom"),
                 "need": unit(0.5 * pace * held * eh if held is not None and eh else None, "lon"),
                 "turn": unit(abs(ask) * pace if ask is not None else None, "turn"),
