@@ -185,15 +185,14 @@ def around(m):
             | np.pad(m, ((0, 1), (0, 0)))[1:])
 
 
-def way_of(G, x, gam, q, near, lines, turn, step_s, norm, area=None, stood=None, held=None, goal=None, asked=0.0,
+def way_of(G, x, gam, q, near, lines, turn, step_s, norm, area=None, stood=None, held=None, asked=0.0,
            carried=None, hor=None) -> dict:
     """ПУТЬ — ЗАКОН ЧТЕНИЯ, без метров (Игорь 09-28: «человек не считает дальность, он смотрит скорость набегания»). Клетки:
     места от оси тела (`x` — вправо, `gam` — ниже, рад), доля пути до содержимого за шаг `q`; `near` — насколько содержимое
     клеток ближе земли на своём месте, его точность и судится ли клетка (`nearer`); линии на земле `lines` (вперёд · вбок,
     высот глаза: видимые и те, что едут с моим ходом); свой поворот за шаг `turn` (рад, вправо — плюс); ход тела `G` (доля
     высоты глаза за шаг); прожитая настойчивость поля `norm`; `area` — телесный угол клеток, читающих набегание (поток сцены);
-    `stood` — что стояло на прошлом шаге; `held` — просвет, выбранный прошлым шагом (кривизны); `goal` — цель акта прошлого
-    шага (вперёд · вбок, высот глаза) или None — прямо; `asked` — кривизна,
+    `stood` — что стояло на прошлом шаге; `held` — просвет, который поле держало прошлым шагом (кривизны); `asked` — кривизна,
     которую путь просил прошлым шагом, 1/высота глаза: стоящее тело пойдёт по ней; `carried` — стоявшее прежде, увезённое моим
     ходом туда, где оно теперь (вперёд · вбок · ниже глаза, высот глаза; `Vision._carry`): стоит, пока свидетель не увидит там
     землю; `hor` — докуда глаз видит линии вдоль хода, высот глаза (прожитое, `Vision._way`; не дано — верхний дециль линий).
@@ -221,7 +220,7 @@ def way_of(G, x, gam, q, near, lines, turn, step_s, norm, area=None, stood=None,
     выбранный, взгляд зовут все), `insist`, `held` — выбранный просвет (кривизны), `points` — стоящее этого шага (вперёд ·
     вбок · ниже глаза, высот глаза)}."""
     out = {"loom": None, "near": None, "flow": float("nan"), "ground": float("nan"), "way": None, "ways": [], "ask": None,
-           "insist": float("nan"), "stood": None, "held": None, "goal": None, "points": None}
+           "insist": float("nan"), "stood": None, "held": None, "points": None}
     if q is None:
         return out
     if area is not None:
@@ -275,65 +274,28 @@ def way_of(G, x, gam, q, near, lines, turn, step_s, norm, area=None, stood=None,
     over = np.clip(opened - float(opened.mean()), 0.0, None)
     tot, whole = float(over.sum()), float(opened.sum())
     out["insist"] = tot / whole if whole > 0.0 else 0.0
-    # холмы популяции — подряд открытые сверх обычного кривизны; латеральное торможение: сильнейший гасит прочие
+    # холмы популяции — подряд открытые сверх обычного кривизны; опора холма — его вход ⊕ то, что поле держало там прошлым шагом
     on = over > 0.0
     hill = np.where(on, np.cumsum(on & ~np.r_[False, on[:-1]]), 0)
-    support = np.bincount(hill, weights=over, minlength=int(hill.max()) + 1)
+    support = np.bincount(hill, weights=over + (held if held is not None else 0.0), minlength=int(hill.max()) + 1)
     support[0] = 0.0
     best = int(np.argmax(support))
-    chosen = over * (hill == best) if tot > 0.0 else np.zeros_like(over)
+    chosen = over * (hill == best) if tot > 0.0 else over
     out["held"] = chosen
+    toward = float((chosen * ARCS).sum() / chosen.sum()) if chosen.sum() > 0.0 else 0.0
 
     def aim(w) -> float:
         """Направление дальней открытой точки просвета — популяцией его путей, рад от оси тела."""
         a = np.array([np.arctan2(*path_point(i, int(j[i]), float(reach[i]))[::-1]) for i in np.flatnonzero(w > 0.0)])
         return float((w[w > 0.0] * a).sum() / w[w > 0.0].sum())
-    if not norm:
-        return out
-    out["ways"] = [(aim(over * (hill == h)), float(support[h] / support[best]))
-                   for h in range(1, int(hill.max()) + 1) if h != best and support[h] > 0.0]
-    # ЦЕЛЬ АКТА (Игорь 09-30: «по умолчанию прямо, объезд — только если нельзя прямо; берёшь цель, движешься к ней, после —
-    #   прямо в другом направлении, либо продолжаешь, если поворот долгий»; курс притягивается целью — Fajen & Warren 2003; второй
-    #   полупериод смены полосы не планируется, его запускает мир — Wallis et al. 2002): точка на земле, которую везёт мой ход —
-    #   шаг тела и поворот каналов. Акт кончает мир: цель пройдена (ближе ближней точки), её накрыл прямой путь (в полосе тела
-    #   прямо впереди — дальше просто прямо), путь к ней закрыло стоящее или поле замолкло
-    straight = int(np.argmin(np.abs(ARCS)))
-    if goal is not None:
-        f, sd = float(goal[0]) - (G if G == G else 0.0), float(goal[1])
-        c, s_ = np.cos(float(turn)), np.sin(float(turn))
-        goal = np.array([f * c + sd * s_, -f * s_ + sd * c])
-        kg = 2.0 * goal[1] / float(goal @ goal)
-        chord = float(np.hypot(*goal))
-        s_goal = chord if abs(kg) < 1e-9 else abs(2.0 * np.arcsin(min(1.0, 0.5 * chord * abs(kg))) / kg)
-        # …или ни один путь поля к ней уже не довернёт (дуга через неё круче путей)
-        if (goal[0] < NEAR_POINT or abs(goal[1]) < BODY_HALF or tot <= 0.0 or abs(kg) > FULL_LOCK
-                or s_st[int(np.argmin(np.abs(ARCS - kg))), -1] < s_goal):
-            goal = None
-    if goal is None and tot > 0.0 and held is not None and bool(((held > 0.0) & (chosen > 0.0)).any()):
-        # ПРЯМО НЕЛЬЗЯ — прямой путь кончается (стоящим или линией) ближе, чем лежит выход сильнейшего просвета, державшегося
-        #   второй шаг; цель — на путях этого просвета, открытых сильнее прямого, там, где они выпрямляются (выход поворота; у
-        #   смены полосы — точка в соседней полосе, Salvucci & Gray 2004), или докуда открыты, что ближе; популяцией путей. Внутри
-        #   своей полосы (±1 высота глаза) любое место годно — туда цель не рождается (Boer; Summala 2007)
-        #   (⊗ «прямо нельзя» — что-то открыто сильнее прямого: волосок разницы рождал цели на прямой дороге; ⊗ цель до первой
-        #   линии, что пересекут: ближняя линия своей полосы у тела — цель выходила ближе ближней точки, live13z E1 встал вплотную
-        #   к фургону)
-        w = chosen * (opened > opened[straight])
-        idx = np.flatnonzero(w > 0.0)
-        if idx.size:
-            pts = np.array([path_point(i, int(j[i]), min(float(_S_END[i, j[i]]) if _CURVED[i, j[i]] else np.inf,
-                                                          float(stop[i, j[i]]))) for i in idx])
-            g = (w[idx, None] * pts).sum(axis=0) / w[idx].sum()
-            L0 = float(min(s_ln[straight].min(), stop[straight].min()))       # докуда открыт прямой путь
-            if g[0] >= NEAR_POINT and abs(g[1]) >= LANE_HALF and L0 < float(np.hypot(*g)):
-                goal = g
-    out["goal"] = goal
-    if goal is None:
-        out["ask"], out["way"] = 0.0, 0.0                                # прямо — и глаз смотрит прямо, куда идёт
-        return out
-    # к цели — дуга через неё, не круче путей поля: по мере доворота цель ложится прямо, и просьба убывает сама
-    out["ask"] = max(-FULL_LOCK, min(FULL_LOCK, 2.0 * goal[1] / float(goal @ goal)))
-    out["way"] = float(np.arctan2(goal[1], goal[0]))                  # глаз — на цель: смотри, куда едешь
+    if norm:
+        scale = min(1.0, out["insist"] / float(norm))
+        out["ask"] = toward * scale
+        out["way"] = aim(chosen) * scale if chosen.sum() > 0.0 else 0.0
+        out["ways"] = [(aim(over * (hill == h)), float(support[h] / support[best]))
+                       for h in range(1, int(hill.max()) + 1) if h != best and support[h] > 0.0]
     return out
+
 
 class Vision:
     """От света до снимка мига и его узнавания. Состояния между кадрами — стоячее поле и прожитое шага."""
@@ -351,8 +313,7 @@ class Vision:
         self._neck_prev = None           # где голова стояла на теле на прошлом шаге мира, рад
         self.world = None                # прожитое последнего шага мира: shift · surprise · explained · путь
         self._stood = None               # что стояло на прошлом шаге (клетки взгляда): вещь держится во времени
-        self._held = None                # просвет, который поле выбрало прошлым шагом (кривизны): цель рождается из державшегося
-        self._goal = None                # цель акта: точка на земле (вперёд · вбок, высот глаза), едет с моим ходом; None — прямо
+        self._held = None                # просвет, который поле дуг выбрало прошлым шагом: выбор держится, пока открыт
         self._carried = None             # стоявшее прежде: вперёд · вбок · ниже глаза, высот глаза — едет с моим ходом
         self._lines_held = None          # линии на земле, что глаз видел: вперёд · вбок · след клетки, высот глаза — едут с ходом
         self._reach = None               # докуда глаз видит линии вдоль хода — прожитое глаза (`Lived`, окно глаза)
@@ -550,9 +511,9 @@ class Vision:
         pts = self._carry_lines(step, turn, now, (fx, fy))
         carried, cells = self._carry(step, turn, x, gam, fld._width, ed, sd, eq, sq)
         out = way_of(G, x, gam, q, nearer(ed, sd, eq, sq, gam.shape), pts[:, :2], turn, step_s,
-                     cb.limit("insist") if cb is not None else None, fld._area[:, None] * moves, self._stood, self._held, self._goal,
+                     cb.limit("insist") if cb is not None else None, fld._area[:, None] * moves, self._stood, self._held,
                      asked, carried, self._reach.center())
-        self._stood, self._held, self._goal = out["stood"], out["held"], out["goal"]
+        self._stood, self._held = out["stood"], out["held"]
         # что глаза видят стоящим теперь, едет дальше свежим, а прежнее — там, где свежего нет
         kept = None if carried is None else carried[~(cells[2] & out["stood"][cells[0], cells[1]])]
         fresh = out["points"]
