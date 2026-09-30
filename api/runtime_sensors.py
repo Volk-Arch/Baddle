@@ -30,6 +30,7 @@ class SensorsMixin:
         ухо из своих потоков. Сессия записи держит замок целиком; рот и учитель уха зовутся вне его."""
         import threading
         self._core = threading.RLock()
+        from process.acts import Acts
         from process.episodes import Episodes
         from process.gaze import Gaze
         from process.place_floor import PlaceFloor
@@ -44,6 +45,7 @@ class SensorsMixin:
         self.wheel = Wheel(self)
         self.episodes = Episodes(self)
         self.vestibular = Vestibular(self)
+        self.acts = Acts(self)
 
     def _stream(self):
         """Поток мигов — один на дом (`process.stream.Stream`), заводится первым кадром."""
