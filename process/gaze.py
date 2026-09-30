@@ -90,7 +90,7 @@ class Gaze:
         проскальзывание, что читает поле). → (направление x, y в системе
         головы, рад; сила = темп тела): стоящее смотрит куда хочет, на ходу взгляд стянут к пути. Цель входит в ландшафт
         СЛАГАЕМЫМ своей клетки, не множителем: гладкая дорога объяснена и пуста, и множить на ней нечего."""
-        from math import radians
+        from math import pi, radians
 
         from adapters.eye import EYE_REST_DEG
         from process.body import on_head
@@ -100,7 +100,9 @@ class Gaze:
         go, neck = w
         iw = self.rt.vision.world
         way = iw["way"] if iw is not None else None
-        x, y = on_head(0.0 if way is None else float(way), -radians(EYE_REST_DEG), neck)
+        # путь — в системе хода: голова смотрит назад — тело идёт туда, и путь лежит позади тела
+        travel = pi if self.rt.vision._back else 0.0
+        x, y = on_head(travel + (0.0 if way is None else float(way)), -radians(EYE_REST_DEG), neck)
         return (float(x), float(y), float(go))
 
     def _openings(self) -> list:
@@ -108,7 +110,7 @@ class Gaze:
         дальняя открытая точка каждого невыбранного просвета поля путей (`world["ways"]`) — в систему головы на высоте покоя глаза,
         сила — опора просвета в доле выбранного. Тягу пути ослабляет спад хода, эту — нет: притормозил — посмотрел, куда ещё можно
         (Игорь 09-30). → [(x, y рад, доля), …]."""
-        from math import radians
+        from math import pi, radians
 
         from adapters.eye import EYE_REST_DEG
         from process.body import on_head
@@ -116,7 +118,8 @@ class Gaze:
         if vs is None or vs._depth_law is None or iw is None:
             return []
         neck = float(vs._depth_law["neck"]) if "neck" in vs._depth_law else 0.0
-        return [(*on_head(float(a), -radians(EYE_REST_DEG), neck), float(s)) for a, s in iw["ways"]]
+        travel = pi if self.rt.vision._back else 0.0
+        return [(*on_head(travel + float(a), -radians(EYE_REST_DEG), neck), float(s)) for a, s in iw["ways"]]
 
     def _held_gaze(self, ex: "dict | None" = None) -> list:
         """Вещь целит глаз — двумя правами. Мысль: вещь, которую держит общее ядро, тянет фовею туда, где её объектный

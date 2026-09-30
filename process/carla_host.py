@@ -8,7 +8,7 @@ per pair), the IMU (canals ⊕ otoliths ⊕ surface jolt) and contact — collis
 as separate bits (`drive_host.HIT_*`): paint is told to the judge and does not hurt. No depth or
 semantic camera: depth is earned by the pair, the world's labels are not a judge (`docs/eye.md` §11).
   ctrl      → throttle ∈ [−1, 1] is the body's PEDAL: plus is gas, minus is brake — the feet belong to the body; the gear is
-              the world's: a brake held at rest longer than `REVERSE_HOLD_S` goes back, and the same brake pushes
+              where the head looks: a head turned back (past a quarter turn) sees through the rear of the body, and gas goes back
   sync mode → world.tick() paces the ring; the judge's world (`waits`) ticks only after the eye took the last frame
 """
 from __future__ import annotations
@@ -40,18 +40,17 @@ CARLA_FOV_DEG = 90.0
 #:   (`scripts/carla_live_capture.py`).
 CAM_X_M = 1.3
 # Шея тела: как быстро полная тяга поворачивает голову и докуда она поворачивается — геометрия тела, как высота глаза
-#   (взяты человеческими: удобный поворот головы ~90°/с, предел ~70°); чем шея отвечает тяге, мышца проживает сама.
+#   (удобный поворот головы ~90°/с, взят человеческим; докуда — до взгляда назад: водитель, сдавая назад, оборачивается ⊕
+#   смотрит в зеркало — у тела машины это одна ось, голова оборачивается целиком, и за четвертью оборота глаза смотрят с
+#   зада кузова, `REAR`); чем шея отвечает тяге, мышца проживает сама.
 #   У ГОЛОВЫ ЕСТЬ МАССА: тяга мышцы — момент, а не скорость; скорость поворота выходит на тягу за `NECK_TAU_S` (момент
 #   инерции головы к вязкости шеи, у человека ~0.1…0.3 с).
 NECK_RATE_RAD_S = 1.5
-NECK_MAX_RAD = 1.2
+NECK_MAX_RAD = math.pi
 NECK_TAU_S = 0.15
 CAM_Z_M = 1.6
-#: ЗАДНИЙ ХОД — у мира, не у тела (Игорь 09-29: «можно сделать долгим удержанием тормоза»): тормоз, продержанный на месте
-#:   дольше `REVERSE_HOLD_S`, включает заднюю передачу, и тот же тормоз толкает тело назад; тормоз отпущен — передача вперёд.
-#:   «На месте» — медленнее `STILL_MS`. Выбрано как устройство машины (коробка), не органа
-REVERSE_HOLD_S = 1.0
-STILL_MS = 0.1
+#: ЗАДНИЙ ХОД — туда, куда смотрит голова (Игорь 10-01: «может не тормозом, а если смотрит назад и газует»): голова,
+#:   обернувшаяся дальше четверти оборота, — передача назад, и газ везёт тело туда, куда оно смотрит; тормоз — тормоз
 
 
 class Head:
@@ -335,6 +334,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
         # закон источника: оптика обеих камер, темп, высота глаза, база
         # …и геометрия тела: где его перёд относительно глаза (половина длины кузова ⊕ сдвиг его центра − вынос камеры)
         _bb = ego.bounding_box
+        # ЗАД КУЗОВА — откуда смотрят глаза обернувшейся головы, м от корня (x вперёд)
+        rear_x = float(_bb.location.x) - float(_bb.extent.x)
         ring.init_header({"fov_deg": _CAM_FOV, "v_design": V_DESIGN_MS,
                           "eye_h": _eye_h_m(), "baseline": CARLA_BASELINE_M, "wide_fov": WFOV,
                           "nose": max(0.0, float(_bb.location.x) + float(_bb.extent.x) - CAM_X_M),
@@ -374,7 +375,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         ctr = 0
         sim_time = 0.0
         head = Head()                                      # голова на шее — поворот, с массой
-        held_s, back = 0.0, False                          # сколько тормоз держится на месте; задняя ли передача
+        back = False                                       # голова смотрит назад
         hb_grace = time.time() + 30.0
         last_hit_t = -9.0
         while True:
@@ -398,8 +399,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
             v_now = ego.get_velocity()
             v_ms = math.sqrt(v_now.x ** 2 + v_now.y ** 2)
             pedal = float(np.clip(throttle, -1.0, 1.0))
-            # the gear is the world's (`REVERSE_HOLD_S`): a brake held at rest goes back. Under the autopilot the TM drives —
-            # the substrate watches and feels
+            # the gear is where the head looks (a head turned back past a quarter turn goes back). Under the autopilot the TM
+            # drives — the substrate watches and feels
             if _instr is not None:
                 _tp_i = ego.get_transform()
                 _wl_i = cmap.get_waypoint(_tp_i.location, project_to_road=True, lane_type=carla.LaneType.Driving)
@@ -426,14 +427,13 @@ def host_main(shm_name: str, cfg: dict) -> None:
             #   живёт только своими руками (`Wheel.live_frame`)
             wt.foreign = 1.0 if (_autopilot or _holds) else 0.0
             if not _autopilot and not _holds:
-                held_s = held_s + 1.0 / fps if pedal < 0.0 and (v_ms < STILL_MS or back) else 0.0
-                back = held_s >= REVERSE_HOLD_S
                 ego.apply_control(carla.VehicleControl(
-                    throttle=-pedal if back else max(0.0, pedal), brake=0.0 if back else max(0.0, -pedal), reverse=back,
+                    throttle=max(0.0, pedal), brake=max(0.0, -pedal), reverse=abs(head.yaw) > 0.5 * math.pi,
                     steer=float(np.clip(steer, -1.0, 1.0))))
             # голова: мышца шеи поворачивает её тягой (под автопилотом голова тоже своя)
             head.step(float(ring.ctrl[C_NECK]), 1.0 / fps)
             wt.neck = head.yaw
+            back = abs(head.yaw) > 0.5 * math.pi                  # голова смотрит назад — глаза у зада кузова, передача назад
             if head.yaw != 0.0:
                 # глаза поворачиваются вокруг левого глаза (правый идёт по дуге — разнос глаз остаётся поперёк взгляда).
                 #   `set_transform` прикреплённого датчика здесь МИРОВОЙ, не относительный (проверено живьём 09-20:
@@ -441,7 +441,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 _c, _s, _et = math.cos(head.yaw), math.sin(head.yaw), ego.get_transform()
                 for _eye, _ey, _ez in eyes:
                     _eye.set_transform(carla.Transform(
-                        _et.transform(carla.Location(x=CAM_X_M - _ey * _s, y=_ey * _c, z=_ez)),
+                        _et.transform(carla.Location(x=(rear_x if back else CAM_X_M) - _ey * _s, y=_ey * _c, z=_ez)),
                         carla.Rotation(pitch=_et.rotation.pitch, yaw=_et.rotation.yaw + math.degrees(head.yaw),
                                        roll=_et.rotation.roll)))
             world.tick()
@@ -521,8 +521,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             speed_u = math.sqrt(v.x ** 2 + v.y ** 2) * H_PER_M
             wt.speed = speed_u / 2.6                         # host telemetry: eye heights/s ÷ 2.6 (the judge scales back)
             _c = ego.get_control()                           # чем вели машину: автопилот или своя команда — одним каналом
-            # педаль — как её жало тело: на задней передаче мотор толкает ТОРМОЗОМ (мир включил её сам), и телу это тормоз, не газ
-            wt.steer, wt.throttle = float(_c.steer), (-float(_c.throttle) if _c.reverse else float(_c.throttle) - float(_c.brake))
+            wt.steer, wt.throttle = float(_c.steer), float(_c.throttle) - float(_c.brake)   # педаль, как её жало тело
             if kinds:
                 ring.push_hit(kinds, min(1.5, speed_u / max(V_DESIGN_H, 1e-6)))
             ring.publish(ctr, _meta_from(wt, sim_time), retina)

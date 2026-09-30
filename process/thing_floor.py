@@ -213,7 +213,7 @@ class ThingFloor:
         return self.thing_word(f"t{w}")[0] or self.name_of(self.rt._gaze_hold["view"])[0], self._side(w)
 
     def _side(self, w: int) -> "str | None":
-        """С какой стороны ТЕЛА вещь `w` — «прямо» · «справа» · «слева»: направление её файла (система головы, вправо — плюс)
+        """С какой стороны ТЕЛА вещь `w` — «прямо» · «справа» · «слева» · «сзади»: направление её файла (система головы, вправо — плюс)
         ⊕ где голова стоит на теле (шея закона источника: тело = голова ⊕ шея, обратное `body.on_head`); у источника без шеи
         голова и есть тело. Файл без направления (карточка: осмотр без акта прибытия) стороны не имеет → None."""
         import math
@@ -223,11 +223,13 @@ class ThingFloor:
             return None
         vs = self.rt._video_stream
         law = vs._depth_law if vs is not None else None
-        az = x + (float(law["neck"]) if law is not None and "neck" in law else 0.0)
+        az = math.remainder(x + (float(law["neck"]) if law is not None and "neck" in law else 0.0), 2.0 * math.pi)
         # «прямо» — что глаз берёт от оси тела сам, без головы (`EYE_RANGE_DEG`, тот же край, за которым взгляд зовёт шею,
         #   `Wheel._neck_pull`); дальше к вещи поворачивают голову — она сбоку
         if abs(az) <= math.radians(EYE_RANGE_DEG):
             return "прямо"
+        if abs(az) > 0.5 * math.pi:
+            return "сзади"                      # голова обернулась — вещь позади тела
         return "справа" if az > 0.0 else "слева"
 
     def name_attended(self, word: str) -> bool:

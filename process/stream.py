@@ -72,6 +72,12 @@ class Stream:
             g = self._eye if self._eye is not None else (0.0, -float(np.radians(EYE_REST_DEG)))
         jump = float(st["jump"])
         st["jump"] = 0.0
+        if own["flip"]:
+            # голова обернулась (или вернулась): глаза смотрят с другого конца тела — держать прежнюю точку нечем, и поле берёт
+            #   взгляд заново, как на саккаде
+            st["dir"] = st["well"] = st["build"] = None
+            st["held_s"], st["extent"], st["taken"] = 0.0, 0.0, 0.0
+            g = (0.0, -float(np.radians(EYE_REST_DEG)))
         c = (float(np.clip(g[0], -orb, orb)), float(np.clip(g[1], -orb, orb)))
         if c != (float(g[0]), float(g[1])) and st["dir"] is not None:   # точка ушла за орбиту — держать её нечем
             st["dir"] = st["well"] = st["build"] = None
@@ -79,7 +85,7 @@ class Stream:
         prev = self._eye
         eye = (0.0, 0.0) if prev is None else (c[0] - prev[0], c[1] - prev[1])
         # прыжок — акт взгляда дальше фовеи, который глаз сделал (или первый взгляд): поле берёт его заново
-        saccade = prev is None or jump > float(default_eye().thf)
+        saccade = prev is None or jump > float(default_eye().thf) or bool(own["flip"])
         self._eye = c
         return self._eye, eye, saccade
 
@@ -136,6 +142,12 @@ class Stream:
         #   просвет, взгляд зовут все
         for ox, oy, share in self.rt.gaze._openings():
             rest = rest + share * float(prio.max()) * spot(sight, (ox, oy))
+        # ПРИЗРАКИ ЗОВУТ ВЗГЛЯД (`Vision._way`): что-то у пути тела, что поле видит одним свидетелем и не судит, — рассмотреть его
+        #   фовеей; рассмотренное ложится в околотелесное пространство и призраком быть перестаёт
+        ghost = m["world"]["ghost"]
+        if ghost is not None and bool(ghost.any()):
+            from core.suppression_posterior import HALF_SATURATED
+            rest = rest + HALF_SATURATED * float(prio.max()) * ghost
         # БАЗА ГЛАЗА — покой глаза (Игорь 09-28: звено само стремится к базе, поворот — акт, который стоит усилия; 09-29: у
         #   расслабленного глаза — на пару градусов ниже прямого, `EYE_REST_DEG`): пятно карты там весом обычного побуждения поля,
         #   всегда — где ничего необычного не зовёт, взгляд возвращается домой, и стоящее тело не остаётся у края орбиты; идущему

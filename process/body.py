@@ -11,9 +11,10 @@ from collections import deque
 
 def on_head(az: float, el: float, neck: float) -> tuple:
     """Направление тела (вправо `az` · вверх `el`, рад от его оси) → в систему ГОЛОВЫ, что стоит на шее: поворот шеи
-    вычитается. Один закон — фокусу расширения поля (`Vision.world_step`: куда идёт тело) и цели взгляда идущего тела
-    (`Gaze._going`); где голова стоит — проприоцепция шеи."""
-    return float(az) - float(neck), float(el)
+    вычитается (по кругу: голова, обернувшаяся назад, видит то, что позади тела, у себя впереди). Один закон — фокусу
+    расширения поля (`Vision.world_step`: куда идёт тело) и цели взгляда идущего тела (`Gaze._going`); где голова стоит —
+    проприоцепция шеи."""
+    return math.remainder(float(az) - float(neck), 2.0 * math.pi), float(el)
 
 
 class Body:

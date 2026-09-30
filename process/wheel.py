@@ -8,8 +8,10 @@
 хода» вместо хода, ни правил стоящего тела. Звенья — мышцы у базы: руки прямо, ноги отпущены, голова прямо; чтения их
 возбуждают, мир замыкает петлю.
 
-Задний ход — у мира (тормоз, удержанный стоя, едет назад): стоящее тело, которому закрыты все пути, тормозит — и отходит, пока
-поле не откроет путь; отступ кончает чтение, а не одометрия. Учится тело только ошибкой мира: УДАР — что тело прожило перед
+ЗАДНИЙ ХОД — ТУДА, КУДА СМОТРИТ ГОЛОВА (Игорь 10-01: «если смотрит назад и газует»): стоящее тело, которому путь впереди
+закрыт сильнее, чем позади (насколько тело знает, что позади), оборачивается; глаза смотрят с зада кузова, все чтения — в
+системе хода, и газ везёт тело туда, куда оно смотрит; впереди, насколько тело помнит, открылось сильнее, чем позади, — голова
+возвращается. Отход кончает чтение, а не одометрия, и позади глаз видит то, во что пятится. Учится тело только ошибкой мира: УДАР — что тело прожило перед
 ним, то «слишком» (`Cerebellum.hurt`). Руль и педаль в чужих руках (учитель, закон источника `foreign`) звеньям пар не дают —
 живутся нормы мира.
 """
@@ -22,7 +24,7 @@ from adapters.eye import EYE_RANGE_DEG
 from core.suppression_posterior import HALF_SATURATED
 from process import vectors
 from process.muscle import LAGS
-from process.vision import FULL_LOCK
+from process.vision import FULL_LOCK, NEAR_POINT
 
 #: СВОЙ ДИАПАЗОН ГЛАЗА, рад — анатомия (`adapters.eye.EYE_RANGE_DEG`): в нём глаз смотрит сам, сверх него голову поворачивает шея
 EYE_RANGE = math.radians(EYE_RANGE_DEG)
@@ -60,6 +62,14 @@ class Wheel:
         """Ход тела, 1/с (`Body.flow`: несут отолиты, тянет глаз)."""
         vs = self.rt._video_stream
         return float(vs.body.flow) if vs is not None else float("nan")
+
+    def _gear(self) -> float:
+        """Куда тело идёт: +1 — вперёд, −1 — голова смотрит назад, и тело идёт туда (проприоцепция шеи)."""
+        return -1.0 if self.rt.vision._back else 1.0
+
+    def _travel(self) -> float:
+        """Ход тела туда, куда оно смотрит, 1/с: глядя назад и пятясь — плюс."""
+        return self._gear() * self._pace()
 
     # ── чем кадр прожит ────────────────────────────────────────────────────────────────────────
     def live_frame(self, crashed: bool, crash_speed: float, depth_law, dt, parvo: bool) -> None:
@@ -107,9 +117,11 @@ class Wheel:
         # ПАРЫ ЗВЕНЬЕВ — только своей тягой (Held & Hein 1963). Ноги: «газ → толчок отолитов» на ходу вперёд ниже своего (там
         #   ответ газу линеен; на своём ходу газ держит ход, толчка нет). Руки: «руль на ходу тела → поворот каналов»
         own = cb.own_pace()
-        if "throttle" in depth_law and float(depth_law["throttle"]) >= 0.0 and own is not None and 0.0 <= pace < own:
+        ahead = self._gear() > 0.0                    # пары — хода вперёд: назад ответ звеньев другой
+        if ("throttle" in depth_law and float(depth_law["throttle"]) >= 0.0 and own is not None and 0.0 <= pace < own
+                and ahead):
             cb.feet.feel(gas, g_lon, cb._t, bool(crashed))
-        if "steer" in depth_law and pace > 0.0:
+        if "steer" in depth_law and pace > 0.0 and ahead:
             cb.hands.feel(float(depth_law["steer"]) * pace, float(depth_law["yaw_rate"]), cb._t, bool(crashed))
 
     # ── рефлексы ──────────────────────────────────────────────────────────────────────────────
@@ -119,11 +131,10 @@ class Wheel:
         с которым тело жило без боли; не прожито — None и не действует): набегание, державшееся самый долгий лаг; НАДО
         ТОРМОЗИТЬ — тормоз, которого это набегание потребует на ЭТОМ ходу (ход × набегание / 2 — Lee 1976), в мере прожитого
         толчка; НАДО ПОВЕРНУТЬ — поворот, которого путь просит на этом ходу, против прожитого; бросок и толчок отолитов;
-        поток сцены. Стоя ни одно из них не тормозит: ход ноль — тормозить нечего, и тормоз стоящего есть только «прочь» —
-        вполсилы: мир отвечает на него задним ходом той же силы, а назад глаз не смотрит; на ходу вперёд «прочь» тормозит
-        в полную силу."""
+        поток сцены. Все — в системе хода: глядя назад, «вперёд» — позади тела. Стоя ни одно из них не тормозит: ход ноль —
+        тормозить нечего, и тормоз стоящего есть только «прочь» — вполсилы; на ходу «прочь» тормозит в полную силу."""
         cb, iw = self.rt._cerebellum, self.rt.vision.world
-        pace, held = max(self._pace(), 0.0), self._held()
+        pace, held = max(self._travel(), 0.0), self._held()
         ask = self._read("ask")
         law = self.rt._video_stream._depth_law
         eh = float(law["eye_h"]) if "eye_h" in law else None
@@ -144,8 +155,9 @@ class Wheel:
         (`world["ask"]`, 1/высота глаза), не быстрее своего звена `1/(e·τ)`; спроса нет — к базе, прямо. Сколько колеса на
         дугу — прожитый ответ рук (`Muscle`: поворот каналов на руль и ход); пока он не прожит — мера самого поля: полный ход
         колеса есть самый крутой путь популяции (`FULL_LOCK`). Хода руки не читают: дуга — место колеса, и стоя оно встаёт
-        туда же. Петлю замыкает мир: тело повернуло — путь впереди другой, и спрос с ним. Колесо в чужих руках — держат его
-        они. → руль этого тика."""
+        туда же. Петлю замыкает мир: тело повернуло — путь впереди другой, и спрос с ним. Пятясь, колесо ведёт дугу зеркально:
+        тело, идущее задом, поворачивает туда, куда смотрит, обратным колесом. Колесо в чужих руках — держат его они. → руль
+        этого тика."""
         cb, dt = self.rt._cerebellum, self._dt
         steer = self._motor_steer
         if "foreign" in law and bool(law["foreign"]):
@@ -154,7 +166,7 @@ class Wheel:
         lived = g is not None and g > 0.0
         rate = dt / (math.e * max(float(cb.hands.lag) if lived else float(LAGS[-1]), dt, 1e-3))   # скорость звена
         ask = self._read("ask")
-        to = 0.0 if ask is None else max(-1.0, min(1.0, ask / (g if lived else FULL_LOCK)))
+        to = 0.0 if ask is None else max(-1.0, min(1.0, self._gear() * ask / (g if lived else FULL_LOCK)))
         return steer + max(-rate, min(rate, to - steer))
 
     def _feet(self, vec: dict) -> tuple:
@@ -164,7 +176,7 @@ class Wheel:
         читал — газа нет, и идущее тело останавливается (стоящее стоит: тормоз стоя — знак миру «назад»)."""
         cb = self.rt._cerebellum
         if self.looming() is None:
-            brake = 1.0 if self._pace() > 0.0 else 0.0
+            brake = 1.0 if self._travel() > 0.0 else 0.0
             return -brake, 0.0, brake
         if not cb.limit("loom"):
             return 0.0, 0.0, 0.0
@@ -178,15 +190,25 @@ class Wheel:
     def _neck_pull(self, law) -> float:
         """ШЕЯ — разгрузить глаз, покой — база (Игорь 09-28: «шея по умолчанию прямо… поворот — акт, который стоит энергии»):
         голова идёт туда, где взгляд, ушедший за свой диапазон (`EYE_RANGE`), встанет на его край, а взгляд в своём диапазоне
-        голову не зовёт — она у базы, прямо на теле. Тяга — промах головы в мере того же диапазона: полная, когда голове
-        недостаёт целого диапазона глаза. Источник без шеи — тянуть нечем."""
+        голову не зовёт — она у базы. База — туда, куда тело пойдёт: ОБЕРНУТЬСЯ (Игорь 10-01: «смотрит назад и газует») —
+        стоящему телу путь туда, куда оно смотрит, закрыт сильнее, чем противоположный, насколько тело его знает (`away`
+        против `behind`; глядя назад — наоборот); открылось — голова возвращается. Тяга — промах головы в мере того же
+        диапазона: полная, когда голове недостаёт целого диапазона глаза. Источник без шеи — тянуть нечем."""
         if "neck" not in law:
             return 0.0
         neck = float(law["neck"])
+        away, behind = self._read("away"), self._read("behind")
+        ahead = self._gear() > 0.0
+        # стоит — ход меньше половины ближней точки за секунду: так далеко тело уходит, пока голова оборачивается
+        standing = abs(self._pace()) < HALF_SATURATED * NEAR_POINT
+        closed_ahead, closed_behind = (away, behind) if ahead else (behind, away)
+        back = (closed_ahead is not None and closed_behind is not None and closed_ahead > closed_behind
+                and (standing or not ahead))
+        base = math.pi if back else 0.0
         d0 = self.rt._gaze_hold["dir"]
-        gaze = neck + (float(d0[0]) if d0 is not None else 0.0)      # взгляд от оси тела
-        head = math.copysign(max(0.0, abs(gaze) - EYE_RANGE), gaze)  # где голове стоять, чтобы глаз был в своём диапазоне
-        return max(-1.0, min(1.0, (head - neck) / EYE_RANGE))
+        rel = math.remainder(neck + (float(d0[0]) if d0 is not None else 0.0) - base, 2.0 * math.pi)   # взгляд от базы
+        head = base + math.copysign(max(0.0, abs(rel) - EYE_RANGE), rel)  # где голове стоять, чтобы глаз был в своём диапазоне
+        return max(-1.0, min(1.0, math.remainder(head - neck, 2.0 * math.pi) / EYE_RANGE))
 
     def _motor_emit(self, trace) -> None:
         """Команда в след (`trace["motor"]`): руль — руки (`_hands`), педаль — ноги (`_feet`), шея (`_neck_pull`). `why`: «free» —
@@ -217,5 +239,6 @@ class Wheel:
                           # путь, как его прочли звенья: набегание стоящего (1/с), куда открыто (рад), настойчивость, спрос
                           #   (1/высота глаза), газ и тормоз, открыто · прочь
                           "field": (None if iw is None else (r("loom", 3), r("way", 4), r("insist", 4), r("ask", 4),
-                                                             round(gas, 2), round(brake, 2), r("open", 2), r("away", 2))),
+                                                             round(gas, 2), round(brake, 2), r("open", 2), r("away", 2),
+                                                             r("behind", 2))),
                           "neck": round(self._neck, 3)}
