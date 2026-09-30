@@ -683,8 +683,14 @@ def live(condition: str, rt=None) -> dict:
 
 
 #: на дороге — центр тела не дальше этого от оси ближайшей полосы проезжей части, м: полуширина полосы (~1.75) ⊕ колесо за
-#:   бордюром; полосы любые — встречная тоже дорога
+#:   бордюром; полосы любые — встречная тоже дорога (своя ли сторона — отдельной долей)
 ON_ROAD_M = 2.5
+#: перекрёсток: тики, где ближайшая полоса лежит в перекрёстке, со щелями короче этого, с, — один перекрёсток; после выхода
+#:   судится ещё столько, с, — сошло ли тело с дороги сразу за ним
+JUNC_GAP_S, JUNC_AFTER_S = 1.0, 3.0
+#: поворот в перекрёстке — ось дороги по ходу тела после выхода против оси до входа, град.: дальше этого — налево или
+#:   направо, дальше второго — назад
+TURN_SIDE_DEG, TURN_BACK_DEG = 30.0, 150.0
 
 
 def elementary(kinds: list, pose_log) -> dict:
@@ -693,7 +699,10 @@ def elementary(kinds: list, pose_log) -> dict:
     (край дороги, событий); ехало ли — доля тиков с ходом мира больше 1 м/с после первого хода и самая долгая стоянка после
     него, с; осталось ли на дороге — доля тиков в `ON_ROAD_M` от оси ближайшей полосы; путь, м, и сколько повернуло, град. Без
     полос и без метров от учителя (⊗ до 09-23: изгиб судился выходом в 1.5 м от пути учителя и курсом в 15° от его курса —
-    судья мерил подражание, а не езду)."""
+    судья мерил подражание, а не езду). Рядом, истиной карты мира (в орган не идёт): по своей стороне — доля тиков на дороге,
+    где курс тела согласен с направлением ближайшей полосы (встречная — полоса против курса), вне перекрёстков (там полосы
+    лежат крест-накрест); перекрёстки — каждый проход: когда вошло, с каким ходом, осталось ли на дороге в нём и `JUNC_AFTER_S`
+    после, куда повернуло, на своей ли стороне вышло. Лог позы без столбца перекрёстка (старше 09-30) — `junctions` None."""
     from process.drive_host import HIT_KERB, HIT_STATIC, HIT_VEHICLE, HIT_WALKER
     out = {"others": sum(1 for _t, k in kinds if k & (HIT_VEHICLE | HIT_WALKER)),
            "static": sum(1 for _t, k in kinds if k & HIT_STATIC),
@@ -717,7 +726,71 @@ def elementary(kinds: list, pose_log) -> dict:
     out["path_m"] = float(np.hypot(np.diff(x), np.diff(y)).sum())
     out["turned_deg"] = float(np.degrees(np.abs(np.diff(np.unwrap(np.radians(P[:, 4])))).sum()))
     out["world_s"] = float(t[-1] - t[0])
+    if P.shape[1] <= 9:                                    # лог без курса полосы — ни стороны, ни перекрёстков
+        out["own_side"], out["junctions"] = float("nan"), None
+        return out
+    road = P[:, 7] <= ON_ROAD_M
+    own = np.abs((P[:, 4] - P[:, 9] + 180.0) % 360.0 - 180.0) < 90.0
+    axis = np.where(own, P[:, 9], P[:, 9] + 180.0)         # ось дороги по ходу тела: встречная полоса, развёрнутая к курсу
+    # лог без столбца перекрёстка перекрёстков не видит — сторона судится на всех тиках дороги
+    junc = (P[:, 10] > 0.5) if P.shape[1] > 10 else np.zeros(len(P), dtype=bool)
+    out["own_side"] = float(own[road & ~junc].mean()) if (road & ~junc).any() else float("nan")
+    if P.shape[1] <= 10:
+        out["junctions"] = None
+        return out
+    s = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(x), np.diff(y)))])
+    eps: list = []                                         # [первый, последний] тик перекрёстка
+    for i in np.flatnonzero(junc):
+        if eps and t[i] - t[eps[-1][1]] < JUNC_GAP_S:
+            eps[-1][1] = int(i)
+        else:
+            eps.append([int(i), int(i)])
+    out["junctions"] = []
+    for i0, i1 in eps:
+        after = np.flatnonzero((t > t[i1]) & (t <= t[i1] + JUNC_AFTER_S))
+        end = int(after[-1]) if after.size else i1
+        turn = (float((axis[end] - axis[i0 - 1] + 180.0) % 360.0 - 180.0)
+                if i0 > 0 and after.size else float("nan"))
+        out["junctions"].append({
+            "t": float(t[i0]), "path_m": float(s[i0]), "pace": float(v[i0]), "inside_s": float(t[i1] - t[i0]),
+            "on_road": bool(road[i0:end + 1].all()), "turn_deg": turn,
+            "own_after": float(own[after].mean()) if after.size else float("nan"),
+            "whole": bool(t[-1] >= t[i1] + JUNC_AFTER_S)})
     return out
+
+
+def print_elementary(el: dict) -> None:
+    """Строки судьи элементарного: ЭЛЕМЕНТАРНО и ПЕРЕКРЁСТКИ — сводка и строка на каждый проход. Без лога позы — ни одной."""
+    if "moving" not in el:
+        return
+    print(f"   ЭЛЕМЕНТАРНО: другие {el['others']} · стоящее {el['static']} · бордюр {el['kerb']} · ехало "
+          f"{el['moving'] * 100:.0f}% (самая долгая стоянка {el['stop_s']:.1f} с) · на дороге {el['on_road'] * 100:.0f}% · "
+          f"путь {el['path_m']:.0f} м · повернуло {el['turned_deg']:.0f}° · мира {el['world_s']:.0f} с · "
+          f"по своей стороне {el['own_side'] * 100:.0f}%")
+    js = el["junctions"]
+    if js is None:
+        print("   ПЕРЕКРЁСТКИ: в логе позы нет столбца перекрёстка — не судятся")
+        return
+    if not js:
+        print("   ПЕРЕКРЁСТКИ: 0 — в перекрёсток нога не входила")
+        return
+
+    def way(d):
+        return ("не виден" if not np.isfinite(d) else "назад" if abs(d) > TURN_BACK_DEG
+                else "направо" if d > TURN_SIDE_DEG else "налево" if d < -TURN_SIDE_DEG else "прямо")
+
+    from collections import Counter
+    ways = Counter(way(j["turn_deg"]) for j in js)
+    print(f"   ПЕРЕКРЁСТКИ: {len(js)} · по дороге в нём и {JUNC_AFTER_S:.0f} с после {sum(j['on_road'] for j in js)}/{len(js)} · "
+          f"ход на входе p50 {float(np.median([j['pace'] for j in js])):.1f} м/с · поворот "
+          + " · ".join(f"{k} {n}" for k, n in ways.items()))
+    for j in js:
+        turn = f"поворот {way(j['turn_deg'])}" + (f" ({j['turn_deg']:+.0f}°)" if np.isfinite(j["turn_deg"]) else "")
+        side = ("—" if not np.isfinite(j["own_after"])
+                else f"{'своя сторона' if j['own_after'] >= 0.5 else 'встречная'} {j['own_after'] * 100:.0f}%")
+        print(f"      {j['t']:5.1f} с · путь {j['path_m']:3.0f} м · вход {j['pace']:4.1f} м/с · внутри {j['inside_s']:4.1f} с · "
+              f"по дороге {'да' if j['on_road'] else 'НЕТ'} · {turn} · после выхода {side}"
+              f"{'' if j['whole'] else ' · нога кончилась раньше'}")
 
 
 def standing(rec: dict) -> dict:
@@ -1120,11 +1193,7 @@ def main():
         tc = r["touch"]
         print(f"   чем коснулось, событий/мин мира: столкновение {tc['collision']:.2f} · бордюр {tc['kerb']:.2f} · "
               f"краска {tc['paint']:.2f} (краска — без бара: у неё нет телесного сигнала)")
-        el = r["elementary"]
-        if "moving" in el:
-            print(f"   ЭЛЕМЕНТАРНО: другие {el['others']} · стоящее {el['static']} · бордюр {el['kerb']} · ехало "
-                  f"{el['moving'] * 100:.0f}% (самая долгая стоянка {el['stop_s']:.1f} с) · на дороге {el['on_road'] * 100:.0f}% · "
-                  f"путь {el['path_m']:.0f} м · повернуло {el['turned_deg']:.0f}° · мира {el['world_s']:.0f} с")
+        print_elementary(r["elementary"])
         sd = r["standing"]
         print(f"   СТОЯ: ход тела p90 {sd['p90']:.2f} м/с на {sd['n']} шагах мира стоя" if sd["n"] else "   СТОЯ: шагов стоя нет")
         ha = r["hands"]

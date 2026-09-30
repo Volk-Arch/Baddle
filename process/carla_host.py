@@ -503,16 +503,19 @@ def host_main(shm_name: str, cfg: dict) -> None:
                     # x, y, yaw = ground truth (scoring only); ay, gz = the body's own vestibular sense, logged for sync;
                     # column 7 — metres from the axis of the nearest driving lane (the judge's «holds the lane»), column 8 —
                     # the same signed, right of the lane's direction plus, column 9 — the lane's own yaw (the lateral step
-                    # and the heading error the lane probe measures)
+                    # and the heading error the lane probe measures), column 10 — that lane's point lies in a junction, 1/0
+                    # (the judge's «crossings»; appended last — older logs end at column 9)
                     _wl = cmap.get_waypoint(_tp.location, project_to_road=True, lane_type=carla.LaneType.Driving)
                     _off = _tp.location.distance(_wl.transform.location) if _wl is not None else float("nan")
                     _rv = _wl.transform.get_right_vector() if _wl is not None else None
                     _side = ((_tp.location.x - _wl.transform.location.x) * _rv.x
                              + (_tp.location.y - _wl.transform.location.y) * _rv.y) if _rv is not None else float("nan")
                     _lyaw = _wl.transform.rotation.yaw if _wl is not None else float("nan")
+                    _junc = float(_wl.is_junction) if _wl is not None else float("nan")
                     _pose_log.write(f"{ctr},{sim_time:.3f},{_tp.location.x:.3f},"
                                     f"{_tp.location.y:.3f},{_tp.rotation.yaw:.3f},"
-                                    f"{imu_latest['ay']:.4f},{imu_latest['gz']:.4f},{_off:.3f},{_side:.3f},{_lyaw:.3f}\n")
+                                    f"{imu_latest['ay']:.4f},{imu_latest['gz']:.4f},{_off:.3f},{_side:.3f},{_lyaw:.3f},"
+                                    f"{_junc:.0f}\n")
                 except Exception:
                     swallowed()
             speed_u = math.sqrt(v.x ** 2 + v.y ** 2) * H_PER_M
