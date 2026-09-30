@@ -120,7 +120,8 @@ class Wheel:
         ТОРМОЗИТЬ — тормоз, которого это набегание потребует на ЭТОМ ходу (ход × набегание / 2 — Lee 1976), в мере прожитого
         толчка; НАДО ПОВЕРНУТЬ — поворот, которого путь просит на этом ходу, против прожитого; бросок и толчок отолитов;
         поток сцены. Стоя ни одно из них не тормозит: ход ноль — тормозить нечего, и тормоз стоящего есть только «прочь» —
-        вполсилы: мир отвечает на него задним ходом той же силы, а назад глаз не смотрит."""
+        вполсилы: мир отвечает на него задним ходом той же силы, а назад глаз не смотрит; на ходу вперёд «прочь» тормозит
+        в полную силу."""
         cb, iw = self.rt._cerebellum, self.rt.vision.world
         pace, held = max(self._pace(), 0.0), self._held()
         ask = self._read("ask")
@@ -131,7 +132,7 @@ class Wheel:
             lim = cb.limit(name)
             return None if x is None or x != x or not lim else float(x) / lim
         away = self._read("away")
-        return {"open": self._read("open"), "away": None if away is None else HALF_SATURATED * away,
+        return {"open": self._read("open"), "away": None if away is None else (away if pace > 0.0 else HALF_SATURATED * away),
                 "loom": unit(held if pace > 0.0 else 0.0, "loom"),
                 "need": unit(0.5 * pace * held * eh if held is not None and eh else None, "lon"),
                 "turn": unit(abs(ask) * pace if ask is not None else None, "turn"),

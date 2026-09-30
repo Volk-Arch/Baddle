@@ -242,6 +242,16 @@ def way_of(G, x, gam, q, near, lines, turn, step_s, norm, area=None, stood=None,
     lines = np.zeros((0, 2)) if lines is None else np.asarray(lines, dtype=float)
     toward = 0.0
     hor = float(hor) if hor else (float(np.percentile(lines[:, 0], 90)) if len(lines) else None)
+
+    def own(k) -> np.ndarray:
+        """Что стоит в полосе самого тела на дуге `k`."""
+        return (np.abs(side - 0.5 * k * fwd * fwd) < BODY_HALF) & (fwd > 0.0)
+
+    def opened_to(m) -> float:
+        """Докуда открыт путь тела в мере горизонта: до ближайшего из стоящего в его полосе (`m`)."""
+        return 1.0 if not m.any() else (min(1.0, float(fwd[m].min()) / hor) if hor else 0.0)
+    # ПУТЬ САМОГО ТЕЛА: своя дуга — поворот на ход, не круче путей поля
+    ahead = own(max(-FULL_LOCK, min(FULL_LOCK, float(turn) / G))) if flows else None
     if hor:
         # горизонт — докуда глаз видит края на земле: дальше открытость не судится. Путь вдоль дороги пересекает края позже
         #   всех — он и открыт сильнее: дорога тянет
@@ -289,16 +299,17 @@ def way_of(G, x, gam, q, near, lines, turn, step_s, norm, area=None, stood=None,
             a = np.array([np.arctan2(*path_point(i, int(j[i]), float(reach[i]))[::-1]) for i in np.flatnonzero(w > 0.0)])
             return float((w[w > 0.0] * a).sum() / w[w > 0.0].sum())
         if norm:
-            scale = min(1.0, out["insist"] / float(norm))
-            out["ask"] = toward * (scale if flows else 1.0)            # стоящее тело ставит колесо туда, куда пойдёт
+            # спрос — в мере прожитой настойчивости поля ⊕ того, насколько закрыт путь самого тела: прямо нельзя — открытое
+            #   зовёт в полную силу (Игорь 09-30: «объезды — только если нельзя прямо»); стоящее тело ставит колесо туда, куда
+            #   пойдёт
+            scale = min(1.0, out["insist"] / float(norm) + 1.0 - opened_to(ahead)) if flows else 1.0
+            out["ask"] = toward * scale
             out["way"] = aim(chosen) * scale if chosen.sum() > 0.0 else 0.0
             out["ways"] = [(aim(over * (hill == h)), float(support[h] / support[best]))
                            for h in range(1, int(hill.max()) + 1) if h != best and support[h] > 0.0]
-    # ПУТЬ САМОГО ТЕЛА: своя дуга — поворот на ход, не круче путей поля; стоящее тело пойдёт туда, куда поле открыто на этом шаге
-    k = max(-FULL_LOCK, min(FULL_LOCK, float(turn) / G)) if flows else toward
-    ahead = (np.abs(side - 0.5 * k * fwd * fwd) < BODY_HALF) & (fwd > 0.0)   # стоит в полосе самого тела на своей дуге
-    if ahead.any():
-        out["open"] = min(1.0, float(fwd[ahead].min()) / hor) if hor else 0.0
+    if not flows:
+        ahead = own(toward)                                          # стоящее тело пойдёт туда, куда поле открыто на этом шаге
+    out["open"] = opened_to(ahead)
     qs = q[stand][ahead[:fresh]]
     qs = qs[np.isfinite(qs)]
     if flows and qs.size:
