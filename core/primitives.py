@@ -29,6 +29,11 @@ def _wide_device():
     return torch.device("cuda") if torch.cuda.is_available() else None
 
 
+#: матрицы проекций — одна на (N фаз, сид, размерность входа) на весь дом: проекторы с тем же сидом (ядро и гиппокамп —
+#:   256 фаз, сид 42) делят её, а не строят дважды (вид вещи — 108 тыс. чисел: 111 МБ и ~0.3 с на матрицу, мерено 09-30)
+_R_CACHE: dict = {}
+
+
 class Projector:
     """Случайная проекция входа в N фаз ∈ [0, 2π): единичная норма входа, `R @ e ~ N(0,1)`, tanh на размах
     (недомасштабированный вход сваливает все фазы в π). `R` — своя на каждую размерность входа (вещь и место
@@ -36,12 +41,25 @@ class Projector:
     108 тыс. чисел, и на хосте проекция стоила 3 мс на вызов). Вход — массив хоста или тензор устройства (вид вещи живёт там и
     сюда не едет); последний вход хоста кешируется (тот же вектор проецируется дважды за тик)."""
 
-    __slots__ = ("n", "seed", "_Rs", "_key", "_val")
+    __slots__ = ("n", "seed", "_key", "_val")
 
     def __init__(self, n: int, seed: int):
         self.n, self.seed = int(n), int(seed)
-        self._Rs: dict = {}
         self._key = self._val = None
+
+    def prepare(self, width: int):
+        """Матрица для входа ширины `width` — построить, если её нет (строится секундами долей: зовущий делает это вне замка
+        ядра — на первом памятном кадре узнавание под замком стояло 0.6 с, мерено 09-30). → матрица."""
+        key = (self.n, self.seed, int(width))
+        R = _R_CACHE.get(key)
+        if R is None:
+            R = np.random.default_rng(self.seed + 1).standard_normal((self.n, int(width))).astype(np.float32)
+            dev = _wide_device()
+            if dev is not None:
+                import torch
+                R = torch.as_tensor(R, device=dev)
+            _R_CACHE[key] = R
+        return R
 
     def project(self, embedding) -> np.ndarray:
         if isinstance(embedding, np.ndarray) or not hasattr(embedding, "numel"):
@@ -54,14 +72,7 @@ class Projector:
             import torch
             e, key = embedding.reshape(-1).float(), None
             e = e / (torch.linalg.vector_norm(e) + 1e-9)
-        R = self._Rs.get(e.shape[0])
-        if R is None:
-            R = np.random.default_rng(self.seed + 1).standard_normal((self.n, e.shape[0])).astype(np.float32)
-            dev = _wide_device()
-            if dev is not None:
-                import torch
-                R = torch.as_tensor(R, device=dev)
-            self._Rs[e.shape[0]] = R
+        R = self.prepare(e.shape[0])
         if isinstance(R, np.ndarray):
             y = R @ (e if isinstance(e, np.ndarray) else e.cpu().numpy())
         else:
