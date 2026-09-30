@@ -302,23 +302,30 @@ def way_of(G, x, gam, q, near, lines, turn, step_s, norm, area=None, stood=None,
         f, sd = float(goal[0]) - (G if G == G else 0.0), float(goal[1])
         c, s_ = np.cos(float(turn)), np.sin(float(turn))
         goal = np.array([f * c + sd * s_, -f * s_ + sd * c])
-        kg = max(-FULL_LOCK, min(FULL_LOCK, 2.0 * goal[1] / float(goal @ goal)))
+        kg = 2.0 * goal[1] / float(goal @ goal)
         chord = float(np.hypot(*goal))
         s_goal = chord if abs(kg) < 1e-9 else abs(2.0 * np.arcsin(min(1.0, 0.5 * chord * abs(kg))) / kg)
-        if (goal[0] < NEAR_POINT or abs(goal[1]) < BODY_HALF or tot <= 0.0
+        # …или ни один путь поля к ней уже не довернёт (дуга через неё круче путей)
+        if (goal[0] < NEAR_POINT or abs(goal[1]) < BODY_HALF or tot <= 0.0 or abs(kg) > FULL_LOCK
                 or s_st[int(np.argmin(np.abs(ARCS - kg))), -1] < s_goal):
             goal = None
-    if (goal is None and tot > 0.0 and opened[straight] < opened.max() and held is not None
-            and bool(((held > 0.0) & (chosen > 0.0)).any())):
-        # ПРЯМО НЕЛЬЗЯ — что-то открыто сильнее прямого пути (холм сплошной по кривизне: прямой, закрытый фургоном, лежит в одном
-        #   холме с открытым обходом — live13y E1 стоял за ним с нулевым спросом), и сильнейший просвет держится второй шаг: цель — на его путях там, где они
-        #   выпрямляются (выход поворота), или до первой линии, что пересекут, или докуда открыты — что ближе; популяцией путей
-        w = chosen
+    if goal is None and tot > 0.0 and held is not None and bool(((held > 0.0) & (chosen > 0.0)).any()):
+        # ПРЯМО НЕЛЬЗЯ — прямой путь кончается (стоящим или линией) ближе, чем лежит выход сильнейшего просвета, державшегося
+        #   второй шаг; цель — на путях этого просвета, открытых сильнее прямого, там, где они выпрямляются (выход поворота; у
+        #   смены полосы — точка в соседней полосе, Salvucci & Gray 2004), или докуда открыты, что ближе; популяцией путей. Внутри
+        #   своей полосы (±1 высота глаза) любое место годно — туда цель не рождается (Boer; Summala 2007)
+        #   (⊗ «прямо нельзя» — что-то открыто сильнее прямого: волосок разницы рождал цели на прямой дороге; ⊗ цель до первой
+        #   линии, что пересекут: ближняя линия своей полосы у тела — цель выходила ближе ближней точки, live13z E1 встал вплотную
+        #   к фургону)
+        w = chosen * (opened > opened[straight])
         idx = np.flatnonzero(w > 0.0)
-        pts = np.array([path_point(i, int(j[i]), min(float(_S_END[i, j[i]]), float(s_ln[i, j[i]]), float(stop[i, j[i]])))
-                        for i in idx])
-        g = (w[idx, None] * pts).sum(axis=0) / w[idx].sum()
-        goal = g if g[0] >= NEAR_POINT and abs(g[1]) >= BODY_HALF else None
+        if idx.size:
+            pts = np.array([path_point(i, int(j[i]), min(float(_S_END[i, j[i]]) if _CURVED[i, j[i]] else np.inf,
+                                                          float(stop[i, j[i]]))) for i in idx])
+            g = (w[idx, None] * pts).sum(axis=0) / w[idx].sum()
+            L0 = float(min(s_ln[straight].min(), stop[straight].min()))       # докуда открыт прямой путь
+            if g[0] >= NEAR_POINT and abs(g[1]) >= LANE_HALF and L0 < float(np.hypot(*g)):
+                goal = g
     out["goal"] = goal
     if goal is None:
         out["ask"], out["way"] = 0.0, 0.0                                # прямо — и глаз смотрит прямо, куда идёт
