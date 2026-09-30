@@ -205,9 +205,14 @@ class Wheel:
         back = (closed_ahead is not None and closed_behind is not None and closed_ahead > closed_behind
                 and (standing or not ahead))
         base = math.pi if back else 0.0
-        d0 = self.rt._gaze_hold["dir"]
-        rel = math.remainder(neck + (float(d0[0]) if d0 is not None else 0.0) - base, 2.0 * math.pi)   # взгляд от базы
-        head = base + math.copysign(max(0.0, abs(rel) - EYE_RANGE), rel)  # где голове стоять, чтобы глаз был в своём диапазоне
+        if back:
+            # оборачиваясь, голова уводит взгляд с собой: разгружать глаз, державший то, что впереди, значило бы держать голову
+            #   там, куда он смотрел (live15c E1: голова качалась у ±0.5 рад 95 с — глаз по VOR держал фургон)
+            head = base
+        else:
+            d0 = self.rt._gaze_hold["dir"]
+            rel = math.remainder(neck + (float(d0[0]) if d0 is not None else 0.0) - base, 2.0 * math.pi)   # взгляд от базы
+            head = base + math.copysign(max(0.0, abs(rel) - EYE_RANGE), rel)  # где голове стоять: глаз в своём диапазоне
         return max(-1.0, min(1.0, math.remainder(head - neck, 2.0 * math.pi) / EYE_RANGE))
 
     def _motor_emit(self, trace) -> None:
