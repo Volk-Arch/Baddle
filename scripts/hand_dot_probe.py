@@ -1,4 +1,4 @@
-"""hand_dot_probe — рука (`process/hand.py`) на точке сквозь глаз: проживает ли тело звенья, которых не знает, и приводит ли свою
+"""hand_dot_probe — тяги звеньев (`process/acts.py`, моё идёт туда, куда смотрю) на точке сквозь глаз: проживает ли тело звенья, которых не знает, и приводит ли свою
 вещь туда, куда смотрит (роадмап VII 72: приезд — резонанс).
 
 Мир: красный жетон на столе розового шума двигают два безымянных звена (x, y: тяга −1…1 → ход тяга·6°/с; закон `pull`), синяя
@@ -9,7 +9,8 @@
 ⚠ ПРЕ-РЕГИСТРАЦИЯ (10-01, до прогона): `GAZE=teacher`, 3000 кадров при dt 0.1, лепет 400, сиды 3 · 4 · 5: приездов после лепета
 ≥ 10 в минуту у руки и ≥ 5× контроля в 3 из 3. Своим взглядом бара нет (открыто: глаз к цели не идёт).
 
-usage: [GAZE=teacher|own] [CONTROL=1] [SEED=3] [N=3000] [BABBLE=400] PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe        scripts/hand_dot_probe.py
+usage: [GAZE=teacher|own] [CONTROL=1] [SEED=3] [N=3000] [BABBLE=400] PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe \
+       scripts/hand_dot_probe.py
 """
 import os
 import sys
@@ -84,7 +85,7 @@ class Dot:
 def main():
     from api.runtime import Runtime
     rt = Runtime(auto_load=False)
-    hand = rt.hand
+    organ = rt.acts
     rng = np.random.default_rng(SEED)
     world = Dot(rng)
     vs = rt._stream()
@@ -121,10 +122,10 @@ def main():
         if i < BABBLE or CONTROL:
             pull = np.clip(babble, -1.0, 1.0)
         else:
-            p = hand.pulls(("x", "y"))
-            pull = np.array([p["x"], p["y"]]) if p is not None else np.zeros(2)
+            p = organ.pulls(("x", "y"))
+            pull = np.array([p["x"], p["y"]]) if p["x"] is not None and p["y"] is not None else np.zeros(2)
     el = time.perf_counter() - t0
-    gains = {k: (hand._mus[k][0].gain(), hand._mus[k][1].gain()) for k in hand._mus}
+    gains = {k: (organ._mus[k][0].gain(), organ._mus[k][1].gain()) for k in organ._mus}
     true = np.radians(V)
     after = [a for a in arrivals if a >= BABBLE]
     mins = (N - BABBLE) * DT / 60.0

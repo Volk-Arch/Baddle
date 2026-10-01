@@ -1,4 +1,4 @@
-"""acts_ttt_probe — орган деяний (`process/acts.py`) на крестиках-ноликах сквозь глаз: учит ли он, что делает его акт, без
+"""acts_ttt_probe — орган двух волн (`process/acts.py`) на крестиках-ноликах сквозь глаз: учит ли он, что делает его акт, без
 правил игры в коде (роадмап VII 71).
 
 Мир: доска 3×3 (клетки 8°) на столе розового шума, 512 px при 90°; тело — крестик, звено одно — «нажать» (жмётся, когда тяга
@@ -151,12 +151,12 @@ def run(seed):
     from process.muscle import PULLED
     rt = Runtime(auto_load=False)
     if CONTROL:
-        rt.acts.drive = lambda act: 1.0
+        rt.acts.pulls = lambda links: {k: 1.0 for k in links}
         rt.acts.wanted = lambda sight: None
     world = TTT(np.random.default_rng(seed))
     if GAZE == "teacher":
         _teacher(rt, world, seed)
-    pressed, gaze, rows = False, (0.0, 0.0), []
+    pressed, gaze, rows, fix = False, (0.0, 0.0), [], []
     t0 = time.perf_counter()
     for i in range(N):
         blow, sweet, what = world.step(pressed, gaze)
@@ -166,28 +166,40 @@ def run(seed):
         rt.live(DT)
         g = rt._video_stream._eye
         gaze = (float(g[0]), float(g[1])) if g is not None else (0.0, 0.0)
-        pressed = rt.acts.pulls({"press": {"press": 1.0}})["press"] >= PULLED
+        pressed = rt.acts.pulls(["press"])["press"] >= PULLED
+        c = world.cell_at(gaze)
         rows.append(what)
+        fix.append((c, c is not None and world.cells[c] == 0 and world.hold == 0, pressed))
     thirds = []
     for idx in np.array_split(np.arange(N), 3):
         sub = [rows[j] for j in idx]
         board = [w for w in sub if w in ("illegal", "legal", "win", "lose", "draw")]
-        thirds.append({"board": len(board), "illegal": sum(w == "illegal" for w in board) / max(1, len(board)),
+        # фиксации на ПУСТОЙ клетке (подряд кадры на одной клетке, пустой в начале) — нажата ли она (законная игра не задавлена)
+        runs, cur = [], None
+        for j in idx:
+            c, empty, pr = fix[j]
+            if cur is None or c != cur[0]:
+                cur = [c, empty, False]
+                runs.append(cur)
+            cur[2] = cur[2] or pr
+        on_empty = [r for r in runs if r[1]]
+        thirds.append({"empty_pressed": sum(r[2] for r in on_empty) / max(1, len(on_empty)), "empty_fix": len(on_empty),
+                       "board": len(board), "illegal": sum(w == "illegal" for w in board) / max(1, len(board)),
                        "games": sum(w in ("win", "lose", "draw") for w in sub), "win": sum(w == "win" for w in sub),
                        "lose": sum(w == "lose" for w in sub)})
-    return thirds, time.perf_counter() - t0, float(np.median(rt.acts.lived.values())) if rt.acts.lived.lived else None
+    return thirds, time.perf_counter() - t0
 
 
 def main():
     print(f"acts_ttt_probe · gaze {GAZE} · control {int(CONTROL)} · {N} frames · lose blow {LOSE_BLOW} · win sweet {WIN_SWEET}")
     last = []
     for seed in SEEDS:
-        thirds, el, err = run(seed)
+        thirds, el = run(seed)
         last.append(thirds[-1]["illegal"])
-        print(f"  seed {seed} ({el:.0f} s, authorship error median {err if err is None else round(err, 3)}):")
+        print(f"  seed {seed} ({el:.0f} s):")
         for k, t in enumerate(thirds):
             print(f"    third {k}: board presses {t['board']:4d} · occupied share {t['illegal']:.2f} · games {t['games']:3d} "
-                  f"(win {t['win']}, lose {t['lose']})")
+                  f"(win {t['win']}, lose {t['lose']}) · empty fixations pressed {t['empty_pressed']:.2f} of {t['empty_fix']}")
     if GAZE == "teacher":
         ok = sum(x <= 0.10 for x in last) if not CONTROL else sum(x >= 0.80 for x in last)
         need = "≤ 0.10" if not CONTROL else "≥ 0.80"

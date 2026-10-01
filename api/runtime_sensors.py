@@ -33,7 +33,6 @@ class SensorsMixin:
         from process.acts import Acts
         from process.episodes import Episodes
         from process.gaze import Gaze
-        from process.hand import Hand
         from process.place_floor import PlaceFloor
         from process.thing_floor import ThingFloor
         from process.vestibular import Vestibular
@@ -47,7 +46,6 @@ class SensorsMixin:
         self.episodes = Episodes(self)
         self.vestibular = Vestibular(self)
         self.acts = Acts(self)
-        self.hand = Hand(self)
 
     def _stream(self):
         """Поток мигов — один на дом (`process.stream.Stream`), заводится первым кадром."""
