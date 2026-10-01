@@ -760,13 +760,13 @@ class Vision:
         return SimpleNamespace(x=x[whole], b=b[whole], foot=foot[whole], seen=keep, line=whole, foot_all=foot)
 
     # ── фиксация ─────────────────────────────────────────────────────────────────────────────────
-    def _appraise_frame(self, view) -> None:
+    def _appraise_frame(self, sight) -> None:
         """Кадр разбирается один раз — остатком шага мира: своё движение вычло само поле, остаётся «что изменилось
         в мире», и оно двигает химию тем же разбором, что текст и звук, — ВХОДОМ, если это событие мира (неожиданность из ряда
         вон своей истории): поток кадров не есть поток реплик, и обычный кадр, толкая химию, как реплика, пять раз в секунду
         загонял её в углы коридора (роадмап 77). Здесь же решается, памятен ли кадр. Пустой (плоский) кадр — молчащий канал,
         разбирать в нём нечего; шаг, на котором магно молчало (саккада), остатка не мерил."""
-        if not bool(view.any()) or self.world["suppressed"]:       # вид на устройстве (`Form.view`)
+        if not bool(sight.fine.z.abs().any()) or self.world["suppressed"]:   # плоский взгляд — канал молчит
             return
         wf = self.frame
         if wf is None or wf is self._appraised:
@@ -802,11 +802,11 @@ class Vision:
         sight = self.look(fr, gaze)
         world = self.world_step(fr, sight, own, body, eye, saccade, neck)
         self.marks.inspect(sight.gaze)
-        # ЛИЧНОСТЬ ВЕЩИ — мелкими клетками взгляда (вентральный путь — парво), всем их полем (`Form.view`): слова учителя — места
-        #   и вещи сцены, и узнаются они всем видом (мерено 09-27, `name_laps_probe` на `carla_live20`: фовея 2.5° — своё 1 ·
-        #   чужое 10 из 284; 8° — 3 · 0 из 372; всё поле — 39 · 3 из 239)
-        view = sight.fine.view()
-        self._appraise_frame(view)
+        # ЛИЧНОСТЬ ВЕЩИ — с ПОЛЯ: плотный слой мелких клеток у взгляда, всем его полем (`InnerEye.view`; вентральный путь —
+        #   парво): слова учителя — места и вещи сцены, и узнаются они всем видом (мерено 09-27: фовея 2.5° — своё 1 · чужое 10 из
+        #   284; всё поле — 39 · 3 из 239); вид мира, каким его держит поле, узнаёт лучше вида мига (10-01: 114 · 21 против 75 · 85)
+        view = self.field().view()
+        self._appraise_frame(sight)
         act = (float(sight.gaze[0]), float(sight.gaze[1]))
         # вид мига идёт в яму вещи: «та же вещь» — по непрерывности взгляда, а не по имени; часы ямы — часы кадра
         dug = self.rt.thing._dig_thing([view], label=label, at=act, extent=float(extent))

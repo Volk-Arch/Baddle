@@ -240,6 +240,23 @@ class InnerEye:
         cs = seen * self._dev().fine.purity32[:, None] * (fcol.abs() > 0.0).to(torch.float32)
         self.col.copy_(pc + cs * (fcol - pc))
 
+    def view(self):
+        """ВИД ВЕЩИ ДЛЯ УЗНАВАНИЯ — с поля, не с мига: плотный слой у взгляда (сетка мелких клеток стоит там, куда смотрит глаз,
+        и гуще всего у фовеи) — фактура клеток (√tex — контраст по ориентациям, каким его держит поле) модулем спектра по
+        кольцам (сдвиг по кольцам — масштаб вещи — прощён; поворот по спицам нет: «Ь»/«Ъ») ⊕ цвет поверхности (в единицах
+        камеры, впитанный чистотой колбочек: цвет вещи — цвет, какой видела фовея), каждый единичным вектором, — на устройстве:
+        его читают знакомость (`Familiar`) и проекции в ядро (`Projector`). Мерено 10-01 (`name_laps_probe`, `carla_live2048`):
+        на следующих кругах своё 114 · чужое 21 из 1070 взглядов в названное против 75 · 85 у вида сырого взгляда."""
+        torch, _dev = _torch()
+        env = torch.fft.rfft(torch.sqrt(torch.clamp(self.tex, min=0.0)), dim=0).abs().reshape(-1)
+        col = torch.cat([self.col.real.reshape(-1), self.col.imag.reshape(-1)])
+
+        def unit(v):
+            v = v.double()
+            m = torch.linalg.vector_norm(v)
+            return torch.where(m > 1e-9, v / torch.clamp(m, min=1e-12), v)
+        return torch.cat([unit(env), unit(col)])
+
     def _fine_t(self, sight) -> tuple:
         """Мелкие клетки того же взгляда (`Sight.fine`) там, где их читали, на всю их сетку: колец, которых взгляд не читал,
         и цвета у серого источника нет — нули."""
