@@ -120,9 +120,10 @@ class Acts:
 
     # ── миг ──
     def moment(self, m, law: "dict | None") -> None:
-        """Миг глаза по его снимку `m` и закону источника этого кадра: `act` — что мир применил из своих звеньев ({звено:
-        значение}, покой — ноль), `blow` · `sweet` — исходы мира. У источника без звеньев (закон без `act`) органу жить нечем.
-        Акт начинается с вида прошлого мига и кончается следующим актом."""
+        """Миг глаза по его снимку `m` и закону источника этого кадра: `act` — толчки звеньев, что мир применил за кадр ({звено:
+        значение}, покой — ноль; непрерывные тяги звеньев — `pull`, их живёт рука, `Hand`), `blow` · `sweet` — исходы мира. У
+        источника без звеньев (закон без `act`) органу жить нечем. Акт начинается с вида прошлого мига и кончается следующим
+        актом."""
         if law is None or "act" not in law:
             return
         with self.rt._core:
@@ -137,12 +138,8 @@ class Acts:
         what = None if bool(m["world"]["suppressed"]) else self._what(sight, [g])
         now = {"what": None if what is None else self._phase(what[0]), "gaze": g}
         applied = {k: float(v) for k, v in act.items() if float(v) != 0.0}
-        if applied:
-            self._acts[tuple(sorted(applied.items()))] = applied
-        if applied and self._prev is not None:
-            self._close()
-            self._open = {"xi": self.code(applied), "start": self._prev["what"], "gaze": self._prev["gaze"], "end": None,
-                          "blow": 0.0, "sweet": 0.0, "changed": 0.0, "fresh": True}
+        if applied and self._prev is not None:             # толчок звена мира — акт мига (тяга сама к базе)
+            self._start(applied, self._prev, held=False)
         mu = None
         if now["what"] is not None:                    # обычный остаток у места взгляда — прожитое глаза
             if self._mu is None:
@@ -154,15 +151,30 @@ class Acts:
             o["blow"] += float(blow)                   # исходы мира — акту в полёте, куда бы глаз ни смотрел
             o["sweet"] += float(sweet)
             if o["fresh"]:
-                # ЧТО ответил мир у места акта — первым же мигом после акта: изменился ли вид там (стоячее поле объяснило ли его),
-                #   пока поле не впитало ответ; глаз в этот миг прыгнул или ушёл — ответа у места глаз не видел
-                o["fresh"] = False
+                # ЧТО ответил мир у места акта — пока акт длится: у толчка звена — первым же мигом после него, пока поле не впитало
+                #   ответ; у удерживаемого акта тела (дотянуться) — всякий миг, пока он держится; изменился ли вид там (стоячее поле
+                #   объяснило ли его); глаз прыгнул или ушёл — ответа у места глаз не видел
+                o["fresh"] = o["held"]
                 if now["what"] is not None and np.hypot(g[0] - o["gaze"][0], g[1] - o["gaze"][1]) <= float(default_eye().thf):
                     o["end"] = now["what"]
-                    o["changed"] = self._changed(o["gaze"])
+                    o["changed"] = max(o["changed"], self._changed(o["gaze"]))
         if mu is not None:
             self._mu.add(mu, float(self.rt.vision.when))
         self._prev = self._now = now
+
+    def _start(self, act: dict, at: dict, held: bool) -> None:
+        """Акт начат с вида `at` (ЧТО ⊕ взгляд): прежний акт завершён; `held` — акт держится, пока не начат следующий."""
+        self._acts[tuple(sorted(act.items()))] = act
+        self._close()
+        self._open = {"xi": self.code(act), "start": at["what"], "gaze": at["gaze"], "end": None,
+                      "blow": 0.0, "sweet": 0.0, "changed": 0.0, "fresh": True, "held": held}
+
+    def begin(self, act: dict) -> None:
+        """АКТ ТЕЛА — не толчок звена мира, а то, что тело само начало и держит (дотянуться туда, куда смотрю, `Hand`): с вида
+        этого мига, пока не начат следующий."""
+        if self._now is not None and self._now["what"] is not None:
+            with self.rt._core:
+                self._start(act, self._now, held=True)
 
     def _changed(self, at, raw: bool = False) -> float:
         """ИЗМЕНИЛСЯ ЛИ МИР у места `at` (рад, система головы) этим шагом, 0…1: необъяснённое стоячим полем в пределах фовеи от
@@ -241,7 +253,8 @@ class Acts:
         """Ситуации «вид ⊛ акт» → (знакомость, тяга знакомого) у каждой: тяга знакомого — в меру того, что мир меняется и не
         бьёт (сладкое — сверху)."""
         fam, out = self._recall((np.atleast_2d(S) + xi[None]) % TWO_PI)
-        return fam, np.clip(1.0 - out[:, 0] - out[:, 1] + out[:, 2], 0.0, 1.0)
+        # мир меняется — единица; сладкое сверху её, удар — вниз
+        return fam, np.clip(1.0 - out[:, 0] - out[:, 1] + out[:, 2], 0.0, None)
 
     def drive(self, act: dict) -> float:
         """Тяга акта отсюда, 0…1: знакомое — своей тягой, незнакомое — целиком (вопрос «к чему?»). Глаз прыгает — места акта нет,

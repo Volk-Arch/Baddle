@@ -635,6 +635,30 @@ class InnerEye:
             out[:, 1] += d * self._u[1][ring, spoke]
         return out
 
+    def moved(self, sight) -> "tuple | None":
+        """ЧТО СДВИНУЛОСЬ САМО — ход содержимого клетки, которого поле не ждало: биение вида против предсказания поля своим
+        движением (`_P0`) по ориентациям клетки, тем же взвешенным МНК, что ход мира (`flow`), но у каждой клетки порознь; вес —
+        необъяснённое клетки в её биении (что поле объяснило, своим ходом не двигалось). Шаг саккады хода не судил. → (dx, dy,
+        вес, x, y) — (RINGS, SPOKES) каждое, ход в рад за шаг, место — направление клетки в системе головы; None — шага нет."""
+        torch, _dev = _torch()
+        if self._P0 is None or self._mu0 is None or sight.dev is None:
+            return None
+        c = self._dev()
+        b = sight.dev[0].to(torch.complex128) * torch.conj(self._P0.to(torch.complex128))
+        amp, ph = torch.abs(b), torch.angle(b)
+        k = c.k64[:, None, None]
+        a1, a2 = k * c.cos_th64, -k * c.sin_th64
+        s11, s12, s22 = (amp * a1 * a1).sum(-1), (amp * a1 * a2).sum(-1), (amp * a2 * a2).sum(-1)
+        t1, t2 = (amp * a1 * ph).sum(-1), (amp * a2 * ph).sum(-1)
+        det = s11 * s22 - s12 * s12
+        ok = det.abs() > 1e-12
+        det = torch.where(ok, det, torch.ones_like(det))
+        dx = torch.where(ok, (t1 * s22 - t2 * s12) / det, torch.zeros_like(det)).cpu().numpy()
+        dy = torch.where(ok, (t2 * s11 - t1 * s12) / det, torch.zeros_like(det)).cpu().numpy()
+        w = np.asarray(self._mu0, dtype=float) * amp.sum(-1).cpu().numpy() * np.asarray(sight.seen, dtype=float)
+        cx, cy = cell_dirs(self._ecc, self._alpha, self._g0)
+        return dx, dy, w, cx, cy
+
     def unexplained_at(self, dirs) -> np.ndarray:
         """Доля необъяснённого последнего шага мира в направлениях `dirs` (k × 2, рад) — у клетки, что держит
         направление (так тают метки осмотра и файлы вещей). До первого шага — единица."""
