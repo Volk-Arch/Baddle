@@ -552,7 +552,7 @@ class InnerEye:
             # САККАДА: ПРЕДСКАЗАТЕЛЬНОЕ ПЕРЕНАЗНАЧЕНИЕ (Duhamel, Colby & Goldberg 1992) — копия команды переносит поле на скачок
             #   глаза ⊕ свой ход, и оно ждёт то, что глаз увидит; магно при этом молчит (хода не читает, неожиданности не знает).
             #   Где перенесённое клетку не держит (грубое в тонкое — вес согласия масштабов, из-за края поля), взгляд впитывается
-            #   как новое, и остаток там — ландшафту.
+            #   как новое; продолжение при этом нигде не рвётся — шаг не судил ничего.
             if self.V is None or tuple(self.V.shape) != tuple(z.shape):
                 self.V, self._rec = torch.zeros_like(z), {}
                 self.loom = torch.zeros(tuple(z.shape[:2]), dtype=torch.float64, device=dev)
@@ -567,15 +567,15 @@ class InnerEye:
                 self.loom.copy_(self._carry(self.loom, t[:2], geo))   # набегание едет со своим содержимым на скачок глаза
                 P = self._transport(self.V, t[:2], geo, delta=self._flow_of(self.loom, geo))
             own_t = self._flow_of(self.loom, geo)
-            _mu, ee, A, _ex, _sp = self._residual(z, seen, P)
+            _mu, _ee, A, _ex, _sp = self._residual(z, seen, P)
             self.V.copy_(A)
             self._surface(fine, t[:2] if self.n else None, t, self.loom)   # плотный слой переназначается на скачок глаза
             self._P0 = P
             self.n += 1
             self._rot, self._roll = (prior[0] + ex, prior[1] + ey), float(roll)
             self._q0 = self.loom.cpu().numpy()
-            self._d0, mu = own_t.cpu().numpy(), np.zeros(shape)    # ничего не судилось: метки и файлы не тают остатком
-            self._e0 = ee.double().cpu().numpy()
+            self._d0, mu = own_t.cpu().numpy(), np.zeros(shape)    # ничего не судилось: метки и файлы не тают остатком,
+            self._e0 = mu                                          #   и продолжение нигде не порвалось
             self._mu0 = mu
             return {"shift": self._rot, "explained": float("nan"), "surprise": 0.0,
                     "suppressed": True}
@@ -603,8 +603,8 @@ class InnerEye:
 
     # ── чтения поля в направлениях — им едут метки осмотра взгляда и файлы вещей ────────────────────
     def residual(self) -> np.ndarray:
-        """(RINGS, SPOKES) — остаток последнего шага мира энергией клетки (чего поле здесь не объяснило) — ландшафту взгляда
-        (`process.saccade.saccade_field`)."""
+        """(RINGS, SPOKES) — остаток последнего шага мира энергией клетки (чего поле здесь не объяснило): где продолжение порвалось
+        (`process.saccade.saccade_field`); шаг саккады не судил — нули."""
         return self._e0
 
     def _cells(self, dirs) -> tuple:

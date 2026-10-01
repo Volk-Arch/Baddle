@@ -103,8 +103,9 @@ class Stream:
 
         СЛЕЖЕНИЕ: держимая точка мира уехала за шаг сверх поворота головы, на который глаз уже повернулся (VOR): остаток
         поворота мира ⊕ ход вперёд в её клетке (`InnerEye.shift_at`) — туда глаз пойдёт; разрыв мира (неожиданность ≥ 1) —
-        держать нечего. ПОБУЖДЕНИЕ — со стоячего поля этого взгляда: остаток ⊕ энергия ⊕ остаток против ожидаемой раскладки
-        места (на карте головы, `Gaze.want_cells`); МЫСЛЬ ВЕДЁТ — держимая мыслью вещь тянет сверху (`bias_field`);
+        держать нечего. ПОБУЖДЕНИЕ — со стоячего поля этого взгляда: блуждание (энергия ⊕ остаток против ожидаемой раскладки
+        места на карте головы, `Gaze.want_cells`) и РАЗРЫВ продолжения своим каналом (`saccade_field`): что порвалось, зовёт, но
+        держимое не держит; МЫСЛЬ ВЕДЁТ — держимая мыслью вещь тянет сверху (`bias_field`);
         ИДУЩЕЕ ТЕЛО тянет взгляд туда, куда идёт (путь — слагаемым). Взгляд держит, пока накопление не зажжёт саккаду; уход
         садится в популяционный вектор накопленного — промах поправит следующее накопление. Торможение возврата не гасит идущую
         фиксацию (`spare`). `ex` — ожидание мига (`Gaze._expectation`)."""
@@ -124,7 +125,7 @@ class Stream:
             d0 = st["dir"] = st["well"] = st["build"] = None
             st["held_s"], st["extent"], st["taken"] = 0.0, 0.0, 0.0
         mem = self.rt.gaze.want_cells(m["head"], self.rt.gaze.expected_layout(ex))
-        prio = saccade_field(sight, field=fld, marks=vision.marks, spare=d0, mem=mem)
+        prio, broke = saccade_field(sight, field=fld, marks=vision.marks, spare=d0, mem=mem)
         pulls = self.rt.gaze._gaze_bias(ex=ex)
         if pulls:
             prio = bias_field(prio, pulls, sight)
@@ -175,8 +176,12 @@ class Stream:
             held = region & np.asarray(sight.seen, dtype=bool)
             if fld._mu0 is not None and bool(held.any()):
                 st["taken"] = 1.0 - (1.0 - float(st["taken"])) * (1.0 - float(np.asarray(fld._mu0)[held].mean()))
-        # ВЗГЛЯД — ПРОЦЕСС (`gaze_process`): держит, пока накопление не зажжёт саккаду; уходит в популяционный вектор
-        target = gaze_process(prio, rest, st, region, (cx, cy), dt=dt, moment=self.rt.MOMENT_S, taken=float(st["taken"]))
+        # ВЗГЛЯД — ПРОЦЕСС (`gaze_process`): держит, пока накопление не зажжёт саккаду; уходит в популяционный вектор. Копит
+        #   место в меру того, сколько вида фиксации поле уже взяло, — а где мир порвал продолжение, сразу, мерой его
+        #   необъяснённого
+        tore = np.asarray(fld._mu0, dtype=float) * (np.asarray(broke) > 0.0)
+        target = gaze_process(prio, rest, st, region, (cx, cy), dt=dt, moment=self.rt.MOMENT_S, broke=broke,
+                              taken=1.0 - (1.0 - float(st["taken"])) * (1.0 - tore))
         g0 = (float(sight.gaze[0]), float(sight.gaze[1]))
         if target is not None:
             # САККАДА САДИТСЯ ТУДА, КУДА ЗОВЁТ ПОПУЛЯЦИЯ (Lee, Rohrer & Sparks 1988); промах поправит следующее накопление, как
@@ -187,7 +192,7 @@ class Stream:
             st["jump"] = float(np.hypot(float(target[0]) - base[0], float(target[1]) - base[1]))
             st["dir"] = (float(target[0]), float(target[1]))
             st["taken"] = 0.0                                    # новый вид — поле его ещё не брало
-            st["extent"] = found_extent(prio + rest, at, sight.ecc, sight.alpha, sight.edge,
+            st["extent"] = found_extent(prio + broke + rest, at, sight.ecc, sight.alpha, sight.edge,
                                         float(sight.edge[r + 1] - sight.edge[r]))
         self._extent = float(st["extent"])
 

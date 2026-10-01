@@ -1,9 +1,10 @@
 """Куда смотреть: ландшафт саккадного поля, память актов взгляда и взгляд как процесс.
 
-Манит остаток стоячего поля (`saccade_field`) — собственное незнание; осмотренное не манит (`Marks` — метки осмотра едут с миром
-чтениями поля). Взгляд — процесс, не выбор (`gaze_process`): мысль ведёт его, саккады рождаются накоплением до порога, и он
-стоит на том, на что сел; саккада садится туда, куда зовёт популяция, и протяжённость найденного меряется там же
-(`found_extent`).
+ДВЕ ВОЛНЫ (Игорь 10-01): поле само несёт текущую волну своим ходом, и ожидание по умолчанию — продолжение; глаз блуждает
+по тому, что фовея досмотрит (`saccade_field`: энергия ⊕ память места), и идёт туда, где продолжение порвалось (разрыв —
+остаток поля из ряда вон этого шага); осмотренное не манит (`Marks` — метки осмотра едут с миром чтениями поля). Взгляд —
+процесс, не выбор (`gaze_process`): мысль ведёт его, саккады рождаются накоплением до порога, и он стоит на том, на что сел;
+саккада садится туда, куда зовёт популяция, и протяжённость найденного меряется там же (`found_extent`).
 """
 from __future__ import annotations
 
@@ -63,33 +64,35 @@ class Marks:
         return np.minimum(f, 1.0).astype(np.float32)
 
 
-def saccade_field(sight, field: "object | None" = None, marks: "Marks | None" = None, spare=None, mem=None) -> np.ndarray:
-    """Ландшафт саккадного поля (RINGS, SPOKES) в клетках сетчатки: пикселей у взгляда нет. Ландшафт при этом взгляде — что
-    манит фовею: остаток стоячего поля (`InnerEye.residual`: чего поле здесь не объяснило; ландшафт читают тем же взглядом,
-    каким поле шагнуло — после саккады весь взгляд новое, и манит энергия) ⊕ энергия клетки как есть (что фовея досмотрит:
-    тонкого остатка грубая клетка знать не может) ⊕ остаток против ПАМЯТИ (`mem` — на клетку взгляда, `Gaze.want_cells`: где
-    раскладка на карте головы расходится с ожидаемой, там мир меняется в место, и туда тянет; ожидание входит предсказанием в
-    тех же единицах энергии, а не множителем на ландшафт), без осмотренного (`marks` — метки осмотра; `spare` — направление
-    идущей фиксации, рад, система головы: её собственные метки её не тормозят); безразмерно энергией вида. Без поля — энергия
-    видимых клеток, делённая на их среднюю (у пустого поля остаток равен энергии): доля необъяснённого, не размах —
-    нормировка размахом скрыто подстраивала бы усиление на каждый кадр."""
-    s_now = sight
-    if field is not None and field.n:
-        z = np.asarray(s_now.z)
-        seen = np.asarray(s_now.seen, dtype=bool)
-        sal = np.where(seen, field.residual() + np.abs(z).sum(axis=2), 0.0)
-        if mem is not None:
-            sal = sal + np.where(seen, mem, 0.0)
-        e = float(np.abs(z).sum(axis=2)[seen].mean()) if seen.any() else 0.0
-        if e <= 1e-12:
-            return np.zeros_like(sal)
-        return np.asarray((sal / e) * (1.0 - (marks.covered(s_now, spare) if marks is not None
-                                               else np.zeros(sal.shape, dtype=np.float32))), dtype=float)
-    z = np.asarray(s_now.z)
-    seen = np.asarray(s_now.seen, dtype=bool)
-    sal = np.where(seen, np.abs(z).sum(axis=2), 0.0)               # чего глаз не видит — не манит
-    e = float(np.abs(z).sum(axis=2)[seen].mean()) if seen.any() else 0.0
-    return sal / e if e > 1e-12 else np.zeros_like(sal)
+def saccade_field(sight, field: "object | None" = None, marks: "Marks | None" = None, spare=None, mem=None) -> tuple:
+    """Два ландшафта (RINGS, SPOKES) в клетках сетчатки этого взгляда, без осмотренного (`marks`; `spare` — направление идущей
+    фиксации, рад, система головы: её собственные метки её не тормозят) → (БЛУЖДАНИЕ, РАЗРЫВ).
+    БЛУЖДАНИЕ — энергия клетки как есть (что фовея досмотрит: тонкого остатка грубая клетка знать не может) ⊕ остаток против
+    ПАМЯТИ (`mem`, `Gaze.want_cells`: где раскладка расходится с ожидаемой, мир меняется в место), делённые на среднюю энергию
+    видимых клеток — доля, не размах. РАЗРЫВ — где продолжение порвалось: остаток стоячего поля (`InnerEye.residual`; шаг, на
+    котором магно молчало, не судил ничего и не рвётся) сверх обычного остатка ЭТОГО шага (медиана ⊕ два робастных разброса
+    видимых клеток), в мере его среднего — делительная нормировка: вспышка на неподвижном столе в десятки раз выше обычного, на
+    ходу та же вспышка тонет в течении мира (слепота к изменению под общим мельканием — Rensink, O'Regan & Clark 1997). Разрыв —
+    свой канал, не слагаемое блуждания: держимое им не держится, и тяги покоя, мерянные самым заметным в блуждании, с ним не
+    растут."""
+    z = np.asarray(sight.z)
+    seen = np.asarray(sight.seen, dtype=bool)
+    zz = np.abs(z).sum(axis=2)
+    sal = np.where(seen, zz, 0.0)                                   # чего глаз не видит — не манит
+    if mem is not None:
+        sal = sal + np.where(seen, mem, 0.0)
+    e = float(zz[seen].mean()) if seen.any() else 0.0
+    if e <= 1e-12:
+        return np.zeros_like(sal), np.zeros_like(sal)
+    free = 1.0 - (marks.covered(sight, spare) if marks is not None else 0.0)
+    if field is None or not field.n:
+        return sal / e * free, np.zeros_like(sal)
+    r = np.where(seen, field.residual(), 0.0)
+    v = r[seen]
+    med = float(np.median(v))
+    bar = med + 2.0 * 1.4826 * float(np.median(np.abs(v - med)))
+    m = float(v.mean())
+    return sal / e * free, (np.clip(r - bar, 0.0, None) / m * free if m > 1e-12 else np.zeros_like(r))
 
 
 def found_extent(prio: np.ndarray, at, ecc, alpha, edge, sig: float) -> float:
@@ -135,7 +138,7 @@ def bias_field(prio: np.ndarray, pulls, sight) -> np.ndarray:
 
 
 def gaze_process(drive: np.ndarray, rest, state: dict, region, dirs, *, dt: float, moment: float,
-                 taken: float) -> "tuple | None":
+                 taken, broke) -> "tuple | None":
     """ВЗГЛЯД — ПРОЦЕСС, а не выбор (Игорь 09-25: «это процесс, его грани; никаких аргмаксов»). Одно поле накопления над
     клетками прямого взгляда, три грани: (1) ВЕДЁТ МЫСЛЬ — держимая мыслью вещь и путь тела входят в побуждение сверху
     (`bias_field`, `Stream._select_gaze`); (2) САККАДЫ САМИ — каждое место копит за миг `moment`, насколько его побуждение
@@ -155,22 +158,25 @@ def gaze_process(drive: np.ndarray, rest, state: dict, region, dirs, *, dt: floa
     ушедший к вещи, устаёт и возвращается к пути.
     `drive` — побуждение (RINGS, SPOKES); `rest` — тяга покоя (та же форма; нули — покоя нет); `region` — клетки держимого или
     None (фиксации нет); `dirs` — (x, y) клеток, рад.
-    `taken` — доля вида фиксации, которую поле уже впитало (0…1).
+    `taken` — как быстро поле обновилось у каждого места (0…1, та же форма): у держимого — доля вида фиксации, которую поле уже
+    впитало, у места, где мир только что порвал продолжение, — его необъяснённое этого шага; `broke` — разрыв (`saccade_field`):
+    копится рядом с побуждением, но держимое им не держится — что дрожит под взглядом, взгляд не держит.
     `state` мутируется: `build` — накопленное, `held_s` — сколько секунд мира держится фиксация.
     → направление саккады (x, y), рад, или None — взгляд держит.
     """
     from core.suppression_posterior import HALF_SATURATED
     r = np.clip(np.asarray(rest, dtype=float), 0.0, None)
     d = np.clip(np.asarray(drive, dtype=float), 0.0, None)
+    b = np.clip(np.asarray(broke, dtype=float), 0.0, None)
     a = (d > 0.0).astype(float)                                   # видящие клетки — нейроны карты
     if not a.sum() > 0.0:
         state["build"] = None
         return None
-    ordinary = float((d * a).sum() / a.sum())                    # обычное побуждение поля
+    ordinary = float(((d + b) * a).sum() / a.sum())              # обычное побуждение поля
     ax, ay = np.asarray(dirs[0], dtype=float), np.asarray(dirs[1], dtype=float)
     if region is None:
         # держать нечего: взгляд садится в популяционный вектор того, что места предлагают сверх обычного
-        w = np.clip(d + r - ordinary, 0.0, None) * a
+        w = np.clip(d + b + r - ordinary, 0.0, None) * a
         state["build"], state["held_s"] = None, 0.0
         return (float((w * ax).sum() / w.sum()), float((w * ay).sum() / w.sum())) if w.sum() > 0.0 else None
     held = np.asarray(region, dtype=bool)
@@ -178,9 +184,9 @@ def gaze_process(drive: np.ndarray, rest, state: dict, region, dirs, *, dt: floa
     ha = a[held].sum()
     hold = (awake * float((d[held] * a[held]).sum() / ha) + float((r[held] * a[held]).sum() / ha)
             if ha > 0.0 else 0.0)                                                   # что держит фиксация
-    excess = np.where(held, 0.0, np.clip(d + r - hold, 0.0, None))
+    excess = np.where(held, 0.0, np.clip(d + b + r - hold, 0.0, None))
     build = state["build"] if state["build"] is not None and state["build"].shape == d.shape else np.zeros_like(d)
-    build = build + (excess - build) * min(1.0, float(dt) / float(moment)) * float(taken)
+    build = build + (excess - build) * min(1.0, float(dt) / float(moment)) * np.asarray(taken, dtype=float)
     over = np.clip(build - ordinary, 0.0, None) * a
     if not over.sum() > 0.0:
         state["build"], state["held_s"] = build, float(state["held_s"]) + float(dt)
