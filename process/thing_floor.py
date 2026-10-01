@@ -59,9 +59,8 @@ class ThingFloor:
             return None
         word = str(label or "").strip()
         same = attended if attended is not None else (self.thing_of_word(word) if word else t.at_well(at))
-        cur = self.rt.place._place_cur                            # место мига — где файл открыт
         if same is None:
-            w = t.open(at, extent, place=-1 if cur is None else int(cur))
+            w = t.open(at, extent)
         else:
             w = int(same)
             t.attend(w, at, extent)

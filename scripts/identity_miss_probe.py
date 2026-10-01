@@ -68,7 +68,7 @@ def unit(v):
 
 
 def env_band(z, a, b):
-    """Та же личность, что `Sight.env`, но по кольцам [a, b): модуль спектра энергии вдоль колец."""
+    """Личность вещи (модуль спектра огибающей по кольцам), но по кольцам [a, b): модуль спектра энергии вдоль колец."""
     return unit(np.abs(np.fft.rfft(np.abs(z[a:b]), axis=0)).ravel())
 
 
@@ -123,7 +123,7 @@ def main():
     from api.runtime import Runtime
     L = Looker()
     rt = Runtime()
-    view = lambda s: unit(s.env)                                            # noqa: E731 — цвет на сером нули
+    view = lambda s: unit(np.abs(np.fft.rfft(np.abs(s.z), axis=0)).ravel())  # noqa: E731 — цвет на сером нули
 
     # ── ⓐ КРИВАЯ ───────────────────────────────────────────────────────────────
     key_of = {ch: (rt.thing.see_thing([view(L.sight(ch, FONT_A))], label=ch), ch)[1]

@@ -161,6 +161,13 @@ class Precision:
         c = [h.center() for h in self._h]
         return np.array([np.inf if v is None else v for v in c])[:, None]
 
+    def to_list(self) -> list:
+        return [h.to_list() for h in self._h]
+
+    def restore(self, rings) -> None:
+        for h, r in zip(self._h, rings):
+            h.restore(r)
+
 
 def nearer(ed, sd, eq, sq, shape) -> tuple:
     """НАСКОЛЬКО СОДЕРЖИМОЕ ЛУЧА БЛИЖЕ ЗЕМЛИ НА СВОЁМ МЕСТЕ — одно чтение двух свидетелей, 1/высота глаза (`1/R − sin γ`, у
@@ -448,6 +455,23 @@ class Vision:
         flip = self._back is not None and back != self._back
         return {"step_s": step_s, "took": took, "turn": turn, "at": at, "back": back, "flip": flip}
 
+    def witness_to_dict(self) -> "dict | None":
+        """Свидетели пути — прожитая анатомия глаз тела (точность хода и глаз по кольцам ⊕ узор земли пары) и камера, на
+        которой они прожиты; переживают сон, как нормы мозжечка."""
+        w = self._witness
+        if w is None:
+            return None
+        return {"acuity": float(w["acuity"]), "flow": w["flow"].to_list(), "eyes": w["eyes"].to_list(), "D": w["D"].to_list()}
+
+    def witness_from_dict(self, d: dict) -> None:
+        from core.primitives import BODY_WINDOW_S, Lived
+        n = len(d["flow"])
+        w = {"acuity": float(d["acuity"]), "flow": Precision(n), "eyes": Precision(n), "D": Lived(BODY_WINDOW_S)}
+        w["flow"].restore(d["flow"])
+        w["eyes"].restore(d["eyes"])
+        w["D"].restore(d["D"])
+        self._witness = w
+
     def world_step(self, fr, sight, own, body=None, eye=(0.0, 0.0), saccade: bool = False, neck=None) -> dict:
         """Шаг мира — раз на кадр (узнаётся по разложению `fr`): стоячее поле переносится ходом мира и впитывает ВЗГЛЯД МИГА
         (`sight`). `own` — своё движение за шаг (`feel`): поворот головы — приор чтения хода (от своего поворота поле не
@@ -539,9 +563,11 @@ class Vision:
             body.see(gear * seen_g / step_s, step_s)
         G = gear * float(body.flow) * step_s if body is not None else (float("nan") if seen_g is None else seen_g)
         flows = G > 0.0
+        # свидетели прожиты на СВОЕЙ камере: острота источника — их ключ (глаз сменил камеру — точность и узор пары заново)
         wit = self._witness
-        if wit is None:
-            wit = self._witness = {"flow": Precision(gam.shape[0]), "eyes": Precision(gam.shape[0]),
+        acuity = round(float(sight.acuity), 6)
+        if wit is None or abs(float(wit["acuity"]) - acuity) > 1e-6:
+            wit = self._witness = {"acuity": acuity, "flow": Precision(gam.shape[0]), "eyes": Precision(gam.shape[0]),
                                    "D": Lived(BODY_WINDOW_S)}
         eq = sq = ed = sd = None
         if flows:

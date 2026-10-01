@@ -90,7 +90,7 @@ class Sight:
         self.verge = float(verge)   # рад — на какой дальности свожу
         self.edge = edge            # (RINGS+1,) рад — границы колец
         self._disp = None
-        self.dev = None             # (моды, видит ли клетка, диспаритет) там, где их читали (на устройстве) — стоячему полю
+        self.dev = None             # (моды, видит ли клетка) там, где их читали (на устройстве) — стоячему полю
         self.fine = None            # мелкие клетки той же сетчатки, прочитанные тем же взглядом (`Form`), — если их спросили
         # (RINGS, SPOKES) — СЛИЯНИЕ: какая доля биения клетки сходится на её диспаритете (1 — оба глаза видят одно; мало — не
         #   сходятся: своё тело вблизи, блик в одном глазу, край заслона); None без пары (`_disparity_t`)
@@ -98,8 +98,8 @@ class Sight:
 
     @property
     def paired(self) -> bool:
-        """Пришла ли пара кадров — вход глаза есть два кадра. Без пары `disparity` — сплошной `nan`, `verge_for` — 0,
-        а `env` и `colour` живут как ни в чём не бывало; кто читает дальность или сведение, спрашивает это первым."""
+        """Пришла ли пара кадров — вход глаза есть два кадра. Без пары `disparity` — сплошной `nan`, `verge_for` — 0;
+        кто читает дальность или сведение, спрашивает это первым."""
         return self.beat is not None
 
     @property
@@ -113,15 +113,6 @@ class Sight:
         """Сведение ∈ [−1, 1], безразмерное своим пределом, — для моторного слота. Взгляд глазу дают (саккадное
         поле докладывает его своей мерой), сведение глаз зарабатывает сам и публикует только его."""
         return float(np.clip(self.verge / max(self.verge_max, 1e-9), -1, 1))
-
-    @property
-    def env(self) -> np.ndarray:
-        """Личность вещи — модуль спектра огибающей по кольцам, ((RINGS//2+1)·SPOKES·ORIENTS,).
-
-        Вещь выросла — узор сдвинулся по кольцам (на ln 2 при удвоении), а модуль спектра к сдвигу глух: код не
-        зависит от углового размера. По спицам спектр не берётся — поворотная инвариантность стёрла бы разницу
-        «Ь»/«Ъ», «П»/«Н»."""
-        return np.abs(np.fft.rfft(np.abs(self.z), axis=0)).ravel()
 
     @property
     def disparity(self) -> np.ndarray:
@@ -761,7 +752,7 @@ class Eye:
         if disp is not None:
             sight._disp = disp
         sight.fuse = fuse
-        sight.dev = (out["z"], out["seen"], out["disp"])
+        sight.dev = (out["z"], out["seen"])
         if fine is not None:
             n = int(out["fz"].shape[0])                       # колец мелких клеток, что читал взгляд
             sight.fine = Form(out["fz"], out["fhue"], out["fseen"], fine._geom_t())
@@ -915,8 +906,8 @@ def head_view(sight) -> SimpleNamespace:
     оси головы) берут громкость мод, цвет и «видит ли» у клетки взгляда, что покрывает их направление. Сцену узнают за одну
     фиксацию по грубой периферии (Larson & Loschky 2009; PPA — в поясе периферии, где поля широки), и куда бы ни смотрел
     глаз, место одно: раскладка места и ожидание места живут на карте головы. У взгляда по оси головы карта и взгляд — одно.
-    → (громкость (R, S, O), цвет (R, S) или None, видит ли (R, S), клетка головы у каждой клетки взгляда (R, S; −1 — вне
-    поля) — обратный путь)."""
+    → (громкость (R, S, O), цвет (R, S) или None, клетка головы у каждой клетки взгляда (R, S; −1 — вне поля) — обратный
+    путь)."""
     eye = default_eye()
     ecc, alpha = np.asarray(eye.ecc_of(), dtype=float), np.asarray(eye._alpha, dtype=float)
     g = (float(sight.gaze[0]), float(sight.gaze[1]))
@@ -925,9 +916,8 @@ def head_view(sight) -> SimpleNamespace:
     z = np.abs(np.asarray(sight.z))
     amp = np.where(ok[..., None], z.reshape(-1, z.shape[2])[idx], 0.0)
     hue = None if sight.hue is None else np.where(ok, np.asarray(sight.hue).reshape(-1)[idx], 0.0)
-    seen = ok & np.asarray(sight.seen, dtype=bool).reshape(-1)[idx]
     back, bok = _look_cell(*cell_dirs(ecc, alpha, g))               # клетки взгляда в системе головы
-    return SimpleNamespace(amp=amp, hue=hue, seen=seen, back=np.where(bok, back, -1))
+    return SimpleNamespace(amp=amp, hue=hue, back=np.where(bok, back, -1))
 
 
 _DEFAULT: "Eye | None" = None

@@ -36,6 +36,8 @@ class PersistenceMixin:
                 "familiar": (self.thing._fam.to_dict() if self.thing._fam is not None else None),   # знакомость видов по словам
                 "scene_map": self.place._scene_map_to_dict(),
                 "cerebellum": (self._cerebellum.to_dict() if self._cerebellum is not None else None),   # чем тело отвечает на свой акт
+                "witness": self.vision.witness_to_dict(),    # свидетели пути — прожитая анатомия глаз (на своей камере)
+                "acts": self.acts.to_dict(),                 # что делают звенья — процедурная память
                 "loop": {"ts": float(self.loop.ts), "mass_waking": float(self._mass_waking)},   # давление сна — от неё
             }
 
@@ -90,6 +92,17 @@ class PersistenceMixin:
         if _cb:
             from process.cerebellum import Cerebellum
             self._cerebellum = Cerebellum.from_dict(_cb)
+        # прожитое тела, которого связка не несёт, просыпается холодным — и говорит об этом (`load` → notes)
+        notes = []
+        if "witness" not in data:
+            notes.append("witness absent: the eye witnesses wake cold")
+        elif data["witness"] is not None:
+            self.vision.witness_from_dict(data["witness"])
+        if "acts" not in data:
+            notes.append("acts absent: the links wake cold")
+        else:
+            self.acts.from_dict(data["acts"])
+        self._last_load_note = notes
         self.loop.ts = float(loop_data["ts"])
         self._mass_waking = float(loop_data["mass_waking"])
         self.data_path = source
@@ -104,7 +117,7 @@ class PersistenceMixin:
             self._load_from_file(target)
             if path is not None:
                 self.data_path = target
-            return {"ok": True, "path": str(target), "loaded_at": self._last_load_ts}
+            return {"ok": True, "path": str(target), "loaded_at": self._last_load_ts, "notes": list(self._last_load_note)}
         except Exception as e:
             self._last_save_error = f"load failed: {e}"
             return {"ok": False, "error": str(e), "path": str(target)}

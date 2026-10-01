@@ -1,7 +1,7 @@
 """Взгляд сверху: что впереди, что в уме, и куда от этого идёт фовея.
 
 Своего состояния у органа нет: ожидание мига он читает у ядра, места и вещи. Место впереди отдаёт ПРЕДСКАЗАНИЕ — ожидаемую раскладку, которая входит в ландшафт взгляда
-остатком против памяти (`expected_layout` → `want_cells` → `saccade.saccade_field`); вещь отдаёт ЦЕЛЬ — тягу (x, y, сила) для
+остатком против памяти (`want_cells` → `saccade.saccade_field`); вещь отдаёт ЦЕЛЬ — тягу (x, y, сила) для
 `saccade.bias_field`; идущее тело целит взгляд ТУДА, КУДА ИДЁТ (`_going`), прочие просветы поля путей зовут его тоже
 (`_openings`). Руки взгляда не читают: курс берёт поле.
 """
@@ -32,23 +32,17 @@ class Gaze:
                 held.append((f"вещь:t{t}" if t is not None else k, float(bc._hold[k])))
             return {"ahead": ahead, "want": want, "held": held}
 
-    def expected_layout(self, ex: "dict | None" = None):
-        """Ожидаемая раскладка периферии — средний вид места, куда ведёт ребро от нынешнего (`what_is_ahead`), или
-        None, когда впереди ничего не ждётся. Входит в ландшафт взгляда ПРЕДСКАЗАНИЕМ (`want_cells` → `saccade_field`):
-        где нынешняя раскладка расходится с ожидаемой, там мир меняется в место — а не множителем на ландшафт."""
-        ex = ex if ex is not None else self._expectation()
-        if float(ex["ahead"]["confidence"]) <= 0.0:
-            return None
-        return ex["want"]
-
-    def want_cells(self, hv, want) -> "np.ndarray | None":
+    def want_cells(self, hv, ex) -> "np.ndarray | None":
         """Ожидание места против нынешней раскладки — на карте головы (`hv`, внешняя треть её колец: громкость мод единичным
-        вектором, как у раскладки места), назад на клетки взгляда, каждой — её клетки головы: где раскладка расходится с
-        ожидаемой, там мир меняется в место (слагаемым ландшафта, `saccade.saccade_field`). None — ожидания нет."""
+        вектором, как у раскладки места), назад на клетки взгляда, каждой — её клетки головы. Ожидаемая раскладка — средний
+        вид места, куда ведёт ребро от нынешнего (`ex` — ожидание мига, `what_is_ahead`); входит в ландшафт взгляда
+        ПРЕДСКАЗАНИЕМ (слагаемым, `saccade.saccade_field`): где раскладка расходится с ожидаемой, там мир меняется в место.
+        None — впереди ничего не ждётся."""
         import numpy as np
         from adapters.eye import _BAND_EDGES
-        if want is None:
+        if float(ex["ahead"]["confidence"]) <= 0.0 or ex["want"] is None:
             return None
+        want = ex["want"]
         lo = _BAND_EDGES[2]
         a = hv.amp[lo:].ravel()
         w = np.asarray(want, dtype=float).ravel()[:a.size]

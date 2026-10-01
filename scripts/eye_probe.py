@@ -29,6 +29,12 @@ os.environ.setdefault("BADDLE_AUTO_LOAD", "0")
 import numpy as np                                                        # noqa: E402
 from PIL import Image, ImageDraw, ImageFont                               # noqa: E402
 
+
+def env(s) -> np.ndarray:
+    """Личность вещи — модуль спектра огибающей по кольцам: вещь выросла — узор сдвинулся по кольцам, модуль спектра к сдвигу
+    глух; по спицам спектр не берётся (поворотная инвариантность стёрла бы «Ь»/«Ъ»)."""
+    return np.abs(np.fft.rfft(np.abs(s.z), axis=0)).ravel()
+
 from adapters.eye import Eye, TWO_PI
 
 KEY_RINGS = 4                      # вариант «только фовея» — соперник внутри самого глаза                           # noqa: E402
@@ -317,7 +323,7 @@ def foveation(eye) -> dict:
 
     def rgb(a):
         return np.repeat(a[:, :, None], 3, axis=2).astype(np.uint8)
-    A = np.asarray([eye.look(rgb(card(c, FONT_A, h))).env for c in ALPHA])
+    A = np.asarray([env(eye.look(rgb(card(c, FONT_A, h)))) for c in ALPHA])
     out = {}
     for frac in (0.03, 0.20, 0.40):
         crops, gazes = [], []
@@ -325,8 +331,8 @@ def foveation(eye) -> dict:
             dx, dy = rng.uniform(-CARD * frac, CARD * frac), rng.uniform(-CARD * frac, CARD * frac)
             im = card(c, FONT_B, h, dx=dx, dy=dy, scale=rng.uniform(.85, 1.18))
             cxp, cyp, r = int(CARD / 2 + dx), int(CARD / 2 + dy), CARD // 4
-            crops.append(eye.look(rgb(im[max(0, cyp - r):cyp + r, max(0, cxp - r):cxp + r])).env)
-            gazes.append(eye.look(rgb(im), gaze=(np.arctan2(dx, f), np.arctan2(-dy, f))).env)
+            crops.append(env(eye.look(rgb(im[max(0, cyp - r):cyp + r, max(0, cxp - r):cxp + r]))))
+            gazes.append(env(eye.look(rgb(im), gaze=(np.arctan2(dx, f), np.arctan2(-dy, f)))))
         out[frac] = {"кроп": belief_reads(A, np.asarray(crops), ALPHA, False),
                      "взгляд": belief_reads(A, np.asarray(gazes), ALPHA, False)}
     return out

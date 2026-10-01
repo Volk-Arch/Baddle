@@ -124,7 +124,7 @@ class Stream:
         else:
             d0 = st["dir"] = st["well"] = st["build"] = None
             st["held_s"], st["extent"], st["taken"] = 0.0, 0.0, 0.0
-        mem = self.rt.gaze.want_cells(m["head"], self.rt.gaze.expected_layout(ex))
+        mem = self.rt.gaze.want_cells(m["head"], ex)
         prio, broke = saccade_field(sight, field=fld, marks=vision.marks, spare=d0, mem=mem)
         pulls = self.rt.gaze._gaze_bias(ex=ex)
         if pulls:

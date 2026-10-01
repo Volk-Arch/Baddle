@@ -39,6 +39,22 @@ class Acts:
         self._now = None                 # (вид под взглядом, взгляд) этого мига; None — глаз прыгнул
         self._geo = None                 # углы мелких клеток и их телесный угол — на устройстве взгляда
 
+    # ── переживает сон: что звенья делают, прожито — процедурная память, как нормы мозжечка ──
+    def to_dict(self) -> dict:
+        return {"form": {k: [f[0].tolist(), f[1].tolist()] for k, f in self._form.items()},
+                "mus": {k: [m[0].to_dict(), m[1].to_dict()] for k, m in self._mus.items()}}
+
+    def from_dict(self, d: dict) -> None:
+        """Часы пар — мира, который сна не пережил: суммы держатся, а забывать их начнёт новая первая пара."""
+        self._form = {k: [np.asarray(f[0], dtype=float), np.asarray(f[1], dtype=float), None] for k, f in d["form"].items()}
+        self._mus = {}
+        for k, (a, b) in d["mus"].items():
+            mx, my = Muscle.from_dict(a), Muscle.from_dict(b)
+            for m in (mx, my):
+                m._at = None
+                m._cmd.clear()
+            self._mus[k] = (mx, my)
+
     # ── вид под взглядом ──
     def _what(self, sight, loci) -> "np.ndarray | None":
         """ЧТО у мест `loci` ((k, 2), рад в системе головы): мелкие клетки взгляда в пределах фовеи от места, собранные — энергия

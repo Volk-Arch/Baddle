@@ -96,17 +96,24 @@ class Lived:
     (момент не убывает): всё старше `at − span` уходит. `min_n` — сколько нужно прожить, прежде чем ширина считается
     своей, `k` — во сколько разбросов «из ряда вон», `robust` — медиана ⊕ MAD против среднего ⊕ σ, `lower` — хвост
     снизу (шаг короче обычного) против хвоста сверху (невязка больше обычной). В историю входит вся прожитая величина,
-    принятая и нет: ширина, знающая лишь принятое, сужается храповиком."""
+    принятая и нет: ширина, знающая лишь принятое, сужается храповиком. История, поднятая из связки, держит ВОЗРАСТ
+    своих моментов, а не их часы: часы органа после сна могут начаться заново — первая величина нового часа ставит
+    прожитое позади себя на тот же возраст (`restore` → `add`)."""
 
-    __slots__ = ("_h", "span", "min_n", "k", "robust", "lower")
+    __slots__ = ("_h", "span", "min_n", "k", "robust", "lower", "_woke")
 
     def __init__(self, span: float, min_n: int = 30, k: float = 2.0, robust: bool = True, lower: bool = False):
         self._h: deque = deque()                                   # (момент, величина)
         self.span = float(span)
         self.min_n, self.k, self.robust, self.lower = int(min_n), float(k), bool(robust), bool(lower)
+        self._woke = None                                           # момент новейшего поднятого из связки — до первой величины
 
     def add(self, x: float, at: float) -> None:
         at = float(at)
+        if self._woke is not None:                                 # первая величина после сна: прожитое — на свой возраст позади
+            shift = at - self._woke
+            self._h = deque((t + shift, v) for t, v in self._h)
+            self._woke = None
         self._h.append((at, float(x)))
         lo = at - self.span
         while self._h and self._h[0][0] <= lo:                     # старше окна — уходит
@@ -159,6 +166,7 @@ class Lived:
         self._h.clear()
         for t, x in (pairs or []):
             self._h.append((float(t), float(x)))
+        self._woke = self._h[-1][0] if self._h else None
 
 
 def parabola_vertex(l0: float, l1: float, l2: float) -> float:
