@@ -45,7 +45,7 @@ class InnerEye:
     звенья тела (`process.vision`)."""
 
     __slots__ = ("eye", "V", "n", "_ecc", "_alpha", "_width", "_theta", "_sig", "_c", "_rec",
-                 "_mu0", "_e0", "_g0", "_rot", "_roll", "_d0", "_q0", "_foe", "_u", "_area", "_P0", "loom", "tex", "hue",
+                 "_mu0", "_e0", "_g0", "_rot", "_rot_g", "_roll", "_d0", "_q0", "_foe", "_u", "_area", "_P0", "loom", "tex", "hue",
                  "lum", "col", "slip")
 
     def __init__(self):
@@ -71,6 +71,7 @@ class InnerEye:
         self._e0 = None                                           # остаток последнего шага мира, энергией клетки
         self._g0 = (0.0, 0.0)                                     # куда смотрел взгляд этого шага (рад, система головы)
         self._rot = (0.0, 0.0)                                    # поворот мира прошлого шага в системе головы — приор следующего
+        self._rot_g = (0.0, 0.0)                                  # сдвиг содержимого прошлого шага в системе ВЗГЛЯДА (свой поворот глаза не вычтен; на саккаде — скачок): им шаг переносил поле (`carry_cells`)
         self._roll = 0.0                                          # крен головы за прошлый шаг, рад (наклон шеи): им вращалось содержимое
         self._d0 = None                                           # ход вперёд этого шага на клетках-целях (от фокуса расширения)
         self._q0 = None                                           # набегание клеток этого шага — наружу, звеньям тела (`process.vision`)
@@ -190,9 +191,10 @@ class InnerEye:
         torch, _dev = _torch()
         return geo.psi - torch.atan2(torch.sin(geo.psi), torch.cos(geo.psi) + q)
 
-    def _carry(self, F, d, geo):
-        """Поле по клеткам (`F`, одно число на клетку), перенесённое с содержимым на сдвиг `d` (скачок глаза) — `_plain`."""
-        ring, spoke, _rw, w = self._shift_map(d, geo)
+    def _carry(self, F, d, geo, delta=None):
+        """Поле по клеткам (`F`, одно число на клетку), перенесённое с содержимым на сдвиг `d` (скачок глаза, поворот мира) ⊕ ход
+        вперёд `delta` — `_plain`."""
+        ring, spoke, _rw, w = self._shift_map(d, geo, delta)
         return self._plain(F, ring, spoke, w)
 
     @staticmethod
@@ -668,7 +670,7 @@ class InnerEye:
             self._surface(fine, t[:2] if self.n else None, t, self.loom)   # плотный слой переназначается на скачок глаза
             self._P0 = P
             self.n += 1
-            self._rot, self._roll = (prior[0] + ex, prior[1] + ey), float(roll)
+            self._rot, self._rot_g, self._roll = (prior[0] + ex, prior[1] + ey), prior, float(roll)
             self._q0 = self.loom.cpu().numpy()
             self._d0, mu = own_t.cpu().numpy(), np.zeros(shape)    # ничего не судилось: метки и файлы не тают остатком,
             self._e0 = mu                                          #   и продолжение нигде не порвалось
@@ -692,7 +694,7 @@ class InnerEye:
         rot = (float(got[0]) + ex, float(got[1]) + ey)           # поворот мира в системе головы: свой поворот глаза вычтен
         self._P0 = P
         self.n += 1
-        self._rot, self._d0, self._roll = rot, got[4:4 + cells].reshape(shape), float(roll)
+        self._rot, self._rot_g, self._d0, self._roll = rot, (float(got[0]), float(got[1])), got[4:4 + cells].reshape(shape), float(roll)
         self._q0 = got[4 + cells:4 + 2 * cells].reshape(shape)
         mu = got[4 + 2 * cells:4 + 3 * cells].reshape(shape)
         self._mu0 = mu
@@ -706,6 +708,20 @@ class InnerEye:
         """(RINGS, SPOKES) — остаток последнего шага мира энергией клетки (чего поле здесь не объяснило): где продолжение порвалось
         (`process.saccade.saccade_field`); шаг саккады не судил — нули."""
         return self._e0
+
+    def carry_cells(self, F) -> np.ndarray:
+        """Плоскость по клеткам прошлого взгляда (`F`, число на клетку), перенесённая КАРТОЙ ПОСЛЕДНЕГО ШАГА — туда, куда ушло
+        содержимое клетки: сдвиг в системе взгляда ⊕ ход вперёд от фокуса расширения ⊕ крен вокруг оси головы, на саккаде —
+        переназначение на скачок глаза (Duhamel, Colby & Goldberg 1992). Тот же закон сбора, каким едут моды, набегание и
+        плотный слой (`_carry`); поле здесь ничего не держит — читатель спрашивает своё прежнее там, где оно теперь. →
+        (RINGS, SPOKES)."""
+        torch, dev = _torch()
+        t = torch.as_tensor(np.array([self._rot_g[0], self._rot_g[1], self._roll, self._foe[0], self._foe[1], -self._g0[0],
+                                      -self._g0[1]]), dtype=torch.float64, device=dev)
+
+        def on(a):
+            return torch.as_tensor(np.asarray(a, dtype=float), dtype=torch.float64, device=dev)
+        return self._carry(on(F), t[:2], self._geo_t(t[3:5], t[5:7], t[2]), on(self._d0)).cpu().numpy()
 
     def _cells(self, dirs) -> tuple:
         """Клетки головы, держащие направления `dirs` (k × 2, рад) → (кольца, спицы)."""

@@ -545,6 +545,11 @@ class Vision:
         from core.primitives import BODY_WINDOW_S, Lived
         fld, cb = self.field(), self.rt._cerebellum
         q, mu = fld._q0, fld._mu0
+        if self._stood is not None:
+            # ЧТО СТОЯЛО ПРОШЛЫМ ШАГОМ — там, куда его унёс ход поля (на саккаде — переназначение на скачок глаза), а не в клетках
+            #   прошлого взгляда: после скачка номера клеток значат другое направление (мерено 10-01 на фургоне: шаг саккады стоял
+            #   5.9 клетки против 18.6 следующим шагом того же взгляда; прочтённое картой — 25.4 против 24.4)
+            self._stood = fld.carry_cells(self._stood) >= HALF_SATURATED
         if q is None or mu is None or not step_s > 0.0:
             out = way_of(float("nan"), None, None, None, None, None, 0.0, step_s, None)
             if body is not None:
