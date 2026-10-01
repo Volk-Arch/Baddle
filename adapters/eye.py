@@ -504,12 +504,18 @@ def _read(buf, idx, ker, ramp, seen) -> tuple:
     return z, out[..., 2 * ORIENTS] * seen
 
 
-def _read_dc(buf, idx, ker, seen):
-    """Цвет клетки по плану — её среднее гауссианой по пирамиде оппонентности (Re и Im порознь), безразмерное своим
-    населением, как и форма."""
+def _read_mean(buf, idx, ker, seen):
+    """Цвет клетки по плану — её среднее гауссианой по пирамиде оппонентности (Re и Im порознь), в единицах самой камеры (уровни
+    серого: Re = R − G, Im = ½(R + G) − B)."""
     torch, _dev = _torch()
     g = ker[..., 2 * ORIENTS:]                                             # гауссиана среднего, (кольца, окрестность, 1)
-    out = torch.complex(torch.bmm(buf[:, 0][idx], g)[..., 0], torch.bmm(buf[:, 1][idx], g)[..., 0]) * seen
+    return torch.complex(torch.bmm(buf[:, 0][idx], g)[..., 0], torch.bmm(buf[:, 1][idx], g)[..., 0]) * seen
+
+
+def _read_dc(buf, idx, ker, seen):
+    """Цвет клетки по плану (`_read_mean`), безразмерный своим населением, как и форма."""
+    torch, _dev = _torch()
+    out = _read_mean(buf, idx, ker, seen)
     n = torch.sqrt((out.abs() ** 2).mean())
     return torch.where(n > 1e-9, out / n, out)
 
@@ -537,13 +543,17 @@ class Form:
     взгляд на 0.30 — хуже, чем не двигая вовсе, 0.32; земля под колёсами — на 0.07…0.10). Их держит то, у чего ход известен:
     путь (линии дороги, `process.vision.Vision._lines`) — наружу едут только его чтения; и вид вещи (`view`)."""
 
-    __slots__ = ("z", "hue", "seen", "geo")
+    __slots__ = ("z", "hue", "seen", "geo", "lum", "col")
 
-    def __init__(self, z, hue, seen, geo):
+    def __init__(self, z, hue, seen, geo, lum, col):
         self.z = z                  # (кольца, спицы, ориентации) complex — моды тонких клеток (на устройстве)
         self.hue = hue              # (кольца, спицы) complex или None — оппонентный цвет тех же клеток
         self.seen = seen            # (кольца, спицы) bool — клетка попала в кадр источника
         self.geo = geo              # углы клеток класса на устройстве (`Eye._geom_t`)
+        # СРЕДНЕЕ клетки — её поверхность: светлота (уровни серого) и цвет в единицах камеры (None у серого источника); габоры
+        #   без среднего держат одну полосу контраста, мозаика средних — узнаваемый мир
+        self.lum = lum              # (кольца, спицы) — светлота клетки её гауссианой
+        self.col = col              # (кольца, спицы) complex или None — R − G ⊕ i(½(R + G) − B) клетки
 
     def view(self):
         """ВИД ВЕЩИ для узнавания — что видят эти клетки: модуль спектра огибающей по кольцам (сдвиг по кольцам — масштаб вещи —
@@ -755,7 +765,7 @@ class Eye:
         sight.dev = (out["z"], out["seen"])
         if fine is not None:
             n = int(out["fz"].shape[0])                       # колец мелких клеток, что читал взгляд
-            sight.fine = Form(out["fz"], out["fhue"], out["fseen"], fine._geom_t())
+            sight.fine = Form(out["fz"], out["fhue"], out["fseen"], fine._geom_t(), out["flum"], out["fcol"])
         return sight
 
     def _where(self, fr, inp, colour: bool, fine, rings) -> dict:
@@ -830,19 +840,21 @@ class Eye:
         """Путь ФОРМЫ этого класса по его планам: левый глаз ⊕ широкая камера за острым кадром ⊕ цвет; пары нет — биение читают
         крупные клетки."""
         torch, _dev = _torch()
-        z, _lm = _read(_pyramid(fr.grey)[0], *w["left"])
+        z, lum = _read(_pyramid(fr.grey)[0], *w["left"])
         seen = w["left"][3]
         n = seen.shape[0]
         ind = w["grid"][4][:n, None].expand_as(seen)
         if "wide" in w:
-            zw, _lw = _read(_pyramid(fr.wide)[0], *w["wide"])
+            zw, lw = _read(_pyramid(fr.wide)[0], *w["wide"])
             take = (~seen) & w["wide"][3]
             z = torch.where(take[..., None], zw, z)
+            lum = torch.where(take, lw, lum)
             ind = torch.where(take, w["wgrid"][4][:n, None], ind)   # клетка, взятая широкой, — с её весом, а не всё кольцо
             seen = seen | take
         z = _decorrelate_t(z) * ind.float()[..., None]
         hue = _read_dc(_pyramid(fr.opp)[0], w["hue"][0], w["hue"][1], w["hue"][3]) if "hue" in w else None
-        return {"fz": z, "fhue": hue, "fseen": seen}
+        col = _read_mean(_pyramid(fr.opp)[0], w["hue"][0], w["hue"][1], w["hue"][3]) if "hue" in w else None
+        return {"fz": z, "fhue": hue, "fseen": seen, "flum": lum, "fcol": col}
 
     def _look_record(self, key, fr, colour: bool, fine, rings, still: bool) -> SimpleNamespace:
         """Запись взгляда (`look`): закреплённый вход (взгляд ⊕ сведение) и его буфер на устройстве, граф — одним законом

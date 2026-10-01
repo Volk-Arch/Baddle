@@ -45,7 +45,8 @@ class InnerEye:
     звенья тела (`process.vision`)."""
 
     __slots__ = ("eye", "V", "n", "_ecc", "_alpha", "_width", "_theta", "_sig", "_c", "_rec",
-                 "_mu0", "_e0", "_g0", "_rot", "_roll", "_d0", "_q0", "_foe", "_u", "_area", "_P0", "loom", "tex", "hue")
+                 "_mu0", "_e0", "_g0", "_rot", "_roll", "_d0", "_q0", "_foe", "_u", "_area", "_P0", "loom", "tex", "hue",
+                 "lum", "col")
 
     def __init__(self):
         self.eye = default_eye()
@@ -54,6 +55,8 @@ class InnerEye:
         self.loom = None                                          # набегание клетки — доля пути до содержимого за шаг (0 — не набегает)
         self.tex = None                                           # плотный слой: энергия мелкой клетки по ориентациям
         self.hue = None                                           # плотный слой: оппонентный цвет мелкой клетки
+        self.lum = None                                           # плотный слой: светлота мелкой клетки (уровни серого)
+        self.col = None                                           # плотный слой: цвет мелкой клетки в единицах камеры
         self.n = 0                                                # прожито кадров
         self._ecc = np.asarray(self.eye.ecc_of(), dtype=float)
         self._alpha = np.asarray(self.eye._alpha, dtype=float)
@@ -122,6 +125,9 @@ class InnerEye:
                                cos_al64=t(np.cos(fa)[None, :], f64), sin_al64=t(np.sin(fa)[None, :], f64),
                                px64=t(fe[:, None] * np.cos(fa)[None, :], f64), py64=t(fe[:, None] * np.sin(fa)[None, :], f64),
                                width32=t(fw, f32), width64=t(fw, f64), parent=t(parent, torch.long),
+                               # ЧИСТОТА ЦВЕТА — закон остроты самого глаза: колбочек в центре клетки ∝ (1 + e/E₂)², сигнал
+                               #   оппонентности падает как 1/√n = E₂/(E₂ + e) (Lennie, Haake & Williams 1991)
+                               purity32=t(self.eye.thf / (self.eye.thf + fe), f32),
                                shape=(fe.size, fa.size))
         q = np.linspace(0.0, 1.0, _LAND_N + 1) ** 2               # популяция ходов на охват: густо у нуля, реже к охвату
         self._c = SimpleNamespace(
@@ -206,13 +212,16 @@ class InnerEye:
         return P + (g[..., None] if vec else g) * E
 
     def _surface(self, fine, d, args, q) -> None:
-        """ПЛОТНЫЙ СЛОЙ ЗА ШАГ: энергия по ориентациям и цвет мелких клеток, перенесённые ходом мира — сдвигом `d` (поворот
-        мира шага или скачок глаза; None — первый шаг, переносить нечего), ходом вперёд от фокуса расширения (набегание
-        родительской крупной клетки, `q`) и креном (`args` шага: крен · фокус · ось головы), — впитывают то, что видят мелкие
-        клетки этого взгляда (`fine` — моды, цвет, видит ли мелкая клетка)."""
+        """ПЛОТНЫЙ СЛОЙ ЗА ШАГ — МИР, КАКИМ ЕГО ДЕРЖИТ ПОЛЕ: у мелкой клетки энергия по ориентациям, цвет мод, светлота и цвет её
+        поверхности, перенесённые ходом мира — сдвигом `d` (поворот мира шага или скачок глаза; None — первый шаг, переносить
+        нечего), ходом вперёд от фокуса расширения (набегание родительской крупной клетки, `q`) и креном (`args` шага: крен ·
+        фокус · ось головы), — впитывают то, что видят мелкие клетки этого взгляда (`fine` — моды, цвет, видит ли мелкая
+        клетка, светлота, цвет поверхности). Светлота — где клетка видит; цвет поверхности — в меру чистоты колбочек у клетки:
+        фовея пишет цвет, периферийное прочтение его почти не трогает, и периферия держит цвет, увиденный фовеей, — достроенный
+        памятью, а не серый."""
         torch, _dev = _torch()
-        fz, fhue, fseen = fine
-        pt, ph = self.tex, self.hue
+        fz, fhue, fseen, flum, fcol = fine
+        pt, ph, pl, pc = self.tex, self.hue, self.lum, self.col
         if d is not None:
             c = self._dev().fine
             geo = self._geo_cells(c, args[3:5], args[5:7], args[2])
@@ -220,9 +229,16 @@ class InnerEye:
             rings, spokes, w, _dx, _dy = self._nb(geo.px - d[0] - delta * geo.ux, geo.py - d[1] - delta * geo.uy,
                                                   c.width64[:, None], c)
             pt, ph = self._plain(self.tex, rings, spokes, w), self._plain(self.hue, rings, spokes, w)
+            pl, pc = self._plain(self.lum, rings, spokes, w), self._plain(self.col, rings, spokes, w)
         seen = fseen.to(torch.float32)
         self.tex.copy_(self._absorb(pt, fz.real * fz.real + fz.imag * fz.imag, seen))
         self.hue.copy_(self._absorb(ph, fhue, seen * (fhue.abs() > 0.0).to(torch.float32)))
+        # ПОВЕРХНОСТЬ — то, что клетка видит сейчас; где не видит, держит перенесённое: светлота мира не «объясняется»
+        #   (впитанная долей необъяснённого, малая перемена светлоты не писалась бы вовсе и перенесённое тянулось бы полосами);
+        #   цвет — в меру чистоты колбочек клетки (`purity32`): фовея пишет, периферия держит память фовеи
+        self.lum.copy_(torch.where(fseen, flum, pl))
+        cs = seen * self._dev().fine.purity32[:, None] * (fcol.abs() > 0.0).to(torch.float32)
+        self.col.copy_(pc + cs * (fcol - pc))
 
     def _fine_t(self, sight) -> tuple:
         """Мелкие клетки того же взгляда (`Sight.fine`) там, где их читали, на всю их сетку: колец, которых взгляд не читал,
@@ -232,14 +248,19 @@ class InnerEye:
         fz = torch.zeros((fr, fs, self._theta.size), dtype=torch.complex64, device=dev)
         fh = torch.zeros((fr, fs), dtype=torch.complex64, device=dev)
         fn = torch.zeros((fr, fs), dtype=torch.bool, device=dev)
+        fl = torch.zeros((fr, fs), dtype=torch.float32, device=dev)
+        fc = torch.zeros((fr, fs), dtype=torch.complex64, device=dev)
         form = sight.fine
         if form is not None:
             n = int(form.z.shape[0])
             fz[:n] = form.z.to(torch.complex64)
             fn[:n] = form.seen
+            fl[:n] = form.lum.to(torch.float32)
             if form.hue is not None:
                 fh[:n] = form.hue.to(torch.complex64)
-        return fz, fh, fn
+            if form.col is not None:
+                fc[:n] = form.col.to(torch.complex64)
+        return fz, fh, fn, fl, fc
 
     # ── карта сбора — одна для хода мира, хода тела и чтения фиксацией ─────────────────────────
     def _shift_map(self, d, geo, delta=None, rows=None):
@@ -477,7 +498,7 @@ class InnerEye:
         mu, ee, A, explained, surprise = self._residual(io.z, io.seen, P)
         self.V.copy_(A)
         self.loom.copy_(q)
-        self._surface((io.fz, io.fhue, io.fseen), rot, io.args, q)
+        self._surface((io.fz, io.fhue, io.fseen, io.flum, io.fcol), rot, io.args, q)
         return P, self._readings(rot, explained, surprise, delta, q, mu, ee)
 
     def _recorded(self, sight, z, seen, fine) -> SimpleNamespace:
@@ -493,11 +514,12 @@ class InnerEye:
             return io
         cuda = dev.type == "cuda"
         io = SimpleNamespace(z=z.clone(), seen=seen.clone(), win=w,
-                             fz=fine[0].clone(), fhue=fine[1].clone(), fseen=fine[2].clone(),
+                             fz=fine[0].clone(), fhue=fine[1].clone(), fseen=fine[2].clone(), flum=fine[3].clone(),
+                             fcol=fine[4].clone(),
                              args=torch.zeros(7, dtype=torch.float64, device=dev),
                              host=torch.zeros(7, dtype=torch.float64, pin_memory=cuda), out=None, graph=None, body=self._step_t)
         self._rec[id(w)] = io
-        capture(io, self._step_t, (self.V, self.loom, self.tex, self.hue))
+        capture(io, self._step_t, (self.V, self.loom, self.tex, self.hue, self.lum, self.col))
         return io
 
     @staticmethod
@@ -558,6 +580,8 @@ class InnerEye:
                 self.loom = torch.zeros(tuple(z.shape[:2]), dtype=torch.float64, device=dev)
                 self.tex = torch.zeros(self._dev().fine.shape + (int(z.shape[2]),), dtype=torch.float32, device=dev)
                 self.hue = torch.zeros(self._dev().fine.shape, dtype=torch.complex64, device=dev)
+                self.lum = torch.zeros(self._dev().fine.shape, dtype=torch.float32, device=dev)
+                self.col = torch.zeros(self._dev().fine.shape, dtype=torch.complex64, device=dev)
             t = torch.as_tensor(np.array([prior[0], prior[1], float(roll), foe[0], foe[1], -g[0], -g[1]]),
                                 dtype=torch.float64, device=dev)
             geo = self._geo_t(t[3:5], t[5:7], t[2])
@@ -585,6 +609,8 @@ class InnerEye:
         io.fz.copy_(fine[0])
         io.fhue.copy_(fine[1])
         io.fseen.copy_(fine[2])
+        io.flum.copy_(fine[3])
+        io.fcol.copy_(fine[4])
         io.host.numpy()[:] = (prior[0], prior[1], float(roll), foe[0], foe[1], -g[0], -g[1])
         io.args.copy_(io.host, non_blocking=True)
         from adapters.device import replay
