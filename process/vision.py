@@ -494,7 +494,10 @@ class Vision:
             self._lines_held = self._stood = self._held = None
         self._back, self._neck_now = back, 0.0 if neck is None else float(neck)
         forward = on_head(np.pi if back else 0.0, 0.0, self._neck_now)
-        w = self.field().step(sight, turn=turn, eye=eye, saccade=saccade, forward=forward)
+        # набегает только на тело, которое идёт: у источника без отолитов (стол, доска) тела нет — закон руля и взгляда
+        vs = rt._video_stream
+        goes = vs is not None and vs._depth_law is not None and "g_lat" in vs._depth_law
+        w = self.field().step(sight, turn=turn, eye=eye, saccade=saccade, forward=forward if goes else None)
         fld = self.field()
         self.marks.carry(fld.shift_at, fld.unexplained_at, step_s)   # метки осмотра едут с миром этого шага и тают его остатком
         self.frame = fr
@@ -811,7 +814,8 @@ class Vision:
         # вид мига идёт в яму вещи: «та же вещь» — по непрерывности взгляда, а не по имени; часы ямы — часы кадра
         dug = self.rt.thing._dig_thing([view], label=label, at=act, extent=float(extent))
         from adapters.eye import head_view
-        head = head_view(sight)
+        fld = self.field()                         # карта головы — с поля: громкость его мод ⊕ цвет его поверхности
+        head = head_view(sight, np.abs(fld.V.detach().cpu().numpy()), fld.coarse_col())
         layout = self.rt.place._scene_layout(head)
         # матрицы проекций узнавания (вид вещи и раскладка места — в ядро и гиппокамп) строятся здесь, вне замка ядра: узнавание
         #   под замком их только читает

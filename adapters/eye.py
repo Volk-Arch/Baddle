@@ -897,21 +897,21 @@ def _look_cell(x, y) -> tuple:
     return np.clip(r, 0, n_r - 1) * n_s + sp, ok
 
 
-def head_view(sight) -> SimpleNamespace:
-    """КАРТА ГОЛОВЫ — что этот взгляд говорит о направлениях ГОЛОВЫ: крупные клетки сетки головы (та же сетчатка с фовеей на
-    оси головы) берут громкость мод, цвет и «видит ли» у клетки взгляда, что покрывает их направление. Сцену узнают за одну
-    фиксацию по грубой периферии (Larson & Loschky 2009; PPA — в поясе периферии, где поля широки), и куда бы ни смотрел
-    глаз, место одно: раскладка места и ожидание места живут на карте головы. У взгляда по оси головы карта и взгляд — одно.
-    → (громкость (R, S, O), цвет (R, S) или None, клетка головы у каждой клетки взгляда (R, S; −1 — вне поля) — обратный
-    путь)."""
+def head_view(sight, amp, col) -> SimpleNamespace:
+    """КАРТА ГОЛОВЫ — что поле говорит о направлениях ГОЛОВЫ: крупные клетки сетки головы (та же сетчатка с фовеей на оси
+    головы) берут громкость мод (`amp` — (R, S, O) клеток взгляда: громкость мод стоячего поля) и цвет (`col` — (R, S): цвет
+    поверхности поля, увиденный фовеей и перенесённый) у клетки взгляда, что покрывает их направление. Сцену узнают за одну фиксацию по грубой периферии (Larson & Loschky 2009; PPA — в поясе периферии, где
+    поля широки), и куда бы ни смотрел глаз, место одно: раскладка места и ожидание места живут на карте головы. У взгляда по
+    оси головы карта и взгляд — одно. → (громкость (R, S, O), цвет (R, S), клетка головы у каждой клетки взгляда (R, S; −1 —
+    вне поля) — обратный путь)."""
     eye = default_eye()
     ecc, alpha = np.asarray(eye.ecc_of(), dtype=float), np.asarray(eye._alpha, dtype=float)
     g = (float(sight.gaze[0]), float(sight.gaze[1]))
     hx, hy = cell_dirs(ecc, alpha)                                  # центры клеток головы
     idx, ok = _look_cell(hx - g[0], hy - g[1])                      # клетка взгляда, покрывающая направление
-    z = np.abs(np.asarray(sight.z))
-    amp = np.where(ok[..., None], z.reshape(-1, z.shape[2])[idx], 0.0)
-    hue = None if sight.hue is None else np.where(ok, np.asarray(sight.hue).reshape(-1)[idx], 0.0)
+    a = np.asarray(amp)
+    amp = np.where(ok[..., None], a.reshape(-1, a.shape[2])[idx], 0.0)
+    hue = np.where(ok, np.asarray(col).reshape(-1)[idx], 0.0)
     back, bok = _look_cell(*cell_dirs(ecc, alpha, g))               # клетки взгляда в системе головы
     return SimpleNamespace(amp=amp, hue=hue, back=np.where(bok, back, -1))
 

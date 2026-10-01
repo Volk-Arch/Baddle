@@ -88,12 +88,20 @@ class PersistenceMixin:
             from adapters.thing_field import Familiar
             self.thing._fam = Familiar.from_dict(fm)
         self.place._scene_map_from_dict(data.get("scene_map"))
+        notes = []
+        pf = self.place._places
+        if pf is not None and pf.n and int(pf.V.shape[1]) != self.place.layout_width():
+            # карта мест другой раскладки (другого кода места) просыпается холодной: её виды этой раскладкой не читаются
+            dead = {f"место:p{w}" for w in range(int(pf.where.shape[0]))}
+            if self.substrate.belief_core is not None:
+                self.substrate.belief_core.forget(dead)
+            self.place._places = None
+            notes.append(f"places of layout width {int(pf.V.shape[1])} (now {self.place.layout_width()}) wake cold")
         _cb = data.get("cerebellum")
         if _cb:
             from process.cerebellum import Cerebellum
             self._cerebellum = Cerebellum.from_dict(_cb)
         # прожитое тела, которого связка не несёт, просыпается холодным — и говорит об этом (`load` → notes)
-        notes = []
         if "witness" not in data:
             notes.append("witness absent: the eye witnesses wake cold")
         elif data["witness"] is not None:

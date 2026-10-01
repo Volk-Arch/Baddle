@@ -32,19 +32,25 @@ class PlaceFloor:
         self._felt_path = 0.0              # путь тела от прошлого вырытого вида — через границы мест
 
     def _scene_layout(self, hv) -> "np.ndarray":
-        """Раскладка места — периферия КАРТЫ ГОЛОВЫ (`InnerEye.head_view`: внешняя треть колец — громкость мод) ⊕ цвет тех же
-        клеток, каждая половина единичной: куда бы ни смотрел глаз, место одно (сцену узнают за одну фиксацию по грубой
-        периферии). Место есть геометрия всего поля, а не фовеированная сцена: фовея мест не различает. Равномерная сетка
-        точнее, но у её клеток нет эксцентриситета, а значит и масштаба — это второй глаз (`planning/rejected.md`)."""
+        """Раскладка места — С ПОЛЯ, на КАРТЕ ГОЛОВЫ (`adapters.eye.head_view`): периферия (внешняя треть колец — громкость мод
+        стоячего поля) ⊕ цвет поверхности поля тех же клеток (цвет, увиденный фовеей и перенесённый, — достроенный памятью, а
+        не цвет периферии), каждая половина единичной: куда бы ни смотрел глаз, место одно (сцену узнают за одну фиксацию по
+        грубой периферии — Larson & Loschky 2009). Без цвета места квартала не различаются (10-01, `vision_memory_probe`
+        `carla_live2048`: попаданий после сна 11%; с цветом поля — 55%, чужих 0). Равномерная сетка точнее, но у её клеток нет
+        эксцентриситета, а значит и масштаба — это второй глаз (`planning/rejected.md`)."""
         import numpy as _np
         from adapters.eye import RINGS
 
         def _u(v):
             n = float(_np.linalg.norm(v))
             return v / n if n > 1e-9 else v
-        col = (_np.zeros(2 * hv.amp.shape[0] * hv.amp.shape[1]) if hv.hue is None
-               else _np.concatenate([hv.hue.real.ravel(), hv.hue.imag.ravel()]).astype(float))
-        return _np.concatenate([_u(hv.amp[2 * RINGS // 3:].ravel()), _u(col)])
+        return _np.concatenate([_u(hv.amp[2 * RINGS // 3:].ravel()), _u(_np.concatenate([hv.hue.real.ravel(), hv.hue.imag.ravel()]))])
+
+    @staticmethod
+    def layout_width() -> int:
+        """Ширина раскладки места — внешняя треть колец карты головы × спицы × ориентации ⊕ цвет всех её клеток."""
+        from adapters.eye import ORIENTS, RINGS, SPOKES
+        return (RINGS - 2 * RINGS // 3) * SPOKES * ORIENTS + 2 * RINGS * SPOKES
 
     def _places_core(self):
         """Ядро мест — второй экземпляр органа ям вещи (`ThingField`), рождается лениво; вид — раскладка (`_scene_layout`).
