@@ -1,6 +1,6 @@
 """Глаз: свет → лог-полярная сетчатка от взгляда → габор в собственном масштабе клетки → делительная нормировка
 амплитуд → комплексные моды z (`docs/eye.md` §4). Масштаб — не отдельная ось, а эксцентриситет: клетка дальше от
-фовеи крупнее, её габор длиннее. Модуль моды несёт «что» (`env`, `colour` → `adapters/thing_field`), биение двух глаз
+фовеи крупнее, её габор длиннее. Модуль моды несёт «что», мелкие клетки — ещё светлоту и цвет поверхности, биение двух глаз
 `beat = z_L·conj(z_R)` — «где» и «одно ли видят оба глаза» (`disparity` — в тангенсе угла, сведение `verge`, слияние `fuse`);
 энергию Σ|z| читает `saccade_field`.
 """
@@ -76,12 +76,11 @@ _OCTAVES = 6
 class Sight:
     """Что глаз отдаёт за один взгляд; производные чтения считаются по разу и держатся."""
 
-    __slots__ = ("z", "hue", "beat", "seen", "ecc", "alpha", "sigma", "acuity", "gaze", "verge", "edge", "_disp", "dev",
+    __slots__ = ("z", "beat", "seen", "ecc", "alpha", "sigma", "acuity", "gaze", "verge", "edge", "_disp", "dev",
                  "fine", "fuse", "source")
 
-    def __init__(self, z, hue, beat, seen, ecc, sigma, gaze, verge, acuity=0.0, edge=None, alpha=None):
+    def __init__(self, z, beat, seen, ecc, sigma, gaze, verge, acuity=0.0, edge=None, alpha=None):
         self.z = z                  # (RINGS, SPOKES, ORIENTS) complex — моды сетчатки
-        self.hue = hue              # (RINGS, SPOKES) complex — оппонентный цвет тех же клеток (или None)
         self.beat = beat            # то же или None — биение двух глаз (арг = диспаритет)
         self.seen = seen            # (RINGS, SPOKES) bool — клетка попала в кадр источника
         self.ecc = ecc              # (RINGS,) рад — эксцентриситет кольца
@@ -585,7 +584,7 @@ def _map_read(octs, grid, sig, shape) -> tuple:
 
 
 _META: dict = {}                 # id(пирамиды) → (пирамида, где лежат её октавы на устройстве) — `_octaves_t`
-_LOOKS: dict = {}                # (класс клеток, мелкие клетки, источники взгляда, цвет) → записанный взгляд (`Eye.look`)
+_LOOKS: dict = {}                # (класс клеток, мелкие клетки, источники взгляда, прямой ли, разворот глаз) → записанный взгляд (`Eye.look`)
 
 
 class Frames:
@@ -766,7 +765,7 @@ class Eye:
                       tuple(g.shape), float(fov_deg), toe)
 
     def look(self, left, right=None, fov_deg: float = CAM[1], gaze=(0.0, 0.0), verge: float = 0.0,
-             colour: bool = True, fine: "Eye | None" = None, reach: "float | None" = None) -> Sight:
+             fine: "Eye | None" = None, reach: "float | None" = None) -> Sight:
         """Кадр (⊕ правый) → моды этого класса клеток у взгляда `gaze` (рад в системе головы) при сведении `verge` (рад);
         `fine` — мелкие клетки той же сетчатки, читаемые тем же взглядом (их путь формы — `Sight.fine`), в пределах `reach`
         (рад) от взгляда, если он дан. Всё, что глаз знает, выходит отсюда. `left` может быть уже разложенным кадром
@@ -780,15 +779,14 @@ class Eye:
         g, v = (float(gaze[0]), float(gaze[1])), float(verge)
         still = g == (0.0, 0.0) and v == 0.0
         rings = None if fine is None or reach is None else max(2, int(np.searchsorted(fine._ang[0], float(reach), side="right")))
-        srcs = [o for o in (fr.grey, fr.opp if colour or fine is not None else None, fr.right) if o is not None]
+        srcs = [o for o in (fr.grey, fr.opp if fine is not None else None, fr.right) if o is not None]   # цвет — мелким клеткам
         kept = [_KEPT.get(id(o)) for o in srcs]
         if dev.type == "cuda" and all(k is not None and k[0] is o for k, o in zip(kept, srcs)):
             # разворот глаз граф держит постоянными сетки — он в ключе записи
-            key = (id(self), None if fine is None else (id(fine), rings), tuple(id(k[1]) for k in kept), bool(colour), still,
-                   fr.toe)
+            key = (id(self), None if fine is None else (id(fine), rings), tuple(id(k[1]) for k in kept), still, fr.toe)
             rec = _LOOKS.get(key)
             if rec is None:
-                rec = self._look_record(key, fr, colour, fine, rings, still)
+                rec = self._look_record(key, fr, fine, rings, still)
             if not still:
                 rec.host.numpy()[:] = (g[0], g[1], v)
                 rec.inp.copy_(rec.host, non_blocking=True)
@@ -798,7 +796,7 @@ class Eye:
             out = {k: (v.clone() if hasattr(v, "clone") else v) for k, v in replay(rec).items()}
         else:
             inp = torch.tensor((g[0], g[1], v), dtype=torch.float64, device=dev)
-            out = self._read_look(fr, self._where(fr, inp, colour, fine, rings), inp, fine)
+            out = self._read_look(fr, self._where(fr, inp, fine, rings), inp, fine)
         row = out["row"].cpu().numpy()                        # одна передача назад — перцепт, биение, цвет, диспаритет, клетки
         r, sp = self.rings, self.spokes
         at = 0
@@ -813,14 +811,13 @@ class Eye:
             return take(2 * int(np.prod(shape))).view(np.complex128).reshape(shape).astype(np.complex64)
         z = modes((r, sp, ORIENTS))
         beat = modes((r, sp, ORIENTS)) if fr.right is not None else None
-        hue = modes((r, sp)) if colour and fr.opp is not None else None
         disp = take(r * sp).reshape(r, sp) if fr.right is not None else None
         fuse = take(r * sp).reshape(r, sp) if fr.right is not None else None
         seen = take(r * sp).reshape(r, sp) > 0.5
         sigma = take(r).copy()
         ecc, edge = self._ang
         f = focal_px(fr.fov, fr.shape[1])
-        sight = Sight(z, hue, beat, seen, ecc, sigma, g, v, _SIGMA_MIN / f, edge, alpha=self._alpha)
+        sight = Sight(z, beat, seen, ecc, sigma, g, v, _SIGMA_MIN / f, edge, alpha=self._alpha)
         sight.source = (round(float(_SIGMA_MIN / f), 6), round(0.5 * fr.fov, 4),
                         round(float(np.degrees(np.arctan(0.5 * fr.shape[0] / f))), 4), round(float(np.degrees(fr.toe)), 4))
         if disp is not None:
@@ -831,17 +828,15 @@ class Eye:
             sight.fine = Form(out["fz"], out["fhue"], out["fseen"], fine._geom_t(), out["flum"], out["fcol"])
         return sight
 
-    def _where(self, fr, inp, colour: bool, fine, rings) -> dict:
+    def _where(self, fr, inp, fine, rings) -> dict:
         """ГДЕ читает взгляд `inp` (Δx, Δy ⊕ сведение, тензор): сетки обоих глаз этого класса — левый развёрнут на −toe, правый
         на +toe, сетка правого повёрнута на угол сведения (ноль биения стоит на горизонте фиксации); каждый глаз крупные клетки
-        читают своей локальной картой (`_read_look`); цвет — планом левого; у мелких клеток (`fine`) — их путь формы в пределах
-        `rings` колец: левый глаз ⊕ правый за краем левого."""
+        читают своей локальной картой (`_read_look`); у мелких клеток (`fine`) — их путь формы в пределах `rings` колец: левый
+        глаз ⊕ правый за краем левого ⊕ цвет планом левого (крупные клетки цвета не читают: магно ахроматично)."""
         torch, _dev = _torch()
         g, verge = inp[:2], inp[2]
         grid = self._grid_t(fr.shape, fr.fov, g, -fr.toe)
         w = {"grid": grid}
-        if colour and fr.opp is not None:
-            w["hue"] = self._plan(fr.opp, grid, 1)
         gr = torch.stack((g[0] - verge, g[1]))
         if fr.right is not None:
             w["rgrid"] = self._grid_t(fr.shape, fr.fov, gr, fr.toe)
@@ -861,13 +856,12 @@ class Eye:
         поля), берёт он — с тем σ, каким её прочёл он; всё после сбора — `_percept`. Диспаритет наружу — законом пары в тангенсе
         оси головы, tg tx_L − tg tx_R (= B/Z при любом развороте глаз): из найденного сдвига Δ в углах головы у азимута клетки;
         пару тоньше полуточки левого глаза от нуля не отличить. σ кольца — средним того, каким прочтены его клетки; кольцо, не
-        видящее кадра, — свой σ сетчатки. → тензоры: строка наружу (перцепт · биение · цвет · диспаритет · слияние · видит ли ·
+        видящее кадра, — свой σ сетчатки. → тензоры: строка наружу (перцепт · биение · диспаритет · слияние · видит ли ·
         σ колец) и то, что остаётся там, где его читали (перцепт, видит ли, диспаритет — стоячему полю; путь формы)."""
         torch, _dev = _torch()
         grid, geo = w["grid"], self._geom_t()
         sig = geo.sig
         zl, seen, sl, ind = _map_read(fr.grey, grid, sig, fr.shape)
-        hue = _read_dc(_pyramid(fr.opp)[0], w["hue"][0], w["hue"][1], w["hue"][3]) if "hue" in w else None
         zr = pair = ri = take = None
         if "rgrid" in w:
             zr, rseen, sr, ri = _map_read(fr.right, w["rgrid"], sig, fr.shape)
@@ -883,7 +877,7 @@ class Eye:
         n = seen.sum(dim=1)
         sring = torch.tan(torch.where(n > 0, torch.where(seen, sl, torch.zeros_like(sl)).sum(dim=1) / torch.clamp(n, min=1),
                                       sig[:, 0]))
-        row = [z] + [t for t in (beat, hue, disp, fuse) if t is not None] + [seen, sring]
+        row = [z] + [t for t in (beat, disp, fuse) if t is not None] + [seen, sring]
         out = {"row": torch.cat([(torch.view_as_real(t) if t.is_complex() else t).reshape(-1).to(torch.float64) for t in row]),
                "z": z, "seen": seen, "disp": disp}
         if fine is not None:
@@ -908,9 +902,11 @@ class Eye:
         z = _decorrelate_t(z) * ind.float()[..., None]
         hue = _read_dc(_pyramid(fr.opp)[0], w["hue"][0], w["hue"][1], w["hue"][3]) if "hue" in w else None
         col = _read_mean(_pyramid(fr.opp)[0], w["hue"][0], w["hue"][1], w["hue"][3]) if "hue" in w else None
+        if col is not None:                                   # клетка, которой цветной (левый) кадр не видит, цвета не читала
+            col = torch.where(w["hue"][3], col, torch.full_like(col, complex(float("nan"), float("nan"))))
         return {"fz": z, "fhue": hue, "fseen": seen, "flum": lum, "fcol": col}
 
-    def _look_record(self, key, fr, colour: bool, fine, rings, still: bool) -> SimpleNamespace:
+    def _look_record(self, key, fr, fine, rings, still: bool) -> SimpleNamespace:
         """Запись взгляда (`look`): закреплённый вход (взгляд ⊕ сведение) и его буфер на устройстве, граф — одним законом
         устройства (`adapters.device`). У прямого взгляда «где» от кадра не зависит — считается раз, до записи, и запись только
         читает; держится не больше восьми записей, старейшая уходит."""
@@ -923,13 +919,13 @@ class Eye:
                               hold=[_octaves_t(o) for o in (fr.grey, fr.opp, fr.right) if o is not None],
                               where=None, out=None, graph=None, body=None)
         if still:
-            rec.where = self._where(fr, rec.inp, colour, fine, rings)
+            rec.where = self._where(fr, rec.inp, fine, rings)
 
             def body(io):
                 return self._read_look(fr, io.where, io.inp, fine)
         else:
             def body(io):
-                return self._read_look(fr, self._where(fr, io.inp, colour, fine, rings), io.inp, fine)
+                return self._read_look(fr, self._where(fr, io.inp, fine, rings), io.inp, fine)
         rec.body = body
         capture(rec, body)
         if len(_LOOKS) >= 8:

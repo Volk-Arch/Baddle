@@ -9,10 +9,10 @@
 заворачивается на ходе мира за кадр, чей бы ход её ни предсказывал. Но в ЭНЕРГИИ мелкой клетки по ориентациям и в её
 ЦВЕТЕ фаз нет, и поле держит их ПЛОТНЫМ СЛОЕМ на сетке самих мелких клеток (Игорь 09-29: «поле, основное для внутреннего
 глаза, слепое»; «вживую поле меняется непрерывно, а у нас скачками — должно стать более плотное поле, и читать с него»): тот
-же ход мира везёт слой — поворот, ход вперёд от фокуса (набегание родительской крупной клетки), крен — и переназначает на
-скачке глаза, а впитывает он прочитанное законом мод. Где глаз цвета не читает (за острой камерой), слой держит то, что
-видели ближе к центру: периферия достраивается переносом (у человека цветна лишь фовеа — Otten и др. 2017; переназначение —
-Duhamel, Colby & Goldberg 1992); линии дороги читаются из слоя (`process.vision`), и раскладка с глазом не прыгает.
+же ход мира везёт слой — поворот, ход вперёд от фокуса (набегание родительской крупной клетки) — и переназначает на
+скачке глаза, а впитывает он прочитанное законом мод. Цвет поверхности слой пишет в меру чистоты колбочек клетки, и
+периферия держит цвет, увиденный ближе к центру: она достраивается переносом (у человека цветна лишь фовеа — Otten и др.
+2017; переназначение — Duhamel, Colby & Goldberg 1992); с него узнаются вещи и места, и раскладка с глазом не прыгает.
 НАБЕГАНИЕ — чтение самого поля (Игорь 09-28: «человек не считает дальность, он смотрит скорость набегания»): у каждой клетки —
 какую долю пути до её содержимого тело прошло за шаг (Lee 1976: обратное время до касания), популяцией этой доли: близкое
 набегает быстро, далёкое медленно, едущее вместе с телом (свой капот, машина впереди на том же ходу) — не набегает вовсе.
@@ -45,7 +45,7 @@ class InnerEye:
     звенья тела (`process.vision`)."""
 
     __slots__ = ("eye", "V", "n", "_ecc", "_alpha", "_width", "_theta", "_sig", "_c", "_rec",
-                 "_mu0", "_e0", "_g0", "_rot", "_rot_g", "_roll", "_d0", "_q0", "_foe", "_u", "_area", "_P0", "loom", "tex", "hue",
+                 "_mu0", "_e0", "_g0", "_rot", "_rot_g", "_d0", "_q0", "_foe", "_u", "_area", "_P0", "loom", "tex",
                  "lum", "col", "slip")
 
     def __init__(self):
@@ -54,7 +54,6 @@ class InnerEye:
         self.V = None                                             # что поле держит = предсказание — на устройстве, с первого взгляда
         self.loom = None                                          # набегание клетки — доля пути до содержимого за шаг (0 — не набегает)
         self.tex = None                                           # плотный слой: энергия мелкой клетки по ориентациям
-        self.hue = None                                           # плотный слой: оппонентный цвет мелкой клетки
         self.lum = None                                           # плотный слой: светлота мелкой клетки (уровни серого)
         self.col = None                                           # плотный слой: цвет мелкой клетки в единицах камеры
         self.n = 0                                                # прожито кадров
@@ -72,7 +71,6 @@ class InnerEye:
         self._g0 = (0.0, 0.0)                                     # куда смотрел взгляд этого шага (рад, система головы)
         self._rot = (0.0, 0.0)                                    # поворот мира прошлого шага в системе головы — приор следующего
         self._rot_g = (0.0, 0.0)                                  # сдвиг содержимого прошлого шага в системе ВЗГЛЯДА (свой поворот глаза не вычтен; на саккаде — скачок): им шаг переносил поле (`carry_cells`)
-        self._roll = 0.0                                          # крен головы за прошлый шаг, рад (наклон шеи): им вращалось содержимое
         self._d0 = None                                           # ход вперёд этого шага на клетках-целях (от фокуса расширения)
         self._q0 = None                                           # набегание клеток этого шага — наружу, звеньям тела (`process.vision`)
         self._foe = (0.0, 0.0)                                    # фокус расширения этого шага в системе взгляда, рад
@@ -157,22 +155,19 @@ class InnerEye:
             pop=t(np.concatenate((-q[:0:-1], q)), f64), win={}, acuity=None, fine=fine)
         return self._c
 
-    def _geo_t(self, foe, pivot, roll) -> SimpleNamespace:
+    def _geo_t(self, foe) -> SimpleNamespace:
         """ГЕОМЕТРИЯ ШАГА на устройстве — где клетки взгляда стоят против хода тела. Сетчатка стоит там, куда смотрит глаз, а
         тело идёт туда, куда идёт: ход вперёд течёт от ФОКУСА РАСШИРЕНИЯ (`foe` — куда идёт тело, в системе взгляда; Gibson 1950)
-        вдоль луча от него через клетку, а не по спице взгляда; крен головы вращает содержимое вокруг оси ГОЛОВЫ (`pivot` — она
-        в системе взгляда). У взгляда по оси головы без шеи обе точки — центр сетчатки, и это прежние спицы. Плоскость углов —
-        тот же закон, каким поле везёт поворот. → (положения клеток после крена px · py, направление хода от фокуса там ux · uy
-        и угол от фокуса psi; фокус fx · fy)."""
-        return self._geo_cells(self._dev(), foe, pivot, roll)
+        вдоль луча от него через клетку, а не по спице взгляда; у фокуса в центре сетчатки это прежние спицы. Плоскость углов —
+        тот же закон, каким поле везёт поворот. → (положения клеток px · py, направление хода от фокуса там ux · uy и угол от
+        фокуса psi; фокус fx · fy)."""
+        return self._geo_cells(self._dev(), foe)
 
     @staticmethod
-    def _geo_cells(c, foe, pivot, roll) -> SimpleNamespace:
+    def _geo_cells(c, foe) -> SimpleNamespace:
         """Геометрия шага (`_geo_t`) для клеток сетки `c` — крупной или мелкой (плотный слой)."""
         torch, _dev = _torch()
-        cr, sr = torch.cos(roll), torch.sin(roll)
-        qx, qy = c.px64 - pivot[0], c.py64 - pivot[1]
-        px, py = pivot[0] + qx * cr + qy * sr, pivot[1] - qx * sr + qy * cr      # содержимое повёрнуто на −крен вокруг оси головы
+        px, py = c.px64, c.py64
 
         def away(x, y):
             vx, vy = x - foe[0], y - foe[1]
@@ -227,38 +222,38 @@ class InnerEye:
         return P + (g[..., None] if vec else g) * E
 
     def _surface(self, fine, d, args, q) -> None:
-        """ПЛОТНЫЙ СЛОЙ ЗА ШАГ — МИР, КАКИМ ЕГО ДЕРЖИТ ПОЛЕ: у мелкой клетки энергия по ориентациям, цвет мод, светлота и цвет её
+        """ПЛОТНЫЙ СЛОЙ ЗА ШАГ — МИР, КАКИМ ЕГО ДЕРЖИТ ПОЛЕ: у мелкой клетки энергия по ориентациям, светлота и цвет её
         поверхности, перенесённые ходом мира — сдвигом `d` (поворот мира шага или скачок глаза; None — первый шаг, переносить
-        нечего), ходом вперёд от фокуса расширения (набегание родительской крупной клетки, `q`) и креном (`args` шага: крен ·
-        фокус · ось головы), — впитывают то, что видят мелкие клетки этого взгляда (`fine` — моды, цвет, видит ли мелкая
-        клетка, светлота, цвет поверхности). Светлота — где клетка видит; цвет поверхности — в меру чистоты колбочек у клетки:
+        нечего) и ходом вперёд от фокуса расширения (набегание родительской крупной клетки, `q`; фокус — `args` шага), —
+        впитывают то, что видят мелкие клетки этого взгляда (`fine` — моды, видит ли мелкая клетка, светлота, цвет
+        поверхности; цвет не читан — nan). Светлота — где клетка видит; цвет поверхности — в меру чистоты колбочек у клетки:
         фовея пишет цвет, периферийное прочтение его почти не трогает, и периферия держит цвет, увиденный фовеей, — достроенный
         памятью, а не серый."""
         torch, _dev = _torch()
-        fz, fhue, fseen, flum, fcol = fine
-        pt, ph, pl, pc = self.tex, self.hue, self.lum, self.col
+        fz, fseen, flum, fcol = fine
+        pt, pl, pc = self.tex, self.lum, self.col
         if d is not None:
             c = self._dev().fine
-            geo = self._geo_cells(c, args[3:5], args[5:7], args[2])
+            geo = self._geo_cells(c, args[2:4])
             delta = self._flow_of(q.reshape(-1)[c.parent], geo)
             rings, spokes, w, _dx, _dy = self._nb(geo.px - d[0] - delta * geo.ux, geo.py - d[1] - delta * geo.uy,
                                                   c.width64[:, None], c)
-            pt, ph = self._plain(self.tex, rings, spokes, w), self._plain(self.hue, rings, spokes, w)
+            pt = self._plain(self.tex, rings, spokes, w)
             pl, pc = self._plain(self.lum, rings, spokes, w), self._plain(self.col, rings, spokes, w)
         seen = fseen.to(torch.float32)
         self.tex.copy_(self._absorb(pt, fz.real * fz.real + fz.imag * fz.imag, seen))
-        self.hue.copy_(self._absorb(ph, fhue, seen * (fhue.abs() > 0.0).to(torch.float32)))
         # ПОВЕРХНОСТЬ — то, что клетка видит сейчас; где не видит, держит перенесённое: светлота мира не «объясняется»
         #   (впитанная долей необъяснённого, малая перемена светлоты не писалась бы вовсе и перенесённое тянулось бы полосами);
         #   цвет — в меру чистоты колбочек клетки (`purity32`): фовея пишет, периферия держит память фовеи
         self.lum.copy_(torch.where(fseen, flum, pl))
-        cs = seen * self._dev().fine.purity32[:, None] * (fcol.abs() > 0.0).to(torch.float32)
-        self.col.copy_(pc + cs * (fcol - pc))
+        #   (цвет не читан — nan, а не ноль: ровно серое прочтение — тоже прочтение и стирает цвет)
+        cs = seen * self._dev().fine.purity32[:, None] * torch.isfinite(fcol.real).to(torch.float32)
+        self.col.copy_(torch.where(cs > 0.0, pc + cs * (fcol - pc), pc))
 
     def _slip_t(self, flum, fseen, d, args):
         """СТАБИЛИЗАТОР — куда за шаг сдвинулся кусок мира, на котором стоит фовея (Игорь 10-01: «взяв в прицел взгляд, я могу
         перемещаться сколько угодно — взгляд чётко стоит на предмете… глазница как стаб в сочетании с мышцами»): светлота мелких
-        клеток фовеи этого взгляда против прежней светлоты поля, перенесённой поворотом мира `d` ⊕ креном (`args` шага) — без
+        клеток фовеи этого взгляда против прежней светлоты поля, перенесённой поворотом мира `d` (`args` шага — фокус) — без
         набегания клетки: ход держимой вещи и её ход вперёд под взглядом читаются, а не предполагаются, — при каждом
         сдвиге-кандидате: центрах тех же клеток фовеи (густо у нуля, как острота; окно — сама фовея, дальше — догоняющая
         саккада). Ландшафт — средняя невязка светлоты видящих клеток; чтение — его вершина (ноль — первый кандидат: ровный
@@ -268,7 +263,7 @@ class InnerEye:
         устройства). → (2,) рад, плоскость взгляда."""
         torch, _dev = _torch()
         c = self._dev().fine
-        geo = self._geo_cells(c.hold, args[3:5], args[5:7], args[2])
+        geo = self._geo_cells(c.hold, args[2:4])
         cx = torch.cat((geo.px.new_zeros(1), c.hold.px64))
         cy = torch.cat((geo.py.new_zeros(1), c.hold.py64))
         rings, spokes, w, _dx, _dy = self._nb(geo.px[None, :] - d[0] - cx[:, None], geo.py[None, :] - d[1] - cy[:, None],
@@ -314,28 +309,24 @@ class InnerEye:
         torch, dev = _torch()
         fr, fs = self._dev().fine.shape
         fz = torch.zeros((fr, fs, self._theta.size), dtype=torch.complex64, device=dev)
-        fh = torch.zeros((fr, fs), dtype=torch.complex64, device=dev)
         fn = torch.zeros((fr, fs), dtype=torch.bool, device=dev)
         fl = torch.zeros((fr, fs), dtype=torch.float32, device=dev)
-        fc = torch.zeros((fr, fs), dtype=torch.complex64, device=dev)
+        fc = torch.full((fr, fs), complex(float("nan"), float("nan")), dtype=torch.complex64, device=dev)   # цвет не читан
         form = sight.fine
         if form is not None:
             n = int(form.z.shape[0])
             fz[:n] = form.z.to(torch.complex64)
             fn[:n] = form.seen
             fl[:n] = form.lum.to(torch.float32)
-            if form.hue is not None:
-                fh[:n] = form.hue.to(torch.complex64)
             if form.col is not None:
                 fc[:n] = form.col.to(torch.complex64)
-        return fz, fh, fn, fl, fc
+        return fz, fn, fl, fc
 
     # ── карта сбора — одна для хода мира, хода тела и чтения фиксацией ─────────────────────────
     def _shift_map(self, d, geo, delta=None, rows=None):
         """Откуда каждая клетка берёт содержимое при сдвиге содержимого на `d`, рад, ⊕ ходе вперёд `delta` (RINGS, SPOKES) —
-        своём у клетки, вдоль луча от фокуса расширения, ⊕ крене головы вокруг её оси (`geo` — геометрия шага, `_geo_t`);
-        `rows` — только эта полоса колец → (кольца, спицы, комплексный вес, вес без несущей), см. `_gather_at`. Ориентации клеток крен не
-        переставляет: при наклоне головы в градусы полоса ориентации (±11°) его держит.
+        своём у клетки, вдоль луча от фокуса расширения (`geo` — геометрия шага, `_geo_t`); `rows` — только эта полоса колец
+        → (кольца, спицы, комплексный вес, вес без несущей), см. `_gather_at`.
 
         Собирание, а не рассеивание: клетка, смотрящая теперь в θ, спрашивает ту, что держала θ − d (рассеивание
         оставляет дыры там, где цель плотнее источника, — в фовее). Одна карта на два вопроса: мир уехал на `d` и
@@ -401,7 +392,7 @@ class InnerEye:
         return rings, spokes, w, dx, dy
 
     def _transport(self, F, d, geo, delta=None, rows=None):
-        """`F`, собранное после сдвига содержимого на `d` ⊕ хода `delta` ⊕ крена (`geo`), — утверждение о том, что увидит
+        """`F`, собранное после сдвига содержимого на `d` ⊕ хода `delta` (`geo`), — утверждение о том, что увидит
         сетчатка; `rows` — только эта полоса колец (лестница поворота), соседи из всего `F`."""
         ring, spoke, rw, _w = self._shift_map(d, geo, delta, rows)
         return (F[ring, spoke] * rw).sum(dim=-2)
@@ -473,10 +464,9 @@ class InnerEye:
 
     def _motion(self, z, start, geo, w, own):
         """Поворот мира за кадр, прочитанный остатком → (2,). Находится в окне приора (`_window`) и дочитывается лестницей
-        полос от крупных клеток к мелким, каждая ступень против накопленного предсказания. Крен головы не читается — его
-        объявляет тело (проприоцепция шеи), и перенос вращает содержимое на него при всяком кандидате (`geo`); ход клеток от
-        фокуса расширения (`own` — набегание прошлого шага, `_flow_of`) везётся при всяком кандидате поворота: у взгляда в
-        сторону поток хода однороден по сетчатке, и лестница читала бы его поворотом."""
+        полос от крупных клеток к мелким, каждая ступень против накопленного предсказания. Ход клеток от фокуса расширения
+        (`own` — набегание прошлого шага, `_flow_of`) везётся при всяком кандидате поворота: у взгляда в сторону поток хода
+        однороден по сетчатке, и лестница читала бы его поворотом."""
         c = self._dev()
         rot = self._window(z, start, geo, w, own)
         for rows in _LADDER:
@@ -553,16 +543,15 @@ class InnerEye:
                           mu.double().reshape(-1), ee.double().reshape(-1), slip.double().reshape(-1)))
 
     def _step_t(self, io) -> tuple:
-        """Шаг поля на устройстве — одна запись на кадр (`_recorded`): геометрия шага (фокус расширения, ось головы, крен),
-        поворот мира окном и лестницей (ход клеток — набегание прошлого шага), набегание клеток популяцией, перенос, остаток,
-        впитывание мод → (что поле ждало, строка чтений). `io.args`: приор поворота (2) · крен · фокус расширения (2) · ось
-        головы (2) — в системе взгляда. Клетка, которой источник не видит или чей ландшафт набегания не
-        знает, держит своё прежнее."""
+        """Шаг поля на устройстве — одна запись на кадр (`_recorded`): геометрия шага (фокус расширения), поворот мира окном и
+        лестницей (ход клеток — набегание прошлого шага), набегание клеток популяцией, перенос, остаток, впитывание мод → (что
+        поле ждало, строка чтений). `io.args`: приор поворота (2) · фокус расширения (2) — в системе взгляда · идёт ли тело.
+        Клетка, которой источник не видит или чей ландшафт набегания не знает, держит своё прежнее."""
         torch, _dev = _torch()
-        prior, roll = io.args[:2], io.args[2]
-        geo = self._geo_t(io.args[3:5], io.args[5:7], roll)
+        prior = io.args[:2]
+        geo = self._geo_t(io.args[2:4])
         rot = self._motion(io.z, prior, geo, io.win, self._flow_of(self.loom, geo))
-        q = self._looming(io.z, rot, geo) * io.args[7]
+        q = self._looming(io.z, rot, geo) * io.args[4]
         q = torch.where(io.seen & torch.isfinite(q), q, self.loom)
         delta = self._flow_of(q, geo)
         P = self._transport(self.V, rot, geo, delta=delta)
@@ -570,7 +559,7 @@ class InnerEye:
         self.V.copy_(A)
         self.loom.copy_(q)
         slip = self._slip_t(io.flum, io.fseen, rot, io.args)          # до впитывания: прежняя светлота поля ещё та, что держали
-        self._surface((io.fz, io.fhue, io.fseen, io.flum, io.fcol), rot, io.args, q)
+        self._surface((io.fz, io.fseen, io.flum, io.fcol), rot, io.args, q)
         return P, self._readings(rot, explained, surprise, delta, q, mu, ee, slip)
 
     def _recorded(self, sight, z, seen, fine) -> SimpleNamespace:
@@ -586,12 +575,11 @@ class InnerEye:
             return io
         cuda = dev.type == "cuda"
         io = SimpleNamespace(z=z.clone(), seen=seen.clone(), win=w,
-                             fz=fine[0].clone(), fhue=fine[1].clone(), fseen=fine[2].clone(), flum=fine[3].clone(),
-                             fcol=fine[4].clone(),
-                             args=torch.zeros(8, dtype=torch.float64, device=dev),
-                             host=torch.zeros(8, dtype=torch.float64, pin_memory=cuda), out=None, graph=None, body=self._step_t)
+                             fz=fine[0].clone(), fseen=fine[1].clone(), flum=fine[2].clone(), fcol=fine[3].clone(),
+                             args=torch.zeros(5, dtype=torch.float64, device=dev),
+                             host=torch.zeros(5, dtype=torch.float64, pin_memory=cuda), out=None, graph=None, body=self._step_t)
         self._rec[id(w)] = io
-        capture(io, self._step_t, (self.V, self.loom, self.tex, self.hue, self.lum, self.col))
+        capture(io, self._step_t, (self.V, self.loom, self.tex, self.lum, self.col))
         return io
 
     @staticmethod
@@ -606,7 +594,7 @@ class InnerEye:
             seen = torch.as_tensor(np.asarray(sight.seen, dtype=bool), device=dev)
         return z.to(torch.complex64), seen
 
-    def step(self, sight, turn=None, roll: float = 0.0, eye=(0.0, 0.0), saccade: bool = False,
+    def step(self, sight, turn=None, eye=(0.0, 0.0), saccade: bool = False,
              forward=(0.0, 0.0)) -> dict:
         """Шаг мира, раз на кадр ВЗГЛЯДОМ МИГА (сетчатка там, куда смотрит глаз): прочесть ход мира остатком → перенести →
         сравнить → толкнуть остатком → отдать наверх необъяснённое. Поле шагает там, где живёт (`_recorded`); назад едут
@@ -617,9 +605,8 @@ class InnerEye:
         на сетчатке. `saccade` — глаз прыгнул (акт взгляда дальше фовеи): МАГНО МОЛЧИТ — поле берёт взгляд заново, хода мира
         этот шаг не читает и неожиданности не знает (Burr, Morrone & Ross 1994: при саккаде подавлен именно магно-путь;
         перенос на скачок подменил бы фовею грубой периферией). `forward` — куда идёт тело в системе головы, рад (−шея ⊕ кивок):
-        фокус расширения хода; None — тела, которое идёт, нет (у источника без отолитов): набегания поле не читает, q = 0;
-        ось головы — там, куда крен вращает содержимое; `roll` — насколько голова наклонилась за шаг; `dt` — секунд мира с прошлого
-        шага. → {`shift` — поворот
+        фокус расширения хода; None — тела, которое идёт, нет (у источника без отолитов): набегания поле не читает, q = 0.
+        Крена у головы нет (шея поворачивает и кивает). → {`shift` — поворот
         мира в системе ГОЛОВЫ (свой поворот глаза вычтен); `explained` — доля объяснённого (`nan` — магно молчало); `surprise`;
         `suppressed` — магно молчало}. Набегание клеток шага — `_q0` (доля пути за шаг), фокус расширения — `_foe`: ими живут
         звенья тела (`process.vision`)."""
@@ -653,12 +640,10 @@ class InnerEye:
                 self.V, self._rec = torch.zeros_like(z), {}
                 self.loom = torch.zeros(tuple(z.shape[:2]), dtype=torch.float64, device=dev)
                 self.tex = torch.zeros(self._dev().fine.shape + (int(z.shape[2]),), dtype=torch.float32, device=dev)
-                self.hue = torch.zeros(self._dev().fine.shape, dtype=torch.complex64, device=dev)
                 self.lum = torch.zeros(self._dev().fine.shape, dtype=torch.float32, device=dev)
                 self.col = torch.zeros(self._dev().fine.shape, dtype=torch.complex64, device=dev)
-            t = torch.as_tensor(np.array([prior[0], prior[1], float(roll), foe[0], foe[1], -g[0], -g[1]]),
-                                dtype=torch.float64, device=dev)
-            geo = self._geo_t(t[3:5], t[5:7], t[2])
+            t = torch.as_tensor(np.array([prior[0], prior[1], foe[0], foe[1]]), dtype=torch.float64, device=dev)
+            geo = self._geo_t(t[2:4])
             if self.n == 0:
                 P = torch.zeros_like(z)
             else:
@@ -670,7 +655,7 @@ class InnerEye:
             self._surface(fine, t[:2] if self.n else None, t, self.loom)   # плотный слой переназначается на скачок глаза
             self._P0 = P
             self.n += 1
-            self._rot, self._rot_g, self._roll = (prior[0] + ex, prior[1] + ey), prior, float(roll)
+            self._rot, self._rot_g = (prior[0] + ex, prior[1] + ey), prior
             self._q0 = self.loom.cpu().numpy()
             self._d0, mu = own_t.cpu().numpy(), np.zeros(shape)    # ничего не судилось: метки и файлы не тают остатком,
             self._e0 = mu                                          #   и продолжение нигде не порвалось
@@ -682,11 +667,10 @@ class InnerEye:
         io.z.copy_(z)
         io.seen.copy_(seen)
         io.fz.copy_(fine[0])
-        io.fhue.copy_(fine[1])
-        io.fseen.copy_(fine[2])
-        io.flum.copy_(fine[3])
-        io.fcol.copy_(fine[4])
-        io.host.numpy()[:] = (prior[0], prior[1], float(roll), foe[0], foe[1], -g[0], -g[1], going)
+        io.fseen.copy_(fine[1])
+        io.flum.copy_(fine[2])
+        io.fcol.copy_(fine[3])
+        io.host.numpy()[:] = (prior[0], prior[1], foe[0], foe[1], going)
         io.args.copy_(io.host, non_blocking=True)
         from adapters.device import replay
         P, out = replay(io)
@@ -694,7 +678,7 @@ class InnerEye:
         rot = (float(got[0]) + ex, float(got[1]) + ey)           # поворот мира в системе головы: свой поворот глаза вычтен
         self._P0 = P
         self.n += 1
-        self._rot, self._rot_g, self._d0, self._roll = rot, (float(got[0]), float(got[1])), got[4:4 + cells].reshape(shape), float(roll)
+        self._rot, self._rot_g, self._d0 = rot, (float(got[0]), float(got[1])), got[4:4 + cells].reshape(shape)
         self._q0 = got[4 + cells:4 + 2 * cells].reshape(shape)
         mu = got[4 + 2 * cells:4 + 3 * cells].reshape(shape)
         self._mu0 = mu
@@ -711,17 +695,17 @@ class InnerEye:
 
     def carry_cells(self, F) -> np.ndarray:
         """Плоскость по клеткам прошлого взгляда (`F`, число на клетку), перенесённая КАРТОЙ ПОСЛЕДНЕГО ШАГА — туда, куда ушло
-        содержимое клетки: сдвиг в системе взгляда ⊕ ход вперёд от фокуса расширения ⊕ крен вокруг оси головы, на саккаде —
+        содержимое клетки: сдвиг в системе взгляда ⊕ ход вперёд от фокуса расширения, на саккаде —
         переназначение на скачок глаза (Duhamel, Colby & Goldberg 1992). Тот же закон сбора, каким едут моды, набегание и
         плотный слой (`_carry`); поле здесь ничего не держит — читатель спрашивает своё прежнее там, где оно теперь. →
         (RINGS, SPOKES)."""
         torch, dev = _torch()
-        t = torch.as_tensor(np.array([self._rot_g[0], self._rot_g[1], self._roll, self._foe[0], self._foe[1], -self._g0[0],
-                                      -self._g0[1]]), dtype=torch.float64, device=dev)
+        t = torch.as_tensor(np.array([self._rot_g[0], self._rot_g[1], self._foe[0], self._foe[1]]), dtype=torch.float64,
+                            device=dev)
 
         def on(a):
             return torch.as_tensor(np.asarray(a, dtype=float), dtype=torch.float64, device=dev)
-        return self._carry(on(F), t[:2], self._geo_t(t[3:5], t[5:7], t[2]), on(self._d0)).cpu().numpy()
+        return self._carry(on(F), t[:2], self._geo_t(t[2:4]), on(self._d0)).cpu().numpy()
 
     def _cells(self, dirs) -> tuple:
         """Клетки головы, держащие направления `dirs` (k × 2, рад) → (кольца, спицы)."""
@@ -733,19 +717,15 @@ class InnerEye:
         return ring, spoke
 
     def _turned(self, a) -> np.ndarray:
-        """Поворот мира последнего шага в системе головы ⊕ крен головы в направлениях `a` (k × 2, рад) — ход точки мира без её
-        хода вперёд."""
+        """Поворот мира последнего шага в системе головы в направлениях `a` (k × 2, рад) — ход точки мира без её хода
+        вперёд."""
         out = np.zeros_like(a)
         out[:, 0] += self._rot[0]
         out[:, 1] += self._rot[1]
-        if self._roll != 0.0:                                          # крен головы вращает содержимое вокруг её оси
-            cr, sr = np.cos(self._roll), np.sin(self._roll)
-            out[:, 0] += a[:, 0] * (cr - 1.0) - a[:, 1] * sr
-            out[:, 1] += a[:, 0] * sr + a[:, 1] * (cr - 1.0)
         return out
 
     def held_shift(self, d0) -> np.ndarray:
-        """Ход держимой точки за шаг (система головы, рад): поворот мира ⊕ крен в её направлении, как у всякой точки мира, ⊕ куда
+        """Ход держимой точки за шаг (система головы, рад): поворот мира в её направлении, как у всякой точки мира, ⊕ куда
         сдвинулся кусок, на котором стоит фовея (`slip`, стабилизатор) — свой ход вещи и её набегание под взглядом прочитаны, а
         не предположены набеганием клетки (мерено 10-01: набегание клетки у фовеи, q до −0.93, уносило держимую точку дальше 5° в
         59 из 407 держимых кадров detour0929_own и в 155 из 657 tjunc0929_own; со стабилизатором — ни разу)."""
@@ -753,7 +733,7 @@ class InnerEye:
 
     def shift_at(self, dirs) -> np.ndarray:
         """Ход мира последнего шага в направлениях `dirs` (k × 2, рад, система головы) → (k × 2): поворот мира в системе головы
-        ⊕ крен ⊕ ход вперёд клетки взгляда, что держит направление. Им едут метки осмотра и файлы вещей (`adapters/thing_field`)."""
+        ⊕ ход вперёд клетки взгляда, что держит направление. Им едут метки осмотра и файлы вещей (`adapters/thing_field`)."""
         a = np.asarray(dirs, dtype=float).reshape(-1, 2)
         out = self._turned(a)
         if self._d0 is not None and a.shape[0]:
