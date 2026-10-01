@@ -140,16 +140,15 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
     if tract == "drive":
         import inspect
         from utils.recording import FRAME_DT, Recording
-        # ⊙ ЕЗДА — ПО ЗАПИСИ (09-10: MetaDrive снесён): тот же вход, что у живого мира, — пара ⊕ широкий кадр
-        #   ⊕ закон источника (`Recording.feed_kwargs`); мотор уходит в никуда, путь тика тот же.
+        # ⊙ ЕЗДА — ПО ЗАПИСИ (09-10: MetaDrive снесён): тот же вход, что у живого мира, — пара ⊕ закон источника
+        #   (`Recording.feed_kwargs`); мотор уходит в никуда, путь тика тот же.
         accepts = set(inspect.signature(rt.feed_video_frame).parameters)
         rec = Recording("carla_full")
         start = (int(seed) * 97) % rec.n
         for i in range(steps):
             j = (start + i) % rec.n
             fk = rec.feed_kwargs(j)
-            kw = dict(depth_law=fk["law"], frame_right=fk.get("frame_right"),
-                      frame_wide=fk.get("frame_wide"), dt=FRAME_DT)
+            kw = dict(depth_law=fk["law"], frame_right=fk.get("frame_right"), dt=FRAME_DT)
             _arm(True)
             rt.feed_video_frame(rec.frame(j), **{k: v for k, v in kw.items() if k in accepts})
             _arm(False)

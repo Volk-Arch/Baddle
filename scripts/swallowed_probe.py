@@ -98,8 +98,8 @@ def main() -> int:
     print("⊙ самопроверка прошла: трассировщик видит проглоченное\n")
 
     rt = Runtime(auto_load=False)
-    # ⊙ ЕЗДА ПО ЗАПИСИ (09-10: MetaDrive снесён): тот же вход, что у живого мира, — пара ⊕ широкий кадр ⊕
-    #   закон источника (`Recording.feed_kwargs`); мотор уходит в никуда, тик идёт тем же путём.
+    # ⊙ ЕЗДА ПО ЗАПИСИ (09-10: MetaDrive снесён): тот же вход, что у живого мира, — пара ⊕ закон источника
+    #   (`Recording.feed_kwargs`); мотор уходит в никуда, тик идёт тем же путём.
     rec = Recording("carla_full")
     # ⚠ ДОВОДЫ ФИЛЬТРУЮТСЯ ПО СИГНАТУРЕ — приём дома. Он же и ОПАСЕН: исчезнувший довод выбрасывается
     #   МОЛЧА, и проба идёт зелёной без своего входа. Здесь это безвредно (нужен сам ТИК), но там, где
@@ -108,8 +108,7 @@ def main() -> int:
 
     def _feed(j, dt):
         fk = rec.feed_kwargs(j)
-        _kw = dict(depth_law=fk["law"], frame_right=fk.get("frame_right"),
-                   frame_wide=fk.get("frame_wide"), dt=dt)
+        _kw = dict(depth_law=fk["law"], frame_right=fk.get("frame_right"), dt=dt)
         return rt.feed_video_frame(rec.frame(j), **{k: v for k, v in _kw.items() if k in _ok})
 
     j = 300                                               # прямая первого круга — мир едет

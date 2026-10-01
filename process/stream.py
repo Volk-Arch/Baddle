@@ -26,9 +26,8 @@ class Stream:
         self._extent = 0.0                # протяжённость того, на что сел держимый взгляд, рад
         self._last_fovea: dict = {}
         self._depth_law = None
-        self._frame_wide = None
 
-    def _intake(self, depth_law, dt, frame_wide, parvo: bool):
+    def _intake(self, depth_law, dt, parvo: bool):
         """① Закон источника ⊕ своё движение от тела: перегрузка, рыскание и поза глаза приезжают одним законом
         этого мига. Тело чувствует одним путём — тонким (`parvo` не чувствует): иначе поворот копился бы вдвое."""
         _dt = float(dt)                   # время мира с прошлого кадра; 0 — ничего не прожито (первый кадр)
@@ -49,8 +48,6 @@ class Stream:
             self.body.reach = float(lim) / eh if lim and eh > 0.0 else None
             # приращение помечено временем мира своего кадра: шаг мира возьмёт интегралы на своём
             self.body.feel(yaw=self.body.yaw, pitch=_dp, dt=_dt, at=(depth_law or {}).get("t"), push=push)
-        if frame_wide is not None:
-            self._frame_wide = frame_wide
         if depth_law is not None:
             self._depth_law = depth_law
 
@@ -90,11 +87,13 @@ class Stream:
         return self._eye, eye, saccade
 
     def _fovea_shown(self, arr) -> dict:
-        """Где фовея лежит на остром кадре — рисовальщику ленты (`drive_runner`): доли кадра и радиус фовеи долей его меньшей
-        стороны. Пиксели — у рисовальщика; взгляду они не нужны."""
-        from adapters.eye import SHARP_CAM, default_eye, focal_px, gaze_frac
-        fov = (self._depth_law or {}).get("fov_deg") or SHARP_CAM[1]
-        gx, gy = gaze_frac(self._eye, arr.shape[:2], fov)
+        """Где фовея лежит на кадре левого глаза — рисовальщику ленты (`drive_runner`): доли кадра и радиус фовеи долей его
+        меньшей стороны. Пиксели — у рисовальщика; взгляду они не нужны."""
+        from adapters.eye import CAM, default_eye, focal_px, gaze_frac
+        law = self._depth_law or {}
+        fov = law["fov_deg"] if "fov_deg" in law else CAM[1]
+        yaw = -math.radians(float(law["toe"])) if "toe" in law else 0.0       # фовею рисуют на кадре левого глаза
+        gx, gy = gaze_frac(self._eye, arr.shape[:2], fov, yaw)
         rad = focal_px(fov, arr.shape[1]) * math.tan(float(default_eye().thf))
         return {"cx": round(float(gx), 3), "cy": round(float(gy), 3), "r": round(rad / min(arr.shape[0], arr.shape[1]), 3)}
 
@@ -198,9 +197,9 @@ class Stream:
         self._extent = float(st["extent"])
 
     def feed_frame(self, frame, frame_right=None, depth_law=None, dt: float = 0.18,
-                   parvo: bool = False, frame_wide=None, label=None) -> dict:
+                   parvo: bool = False, label=None) -> dict:
         """Один тик → след {thin, paired}; motor и фовею кладёт `feed_video_frame`. В следе только ключи с читателями."""
-        self._intake(depth_law, dt, frame_wide, parvo)
+        self._intake(depth_law, dt, parvo)
         # перцепцию держит парво-поток (живой мир с парой) — тонкий тик глаза не трогает вовсе, он тело и руль:
         #   второй звонящий шагал бы поле тем же или более старым кадром, и время кадра шло бы назад
         if not parvo and self.rt._parvo_owns_scan:
@@ -218,10 +217,10 @@ class Stream:
 
         # ③ посмотреть — один взгляд этого мига; дальше всё делает глаз
         law = self._depth_law or {}
-        m = vision.look_moment(arr, label=label, frame_right=frame_right, frame_wide=self._frame_wide, gaze=gaze,
+        m = vision.look_moment(arr, label=label, frame_right=frame_right, gaze=gaze,
                                body=self.body, extent=self._extent, at=at, own=own, eye=eye,
                                saccade=saccade, neck=neck, fov_deg=law.get("fov_deg"),
-                               wide_fov=law.get("wide_fov"), planes=law.get("planes"))
+                               toe_deg=law.get("toe"), planes=law.get("planes"))
         # узнавание мига (`recognise_moment`) — здесь же, подряд: поправку позы от места хозяин тела вносит сразу
         vision.recognise_moment(m)
         # что сделал мой акт — миг этого взгляда и закон кадра (что мир применил из звеньев, его исходы)

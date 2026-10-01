@@ -31,10 +31,12 @@ _POSE_NECK = POSE_N                 # необязательный столбе�
 # Шаг захвата записей без `times.npy`, с — по замеру самой записи (|Δпозы| / скорость), а не по декларации захвата;
 #   от него все производные тела (перегрузка, рыскание, проезд за кадр).
 FRAME_DT = 0.2
+#: Оптика пары, которой сняты записи до 10-01: поле 90°, глаза параллельны (`carla_host` того времени).
+PAIR_0919 = (90.0, 0.0)
 
 
 class Recording:
-    """Кадры (пара ⊕ периферия) ⊕ позы (эталон судьи, не вход узнавания) ⊕ время мира кадров."""
+    """Кадры пары ⊕ позы (эталон судьи, не вход узнавания) ⊕ время мира кадров."""
 
     def __init__(self, name: str, n: "int | None" = None):
         self.dir = os.path.join(_ROOT, "media", name)
@@ -42,12 +44,10 @@ class Recording:
         self.frames = np.load(os.path.join(self.dir, "frames.npy"), mmap_mode="r")
         rp = os.path.join(self.dir, "frames_right.npy")
         self._rights = np.load(rp, mmap_mode="r") if os.path.exists(rp) else None
-        # периферия — отдельный источник со своим законом рядом с кадрами (`wide.npy`): угол и размер независимы и из
-        # формы массива не выводятся; запись без неё говорит это вслух (`has_wide`)
-        wp = os.path.join(self.dir, "frames_wide.npy")
-        self._wides = np.load(wp, mmap_mode="r") if os.path.exists(wp) else None
-        lp = os.path.join(self.dir, "wide.npy")
-        self._wide = tuple(np.load(lp).tolist()) if os.path.exists(lp) else None
+        # оптика пары — закон записи (`optics.npy`: поле, град · разворот глаз наружу, град); запись без файла снята до 10-01
+        #   (`PAIR_0919`)
+        op = os.path.join(self.dir, "optics.npy")
+        self._optics = tuple(float(v) for v in np.load(op)) if os.path.exists(op) else PAIR_0919
         pp = os.path.join(self.dir, "poses.npy")
         self.poses = np.load(pp) if os.path.exists(pp) else None
         # запись живого мира по тикам (`scripts/carla_live_capture.py`) несёт время мира каждого кадра: шаг берётся по
@@ -75,15 +75,12 @@ class Recording:
 
     @property
     def law(self) -> dict:
-        """Закон источника, которым снята запись, — оптика захвата из объявлений `carla_host`: угол камеры, высота глаза,
-        разнос глаз, проектный темп в м/с. Ожидаемый ход пола — геометрия камеры, и умолчание потребителя промахивается."""
-        from process.carla_host import CARLA_BASELINE_M, CARLA_FOV_DEG, EYE_H_M, V_DESIGN_MS
-        law = {"fov_deg": float(CARLA_FOV_DEG), "eye_h": float(EYE_H_M), "baseline": float(CARLA_BASELINE_M),
-               "v_design": float(V_DESIGN_MS)}
-        wf = self.wide_fov
-        if wf is not None:
-            law["wide_fov"] = wf            # периферия объявляет свой угол сама (`wide.npy`); без неё ключа нет
-        return law
+        """Закон источника, которым снята запись: оптика пары — её собственная (`optics.npy`: поле глаза, разворот глаз
+        наружу), высота глаза, разнос глаз, проектный темп в м/с — из объявлений `carla_host`. Ожидаемый ход пола — геометрия
+        камеры, и умолчание потребителя промахивается."""
+        from process.carla_host import CARLA_BASELINE_M, EYE_H_M, V_DESIGN_MS
+        return {"fov_deg": self._optics[0], "toe": self._optics[1], "eye_h": float(EYE_H_M),
+                "baseline": float(CARLA_BASELINE_M), "v_design": float(V_DESIGN_MS)}
 
     def seat_pitch(self, i: int) -> "float | None":
         """Наклон глаза вниз от своей дороги на кадре `i`, рад — минус тангаж кузова (камера захвата без своего наклона,
@@ -161,27 +158,13 @@ class Recording:
             lw["t"] = float(self.t[i])
         return lw
 
-    @property
-    def has_wide(self) -> bool:
-        return self._wides is not None and self._wide is not None
-
-    def wide(self, i: int) -> "np.ndarray | None":
-        """Кадр периферии — свой размер, как снят; None у записи без широкой камеры."""
-        return None if self._wides is None else np.asarray(self._wides[int(i)])
-
-    @property
-    def wide_fov(self) -> "float | None":
-        """Угол периферии, град. (`wide.npy`: угол · ширина · высота); камера стоит там же, где острая, — свои у неё
-        только угол и размер."""
-        return None if self._wide is None else float(self._wide[0])
-
     def feed_kwargs(self, i: int) -> dict:
-        """Чем кормить субстрат на кадре `i` — выбор здесь, а не у вызывающих: закон кадра, второй глаз (None у записи
-        без пары, не подмена) и периферия своим кадром."""
-        return {"law": self.law_at(i), "frame_right": self.right(i), "frame_wide": self.wide(i)}
+        """Чем кормить субстрат на кадре `i` — выбор здесь, а не у вызывающих: закон кадра и второй глаз (None у записи
+        без пары, не подмена)."""
+        return {"law": self.law_at(i), "frame_right": self.right(i)}
 
     def frame(self, i: int) -> np.ndarray:
-        """Кадр острого глаза как снят: uint8, вид на память записи без копии (в вещественные переводит глаз, по разу)."""
+        """Кадр левого глаза как снят: uint8, вид на память записи без копии (в вещественные переводит глаз, по разу)."""
         return np.asarray(self.frames[int(i)])
 
 

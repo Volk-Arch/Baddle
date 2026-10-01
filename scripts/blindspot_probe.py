@@ -108,16 +108,16 @@ def main() -> int:
     snaps_at = [int(s) for s in os.environ.get("BS_SNAPS", "1,4,10,25,60,150,300").split(",") if s.strip()]
     truth_eye = _eye.Eye()
     hole = asked_cells(truth_eye)
-    plan = _eye.Eye._plan
+    grid_t = _eye.Eye._grid_t
     torch, dev = _eye._torch()
     lit = torch.as_tensor(~hole, device=dev)
 
     class TractEye(_eye.Eye):
-        """Глаз тракта с дырой в сетчатке: клетка пятна молчит и объявляет себя невидящей (её план не видит кадра)."""
+        """Глаз тракта с дырой в сетчатке: клетка пятна лежит вне кадра обоих глаз — молчит и объявляет себя невидящей."""
 
-        def _plan(self, octs, grid, base=0, only=None, rings=None):
-            idx, ker, ramp, seen = plan(self, octs, grid, base, only, rings)
-            return idx, ker, ramp, seen & lit
+        def _grid_t(self, shape, fov_deg, gaze, yaw=0.0):
+            cx, cy, *rest = grid_t(self, shape, fov_deg, gaze, yaw)
+            return (torch.where(lit, cx, torch.full_like(cx, -1e9)), cy, *rest)
 
     _eye._DEFAULT = TractEye()                                # у тракта — глаз с пятном; `truth_eye` нетронут
     from api.runtime import Runtime
@@ -142,9 +142,7 @@ def main() -> int:
         if ie.n < 2:
             continue
         pre = rt.vision._look[1]                            # взгляд мига, которым поле шагнуло
-        wide = fk.get("frame_wide")
-        truth = truth_eye.look(truth_eye.frames(frame, fk.get("frame_right"), fov_deg=fov, wide=wide,
-                                                wide_fov=law["wide_fov"] if wide is not None else 150.0), gaze=ie._g0)
+        truth = truth_eye.look(truth_eye.frames(frame, fk.get("frame_right"), fov_deg=fov, toe_deg=law["toe"]), gaze=ie._g0)
         V, Z = ie.V.cpu().numpy(), np.asarray(truth.z)
         spot = hole & np.asarray(truth.seen, dtype=bool)
         seen = np.asarray(pre.seen, dtype=bool)

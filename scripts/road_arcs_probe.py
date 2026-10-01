@@ -50,8 +50,7 @@ def feed(rt, rec, i) -> dict:
     fk = rec.feed_kwargs(i)
     rec.drive(rt._video_stream.body, i)
     rt.wheel.live_frame(False, 0.0, fk["law"], rec.dt, parvo=False)
-    rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"], depth_law=fk["law"], dt=rec.dt, parvo=True,
-                        frame_wide=fk["frame_wide"])
+    rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"], depth_law=fk["law"], dt=rec.dt, parvo=True)
     tr = {}
     rt.wheel._motor_emit(tr)
     return tr

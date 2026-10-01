@@ -59,9 +59,7 @@ class SensorsMixin:
         return vs
 
     def feed_video_frame(self, frame, frame_right=None, depth_law=None, crashed=False, crash_speed=0.0,
-                         dt=0.18, parvo=False, label=None,
-                         # периферия — своя пара (кадр ⊕ свой закон), не подменяет острый кадр: у неё другая оптика
-                         frame_wide=None) -> dict:
+                         dt=0.18, parvo=False, label=None) -> dict:
         """Streaming vision — one frame of a continuous video through the stateful `Stream` (the only way pixels
         enter). The wheel lives the frame first and, unless parvo, acts on the trace. `label` — слово учителя об
         этом миге («это кошка»): оно цепляется к тому, что осело, и дальше идёт одним путём.
@@ -74,8 +72,7 @@ class SensorsMixin:
         # тело едет в `depth_law` рядом с позой глаза (перегрузка, рыскание): это факты этого мига, отдельных
         # доводов у них нет
         trace = vs.feed_frame(frame, frame_right=frame_right,
-                              depth_law=depth_law, dt=dt, parvo=parvo,
-                              frame_wide=frame_wide, label=label)
+                              depth_law=depth_law, dt=dt, parvo=parvo, label=label)
         if trace["thin"]:                 # тонкий ход: без показа — сразу к рулю и наружу;
             self.wheel._motor_emit(trace)       # толстый ли тик, знает тракт, а не зовущий, —
             return trace                  # он и говорит в следе

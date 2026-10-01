@@ -3,9 +3,9 @@ and writes motor through a seqlock ring and cannot tell a simulator from a camer
 
 Runs on its own interpreter (.venv-carla10, Python 3.12 — the carla wheel's ABI; no torch), spawned by FreeRun:
     <.venv-carla10 python> -m process.carla_host <shm_name> <cfg-json>
-The world presents what the body has: two eyes (native renders of one blueprint, `CARLA_BASELINE_M` apart, one tick
-per pair), the IMU (canals ⊕ otoliths ⊕ surface jolt) and contact — collision, kerb jolt and a crossed solid marking
-as separate bits (`drive_host.HIT_*`): paint is told to the judge and does not hurt. No depth or
+The world presents what the body has: two eyes (native renders of one blueprint, `CARLA_BASELINE_M` apart, each yawed
+outward by `CARLA_TOE_DEG`, one tick per pair), the IMU (canals ⊕ otoliths ⊕ surface jolt) and contact — collision, kerb
+jolt and a crossed solid marking as separate bits (`drive_host.HIT_*`): paint is told to the judge and does not hurt. No depth or
 semantic camera: depth is earned by the pair, the world's labels are not a judge (`docs/eye.md` §11).
   ctrl      → throttle ∈ [−1, 1] is the body's PEDAL: plus is gas, minus is brake — the feet belong to the body; the gear is
               where the head looks: a head turned back (past a quarter turn) sees through the rear of the body, and gas goes back
@@ -34,7 +34,10 @@ V_DESIGN_MS = 8.3             # design pace ≈ 30 km/h city cruise, m/s
 CARLA_BASELINE_M = 0.12
 
 #: Угол поля камеры, град.
-CARLA_FOV_DEG = 90.0
+CARLA_FOV_DEG = 120.0
+#: Разворот глаз наружу, град: левый на −, правый на + — поле пары ±(поле/2 + toe) = ±75° (`adapters.eye.FIELD_HALF_DEG`),
+#:   вдвоём ±45°.
+CARLA_TOE_DEG = 15.0
 
 #: Где камера стоит на кузове, м (x вперёд, z вверх от корня) — одно объявление на живой хост и запись живого мира
 #:   (`scripts/carla_live_capture.py`).
@@ -99,7 +102,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
     from types import SimpleNamespace
 
     shm = shared_memory.SharedMemory(name=shm_name)
-    ring = DriveRing(shm, w=cfg["w"], h=cfg["h"], ww=cfg["ww"], wh=cfg["wh"])
+    ring = DriveRing(shm, w=cfg["w"], h=cfg["h"])
     # всё, что может упасть, — внутри `try`: `finally` обязан снять numpy-виды кольца (`ring.close()`), иначе сборщик
     #   роняет `BufferError`, за которым не видно причины; `finally` терпит незаведённый мир
     client = world = original = tm_route = None
@@ -256,7 +259,6 @@ def host_main(shm_name: str, cfg: dict) -> None:
             _tm_i.set_synchronous_mode(True)
             print(f"[carla_host] ИНСТРУКТОР: берёт руль дальше {_instr:.1f} м от оси полосы, отдаёт на оси", flush=True)
         W, H = int(cfg["w"]), int(cfg["h"])     # оба глаза — кадр камеры тела; зрителю отдаётся он же
-        WW, WH, WFOV = int(cfg["ww"]), int(cfg["wh"]), float(cfg["wfov"])   # периферия — широкая камера тела
         spectator = world.get_spectator()          # the engine window follows the ego (chase cam below)
 
         # Геометрию объявляет тот, кто ставит камеру: угол и высота глаза из кадра не выводятся, а входят в дальность из
@@ -278,19 +280,17 @@ def host_main(shm_name: str, cfg: dict) -> None:
                                                       carla.Rotation(yaw=yaw)), attach_to=ego,
                                   attachment_type=carla.AttachmentType.Rigid)
             actors.append(a)
-            eyes.append((a, float(y), float(z)))          # глаза головы: шея поворачивает их вокруг левого глаза и наклоняет
+            eyes.append((a, float(y), float(z), float(yaw)))   # глаза головы ⊕ свой разворот (шея вертит их вокруг левого)
             q: "queue.Queue" = queue.Queue()
             a.listen(q.put)
             return q
 
-        q_rgb = cam("sensor.camera.rgb", W, H)
+        q_rgb = cam("sensor.camera.rgb", W, H, yaw=-CARLA_TOE_DEG)
         # левый глаз — по имени: высоту глаза спрашиваем у мира по его позе (`_eye_h_m`)
         eye_cam = actors[-1]
-        # второй глаз — тот же блюпринт и тот же кадр, на разнос глаз правее: пара — два родных рендера одной камеры
-        q_rgb_r = cam("sensor.camera.rgb", W, H, y=_BASE)
-        # периферия — широкая камера там же, где острая (те же x · z · курс): свои у неё только угол и размер
-        #   (`adapters.eye.WIDE_CAM` — камера тела); сетчатка одна на обе, клетку вне острого кадра читает она
-        q_wide = cam("sensor.camera.rgb", WW, WH, fov=WFOV)
+        # второй глаз — тот же блюпринт, на разнос глаз правее, развёрнут наружу на свой toe: пара — два родных рендера одной
+        #   камеры
+        q_rgb_r = cam("sensor.camera.rgb", W, H, y=_BASE, yaw=CARLA_TOE_DEG)
         hits: "queue.Queue" = queue.Queue()
         col = world.spawn_actor(bp.find("sensor.other.collision"), carla.Transform(), attach_to=ego)
         actors.append(col); col.listen(hits.put)
@@ -337,7 +337,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         # ЗАД КУЗОВА — откуда смотрят глаза обернувшейся головы, м от корня (x вперёд)
         rear_x = float(_bb.location.x) - float(_bb.extent.x)
         ring.init_header({"fov_deg": _CAM_FOV, "v_design": V_DESIGN_MS,
-                          "eye_h": _eye_h_m(), "baseline": CARLA_BASELINE_M, "wide_fov": WFOV,
+                          "eye_h": _eye_h_m(), "baseline": CARLA_BASELINE_M, "toe": CARLA_TOE_DEG,
                           "nose": max(0.0, float(_bb.location.x) + float(_bb.extent.x) - CAM_X_M),
                           "neck_rate": NECK_RATE_RAD_S})
         import threading
@@ -369,7 +369,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 break
             _f = int(world.tick())
         imu_from["frame"] = _f
-        for q in (q_rgb, q_rgb_r, q_wide):
+        for q in (q_rgb, q_rgb_r):
             while not q.empty():
                 q.get_nowait()
         ctr = 0
@@ -439,10 +439,10 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 #   `set_transform` прикреплённого датчика здесь МИРОВОЙ, не относительный (проверено живьём 09-20:
                 #   относительная поза уводила глаз на 60 м от тела) — мировая поза составляется из позы тела
                 _c, _s, _et = math.cos(head.yaw), math.sin(head.yaw), ego.get_transform()
-                for _eye, _ey, _ez in eyes:
+                for _eye, _ey, _ez, _eyaw in eyes:
                     _eye.set_transform(carla.Transform(
                         _et.transform(carla.Location(x=(rear_x if back else CAM_X_M) - _ey * _s, y=_ey * _c, z=_ez)),
-                        carla.Rotation(pitch=_et.rotation.pitch, yaw=_et.rotation.yaw + math.degrees(head.yaw),
+                        carla.Rotation(pitch=_et.rotation.pitch, yaw=_et.rotation.yaw + math.degrees(head.yaw) + _eyaw,
                                        roll=_et.rotation.roll)))
             world.tick()
             sim_time += 1.0 / fps
@@ -525,18 +525,14 @@ def host_main(shm_name: str, cfg: dict) -> None:
             if kinds:
                 ring.push_hit(kinds, min(1.5, speed_u / max(V_DESIGN_H, 1e-6)))
             ring.publish(ctr, _meta_from(wt, sim_time), retina)
-            try:                                   # пара одного тика ⊕ периферия — субстрат заработает глубину и края
-                # правый и широкий берутся по номеру кадра левого: отстав в очереди, они дали бы на ходу пару из
+            try:                                   # пара одного тика — субстрат заработает глубину и края
+                # пара одного тика: правый берётся по номеру кадра левого — отстав в очереди, он дал бы на ходу пару из
                 #   двух разных мест
                 _rr = q_rgb_r.get(timeout=2.0)
                 while _rr.frame < rgb.frame:
                     _rr = q_rgb_r.get(timeout=2.0)
                 _rt = np.frombuffer(_rr.raw_data, np.uint8).reshape(H, W, 4)
-                _wr = q_wide.get(timeout=2.0)
-                while _wr.frame < rgb.frame:
-                    _wr = q_wide.get(timeout=2.0)
-                _wt = np.frombuffer(_wr.raw_data, np.uint8).reshape(WH, WW, 4)
-                ring.publish_pair(retina, _rt, _wt, ctr, sim_time)
+                ring.publish_pair(retina, _rt, ctr, sim_time)
             except Exception:
                 swallowed()
             if ctr % 2 == 0:                       # chase-cam for the engine window, every other tick

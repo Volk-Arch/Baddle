@@ -6,11 +6,11 @@ it is judged in lives 20 frames a second with a real gyro and never drives the s
 (the window's cost, 09-11) was invisible offline, and every live question cost a 28-minute run. A record of the living
 world gives what the live world cannot: the same frames twice, for two forms of an organ.
 
-The same as the live host (`process/carla_host`): the pair — one body camera `SHARP_CAM` in the 16:9 frame of
-`drive_runner`, the right eye `CARLA_BASELINE_M` to the right, both rigid at `CAM_X_M` / `CAM_Z_M`; the world's tick
-(`FPS`, synchronous); the IMU as the body feels it, the samples of the two warm-up ticks withheld; the Traffic Manager
-drives from the host's own start (the lane nearest the world's origin, or the spawn point `CAP_SPAWN`), snapped to the
-lane centre.
+The same as the live host (`process/carla_host`): the pair — one body camera `CAM` in the 16:9 frame of `drive_runner`,
+the right eye `CARLA_BASELINE_M` to the right, each yawed outward by `CARLA_TOE_DEG`, both rigid at `CAM_X_M` / `CAM_Z_M`;
+the world's tick (`FPS`, synchronous); the IMU as the body feels it, the samples of the two warm-up ticks withheld; the
+Traffic Manager drives from the host's own start (the lane nearest the world's origin, or the spawn point `CAP_SPAWN`),
+snapped to the lane centre.
 Different, and why: the Traffic Manager takes the same turn at every junction (`set_route`), so the car circles one
 block — a CLOSED loop driven continuously, a revisit is a real revisit without a teleport (09-12: 383 · 391 m a lap
 from that spawn); lights are OBEYED by default since 09-13 (`CAP_LIGHTS=0` ignores them — the stops are what the live
@@ -19,9 +19,10 @@ semantics or wide eye — the live world has none.
 
 Records per tick: frames.npy · frames_right.npy (uint8 H×W×3) · poses.npy (`utils.recording.POSE_COLS`; the lap by
 return to the start, the IMU in g_lat · g_lon · yaw_rate) · times.npy (the world time of the frame: a per-tick record
-declares its step by it, and `Recording` feels its canals from the sensor, as the live body does).
+declares its step by it, and `Recording` feels its canals from the sensor, as the live body does); once: optics.npy (the
+pair's field ⊕ toe, degrees — the record's own optics law).
 
-`CAP_W` — the pair's width in pixels (the body's camera `SHARP_CAM` by default; 09-27: a 2048 record for the small cells'
+`CAP_W` — the pair's width in pixels (the body's camera `CAM` by default; 09-27: a 2048 record for the small cells'
 fixation — the step-55 identity was capped by the source's pixel floor, σ = 2 px).
 
 ⚠ Runs on .venv-carla10:  CAP_SET=carla_live20 CAP_LAPS=3 .venv-carla10/Scripts/python.exe scripts/carla_live_capture.py
@@ -37,8 +38,8 @@ import time
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from adapters.eye import SHARP_CAM  # noqa: E402
-from process.carla_host import CAM_X_M, CAM_Z_M, CARLA_BASELINE_M, CARLA_FOV_DEG  # noqa: E402
+from adapters.eye import CAM  # noqa: E402
+from process.carla_host import CAM_X_M, CAM_Z_M, CARLA_BASELINE_M, CARLA_FOV_DEG, CARLA_TOE_DEG  # noqa: E402
 from process.drive_runner import _FRAME_ASPECT  # noqa: E402
 from utils.recording import POSE_COLS, POSE_N  # noqa: E402
 
@@ -51,7 +52,7 @@ FPS = 20.0                                          # the live world's tick (`li
 MAX_S = float(os.environ.get("CAP_MAX_S", 300.0))   # world seconds — the buffer is preallocated on disk
 LIGHTS = os.environ.get("CAP_LIGHTS", "1") != "0"    # ⊙ 09-13 (роадмап 3): по умолчанию светофоры ДЕРЖАТ, как живьём —
 #                                                     стоянка и есть то, чего у прежней записи не было; CAP_LIGHTS=0 — прежняя
-W = int(os.environ.get("CAP_W", SHARP_CAM[0]))
+W = int(os.environ.get("CAP_W", CAM[0]))
 H = W * _FRAME_ASPECT[1] // _FRAME_ASPECT[0]
 LAP_R, LAP_AWAY, LAP_MIN_M = 8.0, 50.0, 100.0      # back within LAP_R of the start (heading within 30°), after
 #                                                     having been LAP_AWAY from it and LAP_MIN_M of path since
@@ -105,20 +106,20 @@ def main() -> int:
             tf.location.z += 0.3
             ego.set_transform(tf)
 
-        def cam(y):
+        def cam(y, yaw):
             cb = bp.find("sensor.camera.rgb")
             cb.set_attribute("image_size_x", str(W))
             cb.set_attribute("image_size_y", str(H))
             cb.set_attribute("fov", str(CARLA_FOV_DEG))
-            a = world.spawn_actor(cb, carla.Transform(carla.Location(x=CAM_X_M, y=y, z=CAM_Z_M)), attach_to=ego,
-                                  attachment_type=carla.AttachmentType.Rigid)
+            a = world.spawn_actor(cb, carla.Transform(carla.Location(x=CAM_X_M, y=y, z=CAM_Z_M), carla.Rotation(yaw=yaw)),
+                                  attach_to=ego, attachment_type=carla.AttachmentType.Rigid)
             actors.append(a)
             q: "queue.Queue" = queue.Queue()
             a.listen(q.put)
             return a, q
 
-        cam_l, q_l = cam(0.0)
-        _cam_r, q_r = cam(CARLA_BASELINE_M)
+        cam_l, q_l = cam(0.0, -CARLA_TOE_DEG)
+        _cam_r, q_r = cam(CARLA_BASELINE_M, CARLA_TOE_DEG)
         imu_latest = {"ax": 0.0, "ay": 0.0, "gz": 0.0}
         imu_from = {"frame": float("inf")}
         imu = world.spawn_actor(bp.find("sensor.other.imu"), carla.Transform(), attach_to=ego)
@@ -136,7 +137,8 @@ def main() -> int:
         ego.set_autopilot(True, tm.get_port())
         tm.set_route(ego, [TURN] * 256)
         tm.ignore_lights_percentage(ego, 0.0 if LIGHTS else 100.0)
-        print(f"[live] {cmap.name} · spawn {first} · pair {W}×{H} at {CARLA_FOV_DEG:.0f}° · base {CARLA_BASELINE_M} m · "
+        print(f"[live] {cmap.name} · spawn {first} · pair {W}×{H} at {CARLA_FOV_DEG:.0f}° "
+              f"toe ±{CARLA_TOE_DEG:.0f}° · base {CARLA_BASELINE_M} m · "
               f"eye x {CAM_X_M} z {CAM_Z_M} · {FPS:.0f} ticks/s · route «{TURN}» × {LAPS} laps · lights {'obeyed' if LIGHTS else 'ignored'}", flush=True)
 
         cap = int(MAX_S * FPS) + 8
@@ -204,6 +206,7 @@ def main() -> int:
 
         for name, arr in (("frames", frames), ("frames_right", rights), ("poses", poses), ("times", times)):
             _finalise(name, arr, k)
+        np.save(os.path.join(OUT, "optics.npy"), np.asarray((CARLA_FOV_DEG, CARLA_TOE_DEG), dtype=float))   # закон оптики записи
         dts = np.diff(np.asarray(times[:k]))
         del frames, rights, poses, times
         import shutil

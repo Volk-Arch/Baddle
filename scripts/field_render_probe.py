@@ -172,6 +172,8 @@ def main() -> int:
     rt = Runtime(auto_load=False)
     rt._parvo_owns_scan = True
     fov = float(rec.law["fov_deg"])
+    if float(rec.law["toe"]):
+        raise SystemExit("field_render_probe рисует параллельную камеру; запись с разворотом глаз — нет")
     print(f"{rec.name}: {n} of {rec.n} frames · every {every} → {out_dir}", flush=True)
     t0 = time.time()
     rows: list = []

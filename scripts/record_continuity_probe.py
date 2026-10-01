@@ -81,7 +81,7 @@ def main():
         rec.drive(vs.body, i)                                    # каналы кадра — телу потока
         rt.feed_video_frame(np.asarray(rec.frame(i), np.uint8),
                             frame_right=np.asarray(kw["frame_right"], np.uint8),
-                            frame_wide=kw.get("frame_wide"), depth_law=kw["law"], dt=rec.dt, parvo=True)
+                            depth_law=kw["law"], dt=rec.dt, parvo=True)
         m = moments[-1]
         act = m["look"]["act"]
         dug = m["dug"]

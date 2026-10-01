@@ -29,7 +29,7 @@ PLANES = "BGRA"
 # ── header cells ─────────────────────────────────────────────────────────────
 H_MAGIC = 0; H_WRITE_IDX = 1; H_READY = 4    # ячейки 2 и 3 свободны
 H_DL_FOV = 5; H_DL_V = 6; H_DL_EYE_H = 7; H_DL_BASE = 8       # закон источника
-H_DL_WFOV = 9                                                 # угол широкой камеры, град; 0 — периферии у мира нет
+H_DL_TOE = 9                                                  # разворот глаза наружу, град (левый −, правый +); 0 — параллельны
 H_DL_NOSE = 10                                                # перёд тела впереди глаза, м; 0 — источник не объявил
 H_DL_NECK = 11                                                # как быстро полная тяга поворачивает голову, рад/с; 0 — шеи у тела нет
 _HEADER_N = 16
@@ -53,7 +53,10 @@ HIT_PAIN = HIT_STATIC | HIT_KERB | HIT_VEHICLE | HIT_WALKER      # что бол
 # ── ready JPEG (host → server) ───────────────────────────────────────────────
 # Кадр мира кодирует хост: PIL отпускает GIL на своих C-проходах, петля мира рядом этого почти не
 # чувствует, а сервер не платит ничем.
-_JPEG_CAP = 2 * 1024 * 1024         # кадр камеры тела 2048×1152 при q72 — вчетверо больше, чем у 1024 (там 100…250 КБ)
+# кадр глаза 3584×2016 при q72: кадры записей, растянутые до него, — p50 0.65…0.75 МБ, max 0.85 МБ; родной рендер по числу
+#   точек — до 1.4 МБ (у 2048 — до 0.42 МБ; мерено 10-01 на carla_live2048 · tjunc0929_own · carla_ring_0919); больший кадр
+#   зритель молча теряет
+_JPEG_CAP = 3 * 1024 * 1024
 
 # ── slot meta cells ──────────────────────────────────────────────────────────
 # Ячейки читаются везде по имени. `S_SPEED` в рантайме не читается — его читает судья (`lived_judge_probe`).
@@ -81,14 +84,12 @@ class DriveRing:
     """Both ends of the protocol — the host writes frames, the server reads them; the ctrl block flows the
     other way. One class, so the layout lives in one place."""
 
-    def __init__(self, shm, w: int, h: int, ww: int = 0, wh: int = 0):
-        """`w × h` — кадр острой камеры (оба глаза); `ww × wh` — кадр широкой камеры (периферия тела), 0 — её нет."""
+    def __init__(self, shm, w: int, h: int):
+        """`w × h` — кадр глаза (оба глаза)."""
         self.shm = shm
         self.w, self.h, self.K = int(w), int(h), RING_SLOTS
-        self.ww, self.wh = int(ww), int(wh)
         K = self.K
         ret_n = h * w * len(PLANES)
-        wide_n = self.wh * self.ww * len(PLANES)
         off = 0
         self._o_header = off; off += _al(_HEADER_N * 8)
         self._o_ctrl = off; off += _al(_CTRL_N * 8)
@@ -100,12 +101,11 @@ class DriveRing:
         self._so_tail = o; o += 8
         self._slot_bytes = _al(o)
         off += self._slot_bytes * K
-        # pair ring (2 slots): hdr f64[4] (seq_head, sim_time) + left + right + wide (periphery of the same tick) + tail
+        # pair ring (2 slots): hdr f64[4] (seq_head, sim_time) + left + right + tail
         self._o_right = off
         ro = _al(4 * 8)
         self._ro_left = ro; ro += _al(ret_n)
         self._ro_right = ro; ro += _al(ret_n)
-        self._ro_wide = ro; ro += _al(wide_n)
         self._ro_tail = ro; ro += 8
         self._right_bytes = _al(ro)
         off += self._right_bytes * 2
@@ -140,8 +140,6 @@ class DriveRing:
                 "hdr": f8(b, 4),   # [seq_head, sim_time, pad, pad]
                 "left": np.frombuffer(buf, np.uint8, h * w * len(PLANES), offset=b + self._ro_left).reshape(h, w, len(PLANES)),
                 "right": np.frombuffer(buf, np.uint8, h * w * len(PLANES), offset=b + self._ro_right).reshape(h, w, len(PLANES)),
-                "wide": (np.frombuffer(buf, np.uint8, self.wh * self.ww * len(PLANES), offset=b + self._ro_wide)
-                         .reshape(self.wh, self.ww, len(PLANES)) if self.wh * self.ww else None),
                 "tail": f8(b + self._ro_tail, 1),
             })
         self._jpgs = []
@@ -168,7 +166,7 @@ class DriveRing:
         hd[H_DL_FOV] = float(depth_law["fov_deg"]); hd[H_DL_V] = float(depth_law["v_design"])
         hd[H_DL_EYE_H] = float(depth_law["eye_h"])
         hd[H_DL_BASE] = float(depth_law["baseline"])
-        hd[H_DL_WFOV] = float(depth_law["wide_fov"]) if "wide_fov" in depth_law else 0.0   # мир без периферии — 0
+        hd[H_DL_TOE] = float(depth_law["toe"]) if "toe" in depth_law else 0.0             # мир без разворота — глаза параллельны
         hd[H_DL_NOSE] = float(depth_law["nose"]) if "nose" in depth_law else 0.0           # геометрия тела, как высота глаза
         hd[H_DL_NECK] = float(depth_law["neck_rate"]) if "neck_rate" in depth_law else 0.0
         hd[H_READY] = 1.0
@@ -184,14 +182,12 @@ class DriveRing:
         s["seq"][0] = float(ctr)                            # valid — head last
         self.header[H_WRITE_IDX] = (int(self.header[H_WRITE_IDX]) + 1) % self.K
 
-    def publish_pair(self, left, right, wide, ctr: int, sim_time: float) -> None:
-        """Пара одного тика ⊕ периферия того же тика (`wide` — None у мира без широкой камеры)."""
+    def publish_pair(self, left, right, ctr: int, sim_time: float) -> None:
+        """Пара одного тика."""
         r = self._rights[ctr % 2]
         r["hdr"][0] = 0.0
         r["hdr"][1] = sim_time
         r["left"][:] = left; r["right"][:] = right
-        if wide is not None and r["wide"] is not None:
-            r["wide"][:] = wide
         r["tail"][0] = float(ctr); r["hdr"][0] = float(ctr)
 
     def push_hit(self, kinds: int, speed: float) -> None:
@@ -218,8 +214,7 @@ class DriveRing:
         hd = self.header
         law = {"fov_deg": float(hd[H_DL_FOV]), "v_design": float(hd[H_DL_V]),
                "eye_h": float(hd[H_DL_EYE_H]), "baseline": float(hd[H_DL_BASE]), "planes": PLANES}
-        if float(hd[H_DL_WFOV]) > 0.0:
-            law["wide_fov"] = float(hd[H_DL_WFOV])     # периферия объявляет свой угол; без неё ключа нет
+        law["toe"] = float(hd[H_DL_TOE])                # разворот глаз наружу, град — у мира он объявлен всегда (0 — параллельны)
         if float(hd[H_DL_NOSE]) > 0.0:
             law["nose"] = float(hd[H_DL_NOSE])         # где у тела перёд относительно глаза; без объявления ключа нет
         if meta is not None:
@@ -268,8 +263,7 @@ class DriveRing:
             return None
         seq = float(best["hdr"][0])
         out = {"seq": int(seq), "sim_time": float(best["hdr"][1]),
-               "left": best["left"].copy(), "right": best["right"].copy(),
-               "wide": None if best["wide"] is None else best["wide"].copy()}
+               "left": best["left"].copy(), "right": best["right"].copy()}
         return out if float(best["tail"][0]) == seq and float(best["hdr"][0]) == seq else None
 
     def hits_since(self, last_head: int) -> "tuple[int, bool, float, int]":

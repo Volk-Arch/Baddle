@@ -40,7 +40,7 @@ import numpy as np  # noqa: E402
 from utils.determinism import pin  # noqa: E402
 
 pin()
-from adapters.eye import (FINE_CELL_DEG, LARGE_CELL_DEG, Eye, _decorrelate_t, _grey, _pyramid, _read, _torch,  # noqa: E402
+from adapters.eye import (FINE_CELL_DEG, LARGE_CELL_DEG, Eye, _decorrelate_t, _grey, _map_read, _torch,  # noqa: E402
                           focal_px)
 from field_render_probe import synth  # noqa: E402
 from utils.recording import open_set  # noqa: E402
@@ -123,6 +123,8 @@ def main() -> int:
     rt = Runtime(auto_load=False)
     rt._parvo_owns_scan = True
     fov = float(rec.law["fov_deg"])
+    if float(rec.law["toe"]):
+        raise SystemExit("see_layers_render рисует параллельную камеру; запись с разворотом глаз — нет")
     for i in range(at + 1):                                   # поле проживает запись до этого мига, как живьём
         fk = rec.feed_kwargs(i)
         vs = rt._video_stream
@@ -136,8 +138,9 @@ def main() -> int:
     shape = _grey(frame).shape
     fr = eye.frames(frame, None, fov_deg=fov)
     torch, dev = _torch()
-    idx, ker, ramp, seen = eye._plan(fr.grey, eye._grid_t(shape, fov, torch.as_tensor(np.asarray(gaze, dtype=float), device=dev)))
-    z_raw_t, _m = _read(_pyramid(fr.grey)[0], idx, ker, ramp, seen)
+    # крупные клетки читают кадр так, как читает глаз, — локальной картой камеры (`_map_read`)
+    z_raw_t, seen, _s, _i = _map_read(fr.grey, eye._grid_t(shape, fov, torch.as_tensor(np.asarray(gaze, dtype=float), device=dev)),
+                                      eye._geom_t().sig, shape)
     z_raw, z_norm, seen = z_raw_t.cpu().numpy(), _decorrelate_t(z_raw_t).cpu().numpy(), seen.cpu().numpy()
     print(f"{rec.name} f{at}: {eye.rings} x {eye.spokes} = {eye.rings * eye.spokes} cells, seen {int(seen.sum())} · "
           f"half of the rings lie inside {np.degrees(eye._ang[1][eye.rings // 2]):.1f} deg · "

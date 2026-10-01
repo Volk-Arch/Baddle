@@ -29,8 +29,8 @@ def _feed(rt, rec, i, now, times):
     if vs is not None:
         rec.drive(vs.body, i)
     now["t"], now["i"] = float(times[i]), i
-    rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"], frame_wide=fk["frame_wide"], depth_law=fk["law"],
-                        dt=rec.dt, parvo=True)                   # периферия — если запись её несёт
+    rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"], depth_law=fk["law"],
+                        dt=rec.dt, parvo=True)
 
 
 def main() -> int:

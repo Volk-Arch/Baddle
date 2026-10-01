@@ -73,7 +73,7 @@ def main() -> int:
         vs = getattr(rt, "_video_stream", None)
         if vs is not None:
             rec.drive(vs.body, i)
-        rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"], frame_wide=fk["frame_wide"],
+        rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"],
                             depth_law=fk["law"], dt=rec.dt, parvo=True)
         rt.live(float(times[i] - times[i - 1]) if i else 0.0)
         x, y, yaw, lap = float(P[i, ix]), float(P[i, iy]), float(P[i, iyaw]), int(P[i, ilap])

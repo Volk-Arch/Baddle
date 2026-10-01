@@ -21,13 +21,17 @@ ORIENTS = 8          # ориентаций габора (22.5°)
 # СЕТЧАТКА ОДНА, ФОВЕЯ ОДНА: у человека острота падает вдвое на E₂ ≈ 2.5° от центра (MAR₀·(1 + e/E₂)) — это и радиус фовеи;
 #   клетки обоих классов растут с эксцентриситетом одним законом от неё (`Eye._angles`).
 FOVEA_HALF_DEG = 2.5
-# Камеры тела — по одному факту на каждую; пиксель и полуполе выводятся.
-# Острая камера 2048 (09-27, Игорь: «камеру 2048 насовсем»): плотность источника — рычаг тонкой фиксации (запись квартала
-#   `carla_live2048`, пять сидов: своё на следующих кругах 104 из 602 взглядов в названное; те же кадры, сжатые до 1024, — 1 из 683:
-#   там клетки фовеи упирались в пол пикселя).
-SHARP_CAM = (2048, 90.0)   # острая камера тела: ширина в пикселях ⊕ поле в градусах (знание хоста о камере, не сетчатки)
-WIDE_CAM = (512, 150.0)    # широкая камера тела; обе камеры сводятся в одну сетчатку
-FIELD_HALF_DEG = 75.0      # полуполе тела — докуда сетчатка простирается вообще (у человека височная сторона ~90…100°)
+# КАМЕРЫ ТЕЛА — ПАРА (Игорь 10-01: «остаться должно 2 камеры, угол максимально возможный, ближе к человеку… слева вдали не видно,
+#   справа вдали тоже»): каждый глаз — дырочная камера `CAM`, развёрнутая наружу на `toe` закона источника (левый на −toe, правый
+#   на +toe): вдвоём видят середину ±(поле/2 − toe), дальний край — каждый свой, височный серп человека (бинокулярное поле к
+#   полному у человека ≈ 60/100°, у пары 45/75°). Источник без `toe` — параллельные глаза (записи до 10-01, карточки, столы).
+# ФОВЕЯ — ФОКУС, ПЕРИФЕРИЯ — ПРОТЯЖЁННОСТЬ: 3584 точки на 120° — фокус 1034.6, тот же, что у прежней острой камеры 2048 на 90°
+#   (1024; 09-27, Игорь: «камеру 2048 насовсем» — запись квартала `carla_live2048`, пять сидов: своё на следующих кругах 104
+#   из 602 взглядов в названное; те же кадры, сжатые до 1024 — фокус 512, — 1 из 683: клетки фовеи упирались в пол пикселя). Фовея
+#   (18.1 точки/° у оси камеры, у 2048 на 90° — 17.9), `FINE_CELL_DEG` и острота остаются; ширина выбирает только
+#   протяжённость (кадр 16:9 — ±60° × ±44.3° у каждого глаза).
+CAM = (3584, 120.0)        # глаз тела: ширина в пикселях ⊕ поле в градусах (знание хоста о камере, не сетчатки)
+FIELD_HALF_DEG = 75.0      # полуполе тела — докуда сетчатка простирается вообще (у пары — поле/2 + toe; у человека ~90…100°)
 _SIGMA_MIN = 2.0           # сбор клетки: ниже этого габор садится на решётку пикселя (σ огибающей, не несущей)
 # МЕЛКАЯ клетка в центре — 0.088° (99 × 181 клеток). Выбрана по острой камере тела: у 2048 на 90° это шаг Найквиста тончайшего
 #   габора, какой она несёт (σ_MIN пикселей). Мерено 09-27 на записи квартала 2048 (`carla_live2048`, пять сидов; своё на следующих
@@ -73,7 +77,7 @@ class Sight:
     """Что глаз отдаёт за один взгляд; производные чтения считаются по разу и держатся."""
 
     __slots__ = ("z", "hue", "beat", "seen", "ecc", "alpha", "sigma", "acuity", "gaze", "verge", "edge", "_disp", "dev",
-                 "fine", "fuse")
+                 "fine", "fuse", "source")
 
     def __init__(self, z, hue, beat, seen, ecc, sigma, gaze, verge, acuity=0.0, edge=None, alpha=None):
         self.z = z                  # (RINGS, SPOKES, ORIENTS) complex — моды сетчатки
@@ -82,11 +86,14 @@ class Sight:
         self.seen = seen            # (RINGS, SPOKES) bool — клетка попала в кадр источника
         self.ecc = ecc              # (RINGS,) рад — эксцентриситет кольца
         self.alpha = alpha          # (SPOKES,) рад — азимут спицы
-        # ПИКСЕЛЕЙ НАРУЖУ НЕТ: масштаб клетки и диспаритет — в тангенсе угла (пиксели сбора / фокус источника)
-        self.sigma = sigma          # (RINGS,) — собственный масштаб клетки на этом источнике (огибающая её габора)
+        # ПИКСЕЛЕЙ НАРУЖУ НЕТ: масштаб клетки и диспаритет — в тангенсе угла головы
+        self.sigma = sigma          # (RINGS,) — σ кольца, тангенс — каким прочтены его клетки (огибающая их габора)
         self.acuity = float(acuity)  # острота источника — тончайшая огибающая, какую он несёт (`_SIGMA_MIN` его пикселей)
+        # ГЕОМЕТРИЯ ИСТОЧНИКА — острота ⊕ полукадр глаза по осям, град ⊕ разворот глаз наружу, град (`Eye.look`): на какой камере
+        #   прожито прожитое глаза (свидетели пути, `Vision._way`)
+        self.source = None
         # акт хранится в радианах; безразмерное сведение выводит `verge_norm`
-        self.gaze = gaze            # (2,) рад — куда смотрю, от оси источника
+        self.gaze = gaze            # (2,) рад в системе головы — куда смотрю
         self.verge = float(verge)   # рад — на какой дальности свожу
         self.edge = edge            # (RINGS+1,) рад — границы колец
         self._disp = None
@@ -116,8 +123,9 @@ class Sight:
 
     @property
     def disparity(self) -> np.ndarray:
-        """(RINGS, SPOKES) — абсолютный диспаритет клетки в тангенсе угла; `nan`, если клетка беспарна (или, у взгляда глаза,
-        её диспаритет тоньше полупикселя источника — пара его от нуля не отличает). Взгляд глаза читает его там же, где моды
+        """(RINGS, SPOKES) — абсолютный диспаритет клетки: тангенс оси головы, tg tx_L − tg tx_R (= B/Z); взгляд глаза находит
+        его сдвигом в углах головы, прочитанным картой каждой камеры (`_map_read`). `nan`, если клетка беспарна (или, у взгляда
+        глаза, её сдвиг тоньше полуточки левого глаза — пара его от нуля не отличает). Взгляд глаза читает его там же, где моды
         (`_disparity_t`), и привозит с ними; здесь — для взгляда, собранного не глазом.
 
         Горизонтальный сдвиг поворачивает фазу клетки на k·d·cosθ; сложение фазоров по ориентациям и есть
@@ -151,7 +159,8 @@ class Sight:
         dx, dy = ax - float(gaze[0]), ay - float(gaze[1])
         r, sp = np.unravel_index(int(np.argmin(dx * dx + dy * dy)), dx.shape)
         d = float(self.disparity[r, sp])
-        return 0.0 if not np.isfinite(d) else float(np.arctan(d))
+        # сведение — сдвиг сетки правого глаза в углах головы у этой клетки: диспаритет — tg tx_L − tg tx_R
+        return 0.0 if not np.isfinite(d) else float(ax[r, sp] - np.arctan(np.tan(ax[r, sp]) - d))
 
 
 def cell_dirs(r, alpha, gaze=None) -> tuple:
@@ -376,11 +385,11 @@ _DISP_T = None                   # (сетка ±1 однозначности, �
 
 
 def _disparity_t(beat, sg, shift):
-    """Диспаритет клетки, px, из биения — на устройстве (закон `Sight.disparity`): сетка ±σ клетки при волне k = π/σ даёт
-    k·g = π·u на всех кольцах — одна таблица фаз и один матмул (кольца × спицы × ориентации) @ (ориентации × сетка) дают
-    Re Σ_θ b·e^{−ik·g·cosθ}; вершина по сетке (без пары — `nan`) ⊕ `shift` = f·tan(сведения). `sg` — σ колец, px, не мельче
-    `_SIGMA_MIN`, на устройстве. Тем же чтением — СЛИЯНИЕ: вершина против Σ_θ |b| — какая доля биения сходится на этом сдвиге
-    (оба глаза видят одно — единица). → (диспаритет, слияние)."""
+    """Сдвиг правого глаза против левого из биения — на устройстве (закон `Sight.disparity`): сетка ±σ клетки при волне k = π/σ
+    даёт k·g = π·u на всех клетках — одна таблица фаз и один матмул (кольца × спицы × ориентации) @ (ориентации × сетка) дают
+    Re Σ_θ b·e^{−ik·g·cosθ}; вершина по сетке (без пары — `nan`) ⊕ `shift` — сведение, рад. `sg` — σ каждой клетки в углах
+    головы, каким её прочли (`_map_read`), на устройстве. Тем же чтением — СЛИЯНИЕ: вершина против Σ_θ |b| — какая доля биения
+    сходится на этом сдвиге (оба глаза видят одно — единица). → (сдвиг правого против левого, рад головы, ⊕ сведение; слияние)."""
     global _DISP_T
     torch, dev = _torch()
     if _DISP_T is None:
@@ -394,18 +403,19 @@ def _disparity_t(beat, sg, shift):
     nan = torch.full_like(sc[..., 0], float("nan"))
     amp = torch.abs(beat).double().sum(dim=2)
     fuse = torch.where(ok & (amp > 1e-12), sc.gather(2, idx[..., None])[..., 0] / torch.clamp(amp, min=1e-12), nan)
-    return torch.where(ok, sg[:, None] * u[idx], nan) + shift, fuse
+    return torch.where(ok, sg * u[idx], nan) + shift, fuse
 
 
-def _percept(zl, zw, zr, take, ind, ri, pair, sg, shift) -> tuple:
-    """Всё, что после сбора, — там же, где читали (на устройстве): клетку вне острого кадра берёт широкая камера (`take`),
-    делительная нормировка с весом независимости клетки (`ind`, `ri`), биение — только где оба глаза видели один источник
-    (`pair`; прочим — `nan`, а не число), диспаритет и слияние (`_disparity_t`) → (моды ведущего глаза, биение, диспаритет,
-    слияние); без правого глаза — (моды, None, None, None). МОДЫ — ОДНОГО ГЛАЗА: форма и ход мира читаются левым, правый — только
-    биение (как у мелких клеток). """
+def _percept(zl, zr, take, ind, ri, pair, sg, shift) -> tuple:
+    """Всё, что после сбора, — там же, где читали (на устройстве): клетку, которую видит только правый глаз (`take`, его край
+    поля), берёт он; делительная нормировка с весом независимости клетки (`ind`, `ri`), биение — только где видят оба глаза
+    (`pair`; прочим — `nan`, а не число), диспаритет и слияние (`_disparity_t`) → (моды, биение, диспаритет, слияние); без
+    правого глаза — (моды, None, None, None). МОДЫ — ОДНОГО ГЛАЗА там, где он видит: форма и ход мира читаются левым, за его
+    краем — правым; биение — где видят оба."""
     torch, _dev = _torch()
     if take is not None:
-        zl = torch.where(take[..., None], zw, zl)
+        zl = torch.where(take[..., None], zr, zl)
+        ind = torch.where(take, ri, ind)
     zl = _decorrelate_t(zl) * ind[..., None]
     if zr is None:
         return zl, None, None, None
@@ -520,19 +530,73 @@ def _read_dc(buf, idx, ker, seen):
     return torch.where(n > 1e-9, out / n, out)
 
 
+_MAP_SIGMA = 2.0 * _SIGMA_MIN    # σ ядра клетки в отсчётах её карты: октава ставит отсчёт ядра в ½…1 отсчёта кадра
+_KER = None                      # (ядро σ = _MAP_SIGMA, смещения его окрестности) — на устройстве, раз на процесс (как `_DISP_T`)
+
+
+def _map_read(octs, grid, sig, shape) -> tuple:
+    """КЛЕТКА ЧИТАЕТ КАМЕРУ ЕЁ ЛОКАЛЬНОЙ КАРТОЙ (путь движения — крупные клетки, они же пара; Игорь 10-01: «дело не в
+    разрешении, а в алгоритме преобразования»): ядро клетки живёт в углах головы — изотропное, её собственного углового размера
+    `sig`, — а точки его отсчётов суть угловые смещения, пронесённые якобианом камеры у клетки (`_grid_t`: масштаб, вытяжка края,
+    перекос от разворота глаза), и читаются билинейно из октавы клетки. Ядро одно на все клетки (σ = `_MAP_SIGMA` его отсчётов):
+    октава ставит отсчёт ядра в ½…1 отсчёта кадра. Источник грубее клетки (σ мельче `_SIGMA_MIN` его точек) отдаёт ей размытый
+    свет — клетка шире ровно настолько; клетка крупнее верхней октавы читается её пределом. Под разворотом глаз один кусок мира
+    ложится в два кадра разным масштабом и перекосом (на 30° вбок вытяжка p50 1.60, перекос края ±7°), и габор одного σ в точках
+    кадра биения не держит: диспаритет в полосе 15–30° — r −0.11, ошибка 0.15 σ; прочитанный картой каждой камеры — r 0.90,
+    0.06 σ (мерено 10-01 на синтетической паре, `scratchpad/rebuild/steps/s7_pair`). Бинокулярные клетки сравнивают глаза точка
+    в точку в угле зрения, не в точках сетчатки (Barlow, Blakemore & Pettigrew 1967; Cumming & DeAngelis 2001). → (моды (кольца,
+    спицы, ориентации), видит ли, σ клетки в углах головы — каким её прочли, вес независимости)."""
+    global _KER
+    torch, dev = _torch()
+    if _KER is None:
+        ker, rm, _k = _ring_kernels([_MAP_SIGMA])
+        _KER = (ker[0], torch.arange(-rm, rm + 1, device=dev, dtype=torch.float32))
+    ker, d = _KER
+    cx, cy, _s, _o, _i, (jxx, jyx, jyy) = grid
+    h, w = int(shape[0]), int(shape[1])
+    s = torch.sqrt(jxx * jyy)                                   # точек на радиан — среднее геометрическое осей карты
+    off, hw = _octaves_t(octs)
+    top = _MAP_SIGMA * 2.0 ** (off.numel() - 1)
+    nat = sig * s
+    sp = torch.clamp(nat, _SIGMA_MIN, top)
+    o = torch.clamp(torch.floor(torch.log2(sp / _SIGMA_MIN)), 0.0, float(off.numel() - 1)).long()
+    sc = torch.pow(2.0, o.double())
+    seff = sp / s
+    k = seff / (_MAP_SIGMA * sc)                                # радиан головы на отсчёт ядра, в отсчётах октавы
+    n = d.numel()
+    dy, dx = d.repeat_interleave(n), d.repeat(n)                # окрестность ядра: строки — y, в строке — x (`_ring_kernels`)
+    hh, ww = hw[o, 0].float()[..., None], hw[o, 1].float()[..., None]
+    X = torch.minimum(torch.clamp((cx / sc).float()[..., None] + (jxx * k).float()[..., None] * dx, min=0.0), ww - 1.001)
+    Y = torch.minimum(torch.clamp((cy / sc).float()[..., None] + (jyx * k).float()[..., None] * dx
+                                  + (jyy * k).float()[..., None] * dy, min=0.0), hh - 1.001)
+    x0, y0 = torch.floor(X), torch.floor(Y)
+    fx, fy = X - x0, Y - y0
+    wi = hw[o, 1].long()[..., None]
+    base = off[o].long()[..., None] + y0.long() * wi + x0.long()
+    buf = _pyramid(octs)[0]
+    a, b, c_, d_ = buf[base], buf[base + 1], buf[base + wi], buf[base + wi + 1]
+    v = (a + (b - a) * fx) * (1.0 - fy) + (c_ + (d_ - c_) * fx) * fy
+    out = v @ ker
+    seen = (cx >= 0.0) & (cx < w) & (cy >= 0.0) & (cy < h)
+    z = torch.complex(out[..., :ORIENTS], out[..., ORIENTS:2 * ORIENTS]) * seen[..., None]
+    cap = 0.5 * min(h, w)
+    indep = torch.clamp(nat / _SIGMA_MIN, max=1.0) * torch.clamp(cap / torch.clamp(nat, min=1e-9), max=1.0)
+    return z, seen, seff, indep
+
+
 _META: dict = {}                 # id(пирамиды) → (пирамида, где лежат её октавы на устройстве) — `_octaves_t`
 _LOOKS: dict = {}                # (класс клеток, мелкие клетки, источники взгляда, цвет) → записанный взгляд (`Eye.look`)
 
 
 class Frames:
-    """Кадр, разложенный по разу пирамидами октав: яркость, цвет (с половины), правый глаз и широкий кадр.
-    У тела две камеры и одна сетчатка: клетка читает тот источник, который покрывает её направление."""
+    """Кадры пары, разложенные по разу пирамидами октав: яркость и цвет (с половины) левого глаза, яркость правого. Глаза —
+    дырочные камеры одного поля `fov`, развёрнутые наружу на `toe` (рад; левый на −toe, правый на +toe; 0 — параллельны):
+    сетчатка одна, клетку читает глаз, что покрывает её направление."""
 
-    __slots__ = ("grey", "opp", "right", "shape", "fov", "wide", "wshape", "wfov")
+    __slots__ = ("grey", "opp", "right", "shape", "fov", "toe")
 
-    def __init__(self, grey, opp, right, shape, fov, wide=None, wshape=None, wfov=0.0):
-        self.grey, self.opp, self.right, self.shape, self.fov = grey, opp, right, shape, fov
-        self.wide, self.wshape, self.wfov = wide, wshape, float(wfov)
+    def __init__(self, grey, opp, right, shape, fov, toe=0.0):
+        self.grey, self.opp, self.right, self.shape, self.fov, self.toe = grey, opp, right, shape, fov, float(toe)
 
 
 class Form:
@@ -583,39 +647,51 @@ class Eye:
 
     def _geom_t(self) -> SimpleNamespace:
         """Углы клеток на устройстве — раз на жизнь класса: эксцентриситеты центров и краёв колец, косинусы и синусы азимутов
-        спиц и соседних спиц, float64."""
+        спиц и соседних спиц, float64; `sig` — угловой σ клетки кольца, рад: её собственный размер на сетчатке — половина
+        среднего геометрического её радиального (ширина кольца) и касательного (хорда до соседней спицы) следа, то, что сбор
+        мерил в пикселях (`_grid_t`), — в углах (`_map_read`)."""
         if self._geo is not None:
             return self._geo
         torch, dev = _torch()
         ecc, edge = self._ang
         a, b = self._alpha, self._alpha + TWO_PI / self.spokes
-        t = torch.as_tensor(np.concatenate([ecc, edge, np.cos(a), np.sin(a), np.cos(b), np.sin(b)]), dtype=torch.float64,
+        sig = 0.5 * np.sqrt(np.diff(edge) * 2.0 * ecc * np.sin(np.pi / self.spokes))
+        t = torch.as_tensor(np.concatenate([ecc, edge, np.cos(a), np.sin(a), np.cos(b), np.sin(b), sig]), dtype=torch.float64,
                             device=dev)
         r, s = self.rings, self.spokes
-        ecc_t, edge_t, ca, sa, cb, sb = torch.split(t, [r, r + 1, s, s, s, s])
-        self._geo = SimpleNamespace(ecc=ecc_t, edge=edge_t, ca=ca, sa=sa, cb=cb, sb=sb)
+        ecc_t, edge_t, ca, sa, cb, sb, sig_t = torch.split(t, [r, r + 1, s, s, s, s, r])
+        self._geo = SimpleNamespace(ecc=ecc_t, edge=edge_t, ca=ca, sa=sa, cb=cb, sb=sb, sig=sig_t[:, None])
         return self._geo
 
-    def _grid_t(self, shape, fov_deg: float, gaze) -> tuple:
-        """Сетка на устройстве — пиксельные центры клеток ⊕ собственный масштаб кольца при взгляде `gaze` (рад от оси
-        источника, тензор (2,)) → (cx, cy, σ, октава, вес независимости). Масштаб кольца — геометрическое среднее радиального и
+    def _grid_t(self, shape, fov_deg: float, gaze, yaw: float = 0.0) -> tuple:
+        """Сетка на устройстве при взгляде `gaze` (рад в системе головы, тензор (2,)) для камеры, развёрнутой на `yaw` (рад,
+        вправо — плюс) → (cx, cy, σ, октава, вес независимости, локальная карта). Направление (tg tx, tg ty, 1) поворачивается в
+        камеру (x′ = X·cos t − sin t, z′ = X·sin t + cos t) и ложится в кадр дырочной камерой (px = W/2 + f·x′/z′, py = H/2 −
+        f·Y/z′; у параллельной z′ ≡ 1 — закон прежний до бита). Масштаб кольца — геометрическое среднее радиального и
         касательного следа клетки в пикселях, одно число на кольцо (на прямом взгляде след клетки от следа кольца не отходит и
         на 3%) — по его клеткам, что лежат в кадре этой камеры: за кадром тангенс растёт без меры (за четвертью оборота
-        заворачивается), и у взгляда в сторону на 20° внешние кольца раздувались до полукадра. Направление дальше
-        четверти оборота от оси камера не изображает: у широкой (150°) клетка на 120° от оси легла бы в кадр с ЧУЖОЙ стороны.
-        Зажим масштаба: клетка крупнее кадра источником не мерится, у края поля tan → ∞ — зажим спасает от аллокации. Вес
-        независимости: кольцо тоньше пикселя повторяет тот же отсчёт, шире кадра — его среднее."""
+        заворачивается), и у взгляда в сторону на 20° внешние кольца раздувались до полукадра. Направление за плоскостью камеры
+        (z′ ≤ 0) или дальше четверти оборота от оси она не изображает. Зажим масштаба: клетка крупнее кадра источником не
+        мерится, у края поля tan → ∞ — зажим спасает от аллокации. Вес независимости: кольцо тоньше пикселя повторяет тот же
+        отсчёт, шире кадра — его среднее. ЛОКАЛЬНАЯ КАРТА камеры у клетки — якобиан, точек на радиан головы (∂x/∂tx, ∂y/∂tx,
+        ∂y/∂(−ty)) = (f·sec²tx/z′², f·tg ty·sin t·sec²tx/z′², f·sec²ty/z′): ею клетка читает кадр (`_map_read`); у параллельной
+        камеры на оси это f·I."""
         torch, _dev = _torch()
         c = self._geom_t()
         h, w = int(shape[0]), int(shape[1])
         f = focal_px(fov_deg, w)                     # один фокус на обе оси — закон дырочной камеры
         gx, gy = gaze[0], gaze[1]
+        ct, st = float(np.cos(yaw)), float(np.sin(yaw))
+
+        def depth(tx):
+            return torch.tan(tx) * st + ct
 
         def to_px(tx, ty):
-            return w * 0.5 + f * torch.tan(tx), h * 0.5 - f * torch.tan(ty)
+            z = torch.clamp(depth(tx), min=1e-6)
+            return w * 0.5 + f * (torch.tan(tx) * ct - st) / z, h * 0.5 - f * torch.tan(ty) / z
 
         def far(tx, ty):
-            return (tx.abs() >= 0.5 * np.pi) | (ty.abs() >= 0.5 * np.pi)
+            return (tx.abs() >= 0.5 * np.pi) | (ty.abs() >= 0.5 * np.pi) | (depth(tx) <= 0.0)
         ax, ay = gx + c.ecc[:, None] * c.ca, gy + c.ecc[:, None] * c.sa
         cx, cy = to_px(ax, ay)
         beyond = far(ax, ay)
@@ -640,12 +716,16 @@ class Eye:
         sigma = torch.clamp(nat, _SIGMA_MIN, cap)
         oct_i = torch.clamp(torch.floor(torch.log2(sigma / _SIGMA_MIN)), 0.0, float(_OCTAVES - 1)).long()
         indep = torch.clamp(nat / _SIGMA_MIN, max=1.0) * torch.clamp(cap / torch.clamp(nat, min=1e-9), max=1.0)
-        return cx, cy, sigma, oct_i, indep
+        z = torch.clamp(depth(ax), min=1e-6)
+        sx, sy = 1.0 / torch.cos(ax) ** 2, 1.0 / torch.cos(ay) ** 2
+        jac = (f * sx / (z * z), f * torch.tan(ay) * st * sx / (z * z), f * sy / z)
+        return cx, cy, sigma, oct_i, indep, jac
 
     def _grid(self, shape, fov_deg: float, gaze) -> tuple:
         """Сетка на хосте — приборам, рисующим клетки (`_grid_t`) → (cx, cy, σ, октава, ecc, indep, f, edge)."""
         torch, dev = _torch()
-        cx, cy, sigma, oct_i, indep = self._grid_t(shape, fov_deg, torch.as_tensor(np.asarray(gaze, dtype=float), device=dev))
+        cx, cy, sigma, oct_i, indep, _jac = self._grid_t(shape, fov_deg,
+                                                         torch.as_tensor(np.asarray(gaze, dtype=float), device=dev))
         return (cx.cpu().numpy(), cy.cpu().numpy(), sigma.cpu().numpy(), oct_i.cpu().numpy(), self._ang[0],
                 indep.cpu().numpy(), focal_px(fov_deg, int(shape[1])), self._ang[1])
 
@@ -658,8 +738,8 @@ class Eye:
         """ГДЕ клетки этого класса читают один источник — план на устройстве: из сетки (`_grid_t`) номера отсчётов
         окрестностей всех клеток (`_plan_t` · `_addresses`), их ядра (строки таблицы), перенос несущей к истинному центру,
         видит ли клетка кадр → (адреса, ядра, перенос, видит ли) — то, что читают `_read` и `_read_dc`. `only` — читать лишь
-        эти клетки (широкую камеру спрашивают о тех, кого острая не видит); `rings` — только эти первые кольца."""
-        cx, cy, sigma, oct_i, _indep = grid
+        эти клетки (правый глаз спрашивают о тех, кого левый не видит); `rings` — только эти первые кольца."""
+        cx, cy, sigma, oct_i = grid[:4]
         if rings is not None:
             cx, cy, sigma, oct_i = cx[:rings], cy[:rings], sigma[:rings], oct_i[:rings]
         cell, ring, _inside, tidx = _plan_t(_octaves_t(octs), cx, cy, sigma, oct_i, base, only)
@@ -668,47 +748,44 @@ class Eye:
         return idx, ker_t[tidx], ramp, seen
 
     # ── кадр ⊕ взгляд ──────────────────────────────────────────────────────
-    def frames(self, left, right=None, fov_deg: float = SHARP_CAM[1],
-               wide=None, wide_fov: float = WIDE_CAM[1], planes: str = "RGB") -> "Frames":
-        """Кадр раскладывается по разу, взгляды ходят по нему даром: пирамида от взгляда не зависит, от него
+    def frames(self, left, right=None, fov_deg: float = CAM[1], toe_deg: float = 0.0, planes: str = "RGB") -> "Frames":
+        """Кадры пары раскладываются по разу, взгляды ходят по ним даром: пирамида от взгляда не зависит, от него
         зависит только сетка. Раскладка источника, повторившаяся (поток), записана (`_recorded`): разложение живёт в буферах
-        записи до следующего кадра той же раскладки — взгляды по кадру снимаются, пока он текущий. `planes` — порядок плоскостей
-        источника (`_light`)."""
-        eyes = [("left", np.asarray(left)), ("right", None if right is None else np.asarray(right)),
-                ("wide", None if wide is None else np.asarray(wide))]
+        записи до следующего кадра той же раскладки — взгляды по кадру снимаются, пока он текущий. `fov_deg` · `toe_deg` — поле
+        глаза и его разворот наружу, град (закон источника; 0 — глаза параллельны); `planes` — порядок плоскостей источника
+        (`_light`)."""
+        eyes = [("left", np.asarray(left)), ("right", None if right is None else np.asarray(right))]
         rec = _recorded(eyes, planes)
+        toe = float(np.radians(float(toe_deg)))
         if rec is not None:                                   # раскладка источника записана — один повтор на кадр
-            w = rec.get("wide")
-            return Frames(rec["left"], rec["opp"] if bool(rec["any"]) else None, rec.get("right"),
-                          tuple(rec["left"][0].shape), float(fov_deg), w, None if w is None else tuple(w[0].shape),
-                          float(wide_fov))
+            return Frames(rec["left"], rec["opp"] if bool(rec["any"]) else None, rec["right"] if "right" in rec else None,
+                          tuple(rec["left"][0].shape), float(fov_deg), toe)
         g, opp = _channels(eyes[0][1], planes=planes)
-        rg = None if right is None else _grey(eyes[1][1], planes)     # правый глаз — форма и биение; цвет берётся левым
-        wg = None if wide is None else _grey(eyes[2][1], planes)
-        return Frames(_octaves(g), None if opp is None else _octaves(opp),
-                      None if rg is None else _octaves(rg), tuple(g.shape), float(fov_deg),
-                      None if wg is None else _octaves(wg),
-                      None if wg is None else tuple(wg.shape), float(wide_fov))
+        rg = None if right is None else _grey(eyes[1][1], planes)     # правый глаз — биение и свой край поля; цвет берётся левым
+        return Frames(_octaves(g), None if opp is None else _octaves(opp), None if rg is None else _octaves(rg),
+                      tuple(g.shape), float(fov_deg), toe)
 
-    def look(self, left, right=None, fov_deg: float = SHARP_CAM[1], gaze=(0.0, 0.0), verge: float = 0.0,
+    def look(self, left, right=None, fov_deg: float = CAM[1], gaze=(0.0, 0.0), verge: float = 0.0,
              colour: bool = True, fine: "Eye | None" = None, reach: "float | None" = None) -> Sight:
-        """Кадр (⊕ правый) → моды этого класса клеток у взгляда `gaze` (рад от оси источника) при сведении `verge` (рад);
+        """Кадр (⊕ правый) → моды этого класса клеток у взгляда `gaze` (рад в системе головы) при сведении `verge` (рад);
         `fine` — мелкие клетки той же сетчатки, читаемые тем же взглядом (их путь формы — `Sight.fine`), в пределах `reach`
         (рад) от взгляда, если он дан. Всё, что глаз знает, выходит отсюда. `left` может быть уже разложенным кадром
-        (`frames`) — тогда взгляд по нему бесплатен. ВЗГЛЯД — ОДНО ЧТЕНИЕ КАДРА НА УСТРОЙСТВЕ в две ступени: ГДЕ читать
-        (`_where`: сетки и планы всех источников) и ПРОЧЕСТЬ (`_read_look`: габоры, перцепт, диспаритет). У записанной
-        раскладки кадра (`_recorded`) это одна запись на класс, источники и цвет: у прямого взгляда «где» от кадра не
-        зависит и считается раз — запись только читает; у взгляда в сторону туда едут взгляд и сведение; назад — одна
-        строка. Иначе то же прямо."""
+        (`frames`, он несёт и разворот глаз) — тогда взгляд по нему бесплатен; сырые кадры читаются параллельными глазами.
+        ВЗГЛЯД — ОДНО ЧТЕНИЕ КАДРА НА УСТРОЙСТВЕ в две ступени: ГДЕ читать (`_where`: сетки обоих глаз и планы) и ПРОЧЕСТЬ
+        (`_read_look`: локальные карты камер, перцепт, диспаритет). У записанной раскладки кадра (`_recorded`) это одна запись
+        на класс, источники, цвет и разворот глаз: у прямого взгляда «где» от кадра не зависит и считается раз — запись только
+        читает; у взгляда в сторону туда едут взгляд и сведение; назад — одна строка. Иначе то же прямо."""
         torch, dev = _torch()
         fr = left if isinstance(left, Frames) else self.frames(left, right, fov_deg)
         g, v = (float(gaze[0]), float(gaze[1])), float(verge)
         still = g == (0.0, 0.0) and v == 0.0
         rings = None if fine is None or reach is None else max(2, int(np.searchsorted(fine._ang[0], float(reach), side="right")))
-        srcs = [o for o in (fr.grey, fr.wide, fr.opp if colour or fine is not None else None, fr.right) if o is not None]
+        srcs = [o for o in (fr.grey, fr.opp if colour or fine is not None else None, fr.right) if o is not None]
         kept = [_KEPT.get(id(o)) for o in srcs]
         if dev.type == "cuda" and all(k is not None and k[0] is o for k, o in zip(kept, srcs)):
-            key = (id(self), None if fine is None else (id(fine), rings), tuple(id(k[1]) for k in kept), bool(colour), still)
+            # разворот глаз граф держит постоянными сетки — он в ключе записи
+            key = (id(self), None if fine is None else (id(fine), rings), tuple(id(k[1]) for k in kept), bool(colour), still,
+                   fr.toe)
             rec = _LOOKS.get(key)
             if rec is None:
                 rec = self._look_record(key, fr, colour, fine, rings, still)
@@ -742,78 +819,71 @@ class Eye:
         seen = take(r * sp).reshape(r, sp) > 0.5
         sigma = take(r).copy()
         ecc, edge = self._ang
-        sight = Sight(z, hue, beat, seen, ecc, sigma, g, v, _SIGMA_MIN / focal_px(fr.fov, fr.shape[1]), edge, alpha=self._alpha)
+        f = focal_px(fr.fov, fr.shape[1])
+        sight = Sight(z, hue, beat, seen, ecc, sigma, g, v, _SIGMA_MIN / f, edge, alpha=self._alpha)
+        sight.source = (round(float(_SIGMA_MIN / f), 6), round(0.5 * fr.fov, 4),
+                        round(float(np.degrees(np.arctan(0.5 * fr.shape[0] / f))), 4), round(float(np.degrees(fr.toe)), 4))
         if disp is not None:
             sight._disp = disp
         sight.fuse = fuse
         sight.dev = (out["z"], out["seen"])
         if fine is not None:
-            n = int(out["fz"].shape[0])                       # колец мелких клеток, что читал взгляд
             sight.fine = Form(out["fz"], out["fhue"], out["fseen"], fine._geom_t(), out["flum"], out["fcol"])
         return sight
 
     def _where(self, fr, inp, colour: bool, fine, rings) -> dict:
-        """ГДЕ читает взгляд `inp` (Δx, Δy ⊕ сведение, тензор): сетки и планы всех источников этого класса — левый глаз, широкая
-        камера за острым кадром (её спрашивают только о клетках, которых острая не видит), цвет, правый глаз (его сетка
-        повёрнута на угол сведения: ноль биения стоит на горизонте фиксации); у мелких клеток (`fine`) — их путь формы в
-        пределах `rings` колец."""
+        """ГДЕ читает взгляд `inp` (Δx, Δy ⊕ сведение, тензор): сетки обоих глаз этого класса — левый развёрнут на −toe, правый
+        на +toe, сетка правого повёрнута на угол сведения (ноль биения стоит на горизонте фиксации); каждый глаз крупные клетки
+        читают своей локальной картой (`_read_look`); цвет — планом левого; у мелких клеток (`fine`) — их путь формы в пределах
+        `rings` колец: левый глаз ⊕ правый за краем левого."""
         torch, _dev = _torch()
         g, verge = inp[:2], inp[2]
-        grid = self._grid_t(fr.shape, fr.fov, g)
-        w = {"grid": grid, "left": self._plan(fr.grey, grid)}
-        if fr.wide is not None:
-            w["wgrid"] = self._grid_t(fr.wshape, fr.wfov, g)
-            w["wide"] = self._plan(fr.wide, w["wgrid"], 0, ~w["left"][3])
+        grid = self._grid_t(fr.shape, fr.fov, g, -fr.toe)
+        w = {"grid": grid}
         if colour and fr.opp is not None:
             w["hue"] = self._plan(fr.opp, grid, 1)
+        gr = torch.stack((g[0] - verge, g[1]))
         if fr.right is not None:
-            # клетка одна на оба глаза: сведение ставит её правый след в другое место кадра, а масштаб (σ, октава, вес
-            #   независимости) — тот же, что у левого
-            rg = self._grid_t(fr.shape, fr.fov, torch.stack((g[0] - verge, g[1])))
-            w["rgrid"] = (rg[0], rg[1], grid[2], grid[3], grid[4])
-            w["right"] = self._plan(fr.right, w["rgrid"])
+            w["rgrid"] = self._grid_t(fr.shape, fr.fov, gr, fr.toe)
         if fine is not None:
-            fgrid = fine._grid_t(fr.shape, fr.fov, g)
+            fgrid = fine._grid_t(fr.shape, fr.fov, g, -fr.toe)
             f = {"grid": fgrid, "left": fine._plan(fr.grey, fgrid, 0, None, rings)}
-            if fr.wide is not None:
-                f["wgrid"] = fine._grid_t(fr.wshape, fr.wfov, g)
-                f["wide"] = fine._plan(fr.wide, f["wgrid"], 0, ~f["left"][3], rings)
+            if fr.right is not None:
+                f["rgrid"] = fine._grid_t(fr.shape, fr.fov, gr, fr.toe)
+                f["right"] = fine._plan(fr.right, f["rgrid"], 0, ~f["left"][3], rings)
             if fr.opp is not None:
                 f["hue"] = fine._plan(fr.opp, fgrid, 1, None, rings)
             w["fine"] = f
         return w
 
     def _read_look(self, fr, w, inp, fine) -> dict:
-        """ПРОЧЕСТЬ взгляд по его планам (`_where`): габоры всех источников; клетка вне острого кадра — широкой камерой со своим
-        весом независимости; всё, что после сбора, — `_percept`; у мелких клеток — путь формы (`_read_form`). → тензоры:
-        строка наружу (перцепт · биение · цвет · диспаритет · видит ли · σ колец) и то, что остаётся там, где его читали
-        (перцепт, видит ли, диспаритет — стоячему полю; путь формы)."""
+        """ПРОЧЕСТЬ взгляд: оба глаза своей локальной картой (`_map_read`); клетку, которую видит только правый глаз (его край
+        поля), берёт он — с тем σ, каким её прочёл он; всё после сбора — `_percept`. Диспаритет наружу — законом пары в тангенсе
+        оси головы, tg tx_L − tg tx_R (= B/Z при любом развороте глаз): из найденного сдвига Δ в углах головы у азимута клетки;
+        пару тоньше полуточки левого глаза от нуля не отличить. σ кольца — средним того, каким прочтены его клетки; кольцо, не
+        видящее кадра, — свой σ сетчатки. → тензоры: строка наружу (перцепт · биение · цвет · диспаритет · слияние · видит ли ·
+        σ колец) и то, что остаётся там, где его читали (перцепт, видит ли, диспаритет — стоячему полю; путь формы)."""
         torch, _dev = _torch()
-        grid = w["grid"]
-        zl, _ml = _read(_pyramid(fr.grey)[0], *w["left"])
-        seen = w["left"][3]
-        take = zw = None
-        ind = grid[4][:, None].expand_as(seen)             # вес независимости — на клетку: у кольца часть спиц читает широкая
-        if "wide" in w:
-            zw, _mw = _read(_pyramid(fr.wide)[0], *w["wide"])
-            take = (~seen) & w["wide"][3]                     # эти клетки видит только широкая камера
-            ind = torch.where(take, w["wgrid"][4][:, None], ind)
-            seen = seen | take
+        grid, geo = w["grid"], self._geom_t()
+        sig = geo.sig
+        zl, seen, sl, ind = _map_read(fr.grey, grid, sig, fr.shape)
         hue = _read_dc(_pyramid(fr.opp)[0], w["hue"][0], w["hue"][1], w["hue"][3]) if "hue" in w else None
-        zr = pair = ri = None
-        if "right" in w:
-            zr, _mr = _read(_pyramid(fr.right)[0], *w["right"])
-            # биение — только где оба глаза видели один источник: периферия одноглаза (широкая камера одна)
-            pair = seen & w["right"][3] if take is None else seen & w["right"][3] & ~take
-            ri = w["rgrid"][4][:, None].expand_as(seen).float()
-        f = focal_px(fr.fov, fr.shape[1])
-        z, beat, disp, fuse = _percept(zl, zw, zr, take, ind.float(), ri, pair, torch.clamp(grid[2], min=_SIGMA_MIN),
-                                       f * torch.tan(inp[2]))
+        zr = pair = ri = take = None
+        if "rgrid" in w:
+            zr, rseen, sr, ri = _map_read(fr.right, w["rgrid"], sig, fr.shape)
+            take = rseen & ~seen                             # край поля, который видит только правый глаз
+            pair = seen & rseen
+            seen = seen | rseen
+            sl = torch.where(take, sr, sl)                   # клетка серпа прочтена правым — и σ у неё правого
+        z, beat, disp, fuse = _percept(zl, zr, take, ind.float(), None if ri is None else ri.float(), pair, sl, inp[2])
         if disp is not None:
-            # ПАРА — В УГЛЕ: наружу диспаритет едет тангенсом угла (пиксели / фокус); тоньше полупикселя источника пара от нуля
-            #   не отличает — такая клетка молчит здесь, у сбора, и дальше порога в пикселях нет
-            disp = torch.where(disp.abs() >= 0.5, disp / f, torch.full_like(disp, float("nan")))
-        row = [z] + [t for t in (beat, hue, disp, fuse) if t is not None] + [seen, grid[2] / f]
+            ax = inp[0] + geo.ecc[:, None] * geo.ca          # азимут клетки в голове (закон `cell_dirs`)
+            disp = torch.where(disp.abs() * grid[5][0] >= 0.5, torch.tan(ax) - torch.tan(ax - disp),
+                               torch.full_like(disp, float("nan")))
+        n = seen.sum(dim=1)
+        sring = torch.tan(torch.where(n > 0, torch.where(seen, sl, torch.zeros_like(sl)).sum(dim=1) / torch.clamp(n, min=1),
+                                      sig[:, 0]))
+        row = [z] + [t for t in (beat, hue, disp, fuse) if t is not None] + [seen, sring]
         out = {"row": torch.cat([(torch.view_as_real(t) if t.is_complex() else t).reshape(-1).to(torch.float64) for t in row]),
                "z": z, "seen": seen, "disp": disp}
         if fine is not None:
@@ -821,19 +891,19 @@ class Eye:
         return out
 
     def _read_form(self, fr, w) -> dict:
-        """Путь ФОРМЫ этого класса по его планам: левый глаз ⊕ широкая камера за острым кадром ⊕ цвет; пары нет — биение читают
+        """Путь ФОРМЫ этого класса по его планам: левый глаз ⊕ правый за краем левого ⊕ цвет левого; пары нет — биение читают
         крупные клетки."""
         torch, _dev = _torch()
         z, lum = _read(_pyramid(fr.grey)[0], *w["left"])
         seen = w["left"][3]
         n = seen.shape[0]
         ind = w["grid"][4][:n, None].expand_as(seen)
-        if "wide" in w:
-            zw, lw = _read(_pyramid(fr.wide)[0], *w["wide"])
-            take = (~seen) & w["wide"][3]
-            z = torch.where(take[..., None], zw, z)
-            lum = torch.where(take, lw, lum)
-            ind = torch.where(take, w["wgrid"][4][:n, None], ind)   # клетка, взятая широкой, — с её весом, а не всё кольцо
+        if "right" in w:
+            zr, lr = _read(_pyramid(fr.right)[0], *w["right"])
+            take = (~seen) & w["right"][3]
+            z = torch.where(take[..., None], zr, z)
+            lum = torch.where(take, lr, lum)
+            ind = torch.where(take, w["rgrid"][4][:n, None], ind)   # клетка, взятая правым, — с его весом, а не всё кольцо
             seen = seen | take
         z = _decorrelate_t(z) * ind.float()[..., None]
         hue = _read_dc(_pyramid(fr.opp)[0], w["hue"][0], w["hue"][1], w["hue"][3]) if "hue" in w else None
@@ -850,7 +920,7 @@ class Eye:
                               inp=torch.zeros(3, dtype=torch.float64, device=dev),
                               # где лежат октавы источников — запись читает эти тензоры по адресу, и держит их сама: из
                               #   общей памяти раскладок (`_META`) они вытесняются
-                              hold=[_octaves_t(o) for o in (fr.grey, fr.wide, fr.opp, fr.right) if o is not None],
+                              hold=[_octaves_t(o) for o in (fr.grey, fr.opp, fr.right) if o is not None],
                               where=None, out=None, graph=None, body=None)
         if still:
             rec.where = self._where(fr, rec.inp, colour, fine, rings)
@@ -868,13 +938,15 @@ class Eye:
         return rec
 
 
-def gaze_frac(rad, shape, fov_deg: float = SHARP_CAM[1]):
-    """Угол (x, y; рад от оси источника) → доля кадра: тот же фокус, каким глаз переводит угол в пиксель (`focal_px`, `x = W/2 +
-    f·tanθ`) — рисовальщику и приборам, что рисуют кадр (взгляду кадр не нужен). Доля может выйти за [0, 1] — направление за
-    краем острого кадра покрывает широкая камера."""
+def gaze_frac(rad, shape, fov_deg: float = CAM[1], yaw: float = 0.0):
+    """Угол головы (x, y; рад) → доля кадра камеры, развёрнутой на `yaw` (рад, вправо — плюс), тем же законом, каким глаз кладёт
+    направление в пиксель (`Eye._grid_t`), — рисовальщику и приборам, что рисуют кадр (взгляду кадр не нужен). Доля может выйти
+    за [0, 1] — направление за краем кадра этого глаза покрывает другой."""
     h, w = int(shape[0]), int(shape[1])
     f = focal_px(float(fov_deg), w)
-    return (0.5 + f * np.tan(float(rad[0])) / w, 0.5 - f * np.tan(float(rad[1])) / h)
+    X, Y = np.tan(float(rad[0])), np.tan(float(rad[1]))
+    z = max(X * np.sin(yaw) + np.cos(yaw), 1e-6)
+    return 0.5 + f * (X * np.cos(yaw) - np.sin(yaw)) / z / w, 0.5 - f * Y / z / h
 
 
 def focal_px(fov_deg: float, width: float) -> float:

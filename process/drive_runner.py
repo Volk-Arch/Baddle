@@ -7,7 +7,7 @@ ReplayRun — a record as the source. StereoCamRun — the physical pair.
 """
 from __future__ import annotations
 
-from adapters.eye import SHARP_CAM, WIDE_CAM
+from adapters.eye import CAM
 from process.drive_host import PLANES
 import numpy as np
 import threading
@@ -132,10 +132,7 @@ class FreeRun(_RunBase):
 
     def __init__(self, rt, duration_s: "float | None" = None,
                  world_kw: "dict | None" = None, fps: float = 20.0,
-                 w: int = SHARP_CAM[0], h: int = SHARP_CAM[0] * _FRAME_ASPECT[1] // _FRAME_ASPECT[0],
-                 # периферия — широкая камера тела (`WIDE_CAM`): ширина, тот же 16:9, свой угол
-                 ww: int = WIDE_CAM[0], wh: int = WIDE_CAM[0] * _FRAME_ASPECT[1] // _FRAME_ASPECT[0],
-                 wfov: float = WIDE_CAM[1]):
+                 w: int = CAM[0], h: int = CAM[0] * _FRAME_ASPECT[1] // _FRAME_ASPECT[0]):
         self._init_readout(rt)
         self.duration_s = float(duration_s) if duration_s else None
         self._parvo_thread: "threading.Thread | None" = None
@@ -150,14 +147,13 @@ class FreeRun(_RunBase):
         from multiprocessing import shared_memory
         from pathlib import Path
         from process.drive_host import DriveRing
-        layout = DriveRing(None, w=w, h=h, ww=ww, wh=wh)
+        layout = DriveRing(None, w=w, h=h)
         name = f"baddle_drive_{secrets.token_hex(4)}"
         self.shm = shared_memory.SharedMemory(name=name, create=True, size=layout.total_bytes)
-        self.ring = DriveRing(self.shm, w=w, h=h, ww=ww, wh=wh)
-        # кадр живого мира — камера тела: `SHARP_CAM` (2048 при 90°) в кадре 16:9; на малом кадре фовея
-        #   занимает считанные пиксели, пара теряет дальность, а тонкая фиксация — личность вещи; периферия — `WIDE_CAM`
-        #   (512 при 150°)
-        cfg = {"w": w, "h": h, "ww": ww, "wh": wh, "wfov": float(wfov), "fps": float(fps), "waits": self.waits}
+        self.ring = DriveRing(self.shm, w=w, h=h)
+        # кадр живого мира — глаз тела `CAM` (3584 при 120°) в кадре 16:9, пара развёрнута наружу (`carla_host.CARLA_TOE_DEG`);
+        #   на малом кадре фовея занимает считанные пиксели, пара теряет дальность, а тонкая фиксация — личность вещи
+        cfg = {"w": w, "h": h, "fps": float(fps), "waits": self.waits}
         for k in ("spawn", "carla_port"):
             if world_kw and world_kw.get(k) is not None:
                 cfg[k] = world_kw[k]
@@ -289,16 +285,16 @@ class FreeRun(_RunBase):
                 slot, sim_t, dt = fresh
                 prev_sim = sim_t; prev_seq = slot["seq"]
                 frame = slot["retina"]
-                frame_right = frame_wide = None
+                frame_right = None
                 law = self.ring.depth_law(slot["meta"])       # тело и поза глаза — из меты кадра
-                pair = self.ring.latest_right()   # a self-consistent stereo pair ⊕ periphery (same pose)
+                pair = self.ring.latest_right()   # a self-consistent stereo pair (same pose)
                 # в мире судьи пара — этого тика: хост пишет её сразу за кадром, и глаз её дожидается
                 while (self.waits and not self.stop_event.is_set()
                        and (pair is None or pair["seq"] < slot["seq"])):
                     time.sleep(0.001)
                     pair = self.ring.latest_right()
                 if pair is not None:
-                    frame, frame_right, frame_wide = pair["left"], pair["right"], pair["wide"]
+                    frame, frame_right = pair["left"], pair["right"]
                     law["t"] = float(pair["sim_time"])   # время мира — у пары, которую сравнит глаз
                 if self.waits:
                     # мир судьи ждёт: глаз берёт кадр, когда тело его прочувствовало (ни один не пропущен); мир рендерит
@@ -307,7 +303,7 @@ class FreeRun(_RunBase):
                         time.sleep(0.001)
                     self.ring.mark_taken(slot["seq"])
                 _ptr = self.rt.feed_video_frame(
-                    frame, frame_right=frame_right, frame_wide=frame_wide,
+                    frame, frame_right=frame_right,
                     depth_law=law,
                     dt=dt, parvo=True)
                 if isinstance(_ptr, dict) and _ptr.get("paired") is not None:
@@ -354,7 +350,7 @@ class FreeRun(_RunBase):
 class ReplayRun(_RunBase):
     """Запись как источник — та же пара, что у симулятора, снятая заранее.
 
-    Чем кормить глаз, решает запись (`Recording.feed_kwargs`: пара, широкий кадр, закон источника). Запись без
+    Чем кормить глаз, решает запись (`Recording.feed_kwargs`: пара, закон источника). Запись без
     правого кадра отказывается громко при старте: без пары умирают только дальность и сведение, и моно не
     выглядит сломанным. Кадр идёт так же, как у судьи записи (`scripts/lived_record_probe`): каналы записи — в
     тело (`Recording.drive`), кадр — шагом мира парво (`parvo=True`), шаг — `Recording.dt`. Руля у записи нет:
@@ -393,7 +389,7 @@ class ReplayRun(_RunBase):
                     rec.drive(vs.body, i)
                 frame = rec.frame(i)
                 tr = self.rt.feed_video_frame(frame, frame_right=fk["frame_right"], depth_law=fk["law"],
-                                              frame_wide=fk["frame_wide"], dt=rec.dt, parvo=True)
+                                              dt=rec.dt, parvo=True)
                 self.rt.live(rec.dt)                  # часы — время записи
                 self.paired = bool(tr["paired"])
                 self.i += 1

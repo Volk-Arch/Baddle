@@ -316,8 +316,8 @@ def report_places(diag: list) -> dict:
 class _Dump:
     """ЧТО ПАРВО ВЗЯЛ ЖИВЬЁМ — записью того же вида, что захват (`carla_live_capture`): frames · frames_right · poses
     (`POSE_COLS`; истина x·y·yaw — из лога позы хоста по времени мира кадра, круг — тем же правилом возврата к старту,
-    скорость — темп мира из меты, тело — из закона кадра) · times. Пишется в память диска сразу (memmap), режется по
-    числу взятых кадров в конце."""
+    скорость — темп мира из меты, тело — из закона кадра) · times · optics (поле глаза · разворот глаз наружу — закон кадра).
+    Пишется в память диска сразу (memmap), режется по числу взятых кадров в конце."""
 
     def __init__(self, name: str, seconds: float):
         import numpy as _np
@@ -325,11 +325,11 @@ class _Dump:
         self.dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "media", self.name)
         self.tmp = os.path.join(self.dir, ".tmp")
         os.makedirs(self.tmp, exist_ok=True)
-        self.frames = self.rights = self.wides = None
-        self.wide_law = None                                         # периферия: угол · ширина · высота (`wide.npy`)
+        self.frames = self.rights = None
+        self.optics = None                                           # оптика пары (`optics.npy`)
         self.law = _np.zeros((self.cap, 10))         # t · g_lat · g_lon · yaw_rate · тангаж · крен позы (град.) · eye_h · steer · throttle · neck
 
-    def take(self, frame, right, law: dict, pose, wide=None) -> None:
+    def take(self, frame, right, law: dict, pose) -> None:
         """`pose` — поза кузова этого кадра (тангаж, крен, град.) из мета кольца: истина мира судье, в законе органа её нет."""
         import numpy as _np
         if self.k >= self.cap:
@@ -337,18 +337,11 @@ class _Dump:
         # запись — светом дома (RGB), как у захвата: кольцо везёт кадр движка как есть (`law["planes"]`)
         rgb = [law["planes"].index(c) for c in "RGB"]
         f, right = _np.asarray(frame)[..., rgb], _np.asarray(right)[..., rgb]
-        wide = None if wide is None else _np.asarray(wide)[..., rgb]
         if self.frames is None:
             shape = (self.cap,) + tuple(f.shape)
             self.frames = _np.lib.format.open_memmap(os.path.join(self.tmp, "frames.npy"), mode="w+", dtype=_np.uint8, shape=shape)
             self.rights = _np.lib.format.open_memmap(os.path.join(self.tmp, "frames_right.npy"), mode="w+", dtype=_np.uint8, shape=shape)
-        if wide is not None:                                         # периферия живого мира — той же записью, что у захвата
-            wd = _np.asarray(wide)
-            if self.wides is None:
-                self.wides = _np.lib.format.open_memmap(os.path.join(self.tmp, "frames_wide.npy"), mode="w+", dtype=_np.uint8,
-                                                        shape=(self.cap,) + tuple(wd.shape))
-                self.wide_law = (float(law["wide_fov"]), float(wd.shape[1]), float(wd.shape[0]))
-            self.wides[self.k] = wd.astype(_np.uint8)
+            self.optics = (float(law["fov_deg"]), float(law["toe"]))   # оптика пары — закон записи, как у захвата
         self.frames[self.k] = f.astype(_np.uint8)
         self.rights[self.k] = _np.asarray(right).astype(_np.uint8)
         self.law[self.k] = (float(law["t"]), float(law["g_lat"]), float(law["g_lon"]), float(law["yaw_rate"]),
@@ -395,25 +388,22 @@ class _Dump:
             poses[i] = (x, y, yaw, lap, speed, law[i, 4], law[i, 5], law[i, 6],
                         law[i, 7], law[i, 8], law[i, 1], law[i, 2], law[i, 3], law[i, 9])   # ⊕ шея — столбец за раскладкой
         assert tuple(POSE_COLS[-3:]) == ("g_lat", "g_lon", "yaw_rate"), POSE_COLS
-        for name, arr in (("frames", self.frames), ("frames_right", self.rights), ("frames_wide", self.wides)):
-            if arr is None:
-                continue                                             # у мира без периферии записи периферии нет
+        for name, arr in (("frames", self.frames), ("frames_right", self.rights)):
             dst = _np.lib.format.open_memmap(os.path.join(self.dir, name + ".npy"), mode="w+", dtype=arr.dtype,
                                              shape=(k,) + arr.shape[1:])
             for s in range(0, k, 64):
                 dst[s:s + 64] = arr[s:min(s + 64, k)]
             dst.flush()
             del dst
-        if self.wide_law is not None:
-            _np.save(os.path.join(self.dir, "wide.npy"), _np.asarray(self.wide_law, dtype=float))
+        _np.save(os.path.join(self.dir, "optics.npy"), _np.asarray(self.optics, dtype=float))
         _np.save(os.path.join(self.dir, "poses.npy"), poses)
         _np.save(os.path.join(self.dir, "times.npy"), law[:, 0].copy())
         # черновые memmap держат файлы открытыми, пока жив хоть один их массив (на Windows `rmtree` молча оставлял
         #   25 ГБ черновика на прогон — 09-17): закрыть отображения явно, потом сносить папку
         import gc
-        mms = [a._mmap for a in (self.frames, self.rights, self.wides) if a is not None]
-        del arr, self.frames, self.rights, self.wides
-        self.frames = self.rights = self.wides = None
+        mms = [a._mmap for a in (self.frames, self.rights)]
+        del arr, self.frames, self.rights
+        self.frames = self.rights = None
         gc.collect()
         for mm in mms:
             try:
@@ -548,8 +538,7 @@ def live(condition: str, rt=None) -> dict:
 
     def feed_video_frame(*a, **kw):
         if dump is not None and kw.get("parvo") and kw.get("frame_right") is not None:
-            dump.take(a[0], kw["frame_right"], kw["depth_law"], (float(tl.meta[S_POSE_PITCH]), float(tl.meta[S_POSE_ROLL])),
-                      kw.get("frame_wide"))
+            dump.take(a[0], kw["frame_right"], kw["depth_law"], (float(tl.meta[S_POSE_PITCH]), float(tl.meta[S_POSE_ROLL])))
         tr = _fvfr(*a, **kw)
         if rec["t0"] is None:
             rec["t0"] = time.time()

@@ -383,24 +383,22 @@ class Vision:
         self._charge_hist = None         # прожитый заряд момента (`Lived`)
 
     # ── кадр ─────────────────────────────────────────────────────────────────────────────────────
-    def eye_frame(self, image, right=None, wide=None, fov_deg=None, wide_fov=None, planes=None):
-        """Кадр раскладывается один раз на кадр → (arr, frames); память — по тождеству кадров. `fov_deg` · `wide_fov` · `planes`
-        — оптика источника и порядок плоскостей его кадра из его закона; без закона кадр читается камерами самого тела
-        (`SHARP_CAM` · `WIDE_CAM`), плоскостями дома (RGB)."""
-        from adapters.eye import SHARP_CAM, WIDE_CAM, default_eye
+    def eye_frame(self, image, right=None, fov_deg=None, toe_deg=None, planes=None):
+        """Кадр раскладывается один раз на кадр → (arr, frames); память — по тождеству кадров. `fov_deg` · `toe_deg` · `planes`
+        — оптика источника (поле глаза, разворот глаз наружу) и порядок плоскостей его кадра из его закона; без закона — глаз
+        тела `CAM`, глаза параллельны, плоскости дома (RGB)."""
+        from adapters.eye import CAM, default_eye
         # спрошенный без пары берёт снятый с парой: моды левого глаза от пары не зависят, только биение
         memo = self._memo
-        if (memo is not None and memo[0] is image and (right is None or memo[3] is right)
-                and (wide is None or memo[4] is wide)):
+        if memo is not None and memo[0] is image and (right is None or memo[3] is right):
             return memo[1], memo[2]
-        # глаз читает источник как есть: сетка размечена в углах (`docs/eye.md` §4), широкий кадр — та же сетка
+        # глаз читает источник как есть: сетка размечена в углах (`docs/eye.md` §4)
         arr = np.asarray(image)
         fr = default_eye().frames(arr, None if right is None else np.asarray(right),
-                                  fov_deg=SHARP_CAM[1] if fov_deg is None else float(fov_deg),
-                                  wide=None if wide is None else np.asarray(wide),
-                                  wide_fov=WIDE_CAM[1] if wide_fov is None else float(wide_fov),
+                                  fov_deg=CAM[1] if fov_deg is None else float(fov_deg),
+                                  toe_deg=0.0 if toe_deg is None else float(toe_deg),
                                   planes="RGB" if planes is None else str(planes))
-        self._memo = (image, arr, fr, right, wide)
+        self._memo = (image, arr, fr, right)
         return arr, fr
 
     def look(self, fr, gaze):
@@ -456,17 +454,20 @@ class Vision:
         return {"step_s": step_s, "took": took, "turn": turn, "at": at, "back": back, "flip": flip}
 
     def witness_to_dict(self) -> "dict | None":
-        """Свидетели пути — прожитая анатомия глаз тела (точность хода и глаз по кольцам ⊕ узор земли пары) и камера, на
-        которой они прожиты; переживают сон, как нормы мозжечка."""
+        """Свидетели пути — прожитая анатомия глаз тела (точность хода и глаз по кольцам ⊕ узор земли пары) и геометрия
+        источника, на которой они прожиты (`Sight.source`); переживают сон, как нормы мозжечка."""
         w = self._witness
         if w is None:
             return None
-        return {"acuity": float(w["acuity"]), "flow": w["flow"].to_list(), "eyes": w["eyes"].to_list(), "D": w["D"].to_list()}
+        return {"source": list(w["source"]), "flow": w["flow"].to_list(), "eyes": w["eyes"].to_list(), "D": w["D"].to_list()}
 
     def witness_from_dict(self, d: dict) -> None:
         from core.primitives import BODY_WINDOW_S, Lived
         n = len(d["flow"])
-        w = {"acuity": float(d["acuity"]), "flow": Precision(n), "eyes": Precision(n), "D": Lived(BODY_WINDOW_S)}
+        # связка прежнего ключа (одна острота, до 10-01): ключ без геометрии не совпадёт ни с одним источником — свидетели
+        #   проживутся заново (внешние кольца прожиты широкой камерой, а её нет)
+        key = tuple(d["source"]) if "source" in d else (float(d["acuity"]),)
+        w = {"source": key, "flow": Precision(n), "eyes": Precision(n), "D": Lived(BODY_WINDOW_S)}
         w["flow"].restore(d["flow"])
         w["eyes"].restore(d["eyes"])
         w["D"].restore(d["D"])
@@ -571,11 +572,11 @@ class Vision:
             body.see(gear * seen_g / step_s, step_s)
         G = gear * float(body.flow) * step_s if body is not None else (float("nan") if seen_g is None else seen_g)
         flows = G > 0.0
-        # свидетели прожиты на СВОЕЙ камере: острота источника — их ключ (глаз сменил камеру — точность и узор пары заново)
+        # свидетели прожиты на СВОЕЙ камере: геометрия источника — их ключ (`Sight.source`: острота ⊕ полукадр ⊕ разворот глаз;
+        #   глаз сменил камеру — точность и узор пары заново)
         wit = self._witness
-        acuity = round(float(sight.acuity), 6)
-        if wit is None or abs(float(wit["acuity"]) - acuity) > 1e-6:
-            wit = self._witness = {"acuity": acuity, "flow": Precision(gam.shape[0]), "eyes": Precision(gam.shape[0]),
+        if wit is None or wit["source"] != sight.source:
+            wit = self._witness = {"source": sight.source, "flow": Precision(gam.shape[0]), "eyes": Precision(gam.shape[0]),
                                    "D": Lived(BODY_WINDOW_S)}
         eq = sq = ed = sd = None
         if flows:
@@ -793,9 +794,9 @@ class Vision:
         c_hist.add(val, self.when)
 
     # ── два пути мига ────────────────────────────────────────────────────────────────────────────
-    def look_moment(self, frame, label=None, frame_right=None, frame_wide=None, gaze=(0.0, 0.0), body=None,
+    def look_moment(self, frame, label=None, frame_right=None, gaze=(0.0, 0.0), body=None,
                     extent: float = 0.0, at=None, own=None, eye=(0.0, 0.0), saccade: bool = False,
-                    neck=None, fov_deg=None, wide_fov=None, planes=None) -> dict:
+                    neck=None, fov_deg=None, toe_deg=None, planes=None) -> dict:
         """Миг мира — ОДИН ВЗГЛЯД: кадр раскладывается, глаз читает его там, куда смотрит (`gaze`, рад в системе головы; куда
         смотреть, решил зовущий — `Stream`), поле шагает этим взглядом, вид мига идёт в яму вещи по непрерывности, раскладка
         места — картой головы. Наружу — снимок мига: всё, что нужно узнаванию (`recognise_moment`), не заглядывая в живые органы.
@@ -803,9 +804,9 @@ class Vision:
         `own` — своё движение за шаг (`feel`; не дано — чувствуется здесь); `eye` — поворот глаза в голове за шаг; `saccade` —
         глаз прыгнул. `extent` — протяжённость того, на что взгляд сел (рад); `body` — тело с одометрией (его каналы — поворот
         головы, шаг мира читает его ход и двигает его, его положение — файл места); `label` — слово учителя об этом миге (оно
-        цепляется к тому, что осело, `_dig_thing`); `at` — время мира кадра. `fov_deg` · `wide_fov` · `planes` — закон
+        цепляется к тому, что осело, `_dig_thing`); `at` — время мира кадра. `fov_deg` · `toe_deg` · `planes` — закон
         источника."""
-        arr, fr = self.eye_frame(frame, frame_right, frame_wide, fov_deg, wide_fov, planes)
+        arr, fr = self.eye_frame(frame, frame_right, fov_deg, toe_deg, planes)
         own = own if own is not None else self.feel(body, at, neck)
         sight = self.look(fr, gaze)
         world = self.world_step(fr, sight, own, body, eye, saccade, neck)
