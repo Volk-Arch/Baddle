@@ -119,7 +119,19 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
             try:
                 self._load_from_file(self.data_path)
             except Exception as e:
-                self._last_save_error = f"auto-load failed: {e}"
+                # отказ слышен и не теряет прожитого: отказанная связка уходит в сторону под своей версией, прежде чем
+                #   автосейв запишет холодную на её место
+                import json as _json
+                import sys as _sys
+                try:
+                    with self.data_path.open("r", encoding="utf-8") as f:
+                        ver = str(_json.load(f)["version"])
+                except Exception:
+                    ver = "unreadable"
+                aside = self.data_path.with_name(f"{self.data_path.stem}.{ver}.json")
+                os.replace(self.data_path, aside)
+                self._last_save_error = f"auto-load failed: {e}; the bundle is kept as {aside}"
+                print(f"[baddle] auto-load refused {self.data_path}: {e} — kept as {aside}", file=_sys.stderr)
 
     # ── время ─────────────────────────────────────────────────────────────────────────
 

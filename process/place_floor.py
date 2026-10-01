@@ -60,6 +60,7 @@ class PlaceFloor:
             self._place_known = False          # на последнем событии узнана известная яма
             self._place_pos = None             # положение тела на прошлом кадре
             self._place_lost = True            # тело не знает, где оно (рождение · разрыв мира · пробуждение): читать сперва план
+            self._frame_foreign = False        # позы мест — в одометрии прошлой жизни (проснулось): куда место, тело не знает
             self._place_tent = None            # яма, рождённая новой на этом входе: пока место длится, она спрашивает знакомых
             self._place_n0 = 0                 # сколько видов было во вместилище, когда тело вошло в нынешнее место
             self._place_from = None            # место, из которого тело вошло в нынешнее, — начало ребра при слиянии
@@ -200,6 +201,7 @@ class PlaceFloor:
                     body.x, body.y, body.heading = float(q[0]), float(q[1]), float(q[2]) % (2 * _np.pi)
                     p = q[:2].copy()
                     self._place_pos = p
+                    self._frame_foreign = False      # узнанное место поставило тело в позу карты
                 self._place_lost = False
                 self._place_at, self._at_path = int(hit), 0.0            # «я на этом прежнем виде»
                 self._at_head = None if body is None else float(body.heading)
@@ -237,6 +239,7 @@ class PlaceFloor:
                     body.x, body.y, body.heading = float(q[0]), float(q[1]), float(q[2]) % (2 * _np.pi)
                     p = q[:2].copy()
                     self._place_pos = p
+                    self._frame_foreign = False
                 self._place_publish(int(k), prev=origin, dug=True)
                 self._place_cur = cur = same = int(k)
                 self._place_from, self._place_n0 = origin, int(pf.n)
@@ -297,10 +300,12 @@ class PlaceFloor:
     def toward(self, w: int) -> "float | None":
         """ГДЕ МЕСТО ОТ МЕНЯ — перевод «от мира к себе» (ретроспленальная кора: Vann, Aggleton & Maguire 2009; гонщик смотрит в
         поворот раньше, чем тот виден): направление на вход в место `w` — первый вид ямы в файле, поза в одометрии тела, — от
-        оси тела, рад (вправо — плюс). None — ямы нет, вид без позы, тело в этом месте или оно позади (туда глаз не посмотрит)."""
+        оси тела, рад (вправо — плюс). None — ямы нет, вид без позы, тело в этом месте или оно позади (туда глаз не посмотрит),
+        или тело проснулось и ещё не узнало ни одного места: позы карты — в одометрии прошлой жизни, а одометрия нынешней
+        начата с нуля (путь сводит с картой только узнанный ориентир — Etienne & Jeffery 2004)."""
         import numpy as _np
         pf, vs = self._places, self.rt._video_stream
-        if pf is None or vs is None or w == self._place_cur:
+        if pf is None or vs is None or w == self._place_cur or self._frame_foreign:
             return None
         views = _np.flatnonzero(_np.asarray(pf.well[:pf.n]) == int(w))
         if not views.size:
@@ -363,6 +368,7 @@ class PlaceFloor:
         # приором рыло бы в себя виды новой одометрии)
         self._place_cur, self._place_known, self._place_pos, self._place_prev = None, False, None, None
         self._place_lost, self._place_tent, self._place_from = True, None, None
+        self._frame_foreign = True
         self._place_n0, self._place_at, self._at_path, self._at_head = 0, None, 0.0, None
         self._felt_head, self._felt_path = None, 0.0
         es = d.get("episode_shape")
