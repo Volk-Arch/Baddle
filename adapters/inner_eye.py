@@ -46,7 +46,7 @@ class InnerEye:
 
     __slots__ = ("eye", "V", "n", "_ecc", "_alpha", "_width", "_theta", "_sig", "_c", "_rec",
                  "_mu0", "_e0", "_g0", "_rot", "_roll", "_d0", "_q0", "_foe", "_u", "_area", "_P0", "loom", "tex", "hue",
-                 "lum", "col")
+                 "lum", "col", "slip")
 
     def __init__(self):
         self.eye = default_eye()
@@ -77,6 +77,7 @@ class InnerEye:
         self._foe = (0.0, 0.0)                                    # фокус расширения этого шага в системе взгляда, рад
         self._u = None                                            # направление хода от фокуса у клеток этого взгляда (x, y)
         self._P0 = None                                           # что поле ждало на этом шаге (перенос прошлого) — на устройстве
+        self.slip = np.zeros(2)                                   # куда за шаг сдвинулся кусок, на котором стоит фовея, рад; 0 — шаг не судил
 
     # ── несущая клетки — у глаза, а не из ширины кольца ───────────
     def _take_sig(self, sight) -> None:
@@ -116,6 +117,14 @@ class InnerEye:
         fe = np.asarray(parvo_eye().ecc_of(), dtype=float)
         fa = np.asarray(parvo_eye()._alpha, dtype=float)
         fw = np.diff(np.asarray(parvo_eye()._ang[1], dtype=float))
+        # ФОВЕЯ СТАБИЛИЗАТОРА — мелкие клетки внутри фовеи, взятые изотропно: на кольце спицы шагом его же ширины (клетка так же
+        #   широка по кругу, как по радиусу — увеличение коры); иначе центр фовеи считался бы сотнями копий одной точки
+        hr, hs = [], []
+        for r in np.flatnonzero(fe <= float(self.eye.thf)):
+            spk = np.arange(0, fa.size, max(1, int(np.floor(fw[r] / (fe[r] * TWO_PI / fa.size)))))
+            hr.append(np.full(spk.size, r))
+            hs.append(spk)
+        hr, hs = np.concatenate(hr), np.concatenate(hs)
         edge = np.asarray(self.eye._ang[1], dtype=float)
         sp = self._alpha.size
         step = TWO_PI / float(sp)
@@ -129,6 +138,9 @@ class InnerEye:
                                # ЧИСТОТА ЦВЕТА — закон остроты самого глаза: колбочек в центре клетки ∝ (1 + e/E₂)², сигнал
                                #   оппонентности падает как 1/√n = E₂/(E₂ + e) (Lennie, Haake & Williams 1991)
                                purity32=t(self.eye.thf / (self.eye.thf + fe), f32),
+                               hold_r=t(hr, torch.long), hold_s=t(hs, torch.long), hold_w64=t(fw[hr], f64),
+                               hold=SimpleNamespace(px64=t(fe[hr] * np.cos(fa[hs]), f64), py64=t(fe[hr] * np.sin(fa[hs]), f64),
+                                                    cos_al64=t(np.cos(fa[hs]), f64), sin_al64=t(np.sin(fa[hs]), f64)),
                                shape=(fe.size, fa.size))
         q = np.linspace(0.0, 1.0, _LAND_N + 1) ** 2               # популяция ходов на охват: густо у нуля, реже к охвату
         self._c = SimpleNamespace(
@@ -240,6 +252,31 @@ class InnerEye:
         self.lum.copy_(torch.where(fseen, flum, pl))
         cs = seen * self._dev().fine.purity32[:, None] * (fcol.abs() > 0.0).to(torch.float32)
         self.col.copy_(pc + cs * (fcol - pc))
+
+    def _slip_t(self, flum, fseen, d, args):
+        """СТАБИЛИЗАТОР — куда за шаг сдвинулся кусок мира, на котором стоит фовея (Игорь 10-01: «взяв в прицел взгляд, я могу
+        перемещаться сколько угодно — взгляд чётко стоит на предмете… глазница как стаб в сочетании с мышцами»): светлота мелких
+        клеток фовеи этого взгляда против прежней светлоты поля, перенесённой поворотом мира `d` ⊕ креном (`args` шага) — без
+        набегания клетки: ход держимой вещи и её ход вперёд под взглядом читаются, а не предполагаются, — при каждом
+        сдвиге-кандидате: центрах тех же клеток фовеи (густо у нуля, как острота; окно — сама фовея, дальше — догоняющая
+        саккада). Ландшафт — средняя невязка светлоты видящих клеток; чтение — его вершина (ноль — первый кандидат: ровный
+        ландшафт сдвига не даёт). Положение, не фаза: перескок фазы у фовеи (шаг вещи больше σ её клетки) его не касается —
+        слежение (MT/MST: Rashbass 1961; Lisberger 2010). Мерено 10-01 на столе с точкой: шаг жетона читается наклоном 0.89 ·
+        0.96, r 0.98 · 0.96, ошибка p50 0.11° при шаге 0.55°. Индекс вершины — тензором из одного числа (скалярный рвёт запись
+        устройства). → (2,) рад, плоскость взгляда."""
+        torch, _dev = _torch()
+        c = self._dev().fine
+        geo = self._geo_cells(c.hold, args[3:5], args[5:7], args[2])
+        cx = torch.cat((geo.px.new_zeros(1), c.hold.px64))
+        cy = torch.cat((geo.py.new_zeros(1), c.hold.py64))
+        rings, spokes, w, _dx, _dy = self._nb(geo.px[None, :] - d[0] - cx[:, None], geo.py[None, :] - d[1] - cy[:, None],
+                                              c.hold_w64[None, :].expand(cx.numel(), -1), c)
+        was = self._plain(self.lum, rings, spokes, w)
+        ok = (w.sum(dim=2) > 0.0) & fseen[c.hold_r, c.hold_s][None, :]
+        mis = (torch.where(ok, (flum[c.hold_r, c.hold_s][None, :] - was) ** 2, torch.zeros_like(was)).sum(dim=1)
+               / torch.clamp(ok.sum(dim=1), min=1))
+        b = torch.argmin(mis).reshape(1)
+        return torch.cat((cx[b], cy[b]))
 
     def view(self):
         """ВИД ВЕЩИ ДЛЯ УЗНАВАНИЯ — с поля, не с мига: плотный слой у взгляда (сетка мелких клеток стоит там, куда смотрит глаз,
@@ -506,12 +543,12 @@ class InnerEye:
         return mu, ee, A, explained, surprise
 
     @staticmethod
-    def _readings(rot, explained, surprise, delta, q, mu, ee):
+    def _readings(rot, explained, surprise, delta, q, mu, ee, slip):
         """Чтения шага одной строкой — то, что едет наружу: поворот · объяснённое · неожиданность · радиальный ход · набегание ·
-        необъяснённое · остаток клеток."""
+        необъяснённое · остаток клеток · сдвиг куска под фовеей."""
         torch, _dev = _torch()
         return torch.cat((rot, torch.stack((explained, surprise)), delta.reshape(-1), q.reshape(-1),
-                          mu.double().reshape(-1), ee.double().reshape(-1)))
+                          mu.double().reshape(-1), ee.double().reshape(-1), slip.double().reshape(-1)))
 
     def _step_t(self, io) -> tuple:
         """Шаг поля на устройстве — одна запись на кадр (`_recorded`): геометрия шага (фокус расширения, ось головы, крен),
@@ -530,8 +567,9 @@ class InnerEye:
         mu, ee, A, explained, surprise = self._residual(io.z, io.seen, P)
         self.V.copy_(A)
         self.loom.copy_(q)
+        slip = self._slip_t(io.flum, io.fseen, rot, io.args)          # до впитывания: прежняя светлота поля ещё та, что держали
         self._surface((io.fz, io.fhue, io.fseen, io.flum, io.fcol), rot, io.args, q)
-        return P, self._readings(rot, explained, surprise, delta, q, mu, ee)
+        return P, self._readings(rot, explained, surprise, delta, q, mu, ee, slip)
 
     def _recorded(self, sight, z, seen, fine) -> SimpleNamespace:
         """Шаг поля записан (граф устройства, `adapters.device`) — на σ источника, живость окна и фокус: входы кадра кладутся в
@@ -635,6 +673,7 @@ class InnerEye:
             self._d0, mu = own_t.cpu().numpy(), np.zeros(shape)    # ничего не судилось: метки и файлы не тают остатком,
             self._e0 = mu                                          #   и продолжение нигде не порвалось
             self._mu0 = mu
+            self.slip = np.zeros(2)                                # шаг саккады не судил: держимое не сдвигалось
             return {"shift": self._rot, "explained": float("nan"), "surprise": 0.0,
                     "suppressed": True}
         io = self._recorded(sight, z, seen, fine)
@@ -657,7 +696,8 @@ class InnerEye:
         self._q0 = got[4 + cells:4 + 2 * cells].reshape(shape)
         mu = got[4 + 2 * cells:4 + 3 * cells].reshape(shape)
         self._mu0 = mu
-        self._e0 = got[4 + 3 * cells:].reshape(shape)
+        self._e0 = got[4 + 3 * cells:4 + 4 * cells].reshape(shape)
+        self.slip = got[4 + 4 * cells:]
         return {"shift": rot, "explained": float(got[2]), "surprise": float(got[3]),
                 "suppressed": False}
 
@@ -676,11 +716,9 @@ class InnerEye:
                        - np.pi).argmin(axis=1)
         return ring, spoke
 
-    def shift_at(self, dirs) -> np.ndarray:
-        """Ход мира последнего шага в направлениях `dirs` (k × 2, рад, система головы) → (k × 2): поворот мира в системе головы
-        ⊕ крен ⊕ ход вперёд клетки взгляда, что держит направление. Им едут метки осмотра, файлы вещей (`adapters/thing_field`)
-        и точка, за которой следит взгляд."""
-        a = np.asarray(dirs, dtype=float).reshape(-1, 2)
+    def _turned(self, a) -> np.ndarray:
+        """Поворот мира последнего шага в системе головы ⊕ крен головы в направлениях `a` (k × 2, рад) — ход точки мира без её
+        хода вперёд."""
         out = np.zeros_like(a)
         out[:, 0] += self._rot[0]
         out[:, 1] += self._rot[1]
@@ -688,6 +726,20 @@ class InnerEye:
             cr, sr = np.cos(self._roll), np.sin(self._roll)
             out[:, 0] += a[:, 0] * (cr - 1.0) - a[:, 1] * sr
             out[:, 1] += a[:, 0] * sr + a[:, 1] * (cr - 1.0)
+        return out
+
+    def held_shift(self, d0) -> np.ndarray:
+        """Ход держимой точки за шаг (система головы, рад): поворот мира ⊕ крен в её направлении, как у всякой точки мира, ⊕ куда
+        сдвинулся кусок, на котором стоит фовея (`slip`, стабилизатор) — свой ход вещи и её набегание под взглядом прочитаны, а
+        не предположены набеганием клетки (мерено 10-01: набегание клетки у фовеи, q до −0.93, уносило держимую точку дальше 5° в
+        59 из 407 держимых кадров detour0929_own и в 155 из 657 tjunc0929_own; со стабилизатором — ни разу)."""
+        return self._turned(np.asarray(d0, dtype=float).reshape(1, 2))[0] + self.slip
+
+    def shift_at(self, dirs) -> np.ndarray:
+        """Ход мира последнего шага в направлениях `dirs` (k × 2, рад, система головы) → (k × 2): поворот мира в системе головы
+        ⊕ крен ⊕ ход вперёд клетки взгляда, что держит направление. Им едут метки осмотра и файлы вещей (`adapters/thing_field`)."""
+        a = np.asarray(dirs, dtype=float).reshape(-1, 2)
+        out = self._turned(a)
         if self._d0 is not None and a.shape[0]:
             ring, spoke = self._cells(a)
             d = self._d0[ring, spoke]
