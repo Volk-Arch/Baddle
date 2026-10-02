@@ -76,6 +76,22 @@ class Head:
 
 
 # Величины, зависящие от высоты глаза, — функции высоты: каждый мир подставляет свою.
+def _rot_m(pitch: float, yaw: float, roll: float) -> np.ndarray:
+    """Поворот UE (град) → матрица 3×3 тем же законом, что `carla.Transform.get_matrix` (столбцы — вперёд, вправо, вверх)."""
+    cp, sp = math.cos(math.radians(pitch)), math.sin(math.radians(pitch))
+    cy, sy = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+    cr, sr = math.cos(math.radians(roll)), math.sin(math.radians(roll))
+    return np.array([[cp * cy, cy * sp * sr - sy * cr, -cy * sp * cr - sy * sr],
+                     [cp * sy, sy * sp * sr + cy * cr, -sy * sp * cr + cy * sr],
+                     [sp, -cp * sr, cp * cr]])
+
+
+def _rot_euler(m: np.ndarray) -> tuple:
+    """Матрица 3×3 (`_rot_m`) → (pitch, yaw, roll), град."""
+    return (math.degrees(math.asin(max(-1.0, min(1.0, float(m[2, 0]))))), math.degrees(math.atan2(float(m[1, 0]), float(m[0, 0]))),
+            math.degrees(math.atan2(-float(m[2, 1]), float(m[2, 2]))))
+
+
 def v_design_h(eye_h: float = EYE_H_M) -> float:
     """Проектный темп в высотах глаза в секунду (`V_DESIGN_MS` своим глазом). Форма `× (1/h)`, а не `/ h`, нарочно:
     `8.3/1.5` и `8.3·(1/1.5)` расходятся в последнем бите, а заезд к нему чувствителен."""
@@ -274,6 +290,9 @@ def host_main(shm_name: str, cfg: dict) -> None:
             cb.set_attribute("image_size_x", str(w))
             cb.set_attribute("image_size_y", str(h))
             cb.set_attribute("fov", str(fov))
+            # без размытия движения: умолчание движка (0.45) смазывало кадр на всяком повороте шеи — горизонтальная деталь
+            #   441 → 73 при 1–2° за тик (мерено 10-02 на carla_pair120_1001); глаз сам знает, что на скачке магно молчит
+            cb.set_attribute("motion_blur_intensity", "0.0")
             # rigid: a springy mount lets the camera nod against the body on every manoeuvre — the own hood then
             # wanders across the frame
             a = world.spawn_actor(cb, carla.Transform(carla.Location(x=x, y=y, z=z),
@@ -374,6 +393,10 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 q.get_nowait()
         ctr = 0
         sim_time = 0.0
+        # КАДР НЕСЁТ ЧУВСТВА ТОГО ТИКА, ЧТО ПОКАЗЫВАЕТ: движок рисует мир прошлого тика (поза, поставленная до тика t, видна
+        #   в кадре t+1; CARLA issue #9898; мерено 10-02: шея и поза ложатся на картинку тиком позже — r 0.949 против 0.904),
+        #   и кадр уходит с метой прошлого тика (первый — со своей)
+        _meta_prev, _sim_prev = None, 0.0
         head = Head()                                      # голова на шее — поворот, с массой
         back = False                                       # голова смотрит назад
         hb_grace = time.time() + 30.0
@@ -438,12 +461,16 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 # глаза поворачиваются вокруг левого глаза (правый идёт по дуге — разнос глаз остаётся поперёк взгляда).
                 #   `set_transform` прикреплённого датчика здесь МИРОВОЙ, не относительный (проверено живьём 09-20:
                 #   относительная поза уводила глаз на 60 м от тела) — мировая поза составляется из позы тела
+                #   Поза глаза — ПОВОРОТ кузова ⊗ шея ⊗ свой разворот, а не сумма углов Эйлера: крен кузова, сложенный с
+                #   углом развёрнутого глаза, вращал каждый глаз вокруг его собственной оси, и пара расходилась по вертикали
+                #   на 2·sin toe·cos шеи·крен (мерено 10-02: −0.28…+0.51° с первого поворота шеи)
                 _c, _s, _et = math.cos(head.yaw), math.sin(head.yaw), ego.get_transform()
+                _mb = _rot_m(_et.rotation.pitch, _et.rotation.yaw, _et.rotation.roll)
                 for _eye, _ey, _ez, _eyaw in eyes:
+                    _ep, _eyw, _er = _rot_euler(_mb @ _rot_m(0.0, math.degrees(head.yaw) + _eyaw, 0.0))
                     _eye.set_transform(carla.Transform(
                         _et.transform(carla.Location(x=(rear_x if back else CAM_X_M) - _ey * _s, y=_ey * _c, z=_ez)),
-                        carla.Rotation(pitch=_et.rotation.pitch, yaw=_et.rotation.yaw + math.degrees(head.yaw) + _eyaw,
-                                       roll=_et.rotation.roll)))
+                        carla.Rotation(pitch=_ep, yaw=_eyw, roll=_er)))
             world.tick()
             sim_time += 1.0 / fps
             ctr += 1
@@ -524,7 +551,10 @@ def host_main(shm_name: str, cfg: dict) -> None:
             wt.steer, wt.throttle = float(_c.steer), float(_c.throttle) - float(_c.brake)   # педаль, как её жало тело
             if kinds:
                 ring.push_hit(kinds, min(1.5, speed_u / max(V_DESIGN_H, 1e-6)))
-            ring.publish(ctr, _meta_from(wt, sim_time), retina)
+            _meta_now = _meta_from(wt, sim_time)
+            _meta_shown, _sim_shown = (_meta_now, sim_time) if _meta_prev is None else (_meta_prev, _sim_prev)
+            _meta_prev, _sim_prev = _meta_now, sim_time
+            ring.publish(ctr, _meta_shown, retina)
             try:                                   # пара одного тика — субстрат заработает глубину и края
                 # пара одного тика: правый берётся по номеру кадра левого — отстав в очереди, он дал бы на ходу пару из
                 #   двух разных мест
@@ -532,7 +562,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 while _rr.frame < rgb.frame:
                     _rr = q_rgb_r.get(timeout=2.0)
                 _rt = np.frombuffer(_rr.raw_data, np.uint8).reshape(H, W, 4)
-                ring.publish_pair(retina, _rt, ctr, sim_time)
+                ring.publish_pair(retina, _rt, ctr, _sim_shown)
             except Exception:
                 swallowed()
             if ctr % 2 == 0:                       # chase-cam for the engine window, every other tick

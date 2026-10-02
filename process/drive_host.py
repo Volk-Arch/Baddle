@@ -234,8 +234,10 @@ class DriveRing:
                 law["eye_h"] = float(meta[S_EYE_H])
         return law
 
-    def latest(self) -> "dict | None":
-        """Copy the last complete slot out (seqlock-checked, 4 tries); None if none is ready."""
+    def latest(self, after: int, pixels: bool) -> "dict | None":
+        """The last complete slot newer than `after` (seqlock-checked, 4 tries), copied out; None if none is newer. A
+        frame is copied only when it is new (a fresh 28.9 MB copy costs 7.3 ms, and the readers poll every 4 ms), and
+        `pixels` False copies the meta alone — the body's thin tick never reads the frame."""
         for _ in range(4):
             idx = int(self.header[H_WRITE_IDX])
             if idx < 0:
@@ -244,7 +246,11 @@ class DriveRing:
             seq = float(s["seq"][0])
             if seq <= 0.0:
                 continue
-            out = {"seq": int(seq), "meta": s["meta"].copy(), "retina": s["ret"].copy()}
+            if seq <= float(after):
+                return None
+            out = {"seq": int(seq), "meta": s["meta"].copy()}
+            if pixels:
+                out["retina"] = s["ret"].copy()
             if float(s["tail"][0]) == seq and float(s["seq"][0]) == seq:
                 return out
         return None

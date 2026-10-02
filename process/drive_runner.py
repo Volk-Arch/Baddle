@@ -193,13 +193,13 @@ class FreeRun(_RunBase):
         else:
             self._shutdown_world()
 
-    def _fresh(self, prev_seq: int, prev_sim: "float | None") -> "tuple | None":
+    def _fresh(self, prev_seq: int, prev_sim: "float | None", pixels: bool) -> "tuple | None":
         """A fresh frame from the ring → (slot, sim_t, dt), or None when the world has not published one yet.
         dt is sim time between the frames actually consumed, jitter included and unclamped (in sync mode it moves
-        only by the world's ticks); 0 before the first frame."""
+        only by the world's ticks); 0 before the first frame. `pixels` — the reader looks at the frame itself."""
         from process.drive_host import S_SIM_TIME
-        slot = self.ring.latest()
-        if slot is None or slot["seq"] == prev_seq:
+        slot = self.ring.latest(prev_seq, pixels)
+        if slot is None:
             time.sleep(0.004)                  # the world hasn't published a fresh frame yet
             return None
         sim_t = float(slot["meta"][S_SIM_TIME])
@@ -239,14 +239,14 @@ class FreeRun(_RunBase):
                 if self.waits and self._parvo_thread is not None and not self._parvo_thread.is_alive():
                     self.error = self.error or "parvo gone — the waiting world has no eye to wait for"
                     break
-                fresh = self._fresh(prev_seq, prev_sim)
+                fresh = self._fresh(prev_seq, prev_sim, False)        # тело кадра не смотрит: тонкий ход — мета
                 if fresh is None:
                     continue
                 slot, sim_t, dt = fresh
                 prev_sim = sim_t; prev_seq = slot["seq"]
                 hits_head, crashed, crash_speed, _kinds = self.ring.hits_since(hits_head)
                 trace = self.rt.feed_video_frame(
-                    slot["retina"],
+                    None,
                     depth_law=self.ring.depth_law(slot["meta"]),   # тело и поза глаза — из меты кадра
                     crashed=crashed, crash_speed=crash_speed,
                     dt=dt)
@@ -258,7 +258,7 @@ class FreeRun(_RunBase):
                 fov = _vs._last_fovea if _vs is not None else None
                 if fov:                                  # the thin-owned gaze rides to the host painter
                     self.ring.write_fovea(fov["cx"], fov["cy"], fov["r"])
-                self._tick_done(slot["retina"], None)
+                self._tick_done(self.last_frame, None)    # показ — кадр, который смотрел глаз (парво)
                 self.sim_time = sim_t
                 # часы субстрата — время мира: поле веры проходит прожитое миром время, у мысли, тела и глаза одни часы
                 self.rt.live(dt)
@@ -279,12 +279,12 @@ class FreeRun(_RunBase):
             prev_seq = -1
             prev_sim = None
             while not self.stop_event.is_set():
-                fresh = self._fresh(prev_seq, prev_sim)
+                fresh = self._fresh(prev_seq, prev_sim, False)        # кадры — у пары ниже
                 if fresh is None:
                     continue
                 slot, sim_t, dt = fresh
                 prev_sim = sim_t; prev_seq = slot["seq"]
-                frame = slot["retina"]
+                frame = None
                 frame_right = None
                 law = self.ring.depth_law(slot["meta"])       # тело и поза глаза — из меты кадра
                 pair = self.ring.latest_right()   # a self-consistent stereo pair (same pose)
@@ -296,6 +296,12 @@ class FreeRun(_RunBase):
                 if pair is not None:
                     frame, frame_right = pair["left"], pair["right"]
                     law["t"] = float(pair["sim_time"])   # время мира — у пары, которую сравнит глаз
+                else:                                    # пары этого тика нет (мир не ждёт) — один кадр слота
+                    got = self.ring.latest(prev_seq - 1, True)
+                    if got is None:
+                        continue
+                    frame = got["retina"]
+                self.last_frame = frame                  # показ — кадр, который смотрит глаз
                 if self.waits:
                     # мир судьи ждёт: глаз берёт кадр, когда тело его прочувствовало (ни один не пропущен); мир рендерит
                     #   следующий, пока глаз смотрит этот

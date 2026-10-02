@@ -341,7 +341,8 @@ class _Dump:
             shape = (self.cap,) + tuple(f.shape)
             self.frames = _np.lib.format.open_memmap(os.path.join(self.tmp, "frames.npy"), mode="w+", dtype=_np.uint8, shape=shape)
             self.rights = _np.lib.format.open_memmap(os.path.join(self.tmp, "frames_right.npy"), mode="w+", dtype=_np.uint8, shape=shape)
-            self.optics = (float(law["fov_deg"]), float(law["toe"]))   # оптика пары — закон записи, как у захвата
+            # оптика пары — закон записи, как у захвата ⊕ сдвиг чувств к кадру: хост кладёт к кадру чувства его тика — 0
+            self.optics = (float(law["fov_deg"]), float(law["toe"]), 0.0)
         self.frames[self.k] = f.astype(_np.uint8)
         self.rights[self.k] = _np.asarray(right).astype(_np.uint8)
         self.law[self.k] = (float(law["t"]), float(law["g_lat"]), float(law["g_lon"]), float(law["yaw_rate"]),

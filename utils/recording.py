@@ -50,6 +50,13 @@ class Recording:
         self._optics = tuple(float(v) for v in np.load(op)) if os.path.exists(op) else PAIR_0919
         pp = os.path.join(self.dir, "poses.npy")
         self.poses = np.load(pp) if os.path.exists(pp) else None
+        # ЧУВСТВА — ТОГО ТИКА, ЧТО КАДР ПОКАЗЫВАЕТ: движок рисует мир прошлого тика, а записи до 10-02 клали к кадру позу и
+        #   датчики своего (мерено 10-02: шея и поза ложатся на картинку тиком позже на всех четырёх записях); сдвиг —
+        #   закон записи (третье число `optics.npy`; у записей без него — 1), и поза кадра берётся у показанного тика —
+        #   одна для тела и для судей
+        lag = int(self._optics[2]) if len(self._optics) > 2 else 1
+        if self.poses is not None and lag:
+            self.poses = self.poses[np.maximum(np.arange(len(self.poses)) - lag, 0)]
         # запись живого мира по тикам (`scripts/carla_live_capture.py`) несёт время мира каждого кадра: шаг берётся по
         #   нему, каналы и отолиты — с датчика (`body_at`, `drive`); без него шаг — `FRAME_DT`, каналы — приращение курса
         tp = os.path.join(self.dir, "times.npy")
