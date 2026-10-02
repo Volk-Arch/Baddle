@@ -242,12 +242,14 @@ class InnerEye:
             pl, pc = self._plain(self.lum, rings, spokes, w), self._plain(self.col, rings, spokes, w)
         seen = fseen.to(torch.float32)
         self.tex.copy_(self._absorb(pt, fz.real * fz.real + fz.imag * fz.imag, seen))
-        # ПОВЕРХНОСТЬ — то, что клетка видит сейчас; где не видит, держит перенесённое: светлота мира не «объясняется»
-        #   (впитанная долей необъяснённого, малая перемена светлоты не писалась бы вовсе и перенесённое тянулось бы полосами);
-        #   цвет — в меру чистоты колбочек клетки (`purity32`): фовея пишет, периферия держит память фовеи
-        self.lum.copy_(torch.where(fseen, flum, pl))
+        # ПОВЕРХНОСТЬ — свет и цвет есть у фовеи (Игорь 10-02: «не нужен цвет там, где его нет, не нужны лишние данные там, где
+        #   их нет; цвет и свет точно есть в фовеа»): светлота и цвет пишутся в меру чистоты колбочек клетки (`purity32`), и
+        #   периферия держит память фовеи, а не свет своего кадра — периферия у человека несёт контраст и движение
+        pur = self._dev().fine.purity32[:, None]
+        cl = seen * pur
+        self.lum.copy_(torch.where(cl > 0.0, pl + cl * (flum - pl), pl))
         #   (цвет не читан — nan, а не ноль: ровно серое прочтение — тоже прочтение и стирает цвет)
-        cs = seen * self._dev().fine.purity32[:, None] * torch.isfinite(fcol.real).to(torch.float32)
+        cs = cl * torch.isfinite(fcol.real).to(torch.float32)
         self.col.copy_(torch.where(cs > 0.0, pc + cs * (fcol - pc), pc))
 
     def _slip_t(self, flum, fseen, d, args):

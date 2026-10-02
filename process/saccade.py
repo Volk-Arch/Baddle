@@ -78,6 +78,12 @@ def saccade_field(sight, field: "object | None" = None, marks: "Marks | None" = 
     z = np.asarray(sight.z)
     seen = np.asarray(sight.seen, dtype=bool)
     zz = np.abs(z).sum(axis=2)
+    # СТАТИЧЕСКАЯ ФОРМА ЗОВЁТ ЛИШЬ У ФОВЕИ: энергия клетки в мере плотности формы на её эксцентриситете — тем же законом, что
+    #   чистота цвета (E₂/(E₂ + e), Lennie, Haake & Williams 1991); периферия зовёт ПЕРЕМЕНОЙ — памятью места и разрывом
+    from adapters.eye import default_eye
+    thf = float(default_eye().thf)
+    near = thf / (thf + np.asarray(sight.ecc, dtype=float))[:, None]
+    zz = zz * near
     sal = np.where(seen, zz, 0.0)                                   # чего глаз не видит — не манит
     if mem is not None:
         sal = sal + np.where(seen, mem, 0.0)

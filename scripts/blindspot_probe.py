@@ -115,9 +115,9 @@ def main() -> int:
     class TractEye(_eye.Eye):
         """Глаз тракта с дырой в сетчатке: клетка пятна лежит вне кадра обоих глаз — молчит и объявляет себя невидящей."""
 
-        def _grid_t(self, shape, fov_deg, gaze, *cam):
-            cx, cy, *rest = grid_t(self, shape, fov_deg, gaze, *cam)
-            return (torch.where(lit, cx, torch.full_like(cx, -1e9)), cy, *rest)
+        def _grid_t(self, sphere, gaze, k=0):
+            cx, cy, sigma, oct_i, indep, seen = grid_t(self, sphere, gaze, k)
+            return (torch.where(lit, cx, torch.full_like(cx, -1e9)), cy, sigma, oct_i, indep, seen & lit)
 
     _eye._DEFAULT = TractEye()                                # у тракта — глаз с пятном; `truth_eye` нетронут
     from api.runtime import Runtime

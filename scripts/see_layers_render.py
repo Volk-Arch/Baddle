@@ -138,9 +138,10 @@ def main() -> int:
     shape = _grey(frame).shape
     fr = eye.frames(frame, None, fov_deg=fov)
     torch, dev = _torch()
-    # крупные клетки читают кадр так, как читает глаз, — локальной картой камеры (`_map_read`)
-    z_raw_t, seen, _s, _i = _map_read(fr.grey, eye._grid_t(shape, fov, torch.as_tensor(np.asarray(gaze, dtype=float), device=dev)),
-                                      eye._geom_t().sig, shape)
+    # крупные клетки читают сферу глаз так, как читает глаз, — её ровной картой (`_map_read`)
+    gd = eye._grid_t(fr.sphere, torch.as_tensor(np.asarray(gaze, dtype=float), device=dev))
+    z_raw_t, _s, _i, _m = _map_read(fr.grey, gd[0], gd[1], eye._geom_t().sig, fr.sphere)
+    z_raw_t, seen = z_raw_t * gd[5][..., None], gd[5]
     z_raw, z_norm, seen = z_raw_t.cpu().numpy(), _decorrelate_t(z_raw_t).cpu().numpy(), seen.cpu().numpy()
     print(f"{rec.name} f{at}: {eye.rings} x {eye.spokes} = {eye.rings * eye.spokes} cells, seen {int(seen.sum())} · "
           f"half of the rings lie inside {np.degrees(eye._ang[1][eye.rings // 2]):.1f} deg · "

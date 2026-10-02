@@ -49,16 +49,35 @@ import numpy as np  # noqa: E402
 from utils.determinism import pin  # noqa: E402
 
 pin()
-from adapters.eye import ORIENTS, _SIGMA_MIN, _grey, _kernels, _octaves, focal_px  # noqa: E402
+import cv2  # noqa: E402
+
+from adapters.eye import ORIENTS, _SIGMA_MIN, _grey, _kernels, _octaves, _sphere, focal_px, optics_of  # noqa: E402
 from utils.recording import open_set  # noqa: E402
 
 
-# ── сопряжённый глаз — картинка из мод: путь `Eye._gather` обратно (клетка рисуется на своей октаве своим ядром,
-#    октавы складываются повтором, нормировка — покрытием огибающих)
-def synth(eye, V, shape, fov_deg: float, gaze) -> np.ndarray:
-    """Моды клеток → картинка. `V` — (кольца, спицы, ORIENTS) комплексные."""
+def sphere_of(shape, fov_deg: float):
+    """Сфера глаз ровной дырочной камеры этого кадра (`adapters.eye._sphere`) — там клетки стоят."""
+    return _sphere(optics_of({"fov_deg": float(fov_deg)}), tuple(shape[:2]))
+
+
+def to_camera(img, sp, shape, fov_deg: float) -> np.ndarray:
+    """Картинка на сфере глаз → в кадр ровной дырочной камеры: направление точки кадра (atan x/f, atan y/f) — узел сферы."""
     h, w = int(shape[0]), int(shape[1])
-    cx, cy, sigma, oct_i, _ecc, _indep, _f, _edge = eye._grid((h, w), float(fov_deg), gaze)
+    f = focal_px(fov_deg, w)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float64)
+    tx, ty = np.arctan((xx - 0.5 * w) / f), np.arctan((0.5 * h - yy) / f)
+    mx, my = ((tx - sp.x0) / sp.step).astype(np.float32), ((sp.y1 - ty) / sp.step).astype(np.float32)
+    return cv2.remap(np.asarray(img, dtype=np.float32), mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+
+
+# ── сопряжённый глаз — картинка из мод: путь `Eye._gather` обратно (клетка рисуется на своей октаве своим ядром,
+#    октавы складываются повтором, нормировка — покрытием огибающих) — на сфере глаз, затем в кадр камеры
+def synth(eye, V, shape, fov_deg: float, gaze) -> np.ndarray:
+    """Моды клеток → картинка кадра. `V` — (кольца, спицы, ORIENTS) комплексные."""
+    sp = sphere_of(shape, fov_deg)
+    cam = (int(shape[0]), int(shape[1]))
+    h, w = sp.h, sp.w
+    cx, cy, sigma, oct_i, _ecc, _indep, _seen, _edge = eye._grid(sp, gaze)
     n_oct = len(_octaves(np.zeros((h, w), np.float32)))
     canv = [np.zeros((max(1, h >> o), max(1, w >> o)), np.float32) for o in range(n_oct)]
     wgt = [np.zeros_like(c) for c in canv]
@@ -98,13 +117,15 @@ def synth(eye, V, shape, fov_deg: float, gaze) -> np.ndarray:
         if o:
             up = _box(up, 2 ** (o - 1))                              # октава ложится гладко, а не квадратами
         out[:min(h, up.shape[0]), :min(w, up.shape[1])] += up[:h, :w]
-    return out
+    return to_camera(out, sp, cam, fov_deg)
 
 
 def blobs(eye, val, shape, fov_deg: float, gaze) -> np.ndarray:
-    """Скаляр на клетку → картинка гауссовыми пятнами ширины σ клетки (для `mu` — доли необъяснённого)."""
-    h, w = int(shape[0]), int(shape[1])
-    cx, cy, sigma, _oi, _e, _i, _f, _ed = eye._grid((h, w), float(fov_deg), gaze)
+    """Скаляр на клетку → картинка кадра гауссовыми пятнами ширины σ клетки (для `mu` — доли необъяснённого)."""
+    sp = sphere_of(shape, fov_deg)
+    cam = (int(shape[0]), int(shape[1]))
+    h, w = sp.h, sp.w
+    cx, cy, sigma, _oi, _e, _i, _s, _ed = eye._grid(sp, gaze)
     num = np.zeros((h, w), np.float32)
     den = np.zeros((h, w), np.float32)
     val = np.asarray(val, dtype=np.float32)
@@ -123,7 +144,7 @@ def blobs(eye, val, shape, fov_deg: float, gaze) -> np.ndarray:
             sl = (slice(cy0 - y0, side - (y1 - cy1)), slice(cx0 - x0, side - (x1 - cx1)))
             num[cy0:cy1, cx0:cx1] += env[sl] * float(val[r, s])
             den[cy0:cy1, cx0:cx1] += env[sl]
-    return num / np.maximum(den, 1e-6)
+    return to_camera(num / np.maximum(den, 1e-6), sp, cam, fov_deg)
 
 
 def _box(a: np.ndarray, k: int) -> np.ndarray:
