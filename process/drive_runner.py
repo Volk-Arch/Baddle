@@ -193,12 +193,12 @@ class FreeRun(_RunBase):
         else:
             self._shutdown_world()
 
-    def _fresh(self, prev_seq: int, prev_sim: "float | None", pixels: bool) -> "tuple | None":
-        """A fresh frame from the ring → (slot, sim_t, dt), or None when the world has not published one yet.
-        dt is sim time between the frames actually consumed, jitter included and unclamped (in sync mode it moves
-        only by the world's ticks); 0 before the first frame. `pixels` — the reader looks at the frame itself."""
+    def _fresh(self, prev_seq: int, prev_sim: "float | None") -> "tuple | None":
+        """A fresh tick from the ring → (slot: seq ⊕ meta, sim_t, dt), or None when the world has not published one yet.
+        dt is sim time between the ticks actually consumed, jitter included and unclamped (in sync mode it moves
+        only by the world's ticks); 0 before the first frame. Кадры тика — у пары (`latest_right`)."""
         from process.drive_host import S_SIM_TIME
-        slot = self.ring.latest(prev_seq, pixels)
+        slot = self.ring.latest(prev_seq)
         if slot is None:
             time.sleep(0.004)                  # the world hasn't published a fresh frame yet
             return None
@@ -239,7 +239,7 @@ class FreeRun(_RunBase):
                 if self.waits and self._parvo_thread is not None and not self._parvo_thread.is_alive():
                     self.error = self.error or "parvo gone — the waiting world has no eye to wait for"
                     break
-                fresh = self._fresh(prev_seq, prev_sim, False)        # тело кадра не смотрит: тонкий ход — мета
+                fresh = self._fresh(prev_seq, prev_sim)               # тело кадра не смотрит: тонкий ход — мета
                 if fresh is None:
                     continue
                 slot, sim_t, dt = fresh
@@ -279,7 +279,7 @@ class FreeRun(_RunBase):
             prev_seq = -1
             prev_sim = None
             while not self.stop_event.is_set():
-                fresh = self._fresh(prev_seq, prev_sim, False)        # кадры — у пары ниже
+                fresh = self._fresh(prev_seq, prev_sim)               # кадры — у пары ниже
                 if fresh is None:
                     continue
                 slot, sim_t, dt = fresh
@@ -287,20 +287,16 @@ class FreeRun(_RunBase):
                 frame = None
                 frame_right = None
                 law = self.ring.depth_law(slot["meta"])       # тело и поза глаза — из меты кадра
-                pair = self.ring.latest_right()   # a self-consistent stereo pair (same pose)
-                # в мире судьи пара — этого тика: хост пишет её сразу за кадром, и глаз её дожидается
-                while (self.waits and not self.stop_event.is_set()
-                       and (pair is None or pair["seq"] < slot["seq"])):
+                # пара этого тика (self-consistent stereo pair, same pose): хост пишет её сразу за метой, глаз её
+                #   дожидается; в мире, что ждёт глаз, — без копии (слот пары перепишется лишь через тик после следующего)
+                pair = self.ring.latest_right(slot["seq"] - 1, not self.waits)
+                while pair is None and not self.stop_event.is_set():
                     time.sleep(0.001)
-                    pair = self.ring.latest_right()
-                if pair is not None:
-                    frame, frame_right = pair["left"], pair["right"]
-                    law["t"] = float(pair["sim_time"])   # время мира — у пары, которую сравнит глаз
-                else:                                    # пары этого тика нет (мир не ждёт) — один кадр слота
-                    got = self.ring.latest(prev_seq - 1, True)
-                    if got is None:
-                        continue
-                    frame = got["retina"]
+                    pair = self.ring.latest_right(slot["seq"] - 1, not self.waits)
+                if pair is None:
+                    break
+                frame, frame_right = pair["left"], pair["right"]
+                law["t"] = float(pair["sim_time"])       # время мира — у пары, которую сравнит глаз
                 self.last_frame = frame                  # показ — кадр, который смотрит глаз
                 if self.waits:
                     # мир судьи ждёт: глаз берёт кадр, когда тело его прочувствовало (ни один не пропущен); мир рендерит
@@ -341,6 +337,10 @@ class FreeRun(_RunBase):
             except Exception:
                 swallowed()
         try:
+            # глаз читал пару на месте (мир, что ждёт глаз): кадры показа и память глаза — виды общей памяти, их отпускают
+            #   прежде, чем блок закроется
+            self.last_frame = None
+            self.rt.vision._memo = None
             self.ring.close()
             import gc
             gc.collect()                           # drop numpy views before unmapping

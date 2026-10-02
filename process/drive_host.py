@@ -95,9 +95,8 @@ class DriveRing:
         self._o_ctrl = off; off += _al(_CTRL_N * 8)
         self._o_hits = off; off += _al((2 + _HITS_CAP * 2) * 8)
         self._o_slot = off
-        self._slot_meta = _al((1 + _META_N) * 8)          # seq_head + meta
+        self._slot_meta = _al((1 + _META_N) * 8)          # seq_head + meta (кадры едут парой — слот несёт только мету)
         o = self._slot_meta
-        self._so_ret = o; o += _al(ret_n)
         self._so_tail = o; o += 8
         self._slot_bytes = _al(o)
         off += self._slot_bytes * K
@@ -130,7 +129,6 @@ class DriveRing:
             b = self._o_slot + i * self._slot_bytes
             self._slots.append({
                 "seq": f8(b, 1), "meta": f8(b + 8, _META_N),
-                "ret": np.frombuffer(buf, np.uint8, h * w * len(PLANES), offset=b + self._so_ret).reshape(h, w, len(PLANES)),
                 "tail": f8(b + self._so_tail, 1),
             })
         self._rights = []
@@ -171,13 +169,13 @@ class DriveRing:
         hd[H_DL_NECK] = float(depth_law["neck_rate"]) if "neck_rate" in depth_law else 0.0
         hd[H_READY] = 1.0
 
-    def publish(self, ctr: int, meta: "np.ndarray", retina) -> None:
-        """Write a fresh frame into the NEXT slot, then advance write_idx. The reader only ever
-        touches write_idx's slot, and the seqlock catches the K-laps-behind straggler."""
+    def publish(self, ctr: int, meta: "np.ndarray") -> None:
+        """Write a fresh tick's meta into the NEXT slot, then advance write_idx. The reader only ever
+        touches write_idx's slot, and the seqlock catches the K-laps-behind straggler. Кадры этого тика — парой
+        (`publish_pair`): тонкий ход тела кадра не смотрит, глаз берёт пару."""
         s = self._slots[(int(self.header[H_WRITE_IDX]) + 1) % self.K]
         s["seq"][0] = 0.0                                   # invalid while writing
         s["meta"][:len(meta)] = meta
-        s["ret"][:] = retina
         s["tail"][0] = float(ctr)
         s["seq"][0] = float(ctr)                            # valid — head last
         self.header[H_WRITE_IDX] = (int(self.header[H_WRITE_IDX]) + 1) % self.K
@@ -234,10 +232,9 @@ class DriveRing:
                 law["eye_h"] = float(meta[S_EYE_H])
         return law
 
-    def latest(self, after: int, pixels: bool) -> "dict | None":
-        """The last complete slot newer than `after` (seqlock-checked, 4 tries), copied out; None if none is newer. A
-        frame is copied only when it is new (a fresh 28.9 MB copy costs 7.3 ms, and the readers poll every 4 ms), and
-        `pixels` False copies the meta alone — the body's thin tick never reads the frame."""
+    def latest(self, after: int) -> "dict | None":
+        """The last complete slot newer than `after` (seqlock-checked, 4 tries): its seq and meta, copied out; None if none
+        is newer. Кадров у слота нет — их несёт пара (`latest_right`)."""
         for _ in range(4):
             idx = int(self.header[H_WRITE_IDX])
             if idx < 0:
@@ -249,13 +246,15 @@ class DriveRing:
             if seq <= float(after):
                 return None
             out = {"seq": int(seq), "meta": s["meta"].copy()}
-            if pixels:
-                out["retina"] = s["ret"].copy()
             if float(s["tail"][0]) == seq and float(s["seq"][0]) == seq:
                 return out
         return None
 
-    def latest_right(self) -> "dict | None":
+    def latest_right(self, after: int, copy: bool) -> "dict | None":
+        """The newest complete pair newer than `after` → {seq, sim_time, left, right}; None if none is newer (nothing is copied
+        then — the eye's wait for its tick's pair polls every millisecond). `copy` False hands the frames out in place: in the
+        world that waits for the eye the host writes this pair's slot again only two ticks later, after the eye took the next
+        one, so the eye reads it untouched; a world that does not wait copies."""
         if not self._rights:
             return None
         best = None
@@ -268,8 +267,10 @@ class DriveRing:
         if best is None:
             return None
         seq = float(best["hdr"][0])
+        if seq <= float(after):
+            return None
         out = {"seq": int(seq), "sim_time": float(best["hdr"][1]),
-               "left": best["left"].copy(), "right": best["right"].copy()}
+               "left": best["left"].copy() if copy else best["left"], "right": best["right"].copy() if copy else best["right"]}
         return out if float(best["tail"][0]) == seq and float(best["hdr"][0]) == seq else None
 
     def hits_since(self, last_head: int) -> "tuple[int, bool, float, int]":

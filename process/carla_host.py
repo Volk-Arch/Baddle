@@ -554,7 +554,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             _meta_now = _meta_from(wt, sim_time)
             _meta_shown, _sim_shown = (_meta_now, sim_time) if _meta_prev is None else (_meta_prev, _sim_prev)
             _meta_prev, _sim_prev = _meta_now, sim_time
-            ring.publish(ctr, _meta_shown, retina)
+            ring.publish(ctr, _meta_shown)
             try:                                   # пара одного тика — субстрат заработает глубину и края
                 # пара одного тика: правый берётся по номеру кадра левого — отстав в очереди, он дал бы на ходу пару из
                 #   двух разных мест

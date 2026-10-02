@@ -593,8 +593,8 @@ def live(condition: str, rt=None) -> dict:
         return head, crashed, speed, kinds
     run.ring.hits_since = hits_since
 
-    def latest(after, pixels):
-        s = _lat(after, pixels)
+    def latest(after):
+        s = _lat(after)
         if s is not None:
             tl.sim = float(s["meta"][S_SIM_TIME])
             tl.meta = s["meta"]                  # мета кадра этого потока — поза кузова судье (записи своей ноги)
@@ -602,8 +602,8 @@ def live(condition: str, rt=None) -> dict:
             world_v.append((tl.sim, 2.6 * float(s["meta"][S_SPEED]) / V_DESIGN_H))
         return s
 
-    def latest_right():
-        p = _latr()
+    def latest_right(after, copy):
+        p = _latr(after, copy)
         if p is not None:
             tl.sim = float(p["sim_time"])
         return p
