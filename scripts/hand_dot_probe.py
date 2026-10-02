@@ -123,15 +123,15 @@ def main():
             pull = np.clip(babble, -1.0, 1.0)
         else:
             p = organ.pulls(("x", "y"))
-            pull = np.array([p["x"], p["y"]]) if p["x"] is not None and p["y"] is not None else np.zeros(2)
+            pull = np.array([p["x"], p["y"]])
     el = time.perf_counter() - t0
-    gains = {k: (organ._mus[k][0].gain(), organ._mus[k][1].gain()) for k in organ._mus}
+    lived = organ.dof()
     true = np.radians(V)
     after = [a for a in arrivals if a >= BABBLE]
     mins = (N - BABBLE) * DT / 60.0
     print(f"DOT seed {SEED} gaze {GAZE} control {int(CONTROL)} frames {N} ({el:.0f} s)")
-    print("  lived gains rad/s per pull (x→x, x→y | y→x, y→y):",
-          {k: tuple(None if g is None else round(g, 3) for g in v) for k, v in gains.items()}, f"truth ±{true:.3f} on own axis")
+    print("  lived degrees of freedom rad/s per pull (rows: motion x, y; columns:", None if lived is None else lived[0], "):",
+          None if lived is None else np.round(lived[1], 3).tolist(), f"truth ±{true:.3f} on the diagonal")
     print(f"  after babbling: arrivals {len(after)} ({len(after) / mins:.1f}/min) · median frames between "
           f"{np.median(np.diff([BABBLE] + after)) if after else float('nan'):.0f} · blows {blows}")
 
