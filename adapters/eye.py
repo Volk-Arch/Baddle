@@ -207,7 +207,7 @@ def _light(f, planes: str = "RGB") -> tuple:
 
 
 def _grey(frame, planes: str = "RGB"):
-    return _channels(frame, colour=False, planes=planes)[0]       # только яркость: цвет берётся левым кадром
+    return _channels(frame, colour=False, planes=planes)[0]       # только яркость — приборам
 
 
 _RECORDED: dict = {}             # раскладка источника (формы кадров глаз) → записанное разложение кадра: граф ⊕ свет ⊕ октавы
@@ -260,8 +260,9 @@ def _recorded(eyes, planes: str = "RGB") -> "dict | None":
             out = {"left": _octaves(grey), "opp": _octaves(opp), "any": (opp.abs() > 1e-6).any()}
             for k in rec["pins"]:
                 if k != "left":
-                    out[k] = _octaves(_light(rec["pins"][k].to(dev, non_blocking=True).to(torch.float32), planes)[0])
-            out["flat"] = {k: _flat(out[k]) for k in list(rec["pins"]) + ["opp"]}
+                    g_k, o_k = _light(rec["pins"][k].to(dev, non_blocking=True).to(torch.float32), planes)
+                    out[k], out["ropp"] = _octaves(g_k), _octaves(o_k())          # каждый глаз — светлота ⊕ цвет
+            out["flat"] = {k: _flat(out[k]) for k in out if k != "any"}
             return out
         side = torch.cuda.Stream()
         side.wait_stream(torch.cuda.current_stream())
@@ -521,14 +522,6 @@ def _read_mean(buf, idx, ker, seen):
     return torch.complex(torch.bmm(buf[:, 0][idx], g)[..., 0], torch.bmm(buf[:, 1][idx], g)[..., 0]) * seen
 
 
-def _read_dc(buf, idx, ker, seen):
-    """Цвет клетки по плану (`_read_mean`), безразмерный своим населением, как и форма."""
-    torch, _dev = _torch()
-    out = _read_mean(buf, idx, ker, seen)
-    n = torch.sqrt((out.abs() ** 2).mean())
-    return torch.where(n > 1e-9, out / n, out)
-
-
 _MAP_SIGMA = 2.0 * _SIGMA_MIN    # σ ядра клетки в отсчётах её карты: октава ставит отсчёт ядра в ½…1 отсчёта кадра
 _KER = None                      # (ядро σ = _MAP_SIGMA, смещения его окрестности) — на устройстве, раз на процесс (как `_DISP_T`)
 
@@ -588,14 +581,15 @@ _LOOKS: dict = {}                # (класс клеток, мелкие кле
 
 
 class Frames:
-    """Кадры пары, разложенные по разу пирамидами октав: яркость и цвет (с половины) левого глаза, яркость правого. Глаза —
+    """Кадры пары, разложенные по разу пирамидами октав: яркость и цвет (с половины) каждого глаза. Глаза —
     дырочные камеры одного поля `fov`, развёрнутые наружу на `toe` (рад; левый на −toe, правый на +toe; 0 — параллельны):
     сетчатка одна, клетку читает глаз, что покрывает её направление."""
 
-    __slots__ = ("grey", "opp", "right", "shape", "fov", "toe")
+    __slots__ = ("grey", "opp", "right", "ropp", "shape", "fov", "toe")
 
-    def __init__(self, grey, opp, right, shape, fov, toe=0.0):
+    def __init__(self, grey, opp, right, shape, fov, toe=0.0, ropp=None):
         self.grey, self.opp, self.right, self.shape, self.fov, self.toe = grey, opp, right, shape, fov, float(toe)
+        self.ropp = ropp
 
 
 class Form:
@@ -736,7 +730,7 @@ class Eye:
     def _plan(self, octs, grid, base: int = 0, only=None, rings: "int | None" = None) -> tuple:
         """ГДЕ клетки этого класса читают один источник — план на устройстве: из сетки (`_grid_t`) номера отсчётов
         окрестностей всех клеток (`_plan_t` · `_addresses`), их ядра (строки таблицы), перенос несущей к истинному центру,
-        видит ли клетка кадр → (адреса, ядра, перенос, видит ли) — то, что читают `_read` и `_read_dc`. `only` — читать лишь
+        видит ли клетка кадр → (адреса, ядра, перенос, видит ли) — то, что читают `_read` и `_read_mean`. `only` — читать лишь
         эти клетки (правый глаз спрашивают о тех, кого левый не видит); `rings` — только эти первые кольца."""
         cx, cy, sigma, oct_i = grid[:4]
         if rings is not None:
@@ -758,11 +752,12 @@ class Eye:
         toe = float(np.radians(float(toe_deg)))
         if rec is not None:                                   # раскладка источника записана — один повтор на кадр
             return Frames(rec["left"], rec["opp"] if bool(rec["any"]) else None, rec["right"] if "right" in rec else None,
-                          tuple(rec["left"][0].shape), float(fov_deg), toe)
+                          tuple(rec["left"][0].shape), float(fov_deg), toe,
+                          ropp=rec["ropp"] if "ropp" in rec and bool(rec["any"]) else None)
         g, opp = _channels(eyes[0][1], planes=planes)
-        rg = None if right is None else _grey(eyes[1][1], planes)     # правый глаз — биение и свой край поля; цвет берётся левым
+        rg, ro = (None, None) if right is None else _channels(eyes[1][1], planes=planes)     # правый глаз — биение и свой край поля, светлота и цвет
         return Frames(_octaves(g), None if opp is None else _octaves(opp), None if rg is None else _octaves(rg),
-                      tuple(g.shape), float(fov_deg), toe)
+                      tuple(g.shape), float(fov_deg), toe, ropp=None if ro is None or opp is None else _octaves(ro))
 
     def look(self, left, right=None, fov_deg: float = CAM[1], gaze=(0.0, 0.0), verge: float = 0.0,
              fine: "Eye | None" = None, reach: "float | None" = None) -> Sight:
@@ -779,7 +774,8 @@ class Eye:
         g, v = (float(gaze[0]), float(gaze[1])), float(verge)
         still = g == (0.0, 0.0) and v == 0.0
         rings = None if fine is None or reach is None else max(2, int(np.searchsorted(fine._ang[0], float(reach), side="right")))
-        srcs = [o for o in (fr.grey, fr.opp if fine is not None else None, fr.right) if o is not None]   # цвет — мелким клеткам
+        srcs = [o for o in (fr.grey, fr.opp if fine is not None else None, fr.right,
+                            fr.ropp if fine is not None else None) if o is not None]   # цвет — мелким клеткам
         kept = [_KEPT.get(id(o)) for o in srcs]
         if dev.type == "cuda" and all(k is not None and k[0] is o for k, o in zip(kept, srcs)):
             # разворот глаз граф держит постоянными сетки — он в ключе записи
@@ -832,7 +828,8 @@ class Eye:
         """ГДЕ читает взгляд `inp` (Δx, Δy ⊕ сведение, тензор): сетки обоих глаз этого класса — левый развёрнут на −toe, правый
         на +toe, сетка правого повёрнута на угол сведения (ноль биения стоит на горизонте фиксации); каждый глаз крупные клетки
         читают своей локальной картой (`_read_look`); у мелких клеток (`fine`) — их путь формы в пределах `rings` колец: левый
-        глаз ⊕ правый за краем левого ⊕ цвет планом левого (крупные клетки цвета не читают: магно ахроматично)."""
+        глаз ⊕ правый за краем левого ⊕ цвет тем же порядком — планом левого, за его краем планом правого (крупные клетки цвета не
+        читают: магно ахроматично)."""
         torch, _dev = _torch()
         g, verge = inp[:2], inp[2]
         grid = self._grid_t(fr.shape, fr.fov, g, -fr.toe)
@@ -848,6 +845,8 @@ class Eye:
                 f["right"] = fine._plan(fr.right, f["rgrid"], 0, ~f["left"][3], rings)
             if fr.opp is not None:
                 f["hue"] = fine._plan(fr.opp, fgrid, 1, None, rings)
+                if fr.ropp is not None:              # цвет серпа — правого глаза, его же сеткой
+                    f["rhue"] = fine._plan(fr.ropp, f["rgrid"], 1, ~f["hue"][3], rings)
             w["fine"] = f
         return w
 
@@ -885,8 +884,8 @@ class Eye:
         return out
 
     def _read_form(self, fr, w) -> dict:
-        """Путь ФОРМЫ этого класса по его планам: левый глаз ⊕ правый за краем левого ⊕ цвет левого; пары нет — биение читают
-        крупные клетки."""
+        """Путь ФОРМЫ этого класса по его планам: левый глаз ⊕ правый за краем левого — и светлота, и цвет (височный серп
+        монокулярен и у зверя: его видит и красит один глаз); пары нет — биение читают крупные клетки."""
         torch, _dev = _torch()
         z, lum = _read(_pyramid(fr.grey)[0], *w["left"])
         seen = w["left"][3]
@@ -900,10 +899,17 @@ class Eye:
             ind = torch.where(take, w["rgrid"][4][:n, None], ind)   # клетка, взятая правым, — с его весом, а не всё кольцо
             seen = seen | take
         z = _decorrelate_t(z) * ind.float()[..., None]
-        hue = _read_dc(_pyramid(fr.opp)[0], w["hue"][0], w["hue"][1], w["hue"][3]) if "hue" in w else None
         col = _read_mean(_pyramid(fr.opp)[0], w["hue"][0], w["hue"][1], w["hue"][3]) if "hue" in w else None
-        if col is not None:                                   # клетка, которой цветной (левый) кадр не видит, цвета не читала
-            col = torch.where(w["hue"][3], col, torch.full_like(col, complex(float("nan"), float("nan"))))
+        hue = None
+        if col is not None:
+            cs = w["hue"][3]
+            if "rhue" in w:                                   # клетку серпа красит правый глаз — тот, чья у неё и светлота
+                col = torch.where(cs, col, _read_mean(_pyramid(fr.ropp)[0], w["rhue"][0], w["rhue"][1], w["rhue"][3]))
+                cs = cs | w["rhue"][3]
+            n = torch.sqrt((col.abs() ** 2).mean())           # тон — тот же цвет, безразмерный своим населением
+            hue = torch.where(n > 1e-9, col / n, col)
+            # клетка, которой не видит ни один кадр, цвета не читала (nan, а не ноль: ровно серое прочтение — тоже прочтение)
+            col = torch.where(cs, col, torch.full_like(col, complex(float("nan"), float("nan"))))
         return {"fz": z, "fhue": hue, "fseen": seen, "flum": lum, "fcol": col}
 
     def _look_record(self, key, fr, fine, rings, still: bool) -> SimpleNamespace:
@@ -916,7 +922,7 @@ class Eye:
                               inp=torch.zeros(3, dtype=torch.float64, device=dev),
                               # где лежат октавы источников — запись читает эти тензоры по адресу, и держит их сама: из
                               #   общей памяти раскладок (`_META`) они вытесняются
-                              hold=[_octaves_t(o) for o in (fr.grey, fr.opp, fr.right) if o is not None],
+                              hold=[_octaves_t(o) for o in (fr.grey, fr.opp, fr.right, fr.ropp) if o is not None],
                               where=None, out=None, graph=None, body=None)
         if still:
             rec.where = self._where(fr, rec.inp, fine, rings)
