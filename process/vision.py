@@ -8,9 +8,9 @@
 читают два свидетеля (Игорь 09-29: «с 2 глаз брать больше, чем дальность»): ДВА ГЛАЗА — её диспаритет больше земного, ХОД —
 клетка набегает быстрее земли на своём месте; каждый в точности своего кольца сетчатки. Судят глаза, ход их проверяет, где сам
 читает; земля — то, что не стоит. КРАЙ на земле — граница сред: ориентированная энергия мелких клеток, тянущаяся вдоль себя
-(`_lines`). И одно чтение на все звенья — ДОКУДА ПУТЬ ОТКРЫТ (поле безопасного хода — Gibson & Crooks 1938: популяция путей,
-которые закрывает стоящее, а каждый пересечённый край открывает дальнейшее наполовину): рукам и взгляду — куда открыто, ногам —
-докуда открыт путь самого тела, закрыты ли все пути и что набегает на своей дуге (`way_of`). Едущее само (поле не объяснило
+(`_lines`): докуда они видны вдоль хода, дотуда глаз видит землю. И одно чтение на все звенья — ОДНО ПОЛЕ НАД НАПРАВЛЕНИЯМИ
+(поле безопасного хода — Gibson & Crooks 1938): сколько ходу до встречи в каждом направлении, по набеганию того, что стоит;
+рукам и взгляду — куда открыто, ногам — открыто ли вдоль хода, закрыты ли все направления и что набегает на ходу (`way_of`). Едущее само (поле не объяснило
 его своим ходом) пути не закрывает: его зовёт взгляд, и там, где глаза не видят парой (периферия), стоящего нет.
 
 Что орган держит: разложение текущего кадра (по тождеству объекта), взгляд мига, стоячее поле, прожитое последнего шага мира
@@ -18,8 +18,6 @@
 (точность хода и глаз по кольцам, узор земли глаз).
 """
 from __future__ import annotations
-
-from types import SimpleNamespace
 
 import numpy as np
 
@@ -43,72 +41,22 @@ def ordinary():
     return Lived(EVENT_WINDOW_S, 30, 2.0 * 1.4826, robust=True)
 
 
-#: ТЕЛО на своём ходу — ±½ высоты глаза вбок: что стоит в этой полосе своей дуги, в то тело придёт (ногам), и линия под ним
-#:   закрывает его дугу наполовину; что стоит в ±1 — у пути (рукам: дуга держит зазор). Ростом тело — до своего глаза: что выше
-#:   горизонта глаза, проходит над ним
+#: ТЕЛО на своём ходу — ±½ высоты глаза вбок: стоящее закрывает те направления, в которых тело его заденет; что в ±1 — у пути
+#:   (призрак у пути зовёт взгляд). Ростом тело — до своего глаза: что выше горизонта глаза, проходит над ним
 BODY_HALF, LANE_HALF = 0.5, 1.0
 #: БЛИЖНЯЯ ТОЧКА — откуда глаз видит землю перед телом, высот глаза (Land & Horwood 1995): ближе — капот и то, что под телом
 NEAR_POINT = 2.0
-#: ПУТИ ХОДА — популяция поля безопасного хода: дуга кривизны k (1/высота глаза) до курса θ, дальше прямо — поворот кончается,
-#:   когда путь выпрямился в открытое (Wann & Swapp 2000; Fajen & Warren 2003), и «повернуть в улицу, потом прямо» — один путь.
-#:   Кривизна — не круче радиуса 8 высот глаза: какая полоса — дорога, поле пока не читает (роадмап 57), и крутой путь в тротуар
-#:   для него так же возможен, как дорога (⊗ до полного поворота руля, 0.3, живьём 09-30 live13w: на малом ходу по прямой крутая
-#:   просьба в 27…50% шагов, своя дуга ног заворачивала в припаркованный ряд — все три ноги встали в первых 22…53 м); густо у
-#:   прямой, реже к краю (квадрат равномерной сетки): путь — нейрон популяции, голос у каждого один, и густота у прямой — её приор (главное движение —
-#:   прямо; ⊗ вес — ширина клетки по кривизне: редкие крутые пути голосовали за десятки прямых, крутая просьба на прямых
-#:   кольца 1.2% → 0.1% без него, 09-30); курс, где путь выпрямляется, — восьмая, четверть, половина оборота и разворот. Какую крутизну тело возьмёт на своём ходу, решают ноги (строка «надо повернуть» — спрос на ходу против прожитого
-#:   поворота): поле видит все пути, ход падает, пока нужный поворот не станет посильным.
+#: ПРЕДЕЛ РУЛЯ — кривизна не круче радиуса 8 высот глаза (1/высота глаза): какая полоса — дорога, поле пока не читает
+#:   (роадмап 57), и крутой путь в тротуар для него так же возможен, как дорога (⊗ полный поворот руля 0.3, живьём 09-30 live13w:
+#:   своя дуга ног заворачивала в припаркованный ряд)
 FULL_LOCK = 0.12
-_U = np.linspace(-1.0, 1.0, 49)
-ARCS = FULL_LOCK * np.sign(_U) * _U * _U
-TURNS = np.pi * np.array([0.125, 0.25, 0.5, 1.0])
-_K = np.broadcast_to(ARCS[:, None], (ARCS.size, TURNS.size))       # (кривизна × курс)
-_TH = np.sign(_K) * TURNS[None, :]                                  # курс — в сторону своей дуги; у прямой ноль
-_CURVED = _K != 0.0
-_R = np.where(_CURVED, 1.0 / np.where(_CURVED, _K, 1.0), 1.0)       # радиус со знаком (у прямой не читается)
-_S_END = np.where(_CURVED, np.abs(_TH * _R), 0.0)                  # длина дуги до выпрямления, высот глаза
-_E = np.stack([np.where(_CURVED, _R * np.sin(_TH), 0.0),           # где путь выпрямляется: вперёд · вбок
-               np.where(_CURVED, _R * (1.0 - np.cos(_TH)), 0.0)])
-_UD = np.stack([np.cos(_TH), np.sin(_TH)])                          # и куда дальше прямо
+#: НАПРАВЛЕНИЯ ПУТИ — от хода тела, туда, куда глаз дотягивается со своим диапазоном (орбита ⊕ свой ход глаза), шагом фовеи:
+#:   поле безопасного хода — над направлениями, не над дугами в метрах (Gibson & Crooks 1938; Игорь 09-28: «человек не считает
+#:   дальность, он смотрит скорость набегания»)
+from adapters.eye import EYE_ORBIT_DEG, EYE_RANGE_DEG, FOVEA_HALF_DEG  # noqa: E402
+PATH_DIRS = np.radians(np.arange(-(EYE_ORBIT_DEG + EYE_RANGE_DEG), EYE_ORBIT_DEG + EYE_RANGE_DEG + 1e-9, FOVEA_HALF_DEG))
 
 
-def along_paths(fwd, side, half) -> np.ndarray:
-    """ГДЕ ПУТИ ВСТРЕЧАЮТ ТОЧКИ ЗЕМЛИ (вперёд `fwd` · вбок `side`, высот глаза): (кривизна × курс × точка) — длина пути до
-    места, где точка лежит в его полосе ±`half`, высот глаза; ∞ — путь мимо. Путь — дуга до своего курса, дальше прямо."""
-    f, s = np.asarray(fwd, dtype=float)[None, None, :], np.asarray(side, dtype=float)[None, None, :]
-    R = _R[..., None]
-    # дуга: где точка лежит по ходу дуги (угол у центра поворота) и как далеко от неё поперёк
-    phi = np.arctan2(f / R, (R - s) / R)
-    s_arc = phi * R
-    on_arc = (_CURVED[..., None] & (s_arc >= 0.0) & (np.abs(phi) <= np.abs(_TH)[..., None])
-              & (np.abs(np.hypot(f, s - R) - np.abs(R)) < half))
-    # прямая после выпрямления
-    dx, dy = f - _E[0][..., None], s - _E[1][..., None]
-    t = dx * _UD[0][..., None] + dy * _UD[1][..., None]
-    on_line = (t >= 0.0) & (np.abs(dy * _UD[0][..., None] - dx * _UD[1][..., None]) < half)
-    return np.minimum(np.where(on_arc, s_arc, np.inf), np.where(on_line, _S_END[..., None] + t, np.inf))
-
-
-def path_in_view(hor: float) -> np.ndarray:
-    """(кривизна × курс) — длина пути, пока он не ушёл дальше горизонта `hor` (высот глаза): дальше открытость не судится."""
-    R = np.abs(_R)
-    phi = 2.0 * np.arcsin(np.minimum(1.0, hor / (2.0 * R)))           # дуга уходит за горизонт на этом угле у центра
-    ex, eu = _E[0] * _UD[0] + _E[1] * _UD[1], _E[0] ** 2 + _E[1] ** 2
-    t = -ex + np.sqrt(np.maximum(0.0, ex * ex - eu + hor * hor))    # прямая после выпрямления — до горизонта
-    arc_out = _CURVED & (hor < 2.0 * R) & (phi <= np.abs(_TH))
-    return np.where(arc_out, phi * R, _S_END + t)
-
-
-def path_point(i: int, j: int, s: float) -> tuple:
-    """Точка пути (кривизна `i`, курс `j`) на длине `s`: (вперёд, вбок), высот глаза."""
-    r = float(_R[i, j])
-    if not _CURVED[i, j]:
-        return float(s), 0.0
-    if s <= float(_S_END[i, j]):
-        a = s / r
-        return r * np.sin(a), r * (1.0 - np.cos(a))
-    d = s - float(_S_END[i, j])
-    return float(_E[0][i, j] + d * _UD[0][i, j]), float(_E[1][i, j] + d * _UD[1][i, j])
 #: меньше клеток земли, чем спиц в кольце сетчатки, — поток земли не читается (мир не течёт: тело стоит)
 from adapters.eye import SPOKES as SPOKES_LEAST  # noqa: E402
 
@@ -196,46 +144,30 @@ def around(m):
             | np.pad(m, ((0, 1), (0, 0)))[1:])
 
 
-def way_of(G, x, gam, q, near, lines, turn, step_s, norm, area=None, stood=None, held=None, carried=None, hor=None,
-           looked=None, tired=0.0, recent=None) -> dict:
-    """ПУТЬ — ЗАКОН ЧТЕНИЯ, без метров (Игорь 09-28: «человек не считает дальность, он смотрит скорость набегания»). Клетки:
-    места от оси тела (`x` — вправо, `gam` — ниже, рад), доля пути до содержимого за шаг `q`; `near` — насколько содержимое
-    клеток ближе земли на своём месте, его точность и судится ли клетка (`nearer`); края на земле `lines` (вперёд · вбок,
-    высот глаза: видимые и те, что едут с моим ходом); свой поворот за шаг `turn` (рад, вправо — плюс); ход тела `G` (доля
-    высоты глаза за шаг); прожитая настойчивость поля `norm`; `area` — телесный угол клеток, читающих набегание (поток сцены);
-    `stood` — что стояло на прошлом шаге; `held` — просвет, который поле держало прошлым шагом (кривизны); `carried` —
-    стоявшее прежде, увезённое моим ходом туда, где оно теперь (вперёд · вбок · ниже глаза, высот глаза; `Vision._carry`):
-    стоит, пока свидетель не увидит там землю; `hor` — докуда глаз видит края на земле, высот глаза (прожитое, `Vision._way`;
-    не дано — верхний дециль краёв этого шага); `looked(рад)` — смотрел ли глаз недавно в это направление, 0…1 (метки
-    осмотра); `tired` — насколько устало ожидание тела (0…1, `Wheel.tired`); `recent` — какие из увезённых глаза видели
-    недавно (картина той стороны, куда не смотришь, держится, пока свежа, — потом её надо проверить взглядом). Всё — в системе ХОДА: вперёд — туда, куда тело
-    идёт (глядя назад — назад).
+def way_of(G, x, gam, q, near, turn, step_s, norm, area=None, stood=None, held=None, hor=None, tired=0.0) -> dict:
+    """ПУТЬ — ОДНО ПОЛЕ НАД НАПРАВЛЕНИЯМИ (Игорь 10-02: «пять механизмов… должны эмерджентно выводиться»), без метров (09-28:
+    «человек не считает дальность, он смотрит скорость набегания»). Клетки: места от оси тела (`x` — вправо, `gam` — ниже,
+    рад), доля пути до содержимого за шаг `q`; `near` — насколько содержимое клеток ближе земли на своём месте, его точность и
+    судится ли клетка (`nearer`); свой поворот за шаг `turn` (рад, вправо — плюс); ход тела `G` (доля высоты глаза за шаг);
+    прожитая настойчивость поля `norm`; `area` — телесный угол клеток, читающих набегание (поток сцены); `stood` — что стояло на
+    прошлом шаге (его держит перенос поля); `held` — состояние карты направлений прошлого шага; `hor` — докуда глаз видит землю
+    вдоль хода, высот глаза (прожитое, `Vision._way`); `tired` — насколько устало ожидание тела (`Wheel.tired`). Всё — в системе
+    ХОДА: вперёд — туда, куда тело идёт (глядя назад — назад).
 
-    СТОИТ то, что ближе земли на своём месте сверх двух своих точностей, на росте тела (ниже горизонта глаза: что выше,
-    проходит над ним), и только как вещь — накрывает не одну клетку и держится во времени. Как далеко — `1/(чтение + sin γ)`,
-    высот глаза. ОДНО ЧТЕНИЕ — ДОКУДА ПУТЬ ОТКРЫТ, и его читают все звенья (поле безопасного хода — Gibson & Crooks 1938):
-    популяция путей (`ARCS` × `TURNS` — дуга до курса, дальше прямо), каждый закрывает стоящее в его полосе, за краем,
-    который тело на нём пересечёт, он открыт наполовину, а дальше горизонта открытость не судится; открытость пути — докуда
-    он открыт, в мере того, сколько его в виду; каждая кривизна выпрямляется туда, где открыта сильнее. РУКАМ И ВЗГЛЯДУ —
-    куда открыто: просветы — холмы популяции (подряд открытые сверх обычного кривизны), между ними ЛАТЕРАЛЬНОЕ ТОРМОЖЕНИЕ —
-    холм, чья опора сильнее (вход ⊕ то, что поле держало прошлым шагом), гасит прочие (Ottes, Van Gisbergen & Eggermont 1984;
-    Trappenberg et al. 2001), куда открыто — популяционный вектор выбранного холма (Lee, Rohrer & Sparks 1988), настойчивость
-    — доля открытого сверх обычного. НОГАМ — три грани того же чтения на пути САМОГО ТЕЛА (полоса ±½ высоты глаза: мир,
-    текущий мимо, внимания не стоит — Игорь 09-29): ОТКРЫТО — докуда открыт путь, которым тело идёт (своя дуга — поворот на
-    ход; стоящее тело пойдёт туда, куда поле открыто на ЭТОМ шаге), в мере горизонта; ПРОЧЬ — насколько закрыты ВСЕ пути: ни
-    один не уводит тело мимо того, что стоит впереди; НАБЕГАНИЕ — того, что стоит на своей дуге, 1/с (медиана набегания его клеток).
-    ПОЗАДИ (`behind`) — то же «прочь» в обратную сторону, по тому, что тело знает о ней (околотелесное пространство): куда
-    отходить и куда смотреть. ПРОСВЕТ, КУДА ГЛАЗ НЕ СМОТРЕЛ, ПРИЗРАЧЕН (Игорь 10-01: «пока я на него не смотрю, я его почти не
-    оцениваю… хочу понять — смотрю»): курс берёт его вполсилы, взгляд он зовёт в полную.
-    → {`loom` (None — глаз не читал, 0 — ничего не набегает), `open` · `away` · `behind` (доли 0…1), `flow`, `ground` (1/с), `stood`
-    (клетки), `ask` — куда открыто, 1/высота глаза: идущему — в мере прожитой настойчивости, стоящему — как есть (None — не прожито
-    или краёв не видно),
-    `way` — направление дальней открытой точки выбранного пути в той же мере, рад от оси тела (глазу), `ways` — дальние
-    точки прочих просветов с их опорой в доле выбранного [(рад, доля), …], `insist`, `held` — выбранный просвет (кривизны),
-    `points` — стоящее этого шага (вперёд · вбок · ниже глаза, высот глаза)}."""
+    СТОИТ то, что ближе земли на своём месте сверх двух своих точностей, на росте тела (ниже горизонта глаза), и только как вещь —
+    накрывает не одну клетку и стояло прошлым шагом. ОТКРЫТОСТЬ НАПРАВЛЕНИЯ — сколько ходу до встречи в нём, в мере горизонта:
+    стоящая клетка с набеганием q придёт через G/q высот глаза хода и закрывает направления, которые тело на этом ходу
+    заденет, — в угле его полуширины на той дали (`atan(½·q/G)`: близкое закрывает больше направлений само), до доли
+    G/(q·горизонт). Выбор — холм открытого сверх обычного: ЛАТЕРАЛЬНОЕ ТОРМОЖЕНИЕ (Ottes, Van Gisbergen & Eggermont 1984;
+    Trappenberg et al. 2001), опора холма — его вход ⊕ прошлое состояние той же карты, повёрнутое моим поворотом (карта держит
+    себя сама); куда открыто — популяционный вектор холма (Lee, Rohrer & Sparks 1988). НОГАМ — грани того же поля: ОТКРЫТО —
+    вдоль хода, ПРОЧЬ — насколько закрыты все направления, НАБЕГАНИЕ — того, что стоит на ходу, 1/с. О заде поле не знает:
+    ПОЗАДИ — ноль. → {`loom`, `open` · `away` · `behind` (доли 0…1), `flow`, `ground` (1/с), `stood` (клетки), `ask` — дуга к
+    хорде выбранного направления, 1/высота глаза, в мере настойчивости (None — не прожито или горизонта нет), `way` — выбранное
+    направление в той же мере, рад от оси тела (глазу), `ways` — прочие холмы [(рад, доля), …], `insist`, `held` — карта
+    выбранного, `points` — None}."""
     out = {"loom": None, "open": None, "away": None, "behind": None, "flow": float("nan"), "ground": float("nan"), "way": None,
-           "ways": [], "ghost": None,
-           "ask": None, "insist": float("nan"), "stood": None, "held": None, "points": None}
+           "ways": [], "ghost": None, "ask": None, "insist": float("nan"), "stood": None, "held": None, "points": None}
     if q is None:
         return out
     if area is not None:
@@ -247,109 +179,55 @@ def way_of(G, x, gam, q, near, lines, turn, step_s, norm, area=None, stood=None,
     eps, sig, judged = near
     stand = judged & (gam > 0.0) & (eps > 2.0 * sig)
     # стоящее — вещь: накрывает не одну клетку (стоит и соседняя по сетчатке) и держится во времени (стояло и на прошлом шаге —
-    #   здесь или по соседству: за шаг вещь уходит не дальше соседней клетки). Одиночная клетка одного мига — шум чтения
+    #   здесь или по соседству). Одиночная клетка одного мига — шум чтения
     stand &= (np.roll(stand, 1, axis=1) | np.roll(stand, -1, axis=1) | np.pad(stand, ((1, 0), (0, 0)))[:-1]
               | np.pad(stand, ((0, 1), (0, 0)))[1:])
     out["stood"] = stand.copy()
     stand &= around(stood) if stood is not None else np.zeros_like(stand)
-    R = 1.0 / (eps[stand] + np.sin(gam[stand]))                       # высот глаза вдоль луча
-    fwd, side = R * np.cos(x[stand]), R * np.sin(x[stand])
-    out["points"] = np.stack([fwd, side, R * np.sin(gam[stand])], axis=1)
-    fresh = fwd.size
-    fresh_now = np.ones(fresh, dtype=bool)
-    if carried is not None and len(carried):
-        # стоявшее прежде стоит там, куда его увёз мой ход: у бока тела, где глаза не видят парой, — тоже (околотелесное)
-        fwd, side = np.r_[fwd, carried[:, 0]], np.r_[side, carried[:, 1]]
-        fresh_now = np.r_[fresh_now, np.ones(len(carried), dtype=bool) if recent is None else np.asarray(recent, dtype=bool)]
-    lines = np.zeros((0, 2)) if lines is None else np.asarray(lines, dtype=float)
-    toward = 0.0
-    hor = float(hor) if hor else (float(np.percentile(lines[:, 0], 90)) if len(lines) else None)
+    if not (flows and hor):
+        return out
+    qs, xs = q[stand], x[stand]
+    lit = np.isfinite(qs) & (qs > 1e-9)
+    qs, xs = qs[lit], xs[lit]
+    reach = G / qs                                                # ходу до встречи, высот глаза
+    half = np.arctan(BODY_HALF / reach)                           # полуширина тела на той дали
+    shut = np.abs(PATH_DIRS[None, :] - xs[:, None]) < half[:, None]
+    opened = np.where(shut, np.clip(reach / float(hor), 0.0, 1.0)[:, None], 1.0).min(axis=0, initial=1.0)
+    over = np.clip(opened - float(opened.mean()), 0.0, None)
+    tot, whole = float(over.sum()), float(opened.sum())
+    out["insist"] = tot / whole if whole > 0.0 else 0.0
+    # холмы — подряд открытые сверх обычного направления; опора — вход ⊕ прошлое состояние карты, повёрнутое моим поворотом
+    prev = (np.interp(PATH_DIRS + float(turn), PATH_DIRS, held, left=0.0, right=0.0)
+            if held is not None else np.zeros_like(opened))
+    on = over > 0.0
+    hill = np.where(on, np.cumsum(on & ~np.r_[False, on[:-1]]), 0)
+    nh = int(hill.max())
+    raw = np.bincount(hill, weights=over, minlength=nh + 1)
+    support = raw + np.bincount(hill, weights=prev, minlength=nh + 1)
+    support[0] = 0.0
+    best = int(np.argmax(support))
+    chosen = over * (hill == best) if tot > 0.0 else over
+    out["held"] = chosen
 
-    def own(k) -> np.ndarray:
-        """Что стоит в полосе самого тела на дуге `k`."""
-        return (np.abs(side - 0.5 * k * fwd * fwd) < BODY_HALF) & (fwd > 0.0)
-
-    def opened_to(m) -> float:
-        """Докуда открыт путь тела в мере горизонта: до ближайшего из стоящего в его полосе (`m`)."""
-        return 1.0 if not m.any() else (min(1.0, float(fwd[m].min()) / hor) if hor else 0.0)
-    # ПУТЬ САМОГО ТЕЛА: своя дуга — поворот на ход, не круче путей поля
-    ahead = own(max(-FULL_LOCK, min(FULL_LOCK, float(turn) / G))) if flows else None
-    if hor:
-        # горизонт — докуда глаз видит края на земле: дальше открытость не судится. Путь вдоль дороги пересекает края позже
-        #   всех — он и открыт сильнее: дорога тянет
-        far = np.hypot(lines[:, 0], lines[:, 1]) >= NEAR_POINT            # ближе ближней точки — капот и то, что под телом
-        view = path_in_view(hor)
-        s_st = along_paths(fwd, side, LANE_HALF)                          # стоящее закрывает путь с зазором
-        stop = np.minimum(s_st.min(axis=2, initial=np.inf), view)
-        # ПРОЧЬ: докуда открыт самый открытый из путей — ни один не уводит мимо того, что стоит ВПЕРЕДИ (дальше ближней точки:
-        #   что ближе, то у бока тела — его тело уже минует, и пути оно не закрывает)
-        out["away"] = 1.0 - float((np.minimum(np.where(s_st >= NEAR_POINT, s_st, np.inf).min(axis=2, initial=np.inf), view)
-                                   / view).max())
-        # то же в обратную сторону — по тому, что тело знает о ней и видело недавно: картина стороны, куда не смотришь, держится,
-        #   пока свежа (Игорь 10-01: «повернул голову — держишь картину… и периодически смотришь, меняется ли»)
-        s_bk = along_paths(-fwd[fresh_now], -side[fresh_now], LANE_HALF)
-        out["behind"] = 1.0 - float((np.minimum(np.where(s_bk >= NEAR_POINT, s_bk, np.inf).min(axis=2, initial=np.inf), view)
-                                     / view).max())
-        # докуда путь открыт, в мере того, сколько его в виду: КАЖДЫЙ край, который тело на нём пересечёт, открывает то, что
-        #   за ним, наполовину (открытость множится вдоль пути; пересечения считаются четвертями октавы длины пути — так
-        #   сетчатка мерит даль). Одинокий край у тела режет все пути поровну и курса не меняет; иная среда — плитка, разметка,
-        #   трава — вся в краях и закрыта; гладкая дорога открыта: край дороги есть граница сред (Игорь 09-29)
-        s_ln = along_paths(lines[far, 0], lines[far, 1], BODY_HALF)
-        nb = max(1, int(np.ceil(4.0 * np.log2(max(float(view.max()), NEAR_POINT) / NEAR_POINT))))
-        met = np.isfinite(s_ln)
-        b = np.floor(4.0 * np.log2(np.where(met, np.maximum(s_ln, NEAR_POINT), NEAR_POINT) / NEAR_POINT)).astype(int)
-        met &= b < nb
-        crossed = np.zeros(view.shape + (nb,), dtype=bool)
-        ki, ti, _ni = np.nonzero(met)
-        crossed[ki, ti, b[met]] = True
-        lo = NEAR_POINT * 2.0 ** (0.25 * np.arange(nb))
-        seg = np.clip(np.minimum(lo * 2.0 ** 0.25, stop[..., None]) - lo, 0.0, None)
-        opens = (np.minimum(stop, NEAR_POINT) + (HALF_SATURATED ** np.cumsum(crossed, axis=2) * seg).sum(axis=2)) / view
-        j = opens.argmax(axis=1)                                          # каждая кривизна выпрямляется туда, где открыта сильнее
-        rows = np.arange(ARCS.size)
-        opened, reach = opens[rows, j], stop[rows, j]
-        over = np.clip(opened - float(opened.mean()), 0.0, None)
-        tot, whole = float(over.sum()), float(opened.sum())
-        out["insist"] = tot / whole if whole > 0.0 else 0.0
-
-        def aim(w) -> float:
-            """Направление дальней открытой точки просвета — популяцией его путей, рад от оси тела."""
-            a = np.array([np.arctan2(*path_point(i, int(j[i]), float(reach[i]))[::-1]) for i in np.flatnonzero(w > 0.0)])
-            return float((w[w > 0.0] * a).sum() / w[w > 0.0].sum())
-        # холмы популяции — подряд открытые сверх обычного кривизны; опора холма — его вход (в мере того, смотрел ли туда глаз:
-        #   непосмотренный — вполсилы) ⊕ то, что поле держало там прошлым шагом
-        on = over > 0.0
-        hill = np.where(on, np.cumsum(on & ~np.r_[False, on[:-1]]), 0)
-        nh = int(hill.max())
-        raw = np.bincount(hill, weights=over, minlength=nh + 1)
-        seen_h = np.ones(nh + 1)
-        if looked is not None and nh:
-            seen_h[1:] = [looked(aim(over * (hill == h))) for h in range(1, nh + 1)]
-        support = raw * (HALF_SATURATED + HALF_SATURATED * seen_h) + np.bincount(
-            hill, weights=held if held is not None else np.zeros_like(over), minlength=nh + 1)
-        support[0] = 0.0
-        best = int(np.argmax(support))
-        chosen = over * (hill == best) if tot > 0.0 else over
-        out["held"] = chosen
-        toward = float((chosen * ARCS).sum() / chosen.sum()) if chosen.sum() > 0.0 else 0.0
-        if norm:
-            # спрос — в мере прожитой настойчивости поля ⊕ того, насколько закрыт путь самого тела, В МЕРЕ УСТАЛОСТИ ОЖИДАНИЯ:
-            #   закрытое впереди тело сперва ждёт — за машиной едут, и это нормально (Игорь 10-01: «главное — стартовать, если
-            #   поехала другая»), — и лишь ожидание, которому мир не ответил, отдаёт курс обходу (live15f E1: обход сразу увёл
-            #   тело на встречку, 13 касаний); стоящее тело ставит колесо туда, куда пойдёт, в той же мере
-            scale = min(1.0, out["insist"] / float(norm) + (1.0 - opened_to(ahead)) * float(tired)) if flows else float(tired)
-            out["ask"] = toward * scale
-            out["way"] = aim(chosen) * scale if chosen.sum() > 0.0 else 0.0
-            # прочие просветы зовут взгляд своей силой в доле выбранного — непосмотренный в полную, посмотренный вполовину
-            out["ways"] = [(aim(over * (hill == h)), min(1.0, float(raw[h] / raw[best])) * (1.0 - HALF_SATURATED * seen_h[h]))
-                           for h in range(1, nh + 1) if h != best and raw[h] > 0.0]
-    if not flows:
-        ahead = own(out["ask"] if out["ask"] is not None else 0.0)   # стоящее тело пойдёт туда, куда поставит колесо
-    out["open"] = opened_to(ahead)
-    qs = q[stand][ahead[:fresh]]
-    qs = qs[np.isfinite(qs)]
-    if flows and qs.size:
-        out["loom"] = max(0.0, float(np.median(qs))) / step_s
+    def aim(w) -> float:
+        """Популяционный вектор холма — направление, рад от оси тела."""
+        return float((w * PATH_DIRS).sum() / w.sum()) if w.sum() > 0.0 else 0.0
+    th = aim(chosen)
+    own = float(np.interp(0.0, PATH_DIRS, opened))
+    if norm:
+        # спрос — дуга к хорде выбранного направления на его открытой дали, в мере прожитой настойчивости поля ⊕ того,
+        #   насколько закрыт путь самого тела, В МЕРЕ УСТАЛОСТИ ОЖИДАНИЯ: закрытое впереди тело сперва ждёт (Игорь 10-01)
+        chord = max(float(hor) * float(np.interp(th, PATH_DIRS, opened)), NEAR_POINT)
+        scale = min(1.0, out["insist"] / float(norm) + (1.0 - own) * float(tired))
+        out["ask"] = max(-FULL_LOCK, min(FULL_LOCK, 2.0 * np.sin(th) / chord)) * scale
+        out["way"] = th * scale
+        out["ways"] = [(aim(over * (hill == h)), min(1.0, float(raw[h] / raw[best])) * HALF_SATURATED)
+                       for h in range(1, nh + 1) if h != best and raw[h] > 0.0]
+    out["open"] = own
+    out["away"] = 1.0 - float(opened.max())
+    ahead = np.abs(xs) < half
+    if ahead.any():
+        out["loom"] = max(0.0, float(np.median(qs[ahead]))) / step_s
     return out
 
 
@@ -371,9 +249,7 @@ class Vision:
         self._neck_now = 0.0             # где голова стоит на теле на этом шаге, рад
         self.world = None                # прожитое последнего шага мира: shift · surprise · explained · путь
         self._stood = None               # что стояло на прошлом шаге (клетки взгляда): вещь держится во времени
-        self._held = None                # просвет, который поле дуг выбрало прошлым шагом: выбор держится, пока открыт
-        self._carried = None             # стоявшее прежде: вперёд · вбок · ниже глаза, высот глаза — едет с моим ходом
-        self._lines_held = None          # линии на земле, что глаз видел: вперёд · вбок · след клетки, высот глаза — едут с ходом
+        self._held = None                # карта направлений, выбранная прошлым шагом: выбор держится, пока открыт
         self._reach = None               # докуда глаз видит линии вдоль хода — прожитое глаза (`Lived`, окно глаза)
         self._witness = None             # свидетели пути: точность хода и глаз по кольцам ⊕ узор земли глаз (`_way`)
         self.event = False               # событие мира на последнем шаге — неожиданность из ряда вон над своей историей
@@ -487,10 +363,8 @@ class Vision:
         #   разворачивается кругом; края и стоявшее на сетчатке — прежнего взгляда
         from process.body import on_head
         back = bool(own["back"])
-        if own["flip"] and self._carried is not None:
-            self._carried = self._carried * np.array([-1.0, -1.0, 1.0, 1.0])
         if own["flip"]:
-            self._lines_held = self._stood = self._held = None
+            self._stood = self._held = None
         self._back, self._neck_now = back, 0.0 if neck is None else float(neck)
         forward = on_head(np.pi if back else 0.0, 0.0, self._neck_now)
         # набегает только на тело, которое идёт: у источника без отолитов (стол, доска) тела нет — закон руля и взгляда
@@ -550,7 +424,7 @@ class Vision:
             #   5.9 клетки против 18.6 следующим шагом того же взгляда; прочтённое картой — 25.4 против 24.4)
             self._stood = fld.carry_cells(self._stood) >= HALF_SATURATED
         if q is None or mu is None or not step_s > 0.0:
-            out = way_of(float("nan"), None, None, None, None, None, 0.0, step_s, None)
+            out = way_of(float("nan"), None, None, None, None, 0.0, step_s, None)
             if body is not None:
                 out["ground"] = float(body.flow)
             return out
@@ -601,27 +475,15 @@ class Vision:
         #   прячутся за ним, и горизонт этого шага ложился на сам фургон — поле замолкало)
         if self._reach is None:
             self._reach = Lived(EVENT_WINDOW_S)
-        if now.b.size:
-            self._reach.add(float(np.percentile(1.0 / np.tan(now.b), 90)), self.when)
+        if now.size:
+            self._reach.add(float(np.percentile(1.0 / np.tan(now), 90)), self.when)
         turn = float(took[0]) if took is not None else 0.0
-        step = gear * float(body.flow) * step_s if body is not None else (G if flows else 0.0)
-        pts = self._carry_lines(step, turn, now, (fx, fy))
-        carried, cells = self._carry(step, turn, x, gam, fld._width, ed, sd, eq, sq)
         from adapters.eye import default_eye
         fovea = float(default_eye().thf)
-        head_of = (np.pi if self._back else 0.0) - self._neck_now      # направление хода → система головы
 
-        def looked(a) -> float:
-            """Смотрел ли глаз недавно в направление `a` (рад от оси хода): след метки осмотра не дальше фовеи (0…1)."""
-            if not self.marks.acts:
-                return 0.0
-            m = np.asarray(self.marks.acts, dtype=float)
-            near = np.abs(np.remainder(m[:, 0] - (float(a) + head_of) + np.pi, 2.0 * np.pi) - np.pi) <= fovea
-            return float(min(1.0, m[near, 2].max())) if near.any() else 0.0
-        out = way_of(G, x, gam, q, nearer(ed, sd, eq, sq, gam.shape), pts[:, :2], turn, step_s,
+        out = way_of(G, x, gam, q, nearer(ed, sd, eq, sq, gam.shape), turn, step_s,
                      cb.limit("insist") if cb is not None else None, fld._area[:, None] * moves, self._stood, self._held,
-                     None if carried is None else carried[:, :3], self._reach.center(), looked, self.rt.wheel.tired(),
-                     None if carried is None else carried[:, 3] >= self.when - HOLD_MOMENTS * float(self.rt.MOMENT_S))
+                     self._reach.center(), self.rt.wheel.tired())
         self._stood, self._held = out["stood"], out["held"]
         # ПРИЗРАКИ — что один свидетель видит ближе земли, а поле не судит стоящим (далеко от фовеи клетка груба, едущее само
         #   свидетели не согласуют): тело знает, что там что-то есть, но не оценивает, пока не посмотрит (Игорь 10-01: «фургон
@@ -638,102 +500,18 @@ class Vision:
         gf, gs = R * np.cos(x), R * np.sin(x)
         out["ghost"] = cand & (gf > 0.0) & (np.abs(gs - 0.5 * k * gf * gf) < LANE_HALF + BODY_HALF) & (
             R < (self._reach.center() or np.inf))
-        # что глаза видят стоящим теперь, едет дальше свежим, а прежнее — там, где свежего нет
-        kept = None if carried is None else carried[~(cells[2] & out["stood"][cells[0], cells[1]])]
-        fresh = None if out["points"] is None else np.c_[out["points"], np.full(len(out["points"]), self.when)]
-        self._carried = fresh if kept is None or not len(kept) else (kept if fresh is None else np.r_[fresh, kept])
         if body is not None:
             out["ground"] = float(body.flow)       # ход тела, 1/с — и стоящего, и пятящегося
         return out
 
-    def _carry(self, step, turn, x, gam, width, ed, sd, eq, sq) -> tuple:
-        """СТОЯЩЕЕ ЕДЕТ С МОИМ ХОДОМ (пространственное обновление; околотелесное пространство — Graziano & Gross 1994…98: что
-        увидено впереди, держится и у бока тела, где двух глаз уже нет): стоявшее прежде сдвигается на шаг тела `step` (высот
-        глаза, пятясь — назад) и поворот каналов `turn` (вправо — плюс) и стоит, пока свидетель не увидит на его месте землю —
-        глаза, где видят парой (чтение не дальше своей точности от узора), ход — где глаз нет; минованное (позади глаза дальше
-        его высоты) уходит. → (увезённое: вперёд · вбок · ниже глаза; (кольцо, спица, легло ли во взгляд) каждого) или
-        (None, None)."""
-        c = self._carried
-        if c is None or not len(c):
-            return None, None
-        f, s = c[:, 0] - step, c[:, 1]
-        ct, st = np.cos(turn), np.sin(turn)
-        c = np.stack([f * ct + s * st, -f * st + s * ct, c[:, 2], c[:, 3]], axis=1)
-        # минованное и то, на что глаз сейчас не смотрит, остаётся знанием тела о своём пространстве (Игорь 10-01: «повернул
-        #   голову — в голове держишь картину, что было перед тобой»): пока лежит в пространстве, где тело может развернуться, —
-        #   ближе длины самого крутого пути до разворота (`π / FULL_LOCK`) или горизонта, если тот дальше. Не горизонт этого
-        #   взгляда: обернувшись, тело видит назад короче и забывало фургон впереди раньше, чем от него отошло (live15e E2:
-        #   голова оборачивалась четырежды, стоянка 58 с)
-        hor = self._reach.center() if self._reach is not None else None
-        c = c[np.hypot(c[:, 0], c[:, 1]) < max(float(hor or 0.0), np.pi / FULL_LOCK)]
-        if not len(c):
-            return None, None
-        cx = np.arctan2(c[:, 1], c[:, 0])
-        cg = np.arctan2(c[:, 2], np.hypot(c[:, 0], c[:, 1]))              # (4-й столбец — когда глаза видели его)
-        d = np.hypot(x[None] - cx[:, None, None], gam[None] - cg[:, None, None]).reshape(len(c), -1)
-        flat = d.argmin(axis=1)
-        r, k = np.unravel_index(flat, x.shape)
-        seen = d[np.arange(len(c)), flat] <= width[r]               # легло в клетку взгляда
-        ground = np.zeros(x.shape, dtype=bool)
-        eyes = np.zeros(x.shape, dtype=bool)
-        if ed is not None:
-            eyes = np.isfinite(ed) & np.isfinite(sd)
-            ground |= eyes & (ed <= sd)
-        if eq is not None:
-            ground |= ~eyes & np.isfinite(eq) & np.isfinite(sq) & (eq <= sq)
-        keep = ~(seen & ground[r, k])
-        c, r, k, seen = c[keep], r[keep], k[keep], seen[keep]
-        if not len(c):
-            return None, None
-        return c, (r, k, seen)                                       # вне взгляда оно держится памятью хода
-
-    def _carry_lines(self, step, turn, now, foe) -> np.ndarray:
-        """ЛИНИИ ЕДУТ С МОИМ ХОДОМ (Игорь 09-29: «в следующий миг это кусок того же самого + сдвиг + новое»): прежние точки
-        линий лежат на земле и сдвигаются на шаг тела `step` и поворот каналов `turn` — на земле скачок глаза масштаба не
-        меняет, и то же остаётся тем же (на сетчатке тот же кусок после скачка ложится на клетки другого размера и звучит
-        иначе: плотный слой мелких клеток переставлял линии на шаге саккады, как и мгновенный взгляд, — 97 клеток против 18,
-        мерено 09-29); новое — линии, что глаз видит сейчас (`now`), — встаёт на их место, а прежнюю точку снимает лишь
-        свидетель не грубее: клетка этого взгляда, чей след на земле не шире её следа, видит там не линию (склейка через саккаду
-        по надёжности — Wolf & Schütz 2015; Ganmor, Landy & Simoncelli 2015); минованное (позади глаза) уходит. → (вперёд ·
-        вбок · след клетки, высот глаза) — держимые и свежие."""
-        from adapters.eye import TWO_PI, parvo_eye
-        fr = 1.0 / np.tan(now.b)
-        fresh = np.stack([fr, fr * np.tan(now.x), now.foot], axis=1)
-        c = self._lines_held
-        if c is not None and len(c):
-            f, s = c[:, 0] - step, c[:, 1]
-            ct, st = np.cos(turn), np.sin(turn)
-            c = np.stack([f * ct + s * st, -f * st + s * ct, c[:, 2]], axis=1)
-            c = c[c[:, 0] > 0.0]
-            # где каждая держимая точка лежит на мелкой сетке этого взгляда
-            gx, gy = np.arctan2(c[:, 1], c[:, 0]) + float(foe[0]), float(foe[1]) - np.arctan2(1.0, c[:, 0])
-            edge = np.asarray(parvo_eye()._ang[1], dtype=float)
-            r = np.searchsorted(edge, np.hypot(gx, gy), side="right") - 1
-            step_a = TWO_PI / float(now.line.shape[1])
-            k = (np.floor((np.arctan2(gy, gx) % TWO_PI + 0.5 * step_a) / step_a).astype(int)) % now.line.shape[1]
-            inside = (r >= 0) & (r < now.line.shape[0])
-            ri, ki = np.where(inside, r, 0), np.where(inside, k, 0)
-            witness = inside & now.seen[ri, ki] & (now.line[ri, ki] | (now.foot_all[ri, ki] <= c[:, 2]))
-            c, cell = c[~witness], np.where(inside, ri * now.line.shape[1] + ki, -1)[~witness]
-            # держимое одной клетки — одно: самое резкое
-            o = np.lexsort((c[:, 2], cell))
-            c, cell = c[o], cell[o]
-            first = (cell < 0) | np.r_[True, cell[1:] != cell[:-1]]
-            fresh = np.r_[fresh, c[first]]
-        self._lines_held = fresh
-        return fresh
-
-    def _lines(self, sight, foe, stood=None) -> SimpleNamespace:
+    def _lines(self, sight, foe, stood=None) -> np.ndarray:
         """КРАЯ НА ЗЕМЛЕ, КОТОРЫЕ ГЛАЗ ВИДИТ СЕЙЧАС — мелкие клетки взгляда под горизонтом, чья энергия ОРИЕНТИРОВАНА: лежит
         вдоль одной оси, какой бы та ни была (вектор энергии по ориентациям, `|Σ E_θ·e^{2iθ}|`: у фактуры без оси он гасит себя
         сам; не ниже половины сильнейшего в кадре — 99-й перцентиль), и край — ВЕЩЬ, А НЕ КЛЕТКА (тот же закон, что у стоящего):
         он тянется вдоль себя дальше своей ширины — оба соседа по его собственной оси тоже ориентированы той же осью; зерно
-        асфальта, пятно, блик оси не держат. Край дороги — граница сред, и на земле она видна линией (Игорь 09-29); вдоль хода
-        края держат тело на дороге (Lee & Lishman 1977; Beall & Loomis 1996), а изгиб виден краем ПОПЕРЁК хода — кромкой,
-        пересекающей путь (точка касания — Land & Lee 1994). Край лежит НА ЗЕМЛЕ: мелкая клетка, чья крупная стояла прошлым
-        шагом (`stood`, с соседями), земли не видит — грани стоящей вещи на землю не ложатся (у фургона они расходились веером
-        за него и закрывали обход). След клетки на земле — её ширина на дальности её луча, высот глаза. → (вправо · ниже фокуса краёв `x` · `b`, рад; их след `foot`; мелкая сетка этого взгляда — видит ли клетка землю
-        `seen`, край ли она `line`, её след `foot_all`)."""
+        асфальта, пятно, блик оси не держат. Край дороги — граница сред, и на земле она видна линией (Игорь 09-29). Край лежит НА
+        ЗЕМЛЕ: мелкая клетка, чья крупная стояла прошлым шагом (`stood`, с соседями), земли не видит — грани стоящей вещи на
+        землю не ложатся. → насколько ниже фокуса лежат края, рад."""
         from adapters.eye import TWO_PI, _torch, default_eye
         torch, dev = _torch()
         form = sight.fine
@@ -746,7 +524,7 @@ class Vision:
         ecc, edge = g.ecc[:n].cpu().numpy(), g.edge.cpu().numpy()
         ca, sa = g.ca.cpu().numpy(), g.sa.cpu().numpy()
         px, py = ecc[:, None] * ca[None, :], ecc[:, None] * sa[None, :]
-        x, b = px - float(foe[0]), float(foe[1]) - py
+        b = float(foe[1]) - py
         keep = form.seen.cpu().numpy() & (b > 0.0)
         if stood is not None:
             keep &= ~around(stood).reshape(-1)[self.field()._dev().fine.parent[:n].cpu().numpy()]
@@ -763,8 +541,7 @@ class Vision:
             inside = (r >= 0) & (r < n)
             r = np.where(inside, r, 0)
             whole &= inside & line[r, k] & (np.cos(2.0 * (phi - phi[r, k])) >= np.sqrt(HALF_SATURATED))
-        foot = w / np.sin(np.clip(b, 1e-6, None))
-        return SimpleNamespace(x=x[whole], b=b[whole], foot=foot[whole], seen=keep, line=whole, foot_all=foot)
+        return b[whole]
 
     # ── фиксация ─────────────────────────────────────────────────────────────────────────────────
     def _appraise_frame(self, sight) -> None:
