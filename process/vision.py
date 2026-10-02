@@ -817,7 +817,7 @@ class Vision:
         act = (float(sight.gaze[0]), float(sight.gaze[1]))
         # вид мига идёт в яму вещи: «та же вещь» — по непрерывности взгляда, а не по имени; часы ямы — часы кадра
         dug = self.rt.thing._dig_thing([view], label=label, at=act, extent=float(extent))
-        from adapters.eye import head_view
+        from process.place_floor import head_view
         fld = self.field()                         # карта головы — с поля: громкость его мод ⊕ цвет его поверхности
         head = head_view(sight, np.abs(fld.V.detach().cpu().numpy()), fld.coarse_col())
         layout = self.rt.place._scene_layout(head)

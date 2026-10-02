@@ -204,30 +204,10 @@ class Sight:
     @property
     def disparity(self) -> np.ndarray:
         """(RINGS, SPOKES) — абсолютный диспаритет клетки: тангенс оси головы, tg tx_L − tg tx_R (= B/Z); взгляд глаза находит
-        его сдвигом в углах головы, прочитанным на сфере глаз (`_map_read`). `nan`, если клетка беспарна (или, у взгляда
-        глаза, её сдвиг тоньше полуузла сферы — пара его от нуля не отличает). Взгляд глаза читает его там же, где моды
-        (`_disparity_t`), и привозит с ними; здесь — для взгляда, собранного не глазом.
-
-        Горизонтальный сдвиг поворачивает фазу клетки на k·d·cosθ; сложение фазоров по ориентациям и есть
-        взвешивание апертурой. Однозначность ±σ клетки: периферия груба, фовея тонка. Биение меряет остаток от
-        точки сведения, поэтому к нему прибавлен tan(verge). Популяция каналов дальности вместо argmax по
-        сетке — `planning/rejected.md`."""
-        if self._disp is None:
-            if self.beat is None:
-                self._disp = np.full(self.z.shape[:2], np.nan)
-            else:
-                th = np.arange(self.z.shape[2]) * np.pi / self.z.shape[2]
-                # сетка кольца — ±σ его клетки при волне k = π/σ, так что k·g = π·u на всех кольцах: одна таблица
-                #   фаз и один матмул (кольца × спицы × ориентации) @ (ориентации × сетка) дают Re Σ_θ p·e^{−ik·g·cosθ}
-                u = np.linspace(-1.0, 1.0, _DISP_GRID)
-                sc = np.real(self.beat @ np.exp(-1j * np.pi * np.cos(th)[:, None] * u[None, :]))
-                # беспарная клетка молчит: argmax по сплошному nan отдал бы край сетки, ближайшую дальность кольца
-                ok = np.isfinite(sc).all(axis=2)
-                idx = np.argmax(np.where(ok[..., None], sc, -np.inf), axis=2)
-                sg = np.asarray(self.sigma, dtype=float)
-                grid = np.linspace(-sg, sg, _DISP_GRID, axis=-1)                  # (кольца, сетка), тангенс угла
-                self._disp = np.where(ok, np.take_along_axis(grid, idx, axis=1), np.nan) + np.tan(self.verge)
-        return self._disp
+        его сдвигом в углах головы на сфере глаз и привозит с модами (`_disparity_t`). `nan`, если клетка беспарна (или её сдвиг
+        тоньше полуузла сферы — пара его от нуля не отличает); без пары — сплошной `nan`. Популяция каналов дальности вместо
+        argmax по сетке — `planning/rejected.md`."""
+        return self._disp if self._disp is not None else np.full(self.z.shape[:2], np.nan)
 
     def verge_for(self, gaze) -> float:
         """Угол сведения, рад, который просит направление `gaze`, как его видно отсюда — грубая ступень лестницы:
@@ -1152,39 +1132,6 @@ def focal_px(fov_deg: float, width: float) -> float:
     """Фокус дырочной камеры в пикселях из поля зрения, градусы (`width = 1` — в долях ширины) — приборам, что рисуют кадр
     дырочной камеры (`focal`)."""
     return focal(PINHOLE, fov_deg, width)
-
-
-# ── КАРТА ГОЛОВЫ — что этот взгляд говорит о направлениях головы ─────────────────────────────────
-def _look_cell(x, y) -> tuple:
-    """Крупная клетка сетчатки вокруг её центра, покрывающая направление (x, y), рад от центра: кольцо — по краям колец, спица —
-    ближайшая → (плоский номер, внутри ли поля)."""
-    eye = default_eye()
-    n_r, n_s = eye.rings, eye.spokes
-    e = np.hypot(x, y)
-    a = np.remainder(np.arctan2(y, x), TWO_PI)
-    r = np.searchsorted(np.asarray(eye._ang[1], dtype=float), e, side="right") - 1
-    ok = (r >= 0) & (r < n_r)
-    sp = np.remainder(np.floor(a / (TWO_PI / n_s) + 0.5).astype(np.int64), n_s)
-    return np.clip(r, 0, n_r - 1) * n_s + sp, ok
-
-
-def head_view(sight, amp, col) -> SimpleNamespace:
-    """КАРТА ГОЛОВЫ — что поле говорит о направлениях ГОЛОВЫ: крупные клетки сетки головы (та же сетчатка с фовеей на оси
-    головы) берут громкость мод (`amp` — (R, S, O) клеток взгляда: громкость мод стоячего поля) и цвет (`col` — (R, S): цвет
-    поверхности поля, увиденный фовеей и перенесённый) у клетки взгляда, что покрывает их направление. Сцену узнают за одну фиксацию по грубой периферии (Larson & Loschky 2009; PPA — в поясе периферии, где
-    поля широки), и куда бы ни смотрел глаз, место одно: раскладка места и ожидание места живут на карте головы. У взгляда по
-    оси головы карта и взгляд — одно. → (громкость (R, S, O), цвет (R, S), клетка головы у каждой клетки взгляда (R, S; −1 —
-    вне поля) — обратный путь)."""
-    eye = default_eye()
-    ecc, alpha = np.asarray(eye.ecc_of(), dtype=float), np.asarray(eye._alpha, dtype=float)
-    g = (float(sight.gaze[0]), float(sight.gaze[1]))
-    hx, hy = cell_dirs(ecc, alpha)                                  # центры клеток головы
-    idx, ok = _look_cell(hx - g[0], hy - g[1])                      # клетка взгляда, покрывающая направление
-    a = np.asarray(amp)
-    amp = np.where(ok[..., None], a.reshape(-1, a.shape[2])[idx], 0.0)
-    hue = np.where(ok, np.asarray(col).reshape(-1)[idx], 0.0)
-    back, bok = _look_cell(*cell_dirs(ecc, alpha, g))               # клетки взгляда в системе головы
-    return SimpleNamespace(amp=amp, hue=hue, back=np.where(bok, back, -1))
 
 
 _DEFAULT: "Eye | None" = None
