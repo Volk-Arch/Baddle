@@ -388,7 +388,7 @@ class Vision:
         закона (`adapters.eye.optics_of`: поле глаза, разворот, наклон и крен пары, объектив, порядок плоскостей кадра); без
         закона — глаз тела `CAM`, ровная дырочная пара, плоскости дома (RGB)."""
         from adapters.eye import default_eye, optics_of
-        # спрошенный без пары берёт снятый с парой: моды левого глаза от пары не зависят, только биение
+        # спрошенный без пары берёт снятый с парой: глаз смотрит обоими, когда пара есть
         memo = self._memo
         if memo is not None and memo[0] is image and (right is None or memo[3] is right):
             return memo[1], memo[2]

@@ -67,9 +67,10 @@ class Marks:
 def saccade_field(sight, field: "object | None" = None, marks: "Marks | None" = None, spare=None, mem=None) -> tuple:
     """Два ландшафта (RINGS, SPOKES) в клетках сетчатки этого взгляда, без осмотренного (`marks`; `spare` — направление идущей
     фиксации, рад, система головы: её собственные метки её не тормозят) → (БЛУЖДАНИЕ, РАЗРЫВ).
-    БЛУЖДАНИЕ — энергия клетки как есть (что фовея досмотрит: тонкого остатка грубая клетка знать не может) ⊕ остаток против
-    ПАМЯТИ (`mem`, `Gaze.want_cells`: где раскладка расходится с ожидаемой, мир меняется в место), делённые на среднюю энергию
-    видимых клеток — доля, не размах. РАЗРЫВ — где продолжение порвалось: остаток стоячего поля (`InnerEye.residual`; шаг, на
+    БЛУЖДАНИЕ — энергия формы (что фовея досмотрит: тонкого остатка грубая клетка знать не может), в мере её плотности у фовеи
+    ⊕ остаток против
+    ПАМЯТИ (`mem`, `Gaze.want_cells`: где раскладка расходится с ожидаемой, мир меняется в место), каждое долей своего среднего
+    по видимым клеткам — доля, не размах. РАЗРЫВ — где продолжение порвалось: остаток стоячего поля (`InnerEye.residual`; шаг, на
     котором магно молчало, не судил ничего и не рвётся) сверх обычного остатка ЭТОГО шага (медиана ⊕ два робастных разброса
     видимых клеток), в мере его среднего — делительная нормировка: вспышка на неподвижном столе в десятки раз выше обычного, на
     ходу та же вспышка тонет в течении мира (слепота к изменению под общим мельканием — Rensink, O'Regan & Clark 1997). Разрыв —
@@ -83,22 +84,24 @@ def saccade_field(sight, field: "object | None" = None, marks: "Marks | None" = 
     from adapters.eye import default_eye
     thf = float(default_eye().thf)
     near = thf / (thf + np.asarray(sight.ecc, dtype=float))[:, None]
-    zz = zz * near
-    sal = np.where(seen, zz, 0.0)                                   # чего глаз не видит — не манит
-    if mem is not None:
-        sal = sal + np.where(seen, mem, 0.0)
-    e = float(zz[seen].mean()) if seen.any() else 0.0
+    form = zz * near
+    # каждое — долей своего среднего по видимым клеткам: форма — взвешенной энергии, остаток памяти — энергии, в которой его мерили
+    e = float(form[seen].mean()) if seen.any() else 0.0
+    er = float(zz[seen].mean()) if seen.any() else 0.0
     if e <= 1e-12:
-        return np.zeros_like(sal), np.zeros_like(sal)
+        return np.zeros_like(zz), np.zeros_like(zz)
+    sal = np.where(seen, form / e, 0.0)                             # чего глаз не видит — не манит
+    if mem is not None:
+        sal = sal + np.where(seen, mem / er, 0.0)
     free = 1.0 - (marks.covered(sight, spare) if marks is not None else 0.0)
     if field is None or not field.n:
-        return sal / e * free, np.zeros_like(sal)
+        return sal * free, np.zeros_like(sal)
     r = np.where(seen, field.residual(), 0.0)
     v = r[seen]
     med = float(np.median(v))
     bar = med + 2.0 * 1.4826 * float(np.median(np.abs(v - med)))
     m = float(v.mean())
-    return sal / e * free, (np.clip(r - bar, 0.0, None) / m * free if m > 1e-12 else np.zeros_like(r))
+    return sal * free, (np.clip(r - bar, 0.0, None) / m * free if m > 1e-12 else np.zeros_like(r))
 
 
 def found_extent(prio: np.ndarray, at, ecc, alpha, edge, sig: float) -> float:

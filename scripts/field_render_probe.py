@@ -93,7 +93,7 @@ def synth(eye, V, shape, fov_deg: float, gaze) -> np.ndarray:
         kk = np.conj(ker.reshape(ORIENTS, side, side))
         yy, xx = np.mgrid[-rad:rad + 1, -rad:rad + 1].astype(np.float32)
         env = np.exp(-(xx * xx + yy * yy) / (2.0 * s_o * s_o)).astype(np.float32)
-        px, py = cx[r] / sc, cy[r] / sc
+        px, py = (cx[r] - 0.5 * (sc - 1)) / sc, (cy[r] - 0.5 * (sc - 1)) / sc    # узел октавы — на 2^o·j + (2^o − 1)/2
         ipx, ipy = np.round(px).astype(int), np.round(py).astype(int)
         H, W = canv[o].shape
         for s in range(V.shape[1]):
