@@ -15,6 +15,11 @@
 манит), и лишь усталое ожидание отдаёт курс обходу, а уставшее вполовину — голову взгляду назад. Тем же законом устаёт поворот
 шеи (`_tire`): голова, долго державшая взгляд в стороне, отдыхает у базы.
 
+ПОСЛЕДСТВИЕ — ТОЖЕ ЧТЕНИЕ (Игорь 10-03: «действие — последствие — оценка»): тело стоит, а ноги давят — мир отказал моему акту.
+Это присутствие устаёт тем же законом, и усталый отказ есть «впереди закрыто» — для ног (отпустить) и для шеи (обернуться и
+отойти), что бы ни говорил глаз (вплотную к вещи он слеп: ближе ближней точки поле не читает — live19: тело давило в фургон
+педалью в пол 50 с при «открыто 1.0»). Идёт тело — отказ отдыхает.
+
 ЗАДНИЙ ХОД — ТУДА, КУДА СМОТРИТ ГОЛОВА (Игорь 10-01: «если смотрит назад и газует»): стоящее тело, которому путь впереди
 закрыт сильнее, чем позади (насколько тело знает, что позади), оборачивается; глаза смотрят с зада кузова, все чтения — в
 системе хода, и газ везёт тело туда, куда оно смотрит; впереди, насколько тело помнит, открылось сильнее, чем позади, — голова
@@ -67,6 +72,7 @@ class Wheel:
         self._hit = False                # был ли удар на прошлом тике: учит начало удара, а не прижатость
         self._wait = 0.0                 # усталость ожидания, мигов присутствия (закон усталости узлов мысли, `_tire`)
         self._turn = 0.0                 # усталость поворота шеи от базы, мигов присутствия (тот же закон)
+        self._refused = 0.0              # усталость отказа мира: тело стоит, а ноги давят, мигов присутствия (тот же закон)
 
     def _read(self, key: str) -> "float | None":
         """Чтение пути `key` последнего шага мира (`Vision._way`); None — глаз не читал."""
@@ -91,6 +97,10 @@ class Wheel:
     def tired(self) -> float:
         """Насколько устало ожидание, 0…1 (`_tiredness`)."""
         return _tiredness(self._wait)
+
+    def refused(self) -> float:
+        """Насколько устал отказ мира моему толчку, 0…1 (`_tiredness`): стою, хотя давлю."""
+        return _tiredness(self._refused)
 
     def _standing(self) -> bool:
         """Стоит ли тело — ход меньше половины ближней точки за секунду: так далеко оно уходит, пока голова оборачивается."""
@@ -136,8 +146,12 @@ class Wheel:
         #   отдыхает тем же законом
         opened = self._read("open")
         moments = float(dt) / float(self.rt.MOMENT_S)
-        waits = (1.0 - opened) if self._standing() and opened is not None else 0.0
+        # ОТКАЗ МИРА — стою, хотя мои ноги давят (своя тяга: педаль в чужих руках — не мой акт): ожидание устаёт и им — путь
+        #   закрыт, вижу я это или чувствую
+        pushed = gas if self._standing() and not foreign and self._gear() > 0.0 else 0.0
+        waits = max((1.0 - opened) if self._standing() and opened is not None else 0.0, pushed)
         self._wait = _tire(self._wait, waits, moments)
+        self._refused = _tire(self._refused, pushed, moments)
         if foreign:
             # НОРМЫ — МИРА (09-24, Игорь: «учиться только ошибкой»): проживаются, пока тело везёт мир; своя езда их только читает
             cb.live("lat", abs(g_lat), bool(crashed))
@@ -182,12 +196,18 @@ class Wheel:
             lim = cb.limit(name)
             return None if x is None or x != x or not lim else float(x) / lim
         away = self._read("away")
+        # отказ мира — «прочь» тому, кто идёт вперёд, что бы ни говорил глаз, и открытое он закрывает в той же мере (пятясь, тело
+        #   уходит от того, что его не пустило)
+        refused = self.refused() if self._gear() > 0.0 else 0.0
+        away = None if away is None else max(away, refused)
         # КАТИТСЯ НЕ ТУДА, КУДА СМОТРИТ — сперва стоп (live15h E3: голова вернулась вперёд, а тело укатилось назад ещё на 8 м в
         #   очередь, 10 касаний): ход против взгляда сверх «стоит» (половина ближней точки за секунду — ниже шум хода стоящего), в
         #   той же мере
         still = HALF_SATURATED * NEAR_POINT
         against = min(1.0, max(0.0, -self._travel() - still) / still)
-        return {"open": self._read("open"), "away": None if away is None else (away if pace > 0.0 else HALF_SATURATED * away),
+        opened = self._read("open")
+        return {"open": None if opened is None else opened * (1.0 - refused),
+                "away": None if away is None else (away if pace > 0.0 else HALF_SATURATED * away),
                 "against": against,
                 "loom": unit(held if pace > 0.0 else 0.0, "loom"),
                 "need": unit(0.5 * pace * held * eh if held is not None and eh else None, "lon"),
@@ -252,6 +272,8 @@ class Wheel:
         away, behind = self._read("away"), self._read("behind")
         ahead = self._gear() > 0.0
         closed_ahead, closed_behind = (away, behind) if ahead else (behind, away)
+        if closed_ahead is not None:
+            closed_ahead = max(closed_ahead, self.refused())   # отказ мира закрывает перёд: туда тело давило и не прошло
         # оборачивается стоящее тело, чьё ожидание устало вполовину, когда путь вперёд закрыт сильнее, чем позади: сперва ждёт
         #   (произведение «закрыто впереди · усталость > закрыто позади» при позади 0 — о заде тело почти ничего не знает —
         #   срабатывало при всякой усталости: 0–2 с ложной стоянки за автобусом, carla_pair120_1002); обернувшееся смотрит назад,
