@@ -86,16 +86,17 @@ class Stream:
         self._eye = c
         return self._eye, eye, saccade
 
-    def _fovea_shown(self, arr) -> dict:
-        """Где фовея лежит на кадре левого глаза — рисовальщику ленты (`drive_runner`): доли кадра и радиус фовеи долей его
-        меньшей стороны. Пиксели — у рисовальщика; взгляду они не нужны."""
-        from adapters.eye import CAM, default_eye, focal_px, gaze_frac
-        law = self._depth_law or {}
-        fov = law["fov_deg"] if "fov_deg" in law else CAM[1]
-        yaw = -math.radians(float(law["toe"])) if "toe" in law else 0.0       # фовею рисуют на кадре левого глаза
-        gx, gy = gaze_frac(self._eye, arr.shape[:2], fov, yaw)
-        rad = focal_px(fov, arr.shape[1]) * math.tan(float(default_eye().thf))
-        return {"cx": round(float(gx), 3), "cy": round(float(gy), 3), "r": round(rad / min(arr.shape[0], arr.shape[1]), 3)}
+    def _fovea_shown(self, arr, optics) -> dict:
+        """Где фовея лежит на кадре левого глаза — рисовальщику ленты (`drive_runner`): доли кадра и радиус фовеи у взгляда долей
+        его меньшей стороны — законом камеры источника (`gaze_frac`: объектив ⊕ поворот левого глаза, `optics`). Пиксели — у
+        рисовальщика; взгляду они не нужны."""
+        from adapters.eye import default_eye, eye_cams, gaze_frac
+        left = eye_cams(optics["toe_deg"], optics["tilt_deg"], optics["roll_deg"])[0]
+        g, e = self._eye, float(default_eye().thf)
+        u, v = gaze_frac(([g[0], g[0] + e], [g[1], g[1]]), arr.shape[:2], optics["fov_deg"], left, optics["lens"])
+        h, w = arr.shape[0], arr.shape[1]
+        rad = math.hypot((u[1] - u[0]) * w, (v[1] - v[0]) * h)
+        return {"cx": round(float(u[0]), 3), "cy": round(float(v[0]), 3), "r": round(rad / min(h, w), 3)}
 
     def _gaze_next(self, m, ex, own, *, dt) -> None:
         """④ Куда смотреть следующим мигом — процесс взгляда (`saccade.gaze_process`) по ЭТОМУ взгляду (`m` — снимок мига).
@@ -212,15 +213,15 @@ class Stream:
         vision = self.rt.vision
         own = vision.feel(self.body, at, neck)                  # своё движение за шаг — прежде, чем глаз двинется
         gaze, eye, saccade = self._gaze_now(own)
-        self._last_fovea = self._fovea_shown(arr)
+        from adapters.eye import optics_of
+        optics = optics_of(self._depth_law or {})             # оптика источника — одним чтением его закона
+        self._last_fovea = self._fovea_shown(arr, optics)
         # смотрит каждый кадр, даже если взгляд стоит: в движущемся мире это новый миг, и вид вещи копится кадрами
 
         # ③ посмотреть — один взгляд этого мига; дальше всё делает глаз
-        law = self._depth_law or {}
         m = vision.look_moment(arr, label=label, frame_right=frame_right, gaze=gaze,
                                body=self.body, extent=self._extent, at=at, own=own, eye=eye,
-                               saccade=saccade, neck=neck, fov_deg=law.get("fov_deg"),
-                               toe_deg=law.get("toe"), planes=law.get("planes"))
+                               saccade=saccade, neck=neck, optics=optics)
         # узнавание мига (`recognise_moment`) — здесь же, подряд: поправку позы от места хозяин тела вносит сразу
         vision.recognise_moment(m)
         # что сделал мой акт — миг этого взгляда и закон кадра (что мир применил из звеньев, его исходы)

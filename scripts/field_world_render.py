@@ -18,7 +18,7 @@ import numpy as np  # noqa: E402
 from utils.determinism import pin  # noqa: E402
 
 pin()
-from adapters.eye import FIELD_HALF_DEG, cell_dirs, focal_px, gaze_frac, parvo_eye  # noqa: E402
+from adapters.eye import FIELD_HALF_DEG, cell_dirs, eye_cams, focal_px, gaze_frac, optics_of, parvo_eye  # noqa: E402
 from api.runtime import Runtime  # noqa: E402
 from utils.recording import open_set  # noqa: E402
 
@@ -53,14 +53,11 @@ def cells(fld, tx, ty, g, edge, sp, step):
     return np.clip(np.where(inside[..., None], rgb, 0.0), 0, 255).astype(np.uint8)
 
 
-def camera_at(cam, tx, ty, fov, yaw):
+def camera_at(cam, tx, ty, fov, left, lens):
     """Лучи головы → точки кадра левого глаза его законом (`gaze_frac`, векторно); вне кадра — чёрное."""
     h, w = cam.shape[:2]
-    f = focal_px(float(fov), w)
-    X, Y = np.tan(tx), np.tan(ty)
-    z = np.maximum(X * np.sin(yaw) + np.cos(yaw), 1e-6)
-    u = w * 0.5 + f * (X * np.cos(yaw) - np.sin(yaw)) / z
-    v = h * 0.5 - f * Y / z
+    u, v = gaze_frac((tx, ty), (h, w), fov, left, lens)
+    u, v = u * w, v * h
     ok = (u >= 0) & (u < w - 1) & (v >= 0) & (v < h - 1)
     out = cam[np.clip(v, 0, h - 1).astype(int), np.clip(u, 0, w - 1).astype(int)]
     return np.where(ok[..., None], out, 0).astype(np.uint8)
@@ -95,6 +92,8 @@ def main():
         H = int(round(W * h0 / w0))
         fov = float(law["fov_deg"])
         f = focal_px(fov, W)
+        opt = optics_of(law)
+        left = eye_cams(opt["toe_deg"], opt["tilt_deg"], opt["roll_deg"])[0]           # камера левого глаза — законом источника
         dpx = W / (2.0 * FIELD_HALF_DEG)                          # поле — в углах головы, линейно: точек на градус
         yy, xx = np.mgrid[0:H, 0:W].astype(np.float64)
         tx, ty = np.radians((xx - W * 0.5) / dpx), np.radians((H * 0.5 - yy) / dpx)
@@ -105,7 +104,7 @@ def main():
         zy, zx = np.mgrid[0:ZPX, 0:ZPX].astype(np.float64)
         ztx = float(g[0]) + np.radians((zx - ZPX * 0.5) * 2.0 * ZOOM / ZPX)
         zty = float(g[1]) + np.radians((ZPX * 0.5 - zy) * 2.0 * ZOOM / ZPX)
-        zc = camera_at(cam, ztx, zty, fov, -np.radians(float(law["toe"])))
+        zc = camera_at(cam, ztx, zty, fov, left, opt["lens"])
         zf = cells(fld, ztx, zty, g, edge, sp, step)
         r2 = int(round(2.5 * ZPX / (2.0 * ZOOM)))
         for z_ in (zc, zf):
@@ -113,7 +112,7 @@ def main():
         rgb[0:ZPX, 0:ZPX] = zc
         rgb[0:ZPX, ZPX + 4:2 * ZPX + 4] = zf
         camr = cv2.resize(cam, (W, H), interpolation=cv2.INTER_AREA)
-        u, v = gaze_frac(g, (H, W), fov, -np.radians(float(law["toe"])))     # взгляд на кадре левого глаза — его законом
+        u, v = gaze_frac(g, (H, W), fov, left, opt["lens"])                  # взгляд на кадре левого глаза — его законом
         both = np.concatenate([camr, rgb], axis=1)
         bgr = cv2.cvtColor(both, cv2.COLOR_RGB2BGR)
         cv2.circle(bgr, (int(round(u * W)), int(round(v * H))), max(3, int(f * np.tan(np.radians(2.5)))), (0, 220, 0), 1,

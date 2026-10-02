@@ -383,11 +383,11 @@ class Vision:
         self._charge_hist = None         # прожитый заряд момента (`Lived`)
 
     # ── кадр ─────────────────────────────────────────────────────────────────────────────────────
-    def eye_frame(self, image, right=None, fov_deg=None, toe_deg=None, planes=None):
-        """Кадр раскладывается один раз на кадр → (arr, frames); память — по тождеству кадров. `fov_deg` · `toe_deg` · `planes`
-        — оптика источника (поле глаза, разворот глаз наружу) и порядок плоскостей его кадра из его закона; без закона — глаз
-        тела `CAM`, глаза параллельны, плоскости дома (RGB)."""
-        from adapters.eye import CAM, default_eye
+    def eye_frame(self, image, right=None, optics=None):
+        """Кадр раскладывается один раз на кадр → (arr, frames); память — по тождеству кадров. `optics` — оптика источника из его
+        закона (`adapters.eye.optics_of`: поле глаза, разворот, наклон и крен пары, объектив, порядок плоскостей кадра); без
+        закона — глаз тела `CAM`, ровная дырочная пара, плоскости дома (RGB)."""
+        from adapters.eye import default_eye, optics_of
         # спрошенный без пары берёт снятый с парой: моды левого глаза от пары не зависят, только биение
         memo = self._memo
         if memo is not None and memo[0] is image and (right is None or memo[3] is right):
@@ -395,9 +395,7 @@ class Vision:
         # глаз читает источник как есть: сетка размечена в углах (`docs/eye.md` §4)
         arr = np.asarray(image)
         fr = default_eye().frames(arr, None if right is None else np.asarray(right),
-                                  fov_deg=CAM[1] if fov_deg is None else float(fov_deg),
-                                  toe_deg=0.0 if toe_deg is None else float(toe_deg),
-                                  planes="RGB" if planes is None else str(planes))
+                                  **(optics_of({}) if optics is None else optics))
         self._memo = (image, arr, fr, right)
         return arr, fr
 
@@ -796,7 +794,7 @@ class Vision:
     # ── два пути мига ────────────────────────────────────────────────────────────────────────────
     def look_moment(self, frame, label=None, frame_right=None, gaze=(0.0, 0.0), body=None,
                     extent: float = 0.0, at=None, own=None, eye=(0.0, 0.0), saccade: bool = False,
-                    neck=None, fov_deg=None, toe_deg=None, planes=None) -> dict:
+                    neck=None, optics=None) -> dict:
         """Миг мира — ОДИН ВЗГЛЯД: кадр раскладывается, глаз читает его там, куда смотрит (`gaze`, рад в системе головы; куда
         смотреть, решил зовущий — `Stream`), поле шагает этим взглядом, вид мига идёт в яму вещи по непрерывности, раскладка
         места — картой головы. Наружу — снимок мига: всё, что нужно узнаванию (`recognise_moment`), не заглядывая в живые органы.
@@ -804,9 +802,9 @@ class Vision:
         `own` — своё движение за шаг (`feel`; не дано — чувствуется здесь); `eye` — поворот глаза в голове за шаг; `saccade` —
         глаз прыгнул. `extent` — протяжённость того, на что взгляд сел (рад); `body` — тело с одометрией (его каналы — поворот
         головы, шаг мира читает его ход и двигает его, его положение — файл места); `label` — слово учителя об этом миге (оно
-        цепляется к тому, что осело, `_dig_thing`); `at` — время мира кадра. `fov_deg` · `toe_deg` · `planes` — закон
-        источника."""
-        arr, fr = self.eye_frame(frame, frame_right, fov_deg, toe_deg, planes)
+        цепляется к тому, что осело, `_dig_thing`); `at` — время мира кадра. `optics` — оптика закона источника
+        (`adapters.eye.optics_of`)."""
+        arr, fr = self.eye_frame(frame, frame_right, optics)
         own = own if own is not None else self.feel(body, at, neck)
         sight = self.look(fr, gaze)
         world = self.world_step(fr, sight, own, body, eye, saccade, neck)
