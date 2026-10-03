@@ -123,6 +123,14 @@ class Body:
         self.x += step * math.cos(self.heading)
         self.y += step * math.sin(self.heading)
 
+    def now(self, yaw: float = 0.0, dt: float = 0.0) -> tuple:
+        """Где тело СЕЙЧАС по своему телу, без глаза: поза последнего шага пути ⊕ что каналы и ход доложили с тех пор (с
+        закрытыми глазами тело знает, куда идёт) ⊕ шаг, который взят, но ещё не проведён (`yaw`, `dt` — пока шаг мира идёт:
+        глаз видит мир уже после него) → (x, y, курс), высот глаза и рад."""
+        h = (float(self.heading) + float(self.yaw_sum - self._seen[0]) + float(yaw)) % (2.0 * math.pi)
+        step = float(self.flow) * (float(self.t_sum - self._seen[2]) + float(dt))
+        return float(self.x) + step * math.cos(h), float(self.y) + step * math.sin(h), h
+
     def post_fix(self, before, after) -> None:
         """Поправка позы от узнанного места: (x, y, курс) мига, для которого место прочитано, и та же поза,
         исправленная местом. Кладёт медленный путь; применяет хозяин тела (`take_fix`) — у позы один писатель."""

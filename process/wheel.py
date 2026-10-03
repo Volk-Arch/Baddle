@@ -301,6 +301,7 @@ class Wheel:
     def _motor_emit(self, trace) -> None:
         """Команда в след (`trace["motor"]`): руль — руки (`_hands`), педаль — ноги (`_feet`), шея (`_neck_pull`). `why`: «free» —
         глаз читает, «blind» — не читал, «no_body» — тела нет; `field` — путь, как его прочли звенья (прибору судьи)."""
+        self.rt.vision.cone_tick()                    # путь этого такта — из конуса тела, и с закрытыми глазами
         vs = self.rt._video_stream
         if vs is None or vs._depth_law is None or self.rt._cerebellum is None:
             self._motor_steer = self._motor_throttle = self._neck = 0.0
