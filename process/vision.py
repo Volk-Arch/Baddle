@@ -232,6 +232,9 @@ def way_of(G, x, gam, q, near, turn, step_s, norm, area=None, stood=None, held=N
     lo = NEAR_POINT * 2.0 ** (0.25 * np.arange(nb))
     seg = np.clip(np.minimum(lo * 2.0 ** 0.25, stop[:, None]) - lo, 0.0, None)
     opened = (np.minimum(stop, NEAR_POINT) + (HALF_SATURATED ** np.cumsum(crossed, axis=1) * seg).sum(axis=1)) / hor
+    # НОГАМ — только то, обо что тело ударится: о край не тормозят (live22: край, режущий открытость всех направлений, держал
+    #   «прочь» 0.8 за 20 м до фургона, и тело простояло 104 с); край ведёт выбор — руки и взгляд
+    bump = stop / hor
     over = np.clip(opened - float(opened.mean()), 0.0, None)
     tot, whole = float(over.sum()), float(opened.sum())
     out["insist"] = tot / whole if whole > 0.0 else 0.0
@@ -255,7 +258,7 @@ def way_of(G, x, gam, q, near, turn, step_s, norm, area=None, stood=None, held=N
     #   шириной полутела на ближней точке; на ровной открытости тело продолжает свой ход
     base = np.exp(-0.5 * (PATH_DIRS / np.arctan(BODY_HALF / NEAR_POINT)) ** 2)
     th = aim(chosen * base) if float((chosen * base).sum()) > 1e-12 else aim(chosen)
-    own = float(np.interp(0.0, PATH_DIRS, opened))                # открыто вдоль хода
+    own = float(np.interp(0.0, PATH_DIRS, opened))                # открыто вдоль хода (с краем — спросу)
     if norm:
         # спрос — та же своя дуга, которой путь к выбранному направлению закрывался (к нему на горизонте), в мере прожитой
         #   настойчивости поля ⊕ того, насколько закрыт путь самого тела, В МЕРЕ УСТАЛОСТИ ОЖИДАНИЯ: закрытое впереди тело
@@ -267,8 +270,8 @@ def way_of(G, x, gam, q, near, turn, step_s, norm, area=None, stood=None, held=N
                        for h in range(1, nh + 1) if h != best and raw[h] > 0.0]
     # НОГАМ ОТКРЫТО — туда, куда тело пойдёт: идущему — вдоль хода, стоящему — куда его ставят руки (колесо встаёт туда, куда
     #   просит путь): усталое ожидание отдаёт курс обходу, и ноги везут туда, куда повернуло колесо
-    out["open"] = own if flows or out["way"] is None else float(np.interp(out["way"], PATH_DIRS, opened))
-    out["away"] = 1.0 - float(opened.max())
+    out["open"] = float(np.interp(0.0 if flows or out["way"] is None else out["way"], PATH_DIRS, bump))
+    out["away"] = 1.0 - float(bump.max())
     ahead = (np.abs(xs) < half) & np.isfinite(qs)
     if flows and ahead.any():
         out["loom"] = max(0.0, float(np.median(qs[ahead]))) / step_s
