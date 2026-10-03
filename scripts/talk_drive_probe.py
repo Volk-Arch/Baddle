@@ -6,7 +6,8 @@
 
 Пре-регистрация (10-04, до прогона):
   Б1 тело живёт, пока рот говорит: в каждом ходе разговора мир шагнул хотя бы раз в 2 с стенки хода;
-  Б2 тема органа после разговора на ходу держит слово разговора (`rt._theme` ∩ слова реплик ≠ ∅);
+  Б2 тема органа на вопросе «о чём мы говорили?» держит слово ПРЕЖНИХ реплик, не этой (перерегистрировано 10-04: первый
+     прогон судил тему по словам всех реплик, а тема держит и слова последней — судья кормился тем, что судил);
   Б3 шаг мира не растёт: p90 стенки кадра в последней трети прогона ≤ 1.5 × p90 первой трети;
   Б4 связка после прогона пишется во временный файл и строго грузится.
 Показ, не бар: ответы рта (о чём и что видит), итоги, осевшие между ходами, и что озвучено.
@@ -79,9 +80,9 @@ def main() -> int:
     th = threading.Thread(target=drive, name="drive", daemon=True)
     th.start()
     time.sleep(5.0)                                       # тело тронулось прежде, чем заговорили
-    turns, words = [], set()
+    turns, words, recall = [], set(), None
     for n, msg in enumerate(THREAD, 1):
-        words |= {w.strip(".,!?»«").lower() for w in msg.split() if len(w) > 3}
+        said = {w.strip(".,!?»«").lower() for w in msg.split() if len(w) > 3}
         a = time.perf_counter()
         n0 = len(walls)
         resp, _rid, _lines = rt.chat(msg, session_id="talk_drive")
@@ -91,9 +92,11 @@ def main() -> int:
         print(f"\n[{n}/{len(THREAD)} · {dt:.0f} с · кадров мира за ход {frames}] ты: {msg}\nBADDLE: {(resp or '').strip()[:400]}",
               flush=True)
         print(f"  тема: {' '.join(str(x) for x in (rt._theme or [])) or '—'}", flush=True)
+        if msg.startswith("о чём"):
+            recall = ({str(x).split(":", 1)[-1].lower() for x in (rt._theme or [])} & words) - said
+        words |= said
         if rt._voice_thread is not None:
             rt._voice_thread.join(timeout=120)
-    theme = {str(x).split(":", 1)[-1].lower() for x in (rt._theme or [])}
     time.sleep(3.0)
     stop.set()
     th.join(timeout=30)
@@ -102,7 +105,7 @@ def main() -> int:
     third = max(1, w.size // 3)
     p_first, p_last = float(np.percentile(w[:third], 90)), float(np.percentile(w[-third:], 90))
     b1 = all(f >= max(1, int(dt / 2.0)) for dt, f in turns)
-    b2 = bool(theme & words)
+    b2 = bool(recall)
     b3 = p_last <= 1.5 * p_first
     tmp = os.path.join(tempfile.gettempdir(), f"baddle_talk_drive_{os.getpid()}.json")
     saved = rt.save(tmp)
@@ -121,7 +124,7 @@ def main() -> int:
           f"{rt.substrate.belief_core.n_nodes} · озвучено {len(rt._chat_turns)}")
     print(f"[{'PASS' if b1 else 'FAIL'}] Б1 тело живёт, пока рот говорит: кадров за ход "
           + " · ".join(f"{f} за {dt:.0f} с" for dt, f in turns))
-    print(f"[{'PASS' if b2 else 'FAIL'}] Б2 тема держит слово разговора: {sorted(theme & words) or '—'}")
+    print(f"[{'PASS' if b2 else 'FAIL'}] Б2 тема на «о чём мы говорили?» держит слово прежних реплик: {sorted(recall or []) or '—'}")
     print(f"[{'PASS' if b3 else 'FAIL'}] Б3 шаг мира не растёт: p90 {p_first * 1000:.0f} → {p_last * 1000:.0f} мс")
     print(f"[{'PASS' if b4 else 'FAIL'}] Б4 связка пишется и строго грузится")
     ok = b1 and b2 and b3 and b4

@@ -140,6 +140,22 @@ class Wheel:
         vs = self.rt._video_stream
         return float(vs.body.flow) if vs is not None else float("nan")
 
+    def how_i_go(self) -> list:
+        """«Как я еду» — чтение звеньев для рта (`llm_gateway`), как «где я» — чтение карты: иду ли тело или стоит и куда, и открыт
+        ли путь, как его читает поле своих дуг. Источник без тела (без отолитов) — ответа нет."""
+        vs = self.rt._video_stream
+        if vs is None or vs._depth_law is None or "g_lat" not in vs._depth_law:
+            return []
+        t = self._travel()
+        out = ["я стою" if abs(t) < STILL else ("меня катит не туда, куда смотрю" if t < 0.0
+                                                else ("я еду задом" if self._gear() < 0.0 else "я еду"))]
+        opened, away = self._read("open"), self._read("away")
+        if away is not None and away > HALF_SATURATED:
+            out.append("пути нет — закрыто всюду")
+        elif opened is not None and opened < HALF_SATURATED:
+            out.append("мой путь впереди закрыт")
+        return out
+
     def tired(self) -> float:
         """Насколько устало ожидание, 0…1 (`_tiredness`)."""
         return _tiredness(self._wait)

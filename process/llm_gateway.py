@@ -239,6 +239,16 @@ class LLMGateway:
             except Exception:
                 swallowed()
 
+        # how I go — the links' own read: going or standing, and whether the way is open (the field of the body's arcs)
+        going_context = ""
+        if runtime is not None:
+            try:
+                _go = runtime.wheel.how_i_go()
+                if _go:
+                    going_context = f"\nСейчас: {'; '.join(_go)}."
+            except Exception:
+                swallowed()
+
         # where am I — the map's own read, a separate organ from sight (`docs/eye.md` §13: «где я» is the position);
         # says only what the map holds: familiar or new, and whether a known place lies ahead
         place_context = ""
@@ -262,14 +272,15 @@ class LLMGateway:
                 thing_context = f"\nЯ сейчас смотрю на: {_t}" + (f", {_s}" if _s else "") + "."
         except Exception:
             swallowed()
-        blocks = f"{body_context}{place_context}{thing_context}{abstraction_context}{wave_context}{causal_context}"
+        blocks = (f"{body_context}{going_context}{place_context}{thing_context}{abstraction_context}{wave_context}"
+                  f"{causal_context}")
         # одна инструкция: рот только собирает — что субстрат держит сейчас, то у него и есть; когда не дано ничего,
         #   ответ — честное «нет» (слово хозяина: «только собирал сообщение из того, что дали … если ничего нет — говорил
         #   честно: нет»). Блоки — его собственное «сейчас» от первого лица, без легенды и скобок
         instruction = (
             f"Ты {substrate.name or 'baddle'}. Ниже — всё, что у тебя сейчас есть. Всплывшее в памяти — это твоё "
             "знание. О чём держится мысль и что поле само продолжает — не знание, а чем ты сейчас занят: из этого "
-            "не отвечают и вслух его не зачитывают. Как телу и где ты — это про тебя. Ответь на сообщение своими "
+            "не отвечают и вслух его не зачитывают. Как телу, как ты едешь и где ты — это про тебя. Ответь на сообщение своими "
             "словами, коротко, от первого лица, собрав ответ только из этого; ничего не добавляй от себя. Если "
             "спрашивают про то, чего среди всплывшего нет, так и скажи: об этом у меня ничего нет — и не складывай "
             "ответ из чужих кусков, они про другое."
