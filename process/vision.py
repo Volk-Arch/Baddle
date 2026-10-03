@@ -53,7 +53,7 @@ FULL_LOCK = 0.12
 #: НАПРАВЛЕНИЯ ПУТИ — от хода тела, туда, куда глаз дотягивается со своим диапазоном (орбита ⊕ свой ход глаза), шагом фовеи:
 #:   поле безопасного хода — над направлениями, не над дугами в метрах (Gibson & Crooks 1938; Игорь 09-28: «человек не считает
 #:   дальность, он смотрит скорость набегания»)
-from adapters.eye import EYE_ORBIT_DEG, EYE_RANGE_DEG, FOVEA_HALF_DEG  # noqa: E402
+from adapters.eye import EYE_ORBIT_DEG, EYE_RANGE_DEG, EYE_REST_DEG, FOVEA_HALF_DEG  # noqa: E402
 PATH_DIRS = np.radians(np.arange(-(EYE_ORBIT_DEG + EYE_RANGE_DEG), EYE_ORBIT_DEG + EYE_RANGE_DEG + 1e-9, FOVEA_HALF_DEG))
 
 
@@ -145,7 +145,7 @@ def around(m):
 
 
 def way_of(G, x, gam, q, near, turn, step_s, norm, area=None, stood=None, held=None, hor=None, tired=0.0, carried=None,
-           edges=None) -> dict:
+           edges=None, far=None) -> dict:
     """ПУТЬ — ОДНО ПОЛЕ НАД НАПРАВЛЕНИЯМИ (Игорь 10-02: «пять механизмов… должны эмерджентно выводиться»), без метров (09-28:
     «человек не считает дальность, он смотрит скорость набегания»). Клетки: места от оси тела (`x` — вправо, `gam` — ниже,
     рад), доля пути до содержимого за шаг `q`; `near` — насколько содержимое клеток ближе земли на своём месте, его точность и
@@ -154,7 +154,8 @@ def way_of(G, x, gam, q, near, turn, step_s, norm, area=None, stood=None, held=N
     прошлом шаге (его держит перенос поля); `held` — состояние карты направлений прошлого шага; `hor` — докуда глаз видит землю
     вдоль хода, высот глаза (прожитое, `Vision._way`); `tired` — насколько устало ожидание тела (`Wheel.tired`); `carried` — стоявшее прежде, увезённое моим ходом туда, где оно теперь
     (вперёд · вбок · ниже глаза, высот глаза; `Vision._carry`): стоит, пока свидетель не увидит там землю; `edges` — края на
-    земле этого взгляда (вправо · ниже фокуса, рад; `Vision._lines`). Всё — в системе
+    земле этого взгляда (вправо · ниже фокуса, рад; `Vision._lines`); `far` — дальняя точка своей линии прошлого шага, увезённая
+    моим ходом (вперёд · вбок, высот глаза). Всё — в системе
     ХОДА: вперёд — туда, куда тело идёт (глядя назад — назад).
 
     СТОИТ то, что ближе земли на своём месте сверх двух своих точностей, на росте тела (ниже горизонта глаза), и только как вещь —
@@ -171,7 +172,8 @@ def way_of(G, x, gam, q, near, turn, step_s, norm, area=None, stood=None, held=N
     направление в той же мере, рад от оси тела (глазу), `ways` — прочие холмы [(рад, доля), …], `insist`, `held` — карта
     выбранного, `points` — None}."""
     out = {"loom": None, "open": None, "away": None, "behind": None, "flow": float("nan"), "ground": float("nan"), "way": None,
-           "ways": [], "ghost": None, "ask": None, "insist": float("nan"), "stood": None, "held": None, "points": None}
+           "ways": [], "ghost": None, "ask": None, "insist": float("nan"), "stood": None, "held": None, "points": None,
+           "far": far}
     if q is None:
         return out
     if area is not None:
@@ -259,13 +261,36 @@ def way_of(G, x, gam, q, near, turn, step_s, norm, area=None, stood=None, held=N
     base = np.exp(-0.5 * (PATH_DIRS / np.arctan(BODY_HALF / NEAR_POINT)) ** 2)
     th = aim(chosen * base) if float((chosen * base).sum()) > 1e-12 else aim(chosen)
     own = float(np.interp(0.0, PATH_DIRS, opened))                # открыто вдоль хода (с краем — спросу)
+    # СВОЯ МИРОВАЯ ЛИНИЯ (Игорь 10-03: «линия, которая исходит мысленно из тела… тело делает всё, чтобы соответствовать ей»):
+    #   дальняя точка — на ДОРОГЕ (одни края, без стоящего: куда дорога идёт, той же базой «прямо»), там, куда ложится взгляд
+    #   в покое (Salvucci & Gray 2004; Tuhkanen et al. 2019: взгляд на будущем пути); её везёт мой ход, свежее чтение дороги
+    #   подправляет за самый долгий лаг тела, достигнутая (ближе половины своей дали) ставится заново
+    from process.muscle import LAGS
+    seg_r = np.clip(np.minimum(lo * 2.0 ** 0.25, hor) - lo, 0.0, None)
+    road = (NEAR_POINT + (HALF_SATURATED ** np.cumsum(crossed, axis=1) * seg_r[None, :]).sum(axis=1)) / hor
+    ro = np.clip(road - float(road.mean()), 0.0, None) * base
+    th_road = aim(ro) if float(ro.sum()) > 1e-12 else 0.0
+    reach_far = 1.0 / np.tan(np.radians(EYE_REST_DEG))
+    fresh = np.array([reach_far * np.cos(th_road), reach_far * np.sin(th_road)])
+    keep = float(np.exp(-step_s / float(LAGS[-1])))
+    far = fresh if far is None or far[0] < HALF_SATURATED * reach_far else keep * np.asarray(far, dtype=float) + (1.0 - keep) * fresh
+    out["far"] = far
+    # ДВЕ ВОЛНЫ: продолжение — руки ведут к дальней точке; цель — пока на пути к ней стоит вещь (в полосе тела на дуге к точке,
+    #   ближе неё), ведёт обход; путь к точке открылся — опять продолжение: обход возвращается на дорогу сам
+    k_far = 2.0 * float(far[1]) / max(float(far @ far), 1e-9)
+    pf_all, ps_all = reach * np.cos(xs), reach * np.sin(xs)
+    blocked = bool(((np.abs(ps_all - 0.5 * k_far * pf_all ** 2) < BODY_HALF) & (pf_all > 0.0) & (pf_all < float(far[0]))).any())
     if norm:
         # спрос — та же своя дуга, которой путь к выбранному направлению закрывался (к нему на горизонте), в мере прожитой
         #   настойчивости поля ⊕ того, насколько закрыт путь самого тела, В МЕРЕ УСТАЛОСТИ ОЖИДАНИЯ: закрытое впереди тело
         #   сперва ждёт (Игорь 10-01)
         scale = min(1.0, out["insist"] / float(norm) + (1.0 - own) * float(tired))
-        out["ask"] = max(-FULL_LOCK, min(FULL_LOCK, 2.0 * np.sin(th) / hor)) * scale
-        out["way"] = th * scale
+        if blocked:
+            out["ask"] = max(-FULL_LOCK, min(FULL_LOCK, 2.0 * np.sin(th) / hor)) * scale
+            out["way"] = th * scale
+        else:
+            out["ask"] = max(-FULL_LOCK, min(FULL_LOCK, k_far))
+            out["way"] = float(np.arctan2(far[1], far[0]))
         out["ways"] = [(aim(over * (hill == h)), min(1.0, float(raw[h] / raw[best])) * HALF_SATURATED)
                        for h in range(1, nh + 1) if h != best and raw[h] > 0.0]
     # НОГАМ ОТКРЫТО — туда, куда тело пойдёт: идущему — вдоль хода, стоящему — куда его ставят руки (колесо встаёт туда, куда
@@ -298,6 +323,7 @@ class Vision:
         self._stood = None               # что стояло на прошлом шаге (клетки взгляда): вещь держится во времени
         self._held = None                # карта направлений, выбранная прошлым шагом: выбор держится, пока открыт
         self._carried = None             # стоявшее прежде: вперёд · вбок · ниже глаза, высот глаза, когда видели — едет с моим ходом
+        self._far = None                 # дальняя точка своей линии: вперёд · вбок, высот глаза — едет с моим ходом
         self._reach = None               # докуда глаз видит линии вдоль хода — прожитое глаза (`Lived`, окно глаза)
         self._witness = None             # свидетели пути: точность хода и глаз по кольцам ⊕ узор земли глаз (`_way`)
         self.event = False               # событие мира на последнем шаге — неожиданность из ряда вон над своей историей
@@ -415,6 +441,7 @@ class Vision:
             self._stood = self._held = None
             if self._carried is not None:
                 self._carried = self._carried * np.array([-1.0, -1.0, 1.0, 1.0])    # обернулся: ход — назад
+            self._far = None                                                        # своя линия — заново, туда, куда иду
         self._back, self._neck_now = back, 0.0 if neck is None else float(neck)
         forward = on_head(np.pi if back else 0.0, 0.0, self._neck_now)
         # набегает только на тело, которое идёт: у источника без отолитов (стол, доска) тела нет — закон руля и взгляда
@@ -530,13 +557,17 @@ class Vision:
         turn = float(took[0]) if took is not None else 0.0
         step = gear * float(body.flow) * step_s if body is not None else (G if flows else 0.0)
         carried, cells = self._carry(step, turn, x, gam, fld._width, ed, sd, eq, sq)
+        far = self._far
+        if far is not None:
+            f0, s0 = float(far[0]) - step, float(far[1])
+            far = np.array([f0 * np.cos(turn) + s0 * np.sin(turn), -f0 * np.sin(turn) + s0 * np.cos(turn)])
         from adapters.eye import default_eye
         fovea = float(default_eye().thf)
 
         out = way_of(G, x, gam, q, nearer(ed, sd, eq, sq, gam.shape), turn, step_s,
                      cb.limit("insist") if cb is not None else None, fld._area[:, None] * moves, self._stood, self._held,
-                     self._reach.center(), self.rt.wheel.tired(), carried, now)
-        self._stood, self._held = out["stood"], out["held"]
+                     self._reach.center(), self.rt.wheel.tired(), carried, now, far)
+        self._stood, self._held, self._far = out["stood"], out["held"], out["far"]
         # что глаза видят стоящим теперь, едет дальше свежим, а прежнее — там, где свежего нет
         kept = None if carried is None else carried[~(cells[2] & out["stood"][cells[0], cells[1]])]
         fresh = None if out["points"] is None else np.c_[out["points"], np.full(len(out["points"]), self.when)]
