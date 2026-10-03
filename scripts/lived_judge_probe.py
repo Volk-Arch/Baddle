@@ -472,17 +472,10 @@ def live(condition: str, rt=None) -> dict:
     else:
         os.environ.pop("BADDLE_TRAFFIC", None)
     # ⊙ КРУГ (09-12, ⑥): `CL_ROUTE` — поворот на каждом перекрёстке (`carla_host`: `BADDLE_ROUTE`); без него автопилот блуждает
-    # ⊙ ИНСТРУКТОР (09-20, `CL_INSTRUCTOR` = метров от оси полосы): на своей ноге руль берёт мир, когда тело ушло с полосы,
-    #   и отдаёт, вернув на ось (`carla_host`: `BADDLE_INSTRUCTOR`) — уроки возврата из поз самого ученика
-    _instructed = condition == "substrate" and bool(os.environ.get("CL_INSTRUCTOR"))
-    if (condition == "autopilot" or _instructed) and os.environ.get("CL_ROUTE"):
+    if condition == "autopilot" and os.environ.get("CL_ROUTE"):
         os.environ["BADDLE_ROUTE"] = os.environ["CL_ROUTE"]
     else:
         os.environ.pop("BADDLE_ROUTE", None)
-    if _instructed:
-        os.environ["BADDLE_INSTRUCTOR"] = os.environ["CL_INSTRUCTOR"]
-    else:
-        os.environ.pop("BADDLE_INSTRUCTOR", None)
     rt = rt if rt is not None else Runtime(auto_load=False)
     # обёртки этого условия снимаются в его конце: на одном рантайме (CL_CHAIN) следующее условие ставило свои ПОВЕРХ
     #   прежних, и кадры второй ноги текли в уже закрытую запись первой (её черновик `.tmp` рос заново на 25 ГБ — 09-17)
@@ -645,7 +638,7 @@ def live(condition: str, rt=None) -> dict:
            "yaw": float(np.mean(rec["yaw"])) if rec["yaw"] else float("nan"),
            "hits_per_min": 60.0 * rec["hits"] / world_s, "wall_s": wall, "world_s": world_s,
            "why": dict(rec["why"]), "error_tb": run.error_tb,
-           "lat_limit": (None if rt._cerebellum is None or rt._cerebellum.limit("lat") is None else round(rt._cerebellum.limit("lat"), 2)),
+           "loom_limit": (None if rt._cerebellum is None or rt._cerebellum.loom is None else round(rt._cerebellum.loom, 3)),
            "turn_gain": (None if rt._cerebellum is None or rt._cerebellum.hands.gain() is None else round(rt._cerebellum.hands.gain(), 4)),
            "turn_lag": (None if rt._cerebellum is None else round(rt._cerebellum.hands.lag, 2)),
            "motor_trace": rec["motor_trace"],
@@ -1143,9 +1136,13 @@ def main():
             # отказ авто-загрузки молчалив: карта мест грузится раньше мозжечка, и при отказе на нём нога ехала бы холодным
             #   телом с тёплыми местами (09-23: связка без ключа `sides` — свой ход 0, деление на ноль в охвате пути)
             raise RuntimeError(f"CL_WARM: связка {WARM} не загрузилась — {shared._last_save_error}")
-        if shared.place._places is None or shared.place._places.n == 0:
+        pf = shared.place._places
+        if os.environ.get("CL_COLD_PLACES") != "1" and (pf is None or pf.n == 0):
             raise RuntimeError(f"CL_WARM: в связке {WARM} нет карты мест — не с чего пробовать руль")
-        print(f"… связка {WARM}: мест {shared.place._places.n_wells} · видов {shared.place._places.n} · узлов ядра {shared.substrate.belief_core.n_nodes}", flush=True)
+        # прошлая жизнь тела — чем она его научила: порог набегания и смысл прочтённого (исход акта)
+        print(f"… связка {WARM}: мест {0 if pf is None else pf.n_wells} · видов {0 if pf is None else pf.n} · узлов ядра "
+              f"{shared.substrate.belief_core.n_nodes} · порог набегания {shared._cerebellum.loom if shared._cerebellum else None} · "
+              f"смысл {shared.vision.cone.meaning_to_dict()}", flush=True)
     elif os.environ.get("CL_CHAIN"):
         from api.runtime import Runtime
         shared = Runtime(auto_load=False)
@@ -1153,8 +1150,8 @@ def main():
     for c in conds:
         print(f"… {c}: {SECONDS:.0f} с живой CARLA{' · тот же субстрат' if shared is not None else ''}", flush=True)
         if c == "substrate" and shared is not None and os.environ.get("CL_COLD_PLACES") == "1":
-            # ступень 54: дорогу ведёт вид там, где тело не возили, — мест своя нога не помнит; прожитая дорога, пределы
-            #   тела и усиление руля остаются (тело, которого не возили, само не едет)
+            # ступень 54: дорогу ведёт вид там, где тело не возили, — мест своя нога не помнит; прожитое тела (порог набегания,
+            #   смысл края, мышцы) остаётся
             from process.place_floor import PlaceFloor
             shared.place = PlaceFloor(shared)
             print("… своя нога без памяти мест (CL_COLD_PLACES): ведёт вид дороги", flush=True)
@@ -1163,7 +1160,7 @@ def main():
             r = shared.save(SAVE)
             print(f"… связка после автопилота → {SAVE}: {r['ok']} {r.get('error') or ''}", flush=True)
         if os.environ.get("CL_SAVE_OWN") and c == "substrate" and shared is not None:
-            r = shared.save(os.environ["CL_SAVE_OWN"])                   # связка после своей ноги (с инструктором — выученное у него)
+            r = shared.save(os.environ["CL_SAVE_OWN"])                   # связка после своей ноги — прожитое этой жизнью
             print(f"… связка после своей ноги → {os.environ['CL_SAVE_OWN']}: {r['ok']} {r.get('error') or ''}", flush=True)
     print("=" * 96)
     print("СУДЬЯ = ПРОЖИТОЕ — три способа прожить один и тот же мир")
@@ -1176,7 +1173,7 @@ def main():
     by = {r["condition"]: r for r in rows}
     for r in rows:                                   # ⊙ руль: почему не было цели (6) · где упало узнавание
         print(f"   {r['condition']}: цель руля по тикам — " + " · ".join(f"{k} {v}" for k, v in sorted(r['why'].items(), key=lambda kv: -kv[1]))
-              + f" · мозжечок: боковой предел {r['lat_limit']} м/с² · усиление руля {r['turn_gain']} на лаге {r['turn_lag']} с")
+              + f" · мозжечок: порог набегания {r['loom_limit']} 1/с · усиление руля {r['turn_gain']} на лаге {r['turn_lag']} с")
         import pickle, tempfile
         _mp = os.path.join(tempfile.gettempdir(), f"baddle_lived_motor_{r['condition']}_{os.getpid()}.pkl")
         with open(_mp, "wb") as _f:

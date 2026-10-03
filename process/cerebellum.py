@@ -1,11 +1,13 @@
-"""Мозжечок: чем тело живёт без боли и чем оно отвечает на свою тягу — прожитые статистики без констант.
+"""Мозжечок: чем тело отвечает на свою тягу и с какого набегания оно ещё успевает — прожито своими исходами, без учителя.
 
-НОРМЫ — что тело прожило без удара, по имени (`NORMS`), и ПРЕДЕЛ у всех один — девятый дециль прожитого, когда оно было
-(`limit`): у предела тело живёт без боли, сверх — «слишком». Нормы — МИРА (09-24, Игорь: «учиться только ошибкой»): проживаются, пока тело везёт
-мир (учитель, закон источника `foreign`), своя езда их только читает (`Wheel.live_frame`); а ошибка мира — УДАР — их ужимает
-(`hurt`): что тело прожило перед ударом, то и «слишком». Пока прожито меньше MIN_LIVED образцов, норма молчит (None), и читатель
-живёт без неё. Ответ тела на тягу — у мышц рук и ног (`process/cerebellum.Muscle`: руки — поворот каналов = g·руль·ход; ноги —
-толчок отолитов = g·газ + порог).
+Ответ тела на тягу — у мышц (`Muscle`: руки — поворот каналов = g·руль·ход; ноги — толчок отолитов = g·газ + порог мотора),
+только своей тягой (Held & Hein 1963). ПОРОГ НАБЕГАНИЯ — с какого набегания тело тормозит (`Cerebellum.loom`): его ставит ИСХОД
+СВОЕГО акта обоими знаками и одним законом (Игорь 10-03: «если он плохо затормозит, то ударится»): удар о стоящее, перед которым
+набегание держалось, — порог ниже тишайшего, что было перед ударом, и ниже того, что тело видело, прежде чем встретило набегание
+сверх порога (тормозить надо было раньше); тишайшее сверх порога, державшееся так же, пережитое без удара (тело тормозило и
+успело), — порог выше, до пережитого. Голое тело порога не знает — пока не ударится. Порог — умение своих ног: показ (руль в
+чужих руках) его не двигает, как и пар звеньям не даёт (Held & Hein 1963). Ни норм, прожитых за учителем, ни нужного замедления
+из геометрии (сняты 10-03: явных учителей быть не должно, у человека таких опций нет).
 """
 from __future__ import annotations
 
@@ -108,6 +110,12 @@ class Muscle:
     def gain(self) -> "float | None":
         return self._gain
 
+    def full(self) -> "float | None":
+        """Что звено даёт в полную тягу по прожитой прямой — его предел; None, пока ответ не прожит в сторону тяги."""
+        g = self._gain
+        full = None if g is None or not g > 1e-6 else g + self.bias
+        return full if full is not None and full > 0.0 else None
+
     def pull(self, wanted: float) -> "float | None":
         """① Тяга под нужное чувство: `(wanted − b) / g` по прожитой прямой. Ответ не прожит — или прожит не в сторону тяги —
         тянуть нечем: None. Без зажима: зажимает выдача."""
@@ -138,84 +146,69 @@ class Muscle:
 
 
 
-#: НОРМЫ ТЕЛА — что тело прожило без удара, по имени: боковой бросок и продольный толчок отолитов (модуль, м/с²), набегание
-#:   стоящего по ходу (1/с), поворот каналов (модуль, рад/с), поток сцены (1/с), ход тела под газом (1/с)
-NORMS = ("lat", "lon", "loom", "turn", "flow", "pace")
-
-
 class Cerebellum:
-    __slots__ = ("_norms", "_ceil", "hands", "feet", "_t")
+    __slots__ = ("hands", "feet", "loom", "_over", "_going", "_t")
 
     def __init__(self) -> None:
-        self._norms = {k: Lived(BODY_WINDOW_S, MIN_LIVED) for k in NORMS}
-        # где удар сказал «слишком» — тише всего, что тело прожило перед ним; предел не выше этого, даже когда прожитого ниже
-        #   не осталось (live13y 09-30: удар о бордюр стёр норму набегания учителя — 12 ненулевых отсчётов из 3595, — предела не
-        #   стало, и ноги 90 с не давали ни газа, ни тормоза)
-        self._ceil = {k: float("inf") for k in NORMS}
         self.hands = Muscle(2)                        # руки: тяга — руль·ход, чувство — поворот каналов (`Wheel.live_frame`)
         self.feet = Muscle(1)                         # ноги: тяга — газ, чувство — продольный толчок отолитов (`Wheel.live_frame`)
-        self._t = 0.0                                   # часы органа — сумма dt тонких тиков (`tick`)
+        self.loom = None                              # порог набегания, 1/с: с него тело тормозит; None — исход его ещё не ставил
+        # (тишайшее сверх порога, что держалось; тишайшее, что тело видело перед тем; когда держалось) — ждёт своего исхода
+        self._over = None
+        self._going = Lived(BODY_WINDOW_S)            # свой ход под своим газом, 1/с: ниже него ответ ног газу линеен
+        self._t = 0.0                                 # часы органа — сумма dt тонких тиков (`tick`)
 
     def tick(self, dt: float) -> None:
         """Тонкий тик тела прожит: часы органа идут — до того, как этот тик прочувствован."""
         self._t += float(dt)
 
-    def live(self, name: str, x: float, crashed: bool) -> None:
-        """Норма `name` (`NORMS`) прожила величину `x` — без удара: удар — боль, а не норма; nan — не прожито."""
-        if not crashed and x == x:
-            self._norms[name].add(float(x), self._t)
+    def hurt(self, felt: float) -> None:
+        """ПЛОХО ЗАТОРМОЗИЛ — УДАРИЛСЯ: тишайшее, что держалось перед ударом (`felt`), — уже поздно, и то, что тело видело, прежде
+        чем встретило набегание сверх порога (`_over`), — тоже: порог ниже обоих. Ожидание сверх порога ударом кончено."""
+        lows = [float(felt)] + ([self._over[1]] if self._over is not None and self._over[1] is not None else [])
+        self.loom = min(lows) if self.loom is None else min([self.loom] + lows)
+        self._over = None
 
-    def hurt(self, tail: dict) -> None:
-        """УДАР УЧИТ: `tail` — {норма: чем тело её прожило перед ударом, тише всего за то время, на которое оно ещё могло
-        ответить}; всё прожитое не тише этого уходит из нормы — так было «слишком», и предел ужимается (как заряд значимого
-        момента у мысли: удар метит хвост, а не сам миг)."""
-        for name, x in tail.items():
-            self._norms[name].forget_above(float(x))
-            self._ceil[name] = min(self._ceil[name], float(x))
+    def felt(self, held: "float | None", quiet: "float | None", lag: float, hit: bool) -> None:
+        """Своё набегание этого тика: `held` — тишайшее сверх порога, что держалось больше половины лага на своём ходу (тем же
+        законом, что урок удара; None — не держалось), `quiet` — тишайшее за тот же лаг, `hit` — больно сейчас (или руль в чужих
+        руках: не свой акт). Удар внутри лага кончает ожидание без награды; державшееся сверх порога тело пережило лаг ответа
+        (`lag`) без удара — порог поднимается до пережитого. Без порога пережитое ничему не учит — страх ставит только удар."""
+        if hit:
+            self._over = None
+            return
+        if self.loom is None:
+            return
+        if held is not None:
+            self._over = ((max(float(held), self._over[0]), self._over[1], self._t) if self._over is not None
+                          else (float(held), quiet, self._t))
+        elif self._over is not None and self._t - self._over[2] > float(lag):
+            self.loom, self._over = max(self.loom, self._over[0]), None
 
-    def limit(self, name: str) -> "float | None":
-        """ПРЕДЕЛ НОРМЫ — девятый дециль прожитого, КОГДА ОНО БЫЛО (ноль — чувства не было: у набегания того, что стоит в полосе
-        самого тела, так почти каждый шаг — учитель в потоке машин прожил его 12 тиков из 3600, 09-29): у предела тело живёт без
-        боли, сверх — «слишком» (ноги отпускают газ); None, пока норма не прожита MIN_LIVED тиков
-        или чувства не было ни разу."""
-        v = self._norms[name].values()
-        if v.size < MIN_LIVED:
-            return None
-        v = v[v > 0.0]
-        ceil = self._ceil[name]
-        if not v.size:
-            return ceil if np.isfinite(ceil) else None
-        return float(np.percentile(v, 90))                         # удар уже забыл в норме всё не тише себя (`hurt`)
+    def went(self, pace: float) -> None:
+        """Тело идёт своим газом ходом `pace`, 1/с."""
+        self._going.add(float(pace), self._t)
 
-    def own_pace(self) -> "float | None":
-        """Каким ходом тело «едет», 1/с — нижний дециль прожитого хода под газом: идёт своим ходом — не ниже; None, пока не
-        прожито."""
-        return self._norms["pace"].percentile(10)
+    def going(self) -> "float | None":
+        """Каким ходом тело само идёт, 1/с — нижний дециль своего хода под своим газом; None, пока не прожит."""
+        return self._going.percentile(10)
 
-    def load_excess(self, axis: str, raw: float) -> float:
-        """Избыток нагрузки `raw` над типичной прожитой по оси (`lat` · `lon`) ∈ [0, 1] — дискомфорт этой грани
-        (`Vestibular`); 0, пока нагрузка не прожита: тела, которого не чувствовал, не бывает «слишком»."""
-        c = self._norms[axis].center()
-        if c is None:
-            return 0.0
-        return float(min(1.0, max(0.0, (float(raw) - c) / max(c, 1e-6))))
-
-    def load_lived(self) -> bool:
-        """Прожита ли нагрузка хоть по одной оси — есть ли у тела с чем сравнивать."""
-        return self._norms["lat"].lived or self._norms["lon"].lived
+    def reach(self, eye_h: float) -> "float | None":
+        """Как быстро тело само меняет ход, доля высоты глаза в секунду за секунду — полный газ по прожитой прямой ног; None, пока
+        ответ не прожит (глазу верится целиком, `Body.see`)."""
+        full = self.feet.full()
+        return None if full is None or not eye_h > 0.0 else float(full) / float(eye_h)
 
     # ── связка ──
     def to_dict(self) -> dict:
-        return {**{k: self._norms[k].to_list() for k in NORMS}, "ceil": {k: self._ceil[k] for k in NORMS},
-                "hands": self.hands.to_dict(), "feet": self.feet.to_dict(), "t": float(self._t)}
+        return {"hands": self.hands.to_dict(), "feet": self.feet.to_dict(), "loom": self.loom, "going": self._going.to_list(),
+                "t": float(self._t)}
 
     @classmethod
     def from_dict(cls, d: dict) -> "Cerebellum":
         c = cls()
-        for k in NORMS:
-            c._norms[k].restore(d[k])
-        if "ceil" in d:                                # связка старше 09-30 потолков не несёт — ударов не было
-            c._ceil.update({k: float(d["ceil"][k]) for k in NORMS})
         c.hands, c.feet = Muscle.from_dict(d["hands"]), Muscle.from_dict(d["feet"])
+        c.loom = None if d["loom"] is None else float(d["loom"])
+        c._going.restore(d["going"])
         c._t = float(d["t"])
         return c

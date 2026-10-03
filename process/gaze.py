@@ -65,12 +65,13 @@ class Gaze:
         человек смотрит туда, куда поедет, ДО того как тронется). Источник без отолитов (стол, доска) тела, которое идёт, не
         имеет — тем же законом его не живёт и руль (`Wheel.live_frame`): движущаяся по столу вещь даёт полю поток, но не ход.
         → (темп, шея рад) или None — тело не едет."""
-        vs, cb = self.rt._video_stream, self.rt._cerebellum
+        from process.wheel import STILL
+        vs = self.rt._video_stream
         if vs is None or vs._depth_law is None or "g_lat" not in vs._depth_law:
             return None
-        # темп идущего — ход тела против своего хода (нижний дециль прожитого под газом): на своём ходу — полный, ниже — меньше
-        flow, own = float(self.rt.wheel._travel()), (cb.own_pace() if cb is not None else None)
-        pace = (min(1.0, flow / float(own)) if own else 1.0) if flow > 0.0 else 0.0
+        # темп идущего — ход тела в мере его «стоит» (`STILL`): вдвое быстрее стоящего — половина, дальше насыщается
+        flow = float(self.rt.wheel._travel())
+        pace = flow / (flow + STILL) if flow > 0.0 else 0.0
         go = max(pace, max(0.0, float(self.rt.wheel._motor_throttle)))
         if not go > 0.0:
             return None

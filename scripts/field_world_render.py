@@ -77,8 +77,7 @@ def main():
     for i in range(rec.n):
         fk = rec.feed_kwargs(i)
         law = fk["law"]
-        lim = rt._cerebellum.limit("lon")
-        vs.body.reach = float(lim) / float(law["eye_h"]) if lim else None
+        vs.body.reach = rt._cerebellum.reach(float(law["eye_h"]))
         rec.drive(vs.body, i)
         vs._depth_law = law
         rt.wheel.live_frame(False, 0.0, law, rec.dt, parvo=False)

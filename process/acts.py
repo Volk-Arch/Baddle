@@ -53,7 +53,7 @@ class Acts:
         self._now = None                 # (вид под взглядом, взгляд) этого мига; None — глаз прыгнул
         self._geo = None                 # углы мелких клеток и их телесный угол — на устройстве взгляда
 
-    # ── переживает сон: что звенья делают, прожито — процедурная память, как нормы мозжечка ──
+    # ── переживает сон: что звенья делают, прожито — процедурная память, как мышцы и порог мозжечка ──
     def to_dict(self) -> dict:
         return {"form": {k: [f[0].tolist(), f[1].tolist()] for k, f in self._form.items()},
                 "dof": None if self._dof is None else [list(self._dof[0]), self._dof[1].tolist(), self._dof[2].tolist()]}

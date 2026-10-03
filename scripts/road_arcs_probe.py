@@ -76,7 +76,7 @@ def main() -> int:
         for i in range(warm.n):
             feed(rt, warm, i)
         from process.place_floor import PlaceFloor
-        rt.place = PlaceFloor(rt)                                  # мест тело не помнит; прожитое мышц и нормы мира остаются
+        rt.place = PlaceFloor(rt)                                  # мест тело не помнит; прожитое мышц и исхода остаётся
         print(f"   тело прожило {WARM} ({warm.n * warm.dt:.0f} с учителя), память мест стёрта — судится {SET}", flush=True)
     lap = rec.poses[:, R.POSE_COLS.index("lap")]
     rows = []

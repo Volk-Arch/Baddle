@@ -1,8 +1,7 @@
 """Своё тело — нагрузка гранями дискомфорта.
 
-Грань — избыток нагрузки над ТОЙ ЖЕ прожитой статистикой тела, из которой педаль берёт свои пределы
-(`Cerebellum._lat` · `_lon`, окно в секундах мира): одна нагрузка на ось, два читателя. Орган отдаёт наружу тонус
-(`_feel_load` → `MainLoop._disc_sources`) и слова о нём (`how_is_my_body`); своих шкал у него нет.
+Грань — избыток нагрузки над СВОЕЙ обычной нагрузкой по той же оси (привыкание органа: прожитое телом за минуты, кто бы ни
+держал руль). Орган отдаёт наружу тонус (`_feel_load` → `MainLoop._disc_sources`) и слова о нём (`how_is_my_body`).
 """
 from __future__ import annotations
 
@@ -17,17 +16,22 @@ class Vestibular:
     }
 
     def __init__(self, rt):
+        from core.primitives import BODY_WINDOW_S, Lived
         self.rt = rt
+        self._load = {"lat": Lived(BODY_WINDOW_S), "lon": Lived(BODY_WINDOW_S)}   # своя обычная нагрузка по оси, м/с²
 
     def _feel_load(self, g_lat: float, g_lon: float) -> None:
         """Две вестибулярные грани — удельная сила, которой глаз не видит, из закона источника (`Wheel.live_frame`):
         боковая (бросок поворота) отвечает рулю, продольная (Δскорости) — педали. Врозь, чтобы последствия руля и педали
-        различались; миг берёт громкую грань тоническим спуском чувства. Избыток — над типичной прожитой нагрузкой тела
-        по той же оси (`Cerebellum.load_excess`), читается до того, как этот тик в неё войдёт."""
-        cb = self.rt._cerebellum
+        различались; миг берёт громкую грань тоническим спуском чувства. Избыток — над своей обычной нагрузкой по той же оси
+        (медиана прожитого за минуты тела), читается до того, как этот тик в неё войдёт; пока нагрузка не прожита — тела, которого
+        не чувствовал, не бывает «слишком»."""
         srcs = self.rt.loop._disc_sources
-        srcs["vest_lat"] = cb.load_excess("lat", abs(float(g_lat)))    # ответ руля — бросок поворота
-        srcs["vest_lon"] = cb.load_excess("lon", abs(float(g_lon)))    # ответ педали — рывок и толчок
+        t = self.rt._cerebellum._t
+        for axis, g in (("lat", abs(float(g_lat))), ("lon", abs(float(g_lon)))):   # бросок поворота · рывок и толчок
+            c = self._load[axis].center()
+            srcs["vest_" + axis] = 0.0 if c is None else float(min(1.0, max(0.0, (g - c) / max(c, 1e-6))))
+            self._load[axis].add(g, t)
 
     def how_is_my_body(self) -> list:
         """«Каково мне телом» — слова граней, несущих избыток, громкая первой.
@@ -40,5 +44,4 @@ class Vestibular:
             return [self._BODY_WORDS[k] for _v, k in hot]
         # Тишина — ответ: молчание есть дыра, которую заполнит язык, «ровно» — содержание. Только когда нагрузка
         # прожита — до того телесного чувства, о котором докладывать, нет.
-        cb = self.rt._cerebellum
-        return ["в теле ровно, нагрузки нет"] if cb is not None and cb.load_lived() else []
+        return ["в теле ровно, нагрузки нет"] if self._load["lat"].lived or self._load["lon"].lived else []

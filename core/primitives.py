@@ -85,7 +85,7 @@ class Projector:
 
 
 #: окно прожитого тела, секунд мира — три минуты: свойства тела и его органов живут минутами, живьём и на записи одинаково
-#:   (нормы мозжечка, обычное знакомости вещей)
+#:   (память мышц, свой ход под газом, своя нагрузка вестибуляра, обычное знакомости вещей)
 BODY_WINDOW_S = 180.0
 
 #: ИЗ РЯДА ВОН — сверх двух робастных разбросов своего обычного (1.4826·MAD — σ нормального): одна мера всем органам
@@ -163,10 +163,6 @@ class Lived:
         if not self.lived:
             return None
         return float(np.percentile(self.values(), q))
-
-    def forget_above(self, x: float) -> None:
-        """Прожитое не ниже `x` уходит из истории: мир показал, что так — «слишком» (удар — `Cerebellum.hurt`)."""
-        self._h = deque((t, v) for t, v in self._h if v < float(x))
 
     def to_list(self) -> list:
         return [[float(t), float(x)] for t, x in self._h]

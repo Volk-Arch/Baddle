@@ -33,6 +33,7 @@ H_DL_TOE = 9                                                  # разворот
 H_DL_REAR = 10                                                # глаза обернувшейся головы — на столько за глазами вперёд, м; 0 — не объявлено
 H_DL_NECK = 11                                                # как быстро полная тяга поворачивает голову, рад/с; 0 — шеи у тела нет
 H_DL_HALF = 12                                                # полуширина кузова, м; 0 — источник не объявил
+H_DL_FRONT = 13                                               # перёд кузова — на столько впереди глаз, м; 0 — не объявлено
 _HEADER_N = 16
 _MAGIC = 47821.0  # 0xBADD
 
@@ -75,7 +76,7 @@ S_PITCH = 6
 #   (`lived_judge_probe`: запись своей ноги несёт позу, как запись захвата)
 S_POSE_PITCH = 7; S_POSE_ROLL = 15
 S_NECK = 10                        # угол шеи, рад (вправо — плюс): где голова стоит на теле — проприоцепция этого кадра
-S_FOREIGN = 14                     # руль и педаль этого тика в ЧУЖИХ руках (учитель · инструктор): их ход — не тяга рук и ног
+S_FOREIGN = 14                     # руль и педаль этого тика в ЧУЖИХ руках (показ: автопилот): их ход — не тяга рук и ног
 S_STEER = 8; S_THROTTLE = 9        # применённый акт этого тика (руки автопилота или своя команда);
                                     #   тонкий путь читает его как акт
 _META_N = 16
@@ -169,6 +170,7 @@ class DriveRing:
         hd[H_DL_NECK] = float(depth_law["neck_rate"]) if "neck_rate" in depth_law else 0.0
         hd[H_DL_HALF] = float(depth_law["half"]) if "half" in depth_law else 0.0          # ширина тела, как высота глаза
         hd[H_DL_REAR] = float(depth_law["rear"]) if "rear" in depth_law else 0.0
+        hd[H_DL_FRONT] = float(depth_law["front"]) if "front" in depth_law else 0.0
         hd[H_READY] = 1.0
 
     def publish(self, ctr: int, meta: "np.ndarray") -> None:
@@ -219,6 +221,8 @@ class DriveRing:
             law["half"] = float(hd[H_DL_HALF])         # полуширина кузова, м; без объявления ключа нет
         if float(hd[H_DL_REAR]) > 0.0:
             law["rear"] = float(hd[H_DL_REAR])         # где глаза обернувшейся головы, м за глазами вперёд
+        if float(hd[H_DL_FRONT]) > 0.0:
+            law["front"] = float(hd[H_DL_FRONT])       # где перёд кузова, м впереди глаз
         if meta is not None:
             law["g_lat"] = float(meta[S_G_LAT])
             law["g_lon"] = float(meta[S_G_LON])

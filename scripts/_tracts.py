@@ -84,7 +84,12 @@ def length(tract: str, asked: int) -> int:
 
 def make_runtime(warm: str = ""):
     from api.runtime import Runtime
-    return Runtime(data_path=warm, auto_load=True) if warm else Runtime(auto_load=False)
+    if not warm:
+        return Runtime(auto_load=False)
+    rt = Runtime(data_path=warm, auto_load=True)
+    if rt._last_save_error:                        # отказ авто-загрузки молчалив: тракт мерил бы холодное тело как тёплое
+        raise RuntimeError(rt._last_save_error)
+    return rt
 
 
 def content(rt) -> tuple:

@@ -136,9 +136,10 @@ class Vision:
         #   разворачивается кругом; края и стоявшее на сетчатке — прежнего взгляда
         from process.body import on_head
         back = bool(own["back"])
-        if own["flip"]:
-            self.cone.turned()                                                      # своя линия — заново, туда, куда иду
-        self._back, self._neck_now = back, 0.0 if neck is None else float(neck)
+        with self.cone._lock:                       # оборот и система хода — разом для тонкого такта (исход, путь)
+            if own["flip"]:
+                self.cone.turned()                                                  # своя линия — заново, туда, куда иду
+            self._back, self._neck_now = back, 0.0 if neck is None else float(neck)
         forward = on_head(np.pi if back else 0.0, 0.0, self._neck_now)
         # набегает только на тело, которое идёт: у источника без отолитов (стол, доска) тела нет — закон руля и взгляда
         vs = rt._video_stream

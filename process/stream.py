@@ -51,8 +51,7 @@ class Stream:
             eh = float(_bl["eye_h"]) if "eye_h" in _bl else 0.0
             push = float(_bl["g_lon"]) / eh if eh > 0.0 and "g_lon" in _bl else 0.0
             cb = self.rt._cerebellum
-            lim = cb.limit("lon") if cb is not None else None
-            self.body.reach = float(lim) / eh if lim and eh > 0.0 else None
+            self.body.reach = cb.reach(eh) if cb is not None else None      # полный газ по прожитой прямой ног
             # приращение помечено временем мира своего кадра: шаг мира возьмёт интегралы на своём
             self.body.feel(yaw=self.body.yaw, pitch=_dp, dt=_dt, at=(depth_law or {}).get("t"), push=push)
         if depth_law is not None:
@@ -230,7 +229,7 @@ class Stream:
         vision.recognise_moment(m)
         # что сделал мой акт — миг этого взгляда и закон кадра (что мир применил из звеньев, его исходы)
         self.rt.acts.moment(m, depth_law, float(dt))
-        self.rt.vision.cone.follow(self.body.take_fix())    # ближнее пространство едет с телом, а не с картой мест
+        self.rt.vision.cone.follow(self.body)    # ближнее пространство едет с телом, а не с картой мест
         # файл вещи, на которой стоит глаз, держит внимание: следующий шаг мира его не гасит
         #   (`ThingField.step(attended=…)`), пока фиксация едет за ней; рядом — её вид этого мига: слово учителя,
         #   сказанное вслед взгляду, назовёт вещь им (`ThingFloor.name_attended`)

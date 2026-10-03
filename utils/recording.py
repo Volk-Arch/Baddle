@@ -115,7 +115,7 @@ class Recording:
                    "g_lat": float(p[j, _POSE_G_LAT]),
                    "yaw_rate": float(p[j, _POSE_YAW_RATE]),
                    # чем тело вели на этом тике — тем же законом, что живьём (`carla_host`); ведёт ЗАПИСЬ — руль и педаль в
-                   #   чужих руках (`foreign`): нормы мозжечка живутся (нормы — мира), пар своей тяги и уроков посула нет —
+                   #   чужих руках (`foreign`): показ — смыслу прочтённого исход учит, пар своей тяги и порога ног нет —
                    #   петля тела разомкнута (09-24, «учиться только ошибкой»)
                    "steer": float(p[j, _POSE_STEER]), "throttle": float(p[j, _POSE_THROTTLE]), "foreign": True}
             if p.shape[1] > _POSE_NECK:

@@ -264,16 +264,6 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 print(f"[carla_host] другие на дороге: {_put} машин под TM", flush=True)
             except Exception as _e:
                 print(f"[carla_host] другие на дороге не встали: {_e}", flush=True)
-        # ИНСТРУКТОР С ДВОЙНЫМ УПРАВЛЕНИЕМ (env `BADDLE_INSTRUCTOR` = сколько метров от оси полосы он терпит; маршрут —
-        #   `BADDLE_ROUTE`): ведёт СВОЯ нога; ушла с полосы — руль берёт TM и возвращает тело на ось, вернул и выровнял —
-        #   отдаёт. Идеальный учитель никогда не показывает поз, в которые попадает ученик; инструктор показывает именно их, и
-        #   возврат тело ЧУВСТВУЕТ поворотом каналов. У субстрата правок нет: так учат водить людей
-        _instr = (float(os.environ["BADDLE_INSTRUCTOR"]) if os.environ.get("BADDLE_INSTRUCTOR") and not _autopilot else None)
-        _tm_i, _holds, _calm, _takes = None, False, 0, 0
-        if _instr is not None:
-            _tm_i = client.get_trafficmanager(8000)
-            _tm_i.set_synchronous_mode(True)
-            print(f"[carla_host] ИНСТРУКТОР: берёт руль дальше {_instr:.1f} м от оси полосы, отдаёт на оси", flush=True)
         W, H = int(cfg["w"]), int(cfg["h"])     # оба глаза — кадр камеры тела; зрителю отдаётся он же
         spectator = world.get_spectator()          # the engine window follows the ego (chase cam below)
 
@@ -351,13 +341,15 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 return float(EYE_H_M)
 
         # закон источника: оптика обеих камер, темп, высота глаза, база
-        # …и геометрия тела: полуширина кузова и где глаза обернувшейся головы — у зада кузова, на `rear` м за глазами вперёд
+        # …и геометрия тела: полуширина кузова, где глаза обернувшейся головы — у зада кузова, на `rear` м за глазами вперёд, и
+        #   где перёд кузова — на `front` м впереди них
         _bb = ego.bounding_box
         # ЗАД КУЗОВА — откуда смотрят глаза обернувшейся головы, м от корня (x вперёд)
         rear_x = float(_bb.location.x) - float(_bb.extent.x)
         ring.init_header({"fov_deg": _CAM_FOV, "v_design": V_DESIGN_MS,
                           "eye_h": _eye_h_m(), "baseline": CARLA_BASELINE_M, "toe": CARLA_TOE_DEG,
                           "half": float(_bb.extent.y), "rear": CAM_X_M - rear_x,
+                          "front": float(_bb.location.x) + float(_bb.extent.x) - CAM_X_M,
                           "neck_rate": NECK_RATE_RAD_S})
         import threading
         shared: dict = {"frame": None, "ctr": None}
@@ -374,7 +366,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         wt = SimpleNamespace(steer=0.0, throttle=0.0,          # применённый акт этого тика (`get_control`)
                              speed=0.0, eye_h=_eye_h_m(), g_lat=0.0, g_lon=0.0, yaw_rate=0.0, pitch_rate=0.0,
                              pose_pitch=0.0, pose_roll=0.0, neck=0.0,
-                             foreign=1.0 if _autopilot else 0.0)  # руль и педаль в чужих руках этого тика (учитель · инструктор)
+                             foreign=1.0 if _autopilot else 0.0)  # руль и педаль в чужих руках (показ: автопилот)
 
         # прогрев — пока тело не СЕЛО на дорогу: мир ставит кузов над землёй, и он падает на подвеску (09-20 на сырье своей
         #   ноги: первые кадры глаз стоял на 1.78 м против 1.51 севшего, пара читала дорогу «стоящим в 3.6 м» — рука брала
@@ -417,39 +409,14 @@ def host_main(shm_name: str, cfg: dict) -> None:
             if time.time() > hb_grace:
                 break
             # the ctrl throttle is the body's pedal: plus — gas, minus — brake (09-17: the feet belong to the body; the pace
-            # lever, the P-controller with its hold-map and the «eyes open before the gas» cap are gone — a body that has
-            # no lived norm does not press the gas, and a standing body has no looming to brake on)
+            # lever, the P-controller with its hold-map and the «eyes open before the gas» cap are gone — a bare body presses
+            # the gas where its field is open, and learns when to brake by hitting)
             v_now = ego.get_velocity()
             v_ms = math.sqrt(v_now.x ** 2 + v_now.y ** 2)
             pedal = float(np.clip(throttle, -1.0, 1.0))
             # the gear is where the head looks (a head turned back past a quarter turn goes back). Under the autopilot the TM
             # drives — the substrate watches and feels
-            if _instr is not None:
-                _tp_i = ego.get_transform()
-                _wl_i = cmap.get_waypoint(_tp_i.location, project_to_road=True, lane_type=carla.LaneType.Driving)
-                _off_i = _tp_i.location.distance(_wl_i.transform.location) if _wl_i is not None else 99.0
-                _dh_i = (abs(((_tp_i.rotation.yaw - _wl_i.transform.rotation.yaw + 180.0) % 360.0) - 180.0)
-                         if _wl_i is not None else 180.0)
-                # только уход с оси полосы: курс против ближайшей полосы в перекрёстке ничего не значит — там полосы лежат
-                #   крест-накрест
-                if not _holds and _off_i > _instr:
-                    _holds, _calm, _takes = True, 0, _takes + 1
-                    ego.set_autopilot(True, _tm_i.get_port())
-                    if _route:
-                        _tm_i.set_route(ego, [_route] * 256)
-                    if os.environ.get("BADDLE_LIGHTS") == "0":
-                        _tm_i.ignore_lights_percentage(ego, 100.0)
-                    print(f"[carla_host] инструктор ВЗЯЛ руль t={sim_time:.1f} (от оси {_off_i:.1f} м, курс {_dh_i:.0f}°) — {_takes}-й раз", flush=True)
-                elif _holds:
-                    _calm = _calm + 1 if (_off_i < 0.3 and _dh_i < 3.0) else 0
-                    if _calm >= int(fps):                  # секунду на оси и по курсу — руль возвращается ученику
-                        _holds = False
-                        ego.set_autopilot(False, _tm_i.get_port())
-                        print(f"[carla_host] инструктор ОТДАЛ руль t={sim_time:.1f}", flush=True)
-            # чьи руки на руле и педали этого тика — факт тела (у водителя — сила на руле, которой он не делал): тяга рук и ног
-            #   живёт только своими руками (`Wheel.live_frame`)
-            wt.foreign = 1.0 if (_autopilot or _holds) else 0.0
-            if not _autopilot and not _holds:
+            if not _autopilot:
                 ego.apply_control(carla.VehicleControl(
                     throttle=max(0.0, pedal), brake=max(0.0, -pedal), reverse=abs(head.yaw) > 0.5 * math.pi,
                     steer=float(np.clip(steer, -1.0, 1.0))))
