@@ -167,22 +167,25 @@ def around(m):
     return m | neighbours(m)
 
 
-def way_of(G, x, gam, q, near, step_s, stood=None, half=BODY_HALF) -> dict:
+def way_of(G, x, gam, q, near, step_s, area=None, stood=None, half=BODY_HALF) -> dict:
     """ЧТО ВЗГЛЯД ДАЁТ ПУТИ — без метров (09-28: «человек не считает дальность, он смотрит скорость набегания»). Клетки: места от
     оси хода (`x` — вправо, `gam` — ниже, рад), доля пути до содержимого за шаг `q`; `near` — насколько содержимое клеток ближе
-    земли на своём месте, его точность и судится ли клетка (`nearer`); ход тела `G` (доля высоты глаза за шаг); `stood` — что
-    стояло на прошлом шаге (его держит перенос поля).
+    земли на своём месте, его точность и судится ли клетка (`nearer`); ход тела `G` (доля высоты глаза за шаг); `area` —
+    телесный угол клеток, читающих набегание (поток сцены); `stood` — что стояло на прошлом шаге (его держит перенос поля).
     СТОИТ то, что ближе земли на своём месте сверх двух своих точностей, на росте тела (ниже горизонта глаза), и только как вещь —
     накрывает не одну клетку и стояло прошлым шагом; лежит оно в `1/(чтение + sin γ)` высот глаза вдоль луча (то же чтение двух
     свидетелей — глаза читают его и стоя). Сам путь — открытость над направлениями, выбор, своя линия, спрос — читает КОНУС тела
     (`process.cone`) из того, что тело знает о своём пространстве, на каждом тонком такте. → {`loom` — набегание того, что стоит
-    на ходу, 1/с (None — глаз не читал, 0 — ничего не набегает), `ground` (1/с), `stood` (клетки), `points` — стоящее
+    на ходу, 1/с (None — глаз не читал, 0 — ничего не набегает), `flow` — поток сцены, 1/с (как быстро мир течёт мимо глаза:
+    наплыв клеток, читающих ход, в мере их телесного угла; ногам — уставка хода), `ground` (1/с), `stood` (клетки), `points` — стоящее
     этого взгляда (вперёд · вбок · ниже глаза, высот глаза), `fresh` — его клетки, ключи пути — их пишет конус}. Хода глаз не
-    читал вовсе (саккада: магно молчит) — набегания он не знает."""
-    out = {"loom": None, "open": None, "away": None, "behind": None, "ground": float("nan"), "way": None,
+    читал вовсе (саккада: магно молчит) — набегания и потока сцены он не знает."""
+    out = {"loom": None, "open": None, "away": None, "behind": None, "flow": None, "ground": float("nan"), "way": None,
            "ways": [], "ghost": None, "ask": None, "shut": float("nan"), "stood": None, "points": None, "fresh": None}
     if q is None:
         return out
+    if area is not None and area.sum() > 0.0:
+        out["flow"] = float((area * np.maximum(np.nan_to_num(q), 0.0)).sum() / float(area.sum())) / step_s
     out["loom"] = 0.0 if np.isfinite(q).any() else None          # ничего не набегает; открыто ли — читает конус
     flows = G > 0.0
     if flows:
@@ -611,7 +614,7 @@ class Cone:
         fovea = float(default_eye().thf)
 
         half = body_half(self.rt._video_stream._depth_law if self.rt._video_stream is not None else None)
-        out = way_of(G, x, gam, q, nearer(ed, sd, eq, sq, gam.shape), step_s, self._stood, half)
+        out = way_of(G, x, gam, q, nearer(ed, sd, eq, sq, gam.shape), step_s, fld._area[:, None] * moves, self._stood, half)
         self._stood = out["stood"]
         # ВЗГЛЯД ДОПИСЫВАЕТ КОНУС: что глаза видят стоящим теперь, встаёт свежим, а прежнее — там, где свежего нет; края — этого
         #   взгляда, на земле (вперёд · вбок, высот глаза)

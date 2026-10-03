@@ -116,6 +116,9 @@ import numpy as np  # noqa: E402
 
 SECONDS = float(os.environ.get("CL_SECONDS", 75))          # секунды МИРА — мир судьи ждёт глаз
 WALL_CAP_S = float(os.environ.get("CL_WALL_CAP", 12.0 * SECONDS + 300.0))   # страховка стенкой от застрявшего мира
+#: РАЗГОВОР НА ХОДУ (`CL_TALK=1`, роадмап VI · 61 текстом, 45): на своей ноге рот говорит с тем же субстратом, что ведёт тело
+TALK = ("привет! ты сейчас едешь?", "что ты видишь впереди?", "тебе сейчас трудно ехать?", "где ты сейчас?",
+        "о чём мы с тобой говорили?")
 PORT = int(os.environ.get("CL_PORT", 2000))
 ONLY = os.environ.get("CL_ONLY")
 DUMP = os.environ.get("CL_DUMP")             # роадмап 3: имя записи, куда лечь тому, что парво взял живьём
@@ -601,6 +604,22 @@ def live(condition: str, rt=None) -> dict:
     run.ring.latest, run.ring.latest_right = latest, latest_right
     rt._drive_run = run
     run.start()
+    talk = []
+    if os.environ.get("CL_TALK") and condition == "substrate" and rt._llm_active():
+        def _talk():
+            """Рот говорит, пока тело едет: ход за ходом, пока мир живёт."""
+            while run.running and int(getattr(run, "frames", 0)) <= 3:
+                time.sleep(0.5)
+            for msg in TALK:
+                if not run.running:
+                    break
+                s0, w0 = float(run.sim_time), time.time()
+                resp, _rid, _ln = rt.chat(msg, session_id="drive_talk")
+                talk.append((msg, (resp or "").strip(), time.time() - w0, float(run.sim_time) - s0,
+                             " ".join(str(x) for x in (rt._theme or []))))
+                if rt._voice_thread is not None:
+                    rt._voice_thread.join(timeout=60)
+        threading.Thread(target=_talk, name="talk", daemon=True).start()
     t0 = time.time()
     while time.time() - t0 < 90 and not (run.running and int(getattr(run, "frames", 0)) > 3):
         if run.error:
@@ -638,9 +657,11 @@ def live(condition: str, rt=None) -> dict:
            "yaw": float(np.mean(rec["yaw"])) if rec["yaw"] else float("nan"),
            "hits_per_min": 60.0 * rec["hits"] / world_s, "wall_s": wall, "world_s": world_s,
            "why": dict(rec["why"]), "error_tb": run.error_tb,
-           "loom_limit": (None if rt._cerebellum is None or rt._cerebellum.loom is None else round(rt._cerebellum.loom, 3)),
+           "bounds": (None if rt._cerebellum is None else {k: (None if b.value is None else round(b.value, 3))
+                                                            for k, b in rt._cerebellum.bounds.items()}),
            "turn_gain": (None if rt._cerebellum is None or rt._cerebellum.hands.gain() is None else round(rt._cerebellum.hands.gain(), 4)),
            "turn_lag": (None if rt._cerebellum is None else round(rt._cerebellum.hands.lag, 2)),
+           "talk": list(talk),
            "motor_trace": rec["motor_trace"],
            "touch": touches(rec["kinds"], world_s), "story": story(rec, world_v, pose_log),
            "elementary": elementary(rec["kinds"], pose_log),
@@ -1141,7 +1162,7 @@ def main():
             raise RuntimeError(f"CL_WARM: в связке {WARM} нет карты мест — не с чего пробовать руль")
         # прошлая жизнь тела — чем она его научила: порог набегания и смысл прочтённого (исход акта)
         print(f"… связка {WARM}: мест {0 if pf is None else pf.n_wells} · видов {0 if pf is None else pf.n} · узлов ядра "
-              f"{shared.substrate.belief_core.n_nodes} · порог набегания {shared._cerebellum.loom if shared._cerebellum else None} · "
+              f"{shared.substrate.belief_core.n_nodes} · пороги исхода {({k: b.value for k, b in shared._cerebellum.bounds.items()} if shared._cerebellum else None)} · "
               f"смысл {shared.vision.cone.meaning_to_dict()}", flush=True)
     elif os.environ.get("CL_CHAIN"):
         from api.runtime import Runtime
@@ -1173,7 +1194,7 @@ def main():
     by = {r["condition"]: r for r in rows}
     for r in rows:                                   # ⊙ руль: почему не было цели (6) · где упало узнавание
         print(f"   {r['condition']}: цель руля по тикам — " + " · ".join(f"{k} {v}" for k, v in sorted(r['why'].items(), key=lambda kv: -kv[1]))
-              + f" · мозжечок: порог набегания {r['loom_limit']} 1/с · усиление руля {r['turn_gain']} на лаге {r['turn_lag']} с")
+              + f" · мозжечок: пороги исхода {r['bounds']} 1/с · усиление руля {r['turn_gain']} на лаге {r['turn_lag']} с")
         import pickle, tempfile
         _mp = os.path.join(tempfile.gettempdir(), f"baddle_lived_motor_{r['condition']}_{os.getpid()}.pkl")
         with open(_mp, "wb") as _f:
@@ -1187,6 +1208,8 @@ def main():
         print(f"   СТОЯ: ход тела p90 {sd['p90']:.2f} м/с на {sd['n']} шагах мира стоя" if sd["n"] else "   СТОЯ: шагов стоя нет")
         ha = r["hands"]
         print(f"   РУКИ: колесо держится {ha['held'] * 100:.0f}% тиков · трогается {ha['acts_per_min']:.1f} раз в минуту")
+        for msg, resp, wdt, sdt, theme in r["talk"]:
+            print(f"   РАЗГОВОР НА ХОДУ: «{msg}» → «{resp[:220]}» · {wdt:.0f} с стенки, мир прожил {sdt:.1f} с · тема: {theme or '—'}")
         if r["condition"] == "substrate" and r["story"]:
             print("   рассказ прогона, окнами по 10 с мира:")
             for w in r["story"]:
