@@ -278,7 +278,9 @@ class Cone:
     курс (направление в одометрии) и часы тела прошлого такта."""
 
     def __init__(self, rt):
+        import threading
         self.rt = rt
+        self._lock = threading.RLock()  # тонкий такт и взгляд — два потока над одним пространством (аудит 10-03: гонка)
         self.stand = np.zeros((0, 4))
         self.edges = np.zeros((0, 2))
         self._course = None              # (кривизна своей дуги, 1/высота глаза; накопленное по дугам; часы тела)
@@ -286,14 +288,20 @@ class Cone:
         self._reach = None               # докуда глаз видит линии вдоль хода — прожитое глаза (`Lived`, окно глаза)
         self._witness = None             # свидетели пути: точность хода и глаз по кольцам ⊕ узор земли глаз (`read`)
 
-    def _pose(self, pending=(0.0, 0.0)) -> "tuple | None":
-        """Где тело и куда идёт (система ХОДА: голова смотрит назад — ход назад) → (x, y, курс хода) или None — тела нет.
-        `pending` — шаг мира, взятый, но ещё не проведённый (поворот, время): взгляд этого шага видит мир уже после него."""
+    def _pose(self) -> "tuple | None":
+        """Где тело и куда идёт (система ХОДА: голова смотрит назад — ход назад) → (x, y, курс хода) или None — тела нет."""
         vs = self.rt._video_stream
         if vs is None or vs.body is None:
             return None
-        x, y, h = vs.body.now(*pending)
+        x, y, h = vs.body.now()
         return x, y, h + (np.pi if self.rt.vision._back else 0.0)
+
+    def _clock(self) -> float:
+        """ОДНИ ЧАСЫ ПРОСТРАНСТВА ТЕЛА — часы тела (у источника без тела — часы кадра): штампы стоящего, его вера, горизонт,
+        свидетели и свой курс стареют одним временем (аудит 10-03: время мира начинается заново с каждым хозяином, и стоящее,
+        штампованное прежним миром, не таяло)."""
+        vs = self.rt._video_stream
+        return float(vs.body.t_sum) if vs is not None and vs.body is not None else float(self.rt.vision.when)
 
     @staticmethod
     def _to_travel(X, Y, pose) -> tuple:
@@ -307,32 +315,39 @@ class Cone:
         f, s = np.asarray(f, dtype=float), np.asarray(s, dtype=float)
         return x + f * np.cos(h) - s * np.sin(h), y + f * np.sin(h) + s * np.cos(h)
 
-    def carried(self, pending=(0.0, 0.0)) -> np.ndarray:
+    def carried(self) -> np.ndarray:
         """Стоящее, которое тело знает, в системе хода: (вперёд · вбок · ниже глаза · когда видели)."""
-        pose = self._pose(pending)
+        pose = self._pose()
         if pose is None or not len(self.stand):
             return np.zeros((0, 4))
         f, s = self._to_travel(self.stand[:, 0], self.stand[:, 1], pose)
         return np.stack([f, s, self.stand[:, 2], self.stand[:, 3]], axis=1)
 
-    def keep(self, stand, edges, pending=(0.0, 0.0)) -> None:
+    def keep(self, stand, edges) -> None:
         """Взгляд дописал: стоящее (система хода: вперёд · вбок · ниже глаза · когда) и края этого взгляда (вперёд · вбок). Что
         ближе ближней точки, взгляд проверить не может (капот и то, что у самого тела): оно держится свежим, пока тело его не
         минует — у бампера фургон не тает (live19: давило в него 50 с, «открыто 1.0»)."""
-        pose = self._pose(pending)
-        if pose is None:
-            return
-        stand = stand.copy()
-        stand[np.hypot(stand[:, 0], stand[:, 1]) < NEAR_POINT, 3] = float(self.rt.vision.when)
-        X, Y = self._to_world(stand[:, 0], stand[:, 1], pose)
-        self.stand = np.stack([X, Y, stand[:, 2], stand[:, 3]], axis=1) if len(stand) else np.zeros((0, 4))
-        Xe, Ye = self._to_world(edges[:, 0], edges[:, 1], pose)
-        self.edges = np.stack([Xe, Ye], axis=1) if len(edges) else np.zeros((0, 2))
+        with self._lock:
+            pose = self._pose()
+            if pose is None:
+                return
+            stand = stand.copy()
+            stand[np.hypot(stand[:, 0], stand[:, 1]) < NEAR_POINT, 3] = self._clock()
+            X, Y = self._to_world(stand[:, 0], stand[:, 1], pose)
+            self.stand = np.stack([X, Y, stand[:, 2], stand[:, 3]], axis=1) if len(stand) else np.zeros((0, 4))
+            Xe, Ye = self._to_world(edges[:, 0], edges[:, 1], pose)
+            self.edges = np.stack([Xe, Ye], axis=1) if len(edges) else np.zeros((0, 2))
 
     def follow(self, moves) -> None:
         """Узнанное место поправило позу тела (`Body.take_fix`) — то, что тело знает о своём пространстве, переносится той же
         поправкой жёстко: стоящее у тела остаётся у тела (live27 E1: поправки двигали позу на 15–25 высот глаза туда и обратно,
         и фургон в конусе «переезжал», а закрывшее путь оказывалось то впереди, то позади)."""
+        if not moves:
+            return
+        with self._lock:
+            self._follow(moves)
+
+    def _follow(self, moves) -> None:
         for (x0, y0, h0), (x1, y1, h1) in moves:
             dh = h1 - h0
             c, s = np.cos(dh), np.sin(dh)
@@ -350,27 +365,28 @@ class Cone:
         """Голова обернулась: свой курс — заново, туда, куда тело теперь идёт; стоявшее на сетчатке — прежнего взгляда."""
         self._course = self._stood = None
 
-    def tick(self, hor, pending=(0.0, 0.0)) -> "dict | None":
-        """Путь этого такта (`path_of`) из того, что тело знает, — с открытыми глазами и с закрытыми; `pending` — шаг мира,
-        взятый, но ещё не проведённый (на взгляде). Свой курс оседает по ЧАСАМ ТЕЛА за миг поля: сколько бы раз его ни читали,
-        за секунду он проходит путь секунды."""
+    def tick(self, hor) -> "dict | None":
+        """Путь этого такта (`path_of`) из того, что тело знает, — с открытыми глазами и с закрытыми. Свой курс оседает по ЧАСАМ
+        ТЕЛА за миг поля: сколько бы раз его ни читали, за секунду он проходит путь секунды; часы пошли назад (другой мир) — курс
+        читается заново."""
         from core.belief_core import FATIGUE_KEEP
-        pose = self._pose(pending)
-        if pose is None or not hor:
-            return None
-        rt = self.rt
-        t = float(rt._video_stream.body.t_sum)
-        cs = self.carried(pending)
-        there = FATIGUE_KEEP ** (np.clip(float(rt.vision.when) - cs[:, 3], 0.0, None) / float(rt.MOMENT_S))
-        f, s = self._to_travel(self.edges[:, 0], self.edges[:, 1], pose)
-        course, relax, build = 0.0, 1.0, np.zeros(ARCS.size)
-        if self._course is not None:
-            course, build, t0 = self._course                     # кривизна своей дуги — телу своя, её не везут
-            relax = min(1.0, max(0.0, t - t0) / float(rt.MOMENT_S))
-        out = path_of(np.c_[cs[:, :2], there], np.stack([f, s], axis=1), course, build, relax, hor,
-                      body_half(rt._video_stream._depth_law))
-        self._course = (out["course"], out["build"], t)
-        return out
+        with self._lock:
+            pose = self._pose()
+            if pose is None or not hor:
+                return None
+            rt = self.rt
+            t = self._clock()
+            cs = self.carried()
+            there = FATIGUE_KEEP ** (np.clip(t - cs[:, 3], 0.0, None) / float(rt.MOMENT_S))
+            f, s = self._to_travel(self.edges[:, 0], self.edges[:, 1], pose)
+            course, relax, build = 0.0, 1.0, np.zeros(ARCS.size)
+            if self._course is not None and t >= self._course[2]:
+                course, build, t0 = self._course                 # кривизна своей дуги — телу своя, её не везут
+                relax = min(1.0, (t - t0) / float(rt.MOMENT_S))
+            out = path_of(np.c_[cs[:, :2], there], np.stack([f, s], axis=1), course, build, relax, hor,
+                          body_half(rt._video_stream._depth_law))
+            self._course = (out["course"], out["build"], t)
+            return out
 
     def witness_to_dict(self) -> "dict | None":
         """Свидетели пути — прожитая анатомия глаз тела (точность хода и глаз по кольцам ⊕ узор земли пары) и геометрия
@@ -393,6 +409,10 @@ class Cone:
         self._witness = w
 
     def read(self, sight, took, step_s: float, body=None) -> dict:
+        with self._lock:
+            return self._read(sight, took, step_s, body)
+
+    def _read(self, sight, took, step_s: float, body=None) -> dict:
         """ПУТЬ — ЧТЕНИЕ ПОЛЯ (`way_of`). Клетку судит тот, чьё содержимое поле объяснило своим ходом (`InnerEye._mu0`: едущее
         само — не мир моего хода). ЗЕМЛЯ — ТО, ЧТО НЕ СТОИТ: стоявшее на прошлом шаге ни в одно чтение земли не входит (вплотную
         к вещи её клетки накрыли бы землю). Два свидетеля одного чтения — насколько содержимое луча ближе земли (`nearer`). ХОД —
@@ -445,7 +465,7 @@ class Cone:
         eq = sq = ed = sd = None
         if flows:
             xq = np.where(moves, q - G * sg, np.nan)                  # ход: набегание сверх земли, доля пути за шаг
-            wit["flow"].live(xq, moves & ground, self.rt.vision.when)
+            wit["flow"].live(xq, moves & ground, self._clock())
             eq, sq = xq / G, wit["flow"].of() / G
         if sight.paired and sight.fuse is not None:
             d = np.asarray(sight.disparity, dtype=float)
@@ -453,12 +473,12 @@ class Cone:
             if flows:
                 seen_d = ground_of(gam, d, fused & ground, SPOKES_LEAST, fld._area[:, None])
                 if seen_d is not None:
-                    wit["D"].add(seen_d, self.rt.vision.when)
+                    wit["D"].add(seen_d, self._clock())
             D = wit["D"].center()
             if D is not None and D > 0.0:
                 xd = np.where(fused, d - D * sg, np.nan)              # два глаза: диспаритет сверх земли, рад
                 if flows:
-                    wit["eyes"].live(xd, fused & ground, self.rt.vision.when)
+                    wit["eyes"].live(xd, fused & ground, self._clock())
                 ed, sd = xd / D, wit["eyes"].of() / D
         now = self._lines(sight, (fx, fy), self._stood)
         # ГОРИЗОНТ — докуда глаз видит линии вдоль хода: верхний дециль их дальности (самая дальняя лежит у точки схода — сотни и
@@ -466,12 +486,11 @@ class Cone:
         #   прожитый за окно глаза: вещь, заслонившая дорогу на миг, горизонта не сжимает (у фургона вплотную дальние линии
         #   прячутся за ним, и горизонт этого шага ложился на сам фургон — поле замолкало)
         if self._reach is None:
-            self._reach = Lived(EVENT_WINDOW_S)
+            self._reach = Lived(EVENT_WINDOW_S, 1)                  # медиана горизонта — с первого взгляда (аудит 10-03: ждала 30)
         if now[1].size:
-            self._reach.add(float(np.percentile(1.0 / np.tan(now[1]), 90)), self.rt.vision.when)
+            self._reach.add(float(np.percentile(1.0 / np.tan(now[1]), 90)), self._clock())
         turn = float(took[0]) if took is not None else 0.0
-        pending = (0.0, 0.0) if took is None else (float(took[0]), float(took[2]))   # шаг пути проведут после взгляда
-        carried, cells = self._carry(x, gam, fld._width, ed, sd, eq, sq, pending)
+        carried, cells = self._carry(x, gam, fld._width, ed, sd, eq, sq)
         from adapters.eye import default_eye
         fovea = float(default_eye().thf)
 
@@ -481,11 +500,11 @@ class Cone:
         # ВЗГЛЯД ДОПИСЫВАЕТ КОНУС: что глаза видят стоящим теперь, встаёт свежим, а прежнее — там, где свежего нет; края — этого
         #   взгляда, на земле (вперёд · вбок, высот глаза)
         kept = np.zeros((0, 4)) if carried is None else carried[~(cells[2] & out["stood"][cells[0], cells[1]])]
-        fresh = np.zeros((0, 4)) if out["points"] is None else np.c_[out["points"], np.full(len(out["points"]), self.rt.vision.when)]
+        fresh = np.zeros((0, 4)) if out["points"] is None else np.c_[out["points"], np.full(len(out["points"]), self._clock())]
         er = 1.0 / np.tan(np.clip(now[1], 1e-6, None))
-        self.keep(np.r_[fresh, kept], np.stack([er, er * np.tan(now[0])], axis=1), pending)
+        self.keep(np.r_[fresh, kept], np.stack([er, er * np.tan(now[0])], axis=1))
         # и сразу читает путь из того, что тело теперь знает: взгляд этого мига решает, куда смотреть дальше, ещё до такта рук
-        path = self.tick(self._reach.center(), pending)
+        path = self.tick(self._reach.center())
         if path is not None:
             out.update(path)
         # ПРИЗРАКИ — что один свидетель видит ближе земли, а поле не судит стоящим (далеко от фовеи клетка груба, едущее само
@@ -507,14 +526,14 @@ class Cone:
             out["ground"] = float(body.flow)       # ход тела, 1/с — и стоящего, и пятящегося
         return out
 
-    def _carry(self, x, gam, width, ed, sd, eq, sq, pending=(0.0, 0.0)) -> tuple:
+    def _carry(self, x, gam, width, ed, sd, eq, sq) -> tuple:
         """СТОЯЩЕЕ ЕДЕТ С МОИМ ХОДОМ (пространственное обновление; околотелесное пространство — Graziano & Gross 1994…98: что
         увидено впереди, держится и у бока тела, где двух глаз уже нет): стоявшее прежде сдвигается на шаг тела `step` (высот
         глаза, пятясь — назад) и поворот каналов `turn` (вправо — плюс) и стоит, пока свидетель не увидит на его месте землю —
         глаза, где видят парой (чтение не дальше своей точности от узора), ход — где глаз нет; минованное (позади глаза дальше
         его высоты) уходит. → (увезённое: вперёд · вбок · ниже глаза; (кольцо, спица, легло ли во взгляд) каждого) или
         (None, None)."""
-        c = self.carried(pending)                               # там, куда его увёз мой ход (`Cone`: поза тела)
+        c = self.carried()                                      # там, куда его увёз мой ход (`Cone`: поза тела)
         if not len(c):
             return None, None
         # минованное и то, на что глаз сейчас не смотрит, остаётся знанием тела о своём пространстве (Игорь 10-01: «повернул
@@ -548,9 +567,11 @@ class Cone:
     def thin(self) -> None:
         """ПУТЬ ЭТОГО ТАКТА — из конуса тела (`process.cone`), на каждом тонком такте, с открытыми глазами и с закрытыми: звенья
         читают то, что тело знает о своём пространстве сейчас, а не миг последнего взгляда."""
-        if self.rt.vision.world is None or self._reach is None:
-            return
-        path = self.tick(self._reach.center())
+        with self._lock:
+            if self.rt.vision.world is None or self._reach is None:
+                return
+            hor = self._reach.center()
+        path = self.tick(hor)
         if path is not None:
             self.rt.vision.world.update(path)
 

@@ -21,7 +21,7 @@ class Body:
     """Что тело знает о собственном движении между кадрами."""
 
     __slots__ = ("flow", "reach", "yaw", "yaw_sum", "pitch_sum", "t_sum", "_seen", "x", "y", "heading", "_fixes", "_hist",
-                 "_seen_at")
+                 "_seen_at", "_took")
 
     def __init__(self) -> None:
         # ХОД — состояние, доля высоты глаза в секунду: несут отолиты (`feel`), тянет глаз (`see`); тело просыпается стоя
@@ -35,6 +35,7 @@ class Body:
         self.pitch_sum = 0.0    # смена посадки (тангаж), рад — вторая ось той же копии
         self.t_sum = 0.0        # прожитое время, с
         self._seen = (0.0, 0.0, 0.0)   # те же интегралы при прошлом чтении шагом мира
+        self._took = (0.0, 0.0)        # шаг, взятый шагом мира, но ещё не проведённый в путь (поворот, время) — его видит `now`
         # часы тела — часы мира: интегралы помнят время мира каждого кадра, и шаг мира читает их на времени
         #   своего кадра (`take(at)`), а не в миг стенки — иначе приор поворота покрывал бы не те два кадра
         self._hist: deque = deque(maxlen=64)   # (время мира, поворот, тангаж, время тела) на кадрах тела
@@ -80,6 +81,7 @@ class Body:
             self._seen_at = float(at)
         out = (now[0] - self._seen[0], now[1] - self._seen[1], now[2] - self._seen[2])
         self._seen = now
+        self._took = (self._took[0] + out[0], self._took[1] + out[2])
         return out
 
     def _sums_at(self, at: float) -> tuple:
@@ -122,13 +124,15 @@ class Body:
         step = float(self.flow) * float(dt)
         self.x += step * math.cos(self.heading)
         self.y += step * math.sin(self.heading)
+        self._took = (self._took[0] - float(yaw), self._took[1] - float(dt))   # проведённое — уже не «взято»
 
-    def now(self, yaw: float = 0.0, dt: float = 0.0) -> tuple:
-        """Где тело СЕЙЧАС по своему телу, без глаза: поза последнего шага пути ⊕ что каналы и ход доложили с тех пор (с
-        закрытыми глазами тело знает, куда идёт) ⊕ шаг, который взят, но ещё не проведён (`yaw`, `dt` — пока шаг мира идёт:
-        глаз видит мир уже после него) → (x, y, курс), высот глаза и рад."""
-        h = (float(self.heading) + float(self.yaw_sum - self._seen[0]) + float(yaw)) % (2.0 * math.pi)
-        step = float(self.flow) * (float(self.t_sum - self._seen[2]) + float(dt))
+    def now(self) -> tuple:
+        """Где тело СЕЙЧАС по своему телу, без глаза: поза последнего шага пути ⊕ шаг, взятый шагом мира и ещё не проведённый
+        (глаз этого шага видит мир уже после него), ⊕ что каналы и ход доложили с тех пор (с закрытыми глазами тело знает, куда
+        идёт) → (x, y, курс), высот глаза и рад. Тонкий такт, пришедший между взятием и шагом пути, видит то же тело (аудит
+        10-03: поза отскакивала на шаг назад — (0.25, 0.005, 0.02) → (0, 0, 0))."""
+        h = (float(self.heading) + float(self.yaw_sum - self._seen[0]) + float(self._took[0])) % (2.0 * math.pi)
+        step = float(self.flow) * (float(self.t_sum - self._seen[2]) + float(self._took[1]))
         return float(self.x) + step * math.cos(h), float(self.y) + step * math.sin(h), h
 
     def post_fix(self, before, after) -> None:
