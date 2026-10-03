@@ -1,0 +1,83 @@
+"""lives_judge — DOES THE BODY LEARN: a chain of lives of one body (`scripts/live_lives.sh`), judged by learning, not skill
+(Igor 10-03: «требовать от голой системы управление человеком странно»). Per life: the elementary line, what the body learned
+(the boundaries of looming and flow, the edge's meaning) and, if the mouth talked while it drove, the turns.
+
+Bars (the live chain's pre-registration, 10-04):
+  1 the bare body moves by itself in life 1 (drove ≥ 10%);
+  2 no paralysis: the last life drove ≥ half of life 2's;
+  3 two-sided: a boundary moved by outcomes (or stayed None without hits), the edge's meaning moved from its innate ½;
+  4 standing touches of the last two lives ≤ the first two;
+  5 (if talked) the mouth answered ≥ 3 turns in every life, and the world lived ≥ 1 s per 4 s of turn wall time.
+
+usage: .venv/Scripts/python.exe scripts/lives_judge.py <results dir>"""
+import json
+import os
+import re
+import sys
+
+sys.stdout.reconfigure(encoding="utf-8")
+ELEM = re.compile(r"ЭЛЕМЕНТАРНО: другие (\d+) · стоящее (\d+) · бордюр (\d+) · ехало (\d+)% \(самая долгая стоянка ([\d.]+) с\) · "
+                  r"на дороге (\d+)% · путь (\d+) м")
+TALK = re.compile(r"РАЗГОВОР НА ХОДУ: .* · (\d+) с стенки, мир прожил ([\d.]+) с")
+
+
+def main() -> int:
+    R = sys.argv[1]
+    lives = []
+    for k in range(1, 100):
+        log = os.path.join(R, f"life{k}_own.log")
+        if not os.path.exists(log):
+            break
+        txt = open(log, encoding="utf-8").read()
+        m = ELEM.search(txt)
+        talks = [(float(a), float(b)) for a, b in TALK.findall(txt)]
+        bounds, edge = {}, None
+        b = os.path.join(R, f"life{k}.json")
+        if os.path.exists(b):
+            d = json.load(open(b, encoding="utf-8"))
+            c = d["cerebellum"]
+            bounds = c["bounds"] if "bounds" in c else {"loom": c["loom"]}
+            h, n = d["meaning"]["edge"]
+            edge = h / n
+        lives.append({"k": k, "e": None if m is None else [float(x) for x in m.groups()], "bounds": bounds, "edge": edge,
+                      "talks": talks})
+    print(f"{'life':>4} {'others':>6} {'stand':>5} {'curb':>4} {'drove':>6} {'stop s':>6} {'road':>5} {'path':>5}  bounds · edge · talk")
+    for L in lives:
+        e = L["e"]
+        bs = " ".join(f"{k} {'—' if v is None else f'{v:.3f}'}" for k, v in L["bounds"].items())
+        tk = f" · talk {len(L['talks'])} turns" if L["talks"] else ""
+        if e is None:
+            print(f"{L['k']:>4}  (no elementary line) · {bs} · edge {L['edge']}{tk}")
+            continue
+        o, s, c, dr, st, rd, p = e
+        print(f"{L['k']:>4} {o:>6.0f} {s:>5.0f} {c:>4.0f} {dr:>5.0f}% {st:>6.1f} {rd:>4.0f}% {p:>5.0f}  {bs} · edge "
+              f"{'—' if L['edge'] is None else round(L['edge'], 2)}{tk}")
+    ok = [L for L in lives if L["e"] is not None]
+    if len(ok) < 4:
+        print(f"VERDICT lives: {len(ok)} judged lives — too few")
+        return 1
+    b1 = ok[0]["e"][3] >= 10.0
+    b2 = ok[-1]["e"][3] >= 0.5 * ok[1]["e"][3]
+    traj = {k: [L["bounds"].get(k) for L in ok] for k in ok[-1]["bounds"]}
+    moved = [k for k, v in traj.items() if len({round(x, 4) for x in v if x is not None}) >= 2]
+    b3 = (bool(moved) or all(x is None for v in traj.values() for x in v)) and any(
+        L["edge"] is not None and abs(L["edge"] - 0.5) > 1e-6 for L in ok)
+    first, last = ok[0]["e"][1] + ok[1]["e"][1], ok[-2]["e"][1] + ok[-1]["e"][1]
+    b4 = last <= first
+    print(f"[{'PASS' if b1 else 'FAIL'}] 1 the bare body moves in life 1 (drove {ok[0]['e'][3]:.0f}% ≥ 10%)")
+    print(f"[{'PASS' if b2 else 'FAIL'}] 2 no paralysis (last life drove {ok[-1]['e'][3]:.0f}% ≥ half of life 2's {ok[1]['e'][3]:.0f}%)")
+    print(f"[{'PASS' if b3 else 'FAIL'}] 3 two-sided: boundaries {traj} (moved: {moved or '—'}) · edge "
+          f"{[None if L['edge'] is None else round(L['edge'], 2) for L in ok]}")
+    print(f"[{'PASS' if b4 else 'FAIL'}] 4 standing touches of the last two lives {last:.0f} ≤ the first two {first:.0f}")
+    bars = [b1, b2, b3, b4]
+    if any(L["talks"] for L in ok):
+        b5 = all(len(L["talks"]) >= 3 and all(s >= w / 4.0 for w, s in L["talks"]) for L in ok)
+        print(f"[{'PASS' if b5 else 'FAIL'}] 5 the mouth talked while the body drove: "
+              + " · ".join(f"life {L['k']}: {len(L['talks'])} turns" for L in ok))
+        bars.append(b5)
+    print(f"VERDICT lives: {sum(bars)} of {len(bars)} bars")
+    return 0 if all(bars) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
