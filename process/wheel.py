@@ -234,8 +234,9 @@ class Wheel:
         с которым тело жило без боли; не прожито — None и не действует): набегание, державшееся самый долгий лаг; НАДО
         ТОРМОЗИТЬ — тормоз, которого это набегание потребует на ЭТОМ ходу (ход × набегание / 2 — Lee 1976), в мере прожитого
         толчка; НАДО ПОВЕРНУТЬ — поворот, которого путь просит на этом ходу, против прожитого; бросок и толчок отолитов;
-        поток сцены. Все — в системе хода: глядя назад, «вперёд» — позади тела. Стоя ни одно из них не тормозит: ход ноль —
-        тормозить нечего, и тормоз стоящего есть только «прочь» — вполсилы; на ходу «прочь» тормозит в полную силу."""
+        поток сцены. Все — в системе хода: глядя назад, «вперёд» — позади тела. Стоя тормозит одно «прочь»: ход ноль —
+        набегать нечему, а закрытое всюду закрыто и стоящему; тормоз стоящего его держит (что делает тормоз, решает мир:
+        передача — у головы, тормоз назад не везёт)."""
         cb, iw = self.rt._cerebellum, self.rt.vision.world
         pace, held = max(self._travel(), 0.0), self._held()
         ask = self._read("ask")
@@ -253,7 +254,7 @@ class Wheel:
         against = min(1.0, max(0.0, -self._travel() - STILL) / STILL)
         opened = self._read("open")
         return {"open": None if opened is None or not cb.limit("loom") else opened * (1.0 - refused),
-                "away": None if away is None else (away if pace > 0.0 else HALF_SATURATED * away),
+                "away": away,
                 "against": against,
                 "loom": unit(held if pace > 0.0 else 0.0, "loom"),
                 "need": unit(0.5 * pace * held * eh if held is not None and eh else None, "lon"),
