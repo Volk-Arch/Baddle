@@ -22,8 +22,8 @@ def ordinary():
     """ОДНО «ИЗ РЯДА ВОН» глаза — событию мира и заряду памятного кадра: своя история в окне глаза, медиана ⊕ два робастных
     разброса (`Lived.out_of_ordinary`; кадр-разрыв в окне не поднимает бар); пока история не прожита, «из ряда вон» сказать
     не о чем."""
-    from core.primitives import Lived
-    return Lived(EVENT_WINDOW_S, 30, 2.0 * 1.4826, robust=True)
+    from core.primitives import OUT_OF_ORDINARY, Lived
+    return Lived(EVENT_WINDOW_S, 30, OUT_OF_ORDINARY, robust=True)
 
 
 class Vision:
@@ -115,7 +115,8 @@ class Vision:
                 #   тела ⊕ поворот шеи за тот же шаг (путь и курс тела шея не трогает: `body.advance` берёт одни каналы)
                 turn = (turn[0] + (0.0 if self._neck_prev is None else float(neck) - self._neck_prev), turn[1])
                 self._neck_prev = float(neck)
-        back = neck is not None and abs(float(neck)) > 0.5 * np.pi
+        from process.body import looks_back
+        back = neck is not None and looks_back(neck)
         flip = self._back is not None and back != self._back
         return {"step_s": step_s, "took": took, "turn": turn, "at": at, "back": back, "flip": flip}
 

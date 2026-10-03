@@ -85,10 +85,9 @@ class Gaze:
         проскальзывание, что читает поле). → (направление x, y в системе
         головы, рад; сила = темп тела): стоящее смотрит куда хочет, на ходу взгляд стянут к пути. Цель входит в ландшафт
         СЛАГАЕМЫМ своей клетки, не множителем: гладкая дорога объяснена и пуста, и множить на ней нечего."""
-        from math import pi, radians
+        from math import pi
 
-        from adapters.eye import EYE_REST_DEG
-        from process.body import on_head
+        from process.body import at_rest
         w = self.way()
         if w is None:
             return None
@@ -97,7 +96,7 @@ class Gaze:
         way = iw["way"] if iw is not None else None
         # путь — в системе хода: голова смотрит назад — тело идёт туда, и путь лежит позади тела
         travel = pi if self.rt.vision._back else 0.0
-        x, y = on_head(travel + (0.0 if way is None else float(way)), -radians(EYE_REST_DEG), neck)
+        x, y = at_rest(travel + (0.0 if way is None else float(way)), neck)
         return (float(x), float(y), float(go))
 
     def _openings(self) -> list:
@@ -105,16 +104,15 @@ class Gaze:
         дальняя открытая точка каждого невыбранного просвета поля путей (`world["ways"]`) — в систему головы на высоте покоя глаза,
         сила — опора просвета в доле выбранного. Тягу пути ослабляет спад хода, эту — нет: притормозил — посмотрел, куда ещё можно
         (Игорь 09-30). → [(x, y рад, доля), …]."""
-        from math import pi, radians
+        from math import pi
 
-        from adapters.eye import EYE_REST_DEG
-        from process.body import on_head
+        from process.body import at_rest
         vs, iw = self.rt._video_stream, self.rt.vision.world
         if vs is None or vs._depth_law is None or iw is None:
             return []
         neck = float(self.rt.vision._neck_now)
         travel = pi if self.rt.vision._back else 0.0
-        return [(*on_head(travel + float(a), -radians(EYE_REST_DEG), neck), float(s)) for a, s in iw["ways"]]
+        return [(*at_rest(travel + float(a), neck), float(s)) for a, s in iw["ways"]]
 
     def _held_gaze(self, ex: "dict | None" = None) -> list:
         """Вещь целит глаз — двумя правами. Мысль: вещь, которую держит общее ядро, тянет фовею туда, где её объектный
@@ -127,11 +125,9 @@ class Gaze:
         меня (`PlaceFloor.toward`): глаз заглядывает туда, куда ведёт маршрут, раньше, чем тело там (Lappi 2018; Lehtonen et al.
         2014); руки его не читают — путь берёт только то, что поле видит открытым. Тянут ВСЕ — каждая своей силой, как популяция."""
         import numpy as _np
-        from math import radians
 
-        from adapters.eye import EYE_REST_DEG
         from core.suppression_posterior import HALF_SATURATED
-        from process.body import on_head
+        from process.body import at_rest
         ex = ex if ex is not None else self._expectation()
         pulls, thought = [], set()
         vs = self.rt._video_stream
@@ -141,7 +137,7 @@ class Gaze:
             if ks.startswith("место:p") and ks[len("место:p"):].isdigit():
                 az = self.rt.place.toward(int(ks[len("место:p"):]))
                 if az is not None:
-                    pulls.append((*on_head(az, -radians(EYE_REST_DEG), neck), float(min(1.0, max(0.0, _wgt)))))
+                    pulls.append((*at_rest(az, neck), float(min(1.0, max(0.0, _wgt)))))
         t = self.rt.thing._things
         if t is None or t.where.shape[0] == 0:
             return pulls

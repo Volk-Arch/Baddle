@@ -27,6 +27,7 @@ from __future__ import annotations
 import numpy as np
 
 from core.belief_core import TWO_PI
+from core.primitives import out_of_ordinary
 from core.suppression_posterior import HALF_SATURATED
 from process.cerebellum import LAGS, MIN_LIVED, PULLED, _forget
 
@@ -158,8 +159,7 @@ class Acts:
         v = w[w > 0.0]
         if v.size == 0:
             return held, np.zeros(2), None
-        med = float(np.median(v))
-        w = np.where(w > med + 2.0 * 1.4826 * float(np.median(np.abs(v - med))), w, 0.0)
+        w = np.where(w > out_of_ordinary(v), w, 0.0)
         tot = float(w.sum())
         if not tot > 0.0:
             return held, np.zeros(2), None

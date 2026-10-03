@@ -11,7 +11,7 @@ import numpy as np
 
 from core.belief import Belief, unit as _unit
 from core.belief_core import _DURABLE_REM_FACTOR, _DURABLE_REM_FLOOR
-from core.primitives import BODY_WINDOW_S, Lived
+from core.primitives import BODY_WINDOW_S, OUT_OF_ORDINARY, Lived
 from core.suppression_posterior import HALF_SATURATED
 
 #: норма одного шага: сколько шагов нужно прожить, прежде чем она своя (окно в своей единице объявляет орган:
@@ -42,7 +42,7 @@ class ThingField(Belief):
         self.lived = np.zeros(0, dtype=float)
         self.extent = np.zeros(0, dtype=float)                    # протяжённость файла, рад — что нашла клетка запуска
         # cos «вид → следующий вид той же ямы» — норма одного шага; `span` — окно в единице органа (`dig(when=…)`)
-        self.steps = Lived(float(span), _STEP_MIN, 2.0 * 1.4826, robust=True, lower=True)
+        self.steps = Lived(float(span), _STEP_MIN, OUT_OF_ORDINARY, robust=True, lower=True)
 
     # ── виды и ямы — члены вместилища (`Belief`: буфер с запасом, кортеж публикуется целиком); поза — рядом ──
     @property
@@ -356,7 +356,7 @@ class Familiar:
         self._mean = None                          # средний вид всего виденного (единичные виды) — против него кодируется вид
         self._n = 0
         self.words: dict = {}                      # слово → биты: вес зернистой клетки ещё цел (True) или ослаблен его видами
-        self._ordinary = Lived(BODY_WINDOW_S, _STEP_MIN, 2.0 * 1.4826, robust=True)   # знакомость узнаваемого — своему лучшему слову
+        self._ordinary = Lived(BODY_WINDOW_S, _STEP_MIN, OUT_OF_ORDINARY, robust=True)   # знакомость узнаваемого — своему лучшему слову
 
     def _active(self, view, learn: bool):
         """Зернистые клетки, сработавшие на вид (номера на устройстве): вид против среднего виденного, k сильнейших."""

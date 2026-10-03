@@ -155,7 +155,8 @@ class Wheel:
     def _gear(self) -> float:
         """Куда тело идёт: +1 — вперёд, −1 — голова смотрит назад, и тело идёт туда (проприоцепция шеи этого такта — передачу
         мир берёт с головы сейчас, не с кадра глаза)."""
-        return -1.0 if abs(self._head) > 0.5 * math.pi else 1.0
+        from process.body import looks_back
+        return -1.0 if looks_back(self._head) else 1.0
 
     def _travel(self) -> float:
         """Ход тела туда, куда оно смотрит, 1/с: глядя назад и пятясь — плюс."""

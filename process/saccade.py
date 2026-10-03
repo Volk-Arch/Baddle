@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from core.primitives import out_of_ordinary
+
 
 #: торможение возврата тает и ВРЕМЕНЕМ, с мира: у человека IOR появляется через ~300 мс после ухода внимания и сходит
 #: за ~3 с (Posner & Cohen 1984; Klein 2000, обзор; Samuel & Kat 2003, ход во времени) — метка, тающая лишь остатком
@@ -98,8 +100,7 @@ def saccade_field(sight, field: "object | None" = None, marks: "Marks | None" = 
         return sal * free, np.zeros_like(sal)
     r = np.where(seen, field.residual(), 0.0)
     v = r[seen]
-    med = float(np.median(v))
-    bar = med + 2.0 * 1.4826 * float(np.median(np.abs(v - med)))
+    bar = out_of_ordinary(v)
     m = float(v.mean())
     return sal * free, (np.clip(r - bar, 0.0, None) / m * free if m > 1e-12 else np.zeros_like(r))
 

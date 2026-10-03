@@ -17,6 +17,19 @@ def on_head(az: float, el: float, neck: float) -> tuple:
     return math.remainder(float(az) - float(neck), 2.0 * math.pi), float(el)
 
 
+def looks_back(neck: float) -> bool:
+    """Голова смотрит НАЗАД — обернулась дальше четверти оборота (проприоцепция шеи): глаза смотрят с другого конца тела, и
+    тело идёт туда, куда она смотрит (передача — у мира с головы)."""
+    return abs(float(neck)) > 0.5 * math.pi
+
+
+def at_rest(az: float, neck: float) -> tuple:
+    """Направление тела `az` на высоте ПОКОЯ ГЛАЗА (`EYE_REST_DEG` ниже прямого) — в систему головы (`on_head`): куда смотрит
+    расслабленный глаз, ищущий по азимуту тела."""
+    from adapters.eye import EYE_REST_DEG
+    return on_head(az, -math.radians(EYE_REST_DEG), neck)
+
+
 class Body:
     """Что тело знает о собственном движении между кадрами."""
 

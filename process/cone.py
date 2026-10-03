@@ -39,6 +39,9 @@ def body_length(law) -> float:
     источника (`rear`, м, на высоту глаза): ход начинается там, откуда смотрят, а позади тела — за его другим концом. Источник
     не объявил — тело точкой у глаз."""
     return float(law["rear"]) / float(law["eye_h"]) if law is not None and "rear" in law else 0.0
+#: ДАЛЬ ПОЛЯ ДУГ — четвертями октавы от ближней точки: доля дали вдвое дальше ближней — четыре доли
+QUARTERS = 4
+
 #: БЛИЖНЯЯ ТОЧКА — откуда глаз видит землю перед телом, высот глаза (Land & Horwood 1995): ближе — капот и то, что под телом
 NEAR_POINT = 2.0
 #: ПРЕДЕЛ РУЛЯ — кривизна не круче радиуса 8 высот глаза (1/высота глаза): какая полоса — дорога, поле пока не читает
@@ -212,11 +215,11 @@ def path_of(stand, edges, course, build, relax, hor, half, length=0.0) -> dict:
     hor = float(hor)
     out = {"open": 1.0, "away": 0.0, "behind": 0.0, "ask": None, "way": None, "ways": [], "shut": float("nan"),
            "course": float(course), "build": build}
-    nb = max(1, int(np.ceil(4.0 * np.log2(max(hor, NEAR_POINT) / NEAR_POINT))))
-    lo = NEAR_POINT * 2.0 ** (0.25 * np.arange(nb))
+    nb = max(1, int(np.ceil(QUARTERS * np.log2(max(hor, NEAR_POINT) / NEAR_POINT))))
+    lo = NEAR_POINT * 2.0 ** (np.arange(nb) / QUARTERS)
     radius = 1.0 / np.where(np.abs(ARCS) > 1e-9, ARCS, 1e-9)
     reach = np.minimum(hor, np.pi * np.abs(radius))                    # своя дуга — не дальше горизонта и полуоборота
-    seg = np.clip(np.minimum(lo[None, :] * 2.0 ** 0.25, reach[:, None]) - lo[None, :], 0.0, None)   # дуги × доли дали
+    seg = np.clip(np.minimum(lo[None, :] * 2.0 ** (1.0 / QUARTERS), reach[:, None]) - lo[None, :], 0.0, None)   # дуги × доли дали
 
     def on_arc(f, sd) -> tuple:
         """(точки × дуги) — лежит ли точка (вперёд `f` · вбок `sd`, высот глаза) в полосе тела на своей дуге, и длина дуги до неё."""
@@ -233,7 +236,7 @@ def path_of(stand, edges, course, build, relax, hor, half, length=0.0) -> dict:
         m = np.zeros((ARCS.size, nb + 1))
         if len(f):
             hit, L = on_arc(f, sd)
-            b = np.where(L < NEAR_POINT, 0, 1 + np.floor(4.0 * np.log2(np.maximum(L, NEAR_POINT) / NEAR_POINT))).astype(int)
+            b = np.where(L < NEAR_POINT, 0, 1 + np.floor(QUARTERS * np.log2(np.maximum(L, NEAR_POINT) / NEAR_POINT))).astype(int)
             pi, ai = np.nonzero(hit & (b <= nb))
             np.maximum.at(m, (ai, b[pi, ai]), w[pi])
         return np.cumprod(1.0 - close * m, axis=1)
