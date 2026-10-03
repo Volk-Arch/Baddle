@@ -563,7 +563,12 @@ def live(condition: str, rt=None) -> dict:
                                         tr["motor"]["neck"],
                                         # продольный бросок тика и прожитые усиления рук и ног — когда звено себя узнало
                                         float(law["g_lon"]) if "g_lon" in law else float("nan"),
-                                        rt._cerebellum.hands.gain(), rt._cerebellum.feet.gain())))
+                                        rt._cerebellum.hands.gain(), rt._cerebellum.feet.gain()),
+                                       # наклон тела против мира (прибор судьи): тангаж позы мира (град.), канал тангажа (рад/с),
+                                       #   свой интеграл каналов (рад) и ход мира (телеметрия хоста, высот глаза/с ÷ 2.6)
+                                       (float(tl.meta[S_POSE_PITCH]),
+                                        float(law["pitch_rate"]) if "pitch_rate" in law else float("nan"),
+                                        float("nan") if _b is None else float(_b.pitch_sum), float(tl.meta[S_SPEED]))))
         rec["world_pace"].append(world_pace_at(float(getattr(tl, "sim", float("nan")))))
         if condition == "standing" and isinstance(tr, dict) and "motor" in tr:
             # зажим ЗАМЕРА: тело стоит (колесо и педаль держит мир), глаз и голова живут — шея и наклон тянут свои тяги
