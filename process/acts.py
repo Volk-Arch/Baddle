@@ -100,7 +100,8 @@ class Acts:
         покой — ноль), `pull` — тяги звеньев, `blow` · `sweet` — исходы мира. Пара толчка — тем же мигом, что несёт закон акта, у
         того же места: вид до (прошлый миг) → вид после ⊕ исходы. У источника без звеньев органу жить нечем."""
         from adapters.eye import default_eye
-        if law is None:
+        if law is None or not ("act" in law or "pull" in law):
+            self._now = None
             return
         sight = m["look"]["sight"]
         g = (float(sight.gaze[0]), float(sight.gaze[1]))

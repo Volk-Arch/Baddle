@@ -263,7 +263,7 @@ def path_of(stand, edges, course, build, relax, hor, half) -> dict:
         c = c + float(relax) * (aim(track) - c)
     out["course"], out["build"], out["shut"] = c, build, shut
     near_c = np.exp(-0.5 * ((ARCS - c) / wide) ** 2)
-    out["ask"] = max(-FULL_LOCK, min(FULL_LOCK, c))
+    out["ask"] = c                                              # кривизна своей дуги — уже в своих пределах
     out["way"] = toward(c)
     # ПРОЧИЕ ПРОСВЕТЫ — взгляду: открытое сверх обычного по обе стороны вне своего бассейна, в доле всего открытого
     tot = float(over.sum())

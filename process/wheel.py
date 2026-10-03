@@ -87,6 +87,9 @@ EYE_RANGE = math.radians(EYE_RANGE_DEG)
 #: ДОКУДА ВЗГЛЯД ПОВОРАЧИВАЕТ ГОЛОВУ от её базы, рад: вместе со своим диапазоном глаза — четверть оборота; дальше глаза смотрят с
 #:   другого конца кузова и передача другая (`carla_host`) — это акт шеи, не взгляд
 HEAD_REACH = 0.5 * math.pi - EYE_RANGE
+#: ТЕЛО СТОИТ — ход меньше половины ближней точки за секунду, 1/с: так далеко оно уходит, пока голова оборачивается (ниже — шум
+#:   хода стоящего)
+STILL = HALF_SATURATED * NEAR_POINT
 
 
 def _tire(acc: float, presence: float, moments: float) -> float:
@@ -145,8 +148,8 @@ class Wheel:
         return _tiredness(self._refused)
 
     def _standing(self) -> bool:
-        """Стоит ли тело — ход меньше половины ближней точки за секунду: так далеко оно уходит, пока голова оборачивается."""
-        return abs(self._pace()) < HALF_SATURATED * NEAR_POINT
+        """Стоит ли тело — ход меньше `STILL`."""
+        return abs(self._pace()) < STILL
 
     def _gear(self) -> float:
         """Куда тело идёт: +1 — вперёд, −1 — голова смотрит назад, и тело идёт туда (проприоцепция шеи)."""
@@ -161,7 +164,7 @@ class Wheel:
         """ЧЕМ ЭТОТ КАДР БЫЛ ПРОЖИТ ТЕЛОМ ЗА РУЛЁМ: удар (испуг и урок), нагрузка (вестибуляр), нормы мира, пары звеньев. Тонкая
         частота: параллельный парво-тик их не повторяет; источник без тела (без отолитов) телом не живёт."""
         if crashed:
-            self.rt._appraise_and_apply(min(1.0, 0.6 + float(crash_speed)))   # удар — испуг: сильнее удар, сильнее вздрог
+            self.rt._appraise_and_apply(min(1.0, float(crash_speed)))   # удар — испуг: сильнее удар, сильнее вздрог
         if parvo or not depth_law or "g_lat" not in depth_law:
             return
         cb = self.rt._cerebellum
@@ -244,10 +247,9 @@ class Wheel:
         # КАТИТСЯ НЕ ТУДА, КУДА СМОТРИТ — сперва стоп (live15h E3: голова вернулась вперёд, а тело укатилось назад ещё на 8 м в
         #   очередь, 10 касаний): ход против взгляда сверх «стоит» (половина ближней точки за секунду — ниже шум хода стоящего), в
         #   той же мере
-        still = HALF_SATURATED * NEAR_POINT
-        against = min(1.0, max(0.0, -self._travel() - still) / still)
+        against = min(1.0, max(0.0, -self._travel() - STILL) / STILL)
         opened = self._read("open")
-        return {"open": None if opened is None else opened * (1.0 - refused),
+        return {"open": None if opened is None or not cb.limit("loom") else opened * (1.0 - refused),
                 "away": None if away is None else (away if pace > 0.0 else HALF_SATURATED * away),
                 "against": against,
                 "loom": unit(held if pace > 0.0 else 0.0, "loom"),
@@ -278,14 +280,10 @@ class Wheel:
     def _feet(self, vec: dict) -> tuple:
         """Две ноги → педаль −1…1 (газ плюс, тормоз минус) ⊕ газ и тормоз порознь — прибору судьи. Вектор газа — доля полного
         толчка, который ноги хотят почувствовать; педаль из неё делает прожитая прямая ног с её порогом (`Muscle.pull`); не
-        прожита — вектор идёт в педаль как есть. Тело, которого не возили, нормы набегания не имеет и само не едет; глаз не
-        читал — газа нет, и идущее тело останавливается (стоящее стоит: тормоз стоя — знак миру «назад»)."""
+        прожита — вектор идёт в педаль как есть. Тело, которого не возили, нормы набегания не имеет — открытого ему нет, и само
+        оно не едет, а тормоза его действуют (`_senses`); глаз закрыт — ноги читают то, что тело знает о своём пространстве
+        (`Cone.thin`), как с открытыми."""
         cb = self.rt._cerebellum
-        if self.looming() is None:
-            brake = 1.0 if self._travel() > 0.0 else 0.0
-            return -brake, 0.0, brake
-        if not cb.limit("loom"):
-            return 0.0, 0.0, 0.0
         g = cb.feet.gain()
         full = None if g is None else g + cb.feet.bias                 # толчок полной педали по прожитой прямой
         want = vec["gas"]
@@ -349,7 +347,7 @@ class Wheel:
         law = vs._depth_law
         iw = self.rt.vision.world
         senses = dict.fromkeys(SENSES)
-        if iw is not None and iw["loom"] is not None:
+        if iw is not None:
             senses.update(self._senses())
         vec = settle(senses)
         # РУЛЬ — СОСТОЯНИЕ (Игорь 09-20: «каждая секунда — продолжение того, что было»): руки чувствуют, где колесо стоит
