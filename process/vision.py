@@ -41,9 +41,17 @@ def ordinary():
     return Lived(EVENT_WINDOW_S, 30, 2.0 * 1.4826, robust=True)
 
 
-#: ТЕЛО на своём ходу — ±½ высоты глаза вбок: стоящее закрывает те направления, в которых тело его заденет; что в ±1 — у пути
-#:   (призрак у пути зовёт взгляд). Ростом тело — до своего глаза: что выше горизонта глаза, проходит над ним
+#: ТЕЛО на своём ходу — ±½ высоты глаза вбок, пока источник не объявил своего кузова (`body_half`): стоящее закрывает те
+#:   направления, в которых тело его заденет; что в ±1 — у пути (призрак у пути зовёт взгляд). Ростом тело — до своего глаза: что
+#:   выше горизонта глаза, проходит над ним
 BODY_HALF, LANE_HALF = 0.5, 1.0
+
+
+def body_half(law) -> float:
+    """ПОЛУШИРИНА ТЕЛА, высот глаза — закон источника (кузов, `half`, м, на высоту глаза), как высота глаза: поле, считавшее себя
+    у́же машины, пропускало угол фургона, а машина его задевала (числа 10-03: ±0.75 м поля против ±0.95 м кузова — касания угла;
+    кузов уже поля — объезд чистый). Источник кузова не объявил — тело шириной своего роста по глазу (`BODY_HALF`)."""
+    return float(law["half"]) / float(law["eye_h"]) if law is not None and "half" in law else BODY_HALF
 #: БЛИЖНЯЯ ТОЧКА — откуда глаз видит землю перед телом, высот глаза (Land & Horwood 1995): ближе — капот и то, что под телом
 NEAR_POINT = 2.0
 #: ПРЕДЕЛ РУЛЯ — кривизна не круче радиуса 8 высот глаза (1/высота глаза): какая полоса — дорога, поле пока не читает
@@ -144,7 +152,7 @@ def around(m):
             | np.pad(m, ((0, 1), (0, 0)))[1:])
 
 
-def way_of(G, x, gam, q, near, step_s, area=None, stood=None) -> dict:
+def way_of(G, x, gam, q, near, step_s, area=None, stood=None, half=BODY_HALF) -> dict:
     """ЧТО ВЗГЛЯД ДАЁТ ПУТИ — без метров (09-28: «человек не считает дальность, он смотрит скорость набегания»). Клетки: места от
     оси хода (`x` — вправо, `gam` — ниже, рад), доля пути до содержимого за шаг `q`; `near` — насколько содержимое клеток ближе
     земли на своём месте, его точность и судится ли клетка (`nearer`); ход тела `G` (доля высоты глаза за шаг); `area` —
@@ -156,13 +164,12 @@ def way_of(G, x, gam, q, near, step_s, area=None, stood=None) -> dict:
     на ходу, 1/с (None — глаз не читал, 0 — ничего не набегает), `flow`, `ground` (1/с), `stood` (клетки), `points` — стоящее
     этого взгляда (вперёд · вбок · ниже глаза, высот глаза), ключи пути — их пишет конус}."""
     out = {"loom": None, "open": None, "away": None, "behind": None, "flow": float("nan"), "ground": float("nan"), "way": None,
-           "ways": [], "ghost": None, "ask": None, "insist": float("nan"), "stood": None, "held": None, "points": None,
-           "far": None}
+           "ways": [], "ghost": None, "ask": None, "shut": float("nan"), "stood": None, "points": None}
     if q is None:
         return out
     if area is not None:
         out["flow"] = float((area * np.maximum(np.nan_to_num(q), 0.0)).sum() / max(float(area.sum()), 1e-12)) / step_s
-    out["loom"], out["open"], out["away"], out["behind"] = 0.0, 1.0, 0.0, 0.0   # ничего не набегает, путь открыт
+    out["loom"] = 0.0                                             # ничего не набегает; открыто ли — читает конус
     flows = G > 0.0
     if flows:
         out["ground"] = G / step_s
@@ -177,7 +184,7 @@ def way_of(G, x, gam, q, near, step_s, area=None, stood=None) -> dict:
     reach = (1.0 / np.maximum(eps + np.sin(gam), 1e-9))[stand]
     xs, qs = x[stand], q[stand]
     out["points"] = np.stack([reach * np.cos(xs), reach * np.sin(xs), reach * np.sin(gam[stand])], axis=1)
-    ahead = (np.abs(xs) < np.arctan(BODY_HALF / reach)) & np.isfinite(qs)
+    ahead = (np.abs(xs) < np.arctan(half / reach)) & np.isfinite(qs)
     if flows and ahead.any():
         out["loom"] = max(0.0, float(np.median(qs[ahead]))) / step_s
     return out
@@ -437,7 +444,8 @@ class Vision:
         from adapters.eye import default_eye
         fovea = float(default_eye().thf)
 
-        out = way_of(G, x, gam, q, nearer(ed, sd, eq, sq, gam.shape), step_s, fld._area[:, None] * moves, self._stood)
+        half = body_half(self.rt._video_stream._depth_law if self.rt._video_stream is not None else None)
+        out = way_of(G, x, gam, q, nearer(ed, sd, eq, sq, gam.shape), step_s, fld._area[:, None] * moves, self._stood, half)
         self._stood = out["stood"]
         # ВЗГЛЯД ДОПИСЫВАЕТ КОНУС: что глаза видят стоящим теперь, встаёт свежим, а прежнее — там, где свежего нет; края — этого
         #   взгляда, на земле (вперёд · вбок, высот глаза)
@@ -446,8 +454,7 @@ class Vision:
         er = 1.0 / np.tan(np.clip(now[1], 1e-6, None))
         self.cone.keep(np.r_[fresh, kept], np.stack([er, er * np.tan(now[0])], axis=1), pending)
         # и сразу читает путь из того, что тело теперь знает: взгляд этого мига решает, куда смотреть дальше, ещё до такта рук
-        path = self.cone.tick(self._reach.center(), cb.limit("insist") if cb is not None else None, self.rt.wheel.tired(),
-                              flows, pending)
+        path = self.cone.tick(self._reach.center(), pending)
         if path is not None:
             out.update(path)
         # ПРИЗРАКИ — что один свидетель видит ближе земли, а поле не судит стоящим (далеко от фовеи клетка груба, едущее само
@@ -463,7 +470,7 @@ class Vision:
         R = np.where(cand, 1.0 / np.maximum(np.nan_to_num(e) + sg, 1e-6), 0.0)
         k = max(-FULL_LOCK, min(FULL_LOCK, turn / G)) if flows else 0.0
         gf, gs = R * np.cos(x), R * np.sin(x)
-        out["ghost"] = cand & (gf > 0.0) & (np.abs(gs - 0.5 * k * gf * gf) < LANE_HALF + BODY_HALF) & (
+        out["ghost"] = cand & (gf > 0.0) & (np.abs(gs - 0.5 * k * gf * gf) < LANE_HALF + half) & (
             R < (self._reach.center() or np.inf))
         if body is not None:
             out["ground"] = float(body.flow)       # ход тела, 1/с — и стоящего, и пятящегося
@@ -512,10 +519,7 @@ class Vision:
         читают то, что тело знает о своём пространстве сейчас, а не миг последнего взгляда."""
         if self.world is None or self._reach is None:
             return
-        cb, vs = self.rt._cerebellum, self.rt._video_stream
-        flows = vs is not None and vs.body is not None and (-1.0 if self._back else 1.0) * float(vs.body.flow) > 0.0
-        path = self.cone.tick(self._reach.center(), cb.limit("insist") if cb is not None else None, self.rt.wheel.tired(),
-                              flows, keeps=False)
+        path = self.cone.tick(self._reach.center())
         if path is not None:
             self.world.update(path)
 

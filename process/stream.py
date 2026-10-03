@@ -226,7 +226,7 @@ class Stream:
         vision.recognise_moment(m)
         # что сделал мой акт — миг этого взгляда и закон кадра (что мир применил из звеньев, его исходы)
         self.rt.acts.moment(m, depth_law, float(dt))
-        self.body.take_fix()
+        self.rt.vision.cone.follow(self.body.take_fix())    # ближнее пространство едет с телом, а не с картой мест
         # файл вещи, на которой стоит глаз, держит внимание: следующий шаг мира его не гасит
         #   (`ThingField.step(attended=…)`), пока фиксация едет за ней; рядом — её вид этого мига: слово учителя,
         #   сказанное вслед взгляду, назовёт вещь им (`ThingFloor.name_attended`)

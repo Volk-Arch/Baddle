@@ -16,9 +16,9 @@
 шеи (`_tire`): голова, долго державшая взгляд в стороне, отдыхает у базы.
 
 ПОСЛЕДСТВИЕ — ТОЖЕ ЧТЕНИЕ (Игорь 10-03: «действие — последствие — оценка»): тело стоит, а ноги давят — мир отказал моему акту.
-Это присутствие устаёт тем же законом, и усталый отказ есть «впереди закрыто» — для ног (отпустить) и для шеи (обернуться и
-отойти), что бы ни говорил глаз (вплотную к вещи он слеп: ближе ближней точки поле не читает — live19: тело давило в фургон
-педалью в пол 50 с при «открыто 1.0»). Идёт тело — отказ отдыхает.
+Это УСИЛИЕ БЕЗ ДВИЖЕНИЯ, и устаёт им сама мышца ног (изометрическая усталость) тем же законом: газ того, кто давит и не идёт,
+слабеет (вплотную к вещи глаз слеп: ближе ближней точки поле не читает — live19: тело давило в фургон педалью в пол 50 с при
+«открыто 1.0»); ожидание оно утомляет как закрытый путь. Идёт тело — отказ отдыхает.
 
 ЗАДНИЙ ХОД — ТУДА, КУДА СМОТРИТ ГОЛОВА (Игорь 10-01: «если смотрит назад и газует»): стоящее тело, которому путь впереди
 закрыт сильнее, чем позади (насколько тело знает, что позади), оборачивается; глаза смотрят с зада кузова, все чтения — в
@@ -165,7 +165,6 @@ class Wheel:
             iw = self.rt.vision.world
             if iw is not None:
                 cb.live("flow", float(iw["flow"]), bool(crashed))
-                cb.live("insist", float(iw["insist"]), bool(crashed))
             if gas > 0.0:
                 cb.live("pace", pace, bool(crashed))       # ход, которым тело везут под газом
             return
@@ -198,10 +197,8 @@ class Wheel:
             lim = cb.limit(name)
             return None if x is None or x != x or not lim else float(x) / lim
         away = self._read("away")
-        # отказ мира — «прочь» тому, кто идёт вперёд, что бы ни говорил глаз, и открытое он закрывает в той же мере (пятясь, тело
-        #   уходит от того, что его не пустило)
+        # отказ мира — усталость самой мышцы ног: давила и не шла — газ слабеет (пятясь, тело уходит от того, что его не пустило)
         refused = self.refused() if self._gear() > 0.0 else 0.0
-        away = None if away is None else max(away, refused)
         # КАТИТСЯ НЕ ТУДА, КУДА СМОТРИТ — сперва стоп (live15h E3: голова вернулась вперёд, а тело укатилось назад ещё на 8 м в
         #   очередь, 10 касаний): ход против взгляда сверх «стоит» (половина ближней точки за секунду — ниже шум хода стоящего), в
         #   той же мере
@@ -274,17 +271,17 @@ class Wheel:
         away, behind = self._read("away"), self._read("behind")
         ahead = self._gear() > 0.0
         closed_ahead, closed_behind = (away, behind) if ahead else (behind, away)
-        if closed_ahead is not None:
-            closed_ahead = max(closed_ahead, self.refused())   # отказ мира закрывает перёд: туда тело давило и не прошло
         # оборачивается стоящее тело, чьё ожидание устало вполовину, когда путь вперёд закрыт сильнее, чем позади: сперва ждёт
         #   (произведение «закрыто впереди · усталость > закрыто позади» при позади 0 — о заде тело почти ничего не знает —
         #   срабатывало при всякой усталости: 0–2 с ложной стоянки за автобусом, carla_pair120_1002); обернувшееся смотрит назад,
-        #   пока впереди закрыто сильнее
-        back = (closed_ahead is not None and closed_behind is not None and closed_ahead > closed_behind
+        #   пока впереди закрыто сильнее, чем позади, в мере неуставшей шеи: поворот назад — самый дальний от покоя, он устаёт
+        #   (live25 E1: голова стояла назад 36 с, тело ушло задом на 177 м)
+        fresh = 1.0 - _tiredness(self._turn)
+        back = (closed_ahead is not None and closed_behind is not None and closed_ahead * fresh > closed_behind
                 and (not ahead or (self._standing() and self.tired() > HALF_SATURATED)))
         base = math.pi if back else 0.0
-        # поворот от базы — присутствие акта шеи этого шага
-        turned = min(1.0, abs(math.remainder(neck - base, 2.0 * math.pi)) / HEAD_REACH)
+        # поворот от ПОКОЯ шеи — присутствие акта шеи этого шага (обернуться — тоже поворот, и самый дальний)
+        turned = min(1.0, abs(math.remainder(neck, 2.0 * math.pi)) / HEAD_REACH)
         self._turn = _tire(self._turn, turned, self._dt / float(self.rt.MOMENT_S))
         if back or not ahead:
             # оборачиваясь (и возвращаясь), голова уводит взгляд с собой: разгружать глаз, державший то, что было впереди, значило
@@ -295,7 +292,7 @@ class Wheel:
             d0 = self.rt._gaze_hold["dir"]
             rel = math.remainder(neck + (float(d0[0]) if d0 is not None else 0.0) - base, 2.0 * math.pi)   # взгляд от базы
             # где голове стоять: глаз в своём диапазоне, голова не дальше досягаемого взгляду и в меру неуставшей шеи
-            head = base + (1.0 - _tiredness(self._turn)) * math.copysign(min(HEAD_REACH, max(0.0, abs(rel) - EYE_RANGE)), rel)
+            head = base + fresh * math.copysign(min(HEAD_REACH, max(0.0, abs(rel) - EYE_RANGE)), rel)
         return max(-1.0, min(1.0, math.remainder(head - neck, 2.0 * math.pi) / EYE_RANGE))
 
     def _motor_emit(self, trace) -> None:
@@ -325,9 +322,9 @@ class Wheel:
             return None if iw is None or iw[key] is None else round(float(iw[key]), nd)
         trace["motor"] = {"steer": round(self._motor_steer, 3), "throttle": round(self._motor_throttle, 3),
                           "why": "blind" if self.looming() is None else "free",
-                          # путь, как его прочли звенья: набегание стоящего (1/с), куда открыто (рад), настойчивость, спрос
-                          #   (1/высота глаза), газ и тормоз, открыто · прочь
-                          "field": (None if iw is None else (r("loom", 3), r("way", 4), r("insist", 4), r("ask", 4),
+                          # путь, как его прочли звенья: набегание стоящего (1/с), свой курс (рад), насколько он закрыт,
+                          #   спрос (1/высота глаза), газ и тормоз, открыто · прочь · позади
+                          "field": (None if iw is None else (r("loom", 3), r("way", 4), r("shut", 4), r("ask", 4),
                                                              round(gas, 2), round(brake, 2), r("open", 2), r("away", 2),
                                                              r("behind", 2))),
                           "neck": round(self._neck, 3)}

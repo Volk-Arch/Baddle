@@ -358,6 +358,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         ring.init_header({"fov_deg": _CAM_FOV, "v_design": V_DESIGN_MS,
                           "eye_h": _eye_h_m(), "baseline": CARLA_BASELINE_M, "toe": CARLA_TOE_DEG,
                           "nose": max(0.0, float(_bb.location.x) + float(_bb.extent.x) - CAM_X_M),
+                          "half": float(_bb.extent.y),
                           "neck_rate": NECK_RATE_RAD_S})
         import threading
         shared: dict = {"frame": None, "ctr": None}

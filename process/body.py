@@ -136,12 +136,15 @@ class Body:
         исправленная местом. Кладёт медленный путь; применяет хозяин тела (`take_fix`) — у позы один писатель."""
         self._fixes.append((tuple(before), tuple(after)))
 
-    def take_fix(self) -> None:
+    def take_fix(self) -> list:
         """Применить отложенные поправки: путь, пройденный с того мига, переносится вместе с ним жёстко — поворот
         на поправку курса вокруг прежней позы ⊕ сдвиг в исправленную (замыкание петли — один сдвиг, узнанный
-        после разрыва вид — и курс)."""
+        после разрыва вид — и курс). → применённые переносы [(прежняя поза, исправленная)] — их же проходит всё, что тело
+        знает о своём пространстве (`Cone.follow`): поправка карты мест не двигает того, что стоит у тела."""
+        done = []
         while self._fixes:
             (x0, y0, h0), (x1, y1, h1) = self._fixes.pop(0)
+            done.append(((float(x0), float(y0), float(h0)), (float(x1), float(y1), float(h1))))
             if (float(self.x), float(self.y), float(self.heading)) == (float(x0), float(y0), float(h0)):
                 self.x, self.y, self.heading = float(x1), float(y1), float(h1)   # с того мига тело не сдвинулось
                 continue
@@ -151,6 +154,7 @@ class Body:
             self.x = float(x1) + c * dx - s * dy
             self.y = float(y1) + s * dx + c * dy
             self.heading = (float(self.heading) + dh) % (2.0 * math.pi)
+        return done
 
 
 class Pose:
