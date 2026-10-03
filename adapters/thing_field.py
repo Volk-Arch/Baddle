@@ -389,14 +389,20 @@ class Familiar:
         bits[a] = False
 
     def known(self, view) -> dict:
-        """Знакомость вида каждому слову ∈ [0, 1] — доля сработавших клеток, чьи веса у слова ослаблены; одна передача на хост."""
+        """Знакомость вида каждому слову ∈ [0, 1] — доля сработавших клеток, чьи веса у слова ослаблены, СВЕРХ СЛУЧАЙНОЙ ДОЛИ
+        САМОГО СЛОВА (доли всех его клеток, что он ослабил): слово, прожившее много видов, знакомо всякому виду «случайно» и
+        становилось хабом, знакомым всему (мерено 10-03, `carla_live2048`: «сад» с 95 видами забирал все 602 взгляда на «лес» с
+        3, своё имя — на 5…11% взглядов); одна передача на хост."""
         if not self.words:
             return {}
         import torch
         a = self._active(view, learn=False)
         names = list(self.words)
-        f = (1.0 - torch.stack([self.words[w][a] for w in names]).double().mean(dim=1)).cpu().numpy()
-        return {w: float(x) for w, x in zip(names, f)}
+        bits = torch.stack([self.words[w] for w in names])
+        f = (1.0 - bits[:, a].double().mean(dim=1)).cpu().numpy()
+        p = (1.0 - bits.double().mean(dim=1)).cpu().numpy()                # случайная доля слова
+        ex = np.clip((f - p) / np.maximum(1.0 - p, 1e-12), 0.0, 1.0)
+        return {w: float(x) for w, x in zip(names, ex)}
 
     def read(self, view, at: "float | None" = None) -> "tuple[str | None, float]":
         """(слово или None, знакомость вида этому слову ∈ [0, 1]): слово — если знакомость из ряда вон против обычного (пока
