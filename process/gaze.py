@@ -69,13 +69,12 @@ class Gaze:
         if vs is None or vs._depth_law is None or "g_lat" not in vs._depth_law:
             return None
         # темп идущего — ход тела против своего хода (нижний дециль прожитого под газом): на своём ходу — полный, ниже — меньше
-        flow, own = float(vs.body.flow), (cb.own_pace() if cb is not None else None)
+        flow, own = float(self.rt.wheel._travel()), (cb.own_pace() if cb is not None else None)
         pace = (min(1.0, flow / float(own)) if own else 1.0) if flow > 0.0 else 0.0
         go = max(pace, max(0.0, float(self.rt.wheel._motor_throttle)))
         if not go > 0.0:
             return None
-        law = vs._depth_law                # где голова стоит на теле — проприоцепция шеи; тела без шеи голова прямо
-        return float(go), float(law["neck"]) if "neck" in law else 0.0
+        return float(go), float(self.rt.vision._neck_now)   # где голова стоит на теле на кадре глаза — проприоцепция шеи
 
     def _going(self) -> "tuple | None":
         """Идущее тело смотрит туда, куда идёт, — в ФОКУС РАСШИРЕНИЯ, откуда течёт мир (Gibson 1950; у человека точка схода
@@ -113,7 +112,7 @@ class Gaze:
         vs, iw = self.rt._video_stream, self.rt.vision.world
         if vs is None or vs._depth_law is None or iw is None:
             return []
-        neck = float(vs._depth_law["neck"]) if "neck" in vs._depth_law else 0.0
+        neck = float(self.rt.vision._neck_now)
         travel = pi if self.rt.vision._back else 0.0
         return [(*on_head(travel + float(a), -radians(EYE_REST_DEG), neck), float(s)) for a, s in iw["ways"]]
 
@@ -136,7 +135,7 @@ class Gaze:
         ex = ex if ex is not None else self._expectation()
         pulls, thought = [], set()
         vs = self.rt._video_stream
-        neck = float(vs._depth_law["neck"]) if vs is not None and vs._depth_law is not None and "neck" in vs._depth_law else 0.0
+        neck = float(self.rt.vision._neck_now)
         for k, _wgt in ex["held"]:
             ks = str(k)
             if ks.startswith("место:p") and ks[len("место:p"):].isdigit():

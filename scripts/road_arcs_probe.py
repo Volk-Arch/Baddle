@@ -52,7 +52,7 @@ def feed(rt, rec, i) -> dict:
     rt.wheel.live_frame(False, 0.0, fk["law"], rec.dt, parvo=False)
     rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"], depth_law=fk["law"], dt=rec.dt, parvo=True)
     tr = {}
-    rt.wheel._motor_emit(tr)
+    rt.wheel._motor_emit(tr, fk["law"])
     return tr
 
 

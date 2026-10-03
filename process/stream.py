@@ -21,6 +21,8 @@ def _let_go(st: dict) -> None:
     """Взгляд отпускает то, что держал: держать нечего — ни направления, ни ямы, ни накопленного, ни взятого вида."""
     st["dir"] = st["well"] = st["build"] = None
     st["held_s"], st["extent"], st["taken"] = 0.0, 0.0, 0.0
+
+
 class Stream:
     """Один живой тик. Состояния — тело и взгляд (удержание · протяжённость · последняя фовеа) и
     закон источника последнего тонкого тика."""
@@ -29,7 +31,6 @@ class Stream:
         self.rt = rt
         self.body = Body()
         self._eye = None                  # куда глаз смотрел прошлым мигом, рад в системе головы (None — ещё не смотрел)
-        self._extent = 0.0                # протяжённость того, на что сел держимый взгляд, рад
         self._last_fovea: dict = {}
         self._depth_law = None
 
@@ -199,7 +200,6 @@ class Stream:
             st["taken"] = 0.0                                    # новый вид — поле его ещё не брало
             st["extent"] = found_extent(prio + broke + rest, at, sight.ecc, sight.alpha, sight.edge,
                                         float(sight.edge[r + 1] - sight.edge[r]))
-        self._extent = float(st["extent"])
 
     def feed_frame(self, frame, frame_right=None, depth_law=None, dt: float = 0.18,
                    parvo: bool = False, label=None) -> dict:
@@ -224,7 +224,7 @@ class Stream:
 
         # ③ посмотреть — один взгляд этого мига; дальше всё делает глаз
         m = vision.look_moment(arr, label=label, frame_right=frame_right, gaze=gaze,
-                               body=self.body, extent=self._extent, at=at, own=own, eye=eye,
+                               body=self.body, extent=float(self.rt._gaze_hold["extent"]), at=at, own=own, eye=eye,
                                saccade=saccade, neck=neck, optics=optics)
         # узнавание мига (`recognise_moment`) — здесь же, подряд: поправку позы от места хозяин тела вносит сразу
         vision.recognise_moment(m)

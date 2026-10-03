@@ -118,6 +118,7 @@ class Wheel:
         self._wait = 0.0                 # усталость ожидания, мигов присутствия (закон усталости узлов мысли, `_tire`)
         self._turn = 0.0                 # усталость поворота шеи от базы, мигов присутствия (тот же закон)
         self._refused = 0.0              # усталость отказа мира: тело стоит, а ноги давят, мигов присутствия (тот же закон)
+        self._head = 0.0                 # где голова стоит на теле на этом тонком такте, рад (проприоцепция шеи)
 
     def _read(self, key: str) -> "float | None":
         """Чтение пути `key` последнего шага мира (`Cone.read`); None — глаз не читал."""
@@ -152,8 +153,9 @@ class Wheel:
         return abs(self._pace()) < STILL
 
     def _gear(self) -> float:
-        """Куда тело идёт: +1 — вперёд, −1 — голова смотрит назад, и тело идёт туда (проприоцепция шеи)."""
-        return -1.0 if self.rt.vision._back else 1.0
+        """Куда тело идёт: +1 — вперёд, −1 — голова смотрит назад, и тело идёт туда (проприоцепция шеи этого такта — передачу
+        мир берёт с головы сейчас, не с кадра глаза)."""
+        return -1.0 if abs(self._head) > 0.5 * math.pi else 1.0
 
     def _travel(self) -> float:
         """Ход тела туда, куда оно смотрит, 1/с: глядя назад и пятясь — плюс."""
@@ -167,6 +169,7 @@ class Wheel:
             self.rt._appraise_and_apply(min(1.0, float(crash_speed)))   # удар — испуг: сильнее удар, сильнее вздрог
         if parvo or not depth_law or "g_lat" not in depth_law:
             return
+        self._head = float(depth_law["neck"]) if "neck" in depth_law else 0.0
         cb = self.rt._cerebellum
         cb.tick(float(dt))
         self._dt = float(dt)
@@ -224,7 +227,7 @@ class Wheel:
             cb.hands.feel(float(depth_law["steer"]) * pace, float(depth_law["yaw_rate"]), cb._t, bool(crashed))
 
     # ── рефлексы ──────────────────────────────────────────────────────────────────────────────
-    def _senses(self) -> dict:
+    def _senses(self, law) -> dict:
         """ЧУВСТВА НОГ (`SENSES`). Чтения поля — доли сами по себе: ОТКРЫТО — насколько открыт путь самого тела,
         ПРОЧЬ — насколько закрыты все пути. Прочие — в единице своего ПРОЖИТОГО предела (`Cerebellum.limit`: 1 — у предела,
         с которым тело жило без боли; не прожито — None и не действует): набегание, державшееся самый долгий лаг; НАДО
@@ -235,7 +238,6 @@ class Wheel:
         cb, iw = self.rt._cerebellum, self.rt.vision.world
         pace, held = max(self._travel(), 0.0), self._held()
         ask = self._read("ask")
-        law = self.rt._video_stream._depth_law
         eh = float(law["eye_h"]) if "eye_h" in law else None
 
         def unit(x, name):
@@ -335,20 +337,19 @@ class Wheel:
             head = base + fresh * math.copysign(min(HEAD_REACH, max(0.0, abs(rel) - EYE_RANGE)), rel)
         return max(-1.0, min(1.0, math.remainder(head - neck, 2.0 * math.pi) / EYE_RANGE))
 
-    def _motor_emit(self, trace) -> None:
+    def _motor_emit(self, trace, law) -> None:
         """Команда в след (`trace["motor"]`): руль — руки (`_hands`), педаль — ноги (`_feet`), шея (`_neck_pull`). `why`: «free» —
         глаз читает, «blind» — не читал, «no_body» — тела нет; `field` — путь, как его прочли звенья (прибору судьи)."""
         self.rt.vision.cone.thin()                    # путь этого такта — из конуса тела, и с закрытыми глазами
         vs = self.rt._video_stream
-        if vs is None or vs._depth_law is None or self.rt._cerebellum is None:
+        if vs is None or law is None or self.rt._cerebellum is None:
             self._motor_steer = self._motor_throttle = self._neck = 0.0
             trace["motor"] = {"steer": 0.0, "throttle": 0.0, "why": "no_body", "field": None, "neck": 0.0}
             return
-        law = vs._depth_law
         iw = self.rt.vision.world
         senses = dict.fromkeys(SENSES)
         if iw is not None:
-            senses.update(self._senses())
+            senses.update(self._senses(law))
         vec = settle(senses)
         # РУЛЬ — СОСТОЯНИЕ (Игорь 09-20: «каждая секунда — продолжение того, что было»): руки чувствуют, где колесо стоит
         #   (применённый руль из закона источника), и ведут его; в чужих руках — идут за ним

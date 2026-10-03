@@ -74,7 +74,7 @@ class SensorsMixin:
         trace = vs.feed_frame(frame, frame_right=frame_right,
                               depth_law=depth_law, dt=dt, parvo=parvo, label=label)
         if not parvo:                     # руль — орган тонкого хода; parvo публикует держимое и уходит (FreeRun след бросает)
-            self.wheel._motor_emit(trace)
+            self.wheel._motor_emit(trace, depth_law)
         return trace
 
     # ── Appraisal of input ──
