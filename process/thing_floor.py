@@ -16,11 +16,6 @@ class ThingFloor:
         self._things = None                # объектные файлы (`adapters/thing_field.ObjectFiles`)
         self._fam = None                   # знакомость вида по словам (`adapters/thing_field.Familiar`)
 
-    @property
-    def n_things(self) -> int:
-        t = self._things
-        return int(t.n_wells) if t is not None else 0
-
     def _things_core(self):
         """Объектные файлы вещей, создаются при первом обращении. Этаж свой, как у места и у слова: периринальная кора
         (непространственная личность) отдельна от парагиппокампальной (место) и сходится с ней в энторинальной
@@ -41,7 +36,7 @@ class ThingFloor:
 
     def see_thing(self, views, label: "str | None" = None, at=None, extent: float = 0.0) -> dict:
         """Осмотр → объектный файл (`_dig_thing`), затем чтение (`_read_dug`). `at` — акт прибытия осмотра (рад от оси
-        источника), `extent` — масштаб его посадки (рад); у карточки их нет. → {key, name, known, n_things, share}:
+        источника), `extent` — масштаб его посадки (рад); у карточки их нет. → {key, name, known}:
         сравнение, не вердикт."""
         return self._read_dug(self._dig_thing(views, label, at, extent))
 
@@ -74,23 +69,21 @@ class ThingFloor:
         """Медленная половина осмотра: имя — слово учителя, иначе слово файла по шестерёнке (непрерывность: это та же
         названная вещь — её новый вид проживается в памяти её слова, так копится терпимость к промаху взгляда), иначе —
         слово, чьей памяти вид знаком (`Familiar.read`; без «да» учителя и без непрерывности память НЕ пишется: узнанное
-        по сходству отравляло бы её). → {key, name, known, n_things, share}: сравнение, не вердикт."""
-        t = self._things_core()
+        по сходству отравляло бы её). → {key, name, known}: сравнение, не вердикт."""
+        self._things_core()                              # объектные файлы рождаются с первого чтения
         if dug is None:
-            return {"key": None, "name": None, "known": False, "n_things": t.n_wells, "share": 0.0}
+            return {"key": None, "name": None, "known": False}
         key = f"t{dug['w']}"
         fam = self._familiar()
-        name, share = dug["word"] or None, 1.0 if dug["word"] else 0.0
+        name = dug["word"] or None
         if not name and dug["same"] is not None:
             name = self.thing_word(key)[0]
             if name:
-                share = 1.0
                 for v in dug["views"]:
                     fam.live(name, v)
         if not name:
-            name, share = fam.read(dug["views"][-1], at=self.rt._clock)   # узнавание — акт органа: знакомость в обычное
-        return {"key": key, "name": name, "known": dug["same"] is not None or name is not None,
-                "n_things": t.n_wells, "share": float(share)}
+            name = fam.read(dug["views"][-1], at=self.rt._clock)[0]   # узнавание — акт органа: знакомость в обычное
+        return {"key": key, "name": name, "known": dug["same"] is not None or name is not None}
 
     def name_of(self, view) -> "tuple[str | None, float]":
         """Чьей памяти знаком этот вид — чтение без осмотра (ничего не открывает и не пишет)."""

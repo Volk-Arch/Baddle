@@ -12,16 +12,10 @@ from __future__ import annotations
 
 import numpy as np
 
-from core.suppression_posterior import HALF_SATURATED
 
 #: окно прожитого глаза, секунд мира: история неожиданности шага мира (событие мира) и заряда момента (памятный кадр) —
 #: одно окно, живьём и на записи одно
 EVENT_WINDOW_S = 6.0
-#: СКОЛЬКО ДЕРЖИТСЯ КАРТИНА того, на что глаз не смотрит, мигов (`Runtime.MOMENT_S`): пока её вес не устал вполовину тем же
-#:   законом, что пройденное у мысли (`core.belief_core.FATIGUE_KEEP` за миг) — ~69 мигов, ~14 с; дальше её надо проверить
-#:   взглядом
-from core.belief_core import FATIGUE_KEEP as _KEEP  # noqa: E402
-HOLD_MOMENTS = float(np.log(HALF_SATURATED) / np.log(_KEEP))
 
 
 def ordinary():
@@ -105,7 +99,6 @@ class Vision:
         туда, куда смотрит (передача — у мира, `carla_host`). → {step_s, took, turn, at, back — голова смотрит назад, flip —
         только что обернулась или вернулась: глаза смотрят с другого конца тела, поле берёт взгляд заново} (без тела — поворота
         нет)."""
-        rt = self.rt
         # часы кадра — ими стареет прожитое глаза: время мира источника; без него — часы тела (сумма его тиков); у
         #   источника без тела и без времени (карточка) часов нет — история не стареет
         self.when = float(at) if at is not None else (float(body.t_sum) if body is not None else 0.0)
@@ -218,7 +211,7 @@ class Vision:
         головы, шаг мира читает его ход и двигает его, его положение — файл места); `label` — слово учителя об этом миге (оно
         цепляется к тому, что осело, `_dig_thing`); `at` — время мира кадра. `optics` — оптика закона источника
         (`adapters.eye.optics_of`)."""
-        arr, fr = self.eye_frame(frame, frame_right, optics)
+        fr = self.eye_frame(frame, frame_right, optics)[1]
         own = own if own is not None else self.feel(body, at, neck)
         sight = self.look(fr, gaze)
         world = self.world_step(fr, sight, own, body, eye, saccade, neck)

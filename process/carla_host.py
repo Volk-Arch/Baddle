@@ -45,7 +45,7 @@ CAM_X_M = 1.3
 # Шея тела: как быстро полная тяга поворачивает голову и докуда она поворачивается — геометрия тела, как высота глаза
 #   (удобный поворот головы ~90°/с, взят человеческим; докуда — до взгляда назад: водитель, сдавая назад, оборачивается ⊕
 #   смотрит в зеркало — у тела машины это одна ось, голова оборачивается целиком, и за четвертью оборота глаза смотрят с
-#   зада кузова, `REAR`); чем шея отвечает тяге, мышца проживает сама.
+#   зада кузова, `rear_x`); чем шея отвечает тяге, мышца проживает сама.
 #   У ГОЛОВЫ ЕСТЬ МАССА: тяга мышцы — момент, а не скорость; скорость поворота выходит на тягу за `NECK_TAU_S` (момент
 #   инерции головы к вязкости шеи, у человека ~0.1…0.3 с).
 NECK_RATE_RAD_S = 1.5
@@ -357,7 +357,6 @@ def host_main(shm_name: str, cfg: dict) -> None:
         rear_x = float(_bb.location.x) - float(_bb.extent.x)
         ring.init_header({"fov_deg": _CAM_FOV, "v_design": V_DESIGN_MS,
                           "eye_h": _eye_h_m(), "baseline": CARLA_BASELINE_M, "toe": CARLA_TOE_DEG,
-                          "nose": max(0.0, float(_bb.location.x) + float(_bb.extent.x) - CAM_X_M),
                           "half": float(_bb.extent.y),
                           "neck_rate": NECK_RATE_RAD_S})
         import threading
@@ -488,9 +487,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             if contact:
                 # contact episode edge: a car pinned against a kerb fires the sensor every tick; scraping the same body
                 # is one lesson
-                if (sim_time - last_hit_t) > 0.5:
-                    pass                                     # fresh episode → kinds stays
-                else:
+                if (sim_time - last_hit_t) <= 0.5:
                     kinds = 0                                # continuing scrape → already told
                 last_hit_t = sim_time
             while not lane_q.empty():

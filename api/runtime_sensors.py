@@ -73,12 +73,8 @@ class SensorsMixin:
         # доводов у них нет
         trace = vs.feed_frame(frame, frame_right=frame_right,
                               depth_law=depth_law, dt=dt, parvo=parvo, label=label)
-        if trace["thin"]:                 # тонкий ход: без показа — сразу к рулю и наружу;
-            self.wheel._motor_emit(trace)       # толстый ли тик, знает тракт, а не зовущий, —
-            return trace                  # он и говорит в следе
-        if parvo:                         # parvo publishes held perception and leaves: no UI payload
-            return trace                  # (FreeRun drops the trace), no motor — the wheel is thin's organ
-        self.wheel._motor_emit(trace)
+        if not parvo:                     # руль — орган тонкого хода; parvo публикует держимое и уходит (FreeRun след бросает)
+            self.wheel._motor_emit(trace)
         return trace
 
     # ── Appraisal of input ──

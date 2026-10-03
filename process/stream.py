@@ -15,6 +15,12 @@ import numpy as np
 from process.body import Body
 
 
+
+
+def _let_go(st: dict) -> None:
+    """Взгляд отпускает то, что держал: держать нечего — ни направления, ни ямы, ни накопленного, ни взятого вида."""
+    st["dir"] = st["well"] = st["build"] = None
+    st["held_s"], st["extent"], st["taken"] = 0.0, 0.0, 0.0
 class Stream:
     """Один живой тик. Состояния — тело и взгляд (удержание · протяжённость · последняя фовеа) и
     закон источника последнего тонкого тика."""
@@ -72,13 +78,11 @@ class Stream:
         if own["flip"]:
             # голова обернулась (или вернулась): глаза смотрят с другого конца тела — держать прежнюю точку нечем, и поле берёт
             #   взгляд заново, как на саккаде
-            st["dir"] = st["well"] = st["build"] = None
-            st["held_s"], st["extent"], st["taken"] = 0.0, 0.0, 0.0
+            _let_go(st)
             g = (0.0, -float(np.radians(EYE_REST_DEG)))
         c = (float(np.clip(g[0], -orb, orb)), float(np.clip(g[1], -orb, orb)))
         if c != (float(g[0]), float(g[1])) and st["dir"] is not None:   # точка ушла за орбиту — держать её нечем
-            st["dir"] = st["well"] = st["build"] = None
-            st["held_s"], st["extent"], st["taken"] = 0.0, 0.0, 0.0
+            _let_go(st)
         prev = self._eye
         eye = (0.0, 0.0) if prev is None else (c[0] - prev[0], c[1] - prev[1])
         # прыжок — акт взгляда дальше фовеи, который глаз сделал (или первый взгляд): поле берёт его заново
@@ -123,8 +127,8 @@ class Stream:
             turn = own["turn"] if own["turn"] is not None else (0.0, 0.0)
             d0 = st["dir"] = (float(d0[0] + s[0] + turn[0]), float(d0[1] + s[1] + turn[1]))
         else:
-            d0 = st["dir"] = st["well"] = st["build"] = None
-            st["held_s"], st["extent"], st["taken"] = 0.0, 0.0, 0.0
+            _let_go(st)
+            d0 = None
         mem = self.rt.gaze.want_cells(m["head"], ex)
         prio, broke = saccade_field(sight, field=fld, marks=vision.marks, spare=d0, mem=mem)
         pulls = self.rt.gaze._gaze_bias(ex=ex)

@@ -6,7 +6,7 @@
 каналы) — стоящее и края на земле. Тело идёт — и всё это само оказывается там, где должно, с открытыми глазами и с закрытыми
 (пространственное обновление: Duhamel, Colby & Goldberg 1992; препятствие держится, пока своё движение его везёт — McVea & Pearson
 2006). Глаз ДОПИСЫВАЕТ: что видит стоящим — встаёт свежим, прежнее снимает свидетель, увидевший на его месте землю, а невиданное
-ТАЕТ ВРЕМЕНЕМ законом картины, на которую не смотрят (`vision.HOLD_MOMENTS`: вполовину за ~14 с — дальше её надо проверить
+ТАЕТ ВРЕМЕНЕМ законом картины, на которую не смотрят (`core.belief_core.FATIGUE_KEEP` за миг: вполовину за ~69 мигов, ~14 с — дальше её надо проверить
 взглядом), как стекает удержание у мысли; края — последнего взгляда.
 
 СВОЙ КУРС — КРИВИЗНА СВОЕЙ ДУГИ И ФИКСАЦИЯ ТЕЛА (Игорь 10-03: «всё, что строим, — следствие строения»; «делай по кривизнам»):
@@ -121,10 +121,15 @@ def nearer(ed, sd, eq, sq, shape) -> tuple:
     return eps, 1.0 / np.sqrt(one), eyes & agree
 
 
-def around(m):
-    """Клетки сетчатки (кольца × спицы) ⊕ их соседи — кольцо и спица (спицы замкнуты)."""
-    return (m | np.roll(m, 1, axis=1) | np.roll(m, -1, axis=1) | np.pad(m, ((1, 0), (0, 0)))[:-1]
+def neighbours(m):
+    """Соседи клеток сетчатки (кольца × спицы) — по кольцу и по спице (спицы замкнуты), без самих клеток."""
+    return (np.roll(m, 1, axis=1) | np.roll(m, -1, axis=1) | np.pad(m, ((1, 0), (0, 0)))[:-1]
             | np.pad(m, ((0, 1), (0, 0)))[1:])
+
+
+def around(m):
+    """Клетки сетчатки ⊕ их соседи."""
+    return m | neighbours(m)
 
 
 def way_of(G, x, gam, q, near, step_s, area=None, stood=None, half=BODY_HALF) -> dict:
@@ -152,8 +157,7 @@ def way_of(G, x, gam, q, near, step_s, area=None, stood=None, half=BODY_HALF) ->
     stand = judged & (gam > 0.0) & (eps > 2.0 * sig)
     # стоящее — вещь: накрывает не одну клетку (стоит и соседняя по сетчатке) и держится во времени (стояло и на прошлом шаге —
     #   здесь или по соседству). Одиночная клетка одного мига — шум чтения
-    stand &= (np.roll(stand, 1, axis=1) | np.roll(stand, -1, axis=1) | np.pad(stand, ((1, 0), (0, 0)))[:-1]
-              | np.pad(stand, ((0, 1), (0, 0)))[1:])
+    stand &= neighbours(stand)
     out["stood"] = stand.copy()
     stand &= around(stood) if stood is not None else np.zeros_like(stand)
     reach = (1.0 / np.maximum(eps + np.sin(gam), 1e-9))[stand]
@@ -275,7 +279,7 @@ def path_of(stand, edges, course, build, relax, hor, half) -> dict:
 
 class Cone:
     """Пространство тела в его одометрии: стоящее (X · Y · ниже глаза · когда видели), края последнего взгляда (X · Y), свой
-    курс (направление в одометрии) и часы тела прошлого такта."""
+    курс (кривизна своей дуги ⊕ накопленное по дугам ⊕ часы тела), что стояло на сетчатке, горизонт, свидетели пути."""
 
     def __init__(self, rt):
         import threading
@@ -348,18 +352,14 @@ class Cone:
             self._follow(moves)
 
     def _follow(self, moves) -> None:
-        for (x0, y0, h0), (x1, y1, h1) in moves:
-            dh = h1 - h0
-            c, s = np.cos(dh), np.sin(dh)
-
-            def move(P):
-                if not len(P):
-                    return P
-                dx, dy = P[:, 0] - x0, P[:, 1] - y0
-                out = P.copy()
-                out[:, 0], out[:, 1] = x1 + c * dx - s * dy, y1 + s * dx + c * dy
-                return out
-            self.stand, self.edges = move(self.stand), move(self.edges)
+        from process.body import rigid
+        for before, after in moves:
+            S, E = self.stand.copy(), self.edges.copy()
+            if len(S):
+                S[:, 0], S[:, 1] = rigid(S[:, 0], S[:, 1], before, after)
+            if len(E):
+                E[:, 0], E[:, 1] = rigid(E[:, 0], E[:, 1], before, after)
+            self.stand, self.edges = S, E
 
     def turned(self) -> None:
         """Голова обернулась: свой курс — заново, туда, куда тело теперь идёт; стоявшее на сетчатке — прежнего взгляда."""
@@ -428,7 +428,7 @@ class Cone:
         from adapters.eye import cell_dirs
         from core.primitives import BODY_WINDOW_S, Lived
         from process.vision import EVENT_WINDOW_S
-        fld, cb = self.rt.vision.field(), self.rt._cerebellum
+        fld = self.rt.vision.field()
         q, mu = fld._q0, fld._mu0
         if self._stood is not None:
             # ЧТО СТОЯЛО ПРОШЛЫМ ШАГОМ — там, куда его унёс ход поля (на саккаде — переназначение на скачок глаза), а не в клетках
@@ -436,7 +436,7 @@ class Cone:
             #   5.9 клетки против 18.6 следующим шагом того же взгляда; прочтённое картой — 25.4 против 24.4)
             self._stood = fld.carry_cells(self._stood) >= HALF_SATURATED
         if q is None or mu is None or not step_s > 0.0:
-            out = way_of(float("nan"), None, None, None, None, 0.0, step_s, None)
+            out = way_of(float("nan"), None, None, None, None, step_s)
             if body is not None:
                 out["ground"] = float(body.flow)
             return out

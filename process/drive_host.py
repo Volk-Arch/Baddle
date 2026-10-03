@@ -30,7 +30,6 @@ PLANES = "BGRA"
 H_MAGIC = 0; H_WRITE_IDX = 1; H_READY = 4    # ячейки 2 и 3 свободны
 H_DL_FOV = 5; H_DL_V = 6; H_DL_EYE_H = 7; H_DL_BASE = 8       # закон источника
 H_DL_TOE = 9                                                  # разворот глаза наружу, град (левый −, правый +); 0 — параллельны
-H_DL_NOSE = 10                                                # перёд тела впереди глаза, м; 0 — источник не объявил
 H_DL_NECK = 11                                                # как быстро полная тяга поворачивает голову, рад/с; 0 — шеи у тела нет
 H_DL_HALF = 12                                                # полуширина кузова, м; 0 — источник не объявил
 _HEADER_N = 16
@@ -166,7 +165,6 @@ class DriveRing:
         hd[H_DL_EYE_H] = float(depth_law["eye_h"])
         hd[H_DL_BASE] = float(depth_law["baseline"])
         hd[H_DL_TOE] = float(depth_law["toe"]) if "toe" in depth_law else 0.0             # мир без разворота — глаза параллельны
-        hd[H_DL_NOSE] = float(depth_law["nose"]) if "nose" in depth_law else 0.0           # геометрия тела, как высота глаза
         hd[H_DL_NECK] = float(depth_law["neck_rate"]) if "neck_rate" in depth_law else 0.0
         hd[H_DL_HALF] = float(depth_law["half"]) if "half" in depth_law else 0.0          # ширина тела, как высота глаза
         hd[H_READY] = 1.0
@@ -215,8 +213,6 @@ class DriveRing:
         law = {"fov_deg": float(hd[H_DL_FOV]), "v_design": float(hd[H_DL_V]),
                "eye_h": float(hd[H_DL_EYE_H]), "baseline": float(hd[H_DL_BASE]), "planes": PLANES}
         law["toe"] = float(hd[H_DL_TOE])                # разворот глаз наружу, град — у мира он объявлен всегда (0 — параллельны)
-        if float(hd[H_DL_NOSE]) > 0.0:
-            law["nose"] = float(hd[H_DL_NOSE])         # где у тела перёд относительно глаза; без объявления ключа нет
         if float(hd[H_DL_HALF]) > 0.0:
             law["half"] = float(hd[H_DL_HALF])         # полуширина кузова, м; без объявления ключа нет
         if meta is not None:

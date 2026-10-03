@@ -152,13 +152,19 @@ class Body:
             if (float(self.x), float(self.y), float(self.heading)) == (float(x0), float(y0), float(h0)):
                 self.x, self.y, self.heading = float(x1), float(y1), float(h1)   # с того мига тело не сдвинулось
                 continue
-            dh = float(h1) - float(h0)
-            c, s = math.cos(dh), math.sin(dh)
-            dx, dy = float(self.x) - float(x0), float(self.y) - float(y0)
-            self.x = float(x1) + c * dx - s * dy
-            self.y = float(y1) + s * dx + c * dy
-            self.heading = (float(self.heading) + dh) % (2.0 * math.pi)
+            self.x, self.y = rigid(float(self.x), float(self.y), (x0, y0, h0), (x1, y1, h1))
+            self.heading = (float(self.heading) + float(h1) - float(h0)) % (2.0 * math.pi)
         return done
+
+
+def rigid(X, Y, before, after):
+    """ЖЁСТКИЙ ПЕРЕНОС того, что пройдено с позы `before` (x, y, курс): поворот на поправку курса вокруг прежней позы ⊕ сдвиг в
+    исправленную `after` — так узнанное место правит тело (`Body.take_fix`) и всё, что тело знает о своём пространстве
+    (`Cone.follow`). Скаляры или массивы."""
+    (x0, y0, h0), (x1, y1, h1) = before, after
+    c, s = math.cos(float(h1) - float(h0)), math.sin(float(h1) - float(h0))
+    dx, dy = X - float(x0), Y - float(y0)
+    return float(x1) + c * dx - s * dy, float(y1) + s * dx + c * dy
 
 
 class Pose:
