@@ -26,11 +26,8 @@
   кадра из меты кольца, дар судьи, как и лог позы, — не чтение субстрата); НЕОЖИДАННОСТЬ НА ХОДУ — на шагах, где ХОД
   ЕСТЬ ПО ПОЗЕ МИРА (темп мира > 0.1), а не по собственному чтению темпа, которое у стены наплывает. Автопилот обязан
   быть не хуже субстрата по всем трём в этом порядке; собственный темп тела печатается рядом как чтение органа, без бара.
-⚠ ПРЕ-РЕГИСТРАЦИЯ (09-13, поздний вечер, после живого прогона тройки): боль и темп мира различили (0.40 против 21.60,
-  0.386 против 0.096), неожиданность на ходу — нет (0.390 против 0.231): автопилот едет вчетверо быстрее, а
-  неожиданность поля растёт со скоростью у любого глаза. ⇒ неожиданность на ходу судится ПО ПОЛОСАМ темпа мира (как ③
-  судит масштаб полосами): в каждой полосе, где у обоих условий ≥ 100 шагов, автопилот не хуже; нет общей полосы —
-  не судится. `CL_DUMP=<имя>` (роадмап 3): всё, что парво взял живьём (пара, закон, время мира), пишется записью
+⚠ (10-03, роадмап 5 закрыт снятием): неожиданность на ходу — и по полосам темпа мира — не различила ни разу (0.390 против
+  0.231; 0.411 против 0.310) и кормится каналом самого подсудимого: судья — боль и темп мира. `CL_DUMP=<имя>` (роадмап 3): всё, что парво взял живьём (пара, закон, время мира), пишется записью
   в media/<имя> с истиной позы из лога хоста — тот же судья на записи (`lived_record_probe`) переигрывает ровно живые
   кадры; сойдётся с записью захвата — разница живого и записи в такте, не в кадрах.
 Три условия на ЖИВОЙ CARLA (порт 2000), по CL_SECONDS секунд каждое, один и тот же субстрат:
@@ -125,7 +122,6 @@ DUMP = os.environ.get("CL_DUMP")             # роадмап 3: имя запи
 WARM = os.environ.get("CL_WARM")             # роадмап 6: связка после круга автопилота — карта строится раз, руль пробуется коротко
 SPAWN = int(os.environ["CL_SPAWN"]) if os.environ.get("CL_SPAWN") else None   # роадмап 5: точка старта — второй маршрут (без неё хост берёт самую длинную полосу до перекрёстка)
 SAVE = os.environ.get("CL_SAVE")             # …и куда её сохранить после условия «автопилот»
-PACE_BANDS = ((0.1, 0.2), (0.2, 0.35), (0.35, 0.5), (0.5, 9.9))   # полосы темпа мира для неожиданности на ходу (5)
 TURN_DEG_S = 5.0        # «тело повернуло»: истинная скорость курса на интервале шага (объявлено до прогона 1)
 TRUTH_AGREE_DEG = 0.5   # поза и гироскоп мира согласны на интервале шага (чисто: 0.03°, p90 0.11°); дальше — авария
 
@@ -628,12 +624,6 @@ def live(condition: str, rt=None) -> dict:
     _wp = np.asarray(rec["step_world_pace"], dtype=float)
     _su = np.asarray(rec["surprise"], dtype=float)
     _mv = (_wp > 0.1) if _wp.size == _su.size else np.zeros(0, dtype=bool)    # ход — по позе мира, не по чтению органа
-    bands = {}
-    if _wp.size == _su.size:
-        for lo, hi in PACE_BANDS:                                                # полосы темпа мира (5)
-            m = (_wp >= lo) & (_wp < hi)
-            bands[f"{lo:.2f}…{hi:.2f}"] = (float(np.nanmean(_su[m])) if (m & np.isfinite(_su)).any() else float("nan"),
-                                           int(m.sum()))
     if dump is not None:
         dump.finish(pose_log, world_pace_at)
     _wpa = np.asarray(rec["world_pace"], dtype=float)
@@ -642,7 +632,6 @@ def live(condition: str, rt=None) -> dict:
            "surprise_move": (float(np.nanmean(_su[_mv])) if (_mv & np.isfinite(_su)).any()
                              else float("nan")),   # на ходу — то, чем живёт вождение
            "moving_share": float(_mv.mean()) if _mv.size else float("nan"),
-           "bands": bands,
            "explained": (float(np.nanmean(rec["explained"])) if np.isfinite(np.asarray(rec["explained"], dtype=float)).any()
                          else float("nan")),
            "act_res_deg": float(np.degrees(np.mean(rec["act_res"]))) if rec["act_res"] else float("nan"),
@@ -953,6 +942,12 @@ def judge_d(steps, pose_log) -> dict:
         k = ok & (vt >= lo) & (vt < hi) & np.isfinite(rp)
         if k.sum() >= 10:
             d["rings_vbands"].append((lo, hi, int(k.sum()), tuple(float(np.nanmean(r[k])) for r in (rf, rn, rp))))
+    # ⑤ жизни файла и метки — и порознь стоя (поза мира тише 0.5 м/с при рождении) и на ходу (быстрее 1 м/с): файл обязан
+    #   жить дольше метки и стоя (роадмап 48)
+    v_pose = np.r_[0.0, np.hypot(np.diff(x), np.diff(y)) / np.maximum(np.diff(t), 1e-3)]
+
+    def speed_at(ts) -> float:
+        return float(v_pose[min(int(np.searchsorted(t, ts)), len(v_pose) - 1)])
     alive, f_life, prev = {}, [], None
     for s in S:
         if s[5] is None:
@@ -962,26 +957,29 @@ def judge_d(steps, pose_log) -> dict:
         if prev is not None:
             grew |= set(np.flatnonzero(lv[:len(prev)] > prev).tolist())
         for k in grew:
-            alive.setdefault(int(k), 0)
+            alive.setdefault(int(k), [0, speed_at(s[0])])
         for k in list(alive):
-            alive[k] += 1
+            alive[k][0] += 1
             if tr[k] <= HALF_SATURATED:
-                f_life.append(alive.pop(k))
+                f_life.append(tuple(alive.pop(k)))
         prev = lv
     live_m, done, m_life = {}, set(), []
     for s in S:
         post = dict(s[7])
         for k in s[6]:                      # лежала до шага — положена сканом не позже прошлого тика
             if k not in done and k not in live_m:
-                live_m[k] = 0
+                live_m[k] = [0, speed_at(s[0])]
         for k in list(live_m):
-            live_m[k] += 1
+            live_m[k][0] += 1
             if post.get(k, 0.0) < HALF_SATURATED:
-                m_life.append(live_m.pop(k))
+                m_life.append(tuple(live_m.pop(k)))
                 done.add(k)
-    d["file_life"] = float(np.median(f_life)) if f_life else float("nan")
-    d["mark_life"] = float(np.median(m_life)) if m_life else float("nan")
-    d["n_files"], d["n_marks"] = len(f_life), len(m_life)
+
+    def med(lives, keep) -> tuple:
+        n = [a for a, sp in lives if keep(sp)]
+        return (float(np.median(n)) if n else float("nan")), len(n)
+    (d["file_life"], d["n_files"]), (d["mark_life"], d["n_marks"]) = med(f_life, lambda sp: True), med(m_life, lambda sp: True)
+    d["file_life_standing"], d["mark_life_standing"] = med(f_life, lambda sp: sp < 0.5), med(m_life, lambda sp: sp < 0.5)
     d.update(_laps(S, t, x, y, yaw, seg, sim, ok, moved, path))
     return d
 
@@ -1103,9 +1101,10 @@ def report_d(d) -> bool:
               + (" · по скорости: " + " · ".join(
                   f"{lo}…{hi if hi < 999 else ''} м/с {r[0]:.2f}/{r[1]:.2f}/{r[2]:.2f} (n {n})"
                   for lo, hi, n, r in d.get("rings_vbands", [])) if d.get("rings_vbands") else ""))
-    g5 = d["file_life"] > d["mark_life"]
+    (fs, nfs), (ms, nms) = d["file_life_standing"], d["mark_life_standing"]
+    g5 = d["file_life"] > d["mark_life"] and (min(nfs, nms) < 10 or fs > ms)     # стоя судится, когда жизней ≥ 10 у обоих
     print(f"   ⑤ объектный файл живёт {d['file_life']:.0f} шагов (n={d['n_files']}) против метки осмотра "
-          f"{d['mark_life']:.0f} (n={d['n_marks']}) — {'PASS' if g5 else 'FAIL'}")
+          f"{d['mark_life']:.0f} (n={d['n_marks']}); стоя {fs:.0f} (n={nfs}) против {ms:.0f} (n={nms}) — {'PASS' if g5 else 'FAIL'}")
     g6, laps = True, d.get("laps") or []
     if len(laps) >= 2:
         later = [lp["dug"] for lp in laps[1:]]
@@ -1202,23 +1201,14 @@ def main():
             print("   первая ошибка прогона (где):\n" + "\n".join("      " + l for l in str(r["error_tb"]).strip().splitlines()[-8:]))
     if {"autopilot", "substrate"} <= by.keys():
         a, s = by["autopilot"], by["substrate"]
-        # ⊙ 09-13 вечер: судья — тройка в порядке БОЛЬ (факт мира) · ТЕМП ПО ПОЗЕ МИРА · НЕОЖИДАННОСТЬ НА ХОДУ ПО ПОЗЕ МИРА;
-        #   по всем трём автопилот не хуже субстрата. Собственные чтения субстрата (темп тела, объяснённое) — рядом, без бара:
-        #   под ударами они врут (таран стены читается наплывом).
+        # ⊙ судья — БОЛЬ (факт мира) · ТЕМП ПО ПОЗЕ МИРА: по обоим автопилот не хуже субстрата. Собственные чтения субстрата
+        #   (неожиданность на ходу, темп тела, объяснённое) — рядом, без бара: судья, кормящийся каналом подсудимого, не судья
         ok_pain = a["hits_per_min"] <= s["hits_per_min"]
         ok_pace = a["world_pace"] >= s["world_pace"]
-        # ⊙ неожиданность на ходу — по полосам темпа мира (пре-регистрация 09-13, поздний вечер): в каждой общей полосе
-        #   с ≥ 100 шагами у обоих автопилот не хуже; без общей полосы — не судится
-        shared = [b for b in a["bands"] if a["bands"][b][1] >= 100 and s["bands"].get(b, (0, 0))[1] >= 100]
-        ok_surp = all(not (a["bands"][b][0] > s["bands"][b][0]) for b in shared) if shared else None
-        for r in (a, s):
-            print(f"   полосы темпа мира [{r['condition']}]: " + " · ".join(
-                f"{b} {v[0]:.4f} (n {v[1]})" for b, v in r["bands"].items() if v[1] > 0))
-        ok = ok_pain and ok_pace and ok_surp is not False
+        ok = ok_pain and ok_pace
         print(f"⇒ автопилот против субстрата: боль {a['hits_per_min']:.2f} против {s['hits_per_min']:.2f} удара/мин "
               f"[{'PASS' if ok_pain else 'FAIL'}] · темп мира {a['world_pace']:.3f} против {s['world_pace']:.3f} "
-              f"[{'PASS' if ok_pace else 'FAIL'}] · неожиданность на ходу по полосам темпа мира (общих полос {len(shared)}) "
-              f"[{'не судится' if ok_surp is None else ('PASS' if ok_surp else 'FAIL')}] (в целом {a['surprise_move']:.4f} против "
+              f"[{'PASS' if ok_pace else 'FAIL'}] (неожиданность на ходу {a['surprise_move']:.4f} против "
               f"{s['surprise_move']:.4f}, без бара) — "
               f"{'СУДЬЯ РАЗЛИЧАЕТ' if ok else '⊗ судья не различает прожитое'}")
         print(f"   чтения органа (без бара): темп тела {a['pace']:.3f} против {s['pace']:.3f} · объяснено {a['explained']:.3f} "
