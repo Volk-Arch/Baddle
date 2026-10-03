@@ -36,7 +36,7 @@ class PersistenceMixin:
                 "familiar": (self.thing._fam.to_dict() if self.thing._fam is not None else None),   # знакомость видов по словам
                 "scene_map": self.place._scene_map_to_dict(),
                 "cerebellum": (self._cerebellum.to_dict() if self._cerebellum is not None else None),   # чем тело отвечает на свой акт
-                "witness": self.vision.witness_to_dict(),    # свидетели пути — прожитая анатомия глаз (на своей камере)
+                "witness": self.vision.cone.witness_to_dict(),    # свидетели пути — прожитая анатомия глаз (на своей камере)
                 "acts": self.acts.to_dict(),                 # что делают звенья — процедурная память
                 "loop": {"ts": float(self.loop.ts), "mass_waking": float(self._mass_waking)},   # давление сна — от неё
             }
@@ -105,7 +105,7 @@ class PersistenceMixin:
         if "witness" not in data:
             notes.append("witness absent: the eye witnesses wake cold")
         elif data["witness"] is not None:
-            self.vision.witness_from_dict(data["witness"])
+            self.vision.cone.witness_from_dict(data["witness"])
         if "acts" not in data:
             notes.append("acts absent: the links wake cold")
         else:

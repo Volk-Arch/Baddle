@@ -148,7 +148,7 @@ def _teacher(rt, world, seed):
 
 def run(seed):
     from api.runtime import Runtime
-    from process.muscle import PULLED
+    from process.cerebellum import PULLED
     rt = Runtime(auto_load=False)
     if CONTROL:
         rt.acts.pulls = lambda links: {k: 1.0 for k in links}

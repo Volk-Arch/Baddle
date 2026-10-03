@@ -28,7 +28,7 @@ import numpy as np
 
 from core.belief_core import TWO_PI
 from core.suppression_posterior import HALF_SATURATED
-from process.muscle import LAGS, MIN_LIVED, PULLED, _forget
+from process.cerebellum import LAGS, MIN_LIVED, PULLED, _forget
 
 
 def _unit(v) -> np.ndarray:
