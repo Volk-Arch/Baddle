@@ -37,8 +37,9 @@ def main() -> int:
             d = json.load(open(b, encoding="utf-8"))
             c = d["cerebellum"]
             bounds = c["bounds"] if "bounds" in c else {"loom": c["loom"]}
-            h, n = d["meaning"]["edge"]
-            edge = h / n
+            mean = d["meaning"]
+            edge = (mean["edge"][0] / mean["edge"][1] if "edge" in mean
+                    else tuple(round(mean[k][0] / mean[k][1], 3) for k in ("light", "dark")))
         lives.append({"k": k, "e": None if m is None else [float(x) for x in m.groups()], "bounds": bounds, "edge": edge,
                       "talks": talks})
     print(f"{'life':>4} {'others':>6} {'stand':>5} {'curb':>4} {'drove':>6} {'stop s':>6} {'road':>5} {'path':>5}  bounds · edge · talk")
@@ -51,7 +52,7 @@ def main() -> int:
             continue
         o, s, c, dr, st, rd, p = e
         print(f"{L['k']:>4} {o:>6.0f} {s:>5.0f} {c:>4.0f} {dr:>5.0f}% {st:>6.1f} {rd:>4.0f}% {p:>5.0f}  {bs} · edge "
-              f"{'—' if L['edge'] is None else round(L['edge'], 2)}{tk}")
+              f"{'—' if L['edge'] is None else L['edge']}{tk}")
     ok = [L for L in lives if L["e"] is not None]
     if len(ok) < 4:
         print(f"VERDICT lives: {len(ok)} judged lives — too few")
@@ -60,14 +61,15 @@ def main() -> int:
     b2 = ok[-1]["e"][3] >= 0.5 * ok[1]["e"][3]
     traj = {k: [L["bounds"].get(k) for L in ok] for k in ok[-1]["bounds"]}
     moved = [k for k, v in traj.items() if len({round(x, 4) for x in v if x is not None}) >= 2]
-    b3 = (bool(moved) or all(x is None for v in traj.values() for x in v)) and any(
-        L["edge"] is not None and abs(L["edge"] - 0.5) > 1e-6 for L in ok)
+    def _moved(e):
+        return e is not None and any(abs(x - 0.5) > 1e-6 for x in (e if isinstance(e, tuple) else (e,)))
+    b3 = (bool(moved) or all(x is None for v in traj.values() for x in v)) and any(_moved(L["edge"]) for L in ok)
     first, last = ok[0]["e"][1] + ok[1]["e"][1], ok[-2]["e"][1] + ok[-1]["e"][1]
     b4 = last <= first
     print(f"[{'PASS' if b1 else 'FAIL'}] 1 the bare body moves in life 1 (drove {ok[0]['e'][3]:.0f}% ≥ 10%)")
     print(f"[{'PASS' if b2 else 'FAIL'}] 2 no paralysis (last life drove {ok[-1]['e'][3]:.0f}% ≥ half of life 2's {ok[1]['e'][3]:.0f}%)")
     print(f"[{'PASS' if b3 else 'FAIL'}] 3 two-sided: boundaries {traj} (moved: {moved or '—'}) · edge "
-          f"{[None if L['edge'] is None else round(L['edge'], 2) for L in ok]}")
+          f"{[L['edge'] for L in ok]}")
     print(f"[{'PASS' if b4 else 'FAIL'}] 4 standing touches of the last two lives {last:.0f} ≤ the first two {first:.0f}")
     bars = [b1, b2, b3, b4]
     if any(L["talks"] for L in ok):
