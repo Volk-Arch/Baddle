@@ -209,12 +209,6 @@ class Cerebellum:
         """Каким ходом тело само идёт, 1/с — нижний дециль своего хода под своим газом; None, пока не прожит."""
         return self._going.percentile(10)
 
-    def reach(self, eye_h: float) -> "float | None":
-        """Как быстро тело само меняет ход, доля высоты глаза в секунду за секунду — полный газ по прожитой прямой ног; None, пока
-        ответ не прожит (глазу верится целиком, `Body.see`)."""
-        full = self.feet.full()
-        return None if full is None or not eye_h > 0.0 else float(full) / float(eye_h)
-
     # ── связка ──
     def to_dict(self) -> dict:
         return {"hands": self.hands.to_dict(), "feet": self.feet.to_dict(),

@@ -88,9 +88,9 @@ class Recording:
         """Закон источника, которым снята запись: оптика пары — её собственная (`optics.npy`: поле глаза, разворот глаз
         наружу), высота глаза, разнос глаз, проектный темп в м/с — из объявлений `carla_host`. Ожидаемый ход пола — геометрия
         камеры, и умолчание потребителя промахивается."""
-        from process.carla_host import CARLA_BASELINE_M, EYE_H_M, V_DESIGN_MS
+        from process.carla_host import CARLA_BASELINE_M, EYE_H_M, G_MS2, V_DESIGN_MS
         law = {"fov_deg": self._optics[0], "toe": self._optics[1], "eye_h": float(EYE_H_M),
-               "baseline": float(CARLA_BASELINE_M), "v_design": float(V_DESIGN_MS)}
+               "baseline": float(CARLA_BASELINE_M), "v_design": float(V_DESIGN_MS), "gravity": float(G_MS2)}
         if self._half is not None:
             law["half"] = self._half                   # полуширина кузова, м; без объявления ключа нет (как у живого хоста)
         return law
@@ -147,8 +147,13 @@ class Recording:
             j = min(max(0, int(i)), self.n - 1)
             b = self.body_at(j)
             dp = -(float(self.seat_pitch(j) or 0.0) - float(self.seat_pitch(j - 1) or 0.0)) if j > 0 else 0.0
-            body.feel(yaw=float(b["yaw_rate"]) * self.dt, pitch=dp, dt=self.dt, at=float(self.t[j]),
-                      push=float(b["g_lon"]) / float(self.law_at(j)["eye_h"]))
+            lw = self.law_at(j)
+            if body.feel(yaw=float(b["yaw_rate"]) * self.dt, pitch=dp, dt=self.dt, at=float(self.t[j]),
+                         push=float(b["g_lon"]) / float(lw["eye_h"]), gravity=float(lw["gravity"]) / float(lw["eye_h"])):
+                # ЗАПИСЬ ИДЁТ НА ХОДУ: тело просыпается в первом её миге, который почувствовало, — с её ходом и наклоном этого мига
+                #   (начальное условие прибора, не чувство органа; живое тело просыпается стоя, и что отолиты чувствуют в первый
+                #   миг, есть тяжесть, `Body.feel`)
+                body.wake(float(self.poses[j, _POSE_SPEED]) / float(lw["eye_h"]), -float(self.seat_pitch(j) or 0.0))
             return
         j = int(i)
         dyaw = 0.0
@@ -156,8 +161,10 @@ class Recording:
             y0, y1 = math.radians(float(self.poses[j - 1, _POSE_YAW])), math.radians(float(self.poses[j, _POSE_YAW]))
             dyaw = (y1 - y0 + math.pi) % (2 * math.pi) - math.pi
         b = self.body_at(j)
+        # отолиты записи без датчика — производная позы: тяжести в них нет
         body.feel(yaw=dyaw, dt=FRAME_DT,
-                  push=float(b["g_lon"]) / float(self.law_at(min(j, self.n - 1))["eye_h"]) if "g_lon" in b else 0.0)
+                  push=float(b["g_lon"]) / float(self.law_at(min(j, self.n - 1))["eye_h"]) if "g_lon" in b else 0.0,
+                  gravity=0.0)
 
     def law_at(self, i: int) -> dict:
         """Закон источника на кадре `i`: оптика ⊕ покадровое — высота глаза, мерённая захватом (без неё — объявленная),

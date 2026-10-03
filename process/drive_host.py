@@ -34,6 +34,7 @@ H_DL_REAR = 10                                                # глаза об�
 H_DL_NECK = 11                                                # как быстро полная тяга поворачивает голову, рад/с; 0 — шеи у тела нет
 H_DL_HALF = 12                                                # полуширина кузова, м; 0 — источник не объявил
 H_DL_FRONT = 13                                               # перёд кузова — на столько впереди глаз, м; 0 — не объявлено
+H_DL_G = 14                                                   # тяжесть мира, м/с² (её чувствуют отолиты); 0 — не объявлена
 _HEADER_N = 16
 _MAGIC = 47821.0  # 0xBADD
 
@@ -171,6 +172,7 @@ class DriveRing:
         hd[H_DL_HALF] = float(depth_law["half"]) if "half" in depth_law else 0.0          # ширина тела, как высота глаза
         hd[H_DL_REAR] = float(depth_law["rear"]) if "rear" in depth_law else 0.0
         hd[H_DL_FRONT] = float(depth_law["front"]) if "front" in depth_law else 0.0
+        hd[H_DL_G] = float(depth_law["gravity"]) if "gravity" in depth_law else 0.0
         hd[H_READY] = 1.0
 
     def publish(self, ctr: int, meta: "np.ndarray") -> None:
@@ -223,6 +225,8 @@ class DriveRing:
             law["rear"] = float(hd[H_DL_REAR])         # где глаза обернувшейся головы, м за глазами вперёд
         if float(hd[H_DL_FRONT]) > 0.0:
             law["front"] = float(hd[H_DL_FRONT])       # где перёд кузова, м впереди глаз
+        if float(hd[H_DL_G]) > 0.0:
+            law["gravity"] = float(hd[H_DL_G])         # тяжесть мира, м/с² — её отолиты чувствуют вместе с разгоном
         if meta is not None:
             law["g_lat"] = float(meta[S_G_LAT])
             law["g_lon"] = float(meta[S_G_LON])

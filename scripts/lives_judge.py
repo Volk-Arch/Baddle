@@ -7,7 +7,9 @@ Bars (the live chain's pre-registration, 10-04):
   2 no paralysis: the last life drove ≥ half of life 2's;
   3 two-sided: a boundary moved by outcomes (or stayed None without hits), the edge's meaning moved from its innate ½;
   4 standing touches of the last two lives ≤ the first two;
-  5 (if talked) the mouth answered ≥ 3 turns in every life, and the world lived ≥ 1 s per 4 s of turn wall time.
+  5 (if talked) the mouth answered ≥ 3 turns in every life, and the world lived ≥ 1 s per 4 s of turn wall time;
+  6 the standing body does not feel itself going (roadmap 78): the body's pace on the world's standing steps p90 ≤ 0.5 m/s in
+    every life that stood (pre-registered 10-04 with the pace by the otoliths' gravity model).
 
 usage: .venv/Scripts/python.exe scripts/lives_judge.py <results dir>"""
 import json
@@ -18,7 +20,9 @@ import sys
 sys.stdout.reconfigure(encoding="utf-8")
 ELEM = re.compile(r"ЭЛЕМЕНТАРНО: другие (\d+) · стоящее (\d+) · бордюр (\d+) · ехало (\d+)% \(самая долгая стоянка ([\d.]+) с\) · "
                   r"на дороге (\d+)% · путь (\d+) м")
-TALK = re.compile(r"РАЗГОВОР НА ХОДУ: .* · (\d+) с стенки, мир прожил ([\d.]+) с")
+STAND = re.compile(r"СТОЯ: ход тела p90 ([\d.]+) м/с на (\d+) шагах")
+# ответ рта бывает в несколько строк: «· N с стенки» стоит на последней из них
+TALK = re.compile(r"РАЗГОВОР НА ХОДУ: .*? · (\d+) с стенки, мир прожил ([\d.]+) с", re.S)
 
 
 def main() -> int:
@@ -31,6 +35,8 @@ def main() -> int:
         txt = open(log, encoding="utf-8").read()
         m = ELEM.search(txt)
         talks = [(float(a), float(b)) for a, b in TALK.findall(txt)]
+        sm = STAND.search(txt)
+        stood = None if sm is None or int(sm.group(2)) == 0 else float(sm.group(1))
         bounds, edge = {}, None
         b = os.path.join(R, f"life{k}.json")
         if os.path.exists(b):
@@ -41,12 +47,13 @@ def main() -> int:
             edge = (mean["edge"][0] / mean["edge"][1] if "edge" in mean
                     else tuple(round(mean[k][0] / mean[k][1], 3) for k in ("light", "dark")))
         lives.append({"k": k, "e": None if m is None else [float(x) for x in m.groups()], "bounds": bounds, "edge": edge,
-                      "talks": talks})
+                      "talks": talks, "stood": stood})
     print(f"{'life':>4} {'others':>6} {'stand':>5} {'curb':>4} {'drove':>6} {'stop s':>6} {'road':>5} {'path':>5}  bounds · edge · talk")
     for L in lives:
         e = L["e"]
         bs = " ".join(f"{k} {'—' if v is None else f'{v:.3f}'}" for k, v in L["bounds"].items())
-        tk = f" · talk {len(L['talks'])} turns" if L["talks"] else ""
+        tk = (f" · talk {len(L['talks'])} turns" if L["talks"] else "") + (
+            "" if L["stood"] is None else f" · standing pace p90 {L['stood']:.2f} m/s")
         if e is None:
             print(f"{L['k']:>4}  (no elementary line) · {bs} · edge {L['edge']}{tk}")
             continue
@@ -77,6 +84,11 @@ def main() -> int:
         print(f"[{'PASS' if b5 else 'FAIL'}] 5 the mouth talked while the body drove: "
               + " · ".join(f"life {L['k']}: {len(L['talks'])} turns" for L in ok))
         bars.append(b5)
+    stood = [L for L in ok if L["stood"] is not None]
+    b6 = all(L["stood"] <= 0.5 for L in stood)
+    print(f"[{'PASS' if b6 else 'FAIL'}] 6 the standing body does not feel itself going: "
+          + " · ".join(f"life {L['k']}: {L['stood']:.2f} m/s" for L in stood))
+    bars.append(b6)
     print(f"VERDICT lives: {sum(bars)} of {len(bars)} bars")
     return 0 if all(bars) else 1
 

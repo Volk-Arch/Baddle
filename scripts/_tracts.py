@@ -148,7 +148,7 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
         # ⊙ ЕЗДА — ПО ЗАПИСИ (09-10: MetaDrive снесён): тот же вход, что у живого мира, — пара ⊕ закон источника
         #   (`Recording.feed_kwargs`); мотор уходит в никуда, путь тика тот же.
         accepts = set(inspect.signature(rt.feed_video_frame).parameters)
-        rec = Recording("carla_full")
+        rec = Recording("carla_ring_0919")         # carla_full снята из media (Игорь); кольцо — запись живого мира по тикам
         start = (int(seed) * 97) % rec.n
         for i in range(steps):
             j = (start + i) % rec.n

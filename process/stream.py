@@ -39,21 +39,20 @@ class Stream:
         этого мига. Тело чувствует одним путём — тонким (`parvo` не чувствует): иначе поворот копился бы вдвое."""
         _dt = float(dt)                   # время мира с прошлого кадра; 0 — ничего не прожито (первый кадр)
         _bl = depth_law or self._depth_law or {}
-        # каналы и отолиты — у источника с телом (гироскоп, акселерометр): поворот за тик и продольный толчок, который несёт
-        #   ход между взглядами (`Body.feel`). Отолиты меряют силу, тело живёт в мере своего роста: высота глаза — его
-        #   анатомия из закона источника, как разнос глаз и угол камеры; ею же — как быстро тело само меняет ход (прожитый
-        #   толчок, `Body.see`)
+        # каналы и отолиты — у источника с телом (гироскоп, акселерометр): поворот за тик и продольная сила, которая несёт
+        #   ход (`Body.feel`). Отолиты меряют силу — и тяжесть в ней; тело живёт в мере своего роста: высота глаза — его
+        #   анатомия из закона источника, как разнос глаз и угол камеры, тяжесть — закон мира источника
         if not parvo and "yaw_rate" in _bl:
             self.body.yaw = float(_bl["yaw_rate"]) * _dt
             # тангаж — второй канал той же эфферентной копии (гироскоп, носом вверх — плюс); шаг мира прочтёт оба. Позы
             #   тело не спрашивает: глаз держит мир сам
             _dp = float(_bl["pitch_rate"]) * _dt if "pitch_rate" in _bl else 0.0
             eh = float(_bl["eye_h"]) if "eye_h" in _bl else 0.0
-            push = float(_bl["g_lon"]) / eh if eh > 0.0 and "g_lon" in _bl else 0.0
-            cb = self.rt._cerebellum
-            self.body.reach = cb.reach(eh) if cb is not None else None      # полный газ по прожитой прямой ног
+            felt = eh > 0.0 and "g_lon" in _bl
+            push = float(_bl["g_lon"]) / eh if felt else 0.0
+            gravity = float(_bl["gravity"]) / eh if felt else 0.0
             # приращение помечено временем мира своего кадра: шаг мира возьмёт интегралы на своём
-            self.body.feel(yaw=self.body.yaw, pitch=_dp, dt=_dt, at=(depth_law or {}).get("t"), push=push)
+            self.body.feel(yaw=self.body.yaw, pitch=_dp, dt=_dt, at=(depth_law or {}).get("t"), push=push, gravity=gravity)
         if depth_law is not None:
             self._depth_law = depth_law
 

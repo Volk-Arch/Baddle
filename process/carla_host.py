@@ -33,6 +33,10 @@ V_DESIGN_MS = 8.3             # design pace ≈ 30 km/h city cruise, m/s
 #: Разнос глаз этой стойки, м — объявление источника, не настройка.
 CARLA_BASELINE_M = 0.12
 
+#: Тяжесть мира, м/с² — закон мира источника (акселерометр стоящего тела меряет её): отолиты чувствуют её вместе с разгоном,
+#:   и тело отделяет одно от другого своей моделью тяжести (`Body.feel`).
+G_MS2 = 9.81
+
 #: Угол поля камеры, град.
 CARLA_FOV_DEG = 120.0
 #: Разворот глаз наружу, град: левый на −, правый на + — поле пары ±(поле/2 + toe) = ±75° (`adapters.eye.FIELD_HALF_DEG`),
@@ -308,7 +312,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         actors.append(lv); lv.listen(lane_q.put)
         # IMU — the body's own surface sense: the vertical jolt carries both a kerb entry (an event) and the sustained
         # rumble of a wrong surface; the body feels it, the map is not asked
-        imu_latest = {"az": 9.81, "ay": 0.0, "gy": 0.0, "gz": 0.0, "ax": 0.0}
+        imu_latest = {"az": G_MS2, "ay": 0.0, "gy": 0.0, "gz": 0.0, "ax": 0.0}
         imu = world.spawn_actor(bp.find("sensor.other.imu"), carla.Transform(), attach_to=ego)
         actors.append(imu)
         # ax · ay = longitudinal · lateral specific force (otoliths), az = surface jolt, gz = yaw rate · gy = pitch rate
@@ -350,7 +354,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                           "eye_h": _eye_h_m(), "baseline": CARLA_BASELINE_M, "toe": CARLA_TOE_DEG,
                           "half": float(_bb.extent.y), "rear": CAM_X_M - rear_x,
                           "front": float(_bb.location.x) + float(_bb.extent.x) - CAM_X_M,
-                          "neck_rate": NECK_RATE_RAD_S})
+                          "neck_rate": NECK_RATE_RAD_S, "gravity": G_MS2})
         import threading
         shared: dict = {"frame": None, "ctr": None}
         stop_evt = threading.Event()
@@ -465,7 +469,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                     kinds |= HIT_PAINT
             # surface: vertical jolt over the surface's own recent baseline (median + k·MAD of moving samples) — a kerb,
             # pothole or bump spikes → the surface toll, edge-gated
-            jolt = abs(float(imu_latest["az"]) - 9.81)
+            jolt = abs(float(imu_latest["az"]) - G_MS2)
             # перегрузка — отолит этого тика с датчика, не разность скоростей; оси кузова CARLA: x вперёд, y вправо
             #   (знаки по построению; судья — `scripts/carla_body_sense_probe.py`)
             wt.g_lat = float(imu_latest["ay"])

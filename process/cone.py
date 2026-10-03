@@ -535,17 +535,16 @@ class Cone:
         w["D"].restore(d["D"])
         self._witness = w
 
-    def read(self, sight, took, step_s: float, body=None) -> dict:
+    def read(self, sight, took, step_s: float, body) -> dict:
         with self._lock:
             return self._read(sight, took, step_s, body)
 
-    def _read(self, sight, took, step_s: float, body=None) -> dict:
+    def _read(self, sight, took, step_s: float, body) -> dict:
         """ПУТЬ — ЧТЕНИЕ ПОЛЯ (`way_of`). Клетку судит тот, чьё содержимое поле объяснило своим ходом (`InnerEye._mu0`: едущее
         само — не мир моего хода). ЗЕМЛЯ — ТО, ЧТО НЕ СТОИТ: стоявшее на прошлом шаге ни в одно чтение земли не входит (вплотную
         к вещи её клетки накрыли бы землю). Два свидетеля одного чтения — насколько содержимое луча ближе земли (`nearer`). ХОД —
         набегание клеток (`InnerEye._q0`, доля пути до содержимого за шаг) сверх узора земли `G·sin γ`, где у клетки есть рычаг
-        (фокус расширения `_foe` дальше её ширины); узор — ХОД ТЕЛА (`Body.flow`): глаз тянет его к своему чтению этого шага
-        (`ground_of` по клеткам, `Body.see`), между взглядами его несут отолиты; без тела — чтение глаза как есть. ДВА ГЛАЗА —
+        (фокус расширения `_foe` дальше её ширины); узор — ХОД ТЕЛА (`Body.flow`: несут отолиты за вычетом тяжести). ДВА ГЛАЗА —
         диспаритет сверх своего узора `D·sin γ` там, где оба глаза видят одно (слияние не меньше половины); D — анатомия пары
         (разнос глаз на высоту глаза, в масштабе, каким пара читает), прожитая за минуты тела по телесному углу, пока мир течёт:
         вещь у самого тела узора не сдвигает (мерено 09-29 на фургоне: медиана по клеткам с 16 м уходит к фургону, по
@@ -564,8 +563,7 @@ class Cone:
             self._stood = fld.carry_cells(self._stood) >= HALF_SATURATED
         if q is None or mu is None or not step_s > 0.0:
             out = way_of(float("nan"), None, None, None, None, step_s)
-            if body is not None:
-                out["ground"] = float(body.flow)
+            out["ground"] = float(body.flow)
             return out
         q = np.asarray(q, dtype=float)
         fx, fy = fld._foe
@@ -577,11 +575,8 @@ class Cone:
         #   рычага нет — `InnerEye._looming`)
         moves = known & np.isfinite(q) & (np.hypot(x, gam) >= fld._width[:, None])
         ground = (gam > 0.0) & ~(self._stood if self._stood is not None else np.zeros(gam.shape, dtype=bool))
-        seen_g = ground_of(gam, q, moves & ground, SPOKES_LEAST)
         gear = -1.0 if self.rt.vision._back else 1.0                            # ход в системе хода: глядя назад, пятясь — вперёд
-        if seen_g is not None and body is not None:
-            body.see(gear * seen_g / step_s, step_s)
-        G = gear * float(body.flow) * step_s if body is not None else (float("nan") if seen_g is None else seen_g)
+        G = gear * float(body.flow) * step_s
         flows = G > 0.0
         # свидетели прожиты на СВОЕЙ камере: геометрия источника — их ключ (`Sight.source`: острота ⊕ полукадр ⊕ разворот глаз;
         #   глаз сменил камеру или сетчатку — точность и узор пары заново)
@@ -651,8 +646,7 @@ class Cone:
         gf, gs = R * np.cos(x), R * np.sin(x)
         out["ghost"] = cand & (gf > 0.0) & (np.abs(gs - 0.5 * k * gf * gf) < LANE_HALF + half) & (
             R < (self._reach.center() or np.inf))
-        if body is not None:
-            out["ground"] = float(body.flow)       # ход тела, 1/с — и стоящего, и пятящегося
+        out["ground"] = float(body.flow)           # ход тела, 1/с — и стоящего, и пятящегося
         return out
 
     def _carry(self, x, gam, width, ed, sd, eq, sq) -> tuple:
