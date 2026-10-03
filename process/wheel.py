@@ -111,7 +111,7 @@ class Wheel:
         self._motor_throttle = 0.0       # где нога держит педаль (газ плюс, тормоз минус)
         self._neck = 0.0                 # тяга шеи −1…1 (вправо — плюс)
         self._dt = 0.0                   # шаг последнего тонкого тика, с — быстрее него ни одна петля тела не замыкается
-        self._tail: deque = deque()      # (часы тела, прочитанное набегание, идёт ли своими ногами) за самый долгий лаг
+        self._tail: deque = deque()      # (часы тела, прочитанное набегание, идёт ли, своими ли ногами) за самый долгий лаг
         self._hit = False                # был ли удар на прошлом тике: исход — у начала удара, а не у прижатости
         self._wait = 0.0                 # усталость ожидания, мигов присутствия (закон усталости узлов мысли, `_tire`)
         self._turn = 0.0                 # усталость поворота шеи от базы, мигов присутствия (тот же закон)
@@ -178,25 +178,28 @@ class Wheel:
         self.rt.vestibular._feel_load(g_lat, g_lon)    # грани дискомфорта читают прожитое ДО этого тика
         # ИСХОД АКТА — полю своих дуг: больно или прошёл (показ — чужие руки — учит смыслу прочтённого тем же законом); что
         #   стояло под телом в миг боли — урок тормозу
-        struck = self.rt.vision.cone.outcome(bool(crashed), self._standing())
+        #   стоит ли тело — весь самый долгий лаг: удар приходит к телу тиком позже и сам гасит ход (live32 life 1: 17 ударов о
+        #   стоящее — ни одного урока, тело в миг боли уже «стояло»)
+        still = self._standing() and not any(r[2] for r in self._tail)
+        struck = self.rt.vision.cone.outcome(bool(crashed), still)
         loom = self.looming()
         if bool(crashed) and not self._hit and not foreign and struck > 0.0:
             # ПЛОХО ЗАТОРМОЗИЛ — УДАРИЛСЯ О СТОЯЩЕЕ: набегание, которое тело прожило самый долгий свой лаг до удара своими ногами,
             #   идя, и которое держалось (больше половины хвоста), — уже поздно; где ничего не набегало или тело стояло (пятилось,
             #   его толкнули сзади, оно упиралось ползком — тому отвечает отказ мира), учиться нечему (life1 10-03: касание ползком
             #   у фургона); боль не от стоящего под телом (бордюр) тормозу не урок
-            seen = [r[1] for r in self._tail if r[2] and r[1] is not None and r[1] > 0.0]
+            seen = [r[1] for r in self._tail if r[2] and r[3] and r[1] is not None and r[1] > 0.0]
             if seen and len(seen) > HALF_SATURATED * len(self._tail):
                 cb.hurt(min(seen))
         self._hit = bool(crashed)
-        self._tail.append((cb._t, loom, not foreign and not self._standing()))
+        self._tail.append((cb._t, loom, not self._standing(), not foreign))
         while self._tail and self._tail[0][0] < cb._t - float(LAGS[-1]):
             self._tail.popleft()
         # ТОРМОЗИЛ И УСПЕЛ — тишайшее сверх порога, что держалось больше половины хвоста на своём ходу (тот же закон, что у урока
         #   удара), пережитое без удара лаг тела, поднимает порог; удар или чужие руки — ожидание без награды
         b = cb.loom
-        over = [r[1] for r in self._tail if r[2] and r[1] is not None and b is not None and r[1] > b]
-        lows = [r[1] for r in self._tail if r[2] and r[1] is not None and r[1] > 0.0]
+        over = [r[1] for r in self._tail if r[2] and r[3] and r[1] is not None and b is not None and r[1] > b]
+        lows = [r[1] for r in self._tail if r[2] and r[3] and r[1] is not None and r[1] > 0.0]
         cb.felt(min(over) if over and len(over) > HALF_SATURATED * len(self._tail) else None, min(lows) if lows else None,
                 float(LAGS[-1]), bool(crashed) or foreign)
         pace = self._pace()
