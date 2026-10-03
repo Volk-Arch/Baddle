@@ -30,6 +30,7 @@ PLANES = "BGRA"
 H_MAGIC = 0; H_WRITE_IDX = 1; H_READY = 4    # ячейки 2 и 3 свободны
 H_DL_FOV = 5; H_DL_V = 6; H_DL_EYE_H = 7; H_DL_BASE = 8       # закон источника
 H_DL_TOE = 9                                                  # разворот глаза наружу, град (левый −, правый +); 0 — параллельны
+H_DL_REAR = 10                                                # глаза обернувшейся головы — на столько за глазами вперёд, м; 0 — не объявлено
 H_DL_NECK = 11                                                # как быстро полная тяга поворачивает голову, рад/с; 0 — шеи у тела нет
 H_DL_HALF = 12                                                # полуширина кузова, м; 0 — источник не объявил
 _HEADER_N = 16
@@ -167,6 +168,7 @@ class DriveRing:
         hd[H_DL_TOE] = float(depth_law["toe"]) if "toe" in depth_law else 0.0             # мир без разворота — глаза параллельны
         hd[H_DL_NECK] = float(depth_law["neck_rate"]) if "neck_rate" in depth_law else 0.0
         hd[H_DL_HALF] = float(depth_law["half"]) if "half" in depth_law else 0.0          # ширина тела, как высота глаза
+        hd[H_DL_REAR] = float(depth_law["rear"]) if "rear" in depth_law else 0.0
         hd[H_READY] = 1.0
 
     def publish(self, ctr: int, meta: "np.ndarray") -> None:
@@ -215,6 +217,8 @@ class DriveRing:
         law["toe"] = float(hd[H_DL_TOE])                # разворот глаз наружу, град — у мира он объявлен всегда (0 — параллельны)
         if float(hd[H_DL_HALF]) > 0.0:
             law["half"] = float(hd[H_DL_HALF])         # полуширина кузова, м; без объявления ключа нет
+        if float(hd[H_DL_REAR]) > 0.0:
+            law["rear"] = float(hd[H_DL_REAR])         # где глаза обернувшейся головы, м за глазами вперёд
         if meta is not None:
             law["g_lat"] = float(meta[S_G_LAT])
             law["g_lon"] = float(meta[S_G_LON])

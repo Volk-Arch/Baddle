@@ -44,7 +44,7 @@ class InnerEye:
     радиальный ход и набегание клеток, необъяснённое и остаток; ими живут метки осмотра, файлы вещей, ландшафт взгляда и
     звенья тела (`process.vision`)."""
 
-    __slots__ = ("eye", "V", "n", "_ecc", "_alpha", "_width", "_theta", "_sig", "_c", "_rec",
+    __slots__ = ("eye", "V", "n", "_ecc", "_edge", "_alpha", "_width", "_theta", "_sig", "_c", "_rec",
                  "_mu0", "_e0", "_g0", "_rot", "_rot_g", "_d0", "_q0", "_foe", "_u", "_area", "_P0", "loom", "tex",
                  "lum", "col", "slip")
 
@@ -59,9 +59,9 @@ class InnerEye:
         self.n = 0                                                # прожито кадров
         self._ecc = np.asarray(self.eye.ecc_of(), dtype=float)
         self._alpha = np.asarray(self.eye._alpha, dtype=float)
-        self._width = np.diff(np.asarray(self.eye._ang[1], dtype=float))
-        _edge = np.asarray(self.eye._ang[1], dtype=float)
-        self._area = 2.0 * np.pi * (np.cos(_edge[:-1]) - np.cos(_edge[1:])) / float(sp)   # телесный угол клетки
+        self._edge = np.asarray(self.eye._ang[1], dtype=float)     # края колец, рад: клетка лежит между своими краями
+        self._width = np.diff(self._edge)
+        self._area = 2.0 * np.pi * (np.cos(self._edge[:-1]) - np.cos(self._edge[1:])) / float(sp)   # телесный угол клетки
         self._theta = np.asarray(self.eye._theta, dtype=float)
         self._sig = None                                          # σ клетки, рад — с первого взгляда
         self._c = None                                            # геометрия поля на устройстве — на σ источника
@@ -72,7 +72,7 @@ class InnerEye:
         self._rot = (0.0, 0.0)                                    # поворот мира прошлого шага в системе головы — приор следующего
         self._rot_g = (0.0, 0.0)                                  # сдвиг содержимого прошлого шага в системе ВЗГЛЯДА (свой поворот глаза не вычтен; на саккаде — скачок): им шаг переносил поле (`carry_cells`)
         self._d0 = None                                           # ход вперёд этого шага на клетках-целях (от фокуса расширения)
-        self._q0 = None                                           # набегание клеток этого шага — наружу, звеньям тела (`process.vision`)
+        self._q0 = None                                           # набегание клеток, прочтённое этим шагом (nan — не прочтено) — пространству тела (`process.cone`)
         self._foe = (0.0, 0.0)                                    # фокус расширения этого шага в системе взгляда, рад
         self._u = None                                            # направление хода от фокуса у клеток этого взгляда (x, y)
         self._P0 = None                                           # что поле ждало на этом шаге (перенос прошлого) — на устройстве
@@ -124,7 +124,7 @@ class InnerEye:
             hr.append(np.full(spk.size, r))
             hs.append(spk)
         hr, hs = np.concatenate(hr), np.concatenate(hs)
-        edge = np.asarray(self.eye._ang[1], dtype=float)
+        edge = self._edge
         sp = self._alpha.size
         step = TWO_PI / float(sp)
         parent = (np.clip(np.searchsorted(edge, fe, side="right") - 1, 0, self._ecc.size - 1)[:, None] * sp
@@ -547,13 +547,14 @@ class InnerEye:
         """Шаг поля на устройстве — одна запись на кадр (`_recorded`): геометрия шага (фокус расширения), поворот мира окном и
         лестницей (ход клеток — набегание прошлого шага), набегание клеток популяцией, перенос, остаток, впитывание мод → (что
         поле ждало, строка чтений). `io.args`: приор поворота (2) · фокус расширения (2) — в системе взгляда · идёт ли тело.
-        Клетка, которой источник не видит или чей ландшафт набегания не знает, держит своё прежнее."""
+        Клетка, которой источник не видит или чей ландшафт набегания не знает, держит своё прежнее; наружу едет чтение шага — там
+        nan (аудит 10-03: заполненное прежним проходило мимо фильтров читателей, и прежний шаг читался снова)."""
         torch, _dev = _torch()
         prior = io.args[:2]
         geo = self._geo_t(io.args[2:4])
         rot = self._motion(io.z, prior, geo, io.win, self._flow_of(self.loom, geo))
-        q = self._looming(io.z, rot, geo) * io.args[4]
-        q = torch.where(io.seen & torch.isfinite(q), q, self.loom)
+        read = self._looming(io.z, rot, geo) * io.args[4]
+        q = torch.where(io.seen & torch.isfinite(read), read, self.loom)
         delta = self._flow_of(q, geo)
         P = self._transport(self.V, rot, geo, delta=delta)
         mu, ee, A, explained, surprise = self._residual(io.z, io.seen, P)
@@ -561,7 +562,7 @@ class InnerEye:
         self.loom.copy_(q)
         slip = self._slip_t(io.flum, io.fseen, rot, io.args)          # до впитывания: прежняя светлота поля ещё та, что держали
         self._surface((io.fz, io.fseen, io.flum, io.fcol), rot, io.args, q)
-        return P, self._readings(rot, explained, surprise, delta, q, mu, ee, slip)
+        return P, self._readings(rot, explained, surprise, delta, read, mu, ee, slip)
 
     def _recorded(self, sight, z, seen, fine) -> SimpleNamespace:
         """Шаг поля записан (граф устройства, `adapters.device`) — на σ источника, живость окна и фокус: входы кадра кладутся в
@@ -657,7 +658,7 @@ class InnerEye:
             self._P0 = P
             self.n += 1
             self._rot, self._rot_g = (prior[0] + ex, prior[1] + ey), prior
-            self._q0 = self.loom.cpu().numpy()
+            self._q0 = np.full(shape, np.nan)                      # магно молчало: хода этот шаг не читал
             self._d0, mu = own_t.cpu().numpy(), np.zeros(shape)    # ничего не судилось: метки и файлы не тают остатком,
             self._e0 = mu                                          #   и продолжение нигде не порвалось
             self._mu0 = mu
@@ -712,7 +713,7 @@ class InnerEye:
         """Клетки головы, держащие направления `dirs` (k × 2, рад) → (кольца, спицы)."""
         a = np.asarray(dirs, dtype=float).reshape(-1, 2)
         ex, ey = a[:, 0] - self._g0[0], a[:, 1] - self._g0[1]
-        ring = np.abs(np.hypot(ex, ey)[:, None] - self._ecc[None, :]).argmin(axis=1)
+        ring = np.clip(np.searchsorted(self._edge, np.hypot(ex, ey), side="right") - 1, 0, self._ecc.size - 1)
         spoke = np.abs((((np.arctan2(ey, ex) % TWO_PI)[:, None] - self._alpha[None, :] + np.pi) % TWO_PI)
                        - np.pi).argmin(axis=1)
         return ring, spoke

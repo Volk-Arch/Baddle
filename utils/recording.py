@@ -48,6 +48,9 @@ class Recording:
         #   (`PAIR_0919`)
         op = os.path.join(self.dir, "optics.npy")
         self._optics = tuple(float(v) for v in np.load(op)) if os.path.exists(op) else PAIR_0919
+        # тело записи — полуширина кузова, м (`body.npy`); записи до 10-03 её не несут — тело записи орган берёт своим
+        bp = os.path.join(self.dir, "body.npy")
+        self._half = float(np.load(bp)[0]) if os.path.exists(bp) else None
         pp = os.path.join(self.dir, "poses.npy")
         self.poses = np.load(pp) if os.path.exists(pp) else None
         # ЧУВСТВА — ТОГО ТИКА, ЧТО КАДР ПОКАЗЫВАЕТ: движок рисует мир прошлого тика, а записи до 10-02 клали к кадру позу и
@@ -86,8 +89,11 @@ class Recording:
         наружу), высота глаза, разнос глаз, проектный темп в м/с — из объявлений `carla_host`. Ожидаемый ход пола — геометрия
         камеры, и умолчание потребителя промахивается."""
         from process.carla_host import CARLA_BASELINE_M, EYE_H_M, V_DESIGN_MS
-        return {"fov_deg": self._optics[0], "toe": self._optics[1], "eye_h": float(EYE_H_M),
-                "baseline": float(CARLA_BASELINE_M), "v_design": float(V_DESIGN_MS)}
+        law = {"fov_deg": self._optics[0], "toe": self._optics[1], "eye_h": float(EYE_H_M),
+               "baseline": float(CARLA_BASELINE_M), "v_design": float(V_DESIGN_MS)}
+        if self._half is not None:
+            law["half"] = self._half                   # полуширина кузова, м; без объявления ключа нет (как у живого хоста)
+        return law
 
     def seat_pitch(self, i: int) -> "float | None":
         """Наклон глаза вниз от своей дороги на кадре `i`, рад — минус тангаж кузова (камера захвата без своего наклона,

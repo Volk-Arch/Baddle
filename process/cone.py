@@ -32,6 +32,13 @@ def body_half(law) -> float:
     у́же машины, пропускало угол фургона, а машина его задевала (числа 10-03: ±0.75 м поля против ±0.95 м кузова — касания угла;
     кузов уже поля — объезд чистый). Источник кузова не объявил — тело шириной своего роста по глазу (`BODY_HALF`)."""
     return float(law["half"]) / float(law["eye_h"]) if law is not None and "half" in law else BODY_HALF
+
+
+def body_length(law) -> float:
+    """ТЕЛО МЕЖДУ СВОИМИ ГЛАЗАМИ, высот глаза — на сколько глаза обернувшейся головы (у зада кузова) за глазами вперёд, закон
+    источника (`rear`, м, на высоту глаза): ход начинается там, откуда смотрят, а позади тела — за его другим концом. Источник
+    не объявил — тело точкой у глаз."""
+    return float(law["rear"]) / float(law["eye_h"]) if law is not None and "rear" in law else 0.0
 #: БЛИЖНЯЯ ТОЧКА — откуда глаз видит землю перед телом, высот глаза (Land & Horwood 1995): ближе — капот и то, что под телом
 NEAR_POINT = 2.0
 #: ПРЕДЕЛ РУЛЯ — кривизна не круче радиуса 8 высот глаза (1/высота глаза): какая полоса — дорога, поле пока не читает
@@ -82,6 +89,9 @@ class Precision:
         from core.primitives import BODY_WINDOW_S, Lived
         self._h = [Lived(BODY_WINDOW_S) for _ in range(int(rings))]
 
+    def __len__(self) -> int:
+        return len(self._h)
+
     def live(self, resid, ground, at: float) -> None:
         """Остаток земли этого шага (`resid` — чтение минус узор, `ground` — клетки земли) — в историю своего кольца."""
         for h, r, m in zip(self._h, resid, ground):
@@ -98,6 +108,12 @@ class Precision:
     def restore(self, rings) -> None:
         for h, r in zip(self._h, rings):
             h.restore(r)
+
+
+def _witnesses(source, rings: int) -> dict:
+    """Свидетели пути, прожитые на камере `source` (`Sight.source`): точность хода и глаз по кольцам ⊕ узор земли пары."""
+    from core.primitives import BODY_WINDOW_S, Lived
+    return {"source": source, "flow": Precision(rings), "eyes": Precision(rings), "D": Lived(BODY_WINDOW_S)}
 
 
 def nearer(ed, sd, eq, sq, shape) -> tuple:
@@ -142,14 +158,15 @@ def way_of(G, x, gam, q, near, step_s, area=None, stood=None, half=BODY_HALF) ->
     свидетелей — глаза читают его и стоя). Сам путь — открытость над направлениями, выбор, своя линия, спрос — читает КОНУС тела
     (`process.cone`) из того, что тело знает о своём пространстве, на каждом тонком такте. → {`loom` — набегание того, что стоит
     на ходу, 1/с (None — глаз не читал, 0 — ничего не набегает), `flow`, `ground` (1/с), `stood` (клетки), `points` — стоящее
-    этого взгляда (вперёд · вбок · ниже глаза, высот глаза), ключи пути — их пишет конус}."""
+    этого взгляда (вперёд · вбок · ниже глаза, высот глаза), `fresh` — его клетки, ключи пути — их пишет конус}. Хода глаз не
+    читал вовсе (саккада: магно молчит) — набегания и потока сцены он не знает."""
     out = {"loom": None, "open": None, "away": None, "behind": None, "flow": float("nan"), "ground": float("nan"), "way": None,
-           "ways": [], "ghost": None, "ask": None, "shut": float("nan"), "stood": None, "points": None}
+           "ways": [], "ghost": None, "ask": None, "shut": float("nan"), "stood": None, "points": None, "fresh": None}
     if q is None:
         return out
-    if area is not None:
-        out["flow"] = float((area * np.maximum(np.nan_to_num(q), 0.0)).sum() / max(float(area.sum()), 1e-12)) / step_s
-    out["loom"] = 0.0                                             # ничего не набегает; открыто ли — читает конус
+    if area is not None and area.sum() > 0.0:
+        out["flow"] = float((area * np.maximum(np.nan_to_num(q), 0.0)).sum() / float(area.sum())) / step_s
+    out["loom"] = 0.0 if np.isfinite(q).any() else None          # ничего не набегает; открыто ли — читает конус
     flows = G > 0.0
     if flows:
         out["ground"] = G / step_s
@@ -160,6 +177,7 @@ def way_of(G, x, gam, q, near, step_s, area=None, stood=None, half=BODY_HALF) ->
     stand &= neighbours(stand)
     out["stood"] = stand.copy()
     stand &= around(stood) if stood is not None else np.zeros_like(stand)
+    out["fresh"] = stand
     reach = (1.0 / np.maximum(eps + np.sin(gam), 1e-9))[stand]
     xs, qs = x[stand], q[stand]
     out["points"] = np.stack([reach * np.cos(xs), reach * np.sin(xs), reach * np.sin(gam[stand])], axis=1)
@@ -175,7 +193,7 @@ def way_of(G, x, gam, q, near, step_s, area=None, stood=None, half=BODY_HALF) ->
 ARCS = np.linspace(-FULL_LOCK, FULL_LOCK, 2 * int(round(FULL_LOCK / 0.0025)) + 1)
 
 
-def path_of(stand, edges, course, build, relax, hor, half) -> dict:
+def path_of(stand, edges, course, build, relax, hor, half, length=0.0) -> dict:
     """ОДНО ПОЛЕ НАД СВОИМИ ДУГАМИ — путь из того, что тело знает о своём пространстве, в системе ХОДА (вперёд · вбок, высот
     глаза): `stand` — стоящее (k × 3: вперёд · вбок · насколько оно ещё там, 0…1; и позади тела), `edges` — края на земле (m × 2),
     `course` — свой курс прошлого такта: КРИВИЗНА своей дуги, 1/высота глаза, `build` — накопленное побуждение по дугам, `relax`
@@ -187,7 +205,8 @@ def path_of(stand, edges, course, build, relax, hor, half) -> dict:
     какой оно там уже может не стоять, за каждым краем на земле — наполовину. Вблизи объезд — просто крутая дуга, которая открыта
     (числа 10-03: дуги к точке горизонта, κ ≤ 2/горизонт, вблизи фургона все почти прямы — принятый обход закрывался углом того,
     что обходит). НОГАМ — только то, обо что тело ударится: открыто по своей дуге (в мере горизонта); «прочь» — нигде нет места
-    своему развороту (свободного пути не больше радиуса полного руля); ПОЗАДИ — то же позади тела.
+    своему развороту (свободного пути не больше радиуса полного руля); ПОЗАДИ — то же позади тела, за его другим концом (`length`
+    за глазами).
     → {open · away · behind · ask · way · ways · shut · course · build}."""
     from adapters.eye import EYE_REST_DEG
     hor = float(hor)
@@ -273,7 +292,7 @@ def path_of(stand, edges, course, build, relax, hor, half) -> dict:
             out["ways"].append((toward(aim(w)), HALF_SATURATED * float(w.sum()) / tot))
     out["open"] = float(np.interp(c, ARCS, bump))                # ноги — по дуге, которую держит свой курс
     out["away"] = 1.0 - min(1.0, float(free.max()) * FULL_LOCK)
-    out["behind"] = 1.0 - min(1.0, float(free_of(kept(-sf, -ss, sw, 1.0)).max()) * FULL_LOCK)   # то же позади тела
+    out["behind"] = 1.0 - min(1.0, float(free_of(kept(-(sf + length), -ss, sw, 1.0)).max()) * FULL_LOCK)   # то же позади тела
     return out
 
 
@@ -293,12 +312,17 @@ class Cone:
         self._witness = None             # свидетели пути: точность хода и глаз по кольцам ⊕ узор земли глаз (`read`)
 
     def _pose(self) -> "tuple | None":
-        """Где тело и куда идёт (система ХОДА: голова смотрит назад — ход назад) → (x, y, курс хода) или None — тела нет."""
+        """Где глаза тела и куда оно идёт (система ХОДА: голова смотрит назад — ход назад, и глаза у зада кузова, на `rear` за
+        глазами вперёд — закон источника) → (x, y, курс хода) или None — тела нет."""
         vs = self.rt._video_stream
         if vs is None or vs.body is None:
             return None
         x, y, h = vs.body.now()
-        return x, y, h + (np.pi if self.rt.vision._back else 0.0)
+        if not self.rt.vision._back:
+            return x, y, h
+        r = body_length(vs._depth_law)
+        h = h + np.pi
+        return x + r * np.cos(h), y + r * np.sin(h), h
 
     def _clock(self) -> float:
         """ОДНИ ЧАСЫ ПРОСТРАНСТВА ТЕЛА — часы тела (у источника без тела — часы кадра): штампы стоящего, его вера, горизонт,
@@ -383,8 +407,9 @@ class Cone:
             if self._course is not None and t >= self._course[2]:
                 course, build, t0 = self._course                 # кривизна своей дуги — телу своя, её не везут
                 relax = min(1.0, (t - t0) / float(rt.MOMENT_S))
-            out = path_of(np.c_[cs[:, :2], there], np.stack([f, s], axis=1), course, build, relax, hor,
-                          body_half(rt._video_stream._depth_law))
+            law = rt._video_stream._depth_law
+            out = path_of(np.c_[cs[:, :2], there], np.stack([f, s], axis=1), course, build, relax, hor, body_half(law),
+                          body_length(law))
             self._course = (out["course"], out["build"], t)
             return out
 
@@ -397,12 +422,10 @@ class Cone:
         return {"source": list(w["source"]), "flow": w["flow"].to_list(), "eyes": w["eyes"].to_list(), "D": w["D"].to_list()}
 
     def witness_from_dict(self, d: dict) -> None:
-        from core.primitives import BODY_WINDOW_S, Lived
-        n = len(d["flow"])
         # связка прежнего ключа (одна острота, до 10-01): ключ без геометрии не совпадёт ни с одним источником — свидетели
         #   проживутся заново (внешние кольца прожиты широкой камерой, а её нет)
         key = tuple(d["source"]) if "source" in d else (float(d["acuity"]),)
-        w = {"source": key, "flow": Precision(n), "eyes": Precision(n), "D": Lived(BODY_WINDOW_S)}
+        w = _witnesses(key, len(d["flow"]))
         w["flow"].restore(d["flow"])
         w["eyes"].restore(d["eyes"])
         w["D"].restore(d["D"])
@@ -426,7 +449,7 @@ class Cone:
         течёт. Места клеток от оси тела, линии мелких клеток (`_lines`), свой поворот за шаг (`took`). Глаз не читал — пути
         нет; `ground` — ход тела и тогда."""
         from adapters.eye import cell_dirs
-        from core.primitives import BODY_WINDOW_S, Lived
+        from core.primitives import Lived
         from process.vision import EVENT_WINDOW_S
         fld = self.rt.vision.field()
         q, mu = fld._q0, fld._mu0
@@ -457,11 +480,10 @@ class Cone:
         G = gear * float(body.flow) * step_s if body is not None else (float("nan") if seen_g is None else seen_g)
         flows = G > 0.0
         # свидетели прожиты на СВОЕЙ камере: геометрия источника — их ключ (`Sight.source`: острота ⊕ полукадр ⊕ разворот глаз;
-        #   глаз сменил камеру — точность и узор пары заново)
+        #   глаз сменил камеру или сетчатку — точность и узор пары заново)
         wit = self._witness
-        if wit is None or wit["source"] != sight.source:
-            wit = self._witness = {"source": sight.source, "flow": Precision(gam.shape[0]), "eyes": Precision(gam.shape[0]),
-                                   "D": Lived(BODY_WINDOW_S)}
+        if wit is None or wit["source"] != sight.source or len(wit["flow"]) != gam.shape[0]:
+            wit = self._witness = _witnesses(sight.source, gam.shape[0])
         eq = sq = ed = sd = None
         if flows:
             xq = np.where(moves, q - G * sg, np.nan)                  # ход: набегание сверх земли, доля пути за шаг
@@ -499,7 +521,7 @@ class Cone:
         self._stood = out["stood"]
         # ВЗГЛЯД ДОПИСЫВАЕТ КОНУС: что глаза видят стоящим теперь, встаёт свежим, а прежнее — там, где свежего нет; края — этого
         #   взгляда, на земле (вперёд · вбок, высот глаза)
-        kept = np.zeros((0, 4)) if carried is None else carried[~(cells[2] & out["stood"][cells[0], cells[1]])]
+        kept = np.zeros((0, 4)) if carried is None else carried[~(cells[2] & out["fresh"][cells[0], cells[1]])]
         fresh = np.zeros((0, 4)) if out["points"] is None else np.c_[out["points"], np.full(len(out["points"]), self._clock())]
         er = 1.0 / np.tan(np.clip(now[1], 1e-6, None))
         self.keep(np.r_[fresh, kept], np.stack([er, er * np.tan(now[0])], axis=1))

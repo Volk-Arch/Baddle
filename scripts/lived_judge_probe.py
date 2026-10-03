@@ -9,7 +9,7 @@
                   по построению, и 09-02 это дало ≈ 1 у всех троих
   невязка акта    |объявленный поворот − ход, прочитанный из биения| (рад) — «ждал X, мир сдвинулся Y»;
                   пока тело поворот не объявляет — пусто, и это честно
-  темп            собственная интегрированная скорость тела / проектная (`Stream.body.pace`)
+  темп            ход тела (поток земли, `Body.flow`) в доле проектного
   вестибуляр      |g_lon| · |g_lat| · |yaw_rate| — закон источника, датчик, не арифметика
   боль            удары (hits кольца) в минуту
 
@@ -323,6 +323,7 @@ class _Dump:
         os.makedirs(self.tmp, exist_ok=True)
         self.frames = self.rights = None
         self.optics = None                                           # оптика пары (`optics.npy`)
+        self.half = None                                             # полуширина кузова, м (`body.npy`)
         self.law = _np.zeros((self.cap, 10))         # t · g_lat · g_lon · yaw_rate · тангаж · крен позы (град.) · eye_h · steer · throttle · neck
 
     def take(self, frame, right, law: dict, pose) -> None:
@@ -339,6 +340,7 @@ class _Dump:
             self.rights = _np.lib.format.open_memmap(os.path.join(self.tmp, "frames_right.npy"), mode="w+", dtype=_np.uint8, shape=shape)
             # оптика пары — закон записи, как у захвата ⊕ сдвиг чувств к кадру: хост кладёт к кадру чувства его тика — 0
             self.optics = (float(law["fov_deg"]), float(law["toe"]), 0.0)
+            self.half = float(law["half"]) if "half" in law else None
         self.frames[self.k] = f.astype(_np.uint8)
         self.rights[self.k] = _np.asarray(right).astype(_np.uint8)
         self.law[self.k] = (float(law["t"]), float(law["g_lat"]), float(law["g_lon"]), float(law["yaw_rate"]),
@@ -393,6 +395,8 @@ class _Dump:
             dst.flush()
             del dst
         _np.save(os.path.join(self.dir, "optics.npy"), _np.asarray(self.optics, dtype=float))
+        if self.half is not None:
+            _np.save(os.path.join(self.dir, "body.npy"), _np.asarray((self.half,), dtype=float))
         _np.save(os.path.join(self.dir, "poses.npy"), poses)
         _np.save(os.path.join(self.dir, "times.npy"), law[:, 0].copy())
         # черновые memmap держат файлы открытыми, пока жив хоть один их массив (на Windows `rmtree` молча оставлял
@@ -485,7 +489,7 @@ def live(condition: str, rt=None) -> dict:
     _unwrapped = (rt.feed_video_frame, rt.vision.world_step)
     # ⊙ 09-15: часы субстрата держит мир — тонкий путь отдаёт полю веры время мира каждого кадра (`FreeRun._loop` → `live`);
     #   ⊗ прежде рядом с часами мира судьи, который ждёт глаз, шёл поток такта стенки
-    rec = {"surprise": [], "explained": [], "act_res": [], "pace": [], "g_lon": [], "g_lat": [], "step_pace": [],
+    rec = {"surprise": [], "explained": [], "act_res": [], "g_lon": [], "g_lat": [], "step_pace": [],
            "world_pace": [], "step_world_pace": [],
            "yaw": [], "hits": 0, "ticks": 0, "thick": 0, "t0": None, "steps": [], "why": {}, "motor_trace": [],
            "kinds": [], "story": []}
@@ -553,7 +557,7 @@ def live(condition: str, rt=None) -> dict:
             rec["motor_trace"].append((float(getattr(tl, "sim", float("nan"))), tr["motor"]["steer"], tr["motor"]["throttle"],
                                        tr["motor"]["why"],
                                        # путь, как его прочли руки и ноги: набегание стоящего (1/с), куда открыто (рад),
-                                       #   настойчивость, спрос (1/высота глаза), газ, тормоз
+                                       #   закрытость, спрос (1/высота глаза), газ, тормоз
                                        tr["motor"]["field"],
                                        # поза тела (высот глаза) и его поток земли (1/с)
                                        None if _b is None else (float(_b.x), float(_b.y), float(_b.heading), float(_b.flow)),
@@ -564,8 +568,6 @@ def live(condition: str, rt=None) -> dict:
                                         # продольный бросок тика и прожитые усиления рук и ног — когда звено себя узнало
                                         float(law["g_lon"]) if "g_lon" in law else float("nan"),
                                         rt._cerebellum.hands.gain(), rt._cerebellum.feet.gain())))
-        vs = getattr(rt, "_video_stream", None)
-        rec["pace"].append(float(getattr(getattr(vs, "body", None), "pace", 0.0) or 0.0))
         rec["world_pace"].append(world_pace_at(float(getattr(tl, "sim", float("nan")))))
         if condition == "standing" and isinstance(tr, dict) and "motor" in tr:
             # зажим ЗАМЕРА: тело стоит (колесо и педаль держит мир), глаз и голова живут — шея и наклон тянут свои тяги
@@ -635,7 +637,8 @@ def live(condition: str, rt=None) -> dict:
            "explained": (float(np.nanmean(rec["explained"])) if np.isfinite(np.asarray(rec["explained"], dtype=float)).any()
                          else float("nan")),
            "act_res_deg": float(np.degrees(np.mean(rec["act_res"]))) if rec["act_res"] else float("nan"),
-           "pace": float(np.mean(rec["pace"])) if rec["pace"] else float("nan"),                    # чтение органа
+           "pace": (float(np.nanmean(rec["step_pace"])) if np.isfinite(np.asarray(rec["step_pace"], dtype=float)).any()
+                    else float("nan")),                                                              # чтение органа
            "world_pace": float(np.nanmean(_wpa)) if _wpa.size and np.isfinite(_wpa).any() else float("nan"),
            "g_lon": float(np.mean(rec["g_lon"])) if rec["g_lon"] else float("nan"),
            "g_lat": float(np.mean(rec["g_lat"])) if rec["g_lat"] else float("nan"),

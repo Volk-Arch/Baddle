@@ -125,7 +125,7 @@ class Vision:
         пугается), охват тела — диапазон ландшафта хода; `eye` — поворот глаза в голове за шаг, рад (копия команды); `saccade`
         — глаз прыгнул: магно молчит (`InnerEye.step`). Прочитанный ход судит мозжечок, и тело делает шаг пути — здесь и больше
         нигде. `neck` — где голова стоит на теле: куда идёт тело в системе головы (фокус расширения). Наружу — прожитое кадра:
-        shift · surprise · explained · путь (`_way`) · suppressed."""
+        shift · surprise · explained · путь (`Cone.read`) · suppressed."""
         if self.frame is fr:
             return self.world
         rt = self.rt
@@ -168,7 +168,7 @@ class Vision:
             hist.add(sp, self.when)
         t = rt.thing._things                  # объектные файлы едут с миром и гаснут его остатком
         if t is not None:
-            # …кроме того, за которым следил взгляд потока (`Stream._select_gaze` держит его яму)
+            # …кроме того, за которым следил взгляд потока (`Stream._gaze_next` держит его яму)
             fld = self.field()
             t.step(fld.shift_at, fld.unexplained_at, attended=rt._gaze_hold["well"])
         return self.world

@@ -26,8 +26,8 @@ from utils.swallow import swallowed
 # Единица дальности — высота глаза; размах и темп объявляет мир, не занимая их у органов субстрата.
 EYE_H_M = 1.5                 # объявленная высота глаза, м — та же, которой снята media
 H_PER_M = 1.0 / EYE_H_M
-#: Проектный темп, м/с — одно объявление на живой закон (`init_header`) и закон записи (`Recording.law`): тело живёт
-#:   в метрах, и `Body.pace = |v| / v_design` честен только в одной единице.
+#: Проектный темп, м/с — одно объявление на живой закон (`init_header`) и закон записи (`Recording.law`): судьи читают ход
+#:   тела в его доле, и доля честна только в одной единице.
 V_DESIGN_MS = 8.3             # design pace ≈ 30 km/h city cruise, m/s
 
 #: Разнос глаз этой стойки, м — объявление источника, не настройка.
@@ -351,13 +351,13 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 return float(EYE_H_M)
 
         # закон источника: оптика обеих камер, темп, высота глаза, база
-        # …и геометрия тела: где его перёд относительно глаза (половина длины кузова ⊕ сдвиг его центра − вынос камеры)
+        # …и геометрия тела: полуширина кузова и где глаза обернувшейся головы — у зада кузова, на `rear` м за глазами вперёд
         _bb = ego.bounding_box
         # ЗАД КУЗОВА — откуда смотрят глаза обернувшейся головы, м от корня (x вперёд)
         rear_x = float(_bb.location.x) - float(_bb.extent.x)
         ring.init_header({"fov_deg": _CAM_FOV, "v_design": V_DESIGN_MS,
                           "eye_h": _eye_h_m(), "baseline": CARLA_BASELINE_M, "toe": CARLA_TOE_DEG,
-                          "half": float(_bb.extent.y),
+                          "half": float(_bb.extent.y), "rear": CAM_X_M - rear_x,
                           "neck_rate": NECK_RATE_RAD_S})
         import threading
         shared: dict = {"frame": None, "ctr": None}

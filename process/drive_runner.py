@@ -93,7 +93,10 @@ class _RunBase:
             self.sim_time += float(sim_dt)
 
     def _fail(self, e: BaseException, where: str = "") -> None:
-        """The loop died: the cause goes to `/state` (`error`), its traceback to `error_tb` for the probes."""
+        """The loop died: the cause goes to `/state` (`error`), its traceback to `error_tb` for the probes. The first cause
+        stays: what died after it died of it."""
+        if self.error is not None:
+            return
         import traceback as _tb
         self.error = f"{where}{type(e).__name__}: {e}"
         self.error_tb = _tb.format_exc()   # ⊙окно: читает `source_pair_probe`
@@ -269,6 +272,7 @@ class FreeRun(_RunBase):
             pt = self._parvo_thread
             if pt is not None and pt.is_alive():
                 pt.join(timeout=3.0)
+            self.rt._parvo_owns_scan = False       # perception goes back to the thin path with the run, not with the worker
             self._shutdown_world()
 
     # ── the PARVO worker — full perception beside the wheel, publishes held state ──
@@ -313,8 +317,6 @@ class FreeRun(_RunBase):
                 # темпа у парво нет: миг стоит столько, сколько стоит, следующая свежая пара берётся сразу
         except Exception as e:
             self._fail(e, "parvo: ")               # the wheel keeps steering on held state
-        finally:
-            self.rt._parvo_owns_scan = False
 
     def _shutdown_world(self) -> None:
         try:

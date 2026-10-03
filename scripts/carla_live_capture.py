@@ -97,6 +97,7 @@ def main() -> int:
             print("[live] no free spawn point", flush=True)
             return 1
         actors.append(ego)
+        half = float(ego.bounding_box.extent.y)          # полуширина кузова, м — закон тела записи (`body.npy`)
         # the host's start: no spawn asked — the lane nearest the world's origin (the block of every live record); an
         # index — that spawn point's own lane (⊗ `ego.get_location()` before the first tick is the origin)
         wp = cmap.get_waypoint(carla.Location() if SPAWN is None else at.location, project_to_road=True,
@@ -207,6 +208,7 @@ def main() -> int:
         for name, arr in (("frames", frames), ("frames_right", rights), ("poses", poses), ("times", times)):
             _finalise(name, arr, k)
         np.save(os.path.join(OUT, "optics.npy"), np.asarray((CARLA_FOV_DEG, CARLA_TOE_DEG), dtype=float))   # закон оптики записи
+        np.save(os.path.join(OUT, "body.npy"), np.asarray((half,), dtype=float))
         dts = np.diff(np.asarray(times[:k]))
         del frames, rights, poses, times
         import shutil
