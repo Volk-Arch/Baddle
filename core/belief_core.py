@@ -1,17 +1,20 @@
-"""Общее ядро дома — вместилище узлов (слово, имя, место, вещь, чанк) и их связей.
+"""Поле мысли — общее ядро дома: узлы (слово, имя, вещь, место, чанк) волнами и их связи, на устройстве.
 
-Узел — член вместилища `core.belief.Belief`: строка [cos ξ; sin ξ]/√n, узнавание — ближайший член по среднему cos. В поле ВОЛНЫ,
-не текст: слово — волна своего звука, узнаётся резонансом (та же волна — тот же узел, иначе новая дорожка `слово:#k`), а текст —
-метка рта (`label`), тождества не решающая. ИМЯ (`имя:#k`) — лексема: суперпозиция форм, которые мир собрал при одной вещи.
-«Что за чем» — стоячее поле `W_asym` из долговременных рёбер (читает `step_from`); со-удержание в предложении — звезда в
-словарях (`company`, `clustering`); окно — веса удержания над узлами. Всё правится на месте: посадка меняет строку, ребро
-входит дельтой ранга 1; поле и члены целиком пересобираются только при загрузке и после ночи (`_rebuild`).
+Состояние — тензоры одной длины (вместилище растёт вдвое): волна узла `Z` (n единичных фазоров), область узла, удержание окна,
+усталость, заряд, миг входа в окно, веса рёбер «что за чем» `E`, со-удержания `A`, разворота `C` (чанк и имя → члены; у чанка —
+номер члена в предложении, у имени — сколько раз форма в него легла), глубина долговременного бассейна, сумма форм имени. Каждый
+факт — в одном носителе: поле «что за чем» не хранится, а выводится из волн и весов, W = Σ E_ab z_b z̄_aᵀ / n.
+МИГ МЫСЛИ — одна неветвящаяся функция над этими тензорами (`_moment_body`), записанная графом устройства (`adapters.device`):
+шаг от курсора, перенос энергии, усталость, остывание окна. События мира — речь, вид вещи, место, точка предложения, имя, ночь —
+пишут в те же буферы между мигами. Адрес узла — ключ органа (`слово:#k`, `вещь:t3`, `место:p7`, `chunk:#k`, `имя:#k`); текст —
+метка рта (`label`), тождества не решает.
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 
-from core.belief import Belief
 from core.phase_memory import _ADAPTIVE_MIN_SAMPLES, adaptive_resonance_threshold
 from core.primitives import downscaled
 from core.suppression_posterior import HALF_SATURATED
@@ -19,8 +22,10 @@ from utils.swallow import swallowed
 
 TWO_PI = 2 * np.pi
 #: УСТАЛОСТЬ ПРОЙДЕННОГО — что остаётся от неё за миг (`Runtime.MOMENT_S`); присутствие за миг прибавляет единицу. Один закон
-#:   на узлы мысли (`_tire_row`) и на акты тела (`process.wheel.Wheel`: ожидание)
+#:   на узлы мысли и на акты тела (`process.wheel.Wheel`: ожидание)
 FATIGUE_KEEP = 0.99
+#: держимое ниже этого окно забывает — и мысль от него не идёт
+HOLD_FLOOR = 0.2
 
 # Чанк, сложившийся снова, углубляет свой бассейн; ночь спускает непрожитое (`rem_downscale`) — единственный предел
 # вместилища есть употребление.
@@ -28,271 +33,175 @@ _DURABLE_CHUNK_DEEPEN = 0.5      # узнан снова → глубина += (
 _DURABLE_CHUNK_INIT = 1.0        # глубина свежего чанка
 _DURABLE_REM_FACTOR = 0.7        # ночное ослабление (Tononi SHY), мягкое: углублённое днём переживает ночь
 _DURABLE_REM_FLOOR = 0.6         # ниже после ослабления — атрофия (разовый день тонет, прожитое дважды держится)
-
 _DURABLE_ACCEPT_MEMORY = 12      # сколько принятых невязок помнит бассейн; его ширина — их среднее − σ
 _DURABLE_OUTLIER_K = 5.0         # строго: ошибочное слияние двух памятей не исправить, ошибочное разделение — можно
-_EDGE_BLOCK = 2048               # рёбер на одно произведение при пересборке поля (память, не физика)
 _GATE_BLOCK = 256                # контрольных слов на одну стопку у ворот имени (память, не физика)
 
+#: области поля — по префиксу ключа органа; прочее — своя область
+_AREAS = ("слово:", "имя:", "вещь:", "место:", "chunk:")
+WORD, NAME, THING, PLACE, CHUNK, OTHER = range(6)
 
-class BeliefCore(Belief):
-    def __init__(self, n_units: int = 256, gain: float = 0.1, seed: int = 42,
-                 merge_by: str = "resonance"):
-        Belief.__init__(self, 2 * int(n_units), dtype=np.float64)
+
+def _torch():
+    """(torch, устройство): поле мысли живёт там же, где широкие матмулы глаза, — на видеокарте, если она есть."""
+    import torch
+    from core.primitives import _wide_device
+    return torch, (_wide_device() or torch.device("cpu"))
+
+
+class BeliefCore:
+    def __init__(self, n_units: int = 256, gain: float = 0.1, seed: int = 42):
         self.n = int(n_units)
         self.gain = float(gain)
         self._seed = int(seed)
-        # что считать «тем же» чанком: "resonance" — тема, встреченная в другом составе, сливается и копится;
-        # "identity" — словарь, где «кот» и «ток» созвучны, но это два слова
-        self.merge_by = str(merge_by)
         from core.primitives import Projector
         self._projector = Projector(self.n, self._seed)            # вход → N фаз (одна проекция на дом, по сиду)
-        self.phases = np.random.default_rng(seed).uniform(0, TWO_PI, self.n)
-        self.W_asym = np.zeros((self.n, self.n), dtype=complex)   # стоячее поле «что за чем»: Σ w·z_to z̄_fromᵀ / n
-        # члены: узел → фазы, строка вместилища и то, что читает шаг по полю, — всё по строке
-        self._nodes: dict[str, np.ndarray] = {}
-        self._row: dict[str, int] = {}
-        self._key_at: list[str] = []
-        self._k = 0
-        self._V = np.zeros((0, 2 * self.n))
-        self._wells = np.zeros(0, dtype=np.int64)
-        self._kind = np.zeros(0, dtype=np.int32)                  # род узла — префикс ключа (`слово:`, `место:`, `chunk:` …)
-        self._linked = np.zeros(0, dtype=bool)                    # у узла есть долговременная связь
-        self._inw = np.zeros(0)                                   # сумма весов входящих рёбер
-        self._outw = np.zeros(0)                                  # …исходящих
-        self._fat = np.zeros(0)                                   # присутствие: пройденный узел устаёт, отдых его спускает
-        self._kinds: dict[str, int] = {}
-        # окно: удержание и фазы держимого; тронутые ключи догоняют члены на конце накопления (`_sync_window`)
-        self._hold: dict[str, float] = {}
-        self._hold_phases: dict[str, np.ndarray] = {}
-        self._dirty: dict[str, None] = {}
-        # заряд — сколько узел был активен в моменты, которые субстрат пометил значимыми: по нему ночь отличает
-        # слабое, но прожитое от слабого шума
-        self._charge: dict[str, float] = {}
-        self._chunk_src: dict[str, list] = {}                     # чанк → [(член, фазы)] — рекурсивный «разворот»
-        self._src_ver = 0                                         # растёт, когда меняется состав какого-то чанка
-        self._cont: dict[str, list] = {}                          # узел → чанки над ним на любой глубине (`_containers`)
-        self._cont_ver = -1
-        self._last_chunk: "str | None" = None                    # чанк последнего предложения — конец цепи «что за чем»
-        self._durable_chunks: dict[str, list] = {}                # чанк → [фазы, глубина, члены, ширина, принятые невязки]
-        self._chunk_names: dict[str, str] = {}                    # долговременный чанк → имя (S2 предлагает, `name_gate` пускает)
-        self._chunk_name_ph: dict[str, np.ndarray] = {}           # …и фазы имени (ярус выше сверяет имена с именами)
-        # долговременные связи: рёбра «что за чем», со-удержание в предложении и их концы
-        self._durable_edges: dict[tuple[str, str], float] = {}
-        self._durable_assoc: dict[tuple[str, str], float] = {}     # (a, b), a < b
-        self._assoc_nb: dict[str, set] = {}
-        self._link_nodes: dict[str, np.ndarray] = {}
-        self._in_tot: dict[str, float] = {}
-        self._out_tot: dict[str, float] = {}
-        self._succ: dict[str, dict[str, float]] = {}
-        self._pred: dict[str, dict[str, float]] = {}
-        # ВОЛНЫ, НЕ ТЕКСТ: адрес слова — номер дорожки, проложенной его волной; метка — чем его зовёт рот (читает только язык)
-        self._labels: dict[str, str] = {}
-        self._n_words = 0
-        # ИМЕНА — лексемы: комплексная сумма форм, услышанных при одной вещи (амплитуда высока там, где формы согласны, — у
-        #   основы), и сколько раз каждая форма легла в имя
+        self._row: dict[str, int] = {}                             # адрес → строка
+        self._key_at: list = []                                    # строка → адрес (None — свободна)
+        self._free: list = []
+        self._labels: dict[str, str] = {}                          # голос рта: что сказано об узле
+        self._n_words = 0                                          # дорожек, проложенных волнами слов
         self._n_names = 0
-        self._lex_sum: dict[str, np.ndarray] = {}
-        self._lex_forms: dict[str, dict[str, float]] = {}
+        self._n_chunks = 0
+        self._accepted: dict[str, list] = {}                       # долговременный чанк → принятые невязки (его ширина)
+        self._chunk_names: dict[str, str] = {}                     # долговременный чанк → имя (S2 предлагает, `name_gate` пускает)
+        self._chunk_name_ph: dict[str, np.ndarray] = {}            # …и фазы имени (ярус выше сверяет имена с именами)
+        self._last_chunk: "str | None" = None                     # чанк последнего предложения — конец цепи «что за чем»
+        self._clock = 0.0                                          # счёт входов в окно — порядок, в каком держимое вошло
+        self._closure_stale = True
+        self._io = None                                            # запись мига (граф устройства)
+        self.Z = None                                              # тензоры поля рождаются вместилищем (`_alloc_tensors`)
+        self._alloc_tensors(64)
+
+    # ── вместилище ────────────────────────────────────────────────────────────
+    def _alloc_tensors(self, cap: int) -> None:
+        torch, dev = _torch()
+        old = self.Z
+        k = 0 if old is None else old.shape[0]
+        n = self.n
+        new = {"Z": torch.zeros((cap, n), dtype=torch.complex64, device=dev),
+               "lex": torch.zeros((cap, n), dtype=torch.complex64, device=dev),
+               "area": torch.full((cap,), OTHER, dtype=torch.int64, device=dev),
+               "live": torch.zeros(cap, dtype=torch.bool, device=dev)}
+        for name in ("hold", "fat", "charge", "entered", "depth", "width"):
+            new[name] = torch.zeros(cap, dtype=torch.float32, device=dev)
+        for name in ("E", "A", "C", "Cstar"):
+            new[name] = torch.zeros((cap, cap), dtype=torch.float32, device=dev)
+        if old is not None:
+            for name, t in new.items():
+                src = getattr(self, name)
+                if t.dim() == 2 and name in ("E", "A", "C", "Cstar"):
+                    t[:k, :k] = src
+                else:
+                    t[:k] = src
+        for name, t in new.items():
+            setattr(self, name, t)
+        self._io = None                                            # буферы сменились — запись мига заново
+
+    def _alloc(self, key: str, phases) -> int:
+        """Новый узел — строка вместилища с волной `phases`: свободная или следующая (вместилище растёт вдвое)."""
+        if self._free:
+            r = self._free.pop()
+        else:
+            r = len(self._key_at)
+            if r >= self.Z.shape[0]:
+                self._alloc_tensors(2 * self.Z.shape[0])
+            self._key_at.append(None)
+        self._key_at[r] = key
+        self._row[key] = r
+        i = key.find(":")
+        prefix = key[: i + 1] if i >= 0 else ""
+        self.area[r] = _AREAS.index(prefix) if prefix in _AREAS else OTHER
+        self.live[r] = True
+        self._set_wave(r, phases)
+        return r
+
+    def _release(self, rows) -> None:
+        """Узлы уходят из поля: строки чистятся и свободны, голос уходит с волной."""
+        rows = [int(r) for r in rows]
+        if not rows:
+            return
+        torch, dev = _torch()
+        ix = torch.as_tensor(rows, device=dev)
+        for name in ("Z", "lex"):
+            getattr(self, name)[ix] = 0
+        for name in ("hold", "fat", "charge", "entered", "depth", "width"):
+            getattr(self, name)[ix] = 0
+        for name in ("E", "A", "C", "Cstar"):
+            m = getattr(self, name)
+            m[ix] = 0
+            m[:, ix] = 0
+        self.live[ix] = False
+        self.area[ix] = OTHER
+        for r in rows:
+            key = self._key_at[r]
+            self._key_at[r] = None
+            self._free.append(r)
+            if key is not None:
+                self._row.pop(key, None)
+                self._labels.pop(key, None)
+                self._accepted.pop(key, None)
+                self._chunk_names.pop(key, None)
+                self._chunk_name_ph.pop(key, None)
+        self._closure_stale = True
+
+    def _set_wave(self, r: int, phases) -> None:
+        torch, dev = _torch()
+        xi = np.asarray(phases, dtype=float)[: self.n] % TWO_PI
+        self.Z[r] = torch.as_tensor(np.exp(1j * xi), dtype=torch.complex64, device=dev)
+
+    def _z(self, phases):
+        """Фазы → волна на устройстве (единичные фазоры)."""
+        torch, dev = _torch()
+        xi = np.asarray(phases, dtype=float)[: self.n] % TWO_PI
+        return torch.as_tensor(np.exp(1j * xi), dtype=torch.complex64, device=dev)
 
     def _project(self, embedding) -> np.ndarray:
         """Вход → N фаз — проектор дома (`core.primitives.Projector`, по сиду ядра; переживает рестарт без сохранения)."""
         return self._projector.project(embedding)
 
-    # ── члены вместилища ──────────────────────────────────────────────────────
-    def _kind_of(self, key: str) -> int:
-        i = key.find(":")
-        return self._kinds.setdefault(key[: i + 1] if i >= 0 else "", len(self._kinds))
-
-    def _grow(self, need: int) -> None:
-        cap = self._V.shape[0]
-        if need <= cap:
-            return
-        cap = max(16, 2 * cap, need)                             # запас вдвое — учёт, не физика
-        k = self._k
-        V = np.zeros((cap, 2 * self.n))
-        V[:k] = self._V[:k]
-        self._V = V
-        for name, dt in (("_kind", np.int32), ("_linked", bool), ("_inw", float), ("_outw", float), ("_fat", float)):
-            a = np.zeros(cap, dtype=dt)
-            a[:k] = getattr(self, name)[:k]
-            setattr(self, name, a)
-        self._wells = np.arange(cap, dtype=np.int64)
-
-    def _set_member(self, key: str, phases) -> None:
-        """Узел — член вместилища с этими фазами: новая строка или правка своей на месте."""
-        xi = np.asarray(phases, dtype=float)[: self.n] % TWO_PI
-        r = self._row.get(key)
-        if r is None:
-            r = self._k
-            self._grow(r + 1)
-            self._row[key] = r
-            self._key_at.append(key)
-            self._kind[r] = self._kind_of(key)
-            self._linked[r] = key in self._link_nodes
-            self._inw[r] = self._in_tot.get(key, 0.0)
-            self._outw[r] = self._out_tot.get(key, 0.0)
-            self._fat[r] = 0.0
-            self._k = r + 1
-        else:
-            old = self._nodes[key]
-            if old.shape == xi.shape and np.array_equal(old, xi):
-                return
-        self._nodes[key] = xi.copy()
-        s = np.sqrt(self.n)
-        self._V[r, : self.n] = np.cos(xi) / s
-        self._V[r, self.n:] = np.sin(xi) / s
-        self._buf = (self._V, self._wells, self._k)
-
-    def _drop_member(self, key: str) -> None:
-        """Узел уходит из вместилища: на его строку встаёт последняя."""
-        r = self._row.pop(key, None)
-        if r is None:
-            return
-        last = self._k - 1
-        if r != last:
-            moved = self._key_at[last]
-            for a in (self._V, self._kind, self._linked, self._inw, self._outw, self._fat):
-                a[r] = a[last]
-            self._key_at[r] = moved
-            self._row[moved] = r
-        self._key_at.pop()
-        self._k = last
-        del self._nodes[key]
-        self._buf = (self._V, self._wells, self._k)
-
-    def _base_phases(self, key: str):
-        """Стоячие фазы узла — долговременного чанка или конца связи; None — узел живёт только в окне."""
-        e = self._durable_chunks.get(key)
-        if e is not None:
-            return np.asarray(e[0], dtype=float)[: self.n] % TWO_PI
-        return self._link_nodes.get(key)
-
-    def _link(self, key: str, phases: np.ndarray) -> None:
-        """У узла появилась долговременная связь: он стоит в вместилище и читается сразу (держимый — со своими фазами)."""
-        self._link_nodes.setdefault(key, phases.copy())
-        r = self._row.get(key)
-        if r is None:
-            self._set_member(key, self._base_phases(key))
-        else:
-            self._linked[r] = True
-
-    def _add_edge_weight(self, a: str, b: str, w: float) -> None:
-        self._out_tot[a] = self._out_tot.get(a, 0.0) + w
-        self._in_tot[b] = self._in_tot.get(b, 0.0) + w
-        sa = self._succ.setdefault(a, {})
-        sa[b] = sa.get(b, 0.0) + w
-        pb = self._pred.setdefault(b, {})
-        pb[a] = pb.get(a, 0.0) + w
-        ra, rb = self._row.get(a), self._row.get(b)
-        if ra is not None:
-            self._outw[ra] = self._out_tot[a]
-        if rb is not None:
-            self._inw[rb] = self._in_tot[b]
-
-    def _hold_set(self, key: str, phases: np.ndarray, w: float) -> None:
-        self._hold_phases[key] = phases
-        self._hold[key] = w
-        self._dirty[key] = None
-
-    def _hold_drop(self, key: str, forget: bool = False) -> None:
-        self._hold.pop(key, None)
-        self._hold_phases.pop(key, None)
-        if forget:
-            self._pop_src(key)                                    # забытый чанк теряет и разворот
-        self._dirty[key] = None
-
-    def _set_src(self, ck: str, src: list) -> None:
-        old = self._chunk_src.get(ck)
-        if old is None or [m for m, _ in old] != [m for m, _ in src]:
-            self._src_ver += 1
-        self._chunk_src[ck] = src
-
-    def _pop_src(self, ck: str) -> None:
-        if self._chunk_src.pop(ck, None) is not None:
-            self._src_ver += 1
-
-    def _containers(self) -> dict:
-        """Узел → чанки, под которыми он стоит на любой глубине, — обратный разворот; пересобирается, только когда
-        меняется состав какого-то чанка."""
-        if self._cont_ver != self._src_ver:
-            idx: dict[str, list] = {}
-            for ck in self._chunk_src:
-                for m in self._chunk_concrete_keys(ck):
-                    idx.setdefault(m, []).append(ck)
-            self._cont, self._cont_ver = idx, self._src_ver
-        return self._cont
-
-    def _sync_window(self) -> None:
-        """Члены догоняют окно — только тронутые ключи: держимое стоит со своими фазами, отпущенное — со стоячими
-        (долговременный чанк получает назад свой разворот) или уходит."""
-        for k in self._dirty:
-            ph = self._hold_phases.get(k)
-            if ph is None:
-                ph = self._base_phases(k)
-                if k in self._durable_chunks:
-                    self._set_src(k, list(self._durable_chunks[k][2]))
-            if ph is None:
-                self._drop_member(k)
-            else:
-                self._set_member(k, ph)
-        self._dirty.clear()
-
-    def _rebuild(self) -> None:
-        """Стоячее поле и члены заново из долговременного — при загрузке и после ночи, не на каждом шаге."""
-        n = self.n
-        self._in_tot, self._out_tot, self._succ, self._pred = {}, {}, {}, {}
-        for (a, b), w in self._durable_edges.items():
-            self._add_edge_weight(a, b, float(w))
-        self.W_asym = np.zeros((n, n), dtype=complex)
-        ab = list(self._durable_edges)
-        for s in range(0, len(ab), _EDGE_BLOCK):
-            blk = ab[s:s + _EDGE_BLOCK]
-            za = np.exp(1j * np.stack([self._base_phases(a) for a, _ in blk]))
-            zb = np.exp(1j * np.stack([self._base_phases(b) for _, b in blk]))
-            w = np.array([float(self._durable_edges[e]) for e in blk])
-            self.W_asym += (zb * w[:, None]).T @ za.conj() / n
-        np.fill_diagonal(self.W_asym, 0)
-        fat = {k: float(self._fat[r]) for k, r in self._row.items()}
-        self._nodes, self._row, self._key_at, self._k = {}, {}, [], 0
-        for ck in self._durable_chunks:
-            self._set_member(ck, self._base_phases(ck))
-        for k in self._link_nodes:
-            if k not in self._row:
-                self._set_member(k, self._base_phases(k))
-        for k, ph in self._hold_phases.items():
-            self._set_member(k, ph)
-        for k, r in self._row.items():
-            self._fat[r] = fat.get(k, 0.0)                         # усталость узла переживает пересборку
-        for ck, e in self._durable_chunks.items():
-            if ck not in self._hold_phases:
-                self._set_src(ck, list(e[2]))
-        self._dirty.clear()
-        self._buf = (self._V, self._wells, self._k)
-
-    def _rows_where(self, kind=None, not_kind=None, keys=None) -> np.ndarray:
-        """Маска строк: род `kind`, не род `not_kind`, среди `keys`."""
-        k = self._k
-        m = np.ones(k, dtype=bool)
-        if kind is not None:
-            m &= self._kind[:k] == self._kinds.get(kind, -1)
-        if not_kind is not None:
-            m &= self._kind[:k] != self._kinds.get(not_kind, -1)
-        if keys is not None:
-            sel = np.zeros(k, dtype=bool)
-            sel[[self._row[x] for x in keys if x in self._row]] = True
-            m &= sel
-        return m
-
     @property
     def n_nodes(self) -> int:
-        return self._k
+        return len(self._row)
 
-    # ── посадка ───────────────────────────────────────────────────────────────
-    def plant_node(self, key: str, phases: np.ndarray) -> None:
-        """Посадить узел членом вместилища. Не держимый и не стоячий уходит на следующем накоплении окна."""
-        self._set_member(str(key), phases)
-        self._dirty[str(key)] = None
+    def phases(self, key) -> "np.ndarray | None":
+        """Волна узла фазами — или None, узла нет."""
+        r = self._row.get(str(key))
+        if r is None:
+            return None
+        return np.angle(self.Z[r].cpu().numpy()).astype(float) % TWO_PI
+
+    def _anchored(self):
+        """Узел стоит в поле сам, не окном: у него есть связь (ребро, со-удержание), он — долговременный бассейн или член
+        долговременного разворота."""
+        held_by = (self.C * (self.depth > 0)[:, None]).sum(0) > 0
+        return ((self.E.sum(0) + self.E.sum(1) + self.A.sum(1)) > 0) | (self.depth > 0) | held_by
+
+    def standing(self, key) -> "np.ndarray | None":
+        """Стоячая волна узла — если он стоит в поле сам (`_anchored`); узел, которого держит только окно, — None."""
+        r = self._row.get(str(key))
+        if r is None or not bool(self._anchored()[r]):
+            return None
+        return self.phases(key)
+
+    def _sweep(self) -> None:
+        """Отпущенное окном и ничем не стоящее уходит из поля."""
+        gone = (self.live & (self.hold <= 0) & ~self._anchored()).nonzero().flatten().tolist()
+        self._release(gone)
+
+    def _closure(self):
+        """Разворот на любой глубине: Cstar[c, m] — `m` стоит под `c` через чанки и имена (пересчёт, когда состав сменился)."""
+        if self._closure_stale:
+            M = (self.C > 0).float()
+            S = M.clone()
+            for _ in range(8):                                     # глубина разворота — этажи, их немного
+                nxt = ((S + S @ M) > 0).float()
+                if bool((nxt == S).all()):
+                    break
+                S = nxt
+            self.Cstar.copy_(S)
+            self._closure_stale = False
+        return self.Cstar
 
     # ── слово — волна: резонанс или новая дорожка ─────────────────────────────────────
     def _same_wave(self) -> float:
@@ -300,27 +209,34 @@ class BeliefCore(Belief):
         осцилляторах разбросан на 1/√(2n); ближе к единице, чем этот разброс, — одна волна."""
         return 1.0 - 1.0 / np.sqrt(2.0 * self.n)
 
+    def _overlaps(self, z):
+        """Средний cos волны `z` со всеми узлами поля."""
+        return (self.Z.conj() @ z).real / self.n
+
+    def _nearest_row(self, z, mask):
+        o = self._overlaps(z)
+        o = o.masked_fill(~(mask & self.live), float("-inf"))
+        j = int(o.argmax())
+        v = float(o[j])
+        return (j, v) if np.isfinite(v) else (-1, -1.0)
+
     def word_at(self, phases) -> "str | None":
         """Чьей волной звучит это слово — чтение, ничего не прокладывающее: член поля слов, с которым волна совпадает до шума
         поля (`_same_wave`); иначе None."""
-        if self._k == 0:
+        if not self._row:
             return None
-        sel = self._rows_where(kind="слово:")
-        if not sel.any():
-            return None
-        j, o = self.nearest(self._phasor(np.asarray(phases, dtype=float)[: self.n] % TWO_PI), sel)
+        j, o = self._nearest_row(self._z(phases), self.area == WORD)
         return self._key_at[j] if j >= 0 and o >= self._same_wave() else None
 
     def hear(self, phases, label: "str | None" = None) -> str:
         """Слово-волна входит в поле слов: та же волна, что уже лежит, — тот же узел (резонанс); иначе волна прокладывает новую
-        дорожку `слово:#k` и стоит членом сразу (второе такое же слово того же предложения её найдёт). Метка — что сказал рот,
+        дорожку `слово:#k` и стоит в поле сразу (второе такое же слово того же предложения её найдёт). Метка — что сказал рот,
         тождества не решает. → ключ-адрес."""
-        xi = np.asarray(phases, dtype=float)[: self.n] % TWO_PI
-        k = self.word_at(xi)
+        k = self.word_at(phases)
         if k is None:
             k = f"слово:#{self._n_words}"
             self._n_words += 1
-            self.plant_node(k, xi)
+            self._alloc(k, phases)
         if label:
             self._labels[k] = str(label)
         return k
@@ -330,8 +246,11 @@ class BeliefCore(Belief):
         место и вещь слов не имеют (None). Тождества метка не решает — это голос."""
         k = str(key)
         if k.startswith("имя:"):
-            forms = self._lex_forms.get(k)
-            return self._labels.get(max(forms, key=forms.get)) if forms else None
+            r = self._row.get(k)
+            if r is None:
+                return None
+            w = self.C[r]
+            return self._labels.get(self._key_at[int(w.argmax())]) if bool((w > 0).any()) else None
         if k.startswith("chunk:"):
             return self._chunk_names.get(k)
         return self._labels.get(k)
@@ -339,451 +258,311 @@ class BeliefCore(Belief):
     # ── имя — лексема: формы, собранные миром ──────────────────────────────────────────
     def lexeme_read(self, phases, sigma_k: float) -> tuple:
         """Какому имени принадлежит волна — чтение С АМПЛИТУДОЙ: перекрытие с суммой форм каждого имени, взвешенное её
-        амплитудой (где формы согласны — основа — там и вес; где расходятся — окончание — веса нет). Имя — если оно выступает
-        из перекрытий прочих имён на `sigma_k` (бар дома: медиана ⊕ MAD); имён меньше нормы распределения — честное «не знаю».
-        → (имя | None, перекрытие)."""
-        keys = list(self._lex_sum)
-        if len(keys) < 1 + _ADAPTIVE_MIN_SAMPLES:
+        амплитудой (где формы согласны — основа — там и вес; где расходятся — окончание — веса нет): Re(S̄·z) / Σ|S|. Имя — если
+        оно выступает из перекрытий прочих имён на `sigma_k` (бар дома: медиана ⊕ MAD); имён меньше нормы распределения —
+        честное «не знаю». → (имя | None, перекрытие)."""
+        rows = (self.live & (self.area == NAME)).nonzero().flatten()
+        if rows.numel() < 1 + _ADAPTIVE_MIN_SAMPLES:
             return None, 0.0
-        xi = np.asarray(phases, dtype=float)[: self.n] % TWO_PI
-        S = np.stack([self._lex_sum[k] for k in keys])
-        amp = np.abs(S)
-        sc = (amp * np.cos(xi[None, :] - np.angle(S))).sum(axis=1) / np.maximum(amp.sum(axis=1), 1e-12)
+        S = self.lex[rows]
+        sc = ((S.conj() @ self._z(phases)).real / S.abs().sum(1).clamp_min(1e-12)).cpu().numpy()
         j = int(np.argmax(sc))
         bar = adaptive_resonance_threshold(np.delete(sc, j), sigma_k=float(sigma_k), robust=True)
-        return (keys[j], float(sc[j])) if sc[j] > bar else (None, float(sc[j]))
+        key = self._key_at[int(rows[j])]
+        return (key, float(sc[j])) if sc[j] > bar else (None, float(sc[j]))
 
     def lexeme_learn(self, lex, member: str, phases, weight: float = 1.0) -> str:
         """Мир кладёт форму в имя: волна формы прибавляется к сумме имени (весом удержания вещи), форма становится членом его
-        разворота и стоит в поле долговременно; `lex` None — имя рождается. Имя стоит долговременным бассейном (ночь спускает
-        непрожитое тем же законом, что чанки); его стоячие фазы — угол суммы, и рёбра, посаженные на прежний угол, переходят на
-        новый (`_rephase`). → ключ имени."""
-        xi = np.asarray(phases, dtype=float)[: self.n] % TWO_PI
-        lex = None if lex is None else str(lex)
-        fresh = lex is None or lex not in self._lex_sum
-        if fresh:
+        разворота и стоит в поле долговременно; `lex` None — имя рождается. Имя — долговременный бассейн (ночь спускает непрожитое
+        тем же законом, что чанки); его волна — угол суммы, и рёбра, выведенные из волн, идут за ней сами. → ключ имени."""
+        r = self._row.get(str(lex)) if lex is not None else None
+        if r is None or not str(lex).startswith("имя:"):
             lex = f"имя:#{self._n_names}"
             self._n_names += 1
-            self._lex_sum[lex] = np.zeros(self.n, dtype=complex)
-            self._lex_forms[lex] = {}
-            self._durable_chunks[lex] = [xi.copy(), _DURABLE_CHUNK_INIT - _DURABLE_CHUNK_DEEPEN, [], 0.0, []]
-        old = None if fresh else self._base_phases(lex)
-        self._lex_sum[lex] = self._lex_sum[lex] + float(weight) * np.exp(1j * xi)
-        forms = self._lex_forms[lex]
-        forms[str(member)] = forms.get(str(member), 0.0) + float(weight)
-        self._link(str(member), xi)
-        src = [(m, self._link_nodes[m]) for m in forms if m in self._link_nodes]
-        entry = self._durable_chunks[lex]
-        entry[0] = np.angle(self._lex_sum[lex]) % TWO_PI
-        entry[1] += _DURABLE_CHUNK_DEEPEN
-        entry[2] = src
-        self._set_src(lex, src)
-        if old is not None:
-            self._rephase(lex, old, entry[0])
-        if lex not in self._hold_phases:
-            self._set_member(lex, entry[0])
-        return lex
+            r = self._alloc(lex, phases)
+            self.depth[r] = _DURABLE_CHUNK_INIT - _DURABLE_CHUNK_DEEPEN
+        m = self._row.get(str(member))
+        if m is None:
+            m = self._alloc(str(member), phases)
+        self.lex[r] += float(weight) * self._z(phases)
+        self.C[r, m] += float(weight)
+        self.depth[r] += _DURABLE_CHUNK_DEEPEN
+        self.Z[r] = self.lex[r] / self.lex[r].abs().clamp_min(1e-12)
+        self._closure_stale = True
+        return str(lex)
 
     def lexeme_of(self, key) -> "str | None":
         """Имя, в разворот которого форма уже легла (собрал мир), — то, где она весит больше; None — форма ничьей не стала."""
-        k = str(key)
-        best, bw = None, 0.0
-        for lex in self._containers().get(k, ()):
-            w = self._lex_forms.get(lex, {}).get(k, 0.0)
-            if str(lex).startswith("имя:") and w > bw:
-                best, bw = lex, w
-        return best
+        r = self._row.get(str(key))
+        if r is None:
+            return None
+        w = self.C[:, r] * (self.area == NAME)
+        return self._key_at[int(w.argmax())] if bool((w > 0).any()) else None
 
-    def _rephase(self, key: str, old: np.ndarray, new: np.ndarray) -> None:
-        """Стоячие фазы узла сменились — его рёбра в `W_asym` переходят с прежнего узора на новый дельтой (иначе поле читало бы
-        узел, которого больше нет, до первой пересборки)."""
-        dz = np.exp(1j * np.asarray(new, dtype=float)) - np.exp(1j * np.asarray(old, dtype=float))
-        for a, w in self._pred.get(key, {}).items():
-            za = np.exp(1j * self._base_phases(a)) if a != key else None
-            if za is not None:
-                self.W_asym += w * np.outer(dz, za.conj()) / self.n
-        for b, w in self._succ.get(key, {}).items():
-            zb = np.exp(1j * self._base_phases(b)) if b != key else None
-            if zb is not None:
-                self.W_asym += w * np.outer(zb, dz.conj()) / self.n
-        np.fill_diagonal(self.W_asym, 0)
+    # ── посадка ───────────────────────────────────────────────────────────────
+    def _ensure(self, key: str, phases) -> int:
+        """Узел для связи: есть — как есть (его волна не переписывается связью), нет — встаёт с этой волной."""
+        r = self._row.get(key)
+        return r if r is not None else self._alloc(key, phases)
 
-    @staticmethod
-    def _phasor(theta) -> np.ndarray:
-        """Фазы → единичный вектор вместилища [cos θ; sin θ]/√n: скалярное произведение двух таких = средний cos разности."""
-        t = np.asarray(theta, dtype=float)
-        return np.concatenate([np.cos(t), np.sin(t)]) / np.sqrt(t.size)
-
-    @staticmethod
-    def _phasor_c(v) -> np.ndarray:
-        """Комплексный вектор → тот же единичный формат ([Re v; Im v]/√n): Re(z̄_k · v) = [cos ξ_k; sin ξ_k]·[Re v; Im v]."""
-        v = np.asarray(v)
-        return np.concatenate([np.real(v), np.imag(v)]) / np.sqrt(v.size)
-
-    def plant_edge(self, from_phases: np.ndarray, to_phases: np.ndarray, weight: float = 1.0,
-                   durable: "tuple[str, str] | None" = None) -> None:
+    def plant_edge(self, from_phases, to_phases, weight: float = 1.0, durable: "tuple[str, str] | None" = None) -> None:
         """Ребро from→to («что за чем») — долговременное, по ключам `durable=(from, to)`: повтор пары углубляет его, ночь
-        спускает. Входит в `W_asym` дельтой ранга 1 на стоячих фазах концов; концы становятся членами. Без `durable`
-        ничего не пишется."""
+        спускает. Поле «что за чем» из него выводится (W = Σ E z_b z̄_aᵀ / n). Без `durable` ничего не пишется."""
         if durable is None:
             return
-        a, b, w = str(durable[0]), str(durable[1]), float(weight)
-        self._link(a, np.asarray(from_phases, dtype=float)[: self.n] % TWO_PI)
-        self._link(b, np.asarray(to_phases, dtype=float)[: self.n] % TWO_PI)
-        self._durable_edges[(a, b)] = self._durable_edges.get((a, b), 0.0) + w
-        self._add_edge_weight(a, b, w)
-        za, zb = np.exp(1j * self._base_phases(a)), np.exp(1j * self._base_phases(b))
-        self.W_asym += w * np.outer(zb, za.conj()) / self.n
-        np.fill_diagonal(self.W_asym, 0)
+        a = self._ensure(str(durable[0]), from_phases)
+        b = self._ensure(str(durable[1]), to_phases)
+        self.E[a, b] += float(weight)
 
-    def plant_assoc(self, a_phases: np.ndarray, b_phases: np.ndarray, weight: float = 1.0,
-                    durable: "tuple[str, str] | None" = None) -> None:
-        """Со-удержание a↔b — звезда слова: слова одного предложения знают друг друга весами пар; `company` читает её
-        по весам, `clustering` выдаёт хаб по топологии. Долговременно, по ключам `durable=(a, b)`: повтор углубляет, ночь
-        спускает тем же законом, что рёбра. Без `durable` ничего не пишется."""
+    def plant_assoc(self, a_phases, b_phases, weight: float = 1.0, durable: "tuple[str, str] | None" = None) -> None:
+        """Со-удержание a↔b — звезда слова: слова одного предложения знают друг друга весами пар; `clustering` выдаёт хаб по
+        топологии. Долговременно: повтор углубляет, ночь спускает тем же законом, что рёбра. Без `durable` ничего не пишется."""
         if durable is None:
             return
-        xa = np.asarray(a_phases, dtype=float)[: self.n] % TWO_PI
-        xb = np.asarray(b_phases, dtype=float)[: self.n] % TWO_PI
-        ka, kb = str(durable[0]), str(durable[1])
-        if kb < ka:
-            ka, kb, xa, xb = kb, ka, xb, xa
-        self._link(ka, xa)
-        self._link(kb, xb)
-        self._durable_assoc[(ka, kb)] = self._durable_assoc.get((ka, kb), 0.0) + float(weight)
-        self._assoc_nb.setdefault(ka, set()).add(kb)
-        self._assoc_nb.setdefault(kb, set()).add(ka)
-
-    def _assoc_between(self, a, b) -> bool:
-        a, b = str(a), str(b)
-        return ((a, b) if a < b else (b, a)) in self._durable_assoc
-
-    def company(self, key, top_k: int = 6) -> list:
-        """С кем узел держался вместе — его звезда по весам со-удержания. [(ключ, вес)] по убыванию."""
-        k = str(key)
-        out = [(nb, float(self._durable_assoc[(k, nb) if k < nb else (nb, k)])) for nb in self._assoc_nb.get(k, ())]
-        out.sort(key=lambda t: (-t[1], t[0]))
-        return out[:top_k]
+        a = self._ensure(str(durable[0]), a_phases)
+        b = self._ensure(str(durable[1]), b_phases)
+        self.A[a, b] += float(weight)
+        self.A[b, a] += float(weight)
 
     def clustering(self, key, among=None) -> float:
         """Доля связанных пар среди соседей узла по со-удержанию (в `among`, если дано); 1 при менее чем двух.
         Служебное слово стоит в каждом предложении, и его соседи друг с другом не встречаются (низкая); содержательное
         живёт в своей звезде (высокая) — хаб выдаёт себя топологией, без списка стоп-слов."""
-        k = str(key)
-        nb = self._assoc_nb.get(k, set())
-        ns = nb if among is None else (nb & set(among))
-        n = len(ns)
-        if n < 2:
-            return 1.0
-        # связанные пары среди соседей — пересечения их звёзд с соседями: пара видна с обоих концов, петля узла — не пара
-        linked = sum(len(ns & self._assoc_nb[a]) - (a in self._assoc_nb[a]) for a in ns) // 2
-        return linked / (n * (n - 1) // 2)
-
-    # ── усталость узлов ───────────────────────────────────────────────────────
-    def _awake(self) -> np.ndarray:
-        """Бодрость узла ∈ [HALF_SATURATED, 1] — подавление повтора: самый уставший тянет вполовину, нетронутый целиком."""
-        f = self._fat[: self._k]
-        if not f.size:
-            return f
-        return HALF_SATURATED + (1.0 - HALF_SATURATED) * (1.0 - f / (f.max() + 1e-12))
-
-    def _tire_row(self, r: int) -> None:
-        self._fat[: self._k] *= FATIGUE_KEEP
-        self._fat[r] += 1.0
-
-    def tire(self, key) -> None:
-        """Шаг сделан — пройденный узел устаёт (присутствие утомляет; чтение без шага — нет)."""
-        r = self._row.get(str(key))
-        if r is not None:
-            self._tire_row(r)
-
-    def rest(self) -> None:
-        """Шага нет — усталость спадает тем же законом (×`FATIGUE_KEEP`)."""
-        self._fat[: self._k] *= FATIGUE_KEEP
-
-    def freshness(self, key) -> float:
-        """Бодрость узла — та же, что входит в чтение; 1 для узла вне вместилища."""
         r = self._row.get(str(key))
         if r is None:
             return 1.0
-        f = self._fat[: self._k]
-        return float(HALF_SATURATED + (1.0 - HALF_SATURATED) * (1.0 - f[r] / (f.max() + 1e-12)))
-
-    # ── чтение ────────────────────────────────────────────────────────────────
-    def _nearest(self, theta: np.ndarray, among=None) -> tuple[str | None, float]:
-        """Плотное чтение: ближайший узел по среднему cos(θ − ξ) → (ключ | None, перекрытие). `among` — читать среди
-        одной популяции (чанк не прочесть там, где рядом посажены его члены: их суперпозиция ближе к членам)."""
-        if self._k == 0:
-            return None, -1.0
-        sel = None
+        nb = self.A[r] > 0
         if among is not None:
-            sel = self._rows_where(keys=among)
-            if not sel.any():
-                return None, -1.0
-        j, o = self.nearest(self._phasor(theta), sel)
-        return (self._key_at[j], o) if j >= 0 else (None, -1.0)
+            sel = self._mask_keys(among)
+            nb = nb & sel
+        n = int(nb.sum())
+        if n < 2:
+            return 1.0
+        idx = nb.nonzero().flatten()
+        sub = (self.A[idx][:, idx] > 0).float()
+        linked = int(sub.sum()) // 2
+        return linked / (n * (n - 1) // 2)
 
-    def recognize(self, phases: np.ndarray) -> tuple[str | None, float]:
-        """Узнавание = плотное чтение вместилища: ближайший узел к `phases` и перекрытие (средний cos)."""
-        return self._nearest(np.asarray(phases, dtype=float) % TWO_PI)
+    def _mask_keys(self, keys):
+        torch, dev = _torch()
+        m = torch.zeros(self.Z.shape[0], dtype=torch.bool, device=dev)
+        rows = [self._row[str(k)] for k in keys if str(k) in self._row]
+        if rows:
+            m[torch.as_tensor(rows, device=dev)] = True
+        return m
 
-    def _spec(self, start, backward: bool, own: bool = False) -> np.ndarray:
-        """Ребро несёт информацию, а не вес: вперёд — доля входящего веса узла, пришедшая из `start`; назад — доля
-        исходящего, ведущая в `start`. Хаб делится на свою звезду. Узел без ребра от `start` — 0, и узел без единой
-        связи — тоже 0: «что за чем» есть свойство рёбер, не созвучия кодов (узел без рёбер со специфичностью 1
-        давал мысли под ездой пинг-понг между взглядами по случайному отклику поля — 205 шагов за круг, 0 без него).
-        `own` — доля собственного веса `start`: так читается ИМЯ, P(слово | вещь) — из того, как эту вещь называли, каким
-        словом. У мысли хаб делится; имя не делят ни речь, где слово звучит (каждое предложение со словом растит его
-        входящий вес), ни вторая вещь того же слова — «дом» для двух домов остаётся именем каждого."""
-        k = self._k
-        spec = np.zeros(k)
-        if start is None:
-            return spec
-        s = str(start)
-        tot = (self._outw if backward else self._inw)[:k]
-        mine = (self._in_tot if backward else self._out_tot).get(s, 0.0)
-        for key, w in (self._pred if backward else self._succ).get(s, {}).items():
-            r = self._row.get(key)
-            t = mine if own else (tot[r] if r is not None else 0.0)
-            if r is not None and t > 0.0:
-                spec[r] = w / t
-        return spec
+    def _mask(self, kind=None, not_kind=None, keys=None):
+        m = self.live.clone()
+        if kind is not None:
+            m &= self.area == _AREAS.index(kind)
+        if not_kind is not None:
+            m &= self.area != _AREAS.index(not_kind)
+        if keys is not None:
+            m &= self._mask_keys(keys)
+        return m
+
+    # ── чтение «что за чем» ────────────────────────────────────────────────────
+    def _awake(self):
+        """Бодрость узла ∈ [HALF_SATURATED, 1] — подавление повтора: самый уставший тянет вполовину, нетронутый целиком."""
+        f = self.fat
+        return HALF_SATURATED + (1.0 - HALF_SATURATED) * (1.0 - f / (f.max() + 1e-12))
+
+    def _carry(self, z, backward: bool):
+        """Один шаг волны по полю «что за чем», выведенному из волн и весов: W z = Σ E_ab z_b (z̄_a·z) / n (назад — Wᴴ)."""
+        c = self.Z.conj() @ z
+        Et = self.E if backward else self.E.T
+        u = Et @ c.real + 1j * (Et @ c.imag)
+        return (self.Z.T @ u.to(self.Z.dtype)) / self.n
+
+    def _spec(self, r, backward: bool, own: bool):
+        """Ребро несёт информацию, а не вес: вперёд — доля входящего веса узла, пришедшая из `r`; назад — доля исходящего,
+        ведущая в `r`. Хаб делится на свою звезду. Узел без ребра от `r` — 0: «что за чем» есть свойство рёбер, не созвучия
+        кодов. `own` — доля собственного веса `r`: так читается ИМЯ, P(имя | вещь), — у мысли хаб делится, у имени нет."""
+        num = self.E[:, r] if backward else self.E[r]
+        if own:
+            den = num.sum().expand_as(num)
+        else:
+            den = self.E.sum(1) if backward else self.E.sum(0)
+        return (num / den.clamp_min(1e-12)) * (den > 0)
 
     def step_from(self, x_from, start: "str | None", kind: "str | None" = None, not_kind: "str | None" = None,
                   keys=None, backward: bool = False, adapt: bool = False, own: bool = False) -> tuple:
-        """Один направленный шаг по `W_asym` от узора `x_from` и чтение среди популяции — рода `kind`, не рода
-        `not_kind`, среди `keys`: единственное чтение «что за чем» в доме (слово → слово, чанк → чанк, причина и
-        следствие, место → место, вещь ↔ слово). Проекция Re(z_k† W z)/n × бодрость × специфичность ребра; сам `start` и
-        чанк без ребра порядка — не преемники. `adapt` — победитель устаёт (шаг мысли); `own` — специфичность долей
-        собственного веса `start` (имя, `_spec`). → (ключ | None, проекция)."""
-        k = self._k
-        if k == 0:
-            return None, 0.0
-        z = np.exp(1j * (np.asarray(x_from, dtype=float)[: self.n] % TWO_PI))
-        v = (self.W_asym.conj().T if backward else self.W_asym) @ z
-        o = self.sims(self._phasor_c(v)) * self._awake() * self._spec(start, backward, own)
-        m = self._rows_where(kind, not_kind, keys)
-        m &= ~((self._kind[:k] == self._kinds.get("chunk:", -1)) & ~self._linked[:k])
+        """Один направленный шаг по полю «что за чем» от узора `x_from` и чтение среди популяции — рода `kind`, не рода
+        `not_kind`, среди `keys`: единственное чтение «что за чем» в доме (слово → слово, чанк → чанк, причина и следствие,
+        место → место, вещь ↔ имя). Проекция × бодрость × специфичность ребра; сам `start` и чанк без ребра порядка — не
+        преемники. `adapt` — победитель устаёт; `own` — специфичность долей собственного веса `start`. → (ключ | None, проекция)."""
         r = self._row.get(str(start)) if start is not None else None
-        if r is not None:
-            m[r] = False
-        o = np.where(m, o, -np.inf)
-        i = int(np.argmax(o))
-        if not np.isfinite(o[i]) or o[i] <= 0.0:                 # ни одно ребро не несёт ничего — шага нет
+        if not self._row or r is None:
+            return None, 0.0
+        v = self._carry(self._z(x_from), backward)
+        o = self._overlaps(v) * self._awake() * self._spec(r, backward, own)
+        m = self._mask(kind, not_kind, keys)
+        m &= ~((self.area == CHUNK) & ((self.E.sum(0) + self.E.sum(1)) <= 0))
+        m[r] = False
+        o = o.masked_fill(~m, float("-inf"))
+        i = int(o.argmax())
+        val = float(o[i])
+        if not np.isfinite(val) or val <= 0.0:                    # ни одно ребро не несёт ничего — шага нет
             return None, 0.0
         if adapt:
-            self._tire_row(i)
-        return self._key_at[i], float(o[i])
+            self.fat.mul_(FATIGUE_KEEP)
+            self.fat[i] += 1.0
+        return self._key_at[i], val
 
-    def _predicted_next(self, from_phases: np.ndarray, backward: bool = False) -> tuple[np.ndarray, str | None, float]:
-        """Следующий узел (вперёд — следствие, назад — причина): где вход (плотное чтение), затем шаг по `W_asym` (назад —
-        `W_asymᵀ`). Читается только направленная часть — фазовый двойник без ребра причинный ответ не перехватит.
-        → (фазы, ключ, проекция): фазы прочитанного узла или сырая проекция с ключом None и нулём — пробел."""
-        raw = np.asarray(from_phases, dtype=float) % TWO_PI
-        start, _ov0 = self._nearest(raw)
-        v = (self.W_asym.conj().T if backward else self.W_asym) @ np.exp(1j * raw)
-        pred = np.angle(v) % TWO_PI
-        k, ov = self.step_from(raw, start, not_kind="chunk:", backward=backward)   # у чанка своих рёбер слов нет
+    def _predicted_next(self, from_phases, backward: bool = False) -> tuple:
+        """Следующий узел (вперёд — следствие, назад — причина): где вход (плотное чтение), затем шаг по полю. Читается только
+        направленная часть — фазовый двойник без ребра причинный ответ не перехватит. → (фазы, ключ, проекция): фазы
+        прочитанного узла или сырая проекция с ключом None и нулём — пробел."""
+        z = self._z(from_phases)
+        j, _ = self._nearest_row(z, self.live)
+        start = self._key_at[j] if j >= 0 else None
+        pred = np.angle(self._carry(z, backward).cpu().numpy()).astype(float) % TWO_PI
+        k, ov = self.step_from(from_phases, start, not_kind="chunk:", backward=backward)
         if k is None:
             return pred, None, 0.0
-        return self._nodes[k] % TWO_PI, k, ov
+        return self.phases(k), k, ov
 
     def next_of(self, key, backward: bool = False, adapt: bool = True) -> tuple:
-        """Что обычно следует за известным узлом (`backward` — что ему предшествует): шаг от его собственных фаз среди
-        своей популяции — слово среди слов, чанк среди чанков. `adapt` — шаг мысли утомляет победителя; чтение (тема) —
-        нет. → (ключ | None, проекция)."""
-        xi = self._nodes.get(str(key))
+        """Что обычно следует за известным узлом (`backward` — что ему предшествует): шаг от его волны среди своей популяции —
+        слово среди слов, чанк среди чанков. `adapt` — шаг утомляет победителя; чтение — нет. → (ключ | None, проекция)."""
+        xi = self.phases(key)
         if xi is None:
             return None, 0.0
         if str(key).startswith("chunk:"):
             return self.step_from(xi, str(key), kind="chunk:", backward=backward, adapt=adapt)
         return self.step_from(xi, str(key), not_kind="chunk:", backward=backward, adapt=adapt)
 
-    def causal_completion(self, phases: np.ndarray, bar: float = 0.5) -> dict:
+    def causal_completion(self, phases, bar: float = 0.5) -> dict:
         """Причина (назад по рёбрам) и следствие (вперёд) высказывания → {'here', 'cause': (ключ, перекрытие) | None,
         'effect': … | None, 'cause_ov', 'effect_ov'}. Пустая сторона — зерно вопроса: нет причины → «почему?», нет
         следствия → «к чему?». `bar` постоянный: одно перекрытие против одного достигнутого аттрактора."""
-        here, _ = self.recognize(phases)
-        fwd_theta, fwd_key, fwd_ov = self._predicted_next(phases, backward=False)
-        bwd_theta, bwd_key, bwd_ov = self._predicted_next(phases, backward=True)
+        j, _ = self._nearest_row(self._z(phases), self.live) if self._row else (-1, -1.0)
+        here = self._key_at[j] if j >= 0 else None
+        _f, fwd_key, fwd_ov = self._predicted_next(phases, backward=False)
+        _b, bwd_key, bwd_ov = self._predicted_next(phases, backward=True)
         effect = (fwd_key, fwd_ov) if (fwd_key != here and fwd_ov > bar) else None
         cause = (bwd_key, bwd_ov) if (bwd_key != here and bwd_ov > bar) else None
-        # сырые перекрытия тоже: резкость пробела — контраст известной стороны и пустой
-        return {"here": here, "cause": cause, "effect": effect,
-                "cause_ov": float(bwd_ov), "effect_ov": float(fwd_ov)}
+        return {"here": here, "cause": cause, "effect": effect, "cause_ov": float(bwd_ov), "effect_ov": float(fwd_ov)}
 
-    def predict(self, phases: np.ndarray) -> tuple[str | None, float]:
-        """Узел, к которому ведут рёбра отсюда (`_predicted_next`)."""
-        _theta, k, o = self._predicted_next(phases)
-        return k, o
-
-    def surprise(self, from_phases: np.ndarray, actual_to_phases: np.ndarray) -> float:
+    def surprise(self, from_phases, actual_to_phases) -> float:
         """Причинная ошибка ∈ [0, 1]: предсказанное от `from_phases` против того, что последовало."""
         predicted, _, _ = self._predicted_next(from_phases)
         actual = np.asarray(actual_to_phases, dtype=float) % TWO_PI
         return float((1.0 - np.cos(actual - predicted).mean()) / 2.0)
 
-    # ── сложение — суперпозиция (A и B разом) и связывание FHRR (A⊛B, новый узел) ──
     def superpose(self, keys, weights=None):
-        """Суперпозиция Σ wₖ·e^{iξₖ} → (фазы, амплитуда); амплитуда ≈ 0, где узлы гасят друг друга. Неизвестные
-        ключи пропускаются."""
+        """Суперпозиция Σ wₖ·e^{iξₖ} → (фазы, амплитуда); амплитуда ≈ 0, где узлы гасят друг друга. Неизвестные ключи
+        пропускаются."""
         keys = list(keys)
-        if weights is None:
-            weights = [1.0] * len(keys)
-        got = [(self._nodes[k], float(w)) for k, w in zip(keys, weights) if k in self._nodes]
+        weights = [1.0] * len(keys) if weights is None else list(weights)
+        rows = [(self._row[str(k)], float(w)) for k, w in zip(keys, weights) if str(k) in self._row]
         composite = np.zeros(self.n, dtype=complex)
-        if got:
-            composite += (np.array([w for _, w in got])[:, None] * np.exp(1j * np.stack([x for x, _ in got]))).sum(axis=0)
+        for r, w in rows:
+            composite += w * self.Z[r].cpu().numpy()
         return np.angle(composite) % TWO_PI, np.abs(composite)
 
-    def bind(self, key_a, key_b):
-        """Связывание FHRR (Plate): ξ_C = (ξ_A + ξ_B) mod 2π — новый узел, ни на кого не похожий и точно обратимый
-        (`unbind`). None без ключа."""
-        za, zb = self._nodes.get(key_a), self._nodes.get(key_b)
-        if za is None or zb is None:
-            return None
-        return (za + zb) % TWO_PI
-
-    def unbind(self, bound_phases, key_b):
-        """A из C = A⊛B: ξ_A = (ξ_C − ξ_B) mod 2π. None без ключа."""
-        zb = self._nodes.get(key_b)
-        if zb is None:
-            return None
-        return (np.asarray(bound_phases, dtype=float) - zb) % TWO_PI
-
-    def decode(self, phases, bar: float = 0.25):
-        """Какие узлы несёт фазовое поле — перекрытие выше `bar`. → {ключ: перекрытие} по убыванию."""
-        if self._k == 0:
-            return {}
-        o = self.sims(self._phasor(phases))
-        order = np.argsort(-o)
-        return {self._key_at[i]: round(float(o[i]), 3) for i in order[o[order] > bar]}
-
-    def related(self, cue, top_k: int = 5, sigma_k: float = 1.0) -> list:
-        """Что рядом с `cue` — ключом (его окрестность), списком ключей (их суперпозиция: что рядом со всеми) или
-        вложением (спроецированным). Родственные — выбросы над собственным распределением перекрытий (медиана + MAD),
-        порядок — перекрытие, приподнятое глубиной бассейна. → [(ключ, перекрытие)], без самих cue, не больше `top_k`;
-        [] при менее чем трёх узлах."""
-        if isinstance(cue, str):
-            xi, exclude = self._nodes.get(cue), {cue}
-            if xi is None:
-                return []
-        elif isinstance(cue, (list, tuple)) and cue and all(isinstance(c, str) for c in cue):
-            xi, exclude = self.superpose(cue)[0], set(cue)
-        else:
-            xi, exclude = self._project(np.asarray(cue, dtype=float)) % TWO_PI, set()
-        if self._k < 3:
-            return []
-        o = self.sims(self._phasor(xi))
-        keep = np.ones(self._k, dtype=bool)
-        for c in exclude:
-            r = self._row.get(c)
-            if r is not None:
-                keep[r] = False
-        if not keep.any():
-            return []
-        bar = adaptive_resonance_threshold(o[keep], sigma_k=sigma_k, robust=True)
-        rel = [(self._key_at[i], float(o[i])) for i in np.flatnonzero(keep & (o >= bar))]
-        # бар — по сырому перекрытию; глубина только переставляет прошедших: прожитое чаще приходит на ум первым
-        rel.sort(key=lambda t: -t[1] * (1.0 + np.log1p(self._depth(t[0]))))
-        return [(k, round(o, 3)) for k, o in rel][:top_k]
-
-    def _depth(self, key) -> float:
-        """Глубина узла — сколько его проживали: вес долговременного чанка, 0 для слова."""
-        e = self._durable_chunks.get(str(key))
-        return float(e[1]) if e else 0.0
-
-    # ── чанки: абстракция — суперпозиция членов, читается разворотом к ним ──
-    def _expand_chunk(self, key, _seen=None) -> "list | None":
-        """Чанк → фазы его конкретных членов рекурсивно (чанк чанков → … → конкретные); None, если это не чанк.
-        Сравнение идёт по конкретным членам, не по размытой верхней суперпозиции; `_seen` обрывает цикл."""
-        src = self._chunk_src.get(key)
-        if not src:
-            return None
-        if _seen is None:
-            _seen = set()
-        if key in _seen:
-            return None
-        _seen.add(key)
-        out = []
-        for mkey, mph in src:
-            sub = self._expand_chunk(mkey, _seen)
-            out.extend(sub if sub is not None else [mph])
-        return out
-
-    def _chunk_concrete_keys(self, key, _seen=None) -> set:
-        """Конкретные ключи под чанком (рекурсивно; конкретный отдаёт себя) — чтобы уже свёрнутое не сворачивать снова."""
-        if _seen is None:
-            _seen = set()
-        if key in _seen:
-            return set()
-        _seen.add(key)
-        src = self._chunk_src.get(key)
-        if not src:
-            return {key}
-        out: set = set()
-        for mk, _ in src:
-            out |= self._chunk_concrete_keys(mk, _seen)
-        return out
-
-    def held_portrait(self):
-        """Портрет окна — суперпозиция держимого → (фазы, амплитуда, что из неё читается)."""
-        keys = [k for k in self.held_keys() if k in self._nodes]
-        if not keys:
-            return None
-        phases, amp = self.superpose(keys)
-        return phases, amp, self.decode(phases, bar=0.0)
-
     # ── окно ──────────────────────────────────────────────────────────────────
+    def held_keys(self) -> list:
+        """Держимое окна по убыванию удержания («что держится в уме»)."""
+        h = self.hold.cpu().numpy()
+        rows = np.flatnonzero(h > 0)
+        return [self._key_at[r] for r in rows[np.argsort(-h[rows], kind="stable")]]
+
+    def window(self) -> list:
+        """Держимое окна в порядке входа: [(ключ, удержание)] — от давно вошедшего к последнему."""
+        h = self.hold.cpu().numpy()
+        e = self.entered.cpu().numpy()
+        rows = np.flatnonzero(h > 0)
+        return [(self._key_at[r], float(h[r])) for r in rows[np.argsort(e[rows], kind="stable")]]
+
+    def _hold_row(self, r: int, w: float) -> None:
+        """Удержание строки — до `w`, если меньше; вошедшее заново получает свой миг входа."""
+        if float(self.hold[r]) <= 0.0:
+            self._clock += 1.0
+            self.entered[r] = self._clock
+        self.hold[r] = max(float(self.hold[r]), float(w))
+
     def touch(self, key: str) -> bool:
         """Восприятие держит узел в окне: удержание — до полного, без пересадки, углубления и заряда (продолжение того же
         перцепта, не вход). False — узла в окне нет: нужен вход (`accrete_window`)."""
-        k = str(key)
-        if k not in self._hold:
+        r = self._row.get(str(key))
+        if r is None or float(self.hold[r]) <= 0.0:
             return False
-        self._hold[k] = 1.0
+        self.hold[r] = 1.0
         return True
 
-    def accrete_window(self, items, fray: float = 1.0, decay: float = 0.85, drop: float = 0.2,
+    def accrete_window(self, items, fray: float = 1.0, decay: float = 0.85, drop: float = HOLD_FLOOR,
                        capacity: int = 7, chunk_min: int = 3, charge: float = 0.0) -> None:
         """Рабочая память копит портрет, а не сбрасывается на вход. `items` — (ключ, фазы[, удержание]): вход освежает
-        удержание до полного, шаг мысли несёт энергию, с которой пришёл. Новое вытесняет держимое — × decay^(fray · доля
-        нового во входе): связное продолжение почти не осыпает, скачок темы — быстро; уже держимое вход только освежает,
-        и вещь, видимая кадр за кадром, окна не старит. Остывает окно мигом (`age`). Ниже `drop` — забыто.
-        Состарившийся связный избыток сверх `capacity` сворачивается в чанк — широта держится абстракцией, а не
-        отбрасыванием. `charge` — значимость момента (событие мира): заряжает весь портрет в меру удержания."""
-        new = sum(1 for it in items if str(it[0]) not in self._hold)
-        f = max(0.0, float(fray)) * new / len(items) if items else 0.0
-        if f > 0.0:
-            for k in list(self._hold):
-                self._hold[k] *= decay ** f
+        удержание до полного, шаг мысли несёт энергию, с которой пришёл; волна узла — та, с которой он вошёл. Новое вытесняет
+        держимое — × decay^(fray · доля нового во входе): связное продолжение почти не осыпает, скачок темы — быстро. Ниже
+        `drop` — забыто. Состарившийся связный избыток сверх `capacity` сворачивается в чанк — широта держится абстракцией, а
+        не отбрасыванием. `charge` — значимость момента (событие мира): заряжает весь портрет в меру удержания."""
+        if not items:
+            return
+        rows = []
         for it in items:
             key = str(it[0])
-            w = float(it[2]) if len(it) > 2 else 1.0              # энергия переносится по ребру, не создаётся им
-            self._hold_set(key, np.asarray(it[1], dtype=float) % TWO_PI, max(self._hold.get(key, 0.0), w))
-        for k in [k for k, w in self._hold.items() if w < drop]:
-            self._hold_drop(k, forget=True)
-        _mc = float(charge)
-        if _mc > 0.0:
-            for _k, _w in self._hold.items():
-                self._charge[_k] = self._charge.get(_k, 0.0) + _mc * float(_w)
+            r = self._row.get(key)
+            rows.append(r if r is not None else self._alloc(key, it[1]))
+        new = sum(1 for r in rows if float(self.hold[r]) <= 0.0)
+        f = max(0.0, float(fray)) * new / len(items)
+        if f > 0.0:
+            self.hold.mul_(float(decay) ** f)
+        for it, r in zip(items, rows):
+            self._set_wave(r, it[1])
+            self._hold_row(r, float(it[2]) if len(it) > 2 else 1.0)   # энергия переносится по ребру, не создаётся им
+        self.hold.masked_fill_((self.hold > 0) & (self.hold < float(drop)), 0.0)
+        if float(charge) > 0.0:
+            self.charge.add_(float(charge) * self.hold)
         self._chunk_aged(capacity, chunk_min)
-        self._sync_window()
+        self._sweep()
 
-    def age(self, decay: float) -> None:
-        """Миг остывания окна — собственный темп поля (`Runtime._moment`): всё держимое × `decay`; забытое ниже порога
-        снимает следующий `accrete_window`."""
-        for k in list(self._hold):
-            self._hold[k] *= decay
+    def _held(self) -> dict:
+        """Держимое окна: {ключ: удержание}."""
+        h = self.hold.cpu().numpy()
+        return {self._key_at[r]: float(h[r]) for r in np.flatnonzero(h > 0)}
+
+    def _drop(self, key: str) -> None:
+        r = self._row.get(str(key))
+        if r is not None:
+            self.hold[r] = 0.0
+
+    # ── чанки: абстракция — суперпозиция членов, читается разворотом к ним ──
+    def chunk_members(self, key) -> list:
+        """Ключи, свёрнутые в чанк или имя, — один уровень разворота, в порядке предложения; пусто для конкретного."""
+        r = self._row.get(str(key))
+        if r is None:
+            return []
+        w = self.C[r].cpu().numpy()
+        rows = np.flatnonzero(w > 0)
+        return [self._key_at[i] for i in rows[np.argsort(w[rows], kind="stable")]]
+
+    def concrete_members(self, key, _seen=None) -> set:
+        """Конкретные ключи под чанком (рекурсивно; конкретный отдаёт себя) — чтобы уже свёрнутое не сворачивать снова."""
+        _seen = set() if _seen is None else _seen
+        k = str(key)
+        if k in _seen:
+            return set()
+        _seen.add(k)
+        members = self.chunk_members(k) if k.startswith(("chunk:", "имя:")) else []
+        if not members:
+            return {k}
+        out: set = set()
+        for m in members:
+            out |= self.concrete_members(m, _seen)
+        return out
 
     def _chunk_aged(self, capacity: int, chunk_min: int) -> None:
-        """Состарившийся избыток окна (сверх `capacity` по удержанию) сворачивается в чанк-суперпозицию; чанк сам может
-        войти в следующий — абстракция над абстракцией. Отбор — само со-удержание: что пережило остывание вместе, то и
-        есть со-активный набор."""
+        """Состарившийся избыток окна (сверх `capacity` по удержанию) сворачивается в чанк-суперпозицию; чанк сам может войти в
+        следующий — абстракция над абстракцией. Отбор — само со-удержание: что пережило остывание вместе, то и есть со-активный
+        набор."""
         if chunk_min <= 0:
             return                                               # окно без абстракции: держится и осыпается, не сворачивается
+        assoc = bool((self.A > 0).any())
         for _ in range(self.n):
-            concretes = sorted(((self._hold.get(k, 0.0), k) for k in self._hold_phases), reverse=True)
+            held = self._held()
+            concretes = sorted(((w, k) for k, w in held.items()), reverse=True)
             if len(concretes) <= capacity:
                 return
             aged = [k for _, k in concretes[capacity:]]
@@ -791,22 +570,22 @@ class BeliefCore(Belief):
                 return
             if len(aged) == 1 and str(aged[0]).startswith("chunk:"):
                 return                                           # чанк из одного чанка ничего не абстрагирует
-            if self._durable_assoc:
+            if assoc:
                 # у органа со-удержания хвост — слова последнего предложения и прежние чанки: чужой чанк входит в новую
                 # абстракцию, только если его члены стоят рядом с новыми словами
-                held_chunks = [k for k in self._hold_phases if str(k).startswith("chunk:")]
+                held_chunks = [k for k in held if str(k).startswith("chunk:")]
                 aged_c = [k for k in aged if not str(k).startswith("chunk:")]
                 covered_all: set = set()
                 for ck in held_chunks:
-                    mem = self._chunk_concrete_keys(ck)
+                    mem = self.concrete_members(ck)
                     again = [k for k in aged_c if k in mem]
                     if again and len(again) >= 0.5 * len(mem):
                         # повтор держит чанк, а состарившиеся члены отпускаются без углубления: повтор узнаётся на точке
-                        self._hold[ck] = max(self._hold.get(ck, 0.0), max(self._hold.get(k, 0.0) for k in again))
+                        self.hold[self._row[ck]] = max(held[ck], max(held[k] for k in again))
                     covered_all |= set(again)
                 if covered_all:
                     for k in sorted(covered_all):
-                        self._hold_drop(k)
+                        self._drop(k)
                     continue
                 fresh_c = [k for k in aged if not str(k).startswith("chunk:")]
                 # хаб (служебное слово) стоит рядом со всем: связь считается только между не-хабами
@@ -816,92 +595,78 @@ class BeliefCore(Belief):
                 kept = []
                 for k in aged:
                     if str(k).startswith("chunk:"):
-                        members = [m for m in self._chunk_concrete_keys(k) if self.clustering(m) >= bar]
+                        members = [m for m in self.concrete_members(k) if self.clustering(m) >= bar]
                         if not any(self._assoc_between(m, c) for m in members for c in fresh_nh):
                             continue
                     kept.append(k)
                 aged = kept
                 if len(fresh_c) < chunk_min:
                     return
-            phs = [self._hold_phases[k] for k in aged]
-            mkeys = list(aged)
             # конкретное, уже покрытое чанком того же хвоста, избыточно — отпускается, а не заворачивается ещё раз
             covered: set = set()
-            for k in mkeys:
+            for k in aged:
                 if str(k).startswith("chunk:"):
-                    covered |= self._chunk_concrete_keys(k)
-            redundant = [k for k in mkeys if not str(k).startswith("chunk:") and k in covered]
+                    covered |= self.concrete_members(k)
+            redundant = [k for k in aged if not str(k).startswith("chunk:") and k in covered]
             if redundant:
                 for k in redundant:
-                    self._hold_drop(k)
+                    self._drop(k)
                 continue
-            self._lay_chunk(mkeys, phs)
+            self._lay_chunk(aged, [self.phases(k) for k in aged])
+
+    def _assoc_between(self, a, b) -> bool:
+        ra, rb = self._row.get(str(a)), self._row.get(str(b))
+        return ra is not None and rb is not None and float(self.A[ra, rb]) > 0.0
 
     def _lay_chunk(self, mkeys, phs) -> str:
-        """Положить чанк — суперпозицию членов — в окно (члены уходят из удержания, чанк держит их весом сильнейшего) с
-        разворотом и долговременной консолидацией. Один закон для хвоста окна, точки предложения и чанка из чанков.
-        → ключ долговременного чанка — свой или тот, в который слился."""
-        composite = np.zeros(self.n, dtype=complex)
-        for ph in phs:
-            composite += np.exp(1j * ph)
-        chunk_key = "chunk:" + "|".join(sorted(str(k) for k in mkeys))
-        chunk_w = max(self._hold.get(k, 0.0) for k in mkeys)
-        member_phases = [ph.copy() for ph in phs]
+        """Положить чанк — суперпозицию членов — в окно (члены уходят из удержания, чанк держит их весом сильнейшего). Тот же
+        чанк — тождество набора: доля общих конкретных членов больше половины (Jaccard), никогда созвучие суперпозиций (у
+        словаря коррелированные коды сливали всё); узнанный углубляется и держится сам, иначе ложится новый долговременный.
+        → ключ чанка."""
+        held = self._held()
+        chunk_w = max(held.get(str(k), 0.0) for k in mkeys)
+        mine: set = set()
         for k in mkeys:
-            self._hold_drop(k)
-        self._hold_set(chunk_key, np.angle(composite) % TWO_PI, chunk_w)
-        self._set_src(chunk_key, list(zip(mkeys, member_phases)))
-        # узнать среди долговременных: бар — собственная ширина бассейна (как тесно на нём сидят принятые), ⊕
-        # однозначный выброс среди долговременных — возврат, которого бассейн ещё не выучил
-        cph = self._hold_phases[chunk_key]
-        own = min(float(np.cos(cph - np.asarray(p)).mean())
-                  for _, p in self._chunk_src[chunk_key])
-        best_k, best_res = None, own
-        # сравнение только внутри яруса: чанк чанков — не возврат чанка, который он суперпонирует
-        cand_l2 = any(str(mk).startswith("chunk:") for mk, _ in self._chunk_src[chunk_key])
-        dks = [d for d, e in self._durable_chunks.items()
-               if str(d).startswith("chunk:") and any(str(mk).startswith("chunk:") for mk, _ in e[2]) == cand_l2]
-        if self.merge_by == "identity":
-            # словарь: тот же набор с точностью до случайного слова — доля общих членов, не созвучие суперпозиций
-            dks = []
-            if chunk_key in self._durable_chunks:
-                best_k, best_res = chunk_key, 1.0
-            else:
-                mine = set(self._chunk_concrete_keys(chunk_key))
-                for dk, entry in self._durable_chunks.items():
-                    if not str(dk).startswith("chunk:"):
-                        continue                                 # имя — не предложение
-                    theirs = {m for m, _ in entry[2] if not str(m).startswith("chunk:")}
-                    if not theirs or not mine:
-                        continue
-                    j = len(mine & theirs) / len(mine | theirs)
-                    if j > 0.5 and j > best_res:
-                        best_k, best_res = dk, j
-        if dks:
-            sims = np.cos(cph - np.stack([self._durable_chunks[d][0] for d in dks])).mean(axis=1)
-            bi = int(sims.argmax())
-            rest = np.delete(sims, bi)
-            matched = sims[bi] >= self._durable_chunks[dks[bi]][3]
-            if not matched and rest.size >= _ADAPTIVE_MIN_SAMPLES:
-                # hard_floor — пол возвращаемого бара, не запасной путь: молодой набор решает ширина
-                matched = sims[bi] >= adaptive_resonance_threshold(
-                    rest, sigma_k=_DURABLE_OUTLIER_K, hard_floor=0.0, robust=True)
-            if matched:
-                best_k, best_res = dks[bi], float(sims[bi])
-        if best_k is not None:
-            # узнан → бассейн углубляется; фазы и члены стабильны (иначе копится вложенность), ширина — среднее − σ
-            # принятых невязок: хорошие слияния стягивают её, одиночный выброс не раскрывает навсегда
-            self._durable_chunks[best_k][1] += _DURABLE_CHUNK_DEEPEN
-            acc = self._durable_chunks[best_k][4]
+            mine |= self.concrete_members(k)
+        for k in mkeys:
+            self._drop(k)
+        best, best_res = None, 0.5
+        for r in (self.live & (self.area == CHUNK) & (self.depth > 0)).nonzero().flatten().tolist():
+            theirs = {m for m in self.chunk_members(self._key_at[r]) if not str(m).startswith("chunk:")}
+            if not theirs or not mine:
+                continue
+            j = len(mine & theirs) / len(mine | theirs)
+            if j > best_res:
+                best, best_res = self._key_at[r], j
+        if best is not None:
+            # узнан → бассейн углубляется; волна и члены стабильны (иначе копится вложенность), ширина — среднее − σ принятых
+            # невязок: хорошие слияния стягивают её, одиночный выброс не раскрывает навсегда
+            r = self._row[best]
+            self.depth[r] += _DURABLE_CHUNK_DEEPEN
+            acc = self._accepted.setdefault(best, [])
             acc.append(best_res)
-            if len(acc) > _DURABLE_ACCEPT_MEMORY:
-                acc.pop(0)
+            del acc[:-_DURABLE_ACCEPT_MEMORY]
             a = np.asarray(acc, dtype=float)
-            self._durable_chunks[best_k][3] = float(a.mean() - a.std())
-        else:
-            self._durable_chunks[chunk_key] = [cph.copy(), _DURABLE_CHUNK_INIT,
-                                               list(self._chunk_src[chunk_key]), own, [own]]
-        return best_k if best_k is not None else chunk_key
+            self.width[r] = float(a.mean() - a.std())
+            self._hold_row(r, chunk_w)
+            return best
+        composite = np.sum([np.exp(1j * np.asarray(p, dtype=float)) for p in phs], axis=0)
+        ck = f"chunk:#{self._n_chunks}"
+        self._n_chunks += 1
+        r = self._alloc(ck, np.angle(composite) % TWO_PI)
+        cph = np.angle(composite)
+        own = min(float(np.cos(cph - np.asarray(p, dtype=float)).mean()) for p in phs)
+        for i, k in enumerate(mkeys):
+            m = self._row.get(str(k))
+            if m is None:
+                m = self._alloc(str(k), phs[i])
+            self.C[r, m] = float(i + 1)                           # номер члена — порядок разворота
+        self.depth[r] = _DURABLE_CHUNK_INIT
+        self.width[r] = own
+        self._accepted[ck] = [own]
+        self._hold_row(r, chunk_w)
+        self._closure_stale = True
+        return ck
 
     def close_sentence(self, items) -> "str | None":
         """Точка кладёт предложение чанком — суперпозицией его слов — тут же: слова остаются в окне, чанк держит их сверху.
@@ -917,40 +682,25 @@ class BeliefCore(Belief):
         if len(keys) < 2:
             return None
         ck = self._lay_chunk(keys, phs)
-        for key, ph in zip(keys, phs):                          # внутренность остаётся горячей
-            self._hold_set(key, ph, 1.0)
-        held_key = "chunk:" + "|".join(sorted(keys))
-        self.plant_node(held_key, self._hold_phases[held_key])
+        for key in keys:                                         # внутренность остаётся горячей
+            self._hold_row(self._row[key], 1.0)
         prev = self._last_chunk
-        if prev is not None and prev != ck:
-            pp, cp = self._chunk_phases(prev), self._chunk_phases(ck)
-            if pp is not None and cp is not None:
-                self.plant_edge(pp, cp, durable=(prev, ck))
+        if prev is not None and prev != ck and prev in self._row:
+            self.E[self._row[prev], self._row[ck]] += 1.0
         self._last_chunk = ck
         return ck
 
-    def _chunk_phases(self, key):
-        """Фазы чанка по ключу: долговременные, держимые или конца связи — где он ещё есть."""
-        entry = self._durable_chunks.get(str(key))
-        if entry is not None:
-            return np.asarray(entry[0], dtype=float)
-        ph = self._hold_phases.get(str(key))
-        if ph is None:
-            ph = self._link_nodes.get(str(key))
-        return None if ph is None else np.asarray(ph, dtype=float)
-
     def chunk_chain(self, depth: int = 24) -> list:
-        """Цепь предложений — от последнего чанка назад по «что за чем» среди чанков, в порядке разговора. Чтение, не
-        ход: начинается со свежего поля и усталости после себя не оставляет, но внутри чтения пройденное устаёт — от
-        повторённого чанка назад ведут два ребра, и обход достаёт обе ветви."""
-        k = self._k
-        saved = self._fat[:k].copy()
-        self._fat[:k] = 0.0
+        """Цепь предложений — от последнего чанка назад по «что за чем» среди чанков, в порядке разговора. Чтение, не ход:
+        начинается со свежего поля и усталости после себя не оставляет, но внутри чтения пройденное устаёт — от повторённого
+        чанка назад ведут два ребра, и обход достаёт обе ветви."""
+        saved = self.fat.clone()
+        self.fat.zero_()
         cur, out = self._last_chunk, []
-        while cur is not None and len(out) < int(depth):
+        while cur is not None and cur in self._row and len(out) < int(depth):
             out.append(cur)
             cur, _ = self.next_of(cur, backward=True, adapt=True)
-        self._fat[:k] = saved
+        self.fat.copy_(saved)
         seen: set = set()
         chain = []
         for c in reversed(out):
@@ -959,56 +709,30 @@ class BeliefCore(Belief):
                 chain.append(c)
         return chain
 
-    def _read_among(self, theta, cands, adapt: bool = True) -> tuple:
-        """Чтение среди `cands`: перекрытие × бодрость; `adapt` — победитель устаёт (ход), иначе чтение."""
-        if self._k == 0 or not cands:
-            return None, 0.0
-        o = self.sims(self._phasor(theta)) * self._awake()
-        o = np.where(self._rows_where(keys=cands), o, -np.inf)
-        i = int(np.argmax(o))
-        if not np.isfinite(o[i]) or o[i] <= 0.0:
-            return None, 0.0
-        if adapt:
-            self._tire_row(i)
-        return self._key_at[i], float(o[i])
-
-    def container_of(self, key, adapt: bool = True) -> tuple:
-        """Вверх: чанк, внутри которого стоит узел, — чтение среди чанков-контейнеров (слово в трёх предложениях — три
-        контейнера, выбирает свежее)."""
-        xi = self._nodes.get(str(key))
-        if xi is None:
-            return None, 0.0
-        return self._read_among(xi, self._containers().get(str(key), ()), adapt=adapt)
-
-    def member_of(self, key, adapt: bool = True) -> tuple:
-        """Вниз: свежий член чанка — чтение среди его членов от фаз суперпозиции."""
-        xi = self._nodes.get(str(key))
-        if xi is None:
-            return None, 0.0
-        cands = [m for m, _ in (self._chunk_src.get(str(key)) or []) if m in self._nodes]
-        return self._read_among(xi, cands, adapt=adapt)
-
-    def chunk_members(self, key: str) -> list:
-        """Ключи, свёрнутые в чанк, — один уровень разворота; пусто для конкретного."""
-        src = self._chunk_src.get(str(key))
-        return [mk for mk, _ in src] if src else []
+    def depth_of(self, key) -> float:
+        """Глубина узла — сколько его проживали: вес долговременного бассейна (чанк, имя), 0 для прочих."""
+        r = self._row.get(str(key))
+        return 0.0 if r is None else float(self.depth[r])
 
     def chunk_name(self, key: str) -> "str | None":
-        """Имя, заработанное долговременным чанком, или None: названный чанк входит в суперпозицию яруса выше одним
-        словом (`docs/wave-operations.ru.md`, «Абстракция и иерархия»)."""
+        """Имя, заработанное долговременным чанком, или None: названный чанк входит в суперпозицию яруса выше одним словом."""
         return self._chunk_names.get(str(key))
 
-    def name_gate(self, chunk_key: str, name_phases: np.ndarray, sigma_k: float = 1.5,
-                  n_rand: int = 48) -> "tuple[bool, float, float]":
+    def unnamed_held_chunks(self) -> list:
+        """Долговременные чанки, которые окно держит, а имени у них нет, — кого назвать."""
+        held = set(self.held_keys())
+        return [k for k in held if str(k).startswith("chunk:") and k not in self._chunk_names
+                and float(self.depth[self._row[k]]) > 0.0]
+
+    def name_gate(self, chunk_key: str, name_phases, sigma_k: float = 1.5, n_rand: int = 48) -> "tuple[bool, float, float]":
         """Волновые ворота имени, предложенного S2: имя принимается, если оно ложится на членов чанка выше, чем типичное
-        знакомое слово (бар — среднее + kσ по контрольным словам поля без членов этого чанка на любой глубине; случайные
-        фазы — лишь на холодном старте). Резонанс — с членами, не с размытой суперпозицией. → (принято, резонанс, бар)."""
-        src = self._chunk_src.get(str(chunk_key))
-        if not src:
+        знакомое слово (бар — среднее + kσ по контрольным узлам поля без членов этого чанка на любой глубине; случайные фазы —
+        лишь на холодном старте). Резонанс — с членами, не с размытой суперпозицией. → (принято, резонанс, бар)."""
+        members = self.chunk_members(chunk_key)
+        if not members:
             return False, 0.0, 0.0
-        # член представлен тем, что он есть в поле: названный подчанк — фазами имени, прочий — своими фазами
-        MP = np.stack([np.asarray(self._chunk_name_ph.get(str(mk), np.asarray(mp, dtype=float)), dtype=float)
-                       for mk, mp in src])
+        # член представлен тем, что он есть в поле: названный подчанк — фазами имени, прочий — своей волной
+        MP = np.stack([np.asarray(self._chunk_name_ph.get(str(m), self.phases(m)), dtype=float) for m in members])
         nph = np.asarray(name_phases, dtype=float)[: self.n] % TWO_PI
 
         def fit(ph):                                          # средний резонанс с членами; `ph` — (n,) или стопка (k, n)
@@ -1019,146 +743,245 @@ class BeliefCore(Belief):
                                    for s in range(0, len(ph), _GATE_BLOCK)])
 
         res = fit(nph)
-        excluded = self._chunk_concrete_keys(str(chunk_key)) | {str(mk) for mk, _ in src}
-        ctrl = [np.asarray(v, dtype=float) for k, v in self._link_nodes.items() if str(k) not in excluded]
+        excluded = self.concrete_members(str(chunk_key)) | set(members)
+        anchored = self._anchored().cpu().numpy()
+        ctrl = [r for r, k in enumerate(self._key_at) if k is not None and anchored[r] and k not in excluded]
         if len(ctrl) >= 3:
-            a = fit(np.stack(ctrl))
+            a = fit(np.angle(self.Z[ctrl].cpu().numpy()) % TWO_PI)
         else:
             a = fit(np.random.default_rng(self._seed).uniform(0, TWO_PI, (n_rand, self.n)))
         bar = float(a.mean() + sigma_k * a.std())
         return res > bar and res > 0.0, res, bar
 
-    def name_chunk(self, key: str, name: str, name_phases: np.ndarray,
-                   sigma_k: float = 1.0) -> bool:
+    def name_chunk(self, key: str, name: str, name_phases, sigma_k: float = 1.0) -> bool:
         """Дать долговременному чанку имя, если оно проходит `name_gate`; имя — прочитанная метка, ключ чанка остаётся
         адресом членов. → принято ли."""
         fits, _res, _bar = self.name_gate(key, name_phases, sigma_k=sigma_k)
-        if fits and str(key) in self._durable_chunks:
+        r = self._row.get(str(key))
+        if fits and r is not None and float(self.depth[r]) > 0.0:
             self._chunk_names[str(key)] = name
             self._chunk_name_ph[str(key)] = np.asarray(name_phases, dtype=float)[: self.n] % TWO_PI
         return fits
 
+    # ── миг мысли — граф устройства ─────────────────────────────────────────────
+    def _moment_body(self, io):
+        """ОДИН МИГ МЫСЛИ без ветвлений: от курсора боя — шаг вбок по полю «что за чем» среди своей популяции (слово среди слов,
+        чанк среди чанков), вниз — к свежему члену (чанк, имя) или вверх — в свежий контейнер (слово); между ярусами решает
+        свежесть (проекция и перекрытие — разные единицы); в тупике поле напоминает, что лежит рядом с держимым (выброс над
+        своим распределением, глубокое — первым). Шаг несёт энергию курсора, остывшую мигом и давлением сна; пройденный устаёт,
+        всякая усталость отдыхает; окно остывает; ниже порога — забыто. «Шага нет» — множитель ноль, не ветка. → [строка шага
+        или −1, энергия, забыто ли что-то]."""
+        import torch
+        args = io.args
+        cur = args[0].long()
+        open_ = args[1] > 0
+        decay = args[2].float()
+        pressure = args[3].float()
+        cap = self.Z.shape[0]
+        ar = io.ar
+        valid = open_ & (cur >= 0)
+        c = cur.clamp(min=0)
+        at = lambda t, i: t.index_select(0, i.view(1)).squeeze(0)   # индекс на устройстве — без остановки хоста
+        h = torch.where(valid, at(self.hold, c), torch.zeros_like(self.hold[0]))
+        go = h >= HOLD_FLOOR
+        awake = HALF_SATURATED + (1.0 - HALF_SATURATED) * (1.0 - self.fat / (self.fat.max() + 1e-12))
+        z = at(self.Z, c)
+        area_c = at(self.area, c)
+        is_cont = (area_c == CHUNK) | (area_c == NAME)
+        in_w, out_w = self.E.sum(0), self.E.sum(1)
+        neg = torch.full((cap,), float("-inf"), device=self.Z.device)
+        # вбок — по полю «что за чем», выведенному из волн и весов
+        cz = self.Z.conj() @ z
+        u = self.E.T @ cz.real + 1j * (self.E.T @ cz.imag)
+        v = (self.Z.T @ u.to(self.Z.dtype)) / self.n
+        proj = (self.Z.conj() @ v).real / self.n
+        spec = torch.where(in_w > 0, at(self.E, c) / in_w.clamp_min(1e-12), torch.zeros_like(in_w))
+        pop = torch.where(area_c == CHUNK, self.area == CHUNK, self.area != CHUNK)
+        m_lat = self.live & pop & ~((self.area == CHUNK) & ((in_w + out_w) <= 0)) & (ar != c)
+        s_lat = torch.where(m_lat, proj * awake * spec, neg)
+        lat = s_lat.argmax()
+        lat_ok = at(s_lat, lat) > 0
+        # вниз — среди членов; вверх — среди контейнеров на любой глубине
+        ov = (self.Z.conj() @ z).real / self.n * awake
+        m_ver = self.live & torch.where(is_cont, at(self.C, c) > 0, at(self.Cstar.T, c) > 0)
+        s_ver = torch.where(m_ver, ov, neg)
+        ver = s_ver.argmax()
+        ver_ok = at(s_ver, ver) > 0
+        take_lat = lat_ok & (~ver_ok | (at(awake, lat) >= at(awake, ver)))
+        take_ver = ~take_lat & ver_ok
+        # в тупике — что лежит рядом с держимым (слова, имена, чанки)
+        kinds = (self.area == WORD) | (self.area == NAME) | (self.area == CHUNK)
+        held_k = self.live & (self.hold > 0) & kinds
+        cue_sum = (self.Z * held_k[:, None]).sum(0)
+        cue = cue_sum / cue_sum.abs().clamp_min(1e-12)
+        o = (self.Z.conj() @ cue).real / self.n
+        keep = self.live & ~held_k
+        cnt = keep.sum()
+        ok_v = torch.where(keep, o, torch.full_like(o, float("nan")))
+        med = torch.nanmedian(ok_v)
+        mad = torch.nanmedian((ok_v - med).abs())
+        bar = torch.where(cnt >= _ADAPTIVE_MIN_SAMPLES, med + mad, torch.zeros_like(med))
+        rank = torch.where(keep & (o >= bar), o * (1.0 + torch.log1p(self.depth)), neg)
+        top_v, top_i = torch.topk(rank, 5)
+        elig = torch.isfinite(top_v) & kinds[top_i]
+        pick = torch.argmax(elig.float() * torch.arange(5, 0, -1, device=self.Z.device, dtype=torch.float32))
+        rem = at(top_i, pick)
+        rem_ok = elig.any() & held_k.any()
+        minus = torch.full_like(cur, -1)
+        nxt = torch.where(go & take_lat, lat, torch.where(go & take_ver, ver, torch.where(go & rem_ok, rem, minus)))
+        stepped = nxt >= 0
+        hit = (ar == nxt) & stepped
+        # усталость: пройденный устаёт, всякая отдыхает
+        self.fat.mul_(FATIGUE_KEEP).add_(hit.float())
+        energy = torch.where(stepped, h * decay / (1.0 + pressure), torch.zeros_like(h))
+        # окно остывает мигом; шаг входит в окно своей энергией
+        self.hold.mul_(decay)
+        fresh = hit & (self.hold <= 0)
+        self.entered.copy_(torch.where(fresh, io.clock, self.entered))
+        self.hold.copy_(torch.where(hit, torch.maximum(self.hold, energy), self.hold))
+        dropped = (self.hold > 0) & (self.hold < HOLD_FLOOR)
+        self.hold.masked_fill_(dropped, 0.0)
+        return torch.stack([nxt.float(), energy.float(), dropped.any().float()])
+
+    def moment(self, cursor: "str | None", open_: bool, decay: float, pressure: float) -> tuple:
+        """Миг мысли — повтор записи (`adapters.device`): курсор и часы кладутся в буферы записи, запись повторяется, назад едет
+        одна строка. Без видеокарты — тот же шаг прямо. → (шаг — ключ | None, энергия)."""
+        torch, dev = _torch()
+        self._closure()
+        io = self._io
+        if io is None:
+            from adapters.device import capture
+            cuda = dev.type == "cuda"
+            io = SimpleNamespace(args=torch.zeros(4, dtype=torch.float64, device=dev),
+                                 host=torch.zeros(4, dtype=torch.float64, pin_memory=cuda),
+                                 clock=torch.zeros((), dtype=torch.float32, device=dev),
+                                 ar=torch.arange(self.Z.shape[0], device=dev), out=None, graph=None,
+                                 body=self._moment_body)
+            capture(io, self._moment_body, (self.fat, self.hold, self.entered))
+            self._io = io
+        r = self._row.get(str(cursor)) if cursor is not None else None
+        io.host.numpy()[:] = (-1 if r is None else r, 1.0 if open_ else 0.0, float(decay), float(pressure))
+        io.args.copy_(io.host, non_blocking=True)
+        self._clock += 1.0
+        io.clock.fill_(self._clock)
+        from adapters.device import replay
+        got = replay(io).cpu().numpy()
+        nxt = int(got[0])
+        if got[2] > 0:
+            self._sweep()
+        return (self._key_at[nxt] if nxt >= 0 else None), float(got[1])
+
     # ── ночь ──────────────────────────────────────────────────────────────────
     def rem_downscale(self, factor: float = _DURABLE_REM_FACTOR, floor: float = _DURABLE_REM_FLOOR) -> list:
-        """Ночь (Tononi SHY): каждый долговременный бассейн и каждая связь слабеют законом глубины (`downscaled`:
-        глубокое распадается медленнее); заряженное у порога добирается (решает исход ровно у порога), ниже `floor` —
-        атрофия. После ночи поле и члены пересобираются. → ключи ушедшего."""
+        """Ночь (Tononi SHY): каждый долговременный бассейн и каждая связь слабеют законом глубины (`downscaled`: глубокое
+        распадается медленнее); заряженное у порога добирается (решает исход ровно у порога), ниже `floor` — атрофия. Узел без
+        связи и не держимый уходит. → ушедшее."""
+        import torch
         pruned: list = []
-        for store in (self._durable_chunks,):
-            for k in list(store):
-                store[k][1] = downscaled(store[k][1], factor, floor)
-                q = float(self._charge.get(k, 0.0))
-                if q > 0.0:
-                    _f = max(float(floor), 1e-9)
-                    near = max(0.0, 1.0 - abs(store[k][1] - _f) / _f)   # добор пиком у порога, не «чем слабее, тем больше»
-                    store[k][1] += q * _f * near
-                    self._charge[k] = q * float(factor)           # заряд и сам тает за ночь
-                if store[k][1] < float(floor):
-                    del store[k]
-                    self._chunk_names.pop(k, None)               # ушедший чанк теряет имя
-                    self._chunk_name_ph.pop(k, None)
-                    self._lex_sum.pop(k, None)                   # ушедшее имя теряет свои формы
-                    self._lex_forms.pop(k, None)
-                    pruned.append(k)
-        for links, arrow in ((self._durable_edges, "→"), (self._durable_assoc, "↔")):   # связи — тем же законом
-            for e in list(links):
-                w = downscaled(links[e], factor, floor)
+        fl = max(float(floor), 1e-9)
+        d = self.depth.cpu().numpy().astype(float)
+        q = self.charge.cpu().numpy().astype(float)
+        for r in np.flatnonzero(d > 0):
+            nd = float(downscaled(d[r], factor, floor))
+            if q[r] > 0.0:
+                nd += q[r] * fl * max(0.0, 1.0 - abs(nd - fl) / fl)   # добор пиком у порога, не «чем слабее, тем больше»
+            d[r] = nd
+            if nd < float(floor):
+                key = self._key_at[r]
+                d[r] = 0.0
+                self.C[r] = 0
+                self.lex[r] = 0
+                self._chunk_names.pop(key, None)                 # ушедший чанк теряет имя
+                self._chunk_name_ph.pop(key, None)
+                pruned.append(key)
+        self.depth.copy_(torch.as_tensor(d, dtype=torch.float32, device=self.depth.device))
+        self.charge.mul_(float(factor))                           # заряд и сам тает за ночь
+        for M, arrow in ((self.E, "→"), (self.A, "↔")):          # связи — тем же законом
+            W = M.cpu().numpy().astype(float)
+            ij = np.argwhere(W > 0)
+            if arrow == "↔":
+                ij = ij[ij[:, 0] < ij[:, 1]]
+            for i, j in ij:
+                w = float(downscaled(W[i, j], factor, floor))
                 if w < float(floor):
-                    del links[e]
-                    pruned.append(f"{e[0]}{arrow}{e[1]}")
-                else:
-                    links[e] = w
-        alive = {k for e in list(self._durable_edges) + list(self._durable_assoc) for k in e}
-        alive |= {m for forms in self._lex_forms.values() for m in forms}   # форма живёт, пока живо её имя
-        for k in [k for k in self._link_nodes if k not in alive]:   # узел без единой связи уходит из стоячих
-            del self._link_nodes[k]
-        for k in [k for k in self._labels if k not in alive and k not in self._hold]:
-            del self._labels[k]                                  # у ушедшей волны нет и голоса
-        self._assoc_nb = {}
-        for a, b in self._durable_assoc:
-            self._assoc_nb.setdefault(a, set()).add(b)
-            self._assoc_nb.setdefault(b, set()).add(a)
-        self._rebuild()
+                    w = 0.0
+                    pruned.append(f"{self._key_at[i]}{arrow}{self._key_at[j]}")
+                W[i, j] = w
+                if arrow == "↔":
+                    W[j, i] = w
+            M.copy_(torch.as_tensor(W, dtype=torch.float32, device=M.device))
+        self._closure_stale = True
+        self._sweep()
         return pruned
 
     def forget(self, keys) -> None:
-        """Узлы ушли из мира (умерла яма места): их долговременные рёбра уходят с ними, связанные только ими концы — тоже;
-        поле пересобирается."""
-        dead = {str(k) for k in keys}
-        for e in [e for e in self._durable_edges if e[0] in dead or e[1] in dead]:
-            del self._durable_edges[e]
-        alive = {k for e in list(self._durable_edges) + list(self._durable_assoc) for k in e}
-        alive |= {m for forms in self._lex_forms.values() for m in forms}   # форма живёт, пока живо её имя
-        for k in dead:
-            if k not in alive:
-                self._link_nodes.pop(k, None)
-        self._rebuild()
-
-    def held_keys(self) -> list:
-        """Держимое окна по убыванию удержания («что держится в уме»)."""
-        return [k for k, _ in sorted(self._hold.items(), key=lambda t: -t[1])]
+        """Узлы ушли из мира (умерла яма места): их рёбра уходят с ними, связанные только ими — тоже."""
+        rows = [self._row[str(k)] for k in keys if str(k) in self._row]
+        for r in rows:
+            self.E[r] = 0
+            self.E[:, r] = 0
+        self._sweep()
 
     def mass(self) -> float:
-        """Сумма всего, что ночь спускает: рёбра, звёзды, чанки — доля ядра в давлении сна."""
-        return float(sum(self._durable_edges.values()) + sum(self._durable_assoc.values())
-                     + sum(float(e[1]) for e in self._durable_chunks.values()))
+        """Сумма всего, что ночь спускает: рёбра, звёзды, бассейны — доля ядра в давлении сна."""
+        return float(self.E.sum() + 0.5 * self.A.sum() + self.depth.sum())
 
-    # ── связка: сохраняется долговременное (концы связей, рёбра, звёзды, чанки с именами); поле и члены — пересборка
+    # ── связка: сохраняется то, что стоит в поле само (`_anchored`); окно — нет ──
     def to_dict(self) -> dict:
+        anchored = self._anchored().cpu().numpy()
+        rows = [r for r, k in enumerate(self._key_at) if k is not None and anchored[r]]
+        keep = set(rows)
+        ph = np.angle(self.Z.cpu().numpy())
+        E, A, C = (m.cpu().numpy() for m in (self.E, self.A, self.C))
+        depth, width = self.depth.cpu().numpy(), self.width.cpu().numpy()
+        lex = self.lex.cpu().numpy()
+        key = self._key_at
         return {
-            "n_units": self.n,
-            "gain": self.gain,
-            "seed": self._seed,
-            "link_nodes": {k: np.asarray(v).tolist() for k, v in self._link_nodes.items()},
-            "durable_edges": [[a, b, float(w)] for (a, b), w in self._durable_edges.items()],
-            "durable_assoc": [[a, b, float(w)] for (a, b), w in self._durable_assoc.items()],
-            "durable_chunks": {
-                k: [np.asarray(v[0]).tolist(), float(v[1]),
-                    [[str(mk), np.asarray(mp).tolist()] for mk, mp in v[2]],
-                    float(v[3]), [float(x) for x in v[4]]]
-                for k, v in self._durable_chunks.items()
-            },
+            "n_units": self.n, "gain": self.gain, "seed": self._seed,
+            "nodes": {key[r]: np.round(ph[r] % TWO_PI, 6).tolist() for r in rows},
+            "edges": [[key[i], key[j], float(E[i, j])] for i, j in np.argwhere(E > 0) if i in keep and j in keep],
+            "assoc": [[key[i], key[j], float(A[i, j])] for i, j in np.argwhere(A > 0) if i < j and i in keep and j in keep],
+            "unfold": [[key[i], key[j], float(C[i, j])] for i, j in np.argwhere(C > 0) if i in keep and j in keep],
+            "basins": {key[r]: [float(depth[r]), float(width[r]), list(self._accepted.get(key[r], []))]
+                       for r in rows if depth[r] > 0},
+            "names": {key[r]: [np.real(lex[r]).tolist(), np.imag(lex[r]).tolist()] for r in rows if key[r].startswith("имя:")},
+            "labels": {k: v for k, v in self._labels.items() if k in self._row and self._row[k] in keep},
             "chunk_names": dict(self._chunk_names),
             "chunk_name_ph": {k: np.asarray(v).tolist() for k, v in self._chunk_name_ph.items()},
-            "last_chunk": self._last_chunk,
-            "merge_by": self.merge_by,
-            "labels": dict(self._labels),
-            "n_words": int(self._n_words),
-            "n_names": int(self._n_names),
-            "lex_sum": {k: [np.real(v).tolist(), np.imag(v).tolist()] for k, v in self._lex_sum.items()},
-            "lex_forms": {k: dict(v) for k, v in self._lex_forms.items()},
+            "counters": [int(self._n_words), int(self._n_names), int(self._n_chunks)],
+            "last_chunk": self._last_chunk if self._last_chunk in self._row else None,
         }
 
     @classmethod
     def from_dict(cls, d: dict) -> "BeliefCore":
-        inst = cls(n_units=int(d["n_units"]), gain=float(d["gain"]), seed=int(d["seed"]), merge_by=str(d["merge_by"]))
+        inst = cls(n_units=int(d["n_units"]), gain=float(d["gain"]), seed=int(d["seed"]))
         try:
-            inst._link_nodes = {str(k): np.asarray(v, dtype=float) for k, v in d.get("link_nodes", {}).items()}
-            inst._durable_edges = {(str(a), str(b)): float(w) for a, b, w in d.get("durable_edges", [])}
-            inst._durable_assoc = {(str(a), str(b)): float(w) for a, b, w in d.get("durable_assoc", [])}
-            for a, b in inst._durable_assoc:
-                inst._assoc_nb.setdefault(a, set()).add(b)
-                inst._assoc_nb.setdefault(b, set()).add(a)
-            inst._durable_chunks = {
-                k: [np.asarray(v[0], dtype=float), float(v[1]),
-                    [(str(mk), np.asarray(mp, dtype=float)) for mk, mp in v[2]],
-                    float(v[3]), [float(x) for x in v[4]]]
-                for k, v in d.get("durable_chunks", {}).items()
-            }
-            # имена — только у чанков, что загрузились (у имени без тела читателя нет)
-            inst._chunk_names = {str(k): str(v) for k, v in d.get("chunk_names", {}).items()
-                                 if str(k) in inst._durable_chunks}
-            inst._chunk_name_ph = {str(k): np.asarray(v, dtype=float)
-                                   for k, v in d.get("chunk_name_ph", {}).items()
-                                   if str(k) in inst._durable_chunks}
-            inst._last_chunk = d["last_chunk"]
+            torch, dev = _torch()
+            for k, ph in d["nodes"].items():
+                inst._alloc(str(k), ph)
+            for name, triples in (("E", d["edges"]), ("A", d["assoc"]), ("C", d["unfold"])):
+                M = getattr(inst, name)
+                for a, b, w in triples:
+                    i, j = inst._row[str(a)], inst._row[str(b)]
+                    M[i, j] = float(w)
+                    if name == "A":
+                        M[j, i] = float(w)
+            for k, (dep, wid, acc) in d["basins"].items():
+                r = inst._row[str(k)]
+                inst.depth[r], inst.width[r] = float(dep), float(wid)
+                inst._accepted[str(k)] = [float(x) for x in acc]
+            for k, (re, im) in d["names"].items():
+                inst.lex[inst._row[str(k)]] = torch.as_tensor(np.asarray(re) + 1j * np.asarray(im), dtype=torch.complex64,
+                                                              device=dev)
             inst._labels = {str(k): str(v) for k, v in d["labels"].items()}
-            inst._n_words, inst._n_names = int(d["n_words"]), int(d["n_names"])
-            inst._lex_sum = {str(k): np.asarray(v[0], dtype=float) + 1j * np.asarray(v[1], dtype=float)
-                             for k, v in d["lex_sum"].items() if str(k) in inst._durable_chunks}
-            inst._lex_forms = {str(k): {str(m): float(w) for m, w in v.items()}
-                               for k, v in d["lex_forms"].items() if str(k) in inst._lex_sum}
-            inst._rebuild()
+            inst._chunk_names = {str(k): str(v) for k, v in d["chunk_names"].items() if str(k) in inst._row}
+            inst._chunk_name_ph = {str(k): np.asarray(v, dtype=float) for k, v in d["chunk_name_ph"].items()
+                                   if str(k) in inst._row}
+            inst._n_words, inst._n_names, inst._n_chunks = (int(x) for x in d["counters"])
+            inst._last_chunk = d["last_chunk"]
+            inst._closure_stale = True
         except Exception:
             swallowed()                                          # битая или старая связка → пустое ядро, учится заново
+            return cls(n_units=int(d["n_units"]), gain=float(d["gain"]), seed=int(d["seed"]))
         return inst
+

@@ -93,10 +93,11 @@ def _member_name(k, bc) -> str:
 
 def _chunks(bc, top: int = 3) -> tuple[int, list[str]]:
     rows = []
-    for key, v in bc._durable_chunks.items():
-        members = [_member_name(mk, bc) for mk, _mp in (v[2] or [])][:6]
-        name = bc._chunk_names.get(key)
-        rows.append((float(v[1]), name, members))
+    for key, (depth, _w, _acc) in bc.to_dict()["basins"].items():   # долговременные бассейны — из связки
+        if not str(key).startswith("chunk:"):
+            continue
+        members = [_member_name(mk, bc) for mk in bc.chunk_members(key)][:6]
+        rows.append((float(depth), bc.chunk_name(key), members))
     rows.sort(key=lambda r: -r[0])
     out = [f"{w:.2f}{' «' + n + '»' if n else ''} [{' '.join(m)}]" for w, n, m in rows[:top]]
     return len(rows), out
@@ -121,7 +122,7 @@ def _readout(emit, rt, bc) -> None:
     if s:
         emit(f"  вход: неожиданность {s.get('surprise', 0):.2f} · новизна {s.get('novelty', 0):.2f} "
              f"({s.get('new_words', 0)} новых из {s.get('words', 0)} слов)")
-    emit(f"  тема: {' '.join(str(x) for x in (rt._theme or [])) or '—'} · держит слов {len(bc._hold)}")
+    emit(f"  тема: {' '.join(str(x) for x in (rt._theme or [])) or '—'} · держит слов {len(bc.held_keys())}")
     n, rows = _chunks(bc)
     emit(f"  чанки: {n}" + (" · " + " · ".join(rows) if rows else ""))
     emit(f"  причинно: {_causal(rt, bc)}")
@@ -147,7 +148,7 @@ def main() -> int:
     emit.note(f"{time.perf_counter() - t0:.0f}s\n")
     emit(f"# setup: физика себя {n_self} предложений ⊕ Меори {n_meori} — прочитаны ртом за "
          f"{time.perf_counter() - t0:.0f} с; ухо знает {len(rt.ear.hearing._codes)} слов, ядро держит "
-         f"{bc.n_nodes} узлов, чанков {len(bc._durable_chunks)}\n")
+         f"{bc.n_nodes} узлов, чанков {sum(1 for k in bc.to_dict()['basins'] if str(k).startswith('chunk:'))}\n")
 
     # покой: мысль ходит сама (такт), осевшее озвучивается ртом. Итоги боёв — события `settled`, взятые той же
     #   подпиской, что у потока SSE: очередь без предела держит все, тогда как лента событий рантайма обрезана до ста
@@ -179,9 +180,9 @@ def main() -> int:
         if msg is None:                                            # ночь
             emit.note(f"▸ [{i}/{n}] {tag}… ")
             t0 = time.perf_counter()
-            before = (bc.n_nodes, len(bc._durable_chunks), len(rt.substrate.phase_memory._snapshots))
+            before = (bc.n_nodes, sum(1 for k in bc.to_dict()['basins'] if str(k).startswith('chunk:')), len(rt.substrate.phase_memory._snapshots))
             summary = run_rem_cycle(rt.substrate, runtime=rt)
-            after = (bc.n_nodes, len(bc._durable_chunks), len(rt.substrate.phase_memory._snapshots))
+            after = (bc.n_nodes, sum(1 for k in bc.to_dict()['basins'] if str(k).startswith('chunk:')), len(rt.substrate.phase_memory._snapshots))
             emit.note(f"{time.perf_counter() - t0:.0f}s\n")
             emit(f"\n### [{i}/{n} · {time.perf_counter() - t0:.0f}s] [{tag}] НОЧЬ (`run_rem_cycle`)")
             emit(f"  узлы {before[0]} → {after[0]} · чанки {before[1]} → {after[1]} · снимки гиппокампа {before[2]} → {after[2]}")
@@ -226,7 +227,7 @@ def main() -> int:
             emit(f"  между ходами озвучено ({t.get('via', '')}): {str(t.get('text', ''))[:200]}")
 
     emit(f"\n---\nитого {time.perf_counter() - t_start:.0f} с · ходов {sum(1 for _t, m in THREAD if m)} · "
-         f"узлов {bc.n_nodes} · чанков {len(bc._durable_chunks)} · слов у уха {len(rt.ear.hearing._codes)} · "
+         f"узлов {bc.n_nodes} · чанков {sum(1 for k in bc.to_dict()['basins'] if str(k).startswith('chunk:'))} · слов у уха {len(rt.ear.hearing._codes)} · "
          f"стенограмма {os.path.relpath(OUT_PATH, ROOT)}")
     emit.close()
     return 0

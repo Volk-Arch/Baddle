@@ -84,9 +84,19 @@ def main() -> int:
     from core.primitives import OUT_OF_ORDINARY
     rt = Runtime(auto_load=False)
     rt.llm_gateway.config.api_url = ""                    # рот-язык не зовётся: судится поле, мысль и называние
+    import queue
+    heard_out = queue.Queue()
+    rt._event_subscribers.append(heard_out)               # мысль слышится снаружи — как её слышит интерфейс
     rt.tick(5)
     rt._parvo_owns_scan = True
     bc = rt.substrate.belief_core
+    thought = [0]
+
+    def listen_out():
+        while not heard_out.empty():
+            e = heard_out.get()
+            if e.get("kind") == "settled":
+                thought[0] += int(e["steps"])
     times = rec.t[:rec.n] if rec.t is not None else np.arange(rec.n) * rec.dt
     P = rec.poses
     ix, iy, iyaw, ilap = (POSE_COLS.index(c) for c in ("x", "y", "yaw", "lap"))
@@ -117,8 +127,9 @@ def main() -> int:
         t = rt.thing._things
         run_n = run_n + 1 if (w is not None and w == run_w) else (1 if w is not None else 0)
         run_w = w
+        listen_out()
         if i % 400 == 0:
-            print(f"  кадр {i}/{rec.n} · {time.time() - t0:.0f} с · мысль {rt._thought_steps} шагов", flush=True)
+            print(f"  кадр {i}/{rec.n} · {time.time() - t0:.0f} с · мысль {thought[0]} шагов", flush=True)
         if w is None or t is None:
             continue
         ax, ay = float(t.where[w, 0]), float(t.where[w, 1])
@@ -181,14 +192,15 @@ def main() -> int:
     out = os.path.join(tempfile.gettempdir(), f"baddle_name_laps_{rec.name}_{os.getpid()}.npy")
     np.save(out, np.array(judged, dtype=object), allow_pickle=True)
     print(f"сырьё: {out} · стенка {time.time() - t0:.0f} с")
-    return 0 if report(rt, named, cont, judged, retaught, f3, second) else 1
+    listen_out()
+    return 0 if report(rt, named, cont, judged, retaught, f3, second, thought[0]) else 1
 
 
-def report(rt, named: dict, cont: dict, judged: list, retaught: dict, f3: list, second: dict) -> bool:
+def report(rt, named: dict, cont: dict, judged: list, retaught: dict, f3: list, second: dict, steps: int) -> bool:
     bc = rt.substrate.belief_core
     fam = rt.thing._familiar()
     print("=" * 100)
-    print(f"названо на нулевом круге: {len(named)} · имён в поле {len(bc._lex_sum)} · знакомость: имён {len(fam.words)}, "
+    print(f"названо на нулевом круге: {len(named)} · имён в поле {len(bc.to_dict()['names'])} · знакомость: имён {len(fam.words)}, "
           f"прожито видов {fam._n}, норма обычного {'прожита' if fam._ordinary.lived else 'не прожита'}")
     tot = sum(len(v) for v in cont.values())
     hit = sum(sum(1 for s in v if s == named[w]) for w, v in cont.items())
@@ -235,8 +247,8 @@ def report(rt, named: dict, cont: dict, judged: list, retaught: dict, f3: list, 
         print(f"   {name}: {len(rk)} взглядов · рот называет словом {spoke} ({spoke / max(1, len(rk)):.0%}) — ложное имя")
     fz = false_n <= 0.01 * max(1, looks)
     print(f"   [{'PASS' if fz else 'FAIL'}] ложных имён {false_n} из {looks} (бар ≤ 1%)")
-    walk = rt._thought_steps > 0
-    print(f"   [{'PASS' if walk else 'FAIL'}] мысль шла сама: {rt._thought_steps} шагов · тема «{', '.join(rt._theme[:8])}»")
+    walk = steps > 0
+    print(f"   [{'PASS' if walk else 'FAIL'}] мысль шла сама: {steps} шагов в закрытых боях · тема «{', '.join(rt._theme[:8])}»")
     print("=" * 100)
     return r1 and r2 and f2p and f2 and f3ok and fz and walk
 

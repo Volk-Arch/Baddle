@@ -25,12 +25,12 @@ class Gaze:
             want = place._places_core().mean(w) if w is not None else None
             bc = self.rt.substrate.belief_core
             held = []
-            for k in (bc.held_keys() if bc is not None else []):
+            for k, w in sorted(bc.window() if bc is not None else [], key=lambda t: -t[1]):
                 # слово в уме ведёт взгляд к своей вещи: волна слова → имя (`name_of_word` — членом мира или основой звука) →
                 #   живой файл с ребром в это имя (`thing_of_name`: «дому» — к файлу дома); слово без живой вещи — просто слово
                 t = (self.rt.thing.thing_of_name(self.rt.thing.name_of_word(k))
                      if str(k).startswith(("слово:", "имя:")) else None)
-                held.append((f"вещь:t{t}" if t is not None else k, float(bc._hold[k])))
+                held.append((f"вещь:t{t}" if t is not None else k, float(w)))
             return {"ahead": ahead, "want": want, "held": held}
 
     def want_cells(self, hv, ex) -> "np.ndarray | None":
@@ -172,7 +172,7 @@ class Gaze:
         if bc is None or cur is None:
             return dict(_empty)
         key = f"место:p{cur}"
-        xf = bc._nodes.get(key)
+        xf = bc.phases(key)
         if xf is None:
             return dict(_empty)
         # то же чтение «что за чем», что у слов (`step_from`: деление хаба, усталость узла)

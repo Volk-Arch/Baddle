@@ -39,7 +39,7 @@ class Substrate:
             posteriors=make_default_posteriors(),
             timewaves=TimeWaves(sync_to_now=sync_time_to_now),
             phase_memory=PhaseMemory(),
-            belief_core=BeliefCore(seed=seed, merge_by="identity"),   # общее ядро держит слова: «то же» — тождество набора, не созвучие
+            belief_core=BeliefCore(seed=seed),   # поле мысли: узлы волнами, «тот же чанк» — тождество набора, не созвучие
         )
 
     def to_dict(self) -> dict:

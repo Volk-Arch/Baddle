@@ -35,10 +35,9 @@ def main() -> int:
     if any(v is None for v in ph.values()):
         print("  [SKIP] рот не дал слова:", [w for w, v in ph.items() if v is None])
         return 1
-    for w in CHAIN + [LONE]:
-        bc.plant_node(f"слово:{w}", ph[w])
-    for a, b in zip(CHAIN, CHAIN[1:]):
-        bc.plant_edge(ph[a], ph[b], durable=(f"слово:{a}", f"слово:{b}"))      # как при чтении
+    from process.chat import read_into_field
+    read_into_field(rt, " ".join(CHAIN) + ".", "user_message")     # цепь входит речью — живой дверью
+    read_into_field(rt, LONE + ".", "user_message")
 
     def question(comp):
         if comp["cause"] is None and comp["effect"] is None:
@@ -55,8 +54,8 @@ def main() -> int:
     ok = True
     for k in ("дождь", "мокро", "сухо", "кофе"):
         comp = bc.causal_completion(ph[k])
-        cz = comp["cause"][0].split(":", 1)[1] if comp["cause"] else "—"
-        ef = comp["effect"][0].split(":", 1)[1] if comp["effect"] else "—"
+        cz = bc.label(comp["cause"][0]) if comp["cause"] else "—"
+        ef = bc.label(comp["effect"][0]) if comp["effect"] else "—"
         good = (cz, ef) == expect[k]
         ok = ok and good
         print(f"   {k:>8} | {cz:>14} {ef:>14} | {question(comp)}   {'PASS' if good else '**FAIL**'}")

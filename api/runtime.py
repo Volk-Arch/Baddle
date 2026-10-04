@@ -72,7 +72,6 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._last_llm_system_prompt: str = ""            # его системный промпт (окно для проб и царь-прогона)
         self._last_heard: "tuple[str, Any] | None" = None  # последнее слово (адрес волны) и его фазы — поле продолжает его само
         self._theme: list = []                            # держимые слова без хабов (`field_theme`)
-        self._thought_steps: int = 0                      # сколько шагов мысль прошла сама (`_think_step`)
         # ухо (`process.ear.Ear`): слышимое, радио, свой голос, чей голос, книга речью. Рождается здесь, а не в
         #   `_birth_organs`: «что обычно следует за словом» оно читает из общего ядра (`_word_after`).
         from process.ear import Ear
@@ -87,7 +86,6 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._moment_at: float = self.MOMENT_S
         self._clock_thread: Optional[Any] = None
         self._clock_stop: Optional[Any] = None
-        self._emitted_events: list = []
         self._active_sessions: dict[str, list[int]] = {}
         self._voice_thread = None
         self._video_stream = None                         # живой поток кадров — рождается первым кадром (`_stream`)
@@ -164,12 +162,13 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         # одно поле: насколько мысль держит ум сейчас — восприятие и мысль соперничают
         from core.projections import flow
         _flow = flow(self.loop.state.chem)
-        # ход мысли — внутренняя речь: от курсора боя по «что за чем»; шаг несёт энергию курсора (окно им не
-        # освежается — оно остывает тем же законом), а где продолжить нечем или энергии нет — мысль гаснет сама
+        # ход мысли — внутренняя речь: МИГ ПОЛЯ (`BeliefCore.moment`, граф устройства) — от курсора боя шаг по «что за чем»,
+        #   вниз к члену, вверх в контейнер или к тому, что лежит рядом; шаг несёт энергию курсора, окно остывает тем же законом,
+        #   а где продолжить нечем или энергии нет — мысль гаснет сама
         _decay = 0.85 + 0.15 * _flow
-        _step = self._think_step(_bc, _decay)
-        _bc.age(_decay)                                      # окно остывает мигом — собственный темп поля
-        _bc.accrete_window(_step, fray=0.0, capacity=0, chunk_min=0)
+        _b = self._bout
+        _nxt, _energy = _bc.moment(_b["cursor"], bool(_b["open"]), _decay, self._pressure)
+        _step = [(_nxt, _energy)] if _nxt is not None else []
         self.loop.tick(dt=self.MOMENT_S)
 
         _settled = self._bout_tick(_bc, _step)
@@ -213,44 +212,6 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
             said = bc.label(k) if k is not None and str(k).startswith("слово:") else None
         return said, float(min(1.0, max(0.0, c)))
 
-    _THOUGHT_DROP = 0.2                               # держимое ниже этого окно забывает (`accrete_window(drop=)`) — и мысль от него не идёт
-
-    def _think_step(self, bc, decay: float = 0.85) -> list:
-        """Один шаг мысли от курсора боя — один закон на двух ярусах. Вбок по `W_asym` среди своей популяции (слово →
-        слово внутри предложения, чанк → чанк между предложениями; усталость узла входит в сравнение, и петля
-        выдыхается сама); слово в тупике поднимается в свой чанк, чанк без продолжения спускается в свежего члена; в
-        тупике поле напоминает, что лежит рядом (`_field_reminds`). Рода узла у шага нет: место ходит по карте
-        место → место, вещь — к своему слову; путь боя читает этаж мест (`PlaceFloor.plan_wells`). Шаг несёт энергию курсора,
-        остывшую тем же законом, что всё окно, поэтому бой кончается сам. → [(ключ, фазы, энергия)] для окна или [] —
-        хода нет."""
-        b = self._bout
-        cur = b["cursor"]
-        h = float(bc._hold.get(cur, 0.0)) if (b["open"] and cur is not None) else 0.0
-        nxt = None
-        if h >= self._THOUGHT_DROP:
-            chunk = str(cur).startswith(("chunk:", "имя:"))       # чанк и имя держат разворот: вниз — к свежему члену
-            lat, lo = bc.next_of(cur, adapt=False)                                                # вбок
-            ver, vo = (bc.member_of(cur, adapt=False) if chunk else bc.container_of(cur, adapt=False))   # вниз · вверх
-            # проекция по ребру и перекрытие суперпозиции с членом — разные единицы, сравнивать их нельзя; между
-            #   ярусами решает свежесть: пройденное устало, непройденное манит
-            if lat is not None and lo > 0.0 and (ver is None or bc.freshness(lat) >= bc.freshness(ver)):
-                nxt = lat
-            elif ver is not None and vo > 0.0:
-                nxt = ver
-            if nxt is None:                           # шаг — где ребро несёт хоть что-то
-                nxt = self._field_reminds(bc)        # …или поле напоминает, что лежит рядом с держимым
-        if nxt is None:
-            bc.rest()                                     # шага нет — усталость спадает тем же законом
-            return []
-        ph = bc._nodes.get(nxt)
-        if ph is None:
-            return []
-        bc.tire(nxt)                                  # шаг есть присутствие: пройденный узел устаёт
-        self._thought_steps += 1
-        # энергия курсора переносится уже остывшей на этот такт (иначе шаг обгоняет остывание и бой не кончается) и в
-        # меру давления сна
-        return [(nxt, ph, h * float(decay) / (1.0 + self._pressure))]
-
     def _mass(self) -> float:
         """Масса всех хранилищ, которые спускает ночь: ядро, ухо, гиппокамп, ямы вещей и мест; ей живёт давление сна."""
         m = float(self.substrate.belief_core.mass()) + float(self.ear.hearing.mass()) + float(self.substrate.phase_memory.mass())
@@ -271,9 +232,10 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         своих слов) или короче двух шагов (одинокий перцепт — не мысль). Без порогов, кулдаунов и дедупов: бой кончается
         с энергией толчка."""
         b = self._bout
-        held = set(bc.held_keys())
+        win = [k for k, _w in bc.window()]                  # держимое в порядке входа в окно
+        held = set(win)
         stepped = {str(k) for k, *_ in step}
-        pushed = [k for k in bc._hold if k in held and k not in self._held_seen and k not in stepped]
+        pushed = [k for k in win if k not in self._held_seen and k not in stepped]
         self._held_seen = held
         if pushed:
             if not b["open"]:
@@ -298,21 +260,6 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
                "voiced": bool(b["voiced"]) or len(b["path"]) < 2}
         b.update(open=False, cursor=None)
         return out
-
-    def _field_reminds(self, bc) -> "str | None":
-        """Что лежит рядом с держимым — боковое чтение самого поля (`related`), «что приходит на ум рядом», а не «что за
-        чем»: суперпозиция держимых слов и чанков спрашивается о своей окрестности (бар — своё распределение перекрытий
-        внутри `related`). → первое родственное слово или чанк не из окна, или None. Читается в тупике мысли."""
-        kinds = ("слово:", "chunk:", "имя:")
-        held = [str(k) for k in bc.held_keys() if str(k).startswith(kinds)]
-        if not held:
-            return None
-        cue = held if len(held) > 1 else held[0]
-        for k, _ov in bc.related(cue):
-            ks = str(k)
-            if ks.startswith(kinds) and ks not in held:
-                return ks
-        return None
 
     def _record_turn(self, role: str, text: str, via: str = "") -> int:
         """Реплика в ленту разговора (в бандле). Возвращает её индекс — ручку карточки и сеанса."""
@@ -422,11 +369,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         (`name_gate`) только если слово резонирует с чанком выше случайного."""
         bc = self.substrate.belief_core
         with self._core:                                       # ядро пишут миг мысли, узнавание и речь
-            if not bc._durable_chunks:
-                return
-            held = set(bc.held_keys())
-            cands = [k for k in bc._durable_chunks
-                     if str(k).startswith("chunk:") and not bc.chunk_name(k) and k in held]
+            cands = bc.unnamed_held_chunks()
             if not cands:
                 return
             key = cands[0]
@@ -454,11 +397,9 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
     # ── события наружу ────────────────────────────────────────────────────────────────
 
     def _emit_event(self, kind: str, payload: dict) -> None:
-        """Событие всем подписчикам SSE (не блокирует) и в ленту событий (`_emitted_events` — её читают пробы)."""
+        """Событие всем подписчикам (SSE интерфейса и всякий, кто слушает организм снаружи) — не блокирует."""
         import time as _time
         evt = {**payload, "kind": kind, "ts": _time.time(), "loop_ts": float(self.loop.ts)}
-        self._emitted_events.append(evt)
-        del self._emitted_events[:-100]           # лента держит последние сто, обрезается на месте
         for q in list(self._event_subscribers):
             try:
                 q.put_nowait(evt)

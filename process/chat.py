@@ -64,9 +64,6 @@ def read_into_field(rt: "Runtime", text: str, source: str, charge: float = 0.0,
             for sentence, words in sentences]
     heard = [w for _s, phs in said for w, _p in phs]
     with rt._core:
-        bc = rt.substrate.belief_core
-        # волна входит в поле слов резонансом: та же волна — тот же узел, новая прокладывает дорожку; текст — метка рта
-        said = [(sentence, [(bc.hear(ph, w), ph) for w, ph in phs]) for sentence, phs in said]
         laid = _lay_speech(rt, said, n_new, source, charge)
         if source == "user_message" and len(heard) == 1:
             rt.thing.name_attended(heard[0])              # та же сессия записи: слово в поле и имя вещи — один вход
@@ -80,6 +77,8 @@ def _lay_speech(rt: "Runtime", said: list, n_new: int, source: str, charge: floa
     for sentence, phs in said:
         if not phs:
             continue
+        # волна входит в поле слов резонансом: та же волна — тот же узел, новая прокладывает дорожку; текст — метка рта
+        phs = [(bc.hear(ph, w), ph) for w, ph in phs]
         n_words += len(phs)
         sent_s = []
         for (_a, pa), (_b, pb) in zip(phs, phs[1:]):
@@ -141,7 +140,7 @@ def field_theme(rt: "Runtime", k: int = 64) -> list:
         return []
     cl = {key: bc.clustering(key) for key in words}                # хаб — по всей звезде слова, не по окну
     for ck in chunks + chain:
-        for m in bc._chunk_concrete_keys(ck):
+        for m in bc.concrete_members(ck):
             if m not in cl:
                 cl[m] = bc.clustering(m)
     bar = float(np.mean(list(cl.values()))) if cl else 1.0
@@ -152,8 +151,8 @@ def field_theme(rt: "Runtime", k: int = 64) -> list:
         if w and w not in out:
             out.append(w)
 
-    for ck in sorted(chunks, key=lambda c: -float(bc._durable_chunks.get(c, [None, 0.0])[1])):
-        for m in bc._chunk_concrete_keys(ck):
+    for ck in sorted(chunks, key=lambda c: -bc.depth_of(c)):
+        for m in bc.concrete_members(ck):
             if cl.get(m, 1.0) >= bar:
                 put(m)
     for ck in reversed(chain):                                      # от свежего к давнему, слова предложения в их порядке

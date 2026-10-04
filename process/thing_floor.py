@@ -126,7 +126,7 @@ class ThingFloor:
         if xi is None:
             return False
         nm = name or self.thing_word(k)[0]
-        nph = bc._base_phases(nm) if nm else None
+        nph = bc.phases(nm) if nm else None
         items = [(f"вещь:{k}", xi)]
         if nph is not None:
             items.append((nm, nph))
@@ -137,7 +137,7 @@ class ThingFloor:
 
     def _thing_phases(self, key: "str | None", view=None):
         """Фазы вещи в общем ядре. Названная вещь СТОИТ в ядре своими стоячими фазами — теми, на которых посажены её рёбра
-        (`BeliefCore._base_phases`): имя есть ребро от ЭТОГО кода, а вид от взгляда к взгляду другой (без альбома портрет
+        (`BeliefCore.standing`): имя есть ребро от ЭТОГО кода, а вид от взгляда к взгляду другой (без альбома портрет
         перестал быть средним ямы, и ребро, читаемое с нынешнего вида, жило 1…2 взгляда). Неназванная — её нынешний вид
         против виденного ДО него, проекцией: знакомость, прожившая только этот вид, среднего ещё не имеет — портрет есть сам
         вид (первый названный вид холодного этажа давал ноль, все фазы π). Без вида — фазы узла, если он уже в ядре."""
@@ -146,11 +146,11 @@ class ThingFloor:
         bc = self.rt.substrate.belief_core
         if not k.startswith("t") or not k[1:].isdigit() or bc is None:
             return None
-        stand = bc._base_phases(f"вещь:{k}")
+        stand = bc.standing(f"вещь:{k}")
         if stand is not None:
             return stand
         if view is None:
-            return bc._nodes.get(f"вещь:{k}")
+            return bc.phases(f"вещь:{k}")
         from adapters.thing_field import _device_unit
         f = self._familiar()
         v = _device_unit(view)
@@ -175,7 +175,7 @@ class ThingFloor:
         k = str(key or "").strip()
         if bc is None or not k:
             return None, 0.0
-        xt = bc._nodes.get(f"вещь:{k}")
+        xt = bc.phases(f"вещь:{k}")
         if xt is None:
             return None, 0.0
         n, sc = bc.step_from(xt, f"вещь:{k}", kind="имя:", own=True)   # одно чтение «что за чем»
@@ -192,8 +192,9 @@ class ThingFloor:
         if k.startswith("имя:"):
             return k
         lex = bc.lexeme_of(k)
-        if lex is None and k in bc._nodes:
-            lex = bc.lexeme_read(bc._nodes[k], sigma_k=OUT_OF_ORDINARY)[0]
+        ph = bc.phases(k) if lex is None else None
+        if ph is not None:
+            lex = bc.lexeme_read(ph, sigma_k=OUT_OF_ORDINARY)[0]
         return lex
 
     def thing_of_name(self, name: "str | None") -> "int | None":
@@ -202,7 +203,7 @@ class ThingFloor:
         bc = self.rt.substrate.belief_core
         if not name or t is None or bc is None:
             return None
-        xn = bc._nodes.get(str(name))
+        xn = bc.phases(str(name))
         if xn is None:
             return None
         alive = set(t.alive().tolist())

@@ -35,8 +35,16 @@ def _ok(cond: bool) -> str:
 
 
 def main() -> None:
+    import queue
     from api.runtime import Runtime
     rt = Runtime(auto_load=False)
+    heard_out = queue.Queue()
+    rt._event_subscribers.append(heard_out)            # события организма — снаружи, как их слышит интерфейс
+    events: list = []
+
+    def _drain():
+        while not heard_out.empty():
+            events.append(heard_out.get())
     sr = 22050
     t = np.linspace(0, 0.3, int(sr * 0.3), endpoint=False)
     sounds = {
@@ -71,13 +79,12 @@ def main() -> None:
 
     print("\n=== 4. recognition — a near-repeat is recognised (strict gate) ===")
     def _n_fam():
-        return sum(1 for e in rt._emitted_events
-                   if e.get("kind") == "heard_familiar_sound")
+        _drain()
+        return sum(1 for e in events if e.get("kind") == "heard_familiar_sound")
     before = _n_fam()
     rt.ear.feed_audio(np.sin(2 * np.pi * 2480 * t), store_memory=True)  # ~whistle2500
     rep_events = _n_fam() - before
-    fam = [e for e in rt._emitted_events
-           if e.get("kind") == "heard_familiar_sound"]
+    fam = [e for e in events if e.get("kind") == "heard_familiar_sound"]
     print(f"   near-repeat whistle → {rep_events} familiar event "
           f"(strict, not the permissive 4)  {_ok(rep_events == 1)}")
     if fam:

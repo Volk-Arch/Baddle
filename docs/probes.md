@@ -13,7 +13,6 @@
 
 | прибор | вопрос | бар | глубина | мёртвые ссылки |
 |---|---|---|---|---|
-| `belief_capacity_probe` | how many nodes does BeliefCore hold before attractors interfere? Capacity vs N. | — | — | — |
 | `belief_causal_probe` | п.2 (Igor 2026-06-17), на СЛОВАХ (09-12): у слова есть причина (что перед | ✔ | — | — |
 | `bind_probe` | ВЫЗОВ, КОТОРЫЙ НЕ СВЯЖЕТСЯ СО СВОЕЙ СИГНАТУРОЙ, ЕСТЬ КРАШ, А НЕ МЁРТВЫЙ ПРОВОД. | ✔ | — | — |
 | `blindspot_probe` | СЛЕПОЕ ПЯТНО: достраивает ли стоячее поле то, чего глаз не видит (прибор без бара ⊕ картинка). | — | — | — |
@@ -21,21 +20,17 @@
 | `carla_live_capture` | the LIVING world recorded the way the body lives it (09-12). | — | — | — |
 | `carla_route_capture` | the SAME route driven several times, so a revisit is a real revisit. | — | — | — |
 | `carla_scene_capture` | grab RGB ⊕ ground-truth DEPTH at N places, twice each. | — | — | — |
-| `carla_scene_depth_probe` | is a PLACE better told by depth than by appearance? | ✔ | — | — |
-| `carla_view_stream_probe` | on a REAL driven stream, does a view become a PLACE? | ✔ | — | — |
 | `carla_wander_capture` | a LONG autopilot free-roam WITH DEPTH, for heading-different revisits. | — | — | — |
 | `code_census` | ЧЕМ ЗАНЯТ КОД: сколько в нём физики, а сколько всего остального. | — | — | — |
 | `consciousness_probe` | what the substrate carries BY CONSTRUCTION, asked LIVE through the mouth. | — | — | — |
 | `dead_name_probe` | МЁРТВОЕ ПУБЛИЧНОЕ ИМЯ — функция/класс верхнего уровня, не упомянутые НИГДЕ вне своего файла. | — | — | — |
 | `defaulted_probe` | defaulted — ГДЕ В ТИКЕ ВОЗВРАЩАЕТСЯ УМОЛЧАНИЕ ВМЕСТО ВЕЛИЧИНЫ. Один прибор на весь класс. | ✔ | — | — |
 | `dialogue_regression` | the self-knowledge dialogue as a standing regression. | — | — | — |
-| `eye_probe` | СУДЬЯ НОВОГО ГЛАЗА — на его собственном этаже и за секунды. | — | ✔ | — |
 | `field_render_probe` | ЧТО ВИДИТ ПРОЕКТ: стоячее поле `InnerEye.V` нарисовано обратно в картинку. | ✔ | — | — |
 | `free_run_probe` | let the substrate live unattended, and look for DEGRADATION. | ✔ | — | — |
 | `gift_depth_probe` | gift_depth — КТО ЕЩЁ КОРМИТ ОРГАН ДАРОВОЙ ГЛУБИНОЙ. Гейт, а не отчёт. | ✔ | — | — |
 | `hearing_listen_probe` | The listening TRACT — does the substrate hear a spoken PHRASE, and does vosk go quiet there? | ✔ | — | — |
 | `hermeticity_transcript` | record a LIVE dialogue with a fresh substrate and capture not just the | — | — | — |
-| `identity_miss_probe` | ③: СКОЛЬКО ПРОМАХА ПРОЩАЕТ ЛИЧНОСТЬ ВЕЩИ, И ГДЕ ЖИВЁТ ЕЁ ХРУПКОСТЬ. | — | — | — |
 | `learned_hearing_probe` | Does the substrate LEARN to hear — and does the teacher fall silent? (Igor 2026-07-14, п.2) | ✔ | — | — |
 | `lived_judge_probe` | ② СУДЬЯ ВОЖДЕНИЯ ЕСТЬ ПРОЖИТОЕ, и он обязан различать три способа прожить. | ✔ | ✔ | _mmap |
 | `lived_record_probe` | the lived judge Ⓓ on a RECORDING: the same judge (`lived_judge_probe.judge_d` · `report_d`) over | — | — | — |
@@ -55,13 +50,10 @@
 | `record_continuity_probe` | ОБЪЕКТНЫЙ ФАЙЛ НА ЗАПИСИ (роадмап 2): вещь есть то, на что села саккада; «та же» — что мир | — | ✔ | — |
 | `redundancy_probe` | redundancy — СКОЛЬКО РАЗ ЗА ТИК ОДИН И ТОТ ЖЕ ВЫВОД СЧИТАЕТСЯ ЗАНОВО. | — | — | — |
 | `road_arcs_probe` | СУДЬЯ РУК НА ЗАПИСИ, в единице потребителя: остаётся ли дуга, которую просит поле, на проезжей части. | ✔ | ✔ | — |
-| `scene_chunk_probe` | does a view-stream discretise into scene-VIEWS, and what does it take? | ✔ | — | — |
 | `see_layers_render` | КАК ВИДИТ СУБСТРАТ: один кадр записи, разложенный по слоям тракта (картинка, не гейт). | — | — | — |
 | `self_ingest` | скормить субстрату его СОБСТВЕННУЮ физику (docs/*.md) как | — | — | — |
 | `sound_memory_probe` | Sound memory probe — Q1 store + recognition of a returning sound. | ✔ | — | — |
 | `source_pair_probe` | ⑩ ГЛАЗ НЕ РАЗЛИЧАЕТ ИСТОЧНИК: пара приходит от каждого из трёх. | — | — | — |
-| `spatial_probe` | is spatial cognition the SAME wave, or does it need a separate geometry? | ✔ | — | — |
-| `superposition_probe` | the «last piece»: wave-algebra composition over phase concepts. | ✔ | — | — |
 | `swallowed_probe` | swallowed — ЧТО ПАДАЕТ ВНУТРИ ТИКА И БЫВАЕТ ПРОГЛОЧЕНО. Один прибор на весь класс. | ✔ | ✔ | _swallow_selftest |
 | `theme_probe` | есть ли у темы разговора носитель в поле (роадмап 37), без рта и без графа. | ✔ | — | — |
 | `thought_walk_probe` | ходит ли мысль и встаёт ли сама (мышление по словам, 09-12; бой мысли, 09-16). | ✔ | — | — |
@@ -73,4 +65,3 @@
 | `wiring_probe` | ПРОВОДКА: что ОБЪЯВЛЕНО и что ПОДКЛЮЧЕНО. Один прибор на весь класс «мёртвого провода». | ✔ | — | — |
 | `word_code_probe` | коды слов, какими их даёт рот (piper) через ухо: держит ли их общее ядро. | ✔ | — | — |
 | `word_form_probe` | СЛОВОФОРМА КАК ДРУГОЕ СЛОВО (роадмап 39, замер до стройки; 09-13 вечер). | ✔ | — | — |
-| `working_memory_probe` | the held phase PORTRAIT: superpose as working memory. | ✔ | — | — |

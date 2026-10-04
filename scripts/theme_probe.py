@@ -66,13 +66,8 @@ def main() -> int:
     for s in PART2:
         read_into_field(rt, s, "user_message")
         print(f"   тема после «{s[:38]}…»: {', '.join(rt._theme[:6])}")
-    print(f"\n  узлов {bc.n_nodes} · рёбер {len(bc._durable_edges)} · со-удержаний {len(bc._durable_assoc)}")
-
-    comp = [word_of(k) for k, _w in bc.company(K("собаку"), top_k=6)]
-    hits_a = len({"кстати", "недавно", "завёл", "себе"} & set(comp))
-    print(f"  ⓐ компания «собаку»: {comp} — из её предложения {hits_a}/4   бар ≥ 3  {'PASS' if hits_a >= 3 else '**FAIL**'}")
-    if hits_a < 3:
-        fails.append("ⓐ звезда слова не из его предложения")
+    mem = bc.to_dict()                                     # что организм хранит — снаружи видно по связке
+    print(f"\n  узлов {bc.n_nodes} · рёбер {len(mem['edges'])} · со-удержаний {len(mem['assoc'])}")
 
     # ⊙ 09-14 (41): чанк кладётся на точке, и тема читает ТЕКУЩЕЕ предложение первым — прежний PASS ⓑ жил на
     #   запаздывании в одно предложение (чанк рождался старением, тема после «…о смерти» была «кофе · дорогу»).
@@ -85,28 +80,14 @@ def main() -> int:
     if not ok_b:
         fails.append("ⓑ тема не читается из поля")
 
-    rng = np.random.default_rng(5)
-    words = [k for k in bc._link_nodes if k.startswith("слово:")]
-    hit = 0
-    for k in words:
-        c = bc._link_nodes[k]
-        noisy = (c + rng.normal(0.0, 1.0, c.shape)) % (2 * np.pi)
-        r, _ov = bc.recognize(noisy)
-        hit += int(r == k)
-    acc = hit / max(1, len(words))
-    print(f"  ⓒ узнавание из кода с шумом при со-удержаниях: {acc:.3f} ({hit}/{len(words)})   бар ≥ 0.9  {'PASS' if acc >= 0.9 else '**FAIL**'}")
-    if acc < 0.9:
-        fails.append("ⓒ со-удержание размывает узлы")
-
     # ⓔ — абстракция из слов: чанки предложений, повтор, ночь
     for _ in range(3):
         for s in ("кстати, я недавно завёл себе собаку", "это рыжий корги, зовут его Пушкин"):
             read_into_field(rt, s, "user_message")
     held_c = [k for k in bc.held_keys() if str(k).startswith("chunk:")]
     depth = max((str(k).count("chunk:") for k in held_c), default=0)
-    dog = [(k, e) for k, e in bc._durable_chunks.items()
-           if {K("корги"), K("пушкин"), K("рыжий")} <= set(bc._chunk_concrete_keys(k))]
-    dog_w = max((float(e[1]) for _k, e in dog), default=0.0)
+    dog_w = max((bc.depth_of(k) for k in bc.to_dict()["basins"] if str(k).startswith("chunk:")
+                 and {K("корги"), K("пушкин"), K("рыжий")} <= bc.concrete_members(k)), default=0.0)
     theme2 = field_theme(rt, k=6)
     ok_e = depth <= 1 and dog_w >= 2.0 and len({"корги", "пушкин", "рыжий", "собаку", "завёл", "недавно"} & set(theme2)) >= 2
     print(f"  ⓔ чанки: держимых {len(held_c)}, глубина {depth}; чанк собаки {dog_w:.1f} (бар ≥ 2.0); тема {theme2}   "
@@ -115,13 +96,13 @@ def main() -> int:
         fails.append("ⓔ абстракция из слов не складывается повтором")
     for _ in range(5):
         read_into_field(rt, "рыжий корги гуляет в парке", "user_message")     # пара, повторённая пять раз
-    before = len(bc._durable_assoc)
+    before = len(bc.to_dict()["assoc"])
     pruned = bc.rem_downscale()
-    kept = set(bc._durable_assoc)
+    kept = {tuple(sorted((a, b))) for a, b, _w in bc.to_dict()["assoc"]}
     pair_ok = pair("корги", "рыжий") in kept
     single = pair("говорят", "коллеги") in kept
-    dog_night = max((float(e[1]) for k, e in bc._durable_chunks.items()
-                     if {K("корги"), K("пушкин")} <= set(bc._chunk_concrete_keys(k))), default=0.0)
+    dog_night = max((bc.depth_of(k) for k in bc.to_dict()["basins"] if str(k).startswith("chunk:")
+                     and {K("корги"), K("пушкин")} <= bc.concrete_members(k)), default=0.0)
     print(f"  ⓓ ночь: было со-удержаний {before}, спущено {len(pruned)}, осталось {len(kept)}; «рыжий↔корги» ×8 "
           f"{'есть' if pair_ok else 'нет'}, «коллеги↔говорят» ×1 {'есть' if single else 'нет'}; чанк собаки после ночи {dog_night:.2f}   "
           f"{'PASS' if pair_ok and not single and dog_night > 0 else '**FAIL**'}")

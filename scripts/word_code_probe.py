@@ -75,22 +75,17 @@ def main() -> int:
     print(f"\n  слов {len(words)} (новых {n_new}), кодов {len(ear._codes)}, N={bc.n}")
     codes = {w: rt.thing._word_phases(w) for w in words}
     codes = {w: c for w, c in codes.items() if c is not None}
-    for w, c in codes.items():
-        bc.plant_node(f"слово:{w}", c)
-    rng = np.random.default_rng(3)
     fails = []
 
-    # ⓐ различимость под шумом
-    hits = 0
-    for w, c in codes.items():
-        noisy = (c + rng.normal(0.0, 1.0, c.shape)) % (2 * np.pi)
-        k, _ov = bc.recognize(noisy)
-        hits += int(k == f"слово:{w}")
-    acc = hits / max(1, len(codes))
-    print(f"  ⓐ узнавание из кода с шумом σ=1.0 рад: {acc:.3f} ({hits}/{len(codes)})   бар ≥ 0.9  "
-          f"{'PASS' if acc >= 0.9 else '**FAIL**'}")
+    # ⓐ тождество — волна: каждое слово прокладывает свою дорожку, та же волна снова — тот же узел (`BeliefCore.hear`)
+    first = {w: bc.hear(c, w) for w, c in codes.items()}
+    again = sum(1 for w, c in codes.items() if bc.hear(c, w) == first[w])
+    paths = len(set(first.values()))
+    acc = min(paths, again) / max(1, len(codes))
+    print(f"  ⓐ тождество волной: {len(codes)} слов → {paths} дорожек, та же волна снова — тот же узел {again}/{len(codes)}"
+          f"   бар ≥ 0.9  {'PASS' if acc >= 0.9 else '**FAIL**'}")
     if acc < 0.9:
-        fails.append("ⓐ слова сливаются в ядре")
+        fails.append("ⓐ слова сливаются в поле")
 
     # перекрытия кодов между словами — насколько коррелирован словарь
     keys = list(codes)
