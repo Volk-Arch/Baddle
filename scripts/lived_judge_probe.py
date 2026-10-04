@@ -1166,9 +1166,10 @@ def main():
         if os.environ.get("CL_COLD_PLACES") != "1" and (pf is None or pf.n == 0):
             raise RuntimeError(f"CL_WARM: в связке {WARM} нет карты мест — не с чего пробовать руль")
         # прошлая жизнь тела — чем она его научила: порог набегания и смысл прочтённого (исход акта)
+        from process.cone import READINGS
         print(f"… связка {WARM}: мест {0 if pf is None else pf.n_wells} · видов {0 if pf is None else pf.n} · узлов ядра "
               f"{shared.substrate.belief_core.n_nodes} · пороги исхода {({k: b.value for k, b in shared._cerebellum.bounds.items()} if shared._cerebellum else None)} · "
-              f"смысл {shared.vision.cone.meaning_to_dict()}", flush=True)
+              f"смысл края по чтениям {dict(zip(('1',) + READINGS, np.round(shared.vision.cone.weights(), 3).tolist()))}", flush=True)
     elif os.environ.get("CL_CHAIN"):
         from api.runtime import Runtime
         shared = Runtime(auto_load=False)

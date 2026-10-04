@@ -10,8 +10,9 @@ Bars (the live chain's pre-registration, 10-04):
   5 (if talked) the mouth answered ≥ 3 turns in every life, and the world lived ≥ 1 s per 4 s of turn wall time;
   6 the standing body does not feel itself going (roadmap 78): the body's pace on the world's standing steps p90 ≤ 0.5 m/s in
     every life that stood (pre-registered 10-04 with the pace by the otoliths' gravity model);
-  7 (edges in two kinds) the traffic light is lived: in the last life the dark edge's meaning exceeds the light's by ≥ 0.2
-    (pre-registered 10-04 with the pain's place, live35).
+  7 the edge's meaning tells kerb from marking: before 10-04 night — in the last life the dark edge's meaning exceeds the
+    light's by ≥ 0.2 (live35); since the meaning by readings (bundle v6.6) — the lived meaning's AUC kerb against marking on the
+    ring's edges by the world's map (`edge_meaning_judge`) ≥ 0.65 in the last life (pre-registered 10-04, live36).
 
 usage: .venv/Scripts/python.exe scripts/lives_judge.py <results dir>"""
 import json
@@ -46,8 +47,13 @@ def main() -> int:
             c = d["cerebellum"]
             bounds = c["bounds"] if "bounds" in c else {"loom": c["loom"]}
             mean = d["meaning"]
-            edge = (mean["edge"][0] / mean["edge"][1] if "edge" in mean
-                    else tuple(round(mean[k][0] / mean[k][1], 3) for k in ("light", "dark")))
+            if "readings" in mean:                                  # the meaning by readings: its AUC kerb vs marking
+                from edge_meaning_judge import judge
+                a = judge(mean)
+                edge = None if a is None else round(a, 3)
+            else:
+                edge = (mean["edge"][0] / mean["edge"][1] if "edge" in mean
+                        else tuple(round(mean[k][0] / mean[k][1], 3) for k in ("light", "dark")))
         lives.append({"k": k, "e": None if m is None else [float(x) for x in m.groups()], "bounds": bounds, "edge": edge,
                       "talks": talks, "stood": stood})
     print(f"{'life':>4} {'others':>6} {'stand':>5} {'curb':>4} {'drove':>6} {'stop s':>6} {'road':>5} {'path':>5}  bounds · edge · talk")
@@ -95,6 +101,11 @@ def main() -> int:
         lt, dk = ok[-1]["edge"]
         b7 = dk - lt >= 0.2
         print(f"[{'PASS' if b7 else 'FAIL'}] 7 the traffic light is lived: dark {dk:.3f} − light {lt:.3f} = {dk - lt:+.3f} (≥ 0.2)")
+        bars.append(b7)
+    elif isinstance(ok[-1]["edge"], float):
+        b7 = ok[-1]["edge"] >= 0.65
+        print(f"[{'PASS' if b7 else 'FAIL'}] 7 the lived meaning tells kerb from marking: AUC "
+              f"{' → '.join(str(L['edge']) for L in ok)} (last ≥ 0.65)")
         bars.append(b7)
     print(f"VERDICT lives: {sum(bars)} of {len(bars)} bars")
     return 0 if all(bars) else 1

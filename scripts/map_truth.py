@@ -12,6 +12,9 @@
 
 Идёт в окружении CARLA (без torch):
     PYTHONIOENCODING=utf-8 .venv-carla10/Scripts/python.exe scripts/map_truth.py carla_ring_0919 [шаг кадров = 2]
+    … map_truth.py carla_ring_0919 edges — называет края, что держит глаз (`edge_truth.py` → `media/<запись>/edges.npz`):
+    0 внутри полосы движения · 1 разметка (граница двух полос движения) · 2 бордюр (граница полосы движения и не-движения) ·
+    3 вне дороги · 4 перекрёсток (карта на асфальте молчит); пишет `lab` в тот же файл.
 """
 import os
 import sys
@@ -32,11 +35,45 @@ KAPPAS = np.linspace(-0.08, 0.08, 21)          # дуги, 1/м, вправо �
 S_GRID = np.arange(1.0, 51.0, 1.0)             # вдоль дуги, м
 
 
+def edges(cmap, name) -> int:
+    """Края, что держит глаз, — карте: бордюр, разметка, внутри, вне, перекрёсток (полоса границы — 0.35 м от края полосы)."""
+    lt = carla.LaneType
+    path = os.path.join(_ROOT, "media", name, "edges.npz")
+    z = dict(np.load(path))
+    D = z["rows"]
+    lab = np.full(len(D), 5, dtype=np.int8)
+    for j in range(len(D)):
+        x, y = float(D[j, 1]), float(D[j, 2])
+        wp = cmap.get_waypoint(carla.Location(x, y, 0.0), project_to_road=True, lane_type=lt.Any)
+        if wp is None:
+            lab[j] = 3
+            continue
+        if wp.is_junction:
+            lab[j] = 4
+            continue
+        c, rv = wp.transform.location, wp.transform.get_right_vector()
+        d = (x - c.x) * rv.x + (y - c.y) * rv.y
+        here = wp.lane_type == lt.Driving
+        if abs(d) <= 0.5 * wp.lane_width - 0.35:
+            lab[j] = 0 if here else 3
+            continue
+        nb = wp.get_right_lane() if d > 0 else wp.get_left_lane()
+        there = nb is not None and nb.lane_type == lt.Driving
+        lab[j] = 1 if here and there else (2 if here != there else 3)
+    z["lab"] = lab
+    np.savez_compressed(path, **z)
+    print(f"записано {path}: " + " · ".join(f"{n} {int((lab == i).sum())}" for i, n in
+                                            enumerate(("внутри", "разметка", "бордюр", "вне", "перекрёсток"))))
+    return 0
+
+
 def main() -> int:
     name = sys.argv[1]
-    step = int(sys.argv[2]) if len(sys.argv) > 2 else 2
     with open(XODR, "r", encoding="utf-8") as fh:
         cmap = carla.Map("Town10HD_Opt", fh.read())
+    if len(sys.argv) > 2 and sys.argv[2] == "edges":
+        return edges(cmap, name)
+    step = int(sys.argv[2]) if len(sys.argv) > 2 else 2
     lt = carla.LaneType
     code = {lt.Driving: 1, lt.Shoulder: 2, lt.Sidewalk: 3}
 
