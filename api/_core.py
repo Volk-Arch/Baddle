@@ -7,7 +7,7 @@ blueprints depend on it without a cycle (app → routes → _core → runtime).
 
 from __future__ import annotations
 
-from .runtime import Runtime
+from house.runtime import Runtime
 
 _runtime: Runtime | None = None
 

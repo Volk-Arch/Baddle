@@ -23,12 +23,12 @@ N_VOID = int(os.environ.get("VOID_N", 200))
 
 
 def main() -> int:
-    from process import piper_voice
+    from speech import mouth as piper_voice
     if not piper_voice.available():
         print("  [SKIP] рта нет — piper не установлен")
         return 1
-    from api.runtime import Runtime
-    from utils.determinism import pin
+    from house.runtime import Runtime
+    from house.determinism import pin
     pin()
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     rt = Runtime(auto_load=False)

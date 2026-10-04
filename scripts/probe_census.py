@@ -62,7 +62,7 @@ except Exception:
     pass
 
 WRITE = os.environ.get("PC_WRITE", "") == "1"
-ORGANISM = ("api", "core", "process", "memory", "utils", "sensors", "adapters", "radio")
+ORGANISM = ("api", "house", "vision", "hearing", "body", "memory", "chem", "speech", "world")
 SKIP = {"__pycache__", "worktrees", ".venv", ".venv-carla10", ".git", "media", "data",
         "metadrive-src", "node_modules", ".claude", "Carla2"}
 #: ⊙ Имена, которые НЕ принадлежат субстрату: методы numpy/питона на чужих объектах. Без этого

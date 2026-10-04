@@ -15,12 +15,12 @@ os.environ.setdefault("BADDLE_AUTO_LOAD", "0")
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 
-from utils.determinism import pin  # noqa: E402
+from house.determinism import pin  # noqa: E402
 
 pin()
-from adapters.eye import FIELD_HALF_DEG, cell_dirs, eye_cams, focal_px, gaze_frac, optics_of, parvo_eye  # noqa: E402
-from api.runtime import Runtime  # noqa: E402
-from utils.recording import open_set  # noqa: E402
+from vision.eye import FIELD_HALF_DEG, cell_dirs, eye_cams, focal_px, gaze_frac, optics_of, parvo_eye  # noqa: E402
+from house.runtime import Runtime  # noqa: E402
+from world.record import open_set  # noqa: E402
 
 rec = open_set(os.environ["RT_SET"], int(os.environ["N_FRAMES"]) if os.environ.get("N_FRAMES") else None)
 OUT = os.environ.get("OUT", "media/field_world/" + rec.name)

@@ -50,7 +50,7 @@ def _unit(v):
 
 
 def _say(word: str, length_scale: float) -> "np.ndarray | None":
-    from process import piper_voice
+    from speech import mouth as piper_voice
     out = os.path.join(tempfile.gettempdir(), "baddle_word_probe.wav")
     try:
         subprocess.run([piper_voice._exe(), "-m", piper_voice._model(), "--length_scale", f"{length_scale:.3f}", "-f", out],
@@ -63,11 +63,11 @@ def _say(word: str, length_scale: float) -> "np.ndarray | None":
 
 
 def main() -> int:
-    from process import piper_voice
+    from speech import mouth as piper_voice
     if not piper_voice.available():
         print("  [SKIP] рта нет — piper не установлен")
         return 1
-    from api.runtime import Runtime
+    from house.runtime import Runtime
     rt = Runtime(auto_load=False)
     ear, bc = rt.ear.hearing, rt.substrate.belief_core
     sentences, n_new = ear.read(" ".join(WORDS))
@@ -112,7 +112,7 @@ def main() -> int:
         fails.append("ⓑ порядок звуков не различает анаграммы")
 
     # ⓒ темп — ухо выравнивает (DTW) слово в другом темпе на его каноническую траекторию
-    from process.hearing import _dtw_many
+    from hearing.words import _dtw_many
     sample = keys[:40]
     canon = {}
     for w in sample:                                       # путь уха: траектория с подписью говорящего

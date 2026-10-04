@@ -83,7 +83,7 @@ def length(tract: str, asked: int) -> int:
 
 
 def make_runtime(warm: str = ""):
-    from api.runtime import Runtime
+    from house.runtime import Runtime
     if not warm:
         return Runtime(auto_load=False)
     rt = Runtime(data_path=warm, auto_load=True)
@@ -144,7 +144,7 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
               f"{'корпус реплик кончился' if tract == 'chat' else 'дальше пошёл бы повтор'}")
     if tract == "drive":
         import inspect
-        from utils.recording import FRAME_DT, Recording
+        from world.record import FRAME_DT, Recording
         # ⊙ ЕЗДА — ПО ЗАПИСИ (09-10: MetaDrive снесён): тот же вход, что у живого мира, — пара ⊕ закон источника
         #   (`Recording.feed_kwargs`); мотор уходит в никуда, путь тика тот же.
         accepts = set(inspect.signature(rt.feed_video_frame).parameters)
@@ -171,7 +171,7 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
                 rt.chat(q, session_id="tracts")
                 _tick(i)
         elif tract == "night":
-            from process.rem_cycle import run_rem_cycle
+            from memory.night import run_rem_cycle
             for i in range(steps):
                 run_rem_cycle(rt.substrate, runtime=rt)
                 _tick(i)
@@ -206,7 +206,7 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
                 _tick(i)
             # ⊙ POST — вход субстрата, и пустое тело тут не халтура: сторожа роутов в основном
             # ПРОВЕРЯЮТ ВХОД, и 400 на пустом теле проходит ровно по ним. Чату даётся настоящая
-            # реплика — иначе обёртка роута отсечётся на валидации, не дойдя до `process/chat`.
+            # реплика — иначе обёртка роута отсечётся на валидации, не дойдя до `speech/conversation`.
             posts = sorted({r.rule for r in app.url_map.iter_rules()
                             if "POST" in (r.methods or ()) and not r.arguments
                             and r.rule in _UI_POST_OK})

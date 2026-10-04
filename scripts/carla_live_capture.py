@@ -6,7 +6,7 @@ it is judged in lives 20 frames a second with a real gyro and never drives the s
 (the window's cost, 09-11) was invisible offline, and every live question cost a 28-minute run. A record of the living
 world gives what the live world cannot: the same frames twice, for two forms of an organ.
 
-The same as the live host (`process/carla_host`): the pair — one body camera `CAM` in the 16:9 frame of `drive_runner`,
+The same as the live host (`world/carla_host`): the pair — one body camera `CAM` in the 16:9 frame of `drive_runner`,
 the right eye `CARLA_BASELINE_M` to the right, each yawed outward by `CARLA_TOE_DEG`, both rigid at `CAM_X_M` / `CAM_Z_M`;
 the world's tick (`FPS`, synchronous); the IMU as the body feels it, the samples of the two warm-up ticks withheld; the
 Traffic Manager drives from the host's own start (the lane nearest the world's origin, or the spawn point `CAP_SPAWN`),
@@ -17,7 +17,7 @@ from that spawn); lights are OBEYED by default since 09-13 (`CAP_LIGHTS=0` ignor
 world has and the 09-12 record lacked, roadmap 3); no depth,
 semantics or wide eye — the live world has none.
 
-Records per tick: frames.npy · frames_right.npy (uint8 H×W×3) · poses.npy (`utils.recording.POSE_COLS`; the lap by
+Records per tick: frames.npy · frames_right.npy (uint8 H×W×3) · poses.npy (`world.record.POSE_COLS`; the lap by
 return to the start, the IMU in g_lat · g_lon · yaw_rate) · times.npy (the world time of the frame: a per-tick record
 declares its step by it, and `Recording` feels its canals from the sensor, as the live body does); once: optics.npy (the
 pair's field ⊕ toe, degrees — the record's own optics law).
@@ -38,10 +38,10 @@ import time
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from adapters.eye import CAM  # noqa: E402
-from process.carla_host import CAM_X_M, CAM_Z_M, CARLA_BASELINE_M, CARLA_FOV_DEG, CARLA_TOE_DEG  # noqa: E402
-from process.drive_runner import _FRAME_ASPECT  # noqa: E402
-from utils.recording import POSE_COLS, POSE_N  # noqa: E402
+from vision.eye import CAM  # noqa: E402
+from world.carla_host import CAM_X_M, CAM_Z_M, CARLA_BASELINE_M, CARLA_FOV_DEG, CARLA_TOE_DEG  # noqa: E402
+from world.sources import _FRAME_ASPECT  # noqa: E402
+from world.record import POSE_COLS, POSE_N  # noqa: E402
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "media",
                    os.environ.get("CAP_SET", "carla_live20"))

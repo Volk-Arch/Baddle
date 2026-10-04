@@ -4,7 +4,7 @@ from __future__ import annotations
 from flask import Blueprint, jsonify, request
 
 from .._core import get_runtime
-from utils.swallow import swallowed
+from house.swallow import swallowed
 
 bp = Blueprint("config", __name__)
 
@@ -72,7 +72,7 @@ def api_config():
             rt.persist_runtime_config()
         except Exception:
             swallowed()
-    from process import piper_voice
+    from speech import mouth as piper_voice
     return jsonify({
         "api_url": rt.llm_gateway.config.api_url,
         "api_key_set": bool(rt.llm_gateway.config.api_key),

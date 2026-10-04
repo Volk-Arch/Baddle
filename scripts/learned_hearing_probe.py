@@ -26,12 +26,12 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from process.piper_voice import synthesize as _piper_say  # noqa: E402
+from speech.mouth import synthesize as _piper_say  # noqa: E402
 
 
 def text_to_audio(text, **_kw):
     return _piper_say(text)[1]
-from process.hearing import LearnedHearing  # noqa: E402
+from hearing.words import LearnedHearing  # noqa: E402
 
 RNG = np.random.default_rng(3)
 WORDS = ["привет", "кот", "ток", "дом", "рука", "вода", "мама", "хлеб"]
@@ -172,7 +172,8 @@ def main() -> None:
     h._last_word = None
     chance = len(WORDS) / (len(WORDS) + 1) + 1          # слов, что ухо выучило: эти и «самолёт»
     clips = [(w, _other_voice(w)) for w in WORDS]                        # the stranger's words, fixed
-    heard_other = sum(int(h.recognise(c)[0] == w) for w, c in clips)
+    mute = lambda _wav: ""                                               # учителя нет: что ухо слышит само
+    heard_other = sum(int(h.listen(c, teacher=mute)["words"] == [w]) for w, c in clips)   # та же дверь, что у живого уха
     print(f"   another voice — heard as it sounds {heard_other}/{len(WORDS)} (before 09-16 a firmed per-speaker "
           f"signature gave 8/8; the drop is the price named by the owner)")
     check("another voice is heard better than chance", heard_other > chance,

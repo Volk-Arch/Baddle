@@ -4,7 +4,7 @@ from __future__ import annotations
 from flask import Blueprint, Response, jsonify, request
 
 from .._core import get_runtime
-from utils.swallow import swallowed
+from house.swallow import swallowed
 
 bp = Blueprint("sensors", __name__)
 
@@ -51,13 +51,13 @@ def api_stream_events():
 def api_voice_say():
     """The substrate's own voice: text → piper WAV, prosody from the current state (`substrate_voice_params`:
     arousal sets tempo, felt valence the fundamental). The same mouth teaches the ear the sound of the words it
-    reads (`process/hearing`).
+    reads (`hearing/words`).
 
     Body: {"text": "..."}. Returns audio/wav (16-bit mono at the mouth's rate, `piper_voice.SR`).
     """
     import io as _io
     from scipy.io import wavfile as _wavfile
-    from process.piper_voice import substrate_voice_params
+    from speech.mouth import substrate_voice_params
     data = request.get_json(silent=True) or {}
     text = (data.get("text") or "").strip()
     if not text:
@@ -66,9 +66,9 @@ def api_voice_say():
     vp = substrate_voice_params(rt.loop.state)
     import numpy as _np
     f0 = float(vp["f0"]); rate = float(vp["rate"])
-    from process import piper_voice
+    from speech import mouth as piper_voice
     if not piper_voice.available():
-        return jsonify({"ok": False, "error": "рта нет: piper не установлен (process/piper_voice)"}), 503
+        return jsonify({"ok": False, "error": "рта нет: piper не установлен (speech/mouth)"}), 503
     try:
         sr_out, wave = piper_voice.synthesize(text, f0=f0, rate=rate)
     except Exception as e:
@@ -93,7 +93,7 @@ def api_voice_say():
 @bp.route("/api/voice/listen", methods=["POST"])
 def api_voice_listen():
     """Spoken turn → words → grounded reply. The voice gives the speaker identity (timbre); `rt.ear.hearing` settles
-    the words onto its own word attractors and calls the vosk teacher (`process/listen_words`) only for what it
+    the words onto its own word attractors and calls the vosk teacher (`hearing/teacher`) only for what it
     cannot hear yet. The transcript takes the same grounded path as typed text (`rt.chat`).
 
     Body: {"waveform": [float…], "sr": int} (mic audio at the device rate) or {"text": "…"} to bypass hearing.
@@ -160,7 +160,7 @@ def api_sensor_radio():
       GET  → {files, running, playing} — the library and what's on now.
       POST {"action": "play", "name": <file>}    — play a library file now.
            {"action": "stop"}                     — silence the radio.
-    Perception is `process/sound_memory`."""
+    Perception is `memory/sound`."""
     rt = get_runtime()
     if request.method == "GET":
         return jsonify({"ok": True, **_radio_state(rt)})
@@ -222,7 +222,7 @@ def api_sim_drive_start():
     # запись и камера — источники того же маршрута, что и живой мир (органу не дано знать, откуда пришла пара);
     # источник без правого кадра отказывает громко — причина уходит наружу текстом
     if data.get("source") == "camera":
-        from process.drive_runner import StereoCamRun
+        from world.sources import StereoCamRun
         try:
             run = StereoCamRun(rt, index=data.get("index"))     # темп — кадры самой камеры
         except (RuntimeError, ValueError) as e:
@@ -232,7 +232,7 @@ def api_sim_drive_start():
         return jsonify({"ok": True, "mode": "stereo_cam",
                         "fov_deg": run.law["fov_deg"], "baseline": run.law["baseline"]})
     if data.get("source") == "record":
-        from process.drive_runner import ReplayRun
+        from world.sources import ReplayRun
         try:
             run = ReplayRun(rt, name=data.get("record"),
                             loop=bool(data.get("loop", True)),
@@ -242,7 +242,7 @@ def api_sim_drive_start():
         rt._drive_run = run
         run.start()
         return jsonify({"ok": True, "mode": "replay", "record": run.name, "n": run.rec.n})
-    from process.drive_runner import FreeRun
+    from world.sources import FreeRun
     run = FreeRun(
         rt,
         duration_s=data.get("duration_s"),

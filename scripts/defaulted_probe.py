@@ -34,7 +34,7 @@
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/defaulted_probe.py
      DF_TICKS — тиков (умолчание 6) · **DF_TRACT — drive | chat | night**
 ⊙⊙ Тракт добавлен 08-10: прежний вывод «чужих 5, все законные» верен ровно для ЕЗДЫ. И тем же
-прогоном снимается ВТОРАЯ цепочка честности — счётчик `utils.swallow`: у обеих остаток был один
+прогоном снимается ВТОРАЯ цепочка честности — счётчик `house.swallow`: у обеих остаток был один
 и тот же (чат · ночь · задачи), и держать под него два прогона значило бы иметь два представления
 одного долга. ⚠ Чат и ночь требуют живого рта — без него тракт ампутирован, и прибор это скажет.
 """
@@ -68,7 +68,7 @@ SEED = int(os.environ.get("DF_SEED", 0))
 # же класс, что «не мокай часть петли»: тракт исполнился, а содержания в нём не было.
 WARM = os.environ.get("DF_WARM", "")            # путь к бандлу; пусто — холодный рантайм
 
-from utils.determinism import pin  # noqa: E402
+from house.determinism import pin  # noqa: E402
 
 pin()
 
@@ -127,9 +127,9 @@ def _swallow_tail():
     с умолчанием — два разных класса (один МОЛЧИТ, другой ВРЁТ правдоподобно), но покрытие у них
     одно и то же, и держать для него два прогона значило бы иметь два представления одного долга."""
     print("\n" + "=" * 88)
-    print("⊙ ГЛОТАНИЯ НА ЭТОМ ЖЕ ТРАКТЕ (`utils.swallow`) — вторая цепочка честности:")
+    print("⊙ ГЛОТАНИЯ НА ЭТОМ ЖЕ ТРАКТЕ (`house.swallow`) — вторая цепочка честности:")
     try:
-        from utils import swallow as _sw
+        from house import swallow as _sw
         rep = _sw.report() if hasattr(_sw, "report") else None
     except Exception as e:
         print(f"   ⚠ счётчик недоступен: {e!r}")

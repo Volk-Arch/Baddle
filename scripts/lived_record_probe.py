@@ -41,10 +41,10 @@ except Exception:
 
 import numpy as np  # noqa: E402
 
-from utils.determinism import pin  # noqa: E402
+from house.determinism import pin  # noqa: E402
 
 pin()
-from utils.recording import POSE_COLS, open_set  # noqa: E402
+from world.record import POSE_COLS, open_set  # noqa: E402
 from scripts.lived_judge_probe import (judge_d, record_places, record_steps,  # noqa: E402
                                        report_d, report_places)
 
@@ -54,7 +54,7 @@ def main() -> int:
     if rec is None or rec.poses is None:
         print(f"  [SKIP] no recording with poses in media/{os.environ['RT_SET']}")
         return 1
-    from api.runtime import Runtime
+    from house.runtime import Runtime
     rt = Runtime(auto_load=False)
     rt._parvo_owns_scan = True
     times = rec.t[:rec.n] if rec.t is not None else np.arange(rec.n) * rec.dt

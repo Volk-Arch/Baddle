@@ -152,7 +152,7 @@ function showPairState(paired) {
   el.style.color = paired ? '#7fb89a' : '#d08a6a';
 }
 
-// ── SERVER drive — the world↔substrate loop lives in the SERVER process (process/drive_runner);
+// ── SERVER drive — the world↔substrate loop lives in the SERVER process (world/sources);
 // the browser is a VIEWER: poll /api/sim/drive/state ~2Гц, draw the POV jpeg.
 // No frames cross HTTP in the control loop — the audit measured that transport stole ~390ms
 // of every 503ms browser-driven frame. Водит всегда субстрат.

@@ -1,4 +1,4 @@
-"""acts_ttt_probe — орган двух волн (`process/acts.py`) на крестиках-ноликах сквозь глаз: учит ли он, что делает его акт, без
+"""acts_ttt_probe — орган двух волн (`body/acts.py`) на крестиках-ноликах сквозь глаз: учит ли он, что делает его акт, без
 правил игры в коде (роадмап VII 71).
 
 Мир: доска 3×3 (клетки 8°) на столе розового шума, 512 px при 90°; тело — крестик, звено одно — «нажать» (жмётся, когда тяга
@@ -147,8 +147,8 @@ def _teacher(rt, world, seed):
 
 
 def run(seed):
-    from api.runtime import Runtime
-    from process.cerebellum import PULLED
+    from house.runtime import Runtime
+    from body.cerebellum import PULLED
     rt = Runtime(auto_load=False)
     if CONTROL:
         rt.acts.pulls = lambda links: {k: 1.0 for k in links}

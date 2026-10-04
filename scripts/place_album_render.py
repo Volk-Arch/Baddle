@@ -23,8 +23,8 @@ import numpy as np
 def main() -> int:
     from PIL import Image, ImageDraw
     from scripts.lived_record_probe import open_set
-    from utils.recording import POSE_COLS
-    from api.runtime import Runtime
+    from world.record import POSE_COLS
+    from house.runtime import Runtime
     out_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "media", "album")
     os.makedirs(out_dir, exist_ok=True)
     rec = open_set()

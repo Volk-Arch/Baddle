@@ -47,12 +47,12 @@ STOP = {"я", "и", "в", "а", "не", "это", "что"}
 
 
 def main() -> int:
-    from process import piper_voice
+    from speech import mouth as piper_voice
     if not piper_voice.available():
         print("  [SKIP] рта нет — piper не установлен")
         return 1
-    from api.runtime import Runtime
-    from process.chat import read_into_field, field_theme
+    from house.runtime import Runtime
+    from speech.conversation import read_into_field, field_theme
     rt = Runtime(auto_load=False)
     bc = rt.substrate.belief_core
     word_of = bc.label                                     # голос рта — метка узла; узел — волна

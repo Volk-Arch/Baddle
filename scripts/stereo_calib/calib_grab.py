@@ -10,7 +10,7 @@ os.environ.setdefault("BADDLE_VISION_DEVICE", "cpu")
 sys.path.insert(0, r"C:\git\Baddle")
 import numpy as np
 import cv2
-from process.stereo_camera import StereoCamera
+from world.stereo_camera import StereoCamera
 
 OUT = os.path.join(os.path.dirname(__file__), "calib")
 os.makedirs(OUT, exist_ok=True)

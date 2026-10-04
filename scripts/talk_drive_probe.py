@@ -45,8 +45,8 @@ THREAD = (
 
 
 def main() -> int:
-    from api.runtime import Runtime
-    from utils.recording import Recording
+    from house.runtime import Runtime
+    from world.record import Recording
     rt = Runtime(auto_load=False)
     if not rt._llm_active():
         print("⚠ язык не поднят (LM Studio) — прогон без рта не показателен")

@@ -38,10 +38,10 @@ except Exception:
 
 import numpy as np  # noqa: E402
 
-from utils.determinism import pin  # noqa: E402
+from house.determinism import pin  # noqa: E402
 
 pin()
-from utils.recording import POSE_COLS, open_set  # noqa: E402
+from world.record import POSE_COLS, open_set  # noqa: E402
 
 #: слова учителя — существительные, каждое на одну вещь; четыре формы: называние на нулевом круге · тому же файлу, пока глаз
 #:   его ещё держит · первый взгляд на первом круге · не звучит никогда
@@ -65,7 +65,7 @@ NEAR_M, NEAR_YAW_DEG, NEAR_RAD = 3.0, 30.0, np.radians(7.0)    # истина «
 def speak(rt, chat, word: str) -> str:
     """Учитель ГОВОРИТ: рот piper → звук → ухо (сегменты, своё узнавание; учитель меток — транскрипт сказанного) → речью в
     поле. → что ухо услышало."""
-    from process.piper_voice import synthesize
+    from speech.mouth import synthesize
     _sr, wav = synthesize(word)
     heard = rt.ear.hearing.listen(np.asarray(wav, dtype=float), teacher=lambda _w: word)["text"]
     if heard:
@@ -78,10 +78,10 @@ def main() -> int:
     if rec is None or rec.poses is None:
         print(f"  [SKIP] no recording with poses in media/{os.environ['RT_SET']}")
         return 1
-    import process.chat as chat
-    from api.runtime import Runtime
-    from core.primitives import MERGE_K
-    from core.primitives import OUT_OF_ORDINARY
+    import speech.conversation as chat
+    from house.runtime import Runtime
+    from house.laws import MERGE_K
+    from house.laws import OUT_OF_ORDINARY
     rt = Runtime(auto_load=False)
     rt.llm_gateway.config.api_url = ""                    # рот-язык не зовётся: судится поле, мысль и называние
     import queue

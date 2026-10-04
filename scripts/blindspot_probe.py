@@ -38,12 +38,12 @@ except Exception:
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 
-from utils.determinism import pin  # noqa: E402
+from house.determinism import pin  # noqa: E402
 
 pin()
-import adapters.eye as _eye  # noqa: E402
+import vision.eye as _eye  # noqa: E402
 from field_render_probe import synth  # noqa: E402
-from utils.recording import open_set  # noqa: E402
+from world.record import open_set  # noqa: E402
 
 #: Диск зрительного нерва правого глаза в поле зрения, град: центр (к виску — вправо, ниже горизонта) и полуоси.
 DISC_AT, DISC_HALF = (15.5, -1.5), (2.75, 3.75)
@@ -120,7 +120,7 @@ def main() -> int:
             return (torch.where(lit, cx, torch.full_like(cx, -1e9)), cy, sigma, oct_i, indep, seen & lit)
 
     _eye._DEFAULT = TractEye()                                # у тракта — глаз с пятном; `truth_eye` нетронут
-    from api.runtime import Runtime
+    from house.runtime import Runtime
     rt = Runtime(auto_load=False)
     rt._parvo_owns_scan = True
     law = rec.law

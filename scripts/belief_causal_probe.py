@@ -24,18 +24,18 @@ LONE = "кофе"
 
 
 def main() -> int:
-    from process import piper_voice
+    from speech import mouth as piper_voice
     if not piper_voice.available():
         print("  [SKIP] рта нет — piper не установлен")
         return 1
-    from api.runtime import Runtime
+    from house.runtime import Runtime
     rt = Runtime(auto_load=False)
     bc = rt.substrate.belief_core
     ph = {w: rt.thing._word_phases(w) for w in CHAIN + [LONE]}
     if any(v is None for v in ph.values()):
         print("  [SKIP] рот не дал слова:", [w for w, v in ph.items() if v is None])
         return 1
-    from process.chat import read_into_field
+    from speech.conversation import read_into_field
     read_into_field(rt, " ".join(CHAIN) + ".", "user_message")     # цепь входит речью — живой дверью
     read_into_field(rt, LONE + ".", "user_message")
 

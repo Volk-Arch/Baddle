@@ -27,8 +27,8 @@ if _ROOT not in sys.path:
 import numpy as np  # noqa: E402
 import carla  # noqa: E402
 
-from utils import recording as R  # noqa: E402
-from utils.recording import Recording  # noqa: E402
+from world import record as R  # noqa: E402
+from world.record import Recording  # noqa: E402
 
 XODR = os.path.join(_ROOT, "Carla2", "CarlaUnreal", "Content", "Carla", "Maps", "OpenDrive", "Town10HD_Opt.xodr")
 KAPPAS = np.linspace(-0.08, 0.08, 21)          # дуги, 1/м, вправо — плюс

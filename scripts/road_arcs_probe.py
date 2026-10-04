@@ -33,12 +33,12 @@ except Exception:
 
 import numpy as np  # noqa: E402
 
-from utils.determinism import pin  # noqa: E402
+from house.determinism import pin  # noqa: E402
 
 pin()
-from api.runtime import Runtime  # noqa: E402
-from utils import recording as R  # noqa: E402
-from utils.recording import Recording  # noqa: E402
+from house.runtime import Runtime  # noqa: E402
+from world import record as R  # noqa: E402
+from world.record import Recording  # noqa: E402
 
 SET = os.environ.get("RT_SET", "carla_ring_0919")
 WARM = os.environ.get("RA_WARM", "")
@@ -75,7 +75,7 @@ def main() -> int:
         warm = Recording(WARM)
         for i in range(warm.n):
             feed(rt, warm, i)
-        from process.place_floor import PlaceFloor
+        from memory.places import PlaceFloor
         rt.place = PlaceFloor(rt)                                  # мест тело не помнит; прожитое мышц и исхода остаётся
         print(f"   тело прожило {WARM} ({warm.n * warm.dt:.0f} с учителя), память мест стёрта — судится {SET}", flush=True)
     lap = rec.poses[:, R.POSE_COLS.index("lap")]

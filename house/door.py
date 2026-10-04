@@ -1,0 +1,125 @@
+"""Дверь чувств одного дома (`SensorsMixin`): рождение органов, поток кадров и единственный вход пикселей
+(`feed_video_frame`), аппрайзал входа — один на речь, звук и кадр. Зрение — орган `vision/look` (`rt.vision`),
+остальные органы — `process/` (ухо · место · вещь · взгляд · руль · эпизоды · вестибуляр)."""
+from __future__ import annotations
+
+
+class SensorsMixin:
+    # органы — по экземпляру на дом; ухо рождается в `Runtime.__init__`, остальные — в `_birth_organs`
+    ear = None                       # слух, голос, книга (`hearing.ear.Ear`)
+    vision = None                    # зрение: кадр, стоячее поле, шаг мира, два пути мига (`vision.look.Vision`)
+    place = None                     # этаж места (`memory.places.PlaceFloor`)
+    thing = None                     # этаж вещи (`memory.things.ThingFloor`)
+    gaze = None                      # ожидание и тяга взгляда (`vision.gaze.Gaze`)
+    wheel = None                     # тело за рулём (`body.reflexes.Wheel`)
+    episodes = None                  # место ⊗ вещь в гиппокамп (`memory.episodes.Episodes`)
+    vestibular = None                # своё тело: нагрузка гранями (`body.vestibular.Vestibular`)
+    # следы, рождающиеся первым кадром — объявлены здесь, рождаются органами. Только None и False: изменяемое умолчание класса
+    # делили бы все экземпляры
+    _video_stream = None             # живой поток кадров — рождается первым кадром (`_stream`)
+    _cerebellum = None               # ожидаемое чувство своего акта против прожитого (`body.cerebellum`); рождается с потоком
+    _parvo_owns_scan = False         # живой мир: взгляд и шаг мира у парво-потока, тонкий тик — тело и руль (`FreeRun`)
+    _core = None                     # замок общего ядра и гиппокампа — рождается с органами (`_birth_organs`)
+
+    def _birth_organs(self) -> None:
+        """Органы зрения и тела — по одному на дом; зовёт `Runtime.__init__`.
+        `_core` — один замок (RLock) общего ядра и гиппокампа: их пишут миг мысли, узнавание, чтение речи, голос и
+        ухо из своих потоков. Сессия записи держит замок целиком; рот и учитель уха зовутся вне его."""
+        import threading
+        self._core = threading.RLock()
+        from body.acts import Acts
+        from memory.episodes import Episodes
+        from vision.gaze import Gaze
+        from memory.places import PlaceFloor
+        from memory.things import ThingFloor
+        from body.vestibular import Vestibular
+        from vision.look import Vision
+        from body.reflexes import Wheel
+        self.vision = Vision(self)
+        self.place = PlaceFloor(self)
+        self.thing = ThingFloor(self)
+        self.gaze = Gaze(self)
+        self.wheel = Wheel(self)
+        self.episodes = Episodes(self)
+        self.vestibular = Vestibular(self)
+        self.acts = Acts(self)
+
+    def _stream(self):
+        """Поток мигов — один на дом (`house.frame.Stream`), заводится первым кадром."""
+        vs = self._video_stream
+        if vs is None:
+            from house.frame import Stream
+            vs = self._video_stream = Stream(self)
+            if self._cerebellum is None:                    # орган рождается вместе с телом — одно место рождения
+                from body.cerebellum import Cerebellum
+                self._cerebellum = Cerebellum()
+        return vs
+
+    def feed_video_frame(self, frame, frame_right=None, depth_law=None, crashed=False, crash_speed=0.0,
+                         dt=0.18, parvo=False, label=None, below=False) -> dict:
+        """Streaming vision — one frame of a continuous video through the stateful `Stream` (the only way pixels
+        enter). The wheel lives the frame first and, unless parvo, acts on the trace. `label` — слово учителя об
+        этом миге («это кошка»): оно цепляется к тому, что осело, и дальше идёт одним путём. `below` — боль снизу (толчок
+        колёс о край земли), а не удар о тело.
+        Returns the per-frame trace. `scripts/_tracts.py` passes only the keywords this signature names
+        (`inspect.signature`): a renamed parameter silently drops out of its calls."""
+        vs = self._stream()
+        # чем кадр прожит телом за рулём — у руля (`Wheel.live_frame`): исход прошлого акта, удар, нагрузка,
+        # пара «руль → поворот» мозжечку
+        self.wheel.live_frame(crashed, crash_speed, depth_law, dt, parvo, below)
+        # тело едет в `depth_law` рядом с позой глаза (перегрузка, рыскание): это факты этого мига, отдельных
+        # доводов у них нет
+        trace = vs.feed_frame(frame, frame_right=frame_right,
+                              depth_law=depth_law, dt=dt, parvo=parvo, label=label)
+        if not parvo:                     # руль — орган тонкого хода; parvo публикует держимое и уходит (FreeRun след бросает)
+            self.wheel._motor_emit(trace, depth_law)
+        return trace
+
+    # ── Appraisal of input ──
+
+    def _appraise_and_apply(self, surprise: float, novelty: float = 0.0, novelty_optimum: float = 1.0) -> dict:
+        """Directional appraisal of an input, applied to chem under the core lock; `surprise` is clamped to [0, 1].
+
+        Arousal: surprise → NE + ACh (Yu-Dayan). Information gain: novelty weighted by reducible uncertainty (Wundt
+        curve, peak at `novelty_optimum`) → DA; noise and the alien don't pay. Returns the components. See
+        chem/appraisal.py."""
+        with self._core:                           # химию и постериоры пишет и миг мысли
+            return self._appraise(surprise, novelty, novelty_optimum)
+
+    def _appraise(self, surprise: float, novelty: float, novelty_optimum: float) -> dict:
+        from chem.appraisal import AROUSAL_NE, NOVELTY_DA, arouse, information_gain
+        from chem.state import CHEM_AXES, nudge
+        st = self.loop.state
+        post = self.substrate.posteriors
+        s = max(0.0, min(1.0, float(surprise)))
+        # из ряда вон над прожитой неожиданностью входов (одна ось для речи, кадра и звука): фазический залп NE и
+        # впитывание постериорами химии промаха — единственный учитель банков ядер. Тоническое возбуждение ниже — на
+        # всякий вход, в меру удивления
+        if self._surprise_lived.out_of_ordinary(s):
+            nudge(st.chem, 2, AROUSAL_NE * s)
+            for i, axis in enumerate(CHEM_AXES):
+                post[axis].absorb(float(st.chem[i]))
+        self._n_inputs += 1
+        self._surprise_lived.add(s, self._n_inputs)       # единица прожитого входов — сами входы
+        ne, _ach = arouse(st.chem, s)
+        # DA ← information gain, not raw novelty
+        gain = information_gain(novelty, novelty_optimum)
+        da = NOVELTY_DA * gain
+        nudge(st.chem, 0, da)
+        return {
+            "arousal": round(float(ne), 4),
+            "novelty": round(float(novelty), 4),
+            "info_gain": round(float(gain), 4),
+            "da_novelty": round(float(da), 4),
+        }
+
+    # ── ЧТО ДЕЛАЕТ САМ ДОМ ───────────────────────────────────────────────────────────────────
+    # Пробросов в органы здесь нет: у каждого органа своё имя, и зовут его по имени (`rt.vision`, `rt.place`,
+    # `rt.thing`, `rt.gaze`, `rt.ear`, `rt.episodes`, `rt.vestibular`). Дому остаётся то, что принадлежит дому.
+
+    def sleep_wave_organs(self) -> dict:
+        """Ночь для мест и вещей — каждый орган спит своим законом (`PlaceFloor.sleep_places`,
+        `ThingFloor.sleep_things`); ответ один: {орган: {pruned, left}}."""
+        out = self.place.sleep_places()
+        out.update(self.thing.sleep_things())
+        return out

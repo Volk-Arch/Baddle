@@ -36,9 +36,9 @@ def _feed(rt, rec, i, now, times):
 def main() -> int:
     from scripts.lived_record_probe import open_set
     from scripts.lived_judge_probe import record_places, report_places
-    from utils.recording import POSE_COLS
-    from api.runtime import Runtime
-    from process.rem_cycle import run_rem_cycle
+    from world.record import POSE_COLS
+    from house.runtime import Runtime
+    from memory.night import run_rem_cycle
     rec = open_set()
     if rec is None or rec.poses is None:
         print("  [SKIP] no recording with poses")

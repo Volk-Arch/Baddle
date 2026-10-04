@@ -41,14 +41,14 @@ def _ov(rt, a, b) -> float:
 
 
 def _dtw(ear, said, a, b) -> float:
-    from process.hearing import _dtw_many
+    from hearing.words import _dtw_many
     sa, sb = ear._fine_seq(said[a]), ear._fine_seq(said[b])
     return float("nan") if len(sa) < 2 or len(sb) < 2 else float(_dtw_many(sa, [sb])[0])
 
 
 def main() -> int:
-    from api.runtime import Runtime
-    from process import piper_voice
+    from house.runtime import Runtime
+    from speech import mouth as piper_voice
     if not piper_voice.available():
         print("  [SKIP] рта нет (piper)")
         return 1
@@ -80,8 +80,8 @@ def main() -> int:
     if not ok_b:
         fails.append("ⓑ ухо не слышит форму")
     # ⓒ гиппокамп на вопрос с другой формой
-    from process.chat import text_code
-    from process.llm_gateway import _wave_resonance_lines
+    from speech.conversation import text_code
+    from speech.language import _wave_resonance_lines
     with open(os.path.join(_ROOT, "docs", "etalon", "world_meori.md"), encoding="utf-8") as f:
         rt.ear.ingest_book(f.read(), source="etalon:meori", max_sentences=200)
     print("\nⓒ гиппокамп после чтения Меори — всплывает ли предложение об отливе:")

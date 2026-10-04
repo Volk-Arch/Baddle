@@ -8,7 +8,7 @@
 ## Слой 1 — день тела
 
 Базовая линия химии НЕ статична `0.5`: это одна циркадная несущая
-(`core/diffusion_dynamics.circadian_baseline(circadian_phase, amplitude=0.15)`), которую `MainLoop.tick` берёт
+(`chem/settling.circadian_baseline(circadian_phase, amplitude=0.15)`), которую `MainLoop.tick` берёт
 от часов тела (`substrate.timewaves.phases()[0]`) и отдаёт шагу диффузии:
 
 ```
@@ -58,7 +58,7 @@ baseline_chem[ось] = 0.5 + 0.15 · cos(2π · (час − пик_оси) / 24
 
 ## Ночь — два процесса, один закон
 
-`process/rem_cycle.maybe_run(rt, mass)` — двухпроцессная модель сна (S ⊕ C):
+`memory/night.maybe_run(rt, mass)` — двухпроцессная модель сна (S ⊕ C):
 
 - **в ночном окне** суточной фазы (3:00 ± 1.5 ч) — при любом приросте с пробуждения, **раз за ночь**: пока
   фаза не вышла из окна, вторая ночь не приходит (флаг `_slept_tonight`, не таймер);
@@ -68,7 +68,7 @@ baseline_chem[ось] = 0.5 + 0.15 · cos(2π · (час − пик_оси) / 24
 
 Что делает ночь (`run_rem_cycle`, без языка): спад долговременных ям и рёбер веры → спад гиппокампа (не
 подкреплённое умирает той же ночью) → спад экземпляров слов уха → сон органов зрения (ямы вещей и мест).
-Один закон глубины на все органы — `core.primitives.downscaled(0.7, 0.6)`.
+Один закон глубины на все органы — `house.laws.downscaled(0.7, 0.6)`.
 его единственным продуктом была связь кольца тела, а кольца больше нет.
 
 ---
@@ -85,8 +85,8 @@ baseline_chem[ось] = 0.5 + 0.15 · cos(2π · (час − пик_оси) / 24
 
 ## Код
 
-- `core/diffusion_dynamics.py` — `circadian_baseline`, шаг диффузии (`denoising_step`)
-- `core/main_loop.py` — миг: диффузия к базе дня, тоническое неудобство, залп на резкий рост нагрузки
-- `core/timewaves.py` — часы тела (одна несущая), по времени мира
-- `api/runtime.py` — `_mass`, `_sleep_pressure`, `_slept_tonight`, деление энергии мысли давлением
-- `process/rem_cycle.py` — `in_night`, `maybe_run`, `run_rem_cycle`
+- `chem/settling.py` — `circadian_baseline`, шаг диффузии (`denoising_step`)
+- `chem/loop.py` — миг: диффузия к базе дня, тоническое неудобство, залп на резкий рост нагрузки
+- `chem/day.py` — часы тела (одна несущая), по времени мира
+- `house/runtime.py` — `_mass`, `_sleep_pressure`, `_slept_tonight`, деление энергии мысли давлением
+- `memory/night.py` — `in_night`, `maybe_run`, `run_rem_cycle`

@@ -31,7 +31,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 #: пакеты проекта — у чужих библиотек спрашивать нечего
-_OURS = ("process", "api", "core", "adapters", "utils", "sensors")
+_OURS = ("api", "house", "vision", "hearing", "body", "memory", "chem", "speech", "world")
 
 
 def _project_module(name: str) -> bool:

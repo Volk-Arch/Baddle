@@ -52,7 +52,7 @@ MIN_LINES = int(os.environ.get("DN_MIN", "3"))
 #   держал бы мёртвое имя «живым» (09-23)
 SKIP = {"__pycache__", "worktrees", ".venv", ".venv-carla10", ".git", "media", "data",
         "metadrive-src", "node_modules", ".claude", "Carla2", "scratchpad"}
-PKGS = ("api", "core", "process", "memory", "utils", "sensors", "adapters", "radio")
+PKGS = ("api", "house", "vision", "hearing", "body", "memory", "chem", "speech", "world")
 #: декоратор, по которому имя зовёт ФРЕЙМВОРК, а не код
 ENTRY_DECOS = {"route", "get", "post", "put", "delete", "patch", "websocket",
                "on_event", "fixture", "task", "command", "errorhandler", "before_request",
@@ -87,7 +87,7 @@ def declared_names() -> dict[str, tuple[str, int]]:
                     continue
                 # ⊗⊗⊗ ДВЕ СЛЕПОТЫ РАЗОМ, И ОБЕ НАШЛА НЕ ЭТА ПРОБА (08-30). Прибор брал только
                 #   `tree.body` — МОДУЛЬНЫЙ уровень — и пропускал `_`-имена. Значит МЕТОДЫ не
-                #   проверялись ВОВСЕ: `api/runtime_sensors` есть один класс, и все его сотни
+                #   проверялись ВОВСЕ: `house/door` есть один класс, и все его сотни
                 #   методов были невидимы целиком. Так `_place_by_things_step` (246 строк, ноль
                 #   вызовов с 08-27, вместе с носителем места внутри) и публичный МЕТОД
                 #   `where_by_things` пролежали мёртвыми, пока прибор печатал «мёртвых 0».

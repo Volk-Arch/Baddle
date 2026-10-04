@@ -17,14 +17,14 @@ import ast, importlib, inspect, sys, os
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from api.runtime import Runtime
+from house.runtime import Runtime
 
 # ⊗⊗ И ПРОБЫ ТОЖЕ (08-28, второй раз поймано на себе): прибор связывал вызовы только в файлах
 #    ТРАКТА, а `redundancy_probe` звал `feed_video_frame(...)` — параметра,
 #    снятого тем же днём, — и прошёл гейт зелёным. Список файлов теперь тракт ⊕ все пробы.
-FILES = ["process/drive_runner.py", "process/stream.py", "process/drive_host.py",
-         "api/routes/sensors.py", "process/self_goals.py", "api/runtime.py",
-         "api/runtime_sensors.py", "process/carla_host.py"]
+FILES = ["world/sources.py", "house/frame.py", "world/drive_ring.py",
+         "api/routes/sensors.py", "process/self_goals.py", "house/runtime.py",
+         "house/door.py", "world/carla_host.py"]
 bad = 0
 FILES += ["scripts/" + _f for _f in sorted(os.listdir(os.path.join(_ROOT, "scripts")))
           if _f.endswith(".py")]
@@ -113,7 +113,7 @@ for _f in _ALL:
             if _gone:
                 dead.append((_f, f"{_mod_name} не имеет {_gone}")); break
             continue
-        if _mod_name.split(".")[0] not in ("adapters", "core", "process", "api", "utils", "sensors"):
+        if _mod_name.split(".")[0] not in ("api", "house", "vision", "hearing", "body", "memory", "chem", "speech", "world"):
             continue
         try:
             _m = importlib.import_module(_mod_name)

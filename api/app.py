@@ -5,7 +5,7 @@ from flask import Flask, render_template
 from flask_sock import Sock
 
 from ._core import get_runtime  # noqa: F401  — run.py импортирует отсюда
-from utils.swallow import swallowed
+from house.swallow import swallowed
 
 app = Flask(__name__)
 app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0     # статика без кэша — правки видны по перезагрузке

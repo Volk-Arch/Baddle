@@ -20,10 +20,10 @@ import numpy as np  # noqa: E402
 
 
 def main() -> int:
-    import process.cone as C
-    from api.runtime import Runtime
-    from process.carla_host import CAM_X_M
-    from utils.recording import POSE_COLS, Recording
+    import body.path as C
+    from house.runtime import Runtime
+    from world.carla_host import CAM_X_M
+    from world.record import POSE_COLS, Recording
     name = sys.argv[1] if len(sys.argv) > 1 else "carla_ring_0919"
     rec = Recording(name)
     n = min(rec.n, int(sys.argv[2]) if len(sys.argv) > 2 else 1500)

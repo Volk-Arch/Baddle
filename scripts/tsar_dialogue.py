@@ -131,8 +131,8 @@ def _readout(emit, rt, bc) -> None:
 def main() -> int:
     emit = _Tee(OUT_PATH)
     t_start = time.perf_counter()
-    from api.runtime import Runtime
-    from process.rem_cycle import run_rem_cycle
+    from house.runtime import Runtime
+    from memory.night import run_rem_cycle
     rt = Runtime(auto_load=False)
     if not rt._llm_active():
         emit("⚠ язык не поднят (LM Studio) — прогон без рта не показателен")

@@ -31,7 +31,7 @@ except Exception:
 
 import numpy as np
 
-from process.radio import COCHLEAR_SR, STREAM_CHUNK, load_audio
+from world.radio import COCHLEAR_SR, STREAM_CHUNK, load_audio
 
 SR = COCHLEAR_SR
 
@@ -40,7 +40,7 @@ def stream_into_ear(rt, samples) -> int:
     """Play a mono waveform (at the cochlear sr) into the substrate's ear EXACTLY as the live mic
     WebSocket does — a continuous run of small chunks through `rt.ear.feed_audio(streaming=True)`. The
     cochlea hears the spectral evolution in real time; the VAD segments sound events out of the FLOW.
-    Returns how many chunks were fed. (The live, real-time-paced feeder is `process.radio.RadioFeed`;
+    Returns how many chunks were fed. (The live, real-time-paced feeder is `world.radio.RadioFeed`;
     the probe plays as fast as the ear takes it.)"""
     samples = np.asarray(samples, dtype=np.float32)
     fed = 0
@@ -93,7 +93,7 @@ def _audio_eps(rt):
 
 
 def main() -> None:
-    from api.runtime import Runtime
+    from house.runtime import Runtime
 
     rt = Runtime(auto_load=False)
 
@@ -133,7 +133,7 @@ def main() -> None:
 
     # ── B. timbre — music vs speech distinct; a repeat resembles MORE ──
     print("\n=== B. timbre — music ≠ speech, a repeat is closer ===")
-    from process.sound_memory import sound_signature, sound_resemblance
+    from memory.sound import sound_signature, sound_resemblance
     sig_tune = sound_signature(rt._cochlear_adapter.hear(tune))
     sig_tune2 = sound_signature(rt._cochlear_adapter.hear(_chord([220.0, 277.18, 329.63], 2.5)))
     sig_speech = sound_signature(rt._cochlear_adapter.hear(speech))

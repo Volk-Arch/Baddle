@@ -12,7 +12,7 @@
     6 cortex          кадр в координатах самого поля: строка — логарифм эксцентриситета (фовея сверху), столбец — угол;
                       поле живёт здесь, в плоскость кадра его разворачивает только художник
 Вторая картинка — та же мозаика у обоих классов клеток одной сетчатки (`SL_CELLS` — клетка в центре, град): сетчатка
-выводится из фовеи (`adapters.eye.FOVEA_HALF_DEG`) и клетки в центре — у мелких это пиксель камеры, у крупных
+выводится из фовеи (`vision.eye.FOVEA_HALF_DEG`) и клетки в центре — у мелких это пиксель камеры, у крупных
 `LARGE_CELL_DEG`. Мелкими клетками шаг мира не шагает (короткая несущая заворачивает фазу тем же ходом мира за кадр) — это
 путь формы, не поля.
 
@@ -37,13 +37,13 @@ except Exception:
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 
-from utils.determinism import pin  # noqa: E402
+from house.determinism import pin  # noqa: E402
 
 pin()
-from adapters.eye import (FINE_CELL_DEG, LARGE_CELL_DEG, Eye, _decorrelate_t, _grey, _map_read, _torch,  # noqa: E402
+from vision.eye import (FINE_CELL_DEG, LARGE_CELL_DEG, Eye, _decorrelate_t, _grey, _map_read, _torch,  # noqa: E402
                           focal_px)
 from field_render_probe import synth  # noqa: E402
-from utils.recording import open_set  # noqa: E402
+from world.record import open_set  # noqa: E402
 
 
 def _polar(shape, fov_deg: float):
@@ -119,7 +119,7 @@ def main() -> int:
     at = min(rec.n - 1, int(os.environ.get("AT", 100)))
     out_dir = os.path.join(_ROOT, "media", "see_layers")
     os.makedirs(out_dir, exist_ok=True)
-    from api.runtime import Runtime
+    from house.runtime import Runtime
     rt = Runtime(auto_load=False)
     rt._parvo_owns_scan = True
     fov = float(rec.law["fov_deg"])

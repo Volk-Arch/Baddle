@@ -58,7 +58,7 @@ except Exception:
 FULL = os.environ.get("RA_FULL", "") == "1"
 SKIP = {"__pycache__", "worktrees", ".venv", ".venv-carla10", ".git", "media", "data",
         "metadrive-src", "node_modules", ".claude", "Carla2"}
-ORGANISM = ("api", "core", "process", "memory", "utils", "sensors", "adapters", "radio")
+ORGANISM = ("api", "house", "vision", "hearing", "body", "memory", "chem", "speech", "world")
 
 #: ЧЕМ СУБСТРАТ ДЕЙСТВУЕТ НА МИР. Список объявлен явно — это не «важные имена», а ВЫХОДЫ:
 #: за ними мира больше нет, дальше только среда. Слова рта уходят наружу вызовом языка (`_call_api`).
@@ -321,7 +321,7 @@ def main() -> int:
     #                                   `converge_*`), диалоговой ошибки (`_last_response_*`, `dialog_rpe_*`), самоподписи и спуска (`mind`,
     #                                   `_base_sym`); пришли `_bout`, `_held_seen`, `_mass_waking`, `_pressure`, `_surprise_lived` — бой доходит
     #                                   до рта той же лямбдой `_voice_async`, давление — до шага мысли
-    #                                ⊙ 09-16 (унификация): 49 → 50 — `_projector` (один проектор дома в ядре, `core.primitives.Projector`):
+    #                                ⊙ 09-16 (унификация): 49 → 50 — `_projector` (один проектор дома в ядре, `house.laws.Projector`):
     #                                   его выход уходит ВОЗВРАТОМ в `plant_node`, а граф прибора возвратов не видит; на месте `_proj_key`/`_proj_val`
     #                                   стоят `_key`/`_val` того же проектора (счёт тот же). Долг по существу не вырос — вырос счёт имён у слепого места.
     #                                ⊙ 09-15 (белиф одним классом, ⑤): 52 → 49 — с корой ушли её внутренности (`Z`, `W_in`, `_sign`, базовая

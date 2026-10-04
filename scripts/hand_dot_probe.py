@@ -1,4 +1,4 @@
-"""hand_dot_probe — тяги звеньев (`process/acts.py`, моё идёт туда, куда смотрю) на точке сквозь глаз: проживает ли тело звенья, которых не знает, и приводит ли свою
+"""hand_dot_probe — тяги звеньев (`body/acts.py`, моё идёт туда, куда смотрю) на точке сквозь глаз: проживает ли тело звенья, которых не знает, и приводит ли свою
 вещь туда, куда смотрит (роадмап VII 72: приезд — резонанс).
 
 Мир: красный жетон на столе розового шума двигают два безымянных звена (x, y: тяга −1…1 → ход тяга·6°/с; закон `pull`), синяя
@@ -83,7 +83,7 @@ class Dot:
 
 
 def main():
-    from api.runtime import Runtime
+    from house.runtime import Runtime
     rt = Runtime(auto_load=False)
     organ = rt.acts
     rng = np.random.default_rng(SEED)

@@ -31,8 +31,8 @@ N_THICK = int(os.environ.get("SP_THICK", 8))
 
 
 def source(engine: str) -> dict:
-    from api.runtime import Runtime
-    from process.drive_runner import FreeRun
+    from house.runtime import Runtime
+    from world.sources import FreeRun
     rt = Runtime(auto_load=False)
     fx = []
     _lm = rt.vision.look_moment
@@ -42,7 +42,7 @@ def source(engine: str) -> dict:
         m = _lm(*a, **kw)
         look = m["look"]
         s = look["sight"]                              # ⊙ 09-15: дальность взгляда — у него самого (тракт её не считает)
-        from adapters.eye import _BAND_EDGES as _BE
+        from vision.eye import _BAND_EDGES as _BE
         fx.append((float(np.nanmedian(s.disparity[:_BE[1]])) if s is not None and s.paired else None, look["verge"]))
         return m
     rt.vision.look_moment = look_moment

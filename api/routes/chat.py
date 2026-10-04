@@ -4,7 +4,7 @@ from __future__ import annotations
 from flask import Blueprint, jsonify, request
 
 from .._core import get_runtime
-from utils.swallow import swallowed
+from house.swallow import swallowed
 
 bp = Blueprint("chat", __name__)
 

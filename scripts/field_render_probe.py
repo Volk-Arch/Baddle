@@ -46,17 +46,17 @@ except Exception:
 
 import numpy as np  # noqa: E402
 
-from utils.determinism import pin  # noqa: E402
+from house.determinism import pin  # noqa: E402
 
 pin()
 import cv2  # noqa: E402
 
-from adapters.eye import ORIENTS, _SIGMA_MIN, _grey, _kernels, _octaves, _sphere, focal_px, optics_of  # noqa: E402
-from utils.recording import open_set  # noqa: E402
+from vision.eye import ORIENTS, _SIGMA_MIN, _grey, _kernels, _octaves, _sphere, focal_px, optics_of  # noqa: E402
+from world.record import open_set  # noqa: E402
 
 
 def sphere_of(shape, fov_deg: float):
-    """Сфера глаз ровной дырочной камеры этого кадра (`adapters.eye._sphere`) — там клетки стоят."""
+    """Сфера глаз ровной дырочной камеры этого кадра (`vision.eye._sphere`) — там клетки стоят."""
     return _sphere(optics_of({"fov_deg": float(fov_deg)}), tuple(shape[:2]))
 
 
@@ -189,7 +189,7 @@ def main() -> int:
     every = max(1, int(os.environ.get("FR_EVERY", 25)))
     out_dir = os.path.join(_ROOT, "media", "field_render", rec.name)
     os.makedirs(out_dir, exist_ok=True)
-    from api.runtime import Runtime
+    from house.runtime import Runtime
     rt = Runtime(auto_load=False)
     rt._parvo_owns_scan = True
     fov = float(rec.law["fov_deg"])

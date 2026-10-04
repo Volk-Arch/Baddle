@@ -180,7 +180,7 @@ def record_steps(rt, sim) -> list:
             fld = rt.vision.field()
             rings = None
             if fld._mu0 is not None and not w["suppressed"]:      # магно молчало (саккада) — остатка не мерили
-                from adapters.eye import _BAND_EDGES as _BE
+                from vision.eye import _BAND_EDGES as _BE
                 _a = fld._area[:, None] * np.asarray(sight.seen, dtype=bool)
                 _m = np.asarray(fld._mu0, dtype=float)
                 rings = tuple(float(1.0 - (_m[lo:hi] * _a[lo:hi]).sum() / max(float(_a[lo:hi].sum()), 1e-12))
@@ -356,8 +356,8 @@ class _Dump:
         import math
         import shutil
         import numpy as _np
-        from process.carla_host import V_DESIGN_MS
-        from utils.recording import POSE_COLS, POSE_N
+        from world.carla_host import V_DESIGN_MS
+        from world.record import POSE_COLS, POSE_N
         k = self.k
         if k == 0 or self.frames is None or not os.path.exists(pose_log):
             print(f"   [dump {self.name}] нечего писать: кадров {k}, лог позы {'есть' if os.path.exists(pose_log) else 'нет'}")
@@ -440,10 +440,10 @@ def _wait_carla(port: int, seconds: float = 240.0) -> None:
 def live(condition: str, rt=None) -> dict:
     import tempfile
     _wait_carla(PORT)
-    from api.runtime import Runtime
-    from process.drive_host import S_POSE_PITCH, S_POSE_ROLL, S_SIM_TIME, S_SPEED
-    from process.carla_host import V_DESIGN_H
-    from process.drive_runner import FreeRun
+    from house.runtime import Runtime
+    from world.drive_ring import S_POSE_PITCH, S_POSE_ROLL, S_SIM_TIME, S_SPEED
+    from world.carla_host import V_DESIGN_H
+    from world.sources import FreeRun
     pose_log = None
     if condition == "autopilot":
         os.environ["BADDLE_AUTOPILOT"] = "1"
@@ -704,7 +704,7 @@ def elementary(kinds: list, pose_log) -> dict:
     где курс тела согласен с направлением ближайшей полосы (встречная — полоса против курса), вне перекрёстков (там полосы
     лежат крест-накрест); перекрёстки — каждый проход: когда вошло, с каким ходом, осталось ли на дороге в нём и `JUNC_AFTER_S`
     после, куда повернуло, на своей ли стороне вышло. Лог позы без столбца перекрёстка (старше 09-30) — `junctions` None."""
-    from process.drive_host import HIT_KERB, HIT_STATIC, HIT_VEHICLE, HIT_WALKER
+    from world.drive_ring import HIT_KERB, HIT_STATIC, HIT_VEHICLE, HIT_WALKER
     out = {"others": sum(1 for _t, k in kinds if k & (HIT_VEHICLE | HIT_WALKER)),
            "static": sum(1 for _t, k in kinds if k & HIT_STATIC),
            "kerb": sum(1 for _t, k in kinds if k & HIT_KERB)}
@@ -797,7 +797,7 @@ def print_elementary(el: dict) -> None:
 def standing(rec: dict) -> dict:
     """Ход СТОЯЩЕГО тела (62): чтение тела на шагах мира, где поза мира стоит (ход мира < 0.05 м/с), м/с — девятый дециль и
     сколько таких шагов. Стоящее тело хода не читает (⊗ до 09-24: 0.5…0.8 м/с за фургоном — отолиты несли наклон дороги)."""
-    from process.carla_host import V_DESIGN_MS
+    from world.carla_host import V_DESIGN_MS
     p, w = np.asarray(rec["step_pace"], dtype=float), np.asarray(rec["step_world_pace"], dtype=float)
     if p.size != w.size or not p.size:
         return {"n": 0}
@@ -817,7 +817,7 @@ def hands_acts(rec: dict, world_s: float) -> dict:
 
 def touches(kinds: list, world_s: float) -> dict:
     """Чем тело коснулось мира, событий в минуту мира, порознь: столкновение · бордюр · краска (без бара)."""
-    from process.drive_host import HIT_KERB, HIT_PAINT, HIT_STATIC, HIT_VEHICLE, HIT_WALKER
+    from world.drive_ring import HIT_KERB, HIT_PAINT, HIT_STATIC, HIT_VEHICLE, HIT_WALKER
     per = 60.0 / max(world_s, 1e-6)
     return {"collision": sum(1 for _t, k in kinds if k & (HIT_STATIC | HIT_VEHICLE | HIT_WALKER)) * per,
             "kerb": sum(1 for _t, k in kinds if k & HIT_KERB) * per,
@@ -827,8 +827,8 @@ def touches(kinds: list, world_s: float) -> dict:
 def story(rec: dict, world_v: list, pose_log) -> list:
     """Рассказ прогона десятисекундными окнами мира: кто вёл · ход · педаль · место · сколько от оси полосы · чем
     коснулось. Уход с пути на десятой секунде виден строкой, а не разбором сырья на другой день."""
-    from process.carla_host import V_DESIGN_MS
-    from process.drive_host import HIT_KERB, HIT_PAINT, HIT_STATIC, HIT_VEHICLE, HIT_WALKER
+    from world.carla_host import V_DESIGN_MS
+    from world.drive_ring import HIT_KERB, HIT_PAINT, HIT_STATIC, HIT_VEHICLE, HIT_WALKER
     st = rec["story"]
     if not st:
         return []
@@ -865,8 +865,8 @@ def story(rec: dict, world_v: list, pose_log) -> list:
 
 def judge_d(steps, pose_log) -> dict:
     """Живой тракт — зрение без руля против позы CARLA. Интервал поля — от кадра прошлого шага мира до кадра этого."""
-    from adapters.eye import default_eye
-    from core.primitives import HALF_SATURATED
+    from vision.eye import default_eye
+    from house.laws import HALF_SATURATED
     P = np.loadtxt(pose_log, delimiter=",", ndmin=2)
     P = P[np.argsort(P[:, 1], kind="stable")]
     t, x, y, gz = P[:, 1], P[:, 2], P[:, 3], P[:, 6]
@@ -1156,7 +1156,7 @@ def main():
     #   субстрату за рулём; иначе каждое условие начинает с чистого субстрата (5: сам судья)
     shared = None
     if WARM:
-        from api.runtime import Runtime
+        from house.runtime import Runtime
         shared = Runtime(data_path=WARM, auto_load=True)
         if shared._last_save_error:
             # отказ авто-загрузки молчалив: карта мест грузится раньше мозжечка, и при отказе на нём нога ехала бы холодным
@@ -1166,12 +1166,12 @@ def main():
         if os.environ.get("CL_COLD_PLACES") != "1" and (pf is None or pf.n == 0):
             raise RuntimeError(f"CL_WARM: в связке {WARM} нет карты мест — не с чего пробовать руль")
         # прошлая жизнь тела — чем она его научила: порог набегания и смысл прочтённого (исход акта)
-        from process.cone import READINGS
+        from body.path import READINGS
         print(f"… связка {WARM}: мест {0 if pf is None else pf.n_wells} · видов {0 if pf is None else pf.n} · узлов ядра "
               f"{shared.substrate.belief_core.n_nodes} · пороги исхода {({k: b.value for k, b in shared._cerebellum.bounds.items()} if shared._cerebellum else None)} · "
               f"смысл края по чтениям {dict(zip(('1',) + READINGS, np.round(shared.vision.cone.weights(), 3).tolist()))}", flush=True)
     elif os.environ.get("CL_CHAIN"):
-        from api.runtime import Runtime
+        from house.runtime import Runtime
         shared = Runtime(auto_load=False)
     rows = []
     for c in conds:
@@ -1179,7 +1179,7 @@ def main():
         if c == "substrate" and shared is not None and os.environ.get("CL_COLD_PLACES") == "1":
             # ступень 54: дорогу ведёт вид там, где тело не возили, — мест своя нога не помнит; прожитое тела (порог набегания,
             #   смысл края, мышцы) остаётся
-            from process.place_floor import PlaceFloor
+            from memory.places import PlaceFloor
             shared.place = PlaceFloor(shared)
             print("… своя нога без памяти мест (CL_COLD_PLACES): ведёт вид дороги", flush=True)
         rows.append(live(c, rt=shared))

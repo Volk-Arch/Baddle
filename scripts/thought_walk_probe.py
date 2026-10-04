@@ -71,15 +71,15 @@ def _idle(rt, n: int) -> tuple:
 
 
 def main() -> int:
-    from process import piper_voice
+    from speech import mouth as piper_voice
     if not piper_voice.available():
         print("  [SKIP] рта нет — piper не установлен")
         return 1
-    from api.runtime import Runtime
-    from process.chat import read_into_field
+    from house.runtime import Runtime
+    from speech.conversation import read_into_field
     from scripts.theme_probe import PART2
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    from utils.determinism import pin
+    from house.determinism import pin
     pin()
     rt = Runtime(auto_load=False)
     rt.llm_gateway.config.api_url = ""                 # мысль здесь не озвучивается — судим ход, не рот

@@ -36,7 +36,7 @@ def _ok(cond: bool) -> str:
 
 def main() -> None:
     import queue
-    from api.runtime import Runtime
+    from house.runtime import Runtime
     rt = Runtime(auto_load=False)
     heard_out = queue.Queue()
     rt._event_subscribers.append(heard_out)            # события организма — снаружи, как их слышит интерфейс
@@ -100,7 +100,7 @@ def main() -> None:
     # ⊗ затишье орган мерит СЕКУНДАМИ мира (`_OFFSET_QUIET_S`), а проба отсчитывала кадры: три кадра по 2048
     #   сэмплов — 0.279 с, на волос меньше бара, и событие не кончалось ни разу. Число кадров спрашивается
     #   у самого органа, а не назначается здесь
-    from process.sound_memory import _OFFSET_QUIET_S
+    from memory.sound import _OFFSET_QUIET_S
     _SR = float(rt2._cochlear_adapter.sr)
     OFFSET_FRAMES = int(np.ceil(_OFFSET_QUIET_S * _SR / 2048))     # столько кадров тишины = затихание
 

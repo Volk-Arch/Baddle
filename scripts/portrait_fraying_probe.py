@@ -36,7 +36,7 @@ def _ok(c):
 
 
 def main() -> None:
-    from api.runtime import Runtime
+    from house.runtime import Runtime
     rt = Runtime(auto_load=False)
     bc = rt.substrate.belief_core
     rng = np.random.default_rng(3)

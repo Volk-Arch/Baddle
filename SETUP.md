@@ -38,7 +38,7 @@ pip install -r requirements.txt
    - `api_url`: `http://localhost:1234`
    - `api_model`: имя чат-модели из LM Studio (например `qwen/qwen3-8b`)
 5. Рот — piper: положи `piper.exe` и один голос `*.onnx` в `%LOCALAPPDATA%/baddle_piper`
-   (`piper/piper.exe` ⊕ `voices/ru_RU-irina-medium.onnx`; см. `process/piper_voice.py`). Без рта
+   (`piper/piper.exe` ⊕ `voices/ru_RU-irina-medium.onnx`; см. `speech/mouth.py`). Без рта
    субстрат не читает слов (рот учит ухо их звуку) и не говорит.
 
 ### Альтернативные endpoints
@@ -87,14 +87,17 @@ python run.py --port 8080     # другой порт
 baddle/
 ├── run.py               # точка входа (Flask app из api.app)
 ├── requirements.txt     # зависимости
-├── api/                 # HTTP-слой: app.py + routes/ (чат, сенсоры, память) ⊕ Runtime
-├── core/                # S1-субстрат: волна, химия, belief_core, phase_memory,
-│                        #   suppression_posterior, felt_sense…
-├── process/             # разговор, рот (llm_gateway), слух, ночь, миры (CARLA, запись)
-├── memory/              # символьный неокортекс (graph.py)
-├── adapters/            # глаз, стоячее поле, вещи и места, улитка, текст → фазы
-├── scripts/             # пробы — каждая с вопросом и баром (docs/probes.md)
-├── data/                # 🔒 gitignored — бандл (душа, граф, органы чувств, тело)
+├── api/                 # окно наружу: app.py + routes/ (разговор, чувства, связка, настройки)
+├── house/               # дом: рантайм и миг, дверь чувств, кадр, связка, часы, законы дома, устройство
+├── vision/              # зрение: глаз и сетчатка, стоячее поле, взгляд мига, двухолмие, взгляд сверху
+├── hearing/             # слух: улитка, ухо, чей голос, слова, учитель меток
+├── body/                # тело: своё движение, вестибуляр, мозжечок, рефлексы, акты, путь
+├── memory/              # память: поле мысли, ямы, гиппокамп, эпизоды, места, вещи, звук, ночь
+├── chem/                # нейромодуляция: состояние, оседание, торможение, оценка входа, день
+├── speech/              # речь: разговор, язык, рот
+├── world/               # мир: CARLA, кольцо, записи, стерео-камера, радио
+├── scripts/             # приборы — мерят организм снаружи, каждый с вопросом и баром (docs/probes.md)
+├── data/                # 🔒 gitignored — связка (душа, органы, тело)
 └── docs/                # документация
 ```
 

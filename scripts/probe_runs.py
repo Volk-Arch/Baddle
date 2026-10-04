@@ -60,8 +60,7 @@ _UNSUPPLIED = re.compile(
     r"РОТ НЕ ОБЪЯВЛЕН|ГРАФ ПУСТ|ЖДЁТ ОРГАНА|lms load|No module named 'carla'"
     r"|ModuleNotFoundError: No module named '(?!api|core|process|adapters|memory|utils|sensors)"
     r"|EmbedderUnavailable|ХАРНЕСС РАЗОШЁЛСЯ|Connection refused|WinError 10061")
-_ORGANISM = ("api" + os.sep, "core" + os.sep, "process" + os.sep, "adapters" + os.sep,
-             "memory" + os.sep, "utils" + os.sep, "sensors" + os.sep, "radio" + os.sep)
+_ORGANISM = tuple(p + os.sep for p in ("api", "house", "vision", "hearing", "body", "memory", "chem", "speech", "world"))
 
 
 def _classify(rc: int, err: str, timed_out: bool) -> tuple:

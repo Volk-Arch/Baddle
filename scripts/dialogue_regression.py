@@ -96,8 +96,8 @@ def _build_runtime():
     ⊗ 09-16: the June «full-corpus self-scratch» (bundle v2.0, 81 MB) fell out — the strict bundle
     refuses it since 09-13, so the probe ran COLD while announcing a corpus."""
     import os
-    from api.persistence_io import default_data_path
-    from api.runtime import Runtime
+    from house.bundle_io import default_data_path
+    from house.runtime import Runtime
     env = os.environ.get("BADDLE_DATA_PATH", "").strip()
     for dp in (env, str(default_data_path())):
         if dp and os.path.exists(dp):

@@ -46,7 +46,7 @@ except Exception:
     pass
 
 FULL = os.environ.get("CC_FULL", "") == "1"
-ORGANISM = ("api", "core", "process", "memory", "utils", "sensors", "adapters", "radio")
+ORGANISM = ("api", "house", "vision", "hearing", "body", "memory", "chem", "speech", "world")
 SKIP = {"__pycache__", "worktrees", ".venv", ".venv-carla10", ".git", "media", "data",
         "metadrive-src", "node_modules", ".claude", "Carla2"}
 
@@ -58,7 +58,7 @@ CANARIES = [
     # `_sweep`. Прибор честно назвал драйвер «прочим». ⇒ когда канарейка падает, спрашивать надо
     # обе стороны: не ошибся ли прибор И не ошибся ли я в том, чего от него жду.
     ("api/routes/sensors.py", "api_book_feed", "проводка"),        # дверь наружу
-    ("api/runtime_persistence.py", "save", "хранение"),
+    ("house/bundle.py", "save", "хранение"),
 ]
 
 
