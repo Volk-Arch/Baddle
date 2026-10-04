@@ -30,5 +30,5 @@ def api_load():
 @bp.route("/api/memory/clear", methods=["POST"])
 def api_memory_clear():
     """Только гиппокамп: связи и постериоры остаются, резонанс начинается с чистого листа."""
-    get_runtime().substrate.phase_memory.clear()
+    get_runtime().substrate.hippocampus.clear()
     return jsonify({"ok": True})

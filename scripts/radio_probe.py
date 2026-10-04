@@ -88,8 +88,7 @@ def _sil(dur):
 
 
 def _audio_eps(rt):
-    return [s for s in rt.substrate.phase_memory._snapshots
-            if (getattr(s, "context", {}) or {}).get("source") == "audio"]
+    return [e for e in rt.substrate.hippocampus.to_dict()["episodes"] if e["kind"] == "sound"]
 
 
 def main() -> None:

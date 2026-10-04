@@ -33,8 +33,8 @@ SAMPLE_S = 30.0
 def main():
     from house.runtime import Runtime      # ⊗ 09-16: the June self-scratch corpus (bundle v2.0) fell out — the strict bundle refuses it
     rt = Runtime(auto_load=True)
-    mem = rt.substrate.phase_memory
-    print(f"free-run {MINUTES:.0f} мин · старт: {len(mem)} снимков, ядро {rt.substrate.belief_core.n_nodes} узлов", flush=True)
+    mem = rt.substrate.hippocampus
+    print(f"free-run {MINUTES:.0f} мин · старт: {len(mem)} эпизодов, ядро {rt.substrate.belief_core.n_nodes} узлов", flush=True)
 
     t0 = time.time()
     nxt = t0 + SAMPLE_S
@@ -62,8 +62,8 @@ def main():
             nxt += SAMPLE_S
             st = rt.loop.state
             by: dict = {}
-            for s in mem._snapshots:
-                k = str((s.context or {}).get("source", "—"))
+            for e in mem.to_dict()["episodes"]:                 # связка — снаружи органа
+                k = f'{e["kind"]}:{e["source"]}'
                 by[k] = by.get(k, 0) + 1
             samples.append({
                 "t": round(time.time() - t0),

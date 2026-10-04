@@ -16,12 +16,11 @@ from typing import Any
 
 import numpy as np
 
-from memory.hippocampus import (
-    _FELT_RECENT_WINDOW_TS, adaptive_resonance_threshold,
-)
+from house.laws import adaptive_resonance_threshold
 from house.substrate import Substrate
-from speech.conversation import is_text_polluted
 from house.swallow import swallowed
+
+_FELT_RECENT_WINDOW_TS: float = 900.0   # недавнее по часам — дольше этого длительность говорит ощущение
 
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
@@ -49,42 +48,29 @@ class LLMConfig:
     no_think: bool = True
 
 
-def _resonant_snaps(query_code, substrate: Substrate, exclude=()) -> "list[tuple[float, object]]":
-    """Text-resonance retrieval behind `_wave_resonance_lines`: text-bound phase_memory snaps whose phase dim
-    matches `query_code` (audio and observer snaps would eat the top-K), scored by the store's one read
-    (`PhaseMemory.resonance`), kept to
-    substrate-relative outliers (`adaptive_resonance_threshold`), sorted desc. Returns [(sim, snap)]. `exclude` — the
-    snaps the very input being answered laid: a message is not a memory of itself.
-    """
-    memory = substrate.phase_memory
-    if len(memory) < 3:
+def _resonant_episodes(query_code, substrate: Substrate, exclude=()) -> "list[tuple[float, object]]":
+    """Припоминание за `_wave_resonance_lines`: прожитые предложения, откликнувшиеся на волну вопроса одним чтением
+    гиппокампа, — выступающие над прочими (`adaptive_resonance_threshold`), по убыванию. `exclude` — эпизоды, которые
+    прожил сам этот вход: сообщение — не воспоминание о себе. → [(сходство, эпизод)]."""
+    memory = substrate.hippocampus
+    if len(memory) < 3 or query_code is None:
         return []
-
-    if query_code is None:
-        return []
-    text_phases = np.asarray(query_code, dtype=float) % (2 * np.pi)
-
-    skip = {id(s) for s in exclude}
-
-    def _mine(snap) -> bool:
-        """Снимок со словами, не свой собственный вход и не мусор разметки — форму сверяет само вместилище."""
-        text = (snap.context or {}).get("text")
-        return bool(text) and not is_text_polluted(text) and id(snap) not in skip
-    snaps, sims = memory.resonance(text_phases, keep=_mine)
-    if not len(snaps):
+    skip = {id(e) for e in exclude}
+    eps, sims = memory.resonance("sentence", np.asarray(query_code, dtype=float) % (2 * np.pi),
+                                 keep=lambda e: id(e) not in skip)
+    if not eps:
         return []
     bar = adaptive_resonance_threshold(sims)
-    scored = [(float(sim), snap) for sim, snap in zip(sims, snaps) if sim >= bar]
+    scored = [(float(sim), e) for sim, e in zip(sims, eps) if sim >= bar]
     scored.sort(key=lambda x: x[0], reverse=True)
     return scored
 
 
-def _provenance_tag(ctx: dict) -> str:
-    """How a phase_memory snap is known — read, told by the interlocutor, or own unspoken thought; empty string
-    otherwise: a surfaced snap is never attribution-less (an untagged one gets quoted back as the user's words, or
+def _provenance_tag(src: str) -> str:
+    """How a lived sentence is known — read, told by the interlocutor, or own unspoken thought; empty string
+    otherwise: a surfaced memory is never attribution-less (an untagged one gets quoted back as the user's words, or
     an inner thought as «мы это обсуждали»). Read sources:
     «book» (`ingest_book`'s default), «etalon:…», «tracts:…», «self:…»."""
-    src = str(ctx.get("source", ""))
     return ("я про это читал, но сам не переживал" if src.startswith(("book", "etalon:", "tracts:", "self:"))
             else "мне это говорил собеседник" if src == "user_message"
             else "я сам до этого додумался, вслух этого не было" if src == "settled_thought"
@@ -92,38 +78,34 @@ def _provenance_tag(ctx: dict) -> str:
 
 
 def _wave_resonance_lines(query_code, runtime: Any, substrate: Substrate, top_k: int = 3, exclude=()) -> list[str]:
-    """What the substrate recalls at this stimulus: phase_memory snaps resonant with the query's code
+    """What the substrate recalls at this stimulus: lived sentences resonant with the query's code
     (`speech.conversation.text_code`), as up to `top_k` first-person lines for the LLM context (possibly none); `exclude` —
-    see `_resonant_snaps`.
+    see `_resonant_episodes`. The line is said by the mouth: the labels of the words the sentence is made of, in order —
+    a word the field has let go of is not said.
     """
-    scored = _resonant_snaps(query_code, substrate, exclude)
+    scored = _resonant_episodes(query_code, substrate, exclude)
+    bc = substrate.belief_core
 
     lines: list[str] = []
-    seen_texts: set[str] = set()
     for sim, snap in scored:
-        ctx = snap.context or {}
-        text_str = str(ctx.get("text", "")).strip()
-        if len(text_str) < 3 or text_str.lower() in seen_texts:
+        text_str = " ".join(w for w in (bc.label(k) for k in snap.index) if w)
+        if len(text_str) < 3:
             continue
-        if is_text_polluted(text_str):
-            continue  # polluted snaps (echoed service format) stay buried
-        seen_texts.add(text_str.lower())
         # provenance (how it is known) ⊕ felt charge (whether it moved the substrate): read content is never
         # passed off as lived, and own thoughts are never attributed to the interlocutor
-        prov = _provenance_tag(ctx)
-        _v = ctx.get("valence")
+        prov = _provenance_tag(snap.source)
         felt = ""
-        if isinstance(_v, (int, float)) and abs(float(_v)) > 0.15:
-            felt = "меня это задело" if float(_v) < 0 else "мне от этого было тепло"
+        if abs(snap.felt) > 0.15:
+            felt = "меня это задело" if snap.felt < 0 else "мне от этого было тепло"
         # felt age by episodic density, not the clock: few marks since this memory → «недавно», many → «давно»;
         # only past the recent stretch, where the global felt time already speaks
         felt_when = ""
         try:
             _now = float(runtime.loop.ts)
             _obj = _now - float(snap.ts)
-            _base = substrate.phase_memory.mark_rate()
+            _base = substrate.hippocampus.mark_rate()
             if _base and _obj > _FELT_RECENT_WINDOW_TS:
-                _r = (substrate.phase_memory.marks_between(float(snap.ts), _now)
+                _r = (substrate.hippocampus.marks_between(float(snap.ts), _now)
                       / _base) / _obj
                 felt_when = ("по ощущению это было давно" if _r >= 1.5
                              else "мне кажется, это было недавно" if _r <= 0.5 else "")
@@ -135,7 +117,7 @@ def _wave_resonance_lines(query_code, runtime: Any, substrate: Substrate, top_k:
         # where it happened — the moment is addressable (`where_was_i`); silent unless the map was looking then
         where = ""
         try:
-            _w = runtime.episodes.where_was_i(float(snap.ts)) if runtime is not None else {}
+            _w = substrate.hippocampus.where_was_i(float(snap.ts))
             if _w:
                 where = (f" — было это в месте: {_w['name']}" if _w.get("name")
                          else " — было это в знакомом мне месте")
@@ -170,11 +152,11 @@ class LLMGateway:
         `wave_lines` — hippocampal resonance the caller already computed this turn (`speech.conversation.execute`);
         None → computed here from `query_code` when one is given.
         """
-        # wave resonance — what phase_memory recalls at the query; the lines carry no sim scores, so the LLM
+        # wave resonance — what the hippocampus recalls at the query; the lines carry no sim scores, so the LLM
         # never echoes them
         wave_context = ""
         if ((wave_lines is not None or query_code is not None) and runtime is not None
-                and len(substrate.phase_memory) > 0):
+                and len(substrate.hippocampus) > 0):
             # how much surfaces is the confidence: the per-query outlier bar lets several snaps through on strong
             # resonance and none on weak — then there is nothing to gather from
             if wave_lines is None:

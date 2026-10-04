@@ -3,11 +3,11 @@
 Run from repo root:  python scripts/sound_memory_probe.py
 
 Q1 «запоминается ли звук?» — now yes: a non-silent waveform fed with
-store_memory=True becomes a cochlear phase_memory trace bound to «how I felt»,
+store_memory=True becomes a heard episode of the hippocampus — a cochlear trace bound to «how I felt»,
 recognised when a similar sound returns. The resemblance metric is the envelope-weighted
-`cochlear_proximity` (encode_complex), NOT phase_memory's circular_similarity —
-the probe below shows why: circular collapses distinct sounds to ~0.9, the
-envelope-weighted metric ranks them correctly and de-dups honestly.
+`cochlear_proximity` (encode_complex), NOT the circular similarity of phases —
+circular collapses distinct sounds to ~0.9, the envelope-weighted metric ranks them correctly and de-dups honestly.
+The probe reads the organ from outside: its events and its bundle (`Hippocampus.to_dict`).
 
 Honest scope (measured here): cochlear memory discriminates TIMBRE / spectral
 fingerprint (whistle vs hum vs noise), not phonemes — whole-signal cochlear
@@ -34,6 +34,11 @@ def _ok(cond: bool) -> str:
     return "PASS" if cond else "**FAIL**"
 
 
+def _heard(rt) -> list:
+    """Heard episodes as the bundle carries them."""
+    return [e for e in rt.substrate.hippocampus.to_dict()["episodes"] if e["kind"] == "sound"]
+
+
 def main() -> None:
     import queue
     from house.runtime import Runtime
@@ -55,25 +60,19 @@ def main() -> None:
     }
 
     print("=== 1. store: each heard sound lands as a distinct audio snap ===")
-    idx_to_name: dict[int, str] = {}
     for name, wav in sounds.items():
         res = rt.ear.feed_audio(wav, store_memory=True)
-        if res["stored_memory"]:
-            idx_to_name[len(rt.substrate.phase_memory._snapshots) - 1] = name
         print(f"   feed {name:12} → stored_memory={res['stored_memory']}")
-    audio_snaps = [s for s in rt.substrate.phase_memory._snapshots
-                   if (s.context or {}).get("source") == "audio"]
-    print(f"   audio snaps stored: {len(audio_snaps)}  "
+    audio_snaps = _heard(rt)
+    print(f"   heard episodes: {len(audio_snaps)}  "
           f"{_ok(len(audio_snaps) == 4)}  (4 distinct — no false circular merge)")
-    has_complex = all((s.context or {}).get("cochlear_complex") for s in audio_snaps)
-    has_felt = all("valence" in (s.context or {}) for s in audio_snaps)
-    print(f"   each carries cochlear_complex:  {_ok(has_complex)}")
-    print(f"   each carries felt binding:      {_ok(has_felt)}")
+    has_complex = all(e["trace"]["complex"] for e in audio_snaps)
+    print(f"   each carries its cochlear trace:  {_ok(has_complex)}")
 
     print("\n=== 2. silence gate — silence leaves no trace ===")
-    before = len(rt.substrate.phase_memory._snapshots)
+    before = len(_heard(rt))
     res = rt.ear.feed_audio(np.zeros(t.size), store_memory=True)
-    after = len(rt.substrate.phase_memory._snapshots)
+    after = len(_heard(rt))
     print(f"   feed silence → stored_memory={res['stored_memory']}, "
           f"snaps {before}→{after}  {_ok(not res['stored_memory'] and after == before)}")
 
@@ -105,8 +104,7 @@ def main() -> None:
     OFFSET_FRAMES = int(np.ceil(_OFFSET_QUIET_S * _SR / 2048))     # столько кадров тишины = затихание
 
     def _n_audio():
-        return sum(1 for s in rt2.substrate.phase_memory._snapshots
-                   if (s.context or {}).get("source") == "audio")
+        return len(_heard(rt2))
 
     n0 = _n_audio()
     # 20 silence (learn background) + 5 sound (an event) + 3 silence (offset)
@@ -125,8 +123,7 @@ def main() -> None:
     rt3 = Runtime(auto_load=False)
 
     def _n3():
-        return sum(1 for s in rt3.substrate.phase_memory._snapshots
-                   if (s.context or {}).get("source") == "audio")
+        return len(_heard(rt3))
     n0 = _n3()
     # warmup + sound + gap shorter than the hysteresis + more sound + a real offset
     stream = ([silence] * 20 + [sound] * 3 + [silence] * (OFFSET_FRAMES - 1)
@@ -140,17 +137,13 @@ def main() -> None:
     rt4 = Runtime(auto_load=False)
     for wav in sounds.values():
         rt4.ear.feed_audio(wav, store_memory=True)
-    pm4 = rt4.substrate.phase_memory._snapshots
-    n_before = sum(1 for s in pm4 if (s.context or {}).get("source") == "audio")
+    n_before = len(_heard(rt4))
     print(f"   4 distinct sounds stored (no false de-dup): {n_before}  "
           f"{_ok(n_before == 4)}")
-    w_idx = next(i for i, s in enumerate(pm4)
-                 if (s.context or {}).get("source") == "audio")
-    w_before = float(pm4[w_idx].weight)
+    w_before = float(_heard(rt4)[0]["weight"])                          # the whistle — heard first
     res = rt4.ear.feed_audio(sounds["whistle2500"], store_memory=True)  # identical repeat
-    n_after = sum(1 for s in rt4.substrate.phase_memory._snapshots
-                  if (s.context or {}).get("source") == "audio")
-    w_after = float(rt4.substrate.phase_memory._snapshots[w_idx].weight)
+    n_after = len(_heard(rt4))
+    w_after = float(_heard(rt4)[0]["weight"])
     print(f"   identical repeat → no new snap: {n_before}→{n_after}  "
           f"{_ok(n_after == n_before)}, stored_memory={res['stored_memory']}")
     print(f"   matched memory reinforced: weight {w_before}→{w_after}  "
@@ -168,25 +161,11 @@ def main() -> None:
     B = _two_tone(2500, 440)             # same avg spectrum, reversed in time
     rtt.ear.feed_audio(A, store_memory=True)
     rtt.ear.feed_audio(sounds["hum150"], store_memory=True)  # a 2nd distinct sound
-    n_b = sum(1 for s in rtt.substrate.phase_memory._snapshots
-              if (s.context or {}).get("source") == "audio")
+    n_b = len(_heard(rtt))
     rtt.ear.feed_audio(B, store_memory=True)   # the time-reverse of A
-    n_a = sum(1 for s in rtt.substrate.phase_memory._snapshots
-              if (s.context or {}).get("source") == "audio")
+    n_a = len(_heard(rtt))
     print(f"   reversed sound kept distinct (not merged as a dup): {n_b}→{n_a}  "
           f"{_ok(n_a == n_b + 1)}  (whole-signal would have merged it)")
-
-    print("\n=== 10. UI — a heard sound is a visible memory (timeline label) ===")
-    # The memory timeline keys on context['text']; a heard sound now carries a
-    # felt-toned label, so sounds surface as memories instead of an internal trace.
-    rtu = Runtime(auto_load=False)
-    rtu.loop.state.valence = 0.6
-    rtu.ear.feed_audio(np.sin(2 * np.pi * 2500 * t), store_memory=True)
-    ep = next((s for s in rtu.substrate.phase_memory._snapshots
-               if (s.context or {}).get("source") == "audio"), None)
-    label = (ep.context or {}).get("text", "") if ep else ""
-    print(f"   episode carries a timeline label: {_ok(bool(label))}  ({label!r})")
-    print(f"   label is felt-toned (good→приятный): {_ok('приятный' in label)}")
 
 
 if __name__ == "__main__":

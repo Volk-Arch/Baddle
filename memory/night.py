@@ -22,7 +22,7 @@ def run_rem_cycle(substrate: Any, *, runtime: Any = None) -> dict:
     summary: dict = {}
     try:
         summary["belief"] = {"pruned": len(substrate.belief_core.rem_downscale())}
-        summary["hippocampus"] = {"atrophied": substrate.phase_memory.rem_downscale()}   # не подкреплённое умирает той же ночью
+        summary["hippocampus"] = {"atrophied": substrate.hippocampus.rem_downscale()}   # не подкреплённое умирает той же ночью
         if runtime is not None:
             summary["hearing"] = {"atrophied": runtime.ear.hearing.rem_downscale()}   # экземпляры слов — тем же законом
             summary["wave_organs"] = runtime.sleep_wave_organs()

@@ -12,10 +12,6 @@ import numpy as np
 
 from vision.eye import TWO_PI, cell_dirs, default_eye
 
-# Проекция гиппокампа, общая для обеих половин эпизода. Сколько структуры ~900-мерной раскладки она сохранит, решает
-# розыгрыш случайной матрицы, и ширина этого не лечит; сид не подбирался — число любой пробы есть один розыгрыш.
-_SCENE_UNITS = 256
-_SCENE_SEED = 42
 #: окно нормы шага места — в ВИДАХ: вид места роется на каждую высоту глаза пути, так что виды и есть путь тела
 #: (120 видов ≈ 120 высот глаза); секунды тут ни при чём — стоя место видов не добавляет
 _PLACE_STEP_VIEWS = 120.0
@@ -61,7 +57,6 @@ class PlaceFloor:
     def __init__(self, rt):
         self.rt = rt
         self._places = None                # этаж места
-        self._places_proj = None
         self._place_cur = None
         self._place_prev = None
         self._place_dug_since = 0.0        # путь тела от последнего вырытого вида места
@@ -123,27 +118,10 @@ class PlaceFloor:
         return {int(str(k)[len("место:p"):]) for k in self.rt._plan
                 if str(k).startswith("место:p") and str(k)[len("место:p"):].isdigit()}
 
-    def _place_proj(self):
-        """Проектор гиппокампа (`_SCENE_UNITS`) — одна проекция на обе половины эпизода, место и вещь."""
-        pr = self._places_proj
-        if pr is None:
-            from house.laws import Projector
-            pr = self._places_proj = Projector(_SCENE_UNITS, _SCENE_SEED)
-        return pr
-
     @staticmethod
     def _place_index(view) -> "int | None":
         v = str(view or "")
         return int(v[1:]) if v.startswith("p") and v[1:].isdigit() else None
-
-    def _place_phases(self, view) -> "np.ndarray | None":
-        """Фазы места для эпизодов — проекция средней раскладки ямы."""
-        import numpy as _np
-        w = self._place_index(view)
-        look = self._places_core().portrait(w) if w is not None else None    # декоррелирован — как у вещи
-        if look is None:
-            return None
-        return _np.asarray(self._place_proj().project(look), dtype=float) % (2 * _np.pi)
 
     def _place_moment(self, f, body, event: bool, cut_since: bool) -> dict:
         """«Где я» по раскладке `f` одного мига. `event` — этот миг есть событие мира; `cut_since` — мир рвался (неожиданность
@@ -392,13 +370,11 @@ class PlaceFloor:
         return out
 
     def _scene_map_to_dict(self) -> "dict | None":
-        """Карта мест для связки: ямы с файлами, форма эпизода (она у `Episodes`, но без места половины эпизода нет);
-        рёбра «место → место» едут с общим ядром. None, пока места не было."""
+        """Карта мест для связки: ямы с файлами; рёбра «место → место» едут с общим ядром. None, пока места не было."""
         pf = self._places
         if pf is None:
             return None
-        es = self.rt.episodes._episode_shape
-        return {"places": pf.to_dict(), "episode_shape": list(es) if es is not None else None}
+        return {"places": pf.to_dict()}
 
     def _scene_map_from_dict(self, d: "dict | None") -> None:
         if not d or not d.get("places"):
@@ -412,6 +388,3 @@ class PlaceFloor:
         self._frame_foreign = True
         self._place_n0, self._place_at, self._at_path, self._at_head = 0, None, 0.0, None
         self._felt_head, self._felt_path = None, 0.0
-        es = d.get("episode_shape")
-        if es is not None:
-            self.rt.episodes._episode_shape = tuple(es)

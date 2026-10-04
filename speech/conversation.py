@@ -2,13 +2,12 @@
 
 Слово — волна своего звука своим голосом (рот говорит, ухо слышит); в поле оно узнаётся резонансом — та же волна есть тот
 же узел, новая прокладывает дорожку (`BeliefCore.hear`), текст остаётся меткой рта. Соседние слова связаны ребром `W_asym`,
-предложение ложится в гиппокамп адресом-суперпозицией слов. Сюрприз входа — причинная ошибка ядра, новизна — доля
+предложение ложится в гиппокамп эпизодом — из каких слов сложено, по порядку, — с волной-суперпозицией для припоминания. Сюрприз входа — причинная ошибка ядра, новизна — доля
 незнакомых уху слов. Ответ даёт язык (`llm_gateway`), заземлённый строками резонанса гиппокампа; свой ответ в поле
 не сажается — язык озвучивает, а не учит.
 """
 from __future__ import annotations
 
-import re
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -19,44 +18,19 @@ if TYPE_CHECKING:  # pragma: no cover
     from house.runtime import Runtime
 
 
-def is_text_polluted(text: str) -> bool:
-    """Служебный мусор не память: «(0.83) …», «[вспомнил] …», «…тишина…» — ни хранить, ни вспоминать."""
-    if not text:
-        return True
-    s = text.strip()
-    if not s:
-        return True
-    if re.match(r'^\(\d+(\.\d+)?\)', s):
-        return True
-    if re.match(r'^\[[^\]\n]{1,40}\](?!\()', s):
-        return True
-    if s.lower().lstrip("…. ").startswith("тишина"):
-        return True
-    return False
-
-
-def felt_context(rt) -> dict:
-    """The felt moment as snapshot context — the valence it was lived in; recall reads it back (the charge a
-    resonance re-awakens, the recall line's felt tag)."""
-    return {"valence": float(rt.loop.state.valence)}
-
 def evoked_affect(rt, text_phases) -> float:
-    """How strongly the content re-awakens felt-bound memories ∈ [0, 1] (limbic association, not computed): it
-    resonates (`circular_similarity`) with them, and each memory pulls by its excess over the mean resonance,
-    normalized by the total (lateral inhibition) — graded, not a mean+kσ cutoff, so a neutral fragment near the
-    mundane bulk stays flat. 0 when nothing charged resonates. Pure wave, no LLM."""
-    import numpy as _np
-    mem = rt.substrate.phase_memory
-    # одно чтение вместилища: своей формы ⊕ только чувственные (valence) — остальное дом не спрашивает
-    snaps, s = mem.resonance(text_phases, keep=lambda sn: (sn.context or {}).get("valence") is not None)
-    if not snaps:
+    """How strongly the content re-awakens what was lived with feeling ∈ [0, 1] (limbic association, not computed): it
+    resonates with the sentences lived before, and each pulls by its excess over the mean resonance, normalized by the
+    total (lateral inhibition) — graded, not a mean+kσ cutoff, so a neutral fragment near the mundane bulk stays flat.
+    0 when nothing charged resonates. Pure wave, no LLM."""
+    eps, s = rt.substrate.hippocampus.resonance("sentence", text_phases)
+    if not eps:
         return 0.0
-    vals = [float((sn.context or {})["valence"]) for sn in snaps]
-    excess = _np.maximum(0.0, s - float(s.mean()))
+    excess = np.maximum(0.0, s - float(s.mean()))
     tot = float(excess.sum())
     if tot <= 0:
         return 0.0
-    return max(0.0, min(1.0, float((excess * _np.abs(_np.asarray(vals))).sum() / tot)))
+    return max(0.0, min(1.0, float((excess * np.abs([e.felt for e in eps])).sum() / tot)))
 
 
 def build_chat_history(rt: "Runtime", idxs: list[int], max_turns: int = 20) -> list[dict]:
@@ -114,13 +88,12 @@ def read_into_field(rt: "Runtime", text: str, source: str, charge: float = 0.0,
     Коды слов считаются до замка ядра (незнакомое слово рот произносит секундами); посадка — под замком (`_lay_speech`).
     Одно слово собеседника, сказанное, пока глаз держит живую вещь, — её имя (совместное внимание,
     `ThingFloor.name_attended`); фраза — обычная речь и никого не называет.
-    → {sentences, words, new_words, surprise, novelty}."""
+    → {sentences, words, new_words, surprise, novelty, episodes (прожитые этим входом)}."""
     sentences, n_new = rt.ear.hearing.read(text)
     if max_sentences is not None:
         sentences = sentences[:max_sentences]
-    said = [(sentence, [(w, ph) for w in words for ph in [rt.thing._word_phases(w)] if ph is not None])
-            for sentence, words in sentences]
-    heard = [w for _s, phs in said for w, _p in phs]
+    said = [[(w, ph) for w in words for ph in [rt.thing._word_phases(w)] if ph is not None] for _s, words in sentences]
+    heard = [w for phs in said for w, _p in phs]
     with rt._core:
         laid = _lay_speech(rt, said, n_new, source, charge)
         if source == "user_message" and len(heard) == 1:
@@ -131,8 +104,8 @@ def read_into_field(rt: "Runtime", text: str, source: str, charge: float = 0.0,
 def _lay_speech(rt: "Runtime", said: list, n_new: int, source: str, charge: float) -> dict:
     """Посадка прочитанного в поле веры и гиппокамп — одна сессия записи; вызывающий держит `rt._core`."""
     ear, bc = rt.ear.hearing, rt.substrate.belief_core
-    n_words, surprises, last = 0, [], None
-    for sentence, phs in said:
+    n_words, surprises, last, episodes = 0, [], None, []
+    for phs in said:
         if not phs:
             continue
         # волна входит в поле слов резонансом: та же волна — тот же узел, новая прокладывает дорожку; текст — метка рта
@@ -162,9 +135,8 @@ def _lay_speech(rt: "Runtime", said: list, n_new: int, source: str, charge: floa
         if ev_int > 0.0:
             from chem.appraisal import arouse
             arouse(rt.loop.state.chem, ev_int)
-        rt.substrate.phase_memory.add(
-            code, ts=float(rt.loop.ts),
-            context={"text": sentence[:300], "source": source, "kind": "sentence", **felt_context(rt)})
+        episodes.append(rt.substrate.hippocampus.lay("sentence", [k for k, _ in phs], ts=float(rt.loop.ts),
+                                                     felt=float(rt.loop.state.valence), source=source, code=code))
         last = (phs[-1][0], phs[-1][1])
     if last is not None:
         rt._last_heard = last
@@ -177,7 +149,7 @@ def _lay_speech(rt: "Runtime", said: list, n_new: int, source: str, charge: floa
                                    "words": int(n_words), "new_words": int(n_new), **appraisal,
                                    "ts": float(rt.loop.ts)}
     return {"sentences": len(said), "words": n_words, "new_words": n_new,
-            "surprise": surprise, "novelty": novelty}
+            "surprise": surprise, "novelty": novelty, "episodes": episodes}
 
 
 def field_theme(rt: "Runtime", k: int = 64) -> list:
@@ -228,10 +200,7 @@ def execute(rt: "Runtime", text: str, session_id: str | None = None,
     """Круг разговора: вход читается в поле, припоминание волной — один проход (строки идут и рту, и наружу), ответ
     рта — голос боя мысли, открытого входом; реплики ложатся в ленту (`_chat_turns`).
     → (ответ, id узла ответа, строки резонанса)."""
-    mem = rt.substrate.phase_memory
-    n0 = len(mem)
-    read_into_field(rt, text, source="user_message")
-    laid = mem._snapshots[n0:]                       # что положил сам этот вход — себя он не припоминает
+    laid = read_into_field(rt, text, source="user_message")["episodes"]   # прожитое этим входом себя не припоминает
     query = text_code(rt, text)
     sess_history = session_history(rt, session_id, prev_session_indices)
     lines: list[str] = []

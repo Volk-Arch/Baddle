@@ -12,7 +12,6 @@ class SensorsMixin:
     thing = None                     # этаж вещи (`memory.things.ThingFloor`)
     gaze = None                      # ожидание и тяга взгляда (`vision.gaze.Gaze`)
     wheel = None                     # тело за рулём (`body.reflexes.Wheel`)
-    episodes = None                  # место ⊗ вещь в гиппокамп (`memory.episodes.Episodes`)
     vestibular = None                # своё тело: нагрузка гранями (`body.vestibular.Vestibular`)
     # следы, рождающиеся первым кадром — объявлены здесь, рождаются органами. Только None и False: изменяемое умолчание класса
     # делили бы все экземпляры
@@ -28,7 +27,6 @@ class SensorsMixin:
         import threading
         self._core = threading.RLock()
         from body.acts import Acts
-        from memory.episodes import Episodes
         from vision.gaze import Gaze
         from memory.places import PlaceFloor
         from memory.things import ThingFloor
@@ -40,7 +38,6 @@ class SensorsMixin:
         self.thing = ThingFloor(self)
         self.gaze = Gaze(self)
         self.wheel = Wheel(self)
-        self.episodes = Episodes(self)
         self.vestibular = Vestibular(self)
         self.acts = Acts(self)
 
@@ -115,7 +112,7 @@ class SensorsMixin:
 
     # ── ЧТО ДЕЛАЕТ САМ ДОМ ───────────────────────────────────────────────────────────────────
     # Пробросов в органы здесь нет: у каждого органа своё имя, и зовут его по имени (`rt.vision`, `rt.place`,
-    # `rt.thing`, `rt.gaze`, `rt.ear`, `rt.episodes`, `rt.vestibular`). Дому остаётся то, что принадлежит дому.
+    # `rt.thing`, `rt.gaze`, `rt.ear`, `rt.vestibular`). Дому остаётся то, что принадлежит дому.
 
     def sleep_wave_organs(self) -> dict:
         """Ночь для мест и вещей — каждый орган спит своим законом (`PlaceFloor.sleep_places`,

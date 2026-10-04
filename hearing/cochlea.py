@@ -168,17 +168,16 @@ class CochlearPhaseAdapter:
 
 
 def cochlear_proximity(a: np.ndarray, b: np.ndarray) -> float:
-    """Resemblance of two `encode_complex` vectors ∈ [−1, 1]: `phase_proximity` of the channel phases weighted by the
+    """Resemblance of two `encode_complex` vectors ∈ [−1, 1]: cos of the channel phase differences weighted by the
     summed envelopes, so a band loud in either signal counts and quiet bands do not dilute it. Not
     `circular_similarity` on `encode` phases — that is amplitude-blind and cannot tell a whistle from a hum."""
-    from memory.hippocampus import phase_proximity
-
     a = np.asarray(a)
     b = np.asarray(b)
     if a.shape != b.shape or a.size == 0:
         return 0.0
-    weights = np.abs(a) + np.abs(b)
-    return float(phase_proximity(np.angle(a), np.angle(b), weights=weights))
+    w = np.abs(a) + np.abs(b)
+    d = np.cos(np.angle(a) - np.angle(b))
+    return float((w * d).sum() / float(w.sum())) if float(w.sum()) > 0 else float(d.mean())
 
 
 def cochlear_sequence_proximity(

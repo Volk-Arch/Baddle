@@ -1,7 +1,7 @@
 """Sound memory: the substrate hears, remembers, recognises.
 
-A heard sound is a hippocampal episode in `phase_memory` — a cochlear trace bound to how it felt — recognised by
-`hearing.cochlea.sound_resemblance`. Its own store, not a shared field: in a field that also carries body
+A heard sound is a hippocampal episode — a cochlear trace bound to how it felt — recognised by
+`hearing.cochlea.sound_resemblance`; a sound has no addresses in the field, so its sameness is the ear's to judge. Its own store, not a shared field: in a field that also carries body
 rhythm and time a specific sound drowns in the global coherence. Flow: segment (streaming VAD) → recognise → store.
 """
 from __future__ import annotations
@@ -92,108 +92,53 @@ class SoundMemory:
         with self.rt._core:
             match = self._top_resembling(sig)
             if match is not None:
-                sim, snap = match
+                sim, ep = match
                 if sim >= FAMILIAR_SIM:
-                    self._recognise(snap, sim)
+                    self._recognise(ep, sim)
                     if sim >= IDENTITY_SIM:           # the same sound again
-                        snap.weight += 1.0
-                        snap.ts = float(self.rt.loop.ts)
+                        self.rt.substrate.hippocampus.strengthen(ep, float(self.rt.loop.ts))
                         return False                  # …reinforced, not duplicated
             self._store(sig)
             return True
 
-    def _recognise(self, snap, sim: float) -> None:
-        """Surface «familiar»: the event carries how the sound was felt when it was laid."""
-        ctx = snap.context or {}
+    def _recognise(self, ep, sim: float) -> None:
+        """Surface «familiar»: the event carries how the sound was felt when it was lived."""
         self.rt._emit_event("heard_familiar_sound", {
             "similarity": round(sim, 3),
-            "past_valence": ctx.get("valence"),
-            "past_ts": float(snap.ts),
+            "past_valence": ep.felt,
+            "past_ts": float(ep.ts),
         })
 
     def _store(self, sig) -> None:
-        """A hippocampal episode — the cochlear trace bound to how it felt."""
+        """A hippocampal episode — the cochlear trace bound to how it felt; its index is empty, the ear judges sameness."""
         rt = self.rt
-        valence = float(rt.loop.state.valence)
-        io = _sig_io(sig)
-        rt.substrate.phase_memory.add(
-            np.asarray(io["cochlear_phases"], dtype=float),
-            ts=float(rt.loop.ts), merge=False,
-            context={
-                "source": "audio", "kind": "heard",
-                # human label: the memory timeline keys on `text`, so the sound shows there, coloured by how it felt
-                "text": _heard_label(valence),
-                "valence": valence,
-                **io,
-            },
-        )
+        rt.substrate.hippocampus.lay("sound", (), ts=float(rt.loop.ts), felt=float(rt.loop.state.valence),
+                                     source="audio", trace=_trace(sig))
 
     # ── the one scan + metric (recognition reads it) ─────────────────────
-    def _resembling(self, sig) -> list:
-        """Every stored audio episode scored by `sound_resemblance` to `sig` —
-        list of (sim, snapshot_idx, snap)."""
-        out = []
-        for idx, snap in enumerate(self.rt.substrate.phase_memory._snapshots):
-            ctx = snap.context or {}
-            if ctx.get("source") != "audio":
-                continue
-            other = _ctx_sig(ctx)
-            if other is not None:
-                out.append((sound_resemblance(sig, other), idx, snap))
-        return out
-
     def _top_resembling(self, sig):
-        """Best resembling stored episode (sim, snap), or None when fewer than two
-        audio episodes exist to discriminate against (cold-start grace)."""
-        scored = self._resembling(sig)
+        """Best resembling heard episode (sim, episode) by `sound_resemblance`, or None when fewer than two exist to
+        discriminate against (cold-start grace)."""
+        scored = [(sound_resemblance(sig, _sig(ep.trace)), i, ep)
+                  for i, ep in enumerate(self.rt.substrate.hippocampus.of("sound"))]
         if len(scored) < 2:
             return None
-        sim, _idx, snap = max(scored, key=lambda t: t[0])
-        return float(sim), snap
+        sim, _i, ep = max(scored, key=lambda t: t[0])
+        return float(sim), ep
 
 
-def _heard_label(valence) -> str:
-    """A human label for a heard-sound episode — «🔊 услышанный звук» coloured by
-    how it felt, so it reads in the memory timeline (sounds have no words)."""
-    tone = ""
-    if valence is not None:
-        if valence > 0.3:
-            tone = " · приятный"
-        elif valence < -0.3:
-            tone = " · резкий"
-    return "🔊 услышанный звук" + tone
+# ── signature ⇄ the episode's trace ──────────────────────────────────────
+def _trace(sig: dict) -> dict:
+    """Signature → the JSON-storable trace of a heard episode: the whole sound and its time slices as complex pairs."""
+    frames = sig["frames"]
+    return {"complex": [[float(z.real), float(z.imag)] for z in sig["complex"]],
+            "frames": None if frames is None else [[float(z.real), float(z.imag)] for z in frames]}
 
 
-# ── signature ⇄ snapshot-context serialisation ───────────────────────────
-def _sig_io(sig: dict) -> dict:
-    """Signature → JSON-storable snapshot-context fields."""
-    phases = np.asarray(sig["phases"], dtype=float) % (2 * np.pi)
-    frames = sig.get("frames")
-    return {
-        "cochlear_phases": [float(p) for p in phases],
-        "cochlear_complex": [[float(z.real), float(z.imag)] for z in sig["complex"]],
-        "cochlear_frames": (
-            [[float(z.real), float(z.imag)] for z in frames]
-            if frames is not None else None
-        ),
-    }
-
-
-def _ctx_sig(ctx: dict) -> "dict | None":
-    """Snapshot-context fields → a signature for `sound_resemblance`, or None."""
-    cc = ctx.get("cochlear_complex")
-    if not cc:
-        return None
-    try:
-        c = np.asarray([complex(p[0], p[1]) for p in cc])
-    except Exception:
-        return None
-    fr = ctx.get("cochlear_frames")
-    frames = None
-    if fr:
-        try:
-            frames = np.asarray([complex(p[0], p[1]) for p in fr])
-        except Exception:
-            frames = None
+def _sig(trace: dict) -> dict:
+    """A heard episode's trace → a signature for `sound_resemblance`."""
     from hearing.cochlea import SOUND_N_FRAMES
-    return {"complex": c, "frames": frames, "n_frames": SOUND_N_FRAMES}
+    fr = trace["frames"]
+    return {"complex": np.asarray([complex(a, b) for a, b in trace["complex"]]),
+            "frames": None if fr is None else np.asarray([complex(a, b) for a, b in fr]),
+            "n_frames": SOUND_N_FRAMES}

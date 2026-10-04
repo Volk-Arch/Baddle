@@ -180,9 +180,9 @@ def main() -> int:
         if msg is None:                                            # ночь
             emit.note(f"▸ [{i}/{n}] {tag}… ")
             t0 = time.perf_counter()
-            before = (bc.n_nodes, sum(1 for k in bc.to_dict()['basins'] if str(k).startswith('chunk:')), len(rt.substrate.phase_memory._snapshots))
+            before = (bc.n_nodes, sum(1 for k in bc.to_dict()['basins'] if str(k).startswith('chunk:')), len(rt.substrate.hippocampus))
             summary = run_rem_cycle(rt.substrate, runtime=rt)
-            after = (bc.n_nodes, sum(1 for k in bc.to_dict()['basins'] if str(k).startswith('chunk:')), len(rt.substrate.phase_memory._snapshots))
+            after = (bc.n_nodes, sum(1 for k in bc.to_dict()['basins'] if str(k).startswith('chunk:')), len(rt.substrate.hippocampus))
             emit.note(f"{time.perf_counter() - t0:.0f}s\n")
             emit(f"\n### [{i}/{n} · {time.perf_counter() - t0:.0f}s] [{tag}] НОЧЬ (`run_rem_cycle`)")
             emit(f"  узлы {before[0]} → {after[0]} · чанки {before[1]} → {after[1]} · снимки гиппокампа {before[2]} → {after[2]}")

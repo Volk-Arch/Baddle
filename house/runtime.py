@@ -211,7 +211,7 @@ class Runtime(PersistenceMixin, SensorsMixin):
 
     def _mass(self) -> float:
         """Масса всех хранилищ, которые спускает ночь: ядро, ухо, гиппокамп, ямы вещей и мест; ей живёт давление сна."""
-        m = float(self.substrate.belief_core.mass()) + float(self.ear.hearing.mass()) + float(self.substrate.phase_memory.mass())
+        m = float(self.substrate.belief_core.mass()) + float(self.ear.hearing.mass()) + float(self.substrate.hippocampus.mass())
         for f in (self.thing._things, self.place._places):
             if f is not None:
                 m += float(f.mass())

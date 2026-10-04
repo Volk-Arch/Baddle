@@ -230,12 +230,10 @@ class Vision:
         fld = self.field()                         # карта головы — с поля: громкость его мод ⊕ цвет его поверхности
         head = head_view(sight, np.abs(fld.V.detach().cpu().numpy()), fld.coarse_col())
         layout = self.rt.place._scene_layout(head)
-        # матрицы проекций узнавания (вид вещи и раскладка места — в ядро и гиппокамп) строятся здесь, вне замка ядра: узнавание
-        #   под замком их только читает
+        # матрица проекции узнавания (вид вещи — в ядро) строится здесь, вне замка ядра: узнавание под замком её только читает
         bc = self.rt.substrate.belief_core
-        for p in ([bc._projector] if bc is not None else []) + [self.rt.place._place_proj()]:
-            p.prepare(int(view.numel()) if hasattr(view, "numel") else int(np.asarray(view).size))
-            p.prepare(int(layout.size))
+        if bc is not None:
+            bc._projector.prepare(int(view.numel()) if hasattr(view, "numel") else int(np.asarray(view).size))
         # снимок мига: событие и памятность — этого кадра. «Есть ли пара» (`paired`) спрашивается у глаза, а не у того, кто
         # передал кадры: правый кадр может прийти и не дать биения. Без пары дальность — nan, сведение — ноль
         return {"layout": layout,                 # раскладка места — периферия карты головы
@@ -277,8 +275,13 @@ class Vision:
         place = rt.place._place_moment(m["layout"], snap, m["event"], m["cut_since"])
         if snap is not None and (snap.x, snap.y, snap.heading) != tuple(pose):
             m["body"].post_fix(pose, (snap.x, snap.y, snap.heading))
-        # где я ⊗ что здесь стоит — один эпизод
-        rt.episodes._lay_episode(place, m["view"], event=m["event"], memorable=m["memorable"])
+        # где я ⊗ что здесь стоит — один эпизод, только памятный кадр («смотришь ≠ запоминаешь»); событие кончило место —
+        #   кадр перехода своего места не имеет, и эпизод — того места, что прожито
+        where = (place or {}).get("view") or (f"p{rt.place._place_prev}" if place and m["event"]
+                                               and rt.place._place_prev is not None else None)
+        if where is not None and m["memorable"]:
+            rt.substrate.hippocampus.lay("place", (where, laid["key"]), ts=float(rt.loop.ts),
+                                         felt=float(rt.loop.state.valence))
         return {"paired": m["paired"],
                 "world": m["world"],     # прожитое кадра: шаг мира прямым взглядом
                 "place": place,          # какое это место — «я это видел» или только что положенный вид
