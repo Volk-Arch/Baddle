@@ -40,8 +40,9 @@ import numpy as np  # noqa: E402
 from house.determinism import pin  # noqa: E402
 
 pin()
-from vision.eye import (FINE_CELL_DEG, LARGE_CELL_DEG, Eye, _decorrelate_t, _grey, _map_read, _torch,  # noqa: E402
-                          focal_px)
+from house.device import torch_device  # noqa: E402
+from vision.eye import FINE_CELL_DEG, LARGE_CELL_DEG, Eye, _decorrelate_t, _map_read  # noqa: E402
+from vision.optics import PINHOLE, _channels, focal, frames  # noqa: E402
 from field_render_probe import synth  # noqa: E402
 from world.record import open_set  # noqa: E402
 
@@ -49,7 +50,7 @@ from world.record import open_set  # noqa: E402
 def _polar(shape, fov_deg: float):
     """Эксцентриситет и азимут направления каждого пикселя от оси камеры, рад — закон `Eye._grid` обратно."""
     h, w = int(shape[0]), int(shape[1])
-    f = focal_px(fov_deg, w)
+    f = focal(PINHOLE, fov_deg, w)
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float64)
     tx, ty = np.arctan((xx - w * 0.5) / f), np.arctan((h * 0.5 - yy) / f)
     return np.hypot(tx, ty), np.arctan2(ty, tx) % (2.0 * np.pi)
@@ -86,7 +87,7 @@ def cell_borders(ring, spoke) -> np.ndarray:
 def cortex(frame, eye, fov_deg: float, rows: int = 176, cols: int = 400) -> np.ndarray:
     """Кадр на непрерывной лог-полярной сетке: строка — логарифм эксцентриситета, столбец — угол."""
     h, w = frame.shape[:2]
-    f = focal_px(fov_deg, w)
+    f = focal(PINHOLE, fov_deg, w)
     k = np.log(1.0 + eye.ext / eye.thf)
     e = eye.thf * (np.exp((np.arange(rows) + 0.5) / rows * k) - 1.0)
     a = (np.arange(cols) + 0.5) / cols * 2.0 * np.pi
@@ -135,9 +136,9 @@ def main() -> int:
     frame = np.ascontiguousarray(np.asarray(rec.frame(at))[..., :3])
     ie = rt.vision.field()
     eye, gaze = ie.eye, ie._g0
-    shape = _grey(frame).shape
-    fr = eye.frames(frame, None, fov_deg=fov)
-    torch, dev = _torch()
+    shape = _channels(frame, colour=False)[0].shape
+    fr = frames(frame, None, fov_deg=fov)
+    torch, dev = torch_device()
     # крупные клетки читают сферу глаз так, как читает глаз, — её ровной картой (`_map_read`)
     gd = eye._grid_t(fr.sphere, torch.as_tensor(np.asarray(gaze, dtype=float), device=dev))
     z_raw_t, _s, _i, _m = _map_read(fr.grey, gd[0], gd[1], eye._geom_t().sig, fr.sphere)

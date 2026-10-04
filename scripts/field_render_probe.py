@@ -4,7 +4,7 @@
 на основе inner_eye»). Мода клетки есть отклик её габора (`Eye._gather`: `resp = patch @ ker.T`), и обратный ход — тот
 же оператор, сопряжённый: `patch ≈ Re Σ_o conj(ker_o) · v_o`, положенный в центр клетки на её же октаве; поправка
 несущей на дробный центр берётся с обратным знаком. Никакого второго кода: центры, σ и октавы клеток спрашиваются у
-`Eye._grid`, ядра — у `Eye._kernels`, как при взгляде.
+`Eye._grid_t`, ядра — у `_ring_kernels`, как при взгляде.
 
 Четыре панели на кадр, слева направо:
     КАДР      серый кадр острой камеры (что дала запись)
@@ -51,19 +51,21 @@ from house.determinism import pin  # noqa: E402
 pin()
 import cv2  # noqa: E402
 
-from vision.eye import ORIENTS, _SIGMA_MIN, _grey, _kernels, _octaves, _sphere, focal_px, optics_of  # noqa: E402
+from house.device import torch_device  # noqa: E402
+from vision.eye import ORIENTS, _SIGMA_MIN, _ring_kernels  # noqa: E402
+from vision.optics import PINHOLE, _channels, _octaves, _sphere, focal, optics_of  # noqa: E402
 from world.record import open_set  # noqa: E402
 
 
 def sphere_of(shape, fov_deg: float):
-    """Сфера глаз ровной дырочной камеры этого кадра (`vision.eye._sphere`) — там клетки стоят."""
+    """Сфера глаз ровной дырочной камеры этого кадра (`vision.optics._sphere`) — там клетки стоят."""
     return _sphere(optics_of({"fov_deg": float(fov_deg)}), tuple(shape[:2]))
 
 
 def to_camera(img, sp, shape, fov_deg: float) -> np.ndarray:
     """Картинка на сфере глаз → в кадр ровной дырочной камеры: направление точки кадра (atan x/f, atan y/f) — узел сферы."""
     h, w = int(shape[0]), int(shape[1])
-    f = focal_px(fov_deg, w)
+    f = focal(PINHOLE, fov_deg, w)
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float64)
     tx, ty = np.arctan((xx - 0.5 * w) / f), np.arctan((0.5 * h - yy) / f)
     mx, my = ((tx - sp.x0) / sp.step).astype(np.float32), ((sp.y1 - ty) / sp.step).astype(np.float32)
@@ -77,7 +79,8 @@ def synth(eye, V, shape, fov_deg: float, gaze) -> np.ndarray:
     sp = sphere_of(shape, fov_deg)
     cam = (int(shape[0]), int(shape[1]))
     h, w = sp.h, sp.w
-    cx, cy, sigma, oct_i, _ecc, _indep, _seen, _edge = eye._grid(sp, gaze)
+    torch, dev = torch_device()
+    cx, cy, sigma, oct_i = (t.cpu().numpy() for t in eye._grid_t(sp, torch.as_tensor(np.asarray(gaze, dtype=float), device=dev))[:4])
     n_oct = len(_octaves(np.zeros((h, w), np.float32)))
     canv = [np.zeros((max(1, h >> o), max(1, w >> o)), np.float32) for o in range(n_oct)]
     wgt = [np.zeros_like(c) for c in canv]
@@ -88,7 +91,8 @@ def synth(eye, V, shape, fov_deg: float, gaze) -> np.ndarray:
         o = min(max(0, int(oct_i[r])), n_oct - 1)
         sc = 2 ** o
         s_o = max(_SIGMA_MIN, float(sigma[r]) / sc)
-        ker, rad, k, _kre, _kim = _kernels(s_o)
+        ker_t, rad, k = _ring_kernels([s_o])
+        ker, k = (ker_t[0, :, :ORIENTS] + 1j * ker_t[0, :, ORIENTS:2 * ORIENTS]).T.cpu().numpy().astype(np.complex64), float(k[0])
         side = 2 * rad + 1
         kk = np.conj(ker.reshape(ORIENTS, side, side))
         yy, xx = np.mgrid[-rad:rad + 1, -rad:rad + 1].astype(np.float32)
@@ -125,7 +129,8 @@ def blobs(eye, val, shape, fov_deg: float, gaze) -> np.ndarray:
     sp = sphere_of(shape, fov_deg)
     cam = (int(shape[0]), int(shape[1]))
     h, w = sp.h, sp.w
-    cx, cy, sigma, _oi, _e, _i, _s, _ed = eye._grid(sp, gaze)
+    torch, dev = torch_device()
+    cx, cy, sigma = (t.cpu().numpy() for t in eye._grid_t(sp, torch.as_tensor(np.asarray(gaze, dtype=float), device=dev))[:3])
     num = np.zeros((h, w), np.float32)
     den = np.zeros((h, w), np.float32)
     val = np.asarray(val, dtype=np.float32)
@@ -214,7 +219,7 @@ def main() -> int:
         if sight is None or ie._mu0 is None or ie.n < 2:
             continue
         eye = ie.eye
-        g = _grey(frame).cpu().numpy()
+        g = _channels(frame, colour=False)[0].cpu().numpy()
         shape = g.shape
         gaze = ie._g0
         z = np.asarray(sight.z)
@@ -240,7 +245,7 @@ def main() -> int:
         strip = Image.fromarray(np.concatenate(pans, axis=1))
         d = ImageDraw.Draw(strip)
         ph, pw = pans[0].shape
-        f_px = focal_px(fov, shape[1]) * 0.5                    # фокус источника на половинной панели (прибор рисует пиксели)
+        f_px = focal(PINHOLE, fov, shape[1]) * 0.5                    # фокус источника на половинной панели (прибор рисует пиксели)
         ox, oy = 2 * pw + pw * 0.5, ph * 0.5                    # панель ЖДАЛО
         d.line([(ox - 6, oy), (ox + 6, oy)], fill=255)
         d.line([(ox, oy - 6), (ox, oy + 6)], fill=255)

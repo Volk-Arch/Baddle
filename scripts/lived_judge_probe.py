@@ -610,7 +610,7 @@ def live(condition: str, rt=None) -> dict:
     rt._drive_run = run
     run.start()
     talk = []
-    if os.environ.get("CL_TALK") and condition == "substrate" and rt._llm_active():
+    if os.environ.get("CL_TALK") and condition == "substrate" and rt.llm_gateway.active():
         def _talk():
             """Рот говорит, пока тело едет: ход за ходом, пока мир живёт."""
             while run.running and int(getattr(run, "frames", 0)) <= 3:

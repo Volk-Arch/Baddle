@@ -1,8 +1,8 @@
-"""Runtime — один процесс: субстрат ⊕ чувства ⊕ язык ⊕ память; миг поля веры — `MOMENT_S` времени мира.
+"""Runtime — дом: один процесс, все органы одним экземпляром; миг поля мысли — `MOMENT_S` времени мира.
 
-Здесь сборка органов в один миг, бой мысли и петля разговора. Дверь чувств и поток кадров — `runtime_sensors`,
-органы (зрение · ухо · место · вещь · взгляд · руль · эпизоды · вестибуляр) — `process/`, сохранение —
-`runtime_persistence`; поле мысли и его миг — `memory.field`.
+Здесь рождение органов, время (`live`), один миг (ночь · шаг мысли · химия · бой мысли), масса хранилищ и события наружу.
+Дверь чувств и поток кадров — `house.door`, связка — `house.bundle`; поле мысли и его миг — `memory.field`; осевшая мысль
+словами — `speech.inner_voice`; разговор — `speech.conversation`.
 """
 
 from __future__ import annotations
@@ -86,7 +86,7 @@ class Runtime(PersistenceMixin, SensorsMixin):
         self._clock_thread: Optional[Any] = None
         self._clock_stop: Optional[Any] = None
         self._active_sessions: dict[str, list[int]] = {}
-        self._voice_thread = None
+        self._voice_thread = None                         # внутренний голос — один рот (`speech.inner_voice.voice`)
         self._video_stream = None                         # живой поток кадров — рождается первым кадром (`_stream`)
         self._cochlear_adapter = self.ear._hearing._adapter    # одна улитка: ухо и голос
         # взгляд потока — процесс (`saccade.gaze_process`): накопленное побуждение · сколько секунд мира держится фиксация ·
@@ -174,7 +174,8 @@ class Runtime(PersistenceMixin, SensorsMixin):
         if _settled:
             self._emit_event("settled", _settled)
             if not _settled["voiced"]:
-                self._voice_async(lambda: self._on_settle_voice(_settled))
+                from speech.inner_voice import voice
+                voice(self, _settled)
 
     def start_wall_clock(self) -> None:
         from house.clocks import start_wall_clock
@@ -199,7 +200,7 @@ class Runtime(PersistenceMixin, SensorsMixin):
         """Что обычно следует за словом — из общего ядра (`next_of`, тот же закон, что у мысли), не из словаря уха: слово
         звучит своей волной (рот), поле узнаёт её резонансом (`word_at`), шаг идёт от узла, наружу — метка рта.
         → (слово | None, уверенность ∈ [0, 1])."""
-        ph = self.thing._word_phases(word)                 # волна сказанного — до замка: рот говорит секундами
+        ph = self.ear.wave(word)                           # волна сказанного — до замка: рот говорит секундами
         with self._core:                                   # ухо спрашивает из своего потока, а ядро пишет миг мысли
             bc = self.substrate.belief_core
             key = bc.word_at(ph) if ph is not None else None
@@ -252,7 +253,8 @@ class Runtime(PersistenceMixin, SensorsMixin):
                     self._plan, self._plan_id = [], b["id"]
                 self._plan.append(k)
             return None
-        out = {"itog": self._readable_itog(b["path"]) if len(b["path"]) >= 1 else [],
+        from speech.inner_voice import said
+        out = {"itog": said(self, b["path"]),
                "path": list(b["path"]), "steps": len(b["path"]), "ticks": int(b["ticks"]),
                "voiced": bool(b["voiced"]) or len(b["path"]) < 2}
         b.update(open=False, cursor=None)
@@ -264,132 +266,6 @@ class Runtime(PersistenceMixin, SensorsMixin):
         self._chat_turns.append({"role": str(role), "text": str(text or "")[:4000], "ts": float(_t.time()),
                                  "via": str(via or "")})
         return len(self._chat_turns) - 1
-
-    def _llm_active(self) -> bool:
-        """Есть ли рот: локальный сервер без ключа или удалённый с ключом."""
-        cfg = self.llm_gateway.config
-        url = getattr(cfg, "api_url", "") if cfg is not None else ""
-        if not url:
-            return False
-        if "localhost" in url or "127.0.0.1" in url:
-            return True
-        return bool(getattr(cfg, "api_key", ""))
-
-    # ── осевшая мысль → слово ─────────────────────────────────────────────────────────
-
-    def _expand_keys(self, key, _depth: int = 0) -> list:
-        """Ключ чанка → читаемые листья: именованный подчанк есть лист на любой глубине, безымянный
-        раскрывается на уровень, конкрет — сам."""
-        bc = self.substrate.belief_core
-        if _depth > 4 or not str(key).startswith("chunk:"):
-            return [key]
-        if bc.chunk_name(key):
-            return [key]
-        out = []
-        for m in bc.chunk_members(key):
-            out.extend(self._expand_keys(m, _depth + 1))
-        return out
-
-    def _readable_itog(self, decode) -> list:
-        """Понятия осевшего портрета словами — голосом рта: именованный чанк — своим именем, имя — своей частой формой,
-        слово — именем, если мир сделал его формой имени, иначе своей меткой. Узлы мест и вещей слов не имеют — ход мысли по
-        карте рту и ленте не читается."""
-        concepts, seen = [], set()
-        bc = self.substrate.belief_core
-        keys = list(decode.keys()) if isinstance(decode, dict) else list(decode)
-        for key in keys:
-            for m in self._expand_keys(key):
-                if not str(m).startswith(("слово:", "chunk:", "имя:")):
-                    continue
-                lex = bc.lexeme_of(m) if str(m).startswith("слово:") else None
-                w = (bc.label(lex if lex is not None else m) or "").strip()[:50]
-                if w and w.lower() not in seen:
-                    seen.add(w.lower())
-                    concepts.append(w)
-                if len(concepts) >= 6:
-                    return concepts
-        return concepts
-
-    def _voice_async(self, fn) -> None:
-        """Голос вне такта: блокирующий вызов рта не должен держать цикл; один рот — один голос."""
-        import threading as _th
-        t = self._voice_thread
-        if t is not None and t.is_alive():
-            return
-        th = _th.Thread(target=fn, daemon=True)
-        self._voice_thread = th
-        th.start()
-
-    def _on_settle_voice(self, settled: dict) -> None:
-        """На оседании: назвать свежий безымянный чанк, затем произнести осевшую мысль."""
-        try:
-            self._maybe_name_chunk()
-        except Exception:
-            swallowed()
-        self._maybe_voice_settled(settled)
-
-    def _maybe_voice_settled(self, settled: dict) -> None:
-        """Бой мысли кончился — его путь выходит словами. Язык кладёт путь в живую фразу, и сказанное входит в волну как
-        своё («сам додумался») и продолжает бой уже озвученным: эхо своих слов второго голоса не рождает. Без языка (рта
-        нет или он не ответил) мысль пишется, как думается, — путь боя словами, как её печатает царь-прогон, — и в поле
-        заново не входит: эти слова в нём уже есть. Зовётся голосом (`_voice_async`), второго голоса тот не начнёт."""
-        itog = settled.get("itog") or []
-        if len(itog) < 2:
-            return
-        path = " → ".join(str(x)[:40] for x in itog[:6])
-        text = ""
-        if self._llm_active():
-            prompt = (f"У тебя прошла мысль, она шла так: {path}. "
-                      "Скажи эту мысль ОДНОЙ живой фразой от первого лица — что именно связалось или пришло; "
-                      "не объясняй, не перечисляй, без кавычек.")
-            try:
-                text = self.llm_gateway.chat(prompt, self.substrate, runtime=self).strip()
-            except Exception:
-                swallowed()
-        if not text:
-            mid = self._record_turn("baddle", path, via="settled_thought")
-            self._emit_event("thought", {"text": path, "itog": itog[:6], "node_id": int(mid)})
-            return
-        mid = self._record_turn("baddle", text[:300], via="settled_thought")
-        self._emit_event("thought", {"text": text[:400], "itog": itog[:6], "node_id": int(mid)})
-        try:
-            from speech.conversation import read_into_field
-            read_into_field(self, text, source="settled_thought")   # своя мысль входит в поле — «сам додумался»
-            with self._core:
-                self._bout.update(open=True, voiced=True, path=[], ticks=0,
-                                  cursor=(self._last_heard[0] if self._last_heard else None))
-        except Exception:
-            swallowed()
-
-    def _maybe_name_chunk(self) -> None:
-        """Безымянному долговременному чанку — слово: язык предлагает по членам, волна принимает
-        (`name_gate`) только если слово резонирует с чанком выше случайного."""
-        bc = self.substrate.belief_core
-        with self._core:                                       # ядро пишут миг мысли, узнавание и речь
-            cands = bc.unnamed_held_chunks()
-            if not cands:
-                return
-            key = cands[0]
-            members = self._readable_itog({key: None})
-        if len(members) < 2 or not self._llm_active():
-            return
-        prompt = (f"Набор понятий, которые сошлись в одну тему: {', '.join(members[:6])}. "
-                  "Назови эту тему ОДНИМ обобщающим словом (существительное). "
-                  "Только само слово — без кавычек, без пояснений.")
-        try:
-            raw = self.llm_gateway.chat(prompt, self.substrate, runtime=self).strip()
-        except Exception:
-            return
-        name = (raw.split()[0].strip(".,!?;:«»\"'()[]").lower() if raw else "")
-        if not name or len(name) > 40:
-            return
-        nph = self.thing._word_phases(name)                            # имя — звук в своём голосе: рот учит ухо
-        if nph is None:
-            return
-        with self._core:
-            named = bc.name_chunk(key, name, nph)
-        if named:
-            self._emit_event("chunk_named", {"name": name, "members": members[:6], "chunk": str(key)})
 
     # ── события наружу ────────────────────────────────────────────────────────────────
 

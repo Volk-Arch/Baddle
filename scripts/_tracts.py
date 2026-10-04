@@ -103,12 +103,12 @@ def content(rt) -> tuple:
 def ready(rt, tract: str) -> tuple[bool, str]:
     """Годен ли рантайм для этого тракта. Возвращает (годен, причина-если-нет).
 
-    ⚠⚠ `_llm_active()` ПРОВЕРЯЕТ, ОБЪЯВЛЕН ЛИ РОТ, А НЕ ОТВЕЧАЕТ ЛИ ОН. Мерено 08-10: при
+    ⚠⚠ `llm_gateway.active()` ПРОВЕРЯЕТ, ОБЪЯВЛЕН ЛИ РОТ, А НЕ ОТВЕЧАЕТ ЛИ ОН. Мерено 08-10: при
     `BADDLE_LLM_URL=http://127.0.0.1:9` он возвращает True, и чат честно отрабатывает тракт без
     единого ответа. ⇒ этот гейт ловит НЕОБЪЯВЛЕННЫЙ рот и не ловит МЁРТВЫЙ; «живой рот: True» надо
     читать как «рот назван». Отличить можно только вызовом, а вызов и есть сам тракт."""
     nodes, _pm = content(rt)
-    if tract in ("chat", "night", "idle") and not rt._llm_active():
+    if tract in ("chat", "night", "idle") and not rt.llm_gateway.active():
         return False, "РОТ НЕ ОБЪЯВЛЕН — тракт ампутирован; поднять `lms load qwen/qwen3-8b`"
     if tract == "night" and nodes < 10:
         return False, f"ПОЛЕ ПУСТО ({nodes} узлов) — ночи нечего спускать; подать DF_WARM с прочитанным"

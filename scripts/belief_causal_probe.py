@@ -31,7 +31,7 @@ def main() -> int:
     from house.runtime import Runtime
     rt = Runtime(auto_load=False)
     bc = rt.substrate.belief_core
-    ph = {w: rt.thing._word_phases(w) for w in CHAIN + [LONE]}
+    ph = {w: rt.ear.wave(w) for w in CHAIN + [LONE]}
     if any(v is None for v in ph.values()):
         print("  [SKIP] рот не дал слова:", [w for w, v in ph.items() if v is None])
         return 1

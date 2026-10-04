@@ -28,7 +28,9 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from vision.eye import TWO_PI, _BAND_EDGES, _torch, cell_dirs, default_eye
+from house.device import torch_device
+from house.laws import TWO_PI
+from vision.eye import _BAND_EDGES, cell_dirs, default_eye
 from house.laws import HALF_SATURATED
 
 #: лестница чтения поворота — от крупных клеток к мелким, полосами самой сетчатки
@@ -81,7 +83,7 @@ class InnerEye:
     # ── несущая клетки — у глаза, а не из ширины кольца ───────────
     def _take_sig(self, sight) -> None:
         """Взять σ каждого кольца на этом источнике, рад — раз на источник (его фокус): несущая клетки — `π/σ` её габора
-        (`Eye._kernels`), и σ задаёт глаз на источнике (в фовее её зажимает пиксель, `_SIGMA_MIN`), а не ширина кольца. В
+        (`vision.eye._ring_kernels`), и σ задаёт глаз на источнике (в фовее её зажимает пиксель, `_SIGMA_MIN`), а не ширина кольца. В
         углах σ клетки от взгляда не зависит — клетка сетчатки та же, куда бы глаз ни смотрел (у взгляда в сторону пиксельный
         след кольца растянут перспективой ровно во столько, во сколько там больше пикселей на радиан): берётся у первого
         взгляда источника.
@@ -104,7 +106,7 @@ class InnerEye:
         несущие и телесные углы клеток; float32 — сбору (как считал сбор всегда), float64 — чтениям."""
         if self._c is not None:
             return self._c
-        torch, dev = _torch()
+        torch, dev = torch_device()
         from vision.eye import parvo_eye
 
         def t(a, dt):
@@ -166,7 +168,7 @@ class InnerEye:
     @staticmethod
     def _geo_cells(c, foe) -> SimpleNamespace:
         """Геометрия шага (`_geo_t`) для клеток сетки `c` — крупной или мелкой (плотный слой)."""
-        torch, _dev = _torch()
+        torch, _dev = torch_device()
         px, py = c.px64, c.py64
 
         def away(x, y):
@@ -183,7 +185,7 @@ class InnerEye:
         """Ход клетки от фокуса расширения при набегании `q` (доля пути до содержимого за шаг): до шага содержимое было на
         луче ближе к фокусу — `ψ − atan2(sin ψ, cos ψ + q)` (Gibson 1950: мир течёт от точки, куда идёт тело). → (RINGS,
         SPOKES), рад."""
-        torch, _dev = _torch()
+        torch, _dev = torch_device()
         return geo.psi - torch.atan2(torch.sin(geo.psi), torch.cos(geo.psi) + q)
 
     def _carry(self, F, d, geo, delta=None):
@@ -197,7 +199,7 @@ class InnerEye:
         """Поле по клеткам `F` (число или вектор на клетку, без несущей), собранное картой сбора (`ring`, `spoke`, вес без
         несущей `w`): СРЕДНИМ соседей-источников — цвет, фактура и набегание не энергия и с долей перекрытия не слабеют;
         источника нет — ноль."""
-        torch, _dev = _torch()
+        torch, _dev = torch_device()
         src = F[ring, spoke]
         ww = w.to(src.real.dtype if src.is_complex() else src.dtype)
         tot = ww.sum(dim=2)
@@ -212,7 +214,7 @@ class InnerEye:
         """Впитать прочитанное `R` в перенесённое `P` законом мод (`_residual`): толкает остаток — доля необъяснённого
         `|R − P| / |R|`, зажатая единицей (пустое прочтение — единица), — и только в меру доли следа, что его читала
         (`share`): где глаз не читал, клетка держит перенесённое."""
-        torch, _dev = _torch()
+        torch, _dev = torch_device()
         E = R - P
         vec = E.dim() == 3
         rn = R.abs().sum(dim=-1) if vec else R.abs()
@@ -228,7 +230,7 @@ class InnerEye:
         впитывают то, что видят мелкие клетки этого взгляда (`fine` — моды, видит ли мелкая клетка, светлота, цвет
         поверхности; цвет не читан — nan). Светлота и цвет поверхности — в меру чистоты колбочек у клетки: фовея пишет,
         периферийное прочтение их почти не трогает, и периферия держит увиденное фовеей — достроенное памятью, а не серое."""
-        torch, _dev = _torch()
+        torch, _dev = torch_device()
         fz, fseen, flum, fcol = fine
         pt, pl, pc = self.tex, self.lum, self.col
         if d is not None:
@@ -262,7 +264,7 @@ class InnerEye:
         слежение (MT/MST: Rashbass 1961; Lisberger 2010). Мерено 10-01 на столе с точкой: шаг жетона читается наклоном 0.89 ·
         0.96, r 0.98 · 0.96, ошибка p50 0.11° при шаге 0.55°. Индекс вершины — тензором из одного числа (скалярный рвёт запись
         устройства). → (2,) рад, плоскость взгляда."""
-        torch, _dev = _torch()
+        torch, _dev = torch_device()
         c = self._dev().fine
         geo = self._geo_cells(c.hold, args[2:4])
         cx = torch.cat((geo.px.new_zeros(1), c.hold.px64))
@@ -283,7 +285,7 @@ class InnerEye:
         камеры, впитанный чистотой колбочек: цвет вещи — цвет, какой видела фовея), каждый единичным вектором, — на устройстве:
         его читают знакомость (`Familiar`) и проекции в ядро (`Projector`). Мерено 10-01 (`name_laps_probe`, `carla_live2048`):
         на следующих кругах своё 114 · чужое 21 из 1070 взглядов в названное против 75 · 85 у вида сырого взгляда."""
-        torch, _dev = _torch()
+        torch, _dev = torch_device()
         env = torch.fft.rfft(torch.sqrt(torch.clamp(self.tex, min=0.0)), dim=0).abs().reshape(-1)
         col = torch.cat([self.col.real.reshape(-1), self.col.imag.reshape(-1)])
 
@@ -296,7 +298,7 @@ class InnerEye:
     def coarse_col(self) -> np.ndarray:
         """(RINGS, SPOKES) complex — цвет поверхности поля, собранный по крупным клеткам (среднее мелких клеток, легших в
         крупную): цвет, увиденный фовеей и перенесённый, — на карте головы им различаются места."""
-        torch, _dev = _torch()
+        torch, _dev = torch_device()
         c = self._dev().fine
         par = c.parent.reshape(-1)
         n = self._ecc.size * self._alpha.size
@@ -307,7 +309,7 @@ class InnerEye:
     def _fine_t(self, sight) -> tuple:
         """Мелкие клетки того же взгляда (`Sight.fine`) там, где их читали, на всю их сетку: колец, которых взгляд не читал,
         и цвета у серого источника нет — нули."""
-        torch, dev = _torch()
+        torch, dev = torch_device()
         fr, fs = self._dev().fine.shape
         fz = torch.zeros((fr, fs, self._theta.size), dtype=torch.complex64, device=dev)
         fn = torch.zeros((fr, fs), dtype=torch.bool, device=dev)
@@ -346,7 +348,7 @@ class InnerEye:
         потребитель складывает по оси соседей. Вес — поворот несущей соседа к той же точке × билинейная доля × согласие масштабов × внутри поля:
         так едут и несущая, и огибающая (одна ближайшая клетка несла бы только несущую). Один закон для карты хода
         мира (`_shift_map`) и кандидатов набегания (`_looming`); сбор считает во float32."""
-        torch, _dev = _torch()
+        torch, _dev = torch_device()
         c = self._dev()
         rings, spokes, w, dx, dy = self._nb(sx, sy, width, c)
         # поправка фазы несущей источника (закон измерен): `k·(−ε_x·cosθ + ε_y·sinθ)`, k = π/σ источника; знак по x
@@ -359,7 +361,7 @@ class InnerEye:
         """Четыре соседние клетки сетки `c` (крупной или мелкой) вокруг точки (`sx`, `sy`), рад, для клетки-цели ширины
         `width` → (кольца, спицы, вес — билинейная доля × согласие масштабов × внутри поля, промах точки мимо центров
         соседей dx · dy)."""
-        torch, _dev = _torch()
+        torch, _dev = torch_device()
         ex = c.ecc32
         sx, sy = sx.to(torch.float32), sy.to(torch.float32)
         ecc_s = torch.hypot(sx, sy)
@@ -403,7 +405,7 @@ class InnerEye:
         """Поворот из биения во времени: `z` против `against` полосы колец с несущими `k` → ((δx, δy), уверенность). Сдвиг
         поворачивает фазу клетки на `k·(δx·cosθ − δy·sinθ)`, k = π/σ; восемь ориентаций дают обе неизвестные взвешенным
         МНК замкнутой формой (вес — модуль биения). Нечего читать — нуль."""
-        torch, _dev = _torch()
+        torch, _dev = torch_device()
         c = self._dev()
         b = z * torch.conj(against)
         amp, ph = torch.abs(b).double(), torch.angle(b).double()
@@ -423,7 +425,7 @@ class InnerEye:
     def _window_grid(self, live) -> SimpleNamespace:
         """Кандидаты окна поворота (`_window`) — от σ крупнейшей и мельчайшей живой клетки полосы (живые — кольца, которые
         источник видит: у источника у́же полуполя сетчатки внешнее кольцо слепо); раз на σ и живость."""
-        torch, dev = _torch()
+        torch, dev = torch_device()
         c = self._dev()
         key = tuple(bool(v) for v in live)
         if key in c.win:
@@ -447,7 +449,7 @@ class InnerEye:
         лестница дочитывает без завёртки). Кольцо складывает биение своих клеток (радиальный ход по спицам гасит себя
         сам) и голосует фазой несущей в своей однозначности ±σ; вершина суммы — начало лестницы; голосовать некому —
         окно остаётся у приора."""
-        torch, _dev = _torch()
+        torch, _dev = torch_device()
         c = self._dev()
         lo, hi = _LADDER[0]
         b = z[lo:hi] * torch.conj(self._transport(self.V, start, geo, delta=own, rows=(lo, hi)))
@@ -485,7 +487,7 @@ class InnerEye:
         серединой ландшафта не меньше чем на половину энергии клетки (у гладкого — небо — вершина случайна), и фокус
         расширения лежит дальше своей ширины от клетки (у самого фокуса рычага нет: все кандидаты говорят одно). Ни дальности, ни хода тела: близкое набегает быстро, далёкое медленно,
         едущее с телом — ноль. → (RINGS, SPOKES), доля за шаг; `nan` — клетка набегания не знает."""
-        torch, _dev = _torch()
+        torch, _dev = torch_device()
         c = self._dev()
         x = c.pop
         src = torch.atan2(torch.sin(geo.psi)[None], torch.cos(geo.psi)[None] + x[:, None, None])   # (канд., кольца, спицы)
@@ -514,7 +516,7 @@ class InnerEye:
     def _residual(self, z, seen, P):
         """Остаток шага мира → (необъяснённое на клетку μ, остаток на клетку энергией, впитанное поле, доля объяснённого,
         неожиданность)."""
-        torch, _dev = _torch()
+        torch, _dev = torch_device()
         c = self._dev()
         E = z - P                                              # остаток — то, чего предсказание не объяснило
         # доля остатка — относительно самого измерения `|z − P| / |z|`: относительно суммы обоих новизна занижена
@@ -539,7 +541,7 @@ class InnerEye:
     def _readings(rot, explained, surprise, delta, q, mu, ee, slip):
         """Чтения шага одной строкой — то, что едет наружу: поворот · объяснённое · неожиданность · радиальный ход · набегание ·
         необъяснённое · остаток клеток · сдвиг куска под фовеей."""
-        torch, _dev = _torch()
+        torch, _dev = torch_device()
         return torch.cat((rot, torch.stack((explained, surprise)), delta.reshape(-1), q.reshape(-1),
                           mu.double().reshape(-1), ee.double().reshape(-1), slip.double().reshape(-1)))
 
@@ -549,7 +551,7 @@ class InnerEye:
         поле ждало, строка чтений). `io.args`: приор поворота (2) · фокус расширения (2) — в системе взгляда · идёт ли тело.
         Клетка, которой источник не видит или чей ландшафт набегания не знает, держит своё прежнее; наружу едет чтение шага — там
         nan (аудит 10-03: заполненное прежним проходило мимо фильтров читателей, и прежний шаг читался снова)."""
-        torch, _dev = _torch()
+        torch, _dev = torch_device()
         prior = io.args[:2]
         geo = self._geo_t(io.args[2:4])
         rot = self._motion(io.z, prior, geo, io.win, self._flow_of(self.loom, geo))
@@ -569,7 +571,7 @@ class InnerEye:
         буферы записи, запись повторяется, назад едет одна строка чтений. Разогрев поля не двигает. Без видеокарты — тот же шаг
         прямо."""
         from house.device import capture
-        torch, dev = _torch()
+        torch, dev = torch_device()
         lo, hi = _LADDER[0]
         w = self._window_grid(np.asarray(sight.seen, dtype=bool)[lo:hi].any(axis=1))
         io = self._rec.get(id(w))                                 # запись на окно: взгляд в сторону видит иные кольца
@@ -588,7 +590,7 @@ class InnerEye:
     def _sight_t(sight) -> tuple:
         """Прямой взгляд там, где его читали (`Sight.dev`: моды, видит ли клетка); у взгляда, собранного не глазом, — одна
         передача туда."""
-        torch, dev = _torch()
+        torch, dev = torch_device()
         if sight.dev is not None:
             z, seen = sight.dev[0], sight.dev[1]
         else:
@@ -612,7 +614,7 @@ class InnerEye:
         мира в системе ГОЛОВЫ (свой поворот глаза вычтен); `explained` — доля объяснённого (`nan` — магно молчало); `surprise`;
         `suppressed` — магно молчало}. Набегание клеток шага — `_q0` (доля пути за шаг), фокус расширения — `_foe`: ими живут
         звенья тела (`vision.look`)."""
-        torch, dev = _torch()
+        torch, dev = torch_device()
         self._take_sig(sight)
         g = (float(sight.gaze[0]), float(sight.gaze[1]))
         self._g0 = g
@@ -701,7 +703,7 @@ class InnerEye:
         переназначение на скачок глаза (Duhamel, Colby & Goldberg 1992). Тот же закон сбора, каким едут моды, набегание и
         плотный слой (`_carry`); поле здесь ничего не держит — читатель спрашивает своё прежнее там, где оно теперь. →
         (RINGS, SPOKES)."""
-        torch, dev = _torch()
+        torch, dev = torch_device()
         t = torch.as_tensor(np.array([self._rot_g[0], self._rot_g[1], self._foe[0], self._foe[1]]), dtype=torch.float64,
                             device=dev)
 
@@ -750,7 +752,7 @@ class InnerEye:
         движением (`_P0`) по ориентациям клетки, тем же взвешенным МНК, что ход мира (`flow`), но у каждой клетки порознь; вес —
         необъяснённое клетки в её биении (что поле объяснило, своим ходом не двигалось). Шаг саккады хода не судил. → (dx, dy,
         вес, x, y) — (RINGS, SPOKES) каждое, ход в рад за шаг, место — направление клетки в системе головы; None — шага нет."""
-        torch, _dev = _torch()
+        torch, _dev = torch_device()
         if self._P0 is None or self._mu0 is None or sight.dev is None:
             return None
         c = self._dev()

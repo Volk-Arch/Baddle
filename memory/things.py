@@ -91,7 +91,7 @@ class ThingFloor:
         → ключ имени; None — рта нет, волны нет."""
         from house.laws import MERGE_K
         bc = self.rt.substrate.belief_core
-        ph = self._word_phases(word)
+        ph = self.rt.ear.wave(word)
         if ph is None or bc is None:
             return None
         member = bc.hear(ph, word)
@@ -156,15 +156,6 @@ class ThingFloor:
         v = _device_unit(view)
         pt = v - f._mean if f._n > 1 and f._mean.shape[0] == v.shape[0] else v
         return bc._project(pt) % (2 * _np.pi)
-
-    def _word_phases(self, word: str):
-        """Фазы слова в общем ядре — код уха его звука (`LearnedHearing.code`; незнакомое слово произносит рот),
-        спроецированный в ширину ядра. Нет рта → None: узла слова нет."""
-        import numpy as _np
-        c = self.rt.ear.hearing.code(word)
-        if c is None:
-            return None
-        return self.rt.substrate.belief_core._project(_np.asarray(c, dtype=float)) % (2 * _np.pi)
 
     def thing_word(self, key: "str | None") -> "tuple[str | None, float]":
         """Имя вещи — один направленный шаг по `W_asym` общего ядра от узла вещи (`step_from`) с долей имени от ВЕЩИ,

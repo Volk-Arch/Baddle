@@ -142,7 +142,7 @@ def main() -> int:
                 held2[w] = held2.get(w, 0) + (1 if run_n > 1 else 0)
                 if word not in second and held2[w] >= HOLD and rt.thing._attended() == w:
                     heard = speak(rt, chat, FORMS[word][1])
-                    m = bc.word_at(rt.thing._word_phases(FORMS[word][1]))
+                    m = bc.word_at(rt.ear.wave(FORMS[word][1]))
                     lex = bc.lexeme_of(m) if m is not None else None
                     second[word] = lex is not None and lex == name0.get(word)
                     print(f"  круг 0, кадр {i}: t{w} ещё держится — «{FORMS[word][1]}» (ухо: «{heard}») → имя {lex} "
@@ -169,10 +169,10 @@ def main() -> int:
         if kind == "named" and truth not in retaught:
             before = LEMMA.get(said)
             # два свидетеля до второй формы: к какому имени она выступает звуком (бар слияния) и чьей памяти знаком вид
-            snd = bc.lexeme_read(rt.thing._word_phases(FORMS[truth][2]), sigma_k=MERGE_K)[0]
+            snd = bc.lexeme_read(rt.ear.wave(FORMS[truth][2]), sigma_k=MERGE_K)[0]
             seen = rt.thing.name_of(rt._gaze_hold["view"])[0]
             heard = speak(rt, chat, FORMS[truth][2])
-            m = bc.word_at(rt.thing._word_phases(FORMS[truth][2]))
+            m = bc.word_at(rt.ear.wave(FORMS[truth][2]))
             lex = bc.lexeme_of(m) if m is not None else None
             retaught[truth] = (before, lex is not None and lex == name0.get(truth), lex)
             print(f"  круг {lap}, кадр {i}: «{truth}» — рот до второй формы «{said}»; звук → «{bc.label(snd) if snd else '—'}», "
@@ -187,7 +187,7 @@ def main() -> int:
     # третья форма не звучала никогда: поле читает её одним звуком к имени
     f3 = []
     for word in set(named.values()):
-        nm, sc = bc.lexeme_read(rt.thing._word_phases(FORMS[word][3]), sigma_k=OUT_OF_ORDINARY)
+        nm, sc = bc.lexeme_read(rt.ear.wave(FORMS[word][3]), sigma_k=OUT_OF_ORDINARY)
         f3.append((word, FORMS[word][3], LEMMA.get(bc.label(nm)) if nm else None, sc))
     out = os.path.join(tempfile.gettempdir(), f"baddle_name_laps_{rec.name}_{os.getpid()}.npy")
     np.save(out, np.array(judged, dtype=object), allow_pickle=True)

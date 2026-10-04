@@ -42,6 +42,8 @@ from house.determinism import pin  # noqa: E402
 
 pin()
 import vision.eye as _eye  # noqa: E402
+from house.device import torch_device  # noqa: E402
+from vision.optics import PINHOLE, focal, frames  # noqa: E402
 from field_render_probe import synth  # noqa: E402
 from world.record import open_set  # noqa: E402
 
@@ -79,7 +81,7 @@ def asked_cells(eye) -> np.ndarray:
 def outline(eye, hole, shape, fov_deg: float) -> np.ndarray:
     """Контур пятна в пикселях кадра: дуги по крайним кольцам, стороны по крайним спицам (пятно — один сектор)."""
     h, w = int(shape[0]), int(shape[1])
-    f = _eye.focal_px(fov_deg, w)
+    f = focal(PINHOLE, fov_deg, w)
     edge = np.asarray(eye._ang[1], dtype=float)
     rings, spokes = np.flatnonzero(hole.any(axis=1)), np.flatnonzero(hole.any(axis=0))
     step = 2.0 * np.pi / eye.spokes
@@ -109,7 +111,7 @@ def main() -> int:
     truth_eye = _eye.Eye()
     hole = asked_cells(truth_eye)
     grid_t = _eye.Eye._grid_t
-    torch, dev = _eye._torch()
+    torch, dev = torch_device()
     lit = torch.as_tensor(~hole, device=dev)
 
     class TractEye(_eye.Eye):
@@ -142,7 +144,7 @@ def main() -> int:
         if ie.n < 2:
             continue
         pre = rt.vision._look[1]                            # взгляд мига, которым поле шагнуло
-        truth = truth_eye.look(truth_eye.frames(frame, fk.get("frame_right"), fov_deg=fov, toe_deg=law["toe"]), gaze=ie._g0)
+        truth = truth_eye.look(frames(frame, fk.get("frame_right"), fov_deg=fov, toe_deg=law["toe"]), gaze=ie._g0)
         V, Z = ie.V.cpu().numpy(), np.asarray(truth.z)
         spot = hole & np.asarray(truth.seen, dtype=bool)
         seen = np.asarray(pre.seen, dtype=bool)

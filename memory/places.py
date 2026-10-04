@@ -10,7 +10,8 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from vision.eye import TWO_PI, cell_dirs, default_eye
+from house.laws import TWO_PI
+from vision.eye import cell_dirs, default_eye
 
 #: окно нормы шага места — в ВИДАХ: вид места роется на каждую высоту глаза пути, так что виды и есть путь тела
 #: (120 видов ≈ 120 высот глаза); секунды тут ни при чём — стоя место видов не добавляет

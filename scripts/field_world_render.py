@@ -18,7 +18,8 @@ import numpy as np  # noqa: E402
 from house.determinism import pin  # noqa: E402
 
 pin()
-from vision.eye import FIELD_HALF_DEG, cell_dirs, eye_cams, focal_px, gaze_frac, optics_of, parvo_eye  # noqa: E402
+from vision.eye import FIELD_HALF_DEG, cell_dirs, parvo_eye  # noqa: E402
+from vision.optics import PINHOLE, eye_cams, focal, gaze_frac, optics_of  # noqa: E402
 from house.runtime import Runtime  # noqa: E402
 from world.record import open_set  # noqa: E402
 
@@ -89,7 +90,7 @@ def main():
         h0, w0 = cam.shape[:2]
         H = int(round(W * h0 / w0))
         fov = float(law["fov_deg"])
-        f = focal_px(fov, W)
+        f = focal(PINHOLE, fov, W)
         opt = optics_of(law)
         left = eye_cams(opt["toe_deg"], opt["tilt_deg"], opt["roll_deg"])[0]           # камера левого глаза — законом источника
         dpx = W / (2.0 * FIELD_HALF_DEG)                          # поле — в углах головы, линейно: точек на градус

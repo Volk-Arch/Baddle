@@ -327,10 +327,10 @@ _GRANULE, _FAN, _ACTIVE = 20000, 6, 400    # активны ~2% — как у к
 
 
 def _device_unit(view):
-    """Вид единичным вектором float64 там, где его читают (на устройстве, `vision.eye._torch`): тензор взгляда — как есть,
+    """Вид единичным вектором float64 там, где его читают (на устройстве, `house.device.torch_device`): тензор взгляда — как есть,
     массив хоста — одной передачей; нулевой остаётся нулевым."""
-    from vision.eye import _torch
-    torch, dev = _torch()
+    from house.device import torch_device
+    torch, dev = torch_device()
     v = (torch.as_tensor(np.asarray(view, dtype=np.float64), device=dev) if isinstance(view, np.ndarray) or not hasattr(view, "numel")
          else view).reshape(-1).double()
     n = torch.linalg.vector_norm(v)
@@ -426,8 +426,8 @@ class Familiar:
 
     @classmethod
     def from_dict(cls, d: dict) -> "Familiar":
-        from vision.eye import _torch
-        torch, dev = _torch()
+        from house.device import torch_device
+        torch, dev = torch_device()
         f = cls()
         f._mean = None if d["mean"] is None else torch.as_tensor(np.asarray(d["mean"], dtype=np.float64), device=dev)
         f._n = int(d["n"])

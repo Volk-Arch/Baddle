@@ -204,6 +204,15 @@ class Ear:
         """Слух слов (`hearing/words`): слова своим резонансом, vosk — отмирающий учитель. Есть с рождения."""
         return self._hearing
 
+    def wave(self, word: str):
+        """Волна слова в поле мысли — код уха его звука своим голосом (`LearnedHearing.code`; незнакомое произносит рот),
+        спроецированный в ширину поля. Рта нет → None: волны нет."""
+        import numpy as _np
+        c = self._hearing.code(word)
+        if c is None:
+            return None
+        return self.rt.substrate.belief_core._project(_np.asarray(c, dtype=float)) % (2 * _np.pi)
+
     def ingest_book(self, text: str, source: str = "book", max_sentences: int = 500) -> int:
         """Книга входит тем же путём, что реплика: слово — узел, порядок — ребро, точка — разрыв
         (`speech.conversation.read_into_field`). Возвращает число прочитанных предложений."""

@@ -15,6 +15,8 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from house.device import torch_device
+
 from house.laws import (ADAPTIVE_MIN_SAMPLES, FATIGUE_KEEP, HALF_SATURATED, MERGE_K, NIGHT_FACTOR, NIGHT_FLOOR, TWO_PI,
                              adaptive_resonance_threshold, downscaled)
 from house.swallow import swallowed
@@ -32,13 +34,6 @@ _GATE_BLOCK = 256                # контрольных слов на одну
 #: области поля — по префиксу ключа органа; прочее — своя область
 _AREAS = ("слово:", "имя:", "вещь:", "место:", "chunk:")
 WORD, NAME, THING, PLACE, CHUNK, OTHER = range(6)
-
-
-def _torch():
-    """(torch, устройство): поле мысли живёт там же, где широкие матмулы глаза, — на видеокарте, если она есть."""
-    import torch
-    from house.laws import _wide_device
-    return torch, (_wide_device() or torch.device("cpu"))
 
 
 class BeliefCore:
@@ -67,7 +62,7 @@ class BeliefCore:
 
     # ── вместилище ────────────────────────────────────────────────────────────
     def _alloc_tensors(self, cap: int) -> None:
-        torch, dev = _torch()
+        torch, dev = torch_device()
         old = self.Z
         k = 0 if old is None else old.shape[0]
         n = self.n
@@ -113,7 +108,7 @@ class BeliefCore:
         rows = [int(r) for r in rows]
         if not rows:
             return
-        torch, dev = _torch()
+        torch, dev = torch_device()
         ix = torch.as_tensor(rows, device=dev)
         for name in ("Z", "lex"):
             getattr(self, name)[ix] = 0
@@ -138,13 +133,13 @@ class BeliefCore:
         self._closure_stale = True
 
     def _set_wave(self, r: int, phases) -> None:
-        torch, dev = _torch()
+        torch, dev = torch_device()
         xi = np.asarray(phases, dtype=float)[: self.n] % TWO_PI
         self.Z[r] = torch.as_tensor(np.exp(1j * xi), dtype=torch.complex64, device=dev)
 
     def _z(self, phases):
         """Фазы → волна на устройстве (единичные фазоры)."""
-        torch, dev = _torch()
+        torch, dev = torch_device()
         xi = np.asarray(phases, dtype=float)[: self.n] % TWO_PI
         return torch.as_tensor(np.exp(1j * xi), dtype=torch.complex64, device=dev)
 
@@ -336,7 +331,7 @@ class BeliefCore:
         return linked / (n * (n - 1) // 2)
 
     def _mask_keys(self, keys):
-        torch, dev = _torch()
+        torch, dev = torch_device()
         m = torch.zeros(self.Z.shape[0], dtype=torch.bool, device=dev)
         rows = [self._row[str(k)] for k in keys if str(k) in self._row]
         if rows:
@@ -838,7 +833,7 @@ class BeliefCore:
     def moment(self, cursor: "str | None", open_: bool, decay: float, pressure: float) -> tuple:
         """Миг мысли — повтор записи (`house.device`): курсор и часы кладутся в буферы записи, запись повторяется, назад едет
         одна строка. Без видеокарты — тот же шаг прямо. → (шаг — ключ | None, энергия)."""
-        torch, dev = _torch()
+        torch, dev = torch_device()
         self._closure()
         io = self._io
         if io is None:
@@ -948,7 +943,7 @@ class BeliefCore:
     def from_dict(cls, d: dict) -> "BeliefCore":
         inst = cls(n_units=int(d["n_units"]), gain=float(d["gain"]), seed=int(d["seed"]))
         try:
-            torch, dev = _torch()
+            torch, dev = torch_device()
             for k, ph in d["nodes"].items():
                 inst._alloc(str(k), ph)
             for name, triples in (("E", d["edges"]), ("A", d["assoc"]), ("C", d["unfold"])):

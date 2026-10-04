@@ -77,15 +77,6 @@ def downscaled(w, factor: float, floor: float):
     return float(out) if out.ndim == 0 else out
 
 
-def _wide_device():
-    """Где живут широкие матмулы — на видеокарте, если она есть (иначе None — на хосте)."""
-    import importlib.util
-    if importlib.util.find_spec("torch") is None:
-        return None
-    import torch
-    return torch.device("cuda") if torch.cuda.is_available() else None
-
-
 #: матрицы проекций — одна на (N фаз, сид, размерность входа) на весь дом: проекторы с тем же сидом (ядро и гиппокамп —
 #:   256 фаз, сид 42) делят её, а не строят дважды (вид вещи — 108 тыс. чисел: 111 МБ и ~0.3 с на матрицу, мерено 09-30)
 _R_CACHE: dict = {}
@@ -111,7 +102,8 @@ class Projector:
         R = _R_CACHE.get(key)
         if R is None:
             R = np.random.default_rng(self.seed + 1).standard_normal((self.n, int(width))).astype(np.float32)
-            dev = _wide_device()
+            from house.device import wide
+            dev = wide()
             if dev is not None:
                 import torch
                 R = torch.as_tensor(R, device=dev)

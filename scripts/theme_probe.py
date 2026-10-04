@@ -58,7 +58,7 @@ def main() -> int:
     word_of = bc.label                                     # голос рта — метка узла; узел — волна
 
     def K(w):                                              # адрес слова — его волна, узнанная полем (`word_at`)
-        return bc.word_at(rt.thing._word_phases(w))
+        return bc.word_at(rt.ear.wave(w))
 
     def pair(a, b):
         return tuple(sorted((str(K(a)), str(K(b)))))

@@ -54,16 +54,16 @@ class Vision:
     # ── кадр ─────────────────────────────────────────────────────────────────────────────────────
     def eye_frame(self, image, right=None, optics=None):
         """Кадр раскладывается один раз на кадр → (arr, frames); память — по тождеству кадров. `optics` — оптика источника из его
-        закона (`vision.eye.optics_of`: поле глаза, разворот, наклон и крен пары, объектив, порядок плоскостей кадра); без
+        закона (`vision.optics.optics_of`: поле глаза, разворот, наклон и крен пары, объектив, порядок плоскостей кадра); без
         закона — глаз тела `CAM`, ровная дырочная пара, плоскости дома (RGB)."""
-        from vision.eye import default_eye, optics_of
+        from vision.optics import frames, optics_of
         # спрошенный без пары берёт снятый с парой: глаз смотрит обоими, когда пара есть
         memo = self._memo
         if memo is not None and memo[0] is image and (right is None or memo[3] is right):
             return memo[1], memo[2]
         # глаз читает источник как есть: сетка размечена в углах (`docs/eye.md` §4)
         arr = np.asarray(image)
-        fr = default_eye().frames(arr, None if right is None else np.asarray(right),
+        fr = frames(arr, None if right is None else np.asarray(right),
                                   **(optics_of({}) if optics is None else optics))
         self._memo = (image, arr, fr, right)
         return arr, fr
@@ -212,7 +212,7 @@ class Vision:
         глаз прыгнул. `extent` — протяжённость того, на что взгляд сел (рад); `body` — тело с одометрией (его каналы — поворот
         головы, шаг мира читает его ход и двигает его, его положение — файл места); `label` — слово учителя об этом миге (оно
         цепляется к тому, что осело, `_dig_thing`); `at` — время мира кадра. `optics` — оптика закона источника
-        (`vision.eye.optics_of`)."""
+        (`vision.optics.optics_of`)."""
         fr = self.eye_frame(frame, frame_right, optics)[1]
         own = own if own is not None else self.feel(body, at, neck)
         sight = self.look(fr, gaze)

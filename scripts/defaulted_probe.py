@@ -111,7 +111,7 @@ def _run_tract(rt):
     """
     ok, why = _tracts.ready(rt, TRACT)
     nodes, pm = _tracts.content(rt)
-    print(f"⊙ тракт: {TRACT} · живой рот: {bool(rt._llm_active())} · узлов графа: {nodes} · снимков: {pm}")
+    print(f"⊙ тракт: {TRACT} · живой рот: {bool(rt.llm_gateway.active())} · узлов графа: {nodes} · снимков: {pm}")
     if not ok:
         print(f"⚠⚠ {why}")
         print("   Пустой тракт даёт ноль по любой величине, и этот ноль неотличим от здоровья.")

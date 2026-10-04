@@ -72,7 +72,7 @@ def text_code(rt: "Runtime", text: str):
     n = 0
     for _s, words in sentences:
         for w in words:
-            ph = rt.thing._word_phases(w)
+            ph = rt.ear.wave(w)
             if ph is not None:
                 z += np.exp(1j * ph)
                 n += 1
@@ -92,7 +92,7 @@ def read_into_field(rt: "Runtime", text: str, source: str, charge: float = 0.0,
     sentences, n_new = rt.ear.hearing.read(text)
     if max_sentences is not None:
         sentences = sentences[:max_sentences]
-    said = [[(w, ph) for w in words for ph in [rt.thing._word_phases(w)] if ph is not None] for _s, words in sentences]
+    said = [[(w, ph) for w in words for ph in [rt.ear.wave(w)] if ph is not None] for _s, words in sentences]
     heard = [w for phs in said for w, _p in phs]
     with rt._core:
         laid = _lay_speech(rt, said, n_new, source, charge)

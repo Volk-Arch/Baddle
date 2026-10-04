@@ -38,7 +38,7 @@ import time
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from vision.eye import CAM  # noqa: E402
+from vision.optics import CAM  # noqa: E402
 from world.carla_host import CAM_X_M, CAM_Z_M, CARLA_BASELINE_M, CARLA_FOV_DEG, CARLA_TOE_DEG  # noqa: E402
 from world.sources import _FRAME_ASPECT  # noqa: E402
 from world.record import POSE_COLS, POSE_N  # noqa: E402

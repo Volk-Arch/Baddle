@@ -36,7 +36,7 @@ OTHERS = [("лес", "лесть"), ("кот", "котёл"), ("мир", "мир
 
 
 def _ov(rt, a, b) -> float:
-    pa, pb = rt.thing._word_phases(a), rt.thing._word_phases(b)
+    pa, pb = rt.ear.wave(a), rt.ear.wave(b)
     return float("nan") if pa is None or pb is None else float(np.cos(pa - pb).mean())
 
 

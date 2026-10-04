@@ -48,7 +48,7 @@ def main() -> int:
     from house.runtime import Runtime
     from world.record import Recording
     rt = Runtime(auto_load=False)
-    if not rt._llm_active():
+    if not rt.llm_gateway.active():
         print("⚠ язык не поднят (LM Studio) — прогон без рта не показателен")
         return 1
     rt._parvo_owns_scan = True

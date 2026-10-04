@@ -1,13 +1,33 @@
-"""Устройство: запись шага графом (CUDA graph) — один закон на всех, кто держит своё на видеокарте (сбор клеток, поле, земля
-тела, вид ногам). Шаг читает буферы записи и пишет в её выходы; повтор записи — одно обращение к устройству на миг."""
+"""Устройство — один закон на всех, кто держит своё на видеокарте (клетки сетчатки, поле мысли, память вида, земля тела): где
+это живёт (`torch_device`, `wide`) и запись шага графом (CUDA graph): шаг читает буферы записи и пишет в её выходы; повтор
+записи — одно обращение к устройству на миг."""
 from __future__ import annotations
+
+_T = None
+
+
+def torch_device() -> tuple:
+    """(torch, устройство): параллельные органы — все клетки, все узлы разом — живут на видеокарте, если она есть. Раз на процесс."""
+    global _T
+    if _T is None:
+        import torch
+        _T = (torch, torch.device("cuda" if torch.cuda.is_available() else "cpu"))
+    return _T
+
+
+def wide():
+    """Устройство широких матмулов — видеокарта, если она есть; иначе None: на хосте (и в среде без torch — у движка мира)."""
+    import importlib.util
+    if importlib.util.find_spec("torch") is None:
+        return None
+    dev = torch_device()[1]
+    return dev if dev.type == "cuda" else None
 
 
 def capture(io, body, held=()) -> None:
     """Записать `body(io)` графом устройства → `io.graph`, `io.out`: разогрев на боковом потоке (состояние записи `held` он не
     двигает), запись. Без видеокарты — ничего: зовущий делает то же прямо (`io.graph` остаётся None)."""
-    from vision.eye import _torch
-    torch, dev = _torch()
+    torch, dev = torch_device()
     if dev.type != "cuda":
         return
     kept = [t.clone() for t in held]

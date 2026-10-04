@@ -135,6 +135,15 @@ class LLMGateway:
     def __init__(self, config: LLMConfig | None = None):
         self.config = config or LLMConfig()
 
+    def active(self) -> bool:
+        """Есть ли рот: локальный сервер без ключа или удалённый с ключом."""
+        url = self.config.api_url
+        if not url:
+            return False
+        if "localhost" in url or "127.0.0.1" in url:
+            return True
+        return bool(self.config.api_key)
+
     def chat(
         self,
         user_message: str,

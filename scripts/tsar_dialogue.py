@@ -134,7 +134,7 @@ def main() -> int:
     from house.runtime import Runtime
     from memory.night import run_rem_cycle
     rt = Runtime(auto_load=False)
-    if not rt._llm_active():
+    if not rt.llm_gateway.active():
         emit("⚠ язык не поднят (LM Studio) — прогон без рта не показателен")
         return 1
     bc = rt.substrate.belief_core

@@ -7,7 +7,7 @@ ReplayRun — a record as the source. StereoCamRun — the physical pair.
 """
 from __future__ import annotations
 
-from vision.eye import CAM
+from vision.optics import CAM
 from world.drive_ring import HIT_KERB, PLANES
 import numpy as np
 import threading

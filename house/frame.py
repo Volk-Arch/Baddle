@@ -93,7 +93,8 @@ class Stream:
         """Где фовея лежит на кадре левого глаза — рисовальщику ленты (`drive_runner`): доли кадра и радиус фовеи у взгляда долей
         его меньшей стороны — законом камеры источника (`gaze_frac`: объектив ⊕ поворот левого глаза, `optics`). Пиксели — у
         рисовальщика; взгляду они не нужны."""
-        from vision.eye import default_eye, eye_cams, gaze_frac
+        from vision.eye import default_eye
+        from vision.optics import eye_cams, gaze_frac
         left = eye_cams(optics["toe_deg"], optics["tilt_deg"], optics["roll_deg"])[0]
         g, e = self._eye, float(default_eye().thf)
         u, v = gaze_frac(([g[0], g[0] + e], [g[1], g[1]]), arr.shape[:2], optics["fov_deg"], left, optics["lens"])
@@ -215,7 +216,7 @@ class Stream:
         vision = self.rt.vision
         own = vision.feel(self.body, at, neck)                  # своё движение за шаг — прежде, чем глаз двинется
         gaze, eye, saccade = self._gaze_now(own)
-        from vision.eye import optics_of
+        from vision.optics import optics_of
         optics = optics_of(self._depth_law or {})             # оптика источника — одним чтением его закона
         self._last_fovea = self._fovea_shown(arr, optics)
         # смотрит каждый кадр, даже если взгляд стоит: в движущемся мире это новый миг, и вид вещи копится кадрами
