@@ -16,7 +16,7 @@ _DEFAULT_DATA_PATH = _REPO_ROOT / "data" / "v2" / "baddle.json"
 # Runtime config — the LLM settings the user chose, kept apart from the bundle (app settings, not lived state).
 # Precedence at boot: config file > ENV var > built-in default; an explicit `llm_config` skips the file.
 _RUNTIME_CONFIG_PATH = _REPO_ROOT / "data" / "v2" / "runtime_config.json"
-BUNDLE_VERSION = "baddle-v6.6"   # связку другой версии загрузка отказывает вслух (`ValueError`); v6.6 — смысл края по его чтениям (Рескорла–Вагнер по многим признакам)
+BUNDLE_VERSION = "baddle-v6.7"   # связку другой версии загрузка отказывает вслух (`ValueError`); v6.7 — код слова от начала звука, свой голос погашен
 
 
 def dumps_bundle(data: dict) -> str:

@@ -73,7 +73,13 @@ class LearnedHearing:
         self._last_word: Optional[str] = None
         self._trajectories: dict = {}                # word → list[[(T,ch) movement frames, weight]] — every saying, weighted
         self._n: dict = {}                           # word → exposures (the maturity gate)
-        self._codes: dict = {}                       # word → its code in my own voice: the saying's movement at K frames
+        self._codes: dict = {}                       # word → its code in my own voice: the saying's movement from its onset
+        # СВОЙ ГОЛОС, к которому ухо привыкает: темп (кадров улитки на кадр кода — обычное своё слово на K) и то, что голос даёт
+        #   всякому слову, — среднее и разброс движения начала по словам, что сказал мой рот (Уэлфорд по словам)
+        self._tempo = None
+        self._voice_n = 0
+        self._voice_mean = None
+        self._voice_m2 = None
         self._read_words = 0                         # слов прочитано за жизнь
         self._read_new = 0                           # …из них незнакомых: своя типичная новизна (`novelty_optimum`)
         # how close a word usually is to itself (Welford over DTW) — the bar that turns an unknown away
@@ -140,7 +146,7 @@ class LearnedHearing:
         return str(word or "").strip().lower() in self._trajectories
 
     # ── чтение: слово входит как речь, рот учит ухо ───────────────────────────────────
-    _K_FRAMES = 8                                          # кадров на код слова: порядок звуков сохранён, темп снят
+    _K_FRAMES = 8                                          # кадров на код слова: от начала звука, во времени своего голоса
     _SENT_RE = re.compile(r"[.!?…]+|\n\s*\n")            # точка или долгая пауза — разрыв цепи
     _WORD_RE = re.compile(r"[а-яёa-z0-9]+(?:-[а-яёa-z0-9]+)*", re.IGNORECASE)
 
@@ -188,25 +194,47 @@ class LearnedHearing:
         if not piper_voice.available():
             return 0
         said = piper_voice.say_words(list(words))
-        n = 0
-        for w, wav in said.items():
-            E = self._frames(wav)
-            if E.shape[0] < 3:
-                continue
-            # код — движение, не тембр: кадры одного голоса делят общий спектр, и в ядре он перехватывал бы направленное
-            # чтение; разность соседних кадров (переходы формант) оставляет то, чем слово отличается от слова
-            self._codes[w] = self._resample(_unit_rows(np.diff(E, axis=0)))
-            n += 1
-        return n
+        # код — движение, не тембр: кадры одного голоса делят общий спектр, и в ядре он перехватывал бы направленное чтение;
+        #   разность соседних кадров (переходы формант) оставляет то, чем слово отличается от слова
+        moves = {w: _unit_rows(np.diff(E, axis=0)) for w, E in ((w, self._frames(wav)) for w, wav in said.items())
+                 if E.shape[0] >= 3}
+        if not moves:
+            return 0
+        if self._tempo is None:
+            # темп своего голоса — с первой сказанной партии: кадр кода длится K-ю долю обычного своего слова
+            self._tempo = max(1, int(round(float(np.median([len(m) for m in moves.values()])) / self._K_FRAMES)))
+        onsets = {w: self._onset(m) for w, m in moves.items()}
+        for f in onsets.values():                                 # голос, к которому ухо привыкает, — и этими словами
+            self._voice_n += 1
+            if self._voice_mean is None:
+                self._voice_mean, self._voice_m2 = np.zeros_like(f), np.zeros_like(f)
+            d = f - self._voice_mean
+            self._voice_mean = self._voice_mean + d / self._voice_n
+            self._voice_m2 = self._voice_m2 + d * (f - self._voice_mean)
+        for w, f in onsets.items():
+            self._codes[w] = self._own(f)
+        return len(onsets)
 
-    def _resample(self, seq: np.ndarray) -> np.ndarray:
-        """Траектория любой длины → K кадров линейной интерполяцией, единичная норма целиком."""
-        idx = np.linspace(0.0, len(seq) - 1, self._K_FRAMES)
-        lo = np.floor(idx).astype(int)
-        hi = np.minimum(lo + 1, len(seq) - 1)
-        t = (idx - lo)[:, None]
-        frames = (1.0 - t) * seq[lo] + t * seq[hi]
-        return _unit(frames.reshape(-1))
+    def _onset(self, seq: np.ndarray) -> np.ndarray:
+        """Движение звука → K кадров ОТ НАЧАЛА, по `_tempo` кадров улитки на кадр (средний кадр окна); дальше K кадров — не
+        слышно, короче — тишина. Слово слышится с начала (когорта — Marslen-Wilson 1987): у форм одного слова общее начало
+        ложится на те же кадры кода. Плоско: (K · каналы,)."""
+        tempo = int(self._tempo)
+        frames = np.zeros((self._K_FRAMES, seq.shape[1]))
+        for k in range(self._K_FRAMES):
+            part = seq[k * tempo:(k + 1) * tempo]
+            if len(part):
+                frames[k] = part.mean(axis=0)
+        return frames.reshape(-1)
+
+    def _own(self, f: np.ndarray) -> np.ndarray:
+        """ПРИВЫКАНИЕ К СВОЕМУ ГОЛОСУ: то, что голос даёт всякому слову, гасится делением на признаках, у которых ещё есть
+        амплитуда, — до проекции в фазы (у фазы делить нечего, `docs/wave-operations.ru.md`). Пока голос не прожит
+        (одно слово) — код как есть. Единичная норма целиком."""
+        if self._voice_n < 2:
+            return _unit(f)
+        sd = np.sqrt(self._voice_m2 / (self._voice_n - 1))
+        return _unit((f - self._voice_mean) / np.where(sd > 1e-9, sd, 1.0))
 
     def code(self, word: str):
         """Код слова для общего ядра — движение его звука в моём голосе (K×каналы). Незнакомое — спросить рот."""
@@ -389,6 +417,9 @@ class LearnedHearing:
                              for w, exs in self._trajectories.items()},
             "n": {w: int(c) for w, c in self._n.items()},
             "codes": {w: [round(float(v), 4) for v in c] for w, c in self._codes.items()},
+            "voice": {"tempo": self._tempo, "n": int(self._voice_n),
+                      "mean": None if self._voice_mean is None else [round(float(v), 6) for v in self._voice_mean],
+                      "m2": None if self._voice_m2 is None else [round(float(v), 6) for v in self._voice_m2]},
             "read": {"words": int(self._read_words), "new": int(self._read_new)},
             "match": {"n": int(self._match_n), "mean": float(self._match_mean),
                       "m2": float(self._match_m2)},
@@ -405,6 +436,11 @@ class LearnedHearing:
                               for w, exs in d["trajectories"].items()}
         self._n = {w: int(c) for w, c in d["n"].items()}
         self._codes = {w: np.asarray(c, dtype=float) for w, c in d["codes"].items()}
+        v = d["voice"]
+        self._tempo = None if v["tempo"] is None else int(v["tempo"])
+        self._voice_n = int(v["n"])
+        self._voice_mean = None if v["mean"] is None else np.asarray(v["mean"], dtype=float)
+        self._voice_m2 = None if v["m2"] is None else np.asarray(v["m2"], dtype=float)
         self._read_words = int(d["read"]["words"])
         self._read_new = int(d["read"]["new"])
         self._match_n = int(d["match"]["n"])
