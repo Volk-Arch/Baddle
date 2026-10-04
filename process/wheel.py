@@ -179,7 +179,7 @@ class Wheel:
         return self._gear() * self._pace()
 
     # ── чем кадр прожит ────────────────────────────────────────────────────────────────────────
-    def live_frame(self, crashed: bool, crash_speed: float, depth_law, dt, parvo: bool) -> None:
+    def live_frame(self, crashed: bool, crash_speed: float, depth_law, dt, parvo: bool, below: bool = False) -> None:
         """ЧЕМ ЭТОТ КАДР БЫЛ ПРОЖИТ ТЕЛОМ ЗА РУЛЁМ: удар (испуг), нагрузка (вестибуляр), ИСХОД акта обоими знаками (полю своих
         дуг — своими руками и в чужих; порогу набегания — только своими), пары звеньев. Тонкая частота: параллельный парво-тик их
         не повторяет; источник без тела (без отолитов) телом не живёт."""
@@ -199,7 +199,7 @@ class Wheel:
         #   стоит ли тело — весь самый долгий лаг: удар приходит к телу тиком позже и сам гасит ход (live32 life 1: 17 ударов о
         #   стоящее — ни одного урока, тело в миг боли уже «стояло»)
         still = self._standing() and not any(r[3] for r in self._tail)
-        struck = self.rt.vision.cone.outcome(bool(crashed), still)
+        struck = self.rt.vision.cone.outcome(bool(crashed), bool(crashed) and bool(below), still)
         loom, flow = self.looming(), self._read("flow")
         if bool(crashed) and not self._hit and not foreign:
             # ПЛОХО ЗАТОРМОЗИЛ — УДАРИЛСЯ О СТОЯЩЕЕ: набегание, которое тело видело самый долгий свой лаг до удара своими ногами,

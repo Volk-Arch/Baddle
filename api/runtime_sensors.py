@@ -59,16 +59,17 @@ class SensorsMixin:
         return vs
 
     def feed_video_frame(self, frame, frame_right=None, depth_law=None, crashed=False, crash_speed=0.0,
-                         dt=0.18, parvo=False, label=None) -> dict:
+                         dt=0.18, parvo=False, label=None, below=False) -> dict:
         """Streaming vision — one frame of a continuous video through the stateful `Stream` (the only way pixels
         enter). The wheel lives the frame first and, unless parvo, acts on the trace. `label` — слово учителя об
-        этом миге («это кошка»): оно цепляется к тому, что осело, и дальше идёт одним путём.
+        этом миге («это кошка»): оно цепляется к тому, что осело, и дальше идёт одним путём. `below` — боль снизу (толчок
+        колёс о край земли), а не удар о тело.
         Returns the per-frame trace. `scripts/_tracts.py` passes only the keywords this signature names
         (`inspect.signature`): a renamed parameter silently drops out of its calls."""
         vs = self._stream()
         # чем кадр прожит телом за рулём — у руля (`Wheel.live_frame`): исход прошлого акта, удар, нагрузка,
         # пара «руль → поворот» мозжечку
-        self.wheel.live_frame(crashed, crash_speed, depth_law, dt, parvo)
+        self.wheel.live_frame(crashed, crash_speed, depth_law, dt, parvo, below)
         # тело едет в `depth_law` рядом с позой глаза (перегрузка, рыскание): это факты этого мига, отдельных
         # доводов у них нет
         trace = vs.feed_frame(frame, frame_right=frame_right,

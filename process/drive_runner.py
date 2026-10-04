@@ -8,7 +8,7 @@ ReplayRun — a record as the source. StereoCamRun — the physical pair.
 from __future__ import annotations
 
 from adapters.eye import CAM
-from process.drive_host import PLANES
+from process.drive_host import HIT_KERB, PLANES
 import numpy as np
 import threading
 import time
@@ -247,11 +247,12 @@ class FreeRun(_RunBase):
                     continue
                 slot, sim_t, dt = fresh
                 prev_sim = sim_t; prev_seq = slot["seq"]
-                hits_head, crashed, crash_speed, _kinds = self.ring.hits_since(hits_head)
+                hits_head, crashed, crash_speed, kinds = self.ring.hits_since(hits_head)
                 trace = self.rt.feed_video_frame(
                     None,
                     depth_law=self.ring.depth_law(slot["meta"]),   # тело и поза глаза — из меты кадра
                     crashed=crashed, crash_speed=crash_speed,
+                    below=bool(kinds & HIT_KERB),                  # боль снизу — толчок колёс о край земли
                     dt=dt)
                 self._thin_seq = int(slot["seq"])          # тело прочувствовало этот кадр
                 m = trace["motor"]                          # тонкий ход всегда несёт команду (`_motor_emit`)
