@@ -24,13 +24,12 @@ def _let_go(st: dict) -> None:
 
 
 class Stream:
-    """Один живой тик. Состояния — тело и взгляд (удержание · протяжённость · последняя фовеа) и
-    закон источника последнего тонкого тика."""
+    """Один живой тик. Состояния — тело, последняя фовея (рисовальщику) и закон источника последнего тонкого тика; взгляд
+    держит свой орган (`rt.gaze`)."""
 
     def __init__(self, rt):
         self.rt = rt
         self.body = Body(rt.MOMENT_S)
-        self._eye = None                  # куда глаз смотрел прошлым мигом, рад в системе головы (None — ещё не смотрел)
         self._last_fovea: dict = {}
         self._depth_law = None
 
@@ -64,14 +63,14 @@ class Stream:
         его прошлым мигом (`_gaze_next`: саккада): на нём магно молчит. Держать нечего — глаз стоит, где
         стоял (в первый миг — в покое глаза, `EYE_REST_DEG`). Точка вышла за орбиту глаза (`EYE_ORBIT_DEG`, орбита тела, не кадра) — держать её нечем."""
         from vision.eye import EYE_ORBIT_DEG, EYE_REST_DEG, default_eye
-        st = self.rt._gaze_hold
+        st = self.rt.gaze.hold
         orb = float(np.radians(EYE_ORBIT_DEG))
         turn = own["turn"] if own["turn"] is not None else (0.0, 0.0)
         if st["dir"] is not None:
             st["dir"] = (st["dir"][0] - float(turn[0]), st["dir"][1] - float(turn[1]))     # глаз навстречу голове
             g = st["dir"]
         else:
-            g = self._eye if self._eye is not None else (0.0, -float(np.radians(EYE_REST_DEG)))
+            g = self.rt.gaze.eye if self.rt.gaze.eye is not None else (0.0, -float(np.radians(EYE_REST_DEG)))
         jump = float(st["jump"])
         st["jump"] = 0.0
         if own["flip"]:
@@ -82,12 +81,12 @@ class Stream:
         c = (float(np.clip(g[0], -orb, orb)), float(np.clip(g[1], -orb, orb)))
         if c != (float(g[0]), float(g[1])) and st["dir"] is not None:   # точка ушла за орбиту — держать её нечем
             _let_go(st)
-        prev = self._eye
+        prev = self.rt.gaze.eye
         eye = (0.0, 0.0) if prev is None else (c[0] - prev[0], c[1] - prev[1])
         # прыжок — акт взгляда дальше фовеи, который глаз сделал (или первый взгляд): поле берёт его заново
         saccade = prev is None or jump > float(default_eye().thf) or bool(own["flip"])
-        self._eye = c
-        return self._eye, eye, saccade
+        self.rt.gaze.eye = c
+        return self.rt.gaze.eye, eye, saccade
 
     def _fovea_shown(self, arr, optics) -> dict:
         """Где фовея лежит на кадре левого глаза — рисовальщику ленты (`drive_runner`): доли кадра и радиус фовеи у взгляда долей
@@ -96,7 +95,7 @@ class Stream:
         from vision.eye import default_eye
         from vision.optics import eye_cams, gaze_frac
         left = eye_cams(optics["toe_deg"], optics["tilt_deg"], optics["roll_deg"])[0]
-        g, e = self._eye, float(default_eye().thf)
+        g, e = self.rt.gaze.eye, float(default_eye().thf)
         u, v = gaze_frac(([g[0], g[0] + e], [g[1], g[1]]), arr.shape[:2], optics["fov_deg"], left, optics["lens"])
         h, w = arr.shape[0], arr.shape[1]
         rad = math.hypot((u[1] - u[0]) * w, (v[1] - v[0]) * h)
@@ -116,7 +115,7 @@ class Stream:
         фиксацию (`spare`). `ex` — ожидание мига (`Gaze._expectation`)."""
         from vision.eye import EYE_REST_DEG, cell_dirs, default_eye
         from vision.colliculus import bias_field, found_extent, gaze_process, saccade_field, spot
-        st = self.rt._gaze_hold
+        st = self.rt.gaze.hold
         vision = self.rt.vision
         fld = vision.field()
         sight = m["look"]["sight"]
@@ -130,7 +129,7 @@ class Stream:
             _let_go(st)
             d0 = None
         mem = self.rt.gaze.want_cells(m["head"], ex)
-        prio, broke = saccade_field(sight, field=fld, marks=vision.marks, spare=d0, mem=mem)
+        prio, broke = saccade_field(sight, field=fld, marks=self.rt.gaze.marks, spare=d0, mem=mem)
         pulls = self.rt.gaze._gaze_bias(ex=ex)
         if pulls:
             prio = bias_field(prio, pulls, sight)
@@ -223,7 +222,7 @@ class Stream:
 
         # ③ посмотреть — один взгляд этого мига; дальше всё делает глаз
         m = vision.look_moment(arr, label=label, frame_right=frame_right, gaze=gaze,
-                               body=self.body, extent=float(self.rt._gaze_hold["extent"]), at=at, own=own, eye=eye,
+                               body=self.body, extent=float(self.rt.gaze.hold["extent"]), at=at, own=own, eye=eye,
                                saccade=saccade, neck=neck, optics=optics)
         # узнавание мига (`recognise_moment`) — здесь же, подряд: поправку позы от места хозяин тела вносит сразу
         vision.recognise_moment(m)
@@ -234,7 +233,7 @@ class Stream:
         #   (`ThingField.step(attended=…)`), пока фиксация едет за ней; рядом — её вид этого мига: слово учителя,
         #   сказанное вслед взгляду, назовёт вещь им (`ThingFloor.name_attended`)
         dug = m["dug"]
-        st = self.rt._gaze_hold
+        st = self.rt.gaze.hold
         st["well"], st["view"] = (int(dug["w"]), m["view"]) if dug is not None else (None, None)
         # ④ куда смотреть дальше — по этому взгляду
         self._gaze_next(m, ex, own, dt=dt)

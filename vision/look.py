@@ -35,7 +35,6 @@ class Vision:
         self._look = None                # (разложение, взгляд мига) — прошлый даёт сведение следующему (`look`)
         self._inner = None               # стоячее поле (`vision/standing_field`), рождается первым кадром
         from vision.colliculus import Marks
-        self.marks = Marks()             # метки осмотра — память актов взгляда (`vision.colliculus.Marks`)
         self.frame = None                # разложение кадра, которым поле шагнуло последним (`world_step` раз на кадр)
         self.when = 0.0                  # часы этого кадра, с мира: время источника, иначе часы тела; без обоих часов нет
         self._when_prev = None           # часы прошлого шага — их разность есть время шага для стоячего поля
@@ -146,7 +145,7 @@ class Vision:
         goes = vs is not None and vs._depth_law is not None and "g_lat" in vs._depth_law
         w = self.field().step(sight, turn=turn, eye=eye, saccade=saccade, forward=forward if goes else None)
         fld = self.field()
-        self.marks.carry(fld.shift_at, fld.unexplained_at, step_s)   # метки осмотра едут с миром этого шага и тают его остатком
+        self.rt.gaze.marks.carry(fld.shift_at, fld.unexplained_at, step_s)   # метки осмотра едут с миром этого шага и тают его остатком
         self.frame = fr
         # прожитое кадра — одним присвоением: тонкий тик тела читает его из своего потока, и словаря без ключей пути он видеть
         #   не должен
@@ -172,7 +171,7 @@ class Vision:
         if t is not None:
             # …кроме того, за которым следил взгляд потока (`Stream._gaze_next` держит его яму)
             fld = self.field()
-            t.step(fld.shift_at, fld.unexplained_at, attended=rt._gaze_hold["well"])
+            t.step(fld.shift_at, fld.unexplained_at, attended=rt.gaze.hold["well"])
         return self.world
 
     # ── фиксация ─────────────────────────────────────────────────────────────────────────────────
@@ -217,7 +216,7 @@ class Vision:
         own = own if own is not None else self.feel(body, at, neck)
         sight = self.look(fr, gaze)
         world = self.world_step(fr, sight, own, body, eye, saccade, neck)
-        self.marks.inspect(sight.gaze)
+        self.rt.gaze.marks.inspect(sight.gaze)
         # ЛИЧНОСТЬ ВЕЩИ — с ПОЛЯ: плотный слой мелких клеток у взгляда, всем его полем (`InnerEye.view`; вентральный путь —
         #   парво): слова учителя — места и вещи сцены, и узнаются они всем видом (мерено 09-27: фовея 2.5° — своё 1 · чужое 10 из
         #   284; всё поле — 39 · 3 из 239); вид мира, каким его держит поле, узнаёт лучше вида мига (10-01: 114 · 21 против 75 · 85)

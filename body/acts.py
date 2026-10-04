@@ -208,7 +208,7 @@ class Acts:
         степени свободы не прожиты или моего не видел — одни пробы. Толчок — своей тягой у вида под взглядом (глаз прыгнул — места
         акта нет, ноль); тянул ли звено ход (`PULLED`) — у звена и мира."""
         from body.reflexes import _tiredness
-        g = self.rt._video_stream._eye if self.rt._video_stream is not None else None
+        g = self.rt.gaze.eye
         lived = self.dof()
         p, names = None, ()
         if self._dof is not None and self._try is not None:

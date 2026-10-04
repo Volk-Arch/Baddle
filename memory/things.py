@@ -202,10 +202,10 @@ class ThingFloor:
         return int(k[len("вещь:t"):]) if k is not None and sc > 0.5 else None
 
     def _attended(self) -> "int | None":
-        """Файл, который взгляд потока держит сейчас (`Runtime._gaze_hold["well"]`), пока он жив — мир на его месте
+        """Файл, который взгляд потока держит сейчас (`Gaze.hold["well"]`), пока он жив — мир на его месте
         объяснён больше половины, как у `at_well`; иначе None (файл могла снять ночь, этаж — сменить связка)."""
         from house.laws import HALF_SATURATED
-        t, w = self._things, self.rt._gaze_hold["well"]
+        t, w = self._things, self.rt.gaze.hold["well"]
         if t is None or w is None or not 0 <= int(w) < t.trace.size or not t.trace[int(w)] > HALF_SATURATED:
             return None
         return int(w)
@@ -219,7 +219,7 @@ class ThingFloor:
         w = self._attended()
         if w is None:
             return None, None
-        nm = self.thing_word(f"t{w}")[0] or self.name_of(self.rt._gaze_hold["view"])[0]
+        nm = self.thing_word(f"t{w}")[0] or self.name_of(self.rt.gaze.hold["view"])[0]
         return (self.rt.substrate.belief_core.label(nm) if nm else None), self._side(w)
 
     def _side(self, w: int) -> "str | None":
@@ -245,14 +245,14 @@ class ThingFloor:
     def name_attended(self, word: str) -> bool:
         """Совместное внимание: слово учителя, сказанное одно, пока глаз держит живой файл, называет ЭТУ вещь — тем же
         путём, что слово при кадре: форма ложится в имя, вид проживается в памяти знакомости имени (`_read_dug`), вещь и имя
-        садятся в ядро с долговременным ребром (`publish_thing`). Вид — тот, что поток держит рядом с файлом (`_gaze_hold["view"]`): слово
+        садятся в ядро с долговременным ребром (`publish_thing`). Вид — тот, что поток держит рядом с файлом (`Gaze.hold["view"]`): слово
         приходит между взглядами, а видов этаж не хранит. Зовущий держит `rt._core`, и код слова уже у уха
         (`read_into_field` читает слово до замка) — порядок `recognise_moment`. → названа ли вещь; глаз ничего не держит —
         слово никого не называет."""
         w = self._attended()
         if w is None:
             return False
-        view = self.rt._gaze_hold["view"]
+        view = self.rt.gaze.hold["view"]
         laid = self._read_dug(self._dig_thing([view], label=word, attended=w))
         return laid["name"] is not None and self.publish_thing(laid["key"], name=laid["name"], taught=True, view=view)
 

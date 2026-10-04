@@ -343,7 +343,7 @@ class Wheel:
             #   live15d E1: вернуться не смогла — глаз держал то, что позади, и тело 40 с ехало задом)
             head = base
         else:
-            d0 = self.rt._gaze_hold["dir"]
+            d0 = self.rt.gaze.hold["dir"]
             rel = math.remainder(neck + (float(d0[0]) if d0 is not None else 0.0) - base, 2.0 * math.pi)   # взгляд от базы
             # где голове стоять: глаз в своём диапазоне, голова не дальше досягаемого взгляду и в меру неуставшей шеи
             head = base + fresh * math.copysign(min(HEAD_REACH, max(0.0, abs(rel) - EYE_RANGE)), rel)

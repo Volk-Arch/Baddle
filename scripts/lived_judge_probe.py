@@ -143,7 +143,7 @@ def record_steps(rt, sim) -> list:
         fresh = rt.vision.frame is not fr
         # ⊙ метки осмотра ДО шага: всякая, что положил скан, лежит здесь хотя бы шаг — иначе истаявшая за
         #   первый же шаг не попала бы ни в один снимок и жизнь меток читалась бы длиннее, чем есть
-        before = list(rt.vision.marks.acts) if fresh else []
+        before = list(rt.gaze.marks.acts) if fresh else []
         w = _ws(fr, sight, own, body=body, eye=eye, saccade=saccade, neck=neck)
         if fresh:
             took = own["took"]                                   # поворот и время, съеденные шагом (`Vision.feel`)
@@ -155,7 +155,7 @@ def record_steps(rt, sim) -> list:
             last["neck"] = None if neck is None else float(neck)
             t_eat = float(took[2]) if took is not None else float("nan")   # время, съеденное шагом
             t = rt.thing._things
-            acts = rt.vision.marks.acts
+            acts = rt.gaze.marks.acts
             for a in before + acts:
                 held.setdefault(id(a), a)
             # ⊙ МЕСТО НА ЭТОМ ШАГЕ (09-12, ⑥): сколько ям, в которой тело, узнана ли, где тело по своей одометрии —
@@ -559,7 +559,7 @@ def live(condition: str, rt=None) -> dict:
                                        None if _b is None else (float(_b.x), float(_b.y), float(_b.heading), float(_b.flow)),
                                        float(law["g_lat"]) if "g_lat" in law else float("nan"), bool(kw.get("crashed")),
                                        # цепь «глаз → шея → руки» порознь: где голова, куда смотрит глаз (в голове), тяга шеи
-                                       (float(law["neck"]) if "neck" in law else float("nan"), rt._gaze_hold["dir"],
+                                       (float(law["neck"]) if "neck" in law else float("nan"), rt.gaze.hold["dir"],
                                         tr["motor"]["neck"],
                                         # продольный бросок тика и прожитые усиления рук и ног — когда звено себя узнало
                                         float(law["g_lon"]) if "g_lon" in law else float("nan"),

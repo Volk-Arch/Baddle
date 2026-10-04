@@ -96,7 +96,7 @@ def main():
             g0 = (float(np.radians(world.tgt[0])), float(np.radians(world.tgt[1])))
             j = grng.uniform(-np.radians(0.3), np.radians(0.3), 2)
             g = (g0[0] + j[0], g0[1] + j[1])
-            prev, _vs._eye = _vs._eye, g
+            prev, _vs.rt.gaze.eye = _vs.rt.gaze.eye, g
             jump = prev is None or np.hypot(g[0] - prev[0], g[1] - prev[1]) > np.radians(2.5)
             return g, (0.0, 0.0) if prev is None else (g[0] - prev[0], g[1] - prev[1]), jump
         vs._gaze_now = on_target

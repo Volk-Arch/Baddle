@@ -123,7 +123,7 @@ def main() -> int:
         if last_xy is not None:
             path += float(np.hypot(x - last_xy[0], y - last_xy[1]))
         last_xy = (x, y)
-        w = rt._gaze_hold["well"]
+        w = rt.gaze.hold["well"]
         t = rt.thing._things
         run_n = run_n + 1 if (w is not None and w == run_w) else (1 if w is not None else 0)
         run_w = w
@@ -170,7 +170,7 @@ def main() -> int:
             before = LEMMA.get(said)
             # два свидетеля до второй формы: к какому имени она выступает звуком (бар слияния) и чьей памяти знаком вид
             snd = bc.lexeme_read(rt.ear.wave(FORMS[truth][2]), sigma_k=MERGE_K)[0]
-            seen = rt.thing.name_of(rt._gaze_hold["view"])[0]
+            seen = rt.thing.name_of(rt.gaze.hold["view"])[0]
             heard = speak(rt, chat, FORMS[truth][2])
             m = bc.word_at(rt.ear.wave(FORMS[truth][2]))
             lex = bc.lexeme_of(m) if m is not None else None
@@ -180,7 +180,7 @@ def main() -> int:
                   f"(имя первой {name0.get(truth)})", flush=True)
             continue
         fam = rt.thing._familiar()
-        fams = fam.known(rt._gaze_hold["view"])
+        fams = fam.known(rt.gaze.hold["view"])
         top = max(fams, key=fams.get) if fams else None
         judged.append((lap, kind, truth, LEMMA.get(said), LEMMA.get(bc.label(top)) if top else None,
                        fams.get(top, 0.0)))

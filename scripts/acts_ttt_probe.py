@@ -141,7 +141,7 @@ def _teacher(rt, world, seed):
         st["left"] -= 1
         j = rng.uniform(-np.radians(0.5), np.radians(0.5), 2)
         g = (st["g"][0] + j[0], st["g"][1] + j[1])
-        prev, _vs._eye = _vs._eye, g
+        prev, _vs.rt.gaze.eye = _vs.rt.gaze.eye, g
         return g, (0.0, 0.0) if prev is None else (g[0] - prev[0], g[1] - prev[1]), jump or prev is None
     vs._gaze_now = gaze_now
 
@@ -164,7 +164,7 @@ def run(seed):
         law = {"fov_deg": FOV, "t": round(i * DT, 3), "act": applied, "blow": blow, "sweet": sweet}
         rt.feed_video_frame(world.render(), depth_law=law, dt=DT, parvo=True)
         rt.live(DT)
-        g = rt._video_stream._eye
+        g = rt.gaze.eye
         gaze = (float(g[0]), float(g[1])) if g is not None else (0.0, 0.0)
         pressed = rt.acts.pulls(["press"])["press"] >= PULLED
         c = world.cell_at(gaze)

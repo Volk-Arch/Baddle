@@ -84,7 +84,7 @@ def main():
         frame = rec.frame(i)
         rt.feed_video_frame(frame, frame_right=fk["frame_right"], depth_law=law, dt=rec.dt, parvo=True)
         fld = rt.vision.field()
-        if fld.lum is None or vs._eye is None:
+        if fld.lum is None or vs.rt.gaze.eye is None:
             continue
         cam = to_rgb(frame, law)
         h0, w0 = cam.shape[:2]
@@ -96,7 +96,7 @@ def main():
         dpx = W / (2.0 * FIELD_HALF_DEG)                          # поле — в углах головы, линейно: точек на градус
         yy, xx = np.mgrid[0:H, 0:W].astype(np.float64)
         tx, ty = np.radians((xx - W * 0.5) / dpx), np.radians((H * 0.5 - yy) / dpx)
-        g = vs._eye
+        g = vs.rt.gaze.eye
         crescent.append(bool((fld.lum.detach().cpu().numpy()[float(g[0]) + ex > np.radians(45.0)] > 0.0).any()))
         rgb = cells(fld, tx, ty, g, edge, sp, step)
         # ВСТАВКА ФОВЕИ: ±ZOOM° вокруг взгляда — кадр левого глаза и поле рядом, одним масштабом
