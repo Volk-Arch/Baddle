@@ -57,7 +57,7 @@ def api_voice_say():
     """
     import io as _io
     from scipy.io import wavfile as _wavfile
-    from core.projections import substrate_voice_params
+    from process.piper_voice import substrate_voice_params
     data = request.get_json(silent=True) or {}
     text = (data.get("text") or "").strip()
     if not text:

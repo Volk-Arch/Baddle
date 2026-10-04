@@ -18,40 +18,29 @@
 | `blindspot_probe` | СЛЕПОЕ ПЯТНО: достраивает ли стоячее поле то, чего глаз не видит (прибор без бара ⊕ картинка). | — | — | — |
 | `carla_body_sense_probe` | СУДЬЯ ЗНАКОВ ТЕЛЕСНЫХ КАНАЛОВ CARLA. Спрашивает МАНЁВРОМ, а не чтением. | — | — | — |
 | `carla_live_capture` | the LIVING world recorded the way the body lives it (09-12). | — | — | — |
-| `carla_route_capture` | the SAME route driven several times, so a revisit is a real revisit. | — | — | — |
 | `carla_scene_capture` | grab RGB ⊕ ground-truth DEPTH at N places, twice each. | — | — | — |
-| `carla_wander_capture` | a LONG autopilot free-roam WITH DEPTH, for heading-different revisits. | — | — | — |
 | `code_census` | ЧЕМ ЗАНЯТ КОД: сколько в нём физики, а сколько всего остального. | — | — | — |
-| `consciousness_probe` | what the substrate carries BY CONSTRUCTION, asked LIVE through the mouth. | — | — | — |
 | `dead_name_probe` | МЁРТВОЕ ПУБЛИЧНОЕ ИМЯ — функция/класс верхнего уровня, не упомянутые НИГДЕ вне своего файла. | — | — | — |
 | `defaulted_probe` | defaulted — ГДЕ В ТИКЕ ВОЗВРАЩАЕТСЯ УМОЛЧАНИЕ ВМЕСТО ВЕЛИЧИНЫ. Один прибор на весь класс. | ✔ | — | — |
 | `dialogue_regression` | the self-knowledge dialogue as a standing regression. | — | — | — |
 | `field_render_probe` | ЧТО ВИДИТ ПРОЕКТ: стоячее поле `InnerEye.V` нарисовано обратно в картинку. | ✔ | — | — |
 | `free_run_probe` | let the substrate live unattended, and look for DEGRADATION. | ✔ | — | — |
-| `gift_depth_probe` | gift_depth — КТО ЕЩЁ КОРМИТ ОРГАН ДАРОВОЙ ГЛУБИНОЙ. Гейт, а не отчёт. | ✔ | — | — |
 | `hearing_listen_probe` | The listening TRACT — does the substrate hear a spoken PHRASE, and does vosk go quiet there? | ✔ | — | — |
-| `hermeticity_transcript` | record a LIVE dialogue with a fresh substrate and capture not just the | — | — | — |
 | `learned_hearing_probe` | Does the substrate LEARN to hear — and does the teacher fall silent? (Igor 2026-07-14, п.2) | ✔ | — | — |
 | `lived_judge_probe` | ② СУДЬЯ ВОЖДЕНИЯ ЕСТЬ ПРОЖИТОЕ, и он обязан различать три способа прожить. | ✔ | ✔ | _mmap |
 | `lived_record_probe` | the lived judge Ⓓ on a RECORDING: the same judge (`lived_judge_probe.judge_d` · `report_d`) over | — | — | — |
 | `map_truth` | ИСТИНА КАРТЫ МИРА ВДОЛЬ ДУГ для записи: где можно ехать, спрашивается у самой карты мира, офлайн. | — | — | — |
-| `measure_ops` | ПРИБОРНЫЕ ОПЕРАЦИИ — «задержать и сравнить» ПЕРЕБОРОМ, и живут они у ПРИБОРОВ, а не в тракте. | — | — | — |
 | `name_laps_probe` | НАЗВАННОЕ НА ПРОШЛОМ КРУГЕ НАЗВАНО СВОИМ СЛОВОМ: учитель слов на записи, рот судится позой (роадмап V · 10 · 6 | ✔ | — | — |
 | `persistence_probe` | Does what the senses LEARNED survive a restart? (Igor 2026-07-14, «персистентность в первую очередь») | ✔ | — | — |
-| `phonemic_sequence_probe` | Phonemic-channel sequence probe — what can the shared word-form path tell apart? | ✔ | — | — |
 | `place_album_render` | КУДА СМОТРЕЛ И ЧТО ЗАПОМНИЛ: картинка, не гейт (Игорь 09-15). | — | — | — |
 | `portrait_fraying_probe` | the conversation held as a phase portrait that FRAYS on a topic-jump. | ✔ | — | — |
-| `primitive_probe` | primitive — ВОСПРОИЗВОДИТ ЛИ ЯДРО «задержать ⊕ сравнить» заложенные величины. | ✔ | — | — |
 | `probe_rot_probe` | probe_rot — ПРОБЫ, ССЫЛАЮЩИЕСЯ НА СНЕСЁННОЕ. Зеркало `wiring_probe`, только для приборов. | ✔ | — | — |
 | `probe_runs` | А ЗАПУСКАЕТСЯ ЛИ ПРОБА ВООБЩЕ. | ✔ | — | — |
 | `radio_probe` | does the substrate EAT a real continuous sound stream (radio), or choke? | ✔ | — | — |
 | `reach_act_probe` | ДОХОДИТ ЛИ ОРГАН ДО АКТА — какие величины субстрат считает, но НЕ действует ими. | ✔ | — | — |
 | `reach_probe` | reach — БЫЛА ЛИ СТРОКА ДОСТИГНУТА. Мера, которой не хватало, чтобы снести 398 сторожей. | — | — | — |
-| `record_continuity_probe` | ОБЪЕКТНЫЙ ФАЙЛ НА ЗАПИСИ (роадмап 2): вещь есть то, на что села саккада; «та же» — что мир | — | ✔ | — |
-| `redundancy_probe` | redundancy — СКОЛЬКО РАЗ ЗА ТИК ОДИН И ТОТ ЖЕ ВЫВОД СЧИТАЕТСЯ ЗАНОВО. | — | — | — |
 | `road_arcs_probe` | СУДЬЯ РУК НА ЗАПИСИ, в единице потребителя: остаётся ли дуга, которую просит поле, на проезжей части. | ✔ | ✔ | — |
 | `see_layers_render` | КАК ВИДИТ СУБСТРАТ: один кадр записи, разложенный по слоям тракта (картинка, не гейт). | — | — | — |
-| `self_ingest` | скормить субстрату его СОБСТВЕННУЮ физику (docs/*.md) как | — | — | — |
 | `sound_memory_probe` | Sound memory probe — Q1 store + recognition of a returning sound. | ✔ | — | — |
 | `source_pair_probe` | ⑩ ГЛАЗ НЕ РАЗЛИЧАЕТ ИСТОЧНИК: пара приходит от каждого из трёх. | — | — | — |
 | `swallowed_probe` | swallowed — ЧТО ПАДАЕТ ВНУТРИ ТИКА И БЫВАЕТ ПРОГЛОЧЕНО. Один прибор на весь класс. | ✔ | ✔ | _swallow_selftest |
@@ -60,7 +49,6 @@
 | `tsar_dialogue` | ОДИН сквозной прогон мышления, как оно есть после 09-12/13: слово входит как речь (рот учит ухо), | — | — | — |
 | `twice_probe` | twice — ЧТО В ТРАКТЕ СЧИТАЕТСЯ ДВАЖДЫ. Одинаковый расчёт в двух местах есть ДВЕ ПРАВДЫ. | — | — | — |
 | `vision_memory_probe` | ЗРЕНИЕ ПОМНИТ: круг 1 записи → связка → ночь → загрузка → круг 2 той же записи. | ✔ | — | — |
-| `voice_prosody_probe` | Voice-prosody probe — the substrate's voice carries its STATE. | ✔ | — | — |
 | `void_probe` | «смотришь в пустоту — мыслишь без зрения» (Игорь 09-15, роадмап 40). | ✔ | — | — |
 | `wiring_probe` | ПРОВОДКА: что ОБЪЯВЛЕНО и что ПОДКЛЮЧЕНО. Один прибор на весь класс «мёртвого провода». | ✔ | — | — |
 | `word_code_probe` | коды слов, какими их даёт рот (piper) через ухо: держит ли их общее ядро. | ✔ | — | — |

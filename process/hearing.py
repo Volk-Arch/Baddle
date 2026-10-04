@@ -12,19 +12,9 @@ from typing import Any, Optional
 import numpy as np
 
 from adapters.phase_cochlear import CochlearPhaseAdapter
+from core.primitives import unit_rows as _unit_rows
 
 
-def _unit(v) -> np.ndarray:
-    v = np.asarray(v, dtype=float)
-    n = float(np.linalg.norm(v))
-    return v / n if n > 1e-9 else v
-
-
-def _unit_rows(m) -> np.ndarray:
-    """Каждая строка — единичной длины; нулевая остаётся нулевой."""
-    m = np.asarray(m, dtype=float)
-    n = np.linalg.norm(m, axis=-1, keepdims=True)
-    return m / np.where(n > 1e-9, n, 1.0)
 
 
 _DTW_CELLS = 4_000_000                                   # клеток динамики за раз (память, не физика)
@@ -89,8 +79,6 @@ class LearnedHearing:
         self._match_n = 0
         self._match_mean = 0.0
         self._match_m2 = 0.0
-        self.teacher_calls = 0
-        self.own_calls = 0
 
     # ── the continuous trajectory, talker-normalised ──────────────────────────────────
     def _fine_seq(self, wav) -> np.ndarray:
@@ -142,14 +130,12 @@ class LearnedHearing:
         if w in self._trajectories:
             d = float(_dtw_many(seq, [e for e, _wt in self._trajectories[w]]).min())
             self._match_n += 1
-            self._match_mean += (d - self._match_mean) / self._match_n
-            self._match_m2 += (d - self._match_mean) ** 2
+            delta = d - self._match_mean
+            self._match_mean += delta / self._match_n
+            self._match_m2 += delta * (d - self._match_mean)
         self._trajectories.setdefault(w, []).append([seq, 1.0])     # вес: единица при учении, +1 за выигранное узнавание
         self._n.setdefault(w, 0)
         self._n[w] += 1
-
-    def knows(self, word: str) -> bool:
-        return str(word or "").strip().lower() in self._trajectories
 
     # ── чтение: слово входит как речь, рот учит ухо ───────────────────────────────────
     _K_FRAMES = 8                                          # кусков времени на волну слова: от начала звука, в темпе своего голоса
@@ -270,7 +256,7 @@ class LearnedHearing:
             g = np.where(lived, (f - self._voice_mean) / np.where(sd > 1e-9, sd, 1.0), f)
         g = g * m[:, None]
         c = g.shape[1] // 2
-        return np.concatenate([_unit(g[:, :c].reshape(-1)), _unit(g[:, c:].reshape(-1))]) / np.sqrt(2.0)   # форма и движение поровну
+        return np.concatenate([_unit_rows(g[:, :c].reshape(1, -1))[0], _unit_rows(g[:, c:].reshape(1, -1))[0]]) / np.sqrt(2.0)   # форма и движение поровну
 
     def code(self, word: str):
         """Волна сказанного для общего ядра — форма спектра своего голоса в кусках лог-времени (K×каналы). Несказанное —
@@ -281,10 +267,6 @@ class LearnedHearing:
         if w not in self._codes:
             self._learn_from_mouth([w])
         return self._codes.get(w)
-
-    @property
-    def vocabulary(self) -> list:
-        return sorted(self._trajectories)
 
     # ── recognition, top-down ─────────────────────────────────────────────────────────
     def _match_word(self, seq, expect: Optional[str] = None, mu: float = 0.0) -> tuple:
@@ -331,32 +313,6 @@ class LearnedHearing:
                 word, score = self._match_word(seq, expect=expect, mu=max(0.0, float(conf)))
         return (word, float(score))
 
-    def hear(self, wav, teacher=None) -> dict:
-        """One word spoken alone, taken whole — the dictation path: how a word is taught directly (probes).
-
-        Not a shim over `listen`: its segmenter trims a lone word's edges, and learning and hearing must see the
-        same thing."""
-        word, score = self.recognise(wav)
-        if word is not None and self._n[word] < self._MATURE_EXPOSURES:
-            word = None                       # heard it, but not yet often enough to trust myself
-        source = "self"
-        if word is None:
-            if teacher is None:
-                from process import listen_words
-                teacher = ((lambda w: listen_words.transcribe(w, self._adapter.sr))
-                           if listen_words.available() else None)
-            heard = (teacher(wav) or "").strip().lower() if teacher else ""
-            heard = heard.split()[0] if heard else ""        # one utterance → its first word
-            if not heard:
-                return {"word": None, "source": "none", "score": 0.0}
-            self.learn(wav, heard)
-            self.teacher_calls += 1
-            word, source, score = heard, "teacher", 0.0
-        else:
-            self.own_calls += 1
-        self._last_word = word                                  # the succession lives in the core (what was heard is read into the field as text)
-        return {"word": word, "source": source, "score": round(float(score), 3)}
-
     # ── listening to a real utterance (a phrase, not a single word) ──────────────────
     # The turn is cut at its silences; words spoken with no gap stay one segment, and the teacher carries those.
     _SIL_MS = 60           # a gap shorter than this is inside a word, not between two
@@ -402,10 +358,10 @@ class LearnedHearing:
         turn, and its words are learned only if their count matches the segments — a wrong label would poison the
         vocabulary.
 
-        Returns {text, source: 'self'|'teacher'|'mixed'|'none', words, maturity}."""
+        Returns {text, source: 'self'|'teacher'|'mixed'|'none', words}."""
         segs = self._segments(wav)
         if not segs:
-            return {"text": "", "source": "none", "words": [], "maturity": self.maturity()}
+            return {"text": "", "source": "none", "words": []}
 
         heard = [self.recognise(s) for s in segs]
         for i, (w, _s) in enumerate(heard):                    # green words aren't trusted alone
@@ -414,10 +370,8 @@ class LearnedHearing:
         words = [w for w, _ in heard]
 
         if all(w is not None for w in words):                  # heard the whole turn by myself
-            self.own_calls += len(words)
             self._plant_sequence(words)
-            return {"text": " ".join(words), "source": "self", "words": words,
-                    "maturity": self.maturity()}
+            return {"text": " ".join(words), "source": "self", "words": words}
 
         # not all heard → the teacher: an ear that defers is better than one that confabulates
         if teacher is None:
@@ -426,18 +380,14 @@ class LearnedHearing:
                        if listen_words.available() else None)
         told = (teacher(np.asarray(wav, dtype=float)) or "").strip().lower() if teacher else ""
         if not told:
-            return {"text": "", "source": "none", "words": [],
-                    "maturity": self.maturity()}
-        self.teacher_calls += 1
+            return {"text": "", "source": "none", "words": []}
         t_words = told.split()
         if len(t_words) == len(segs):                          # the split agrees → safe to bind
             for seg, w in zip(segs, t_words):
                 self.learn(seg, w)
             self._plant_sequence(t_words)
-        self.own_calls += sum(1 for w in words if w is not None)
         source = "mixed" if any(w is not None for w in words) else "teacher"
-        return {"text": told, "source": source, "words": t_words,
-                "maturity": self.maturity()}
+        return {"text": told, "source": source, "words": t_words}
 
     def _plant_sequence(self, words: list) -> None:
         """Remember the last heard word — the core's succession primes the next one from it."""
@@ -448,7 +398,7 @@ class LearnedHearing:
     # ── persistence — hearing must not start from zero every boot ─────────────────────
     def to_dict(self) -> dict:
         """The learned ear, so it survives a restart (else the atrophy curve resets every boot): the weighted word
-        trajectories, exposures, codes, reading counts, the familiar-distance guard and the teacher/own call counts."""
+        trajectories, exposures, codes, reading counts and the familiar-distance guard."""
         return {
             "trajectories": {w: [[[[round(float(v), 4) for v in f] for f in ex], float(wt)] for ex, wt in exs]
                              for w, exs in self._trajectories.items()},
@@ -461,8 +411,6 @@ class LearnedHearing:
             "read": {"words": int(self._read_words), "new": int(self._read_new)},
             "match": {"n": int(self._match_n), "mean": float(self._match_mean),
                       "m2": float(self._match_m2)},
-            "teacher_calls": int(self.teacher_calls),
-            "own_calls": int(self.own_calls),
         }
 
     def load_dict(self, d: dict) -> None:
@@ -484,8 +432,6 @@ class LearnedHearing:
         self._match_n = int(d["match"]["n"])
         self._match_mean = float(d["match"]["mean"])
         self._match_m2 = float(d["match"]["m2"])
-        self.teacher_calls = int(d["teacher_calls"])
-        self.own_calls = int(d["own_calls"])
 
     # ── ночь уха ──────────────────────────────────────────────────────────────────────
     def rem_downscale(self, factor: float = 0.7, floor: float = 0.6) -> int:
@@ -511,15 +457,3 @@ class LearnedHearing:
     def mass(self) -> float:
         """Сумма весов экземпляров — доля уха в давлении сна."""
         return float(sum(float(wt) for exs in self._trajectories.values() for _ex, wt in exs))
-
-    # ── the «weight shifts to S1» curve, for hearing ─────────────────────────────────
-    def maturity(self) -> dict:
-        """The falling share of teacher calls — the falsifiable sign that hearing is being learned."""
-        total = self.teacher_calls + self.own_calls
-        return {
-            "vocabulary": len(self._trajectories),
-            "codes": len(self._codes),
-            "teacher_calls": self.teacher_calls,
-            "own_calls": self.own_calls,
-            "teacher_share": round(self.teacher_calls / total, 3) if total else 1.0,
-        }

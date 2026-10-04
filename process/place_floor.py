@@ -80,11 +80,8 @@ class PlaceFloor:
         эксцентриситета, а значит и масштаба — это второй глаз (`planning/rejected.md`)."""
         import numpy as _np
         from adapters.eye import RINGS
-
-        def _u(v):
-            n = float(_np.linalg.norm(v))
-            return v / n if n > 1e-9 else v
-        return _np.concatenate([_u(hv.amp[2 * RINGS // 3:].ravel()), _u(_np.concatenate([hv.hue.real.ravel(), hv.hue.imag.ravel()]))])
+        from core.primitives import unit
+        return _np.concatenate([unit(hv.amp[2 * RINGS // 3:], float), unit(_np.concatenate([hv.hue.real.ravel(), hv.hue.imag.ravel()]), float)])
 
     @staticmethod
     def layout_width() -> int:

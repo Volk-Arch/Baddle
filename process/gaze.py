@@ -128,7 +128,7 @@ class Gaze:
         2014); руки его не читают — путь берёт только то, что поле видит открытым. Тянут ВСЕ — каждая своей силой, как популяция."""
         import numpy as _np
 
-        from core.suppression_posterior import HALF_SATURATED
+        from core.primitives import HALF_SATURATED
         from process.body import at_rest
         ex = ex if ex is not None else self._expectation()
         pulls, thought = [], set()

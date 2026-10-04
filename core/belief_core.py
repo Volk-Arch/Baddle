@@ -15,15 +15,10 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from core.phase_memory import _ADAPTIVE_MIN_SAMPLES, adaptive_resonance_threshold
-from core.primitives import downscaled
-from core.suppression_posterior import HALF_SATURATED
+from core.primitives import (ADAPTIVE_MIN_SAMPLES, FATIGUE_KEEP, HALF_SATURATED, MERGE_K, NIGHT_FACTOR, NIGHT_FLOOR, TWO_PI,
+                             adaptive_resonance_threshold, downscaled)
 from utils.swallow import swallowed
 
-TWO_PI = 2 * np.pi
-#: УСТАЛОСТЬ ПРОЙДЕННОГО — что остаётся от неё за миг (`Runtime.MOMENT_S`); присутствие за миг прибавляет единицу. Один закон
-#:   на узлы мысли и на акты тела (`process.wheel.Wheel`: ожидание)
-FATIGUE_KEEP = 0.99
 #: держимое ниже этого окно забывает — и мысль от него не идёт
 HOLD_FLOOR = 0.2
 
@@ -31,10 +26,7 @@ HOLD_FLOOR = 0.2
 # вместилища есть употребление.
 _DURABLE_CHUNK_DEEPEN = 0.5      # узнан снова → глубина += (LTP)
 _DURABLE_CHUNK_INIT = 1.0        # глубина свежего чанка
-_DURABLE_REM_FACTOR = 0.7        # ночное ослабление (Tononi SHY), мягкое: углублённое днём переживает ночь
-_DURABLE_REM_FLOOR = 0.6         # ниже после ослабления — атрофия (разовый день тонет, прожитое дважды держится)
 _DURABLE_ACCEPT_MEMORY = 12      # сколько принятых невязок помнит бассейн; его ширина — их среднее − σ
-_DURABLE_OUTLIER_K = 5.0         # строго: ошибочное слияние двух памятей не исправить, ошибочное разделение — можно
 _GATE_BLOCK = 256                # контрольных слов на одну стопку у ворот имени (память, не физика)
 
 #: области поля — по префиксу ключа органа; прочее — своя область
@@ -262,7 +254,7 @@ class BeliefCore:
         оно выступает из перекрытий прочих имён на `sigma_k` (бар дома: медиана ⊕ MAD); имён меньше нормы распределения —
         честное «не знаю». → (имя | None, перекрытие)."""
         rows = (self.live & (self.area == NAME)).nonzero().flatten()
-        if rows.numel() < 1 + _ADAPTIVE_MIN_SAMPLES:
+        if rows.numel() < 1 + ADAPTIVE_MIN_SAMPLES:
             return None, 0.0
         S = self.lex[rows]
         sc = ((S.conj() @ self._z(phases)).real / S.abs().sum(1).clamp_min(1e-12)).cpu().numpy()
@@ -820,7 +812,7 @@ class BeliefCore:
         ok_v = torch.where(keep, o, torch.full_like(o, float("nan")))
         med = torch.nanmedian(ok_v)
         mad = torch.nanmedian((ok_v - med).abs())
-        bar = torch.where(cnt >= _ADAPTIVE_MIN_SAMPLES, med + mad, torch.zeros_like(med))
+        bar = torch.where(cnt >= ADAPTIVE_MIN_SAMPLES, med + mad, torch.zeros_like(med))
         rank = torch.where(keep & (o >= bar), o * (1.0 + torch.log1p(self.depth)), neg)
         top_v, top_i = torch.topk(rank, 5)
         elig = torch.isfinite(top_v) & kinds[top_i]
@@ -872,7 +864,7 @@ class BeliefCore:
         return (self._key_at[nxt] if nxt >= 0 else None), float(got[1])
 
     # ── ночь ──────────────────────────────────────────────────────────────────
-    def rem_downscale(self, factor: float = _DURABLE_REM_FACTOR, floor: float = _DURABLE_REM_FLOOR) -> list:
+    def rem_downscale(self, factor: float = NIGHT_FACTOR, floor: float = NIGHT_FLOOR) -> list:
         """Ночь (Tononi SHY): каждый долговременный бассейн и каждая связь слабеют законом глубины (`downscaled`: глубокое
         распадается медленнее); заряженное у порога добирается (решает исход ровно у порога), ниже `floor` — атрофия. Узел без
         связи и не держимый уходит. → ушедшее."""

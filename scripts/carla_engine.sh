@@ -1,7 +1,7 @@
 #!/bin/bash
 # scripts/carla_engine.sh — a FRESH engine for every leg (Igor 10-03: «нельзя запускать несколько прогонов без перезапуска движка,
 # он падает»). CARLA leaks across clients (camera listen, traffic manager, reloaded worlds — carla issues #7156 #2781 #6122) and our
-# engine hung or voided after a few legs in a row. So a chain does not keep one engine alive (`carla_watchdog.sh`); it sources this
+# engine hung or voided after a few legs in a row. So a chain does not keep one engine alive; it sources this
 # file and calls `engine_fresh` before each leg and `engine_down` after it.
 # Laws kept from the watchdog (09-16, fifteen UE instances froze the machine): never start while any Carla process exists; at most
 # one start per 3 minutes; one chain at a time (lock dir); every decision logged.

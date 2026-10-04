@@ -5,7 +5,9 @@ outside. This probes the replacement end-to-end, and refuses to flatter it:
 
   A. BINDING     — a word heard again is recognised by the substrate's OWN resonance, with no vosk.
   B. ATROPHY     — the teacher's share of calls FALLS as the vocabulary matures (the falsifiable
-                   «вес смещается к S1» curve; without it we'd never notice vosk doing all the work).
+                   «вес смещается к S1» curve) — counted by the probe's own teacher, not by a counter in the ear
+                   (10-04: the organ keeps nothing for instruments). Every hearing goes through the ear's one path,
+                   `listen` (a lone word is a turn of one segment).
   C. HONESTY     — an unknown word is NOT forced onto a known attractor; it goes to the teacher.
   D. PRIOR       — a SMEARED word that bottom-up loses is rescued by what usually follows the last
                    word (the same top-down prior that corrects «прЯвет» when reading).
@@ -96,10 +98,10 @@ def main() -> None:
     for rep in range(3):
         for w in WORDS:
             teacher.truth = w
-            h.hear(_utterance(w, tempo=1.0 + 0.05 * rep, noise=0.03 * rep), teacher=teacher)
-    cold = h.maturity()
-    check("cold substrate leans entirely on the teacher", cold["teacher_share"] == 1.0,
-          f"teacher_share={cold['teacher_share']}, vocab={cold['vocabulary']}")
+            h.listen(_utterance(w, tempo=1.0 + 0.05 * rep, noise=0.03 * rep), teacher=teacher)
+    n_cold = 3 * len(WORDS)
+    cold_share = teacher.calls / n_cold
+    check("cold substrate leans entirely on the teacher", cold_share == 1.0, f"teacher_share={cold_share:.2f}")
 
     # Now the SAME words, said again (other tempo/pitch/noise): the substrate should hear them itself.
     hits = 0
@@ -107,19 +109,18 @@ def main() -> None:
     for rep in range(3):
         for w in WORDS:
             teacher.truth = w
-            r = h.hear(_utterance(w, tempo=1.0 + 0.12 * rep, semis=2.0 * rep - 2.0, noise=0.06),
-                       teacher=teacher)
-            hits += int(r["word"] == w and r["source"] == "self")
+            r = h.listen(_utterance(w, tempo=1.0 + 0.12 * rep, semis=2.0 * rep - 2.0, noise=0.06),
+                         teacher=teacher)
+            hits += int(r["words"] == [w] and r["source"] == "self")
     n_rep = 3 * len(WORDS)
     print(f"   heard {n_rep} repeat utterances; the substrate recognised {hits} on its OWN")
     check("a familiar word is recognised by resonance, without vosk", hits >= int(0.7 * n_rep),
           f"{hits}/{n_rep} self-recognised")
     check("the teacher was barely needed on familiar speech",
           (teacher.calls - before) <= int(0.3 * n_rep), f"{teacher.calls - before} vosk calls / {n_rep}")
-    mature = h.maturity()
-    check("teacher share FALLS as the vocabulary matures (weight shifts to S1)",
-          mature["teacher_share"] < cold["teacher_share"],
-          f"{cold['teacher_share']:.2f} → {mature['teacher_share']:.2f}")
+    mature_share = (teacher.calls - before) / n_rep
+    check("teacher share FALLS as the vocabulary matures (weight shifts to S1)", mature_share < cold_share,
+          f"{cold_share:.2f} → {mature_share:.2f}")
 
     print("\n=== C. honesty — an unknown word is not forced onto a known attractor ===")
     # Honesty is BOTTOM-UP: with NO expectation, does the ear tell «this is not a word I know»? WITH a
@@ -132,10 +133,13 @@ def main() -> None:
     teacher.truth = "самолёт"
     before_c = teacher.calls
     h._last_word = None
-    r = h.hear(_utterance("самолёт"), teacher=teacher)
+    r = h.listen(_utterance("самолёт"), teacher=teacher)
     check("…it goes to the teacher instead",
           r["source"] == "teacher" and teacher.calls == before_c + 1, f"source={r['source']}")
-    check("…and having been taught, it is now known", h.knows("самолёт"))
+    for _ in range(3):                                      # ребёнок, а не одно слышание: зрелость слова — три раза
+        h.listen(_utterance("самолёт", noise=0.03), teacher=teacher)
+    r = h.listen(_utterance("самолёт", noise=0.04), teacher=teacher)
+    check("…and having been taught, it is now heard by the ear itself", r["source"] == "self", f"source={r['source']}")
 
     print("\n=== D. the top-down prior rescues a smeared word ===")
     # teach a sequence so «привет» reliably follows «кот» in this little world
@@ -143,11 +147,11 @@ def main() -> None:
     t2 = _Teacher()
     for w in ("кот", "привет"):
         t2.truth = w
-        h2.hear(_utterance(w), teacher=t2)
+        h2.listen(_utterance(w), teacher=t2)
     for _ in range(4):                            # the pair, over and over → a followed_by edge
         for w in ("кот", "привет"):
             t2.truth = w
-            h2.hear(_utterance(w, noise=0.05), teacher=t2)
+            h2.listen(_utterance(w, noise=0.05), teacher=t2)
 
     smeared = _utterance("привет", tempo=1.35, semis=5.0, noise=0.55)   # badly degraded
     h2._last_word = None
@@ -166,7 +170,7 @@ def main() -> None:
     # colour taken out, nothing else. Measured on the SAME clips (generated once — else the noise realisation, not
     # the ear, moves the score), with no context (the prior is tested in D).
     h._last_word = None
-    chance = len(WORDS) / len(h.vocabulary) + 1
+    chance = len(WORDS) / (len(WORDS) + 1) + 1          # слов, что ухо выучило: эти и «самолёт»
     clips = [(w, _other_voice(w)) for w in WORDS]                        # the stranger's words, fixed
     heard_other = sum(int(h.recognise(c)[0] == w) for w, c in clips)
     print(f"   another voice — heard as it sounds {heard_other}/{len(WORDS)} (before 09-16 a firmed per-speaker "
@@ -174,7 +178,6 @@ def main() -> None:
     check("another voice is heard better than chance", heard_other > chance,
           f"{heard_other}/{len(WORDS)} (chance ≈ {chance:.1f})")
 
-    print(f"\n   maturity: {h.maturity()}")
     print("\n" + "=" * 64)
     print(f"LEARNED HEARING: {sum(RESULTS)}/{len(RESULTS)} green")
     print("=" * 64)

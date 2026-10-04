@@ -13,7 +13,6 @@ from typing import Optional
 import numpy as np
 from scipy.signal import hilbert, oaconvolve
 
-PHONEMIC_DIM = 24        # каналов улитки; улитка одна на ухо и рот
 
 
 def _erb_centre_freqs(low_hz: float, high_hz: float, n: int) -> np.ndarray:
@@ -109,10 +108,6 @@ class Heard:
                 out[f] = self._frame(lo, hi)
         return out
 
-    def phases(self) -> np.ndarray:
-        """(C,) фаз ∈ [0, 2π) из энергии полос — `phases_of` от звука целиком."""
-        return phases_of(self.whole())
-
     def colour(self) -> np.ndarray:
         """Цвет голоса — доля энергии по полосам (L1): форма речевого тракта, а не громкость."""
         e = np.abs(self.whole())
@@ -165,16 +160,6 @@ class CochlearPhaseAdapter:
         a = hilbert(oaconvolve(np.broadcast_to(x, (self.n_channels, x.size)), self._bank, mode="same", axes=1),
                     axis=-1)
         return Heard(np.abs(a), np.angle(a), self.sr)
-
-    def encode_complex(self, audio: Optional[np.ndarray]) -> np.ndarray:
-        """(n_channels,) комплексных — звук целиком одним проходом (`hear` ⊕ `Heard.whole`)."""
-        h = self.hear(audio)
-        return np.zeros(self.n_channels, dtype=np.complex128) if h is None else h.whole()
-
-    def encode(self, audio: Optional[np.ndarray]) -> np.ndarray:
-        """(n_channels,) фаз ∈ [0, 2π) — тем же проходом (`phases_of`)."""
-        h = self.hear(audio)
-        return np.zeros(self.n_channels) if h is None else h.phases()
 
     def encode_complex_frames(self, audio: Optional[np.ndarray], hop_ms: float = 10.0) -> np.ndarray:
         """Кадры постоянным шагом — тем же проходом (`Heard.frames`)."""

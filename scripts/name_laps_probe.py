@@ -80,7 +80,7 @@ def main() -> int:
         return 1
     import process.chat as chat
     from api.runtime import Runtime
-    from core.belief_core import _DURABLE_OUTLIER_K
+    from core.primitives import MERGE_K
     from core.primitives import OUT_OF_ORDINARY
     rt = Runtime(auto_load=False)
     rt.llm_gateway.config.api_url = ""                    # рот-язык не зовётся: судится поле, мысль и называние
@@ -169,7 +169,7 @@ def main() -> int:
         if kind == "named" and truth not in retaught:
             before = LEMMA.get(said)
             # два свидетеля до второй формы: к какому имени она выступает звуком (бар слияния) и чьей памяти знаком вид
-            snd = bc.lexeme_read(rt.thing._word_phases(FORMS[truth][2]), sigma_k=_DURABLE_OUTLIER_K)[0]
+            snd = bc.lexeme_read(rt.thing._word_phases(FORMS[truth][2]), sigma_k=MERGE_K)[0]
             seen = rt.thing.name_of(rt._gaze_hold["view"])[0]
             heard = speak(rt, chat, FORMS[truth][2])
             m = bc.word_at(rt.thing._word_phases(FORMS[truth][2]))

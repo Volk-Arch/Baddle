@@ -9,12 +9,9 @@ from dataclasses import dataclass
 
 from .belief_core import BeliefCore
 from .phase_memory import PhaseMemory
-from .posteriors import make_default_posteriors
+from .suppression_posterior import cold_bank
 from .suppression_posterior import SuppressionPosterior
 from .timewaves import TimeWaves
-
-
-SOUL_VERSION = "0.12"  # bump when the soul's organs change: another version is refused (`from_dict`)
 
 
 @dataclass
@@ -36,7 +33,7 @@ class Substrate:
     ) -> "Substrate":
         """Холодный старт: пустые банки ядер, память пустая."""
         return cls(
-            posteriors=make_default_posteriors(),
+            posteriors=cold_bank(),
             timewaves=TimeWaves(sync_to_now=sync_time_to_now),
             phase_memory=PhaseMemory(),
             belief_core=BeliefCore(seed=seed),   # поле мысли: узлы волнами, «тот же чанк» — тождество набора, не созвучие
@@ -44,7 +41,6 @@ class Substrate:
 
     def to_dict(self) -> dict:
         return {
-            "version": SOUL_VERSION,
             "posteriors": {name: p.to_dict() for name, p in self.posteriors.items()},
             "timewaves": self.timewaves.to_dict(),
             "phase_memory": self.phase_memory.to_dict(),
@@ -54,12 +50,7 @@ class Substrate:
 
     @classmethod
     def from_dict(cls, d: dict) -> "Substrate":
-        """A soul of another version is refused aloud — never loaded with organs missing or extra."""
-        version = d.get("version")
-        if version != SOUL_VERSION:
-            raise ValueError(
-                f"Soul version mismatch: file={version!r}, current={SOUL_VERSION!r}"
-            )
+        """Душа из связки; связку другой версии отказывают ворота связки (`api.persistence_io.BUNDLE_VERSION`)."""
         return cls(
             posteriors={name: SuppressionPosterior.from_dict(p) for name, p in d["posteriors"].items()},
             timewaves=TimeWaves.from_dict(d["timewaves"]),

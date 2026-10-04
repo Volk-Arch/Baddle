@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import numpy as np
 
-from core.belief import Belief, unit as _unit
-from core.belief_core import _DURABLE_REM_FACTOR, _DURABLE_REM_FLOOR
+from core.belief import Belief
+from core.primitives import NIGHT_FACTOR, NIGHT_FLOOR
+from core.primitives import unit as _unit
 from core.primitives import BODY_WINDOW_S, OUT_OF_ORDINARY, Lived
-from core.suppression_posterior import HALF_SATURATED
+from core.primitives import HALF_SATURATED
 
 #: норма одного шага: сколько шагов нужно прожить, прежде чем она своя (окно в своей единице объявляет орган:
 #: секунды мира у вещи — как у события мира, виды у места)
@@ -181,7 +182,7 @@ class ThingField(Belief):
         return _unit(own - (self._sum_all - self._sum_w[w]) / n_rest)
 
     # ── ночь ───────────────────────────────────────────────────────────────────────
-    def night(self, factor: float = _DURABLE_REM_FACTOR, floor: float = _DURABLE_REM_FLOOR) -> list:
+    def night(self, factor: float = NIGHT_FACTOR, floor: float = NIGHT_FLOOR) -> list:
         """Прожитое ослабевает; яма ниже пола уходит вместе со своими видами. Наружу — ушедшие."""
         if self.where.shape[0] == 0:
             return []
@@ -291,7 +292,7 @@ class ObjectFiles:
             return None
         return int(np.flatnonzero(ok)[np.argmax(self.trace[ok])])
 
-    def night(self, factor: float = _DURABLE_REM_FACTOR, floor: float = _DURABLE_REM_FLOOR) -> list:
+    def night(self, factor: float = NIGHT_FACTOR, floor: float = NIGHT_FLOOR) -> list:
         """Прожитое ослабевает одним законом ночи; файл ниже пола уходит. Наружу — ушедшие."""
         if self.lived.size == 0:
             return []

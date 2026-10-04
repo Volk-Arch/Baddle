@@ -38,5 +38,3 @@ def total() -> int:
     return sum(_SEEN.values())
 
 
-def reset() -> None:
-    _SEEN.clear()

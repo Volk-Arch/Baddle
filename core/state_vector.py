@@ -27,3 +27,15 @@ class StateVector:
 
     chem: np.ndarray = field(default_factory=lambda: np.full(len(CHEM_AXES), 0.5))
     valence: float = 0.0
+
+
+def _near(x, target):
+    """Fuzzy «x около target»: a triangle ∈ [0, 1], 1 at target, 0 at distance 0.5. Scalar or ndarray."""
+    return np.maximum(0.0, 1.0 - 2.0 * np.abs(np.asarray(x) - float(target)))
+
+
+def flow(chem) -> float:
+    """Поток ∈ [0, 1] — насколько мысль держит ум: DA и ACh высоко, NE и 5HT около 0.6 (произведение нечётких
+    множителей). Им остывает окно и слабеет шаг мысли (`Runtime._moment`: 0.85 + 0.15·поток)."""
+    c = np.asarray(chem, dtype=float)
+    return float(c[0] * c[3] * _near(c[2], 0.6) * _near(c[1], 0.6))

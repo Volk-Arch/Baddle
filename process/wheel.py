@@ -39,8 +39,7 @@ import math
 from collections import deque
 
 from adapters.eye import EYE_RANGE_DEG
-from core.belief_core import FATIGUE_KEEP
-from core.suppression_posterior import HALF_SATURATED
+from core.primitives import FATIGUE_KEEP, HALF_SATURATED
 from process.cerebellum import LAGS
 from process.cone import FULL_LOCK, NEAR_POINT
 

@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from utils.swallow import swallowed
+
 if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
 
@@ -31,6 +33,62 @@ def is_text_polluted(text: str) -> bool:
     if s.lower().lstrip("…. ").startswith("тишина"):
         return True
     return False
+
+
+def felt_context(rt) -> dict:
+    """The felt moment as snapshot context — the valence it was lived in; recall reads it back (the charge a
+    resonance re-awakens, the recall line's felt tag)."""
+    return {"valence": float(rt.loop.state.valence)}
+
+def evoked_affect(rt, text_phases) -> float:
+    """How strongly the content re-awakens felt-bound memories ∈ [0, 1] (limbic association, not computed): it
+    resonates (`circular_similarity`) with them, and each memory pulls by its excess over the mean resonance,
+    normalized by the total (lateral inhibition) — graded, not a mean+kσ cutoff, so a neutral fragment near the
+    mundane bulk stays flat. 0 when nothing charged resonates. Pure wave, no LLM."""
+    import numpy as _np
+    mem = rt.substrate.phase_memory
+    # одно чтение вместилища: своей формы ⊕ только чувственные (valence) — остальное дом не спрашивает
+    snaps, s = mem.resonance(text_phases, keep=lambda sn: (sn.context or {}).get("valence") is not None)
+    if not snaps:
+        return 0.0
+    vals = [float((sn.context or {})["valence"]) for sn in snaps]
+    excess = _np.maximum(0.0, s - float(s.mean()))
+    tot = float(excess.sum())
+    if tot <= 0:
+        return 0.0
+    return max(0.0, min(1.0, float((excess * _np.abs(_np.asarray(vals))).sum() / tot)))
+
+
+def build_chat_history(rt: "Runtime", idxs: list[int], max_turns: int = 20) -> list[dict]:
+    """Индексы реплик → сообщения в формате рта (последние `max_turns`)."""
+    out: list[dict] = []
+    for i in idxs[-max_turns:]:
+        if not (0 <= int(i) < len(rt._chat_turns)):
+            continue
+        t = rt._chat_turns[int(i)]
+        out.append({"role": "user" if t.get("role") == "user" else "assistant", "content": str(t.get("text", ""))})
+    return out
+
+
+def session_history(rt: "Runtime", session_id: str | None, prev_session_indices: list[int] | None) -> list[dict]:
+    if not session_id:
+        return []
+    sess = rt._active_sessions.setdefault(session_id, [])
+    if not sess and prev_session_indices:
+        try:
+            sess.extend(int(i) for i in prev_session_indices)
+        except (TypeError, ValueError):
+            swallowed()
+    return build_chat_history(rt, sess)
+
+
+def record_session_turn(rt: "Runtime", session_id: str | None, user_idx: int | None, response_idx: int | None) -> None:
+    if not session_id:
+        return
+    sess = rt._active_sessions.setdefault(session_id, [])
+    for i in (user_idx, response_idx):
+        if i is not None and int(i) >= 0:
+            sess.append(int(i))
 
 
 def text_code(rt: "Runtime", text: str):
@@ -100,13 +158,13 @@ def _lay_speech(rt: "Runtime", said: list, n_new: int, source: str, charge: floa
                         bc.plant_assoc(pa, pb, weight=wa, durable=(a, b))
         bc.close_sentence(phs)                                    # точка: предложение — чанк, «что за чем» от прошлого
         code, _amp = bc.superpose([k for k, _ in phs])
-        ev_int = rt._evoked_affect(code)                          # как сильно это отозвалось в прожитом
+        ev_int = evoked_affect(rt, code)                          # как сильно это отозвалось в прожитом
         if ev_int > 0.0:
             from core.appraisal import arouse
             arouse(rt.loop.state.chem, ev_int)
         rt.substrate.phase_memory.add(
             code, ts=float(rt.loop.ts),
-            context={"text": sentence[:300], "source": source, "kind": "sentence", **rt._felt_context()})
+            context={"text": sentence[:300], "source": source, "kind": "sentence", **felt_context(rt)})
         last = (phs[-1][0], phs[-1][1])
     if last is not None:
         rt._last_heard = last
@@ -166,19 +224,16 @@ def field_theme(rt: "Runtime", k: int = 64) -> list:
 
 
 def execute(rt: "Runtime", text: str, session_id: str | None = None,
-            prev_session_indices: list[int] | None = None,
-            history_override: list[dict] | None = None) -> tuple[str, int, list[str]]:
+            prev_session_indices: list[int] | None = None) -> tuple[str, int, list[str]]:
     """Круг разговора: вход читается в поле, припоминание волной — один проход (строки идут и рту, и наружу), ответ
     рта — голос боя мысли, открытого входом; реплики ложатся в ленту (`_chat_turns`).
     → (ответ, id узла ответа, строки резонанса)."""
-    from process.chat_session import record_session_turn, session_history
     mem = rt.substrate.phase_memory
     n0 = len(mem)
     read_into_field(rt, text, source="user_message")
     laid = mem._snapshots[n0:]                       # что положил сам этот вход — себя он не припоминает
     query = text_code(rt, text)
-    sess_history = (history_override if history_override is not None
-                    else session_history(rt, session_id, prev_session_indices))
+    sess_history = session_history(rt, session_id, prev_session_indices)
     lines: list[str] = []
     if query is not None:
         from process.llm_gateway import _wave_resonance_lines

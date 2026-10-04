@@ -26,16 +26,9 @@ from __future__ import annotations
 
 import numpy as np
 
-from core.belief_core import TWO_PI
-from core.primitives import out_of_ordinary
-from core.suppression_posterior import HALF_SATURATED
+from core.primitives import HALF_SATURATED, TWO_PI, out_of_ordinary
+from core.primitives import unit_rows as _unit
 from process.cerebellum import LAGS, MIN_LIVED, PULLED, _forget
-
-
-def _unit(v) -> np.ndarray:
-    v = np.asarray(v, dtype=float)
-    m = np.linalg.norm(v, axis=-1, keepdims=True)
-    return np.where(m > 1e-12, v / np.maximum(m, 1e-12), v)
 
 
 class Acts:
@@ -45,7 +38,6 @@ class Acts:
         self.rt = rt
         self._form: dict = {}            # толчок → [Σ x·xᵀ, Σ x·yᵀ, часы последней пары]: вид ⊕ 1 → вид после ⊕ удар ⊕ сладкое
         self._dof = None                 # степени свободы: [звенья тяг, Σ x·xᵀ, Σ x·fᵀ, часы] — мои тяги → ход держимого
-        self._pull: dict = {}            # тяга → последняя применённая
         self.where = None                # где моя вещь (x, y рад, система головы); None — не видел, чтобы она шла от тяги
         self._try = None                 # свой ход звеньев тяг (на звено, в доле диапазона) — пробы
         self._unarrived = 0.0            # «не приезжаю» — накопленное присутствие, мигов (закон усталости мысли)
@@ -179,8 +171,6 @@ class Acts:
         if not pain:
             k = 0.0 if d[3] is None else _forget(d[3], t)
             d[1], d[2], d[3] = k * d[1] + np.outer(x, x), k * d[2] + np.outer(x, f), t
-        for i, kk in enumerate(names):
-            self._pull[kk] = float(x[i])
         lived = self.dof()
         if lived is None:
             return

@@ -97,8 +97,8 @@ def main() -> None:
     r1 = h.listen(_say(PHRASE), teacher=t)
     print(f"   1st hearing: source={r1['source']!r} text={r1['text']!r}")
     check("cold: the teacher carries the phrase", r1["source"] == "teacher" and t.calls == 1)
-    check("…and its words were bound to the segments", all(h.knows(w) for w in PHRASE),
-          f"vocabulary={h.vocabulary}")
+    bound = sorted(h.to_dict()["trajectories"])            # что ухо выучило — снаружи видно по связке
+    check("…and its words were bound to the segments", all(w in bound for w in PHRASE), f"vocabulary={bound}")
 
     # more hearings ground the attractors (a word is not learned from one exposure — and the
     # familiarity guard is deliberately conservative, so a word earns self-recognition slowly)
@@ -113,12 +113,11 @@ def main() -> None:
     check("…without calling the teacher at all", t2.calls == 0)
     check("…and it heard the right words", r2["text"] == " ".join(PHRASE), f"«{r2['text']}»")
 
+    t_rep = _Teacher(" ".join(PHRASE))       # доля учителя — по его же вызовам, не по счётчику в ухе
     for _ in range(3):                        # keep hearing the same phrase — the teacher should idle
-        h.listen(_say(PHRASE, gap_ms=150, noise=0.05), teacher=_Teacher(" ".join(PHRASE)))
-    mat = h.maturity()
-    print(f"   maturity: {mat}")
-    check("the teacher's share falls as the same phrases recur", mat["teacher_share"] < 0.5,
-          f"teacher_share={mat['teacher_share']}")
+        h.listen(_say(PHRASE, gap_ms=150, noise=0.05), teacher=t_rep)
+    share = t_rep.calls / 3
+    check("the teacher's share falls as the same phrases recur", share < 0.5, f"teacher_share={share:.2f}")
 
     print("\n=== an UNKNOWN phrase still goes to the teacher (no confabulation) ===")
     t3 = _Teacher(" ".join(OTHER))
@@ -132,12 +131,12 @@ def main() -> None:
     run_on = _run_together(PHRASE)
     n_seg = len(h2._segments(run_on))
     r4 = h2.listen(run_on, teacher=t4)
-    print(f"   no-gap speech → {n_seg} segment(s) for {len(PHRASE)} words; "
-          f"learned: {h2.vocabulary}")
+    learned = sorted(h2.to_dict()["trajectories"])
+    print(f"   no-gap speech → {n_seg} segment(s) for {len(PHRASE)} words; learned: {learned}")
     check("the split does not invent word boundaries that aren't there", n_seg < len(PHRASE),
           f"{n_seg} segments")
     check("…so NOTHING is bound (a wrong label would poison the word for good)",
-          h2.vocabulary == [], f"vocabulary={h2.vocabulary}")
+          learned == [], f"vocabulary={learned}")
     check("…and the turn is still carried by the teacher", r4["text"] == " ".join(PHRASE))
 
     print("\n" + "=" * 64)

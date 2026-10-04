@@ -167,7 +167,7 @@ def main() -> int:
         if evt["kind"] == "settled":
             settled.append(evt)
     emit.note(f"{time.perf_counter() - t0:.0f}s\n")
-    emit(f"## покой ({time.perf_counter() - t0:.0f} с): шагов мысли {rt._thought_steps} · осело итогов "
+    emit(f"## покой ({time.perf_counter() - t0:.0f} с): шагов мысли {sum(int(e['steps']) for e in settled)} · осело итогов "
          f"{len(settled)}")
     for evt in settled[-3:]:
         emit(f"  осело: {' · '.join(str(x) for x in evt['itog'][:5])}")

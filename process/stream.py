@@ -43,7 +43,7 @@ class Stream:
         #   ход (`Body.feel`). Отолиты меряют силу — и тяжесть в ней; тело живёт в мере своего роста: высота глаза — его
         #   анатомия из закона источника, как разнос глаз и угол камеры, тяжесть — закон мира источника
         if not parvo and "yaw_rate" in _bl:
-            self.body.yaw = float(_bl["yaw_rate"]) * _dt
+            _dy = float(_bl["yaw_rate"]) * _dt
             # тангаж — второй канал той же эфферентной копии (гироскоп, носом вверх — плюс); шаг мира прочтёт оба. Позы
             #   тело не спрашивает: глаз держит мир сам
             _dp = float(_bl["pitch_rate"]) * _dt if "pitch_rate" in _bl else 0.0
@@ -52,7 +52,7 @@ class Stream:
             push = float(_bl["g_lon"]) / eh if felt else 0.0
             gravity = float(_bl["gravity"]) / eh if felt else 0.0
             # приращение помечено временем мира своего кадра: шаг мира возьмёт интегралы на своём
-            self.body.feel(yaw=self.body.yaw, pitch=_dp, dt=_dt, at=(depth_law or {}).get("t"), push=push, gravity=gravity)
+            self.body.feel(yaw=_dy, pitch=_dp, dt=_dt, at=(depth_law or {}).get("t"), push=push, gravity=gravity)
         if depth_law is not None:
             self._depth_law = depth_law
 
@@ -151,7 +151,7 @@ class Stream:
         #   фовеей; рассмотренное ложится в околотелесное пространство и призраком быть перестаёт
         ghost = m["world"]["ghost"]
         if ghost is not None and bool(ghost.any()):
-            from core.suppression_posterior import HALF_SATURATED
+            from core.primitives import HALF_SATURATED
             rest = rest + HALF_SATURATED * float(prio.max()) * ghost
         # БАЗА ГЛАЗА — покой глаза (Игорь 09-28: звено само стремится к базе, поворот — акт, который стоит усилия; 09-29: у
         #   расслабленного глаза — на пару градусов ниже прямого, `EYE_REST_DEG`): пятно карты там весом обычного побуждения поля,

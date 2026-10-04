@@ -10,11 +10,7 @@ from __future__ import annotations
 import numpy as np
 
 
-def unit(v, dtype=np.float32) -> np.ndarray:
-    """Единичный вектор из чего угодно (плоско); нулевой остаётся нулевым."""
-    a = np.asarray(v, dtype=dtype).ravel()
-    n = float(np.linalg.norm(a))
-    return a / n if n > 1e-9 else a
+from core.primitives import unit  # noqa: E402,F401 — единичный вектор дома
 
 
 class Belief:
@@ -33,24 +29,10 @@ class Belief:
         b = self._buf
         return b[0][:b[2]]
 
-    @V.setter
-    def V(self, a) -> None:
-        a = np.asarray(a, dtype=self._dtype)
-        b = self._buf
-        self._buf = (a, b[1], int(min(a.shape[0], b[1].shape[0])) if b[1].shape[0] else int(a.shape[0]))
-        self._recount()
-
     @property
     def well(self) -> np.ndarray:
         b = self._buf
         return b[1][:b[2]]
-
-    @well.setter
-    def well(self, a) -> None:
-        a = np.asarray(a, dtype=np.int64)
-        b = self._buf
-        self._buf = (b[0], a, int(min(a.shape[0], b[0].shape[0])))
-        self._recount()
 
     @property
     def n_members(self) -> int:

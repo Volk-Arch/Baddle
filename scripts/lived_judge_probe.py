@@ -866,7 +866,7 @@ def story(rec: dict, world_v: list, pose_log) -> list:
 def judge_d(steps, pose_log) -> dict:
     """Живой тракт — зрение без руля против позы CARLA. Интервал поля — от кадра прошлого шага мира до кадра этого."""
     from adapters.eye import default_eye
-    from core.suppression_posterior import HALF_SATURATED
+    from core.primitives import HALF_SATURATED
     P = np.loadtxt(pose_log, delimiter=",", ndmin=2)
     P = P[np.argsort(P[:, 1], kind="stable")]
     t, x, y, gz = P[:, 1], P[:, 2], P[:, 3], P[:, 6]

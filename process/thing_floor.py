@@ -89,7 +89,7 @@ class ThingFloor:
         новое. Один звук имён не сливает: у слов с подвижным ударением общего звука нет (кот/котом −0.00, мост/мостом +0.06,
         10-04), а созвучные чужие выступают из десятка близких к нулю перекрытий («пруд», «холм» ложились в «кот»).
         → ключ имени; None — рта нет, волны нет."""
-        from core.belief_core import _DURABLE_OUTLIER_K
+        from core.primitives import MERGE_K
         bc = self.rt.substrate.belief_core
         ph = self._word_phases(word)
         if ph is None or bc is None:
@@ -97,7 +97,7 @@ class ThingFloor:
         member = bc.hear(ph, word)
         lex = self.thing_word(key)[0] or bc.lexeme_of(member)
         if lex is None:
-            heard = bc.lexeme_read(ph, sigma_k=_DURABLE_OUTLIER_K)[0]
+            heard = bc.lexeme_read(ph, sigma_k=MERGE_K)[0]
             lex = heard if heard is not None and heard == self._familiar().read(view)[0] else None
         return bc.lexeme_learn(lex, member, ph)
 
@@ -213,7 +213,7 @@ class ThingFloor:
     def _attended(self) -> "int | None":
         """Файл, который взгляд потока держит сейчас (`Runtime._gaze_hold["well"]`), пока он жив — мир на его месте
         объяснён больше половины, как у `at_well`; иначе None (файл могла снять ночь, этаж — сменить связка)."""
-        from core.suppression_posterior import HALF_SATURATED
+        from core.primitives import HALF_SATURATED
         t, w = self._things, self.rt._gaze_hold["well"]
         if t is None or w is None or not 0 <= int(w) < t.trace.size or not t.trace[int(w)] > HALF_SATURATED:
             return None

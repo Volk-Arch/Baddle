@@ -1,14 +1,71 @@
-"""Общие примитивы органов, один закон на вопрос.
+"""Законы дома — один закон на вопрос, общий всем органам.
 
-`Lived` — прожитая статистика и ширина «из ряда вон» по ней; `vertex` — вершина ландшафта на сетке; `downscaled` —
-ночное ослабление, читающее глубину; `Projector` — случайная проекция входа в N фаз."""
+Постоянные дома (2π, половина насыщения, усталость за миг, ночь), единичный вектор, бар «из ряда вон» (`adaptive_resonance_
+threshold` над величинами мига, `Lived` — над прожитой историей), `vertex` — вершина ландшафта на сетке, `downscaled` — ночное
+ослабление, читающее глубину, `Projector` — случайная проекция входа в N фаз."""
 from __future__ import annotations
 
 from collections import deque
 
 import numpy as np
 
-from core.phase_memory import adaptive_resonance_threshold
+TWO_PI = 2.0 * np.pi
+#: ПОЛОВИНА НАСЫЩЕНИЯ — середина пути к асимптоте; она же середина решения
+HALF_SATURATED = 0.5
+#: УСТАЛОСТЬ ПРОЙДЕННОГО — что остаётся от неё за миг (`Runtime.MOMENT_S`); присутствие за миг прибавляет единицу. Один закон на
+#:   узлы мысли (`BeliefCore`) и на акты тела (`process.wheel.Wheel`: ожидание)
+FATIGUE_KEEP = 0.99
+#: НОЧЬ (Tononi SHY): ослабление за ночь и пол, ниже которого прожитое уходит, — один закон всем хранилищам дома
+NIGHT_FACTOR = 0.7
+NIGHT_FLOOR = 0.6
+#: СЛИЯНИЕ — строго: ошибочное слияние двух памятей не исправить, ошибочное разделение — можно
+MERGE_K = 5.0
+#: сколько величин нужно, чтобы у распределения мига была своя ширина
+ADAPTIVE_MIN_SAMPLES = 10
+
+
+def unit(v, dtype=np.float32) -> np.ndarray:
+    """Единичный вектор из чего угодно (плоско); нулевой остаётся нулевым."""
+    a = np.asarray(v, dtype=dtype).ravel()
+    n = float(np.linalg.norm(a))
+    return a / n if n > 1e-9 else a
+
+
+def unit_rows(m) -> np.ndarray:
+    """Каждая строка — единичной длины; нулевая остаётся нулевой."""
+    m = np.asarray(m, dtype=float)
+    n = np.linalg.norm(m, axis=-1, keepdims=True)
+    return m / np.where(n > 1e-9, n, 1.0)
+
+
+def adaptive_resonance_threshold(
+    sims: np.ndarray,
+    sigma_k: float = 2.0,
+    min_samples: int = ADAPTIVE_MIN_SAMPLES,
+    hard_floor: float = 0.0,
+    robust: bool = False,
+    lower_tail: bool = False,
+) -> float:
+    """Substrate-relative cutoff: an outlier criterion over the candidate sims, never below `hard_floor`.
+
+    `robust=False` — `mean + sigma_k·σ` (broad noise with a few resonant outliers; sigma_k = 2 ≈ 97.5%).
+    `robust=True` — `median + sigma_k·MAD`, for bimodal sims where a strong-match cluster drags the mean up.
+    `lower_tail=True` — `center − sigma_k·spread`, outlier-LOW detection; no floor applied.
+    Under `min_samples` candidates: `hard_floor`, or −inf with `lower_tail` (nothing fires).
+    """
+    arr = np.asarray(sims, dtype=float)
+    if arr.size < min_samples:
+        return float("-inf") if lower_tail else float(hard_floor)
+    if robust:
+        center = float(np.median(arr))
+        spread = float(np.median(np.abs(arr - center)))
+    else:
+        center = float(arr.mean())
+        spread = float(arr.std())
+    if lower_tail:
+        return center - sigma_k * spread
+    return float(max(hard_floor, center + sigma_k * spread))
+
 
 
 def downscaled(w, factor: float, floor: float):

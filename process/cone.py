@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from core.suppression_posterior import HALF_SATURATED
+from core.primitives import HALF_SATURATED
 
 
 #: ТЕЛО на своём ходу — ±½ высоты глаза вбок, пока источник не объявил своего кузова (`body_half`): стоящее закрывает те
@@ -531,7 +531,7 @@ class Cone:
         """Путь этого такта (`path_of`) из того, что тело знает, — с открытыми глазами и с закрытыми. Свой курс оседает по ЧАСАМ
         ТЕЛА за миг поля: сколько бы раз его ни читали, за секунду он проходит путь секунды; часы пошли назад (другой мир) — курс
         читается заново."""
-        from core.belief_core import FATIGUE_KEEP
+        from core.primitives import FATIGUE_KEEP
         with self._lock:
             pose = self._pose()
             if pose is None or not hor:

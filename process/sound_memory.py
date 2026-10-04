@@ -10,7 +10,7 @@ from __future__ import annotations
 import numpy as np
 
 from adapters.phase_cochlear import sound_resemblance, sound_signature
-from core.phase_memory import adaptive_resonance_threshold
+from core.primitives import adaptive_resonance_threshold
 from core.primitives import Lived
 from utils.swallow import swallowed
 

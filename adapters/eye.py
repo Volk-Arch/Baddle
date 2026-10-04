@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-TWO_PI = 2.0 * np.pi
+from core.primitives import TWO_PI  # noqa: E402
 
 ORIENTS = 8          # ориентаций габора (22.5°)
 

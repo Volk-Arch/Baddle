@@ -12,9 +12,10 @@ from typing import Any
 
 import numpy as np
 
+from core.primitives import ADAPTIVE_MIN_SAMPLES, adaptive_resonance_threshold
+
 
 # Below this many candidates the adaptive bar (`adaptive_resonance_threshold`) is too noisy to trust.
-_ADAPTIVE_MIN_SAMPLES: int = 10
 
 # Felt time: the snapshots are the pacemaker's marks; felt length = their count against the baseline rate
 # (read by the language's recall-distance tag, «по ощущению давно / недавно»).
@@ -30,44 +31,7 @@ class PhaseSnapshot:
     weight: float = 1.0
 
 
-def adaptive_resonance_threshold(
-    sims: np.ndarray,
-    sigma_k: float = 2.0,
-    min_samples: int = _ADAPTIVE_MIN_SAMPLES,
-    hard_floor: float = 0.0,
-    robust: bool = False,
-    lower_tail: bool = False,
-) -> float:
-    """Substrate-relative cutoff: an outlier criterion over the candidate sims, never below `hard_floor`.
 
-    `robust=False` — `mean + sigma_k·σ` (broad noise with a few resonant outliers; sigma_k = 2 ≈ 97.5%).
-    `robust=True` — `median + sigma_k·MAD`, for bimodal sims where a strong-match cluster drags the mean up.
-    `lower_tail=True` — `center − sigma_k·spread`, outlier-LOW detection; no floor applied.
-    Under `min_samples` candidates: `hard_floor`, or −inf with `lower_tail` (nothing fires).
-    """
-    arr = np.asarray(sims, dtype=float)
-    if arr.size < min_samples:
-        return float("-inf") if lower_tail else float(hard_floor)
-    if robust:
-        center = float(np.median(arr))
-        spread = float(np.median(np.abs(arr - center)))
-    else:
-        center = float(arr.mean())
-        spread = float(arr.std())
-    if lower_tail:
-        return center - sigma_k * spread
-    return float(max(hard_floor, center + sigma_k * spread))
-
-
-def circular_similarity(a: np.ndarray, b: np.ndarray) -> float:
-    """Circular similarity |⟨e^{i(a−b)}⟩| ∈ [0, 1] — the Kuramoto order parameter of `a − b`: 1 = aligned mod 2π,
-    0 = uniformly spread differences. 0 for mismatched shapes or empty input."""
-    a_arr = np.asarray(a, dtype=float)
-    b_arr = np.asarray(b, dtype=float)
-    if a_arr.shape != b_arr.shape or a_arr.size == 0:
-        return 0.0
-    diff = a_arr - b_arr
-    return float(np.abs(np.exp(1j * diff).mean()))
 
 
 def phase_proximity(

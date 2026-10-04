@@ -29,7 +29,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from adapters.eye import TWO_PI, _BAND_EDGES, _torch, cell_dirs, default_eye
-from core.suppression_posterior import HALF_SATURATED
+from core.primitives import HALF_SATURATED
 
 #: лестница чтения поворота — от крупных клеток к мелким, полосами самой сетчатки
 _LADDER = ((_BAND_EDGES[2], _BAND_EDGES[3]), (_BAND_EDGES[1], _BAND_EDGES[2]), (_BAND_EDGES[0], _BAND_EDGES[1]))

@@ -1,8 +1,8 @@
 """Runtime — один процесс: субстрат ⊕ чувства ⊕ язык ⊕ память; миг поля веры — `MOMENT_S` времени мира.
 
 Здесь сборка органов в один миг, бой мысли и петля разговора. Дверь чувств и поток кадров — `runtime_sensors`,
-органы (зрение · ухо · место · вещь · взгляд · руль · эпизоды · вестибуляр) — `process/`, прожитый момент —
-`runtime_affect`, сохранение — `runtime_persistence`.
+органы (зрение · ухо · место · вещь · взгляд · руль · эпизоды · вестибуляр) — `process/`, сохранение —
+`runtime_persistence`; поле мысли и его миг — `core.belief_core`.
 """
 
 from __future__ import annotations
@@ -16,7 +16,6 @@ from core.soul import Substrate
 from process.llm_gateway import LLMConfig, LLMGateway
 
 from .runtime_sensors import SensorsMixin
-from .runtime_affect import AffectMixin
 from .runtime_persistence import PersistenceMixin
 from .persistence_io import default_data_path
 from utils.swallow import swallowed
@@ -33,7 +32,7 @@ def _default_llm_config() -> LLMConfig:
 
 
 
-class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
+class Runtime(PersistenceMixin, SensorsMixin):
     """Все органы одним экземпляром (один на сеанс UI)."""
 
     def __init__(
@@ -160,7 +159,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._pressure = 0.0 if maybe_rem(self, mass) else self._sleep_pressure(mass)
         _bc = self.substrate.belief_core
         # одно поле: насколько мысль держит ум сейчас — восприятие и мысль соперничают
-        from core.projections import flow
+        from core.state_vector import flow
         _flow = flow(self.loop.state.chem)
         # ход мысли — внутренняя речь: МИГ ПОЛЯ (`BeliefCore.moment`, граф устройства) — от курсора боя шаг по «что за чем»,
         #   вниз к члену, вверх в контейнер или к тому, что лежит рядом; шаг несёт энергию курсора, окно остывает тем же законом,
@@ -191,12 +190,10 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
     # ── разговор ──────────────────────────────────────────────────────────────────────
 
     def chat(self, text: str, session_id: str | None = None,
-             prev_session_indices: list[int] | None = None,
-             history_override: list[dict] | None = None) -> tuple[str, int, list[str]]:
+             prev_session_indices: list[int] | None = None) -> tuple[str, int, list[str]]:
         """Круг разговора (`process.chat.execute`). Возвращает (ответ, id узла ответа, строки резонанса)."""
         from process.chat import execute
-        return execute(self, text, session_id=session_id, prev_session_indices=prev_session_indices,
-                       history_override=history_override)
+        return execute(self, text, session_id=session_id, prev_session_indices=prev_session_indices)
 
     def _word_after(self, word: str) -> tuple:
         """Что обычно следует за словом — из общего ядра (`next_of`, тот же закон, что у мысли), не из словаря уха: слово

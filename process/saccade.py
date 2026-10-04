@@ -174,7 +174,7 @@ def gaze_process(drive: np.ndarray, rest, state: dict, region, dirs, *, dt: floa
     `state` мутируется: `build` — накопленное, `held_s` — сколько секунд мира держится фиксация.
     → направление саккады (x, y), рад, или None — взгляд держит.
     """
-    from core.suppression_posterior import HALF_SATURATED
+    from core.primitives import HALF_SATURATED
     r = np.clip(np.asarray(rest, dtype=float), 0.0, None)
     d = np.clip(np.asarray(drive, dtype=float), 0.0, None)
     b = np.clip(np.asarray(broke, dtype=float), 0.0, None)

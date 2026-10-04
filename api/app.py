@@ -38,11 +38,8 @@ def ws_audio(ws):
         swallowed()
 
 
-from .routes import chat, config, persist, sensors, wave  # noqa: E402
+from .routes import chat, config, persist, sensors  # noqa: E402
 
-for _bp_mod in (chat, config, persist, sensors, wave):
+for _bp_mod in (chat, config, persist, sensors):
     app.register_blueprint(_bp_mod.bp)
 
-
-if __name__ == "__main__":
-    app.run(debug=True, host="127.0.0.1", port=5000)

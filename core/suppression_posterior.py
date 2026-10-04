@@ -19,7 +19,10 @@ _MERGE_K = 0.5
 # w ≈ 1 − (1 − α)^N (≈ 0.95 after ~90).
 _SATURATION_ALPHA = 1.0 / 30.0
 
-HALF_SATURATED = 0.5  # weight halfway to the asymptote; also the decision midpoint
+from core.primitives import HALF_SATURATED  # noqa: E402 — weight halfway to the asymptote
+
+#: ширина ядра торможения на всякой оси химии — разброс популяции σ = 0.2 (единица оси — доля её диапазона)
+KERNEL_WIDTH = 0.2
 
 KERNEL_DECAY_PER_TICK = 1e-5  # forgetting leak toward the max-entropy prior (half-life ~4 h at 5 Hz)
 
@@ -32,7 +35,7 @@ class SuppressionPosterior:
     `core/diffusion_dynamics.denoising_step`. A cold bank is empty — the posterior is uniform max-entropy.
 
     Fields: kernel_centres (K,) · kernel_weights (K,) · kernel_width (σ of every kernel, from the axis prior) ·
-    axis_name. Born only through `from_prior` (cold) or `from_dict` (a bundle).
+    axis_name. Born only through `cold` or `from_dict` (a bundle).
     """
     kernel_centres: np.ndarray
     kernel_weights: np.ndarray
@@ -42,17 +45,11 @@ class SuppressionPosterior:
     # ── Cold-start ──────────────────────────────────────────────────────
 
     @classmethod
-    def from_prior(cls, axis_name: str) -> "SuppressionPosterior":
-        """Cold posterior: an empty bank; the axis prior (`get_axis_prior`) sets only the kernel width —
-        √(prior variance), clamped to [0.05, 0.5]."""
-        from core.posteriors import get_axis_prior
-        _prior_mean, prior_var = get_axis_prior(axis_name)
-        return cls(
-            kernel_centres=np.array([], dtype=float),
-            kernel_weights=np.array([], dtype=float),
-            kernel_width=max(0.05, min(0.5, math.sqrt(max(prior_var, 1e-6)))),
-            axis_name=axis_name,
-        )
+    def cold(cls, axis_name: str) -> "SuppressionPosterior":
+        """Cold posterior: an empty bank (max-entropy) of kernels `KERNEL_WIDTH` wide."""
+        return cls(kernel_centres=np.array([], dtype=float), kernel_weights=np.array([], dtype=float),
+                   kernel_width=KERNEL_WIDTH, axis_name=axis_name)
+
 
     # ── Core operations ────────────────────────────────────────────────
 
@@ -70,13 +67,6 @@ class SuppressionPosterior:
         diffs = float(query) - self.kernel_centres
         norm = 1.0 / (w * math.sqrt(2.0 * math.pi))
         return diffs, norm * np.exp(-0.5 * (diffs / w) ** 2)
-
-    def project(self, query: float) -> float:
-        """Inhibition `i(query)` = Σ weight_k · gaussian(query; c_k, w); 0.0 on an empty bank."""
-        _diffs, gaussians = self._gaussians(query)
-        if gaussians is None:
-            return 0.0
-        return float(np.dot(self.kernel_weights, gaussians))
 
     def inhibition_gradient(self, u: float) -> float:
         """`∂i/∂u` = Σ weight_k · gaussian(u; c_k, w)·−(u−c_k)/w²; 0.0 on an empty or degenerate bank. The Langevin step
@@ -138,3 +128,10 @@ class SuppressionPosterior:
             kernel_width=float(d["kernel_width"]),
             axis_name=str(d["axis_name"]),
         )
+
+
+def cold_bank() -> dict:
+    """The posterior bank — one empty posterior per chem axis. Read by the SDE (`denoising_step`); a surprise out of the
+    ordinary absorbs into it. The valence has no bank."""
+    from core.state_vector import CHEM_AXES
+    return {name: SuppressionPosterior.cold(name) for name in CHEM_AXES}
