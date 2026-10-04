@@ -662,8 +662,6 @@ def live(condition: str, rt=None) -> dict:
            "yaw": float(np.mean(rec["yaw"])) if rec["yaw"] else float("nan"),
            "hits_per_min": 60.0 * rec["hits"] / world_s, "wall_s": wall, "world_s": world_s,
            "why": dict(rec["why"]), "error_tb": run.error_tb,
-           "bounds": (None if rt._cerebellum is None else {k: (None if b.value is None else round(b.value, 3))
-                                                            for k, b in rt._cerebellum.bounds.items()}),
            "turn_gain": (None if rt._cerebellum is None or rt._cerebellum.hands.gain() is None else round(rt._cerebellum.hands.gain(), 4)),
            "turn_lag": (None if rt._cerebellum is None else round(rt._cerebellum.hands.lag, 2)),
            "talk": list(talk),
@@ -1168,7 +1166,7 @@ def main():
         # прошлая жизнь тела — чем она его научила: порог набегания и смысл прочтённого (исход акта)
         from body.path import READINGS
         print(f"… связка {WARM}: мест {0 if pf is None else pf.n_wells} · видов {0 if pf is None else pf.n} · узлов ядра "
-              f"{shared.substrate.belief_core.n_nodes} · пороги исхода {({k: b.value for k, b in shared._cerebellum.bounds.items()} if shared._cerebellum else None)} · "
+              f"{shared.substrate.belief_core.n_nodes} · "
               f"смысл края по чтениям {dict(zip(('1',) + READINGS, np.round(shared.vision.cone.weights(), 3).tolist()))}", flush=True)
     elif os.environ.get("CL_CHAIN"):
         from house.runtime import Runtime
@@ -1200,7 +1198,7 @@ def main():
     by = {r["condition"]: r for r in rows}
     for r in rows:                                   # ⊙ руль: почему не было цели (6) · где упало узнавание
         print(f"   {r['condition']}: цель руля по тикам — " + " · ".join(f"{k} {v}" for k, v in sorted(r['why'].items(), key=lambda kv: -kv[1]))
-              + f" · мозжечок: пороги исхода {r['bounds']} 1/с · усиление руля {r['turn_gain']} на лаге {r['turn_lag']} с")
+              + f" · мозжечок: усиление руля {r['turn_gain']} на лаге {r['turn_lag']} с")
         import pickle, tempfile
         _mp = os.path.join(tempfile.gettempdir(), f"baddle_lived_motor_{r['condition']}_{os.getpid()}.pkl")
         with open(_mp, "wb") as _f:

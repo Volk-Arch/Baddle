@@ -70,7 +70,7 @@ class Precision:
             h.restore(r)
 
 
-def _witnesses(source, rings: int) -> dict:
+def lived(source, rings: int) -> dict:
     """Свидетели пути, прожитые на камере `source` (`Sight.source`): точность хода и глаз по кольцам ⊕ узор земли пары."""
     from house.laws import BODY_WINDOW_S, Lived
     return {"source": source, "flow": Precision(rings), "eyes": Precision(rings), "D": Lived(BODY_WINDOW_S)}
@@ -108,26 +108,22 @@ def around(m):
     return m | neighbours(m)
 
 
-def way_of(G, x, gam, q, near, step_s, half, area=None, stood=None) -> dict:
+def way_of(G, x, gam, q, near, step_s, half, stood=None) -> dict:
     """ЧТО ВЗГЛЯД ДАЁТ ПУТИ — без метров (09-28: «человек не считает дальность, он смотрит скорость набегания»). Клетки: места от
     оси хода (`x` — вправо, `gam` — ниже, рад), доля пути до содержимого за шаг `q`; `near` — насколько содержимое клеток ближе
     земли на своём месте, его точность и судится ли клетка (`nearer`); ход тела `G` (доля высоты глаза за шаг); `half` —
-    полуширина тела, высот глаза (`body.path.body_half`); `area` —
-    телесный угол клеток, читающих набегание (поток сцены); `stood` — что стояло на прошлом шаге (его держит перенос поля).
+    полуширина тела, высот глаза (`body.path.body_half`); `stood` — что стояло на прошлом шаге (его держит перенос поля).
     СТОИТ то, что ближе земли на своём месте сверх двух своих точностей, на росте тела (ниже горизонта глаза), и только как вещь —
     накрывает не одну клетку и стояло прошлым шагом; лежит оно в `1/(чтение + sin γ)` высот глаза вдоль луча (то же чтение двух
     свидетелей — глаза читают его и стоя). Сам путь — открытость над направлениями, выбор, своя линия, спрос — читает КОНУС тела
     (`body.path`) из того, что тело знает о своём пространстве, на каждом тонком такте. → {`loom` — набегание того, что стоит
-    на ходу, 1/с (None — глаз не читал, 0 — ничего не набегает), `flow` — поток сцены, 1/с (как быстро мир течёт мимо глаза:
-    наплыв клеток, читающих ход, в мере их телесного угла; ногам — уставка хода), `ground` (1/с), `stood` (клетки), `points` — стоящее
+    на ходу, 1/с (None — глаз не читал, 0 — ничего не набегает), `ground` (1/с), `stood` (клетки), `points` — стоящее
     этого взгляда (вперёд · вбок · ниже глаза, высот глаза), `fresh` — его клетки, ключи пути — их пишет конус}. Хода глаз не
-    читал вовсе (саккада: магно молчит) — набегания и потока сцены он не знает."""
-    out = {"loom": None, "open": None, "away": None, "behind": None, "flow": None, "ground": float("nan"), "way": None,
+    читал вовсе (саккада: магно молчит) — набегания он не знает."""
+    out = {"loom": None, "open": None, "free": None, "away": None, "behind": None, "ground": float("nan"), "way": None,
            "ways": [], "ghost": None, "ask": None, "shut": float("nan"), "stood": None, "points": None, "fresh": None}
     if q is None:
         return out
-    if area is not None and area.sum() > 0.0:
-        out["flow"] = float((area * np.maximum(np.nan_to_num(q), 0.0)).sum() / float(area.sum())) / step_s
     out["loom"] = 0.0 if np.isfinite(q).any() else None          # ничего не набегает; открыто ли — читает конус
     flows = G > 0.0
     if flows:

@@ -1,15 +1,8 @@
-"""Мозжечок: чем тело отвечает на свою тягу и с какого набегания оно ещё успевает — прожито своими исходами, без учителя.
+"""Мозжечок: чем тело отвечает на свою тягу — прожито своими парами, без учителя.
 
 Ответ тела на тягу — у мышц (`Muscle`: руки — поворот каналов = g·руль·ход; ноги — толчок отолитов = g·газ + порог мотора),
-только своей тягой (Held & Hein 1963). ПОРОГИ ИСХОДА (`Boundary`, один закон): НАБЕГАНИЯ — с какого набегания тело тормозит, и
-ПОТОКА СЦЕНЫ — как быстро мир может течь мимо глаза, пока тело идёт (уставка хода: пчела держит ход потоком окружающего —
-Srinivasan и др. 1996; в тесноте медленнее, на просторе быстрее). Оба ставит ИСХОД
-СВОЕГО акта обоими знаками (Игорь 10-03: «если он плохо затормозит, то ударится»): удар о стоящее после набегания на ходу —
-порог ниже тишайшего, что тело видело перед ударом, и ниже того, что тело видело, прежде чем встретило набегание
-сверх порога (тормозить надо было раньше); тишайшее сверх порога, державшееся больше половины лага, пережитое без удара (тело тормозило и
-успело), — порог выше, до пережитого. Голое тело порога не знает — пока не ударится. Порог — умение своих ног: показ (руль в
-чужих руках) его не двигает, как и пар звеньям не даёт (Held & Hein 1963). Ни норм, прожитых за учителем, ни нужного замедления
-из геометрии (сняты 10-03: явных учителей быть не должно, у человека таких опций нет).
+только своей тягой (Held & Hein 1963). Когда тормозить, мозжечок не решает: это физика сцепления (`body.reflexes.Wheel._need`;
+10-04: пороги исхода — храповик «удар → ниже, пережил → выше» — сняты).
 """
 from __future__ import annotations
 
@@ -148,52 +141,12 @@ class Muscle:
 
 
 
-class Boundary:
-    """ПОРОГ ИСХОДА — один закон на всякое чувство, которым тело тормозит: где оно было, когда ударилось, — уже слишком; где было
-    сверх порога и пережило — можно. `value` — порог (None — исход его ещё не ставил: голое тело не боится, пока не ударится)."""
-
-    __slots__ = ("value", "_over")
-
-    def __init__(self) -> None:
-        self.value = None
-        # (тишайшее сверх порога, что держалось; тишайшее, что тело видело перед тем; когда держалось) — ждёт своего исхода
-        self._over = None
-
-    def hurt(self, felt: float) -> None:
-        """ПЛОХО ЗАТОРМОЗИЛ — УДАРИЛСЯ: тишайшее, что было перед ударом (`felt`), — уже поздно, и то, что тело видело, прежде чем
-        встретило чувство сверх порога (`_over`), — тоже: порог ниже обоих. Ожидание сверх порога ударом кончено."""
-        lows = [float(felt)] + ([self._over[1]] if self._over is not None and self._over[1] is not None else [])
-        self.value = min(lows) if self.value is None else min([self.value] + lows)
-        self._over = None
-
-    def felt(self, held: "float | None", quiet: "float | None", lag: float, hit: bool, t: float) -> None:
-        """Чувство этого тика: `held` — тишайшее сверх порога, что держалось больше половины лага на своём ходу (None — не
-        держалось), `quiet` — тишайшее за тот же лаг, `hit` — больно сейчас (или руль в чужих руках: не свой акт), `t` — часы тела.
-        Удар внутри лага кончает ожидание без награды; державшееся сверх порога тело пережило лаг ответа (`lag`) без удара — порог
-        поднимается до пережитого. Без порога пережитое ничему не учит — страх ставит только удар."""
-        if hit:
-            self._over = None
-            return
-        if self.value is None:
-            return
-        if held is not None:
-            self._over = ((max(float(held), self._over[0]), self._over[1], t) if self._over is not None
-                          else (float(held), quiet, t))
-        elif self._over is not None and t - self._over[2] > float(lag):
-            self.value, self._over = max(self.value, self._over[0]), None
-
-
-#: ЧУВСТВА С ПОРОГОМ ИСХОДА: набегание того, что стоит в полосе тела, и поток сцены (как быстро мир течёт мимо глаза), 1/с
-BOUNDED = ("loom", "flow")
-
-
 class Cerebellum:
-    __slots__ = ("hands", "feet", "bounds", "_going", "_t")
+    __slots__ = ("hands", "feet", "_going", "_t")
 
     def __init__(self) -> None:
         self.hands = Muscle(2)                        # руки: тяга — руль·ход, чувство — поворот каналов (`Wheel.live_frame`)
         self.feet = Muscle(1)                         # ноги: тяга — газ, чувство — продольный толчок отолитов (`Wheel.live_frame`)
-        self.bounds = {k: Boundary() for k in BOUNDED}   # пороги, поставленные исходом своего акта
         self._going = Lived(BODY_WINDOW_S)            # свой ход под своим газом, 1/с: ниже него ответ ног газу линеен
         self._t = 0.0                                 # часы органа — сумма dt тонких тиков (`tick`)
 
@@ -211,15 +164,12 @@ class Cerebellum:
 
     # ── связка ──
     def to_dict(self) -> dict:
-        return {"hands": self.hands.to_dict(), "feet": self.feet.to_dict(),
-                "bounds": {k: b.value for k, b in self.bounds.items()}, "going": self._going.to_list(), "t": float(self._t)}
+        return {"hands": self.hands.to_dict(), "feet": self.feet.to_dict(), "going": self._going.to_list(), "t": float(self._t)}
 
     @classmethod
     def from_dict(cls, d: dict) -> "Cerebellum":
         c = cls()
         c.hands, c.feet = Muscle.from_dict(d["hands"]), Muscle.from_dict(d["feet"])
-        for k in BOUNDED:
-            c.bounds[k].value = None if d["bounds"][k] is None else float(d["bounds"][k])
         c._going.restore(d["going"])
         c._t = float(d["t"])
         return c
