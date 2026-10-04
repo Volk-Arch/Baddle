@@ -1,11 +1,13 @@
 """lives_judge — DOES THE BODY LEARN: a chain of lives of one body (`scripts/live_lives.sh`), judged by learning, not skill
 (Igor 10-03: «требовать от голой системы управление человеком странно»). Per life: the elementary line, what the body learned
-(the boundaries of looming and flow, the edge's meaning) and, if the mouth talked while it drove, the turns.
+(fear — its weight on looming, since 10-04 night; before, the boundaries of looming and flow — and the edge's meaning) and, if
+the mouth talked while it drove, the turns.
 
 Bars (the live chain's pre-registration, 10-04):
   1 the bare body moves by itself in life 1 (drove ≥ 10%);
   2 no paralysis: the last life drove ≥ half of life 2's;
-  3 two-sided: a boundary moved by outcomes (or stayed None without hits), the edge's meaning moved from its innate ½;
+  3 two-sided: a boundary (since 10-04 night: fear) moved by outcomes (or stayed None without hits), the edge's meaning moved
+    from its innate ½;
   4 standing touches of the last two lives ≤ the first two;
   5 (if talked) the mouth answered ≥ 3 turns in every life, and the world lived ≥ 1 s per 4 s of turn wall time;
   6 the standing body does not feel itself going (roadmap 78): the body's pace on the world's standing steps p90 ≤ 0.5 m/s in
