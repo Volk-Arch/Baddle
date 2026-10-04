@@ -112,7 +112,7 @@ def path_of(stand, edges, course, build, relax, hor, half, length, close) -> dic
     что обходит). НОГАМ — только то, обо что тело ударится: открыто по своей дуге (в мере горизонта); «прочь» — нигде нет места
     своему развороту (свободного пути не больше радиуса полного руля); ПОЗАДИ — то же позади тела, за его другим концом (`length`
     за глазами).
-    → {open · free · away · behind · ask · way · ways · shut · course · build · lies — что лежит на каждой дуге в каждой доле дали,
+    → {open · away · behind · ask · way · ways · shut · course · build · lies — что лежит на каждой дуге в каждой доле дали,
     стоящее и край: предсказание этого такта, которое помечает исход}."""
     from vision.eye import EYE_REST_DEG
     hor = float(hor)
@@ -203,7 +203,6 @@ def path_of(stand, edges, course, build, relax, hor, half, length, close) -> dic
         if tot > 0.0 and float(w.sum()) > 0.0:
             out["ways"].append((toward(aim(w)), HALF_SATURATED * float(w.sum()) / tot))
     out["open"] = float(np.interp(c, ARCS, bump))                # ноги — по дуге, которую держит свой курс
-    out["free"] = float(np.interp(c, ARCS, free))                # …и сколько её свободно, высот глаза (`Wheel._need`)
     out["away"] = 1.0 - min(1.0, float(free.max()) * FULL_LOCK)
     out["behind"] = 1.0 - min(1.0, float(free_of(kept(lies(-(sf + length), -ss, sw), 1.0)).max()) * FULL_LOCK)   # позади
     out["lies"] = ms
@@ -524,7 +523,7 @@ class Cone:
         from vision.eye import default_eye
         fovea = float(default_eye().thf)
 
-        out = way_of(G, x, gam, q, nearer(ed, sd, eq, sq, gam.shape), step_s, half, self._stood)
+        out = way_of(G, x, gam, q, nearer(ed, sd, eq, sq, gam.shape), step_s, half, fld._area[:, None] * moves, self._stood)
         self._stood = out["stood"]
         # ВЗГЛЯД ДОПИСЫВАЕТ КОНУС: что глаза видят стоящим теперь, встаёт свежим, а прежнее — там, где свежего нет; края — этого
         #   взгляда, на земле (вперёд · вбок, высот глаза)

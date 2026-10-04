@@ -35,12 +35,6 @@ class ThingFloor:
             f = self._fam = Familiar()
         return f
 
-    def see_thing(self, views, label: "str | None" = None, at=None, extent: float = 0.0) -> dict:
-        """Осмотр → объектный файл (`_dig_thing`), затем чтение (`_read_dug`). `at` — акт прибытия осмотра (рад от оси
-        источника), `extent` — масштаб его посадки (рад); у карточки их нет. → {key, name, known}:
-        сравнение, не вердикт."""
-        return self._read_dug(self._dig_thing(views, label, at, extent))
-
     def _dig_thing(self, views, label: "str | None" = None, at=None, extent: float = 0.0,
                    attended: "int | None" = None) -> "dict | None":
         """Быстрая половина осмотра: взгляд ложится в объектный файл по непрерывности — файл, который взгляд уже держит

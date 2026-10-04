@@ -45,7 +45,8 @@ def main() -> int:
         if os.path.exists(b):
             d = json.load(open(b, encoding="utf-8"))
             c = d["cerebellum"]
-            bounds = c["bounds"] if "bounds" in c else ({"loom": c["loom"]} if "loom" in c else {})   # 10-04 night: no boundaries
+            bounds = (c["bounds"] if "bounds" in c else {"loom": c["loom"]} if "loom" in c
+                      else {"fear": round(float(__import__("numpy").linalg.solve(c["fear"]["A"], c["fear"]["z"])[1]), 4)})
             mean = d["meaning"]
             if "readings" in mean:                                  # the meaning by readings: its AUC kerb vs marking
                 from edge_meaning_judge import judge

@@ -1,8 +1,12 @@
-"""Мозжечок: чем тело отвечает на свою тягу — прожито своими парами, без учителя.
+"""Мозжечок: чем тело отвечает на свою тягу и чего ему бояться — прожито своими исходами, без учителя.
 
 Ответ тела на тягу — у мышц (`Muscle`: руки — поворот каналов = g·руль·ход; ноги — толчок отолитов = g·газ + порог мотора),
-только своей тягой (Held & Hein 1963). Когда тормозить, мозжечок не решает: это физика сцепления (`body.reflexes.Wheel._need`;
-10-04: пороги исхода — храповик «удар → ниже, пережил → выше» — сняты).
+только своей тягой (Held & Hein 1963). СТРАХ — условный ответ (мигательный рефлекс мозжечка: условный стимул, удар через лаг,
+выученное моргание до удара — McCormick & Thompson 1984): что набегало и как быстро тёк мир мимо глаза на своём ходу, ждёт исхода
+самый долгий лаг тела; удар — предвестие боли, лаг без удара — прошло (`condition`); ожидание боли — Рескорла–Вагнер по этим
+чтениям, обоими знаками, вес урока — удивление (Pearce & Hall 1980), тот же закон, что у смысла края (`Cone.outcome`). Голое тело
+не боится, пока не ударится; страх, ставший лишним, снимает пережитое. Своими ногами: показ (педаль в чужих руках) страху не
+учит, как и пар звеньям не даёт.
 """
 from __future__ import annotations
 
@@ -141,14 +145,36 @@ class Muscle:
 
 
 
+#: ЧТЕНИЯ СТРАХА — набегание того, что стоит в полосе тела, и поток сцены (как быстро мир течёт мимо глаза), 1/с
+CUES = ("loom", "flow")
+
+
 class Cerebellum:
-    __slots__ = ("hands", "feet", "_going", "_t")
+    __slots__ = ("hands", "feet", "_going", "_t", "_fear")
 
     def __init__(self) -> None:
         self.hands = Muscle(2)                        # руки: тяга — руль·ход, чувство — поворот каналов (`Wheel.live_frame`)
         self.feet = Muscle(1)                         # ноги: тяга — газ, чувство — продольный толчок отолитов (`Wheel.live_frame`)
         self._going = Lived(BODY_WINDOW_S)            # свой ход под своим газом, 1/с: ниже него ответ ног газу линеен
         self._t = 0.0                                 # часы органа — сумма dt тонких тиков (`tick`)
+        # страх: (Σ чтений чтения, Σ боли чтения), свободный член первым; врождённо — одно наблюдение на признак без боли
+        self._fear = (np.eye(len(CUES) + 1), np.zeros(len(CUES) + 1))
+
+    def fear(self, cues) -> float:
+        """Ожидание боли от чтений `cues` (`CUES`, 1/с) ∈ [0, 1] — по прожитому исходу."""
+        A, z = self._fear
+        return float(np.clip(np.r_[1.0, np.asarray(cues, dtype=float)] @ np.linalg.solve(A, z), 0.0, 1.0))
+
+    def condition(self, cues: list, hurt: bool) -> None:
+        """Исход дождавшихся чтений: удар (1) или прошло (0) ложится на их чтения поровну одним событием — вес урока —
+        насколько исход удивил (|исход − ожидание|)."""
+        if not cues:
+            return
+        X = np.c_[np.ones(len(cues)), np.asarray(cues, dtype=float)]
+        A, z = self._fear
+        y = 1.0 if hurt else 0.0
+        wt = np.abs(y - np.clip(X @ np.linalg.solve(A, z), 0.0, 1.0)) / float(len(cues))
+        self._fear = (A + (X * wt[:, None]).T @ X, z + y * (X * wt[:, None]).sum(axis=0))
 
     def tick(self, dt: float) -> None:
         """Тонкий тик тела прожит: часы органа идут — до того, как этот тик прочувствован."""
@@ -164,7 +190,8 @@ class Cerebellum:
 
     # ── связка ──
     def to_dict(self) -> dict:
-        return {"hands": self.hands.to_dict(), "feet": self.feet.to_dict(), "going": self._going.to_list(), "t": float(self._t)}
+        return {"hands": self.hands.to_dict(), "feet": self.feet.to_dict(), "going": self._going.to_list(), "t": float(self._t),
+                "fear": {"cues": list(CUES), "A": self._fear[0].tolist(), "z": self._fear[1].tolist()}}
 
     @classmethod
     def from_dict(cls, d: dict) -> "Cerebellum":
@@ -172,4 +199,7 @@ class Cerebellum:
         c.hands, c.feet = Muscle.from_dict(d["hands"]), Muscle.from_dict(d["feet"])
         c._going.restore(d["going"])
         c._t = float(d["t"])
+        if list(d["fear"]["cues"]) != list(CUES):
+            raise ValueError(f"страх прожит другими чтениями: {d['fear']['cues']} против {list(CUES)}")
+        c._fear = (np.asarray(d["fear"]["A"], dtype=float), np.asarray(d["fear"]["z"], dtype=float))
         return c
