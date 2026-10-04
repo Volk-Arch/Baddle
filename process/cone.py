@@ -464,7 +464,10 @@ class Cone:
         телом в миг боли стояло стоящее (урок тормозу, `Wheel.live_frame`). Край земли спрашивает только боль снизу: удар о тело
         объясняет то, обо что тело ударилось (машина, столб, фургон), а не край под ним — проехавшее по краю колесо его прошло.
         Урок краю — его чтениями: края взгляда, лежавшие на пройденной дуге в тех долях дали, делят одно событие поровну, и боль
-        (1) или пройдено (0) ложится на их чтения (Рескорла–Вагнер по многим признакам)."""
+        (1) или пройдено (0) ложится на их чтения (Рескорла–Вагнер по многим признакам). Толчок снизу спрашивает то, что лежало
+        ПОД КОЛЁСАМИ — у концов тела (своя доля дали взгляда у переда и у зада), а не под всем телом: перейдённая перед бордюром
+        линия не виновна. Урок весит, насколько исход удивил (ассоциативность — Pearce & Hall 1980): |исход − ожидание боли
+        того, что там лежало| — редкая боль там, где её не ждали, учит целиком, тысячное «прошёл» там, где боли не ждали, — едва."""
         from process.vision import EVENT_WINDOW_S
         with self._lock:
             pose = self._pose()
@@ -478,6 +481,7 @@ class Cone:
             ahead, behind = (0.0, body + front) if self.rt.vision._back else (front, body)   # глядя назад, глаза у зада кузова
             t, keep, struck = self._clock(), [], 0.0
             near = NEAR_POINT * 2.0 ** (1.0 / QUARTERS)        # ближняя доля дали взгляда
+            w = self.weights()                                  # смысл края до этого исхода — им меряется удивление
             for look in self._pending:
                 p0, t0, ms = look[:3]
                 f, s = self._to_travel(pose[0], pose[1], p0)
@@ -497,14 +501,19 @@ class Cone:
                     struck = max(struck, ps)
                 if hurt and not below:
                     continue                                       # удар о тело — не урок краю
+                if hurt:                                           # под колёсами — доли дали у переда и у зада тела
+                    on = np.flatnonzero(np.any((starts[:, None] <= np.array([d + ahead, d - behind])[None, :])
+                                               & (ends[:, None] > np.array([d + ahead, d - behind])[None, :]), axis=1))
                 pts = look[3]
                 L, band = _along(pts[:, 0], pts[:, 1], k, body_half(law))
                 lay = band & np.any((L[:, None] >= starts[on][None, :]) & (L[:, None] < ends[on][None, :]), axis=1)
                 if lay.any():
                     r = np.c_[np.ones(int(lay.sum())), pts[lay, 2:]]
-                    wt = ((1.0 - ps) if hurt else 1.0) / float(lay.sum())
+                    y = 1.0 if hurt else 0.0
+                    surprise = abs(y - float(np.clip(r @ w, 0.0, 1.0).mean()))
+                    wt = surprise * ((1.0 - ps) if hurt else 1.0) / float(lay.sum())
                     A, z = self._meaning
-                    self._meaning = (A + wt * (r.T @ r), z + wt * (1.0 if hurt else 0.0) * r.sum(axis=0))
+                    self._meaning = (A + wt * (r.T @ r), z + wt * y * r.sum(axis=0))
             self._pending = keep
             return struck
 
