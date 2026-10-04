@@ -29,7 +29,7 @@ class Stream:
 
     def __init__(self, rt):
         self.rt = rt
-        self.body = Body()
+        self.body = Body(rt.MOMENT_S)
         self._eye = None                  # куда глаз смотрел прошлым мигом, рад в системе головы (None — ещё не смотрел)
         self._last_fovea: dict = {}
         self._depth_law = None

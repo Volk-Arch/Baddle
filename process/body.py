@@ -34,14 +34,18 @@ class Body:
     """Что тело знает о собственном движении между кадрами."""
 
     __slots__ = ("flow", "yaw", "yaw_sum", "pitch_sum", "t_sum", "_seen", "x", "y", "heading", "_fixes", "_hist",
-                 "_seen_at", "_took", "_tilt")
+                 "_seen_at", "_took", "_tilt", "_moment", "_felt")
 
-    def __init__(self) -> None:
+    def __init__(self, moment: float) -> None:
         # ХОД — состояние, доля высоты глаза в секунду: несут отолиты за вычетом тяжести (`feel`); тело просыпается стоя
         self.flow = 0.0
-        # НАКЛОН, на котором тело проснулось, рад (носом вверх — плюс): что отолиты почувствовали в первый миг, есть тяжесть;
-        #   None — тело ещё ничего не почувствовало
+        # НАКЛОН, на котором тело стоит, рад (носом вверх — плюс): что отолиты чувствуют стоя, есть тяжесть; None — тело ещё
+        #   ничего не почувствовало
         self._tilt = None
+        # ПОКОЙ — отолиты не почувствовали ни одной перемены целый миг (`moment`, с времени мира — миг поля веры): сила тела за
+        #   последний миг (время тела, сила)
+        self._moment = float(moment)
+        self._felt: deque = deque()
         self.yaw = 0.0          # поворот за тик, рад — каналы (гироскоп живьём)
         # интегралы каналов и часов бегут и не обнуляются: пишет один путь (`feel`), шаг мира читает разность
         #   с прошлого чтения (`take`) — приращение, пришедшее посреди шага, достаётся следующему, а не стирается
@@ -69,10 +73,13 @@ class Body:
         источника; 0 — отолиты источника тяжести не чувствуют). Отолит не отличает наклона от разгона: ХОД несёт то, что от
         силы остаётся за ТЯЖЕСТЬЮ, как тело её знает, — проснувшись стоя, тело чувствует одну тяжесть, и каналы поворачивают
         её вместе с телом (тангаж; внутренняя модель тяжести — Merfeld и др. 1999): стоящему на уклоне ход не мерещится.
-        → проснулось ли тело этим мигом (первая сила в этом мире)."""
+        ПОКОЙ — отолиты не почувствовали ни одной перемены целый миг: тело стоит, и оно снова как проснувшееся — ход ноль, что
+        чувствуется, есть тяжесть (едущее тело дорога трясёт всегда; удар, взятый отолитами и каналами раз на тик мира, сбивает
+        оба интеграла, и покой их возвращает). → проснулось ли тело этим мигом (первая сила в этом мире)."""
         if at is not None and self._hist and float(at) < self._hist[-1][0]:
             # время мира пошло назад — это другой мир: прежние кадры ему чужие, и тело в нём просыпается стоя
             self._hist.clear()
+            self._felt.clear()
             self.flow, self._tilt = 0.0, None
         self.yaw_sum += float(yaw)
         self.pitch_sum += float(pitch)
@@ -80,9 +87,15 @@ class Body:
         woke = push == push and self._tilt is None
         if push == push:
             g = float(gravity)
-            if woke:
+            if float(dt) > 0.0:
+                self._felt.append((self.t_sum, float(push)))
+                while len(self._felt) > 1 and self._felt[1][0] <= self.t_sum - self._moment:
+                    self._felt.popleft()            # держится одна сила старше мига: миг покрыт целиком
+            calm = bool(self._felt) and self.t_sum - self._felt[0][0] >= self._moment and len({f for _t, f in self._felt}) == 1
+            if woke or calm:
+                # проснулось или стоит: что отолиты чувствуют, есть тяжесть
                 self._tilt = math.atan2(float(push), math.sqrt(max(g * g - float(push) ** 2, 0.0))) - self.pitch_sum
-            self.flow += (float(push) - g * math.sin(self._tilt + self.pitch_sum)) * float(dt)
+            self.flow = 0.0 if calm else self.flow + (float(push) - g * math.sin(self._tilt + self.pitch_sum)) * float(dt)
         if at is not None:
             self._hist.append((float(at), self.yaw_sum, self.pitch_sum, self.t_sum))
         return woke
