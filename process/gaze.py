@@ -26,9 +26,10 @@ class Gaze:
             bc = self.rt.substrate.belief_core
             held = []
             for k in (bc.held_keys() if bc is not None else []):
-                # слово в уме ведёт взгляд к своей вещи (обратная шестерёнка `thing_of_word`: «дом» — к файлу дома); слово без
-                #   живой вещи — просто слово
-                t = self.rt.thing.thing_of_word(str(k)[len("слово:"):]) if str(k).startswith("слово:") else None
+                # слово в уме ведёт взгляд к своей вещи: волна слова → имя (`name_of_word` — членом мира или основой звука) →
+                #   живой файл с ребром в это имя (`thing_of_name`: «дому» — к файлу дома); слово без живой вещи — просто слово
+                t = (self.rt.thing.thing_of_name(self.rt.thing.name_of_word(k))
+                     if str(k).startswith(("слово:", "имя:")) else None)
                 held.append((f"вещь:t{t}" if t is not None else k, float(bc._hold[k])))
             return {"ahead": ahead, "want": want, "held": held}
 

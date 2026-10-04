@@ -73,7 +73,7 @@ def main() -> int:
         print("  [SKIP] рта нет — piper не установлен")
         return 1
     from api.runtime import Runtime
-    from process.chat import read_into_field, word_of
+    from process.chat import read_into_field
     from scripts.theme_probe import PART2
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     from utils.determinism import pin
@@ -85,6 +85,7 @@ def main() -> int:
     with open(os.path.join(root, "docs", "etalon", "world_meori.md"), encoding="utf-8") as f:
         rt.ear.ingest_book(f.read(), source="etalon:meori", max_sentences=200)
     bc = rt.substrate.belief_core
+    word_of = bc.label                                 # голос рта — метка узла; узел — волна
     rt._emitted_events.clear()
     rt._thought_steps = 0
     trail, held_100, steps_tail = _idle(rt, 300)

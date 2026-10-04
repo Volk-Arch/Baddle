@@ -52,16 +52,23 @@ def main() -> int:
         print("  [SKIP] рта нет — piper не установлен")
         return 1
     from api.runtime import Runtime
-    from process.chat import read_into_field, field_theme, word_of
+    from process.chat import read_into_field, field_theme
     rt = Runtime(auto_load=False)
     bc = rt.substrate.belief_core
+    word_of = bc.label                                     # голос рта — метка узла; узел — волна
+
+    def K(w):                                              # адрес слова — его волна, узнанная полем (`word_at`)
+        return bc.word_at(rt.thing._word_phases(w))
+
+    def pair(a, b):
+        return tuple(sorted((str(K(a)), str(K(b)))))
     fails = []
     for s in PART2:
         read_into_field(rt, s, "user_message")
         print(f"   тема после «{s[:38]}…»: {', '.join(rt._theme[:6])}")
     print(f"\n  узлов {bc.n_nodes} · рёбер {len(bc._durable_edges)} · со-удержаний {len(bc._durable_assoc)}")
 
-    comp = [word_of(k) for k, _w in bc.company("слово:собаку", top_k=6)]
+    comp = [word_of(k) for k, _w in bc.company(K("собаку"), top_k=6)]
     hits_a = len({"кстати", "недавно", "завёл", "себе"} & set(comp))
     print(f"  ⓐ компания «собаку»: {comp} — из её предложения {hits_a}/4   бар ≥ 3  {'PASS' if hits_a >= 3 else '**FAIL**'}")
     if hits_a < 3:
@@ -98,7 +105,7 @@ def main() -> int:
     held_c = [k for k in bc.held_keys() if str(k).startswith("chunk:")]
     depth = max((str(k).count("chunk:") for k in held_c), default=0)
     dog = [(k, e) for k, e in bc._durable_chunks.items()
-           if {"слово:корги", "слово:пушкин", "слово:рыжий"} <= set(bc._chunk_concrete_keys(k))]
+           if {K("корги"), K("пушкин"), K("рыжий")} <= set(bc._chunk_concrete_keys(k))]
     dog_w = max((float(e[1]) for _k, e in dog), default=0.0)
     theme2 = field_theme(rt, k=6)
     ok_e = depth <= 1 and dog_w >= 2.0 and len({"корги", "пушкин", "рыжий", "собаку", "завёл", "недавно"} & set(theme2)) >= 2
@@ -111,10 +118,10 @@ def main() -> int:
     before = len(bc._durable_assoc)
     pruned = bc.rem_downscale()
     kept = set(bc._durable_assoc)
-    pair_ok = ("слово:корги", "слово:рыжий") in kept
-    single = ("слово:говорят", "слово:коллеги") in kept
+    pair_ok = pair("корги", "рыжий") in kept
+    single = pair("говорят", "коллеги") in kept
     dog_night = max((float(e[1]) for k, e in bc._durable_chunks.items()
-                     if {"слово:корги", "слово:пушкин"} <= set(bc._chunk_concrete_keys(k))), default=0.0)
+                     if {K("корги"), K("пушкин")} <= set(bc._chunk_concrete_keys(k))), default=0.0)
     print(f"  ⓓ ночь: было со-удержаний {before}, спущено {len(pruned)}, осталось {len(kept)}; «рыжий↔корги» ×8 "
           f"{'есть' if pair_ok else 'нет'}, «коллеги↔говорят» ×1 {'есть' if single else 'нет'}; чанк собаки после ночи {dog_night:.2f}   "
           f"{'PASS' if pair_ok and not single and dog_night > 0 else '**FAIL**'}")

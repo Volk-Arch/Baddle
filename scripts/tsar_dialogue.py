@@ -86,15 +86,15 @@ class _Tee:
             pass
 
 
-def _member_name(k) -> str:
-    s = str(k)
-    return s.split(":", 1)[1] if ":" in s else s
+def _member_name(k, bc) -> str:
+    """Голос рта узла (метка волны, имя лексемы, имя чанка), иначе адрес как есть."""
+    return bc.label(k) or str(k)
 
 
 def _chunks(bc, top: int = 3) -> tuple[int, list[str]]:
     rows = []
     for key, v in bc._durable_chunks.items():
-        members = [_member_name(mk) for mk, _mp in (v[2] or [])][:6]
+        members = [_member_name(mk, bc) for mk, _mp in (v[2] or [])][:6]
         name = bc._chunk_names.get(key)
         rows.append((float(v[1]), name, members))
     rows.sort(key=lambda r: -r[0])
@@ -111,9 +111,9 @@ def _causal(rt, bc) -> str:
         c = bc.causal_completion(ph)
     except Exception as e:
         return f"({type(e).__name__})"
-    cause = f"{_member_name(c['cause'][0])} ({c['cause'][1]:.2f})" if c["cause"] else f"∅ ({c['cause_ov']:.2f})"
-    effect = f"{_member_name(c['effect'][0])} ({c['effect'][1]:.2f})" if c["effect"] else f"∅ ({c['effect_ov']:.2f})"
-    return f"{cause} ← «{word}» → {effect}"
+    cause = f"{_member_name(c['cause'][0], bc)} ({c['cause'][1]:.2f})" if c["cause"] else f"∅ ({c['cause_ov']:.2f})"
+    effect = f"{_member_name(c['effect'][0], bc)} ({c['effect'][1]:.2f})" if c["effect"] else f"∅ ({c['effect_ov']:.2f})"
+    return f"{cause} ← «{bc.label(word)}» → {effect}"
 
 
 def _readout(emit, rt, bc) -> None:

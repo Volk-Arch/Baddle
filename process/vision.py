@@ -273,7 +273,7 @@ class Vision:
         # своём этаже и мысль не толкает. Вещь — прежде места: конец толчка мысли — последний вошедший в окно узел, и
         # им должна быть самая крупная единица мига (место содержит вещь), иначе мысль по карте не начинается
         if m["label"] or laid["name"] or m["memorable"]:
-            rt.thing.publish_thing(laid["key"], word=m["label"], seen=laid["name"], view=m["view"])
+            rt.thing.publish_thing(laid["key"], name=laid["name"], taught=bool(m["label"]), view=m["view"])
         place = rt.place._place_moment(m["layout"], snap, m["event"], m["cut_since"])
         if snap is not None and (snap.x, snap.y, snap.heading) != tuple(pose):
             m["body"].post_fix(pose, (snap.x, snap.y, snap.heading))

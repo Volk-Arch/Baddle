@@ -95,7 +95,8 @@ class Looker:
 def read_key(rt, view) -> "str | None":
     """Чьей памяти знаком этот вид (`ThingFloor.name_of` — то же чтение, каким его читает осмотр, без осмотра) →
     слово или None (честное НИКТО)."""
-    return rt.thing.name_of(view)[0]
+    nm = rt.thing.name_of(view)[0]                       # имя — ключ; слово учителя — его голос
+    return rt.substrate.belief_core.label(nm) if nm else None
 
 
 def offsets(px, n=DIRS):

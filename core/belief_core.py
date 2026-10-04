@@ -1,6 +1,8 @@
-"""Общее ядро дома — вместилище узлов (слово, место, вещь, чанк) и их связей.
+"""Общее ядро дома — вместилище узлов (слово, имя, место, вещь, чанк) и их связей.
 
-Узел — член вместилища `core.belief.Belief`: строка [cos ξ; sin ξ]/√n, узнавание — ближайший член по среднему cos.
+Узел — член вместилища `core.belief.Belief`: строка [cos ξ; sin ξ]/√n, узнавание — ближайший член по среднему cos. В поле ВОЛНЫ,
+не текст: слово — волна своего звука, узнаётся резонансом (та же волна — тот же узел, иначе новая дорожка `слово:#k`), а текст —
+метка рта (`label`), тождества не решающая. ИМЯ (`имя:#k`) — лексема: суперпозиция форм, которые мир собрал при одной вещи.
 «Что за чем» — стоячее поле `W_asym` из долговременных рёбер (читает `step_from`); со-удержание в предложении — звезда в
 словарях (`company`, `clustering`); окно — веса удержания над узлами. Всё правится на месте: посадка меняет строку, ребро
 входит дельтой ранга 1; поле и члены целиком пересобираются только при загрузке и после ночи (`_rebuild`).
@@ -84,6 +86,14 @@ class BeliefCore(Belief):
         self._out_tot: dict[str, float] = {}
         self._succ: dict[str, dict[str, float]] = {}
         self._pred: dict[str, dict[str, float]] = {}
+        # ВОЛНЫ, НЕ ТЕКСТ: адрес слова — номер дорожки, проложенной его волной; метка — чем его зовёт рот (читает только язык)
+        self._labels: dict[str, str] = {}
+        self._n_words = 0
+        # ИМЕНА — лексемы: комплексная сумма форм, услышанных при одной вещи (амплитуда высока там, где формы согласны, — у
+        #   основы), и сколько раз каждая форма легла в имя
+        self._n_names = 0
+        self._lex_sum: dict[str, np.ndarray] = {}
+        self._lex_forms: dict[str, dict[str, float]] = {}
 
     def _project(self, embedding) -> np.ndarray:
         """Вход → N фаз — проектор дома (`core.primitives.Projector`, по сиду ядра; переживает рестарт без сохранения)."""
@@ -283,6 +293,120 @@ class BeliefCore(Belief):
         """Посадить узел членом вместилища. Не держимый и не стоячий уходит на следующем накоплении окна."""
         self._set_member(str(key), phases)
         self._dirty[str(key)] = None
+
+    # ── слово — волна: резонанс или новая дорожка ─────────────────────────────────────
+    def _same_wave(self) -> float:
+        """Та же волна — перекрытие, отличимое от полного лишь шумом поля: средний cos двух несвязанных узоров на n
+        осцилляторах разбросан на 1/√(2n); ближе к единице, чем этот разброс, — одна волна."""
+        return 1.0 - 1.0 / np.sqrt(2.0 * self.n)
+
+    def word_at(self, phases) -> "str | None":
+        """Чьей волной звучит это слово — чтение, ничего не прокладывающее: член поля слов, с которым волна совпадает до шума
+        поля (`_same_wave`); иначе None."""
+        if self._k == 0:
+            return None
+        sel = self._rows_where(kind="слово:")
+        if not sel.any():
+            return None
+        j, o = self.nearest(self._phasor(np.asarray(phases, dtype=float)[: self.n] % TWO_PI), sel)
+        return self._key_at[j] if j >= 0 and o >= self._same_wave() else None
+
+    def hear(self, phases, label: "str | None" = None) -> str:
+        """Слово-волна входит в поле слов: та же волна, что уже лежит, — тот же узел (резонанс); иначе волна прокладывает новую
+        дорожку `слово:#k` и стоит членом сразу (второе такое же слово того же предложения её найдёт). Метка — что сказал рот,
+        тождества не решает. → ключ-адрес."""
+        xi = np.asarray(phases, dtype=float)[: self.n] % TWO_PI
+        k = self.word_at(xi)
+        if k is None:
+            k = f"слово:#{self._n_words}"
+            self._n_words += 1
+            self.plant_node(k, xi)
+        if label:
+            self._labels[k] = str(label)
+        return k
+
+    def label(self, key) -> "str | None":
+        """Чем узел зовёт рот: слово — тем, что о нём сказано; имя — своей самой частой формой; чанк — именем, если заработал;
+        место и вещь слов не имеют (None). Тождества метка не решает — это голос."""
+        k = str(key)
+        if k.startswith("имя:"):
+            forms = self._lex_forms.get(k)
+            return self._labels.get(max(forms, key=forms.get)) if forms else None
+        if k.startswith("chunk:"):
+            return self._chunk_names.get(k)
+        return self._labels.get(k)
+
+    # ── имя — лексема: формы, собранные миром ──────────────────────────────────────────
+    def lexeme_read(self, phases, sigma_k: float) -> tuple:
+        """Какому имени принадлежит волна — чтение С АМПЛИТУДОЙ: перекрытие с суммой форм каждого имени, взвешенное её
+        амплитудой (где формы согласны — основа — там и вес; где расходятся — окончание — веса нет). Имя — если оно выступает
+        из перекрытий прочих имён на `sigma_k` (бар дома: медиана ⊕ MAD); имён меньше нормы распределения — честное «не знаю».
+        → (имя | None, перекрытие)."""
+        keys = list(self._lex_sum)
+        if len(keys) < 1 + _ADAPTIVE_MIN_SAMPLES:
+            return None, 0.0
+        xi = np.asarray(phases, dtype=float)[: self.n] % TWO_PI
+        S = np.stack([self._lex_sum[k] for k in keys])
+        amp = np.abs(S)
+        sc = (amp * np.cos(xi[None, :] - np.angle(S))).sum(axis=1) / np.maximum(amp.sum(axis=1), 1e-12)
+        j = int(np.argmax(sc))
+        bar = adaptive_resonance_threshold(np.delete(sc, j), sigma_k=float(sigma_k), robust=True)
+        return (keys[j], float(sc[j])) if sc[j] > bar else (None, float(sc[j]))
+
+    def lexeme_learn(self, lex, member: str, phases, weight: float = 1.0) -> str:
+        """Мир кладёт форму в имя: волна формы прибавляется к сумме имени (весом удержания вещи), форма становится членом его
+        разворота и стоит в поле долговременно; `lex` None — имя рождается. Имя стоит долговременным бассейном (ночь спускает
+        непрожитое тем же законом, что чанки); его стоячие фазы — угол суммы, и рёбра, посаженные на прежний угол, переходят на
+        новый (`_rephase`). → ключ имени."""
+        xi = np.asarray(phases, dtype=float)[: self.n] % TWO_PI
+        lex = None if lex is None else str(lex)
+        fresh = lex is None or lex not in self._lex_sum
+        if fresh:
+            lex = f"имя:#{self._n_names}"
+            self._n_names += 1
+            self._lex_sum[lex] = np.zeros(self.n, dtype=complex)
+            self._lex_forms[lex] = {}
+            self._durable_chunks[lex] = [xi.copy(), _DURABLE_CHUNK_INIT - _DURABLE_CHUNK_DEEPEN, [], 0.0, []]
+        old = None if fresh else self._base_phases(lex)
+        self._lex_sum[lex] = self._lex_sum[lex] + float(weight) * np.exp(1j * xi)
+        forms = self._lex_forms[lex]
+        forms[str(member)] = forms.get(str(member), 0.0) + float(weight)
+        self._link(str(member), xi)
+        src = [(m, self._link_nodes[m]) for m in forms if m in self._link_nodes]
+        entry = self._durable_chunks[lex]
+        entry[0] = np.angle(self._lex_sum[lex]) % TWO_PI
+        entry[1] += _DURABLE_CHUNK_DEEPEN
+        entry[2] = src
+        self._set_src(lex, src)
+        if old is not None:
+            self._rephase(lex, old, entry[0])
+        if lex not in self._hold_phases:
+            self._set_member(lex, entry[0])
+        return lex
+
+    def lexeme_of(self, key) -> "str | None":
+        """Имя, в разворот которого форма уже легла (собрал мир), — то, где она весит больше; None — форма ничьей не стала."""
+        k = str(key)
+        best, bw = None, 0.0
+        for lex in self._containers().get(k, ()):
+            w = self._lex_forms.get(lex, {}).get(k, 0.0)
+            if str(lex).startswith("имя:") and w > bw:
+                best, bw = lex, w
+        return best
+
+    def _rephase(self, key: str, old: np.ndarray, new: np.ndarray) -> None:
+        """Стоячие фазы узла сменились — его рёбра в `W_asym` переходят с прежнего узора на новый дельтой (иначе поле читало бы
+        узел, которого больше нет, до первой пересборки)."""
+        dz = np.exp(1j * np.asarray(new, dtype=float)) - np.exp(1j * np.asarray(old, dtype=float))
+        for a, w in self._pred.get(key, {}).items():
+            za = np.exp(1j * self._base_phases(a)) if a != key else None
+            if za is not None:
+                self.W_asym += w * np.outer(dz, za.conj()) / self.n
+        for b, w in self._succ.get(key, {}).items():
+            zb = np.exp(1j * self._base_phases(b)) if b != key else None
+            if zb is not None:
+                self.W_asym += w * np.outer(zb, dz.conj()) / self.n
+        np.fill_diagonal(self.W_asym, 0)
 
     @staticmethod
     def _phasor(theta) -> np.ndarray:
@@ -736,7 +860,7 @@ class BeliefCore(Belief):
         # сравнение только внутри яруса: чанк чанков — не возврат чанка, который он суперпонирует
         cand_l2 = any(str(mk).startswith("chunk:") for mk, _ in self._chunk_src[chunk_key])
         dks = [d for d, e in self._durable_chunks.items()
-               if any(str(mk).startswith("chunk:") for mk, _ in e[2]) == cand_l2]
+               if str(d).startswith("chunk:") and any(str(mk).startswith("chunk:") for mk, _ in e[2]) == cand_l2]
         if self.merge_by == "identity":
             # словарь: тот же набор с точностью до случайного слова — доля общих членов, не созвучие суперпозиций
             dks = []
@@ -745,6 +869,8 @@ class BeliefCore(Belief):
             else:
                 mine = set(self._chunk_concrete_keys(chunk_key))
                 for dk, entry in self._durable_chunks.items():
+                    if not str(dk).startswith("chunk:"):
+                        continue                                 # имя — не предложение
                     theirs = {m for m, _ in entry[2] if not str(m).startswith("chunk:")}
                     if not theirs or not mine:
                         continue
@@ -931,6 +1057,8 @@ class BeliefCore(Belief):
                     del store[k]
                     self._chunk_names.pop(k, None)               # ушедший чанк теряет имя
                     self._chunk_name_ph.pop(k, None)
+                    self._lex_sum.pop(k, None)                   # ушедшее имя теряет свои формы
+                    self._lex_forms.pop(k, None)
                     pruned.append(k)
         for links, arrow in ((self._durable_edges, "→"), (self._durable_assoc, "↔")):   # связи — тем же законом
             for e in list(links):
@@ -941,8 +1069,11 @@ class BeliefCore(Belief):
                 else:
                     links[e] = w
         alive = {k for e in list(self._durable_edges) + list(self._durable_assoc) for k in e}
+        alive |= {m for forms in self._lex_forms.values() for m in forms}   # форма живёт, пока живо её имя
         for k in [k for k in self._link_nodes if k not in alive]:   # узел без единой связи уходит из стоячих
             del self._link_nodes[k]
+        for k in [k for k in self._labels if k not in alive and k not in self._hold]:
+            del self._labels[k]                                  # у ушедшей волны нет и голоса
         self._assoc_nb = {}
         for a, b in self._durable_assoc:
             self._assoc_nb.setdefault(a, set()).add(b)
@@ -957,6 +1088,7 @@ class BeliefCore(Belief):
         for e in [e for e in self._durable_edges if e[0] in dead or e[1] in dead]:
             del self._durable_edges[e]
         alive = {k for e in list(self._durable_edges) + list(self._durable_assoc) for k in e}
+        alive |= {m for forms in self._lex_forms.values() for m in forms}   # форма живёт, пока живо её имя
         for k in dead:
             if k not in alive:
                 self._link_nodes.pop(k, None)
@@ -990,6 +1122,11 @@ class BeliefCore(Belief):
             "chunk_name_ph": {k: np.asarray(v).tolist() for k, v in self._chunk_name_ph.items()},
             "last_chunk": self._last_chunk,
             "merge_by": self.merge_by,
+            "labels": dict(self._labels),
+            "n_words": int(self._n_words),
+            "n_names": int(self._n_names),
+            "lex_sum": {k: [np.real(v).tolist(), np.imag(v).tolist()] for k, v in self._lex_sum.items()},
+            "lex_forms": {k: dict(v) for k, v in self._lex_forms.items()},
         }
 
     @classmethod
@@ -1015,6 +1152,12 @@ class BeliefCore(Belief):
                                    for k, v in d.get("chunk_name_ph", {}).items()
                                    if str(k) in inst._durable_chunks}
             inst._last_chunk = d["last_chunk"]
+            inst._labels = {str(k): str(v) for k, v in d["labels"].items()}
+            inst._n_words, inst._n_names = int(d["n_words"]), int(d["n_names"])
+            inst._lex_sum = {str(k): np.asarray(v[0], dtype=float) + 1j * np.asarray(v[1], dtype=float)
+                             for k, v in d["lex_sum"].items() if str(k) in inst._durable_chunks}
+            inst._lex_forms = {str(k): {str(m): float(w) for m, w in v.items()}
+                               for k, v in d["lex_forms"].items() if str(k) in inst._lex_sum}
             inst._rebuild()
         except Exception:
             swallowed()                                          # битая или старая связка → пустое ядро, учится заново

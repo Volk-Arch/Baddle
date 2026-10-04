@@ -70,7 +70,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         self._surprise_lived = Lived(200.0, 30, 2.0, robust=True)   # единица — входы: последние двести
         self._n_inputs: int = 0                           # часы входов — сколько их разобрано (`_appraise`)
         self._last_llm_system_prompt: str = ""            # его системный промпт (окно для проб и царь-прогона)
-        self._last_heard: "tuple[str, Any] | None" = None  # последнее слово и его фазы — поле продолжает его само
+        self._last_heard: "tuple[str, Any] | None" = None  # последнее слово (адрес волны) и его фазы — поле продолжает его само
         self._theme: list = []                            # держимые слова без хабов (`field_theme`)
         self._thought_steps: int = 0                      # сколько шагов мысль прошла сама (`_think_step`)
         # ухо (`process.ear.Ear`): слышимое, радио, свой голос, чей голос, книга речью. Рождается здесь, а не в
@@ -200,11 +200,18 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
                        history_override=history_override)
 
     def _word_after(self, word: str) -> tuple:
-        """Что обычно следует за словом — из общего ядра (`next_of`, тот же закон, что у мысли), не из словаря уха.
+        """Что обычно следует за словом — из общего ядра (`next_of`, тот же закон, что у мысли), не из словаря уха: слово
+        звучит своей волной (рот), поле узнаёт её резонансом (`word_at`), шаг идёт от узла, наружу — метка рта.
         → (слово | None, уверенность ∈ [0, 1])."""
+        ph = self.thing._word_phases(word)                 # волна сказанного — до замка: рот говорит секундами
         with self._core:                                   # ухо спрашивает из своего потока, а ядро пишет миг мысли
-            k, c = self.substrate.belief_core.next_of(f"слово:{word}", adapt=False)
-        return (k[len("слово:"):] if k is not None and k.startswith("слово:") else None), float(min(1.0, max(0.0, c)))
+            bc = self.substrate.belief_core
+            key = bc.word_at(ph) if ph is not None else None
+            if key is None:
+                return None, 0.0
+            k, c = bc.next_of(key, adapt=False)
+            said = bc.label(k) if k is not None and str(k).startswith("слово:") else None
+        return said, float(min(1.0, max(0.0, c)))
 
     _THOUGHT_DROP = 0.2                               # держимое ниже этого окно забывает (`accrete_window(drop=)`) — и мысль от него не идёт
 
@@ -221,7 +228,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         h = float(bc._hold.get(cur, 0.0)) if (b["open"] and cur is not None) else 0.0
         nxt = None
         if h >= self._THOUGHT_DROP:
-            chunk = str(cur).startswith("chunk:")
+            chunk = str(cur).startswith(("chunk:", "имя:"))       # чанк и имя держат разворот: вниз — к свежему члену
             lat, lo = bc.next_of(cur, adapt=False)                                                # вбок
             ver, vo = (bc.member_of(cur, adapt=False) if chunk else bc.container_of(cur, adapt=False))   # вниз · вверх
             # проекция по ребру и перекрытие суперпозиции с членом — разные единицы, сравнивать их нельзя; между
@@ -296,7 +303,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         """Что лежит рядом с держимым — боковое чтение самого поля (`related`), «что приходит на ум рядом», а не «что за
         чем»: суперпозиция держимых слов и чанков спрашивается о своей окрестности (бар — своё распределение перекрытий
         внутри `related`). → первое родственное слово или чанк не из окна, или None. Читается в тупике мысли."""
-        kinds = ("слово:", "chunk:")
+        kinds = ("слово:", "chunk:", "имя:")
         held = [str(k) for k in bc.held_keys() if str(k).startswith(kinds)]
         if not held:
             return None
@@ -340,18 +347,18 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
         return out
 
     def _readable_itog(self, decode) -> list:
-        """Понятия осевшего портрета словами: именованный чанк — своим словом, конкрет — своим словом. Узлы мест и
-        вещей слов не имеют — ход мысли по карте рту и ленте не читается."""
-        from process.chat import word_of
+        """Понятия осевшего портрета словами — голосом рта: именованный чанк — своим именем, имя — своей частой формой,
+        слово — именем, если мир сделал его формой имени, иначе своей меткой. Узлы мест и вещей слов не имеют — ход мысли по
+        карте рту и ленте не читается."""
         concepts, seen = [], set()
         bc = self.substrate.belief_core
         keys = list(decode.keys()) if isinstance(decode, dict) else list(decode)
         for key in keys:
             for m in self._expand_keys(key):
-                if not (str(m).startswith("слово:") or str(m).startswith("chunk:")):
+                if not str(m).startswith(("слово:", "chunk:", "имя:")):
                     continue
-                nm = bc.chunk_name(m)
-                w = (nm.strip() if nm else word_of(m))[:50]
+                lex = bc.lexeme_of(m) if str(m).startswith("слово:") else None
+                w = (bc.label(lex if lex is not None else m) or "").strip()[:50]
                 if w and w.lower() not in seen:
                     seen.add(w.lower())
                     concepts.append(w)
@@ -406,7 +413,7 @@ class Runtime(PersistenceMixin, SensorsMixin, AffectMixin):
             read_into_field(self, text, source="settled_thought")   # своя мысль входит в поле — «сам додумался»
             with self._core:
                 self._bout.update(open=True, voiced=True, path=[], ticks=0,
-                                  cursor=(f"слово:{self._last_heard[0]}" if self._last_heard else None))
+                                  cursor=(self._last_heard[0] if self._last_heard else None))
         except Exception:
             swallowed()
 

@@ -20,7 +20,7 @@ from core.phase_memory import (
     _FELT_RECENT_WINDOW_TS, adaptive_resonance_threshold,
 )
 from core.soul import Substrate
-from process.chat import is_text_polluted, word_of
+from process.chat import is_text_polluted
 from utils.swallow import swallowed
 
 
@@ -192,10 +192,13 @@ class LLMGateway:
                 if _lh is not None and _bcc.n_nodes >= 2:
                     comp = _bcc.causal_completion(_lh[1])
                     parts = []
-                    if comp.get("cause"):
-                        parts.append(f"- перед «{_lh[0]}» у меня обычно стоит «{word_of(comp['cause'][0])}»")
-                    if comp.get("effect"):
-                        parts.append(f"- после «{_lh[0]}» само собой ждёт «{word_of(comp['effect'][0])}»")
+                    _w = _bcc.label(_lh[0])
+                    _c = _bcc.label(comp["cause"][0]) if comp.get("cause") else None
+                    _e = _bcc.label(comp["effect"][0]) if comp.get("effect") else None
+                    if _w and _c:
+                        parts.append(f"- перед «{_w}» у меня обычно стоит «{_c}»")
+                    if _w and _e:
+                        parts.append(f"- после «{_w}» само собой ждёт «{_e}»")
                     if parts:
                         causal_context = ("\n\nМоё поле само продолжает последнее услышанное слово:\n"
                                           + "\n".join(parts))
@@ -209,9 +212,10 @@ class LLMGateway:
             _theme = [str(w) for w in (runtime._theme if runtime is not None else [])]
             _names = []
             for _k in _bc.held_keys()[:10]:
-                if str(_k).startswith("слово:"):
-                    _nm = word_of(_k)
-                    if _nm not in _names and _nm not in _theme:
+                if str(_k).startswith(("слово:", "имя:")):
+                    _lx = _bc.lexeme_of(_k) if str(_k).startswith("слово:") else None
+                    _nm = _bc.label(_lx if _lx is not None else _k)
+                    if _nm and _nm not in _names and _nm not in _theme:
                         _names.append(_nm)
             _parts = []
             if _theme:

@@ -1,6 +1,7 @@
 """Разговор: текст входит как речь, ответ выходит через язык.
 
-Слово — узел общего ядра, код — его звук своим голосом (рот учит ухо); соседние слова связаны ребром `W_asym`,
+Слово — волна своего звука своим голосом (рот говорит, ухо слышит); в поле оно узнаётся резонансом — та же волна есть тот
+же узел, новая прокладывает дорожку (`BeliefCore.hear`), текст остаётся меткой рта. Соседние слова связаны ребром `W_asym`,
 предложение ложится в гиппокамп адресом-суперпозицией слов. Сюрприз входа — причинная ошибка ядра, новизна — доля
 незнакомых уху слов. Ответ даёт язык (`llm_gateway`), заземлённый строками резонанса гиппокампа; свой ответ в поле
 не сажается — язык озвучивает, а не учит.
@@ -30,16 +31,6 @@ def is_text_polluted(text: str) -> bool:
     if s.lower().lstrip("…. ").startswith("тишина"):
         return True
     return False
-
-
-def _key(word: str) -> str:
-    return f"слово:{word}"
-
-
-def word_of(key) -> str:
-    """Читаемое имя узла: «слово:кот» → «кот», прочие ключи — как есть."""
-    k = str(key)
-    return k.split(":", 1)[1] if k.startswith("слово:") else k
 
 
 def text_code(rt: "Runtime", text: str):
@@ -73,6 +64,9 @@ def read_into_field(rt: "Runtime", text: str, source: str, charge: float = 0.0,
             for sentence, words in sentences]
     heard = [w for _s, phs in said for w, _p in phs]
     with rt._core:
+        bc = rt.substrate.belief_core
+        # волна входит в поле слов резонансом: та же волна — тот же узел, новая прокладывает дорожку; текст — метка рта
+        said = [(sentence, [(bc.hear(ph, w), ph) for w, ph in phs]) for sentence, phs in said]
         laid = _lay_speech(rt, said, n_new, source, charge)
         if source == "user_message" and len(heard) == 1:
             rt.thing.name_attended(heard[0])              # та же сессия записи: слово в поле и имя вещи — один вход
@@ -95,18 +89,18 @@ def _lay_speech(rt: "Runtime", said: list, n_new: int, source: str, charge: floa
         s_mean = float(np.mean(sent_s)) if sent_s else 0.0
         # резкое окно — всё предложение (окно по счёту резало бы его надвое); прежние стареют и сворачиваются в чанк.
         # Через реплики слова не сцепляются: чанк первого предложения съел бы разговор (`planning/rejected.md`).
-        bc.accrete_window([(_key(w), p) for w, p in phs], fray=1.0 + s_mean, capacity=len(phs), charge=charge)
+        bc.accrete_window(phs, fray=1.0 + s_mean, capacity=len(phs), charge=charge)
         for (a, pa), (b, pb) in zip(phs, phs[1:]):
             if a != b:
-                bc.plant_edge(pa, pb, durable=(_key(a), _key(b)))
+                bc.plant_edge(pa, pb, durable=(a, b))
         if len(phs) > 1:                                          # со-удержание: звезда предложения, единица на слово
             wa = 1.0 / (len(phs) - 1)
             for i, (a, pa) in enumerate(phs):
                 for b, pb in phs[i + 1:]:
                     if a != b:
-                        bc.plant_assoc(pa, pb, weight=wa, durable=(_key(a), _key(b)))
-        bc.close_sentence([(_key(w), p) for w, p in phs])       # точка: предложение — чанк, «что за чем» от прошлого
-        code, _amp = bc.superpose([_key(w) for w, _ in phs])
+                        bc.plant_assoc(pa, pb, weight=wa, durable=(a, b))
+        bc.close_sentence(phs)                                    # точка: предложение — чанк, «что за чем» от прошлого
+        code, _amp = bc.superpose([k for k, _ in phs])
         ev_int = rt._evoked_affect(code)                          # как сильно это отозвалось в прожитом
         if ev_int > 0.0:
             from core.appraisal import arouse
@@ -131,12 +125,17 @@ def _lay_speech(rt: "Runtime", said: list, n_new: int, source: str, charge: floa
 
 def field_theme(rt: "Runtime", k: int = 64) -> list:
     """Тема — о чём разговор, до `k` слов: держимые чанки глубоким вперёд (повтор углубляет), затем цепь предложений
-    от свежего к давнему (под шапкой `k` живёт недавнее), затем держимые слова. Хабы пропускаются: слово с
+    от свежего к давнему (под шапкой `k` живёт недавнее), затем держимые слова и имена. Хабы пропускаются: слово с
     кластеризацией со-удержания ниже средней стоит в каждом предложении и темы не несёт — служебное слово
-    узнаётся топологией, без списка стоп-слов."""
+    узнаётся топологией, без списка стоп-слов. Наружу — метки рта: форма, ставшая членом имени, звучит именем."""
     bc = rt.substrate.belief_core
+
+    def said(key):
+        lex = bc.lexeme_of(key)
+        return bc.label(lex if lex is not None else key)
+
     chain = bc.chunk_chain()
-    words = [key for key in bc.held_keys() if str(key).startswith("слово:")]
+    words = [key for key in bc.held_keys() if str(key).startswith(("слово:", "имя:"))]
     chunks = [key for key in bc.held_keys() if str(key).startswith("chunk:")]
     if len(words) + len(chunks) + len(chain) < 2:
         return []
@@ -147,17 +146,23 @@ def field_theme(rt: "Runtime", k: int = 64) -> list:
                 cl[m] = bc.clustering(m)
     bar = float(np.mean(list(cl.values()))) if cl else 1.0
     out: list = []
+
+    def put(m):
+        w = said(m)
+        if w and w not in out:
+            out.append(w)
+
     for ck in sorted(chunks, key=lambda c: -float(bc._durable_chunks.get(c, [None, 0.0])[1])):
         for m in bc._chunk_concrete_keys(ck):
-            if cl.get(m, 1.0) >= bar and word_of(m) not in out:
-                out.append(word_of(m))
+            if cl.get(m, 1.0) >= bar:
+                put(m)
     for ck in reversed(chain):                                      # от свежего к давнему, слова предложения в их порядке
         for m in bc.chunk_members(ck):
-            if cl.get(m, 1.0) >= bar and word_of(m) not in out:
-                out.append(word_of(m))
+            if cl.get(m, 1.0) >= bar:
+                put(m)
     for key in words:
-        if cl[key] >= bar and word_of(key) not in out:
-            out.append(word_of(key))
+        if cl[key] >= bar:
+            put(key)
     return out[:k]
 
 
