@@ -9,7 +9,9 @@ Bars (the live chain's pre-registration, 10-04):
   4 standing touches of the last two lives ≤ the first two;
   5 (if talked) the mouth answered ≥ 3 turns in every life, and the world lived ≥ 1 s per 4 s of turn wall time;
   6 the standing body does not feel itself going (roadmap 78): the body's pace on the world's standing steps p90 ≤ 0.5 m/s in
-    every life that stood (pre-registered 10-04 with the pace by the otoliths' gravity model).
+    every life that stood (pre-registered 10-04 with the pace by the otoliths' gravity model);
+  7 (edges in two kinds) the traffic light is lived: in the last life the dark edge's meaning exceeds the light's by ≥ 0.2
+    (pre-registered 10-04 with the pain's place, live35).
 
 usage: .venv/Scripts/python.exe scripts/lives_judge.py <results dir>"""
 import json
@@ -89,6 +91,11 @@ def main() -> int:
     print(f"[{'PASS' if b6 else 'FAIL'}] 6 the standing body does not feel itself going: "
           + " · ".join(f"life {L['k']}: {L['stood']:.2f} m/s" for L in stood))
     bars.append(b6)
+    if isinstance(ok[-1]["edge"], tuple):
+        lt, dk = ok[-1]["edge"]
+        b7 = dk - lt >= 0.2
+        print(f"[{'PASS' if b7 else 'FAIL'}] 7 the traffic light is lived: dark {dk:.3f} − light {lt:.3f} = {dk - lt:+.3f} (≥ 0.2)")
+        bars.append(b7)
     print(f"VERDICT lives: {sum(bars)} of {len(bars)} bars")
     return 0 if all(bars) else 1
 
