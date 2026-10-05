@@ -28,7 +28,6 @@ HOLD_FLOOR = 0.2
 # вместилища есть употребление.
 _DURABLE_CHUNK_DEEPEN = 0.5      # узнан снова → глубина += (LTP)
 _DURABLE_CHUNK_INIT = 1.0        # глубина свежего чанка
-_DURABLE_ACCEPT_MEMORY = 12      # сколько принятых невязок помнит бассейн; его ширина — их среднее − σ
 _GATE_BLOCK = 256                # контрольных слов на одну стопку у ворот имени (память, не физика)
 
 #: области поля — по префиксу ключа органа; прочее — своя область
@@ -50,7 +49,6 @@ class BeliefCore:
         self._n_words = 0                                          # дорожек, проложенных волнами слов
         self._n_names = 0
         self._n_chunks = 0
-        self._accepted: dict[str, list] = {}                       # долговременный чанк → принятые невязки (его ширина)
         self._chunk_names: dict[str, str] = {}                     # долговременный чанк → имя (S2 предлагает, `name_gate` пускает)
         self._chunk_name_ph: dict[str, np.ndarray] = {}            # …и фазы имени (ярус выше сверяет имена с именами)
         self._last_chunk: "str | None" = None                     # чанк последнего предложения — конец цепи «что за чем»
@@ -70,7 +68,7 @@ class BeliefCore:
                "lex": torch.zeros((cap, n), dtype=torch.complex64, device=dev),
                "area": torch.full((cap,), OTHER, dtype=torch.int64, device=dev),
                "live": torch.zeros(cap, dtype=torch.bool, device=dev)}
-        for name in ("hold", "fat", "charge", "entered", "depth", "width"):
+        for name in ("hold", "fat", "charge", "entered", "depth"):
             new[name] = torch.zeros(cap, dtype=torch.float32, device=dev)
         for name in ("E", "A", "C", "Cstar"):
             new[name] = torch.zeros((cap, cap), dtype=torch.float32, device=dev)
@@ -112,7 +110,7 @@ class BeliefCore:
         ix = torch.as_tensor(rows, device=dev)
         for name in ("Z", "lex"):
             getattr(self, name)[ix] = 0
-        for name in ("hold", "fat", "charge", "entered", "depth", "width"):
+        for name in ("hold", "fat", "charge", "entered", "depth"):
             getattr(self, name)[ix] = 0
         for name in ("E", "A", "C", "Cstar"):
             m = getattr(self, name)
@@ -127,7 +125,6 @@ class BeliefCore:
             if key is not None:
                 self._row.pop(key, None)
                 self._labels.pop(key, None)
-                self._accepted.pop(key, None)
                 self._chunk_names.pop(key, None)
                 self._chunk_name_ph.pop(key, None)
         self._closure_stale = True
@@ -626,31 +623,21 @@ class BeliefCore:
             if j > best_res:
                 best, best_res = self._key_at[r], j
         if best is not None:
-            # узнан → бассейн углубляется; волна и члены стабильны (иначе копится вложенность), ширина — среднее − σ принятых
-            # невязок: хорошие слияния стягивают её, одиночный выброс не раскрывает навсегда
+            # узнан → бассейн углубляется; волна и члены стабильны (иначе копится вложенность)
             r = self._row[best]
             self.depth[r] += _DURABLE_CHUNK_DEEPEN
-            acc = self._accepted.setdefault(best, [])
-            acc.append(best_res)
-            del acc[:-_DURABLE_ACCEPT_MEMORY]
-            a = np.asarray(acc, dtype=float)
-            self.width[r] = float(a.mean() - a.std())
             self._hold_row(r, chunk_w)
             return best
         composite = np.sum([np.exp(1j * np.asarray(p, dtype=float)) for p in phs], axis=0)
         ck = f"chunk:#{self._n_chunks}"
         self._n_chunks += 1
         r = self._alloc(ck, np.angle(composite) % TWO_PI)
-        cph = np.angle(composite)
-        own = min(float(np.cos(cph - np.asarray(p, dtype=float)).mean()) for p in phs)
         for i, k in enumerate(mkeys):
             m = self._row.get(str(k))
             if m is None:
                 m = self._alloc(str(k), phs[i])
             self.C[r, m] = float(i + 1)                           # номер члена — порядок разворота
         self.depth[r] = _DURABLE_CHUNK_INIT
-        self.width[r] = own
-        self._accepted[ck] = [own]
         self._hold_row(r, chunk_w)
         self._closure_stale = True
         return ck
@@ -711,10 +698,11 @@ class BeliefCore:
         return [k for k in held if str(k).startswith("chunk:") and k not in self._chunk_names
                 and float(self.depth[self._row[k]]) > 0.0]
 
-    def name_gate(self, chunk_key: str, name_phases, sigma_k: float = 1.5, n_rand: int = 48) -> "tuple[bool, float, float]":
-        """Волновые ворота имени, предложенного S2: имя принимается, если оно ложится на членов чанка выше, чем типичное
-        знакомое слово (бар — среднее + kσ по контрольным узлам поля без членов этого чанка на любой глубине; случайные фазы —
-        лишь на холодном старте). Резонанс — с членами, не с размытой суперпозицией. → (принято, резонанс, бар)."""
+    def name_gate(self, chunk_key: str, name_phases) -> "tuple[bool, float, float]":
+        """Волновые ворота имени, предложенного S2: имя принимается, если оно ложится на членов чанка ИЗ РЯДА ВОН против
+        знакомых слов (бар дома — медиана ⊕ `OUT_OF_ORDINARY` MAD по контрольным узлам поля без членов этого чанка на любой
+        глубине; контрольных меньше нормы распределения — честное «нет»: ⊗ розыгрыш случайных фаз и своя мера mean + kσ до
+        10-05). Резонанс — с членами, не с размытой суперпозицией. → (принято, резонанс, бар)."""
         members = self.chunk_members(chunk_key)
         if not members:
             return False, 0.0, 0.0
@@ -729,21 +717,21 @@ class BeliefCore:
             return np.concatenate([np.cos(ph[s:s + _GATE_BLOCK, None, :] - MP).mean(axis=-1).mean(axis=-1)
                                    for s in range(0, len(ph), _GATE_BLOCK)])
 
+        from house.laws import OUT_OF_ORDINARY
         res = fit(nph)
         excluded = self.concrete_members(str(chunk_key)) | set(members)
         anchored = self._anchored().cpu().numpy()
         ctrl = [r for r, k in enumerate(self._key_at) if k is not None and anchored[r] and k not in excluded]
-        if len(ctrl) >= 3:
-            a = fit(np.angle(self.Z[ctrl].cpu().numpy()) % TWO_PI)
-        else:
-            a = fit(np.random.default_rng(self._seed).uniform(0, TWO_PI, (n_rand, self.n)))
-        bar = float(a.mean() + sigma_k * a.std())
+        if len(ctrl) < ADAPTIVE_MIN_SAMPLES:
+            return False, res, float("inf")
+        bar = adaptive_resonance_threshold(fit(np.angle(self.Z[ctrl].cpu().numpy()) % TWO_PI), sigma_k=OUT_OF_ORDINARY,
+                                           robust=True)
         return res > bar and res > 0.0, res, bar
 
-    def name_chunk(self, key: str, name: str, name_phases, sigma_k: float = 1.0) -> bool:
+    def name_chunk(self, key: str, name: str, name_phases) -> bool:
         """Дать долговременному чанку имя, если оно проходит `name_gate`; имя — прочитанная метка, ключ чанка остаётся
         адресом членов. → принято ли."""
-        fits, _res, _bar = self.name_gate(key, name_phases, sigma_k=sigma_k)
+        fits, _res, _bar = self.name_gate(key, name_phases)
         r = self._row.get(str(key))
         if fits and r is not None and float(self.depth[r]) > 0.0:
             self._chunk_names[str(key)] = name
@@ -920,7 +908,7 @@ class BeliefCore:
         keep = set(rows)
         ph = np.angle(self.Z.cpu().numpy())
         E, A, C = (m.cpu().numpy() for m in (self.E, self.A, self.C))
-        depth, width = self.depth.cpu().numpy(), self.width.cpu().numpy()
+        depth = self.depth.cpu().numpy()
         lex = self.lex.cpu().numpy()
         key = self._key_at
         return {
@@ -929,8 +917,7 @@ class BeliefCore:
             "edges": [[key[i], key[j], float(E[i, j])] for i, j in np.argwhere(E > 0) if i in keep and j in keep],
             "assoc": [[key[i], key[j], float(A[i, j])] for i, j in np.argwhere(A > 0) if i < j and i in keep and j in keep],
             "unfold": [[key[i], key[j], float(C[i, j])] for i, j in np.argwhere(C > 0) if i in keep and j in keep],
-            "basins": {key[r]: [float(depth[r]), float(width[r]), list(self._accepted.get(key[r], []))]
-                       for r in rows if depth[r] > 0},
+            "basins": {key[r]: float(depth[r]) for r in rows if depth[r] > 0},
             "names": {key[r]: [np.real(lex[r]).tolist(), np.imag(lex[r]).tolist()] for r in rows if key[r].startswith("имя:")},
             "labels": {k: v for k, v in self._labels.items() if k in self._row and self._row[k] in keep},
             "chunk_names": dict(self._chunk_names),
@@ -953,10 +940,8 @@ class BeliefCore:
                     M[i, j] = float(w)
                     if name == "A":
                         M[j, i] = float(w)
-            for k, (dep, wid, acc) in d["basins"].items():
-                r = inst._row[str(k)]
-                inst.depth[r], inst.width[r] = float(dep), float(wid)
-                inst._accepted[str(k)] = [float(x) for x in acc]
+            for k, dep in d["basins"].items():
+                inst.depth[inst._row[str(k)]] = float(dep)
             for k, (re, im) in d["names"].items():
                 inst.lex[inst._row[str(k)]] = torch.as_tensor(np.asarray(re) + 1j * np.asarray(im), dtype=torch.complex64,
                                                               device=dev)

@@ -54,7 +54,7 @@ class ThingFloor:
             t.attend(w, at, extent)
         return {"w": int(w), "same": same, "views": vs, "word": str(label or "").strip()}
 
-    def _read_dug(self, dug, scene=None) -> dict:
+    def _read_dug(self, dug, scene=None, toward=None) -> dict:
         """Медленная половина осмотра (под замком ядра): ИМЯ вещи. Что этот взгляд УЗНАЁТ (`seen`): индекс восстанавливает
         вещь другой встречи по сцене мига (`scene` — раскладка места) ⊕ коду вида, и её имя звучит, если кора согласна —
         это имя ей знакомее всех (`_seen`); без сцены (слово между взглядами) — что осел осмотр на этом файле
@@ -70,7 +70,7 @@ class ThingFloor:
         fam = self._familiar()
         cells = fam.cells(dug["views"][-1])
         st = self.rt.gaze.hold
-        seen, conf = self._seen(key, cells, scene) if scene is not None else (st["name"], st["conf"])
+        seen, conf = self._seen(key, cells, scene, toward) if scene is not None else (st["name"], st["conf"])
         name = None
         if dug["word"]:
             name = self._name_form(key, dug["word"], seen)
@@ -93,13 +93,14 @@ class ThingFloor:
         from house.laws import HALF_SATURATED, OUT_OF_ORDINARY
         return OUT_OF_ORDINARY * float(self.rt.loop.state.chem[CHEM_AXES.index("plasticity")]) / HALF_SATURATED
 
-    def _seen(self, key: str, cells, scene) -> "tuple[str | None, float]":
+    def _seen(self, key: str, cells, scene, toward) -> "tuple[str | None, float]":
         """Имя, которое этот взгляд узнаёт, — два источника на одной глубине покоя (`_depth`): индекс восстанавливает вещь другой
-        встречи по сцене ⊕ коду (`Hippocampus.recall_thing`; своя встреча себя не вспоминает) — её имя, если его дал мир; кора
+        встречи по сцене ⊕ где вещь от тела (`toward`) ⊕ коду (`Hippocampus.recall_thing`; своя встреча себя не вспоминает) — её
+        имя, если его дал мир; кора
         узнаёт тождество или вид (`Familiar.recognise`). Согласны — имя; один молчит — говорит другой; расходятся — никто:
         расхождение есть сигнал переориентировки, не среднее (`docs/principles.md`). → (имя | None, уверенность)."""
         depth = self._depth()
-        ep, m_ep = self.rt.substrate.hippocampus.recall_thing(cells, scene, besides=key, depth=depth)
+        ep, m_ep = self.rt.substrate.hippocampus.recall_thing(cells, scene, toward, besides=key, depth=depth)
         idx = None if ep is None else ep.trace["name"]
         ctx, m_ctx, _u = self._familiar().recognise(cells, depth)
         if idx is not None and ctx is not None:
@@ -295,7 +296,7 @@ class ThingFloor:
         laid = self._read_dug(self._dig_thing([view], label=word, attended=w))
         if laid["name"] is not None:
             # услышанное — событие индекса: эпизод этой вещи помнит, что мир её назвал (сцену и место положил осмотр)
-            self.rt.substrate.hippocampus.bind(laid["key"], laid["cells"], None, None, None, laid["name"], True,
+            self.rt.substrate.hippocampus.bind(laid["key"], laid["cells"], None, None, None, None, laid["name"], True,
                                                ts=float(self.rt.loop.ts), felt=float(self.rt.loop.state.valence))
         return laid["name"] is not None and self.publish_thing(laid["key"], name=laid["name"], taught=True, view=view)
 

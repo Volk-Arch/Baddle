@@ -1,6 +1,6 @@
 """Дверь чувств одного дома (`SensorsMixin`): рождение органов, поток кадров и единственный вход пикселей
-(`feed_video_frame`), аппрайзал входа — один на речь, звук и кадр. Зрение — орган `vision/look` (`rt.vision`),
-остальные органы — `process/` (ухо · место · вещь · взгляд · руль · эпизоды · вестибуляр)."""
+(`feed_video_frame`), аппрайзал входа — один на речь, звук и кадр. Органы — разделы карты мозга: зрение и взгляд
+(`vision/`), место и вещь (`memory/`), тело (`body/`), рот (`speech/`)."""
 from __future__ import annotations
 
 
@@ -13,6 +13,8 @@ class SensorsMixin:
     gaze = None                      # ожидание и тяга взгляда (`vision.gaze.Gaze`)
     wheel = None                     # тело за рулём (`body.reflexes.Wheel`)
     vestibular = None                # своё тело: нагрузка гранями (`body.vestibular.Vestibular`)
+    acts = None                      # что делает мой акт (`body.acts.Acts`)
+    mouth = None                     # порог рта (`speech.mouth.Release`)
     # следы, рождающиеся первым кадром — объявлены здесь, рождаются органами. Только None и False: изменяемое умолчание класса
     # делили бы все экземпляры
     _video_stream = None             # живой поток кадров — рождается первым кадром (`_stream`)

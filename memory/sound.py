@@ -10,8 +10,7 @@ from __future__ import annotations
 import numpy as np
 
 from hearing.cochlea import sound_resemblance, sound_signature
-from house.laws import adaptive_resonance_threshold
-from house.laws import Lived
+from house.laws import OUT_OF_ORDINARY, Lived
 from house.swallow import swallowed
 
 # Resemblance scale: an identical sound ≈1.0, a similar timbre ≈0.5–0.7, an unrelated one <0.4.
@@ -33,7 +32,7 @@ class SoundMemory:
         self.rt = runtime
         # Streaming VAD state (transient — not persisted; re-fills in seconds).
         self._frames: list = []
-        self._bg = Lived(float(_BG_WINDOW), _BG_WARMUP, 2.0, robust=True)
+        self._bg = Lived(float(_BG_WINDOW), _BG_WARMUP, OUT_OF_ORDINARY, robust=True)
         self._bg_n = 0                    # часы фона — счёт кусков транспорта (шаг уха: секунды)
         self._active = False
         self._quiet_s = 0.0               # сколько длится тишина внутри звука, с

@@ -260,7 +260,9 @@ class Vision:
         rt = self.rt
         # два чтения одного кадра, два органа: осмотр фовеи отвечает «что это», раскладка всего поля — «какое это
         # место» (раз на кадр, не на фиксацию)
-        laid = rt.thing._read_dug(m["dug"], scene=m["layout"])
+        # где вещь от тела — куда смотрел глаз в голове ⊕ где голова на теле (шея): «где в месте» для индекса
+        toward = (float(m["look"]["act"][0]) + float(self._neck_now), float(m["look"]["act"][1]))
+        laid = rt.thing._read_dug(m["dug"], scene=m["layout"], toward=toward)
         # наверх идёт только осевшее: вещь входит узлом в общее ядро ПО ПРАВУ — названа учителем, узнана как
         # названная или кадр памятен (событие мира ⊕ заряд разбора, из снимка мига); безымянный взгляд живёт на
         # своём этаже и мысль не толкает. Вещь — прежде места: конец толчка мысли — последний вошедший в окно узел, и
@@ -273,7 +275,7 @@ class Vision:
         #   эпизода — то, что прожито
         where = place["view"] or (f"p{rt.place._place_prev}" if m["event"] and rt.place._place_prev is not None else None)
         if laid["key"] is not None:
-            rt.substrate.hippocampus.bind(laid["key"], laid["cells"], m["layout"], m["walked"], where,
+            rt.substrate.hippocampus.bind(laid["key"], laid["cells"], m["layout"], toward, m["walked"], where,
                                           laid["name"] if laid["lived"] else None, laid["heard"], ts=float(rt.loop.ts),
                                           felt=float(rt.loop.state.valence))
         return {"paired": m["paired"],
