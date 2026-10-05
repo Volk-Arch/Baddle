@@ -45,11 +45,9 @@ class Hippocampus:
         self._rows: dict = {}                # вид → (эпизоды с волной, буфер e^{−iφ}) — производное для резонанса
         self._things: list[Episode] = []     # эпизоды вещей по порядку
         # СНИМКИ вещей — что сработало вместе в один миг (Teyler–DiScenna: индекс мига, не сумма встречи): сцена мига
-        #   (единичная раскладка места) ⊕ где вещь от тела (азимут ⊕ высота, рад) ⊕ зернистые клетки вида (номера) ⊕ чей эпизод
-        self._snap_scene = np.zeros((0, 0), dtype=np.float32)
-        self._snap_dir = np.zeros((0, 2), dtype=np.float32)
-        self._snap_cells = np.zeros((0, 0), dtype=np.int64)
-        self._snap_of = np.zeros(0, dtype=np.int64)
+        #   (единичная раскладка места) ⊕ где вещь от тела (азимут ⊕ высота, рад) ⊕ зернистые клетки вида (номера) ⊕ чей эпизод;
+        #   строки `[:n]` буферов, растущих удвоением
+        self._snaps(0, 0, 0)
 
     def lay(self, kind: str, index, ts: float, felt: float, source: str = "", code=None, trace=None) -> Episode:
         """Эпизод прожит: тот же индекс — тот же эпизод (прожит заново: как и откуда — последнее), иначе новый. → эпизод."""
@@ -84,14 +82,42 @@ class Hippocampus:
             self._rows[ep.kind] = (eps, buf)
 
     # ── вещь в контексте ─────────────────────────────────────────────────────────────────────────────
+    def _snaps(self, n: int, width: int, cells: int) -> None:
+        """Буферы снимков на `n` строк (сцена ширины `width`, `cells` клеток вида) — пустые."""
+        cap = max(16, 2 * int(n))
+        self._snap_n = int(n)
+        self._snap_scene = np.zeros((cap, int(width)), dtype=np.float32)
+        self._snap_dir = np.zeros((cap, 2), dtype=np.float32)
+        self._snap_cells = np.zeros((cap, int(cells)), dtype=np.int64)
+        self._snap_of = np.zeros(cap, dtype=np.int64)
+
+    def _snap(self, scene, toward, cells, row: int) -> None:
+        """Снимок в конец буферов (растут удвоением, а не копией на каждый снимок)."""
+        n = self._snap_n
+        if n == 0 or self._snap_scene.shape[1] != scene.size:
+            self._snaps(0, scene.size, cells.size)
+        elif n >= self._snap_of.size:
+            for name in ("_snap_scene", "_snap_dir", "_snap_cells", "_snap_of"):
+                a = getattr(self, name)
+                grown = np.zeros((2 * a.shape[0],) + a.shape[1:], dtype=a.dtype)
+                grown[:n] = a[:n]
+                setattr(self, name, grown)
+        self._snap_scene[n] = scene
+        self._snap_dir[n] = np.asarray(toward, dtype=np.float32)
+        self._snap_cells[n] = cells
+        self._snap_of[n] = int(row)
+        self._snap_n = n + 1
+
     def bind(self, key: str, cells, scene, toward, walked, place, name, heard: bool, ts: float, felt: float) -> Episode:
         """Вещь прожита в контексте: объектный файл `key` (одна встреча); СНИМОК — сработавшие зернистые клетки вида (`cells` —
         номера на устройстве) вместе со сценой мига (`scene` — раскладка места): первый взгляд встречи и потом на каждую высоту
         глаза хода тела (`walked`; стоя — один: ⊗ сумма клеток всех взглядов встречи 10-05 — стоя у светофора глаз бродил по
-        сцене, и эпизод «лес» стал знаком всему: 583 ложных имени из 584) и ГДЕ ВЕЩЬ ОТ ТЕЛА (`toward` — азимут ⊕ высота, рад:
-        направление взгляда в голове ⊕ шея; «где в месте» — Rolls, клетки вида места); место (`place`, ключ вида места или None), имя, которое дал мир (`name` — слово учителя или
-        непрерывность названного файла; своё узнавание имени эпизоду не пишет), `heard` — мир сказал слово в этот миг (каждое
-        услышанное — событие, его проиграет ночь). → эпизод."""
+        сцене, и эпизод «лес» стал знаком всему: 583 ложных имени из 584; ⊗ снимок, лишь когда память вид не восстанавливает,
+        10-05 — на втором круге кольца снимков 2153 против 986 первого, днём ложных имён 4.9% против 2.5%) и ГДЕ ВЕЩЬ ОТ ТЕЛА
+        (`toward` — азимут ⊕ высота, рад: направление взгляда в голове ⊕ шея; «где в месте» — Rolls, клетки вида места); место
+        (`place`, ключ вида места или None), имя, которое дал мир (`name` — слово учителя или непрерывность названного файла;
+        своё узнавание имени эпизоду не пишет), `heard` — мир сказал слово в этот миг (каждое услышанное — событие, его проиграет
+        ночь). → эпизод."""
         ep = self.lay("thing", (str(key),), ts=ts, felt=felt,
                       trace={"place": None, "name": None, "walked": None, "slept": False, "heard": 0})
         row = self._things.index(ep) if self._things[-1] is not ep else len(self._things) - 1
@@ -102,15 +128,9 @@ class Hippocampus:
         if heard:
             ep.trace["heard"] += 1
         last = ep.trace["walked"]
-        first = not bool((self._snap_of == row).any())
+        first = not bool((self._snap_of[:self._snap_n] == row).any())
         if scene is not None and np.any(scene) and (first or walked is None or last is None or float(walked) - float(last) >= 1.0):
-            sc = unit(scene, np.float32)[None, :]
-            ce = cells.cpu().numpy().astype(np.int64)[None, :]
-            n = self._snap_of.size
-            self._snap_scene = sc if n == 0 else np.vstack([self._snap_scene, sc])
-            self._snap_dir = np.vstack([self._snap_dir, np.asarray(toward, dtype=np.float32)[None, :]])
-            self._snap_cells = ce if n == 0 else np.vstack([self._snap_cells, ce])
-            self._snap_of = np.append(self._snap_of, row)
+            self._snap(unit(scene, np.float32), toward, cells.cpu().numpy().astype(np.int64), row)
             ep.trace["walked"] = None if walked is None else float(walked)
         return ep
 
@@ -125,20 +145,23 @@ class Hippocampus:
         from house.laws import adaptive_resonance_threshold
         from memory.visual import _GRANULE
         from vision.eye import EYE_RANGE_DEG
-        if self._snap_of.size < 2 or scene is None or not np.any(scene):
+        n = self._snap_n
+        if n < 2 or scene is None or not np.any(scene):
             return None, 0.0
-        own = np.isin(self._snap_of, [i for i, e in enumerate(self._things) if e.index[0] == besides])
-        s = self._snap_scene @ unit(scene, np.float32)
+        of = self._snap_of[:n]
+        own = np.isin(of, [i for i, e in enumerate(self._things) if e.index[0] == besides])
+        s = self._snap_scene[:n] @ unit(scene, np.float32)
         near = np.flatnonzero((s > out_of_ordinary(s)) & ~own)
         if not near.size:
             return None, 0.0
         now = np.zeros(_GRANULE, dtype=bool)
         now[cells.cpu().numpy()] = True
-        d = np.hypot(np.angle(np.exp(1j * (self._snap_dir[:, 0] - float(toward[0])))), self._snap_dir[:, 1] - float(toward[1]))
-        o = now[self._snap_cells].mean(axis=1) * np.exp(-0.5 * (d / np.radians(EYE_RANGE_DEG)) ** 2)
+        sd = self._snap_dir[:n]
+        d = np.hypot(np.angle(np.exp(1j * (sd[:, 0] - float(toward[0])))), sd[:, 1] - float(toward[1]))
+        o = now[self._snap_cells[:n]].mean(axis=1) * np.exp(-0.5 * (d / np.radians(EYE_RANGE_DEG)) ** 2)
         j = int(near[np.argmax(o[near])])
         bar = adaptive_resonance_threshold(o[~own], sigma_k=depth, robust=True)
-        return (self._things[int(self._snap_of[j])], float(o[j])) if o[j] > bar else (None, 0.0)
+        return (self._things[int(of[j])], float(o[j])) if o[j] > bar else (None, 0.0)
 
     def unslept_things(self) -> list:
         """Эпизоды вещей, которых ночь ещё не проигрывала коре, с их кодом — клетки всех снимков встречи (строка на устройстве;
@@ -148,11 +171,12 @@ class Hippocampus:
         from memory.visual import _GRANULE
         torch, dev = torch_device()
         out = []
+        n = self._snap_n
         for i, e in enumerate(self._things):
             if e.trace["slept"]:
                 continue
             code = torch.zeros(_GRANULE, dtype=torch.bool, device=dev)
-            cells = self._snap_cells[self._snap_of == i]
+            cells = self._snap_cells[:n][self._snap_of[:n] == i]
             if cells.size:
                 code[torch.as_tensor(cells.ravel(), device=dev)] = True
             out.append((e, code))
@@ -185,7 +209,8 @@ class Hippocampus:
         """Ночной спад законом дома (`house.laws.downscaled`): что упало ниже `floor`, уходит — у вещи с ним и её снимки.
         → сколько ушло."""
         things = list(self._things)
-        snaps = (self._snap_scene, self._snap_cells, self._snap_of, self._snap_dir)
+        n = self._snap_n
+        snaps = (self._snap_scene[:n], self._snap_cells[:n], self._snap_of[:n], self._snap_dir[:n])
         keep = []
         for e in self._eps:
             e.weight = downscaled(e.weight, factor, floor)
@@ -199,17 +224,13 @@ class Hippocampus:
             self._put(e)
         remap = {r: k for k, r in enumerate(rows)}
         m = np.isin(snaps[2], rows)
-        if m.any():
-            self._snap_scene, self._snap_cells, self._snap_dir = snaps[0][m], snaps[1][m], snaps[3][m]
-            self._snap_of = np.asarray([remap[int(r)] for r in snaps[2][m]], dtype=np.int64)
+        for i in np.flatnonzero(m):
+            self._snap(snaps[0][i], snaps[3][i], snaps[1][i], remap[int(snaps[2][i])])
         return gone
 
     def clear(self) -> None:
         self._eps, self._at, self._rows, self._things = [], {}, {}, []
-        self._snap_scene = np.zeros((0, 0), dtype=np.float32)
-        self._snap_dir = np.zeros((0, 2), dtype=np.float32)
-        self._snap_cells = np.zeros((0, 0), dtype=np.int64)
-        self._snap_of = np.zeros(0, dtype=np.int64)
+        self._snaps(0, 0, 0)
 
     def mass(self) -> float:
         """Сумма весов эпизодов — доля гиппокампа в давлении сна."""
@@ -255,9 +276,10 @@ class Hippocampus:
         return {"episodes": [{"kind": e.kind, "index": list(e.index), "ts": e.ts, "felt": e.felt, "source": e.source,
                               "code": None if e.code is None else e.code.tolist(), "trace": dict(e.trace),
                               "weight": e.weight} for e in self._eps],
-                "snaps": {"scene": base64.b64encode(self._snap_scene.astype(np.float16).tobytes()).decode("ascii"),
-                          "width": int(self._snap_scene.shape[1]) if self._snap_scene.ndim == 2 else 0,
-                          "dir": self._snap_dir.tolist(), "cells": self._snap_cells.tolist(), "of": self._snap_of.tolist()}}
+                "snaps": {"scene": base64.b64encode(self._snap_scene[:self._snap_n].astype(np.float16).tobytes()).decode("ascii"),
+                          "width": int(self._snap_scene.shape[1]),
+                          "dir": self._snap_dir[:self._snap_n].tolist(), "cells": self._snap_cells[:self._snap_n].tolist(),
+                          "of": self._snap_of[:self._snap_n].tolist()}}
 
     @classmethod
     def from_dict(cls, d: dict) -> "Hippocampus":
@@ -269,8 +291,8 @@ class Hippocampus:
         sn = d["snaps"]
         if sn["of"]:
             raw = np.frombuffer(base64.b64decode(sn["scene"]), dtype=np.float16).astype(np.float32)
-            inst._snap_scene = raw.reshape(len(sn["of"]), int(sn["width"]))
-            inst._snap_dir = np.asarray(sn["dir"], dtype=np.float32)
-            inst._snap_cells = np.asarray(sn["cells"], dtype=np.int64)
-            inst._snap_of = np.asarray(sn["of"], dtype=np.int64)
+            scene = raw.reshape(len(sn["of"]), int(sn["width"]))
+            dirs, cells = np.asarray(sn["dir"], dtype=np.float32), np.asarray(sn["cells"], dtype=np.int64)
+            for i, r in enumerate(sn["of"]):
+                inst._snap(scene[i], dirs[i], cells[i], int(r))
         return inst
