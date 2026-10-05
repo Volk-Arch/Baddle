@@ -90,46 +90,6 @@ def api_voice_say():
     return Response(buf.read(), mimetype="audio/wav")
 
 
-@bp.route("/api/voice/listen", methods=["POST"])
-def api_voice_listen():
-    """Spoken turn → words → grounded reply. The voice gives the speaker identity (timbre); `rt.ear.hearing` settles
-    the words onto its own word attractors and calls the vosk teacher (`hearing/teacher`) only for what it
-    cannot hear yet. The transcript takes the same grounded path as typed text (`rt.chat`).
-
-    Body: {"waveform": [float…], "sr": int} (mic audio at the device rate) or {"text": "…"} to bypass hearing.
-    Returns {heard, reply}; a voice without words — reply None."""
-    import numpy as _np
-    data = request.get_json(silent=True) or {}
-    rt = get_runtime()
-    heard = (data.get("text") or "").strip()
-    wf = data.get("waveform")
-    if wf:
-        try:
-            x = _np.asarray(wf, dtype=float).reshape(-1)
-            sr = int(data.get("sr", 22050))
-            cochlea_sr = int(rt._cochlear_adapter.sr)
-            if sr != cochlea_sr and x.size > 1:    # one resample, at the door: the voice organ, the ear
-                from scipy.signal import resample  # and its teacher all live at the cochlea's rate
-                x = resample(x, int(round(x.size * cochlea_sr / sr)))
-            if not heard:
-                heard = rt.ear.hearing.listen(x)["text"]   # its own ears first; whose voice — the substrate's own matter
-        except Exception:
-            swallowed()
-    if not heard:
-        # a voice without words — the timbre path still ran
-        return jsonify({"ok": True, "heard": "", "reply": None})
-    # grounded reply — the same path typed text takes
-    try:
-        response, _rid, _lines = rt.chat(heard)
-    except RuntimeError as e:
-        return jsonify({"ok": False, "error": str(e)}), 503
-    try:
-        rt.save()
-    except Exception:
-        swallowed()
-    return jsonify({"ok": True, "heard": heard, "reply": response})
-
-
 def _radio_dir():
     """The library folder for uploaded stations — project-root `radio/`, created on demand; drop
     files in by hand or upload from the UI."""

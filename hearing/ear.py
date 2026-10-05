@@ -50,13 +50,15 @@ class Ear:
 
     def feed_audio(
         self, waveform: "np.ndarray",
-        store_memory: bool = False, streaming: bool = False,
+        store_memory: bool = False, streaming: bool = False, source: str = "user_message",
     ) -> dict:
         """Ухо слышит звук. Кусок транспорта звуком ещё не является: он идёт сегментатору, а всё остальное —
         просодия, чей это голос, слова, эпизод — случается ОДИН раз, на завершённом событии.
 
         - `store_memory=True` — весь клип есть одно событие (радио, пробы);
-        - `streaming=True` — живые куски режутся событиями (`/ws/audio`, `world/radio`).
+        - `streaming=True` — живые куски режутся событиями (`/ws/audio`, `world/radio`);
+        - `source` — чей звук: собеседник (`user_message`, микрофон) или источник, который субстрат включил сам (`radio`:
+          его слова входят речью, как книга, и ответа не ждут).
 
         Событие — то, что прозвучало; кусок — то, как оно доехало."""
         import numpy as _np
@@ -79,7 +81,7 @@ class Ear:
             stored = rt.sound_memory.remember(event, heard)
         except Exception:
             swallowed()
-        self._hear_words(event)
+        self._hear_words(event, source)
         # просодия события двигает NE/ACh, но никогда не валентность
         try:
             ar = self._prosodic_arousal(event)
@@ -91,10 +93,11 @@ class Ear:
             swallowed()
         return {"stored_memory": bool(stored), "is_self": False}
 
-    def _hear_words(self, wf) -> None:
+    def _hear_words(self, wf, source: str) -> None:
         """Слова звукового события — в поле речью: ухо слышит, что умеет само, учитель — остальное
-        (`LearnedHearing.listen`); услышанное толкает поле тем же путём, что набранный текст (`read_into_field`),
-        и ложится репликой в ленту. Ответа ухо не зовёт. Не голос (свист, шум) — слов нет."""
+        (`LearnedHearing.listen`); услышанное толкает поле тем же путём, что набранный текст (`read_into_field`). Реплика
+        собеседника ложится в ленту и ждёт ответа — его скажет бой мысли, который она открыла (`speech.inner_voice`); свой
+        включённый источник (радио) ответа не ждёт. Не голос (свист, шум) — слов нет."""
         from hearing.voice import is_voiced
         if not is_voiced(wf):
             return
@@ -102,8 +105,11 @@ class Ear:
         if not heard:
             return
         from speech.conversation import read_into_field
-        read_into_field(self.rt, heard, source="user_message")
-        self.rt._record_turn("user", heard, via="voice")
+        if source == "user_message":
+            self.rt._addressed = (heard, "voice")
+        read_into_field(self.rt, heard, source=source)
+        if source == "user_message":
+            self.rt._record_turn("user", heard, via="voice")
 
     # ── radio — a live sound source the substrate can feed itself ──────────────
     def tune_radio(self, source, loop: bool = True,

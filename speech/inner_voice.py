@@ -2,7 +2,9 @@
 (`said`): именованный чанк — своим именем, имя — своей частой формой, слово — именем, если мир сделал его формой имени.
 Язык кладёт путь в живую фразу, и сказанное входит в поле как своё («сам додумался»); свежему безымянному чанку язык
 предлагает слово, а волна его принимает или нет (`BeliefCore.name_gate`). Один рот — один голос: голос идёт вне такта,
-второй не начинается, пока звучит первый.
+второй не начинается, пока звучит первый. ОТВЕТ — ГОЛОС ТОГО ЖЕ БОЯ (одна дверь речи): реплика собеседника, услышанная ухом,
+открывает бой мысли, ответ готовится, пока она звучит, и выходит, когда бой осел к её концу (Levinson 2016; Bögels, Magyari &
+Levinson 2015); второй двери «нажми и говори», мимо уха, нет.
 """
 from __future__ import annotations
 
@@ -58,6 +60,12 @@ def _say(rt, settled: dict) -> None:
     («сам додумался») и продолжает бой уже озвученным: эхо своих слов второго голоса не рождает. Без языка (рта нет или он
     не ответил) мысль пишется, как думается, — путь боя словами, — и в поле заново не входит: эти слова в нём уже есть."""
     itog = settled["itog"]
+    asked = rt._addressed
+    if asked is not None and asked[1] == "chat":
+        return                                         # набранному отвечает круг разговора — второго голоса нет
+    if asked is not None:
+        _answer(rt, asked[0], itog)
+        return
     if len(itog) < 2:
         return
     path = " → ".join(str(x)[:40] for x in itog[:6])
@@ -82,6 +90,32 @@ def _say(rt, settled: dict) -> None:
         with rt._core:
             rt._bout.update(open=True, voiced=True, path=[], ticks=0,
                             cursor=(rt._last_heard[0] if rt._last_heard else None))
+    except Exception:
+        swallowed()
+
+
+def _answer(rt, heard: str, itog: list) -> None:
+    """Голос боя, открытого репликой собеседника, — ответ ей: язык получает услышанное и ленту разговора до неё (держимое поля
+    он читает сам, как в круге разговора); ответ ложится репликой и событием (его озвучивает интерфейс) и входит в поле как
+    своё. Рта нет — реплика ждёт следующего боя."""
+    if not rt.llm_gateway.active():
+        return
+    from speech.conversation import build_chat_history, read_into_field
+    rt._addressed = None
+    try:
+        text = rt.llm_gateway.chat(heard, rt.substrate, runtime=rt,
+                                   history=build_chat_history(rt, list(range(len(rt._chat_turns) - 1)))).strip()
+    except Exception:
+        swallowed()
+        return
+    if not text:
+        return
+    mid = rt._record_turn("baddle", text[:4000], via="voice_reply")
+    rt._emit_event("thought", {"text": text[:400], "itog": itog[:6], "node_id": int(mid)})
+    try:
+        read_into_field(rt, text, source="settled_thought")   # свой ответ входит в поле, как всякая своя речь
+        with rt._core:
+            rt._bout.update(voiced=True)
     except Exception:
         swallowed()
 

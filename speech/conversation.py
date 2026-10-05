@@ -200,6 +200,7 @@ def execute(rt: "Runtime", text: str, session_id: str | None = None,
     """Круг разговора: вход читается в поле, припоминание волной — один проход (строки идут и рту, и наружу), ответ
     рта — голос боя мысли, открытого входом; реплики ложатся в ленту (`_chat_turns`).
     → (ответ, id узла ответа, строки резонанса)."""
+    rt._addressed = (str(text), "chat")             # отвечает этот круг: голос боя, открытого входом, молчит
     laid = read_into_field(rt, text, source="user_message")["episodes"]   # прожитое этим входом себя не припоминает
     query = text_code(rt, text)
     sess_history = session_history(rt, session_id, prev_session_indices)
@@ -213,4 +214,5 @@ def execute(rt: "Runtime", text: str, session_id: str | None = None,
     record_session_turn(rt, session_id, u_idx, r_idx)
     with rt._core:
         rt._bout["voiced"] = True                    # ответ и есть голос этого боя мысли — второго не будет
+        rt._addressed = None
     return (response, r_idx, lines)

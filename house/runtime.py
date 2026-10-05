@@ -70,6 +70,9 @@ class Runtime(PersistenceMixin, SensorsMixin):
         self._n_inputs: int = 0                           # часы входов — сколько их разобрано (`_appraise`)
         self._last_llm_system_prompt: str = ""            # его системный промпт (окно для проб и царь-прогона)
         self._last_heard: "tuple[str, Any] | None" = None  # последнее слово (адрес волны) и его фазы — поле продолжает его само
+        # реплика собеседника, ждущая ответа: (текст, дверь — «voice» ухо потока, «chat» набранное). Голос боя мысли, который
+        #   она открыла, и есть ответ (`speech.inner_voice`); набранному отвечает круг разговора сам (`speech.conversation`)
+        self._addressed: "tuple[str, str] | None" = None
         self._theme: list = []                            # держимые слова без хабов (`field_theme`)
         # ухо (`hearing.ear.Ear`): слышимое, радио, свой голос, чей голос, книга речью. Рождается здесь, а не в
         #   `_birth_organs`: «что обычно следует за словом» оно читает из общего ядра (`_word_after`).
@@ -249,7 +252,8 @@ class Runtime(PersistenceMixin, SensorsMixin):
         from speech.inner_voice import said
         out = {"itog": said(self, b["path"]),
                "path": list(b["path"]), "steps": len(b["path"]), "ticks": int(b["ticks"]),
-               "voiced": bool(b["voiced"]) or len(b["path"]) < 2}
+               # одинокий перцепт — не мысль; но реплике собеседника отвечают, как бы короток ни был бой
+               "voiced": bool(b["voiced"]) or (len(b["path"]) < 2 and self._addressed is None)}
         b.update(open=False, cursor=None)
         return out
 

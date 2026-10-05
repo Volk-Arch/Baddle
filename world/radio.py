@@ -81,7 +81,7 @@ class RadioFeed:
 
     def _feed(self, c) -> None:
         try:
-            self.rt.ear.feed_audio(c, streaming=True)     # the mic path: perceive + VAD + remember
+            self.rt.ear.feed_audio(c, streaming=True, source="radio")   # the mic path, the substrate's own tuned source
         except Exception:
             swallowed()
 
