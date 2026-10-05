@@ -20,7 +20,7 @@ own times (`carla_full`) is judged at its declared step.
 частоте кадров и не в гироскопе. Тот же прогон со стартом лестницы от точки (scratch, подмена `InnerEye._window`) на
 ТЕХ ЖЕ кадрах отвечает, окно ли платит: окно ① ≥ 1.5× точки — да.
 
-usage: RT_SET=carla_live20 [N_FRAMES=…] PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/lived_record_probe.py
+usage: RT_SET=carla_ring_0919 [N_FRAMES=…] PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/lived_record_probe.py
 """
 import os
 import pickle
@@ -33,7 +33,7 @@ _ROOT = os.path.dirname(_HERE)
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 os.environ.setdefault("BADDLE_AUTO_LOAD", "0")
-os.environ.setdefault("RT_SET", "carla_live20")
+os.environ.setdefault("RT_SET", "carla_ring_0919")   # запись, которая есть в media (carla_live20 снята)
 try:
     sys.stdout.reconfigure(encoding="utf-8")
 except Exception:

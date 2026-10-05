@@ -54,7 +54,6 @@ class LearnedHearing:
     """Heard sound → word, by aligning the heard trajectory to the known ones. vosk teaches; it atrophies."""
 
     _MIN_CONTRAST = 3      # below this many words the honest answer is «не знаю» (no distribution to speak against)
-    _Z_BAR = 2.0           # outlier-close / familiar-distance margin, the convention the substrate already uses
     _MATURE_EXPOSURES = 3  # a word isn't trusted on its own until heard this many times (a child, not one hearing)
 
     def __init__(self, succession=None):
@@ -75,7 +74,9 @@ class LearnedHearing:
         self._voice_m2 = None
         self._read_words = 0                         # слов прочитано за жизнь
         self._read_new = 0                           # …из них незнакомых: своя типичная новизна (`novelty_optimum`)
-        # how close a word usually is to itself (Welford over DTW) — the bar that turns an unknown away
+        # КАК ДАЛЕКО СЛОВО ОБЫЧНО ОТ СЕБЯ (Уэлфорд над DTW): хвост здесь — своя изменчивость сказываний, не чужие выбросы, и бар
+        #   дома берётся средним ⊕ σ той же меры (`OUT_OF_ORDINARY / 1.4826` разбросов; медианой ⊕ MAD правый хвост своих же
+        #   сказываний отвергался — learned_hearing 15/24 против 19/24, 10-05); дальше — слово не это
         self._match_n = 0
         self._match_mean = 0.0
         self._match_m2 = 0.0
@@ -271,10 +272,13 @@ class LearnedHearing:
     # ── recognition, top-down ─────────────────────────────────────────────────────────
     def _match_word(self, seq, expect: Optional[str] = None, mu: float = 0.0) -> tuple:
         """Align the heard trajectory to each known word (nearest of its exemplars); keep the closest only if it is
-        an outlier-close among the words and as close as a word usually is to itself — else «не разобрал».
+        out of the ordinary close among the words (the house bar, lower tail) and as close as a word usually is to itself
+        — else «не разобрал».
 
-        `expect` pulls the expected word's distance in by up to Z·`mu`·σ, so context picks which word; the
-        familiar-distance guard reads the raw distance, so the ear still decides whether. → (word|None, confidence)."""
+        `expect` pulls the expected word's distance in by up to the house bar · `mu` · σ, so context picks which word;
+        the familiar-distance guard reads the raw distance, so the ear still decides whether. → (word|None, confidence)."""
+        from house.laws import OUT_OF_ORDINARY, adaptive_resonance_threshold
+        k = OUT_OF_ORDINARY / 1.4826                   # бар дома в разбросах σ — у величин, чей хвост их же изменчивость
         words = list(self._trajectories)
         if len(words) < self._MIN_CONTRAST or seq.shape[0] == 0:
             return (None, 0.0)
@@ -285,16 +289,15 @@ class LearnedHearing:
         decide = dist
         if expect in self._trajectories and mu > 0.0:
             decide = dist.copy()
-            decide[words.index(expect)] -= self._Z_BAR * float(mu) * float(dist.std())
+            decide[words.index(expect)] -= k * float(mu) * float(dist.std())
         best = int(np.argmin(decide))
         rest = np.delete(decide, best)
-        sd = float(rest.std())
-        z = (float(rest.mean()) - float(decide[best])) / sd if sd > 1e-9 else 0.0
-        if z < self._Z_BAR:                           # not clearly closer to one word than the rest
-            return (None, self._conf(dist[best]))
+        if not float(decide[best]) < adaptive_resonance_threshold(rest, OUT_OF_ORDINARY, self._MIN_CONTRAST - 1,
+                                                                  robust=True, lower_tail=True):
+            return (None, self._conf(dist[best]))      # not clearly closer to one word than the rest
         if self._match_n >= 4:                         # farther than a word ever is from itself → unknown
             sd_m = (self._match_m2 / self._match_n) ** 0.5
-            if float(dist[best]) > self._match_mean + self._Z_BAR * sd_m:
+            if float(dist[best]) > self._match_mean + k * sd_m:
                 return (None, self._conf(dist[best]))
         self._trajectories[words[best]][near[best][1]][1] += 1.0   # выигравший экземпляр углубляется — ночь его сохранит
         return (words[best], self._conf(dist[best]))

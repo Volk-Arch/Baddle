@@ -26,6 +26,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from house.determinism import pin  # noqa: E402
+pin()                                      # рот без шума и сиды — судья повторяем (шум piper качал его прогон от прогона)
 from speech.mouth import synthesize as _piper_say  # noqa: E402
 
 

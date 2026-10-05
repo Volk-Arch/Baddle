@@ -24,6 +24,8 @@ try:
 except Exception:
     pass
 import numpy as np
+from house.determinism import pin
+pin()                                      # рот без шума — судья повторяем
 
 WORDS = """дождь мокро сапоги сухо кофе кот ток дом дым сон нос сок сук лес лис луг лук мир мор мышь
 дорога машина перекрёсток поворот светофор улица город парк река мост берег небо солнце ветер снег лёд
@@ -53,7 +55,7 @@ def _say(word: str, length_scale: float) -> "np.ndarray | None":
     from speech import mouth as piper_voice
     out = os.path.join(tempfile.gettempdir(), "baddle_word_probe.wav")
     try:
-        subprocess.run([piper_voice._exe(), "-m", piper_voice._model(), "--length_scale", f"{length_scale:.3f}", "-f", out],
+        subprocess.run([piper_voice._exe()] + piper_voice._voice() + ["--length_scale", f"{length_scale:.3f}", "-f", out],
                        input=word.encode("utf-8"), cwd=os.path.join(piper_voice._dir(), "piper"),
                        capture_output=True, timeout=60, check=True)
         x = piper_voice._spoken(out)

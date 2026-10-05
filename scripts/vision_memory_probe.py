@@ -7,14 +7,14 @@
 Бар (пре-регистрировано): на втором круге после сна и загрузки попадание ≥ 50% стартов, у которых прежняя яма рядом (как
 без сна на `carla_live20`: 85% третий круг, 52% второй — берём второй), чужих ≤ 1; классы — те же, что у ⑥
 (`report_places`), не второй классификатор (окна кандидатов по одометрии у органа нет с 09-16 — класса «окно» нет). Истина загруженных видов — поза кадра, где их рыли на первом круге.
-Run: PYTHONIOENCODING=utf-8 RT_SET=carla_live20 .venv/Scripts/python.exe scripts/vision_memory_probe.py  (~12 мин)
+Run: PYTHONIOENCODING=utf-8 RT_SET=carla_live2048 .venv/Scripts/python.exe scripts/vision_memory_probe.py  (~12 мин)
 """
 from __future__ import annotations
 import os
 import sys
 import tempfile
 os.environ.setdefault("BADDLE_AUTO_LOAD", "0")
-os.environ.setdefault("RT_SET", "carla_live20")
+os.environ.setdefault("RT_SET", "carla_live2048")   # запись, которая есть в media (carla_live20 снята)
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 try:
     sys.stdout.reconfigure(encoding="utf-8")
