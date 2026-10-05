@@ -23,7 +23,7 @@ life() {  # k
     BADDLE_LIGHTS="${BADDLE_LIGHTS:-0}" CL_TRAFFIC="${CL_TRAFFIC:-12}" CL_ONLY=substrate CL_SECONDS="$SEC" CL_COLD_PLACES=1 \
     CL_OBSTACLE="${CL_OBSTACLE:-40:0.0}" "$PY" scripts/lived_judge_probe.py > "$R/life$1_own.log" 2>&1
   rc=$?; engine_down; echo "$(date +%T) life $1 EXIT $rc" >> "$LOG"
-  grep "связка\|^substrate \|чем коснулось\|ЭЛЕМЕНТАРНО\|РАЗГОВОР\|СТОЯ\|РУКИ\|объезд:\|мозжечок:\|Traceback\|Error" "$R/life$1_own.log" \
+  grep "связка\|^substrate \|чем коснулось\|ЭЛЕМЕНТАРНО\|РАЗГОВОР\|СТОЯ\|РУКИ\|ТАКТ\|объезд:\|мозжечок:\|Traceback\|Error" "$R/life$1_own.log" \
     | sed "s/^/  [life$1] /" >> "$LOG"
   mp=$(grep -o "след руля: .*pkl" "$R/life$1_own.log" | sed "s/след руля: //" | tr '\' '/')
   if [ -n "$mp" ] && [ -f "$mp" ]; then cp "$mp" "$R/life$1_motor.pkl"; fi

@@ -470,7 +470,15 @@ def live(condition: str, rt=None) -> dict:
     rec = {"surprise": [], "explained": [], "act_res": [], "g_lon": [], "g_lat": [], "step_pace": [],
            "world_pace": [], "step_world_pace": [],
            "yaw": [], "hits": 0, "ticks": 0, "thick": 0, "t0": None, "steps": [], "why": {}, "motor_trace": [],
-           "kinds": [], "story": []}
+           "kinds": [], "story": [], "tact": [], "nights": 0}
+    # ⊙ ТАКТ (роадмап III · 6): чего стоит тик тела и взгляд в стенке и сколько ночей пришло, пока тело жило мир — снаружи, обёрткой
+    import memory.night as _night
+    _rem = _night.run_rem_cycle
+
+    def _counted_night(*a, **kw):
+        rec["nights"] += 1
+        return _rem(*a, **kw)
+    _night.run_rem_cycle = _counted_night
     dump = (_Dump(DUMP if condition == "autopilot" else DUMP + "_own", SECONDS)
             if (DUMP and pose_log is not None) else None)                       # что взял парво — записью (3)
     tl = threading.local()                  # время кадра, который несёт этот поток
@@ -518,7 +526,9 @@ def live(condition: str, rt=None) -> dict:
     def feed_video_frame(*a, **kw):
         if dump is not None and kw.get("parvo") and kw.get("frame_right") is not None:
             dump.take(a[0], kw["frame_right"], kw["depth_law"], (float(tl.meta[S_POSE_PITCH]), float(tl.meta[S_POSE_ROLL])))
+        _t = time.perf_counter()
         tr = _fvfr(*a, **kw)
+        rec["tact"].append((bool(kw.get("parvo")), time.perf_counter() - _t))
         if rec["t0"] is None:
             rec["t0"] = time.time()
         rec["ticks"] += 1
@@ -620,6 +630,7 @@ def live(condition: str, rt=None) -> dict:
         time.sleep(0.5)
     run.stop()
     rt.feed_video_frame, rt.vision.world_step = _unwrapped
+    _night.run_rem_cycle = _rem
     wall = max(1e-6, (time.time() - rec["t0"]) if rec["t0"] else 1e-6)
     world_s = max(1e-6, float(run.sim_time))
     _wp = np.asarray(rec["step_world_pace"], dtype=float)
@@ -651,7 +662,8 @@ def live(condition: str, rt=None) -> dict:
            "touch": touches(rec["kinds"], world_s), "story": story(rec, world_v, pose_log),
            "elementary": elementary(rec["kinds"], pose_log),
            "standing": standing(rec),
-           "hands": hands_acts(rec, world_s)}
+           "hands": hands_acts(rec, world_s),
+           "tact": tact(rec, run, world_s)}
     if pose_log is not None and os.path.exists(pose_log):
         import pickle
         with open(pose_log[:-4] + "_steps.pkl", "wb") as f:     # сырьё: переигровка судьи офлайн — секунды
@@ -772,6 +784,17 @@ def print_elementary(el: dict) -> None:
         print(f"      {j['t']:5.1f} с · путь {j['path_m']:3.0f} м · вход {j['pace']:4.1f} м/с · внутри {j['inside_s']:4.1f} с · "
               f"по дороге {'да' if j['on_road'] else 'НЕТ'} · {turn} · после выхода {side}"
               f"{'' if j['whole'] else ' · нога кончилась раньше'}")
+
+
+def tact(rec: dict, run, world_s: float) -> dict:
+    """Такт ноги: тонкий тик (тело и руль) и взгляд (парво) стенкой, мс; ночей на ходу; почему мир кончился — ошибкой,
+    сроком мира или страховкой стенки (`WALL_CAP_S`: мир не дожил своего срока)."""
+    thin = np.asarray([dt for parvo, dt in rec["tact"] if not parvo], dtype=float) * 1000.0
+    eye = np.asarray([dt for parvo, dt in rec["tact"] if parvo], dtype=float) * 1000.0
+    return {"thin_p90": float(np.percentile(thin, 90)) if thin.size else float("nan"),
+            "eye_p50": float(np.percentile(eye, 50)) if eye.size else float("nan"),
+            "nights": int(rec["nights"]),
+            "end": str(run.error) if run.error else ("сроком" if world_s >= SECONDS - 1.0 else "страховкой стенки")}
 
 
 def standing(rec: dict) -> dict:
@@ -1192,6 +1215,9 @@ def main():
         print_elementary(r["elementary"])
         sd = r["standing"]
         print(f"   СТОЯ: ход тела p90 {sd['p90']:.2f} м/с на {sd['n']} шагах мира стоя" if sd["n"] else "   СТОЯ: шагов стоя нет")
+        tc_ = r["tact"]
+        print(f"   ТАКТ: мира {r['world_s']:.0f} с за {r['wall_s']:.0f} с стенки · тонкий p90 {tc_['thin_p90']:.1f} мс · глаз p50 "
+              f"{tc_['eye_p50']:.1f} мс · ночей на ходу {tc_['nights']} · мир кончился: {tc_['end']}")
         ha = r["hands"]
         print(f"   РУКИ: колесо держится {ha['held'] * 100:.0f}% тиков · трогается {ha['acts_per_min']:.1f} раз в минуту")
         for msg, resp, wdt, sdt, theme in r["talk"]:

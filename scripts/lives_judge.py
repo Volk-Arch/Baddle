@@ -14,7 +14,9 @@ Bars (the live chain's pre-registration, 10-04):
     every life that stood (pre-registered 10-04 with the pace by the otoliths' gravity model);
   7 the edge's meaning tells kerb from marking: before 10-04 night — in the last life the dark edge's meaning exceeds the
     light's by ≥ 0.2 (live35); since the meaning by readings (bundle v6.6) — the lived meaning's AUC kerb against marking on the
-    ring's edges by the world's map (`edge_meaning_judge`) ≥ 0.65 in the last life (pre-registered 10-04, live36).
+    ring's edges by the world's map (`edge_meaning_judge`) ≥ 0.65 in the last life (pre-registered 10-04, live36);
+  8 the tact (roadmap III · 6, pre-registered 10-05): the thin tick p90 ≤ 50 ms and no night while the body lives the world, in
+    every life.
 
 usage: .venv/Scripts/python.exe scripts/lives_judge.py <results dir>"""
 import json
@@ -26,6 +28,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 ELEM = re.compile(r"ЭЛЕМЕНТАРНО: другие (\d+) · стоящее (\d+) · бордюр (\d+) · ехало (\d+)% \(самая долгая стоянка ([\d.]+) с\) · "
                   r"на дороге (\d+)% · путь (\d+) м")
 STAND = re.compile(r"СТОЯ: ход тела p90 ([\d.]+) м/с на (\d+) шагах")
+TACT = re.compile(r"ТАКТ: мира (\d+) с за (\d+) с стенки · тонкий p90 ([\d.]+|nan) мс · глаз p50 ([\d.]+|nan) мс · ночей на ходу (\d+)")
 # ответ рта бывает в несколько строк: «· N с стенки» стоит на последней из них
 TALK = re.compile(r"РАЗГОВОР НА ХОДУ: .*? · (\d+) с стенки, мир прожил ([\d.]+) с", re.S)
 
@@ -42,6 +45,9 @@ def main() -> int:
         talks = [(float(a), float(b)) for a, b in TALK.findall(txt)]
         sm = STAND.search(txt)
         stood = None if sm is None or int(sm.group(2)) == 0 else float(sm.group(1))
+        tm = TACT.search(txt)
+        tact = None if tm is None else (float(tm.group(1)), float(tm.group(2)), float(tm.group(3)), float(tm.group(4)),
+                                        int(tm.group(5)))
         bounds, edge = {}, None
         b = os.path.join(R, f"life{k}.json")
         if os.path.exists(b):
@@ -59,7 +65,7 @@ def main() -> int:
                 edge = (mean["edge"][0] / mean["edge"][1] if "edge" in mean
                         else tuple(round(mean[k][0] / mean[k][1], 3) for k in ("light", "dark")))
         lives.append({"k": k, "e": None if m is None else [float(x) for x in m.groups()], "bounds": bounds, "edge": edge,
-                      "talks": talks, "stood": stood})
+                      "talks": talks, "stood": stood, "tact": tact})
     print(f"{'life':>4} {'others':>6} {'stand':>5} {'curb':>4} {'drove':>6} {'stop s':>6} {'road':>5} {'path':>5}  bounds · edge · talk")
     for L in lives:
         e = L["e"]
@@ -111,6 +117,13 @@ def main() -> int:
         print(f"[{'PASS' if b7 else 'FAIL'}] 7 the lived meaning tells kerb from marking: AUC "
               f"{' → '.join(str(L['edge']) for L in ok)} (last ≥ 0.65)")
         bars.append(b7)
+    tacts = [L for L in ok if L["tact"] is not None]
+    if tacts:
+        b8 = all(L["tact"][2] <= 50.0 and L["tact"][4] == 0 for L in tacts)
+        print(f"[{'PASS' if b8 else 'FAIL'}] 8 the tact: " + " · ".join(
+            f"life {L['k']}: world {L['tact'][0]:.0f} s in {L['tact'][1]:.0f} s wall, thin p90 {L['tact'][2]:.1f} ms, "
+            f"eye p50 {L['tact'][3]:.1f} ms, nights {L['tact'][4]}" for L in tacts))
+        bars.append(b8)
     print(f"VERDICT lives: {sum(bars)} of {len(bars)} bars")
     return 0 if all(bars) else 1
 
