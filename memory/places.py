@@ -240,8 +240,8 @@ class PlaceFloor:
         return sorted({int(pf.well[j]) for j in (int(self._place_at), int(self._place_at) + 1) if 0 <= j < n})
 
     def plan_wells(self) -> set:
-        """Ямы мест, которые мысль держит впереди (`Runtime._plan`, узлы «место:p»); читают руль и чтение места после
-        разрыва мира."""
+        """Ямы мест, которые мысль держит впереди (`Runtime._plan`, узлы «место:p»); читает их само
+        чтение места, потерявшее себя после разрыва мира; руля места не правят."""
         return {int(str(k)[len("место:p"):]) for k in self.rt._plan
                 if str(k).startswith("место:p") and str(k)[len("место:p"):].isdigit()}
 
