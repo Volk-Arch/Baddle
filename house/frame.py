@@ -233,7 +233,8 @@ class Stream:
         #   сказанное вслед взгляду, назовёт вещь им (`ThingFloor.name_attended`)
         dug = m["dug"]
         st = self.rt.gaze.hold
-        st["well"], st["view"], st["name"] = (int(dug["w"]), m["view"], known["name"]) if dug is not None else (None, None, None)
+        st["well"], st["view"], st["name"], st["conf"] = ((int(dug["w"]), m["view"], known["name"], known["conf"])
+                                                          if dug is not None else (None, None, None, 0.0))
         # ④ куда смотреть дальше — по этому взгляду
         self._gaze_next(m, ex, own, dt=dt)
         # `paired` в следе: читатель видит, живы ли дальность и сведение в этом кадре, а не натыкается на `nan`

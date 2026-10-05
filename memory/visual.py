@@ -125,24 +125,34 @@ def _device_unit(view):
 
 
 class Familiar:
-    """УЗНАВАНИЕ — ЗНАКОМОСТЬ, НЕ АЛЬБОМ (Игорь 09-19: «узнаём точно, а вспомнить не можем — хранится не картинка»). Вид
-    проходит редкое случайное расширение (зернистый слой, активны сильнейшие), и у слова ослабляются веса клеток, которые
-    сработали на его видах: память слова — `_GRANULE` бит, видов она не хранит и с числом взглядов не растёт (Bogacz &
-    Brown 2003: ёмкость «видел / не видел» на порядки выше ёмкости воспроизведения). Вид кодируется тем, чем он отличается
-    от среднего всего виденного (разделение образов: виды разных вещей делят общую форму спектра) — среднее одно, размера
-    вида. Знакомость — ГРАДУИРОВАННАЯ, на каждое имя: решения «назвать» у неё нет (10-05: ворота «из ряда вон против
-    обычного» сняты — называет поле, когда индекс гиппокампа и знакомость согласны, `ThingFloor._read_dug`). Сработавшие
-    клетки (`cells`) — код вещи этого взгляда: его же гиппокамп держит указателями эпизода вещи. Живёт там же, где вид (на
-    устройстве: вид мелких клеток — 108 тыс. чисел): зернистый слой, средний вид и биты слов — там, на хост едут только
-    знакомости слов."""
+    """ПЕРИРИНАЛЬНАЯ КОРА — код вещи и её ТОЖДЕСТВО (10-05; ключ — вещь, не слово). Вид — тем, чем он отличается от среднего
+    видов, прожитых под словом мира (разделение образов: виды разных вещей делят общую форму спектра; среднее одно, размера
+    вида; ⊗ среднее всех осмотров 10-05 — код дрейфовал за весь первый круг, ложных имён втрое больше), — проходит
+    редкое случайное расширение (зернистый слой, активны сильнейшие): сработавшие клетки (`cells`) — код вещи этого взгляда.
+    ТОЖДЕСТВО — какие клетки вещь зажигала во всех своих встречах (`_units`): его кладёт НОЧЬ из индекса гиппокампа (`consolidate`
+    — кора учится медленно, повтором эпизодов: McClelland и др. 1995), не один показ днём; эпизод ложится в тождество, похожее на
+    него как ТОТ ЖЕ НАБОР (доля общих клеток больше половины объединения — закон тождества чанка; ⊗ «знакомо из ряда вон» 10-05:
+    выросшее тождество знакомо всякому эпизоду, и 382 эпизода слились в 11) и не названное миром иначе, — иначе новое.
+    Знакомость вида тождеству — доля его клеток сверх случайной доли самого тождества: вобравшее многое не становится хабом
+    (Bogacz & Brown 2003: читатели знакомости независимы). «Знаю, что это» — тождество из ряда вон знакомее прочих на глубине
+    покоя, которую держит модулятор (`recognise(depth)`); «знаю, но слова нет» — тождество без имени. Связь «тождество → имя»
+    учится словом мира ОШИБКОЙ (Рескорла — Вагнер; Oppenheim, Dell & Schwartz 2010): услышанное крепнет, соперники слабеют.
+    ВИД ≠ ЕДИНИЧНАЯ ВЕЩЬ: имя одного тождества на похожее не переносится; имя, которым мир звал многие тождества, — вид, и оно
+    переносится на новый пример, знакомый их сумме. Живёт там же, где вид (на устройстве: вид мелких клеток — 108 тыс. чисел)."""
 
-    __slots__ = ("_gran", "_mean", "_n", "words")
+    __slots__ = ("_gran", "_mean", "_n", "_units", "lived", "names")
 
     def __init__(self) -> None:
         self._gran = None                          # зернистый слой: из каких входов вида собирает каждая зернистая клетка
         self._mean = None                          # средний вид всего виденного (единичные виды) — против него кодируется вид
         self._n = 0
-        self.words: dict = {}                      # слово → биты: вес зернистой клетки ещё цел (True) или ослаблен его видами
+        self._units = None                         # тождества × клетки: что вещь зажигала во всех своих встречах (устройство)
+        self.lived = np.zeros(0)                   # сколько встреч легло в тождество
+        self.names: list = []                      # тождество → {имя: ожидание ∈ [0, 1]} — связь, выученная словом мира
+
+    @property
+    def n_units(self) -> int:
+        return int(self.lived.size)
 
     def _active(self, view, learn: bool):
         """Зернистые клетки, сработавшие на вид (номера на устройстве): вид против среднего виденного, k сильнейших."""
@@ -164,39 +174,92 @@ class Familiar:
             s = s + g[:, k]
         return torch.topk(s, _ACTIVE, sorted=False).indices
 
-    def cells(self, view):
-        """Код вещи этого взгляда — зернистые клетки, сработавшие на вид (номера на устройстве); чтение, ничего не пишущее."""
-        return self._active(view, learn=False)
+    def cells(self, view, learn: bool = False):
+        """Код вещи этого взгляда — зернистые клетки, сработавшие на вид (номера на устройстве). `learn` — вид прожит под словом
+        мира и входит в среднее; чтение (осмотр, слово между взглядами, проба) ничего не пишет."""
+        return self._active(view, learn)
 
-    def live(self, word: str, view) -> None:
-        """Вид прожит под словом `word` (слово учителя или непрерывность названного файла): веса его клеток у слова
-        ослабляются."""
-        import torch
-        a = self._active(view, learn=True)
-        bits = self.words.get(word)
-        if bits is None:
-            bits = self.words[word] = torch.ones(_GRANULE, dtype=torch.bool, device=a.device)
-        bits[a] = False
+    @staticmethod
+    def _over(rows, cells) -> np.ndarray:
+        """Знакомость клеток `cells` (номера) каждой строке ∈ [0, 1] — доля их, что строка зажигала, сверх её случайной доли."""
+        f = rows[:, cells].double().mean(dim=1)
+        p = rows.double().mean(dim=1)
+        return ((f - p) / (1.0 - p).clamp_min(1e-12)).clamp(0.0, 1.0).cpu().numpy()
 
-    def known(self, cells) -> dict:
-        """Знакомость вида (его клеток `cells`) каждому слову ∈ [0, 1] — доля сработавших клеток, чьи веса у слова ослаблены, СВЕРХ СЛУЧАЙНОЙ ДОЛИ
-        САМОГО СЛОВА (доли всех его клеток, что он ослабил): слово, прожившее много видов, знакомо всякому виду «случайно» и
-        становилось хабом, знакомым всему (мерено 10-03, `carla_live2048`: «сад» с 95 видами забирал все 602 взгляда на «лес» с
-        3, своё имя — на 5…11% взглядов); одна передача на хост."""
-        if not self.words:
-            return {}
+    def _name_of(self, u: int) -> "str | None":
+        """Имя тождества — то, которого оно ждёт сильнее, чем нет (> ½); иначе слова нет."""
+        nm = self.names[u]
+        best = max(nm, key=nm.get) if nm else None
+        return best if best is not None and nm[best] > HALF_SATURATED else None
+
+    def recognise(self, cells, depth: float) -> "tuple[str | None, float, int | None]":
+        """Знаю ли, что это: тождество, которому вид знакомее, — из ряда вон среди всех на глубине покоя `depth` (разбросов;
+        держит модулятор); его имя — или слова нет («знаю, но не помню»). Тождества нет — ВИД: имя, которым мир звал многие
+        тождества, если сумме их клеток вид знаком из ряда вон на той же глубине. → (имя | None, знакомость, тождество | None)."""
+        from house.laws import ADAPTIVE_MIN_SAMPLES, adaptive_resonance_threshold
+        n = self.n_units
+        if n < ADAPTIVE_MIN_SAMPLES:
+            return None, 0.0, None
+        m = self._over(self._units[:n], cells)
+        bar = adaptive_resonance_threshold(m, sigma_k=depth, robust=True)
+        j = int(np.argmax(m))
+        if m[j] > bar:
+            return self._name_of(j), float(m[j]), j
+        kinds: dict = {}
+        for u in range(n):
+            nm = self._name_of(u)
+            if nm is not None:
+                kinds.setdefault(nm, []).append(u)
+        best = (None, 0.0)
+        for nm, us in kinds.items():
+            if len(us) > 1:
+                k = float(self._over(self._units[us].any(dim=0, keepdim=True), cells)[0])
+                if k > bar and k > best[1]:
+                    best = (nm, k)
+        return best[0], best[1], None
+
+    def consolidate(self, code, name: "str | None", heard: int) -> int:
+        """Ночь проигрывает эпизод вещи (`code` — клетки, что она зажигала в этой встрече, строкой на устройстве; `name` — имя,
+        которое дал мир, или None; `heard` — сколько раз мир его сказал: каждое услышанное учит связь заново): эпизод ложится в тождество, с которым он ТОТ ЖЕ НАБОР (общих клеток больше половины
+        объединения), если мир не звал их по-разному, иначе — новое тождество; имя учит связь ошибкой. → тождество."""
         import torch
-        a = cells
-        names = list(self.words)
-        bits = torch.stack([self.words[w] for w in names])
-        f = (1.0 - bits[:, a].double().mean(dim=1)).cpu().numpy()
-        p = (1.0 - bits.double().mean(dim=1)).cpu().numpy()                # случайная доля слова
-        ex = np.clip((f - p) / np.maximum(1.0 - p, 1e-12), 0.0, 1.0)
-        return {w: float(x) for w, x in zip(names, ex)}
+        n = self.n_units
+        j = None
+        if n and bool(code.any()):
+            rows = self._units[:n]
+            same = ((rows & code).sum(dim=1).double() / (rows | code).sum(dim=1).double().clamp_min(1.0)).cpu().numpy()
+            k = int(np.argmax(same))
+            if same[k] > HALF_SATURATED and (name is None or self._name_of(k) in (None, name)):
+                j = k
+        if j is None:
+            if self._units is None or n >= self._units.shape[0]:
+                grown = torch.zeros((max(16, 2 * n), _GRANULE), dtype=torch.bool, device=code.device)
+                if self._units is not None:
+                    grown[:n] = self._units[:n]
+                self._units = grown
+            j = n
+            self._units[j] = code
+            self.lived = np.append(self.lived, 0.0)
+            self.names.append({})
+        else:
+            self._units[j] |= code
+        self.lived[j] += 1.0
+        if name is not None:
+            # РЕСКОРЛА — ВАГНЕР по именам тождества: услышанное ждётся к 1, прочие — к 0, половиной пути за каждое услышанное
+            #   (одно — ровно «не знаю», ½; имя звучит, когда ждётся сильнее, чем нет)
+            nm = self.names[j]
+            if name not in nm:
+                nm[name] = 0.0                         # ещё не ждётся
+            for _ in range(max(1, int(heard))):
+                for key in nm:
+                    nm[key] += HALF_SATURATED * ((1.0 if key == name else 0.0) - nm[key])
+        return j
 
     def to_dict(self) -> dict:
+        units = self._units[:self.n_units].cpu().numpy() if self.n_units else np.zeros((0, 0), bool)
         return {"mean": None if self._mean is None else [float(a) for a in self._mean.cpu().numpy()], "n": int(self._n),
-                "words": {w: np.packbits(b.cpu().numpy()).tobytes().hex() for w, b in self.words.items()}}
+                "units": [np.packbits(u).tobytes().hex() for u in units], "lived": self.lived.tolist(),
+                "names": [dict(nm) for nm in self.names]}
 
     @classmethod
     def from_dict(cls, d: dict) -> "Familiar":
@@ -205,7 +268,8 @@ class Familiar:
         f = cls()
         f._mean = None if d["mean"] is None else torch.as_tensor(np.asarray(d["mean"], dtype=np.float64), device=dev)
         f._n = int(d["n"])
-        f.words = {w: torch.as_tensor(np.unpackbits(np.frombuffer(bytes.fromhex(h), dtype=np.uint8))[:_GRANULE].astype(bool),
-                                      device=dev)
-                   for w, h in d["words"].items()}
+        rows = [np.unpackbits(np.frombuffer(bytes.fromhex(h), dtype=np.uint8))[:_GRANULE].astype(bool) for h in d["units"]]
+        f._units = torch.as_tensor(np.stack(rows), device=dev) if rows else None
+        f.lived = np.asarray(d["lived"], dtype=float)
+        f.names = [{str(k): float(v) for k, v in nm.items()} for nm in d["names"]]
         return f

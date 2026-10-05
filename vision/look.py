@@ -274,10 +274,11 @@ class Vision:
         where = place["view"] or (f"p{rt.place._place_prev}" if m["event"] and rt.place._place_prev is not None else None)
         if laid["key"] is not None:
             rt.substrate.hippocampus.bind(laid["key"], laid["cells"], m["layout"], m["walked"], where,
-                                          laid["name"] if laid["lived"] else None, ts=float(rt.loop.ts),
+                                          laid["name"] if laid["lived"] else None, laid["heard"], ts=float(rt.loop.ts),
                                           felt=float(rt.loop.state.valence))
         return {"paired": m["paired"],
                 "world": m["world"],     # прожитое кадра: шаг мира прямым взглядом
                 "place": place,          # какое это место — «я это видел» или только что положенный вид
                 "thing": laid["key"],    # яма, в которую лёг осмотр (`t{n}`) — её файл держит взгляд потока
-                "name": laid["name"]}    # имя, на котором осел осмотр — его скажет рот
+                "name": laid["name"],    # имя, на котором осел осмотр — его скажет рот, если пропустит его порог
+                "conf": laid["conf"]}

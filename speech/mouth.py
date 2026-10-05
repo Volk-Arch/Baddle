@@ -149,3 +149,46 @@ def substrate_voice_params(state) -> dict:
     except Exception:
         swallowed()
     return {"f0": round(f0, 2), "rate": round(rate, 3)}
+
+
+#: память исходов рта — в ОТЧЁТАХ: последние двести (единица — сам отчёт, как у входов речи)
+_OUTCOMES = 200.0
+
+
+class Release:
+    """ПОРОГ РТА (Koriat & Goldsmith 1996): рот говорит узнанное имя, если его уверенность выше порога, выученного ИСХОДОМ — что
+    мир сказал о вещи после того, как рот её назвал: правые отчёты и неправые. Порог — середина между обычной уверенностью
+    неправых и правых, пока прожиты обе; прожиты одни неправые — их обычная; иначе рот говорит. В поле рот не пишет."""
+
+    __slots__ = ("right", "wrong", "_k")
+
+    def __init__(self) -> None:
+        from house.laws import ADAPTIVE_MIN_SAMPLES, OUT_OF_ORDINARY, Lived
+        self.right = Lived(_OUTCOMES, ADAPTIVE_MIN_SAMPLES, OUT_OF_ORDINARY)
+        self.wrong = Lived(_OUTCOMES, ADAPTIVE_MIN_SAMPLES, OUT_OF_ORDINARY)
+        self._k = 0.0                                    # часы отчётов
+
+    def bar(self) -> float:
+        r, w = self.right.center(), self.wrong.center()
+        if w is None:
+            return float("-inf")
+        return w if r is None else 0.5 * (r + w)
+
+    def says(self, conf: float) -> bool:
+        return float(conf) > self.bar()
+
+    def outcome(self, conf: float, right: bool) -> None:
+        """Мир ответил на отчёт рта с уверенностью `conf`: прав ли он был."""
+        self._k += 1.0
+        (self.right if right else self.wrong).add(float(conf), self._k)
+
+    def to_dict(self) -> dict:
+        return {"right": self.right.to_list(), "wrong": self.wrong.to_list(), "k": self._k}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Release":
+        r = cls()
+        r.right.restore(d["right"])
+        r.wrong.restore(d["wrong"])
+        r._k = float(d["k"])
+        return r

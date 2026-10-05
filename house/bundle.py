@@ -39,6 +39,7 @@ class PersistenceMixin:
                 "witness": self.vision.cone.witness_to_dict(),    # свидетели пути — прожитая анатомия глаз (на своей камере)
                 "meaning": self.vision.cone.meaning_to_dict(),    # смысл прочтённого — прожитый исходом акта
                 "acts": self.acts.to_dict(),                 # что делают звенья — процедурная память
+                "mouth": self.mouth.to_dict(),               # порог рта — выучен исходом отчётов
                 "loop": {"ts": float(self.loop.ts), "mass_waking": float(self._mass_waking)},   # давление сна — от неё
             }
 
@@ -93,7 +94,7 @@ class PersistenceMixin:
         pf = self.place._places
         if pf is not None and pf.n and int(pf.V.shape[1]) != self.place.layout_width():
             # карта мест другой раскладки (другого кода места) просыпается холодной: её виды этой раскладкой не читаются
-            dead = {f"место:p{w}" for w in range(int(pf.where.shape[0]))}
+            dead = {f"место:p{w}" for w in range(int(pf.lived.size))}
             if self.substrate.belief_core is not None:
                 self.substrate.belief_core.forget(dead)
             self.place._places = None
@@ -112,6 +113,8 @@ class PersistenceMixin:
             notes.append("acts absent: the links wake cold")
         else:
             self.acts.from_dict(data["acts"])
+        from speech.mouth import Release
+        self.mouth = Release.from_dict(data["mouth"])
         self._last_load_note = notes
         self.loop.ts = float(loop_data["ts"])
         self._mass_waking = float(loop_data["mass_waking"])

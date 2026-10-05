@@ -61,14 +61,16 @@ class ThingFloor:
         (`Gaze.hold["name"]`). Слово учителя — форма, которую мир кладёт в имя (`_name_form`, узнанное — свидетель вида);
         без слова — имя файла по шестерёнке (непрерывность: та же названная вещь), иначе узнанное. Память знакомости пишут
         только мир и непрерывность (`lived`): своё узнавание её не пишет — узнанное по сходству отравляло бы её.
-        → {key, name (ключ имени), known, cells — код вещи этого взгляда, lived — имя дал мир}."""
+        Днём кора новых имён не учит (CLS): имя, данное миром, держит индекс гиппокампа, в кору его переносит ночь (`replay`).
+        → {key, name (ключ имени), conf — его уверенность, known, cells — код вещи этого взгляда, lived — имя дал мир}."""
         self._things_core()                              # объектные файлы рождаются с первого чтения
         if dug is None:
-            return {"key": None, "name": None, "known": False, "cells": None, "lived": False}
+            return {"key": None, "name": None, "conf": 0.0, "known": False, "cells": None, "lived": False, "heard": False}
         key = f"t{dug['w']}"
         fam = self._familiar()
         cells = fam.cells(dug["views"][-1])
-        seen = self._seen(key, cells, scene) if scene is not None else self.rt.gaze.hold["name"]
+        st = self.rt.gaze.hold
+        seen, conf = self._seen(key, cells, scene) if scene is not None else (st["name"], st["conf"])
         name = None
         if dug["word"]:
             name = self._name_form(key, dug["word"], seen)
@@ -76,22 +78,43 @@ class ThingFloor:
             name = self.thing_word(key)[0]
         lived = name is not None
         if lived:
+            conf = 1.0
             for v in dug["views"]:
-                fam.live(name, v)
+                fam.cells(v, learn=True)                 # вид, прожитый под словом мира, входит в среднее кода
         else:
             name = seen
-        return {"key": key, "name": name, "known": dug["same"] is not None or name is not None, "cells": cells,
-                "lived": lived}
+        return {"key": key, "name": name, "conf": float(conf), "known": dug["same"] is not None or name is not None,
+                "cells": cells, "lived": lived, "heard": bool(dug["word"])}
 
-    def _seen(self, key: str, cells, scene) -> "str | None":
-        """Имя, которое этот взгляд узнаёт: вещь другой встречи, восстановленная индексом по сцене ⊕ коду
-        (`Hippocampus.recall_thing`; своя встреча себя не вспоминает), — если мир её назвал и кора согласна: её имя этому виду
-        знакомее всех. Иначе — никто."""
-        ep = self.rt.substrate.hippocampus.recall_thing(cells, scene, besides=key)
-        if ep is None or ep.trace["name"] is None:
-            return None
-        fam = self._familiar().known(cells)
-        return ep.trace["name"] if fam and max(fam, key=fam.get) == ep.trace["name"] else None
+    def _depth(self) -> float:
+        """ГЛУБИНА ПОКОЯ «не знаю» — в разбросах «из ряда вон»; её держит один хозяин, ацетилхолин (ось `plasticity` химии;
+        Hasselmo & Bower 1992: высокий ACh глушит припоминание ради записи): в покое химии (½) — бар дома, выше — глубже."""
+        from chem.state import CHEM_AXES
+        from house.laws import HALF_SATURATED, OUT_OF_ORDINARY
+        return OUT_OF_ORDINARY * float(self.rt.loop.state.chem[CHEM_AXES.index("plasticity")]) / HALF_SATURATED
+
+    def _seen(self, key: str, cells, scene) -> "tuple[str | None, float]":
+        """Имя, которое этот взгляд узнаёт, — два источника на одной глубине покоя (`_depth`): индекс восстанавливает вещь другой
+        встречи по сцене ⊕ коду (`Hippocampus.recall_thing`; своя встреча себя не вспоминает) — её имя, если его дал мир; кора
+        узнаёт тождество или вид (`Familiar.recognise`). Согласны — имя; один молчит — говорит другой; расходятся — никто:
+        расхождение есть сигнал переориентировки, не среднее (`docs/principles.md`). → (имя | None, уверенность)."""
+        depth = self._depth()
+        ep, m_ep = self.rt.substrate.hippocampus.recall_thing(cells, scene, besides=key, depth=depth)
+        idx = None if ep is None else ep.trace["name"]
+        ctx, m_ctx, _u = self._familiar().recognise(cells, depth)
+        if idx is not None and ctx is not None:
+            return (idx, max(m_ep, m_ctx)) if idx == ctx else (None, 0.0)
+        return (idx, m_ep) if idx is not None else (ctx, m_ctx)
+
+    def replay(self) -> dict:
+        """НОЧЬ ПЕРЕНОСИТ ИНДЕКС В КОРУ (CLS — McClelland и др. 1995; Dumay & Gaskell 2007): каждый ещё не проигранный эпизод
+        вещи ложится в тождество (`Familiar.consolidate`), его имя — в связь тождества с именем ошибкой. → {replayed, identities}."""
+        fam = self._familiar()
+        eps = self.rt.substrate.hippocampus.unslept_things()
+        for ep, code in eps:
+            fam.consolidate(code, ep.trace["name"], ep.trace["heard"])
+            ep.trace["slept"] = True
+        return {"replayed": len(eps), "identities": fam.n_units}
 
     def _name_form(self, key: str, word: str, seen: "str | None") -> "str | None":
         """МИР КЛАДЁТ ФОРМУ В ИМЯ: волна сказанного (рот говорит, ухо слышит) входит узлом поля слов; имя — то, которым файл
@@ -220,13 +243,14 @@ class ThingFloor:
     def looking_at(self) -> "tuple[str | None, str | None]":
         """«На что я смотрю и где оно» — чтение для рта (`llm_gateway`) → (слово, сторона). Слово — голос ИМЕНИ вещи, которую
         глаз держит сейчас: имя файла по шестерёнке (`thing_word`), иначе имя, на котором осел осмотр этого файла
-        (`Gaze.hold["name"]` — узнанное индексом ⊕ корой, `_read_dug`) — так рот знает и вещь прошлого круга, у файла которой
-        ребра нет; None — вещь безымянна: безымянное рту не выдумывается. Сторона — `_side`. Глаз ничего не держит —
+        (`Gaze.hold["name"]` — узнанное индексом ⊕ корой, `_read_dug`), если его пропускает порог рта (`Release`, выучен исходом)
+        — так рот знает и вещь прошлого круга, у файла которой ребра нет; None — вещь безымянна: безымянное рту не выдумывается. Сторона — `_side`. Глаз ничего не держит —
         (None, None)."""
         w = self._attended()
         if w is None:
             return None, None
-        nm = self.thing_word(f"t{w}")[0] or self.rt.gaze.hold["name"]
+        st = self.rt.gaze.hold
+        nm = self.thing_word(f"t{w}")[0] or (st["name"] if self.rt.mouth.says(st["conf"]) else None)
         return (self.rt.substrate.belief_core.label(nm) if nm else None), self._side(w)
 
     def _side(self, w: int) -> "str | None":
@@ -259,8 +283,20 @@ class ThingFloor:
         w = self._attended()
         if w is None:
             return False
-        view = self.rt.gaze.hold["view"]
+        st = self.rt.gaze.hold
+        view = st["view"]
+        if self.thing_word(f"t{w}")[0] is None and st["name"] is not None and self.rt.mouth.says(st["conf"]):
+            # ИСХОД ОТЧЁТА: рот назвал эту вещь узнанным — мир сказал своё слово; правый ли отчёт, решает звук слова (к какому
+            #   имени волна выступает на баре слияния дома)
+            from house.laws import MERGE_K
+            ph = self.rt.ear.wave(word)
+            heard = self.rt.substrate.belief_core.lexeme_read(ph, sigma_k=MERGE_K)[0] if ph is not None else None
+            self.rt.mouth.outcome(st["conf"], heard == st["name"])
         laid = self._read_dug(self._dig_thing([view], label=word, attended=w))
+        if laid["name"] is not None:
+            # услышанное — событие индекса: эпизод этой вещи помнит, что мир её назвал (сцену и место положил осмотр)
+            self.rt.substrate.hippocampus.bind(laid["key"], laid["cells"], None, None, None, laid["name"], True,
+                                               ts=float(self.rt.loop.ts), felt=float(self.rt.loop.state.valence))
         return laid["name"] is not None and self.publish_thing(laid["key"], name=laid["name"], taught=True, view=view)
 
     def sleep_things(self) -> dict:

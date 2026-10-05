@@ -40,6 +40,8 @@ class SensorsMixin:
         self.wheel = Wheel(self)
         self.vestibular = Vestibular(self)
         self.acts = Acts(self)
+        from speech.mouth import Release
+        self.mouth = Release()             # порог рта — когда сказать узнанное вслух
 
     def _stream(self):
         """Поток мигов — один на дом (`house.frame.Stream`), заводится первым кадром."""

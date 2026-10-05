@@ -18,10 +18,12 @@ def in_night(timewaves: Any, target_hour: float = REM_TARGET_HOUR,
 
 
 def run_rem_cycle(substrate: Any, *, runtime: Any = None) -> dict:
-    """Спад ям и рёбер веры → спад гиппокампа → спад уха → сон органов зрения."""
+    """Спад ям и рёбер веры → проигрыш индекса коре → спад гиппокампа → спад уха → сон органов зрения."""
     summary: dict = {}
     try:
         summary["belief"] = {"pruned": len(substrate.belief_core.rem_downscale())}
+        if runtime is not None:
+            summary["replay"] = runtime.thing.replay()      # индекс проигрывается коре — прежде, чем ночь его проредит
         summary["hippocampus"] = {"atrophied": substrate.hippocampus.rem_downscale()}   # не подкреплённое умирает той же ночью
         if runtime is not None:
             summary["hearing"] = {"atrophied": runtime.ear.hearing.rem_downscale()}   # экземпляры слов — тем же законом

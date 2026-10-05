@@ -10,7 +10,8 @@
 позы против всех удержанных взглядов нулевого круга (поза ≤ 3 м, курс ≤ 30°, направление в голове ≤ 7°): рядом с названным —
 его слово, только с неназванными — «знакомое», ни с чем — «новое»; первый взгляд в названное на первом круге учитель отвечает
 ТРЕТЬЕЙ формой. Четвёртая не звучит никогда — её в конце читает поле одним звуком. Что говорит
-рот — `ThingFloor.looking_at`; своё — любая форма своего слова. Мысль идёт сама всё это время (миги мира).
+рот — `ThingFloor.looking_at`; своё — любая форма своего слова. Мысль идёт сама всё это время (миги мира). `NL_NIGHT=1` — между
+нулевым и первым кругом тело спит (`run_rem_cycle`: индекс гиппокампа проигрывается коре — тождества и имена, 10-05).
 
 Бары: R1 (пре-рег. 09-22) — на нулевом круге после называния рот говорит своё слово на ≥ 90% следующих взглядов, пока глаз
 держит тот же файл · R2 (пре-рег. 09-22) — на следующем круге во взглядах в названное своё слово звучит чаще чужого. Пре-рег.
@@ -109,6 +110,8 @@ def main() -> int:
     held2: dict = {}              # файл → кадров, что глаз держит его после называния; вторая форма звучит на HOLD-м
     second: dict = {}             # слово → легла ли вторая форма (тому же файлу) в имя первой
     run_w, run_n, last_xy, path = None, 0, None, 0.0
+    night = os.environ.get("NL_NIGHT") == "1"                # спит ли тело между кругами
+    slept = None
     t0 = time.time()
     print(f"{rec.name}: {rec.n} кадров · шаг {rec.dt:.4f} с", flush=True)
     for i in range(rec.n):
@@ -120,6 +123,11 @@ def main() -> int:
                             depth_law=fk["law"], dt=rec.dt, parvo=True)
         rt.live(float(times[i] - times[i - 1]) if i else 0.0)
         x, y, yaw, lap = float(P[i, ix]), float(P[i, iy]), float(P[i, iyaw]), int(P[i, ilap])
+        if night and lap >= 1 and slept is None:
+            from memory.night import run_rem_cycle
+            with rt._core:
+                slept = run_rem_cycle(rt.substrate, runtime=rt)
+            print(f"  ночь перед кругом 1: {slept.get('replay')} · гиппокамп {slept.get('hippocampus')}", flush=True)
         if last_xy is not None:
             path += float(np.hypot(x - last_xy[0], y - last_xy[1]))
         last_xy = (x, y)
@@ -180,10 +188,8 @@ def main() -> int:
                   f"(имя первой {name0.get(truth)})", flush=True)
             continue
         fam = rt.thing._familiar()
-        fams = fam.known(fam.cells(rt.gaze.hold["view"]))
-        top = max(fams, key=fams.get) if fams else None
-        judged.append((lap, kind, truth, LEMMA.get(said), LEMMA.get(bc.label(top)) if top else None,
-                       fams.get(top, 0.0)))
+        top, topf, _u = fam.recognise(fam.cells(rt.gaze.hold["view"]), float("-inf"))   # кора без глубины покоя
+        judged.append((lap, kind, truth, LEMMA.get(said), LEMMA.get(bc.label(top)) if top else None, topf))
     # третья форма не звучала никогда: поле читает её одним звуком к имени
     f3 = []
     for word in set(named.values()):
@@ -200,8 +206,9 @@ def report(rt, named: dict, cont: dict, judged: list, retaught: dict, f3: list, 
     bc = rt.substrate.belief_core
     fam = rt.thing._familiar()
     print("=" * 100)
-    print(f"названо на нулевом круге: {len(named)} · имён в поле {len(bc.to_dict()['names'])} · знакомость: имён {len(fam.words)}, "
-          f"прожито видов {fam._n} · эпизодов вещей в индексе {len(rt.substrate.hippocampus.of('thing'))}")
+    print(f"названо на нулевом круге: {len(named)} · имён в поле {len(bc.to_dict()['names'])} · тождеств коры {fam.n_units}, "
+          f"прожито видов {fam._n} · эпизодов вещей в индексе {len(rt.substrate.hippocampus.of('thing'))} · "
+          f"порог рта {rt.mouth.bar():.3f} (исходов: правых {len(rt.mouth.right)}, неправых {len(rt.mouth.wrong)})")
     tot = sum(len(v) for v in cont.values())
     hit = sum(sum(1 for s in v if s == named[w]) for w, v in cont.items())
     r1 = tot > 0 and hit >= 0.9 * tot
@@ -221,8 +228,8 @@ def report(rt, named: dict, cont: dict, judged: list, retaught: dict, f3: list, 
         f"{wd} {sum(1 for s in v if s == wd)}/{sum(1 for s in v if s is not None and s != wd)}/"
         f"{sum(1 for s in v if s is None)}" for wd, v in sorted(by_word.items())))
     if rows:
-        print(f"      без ворот знакомости самое знакомое имя — своё на {sum(1 for j in rows if j[4] == j[2])} из {len(rows)}; "
-              f"самому знакомому p50 {np.median([j[5] for j in rows]):.3f}")
+        print(f"      кора без глубины покоя (имя самого знакомого тождества) — своё на {sum(1 for j in rows if j[4] == j[2])} "
+              f"из {len(rows)}; знакомость p50 {np.median([j[5] for j in rows]):.3f}")
     j2 = sum(1 for v in second.values() if v)
     f2p = bool(second) and j2 >= 0.9 * len(second)
     print(f"   [{'PASS' if f2p else 'FAIL'}] F2′ вторая форма тому же держимому файлу легла в имя первой: {j2} из {len(second)} "
