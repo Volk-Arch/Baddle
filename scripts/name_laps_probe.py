@@ -170,7 +170,7 @@ def main() -> int:
             before = LEMMA.get(said)
             # два свидетеля до второй формы: к какому имени она выступает звуком (бар слияния) и чьей памяти знаком вид
             snd = bc.lexeme_read(rt.ear.wave(FORMS[truth][2]), sigma_k=MERGE_K)[0]
-            seen = rt.thing.name_of(rt.gaze.hold["view"])[0]
+            seen = rt.gaze.hold["name"]
             heard = speak(rt, chat, FORMS[truth][2])
             m = bc.word_at(rt.ear.wave(FORMS[truth][2]))
             lex = bc.lexeme_of(m) if m is not None else None
@@ -180,7 +180,7 @@ def main() -> int:
                   f"(имя первой {name0.get(truth)})", flush=True)
             continue
         fam = rt.thing._familiar()
-        fams = fam.known(rt.gaze.hold["view"])
+        fams = fam.known(fam.cells(rt.gaze.hold["view"]))
         top = max(fams, key=fams.get) if fams else None
         judged.append((lap, kind, truth, LEMMA.get(said), LEMMA.get(bc.label(top)) if top else None,
                        fams.get(top, 0.0)))
@@ -201,7 +201,7 @@ def report(rt, named: dict, cont: dict, judged: list, retaught: dict, f3: list, 
     fam = rt.thing._familiar()
     print("=" * 100)
     print(f"названо на нулевом круге: {len(named)} · имён в поле {len(bc.to_dict()['names'])} · знакомость: имён {len(fam.words)}, "
-          f"прожито видов {fam._n}, норма обычного {'прожита' if fam._ordinary.lived else 'не прожита'}")
+          f"прожито видов {fam._n} · эпизодов вещей в индексе {len(rt.substrate.hippocampus.of('thing'))}")
     tot = sum(len(v) for v in cont.values())
     hit = sum(sum(1 for s in v if s == named[w]) for w, v in cont.items())
     r1 = tot > 0 and hit >= 0.9 * tot

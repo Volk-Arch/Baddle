@@ -9,11 +9,7 @@ from __future__ import annotations
 import numpy as np
 
 from house.laws import NIGHT_FACTOR, NIGHT_FLOOR
-from house.laws import BODY_WINDOW_S, OUT_OF_ORDINARY, Lived
 from house.laws import HALF_SATURATED
-
-#: сколько узнаваний нужно прожить, прежде чем обычное знакомости своё
-_STEP_MIN = 30
 
 
 class ObjectFiles:
@@ -134,21 +130,19 @@ class Familiar:
     сработали на его видах: память слова — `_GRANULE` бит, видов она не хранит и с числом взглядов не растёт (Bogacz &
     Brown 2003: ёмкость «видел / не видел» на порядки выше ёмкости воспроизведения). Вид кодируется тем, чем он отличается
     от среднего всего виденного (разделение образов: виды разных вещей делят общую форму спектра) — среднее одно, размера
-    вида. Чтение: слово, чьей памяти вид знакомее всех, — если эта знакомость ИЗ РЯДА ВОН против ОБЫЧНОГО (`_ordinary`:
-    знакомости, с которыми орган узнавал виды, — медиана ⊕ 2·1.4826·MAD за минуты тела): зазор узнавания растёт из
-    собственного распределения органа, а не спускается числом (`docs/the-gap.ru.md`); иначе честное НИКТО. Мерено 09-28 на сырье `carla_live2048` (своё / чужое на взглядах в названное, ложное на неназванном): норма
-    обычного за ≥ 480 взглядов — 52…58% / 4…6% / 0…2% (за 120 — 11% / 7% / 6%: короткая норма садится на соседство).
-    Живёт там же, где вид (на устройстве: вид мелких клеток — 108 тыс. чисел): зернистый слой, средний вид и биты слов — там, на
-    хост едут только знакомости слов."""
+    вида. Знакомость — ГРАДУИРОВАННАЯ, на каждое имя: решения «назвать» у неё нет (10-05: ворота «из ряда вон против
+    обычного» сняты — называет поле, когда индекс гиппокампа и знакомость согласны, `ThingFloor._read_dug`). Сработавшие
+    клетки (`cells`) — код вещи этого взгляда: его же гиппокамп держит указателями эпизода вещи. Живёт там же, где вид (на
+    устройстве: вид мелких клеток — 108 тыс. чисел): зернистый слой, средний вид и биты слов — там, на хост едут только
+    знакомости слов."""
 
-    __slots__ = ("_gran", "_mean", "_n", "words", "_ordinary")
+    __slots__ = ("_gran", "_mean", "_n", "words")
 
     def __init__(self) -> None:
         self._gran = None                          # зернистый слой: из каких входов вида собирает каждая зернистая клетка
         self._mean = None                          # средний вид всего виденного (единичные виды) — против него кодируется вид
         self._n = 0
         self.words: dict = {}                      # слово → биты: вес зернистой клетки ещё цел (True) или ослаблен его видами
-        self._ordinary = Lived(BODY_WINDOW_S, _STEP_MIN, OUT_OF_ORDINARY, robust=True)   # знакомость узнаваемого — своему лучшему слову
 
     def _active(self, view, learn: bool):
         """Зернистые клетки, сработавшие на вид (номера на устройстве): вид против среднего виденного, k сильнейших."""
@@ -170,6 +164,10 @@ class Familiar:
             s = s + g[:, k]
         return torch.topk(s, _ACTIVE, sorted=False).indices
 
+    def cells(self, view):
+        """Код вещи этого взгляда — зернистые клетки, сработавшие на вид (номера на устройстве); чтение, ничего не пишущее."""
+        return self._active(view, learn=False)
+
     def live(self, word: str, view) -> None:
         """Вид прожит под словом `word` (слово учителя или непрерывность названного файла): веса его клеток у слова
         ослабляются."""
@@ -180,15 +178,15 @@ class Familiar:
             bits = self.words[word] = torch.ones(_GRANULE, dtype=torch.bool, device=a.device)
         bits[a] = False
 
-    def known(self, view) -> dict:
-        """Знакомость вида каждому слову ∈ [0, 1] — доля сработавших клеток, чьи веса у слова ослаблены, СВЕРХ СЛУЧАЙНОЙ ДОЛИ
+    def known(self, cells) -> dict:
+        """Знакомость вида (его клеток `cells`) каждому слову ∈ [0, 1] — доля сработавших клеток, чьи веса у слова ослаблены, СВЕРХ СЛУЧАЙНОЙ ДОЛИ
         САМОГО СЛОВА (доли всех его клеток, что он ослабил): слово, прожившее много видов, знакомо всякому виду «случайно» и
         становилось хабом, знакомым всему (мерено 10-03, `carla_live2048`: «сад» с 95 видами забирал все 602 взгляда на «лес» с
         3, своё имя — на 5…11% взглядов); одна передача на хост."""
         if not self.words:
             return {}
         import torch
-        a = self._active(view, learn=False)
+        a = cells
         names = list(self.words)
         bits = torch.stack([self.words[w] for w in names])
         f = (1.0 - bits[:, a].double().mean(dim=1)).cpu().numpy()
@@ -196,24 +194,9 @@ class Familiar:
         ex = np.clip((f - p) / np.maximum(1.0 - p, 1e-12), 0.0, 1.0)
         return {w: float(x) for w, x in zip(names, ex)}
 
-    def read(self, view, at: "float | None" = None) -> "tuple[str | None, float]":
-        """(слово или None, знакомость вида этому слову ∈ [0, 1]): слово — если знакомость из ряда вон против обычного (пока
-        обычное не прожито — никто). `at` — момент мира, когда чтение есть акт узнавания органа (осмотр, `ThingFloor._read_dug`):
-        тогда знакомость проживается в обычное — после суда, не до; без `at` — чтение, ничего не пишущее (рот)."""
-        fam = self.known(view)
-        if not fam:
-            return None, 0.0
-        best = max(fam, key=fam.get)
-        f = fam[best]
-        out = f > self._ordinary.width()
-        if at is not None:
-            self._ordinary.add(f, float(at))
-        return (best if out else None), f
-
     def to_dict(self) -> dict:
         return {"mean": None if self._mean is None else [float(a) for a in self._mean.cpu().numpy()], "n": int(self._n),
-                "words": {w: np.packbits(b.cpu().numpy()).tobytes().hex() for w, b in self.words.items()},
-                "ordinary": self._ordinary.to_list()}
+                "words": {w: np.packbits(b.cpu().numpy()).tobytes().hex() for w, b in self.words.items()}}
 
     @classmethod
     def from_dict(cls, d: dict) -> "Familiar":
@@ -225,5 +208,4 @@ class Familiar:
         f.words = {w: torch.as_tensor(np.unpackbits(np.frombuffer(bytes.fromhex(h), dtype=np.uint8))[:_GRANULE].astype(bool),
                                       device=dev)
                    for w, h in d["words"].items()}
-        f._ordinary.restore(d["ordinary"])
         return f

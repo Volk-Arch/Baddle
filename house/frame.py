@@ -225,7 +225,7 @@ class Stream:
                                body=self.body, extent=float(self.rt.gaze.hold["extent"]), at=at, own=own, eye=eye,
                                saccade=saccade, neck=neck, optics=optics)
         # узнавание мига (`recognise_moment`) — здесь же, подряд
-        vision.recognise_moment(m)
+        known = vision.recognise_moment(m)
         # что сделал мой акт — миг этого взгляда и закон кадра (что мир применил из звеньев, его исходы)
         self.rt.acts.moment(m, depth_law, float(dt))
         # файл вещи, на которой стоит глаз, держит внимание: следующий шаг мира его не гасит
@@ -233,7 +233,7 @@ class Stream:
         #   сказанное вслед взгляду, назовёт вещь им (`ThingFloor.name_attended`)
         dug = m["dug"]
         st = self.rt.gaze.hold
-        st["well"], st["view"] = (int(dug["w"]), m["view"]) if dug is not None else (None, None)
+        st["well"], st["view"], st["name"] = (int(dug["w"]), m["view"], known["name"]) if dug is not None else (None, None, None)
         # ④ куда смотреть дальше — по этому взгляду
         self._gaze_next(m, ex, own, dt=dt)
         # `paired` в следе: читатель видит, живы ли дальность и сведение в этом кадре, а не натыкается на `nan`

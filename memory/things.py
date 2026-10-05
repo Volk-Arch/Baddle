@@ -1,8 +1,9 @@
 """Этаж вещи: объектные файлы ⊕ знакомость вида по словам ⊕ шестерёнка «вещь ↔ слово» в общем ядре.
 
-УЗНАВАНИЕ — ЗНАКОМОСТЬ, НЕ АЛЬБОМ: видов вещей этаж не хранит. «Та же вещь» — непрерывность объектного файла
-(`memory/visual.ObjectFiles`; слово файла не открывает и не выбирает), «что это» — ИМЯ, чьей памяти вид знаком
-(`Familiar`: зернистый слой ⊕ биты на имя; узнаёт, а вспомнить не может). Имя — лексема общего ядра: суперпозиция форм слова,
+«Та же вещь» в одной встрече — непрерывность объектного файла (`memory/visual.ObjectFiles`; слово файла не открывает и не
+выбирает); «та самая» из другой встречи — индекс гиппокампа (сцена ⊕ код вещи, `Hippocampus.recall_thing`); «как её зовут» —
+кора: градуированная знакомость имён (`Familiar`: зернистый слой ⊕ биты на имя). Имя звучит, когда индекс и кора согласны —
+два источника (`docs/principles.md`, «Согласие двух источников»); отдельного решающего органа нет. Имя — лексема общего ядра: суперпозиция форм слова,
 которые мир положил при вещи (`BeliefCore.lexeme_learn`), — «дом», «дома», «домом» учат одну знакомость; текста здесь нет,
 слово — волна своего звука (`LearnedHearing.code`), метка — голос рта.
 """
@@ -53,33 +54,49 @@ class ThingFloor:
             t.attend(w, at, extent)
         return {"w": int(w), "same": same, "views": vs, "word": str(label or "").strip()}
 
-    def _read_dug(self, dug) -> dict:
-        """Медленная половина осмотра (под замком ядра): ИМЯ вещи. Слово учителя — форма, которую мир кладёт в имя
-        (`_name_form`); без слова — имя файла по шестерёнке (непрерывность: та же названная вещь), иначе имя, чьей памяти вид
-        знаком (`Familiar.read`; без «да» учителя и без непрерывности память НЕ пишется: узнанное по сходству отравляло бы её).
-        Вид, прожитый под именем, — в памяти знакомости этого имени: так копится терпимость к промаху взгляда.
-        → {key, name (ключ имени), known}: сравнение, не вердикт."""
+    def _read_dug(self, dug, scene=None) -> dict:
+        """Медленная половина осмотра (под замком ядра): ИМЯ вещи. Что этот взгляд УЗНАЁТ (`seen`): индекс восстанавливает
+        вещь другой встречи по сцене мига (`scene` — раскладка места) ⊕ коду вида, и её имя звучит, если кора согласна —
+        это имя ей знакомее всех (`_seen`); без сцены (слово между взглядами) — что осел осмотр на этом файле
+        (`Gaze.hold["name"]`). Слово учителя — форма, которую мир кладёт в имя (`_name_form`, узнанное — свидетель вида);
+        без слова — имя файла по шестерёнке (непрерывность: та же названная вещь), иначе узнанное. Память знакомости пишут
+        только мир и непрерывность (`lived`): своё узнавание её не пишет — узнанное по сходству отравляло бы её.
+        → {key, name (ключ имени), known, cells — код вещи этого взгляда, lived — имя дал мир}."""
         self._things_core()                              # объектные файлы рождаются с первого чтения
         if dug is None:
-            return {"key": None, "name": None, "known": False}
+            return {"key": None, "name": None, "known": False, "cells": None, "lived": False}
         key = f"t{dug['w']}"
         fam = self._familiar()
+        cells = fam.cells(dug["views"][-1])
+        seen = self._seen(key, cells, scene) if scene is not None else self.rt.gaze.hold["name"]
         name = None
         if dug["word"]:
-            name = self._name_form(key, dug["word"], dug["views"][-1])
+            name = self._name_form(key, dug["word"], seen)
         elif dug["same"] is not None:
             name = self.thing_word(key)[0]
-        if name:
+        lived = name is not None
+        if lived:
             for v in dug["views"]:
                 fam.live(name, v)
         else:
-            name = fam.read(dug["views"][-1], at=self.rt._clock)[0]   # узнавание — акт органа: знакомость в обычное
-        return {"key": key, "name": name, "known": dug["same"] is not None or name is not None}
+            name = seen
+        return {"key": key, "name": name, "known": dug["same"] is not None or name is not None, "cells": cells,
+                "lived": lived}
 
-    def _name_form(self, key: str, word: str, view) -> "str | None":
+    def _seen(self, key: str, cells, scene) -> "str | None":
+        """Имя, которое этот взгляд узнаёт: вещь другой встречи, восстановленная индексом по сцене ⊕ коду
+        (`Hippocampus.recall_thing`; своя встреча себя не вспоминает), — если мир её назвал и кора согласна: её имя этому виду
+        знакомее всех. Иначе — никто."""
+        ep = self.rt.substrate.hippocampus.recall_thing(cells, scene, besides=key)
+        if ep is None or ep.trace["name"] is None:
+            return None
+        fam = self._familiar().known(cells)
+        return ep.trace["name"] if fam and max(fam, key=fam.get) == ep.trace["name"] else None
+
+    def _name_form(self, key: str, word: str, seen: "str | None") -> "str | None":
         """МИР КЛАДЁТ ФОРМУ В ИМЯ: волна сказанного (рот говорит, ухо слышит) входит узлом поля слов; имя — то, которым файл
         уже назван (та же вещь), или то, чьим членом эта волна уже стала, иначе имя, на котором СОШЛИСЬ звук (волна выступает
-        к нему, бар слияния дома: ошибочное слияние двух памятей не исправить) и вид (его знакомость читает то же имя), иначе
+        к нему, бар слияния дома: ошибочное слияние двух памятей не исправить) и вид (`seen` — что узнал взгляд), иначе
         новое. Один звук имён не сливает: у слов с подвижным ударением общего звука нет (кот/котом −0.00, мост/мостом +0.06,
         10-04), а созвучные чужие выступают из десятка близких к нулю перекрытий («пруд», «холм» ложились в «кот»).
         → ключ имени; None — рта нет, волны нет."""
@@ -92,12 +109,8 @@ class ThingFloor:
         lex = self.thing_word(key)[0] or bc.lexeme_of(member)
         if lex is None:
             heard = bc.lexeme_read(ph, sigma_k=MERGE_K)[0]
-            lex = heard if heard is not None and heard == self._familiar().read(view)[0] else None
+            lex = heard if heard is not None and heard == seen else None
         return bc.lexeme_learn(lex, member, ph)
-
-    def name_of(self, view) -> "tuple[str | None, float]":
-        """Чьей памяти знаком этот вид — имя (ключ) и знакомость; чтение без осмотра (ничего не открывает и не пишет)."""
-        return self._familiar().read(view)
 
     def publish_thing(self, key: "str | None", name: "str | None" = None, taught: bool = False, view=None) -> bool:
         """Осевшая вещь садится узлом в общее ядро вместе со своим ИМЕНЕМ; → удалось ли.
@@ -206,14 +219,14 @@ class ThingFloor:
 
     def looking_at(self) -> "tuple[str | None, str | None]":
         """«На что я смотрю и где оно» — чтение для рта (`llm_gateway`) → (слово, сторона). Слово — голос ИМЕНИ вещи, которую
-        глаз держит сейчас, тем чтением, каким её читает осмотр (`_read_dug`): имя файла по шестерёнке (`thing_word`), иначе
-        имя, чьей памяти знаком её вид этого мига (`Familiar.read`) — так рот знает и вещь прошлого круга, у файла которой
+        глаз держит сейчас: имя файла по шестерёнке (`thing_word`), иначе имя, на котором осел осмотр этого файла
+        (`Gaze.hold["name"]` — узнанное индексом ⊕ корой, `_read_dug`) — так рот знает и вещь прошлого круга, у файла которой
         ребра нет; None — вещь безымянна: безымянное рту не выдумывается. Сторона — `_side`. Глаз ничего не держит —
         (None, None)."""
         w = self._attended()
         if w is None:
             return None, None
-        nm = self.thing_word(f"t{w}")[0] or self.name_of(self.rt.gaze.hold["view"])[0]
+        nm = self.thing_word(f"t{w}")[0] or self.rt.gaze.hold["name"]
         return (self.rt.substrate.belief_core.label(nm) if nm else None), self._side(w)
 
     def _side(self, w: int) -> "str | None":

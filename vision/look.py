@@ -260,7 +260,7 @@ class Vision:
         rt = self.rt
         # два чтения одного кадра, два органа: осмотр фовеи отвечает «что это», раскладка всего поля — «какое это
         # место» (раз на кадр, не на фиксацию)
-        laid = rt.thing._read_dug(m["dug"])
+        laid = rt.thing._read_dug(m["dug"], scene=m["layout"])
         # наверх идёт только осевшее: вещь входит узлом в общее ядро ПО ПРАВУ — названа учителем, узнана как
         # названная или кадр памятен (событие мира ⊕ заряд разбора, из снимка мига); безымянный взгляд живёт на
         # своём этаже и мысль не толкает. Вещь — прежде места: конец толчка мысли — последний вошедший в окно узел, и
@@ -268,14 +268,16 @@ class Vision:
         if m["label"] or laid["name"] or m["memorable"]:
             rt.thing.publish_thing(laid["key"], name=laid["name"], taught=bool(m["label"]), view=m["view"])
         place = rt.place._place_moment(m["layout"], m["walked"], m["event"], m["cut_since"])
-        # где я ⊗ что здесь стоит — один эпизод, только памятный кадр («смотришь ≠ запоминаешь»); событие кончило место —
-        #   кадр перехода своего места не имеет, и эпизод — того места, что прожито
-        where = (place or {}).get("view") or (f"p{rt.place._place_prev}" if place and m["event"]
-                                               and rt.place._place_prev is not None else None)
-        if where is not None and m["memorable"]:
-            rt.substrate.hippocampus.lay("place", (where, laid["key"]), ts=float(rt.loop.ts),
-                                         felt=float(rt.loop.state.valence))
+        # ВЕЩЬ В КОНТЕКСТЕ — эпизод индекса на объектный файл: её код, сцена мига, место, имя, которое дал мир (одним показом,
+        #   под вниманием — Barker & Warburton 2011); событие кончило место — кадр перехода своего места не имеет, и место
+        #   эпизода — то, что прожито
+        where = place["view"] or (f"p{rt.place._place_prev}" if m["event"] and rt.place._place_prev is not None else None)
+        if laid["key"] is not None:
+            rt.substrate.hippocampus.bind(laid["key"], laid["cells"], m["layout"], m["walked"], where,
+                                          laid["name"] if laid["lived"] else None, ts=float(rt.loop.ts),
+                                          felt=float(rt.loop.state.valence))
         return {"paired": m["paired"],
                 "world": m["world"],     # прожитое кадра: шаг мира прямым взглядом
                 "place": place,          # какое это место — «я это видел» или только что положенный вид
-                "thing": laid["key"]}    # яма, в которую лёг осмотр (`t{n}`) — её файл держит взгляд потока
+                "thing": laid["key"],    # яма, в которую лёг осмотр (`t{n}`) — её файл держит взгляд потока
+                "name": laid["name"]}    # имя, на котором осел осмотр — его скажет рот
