@@ -47,7 +47,7 @@ class InnerEye:
     звенья тела (`vision.look`)."""
 
     __slots__ = ("eye", "V", "n", "_ecc", "_edge", "_alpha", "_width", "_theta", "_sig", "_c", "_rec",
-                 "_mu0", "_e0", "_g0", "_rot", "_rot_g", "_d0", "_q0", "_foe", "_u", "_area", "_P0", "loom", "tex",
+                 "_mu0", "_e0", "_g0", "_rot", "_rot_g", "_d0", "_foe", "_u", "_area", "_P0", "loom", "tex",
                  "lum", "col", "slip")
 
     def __init__(self):
@@ -72,9 +72,8 @@ class InnerEye:
         self._e0 = None                                           # остаток последнего шага мира, энергией клетки
         self._g0 = (0.0, 0.0)                                     # куда смотрел взгляд этого шага (рад, система головы)
         self._rot = (0.0, 0.0)                                    # поворот мира прошлого шага в системе головы — приор следующего
-        self._rot_g = (0.0, 0.0)                                  # сдвиг содержимого прошлого шага в системе ВЗГЛЯДА (свой поворот глаза не вычтен; на саккаде — скачок): им шаг переносил поле (`carry_cells`)
+        self._rot_g = (0.0, 0.0)                                  # сдвиг содержимого прошлого шага в системе ВЗГЛЯДА (свой поворот глаза не вычтен; на саккаде — скачок)
         self._d0 = None                                           # ход вперёд этого шага на клетках-целях (от фокуса расширения)
-        self._q0 = None                                           # набегание клеток, прочтённое этим шагом (nan — не прочтено) — пространству тела (`body.path`)
         self._foe = (0.0, 0.0)                                    # фокус расширения этого шага в системе взгляда, рад
         self._u = None                                            # направление хода от фокуса у клеток этого взгляда (x, y)
         self._P0 = None                                           # что поле ждало на этом шаге (перенос прошлого) — на устройстве
@@ -136,6 +135,7 @@ class InnerEye:
                                cos_al64=t(np.cos(fa)[None, :], f64), sin_al64=t(np.sin(fa)[None, :], f64),
                                px64=t(fe[:, None] * np.cos(fa)[None, :], f64), py64=t(fe[:, None] * np.sin(fa)[None, :], f64),
                                width32=t(fw, f32), width64=t(fw, f64), parent=t(parent, torch.long),
+                               edge64=t(np.asarray(parvo_eye()._ang[1], dtype=float), f64),
                                # ЧИСТОТА ЦВЕТА — закон остроты самого глаза: колбочек в центре клетки ∝ (1 + e/E₂)², сигнал
                                #   оппонентности падает как 1/√n = E₂/(E₂ + e) (Lennie, Haake & Williams 1991)
                                purity32=t(self.eye.thf / (self.eye.thf + fe), f32),
@@ -538,11 +538,12 @@ class InnerEye:
         return mu, ee, A, explained, surprise
 
     @staticmethod
-    def _readings(rot, explained, surprise, delta, q, mu, ee, slip):
-        """Чтения шага одной строкой — то, что едет наружу: поворот · объяснённое · неожиданность · радиальный ход · набегание ·
-        необъяснённое · остаток клеток · сдвиг куска под фовеей."""
+    def _readings(rot, explained, surprise, delta, mu, ee, slip):
+        """Чтения шага одной строкой — то, что едет наружу: поворот · объяснённое · неожиданность · радиальный ход ·
+        необъяснённое · остаток клеток · сдвиг куска под фовеей (набегание клеток наружу не едет: его читает путь в той же записи,
+        `reader`)."""
         torch, _dev = torch_device()
-        return torch.cat((rot, torch.stack((explained, surprise)), delta.reshape(-1), q.reshape(-1),
+        return torch.cat((rot, torch.stack((explained, surprise)), delta.reshape(-1),
                           mu.double().reshape(-1), ee.double().reshape(-1), slip.double().reshape(-1)))
 
     def _step_t(self, io) -> tuple:
@@ -563,28 +564,70 @@ class InnerEye:
         self.V.copy_(A)
         self.loom.copy_(q)
         slip = self._slip_t(io.flum, io.fseen, rot, io.args)          # до впитывания: прежняя светлота поля ещё та, что держали
+        cells = None if io.reader is None else io.reader.fn(self, io, read, mu, rot, geo, delta)   # до впитывания слоя
         self._surface((io.fz, io.fseen, io.flum, io.fcol), rot, io.args, q)
-        return P, self._readings(rot, explained, surprise, delta, read, mu, ee, slip)
+        row = self._readings(rot, explained, surprise, delta, mu, ee, slip)
+        if cells is None:
+            return P, row, None
+        return P, torch.cat((row, cells[0])), cells[1]
 
-    def _recorded(self, sight, z, seen, fine) -> SimpleNamespace:
+    def _saccade_t(self, io) -> tuple:
+        """Шаг саккады на устройстве — одна запись: МАГНО МОЛЧИТ, поле переносится на скачок глаза ⊕ свой ход (предсказательное
+        переназначение), набегание едет со своим содержимым, взгляд впитывается, плотный слой переназначается; путь читает клетки
+        (глаза пары читают и на саккаде) без набегания и необъяснённого. → (что поле ждало, ход вперёд клеток ⊕ строка соседа,
+        края соседа)."""
+        torch, _dev = torch_device()
+        t = io.args
+        geo = self._geo_t(t[2:4])
+        self.loom.copy_(self._carry(self.loom, t[:2], geo))   # набегание едет со своим содержимым на скачок глаза
+        P = self._transport(self.V, t[:2], geo, delta=self._flow_of(self.loom, geo))
+        own_t = self._flow_of(self.loom, geo)
+        _mu, _ee, A, _ex, _sp = self._residual(io.z, io.seen, P)
+        cells = None
+        if io.reader is not None:
+            shape = tuple(io.z.shape[:2])
+            cells = io.reader.fn(self, io, torch.full(shape, float("nan"), dtype=torch.float64, device=io.z.device),
+                                 torch.zeros(shape, dtype=torch.float64, device=io.z.device), t[:2], geo, own_t)
+        self.V.copy_(A)
+        self._surface((io.fz, io.fseen, io.flum, io.fcol), t[:2], t, self.loom)   # плотный слой переназначается на скачок
+        row = own_t.reshape(-1).double()
+        return (P, row, None) if cells is None else (P, torch.cat((row, cells[0])), cells[1])
+
+    def _recorded(self, sight, z, seen, fine, pair, reader, rargs, saccade: bool = False) -> SimpleNamespace:
         """Шаг поля записан (граф устройства, `house.device`) — на σ источника, живость окна и фокус: входы кадра кладутся в
-        буферы записи, запись повторяется, назад едет одна строка чтений. Разогрев поля не двигает. Без видеокарты — тот же шаг
-        прямо."""
+        буферы записи, запись повторяется, назад едет одна строка чтений. В ту же запись — чтения клеток соседа, который их
+        читает (`reader`: путь тела читает стоящее, края и землю из клеток этого шага, `body.witnesses.cells_t`) со своими входами
+        (`rargs`) и своим состоянием. Разогрев поля не двигает. Без видеокарты — тот же шаг прямо."""
         from house.device import capture
         torch, dev = torch_device()
         lo, hi = _LADDER[0]
-        w = self._window_grid(np.asarray(sight.seen, dtype=bool)[lo:hi].any(axis=1))
-        io = self._rec.get(id(w))                                 # запись на окно: взгляд в сторону видит иные кольца
+        w = None if saccade else self._window_grid(np.asarray(sight.seen, dtype=bool)[lo:hi].any(axis=1))
+        key = ("saccade" if saccade else id(w), reader is not None)
+        io = self._rec.get(key)                                   # запись на окно: взгляд в сторону видит иные кольца
         if io is not None:
             return io
         cuda = dev.type == "cuda"
+        nr = 0 if rargs is None else len(rargs)
         io = SimpleNamespace(z=z.clone(), seen=seen.clone(), win=w,
                              fz=fine[0].clone(), fseen=fine[1].clone(), flum=fine[2].clone(), fcol=fine[3].clone(),
+                             disp=pair[0].clone(), fuse=pair[1].clone(), reader=reader,
+                             rargs=torch.zeros(nr, dtype=torch.float64, device=dev),
+                             rhost=torch.zeros(nr, dtype=torch.float64, pin_memory=cuda),
                              args=torch.zeros(5, dtype=torch.float64, device=dev),
-                             host=torch.zeros(5, dtype=torch.float64, pin_memory=cuda), out=None, graph=None, body=self._step_t)
-        self._rec[id(w)] = io
-        capture(io, self._step_t, (self.V, self.loom, self.tex, self.lum, self.col))
+                             host=torch.zeros(5, dtype=torch.float64, pin_memory=cuda), out=None, graph=None,
+                             body=self._saccade_t if saccade else self._step_t)
+        self._rec[key] = io
+        capture(io, io.body, (self.V, self.loom, self.tex, self.lum, self.col) + (() if reader is None else reader.held))
         return io
+
+    @staticmethod
+    def _pair_t(sight, shape) -> tuple:
+        """Диспаритет и слияние пары там, где их читали (`Sight.dev`); без пары — nan."""
+        torch, dev = torch_device()
+        if sight.dev is not None and len(sight.dev) > 2 and sight.dev[2] is not None:
+            return sight.dev[2].to(torch.float64), sight.dev[3].to(torch.float64)
+        nan = torch.full(shape, float("nan"), dtype=torch.float64, device=dev)
+        return nan, nan.clone()
 
     @staticmethod
     def _sight_t(sight) -> tuple:
@@ -599,7 +642,7 @@ class InnerEye:
         return z.to(torch.complex64), seen
 
     def step(self, sight, turn=None, eye=(0.0, 0.0), saccade: bool = False,
-             forward=(0.0, 0.0)) -> dict:
+             forward=(0.0, 0.0), reader=None, rargs=None) -> dict:
         """Шаг мира, раз на кадр ВЗГЛЯДОМ МИГА (сетчатка там, куда смотрит глаз): прочесть ход мира остатком → перенести →
         сравнить → толкнуть остатком → отдать наверх необъяснённое. Поле шагает там, где живёт (`_recorded`); назад едут
         чтения; им в направлениях (`shift_at`, `unexplained_at`) едут метки осмотра и файлы вещей.
@@ -610,16 +653,18 @@ class InnerEye:
         этот шаг не читает и неожиданности не знает (Burr, Morrone & Ross 1994: при саккаде подавлен именно магно-путь;
         перенос на скачок подменил бы фовею грубой периферией). `forward` — куда идёт тело в системе головы, рад (−шея ⊕ кивок):
         фокус расширения хода; None — тела, которое идёт, нет (у источника без отолитов): набегания поле не читает, q = 0.
-        Крена у головы нет (шея поворачивает и кивает). → {`shift` — поворот
+        Крена у головы нет (шея поворачивает и кивает). `reader` ⊕ `rargs` — сосед, читающий клетки этого шага там же (путь тела,
+        `Cone.reader`), и его входы. → {`shift` — поворот
         мира в системе ГОЛОВЫ (свой поворот глаза вычтен); `explained` — доля объяснённого (`nan` — магно молчало); `surprise`;
-        `suppressed` — магно молчало}. Набегание клеток шага — `_q0` (доля пути за шаг), фокус расширения — `_foe`: ими живут
-        звенья тела (`vision.look`)."""
+        `suppressed` — магно молчало; `cells` — чтения соседа (строка, края) или None}. Фокус расширения шага — `_foe`: им путь кладёт клетки в
+        пространство тела (`body.path`)."""
         torch, dev = torch_device()
         self._take_sig(sight)
         g = (float(sight.gaze[0]), float(sight.gaze[1]))
         self._g0 = g
         z, seen = self._sight_t(sight)
         fine = self._fine_t(sight)
+        pair = self._pair_t(sight, tuple(z.shape[:2]))
         head = (float(turn[0]), float(turn[1])) if turn is not None else (-self._rot[0], -self._rot[1])
         ex, ey = float(eye[0]), float(eye[1])
         prior = (-(head[0] + ex), -(head[1] + ey))            # свой поворот — сдвиг содержимого с обратным знаком
@@ -635,7 +680,7 @@ class InnerEye:
         shape = (self._ecc.size, self._alpha.size)
         cells = shape[0] * shape[1]
         self._foe = foe
-        if self.n == 0 or saccade:
+        if self.n == 0 or (saccade and (self.V is None or tuple(self.V.shape) != tuple(z.shape))):
             # САККАДА: ПРЕДСКАЗАТЕЛЬНОЕ ПЕРЕНАЗНАЧЕНИЕ (Duhamel, Colby & Goldberg 1992) — копия команды переносит поле на скачок
             #   глаза ⊕ свой ход, и оно ждёт то, что глаз увидит; магно при этом молчит (хода не читает, неожиданности не знает).
             #   Где перенесённое клетку не держит (грубое в тонкое — вес согласия масштабов, из-за края поля), взгляд впитывается
@@ -655,61 +700,71 @@ class InnerEye:
                 P = self._transport(self.V, t[:2], geo, delta=self._flow_of(self.loom, geo))
             own_t = self._flow_of(self.loom, geo)
             _mu, _ee, A, _ex, _sp = self._residual(z, seen, P)
+            cells = None
+            if reader is not None:
+                # магно молчало: набегания нет, необъяснённого нет — глаза пары читают и на саккаде
+                rio = SimpleNamespace(seen=seen, disp=pair[0], fuse=pair[1], fz=fine[0], fseen=fine[1], flum=fine[2], args=t,
+                                      rargs=torch.as_tensor(np.asarray(rargs, dtype=float), device=dev))
+                row, lines = reader.fn(self, rio, torch.full(tuple(z.shape[:2]), float("nan"), dtype=torch.float64, device=dev),
+                                       torch.zeros(tuple(z.shape[:2]), dtype=torch.float64, device=dev), t[:2], geo, own_t)
+                cells = (row.cpu().numpy(), lines.cpu().numpy())
             self.V.copy_(A)
             self._surface(fine, t[:2] if self.n else None, t, self.loom)   # плотный слой переназначается на скачок глаза
             self._P0 = P
             self.n += 1
             self._rot, self._rot_g = (prior[0] + ex, prior[1] + ey), prior
-            self._q0 = np.full(shape, np.nan)                      # магно молчало: хода этот шаг не читал
             self._d0, mu = own_t.cpu().numpy(), np.zeros(shape)    # ничего не судилось: метки и файлы не тают остатком,
             self._e0 = mu                                          #   и продолжение нигде не порвалось
             self._mu0 = mu
             self.slip = np.zeros(2)                                # шаг саккады не судил: держимое не сдвигалось
             return {"shift": self._rot, "explained": float("nan"), "surprise": 0.0,
-                    "suppressed": True}
-        io = self._recorded(sight, z, seen, fine)
+                    "suppressed": True, "cells": cells}
+        io = self._recorded(sight, z, seen, fine, pair, reader, rargs, saccade=bool(saccade))
         io.z.copy_(z)
         io.seen.copy_(seen)
         io.fz.copy_(fine[0])
         io.fseen.copy_(fine[1])
         io.flum.copy_(fine[2])
         io.fcol.copy_(fine[3])
+        io.disp.copy_(pair[0])
+        io.fuse.copy_(pair[1])
         io.host.numpy()[:] = (prior[0], prior[1], foe[0], foe[1], going)
         io.args.copy_(io.host, non_blocking=True)
+        if reader is not None:
+            io.rhost.numpy()[:] = rargs
+            io.rargs.copy_(io.rhost, non_blocking=True)
         from house.device import replay
-        P, out = replay(io)
-        got = out.cpu().numpy()                                  # одна передача назад — чтения шага
+        P, out, lines = replay(io)
+        got = out.cpu().numpy()                                  # одна передача назад — чтения шага (⊕ строка соседа)
+        if saccade:
+            # САККАДА (записью): магно молчало — хода этот шаг не читал, ничего не судилось: метки и файлы не тают остатком
+            self._P0 = P
+            self.n += 1
+            self._rot, self._rot_g = (prior[0] + ex, prior[1] + ey), prior
+            self._d0, mu = got[:cells].reshape(shape), np.zeros(shape)
+            self._e0 = self._mu0 = mu
+            self.slip = np.zeros(2)
+            return {"shift": self._rot, "explained": float("nan"), "surprise": 0.0, "suppressed": True,
+                    "cells": None if lines is None else (got[cells:], lines.cpu().numpy())}
+        base = 4 + 3 * cells + 2
+        cells_out = None if lines is None else (got[base:], lines.cpu().numpy())
+        got = got[:base]
         rot = (float(got[0]) + ex, float(got[1]) + ey)           # поворот мира в системе головы: свой поворот глаза вычтен
         self._P0 = P
         self.n += 1
         self._rot, self._rot_g, self._d0 = rot, (float(got[0]), float(got[1])), got[4:4 + cells].reshape(shape)
-        self._q0 = got[4 + cells:4 + 2 * cells].reshape(shape)
-        mu = got[4 + 2 * cells:4 + 3 * cells].reshape(shape)
+        mu = got[4 + cells:4 + 2 * cells].reshape(shape)
         self._mu0 = mu
-        self._e0 = got[4 + 3 * cells:4 + 4 * cells].reshape(shape)
-        self.slip = got[4 + 4 * cells:]
+        self._e0 = got[4 + 2 * cells:4 + 3 * cells].reshape(shape)
+        self.slip = got[4 + 3 * cells:]
         return {"shift": rot, "explained": float(got[2]), "surprise": float(got[3]),
-                "suppressed": False}
+                "suppressed": False, "cells": cells_out}
 
     # ── чтения поля в направлениях — им едут метки осмотра взгляда и файлы вещей ────────────────────
     def residual(self) -> np.ndarray:
         """(RINGS, SPOKES) — остаток последнего шага мира энергией клетки (чего поле здесь не объяснило): где продолжение порвалось
         (`vision.colliculus.saccade_field`); шаг саккады не судил — нули."""
         return self._e0
-
-    def carry_cells(self, F) -> np.ndarray:
-        """Плоскость по клеткам прошлого взгляда (`F`, число на клетку), перенесённая КАРТОЙ ПОСЛЕДНЕГО ШАГА — туда, куда ушло
-        содержимое клетки: сдвиг в системе взгляда ⊕ ход вперёд от фокуса расширения, на саккаде —
-        переназначение на скачок глаза (Duhamel, Colby & Goldberg 1992). Тот же закон сбора, каким едут моды, набегание и
-        плотный слой (`_carry`); поле здесь ничего не держит — читатель спрашивает своё прежнее там, где оно теперь. →
-        (RINGS, SPOKES)."""
-        torch, dev = torch_device()
-        t = torch.as_tensor(np.array([self._rot_g[0], self._rot_g[1], self._foe[0], self._foe[1]]), dtype=torch.float64,
-                            device=dev)
-
-        def on(a):
-            return torch.as_tensor(np.asarray(a, dtype=float), dtype=torch.float64, device=dev)
-        return self._carry(on(F), t[:2], self._geo_t(t[2:4]), on(self._d0)).cpu().numpy()
 
     def _cells(self, dirs) -> tuple:
         """Клетки головы, держащие направления `dirs` (k × 2, рад) → (кольца, спицы)."""

@@ -53,13 +53,30 @@ import cv2  # noqa: E402
 
 from house.device import torch_device  # noqa: E402
 from vision.eye import ORIENTS, _SIGMA_MIN, _ring_kernels  # noqa: E402
-from vision.optics import PINHOLE, _channels, _octaves, _sphere, focal, optics_of  # noqa: E402
+from vision.optics import PINHOLE, _channels, _octaves, focal  # noqa: E402
 from world.record import open_set  # noqa: E402
 
 
 def sphere_of(shape, fov_deg: float):
-    """Сфера глаз ровной дырочной камеры этого кадра (`vision.optics._sphere`) — там клетки стоят."""
-    return _sphere(optics_of({"fov_deg": float(fov_deg)}), tuple(shape[:2]))
+    """ХОЛСТ прибора — углы головы ровным шагом 1/f, охват ровной дырочной камеры этого кадра (у глаза сферы нет: клетки читают
+    камеру прямо; рисовать клетки удобнее в углах, а в кадр холст ложится `to_camera`)."""
+    from types import SimpleNamespace
+    h, w = int(shape[0]), int(shape[1])
+    f = focal(PINHOLE, fov_deg, w)
+    hx, hy = float(np.arctan(0.5 * w / f)), float(np.arctan(0.5 * h / f))
+    return SimpleNamespace(x0=-hx, y1=hy, step=1.0 / f, w=int(np.ceil(2.0 * hx * f)) + 1, h=int(np.ceil(2.0 * hy * f)) + 1)
+
+
+def grid_on(eye, sp, gaze) -> tuple:
+    """Клетки класса `eye` на холсте при взгляде `gaze`: центр в узлах холста, σ в узлах, октава (как читает глаз у оси камеры)."""
+    from vision.eye import OCTAVES
+    ecc, edge = eye._ang
+    sig = 0.5 * np.sqrt(np.diff(edge) * 2.0 * ecc * np.sin(np.pi / eye.spokes))
+    ax = float(gaze[0]) + ecc[:, None] * np.cos(eye._alpha)[None, :]
+    ay = float(gaze[1]) + ecc[:, None] * np.sin(eye._alpha)[None, :]
+    sigma = np.clip(sig / sp.step, _SIGMA_MIN, 0.5 * min(sp.h, sp.w))
+    return ((ax - sp.x0) / sp.step, (sp.y1 - ay) / sp.step, sigma,
+            np.clip(np.floor(np.log2(sigma / _SIGMA_MIN)), 0, OCTAVES - 1).astype(int))
 
 
 def to_camera(img, sp, shape, fov_deg: float) -> np.ndarray:
@@ -79,8 +96,7 @@ def synth(eye, V, shape, fov_deg: float, gaze) -> np.ndarray:
     sp = sphere_of(shape, fov_deg)
     cam = (int(shape[0]), int(shape[1]))
     h, w = sp.h, sp.w
-    torch, dev = torch_device()
-    cx, cy, sigma, oct_i = (t.cpu().numpy() for t in eye._grid_t(sp, torch.as_tensor(np.asarray(gaze, dtype=float), device=dev))[:4])
+    cx, cy, sigma, oct_i = grid_on(eye, sp, gaze)
     n_oct = len(_octaves(np.zeros((h, w), np.float32)))
     canv = [np.zeros((max(1, h >> o), max(1, w >> o)), np.float32) for o in range(n_oct)]
     wgt = [np.zeros_like(c) for c in canv]
@@ -129,8 +145,7 @@ def blobs(eye, val, shape, fov_deg: float, gaze) -> np.ndarray:
     sp = sphere_of(shape, fov_deg)
     cam = (int(shape[0]), int(shape[1]))
     h, w = sp.h, sp.w
-    torch, dev = torch_device()
-    cx, cy, sigma = (t.cpu().numpy() for t in eye._grid_t(sp, torch.as_tensor(np.asarray(gaze, dtype=float), device=dev))[:3])
+    cx, cy, sigma = grid_on(eye, sp, gaze)[:3]
     num = np.zeros((h, w), np.float32)
     den = np.zeros((h, w), np.float32)
     val = np.asarray(val, dtype=np.float32)

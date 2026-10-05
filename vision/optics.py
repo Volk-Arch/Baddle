@@ -1,7 +1,9 @@
-"""Оптика глаза — всё, что до клеток: ЗАКОН ИСТОЧНИКА кладёт кадр каждой камеры в углы головы (объектив · фокус · поворот камеры
-в голове, `optics_of`), кадры пары ложатся на СФЕРУ ГЛАЗ (`_sphere`) — дальше у глаза камер нет, — и свет сферы, светлота и цвет,
-раскладывается пирамидами октав раз на кадр (`frames`; у потока источника — записью устройства, `_recorded`). Клетки читают
-пирамиды сетчаткой (`vision.eye`).
+"""Оптика глаза — всё, что до клеток: свет кадра каждой камеры, светлота и цвет, раскладывается пирамидами октав раз на кадр
+(`frames`; у потока источника — записью устройства, `_recorded`), а ЗАКОН ИСТОЧНИКА (объектив · фокус · поворот камеры в голове,
+`optics_of`, `_to_px`) говорит, в какую точку кадра ложится направление головы. Сетчатка (`vision.eye`) читает пирамиды КАМЕР
+прямо, лог-полярно от взгляда: клетка — своими отсчётами в углах головы, переведёнными законом в точки кадра, своей октавой
+(⊗ сфера глаз 10-02…10-05 — кадр, переложенный на углы головы фовеальной плотностью целиком: раскладка пары 3584 на 120° —
+45 мс на кадр против 6 у камеры 2048, а читает фовеальную плотность лишь фовея).
 """
 from __future__ import annotations
 
@@ -105,19 +107,15 @@ def _to_px(cam, lens, f: float, w: int, h: int, tx, ty) -> tuple:
     return w * 0.5 + f * xc / d, h * 0.5 - f * yc / d, far, (xc, yc, zc, X, Y)
 
 
-def _channels(frame, colour: bool = True, planes: str = "RGB", onto=None) -> tuple:
-    """Один проход по кадру → (яркость, оппонентность) — на устройстве (`house.device.torch_device`): туда уходит сырой свет кадра (uint8, одна
-    передача, плоскости как их отдал источник — `planes`, `_light`), кадр ложится на сферу глаз (`onto`, `_onto`), а яркость,
-    цвет и октавы делаются там же, где их читают клетки. Цвет строится сразу с половины разрешения: парво несёт тон, а не край.
-    Серый кадр отдаёт цвет None."""
+def _channels(frame, colour: bool = True, planes: str = "RGB") -> tuple:
+    """Один проход по кадру → (яркость, оппонентность) — на устройстве (`house.device.torch_device`): туда уходит сырой свет кадра
+    (uint8, одна передача, плоскости как их отдал источник — `planes`, `_light`), а яркость, цвет и октавы делаются там же, где их
+    читают клетки. Цвет строится сразу с половины разрешения: парво несёт тон, а не край. Серый кадр отдаёт цвет None."""
     torch, dev = torch_device()
     a = np.asarray(frame)
     if a.ndim != 3 or a.shape[2] < 3:
-        g = torch.as_tensor(np.asarray(a, dtype=np.float32), device=dev)
-        return (g if onto is None else onto(g)), None
+        return torch.as_tensor(np.asarray(a, dtype=np.float32), device=dev), None
     f = torch.from_numpy(np.require(a, requirements=["C", "W"])).to(dev).to(torch.float32)   # один перевод
-    if onto is not None:
-        f = onto(f)
     grey, opp = _light(f, planes)
     if not colour or (a.shape[0] // 2) * 2 < 8 or (a.shape[1] // 2) * 2 < 8:
         return grey, None
@@ -146,11 +144,11 @@ _RECORDED: dict = {}             # раскладка источника (фор
 _SIGHTED: dict = {}              # раскладки, виденные раз: записывается та, что повторилась (поток), а не всякий кадр своей формы
 
 
-def _recorded(eyes, sph, planes: str = "RGB") -> "dict | None":
+def _recorded(eyes, geo, planes: str = "RGB") -> "dict | None":
     """РАЗЛОЖЕНИЕ КАДРА ЗАПИСАНО: раскладка источника, повторившаяся, записана графом устройства — каждый следующий кадр есть
     копия сырого света глаз (uint8) в закреплённую память хоста и один повтор записи (передача ⊕ яркость ⊕ цвет ⊕ октавы ⊕
-    буферы пирамид — те же действия, что в `_channels` и `_octaves`, числа те же до бита, кадры ложатся на сферу глаз `sph`;
-    плоскости едут как их отдал источник, `planes`). `eyes` — [(глаз, кадр или None), левый первым] → {глаз: октавы, "opp": октавы цвета, "any": есть ли цвет (на устройстве)} — или None, когда записи не
+    буферы пирамид — те же действия, что в `_channels` и `_octaves`, числа те же до бита; плоскости едут как их отдал источник,
+    `planes`; `geo` — оптика источника, `_camgeo`). `eyes` — [(глаз, кадр или None), левый первым] → {глаз: октавы, "opp": октавы цвета, "any": есть ли цвет (на устройстве)} — или None, когда записи не
     место (не видеокарта; свет не uint8 трёх плоскостей; кадр мельче октавы) или раскладка ещё не повторилась: записывается
     раскладка, увиденная второй раз, — поток источника; кадр своей формы (карточка, вырезка пробы) раскладывается прямо, а
     записей держится не больше четырёх. Следующий кадр пишет в закреплённую память, когда прошлое уже доехало: его чтения тик
@@ -162,7 +160,7 @@ def _recorded(eyes, sph, planes: str = "RGB") -> "dict | None":
     a = eyes[0][1]
     if (a.shape[0] // 2) * 2 < 8 or (a.shape[1] // 2) * 2 < 8:
         return None
-    key = (planes, sph.key) + tuple(None if x is None else x.shape for _k, x in eyes)
+    key = (planes, geo.key) + tuple(None if x is None else x.shape for _k, x in eyes)
     rec = _RECORDED.get(key)
     fresh = rec is None
     if fresh and _SIGHTED.setdefault(key, 0) < 1:
@@ -181,12 +179,12 @@ def _recorded(eyes, sph, planes: str = "RGB") -> "dict | None":
             np.copyto(rec["pins"][k].numpy(), x)                    # плоскости как есть — одна сплошная копия
     if fresh:
         def decompose():
-            grey, opp = _light(_onto(sph, 0, rec["pins"]["left"].to(dev, non_blocking=True).to(torch.float32)), planes)
+            grey, opp = _light(rec["pins"]["left"].to(dev, non_blocking=True).to(torch.float32), planes)
             opp = opp()
             out = {"left": _octaves(grey), "opp": _octaves(opp), "any": (opp.abs() > 1e-6).any()}
             for k in rec["pins"]:
                 if k != "left":
-                    g_k, o_k = _light(_onto(sph, 1, rec["pins"][k].to(dev, non_blocking=True).to(torch.float32)), planes)
+                    g_k, o_k = _light(rec["pins"][k].to(dev, non_blocking=True).to(torch.float32), planes)
                     out[k], out["ropp"] = _octaves(g_k), _octaves(o_k())          # каждый глаз — светлота ⊕ цвет
             out["flat"] = {k: _flat(out[k]) for k in out if k != "any"}
             return out
@@ -269,101 +267,33 @@ def octave_meta(octs) -> tuple:
     _META[id(octs)] = (octs, meta)
     return meta
 
-_SPHERES: dict = {}              # (оптика источника, кадр камеры) → сфера глаз (`_sphere`) — на устройстве, раз на источник
+_GEOS: dict = {}                 # (оптика источника, кадр камеры) → её геометрия (`_camgeo`), раз на источник
 
 
-def _sphere(optics, shape) -> SimpleNamespace:
-    """СФЕРА ГЛАЗ — куда закон источника кладёт кадр каждой камеры: плоскость самой сетчатки, углы головы (tx, ty) ровным шагом
-    (Игорь 10-02: «глаза синхронно, поле одно на основе двух глаз, без склейки»; камера становится глазом — у человека
-    сетчатка есть сфера, её координаты — углы, а не точки). Объектив, фокус и поворот камеры в голове живут только здесь
-    (`_to_px`), раз на источник: дальше у глаза камер нет, оба глаза — одинаковые картинки в одних координатах, и клетка читает
-    их своим угловым размером — ровным у каждой клетки, куда бы глаз ни смотрел. Шаг — 1/f, плотность камеры у её оси (у
-    дырочной к краю точек на угол больше — их свет собирается своей октавой, `_onto`); охват — где видит хоть одна камера. →
-    (x0, y1 — угол левого верхнего узла, рад; шаг; h, w — узлов; на глаз: точка кадра у узла `X` · `Y`, видит ли глаз узел
-    `mask`, та же маска пирамидой `cover` — покрытие поля клетки, сколько точек кадра ложится на узел — октава `lod` и их
-    наибольшая `top`; `key`)."""
-    torch, dev = torch_device()
+def _camgeo(optics, shape) -> SimpleNamespace:
+    """ГЕОМЕТРИЯ КАМЕР ИСТОЧНИКА — то, чем направление головы ложится в точку кадра (`_to_px`): фокус, объектив, оси обеих камер в
+    голове (`eye_cams`), кадр (w, h); раз на источник. → (f, lens, cams, w, h, key)."""
     key = (float(optics["fov_deg"]), float(optics["toe_deg"]), float(optics["tilt_deg"]), float(optics["roll_deg"]),
            tuple(optics["lens"]), int(shape[0]), int(shape[1]))
-    hit = _SPHERES.get(key)
-    if hit is not None:
-        return hit
-    h, w = int(shape[0]), int(shape[1])
-    lens = tuple(optics["lens"])
-    f = focal(lens, optics["fov_deg"], w)
-    cams = eye_cams(optics["toe_deg"], optics["tilt_deg"], optics["roll_deg"])
-    step = 1.0 / f
-    lim = 0.5 * np.pi - step                                   # охват — сканом направлений головы до четверти оборота
-    g = torch.linspace(-lim, lim, 721, dtype=torch.float64, device=dev)
-    ty, tx = torch.meshgrid(g, g, indexing="ij")
-    lo, hi = [], []
-    for cam in cams:
-        x, y, far, _r = _to_px(cam, lens, f, w, h, tx, ty)
-        ok = (~far) & (x >= 0.0) & (x <= w - 1.0) & (y >= 0.0) & (y <= h - 1.0)
-        lo.append(torch.stack((tx[ok].min(), ty[ok].min())))
-        hi.append(torch.stack((tx[ok].max(), ty[ok].max())))
-    lo, hi = torch.stack(lo).min(dim=0).values, torch.stack(hi).max(dim=0).values
-    pad = float(g[1] - g[0])                                  # шаг скана — охват не уже настоящего
-    x0, y1 = float(lo[0]) - pad, float(hi[1]) + pad
-    nx = int(np.ceil((float(hi[0]) + pad - x0) / step)) + 1
-    ny = int(np.ceil((y1 - float(lo[1]) + pad) / step)) + 1
-    TY, TX = torch.meshgrid(y1 - step * torch.arange(ny, dtype=torch.float64, device=dev),
-                            x0 + step * torch.arange(nx, dtype=torch.float64, device=dev), indexing="ij")
-    xs, ys, masks, covers, lods, tops = [], [], [], [], [], []
-    for cam in cams:
-        X, Y, far, _r = _to_px(cam, lens, f, w, h, TX, TY)
-        X = torch.nan_to_num(X, nan=0.0, posinf=0.0, neginf=0.0)
-        Y = torch.nan_to_num(Y, nan=0.0, posinf=0.0, neginf=0.0)
-        m = (~far) & (X >= 0.0) & (X <= w - 1.0) & (Y >= 0.0) & (Y <= h - 1.0)
-        masks.append(m)
-        # сколько точек кадра ложится на узел — √|det| якобиана кадр/узел; где камера плотнее сферы, узел берёт свет своей
-        #   октавы кадра (у дырочной у края кадра до 4×: без этого мелкая фактура ложилась на сферу ложным крупным узором)
-        (xi, xj), (yi, yj) = torch.gradient(X), torch.gradient(Y)
-        lod = torch.log2(torch.clamp(torch.sqrt(torch.abs(xj * yi - xi * yj)), min=1.0))
-        top = int(np.ceil(float(lod[m].max()))) if bool(m.any()) else 0
-        lods.append(torch.clamp(lod, max=float(top)).float())
-        tops.append(top)
-        xs.append(X.clamp(0.0, w - 1.0).float())
-        ys.append(Y.clamp(0.0, h - 1.0).float())
-        cov = _octaves(m.float())                             # покрытие — постоянно, буферы живут со сферой
-        _KEPT[id(cov)] = (cov,) + _flat(cov)
-        covers.append(cov)
-    sp = SimpleNamespace(x0=x0, y1=y1, step=step, h=ny, w=nx, X=xs, Y=ys, lod=lods, top=tops, mask=masks, cover=covers, key=key)
-    _SPHERES[key] = sp
-    return sp
+    hit = _GEOS.get(key)
+    if hit is None:
+        lens = tuple(optics["lens"])
+        hit = _GEOS[key] = SimpleNamespace(f=focal(lens, optics["fov_deg"], int(shape[1])), lens=lens,
+                                           cams=eye_cams(optics["toe_deg"], optics["tilt_deg"], optics["roll_deg"]),
+                                           w=int(shape[1]), h=int(shape[0]), key=key)
+    return hit
 
-
-def _onto(sp, k: int, f):
-    """Кадр глаза `k` на устройстве (h, w[, плоскости], float) → на сферу глаз (узлы h, w[, плоскости]): билинейно из октав
-    кадра (средние 2×2), каждый узел — своей октавой, плавно между двумя соседними (`lod`: сколько точек кадра ложится на узел;
-    рецептор собирает свет своей апертурой, и у края кадра, где камера плотнее, фактура не наслаивается ложным узором); за
-    краем кадра — его край (клетка у края кадра читает продолженный край, как читала его в кадре)."""
-    torch, _dev = torch_device()
-    lev = (f[..., None] if f.dim() == 2 else f).permute(2, 0, 1)[None]
-    out = None
-    for o in range(sp.top[k] + 1):
-        if o:
-            lev = torch.nn.functional.avg_pool2d(lev, 2)
-        sc = float(2 ** o)
-        hh, ww = lev.shape[-2], lev.shape[-1]
-        g = torch.stack((((sp.X[k] - 0.5 * (sc - 1.0)) / sc).clamp(0.0, ww - 1.0) / max(ww - 1.0, 1.0) * 2.0 - 1.0,
-                         ((sp.Y[k] - 0.5 * (sc - 1.0)) / sc).clamp(0.0, hh - 1.0) / max(hh - 1.0, 1.0) * 2.0 - 1.0), dim=-1)
-        s = torch.nn.functional.grid_sample(lev, g[None], mode="bilinear", padding_mode="border", align_corners=True)
-        part = s * torch.clamp(1.0 - torch.abs(sp.lod[k] - o), min=0.0)
-        out = part if out is None else out + part
-    out = out[0].permute(1, 2, 0)
-    return out[..., 0] if f.dim() == 2 else out
 
 class Frames:
-    """Кадры пары, положенные на сферу глаз (`_sphere`) и разложенные по разу пирамидами октав: яркость и цвет (с половины)
-    каждого глаза. `optics` — оптика источника числами (поле · разворот · наклон · крен, град ⊕ объектив) — ключ свидетелей и
-    записанных взглядов; `cam_shape` — кадр камеры (острота источника)."""
+    """Кадры пары, разложенные по разу пирамидами октав каждой камеры: яркость и цвет (с половины) каждого глаза. `optics` —
+    оптика источника числами (поле · разворот · наклон · крен, град ⊕ объектив) — ключ свидетелей и записанных взглядов; `geo` —
+    геометрия камер (`_camgeo`), которой клетки находят свои точки кадра; `cam_shape` — кадр камеры (острота источника)."""
 
-    __slots__ = ("grey", "opp", "right", "ropp", "fov", "lens", "optics", "sphere", "cam_shape")
+    __slots__ = ("grey", "opp", "right", "ropp", "fov", "lens", "optics", "geo", "cam_shape")
 
-    def __init__(self, grey, opp, right, optics, sphere, cam_shape, ropp=None):
+    def __init__(self, grey, opp, right, optics, geo, cam_shape, ropp=None):
         self.grey, self.opp, self.right, self.fov = grey, opp, right, float(optics["fov_deg"])
-        self.sphere, self.cam_shape = sphere, cam_shape
+        self.geo, self.cam_shape = geo, cam_shape
         self.ropp = ropp
         self.lens = tuple(optics["lens"])
         self.optics = (self.fov,) + tuple(round(float(optics[k]), 4) for k in ("toe_deg", "tilt_deg", "roll_deg")) + self.lens
@@ -375,21 +305,21 @@ def frames(left, right=None, fov_deg: float = CAM[1], toe_deg: float = 0.0, plan
     зависит только сетка. Раскладка источника, повторившаяся (поток), записана (`_recorded`): разложение живёт в буферах
     записи до следующего кадра той же раскладки — взгляды по кадру снимаются, пока он текущий. `fov_deg` · `toe_deg` ·
     `tilt_deg` · `roll_deg` · `lens` — оптика источника (`optics_of`: поле глаза через объектив, разворот глаз наружу, наклон
-    и крен пары, град; объектив; без закона — ровная дырочная пара): ею кадры ложатся на сферу глаз (`_sphere`); `planes` —
+    и крен пары, град; объектив; без закона — ровная дырочная пара): ею клетки находят свои точки кадра (`_camgeo`); `planes` —
     порядок плоскостей источника (`_light`)."""
     eyes = [("left", np.asarray(left)), ("right", None if right is None else np.asarray(right))]
     opt = {"fov_deg": float(fov_deg), "toe_deg": float(toe_deg), "tilt_deg": float(tilt_deg), "roll_deg": float(roll_deg),
            "lens": tuple(lens)}
     cam_shape = tuple(eyes[0][1].shape[:2])
-    sph = _sphere(opt, cam_shape)
-    rec = _recorded(eyes, sph, planes)
+    geo = _camgeo(opt, cam_shape)
+    rec = _recorded(eyes, geo, planes)
     if rec is not None:                                   # раскладка источника записана — один повтор на кадр
         return Frames(rec["left"], rec["opp"] if bool(rec["any"]) else None, rec["right"] if "right" in rec else None,
-                      opt, sph, cam_shape, ropp=rec["ropp"] if "ropp" in rec and bool(rec["any"]) else None)
-    g, opp = _channels(eyes[0][1], planes=planes, onto=lambda a: _onto(sph, 0, a))
-    rg, ro = (None, None) if right is None else _channels(eyes[1][1], planes=planes, onto=lambda a: _onto(sph, 1, a))
+                      opt, geo, cam_shape, ropp=rec["ropp"] if "ropp" in rec and bool(rec["any"]) else None)
+    g, opp = _channels(eyes[0][1], planes=planes)
+    rg, ro = (None, None) if right is None else _channels(eyes[1][1], planes=planes)
     return Frames(_octaves(g), None if opp is None else _octaves(opp), None if rg is None else _octaves(rg),
-                  opt, sph, cam_shape, ropp=None if ro is None or opp is None else _octaves(ro))
+                  opt, geo, cam_shape, ropp=None if ro is None or opp is None else _octaves(ro))
 
 
 def gaze_frac(rad, shape, fov_deg: float = CAM[1], cam=AXIS, lens=PINHOLE):

@@ -10,6 +10,8 @@
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 
 
@@ -66,6 +68,26 @@ class Vision:
                                   **(optics_of({}) if optics is None else optics))
         self._memo = (image, arr, fr, right)
         return arr, fr
+
+    def _pending(self, fr, gaze):
+        """ВЗГЛЯД МИГА, ЕЩЁ НЕ ВЫГРУЖЕННЫЙ (`Eye.launch`): поле шагает им и путь читает его клетки там же, где он прочитан, — подряд,
+        без поездки наружу между ними; строка взгляда едет наружу одна, после шага (`Eye.sight_of`). Геометрия источника (острота,
+        σ колец, его ключ, есть ли пара) — прошлого взгляда: у источника она постоянна. → (взгляд на устройстве, его заготовка)
+        или None — прошлого взгляда этого источника нет (первый взгляд читается целиком)."""
+        from vision.eye import Form, default_eye, parvo_eye
+        if self._look is None or self._look[0] is fr:
+            return None
+        pf, prev = self._look
+        if pf.optics != fr.optics or pf.cam_shape != fr.cam_shape or (pf.right is None) != (fr.right is None):
+            return None
+        g = (float(gaze[0]), float(gaze[1]))
+        h = default_eye().launch(fr, gaze=g, verge=prev.verge_for(g), fine=parvo_eye())
+        o = h.out
+        sight = SimpleNamespace(gaze=np.array(g), acuity=prev.acuity, sigma=prev.sigma, seen=prev.seen, ecc=prev.ecc,
+                                source=prev.source, paired=prev.paired,
+                                dev=(o["z"], o["seen"], o["disp"], o["fuse"]),
+                                fine=Form(o["fz"], o["fhue"], o["fseen"], parvo_eye()._geom_t(), o["flum"], o["fcol"]))
+        return h, sight
 
     def look(self, fr, gaze):
         """ВЗГЛЯД МИГА — одно чтение кадра на миг, как у человека: сетчатка стоит там, куда смотрит глаз (`gaze`, рад в системе
@@ -143,7 +165,10 @@ class Vision:
         # набегает только на тело, которое идёт: у источника без отолитов (стол, доска) тела нет — закон руля и взгляда
         vs = rt._video_stream
         goes = vs is not None and vs._depth_law is not None and "g_lat" in vs._depth_law
-        w = self.field().step(sight, turn=turn, eye=eye, saccade=saccade, forward=forward if goes else None)
+        # путь читает клетки этого взгляда там же, где шагает поле, — одной записью (`Cone.reader`, `body.witnesses.cells_t`)
+        rd = self.cone.reader(np.shape(sight.seen))
+        w = self.field().step(sight, turn=turn, eye=eye, saccade=saccade, forward=forward if goes else None, reader=rd if body is not None else None,
+                              rargs=self.cone.cells_args(sight, took, step_s, body) if body is not None else None)
         fld = self.field()
         self.rt.gaze.marks.carry(fld.shift_at, fld.unexplained_at, step_s)   # метки осмотра едут с миром этого шага и тают его остатком
         self.frame = fr
@@ -152,7 +177,7 @@ class Vision:
         self.world = {"shift": (float(w["shift"][0]), float(w["shift"][1])),
                       "surprise": float(w["surprise"]), "explained": float(w["explained"]),
                       "suppressed": bool(w["suppressed"]),   # магно молчало (саккада): хода мира этот шаг не читали
-                      **self.cone.read(sight, took, step_s, body)}
+                      **self.cone.read(sight, took, step_s, body, w["cells"])}
         if body is not None:
             body.advance(took[0], took[2])        # шаг пути — ходом тела, здесь и больше нигде
         # событие кадра — неожиданность шага мира из ряда вон своей истории (`ordinary`); смотреть ≠ запоминать. Шаг, на котором
@@ -214,8 +239,16 @@ class Vision:
         (`vision.optics.optics_of`)."""
         fr = self.eye_frame(frame, frame_right, optics)[1]
         own = own if own is not None else self.feel(body, at, neck)
-        sight = self.look(fr, gaze)
-        world = self.world_step(fr, sight, own, body, eye, saccade, neck)
+        # ОДИН МИГ — подряд на устройстве: взгляд читает кадр, поле шагает им, путь читает клетки, и наружу едет одно
+        pend = self._pending(fr, gaze)
+        if pend is None:
+            sight = self.look(fr, gaze)
+            world = self.world_step(fr, sight, own, body, eye, saccade, neck)
+        else:
+            world = self.world_step(fr, pend[1], own, body, eye, saccade, neck)
+            from vision.eye import default_eye
+            sight = default_eye().sight_of(pend[0])
+            self._look = (fr, sight)
         self.rt.gaze.marks.inspect(sight.gaze)
         # ЛИЧНОСТЬ ВЕЩИ — с ПОЛЯ: плотный слой мелких клеток у взгляда, всем его полем (`InnerEye.view`; вентральный путь —
         #   парво): слова учителя — места и вещи сцены, и узнаются они всем видом (мерено 09-27: фовея 2.5° — своё 1 · чужое 10 из
