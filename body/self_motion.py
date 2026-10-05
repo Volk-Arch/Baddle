@@ -1,7 +1,7 @@
-"""Тело: своё движение и ритм — бегущие интегралы каналов и часов, ХОД, путь по своим чувствам, поправки от узнанного
-места. Своё движение вперёд — ХОД, СОСТОЯНИЕ тела (доля высоты глаза в секунду): его несут отолиты за вычетом тяжести, как
+"""Тело: своё движение и ритм — бегущие интегралы каналов и часов, ХОД, путь по своим чувствам. Своё движение вперёд — ХОД, СОСТОЯНИЕ тела (доля высоты глаза в секунду): его несут отолиты за вычетом тяжести, как
 тело её знает (внутренняя модель тяжести — `Body.feel`); с дороги впереди хода не прочесть (Игорь 10-02). Метров и
-спидометра у тела нет, путь — в высотах глаза. Углы в радианах.
+спидометра у тела нет, путь — в высотах глаза; место тела не переставляет (Игорь 10-05: «у человека нет точности в
+метрах»). Углы в радианах.
 """
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ def at_rest(az: float, neck: float) -> tuple:
 class Body:
     """Что тело знает о собственном движении между кадрами."""
 
-    __slots__ = ("flow", "yaw", "yaw_sum", "pitch_sum", "t_sum", "_seen", "x", "y", "heading", "_fixes", "_hist",
+    __slots__ = ("flow", "yaw", "yaw_sum", "pitch_sum", "t_sum", "_seen", "x", "y", "heading", "walked", "_hist",
                  "_seen_at", "_took", "_tilt", "_moment", "_felt")
 
     def __init__(self, moment: float) -> None:
@@ -57,12 +57,12 @@ class Body:
         #   своего кадра (`take(at)`), а не в миг стенки — иначе приор поворота покрывал бы не те два кадра
         self._hist: deque = deque(maxlen=64)   # (время мира, поворот, тангаж, время тела) на кадрах тела
         self._seen_at = None           # время мира прошлого чтения шагом мира
-        # путь тела — одометрия (решётчатые клетки): интеграл своего потока земли по своему курсу, высот глаза; ноль — где
-        #   тело проснулось. Читает этаж места (`PlaceFloor._place_moment`).
+        # путь тела — интеграл своего хода по своему курсу, высот глаза; ноль — где тело проснулось. Это пространство самого
+        #   тела (`body.path.Cone`: что стоит рядом, секунды своей досягаемости), а не карта: место его не правит
         self.x = 0.0
         self.y = 0.0
-        self.heading = 0.0      # курс, рад — интеграл собственных каналов; узнанное место правит его (HD-клетки)
-        self._fixes: list = []  # поправки позы от узнанного места — ждут хозяина тела (`take_fix`)
+        self.heading = 0.0      # курс, рад — интеграл собственных каналов
+        self.walked = 0.0       # сколько тело прошло своим ходом, высот глаза — не где оно (читает этаж места)
 
     def feel(self, yaw: float = 0.0, pitch: float = 0.0, dt: float = 0.0, at: "float | None" = None,
              push: float = 0.0, gravity: float = 0.0) -> bool:
@@ -151,12 +151,13 @@ class Body:
         return tuple(x + (y - x) * k for x, y in zip(a[1:], b[1:]))
 
     def advance(self, yaw: float, dt: float) -> None:
-        """Шаг пути, раз на шаг мира: курс += поворот этого шага, положение += ход × его время по курсу, высот глаза.
-        Компаса и спидометра у тела нет: курс и положение правит только узнанное место."""
+        """Шаг пути, раз на шаг мира: курс += поворот этого шага, положение += ход × его время по курсу, пройденное += ход ×
+        время, высот глаза. Компаса и спидометра у тела нет."""
         self.heading = (float(self.heading) + float(yaw)) % (2.0 * math.pi)
         step = float(self.flow) * float(dt)
         self.x += step * math.cos(self.heading)
         self.y += step * math.sin(self.heading)
+        self.walked += abs(step)
         self._took = (self._took[0] - float(yaw), self._took[1] - float(dt))   # проведённое — уже не «взято»
 
     def now(self) -> tuple:
@@ -167,44 +168,3 @@ class Body:
         h = (float(self.heading) + float(self.yaw_sum - self._seen[0]) + float(self._took[0])) % (2.0 * math.pi)
         step = float(self.flow) * (float(self.t_sum - self._seen[2]) + float(self._took[1]))
         return float(self.x) + step * math.cos(h), float(self.y) + step * math.sin(h), h
-
-    def post_fix(self, before, after) -> None:
-        """Поправка позы от узнанного места: (x, y, курс) мига, для которого место прочитано, и та же поза,
-        исправленная местом. Кладёт медленный путь; применяет хозяин тела (`take_fix`) — у позы один писатель."""
-        self._fixes.append((tuple(before), tuple(after)))
-
-    def take_fix(self) -> list:
-        """Применить отложенные поправки: путь, пройденный с того мига, переносится вместе с ним жёстко — поворот
-        на поправку курса вокруг прежней позы ⊕ сдвиг в исправленную (замыкание петли — один сдвиг, узнанный
-        после разрыва вид — и курс). → применённые переносы [(прежняя поза, исправленная)] — их же проходит всё, что тело
-        знает о своём пространстве (`Cone.follow`): поправка карты мест не двигает того, что стоит у тела."""
-        done = []
-        while self._fixes:
-            (x0, y0, h0), (x1, y1, h1) = self._fixes.pop(0)
-            done.append(((float(x0), float(y0), float(h0)), (float(x1), float(y1), float(h1))))
-            if (float(self.x), float(self.y), float(self.heading)) == (float(x0), float(y0), float(h0)):
-                self.x, self.y, self.heading = float(x1), float(y1), float(h1)   # с того мига тело не сдвинулось
-                continue
-            self.x, self.y = rigid(float(self.x), float(self.y), (x0, y0, h0), (x1, y1, h1))
-            self.heading = (float(self.heading) + float(h1) - float(h0)) % (2.0 * math.pi)
-        return done
-
-
-def rigid(X, Y, before, after):
-    """ЖЁСТКИЙ ПЕРЕНОС того, что пройдено с позы `before` (x, y, курс): поворот на поправку курса вокруг прежней позы ⊕ сдвиг в
-    исправленную `after` — так узнанное место правит тело (`Body.take_fix`) и всё, что тело знает о своём пространстве
-    (`Cone.follow`). Скаляры или массивы."""
-    (x0, y0, h0), (x1, y1, h1) = before, after
-    c, s = math.cos(float(h1) - float(h0)), math.sin(float(h1) - float(h0))
-    dx, dy = X - float(x0), Y - float(y0)
-    return float(x1) + c * dx - s * dy, float(y1) + s * dx + c * dy
-
-
-class Pose:
-    """Поза одного мига — (x, y, курс) тела, снятые быстрым путём: по ней медленный путь читает место и правит её;
-    в живое тело правку вносит его хозяин (`Body.take_fix`)."""
-
-    __slots__ = ("x", "y", "heading")
-
-    def __init__(self, x: float, y: float, heading: float) -> None:
-        self.x, self.y, self.heading = float(x), float(y), float(heading)

@@ -224,13 +224,12 @@ class Stream:
         m = vision.look_moment(arr, label=label, frame_right=frame_right, gaze=gaze,
                                body=self.body, extent=float(self.rt.gaze.hold["extent"]), at=at, own=own, eye=eye,
                                saccade=saccade, neck=neck, optics=optics)
-        # узнавание мига (`recognise_moment`) — здесь же, подряд: поправку позы от места хозяин тела вносит сразу
+        # узнавание мига (`recognise_moment`) — здесь же, подряд
         vision.recognise_moment(m)
         # что сделал мой акт — миг этого взгляда и закон кадра (что мир применил из звеньев, его исходы)
         self.rt.acts.moment(m, depth_law, float(dt))
-        self.rt.vision.cone.follow(self.body)    # ближнее пространство едет с телом, а не с картой мест
         # файл вещи, на которой стоит глаз, держит внимание: следующий шаг мира его не гасит
-        #   (`ThingField.step(attended=…)`), пока фиксация едет за ней; рядом — её вид этого мига: слово учителя,
+        #   (`ObjectFiles.step(attended=…)`), пока фиксация едет за ней; рядом — её вид этого мига: слово учителя,
         #   сказанное вслед взгляду, назовёт вещь им (`ThingFloor.name_attended`)
         dug = m["dug"]
         st = self.rt.gaze.hold

@@ -283,27 +283,6 @@ class Cone:
             Xe, Ye = self._to_world(edges[:, 0], edges[:, 1], pose)
             self.edges = np.c_[Xe, Ye, edges[:, 2:]] if len(edges) else np.zeros((0, 2 + len(READINGS)))
 
-    def follow(self, body) -> None:
-        """Узнанное место поправило позу тела (`Body.take_fix`, под тем же замком: поза и пространство тела сдвигаются разом) —
-        то, что тело знает о своём пространстве, переносится той же поправкой жёстко: стоящее у тела остаётся у тела (live27 E1:
-        поправки двигали позу на 15–25 высот глаза туда и обратно, и фургон в конусе «переезжал», а закрывшее путь оказывалось
-        то впереди, то позади)."""
-        with self._lock:
-            moves = body.take_fix()
-            if moves:
-                self._follow(moves)
-
-    def _follow(self, moves) -> None:
-        from body.self_motion import rigid
-        self._pending = []               # позы предсказаний — до поправки: исход их не найдёт
-        for before, after in moves:
-            S, E = self.stand.copy(), self.edges.copy()
-            if len(S):
-                S[:, 0], S[:, 1] = rigid(S[:, 0], S[:, 1], before, after)
-            if len(E):
-                E[:, 0], E[:, 1] = rigid(E[:, 0], E[:, 1], before, after)
-            self.stand, self.edges = S, E
-
     def turned(self) -> None:
         """Голова обернулась: свой курс — заново, туда, куда тело теперь идёт; стоявшее на сетчатке и предсказанное — прежнего
         взгляда (зовущий держит замок пространства, пока меняет и систему хода — `Vision.world_step`)."""

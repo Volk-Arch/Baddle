@@ -208,8 +208,8 @@ class Vision:
         места — картой головы. Наружу — снимок мига: всё, что нужно узнаванию (`recognise_moment`), не заглядывая в живые органы.
 
         `own` — своё движение за шаг (`feel`; не дано — чувствуется здесь); `eye` — поворот глаза в голове за шаг; `saccade` —
-        глаз прыгнул. `extent` — протяжённость того, на что взгляд сел (рад); `body` — тело с одометрией (его каналы — поворот
-        головы, шаг мира читает его ход и двигает его, его положение — файл места); `label` — слово учителя об этом миге (оно
+        глаз прыгнул. `extent` — протяжённость того, на что взгляд сел (рад); `body` — тело (его каналы — поворот головы, шаг
+        мира читает его ход и двигает его путь, его пройденное — ход места); `label` — слово учителя об этом миге (оно
         цепляется к тому, что осело, `_dig_thing`); `at` — время мира кадра. `optics` — оптика закона источника
         (`vision.optics.optics_of`)."""
         fr = self.eye_frame(frame, frame_right, optics)[1]
@@ -242,15 +242,14 @@ class Vision:
                 "cut_since": float(world["surprise"]) >= 1.0, "memorable": bool(self.memorable),
                 "view": view, "dug": dug, "label": label,
                 "paired": bool(sight.paired),
-                "pose": None if body is None else (float(body.x), float(body.y), float(body.heading)),
-                "body": body,
+                "walked": None if body is None else float(body.walked),   # ход тела к этому мигу — виду места
                 # взгляд этого мига наружу: куда смотрел (рад), сведение и сам взгляд — им пробы спрашивают дальность
                 "look": {"act": act, "verge": sight.verge_norm, "sight": sight}}
 
     def recognise_moment(self, m: dict) -> dict:
         """Узнавание и память мига по его снимку (`look_moment`), под замком ядра: что это (`_read_dug` — ядро вещей,
-        каким оно было до рытья), вещь — узлом общего ядра, где я (`_place_moment` — по раскладке и позе того мига; поправку
-        позы место кладёт телу, вносит её хозяин), эпизод место ⊗ вещь. В такте глаза, подряд: миг узнаётся ~0.4 мс (мерено
+        каким оно было до рытья), вещь — узлом общего ядра, где я (`_place_moment` — по раскладке и ходу того мига; тело место
+        не двигает), эпизод место ⊗ вещь. В такте глаза, подряд: миг узнаётся ~0.4 мс (мерено
         09-27 на записи кольца)."""
         if m["label"]:
             self.rt.ear.hearing.code(m["label"])   # незнакомое слово учителя рот произносит секундами — до замка ядра
@@ -258,10 +257,7 @@ class Vision:
             return self._recognise(m)
 
     def _recognise(self, m: dict) -> dict:
-        from body.self_motion import Pose
         rt = self.rt
-        pose = m["pose"]
-        snap = Pose(*pose) if pose is not None else None
         # два чтения одного кадра, два органа: осмотр фовеи отвечает «что это», раскладка всего поля — «какое это
         # место» (раз на кадр, не на фиксацию)
         laid = rt.thing._read_dug(m["dug"])
@@ -271,9 +267,7 @@ class Vision:
         # им должна быть самая крупная единица мига (место содержит вещь), иначе мысль по карте не начинается
         if m["label"] or laid["name"] or m["memorable"]:
             rt.thing.publish_thing(laid["key"], name=laid["name"], taught=bool(m["label"]), view=m["view"])
-        place = rt.place._place_moment(m["layout"], snap, m["event"], m["cut_since"])
-        if snap is not None and (snap.x, snap.y, snap.heading) != tuple(pose):
-            m["body"].post_fix(pose, (snap.x, snap.y, snap.heading))
+        place = rt.place._place_moment(m["layout"], m["walked"], m["event"], m["cut_since"])
         # где я ⊗ что здесь стоит — один эпизод, только памятный кадр («смотришь ≠ запоминаешь»); событие кончило место —
         #   кадр перехода своего места не имеет, и эпизод — того места, что прожито
         where = (place or {}).get("view") or (f"p{rt.place._place_prev}" if place and m["event"]
