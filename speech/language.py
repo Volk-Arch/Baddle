@@ -1,8 +1,6 @@
-"""LLM gateway — calls an OpenAI-compatible /v1/chat/completions endpoint (LM Studio by default).
-
-The system prompt is built from what the substrate itself holds: what resonated in the hippocampus
-(`_wave_resonance_lines`), what the field holds and expects (words, chunks, `W_asym`), body and place; the mouth gathers
-its reply only from that and says honestly when there is nothing. Sampling is the static config.
+"""LLM gateway — OpenAI-compatible /v1/chat/completions (LM Studio by default). System prompt = what the substrate
+holds (body, going, place, thing, theme, resonance, `W_asym` completion); the mouth gathers only from it and says
+honestly when there is nothing. Sampling is the static config.
 """
 
 from __future__ import annotations
@@ -20,15 +18,14 @@ from house.laws import adaptive_resonance_threshold
 from house.substrate import Substrate
 from house.swallow import swallowed
 
-_FELT_RECENT_WINDOW_TS: float = 900.0   # недавнее по часам — дольше этого длительность говорит ощущение
+_FELT_RECENT_WINDOW_TS: float = 900.0   # с; дольше — давность говорит плотность эпизодов, не часы
 
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
 
 
 def _strip_think(text: str) -> str:
-    """Remove stray `<think>…</think>` blocks a thinking model (Qwen3/R1) may emit
-    despite the `/no_think` directive — they must never leak into the chat reply."""
+    """Remove stray `<think>…</think>` blocks (Qwen3/R1 despite `/no_think`)."""
     return _THINK_RE.sub("", text or "").strip()
 
 
@@ -38,20 +35,15 @@ class LLMConfig:
     api_key: str = ""
     model: str = ""
     temperature: float = 0.7
-    # Generation ceiling, not the context window (the prompt is never truncated on our side) and not a target:
-    # a high cap only keeps replies from being cut mid-answer. A reasoning model spends it on reasoning_content
-    # too, so a low cap empties `content`. Overridden by data/v2/runtime_config.json / Settings.
+    # generation ceiling, not context; a reasoning model spends it too; runtime_config.json / Settings override
     max_tokens: int = 8192
     timeout_seconds: float = 60.0
-    # Qwen3 `/no_think` directive — suppresses the reasoning phase; other models ignore the token.
-    # `reasoning_effort=none` is not used: on some models (gemma) it moves the chain-of-thought into `content`.
+    # Qwen3 `/no_think` (others ignore it); not `reasoning_effort=none`: gemma moves the chain-of-thought into `content`
     no_think: bool = True
 
 
 def _resonant_episodes(query_code, substrate: Substrate, exclude=()) -> "list[tuple[float, object]]":
-    """Припоминание за `_wave_resonance_lines`: прожитые предложения, откликнувшиеся на волну вопроса одним чтением
-    гиппокампа, — выступающие над прочими (`adaptive_resonance_threshold`), по убыванию. `exclude` — эпизоды, которые
-    прожил сам этот вход: сообщение — не воспоминание о себе. → [(сходство, эпизод)]."""
+    """Предложения над баром резонанса, по убыванию; `exclude` — эпизоды этого входа. → [(сходство, эпизод)]."""
     memory = substrate.hippocampus
     if len(memory) < 3 or query_code is None:
         return []
@@ -67,10 +59,7 @@ def _resonant_episodes(query_code, substrate: Substrate, exclude=()) -> "list[tu
 
 
 def _provenance_tag(src: str) -> str:
-    """How a lived sentence is known — read, told by the interlocutor, or own unspoken thought; empty string
-    otherwise: a surfaced memory is never attribution-less (an untagged one gets quoted back as the user's words, or
-    an inner thought as «мы это обсуждали»). Read sources:
-    «book» (`ingest_book`'s default), «etalon:…», «tracts:…», «self:…»."""
+    """How a sentence is known — read («book», «etalon:…», «tracts:…», «self:…»), told, or own thought; else «»."""
     return ("я про это читал, но сам не переживал" if src.startswith(("book", "etalon:", "tracts:", "self:"))
             else "мне это говорил собеседник" if src == "user_message"
             else "я сам до этого додумался, вслух этого не было" if src == "settled_thought"
@@ -78,11 +67,7 @@ def _provenance_tag(src: str) -> str:
 
 
 def _wave_resonance_lines(query_code, runtime: Any, substrate: Substrate, top_k: int = 3, exclude=()) -> list[str]:
-    """What the substrate recalls at this stimulus: lived sentences resonant with the query's code
-    (`speech.conversation.text_code`), as up to `top_k` first-person lines for the LLM context (possibly none); `exclude` —
-    see `_resonant_episodes`. The line is said by the mouth: the labels of the words the sentence is made of, in order —
-    a word the field has let go of is not said.
-    """
+    """Resonant sentences → ≤ `top_k` first-person lines of the mouth's labels; a word the field let go is not said."""
     scored = _resonant_episodes(query_code, substrate, exclude)
     bc = substrate.belief_core
 
@@ -91,14 +76,12 @@ def _wave_resonance_lines(query_code, runtime: Any, substrate: Substrate, top_k:
         text_str = " ".join(w for w in (bc.label(k) for k in snap.index) if w)
         if len(text_str) < 3:
             continue
-        # provenance (how it is known) ⊕ felt charge (whether it moved the substrate): read content is never
-        # passed off as lived, and own thoughts are never attributed to the interlocutor
+        # read never passes as lived, own thought never as the interlocutor's
         prov = _provenance_tag(snap.source)
         felt = ""
         if abs(snap.felt) > 0.15:
             felt = "меня это задело" if snap.felt < 0 else "мне от этого было тепло"
-        # felt age by episodic density, not the clock: few marks since this memory → «недавно», many → «давно»;
-        # only past the recent stretch, where the global felt time already speaks
+        # felt age by episodic density, not the clock: few marks since → «недавно», many → «давно»
         felt_when = ""
         try:
             _now = float(runtime.loop.ts)
@@ -111,10 +94,10 @@ def _wave_resonance_lines(query_code, runtime: Any, substrate: Substrate, top_k:
                              else "мне кажется, это было недавно" if _r <= 0.5 else "")
         except Exception:
             swallowed()
-        # first person, not a bracketed tag: a bracket format teaches the model to emit brackets in the reply
+        # first person, no brackets — brackets teach the model to emit them
         tag = ", ".join(x for x in (prov, felt, felt_when) if x)
         prefix = f"{tag} — " if tag else ""
-        # where it happened — the moment is addressable (`where_was_i`); silent unless the map was looking then
+        # silent unless the map was looking then
         where = ""
         try:
             _w = substrate.hippocampus.where_was_i(float(snap.ts))
@@ -130,13 +113,13 @@ def _wave_resonance_lines(query_code, runtime: Any, substrate: Substrate, top_k:
 
 
 class LLMGateway:
-    """LLM caller over an OpenAI-compatible HTTP API (urllib, no SDK); not a singleton."""
+    """OpenAI-compatible HTTP caller (urllib, no SDK)."""
 
     def __init__(self, config: LLMConfig | None = None):
         self.config = config or LLMConfig()
 
     def active(self) -> bool:
-        """Есть ли рот: локальный сервер без ключа или удалённый с ключом."""
+        """Рот есть: локальный сервер или удалённый с ключом."""
         url = self.config.api_url
         if not url:
             return False
@@ -153,28 +136,20 @@ class LLMGateway:
         query_code: Any = None,
         wave_lines: list[str] | None = None,
     ) -> str:
-        """Chat round. System prompt = one gathering instruction + what the substrate holds now, in its own voice:
-        body, place, the named thing the eye holds, the theme it holds, what resonated in the hippocampus, the causal
-        completion of the last heard word — never narrated state or a «behave like» line.
-
-        `history` — prior {role, content} messages between the system prompt and the user message; None = one turn.
-        `wave_lines` — hippocampal resonance the caller already computed this turn (`speech.conversation.execute`);
-        None → computed here from `query_code` when one is given.
-        """
-        # wave resonance — what the hippocampus recalls at the query; the lines carry no sim scores, so the LLM
-        # never echoes them
+        """System = one gathering instruction + what the substrate holds now, first person — never narrated state or a
+        «behave like» line. `history` — prior turns (None = one turn); `wave_lines` — resonance already computed
+        (None → from `query_code`)."""
+        # lines carry no sim scores, so the LLM never echoes them
         wave_context = ""
         if ((wave_lines is not None or query_code is not None) and runtime is not None
                 and len(substrate.hippocampus) > 0):
-            # how much surfaces is the confidence: the per-query outlier bar lets several snaps through on strong
-            # resonance and none on weak — then there is nothing to gather from
+            # how much surfaces is the confidence: several on strong resonance, none on weak
             if wave_lines is None:
                 wave_lines = _wave_resonance_lines(query_code, runtime, substrate, top_k=3)
             if wave_lines:
-                # each line says in the substrate's own words how it is known (read, told, thought up)
                 wave_context = "\n\nВсплыло в памяти:\n" + "\n".join(wave_lines)
 
-        # поле продолжает последнее слово само: один направленный шаг по `W_asym` вперёд и назад
+        # шаг по `W_asym` от последнего слова, вперёд и назад
         causal_context = ""
         if runtime is not None:
             try:
@@ -196,7 +171,6 @@ class LLMGateway:
             except Exception:
                 swallowed()
 
-        # о чём мысль как целое — что держит окно: слова и темы-чанки, которые поле свернуло само
         abstraction_context = ""
         try:
             _bc = substrate.belief_core
@@ -210,7 +184,7 @@ class LLMGateway:
                         _names.append(_nm)
             _parts = []
             if _theme:
-                _parts.append("о чём: " + ", ".join(_theme))          # что выступает из привычной компании
+                _parts.append("о чём: " + ", ".join(_theme))
             if _names:
                 _parts.append("держится: " + ", ".join(_names[:6]))
             if _parts:
@@ -219,12 +193,9 @@ class LLMGateway:
         except Exception:
             swallowed()
 
-        # Qwen3 directive — suppresses the reasoning phase; other models ignore the token
         directive = "/no_think\n" if self.config.no_think else ""
 
-        # no state narration, no «behave like» commands: content comes from memory
-
-        # the body — the tonic discomfort organ, its own block: a load is not a mood
+        # the body, its own block: a load is not a mood
         body_context = ""
         if runtime is not None:
             try:
@@ -234,7 +205,6 @@ class LLMGateway:
             except Exception:
                 swallowed()
 
-        # how I go — the links' own read: going or standing, and whether the way is open (the field of the body's arcs)
         going_context = ""
         if runtime is not None:
             try:
@@ -244,8 +214,7 @@ class LLMGateway:
             except Exception:
                 swallowed()
 
-        # where am I — the map's own read, a separate organ from sight (`docs/eye.md` §13: «где я» is the position);
-        # says only what the map holds: familiar or new, and whether a known place lies ahead
+        # the map's read, not sight (`docs/eye.md` §13)
         place_context = ""
         try:
             _w = runtime.place.where_am_i() if runtime is not None else {}
@@ -258,8 +227,7 @@ class LLMGateway:
         except Exception:
             swallowed()
 
-        # на что смотрю и где оно — слово вещи, которую глаз держит сейчас, и сторона тела, где она (`ThingFloor.looking_at`:
-        #   шестерёнка вещь → слово, названное учителем; угол взгляда ⊕ шея); безымянная вещь молчит — рту нечего выдумывать
+        # слово вещи под взглядом ⊕ сторона тела; безымянная вещь молчит — рту нечего выдумывать
         thing_context = ""
         try:
             _t, _s = runtime.thing.looking_at() if runtime is not None else (None, None)
@@ -269,9 +237,7 @@ class LLMGateway:
             swallowed()
         blocks = (f"{body_context}{going_context}{place_context}{thing_context}{abstraction_context}{wave_context}"
                   f"{causal_context}")
-        # одна инструкция: рот только собирает — что субстрат держит сейчас, то у него и есть; когда не дано ничего,
-        #   ответ — честное «нет» (слово хозяина: «только собирал сообщение из того, что дали … если ничего нет — говорил
-        #   честно: нет»). Блоки — его собственное «сейчас» от первого лица, без легенды и скобок
+        # рот только собирает из данного; не дано ничего — честное «нет» (слово хозяина)
         instruction = (
             f"Ты {substrate.name or 'baddle'}. Ниже — всё, что у тебя сейчас есть. Всплывшее в памяти — это твоё "
             "знание. О чём держится мысль и что поле само продолжает — не знание, а чем ты сейчас занят: из этого "
@@ -282,7 +248,7 @@ class LLMGateway:
         )
         system = f"{directive}{instruction}{blocks}".strip()
         if runtime is not None:
-            runtime._last_llm_system_prompt = system[:4096]    # window for the probes and the tsar run
+            runtime._last_llm_system_prompt = system[:4096]    # window for probes
 
         messages: list[dict] = [{"role": "system", "content": system}]
         if history:
@@ -293,15 +259,14 @@ class LLMGateway:
 
     def chat_and_record(self, user_message: str, substrate: Substrate, runtime: Any,
                         **kwargs: Any) -> tuple[int, int, str]:
-        """Круг с записью обеих реплик в ленту рантайма. Возвращает (индекс входа, индекс ответа, ответ)."""
+        """→ (индекс входа, индекс ответа, ответ), обе реплики в ленте."""
         user_idx = runtime._record_turn("user", user_message)
         response = self.chat(user_message, substrate, runtime=runtime, **kwargs)
         response_idx = runtime._record_turn("baddle", response)
         return user_idx, response_idx, response
 
     def _call_api(self, messages: list[dict]) -> str:
-        """POST /v1/chat/completions with the static sampling config, return the assistant content. Raises
-        RuntimeError on a failed request."""
+        """POST /v1/chat/completions → assistant content; RuntimeError on a failed request."""
         url = f"{self.config.api_url.rstrip('/')}/v1/chat/completions"
         payload = {
             "model": self.config.model,
@@ -326,11 +291,9 @@ class LLMGateway:
             raise RuntimeError(f"LLM API call failed: {e}") from e
 
         msg = data["choices"][0]["message"]
-        # stray <think>…</think> (Qwen3 despite /no_think) must never leak into the reply
         content = _strip_think(msg.get("content") or "")
         if not content:
-            # empty `content` — the budget went to reasoning: take only the tail of `reasoning_content`, where the
-            # conclusion lands, never the raw chain-of-thought
+            # budget went to reasoning: only the conclusion tail
             reasoning = _strip_think(msg.get("reasoning_content") or "").strip()
             if reasoning:
                 tail = [s for s in re.split(r"(?<=[.!?…])\s+", reasoning) if s.strip()]

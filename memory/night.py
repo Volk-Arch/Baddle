@@ -1,5 +1,5 @@
-"""Ночь — консолидация без языка: ночной спад долговременных ям и рёбер веры (Tononi SHY), спад гиппокампа и уха, сон
-органов зрения. Зовут её давление сна и суточная фаза тела (`maybe_run`)."""
+"""Ночь — консолидация без языка: спад ям и рёбер веры (Tononi SHY), гиппокампа и уха, сон органов зрения; зовут её
+давление сна и суточная фаза тела (`maybe_run`)."""
 from __future__ import annotations
 
 import math
@@ -18,15 +18,15 @@ def in_night(timewaves: Any, target_hour: float = REM_TARGET_HOUR,
 
 
 def run_rem_cycle(substrate: Any, *, runtime: Any = None) -> dict:
-    """Спад ям и рёбер веры → проигрыш индекса коре → спад гиппокампа → спад уха → сон органов зрения."""
+    """Спад веры → индекс коре → спад гиппокампа → спад уха → сон органов зрения."""
     summary: dict = {}
     try:
         summary["belief"] = {"pruned": len(substrate.belief_core.rem_downscale())}
         if runtime is not None:
-            summary["replay"] = runtime.thing.replay()      # индекс проигрывается коре — прежде, чем ночь его проредит
-        summary["hippocampus"] = {"atrophied": substrate.hippocampus.rem_downscale()}   # не подкреплённое умирает той же ночью
+            summary["replay"] = runtime.thing.replay()      # до спада индекса
+        summary["hippocampus"] = {"atrophied": substrate.hippocampus.rem_downscale()}
         if runtime is not None:
-            summary["hearing"] = {"atrophied": runtime.ear.hearing.rem_downscale()}   # экземпляры слов — тем же законом
+            summary["hearing"] = {"atrophied": runtime.ear.hearing.rem_downscale()}
             summary["wave_organs"] = runtime.sleep_wave_organs()
     except Exception as e:
         summary["error"] = str(e)
@@ -34,11 +34,9 @@ def run_rem_cycle(substrate: Any, *, runtime: Any = None) -> dict:
 
 
 def maybe_run(rt: Any, mass: float) -> bool:
-    """Миг поля: ночь от давления сна ⊕ суточной фазы тела (двухпроцессная модель). В ночном окне — если с пробуждения
-    что-то прибавилось, раз за ночь: пока фаза не вышла из окна, вторая ночь не приходит; масса, удвоившаяся с
-    пробуждения, зовёт ночь в любой час. После ночи масса пробуждения = масса сейчас, давление — ноль. `mass` — масса всех
-    хранилищ этого мига (`Runtime._mass`). ПОКА ТЕЛО ЖИВЁТ МИР, СНА НЕТ (переключатель сна и бодрствования — Saper, Scammell & Lu
-    2005: бодрствование действия держит сон): мир с кадрами держит часы (`rt._drive_run`) — ночь ждёт его конца. → была ли ночь."""
+    """Двухпроцессная модель: в ночном окне — раз за окно, если масса выросла с пробуждения; удвоенная — в любой час.
+    `mass` — масса всех хранилищ мига (`Runtime._mass`); после ночи масса пробуждения = нынешняя, давление — ноль.
+    Пока тело живёт мир (`rt._drive_run`), сна нет (Saper, Scammell & Lu 2005). → была ли ночь."""
     run = rt._drive_run
     if run is not None and run.running:
         return False

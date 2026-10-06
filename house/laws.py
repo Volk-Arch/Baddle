@@ -1,8 +1,5 @@
-"""Законы дома — один закон на вопрос, общий всем органам.
-
-Постоянные дома (2π, половина насыщения, усталость за миг, ночь), единичный вектор, бар «из ряда вон» (`adaptive_resonance_
-threshold` над величинами мига, `Lived` — над прожитой историей), `vertex` — вершина ландшафта на сетке, `downscaled` — ночное
-ослабление, читающее глубину, `Projector` — случайная проекция входа в N фаз."""
+"""Законы дома — один закон на вопрос, общий всем органам: постоянные, бар «из ряда вон» (над мигом и над прожитым —
+`Lived`), вершина ландшафта, ночь, проекция входа в фазы."""
 from __future__ import annotations
 
 from collections import deque
@@ -10,29 +7,27 @@ from collections import deque
 import numpy as np
 
 TWO_PI = 2.0 * np.pi
-#: ПОЛОВИНА НАСЫЩЕНИЯ — середина пути к асимптоте; она же середина решения
+#: середина пути к асимптоте и середина решения
 HALF_SATURATED = 0.5
-#: УСТАЛОСТЬ ПРОЙДЕННОГО — что остаётся от неё за миг (`Runtime.MOMENT_S`); присутствие за миг прибавляет единицу. Один закон на
-#:   узлы мысли (`BeliefCore`) и на акты тела (`body.reflexes.Wheel`: ожидание)
+#: остаток усталости за миг; присутствие прибавляет единицу — один закон узлам мысли и актам тела
 FATIGUE_KEEP = 0.99
-#: НОЧЬ (Tononi SHY): ослабление за ночь и пол, ниже которого прожитое уходит, — один закон всем хранилищам дома
+#: ночь (Tononi SHY): ослабление и пол атрофии — один закон всем хранилищам дома
 NIGHT_FACTOR = 0.7
 NIGHT_FLOOR = 0.6
-#: СЛИЯНИЕ — строго: ошибочное слияние двух памятей не исправить, ошибочное разделение — можно
+#: слияние строго: ошибочное слияние не исправить, разделение — можно
 MERGE_K = 5.0
-#: сколько величин нужно, чтобы у распределения мига была своя ширина
+#: сколько величин нужно, чтобы у мига была своя ширина
 ADAPTIVE_MIN_SAMPLES = 10
 
 
 def unit(v, dtype=np.float32) -> np.ndarray:
-    """Единичный вектор из чего угодно (плоско); нулевой остаётся нулевым."""
+    """Единичный вектор (плоско); нулевой — нулевой."""
     a = np.asarray(v, dtype=dtype).ravel()
     n = float(np.linalg.norm(a))
     return a / n if n > 1e-9 else a
 
 
 def unit_rows(m) -> np.ndarray:
-    """Каждая строка — единичной длины; нулевая остаётся нулевой."""
     m = np.asarray(m, dtype=float)
     n = np.linalg.norm(m, axis=-1, keepdims=True)
     return m / np.where(n > 1e-9, n, 1.0)
@@ -46,13 +41,8 @@ def adaptive_resonance_threshold(
     robust: bool = False,
     lower_tail: bool = False,
 ) -> float:
-    """Substrate-relative cutoff: an outlier criterion over the candidate sims, never below `hard_floor`.
-
-    `robust=False` — `mean + sigma_k·σ` (broad noise with a few resonant outliers; sigma_k = 2 ≈ 97.5%).
-    `robust=True` — `median + sigma_k·MAD`, for bimodal sims where a strong-match cluster drags the mean up.
-    `lower_tail=True` — `center − sigma_k·spread`, outlier-LOW detection; no floor applied.
-    Under `min_samples` candidates: `hard_floor`, or −inf with `lower_tail` (nothing fires).
-    """
+    """Outlier cutoff ≥ `hard_floor`: `mean + k·σ`, or `median + k·MAD` (`robust`, for bimodal sims); `lower_tail` →
+    `center − k·spread`, no floor. Under `min_samples`: `hard_floor` (−inf with `lower_tail`: nothing fires)."""
     arr = np.asarray(sims, dtype=float)
     if arr.size < min_samples:
         return float("-inf") if lower_tail else float(hard_floor)
@@ -67,27 +57,22 @@ def adaptive_resonance_threshold(
     return float(max(hard_floor, center + sigma_k * spread))
 
 
-
 def downscaled(w, factor: float, floor: float):
-    """Ночное ослабление, читающее глубину (Tononi SHY ⊕ системная консолидация): `w · factor^(1 / (1 + w/floor))` —
-    свежее сыпется за пару ночей, глубокое теряет проценты (плоская экспонента стёрла бы и глубокие бассейны).
-    Ниже `floor` — атрофия, это решает зовущий. Скаляр или массив."""
+    """Ночь, читающая глубину (Tononi SHY ⊕ консолидация): `w · factor^(1 / (1 + w/floor))` — свежее сыпется, глубокое
+    держится; атрофию ниже `floor` решает зовущий."""
     a = np.asarray(w, dtype=float)
     out = a * float(factor) ** (1.0 / (1.0 + a / max(float(floor), 1e-9)))
     return float(out) if out.ndim == 0 else out
 
 
-#: матрицы проекций — одна на (N фаз, сид, размерность входа) на весь дом: проекторы с тем же сидом (ядро и гиппокамп —
-#:   256 фаз, сид 42) делят её, а не строят дважды (вид вещи — 108 тыс. чисел: 111 МБ и ~0.3 с на матрицу, мерено 09-30)
+#: (N фаз, сид, ширина входа) → матрица, одна на дом
 _R_CACHE: dict = {}
 
 
 class Projector:
-    """Случайная проекция входа в N фаз ∈ [0, 2π): единичная норма входа, `R @ e ~ N(0,1)`, tanh на размах
-    (недомасштабированный вход сваливает все фазы в π). `R` — своя на каждую размерность входа (вещь и место
-    чередуются каждый кадр), float32, и живёт там же, где взгляд (на видеокарте, если она есть: вид вещи мелкими клетками —
-    108 тыс. чисел, и на хосте проекция стоила 3 мс на вызов). Вход — массив хоста или тензор устройства (вид вещи живёт там и
-    сюда не едет); последний вход хоста кешируется (тот же вектор проецируется дважды за тик)."""
+    """Вход (массив хоста или тензор устройства) → N фаз ∈ [0, 2π): единичный вход, `R @ e ~ N(0,1)`, tanh на размах
+    (недомасштабированный вход свалил бы фазы в π); `R` своя на ширину, на видеокарте, если есть; последний вход хоста
+    кешируется."""
 
     __slots__ = ("n", "seed", "_key", "_val")
 
@@ -96,8 +81,7 @@ class Projector:
         self._key = self._val = None
 
     def prepare(self, width: int):
-        """Матрица для входа ширины `width` — построить, если её нет (строится секундами долей: зовущий делает это вне замка
-        ядра — на первом памятном кадре узнавание под замком стояло 0.6 с, мерено 09-30). → матрица."""
+        """Матрица для ширины `width` (дорого — строить вне замка ядра)."""
         key = (self.n, self.seed, int(width))
         R = _R_CACHE.get(key)
         if R is None:
@@ -133,32 +117,23 @@ class Projector:
         return out.copy()
 
 
-#: окно прожитого тела, секунд мира — три минуты: свойства тела и его органов живут минутами, живьём и на записи одинаково
-#:   (память мышц, свой ход под газом, своя нагрузка вестибуляра, обычное знакомости вещей)
+#: окно прожитого тела, с мира — свойства тела живут минутами, живьём и на записи одинаково; выбрано
 BODY_WINDOW_S = 180.0
 
-#: ИЗ РЯДА ВОН — сверх двух робастных разбросов своего обычного (1.4826·MAD — σ нормального): одна мера всем органам. Где
-#:   выбросы чужие (взгляд на другую вещь, чужое слово), разброс робастный; где хвост — сама изменчивость величины (как далеко
-#:   слово от самого себя), та же мера берётся в σ (`OUT_OF_ORDINARY / 1.4826`)
+#: из ряда вон — два робастных разброса (1.4826·MAD = σ нормального), одна мера всем органам; где хвост — сама
+#:   изменчивость величины, та же мера берётся в σ (`OUT_OF_ORDINARY / 1.4826`)
 OUT_OF_ORDINARY = 2.0 * 1.4826
 
 
 def out_of_ordinary(v) -> float:
-    """Граница «из ряда вон» над величинами этого мига `v` (≥ 0): медиана ⊕ `OUT_OF_ORDINARY` их MAD — та же мера, что у
-    прожитой истории (`Lived`)."""
+    """Бар над величинами мига: медиана ⊕ `OUT_OF_ORDINARY`·MAD."""
     return adaptive_resonance_threshold(v, OUT_OF_ORDINARY, 1, robust=True)
 
 
 class Lived:
-    """Прожитая статистика органа: история своих величин в окне СВОЕЙ единицы ⊕ ширина «из ряда вон» по ней ⊕
-    перцентиль. `span` — сколько своей единицы помнится (секунды мира у глаза и тела, виды у места, входы у входов —
-    единицу называет орган, и она одна живьём и на записи); `add(x, at)` — величина и её момент в той же единице
-    (момент не убывает): всё старше `at − span` уходит. `min_n` — сколько нужно прожить, прежде чем ширина считается
-    своей, `k` — во сколько разбросов «из ряда вон», `robust` — медиана ⊕ MAD против среднего ⊕ σ, `lower` — хвост
-    снизу (шаг короче обычного) против хвоста сверху (невязка больше обычной). В историю входит вся прожитая величина,
-    принятая и нет: ширина, знающая лишь принятое, сужается храповиком. История, поднятая из связки, держит ВОЗРАСТ
-    своих моментов, а не их часы: часы органа после сна могут начаться заново — первая величина нового часа ставит
-    прожитое позади себя на тот же возраст (`restore` → `add`)."""
+    """История величин в окне `span` СВОЕЙ единицы органа (с мира, виды, входы — одна живьём и на записи; момент `at`
+    не убывает) ⊕ бар ⊕ перцентиль. Входит всё прожитое, принятое и нет (иначе храповик). Из связки история держит
+    ВОЗРАСТ моментов, не их часы."""
 
     __slots__ = ("_h", "span", "min_n", "k", "robust", "lower", "_woke")
 
@@ -166,17 +141,17 @@ class Lived:
         self._h: deque = deque()                                   # (момент, величина)
         self.span = float(span)
         self.min_n, self.k, self.robust, self.lower = int(min_n), float(k), bool(robust), bool(lower)
-        self._woke = None                                           # момент новейшего поднятого из связки — до первой величины
+        self._woke = None                                           # новейший момент из связки
 
     def add(self, x: float, at: float) -> None:
         at = float(at)
-        if self._woke is not None:                                 # первая величина после сна: прожитое — на свой возраст позади
+        if self._woke is not None:                                 # первая величина после сна
             shift = at - self._woke
             self._h = deque((t + shift, v) for t, v in self._h)
             self._woke = None
         self._h.append((at, float(x)))
         lo = at - self.span
-        while self._h and self._h[0][0] <= lo:                     # старше окна — уходит
+        while self._h and self._h[0][0] <= lo:
             self._h.popleft()
 
     def __len__(self) -> int:
@@ -190,27 +165,23 @@ class Lived:
         return np.asarray([x for _, x in self._h], dtype=float)
 
     def center(self) -> "float | None":
-        """Типичное прожитое — медиана (`robust`) или среднее; None, пока не прожито."""
         if not self.lived:
             return None
         v = self.values()
         return float(np.median(v)) if self.robust else float(v.mean())
 
     def width(self) -> float:
-        """Бар «из ряда вон» по своей истории: центр ± k·разброс; пока не прожито — +∞ (−∞ при `lower`): ничто не
-        отвергается."""
+        """центр ± k·разброс; не прожито — ±∞ (ничто не отвергается)."""
         if not self.lived:
             return float("-inf") if self.lower else float("inf")
         return adaptive_resonance_threshold(self.values(), sigma_k=self.k, min_samples=self.min_n,
                                             robust=self.robust, lower_tail=self.lower)
 
     def out_of_ordinary(self, x: float) -> bool:
-        """`x` за прожитой шириной (сверху при `lower=False`, снизу при `lower=True`)."""
         w = self.width()
         return bool(x < w) if self.lower else bool(x > w)
 
     def percentile(self, q: float) -> "float | None":
-        """Прожитый предел: q-й перцентиль истории; None, пока не прожито."""
         if not self.lived:
             return None
         return float(np.percentile(self.values(), q))
@@ -226,8 +197,7 @@ class Lived:
 
 
 def parabola_vertex(l0: float, l1: float, l2: float) -> float:
-    """Смещение вершины параболы через три равноотстоящие точки (−1, 0, +1) в долях шага; 0, если вершины между
-    узлами нет (кривизна не отрицательна)."""
+    """Вершина параболы через (−1, 0, +1), доля шага; 0 без вершины."""
     den = l0 - 2.0 * l1 + l2
     if not den < 0.0:
         return 0.0
@@ -235,8 +205,7 @@ def parabola_vertex(l0: float, l1: float, l2: float) -> float:
 
 
 def vertex(grid: np.ndarray, scores: np.ndarray, refine: bool = True) -> "tuple[float, float, int]":
-    """Вершина ландшафта на сетке: (положение, счёт в вершине, индекс узла). Узел — argmax; с `refine` положение
-    доуточняется параболой между соседями (сетка равномерная у соседей вершины — шаг берётся справа или слева)."""
+    """→ (положение, счёт, индекс узла); `refine` — парабола между соседями."""
     s = np.asarray(scores, dtype=float)
     g = np.asarray(grid, dtype=float)
     i = int(np.argmax(s))

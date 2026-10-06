@@ -1,5 +1,4 @@
-"""Сохранение и загрузка одного бандла: душа (субстрат) ⊕ лента реплик ⊕ голоса ⊕ ухо ⊕ вещи и места ⊕ часы.
-Примитивы ввода-вывода — в `persistence_io` (лист без импорта рантайма)."""
+"""Сохранение и загрузка бандла (всё прожитое организма); примитивы — `bundle_io`."""
 from __future__ import annotations
 
 import json
@@ -21,8 +20,7 @@ from house.swallow import swallowed
 
 class PersistenceMixin:
     def _bundle(self) -> dict:
-        """Бандл связки. Вектор состояния и буферы мига не сохраняются — оседают заново. Снимается под замком
-        ядра: ядро и гиппокамп пишут из потоков мысли, узнавания, речи и уха."""
+        """Под замком ядра; вектор состояния и буферы мига оседают заново."""
         import time as _time
         with self._core:
             return {
@@ -33,14 +31,14 @@ class PersistenceMixin:
                 "voices": self.ear.to_dict(),
                 "hearing": self.ear._hearing.to_dict(),
                 "things": (self.thing._things.to_dict() if self.thing._things is not None else None),
-                "familiar": (self.thing._fam.to_dict() if self.thing._fam is not None else None),   # знакомость видов по словам
+                "familiar": (self.thing._fam.to_dict() if self.thing._fam is not None else None),
                 "scene_map": self.place._scene_map_to_dict(),
-                "cerebellum": (self._cerebellum.to_dict() if self._cerebellum is not None else None),   # чем тело отвечает на свой акт
-                "witness": self.vision.cone.witness_to_dict(),    # свидетели пути — прожитая анатомия глаз (на своей камере)
-                "meaning": self.vision.cone.meaning_to_dict(),    # смысл прочтённого — прожитый исходом акта
-                "acts": self.acts.to_dict(),                 # что делают звенья — процедурная память
+                "cerebellum": (self._cerebellum.to_dict() if self._cerebellum is not None else None),
+                "witness": self.vision.cone.witness_to_dict(),    # прожитая анатомия глаз — на своей камере
+                "meaning": self.vision.cone.meaning_to_dict(),    # смысл прочтённого — прожит исходом акта
+                "acts": self.acts.to_dict(),
                 "mouth": self.mouth.to_dict(),               # порог рта — выучен исходом отчётов
-                "loop": {"ts": float(self.loop.ts), "mass_waking": float(self._mass_waking)},   # давление сна — от неё
+                "loop": {"ts": float(self.loop.ts), "mass_waking": float(self._mass_waking)},
             }
 
     def save(self, path: str | Path | None = None) -> dict[str, Any]:
@@ -93,7 +91,7 @@ class PersistenceMixin:
         notes = []
         pf = self.place._places
         if pf is not None and pf.n and int(pf.V.shape[1]) != self.place.layout_width():
-            # карта мест другой раскладки (другого кода места) просыпается холодной: её виды этой раскладкой не читаются
+            # карта мест другой раскладки просыпается холодной
             dead = {f"место:p{w}" for w in range(int(pf.lived.size))}
             if self.substrate.belief_core is not None:
                 self.substrate.belief_core.forget(dead)
@@ -103,7 +101,7 @@ class PersistenceMixin:
         if _cb:
             from body.cerebellum import Cerebellum
             self._cerebellum = Cerebellum.from_dict(_cb)
-        # прожитое тела, которого связка не несёт, просыпается холодным — и говорит об этом (`load` → notes)
+        # чего связка не несёт, просыпается холодным — вслух (notes)
         if "witness" not in data:
             notes.append("witness absent: the eye witnesses wake cold")
         elif data["witness"] is not None:
@@ -167,7 +165,7 @@ class PersistenceMixin:
         stop_auto_save(self)
 
     def _runtime_config_snapshot(self) -> dict:
-        """Только настройки рта — то, что пользователь выбрал и хочет видеть после рестарта."""
+        """Только настройки рта."""
         return {
             "llm": {"api_url": self.llm_gateway.config.api_url, "api_key": self.llm_gateway.config.api_key,
                     "model": self.llm_gateway.config.model, "max_tokens": int(self.llm_gateway.config.max_tokens)},

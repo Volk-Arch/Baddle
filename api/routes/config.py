@@ -10,7 +10,7 @@ bp = Blueprint("config", __name__)
 
 
 def _openai_models(api_url: str, api_key: str = "") -> tuple[list[str], str | None]:
-    """GET {api_url}/v1/models (OpenAI-совместимый). Возвращает (ids, error)."""
+    """OpenAI-совместимый `{api_url}/v1/models` → (ids, error)."""
     import json as _json
     import urllib.error
     import urllib.request

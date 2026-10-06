@@ -1,9 +1,5 @@
-"""Vosk STT — the word teacher of learned hearing, a scaffold meant to atrophy.
-
-The ear (`hearing/words.LearnedHearing`) calls it only for what it cannot match itself and binds the teacher's words
-to the heard segments (`maturity()` reports the teacher's falling share). Local only: vosk + the RU model at
-$BADDLE_VOSK_DIR (default %LOCALAPPDATA%/baddle_vosk) / vosk-model-small-ru-0.22, not in the repo; without it
-`available()` is False and what the ear cannot match stays unheard.
+"""Vosk STT — the atrophying word teacher of `hearing/words`, called only for what the ear cannot match.
+Model at $BADDLE_VOSK_DIR (default %LOCALAPPDATA%/baddle_vosk) / vosk-model-small-ru-0.22; absent → `available()` False.
 """
 from __future__ import annotations
 
@@ -16,8 +12,8 @@ from house.swallow import swallowed
 _DEFAULT_DIR = os.path.join(
     os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "baddle_vosk")
 _MODEL_NAME = "vosk-model-small-ru-0.22"
-_VOSK_SR = 16000                # vosk small-ru expects 16 kHz mono int16
-_model = None                  # lazy singleton — the model load is ~1 s
+_VOSK_SR = 16000                # vosk small-ru: 16 kHz mono int16
+_model = None                  # lazy singleton
 
 
 def _model_dir() -> str:
@@ -25,7 +21,6 @@ def _model_dir() -> str:
 
 
 def available() -> bool:
-    """The vosk package AND the RU model are both present."""
     try:
         import vosk  # noqa: F401
     except ImportError:
@@ -42,10 +37,7 @@ def _get_model():
 
 
 def transcribe(wf, sr: int) -> str:
-    """A whole heard utterance at `sr` → the recognised words, «» if none.
-
-    One whole-clip pass at 16 kHz mono int16: the ear hands over a whole sound event, cut at its offset by the room's
-    lived background (`SoundMemory._segment`)."""
+    """Whole sound event at `sr` → words, «» if none."""
     if not available():
         return ""
     try:

@@ -1,5 +1,5 @@
-"""Main loop — one moment of the substrate: kernel decay · the body's load and its startle · denoising of chem ⊕
-valence · the body's clock (numbered as in `MainLoop.tick`)."""
+"""Main loop — one moment of the substrate: kernel decay · load and startle · denoising · the body's clock. The fast
+`state` settles each moment; slow parameters live in `substrate`."""
 
 from __future__ import annotations
 
@@ -9,17 +9,14 @@ from chem.settling import circadian_baseline, denoising_step
 from house.substrate import Substrate
 from chem.state import StateVector, nudge
 
-#: На секунду времени мира, не на вызов (`dt` — миг поля, `Runtime.MOMENT_S`): возврат химии gamma, 1/с; шум — sigma²/с.
+#: на секунду мира, не на вызов: возврат химии gamma, 1/с; шум — sigma²/с
 GAMMA = 0.125
 SIGMA_AMP = 0.01
-STARTLE_NE = 0.3          # вздрагивание: залп NE на единицу резкого подъёма нагрузки тела
-RISE_WINDOW_S = 180.0     # прожитые подъёмы нагрузки — то же окно, что у нагрузки самого тела (`body/cerebellum`)
+STARTLE_NE = 0.3          # вздрагивание: залп NE на единицу резкого подъёма нагрузки
+RISE_WINDOW_S = 180.0     # окно прожитых подъёмов, с мира — то же, что у нагрузки тела (`BODY_WINDOW_S`)
 
 
 class MainLoop:
-    """Substrate moment loop: the fast `state` settles each moment; slow parameters (posteriors, memory, the body's
-    clock) live in `substrate`."""
-
     def __init__(
         self,
         substrate: Substrate,
@@ -30,32 +27,30 @@ class MainLoop:
         self.gamma = GAMMA
         self.sigma_amp = SIGMA_AMP
         self.ts: float = 0.0
-        # шум поля — один генератор на организм, из случайного состояния процесса: живьём — своя энтропия, у судьи —
-        #   пришпиленная (`house.determinism.pin`);
+        # шум поля — один генератор на организм, из состояния `np.random`: живьём своя энтропия, у судьи — `pin`
         self._rng = np.random.default_rng(np.random.randint(0, 2 ** 31 - 1))
-        # нагрузка тела по граням, пишут грани (`_feel`): миг берёт громкую как тонический спуск чувства и гасит каждую —
-        #   замолчавшая грань отпускает
+        # нагрузка тела по граням (пишут грани): миг берёт громкую, замолчавшая грань отпускает
         self._disc_sources: dict = {}
-        self._prev_disc_level: float = 0.0                 # нагрузка тела на прошлом такте — резкий подъём есть вздрагивание
+        self._prev_disc_level: float = 0.0
         from house.laws import Lived
-        self._rises = Lived(RISE_WINDOW_S)                 # прожитые подъёмы нагрузки за такт: вздрагивает «из ряда вон»
+        self._rises = Lived(RISE_WINDOW_S)
 
     def tick(
         self,
         dt: float = 0.2,
         rng: np.random.Generator | None = None,
     ) -> None:
-        """One moment of the field; `dt` — seconds of world time (`Runtime.MOMENT_S`)."""
+        """One moment; `dt` — с мира (`Runtime.MOMENT_S`)."""
         if rng is None:
             rng = self._rng
 
-        # 1. Kernel decay — learned inhibition fades toward max-entropy unless input reinforces it.
+        # 1. Kernel decay toward max-entropy.
         for posterior in self.substrate.posteriors.values():
-            posterior.decay_toward_prior()  # universal KERNEL_DECAY_PER_TICK
+            posterior.decay_toward_prior()
 
-        # 2. The body's load: the loudest grain lowers the valence while it acts; a rise out of the ordinary of the
-        #    body's own lived rises startles — an NE burst sized by the rise, before any outcome. Not via the
-        #    appraisal: its plasticity gate would stamp a harmless spike as a scar.
+        # 2. Loudest grain lowers valence; a rise out of the ordinary of the body's own lived rises startles — an NE
+        #    burst sized by the rise, before any outcome. Not via appraisal: its ACh gate would stamp a harmless spike
+        #    as a scar.
         srcs = self._disc_sources
         disc = max(srcs.values()) if srcs else 0.0
         rise = disc - self._prev_disc_level
@@ -64,17 +59,17 @@ class MainLoop:
             nudge(self.state.chem, 2, STARTLE_NE * rise)
         self._rises.add(rise, self.ts)
 
-        # 3. Denoising — chem relaxes toward the day's baseline (the body's clock), the valence toward its set-point;
-        #    posterior inhibition pushes chem away from kernel centres.
+        # 3. Denoising — chem toward the day's baseline, valence toward its set-point; posterior inhibition pushes chem
+        #    away from kernel centres.
         self.state = denoising_step(
             self.state, self.substrate.posteriors,
             gamma=self.gamma, dt=dt, sigma=self.sigma_amp, rng=rng,
             baseline_chem=circadian_baseline(float(self.substrate.timewaves.phases()[0])),
             valence_bias=-disc,
         )
-        for _k in list(srcs):                                  # each grain fades unless a fresh frame refreshes it
+        for _k in list(srcs):                                  # грань гаснет, если кадр её не обновил
             srcs[_k] *= 0.6
 
-        # 4. The body's clock runs on world time.
+        # 4. The body's clock.
         self.substrate.timewaves.step(dt)
         self.ts += dt

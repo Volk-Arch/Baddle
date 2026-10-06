@@ -1,9 +1,6 @@
-"""Вместилище ям — служит лишь полю мест: единичные члены строками `V` (n × D) в ямах `well`.
-
-Член — раскладка вида без проекции (похожие виды близки, и проекция съела бы разницу). Буфер с запасом
-меняется одним кортежем, чтобы читатель из другого потока видел его целиком. Чтение — оседание к ближайшему члену,
-лучевой конец `softmin_ε` (`docs/eye.md` §13; мягкий конец — `planning/rejected.md`). Ночь и масса — у органа над
-вместилищем (`house.laws.downscaled`)."""
+"""Вместилище ям поля мест: единичные члены `V` (n × D) в ямах `well`; буфер — один кортеж (цел для другого потока).
+Член — раскладка вида без проекции (проекция съела бы разницу похожих). Чтение — оседание к ближайшему члену
+(`docs/eye.md` §13; мягкий конец — `planning/rejected.md`). Ночь и масса — у органа над вместилищем."""
 from __future__ import annotations
 
 import numpy as np
@@ -13,16 +10,15 @@ from house.laws import unit  # noqa: E402,F401 — единичный векто
 
 
 class Belief:
-    """Члены в ямах, чтение оседанием. `dtype` — точность членов: виды сетчатки float32, фазы ядра float64."""
+    """Члены в ямах; `dtype` — точность членов."""
 
     __slots__ = ("_buf", "_dtype", "_wcnt")
 
     def __init__(self, D: int = 0, dtype=np.float32):
         self._dtype = dtype
         self._buf = (np.zeros((0, int(D)), dtype=dtype), np.zeros(0, dtype=np.int64), 0)
-        self._wcnt = np.zeros(0, dtype=np.int64)                # членов по ямам — счёт ведётся рытьём, не переписью
+        self._wcnt = np.zeros(0, dtype=np.int64)                # членов по ямам — счёт рытьём, не переписью
 
-    # ── члены и ямы — согласованным срезом (буферы и число вырытого берутся одним кортежем) ──
     @property
     def V(self) -> np.ndarray:
         b = self._buf
@@ -35,25 +31,24 @@ class Belief:
 
     @property
     def n_members(self) -> int:
-        """Сколько членов вырыто (у вещей и мест — `n`; у ядра слов `n` — число осцилляторов, а узлов — `n_nodes`)."""
+        """Сколько членов вырыто."""
         return int(self._buf[2])
 
     @property
     def n_wells(self) -> int:
-        """Живые ямы — те, у кого есть хоть один член."""
+        """Ямы с членами."""
         return int(np.count_nonzero(self._wcnt))
 
     def alive(self) -> np.ndarray:
-        """Номера живых ям по возрастанию."""
         return np.flatnonzero(self._wcnt)
 
     def well_count(self, w: int) -> int:
-        """Сколько членов в яме `w`; 0 у пустой или несуществующей."""
+        """Членов в яме `w` (0 — нет ямы)."""
         w = int(w)
         return int(self._wcnt[w]) if 0 <= w < self._wcnt.size else 0
 
     def _recount(self) -> None:
-        """Счёт по ямам заново — после переписи членов целиком (ночь, загрузка, подмена буфера)."""
+        """Счёт по ямам заново."""
         _, w = self._rows()
         self._wcnt = np.bincount(w).astype(np.int64) if w.size else np.zeros(0, dtype=np.int64)
 
@@ -63,8 +58,8 @@ class Belief:
         return Vb[:k], wb[:k]
 
     def add(self, rows, well: int) -> int:
-        """Члены `rows` (m × D, единичные) — в яму `well`; буфер растёт вдвое, новое пишется на место, кортеж меняется
-        одним присваиванием, когда члены уже дописаны. → индекс первого добавленного."""
+        """Члены `rows` (m × D, единичные) — в яму `well`; кортеж меняется одним присваиванием, когда члены уже дописаны.
+        → индекс первого."""
         rows = np.asarray(rows, dtype=self._dtype)
         rows = rows.reshape(1, -1) if rows.ndim == 1 else rows
         m, D = rows.shape
@@ -74,7 +69,7 @@ class Belief:
                 raise ValueError(f"член шириной {D} во вместилище шириной {Vb.shape[1]}")
             Vb = np.zeros((0, D), dtype=self._dtype)
         if k + m > min(Vb.shape[0], wb.shape[0]):
-            cap = max(16, 2 * k, k + m)                          # запас вдвое — учёт, не физика
+            cap = max(16, 2 * k, k + m)                          # учёт, не физика
             nV = np.empty((cap, D), dtype=self._dtype)
             nV[:k] = Vb[:k]
             nw = np.empty(cap, dtype=np.int64)
@@ -93,7 +88,7 @@ class Belief:
         return int(self._buf[0].shape[0])
 
     def relabel(self, old: int, new: int) -> None:
-        """Члены ямы `old` становятся членами ямы `new` — новым кортежем, как всякая правка вместилища."""
+        """Члены ямы `old` → в `new`."""
         Vb, wb, k = self._buf
         wb = wb.copy()
         wb[:k][wb[:k] == int(old)] = int(new)
@@ -101,15 +96,14 @@ class Belief:
         self._recount()
 
     def keep(self, mask) -> None:
-        """Оставить членов по маске (ночь) — компактным новым кортежем."""
+        """Оставить членов по маске."""
         V, w = self._rows()
         mask = np.asarray(mask, dtype=bool)
         self._buf = (V[mask].copy(), w[mask].copy(), int(mask.sum()))
         self._recount()
 
-    # ── чтение оседанием ──
     def sims(self, x, upto: "int | None" = None) -> np.ndarray:
-        """cos входа `x` (единичный) ко всем членам (первым `upto`) — сырой ландшафт."""
+        """cos `x` к членам (первым `upto`)."""
         V, _ = self._rows()
         if upto is not None:
             V = V[:int(upto)]
@@ -117,7 +111,7 @@ class Belief:
         return V @ x if V.shape[0] else np.zeros(0)
 
     def nearest(self, x, sel=None) -> tuple:
-        """Ближайший член к входу `x` среди `sel` (маска по членам) → (индекс, cos); (-1, -inf) — читать не среди кого."""
+        """Ближайший член среди маски `sel` → (индекс, cos); (-1, -inf) — читать не среди кого."""
         s = self.sims(x)
         if s.size == 0:
             return -1, -np.inf
@@ -128,10 +122,8 @@ class Belief:
 
     def read(self, xs, among=None, upto: "int | None" = None, bar: float = -np.inf,
              m: "int | None" = None) -> tuple:
-        """(яма, доля массы в ней, массы по ямам, аттрактор). Каждый вход садится к ближайшему члену, его яма берёт
-        массу входа; `аттрактор` — член ямы-победителя, к которому вход сел ближе всех. `among` — ямы-кандидаты; `upto` —
-        читать вместилище таким, каким оно было до последнего рытья; `bar` — край бассейна: лучший член победителя ниже
-        него — никто (`None`); `m` — сколько ям считать (по умолчанию — наибольший номер ⊕ 1)."""
+        """→ (яма, доля массы, массы по ямам, аттрактор): вход оседает к ближайшему члену, его яма берёт массу. `among` —
+        ямы-кандидаты; `upto` — первые члены; `bar` — край бассейна (лучший член победителя ниже — никто); `m` — ям."""
         V, well = self._rows()
         if upto is not None:
             V, well = V[:int(upto)], well[:int(upto)]
@@ -166,7 +158,6 @@ class Belief:
             return None, 0.0, ev, None
         return w, float(ev[w] / tot), ev, int(hit[w])
 
-    # ── связка членов ──
     def members_to_dict(self) -> dict:
         return {"V": self.V.tolist(), "well": self.well.tolist()}
 

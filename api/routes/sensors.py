@@ -10,10 +10,7 @@ bp = Blueprint("sensors", __name__)
 
 @bp.route("/api/stream/events")
 def api_stream_events():
-    """SSE: push substrate events to the client (the frontend eventBus) as they fire.
-
-    Heartbeat 15 s; the client reconnects via the retry hint.
-    """
+    """SSE: substrate events → frontend eventBus; heartbeat 15 s."""
     import json as _json
     import queue as _queue
     rt = get_runtime()
@@ -49,12 +46,7 @@ def api_stream_events():
 
 @bp.route("/api/voice/say", methods=["POST"])
 def api_voice_say():
-    """The substrate's own voice: text → piper WAV, prosody from the current state (`substrate_voice_params`:
-    arousal sets tempo, felt valence the fundamental). The same mouth teaches the ear the sound of the words it
-    reads (`hearing/words`).
-
-    Body: {"text": "..."}. Returns audio/wav (16-bit mono at the mouth's rate, `piper_voice.SR`).
-    """
+    """{"text"} → piper WAV (16-bit mono, the mouth's rate); prosody from state (arousal → tempo, valence → f0)."""
     import io as _io
     from scipy.io import wavfile as _wavfile
     from speech.mouth import substrate_voice_params
@@ -76,10 +68,10 @@ def api_voice_say():
     wave = _np.asarray(wave)
     if wave.size == 0:
         return jsonify({"ok": False, "error": "empty waveform"}), 500
-    # gate the mic for the playback (+ reverb tail) so baddle doesn't hear its own voice — backend half of the echo gate
+    # echo gate: the ear is deaf for the playback + tail
     try:
         rt.ear._mark_speaking(wave.size / float(sr_out))
-        rt.ear._note_own_voice(wave)            # build the self-voice portrait from Piper output
+        rt.ear._note_own_voice(wave)
     except Exception:
         swallowed()
     peak = float(_np.max(_np.abs(wave))) or 1.0
@@ -91,8 +83,7 @@ def api_voice_say():
 
 
 def _radio_dir():
-    """The library folder for uploaded stations — project-root `radio/`, created on demand; drop
-    files in by hand or upload from the UI."""
+    """Project-root `radio/`, created on demand."""
     from pathlib import Path
     d = Path(__file__).resolve().parents[2] / "radio"
     d.mkdir(parents=True, exist_ok=True)
@@ -116,11 +107,7 @@ def _radio_state(rt):
 
 @bp.route("/api/sensor/radio", methods=["GET", "POST"])
 def api_sensor_radio():
-    """Radio — a live sound source into the ear, paced in real time.
-      GET  → {files, running, playing} — the library and what's on now.
-      POST {"action": "play", "name": <file>}    — play a library file now.
-           {"action": "stop"}                     — silence the radio.
-    Perception is `memory/sound`."""
+    """GET → {files, running, playing}; POST {"action": "play", "name"} | {"action": "stop"}."""
     rt = get_runtime()
     if request.method == "GET":
         return jsonify({"ok": True, **_radio_state(rt)})
@@ -136,15 +123,14 @@ def api_sensor_radio():
         feed = rt.ear.tune_radio(str(_radio_dir() / name), loop=bool(data.get("loop", True)))
         if feed is None:
             return jsonify({"ok": False, "error": rt.ear._radio_error}), 400
-        feed.label = name                             # so «playing» reads the file, not the default
+        feed.label = name
         return jsonify({"ok": True, **_radio_state(rt)})
     return jsonify({"ok": False, "error": "action must be play / stop"}), 400
 
 
 @bp.route("/api/sensor/radio/upload", methods=["POST"])
 def api_sensor_radio_upload():
-    """Add a file to the radio library (multipart form field `file`). WAV plays out of the box;
-    mp3/flac/ogg/m4a need `soundfile` (libsndfile) installed. Returns the refreshed library."""
+    """Multipart `file` → radio library."""
     f = request.files.get("file")
     if f is None or not f.filename:
         return jsonify({"ok": False, "error": "no file"}), 400
@@ -162,16 +148,11 @@ def api_sensor_radio_upload():
     return jsonify({"ok": True, "name": name, **_radio_state(get_runtime())})
 
 
-# ── Server-side drive. FreeRun: the live world (CARLA) in its own process (a shared-memory ring, ZOH
-# motor); the substrate samples at its own cadence, so viewer FPS and decision rate are decoupled. A record
-# or the stereo camera enter by the same route as sources.
+# ── drive: live world, record or stereo camera — one route
 @bp.route("/api/sim/drive/start", methods=["POST"])
 def api_sim_drive_start():
-    """Start the drive session. Body (all optional): {source: "camera"|"record", duration_s: float,
-    fps: float=20 (the live world), spawn, carla_port, restart: bool}; each source runs at its own pace (the
-    camera's frames, the record's step, the live world's ticks). The live world is CARLA (CarlaUnreal.exe on its
-    port): the body's two eyes, its IMU and contact — no depth and no labels from the world. One session at a
-    time; restart=true replaces a running one. Stop the browser's own video stream first — both feed one stream."""
+    """Body: {source: "camera" (index) | "record" (record, n, loop) | none — the live world (duration_s, fps, spawn,
+    carla_port); restart}; one session at a time, each source at its own pace."""
     data = request.get_json(silent=True) or {}
     rt = get_runtime()
     existing = rt._drive_run
@@ -179,12 +160,11 @@ def api_sim_drive_start():
         if not data.get("restart"):
             return jsonify({"ok": True, "already_running": True})
         existing.stop()
-    # запись и камера — источники того же маршрута, что и живой мир (органу не дано знать, откуда пришла пара);
-    # источник без правого кадра отказывает громко — причина уходит наружу текстом
+    # органу не дано знать, откуда пара
     if data.get("source") == "camera":
         from world.sources import StereoCamRun
         try:
-            run = StereoCamRun(rt, index=data.get("index"))     # темп — кадры самой камеры
+            run = StereoCamRun(rt, index=data.get("index"))
         except (RuntimeError, ValueError) as e:
             return jsonify({"ok": False, "error": str(e)}), 400
         rt._drive_run = run
@@ -206,11 +186,8 @@ def api_sim_drive_start():
     run = FreeRun(
         rt,
         duration_s=data.get("duration_s"),
-        # spawn omitted → the host picks the longest pre-junction runway by the map's own waypoint walk
-        # (point 0 is a pedestrian courtyard)
         world_kw={"spawn": data.get("spawn"), "carla_port": data.get("carla_port")},
-        # CARLA is CPU-bound in sync mode (tick + sensor encode, plus the UE5 viewport when open): 20 fps holds,
-        # 30 does not
+        # 20 fps holds in sync mode, 30 does not
         fps=float(data.get("fps") or 20.0))
     rt._drive_run = run
     run.start()
@@ -219,7 +196,7 @@ def api_sim_drive_start():
 
 @bp.route("/api/sim/drive/stop", methods=["POST"])
 def api_sim_drive_stop():
-    """Stop the drive loop; returns the final state."""
+    """→ the final state."""
     rt = get_runtime()
     run = rt._drive_run
     if run is None:
@@ -231,26 +208,23 @@ def api_sim_drive_stop():
 
 @bp.route("/api/sim/drive/frame.jpg")
 def api_sim_drive_frame():
-    """The latest POV as one JPEG (waves + fovea baked in). The UI chains these via <img>.onload: a long-lived
-    MJPEG stream would hold a worker thread and starve the Flask dev server (SSE and pollers already use threads).
-    FreeRun: the host paints and encodes, ready bytes come straight from the shm ring (no PIL under the server's
-    GIL); a record or the camera: the sidecar thread."""
+    """Latest POV JPEG (UI chains via <img>.onload — MJPEG would hold a worker thread)."""
     import time as _time
     rt = get_runtime()
     run = rt._drive_run
     if run is None:
         return Response(b"", status=404)
     ring = run.ring
-    if ring is not None:                                   # FreeRun — the host is the painter
+    if ring is not None:                                   # the host encodes
         ring.set_view_wanted()
         jpg = ring.read_jpeg()
         if jpg is None:
-            return Response(b"", status=404)               # first frames still cooking — JS retries
+            return Response(b"", status=404)               # JS retries
         return Response(jpg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
-    run._jpeg_wanted = _time.time()                       # ask the loop to keep pre-encoding (throttled there)
-    jpg = run._last_jpeg                                   # ready bytes only — no encode in the request path
-    if jpg is None:                                        # (a thick vision tick would block it, starving the
-        jpg = run.jpeg_frame()                            # drive); encode once here only until the loop primes it
+    run._jpeg_wanted = _time.time()
+    jpg = run._last_jpeg                                   # no encode in the request path
+    if jpg is None:
+        jpg = run.jpeg_frame()                            # until the sidecar primes it
     if jpg is None:
         return Response(b"", status=404)
     return Response(jpg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
@@ -258,7 +232,7 @@ def api_sim_drive_frame():
 
 @bp.route("/api/sim/drive/state")
 def api_sim_drive_state():
-    """What the browser viewer polls: running · error · paired (`_RunBase.state`)."""
+    """running · error · paired (`_RunBase.state`)."""
     rt = get_runtime()
     run = rt._drive_run
     if run is None:
@@ -269,8 +243,7 @@ def api_sim_drive_state():
 
 @bp.route("/api/book/feed", methods=["POST"])
 def api_book_feed():
-    """Ingest long-form text → substrate. Body: {text, source?, max_sentences?}.
-    Returns {ok, count, source}."""
+    """{text, source?, max_sentences?} → the ear → {ok, count, source}."""
     data = request.get_json(silent=True) or {}
     text = (data.get("text") or "").strip()
     if not text:
@@ -284,5 +257,3 @@ def api_book_feed():
     except Exception:
         swallowed()
     return jsonify({"ok": True, "count": count, "source": source})
-
-

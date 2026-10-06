@@ -1,23 +1,18 @@
-"""Voice identity — «чей это голос?» by timbre: who speaks, not what is said.
-
-The print is the LTAS (long-term average spectrum): per-band energy, the speaker's vocal-tract profile. One clip is
-word-dependent and noisy; the running signature (cumulative mean, no decay) converges to the speaker. A single clip's
-cochlear phase confounds the word with the voice, and a crude F0 adds nothing over LTAS — neither is used.
-`voice_proximity` ∈ [0,1]: low = «незнакомый голос», high = «свой».
+"""Voice identity — «чей это голос?» by timbre. Print = LTAS (band energy); the running signature (cumulative mean)
+converges to the speaker. `voice_proximity` ∈ [0,1]: low = чужой, high = свой.
 """
 from __future__ import annotations
 
 import numpy as np
 
 _F0_LO, _F0_HI = 70.0, 320.0       # human-voice fundamental range (Hz)
-_VOICED_MIN_S = 0.12               # shorter than this isn't a voiced segment
-_VOICED_PERIODICITY = 0.30         # autocorr peak in the F0 band → glottal pulse present
+_VOICED_MIN_S = 0.12               # s; shorter isn't a voiced segment
+_VOICED_PERIODICITY = 0.30         # autocorr peak in the F0 band → glottal pulse
 
 
 def is_voiced(wf, sr: int = 22050) -> bool:
-    """Is this a voice? True when a 30 ms frame's autocorrelation peaks in the human F0 band (a glottal pulse);
-    a whistle, hum or noise is a sound_memory episode, not a person. Frame-wise, not whole-signal: the whole signal
-    averages vowels with unvoiced consonants and misses higher or breathier voices."""
+    """A 30 ms frame's autocorrelation peaks in the F0 band (glottal pulse); frame-wise — the whole signal averages
+    vowels with unvoiced consonants."""
     x = np.asarray(wf, dtype=float)
     if x.size < int(sr * _VOICED_MIN_S):
         return False
@@ -34,16 +29,14 @@ def is_voiced(wf, sr: int = 22050) -> bool:
         ac = np.correlate(fr, fr, "full")[fr.size - 1:]
         if ac[0] < 1e-9:
             continue
-        best = max(best, float((ac[lo:hi] / ac[0]).max()))  # glottal periodicity, this frame
+        best = max(best, float((ac[lo:hi] / ac[0]).max()))
         if best > _VOICED_PERIODICITY:
             return True
     return False
 
 
 def voice_features(adapter, wf, heard=None) -> np.ndarray:
-    """One utterance → (n_channels,) voice print: L1-normalised per-band energy (the LTAS shape). Noisy alone — the
-    running signature discriminates. `heard` — уже сделанный проход улитки (`PhaseCochlear.hear`), если звук уже
-    слушали: второй раз тот же звук не фильтруется."""
+    """→ (n_channels,) L1 band energy; `heard` — уже сделанный проход улитки."""
     try:
         h = heard if heard is not None else adapter.hear(np.asarray(wf, dtype=float))
         return h.colour() if h is not None else np.zeros(int(adapter.n_channels))
@@ -52,8 +45,7 @@ def voice_features(adapter, wf, heard=None) -> np.ndarray:
 
 
 def update_signature(signature, n: float, features) -> tuple[np.ndarray, float]:
-    """One cumulative-mean step, gain 1/(n+1), no decay: the first print sets the signature, then it is the mean of
-    all prints. Returns `(new_signature, n+1)`."""
+    """Cumulative mean, gain 1/(n+1), no decay → (signature, n+1)."""
     features = np.asarray(features, dtype=float)
     signature = np.asarray(signature, dtype=float)
     if signature.size == 0:
@@ -63,8 +55,7 @@ def update_signature(signature, n: float, features) -> tuple[np.ndarray, float]:
 
 
 def voice_proximity(signature, features) -> float:
-    """∈ [0,1] — «how much this voice is my person»: 1 on the signature, →0 a stranger, 0 before any sample.
-    Normalised euclidean: the features are all-positive magnitudes, where cosine would not discriminate."""
+    """1 − normalised euclidean ∈ [0,1] (cosine cannot tell all-positive magnitudes apart); 0 before any sample."""
     signature = np.asarray(signature, dtype=float)
     features = np.asarray(features, dtype=float)
     if signature.shape != features.shape or signature.size == 0:

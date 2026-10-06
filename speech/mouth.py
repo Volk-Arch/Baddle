@@ -1,8 +1,6 @@
-"""Рот — piper, один голос с диска. Говорит наружу с просодией состояния и учит ухо: незнакомое слово рот
-произносит, ухо запоминает его звучание (`LearnedHearing`) — код слова есть его звук своим голосом.
-Просодия (у piper нет флага высоты): темп ← `--length_scale`, высота ← рендер при length_scale = p/rate и ресемплинг на p.
-Standalone piper.exe в $BADDLE_PIPER_DIR (умолчание %LOCALAPPDATA%/baddle_piper): piper/piper.exe ⊕ voices/<голос>.onnx.
-Нет рта — вызывающие получают исключение, не подмену."""
+"""Рот — piper, один голос с диска: говорит с просодией состояния и учит ухо — код слова есть его звук своим голосом.
+У piper нет флага высоты: рендер при length_scale = p/rate и ресемплинг на p. $BADDLE_PIPER_DIR (умолчание
+%LOCALAPPDATA%/baddle_piper): piper/piper.exe ⊕ voices/*.onnx. Нет рта — исключение, не подмена."""
 from __future__ import annotations
 
 import glob
@@ -14,10 +12,10 @@ import tempfile
 import numpy as np
 from house.swallow import swallowed
 
-F0_BASE = 120.0
+F0_BASE = 120.0             # Гц
 PITCH_COMP = 0.40           # ресемплинг двигает и форманты — размах высоты сжат
 TEMPO_COMP = 0.50
-SR = 22050                  # частота рта — та же, что у улитки; файл голоса приводится к ней (`_spoken`)
+SR = 22050                  # = частота улитки
 
 _DEFAULT_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "baddle_piper")
 
@@ -31,15 +29,13 @@ def _exe() -> str:
 
 
 def _model() -> str:
-    """Голос — единственный, что есть на диске (первый по имени, если их несколько)."""
     voices = sorted(glob.glob(os.path.join(_dir(), "voices", "*.onnx")))
     return voices[0] if voices else ""
 
 
 def _voice() -> list:
-    """Голос рта: модель ⊕ шум её генератора — свой у piper (слово всякий раз звучит чуть иначе: другая длина и волна), или
-    объявленный прогоном (`BADDLE_VOICE_NOISE`: пришпиленный прогон, `house.determinism.pin`, говорит без шума — слово звучит
-    одинаково, и судья, у которого учитель говорит слова, повторяем; 09-27: три прогона одного кода называли своё 30 · 0 · 0)."""
+    """Модель ⊕ шум генератора: свой у piper, или `BADDLE_VOICE_NOISE` (`house.determinism.pin` — без шума: слово
+    звучит одинаково)."""
     noise = os.environ.get("BADDLE_VOICE_NOISE")
     return ["-m", _model()] + ([] if noise is None else ["--noise_scale", noise, "--noise_w", noise])
 
@@ -63,7 +59,7 @@ def _read_wav(path: str) -> tuple[int, np.ndarray]:
 
 
 def _spoken(path: str) -> np.ndarray:
-    """Волна рта на SR: голос другой частоты ресемплится здесь — улитка и ухо частоту файла не читают."""
+    """Волна на SR; ухо частоту файла не читает."""
     sr, x = _read_wav(path)
     if sr != SR and x.size > 1:
         from scipy.signal import resample
@@ -72,7 +68,7 @@ def _spoken(path: str) -> np.ndarray:
 
 
 def synthesize(text: str, f0: float = F0_BASE, rate: float = 1.0) -> tuple[int, np.ndarray]:
-    """Фраза наружу: text → (SR, float32 mono) с просодией состояния. Падает, если рта нет."""
+    """→ (SR, float32 mono)."""
     from scipy.signal import resample
     p = 1.0 + (float(f0) / F0_BASE - 1.0) * PITCH_COMP
     r = 1.0 + (float(rate) - 1.0) * TEMPO_COMP
@@ -89,18 +85,18 @@ def synthesize(text: str, f0: float = F0_BASE, rate: float = 1.0) -> tuple[int, 
 
 
 def say_words(words: list[str]) -> dict[str, np.ndarray]:
-    """Слова одним процессом piper: строка stdin → файл в `--output_dir`, порядок файлов = порядок строк.
-    → {слово: волна float32 на SR}; слова, для которого файла не вышло, в ответе нет — не нули."""
+    """Одним процессом piper (строка → файл, порядок файлов = порядок строк) → {слово: волна на SR}; слово без
+    файла отсутствует, не нули."""
     words = [str(w) for w in words if str(w).strip()]
     if not words:
         return {}
-    out_dir = tempfile.mkdtemp(prefix="baddle_piper_words_")   # своя папка на партию: рты разных процессов не мешают друг другу
+    out_dir = tempfile.mkdtemp(prefix="baddle_piper_words_")   # своя папка на партию
     try:
         subprocess.run([_exe()] + _voice() + ["--output_dir", out_dir],
                        input=("\n".join(words) + "\n").encode("utf-8"), cwd=os.path.join(_dir(), "piper"),
                        capture_output=True, timeout=60 + 2 * len(words), check=True)
         files = sorted(glob.glob(os.path.join(out_dir, "*.wav")))
-        if len(files) != len(words):                 # партия разошлась со словами — по одному, без догадок
+        if len(files) != len(words):                 # партия разошлась со словами — по одному
             return {w: wav for w in words for wav in [_say_one(w)] if wav is not None}
         out = {}
         for w, f in zip(words, files):
@@ -124,24 +120,19 @@ def _say_one(word: str) -> "np.ndarray | None":
         return None
 
 
-# Voice prosody bounds around the synthesizer's neutral (F0_BASE, rate 1.0): state moves the voice
-# within a humane range.
-_VOICE_F0_SPAN = 0.12      # valence swings F0 by up to ±12% (≈ ±14 Hz at 120)
-_VOICE_F0_AROUSAL = 0.06   # arousal lifts F0 by up to +6% (excited voice sits higher)
-_VOICE_RATE_SPAN = 0.45    # arousal swings tempo: chem[2] 0→1.5 maps ≈ 0.86×..1.2×
+# prosody bounds around the neutral (F0_BASE, rate 1.0)
+_VOICE_F0_SPAN = 0.12      # valence swings F0 by up to ±12%
+_VOICE_F0_AROUSAL = 0.06   # arousal lifts F0 by up to +6%
+_VOICE_RATE_SPAN = 0.45    # arousal swings tempo
 _VOICE_RATE_MIN, _VOICE_RATE_MAX = 0.8, 1.25
 
 
 def substrate_voice_params(state) -> dict:
-    """Substrate state → the voice's prosody {f0 (Hz), rate}: state changes how it sounds, never the words.
-
-      rate — arousal (chem[2], NE): excited speaks faster.
-      f0   — valence: warm sits higher, heavy lower; arousal adds a small lift regardless of sign.
-
-    Neutral state (chem[2]=0.5, valence=0) → exactly (F0_BASE, 1.0). Malformed state → neutral."""
+    """State → {f0 (Hz), rate}, never the words: rate ← arousal (chem[2], NE; excited faster), f0 ← valence (warm
+    higher, heavy lower) ⊕ arousal lift. Neutral (chem[2]=0.5, valence 0) or malformed → exactly (F0_BASE, 1.0)."""
     f0, rate = float(F0_BASE), 1.0
     try:
-        a_dev = float(state.chem[2]) - 0.5          # arousal departure from baseline
+        a_dev = float(state.chem[2]) - 0.5
         v = max(-1.0, min(1.0, float(state.valence)))
         rate = max(_VOICE_RATE_MIN, min(_VOICE_RATE_MAX, 1.0 + a_dev * _VOICE_RATE_SPAN))
         f0 = F0_BASE * (1.0 + v * _VOICE_F0_SPAN
@@ -151,14 +142,14 @@ def substrate_voice_params(state) -> dict:
     return {"f0": round(f0, 2), "rate": round(rate, 3)}
 
 
-#: память исходов рта — в ОТЧЁТАХ: последние двести (единица — сам отчёт, как у входов речи)
+#: память исходов рта, в отчётах
 _OUTCOMES = 200.0
 
 
 class Release:
-    """ПОРОГ РТА (Koriat & Goldsmith 1996): рот говорит узнанное имя, если его уверенность выше порога, выученного ИСХОДОМ — что
-    мир сказал о вещи после того, как рот её назвал: правые отчёты и неправые. Порог — середина между обычной уверенностью
-    неправых и правых, пока прожиты обе; прожиты одни неправые — их обычная; иначе рот говорит. В поле рот не пишет."""
+    """Порог рта (Koriat & Goldsmith 1996): узнанное имя говорится, если уверенность выше порога, выученного исходом —
+    что мир сказал после отчёта. Порог — середина обычных уверенностей неправых и правых; одни неправые — их
+    обычная; неправых не прожито — говорит. В поле не пишет."""
 
     __slots__ = ("right", "wrong", "_k")
 
@@ -178,7 +169,6 @@ class Release:
         return float(conf) > self.bar()
 
     def outcome(self, conf: float, right: bool) -> None:
-        """Мир ответил на отчёт рта с уверенностью `conf`: прав ли он был."""
         self._k += 1.0
         (self.right if right else self.wrong).add(float(conf), self._k)
 

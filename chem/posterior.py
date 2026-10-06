@@ -1,9 +1,6 @@
-"""SuppressionPosterior — a posterior as a bank of Gaussian inhibition kernels on one chem axis.
-
-Subtractive paradigm (docs/substrate-now.ru.md § 4; docs/fep-subtractive-derivation.ru.md § 2.2, § 7.4): the posterior
-`q(s) ∝ exp(−i(s))` with the inhibition field `i(s) = Σ_k weight_k · gaussian(s; centre_k, width)`. An observation
-strengthens the nearest kernel within merge tolerance or adds a fresh one.
-"""
+"""SuppressionPosterior — subtractive paradigm: Gaussian inhibition kernels on one chem axis, `q(s) ∝ exp(−i(s))`,
+`i(s) = Σ_k w_k · gauss(s; c_k, width)` (docs/substrate-now.ru.md § 4; docs/fep-subtractive-derivation.ru.md
+§ 2.2, § 7.4)."""
 
 from __future__ import annotations
 
@@ -13,54 +10,41 @@ from dataclasses import dataclass
 import numpy as np
 
 
-# Merge a new obs into the nearest kernel if |centre - obs| < _MERGE_K · width.
+# merge if |centre − obs| < _MERGE_K · width
 _MERGE_K = 0.5
-# Saturation rate α = 1/30 (the CLT minimum sample size): each observation adds (1 − w)·α, so after N obs at one centre
-# w ≈ 1 − (1 − α)^N (≈ 0.95 after ~90).
+# saturation α — the CLT minimum sample size: after N obs at one centre w ≈ 1 − (1 − α)^N
 _SATURATION_ALPHA = 1.0 / 30.0
 
 from house.laws import HALF_SATURATED  # noqa: E402 — weight halfway to the asymptote
 
-#: ширина ядра торможения на всякой оси химии — разброс популяции σ = 0.2 (единица оси — доля её диапазона)
+#: ширина ядра — разброс популяции σ, доля диапазона оси
 KERNEL_WIDTH = 0.2
 
-KERNEL_DECAY_PER_TICK = 1e-5  # forgetting leak toward the max-entropy prior (half-life ~4 h at 5 Hz)
+KERNEL_DECAY_PER_TICK = 1e-5  # leak toward max-entropy, per moment (half-life ≈ 4 h at 5 Hz)
 
 
 @dataclass
 class SuppressionPosterior:
-    """Bank of K Gaussian inhibition kernels on one chem axis; each weight saturates in [0, 1].
-
-    `i(s) = Σ weight · gauss(s; c, w)` is the inhibition field; the substrate samples `q ∝ exp(−i)` by Langevin in
-    `chem/settling.denoising_step`. A cold bank is empty — the posterior is uniform max-entropy.
-
-    Fields: kernel_centres (K,) · kernel_weights (K,) · kernel_width (σ of every kernel, from the axis prior) ·
-    axis_name. Born only through `cold` or `from_dict` (a bundle).
-    """
+    """Weights saturate in [0, 1]; a cold bank is empty (max-entropy). The substrate samples `q ∝ exp(−i)` by Langevin
+    (`chem.settling.denoising_step`). Born only by `cold` or `from_dict`."""
     kernel_centres: np.ndarray
     kernel_weights: np.ndarray
     kernel_width: float
     axis_name: str
 
-    # ── Cold-start ──────────────────────────────────────────────────────
+    # ── Cold-start ──
 
     @classmethod
     def cold(cls, axis_name: str) -> "SuppressionPosterior":
-        """Cold posterior: an empty bank (max-entropy) of kernels `KERNEL_WIDTH` wide."""
         return cls(kernel_centres=np.array([], dtype=float), kernel_weights=np.array([], dtype=float),
                    kernel_width=KERNEL_WIDTH, axis_name=axis_name)
 
-
-    # ── Core operations ────────────────────────────────────────────────
+    # ── Core operations ──
 
     def _gaussians(self, query: float):
-        """`(diffs, gaussian_k)` of the bank at `query`; `(None, None)` on an empty bank or degenerate width. The one
-        place the Gaussian is evaluated (`project`, `inhibition_gradient`)."""
+        """→ `(diffs, gaussian_k)`, or `(None, None)` on an empty bank or width ≤ 0."""
         if self.kernel_centres.size == 0:
             return None, None
-        # gaussian(q; c, w) = (1 / (w·√(2π))) · exp(-(q-c)² / (2·w²)). The
-        # normalisation cancels for relative comparisons; kept for absolute
-        # interpretability.
         w = float(self.kernel_width)
         if w <= 0:
             return None, None
@@ -69,8 +53,7 @@ class SuppressionPosterior:
         return diffs, norm * np.exp(-0.5 * (diffs / w) ** 2)
 
     def inhibition_gradient(self, u: float) -> float:
-        """`∂i/∂u` = Σ weight_k · gaussian(u; c_k, w)·−(u−c_k)/w²; 0.0 on an empty or degenerate bank. The Langevin step
-        in `diffusion_dynamics.denoising_step` applies `−∂i/∂u`, pushing `u` away from kernel centres."""
+        """`∂i/∂u`; the Langevin step applies `−∂i/∂u` — away from kernel centres."""
         diffs, gaussians = self._gaussians(u)
         if gaussians is None:
             return 0.0
@@ -78,9 +61,8 @@ class SuppressionPosterior:
         return -float(np.dot(self.kernel_weights, gaussians * diffs / (w * w)))
 
     def absorb(self, observation: float) -> None:
-        """Absorb one direct observation into the kernel bank — a lived outcome absorbs the chem position that led to
-        it: strengthen the nearest kernel within merge distance (Δw = (1 − w)·α, its centre pulled toward `obs` by Δw)
-        or add a fresh kernel at `obs` with weight α."""
+        """Chem position of a lived outcome: nearest kernel gains Δw = (1 − w)·α (centre pulled by Δw), else a new
+        kernel of weight α."""
         obs = float(observation)
         merge_distance = _MERGE_K * self.kernel_width
         if self.kernel_centres.size > 0:
@@ -101,7 +83,7 @@ class SuppressionPosterior:
         self.kernel_weights = np.append(self.kernel_weights, _SATURATION_ALPHA)
 
     def decay_toward_prior(self, rate: float = KERNEL_DECAY_PER_TICK) -> None:
-        """Fade every weight by `rate` per tick toward the empty, max-entropy bank; kernels below 1e-3 are pruned."""
+        """Fade per moment; kernels below 1e-3 are pruned."""
         if rate <= 0 or self.kernel_centres.size == 0:
             return
         self.kernel_weights = self.kernel_weights * (1.0 - rate)
@@ -110,7 +92,7 @@ class SuppressionPosterior:
             self.kernel_centres = self.kernel_centres[keep_mask]
             self.kernel_weights = self.kernel_weights[keep_mask]
 
-    # ── Persistence ────────────────────────────────────────────────────
+    # ── Persistence ──
 
     def to_dict(self) -> dict:
         return {
@@ -131,7 +113,6 @@ class SuppressionPosterior:
 
 
 def cold_bank() -> dict:
-    """The posterior bank — one empty posterior per chem axis. Read by the SDE (`denoising_step`); a surprise out of the
-    ordinary absorbs into it. The valence has no bank."""
+    """One empty posterior per chem axis (valence has none)."""
     from chem.state import CHEM_AXES
     return {name: SuppressionPosterior.cold(name) for name in CHEM_AXES}

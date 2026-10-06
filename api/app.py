@@ -8,7 +8,7 @@ from ._core import get_runtime  # noqa: F401  — run.py импортирует 
 from house.swallow import swallowed
 
 app = Flask(__name__)
-app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0     # статика без кэша — правки видны по перезагрузке
+app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0     # статика без кэша
 sock = Sock(app)
 
 
@@ -19,7 +19,7 @@ def index():
 
 @sock.route("/ws/audio")
 def ws_audio(ws):
-    """Непрерывный поток микрофона: клиент шлёт Float32 блоками по 4096 отсчётов на 22050 Гц, субстрат слышит."""
+    """Микрофон: Float32 блоками по 4096 отсчётов, 22050 Гц → ухо."""
     import numpy as _np
     rt = get_runtime()
     try:
@@ -42,4 +42,3 @@ from .routes import chat, config, persist, sensors  # noqa: E402
 
 for _bp_mod in (chat, config, persist, sensors):
     app.register_blueprint(_bp_mod.bp)
-

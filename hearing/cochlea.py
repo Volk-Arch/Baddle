@@ -1,9 +1,5 @@
-"""Cochlea — a gammatone bank on the ERB scale → per-channel phase ⊕ envelope (Hilbert).
-
-Per band, not a global spectral average: averages make words of similar length and formant span («дом», «кот»)
-almost identical. The microphone and the substrate's own mouth (`hearing/words`) go through the same adapter.
-Один звук — один проход банка (`PhaseCochlear.hear` → `Heard`); всё остальное — свёртки этого прохода: звук
-целиком, его доли, его кадры, цвет голоса.
+"""Cochlea — gammatone bank on the ERB scale → per-channel envelope ⊕ phase (Hilbert), per band, not averaged.
+One sound — one pass (`hear` → `Heard`); microphone and own mouth (`hearing/words`) alike.
 """
 
 from __future__ import annotations
@@ -16,12 +12,7 @@ from scipy.signal import hilbert, oaconvolve
 
 
 def _erb_centre_freqs(low_hz: float, high_hz: float, n: int) -> np.ndarray:
-    """N centre frequencies spaced linearly on the ERB-rate scale.
-
-    ERB rate (Moore & Glasberg 1990): erb_rate(f) = 21.4 · log10(0.00437·f + 1).
-    Linear spacing in rate ≈ log spacing in Hz on the low end (where the cochlea
-    has fine resolution) and gentler spacing on the high end.
-    """
+    """N centre frequencies linear in ERB rate (Moore & Glasberg 1990)."""
     rate_low = 21.4 * np.log10(0.00437 * low_hz + 1.0)
     rate_high = 21.4 * np.log10(0.00437 * high_hz + 1.0)
     rates = np.linspace(rate_low, rate_high, n)
@@ -29,12 +20,7 @@ def _erb_centre_freqs(low_hz: float, high_hz: float, n: int) -> np.ndarray:
 
 
 def _gammatone_impulse(cf: float, sr: int, duration: float = 0.04) -> np.ndarray:
-    """Order-4 gammatone impulse response centred at `cf` Hz.
-
-    The standard cochlear filter model — a gamma envelope (t^(n-1)·e^-bt)
-    modulating a carrier at the centre frequency. Bandwidth b is set from
-    the ERB at cf so the bank tiles the spectrum like the real ear does.
-    """
+    """Order-4 gammatone at `cf` Hz, bandwidth from the ERB; peak-normalised."""
     n = int(duration * sr)
     if n < 4:
         n = 4
@@ -49,9 +35,7 @@ def _gammatone_impulse(cf: float, sr: int, duration: float = 0.04) -> np.ndarray
 
 
 class Heard:
-    """Один проход улитки по звуку: огибающая и мгновенная фаза каждого канала, обе (C, N). Всё, чем звук читается
-    дальше, — свёртка этого прохода: звук целиком, его доли, его кадры, цвет голоса. Дважды один и тот же звук
-    улитка не фильтрует — у зверя вторая улитка для этого не отрастает."""
+    """Один проход улитки: огибающая и фаза каналов, (C, N); всё прочее — его свёртки."""
 
     __slots__ = ("env", "phase", "sr")
 
@@ -63,8 +47,7 @@ class Heard:
         return int(self.env.shape[0])
 
     def _vector(self, lo: int = 0, hi: "int | None" = None) -> np.ndarray:
-        """Окно ОДНИМ вектором: e^{iφ} с весом огибающей, делённое на длину окна. Блуждающая фаза гасит канал сама,
-        поэтому тихий и «размазанный» канал выходит около нуля и весит мало."""
+        """Окно → Σ env·e^{iφ} / длина: блуждающая фаза гасит канал."""
         e = self.env[:, lo:hi]
         n = int(e.shape[1])
         if n == 0:
@@ -72,8 +55,7 @@ class Heard:
         return (e * np.exp(1j * self.phase[:, lo:hi])).sum(axis=1) / n
 
     def _frame(self, lo: int, hi: int) -> np.ndarray:
-        """Окно ЭНЕРГИЕЙ ⊕ ФАЗОЙ: величина — средняя огибающая, фаза — взвешенная ею круговая средняя. На кадре в
-        десяток миллисекунд фаза блуждать не успевает, и гасить его нечем — потому закон здесь другой, чем у целого."""
+        """Кадр → средняя огибающая ⊕ взвешенная ею круговая фаза: на ~10 мс фаза не блуждает, гасить нечем."""
         e = self.env[:, lo:hi]
         if e.shape[1] == 0:
             return np.zeros(self.n_channels, dtype=np.complex128)
@@ -81,12 +63,11 @@ class Heard:
         return e.mean(axis=1) * np.exp(1j * np.angle((e * np.exp(1j * p)).sum(axis=1)))
 
     def whole(self) -> np.ndarray:
-        """Звук целиком — (C,) комплексных."""
+        """→ (C,) комплексных."""
         return self._vector()
 
     def slices(self, n: int) -> np.ndarray:
-        """`n` равных долей подряд, одной строкой (n·C,): по ним слышно, что звук шёл именно так, а не наоборот
-        («кот» против «ток»). Доли режутся у одного прохода, а не фильтруются заново."""
+        """`n` равных долей → (n·C,): порядок звука."""
         N, C = int(self.env.shape[1]), self.n_channels
         b = np.linspace(0, N, int(n) + 1, dtype=int)
         out = np.zeros(int(n) * C, dtype=np.complex128)
@@ -96,8 +77,7 @@ class Heard:
         return out
 
     def frames(self, hop_ms: float = 10.0) -> np.ndarray:
-        """Кадры постоянным шагом, (n_frames, C): длина идёт за звуком, а последовательности ухо равняет DTW
-        (`hearing/words`)."""
+        """Кадры шагом `hop_ms` → (n_frames, C)."""
         N, C = int(self.env.shape[1]), self.n_channels
         hop = max(int(self.sr * float(hop_ms) / 1000.0), 1)
         n_frames = max((N + hop - 1) // hop, 1)
@@ -109,21 +89,20 @@ class Heard:
         return out
 
     def colour(self) -> np.ndarray:
-        """Цвет голоса — доля энергии по полосам (L1): форма речевого тракта, а не громкость."""
+        """Цвет голоса: доля энергии полос (L1)."""
         e = np.abs(self.whole())
         total = float(e.sum())
         return e / total if total > 1e-9 else e
 
 
 def phases_of(c: np.ndarray) -> np.ndarray:
-    """(C,) фаз ∈ [0, 2π) из энергии полос: лог-сжатие (волосковая клетка), z-оценка внутри самого звука, tanh —
-    тихие полосы у 0, громкие у 2π, при любой громкости. Не средняя фаза Гильберта: на ~300 мс низкие каналы
-    видят слишком мало циклов и залипают у π."""
+    """(C,) фаз ∈ [0, 2π): log1p (волосковая клетка) → z внутри звука → tanh; тихие полосы у 0, громкие у 2π, при
+    любой громкости. Не фаза Гильберта: на ~300 мс низкие каналы залипают у π."""
     c = np.asarray(c)
     if not np.any(np.abs(c) > 1e-9):
         return np.zeros(c.shape, dtype=float)
     env = np.abs(c)
-    # ×1000 разводит диапазон огибающей ~1e-4…1 перед z-оценкой; log1p оставляет ноль нулём
+    # ×1000 разводит огибающую ~1e-4…1 перед z; log1p держит ноль нулём
     log_env = np.log1p(env * 1000.0)
     sigma = float(log_env.std())
     if sigma < 1e-9:
@@ -133,8 +112,7 @@ def phases_of(c: np.ndarray) -> np.ndarray:
 
 
 class CochlearPhaseAdapter:
-    """ERB gammatone bank; kernels are built once per sample rate, encoding is a convolution ⊕ Hilbert per channel.
-    Silent or empty input → zeros."""
+    """ERB gammatone bank; kernels once per sample rate."""
 
     def __init__(
         self,
@@ -146,31 +124,26 @@ class CochlearPhaseAdapter:
         self.n_channels = int(n_channels)
         self.sr = int(sr)
         self.centre_freqs = _erb_centre_freqs(freq_range[0], freq_range[1], n_channels)
-        # банк одной матрицей (C, K): все каналы сворачиваются разом, одним перекрытием-сложением
         self._bank = np.stack([_gammatone_impulse(cf, sr, ir_duration) for cf in self.centre_freqs])
 
     def hear(self, audio: Optional[np.ndarray]) -> "Heard | None":
-        """ОДИН проход улитки: весь банк по звуку разом ⊕ аналитический сигнал — огибающая и фаза каналов.
-        Дальше читают уже его (`Heard`). Пустой звук → None."""
+        """Один проход → `Heard`; пустой звук → None."""
         if audio is None or len(audio) == 0:
             return None
         x = np.asarray(audio, dtype=np.float64).reshape(-1)
-        # звук раздаётся всем каналам разом: у  оси, по которым не сворачивают, должны СОВПАДАТЬ —
-        # (1, N) против (C, K) она молча свернёт одним каналом
+        # оси без свёртки должны совпадать: (1, N) против (C, K) молча свернётся одним каналом
         a = hilbert(oaconvolve(np.broadcast_to(x, (self.n_channels, x.size)), self._bank, mode="same", axes=1),
                     axis=-1)
         return Heard(np.abs(a), np.angle(a), self.sr)
 
     def encode_complex_frames(self, audio: Optional[np.ndarray], hop_ms: float = 10.0) -> np.ndarray:
-        """Кадры постоянным шагом — тем же проходом (`Heard.frames`)."""
+        """`Heard.frames` тем же проходом."""
         h = self.hear(audio)
         return np.zeros((0, self.n_channels), dtype=np.complex128) if h is None else h.frames(hop_ms)
 
 
 def cochlear_proximity(a: np.ndarray, b: np.ndarray) -> float:
-    """Resemblance of two `encode_complex` vectors ∈ [−1, 1]: cos of the channel phase differences weighted by the
-    summed envelopes, so a band loud in either signal counts and quiet bands do not dilute it. Not
-    `circular_similarity` on `encode` phases — that is amplitude-blind and cannot tell a whistle from a hum."""
+    """∈ [−1, 1]: cos of channel phase differences weighted by summed envelopes (a band loud in either counts)."""
     a = np.asarray(a)
     b = np.asarray(b)
     if a.shape != b.shape or a.size == 0:
@@ -183,10 +156,7 @@ def cochlear_proximity(a: np.ndarray, b: np.ndarray) -> float:
 def cochlear_sequence_proximity(
     a_frames: np.ndarray, b_frames: np.ndarray, n_frames: int,
 ) -> float:
-    """Temporal resemblance ∈ [0, 1] of two sliced signatures (`Heard.slices`): the band-energy cosine averaged over
-    the ordered slices. Tells apart sounds with one average spectrum and opposite evolution (a rising and a falling
-    chirp, «кот» and «ток»). Energy, not phase: the phase of a short frame hangs on where its boundary falls in the
-    cycle. Equal slices do not time-warp differently paced words."""
+    """∈ [0, 1]: band-energy cosine over ordered slices (energy — a short frame's phase hangs on its boundary)."""
     a = np.asarray(a_frames)
     b = np.asarray(b_frames)
     if a.shape != b.shape or a.size == 0 or n_frames <= 0:
@@ -196,22 +166,21 @@ def cochlear_sequence_proximity(
         return 0.0
     sims: list[float] = []
     for f in range(int(n_frames)):
-        ea = np.abs(a[f * ch:(f + 1) * ch])      # per-band energy, this slice
+        ea = np.abs(a[f * ch:(f + 1) * ch])
         eb = np.abs(b[f * ch:(f + 1) * ch])
         na, nb = float(np.linalg.norm(ea)), float(np.linalg.norm(eb))
         if na < 1e-9 or nb < 1e-9:
             continue                             # a silent slice carries no shape
-        sims.append(float(ea @ eb) / (na * nb))  # cosine on the energy profile
+        sims.append(float(ea @ eb) / (na * nb))
     return float(np.mean(sims)) if sims else 0.0
 
 
-# Equal time slices of a heard sound's signature — enough for rising vs falling and onset order.
+# slices of a sound's signature — rising vs falling, onset order; выбрано
 SOUND_N_FRAMES = 4
 
 
 def sound_signature(heard: "Heard | None") -> "dict | None":
-    """Отпечаток услышанного `{"phases", "complex", "frames", "n_frames"}` — звук целиком, его фазы и его доли,
-    всё от ОДНОГО прохода улитки (`PhaseCochlear.hear`); None у молчания. Память звука его сериализует."""
+    """Отпечаток одного прохода {phases, complex, frames, n_frames}; None у молчания."""
     if heard is None:
         return None
     c = heard.whole()
@@ -222,8 +191,7 @@ def sound_signature(heard: "Heard | None") -> "dict | None":
 
 
 def sound_resemblance(a: dict, b: dict) -> float:
-    """How alike two `sound_signature`s are, ∈ [−1, 1]: temporal (`cochlear_sequence_proximity`) when both carry
-    frames of one shape, so a sound and its time-reverse differ; else whole-signal (`cochlear_proximity`)."""
+    """∈ [−1, 1]: by slices when both shapes match (a sound and its reverse differ), else whole-signal."""
     af, bf = a["frames"], b["frames"]
     if af is not None and bf is not None:
         af, bf = np.asarray(af), np.asarray(bf)

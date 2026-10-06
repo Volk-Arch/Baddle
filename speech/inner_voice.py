@@ -1,10 +1,6 @@
-"""Внутренний голос: осевшая мысль выходит словами. Бой мысли кончился (`Runtime._bout_tick`) — его путь читается голосом рта
-(`said`): именованный чанк — своим именем, имя — своей частой формой, слово — именем, если мир сделал его формой имени.
-Язык кладёт путь в живую фразу, и сказанное входит в поле как своё («сам додумался»); свежему безымянному чанку язык
-предлагает слово, а волна его принимает или нет (`BeliefCore.name_gate`). Один рот — один голос: голос идёт вне такта,
-второй не начинается, пока звучит первый. ОТВЕТ — ГОЛОС ТОГО ЖЕ БОЯ (одна дверь речи): реплика собеседника, услышанная ухом,
-открывает бой мысли, ответ готовится, пока она звучит, и выходит, когда бой осел к её концу (Levinson 2016; Bögels, Magyari &
-Levinson 2015); второй двери «нажми и говори», мимо уха, нет.
+"""Внутренний голос: осевший бой мысли (`Runtime._bout_tick`) → фраза языка → поле как своё. Один рот — один голос,
+вне такта. Ответ собеседнику — голос того же боя: готовится, пока реплика звучит (Levinson 2016; Bögels, Magyari &
+Levinson 2015); дверь речи одна — через ухо.
 """
 from __future__ import annotations
 
@@ -12,8 +8,7 @@ from house.swallow import swallowed
 
 
 def voice(rt, settled: dict) -> None:
-    """Голос осевшей мысли вне такта: блокирующий вызов рта не держит цикл; назвать свежий безымянный чанк, затем
-    произнести мысль. Один рот — один голос."""
+    """Вне такта: назвать свежий чанк, произнести мысль; пока звучит первый — второго нет."""
     import threading
     t = rt._voice_thread
     if t is not None and t.is_alive():
@@ -31,9 +26,8 @@ def voice(rt, settled: dict) -> None:
 
 
 def said(rt, keys) -> list:
-    """Понятия пути словами — голосом рта, до шести: именованный чанк — своим именем (безымянный раскрывается на уровень,
-    именованный подчанк — лист на любой глубине), имя — своей частой формой, слово — именем, если мир сделал его формой
-    имени, иначе своей меткой. Узлы мест и вещей слов не имеют — ход мысли по карте рту и ленте не читается."""
+    """До шести меток пути: чанк — именем (безымянный раскрывается), слово — именем своей лексемы, иначе меткой;
+    места и вещи немы."""
     bc = rt.substrate.belief_core
 
     def leaves(key, depth: int = 0) -> list:
@@ -56,13 +50,12 @@ def said(rt, keys) -> list:
 
 
 def _say(rt, settled: dict) -> None:
-    """Бой мысли кончился — его путь выходит словами. Язык кладёт путь в живую фразу, и сказанное входит в волну как своё
-    («сам додумался») и продолжает бой уже озвученным: эхо своих слов второго голоса не рождает. Без языка (рта нет или он
-    не ответил) мысль пишется, как думается, — путь боя словами, — и в поле заново не входит: эти слова в нём уже есть."""
+    """Путь боя → фраза → поле как своё; бой идёт дальше озвученным — эхо второго голоса не рождает. Без языка путь
+    пишется как есть и в поле не входит: его слова там уже есть."""
     itog = settled["itog"]
     asked = rt._addressed
     if asked is not None and asked[1] == "chat":
-        return                                         # набранному отвечает круг разговора — второго голоса нет
+        return                                         # отвечает круг разговора
     if asked is not None:
         _answer(rt, asked[0], itog)
         return
@@ -86,7 +79,7 @@ def _say(rt, settled: dict) -> None:
     rt._emit_event("thought", {"text": text[:400], "itog": itog[:6], "node_id": int(mid)})
     try:
         from speech.conversation import read_into_field
-        read_into_field(rt, text, source="settled_thought")   # своя мысль входит в поле — «сам додумался»
+        read_into_field(rt, text, source="settled_thought")   # «сам додумался»
         with rt._core:
             rt._bout.update(open=True, voiced=True, path=[], ticks=0,
                             cursor=(rt._last_heard[0] if rt._last_heard else None))
@@ -95,9 +88,7 @@ def _say(rt, settled: dict) -> None:
 
 
 def _answer(rt, heard: str, itog: list) -> None:
-    """Голос боя, открытого репликой собеседника, — ответ ей: язык получает услышанное и ленту разговора до неё (держимое поля
-    он читает сам, как в круге разговора); ответ ложится репликой и событием (его озвучивает интерфейс) и входит в поле как
-    своё. Рта нет — реплика ждёт следующего боя."""
+    """Ответ на услышанное с лентой до него → реплика, событие, поле как своё; рта нет — реплика ждёт следующего боя."""
     if not rt.llm_gateway.active():
         return
     from speech.conversation import build_chat_history, read_into_field
@@ -113,7 +104,7 @@ def _answer(rt, heard: str, itog: list) -> None:
     mid = rt._record_turn("baddle", text[:4000], via="voice_reply")
     rt._emit_event("thought", {"text": text[:400], "itog": itog[:6], "node_id": int(mid)})
     try:
-        read_into_field(rt, text, source="settled_thought")   # свой ответ входит в поле, как всякая своя речь
+        read_into_field(rt, text, source="settled_thought")
         with rt._core:
             rt._bout.update(voiced=True)
     except Exception:
@@ -121,10 +112,9 @@ def _answer(rt, heard: str, itog: list) -> None:
 
 
 def _name_chunk(rt) -> None:
-    """Безымянному долговременному чанку — слово: язык предлагает по членам, волна принимает (`name_gate`) только если
-    слово резонирует с чанком выше случайного."""
+    """Слово языка безымянному чанку; волна принимает, если резонанс с членами выше бара (`name_gate`)."""
     bc = rt.substrate.belief_core
-    with rt._core:                                       # ядро пишут миг мысли, узнавание и речь
+    with rt._core:
         cands = bc.unnamed_held_chunks()
         if not cands:
             return
@@ -142,7 +132,7 @@ def _name_chunk(rt) -> None:
     name = (raw.split()[0].strip(".,!?;:«»\"'()[]").lower() if raw else "")
     if not name or len(name) > 40:
         return
-    nph = rt.ear.wave(name)                                # имя — звук в своём голосе: рот учит ухо
+    nph = rt.ear.wave(name)                                # имя — звук своим голосом: рот учит ухо
     if nph is None:
         return
     with rt._core:

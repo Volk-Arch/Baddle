@@ -1,10 +1,5 @@
-"""Разговор: текст входит как речь, ответ выходит через язык.
-
-Слово — волна своего звука своим голосом (рот говорит, ухо слышит); в поле оно узнаётся резонансом — та же волна есть тот
-же узел, новая прокладывает дорожку (`BeliefCore.hear`), текст остаётся меткой рта. Соседние слова связаны ребром `W_asym`,
-предложение ложится в гиппокамп эпизодом — из каких слов сложено, по порядку, — с волной-суперпозицией для припоминания. Сюрприз входа — причинная ошибка ядра, новизна — доля
-незнакомых уху слов. Ответ даёт язык (`llm_gateway`), заземлённый строками резонанса гиппокампа; свой ответ в поле
-не сажается — язык озвучивает, а не учит.
+"""Разговор: текст входит речью — слово волной своего звука узнаётся резонансом (`BeliefCore.hear`), соседние — ребро
+`W_asym`, предложение — эпизод гиппокампа. Сюрприз — причинная ошибка ядра, новизна — доля незнакомых. Ответ — язык.
 """
 from __future__ import annotations
 
@@ -19,10 +14,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
 
 def evoked_affect(rt, text_phases) -> float:
-    """How strongly the content re-awakens what was lived with feeling ∈ [0, 1] (limbic association, not computed): it
-    resonates with the sentences lived before, and each pulls by its excess over the mean resonance, normalized by the
-    total (lateral inhibition) — graded, not a mean+kσ cutoff, so a neutral fragment near the mundane bulk stays flat.
-    0 when nothing charged resonates. Pure wave, no LLM."""
+    """∈ [0, 1]: |felt| резонирующих предложений, взвешенный избытком над средним (латеральное торможение)."""
     eps, s = rt.substrate.hippocampus.resonance("sentence", text_phases)
     if not eps:
         return 0.0
@@ -34,7 +26,7 @@ def evoked_affect(rt, text_phases) -> float:
 
 
 def build_chat_history(rt: "Runtime", idxs: list[int], max_turns: int = 20) -> list[dict]:
-    """Индексы реплик → сообщения в формате рта (последние `max_turns`)."""
+    """Индексы реплик → сообщения рта."""
     out: list[dict] = []
     for i in idxs[-max_turns:]:
         if not (0 <= int(i) < len(rt._chat_turns)):
@@ -66,7 +58,7 @@ def record_session_turn(rt: "Runtime", session_id: str | None, user_idx: int | N
 
 
 def text_code(rt: "Runtime", text: str):
-    """Адрес текста в поле — суперпозиция кодов его слов. Ухо учит незнакомые у рта; ядро не трогается."""
+    """Адрес текста — суперпозиция волн его слов; ядро не трогается."""
     sentences = rt.ear.hearing.words(text)
     z = np.zeros(rt.substrate.belief_core.n, dtype=complex)
     n = 0
@@ -81,14 +73,9 @@ def text_code(rt: "Runtime", text: str):
 
 def read_into_field(rt: "Runtime", text: str, source: str, charge: float = 0.0,
                     max_sentences: "int | None" = None) -> dict:
-    """Текст входит как речь, по предложениям: слова — узлами в окно веры, соседние — долговременным ребром `W_asym`,
-    последнее — в `_last_heard` (рот продолжает его), предложение — в гиппокамп. Причинная ошибка меряется до посадки
-    ребра (сюрприз), доля незнакомых слов — новизна; обе идут в аппрайзал. `charge` — значимость момента по слову
-    зовущего. Вход толкает поле, но времени не двигает: миги поля идут по часам мира (`Runtime.live`).
-    Коды слов считаются до замка ядра (незнакомое слово рот произносит секундами); посадка — под замком (`_lay_speech`).
-    Одно слово собеседника, сказанное, пока глаз держит живую вещь, — её имя (совместное внимание,
-    `ThingFloor.name_attended`); фраза — обычная речь и никого не называет.
-    → {sentences, words, new_words, surprise, novelty, episodes (прожитые этим входом)}."""
+    """Текст по предложениям → поле (`_lay_speech`); времени не двигает — миги идут по часам мира. Коды — до замка
+    (рот говорит секундами). `charge` — значимость по слову зовущего. Одно слово собеседника — имя вещи под взглядом
+    (совместное внимание). → {sentences, words, new_words, surprise, novelty, episodes}."""
     sentences, n_new = rt.ear.hearing.read(text)
     if max_sentences is not None:
         sentences = sentences[:max_sentences]
@@ -97,41 +84,39 @@ def read_into_field(rt: "Runtime", text: str, source: str, charge: float = 0.0,
     with rt._core:
         laid = _lay_speech(rt, said, n_new, source, charge)
         if source == "user_message" and len(heard) == 1:
-            rt.thing.name_attended(heard[0])              # та же сессия записи: слово в поле и имя вещи — один вход
+            rt.thing.name_attended(heard[0])              # одна сессия записи с посадкой
         return laid
 
 
 def _lay_speech(rt: "Runtime", said: list, n_new: int, source: str, charge: float) -> dict:
-    """Посадка прочитанного в поле веры и гиппокамп — одна сессия записи; вызывающий держит `rt._core`."""
+    """Узлы, рёбра, окно, эпизод, последнее слово в `_last_heard`; сюрприз — до посадки ребра. Под `rt._core`."""
     ear, bc = rt.ear.hearing, rt.substrate.belief_core
     n_words, surprises, last, episodes = 0, [], None, []
     for phs in said:
         if not phs:
             continue
-        # волна входит в поле слов резонансом: та же волна — тот же узел, новая прокладывает дорожку; текст — метка рта
-        phs = [(bc.hear(ph, w), ph) for w, ph in phs]
+        phs = [(bc.hear(ph, w), ph) for w, ph in phs]  # та же волна — тот же узел, новая — дорожка; текст — у рта
         n_words += len(phs)
         sent_s = []
         for (_a, pa), (_b, pb) in zip(phs, phs[1:]):
             if bc.n_nodes >= 2:
-                sent_s.append(bc.surprise(pa, pb))              # что ждало после слова — против того, что пришло
+                sent_s.append(bc.surprise(pa, pb))
         surprises.extend(sent_s)
         s_mean = float(np.mean(sent_s)) if sent_s else 0.0
-        # резкое окно — всё предложение (окно по счёту резало бы его надвое); прежние стареют и сворачиваются в чанк.
-        # Через реплики слова не сцепляются: чанк первого предложения съел бы разговор (`planning/rejected.md`).
+        # окно — всё предложение; через реплики не сцеплять (`planning/rejected.md`)
         bc.accrete_window(phs, fray=1.0 + s_mean, capacity=len(phs), charge=charge)
         for (a, pa), (b, pb) in zip(phs, phs[1:]):
             if a != b:
                 bc.plant_edge(pa, pb, durable=(a, b))
-        if len(phs) > 1:                                          # со-удержание: звезда предложения, единица на слово
+        if len(phs) > 1:                                          # звезда со-удержания, единица на слово
             wa = 1.0 / (len(phs) - 1)
             for i, (a, pa) in enumerate(phs):
                 for b, pb in phs[i + 1:]:
                     if a != b:
                         bc.plant_assoc(pa, pb, weight=wa, durable=(a, b))
-        bc.close_sentence(phs)                                    # точка: предложение — чанк, «что за чем» от прошлого
+        bc.close_sentence(phs)
         code, _amp = bc.superpose([k for k, _ in phs])
-        ev_int = evoked_affect(rt, code)                          # как сильно это отозвалось в прожитом
+        ev_int = evoked_affect(rt, code)
         if ev_int > 0.0:
             from chem.appraisal import arouse
             arouse(rt.loop.state.chem, ev_int)
@@ -153,10 +138,8 @@ def _lay_speech(rt: "Runtime", said: list, n_new: int, source: str, charge: floa
 
 
 def field_theme(rt: "Runtime", k: int = 64) -> list:
-    """Тема — о чём разговор, до `k` слов: держимые чанки глубоким вперёд (повтор углубляет), затем цепь предложений
-    от свежего к давнему (под шапкой `k` живёт недавнее), затем держимые слова и имена. Хабы пропускаются: слово с
-    кластеризацией со-удержания ниже средней стоит в каждом предложении и темы не несёт — служебное слово
-    узнаётся топологией, без списка стоп-слов. Наружу — метки рта: форма, ставшая членом имени, звучит именем."""
+    """Тема, до `k` меток рта (форма — именем лексемы): держимые чанки глубоким вперёд, цепь от свежего, держимые
+    слова; хаб (кластеризация со-удержания ниже средней) — служебное слово: топология, не стоп-лист."""
     bc = rt.substrate.belief_core
 
     def said(key):
@@ -168,7 +151,7 @@ def field_theme(rt: "Runtime", k: int = 64) -> list:
     chunks = [key for key in bc.held_keys() if str(key).startswith("chunk:")]
     if len(words) + len(chunks) + len(chain) < 2:
         return []
-    cl = {key: bc.clustering(key) for key in words}                # хаб — по всей звезде слова, не по окну
+    cl = {key: bc.clustering(key) for key in words}                # по всей звезде, не по окну
     for ck in chunks + chain:
         for m in bc.concrete_members(ck):
             if m not in cl:
@@ -185,7 +168,7 @@ def field_theme(rt: "Runtime", k: int = 64) -> list:
         for m in bc.concrete_members(ck):
             if cl.get(m, 1.0) >= bar:
                 put(m)
-    for ck in reversed(chain):                                      # от свежего к давнему, слова предложения в их порядке
+    for ck in reversed(chain):
         for m in bc.chunk_members(ck):
             if cl.get(m, 1.0) >= bar:
                 put(m)
@@ -197,22 +180,20 @@ def field_theme(rt: "Runtime", k: int = 64) -> list:
 
 def execute(rt: "Runtime", text: str, session_id: str | None = None,
             prev_session_indices: list[int] | None = None) -> tuple[str, int, list[str]]:
-    """Круг разговора: вход читается в поле, припоминание волной — один проход (строки идут и рту, и наружу), ответ
-    рта — голос боя мысли, открытого входом; реплики ложатся в ленту (`_chat_turns`).
-    → (ответ, id узла ответа, строки резонанса)."""
-    rt._addressed = (str(text), "chat")             # отвечает этот круг: голос боя, открытого входом, молчит
+    """Вход в поле → припоминание волной → ответ рта (голос этого боя). → (ответ, id ответа, строки резонанса)."""
+    rt._addressed = (str(text), "chat")             # отвечает этот круг — голос боя молчит
     laid = read_into_field(rt, text, source="user_message")["episodes"]   # прожитое этим входом себя не припоминает
     query = text_code(rt, text)
     sess_history = session_history(rt, session_id, prev_session_indices)
     lines: list[str] = []
     if query is not None:
         from speech.language import _wave_resonance_lines
-        with rt._core:                               # гиппокамп пишут и другие потоки: миг мысли, узнавание, ухо
+        with rt._core:
             lines = _wave_resonance_lines(query, rt, rt.substrate, top_k=3, exclude=laid)
     u_idx, r_idx, response = rt.llm_gateway.chat_and_record(
         text, rt.substrate, runtime=rt, history=sess_history, query_code=query, wave_lines=lines)
     record_session_turn(rt, session_id, u_idx, r_idx)
     with rt._core:
-        rt._bout["voiced"] = True                    # ответ и есть голос этого боя мысли — второго не будет
+        rt._bout["voiced"] = True
         rt._addressed = None
     return (response, r_idx, lines)

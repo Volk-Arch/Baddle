@@ -1,9 +1,4 @@
-"""Radio — a real continuous sound stream into the substrate's ear.
-
-Feeds a source's samples to the same `feed_audio(streaming=True)` the live microphone uses (`/ws/audio`): a flow the
-cochlea follows in real time and whose sound events the VAD carves out itself. Perception, memory and recognition live
-in `memory/sound`; this file is only the source → ear feeder.
-"""
+"""Radio — a sound source → the ear's `feed_audio(streaming=True)` (the mic path), real-time pace."""
 from __future__ import annotations
 
 import threading
@@ -12,16 +7,13 @@ import time
 import numpy as np
 from house.swallow import swallowed
 
-# Cochlear sample rate (hearing/cochlea.CochlearPhaseAdapter default). The stream must arrive
-# at this rate — same as the mic WS contract — so resample on load, not in the hot feed loop.
+# cochlear rate, Гц — the mic contract; resample on load
 COCHLEAR_SR = 22050
-# Samples handed to feed_audio per step — a flow of small frames, not big clips.
-STREAM_CHUNK = 512
+STREAM_CHUNK = 512            # samples per feed — a flow of small frames, not clips
 
 
 class RadioFeed:
-    """Background thread that plays a source into `feed_audio(streaming=True)` at real-time pace, looping it into a
-    continuous station until `stop()` or `duration_s` runs out."""
+    """Thread feeding the source, looping until `stop()` or `duration_s`."""
 
     def __init__(self, rt, samples, chunk: int = STREAM_CHUNK, loop: bool = True,
                  duration_s: "float | None" = None, label: str = "radio"):
@@ -53,7 +45,7 @@ class RadioFeed:
         n = len(self.samples)
         if n == 0:
             return
-        dt = self.chunk / float(COCHLEAR_SR)          # real-time seconds one chunk represents
+        dt = self.chunk / float(COCHLEAR_SR)          # s per chunk
         pos = 0
         t0 = time.perf_counter()
         next_t = t0
@@ -63,16 +55,16 @@ class RadioFeed:
             end = pos + self.chunk
             c = self.samples[pos:end]
             pos = end
-            if pos >= n:                              # ran off the end
+            if pos >= n:
                 if self.loop:
-                    pos = 0                           # wrap — the station keeps playing
+                    pos = 0
                 else:
                     if c.size:
                         self._feed(c)
                     break
             if c.size:
                 self._feed(c)
-            next_t += dt                              # pace to real time; a slow tick just shifts phase
+            next_t += dt                              # a slow tick just shifts phase
             delay = next_t - time.perf_counter()
             if delay > 0:
                 self.stop_event.wait(delay)
@@ -81,14 +73,13 @@ class RadioFeed:
 
     def _feed(self, c) -> None:
         try:
-            self.rt.ear.feed_audio(c, streaming=True, source="radio")   # the mic path, the substrate's own tuned source
+            self.rt.ear.feed_audio(c, streaming=True, source="radio")
         except Exception:
             swallowed()
 
 
 def _resample(x: np.ndarray, sr_in: int, sr_out: int) -> np.ndarray:
-    """Linear resample to the cochlear sr. Good enough for a perceptual front-end (the cochlea
-    band-passes anyway); avoids a scipy dependency in the hot path."""
+    """Linear resample (the cochlea band-passes anyway)."""
     if sr_in == sr_out or len(x) == 0:
         return x.astype(np.float32)
     n_out = int(round(len(x) * float(sr_out) / float(sr_in)))
@@ -99,8 +90,7 @@ def _resample(x: np.ndarray, sr_in: int, sr_out: int) -> np.ndarray:
 
 
 def load_audio(path: str, target_sr: int = COCHLEAR_SR) -> np.ndarray:
-    """Decode an audio file to a mono float32 array at the cochlear rate: WAV via the stdlib `wave`, other formats
-    (mp3/aac) via `soundfile` if installed, else a clear error."""
+    """Audio file → mono float32 at the cochlear rate (non-WAV needs `soundfile`)."""
     lower = path.lower()
     if lower.endswith(".wav"):
         import wave
@@ -118,7 +108,7 @@ def load_audio(path: str, target_sr: int = COCHLEAR_SR) -> np.ndarray:
             data = (data - 128.0)
         data /= float(np.iinfo(dtype).max if sw > 1 else 128)
         if ch > 1:
-            data = data.reshape(-1, ch).mean(axis=1)   # downmix to mono
+            data = data.reshape(-1, ch).mean(axis=1)
         return _resample(data, sr, target_sr)
     try:
         import soundfile as sf

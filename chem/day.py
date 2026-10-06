@@ -1,8 +1,5 @@
-"""TimeWaves — the body's day as a phase: the circadian rhythm (24 h is a biological constant, not tuning).
-
-It runs on world time (`MainLoop.tick` steps it each moment). With `sync_to_now` it sets itself from the wall clock at
-birth and on waking from a bundle, so the phase matches the real hour; time between sessions is not lived.
-"""
+"""TimeWaves — the body's day as a phase (circadian 24 h, a biological constant, not tuning), on world time;
+`sync_to_now` sets it from the wall clock at birth and waking — time between sessions is not lived."""
 
 from __future__ import annotations
 
@@ -21,8 +18,7 @@ class TimeWaves:
 
     @staticmethod
     def _wall_clock_secs() -> float:
-        """The wall clock's time of day, s (midnight = 0) — or the time of day the run declares (`BADDLE_DAY_S`: a pinned
-        run, `house.determinism.pin`, is born at a declared hour, so two runs of a judge live the same day)."""
+        """Time of day, s (midnight = 0), or `BADDLE_DAY_S` — the hour a pinned run declares."""
         day = os.environ.get("BADDLE_DAY_S")
         if day is not None:
             return float(day)
@@ -34,7 +30,7 @@ class TimeWaves:
 
     @classmethod
     def phases_at(cls, t_seconds: float) -> np.ndarray:
-        """Phases at any moment — a pure function of time, so a timestamp is its own address (nothing stored)."""
+        """Phases, rad — a pure function of time (a timestamp is its own address, nothing stored)."""
         t = float(t_seconds)
         return np.array([
             (2 * np.pi * t / period) % (2 * np.pi)
@@ -42,7 +38,6 @@ class TimeWaves:
         ])
 
     def phases(self) -> np.ndarray:
-        """The body's phases now: [circadian]."""
         return self.phases_at(self.t_seconds)
 
     def to_dict(self) -> dict:
@@ -53,7 +48,6 @@ class TimeWaves:
 
     @classmethod
     def from_dict(cls, d: dict) -> "TimeWaves":
-        """Waking from a bundle: with `sync_to_now` the clock comes back at the real hour (the gap is not lived)."""
         instance = cls.__new__(cls)
         instance.sync_to_now = bool(d["sync_to_now"])
         instance.t_seconds = instance._wall_clock_secs() if instance.sync_to_now else float(d["t_seconds"])

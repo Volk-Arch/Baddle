@@ -1,7 +1,4 @@
-"""Persistence I/O primitives — paths, bundle version, runtime-config read/write.
-
-A leaf module (stdlib only): runtime.py and runtime_persistence.py both import it without a cycle.
-"""
+"""Persistence I/O: paths, bundle version, runtime config. Stdlib-only leaf."""
 from __future__ import annotations
 
 import json
@@ -9,22 +6,17 @@ import os
 import tempfile
 from pathlib import Path
 
-# One bundled JSON file, `data/v2/baddle.json` at repo root (gitignored); override: BADDLE_DATA_PATH or
-# Runtime(data_path=).
+# override: BADDLE_DATA_PATH or Runtime(data_path=)
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _DEFAULT_DATA_PATH = _REPO_ROOT / "data" / "v2" / "baddle.json"
-# Runtime config — the LLM settings the user chose, kept apart from the bundle (app settings, not lived state).
-# Precedence at boot: config file > ENV var > built-in default; an explicit `llm_config` skips the file.
+# LLM settings (app settings, not lived state): file > ENV > default; an explicit `llm_config` skips the file
 _RUNTIME_CONFIG_PATH = _REPO_ROOT / "data" / "v2" / "runtime_config.json"
-BUNDLE_VERSION = "baddle-v7.6"   # связку другой версии загрузка отказывает вслух (`ValueError`); v7.6 — снимки индекса с направлением вещи, сцены float16
+BUNDLE_VERSION = "baddle-v7.6"   # другую версию загрузка отказывает вслух
 
 
 def dumps_bundle(data: dict) -> str:
-    """Serialise a bundle compactly, floats rounded to 6 decimals.
-
-    Phases are angles and weights live in [0, 1]: a millionth is below anything the substrate resolves. Decimals, not
-    significant digits, so a Unix timestamp keeps its integer part. Rounds in place — the bundle is built per save.
-    """
+    """Compact JSON, floats rounded in place to 6 decimals (below the substrate's resolution; decimals, not significant
+    digits, so a Unix timestamp keeps its integer part)."""
     def _round(obj):
         items = obj.items() if isinstance(obj, dict) else enumerate(obj)
         for k, v in items:
@@ -38,7 +30,7 @@ def dumps_bundle(data: dict) -> str:
 
 
 def _load_runtime_config_file() -> dict | None:
-    """Runtime config from _RUNTIME_CONFIG_PATH, or None if missing, corrupt or not a dict."""
+    """Config dict, or None if missing, corrupt or not a dict."""
     if not _RUNTIME_CONFIG_PATH.exists():
         return None
     try:
@@ -50,7 +42,7 @@ def _load_runtime_config_file() -> dict | None:
 
 
 def _save_runtime_config_file(data: dict) -> bool:
-    """Atomic JSON write of `data` to _RUNTIME_CONFIG_PATH (tmp + os.replace); False on any failure."""
+    """Atomic write; False on failure."""
     try:
         _RUNTIME_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
         payload = json.dumps(data, ensure_ascii=False, indent=2)
@@ -67,7 +59,6 @@ def _save_runtime_config_file(data: dict) -> bool:
 
 
 def default_data_path() -> Path:
-    """Resolve persistence path: env override → packaged default."""
     env = os.environ.get("BADDLE_DATA_PATH", "").strip()
     if env:
         return Path(env).expanduser().resolve()

@@ -1,8 +1,5 @@
-"""Фоновые потоки дома — автосохранение и часы стенки.
-
-Потоки держат только время и сохранение; состояние (поля потоков и их стоп-события) принадлежит рантайму.
-Оба `start_*` идемпотентны; потоки — демоны, выход процесса их гасит.
-"""
+"""Фоновые потоки-демоны дома: автосохранение и часы стенки; `start_*` идемпотентны. Потоки держат только время и
+сохранение — состояние принадлежит рантайму."""
 
 from __future__ import annotations
 
@@ -15,27 +12,22 @@ if TYPE_CHECKING:  # pragma: no cover
     from house.runtime import Runtime
 
 
-# ── Auto-save daemon ─────────────────────────────────────────────────────
+# ── Auto-save daemon ──
 
 
 def start_auto_save(rt: "Runtime", interval_seconds: float = 300.0) -> None:
-    """Spawn a daemon thread that saves the substrate every `interval_seconds` (not less than 10 s).
-
-    Idempotent — no-op if already running.
-    """
     if rt._save_thread is not None and rt._save_thread.is_alive():
         return
     rt.auto_save_interval_seconds = float(max(10.0, interval_seconds))
     rt._save_stop_event = threading.Event()
 
     def _loop() -> None:
-        # Initial delay so first save isn't competing с startup ticks
         rt._save_stop_event.wait(timeout=rt.auto_save_interval_seconds)
         while not rt._save_stop_event.is_set():
             try:
                 rt.save()
             except Exception:
-                swallowed()  # don't kill the thread on single failure
+                swallowed()
             rt._save_stop_event.wait(
                 timeout=rt.auto_save_interval_seconds,
             )
@@ -47,19 +39,16 @@ def start_auto_save(rt: "Runtime", interval_seconds: float = 300.0) -> None:
 
 
 def stop_auto_save(rt: "Runtime") -> None:
-    """Signal background save thread to exit. Daemon — process exit also kills."""
     if rt._save_stop_event is not None:
         rt._save_stop_event.set()
     rt._save_thread = None
 
 
-# ── Часы стенки ──────────────────────────────────────────────────────────
+# ── Часы стенки ──
 
 
 def start_wall_clock(rt: "Runtime") -> None:
-    """Часы стенки — часы субстрата, когда мира нет: прожитое время отдаётся полям (`Runtime.live`), и поток спит до
-    их следующего мига. Мир с кадрами (руль, запись, камера — `rt._drive_run`) держит часы сам, временем своих кадров,
-    и стенка тогда молчит: у времени один источник."""
+    """Часы, когда мира нет; мир с кадрами держит часы сам — у времени один источник."""
     if rt._clock_thread is not None and rt._clock_thread.is_alive():
         return
     rt._clock_stop = threading.Event()
@@ -74,7 +63,7 @@ def start_wall_clock(rt: "Runtime") -> None:
                 try:
                     wait = rt.live(now - last)
                 except Exception:
-                    swallowed()                    # сбой мига виден прибору (`house.swallow`); время идёт дальше
+                    swallowed()
             last = now
             rt._clock_stop.wait(max(0.0, wait))
 
@@ -83,7 +72,6 @@ def start_wall_clock(rt: "Runtime") -> None:
 
 
 def stop_wall_clock(rt: "Runtime") -> None:
-    """Остановить часы стенки. Поток — демон: выход процесса гасит его и так."""
     if rt._clock_stop is not None:
         rt._clock_stop.set()
     rt._clock_thread = None
