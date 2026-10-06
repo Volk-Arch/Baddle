@@ -31,9 +31,8 @@ WORD, NAME, THING, PLACE, CHUNK, OTHER = range(6)
 
 
 class BeliefCore:
-    def __init__(self, n_units: int = 256, gain: float = 0.1, seed: int = 42):
+    def __init__(self, n_units: int = 256, seed: int = 42):
         self.n = int(n_units)
-        self.gain = float(gain)
         self._seed = int(seed)
         from house.laws import Projector
         self._projector = Projector(self.n, self._seed)            # вход → N фаз (одна проекция на дом, по сиду)
@@ -870,7 +869,7 @@ class BeliefCore:
         lex = self.lex.cpu().numpy()
         key = self._key_at
         return {
-            "n_units": self.n, "gain": self.gain, "seed": self._seed,
+            "n_units": self.n, "seed": self._seed,
             "nodes": {key[r]: np.round(ph[r] % TWO_PI, 6).tolist() for r in rows},
             "edges": [[key[i], key[j], float(E[i, j])] for i, j in np.argwhere(E > 0) if i in keep and j in keep],
             "assoc": [[key[i], key[j], float(A[i, j])] for i, j in np.argwhere(A > 0) if i < j and i in keep and j in keep],
@@ -886,7 +885,7 @@ class BeliefCore:
 
     @classmethod
     def from_dict(cls, d: dict) -> "BeliefCore":
-        inst = cls(n_units=int(d["n_units"]), gain=float(d["gain"]), seed=int(d["seed"]))
+        inst = cls(n_units=int(d["n_units"]), seed=int(d["seed"]))
         try:
             torch, dev = torch_device()
             for k, ph in d["nodes"].items():
@@ -912,6 +911,6 @@ class BeliefCore:
             inst._closure_stale = True
         except Exception:
             swallowed()                                          # битая или старая связка → пустое ядро, учится заново
-            return cls(n_units=int(d["n_units"]), gain=float(d["gain"]), seed=int(d["seed"]))
+            return cls(n_units=int(d["n_units"]), seed=int(d["seed"]))
         return inst
 

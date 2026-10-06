@@ -129,10 +129,7 @@ def _lay_speech(rt: "Runtime", said: list, n_new: int, source: str, charge: floa
     surprise = float(np.mean(surprises)) if surprises else 0.0
     novelty = (n_new / n_words) if n_words else 0.0
     if n_words:
-        appraisal = rt._appraise_and_apply(surprise, novelty, ear.novelty_optimum())
-        rt._last_input_surprise = {"surprise": round(surprise, 3), "novelty": round(novelty, 3),
-                                   "words": int(n_words), "new_words": int(n_new), **appraisal,
-                                   "ts": float(rt.loop.ts)}
+        rt._appraise_and_apply(surprise, novelty, ear.novelty_optimum())
     return {"sentences": len(said), "words": n_words, "new_words": n_new,
             "surprise": surprise, "novelty": novelty, "episodes": episodes}
 

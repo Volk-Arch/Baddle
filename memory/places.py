@@ -9,7 +9,6 @@ from types import SimpleNamespace
 import numpy as np
 
 from house.laws import NIGHT_FACTOR, NIGHT_FLOOR, OUT_OF_ORDINARY, TWO_PI, Lived, unit
-from memory.wells import Belief
 from vision.eye import cell_dirs, default_eye
 
 #: окно нормы шага, в видах (вид = высота глаза хода)
@@ -18,22 +17,82 @@ _PLACE_STEP_VIEWS = 120.0
 _STEP_MIN = 30
 
 
-class PlaceField(Belief):
-    """Ямы мест поверх `Belief`: прожитое `lived`, норма шага `steps` (cos соседних видов ямы), суммы видов.
-    Порядок членов — порядок прожитого."""
+class PlaceField:
+    """Ямы мест: члены — единичные виды `V` (n × D, float32; без проекции — она съела бы разницу похожих) в ямах `well`, в
+    порядке прожитого; прожитое ямы `lived`, норма шага `steps` (cos соседних видов той же ямы), суммы видов. Буфер членов —
+    один кортеж: читатель из другого потока видит его целиком. Чтение — оседание к ближайшему члену (`docs/eye.md` §13)."""
 
-    __slots__ = ("lived", "steps", "_sum_all", "_sum_w")
+    __slots__ = ("_buf", "_wcnt", "lived", "steps", "_sum_all", "_sum_w")
 
     def __init__(self, span: float):
-        Belief.__init__(self, 0, dtype=np.float32)
+        self._buf = (np.zeros((0, 0), dtype=np.float32), np.zeros(0, dtype=np.int64), 0)
+        self._wcnt = np.zeros(0, dtype=np.int64)                # членов по ямам — счёт рытьём, не переписью
         self.lived = np.zeros(0, dtype=float)
         self._sum_all = np.zeros(0)
         self._sum_w = np.zeros((0, 0))
         self.steps = Lived(float(span), _STEP_MIN, OUT_OF_ORDINARY, robust=True, lower=True)
 
+    # ── члены ──
+    @property
+    def V(self) -> np.ndarray:
+        b = self._buf
+        return b[0][:b[2]]
+
+    @property
+    def well(self) -> np.ndarray:
+        b = self._buf
+        return b[1][:b[2]]
+
     @property
     def n(self) -> int:
-        return self.n_members
+        """Сколько видов вырыто."""
+        return int(self._buf[2])
+
+    @property
+    def n_wells(self) -> int:
+        """Ямы с видами."""
+        return int(np.count_nonzero(self._wcnt))
+
+    def alive(self) -> np.ndarray:
+        return np.flatnonzero(self._wcnt)
+
+    def well_count(self, w: int) -> int:
+        """Видов в яме `w` (0 — нет ямы)."""
+        w = int(w)
+        return int(self._wcnt[w]) if 0 <= w < self._wcnt.size else 0
+
+    def _rows(self) -> tuple:
+        Vb, wb, k = self._buf
+        k = min(int(k), int(Vb.shape[0]), int(wb.shape[0]))
+        return Vb[:k], wb[:k]
+
+    def _recount(self) -> None:
+        _, w = self._rows()
+        self._wcnt = np.bincount(w).astype(np.int64) if w.size else np.zeros(0, dtype=np.int64)
+
+    def _add(self, v, well: int) -> None:
+        """Вид `v` (единичный) — в яму `well`; кортеж меняется одним присваиванием, когда член уже дописан."""
+        row = np.asarray(v, dtype=np.float32).reshape(1, -1)
+        D = row.shape[1]
+        Vb, wb, k = self._buf
+        if Vb.shape[1] != D:
+            if k:
+                raise ValueError(f"вид шириной {D} в поле шириной {Vb.shape[1]}")
+            Vb = np.zeros((0, D), dtype=np.float32)
+        if k + 1 > min(Vb.shape[0], wb.shape[0]):
+            cap = max(16, 2 * k, k + 1)                          # учёт, не физика
+            nV = np.empty((cap, D), dtype=np.float32)
+            nV[:k] = Vb[:k]
+            nw = np.empty(cap, dtype=np.int64)
+            nw[:k] = wb[:k]
+            Vb, wb = nV, nw
+        Vb[k:k + 1] = row
+        wb[k:k + 1] = int(well)
+        self._buf = (Vb, wb, k + 1)
+        w = int(well)
+        if w >= self._wcnt.size:
+            self._wcnt = np.concatenate([self._wcnt, np.zeros(w + 1 - self._wcnt.size, dtype=np.int64)])
+        self._wcnt[w] += 1
 
     def _resum(self) -> None:
         """Суммы видов (всех и по ямам) с нуля."""
@@ -44,13 +103,14 @@ class PlaceField(Belief):
         if V.shape[0]:
             np.add.at(self._sum_w, well, V.astype(np.float64))
 
-    def dig(self, views, when: float, same: "int | None" = None) -> int:
-        """Виды мига → яма `same` либо новая; `when` — часы органа (виды места). cos к предшественнику в той же яме —
+    # ── рытьё и чтение ──
+    def dig(self, view, when: float, same: "int | None" = None) -> int:
+        """Вид мига → яма `same` либо новая; `when` — часы органа (виды места). cos к предшественнику в той же яме —
         образец нормы шага."""
-        vs = [unit(v) for v in (views or []) if v is not None and np.any(np.asarray(v))]
-        if not vs:
+        if view is None or not np.any(np.asarray(view)):
             raise ValueError("вид места пуст")
-        D = vs[0].size
+        v = unit(view)
+        D = v.size
         Vb, wb = self._rows()
         k = int(Vb.shape[0])
         if same is None or int(same) >= self.lived.size:
@@ -58,37 +118,51 @@ class PlaceField(Belief):
             self.lived = np.append(self.lived, 0.0)
             self._sum_w = (np.vstack([self._sum_w, np.zeros((1, D))]) if self._sum_w.shape[1] == D
                            else np.zeros((self.lived.size, D)))
-        last = Vb[k - 1] if k and int(wb[k - 1]) == int(same) else None
-        for v in vs:
-            if last is not None:
-                self.steps.add(float(last @ v), float(when))
-            last = v
-        self.add(np.stack(vs), int(same))
+        if k and int(wb[k - 1]) == int(same):
+            self.steps.add(float(Vb[k - 1] @ v), float(when))
+        self._add(v, int(same))
         if self._sum_all.size != D or self._sum_w.shape != (self.lived.size, D):
             self._resum()
         else:
-            add = np.stack(vs).sum(axis=0, dtype=np.float64)
+            add = v[None].sum(axis=0, dtype=np.float64)
             self._sum_all += add
             self._sum_w[int(same)] += add
         self.lived[int(same)] += 1.0
         return int(same)
 
+    def read(self, view, among=None, upto: "int | None" = None) -> tuple:
+        """Вид оседает к ближайшему члену (`among` — ямы-кандидаты; `upto` — поле, каким оно было до захода) → (яма, член) или
+        (None, None) — никто: лучший член дальше нормы шага (нормы нет — садится к ближайшему)."""
+        V, well = self._rows()
+        if upto is not None:
+            V, well = V[:int(upto)], well[:int(upto)]
+        if V.shape[0] == 0 or view is None or not np.any(np.asarray(view)):
+            return None, None
+        sel = np.ones(V.shape[0], dtype=bool) if among is None else np.isin(well, list(among))
+        if not sel.any():
+            return None, None
+        idx = np.flatnonzero(sel)
+        x = unit(view, np.float32)
+        if x.size != V.shape[1]:
+            return None, None
+        s = (V if idx.size == V.shape[0] else V[idx]) @ x
+        j = int(np.argmax(s))
+        if float(s[j]) < self.steps.width():
+            return None, None
+        return int(well[idx[j]]), int(idx[j])
+
     def merge(self, old: int, new: int) -> None:
         """Яма `old` — край `new` («та же яма шире»): виды и прожитое переходят в `new`."""
         old, new = int(old), int(new)
-        self.relabel(old, new)
+        Vb, wb, k = self._buf
+        wb = wb.copy()
+        wb[:k][wb[:k] == old] = new
+        self._buf = (Vb, wb, k)
+        self._recount()
         self._sum_w[new] += self._sum_w[old]
         self._sum_w[old] = 0.0
         self.lived[new] += self.lived[old]
         self.lived[old] = 0.0
-
-    def read(self, views, among=None, upto: "int | None" = None,
-             bar: "float | None" = None) -> "tuple[int | None, float, np.ndarray, int | None]":
-        """→ (яма, доля массы, массы по ямам, аттрактор-вид). Никто — дальше нормы шага (нормы нет — садится к
-        ближайшему); `upto` — вместилище до захода."""
-        if bar is None:
-            bar = self.steps.width()
-        return Belief.read(self, views, among=among, upto=upto, bar=bar, m=int(self.lived.size))
 
     def mean(self, w: int) -> "np.ndarray | None":
         """Средний вид ямы — ожидание для глаза."""
@@ -117,7 +191,10 @@ class PlaceField(Belief):
         self.lived = downscaled(self.lived, factor, floor)
         gone = [int(w) for w in self.alive() if self.lived[w] < float(floor)]
         if gone:
-            self.keep(~np.isin(self.well, gone))
+            V, w = self._rows()
+            keep = ~np.isin(w, gone)
+            self._buf = (V[keep].copy(), w[keep].copy(), int(keep.sum()))
+            self._recount()
             self.lived[gone] = 0.0
             self._resum()
         return gone
@@ -127,13 +204,17 @@ class PlaceField(Belief):
         return float(self.lived.sum()) if self.lived.size else 0.0
 
     def to_dict(self) -> dict:
-        return {"span": float(self.steps.span), **self.members_to_dict(), "lived": self.lived.tolist(),
+        return {"span": float(self.steps.span), "V": self.V.tolist(), "well": self.well.tolist(), "lived": self.lived.tolist(),
                 "steps": self.steps.to_list()}
 
     @classmethod
     def from_dict(cls, d: dict) -> "PlaceField":
         t = cls(float(d["span"]))
-        t.members_from_dict(d)
+        V = np.asarray(d["V"] or [], dtype=np.float32)
+        V = V if V.ndim == 2 else np.zeros((0, 0), dtype=np.float32)
+        well = np.asarray(d["well"] or [], dtype=np.int64)
+        t._buf = (V, well, int(min(V.shape[0], well.size)))
+        t._recount()
         t.lived = np.asarray(d["lived"], dtype=float)
         t.steps.restore(d["steps"])
         t._resum()
@@ -250,7 +331,7 @@ class PlaceFloor:
         prev = self._place_prev
         # узнаёт только орган с прожитой нормой шага: без неё «узнал» значило бы «ближайшая яма»
         reads = bool(pf.steps.lived) and bool(pf.lived.size)
-        if cur is None and prev is not None and reads and pf.read([f], among=[int(prev)])[0] is not None:
+        if cur is None and prev is not None and reads and pf.read(f, among=[int(prev)])[0] is not None:
             # переход длится, пока раскладка читается кончившимся местом
             self._place_dug_since = 0.0
             return {"view": None}
@@ -264,12 +345,12 @@ class PlaceFloor:
                 ahead = [w for w in self._route_wells(pf) if w in cands]
                 hit = None
                 if ahead:
-                    same, _share, _ev, hit = pf.read([f], among=ahead)
+                    same, hit = pf.read(f, among=ahead)
                 planned = [w for w in cands if w in self.plan_wells()] if self._place_lost else []
                 if same is None and planned:
-                    same, _share, _ev, hit = pf.read([f], among=planned)
+                    same, hit = pf.read(f, among=planned)
                 if same is None and cands:
-                    same, _share, _ev, hit = pf.read([f], among=cands)
+                    same, hit = pf.read(f, among=cands)
                 if same is not None:
                     self._place_at = int(hit)
             known = same is not None
@@ -281,11 +362,11 @@ class PlaceFloor:
         if cur is not None and reads and walked is not None and self._place_dug_since >= 1.0:
             # судит вместилище до захода (`upto`: свежие виды побеждали бы всегда); другая знакомая яма: новое место
             #   ею и было (слияние), знакомое — кончилось (ребро прежнее → новое)
-            k, _share, _ev, h = pf.read([f], upto=self._place_n0)
+            k, h = pf.read(f, upto=self._place_n0)
             if k is not None:
                 ahead = self._route_wells(pf)
                 if (not ahead or int(k) in ahead
-                        or pf.read([f], among=ahead, upto=self._place_n0)[0] is None):
+                        or pf.read(f, among=ahead, upto=self._place_n0)[0] is None):
                     self._place_at = int(h)
             if k is not None and int(k) != int(cur):
                 if cur == self._place_tent:
@@ -305,7 +386,7 @@ class PlaceFloor:
         if cur is not None and walked is not None and self._place_dug_since < 1.0:
             w = cur
         else:
-            w = pf.dig([f], float(pf.n), same=same)       # часы места — его же виды
+            w = pf.dig(f, float(pf.n), same=same)       # часы места — его же виды
             self._place_dug_since = 0.0
             dug = True
         if cur is None:

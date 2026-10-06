@@ -562,40 +562,14 @@ class InnerEye:
         shape = (self._ecc.size, self._alpha.size)
         cells = shape[0] * shape[1]
         self._foe = foe
-        if self.n == 0 or (saccade and (self.V is None or tuple(self.V.shape) != tuple(z.shape))):
-            if self.V is None or tuple(self.V.shape) != tuple(z.shape):
-                self.V, self._rec = torch.zeros_like(z), {}
-                self.loom = torch.zeros(tuple(z.shape[:2]), dtype=torch.float64, device=dev)
-                self.tex = torch.zeros(self._dev().fine.shape + (int(z.shape[2]),), dtype=torch.float32, device=dev)
-                self.lum = torch.zeros(self._dev().fine.shape, dtype=torch.float32, device=dev)
-                self.col = torch.zeros(self._dev().fine.shape, dtype=torch.complex64, device=dev)
-            t = torch.as_tensor(np.array([prior[0], prior[1], foe[0], foe[1]]), dtype=torch.float64, device=dev)
-            geo = self._geo_t(t[2:4])
-            if self.n == 0:
-                P = torch.zeros_like(z)
-            else:
-                self.loom.copy_(self._carry(self.loom, t[:2], geo))
-                P = self._transport(self.V, t[:2], geo, delta=self._flow_of(self.loom, geo))
-            own_t = self._flow_of(self.loom, geo)
-            _mu, _ee, A, _ex, _sp = self._residual(z, seen, P)
-            cells = None
-            if reader is not None:
-                rio = SimpleNamespace(seen=seen, disp=pair[0], fuse=pair[1], fz=fine[0], fseen=fine[1], flum=fine[2], args=t,
-                                      rargs=torch.as_tensor(np.asarray(rargs, dtype=float), device=dev))
-                row, lines = reader.fn(self, rio, torch.full(tuple(z.shape[:2]), float("nan"), dtype=torch.float64, device=dev),
-                                       torch.zeros(tuple(z.shape[:2]), dtype=torch.float64, device=dev), t[:2], geo, own_t)
-                cells = (row.cpu().numpy(), lines.cpu().numpy())
-            self.V.copy_(A)
-            self._surface(fine, t[:2] if self.n else None, t, self.loom)
-            self._P0 = P
-            self.n += 1
-            self._rot, self._rot_g = (prior[0] + ex, prior[1] + ey), prior
-            self._d0, mu = own_t.cpu().numpy(), np.zeros(shape)  # ничего не судилось: метки и файлы не тают
-            self._e0 = mu
-            self._mu0 = mu
-            self.slip = np.zeros(2)
-            return {"shift": self._rot, "explained": float("nan"), "surprise": 0.0,
-                    "suppressed": True, "cells": cells}
+        if self.V is None or tuple(self.V.shape) != tuple(z.shape):
+            # поле рождается (или источник сменил сетку) пустым: первый шаг — шаг саккады, ничего не судивший
+            self.V, self._rec = torch.zeros_like(z), {}
+            self.loom = torch.zeros(tuple(z.shape[:2]), dtype=torch.float64, device=dev)
+            self.tex = torch.zeros(self._dev().fine.shape + (int(z.shape[2]),), dtype=torch.float32, device=dev)
+            self.lum = torch.zeros(self._dev().fine.shape, dtype=torch.float32, device=dev)
+            self.col = torch.zeros(self._dev().fine.shape, dtype=torch.complex64, device=dev)
+            saccade = True
         io = self._recorded(sight, z, seen, fine, pair, reader, rargs, saccade=bool(saccade))
         io.z.copy_(z)
         io.seen.copy_(seen)

@@ -47,12 +47,10 @@ class Runtime(PersistenceMixin):
         self._mass_waking: float = 0.0
         self._pressure: float = 0.0
         self._slept_tonight: bool = False
-        self._last_input_surprise: dict | None = None
         from house.laws import Lived
         # вход «из ряда вон» над своей историей учит постериоры и даёт залп NE (`_appraise`)
         self._surprise_lived = Lived(200.0, 30, 2.0, robust=True)   # единица — входы
         self._n_inputs: int = 0
-        self._last_llm_system_prompt: str = ""
         self._last_heard: "tuple[str, Any] | None" = None  # слово и его фазы
         # реплика, ждущая ответа: (текст, «voice» — отвечает голос боя, что она открыла | «chat» — круг разговора)
         self._addressed: "tuple[str, str] | None" = None
@@ -133,18 +131,18 @@ class Runtime(PersistenceMixin):
     # ── дверь кадра ──
 
     def feed_video_frame(self, frame, frame_right=None, depth_law=None, crashed=False, crash_speed=0.0,
-                         dt=0.18, parvo=False, label=None, below=False) -> dict:
+                         dt=0.18, parvo=False, below=False) -> dict:
         """Кадр пары ⊕ закон источника → след. Тонкий такт (`parvo` ложно) — тело: чем кадр прожит (`Wheel.live_frame`),
         каналы ⊕ отолиты (`Body.sense`), руль по пути (`_motor_emit`); глазной миг (`Vision.moment`) — у кого есть кадр:
         `frame` None — тонкий такт без глаза. `parvo` — поток глаза: тело не чувствует (поворот копился бы вдвое) и не
-        рулит. `label` — слово учителя; `below` — боль снизу (колёса о край земли), не удар о тело.
+        рулит. `below` — боль снизу (колёса о край земли), не удар о тело.
         `scripts/_tracts.py` passes only the keywords named here: a renamed parameter silently drops out."""
         self.wheel.live_frame(crashed, crash_speed, depth_law, dt, parvo, below)
         if not parvo:
             self.body.sense(depth_law or self.law or {}, dt, (depth_law or {}).get("t"))
         if depth_law is not None:
             self.law = depth_law
-        trace = {"thin": True} if frame is None else self.vision.moment(frame, frame_right, depth_law, dt, label)
+        trace = {"thin": True} if frame is None else self.vision.moment(frame, frame_right, depth_law, dt)
         if not parvo:
             self.wheel._motor_emit(trace, depth_law)
         return trace

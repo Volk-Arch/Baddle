@@ -7,7 +7,6 @@
 из того, что осталось: `ingest_book` (слова ртом), `chat`, `_think_step` в такте, `run_rem_cycle`.
 
 Что показывает каждый ход (печатается под ответом):
-  вход      — неожиданность ⊕ новизна прочитанного (`_last_input_surprise`: чего поле ждало после слова и что пришло)
   тема      — `rt._theme`: держимые чанки глубоким вперёд, потом слова, хабы вон (то, что «о чём:» получает рот)
   чанки     — сколько долговременных чанков держит ядро и три самых глубоких (имя ртом, если дано; члены)
   причинно  — `causal_completion` от последнего услышанного слова: причина ← · следствие → по рёбрам `W_asym`
@@ -118,10 +117,6 @@ def _causal(rt, bc) -> str:
 
 
 def _readout(emit, rt, bc) -> None:
-    s = rt._last_input_surprise or {}
-    if s:
-        emit(f"  вход: неожиданность {s.get('surprise', 0):.2f} · новизна {s.get('novelty', 0):.2f} "
-             f"({s.get('new_words', 0)} новых из {s.get('words', 0)} слов)")
     emit(f"  тема: {' '.join(str(x) for x in (rt._theme or [])) or '—'} · держит слов {len(bc.held_keys())}")
     n, rows = _chunks(bc)
     emit(f"  чанки: {n}" + (" · " + " · ".join(rows) if rows else ""))

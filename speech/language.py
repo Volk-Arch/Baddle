@@ -247,8 +247,6 @@ class LLMGateway:
             "ответ из чужих кусков, они про другое."
         )
         system = f"{directive}{instruction}{blocks}".strip()
-        if runtime is not None:
-            runtime._last_llm_system_prompt = system[:4096]    # window for probes
 
         messages: list[dict] = [{"role": "system", "content": system}]
         if history:

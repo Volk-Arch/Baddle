@@ -15,7 +15,6 @@ _MERGE_K = 0.5
 # saturation α — the CLT minimum sample size: after N obs at one centre w ≈ 1 − (1 − α)^N
 _SATURATION_ALPHA = 1.0 / 30.0
 
-from house.laws import HALF_SATURATED  # noqa: E402 — weight halfway to the asymptote
 
 #: ширина ядра — разброс популяции σ, доля диапазона оси
 KERNEL_WIDTH = 0.2

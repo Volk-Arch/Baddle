@@ -16,16 +16,15 @@ CAM = (3584, 120.0)        # ширина, пиксели ⊕ поле, град
 
 OCTAVES = 6
 
-# ОБЪЕКТИВ (закон источника): радиус в фокусах от угла θ к оси камеры ⊕ производная: дырочный tg θ, равноугольный θ,
+# ОБЪЕКТИВ (закон источника): радиус в фокусах от угла θ к оси камеры: дырочный tg θ, равноугольный θ,
 #   равновеликий 2·sin θ/2, стереографический 2·tg θ/2, Каннала — Брандт θ + k₁θ³…k₄θ⁹ (Kannala & Brandt 2006).
 #   Точек на стерадиан: дырочный f²·sec³θ (к краю гуще), равновеликий f² всюду.
 _RADIAL = {
-    "pinhole": (lambda t, k, xp: xp.tan(t), lambda t, k, xp: 1.0 / xp.cos(t) ** 2),
-    "equidistant": (lambda t, k, xp: t, lambda t, k, xp: 1.0 + 0.0 * t),
-    "equisolid": (lambda t, k, xp: 2.0 * xp.sin(0.5 * t), lambda t, k, xp: xp.cos(0.5 * t)),
-    "stereographic": (lambda t, k, xp: 2.0 * xp.tan(0.5 * t), lambda t, k, xp: 1.0 / xp.cos(0.5 * t) ** 2),
-    "kannala_brandt": (lambda t, k, xp: t * (1.0 + t * t * (k[0] + t * t * (k[1] + t * t * (k[2] + t * t * k[3])))),
-                       lambda t, k, xp: 1.0 + t * t * (3 * k[0] + t * t * (5 * k[1] + t * t * (7 * k[2] + 9 * k[3] * t * t)))),
+    "pinhole": lambda t, k, xp: xp.tan(t),
+    "equidistant": lambda t, k, xp: t,
+    "equisolid": lambda t, k, xp: 2.0 * xp.sin(0.5 * t),
+    "stereographic": lambda t, k, xp: 2.0 * xp.tan(0.5 * t),
+    "kannala_brandt": lambda t, k, xp: t * (1.0 + t * t * (k[0] + t * t * (k[1] + t * t * (k[2] + t * t * k[3])))),
 }
 PINHOLE = ("pinhole", 0.0, 0.0, 0.0, 0.0)               # закон без «lens»
 AXIS = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)    # камера по оси головы
@@ -81,7 +80,7 @@ def _to_px(cam, lens, f: float, w: int, h: int, tx, ty) -> tuple:
         d, far = torch.clamp(zc, min=1e-6), far | (zc <= 0.0)
     else:
         rho = torch.hypot(xc, yc)
-        d = torch.where(rho > 0.0, rho / _RADIAL[lens[0]][0](torch.atan2(rho, zc), lens[1:], torch), zc)
+        d = torch.where(rho > 0.0, rho / _RADIAL[lens[0]](torch.atan2(rho, zc), lens[1:], torch), zc)
     return w * 0.5 + f * xc / d, h * 0.5 - f * yc / d, far, (xc, yc, zc, X, Y)
 
 
@@ -298,4 +297,4 @@ def gaze_frac(rad, shape, fov_deg: float = CAM[1], cam=AXIS, lens=PINHOLE):
 
 def focal(lens, fov_deg: float, width: float) -> float:
     """Фокус, точки: f·r(fov/2) = полуширина кадра `width`; один на обе оси; одно тело закона на дом."""
-    return 0.5 * float(width) / max(float(_RADIAL[lens[0]][0](np.radians(float(fov_deg)) * 0.5, lens[1:], np)), 1e-9)
+    return 0.5 * float(width) / max(float(_RADIAL[lens[0]](np.radians(float(fov_deg)) * 0.5, lens[1:], np)), 1e-9)

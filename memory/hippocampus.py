@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from house.laws import TWO_PI, downscaled, out_of_ordinary, unit
+from house.laws import NIGHT_FACTOR, NIGHT_FLOOR, TWO_PI, downscaled, out_of_ordinary, unit
 
 _FELT_MIN_MARKS: int = 12               # меньше — темпа ещё нет
 
@@ -184,7 +184,7 @@ class Hippocampus:
         idx = [i for i, e in enumerate(eps) if keep(e)]
         return [eps[i] for i in idx], sims[idx]
 
-    def rem_downscale(self, factor: float = 0.7, floor: float = 0.6) -> int:
+    def rem_downscale(self, factor: float = NIGHT_FACTOR, floor: float = NIGHT_FLOOR) -> int:
         """Ночной спад (`downscaled`); ниже `floor` уходит со снимками. → сколько ушло."""
         things = list(self._things)
         n = self._snap_n

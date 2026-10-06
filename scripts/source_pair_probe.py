@@ -43,7 +43,7 @@ def source(engine: str) -> dict:
         look = m["look"]
         s = look["sight"]                              # ⊙ 09-15: дальность взгляда — у него самого (тракт её не считает)
         from vision.eye import _BAND_EDGES as _BE
-        fx.append((float(np.nanmedian(s.disparity[:_BE[1]])) if s is not None and s.paired else None, look["verge"]))
+        fx.append((float(np.nanmedian(s.disparity[:_BE[1]])) if s is not None and s.paired else None, float(s.verge)))
         return m
     rt.vision.look_moment = look_moment
     kw = {"spawn": None, "carla_port": int(os.environ.get("CL_PORT", 2000))}

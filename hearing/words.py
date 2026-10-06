@@ -10,6 +10,7 @@ from typing import Any, Optional
 import numpy as np
 
 from hearing.cochlea import CochlearPhaseAdapter
+from house.laws import NIGHT_FACTOR, NIGHT_FLOOR
 from house.laws import unit_rows as _unit_rows
 
 
@@ -383,7 +384,7 @@ class LearnedHearing:
         self._match_mean = float(d["match"]["mean"])
         self._match_m2 = float(d["match"]["m2"])
 
-    def rem_downscale(self, factor: float = 0.7, floor: float = 0.6) -> int:
+    def rem_downscale(self, factor: float = NIGHT_FACTOR, floor: float = NIGHT_FLOOR) -> int:
         """Ночь уха — `house.laws.downscaled` (Tononi SHY, глубокое держится): ниже `floor` уходит, код слова остаётся
         → число ушедших."""
         from house.laws import downscaled

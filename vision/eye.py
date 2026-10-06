@@ -60,7 +60,7 @@ class Sight:
         self.acuity = float(acuity)  # острота источника: `_SIGMA_MIN` / f
         self.source = None          # геометрия источника — ключ свидетелей пути
         self.gaze = gaze            # (2,) рад в системе головы
-        self.verge = float(verge)   # рад; безразмерное — `verge_norm`
+        self.verge = float(verge)   # рад
         self.edge = edge            # (RINGS+1,) рад — границы колец
         self._disp = None
         self.dev = None             # (z, seen, disp, fuse) на устройстве — полю и пути
@@ -72,16 +72,6 @@ class Sight:
     def paired(self) -> bool:
         """Пришла ли пара кадров; без неё `disparity` — сплошной `nan`, `verge_for` — 0."""
         return self.beat is not None
-
-    @property
-    def verge_max(self) -> float:
-        """Предел сведения, рад: за σ грубейшей клетки биение заворачивается (охват — грубейшая, точность — фовея)."""
-        return float(np.arctan(float(self.sigma[-1])))
-
-    @property
-    def verge_norm(self) -> float:
-        """Сведение ∈ [−1, 1] своим пределом — моторному слоту."""
-        return float(np.clip(self.verge / max(self.verge_max, 1e-9), -1, 1))
 
     @property
     def disparity(self) -> np.ndarray:

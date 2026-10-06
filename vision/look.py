@@ -46,7 +46,7 @@ class Vision:
         self.fovea: dict = {}            # фовея на кадре левого глаза — рисовальщику
 
     # ── миг ──
-    def moment(self, frame, frame_right=None, law=None, dt: float = 0.18, label=None) -> dict:
+    def moment(self, frame, frame_right=None, law=None, dt: float = 0.18) -> dict:
         """Миг глаза по кадру пары → след {thin, paired}. `law` — закон источника этого кадра (без него — прошлый)."""
         rt = self.rt
         arr = np.asarray(frame)
@@ -59,7 +59,7 @@ class Vision:
         optics = optics_of(rt.law or {})
         self.fovea = self._fovea_shown(arr, optics)
         # каждый кадр, даже если взгляд стоит: вид вещи копится кадрами
-        m = self.look_moment(arr, label=label, frame_right=frame_right, gaze=gaze,
+        m = self.look_moment(arr, frame_right=frame_right, gaze=gaze,
                              body=rt.body, extent=float(rt.gaze.hold["extent"]), at=at, own=own, eye=eye,
                              saccade=saccade, neck=neck, optics=optics)
         known = self.recognise_moment(m)
@@ -233,12 +233,12 @@ class Vision:
         c_hist.add(val, self.when)
 
     # ── два пути мига ──
-    def look_moment(self, frame, label=None, frame_right=None, gaze=(0.0, 0.0), body=None,
+    def look_moment(self, frame, frame_right=None, gaze=(0.0, 0.0), body=None,
                     extent: float = 0.0, at=None, own=None, eye=(0.0, 0.0), saccade: bool = False,
                     neck=None, optics=None) -> dict:
         """Миг мира — один взгляд в `gaze` (рад, система головы): поле шагает, вид — в яму вещи, раскладка — картой головы.
         → снимок мига: всё, что нужно `recognise_moment`, не заглядывая в живые органы. `own` — `feel` (не дано —
-        чувствуется здесь); `extent` — протяжённость цели, рад; `label` — слово учителя; `optics` — закон источника."""
+        чувствуется здесь); `extent` — протяжённость цели, рад; `optics` — закон источника."""
         fr = self.eye_frame(frame, frame_right, optics)[1]
         own = own if own is not None else self.feel(body, at, neck)
         # подряд на устройстве: взгляд → поле → путь
@@ -257,7 +257,7 @@ class Vision:
         self._appraise_frame(sight)
         act = (float(sight.gaze[0]), float(sight.gaze[1]))
         # «та же вещь» — по непрерывности взгляда, не по имени
-        dug = self.rt.thing._dig_thing([view], label=label, at=act, extent=float(extent))
+        dug = self.rt.thing._dig_thing([view], at=act, extent=float(extent))
         from memory.places import head_view
         fld = self.field()                         # громкость мод ⊕ цвет
         head = head_view(sight, np.abs(fld.V.detach().cpu().numpy()), fld.coarse_col())
@@ -272,16 +272,14 @@ class Vision:
                 "world": world,
                 "event": bool(self.event),
                 "cut_since": float(world["surprise"]) >= 1.0, "memorable": bool(self.memorable),
-                "view": view, "dug": dug, "label": label,
+                "view": view, "dug": dug,
                 "paired": bool(sight.paired),
                 "walked": None if body is None else float(body.walked),   # виду места
-                "look": {"act": act, "verge": sight.verge_norm, "sight": sight}}   # act — рад
+                "look": {"act": act, "sight": sight}}   # act — рад
 
     def recognise_moment(self, m: dict) -> dict:
         """Узнавание и память мига по снимку, под замком ядра: что это, вещь — узлом ядра, где я (по раскладке и ходу того
         мига; тело место не двигает), эпизод место ⊗ вещь."""
-        if m["label"]:
-            self.rt.ear.hearing.code(m["label"])   # до замка: слово рот произносит секундами
         with self.rt._core:                         # одна сессия ядра и гиппокампа
             return self._recognise(m)
 
@@ -292,8 +290,8 @@ class Vision:
         laid = rt.thing._read_dug(m["dug"], scene=m["layout"], toward=toward)
         # наверх — по праву: названа, узнана названной или кадр памятен; безымянный взгляд мысль не толкает. Вещь прежде
         #   места: последним в окно входит самая крупная единица мига (место содержит вещь)
-        if m["label"] or laid["name"] or m["memorable"]:
-            rt.thing.publish_thing(laid["key"], name=laid["name"], taught=bool(m["label"]), view=m["view"])
+        if laid["name"] or m["memorable"]:
+            rt.thing.publish_thing(laid["key"], name=laid["name"], view=m["view"])
         place = rt.place._place_moment(m["layout"], m["walked"], m["event"], m["cut_since"])
         # эпизод индекса — вещь в контексте (Barker & Warburton 2011); событие кончило место — место эпизода прожитое
         where = place["view"] or (f"p{rt.place._place_prev}" if m["event"] and rt.place._place_prev is not None else None)
