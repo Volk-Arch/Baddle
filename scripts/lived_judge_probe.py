@@ -139,12 +139,12 @@ def record_steps(rt, sim) -> list:
     last = {"cur": None, "neck": None}      # яма прошлого шага — вход в новую есть вопрос органу (⑦) · шея прошлого шага
     _ws = rt.vision.world_step
 
-    def world_step(fr, sight, own, body=None, eye=(0.0, 0.0), saccade=False, neck=None):
+    def world_step(fr, sight, own, body=None, eye=(0.0, 0.0), saccade=False, neck=None, **kw):
         fresh = rt.vision.frame is not fr
         # ⊙ метки осмотра ДО шага: всякая, что положил скан, лежит здесь хотя бы шаг — иначе истаявшая за
         #   первый же шаг не попала бы ни в один снимок и жизнь меток читалась бы длиннее, чем есть
         before = list(rt.gaze.marks.acts) if fresh else []
-        w = _ws(fr, sight, own, body=body, eye=eye, saccade=saccade, neck=neck)
+        w = _ws(fr, sight, own, body=body, eye=eye, saccade=saccade, neck=neck, **kw)
         if fresh:
             took = own["took"]                                   # поворот и время, съеденные шагом (`Vision.feel`)
             y0 = float(took[0]) if took is not None else float("nan")
@@ -498,9 +498,9 @@ def live(condition: str, rt=None) -> dict:
 
     _ws = rt.vision.world_step
 
-    def world_step(fr, sight, own, body=None, eye=(0.0, 0.0), saccade=False, neck=None):
+    def world_step(fr, sight, own, body=None, eye=(0.0, 0.0), saccade=False, neck=None, **kw):
         fresh = rt.vision.frame is not fr
-        w = _ws(fr, sight, own, body=body, eye=eye, saccade=saccade, neck=neck)
+        w = _ws(fr, sight, own, body=body, eye=eye, saccade=saccade, neck=neck, **kw)
         at = own["at"]
         if fresh:
             # шаг, где магно молчало (саккада), неожиданности не мерил

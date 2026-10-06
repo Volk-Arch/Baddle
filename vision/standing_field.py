@@ -27,7 +27,7 @@ class InnerEye:
 
     __slots__ = ("eye", "V", "n", "_ecc", "_edge", "_alpha", "_width", "_theta", "_sig", "_c", "_rec",
                  "_mu0", "_e0", "_g0", "_rot", "_rot_g", "_d0", "_foe", "_u", "_area", "_P0", "loom", "tex",
-                 "lum", "col", "slip")
+                 "lum", "col", "slip", "look_out")
 
     def __init__(self):
         self.eye = default_eye()
@@ -57,6 +57,7 @@ class InnerEye:
         self._u = None  # направление от фокуса (x, y)
         self._P0 = None  # что поле ждало
         self.slip = np.zeros(2)  # сдвиг под фовеей, рад; 0 — не судил
+        self.look_out = None             # взгляд мига, прочитанный в записи мига (`step(look=…)`): строку снимает глаз
 
     def _take_sig(self, sight) -> None:
         """σ колец источника, рад, раз на источник (узнаётся `Sight.acuity`; в углах от взгляда не зависит): несущая клетки —
@@ -490,27 +491,56 @@ class InnerEye:
         row = own_t.reshape(-1).double()
         return (P, row, None) if cells is None else (P, torch.cat((row, cells[0])), cells[1])
 
-    def _recorded(self, sight, z, seen, fine, pair, reader, rargs, saccade: bool = False) -> SimpleNamespace:
-        """Запись шага (граф `house.device`) на σ источника и живость окна, с соседом `reader` и его `rargs`; разогрев поля не
-        двигает; без видеокарты — шаг прямо."""
+    def _recorded(self, sight, reader, rargs, saccade: bool, look, shapes) -> SimpleNamespace:
+        """Запись мига (граф `house.device`) на σ источника и живость окна, с соседом `reader` и его `rargs`; `look` — взгляд в
+        той же записи (`Eye.recorded_look`), иначе входы кладутся в буферы записи (`shapes` — моды крупных и мелких клеток).
+        Разогрев поля не двигает; без видеокарты — шаг прямо."""
         from house.device import capture
         torch, dev = torch_device()
         lo, hi = _LADDER[0]
         w = None if saccade else self._window_grid(np.asarray(sight.seen, dtype=bool)[lo:hi].any(axis=1))
-        key = ("saccade" if saccade else id(w), reader is not None)
+        key = ("saccade" if saccade else id(w), reader is not None, None if look is None else look.key)
         io = self._rec.get(key)  # взгляд в сторону видит иные кольца
         if io is not None:
             return io
         cuda = dev.type == "cuda"
         nr = 0 if rargs is None else len(rargs)
-        io = SimpleNamespace(z=z.clone(), seen=seen.clone(), win=w,
-                             fz=fine[0].clone(), fseen=fine[1].clone(), flum=fine[2].clone(), fcol=fine[3].clone(),
-                             disp=pair[0].clone(), fuse=pair[1].clone(), reader=reader,
+        law = self._saccade_t if saccade else self._step_t
+        io = SimpleNamespace(win=w, reader=reader, look=look,
                              rargs=torch.zeros(nr, dtype=torch.float64, device=dev),
                              rhost=torch.zeros(nr, dtype=torch.float64, pin_memory=cuda),
                              args=torch.zeros(5, dtype=torch.float64, device=dev),
-                             host=torch.zeros(5, dtype=torch.float64, pin_memory=cuda), out=None, graph=None,
-                             body=self._saccade_t if saccade else self._step_t)
+                             host=torch.zeros(5, dtype=torch.float64, pin_memory=cuda), out=None, graph=None)
+        if look is None:
+            zs, fs = shapes
+            io.z = torch.zeros(zs, dtype=torch.complex64, device=dev)
+            io.seen = torch.zeros(zs[:2], dtype=torch.bool, device=dev)
+            io.fz = torch.zeros(fs, dtype=torch.complex64, device=dev)
+            io.fseen = torch.zeros(fs[:2], dtype=torch.bool, device=dev)
+            io.flum = torch.zeros(fs[:2], dtype=torch.float32, device=dev)
+            io.fcol = torch.zeros(fs[:2], dtype=torch.complex64, device=dev)
+            io.disp = torch.zeros(zs[:2], dtype=torch.float64, device=dev)
+            io.fuse = torch.zeros(zs[:2], dtype=torch.float64, device=dev)
+            io.body = law
+        else:
+            io.inp = torch.zeros(3, dtype=torch.float64, device=dev)
+            io.ihost = torch.zeros(3, dtype=torch.float64, pin_memory=cuda)
+
+            def body(io):
+                # взгляд и шаг подряд на устройстве: прочитанное — сразу вход шага
+                out = io.look.fn(io.inp)
+                nan = complex(float("nan"), float("nan"))
+                io.z, io.seen = out["z"].to(torch.complex64), out["seen"]
+                io.fz, io.fseen, io.flum = out["fz"].to(torch.complex64), out["fseen"], out["flum"].to(torch.float32)
+                io.fcol = (out["fcol"].to(torch.complex64) if out["fcol"] is not None else
+                           torch.full(tuple(out["fseen"].shape), nan, dtype=torch.complex64, device=out["fseen"].device))
+                if out["disp"] is not None:
+                    io.disp, io.fuse = out["disp"].to(torch.float64), out["fuse"].to(torch.float64)
+                else:
+                    io.disp = torch.full(tuple(out["seen"].shape), float("nan"), dtype=torch.float64, device=out["seen"].device)
+                    io.fuse = io.disp.clone()
+                return law(io) + (out,)
+            io.body = body
         self._rec[key] = io
         capture(io, io.body, (self.V, self.loom, self.tex, self.lum, self.col) + (() if reader is None else reader.held))
         return io
@@ -536,7 +566,7 @@ class InnerEye:
         return z.to(torch.complex64), seen
 
     def step(self, sight, turn=None, eye=(0.0, 0.0), saccade: bool = False,
-             forward=(0.0, 0.0), reader=None, rargs=None) -> dict:
+             forward=(0.0, 0.0), reader=None, rargs=None, look=None, verge: float = 0.0) -> dict:
         """Шаг мира раз на кадр: ход мира остатком → перенос → толчок остатком. `turn` ⊕ `eye` — поворот головы (None — прошлого
         шага) и глаза за кадр, рад (приор; крена нет); `saccade` — магно молчит (Burr, Morrone & Ross 1994); `forward` — куда идёт
         тело, рад, система головы (None — не идёт, набегание 0). → {shift — поворот мира в системе головы (свой поворот глаза
@@ -545,9 +575,13 @@ class InnerEye:
         self._take_sig(sight)
         g = (float(sight.gaze[0]), float(sight.gaze[1]))
         self._g0 = g
-        z, seen = self._sight_t(sight)
-        fine = self._fine_t(sight)
-        pair = self._pair_t(sight, tuple(z.shape[:2]))
+        zshape = (self._ecc.size, self._alpha.size, self._theta.size)
+        if look is None:
+            # взгляд, прочитанный вне записи мига (первый взгляд источника, проба): его входы кладутся в буферы записи
+            z, seen = self._sight_t(sight)
+            fine = self._fine_t(sight)
+            pair = self._pair_t(sight, tuple(z.shape[:2]))
+            zshape = tuple(z.shape)
         head = (float(turn[0]), float(turn[1])) if turn is not None else (-self._rot[0], -self._rot[1])
         ex, ey = float(eye[0]), float(eye[1])
         prior = (-(head[0] + ex), -(head[1] + ey))  # свой поворот — сдвиг содержимого с обратным знаком
@@ -562,30 +596,37 @@ class InnerEye:
         shape = (self._ecc.size, self._alpha.size)
         cells = shape[0] * shape[1]
         self._foe = foe
-        if self.V is None or tuple(self.V.shape) != tuple(z.shape):
+        if self.V is None or tuple(self.V.shape) != zshape:
             # поле рождается (или источник сменил сетку) пустым: первый шаг — шаг саккады, ничего не судивший
-            self.V, self._rec = torch.zeros_like(z), {}
-            self.loom = torch.zeros(tuple(z.shape[:2]), dtype=torch.float64, device=dev)
-            self.tex = torch.zeros(self._dev().fine.shape + (int(z.shape[2]),), dtype=torch.float32, device=dev)
+            self.V, self._rec = torch.zeros(zshape, dtype=torch.complex64, device=dev), {}
+            self.loom = torch.zeros(zshape[:2], dtype=torch.float64, device=dev)
+            self.tex = torch.zeros(self._dev().fine.shape + (int(zshape[2]),), dtype=torch.float32, device=dev)
             self.lum = torch.zeros(self._dev().fine.shape, dtype=torch.float32, device=dev)
             self.col = torch.zeros(self._dev().fine.shape, dtype=torch.complex64, device=dev)
             saccade = True
-        io = self._recorded(sight, z, seen, fine, pair, reader, rargs, saccade=bool(saccade))
-        io.z.copy_(z)
-        io.seen.copy_(seen)
-        io.fz.copy_(fine[0])
-        io.fseen.copy_(fine[1])
-        io.flum.copy_(fine[2])
-        io.fcol.copy_(fine[3])
-        io.disp.copy_(pair[0])
-        io.fuse.copy_(pair[1])
+        io = self._recorded(sight, reader, rargs, bool(saccade), look,
+                            None if look is not None else (zshape, tuple(fine[0].shape)))
+        if look is None:
+            io.z.copy_(z)
+            io.seen.copy_(seen)
+            io.fz.copy_(fine[0])
+            io.fseen.copy_(fine[1])
+            io.flum.copy_(fine[2])
+            io.fcol.copy_(fine[3])
+            io.disp.copy_(pair[0])
+            io.fuse.copy_(pair[1])
+        else:
+            io.ihost.numpy()[:] = (g[0], g[1], float(verge))
+            io.inp.copy_(io.ihost, non_blocking=True)
         io.host.numpy()[:] = (prior[0], prior[1], foe[0], foe[1], going)
         io.args.copy_(io.host, non_blocking=True)
         if reader is not None:
             io.rhost.numpy()[:] = rargs
             io.rargs.copy_(io.rhost, non_blocking=True)
         from house.device import replay
-        P, out, lines = replay(io)
+        res = replay(io)
+        P, out, lines = res[:3]
+        self.look_out = res[3] if look is not None else None
         got = out.cpu().numpy()  # одна передача назад
         if saccade:
             self._P0 = P

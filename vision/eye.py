@@ -311,7 +311,6 @@ def _map_read(octs, plan) -> tuple:
     return z, out[..., 2 * ORIENTS], cover
 
 
-_LOOKS: dict = {}                # ключ взгляда → записанный взгляд (`Eye.look`)
 
 
 class Form:
@@ -440,32 +439,33 @@ class Eye:
                fine: "Eye | None" = None, reach: "float | None" = None) -> SimpleNamespace:
         """Кадр (⊕ правый; `Frames` — даром, сырые — ровной дырочной парой) → моды класса у взгляда `gaze` при сведении
         `verge` (рад); `fine` — мелкие клетки в пределах `reach` (рад). Всё, что глаз знает, выходит отсюда: где (`_where`)
-        ⊕ прочесть (`_read_look`) на устройстве, у записанной раскладки — одним повтором; наружу снимает `sight_of`
-        → (out, fr, g, v, fine)."""
+        ⊕ прочесть (`_read_look`) на устройстве; наружу снимает `sight_of`. Взгляд мига в потоке — часть записи мига
+        (`recorded_look`). → (out, fr, g, v, fine)."""
         torch, dev = torch_device()
         fr = left if isinstance(left, Frames) else frames(left, right, fov_deg)
         g, v = (float(gaze[0]), float(gaze[1])), float(verge)
-        still = g == (0.0, 0.0) and v == 0.0
         rings = None if fine is None or reach is None else max(2, int(np.searchsorted(fine._ang[0], float(reach), side="right")))
+        inp = torch.tensor((g[0], g[1], v), dtype=torch.float64, device=dev)
+        out = self._read_look(fr, self._where(fr, inp, fine, rings), inp, fine)
+        return SimpleNamespace(out=out, fr=fr, g=g, v=v, fine=fine)
+
+    def recorded_look(self, fr, fine: "Eye | None" = None) -> "SimpleNamespace | None":
+        """ВЗГЛЯД КАК ЧАСТЬ ЗАПИСИ МИГА: у раскладки, разложенной записью (`optics._recorded`), «где ⊕ прочесть» читают её
+        буферы октав по постоянным адресам, и шаг поля впитывает взгляд в той же записи (`InnerEye.step(look=…)`). → ключ
+        (класс, мелкие, буферы, оптика, есть ли цвет), тело `fn(inp)` (inp — взгляд ⊕ сведение на устройстве) и буферы,
+        которые запись держит сама; None — раскладка не записана (не видеокарта, кадр своей формы)."""
+        torch, dev = torch_device()
         srcs = [o for o in (fr.grey, fr.opp if fine is not None else None, fr.right,
                             fr.ropp if fine is not None else None) if o is not None]   # цвет — мелким клеткам
         held = [kept(o) for o in srcs]
-        if dev.type == "cuda" and all(k is not None for k in held):
-            # оптика — в ключе: граф держит сетки постоянными
-            key = (id(self), None if fine is None else (id(fine), rings), tuple(id(k[1]) for k in held), still, fr.optics)
-            rec = _LOOKS.get(key)
-            if rec is None:
-                rec = self._look_record(key, fr, fine, rings, still)
-            if not still:
-                rec.host.numpy()[:] = (g[0], g[1], v)
-                rec.inp.copy_(rec.host, non_blocking=True)
-            from house.device import replay
-            # копии: следующий повтор перепишет буферы записи
-            out = {k: (v.clone() if hasattr(v, "clone") else v) for k, v in replay(rec).items()}
-        else:
-            inp = torch.tensor((g[0], g[1], v), dtype=torch.float64, device=dev)
-            out = self._read_look(fr, self._where(fr, inp, fine, rings), inp, fine)
-        return SimpleNamespace(out=out, fr=fr, g=g, v=v, fine=fine)
+        if dev.type != "cuda" or any(k is None for k in held):
+            return None
+        key = (id(self), None if fine is None else id(fine), tuple(id(k[1]) for k in held), fr.optics, fr.opp is not None)
+
+        def fn(inp):
+            return self._read_look(fr, self._where(fr, inp, fine, None), inp, fine)
+        # буферы октав запись держит сама: вытесненный адрес достался бы новому
+        return SimpleNamespace(key=key, fn=fn, fr=fr, fine=fine, hold=[(octave_meta(o), pyramid(o)[0]) for o in srcs])
 
     def sight_of(self, h) -> Sight:
         """Взгляд (`launch`) → `Sight`, одной передачей назад."""
@@ -609,32 +609,6 @@ class Eye:
             # невидимая клетка — nan, не ноль (серое — тоже прочтение)
             col = torch.where(cs, col, torch.full_like(col, complex(float("nan"), float("nan"))))
         return {"fz": z, "fhue": hue, "fseen": seen, "flum": lum, "fcol": col}
-
-    def _look_record(self, key, fr, fine, rings, still: bool) -> SimpleNamespace:
-        """Запись взгляда: закреплённый вход (взгляд ⊕ сведение) ⊕ граф `house.device`; у прямого «где» считается раз, до
-        записи. Записей ≤ 8."""
-        from house.device import capture
-        torch, dev = torch_device()
-        rec = SimpleNamespace(host=torch.zeros(3, dtype=torch.float64, pin_memory=True),
-                              inp=torch.zeros(3, dtype=torch.float64, device=dev),
-                              # буферы октав держит сама: вытесненный адрес достался бы новому
-                              hold=[(octave_meta(o), pyramid(o)[0]) for o in (fr.grey, fr.opp, fr.right, fr.ropp)
-                                    if o is not None],
-                              where=None, out=None, graph=None, body=None)
-        if still:
-            rec.where = self._where(fr, rec.inp, fine, rings)
-
-            def body(io):
-                return self._read_look(fr, io.where, io.inp, fine)
-        else:
-            def body(io):
-                return self._read_look(fr, self._where(fr, io.inp, fine, rings), io.inp, fine)
-        rec.body = body
-        capture(rec, body)
-        if len(_LOOKS) >= 8:
-            _LOOKS.pop(next(iter(_LOOKS)))
-        _LOOKS[key] = rec
-        return rec
 
 
 _DEFAULT: "Eye | None" = None

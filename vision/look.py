@@ -99,23 +99,24 @@ class Vision:
         self._memo = (image, arr, fr, right)
         return arr, fr
 
-    def _pending(self, fr, gaze):
-        """Взгляд мига на устройстве (`Eye.launch`): поле и путь читают его подряд, наружу — после шага (`Eye.sight_of`).
-        Геометрия источника — прошлого взгляда: у источника она постоянна. → (взгляд, заготовка) или None — первый взгляд."""
-        from vision.eye import Form, default_eye, parvo_eye
+    def _moment_look(self, fr, gaze):
+        """Взгляд мига как часть записи мига (`Eye.recorded_look`): глаз читает кадр, поле шагает им и путь читает клетки одним
+        повтором на устройстве; строка взгляда едет наружу после шага. Геометрия источника (острота, σ колец, есть ли пара) —
+        прошлого взгляда: у источника она постоянна. → (запись взгляда, взгляд-заготовка, сведение, рад) или None — прошлого
+        взгляда этого источника нет или раскладка не записана (первый взгляд читается целиком)."""
+        from vision.eye import default_eye, parvo_eye
         if self._look is None or self._look[0] is fr:
             return None
         pf, prev = self._look
         if pf.optics != fr.optics or pf.cam_shape != fr.cam_shape or (pf.right is None) != (fr.right is None):
             return None
+        spec = default_eye().recorded_look(fr, fine=parvo_eye())
+        if spec is None:
+            return None
         g = (float(gaze[0]), float(gaze[1]))
-        h = default_eye().launch(fr, gaze=g, verge=prev.verge_for(g), fine=parvo_eye())
-        o = h.out
         sight = SimpleNamespace(gaze=np.array(g), acuity=prev.acuity, sigma=prev.sigma, seen=prev.seen, ecc=prev.ecc,
-                                source=prev.source, paired=prev.paired,
-                                dev=(o["z"], o["seen"], o["disp"], o["fuse"]),
-                                fine=Form(o["fz"], o["fhue"], o["fseen"], parvo_eye()._geom_t(), o["flum"], o["fcol"]))
-        return h, sight
+                                source=prev.source, paired=prev.paired, dev=None, fine=None)
+        return spec, sight, prev.verge_for(g)
 
     def look(self, fr, gaze):
         """Одно чтение кадра на миг там, куда смотрит глаз (`gaze`, рад, система головы), магно и парво разом; сведение —
@@ -160,7 +161,8 @@ class Vision:
         flip = self._back is not None and back != self._back
         return {"step_s": step_s, "took": took, "turn": turn, "at": at, "back": back, "flip": flip}
 
-    def world_step(self, fr, sight, own, body=None, eye=(0.0, 0.0), saccade: bool = False, neck=None) -> dict:
+    def world_step(self, fr, sight, own, body=None, eye=(0.0, 0.0), saccade: bool = False, neck=None, look=None,
+                   verge: float = 0.0) -> dict:
         """Шаг мира раз на кадр: поле переносится ходом и впитывает взгляд; поворот головы (`own`) — приор хода; `eye` —
         поворот глаза за шаг, рад; `saccade` — магно молчит; `neck` — шея, рад. Тело шагает путём только здесь.
         → shift · surprise · explained · путь · suppressed."""
@@ -181,8 +183,10 @@ class Vision:
         goes = rt.law is not None and "g_lat" in rt.law
         # путь читает клетки одной записью с шагом поля
         rd = self.cone.reader(np.shape(sight.seen))
-        w = self.field().step(sight, turn=turn, eye=eye, saccade=saccade, forward=forward if goes else None, reader=rd if body is not None else None,
-                              rargs=self.cone.cells_args(sight, took, step_s, body) if body is not None else None)
+        w = self.field().step(sight, turn=turn, eye=eye, saccade=saccade, forward=forward if goes else None,
+                              reader=rd if body is not None else None,
+                              rargs=self.cone.cells_args(sight, took, step_s, body) if body is not None else None,
+                              look=look, verge=verge)
         fld = self.field()
         self.rt.gaze.marks.carry(fld.shift_at, fld.unexplained_at, step_s)   # метки едут с миром и тают его остатком
         self.frame = fr
@@ -241,14 +245,16 @@ class Vision:
         fr = self.eye_frame(frame, frame_right, optics)[1]
         own = own if own is not None else self.feel(body, at, neck)
         # подряд на устройстве: взгляд → поле → путь
-        pend = self._pending(fr, gaze)
+        pend = self._moment_look(fr, gaze)
         if pend is None:
             sight = self.look(fr, gaze)
             world = self.world_step(fr, sight, own, body, eye, saccade, neck)
         else:
-            world = self.world_step(fr, pend[1], own, body, eye, saccade, neck)
-            from vision.eye import default_eye
-            sight = default_eye().sight_of(pend[0])
+            spec, ready, verge = pend
+            world = self.world_step(fr, ready, own, body, eye, saccade, neck, look=spec, verge=verge)
+            from vision.eye import default_eye, parvo_eye
+            g = (float(ready.gaze[0]), float(ready.gaze[1]))
+            sight = default_eye().sight_of(SimpleNamespace(out=self.field().look_out, fr=fr, g=g, v=verge, fine=parvo_eye()))
             self._look = (fr, sight)
         self.rt.gaze.marks.inspect(sight.gaze)
         # личность вещи — с поля, всем видом, парво (вентральный путь)
