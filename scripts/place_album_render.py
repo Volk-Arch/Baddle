@@ -34,16 +34,12 @@ def main() -> int:
     end2 = int(np.flatnonzero(laps >= 2)[0]) if (laps >= 2).any() else min(rec.n, 2 * (rec.n // 3))
     times = rec.t[:rec.n] if rec.t is not None else np.arange(rec.n) * rec.dt
     rt = Runtime(auto_load=False)
-    rt._parvo_owns_scan = True
     fov, place, known = [], [], []
     for i in range(end2):
         fk = rec.feed_kwargs(i)
-        vs = rt._video_stream
-        if vs is not None:
-            rec.drive(vs.body, i)
+        rec.drive(rt.body, i)
         rt.feed_video_frame(rec.frame(i), frame_right=fk.get("frame_right"), depth_law=fk.get("law"), dt=rec.dt, parvo=True)
-        vs = rt._video_stream
-        f = vs._last_fovea if vs is not None else None
+        f = rt.vision.fovea
         fov.append((f["cx"], f["cy"], f["r"]) if f else (np.nan, np.nan, np.nan))
         place.append(rt.place._place_cur if rt.place._place_cur is not None else -1)
         known.append(bool(rt.place._place_known))

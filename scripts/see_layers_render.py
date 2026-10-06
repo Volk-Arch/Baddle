@@ -122,15 +122,12 @@ def main() -> int:
     os.makedirs(out_dir, exist_ok=True)
     from house.runtime import Runtime
     rt = Runtime(auto_load=False)
-    rt._parvo_owns_scan = True
     fov = float(rec.law["fov_deg"])
     if float(rec.law["toe"]):
         raise SystemExit("see_layers_render рисует параллельную камеру; запись с разворотом глаз — нет")
     for i in range(at + 1):                                   # поле проживает запись до этого мига, как живьём
         fk = rec.feed_kwargs(i)
-        vs = rt._video_stream
-        if vs is not None:
-            rec.drive(vs.body, i)
+        rec.drive(rt.body, i)
         rt.feed_video_frame(rec.frame(i), frame_right=fk.get("frame_right"), depth_law=fk.get("law"),
                             dt=rec.dt, parvo=True)
     frame = np.ascontiguousarray(np.asarray(rec.frame(at))[..., :3])

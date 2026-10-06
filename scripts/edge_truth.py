@@ -28,8 +28,6 @@ def main() -> int:
     rec = Recording(name)
     n = min(rec.n, int(sys.argv[2]) if len(sys.argv) > 2 else 1500)
     rt = Runtime(auto_load=False)
-    rt._parvo_owns_scan = True
-    rt._stream()
     at = {"k": 0}
     rows = []
     keep = C.Cone.keep
@@ -49,7 +47,7 @@ def main() -> int:
     for k in range(n):
         at["k"] = k
         fk = rec.feed_kwargs(k)
-        rec.drive(rt._video_stream.body, k)
+        rec.drive(rt.body, k)
         rt.wheel.live_frame(False, 0.0, fk["law"], rec.dt, parvo=False)
         rt.feed_video_frame(rec.frame(k), frame_right=fk["frame_right"], depth_law=fk["law"], dt=rec.dt, parvo=True)
         rt.wheel._motor_emit({}, fk["law"])

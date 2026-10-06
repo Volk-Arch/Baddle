@@ -22,9 +22,9 @@ from house.runtime import Runtime
 # ⊗⊗ И ПРОБЫ ТОЖЕ (08-28, второй раз поймано на себе): прибор связывал вызовы только в файлах
 #    ТРАКТА, а `redundancy_probe` звал `feed_video_frame(...)` — параметра,
 #    снятого тем же днём, — и прошёл гейт зелёным. Список файлов теперь тракт ⊕ все пробы.
-FILES = ["world/sources.py", "house/frame.py", "world/drive_ring.py",
-         "api/routes/sensors.py", "process/self_goals.py", "house/runtime.py",
-         "house/door.py", "world/carla_host.py"]
+FILES = ["world/sources.py", "vision/look.py", "world/drive_ring.py",
+         "api/routes/sensors.py", "house/runtime.py",
+         "world/carla_host.py"]
 bad = 0
 FILES += ["scripts/" + _f for _f in sorted(os.listdir(os.path.join(_ROOT, "scripts")))
           if _f.endswith(".py")]

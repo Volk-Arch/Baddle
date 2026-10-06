@@ -89,7 +89,6 @@ def main() -> int:
     heard_out = queue.Queue()
     rt._event_subscribers.append(heard_out)               # мысль слышится снаружи — как её слышит интерфейс
     rt.tick(5)
-    rt._parvo_owns_scan = True
     bc = rt.substrate.belief_core
     thought = [0]
 
@@ -116,9 +115,7 @@ def main() -> int:
     print(f"{rec.name}: {rec.n} кадров · шаг {rec.dt:.4f} с", flush=True)
     for i in range(rec.n):
         fk = rec.feed_kwargs(i)
-        vs = getattr(rt, "_video_stream", None)
-        if vs is not None:
-            rec.drive(vs.body, i)
+        rec.drive(rt.body, i)
         rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"],
                             depth_law=fk["law"], dt=rec.dt, parvo=True)
         rt.live(float(times[i] - times[i - 1]) if i else 0.0)

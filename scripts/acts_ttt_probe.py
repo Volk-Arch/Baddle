@@ -132,18 +132,17 @@ def _teacher(rt, world, seed):
     """Глаз водит учитель: центр случайной клетки, полсекунды, дрожь ±0.5°."""
     rng = np.random.default_rng(1000 + seed)
     st = {"left": 0, "g": (0.0, 0.0)}
-    vs = rt._stream()
 
-    def gaze_now(own, _vs=vs):
+    def gaze_now(own, _g=rt.gaze):
         jump = st["left"] <= 0
         if jump:
             st["g"], st["left"] = world.centre(int(rng.integers(9))), int(round(0.5 / DT))
         st["left"] -= 1
         j = rng.uniform(-np.radians(0.5), np.radians(0.5), 2)
         g = (st["g"][0] + j[0], st["g"][1] + j[1])
-        prev, _vs.rt.gaze.eye = _vs.rt.gaze.eye, g
+        prev, _g.eye = _g.eye, g
         return g, (0.0, 0.0) if prev is None else (g[0] - prev[0], g[1] - prev[1]), jump or prev is None
-    vs._gaze_now = gaze_now
+    rt.gaze.now = gaze_now
 
 
 def run(seed):

@@ -20,7 +20,7 @@ class Vestibular:
         """Две грани удельной силы, которой глаз не видит (закон источника): боковая — руль, продольная — педаль, врозь.
         Избыток — над медианой прожитого за минуты, до входа этого тика; не прожито — «слишком» не бывает."""
         srcs = self.rt.loop._disc_sources
-        t = self.rt._cerebellum._t
+        t = self.rt.cerebellum._t
         for axis, g in (("lat", abs(float(g_lat))), ("lon", abs(float(g_lon)))):   # бросок поворота · рывок и толчок
             c = self._load[axis].center()
             srcs["vest_" + axis] = 0.0 if c is None else float(min(1.0, max(0.0, (g - c) / max(c, 1e-6))))

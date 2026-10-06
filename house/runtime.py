@@ -1,5 +1,6 @@
-"""Runtime — дом: органы одним экземпляром, время (`live`), миг (ночь · шаг мысли · химия · бой мысли), события наружу.
-Миг поля — `MOMENT_S` времени мира."""
+"""Runtime — дом: органы одним экземпляром, две двери чувств (кадр и закон источника — `feed_video_frame`; речь и звук — у уха
+и разговора), время (`live`), миг (ночь · шаг мысли · химия · бой мысли), аппрайзал входа — один на речь, звук и кадр, события
+наружу. Миг поля — `MOMENT_S` времени мира."""
 
 from __future__ import annotations
 
@@ -11,7 +12,6 @@ from chem.loop import MainLoop
 from house.substrate import Substrate
 from speech.language import LLMConfig, LLMGateway
 
-from .door import SensorsMixin
 from .bundle import PersistenceMixin
 from .bundle_io import default_data_path
 from house.swallow import swallowed
@@ -26,7 +26,7 @@ def _default_llm_config() -> LLMConfig:
     )
 
 
-class Runtime(PersistenceMixin, SensorsMixin):
+class Runtime(PersistenceMixin):
     def __init__(
         self,
         llm_config: LLMConfig | None = None,
@@ -35,7 +35,6 @@ class Runtime(PersistenceMixin, SensorsMixin):
     ):
         self.substrate = Substrate.fresh(sync_time_to_now=True)
         self._chat_turns: list[dict] = []
-        # органы, рождающиеся первым кадром или звуком, — умолчания класса `SensorsMixin`
         self._drive_run = None
         # бой мысли (`_bout_tick`): ход переносит энергию держимого, не создаёт её; `voiced` — уже озвучен
         self._bout: dict = {"open": False, "voiced": True, "cursor": None, "path": [], "ticks": 0, "id": 0}
@@ -71,7 +70,6 @@ class Runtime(PersistenceMixin, SensorsMixin):
         self._clock_stop: Optional[Any] = None
         self._active_sessions: dict[str, list[int]] = {}
         self._voice_thread = None
-        self._video_stream = None
         self._cochlear_adapter = self.ear._hearing._adapter    # одна улитка: ухо и голос
         self._birth_organs()
         from memory.sound import SoundMemory
@@ -104,6 +102,91 @@ class Runtime(PersistenceMixin, SensorsMixin):
                 os.replace(self.data_path, aside)
                 self._last_save_error = f"auto-load failed: {e}; the bundle is kept as {aside}"
                 print(f"[baddle] auto-load refused {self.data_path}: {e} — kept as {aside}", file=_sys.stderr)
+
+    def _birth_organs(self) -> None:
+        """Органы тела и зрения — по одному на дом. `_core` — один RLock ядра и гиппокампа (их пишут несколько потоков);
+        сессия записи держит его целиком, рот и учитель уха зовутся вне его."""
+        import threading
+        self._core = threading.RLock()
+        from body.acts import Acts
+        from body.cerebellum import Cerebellum
+        from body.reflexes import Wheel
+        from body.self_motion import Body
+        from body.vestibular import Vestibular
+        from memory.places import PlaceFloor
+        from memory.things import ThingFloor
+        from speech.mouth import Release
+        from vision.colliculus import Gaze
+        from vision.look import Vision
+        self.body = Body(self.MOMENT_S)    # своё движение: интегралы каналов и отолитов, путь в своей одометрии
+        self.law = None                    # закон источника последнего тонкого тика (вход, не орган)
+        self.cerebellum = Cerebellum()     # чем тело отвечает на свою тягу и чего бояться
+        self.vision = Vision(self)
+        self.place = PlaceFloor(self)
+        self.thing = ThingFloor(self)
+        self.gaze = Gaze(self)
+        self.wheel = Wheel(self)
+        self.vestibular = Vestibular(self)
+        self.acts = Acts(self)
+        self.mouth = Release()
+
+    # ── дверь кадра ──
+
+    def feed_video_frame(self, frame, frame_right=None, depth_law=None, crashed=False, crash_speed=0.0,
+                         dt=0.18, parvo=False, label=None, below=False) -> dict:
+        """Кадр пары ⊕ закон источника → след. Тонкий такт (`parvo` ложно) — тело: чем кадр прожит (`Wheel.live_frame`),
+        каналы ⊕ отолиты (`Body.sense`), руль по пути (`_motor_emit`); глазной миг (`Vision.moment`) — у кого есть кадр:
+        `frame` None — тонкий такт без глаза. `parvo` — поток глаза: тело не чувствует (поворот копился бы вдвое) и не
+        рулит. `label` — слово учителя; `below` — боль снизу (колёса о край земли), не удар о тело.
+        `scripts/_tracts.py` passes only the keywords named here: a renamed parameter silently drops out."""
+        self.wheel.live_frame(crashed, crash_speed, depth_law, dt, parvo, below)
+        if not parvo:
+            self.body.sense(depth_law or self.law or {}, dt, (depth_law or {}).get("t"))
+        if depth_law is not None:
+            self.law = depth_law
+        trace = {"thin": True} if frame is None else self.vision.moment(frame, frame_right, depth_law, dt, label)
+        if not parvo:
+            self.wheel._motor_emit(trace, depth_law)
+        return trace
+
+    # ── аппрайзал входа ──
+
+    def _appraise_and_apply(self, surprise: float, novelty: float = 0.0, novelty_optimum: float = 1.0) -> dict:
+        """Аппрайзал под замком ядра (`chem/appraisal`), `surprise` в [0, 1]: удивление → NE ⊕ ACh; новизна → DA по
+        приросту знания, не сырой новизне. → составляющие."""
+        with self._core:
+            return self._appraise(surprise, novelty, novelty_optimum)
+
+    def _appraise(self, surprise: float, novelty: float, novelty_optimum: float) -> dict:
+        from chem.appraisal import AROUSAL_NE, NOVELTY_DA, arouse, information_gain
+        from chem.state import CHEM_AXES, nudge
+        st = self.loop.state
+        post = self.substrate.posteriors
+        s = max(0.0, min(1.0, float(surprise)))
+        # из ряда вон над прожитым (одна ось речи, кадра, звука): залп NE и впитывание постериорами — их единственный
+        #   учитель; тоническое возбуждение ниже — на всякий вход
+        if self._surprise_lived.out_of_ordinary(s):
+            nudge(st.chem, 2, AROUSAL_NE * s)
+            for i, axis in enumerate(CHEM_AXES):
+                post[axis].absorb(float(st.chem[i]))
+        self._n_inputs += 1
+        self._surprise_lived.add(s, self._n_inputs)
+        ne, _ach = arouse(st.chem, s)
+        gain = information_gain(novelty, novelty_optimum)
+        da = NOVELTY_DA * gain
+        nudge(st.chem, 0, da)
+        return {
+            "arousal": round(float(ne), 4),
+            "novelty": round(float(novelty), 4),
+            "info_gain": round(float(gain), 4),
+            "da_novelty": round(float(da), 4),
+        }
+
+    def sleep_wave_organs(self) -> dict:
+        """Ночь мест и вещей → {орган: {pruned, left}}."""
+        out = self.place.sleep_places()
+        out.update(self.thing.sleep_things())
+        return out
 
     # ── время ──
 

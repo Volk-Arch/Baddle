@@ -124,7 +124,6 @@ def main() -> int:
     _eye._DEFAULT = TractEye()                                # у тракта — глаз с пятном; `truth_eye` нетронут
     from house.runtime import Runtime
     rt = Runtime(auto_load=False)
-    rt._parvo_owns_scan = True
     law = rec.law
     fov = float(law["fov_deg"])
     print(f"{rec.name}: frames {start}…{start + n} · blind spot {int(hole.sum())} cells "
@@ -135,9 +134,7 @@ def main() -> int:
     for k in range(n):
         i = start + k
         fk = rec.feed_kwargs(i)
-        vs = rt._video_stream
-        if vs is not None:
-            rec.drive(vs.body, i)
+        rec.drive(rt.body, i)
         frame = rec.frame(i)
         rt.feed_video_frame(frame, frame_right=fk.get("frame_right"), depth_law=fk.get("law"), dt=rec.dt, parvo=True)
         ie = rt.vision.field()

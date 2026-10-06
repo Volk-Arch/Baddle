@@ -24,8 +24,7 @@ def _pov_jpeg(rt, frame, planes: str = "RGB") -> "bytes | None":
         return None
     try:
         from world.drive_ring import _draw_pov
-        vs = rt._video_stream
-        fov = vs._last_fovea if vs is not None else None
+        fov = rt.vision.fovea
         f = (float(fov["cx"]), float(fov["cy"]), float(fov["r"])) if fov else (0.0, 0.0, 0.0)
         return _draw_pov(frame, f, quality=_POV_JPEG_Q, planes=planes)
     except Exception:
@@ -92,10 +91,8 @@ class _RunBase:
         self.error = f"{where}{type(e).__name__}: {e}"
         self.error_tb = _tb.format_exc()   # ⊙окно: читает `source_pair_probe`
 
-    def _start_with_sidecar(self, parvo_owns_scan: bool = False) -> None:
+    def _start_with_sidecar(self) -> None:
         self.stop_event.clear()
-        if parvo_owns_scan:
-            self.rt._parvo_owns_scan = True
         self.thread = threading.Thread(target=self._loop, daemon=True)
         self.thread.start()
         threading.Thread(target=_pov_sidecar, args=(self,), daemon=True).start()
@@ -157,7 +154,6 @@ class FreeRun(_RunBase):
     def start(self) -> None:
         self.thread = threading.Thread(target=self._loop, name="baddle-freerun", daemon=True)
         self.thread.start()
-        self.rt._parvo_owns_scan = True            # перцепция у парво, пока он жив (флаг прогона, не ручка органа)
         self._parvo_thread = threading.Thread(target=self._parvo_loop, name="baddle-parvo", daemon=True)
         self._parvo_thread.start()
         # без sidecar: кадр кодирует хост, frame.jpg берёт готовые байты из кольца
@@ -228,8 +224,7 @@ class FreeRun(_RunBase):
                 m = trace["motor"]
                 steer, throttle = float(m["steer"]), float(m["throttle"])
                 self.ring.write_motor(steer, throttle, float(m["neck"]))   # ZOH
-                _vs = self.rt._video_stream
-                fov = _vs._last_fovea if _vs is not None else None
+                fov = self.rt.vision.fovea
                 if fov:
                     self.ring.write_fovea(fov["cx"], fov["cy"], fov["r"])
                 self._tick_done(self.last_frame, None)
@@ -242,7 +237,6 @@ class FreeRun(_RunBase):
             pt = self._parvo_thread
             if pt is not None and pt.is_alive():
                 pt.join(timeout=3.0)
-            self.rt._parvo_owns_scan = False       # перцепция возвращается тонкому пути с прогоном, не с парво
             self._shutdown_world()
 
     # ── the PARVO worker — full perception beside the wheel, publishes held state ──
@@ -339,7 +333,7 @@ class ReplayRun(_RunBase):
         self.i = 0
 
     def start(self) -> None:
-        self._start_with_sidecar(parvo_owns_scan=True)
+        self._start_with_sidecar()
 
     def _loop(self) -> None:
         rec = self.rec
@@ -352,9 +346,7 @@ class ReplayRun(_RunBase):
                 t0 = time.perf_counter()
                 i = self.i
                 fk = rec.feed_kwargs(i)
-                vs = self.rt._video_stream            # тело рождается первым кадром
-                if vs is not None:
-                    rec.drive(vs.body, i)
+                rec.drive(self.rt.body, i)
                 frame = rec.frame(i)
                 tr = self.rt.feed_video_frame(frame, frame_right=fk["frame_right"], depth_law=fk["law"],
                                               dt=rec.dt, parvo=True)
@@ -365,8 +357,6 @@ class ReplayRun(_RunBase):
                 self.stop_event.wait(max(0.0, rec.dt - (time.perf_counter() - t0)))   # темп — шаг записи
         except Exception as e:
             self._fail(e)
-        finally:
-            self.rt._parvo_owns_scan = False
 
 
 class StereoCamRun(_RunBase):

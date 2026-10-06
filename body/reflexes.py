@@ -94,13 +94,12 @@ class Wheel:
 
     def _pace(self) -> float:
         """Ход, 1/с (`Body.flow`)."""
-        vs = self.rt._video_stream
-        return float(vs.body.flow) if vs is not None else float("nan")
+        return float(self.rt.body.flow)
 
     def how_i_go(self) -> list:
         """«Как я еду» для рта: иду ли, куда, открыт ли путь; без отолитов — ответа нет."""
-        vs = self.rt._video_stream
-        if vs is None or vs._depth_law is None or "g_lat" not in vs._depth_law:
+        law = self.rt.law
+        if law is None or "g_lat" not in law:
             return []
         t = self._travel()
         out = ["я стою" if abs(t) < STILL else ("меня катит не туда, куда смотрю" if t < 0.0
@@ -141,7 +140,7 @@ class Wheel:
         if parvo or not depth_law or "g_lat" not in depth_law:
             return
         self._head = float(depth_law["neck"]) if "neck" in depth_law else 0.0
-        cb = self.rt._cerebellum
+        cb = self.rt.cerebellum
         cb.tick(float(dt))
         self._dt = float(dt)
         foreign = "foreign" in depth_law and bool(depth_law["foreign"])
@@ -202,12 +201,12 @@ class Wheel:
                 "away": away,
                 "against": against,
                 "fear": (None if held is None and flow is None
-                         else (self.rt._cerebellum.fear((held or 0.0, flow or 0.0)) if pace > 0.0 else 0.0))}
+                         else (self.rt.cerebellum.fear((held or 0.0, flow or 0.0)) if pace > 0.0 else 0.0))}
 
     def _hands(self, law) -> float:
         """Руки — колесо к дуге спроса (`ask`, 1/высота глаза) прожитым ответом рук, не прожит — `FULL_LOCK`; не быстрее
         `1/(e·τ)`; спроса нет — к базе; пятясь — зеркально; в чужих руках — держат они. → руль."""
-        cb, dt = self.rt._cerebellum, self._dt
+        cb, dt = self.rt.cerebellum, self._dt
         steer = self._motor_steer
         if "foreign" in law and bool(law["foreign"]):
             return steer
@@ -221,7 +220,7 @@ class Wheel:
     def _feet(self, vec: dict) -> tuple:
         """→ (педаль −1…1: газ +, тормоз −; газ; тормоз). Газ — доля полного толчка через прожитую прямую ног; не прожита —
         вектор как есть."""
-        cb = self.rt._cerebellum
+        cb = self.rt.cerebellum
         full = cb.feet.full()
         want = vec["gas"]
         pedal = cb.feet.pull(want * full) if want > 0.0 and full is not None else None
@@ -256,8 +255,7 @@ class Wheel:
         """Команда в `trace["motor"]`: руль (`_hands`), педаль (`_feet`), шея (`_neck_pull`); `why`: free — глаз читает ·
         blind — нет · no_body — тела нет; `field` — путь, как его прочли звенья."""
         self.rt.vision.cone.thin()                    # путь такта — и с закрытыми глазами
-        vs = self.rt._video_stream
-        if vs is None or law is None or self.rt._cerebellum is None:
+        if law is None:
             self._motor_steer = self._motor_throttle = self._neck = 0.0
             trace["motor"] = {"steer": 0.0, "throttle": 0.0, "why": "no_body", "field": None, "neck": 0.0}
             return

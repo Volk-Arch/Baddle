@@ -79,6 +79,20 @@ class Body:
             self._hist.append((float(at), self.yaw_sum, self.pitch_sum, self.t_sum))
         return woke
 
+    def sense(self, law, dt: float, at=None) -> None:
+        """Закон источника тонкого тика → каналы ⊕ отолиты (`feel`): поворот и тангаж за тик, продольная сила и тяжесть в мере
+        роста тела (высота глаза — анатомия из закона); `at` — время мира кадра. Без каналов в законе тело не чувствует."""
+        _dt = float(dt)                   # с мира; 0 — первый кадр
+        if "yaw_rate" not in law:
+            return
+        _dy = float(law["yaw_rate"]) * _dt
+        _dp = float(law["pitch_rate"]) * _dt if "pitch_rate" in law else 0.0     # носом вверх — плюс
+        eh = float(law["eye_h"]) if "eye_h" in law else 0.0
+        felt = eh > 0.0 and "g_lon" in law
+        push = float(law["g_lon"]) / eh if felt else 0.0
+        gravity = float(law["gravity"]) / eh if felt else 0.0
+        self.feel(yaw=_dy, pitch=_dp, dt=_dt, at=at, push=push, gravity=gravity)
+
     def wake(self, flow: float, tilt: float) -> None:
         """Начальное условие мира, начатого на ходу: ход `flow`, наклон `tilt` (рад, нос вверх +); живое просыпается стоя."""
         self.flow = float(flow)

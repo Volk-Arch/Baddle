@@ -1,6 +1,7 @@
-"""Зрение (`rt.vision`): ОДИН ВЗГЛЯД НА МИГ — кадр раскладывается раз, глаз читает его там, куда смотрит, стоячее поле шагает
-ходом мира, миг смотрит (`look_moment`) и узнаётся (`recognise_moment`). Держит разложение, взгляд, стоячее поле, прожитое
-шага (`world`), `event` · `memorable`, истории неожиданности и заряда."""
+"""Зрение (`rt.vision`): ОДИН ВЗГЛЯД НА МИГ (`moment`): своё движение за шаг (`feel`) → куда глаз смотрит (`Gaze.now`) →
+взгляд ⊕ шаг стоячего поля ⊕ клетки пути одним чтением (`look_moment`) → узнавание (`recognise_moment`) → что сделал акт →
+куда смотреть дальше (`Gaze.next`). Держит разложение, взгляд, стоячее поле, прожитое шага (`world`), `event` · `memorable`,
+истории неожиданности и заряда, фовею на кадре (`fovea` — рисовальщику)."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -42,6 +43,47 @@ class Vision:
         self._appraised = None
         self._surprise_hist = None
         self._charge_hist = None
+        self.fovea: dict = {}            # фовея на кадре левого глаза — рисовальщику
+
+    # ── миг ──
+    def moment(self, frame, frame_right=None, law=None, dt: float = 0.18, label=None) -> dict:
+        """Миг глаза по кадру пары → след {thin, paired}. `law` — закон источника этого кадра (без него — прошлый)."""
+        rt = self.rt
+        arr = np.asarray(frame)
+        ex = rt.gaze._expectation()          # до шага мира
+        at = (law or {}).get("t")               # время мира кадра
+        neck = (law or {}).get("neck")          # шея этого кадра, рад; у тела без шеи ключа нет
+        own = self.feel(rt.body, at, neck)                  # прежде, чем глаз двинется
+        gaze, eye, saccade = rt.gaze.now(own)
+        from vision.optics import optics_of
+        optics = optics_of(rt.law or {})
+        self.fovea = self._fovea_shown(arr, optics)
+        # каждый кадр, даже если взгляд стоит: вид вещи копится кадрами
+        m = self.look_moment(arr, label=label, frame_right=frame_right, gaze=gaze,
+                             body=rt.body, extent=float(rt.gaze.hold["extent"]), at=at, own=own, eye=eye,
+                             saccade=saccade, neck=neck, optics=optics)
+        known = self.recognise_moment(m)
+        rt.acts.moment(m, law, float(dt))
+        # файл вещи под глазом держит внимание; её вид — слову учителя вслед
+        dug = m["dug"]
+        st = rt.gaze.hold
+        st["well"], st["view"], st["name"], st["conf"] = ((int(dug["w"]), m["view"], known["name"], known["conf"])
+                                                          if dug is not None else (None, None, None, 0.0))
+        rt.gaze.next(m, ex, own, dt)
+        return {"thin": False, "paired": bool(m["paired"])}
+
+    def _fovea_shown(self, arr, optics) -> dict:
+        """Фовея на кадре левого глаза законом камеры источника (`gaze_frac`): центр долями кадра, радиус долей меньшей
+        стороны."""
+        import math
+        from vision.eye import default_eye
+        from vision.optics import eye_cams, gaze_frac
+        left = eye_cams(optics["toe_deg"], optics["tilt_deg"], optics["roll_deg"])[0]
+        g, e = self.rt.gaze.eye, float(default_eye().thf)
+        u, v = gaze_frac(([g[0], g[0] + e], [g[1], g[1]]), arr.shape[:2], optics["fov_deg"], left, optics["lens"])
+        h, w = arr.shape[0], arr.shape[1]
+        rad = math.hypot((u[1] - u[0]) * w, (v[1] - v[0]) * h)
+        return {"cx": round(float(u[0]), 3), "cy": round(float(v[0]), 3), "r": round(rad / min(h, w), 3)}
 
     # ── кадр ──
     def eye_frame(self, image, right=None, optics=None):
@@ -137,8 +179,7 @@ class Vision:
             self._back, self._neck_now = back, 0.0 if neck is None else float(neck)
         forward = on_head(np.pi if back else 0.0, 0.0, self._neck_now)
         # набегает только на идущее тело: без отолитов (`g_lat` закона источника) тела нет
-        vs = rt._video_stream
-        goes = vs is not None and vs._depth_law is not None and "g_lat" in vs._depth_law
+        goes = rt.law is not None and "g_lat" in rt.law
         # путь читает клетки одной записью с шагом поля
         rd = self.cone.reader(np.shape(sight.seen))
         w = self.field().step(sight, turn=turn, eye=eye, saccade=saccade, forward=forward if goes else None, reader=rd if body is not None else None,

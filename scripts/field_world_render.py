@@ -66,8 +66,6 @@ def camera_at(cam, tx, ty, fov, left, lens):
 
 def main():
     rt = Runtime(auto_load=False)
-    rt._parvo_owns_scan = True
-    vs = rt._stream()
     pe = parvo_eye()
     edge = np.asarray(pe._ang[1], dtype=float)
     sp = int(pe.spokes)
@@ -78,13 +76,13 @@ def main():
     for i in range(rec.n):
         fk = rec.feed_kwargs(i)
         law = fk["law"]
-        rec.drive(vs.body, i)
-        vs._depth_law = law
+        rec.drive(rt.body, i)
+        rt.law = law
         rt.wheel.live_frame(False, 0.0, law, rec.dt, parvo=False)
         frame = rec.frame(i)
         rt.feed_video_frame(frame, frame_right=fk["frame_right"], depth_law=law, dt=rec.dt, parvo=True)
         fld = rt.vision.field()
-        if fld.lum is None or vs.rt.gaze.eye is None:
+        if fld.lum is None or rt.gaze.eye is None:
             continue
         cam = to_rgb(frame, law)
         h0, w0 = cam.shape[:2]
@@ -96,7 +94,7 @@ def main():
         dpx = W / (2.0 * FIELD_HALF_DEG)                          # поле — в углах головы, линейно: точек на градус
         yy, xx = np.mgrid[0:H, 0:W].astype(np.float64)
         tx, ty = np.radians((xx - W * 0.5) / dpx), np.radians((H * 0.5 - yy) / dpx)
-        g = vs.rt.gaze.eye
+        g = rt.gaze.eye
         crescent.append(bool((fld.lum.detach().cpu().numpy()[float(g[0]) + ex > np.radians(45.0)] > 0.0).any()))
         rgb = cells(fld, tx, ty, g, edge, sp, step)
         # ВСТАВКА ФОВЕИ: ±ZOOM° вокруг взгляда — кадр левого глаза и поле рядом, одним масштабом

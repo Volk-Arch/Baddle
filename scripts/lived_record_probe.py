@@ -56,7 +56,6 @@ def main() -> int:
         return 1
     from house.runtime import Runtime
     rt = Runtime(auto_load=False)
-    rt._parvo_owns_scan = True
     times = rec.t[:rec.n] if rec.t is not None else np.arange(rec.n) * rec.dt
     now = {"t": float("nan"), "i": 0}
     steps = record_steps(rt, lambda: now["t"])
@@ -71,9 +70,7 @@ def main() -> int:
     t0 = time.time()
     for i in range(rec.n):
         fk = rec.feed_kwargs(i)
-        vs = getattr(rt, "_video_stream", None)
-        if vs is not None:
-            rec.drive(vs.body, i)
+        rec.drive(rt.body, i)
         now["t"], now["i"] = float(times[i]), i
         rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"],
                             depth_law=fk["law"], dt=rec.dt, parvo=True)

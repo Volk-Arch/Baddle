@@ -211,7 +211,6 @@ def main() -> int:
     os.makedirs(out_dir, exist_ok=True)
     from house.runtime import Runtime
     rt = Runtime(auto_load=False)
-    rt._parvo_owns_scan = True
     fov = float(rec.law["fov_deg"])
     if float(rec.law["toe"]):
         raise SystemExit("field_render_probe рисует параллельную камеру; запись с разворотом глаз — нет")
@@ -220,9 +219,7 @@ def main() -> int:
     rows: list = []
     for i in range(n):
         fk = rec.feed_kwargs(i)
-        vs = getattr(rt, "_video_stream", None)
-        if vs is not None:
-            rec.drive(vs.body, i)
+        rec.drive(rt.body, i)
         frame = rec.frame(i)
         ie = rt.vision.field()
         rt.feed_video_frame(frame, frame_right=fk.get("frame_right"), depth_law=fk.get("law"),

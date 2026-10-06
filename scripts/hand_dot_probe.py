@@ -88,18 +88,17 @@ def main():
     organ = rt.acts
     rng = np.random.default_rng(SEED)
     world = Dot(rng)
-    vs = rt._stream()
     if GAZE == "teacher":
         grng = np.random.default_rng(100 + SEED)
 
-        def on_target(own, _vs=vs):
+        def on_target(own, _g=rt.gaze):
             g0 = (float(np.radians(world.tgt[0])), float(np.radians(world.tgt[1])))
             j = grng.uniform(-np.radians(0.3), np.radians(0.3), 2)
             g = (g0[0] + j[0], g0[1] + j[1])
-            prev, _vs.rt.gaze.eye = _vs.rt.gaze.eye, g
+            prev, _g.eye = _g.eye, g
             jump = prev is None or np.hypot(g[0] - prev[0], g[1] - prev[1]) > np.radians(2.5)
             return g, (0.0, 0.0) if prev is None else (g[0] - prev[0], g[1] - prev[1]), jump
-        vs._gaze_now = on_target
+        rt.gaze.now = on_target
     pull = np.zeros(2)
     babble = np.zeros(2)
     arrivals, last_arrival, gaps, blows = [], 0, [], 0

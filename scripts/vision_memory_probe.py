@@ -25,9 +25,7 @@ import numpy as np
 
 def _feed(rt, rec, i, now, times):
     fk = rec.feed_kwargs(i)
-    vs = rt._video_stream
-    if vs is not None:
-        rec.drive(vs.body, i)
+    rec.drive(rt.body, i)
     now["t"], now["i"] = float(times[i]), i
     rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"], depth_law=fk["law"],
                         dt=rec.dt, parvo=True)
@@ -53,7 +51,6 @@ def main() -> int:
     truth = lambda: (float(P[now["i"], ix]), float(P[now["i"], iy]), float(P[now["i"], iyaw]), int(P[now["i"], ilap]))
 
     rt = Runtime(auto_load=False)
-    rt._parvo_owns_scan = True
     diag1 = record_places(rt, truth)
     print(f"{rec.name}: круг 1 — кадры 0…{end1} · ямы роются", flush=True)
     for i in range(0, end1):
@@ -67,7 +64,6 @@ def main() -> int:
     print(f"  связка → {path}: {r['ok']} {r.get('error') or ''} · {os.path.getsize(path) // 1024} КБ")
 
     rt2 = Runtime(data_path=path, auto_load=True)                 # другой процесс памяти: строгая связка
-    rt2._parvo_owns_scan = True
     pf2 = rt2.place._places
     print(f"  загружено: мест {pf2.n_wells if pf2 else 0} · видов {pf2.n if pf2 else 0} · узлов ядра {rt2.substrate.belief_core.n_nodes}")
     if pf2 is None or pf2.n != len(diag1.true_pose):

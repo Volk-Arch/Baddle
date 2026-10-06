@@ -225,8 +225,7 @@ class ThingFloor:
         x = float(self._things.where[w, 0])
         if not math.isfinite(x):
             return None
-        vs = self.rt._video_stream
-        law = vs._depth_law if vs is not None else None
+        law = self.rt.law
         az = math.remainder(x + (float(law["neck"]) if law is not None and "neck" in law else 0.0), 2.0 * math.pi)
         # «прямо» — в пределах хода глаза без шеи
         if abs(az) <= math.radians(EYE_RANGE_DEG):

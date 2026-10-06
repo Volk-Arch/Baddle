@@ -48,7 +48,7 @@ CAP_M = 30.0
 def feed(rt, rec, i) -> dict:
     """Кадр записи — через живой тракт, руль говорит свою команду."""
     fk = rec.feed_kwargs(i)
-    rec.drive(rt._video_stream.body, i)
+    rec.drive(rt.body, i)
     rt.wheel.live_frame(False, 0.0, fk["law"], rec.dt, parvo=False)
     rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"], depth_law=fk["law"], dt=rec.dt, parvo=True)
     tr = {}
@@ -69,8 +69,6 @@ def main() -> int:
     free = np.minimum(np.where(bad.any(axis=2), bad.argmax(axis=2), lab.shape[2]).astype(float), CAP_M)   # кадр × дуга, м
 
     rt = Runtime(auto_load=False)
-    rt._parvo_owns_scan = True
-    rt._stream()
     if WARM:
         warm = Recording(WARM)
         for i in range(warm.n):

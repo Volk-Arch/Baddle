@@ -19,8 +19,8 @@ import sys
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE)
 
-FILES = ["house/frame.py", "vision/eye.py",
-         "vision/colliculus.py", "house/door.py"]
+FILES = ["vision/look.py", "vision/eye.py",
+         "vision/colliculus.py"]
 MIN_NODES = int(os.environ.get("TW_NODES", 12))
 
 

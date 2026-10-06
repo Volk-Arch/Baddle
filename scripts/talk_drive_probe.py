@@ -51,8 +51,6 @@ def main() -> int:
     if not rt.llm_gateway.active():
         print("⚠ язык не поднят (LM Studio) — прогон без рта не показателен")
         return 1
-    rt._parvo_owns_scan = True
-    rt._stream()
     rec = Recording(os.environ.get("RT_SET", "carla_ring_0919"))
     t0 = time.perf_counter()
     with open(os.path.join(ROOT, "docs", "etalon", "world_meori.md"), encoding="utf-8") as f:
@@ -68,7 +66,7 @@ def main() -> int:
             k = i % rec.n
             a = time.perf_counter()
             fk = rec.feed_kwargs(k)
-            rec.drive(rt._video_stream.body, k)
+            rec.drive(rt.body, k)
             rt.wheel.live_frame(False, 0.0, fk["law"], rec.dt, parvo=False)
             rt.feed_video_frame(rec.frame(k), frame_right=fk["frame_right"], depth_law=fk["law"], dt=rec.dt, parvo=True)
             rt.wheel._motor_emit({}, fk["law"])

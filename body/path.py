@@ -179,21 +179,17 @@ class Cone:
         self._pending = []               # ждут исхода
 
     def _pose(self) -> "tuple | None":
-        """Поза глаз в системе хода (голова назад — глаза у зада кузова) → (x, y, курс) или None."""
-        vs = self.rt._video_stream
-        if vs is None or vs.body is None:
-            return None
-        x, y, h = vs.body.now()
+        """Поза глаз в системе хода (голова назад — глаза у зада кузова) → (x, y, курс)."""
+        x, y, h = self.rt.body.now()
         if not self.rt.vision._back:
             return x, y, h
-        r = body_length(vs._depth_law)
+        r = body_length(self.rt.law)
         h = h + np.pi
         return x + r * np.cos(h), y + r * np.sin(h), h
 
     def _clock(self) -> float:
-        """Часы тела (без тела — кадра): всё пространство стареет одним временем."""
-        vs = self.rt._video_stream
-        return float(vs.body.t_sum) if vs is not None and vs.body is not None else float(self.rt.vision.when)
+        """Часы тела: всё пространство стареет одним временем."""
+        return float(self.rt.body.t_sum)
 
     @staticmethod
     def _to_travel(X, Y, pose) -> tuple:
@@ -254,7 +250,7 @@ class Cone:
             if hurt and still:
                 self._pending = []
                 return
-            law = self.rt._video_stream._depth_law
+            law = self.rt.law
             front, body = body_front(law), body_length(law)
             ahead, behind = (0.0, body + front) if self.rt.vision._back else (front, body)   # глядя назад, глаза у зада
             t, keep = self._clock(), []
@@ -318,7 +314,7 @@ class Cone:
             if self._course is not None and t >= self._course[2]:
                 course, build, t0 = self._course                 # курс телу свой, его не везут
                 relax = min(1.0, (t - t0) / float(rt.MOMENT_S))
-            law = rt._video_stream._depth_law
+            law = rt.law
             edges = np.c_[f, s, self.edges[:, 2:]]
             out = path_of(np.c_[cs[:, :2], there], edges, course, build, relax, hor, body_half(law), body_length(law),
                           self.weights())
@@ -352,9 +348,8 @@ class Cone:
         gear = -1.0 if self.rt.vision._back else 1.0                            # глядя назад, пятясь — вперёд
         D = wit["D"].center()
         reach = None if self._reach is None else self._reach.center()
-        vs = self.rt._video_stream
         return np.r_[gear * float(body.flow) * float(step_s), max(float(step_s), 1e-9), 0.0 if D is None or not D > 0.0 else D,
-                     body_half(vs._depth_law if vs is not None else None), float(took[0]) if took is not None else 0.0,
+                     body_half(self.rt.law), float(took[0]) if took is not None else 0.0,
                      np.inf if reach is None else reach, 1.0 if sight.paired else 0.0, float(default_eye().thf),
                      wit["flow"].of(), wit["eyes"].of()]
 

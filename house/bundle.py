@@ -33,7 +33,7 @@ class PersistenceMixin:
                 "things": (self.thing._things.to_dict() if self.thing._things is not None else None),
                 "familiar": (self.thing._fam.to_dict() if self.thing._fam is not None else None),
                 "scene_map": self.place._scene_map_to_dict(),
-                "cerebellum": (self._cerebellum.to_dict() if self._cerebellum is not None else None),
+                "cerebellum": self.cerebellum.to_dict(),
                 "witness": self.vision.cone.witness_to_dict(),    # прожитая анатомия глаз — на своей камере
                 "meaning": self.vision.cone.meaning_to_dict(),    # смысл прочтённого — прожит исходом акта
                 "acts": self.acts.to_dict(),
@@ -100,7 +100,7 @@ class PersistenceMixin:
         _cb = data.get("cerebellum")
         if _cb:
             from body.cerebellum import Cerebellum
-            self._cerebellum = Cerebellum.from_dict(_cb)
+            self.cerebellum = Cerebellum.from_dict(_cb)
         # чего связка не несёт, просыпается холодным — вслух (notes)
         if "witness" not in data:
             notes.append("witness absent: the eye witnesses wake cold")
