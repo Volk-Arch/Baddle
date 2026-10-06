@@ -92,7 +92,7 @@ def _member_name(k, bc) -> str:
 
 def _chunks(bc, top: int = 3) -> tuple[int, list[str]]:
     rows = []
-    for key, (depth, _w, _acc) in bc.to_dict()["basins"].items():   # долговременные бассейны — из связки
+    for key, depth in bc.to_dict()["basins"].items():   # долговременные бассейны — из связки
         if not str(key).startswith("chunk:"):
             continue
         members = [_member_name(mk, bc) for mk in bc.chunk_members(key)][:6]
