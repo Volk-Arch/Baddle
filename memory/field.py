@@ -13,7 +13,7 @@ import numpy as np
 
 from house.device import torch_device
 
-from house.laws import (ADAPTIVE_MIN_SAMPLES, FATIGUE_KEEP, HALF_SATURATED, MERGE_K, NIGHT_FACTOR, NIGHT_FLOOR, TWO_PI,
+from house.laws import (ADAPTIVE_MIN_SAMPLES, FATIGUE_KEEP, HALF_SATURATED, NIGHT_FACTOR, NIGHT_FLOOR, TWO_PI,
                              adaptive_resonance_threshold, downscaled)
 from house.swallow import swallowed
 
@@ -451,10 +451,10 @@ class BeliefCore:
         return True
 
     def accrete_window(self, items, fray: float = 1.0, decay: float = 0.85, drop: float = HOLD_FLOOR,
-                       capacity: int = 7, chunk_min: int = 3, charge: float = 0.0) -> None:
-        """Рабочая память копит портрет: держимое × decay^(fray · доля нового), ниже `drop` — забыто; избыток сверх
-        `capacity` — в чанк (широта — абстракцией, не отбрасыванием); волна узла — та, с которой вошёл; `charge`
-        заряжает портрет в меру удержания. `items` — (ключ, фазы[, удержание])."""
+                       charge: float = 0.0) -> None:
+        """Рабочая память копит портрет: держимое × decay^(fray · доля нового), ниже `drop` — забыто; волна узла — та, с
+        которой вошёл; `charge` заряжает портрет в меру удержания. `items` — (ключ, фазы[, удержание]). Абстракция — чанк
+        предложения (`close_sentence`), второго закона свёртки нет."""
         if not items:
             return
         rows = []
@@ -472,7 +472,6 @@ class BeliefCore:
         self.hold.masked_fill_((self.hold > 0) & (self.hold < float(drop)), 0.0)
         if float(charge) > 0.0:
             self.charge.add_(float(charge) * self.hold)
-        self._chunk_aged(capacity, chunk_min)
         self._sweep()
 
     def _held(self) -> dict:
@@ -495,82 +494,20 @@ class BeliefCore:
         rows = np.flatnonzero(w > 0)
         return [self._key_at[i] for i in rows[np.argsort(w[rows], kind="stable")]]
 
-    def concrete_members(self, key, _seen=None) -> set:
-        """Конкретные ключи под чанком на любой глубине; конкретный отдаёт себя."""
+    def concrete_members(self, key, _seen=None):
+        """Конкретные ключи под чанком на любой глубине, в порядке разворота (вид множества); конкретный отдаёт себя."""
         _seen = set() if _seen is None else _seen
         k = str(key)
         if k in _seen:
-            return set()
+            return {}.keys()
         _seen.add(k)
         members = self.chunk_members(k) if k.startswith(("chunk:", "имя:")) else []
         if not members:
-            return {k}
-        out: set = set()
+            return {k: None}.keys()
+        out: dict = {}
         for m in members:
-            out |= self.concrete_members(m, _seen)
-        return out
-
-    def _chunk_aged(self, capacity: int, chunk_min: int) -> None:
-        """Избыток окна сверх `capacity` — в чанк; отбор — само со-удержание (пережившее остывание вместе)."""
-        if chunk_min <= 0:
-            return
-        assoc = bool((self.A > 0).any())
-        for _ in range(self.n):
-            held = self._held()
-            concretes = sorted(((w, k) for k, w in held.items()), reverse=True)
-            if len(concretes) <= capacity:
-                return
-            aged = [k for _, k in concretes[capacity:]]
-            if len(aged) < chunk_min:
-                return
-            if len(aged) == 1 and str(aged[0]).startswith("chunk:"):
-                return                                           # чанк из одного чанка ничего не абстрагирует
-            if assoc:
-                # чужой чанк входит, лишь если его члены рядом с новыми словами
-                held_chunks = [k for k in held if str(k).startswith("chunk:")]
-                aged_c = [k for k in aged if not str(k).startswith("chunk:")]
-                covered_all: set = set()
-                for ck in held_chunks:
-                    mem = self.concrete_members(ck)
-                    again = [k for k in aged_c if k in mem]
-                    if again and len(again) >= 0.5 * len(mem):
-                        # повтор держит чанк, члены отпускаются без углубления
-                        self.hold[self._row[ck]] = max(held[ck], max(held[k] for k in again))
-                    covered_all |= set(again)
-                if covered_all:
-                    for k in sorted(covered_all):
-                        self._drop(k)
-                    continue
-                fresh_c = [k for k in aged if not str(k).startswith("chunk:")]
-                # хаб стоит рядом со всем: связь — только между не-хабами
-                cl = {k: self.clustering(k) for k in fresh_c}
-                bar = float(np.mean(list(cl.values()))) if cl else 1.0
-                fresh_nh = [k for k in fresh_c if cl[k] >= bar]
-                kept = []
-                for k in aged:
-                    if str(k).startswith("chunk:"):
-                        members = [m for m in self.concrete_members(k) if self.clustering(m) >= bar]
-                        if not any(self._assoc_between(m, c) for m in members for c in fresh_nh):
-                            continue
-                    kept.append(k)
-                aged = kept
-                if len(fresh_c) < chunk_min:
-                    return
-            # покрытое чанком хвоста отпускается
-            covered: set = set()
-            for k in aged:
-                if str(k).startswith("chunk:"):
-                    covered |= self.concrete_members(k)
-            redundant = [k for k in aged if not str(k).startswith("chunk:") and k in covered]
-            if redundant:
-                for k in redundant:
-                    self._drop(k)
-                continue
-            self._lay_chunk(aged, [self.phases(k) for k in aged])
-
-    def _assoc_between(self, a, b) -> bool:
-        ra, rb = self._row.get(str(a)), self._row.get(str(b))
-        return ra is not None and rb is not None and float(self.A[ra, rb]) > 0.0
+            out.update(dict.fromkeys(self.concrete_members(m, _seen)))
+        return out.keys()
 
     def _lay_chunk(self, mkeys, phs) -> str:
         """Чанк-суперпозиция в окно весом сильнейшего члена. Тождество — Jaccard конкретных членов > 0.5, не созвучие;
@@ -625,6 +562,19 @@ class BeliefCore:
         ck = self._lay_chunk(keys, phs)
         for key in keys:                                         # внутренность остаётся горячей
             self._hold_row(self._row[key], 1.0)
+        # прежние предложения держит их чанк: их слова уходят из окна; чанк, чьих слов в окне не меньше половины, — повтор: берёт
+        #   их удержание (энергия не создаётся); общее слово чужой чанк не греет
+        held = self._held()
+        gone: set = set()
+        for c in self.held_keys():
+            if str(c).startswith("chunk:") and c != ck:
+                mem = self.concrete_members(c)
+                again = [m for m in mem if m in held and m not in keys]
+                if again and len(again) >= HALF_SATURATED * len(mem):
+                    self.hold[self._row[c]] = max(held[c], max(held[m] for m in again))
+                gone |= set(again)
+        for m in sorted(gone):
+            self._drop(m)
         prev = self._last_chunk
         if prev is not None and prev != ck and prev in self._row:
             self.E[self._row[prev], self._row[ck]] += 1.0
@@ -659,8 +609,7 @@ class BeliefCore:
 
     def unnamed_held_chunks(self) -> list:
         """Долговременные чанки в окне без имени — кого назвать."""
-        held = set(self.held_keys())
-        return [k for k in held if str(k).startswith("chunk:") and k not in self._chunk_names
+        return [k for k in self.held_keys() if str(k).startswith("chunk:") and k not in self._chunk_names
                 and float(self.depth[self._row[k]]) > 0.0]
 
     def name_gate(self, chunk_key: str, name_phases) -> "tuple[bool, float, float]":

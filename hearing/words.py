@@ -5,7 +5,7 @@ and atrophies; the core's succession tips an ambiguous sound. Чтение — �
 from __future__ import annotations
 
 import re
-from typing import Any, Optional
+from typing import Optional
 
 import numpy as np
 

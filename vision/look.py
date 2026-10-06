@@ -28,7 +28,6 @@ class Vision:
         self._memo = None                # по тождеству кадра
         self._look = None                # (разложение, взгляд); прошлый даёт сведение
         self._inner = None               # стоячее поле
-        from vision.colliculus import Marks
         self.frame = None                # разложение последнего шага поля
         self.when = 0.0                  # часы кадра, с
         self._when_prev = None

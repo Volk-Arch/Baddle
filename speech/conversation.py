@@ -103,8 +103,8 @@ def _lay_speech(rt: "Runtime", said: list, n_new: int, source: str, charge: floa
                 sent_s.append(bc.surprise(pa, pb))
         surprises.extend(sent_s)
         s_mean = float(np.mean(sent_s)) if sent_s else 0.0
-        # окно — всё предложение; через реплики не сцеплять (`planning/rejected.md`)
-        bc.accrete_window(phs, fray=1.0 + s_mean, capacity=len(phs), charge=charge)
+        # окно — всё предложение; через реплики не сцеплять (`planning/rejected.md`); абстракция — чанк точки
+        bc.accrete_window(phs, fray=1.0 + s_mean, charge=charge)
         for (a, pa), (b, pb) in zip(phs, phs[1:]):
             if a != b:
                 bc.plant_edge(pa, pb, durable=(a, b))

@@ -1,8 +1,7 @@
 """Гиппокамп — индекс прожитого (Teyler–DiScenna): эпизод хранит адреса, сработавшие вместе, а не содержание (оно — где
 адреса: волна в поле, звук у рта, вид у глаза); часть восстанавливает целое (CA3); похожие не сливаются (зубчатая
 извилина) — прототип есть дело коры. Вещь в контексте (Barker & Warburton 2011): «ту самую» узнаёт индекс по сцене ⊕ коду,
-не знакомость. Ночь спускает веса законом дома. Отметки эпизодов — пульсы пейсмейкера: длительность по ощущению — их
-счёт (`marks_between`) против темпа (`mark_rate`).
+не знакомость. Ночь спускает веса законом дома.
 """
 from __future__ import annotations
 
@@ -13,7 +12,6 @@ import numpy as np
 
 from house.laws import NIGHT_FACTOR, NIGHT_FLOOR, TWO_PI, downscaled, out_of_ordinary, unit
 
-_FELT_MIN_MARKS: int = 12               # меньше — темпа ещё нет
 
 
 @dataclass(eq=False)
@@ -216,37 +214,6 @@ class Hippocampus:
 
     def __len__(self) -> int:
         return len(self._eps)
-
-    def marks_between(self, t0: float, t1: float) -> int:
-        """Отметок в [t0, t1] (идут за новизной, не за часами)."""
-        return sum(1 for e in self._eps if t0 <= e.ts <= t1)
-
-    def mark_rate(self) -> "float | None":
-        """Темп отметок, 1/с; None — отметок мало."""
-        if len(self._eps) < _FELT_MIN_MARKS:
-            return None
-        tss = [e.ts for e in self._eps]
-        span = max(tss) - min(tss)
-        return (len(tss) / span) if span > 0 else None
-
-    def where_was_i(self, ts: float) -> dict:
-        """Где тело было в миг `ts` — место эпизодов вещей по близости фаз волн времени (`TimeWaves.phases_at`), не поиск
-        по `ts`; дальше половины кратчайшего периода адрес сворачивается в «в такое же время» — так задумано.
-        {} — эпизодов с местом меньше двух или миг вне их отрезка."""
-        from chem.day import TimeWaves
-        eps = sorted((e.ts, e.trace["place"]) for e in self._things if e.trace["place"] is not None)
-        if len(eps) < 2:
-            return {}
-        stamps = np.array([t for t, _ in eps])
-        lo, hi = float(stamps[0]), float(stamps[-1])
-        margin = (float(np.median(np.diff(stamps))) if len(stamps) > 2 else (hi - lo)) * 4.0
-        if not (lo - margin <= float(ts) <= hi + margin):
-            return {}
-        q = TimeWaves.phases_at(float(ts))
-        periods = np.array(list(TimeWaves.PERIODS_SEC.values()), dtype=float)
-        at = (TWO_PI * stamps[:, None] / periods) % TWO_PI
-        k = int(np.argmax(np.cos(q - at).mean(axis=1)))
-        return {"view": eps[k][1], "ts": float(stamps[k])}
 
     def to_dict(self) -> dict:
         return {"episodes": [{"kind": e.kind, "index": list(e.index), "ts": e.ts, "felt": e.felt, "source": e.source,

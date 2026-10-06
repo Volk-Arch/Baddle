@@ -8,7 +8,6 @@ import numpy as np
 
 from hearing.cochlea import sound_resemblance, sound_signature
 from house.laws import OUT_OF_ORDINARY, Lived
-from house.swallow import swallowed
 
 # resemblance: identical ≈1.0, similar timbre ≈0.5–0.7, unrelated <0.4
 FAMILIAR_SIM = 0.5   # → recognised

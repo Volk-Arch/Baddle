@@ -401,7 +401,7 @@ class PlaceFloor:
 
     def _place_publish(self, w: int, prev: "int | None", dug: bool) -> None:
         """Место — узлом «место:p» ядра (портрет ямы проекцией); смена места — долговременное ребро прежнее → новое.
-        В окно — на старте и на вырытом виде, между ними узел держит `touch`; чанков и заряда узлу места окно не даёт."""
+        В окно — на старте и на вырытом виде, между ними узел держит `touch`; заряда узлу места окно не даёт."""
         bc = self.rt.substrate.belief_core
         if not dug and prev == w and bc is not None and bc.touch(f"место:p{w}"):
             return
@@ -410,7 +410,7 @@ class PlaceFloor:
         if bc is None or look is None:
             return
         xt = np.asarray(bc._project(look), dtype=float) % (2 * np.pi)
-        bc.accrete_window([(f"место:p{w}", xt)], chunk_min=0)
+        bc.accrete_window([(f"место:p{w}", xt)])
         if prev is not None and prev != w:
             lp = pf.portrait(prev)
             if lp is not None:

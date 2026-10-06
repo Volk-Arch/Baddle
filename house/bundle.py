@@ -65,7 +65,6 @@ class PersistenceMixin:
 
     def _load_from_file(self, path: str | Path) -> None:
         import time as _time
-        import numpy as _np
         source = Path(path).expanduser().resolve()
         with source.open("r", encoding="utf-8") as f:
             data = json.load(f)

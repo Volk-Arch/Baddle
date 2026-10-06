@@ -18,7 +18,6 @@ from house.laws import adaptive_resonance_threshold
 from house.substrate import Substrate
 from house.swallow import swallowed
 
-_FELT_RECENT_WINDOW_TS: float = 900.0   # с; дольше — давность говорит плотность эпизодов, не часы
 
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
@@ -76,37 +75,11 @@ def _wave_resonance_lines(query_code, runtime: Any, substrate: Substrate, top_k:
         text_str = " ".join(w for w in (bc.label(k) for k in snap.index) if w)
         if len(text_str) < 3:
             continue
-        # read never passes as lived, own thought never as the interlocutor's
+        # пометка происхождения — единственное, что о состоянии входит в рот словами: прочитанное не выдаётся за прожитое,
+        #   своя мысль — за слова собеседника; без скобок (скобки учат модель их печатать)
         prov = _provenance_tag(snap.source)
-        felt = ""
-        if abs(snap.felt) > 0.15:
-            felt = "меня это задело" if snap.felt < 0 else "мне от этого было тепло"
-        # felt age by episodic density, not the clock: few marks since → «недавно», many → «давно»
-        felt_when = ""
-        try:
-            _now = float(runtime.loop.ts)
-            _obj = _now - float(snap.ts)
-            _base = substrate.hippocampus.mark_rate()
-            if _base and _obj > _FELT_RECENT_WINDOW_TS:
-                _r = (substrate.hippocampus.marks_between(float(snap.ts), _now)
-                      / _base) / _obj
-                felt_when = ("по ощущению это было давно" if _r >= 1.5
-                             else "мне кажется, это было недавно" if _r <= 0.5 else "")
-        except Exception:
-            swallowed()
-        # first person, no brackets — brackets teach the model to emit them
-        tag = ", ".join(x for x in (prov, felt, felt_when) if x)
-        prefix = f"{tag} — " if tag else ""
-        # silent unless the map was looking then
-        where = ""
-        try:
-            _w = substrate.hippocampus.where_was_i(float(snap.ts))
-            if _w:
-                where = (f" — было это в месте: {_w['name']}" if _w.get("name")
-                         else " — было это в знакомом мне месте")
-        except Exception:
-            swallowed()
-        lines.append(f"  • {prefix}{text_str[:140]}{where}")
+        prefix = f"{prov} — " if prov else ""
+        lines.append(f"  • {prefix}{text_str[:140]}")
         if len(lines) >= top_k:
             break
     return lines

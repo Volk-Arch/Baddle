@@ -121,7 +121,7 @@ class ThingFloor:
     def publish_thing(self, key: "str | None", name: "str | None" = None, taught: bool = False, view=None) -> bool:
         """Вещь ⊕ имя — в одно окно ядра; `taught` сажает долговременное ребро вещь → имя (читают `thing_word`, назад —
         `thing_of_name`): глубина ребра — сколько раз вещь назвали, не сколько кадров на неё смотрели. Кого публиковать,
-        решает зовущий; чанков и заряда узлам вещи окно не даёт. → удалось ли."""
+        решает зовущий; заряда узлам вещи окно не даёт. → удалось ли."""
         k = str(key or "").strip()
         bc = self.rt.substrate.belief_core
         if not k or bc is None:
@@ -134,7 +134,7 @@ class ThingFloor:
         items = [(f"вещь:{k}", xi)]
         if nph is not None:
             items.append((nm, nph))
-        bc.accrete_window(items, chunk_min=0)
+        bc.accrete_window(items)
         if nph is not None and taught:
             bc.plant_edge(xi, nph, durable=(f"вещь:{k}", nm))
         return True
