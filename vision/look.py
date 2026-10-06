@@ -1,12 +1,14 @@
 """Зрение (`rt.vision`): ОДИН ВЗГЛЯД НА МИГ (`moment`): своё движение за шаг (`feel`) → куда глаз смотрит (`Gaze.now`) →
 взгляд ⊕ шаг стоячего поля ⊕ клетки пути одним чтением (`look_moment`) → узнавание (`recognise_moment`) → что сделал акт →
 куда смотреть дальше (`Gaze.next`). Держит разложение, взгляд, стоячее поле, прожитое шага (`world`), `event` · `memorable`,
-истории неожиданности и заряда, фовею на кадре (`fovea` — рисовальщику)."""
+истории неожиданности и заряда."""
 from __future__ import annotations
 
 from types import SimpleNamespace
 
 import numpy as np
+
+from vision.standing_field import TORN
 
 
 #: окно прожитого глаза, с мира: истории неожиданности шага и заряда момента — одно, живьём и на записи
@@ -42,7 +44,6 @@ class Vision:
         self._appraised = None
         self._surprise_hist = None
         self._charge_hist = None
-        self.fovea: dict = {}            # фовея на кадре левого глаза — рисовальщику
 
     # ── миг ──
     def moment(self, frame, frame_right=None, law=None, dt: float = 0.18) -> dict:
@@ -56,7 +57,6 @@ class Vision:
         gaze, eye, saccade = rt.gaze.now(own)
         from vision.optics import optics_of
         optics = optics_of(rt.law or {})
-        self.fovea = self._fovea_shown(arr, optics)
         # каждый кадр, даже если взгляд стоит: вид вещи копится кадрами
         m = self.look_moment(arr, frame_right=frame_right, gaze=gaze,
                              body=rt.body, extent=float(rt.gaze.hold["extent"]), at=at, own=own, eye=eye,
@@ -70,19 +70,6 @@ class Vision:
                                                           if dug is not None else (None, None, None, 0.0))
         rt.gaze.next(m, ex, own, dt)
         return {"thin": False, "paired": bool(m["paired"])}
-
-    def _fovea_shown(self, arr, optics) -> dict:
-        """Фовея на кадре левого глаза законом камеры источника (`gaze_frac`): центр долями кадра, радиус долей меньшей
-        стороны."""
-        import math
-        from vision.eye import default_eye
-        from vision.optics import eye_cams, gaze_frac
-        left = eye_cams(optics["toe_deg"], optics["tilt_deg"], optics["roll_deg"])[0]
-        g, e = self.rt.gaze.eye, float(default_eye().thf)
-        u, v = gaze_frac(([g[0], g[0] + e], [g[1], g[1]]), arr.shape[:2], optics["fov_deg"], left, optics["lens"])
-        h, w = arr.shape[0], arr.shape[1]
-        rad = math.hypot((u[1] - u[0]) * w, (v[1] - v[0]) * h)
-        return {"cx": round(float(u[0]), 3), "cy": round(float(v[0]), 3), "r": round(rad / min(h, w), 3)}
 
     # ── кадр ──
     def eye_frame(self, image, right=None, optics=None):
@@ -276,7 +263,7 @@ class Vision:
                 "head": head,            # ожидание места
                 "world": world,
                 "event": bool(self.event),
-                "cut_since": float(world["surprise"]) >= 1.0, "memorable": bool(self.memorable),
+                "cut_since": float(world["surprise"]) >= TORN, "memorable": bool(self.memorable),
                 "view": view, "dug": dug,
                 "paired": bool(sight.paired),
                 "walked": None if body is None else float(body.walked),   # виду места

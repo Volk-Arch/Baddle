@@ -68,25 +68,25 @@ class PersistenceMixin:
         source = Path(path).expanduser().resolve()
         with source.open("r", encoding="utf-8") as f:
             data = json.load(f)
-        version = data.get("version")
+        version = data["version"] if "version" in data else None
         if version != BUNDLE_VERSION:
             raise ValueError(f"Bundle version mismatch: file={version!r}, current={BUNDLE_VERSION!r}")
         new_substrate = Substrate.from_dict(data["soul"])
         loop_data = data["loop"]
         self.substrate = new_substrate
         self.loop.substrate = self.substrate
-        self._chat_turns = [dict(t) for t in (data.get("turns") or [])]
+        self._chat_turns = [dict(t) for t in data["turns"]]
         self.ear.load_dict(data["voices"])
         self.ear._hearing.load_dict(data["hearing"])
-        tf = data.get("things")
+        tf = data["things"]
         if tf:
             from memory.visual import ObjectFiles
             self.thing._things = ObjectFiles.from_dict(tf)
-        fm = data.get("familiar")
+        fm = data["familiar"]
         if fm:
             from memory.visual import Familiar
             self.thing._fam = Familiar.from_dict(fm)
-        self.place._scene_map_from_dict(data.get("scene_map"))
+        self.place._scene_map_from_dict(data["scene_map"])
         notes = []
         pf = self.place._places
         if pf is not None and pf.n and int(pf.V.shape[1]) != self.place.layout_width():
@@ -96,7 +96,7 @@ class PersistenceMixin:
                 self.substrate.belief_core.forget(dead)
             self.place._places = None
             notes.append(f"places of layout width {int(pf.V.shape[1])} (now {self.place.layout_width()}) wake cold")
-        _cb = data.get("cerebellum")
+        _cb = data["cerebellum"]
         if _cb:
             from body.cerebellum import Cerebellum
             self.cerebellum = Cerebellum.from_dict(_cb)

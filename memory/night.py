@@ -19,17 +19,13 @@ def in_night(timewaves: Any, target_hour: float = REM_TARGET_HOUR,
 
 def run_rem_cycle(substrate: Any, *, runtime: Any = None) -> dict:
     """Спад веры → индекс коре → спад гиппокампа → спад уха → сон органов зрения."""
-    summary: dict = {}
-    try:
-        summary["belief"] = {"pruned": len(substrate.belief_core.rem_downscale())}
-        if runtime is not None:
-            summary["replay"] = runtime.thing.replay()      # до спада индекса
-        summary["hippocampus"] = {"atrophied": substrate.hippocampus.rem_downscale()}
-        if runtime is not None:
-            summary["hearing"] = {"atrophied": runtime.ear.hearing.rem_downscale()}
-            summary["wave_organs"] = runtime.sleep_wave_organs()
-    except Exception as e:
-        summary["error"] = str(e)
+    summary: dict = {"belief": {"pruned": len(substrate.belief_core.rem_downscale())}}
+    if runtime is not None:
+        summary["replay"] = runtime.thing.replay()      # до спада индекса
+    summary["hippocampus"] = {"atrophied": substrate.hippocampus.rem_downscale()}
+    if runtime is not None:
+        summary["hearing"] = {"atrophied": runtime.ear.hearing.rem_downscale()}
+        summary["wave_organs"] = runtime.sleep_wave_organs()
     return summary
 
 

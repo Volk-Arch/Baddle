@@ -25,6 +25,7 @@ def main() -> int:
     from scripts.lived_record_probe import open_set
     from world.record import POSE_COLS
     from house.runtime import Runtime
+    from world.sources import fovea_on_frame
     out_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "media", "album")
     os.makedirs(out_dir, exist_ok=True)
     rec = open_set()
@@ -39,7 +40,7 @@ def main() -> int:
         fk = rec.feed_kwargs(i)
         rec.drive(rt.body, i)
         rt.feed_video_frame(rec.frame(i), frame_right=fk.get("frame_right"), depth_law=fk.get("law"), dt=rec.dt, parvo=True)
-        f = rt.vision.fovea
+        f = fovea_on_frame(rt, rec.frame(i).shape)
         fov.append((f["cx"], f["cy"], f["r"]) if f else (np.nan, np.nan, np.nan))
         place.append(rt.place._place_cur if rt.place._place_cur is not None else -1)
         known.append(bool(rt.place._place_known))

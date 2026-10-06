@@ -18,13 +18,32 @@ _POV_JPEG_Q = 72
 
 # ── the POV JPEG path, shared by the record and the camera runners ──────────
 
+def fovea_on_frame(rt, shape) -> dict:
+    """Где фовея лежит на кадре левого глаза — показу, не тракту: взгляд дома (`rt.gaze.eye`, рад в системе головы) законом
+    камеры источника (`gaze_frac`: объектив ⊕ поворот левого глаза) → центр долями кадра, радиус долей меньшей стороны;
+    {} — глаз ещё не смотрел."""
+    import math
+    from vision.eye import default_eye
+    from vision.optics import eye_cams, gaze_frac, optics_of
+    g = rt.gaze.eye
+    if g is None:
+        return {}
+    optics = optics_of(rt.law or {})
+    left = eye_cams(optics["toe_deg"], optics["tilt_deg"], optics["roll_deg"])[0]
+    e = float(default_eye().thf)
+    u, v = gaze_frac(([g[0], g[0] + e], [g[1], g[1]]), shape[:2], optics["fov_deg"], left, optics["lens"])
+    h, w = int(shape[0]), int(shape[1])
+    rad = math.hypot((u[1] - u[0]) * w, (v[1] - v[0]) * h)
+    return {"cx": round(float(u[0]), 3), "cy": round(float(v[0]), 3), "r": round(rad / min(h, w), 3)}
+
+
 def _pov_jpeg(rt, frame, planes: str = "RGB") -> "bytes | None":
     """POV frame → JPEG with the fovea ring; None on failure."""
     if frame is None:
         return None
     try:
         from world.drive_ring import _draw_pov
-        fov = rt.vision.fovea
+        fov = fovea_on_frame(rt, frame.shape)
         f = (float(fov["cx"]), float(fov["cy"]), float(fov["r"])) if fov else (0.0, 0.0, 0.0)
         return _draw_pov(frame, f, quality=_POV_JPEG_Q, planes=planes)
     except Exception:
@@ -224,7 +243,7 @@ class FreeRun(_RunBase):
                 m = trace["motor"]
                 steer, throttle = float(m["steer"]), float(m["throttle"])
                 self.ring.write_motor(steer, throttle, float(m["neck"]))   # ZOH
-                fov = self.rt.vision.fovea
+                fov = fovea_on_frame(self.rt, (self.ring.h, self.ring.w))
                 if fov:
                     self.ring.write_fovea(fov["cx"], fov["cy"], fov["r"])
                 self._tick_done(self.last_frame, None)

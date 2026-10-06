@@ -15,7 +15,6 @@ from house.device import torch_device
 
 from house.laws import (ADAPTIVE_MIN_SAMPLES, FATIGUE_KEEP, HALF_SATURATED, NIGHT_FACTOR, NIGHT_FLOOR, TWO_PI,
                              adaptive_resonance_threshold, downscaled)
-from house.swallow import swallowed
 
 #: держимое ниже этого окно забывает — и мысль от него не идёт
 HOLD_FLOOR = 0.2
@@ -835,31 +834,27 @@ class BeliefCore:
     @classmethod
     def from_dict(cls, d: dict) -> "BeliefCore":
         inst = cls(n_units=int(d["n_units"]), seed=int(d["seed"]))
-        try:
-            torch, dev = torch_device()
-            for k, ph in d["nodes"].items():
-                inst._alloc(str(k), ph)
-            for name, triples in (("E", d["edges"]), ("A", d["assoc"]), ("C", d["unfold"])):
-                M = getattr(inst, name)
-                for a, b, w in triples:
-                    i, j = inst._row[str(a)], inst._row[str(b)]
-                    M[i, j] = float(w)
-                    if name == "A":
-                        M[j, i] = float(w)
-            for k, dep in d["basins"].items():
-                inst.depth[inst._row[str(k)]] = float(dep)
-            for k, (re, im) in d["names"].items():
-                inst.lex[inst._row[str(k)]] = torch.as_tensor(np.asarray(re) + 1j * np.asarray(im), dtype=torch.complex64,
-                                                              device=dev)
-            inst._labels = {str(k): str(v) for k, v in d["labels"].items()}
-            inst._chunk_names = {str(k): str(v) for k, v in d["chunk_names"].items() if str(k) in inst._row}
-            inst._chunk_name_ph = {str(k): np.asarray(v, dtype=float) for k, v in d["chunk_name_ph"].items()
-                                   if str(k) in inst._row}
-            inst._n_words, inst._n_names, inst._n_chunks = (int(x) for x in d["counters"])
-            inst._last_chunk = d["last_chunk"]
-            inst._closure_stale = True
-        except Exception:
-            swallowed()                                          # битая или старая связка → пустое ядро, учится заново
-            return cls(n_units=int(d["n_units"]), seed=int(d["seed"]))
+        torch, dev = torch_device()
+        for k, ph in d["nodes"].items():
+            inst._alloc(str(k), ph)
+        for name, triples in (("E", d["edges"]), ("A", d["assoc"]), ("C", d["unfold"])):
+            M = getattr(inst, name)
+            for a, b, w in triples:
+                i, j = inst._row[str(a)], inst._row[str(b)]
+                M[i, j] = float(w)
+                if name == "A":
+                    M[j, i] = float(w)
+        for k, dep in d["basins"].items():
+            inst.depth[inst._row[str(k)]] = float(dep)
+        for k, (re, im) in d["names"].items():
+            inst.lex[inst._row[str(k)]] = torch.as_tensor(np.asarray(re) + 1j * np.asarray(im), dtype=torch.complex64,
+                                                          device=dev)
+        inst._labels = {str(k): str(v) for k, v in d["labels"].items()}
+        inst._chunk_names = {str(k): str(v) for k, v in d["chunk_names"].items() if str(k) in inst._row}
+        inst._chunk_name_ph = {str(k): np.asarray(v, dtype=float) for k, v in d["chunk_name_ph"].items()
+                               if str(k) in inst._row}
+        inst._n_words, inst._n_names, inst._n_chunks = (int(x) for x in d["counters"])
+        inst._last_chunk = d["last_chunk"]
+        inst._closure_stale = True
         return inst
 
