@@ -703,12 +703,10 @@ class BeliefCore:
         med = torch.nanmedian(ok_v)
         mad = torch.nanmedian((ok_v - med).abs())
         bar = torch.where(cnt >= ADAPTIVE_MIN_SAMPLES, med + mad, torch.zeros_like(med))
-        rank = torch.where(keep & (o >= bar), o * (1.0 + torch.log1p(self.depth)), neg)
-        top_v, top_i = torch.topk(rank, 5)
-        elig = torch.isfinite(top_v) & kinds[top_i]
-        pick = torch.argmax(elig.float() * torch.arange(5, 0, -1, device=self.Z.device, dtype=torch.float32))
-        rem = at(top_i, pick)
-        rem_ok = elig.any() & held_k.any()
+        # напоминают слова, имена и чанки (место и вещь мысли не напоминают — их приносят чувства); глубокое — первым
+        rank = torch.where(keep & kinds & (o >= bar), o * (1.0 + torch.log1p(self.depth)), neg)
+        rem = rank.argmax()
+        rem_ok = torch.isfinite(at(rank, rem)) & held_k.any()
         minus = torch.full_like(cur, -1)
         nxt = torch.where(go & take_lat, lat, torch.where(go & take_ver, ver, torch.where(go & rem_ok, rem, minus)))
         stepped = nxt >= 0
