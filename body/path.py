@@ -376,11 +376,11 @@ class Cone:
             return row, out["lines"].float()
         return SimpleNamespace(fn=fn, held=(stood,))
 
-    def read(self, sight, took, step_s: float, body, cells) -> dict:
+    def read(self, step_s: float, body, cells) -> dict:
         with self._lock:
-            return self._read(sight, took, step_s, body, cells)
+            return self._read(step_s, body, cells)
 
-    def _read(self, sight, took, step_s: float, body, cells) -> dict:
+    def _read(self, step_s: float, body, cells) -> dict:
         """ПУТЬ — ЧТЕНИЕ ПОЛЯ: записанное шагом (`cells_t`) → память тела (свидетели, `keep`) и путь (`tick`); `ground` — ход
         тела всегда."""
         from house.laws import Lived

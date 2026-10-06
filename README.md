@@ -40,10 +40,9 @@ python run.py
 
 ## Как судить
 
-Тестов нет — есть приборы: `scripts/*_probe.py`, каждый с баром и вопросом (`docs/probes.md` генерируется
-`scripts/probe_census.py`). Живой глаз судят `lived_judge_probe` (CARLA) и `lived_record_probe` (запись живого
-мира), стоячее поле рисует `field_render_probe`, голос — `dialogue_regression`, проводку — `wiring_probe` и
-`dead_name_probe`.
+Тестов нет — есть приборы (`docs/probes.md`): `check.py` — разовая проверка состояния по многим пунктам (организм,
+детерминизм, мысль, слух, проводка, тракты), `record_judge.py` — судьи записи (имена, места, прожитое, дуги, такт),
+живой глаз в CARLA — `lived_judge_probe` и цепочка жизней `lives_judge`, картинки — `render.py`.
 
 ## Что почитать
 

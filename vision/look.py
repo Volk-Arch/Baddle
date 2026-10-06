@@ -181,7 +181,7 @@ class Vision:
         self.world = {"shift": (float(w["shift"][0]), float(w["shift"][1])),
                       "surprise": float(w["surprise"]), "explained": float(w["explained"]),
                       "suppressed": bool(w["suppressed"]),   # магно молчало (саккада)
-                      **self.cone.read(sight, took, step_s, body, w["cells"])}
+                      **self.cone.read(step_s, body, w["cells"])}
         if body is not None:
             body.advance(took[0], took[2])        # шаг пути — только здесь
         # событие — неожиданность из ряда вон; шаг саккады в историю не идёт

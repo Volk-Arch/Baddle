@@ -65,7 +65,7 @@ def _provenance_tag(src: str) -> str:
             else "")
 
 
-def _wave_resonance_lines(query_code, runtime: Any, substrate: Substrate, top_k: int = 3, exclude=()) -> list[str]:
+def _wave_resonance_lines(query_code, substrate: Substrate, top_k: int = 3, exclude=()) -> list[str]:
     """Resonant sentences → ≤ `top_k` first-person lines of the mouth's labels; a word the field let go is not said."""
     scored = _resonant_episodes(query_code, substrate, exclude)
     bc = substrate.belief_core
@@ -118,7 +118,7 @@ class LLMGateway:
                 and len(substrate.hippocampus) > 0):
             # how much surfaces is the confidence: several on strong resonance, none on weak
             if wave_lines is None:
-                wave_lines = _wave_resonance_lines(query_code, runtime, substrate, top_k=3)
+                wave_lines = _wave_resonance_lines(query_code, substrate, top_k=3)
             if wave_lines:
                 wave_context = "\n\nВсплыло в памяти:\n" + "\n".join(wave_lines)
 

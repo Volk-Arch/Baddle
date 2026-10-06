@@ -1,0 +1,264 @@
+"""Мысль — организм слышится снаружи: события (`settled`), выходы поля, связка, публичные методы памяти. Бары:
+ход (12 реплик ⊕ мир Меори → 300 мигов): ⓐ шагов ≥ 8 · ⓑ разных слов ≥ 6 · ⓑ′ доля служебных в ходе ≤ 1.5× доли в корпусе
+  · ⓒ оседаний ≥ 1 · ⓔ следующие 100 мигов — шагов 0 · ⓓ одно слово «кот»: шагов 0 и окно пусто к 100-му мигу;
+  без бара — окно на 30-м миге и начало хода.
+тема (12 реплик): ⓑ `field_theme(12)` — тёмных слов ≥ 2, служебных 0 · ⓔ трижды о собаке: глубина держимых чанков ≤ 1,
+  чанк собаки ≥ 2.0, слов собаки в `field_theme(6)` ≥ 2 · ⓓ ночь: «рыжий↔корги» (×8) остаётся, «коллеги↔говорят» (×1)
+  уходит, чанк собаки > 0; без бара — узлы · рёбра · со-удержания.
+причина (дождь мокро сапоги сухо ⊕ кофе): `causal_completion` — (причина, следствие) каждого из четырёх слов как ждали.
+пустота (мир Меори → 200 серых кадров ⊕ 100 мигов): ⓐ шагов ≥ 20 · ⓑ общих слов темы до и после ≥ 2.
+портрет (`accrete_window`, волны случайны — рот не нужен): A три дела держатся · B четвёртое — держатся все ·
+  C скачок темы роняет ≥ 3 дел, работа держится · D то же дело переживает связный шаг и падает от скачка.
+Каждый прогон — свой свежий дом под `pin` (рот без шума): истории разные с первого слова, общего дома у них нет.
+"""
+from __future__ import annotations
+
+import gc
+import os
+import queue
+
+import numpy as np
+
+from checks import ROOT, Bar, mouth, runtime
+
+PART2 = [
+    "а теперь давай просто поговорим — расскажу тебе немного про свою жизнь",
+    "я последнее время очень много работаю",
+    "сижу за компьютером часов по двенадцать в день",
+    "сплошные созвоны, задачи и дедлайны",
+    "к вечеру совсем выгораю и ничего не хочу",
+    "коллеги говорят, что я зря так выкладываюсь",
+    "кстати, я недавно завёл себе собаку",
+    "это рыжий корги, зовут его Пушкин",
+    "теперь каждое утро гуляю с ним в парке",
+    "слушай, а ещё я начал учить испанский",
+    "уже могу заказать кофе и спросить дорогу",
+    "знаешь, в последнее время я часто думаю о смерти",
+]
+# истина пробы — стоп-список хода (у органа списка нет)
+HUBS = {"и", "в", "не", "я", "на", "у", "а", "что", "это", "как", "с", "по", "о", "но", "же", "то", "ли", "бы",
+        "он", "она", "они", "мы", "ты", "вы", "его", "её", "их", "за", "из", "от", "до", "для", "при", "без",
+        "под", "над", "тем", "чем", "там", "тут", "да", "нет", "ни", "так", "уже", "ещё", "или"}
+TOPIC = {"собаку", "корги", "пушкин", "парке", "испанский", "кофе", "дорогу", "смерти"}
+SERVICE = {"я", "и", "в", "а", "не", "это", "что"}
+DOG = ("кстати, я недавно завёл себе собаку", "это рыжий корги, зовут его Пушкин")
+DOG_WORDS = {"корги", "пушкин", "рыжий", "собаку", "завёл", "недавно"}
+CAUSAL = {"дождь": ("—", "мокро"), "мокро": ("дождь", "сапоги"), "сухо": ("сапоги", "—"), "кофе": ("—", "—")}
+ERRANDS = ["поехать на дачу", "заправиться по пути", "купить курицу на ужин", "заехать в магазин"]
+WORK = ["сдать рабочий отчёт", "созвон по проекту"]
+N_VOID = 200
+
+
+def _meori() -> str:
+    with open(os.path.join(ROOT, "docs", "etalon", "world_meori.md"), encoding="utf-8") as f:
+        return f.read()
+
+
+def _house():
+    """Свежий дом под `pin`: сиды прижаты, рот без шума."""
+    from house.determinism import pin
+    pin()
+    return runtime()
+
+
+def _listen(rt, moments, held_at=None) -> tuple:
+    """Мысль слышится снаружи — подписчиком событий, как её слышит интерфейс; `moments` — шаги дома по одному. → (путь
+    закрытых боёв — чанки раскрыты в слова в миг события, шагов, оседаний, окно после шага `held_at`)."""
+    bc = rt.substrate.belief_core
+    q = queue.Queue()
+    rt._event_subscribers.append(q)
+    trail, steps, settled, held = [], 0, 0, None
+    try:
+        for i, step in enumerate(moments):
+            step()
+            if i == held_at:
+                held = len(bc.held_keys())
+            while not q.empty():
+                e = q.get()
+                if e.get("kind") != "settled":
+                    continue
+                settled += 1
+                steps += int(e["steps"])
+                for k in e.get("path") or []:
+                    if str(k).startswith("chunk:"):
+                        trail.extend(m for m in bc.chunk_members(k) if str(m).startswith("слово:"))
+                    else:
+                        trail.append(str(k))
+    finally:
+        rt._event_subscribers.remove(q)
+    return trail, steps, settled, held
+
+
+def _walk() -> list:
+    from speech.conversation import read_into_field
+    rt = _house()
+    for s in PART2:                                    # разговор раньше, мир последним: мысль стартует из держимого
+        read_into_field(rt, s, "user_message")
+    rt.ear.ingest_book(_meori(), source="etalon:meori", max_sentences=200)
+    bc = rt.substrate.belief_core
+    tick = lambda: rt.tick(1)  # noqa: E731
+    trail, steps, settled, held30 = _listen(rt, [tick] * 300, held_at=29)
+    _t, tail, _s, _h = _listen(rt, [tick] * 100)       # бой, шедший к концу, закрылся бы здесь с шагами
+    words = [k for k in dict.fromkeys(trail) if str(k).startswith("слово:")]
+    hubs = [bc.label(k) for k in words if bc.label(k) in HUBS]
+    corpus = ([w for _s, ws in rt.ear.hearing.read(_meori())[0] for w in ws]
+              + [w for s in PART2 for _t, ws in rt.ear.hearing.read(s)[0] for w in ws])
+    corpus_share = sum(1 for w in corpus if w in HUBS) / max(1, len(corpus))
+    trail_share = len(hubs) / max(1, len(words))
+    bars = [Bar("ход: начало", " → ".join(bc.label(k) for k in trail[:8]) + " …", "", None),
+            Bar("ход: окно на 30-м миге", f"{held30} узлов", "", None),
+            Bar("ход ⓐ идёт", f"шагов {steps}", "≥ 8", steps >= 8),
+            Bar("ход ⓑ не крутится", f"разных слов {len(words)}", "≥ 6", len(words) >= 6),
+            Bar("ход ⓑ′ не по хабам", f"служебных {len(hubs)}/{len(words)} = {trail_share:.2f}, корпус {corpus_share:.2f}",
+                "≤ 1.5× корпуса", trail_share <= 1.5 * corpus_share),
+            Bar("ход ⓒ встаёт", f"оседаний {settled}", "≥ 1", settled >= 1),
+            Bar("ход ⓔ молчит потом", f"шагов в следующие 100 мигов {tail}", "0", tail == 0)]
+    del rt, bc
+    gc.collect()
+    rt2 = runtime()                                    # одно слово без продолжения
+    read_into_field(rt2, "кот", "user_message")
+    _t, steps2, _s, _h = _listen(rt2, [lambda: rt2.tick(1)] * 100)
+    held2 = len(rt2.substrate.belief_core.held_keys())
+    bars.append(Bar("ход ⓓ гаснет без продолжения", f"шагов {steps2}, окно на 100-м миге {held2}", "0 и 0",
+                    steps2 == 0 and held2 == 0))
+    return bars
+
+
+def _theme() -> list:
+    from speech.conversation import field_theme, read_into_field
+    rt = _house()
+    bc = rt.substrate.belief_core
+
+    def K(w):                                          # адрес слова — его волна, узнанная полем
+        return bc.word_at(rt.ear.wave(w))
+
+    def pair(a, b):
+        return tuple(sorted((str(K(a)), str(K(b)))))
+
+    def dog_depth(words):
+        return max((bc.depth_of(k) for k in bc.to_dict()["basins"] if str(k).startswith("chunk:")
+                    and {K(w) for w in words} <= bc.concrete_members(k)), default=0.0)
+    for s in PART2:
+        read_into_field(rt, s, "user_message")
+    mem = bc.to_dict()
+    bars = [Bar("тема: поле после разговора",
+                f"узлов {bc.n_nodes} · рёбер {len(mem['edges'])} · со-удержаний {len(mem['assoc'])}", "", None)]
+    theme = field_theme(rt, k=12)
+    hits, stop = len(TOPIC & set(theme)), len(SERVICE & set(theme))
+    bars.append(Bar("тема ⓑ читается из поля", f"тёмных {hits}, служебных {stop}: {', '.join(theme[:6])} …",
+                    "≥ 2 и 0", hits >= 2 and stop == 0))
+    for _ in range(3):                                 # абстракция из слов: повтор углубляет чанк предложения
+        for s in DOG:
+            read_into_field(rt, s, "user_message")
+    held_c = [k for k in bc.held_keys() if str(k).startswith("chunk:")]
+    depth = max((str(k).count("chunk:") for k in held_c), default=0)
+    dog_w = dog_depth(("корги", "пушкин", "рыжий"))
+    theme2 = field_theme(rt, k=6)
+    dog_t = len(DOG_WORDS & set(theme2))
+    bars.append(Bar("тема ⓔ чанк из повтора",
+                    f"держимых {len(held_c)}, глубина {depth}; чанк собаки {dog_w:.1f}; в теме слов собаки {dog_t}",
+                    "глубина ≤ 1, чанк ≥ 2.0, слов ≥ 2", depth <= 1 and dog_w >= 2.0 and dog_t >= 2))
+    for _ in range(5):
+        read_into_field(rt, "рыжий корги гуляет в парке", "user_message")
+    before = len(bc.to_dict()["assoc"])
+    pruned = bc.rem_downscale()
+    kept = {tuple(sorted((a, b))) for a, b, _w in bc.to_dict()["assoc"]}
+    pair_ok = pair("корги", "рыжий") in kept
+    single = pair("говорят", "коллеги") in kept
+    dog_night = dog_depth(("корги", "пушкин"))
+    bars.append(Bar("тема ⓓ ночь отбирает повторённое",
+                    f"со-удержаний {before} → {len(kept)} (спущено {len(pruned)}); рыжий↔корги {'есть' if pair_ok else 'нет'}, "
+                    f"коллеги↔говорят {'есть' if single else 'нет'}; чанк собаки {dog_night:.2f}",
+                    "есть, нет, > 0", pair_ok and not single and dog_night > 0))
+    return bars
+
+
+def _causal() -> list:
+    from speech.conversation import read_into_field
+    rt = _house()
+    bc = rt.substrate.belief_core
+    chain = ["дождь", "мокро", "сапоги", "сухо"]
+    ph = {w: rt.ear.wave(w) for w in chain + ["кофе"]}
+    mute = [w for w, v in ph.items() if v is None]
+    if mute:
+        return [Bar("причина", f"рот не дал слова: {mute}", "все слова", False)]
+    read_into_field(rt, " ".join(chain) + ".", "user_message")   # цепь входит речью — живой дверью
+    read_into_field(rt, "кофе.", "user_message")
+    bars = []
+    for w, want in CAUSAL.items():
+        comp = bc.causal_completion(ph[w])
+        got = (bc.label(comp["cause"][0]) if comp["cause"] else "—",
+               bc.label(comp["effect"][0]) if comp["effect"] else "—")
+        bars.append(Bar(f"причина ← {w} → следствие", " · ".join(got), " · ".join(want), got == want))
+    return bars
+
+
+def _void() -> list:
+    rt = _house()
+    rt.ear.ingest_book(_meori(), source="etalon:meori", max_sentences=200)
+    rt.tick(3)
+    before = list(rt._theme)
+    grey = np.full((576, 1024, 3), 128, dtype=np.uint8)      # зрение есть, видеть нечего
+    law = {"fov_deg": 90.0, "eye_h": 1.43, "baseline": 0.12, "v_design": 8.3, "seat_pitch": 0.0, "roll": 0.0,
+           "g_lon": 0.0, "g_lat": 0.0, "yaw_rate": 0.0}
+
+    def look():
+        rt.feed_video_frame(grey, frame_right=grey, depth_law=law, dt=0.05, parvo=True)
+        rt.tick(1)
+    _t, steps, _s, _h = _listen(rt, [look] * N_VOID + [lambda: rt.tick(100)])   # бой конца пустоты закрывается
+    after = list(rt._theme)
+    kept = len(set(before) & set(after))
+    return [Bar("пустота ⓐ мысль идёт сама", f"шагов {steps} за {N_VOID} серых кадров ⊕ 100 мигов", "≥ 20", steps >= 20),
+            Bar("пустота ⓑ тема держит мир", f"общих {kept}: до {', '.join(before[:4])} … после {', '.join(after[:4])} …",
+                "≥ 2", kept >= 2)]
+
+
+def _portrait() -> list:
+    rt = _house()
+    bc = rt.substrate.belief_core
+    rng = np.random.default_rng(3)
+    ph = {c: rng.uniform(0.0, 2 * np.pi, bc.n) for c in ERRANDS + WORK}
+    for e in ERRANDS[:3]:
+        bc.accrete_window([(e, ph[e])], fray=1.0)
+    h = set(bc.held_keys())
+    bars = [Bar("портрет A связные шаги держат", f"держится дел {sum(e in h for e in ERRANDS[:3])}/3", "3/3",
+                all(e in h for e in ERRANDS[:3]))]
+    bc.accrete_window([(ERRANDS[3], ph[ERRANDS[3]])], fray=1.0)
+    h = set(bc.held_keys())
+    bars.append(Bar("портрет B продолжение не роняет", f"держится дел {sum(e in h for e in ERRANDS)}/4", "4/4",
+                    all(e in h for e in ERRANDS)))
+    before = set(bc.held_keys())
+    bc.accrete_window([(w, ph[w]) for w in WORK], fray=9.0)    # резко сменили тему
+    after = set(bc.held_keys())
+    dropped = sum(1 for e in ERRANDS if e in before and e not in after)
+    work_held = all(w in after for w in WORK)
+    bars.append(Bar("портрет C скачок темы осыпает", f"дел упало {dropped}/4, работа {'держится' if work_held else 'нет'}",
+                    "≥ 3 и держится", dropped >= 3 and work_held))
+    bc2 = type(bc)(n_units=bc.n)
+    for e in ERRANDS[:3]:
+        bc2.accrete_window([(e, ph[e])], fray=1.0)
+    bc2.accrete_window([("посадить грядки", rng.uniform(0, 2 * np.pi, bc2.n))], fray=1.0)
+    keeps = ERRANDS[0] in bc2.held_keys()
+    bc2.accrete_window([(w, ph[w]) for w in WORK], fray=9.0)
+    drops = ERRANDS[0] not in bc2.held_keys()
+    bars.append(Bar("портрет D осыпание по скачку", f"«{ERRANDS[0]}»: связный шаг {'держит' if keeps else 'роняет'}, "
+                    f"скачок {'роняет' if drops else 'держит'}", "держит, роняет", keeps and drops))
+    return bars
+
+
+def run(ctx) -> list:
+    saved = {k: os.environ.get(k) for k in ("BADDLE_DAY_S", "BADDLE_VOICE_NOISE")}   # `pin` — только на эту секцию
+    try:
+        bars = []
+        for part in (_portrait,) + ((_causal, _theme, _walk, _void) if mouth() else ()):
+            bars += part()
+            gc.collect()
+        if not mouth():
+            bars.append(Bar("ход · тема · причина · пустота", "рта нет — пропущено", "", None))
+        return bars
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v

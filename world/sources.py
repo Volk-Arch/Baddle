@@ -84,7 +84,7 @@ class _RunBase:
         self._frame_seq = 0
         self.paired: "bool | None" = None          # None — глаз ещё не смотрел
         self.error: "str | None" = None
-        self.error_tb: "str | None" = None         # ⊙окно: читает `source_pair_probe`
+        self.error_tb: "str | None" = None         # ⊙окно: читает `lived_judge_probe`
 
     @property
     def running(self) -> bool:
@@ -108,7 +108,7 @@ class _RunBase:
             return
         import traceback as _tb
         self.error = f"{where}{type(e).__name__}: {e}"
-        self.error_tb = _tb.format_exc()   # ⊙окно: читает `source_pair_probe`
+        self.error_tb = _tb.format_exc()   # ⊙окно: читает `lived_judge_probe`
 
     def _start_with_sidecar(self) -> None:
         self.stop_event.clear()

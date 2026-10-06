@@ -186,7 +186,7 @@ def execute(rt: "Runtime", text: str, session_id: str | None = None,
     if query is not None:
         from speech.language import _wave_resonance_lines
         with rt._core:
-            lines = _wave_resonance_lines(query, rt, rt.substrate, top_k=3, exclude=laid)
+            lines = _wave_resonance_lines(query, rt.substrate, top_k=3, exclude=laid)
     u_idx, r_idx, response = rt.llm_gateway.chat_and_record(
         text, rt.substrate, runtime=rt, history=sess_history, query_code=query, wave_lines=lines)
     record_session_turn(rt, session_id, u_idx, r_idx)
