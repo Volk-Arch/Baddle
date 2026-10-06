@@ -36,6 +36,7 @@ class Hippocampus:
         self._at: dict = {}                  # (вид, индекс) → эпизод
         self._rows: dict = {}                # вид → (эпизоды с волной, буфер e^{−iφ})
         self._things: list[Episode] = []     # эпизоды вещей по порядку
+        self._thing_row: dict = {}           # файл вещи → строка в `_things` (снимки несут её)
         # снимки вещей — индекс мига, не сумма встречи: сцена ⊕ где вещь от тела (рад) ⊕ клетки вида ⊕ эпизод
         self._snaps(0, 0, 0)
 
@@ -62,6 +63,7 @@ class Hippocampus:
         if ep.index:
             self._at[(ep.kind, ep.index)] = ep
         if ep.kind == "thing":
+            self._thing_row[ep.index[0]] = len(self._things)
             self._things.append(ep)
         if ep.code is not None and ep.kind in self._rows:
             eps, buf = self._rows[ep.kind]
@@ -102,20 +104,27 @@ class Hippocampus:
         """Вещь `key` в контексте; снимок — первый взгляд встречи, затем раз на высоту глаза хода (стоя — один);
         `toward` — азимут ⊕ высота, рад (взгляд в голове ⊕ шея). `name` — данное миром (слово учителя или непрерывность
         названного): своё узнавание имени эпизоду не пишет; `heard` — мир сказал слово в этот миг."""
-        ep = self.lay("thing", (str(key),), ts=ts, felt=felt,
-                      trace={"place": None, "name": None, "walked": None, "slept": False, "heard": 0})
-        row = self._things.index(ep) if self._things[-1] is not ep else len(self._things) - 1
+        ep = self._at.get(("thing", (str(key),)))
+        if ep is None:
+            ep = self.lay("thing", (str(key),), ts=ts, felt=felt,
+                          trace={"place": None, "name": None, "walked": None, "slept": False, "heard": 0})
+        else:
+            ep.ts, ep.felt = float(ts), float(felt)                # прожит заново: когда и как — последнее
+        row = self._thing_row[str(key)]
         if place is not None:
             ep.trace["place"] = str(place)
         if name is not None:
             ep.trace["name"] = str(name)
         if heard:
             ep.trace["heard"] += 1
+            ep.weight += 1.0                                       # вес встречи — её события: слово мира …
         last = ep.trace["walked"]
         first = not bool((self._snap_of[:self._snap_n] == row).any())
         if scene is not None and np.any(scene) and (first or walked is None or last is None or float(walked) - float(last) >= 1.0):
             self._snap(unit(scene, np.float32), toward, cells.cpu().numpy().astype(np.int64), row)
             ep.trace["walked"] = None if walked is None else float(walked)
+            if not first:
+                ep.weight += 1.0                                   # … и снимок новой высоты глаза хода, не кадр взгляда
         return ep
 
     def recall_thing(self, cells, scene, toward, besides: "str | None", depth: float) -> "tuple[Episode | None, float]":
@@ -129,7 +138,7 @@ class Hippocampus:
         if n < 2 or scene is None or not np.any(scene):
             return None, 0.0
         of = self._snap_of[:n]
-        own = np.isin(of, [i for i, e in enumerate(self._things) if e.index[0] == besides])
+        own = of == (self._thing_row[besides] if besides in self._thing_row else -1)
         s = self._snap_scene[:n] @ unit(scene, np.float32)
         near = np.flatnonzero((s > out_of_ordinary(s)) & ~own)
         if not near.size:
@@ -205,7 +214,7 @@ class Hippocampus:
         return gone
 
     def clear(self) -> None:
-        self._eps, self._at, self._rows, self._things = [], {}, {}, []
+        self._eps, self._at, self._rows, self._things, self._thing_row = [], {}, {}, [], {}
         self._snaps(0, 0, 0)
 
     def mass(self) -> float:
