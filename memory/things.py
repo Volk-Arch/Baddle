@@ -119,9 +119,9 @@ class ThingFloor:
         return bc.lexeme_learn(lex, member, ph)
 
     def publish_thing(self, key: "str | None", name: "str | None" = None, taught: bool = False, view=None) -> bool:
-        """Вещь ⊕ имя — в одно окно ядра; `taught` сажает долговременное ребро вещь → имя (читают `thing_word`, назад —
-        `thing_of_name`): глубина ребра — сколько раз вещь назвали, не сколько кадров на неё смотрели. Кого публиковать,
-        решает зовущий; заряда узлам вещи окно не даёт. → удалось ли."""
+        """Вещь ⊕ имя держат свои сборки в поле, пока длится кадр (`Runtime.sense`); `taught` сажает долговременное ребро
+        вещь → имя (читают `thing_word`, назад — `thing_of_name`): глубина ребра — сколько раз вещь назвали, не сколько
+        кадров на неё смотрели. Кого публиковать, решает зовущий. → удалось ли."""
         k = str(key or "").strip()
         bc = self.rt.substrate.belief_core
         if not k or bc is None:
@@ -134,7 +134,7 @@ class ThingFloor:
         items = [(f"вещь:{k}", xi)]
         if nph is not None:
             items.append((nm, nph))
-        bc.accrete_window(items)
+        self.rt.sense(items)
         if nph is not None and taught:
             bc.plant_edge(xi, nph, durable=(f"вещь:{k}", nm))
         return True

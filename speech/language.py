@@ -147,7 +147,7 @@ class LLMGateway:
         abstraction_context = ""
         try:
             _bc = substrate.belief_core
-            _theme = [str(w) for w in (runtime._theme if runtime is not None else [])]
+            _theme = [str(w) for w in (runtime.theme() if runtime is not None else [])]
             _names = []
             for _k in _bc.held_keys()[:10]:
                 if str(_k).startswith(("слово:", "имя:")):

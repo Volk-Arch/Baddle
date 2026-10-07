@@ -413,7 +413,7 @@ class Gaze:
         xf = bc.phases(key)
         if xf is None:
             return dict(_empty)
-        k, sc = bc.step_from(xf, key, kind="место:", adapt=False)
+        k, sc = bc.step_from(xf, key, kind="место:")
         if k is None:
             return dict(_empty)
         return {"view": k[len("место:"):], "confidence": round(float(min(1.0, sc)), 3)}

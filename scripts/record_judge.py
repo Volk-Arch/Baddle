@@ -110,7 +110,8 @@ NEAR_M, NEAR_YAW_DEG, NEAR_RAD = 3.0, 30.0, np.radians(7.0)    # истина «
 
 
 class Names:
-    """Слово звучит ртом piper и входит ухом (`LearnedHearing.listen`), дальше речью в поле; мысль слышится событиями."""
+    """Учитель говорит слово — оно звучит полю целиком (`read_into_field`), мир ждёт, пока прозвучит; мысль слышится
+    событиями."""
 
     def __init__(self, rt, rec, now):
         import queue
@@ -118,7 +119,7 @@ class Names:
         self.rt, self.rec, self.chat = rt, rec, chat
         self.heard_out = queue.Queue()
         rt._event_subscribers.append(self.heard_out)
-        rt.tick(5)
+        rt.live(1.0)
         self.bc = rt.substrate.belief_core
         self.thought = 0
         self.named, self.name0, self.lap0, self.cont = {}, {}, [], {}
@@ -134,12 +135,9 @@ class Names:
                 self.thought += int(e["steps"])
 
     def speak(self, word: str) -> str:
-        from speech.mouth import synthesize
-        _sr, wav = synthesize(word)
-        heard = self.rt.ear.hearing.listen(np.asarray(wav, dtype=float), teacher=lambda _w: word)["text"]
-        if heard:
-            self.chat.read_into_field(self.rt, heard, "user_message")
-        return heard
+        self.chat.read_into_field(self.rt, word, "user_message")
+        self.rt.hear_out()
+        return word
 
     def name_of(self, form: str):
         m = self.bc.word_at(self.rt.ear.wave(form))
@@ -277,7 +275,7 @@ class Names:
             looks += len(rk)
             B.append(Bar(f"   {name}: рот называет словом", f"{spoke} из {len(rk)} ({spoke / max(1, len(rk)):.0%})", "", None))
         B.append(Bar("ложных имён", f"{false_n} из {looks}", "≤ 1%", false_n <= 0.01 * max(1, looks)))
-        B.append(Bar("мысль шла сама: шагов в закрытых боях", f"{self.thought} · тема «{', '.join(rt._theme[:8])}»",
+        B.append(Bar("мысль шла сама: шагов в закрытых боях", f"{self.thought} · тема «{', '.join(rt.theme()[:8])}»",
                      "> 0", self.thought > 0))
         return B
 
@@ -610,7 +608,9 @@ def talk_pass(rec) -> list:
     t0 = time.perf_counter()
     with open(os.path.join(ROOT, "docs", "etalon", "world_meori.md"), encoding="utf-8") as f:
         n_book = rt.ear.ingest_book(f.read(), source="etalon:meori", max_sentences=int(os.environ.get("TD_BOOK_N", "120")))
-    B = [Bar("книга · запись", f"{n_book} предложений за {time.perf_counter() - t0:.0f} с · {rec.name} {rec.n} кадров", "", None)]
+    rt.hear_out()                                         # книга звучит своё время мира, прежде чем тело поедет
+    B = [Bar("книга · запись", f"{n_book} предложений, рот ⊕ звучание за {time.perf_counter() - t0:.0f} с стенки · "
+             f"{rec.name} {rec.n} кадров", "", None)]
     walls, stamps, stop = [], [], threading.Event()
 
     def drive():
@@ -625,6 +625,7 @@ def talk_pass(rec) -> list:
             i += 1
 
     th = threading.Thread(target=drive, name="drive", daemon=True)
+    rt.clock_owner = th                                   # часы держит езда: реплика ждёт, пока прозвучит
     th.start()
     time.sleep(5.0)                                       # тело тронулось прежде, чем заговорили
     turns, words, recall = [], set(), None
@@ -636,15 +637,16 @@ def talk_pass(rec) -> list:
         dt = time.perf_counter() - a
         turns.append((dt, len(walls) - n0))
         print(f"\n[{n}/{len(THREAD)} · {dt:.0f} с · кадров за ход {turns[-1][1]}] ты: {msg}\nBADDLE: "
-              f"{(resp or '').strip()[:400]}\n  тема: {' '.join(str(x) for x in (rt._theme or [])) or '—'}", flush=True)
+              f"{(resp or '').strip()[:400]}\n  тема: {' '.join(str(x) for x in (rt.theme() or [])) or '—'}", flush=True)
         if msg.startswith("о чём"):
-            recall = ({str(x).split(":", 1)[-1].lower() for x in (rt._theme or [])} & words) - said
+            recall = ({str(x).split(":", 1)[-1].lower() for x in (rt.theme() or [])} & words) - said
         words |= said
         if rt._voice_thread is not None:
             rt._voice_thread.join(timeout=120)
     time.sleep(3.0)
     stop.set()
     th.join(timeout=30)
+    rt.clock_owner = None
     w = np.asarray(walls, dtype=float)
     third = max(1, w.size // 3)
     p_first, p_last = float(np.percentile(w[:third], 90)), float(np.percentile(w[-third:], 90))

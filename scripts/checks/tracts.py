@@ -11,7 +11,7 @@
   достигнутые строки (`sys.monitoring` LINE): без бара — строк организма на тракте · всего · сторожа `swallowed()`:
     достигнуты / не достигнуты / достигнуты и не сработали (кандидаты на снос);
   голос (чат): пустых ответов = 0 · рамки ассистента = 0 · тема поля называет собаку и работу.
-⊘ Не покрыто: радио · живая CARLA.
+⊘ Не покрыто: живая CARLA.
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ from checks import ROOT, Bar
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 import _tracts  # noqa: E402
 
-ORDER = ("chat", "drive", "book", "hearing", "idle", "night", "ui")
+ORDER = ("chat", "drive", "book", "idle", "night", "ui")
 FRAMES = 90                      # шагов на тракт (умолчание `_tracts`); тракт урезает сам: чат — корпус, ночь — цикл
 PKGS = ("house", "vision", "hearing", "body", "memory", "chem", "speech", "world", "api")
 FATAL = ("NameError", "UnboundLocalError", "AttributeError", "TypeError", "IndexError")
@@ -220,7 +220,7 @@ def measure(rt, order=ORDER, frames: int = FRAMES, seed: int = 0) -> tuple:
                 _ARMED[0] = False
                 _REC[0] = False
             rec.update(raised=Counter(_RAISED), hits=Counter(_HITS), lines=set(_LINES),
-                       swallow=_swallow_now() - sw0, theme=list(rt._theme) if t == "chat" else [])
+                       swallow=_swallow_now() - sw0, theme=list(rt.theme()) if t == "chat" else [])
             out[t] = rec
     finally:
         _uninstall(tool)
@@ -323,5 +323,5 @@ def run(ctx) -> list:
     bars.append(Bar("сторожа swallowed()", f"{len(g)}: достигнуты {len(reached)} · не достигнуты "
                     f"{len(g) - len(reached)} · достигнуты и не сработали {len(unfired)}", "", None))
     bars += _voice(got["chat"])
-    bars.append(Bar("⊘ не покрыто ни одним трактом", "радио · живая CARLA", "", None))
+    bars.append(Bar("⊘ не покрыто ни одним трактом", "живая CARLA", "", None))
     return bars

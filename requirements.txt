@@ -33,19 +33,11 @@ torchvision>=0.15
 # devices) for _disparity → depth. Optional; the sim provides synthetic stereo without it.
 opencv-python-headless>=4.8
 
-# ── Learned hearing / voice (optional) ─────────────────────────────────────
-# vosk = the STT word-teacher (process/listen_words) that decodes spoken words
-# while the cortex learns to hear them itself.
-vosk>=0.3.45
-# NOT a pip package: the intelligible VOICE (process/piper_voice) calls the standalone
-# piper.exe binary via subprocess — install it into $BADDLE_PIPER_DIR
-# (default %LOCALAPPDATA%/baddle_piper: piper/piper.exe + voices/<model>.onnx). Without
-# it the substrate has no mouth: it can neither read words (the mouth teaches the ear the
-# sound of every word) nor speak. See process/piper_voice.py and process/hearing.py.
-# text→phonemic cortical channel — text synthesised to pseudo-audio through the same
-# cochlear adapter as the mic. Needs the system espeak-ng binary too (Windows «eSpeak
-# NG»; Linux `apt install espeak-ng`). See adapters/phase_text_phonemic.py.
-phonemizer>=3.0
+# ── Voice (the mouth) ───────────────────────────────────────────────────────
+# NOT a pip package: the mouth (speech/mouth.py) calls the standalone piper.exe binary via subprocess — install it into
+# $BADDLE_PIPER_DIR (default %LOCALAPPDATA%/baddle_piper: piper/piper.exe + voices/<model>.onnx). Without it the substrate
+# has no mouth: it can neither read words (the mouth teaches the ear the sound of every word, `hearing/words.py`) nor
+# speak. Input is text: a word sounds to the field whole.
 
 # ── Dev / analysis scripts only (not needed at runtime) ────────────────────
 # matplotlib>=3.5    # scripts/phoneme_to_phases.py and other offline plots

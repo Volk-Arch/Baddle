@@ -1,65 +1,25 @@
-"""Learned hearing — words recognised top-down by DTW of cochlear trajectories against own exemplars; vosk teaches
-and atrophies; the core's succession tips an ambiguous sound. Чтение — тоже слух: незнакомое слово говорит рот, ухо
-кладёт его код (`code`).
+"""Слух от рта: вход — текст, и слово звучит субстрату целиком (Игорь 10-07: непрерывную речь пришлось бы резать, и в
+поле легли бы не слова). Незнакомое слово говорит рот (piper), улитка слышит: волна слова — форма его звука в кусках
+лог-времени от начала, к которой ухо привыкло своим голосом (`code`), и время его звука (`sound_time`) — столько слово
+держит свою сборку в поле. Чтение делит текст на предложения и слова.
 """
 from __future__ import annotations
 
 import re
-from typing import Optional
 
 import numpy as np
 
 from hearing.cochlea import CochlearPhaseAdapter
-from house.laws import NIGHT_FACTOR, NIGHT_FLOOR
 from house.laws import unit_rows as _unit_rows
 
 
-
-
-_DTW_CELLS = 4_000_000                                   # клеток динамики за раз (память, не физика)
-
-
-def _dtw_many(a: np.ndarray, bs) -> np.ndarray:
-    """DTW `a` до каждой из `bs`: цена 1 − cos, путь / (n + m); пустая — 9.9; антидиагональ — разом для всех."""
-    n, K = len(a), len(bs)
-    out = np.full(K, 9.9)
-    ms = np.array([len(b) for b in bs], dtype=int)
-    if n == 0 or K == 0 or not (ms > 0).any():
-        return out
-    step = max(1, _DTW_CELLS // ((n + 1) * (int(ms.max()) + 1)))
-    for s in range(0, K, step):
-        blk, mb = bs[s:s + step], ms[s:s + step]
-        M = int(mb.max())
-        if M == 0:
-            continue
-        C = np.ones((len(blk), n, M))
-        for k, b in enumerate(blk):
-            if len(b):
-                C[k, :, :len(b)] = 1.0 - (a @ np.asarray(b).T)        # (n, m) cosine distance
-        D = np.full((len(blk), n + 1, M + 1), 1e9)
-        D[:, 0, 0] = 0.0
-        for d in range(2, n + M + 1):
-            i = np.arange(max(1, d - M), min(n, d - 1) + 1)
-            j = d - i
-            D[:, i, j] = C[:, i - 1, j - 1] + np.minimum(np.minimum(D[:, i - 1, j], D[:, i, j - 1]), D[:, i - 1, j - 1])
-        live = np.flatnonzero(mb > 0)
-        out[s + live] = D[live, n, mb[live]] / (n + mb[live])
-    return out
-
-
 class LearnedHearing:
-    """Heard sound → word."""
+    """Слово → его волна и время звука; учит рот."""
 
-    _MIN_CONTRAST = 3      # fewer words → «не знаю»
-    _MATURE_EXPOSURES = 3  # hearings before a word is trusted alone
-
-    def __init__(self, succession=None):
-        self._succession = succession                # `Runtime._word_after`
+    def __init__(self):
         self._adapter = CochlearPhaseAdapter()
-        self._last_word: Optional[str] = None
-        self._trajectories: dict = {}                # word → [[(T,ch) frames, weight]]
-        self._n: dict = {}                           # word → exposures
         self._codes: dict = {}                       # сказанное ртом → волна, услышанная ухом; текст — у рта
+        self._dur: dict = {}                         # сказанное ртом → время звука, с
         # свой голос: темп (кадров улитки на кусок) ⊕ Уэлфорд формы по кускам (молчавший кусок не в счёт)
         self._tempo = None
         self._voice_n = None
@@ -67,25 +27,11 @@ class LearnedHearing:
         self._voice_m2 = None
         self._read_words = 0
         self._read_new = 0
-        # Уэлфорд DTW слова до своих образцов: хвост — своя изменчивость, не выбросы → бар среднее ⊕ k·σ, не MAD
-        self._match_n = 0
-        self._match_mean = 0.0
-        self._match_m2 = 0.0
-
-    def _fine_seq(self, wav) -> np.ndarray:
-        """→ (T, 2·каналы) единичных кадров: тембр ⊕ его изменение, свой средний цвет вычтен — адаптация в звуке,
-        без хранимого портрета голоса."""
-        E = self._frames(wav)
-        if E.shape[0] == 0:
-            return np.zeros((0, self._adapter.n_channels))
-        D = E - E.mean(axis=0)
-        seq = _unit_rows(D[np.any(D, axis=1)])
-        if len(seq) < 2:
-            return np.zeros((0, 2 * self._adapter.n_channels))
-        return _unit_rows(np.concatenate([seq[1:], _unit_rows(np.diff(seq, axis=0))], axis=1))
 
     #: зерно уха — кадров улитки (~30 мс): тоньше ухо не различает
     _GRAIN = 3
+    #: громче этой доли своего громкого уровня — звук слова, тише — пауза рендера (закон уха: шёпот и крик — одинаково)
+    _VOICED = 0.15
 
     def _frames(self, wav) -> np.ndarray:
         """Кадры 10 мс: log1p огибающей, сглаженной на зерно; тихие выброшены."""
@@ -99,28 +45,17 @@ class LearnedHearing:
         E = E[np.any(E, axis=1)]
         return E if E.shape[0] else np.zeros((0, self._adapter.n_channels))
 
-    @staticmethod
-    def _conf(d: float) -> float:
-        return round(float(max(0.0, 1.0 - d)), 3)
-
-    def learn(self, wav, word: str) -> None:
-        """Teacher's label → exemplar at weight 1 ⊕ familiar-distance update."""
-        w = str(word or "").strip().lower()
-        if not w:
-            return
-        seq = self._fine_seq(wav)
-        if seq.shape[0] == 0:
-            return
-        # teacher-labelled: cannot self-confirm
-        if w in self._trajectories:
-            d = float(_dtw_many(seq, [e for e, _wt in self._trajectories[w]]).min())
-            self._match_n += 1
-            delta = d - self._match_mean
-            self._match_mean += delta / self._match_n
-            self._match_m2 += delta * (d - self._match_mean)
-        self._trajectories.setdefault(w, []).append([seq, 1.0])
-        self._n.setdefault(w, 0)
-        self._n[w] += 1
+    def _voiced_s(self, wav) -> float:
+        """Время звука слова, с: окна 10 мс громче `_VOICED` своего громкого уровня (медиана окон выше медианы)."""
+        x = np.asarray(wav, dtype=float).reshape(-1)
+        win = max(1, int(self._adapter.sr * 0.01))
+        n = x.size // win
+        if n < 1:
+            return 0.01
+        e = np.sqrt((x[:n * win].reshape(n, win) ** 2).mean(axis=1))
+        med = float(np.median(e[e > 0])) if np.any(e > 0) else 0.0
+        loud = float(np.median(e[e > med])) if np.any(e > med) else med
+        return 0.01 * max(1, int((e > self._VOICED * loud).sum()))
 
     _K_FRAMES = 8                                          # кусков лог-времени на волну слова
     _SENT_RE = re.compile(r"[.!?…]+|\n\s*\n")            # точка или долгая пауза — разрыв цепи
@@ -160,18 +95,18 @@ class LearnedHearing:
         return max(1e-3, self._read_new / self._read_words)
 
     def _learn_from_mouth(self, words: list) -> int:
-        """Рот говорит партию, ухо кладёт код каждого → число слов."""
+        """Рот говорит партию, ухо кладёт код и время звука каждого → число слов."""
         from speech import mouth as piper_voice
         if not piper_voice.available():
             return 0
         said = piper_voice.say_words(list(words))
-        heard = {w: E for w, E in ((w, self._frames(wav)) for w, wav in said.items()) if E.shape[0] >= self._GRAIN}
+        heard = {w: (E, wav) for w, wav in said.items() for E in [self._frames(wav)] if E.shape[0] >= self._GRAIN}
         if not heard:
             return 0
         if self._tempo is None:
             # K кусков покрывают обычное своё слово
-            self._tempo = max(1, int(round(float(np.median([len(E) for E in heard.values()])) / self._K_FRAMES)))
-        shapes = {w: self._shape(E) for w, E in heard.items()}
+            self._tempo = max(1, int(round(float(np.median([len(E) for E, _w in heard.values()])) / self._K_FRAMES)))
+        shapes = {w: self._shape(E) for w, (E, _wav) in heard.items()}
         for f, m in shapes.values():
             if self._voice_n is None:
                 self._voice_n = np.zeros(self._K_FRAMES)
@@ -183,6 +118,7 @@ class LearnedHearing:
             self._voice_m2 = self._voice_m2 + d * (f - self._voice_mean)
         for w, (f, m) in shapes.items():
             self._codes[w] = self._own(f, m)
+            self._dur[w] = self._voiced_s(heard[w][1])
         return len(shapes)
 
     def _edges(self) -> np.ndarray:
@@ -239,140 +175,30 @@ class LearnedHearing:
             self._learn_from_mouth([w])
         return self._codes.get(w)
 
-    def _match_word(self, seq, expect: Optional[str] = None, mu: float = 0.0) -> tuple:
-        """Nearest word if out of the ordinary close (lower tail) and within the familiar distance; `expect` pulls in
-        by k·`mu`·σ, the familiar guard reads the raw distance. → (word|None, confidence)."""
-        from house.laws import OUT_OF_ORDINARY, adaptive_resonance_threshold
-        k = OUT_OF_ORDINARY / 1.4826                   # бар дома в σ
-        words = list(self._trajectories)
-        if len(words) < self._MIN_CONTRAST or seq.shape[0] == 0:
-            return (None, 0.0)
-        d_all = _dtw_many(seq, [e for w in words for e, _wt in self._trajectories[w]])
-        cut = np.cumsum([len(self._trajectories[w]) for w in words])[:-1]
-        near = [(float(s.min()), int(s.argmin())) for s in np.split(d_all, cut)]
-        dist = np.array([d for d, _i in near])
-        decide = dist
-        if expect in self._trajectories and mu > 0.0:
-            decide = dist.copy()
-            decide[words.index(expect)] -= k * float(mu) * float(dist.std())
-        best = int(np.argmin(decide))
-        rest = np.delete(decide, best)
-        if not float(decide[best]) < adaptive_resonance_threshold(rest, OUT_OF_ORDINARY, self._MIN_CONTRAST - 1,
-                                                                  robust=True, lower_tail=True):
-            return (None, self._conf(dist[best]))
-        if self._match_n >= 4:                         # farther than a word ever is from itself → unknown
-            sd_m = (self._match_m2 / self._match_n) ** 0.5
-            if float(dist[best]) > self._match_mean + k * sd_m:
-                return (None, self._conf(dist[best]))
-        self._trajectories[words[best]][near[best][1]][1] += 1.0   # выигравший образец +1 — ночь его держит
-        return (words[best], self._conf(dist[best]))
-
-    def recognise(self, wav) -> tuple:
-        """Bottom-up; no winner → tipped by the expected successor."""
-        seq = self._fine_seq(wav)
-        if seq.shape[0] == 0:
-            return (None, 0.0)
-        word, score = self._match_word(seq)
-        if word is None and self._last_word and self._succession is not None:
-            expect, conf = self._succession(self._last_word)
-            if expect:
-                word, score = self._match_word(seq, expect=expect, mu=max(0.0, float(conf)))
-        return (word, float(score))
-
-    _SIL_MS = 60           # shorter gap is inside a word
-    _MIN_WORD_MS = 90      # briefer is a click
-
-    def _segments(self, wav) -> list:
-        """Cut at silences; bar — fraction of its own loud level, so a whisper and a shout segment alike."""
-        x = np.asarray(wav, dtype=float).reshape(-1)
-        win = max(1, int(self._adapter.sr * 0.01))              # 10 ms frames
-        n = x.size // win
-        if n < 3:
-            return [x] if x.size else []
-        e = np.sqrt((x[:n * win].reshape(n, win) ** 2).mean(axis=1) + 1e-12)
-        # loud level, not median: on a mostly-pause turn the median is silence
-        med = float(np.median(e[e > 0])) if np.any(e > 0) else 0.0
-        loud_level = float(np.median(e[e > med])) if np.any(e > med) else med
-        bar = 0.15 * loud_level
-        loud = e > bar
-        segs, run = [], None
-        gap = 0
-        min_gap = max(1, int(self._SIL_MS / 10))
-        for i, is_loud in enumerate(loud):
-            if is_loud:
-                if run is None:
-                    run = i
-                gap = 0
-            elif run is not None:
-                gap += 1
-                if gap >= min_gap:
-                    if (i - gap - run) * 10 >= self._MIN_WORD_MS:
-                        segs.append(x[run * win:(i - gap) * win])
-                    run, gap = None, 0
-        if run is not None and (n - run) * 10 >= self._MIN_WORD_MS:
-            segs.append(x[run * win:])
-        return segs or ([x] if x.size else [])
-
-    def listen(self, wav, teacher=None) -> dict:
-        """Turn (at the cochlea's sr) → {text, source: self|teacher|mixed|none, words}; the teacher only when a segment
-        is missed, its words bind only if counts match segments."""
-        segs = self._segments(wav)
-        if not segs:
-            return {"text": "", "source": "none", "words": []}
-
-        heard = [self.recognise(s) for s in segs]
-        for i, (w, _s) in enumerate(heard):
-            if w is not None and self._n[w] < self._MATURE_EXPOSURES:
-                heard[i] = (None, 0.0)
-        words = [w for w, _ in heard]
-
-        if all(w is not None for w in words):
-            self._plant_sequence(words)
-            return {"text": " ".join(words), "source": "self", "words": words}
-
-        if teacher is None:
-            from hearing import teacher as listen_words
-            teacher = ((lambda w: listen_words.transcribe(w, self._adapter.sr))
-                       if listen_words.available() else None)
-        told = (teacher(np.asarray(wav, dtype=float)) or "").strip().lower() if teacher else ""
-        if not told:
-            return {"text": "", "source": "none", "words": []}
-        t_words = told.split()
-        if len(t_words) == len(segs):
-            for seg, w in zip(segs, t_words):
-                self.learn(seg, w)
-            self._plant_sequence(t_words)
-        source = "mixed" if any(w is not None for w in words) else "teacher"
-        return {"text": told, "source": source, "words": t_words}
-
-    def _plant_sequence(self, words: list) -> None:
-        for w in words:
-            if w:
-                self._last_word = w
+    def sound_time(self, word: str) -> float:
+        """Время звука слова, с; несказанное — сказать ртом; рта нет — 0."""
+        w = str(word or "").strip().lower()
+        if w and w not in self._dur:
+            self.code(w)
+        return float(self._dur.get(w, 0.0))
 
     def to_dict(self) -> dict:
         return {
-            "trajectories": {w: [[[[round(float(v), 4) for v in f] for f in ex], float(wt)] for ex, wt in exs]
-                             for w, exs in self._trajectories.items()},
-            "n": {w: int(c) for w, c in self._n.items()},
             "codes": {w: [round(float(v), 4) for v in c] for w, c in self._codes.items()},
+            "dur": {w: round(float(t), 3) for w, t in self._dur.items()},
             "voice": {"tempo": self._tempo,
                       "n": None if self._voice_n is None else [float(v) for v in self._voice_n],
                       "mean": None if self._voice_mean is None else np.round(self._voice_mean, 6).tolist(),
                       "m2": None if self._voice_m2 is None else np.round(self._voice_m2, 6).tolist()},
             "read": {"words": int(self._read_words), "new": int(self._read_new)},
-            "match": {"n": int(self._match_n), "mean": float(self._match_mean),
-                      "m2": float(self._match_m2)},
         }
 
     def load_dict(self, d: dict) -> None:
-        """No silent except: a swallowed error would look like «never learned»."""
+        """Без молчаливого except: проглоченная ошибка выглядела бы как «не учился»."""
         if not d:
             return
-        self._trajectories = {w: [[np.asarray(ex, dtype=float), float(wt)] for ex, wt in exs]
-                              for w, exs in d["trajectories"].items()}
-        self._n = {w: int(c) for w, c in d["n"].items()}
         self._codes = {w: np.asarray(c, dtype=float) for w, c in d["codes"].items()}
+        self._dur = {w: float(t) for w, t in d["dur"].items()}
         v = d["voice"]
         self._tempo = None if v["tempo"] is None else int(v["tempo"])
         self._voice_n = None if v["n"] is None else np.asarray(v["n"], dtype=float)
@@ -380,29 +206,3 @@ class LearnedHearing:
         self._voice_m2 = None if v["m2"] is None else np.asarray(v["m2"], dtype=float)
         self._read_words = int(d["read"]["words"])
         self._read_new = int(d["read"]["new"])
-        self._match_n = int(d["match"]["n"])
-        self._match_mean = float(d["match"]["mean"])
-        self._match_m2 = float(d["match"]["m2"])
-
-    def rem_downscale(self, factor: float = NIGHT_FACTOR, floor: float = NIGHT_FLOOR) -> int:
-        """Ночь уха — `house.laws.downscaled` (Tononi SHY, глубокое держится): ниже `floor` уходит, код слова остаётся
-        → число ушедших."""
-        from house.laws import downscaled
-        gone = 0
-        for w in list(self._trajectories):
-            kept = []
-            for ex, wt in self._trajectories[w]:
-                wt = downscaled(wt, factor, floor)
-                if wt < float(floor):
-                    gone += 1
-                else:
-                    kept.append([ex, wt])
-            if kept:
-                self._trajectories[w] = kept
-            else:
-                del self._trajectories[w]
-        return gone
-
-    def mass(self) -> float:
-        """Сумма весов образцов — доля уха в давлении сна."""
-        return float(sum(float(wt) for exs in self._trajectories.values() for _ex, wt in exs))

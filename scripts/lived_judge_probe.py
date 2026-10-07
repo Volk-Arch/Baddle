@@ -613,7 +613,7 @@ def live(condition: str, rt=None) -> dict:
                 s0, w0 = float(run.sim_time), time.time()
                 resp, _rid, _ln = rt.chat(msg, session_id="drive_talk")
                 talk.append((msg, (resp or "").strip(), time.time() - w0, float(run.sim_time) - s0,
-                             " ".join(str(x) for x in (rt._theme or []))))
+                             " ".join(str(x) for x in (rt.theme() or []))))
                 if rt._voice_thread is not None:
                     rt._voice_thread.join(timeout=60)
         threading.Thread(target=_talk, name="talk", daemon=True).start()

@@ -28,7 +28,6 @@ class PersistenceMixin:
                 "saved_at": _time.time(),
                 "soul": self.substrate.to_dict(),
                 "turns": list(self._chat_turns),
-                "voices": self.ear.to_dict(),
                 "hearing": self.ear._hearing.to_dict(),
                 "things": (self.thing._things.to_dict() if self.thing._things is not None else None),
                 "familiar": (self.thing._fam.to_dict() if self.thing._fam is not None else None),
@@ -73,10 +72,12 @@ class PersistenceMixin:
             raise ValueError(f"Bundle version mismatch: file={version!r}, current={BUNDLE_VERSION!r}")
         new_substrate = Substrate.from_dict(data["soul"])
         loop_data = data["loop"]
+        new_substrate.belief_core.wake_at(self._clock)            # среда просыпается в час дома; недозвучавшее не прожито
+        self._due.clear()
+        self._speech.clear()
         self.substrate = new_substrate
         self.loop.substrate = self.substrate
         self._chat_turns = [dict(t) for t in data["turns"]]
-        self.ear.load_dict(data["voices"])
         self.ear._hearing.load_dict(data["hearing"])
         tf = data["things"]
         if tf:

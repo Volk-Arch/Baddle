@@ -70,10 +70,9 @@
       <div class="drive-wrap">
         <nav class="act-bar" id="act-bar">
           <button type="button" class="act-btn active" data-act="eye">👁 глаз</button>
-          <button type="button" class="act-btn" data-act="radio">📻 радио</button>
         </nav>
 
-        <!-- ГЛАЗ — один на все источники: хост рисует POV в drive-stream. selectAct прячет его для radio. -->
+        <!-- ГЛАЗ — один на все источники: хост рисует POV в drive-stream. -->
         <div class="eye-shared" id="eye-shared">
           <div class="drive-view drive-view-main">
             <div class="drive-label">что видит</div>
@@ -102,20 +101,6 @@
           </div>
         </div>
 
-        <!-- ═══ радио — живой звук в ухо (чистый цифровой поток, не через микрофон). Загрузи
-             файлы, включи один сейчас, или отметь «станцию» ⭐ — субстрат сам включит её, когда
-             заскучает один. Хост: /api/sensor/radio* (api/routes/sensors.py), логика: static/radio.js. ═══ -->
-        <div class="act-panel" data-act="radio" id="radio-panel" hidden>
-          <div class="muted" style="font-size:12px;margin-bottom:8px;">чистый цифровой звук прямо в ухо — и субстрат может включить его <b>сам</b>, когда один (отметь станцию ⭐)</div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:9px;">
-            <button type="button" id="radio-add" class="drive-btn primary">＋ добавить файл</button>
-            <button type="button" id="radio-stop" class="drive-btn">■ стоп</button>
-            <span id="radio-status" class="muted" style="font-size:12px;"></span>
-            <input id="radio-file-input" type="file" accept="audio/*" hidden>
-          </div>
-          <div id="radio-list" style="display:flex;flex-direction:column;gap:5px;"></div>
-          <div class="muted" style="font-size:11px;margin-top:8px;font-style:italic;">WAV играет сразу; mp3/flac/ogg — если стоит soundfile. Файлы лежат в <code>radio/</code> — можно кидать туда и руками.</div>
-        </div>
       </div>
     </section>
 
@@ -125,7 +110,7 @@
           <span class="sl-icon">⚙</span><span class="sl-text">Рот</span><span class="muted sl-sub">URL · ключ · модель</span>
         </button>
         <button class="settings-launch-btn" type="button" data-settings-open="settings-audio-modal">
-          <span class="sl-icon">🔊</span><span class="sl-text">Голос и слух</span><span class="muted sl-sub">звук · микрофон</span>
+          <span class="sl-icon">🔊</span><span class="sl-text">Голос</span><span class="muted sl-sub">звук · громкость</span>
         </button>
         <button class="settings-launch-btn" type="button" data-settings-open="settings-state-modal">
           <span class="sl-icon">💾</span><span class="sl-text">Состояние</span><span class="muted sl-sub">сохранить · сессии · имя</span>
@@ -169,7 +154,7 @@
         <div class="modal-backdrop" data-settings-close></div>
         <div class="modal-card">
           <div class="modal-header">
-            <h2>Голос и слух</h2>
+            <h2>Голос</h2>
             <button class="icon-btn" data-settings-close title="Close">✕</button>
           </div>
           <div class="settings-section">
@@ -178,9 +163,6 @@
                 <span id="audio-icon" class="audio-icon">🔊</span>
               </button>
               <input id="audio-volume" type="range" min="0" max="100" value="70" class="audio-volume" title="Громкость голоса" />
-              <button id="mic-toggle" class="icon-btn mic-btn" title="Передать звук микрофона">
-                <span id="mic-icon" class="mic-icon">🎙</span>
-              </button>
             </div>
           </div>
         </div>
@@ -229,7 +211,6 @@
 <script src="/static/core.js"></script>
 <script src="/static/chat.js"></script>
 <script src="/static/settings.js"></script>
-<script src="/static/radio.js"></script>
 <script src="/static/interaction.js"></script>
 <script src="/static/thread.js"></script>
 </body>

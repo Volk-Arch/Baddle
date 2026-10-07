@@ -1,9 +1,13 @@
-"""Разговор: текст входит речью — слово волной своего звука узнаётся резонансом (`BeliefCore.hear`), соседние — ребро
-`W_asym`, предложение — эпизод гиппокампа. Сюрприз — причинная ошибка ядра, новизна — доля незнакомых. Ответ — язык.
+"""Разговор: текст входит речью — слово звучит субстрату целиком своим временем звука (`BeliefCore.sound`), узнаётся
+резонансом своей волны (`BeliefCore.hear`); соседние — ребро «что за чем», предложение на точке и реплика на своём конце —
+свёртка (`BeliefCore.wrap`), предложение — эпизод гиппокампа. Сюрприз — причинная ошибка ядра, новизна — доля
+незнакомых. Ответ — язык, когда реплика прозвучала.
 """
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+
+import re
 
 import numpy as np
 
@@ -71,67 +75,105 @@ def text_code(rt: "Runtime", text: str):
     return (np.angle(z) % (2 * np.pi)) if n else None
 
 
-def read_into_field(rt: "Runtime", text: str, source: str, charge: float = 0.0,
-                    max_sentences: "int | None" = None) -> dict:
-    """Текст по предложениям → поле (`_lay_speech`); времени не двигает — миги идут по часам мира. Коды — до замка
-    (рот говорит секундами). `charge` — значимость по слову зовущего. Одно слово собеседника — имя вещи под взглядом
-    (совместное внимание). → {sentences, words, new_words, surprise, novelty, episodes}."""
-    sentences, n_new = rt.ear.hearing.read(text)
-    if max_sentences is not None:
-        sentences = sentences[:max_sentences]
-    said = [[(w, ph) for w in words for ph in [rt.ear.wave(w)] if ph is not None] for _s, words in sentences]
-    heard = [w for phs in said for w, _p in phs]
+def read_into_field(rt: "Runtime", text: str, source: str, max_sentences: "int | None" = None) -> dict:
+    """Текст → звук во времени мира: слово звучит субстрату целиком своим временем (`BeliefCore.sound`) вслед за ещё
+    звучащим тем же голосом (`source`; разные голоса звучат разом), узнаётся резонансом своей волны; прожитое ложится
+    ключами мира, когда прозвучало (`Runtime.at`): конец слова — ребро от прежнего (Хебб во времени), точка — свёртка
+    предложения, со-удержание, эпизод, отклик чувства, пустая строка — свёртка абзаца, конец реплики — свёртка её частей и
+    аппрайзал; одно слово собеседника — имя вещи под взглядом в миг, когда прозвучало (совместное внимание). Времени дверь
+    не двигает — его живёт мир (`Runtime.live`, `Runtime.hear_out`). Коды — до замка (рот говорит секундами).
+    → {sentences, words, new_words, end — с мира, surprise, novelty, episodes}; три последних — когда прозвучит."""
+    paras, n_new, left = [], 0, max_sentences
+    for para in re.split(r"\n\s*\n", text or ""):
+        sentences, k = rt.ear.hearing.read(para)
+        n_new += k
+        if left is not None:
+            sentences, left = sentences[:left], max(0, left - len(sentences))
+        said = [[(w, ph, rt.ear.hearing.sound_time(w)) for w in words for ph in [rt.ear.wave(w)] if ph is not None]
+                for _s, words in sentences]
+        said = [phs for phs in said if phs]
+        if said:
+            paras.append(said)
+    n_words = sum(len(phs) for said in paras for phs in said)
+    laid = {"sentences": sum(len(said) for said in paras), "words": n_words, "new_words": n_new,
+            "surprise": 0.0, "novelty": 0.0, "episodes": []}
     with rt._core:
-        laid = _lay_speech(rt, said, n_new, source, charge)
-        if source == "user_message" and len(heard) == 1:
-            rt.thing.name_attended(heard[0])              # одна сессия записи с посадкой
-        return laid
+        bc = rt.substrate.belief_core
+        t = rt.speaks_until(source)                               # голос идёт вслед за ещё звучащим собой
+        heard = {"prev": None, "surprises": [], "chunks": [], "parts": []}
+        for said in paras:
+            for phs in said:
+                keyed = []
+                for w, ph, T in phs:
+                    k = bc.hear(ph, w)                              # та же волна — тот же узел, новая — дорожка
+                    bc.sound(k, ph, t, t + T, own=(source == "settled_thought"))
+                    t += T
+                    keyed.append((k, ph))
+                    rt.at(t, lambda k=k, ph=ph: _word_heard(rt, heard, k, ph))
+                rt.at(t, lambda keyed=keyed: _sentence_heard(rt, heard, keyed, source, laid))
+            rt.at(t, lambda: _paragraph_heard(rt, heard))
+        one = paras[0][0][0][0] if source == "user_message" and n_words == 1 else None
+        rt.at(t, lambda: _turn_heard(rt, heard, laid, one))
+        rt._speech[source] = t
+        laid["end"] = t
+    return laid
 
 
-def _lay_speech(rt: "Runtime", said: list, n_new: int, source: str, charge: float) -> dict:
-    """Узлы, рёбра, окно, эпизод, последнее слово в `_last_heard`; сюрприз — до посадки ребра. Под `rt._core`."""
-    ear, bc = rt.ear.hearing, rt.substrate.belief_core
-    n_words, surprises, last, episodes = 0, [], None, []
-    for phs in said:
-        if not phs:
-            continue
-        phs = [(bc.hear(ph, w), ph) for w, ph in phs]  # та же волна — тот же узел, новая — дорожка; текст — у рта
-        n_words += len(phs)
-        sent_s = []
-        for (_a, pa), (_b, pb) in zip(phs, phs[1:]):
-            if bc.n_nodes >= 2:
-                sent_s.append(bc.surprise(pa, pb))
-        surprises.extend(sent_s)
-        s_mean = float(np.mean(sent_s)) if sent_s else 0.0
-        # окно — всё предложение; через реплики не сцеплять (`planning/rejected.md`); абстракция — чанк точки
-        bc.accrete_window(phs, fray=1.0 + s_mean, charge=charge)
-        for (a, pa), (b, pb) in zip(phs, phs[1:]):
-            if a != b:
-                bc.plant_edge(pa, pb, durable=(a, b))
-        if len(phs) > 1:                                          # звезда со-удержания, единица на слово
-            wa = 1.0 / (len(phs) - 1)
-            for i, (a, pa) in enumerate(phs):
-                for b, pb in phs[i + 1:]:
-                    if a != b:
-                        bc.plant_assoc(pa, pb, weight=wa, durable=(a, b))
-        bc.close_sentence(phs)
-        code, _amp = bc.superpose([k for k, _ in phs])
-        ev_int = evoked_affect(rt, code)
-        if ev_int > 0.0:
-            from chem.appraisal import arouse
-            arouse(rt.loop.state.chem, ev_int)
-        episodes.append(rt.substrate.hippocampus.lay("sentence", [k for k, _ in phs], ts=float(rt.loop.ts),
-                                                     felt=float(rt.loop.state.valence), source=source, code=code))
-        last = (phs[-1][0], phs[-1][1])
-    if last is not None:
-        rt._last_heard = last
-        rt._theme = field_theme(rt)
-    surprise = float(np.mean(surprises)) if surprises else 0.0
-    novelty = (n_new / n_words) if n_words else 0.0
-    if n_words:
-        rt._appraise_and_apply(surprise, novelty, ear.novelty_optimum())
-    return {"sentences": len(said), "words": n_words, "new_words": n_new,
-            "surprise": surprise, "novelty": novelty, "episodes": episodes}
+def _word_heard(rt: "Runtime", heard: dict, k: str, ph) -> None:
+    """Конец слова: причинная ошибка ядра против прежнего слова, потом ребро прежнее → это (Хебб во времени)."""
+    bc = rt.substrate.belief_core
+    prev = heard["prev"]
+    if prev is not None:
+        if bc.n_nodes >= 2:
+            heard["surprises"].append(bc.surprise(prev[1], ph))
+        if prev[0] != k:
+            bc.plant_edge(prev[1], ph, durable=(prev[0], k))
+    heard["prev"] = (k, ph)
+
+
+def _sentence_heard(rt: "Runtime", heard: dict, keyed: list, source: str, laid: dict) -> None:
+    """Точка: звезда со-удержания (единица на слово), свёртка предложения, отклик чувства, эпизод."""
+    bc = rt.substrate.belief_core
+    heard["prev"] = None
+    if len(keyed) > 1:
+        wa = 1.0 / (len(keyed) - 1)
+        for i, (a, pa) in enumerate(keyed):
+            for b, pb in keyed[i + 1:]:
+                if a != b:
+                    bc.plant_assoc(pa, pb, weight=wa, durable=(a, b))
+    ck = bc.wrap(keyed)
+    if ck is not None:
+        heard["chunks"].append((ck, bc.phases(ck)))
+    code, _amp = bc.superpose([k for k, _p in keyed])
+    ev_int = evoked_affect(rt, code)
+    if ev_int > 0.0:
+        from chem.appraisal import arouse
+        arouse(rt.loop.state.chem, ev_int)
+    laid["episodes"].append(rt.substrate.hippocampus.lay("sentence", [k for k, _p in keyed], ts=float(rt.loop.ts),
+                                                         felt=float(rt.loop.state.valence), source=source, code=code))
+    rt._last_heard = keyed[-1]
+
+
+def _paragraph_heard(rt: "Runtime", heard: dict) -> None:
+    """Пустая строка (конец абзаца): его предложения — в одну свёртку; одно предложение — само себе часть."""
+    chunks, heard["chunks"] = heard["chunks"], []
+    pk = rt.substrate.belief_core.wrap(chunks) if len(chunks) > 1 else None
+    part = (pk, rt.substrate.belief_core.phases(pk)) if pk is not None else (chunks[0] if chunks else None)
+    if part is not None:
+        heard["parts"].append(part)
+
+
+def _turn_heard(rt: "Runtime", heard: dict, laid: dict, one: "str | None") -> None:
+    """Конец реплики: свёртка её абзацев (одного — нет: он и есть реплика), аппрайзал (сюрприз — средняя причинная ошибка,
+    новизна — доля незнакомых); одно слово собеседника — имя вещи под взглядом."""
+    rt.substrate.belief_core.wrap(heard["parts"])
+    s = heard["surprises"]
+    laid["surprise"] = float(np.mean(s)) if s else 0.0
+    laid["novelty"] = (laid["new_words"] / laid["words"]) if laid["words"] else 0.0
+    if laid["words"]:
+        rt._appraise_and_apply(laid["surprise"], laid["novelty"], rt.ear.hearing.novelty_optimum())
+    if one is not None:
+        rt.thing.name_attended(one)
 
 
 def field_theme(rt: "Runtime", k: int = 64) -> list:
@@ -177,9 +219,11 @@ def field_theme(rt: "Runtime", k: int = 64) -> list:
 
 def execute(rt: "Runtime", text: str, session_id: str | None = None,
             prev_session_indices: list[int] | None = None) -> tuple[str, int, list[str]]:
-    """Вход в поле → припоминание волной → ответ рта (голос этого боя). → (ответ, id ответа, строки резонанса)."""
-    rt._addressed = (str(text), "chat")             # отвечает этот круг — голос боя молчит
-    laid = read_into_field(rt, text, source="user_message")["episodes"]   # прожитое этим входом себя не припоминает
+    """Вход в поле → реплика прозвучала → припоминание волной → ответ рта. → (ответ, id ответа, строки резонанса)."""
+    rt._addressed = str(text)                       # отвечает этот круг — голос боя молчит
+    heard = read_into_field(rt, text, source="user_message")
+    rt.hear_out(heard["end"])                       # отвечают на прозвучавшее
+    laid = heard["episodes"]                        # прожитое этим входом себя не припоминает
     query = text_code(rt, text)
     sess_history = session_history(rt, session_id, prev_session_indices)
     lines: list[str] = []

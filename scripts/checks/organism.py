@@ -1,14 +1,13 @@
-"""organism — дом рождается, мысль идёт, мир называет вещь, связка туда и обратно, выученное ухом переживает рестарт.
+"""organism — дом рождается, мысль идёт, мир называет вещь, связка туда и обратно, слух от рта переживает рестарт.
 
 Нужен рот piper (слово в поле — волна его звука); без рта — пропуск. Каждая часть начинается с `pin()`. Бары:
-  мысль      речь ⊕ книга, 300 мигов → событий «settled» у слушателя снаружи ≥ 1 · узлы, тема, мс/миг, граф мига — печать
+  мысль      речь ⊕ книга прозвучали, 60 с мира → событий «settled» у слушателя снаружи ≥ 1 · узлы, тема, мс стенки на
+             секунду мира — печать
   имя        вещь под взглядом, мир сказал «дом · дома · дому» → имя вещи — одна из форм
   связка     save во временный файл → строгая загрузка (`_load_from_file`): узлов столько же · масса та же (±0.005) ·
-             имя вещи то же · загруженный дом живёт 50 мигов
-  ухо через рестарт (6 слов, 4 слышания с учителем):
-             связка пишется · слова те же · узнаёт сам ≥ 4/6 (шум 0.06) · доля учителя продолжается (= жизни 1, < 1) ·
-             страж знакомого расстояния n ≥ 4 · «самолёт» не узнан · жизнь, не слушавшая, слов не стёрла
-Доля учителя — счёт учителя самой проверки на тех же клипах (`listen`): счётчиков в ухе нет."""
+             имя вещи то же · загруженный дом живёт 10 с
+  слух через рестарт (6 слов прочитаны):
+             связка пишется · волны слов те же · время звука то же · жизнь, не читавшая, слов не стёрла"""
 from __future__ import annotations
 
 import os
@@ -48,24 +47,28 @@ def _thought_name_bundle(bars: list) -> None:
     rt = runtime()
     heard = queue.Queue()
     rt._event_subscribers.append(heard)                       # организм слушают снаружи — как интерфейс
-    rt.tick(5)
+    rt.live(1.0)
     chat.read_into_field(rt, TEXT, "user_message")
+    rt.hear_out()
     bc = rt.substrate.belief_core
     labels = [bc.label(k) for k in bc._key_at if k and k.startswith("слово:")]
     bars.append(Bar("речь в поле: узлов · слов", f"{bc.n_nodes} · {len(labels)}: {' '.join(labels[:8])}", "", None))
-    bars.append(Bar("тема", " ".join(rt._theme[:8]), "", None))
+    bars.append(Bar("тема", " ".join(rt.theme()[:8]), "", None))
     rt.ear.ingest_book(Path(ROOT, "docs", "etalon", "world_meori.md").read_text(encoding="utf-8"), source="etalon:meori")
+    rt.hear_out()
     bars.append(Bar("после книги: узлов · масса", f"{bc.n_nodes} · {bc.mass():.2f}", "", None))
+    while not heard.empty():                                  # мысль во время чтения — не в счёт
+        heard.get()
     t0 = time.perf_counter()
-    rt.tick(300)
+    rt.live(60.0)
     dt = time.perf_counter() - t0
     ev = []
     while not heard.empty():
         ev.append(heard.get())
     settled = [e for e in ev if e["kind"] == "settled"]
-    bars.append(Bar("300 мигов: мысль оседает (settled)", f"{len(settled)}"
+    bars.append(Bar("60 с мира: мысль оседает (settled)", f"{len(settled)}"
                     + (f" · {' '.join(map(str, settled[0]['itog'][:6]))}" if settled else ""), "≥ 1", len(settled) >= 1))
-    bars.append(Bar("миг: мс · граф записан", f"{1000 * dt / 300:.2f} мс · {bc._io.graph is not None}", "", None))
+    bars.append(Bar("среда: мс стенки на секунду мира", f"{1000 * dt / 60.0:.1f} мс", "", None))
 
     tf, t = rt.thing, rt.thing._things_core()
     w = t.open((0.0, 0.0), 0.1)
@@ -89,76 +92,44 @@ def _thought_name_bundle(bars: list) -> None:
     bars.append(Bar("связка: имя вещи после загрузки", f"{name2}", f"= {name}", name2 == name))
     own = rt2.thing.thing_word(f"t{w}")[0]
     bars.append(Bar("имя, что даёт загруженный дом", f"{b2.label(own) if own else None}", "", None))
-    rt2.tick(50)
-    bars.append(Bar("загруженный дом живёт 50 мигов", "живёт", "без исключений", True))
+    rt2.live(10.0)
+    bars.append(Bar("загруженный дом живёт 10 с", "живёт", "без исключений", True))
 
 
-# ── ухо через рестарт ──
-
-def _share(h, clips) -> float:
-    """Доля клипов, где ухо звало учителя (`listen` — единственный путь слышания)."""
-    from checks.ear import _Teacher
-    t = _Teacher()
-    for w, x in zip(WORDS, clips):
-        t.truth = w
-        h.listen(x, teacher=t)
-    return t.calls / len(clips)
-
-
-def _vocab(rt) -> set:
-    return set(rt.ear.hearing.to_dict()["trajectories"])        # выученное видно в связке
-
+# ── слух через рестарт ──
 
 def _ear_restart(bars: list) -> None:
-    from speech.mouth import synthesize
     _pin()
-    rng = np.random.default_rng(23)
-
-    def say(w, noise=0.0):
-        x = np.asarray(synthesize(w)[1], dtype=float)
-        if noise:
-            x = x + rng.normal(0, float(np.sqrt((x ** 2).mean())) * noise, x.size)
-        return x
-
     tmp = Path(tempfile.mkdtemp()) / "bundle.json"
-    rt = runtime()                                              # жизнь 1 — учится
-    for r in range(4):
-        for w in WORDS:
-            rt.ear.hearing.learn(say(w, noise=0.03 * r), w)
+    rt = runtime()                                              # жизнь 1 — читает
+    rt.ear.hearing.read(" ".join(WORDS))
     res = rt.save(tmp)
-    bars.append(Bar("ухо: связка пишется", f"{res['bytes'] / 1024:.0f} KB" if res["ok"] else res["error"], "ok",
+    bars.append(Bar("слух: связка пишется", f"{res['bytes'] / 1024:.0f} KB" if res["ok"] else res["error"], "ok",
                     bool(res["ok"])))
-    clips = [say(w, noise=0.06) for w in WORDS]                 # те же клипы узнавания и доли учителя
-    share1 = _share(rt.ear.hearing, clips)                      # после save: связку не трогает
-
+    h1 = rt.ear.hearing.to_dict()
     rt2 = runtime()                                             # жизнь 2 — из связки
     rt2.load(tmp)
-    v2 = _vocab(rt2)
-    bars.append(Bar("ухо: слова после рестарта", f"{len(v2)}/{len(WORDS)}", "те же", v2 == set(WORDS)))
-    hits = sum(1 for x, w in zip(clips, WORDS) if rt2.ear.hearing.recognise(x)[0] == w)
-    bars.append(Bar("ухо: узнаёт сам после рестарта", f"{hits}/{len(WORDS)}", "≥ 4", hits >= 4))
-    match_n = rt2.ear.hearing.to_dict()["match"]["n"]
-    unknown, _ = rt2.ear.hearing.recognise(say("самолёт"))
-    share2 = _share(rt2.ear.hearing, clips)
-    bars.append(Bar("ухо: доля учителя продолжается", f"{share1:.3f} → {share2:.3f}", "= жизни 1, < 1",
-                    abs(share2 - share1) < 1e-9 and share1 < 1.0))
-    bars.append(Bar("ухо: страж знакомого расстояния", f"n = {match_n}", "≥ 4", match_n >= 4))
-    bars.append(Bar("ухо: незнакомое «самолёт» не узнано", f"{unknown!r}", "None", unknown is None))
-
-    rt3 = runtime()                                             # жизнь, не слушавшая, — связку не стирает
+    h2 = rt2.ear.hearing.to_dict()
+    same = [w for w in WORDS if w in h2["codes"] and h2["codes"][w] == h1["codes"][w]]
+    bars.append(Bar("слух: волны слов после рестарта", f"{len(same)}/{len(WORDS)}", "те же", len(same) == len(WORDS)))
+    dur = [w for w in WORDS if w in h2["dur"] and h2["dur"][w] == h1["dur"][w]]
+    bars.append(Bar("слух: время звука после рестарта", f"{len(dur)}/{len(WORDS)} · "
+                    + " ".join(f"{w} {h1['dur'][w]:.2f}" for w in WORDS), "те же", len(dur) == len(WORDS)))
+    rt3 = runtime()                                             # жизнь, не читавшая, — связку не стирает
     rt3.load(tmp)
     rt3.save(tmp)
     rt4 = runtime()
     rt4.load(tmp)
-    v4 = _vocab(rt4)
-    bars.append(Bar("ухо: жизнь, не слушавшая, слов не стёрла", f"{len(v4)}/{len(WORDS)}", "те же", v4 == set(WORDS)))
+    v4 = set(rt4.ear.hearing.to_dict()["codes"])
+    bars.append(Bar("слух: жизнь, не читавшая, слов не стёрла", f"{len(v4 & set(WORDS))}/{len(WORDS)}", "те же",
+                    set(WORDS) <= v4))
 
 
 def run(ctx) -> list:
     if not mouth():
         return [Bar("organism", "рта нет — пропущено", "", None)]
     bars = []                                                  # бары, намеренные до падения, остаются в таблице
-    for part, fn in (("мысль · имя · связка", _thought_name_bundle), ("ухо через рестарт", _ear_restart)):
+    for part, fn in (("мысль · имя · связка", _thought_name_bundle), ("слух через рестарт", _ear_restart)):
         try:
             fn(bars)
         except Exception:

@@ -153,39 +153,10 @@ body {
 /* Audio channels mixer — now lives inline в Settings modal (was floating
    panel прежде). Sliders bind через `_bindMixerChannel`; visibility
    handled by modal open/close. */
-.mic-btn {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 4px 8px;
-}
-.mic-btn .mic-icon { font-size: 14px; line-height: 1; }
-
-/* Mic send pulse — brief gold flash когда кусок микрофона ушёл по WS */
-.mic-btn.is-sending {
-  border-color: #fbbf24;
-  box-shadow: 0 0 8px rgba(251, 191, 36, 0.55);
-}
-
-.mic-btn.is-on {
-  color: var(--positive);
-  border-color: var(--positive);
-  box-shadow: 0 0 8px rgba(52, 211, 153, 0.3);
-  animation: mic-pulse 2s ease-in-out infinite;
-}
 .icon-btn.is-error {
   color: var(--danger, #ef4444);
   border-color: var(--danger, #ef4444);
   box-shadow: 0 0 6px rgba(239, 68, 68, 0.4);
-}
-.mic-btn.is-error {
-  color: var(--negative);
-  border-color: var(--negative);
-}
-@keyframes mic-pulse {
-  0%, 100% { box-shadow: 0 0 6px rgba(52, 211, 153, 0.25); }
-  50% { box-shadow: 0 0 14px rgba(52, 211, 153, 0.55); }
 }
 
 /* ── Modal ──────────────────────────────────────────────────────────── */

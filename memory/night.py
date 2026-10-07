@@ -1,4 +1,4 @@
-"""Ночь — консолидация без языка: спад ям и рёбер веры (Tononi SHY), гиппокампа и уха, сон органов зрения; зовут её
+"""Ночь — консолидация без языка: спад ям и рёбер веры (Tononi SHY) и гиппокампа, сон органов зрения; зовут её
 давление сна и суточная фаза тела (`maybe_run`)."""
 from __future__ import annotations
 
@@ -18,13 +18,12 @@ def in_night(timewaves: Any, target_hour: float = REM_TARGET_HOUR,
 
 
 def run_rem_cycle(substrate: Any, *, runtime: Any = None) -> dict:
-    """Спад веры → индекс коре → спад гиппокампа → спад уха → сон органов зрения."""
+    """Спад веры → индекс коре → спад гиппокампа → сон органов зрения."""
     summary: dict = {"belief": {"pruned": len(substrate.belief_core.rem_downscale())}}
     if runtime is not None:
         summary["replay"] = runtime.thing.replay()      # до спада индекса
     summary["hippocampus"] = {"atrophied": substrate.hippocampus.rem_downscale()}
     if runtime is not None:
-        summary["hearing"] = {"atrophied": runtime.ear.hearing.rem_downscale()}
         summary["wave_organs"] = runtime.sleep_wave_organs()
     return summary
 
@@ -32,9 +31,9 @@ def run_rem_cycle(substrate: Any, *, runtime: Any = None) -> dict:
 def maybe_run(rt: Any, mass: float) -> bool:
     """Двухпроцессная модель: в ночном окне — раз за окно, если масса выросла с пробуждения; удвоенная — в любой час.
     `mass` — масса всех хранилищ мига (`Runtime._mass`); после ночи масса пробуждения = нынешняя, давление — ноль.
-    Пока тело живёт мир (`rt._drive_run`), сна нет (Saper, Scammell & Lu 2005). → была ли ночь."""
+    Пока тело живёт мир (`rt._drive_run`) или речь ещё звучит, сна нет (Saper, Scammell & Lu 2005). → была ли ночь."""
     run = rt._drive_run
-    if run is not None and run.running:
+    if (run is not None and run.running) or max(rt._speech.values(), default=0.0) > rt._clock:
         return False
     night = in_night(rt.substrate.timewaves)
     if not night:

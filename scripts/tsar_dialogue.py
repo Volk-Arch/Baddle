@@ -4,10 +4,10 @@
 что в тот же миг держит ПОЛЕ, — чтобы было видно, откуда ответ: из поля или из нити.
 
 ⊗ Прежний царь-прогон (до 09-12) стоял на эмбеддере, графе, аналогиях и think-действиях — снесён с ними. Этот собран
-из того, что осталось: `ingest_book` (слова ртом), `chat`, `_think_step` в такте, `run_rem_cycle`.
+из того, что осталось: `ingest_book` (слова ртом), `chat`, поток среды (`Runtime.live`), `run_rem_cycle`.
 
 Что показывает каждый ход (печатается под ответом):
-  тема      — `rt._theme`: держимые чанки глубоким вперёд, потом слова, хабы вон (то, что «о чём:» получает рот)
+  тема      — `rt.theme()`: держимые чанки глубоким вперёд, потом слова, хабы вон (то, что «о чём:» получает рот)
   чанки     — сколько долговременных чанков держит ядро и три самых глубоких (имя ртом, если дано; члены)
   причинно  — `causal_completion` от последнего услышанного слова: причина ← · следствие → по рёбрам `W_asym`
   всплыло   — строки резонанса гиппокампа с провенансом (читал · говорил собеседник · своя фраза · сам додумался)
@@ -117,7 +117,7 @@ def _causal(rt, bc) -> str:
 
 
 def _readout(emit, rt, bc) -> None:
-    emit(f"  тема: {' '.join(str(x) for x in (rt._theme or [])) or '—'} · держит слов {len(bc.held_keys())}")
+    emit(f"  тема: {' '.join(str(x) for x in (rt.theme() or [])) or '—'} · держит слов {len(bc.held_keys())}")
     n, rows = _chunks(bc)
     emit(f"  чанки: {n}" + (" · " + " · ".join(rows) if rows else ""))
     emit(f"  причинно: {_causal(rt, bc)}")
@@ -138,22 +138,24 @@ def main() -> int:
     t0 = time.perf_counter()
     with open(os.path.join(ROOT, "docs", "etalon", "self_physics.md"), encoding="utf-8") as f:
         n_self = rt.ear.ingest_book(f.read(), source="self:physics", max_sentences=80)
+    rt.hear_out()                                                  # голоса разные звучат разом — вторая книга после первой
     with open(os.path.join(ROOT, "docs", "etalon", "world_meori.md"), encoding="utf-8") as f:
         n_meori = rt.ear.ingest_book(f.read(), source="etalon:meori", max_sentences=200)
+    rt.hear_out()                                                  # книга звучит своё время мира
     emit.note(f"{time.perf_counter() - t0:.0f}s\n")
     emit(f"# setup: физика себя {n_self} предложений ⊕ Меори {n_meori} — прочитаны ртом за "
          f"{time.perf_counter() - t0:.0f} с; ухо знает {len(rt.ear.hearing._codes)} слов, ядро держит "
          f"{bc.n_nodes} узлов, чанков {sum(1 for k in bc.to_dict()['basins'] if str(k).startswith('chunk:'))}\n")
 
-    # покой: мысль ходит сама (такт), осевшее озвучивается ртом. Итоги боёв — события `settled`, взятые той же
+    # покой: мысль течёт сама (поток среды), осевшее озвучивается ртом. Итоги боёв — события `settled`, взятые той же
     #   подпиской, что у потока SSE: очередь без предела держит все, тогда как лента событий рантайма обрезана до ста
-    emit.note("▸ покой: 150 тактов, мысль идёт сама… ")
+    emit.note("▸ покой: 30 с мира, мысль идёт сама… ")
     t0 = time.perf_counter()
     n_turns0 = len(rt._chat_turns)
     sub: queue.Queue = queue.Queue()
     rt._event_subscribers.append(sub)
     try:
-        rt.tick(150)
+        rt.live(30.0)
     finally:
         rt._event_subscribers.remove(sub)
     settled = []

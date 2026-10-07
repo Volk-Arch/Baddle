@@ -1,6 +1,6 @@
-"""Runtime — дом: органы одним экземпляром, две двери чувств (кадр и закон источника — `feed_video_frame`; речь и звук — у уха
-и разговора), время (`live`), миг (ночь · шаг мысли · химия · бой мысли), аппрайзал входа — один на речь, звук и кадр, события
-наружу. Миг поля — `MOMENT_S` времени мира."""
+"""Runtime — дом: органы одним экземпляром, две двери чувств (кадр и закон источника — `feed_video_frame`; речь — у
+разговора), время мира (`live`): поле мысли — среда, живущая зерном уха, химия и ночь — на своём миге (`MOMENT_S`); мысль —
+чтение потока среды; аппрайзал входа — один на речь и кадр; события наружу."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from chem.loop import MainLoop
+from house.laws import MOMENT_S
 from house.substrate import Substrate
 from speech.language import LLMConfig, LLMGateway
 
@@ -27,6 +28,9 @@ def _default_llm_config() -> LLMConfig:
 
 
 class Runtime(PersistenceMixin):
+    #: миг тела и химии, с мира (`house.laws`); у поля мысли мига нет
+    MOMENT_S = MOMENT_S
+
     def __init__(
         self,
         llm_config: LLMConfig | None = None,
@@ -36,13 +40,13 @@ class Runtime(PersistenceMixin):
         self.substrate = Substrate.fresh(sync_time_to_now=True)
         self._chat_turns: list[dict] = []
         self._drive_run = None
-        # бой мысли (`_bout_tick`): ход переносит энергию держимого, не создаёт её; `voiced` — уже озвучен
-        self._bout: dict = {"open": False, "voiced": True, "cursor": None, "path": [], "ticks": 0, "id": 0}
+        # мысль — куда течёт поток среды (`_thought`): бой открывается, когда поток держит слышимым что-то не из чувств,
+        #   и оседает, когда иссяк; `voiced` — уже озвучен
+        self._bout: dict = {"open": False, "voiced": True, "path": [], "at": [], "t0": 0.0, "id": 0}
         # план — места последнего боя, ходившего по местам; бой по вещи или слову его не стирает
         self._plan: list = []
         self._plan_id: int = -1
-        self._held_seen: set = set()                      # толчок = новое сверх держимого прошлого такта
-        # давление сна (Tononi SHY): прирост массы над массой пробуждения; энергия шага мысли делится на 1 + давление;
+        # давление сна (Tononi SHY): прирост массы над массой пробуждения; приём потока делится на 1 + давление;
         #   зовёт ночь (`memory.night`)
         self._mass_waking: float = 0.0
         self._pressure: float = 0.0
@@ -52,26 +56,27 @@ class Runtime(PersistenceMixin):
         self._surprise_lived = Lived(200.0, 30, 2.0, robust=True)   # единица — входы
         self._n_inputs: int = 0
         self._last_heard: "tuple[str, Any] | None" = None  # слово и его фазы
-        # реплика, ждущая ответа: (текст, «voice» — отвечает голос боя, что она открыла | «chat» — круг разговора)
-        self._addressed: "tuple[str, str] | None" = None
-        self._theme: list = []
+        # реплика, на которую отвечает круг разговора (`speech.conversation.execute`): голос боя молчит
+        self._addressed: "str | None" = None
         from hearing.ear import Ear
         self.ear = Ear(self)
         self.llm_gateway = LLMGateway(llm_config or _default_llm_config())
         if llm_config is None:
             self._apply_runtime_config_file()
         self.loop = MainLoop(substrate=self.substrate)
-        # часы поля: держит источник кадров или стенка
+        # часы мира: держит источник кадров (харнесс объявляет свой поток `clock_owner`) или стенка
         self._clock: float = 0.0
-        self._moment_at: float = self.MOMENT_S
+        self._chem_at: float = self.MOMENT_S
+        self._frame_dt: float = self.MOMENT_S          # кадр глаза держит увиденное на своё время
+        self.clock_owner = None
+        self._speech: dict = {}                        # голос → с мира, когда смолкнет поставленное им
+        self._due: list = []                           # ключи мира во времени: (с мира, порядок, что ложится)
+        self._due_n = 0
         self._clock_thread: Optional[Any] = None
         self._clock_stop: Optional[Any] = None
         self._active_sessions: dict[str, list[int]] = {}
         self._voice_thread = None
-        self._cochlear_adapter = self.ear._hearing._adapter    # одна улитка: ухо и голос
         self._birth_organs()
-        from memory.sound import SoundMemory
-        self.sound_memory = SoundMemory(self)
         self.data_path: Optional[Path] = (
             Path(data_path).expanduser().resolve() if data_path is not None
             else (default_data_path() if auto_load else None)
@@ -103,7 +108,7 @@ class Runtime(PersistenceMixin):
 
     def _birth_organs(self) -> None:
         """Органы тела и зрения — по одному на дом. `_core` — один RLock ядра и гиппокампа (их пишут несколько потоков);
-        сессия записи держит его целиком, рот и учитель уха зовутся вне его."""
+        сессия записи держит его целиком, рот зовётся вне его."""
         import threading
         self._core = threading.RLock()
         from body.acts import Acts
@@ -135,17 +140,23 @@ class Runtime(PersistenceMixin):
         """Кадр пары ⊕ закон источника → след. Тонкий такт (`parvo` ложно) — тело: чем кадр прожит (`Wheel.live_frame`),
         каналы ⊕ отолиты (`Body.sense`), руль по пути (`_motor_emit`); глазной миг (`Vision.moment`) — у кого есть кадр:
         `frame` None — тонкий такт без глаза. `parvo` — поток глаза: тело не чувствует (поворот копился бы вдвое) и не
-        рулит. `below` — боль снизу (колёса о край земли), не удар о тело.
+        рулит. `below` — боль снизу (колёса о край земли), не удар о тело. Увиденное держит свою сборку в поле на `dt`.
         `scripts/_tracts.py` passes only the keywords named here: a renamed parameter silently drops out."""
         self.wheel.live_frame(crashed, crash_speed, depth_law, dt, parvo, below)
         if not parvo:
             self.body.sense(depth_law or self.law or {}, dt, (depth_law or {}).get("t"))
         if depth_law is not None:
             self.law = depth_law
+        if frame is not None:
+            self._frame_dt = float(dt)
         trace = {"thin": True} if frame is None else self.vision.moment(frame, frame_right, depth_law, dt)
         if not parvo:
             self.wheel._motor_emit(trace, depth_law)
         return trace
+
+    def sense(self, items) -> None:
+        """Увиденное (вещь, её имя, место) держит свою сборку в поле, пока длится кадр; под замком ядра."""
+        self.substrate.belief_core.sense(items, self._clock, self._clock + self._frame_dt)
 
     # ── аппрайзал входа ──
 
@@ -161,8 +172,8 @@ class Runtime(PersistenceMixin):
         st = self.loop.state
         post = self.substrate.posteriors
         s = max(0.0, min(1.0, float(surprise)))
-        # из ряда вон над прожитым (одна ось речи, кадра, звука): залп NE и впитывание постериорами — их единственный
-        #   учитель; тоническое возбуждение ниже — на всякий вход
+        # из ряда вон над прожитым (одна ось речи и кадра): залп NE и впитывание постериорами — их единственный учитель;
+        #   тоническое возбуждение ниже — на всякий вход
         if self._surprise_lived.out_of_ordinary(s):
             nudge(st.chem, 2, AROUSAL_NE * s)
             for i, axis in enumerate(CHEM_AXES):
@@ -188,42 +199,59 @@ class Runtime(PersistenceMixin):
 
     # ── время ──
 
-    #: миг поля, с мира — собственный темп; вход толкает поле, не тикает
-    MOMENT_S = 0.2
-
     def live(self, dt: float) -> float:
-        """Прошло `dt` с мира: поле проходит уместившиеся миги → с до следующего мига."""
+        """Прошло `dt` с мира: среда живёт зёрнами до нового часа; ключи мира (`at`) ложатся в свой час, химия и ночь — на
+        своих мигах; мысль читается из потока. → с до следующего мига химии."""
+        import heapq
         with self._core:
             self._clock += float(dt)
-            while self._clock >= self._moment_at - 1e-9:          # 1e-9 — округление суммы шагов
-                self._moment_at += self.MOMENT_S
-                self._moment()
-            return self._moment_at - self._clock
+            bc = self.substrate.belief_core
+            while True:
+                t = min(self._chem_at, self._due[0][0] if self._due else float("inf"), self._clock)
+                self._thought(bc.live_to(t, self._pressure))
+                if self._due and self._due[0][0] <= t + 1e-9:          # 1e-9 — округление суммы шагов
+                    heapq.heappop(self._due)[2]()
+                elif self._chem_at <= t + 1e-9:
+                    self._chem_at += self.MOMENT_S
+                    self._chem_moment()
+                else:
+                    break
+            return self._chem_at - self._clock
 
-    def tick(self, n: int = 1) -> None:
-        self.live(n * self.MOMENT_S)
+    def at(self, t: float, fn) -> None:
+        """Ключ мира: `fn` ложится, когда время мира дойдёт до `t`."""
+        import heapq
+        self._due_n += 1
+        heapq.heappush(self._due, (float(t), self._due_n, fn))
 
-    def _moment(self) -> None:
-        """Один миг (под замком ядра): ночь → ход мысли → субстрат (`MainLoop`) → бой мысли."""
+    def _chem_moment(self) -> None:
+        """Миг химии (под замком ядра): ночь или давление сна → субстрат (`MainLoop`)."""
         from memory.night import maybe_run as maybe_rem
         mass = self._mass()
         self._pressure = 0.0 if maybe_rem(self, mass) else self._sleep_pressure(mass)
-        _bc = self.substrate.belief_core
-        from chem.state import flow
-        _flow = flow(self.loop.state.chem)
-        # шаг от курсора по «что за чем» несёт энергию курсора; где продолжить нечем или энергии нет — мысль гаснет сама
-        _decay = 0.85 + 0.15 * _flow
-        _b = self._bout
-        _nxt, _energy = _bc.moment(_b["cursor"], bool(_b["open"]), _decay, self._pressure)
-        _step = [(_nxt, _energy)] if _nxt is not None else []
         self.loop.tick(dt=self.MOMENT_S)
 
-        _settled = self._bout_tick(_bc, _step)
-        if _settled:
-            self._emit_event("settled", _settled)
-            if not _settled["voiced"]:
-                from speech.inner_voice import voice
-                voice(self, _settled)
+    def speaks_until(self, voice: str) -> float:
+        """С мира, когда смолкнет поставленное голосом `voice` (собеседник, книга, свой) — не раньше, чем сейчас."""
+        return max(float(self._clock), float(self._speech.get(voice, 0.0)))
+
+    def hear_out(self, until: "float | None" = None) -> None:
+        """Сказанное звучит до `until` (всё поставленное — без него): часы держит мир (стенка, кадры) — ждать, пока
+        прозвучит; никто или держатель ушёл — прожить самому."""
+        import time as _time
+        end = max(self._speech.values(), default=0.0) if until is None else float(until)
+        while self._clock < end - 1e-9:
+            if not self._clock_owned():
+                self.live(end - self._clock)
+                return
+            _time.sleep(0.02)
+
+    def _clock_owned(self) -> bool:
+        """Часы держит кто-то, кроме того, кто говорит: стенка, ведущий кадры прогон или живой поток харнесса."""
+        wall = self._clock_thread is not None and self._clock_thread.is_alive()
+        run = self._drive_run is not None and self._drive_run.running
+        own = self.clock_owner is not None and self.clock_owner.is_alive()
+        return wall or run or own
 
     def start_wall_clock(self) -> None:
         from house.clocks import start_wall_clock
@@ -236,6 +264,44 @@ class Runtime(PersistenceMixin):
     def session_indices(self, session_id: str) -> list[int]:
         return list(self._active_sessions.get(session_id, []))
 
+    # ── мысль ──
+
+    def _thought(self, foci: list) -> None:
+        """Мысль — чтение потока среды (`BeliefCore.live_to`): фокус — куда поток льётся сильнее всего, не из чувств; бой
+        открывается с первым фокусом, путь — смены фокуса, бой оседает, когда поток иссяк → итог и голос."""
+        b = self._bout
+        bc = self.substrate.belief_core
+        for t, key in foci:
+            if key is not None:
+                if not b["open"]:
+                    b.update(open=True, voiced=bc.own_last(t), path=[], at=[], t0=float(t), id=b["id"] + 1)
+                if not b["path"] or b["path"][-1] != key:
+                    b["path"].append(key)
+                    b["at"].append(round(float(t), 3))
+                    if str(key).startswith("место:"):
+                        if self._plan_id != b["id"]:
+                            self._plan, self._plan_id = [], b["id"]
+                        self._plan.append(key)
+                continue
+            if not b["open"]:
+                continue
+            from speech.inner_voice import said
+            out = {"itog": said(self, b["path"]), "path": list(b["path"]), "at": list(b["at"]), "steps": len(b["path"]),
+                   "seconds": round(float(t) - b["t0"], 3),
+                   # одинокий перцепт — не мысль; реплике собеседника отвечает круг разговора
+                   "voiced": bool(b["voiced"]) or (len(b["path"]) < 2 and self._addressed is None)}
+            b.update(open=False)
+            self._emit_event("settled", out)
+            if not out["voiced"]:
+                from speech.inner_voice import voice
+                voice(self, out)
+
+    def theme(self, k: int = 64) -> list:
+        """О чём мысль — чтение поля (`speech.conversation.field_theme`)."""
+        from speech.conversation import field_theme
+        with self._core:
+            return field_theme(self, k)
+
     # ── разговор ──
 
     def chat(self, text: str, session_id: str | None = None,
@@ -244,22 +310,9 @@ class Runtime(PersistenceMixin):
         from speech.conversation import execute
         return execute(self, text, session_id=session_id, prev_session_indices=prev_session_indices)
 
-    def _word_after(self, word: str) -> tuple:
-        """Что следует за словом — из общего ядра (закон мысли), не из словаря уха: волна → узел резонансом → `next_of`
-        → (слово | None, уверенность ∈ [0, 1])."""
-        ph = self.ear.wave(word)                           # до замка: рот говорит секундами
-        with self._core:
-            bc = self.substrate.belief_core
-            key = bc.word_at(ph) if ph is not None else None
-            if key is None:
-                return None, 0.0
-            k, c = bc.next_of(key, adapt=False)
-            said = bc.label(k) if k is not None and str(k).startswith("слово:") else None
-        return said, float(min(1.0, max(0.0, c)))
-
     def _mass(self) -> float:
         """Масса хранилищ, которые спускает ночь."""
-        m = float(self.substrate.belief_core.mass()) + float(self.ear.hearing.mass()) + float(self.substrate.hippocampus.mass())
+        m = float(self.substrate.belief_core.mass()) + float(self.substrate.hippocampus.mass())
         for f in (self.thing._things, self.place._places):
             if f is not None:
                 m += float(f.mass())
@@ -269,41 +322,6 @@ class Runtime(PersistenceMixin):
         """Прирост массы над пробуждением, доля; 0 до первого пробуждения (первую ночь зовут часы)."""
         m0 = float(self._mass_waking)
         return max(0.0, (float(mass) - m0) / m0) if m0 > 0.0 else 0.0
-
-    def _bout_tick(self, bc, step: list) -> "dict | None":
-        """Бой мысли: вошедшее в окно не ходом — толчок (открывает, ставит курсор); ход двигает курсор; такт без хода
-        закрывает → итог или None. Без порогов: бой кончается с энергией толчка."""
-        b = self._bout
-        win = [k for k, _w in bc.window()]
-        held = set(win)
-        stepped = {str(k) for k, *_ in step}
-        pushed = [k for k in win if k not in self._held_seen and k not in stepped]
-        self._held_seen = held
-        if pushed:
-            if not b["open"]:
-                b.update(open=True, voiced=False, path=[], ticks=0, id=b["id"] + 1)
-            b["cursor"] = pushed[-1]
-            b["ticks"] += 1
-            return None
-        if not b["open"]:
-            return None
-        b["ticks"] += 1
-        if step:
-            k = str(step[0][0])
-            b["path"].append(k)
-            b["cursor"] = k
-            if k.startswith("место:"):
-                if self._plan_id != b["id"]:
-                    self._plan, self._plan_id = [], b["id"]
-                self._plan.append(k)
-            return None
-        from speech.inner_voice import said
-        out = {"itog": said(self, b["path"]),
-               "path": list(b["path"]), "steps": len(b["path"]), "ticks": int(b["ticks"]),
-               # одинокий перцепт — не мысль; реплике собеседника отвечают всегда
-               "voiced": bool(b["voiced"]) or (len(b["path"]) < 2 and self._addressed is None)}
-        b.update(open=False, cursor=None)
-        return out
 
     def _record_turn(self, role: str, text: str, via: str = "") -> int:
         """→ индекс реплики."""

@@ -1,6 +1,5 @@
-"""Внутренний голос: осевший бой мысли (`Runtime._bout_tick`) → фраза языка → поле как своё. Один рот — один голос,
-вне такта. Ответ собеседнику — голос того же боя: готовится, пока реплика звучит (Levinson 2016; Bögels, Magyari &
-Levinson 2015); дверь речи одна — через ухо.
+"""Внутренний голос: осевший бой мысли (`Runtime._thought`) → фраза языка → поле как своё (звучит своим голосом). Один
+рот — один голос, вне такта; пока круг разговора отвечает собеседнику, голос боя молчит.
 """
 from __future__ import annotations
 
@@ -50,17 +49,11 @@ def said(rt, keys) -> list:
 
 
 def _say(rt, settled: dict) -> None:
-    """Путь боя → фраза → поле как своё; бой идёт дальше озвученным — эхо второго голоса не рождает. Без языка путь
+    """Путь боя → фраза → поле как своё: она звучит своим голосом, и бой, что она откроет, уже озвучен. Без языка путь
     пишется как есть и в поле не входит: его слова там уже есть."""
     itog = settled["itog"]
-    asked = rt._addressed
-    if asked is not None and asked[1] == "chat":
+    if rt._addressed is not None or len(itog) < 2:
         return                                         # отвечает круг разговора
-    if asked is not None:
-        _answer(rt, asked[0], itog)
-        return
-    if len(itog) < 2:
-        return
     path = " → ".join(str(x)[:40] for x in itog[:6])
     text = ""
     if rt.llm_gateway.active():
@@ -80,33 +73,6 @@ def _say(rt, settled: dict) -> None:
     try:
         from speech.conversation import read_into_field
         read_into_field(rt, text, source="settled_thought")   # «сам додумался»
-        with rt._core:
-            rt._bout.update(open=True, voiced=True, path=[], ticks=0,
-                            cursor=(rt._last_heard[0] if rt._last_heard else None))
-    except Exception:
-        swallowed()
-
-
-def _answer(rt, heard: str, itog: list) -> None:
-    """Ответ на услышанное с лентой до него → реплика, событие, поле как своё; рта нет — реплика ждёт следующего боя."""
-    if not rt.llm_gateway.active():
-        return
-    from speech.conversation import build_chat_history, read_into_field
-    rt._addressed = None
-    try:
-        text = rt.llm_gateway.chat(heard, rt.substrate, runtime=rt,
-                                   history=build_chat_history(rt, list(range(len(rt._chat_turns) - 1)))).strip()
-    except Exception:
-        swallowed()
-        return
-    if not text:
-        return
-    mid = rt._record_turn("baddle", text[:4000], via="voice_reply")
-    rt._emit_event("thought", {"text": text[:400], "itog": itog[:6], "node_id": int(mid)})
-    try:
-        read_into_field(rt, text, source="settled_thought")
-        with rt._core:
-            rt._bout.update(voiced=True)
     except Exception:
         swallowed()
 

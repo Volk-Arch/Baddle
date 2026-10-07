@@ -1,4 +1,4 @@
-"""Sensor routes: event stream, voice, radio, drive session, book feed."""
+"""Sensor routes: event stream, voice, drive session, book feed."""
 from __future__ import annotations
 
 from flask import Blueprint, Response, jsonify, request
@@ -68,84 +68,12 @@ def api_voice_say():
     wave = _np.asarray(wave)
     if wave.size == 0:
         return jsonify({"ok": False, "error": "empty waveform"}), 500
-    # echo gate: the ear is deaf for the playback + tail
-    try:
-        rt.ear._mark_speaking(wave.size / float(sr_out))
-        rt.ear._note_own_voice(wave)
-    except Exception:
-        swallowed()
     peak = float(_np.max(_np.abs(wave))) or 1.0
     pcm = (wave / peak * 0.85 * 32767).astype(_np.int16)
     buf = _io.BytesIO()
     _wavfile.write(buf, sr_out, pcm)
     buf.seek(0)
     return Response(buf.read(), mimetype="audio/wav")
-
-
-def _radio_dir():
-    """Project-root `radio/`, created on demand."""
-    from pathlib import Path
-    d = Path(__file__).resolve().parents[2] / "radio"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
-
-
-def _radio_files():
-    return sorted(p.name for p in _radio_dir().iterdir()
-                  if p.is_file() and p.suffix.lower() in (".wav", ".mp3", ".flac", ".ogg", ".m4a"))
-
-
-def _radio_state(rt):
-    feed = rt.ear._radio_feed
-    running = feed is not None and feed.running
-    return {
-        "files": _radio_files(),
-        "running": bool(running),
-        "playing": (feed.label if running else None),
-    }
-
-
-@bp.route("/api/sensor/radio", methods=["GET", "POST"])
-def api_sensor_radio():
-    """GET → {files, running, playing}; POST {"action": "play", "name"} | {"action": "stop"}."""
-    rt = get_runtime()
-    if request.method == "GET":
-        return jsonify({"ok": True, **_radio_state(rt)})
-    data = request.get_json(silent=True) or {}
-    action = str(data.get("action") or "").lower()
-    if action == "stop":
-        rt.ear.stop_radio()
-        return jsonify({"ok": True, **_radio_state(rt)})
-    if action == "play":
-        name = str(data.get("name") or "").strip()
-        if not name or name not in _radio_files():
-            return jsonify({"ok": False, "error": "unknown file"}), 400
-        feed = rt.ear.tune_radio(str(_radio_dir() / name), loop=bool(data.get("loop", True)))
-        if feed is None:
-            return jsonify({"ok": False, "error": rt.ear._radio_error}), 400
-        feed.label = name
-        return jsonify({"ok": True, **_radio_state(rt)})
-    return jsonify({"ok": False, "error": "action must be play / stop"}), 400
-
-
-@bp.route("/api/sensor/radio/upload", methods=["POST"])
-def api_sensor_radio_upload():
-    """Multipart `file` → radio library."""
-    f = request.files.get("file")
-    if f is None or not f.filename:
-        return jsonify({"ok": False, "error": "no file"}), 400
-    from werkzeug.utils import secure_filename
-    name = secure_filename(f.filename)
-    if not name:
-        return jsonify({"ok": False, "error": "bad filename"}), 400
-    from pathlib import Path
-    if Path(name).suffix.lower() not in (".wav", ".mp3", ".flac", ".ogg", ".m4a"):
-        return jsonify({"ok": False, "error": "audio files only (wav/mp3/flac/ogg/m4a)"}), 400
-    try:
-        f.save(str(_radio_dir() / name))
-    except Exception as e:
-        return jsonify({"ok": False, "error": f"{type(e).__name__}: {e}"}), 400
-    return jsonify({"ok": True, "name": name, **_radio_state(get_runtime())})
 
 
 # ── drive: live world, record or stereo camera — one route
@@ -251,9 +179,5 @@ def api_book_feed():
     source = str(data.get("source", "book"))
     max_sentences = max(1, min(2000, int(data.get("max_sentences", 500))))
     rt = get_runtime()
-    count = rt.ear.ingest_book(text, source=source, max_sentences=max_sentences)
-    try:
-        rt.save()
-    except Exception:
-        swallowed()
+    count = rt.ear.ingest_book(text, source=source, max_sentences=max_sentences)   # звучит в часах мира; связку пишет автосейв
     return jsonify({"ok": True, "count": count, "source": source})

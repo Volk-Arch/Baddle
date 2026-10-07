@@ -1,7 +1,7 @@
 """determinism — одна и та же короткая жизнь в двух процессах с разным хэш-сидом (PYTHONHASHSEED 1 и 2) даёт тождество.
 
 Жизнь (`carla_pair120_1002`, 40 кадров, сид `pin(12345)`): путь парво с рулём — кадр ⊕ тело ⊕ миг; тонкий и полный такт
-без парво (дверь тела и стереокамер); чтение речи и 30 мигов мысли; save. Отпечаток — выходы органов: след кадра, мотор,
+без парво (дверь тела и стереокамер); чтение речи, её звучание и 6 с мысли; save. Отпечаток — выходы органов: след кадра, мотор,
 взгляд, мир, место, химия, ход; узлы, масса, тема, окно, бой мысли; связка без часов стены. Бары:
   кадры парво тождественны · тонкий такт тождественен · мысль тождественна · связка тождественна
   (порядок хэшей — set/dict строк — не должен менять ни одного числа). Кадров, байт связки — печать."""
@@ -78,8 +78,9 @@ def _fingerprint(out: str, n: int, ticks: int) -> None:
     import speech.conversation as chat
     bc = rt.substrate.belief_core
     chat.read_into_field(rt, TEXT, "user_message")
-    rt.tick(ticks)
-    thought = {"nodes": bc.n_nodes, "mass": _r(bc.mass()), "theme": rt._theme, "window": _r(bc.window()),
+    rt.hear_out()
+    rt.live(0.2 * ticks)
+    thought = {"nodes": bc.n_nodes, "mass": _r(bc.mass()), "theme": rt.theme(), "window": _r(bc.window()),
                "bout": _r({k: v for k, v in rt._bout.items() if k != "path"}), "path": _r(rt._bout["path"])}
     p = os.path.join(tempfile.mkdtemp(), "fp.json")
     rt.save(p)

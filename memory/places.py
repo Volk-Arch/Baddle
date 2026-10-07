@@ -377,40 +377,36 @@ class PlaceFloor:
                     origin = self._place_from
                 else:
                     origin = int(cur)
-                self._place_publish(int(k), prev=origin, dug=True)
+                self._place_publish(int(k), prev=origin)
                 self._place_cur = cur = same = int(k)
                 self._place_from, self._place_n0 = origin, int(pf.n)
                 known, self._place_tent, self._place_lost = True, None, False
         # вид роется на высоту глаза хода; стоя — нет
-        dug = False
         if cur is not None and walked is not None and self._place_dug_since < 1.0:
             w = cur
         else:
             w = pf.dig(f, float(pf.n), same=same)       # часы места — его же виды
             self._place_dug_since = 0.0
-            dug = True
         if cur is None:
-            self._place_publish(w, prev=prev, dug=True)
+            self._place_publish(w, prev=prev)
             self._place_tent, self._place_from = (None if known else w), prev
             self._place_n0 = int(pf.n) - 1
             self._place_prev = None
         else:
-            self._place_publish(w, prev=cur, dug=dug)
+            self._place_publish(w, prev=cur)
         self._place_cur, self._place_known = w, known
         return {"view": f"p{w}"}
 
-    def _place_publish(self, w: int, prev: "int | None", dug: bool) -> None:
-        """Место — узлом «место:p» ядра (портрет ямы проекцией); смена места — долговременное ребро прежнее → новое.
-        В окно — на старте и на вырытом виде, между ними узел держит `touch`; заряда узлу места окно не даёт."""
+    def _place_publish(self, w: int, prev: "int | None") -> None:
+        """Место — узлом «место:p» ядра (портрет ямы проекцией): держит свою сборку в поле, пока тело в нём, кадр за кадром
+        (`Runtime.sense`); смена места — долговременное ребро прежнее → новое."""
         bc = self.rt.substrate.belief_core
-        if not dug and prev == w and bc is not None and bc.touch(f"место:p{w}"):
-            return
         pf = self._places_core()
         look = pf.portrait(w)
         if bc is None or look is None:
             return
         xt = np.asarray(bc._project(look), dtype=float) % (2 * np.pi)
-        bc.accrete_window([(f"место:p{w}", xt)])
+        self.rt.sense([(f"место:p{w}", xt)])
         if prev is not None and prev != w:
             lp = pf.portrait(prev)
             if lp is not None:
