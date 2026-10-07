@@ -1,13 +1,12 @@
-"""Поле мысли — СРЕДА (Игорь 10-07: «поле — среда, которую волны звука и зрения возмущают; релаксирует оно потому, что само
-такое, а не функциями на нём»). Узел (слово, имя, вещь, место, чанк) — сборка: волна `Z` (n единичных фазоров) и
-активность `x`. Волна — тождество (звук резонирует с лежащей волной — тот же узел, иначе новая дорожка) и чтение: держимое
-есть то, что волна поля H = Σ x·z читает из толпы (интерференция). Синапсы — «что за чем» `E`, член ↔ чанк `C` (номер
-члена; у имени — вес формы), со-удержание `A`; глубина бассейна, сумма форм имени `lex`. Закон один и идёт всегда
-(`live_to`, зерном уха): сборка отпускает энергию за τ, синапсы несут отпущенное к тем, у кого есть место, приёмники делят
-его делительной нормировкой (сильнейший берёт больше, ниже слышимости — стекает); ⊗ нести отпущенное волной — за пределом
-суперпозиции (`rejected.md`, 10-07). Мир — сила во времени: звучащее слово, вещь под взглядом, место, где тело, держат свою
-сборку полной, пока длятся. Мысль — куда течёт поток; абстракция — один закон на всяком этаже по ключам мира (`wrap`).
-Адрес узла — ключ органа; текст — метка рта.
+"""Поле мысли — СРЕДА (Игорь 10-07: «поле — среда, которую волны звука и зрения возмущают, интерферируют; релаксирует оно
+потому, что само такое, а не функциями на нём»; «поле было построено на подавлении, а не на активации»). Состояние — волна
+поля `H` (n осцилляторов): вход мира прибавляет волну своего узла и держит её полной, пока длится; всё релаксирует за τ;
+синапсы — «что за чем» `E`, член ↔ чанк `C` (номер члена; у имени — вес формы), со-удержание `A` — несут отпущенное к
+приёмникам, и принятое входит в волну их волнами. Узел (слово, имя, вещь, место, чанк) — сборка с волной `Z`: тождество
+(звук резонирует с лежащей волной — тот же узел, иначе новая дорожка) и присутствие — разреженное объяснение волны
+сборками ПОДАВЛЕНИЕМ (соседи тормозят друг друга в меру перекрытия волн; что не выступает над шумом суперпозиции — погашено).
+Мысль — куда течёт поток; абстракция — один закон на всяком этаже по ключам мира (`wrap`); глубина бассейна, сумма форм
+имени `lex`. Адрес узла — ключ органа; текст — метка рта.
 """
 from __future__ import annotations
 
@@ -22,6 +21,9 @@ from house.laws import (ADAPTIVE_MIN_SAMPLES, NIGHT_FACTOR, NIGHT_FLOOR, OUT_OF_
 TAU_S = 1.5
 #: зерно среды, с — зерно уха (три кадра улитки по 10 мс: тоньше ухо не различает); на нём и начала входов
 GRAIN_S = 0.03
+#: мембрана сборки, с (Dayan & Abbott 2001: 10…20 мс) — успевает осесть за зерно; шаг её Эйлера — четверть мембраны
+TAU_M_S = 0.01
+_M_STEPS = int(round(GRAIN_S / (0.25 * TAU_M_S)))
 
 # предел вместилища — употребление: узнанный чанк углубляется, ночь (`rem_downscale`) спускает непрожитое
 _DURABLE_CHUNK_DEEPEN = 0.5      # узнан снова → глубина += (LTP)
@@ -52,9 +54,11 @@ class BeliefCore:
         self._k = 0                                                # зёрен прожито: время среды k·GRAIN_S
         self._src: list = []                                       # входы мира: [строка, зерно начала, конца]
         self._onsets: list = []                                    # (зерно начала, свой ли голос) — последние входы
-        self._stale = True                                         # синапсы сменились — поток и τ заново
+        self._stale = True                                         # синапсы сменились — поток заново
         self.Z = None
         self._alloc_tensors(64)
+        torch, dev = torch_device()
+        self.H = torch.zeros(self.n, dtype=torch.complex64, device=dev)   # СРЕДА: волна поля — её состояние
 
     # ── вместилище ──
     def _alloc_tensors(self, cap: int) -> None:
@@ -67,6 +71,7 @@ class BeliefCore:
                "area": torch.full((cap,), OTHER, dtype=torch.int64, device=dev),
                "live": torch.zeros(cap, dtype=torch.bool, device=dev),
                "x": torch.zeros(cap, dtype=torch.float32, device=dev),
+               "u": torch.zeros(cap, dtype=torch.float32, device=dev),
                "depth": torch.zeros(cap, dtype=torch.float32, device=dev),
                "entered": torch.zeros(cap, dtype=torch.float64, device=dev)}
         for name in ("E", "A", "C", "P"):
@@ -107,7 +112,7 @@ class BeliefCore:
             return
         torch, dev = torch_device()
         ix = torch.as_tensor(rows, device=dev)
-        for name in ("Z", "lex", "x", "depth", "entered"):
+        for name in ("Z", "lex", "x", "u", "depth", "entered"):
             getattr(self, name)[ix] = 0
         for name in ("E", "A", "C"):
             m = getattr(self, name)
@@ -439,6 +444,9 @@ class BeliefCore:
     def wake_at(self, t: float) -> None:
         """Среда из связки просыпается в час мира `t` (с): зёрна до него не живутся."""
         self._k = int(np.floor(float(t) / GRAIN_S + 1e-6))
+        self.H.zero_()
+        self.x.zero_()
+        self.u.zero_()
 
     def own_last(self, t: float) -> bool:
         """Последний вход мира до `t` — свой голос?"""
@@ -463,30 +471,65 @@ class BeliefCore:
         self.P.copy_(w / w.sum(1, keepdim=True).clamp_min(1e-12))
         self._stale = False
 
+    def _presence(self, H, clamp):
+        """Присутствие — РАЗРЕЖЕННОЕ ОБЪЯСНЕНИЕ волны сборками, подавлением (`docs/fep-subtractive-derivation.ru.md`: паттерн
+        — то, что не подавлено; LCA — Rozell, Johnson, Baraniuk & Olshausen 2008): мембрана `u` сборки тянется к её
+        резонансу с волной за вычетом торможения выживших соседей в меру перекрытия их волн — объяснённое одним не читается
+        другим, и волна делится между сборками без двойного счёта; общая ось кодов (средняя волна живых) вне конкуренции;
+        выживает выступившее над шумом суперпозиции 2σ(|H|) и над полом слышимости 1/√n — и держит свою амплитуду; вход мира
+        полон. Мембрана оседает за зерно (`TAU_M_S`). → присутствие ∈ [0, 1]."""
+        torch, _dev = torch_device()
+        live = self.live.to(self.x.dtype)
+        cnt = live.sum()
+        m = (self.Z * live[:, None]).sum(0) / cnt.clamp_min(1.0) * (cnt >= ADAPTIVE_MIN_SAMPLES)
+        Zc = self.Z - m[None, :]
+        b = (Zc.conj() @ H).real / self.n
+        noise = H.abs().pow(2).sum().sqrt() / (self.n * float(np.sqrt(2.0)))
+        lam = torch.clamp((OUT_OF_ORDINARY / 1.4826) * noise, min=self.x_min)
+        u, a = self.u, self.x
+        for _ in range(_M_STEPS):
+            Ga = (Zc.conj() @ (Zc.T @ a.to(self.Z.dtype))).real / self.n
+            u = u + 0.25 * ((b - (Ga - a)) - u)
+            a = torch.where(clamp, torch.ones_like(a), torch.where(u > lam, u.clamp(max=1.0), torch.zeros_like(u)) * live)
+        self.u.copy_(u * live)
+        return a
+
     def _step(self, clamp, free, pressure: float, t: float):
-        """Зерно среды: сборка отпускает энергию за τ (ровно то, что спадает за зерно, — среда энергии не рождает), синапсы
-        несут отпущенное к тем, у кого есть место (полная сборка не берёт, пока не отпустит — рефрактерность, она же
-        усталость пройденного), и приёмники делят его делительной нормировкой (Carandini & Heeger 2012) — в квадрате
-        притока, с полунасыщением σ = x_min/τ, потоком, что держит сборку слышимой: сильнейший берёт больше, а поток ниже
-        слышимости стекает, не доставившись. Вход мира держит свою сборку полной и не течёт: иначе бой шёл бы самим
-        слышимым (`rejected.md`: путь боя эхом слышимого), а ожидание того, что за входом, рождается, когда он отпущен.
-        → фокус потока: строка, где активность растёт (приток выше стока: только что услышанное тает — это эхо, не мысль)
-        и куда поток льётся сильнее всех, если льётся не тише σ | −1."""
+        """Зерно среды. Состояние — волна поля `H`: релаксирует за τ (ровно то, что спадает за зерно, — среда энергии не
+        рождает); присутствие — её разреженное объяснение сборками (`_presence`). Отпущенное выжившими течёт по синапсам к
+        тем, у кого есть место (полная сборка не берёт и за приток не спорит — рефрактерность, она же усталость
+        пройденного), приёмники делят его делительной нормировкой (Carandini & Heeger 2012: в квадрате притока, с
+        полунасыщением σ = x_min/τ — поток ниже слышимости стекает), доставленное не больше отпущенной волной амплитуды
+        (энергия волны не растёт), и принятое входит в среду волнами приёмников —
+        интерферирует со всем, что в ней есть. Вход мира держит волну своего узла полной и не течёт (иначе бой шёл бы самим
+        слышимым). → фокус потока: строка, где присутствие растёт (приток выше стока: только что услышанное тает — это
+        эхо, не мысль) и куда поток льётся сильнее всех, не тише σ | −1."""
         torch, _dev = torch_device()
         x0 = self.x
         keep = float(np.exp(-GRAIN_S / TAU_S))
         out = torch.where(clamp, torch.zeros_like(x0), x0 * ((1.0 - keep) / GRAIN_S))
-        inflow = (self.P.T @ out) * free
+        inflow = (self.P.T @ out) * free * (1.0 - x0)
         sigma = self.x_min / TAU_S
-        J = inflow * inflow * (inflow.sum() / (sigma * sigma + (inflow * inflow).sum())) * (1.0 - x0) / (1.0 + float(pressure))
-        x = (x0 * keep + J * GRAIN_S).clamp(0.0, 1.0)
-        x = torch.where(clamp, torch.ones_like(x), x) * self.live
+        J = inflow * inflow * (inflow.sum() / (sigma * sigma + (inflow * inflow).sum())) / (1.0 + float(pressure))
+        # закон сохранения волны: доставленное не больше отпущенной амплитуды — |keep·H + приток| ≤ |H| (треугольник);
+        #   без него петля «члены → чанк → голова» с выигрышем разреженного кода держала среду включённой
+        lent = (1.0 - keep) * self.H.abs().pow(2).sum().sqrt() / float(np.sqrt(self.n))
+        J = J * torch.clamp(lent / (J.sum() * GRAIN_S).clamp_min(1e-30), max=1.0)
+        H = self.H * keep + (self.Z.T @ (J * GRAIN_S).to(self.Z.dtype))
+        o = (self.Z.conj() @ H).real / self.n
+        H = H + self.Z.T @ torch.where(clamp, 1.0 - o, torch.zeros_like(o)).to(self.Z.dtype)   # вход мира — волна полной
+        self.H.copy_(H)
+        x = self._presence(H, clamp)
         xm = self.x_min
         self.entered.copy_(torch.where((x >= xm) & (x0 < xm), torch.full_like(self.entered, float(t)), self.entered))
         self.x.copy_(x)
         rise = torch.where(J * TAU_S > x0, J, torch.zeros_like(J))
         f = rise.argmax()
         return torch.where(rise[f] * TAU_S >= xm, f, torch.full_like(f, -1))
+
+    def energy(self) -> float:
+        """Энергия среды |H|²/n — в единицах одной полной сборки."""
+        return float((self.H.abs() ** 2).sum()) / self.n
 
     def live_to(self, t: float, pressure: float = 0.0) -> list:
         """Среда живёт до `t` с мира зёрнами; входы мира держат свои сборки. → [(с мира, ключ фокуса | None)] по зёрнам."""
@@ -515,16 +558,8 @@ class BeliefCore:
 
     # ── держимое — чтение среды ──
     def _held_mask(self):
-        """Держимое: своя активность сборки выше флуктуации n осцилляторов (x ≥ 1/√n) и выше помехи толпы — бара дома над
-        тем, что волна поля H = Σ x·z показывает у каждого живого узла сверх его собственной активности (интерференция:
-        чем больше держится разом, тем выше помеха и тем меньше читается — равные сливаются)."""
-        up = self.live & (self.x >= self.x_min)
-        if not bool(up.any()):
-            return up
-        H = (self.Z * self.x.to(self.Z.dtype)[:, None]).sum(0)
-        cross = (self.Z.conj() @ H).real / self.n - self.x
-        bar = adaptive_resonance_threshold(cross[self.live].cpu().numpy(), sigma_k=OUT_OF_ORDINARY, robust=True)
-        return up & (self.x > bar)
+        """Держимое — присутствие, пережившее подавление (`_presence`), выше флуктуации n осцилляторов (1/√n)."""
+        return self.live & (self.x >= self.x_min)
 
     def held_keys(self) -> list:
         """Держимое по убыванию активности."""
@@ -699,6 +734,8 @@ class BeliefCore:
                     W[j, i] = w
             M.copy_(torch.as_tensor(W, dtype=torch.float32, device=M.device))
         self.x.zero_()
+        self.u.zero_()
+        self.H.zero_()
         self._stale = True
         self._sweep()
         return pruned

@@ -8,12 +8,12 @@
   чанк собаки ≥ 2.0, слов собаки в `field_theme(6)` ≥ 2 · ⓓ ночь: «рыжий↔корги» (×8) остаётся, «коллеги↔говорят» (×1)
   уходит, чанк собаки > 0; без бара — узлы · рёбра · со-удержания.
 причина (дождь мокро сапоги сухо ⊕ кофе): `causal_completion` — (причина, следствие) каждого из четырёх слов как ждали.
-пустота (мир Меори → 200 серых кадров ⊕ 20 с): ⓐ шагов ≥ 20 · ⓑ общих слов темы до и после ≥ 2.
+пустота (мир Меори → 200 серых кадров ⊕ 20 с; шаги — с начала пустоты): ⓐ шагов ≥ 20 · ⓑ общих слов темы до и после ≥ 2.
 среда (пре-рег. 10-07, пере-рег. по разбору): A после 12 реплик (толпа живая) три слова фразы — на конце третьего
   держатся все три · B предложение дверью, 20 с тишины — держимое пусто и Σx < 1/√n (вся энергия среды меньше одной
   слышимой сборки) · C время не режется: та же речь одним вызовом и шагами 0.01 · 0.05 · 0.2 · случайными — активность до
-  бита и те же фокусы · D тишина не рождает энергию: кольцо свёрнутого предложения, засеянное 1e-4, через 300 с — Σx не
-  больше посева · ёмкость (печать): сколько из k равных случайных волн, звучащих разом, читается.
+  бита и те же фокусы · D тишина не рождает энергию: волна кольца свёрнутого предложения ниже слышимости, через 300 с — энергия
+  среды |H|²/n не больше посева · ёмкость (печать): сколько из k равных случайных волн, звучащих разом, читается.
 Каждый прогон — свой свежий дом под `pin` (рот без шума): истории разные с первого слова, общего дома у них нет.
 """
 from __future__ import annotations
@@ -211,6 +211,7 @@ def _void() -> list:
     rt.ear.ingest_book(_meori(), source="etalon:meori", max_sentences=200)
     rt.hear_out()
     rt.live(0.6)
+    start = rt._clock
     before = list(rt.theme())
     grey = np.full((576, 1024, 3), 128, dtype=np.uint8)      # зрение есть, видеть нечего
     law = {"fov_deg": 90.0, "eye_h": 1.43, "baseline": 0.12, "v_design": 8.3, "seat_pitch": 0.0, "roll": 0.0,
@@ -219,7 +220,7 @@ def _void() -> list:
     def look():
         rt.feed_video_frame(grey, frame_right=grey, depth_law=law, dt=0.2, parvo=True)
         rt.live(0.2)
-    _t, steps, _s, _h = _listen(rt, [look] * N_VOID + [lambda: rt.live(20.0)])   # бой конца пустоты закрывается
+    _t, steps, _s, _h = _listen(rt, [look] * N_VOID + [lambda: rt.live(20.0)], after=start)   # бой конца пустоты закрывается
     after = list(rt.theme())
     kept = len(set(before) & set(after))
     return [Bar("пустота ⓐ мысль идёт сама", f"шагов {steps} за {N_VOID} серых кадров ⊕ 20 с", "≥ 20", steps >= 20),
@@ -260,13 +261,16 @@ def _medium() -> list:
     bc = BeliefCore()
     ph = {c: rng.uniform(0.0, 2 * np.pi, bc.n) for c in ERRANDS + WORK}
     caps = []
-    for k in (4, 16, 64, 128, 256):
+    for k in (4, 8, 16, 32, 64):
         b2 = type(bc)(n_units=bc.n)
+        for j in range(500):                          # словарь среды: живые, но молчащие узлы
+            b2._alloc(f"v{j}", rng.uniform(0.0, 2 * np.pi, b2.n))
+            b2.depth[b2._row[f"v{j}"]] = 1.0
         for j in range(k):
-            b2.sound(f"w{j}", rng.uniform(0.0, 2 * np.pi, b2.n), 0.0, 0.03)
-        b2.live_to(0.03)
-        caps.append(f"{k}→{len(b2.held_keys())}")
-    bars.append(Bar("среда: ёмкость — из k равных разом читается", " · ".join(caps), "", None))
+            b2.sound(f"v{j}", b2.phases(f"v{j}"), 0.0, 0.03)
+        b2.live_to(0.06)                              # отзвучали — читает среда, не вход
+        caps.append(f"{k}→{sum(1 for h in b2.held_keys() if int(h[1:]) < k)}")
+    bars.append(Bar("среда: ёмкость — из k равных разом (словарь 500) читается", " · ".join(caps), "", None))
     chain = ERRANDS + WORK
 
     def lived(splits):
@@ -299,12 +303,11 @@ def _medium() -> list:
     b4.wrap([(w, wv[w]) for w in sent])
     b4.live_to(30.0)
     rows = [b4._row[w] for w in sent] + [b4._row[k] for k in b4._key_at if k and k.startswith("chunk:")]
-    b4.x.zero_()
-    b4.x[rows] = 1e-4
-    seed = float(b4.x.sum())
+    b4.H.copy_(1e-2 * b4.Z[rows].sum(0))                      # засеять волну кольца ниже слышимости
+    seed = b4.energy()
     b4.live_to(330.0)
-    bars.append(Bar("среда D тишина не рождает энергию", f"Σx посев {seed:.5f} → через 300 с {float(b4.x.sum()):.5f}", "≤ посева",
-                    float(b4.x.sum()) <= seed))
+    bars.append(Bar("среда D тишина не рождает энергию", f"энергия посев {seed:.6f} → через 300 с {b4.energy():.6f}", "≤ посева",
+                    b4.energy() <= seed))
     return bars
 
 
