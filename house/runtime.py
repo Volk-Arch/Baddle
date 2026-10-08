@@ -268,10 +268,14 @@ class Runtime(PersistenceMixin):
 
     def _thought(self, foci: list) -> None:
         """Мысль — чтение потока среды (`BeliefCore.live_to`): фокус — куда поток льётся сильнее всего, не из чувств; бой
-        открывается с первым фокусом, путь — смены фокуса, бой оседает, когда поток иссяк → итог и голос."""
+        открывается с первым фокусом, путь — смены фокуса по синапсам, бой оседает, когда продолжение сломалось — поток иссяк
+        или фокус встал туда, куда от прежнего синапса нет (среда активна и в тишине не иссякает, Игорь 10-08) → итог и
+        голос; сломавшее продолжение открывает следующий бой."""
         b = self._bout
         bc = self.substrate.belief_core
         for t, key in foci:
+            if key is not None and b["open"] and b["path"] and b["path"][-1] != key and not bc.follows(b["path"][-1], key):
+                self._settle(b, t)
             if key is not None:
                 if not b["open"]:
                     b.update(open=True, voiced=bc.own_last(t), path=[], at=[], t0=float(t), id=b["id"] + 1)
@@ -283,18 +287,21 @@ class Runtime(PersistenceMixin):
                             self._plan, self._plan_id = [], b["id"]
                         self._plan.append(key)
                 continue
-            if not b["open"]:
-                continue
-            from speech.inner_voice import said
-            out = {"itog": said(self, b["path"]), "path": list(b["path"]), "at": list(b["at"]), "steps": len(b["path"]),
-                   "seconds": round(float(t) - b["t0"], 3),
-                   # одинокий перцепт — не мысль; реплике собеседника отвечает круг разговора
-                   "voiced": bool(b["voiced"]) or (len(b["path"]) < 2 and self._addressed is None)}
-            b.update(open=False)
-            self._emit_event("settled", out)
-            if not out["voiced"]:
-                from speech.inner_voice import voice
-                voice(self, out)
+            if b["open"]:
+                self._settle(b, t)
+
+    def _settle(self, b: dict, t: float) -> None:
+        """Бой оседает: итог, событие, свой голос."""
+        from speech.inner_voice import said
+        out = {"itog": said(self, b["path"]), "path": list(b["path"]), "at": list(b["at"]), "steps": len(b["path"]),
+               "seconds": round(float(t) - b["t0"], 3),
+               # одинокий перцепт — не мысль; реплике собеседника отвечает круг разговора
+               "voiced": bool(b["voiced"]) or (len(b["path"]) < 2 and self._addressed is None)}
+        b.update(open=False)
+        self._emit_event("settled", out)
+        if not out["voiced"]:
+            from speech.inner_voice import voice
+            voice(self, out)
 
     def theme(self, k: int = 64) -> list:
         """О чём мысль — чтение поля (`speech.conversation.field_theme`)."""

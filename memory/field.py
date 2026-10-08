@@ -73,6 +73,7 @@ class BeliefCore:
                "live": torch.zeros(cap, dtype=torch.bool, device=dev),
                "x": torch.zeros(cap, dtype=torch.float32, device=dev),
                "u": torch.zeros(cap, dtype=torch.float32, device=dev),
+               "f": torch.zeros(cap, dtype=torch.float32, device=dev),
                "depth": torch.zeros(cap, dtype=torch.float32, device=dev),
                "entered": torch.zeros(cap, dtype=torch.float64, device=dev)}
         for name in ("E", "A", "C", "P"):
@@ -113,7 +114,7 @@ class BeliefCore:
             return
         torch, dev = torch_device()
         ix = torch.as_tensor(rows, device=dev)
-        for name in ("Z", "lex", "x", "u", "depth", "entered"):
+        for name in ("Z", "lex", "x", "u", "f", "depth", "entered"):
             getattr(self, name)[ix] = 0
         for name in ("E", "A", "C"):
             m = getattr(self, name)
@@ -448,6 +449,7 @@ class BeliefCore:
         self.H.zero_()
         self.x.zero_()
         self.u.zero_()
+        self.f.zero_()
 
     def own_last(self, t: float) -> bool:
         """Последний вход мира до `t` — свой голос?"""
@@ -476,7 +478,9 @@ class BeliefCore:
         торможение только тормозит, непохожесть не возбуждает — King, Zylberberg & DeWeese 2013; ⊗ знаковое перекрытие,
         10-07: кот ⊕ серый поднимали пять посторонних предложений) — объяснённое одним не читается другим; общая ось кодов
         (средняя волна живых) вне конкуренции; выживает выступившее над шумом суперпозиции 2σ(|H|) и над полом слышимости
-        1/√n и держит свою амплитуду. Вход мира держит волну, не чтение: увиденные разом кот и серый читаются своим чанком.
+        1/√n и держит свою амплитуду; усталость пройденного `f` — ток адаптации мембраны: уставший чанк объясняется своими
+        членами, уставшие члены — снова чанком или следующим (спуск и подъём, Russo & Treves 2012). Вход мира держит
+        волну, не чтение: увиденные разом кот и серый читаются своим чанком.
         Мембрана оседает за зерно (`TAU_M_S`). → присутствие ∈ [0, 1]."""
         torch, _dev = torch_device()
         live = self.live.to(self.x.dtype)
@@ -490,19 +494,22 @@ class BeliefCore:
         lam = torch.clamp((OUT_OF_ORDINARY / 1.4826) * noise, min=self.x_min)
         u, a = self.u, self.x
         for _ in range(_M_STEPS):
-            u = u + 0.25 * ((b - G @ a) - u)
+            u = u + 0.25 * ((b - G @ a - self.f) - u)
             a = torch.where(u > lam, u.clamp(max=1.0), torch.zeros_like(u)) * live
         self.u.copy_(u * live)
         return a
 
     def _step(self, clamp, free, pressure: float, t: float):
-        """Зерно среды. Состояние — волна поля `H`: релаксирует за τ (ровно то, что спадает за зерно, — среда энергии не
-        рождает); присутствие — её разреженное объяснение сборками (`_presence`). Отпущенное течёт по синапсам к тем, у
-        кого есть место (полная сборка не берёт и за приток не спорит — рефрактерность, она же усталость пройденного),
-        приёмники делят его делительной нормировкой (Carandini & Heeger 2012: в квадрате притока, с полунасыщением
-        σ = x_min/τ — поток ниже слышимости стекает), доставленное не длиннее волны, отпущенной за зерно (|Zᵀ J dt| ≤
-        (1 − keep)|H| — треугольник: энергия волны не растёт), и принятое входит в среду волнами приёмников — интерферирует
-        со всем, что в ней есть. Вход мира держит резонанс волн своих узлов в единице — всех разом, точно (их перекрытия
+        """Зерно среды. Состояние — волна поля `H`: отпускает за τ; присутствие — её разреженное объяснение сборками
+        (`_presence`). Отпущенное течёт по синапсам к тем, у кого есть место (полная сборка не берёт и за приток не спорит —
+        рефрактерность), приёмники делят его делительной нормировкой (Carandini & Heeger 2012: в квадрате притока, с
+        полунасыщением σ = x_min/τ — поток ниже слышимости стекает), и принятое входит в среду волнами приёмников —
+        интерферирует со всем, что в ней есть. Среда АКТИВНА (Игорь 10-08: «мысли в тихой комнате не затухают»): поток
+        доставляет постоянную мощность — ровно ту, что отпускает одна полная сборка (|H|²/n = 1): громкое после входа спадает к
+        одной мысли, тихое тянется к ней (покой мозга тратит почти всю его энергию, задача — единицы процентов: Raichle &
+        Mintun 2006); без потока подавать некуда — посев ниже слышимости гаснет. Залипнуть не даёт усталость пройденного
+        `f` — след присутствия за ту же τ (депрессия синапса рабочей памяти, Mongillo et al. 2008), дольше пребывания фокуса
+        (⊗ поддержка без усталости — точка покоя; усталость без поддержки — 4–5 шагов, 10-07; Russo & Treves 2012). Вход мира держит резонанс волн своих узлов в единице — всех разом, точно (их перекрытия
         делят общее) — и течёт, пока звучит: соседнее захватывается при резонансе (Nakazawa et al. 2002; Neely 1977);
         принимать слышимое не может. → фокус потока: строка, где присутствие растёт и держится (только что услышанное
         тает — это эхо, не мысль) и куда поток льётся сильнее всех, не тише σ | −1."""
@@ -514,9 +521,13 @@ class BeliefCore:
         sigma = self.x_min / TAU_S
         J = inflow * inflow * (inflow.sum() / (sigma * sigma + (inflow * inflow).sum())) / (1.0 + float(pressure))
         D = self.Z.T @ (J * GRAIN_S).to(self.Z.dtype)
-        s = torch.clamp((1.0 - keep) * self.H.abs().pow(2).sum().sqrt() / D.abs().pow(2).sum().sqrt().clamp_min(1e-30), max=1.0)
-        J = J * s
-        H = self.H * keep + D * s
+        kH = self.H * keep
+        dd = D.abs().pow(2).sum()
+        bb = (kH.conj() * D).real.sum()
+        room = self.n * (1.0 - keep * keep)        # подача: столько, сколько отпускает одна полная сборка (|H|²/n = 1)
+        g = torch.where(dd > 0, (torch.sqrt(bb * bb + dd * room) - bb) / dd.clamp_min(1e-30), torch.zeros_like(dd))
+        J = J * g
+        H = kH + D * g
         Zs = self.Z[clamp.nonzero().flatten()]                    # вход мира: резонанс своих узлов — единица, всех разом
         o = (Zs.conj() @ H).real / self.n
         H = H + Zs.T @ (torch.linalg.pinv((Zs.conj() @ Zs.T).real / self.n, hermitian=True) @ (1.0 - o)).to(self.Z.dtype)
@@ -525,9 +536,16 @@ class BeliefCore:
         xm = self.x_min
         self.entered.copy_(torch.where((x >= xm) & (x0 < xm), torch.full_like(self.entered, float(t)), self.entered))
         self.x.copy_(x)
+        tired = float(np.exp(-GRAIN_S / (TAU_S * np.log(np.sqrt(self.n)))))   # усталость — пока эхо сборки слышно
+        self.f.copy_(self.f * tired + x * (1.0 - tired))
         rise = torch.where((x > x0) & (x >= xm), J, torch.zeros_like(J))
         f = rise.argmax()
         return torch.where(rise[f] * TAU_S >= xm, f, torch.full_like(f, -1))
+
+    def follows(self, a, b) -> bool:
+        """Течёт ли от `a` к `b` синапс — продолжение мысли."""
+        ra, rb = self._row.get(str(a)), self._row.get(str(b))
+        return ra is not None and rb is not None and bool(self.P[ra, rb] > 0)
 
     def energy(self) -> float:
         """Энергия среды |H|²/n — в единицах одной полной сборки."""
@@ -737,6 +755,7 @@ class BeliefCore:
             M.copy_(torch.as_tensor(W, dtype=torch.float32, device=M.device))
         self.x.zero_()
         self.u.zero_()
+        self.f.zero_()
         self.H.zero_()
         self._stale = True
         self._sweep()

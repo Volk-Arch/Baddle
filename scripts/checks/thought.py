@@ -2,16 +2,19 @@
 времени мира — прибор живёт её (`hear_out`), прежде чем читать. Бары:
 ход (12 реплик ⊕ мир Меори прозвучали → 60 с; шаг — смена фокуса потока ПОСЛЕ конца речи в бою ≥ 2 смен, пере-рег. 10-07 по
   разбору: прежний счёт брал бой, открытый на последнем предложении, и одиночные перцепты): ⓐ шагов ≥ 8 · ⓑ разных слов
-  среди фокусов-слов ≥ 6 · ⓑ′ доля служебных среди них ≤ 1.5× доли в корпусе · ⓒ оседаний ≥ 1 · ⓔ следующие 20 с — шагов 0
-  · ⓓ одно слово «кот»: шагов 0 и держимое пусто к 20 с; без бара — держимое на 6-й секунде и начало хода.
+  среди фокусов-слов ≥ 6 · ⓑ′ доля служебных среди них ≤ 1.5× доли в корпусе · ⓒ оседаний ≥ 1 · ⓔ следующие 20 с — мысль
+  не залипает: шагов ≥ 8 и разных узлов ≥ 6 · ⓓ одно слово «кот» отпускается: не держится к 20 с (пере-рег. 10-08 решением
+  Игоря «мысль в тихой комнате не затухает»: прежде ⓔ — шагов 0, ⓓ — шагов 0 и держимое пусто); без бара — держимое на 6-й
+  секунде и начало хода.
 тема (12 реплик): ⓑ `field_theme(12)` — тёмных слов ≥ 2, служебных 0 · ⓔ трижды о собаке: глубина держимых чанков ≤ 1,
   чанк собаки ≥ 2.0, слов собаки в `field_theme(6)` ≥ 2 · ⓓ ночь: «рыжий↔корги» (×8) остаётся, «коллеги↔говорят» (×1)
   уходит, чанк собаки > 0; без бара — узлы · рёбра · со-удержания.
 причина (дождь мокро сапоги сухо ⊕ кофе): `causal_completion` — (причина, следствие) каждого из четырёх слов как ждали.
-пустота (мир Меори → 200 серых кадров ⊕ 20 с; шаги — с начала пустоты): ⓐ шагов ≥ 20 · ⓑ общих слов темы до и после ≥ 2.
+пустота (мир Меори → 200 серых кадров ⊕ 20 с; шаги — с начала пустоты): ⓐ шагов ≥ 20 · ⓑ слов в держимом (чанки
+  развёрнуты до слов) до и после — общих ≥ 2 (пере-рег. 10-08: прежде — две темы по 64 метки, срез разных списков).
 среда (пре-рег. 10-07, пере-рег. по разбору): A после 12 реплик (толпа живая) три слова фразы — на конце третьего
-  держатся все три · B предложение дверью, 20 с тишины — держимое пусто и Σx < 1/√n (вся энергия среды меньше одной
-  слышимой сборки) · C время не режется: та же речь одним вызовом и шагами 0.01 · 0.05 · 0.2 · случайными — активность до
+  держатся все три · B предложение дверью, 20 с тишины — услышанное отпускается: ни одно его слово не держится (пере-рег.
+  10-08 решением Игоря: прежде — держимое пусто и Σx < 1/√n; мысль среды в тишине не затухает) · C время не режется: та же речь одним вызовом и шагами 0.01 · 0.05 · 0.2 · случайными — активность до
   бита и те же фокусы · D тишина не рождает энергию: волна кольца свёрнутого предложения ниже слышимости, через 300 с — энергия
   среды |H|²/n не больше посева · ёмкость (печать): сколько из k равных случайных волн, звучащих разом, читается.
 Каждый прогон — свой свежий дом под `pin` (рот без шума): истории разные с первого слова, общего дома у них нет.
@@ -107,7 +110,7 @@ def _walk() -> list:
     bc = rt.substrate.belief_core
     tick = lambda: rt.live(0.2)  # noqa: E731
     trail, steps, settled, held30 = _listen(rt, [tick] * 300, held_at=29, after=end)
-    _t, tail, _s, _h = _listen(rt, [tick] * 100)       # бой, шедший к концу, закрылся бы здесь с шагами
+    tail_trail, tail, _s, _h = _listen(rt, [tick] * 100)
     words = [k for k in dict.fromkeys(trail) if str(k).startswith("слово:")]
     hubs = [bc.label(k) for k in words if bc.label(k) in HUBS]
     corpus = ([w for _s, ws in rt.ear.hearing.read(_meori())[0] for w in ws]
@@ -121,15 +124,16 @@ def _walk() -> list:
             Bar("ход ⓑ′ не по хабам", f"служебных {len(hubs)}/{len(words)} = {trail_share:.2f}, корпус {corpus_share:.2f}",
                 "≤ 1.5× корпуса", trail_share <= 1.5 * corpus_share),
             Bar("ход ⓒ встаёт", f"оседаний {settled}", "≥ 1", settled >= 1),
-            Bar("ход ⓔ молчит потом", f"шагов в следующие 20 с {tail}", "0", tail == 0)]
+            Bar("ход ⓔ не залипает", f"в следующие 20 с шагов {tail}, разных узлов {len(set(tail_trail))}", "≥ 8 и ≥ 6",
+                tail >= 8 and len(set(tail_trail)) >= 6)]
     del rt, bc
     gc.collect()
     rt2 = runtime()                                    # одно слово без продолжения
     read_into_field(rt2, "кот", "user_message")
-    _t, steps2, _s, _h = _listen(rt2, [lambda: rt2.live(0.2)] * 100)
-    held2 = len(rt2.substrate.belief_core.held_keys())
-    bars.append(Bar("ход ⓓ гаснет без продолжения", f"шагов {steps2}, держимое к 20 с {held2}", "0 и 0",
-                    steps2 == 0 and held2 == 0))
+    rt2.live(20.0)
+    held2 = [rt2.substrate.belief_core.label(k) for k in rt2.substrate.belief_core.held_keys()]
+    bars.append(Bar("ход ⓓ одно слово отпускается", f"к 20 с держится: {', '.join(held2) or '—'}", "без «кот»",
+                    "кот" not in held2))
     return bars
 
 
@@ -212,7 +216,11 @@ def _void() -> list:
     rt.hear_out()
     rt.live(0.6)
     start = rt._clock
-    before = list(rt.theme())
+    bc = rt.substrate.belief_core
+
+    def held_words():
+        return {bc.label(m) for k in bc.held_keys() for m in bc.concrete_members(k)} - {None}
+    before = held_words()
     grey = np.full((576, 1024, 3), 128, dtype=np.uint8)      # зрение есть, видеть нечего
     law = {"fov_deg": 90.0, "eye_h": 1.43, "baseline": 0.12, "v_design": 8.3, "seat_pitch": 0.0, "roll": 0.0,
            "g_lon": 0.0, "g_lat": 0.0, "yaw_rate": 0.0}
@@ -221,11 +229,11 @@ def _void() -> list:
         rt.feed_video_frame(grey, frame_right=grey, depth_law=law, dt=0.2, parvo=True)
         rt.live(0.2)
     _t, steps, _s, _h = _listen(rt, [look] * N_VOID + [lambda: rt.live(20.0)], after=start)   # бой конца пустоты закрывается
-    after = list(rt.theme())
-    kept = len(set(before) & set(after))
+    after = held_words()
+    kept = len(before & after)
     return [Bar("пустота ⓐ мысль идёт сама", f"шагов {steps} за {N_VOID} серых кадров ⊕ 20 с", "≥ 20", steps >= 20),
-            Bar("пустота ⓑ тема держит мир", f"общих {kept}: до {', '.join(before[:4])} … после {', '.join(after[:4])} …",
-                "≥ 2", kept >= 2)]
+            Bar("пустота ⓑ тема держит мир", f"слов держимого общих {kept}: до {', '.join(sorted(before)[:4])} … после "
+                f"{', '.join(sorted(after)[:4])} …", "≥ 2", kept >= 2)]
 
 
 def _medium() -> list:
@@ -250,13 +258,13 @@ def _medium() -> list:
                         all(w in h for w in ("кот", "видит", "собаку"))))
         rt2 = _house()
         b2 = rt2.substrate.belief_core
-        read_into_field(rt2, "кот видит большую собаку у дома", "user_message")
+        said = "кот видит большую собаку у дома"
+        read_into_field(rt2, said, "user_message")
         rt2.hear_out()
         rt2.live(20.0)
-        held, sx20 = len(b2.held_keys()), float(b2.x.sum())
-        rt2.live(40.0)
-        bars.append(Bar("среда B тишина отпускает", f"через 20 с держимое {held} · Σx {sx20:.3f} (через 60 с {float(b2.x.sum()):.3f})",
-                        f"0 и < {b2.x_min:.4f}", held == 0 and sx20 < b2.x_min))
+        heard = [w for w in said.split() if w in {b2.label(k) for k in b2.held_keys()}]
+        bars.append(Bar("среда B услышанное отпускается", f"через 20 с держится слов фразы {len(heard)} {heard} · держимое "
+                        f"{len(b2.held_keys())} · энергия {b2.energy():.2f}", "0", not heard))
     from memory.field import BeliefCore
     bc = BeliefCore()
     ph = {c: rng.uniform(0.0, 2 * np.pi, bc.n) for c in ERRANDS + WORK}
