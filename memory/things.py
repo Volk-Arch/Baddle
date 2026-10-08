@@ -103,13 +103,12 @@ class ThingFloor:
         if dug is None:
             return {"key": None, "name": None, "conf": 0.0, "known": False, "lived": False, "heard": False}
         import numpy as np
-        from house.laws import OUT_OF_ORDINARY
         w = int(dug["w"])
         enc = self._enc[w]
         key = self._of.get(w)
         if key is None and (enc["fix"] >= 2 or dug["word"]):
             bc = self.rt.substrate.belief_core
-            key = bc.see(np.angle(enc["S"]) % (2 * np.pi), sigma_k=OUT_OF_ORDINARY)
+            key = bc.see(np.angle(enc["S"]) % (2 * np.pi))
             self._of[w] = key
             # гиппокамп — вещь в месте: осмотр, событие глаза, кладёт ребро «место → вещь»; вернувшись, место само
             #   захватит в среде осмотренное в нём (Barker & Warburton 2011; O'Keefe & Nadel 1978)
