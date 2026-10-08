@@ -198,7 +198,7 @@ class Vision:
         if t is not None:
             # кроме следимого взглядом
             fld = self.field()
-            t.step(fld.shift_at, fld.unexplained_at, attended=rt.gaze.hold["well"])
+            t.step(fld.shift_at, step_s, attended=rt.gaze.hold["well"])
         return self.world
 
     # ── фиксация ──

@@ -12,8 +12,8 @@ from house.laws import HALF_SATURATED
 
 
 class ObjectFiles:
-    """Объектные файлы (Kahneman & Treisman; указатели Пылышина): `where` (m × 2, рад, система головы), `trace`,
-    `extent`, `lived`. Видов не хранят: «тот же взгляд» — непрерывность файла, «та же вещь» — среда; индекс устойчив."""
+    """Объектные файлы (Kahneman & Treisman; указатели Пылышина): `where` (m × 2, рад, система головы; везёт ход мира),
+    `trace` (след внимания, тает за τ), `extent`, `lived`. Видов не хранят: «тот же взгляд» — непрерывность файла, «та же вещь» — среда; индекс устойчив."""
 
     __slots__ = ("band", "where", "trace", "lived", "extent")
 
@@ -49,18 +49,18 @@ class ObjectFiles:
             self.extent[w] = max(float(self.extent[w]), float(extent or 0.0))
         self.lived[w] += 1.0
 
-    def step(self, shift_of, mu_of, attended: "int | None" = None) -> None:
-        """Файлы едут с миром (`shift_of` — ход мира за кадр, как у стоячего поля) и живы объяснённостью (1 − `mu_of`);
-        `attended` держит живым внимание."""
+    def step(self, shift_of, dt: float, attended: "int | None" = None) -> None:
+        """Файлы едут с миром (`shift_of` — ход мира за кадр, как у стоячего поля) — где вещь, держит стоячее поле, не
+        кадр; след тает за τ среды (`dt`, с мира), взгляд освежает его до полного (`attended`): вернувшийся за секунду взгляд —
+        та же встреча (⊗ жизнь объяснённостью «сейчас», 1 − μ, до 10-08: в едущей машине мир на месте вещи не объяснён —
+        файл умирал за кадр, 517 встреч за круг, одна фиксация на встречу)."""
         if self.where.shape[0] == 0:
             return
+        from memory.field import TAU_S
         fin = np.isfinite(self.where).all(axis=1) & (self.trace > 0.0)
         if fin.any():
             self.where[fin] += np.asarray(shift_of(self.where[fin]), dtype=float).reshape(-1, 2)
-        live = self.trace > 0.0
-        if live.any():
-            mu = np.clip(np.asarray(mu_of(self.where[live]), dtype=float), 0.0, 1.0)
-            self.trace[live] = 1.0 - mu                          # без памяти
+        self.trace *= float(np.exp(-float(dt) / TAU_S))
         if attended is not None and 0 <= int(attended) < self.trace.size and self.trace[int(attended)] > 0.0:
             self.trace[int(attended)] = 1.0
 
