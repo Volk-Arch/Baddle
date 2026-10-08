@@ -130,7 +130,8 @@ def bias_field(prio: np.ndarray, pulls, sight) -> np.ndarray:
 def gaze_process(drive: np.ndarray, rest, state: dict, region, dirs, *, dt: float, moment: float,
                  taken, broke) -> "tuple | None":
     """Взгляд — процесс, не выбор (никаких аргмаксов): место копит за миг `moment` превышение побуждения (`drive`, (RINGS,
-    SPOKES)) над держимым в меру `taken` (0…1 — сколько вида поле впитало; накопление до порога: Carpenter & Williams 1995;
+    SPOKES)) над держимым в меру `taken` (0…1 — сколько вида поле впитало; держимое держит лишь невзятое — усвоенный вид
+    глаз отпускает; накопление до порога: Carpenter & Williams 1995;
     Trappenberg и др. 2001); накопленное сверх обычного побуждения поля зажигает саккаду в популяционный вектор — среднее
     популяции, не победитель (Lee, Rohrer & Sparks 1988). Держимое (`region`; None — фиксации нет) держит, бодрость 1 → ½ с τ
     `IOR_TAU_S`; покой (`rest`) не устаёт; разрыв (`broke`) копится, но не держит. Глаз в орбите — пружина: держать его
@@ -160,8 +161,10 @@ def gaze_process(drive: np.ndarray, rest, state: dict, region, dirs, *, dt: floa
     held = np.asarray(region, dtype=bool)
     awake = HALF_SATURATED + (1.0 - HALF_SATURATED) * float(np.exp(-float(state["held_s"]) / IOR_TAU_S))
     ha = a[held].sum()
-    hold = (awake * float((d[held] * a[held]).sum() / ha) + float(((r - cost)[held] * a[held]).sum() / ha)
-            if ha > 0.0 else 0.0)                                                   # что держит фиксация
+    # фиксацию держит то, чего поле ещё не взяло (взятое не держит — глаз уходит, когда вид усвоен)
+    took = float(np.broadcast_to(np.asarray(taken, dtype=float), d.shape)[held].mean()) if ha > 0.0 else 0.0
+    hold = ((1.0 - took) * awake * float((d[held] * a[held]).sum() / ha)
+            + float(((r - cost)[held] * a[held]).sum() / ha) if ha > 0.0 else 0.0)
     excess = np.where(held, 0.0, np.clip(d + b + r - cost - hold, 0.0, None))
     build = state["build"] if state["build"] is not None and state["build"].shape == d.shape else np.zeros_like(d)
     build = build + (excess - build) * min(1.0, float(dt) / float(moment)) * np.asarray(taken, dtype=float)
