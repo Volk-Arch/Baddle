@@ -104,7 +104,7 @@ FORMS = {"дом": ("дом", "дома", "дому", "домом"), "сад": (
          "пруд": ("пруд", "пруда", "пруду", "прудом"), "холм": ("холм", "холма", "холму", "холмом")}
 WORDS = tuple(FORMS)
 LEMMA = {f: lm for lm, fs in FORMS.items() for f in fs}          # судья — и только судья — знает, чья форма
-HOLD = 3                 # кадров удержания одного файла, прежде чем учитель скажет слово
+HOLD = 3                 # кадров удержания одного файла, прежде чем учитель скажет слово (на обоих кругах)
 SPACING_M = 30.0         # пути между называниями
 NEAR_M, NEAR_YAW_DEG, NEAR_RAD = 3.0, 30.0, np.radians(7.0)    # истина «та же вещь»: поза, курс, направление в голове
 
@@ -196,7 +196,9 @@ class Names:
             nm = [(float(dd[k]), self.named[int(L0[k, 5])]) for k in np.flatnonzero(near) if int(L0[k, 5]) in self.named]
             if nm:
                 kind, truth = "named", min(nm)[1]
-        if kind == "named" and truth not in self.retaught:
+        # учитель на круге 1 ждёт, как на круге 0: глаз держит файл HOLD кадров (пере-рег. 10-08 — прежде форма звучала на
+        #   первом же кадре, 50 мс: рот не успевал назвать, называние картинки у человека ~600 мс — Indefrey & Levelt 2004)
+        if kind == "named" and truth not in self.retaught and self.run_n >= HOLD and rt.thing._attended() == w:
             before = LEMMA.get(said)
             # два свидетеля до формы: к какому имени она выступает звуком и чьей памяти знаком вид
             snd = bc.lexeme_read(rt.ear.wave(FORMS[truth][2]), sigma_k=MERGE_K)[0]
