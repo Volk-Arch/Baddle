@@ -177,8 +177,9 @@ def _turn_heard(rt: "Runtime", heard: dict, laid: dict, one: "str | None") -> No
 
 
 def field_theme(rt: "Runtime", k: int = 64) -> list:
-    """Тема, до `k` меток рта (форма — именем лексемы): держимые чанки глубоким вперёд, цепь от свежего, держимые
-    слова; хаб (кластеризация со-удержания ниже средней) — служебное слово: топология, не стоп-лист."""
+    """Тема, до `k` меток рта (форма — именем лексемы): цепь сказанного от свежего (о чём говорит мир), держимые чанки
+    глубоким вперёд, держимые слова (где бродит мысль — среда активна, Игорь 10-08); хаб (кластеризация со-удержания ниже
+    средней) — служебное слово: топология, не стоп-лист."""
     bc = rt.substrate.belief_core
 
     def said(key):
@@ -203,12 +204,12 @@ def field_theme(rt: "Runtime", k: int = 64) -> list:
         if w and w not in out:
             out.append(w)
 
-    for ck in sorted(chunks, key=lambda c: -bc.depth_of(c)):
-        for m in bc.concrete_members(ck):
-            if cl.get(m, 1.0) >= bar:
-                put(m)
     for ck in reversed(chain):
         for m in bc.chunk_members(ck):
+            if cl.get(m, 1.0) >= bar:
+                put(m)
+    for ck in sorted(chunks, key=lambda c: -bc.depth_of(c)):
+        for m in bc.concrete_members(ck):
             if cl.get(m, 1.0) >= bar:
                 put(m)
     for key in words:
