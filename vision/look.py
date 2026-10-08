@@ -59,7 +59,7 @@ class Vision:
         optics = optics_of(rt.law or {})
         # каждый кадр, даже если взгляд стоит: вид вещи копится кадрами
         m = self.look_moment(arr, frame_right=frame_right, gaze=gaze,
-                             body=rt.body, extent=float(rt.gaze.hold["extent"]), at=at, own=own, eye=eye,
+                             body=rt.body, at=at, own=own, eye=eye,
                              saccade=saccade, neck=neck, optics=optics)
         known = self.recognise_moment(m)
         rt.acts.moment(m, law, float(dt))
@@ -224,11 +224,11 @@ class Vision:
 
     # ── два пути мига ──
     def look_moment(self, frame, frame_right=None, gaze=(0.0, 0.0), body=None,
-                    extent: float = 0.0, at=None, own=None, eye=(0.0, 0.0), saccade: bool = False,
+                    at=None, own=None, eye=(0.0, 0.0), saccade: bool = False,
                     neck=None, optics=None) -> dict:
         """Миг мира — один взгляд в `gaze` (рад, система головы): поле шагает, вид — в яму вещи, раскладка — картой головы.
         → снимок мига: всё, что нужно `recognise_moment`, не заглядывая в живые органы. `own` — `feel` (не дано —
-        чувствуется здесь); `extent` — протяжённость цели, рад; `optics` — закон источника."""
+        чувствуется здесь); `optics` — закон источника; вещь — докуда поле держит то же, что под фовеей (`InnerEye.reach`)."""
         fr = self.eye_frame(frame, frame_right, optics)[1]
         own = own if own is not None else self.feel(body, at, neck)
         # подряд на устройстве: взгляд → поле → путь
@@ -246,11 +246,12 @@ class Vision:
         self.rt.gaze.marks.inspect(sight.gaze)
         # личность вещи — с поля, следом фовеи в протяжённости цели, парво (вентральный путь)
         from vision.eye import default_eye
-        view = self.field().view(max(float(default_eye().thf), float(extent)))
+        reach = max(float(default_eye().thf), self.field().reach())             # вещь — докуда поле держит то же
+        view = self.field().view(reach)
         self._appraise_frame(sight)
         act = (float(sight.gaze[0]), float(sight.gaze[1]))
         # «та же вещь» — по непрерывности взгляда, не по имени
-        dug = self.rt.thing._dig_thing([view], at=act, extent=float(extent), saccade=bool(saccade))
+        dug = self.rt.thing._dig_thing([view], at=act, extent=reach, saccade=bool(saccade))
         from memory.places import head_view
         fld = self.field()                         # громкость мод ⊕ цвет
         head = head_view(sight, np.abs(fld.V.detach().cpu().numpy()), fld.coarse_col())

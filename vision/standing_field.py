@@ -241,6 +241,24 @@ class InnerEye:
             return torch.where(m > 1e-9, v / torch.clamp(m, min=1e-12), v)
         return torch.cat([unit(env), unit(col)])
 
+    def reach(self) -> float:
+        """Протяжённость ВЕЩИ под взглядом, рад: докуда мелкий слой держит то же, что под фовеей, — фактура (√tex) и цвет
+        клеток против фовеи, общий фон поля вычтен; первое кольцо за фовеей, где сходство кольца ниже половины, — край вещи
+        (фигура — связная поверхность, Rubin; ⊗ протяжённость окна побуждения, до 10-08: окно клетки, не вещь — саккада, длиннее
+        фовеи, всегда покидала встречу, и обвести вещь было нельзя)."""
+        torch, _dev = torch_device()
+        f = self._dev().fine
+        feat = torch.cat([torch.sqrt(torch.clamp(self.tex, min=0.0)), self.col.real[..., None], self.col.imag[..., None]],
+                         dim=-1)
+        feat = feat - feat.reshape(-1, feat.shape[-1]).mean(0)
+        fov = f.ecc32 <= float(self.eye.thf)
+        ref = feat[fov].reshape(-1, feat.shape[-1]).mean(0)
+        sim = (feat @ ref) / (torch.linalg.vector_norm(feat, dim=-1) * torch.linalg.vector_norm(ref)).clamp_min(1e-12)
+        ring = sim.mean(dim=1)
+        out = (~fov) & (ring < HALF_SATURATED)
+        k = int(out.to(torch.int64).argmax()) if bool(out.any()) else int(f.ecc32.numel()) - 1
+        return float(f.ecc32[k])
+
     def coarse_col(self) -> np.ndarray:
         """(RINGS, SPOKES) цвет поля по крупным клеткам (среднее мелких) — им карта головы различает места."""
         torch, _dev = torch_device()

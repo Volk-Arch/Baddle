@@ -64,15 +64,17 @@ class ThingFloor:
         return np.exp(1j * self._view_phases(view))
 
     def _view_phases(self, view):
-        """Волна вида: вид минус средний вид глаза, прожитый до этого взгляда (то, что глаз видит всегда, тождества не
-        несёт; пока не прожит — вид как есть) → редкое расширение (разделение образов: зернистые клетки — зубчатая
-        извилина, клетки Кеньона; активны ~2 %) → проекцией в фазы. Без расширения виды дороги похожи друг на друга, и вещи
-        сливались в хабы (10-08: 3631 вид — 34 вещи, ложных имён 69 %)."""
+        """Волна вида: ЧТО — периринальная: вид минус средний вид глаза, прожитый до этого взгляда (пока не прожит — вид как
+        есть), сжатый проектором в n фаз (широкий код, ракурсы близки) → ЗУБЧАТАЯ: его косинусы и синусы расширены в
+        20 000 зернистых клеток × 6 входов (в 40 раз шире входа, как у клеток Кеньона; активны ~2 % — разделение образов) →
+        проектор → фазы вещи (⊗ расширение сырого вида, до 10-08: 20 000 × 6 входов на ~200 тыс. признаков — сжатие, а не
+        расширение, большинство признаков не попадало ни в одну клетку)."""
         import numpy as np
         import torch
         from house.laws import ADAPTIVE_MIN_SAMPLES
         from house.device import torch_device
         _t, dev = torch_device()
+        bc = self.rt.substrate.belief_core
         v = (view.reshape(-1) if hasattr(view, "double") else torch.as_tensor(np.asarray(view, dtype=np.float64))).to(dev)
         v = v.double() / torch.linalg.vector_norm(v.double()).clamp_min(1e-12)
         if self._mean is None or self._mean.shape[0] != v.shape[0]:
@@ -80,13 +82,15 @@ class ThingFloor:
         x = v - self._mean if self._n >= ADAPTIVE_MIN_SAMPLES else v
         self._n += 1
         self._mean += (v - self._mean) / self._n
-        code = torch.cat([torch.clamp(x, min=0.0), torch.clamp(-x, min=0.0)])
+        what = torch.as_tensor(np.asarray(bc._project(x), dtype=np.float64), device=dev)
+        code = torch.cat([torch.cos(what), torch.sin(what)])
+        code = torch.cat([torch.clamp(code, min=0.0), torch.clamp(-code, min=0.0)])
         if self._gran is None:
             self._gran = torch.as_tensor(np.random.default_rng(0).integers(0, code.shape[0], size=(_GRANULE, _FAN)),
                                          device=dev)
         cells = torch.zeros(_GRANULE, dtype=torch.float64, device=dev)
         cells[torch.topk(code[self._gran].sum(dim=1), _ACTIVE, sorted=False).indices] = 1.0
-        return self.rt.substrate.belief_core._project(cells) % (2 * np.pi)
+        return bc._project(cells) % (2 * np.pi)
 
     def _read_dug(self, dug) -> dict:
         """Медленная половина: что это — решает ОСМОТРЕННАЯ встреча (взгляд вернулся на неё саккадой — Yarbus 1967; слово

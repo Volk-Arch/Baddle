@@ -224,9 +224,9 @@ class Gaze:
     def next(self, m, ex, own, dt) -> None:
         """Куда смотреть дальше — процесс по снимку мига `m` и ожиданию `ex`: слежение — держимая точка едет со сдвигом куска
         под фовеей (`InnerEye.held_shift`), разрыв мира (неожиданность ≥ 1) отпускает; побуждение — `saccade_field` ⊕ тяги
-        мысли; покой — путь, просветы, призраки, акт, база глаза. Держит, пока накопление не зажжёт саккаду; промах поправит
+        мысли; покой — путь, просветы, призраки, акт; к базе — пружина орбиты. Держит, пока накопление не зажжёт саккаду; промах поправит
         следующее накопление; идущую фиксацию торможение возврата не гасит (`spare`)."""
-        from vision.eye import EYE_REST_DEG, cell_dirs, default_eye
+        from vision.eye import cell_dirs, default_eye
         st = self.hold
         vision = self.rt.vision
         fld = vision.field()
@@ -260,16 +260,11 @@ class Gaze:
         if ghost is not None and bool(ghost.any()):
             from house.laws import HALF_SATURATED
             rest = rest + HALF_SATURATED * float(prio.max()) * ghost
-        # база глаза (`EYE_REST_DEG`): звено само стремится к базе, поворот — акт; весом обычного побуждения поля
-        ordinary = float(prio[prio > 0.0].mean()) if bool((prio > 0.0).any()) else 0.0
-        # акт зовёт взгляд (`Acts.wanted`) весом самого заметного; база тянет меньше в той же мере
+        # акт зовёт взгляд (`Acts.wanted`) весом самого заметного; к базе глаз тянет пружина орбиты (`gaze_process`)
         wanted = self.rt.acts.wanted(sight)
-        calls = 0.0
         if wanted is not None:
             top = float(wanted.max())
             rest = rest + float(prio.max()) * (wanted / top if top > 0.0 else 0.0)
-            calls = min(1.0, top)
-        rest = rest + (1.0 - calls) * ordinary * spot(sight, (0.0, -float(np.radians(EYE_REST_DEG))))
         region = None
         if d0 is not None:
             # держимое — фовея ⊕ протяжённость; на пути едет с дорогой, назад — саккадой: пила водителя (Lappi & Lehtonen
