@@ -262,8 +262,11 @@ class BeliefCore:
         вида вычтена — иначе общая часть копится как k, своя как √k, и сумма вещи становится хабом, с которым резонирует
         всякий вид (10-08: 3631 вид — 34…67 вещей). Вид выступает к вещи косинусом над шумом n осцилляторов
         (`sigma_k`·1/√(2n)) и, когда вещей выборка, над прочими (медиана ⊕ MAD) — та же вещь, вид ложится в её сумму;
-        иначе новая дорожка `вещь:#k` — долговременный бассейн, как имя. Зовут раз на осмотренную встречу: вес встречи —
-        её событие, не кадры. → ключ."""
+        иначе новая дорожка `вещь:#k` — долговременный бассейн, как имя. Знакомость вида — периринальная роль; контекст —
+        гиппокампальная: вещь, которую среда уже держит (место захватило осмотренное в нём), ждёт свидетельства меньше в меру
+        своего присутствия — порог × (1 − x) (Bar 2004: контекст облегчает узнавание; Barker & Warburton 2011: вещь в
+        месте), но без свидетельства вида не узнаётся. Зовут раз на осмотренную встречу: вес встречи — её событие, не кадры.
+        → ключ."""
         torch, _dev = torch_device()
         z = self._z(phases)
         rows = (self.live & (self.area == THING)).nonzero().flatten()
@@ -274,11 +277,12 @@ class BeliefCore:
             S = self.lex[rows]
             sc = ((S.conj() @ zc).real / (S.abs().pow(2).sum(1).sqrt() * zc.abs().pow(2).sum().sqrt()).clamp_min(1e-12))
             sc = sc.cpu().numpy()
-            j = int(np.argmax(sc))
+            held = (1.0 - self.x[rows].clamp(0.0, 1.0)).cpu().numpy()
+            j = int(np.argmax(sc / np.maximum(held, 1e-12)))
             bar = float(sigma_k) / np.sqrt(2.0 * self.n)
             if sc.size > ADAPTIVE_MIN_SAMPLES:
                 bar = max(bar, adaptive_resonance_threshold(np.delete(sc, j), sigma_k=float(sigma_k), robust=True))
-            if sc[j] > bar:
+            if sc[j] > bar * held[j]:
                 key = self._key_at[int(rows[j])]
         if key is None:
             key = f"вещь:#{self._n_things}"
