@@ -133,8 +133,13 @@ def gaze_process(drive: np.ndarray, rest, state: dict, region, dirs, *, dt: floa
     SPOKES)) над держимым в меру `taken` (0…1 — сколько вида поле впитало; накопление до порога: Carpenter & Williams 1995;
     Trappenberg и др. 2001); накопленное сверх обычного побуждения поля зажигает саккаду в популяционный вектор — среднее
     популяции, не победитель (Lee, Rohrer & Sparks 1988). Держимое (`region`; None — фиксации нет) держит, бодрость 1 → ½ с τ
-    `IOR_TAU_S`; покой (`rest`) не устаёт; разрыв (`broke`) копится, но не держит. `dirs` — (x, y) клеток, рад. `state`
-    мутируется: `build` — накопленное, `held_s` — с мира фиксации. → (x, y) рад или None — взгляд держит."""
+    `IOR_TAU_S`; покой (`rest`) не устаёт; разрыв (`broke`) копится, но не держит. Глаз в орбите — пружина: держать его
+    в стороне стоит энергии ∝ θ² (пассивная упругость глазодвигательной системы — Robinson 1964), в единицах обычного
+    побуждения поля и шириной в свой ход (`EYE_RANGE_DEG`): прямо смотреть даром, в сторону — дорого, и побуждение места —
+    выигрыш за вычетом цены держать там глаз; фиксацию в стороне держит меньше (Игорь 10-08: «прямо смотреть ненапряжно, в
+    сторону — напряжно, и тело стремится вернуться»; ⊗ без цены — взгляд стоял у края орбиты, p50 42° при 45°). `dirs` —
+    (x, y) клеток в голове, рад. `state` мутируется: `build` — накопленное, `held_s` — с мира фиксации. → (x, y) рад или
+    None — взгляд держит."""
     from house.laws import HALF_SATURATED
     r = np.clip(np.asarray(rest, dtype=float), 0.0, None)
     d = np.clip(np.asarray(drive, dtype=float), 0.0, None)
@@ -145,17 +150,19 @@ def gaze_process(drive: np.ndarray, rest, state: dict, region, dirs, *, dt: floa
         return None
     ordinary = float(((d + b) * a).sum() / a.sum())              # обычное побуждение поля
     ax, ay = np.asarray(dirs[0], dtype=float), np.asarray(dirs[1], dtype=float)
+    from vision.eye import EYE_RANGE_DEG
+    cost = ordinary * (np.hypot(ax, ay) / np.radians(EYE_RANGE_DEG)) ** 2    # держать глаз там
     if region is None:
         # держать нечего
-        w = np.clip(d + b + r - ordinary, 0.0, None) * a
+        w = np.clip(d + b + r - cost - ordinary, 0.0, None) * a
         state["build"], state["held_s"] = None, 0.0
         return (float((w * ax).sum() / w.sum()), float((w * ay).sum() / w.sum())) if w.sum() > 0.0 else None
     held = np.asarray(region, dtype=bool)
     awake = HALF_SATURATED + (1.0 - HALF_SATURATED) * float(np.exp(-float(state["held_s"]) / IOR_TAU_S))
     ha = a[held].sum()
-    hold = (awake * float((d[held] * a[held]).sum() / ha) + float((r[held] * a[held]).sum() / ha)
+    hold = (awake * float((d[held] * a[held]).sum() / ha) + float(((r - cost)[held] * a[held]).sum() / ha)
             if ha > 0.0 else 0.0)                                                   # что держит фиксация
-    excess = np.where(held, 0.0, np.clip(d + b + r - hold, 0.0, None))
+    excess = np.where(held, 0.0, np.clip(d + b + r - cost - hold, 0.0, None))
     build = state["build"] if state["build"] is not None and state["build"].shape == d.shape else np.zeros_like(d)
     build = build + (excess - build) * min(1.0, float(dt) / float(moment)) * np.asarray(taken, dtype=float)
     over = np.clip(build - ordinary, 0.0, None) * a
