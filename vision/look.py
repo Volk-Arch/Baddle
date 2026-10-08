@@ -244,12 +244,13 @@ class Vision:
             sight = default_eye().sight_of(SimpleNamespace(out=self.field().look_out, fr=fr, g=g, v=verge, fine=parvo_eye()))
             self._look = (fr, sight)
         self.rt.gaze.marks.inspect(sight.gaze)
-        # личность вещи — с поля, всем видом, парво (вентральный путь)
-        view = self.field().view()
+        # личность вещи — с поля, следом фовеи в протяжённости цели, парво (вентральный путь)
+        from vision.eye import default_eye
+        view = self.field().view(max(float(default_eye().thf), float(extent)))
         self._appraise_frame(sight)
         act = (float(sight.gaze[0]), float(sight.gaze[1]))
         # «та же вещь» — по непрерывности взгляда, не по имени
-        dug = self.rt.thing._dig_thing([view], at=act, extent=float(extent))
+        dug = self.rt.thing._dig_thing([view], at=act, extent=float(extent), saccade=bool(saccade))
         from memory.places import head_view
         fld = self.field()                         # громкость мод ⊕ цвет
         head = head_view(sight, np.abs(fld.V.detach().cpu().numpy()), fld.coarse_col())
@@ -270,30 +271,22 @@ class Vision:
                 "look": {"act": act, "sight": sight}}   # act — рад
 
     def recognise_moment(self, m: dict) -> dict:
-        """Узнавание и память мига по снимку, под замком ядра: что это, вещь — узлом ядра, где я (по раскладке и ходу того
-        мига; тело место не двигает), эпизод место ⊗ вещь."""
+        """Узнавание мига по снимку, под замком ядра: что это — вещь среды по волне вида, где я (по раскладке и ходу того
+        мига; тело место не двигает)."""
         with self.rt._core:                         # одна сессия ядра и гиппокампа
             return self._recognise(m)
 
     def _recognise(self, m: dict) -> dict:
         rt = self.rt
-        # где вещь от тела: глаз в голове ⊕ шея
-        toward = (float(m["look"]["act"][0]) + float(self._neck_now), float(m["look"]["act"][1]))
-        laid = rt.thing._read_dug(m["dug"], scene=m["layout"], toward=toward)
-        # наверх — по праву: названа, узнана названной или кадр памятен; безымянный взгляд мысль не толкает. Вещь прежде
-        #   места: последним в окно входит самая крупная единица мига (место содержит вещь)
-        if laid["name"] or m["memorable"]:
-            rt.thing.publish_thing(laid["key"], name=laid["name"], view=m["view"])
-        place = rt.place._place_moment(m["layout"], m["walked"], m["event"], m["cut_since"])
-        # эпизод индекса — вещь в контексте (Barker & Warburton 2011); событие кончило место — место эпизода прожитое
-        where = place["view"] or (f"p{rt.place._place_prev}" if m["event"] and rt.place._place_prev is not None else None)
+        laid = rt.thing._read_dug(m["dug"])
+        # осмотренная вещь звучит среде своей волной на каждом взгляде, как звук (Игорь 10-08: зрение — тоже волна);
+        #   вещь прежде места: последним в окно входит самая крупная единица мига (место содержит вещь)
         if laid["key"] is not None:
-            rt.substrate.hippocampus.bind(laid["key"], laid["cells"], m["layout"], toward, m["walked"], where,
-                                          laid["name"] if laid["lived"] else None, laid["heard"], ts=float(rt.loop.ts),
-                                          felt=float(rt.loop.state.valence))
+            rt.thing.publish_thing(laid["key"], name=laid["name"])
+        place = rt.place._place_moment(m["layout"], m["walked"], m["event"], m["cut_since"])
         return {"paired": m["paired"],
                 "world": m["world"],
                 "place": place,
-                "thing": laid["key"],    # `t{n}`
+                "thing": laid["key"],    # вещь среды `вещь:#k`
                 "name": laid["name"],
                 "conf": laid["conf"]}

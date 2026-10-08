@@ -225,12 +225,15 @@ class InnerEye:
         b = torch.argmin(mis).reshape(1)  # тензор, не скаляр — иначе рвётся запись
         return torch.cat((cx[b], cy[b]))
 
-    def view(self):
-        """Вид вещи для узнавания с поля: √tex модулем спектра по кольцам (масштаб прощён, поворот — нет) ⊕ цвет, оба
-        единичны; читают `Familiar`, `Projector`."""
+    def view(self, reach: float):
+        """Вид ВЕЩИ с поля — след фовеи там, где вещь: мелкий слой в её протяжённости `reach` (рад) вокруг взгляда, прочее —
+        ноль (⊗ вид всего поля, 10-08: сцена вокруг взгляда у всей дороги похожа — вещи сливались): √tex модулем спектра
+        по кольцам (масштаб прощён, поворот — нет) ⊕ цвет, оба единичны; волна вида — проекцией (`ThingFloor._view_phases`)."""
         torch, _dev = torch_device()
-        env = torch.fft.rfft(torch.sqrt(torch.clamp(self.tex, min=0.0)), dim=0).abs().reshape(-1)
-        col = torch.cat([self.col.real.reshape(-1), self.col.imag.reshape(-1)])
+        on = (self._dev().fine.ecc32 <= float(reach)).to(torch.float32)
+        env = torch.fft.rfft(torch.sqrt(torch.clamp(self.tex, min=0.0)) * on[:, None, None], dim=0).abs().reshape(-1)
+        cm = self.col * on[:, None]
+        col = torch.cat([cm.real.reshape(-1), cm.imag.reshape(-1)])
 
         def unit(v):
             v = v.double()

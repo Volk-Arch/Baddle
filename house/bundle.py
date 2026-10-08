@@ -30,13 +30,11 @@ class PersistenceMixin:
                 "turns": list(self._chat_turns),
                 "hearing": self.ear._hearing.to_dict(),
                 "things": (self.thing._things.to_dict() if self.thing._things is not None else None),
-                "familiar": (self.thing._fam.to_dict() if self.thing._fam is not None else None),
                 "scene_map": self.place._scene_map_to_dict(),
                 "cerebellum": self.cerebellum.to_dict(),
                 "witness": self.vision.cone.witness_to_dict(),    # прожитая анатомия глаз — на своей камере
                 "meaning": self.vision.cone.meaning_to_dict(),    # смысл прочтённого — прожит исходом акта
                 "acts": self.acts.to_dict(),
-                "mouth": self.mouth.to_dict(),               # порог рта — выучен исходом отчётов
                 "loop": {"ts": float(self.loop.ts), "mass_waking": float(self._mass_waking)},
             }
 
@@ -83,10 +81,6 @@ class PersistenceMixin:
         if tf:
             from memory.visual import ObjectFiles
             self.thing._things = ObjectFiles.from_dict(tf)
-        fm = data["familiar"]
-        if fm:
-            from memory.visual import Familiar
-            self.thing._fam = Familiar.from_dict(fm)
         self.place._scene_map_from_dict(data["scene_map"])
         notes = []
         pf = self.place._places
@@ -111,8 +105,6 @@ class PersistenceMixin:
             notes.append("acts absent: the links wake cold")
         else:
             self.acts.from_dict(data["acts"])
-        from speech.mouth import Release
-        self.mouth = Release.from_dict(data["mouth"])
         self._last_load_note = notes
         self.loop.ts = float(loop_data["ts"])
         self._mass_waking = float(loop_data["mass_waking"])

@@ -208,9 +208,8 @@ class Names:
                   f"вид → «{bc.label(seen) if seen else '—'}»; «{FORMS[truth][2]}» (ухо «{heard}») → {lex} "
                   f"(первой {self.name0.get(truth)})", flush=True)
             return
-        fam = rt.thing._familiar()
-        top, topf, _u = fam.recognise(fam.cells(rt.gaze.hold["view"]), float("-inf"))   # кора без глубины покоя
-        self.judged.append((lap, kind, truth, LEMMA.get(said), LEMMA.get(bc.label(top)) if top else None, topf))
+        top = rt.thing.thing_word(f"t{w}")[0]                                   # имя вещи среды, держит ли его среда
+        self.judged.append((lap, kind, truth, LEMMA.get(said), LEMMA.get(bc.label(top)) if top else None, 0.0))
 
     def bars(self) -> list:
         from house.laws import OUT_OF_ORDINARY
@@ -226,12 +225,10 @@ class Names:
         raw = os.path.join(tempfile.gettempdir(), f"baddle_record_judge_names_{self.rec.name}_{os.getpid()}.npy")
         np.save(raw, np.array(judged, dtype=object), allow_pickle=True)
         self.listen_out()
-        fam = rt.thing._familiar()
-        B = [Bar("названо · имён · тождеств коры · видов · эпизодов",
-                 f"{len(named)} · {len(bc.to_dict()['names'])} · {fam.n_units} · {fam._n} · "
-                 f"{len(rt.substrate.hippocampus.of('thing'))} · сырьё {raw}", "", None),
-             Bar("порог рта (исходов правых · неправых)",
-                 f"{rt.mouth.bar():.3f} ({len(rt.mouth.right)} · {len(rt.mouth.wrong)})", "", None)]
+        things = sum(1 for k in bc._row if str(k).startswith("вещь:"))
+        B = [Bar("названо · имён · вещей среды · видов",
+                 f"{len(named)} · {sum(1 for k in bc._row if str(k).startswith('имя:'))} · {things} · {rt.thing._n} · "
+                 f"сырьё {raw}", "", None)]
         tot = sum(len(v) for v in cont.values())
         hit = sum(sum(1 for s in v if s == named[w]) for w, v in cont.items())
         B.append(Bar("R1 круг 0: своё слово на следующих взглядах файла",
@@ -250,9 +247,8 @@ class Names:
             f"{wd} {sum(1 for s in v if s == wd)}/{sum(1 for s in v if s is not None and s != wd)}/"
             f"{sum(1 for s in v if s is None)}" for wd, v in sorted(by_word.items())) or "—", "", None))
         if rows:
-            B.append(Bar("   кора без глубины покоя: своё · знакомость p50",
-                         f"{sum(1 for j in rows if j[4] == j[2])} из {len(rows)} · {np.median([j[5] for j in rows]):.3f}",
-                         "", None))
+            B.append(Bar("   имя вещи среды (держит ли среда — неважно): своё",
+                         f"{sum(1 for j in rows if j[4] == j[2])} из {len(rows)}", "", None))
         j2 = sum(1 for v in second.values() if v)
         B.append(Bar("F2′ вторая форма тому же файлу — в имя первой", f"{j2} из {len(second)}", "≥ 0.9",
                      bool(second) and j2 >= 0.9 * len(second)))

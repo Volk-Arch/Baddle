@@ -48,6 +48,7 @@ class BeliefCore:
         self._labels: dict[str, str] = {}
         self._n_words = 0
         self._n_names = 0
+        self._n_things = 0
         self._n_chunks = 0
         self._chunk_names: dict[str, str] = {}                     # чанк → имя (пускает `name_gate`)
         self._chunk_name_ph: dict[str, np.ndarray] = {}
@@ -164,13 +165,6 @@ class BeliefCore:
         held_by = (self.C * (self.depth > 0)[:, None]).sum(0) > 0
         return ((self.E.sum(0) + self.E.sum(1) + self.A.sum(1)) > 0) | (self.depth > 0) | held_by
 
-    def standing(self, key) -> "np.ndarray | None":
-        """Волна узла, стоящего сам (`_anchored`); иначе None."""
-        r = self._row.get(str(key))
-        if r is None or not bool(self._anchored()[r]):
-            return None
-        return self.phases(key)
-
     def _sweep(self) -> None:
         """Отпущенное средой и ничем не стоящее уходит; звучащее и ждущее звука — нет."""
         torch, dev = torch_device()
@@ -260,6 +254,41 @@ class BeliefCore:
         self.Z[r] = self.lex[r] / self.lex[r].abs().clamp_min(1e-12)
         self._stale = True
         return str(lex)
+
+    # ── вещь — сумма своих видов ──
+    def see(self, phases, sigma_k: float) -> str:
+        """Вид → вещь тем же законом, что форма → имя (Игорь 10-08: «зрение — тоже поле на фазах; увиденное должно
+        складываться физикой в один объект»): вещь — сумма своих видов; общая ось волн (средняя волна вещей) из суммы и из
+        вида вычтена — иначе общая часть копится как k, своя как √k, и сумма вещи становится хабом, с которым резонирует
+        всякий вид (10-08: 3631 вид — 34…67 вещей). Вид выступает к вещи косинусом над шумом n осцилляторов
+        (`sigma_k`·1/√(2n)) и, когда вещей выборка, над прочими (медиана ⊕ MAD) — та же вещь, вид ложится в её сумму;
+        иначе новая дорожка `вещь:#k` — долговременный бассейн, как имя. Зовут раз на осмотренную встречу: вес встречи —
+        её событие, не кадры. → ключ."""
+        torch, _dev = torch_device()
+        z = self._z(phases)
+        rows = (self.live & (self.area == THING)).nonzero().flatten()
+        m = self.Z[rows].mean(0) if rows.numel() else torch.zeros_like(z)
+        zc = z - m
+        key = None
+        if rows.numel():
+            S = self.lex[rows]
+            sc = ((S.conj() @ zc).real / (S.abs().pow(2).sum(1).sqrt() * zc.abs().pow(2).sum().sqrt()).clamp_min(1e-12))
+            sc = sc.cpu().numpy()
+            j = int(np.argmax(sc))
+            bar = float(sigma_k) / np.sqrt(2.0 * self.n)
+            if sc.size > ADAPTIVE_MIN_SAMPLES:
+                bar = max(bar, adaptive_resonance_threshold(np.delete(sc, j), sigma_k=float(sigma_k), robust=True))
+            if sc[j] > bar:
+                key = self._key_at[int(rows[j])]
+        if key is None:
+            key = f"вещь:#{self._n_things}"
+            self._n_things += 1
+            r = self._alloc(key, phases)                            # прежде записи: рост вместилища меняет тензоры
+            self.depth[r] = _DURABLE_CHUNK_INIT
+        r = self._row[key]
+        self.lex[r] += zc
+        self.Z[r] = self.lex[r] / self.lex[r].abs().clamp_min(1e-12)
+        return key
 
     def lexeme_of(self, key) -> "str | None":
         """Имя, где форма весит больше; иначе None."""
@@ -791,11 +820,12 @@ class BeliefCore:
             "assoc": [[key[i], key[j], float(A[i, j])] for i, j in np.argwhere(A > 0) if i < j and i in keep and j in keep],
             "unfold": [[key[i], key[j], float(C[i, j])] for i, j in np.argwhere(C > 0) if i in keep and j in keep],
             "basins": {key[r]: float(depth[r]) for r in rows if depth[r] > 0},
-            "names": {key[r]: [np.real(lex[r]).tolist(), np.imag(lex[r]).tolist()] for r in rows if key[r].startswith("имя:")},
+            "names": {key[r]: [np.real(lex[r]).tolist(), np.imag(lex[r]).tolist()] for r in rows
+                      if key[r].startswith(("имя:", "вещь:"))},
             "labels": {k: v for k, v in self._labels.items() if k in self._row and self._row[k] in keep},
             "chunk_names": dict(self._chunk_names),
             "chunk_name_ph": {k: np.asarray(v).tolist() for k, v in self._chunk_name_ph.items()},
-            "counters": [int(self._n_words), int(self._n_names), int(self._n_chunks)],
+            "counters": [int(self._n_words), int(self._n_names), int(self._n_chunks), int(self._n_things)],
             "last": {str(lv): k for lv, k in self._last.items() if k in self._row},
         }
 
@@ -821,7 +851,7 @@ class BeliefCore:
         inst._chunk_names = {str(k): str(v) for k, v in d["chunk_names"].items() if str(k) in inst._row}
         inst._chunk_name_ph = {str(k): np.asarray(v, dtype=float) for k, v in d["chunk_name_ph"].items()
                                if str(k) in inst._row}
-        inst._n_words, inst._n_names, inst._n_chunks = (int(x) for x in d["counters"])
+        inst._n_words, inst._n_names, inst._n_chunks, inst._n_things = (int(x) for x in d["counters"])
         inst._last = {int(lv): str(k) for lv, k in d["last"].items()}
         inst._stale = True
         return inst

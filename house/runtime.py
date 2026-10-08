@@ -118,7 +118,6 @@ class Runtime(PersistenceMixin):
         from body.vestibular import Vestibular
         from memory.places import PlaceFloor
         from memory.things import ThingFloor
-        from speech.mouth import Release
         from vision.colliculus import Gaze
         from vision.look import Vision
         self.body = Body(self.MOMENT_S)    # своё движение: интегралы каналов и отолитов, путь в своей одометрии
@@ -131,7 +130,6 @@ class Runtime(PersistenceMixin):
         self.wheel = Wheel(self)
         self.vestibular = Vestibular(self)
         self.acts = Acts(self)
-        self.mouth = Release()
 
     # ── дверь кадра ──
 
