@@ -228,7 +228,7 @@ class InnerEye:
     def view(self, reach: float):
         """Вид ВЕЩИ с поля — след фовеи там, где вещь: мелкий слой в её протяжённости `reach` (рад) вокруг взгляда, прочее —
         ноль (⊗ вид всего поля, 10-08: сцена вокруг взгляда у всей дороги похожа — вещи сливались): √tex модулем спектра
-        по кольцам (масштаб прощён, поворот — нет) ⊕ цвет, оба единичны; волна вида — проекцией (`ThingFloor._view_phases`)."""
+        по кольцам (масштаб прощён, поворот — нет) ⊕ цвет, оба единичны; волна вида — проекцией (`ThingFloor._perirhinal`)."""
         torch, _dev = torch_device()
         on = (self._dev().fine.ecc32 <= float(reach)).to(torch.float32)
         env = torch.fft.rfft(torch.sqrt(torch.clamp(self.tex, min=0.0)) * on[:, None, None], dim=0).abs().reshape(-1)

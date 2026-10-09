@@ -1,8 +1,9 @@
 """Этаж вещи по ролям (Игорь 10-08: «периринальная — узнавание в общем, гиппокамп — точное»; модель BIC — Diana, Yonelinas
-& Ranganath 2007): объектный файл — куда смотрит внимание; ПРЕДМЕТ — вещь среды, сумма видов осмотренных встреч (вид —
-след фовеи в стоячем поле с разделением образов; `BeliefCore.see`: та же волна — та же вещь, иначе новая дорожка);
-КОНТЕКСТ — узел места; СВЯЗЬ — ребро «место → вещь», которое кладёт осмотр: вернувшись, место захватывает осмотренное в нём,
-и узнавание ждёт от такой вещи меньше свидетельства (⊗ «где» внутри кода вещи — вещи одного места слипались, 10-08). Имя
+& Ranganath 2007): объектный файл — куда смотрит внимание; ПРЕДМЕТ — вещь среды: узел с волной, которую написала зубчатая,
+и сумма периринальных видов фиксаций её встреч, по которой вещь узнаётся (`BeliefCore.see` — прямой путь, тем же законом,
+каким имя собирает формы; зубчатая пишет, не узнаёт — Treves & Rolls 1992); КОНТЕКСТ — узел места; СВЯЗЬ — ребро
+«место → вещь» осмотренного в визите, которое ложится на границе события — тело ушло из места (Ben-Yakov & Henson 2018):
+вернувшись, место ждёт от своей вещи меньше свидетельства, а вещь этого же визита эхом не тянет. Имя
 органом не подаётся: слово мира при вещи кладёт ребро «вещь → имя», видимая вещь захватывает имя в среде при резонансе, рот
 говорит то, что среда держит. Имя — лексема ядра: суперпозиция форм-волн, что мир положил при вещи; текста нет, метка —
 голос рта.
@@ -19,13 +20,16 @@ class ThingFloor:
     def __init__(self, rt):
         self.rt = rt
         self._things = None                # `memory/visual.ObjectFiles` — указатели внимания
-        self._of: dict = {}                # файл → вещь среды, какой его вид прочитан последним
+        self._of: dict = {}                # файл → вещь среды, решённая осмотром
         self._mean = None                  # средний вид глаза — против него волна вида (общая ось видов вне тождества)
         self._n = 0
         self._gran = None                  # входы зернистых клеток (сид — переживает рестарт без сохранения)
-        self._wmean = None                 # прожитая средняя волна вида — общее всех видов, вход зубчатой без неё
+        self._wmean = None                 # прожитая средняя волна вида — фон: плато воронки, общее всех видов
         self._wn = 0
-        self._enc: dict = {}               # файл → встреча: волна видов (сумма фазоров), фиксации
+        self._enc: dict = {}               # файл → встреча: закрытые фиксации (сумма фазоров, число), открытая, отдана ли
+        self._open = None                  # файл открытой фиксации — глаз на нём без саккады
+        self._visit = None                 # место, где тело, — визит длится, пока место то же
+        self._seen: list = []              # (место, вещь) осмотренного в визите — рёбра ждут границы события
 
     def _things_core(self):
         """Объектные файлы, лениво; полоса — фовея."""
@@ -38,9 +42,9 @@ class ThingFloor:
 
     def _dig_thing(self, views, label: "str | None" = None, at=None, extent: float = 0.0,
                    attended: "int | None" = None, saccade: bool = False) -> "dict | None":
-        """Быстрая половина осмотра: файл по непрерывности (`attended` → `at_well` → новый); встреча копит волну своих
-        видов и фиксации — взгляд, пришедший на неё саккадой (осмотр меряется возвратами глаза, не кадрами); слово файла
-        не выбирает."""
+        """Быстрая половина осмотра: файл по непрерывности (`attended` → `at_well` → новый); встреча копит ФИКСАЦИИ —
+        взгляды на файл без саккады; вид фиксации — фаза суммы их периринальных волн (осмотр меряется возвратами глаза, не
+        кадрами); слово файла не выбирает."""
         t = self._things_core()
         vs = [v for v in (views or []) if v is not None and bool(v.any())]
         if not vs:
@@ -51,26 +55,36 @@ class ThingFloor:
         else:
             w = int(same)
             t.attend(w, at, extent)
+        fresh = same is None or saccade
+        if self._open is not None and (self._open != w or fresh):
+            self._close(self._open)
+        self._open = w
         enc = self._enc.get(w)
         if enc is None:
-            enc = self._enc[w] = {"S": None, "fix": 0}
-        if same is None or saccade:
+            enc = self._enc[w] = {"F": 0j, "N": 0, "s": 0j, "fix": 0, "given": False}
+        if fresh:
             enc["fix"] += 1
-        z = self._view_wave(vs[-1])
-        enc["S"] = z if enc["S"] is None else enc["S"] + z
+        enc["s"] = enc["s"] + self._perirhinal(vs[-1])
         return {"w": int(w), "same": same, "views": vs, "word": str(label or "").strip()}
 
-    def _view_wave(self, view):
-        """Волна вида единичными фазорами (`_view_phases`)."""
+    def _close(self, w: int) -> None:
+        """Фиксация на файле `w` кончилась: её вид — единичная фаза суммы её волн; у осмотренной встречи он ложится в сумму
+        её вещи против фона — яма копит виды, пока внимание держит её файл (виды, что внимание держит подряд, — одна вещь:
+        Li & DiCarlo 2008); фиксация, легшая с решением, второй раз не ложится."""
         import numpy as np
-        return np.exp(1j * self._view_phases(view))
+        e = self._enc[w]
+        if not np.any(e["s"]):
+            return
+        u = np.exp(1j * np.angle(e["s"]))
+        key = self._of.get(w)
+        if key is not None and not e["given"]:
+            self.rt.substrate.belief_core.lay_view(key, u - self._wmean)
+        e["F"], e["N"], e["s"], e["given"] = e["F"] + u, e["N"] + 1, 0j, False
 
-    def _view_phases(self, view):
-        """Волна вида: ЧТО — периринальная: вид минус средний вид глаза, прожитый до этого взгляда (пока не прожит — вид как
-        есть), сжатый проектором в n фаз (широкий код, ракурсы близки) → ЗУБЧАТАЯ: его косинусы и синусы расширены в
-        20 000 зернистых клеток × 6 входов (в 40 раз шире входа, как у клеток Кеньона; активны ~2 % — разделение образов) →
-        проектор → фазы вещи (⊗ расширение сырого вида, до 10-08: 20 000 × 6 входов на ~200 тыс. признаков — сжатие, а не
-        расширение, большинство признаков не попадало ни в одну клетку)."""
+    def _perirhinal(self, view):
+        """Периринальная волна вида (прямой путь узнавания): вид минус средний вид глаза, прожитый до этого взгляда (пока не
+        прожит — вид как есть), сжатый проектором в n фаз → единичные фазоры (широкий код: тот же вид — та же волна);
+        прожитая средняя волна — фон, плато воронки. → фазоры (n)."""
         import numpy as np
         import torch
         from house.laws import ADAPTIVE_MIN_SAMPLES
@@ -80,18 +94,28 @@ class ThingFloor:
         v = (view.reshape(-1) if hasattr(view, "double") else torch.as_tensor(np.asarray(view, dtype=np.float64))).to(dev)
         v = v.double() / torch.linalg.vector_norm(v.double()).clamp_min(1e-12)
         if self._mean is None or self._mean.shape[0] != v.shape[0]:
-            self._mean, self._n, self._gran = torch.zeros_like(v), 0, None
+            self._mean, self._n = torch.zeros_like(v), 0
         x = v - self._mean if self._n >= ADAPTIVE_MIN_SAMPLES else v
         self._n += 1
         self._mean += (v - self._mean) / self._n
-        what = torch.exp(1j * torch.as_tensor(np.asarray(bc._project(x), dtype=np.float64), device=dev))
-        # вход зубчатой — отличие: прожитая средняя волна видов вычтена (общее улицы не зажигает одни и те же клетки),
-        #   нормировано (торможение интернейронов оставляет отличия — Treves & Rolls 1994; Leutgeb et al. 2007)
+        what = np.exp(1j * np.asarray(bc._project(x), dtype=np.float64))
         if self._wmean is None or self._wmean.shape[0] != what.shape[0]:
-            self._wmean, self._wn = torch.zeros_like(what), 0
-        diff = what - self._wmean if self._wn >= ADAPTIVE_MIN_SAMPLES else what
+            self._wmean, self._wn = np.zeros_like(what), 0
         self._wn += 1
         self._wmean += (what - self._wmean) / self._wn
+        return what
+
+    def _dentate(self, lay):
+        """Зубчатая ПИШЕТ: волна новой вещи — встреча против фона (`lay`), нормированная (торможение интернейронов оставляет
+        отличия — Treves & Rolls 1994), её косинусы и синусы расширены в 20 000 зернистых клеток × 6 входов (в 40 раз шире
+        входа, как у клеток Кеньона; активны ~2 % — разделение образов) → проектор → фазы узла. Узнаёт не она: редкое
+        случайное расширение множит разброс видов одной вещи (Babadi & Sompolinsky 2014) — вспоминают прямым путём."""
+        import numpy as np
+        import torch
+        from house.device import torch_device
+        _t, dev = torch_device()
+        bc = self.rt.substrate.belief_core
+        diff = torch.as_tensor(np.asarray(lay), dtype=torch.complex128, device=dev)
         diff = diff / torch.linalg.vector_norm(diff).clamp_min(1e-12)
         code = torch.cat([diff.real, diff.imag])
         code = torch.cat([torch.clamp(code, min=0.0), torch.clamp(-code, min=0.0)])
@@ -104,12 +128,24 @@ class ThingFloor:
 
     def _read_dug(self, dug) -> dict:
         """Медленная половина: что это — решает ОСМОТРЕННАЯ встреча (взгляд вернулся на неё саккадой — Yarbus 1967; слово
-        мира — сразу, совместное внимание): волна встречи — фаза суммы её видов — звучит среде (`BeliefCore.see`: та же вещь,
-        и встреча ложится в её сумму, или новая дорожка; вещь, которую место уже подняло, ждёт меньше свидетельства), и место
-        осмотра связывается с вещью; до осмотра глаз только смотрит. ИМЯ — слово мира (`_name_form`),
-        иначе ребро вещи к имени (`thing_word`). → {key — вещь среды | None, name, conf, known, lived — имя дал мир,
-        heard}."""
+        мира — сразу, совместное внимание): её фиксации против фона — встреча — звучат вещам среды прямым путём
+        (`BeliefCore.see`: скатилась в яму вещи или роет новую, волну которой пишет зубчатая; вещь места, где тело, ждёт
+        меньше свидетельства), и место осмотра связывается с вещью, когда тело из него уходит; до осмотра глаз только
+        смотрит. ИМЯ — слово мира (`_name_form`), иначе ребро вещи к имени (`thing_word`). → {key — вещь среды | None,
+        name, conf, known, lived — имя дал мир, heard}."""
         self._things_core()
+        bc = self.rt.substrate.belief_core
+        # где тело: место, а между ямами мест — последнее, где было (контекст непрерывен: ты ещё на той улице); ушло —
+        #   граница события: осмотренное в визите связывается с местом (гиппокамп — вещь в месте: Barker & Warburton 2011)
+        pl = self.rt.place
+        p = pl._place_cur if pl._place_cur is not None else pl._place_prev
+        pk = f"место:p{p}" if p is not None else None
+        if pk != self._visit:
+            for k_place, k_thing in self._seen:
+                pph, tph = bc.phases(k_place), bc.phases(k_thing)
+                if pph is not None and tph is not None:
+                    bc.plant_edge(pph, tph, durable=(k_place, k_thing))
+            self._visit, self._seen = pk, []
         if dug is None:
             return {"key": None, "name": None, "conf": 0.0, "known": False, "lived": False, "heard": False}
         import numpy as np
@@ -117,18 +153,16 @@ class ThingFloor:
         enc = self._enc[w]
         key = self._of.get(w)
         if key is None and (enc["fix"] >= 2 or dug["word"]):
-            bc = self.rt.substrate.belief_core
-            # где тело: место, а между ямами мест — последнее, где было (контекст непрерывен: ты ещё на той улице)
-            pl = self.rt.place
-            p = pl._place_cur if pl._place_cur is not None else pl._place_prev
-            pk = f"место:p{p}" if p is not None else None
             pph = bc.phases(pk) if pk is not None else None
-            key = bc.see(np.angle(enc["S"]) % (2 * np.pi), place=pk if pph is not None else None)
+            # встреча — её фиксации, открытая тоже, против фона: это она кладёт в яму
+            held = bool(np.any(enc["s"]))
+            S = enc["F"] + (np.exp(1j * np.angle(enc["s"])) if held else 0j)
+            lay = S - (enc["N"] + int(held)) * self._wmean
+            key = bc.see(lay, self._dentate(lay), place=pk if pph is not None else None)
+            enc["given"] = held
             self._of[w] = key
-            # гиппокамп — вещь в месте: осмотр, событие глаза, кладёт ребро «место → вещь»; вернувшись, место углубит её
-            #   яму (Barker & Warburton 2011; O'Keefe & Nadel 1978)
             if pph is not None:
-                bc.plant_edge(pph, bc.phases(key), durable=(pk, key))
+                self._seen.append((pk, key))
         if key is None:
             return {"key": None, "name": None, "conf": 0.0, "known": False, "lived": False, "heard": bool(dug["word"])}
         known = self.thing_word(key)[0]

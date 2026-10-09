@@ -14,7 +14,7 @@ from __future__ import annotations
 import numpy as np
 
 from house.device import torch_device
-from house.laws import (ADAPTIVE_MIN_SAMPLES, NIGHT_FACTOR, NIGHT_FLOOR, OUT_OF_ORDINARY, TWO_PI,
+from house.laws import (ADAPTIVE_MIN_SAMPLES, MERGE_K, NIGHT_FACTOR, NIGHT_FLOOR, OUT_OF_ORDINARY, TWO_PI,
                         adaptive_resonance_threshold, downscaled)
 
 #: релаксация сборки, с — одна на всю среду: синаптическая фасилитация (Mongillo, Barak & Tsodyks 2008: τ_F = 1.5 с),
@@ -222,15 +222,24 @@ class BeliefCore:
             return self._chunk_names.get(k)
         return self._labels.get(k)
 
+    # ── сумма членов: имя собирает формы, вещь — виды ──
+    def _resonance(self, area: int, cue) -> tuple:
+        """Закон суммы: узел области `area` — сумма волн своих членов с модулем (где члены согласны — вес, где расходятся —
+        ноль); подсказка `cue` (комплексная, n) читается Re(S̄·cue) / Σ|S|; узлов меньше нормы выборки — ширины нет.
+        → (строки области, отклики | None)."""
+        rows = (self.live & (self.area == area)).nonzero().flatten()
+        if rows.numel() < 1 + ADAPTIVE_MIN_SAMPLES:
+            return rows, None
+        S = self.lex[rows]
+        return rows, ((S.conj() @ cue).real / S.abs().sum(1).clamp_min(1e-12)).cpu().numpy()
+
     # ── имя — лексема: формы, собранные миром ──
     def lexeme_read(self, phases, sigma_k: float) -> tuple:
-        """Имя волны: Re(S̄·z) / Σ|S| по сумме форм (основа весит, окончание нет), выступающее из прочих на `sigma_k`
-        (медиана ⊕ MAD); имён меньше нормы выборки — «не знаю». → (имя | None, перекрытие)."""
-        rows = (self.live & (self.area == NAME)).nonzero().flatten()
-        if rows.numel() < 1 + ADAPTIVE_MIN_SAMPLES:
+        """Имя волны (`_resonance`: основа весит, окончание нет), выступающее из прочих на `sigma_k` (медиана ⊕ MAD); имён
+        меньше нормы выборки — «не знаю». → (имя | None, перекрытие)."""
+        rows, sc = self._resonance(NAME, self._z(phases))
+        if sc is None:
             return None, 0.0
-        S = self.lex[rows]
-        sc = ((S.conj() @ self._z(phases)).real / S.abs().sum(1).clamp_min(1e-12)).cpu().numpy()
         j = int(np.argmax(sc))
         bar = adaptive_resonance_threshold(np.delete(sc, j), sigma_k=float(sigma_k), robust=True)
         key = self._key_at[int(rows[j])]
@@ -256,53 +265,39 @@ class BeliefCore:
         return str(lex)
 
     # ── вещь — сумма своих видов ──
-    def see(self, phases, place: "str | None" = None) -> str:
-        """Вид → вещь ВОРОНКОЙ, не баром (Игорь 10-08: «вещь не считается барами: узнал — скатилось, нет — лежит на плато или
-        роет новую яму»): волна встречи ложится на рельеф вещей среды; каждая яма тянет её резонансом своей суммы видов (общая
-        ось волн вычтена) сквозь ворота контекста: связь места `place`, где тело, с вещью (её ребро против сильнейшего
-        ребра места) — вещь этого места тянет в меру сходства, вещь другого места лишь сильным сходством (квадратом);
-        не присутствием: эха нет — увиденное миг назад новую встречу не тянет, хранится «знаю — не знаю», не картинка
-        (Игорь 10-09; ⊗ присутствие слагаемым — 11 ям на 12 имён; ⊗ множителем — эхо, контекст места пуст, F2 0/8); ямы
-        делят волну подавлением по Дейлу, как присутствие (`_presence`): мембрана оседает, выживает удержавшее над шумом
-        самой волны. Удержала яма — встреча скатилась в неё, и вид ложится в её сумму (яма глубже и шире); не удержала ни
-        одна — плато: встреча роет новую яму `вещь:#k` — долговременный бассейн, как имя. Зовут раз на осмотренную встречу:
-        вес встречи — её событие, не кадры. → ключ."""
-        torch, _dev = torch_device()
-        z = self._z(phases)
-        rows = (self.live & (self.area == THING)).nonzero().flatten()
-        m = self.Z[rows].mean(0) if rows.numel() else torch.zeros_like(z)
-        zc = z - m
+    def see(self, lay, write, place: "str | None" = None) -> str:
+        """Встреча → вещь ВОРОНКОЙ (Игорь 10-08: «узнал — скатилось, нет — лежит на плато или роет новую яму») тем же
+        законом, каким имя собирает формы (`_resonance`): яма вещи — сумма видов её фиксаций против фона (плато — прожитая
+        средняя волна, вычтена у органа); где виды согласны — глубина, где расходятся — плоско: яма из несхожего мелеет
+        сама и хабом не становится. Встреча `lay` (сумма её фиксаций против фона — периринальный код, прямой путь)
+        скатывается в яму, выступившую из прочих: строго, на `MERGE_K` (ошибочное слияние не исправить, разделение —
+        можно), а в вещь места `place`, где тело (ребро «место → вещь» прежнего визита), — из ряда вон, `OUT_OF_ORDINARY`
+        (память зависит от контекста — Godden & Baddeley 1975; модель BIC); вещей меньше нормы выборки — ширины нет. Не
+        скатилась — роет `вещь:#k` волной `write` (зубчатая пишет — Treves & Rolls 1992); встреча ложится в сумму ямы.
+        → ключ."""
+        torch, dev = torch_device()
+        c = torch.as_tensor(np.asarray(lay), dtype=torch.complex64, device=dev)
+        rows, sc = self._resonance(THING, c)
         key = None
-        if rows.numel():
-            Zc = self.Z[rows] - m[None, :]
+        if sc is not None:
+            j = int(np.argmax(sc))
             pr = self._row.get(str(place)) if place is not None else None
-            # контекст — ворота: яма места, где тело, тянет в меру сходства; яма другого места — квадратом сходства, лишь
-            #   сильным (память зависит от контекста — Godden & Baddeley 1975; клетки места переназначаются — Leutgeb 2005)
-            edge = self.E[pr, rows] if pr is not None else torch.zeros_like(rows, dtype=self.E.dtype)
-            link = edge / edge.max().clamp_min(1e-12)
-            sim = ((Zc.conj() @ zc).real / self.n).clamp(min=0.0)
-            pull = sim * (link + (1.0 - link) * sim)
-            G = ((Zc.conj() @ Zc.T).real / self.n).clamp(min=0.0)
-            G.fill_diagonal_(0.0)
-            noise = zc.abs().pow(2).sum().sqrt() / (self.n * float(np.sqrt(2.0)))
-            lam = torch.clamp((OUT_OF_ORDINARY / 1.4826) * noise, min=self.x_min)
-            u = torch.zeros_like(pull)
-            a = torch.zeros_like(pull)
-            for _ in range(_M_STEPS):
-                u = u + 0.25 * ((pull - G @ a) - u)
-                a = torch.where(u > lam, u.clamp(max=1.0), torch.zeros_like(u))
-            j = int(a.argmax())
-            if float(a[j]) > 0.0:
+            here = pr is not None and float(self.E[pr, int(rows[j])]) > 0.0
+            bar = adaptive_resonance_threshold(np.delete(sc, j), sigma_k=OUT_OF_ORDINARY if here else MERGE_K, robust=True)
+            if sc[j] > bar:
                 key = self._key_at[int(rows[j])]
         if key is None:
             key = f"вещь:#{self._n_things}"
             self._n_things += 1
-            r = self._alloc(key, phases)                            # прежде записи: рост вместилища меняет тензоры
+            r = self._alloc(key, write)                             # прежде записи: рост вместилища меняет тензоры
             self.depth[r] = _DURABLE_CHUNK_INIT
-        r = self._row[key]
-        self.lex[r] += zc
-        self.Z[r] = self.lex[r] / self.lex[r].abs().clamp_min(1e-12)
+        self.lex[self._row[key]] += c
         return key
+
+    def lay_view(self, key: str, view) -> None:
+        """Вид (против фона) ложится в сумму вещи `key`: яма копит виды, пока внимание держит её файл."""
+        torch, dev = torch_device()
+        self.lex[self._row[str(key)]] += torch.as_tensor(np.asarray(view), dtype=torch.complex64, device=dev)
 
     def lexeme_of(self, key) -> "str | None":
         """Имя, где форма весит больше; иначе None."""
