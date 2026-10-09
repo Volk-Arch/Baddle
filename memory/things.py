@@ -23,6 +23,8 @@ class ThingFloor:
         self._mean = None                  # средний вид глаза — против него волна вида (общая ось видов вне тождества)
         self._n = 0
         self._gran = None                  # входы зернистых клеток (сид — переживает рестарт без сохранения)
+        self._wmean = None                 # прожитая средняя волна вида — общее всех видов, вход зубчатой без неё
+        self._wn = 0
         self._enc: dict = {}               # файл → встреча: волна видов (сумма фазоров), фиксации
 
     def _things_core(self):
@@ -82,8 +84,16 @@ class ThingFloor:
         x = v - self._mean if self._n >= ADAPTIVE_MIN_SAMPLES else v
         self._n += 1
         self._mean += (v - self._mean) / self._n
-        what = torch.as_tensor(np.asarray(bc._project(x), dtype=np.float64), device=dev)
-        code = torch.cat([torch.cos(what), torch.sin(what)])
+        what = torch.exp(1j * torch.as_tensor(np.asarray(bc._project(x), dtype=np.float64), device=dev))
+        # вход зубчатой — отличие: прожитая средняя волна видов вычтена (общее улицы не зажигает одни и те же клетки),
+        #   нормировано (торможение интернейронов оставляет отличия — Treves & Rolls 1994; Leutgeb et al. 2007)
+        if self._wmean is None or self._wmean.shape[0] != what.shape[0]:
+            self._wmean, self._wn = torch.zeros_like(what), 0
+        diff = what - self._wmean if self._wn >= ADAPTIVE_MIN_SAMPLES else what
+        self._wn += 1
+        self._wmean += (what - self._wmean) / self._wn
+        diff = diff / torch.linalg.vector_norm(diff).clamp_min(1e-12)
+        code = torch.cat([diff.real, diff.imag])
         code = torch.cat([torch.clamp(code, min=0.0), torch.clamp(-code, min=0.0)])
         if self._gran is None:
             self._gran = torch.as_tensor(np.random.default_rng(0).integers(0, code.shape[0], size=(_GRANULE, _FAN)),
@@ -108,13 +118,15 @@ class ThingFloor:
         key = self._of.get(w)
         if key is None and (enc["fix"] >= 2 or dug["word"]):
             bc = self.rt.substrate.belief_core
-            key = bc.see(np.angle(enc["S"]) % (2 * np.pi))
-            self._of[w] = key
-            # гиппокамп — вещь в месте: осмотр, событие глаза, кладёт ребро «место → вещь»; вернувшись, место само
-            #   захватит в среде осмотренное в нём (Barker & Warburton 2011; O'Keefe & Nadel 1978)
-            p = self.rt.place._place_cur
+            # где тело: место, а между ямами мест — последнее, где было (контекст непрерывен: ты ещё на той улице)
+            pl = self.rt.place
+            p = pl._place_cur if pl._place_cur is not None else pl._place_prev
             pk = f"место:p{p}" if p is not None else None
             pph = bc.phases(pk) if pk is not None else None
+            key = bc.see(np.angle(enc["S"]) % (2 * np.pi), place=pk if pph is not None else None)
+            self._of[w] = key
+            # гиппокамп — вещь в месте: осмотр, событие глаза, кладёт ребро «место → вещь»; вернувшись, место углубит её
+            #   яму (Barker & Warburton 2011; O'Keefe & Nadel 1978)
             if pph is not None:
                 bc.plant_edge(pph, bc.phases(key), durable=(pk, key))
         if key is None:
