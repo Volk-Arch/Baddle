@@ -14,7 +14,7 @@ from __future__ import annotations
 import numpy as np
 
 from house.device import torch_device
-from house.laws import (ADAPTIVE_MIN_SAMPLES, MERGE_K, NIGHT_FACTOR, NIGHT_FLOOR, OUT_OF_ORDINARY, TWO_PI,
+from house.laws import (ADAPTIVE_MIN_SAMPLES, NIGHT_FACTOR, NIGHT_FLOOR, OUT_OF_ORDINARY, TWO_PI,
                         adaptive_resonance_threshold, downscaled)
 
 #: релаксация сборки, с — одна на всю среду: синаптическая фасилитация (Mongillo, Barak & Tsodyks 2008: τ_F = 1.5 с),
@@ -269,23 +269,23 @@ class BeliefCore:
         """Встреча → вещь ВОРОНКОЙ (Игорь 10-08: «узнал — скатилось, нет — лежит на плато или роет новую яму») тем же
         законом, каким имя собирает формы (`_resonance`): яма вещи — сумма видов её фиксаций против фона (плато — прожитая
         средняя волна, вычтена у органа); где виды согласны — глубина, где расходятся — плоско: яма из несхожего мелеет
-        сама и хабом не становится. Встреча `lay` (сумма её фиксаций против фона — периринальный код, прямой путь)
-        скатывается в яму, выступившую из прочих: строго, на `MERGE_K` (ошибочное слияние не исправить, разделение —
-        можно), а в вещь места `place`, где тело (ребро «место → вещь» прежнего визита), — из ряда вон, `OUT_OF_ORDINARY`
-        (память зависит от контекста — Godden & Baddeley 1975; модель BIC); вещей меньше нормы выборки — ширины нет. Не
-        скатилась — роет `вещь:#k` волной `write` (зубчатая пишет — Treves & Rolls 1992); встреча ложится в сумму ямы.
-        → ключ."""
+        сама и хабом не становится. Тождество — вещь В МЕСТЕ (гиппокамп; модель BIC): место `place`, где тело, вспоминает
+        свои вещи (ребро «место → вещь» прежнего визита), и встреча `lay` (сумма её фиксаций против фона — периринальный
+        код, прямой путь) скатывается в ту из них, что выступила из всех вещей из ряда вон (`OUT_OF_ORDINARY`); вне своего
+        места вещь лишь знакома родом — память разводит контексты (Leutgeb et al. 2005), встреча роет; вещей меньше нормы
+        выборки — ширины нет. Не скатилась — роет `вещь:#k` волной `write` (зубчатая пишет — Treves & Rolls 1992);
+        встреча ложится в сумму ямы. → ключ."""
         torch, dev = torch_device()
         c = torch.as_tensor(np.asarray(lay), dtype=torch.complex64, device=dev)
         rows, sc = self._resonance(THING, c)
+        pr = self._row.get(str(place)) if place is not None else None
         key = None
-        if sc is not None:
-            j = int(np.argmax(sc))
-            pr = self._row.get(str(place)) if place is not None else None
-            here = pr is not None and float(self.E[pr, int(rows[j])]) > 0.0
-            bar = adaptive_resonance_threshold(np.delete(sc, j), sigma_k=OUT_OF_ORDINARY if here else MERGE_K, robust=True)
-            if sc[j] > bar:
-                key = self._key_at[int(rows[j])]
+        if sc is not None and pr is not None:
+            here = (self.E[pr, rows] > 0.0).cpu().numpy()
+            if here.any():
+                j = int(np.flatnonzero(here)[np.argmax(sc[here])])
+                if sc[j] > adaptive_resonance_threshold(np.delete(sc, j), sigma_k=OUT_OF_ORDINARY, robust=True):
+                    key = self._key_at[int(rows[j])]
         if key is None:
             key = f"вещь:#{self._n_things}"
             self._n_things += 1
