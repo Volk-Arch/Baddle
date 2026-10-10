@@ -331,6 +331,7 @@ class BeliefCore:
         b = self._ensure(str(durable[1]), b_phases)
         self.A[a, b] += float(weight)
         self.A[b, a] += float(weight)
+        self._stale = True                                       # со-удержание течёт — поток заново
 
     def clustering(self, key, among=None) -> float:
         """Доля связанных пар среди соседей по со-удержанию (в `among`); 1 при < 2. Хаб (служебное слово) выдаёт себя

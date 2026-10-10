@@ -139,7 +139,7 @@ def _walk() -> list:
     rt2 = runtime()                                    # одно слово без продолжения
     read_into_field(rt2, "кот", "user_message")
     rt2.live(20.0)
-    held2 = [rt2.substrate.belief_core.label(k) for k in rt2.substrate.belief_core.held_keys()]
+    held2 = [rt2.substrate.belief_core.label(k) or k for k in rt2.substrate.belief_core.held_keys()]
     bars.append(Bar("ход ⓓ одно слово отпускается", f"к 20 с держится: {', '.join(held2) or '—'}", "без «кот»",
                     "кот" not in held2))
     return bars
