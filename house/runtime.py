@@ -113,6 +113,7 @@ class Runtime(PersistenceMixin):
         self._core = threading.RLock()
         from body.acts import Acts
         from body.cerebellum import Cerebellum
+        from body.heart import Heart
         from body.reflexes import Wheel
         from body.self_motion import Body
         from body.vestibular import Vestibular
@@ -130,6 +131,7 @@ class Runtime(PersistenceMixin):
         self.wheel = Wheel(self)
         self.vestibular = Vestibular(self)
         self.acts = Acts(self)
+        Heart(self)                        # интероцепция: живёт своими ударами — ключами мира (`at`)
 
     # ── дверь кадра ──
 
