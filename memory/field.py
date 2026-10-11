@@ -567,7 +567,12 @@ class BeliefCore:
         меру места (полная сборка не берёт) и РЕСУРСА: быстрого — депрессия, кончающая состояние за доли секунды (`TAU_REC_S`),
         и медленного — усталость пройденного (`FATIGUE_KEEP` за миг: отдых ~20 с), что делит тягу средней усталостью
         популяции: средний тянет вполовину, свежий — полностью, пройденный чаще среднего — меньше, и мысль не идёт назад
-        (адаптация уравнивает средние ответы популяции множителем — Benucci, Saleem & Carandini 2013). Получатели
+        (адаптация уравнивает средние ответы популяции множителем — Benucci, Saleem & Carandini 2013). Мысль, что держит
+        себя сама, кончается усталостью ЦЕЛОГО — чанка или имени: его тратит каждая пройденная часть сполна, и уставшее
+        целое гасит своих — и отдачу, и приём (общий порог единицы — Russo & Treves 2012; медленный калиевый ток всех клеток
+        UP-состояния — Compte et al. 2003; подъём полунасыщения — Sanchez-Vives et al. 2000): петля замкнутого мира слабеет
+        как (1 − f)², выгорает и отдаёт накачку флуктуации и телу, а зажигается снова искрой флуктуации, когда целое
+        отдохнёт; ход уходит из целого раньше, чем оно устанет. Получатели
         соревнуются за подачу внутри своего этажа, каждый против сильнейшего соперника, — ПРОЖЕКТОР внимания (конкуренция за
         ограниченный ресурс — Desimone & Duncan 1995; воспламенение одного содержания — Dehaene et al. 2003); этажи не
         соперничают: предложение живёт петлёй со своими словами, дольше слова (Lerner et al. 2011; Chaudhuri et al. 2015).
@@ -582,13 +587,16 @@ class BeliefCore:
         torch, _dev = torch_device()
         x0 = self.x.clone()
         keep = float(np.exp(-GRAIN_S / TAU_S))
-        out = x0 * ((1.0 - keep) / GRAIN_S)
+        V = (self.C > 0).to(x0.dtype)                              # целое → его части
+        whole = V + torch.diag(V.amax(1))                          # целое — и само часть своего целого
+        awake = 1.0 - (whole.T @ self.f) / whole.sum(0).clamp_min(1.0)   # бодрость целого, где узел — часть
+        out = x0 * ((1.0 - keep) / GRAIN_S) * awake
         floor = self.x_min * (1.0 - keep) / GRAIN_S                # J0: тяга сборки на полу слышимости по полному синапсу
         o = (self.Z.conj() @ self.H).real / self.n
         fm = self.f[self.live].mean()                              # гомеостаз популяции: средняя тянет вполовину,
         homeo = torch.where(self.f > 0, fm / (fm + self.f).clamp_min(1e-12), torch.ones_like(self.f))   # отдохнувший — вся
         pull = (((self.P.T @ out) + aff * floor * (1.0 - o).clamp(min=0.0)) * free * (1.0 - x0)
-                * (1.0 - self.dep) * homeo)
+                * (1.0 - self.dep) * homeo * awake)
         # прожектор этажа: каждый против сильнейшего соперника своего этажа (мембрана оседает за зерно)
         floors = torch.unique(self.lvl)
         fi = torch.searchsorted(floors, self.lvl)
@@ -622,13 +630,13 @@ class BeliefCore:
         self.entered.copy_(torch.where((x >= xm) & (x0 < xm), torch.full_like(self.entered, float(t)), self.entered))
         self.x.copy_(x)
         # ресурс сборки: быстрый — депрессия (миг присутствия тратит долю U = ½, восстановление за `TAU_REC_S`); медленный —
-        #   один закон узлов мысли и актов тела (`FATIGUE_KEEP` за миг, присутствие копится мигами: отдых ~20 с), свёрнутое
-        #   тратят и его пройденные члены (часть тратит целое — Rabinovich et al. 2014)
+        #   один закон узлов мысли и актов тела (`FATIGUE_KEEP` за миг, присутствие копится мигами: отдых ~20 с); целое
+        #   тратит каждая его пройденная часть сполна (часть тратит целое — Rabinovich et al. 2014; общий порог единицы —
+        #   Russo & Treves 2012); уставшее целое не шлёт и не берёт — ни само, ни его части
         moments = GRAIN_S / MOMENT_S
         self.dep.copy_((self.dep + HALF_SATURATED * x * (1.0 - self.dep) * moments
                         - self.dep * (GRAIN_S / TAU_REC_S)).clamp(0.0, 1.0))
-        V = (self.C > 0).to(x.dtype)
-        spent = (x + (V @ x) / V.sum(1).clamp_min(1.0)).clamp(max=1.0)
+        spent = (x + V @ x).clamp(max=1.0)
         self.f.copy_((self.f * FATIGUE_KEEP ** moments + spent * moments * (1.0 - FATIGUE_KEEP)).clamp(max=1.0))
         rise = torch.where((x > x0) & (x >= xm), J, torch.zeros_like(J))
         f = rise.argmax()

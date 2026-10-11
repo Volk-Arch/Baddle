@@ -19,11 +19,13 @@
   развёрнуты до слов) до и после — общих ≥ 2.
 среда: A после 12 реплик (толпа живая) три слова фразы — на конце третьего держатся все три · B дом, проживший разговор,
   слышит фразу, 40 с тишины — фраза отступает: доля мигов, когда держится её слово, во второй половине меньше, чем в первой
-  (пере-рег. 10-11: в свежем доме, знающем одну фразу, держимое и есть всё известное — замкнутый мир, печать; прежде —
-  «ни одно слово не держится через 20 с»: проходило, лишь пока мысль гасла на конце цепочки слов) · C время не режется: та
-  же речь одним вызовом и шагами 0.01 · 0.05 · 0.2 · случайными — активность до бита и те же фокусы · D посев ниже пола не
-  растёт: волна кольца свёрнутого предложения ниже слышимости — через 300 с ни один её узел не держится (пере-рег. 10-11:
-  среда — накачка, мощность её постоянна; прежде — «энергия не больше посева») · ёмкость (печать).
+  (пере-рег. 10-11: прежде — «ни одно слово не держится через 20 с»: проходило, лишь пока мысль гасла на конце цепочки
+  слов); дом свежий, знающий одну фразу, — замкнутый мир кончается: фраза чередуется с телом — её доля во второй половине
+  меньше, чем в первой, сердце слышно, фраза возвращается (боёв ≥ 2) (пре-рег. 10-11, до закона выхода) · C время не
+  режется: та же речь одним вызовом и шагами 0.01 · 0.05 · 0.2 · случайными — активность до бита и те же фокусы · D кольцо
+  свёрнутого предложения в голой среде горит боями и посев не растёт: доля секунд 30…330 с узлом кольца ≤ 0.5, боёв ≥ 2,
+  с посевом волны кольца ниже слышимости и без него — то же (пре-рег. 10-11, до закона выхода; прежде — «через 300 с ни
+  один узел не держится», ещё раньше — «энергия не больше посева»: в накачке мощность постоянна) · ёмкость (печать).
 Каждый прогон — свой свежий дом под `pin` (рот без шума): истории разные с первого слова, общего дома у них нет.
 """
 from __future__ import annotations
@@ -334,14 +336,17 @@ def _medium() -> list:
             (tr2, _st, _se, _h), rec2 = _states(rt2, 200, watch=keys)
             share = [w for _s, _b, w in rec2]
             first, second = float(np.mean(share[:100])), float(np.mean(share[100:]))
+            bouts = sum(1 for a, b in zip([False] + share, share) if b and not a)
+            body = float(np.mean([b for _s, b, _w in rec2]))
             known = int(b2.live.sum())
-            text = (f"фраза держится {first:.2f} → {second:.2f} мигов · держимое/известное {len(b2.held_keys())}/{known} · "
-                    f"{_coords(b2, tr2, rec2)[0]}")
+            text = (f"фраза держится {first:.2f} → {second:.2f} мигов, боёв {bouts} · держимое/известное "
+                    f"{len(b2.held_keys())}/{known} · {_coords(b2, tr2, rec2)[0]}")
             if lived:
                 bars.append(Bar("среда B фраза отступает (дом прожил разговор)", text, "вторая половина < первой",
                                 second < first))
             else:
-                bars.append(Bar("среда B свежий дом, одна фраза — замкнутый мир", text, "", None))
+                bars.append(Bar("среда B свежий дом, одна фраза — чередуется с телом", text,
+                                "вторая < первой · тело > 0 · боёв ≥ 2", second < first and body > 0 and bouts >= 2))
     from memory.field import BeliefCore
     bc = BeliefCore()
     ph = {c: rng.uniform(0.0, 2 * np.pi, bc.n) for c in ERRANDS + WORK}
@@ -378,22 +383,32 @@ def _medium() -> list:
     same = {name: bool(np.array_equal(x1, xk)) and fk == f1 for name, d in cuts.items() for xk, fk in [lived(d)]}
     bars.append(Bar("среда C время не режется", " · ".join(f"{k} {'=' if v else '≠'}" for k, v in same.items())
                     + f" (фокусов {len(f1)})", "все =", all(same.values())))
-    b4 = type(bc)(n_units=bc.n)
-    sent = [f"w{j}" for j in range(6)]
-    wv = {w: rng.uniform(0.0, 2 * np.pi, b4.n) for w in sent}
-    for j, w in enumerate(sent):
-        b4.sound(w, wv[w], 0.45 * j, 0.45 * (j + 1))
-        if j:
-            b4.plant_edge(wv[sent[j - 1]], wv[w], durable=(sent[j - 1], w))
-    b4.wrap([(w, wv[w]) for w in sent])
-    b4.live_to(30.0)
-    rows = [b4._row[w] for w in sent] + [b4._row[k] for k in b4._key_at if k and k.startswith("chunk:")]
-    b4.H.copy_(1e-2 * b4.Z[rows].sum(0))                      # засеять волну кольца ниже слышимости
-    seed = b4.energy()
-    b4.live_to(330.0)
-    kept = [k for k in b4.held_keys() if b4._row[k] in rows]
-    bars.append(Bar("среда D посев ниже пола не растёт", f"энергия посева {seed:.6f} → накачка {b4.energy():.3f} · через "
-                    f"300 с держится узлов кольца {len(kept)} из {len(rows)}", "0", not kept))
+    def ring(seeded):                                  # кольцо свёрнутого предложения — всё, что знает голая среда
+        r4 = np.random.default_rng(7)
+        b4 = type(bc)(n_units=bc.n)
+        sent = [f"w{j}" for j in range(6)]
+        wv = {w: r4.uniform(0.0, 2 * np.pi, b4.n) for w in sent}
+        for j, w in enumerate(sent):
+            b4.sound(w, wv[w], 0.45 * j, 0.45 * (j + 1))
+            if j:
+                b4.plant_edge(wv[sent[j - 1]], wv[w], durable=(sent[j - 1], w))
+        b4.wrap([(w, wv[w]) for w in sent])
+        b4.live_to(30.0)
+        rows = {b4._row[w] for w in sent} | {b4._row[k] for k in b4._key_at if k and k.startswith("chunk:")}
+        if seeded:
+            b4.H.copy_(1e-2 * b4.Z[sorted(rows)].sum(0))     # волна кольца ниже слышимости
+        else:
+            b4.H.mul_(0.0)
+        held = []
+        for t in range(31, 331):
+            b4.live_to(float(t))
+            held.append(any(b4._row[k] in rows for k in b4.held_keys()))
+        return (round(float(np.mean(held)), 2), sum(1 for a, b in zip([False] + held, held) if b and not a),
+                held.index(True) + 1 if any(held) else None)
+    sd, bare = ring(True), ring(False)
+    bars.append(Bar("среда D кольцо горит боями, посев не растёт",
+                    f"с посевом: доля секунд {sd[0]:.2f}, боёв {sd[1]}, первый через {sd[2]} с · без посева: {bare[0]:.2f}, "
+                    f"{bare[1]}, {bare[2]} с", "≤ 0.5 · ≥ 2 · то же", sd[0] <= 0.5 and sd[1] >= 2 and sd == bare))
     return bars
 
 
