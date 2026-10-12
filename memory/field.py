@@ -11,6 +11,8 @@
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 
 from house.device import torch_device
@@ -61,6 +63,8 @@ class BeliefCore:
         self._aff: list = []                                       # входы тела: [строка, зерно начала, конца]
         self._onsets: list = []                                    # (зерно начала, свой ли голос) — последние входы
         self._stale = True                                         # синапсы сменились — поток заново
+        self._geo = None                                           # строение среды под потоком (`_flow`)
+        self._law = None                                           # запись зерна на этом строении (`_grain_law`)
         self.Z = None
         self._alloc_tensors(64)
         torch, dev = torch_device()
@@ -144,6 +148,7 @@ class BeliefCore:
         torch, dev = torch_device()
         xi = np.asarray(phases, dtype=float)[: self.n] % TWO_PI
         self.Z[r] = torch.as_tensor(np.exp(1j * xi), dtype=torch.complex64, device=dev)
+        self._stale = True
 
     def _z(self, phases):
         """Фазы → единичные фазоры на устройстве."""
@@ -520,17 +525,45 @@ class BeliefCore:
         «что за чем» `E` (от слова к слову, от свёрнутого к свёрнутому на его этаже), разворот `C` в обе стороны (чанк → свои
         члены, член → чанки, где он есть: вниз и вверх по этажам) и со-удержание `A` (слова одной фразы — симметричный Хебб,
         `W_sym` старого ядра). Синапс — в квадрате своей специфичности: вход `k` делится на всех, кто в него ведёт, — хаб
-        берёт мало; строка — на единицу. Этаж узла (`_level`) — здесь же: подавление читает внутри этажа."""
+        берёт мало; строка — на единицу. Этаж узла (`_level`) — здесь же: подавление читает внутри этажа. Здесь же —
+        СТРОЕНИЕ среды, что живёт до следующей смены узлов и синапсов (`_geo`): живые, общая ось и перекрытия кодов своего
+        этажа, целые и их части, этажи прожектора."""
         if not self._stale:
             return
+        torch, _dev = torch_device()
         V = (self.C > 0).to(self.E.dtype)
         S = self.E + self.A + V + V.T
         w = S * S / S.sum(0).clamp_min(1e-12)[None, :]
         self.P.copy_(w / w.sum(1, keepdim=True).clamp_min(1e-12))
-        self.lvl.zero_()
-        for r in (self.live & (self.area == CHUNK)).nonzero().flatten().tolist():
-            self.lvl[r] = float(self._level(self._key_at[r]))
-        self.lvl[self.area == BODY] = -1.0                       # тело — свой этаж, слов не гасит
+        # этаж (`_level`) разом: чанк — на один выше старшего члена, до неподвижной точки
+        held = (self.C > 0).cpu().numpy()
+        chunk = (self.area == CHUNK).cpu().numpy()
+        lv = np.zeros(chunk.shape[0])
+        while True:
+            nxt = np.where(chunk, 1.0 + np.where(held, lv[None, :], 0.0).max(axis=1), 0.0)
+            if np.array_equal(nxt, lv):
+                break
+            lv = nxt
+        lv = torch.as_tensor(lv, dtype=self.lvl.dtype, device=self.lvl.device) * self.live
+        lv[self.area == BODY] = -1.0                             # тело — свой этаж, слов не гасит
+        self.lvl.copy_(lv)
+        live = self.live.to(self.x.dtype)
+        cnt = live.sum()
+        m = (self.Z * live[:, None]).sum(0) / cnt.clamp_min(1.0) * (cnt >= ADAPTIVE_MIN_SAMPLES)
+        Zc = self.Z - m[None, :]
+        G = ((Zc.conj() @ Zc.T).real / self.n).clamp(min=0.0) * (self.lvl[:, None] == self.lvl[None, :])
+        G.fill_diagonal_(0.0)
+        whole = V + torch.diag(V.amax(1))                          # целое — и само часть своего целого
+        floors = torch.unique(self.lvl)
+        fi = torch.searchsorted(floors, self.lvl)
+        geo = dict(live=live, live_n=cnt.clamp_min(1.0), Zc=Zc, G=G, V=V, whole=whole, whole_n=whole.sum(0).clamp_min(1.0),
+                   fi=fi, mine=fi[None, :] == torch.arange(floors.numel(), device=fi.device)[:, None])
+        old = self._geo
+        if old is None or any(getattr(old, k).shape != v.shape for k, v in geo.items()):
+            self._geo, self._law = SimpleNamespace(**geo), None       # новый размер — новая запись зерна
+        else:
+            for k, v in geo.items():                                   # строение то же по размеру — на месте, запись живёт
+                getattr(old, k).copy_(v)
         self._stale = False
 
     def _presence(self, H):
@@ -544,13 +577,8 @@ class BeliefCore:
         слышимости 1/√n и держит свою амплитуду; усталость пройденного `f` — ток адаптации мембраны. Вход мира держит волну,
         не чтение. Мембрана оседает за зерно (`TAU_M_S`). → присутствие ∈ [0, 1]."""
         torch, _dev = torch_device()
-        live = self.live.to(self.x.dtype)
-        cnt = live.sum()
-        m = (self.Z * live[:, None]).sum(0) / cnt.clamp_min(1.0) * (cnt >= ADAPTIVE_MIN_SAMPLES)
-        Zc = self.Z - m[None, :]
-        b = (Zc.conj() @ H).real / self.n
-        G = ((Zc.conj() @ Zc.T).real / self.n).clamp(min=0.0) * (self.lvl[:, None] == self.lvl[None, :])
-        G.fill_diagonal_(0.0)
+        live, G = self._geo.live, self._geo.G
+        b = (self._geo.Zc.conj() @ H).real / self.n
         noise = H.abs().pow(2).sum().sqrt() / (self.n * float(np.sqrt(2.0)))
         lam = torch.clamp((OUT_OF_ORDINARY / 1.4826) * noise, min=self.x_min)
         u, a = self.u, self.x
@@ -560,8 +588,8 @@ class BeliefCore:
         self.u.copy_(u * live)
         return a
 
-    def _step(self, clamp, free, aff, pressure: float, t: float):
-        """Зерно среды. Состояние — волна поля `H`: отпускает за τ; присутствие — её разреженное объяснение сборками
+    def _grain_law(self):
+        """Закон зерна среды. Состояние — волна поля `H`: отпускает за τ; присутствие — её разреженное объяснение сборками
         (`_presence`) — окно держимого: оно осыпается само, и новая тема его рассыпает. Отпущенное тянет получателей по
         синапсам (`_flow`: вбок, вниз и вверх по этажам, к со-удержанным), тело — своей афферентной силой (`afferent`), в
         меру места (полная сборка не берёт) и РЕСУРСА: быстрого — депрессия, кончающая состояние за доли секунды (`TAU_REC_S`),
@@ -583,64 +611,76 @@ class BeliefCore:
         остаётся ниже пола, посев не раздувается, давление сна ослабляет мысль. Вход мира держит резонанс волн своих узлов в
         единице — всех разом, точно — и течёт, пока звучит: соседнее захватывается при резонансе (Nakazawa et al. 2002;
         Neely 1977); принимать слышимое не может. → фокус потока: строка, где присутствие растёт и держится (только что
-        услышанное тает — это эхо, не мысль) и куда течёт подача, не тише σ | −1."""
-        torch, _dev = torch_device()
-        x0 = self.x.clone()
-        keep = float(np.exp(-GRAIN_S / TAU_S))
-        V = (self.C > 0).to(x0.dtype)                              # целое → его части
-        whole = V + torch.diag(V.amax(1))                          # целое — и само часть своего целого
-        awake = 1.0 - (whole.T @ self.f) / whole.sum(0).clamp_min(1.0)   # бодрость целого, где узел — часть
-        out = x0 * ((1.0 - keep) / GRAIN_S) * awake
-        floor = self.x_min * (1.0 - keep) / GRAIN_S                # J0: тяга сборки на полу слышимости по полному синапсу
-        o = (self.Z.conj() @ self.H).real / self.n
-        fm = self.f[self.live].mean()                              # гомеостаз популяции: средняя тянет вполовину,
-        homeo = torch.where(self.f > 0, fm / (fm + self.f).clamp_min(1e-12), torch.ones_like(self.f))   # отдохнувший — вся
-        pull = (((self.P.T @ out) + aff * floor * (1.0 - o).clamp(min=0.0)) * free * (1.0 - x0)
-                * (1.0 - self.dep) * homeo * awake)
-        # прожектор этажа: каждый против сильнейшего соперника своего этажа (мембрана оседает за зерно)
-        floors = torch.unique(self.lvl)
-        fi = torch.searchsorted(floors, self.lvl)
-        mine = fi[None, :] == torch.arange(floors.numel(), device=fi.device)[:, None]
-        J = torch.zeros_like(pull)
-        v = torch.zeros_like(pull)
-        for _ in range(_M_STEPS):
-            top = torch.topk(torch.where(mine, J[None, :], torch.full_like(J, -1.0)[None, :]), 2, dim=1).values
-            v = v + 0.25 * ((pull - torch.where(J >= top[fi, 0], top[fi, 1], top[fi, 0]).clamp(min=0.0)) - v)
-            J = v.clamp(min=0.0)
-        J = J / (1.0 + float(pressure))
-        jj = (J * J).sum()
-        s = jj / (jj + floor * floor)
-        D = self.Z.T @ (J * GRAIN_S).to(self.Z.dtype)
-        kH = self.H * keep
-        dd = D.abs().pow(2).sum()
-        bb = (kH.conj() * D).real.sum()
-        room = self.n * (1.0 - keep * keep)        # подача: столько, сколько отпускает одна полная сборка (|H|²/n = 1)
-        g = torch.where(dd > 0, (torch.sqrt(bb * bb + dd * room * s) - bb) / dd.clamp_min(1e-30), torch.zeros_like(dd))
-        J = J * g
-        # флуктуация — остаток накачки волной случайных фаз; зерно мира и сид дома её задают (нарезка времени её не меняет)
-        gen = torch.Generator(device=self.H.device).manual_seed(self._seed * 1_000_003 + int(round(float(t) / GRAIN_S)))
-        xi = torch.exp(1j * TWO_PI * torch.rand(self.n, generator=gen, device=self.H.device, dtype=torch.float64))
-        H = kH + D * g + (xi * torch.sqrt((1.0 - s) * room / self.n).double()).to(self.H.dtype)
-        Zs = self.Z[clamp.nonzero().flatten()]                    # вход мира: резонанс своих узлов — единица, всех разом
-        o = (Zs.conj() @ H).real / self.n
-        H = H + Zs.T @ (torch.linalg.pinv((Zs.conj() @ Zs.T).real / self.n, hermitian=True) @ (1.0 - o)).to(self.Z.dtype)
-        self.H.copy_(H)
-        x = self._presence(H)
-        xm = self.x_min
-        self.entered.copy_(torch.where((x >= xm) & (x0 < xm), torch.full_like(self.entered, float(t)), self.entered))
-        self.x.copy_(x)
-        # ресурс сборки: быстрый — депрессия (миг присутствия тратит долю U = ½, восстановление за `TAU_REC_S`); медленный —
-        #   один закон узлов мысли и актов тела (`FATIGUE_KEEP` за миг, присутствие копится мигами: отдых ~20 с); целое
-        #   тратит каждая его пройденная часть сполна (часть тратит целое — Rabinovich et al. 2014; общий порог единицы —
-        #   Russo & Treves 2012); уставшее целое не шлёт и не берёт — ни само, ни его части
-        moments = GRAIN_S / MOMENT_S
-        self.dep.copy_((self.dep + HALF_SATURATED * x * (1.0 - self.dep) * moments
-                        - self.dep * (GRAIN_S / TAU_REC_S)).clamp(0.0, 1.0))
-        spent = (x + V @ x).clamp(max=1.0)
-        self.f.copy_((self.f * FATIGUE_KEEP ** moments + spent * moments * (1.0 - FATIGUE_KEEP)).clamp(max=1.0))
-        rise = torch.where((x > x0) & (x >= xm), J, torch.zeros_like(J))
-        f = rise.argmax()
-        return torch.where(rise[f] * TAU_S >= xm, f, torch.full_like(f, -1))
+        услышанное тает — это эхо, не мысль) и куда течёт подача, не тише σ | −1. Зерно — запись (`house.device`): до входа
+        мира и после — два графа на строение среды (`_flow` их сбрасывает); вход мира и случайные фазы флуктуации кладутся
+        между ними — их число и зерно меняются чаще строения. → (до, после)."""
+        from house.device import capture
+        torch, dev = torch_device()
+        cap = self.x.shape[0]
+        a = SimpleNamespace(free=torch.zeros(cap, dtype=self.x.dtype, device=dev), aff=torch.zeros(cap, dtype=self.x.dtype,
+                            device=dev), p=torch.zeros((), dtype=torch.float64, device=dev),
+                            rand=torch.zeros(self.n, dtype=torch.float64, device=dev), out=None, graph=None)
+        b = SimpleNamespace(H=torch.zeros_like(self.H), t=torch.zeros((), dtype=torch.float64, device=dev), out=None,
+                            graph=None)
+
+        def before(io):
+            x0 = self.x.clone()
+            keep = float(np.exp(-GRAIN_S / TAU_S))
+            geo = self._geo
+            awake = 1.0 - (geo.whole.T @ self.f) / geo.whole_n         # бодрость целого, где узел — часть
+            out = x0 * ((1.0 - keep) / GRAIN_S) * awake
+            floor = self.x_min * (1.0 - keep) / GRAIN_S                # J0: тяга сборки на полу слышимости по полному синапсу
+            o = (self.Z.conj() @ self.H).real / self.n
+            fm = (self.f * geo.live).sum() / geo.live_n                # гомеостаз популяции: средняя тянет вполовину,
+            homeo = torch.where(self.f > 0, fm / (fm + self.f).clamp_min(1e-12), torch.ones_like(self.f))   # отдохнувший — вся
+            pull = (((self.P.T @ out) + io.aff * floor * (1.0 - o).clamp(min=0.0)) * io.free * (1.0 - x0)
+                    * (1.0 - self.dep) * homeo * awake)
+            # прожектор этажа: каждый против сильнейшего соперника своего этажа (мембрана оседает за зерно)
+            fi, mine = geo.fi, geo.mine
+            J = torch.zeros_like(pull)
+            v = torch.zeros_like(pull)
+            for _ in range(_M_STEPS):
+                top = torch.topk(torch.where(mine, J[None, :], torch.full_like(J, -1.0)[None, :]), 2, dim=1).values
+                v = v + 0.25 * ((pull - torch.where(J >= top[fi, 0], top[fi, 1], top[fi, 0]).clamp(min=0.0)) - v)
+                J = v.clamp(min=0.0)
+            J = J / (1.0 + io.p)
+            jj = (J * J).sum()
+            s = jj / (jj + floor * floor)
+            D = self.Z.T @ (J * GRAIN_S).to(self.Z.dtype)
+            kH = self.H * keep
+            dd = D.abs().pow(2).sum()
+            bb = (kH.conj() * D).real.sum()
+            room = self.n * (1.0 - keep * keep)    # подача: столько, сколько отпускает одна полная сборка (|H|²/n = 1)
+            g = torch.where(dd > 0, (torch.sqrt(bb * bb + dd * room * s) - bb) / dd.clamp_min(1e-30), torch.zeros_like(dd))
+            J = J * g
+            # флуктуация — остаток накачки волной случайных фаз
+            xi = torch.exp(1j * TWO_PI * io.rand)
+            return x0, J, kH + D * g + (xi * torch.sqrt((1.0 - s) * room / self.n).double()).to(self.H.dtype)
+
+        def after(io):
+            x0, J, _H = a.out
+            self.H.copy_(io.H)
+            x = self._presence(io.H)
+            xm = self.x_min
+            self.entered.copy_(torch.where((x >= xm) & (x0 < xm), io.t, self.entered))
+            self.x.copy_(x)
+            # ресурс сборки: быстрый — депрессия (миг присутствия тратит долю U = ½, восстановление за `TAU_REC_S`);
+            #   медленный — один закон узлов мысли и актов тела (`FATIGUE_KEEP` за миг, присутствие копится мигами: отдых
+            #   ~20 с); целое тратит каждая его пройденная часть сполна (часть тратит целое — Rabinovich et al. 2014; общий
+            #   порог единицы — Russo & Treves 2012); уставшее целое не шлёт и не берёт — ни само, ни его части
+            moments = GRAIN_S / MOMENT_S
+            self.dep.copy_((self.dep + HALF_SATURATED * x * (1.0 - self.dep) * moments
+                            - self.dep * (GRAIN_S / TAU_REC_S)).clamp(0.0, 1.0))
+            spent = (x + self._geo.V @ x).clamp(max=1.0)
+            self.f.copy_((self.f * FATIGUE_KEEP ** moments + spent * moments * (1.0 - FATIGUE_KEEP)).clamp(max=1.0))
+            rise = torch.where((x > x0) & (x >= xm), J, torch.zeros_like(J))
+            f = rise.argmax()
+            return torch.where(rise.max() * TAU_S >= xm, f, torch.full_like(f, -1))
+
+        a.body, b.body = before, after
+        capture(a, before)
+        capture(b, after, (self.H, self.u, self.entered, self.x, self.dep, self.f))
+        return a, b
 
     def follows(self, a, b) -> bool:
         """Течёт ли от `a` к `b` синапс — продолжение мысли."""
@@ -657,7 +697,12 @@ class BeliefCore:
         k_to = int(np.floor(float(t) / GRAIN_S + 1e-6))
         if k_to <= self._k:
             return []
+        from house.device import replay
         self._flow()
+        if self._law is None:
+            self._law = self._grain_law()
+        before, after = self._law
+        before.p.fill_(float(pressure))
         k_first, foci = self._k, []
         while self._k < k_to:
             bounds = [b for s in self._src + self._aff for b in (s[1], s[2]) if self._k < b < k_to]
@@ -667,12 +712,24 @@ class BeliefCore:
             if on:
                 clamp[torch.as_tensor(on, device=dev)] = True
             free = (~clamp & self.live).float()
+            Zs = self.Z[clamp.nonzero().flatten()]                # вход мира отрезка: его коды и обратные перекрытия
+            Gi = torch.linalg.pinv((Zs.conj() @ Zs.T).real / self.n, hermitian=True)
             aff = torch.zeros_like(self.x)
             body = [s[0] for s in self._aff if s[1] <= self._k < s[2]]
             if body:
                 aff[torch.as_tensor(body, device=dev)] = 1.0
+            before.free.copy_(free)
+            before.aff.copy_(aff)
             for k in range(self._k, k_next):
-                foci.append(self._step(clamp, free, aff, pressure, (k + 1) * GRAIN_S))
+                t_k = (k + 1) * GRAIN_S
+                # флуктуация: зерно мира и сид дома задают её фазы (нарезка времени её не меняет)
+                gen = torch.Generator(device=dev).manual_seed(self._seed * 1_000_003 + int(round(float(t_k) / GRAIN_S)))
+                before.rand.copy_(torch.rand(self.n, generator=gen, device=dev, dtype=torch.float64))
+                H = replay(before)[2]
+                o = (Zs.conj() @ H).real / self.n                      # вход мира: резонанс своих узлов — единица, всех разом
+                after.H.copy_(H + Zs.T @ (Gi @ (1.0 - o)).to(self.Z.dtype))
+                after.t.fill_(t_k)
+                foci.append(replay(after).clone())
             self._k = k_next
         self._src = [s for s in self._src if s[2] >= self._k]          # кончившийся сейчас ещё продолжим следующим кадром
         self._aff = [s for s in self._aff if s[2] > self._k]
