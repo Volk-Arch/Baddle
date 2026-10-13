@@ -1,9 +1,10 @@
 """СВОЙ КОНУС — пространство тела в одометрии (`Body.now`: ход — отолиты и поток, поворот — каналы): стоящее и края везёт свой
 ход, с глазами и без (пространственное обновление — Duhamel, Colby & Goldberg 1992; препятствие держится, пока ход его везёт —
 McVea & Pearson 2006); глаз дописывает, невиданное тает законом картины, на которую не смотрят (`FATIGUE_KEEP`), края —
-последнего взгляда. Путь — ВОСПРИЯТИЕ, не решение: поле открытости над своими дугами — стоящее и края в меру прожитой боли;
-каждый просвет зовёт взгляд, нога читает дугу, по которой тело идёт, до встречи со стоящим (о линию не тормозят); куда идти,
-решает фиксация взгляда, тело поворачивается за головой (цепь звеньев — `body.acts`); ни аргмакса, ни защёлки курса.
+последнего взгляда. Путь — ВОСПРИЯТИЕ, не решение: свободная даль по направлениям хода — стоящее и края в меру прожитой
+боли закрывают луч; каждый просвет зовёт взгляд, нога читает направление, куда тело идёт, до встречи со стоящим (о линию не
+тормозят); куда идти, решает фиксация взгляда, тело поворачивается за головой (цепь звеньев — `body.acts`); ни веера дуг, ни
+аргмакса, ни защёлки курса.
 ИСХОД АКТА учит смысл края обоими знаками, без учителя; показ учит тем же законом, что своя езда (Gandhi, Pinto & Gupta 2017;
 Kahn и др. 2018, 2021); ближнее учит дальнее (Dahlkamp и др. 2006). Путь — в `vision.world`.
 """
@@ -36,24 +37,37 @@ def body_front(law) -> float:
     return float(law["front"]) / float(law["eye_h"]) if law is not None and "front" in law else 0.0
 
 
-#: ДАЛЬ ПОЛЯ ДУГ — четвертями октавы от ближней точки
-QUARTERS = 4
-
 #: ЧТЕНИЯ КРАЯ: светлота · энергия · вдоль потока · ближе земли по паре · по ходу · граница сред · линия; смысл находит исход
 #:   (`Meaning`: врождённо край закрывает путь наполовину); стоящее не учится — бьёт по физике
 READINGS = ("light", "energy", "align", "pair", "motion", "asym", "bar")
 
 #: БЛИЖНЯЯ ТОЧКА — откуда глаз видит землю перед телом, высот глаза (Land & Horwood 1995); ближе — капот
 NEAR_POINT = 2.0
-#: ПРЕДЕЛ РУЛЯ, 1/высота глаза (радиус 8), выбрано: поле не читает, какая полоса — дорога, и круче путь вёл бы в тротуар
-FULL_LOCK = 0.12
 
-#: СВОИ ДУГИ ТЕЛА — кривизны ±`FULL_LOCK`; шаг 0.0025: соседние на горизонте (~30) расходятся ≤ полуширины тела
-ARCS = np.linspace(-FULL_LOCK, FULL_LOCK, 2 * int(round(FULL_LOCK / 0.0025)) + 1)
+
+def rays() -> np.ndarray:
+    """НАПРАВЛЕНИЯ ХОДА — от четверти оборота влево до четверти вправо шагом фовеи: глаз различает направление цели не тоньше
+    своей фовеи. → (лучи,) рад, система хода."""
+    from vision.eye import default_eye
+    n = int(np.ceil(0.5 * np.pi / float(default_eye().thf)))
+    return np.linspace(-0.5 * np.pi, 0.5 * np.pi, 2 * n + 1)
+
+
+def free_along(f, s, p, dirs, half, hor) -> np.ndarray:
+    """СВОБОДНАЯ ДАЛЬ ЛУЧЕЙ `dirs` (рад, система хода), высот глаза, не дальше горизонта `hor`: точка (вперёд `f` · вбок `s`) в
+    полосе тела на луче закрывает его в своей мере `p` (вера стоящего, ожидание боли края) — даль d + (горизонт − d)·(1 − p);
+    луч закрывает та, что закрывает сильнее (одна вещь — одно присутствие: её точки не множатся)."""
+    f, s, p = (np.asarray(v, dtype=float) for v in (f, s, p))
+    if not f.size:
+        return np.full(len(dirs), float(hor))
+    c, sn = np.cos(dirs)[None, :], np.sin(dirs)[None, :]
+    along = f[:, None] * c + s[:, None] * sn
+    on = (along > 0.0) & (along < hor) & (np.abs(s[:, None] * c - f[:, None] * sn) < half)
+    return np.where(on, along + (hor - along) * (1.0 - np.clip(p, 0.0, 1.0)[:, None]), float(hor)).min(axis=0)
 
 
 def on_arc(f, s, k, half) -> tuple:
-    """ЗАКОН ДУГИ: точки (вперёд · вбок) × дуги кривизны `k` → (длина дуги до точки, в полосе ли `half` впереди)."""
+    """ЗАКОН ДУГИ, пройденной телом: точки (вперёд · вбок) × кривизны `k` → (длина дуги до точки, в полосе ли `half` впереди)."""
     F, S = np.asarray(f, dtype=float)[:, None], np.asarray(s, dtype=float)[:, None]
     K = np.atleast_1d(np.asarray(k, dtype=float))[None, :]
     flat = np.abs(K) < 1e-9
@@ -63,67 +77,49 @@ def on_arc(f, s, k, half) -> tuple:
     return L, band & (L > 0.0)
 
 
-def path_of(stand, edges, now, hor, half, close) -> dict:
-    """ОДНО ПОЛЕ НАД СВОИМИ ДУГАМИ, система хода, высот глаза: дуги — не дальше горизонта `hor` и полуоборота; стоящее (вера
-    0…1) в полосе тела закрывает дугу, край — в меру прожитой боли (`close` — ожидание боли чтений края). `now` — дуга, по
-    которой тело идёт. → {open (доля дуги, по которой иду, до встречи со стоящим: о линию не тормозят) · way (фокус расширения: куда тело идёт, на горизонте —
-    той же дали, на которую тело правит) · ways (каждый просвет — пятном взгляду, долей открытого; отдельные просветы не
-    усредняются) · lies (дуги × доли дали, для исхода)}."""
-    hor = float(hor)
-    out = {"open": 1.0, "way": None, "ways": []}
-    nb = max(1, int(np.ceil(QUARTERS * np.log2(max(hor, NEAR_POINT) / NEAR_POINT))))
-    lo = NEAR_POINT * 2.0 ** (np.arange(nb) / QUARTERS)
-    radius = 1.0 / np.where(np.abs(ARCS) > 1e-9, ARCS, 1e-9)
-    reach = np.minimum(hor, np.pi * np.abs(radius))                    # не дальше горизонта и полуоборота
-    seg = np.clip(np.minimum(lo[None, :] * 2.0 ** (1.0 / QUARTERS), reach[:, None]) - lo[None, :], 0.0, None)   # дуги × доли дали
+def toward(k: float, hor: float) -> float:
+    """Направление дуги кривизны `k` на горизонте (не дальше четверти оборота), рад."""
+    if abs(k) < 1e-9:
+        return 0.0
+    L = min(float(hor), 0.5 * np.pi / abs(k))
+    return float(np.arctan2((1.0 - np.cos(L * k)) / k, np.sin(L * k) / k))
 
-    def lies(f, sd, w) -> np.ndarray:
-        """(дуги × ближняя ⊕ доли дали) — вера самой верной точки доли (одна вещь — одно присутствие)."""
-        m = np.zeros((ARCS.size, nb + 1))
-        if len(f):
-            L, hit = on_arc(f, sd, ARCS, half)
-            hit = hit & (L <= reach[None, :])
-            b = np.where(L < NEAR_POINT, 0, 1 + np.floor(QUARTERS * np.log2(np.maximum(L, NEAR_POINT) / NEAR_POINT))).astype(int)
-            pi, ai = np.nonzero(hit & (b <= nb))
-            np.maximum.at(m, (ai, b[pi, ai]), w[pi])
-        return m
 
-    def kept(m) -> np.ndarray:
-        """Открытая доля пути: каждая доля дали теряет веру лежащего."""
-        return np.cumprod(1.0 - m, axis=1)
-    ms = lies(stand[:, 0], stand[:, 1], stand[:, 2])
-    ks = kept(ms)
+def path_of(stand, edges, now, hor, half, close, view) -> dict:
+    """ПУТЬ — СВОБОДНАЯ ДАЛЬ ПО НАПРАВЛЕНИЯМ ХОДА (`rays`), система хода, высот глаза: стоящее (вера 0…1) в полосе тела закрывает
+    луч, край — в меру прожитой боли (`close`), край ближе ближней точки глаз не видит. `now` — дуга, по которой тело идёт;
+    `view` — направления, которые глаза видят (lo, hi рад): где глаз не видел, там не открыто, а неизвестно (⊗ «свободно =
+    не видно»).
+    → {open (доля горизонта до встречи со стоящим по дуге, по которой тело идёт: о линию не тормозят; куда тело идёт, а
+    глаза не видят, — «не знаю», закрыто наполовину от ближней точки) · way (фокус расширения: куда тело идёт, на горизонте) ·
+    ways (просветы — связные полосы направлений, открытых сверх обычного — среднего, как обычное
+    побуждение у взгляда; каждый — пятном взгляду, долей открытого; отдельные не усредняются)}."""
+    hor, k = float(hor), float(now)
+    way = toward(k, hor)
+    free = hor
+    if len(stand):
+        L, band = on_arc(stand[:, 0], stand[:, 1], k, half)
+        L = L[:, 0]
+        on = band[:, 0] & (L < (hor if abs(k) < 1e-9 else min(hor, np.pi / abs(k))))   # не дальше горизонта и полуоборота
+        free = float(np.where(on, L + (hor - L) * (1.0 - np.clip(stand[:, 2], 0.0, 1.0)), hor).min())
+    if not float(view[0]) <= way <= float(view[1]):
+        free = min(free, NEAR_POINT + (1.0 - HALF_SATURATED) * (hor - NEAR_POINT))
+    out = {"open": free / hor, "way": way, "ways": []}
+    dirs = rays()
+    dirs = dirs[(dirs >= float(view[0])) & (dirs <= float(view[1]))]
+    if not dirs.size:
+        return out
     near = edges[:, 0] >= NEAR_POINT
-    hurts = close(edges[:, 2:]) if len(edges) else np.zeros(0)                       # ожидание боли у края
-    ke = kept(lies(edges[near, 0], edges[near, 1], hurts[near]))
-    first = np.minimum(NEAR_POINT, reach) * ks[:, 0]
-    stood = (first + (ks[:, 1:] * seg).sum(axis=1)) / hor                 # до встречи со стоящим
-    opened = (first + (ks[:, 1:] * ke[:, 1:] * seg).sum(axis=1)) / hor    # ⊕ края в меру прожитой боли
-
-    def aim(w) -> float:
-        """Популяционный вектор — кривизна, 1/высота глаза."""
-        return float((w * ARCS).sum() / w.sum()) if w.sum() > 0.0 else 0.0
-
-    def toward(k) -> float:
-        """Направление дуги `k` на горизонте (не дальше четверти оборота), рад."""
-        if abs(k) < 1e-9:
-            return 0.0
-        L = min(hor, 0.5 * np.pi / abs(k))
-        return float(np.arctan2((1.0 - np.cos(L * k)) / k, np.sin(L * k) / k))
-    k = float(now)
-    out["way"] = toward(k)
-    # просветы — связные полосы дуг, открытые сверх обычного; каждый зовёт взгляд своим пятном
+    hurts = close(edges[near, 2:]) if near.any() else np.zeros(0)                    # ожидание боли у края
+    opened = np.minimum(free_along(stand[:, 0], stand[:, 1], stand[:, 2], dirs, half, hor),
+                        free_along(edges[near, 0], edges[near, 1], hurts, dirs, half, hor)) / hor
     over = np.clip(opened - float(opened.mean()), 0.0, None)
     tot = float(over.sum())
     if tot > 0.0:
-        on = over > 0.0
-        edges_on = np.flatnonzero(np.diff(np.r_[0, on.astype(int), 0]))
-        for a0, a1 in zip(edges_on[::2], edges_on[1::2]):
-            w = np.zeros_like(over)
-            w[a0:a1] = over[a0:a1]
-            out["ways"].append((toward(aim(w)), float(w.sum()) / tot))
-    out["open"] = float(np.interp(k, ARCS, stood))               # нога — по дуге, по которой иду: о линию не тормозят
-    out["lies"] = ms
+        bounds = np.flatnonzero(np.diff(np.r_[0, (over > 0.0).astype(int), 0]))
+        for a0, a1 in zip(bounds[::2], bounds[1::2]):
+            w = over[a0:a1]
+            out["ways"].append((float((w * dirs[a0:a1]).sum() / w.sum()), float(w.sum()) / tot))
     return out
 
 
@@ -141,7 +137,7 @@ class Cone:
         self._reach = None               # горизонт (`Lived`, окно глаза)
         self._witness = None             # точность хода и глаз ⊕ узор пары
         self._meaning = Meaning(READINGS)  # чем край грозит — прожито исходом акта
-        self._lies = None                # (поза, часы, лежащее по дугам, края)
+        self._lies = None                # взгляд пути: (поза, часы, стоящее (вперёд · вбок · вера), края)
         self._pending = []               # ждут исхода
 
     def _pose(self) -> "tuple | None":
@@ -190,6 +186,19 @@ class Cone:
             Xe, Ye = self._to_world(edges[:, 0], edges[:, 1], pose)
             self.edges = np.c_[Xe, Ye, edges[:, 2:]] if len(edges) else np.zeros((0, 2 + len(READINGS)))
 
+    def touched(self) -> None:
+        """КАСАНИЕ — третий свидетель стоящего (после глаз и хода): тело упёрлось — у его переда в полосе хода стоит (обернувшись
+        — у зада, глаза там же), вера полная; держится, пока тело его не минует, и тает законом картины, на которую не
+        смотрят (McVea & Pearson 2006: препятствие помнит тело, не глаз)."""
+        with self._lock:
+            pose = self._pose()
+            if pose is None:
+                return
+            law = self.rt.law
+            f = (0.0 if self.rt.head.back else body_front(law)) + body_half(law)
+            X, Y = self._to_world(np.array([f]), np.array([0.0]), pose)
+            self.stand = np.r_[self.stand, [[float(X[0]), float(Y[0]), 0.0, self._clock()]]]
+
     def turned(self) -> None:
         """Голова обернулась: стоявшее и ждущие — заново (замок держит `Head.turn`)."""
         with self._lock:
@@ -198,10 +207,10 @@ class Cone:
             self._pending = []
 
     def outcome(self, hurt: bool, below: bool, still: bool) -> None:
-        """ИСХОД АКТА (`Acts.live_frame`) на дуге, пройденной от позы взгляда: прошёл ближнюю долю дали всем собой без боли —
-        «прошёл»; боль снизу (`below`) — доли под колёсами; удар о тело краю не урок; боль стоявшего тела (`still`) — не его
-        акт, ждущие отпускаются. Края делят событие поровну, боль — за вычетом объяснённой стоящим (Rescorla & Wagner 1972),
-        весом |исход − ожидание| (Pearce & Hall 1980)."""
+        """ИСХОД АКТА (`Acts.live_frame`) на дуге, пройденной от позы взгляда: тело прошло всем собой дальше ближней точки без
+        боли — что лежало на пройденном, «прошёл»; боль снизу (`below`) — что лежало под телом, от зада до переда; удар о тело
+        краю не урок; боль стоявшего тела (`still`) — не его акт, ждущие отпускаются. Края делят событие поровну, боль — за
+        вычетом объяснённой стоящим (Rescorla & Wagner 1972), весом |исход − ожидание| (Pearce & Hall 1980)."""
         from vision.look import EVENT_WINDOW_S
         with self._lock:
             pose = self._pose()
@@ -214,34 +223,28 @@ class Cone:
             front, body = body_front(law), body_length(law)
             ahead, behind = (0.0, body + front) if self.rt.head.back else (front, body)   # глядя назад, глаза у зада
             t, keep = self._clock(), []
-            near = NEAR_POINT * 2.0 ** (1.0 / QUARTERS)        # ближняя доля дали
+            half = body_half(law)
             w = self._meaning.weights()                         # удивление — против ожидания до исхода
-            for look in self._pending:
-                p0, t0, ms = look[:3]
+            for p0, t0, sp, pts in self._pending:
                 f, s = self._to_travel(pose[0], pose[1], p0)
                 d = float(np.hypot(f, s))
-                if not hurt and d < near + behind:
+                if not hurt and d - behind < NEAR_POINT:
                     if t - t0 < float(EVENT_WINDOW_S):
-                        keep.append(look)
+                        keep.append((p0, t0, sp, pts))
                     continue
-                if not f > 0.0:
-                    continue                                       # ушло не туда, куда смотрел взгляд
+                if not f > 0.0 or (hurt and not below):
+                    continue                                       # ушло не туда, куда смотрел взгляд; удар о тело
                 k = float(2.0 * s / (f * f + s * s))              # кривизна пройденного
-                ends = NEAR_POINT * 2.0 ** (np.arange(ms.shape[1]) / QUARTERS)
-                starts = np.r_[0.0, ends[:-1]]
-                on = np.flatnonzero((starts < d + ahead) & (ends > d - behind) if hurt else starts < near)
-                if hurt and not below:
-                    continue                                       # удар о тело
-                if hurt:                                           # под колёсами
-                    on = np.flatnonzero(np.any((starts[:, None] <= np.array([d + ahead, d - behind])[None, :])
-                                               & (ends[:, None] > np.array([d + ahead, d - behind])[None, :]), axis=1))
-                ps = max((float(np.interp(k, ARCS, ms[:, b])) for b in on), default=0.0)   # стоящее объясняет боль
-                pts = look[3]
-                L, band = on_arc(pts[:, 0], pts[:, 1], k, body_half(law))
-                L, band = L[:, 0], band[:, 0]
-                lay = band & np.any((L[:, None] >= starts[on][None, :]) & (L[:, None] < ends[on][None, :]), axis=1)
-                if lay.any():
-                    self._meaning.learn(pts[lay, 2:], hurt, (1.0 - ps) if hurt else 1.0, w)
+                lo, hi = (d - behind, d + ahead) if hurt else (0.0, d - behind)   # под телом · пройдено всем телом
+
+                def lay(x):
+                    L, band = on_arc(x[:, 0], x[:, 1], k, half)
+                    return band[:, 0] & (L[:, 0] >= lo) & (L[:, 0] < hi)
+                hit = lay(sp)
+                ps = float(sp[hit, 2].max()) if hit.any() else 0.0   # стоящее объясняет боль
+                on = lay(pts)
+                if on.any():
+                    self._meaning.learn(pts[on, 2:], hurt, (1.0 - ps) if hurt else 1.0, w)
             self._pending = keep
 
     def meaning_to_dict(self) -> dict:
@@ -265,9 +268,16 @@ class Cone:
             f, s = self._to_travel(self.edges[:, 0], self.edges[:, 1], pose)
             law = rt.law
             edges = np.c_[f, s, self.edges[:, 2:]]
-            out = path_of(np.c_[cs[:, :2], there], edges, rt.acts.arc(), hor, body_half(law), self._meaning.of)
-            self._lies = (pose, t, out.pop("lies"), edges)
-            return out
+            stand = np.c_[cs[:, :2], there]
+            self._lies = (pose, t, stand, edges)
+            # видят глаза — поле пары вокруг головы (поле/2 ⊕ разворот наружу, не шире полуполя тела; система хода:
+            #   обернувшись, глаза смотрят назад кузова)
+            from vision.eye import FIELD_HALF_DEG
+            from vision.optics import optics_of
+            o = optics_of(law if law is not None else {})
+            fov = np.radians(min(0.5 * o["fov_deg"] + o["toe_deg"], FIELD_HALF_DEG))
+            head = float(np.remainder(rt.head.neck - (np.pi if rt.head.back else 0.0) + np.pi, 2.0 * np.pi) - np.pi)
+            return path_of(stand, edges, rt.acts.arc(), hor, body_half(law), self._meaning.of, (head - fov, head + fov))
 
     def witness_to_dict(self) -> "dict | None":
         """Свидетели с ключом источника (`Sight.source`); переживают сон."""
@@ -385,9 +395,9 @@ class Cone:
         c = self.carried()                                      # увёз мой ход
         if not len(c):
             return None, None
-        # держится ближе разворота (`π / FULL_LOCK`) или горизонта, что дальше: обернувшись, тело видит назад короче
-        hor = self._reach.center() if self._reach is not None else None
-        c = c[np.hypot(c[:, 0], c[:, 1]) < max(float(hor or 0.0), np.pi / FULL_LOCK)]
+        # держится, пока не истаяло законом картины, на которую не смотрят (вера ниже сотой — учёт, не физика)
+        from house.laws import FATIGUE_KEEP
+        c = c[FATIGUE_KEEP ** (np.clip(self._clock() - c[:, 3], 0.0, None) / float(self.rt.MOMENT_S)) > 1e-2]
         if not len(c):
             return None, None
         cx = np.arctan2(c[:, 1], c[:, 0])

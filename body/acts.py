@@ -16,7 +16,7 @@ from collections import deque
 
 import numpy as np
 
-from body.path import FULL_LOCK, NEAR_POINT
+from body.path import NEAR_POINT
 from house.laws import BODY_WINDOW_S, FATIGUE_KEEP, HALF_SATURATED, TWO_PI, Meaning, out_of_ordinary, vertex
 from house.laws import unit_rows as _unit
 from vision.eye import EYE_RANGE_DEG
@@ -37,7 +37,9 @@ SHARE = HEAD_REACH * HEAD_REACH / (EYE_RANGE * EYE_RANGE + HEAD_REACH * HEAD_REA
 STILL = HALF_SATURATED * NEAR_POINT
 #: чем набегание грозит — набегание в полосе тела и поток сцены, 1/с
 CUES = ("loom", "flow")
-#: звенья тела, что поворачивают (шея · руль): упёршись, пробуют свой ход; нога идёт от поля
+#: звенья тела в мире — их называет закон источника (шея · руль · нога); поворачивающие (шея · руль), упёршись, пробуют свой
+#:   ход; нога идёт от поля
+BODY_LINKS = ("neck", "steer", "throttle")
 TURNING = ("neck", "steer")
 
 
@@ -337,8 +339,13 @@ class Acts:
         return np.clip(share - T[:, D] + T[:, D + 1], 0.0, 1.0)
 
     def pulls(self, links) -> dict:
-        """→ {звено: тяга}. Тяга — обратная прямая мышц на промах моего до взгляда за миг ⊕ пробы в мере усталости «не
-        приезжаю» (не прожито или моего не видел — одни пробы). Толчок — у вида под взглядом; глаз прыгнул — 0."""
+        """ОДИН ВЫХОД ОРГАНА → {звено: тяга} всякого звена всякого мира. Звенья тела (руль, нога, шея) — одним законом звена к
+        цели цепи (`_body_pulls`); тяга глаза — обратная прямая мышц на промах моего до взгляда за миг ⊕ пробы в мере усталости
+        «не приезжаю» (не прожито или моего не видел — одни пробы); толчок — у вида под взглядом, глаз прыгнул — 0."""
+        law = self.rt.law
+        body = tuple(k for k in links if k in BODY_LINKS)
+        out = self._body_pulls(body, law) if body and law is not None else {}
+        links = [k for k in links if k not in body]
         g = self.rt.gaze.eye
         names = self._pulled
         lived = self.dof()
@@ -349,7 +356,6 @@ class Acts:
                 want = np.array([float(g[0]) - self.where[0], float(g[1]) - self.where[1]]) / float(self.rt.MOMENT_S)
                 p = p + np.linalg.lstsq(lived[1], want, rcond=None)[0]
             p = np.clip(p, -1.0, 1.0)
-        out = {}
         for k in links:
             if k in names:
                 out[k] = float(p[names.index(k)])
@@ -393,7 +399,8 @@ class Acts:
         return abs(self._pace()) < STILL
 
     def _gear(self) -> float:
-        """+1 вперёд, −1 — голова назад, тело идёт туда (шея этого такта, не кадра глаза; закон источника)."""
+        """Передача — закон источника: голова за четверть оборота смотрит с зада кузова, и мир едет назад на газ (шея этого
+        такта, не кадра глаза). Тот же факт держат кадр пути и взгляд. → +1 вперёд, −1 назад."""
         from body.self_motion import looks_back
         return -1.0 if looks_back(self._head) else 1.0
 
@@ -401,21 +408,28 @@ class Acts:
         """Ход туда, куда смотрю, 1/с: глядя назад и пятясь — плюс."""
         return self._gear() * self._pace()
 
+    def _hor(self) -> float:
+        """Горизонт — докуда глаз видит землю (`Cone._reach`), высот глаза; не прожит — даль покоя взгляда."""
+        from vision.eye import EYE_REST_DEG
+        reach = self.rt.path._reach
+        c = reach.center() if reach is not None else None
+        return max(NEAR_POINT, float(c)) if c else 1.0 / math.tan(math.radians(EYE_REST_DEG))
+
     def how_i_go(self) -> list:
         """«Как я еду» для рта: иду ли, куда, открыт ли путь; без отолитов — ответа нет."""
         law = self.rt.law
         if law is None or "g_lat" not in law:
             return []
         t = self._travel()
-        out = ["я стою" if abs(t) < STILL else ("меня катит не туда, куда смотрю" if t < 0.0
-                                                else ("я еду задом" if self._gear() < 0.0 else "я еду"))]
+        out = ["я стою" if self._standing() else ("меня катит не туда, куда смотрю" if t < 0.0
+                                                   else ("я еду задом" if self._gear() < 0.0 else "я еду"))]
         opened = self._read("open")
         if opened is not None and opened < HALF_SATURATED:
             out.append("мой путь впереди закрыт")
         return out
 
     def live_frame(self, crashed: bool, crash_speed: float, law, dt, parvo: bool, below: bool = False) -> None:
-        """Чем такт прожит: удар — испуг; исход акта — полю дуг (и в чужих руках) и смыслу набегания (своими ногами); стою —
+        """Чем такт прожит: удар — испуг; исход акта — пути (и в чужих руках) и смыслу набегания (своими ногами); стою —
         не приезжаю; пары звеньев — своей тягой. Тонкая частота: парво-тик не повторяет; без отолитов телом не живёт."""
         if crashed:
             self.rt._appraise_and_apply(min(1.0, float(crash_speed)))   # удар — испуг
@@ -427,9 +441,12 @@ class Acts:
         foreign = "foreign" in law and bool(law["foreign"])
         g_lat, g_lon = float(law["g_lat"]), float(law["g_lon"])
         self.rt.vestibular._feel_load(g_lat, g_lon)    # грани читают прожитое ДО тика
-        # исход — полю своих дуг: больно или прошёл; стоит ли — весь лаг: удар гасит ход тиком позже
-        still = self._standing() and not any(r[2] for r in self._tail)
+        # исход — пути: больно или прошёл; не мой акт — тело стоит весь лаг (удар гасит ход тиком позже) и не тянет вперёд
+        #   (касание, к которому толкала своя нога, — мой акт)
+        still = self._standing() and not any(r[2] for r in self._tail) and not self.pedal > 0.0
         self.rt.path.outcome(bool(crashed), bool(crashed) and bool(below), still)
+        if crashed and not below:
+            self.rt.path.touched()                    # упёрлось — там стоит
         loom, flow = self.looming(), self._read("flow")
         self._tail.append((t, loom, not self._standing()))
         while self._tail and self._tail[0][0] < t - float(LAGS[-1]):
@@ -448,10 +465,8 @@ class Acts:
         if foreign:
             return                                    # пары и неприезд — только своей тягой (Held & Hein 1963)
         self._not_arriving(min(1.0, abs(self._pace()) / STILL), float(dt))
-        if self._gear() < 0.0:
-            return                                    # пары — хода вперёд
         pace = self._pace()
-        if "steer" in law and pace > 0.0:
+        if "steer" in law and pace > 0.0:                # пары — хода вперёд
             self._muscle("steer", 1).feel(float(law["steer"]) * pace, float(law["yaw_rate"]), t, bool(crashed))
 
     def _aim(self) -> "float | None":
@@ -460,75 +475,92 @@ class Acts:
         той же дали, и петля «дуга → взгляд → голова → дуга» не раскачивает себя); без шеи тело снимает напряжение глаза.
         Взгляд, которого голова не взяла, тело не ведёт; наклон взгляда дали не меняет. → кривизна, 1/высота глаза; None —
         глаз не смотрел."""
-        from vision.eye import EYE_REST_DEG
         eye = self.rt.gaze.eye
         if eye is None:
             return None
-        base = math.pi if self._gear() < 0.0 else 0.0
+        base = math.pi if self._gear() < 0.0 else 0.0    # пятясь, тело идёт туда, куда смотрит его зад
         law = self.rt.law
         held = self._head if law is not None and "neck" in law else self._head + float(eye[0])
-        phi = math.remainder(held - base, TWO_PI)
-        reach = self.rt.path._reach
-        hor = reach.center() if reach is not None and reach.center() else 1.0 / math.tan(math.radians(EYE_REST_DEG))
-        return 2.0 * math.sin(phi) / max(NEAR_POINT, float(hor))
+        return 2.0 * math.sin(math.remainder(held - base, TWO_PI)) / self._hor()
 
     def arc(self) -> float:
         """Дуга, по которой тело идёт, 1/высота глаза: идя вперёд — как её чувствуют каналы и отолиты (`Body.arc`); стоя или
-        пятясь — копия команды руля (руль × прожитый ответ, не прожит — `FULL_LOCK`; пятясь — зеркально)."""
+        пятясь — копия команды руля (руль × ответ руля, `_steer_gain`; пятясь — зеркально)."""
         if self._gear() > 0.0:
             felt = self.rt.body.arc(float(self.rt.MOMENT_S))
             if felt is not None:
                 return felt
-        g = self._gain("steer")
-        return self._gear() * self.steer * (g if g is not None and g > 0.0 else FULL_LOCK)
+        return self._gear() * self.steer * self._steer_gain()[0]
 
-    def _hands(self, law) -> float:
-        """Руки — колесо к дуге цепи (`_aim`) прожитым ответом, не прожит — `FULL_LOCK`; не быстрее `1/(e·τ)`; глаз не
-        смотрел — к базе; пятясь — зеркально; ⊕ пробы; в чужих руках — держат они. → руль."""
+    def _steer_gain(self) -> "tuple[float, float]":
+        """Ответ руля, 1/высота глаза на полный руль: прожитый мышцей — её; не прожит — ход в ход: самая крутая дуга, которой
+        цепь просит (голова на четверть оборота, `2 / горизонт`), — полный руль; петля мира и мышца поправят. → (ответ, лаг
+        звена, с)."""
+        g = self._gain("steer")
+        if g is not None and g > 0.0:
+            return g, self._muscles["steer"].lag
+        return 2.0 / self._hor(), float(LAGS[-1])
+
+    def _wheel(self, law) -> "tuple[float, float]":
+        """ЦЕЛЬ РУК — колесо к дуге цепи (`_aim`) ответом руля (`_steer_gain`); глаз не смотрел — к базе; пятясь — зеркально;
+        в чужих руках — держат они. → (цель колеса −1…1, лаг звена, с)."""
         self._ask = self._aim()                       # тело хочет дугу и тогда, когда руль держат другие
+        gain, lag = self._steer_gain()
         if "foreign" in law and bool(law["foreign"]):
-            return self.steer
-        g = self._gain("steer")
-        lived = g is not None and g > 0.0
-        lag = self._muscles["steer"].lag if lived else float(LAGS[-1])
-        rate = self._dt / (math.e * max(lag, self._dt, 1e-3))
-        to = 0.0 if self._ask is None else self._gear() * self._ask / (g if lived else FULL_LOCK)
-        to = max(-1.0, min(1.0, to + self._trying("steer")))
-        return self.steer + max(-rate, min(rate, to - self.steer))
+            return self.steer, lag
+        return (0.0 if self._ask is None else self._gear() * self._ask / gain), lag
 
-    def _feet(self) -> tuple:
-        """Нога — разница двух волн: открытое по дуге, по которой иду (`open`), против того, чем набегание грозит (лишь на
-        ходу), в доле её хода — газ сверх нуля, тормоз ниже. Глаз не читал — нога отпущена. → (педаль −1…1; газ; тормоз)."""
+    def _foot(self) -> float:
+        """ЦЕЛЬ НОГИ — разница двух волн: открытое по дуге, по которой тело идёт (`open`), против того, чем набегание грозит,
+        в мере своего хода (темп `ход / (ход + STILL)`, как у взгляда: стоя набегать нечему), в доле её хода — газ сверх нуля,
+        тормоз ниже; глаз не читал — нога отпущена."""
         opened = self._read("open")
-        want = 0.0
-        if opened is not None:
-            held, flow = self._held(), self._read("flow")
-            fear = (float(self._danger.of([(held or 0.0, flow or 0.0)])[0])
-                    if self._travel() > 0.0 and (held is not None or flow is not None) else 0.0)
-            want = max(-1.0, min(1.0, opened - fear))
-        return want, max(0.0, want), max(0.0, -want)
-
-    def _neck_pull(self, law) -> float:
-        """Шея — звено между глазом и телом: голова снимает напряжение глаза — держимое взглядом делится меж глазом и головой
-        так, чтобы напряжение двух пружин было наименьшим (`SHARE`), не дальше хода головы (`HEAD_REACH`); держать голову
-        повёрнутой — напряжение, оно устаёт (`_tire`), и голову в его меру снимает тело (`_aim`) или она уходит к базе; ⊕ пробы.
-        Промах — в мере своего хода, как у глаза — в мере его: беглый взгляд голову почти не двигает, долгий — переводит в неё.
-        За четверть оборота (дальше хода, которым ведёт взгляд, — только пробой) голова уводит тело назад (закон источника).
-        → тяга −1…1; без шеи — 0."""
-        if "neck" not in law:
+        if opened is None:
             return 0.0
+        held, flow = self._held(), self._read("flow")
+        t = max(0.0, self._travel())
+        fear = (float(self._danger.of([(held or 0.0, flow or 0.0)])[0]) * t / (t + STILL)
+                if held is not None or flow is not None else 0.0)
+        return opened - fear
+
+    def _head_target(self, law) -> float:
+        """ЦЕЛЬ ГОЛОВЫ — снять напряжение глаза: держимое взглядом делится меж глазом и головой так, чтобы напряжение двух
+        пружин было наименьшим (`SHARE`); держать голову повёрнутой — напряжение, оно устаёт (`_tire`), и голову в его меру
+        снимает тело (`_aim`) или она уходит к базе; повёрнутую пробой назад голову держит взгляд вдоль своего хода, отпускает
+        усталость; за четверть оборота голова уводит тело назад (закон источника). Угол — на ходе сустава, не по кругу.
+        → цель головы на теле, рад."""
         neck = float(law["neck"])
-        turned = min(1.0, abs(math.remainder(neck, TWO_PI)) / HEAD_REACH)   # присутствие акта шеи: поворот от покоя
+        turned = min(1.0, abs(neck) / HEAD_REACH)        # присутствие акта шеи: поворот от покоя
         self._turn = _tire(self._turn, turned, self._dt / float(self.rt.MOMENT_S))
-        fresh = 1.0 - _tiredness(self._turn)
         d0 = self.rt.gaze.hold["dir"]
-        rel = math.remainder(neck + (float(d0[0]) if d0 is not None else 0.0), TWO_PI)   # взгляд от базы головы
-        head = fresh * math.copysign(min(HEAD_REACH, SHARE * abs(rel)), rel)          # не дальше своего хода
-        return max(-1.0, min(1.0, math.remainder(head - neck, TWO_PI) / HEAD_REACH + self._trying("neck")))
+        return (1.0 - _tiredness(self._turn)) * SHARE * (neck + (float(d0[0]) if d0 is not None else 0.0))
+
+    def _link(self, link: str, now: float, to: float, span: float, lag: "float | None") -> float:
+        """ОДИН ЗАКОН ЗВЕНА: тяга — промах в мере своего хода (`span`) ⊕ проба в мере «не приезжаю». Звено-положение (руль,
+        нога) идёт за тягой не быстрее `1/(e·τ)` своего лага; звено-скорость (шея) отдаёт тягу — скорость сустава у мира
+        (`lag` None). Промах в своём ходе: беглый взгляд голову почти не двигает, долгий — переводит в неё."""
+        pull = max(-1.0, min(1.0, (to - now) / span + self._trying(link)))
+        if lag is None:
+            return pull
+        rate = self._dt / (math.e * max(lag, self._dt, 1e-3))
+        return max(-1.0, min(1.0, now + max(-rate, min(rate, pull * span))))
+
+    def _body_pulls(self, links, law) -> dict:
+        """Звенья тела в мире (закон источника называет их): руль — к дуге цепи, нога — к разнице волн, шея — к доле взгляда;
+        все — одним законом звена (`_link`)."""
+        out = {}
+        if "steer" in links:
+            to, lag = self._wheel(law)
+            out["steer"] = self._link("steer", self.steer, to, 1.0, lag)
+        if "throttle" in links:
+            out["throttle"] = self._link("throttle", self.pedal, self._foot(), 1.0, self._dt)
+        if "neck" in links:
+            out["neck"] = self._link("neck", float(law["neck"]), self._head_target(law), HEAD_REACH, None)
+        return out
 
     def motor(self, trace, law) -> None:
-        """Команда в `trace["motor"]`: руль (`_hands`), педаль (`_feet`), шея (`_neck_pull`); `why`: free — глаз читает ·
-        blind — нет · no_body — тела нет; `field` — путь, как его прочли звенья."""
+        """Команда звеньев тела (`pulls`) в `trace["motor"]`: руль, педаль, шея; `why`: free — глаз читает · blind — нет ·
+        no_body — тела нет; `field` — путь, как его прочли звенья."""
         self.rt.path.thin()                    # путь такта — и с закрытыми глазами
         if law is None:
             self.steer = self.pedal = self.neck = 0.0
@@ -537,9 +569,10 @@ class Acts:
         if "steer" in law:
             self.steer = float(law["steer"])   # руль — состояние: где колесо стоит (закон источника)
         self._trial(TURNING, self._dt)
-        self.steer = max(-1.0, min(1.0, self._hands(law)))
-        self.pedal, gas, brake = self._feet()
-        self.neck = self._neck_pull(law)
+        p = self.pulls(("steer", "throttle") + (("neck",) if "neck" in law else ()))
+        self.steer, self.pedal = p["steer"], p["throttle"]
+        self.neck = p["neck"] if "neck" in p else 0.0
+        gas, brake = max(0.0, self.pedal), max(0.0, -self.pedal)
         iw = self.rt.vision.world
 
         def r(key, nd):

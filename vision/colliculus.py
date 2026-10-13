@@ -129,7 +129,7 @@ def bias_field(prio: np.ndarray, pulls, sight) -> np.ndarray:
 
 
 def gaze_process(drive: np.ndarray, rest, state: dict, region, dirs, *, dt: float, moment: float,
-                 taken, broke) -> "tuple | None":
+                 taken, broke, neck: "float | None" = None) -> "tuple | None":
     """Взгляд — процесс, не выбор (никаких аргмаксов): место копит за миг `moment` превышение побуждения (`drive`, (RINGS,
     SPOKES)) над держимым в меру `taken` (0…1 — сколько вида поле впитало; держимое держит лишь невзятое — усвоенный вид
     глаз отпускает; накопление до порога: Carpenter & Williams 1995;
@@ -139,9 +139,12 @@ def gaze_process(drive: np.ndarray, rest, state: dict, region, dirs, *, dt: floa
     в стороне стоит энергии ∝ θ² (пассивная упругость глазодвигательной системы — Robinson 1964), в единицах обычного
     побуждения поля и шириной в свой ход (`EYE_RANGE_DEG`): прямо смотреть даром, в сторону — дорого, и побуждение места —
     выигрыш за вычетом цены держать там глаз; фиксацию в стороне держит меньше (Игорь 10-08: «прямо смотреть ненапряжно, в
-    сторону — напряжно, и тело стремится вернуться»; ⊗ без цены — взгляд стоял у края орбиты, p50 42° при 45°). `dirs` —
-    (x, y) клеток в голове, рад. `state` мутируется: `build` — накопленное, `held_s` — с мира фиксации. → (x, y) рад или
-    None — взгляд держит."""
+    сторону — напряжно, и тело стремится вернуться»; ⊗ без цены — взгляд стоял у края орбиты, p50 42° при 45°). С шеей (`neck`,
+    рад, голова на теле) держать взгляд стоит напряжения всей цепи: наименьшее по разделу меж глазом и головой —
+    (шея ⊕ глаз)² / (EYE_RANGE² + HEAD_REACH²) по азимуту, глаз — по наклону: прямо вдоль тела даром, и повёрнутую голову
+    взгляд не тянет дальше (⊗ цена в одной голове: голова ползла за взглядом и уводила тело в задний ход). `dirs` — (x, y)
+    клеток в голове, рад. `state` мутируется: `build` — накопленное, `held_s` — с мира фиксации. → (x, y) рад или None —
+    взгляд держит."""
     from house.laws import HALF_SATURATED
     r = np.clip(np.asarray(rest, dtype=float), 0.0, None)
     d = np.clip(np.asarray(drive, dtype=float), 0.0, None)
@@ -152,8 +155,9 @@ def gaze_process(drive: np.ndarray, rest, state: dict, region, dirs, *, dt: floa
         return None
     ordinary = float(((d + b) * a).sum() / a.sum())              # обычное побуждение поля
     ax, ay = np.asarray(dirs[0], dtype=float), np.asarray(dirs[1], dtype=float)
-    from vision.eye import EYE_RANGE_DEG
-    cost = ordinary * (np.hypot(ax, ay) / np.radians(EYE_RANGE_DEG)) ** 2    # держать глаз там
+    from body.acts import EYE_RANGE, HEAD_REACH
+    cost = ordinary * ((np.hypot(ax, ay) / EYE_RANGE) ** 2 if neck is None else           # держать глаз там
+                       (ax + float(neck)) ** 2 / (EYE_RANGE ** 2 + HEAD_REACH ** 2) + (ay / EYE_RANGE) ** 2)
     if region is None:
         # держать нечего
         w = np.clip(d + b + r - cost - ordinary, 0.0, None) * a
@@ -282,8 +286,10 @@ class Gaze:
                 st["taken"] = 1.0 - (1.0 - float(st["taken"])) * (1.0 - float(np.asarray(fld._mu0)[held].mean()))
         # копит в меру взятого полем; где мир порвал продолжение — сразу, мерой необъяснённого
         tore = np.asarray(fld._mu0, dtype=float) * (np.asarray(broke) > 0.0)
+        law = self.rt.law
         target = gaze_process(prio, rest, st, region, (cx, cy), dt=dt, moment=self.rt.MOMENT_S, broke=broke,
-                              taken=1.0 - (1.0 - float(st["taken"])) * (1.0 - tore))
+                              taken=1.0 - (1.0 - float(st["taken"])) * (1.0 - tore),
+                              neck=float(self.rt.head.neck) if law is not None and "neck" in law else None)
         g0 = (float(sight.gaze[0]), float(sight.gaze[1]))
         if target is not None:
             # протяжённость — в масштабе клетки под целью
