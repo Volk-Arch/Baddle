@@ -61,7 +61,7 @@ def _fingerprint(out: str, n: int, ticks: int) -> None:
         st = rt.gaze.hold
         frames.append({"tr": _r(tr), "motor": _r(mt.get("motor")), "eye": _r(rt.gaze.eye), "dir": _r(st["dir"]),
                        "jump": _r(st["jump"]), "extent": _r(st["extent"]), "well": _r(st["well"]), "name": _r(st["name"]),
-                       "conf": _r(st["conf"]), "world": _r({k: w[k] for k in WORLD_KEYS if k in w}),
+                       "name": st["name"], "world": _r({k: w[k] for k in WORLD_KEYS if k in w}),
                        "place": _r(rt.place._place_cur), "chem": _r(rt.loop.state.chem), "val": _r(rt.loop.state.valence),
                        "flow": _r(body.flow)})
     rt2 = runtime()                                    # тонкий и полный такт без парво — дверь тела и стереокамер

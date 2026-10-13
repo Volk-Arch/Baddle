@@ -224,17 +224,17 @@ def record_places(rt, truth, seed=None) -> list:
     true_pose: dict = dict(seed or {})       # индекс вида → (x, y, курс, круг) по истине судьи
     _pm = rt.place.moment
 
-    def place_moment(f, body, event, cut_since):
+    def place_moment(f, walked, event):
         pf = rt.place._places_core()
         tx, ty, tyaw, lap = truth()
         before = None
-        starts = rt.place._place_cur is None and not event
-        if starts and body is not None and pf.lived.size and f.size and np.any(f):
+        starts = rt.place._place_cur is None and not event > 0.0
+        if starts and walked is not None and pf.lived.size and f.size and np.any(f):
             before = (rt.place._place_prev, {int(w) for w in pf.alive()})
         n0 = pf.n
         # ⊙ ПЛАН (09-16): что мысль держала впереди В МИГ ВХОДА — путь боя, толкнутого прошлым местом (место → место)
         plan_before = list(rt._plan)
-        out = _pm(f, body, event, cut_since)
+        out = _pm(f, walked, event)
         for k in range(n0, pf.n):
             true_pose[k] = (tx, ty, tyaw, int(lap))
         if before is not None and rt.place._place_cur is not None:      # старт — решение органа (узнал или вырыл); чтения перехода стартами не считаются

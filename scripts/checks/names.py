@@ -70,6 +70,7 @@ def _life(seed: int, night: bool) -> dict:
     """Два круга одного мира; круг 1 судится. → счёт встреч и взглядов."""
     import speech.conversation as chat
     from house.determinism import pin
+    from house.laws import HALF_SATURATED
     from memory.places import PlaceFloor
     pin()
     rt = runtime()
@@ -86,9 +87,10 @@ def _life(seed: int, night: bool) -> dict:
     def frame(view, at, saccade, p, event):
         walked[0] += 0.5
         with rt._core:
-            known = thing.moment(view, at, 0.05, saccade)
+            known = thing.moment(view, None if at is None else (at[0], at[1], 0.05), saccade, rt.place.here())
             rt.gaze.attend(known, view)
-            rt.place.moment(world.layout(p), walked[0], event, False)
+            # событие мира — переход между местами судьи: из ряда вон, не разрыв (меньше `TORN`)
+            rt.place.moment(world.layout(p), walked[0], HALF_SATURATED if event else 0.0)
         thing.carry(lambda wh: np.zeros_like(wh), DT, known["w"])
         rt.live(DT)
         return known["w"]

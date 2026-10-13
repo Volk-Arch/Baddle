@@ -126,18 +126,18 @@ class ThingFloor:
         cells[torch.topk(code[self._gran].sum(dim=1), _ACTIVE, sorted=False).indices] = 1.0
         return bc._project(cells) % (2 * np.pi)
 
-    def _read_dug(self, dug) -> dict:
+    def _read_dug(self, dug, pk: "str | None") -> dict:
         """Медленная половина: что это — решает ОСМОТРЕННАЯ встреча (взгляд вернулся на неё саккадой — Yarbus 1967; слово
         мира — сразу, совместное внимание): её фиксации против фона — встреча — звучат вещам среды прямым путём
         (`BeliefCore.see`: скатилась в яму вещи своего места или роет новую, волну которой пишет зубчатая), и место
         осмотра связывается с вещью, когда тело из него уходит; до осмотра глаз только
-        смотрит. ИМЯ — слово мира (`_name_form`), иначе ребро вещи к имени (`thing_word`). → {key — вещь среды | None,
-        name, conf, known, lived — имя дал мир, heard}."""
+        смотрит. `pk` — место, где тело (между ямами — последнее, где было: контекст непрерывен). ИМЯ — слово мира
+        (`_name_form`), иначе ребро вещи к имени (`thing_word`). → {key — вещь среды | None, name, known, lived — имя дал
+        мир, heard}."""
         self._things_core()
         bc = self.rt.substrate.belief_core
-        # где тело: место, а между ямами мест — последнее, где было (контекст непрерывен: ты ещё на той улице); ушло —
-        #   граница события: осмотренное в визите связывается с местом (гиппокамп — вещь в месте: Barker & Warburton 2011)
-        pk = self.rt.place.here()
+        # тело ушло из места — граница события: осмотренное в визите связывается с местом (гиппокамп — вещь в месте:
+        #   Barker & Warburton 2011)
         if pk != self._visit:
             for k_place, k_thing in self._seen:
                 pph, tph = bc.phases(k_place), bc.phases(k_thing)
@@ -145,7 +145,7 @@ class ThingFloor:
                     bc.plant_edge(pph, tph, durable=(k_place, k_thing))
             self._visit, self._seen = pk, []
         if dug is None:
-            return {"key": None, "name": None, "conf": 0.0, "known": False, "lived": False, "heard": False}
+            return {"key": None, "name": None, "known": False, "lived": False, "heard": False}
         import numpy as np
         w = int(dug["w"])
         enc = self._enc[w]
@@ -162,11 +162,11 @@ class ThingFloor:
             if pph is not None:
                 self._seen.append((pk, key))
         if key is None:
-            return {"key": None, "name": None, "conf": 0.0, "known": False, "lived": False, "heard": bool(dug["word"])}
+            return {"key": None, "name": None, "known": False, "lived": False, "heard": bool(dug["word"])}
         known = self.thing_word(key)[0]
         name = self._name_form(key, dug["word"], known) if dug["word"] else known
-        return {"key": key, "name": name, "conf": 1.0 if name is not None else 0.0, "known": known is not None,
-                "lived": bool(dug["word"]) and name is not None, "heard": bool(dug["word"])}
+        return {"key": key, "name": name, "known": known is not None, "lived": bool(dug["word"]) and name is not None,
+                "heard": bool(dug["word"])}
 
     def _name_form(self, key: str, word: str, seen: "str | None") -> "str | None":
         """Мир кладёт форму-волну в имя: имя вещи, иначе лексема волны, иначе имя, где сошлись звук (бар слияния дома:
@@ -196,15 +196,17 @@ class ThingFloor:
         if bc is not None:
             bc._projector.prepare(int(view.numel()) if hasattr(view, "numel") else int(np.asarray(view).size))
 
-    def moment(self, view, at, extent: float, saccade: bool) -> dict:
-        """Миг вещи под замком ядра: файл по непрерывности взгляда (`_dig_thing`), что это (`_read_dug`), осмотренная вещь
-        звучит среде своей волной (`publish_thing`; Игорь 10-08: зрение — тоже волна). → {w — файл под глазом | None, key,
-        name, conf}."""
-        dug = self._dig_thing([view], at=at, extent=extent, saccade=bool(saccade))
-        laid = self._read_dug(dug)
+    def moment(self, view, at, saccade: bool, place: "str | None") -> dict:
+        """Миг вещи под замком ядра: вид под глазом `view`, где она `at` (направление, рад ⊕ протяжённость, рад), была ли
+        саккада, место, где тело (`place`); взгляда нет — `at` None. Файл по непрерывности взгляда (`_dig_thing`), что это — в этом месте
+        (`_read_dug`), осмотренная вещь звучит среде своей волной (`publish_thing`; Игорь 10-08: зрение — тоже волна).
+        → {thing — вещь среды | None, name, w — файл под глазом | None}."""
+        dug = self._dig_thing([view], at=None if at is None else (float(at[0]), float(at[1])),
+                              extent=0.0 if at is None else float(at[2]), saccade=bool(saccade))
+        laid = self._read_dug(dug, place)
         if laid["key"] is not None:
             self.publish_thing(laid["key"], name=laid["name"])
-        return {"w": None if dug is None else int(dug["w"]), "key": laid["key"], "name": laid["name"], "conf": laid["conf"]}
+        return {"thing": laid["key"], "name": laid["name"], "w": None if dug is None else int(dug["w"])}
 
     def _thing_key(self, key) -> "str | None":
         """Вещь среды по файлу `t{w}` или по ключу `вещь:…`."""
@@ -308,14 +310,15 @@ class ThingFloor:
             return "сзади"
         return "справа" if az > 0.0 else "слева"
 
-    def name_attended(self, word: str) -> bool:
-        """Совместное внимание: слово, сказанное пока глаз держит файл, называет ЭТУ вещь — путём слова при кадре. Вид —
-        `Gaze.hold["view"]` (видов этаж не хранит). Зовущий держит `rt._core`, код слова уже у уха. → названа ли."""
+    def name_attended(self, word: str, place: "str | None") -> bool:
+        """Совместное внимание: слово, сказанное пока глаз держит файл, называет ЭТУ вещь в месте, где тело (`place`), —
+        путём слова при кадре. Вид — `Gaze.hold["view"]` (видов этаж не хранит). Зовущий держит `rt._core`, код слова уже у
+        уха. → названа ли."""
         w = self._attended()
         if w is None:
             return False
         view = self.rt.gaze.hold["view"]
-        laid = self._read_dug(self._dig_thing([view], label=word, attended=w))
+        laid = self._read_dug(self._dig_thing([view], label=word, attended=w), place)
         return laid["name"] is not None and self.publish_thing(laid["key"], name=laid["name"], taught=True)
 
     def sleep_things(self) -> dict:

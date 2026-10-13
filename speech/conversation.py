@@ -173,7 +173,7 @@ def _turn_heard(rt: "Runtime", heard: dict, laid: dict, one: "str | None") -> No
     if laid["words"]:
         rt._appraise_and_apply(laid["surprise"], laid["novelty"], rt.ear.hearing.novelty_optimum())
     if one is not None:
-        rt.thing.name_attended(one)
+        rt.thing.name_attended(one, rt.place.here())
 
 
 def field_theme(rt: "Runtime", k: int = 64) -> list:

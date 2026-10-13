@@ -75,7 +75,7 @@ def _thought_name_bundle(bars: list) -> None:
     rt.gaze.hold.update(well=w, view=np.random.default_rng(0).standard_normal(4096))
     with rt._core:
         for form in FORMS:
-            tf.name_attended(form)
+            tf.name_attended(form, rt.place.here())
     name = bc.label(tf.thing_word(f"t{w}")[0])
     bars.append(Bar("имя от мира: вещь под взглядом", f"{name} · looking_at {tf.looking_at()}", "одна из " + "/".join(FORMS),
                     name in FORMS))

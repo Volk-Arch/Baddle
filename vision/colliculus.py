@@ -210,9 +210,9 @@ class Gaze:
         self.rt = rt
         # фиксация — процесс (`colliculus.gaze_process`): build — накопленное · held_s — с мира · dir — рад · well — яма ·
         #   extent — рад · view — вид вещи слову вслед (`name_attended`) · jump — прыжок на следующий миг (дальше фовеи —
-        #   саккада) · taken — сколько вида поле взяло · name · conf — миг вещи (`ThingFloor.moment`)
+        #   саккада) · taken — сколько вида поле взяло · name — имя вещи мига (`ThingFloor.moment`)
         self.hold: dict = {"build": None, "held_s": 0.0, "dir": None, "well": None, "extent": 0.0, "view": None,
-                           "jump": 0.0, "taken": 0.0, "name": None, "conf": 0.0}
+                           "jump": 0.0, "taken": 0.0, "name": None}
         self.eye = None                  # рад, система головы; None — ещё не смотрел
         self.marks = Marks()
 
@@ -254,8 +254,8 @@ class Gaze:
     def attend(self, known: dict, view) -> None:
         """Файл вещи под глазом (миг вещи `known`) держит внимание; её вид — слову учителя вслед (`name_attended`)."""
         st = self.hold
-        st["well"], st["view"], st["name"], st["conf"] = ((known["w"], view, known["name"], known["conf"])
-                                                          if known["w"] is not None else (None, None, None, 0.0))
+        st["well"], st["view"], st["name"] = ((known["w"], view, known["name"]) if known["w"] is not None
+                                              else (None, None, None))
 
     def next(self, m, ex, own, dt) -> None:
         """Куда смотреть дальше — процесс по снимку мига `m` и ожиданию `ex`: слежение — держимая точка едет со сдвигом куска

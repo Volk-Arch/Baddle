@@ -249,6 +249,15 @@ def head_view(sight, amp, col) -> SimpleNamespace:
     return SimpleNamespace(amp=amp, hue=hue, back=np.where(bok, back, -1))
 
 
+def layout(hv) -> "np.ndarray":
+    """Раскладка места на карте головы: внешняя треть колец ⊕ цвет поверхности поля (фовеи, перенесённый, не цвет
+    периферии), половины единичные; без цвета места не различаются. Равномерная сетка — второй глаз: у её клеток нет
+    эксцентриситета (`planning/rejected.md`)."""
+    from vision.eye import RINGS
+    return np.concatenate([unit(hv.amp[2 * RINGS // 3:], float),
+                           unit(np.concatenate([hv.hue.real.ravel(), hv.hue.imag.ravel()]), float)])
+
+
 class PlaceFloor:
     """«Где я» одного дома."""
 
@@ -260,17 +269,9 @@ class PlaceFloor:
         self._place_dug_since = 0.0        # ход от последнего вида, высот глаза
         self._place_at = None              # вид, у которого тело узнало себя: положение порядком, не поза
 
-    def layout(self, hv) -> "np.ndarray":
-        """Раскладка места на карте головы: внешняя треть колец ⊕ цвет поверхности поля (фовеи, перенесённый, не цвет
-        периферии), половины единичные; без цвета места не различаются. Равномерная сетка — второй глаз: у её клеток нет
-        эксцентриситета (`planning/rejected.md`)."""
-        from vision.eye import RINGS
-        return np.concatenate([unit(hv.amp[2 * RINGS // 3:], float),
-                               unit(np.concatenate([hv.hue.real.ravel(), hv.hue.imag.ravel()]), float)])
-
     @staticmethod
     def layout_width() -> int:
-        """Ширина `layout`."""
+        """Ширина раскладки (`layout`)."""
         from vision.eye import ORIENTS, RINGS, SPOKES
         return (RINGS - 2 * RINGS // 3) * SPOKES * ORIENTS + 2 * RINGS * SPOKES
 
@@ -316,35 +317,36 @@ class PlaceFloor:
         w = self._place_index(view)
         return self._places_core().mean(w) if w is not None else None
 
-    def moment(self, f, walked, event: bool, cut_since: bool) -> dict:
-        """Миг места: «где я» по раскладке `f` (`layout`); `walked` — ход, высот глаза; `event` — событие мира (кончает
-        место); `cut_since` — разрыв мира. → {view}."""
+    def moment(self, f, walked, event: float) -> "str | None":
+        """Миг места: «где я» по раскладке `f` (`layout`); `walked` — ход, высот глаза; `event` — событие мира: неожиданность
+        шага из ряда вон (0 — нет) кончает место, от `TORN` — разрыв, положение на маршруте теряется. → где тело (`here`)."""
+        from vision.standing_field import TORN
         pf = self._places_core()
         if f.size == 0 or not np.any(f):
-            return {"view": None}
+            return self.here()
         if walked is not None:
             step = max(0.0, float(walked) - self._walked) if self._walked is not None else 0.0
             self._walked = float(walked)
             self._place_dug_since += step
         cur = self._place_cur
-        if event:
+        if event > 0.0:
             # границу ставит событие мира, не сходство; положение на маршруте сбрасывает только разрыв
             if cur is not None:
                 self._place_prev = cur
             self._place_cur, self._place_known = None, False
             self._place_tent = None
             self._place_dug_since = 0.0
-            if cut_since:
+            if event >= TORN:
                 self._place_lost = True
                 self._place_at = None
-            return {"view": None}
+            return self.here()
         prev = self._place_prev
         # узнаёт только орган с прожитой нормой шага: без неё «узнал» значило бы «ближайшая яма»
         reads = bool(pf.steps.lived) and bool(pf.lived.size)
         if cur is None and prev is not None and reads and pf.read(f, among=[int(prev)])[0] is not None:
             # переход длится, пока раскладка читается кончившимся местом
             self._place_dug_since = 0.0
-            return {"view": None}
+            return self.here()
         known = False
         same = cur
         if cur is None:
@@ -368,7 +370,7 @@ class PlaceFloor:
                 self._place_lost = False
         if cur is None and same is None and walked is not None and self._place_dug_since < 1.0:
             # место рождается вторым видом: путь из одной точки не место
-            return {"view": None}
+            return self.here()
         if cur is not None and reads and walked is not None and self._place_dug_since >= 1.0:
             # судит вместилище до захода (`upto`: свежие виды побеждали бы всегда); другая знакомая яма: новое место
             #   ею и было (слияние), знакомое — кончилось (ребро прежнее → новое)
@@ -405,7 +407,7 @@ class PlaceFloor:
         else:
             self._place_publish(w, prev=cur)
         self._place_cur, self._place_known = w, known
-        return {"view": f"p{w}"}
+        return self.here()
 
     def _place_publish(self, w: int, prev: "int | None") -> None:
         """Место — узлом «место:p» ядра (портрет ямы проекцией): держит свою сборку в поле, пока тело в нём, кадр за кадром

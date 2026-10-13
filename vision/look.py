@@ -8,7 +8,6 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from vision.standing_field import TORN
 
 
 #: окно прожитого глаза, с мира: истории неожиданности шага и заряда момента — одно, живьём и на записи
@@ -185,16 +184,19 @@ class Vision:
         reach = max(float(default_eye().thf), self.field().reach())             # вещь — докуда поле держит то же
         view = self.field().view(reach)
         self._appraise_frame(sight)
-        from memory.places import head_view
+        from memory.places import head_view, layout
         fld = self.field()                         # громкость мод ⊕ цвет
         head = head_view(sight, np.abs(fld.V.detach().cpu().numpy()), fld.coarse_col())
+        surprise = float(world["surprise"])
         # `paired` — у глаза, не у передавшего кадры; без пары дальность nan, сведение 0
-        return {"head": head,                     # карта головы: периферия — месту, ожидание места — взгляду
+        return {"head": head,                     # карта головы: ожидание места — взгляду
+                "layout": layout(head),           # раскладка — месту
                 "world": world,
-                "event": bool(self.event),
-                "cut_since": float(world["surprise"]) >= TORN, "memorable": bool(self.memorable),
-                "view": view, "reach": reach,
-                "act": (float(sight.gaze[0]), float(sight.gaze[1])),       # рад — «та же вещь» по непрерывности взгляда
+                # событие мира — неожиданность шага, когда она из ряда вон (от `TORN` — разрыв); иначе 0
+                "event": surprise if self.event else 0.0, "memorable": bool(self.memorable),
+                "view": view,
+                # где вещь: направление взгляда, рад (та же вещь — по непрерывности взгляда) ⊕ протяжённость, рад
+                "at": (float(sight.gaze[0]), float(sight.gaze[1]), float(reach)),
                 "paired": bool(sight.paired),
                 "walked": None if body is None else float(body.walked),   # виду места
                 "look": {"act": (float(sight.gaze[0]), float(sight.gaze[1])), "sight": sight}}

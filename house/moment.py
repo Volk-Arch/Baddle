@@ -20,10 +20,11 @@ def eye_moment(rt, frame, frame_right=None, law=None, dt: float = 0.18) -> dict:
 
 
 def memory(rt, m: dict, saccade: bool) -> dict:
-    """Память мига под замком ядра: вещь под глазом (`ThingFloor.moment`), потом место по карте головы (`PlaceFloor.moment`)
-    — последней в окно входит самая крупная единица мига (место содержит вещь). → миг вещи {w, key, name, conf}."""
+    """Память мига под замком ядра: вещь под глазом в месте, где тело (`ThingFloor.moment`), потом место по раскладке
+    (`PlaceFloor.moment`) — последней в окно входит самая крупная единица мига (место содержит вещь). → миг вещи
+    {w — файл, thing, name}."""
     rt.thing.prepare(m["view"])                                        # проектор строится вне замка: под ним только читается
     with rt._core:
-        known = rt.thing.moment(m["view"], m["act"], m["reach"], saccade)
-        rt.place.moment(rt.place.layout(m["head"]), m["walked"], m["event"], m["cut_since"])
+        known = rt.thing.moment(m["view"], m["at"], saccade, rt.place.here())
+        rt.place.moment(m["layout"], m["walked"], m["event"])
     return known
