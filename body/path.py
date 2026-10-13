@@ -1,7 +1,9 @@
 """СВОЙ КОНУС — пространство тела в одометрии (`Body.now`: ход — отолиты и поток, поворот — каналы): стоящее и края везёт свой
 ход, с глазами и без (пространственное обновление — Duhamel, Colby & Goldberg 1992; препятствие держится, пока ход его везёт —
 McVea & Pearson 2006); глаз дописывает, невиданное тает законом картины, на которую не смотрят (`FATIGUE_KEEP`), края —
-последнего взгляда. СВОЙ КУРС — кривизна своей дуги, фиксация законом взгляда (тектум — одна карта глазу и телу); ни аргмакса.
+последнего взгляда. Путь — ВОСПРИЯТИЕ, не решение: поле открытости над своими дугами; каждый просвет зовёт взгляд, ноги
+читают дугу, по которой тело идёт; куда идти, решает фиксация взгляда, и тело поворачивается за ней (цепь звеньев —
+`Wheel._aim`); ни аргмакса, ни защёлки курса.
 ИСХОД АКТА учит смысл края обоими знаками, без учителя; показ учит тем же законом, что своя езда (Gandhi, Pinto & Gupta 2017;
 Kahn и др. 2018, 2021); ближнее учит дальнее (Dahlkamp и др. 2006). Путь — в `vision.world`.
 """
@@ -62,16 +64,16 @@ def _along(f, s, k, half) -> tuple:
     return L, (np.abs(np.hypot(f, s - R) - abs(R)) < half) & (L > 0.0)
 
 
-def path_of(stand, edges, course, build, relax, hor, half, length, close) -> dict:
+def path_of(stand, edges, now, hor, half, length, close) -> dict:
     """ОДНО ПОЛЕ НАД СВОИМИ ДУГАМИ, система хода, высот глаза: дуги — не дальше горизонта `hor` и полуоборота; стоящее (вера
-    0…1) в полосе тела закрывает дугу, край — в меру прожитой боли (`close`, свободный член первым). `course` — кривизна
-    прошлого такта, `build` — накопленное по дугам, `relax` — доля мига, `length` — тело за глазами. → {open (ногам — только
-    стоящее, по дуге курса) · away (нет места развороту: свободный путь короче радиуса полного руля) · behind (то же позади
-    тела) · ask · way · ways · shut · course · build · lies (дуги × доли дали, для исхода)}."""
+    0…1) в полосе тела закрывает дугу, край — в меру прожитой боли (`close`, свободный член первым). `now` — дуга, по которой
+    тело идёт (копия команды рук), `length` — тело за глазами. → {open (ногам — по дуге, по которой иду) · shut (закрытость её
+    окрестности) · away (нет места развороту: свободный путь короче радиуса полного руля) · behind (то же позади тела) · way
+    (фокус расширения: куда тело идёт, на дали покоя взгляда) · ways (каждый просвет — пятном взгляду, долей открытого;
+    отдельные просветы не усредняются) · lies (дуги × доли дали, для исхода)}."""
     from vision.eye import EYE_REST_DEG
     hor = float(hor)
-    out = {"open": 1.0, "away": 0.0, "behind": 0.0, "ask": None, "way": None, "ways": [], "shut": float("nan"),
-           "course": float(course), "build": build}
+    out = {"open": 1.0, "away": 0.0, "behind": 0.0, "way": None, "ways": [], "shut": float("nan")}
     nb = max(1, int(np.ceil(QUARTERS * np.log2(max(hor, NEAR_POINT) / NEAR_POINT))))
     lo = NEAR_POINT * 2.0 ** (np.arange(nb) / QUARTERS)
     radius = 1.0 / np.where(np.abs(ARCS) > 1e-9, ARCS, 1e-9)
@@ -125,35 +127,22 @@ def path_of(stand, edges, course, build, relax, hor, half, length, close) -> dic
             return 0.0
         L = min(1.0 / np.tan(np.radians(EYE_REST_DEG)), 0.5 * np.pi / abs(k))
         return float(np.arctan2((1.0 - np.cos(L * k)) / k, np.sin(L * k) / k))
-    # СВОЙ КУРС — фиксация законом взгляда (`colliculus.gaze_process`): бассейн — дуги, расходящиеся со своей не больше
-    #   полуширины тела у ближней точки; курс скользит за открытым (бассейн свободен — за всем полем, закрыт — внутри); вне
-    #   бассейна копится открытое сверх держимого в меру закрытости, накопленное сверх обычного переводит курс в популяционный
-    #   вектор — решение, оно держится, пока бассейн открыт. «Прямо» — покой рук, не путь
-    over = np.clip(opened - float(opened.mean()), 0.0, None)
-    c = float(course)
+    k = float(now)
     wide = 2.0 * np.sin(np.arctan(half / NEAR_POINT)) / hor
-    near_c = np.exp(-0.5 * ((ARCS - c) / wide) ** 2)
-    hold = float((over * near_c).sum() / near_c.sum())
-    excess = np.clip(over - hold, 0.0, None) * (1.0 - near_c)
-    shut = 1.0 - float((bump * near_c).sum() / near_c.sum())
-    build = build + float(relax) * (shut * excess - build)
-    fire = np.clip(build - float(over.mean()), 0.0, None)
-    track = over * near_c ** shut
-    if float(fire.sum()) > 0.0:
-        c, build = aim(fire), np.zeros_like(build)
-    elif float(track.sum()) > 1e-12:
-        c = c + float(relax) * (aim(track) - c)
-    out["course"], out["build"], out["shut"] = c, build, shut
-    near_c = np.exp(-0.5 * ((ARCS - c) / wide) ** 2)
-    out["ask"] = c                                              # уже в своих пределах
-    out["way"] = toward(c)
-    # прочие просветы — взгляду, по обе стороны вне бассейна
+    near_k = np.exp(-0.5 * ((ARCS - k) / wide) ** 2)                     # окрестность своей дуги: дуги в полуширине тела
+    out["shut"] = 1.0 - float((bump * near_k).sum() / near_k.sum())
+    out["way"] = toward(k)
+    # просветы — связные полосы дуг, открытые сверх обычного; каждый зовёт взгляд своим пятном
+    over = np.clip(opened - float(opened.mean()), 0.0, None)
     tot = float(over.sum())
-    for side in (ARCS < c, ARCS > c):
-        w = over * (1.0 - near_c) * side
-        if tot > 0.0 and float(w.sum()) > 0.0:
-            out["ways"].append((toward(aim(w)), HALF_SATURATED * float(w.sum()) / tot))
-    out["open"] = float(np.interp(c, ARCS, bump))                # ноги — по дуге курса
+    if tot > 0.0:
+        on = over > 0.0
+        edges_on = np.flatnonzero(np.diff(np.r_[0, on.astype(int), 0]))
+        for a0, a1 in zip(edges_on[::2], edges_on[1::2]):
+            w = np.zeros_like(over)
+            w[a0:a1] = over[a0:a1]
+            out["ways"].append((toward(aim(w)), float(w.sum()) / tot))
+    out["open"] = float(np.interp(k, ARCS, bump))                # ноги — по дуге, по которой иду
     out["away"] = 1.0 - min(1.0, float(free.max()) * FULL_LOCK)
     out["behind"] = 1.0 - min(1.0, float(free_of(kept(lies(-(sf + length), -ss, sw), 1.0)).max()) * FULL_LOCK)
     out["lies"] = ms
@@ -170,7 +159,6 @@ class Cone:
         self._lock = threading.RLock()  # тонкий такт и взгляд — два потока
         self.stand = np.zeros((0, 4))
         self.edges = np.zeros((0, 2 + len(READINGS)))
-        self._course = None              # (кривизна, накопленное, часы тела)
         self._stood = None               # стоявшее прошлым шагом, на устройстве
         self._reach = None               # горизонт (`Lived`, окно глаза)
         self._witness = None             # точность хода и глаз ⊕ узор пары
@@ -225,9 +213,8 @@ class Cone:
             self.edges = np.c_[Xe, Ye, edges[:, 2:]] if len(edges) else np.zeros((0, 2 + len(READINGS)))
 
     def turned(self) -> None:
-        """Голова обернулась: курс, стоявшее и ждущие — заново (замок держит `Head.turn`)."""
+        """Голова обернулась: стоявшее и ждущие — заново (замок держит `Head.turn`)."""
         with self._lock:
-            self._course = None
             if self._stood is not None:
                 self._stood.zero_()                              # буфер записи шага — гасится на месте
             self._pending = []
@@ -299,7 +286,7 @@ class Cone:
         self._meaning = (np.asarray(d["A"], dtype=float), np.asarray(d["z"], dtype=float))
 
     def tick(self, hor) -> "dict | None":
-        """Путь такта (`path_of`); курс оседает по часам тела за миг, часы назад — заново."""
+        """Путь такта (`path_of`) — по дуге, по которой тело идёт (`Wheel.arc`)."""
         from house.laws import FATIGUE_KEEP
         with self._lock:
             pose = self._pose()
@@ -310,15 +297,10 @@ class Cone:
             cs = self.carried()
             there = FATIGUE_KEEP ** (np.clip(t - cs[:, 3], 0.0, None) / float(rt.MOMENT_S))
             f, s = self._to_travel(self.edges[:, 0], self.edges[:, 1], pose)
-            course, relax, build = 0.0, 1.0, np.zeros(ARCS.size)
-            if self._course is not None and t >= self._course[2]:
-                course, build, t0 = self._course                 # курс телу свой, его не везут
-                relax = min(1.0, (t - t0) / float(rt.MOMENT_S))
             law = rt.law
             edges = np.c_[f, s, self.edges[:, 2:]]
-            out = path_of(np.c_[cs[:, :2], there], edges, course, build, relax, hor, body_half(law), body_length(law),
+            out = path_of(np.c_[cs[:, :2], there], edges, rt.wheel.arc(), hor, body_half(law), body_length(law),
                           self.weights())
-            self._course = (out["course"], out["build"], t)
             self._lies = (pose, t, out.pop("lies"), edges)
             return out
 
@@ -386,7 +368,7 @@ class Cone:
         from house.laws import Lived
         from vision.look import EVENT_WINDOW_S
         out = {"loom": None, "open": None, "away": None, "behind": None, "flow": None, "ground": float(body.flow), "way": None,
-               "ways": [], "ghost": None, "ask": None, "shut": float("nan")}
+               "ways": [], "ghost": None, "shut": float("nan")}
         if cells is None or not step_s > 0.0:
             return out
         row, lines = cells

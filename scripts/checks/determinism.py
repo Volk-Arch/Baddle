@@ -15,7 +15,7 @@ import tempfile
 
 SET, N, TICKS = "carla_pair120_1002", 40, 30
 WORLD_KEYS = ("shift", "surprise", "explained", "suppressed", "loom", "open", "away", "behind", "flow", "ground", "way",
-              "ask", "shut")
+              "shut")
 
 
 def _r(x):
@@ -74,7 +74,7 @@ def _fingerprint(out: str, n: int, ticks: int) -> None:
                                   depth_law=fk["law"], dt=rec.dt)
         rt2.live(rec.dt)
         thin.append({"tr": _r(tr), "eye": _r(rt2.gaze.eye), "world": _r({k: (rt2.vision.world or {}).get(k) for k in
-                     ("shift", "loom", "open", "ask", "shut")}), "chem": _r(rt2.loop.state.chem)})
+                     ("shift", "loom", "open", "shut")}), "ask": _r(rt2.wheel._ask), "chem": _r(rt2.loop.state.chem)})
     import speech.conversation as chat
     bc = rt.substrate.belief_core
     chat.read_into_field(rt, TEXT, "user_message")

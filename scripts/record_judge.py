@@ -493,9 +493,9 @@ def arcs_pass(rec) -> list:
             return
         f = free[at[i]]
         kt = float(rec.poses[i, R._POSE_YAW_RATE]) / v
-        ask = rt.vision.world["ask"] if rt.vision.world is not None else None
+        ask = rt.wheel._ask                                        # дуга цепи звеньев — куда тело идёт за взглядом
         if ask is None:
-            return                                                 # поле ещё не прожито — спроса нет
+            return                                                 # глаз ещё не смотрел — спроса нет
         ask = float(ask) / float(rec.law_at(i)["eye_h"])          # 1/высота глаза → 1/м: метры — у прибора
         rows.append((float(lap[i]), kt, float(np.interp(ask, kap, f)), float(np.interp(kt, kap, f)),
                      float(np.interp(0.0, kap, f))))

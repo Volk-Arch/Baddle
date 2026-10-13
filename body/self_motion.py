@@ -139,6 +139,17 @@ class Body:
         self.flow = float(flow)
         self._tilt = float(tilt) - self.pitch_sum
 
+    def arc(self, moment: float) -> "float | None":
+        """Дуга, по которой тело идёт, как её чувствует само: поворот каналов за последний миг `moment` (с), делённый на ход
+        (`flow`), 1/высота глаза; стоя или без истории — None."""
+        h = self._hist
+        if len(h) < 2 or not float(self.flow) > 0.0:
+            return None
+        t1, y1 = h[-1][3], h[-1][1]
+        old = next((r for r in reversed(h) if t1 - r[3] >= float(moment)), h[0])
+        dt = float(t1 - old[3])
+        return float(y1 - old[1]) / dt / float(self.flow) if dt > 0.0 else None
+
     def take(self, at: "float | None" = None) -> tuple:
         """Одно чтение на шаг мира → (поворот, тангаж, рад; время, с) с прошлого, на времени мира `at`; без `at` — всё
         прочувствованное."""

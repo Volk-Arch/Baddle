@@ -68,6 +68,7 @@ class Wheel:
     def __init__(self, rt):
         self.rt = rt
         self._motor_steer = 0.0          # руль
+        self._ask = None                 # дуга цепи звеньев (`_aim`), 1/высота глаза; None — глаз не смотрел
         self._motor_throttle = 0.0       # педаль (газ +, тормоз −)
         self._neck = 0.0                 # тяга шеи −1…1 (вправо +)
         self._dt = 0.0                   # шаг тонкого тика, с — быстрее ни одна петля тела не замыкается
@@ -203,18 +204,45 @@ class Wheel:
                 "fear": (None if held is None and flow is None
                          else (self.rt.cerebellum.fear((held or 0.0, flow or 0.0)) if pace > 0.0 else 0.0))}
 
+    def _aim(self) -> "float | None":
+        """ЦЕПЬ ЗВЕНЬЕВ (Игорь 10-13: «посмотрел вправо и увидел важное — крутишь телом, чтобы встать туда прямо»): тело —
+        последнее звено за глазом и головой; оно поворачивается, пока держимое взглядом не встанет прямо, — дугой через точку
+        взгляда (направление в теле — шея ⊕ глаз от базы головы, даль — наклоном взгляда, не ближе ближней точки и не дальше
+        прожитого горизонта: кривизна 2·sin φ / D). Покой взгляда — прямо и чуть вниз — прямо и ведёт; просветы пути зовут
+        взгляд (`Gaze._openings`), фиксация решает, тело идёт за ней. → кривизна, 1/высота глаза; None — глаз не смотрел."""
+        from vision.eye import EYE_REST_DEG
+        eye = self.rt.gaze.eye
+        if eye is None:
+            return None
+        base = math.pi if self._gear() < 0.0 else 0.0
+        phi = math.remainder(self._head + float(eye[0]) - base, 2.0 * math.pi)
+        reach = self.rt.path._reach
+        hor = reach.center() if reach is not None and reach.center() else 1.0 / math.tan(math.radians(EYE_REST_DEG))
+        d = min(float(hor), 1.0 / math.tan(-float(eye[1]))) if float(eye[1]) < 0.0 else float(hor)
+        return 2.0 * math.sin(phi) / max(NEAR_POINT, d)
+
+    def arc(self) -> float:
+        """Дуга, по которой тело идёт, 1/высота глаза: идя вперёд — как её чувствуют каналы и отолиты (`Body.arc`); стоя или
+        пятясь — копия команды рук (руль × прожитый ответ рук, не прожит — `FULL_LOCK`; пятясь — зеркально)."""
+        if self._gear() > 0.0:
+            felt = self.rt.body.arc(float(self.rt.MOMENT_S))
+            if felt is not None:
+                return felt
+        g = self.rt.cerebellum.hands.gain()
+        return self._gear() * self._motor_steer * (g if g is not None and g > 0.0 else FULL_LOCK)
+
     def _hands(self, law) -> float:
-        """Руки — колесо к дуге спроса (`ask`, 1/высота глаза) прожитым ответом рук, не прожит — `FULL_LOCK`; не быстрее
-        `1/(e·τ)`; спроса нет — к базе; пятясь — зеркально; в чужих руках — держат они. → руль."""
+        """Руки — колесо к дуге цепи звеньев (`_aim`) прожитым ответом рук, не прожит — `FULL_LOCK`; не быстрее `1/(e·τ)`;
+        глаз не смотрел — к базе; пятясь — зеркально; в чужих руках — держат они. → руль."""
         cb, dt = self.rt.cerebellum, self._dt
         steer = self._motor_steer
+        self._ask = self._aim()                       # тело хочет дугу и тогда, когда руль держат другие
         if "foreign" in law and bool(law["foreign"]):
             return steer
         g = cb.hands.gain()
         lived = g is not None and g > 0.0
         rate = dt / (math.e * max(float(cb.hands.lag) if lived else float(LAGS[-1]), dt, 1e-3))
-        ask = self._read("ask")
-        to = 0.0 if ask is None else max(-1.0, min(1.0, self._gear() * ask / (g if lived else FULL_LOCK)))
+        to = 0.0 if self._ask is None else max(-1.0, min(1.0, self._gear() * self._ask / (g if lived else FULL_LOCK)))
         return steer + max(-rate, min(rate, to - steer))
 
     def _feet(self, vec: dict) -> tuple:
@@ -228,8 +256,9 @@ class Wheel:
         return gas - vec["brake"], gas, vec["brake"]
 
     def _neck_pull(self, law) -> float:
-        """Шея разгружает глаз: взгляд за `EYE_RANGE` встаёт на его край, голова не дальше `HEAD_REACH`; покой — база.
-        Поворот устаёт (`_tire`), зов взгляда слабеет в его меру. Обернуться — стоящему с уставшим вполовину ожиданием, когда
+        """Шея — звено цепи между глазом и телом: держимое взглядом делится меж глазом и головой так, чтобы напряжение двух
+        пружин было наименьшим (доля головы — `HEAD_REACH²/(EYE_RANGE² + HEAD_REACH²)`), голова не дальше `HEAD_REACH`; покой —
+        база. Поворот устаёт (`_tire`), зов взгляда слабеет в его меру. Обернуться — стоящему с уставшим вполовину ожиданием, когда
         впереди закрыто сильнее, чем позади; держится, пока так. → тяга −1…1 (промах головы в мере `EYE_RANGE`); без шеи — 0."""
         if "neck" not in law:
             return 0.0
@@ -248,7 +277,8 @@ class Wheel:
         else:
             d0 = self.rt.gaze.hold["dir"]
             rel = math.remainder(neck + (float(d0[0]) if d0 is not None else 0.0) - base, 2.0 * math.pi)   # взгляд от базы
-            head = base + fresh * math.copysign(min(HEAD_REACH, max(0.0, abs(rel) - EYE_RANGE)), rel)
+            share = HEAD_REACH * HEAD_REACH / (EYE_RANGE * EYE_RANGE + HEAD_REACH * HEAD_REACH)
+            head = base + fresh * math.copysign(min(HEAD_REACH, share * abs(rel)), rel)
         return max(-1.0, min(1.0, math.remainder(head - neck, 2.0 * math.pi) / EYE_RANGE))
 
     def _motor_emit(self, trace, law) -> None:
@@ -275,7 +305,8 @@ class Wheel:
         trace["motor"] = {"steer": round(self._motor_steer, 3), "throttle": round(self._motor_throttle, 3),
                           "why": "blind" if self.looming() is None else "free",
                           # набегание 1/с, курс рад, закрыт, спрос 1/высота глаза, газ, тормоз, открыто, прочь, позади
-                          "field": (None if iw is None else (r("loom", 3), r("way", 4), r("shut", 4), r("ask", 4),
+                          "field": (None if iw is None else (r("loom", 3), r("way", 4), r("shut", 4),
+                                                             None if self._ask is None else round(self._ask, 4),
                                                              round(gas, 2), round(brake, 2), r("open", 2), r("away", 2),
                                                              r("behind", 2))),
                           "neck": round(self._neck, 3)}
