@@ -261,7 +261,8 @@ class Cone:
     def horizon(self) -> "float | None":
         """Горизонт — докуда глаз видит землю (верхний дециль дали линий, прожитый за окно глаза), высот глаза; None — не
         прожит."""
-        return None if self._reach is None else self._reach.center()
+        with self._lock:
+            return None if self._reach is None else self._reach.center()
 
     def _tick(self, hor, arc: float, eyes, t: float, law) -> "dict | None":
         """Путь такта (`path_of`) — по дуге, по которой тело идёт (`arc`), не дальше горизонта `hor`."""
@@ -437,5 +438,5 @@ class Cone:
                 return self.reading
             path = self._tick(self._reach.center(), arc, self._eyes(odo, law), float(odo[3]), law)
             if path is not None:
-                self.reading.update(path)
+                self.reading = {**self.reading, **path}            # одним присвоением: миг глаза держит прежнее целым
             return self.reading

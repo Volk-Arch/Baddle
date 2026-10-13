@@ -21,12 +21,12 @@ def lived_moment(rt, law, dt: float, hurt: bool = False, below: bool = False) ->
     rt.loop.strain(rt.vestibular.moment(law["g_lat"], law["g_lon"], t))
 
 
-def motor_moment(rt, law) -> dict:
-    """Звенья тонкого такта → {steer, throttle, neck}: горизонт пути → дуга, по которой тело идёт (`Acts.arc`) → путь сейчас
+def motor_moment(rt, law, dt: float) -> dict:
+    """Звенья тонкого такта за шаг `dt` → {steer, throttle, neck}: горизонт пути → дуга, по которой тело идёт (`Acts.arc`) → путь сейчас
     по ней (`Cone.thin`; и с закрытыми глазами) → тяги звеньев к цели цепи (`Acts.motor`)."""
     hor = rt.path.horizon()
     reading = rt.path.thin(rt.acts.arc(rt.body.arc(MOMENT_S), hor), rt.body.odometry(), rt.law)
-    return rt.acts.motor(law, reading, hor, rt.gaze.eye, rt.gaze.held, rt.body.flow)
+    return rt.acts.motor(law, dt, reading, hor, rt.gaze.eye, rt.gaze.held, rt.body.flow)
 
 
 def eye_moment(rt, frame, frame_right=None, law=None, dt: float = 0.18) -> dict:

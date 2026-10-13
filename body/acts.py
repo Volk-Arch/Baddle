@@ -526,9 +526,11 @@ class Acts:
             out["neck"] = self._link("neck", float(law["neck"]), self._head_target(law, held), HEAD_REACH, None)
         return out
 
-    def motor(self, law, reading, hor, eye, held, pace: float) -> dict:
-        """Команда звеньев тела (`pulls`) → {steer, throttle, neck}: к дуге цепи по показанию пути (`reading`) на горизонте
-        `hor`, взгляду `eye` и держимому им (`held`), своему ходу (`pace`); закона нет — тела нет, звенья отпущены."""
+    def motor(self, law, dt: float, reading, hor, eye, held, pace: float) -> dict:
+        """Команда звеньев тела (`pulls`) за шаг такта `dt` → {steer, throttle, neck}: к дуге цепи по показанию пути
+        (`reading`) на горизонте `hor`, взгляду `eye` и держимому им (`held`), своему ходу (`pace`); закона нет — тела нет,
+        звенья отпущены."""
+        self._dt = float(dt)
         if law is None:
             self.steer = self.pedal = self.neck = 0.0
             return {"steer": 0.0, "throttle": 0.0, "neck": 0.0}

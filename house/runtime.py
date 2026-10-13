@@ -153,7 +153,7 @@ class Runtime(PersistenceMixin):
             self._frame_dt = float(dt)
         trace = {} if frame is None else eye_moment(self, frame, frame_right, depth_law, dt)
         if not parvo:
-            trace["motor"] = motor_moment(self, depth_law)
+            trace["motor"] = motor_moment(self, depth_law, dt)
         return trace
 
     def sense(self, items) -> None:
@@ -168,13 +168,16 @@ class Runtime(PersistenceMixin):
             self.loop.appraise(self.substrate.posteriors, surprise, novelty, optimum)
 
     def sleep(self) -> dict:
-        """Ночь — консолидация без языка: спад веры (ям и рёбер), гиппокампа, мест, вещей. → {belief, hippocampus,
-        scene_views, things}."""
-        out: dict = {"belief": {"pruned": len(self.substrate.belief_core.rem_downscale())},
-                     "hippocampus": {"atrophied": self.substrate.hippocampus.rem_downscale()}}
-        out.update(self.place.sleep_places())
-        out.update(self.thing.sleep_things())
-        return out
+        """Ночь — консолидация без языка, под замком ядра: спад веры (ям и рёбер), гиппокампа, мест, вещей (что отпустила
+        среда, этаж вещей забывает); проснулся — масса пробуждения нынешняя. → {belief, hippocampus, scene_views, things}."""
+        with self._core:
+            released = self.substrate.belief_core.rem_downscale()
+            out: dict = {"belief": {"pruned": len(released)},
+                         "hippocampus": {"atrophied": self.substrate.hippocampus.rem_downscale()}}
+            out.update(self.place.sleep_places())
+            out.update(self.thing.sleep_things(released))
+            self.night.woke(self._mass())
+            return out
 
     # ── время ──
 
@@ -209,7 +212,6 @@ class Runtime(PersistenceMixin):
         p = self.night.moment(self._mass(), self.substrate.timewaves, self._held())
         if p is None:
             self.sleep()
-            self.night.woke(self._mass())
         self._pressure = 0.0 if p is None else p
         self.loop.moment(self.substrate, dt=self.MOMENT_S)
 

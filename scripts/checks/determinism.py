@@ -55,7 +55,7 @@ def _fingerprint(out: str, n: int, ticks: int) -> None:
         rec.drive(body, i)
         hm.lived_moment(rt, fk["law"], rec.dt)
         tr = rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"], depth_law=fk["law"], dt=rec.dt, parvo=True)
-        mt = hm.motor_moment(rt, fk["law"])
+        mt = hm.motor_moment(rt, fk["law"], rec.dt)
         rt.live(rec.dt)
         w = {**(rt.vision.world or {}), **(rt.path.reading or {})}
         st = rt.gaze.hold

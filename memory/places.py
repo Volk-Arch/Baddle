@@ -180,10 +180,12 @@ class PlaceField:
             return unit(own)
         return unit(own - (self._sum_all - self._sum_w[w]) / n_rest)
 
-    def night(self, factor: float = NIGHT_FACTOR, floor: float = NIGHT_FLOOR) -> list:
-        """Прожитое ослабевает (`downscaled`); яма ниже пола уходит со своими видами. → ушедшие."""
+    def night(self, factor: float = NIGHT_FACTOR, floor: float = NIGHT_FLOOR) -> tuple:
+        """Прожитое ослабевает (`downscaled`); яма ниже пола уходит со своими видами. → (ушедшие ямы, остались ли виды —
+        маска прежних номеров видов; номера оставшихся сдвигаются)."""
+        keep = np.ones(self.n, dtype=bool)
         if self.lived.size == 0:
-            return []
+            return [], keep
         from house.laws import downscaled
         self.lived = downscaled(self.lived, factor, floor)
         gone = [int(w) for w in self.alive() if self.lived[w] < float(floor)]
@@ -194,7 +196,7 @@ class PlaceField:
             self._recount()
             self.lived[gone] = 0.0
             self._resum()
-        return gone
+        return gone, keep
 
     def mass(self) -> float:
         """Сумма прожитого — доля в давлении сна."""
@@ -290,7 +292,7 @@ class PlaceFloor:
         _empty = {"view": None, "confidence": 0.0}
         bc = self.rt.substrate.belief_core
         cur = self._place_cur
-        if bc is None or cur is None:
+        if cur is None:
             return dict(_empty)
         key = f"место:p{cur}"
         xf = bc.phases(key)
@@ -395,9 +397,7 @@ class PlaceFloor:
             if k is not None and int(k) != int(cur):
                 if cur == self._place_tent:
                     pf.merge(int(cur), int(k))
-                    bc = self.rt.substrate.belief_core
-                    if bc is not None:
-                        bc.forget({f"место:p{int(cur)}"})
+                    self.rt.substrate.belief_core.forget({f"место:p{int(cur)}"})
                     origin = self._place_from
                 else:
                     origin = int(cur)
@@ -427,7 +427,7 @@ class PlaceFloor:
         bc = self.rt.substrate.belief_core
         pf = self._places_core()
         look = pf.portrait(w)
-        if bc is None or look is None:
+        if look is None:
             return
         xt = np.asarray(bc.project(look), dtype=float) % (2 * np.pi)
         self.rt.sense([(f"место:p{w}", xt)])
@@ -449,13 +449,16 @@ class PlaceFloor:
         out: dict = {}
         pf = self._places
         if pf is not None:
-            gone = pf.night()
+            gone, keep = pf.night()
             if gone:
-                bc = self.rt.substrate.belief_core
-                if bc is not None:
-                    bc.forget({f"место:p{w}" for w in gone})
-                if self._place_cur in gone:
-                    self._place_cur = None
+                self.rt.substrate.belief_core.forget({f"место:p{w}" for w in gone})
+                # ушедшая яма — нигде; виды переносятся в новые номера, ушедший вид — положение на маршруте потеряно
+                self._place_cur, self._place_prev, self._place_tent, self._place_from = (
+                    None if w in gone else w for w in (self._place_cur, self._place_prev, self._place_tent,
+                                                       self._place_from))
+                at = self._place_at
+                self._place_at = (int(keep[:at].sum()) if at is not None and at < keep.size and keep[at] else None)
+                self._place_n0 = int(keep[:self._place_n0].sum())
             out["scene_views"] = {"pruned": len(gone), "left": pf.n_wells}
         return out
 

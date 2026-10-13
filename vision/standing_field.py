@@ -26,7 +26,7 @@ class InnerEye:
     наружу — лишь чтения."""
 
     __slots__ = ("eye", "V", "n", "_ecc", "_edge", "_alpha", "_width", "_theta", "_sig", "_c", "_rec",
-                 "_mu0", "_e0", "_g0", "_rot", "_rot_g", "_d0", "_foe", "_u", "_area", "_P0", "loom", "tex",
+                 "_mu0", "_e0", "_g0", "_rot", "_d0", "_foe", "_u", "_area", "_P0", "loom", "tex",
                  "lum", "col", "slip", "look_out")
 
     def __init__(self):
@@ -51,7 +51,6 @@ class InnerEye:
         self._e0 = None  # остаток последнего шага, энергией
         self._g0 = (0.0, 0.0)  # взгляд шага, рад, система головы
         self._rot = (0.0, 0.0)  # поворот мира, система головы — приор следующего
-        self._rot_g = (0.0, 0.0)  # сдвиг содержимого в системе взгляда (свой поворот глаза не вычтен)
         self._d0 = None  # ход вперёд клеток шага
         self._foe = (0.0, 0.0)  # фокус расширения, рад, система взгляда
         self._u = None  # направление от фокуса (x, y)
@@ -663,7 +662,7 @@ class InnerEye:
         if saccade:
             self._P0 = P
             self.n += 1
-            self._rot, self._rot_g = (prior[0] + ex, prior[1] + ey), prior
+            self._rot = (prior[0] + ex, prior[1] + ey)
             self._d0, mu = got[:cells].reshape(shape), np.zeros(shape)
             self._e0 = self._mu0 = mu
             self.slip = np.zeros(2)
@@ -675,7 +674,7 @@ class InnerEye:
         rot = (float(got[0]) + ex, float(got[1]) + ey)  # свой поворот глаза вычтен
         self._P0 = P
         self.n += 1
-        self._rot, self._rot_g, self._d0 = rot, (float(got[0]), float(got[1])), got[4:4 + cells].reshape(shape)
+        self._rot, self._d0 = rot, got[4:4 + cells].reshape(shape)
         mu = got[4 + cells:4 + 2 * cells].reshape(shape)
         self._mu0 = mu
         self._e0 = got[4 + 2 * cells:4 + 3 * cells].reshape(shape)
@@ -729,15 +728,15 @@ class InnerEye:
         return ring, spoke
 
     def _turned(self, a) -> np.ndarray:
-        """Поворот мира последнего шага в системе головы в направлениях `a` (k × 2, рад), без хода вперёд."""
+        """Поворот мира последнего шага в системе головы для `a` направлений (k × 2), без хода вперёд."""
         out = np.zeros_like(a)
         out[:, 0] += self._rot[0]
         out[:, 1] += self._rot[1]
         return out
 
-    def held_shift(self, d0) -> np.ndarray:
+    def held_shift(self) -> np.ndarray:
         """Ход держимой точки за шаг, рад, система головы: поворот мира ⊕ `slip` (стабилизатор, а не набегание клетки)."""
-        return self._turned(np.asarray(d0, dtype=float).reshape(1, 2))[0] + self.slip
+        return self._turned(np.zeros((1, 2)))[0] + self.slip
 
     def shift_at(self, dirs) -> np.ndarray:
         """Ход мира в направлениях `dirs` (k × 2, рад, система головы) → поворот ⊕ ход вперёд держащей клетки; им едут метки и

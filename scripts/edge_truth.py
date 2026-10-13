@@ -51,7 +51,7 @@ def main() -> int:
         rec.drive(rt.body, k)
         hm.lived_moment(rt, fk["law"], rec.dt)
         rt.feed_video_frame(rec.frame(k), frame_right=fk["frame_right"], depth_law=fk["law"], dt=rec.dt, parvo=True)
-        hm.motor_moment(rt, fk["law"])
+        hm.motor_moment(rt, fk["law"], rec.dt)
         rt.live(rec.dt)
     out = os.path.join(rec.dir, "edges.npz")
     np.savez_compressed(out, rows=np.concatenate(rows), cols=np.array(["k", "X", "Y", "dist_m"] + list(C.READINGS)))

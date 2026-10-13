@@ -60,7 +60,7 @@ class BeliefCore:
         self._last: dict[int, str] = {}                            # этаж → последний свёрнутый на нём
         self._k = 0                                                # зёрен прожито: время среды k·GRAIN_S
         self._src: list = []                                       # входы мира: [строка, зерно начала, конца]
-        self._aff: list = []                                       # входы тела: [строка, зерно начала, конца]
+        self._aff: list = []                                       # входы тела: [строка, зерно начала, конца, сила]
         self._onsets: list = []                                    # (зерно начала, свой ли голос) — последние входы
         self._stale = True                                         # синапсы сменились — поток заново
         self._geo = None                                           # строение среды под потоком (`_flow`)
@@ -308,6 +308,8 @@ class BeliefCore:
             self._n_things += 1
             r = self._alloc(key, write)                             # прежде записи: рост вместилища меняет тензоры
             self.depth[r] = _DURABLE_CHUNK_INIT
+        else:
+            self.depth[self._row[key]] += _DURABLE_CHUNK_DEEPEN     # узнана снова — глубже (LTP), как имя и чанк
         self.lex[self._row[key]] += c
         return key
 
@@ -491,16 +493,17 @@ class BeliefCore:
         self._src.append([r, k0, k1])
         self._onsets = (self._onsets + [(k0, bool(own))])[-64:]
 
-    def afferent(self, key: str, phases, t0: float, t1: float) -> None:
-        """Слабый вход тела (`body/heart`): сборка `key` тянет подачу с `t0` до `t1` (с мира) афферентной силой на полу
-        среды — так же громко, как её собственная флуктуация (J0, `_step`), в меру неожиданности своей волны; резонанс не
-        держит, как вход мира, — тонет в мысли, что тянет громче пола, и слышна в тишине (Petzschner et al. 2019;
-        Feinstein et al. 2018)."""
+    def afferent(self, key: str, phases, t0: float, t1: float, a: float) -> None:
+        """Вход тела (`body/heart`): сборка `key` тянет подачу с `t0` до `t1` (с мира) афферентной силой в `a` раз громче
+        пола среды (J0 — её собственная флуктуация, `_step`), `a` ∈ [0, √n]: на √n — как отпуск полной сборки, весь размах
+        среды; в меру неожиданности своей волны; резонанс не держит, как вход мира, — тонет в мысли, что тянет громче, и
+        слышна в тишине (Petzschner et al. 2019; Feinstein et al. 2018)."""
         r = self._row.get(str(key))
         if r is None:
             r = self._alloc(str(key), phases)
         k0 = max(self._k, int(round(float(t0) / GRAIN_S)))
-        self._aff.append([r, k0, max(k0 + 1, int(round(float(t1) / GRAIN_S)))])
+        a = min(float(np.sqrt(self.n)), max(0.0, float(a)))
+        self._aff.append([r, k0, max(k0 + 1, int(round(float(t1) / GRAIN_S))), a])
 
     def sense(self, items, t0: float, t1: float) -> None:
         """Чувство держит видимое на время кадра: (ключ, фазы) — волна узла та, с которой вошёл."""
@@ -702,10 +705,6 @@ class BeliefCore:
         ra, rb = self._row.get(str(a)), self._row.get(str(b))
         return ra is not None and rb is not None and bool(self.P[ra, rb] > 0)
 
-    def energy(self) -> float:
-        """Энергия среды |H|²/n — в единицах одной полной сборки."""
-        return float((self.H.abs() ** 2).sum()) / self.n
-
     def live_to(self, t: float, pressure: float = 0.0) -> list:
         """Среда живёт до `t` с мира зёрнами; входы мира держат свои сборки. → [(с мира, ключ фокуса | None)] по зёрнам."""
         torch, dev = torch_device()
@@ -730,9 +729,13 @@ class BeliefCore:
             Zs = self.Z[clamp.nonzero().flatten()]                # вход мира отрезка: его коды и обратные перекрытия
             Gi = torch.linalg.pinv((Zs.conj() @ Zs.T).real / self.n, hermitian=True)
             aff = torch.zeros_like(self.x)
-            body = [s[0] for s in self._aff if s[1] <= self._k < s[2]]
+            body: dict = {}
+            for r, k0, k1, a in self._aff:                     # строку держит громкий из её входов
+                if k0 <= self._k < k1:
+                    body[r] = max(body[r], a) if r in body else a
             if body:
-                aff[torch.as_tensor(body, device=dev)] = 1.0
+                aff[torch.as_tensor(list(body), device=dev)] = torch.as_tensor(list(body.values()), dtype=aff.dtype,
+                                                                               device=dev)
             before.free.copy_(free)
             before.aff.copy_(aff)
             for k in range(self._k, k_next):

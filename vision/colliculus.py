@@ -271,7 +271,7 @@ class Gaze:
         eye = default_eye()
         d0 = st["dir"]
         if d0 is not None and float(m["world"]["surprise"]) < TORN:
-            s = fld.held_shift(d0)
+            s = fld.held_shift()
             turn = own["turn"]
             d0 = st["dir"] = (float(d0[0] + s[0] + turn[0]), float(d0[1] + s[1] + turn[1]))
         else:

@@ -65,10 +65,6 @@ class Hippocampus:
             eps.append(ep)
             self._rows[ep.kind] = (eps, buf)
 
-    def of(self, kind: str) -> list:
-        """Эпизоды вида в порядке первого проживания."""
-        return [e for e in self._eps if e.kind == kind]
-
     def resonance(self, kind: str, cue, keep=None) -> "tuple[list, np.ndarray]":
         """|⟨e^{i(cue−φ)}⟩| по эпизодам вида; отбор `keep` и бар — у читателя. → ([эпизоды], [сходства])."""
         q = np.asarray(cue, dtype=float).ravel()

@@ -26,5 +26,4 @@ def report(fatal_only: bool = False) -> "list[tuple[str, int, str, int]]":
     return sorted(rows, key=lambda r: -r[3])
 
 
-def total() -> int:
-    return sum(_SEEN.values())
+

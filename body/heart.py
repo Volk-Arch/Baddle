@@ -27,6 +27,6 @@ class Heart:
         """Удар в свой час (среда `bc` прожита до него) — систола тянет подачу. → час следующего: через период от часа среды
         (после сна часы ушли вперёд — удары не догоняются)."""
         t0 = max(self.t_next, bc.lived_to)
-        bc.afferent(KEY, self.phases, t0, t0 + SYSTOLE_S)
+        bc.afferent(KEY, self.phases, t0, t0 + SYSTOLE_S, 1.0)
         self.t_next = t0 + 1.0 / HEART_HZ
         return self.t_next

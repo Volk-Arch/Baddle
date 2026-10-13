@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import math
+import threading
 from collections import deque
 
 from vision.eye import EYE_RANGE_DEG
@@ -65,13 +66,23 @@ class Head:
                 "head": self.neck, "travel": math.pi if back else 0.0, "flip": flip}
 
 
-class Body:
-    """Своё движение между кадрами."""
+def _locked(law):
+    """Закон тела под его замком: тонкий такт пишет каналы, миг глаза читает и шагает — два потока."""
+    def run(self, *a, **k):
+        with self._lock:
+            return law(self, *a, **k)
+    run.__name__, run.__doc__ = law.__name__, law.__doc__
+    return run
 
-    __slots__ = ("flow", "yaw", "yaw_sum", "pitch_sum", "t_sum", "_seen", "x", "y", "heading", "walked", "_hist",
-                 "_seen_at", "_took", "_tilt", "_moment", "_felt")
+
+class Body:
+    """Своё движение между кадрами; тонкий такт и миг глаза — два потока, тело держит свой замок."""
+
+    __slots__ = ("flow", "yaw_sum", "pitch_sum", "t_sum", "_seen", "x", "y", "heading", "walked", "_hist",
+                 "_seen_at", "_took", "_tilt", "_moment", "_felt", "_lock")
 
     def __init__(self, moment: float) -> None:
+        self._lock = threading.RLock()
         self.flow = 0.0                # ХОД, доля высоты глаза/с; просыпается стоя
         self._tilt = None              # наклон стоя, рад (нос вверх +); None — не чувствовало
         self._moment = float(moment)   # миг покоя, с времени мира — миг поля веры
@@ -90,6 +101,7 @@ class Body:
         self.heading = 0.0      # курс, рад — интеграл своих каналов
         self.walked = 0.0       # пройдено своим ходом, высот глаза — не где оно
 
+    @_locked
     def feel(self, yaw: float = 0.0, pitch: float = 0.0, dt: float = 0.0, at: "float | None" = None,
              push: float = 0.0, gravity: float = 0.0) -> bool:
         """Приращение каналов, отолитов и часов за тик; `at` — время мира кадра. `push` — продольная сила, 1/с² в мере роста;
@@ -136,11 +148,13 @@ class Body:
         gravity = float(law["gravity"]) / eh if felt else 0.0
         self.feel(yaw=_dy, pitch=_dp, dt=_dt, at=at, push=push, gravity=gravity)
 
+    @_locked
     def wake(self, flow: float, tilt: float) -> None:
         """Начальное условие мира, начатого на ходу: ход `flow`, наклон `tilt` (рад, нос вверх +); живое просыпается стоя."""
         self.flow = float(flow)
         self._tilt = float(tilt) - self.pitch_sum
 
+    @_locked
     def arc(self, moment: float) -> "float | None":
         """Дуга, по которой тело идёт, как её чувствует само: поворот каналов за последний миг `moment` (с), делённый на ход
         (`flow`), 1/высота глаза; стоя или без истории — None."""
@@ -152,6 +166,7 @@ class Body:
         dt = float(t1 - old[3])
         return float(y1 - old[1]) / dt / float(self.flow) if dt > 0.0 else None
 
+    @_locked
     def take(self, law) -> tuple:
         """Одно чтение на шаг мира на времени мира кадра (`t` закона источника; без него — всё прочувствованное) → (поворот,
         тангаж, рад; время, с — с прошлого чтения; когда — время мира кадра, иначе часы тела)."""
@@ -194,6 +209,7 @@ class Body:
         k = (at - a[0]) / (b[0] - a[0])
         return tuple(x + (y - x) * k for x, y in zip(a[1:], b[1:]))
 
+    @_locked
     def advance(self, took) -> None:
         """Шаг пути взятым шагом мира (`take`: поворот, тангаж, время), раз на шаг мира: курс += поворот, положение +=
         ход·время по курсу, пройденное += |ход·время|."""
@@ -205,12 +221,14 @@ class Body:
         self.walked += abs(step)
         self._took = (self._took[0] - float(yaw), self._took[1] - float(dt))   # проведённое — не «взято»
 
+    @_locked
     def now(self) -> tuple:
         """Поза сейчас без глаза: путь ⊕ взятое шагом мира ⊕ доложенное с тех пор → (x, y, курс), высот глаза и рад."""
         h = (float(self.heading) + float(self.yaw_sum - self._seen[0]) + float(self._took[0])) % (2.0 * math.pi)
         step = float(self.flow) * (float(self.t_sum - self._seen[2]) + float(self._took[1]))
         return float(self.x) + step * math.cos(h), float(self.y) + step * math.sin(h), h
 
+    @_locked
     def odometry(self) -> tuple:
         """Поза сейчас ⊕ часы тела → (x, y, курс, с): пространство тела стареет одним временем."""
         x, y, h = self.now()

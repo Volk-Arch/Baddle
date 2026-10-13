@@ -15,7 +15,7 @@ class ObjectFiles:
     """Объектные файлы (Kahneman & Treisman; указатели Пылышина): `where` (m × 2, рад, система головы; везёт ход мира),
     `trace` (след внимания, тает за τ), `extent`, `lived`. Видов не хранят: «тот же взгляд» — непрерывность файла, «та же вещь» — среда; индекс устойчив."""
 
-    __slots__ = ("band", "where", "trace", "lived", "extent")
+    __slots__ = ("band", "where", "trace", "lived", "extent", "_free")
 
     def __init__(self, band: float):
         self.band = float(band)                                   # фовея глаза, рад
@@ -23,6 +23,7 @@ class ObjectFiles:
         self.trace = np.zeros(0, dtype=float)
         self.lived = np.zeros(0, dtype=float)
         self.extent = np.zeros(0, dtype=float)
+        self._free: list = []            # места файлов, ушедших ночью
 
     @property
     def n_wells(self) -> int:
@@ -32,12 +33,16 @@ class ObjectFiles:
         return np.flatnonzero(self.lived > 0.0)
 
     def open(self, at=None, extent: float = 0.0) -> int:
-        """Новый файл под взглядом → индекс."""
-        w = int(self.where.shape[0])
-        self.where = np.vstack([self.where, np.full((1, 2), np.nan)])
-        self.trace = np.append(self.trace, 0.0)
-        self.lived = np.append(self.lived, 0.0)
-        self.extent = np.append(self.extent, 0.0)
+        """Новый файл под взглядом → индекс (место файла, ушедшего ночью, — заново)."""
+        if self._free:
+            w = self._free.pop(0)
+            self.where[w], self.trace[w], self.lived[w], self.extent[w] = np.nan, 0.0, 0.0, 0.0
+        else:
+            w = int(self.where.shape[0])
+            self.where = np.vstack([self.where, np.full((1, 2), np.nan)])
+            self.trace = np.append(self.trace, 0.0)
+            self.lived = np.append(self.lived, 0.0)
+            self.extent = np.append(self.extent, 0.0)
         self.attend(w, at, extent)
         return w
 
@@ -83,6 +88,7 @@ class ObjectFiles:
         gone = [int(w) for w in np.flatnonzero((self.lived > 0.0) & (self.lived < float(floor)))]
         self.lived[gone] = 0.0
         self.trace[gone] = 0.0
+        self._free.extend(gone)
         return gone
 
     def mass(self) -> float:

@@ -73,7 +73,7 @@ def feed(rt, rec, i, wheel: bool = False) -> None:
         hm.lived_moment(rt, fk["law"], rec.dt)
     rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"], depth_law=fk["law"], dt=rec.dt, parvo=True)
     if wheel:
-        hm.motor_moment(rt, fk["law"])
+        hm.motor_moment(rt, fk["law"], rec.dt)
 
 
 def ride(rt, rec, frames, now, live: bool, wheel: bool = False, watch=()) -> float:

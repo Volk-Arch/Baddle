@@ -394,15 +394,15 @@ class Eye:
         return self._ang[0]
 
     # ── габор клетки: все клетки разом
-    def _rings(self, geo, rings: "int | None") -> SimpleNamespace:
-        """Кольца мелких клеток, раз на источник: октава, строка таблицы ядер, группы по окрестности ядра ±round(2.5q);
-        `rings` — только первые кольца → (groups, indep)."""
+    def _rings(self, geo) -> SimpleNamespace:
+        """Кольца мелких клеток, раз на источник: октава, строка таблицы ядер, группы по окрестности ядра ±round(2.5q)
+        → (groups, indep)."""
         torch, dev = torch_device()
-        key = (geo.key, rings)
+        key = geo.key
         hit = self._ring_cache.get(key)
         if hit is not None:
             return hit
-        sig = np.asarray(self._ang_sig(), dtype=float)[:rings]
+        sig = np.asarray(self._ang_sig(), dtype=float)
         nat = sig * geo.f
         cap = 0.5 * min(geo.h, geo.w)
         sigma = np.clip(nat, _SIGMA_MIN, cap)
@@ -430,13 +430,11 @@ class Eye:
         ecc, edge = self._ang
         return 0.5 * np.sqrt(np.diff(edge) * 2.0 * ecc * np.sin(np.pi / self.spokes))
 
-    def _plan(self, geo, k: int, grid, pyramids, rings: "int | None" = None) -> dict:
+    def _plan(self, geo, k: int, grid, pyramids) -> dict:
         """Где класс читает камеру `k`: решётка на группу колец ⊕ адреса в `pyramids` ((октавы, base) или None) → {groups,
         seen, indep}."""
         ax, ay, seen = grid
-        if rings is not None:
-            ax, ay, seen = ax[:rings], ay[:rings], seen[:rings]
-        rs = self._rings(geo, rings)
+        rs = self._rings(geo)
         groups = []
         for ridx, d, spacing, ker in rs.groups:
             X, Y, inside, pitch = _lattice(geo, k, ax[ridx], ay[ridx], spacing, d)
@@ -446,22 +444,21 @@ class Eye:
 
     # ── кадр ⊕ взгляд
     def look(self, left, right=None, fov_deg: float = CAM[1], gaze=(0.0, 0.0), verge: float = 0.0,
-             fine: "Eye | None" = None, reach: "float | None" = None) -> Sight:
+             fine: "Eye | None" = None) -> Sight:
         """`launch` ⊕ `sight_of`."""
-        return self.sight_of(self.launch(left, right, fov_deg, gaze, verge, fine, reach))
+        return self.sight_of(self.launch(left, right, fov_deg, gaze, verge, fine))
 
     def launch(self, left, right=None, fov_deg: float = CAM[1], gaze=(0.0, 0.0), verge: float = 0.0,
-               fine: "Eye | None" = None, reach: "float | None" = None) -> SimpleNamespace:
+               fine: "Eye | None" = None) -> SimpleNamespace:
         """Кадр (⊕ правый; `Frames` — даром, сырые — ровной дырочной парой) → моды класса у взгляда `gaze` при сведении
-        `verge` (рад); `fine` — мелкие клетки в пределах `reach` (рад). Всё, что глаз знает, выходит отсюда: где (`_where`)
+        `verge` (рад); `fine` — мелкие клетки. Всё, что глаз знает, выходит отсюда: где (`_where`)
         ⊕ прочесть (`_read_look`) на устройстве; наружу снимает `sight_of`. Взгляд мига в потоке — часть записи мига
         (`recorded_look`). → (out, fr, g, v, fine)."""
         torch, dev = torch_device()
         fr = left if isinstance(left, Frames) else frames(left, right, fov_deg)
         g, v = (float(gaze[0]), float(gaze[1])), float(verge)
-        rings = None if fine is None or reach is None else max(2, int(np.searchsorted(fine._ang[0], float(reach), side="right")))
         inp = torch.tensor((g[0], g[1], v), dtype=torch.float64, device=dev)
-        out = self._read_look(fr, self._where(fr, inp, fine, rings), inp, fine)
+        out = self._read_look(fr, self._where(fr, inp, fine), inp, fine)
         return SimpleNamespace(out=out, fr=fr, g=g, v=v, fine=fine)
 
     def recorded_look(self, fr, fine: "Eye | None" = None) -> "SimpleNamespace | None":
@@ -478,7 +475,7 @@ class Eye:
         key = (id(self), None if fine is None else id(fine), tuple(id(k[1]) for k in held), fr.optics, fr.opp is not None)
 
         def fn(inp):
-            return self._read_look(fr, self._where(fr, inp, fine, None), inp, fine)
+            return self._read_look(fr, self._where(fr, inp, fine), inp, fine)
         # буферы октав запись держит сама: вытесненный адрес достался бы новому
         return SimpleNamespace(key=key, fn=fn, fr=fr, fine=fine, hold=[(octave_meta(o), pyramid(o)[0]) for o in srcs])
 
@@ -517,7 +514,7 @@ class Eye:
             sight.fine = Form(out["fz"], out["fhue"], out["fseen"], fine._geom_t(), out["flum"], out["fcol"])
         return sight
 
-    def _where(self, fr, inp, fine, rings) -> dict:
+    def _where(self, fr, inp, fine) -> dict:
         """Где читает взгляд `inp` (Δx, Δy, сведение): глаза поровну (закон Геринга: левый +½, правый −½; ноль биения — на
         горизонте фиксации), каждый своей камерой; планы крупных (магно ахроматично) и мелких клеток (светлота и цвет)."""
         torch, _dev = torch_device()
@@ -532,10 +529,10 @@ class Eye:
             w["rgrid"], w["rbig"] = rg, _map_plan(geo, 1, rg[0], rg[1], sig, fr.right)
         if fine is not None:
             f = {"left": fine._plan(geo, 0, fine._grid_t(geo, gl, 0),
-                                    ((fr.grey, 0), None if fr.opp is None else (fr.opp, 1)), rings)}
+                                    ((fr.grey, 0), None if fr.opp is None else (fr.opp, 1)))}
             if fr.right is not None:
                 f["right"] = fine._plan(geo, 1, fine._grid_t(geo, gr, 1),
-                                        ((fr.right, 0), None if fr.ropp is None else (fr.ropp, 1)), rings)
+                                        ((fr.right, 0), None if fr.ropp is None else (fr.ropp, 1)))
             w["fine"] = f
         return w
 
@@ -630,9 +627,6 @@ _DEFAULT: "Eye | None" = None
 _PARVO: "Eye | None" = None
 
 
-_VIEW_GEO: dict = {}   # устройство → мелкие клетки сетчатки: углы, телесный угол
-
-
 def view_at(sight, loci) -> "np.ndarray | None":
     """Вид у мест `loci` ((k, 2), рад, система головы): энергия ориентаций мелких клеток в фовее от места по телесному углу ⊕
     цвет — не зависит от места на сетчатке. → (k, ориентации + 2); None — мелких клеток нет."""
@@ -643,15 +637,14 @@ def view_at(sight, loci) -> "np.ndarray | None":
         return None
     z = sight.fine.z
     dev = z.device
-    geo = _VIEW_GEO.get(str(dev))
-    if geo is None:
-        pe = parvo_eye()
-        ecc = np.asarray(pe.ecc_of(), dtype=float)
-        al = np.asarray(pe.alpha, dtype=float)
-        area = (ecc * np.diff(np.asarray(pe.edge, dtype=float)) * (TWO_PI / al.size))[:, None] * np.ones((1, al.size))
-        cx, cy = cell_dirs(ecc, al)
-        geo = _VIEW_GEO[str(dev)] = tuple(torch.as_tensor(a.ravel(), device=dev, dtype=torch.float32) for a in (cx, cy, area))
-    cx, cy, area = geo
+    # мелкие клетки сетчатки: углы, телесный угол — на устройстве взгляда, на каждый вызов (тензоры устройства, что переживают
+    #   дом, рвут память записи CUDA: 10-13, acts_judge dot на четвёртой жизни)
+    pe = parvo_eye()
+    ecc = np.asarray(pe.ecc_of(), dtype=float)
+    al = np.asarray(pe.alpha, dtype=float)
+    area = (ecc * np.diff(np.asarray(pe.edge, dtype=float)) * (TWO_PI / al.size))[:, None] * np.ones((1, al.size))
+    cx, cy = cell_dirs(ecc, al)
+    cx, cy, area = (torch.as_tensor(a.ravel(), device=dev, dtype=torch.float32) for a in (cx, cy, area))
     L = torch.as_tensor(np.asarray(loci, dtype=float).reshape(-1, 2), device=dev, dtype=torch.float32)
     g = (float(sight.gaze[0]), float(sight.gaze[1]))
     near = torch.hypot(cx[None] + g[0] - L[:, :1], cy[None] + g[1] - L[:, 1:]) <= float(default_eye().thf)

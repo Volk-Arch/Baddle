@@ -177,7 +177,7 @@ class ThingFloor:
         from house.laws import MERGE_K
         bc = self.rt.substrate.belief_core
         ph = wave
-        if ph is None or bc is None:
+        if ph is None:
             return None
         member = bc.hear(ph, word)
         lex = self.thing_word(key)[0] or bc.lexeme_of(member)
@@ -205,9 +205,7 @@ class ThingFloor:
     def prepare(self, view) -> None:
         """Проектор вида — вне замка ядра (строить дорого; под замком только читается)."""
         import numpy as np
-        bc = self.rt.substrate.belief_core
-        if bc is not None:
-            bc.prepare(int(view.numel()) if hasattr(view, "numel") else int(np.asarray(view).size))
+        self.rt.substrate.belief_core.prepare(int(view.numel()) if hasattr(view, "numel") else int(np.asarray(view).size))
 
     def moment(self, view, at, saccade: bool, place: "str | None", fixation: int) -> "int | None":
         """Миг вещи под замком ядра: вид под глазом `view`, где она `at` (направление, рад ⊕ протяжённость, рад), была ли
@@ -271,7 +269,7 @@ class ThingFloor:
         смотрели. → удалось ли."""
         bc = self.rt.substrate.belief_core
         k = self._thing_key(key)
-        xi = bc.phases(k) if k is not None and bc is not None else None
+        xi = bc.phases(k) if k is not None else None
         if xi is None:
             return False
         self.rt.sense([(k, xi)])
@@ -285,7 +283,7 @@ class ThingFloor:
         делят). Порог 0.5 — сходимость на один аттрактор, не бар отзыва. → (ключ имени | None, проекция)."""
         bc = self.rt.substrate.belief_core
         k = self._thing_key(key)
-        xt = bc.phases(k) if k is not None and bc is not None else None
+        xt = bc.phases(k) if k is not None else None
         if xt is None:
             return None, 0.0
         n, sc = bc.step_from(xt, k, kind="имя:", own=True)
@@ -296,8 +294,6 @@ class ThingFloor:
         from house.laws import OUT_OF_ORDINARY
         bc = self.rt.substrate.belief_core
         k = str(key)
-        if bc is None:
-            return None
         if k.startswith("имя:"):
             return k
         lex = bc.lexeme_of(k)
@@ -310,7 +306,7 @@ class ThingFloor:
         """Имя → живой файл вещи с сильнейшим ребром в него; порог как у `thing_word`."""
         t = self._things
         bc = self.rt.substrate.belief_core
-        if not name or t is None or bc is None:
+        if not name or t is None:
             return None
         xn = bc.phases(str(name))
         if xn is None:
@@ -368,11 +364,22 @@ class ThingFloor:
         laid = self._read_dug(self._dig_thing([self._att[1]], label=word, attended=w), place, wave)
         return laid["name"] is not None and self.publish_thing(laid["key"], name=laid["name"], taught=True)
 
-    def sleep_things(self) -> dict:
-        """Ночь вещей (`ObjectFiles.night`). → {"things": {pruned, left}}."""
+    def sleep_things(self, released) -> dict:
+        """Ночь вещей: файлы ниже пола уходят (`ObjectFiles.night`), их встречи и вещи — с ними; вещи, которые отпустила
+        среда (`released` — её ушедшие ключи), этаж забывает. → {"things": {pruned, left}}."""
         out: dict = {}
         t = self._things
         if t is not None:
-            gone = t.night()
+            gone = set(t.night())
+            released = set(released)
+            gone |= {w for w, k in self._of.items() if k in released}
+            for w in gone:
+                self._of.pop(w, None)
+                self._enc.pop(w, None)
+            if self._open in gone:
+                self._open = None
+            if self._att is not None and self._att[0] in gone:
+                self._att = None
+            self._seen = [(p, k) for p, k in self._seen if k not in released]
             out["things"] = {"pruned": len(gone), "left": t.n_wells}
         return out
