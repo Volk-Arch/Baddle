@@ -35,12 +35,21 @@ HEAD_REACH = 0.5 * math.pi - EYE_RANGE
 SHARE = HEAD_REACH * HEAD_REACH / (EYE_RANGE * EYE_RANGE + HEAD_REACH * HEAD_REACH)
 #: тело стоит ниже этого хода, 1/с (ниже — шум хода стоящего)
 STILL = HALF_SATURATED * NEAR_POINT
-#: чем набегание грозит — набегание в полосе тела и поток сцены, 1/с
+#: чем набегание грозит — набегание в полосе тела и поток сцены в мере самого долгого лага тела (`_cue`)
 CUES = ("loom", "flow")
+#: врождённый страх — само чтение набегания в мере самого долгого лага (`_cue`): что дойдёт за лаг — наполовину страшно
+DANGER_INNATE = (0.0, 1.0, 0.0)
 #: звенья тела в мире — их называет закон источника (шея · руль · нога); поворачивающие (шея · руль), упёршись, пробуют свой
 #:   ход; нога идёт от поля
 BODY_LINKS = ("neck", "steer", "throttle")
 TURNING = ("neck", "steer")
+
+
+def _cue(v) -> float:
+    """Чтение страха в мере самого долгого лага тела: `τ·v / (1 + τ·v)`, 0…1 (темп, как ход у взгляда): что дойдёт за лаг —
+    половина; дальше насыщается — удар у касания не учит, что набегание не страшно."""
+    tv = float(LAGS[-1]) * max(0.0, float(v or 0.0))
+    return tv / (1.0 + tv)
 
 
 def _forget(at, t: float) -> float:
@@ -165,8 +174,10 @@ class Acts:
         self._head = 0.0                 # голова на теле этого такта, рад (проприоцепция шеи)
         self._turn = 0.0                 # усталость поворота головы, мигов
         self._tail: deque = deque()      # (часы, набегание, идёт ли) за самый долгий лаг
-        self._cues: deque = deque()      # (часы, набегание, поток) своего хода своими ногами — ждут исхода
-        self._danger = Meaning(CUES)     # чем набегание грозит — условный ответ (McCormick & Thompson 1984)
+        self._cues: list = []            # (часы, набегание, поток, срок) своего хода своими ногами — ждут исхода
+        # чем набегание грозит — условный ответ (McCormick & Thompson 1984); врождённо — само набегание в мере самого долгого
+        #   лага тела: что дойдёт за лаг — наполовину страшно (Schiff 1962; Lee 1976); тихий ход его не стирает
+        self._danger = Meaning(CUES, innate=DANGER_INNATE)
 
     # ── переживает сон: процедурная память, как мышцы ──
     def to_dict(self) -> dict:
@@ -451,17 +462,21 @@ class Acts:
         self._tail.append((t, loom, not self._standing()))
         while self._tail and self._tail[0][0] < t - float(LAGS[-1]):
             self._tail.popleft()
-        # страх — условный ответ (как мигательный): ждавшее лаг своего хода своими ногами — удар: предвестие, нет: прошло
+        # страх — условный ответ (как мигательный): набегание, удержанное за лаг (то же, что читает нога), ждёт своего исхода —
+        #   своего времени до касания (не меньше самого долгого лага, не дольше окна события); удар — предвестие, срок прошёл —
+        #   «не больно» в той доле, которую не объяснил свой тормоз (как стоящее объясняет боль краю)
+        from vision.look import EVENT_WINDOW_S
+        held = self._held()
         if bool(crashed) and not foreign and any(r[2] for r in self._tail):
-            self._danger.learn([c[1:] for c in self._cues], True)
-            self._cues.clear()
-        elif self._travel() > 0.0 and not foreign and (loom is not None or flow is not None):
-            self._cues.append((t, loom or 0.0, flow or 0.0))
-        gone = []
-        while self._cues and self._cues[0][0] < t - float(LAGS[-1]):
-            gone.append(self._cues.popleft()[1:])
+            self._danger.learn([c[1:3] for c in self._cues], True)
+            self._cues = []
+        elif self._travel() > 0.0 and not foreign and (held is not None or flow is not None):
+            wait = min(float(EVENT_WINDOW_S), max(float(LAGS[-1]), 1.0 / held if held and held > 0.0 else 0.0))
+            self._cues.append((t, _cue(held), _cue(flow), t + wait))
+        gone = [c for c in self._cues if c[3] < t]
         if gone:
-            self._danger.learn(gone, False)
+            self._cues = [c for c in self._cues if c[3] >= t]
+            self._danger.learn([c[1:3] for c in gone], False, 1.0 - max(0.0, -self.pedal))
         if foreign:
             return                                    # пары и неприезд — только своей тягой (Held & Hein 1963)
         self._not_arriving(min(1.0, abs(self._pace()) / STILL), float(dt))
@@ -519,7 +534,7 @@ class Acts:
             return 0.0
         held, flow = self._held(), self._read("flow")
         t = max(0.0, self._travel())
-        fear = (float(self._danger.of([(held or 0.0, flow or 0.0)])[0]) * t / (t + STILL)
+        fear = (float(self._danger.of([(_cue(held), _cue(flow))])[0]) * t / (t + STILL)
                 if held is not None or flow is not None else 0.0)
         return opened - fear
 

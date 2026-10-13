@@ -156,13 +156,14 @@ def ground_lines(fz, flum, fseen, fine, fx, fy, stood):
 def cells_t(c, fine, q, mu, seen, disp, fuse, stood, fz, flum, fseen, foe, a, R: int):
     """ВСЁ, ЧТО ПУТЬ ЧИТАЕТ ИЗ КЛЕТОК ВЗГЛЯДА. `q` — доля пути до содержимого за шаг, `mu` — необъяснённое, `foe` — фокус
     расширения, `stood` — стоявшее прошлым шагом, уже перенесённое ходом; `a`: ход за шаг G (система хода) · шаг, с · узор пары
-    D (0 — не прожит) · полуширина тела · пара? · точности хода (R) и глаз (R). Судит объяснённое своим ходом (`mu` < ½); земля
+    D (0 — не прожит) · полуширина тела · пара? · дуга, по которой тело идёт · точности хода (R) и глаз (R). Судит объяснённое
+    своим ходом (`mu` < ½); набегание — в полосе своей дуги (та же, что у ноги); земля
     — что не стоит; ход — `q − G·sin γ` где у клетки рычаг (фокус дальше её ширины), глаза — `disp − D·sin γ` где слияние ≥ ½;
     стоит ниже горизонта ближе земли сверх двух точностей, не одной клеткой (свежее — стояло и прошлым шагом); горизонт —
     верхний дециль дали краёв."""
     torch, _dev = torch_device()
-    G, step_s, D, half, paired = (a[i] for i in range(5))
-    sq_r, sd_r = a[5:5 + R], a[5 + R:5 + 2 * R]
+    G, step_s, D, half, paired, k = (a[i] for i in range(6))
+    sq_r, sd_r = a[6:6 + R], a[6 + R:6 + 2 * R]
     fx, fy = foe[0], foe[1]
     x, gam = c.px64 - fx, fy - c.py64
     sg = torch.sin(gam)
@@ -191,7 +192,7 @@ def cells_t(c, fine, q, mu, seen, disp, fuse, stood, fz, flum, fseen, foe, a, R:
     fresh = stand & _around(stood)
     rc = 1.0 / torch.clamp(eps + sg, min=1e-9)
     points = torch.stack([rc * torch.cos(x), rc * torch.sin(x), rc * torch.sin(gam)], dim=-1)
-    ahead = fresh & ((x.abs() < torch.atan(half / rc)) & torch.isfinite(q))
+    ahead = fresh & (((x - 0.5 * k * rc).abs() < torch.atan(half / rc)) & torch.isfinite(q))   # полоса дуги: бок k·r²/2
     loom = torch.nanquantile(torch.where(ahead, q, nan).reshape(-1), 0.5)
     am = c.area64[:, None] * moves
     scene = torch.where(am.sum() > 0.0, (am * torch.clamp(torch.nan_to_num(q), min=0.0)).sum() / torch.clamp(am.sum(), min=1e-12),

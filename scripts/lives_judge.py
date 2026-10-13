@@ -50,13 +50,23 @@ def auc(score, y) -> float:
     return float((r[y == 1].sum() - npos * (npos + 1) / 2) / (npos * (len(y) - npos)))
 
 
-def judge(meaning: dict, name: str = "carla_ring_0919") -> "float | None":
+def weights_of(meaning: dict, version: str, innate=None) -> np.ndarray:
+    """Веса смысла связки: с `baddle-v8.4` связка несёт лишь прожитое, врождённое добавляет закон (`Meaning`); раньше — суммы
+    с врождённым внутри."""
+    if tuple(int(x) for x in version.rsplit("v", 1)[-1].split(".")) >= (8, 4):
+        from house.laws import Meaning
+        m = Meaning(meaning["readings"], innate)
+        m.restore(meaning)
+        return m.weights()
+    return np.linalg.solve(np.asarray(meaning["A"], dtype=float), np.asarray(meaning["z"], dtype=float))
+
+
+def judge(meaning: dict, version: str, name: str = "carla_ring_0919") -> "float | None":
     """AUC ожидаемой боли прожитого смысла, бордюр против разметки; None — истины краёв нет или чтения не те."""
     g = ground(name)
     if g is None or list(meaning["readings"]) != g[3]:
         return None
-    w = np.linalg.solve(np.asarray(meaning["A"], dtype=float), np.asarray(meaning["z"], dtype=float))
-    return auc(np.clip(g[0] @ w, 0.0, 1.0), g[1])
+    return auc(np.clip(g[0] @ weights_of(meaning, version), 0.0, 1.0), g[1])
 
 
 def edges(paths: list) -> list:
@@ -72,9 +82,10 @@ def edges(paths: list) -> list:
         bars.append(Bar("потолок чтений: веса первой половины кадров на второй", f"AUC {auc(X[~tr] @ w, y[~tr]):.3f} · "
                         f"веса {np.round(w, 3)}", "", None))
     for path in paths:
-        m = json.load(open(path, encoding="utf-8"))["meaning"]
-        bars.append(Bar(f"{path}: AUC бордюр против разметки", f"{judge(m, name):.3f} · веса "
-                        f"{np.round(np.linalg.solve(np.asarray(m['A']), np.asarray(m['z'])), 3)}", "", None))
+        d = json.load(open(path, encoding="utf-8"))
+        m, v = d["meaning"], str(d["version"])
+        bars.append(Bar(f"{path}: AUC бордюр против разметки", f"{judge(m, v, name):.3f} · веса "
+                        f"{np.round(weights_of(m, v), 3)}", "", None))
     return bars
 
 
@@ -98,8 +109,8 @@ def read_lives(R: str) -> list:
         if os.path.exists(b):
             d = json.load(open(b, encoding="utf-8"))
             if "acts" in d and "danger" in d["acts"]:                 # с 10-13: страх — у органа акта
-                c = d["acts"]["danger"]
-                bounds = {"fear": round(float(np.linalg.solve(c["A"], c["z"])[1]), 4)}
+                from body.acts import DANGER_INNATE
+                bounds = {"fear": round(float(weights_of(d["acts"]["danger"], str(d["version"]), DANGER_INNATE)[1]), 4)}
             else:
                 c = d["cerebellum"]
                 bounds = (c["bounds"] if "bounds" in c else {"loom": c["loom"]} if "loom" in c
@@ -107,7 +118,7 @@ def read_lives(R: str) -> list:
                           if "fear" in c else {})
             mean = d["meaning"]
             if "readings" in mean:                                  # смысл по чтениям: его AUC бордюр против разметки
-                a = judge(mean)
+                a = judge(mean, str(d["version"]))
                 edge = None if a is None else round(a, 3)
             else:
                 edge = (mean["edge"][0] / mean["edge"][1] if "edge" in mean

@@ -128,13 +128,31 @@ def bias_field(prio: np.ndarray, pulls, sight) -> np.ndarray:
     return prio * (1.0 + pull)
 
 
+def _mode(over: np.ndarray, dirs, width) -> np.ndarray:
+    """УСТОЯВШАЯСЯ МОДА КАРТЫ: активность сверх порога, связанная локальным возбуждением (ядро — пятно цели шириной своей
+    клетки, не уже фовеи: та же мера, что у `spot`), под общим торможением, нормирующим карту, сходится к своей главной моде
+    (нейронное поле — Amari 1977; Trappenberg и др. 2001): раздельные области не усредняются — побеждает та, что больше своей
+    связанной массой, близкие — да (глобальный эффект); ни аргмакса, ни порога связности. → активность моды (кольца × спицы)."""
+    idx = np.flatnonzero(over.ravel() > 0.0)
+    if idx.size < 2:
+        return over
+    x, y = np.asarray(dirs[0], dtype=float).ravel()[idx], np.asarray(dirs[1], dtype=float).ravel()[idx]
+    s = np.broadcast_to(np.asarray(width, dtype=float), over.shape).ravel()[idx]
+    K = np.exp(-((x[:, None] - x[None, :]) ** 2 + (y[:, None] - y[None, :]) ** 2) / (2.0 * s[:, None] * s[None, :]))
+    o = np.sqrt(over.ravel()[idx])
+    v = np.abs(np.linalg.eigh(o[:, None] * K * o[None, :])[1][:, -1])     # главная мода связанной активности
+    out = np.zeros(over.size)
+    out[idx] = o * v
+    return out.reshape(over.shape)
+
+
 def gaze_process(drive: np.ndarray, rest, state: dict, region, dirs, *, dt: float, moment: float,
-                 taken, broke, neck: "float | None" = None) -> "tuple | None":
+                 taken, broke, neck: "float | None" = None, width=None) -> "tuple | None":
     """Взгляд — процесс, не выбор (никаких аргмаксов): место копит за миг `moment` превышение побуждения (`drive`, (RINGS,
     SPOKES)) над держимым в меру `taken` (0…1 — сколько вида поле впитало; держимое держит лишь невзятое — усвоенный вид
     глаз отпускает; накопление до порога: Carpenter & Williams 1995;
-    Trappenberg и др. 2001); накопленное сверх обычного побуждения поля зажигает саккаду в популяционный вектор — среднее
-    популяции, не победитель (Lee, Rohrer & Sparks 1988). Держимое (`region`; None — фиксации нет) держит, бодрость 1 → ½ с τ
+    Trappenberg и др. 2001); накопленное сверх обычного побуждения поля зажигает саккаду в популяционный вектор устоявшейся
+    моды карты (`_mode`; `width` — ширина пятна клетки), — среднее популяции, не победитель (Lee, Rohrer & Sparks 1988). Держимое (`region`; None — фиксации нет) держит, бодрость 1 → ½ с τ
     `IOR_TAU_S`; покой (`rest`) не устаёт; разрыв (`broke`) копится, но не держит. Глаз в орбите — пружина: держать его
     в стороне стоит энергии ∝ θ² (пассивная упругость глазодвигательной системы — Robinson 1964), в единицах обычного
     побуждения поля и шириной в свой ход (`EYE_RANGE_DEG`): прямо смотреть даром, в сторону — дорого, и побуждение места —
@@ -162,7 +180,10 @@ def gaze_process(drive: np.ndarray, rest, state: dict, region, dirs, *, dt: floa
         # держать нечего
         w = np.clip(d + b + r - cost - ordinary, 0.0, None) * a
         state["build"], state["held_s"] = None, 0.0
-        return (float((w * ax).sum() / w.sum()), float((w * ay).sum() / w.sum())) if w.sum() > 0.0 else None
+        if not w.sum() > 0.0:
+            return None
+        w = _mode(w, dirs, width)
+        return float((w * ax).sum() / w.sum()), float((w * ay).sum() / w.sum())
     held = np.asarray(region, dtype=bool)
     awake = HALF_SATURATED + (1.0 - HALF_SATURATED) * float(np.exp(-float(state["held_s"]) / IOR_TAU_S))
     ha = a[held].sum()
@@ -178,6 +199,7 @@ def gaze_process(drive: np.ndarray, rest, state: dict, region, dirs, *, dt: floa
         state["build"], state["held_s"] = build, float(state["held_s"]) + float(dt)
         return None
     state["build"], state["held_s"] = None, 0.0                  # вспышка тратит накопленное
+    over = _mode(over, dirs, width)
     return float((over * ax).sum() / over.sum()), float((over * ay).sum() / over.sum())
 
 
@@ -289,7 +311,8 @@ class Gaze:
         law = self.rt.law
         target = gaze_process(prio, rest, st, region, (cx, cy), dt=dt, moment=self.rt.MOMENT_S, broke=broke,
                               taken=1.0 - (1.0 - float(st["taken"])) * (1.0 - tore),
-                              neck=float(self.rt.head.neck) if law is not None and "neck" in law else None)
+                              neck=float(self.rt.head.neck) if law is not None and "neck" in law else None,
+                              width=np.maximum(float(eye.thf), np.diff(np.asarray(sight.edge, dtype=float)))[:, None])
         g0 = (float(sight.gaze[0]), float(sight.gaze[1]))
         if target is not None:
             # протяжённость — в масштабе клетки под целью
@@ -351,8 +374,9 @@ class Gaze:
 
     def _going(self) -> "tuple | None":
         """Идущее тело смотрит в фокус расширения (Gibson 1950; Ebrahimpour и др. 2016) — туда, куда идёт (`world["way"]`: дуга,
-        по которой тело идёт), на высоте покоя глаза; просветы зовут взгляд отдельно (`_openings`), тело идёт за взглядом. → (x, y рад, сила = темп) или None;
-        в ландшафт — слагаемым, не множителем."""
+        по которой тело идёт), на высоте покоя глаза, в меру темпа и открытости своего пути (`open`; не прочитан — «не знаю»,
+        ½): закрытый путь просветы не перезывает; просветы зовут взгляд отдельно (`_openings`), тело идёт за взглядом.
+        → (x, y рад, сила) или None; в ландшафт — слагаемым, не множителем."""
         from math import pi
 
         from body.self_motion import at_rest
@@ -361,11 +385,13 @@ class Gaze:
             return None
         go, neck = w
         iw = self.rt.vision.world
+        from house.laws import HALF_SATURATED
         way = iw["way"] if iw is not None else None
+        opened = HALF_SATURATED if iw is None or iw["open"] is None else float(iw["open"])
         # голова назад — путь позади тела
         travel = pi if self.rt.head.back else 0.0
         x, y = at_rest(travel + (0.0 if way is None else float(way)), neck)
-        return (float(x), float(y), float(go))
+        return (float(x), float(y), float(go) * opened)
 
     def _openings(self) -> list:
         """Невыбранные просветы (`world["ways"]`) зовут взгляд на высоте покоя глаза силой в доле выбранного; спад хода их не

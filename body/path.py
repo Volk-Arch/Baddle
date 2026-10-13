@@ -304,7 +304,8 @@ class Cone:
         gear = -1.0 if self.rt.head.back else 1.0                            # глядя назад, пятясь — вперёд
         D = wit["D"].center()
         return np.r_[gear * float(body.flow) * float(step_s), max(float(step_s), 1e-9), 0.0 if D is None or not D > 0.0 else D,
-                     body_half(self.rt.law), 1.0 if sight.paired else 0.0, wit["flow"].of(), wit["eyes"].of()]
+                     body_half(self.rt.law), 1.0 if sight.paired else 0.0, self.rt.acts.arc(), wit["flow"].of(),
+                     wit["eyes"].of()]
 
     def reader(self, shape) -> SimpleNamespace:
         """Читатель клеток записи шага (`cells_t`); стоявшее — буфер на устройстве, его везёт карта шага (`InnerEye._carry`; на
