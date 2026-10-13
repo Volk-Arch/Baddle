@@ -156,9 +156,14 @@ class BeliefCore:
         xi = np.asarray(phases, dtype=float)[: self.n] % TWO_PI
         return torch.as_tensor(np.exp(1j * xi), dtype=torch.complex64, device=dev)
 
-    def _project(self, embedding) -> np.ndarray:
-        """Вход → N фаз (проектор по сиду: переживает рестарт без сохранения)."""
+    def project(self, embedding) -> np.ndarray:
+        """Вход → N фаз (проектор по сиду: переживает рестарт без сохранения) — вход всякой волны в среду: слово, вид,
+        место."""
         return self._projector.project(embedding)
+
+    def prepare(self, size: int) -> None:
+        """Проектор входа ширины `size` — строить дорого: вне замка ядра, под ним только читается."""
+        self._projector.prepare(int(size))
 
     @property
     def n_nodes(self) -> int:

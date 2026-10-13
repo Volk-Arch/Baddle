@@ -374,6 +374,21 @@ class Eye:
         ax, ay = gaze[0] + c.ecc[:, None] * c.ca, gaze[1] + c.ecc[:, None] * c.sa
         return ax, ay, _to_cam(geo, k, ax, ay)[2]
 
+    @property
+    def alpha(self) -> np.ndarray:
+        """(SPOKES,) углы спиц, рад."""
+        return self._alpha
+
+    @property
+    def edge(self) -> np.ndarray:
+        """(RINGS + 1,) края колец, рад."""
+        return self._ang[1]
+
+    @property
+    def theta(self) -> np.ndarray:
+        """(ORIENTS,) ориентации клеток, рад."""
+        return self._theta
+
     def ecc_of(self) -> np.ndarray:
         """Эксцентриситеты колец, рад — тела, от источника не зависят."""
         return self._ang[0]
@@ -613,6 +628,40 @@ class Eye:
 
 _DEFAULT: "Eye | None" = None
 _PARVO: "Eye | None" = None
+
+
+_VIEW_GEO: dict = {}   # устройство → мелкие клетки сетчатки: углы, телесный угол
+
+
+def view_at(sight, loci) -> "np.ndarray | None":
+    """Вид у мест `loci` ((k, 2), рад, система головы): энергия ориентаций мелких клеток в фовее от места по телесному углу ⊕
+    цвет — не зависит от места на сетчатке. → (k, ориентации + 2); None — мелких клеток нет."""
+    import torch
+
+    from house.laws import unit_rows
+    if sight.fine is None:
+        return None
+    z = sight.fine.z
+    dev = z.device
+    geo = _VIEW_GEO.get(str(dev))
+    if geo is None:
+        pe = parvo_eye()
+        ecc = np.asarray(pe.ecc_of(), dtype=float)
+        al = np.asarray(pe.alpha, dtype=float)
+        area = (ecc * np.diff(np.asarray(pe.edge, dtype=float)) * (TWO_PI / al.size))[:, None] * np.ones((1, al.size))
+        cx, cy = cell_dirs(ecc, al)
+        geo = _VIEW_GEO[str(dev)] = tuple(torch.as_tensor(a.ravel(), device=dev, dtype=torch.float32) for a in (cx, cy, area))
+    cx, cy, area = geo
+    L = torch.as_tensor(np.asarray(loci, dtype=float).reshape(-1, 2), device=dev, dtype=torch.float32)
+    g = (float(sight.gaze[0]), float(sight.gaze[1]))
+    near = torch.hypot(cx[None] + g[0] - L[:, :1], cy[None] + g[1] - L[:, 1:]) <= float(default_eye().thf)
+    w = area[None] * near                                                        # (k, клетки)
+    e = w @ (z.abs() ** 2).reshape(-1, z.shape[2]).float()                       # (k, ориентации)
+    tot = torch.clamp(w.sum(dim=1, keepdim=True), min=1e-12)
+    h = sight.fine.hue
+    col = (torch.zeros((L.shape[0], 2), device=dev) if h is None else
+           torch.stack([w @ h.real.reshape(-1).float(), w @ h.imag.reshape(-1).float()], dim=1) / tot)
+    return np.concatenate([unit_rows(e.double().cpu().numpy()), col.double().cpu().numpy()], axis=1)
 
 
 def parvo_eye() -> "Eye":

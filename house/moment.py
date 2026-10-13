@@ -26,7 +26,7 @@ def motor_moment(rt, law) -> dict:
     по ней (`Cone.thin`; и с закрытыми глазами) → тяги звеньев к цели цепи (`Acts.motor`)."""
     hor = rt.path.horizon()
     reading = rt.path.thin(rt.acts.arc(rt.body.arc(MOMENT_S), hor), rt.body.odometry(), rt.law)
-    return rt.acts.motor(law, reading, hor, rt.gaze.eye, rt.gaze.hold["dir"], rt.body.flow)
+    return rt.acts.motor(law, reading, hor, rt.gaze.eye, rt.gaze.held, rt.body.flow)
 
 
 def eye_moment(rt, frame, frame_right=None, law=None, dt: float = 0.18) -> dict:
@@ -34,7 +34,8 @@ def eye_moment(rt, frame, frame_right=None, law=None, dt: float = 0.18) -> dict:
     (кузов, оптика, отолиты) — последний прожитый (`rt.law`)."""
     with rt._core:
         want, minded = rt.place.next_layout(), rt.thing.minded()      # что ждёт место, что держит мысль — до шага мира
-    own = rt.head.feel(rt.body, law)                                   # своё движение головы — прежде, чем глаз двинется
+    took = rt.body.take(law)                                           # одно чтение интегралов тела на шаг
+    own = rt.head.feel(took, law)                                      # своё движение головы — прежде, чем глаз двинется
     rt.path.face(own)                                                  # пространство тела поворачивается с головой
     gaze, eye, saccade = rt.gaze.now(own["turn"], own["flip"])
     src, felt = rt.law, rt.body.arc(MOMENT_S)
@@ -43,16 +44,19 @@ def eye_moment(rt, frame, frame_right=None, law=None, dt: float = 0.18) -> dict:
     odo = rt.body.odometry()                                           # поза до шага пути
     rt.path.read(m["cells"], own["step_s"], m["field"], odo, src)      # что записал шаг: свидетели, горизонт, что стоит
     rt.path.lie(rt.acts.arc(felt, rt.path.horizon()), odo, src)        # путь по дуге, по которой тело идёт, ждёт исхода
-    rt.body.advance(own["took"])                                       # шаг пути — раз на миг глаза
-    rt.thing.carry(m["field"].shift_at, own["step_s"], rt.gaze.hold["well"])   # файлы вещей едут с миром, кроме следимого
+    rt.body.advance(took)                                              # шаг пути — раз на миг глаза
+    rt.thing.carry(m["field"].shift_at, own["step_s"], rt.gaze.fixation)   # файлы вещей едут с миром, кроме следимого
     if m["startle"]:
         rt.appraise(m["startle"])                                      # событие мира — вход химии, как реплика
-    w = memory(rt, m, saccade)
+    memory(rt, m, saccade)                                             # файл вещи под глазом держит внимание
     rt.acts.moment(m, law, own["when"], float(dt))
-    rt.gaze.attend(w, m["view"])                                       # файл вещи под глазом держит внимание
-    rt.gaze.next(m, want, rt.thing.where(minded), rt.path.reading, rt.acts.going(src, rt.body.flow),
-                 rt.acts.wanted(m["sight"]), own, dt)
-    return {"paired": bool(m["paired"])}
+    rt.gaze.next(m, rt.place.mismatch(m["head"], want), rt.thing.where(minded), rt.path.reading,
+                 rt.acts.going(src, rt.body.flow), rt.acts.wanted(m["sight"]), own, dt)
+    trace = {"paired": bool(m["paired"])}
+    if law is not None and ("act" in law or "pull" in law):         # звенья, что назвал закон, — тяги наружу дверью
+        trace["pulls"] = rt.acts.pulls([*(law["act"] if "act" in law else ()), *(law["pull"] if "pull" in law else ())],
+                                       rt.gaze.eye)
+    return trace
 
 
 def memory(rt, m: dict, saccade: bool) -> "int | None":
@@ -61,6 +65,6 @@ def memory(rt, m: dict, saccade: bool) -> "int | None":
     единица мига (место содержит вещь). → файл вещи под глазом | None."""
     rt.thing.prepare(m["view"])                                        # проектор строится вне замка: под ним только читается
     with rt._core:
-        w = rt.thing.moment(m["view"], m["at"], saccade, rt.place.here())
-        rt.place.moment(m["layout"], rt.body.walked, m["event"], rt._plan)
+        w = rt.thing.moment(m["view"], m["at"], saccade, rt.place.here(), rt.gaze.fixation)
+        rt.place.moment(m["layout"], rt.body.walked, m["event"], rt.thought.plan)
     return w

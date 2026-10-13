@@ -84,7 +84,7 @@ def _listen(rt, moments, held_at=None, after: float = float("-inf")) -> tuple:
     `after` (с мира). → (путь — фокусы по порядку, шагов, оседаний, держимое после шага `held_at`)."""
     bc = rt.substrate.belief_core
     q = queue.Queue()
-    rt._event_subscribers.append(q)
+    rt.subscribe(q)
     trail, steps, settled, held = [], 0, 0, None
     try:
         for i, step in enumerate(moments):
@@ -103,7 +103,7 @@ def _listen(rt, moments, held_at=None, after: float = float("-inf")) -> tuple:
                         steps += 1
                         trail.append(str(k))
     finally:
-        rt._event_subscribers.remove(q)
+        rt.unsubscribe(q)
     return trail, steps, settled, held
 
 
@@ -165,7 +165,7 @@ def _walk() -> list:
     for s in PART2:                                    # разговор раньше, мир последним: мысль стартует из держимого
         read_into_field(rt, s, "user_message")
     rt.hear_out()                                      # голоса разные звучат разом — книга после разговора
-    rt.ear.ingest_book(_meori(), source="etalon:meori", max_sentences=200)
+    rt.hear(_meori(), source="etalon:meori", max_sentences=200)
     rt.hear_out()
     bc = rt.substrate.belief_core
     (trail, steps, settled, _h), rec = _states(rt, 300, after=rt._clock)
@@ -223,7 +223,7 @@ def _theme() -> list:
     mem = bc.to_dict()
     bars = [Bar("тема: поле после разговора",
                 f"узлов {bc.n_nodes} · рёбер {len(mem['edges'])} · со-удержаний {len(mem['assoc'])}", "", None)]
-    theme = field_theme(rt, k=12)
+    theme = field_theme(rt.substrate.belief_core, k=12)
     hits, stop = len(TOPIC & set(theme)), len(SERVICE & set(theme))
     bars.append(Bar("тема ⓑ читается из поля", f"тёмных {hits}, служебных {stop}: {', '.join(theme[:6])} …",
                     "≥ 2 и 0", hits >= 2 and stop == 0))
@@ -234,7 +234,7 @@ def _theme() -> list:
     held_c = [k for k in bc.held_keys() if str(k).startswith("chunk:")]
     depth = max((str(k).count("chunk:") for k in held_c), default=0)
     dog_w = dog_depth(("корги", "пушкин", "рыжий"))
-    theme2 = field_theme(rt, k=6)
+    theme2 = field_theme(rt.substrate.belief_core, k=6)
     dog_t = len(DOG_WORDS & set(theme2))
     bars.append(Bar("тема ⓔ чанк из повтора",
                     f"держимых {len(held_c)}, глубина {depth}; чанк собаки {dog_w:.1f}; в теме слов собаки {dog_t}",
@@ -278,7 +278,7 @@ def _causal() -> list:
 
 def _void() -> list:
     rt = _house()
-    rt.ear.ingest_book(_meori(), source="etalon:meori", max_sentences=200)
+    rt.hear(_meori(), source="etalon:meori", max_sentences=200)
     rt.hear_out()
     rt.live(0.6)
     start = rt._clock

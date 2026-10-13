@@ -33,6 +33,13 @@ class MainLoop:
         self._surprise_lived = Lived(200.0, 30, 2.0, robust=True)   # единица — входы
         self._n_inputs: int = 0
 
+    def to_dict(self) -> dict:
+        """The organism's lived clock, s of world (chemistry's state settles anew)."""
+        return {"ts": float(self.ts)}
+
+    def wake(self, d: dict) -> None:
+        self.ts = float(d["ts"])
+
     def strain(self, load: dict) -> None:
         """Load of the body by grain, 0…1 (`Vestibular.moment`): the moment takes the loudest; a grain gone quiet lets go."""
         self._disc_sources.update(load)
@@ -59,6 +66,13 @@ class MainLoop:
         self._surprise_lived.add(s, self._n_inputs)
         arouse(st.chem, s)
         nudge(st.chem, 0, NOVELTY_DA * information_gain(novelty, optimum))
+
+    def evoke(self, intensity: float) -> None:
+        """Evoked affect — what a heard sentence resonates with in memory (`speech.conversation.evoked_affect`), 0…1: tonic
+        arousal of that size (`chem.appraisal.arouse`); nothing evoked — nothing."""
+        from chem.appraisal import arouse
+        if intensity > 0.0:
+            arouse(self.state.chem, intensity)
 
     def moment(
         self,

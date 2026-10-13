@@ -4,12 +4,9 @@
 """
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import numpy as np
 
-from house.laws import NIGHT_FACTOR, NIGHT_FLOOR, OUT_OF_ORDINARY, TWO_PI, Lived, unit
-from vision.eye import cell_dirs, default_eye
+from house.laws import NIGHT_FACTOR, NIGHT_FLOOR, OUT_OF_ORDINARY, Lived, unit
 
 #: окно нормы шага, в видах (вид = высота глаза хода)
 _PLACE_STEP_VIEWS = 120.0
@@ -221,34 +218,6 @@ class PlaceField:
         return t
 
 
-def _look_cell(x, y) -> tuple:
-    """Клетка сетчатки над направлением (x, y), рад → (номер, внутри ли поля)."""
-    eye = default_eye()
-    n_r, n_s = eye.rings, eye.spokes
-    e = np.hypot(x, y)
-    a = np.remainder(np.arctan2(y, x), TWO_PI)
-    r = np.searchsorted(np.asarray(eye._ang[1], dtype=float), e, side="right") - 1
-    ok = (r >= 0) & (r < n_r)
-    sp = np.remainder(np.floor(a / (TWO_PI / n_s) + 0.5).astype(np.int64), n_s)
-    return np.clip(r, 0, n_r - 1) * n_s + sp, ok
-
-
-def head_view(sight, amp, col) -> SimpleNamespace:
-    """КАРТА ГОЛОВЫ: клетки головы берут громкость мод `amp` (R, S, O) и цвет поля `col` (R, S) у покрывающей клетки
-    взгляда — куда бы ни смотрел глаз, место одно; сцену узнают по грубой периферии (Larson & Loschky 2009).
-    → (amp, hue, back — клетка головы под каждой клеткой взгляда, −1 вне поля)."""
-    eye = default_eye()
-    ecc, alpha = np.asarray(eye.ecc_of(), dtype=float), np.asarray(eye._alpha, dtype=float)
-    g = (float(sight.gaze[0]), float(sight.gaze[1]))
-    hx, hy = cell_dirs(ecc, alpha)                                  # центры клеток головы
-    idx, ok = _look_cell(hx - g[0], hy - g[1])
-    a = np.asarray(amp)
-    amp = np.where(ok[..., None], a.reshape(-1, a.shape[2])[idx], 0.0)
-    hue = np.where(ok, np.asarray(col).reshape(-1)[idx], 0.0)
-    back, bok = _look_cell(*cell_dirs(ecc, alpha, g))               # клетки взгляда в системе головы
-    return SimpleNamespace(amp=amp, hue=hue, back=np.where(bok, back, -1))
-
-
 def layout(hv) -> "np.ndarray":
     """Раскладка места на карте головы: внешняя треть колец ⊕ цвет поверхности поля (фовеи, перенесённый, не цвет
     периферии), половины единичные; без цвета места не различаются. Равномерная сетка — второй глаз: у её клеток нет
@@ -263,9 +232,15 @@ class PlaceFloor:
 
     def __init__(self, rt):
         self.rt = rt
-        self._places = None
+        self._places = None                # ямы мест, по первому виду
         self._place_cur = None
         self._place_prev = None
+        self._place_known = False
+        self._walked = None                # высот глаза
+        self._place_lost = True            # не знает, где (рождение · разрыв · пробуждение): читать сперва план
+        self._place_tent = None            # яма, рождённая на этом входе
+        self._place_n0 = 0                 # видов при входе в место
+        self._place_from = None
         self._place_dug_since = 0.0        # ход от последнего вида, высот глаза
         self._place_at = None              # вид, у которого тело узнало себя: положение порядком, не поза
 
@@ -277,18 +252,9 @@ class PlaceFloor:
 
     def _places_core(self) -> PlaceField:
         """Ямы мест, лениво. Руля место не ведёт; «что за чем» — ребро общего ядра."""
-        pf = self._places
-        if pf is None:
-            pf = self._places = PlaceField(span=_PLACE_STEP_VIEWS)
-            self._place_cur = None
-            self._place_known = False
-            self._walked = None                # высот глаза
-            self._place_lost = True            # не знает, где (рождение · разрыв · пробуждение): читать сперва план
-            self._place_tent = None            # яма, рождённая на этом входе
-            self._place_n0 = 0                 # видов при входе в место
-            self._place_from = None
-            self._place_prev = None
-        return pf
+        if self._places is None:
+            self._places = PlaceField(span=_PLACE_STEP_VIEWS)
+        return self._places
 
     def _route_wells(self, pf) -> list:
         """Ямы, которых маршрут ждёт порядком: узнанного вида и следующего."""
@@ -341,6 +307,23 @@ class PlaceFloor:
         a = self.ahead()
         return None if float(a["confidence"]) <= 0.0 else self.expected(a["view"])
 
+    @staticmethod
+    def mismatch(hv, want) -> "np.ndarray | None":
+        """Расхождение карты головы (`hv`: внешняя треть колец, громкость мод единичным вектором) с раскладкой места, которое
+        ждётся (`want`, `next_layout`), назад на клетки взгляда: там мир меняется в место — взгляду. None — ничего не ждётся."""
+        from vision.eye import _BAND_EDGES
+        if want is None:
+            return None
+        lo = _BAND_EDGES[2]
+        a = hv.amp[lo:].ravel()
+        w = np.asarray(want, dtype=float).ravel()[:a.size]
+        na, nw = float(np.linalg.norm(a)), float(np.linalg.norm(w))
+        if not (na > 1e-9 and nw > 1e-9 and w.size == a.size):
+            return None
+        mem = np.zeros(hv.amp.shape[:2])
+        mem[lo:] = (na * np.abs(a / na - w / nw)).reshape(hv.amp[lo:].shape).sum(axis=2)
+        return np.where(hv.back >= 0, mem.reshape(-1)[np.maximum(hv.back, 0)], 0.0)
+
     def mass(self) -> float:
         """Масса ям мест — её спускает ночь."""
         return 0.0 if self._places is None else float(self._places.mass())
@@ -349,7 +332,7 @@ class PlaceFloor:
         """Миг места: «где я» по раскладке `f` (`layout`); `walked` — ход, высот глаза; `event` — событие мира: неожиданность
         шага из ряда вон (0 — нет) кончает место, от `TORN` — разрыв, положение на маршруте теряется; `plan` — план мысли:
         потерянное место читает сперва его. → где тело (`here`)."""
-        from vision.standing_field import TORN
+        from house.laws import TORN
         pf = self._places_core()
         if f.size == 0 or not np.any(f):
             return self.here()
@@ -446,12 +429,12 @@ class PlaceFloor:
         look = pf.portrait(w)
         if bc is None or look is None:
             return
-        xt = np.asarray(bc._project(look), dtype=float) % (2 * np.pi)
+        xt = np.asarray(bc.project(look), dtype=float) % (2 * np.pi)
         self.rt.sense([(f"место:p{w}", xt)])
         if prev is not None and prev != w:
             lp = pf.portrait(prev)
             if lp is not None:
-                xf = np.asarray(bc._project(lp), dtype=float) % (2 * np.pi)
+                xf = np.asarray(bc.project(lp), dtype=float) % (2 * np.pi)
                 bc.plant_edge(xf, xt, durable=(f"место:p{prev}", f"место:p{w}"))
 
     def where_am_i(self) -> "tuple | None":
@@ -476,18 +459,18 @@ class PlaceFloor:
             out["scene_views"] = {"pruned": len(gone), "left": pf.n_wells}
         return out
 
-    def _scene_map_to_dict(self) -> "dict | None":
-        """Карта мест для связки; None — мест не было."""
-        pf = self._places
-        if pf is None:
-            return None
-        return {"places": pf.to_dict()}
+    def to_dict(self) -> "dict | None":
+        """Ямы мест для связки; None — мест не было."""
+        return None if self._places is None else self._places.to_dict()
 
-    def _scene_map_from_dict(self, d: "dict | None") -> None:
-        if not d or not d.get("places"):
-            return
-        self._places = PlaceField.from_dict(d["places"])
-        # просыпается нигде (приор места сна рыл бы в себя новые виды)
-        self._place_cur, self._place_known, self._place_prev = None, False, None
-        self._place_lost, self._place_tent, self._place_from = True, None, None
-        self._place_n0, self._place_at, self._walked = 0, None, None
+    def wake(self, d: "dict | None", bc) -> list:
+        """Пробуждение от связки (`d` — ямы мест | None) в среде `bc`: тело просыпается нигде (приор места сна рыл бы в себя
+        новые виды); карта другой раскладки просыпается холодной — её узлы среда забывает. → заметки вслух."""
+        if d is None:
+            return []
+        pf = PlaceField.from_dict(d)
+        if pf.n and int(pf.V.shape[1]) != self.layout_width():
+            bc.forget({f"место:p{w}" for w in range(int(pf.lived.size))})
+            return [f"places of layout width {int(pf.V.shape[1])} (now {self.layout_width()}) wake cold"]
+        self._places = pf
+        return []

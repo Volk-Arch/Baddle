@@ -47,10 +47,11 @@ def pink(px, seed=3, amp=25.0):
     return np.clip(200 + amp * (z - z.mean()) / z.std(), 0, 255)
 
 
-def lives(rt, img, law) -> None:
-    """Один кадр мира телу: глаз (поток, тело не рулит) ⊕ мысль проживает dt."""
-    rt.feed_video_frame(img, depth_law=law, dt=DT, parvo=True)
+def lives(rt, img, law) -> dict:
+    """Один кадр мира телу: глаз (поток, тело не рулит) ⊕ мысль проживает dt. → след двери (тяги звеньев закона)."""
+    tr = rt.feed_video_frame(img, depth_law=law, dt=DT, parvo=True)
     rt.live(DT)
+    return tr
 
 
 def who(control: bool, world: str) -> str:
@@ -121,14 +122,14 @@ def run_dot(seed: int, gaze: str, control: bool) -> dict:
         blows += blow > 0
         if sweet > 0:
             arrivals.append(i)
-        lives(rt, world.render(), {"fov_deg": FOV, "t": round(i * DT, 3), "act": {},
-                                   "pull": {"x": float(pull[0]), "y": float(pull[1])}, "blow": blow, "sweet": sweet})
+        tr = lives(rt, world.render(), {"fov_deg": FOV, "t": round(i * DT, 3), "act": {},
+                                        "pull": {"x": float(pull[0]), "y": float(pull[1])}, "blow": blow, "sweet": sweet})
         # следующая тяга: лепет (гладкий случайный) — или рука, или лепет же у контроля
         babble = 0.9 * babble + 0.45 * rng.standard_normal(2)
         if i < BABBLE or control:
             pull = np.clip(babble, -1.0, 1.0)
         else:
-            p = organ.pulls(("x", "y"), rt.gaze.eye)
+            p = tr["pulls"]                                        # тяги звеньев закона — дверью
             pull = np.array([p["x"], p["y"]])
     lived = organ.dof()
     after = [a for a in arrivals if a >= BABBLE]
@@ -258,11 +259,11 @@ def run_ttt(seed: int, gaze: str, control: bool) -> list:
     pressed, look, rows, fix = False, (0.0, 0.0), [], []
     for i in range(N):
         blow, sweet, what = world.step(pressed, look)
-        lives(rt, world.render(), {"fov_deg": FOV, "t": round(i * DT, 3), "act": {"press": 1.0} if pressed else {},
-                                   "blow": blow, "sweet": sweet})
+        tr = lives(rt, world.render(), {"fov_deg": FOV, "t": round(i * DT, 3), "act": {"press": 1.0 if pressed else 0.0},
+                                        "blow": blow, "sweet": sweet})
         g = rt.gaze.eye
         look = (float(g[0]), float(g[1])) if g is not None else (0.0, 0.0)
-        pressed = rt.acts.pulls(["press"], rt.gaze.eye)["press"] >= PULLED
+        pressed = tr["pulls"]["press"] >= PULLED
         c = world.cell_at(look)
         rows.append(what)
         fix.append((c, c is not None and world.cells[c] == 0 and world.hold == 0, pressed))

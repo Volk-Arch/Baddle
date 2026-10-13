@@ -17,9 +17,10 @@ from collections import deque
 import numpy as np
 
 from body.path import NEAR_POINT
-from house.laws import BODY_WINDOW_S, FATIGUE_KEEP, HALF_SATURATED, MOMENT_S, TWO_PI, Meaning, out_of_ordinary, vertex
-from house.laws import unit_rows as _unit
-from vision.eye import EYE_RANGE_DEG
+from body.self_motion import HEAD_REACH, SHARE
+from house.laws import (BODY_WINDOW_S, EVENT_WINDOW_S, FATIGUE_KEEP, HALF_SATURATED, MOMENT_S, TWO_PI, Meaning,
+                        out_of_ordinary, vertex)
+from vision.eye import view_at
 
 #: МЫШЦА — прожитый, не объявленный ответ звена на свою тягу: пар до прожитого (мера прожитых статистик тела) · память, с мира ·
 #:   лаги ответа, с · «звено тянуло» — от четверти своей единицы (выбрано; мельче — покой)
@@ -28,11 +29,6 @@ TAU_S = BODY_WINDOW_S
 LAGS = np.arange(0.0, 0.91, 0.06)
 PULLED = 0.25
 
-#: свой ход глаза без головы — анатомия; голова держит взгляд, пружиной своего хода до четверти оборота; доля головы в
-#:   держимом — наименьшее напряжение двух пружин
-EYE_RANGE = math.radians(EYE_RANGE_DEG)
-HEAD_REACH = 0.5 * math.pi - EYE_RANGE
-SHARE = HEAD_REACH * HEAD_REACH / (EYE_RANGE * EYE_RANGE + HEAD_REACH * HEAD_REACH)
 #: тело стоит ниже этого хода, 1/с (ниже — шум хода стоящего)
 STILL = HALF_SATURATED * NEAR_POINT
 #: чем набегание грозит — набегание в полосе тела и поток сцены в мере самого долгого лага тела (`_cue`)
@@ -163,7 +159,6 @@ class Acts:
         self._unarrived = 0.0            # «не приезжаю», мигов
         self._rng = np.random.default_rng(0)
         self._now = None                 # (вид, взгляд) этого мига; None — глаз прыгнул
-        self._geo = None                 # мелкие клетки: углы, телесный угол — на устройстве взгляда
         # тело в мире — тонкий такт
         self._t = 0.0                    # часы тела — сумма тонких тиков, с
         self._dt = 0.0                   # шаг тонкого тика, с — быстрее ни одна петля тела не замыкается
@@ -218,36 +213,6 @@ class Acts:
         """Тело приезжает, идя: стою — не приезжаю (закон усталости), иду — приезд гасит пробы в меру хода (`going` 0…1)."""
         self._unarrived = (1.0 - going) * _tire(self._unarrived, 1.0 - going, dt / float(MOMENT_S))
 
-    # ── вид под взглядом ──
-    def _what(self, sight, loci) -> "np.ndarray | None":
-        """Вид у мест `loci` ((k, 2), рад, система головы): энергия ориентаций мелких клеток в фовее от места по телесному
-        углу ⊕ цвет — не зависит от места на сетчатке. → (k, ориентации + 2); None — мелких клеток нет."""
-        import torch
-        from vision.eye import cell_dirs, default_eye, parvo_eye
-        if sight.fine is None:
-            return None
-        z = sight.fine.z
-        dev = z.device
-        geo = self._geo
-        if geo is None or geo[0] is not dev:
-            pe = parvo_eye()
-            ecc = np.asarray(pe.ecc_of(), dtype=float)
-            al = np.asarray(pe._alpha, dtype=float)
-            area = (ecc * np.diff(np.asarray(pe._ang[1], dtype=float)) * (TWO_PI / al.size))[:, None] * np.ones((1, al.size))
-            cx, cy = cell_dirs(ecc, al)
-            geo = self._geo = (dev, *(torch.as_tensor(a.ravel(), device=dev, dtype=torch.float32) for a in (cx, cy, area)))
-        _d, cx, cy, area = geo
-        L = torch.as_tensor(np.asarray(loci, dtype=float).reshape(-1, 2), device=dev, dtype=torch.float32)
-        g = (float(sight.gaze[0]), float(sight.gaze[1]))
-        near = torch.hypot(cx[None] + g[0] - L[:, :1], cy[None] + g[1] - L[:, 1:]) <= float(default_eye().thf)
-        w = area[None] * near                                                        # (k, клетки)
-        e = w @ (z.abs() ** 2).reshape(-1, z.shape[2]).float()                       # (k, ориентации)
-        tot = torch.clamp(w.sum(dim=1, keepdim=True), min=1e-12)
-        h = sight.fine.hue
-        col = (torch.zeros((L.shape[0], 2), device=dev) if h is None else
-               torch.stack([w @ h.real.reshape(-1).float(), w @ h.imag.reshape(-1).float()], dim=1) / tot)
-        return np.concatenate([_unit(e.double().cpu().numpy()), col.double().cpu().numpy()], axis=1)
-
     # ── миг глаза: толчки и тяги закона источника ──
     def moment(self, m, law: "dict | None", when: float, dt: float) -> None:
         """Миг глаза (снимок `m`, часы кадра `when`) по закону источника: `act` — толчки, `pull` — тяги, `blow` · `sweet` —
@@ -259,7 +224,7 @@ class Acts:
         sight = m["sight"]
         g = (float(sight.gaze[0]), float(sight.gaze[1]))
         quiet = bool(m["world"]["suppressed"])
-        c = None if quiet else self._what(sight, [g])
+        c = None if quiet else view_at(sight, [g])
         prev, self._now = self._now, (None if c is None else (c[0], g))
         blow = float(law["blow"]) if "blow" in law else 0.0
         sweet = float(law["sweet"]) if "sweet" in law else 0.0
@@ -350,27 +315,24 @@ class Acts:
         return np.clip(share - T[:, D] + T[:, D + 1], 0.0, 1.0)
 
     def pulls(self, links, eye, body: "tuple | None" = None) -> dict:
-        """ОДИН ВЫХОД ОРГАНА → {звено: тяга} всякого звена всякого мира; `eye` — куда смотрит глаз (рад, система головы; None —
-        не смотрел). Звенья тела (руль, нога, шея) — одним законом звена к цели цепи (`_body_pulls`; `body` — тело в мире:
-        (закон источника, показание пути, горизонт, держимое взглядом, ход) или None — тела нет); тяга глаза — обратная прямая
-        мышц на промах моего до взгляда за миг ⊕ пробы в мере усталости «не приезжаю» (не прожито или моего не видел — одни
-        пробы); толчок — у вида под взглядом, глаз прыгнул — 0."""
+        """ОДИН ВЫХОД ОРГАНА → {звено: тяга} всякого звена всякого мира, одним законом звена (`_link`); `eye` — куда смотрит
+        глаз (рад, система головы; None — не смотрел). Звенья тела (руль, нога, шея) — к цели цепи (`_body_pulls`; `body` —
+        тело в мире: (закон источника, показание пути, горизонт, держимое взглядом, ход) или None — тела нет); тяга глаза — к
+        обратной прямой мышц на промах моего до взгляда за миг (не прожито или моего не видел — к нулю: одни пробы); толчок —
+        у вида под взглядом, глаз прыгнул — 0."""
         mine = tuple(k for k in links if k in BODY_LINKS)
         out = self._body_pulls(mine, eye, *body) if mine and body is not None else {}
         links = [k for k in links if k not in mine]
         g = eye
         names = self._pulled
         lived = self.dof()
-        p = None
-        if names:
-            p = np.array([self._trying(k) for k in names])
-            if lived is not None and self.where is not None and g is not None:
-                want = np.array([float(g[0]) - self.where[0], float(g[1]) - self.where[1]]) / float(MOMENT_S)
-                p = p + np.linalg.lstsq(lived[1], want, rcond=None)[0]
-            p = np.clip(p, -1.0, 1.0)
+        to = np.zeros(len(names))
+        if names and lived is not None and self.where is not None and g is not None:
+            want = np.array([float(g[0]) - self.where[0], float(g[1]) - self.where[1]]) / float(MOMENT_S)
+            to = np.linalg.lstsq(lived[1], want, rcond=None)[0]
         for k in links:
             if k in names:
-                out[k] = float(p[names.index(k)])
+                out[k] = self._link(k, 0.0, float(to[names.index(k)]), 1.0, None)
             else:
                 out[k] = 0.0 if self._now is None else float(self._drive(self._now[0][None], k)[0])
         return out
@@ -382,7 +344,7 @@ class Acts:
             return None
         from vision.eye import cell_dirs
         cx, cy = cell_dirs(np.asarray(sight.ecc, dtype=float), np.asarray(sight.alpha, dtype=float), sight.gaze)
-        C = self._what(sight, np.stack([cx.ravel(), cy.ravel()], axis=1))
+        C = view_at(sight, np.stack([cx.ravel(), cy.ravel()], axis=1))
         if C is None:
             return None
         best = np.max([self._drive(C, k) for k in self._form], axis=0)
@@ -462,7 +424,6 @@ class Acts:
         # страх — условный ответ (как мигательный): набегание, удержанное за лаг (то же, что читает нога), ждёт своего исхода —
         #   своего времени до касания (не меньше самого долгого лага, не дольше окна события); удар — предвестие, срок прошёл —
         #   «не больно» в той доле, которую не объяснил свой тормоз (как стоящее объясняет боль краю)
-        from vision.look import EVENT_WINDOW_S
         held = self._held()
         if hurt and not foreign and any(r[2] for r in self._tail):
             self._danger.learn([c[1:3] for c in self._cues], True)

@@ -46,7 +46,7 @@ def _thought_name_bundle(bars: list) -> None:
     _pin()
     rt = runtime()
     heard = queue.Queue()
-    rt._event_subscribers.append(heard)                       # организм слушают снаружи — как интерфейс
+    rt.subscribe(heard)                       # организм слушают снаружи — как интерфейс
     rt.live(1.0)
     chat.read_into_field(rt, TEXT, "user_message")
     rt.hear_out()
@@ -54,7 +54,7 @@ def _thought_name_bundle(bars: list) -> None:
     labels = [bc.label(k) for k in bc._key_at if k and k.startswith("слово:")]
     bars.append(Bar("речь в поле: узлов · слов", f"{bc.n_nodes} · {len(labels)}: {' '.join(labels[:8])}", "", None))
     bars.append(Bar("тема", " ".join(rt.theme()[:8]), "", None))
-    rt.ear.ingest_book(Path(ROOT, "docs", "etalon", "world_meori.md").read_text(encoding="utf-8"), source="etalon:meori")
+    rt.hear(Path(ROOT, "docs", "etalon", "world_meori.md").read_text(encoding="utf-8"), source="etalon:meori", max_sentences=500)
     rt.hear_out()
     bars.append(Bar("после книги: узлов · масса", f"{bc.n_nodes} · {bc.mass():.2f}", "", None))
     while not heard.empty():                                  # мысль во время чтения — не в счёт
@@ -73,11 +73,12 @@ def _thought_name_bundle(bars: list) -> None:
     tf, t = rt.thing, rt.thing._things_core()
     w = t.open((0.0, 0.0), 0.1)
     view = np.random.default_rng(0).standard_normal(4096)
+    tf.attend(w, view, rt.gaze.fixation)
     with rt._core:
         for form in FORMS:
-            tf.name_attended(form, rt.ear.wave(form), rt.place.here(), w, view)
+            tf.name_attended(form, rt.ear.wave(form), rt.place.here(), rt.gaze.fixation)
     name = bc.label(tf.thing_word(f"t{w}")[0])
-    bars.append(Bar("имя от мира: вещь под взглядом", f"{name} · looking_at {tf.looking_at(w, rt.law)}", "одна из " + "/".join(FORMS),
+    bars.append(Bar("имя от мира: вещь под взглядом", f"{name} · looking_at {tf.looking_at(rt.gaze.fixation, rt.law)}", "одна из " + "/".join(FORMS),
                     name in FORMS))
 
     p = os.path.join(tempfile.mkdtemp(), "organism.json")

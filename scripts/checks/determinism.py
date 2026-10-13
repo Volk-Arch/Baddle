@@ -60,7 +60,7 @@ def _fingerprint(out: str, n: int, ticks: int) -> None:
         w = {**(rt.vision.world or {}), **(rt.path.reading or {})}
         st = rt.gaze.hold
         frames.append({"tr": _r(tr), "motor": _r(mt), "eye": _r(rt.gaze.eye), "dir": _r(st["dir"]),
-                       "jump": _r(st["jump"]), "extent": _r(st["extent"]), "well": _r(st["well"]),
+                       "jump": _r(st["jump"]), "extent": _r(st["extent"]), "well": _r(rt.thing.attended(rt.gaze.fixation)),
                        "world": _r({k: w[k] for k in WORLD_KEYS if k in w}),
                        "place": _r(rt.place._place_cur), "chem": _r(rt.loop.state.chem), "val": _r(rt.loop.state.valence),
                        "flow": _r(body.flow)})
@@ -81,7 +81,7 @@ def _fingerprint(out: str, n: int, ticks: int) -> None:
     rt.hear_out()
     rt.live(0.2 * ticks)
     thought = {"nodes": bc.n_nodes, "mass": _r(bc.mass()), "theme": rt.theme(), "window": _r(bc.window()),
-               "bout": _r({k: v for k, v in rt._bout.items() if k != "path"}), "path": _r(rt._bout["path"])}
+               "bout": _r({k: v for k, v in rt.thought._bout.items() if k != "path"}), "path": _r(rt.thought._bout["path"])}
     p = os.path.join(tempfile.mkdtemp(), "fp.json")
     rt.save(p)
     with open(p, encoding="utf-8") as f:

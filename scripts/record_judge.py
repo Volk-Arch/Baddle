@@ -119,7 +119,7 @@ class Names:
         import speech.conversation as chat
         self.rt, self.rec, self.chat = rt, rec, chat
         self.heard_out = queue.Queue()
-        rt._event_subscribers.append(self.heard_out)
+        rt.subscribe(self.heard_out)
         rt.live(1.0)
         self.bc = rt.substrate.belief_core
         self.thought = 0
@@ -155,7 +155,7 @@ class Names:
         if self.last_xy is not None:
             self.path += float(np.hypot(x - self.last_xy[0], y - self.last_xy[1]))
         self.last_xy = (x, y)
-        w = rt.gaze.hold["well"]
+        w = rt.thing.attended(rt.gaze.fixation)
         t = rt.thing._things
         self.run_n = self.run_n + 1 if (w is not None and w == self.run_w) else (1 if w is not None else 0)
         self.run_w = w
@@ -163,21 +163,21 @@ class Names:
         if w is None or t is None:
             return
         ax, ay = float(t.where[w, 0]), float(t.where[w, 1])
-        said = rt.thing.looking_at(w, rt.law)[0]
+        said = rt.thing.looking_at(rt.gaze.fixation, rt.law)[0]
         if lap == 0:
             self.lap0.append((x, y, yaw, ax, ay, int(w)))
             if w in self.named:
                 self.cont[w].append(LEMMA.get(said))
                 word = self.named[w]
                 self.held2[w] = self.held2.get(w, 0) + (1 if self.run_n > 1 else 0)
-                if word not in self.second and self.held2[w] >= HOLD and rt.thing._attended(w) == w:
+                if word not in self.second and self.held2[w] >= HOLD and rt.thing._alive(w) == w:
                     heard = self.speak(FORMS[word][1])
                     lex = self.name_of(FORMS[word][1])
                     self.second[word] = lex is not None and lex == self.name0.get(word)
                     print(f"  круг 0, кадр {i}: t{w} держится — «{FORMS[word][1]}» (ухо «{heard}») → {lex} "
                           f"(первой {self.name0.get(word)})", flush=True)
             elif (self.run_n >= HOLD and len(self.named) < len(WORDS) and self.path >= SPACING_M
-                  and rt.thing._attended(w) == w):
+                  and rt.thing._alive(w) == w):
                 word = WORDS[len(self.named)]
                 heard = self.speak(FORMS[word][0])
                 self.named[w], self.cont[w], self.path = word, [], 0.0
@@ -198,7 +198,7 @@ class Names:
                 kind, truth = "named", min(nm)[1]
         # учитель на круге 1 ждёт, как на круге 0: глаз держит файл HOLD кадров (пере-рег. 10-08 — прежде форма звучала на
         #   первом же кадре, 50 мс: рот не успевал назвать, называние картинки у человека ~600 мс — Indefrey & Levelt 2004)
-        if kind == "named" and truth not in self.retaught and self.run_n >= HOLD and rt.thing._attended(w) == w:
+        if kind == "named" and truth not in self.retaught and self.run_n >= HOLD and rt.thing._alive(w) == w:
             before = LEMMA.get(said)
             # два свидетеля до формы: к какому имени она выступает звуком и чьей памяти знаком вид
             snd = bc.lexeme_read(rt.ear.wave(FORMS[truth][2]), sigma_k=MERGE_K)[0]
@@ -606,7 +606,7 @@ def talk_pass(rec) -> list:
         return [Bar("запись", "нет", "есть", False)]
     t0 = time.perf_counter()
     with open(os.path.join(ROOT, "docs", "etalon", "world_meori.md"), encoding="utf-8") as f:
-        n_book = rt.ear.ingest_book(f.read(), source="etalon:meori", max_sentences=int(os.environ.get("TD_BOOK_N", "120")))
+        n_book = rt.hear(f.read(), source="etalon:meori", max_sentences=int(os.environ.get("TD_BOOK_N", "120")))["sentences"]
     rt.hear_out()                                         # книга звучит своё время мира, прежде чем тело поедет
     B = [Bar("книга · запись", f"{n_book} предложений, рот ⊕ звучание за {time.perf_counter() - t0:.0f} с стенки · "
              f"{rec.name} {rec.n} кадров", "", None)]
@@ -640,8 +640,8 @@ def talk_pass(rec) -> list:
         if msg.startswith("о чём"):
             recall = ({str(x).split(":", 1)[-1].lower() for x in (rt.theme() or [])} & words) - said
         words |= said
-        if rt._voice_thread is not None:
-            rt._voice_thread.join(timeout=120)
+        if rt.voice_thread is not None:
+            rt.voice_thread.join(timeout=120)
     time.sleep(3.0)
     stop.set()
     th.join(timeout=30)
@@ -663,7 +663,7 @@ def talk_pass(rec) -> list:
     return B + [
         Bar("кадров мира · стенка кадра p50 · узлов ядра · озвучено",
             f"{w.size} за {stamps[-1] - stamps[0]:.0f} с · {np.median(w) * 1000:.0f} мс · "
-            f"{rt.substrate.belief_core.n_nodes} · {len(rt._chat_turns)}", "", None),
+            f"{rt.substrate.belief_core.n_nodes} · {len(rt.talk.turns)}", "", None),
         Bar("Б1 тело живёт, пока рот говорит: кадров за ход", " · ".join(f"{f} за {dt:.0f} с" for dt, f in turns),
             "≥ 1 на 2 с хода", all(f >= max(1, int(dt / 2.0)) for dt, f in turns)),
         Bar("Б2 тема на «о чём мы говорили?» — слово прежних реплик", ", ".join(sorted(recall or [])) or "—", "есть",

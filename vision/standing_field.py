@@ -19,8 +19,6 @@ from house.laws import HALF_SATURATED
 _LADDER = ((_BAND_EDGES[2], _BAND_EDGES[3]), (_BAND_EDGES[1], _BAND_EDGES[2]), (_BAND_EDGES[0], _BAND_EDGES[1]))
 #: узлов популяции ходов на полуось (густо у нуля); вершина — парабола через пик и соседей; выбрано по оседанию вершины
 _LAND_N = 24
-#: МИР ПОРВАЛСЯ — неожиданность шага, при которой предсказание бесполезно (выведено: неожиданность — доля энергии вида)
-TORN = 1.0
 
 
 class InnerEye:
@@ -41,11 +39,11 @@ class InnerEye:
         self.col = None  # слой: цвет, единицы камеры
         self.n = 0  # прожито кадров
         self._ecc = np.asarray(self.eye.ecc_of(), dtype=float)
-        self._alpha = np.asarray(self.eye._alpha, dtype=float)
-        self._edge = np.asarray(self.eye._ang[1], dtype=float)  # края колец, рад
+        self._alpha = np.asarray(self.eye.alpha, dtype=float)
+        self._edge = np.asarray(self.eye.edge, dtype=float)  # края колец, рад
         self._width = np.diff(self._edge)
         self._area = 2.0 * np.pi * (np.cos(self._edge[:-1]) - np.cos(self._edge[1:])) / float(sp)  # телесный угол клетки
-        self._theta = np.asarray(self.eye._theta, dtype=float)
+        self._theta = np.asarray(self.eye.theta, dtype=float)
         self._sig = None  # σ клетки, рад
         self._c = None
         self._rec = {}  # записи шага по окну
@@ -88,8 +86,8 @@ class InnerEye:
         k = self._k()
         # мелкая сетка; родитель — крупная клетка её кольца и спицы (± полшага): набегание мелкой — набегание родителя
         fe = np.asarray(parvo_eye().ecc_of(), dtype=float)
-        fa = np.asarray(parvo_eye()._alpha, dtype=float)
-        fw = np.diff(np.asarray(parvo_eye()._ang[1], dtype=float))
+        fa = np.asarray(parvo_eye().alpha, dtype=float)
+        fw = np.diff(np.asarray(parvo_eye().edge, dtype=float))
         # фовея стабилизатора: спицы шагом ширины кольца (изотропно)
         hr, hs = [], []
         for r in np.flatnonzero(fe <= float(self.eye.thf)):
@@ -107,7 +105,7 @@ class InnerEye:
                                cos_al64=t(np.cos(fa)[None, :], f64), sin_al64=t(np.sin(fa)[None, :], f64),
                                px64=t(fe[:, None] * np.cos(fa)[None, :], f64), py64=t(fe[:, None] * np.sin(fa)[None, :], f64),
                                width32=t(fw, f32), width64=t(fw, f64), parent=t(parent, torch.long),
-                               edge64=t(np.asarray(parvo_eye()._ang[1], dtype=float), f64),
+                               edge64=t(np.asarray(parvo_eye().edge, dtype=float), f64),
                                # чистота цвета 1/√n = E₂/(E₂ + e), колбочек n ∝ (1 + e/E₂)² (Lennie, Haake & Williams 1991)
                                purity32=t(self.eye.thf / (self.eye.thf + fe), f32),
                                hold_r=t(hr, torch.long), hold_s=t(hs, torch.long), hold_w64=t(fw[hr], f64),
@@ -490,7 +488,7 @@ class InnerEye:
         self.V.copy_(A)
         self.loom.copy_(q)
         slip = self._slip_t(io.flum, io.fseen, rot, io.args)  # до впитывания светлоты
-        cells = None if io.reader is None else io.reader.fn(self, io, read, mu, rot, geo, delta)  # до впитывания слоя
+        cells = None if io.reader is None else self._ride(io, read, mu, rot, geo, delta)  # до впитывания слоя
         self._surface((io.fz, io.fseen, io.flum, io.fcol), rot, io.args, q)
         row = self._readings(rot, explained, surprise, delta, mu, ee, slip)
         if cells is None:
@@ -510,12 +508,20 @@ class InnerEye:
         cells = None
         if io.reader is not None:
             shape = tuple(io.z.shape[:2])
-            cells = io.reader.fn(self, io, torch.full(shape, float("nan"), dtype=torch.float64, device=io.z.device),
-                                 torch.zeros(shape, dtype=torch.float64, device=io.z.device), t[:2], geo, own_t)
+            cells = self._ride(io, torch.full(shape, float("nan"), dtype=torch.float64, device=io.z.device),
+                               torch.zeros(shape, dtype=torch.float64, device=io.z.device), t[:2], geo, own_t)
         self.V.copy_(A)
         self._surface((io.fz, io.fseen, io.flum, io.fcol), t[:2], t, self.loom)
         row = own_t.reshape(-1).double()
         return (P, row, None) if cells is None else (P, torch.cat((row, cells[0])), cells[1])
+
+    def _ride(self, io, q, mu, rot, geo, delta):
+        """Седок записи (`reader`, путь тела): его буферы поле везёт своей картой шага, ему отдаётся только данные шага —
+        сетка клеток, видимое, пара, слой мелких клеток, фокус, его входы, набегание и необъяснённое. → (строка, края)."""
+        carried = [self._carry(h.double(), rot, geo, delta) for h in io.reader.held]
+        step = SimpleNamespace(seen=io.seen, disp=io.disp, fuse=io.fuse, fz=io.fz, flum=io.flum, fseen=io.fseen,
+                               foe=io.args[2:4], args=io.rargs)
+        return io.reader.fn(self._dev(), step, q, mu, carried)
 
     def _recorded(self, sight, reader, rargs, saccade: bool, look, shapes) -> SimpleNamespace:
         """Запись мига (граф `house.device`) на σ источника и живость окна, с соседом `reader` и его `rargs`; `look` — взгляд в

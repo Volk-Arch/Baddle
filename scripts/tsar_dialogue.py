@@ -4,7 +4,7 @@
 что в тот же миг держит ПОЛЕ, — чтобы было видно, откуда ответ: из поля или из нити.
 
 ⊗ Прежний царь-прогон (до 09-12) стоял на эмбеддере, графе, аналогиях и think-действиях — снесён с ними. Этот собран
-из того, что осталось: `ingest_book` (слова ртом), `chat`, поток среды (`Runtime.live`), ночь (`Runtime.sleep`).
+из того, что осталось: `Runtime.hear` (слова ртом), `chat`, поток среды (`Runtime.live`), ночь (`Runtime.sleep`).
 
 Что показывает каждый ход (печатается под ответом):
   тема      — `rt.theme()`: держимые чанки глубоким вперёд, потом слова, хабы вон (то, что «о чём:» получает рот)
@@ -103,7 +103,7 @@ def _chunks(bc, top: int = 3) -> tuple[int, list[str]]:
 
 
 def _causal(rt, bc) -> str:
-    lh = rt._last_heard
+    lh = rt.talk.last_heard
     if lh is None:
         return "—"
     word, ph = lh
@@ -136,10 +136,10 @@ def main() -> int:
     emit.note("▸ setup: физика себя ⊕ мир Меори читаются ртом… ")
     t0 = time.perf_counter()
     with open(os.path.join(ROOT, "docs", "etalon", "self_physics.md"), encoding="utf-8") as f:
-        n_self = rt.ear.ingest_book(f.read(), source="self:physics", max_sentences=80)
+        n_self = rt.hear(f.read(), source="self:physics", max_sentences=80)["sentences"]
     rt.hear_out()                                                  # голоса разные звучат разом — вторая книга после первой
     with open(os.path.join(ROOT, "docs", "etalon", "world_meori.md"), encoding="utf-8") as f:
-        n_meori = rt.ear.ingest_book(f.read(), source="etalon:meori", max_sentences=200)
+        n_meori = rt.hear(f.read(), source="etalon:meori", max_sentences=200)["sentences"]
     rt.hear_out()                                                  # книга звучит своё время мира
     emit.note(f"{time.perf_counter() - t0:.0f}s\n")
     emit(f"# setup: физика себя {n_self} предложений ⊕ Меори {n_meori} — прочитаны ртом за "
@@ -150,13 +150,13 @@ def main() -> int:
     #   подпиской, что у потока SSE: очередь без предела держит все, тогда как лента событий рантайма обрезана до ста
     emit.note("▸ покой: 30 с мира, мысль идёт сама… ")
     t0 = time.perf_counter()
-    n_turns0 = len(rt._chat_turns)
+    n_turns0 = len(rt.talk.turns)
     sub: queue.Queue = queue.Queue()
-    rt._event_subscribers.append(sub)
+    rt.subscribe(sub)
     try:
         rt.live(30.0)
     finally:
-        rt._event_subscribers.remove(sub)
+        rt.unsubscribe(sub)
     settled = []
     while not sub.empty():
         evt = sub.get_nowait()
@@ -167,7 +167,7 @@ def main() -> int:
          f"{len(settled)}")
     for evt in settled[-3:]:
         emit(f"  осело: {' · '.join(str(x) for x in evt['itog'][:5])}")
-    for t in rt._chat_turns[n_turns0:]:
+    for t in rt.talk.turns[n_turns0:]:
         emit(f"  озвучено ({t.get('via', '')}): {str(t.get('text', ''))[:200]}")
     _readout(emit, rt, bc)
 
@@ -206,20 +206,20 @@ def main() -> int:
         # между ходами идёт время мира — столько, сколько ход занял на стенке, как у сервера со стенными часами: пока
         #   рот отвечал, поле жило (мысль ходила, окно остывало, химия возвращалась); осевшее и озвученное за это время
         #   печатается, и следующий ход ждёт озвучивания
-        n_turns1 = len(rt._chat_turns)
+        n_turns1 = len(rt.talk.turns)
         sub = queue.Queue()
-        rt._event_subscribers.append(sub)
+        rt.subscribe(sub)
         try:
             rt.live(dt)
         finally:
-            rt._event_subscribers.remove(sub)
-        if rt._voice_thread is not None:
-            rt._voice_thread.join(timeout=120)
+            rt.unsubscribe(sub)
+        if rt.voice_thread is not None:
+            rt.voice_thread.join(timeout=120)
         while not sub.empty():
             evt = sub.get_nowait()
             if evt["kind"] == "settled":
                 emit(f"  между ходами осело: {' · '.join(str(x) for x in evt['itog'][:5])}")
-        for t in rt._chat_turns[n_turns1:]:
+        for t in rt.talk.turns[n_turns1:]:
             emit(f"  между ходами озвучено ({t.get('via', '')}): {str(t.get('text', ''))[:200]}")
 
     emit(f"\n---\nитого {time.perf_counter() - t_start:.0f} с · ходов {sum(1 for _t, m in THREAD if m)} · "

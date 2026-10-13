@@ -7,6 +7,14 @@ from __future__ import annotations
 import math
 from collections import deque
 
+from vision.eye import EYE_RANGE_DEG
+
+#: ЦЕПЬ «ГЛАЗ → ГОЛОВА»: свой ход глаза без головы — анатомия; голова держит взгляд, пружиной своего хода до четверти оборота;
+#:   доля головы в держимом — наименьшее напряжение двух пружин; держать взгляд стоит напряжения всей цепи (`gaze_process`)
+EYE_RANGE = math.radians(EYE_RANGE_DEG)
+HEAD_REACH = 0.5 * math.pi - EYE_RANGE
+SHARE = HEAD_REACH * HEAD_REACH / (EYE_RANGE * EYE_RANGE + HEAD_REACH * HEAD_REACH)
+
 
 def on_head(az: float, el: float, neck: float) -> tuple:
     """Направление тела (`az` вправо, `el` вверх, рад) → система головы: поворот шеи (проприоцепция) вычитается по кругу."""
@@ -35,19 +43,16 @@ class Head:
         self.back = None                 # голова смотрит назад; None — ещё не смотрела
         self.neck = 0.0                  # шея этого шага, рад
 
-    def feel(self, body, law) -> dict:
-        """Своё движение за шаг, до движения глаза (VOR): тело (`Body.take`) ⊕ шея = поворот головы; голова встаёт, как
-        прочувствовала. Закон источника кадра: `t` — время мира (без него — всё накопленное), `neck` — шея, рад (у тела без шеи
-        ключа нет): дальше четверти оборота голова смотрит назад, и тело идёт туда, куда она смотрит. → {step_s, took, turn,
-        at, when, back, neck (None — шеи нет), flip — обернулась или вернулась}."""
-        at = law["t"] if law is not None and "t" in law else None
+    def feel(self, took, law) -> dict:
+        """Своё движение за шаг, до движения глаза (VOR): взятое тела за шаг (`Body.take`: поворот, тангаж, время, когда) ⊕
+        шея = поворот головы; голова встаёт, как прочувствовала. `neck` закона источника кадра — шея, рад (у тела без шеи ключа
+        нет): дальше четверти оборота голова смотрит назад, и тело идёт туда, куда она смотрит. → {step_s, took, turn, when,
+        back, neck (None — шеи нет), head — голова на теле, рад, travel — куда идёт тело в его системе, рад, flip —
+        обернулась или вернулась}."""
         neck = float(law["neck"]) if law is not None and "neck" in law else None
-        # время мира источника, иначе часы тела
-        self.when = float(at) if at is not None else float(body.t_sum)
+        self.when = float(took[3])
         step_s = 0.0 if self._when_prev is None else max(0.0, self.when - self._when_prev)   # с
         self._when_prev = self.when
-        # одно чтение интегралов на шаг; доложенное, пока шаг идёт, достанется следующему
-        took = body.take(at)
         turn = took[:2]
         if neck is not None:
             # поле в системе головы: приор — поворот тела ⊕ шеи; путь тела шея не трогает
@@ -56,8 +61,8 @@ class Head:
         back = neck is not None and looks_back(neck)
         flip = self.back is not None and back != self.back
         self.back, self.neck = back, 0.0 if neck is None else neck
-        return {"step_s": step_s, "took": took, "turn": turn, "at": at, "when": self.when, "back": back, "neck": neck,
-                "flip": flip}
+        return {"step_s": step_s, "took": took, "turn": turn, "when": self.when, "back": back, "neck": neck,
+                "head": self.neck, "travel": math.pi if back else 0.0, "flip": flip}
 
 
 class Body:
@@ -147,9 +152,11 @@ class Body:
         dt = float(t1 - old[3])
         return float(y1 - old[1]) / dt / float(self.flow) if dt > 0.0 else None
 
-    def take(self, at: "float | None" = None) -> tuple:
-        """Одно чтение на шаг мира → (поворот, тангаж, рад; время, с) с прошлого, на времени мира `at`; без `at` — всё
-        прочувствованное."""
+    def take(self, law) -> tuple:
+        """Одно чтение на шаг мира на времени мира кадра (`t` закона источника; без него — всё прочувствованное) → (поворот,
+        тангаж, рад; время, с — с прошлого чтения; когда — время мира кадра, иначе часы тела)."""
+        at = law["t"] if law is not None and "t" in law else None
+        when = float(at) if at is not None else float(self.t_sum)
         if at is None:
             now = (self.yaw_sum, self.pitch_sum, self.t_sum)
         else:
@@ -158,13 +165,13 @@ class Body:
                 self._seen_at = None
                 self._seen = (self.yaw_sum, self.pitch_sum, self.t_sum)
             if self._seen_at is not None and float(at) <= self._seen_at:
-                return (0.0, 0.0, 0.0)                   # кадр не новее
+                return (0.0, 0.0, 0.0, when)             # кадр не новее
             now = self._sums_at(float(at))
             self._seen_at = float(at)
         out = (now[0] - self._seen[0], now[1] - self._seen[1], now[2] - self._seen[2])
         self._seen = now
         self._took = (self._took[0] + out[0], self._took[1] + out[2])
-        return out
+        return out + (when,)
 
     def _sums_at(self, at: float) -> tuple:
         """Интегралы на времени `at`: по прямой между кадрами, за последним — его темпом."""

@@ -15,7 +15,7 @@ def api_stream_events():
     import queue as _queue
     rt = get_runtime()
     q: _queue.Queue = _queue.Queue(maxsize=200)
-    rt._event_subscribers.append(q)
+    rt.subscribe(q)
 
     def stream():
         try:
@@ -30,7 +30,7 @@ def api_stream_events():
                 yield f"data: {_json.dumps(evt, ensure_ascii=False)}\n\n"
         finally:
             try:
-                rt._event_subscribers.remove(q)
+                rt.unsubscribe(q)
             except ValueError:
                 swallowed()
 
@@ -83,7 +83,7 @@ def api_sim_drive_start():
     carla_port); restart}; one session at a time, each source at its own pace."""
     data = request.get_json(silent=True) or {}
     rt = get_runtime()
-    existing = rt._drive_run
+    existing = rt.drive_run
     if existing is not None and existing.running:
         if not data.get("restart"):
             return jsonify({"ok": True, "already_running": True})
@@ -95,7 +95,7 @@ def api_sim_drive_start():
             run = StereoCamRun(rt, index=data.get("index"))
         except (RuntimeError, ValueError) as e:
             return jsonify({"ok": False, "error": str(e)}), 400
-        rt._drive_run = run
+        rt.drive_run = run
         run.start()
         return jsonify({"ok": True, "mode": "stereo_cam",
                         "fov_deg": run.law["fov_deg"], "baseline": run.law["baseline"]})
@@ -107,7 +107,7 @@ def api_sim_drive_start():
                             n=data.get("n"))
         except (FileNotFoundError, ValueError) as e:
             return jsonify({"ok": False, "error": str(e)}), 400
-        rt._drive_run = run
+        rt.drive_run = run
         run.start()
         return jsonify({"ok": True, "mode": "replay", "record": run.name, "n": run.rec.n})
     from world.sources import FreeRun
@@ -117,7 +117,7 @@ def api_sim_drive_start():
         world_kw={"spawn": data.get("spawn"), "carla_port": data.get("carla_port")},
         # 20 fps holds in sync mode, 30 does not
         fps=float(data.get("fps") or 20.0))
-    rt._drive_run = run
+    rt.drive_run = run
     run.start()
     return jsonify({"ok": True, "mode": "free_run", "duration_s": run.duration_s})
 
@@ -126,7 +126,7 @@ def api_sim_drive_start():
 def api_sim_drive_stop():
     """→ the final state."""
     rt = get_runtime()
-    run = rt._drive_run
+    run = rt.drive_run
     if run is None:
         return jsonify({"ok": True, "was_running": False})
     was = run.running
@@ -139,7 +139,7 @@ def api_sim_drive_frame():
     """Latest POV JPEG (UI chains via <img>.onload — MJPEG would hold a worker thread)."""
     import time as _time
     rt = get_runtime()
-    run = rt._drive_run
+    run = rt.drive_run
     if run is None:
         return Response(b"", status=404)
     ring = run.ring
@@ -149,8 +149,8 @@ def api_sim_drive_frame():
         if jpg is None:
             return Response(b"", status=404)               # JS retries
         return Response(jpg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
-    run._jpeg_wanted = _time.time()
-    jpg = run._last_jpeg                                   # no encode in the request path
+    run.jpeg_wanted = _time.time()
+    jpg = run.last_jpeg                                   # no encode in the request path
     if jpg is None:
         jpg = run.jpeg_frame()                            # until the sidecar primes it
     if jpg is None:
@@ -162,7 +162,7 @@ def api_sim_drive_frame():
 def api_sim_drive_state():
     """running · error · paired (`_RunBase.state`)."""
     rt = get_runtime()
-    run = rt._drive_run
+    run = rt.drive_run
     if run is None:
         return jsonify({"ok": True, "running": False})
     st = run.state()
@@ -179,5 +179,5 @@ def api_book_feed():
     source = str(data.get("source", "book"))
     max_sentences = max(1, min(2000, int(data.get("max_sentences", 500))))
     rt = get_runtime()
-    count = rt.ear.ingest_book(text, source=source, max_sentences=max_sentences)   # звучит в часах мира; связку пишет автосейв
+    count = int(rt.hear(text, source=source, max_sentences=max_sentences)["sentences"])   # звучит в часах мира; связку пишет автосейв
     return jsonify({"ok": True, "count": count, "source": source})

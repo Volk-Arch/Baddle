@@ -85,8 +85,7 @@ MEORI_Q = ("почему у меори бывает большой отлив", 
 
 
 def _forms() -> list:
-    from speech.conversation import text_code
-    from speech.language import _wave_resonance_lines
+    from speech.language import wave_resonance_lines
     from speech.mouth import say_words
     _pin()
     rt = runtime()
@@ -106,11 +105,11 @@ def _forms() -> list:
                "формы > чужих, ≥ половины > 2/√N",
                bool(np.nanmean(f_ov) > np.nanmean(o_ov) and above >= f_ov.size / 2))]
     with open(os.path.join(ROOT, "docs", "etalon", "world_meori.md"), encoding="utf-8") as f:
-        rt.ear.ingest_book(f.read(), source="etalon:meori", max_sentences=200)
+        rt.hear(f.read(), source="etalon:meori", max_sentences=200)
     rt.hear_out()
     for q in MEORI_Q:
-        code = text_code(rt, q)
-        lines = _wave_resonance_lines(code, rt.substrate, top_k=3) if code is not None else []
+        code = rt.ear.text_code(q)
+        lines = wave_resonance_lines(code, rt.substrate, top_k=3) if code is not None else []
         hit = any("отлив" in str(ln).lower() for ln in lines)
         out.append(Bar(f"формы ⓒ: «{q}»", ("ДА: " if hit else "нет: ") + " | ".join(str(ln)[:70] for ln in lines),
                        "", None))

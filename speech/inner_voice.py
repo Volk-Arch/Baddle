@@ -1,33 +1,15 @@
-"""Внутренний голос: осевший бой мысли (`Runtime._thought`) → фраза языка → поле как своё (звучит своим голосом). Один
-рот — один голос, вне такта; пока круг разговора отвечает собеседнику, голос боя молчит.
+"""Внутренний голос: осевший бой мысли (`memory.thought.Thought`) → фраза языка → поле как своё (звучит своим голосом);
+безымянный держимый чанк → слово-тема. Один рот — один голос, вне такта; пока круг разговора отвечает собеседнику, голос
+боя молчит. Голос только складывает просьбу ко рту и читает ответ; что сказано, кладёт дом (`Runtime._say`).
 """
 from __future__ import annotations
 
 from house.swallow import swallowed
 
 
-def voice(rt, settled: dict) -> None:
-    """Вне такта: назвать свежий чанк, произнести мысль; пока звучит первый — второго нет."""
-    import threading
-    t = rt._voice_thread
-    if t is not None and t.is_alive():
-        return
-
-    def speak():
-        try:
-            _name_chunk(rt)
-        except Exception:
-            swallowed()
-        _say(rt, settled)
-    th = threading.Thread(target=speak, daemon=True)
-    rt._voice_thread = th
-    th.start()
-
-
-def said(rt, keys) -> list:
-    """До шести меток пути: чанк — именем (безымянный раскрывается), слово — именем своей лексемы, иначе меткой;
-    места и вещи немы."""
-    bc = rt.substrate.belief_core
+def said(bc, keys) -> list:
+    """До шести меток пути в среде `bc`: чанк — именем (безымянный раскрывается), слово — именем своей лексемы, иначе
+    меткой; места и вещи немы."""
 
     def leaves(key, depth: int = 0) -> list:
         if depth > 4 or not str(key).startswith("chunk:") or bc.chunk_name(key):
@@ -48,60 +30,31 @@ def said(rt, keys) -> list:
     return concepts
 
 
-def _say(rt, settled: dict) -> None:
-    """Путь боя → фраза → поле как своё: она звучит своим голосом, и бой, что она откроет, уже озвучен. Без языка путь
-    пишется как есть и в поле не входит: его слова там уже есть."""
-    itog = settled["itog"]
-    if rt._addressed is not None or len(itog) < 2:
-        return                                         # отвечает круг разговора
+def phrase(itog: list, gateway, held: "dict | None") -> tuple:
+    """Путь боя → (что сказано, своё ли слово для поля): фраза рта от первого лица (`held` — что дом держит; None — рта
+    нет); без фразы — путь как есть, и в поле он не входит: его слова там уже есть."""
     path = " → ".join(str(x)[:40] for x in itog[:6])
     text = ""
-    if rt.llm_gateway.active():
+    if held is not None:
         prompt = (f"У тебя прошла мысль, она шла так: {path}. "
                   "Скажи эту мысль ОДНОЙ живой фразой от первого лица — что именно связалось или пришло; "
                   "не объясняй, не перечисляй, без кавычек.")
         try:
-            text = rt.llm_gateway.chat(prompt, rt.substrate, runtime=rt).strip()
+            text = gateway.chat(prompt, held).strip()
         except Exception:
             swallowed()
-    if not text:
-        mid = rt._record_turn("baddle", path, via="settled_thought")
-        rt._emit_event("thought", {"text": path, "itog": itog[:6], "node_id": int(mid)})
-        return
-    mid = rt._record_turn("baddle", text[:300], via="settled_thought")
-    rt._emit_event("thought", {"text": text[:400], "itog": itog[:6], "node_id": int(mid)})
-    try:
-        from speech.conversation import read_into_field
-        read_into_field(rt, text, source="settled_thought")   # «сам додумался»
-    except Exception:
-        swallowed()
+    return (text, True) if text else (path, False)
 
 
-def _name_chunk(rt) -> None:
-    """Слово языка безымянному чанку; волна принимает, если резонанс с членами выше бара (`name_gate`)."""
-    bc = rt.substrate.belief_core
-    with rt._core:
-        cands = bc.unnamed_held_chunks()
-        if not cands:
-            return
-        key = cands[0]
-        members = said(rt, [key])
-    if len(members) < 2 or not rt.llm_gateway.active():
-        return
+def theme_word(members: list, gateway, held: dict) -> "str | None":
+    """Понятия, что сошлись в одну тему → одно обобщающее слово рта (существительное); не вышло — None."""
     prompt = (f"Набор понятий, которые сошлись в одну тему: {', '.join(members[:6])}. "
               "Назови эту тему ОДНИМ обобщающим словом (существительное). "
               "Только само слово — без кавычек, без пояснений.")
     try:
-        raw = rt.llm_gateway.chat(prompt, rt.substrate, runtime=rt).strip()
+        raw = gateway.chat(prompt, held).strip()
     except Exception:
-        return
+        swallowed()
+        return None
     name = (raw.split()[0].strip(".,!?;:«»\"'()[]").lower() if raw else "")
-    if not name or len(name) > 40:
-        return
-    nph = rt.ear.wave(name)                                # имя — звук своим голосом: рот учит ухо
-    if nph is None:
-        return
-    with rt._core:
-        named = bc.name_chunk(key, name, nph)
-    if named:
-        rt._emit_event("chunk_named", {"name": name, "members": members[:6], "chunk": str(key)})
+    return name if name and len(name) <= 40 else None

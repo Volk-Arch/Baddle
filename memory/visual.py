@@ -88,16 +88,3 @@ class ObjectFiles:
     def mass(self) -> float:
         return float(self.lived.sum()) if self.lived.size else 0.0
 
-    def to_dict(self) -> dict:
-        """Без направлений и следов: направление — в системе головы позы, которой после сна нет (рабочая память, Kahneman,
-        Treisman & Gibbs 1992)."""
-        return {"band": self.band, "lived": self.lived.tolist(), "extent": self.extent.tolist()}
-
-    @classmethod
-    def from_dict(cls, d: dict) -> "ObjectFiles":
-        t = cls(float(d["band"]))
-        t.lived = np.asarray(d["lived"], dtype=float)
-        t.extent = np.asarray(d["extent"], dtype=float)
-        t.where = np.full((t.lived.size, 2), np.nan)
-        t.trace = np.zeros(t.lived.size)
-        return t

@@ -248,7 +248,7 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None,
                 _tick(len(rules) + j)
         elif tract == "book":
             # ⊗ ВТОРОЕ ЗВЕНО СНЕСЕНО 08-31. `think_about_reading` было обёрткой вокруг
-            # `ingest_book` — «тем же входом, что книга», сказано в его же докстринге, — и стояло
+            # `Runtime.hear` — «тем же входом, что книга», сказано в его же докстринге, — и стояло
             # ради производителя (`read_document`), которого нет с того же дня. Второй вход в ту
             # же дверь, и ни одного живого зовущего, кроме этого харнесса.
             with open(_BOOK, encoding="utf-8") as fh:
@@ -258,7 +258,7 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None,
                 chunk = ". ".join(sent[i * 20:(i + 1) * 20])
                 if not chunk:
                     break
-                rt.ear.ingest_book(chunk, source=f"tracts:meori:{i}", max_sentences=20)
+                rt.hear(chunk, source=f"tracts:meori:{i}", max_sentences=20)
                 rt.hear_out()
                 _tick(i)
         elif tract != "night":

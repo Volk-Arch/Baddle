@@ -20,21 +20,22 @@ from house.swallow import swallowed
 
 class PersistenceMixin:
     def _bundle(self) -> dict:
-        """Под замком ядра; вектор состояния и буферы мига оседают заново."""
+        """Прожитое органов под замком ядра — каждый отдаёт своё; рабочее (бой, план, файлы вещей, место, голоса) не
+        переживает сна."""
         import time as _time
         with self._core:
             return {
                 "version": BUNDLE_VERSION,
                 "saved_at": _time.time(),
                 "soul": self.substrate.to_dict(),
-                "turns": list(self._chat_turns),
-                "hearing": self.ear._hearing.to_dict(),
-                "things": (self.thing._things.to_dict() if self.thing._things is not None else None),
-                "scene_map": self.place._scene_map_to_dict(),
+                "turns": list(self.talk.turns),
+                "hearing": self.ear.to_dict(),
+                "places": self.place.to_dict(),
                 "witness": self.path.witness_to_dict(),    # прожитая анатомия глаз — на своей камере
                 "meaning": self.path.meaning_to_dict(),    # смысл прочтённого — прожит исходом акта
                 "acts": self.acts.to_dict(),
-                "loop": {"ts": float(self.loop.ts), "mass_waking": float(self.night.mass_waking)},
+                "loop": self.loop.to_dict(),
+                "night": self.night.to_dict(),
             }
 
     def save(self, path: str | Path | None = None) -> dict[str, Any]:
@@ -60,49 +61,44 @@ class PersistenceMixin:
             return {"ok": False, "error": str(e), "path": str(target)}
 
     def _load_from_file(self, path: str | Path) -> None:
+        """Связка → новая жизнь дома: прожитое органов собирается целиком (отказ на середине прежнюю жизнь не трогает) и
+        занимает дом разом под замком ядра; рабочее (бой, план, файлы вещей, место, голоса) — заново; ключи мира гаснут,
+        сердце бьётся заново."""
         import time as _time
+
+        from body.acts import Acts
+        from body.path import Cone
+        from hearing.ear import Ear
+        from memory.places import PlaceFloor
+        from memory.things import ThingFloor
+        from memory.thought import Thought
+        from speech.conversation import Talk
         source = Path(path).expanduser().resolve()
         with source.open("r", encoding="utf-8") as f:
             data = json.load(f)
         version = data["version"] if "version" in data else None
         if version != BUNDLE_VERSION:
             raise ValueError(f"Bundle version mismatch: file={version!r}, current={BUNDLE_VERSION!r}")
-        new_substrate = Substrate.from_dict(data["soul"])
-        loop_data = data["loop"]
-        new_substrate.belief_core.wake_at(self._clock)            # среда просыпается в час дома; недозвучавшее не прожито
-        self._due.clear()
-        self._speech.clear()
-        self.substrate = new_substrate
-        self._arm_heart()                                         # ключи мира погасли — сердце бьётся заново
-        self._chat_turns = [dict(t) for t in data["turns"]]
-        self.ear._hearing.load_dict(data["hearing"])
-        tf = data["things"]
-        if tf:
-            from memory.visual import ObjectFiles
-            self.thing._things = ObjectFiles.from_dict(tf)
-        self.place._scene_map_from_dict(data["scene_map"])
-        notes = []
-        pf = self.place._places
-        if pf is not None and pf.n and int(pf.V.shape[1]) != self.place.layout_width():
-            # карта мест другой раскладки просыпается холодной
-            dead = {f"место:p{w}" for w in range(int(pf.lived.size))}
-            if self.substrate.belief_core is not None:
-                self.substrate.belief_core.forget(dead)
-            self.place._places = None
-            notes.append(f"places of layout width {int(pf.V.shape[1])} (now {self.place.layout_width()}) wake cold")
-        # чего связка не несёт, просыпается холодным — вслух (notes)
-        if "witness" not in data:
-            notes.append("witness absent: the eye witnesses wake cold")
-        elif data["witness"] is not None:
-            self.path.witness_from_dict(data["witness"])
-        self.path.meaning_from_dict(data["meaning"])
-        if "acts" not in data:
-            notes.append("acts absent: the links wake cold")
-        else:
-            self.acts.from_dict(data["acts"])
+        substrate = Substrate.from_dict(data["soul"])
+        substrate.belief_core.wake_at(self._clock)                 # среда просыпается в час дома; недозвучавшее не прожито
+        ear = Ear(lambda: self.substrate.belief_core)
+        ear.load(data["hearing"])
+        place = PlaceFloor(self)
+        notes = place.wake(data["places"], substrate.belief_core)
+        path = Cone()
+        path.wake(data["witness"], data["meaning"])
+        acts = Acts()
+        acts.from_dict(data["acts"])
+        talk = Talk()
+        talk.wake(data["turns"])
+        with self._core:
+            self._due.clear()
+            self.substrate, self.ear, self.place, self.path, self.acts, self.talk = substrate, ear, place, path, acts, talk
+            self.thing, self.thought = ThingFloor(self), Thought()
+            self.loop.wake(data["loop"])
+            self.night.wake(data["night"])
+            self._arm_heart()                                     # ключи мира погасли — сердце бьётся заново
         self._last_load_note = notes
-        self.loop.ts = float(loop_data["ts"])
-        self.night.mass_waking = float(loop_data["mass_waking"])
         self.data_path = source
         self._last_load_ts = _time.time()
 

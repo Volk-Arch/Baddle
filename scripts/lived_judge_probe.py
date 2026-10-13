@@ -528,7 +528,7 @@ def live(condition: str, rt=None) -> dict:
 
     def world_step(sight, own, *a, **kw):
         out = _ws(sight, own, *a, **kw)
-        w, at, body = out[0], own["at"], rt.body
+        w, at, body = out[0], own["when"], rt.body
         # шаг, где магно молчало (саккада), неожиданности не мерил
         rec["surprise"].append(float("nan") if w["suppressed"] else float(w["surprise"]))
         # чтение органа — темп тела: поток земли в доле проектного хода (метры и проектный ход знает прибор)
@@ -625,7 +625,7 @@ def live(condition: str, rt=None) -> dict:
             tl.sim = float(p["sim_time"])
         return p
     run.ring.latest, run.ring.latest_right = latest, latest_right
-    rt._drive_run = run
+    rt.drive_run = run
     run.start()
     talk = []
     if os.environ.get("CL_TALK") and condition == "substrate" and rt.llm_gateway.active():
@@ -640,8 +640,8 @@ def live(condition: str, rt=None) -> dict:
                 resp, _rid, _ln = rt.chat(msg, session_id="drive_talk")
                 talk.append((msg, (resp or "").strip(), time.time() - w0, float(run.sim_time) - s0,
                              " ".join(str(x) for x in (rt.theme() or []))))
-                if rt._voice_thread is not None:
-                    rt._voice_thread.join(timeout=60)
+                if rt.voice_thread is not None:
+                    rt.voice_thread.join(timeout=60)
         threading.Thread(target=_talk, name="talk", daemon=True).start()
     t0 = time.time()
     while time.time() - t0 < 90 and not (run.running and int(getattr(run, "frames", 0)) > 3):

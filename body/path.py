@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from body.witnesses import cells_t, lived
-from house.laws import FATIGUE_KEEP, HALF_SATURATED, MOMENT_S, Meaning
+from house.laws import EVENT_WINDOW_S, FATIGUE_KEEP, HALF_SATURATED, MOMENT_S, Meaning
 
 
 #: ТЕЛО — ±½ высоты глаза вбок, пока источник не объявил кузова; ростом — до глаза
@@ -143,6 +143,7 @@ class Cone:
         self._pending = []               # ждут исхода
         self._back = False               # голова назад (`face`): глаза у зада кузова
         self._neck = 0.0                 # голова на теле, рад
+        self._travel = 0.0               # куда идёт тело в его системе, рад (назад — полоборота)
         self._seen = None                # что прочёл последний взгляд: {loom, flow}; None — не читал
         self.reading = None              # показание пути; None — глаз ещё не читал
 
@@ -154,7 +155,7 @@ class Cone:
                 if self._stood is not None:
                     self._stood.zero_()                          # буфер записи шага — гасится на месте
                 self._pending = []
-            self._back, self._neck = bool(own["back"]), 0.0 if own["neck"] is None else float(own["neck"])
+            self._back, self._neck, self._travel = bool(own["back"]), own["head"], own["travel"]
 
     def _eyes(self, odo, law) -> tuple:
         """Поза глаз в системе хода по одометрии тела `odo` (`Body.odometry`; голова назад — глаза у зада кузова) → (x, y,
@@ -218,7 +219,6 @@ class Cone:
         пройденном, «прошёл»; боль снизу (`below`) — что лежало под телом, от зада до переда; удар о тело краю не урок; боль
         стоявшего тела (`still`) — не его акт, ждущие отпускаются. Края делят событие поровну, боль — за вычетом объяснённой
         стоящим (Rescorla & Wagner 1972), весом |исход − ожидание| (Pearce & Hall 1980)."""
-        from vision.look import EVENT_WINDOW_S
         if not self._pending:
             return
         if hurt and still:
@@ -279,7 +279,7 @@ class Cone:
         from vision.optics import optics_of
         o = optics_of(law if law is not None else {})
         fov = np.radians(min(0.5 * o["fov_deg"] + o["toe_deg"], FIELD_HALF_DEG))
-        head = float(np.remainder(self._neck - (np.pi if self._back else 0.0) + np.pi, 2.0 * np.pi) - np.pi)
+        head = float(np.remainder(self._neck - self._travel + np.pi, 2.0 * np.pi) - np.pi)
         return path_of(stand, edges, arc, hor, body_half(law), self._meaning.of, (head - fov, head + fov))
 
     def witness_to_dict(self) -> "dict | None":
@@ -289,10 +289,14 @@ class Cone:
             return None
         return {"source": list(w["source"]), "flow": w["flow"].to_list(), "eyes": w["eyes"].to_list(), "D": w["D"].to_list()}
 
+    def wake(self, witness: "dict | None", meaning: dict) -> None:
+        """Прожитое пути из связки: свидетели (на своей камере; None — не прожиты) и смысл края."""
+        if witness is not None:
+            self.witness_from_dict(witness)
+        self.meaning_from_dict(meaning)
+
     def witness_from_dict(self, d: dict) -> None:
-        # старый ключ (одна острота) не совпадёт — проживутся заново
-        key = tuple(d["source"]) if "source" in d else (float(d["acuity"]),)
-        w = lived(key, len(d["flow"]))
+        w = lived(tuple(d["source"]), len(d["flow"]))
         w["flow"].restore(d["flow"])
         w["eyes"].restore(d["eyes"])
         w["D"].restore(d["D"])
@@ -317,8 +321,8 @@ class Cone:
                      body_half(law), 1.0 if sight.paired else 0.0, arc, wit["flow"].of(), wit["eyes"].of()]
 
     def reader(self, shape) -> SimpleNamespace:
-        """Читатель клеток записи шага (`cells_t`); стоявшее — буфер на устройстве, его везёт карта шага (`InnerEye._carry`; на
-        саккаде — переназначение). → (fn, held)."""
+        """Читатель клеток записи шага (`cells_t`); стоявшее — буфер на устройстве (`held`), его везёт поле своей картой шага
+        (на саккаде — переназначение) и отдаёт читателю с данными шага. → (fn, held)."""
         import torch as _torch
         from house.device import torch_device
         _t, dev = torch_device()
@@ -326,11 +330,9 @@ class Cone:
             self._stood = _torch.zeros(tuple(shape), dtype=_torch.bool, device=dev)
         stood = self._stood
 
-        def fn(field, io, q, mu, rot, geo, delta):
-            carried = field._carry(stood.double(), rot, geo, delta) >= HALF_SATURATED
-            c = field._dev()
-            out = cells_t(c, c.fine, q, mu, io.seen, io.disp, io.fuse, carried, io.fz, io.flum, io.fseen, io.args[2:4], io.rargs,
-                          int(q.shape[0]))
+        def fn(grid, step, q, mu, carried):
+            out = cells_t(grid, grid.fine, q, mu, step.seen, step.disp, step.fuse, carried[0] >= HALF_SATURATED, step.fz,
+                          step.flum, step.fseen, step.foe, step.args, int(q.shape[0]))
             stood.copy_(out["stand"])
             row = _torch.cat([_torch.as_tensor(t).reshape(-1).double() for t in
                               (out["stand"], out["fresh"], out["saw_ground"], out["points"], out["loom"],
@@ -348,7 +350,6 @@ class Cone:
     def _read(self, cells, step_s: float, field, eyes, t: float) -> "dict | None":
         """→ {loom, flow} этого взгляда; None — записи нет."""
         from house.laws import Lived
-        from vision.look import EVENT_WINDOW_S
         if cells is None or not step_s > 0.0:
             return None
         row, lines = cells
@@ -394,7 +395,6 @@ class Cone:
     def lie(self, arc: float, odo, law) -> None:
         """Путь ложится по дуге, по которой тело идёт (`arc`), от того, что прочёл взгляд (`read`), и ждёт исхода окно глаза;
         показание (`reading`) — одним присвоением: тонкий такт не видит его половиной."""
-        from vision.look import EVENT_WINDOW_S
         with self._lock:
             out = {"loom": None, "open": None, "flow": None, "way": None, "ways": []}
             if self._seen is not None:

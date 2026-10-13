@@ -54,12 +54,12 @@ def _pov_sidecar(run) -> None:
     """Encodes fresh frames while frame.jpg asked within 2 s."""
     last_seq = -1
     while not run.stop_event.is_set():
-        if (time.time() - run._jpeg_wanted) < 2.0 and run._frame_seq != last_seq:
+        if (time.time() - run.jpeg_wanted) < 2.0 and run._frame_seq != last_seq:
             last_seq = run._frame_seq
             try:
                 j = run.jpeg_frame()
                 if j:
-                    run._last_jpeg = j
+                    run.last_jpeg = j
             except Exception:
                 swallowed()
         time.sleep(run._sidecar_dt)
@@ -79,8 +79,8 @@ class _RunBase:
         self.frames = 0                            # ⊙окно: читает `lived_judge_probe`
         self.sim_time = 0.0
         self.last_frame = None                     # POV, uint8 H×W×`planes`
-        self._last_jpeg: "bytes | None" = None
-        self._jpeg_wanted = 0.0                    # wall-ts the route last asked for a frame
+        self.last_jpeg: "bytes | None" = None
+        self.jpeg_wanted = 0.0                    # wall-ts the route last asked for a frame
         self._frame_seq = 0
         self.paired: "bool | None" = None          # None — глаз ещё не смотрел
         self.error: "str | None" = None

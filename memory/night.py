@@ -45,6 +45,13 @@ class Night:
         self._slept = night
         return None
 
+    def to_dict(self) -> dict:
+        return {"mass_waking": float(self.mass_waking)}
+
+    def wake(self, d: dict) -> None:
+        """Масса пробуждения из связки; окно ночи — заново."""
+        self.mass_waking = float(d["mass_waking"])
+
     def woke(self, mass: float) -> None:
         """Пробуждение: масса пробуждения — нынешняя, давление — ноль."""
         self.mass_waking = float(mass)

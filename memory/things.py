@@ -30,6 +30,7 @@ class ThingFloor:
         self._open = None                  # файл открытой фиксации — глаз на нём без саккады
         self._visit = None                 # место, где тело, — визит длится, пока место то же
         self._seen: list = []              # (место, вещь) осмотренного в визите — рёбра ждут границы события
+        self._att = None                   # внимание: (файл под глазом, его вид, фиксация взгляда); None — не держит
 
     def _things_core(self):
         """Объектные файлы, лениво; полоса — фовея."""
@@ -98,7 +99,7 @@ class ThingFloor:
         x = v - self._mean if self._n >= ADAPTIVE_MIN_SAMPLES else v
         self._n += 1
         self._mean += (v - self._mean) / self._n
-        what = np.exp(1j * np.asarray(bc._project(x), dtype=np.float64))
+        what = np.exp(1j * np.asarray(bc.project(x), dtype=np.float64))
         if self._wmean is None or self._wmean.shape[0] != what.shape[0]:
             self._wmean, self._wn = np.zeros_like(what), 0
         self._wn += 1
@@ -124,7 +125,7 @@ class ThingFloor:
                                          device=dev)
         cells = torch.zeros(_GRANULE, dtype=torch.float64, device=dev)
         cells[torch.topk(code[self._gran].sum(dim=1), _ACTIVE, sorted=False).indices] = 1.0
-        return bc._project(cells) % (2 * np.pi)
+        return bc.project(cells) % (2 * np.pi)
 
     def _read_dug(self, dug, pk: "str | None", wave) -> dict:
         """Медленная половина: что это — решает ОСМОТРЕННАЯ встреча (взгляд вернулся на неё саккадой — Yarbus 1967; слово
@@ -185,29 +186,42 @@ class ThingFloor:
             lex = heard if heard is not None and heard == seen else None
         return bc.lexeme_learn(lex, member, ph)
 
-    def carry(self, shift_at, dt: float, attended) -> None:
-        """Файлы едут с миром (`shift_at`) и гаснут его остатком за `dt` (с мира), кроме следимого взглядом (`attended`)."""
+    def attend(self, w, view, fixation: int) -> None:
+        """Файл вещи под глазом (`w`; None — нет) держит внимание, пока держится фиксация взгляда `fixation`; его вид —
+        слову учителя вслед (`name_attended`)."""
+        self._att = (w, view if w is not None else None, int(fixation))
+
+    def attended(self, fixation: int) -> "int | None":
+        """Файл, который держит внимание, пока держится та же фиксация (`Gaze.fixation`); иначе None."""
+        a = self._att
+        return a[0] if a is not None and a[2] == int(fixation) else None
+
+    def carry(self, shift_at, dt: float, fixation: int) -> None:
+        """Файлы едут с миром (`shift_at`) и гаснут его остатком за `dt` (с мира), кроме следимого — пока держится фиксация
+        `fixation`."""
         if self._things is not None:
-            self._things.step(shift_at, dt, attended=attended)
+            self._things.step(shift_at, dt, attended=self.attended(fixation))
 
     def prepare(self, view) -> None:
         """Проектор вида — вне замка ядра (строить дорого; под замком только читается)."""
         import numpy as np
         bc = self.rt.substrate.belief_core
         if bc is not None:
-            bc._projector.prepare(int(view.numel()) if hasattr(view, "numel") else int(np.asarray(view).size))
+            bc.prepare(int(view.numel()) if hasattr(view, "numel") else int(np.asarray(view).size))
 
-    def moment(self, view, at, saccade: bool, place: "str | None") -> "int | None":
+    def moment(self, view, at, saccade: bool, place: "str | None", fixation: int) -> "int | None":
         """Миг вещи под замком ядра: вид под глазом `view`, где она `at` (направление, рад ⊕ протяжённость, рад), была ли
         саккада, место, где тело (`place`); взгляда нет — `at` None. Файл по непрерывности взгляда (`_dig_thing`), что это — в
         этом месте (`_read_dug`), осмотренная вещь звучит среде своей волной (`publish_thing`; Игорь 10-08: зрение — тоже
-        волна). → файл под глазом | None."""
+        волна); файл держит внимание, пока держится фиксация взгляда `fixation`. → файл под глазом | None."""
         dug = self._dig_thing([view], at=None if at is None else (float(at[0]), float(at[1])),
                               extent=0.0 if at is None else float(at[2]), saccade=bool(saccade))
         laid = self._read_dug(dug, place, None)
         if laid["key"] is not None:
             self.publish_thing(laid["key"], name=laid["name"])
-        return None if dug is None else int(dug["w"])
+        w = None if dug is None else int(dug["w"])
+        self.attend(w, view, fixation)
+        return w
 
     def minded(self) -> list:
         """Что держит мысль — глазу: слова и имена окна среды, у которых есть живая вещь (`thing_of_name`), порядком окна,
@@ -308,19 +322,19 @@ class ThingFloor:
             return None
         return max((w for w in alive if self._of[w] == k), key=lambda w: float(t.trace[w]))
 
-    def _attended(self, w) -> "int | None":
-        """Файл под взглядом (`w` — `Gaze.hold["well"]`), пока мир на нём объяснён больше половины; иначе None."""
+    def _alive(self, w) -> "int | None":
+        """Файл `w`, пока мир на нём объяснён больше половины; иначе None."""
         from house.laws import HALF_SATURATED
         t = self._things
         if t is None or w is None or not 0 <= int(w) < t.trace.size or not t.trace[int(w)] > HALF_SATURATED:
             return None
         return int(w)
 
-    def looking_at(self, well, law) -> "tuple[str | None, str | None]":
-        """Для рта → (слово, сторона): имя вещи под взглядом (`well` — `Gaze.hold["well"]`), если среда его держит (видимая
+    def looking_at(self, fixation: int, law) -> "tuple[str | None, str | None]":
+        """Для рта → (слово, сторона): имя вещи под взглядом (внимание фиксации `fixation`), если среда его держит (видимая
         вещь захватила имя при резонансе); безымянное не выдумывается; глаз ничего не держит — (None, None). Сторона — от тела
         по шее закона источника `law`."""
-        w = self._attended(well)
+        w = self._alive(self.attended(fixation))
         if w is None:
             return None, None
         bc = self.rt.substrate.belief_core
@@ -344,14 +358,14 @@ class ThingFloor:
             return "сзади"
         return "справа" if az > 0.0 else "слева"
 
-    def name_attended(self, word: str, wave, place: "str | None", well, view) -> bool:
-        """Совместное внимание: слово `word` (`wave` — его волна, код уха), сказанное пока глаз держит файл (`well` —
-        `Gaze.hold["well"]`, его вид `view`: видов этаж не хранит), называет ЭТУ вещь в месте, где тело (`place`), — путём
-        слова при кадре. Зовущий держит `rt._core`. → названа ли."""
-        w = self._attended(well)
+    def name_attended(self, word: str, wave, place: "str | None", fixation: int) -> bool:
+        """Совместное внимание: слово `word` (`wave` — его волна, код уха), сказанное, пока внимание держит файл (фиксация
+        `fixation`; его вид — тот, что держит внимание), называет ЭТУ вещь в месте, где тело (`place`), — путём слова при
+        кадре. Зовущий держит `rt._core`. → названа ли."""
+        w = self._alive(self.attended(fixation))
         if w is None:
             return False
-        laid = self._read_dug(self._dig_thing([view], label=word, attended=w), place, wave)
+        laid = self._read_dug(self._dig_thing([self._att[1]], label=word, attended=w), place, wave)
         return laid["name"] is not None and self.publish_thing(laid["key"], name=laid["name"], taught=True)
 
     def sleep_things(self) -> dict:

@@ -1,6 +1,6 @@
-"""LLM gateway — OpenAI-compatible /v1/chat/completions (LM Studio by default). System prompt = what the substrate
-holds (body, going, place, thing, theme, resonance, `W_asym` completion); the mouth gathers only from it and says
-honestly when there is nothing. Sampling is the static config.
+"""LLM gateway — OpenAI-compatible /v1/chat/completions (LM Studio by default). System prompt = what the house holds
+(`Runtime.held`: body, going, place, thing, theme, the field's own continuation of the last word) and what memory brought
+up; the mouth gathers only from it and says honestly when there is nothing. Sampling is the static config.
 """
 
 from __future__ import annotations
@@ -10,13 +10,10 @@ import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from typing import Any
-
 import numpy as np
 
 from house.laws import adaptive_resonance_threshold
 from house.substrate import Substrate
-from house.swallow import swallowed
 
 
 
@@ -65,7 +62,7 @@ def _provenance_tag(src: str) -> str:
             else "")
 
 
-def _wave_resonance_lines(query_code, substrate: Substrate, top_k: int = 3, exclude=()) -> list[str]:
+def wave_resonance_lines(query_code, substrate: Substrate, top_k: int = 3, exclude=()) -> list[str]:
     """Resonant sentences → ≤ `top_k` first-person lines of the mouth's labels; a word the field let go is not said."""
     scored = _resonant_episodes(query_code, substrate, exclude)
     bc = substrate.belief_core
@@ -85,11 +82,40 @@ def _wave_resonance_lines(query_code, substrate: Substrate, top_k: int = 3, excl
     return lines
 
 
+def held_names(bc, theme: list) -> list:
+    """Держимые слова и имена среды (первые десять держимых), не вошедшие в тему, — именем своей лексемы."""
+    names = []
+    for k in bc.held_keys()[:10]:
+        if str(k).startswith(("слово:", "имя:")):
+            lx = bc.lexeme_of(k) if str(k).startswith("слово:") else None
+            nm = bc.label(lx if lx is not None else k)
+            if nm and nm not in names and nm not in theme:
+                names.append(nm)
+    return names
+
+
+def causal_lines(bc, last) -> list:
+    """Шаг «что за чем» среды от последнего прозвучавшего слова (`last` — (узел, фазы); None — не звучало), вперёд и назад
+    → строки рта."""
+    if last is None or bc.n_nodes < 2:
+        return []
+    comp = bc.causal_completion(last[1])
+    w = bc.label(last[0])
+    c = bc.label(comp["cause"][0]) if comp["cause"] else None
+    e = bc.label(comp["effect"][0]) if comp["effect"] else None
+    parts = []
+    if w and c:
+        parts.append(f"- перед «{w}» у меня обычно стоит «{c}»")
+    if w and e:
+        parts.append(f"- после «{w}» само собой ждёт «{e}»")
+    return parts
+
+
 class LLMGateway:
     """OpenAI-compatible HTTP caller (urllib, no SDK)."""
 
-    def __init__(self, config: LLMConfig | None = None):
-        self.config = config or LLMConfig()
+    def __init__(self, config: LLMConfig):
+        self.config = config
 
     def active(self) -> bool:
         """Рот есть: локальный сервер или удалённый с ключом."""
@@ -100,120 +126,40 @@ class LLMGateway:
             return True
         return bool(self.config.api_key)
 
-    def chat(
-        self,
-        user_message: str,
-        substrate: Substrate,
-        runtime: Any | None = None,
-        history: list[dict] | None = None,
-        query_code: Any = None,
-        wave_lines: list[str] | None = None,
-    ) -> str:
-        """System = one gathering instruction + what the substrate holds now, first person — never narrated state or a
-        «behave like» line. `history` — prior turns (None = one turn); `wave_lines` — resonance already computed
-        (None → from `query_code`)."""
-        # lines carry no sim scores, so the LLM never echoes them
-        wave_context = ""
-        if ((wave_lines is not None or query_code is not None) and runtime is not None
-                and len(substrate.hippocampus) > 0):
-            # how much surfaces is the confidence: several on strong resonance, none on weak
-            if wave_lines is None:
-                wave_lines = _wave_resonance_lines(query_code, substrate, top_k=3)
-            if wave_lines:
-                wave_context = "\n\nВсплыло в памяти:\n" + "\n".join(wave_lines)
-
-        # шаг по `W_asym` от последнего слова, вперёд и назад
-        causal_context = ""
-        if runtime is not None:
-            try:
-                _lh = runtime._last_heard
-                _bcc = substrate.belief_core
-                if _lh is not None and _bcc.n_nodes >= 2:
-                    comp = _bcc.causal_completion(_lh[1])
-                    parts = []
-                    _w = _bcc.label(_lh[0])
-                    _c = _bcc.label(comp["cause"][0]) if comp.get("cause") else None
-                    _e = _bcc.label(comp["effect"][0]) if comp.get("effect") else None
-                    if _w and _c:
-                        parts.append(f"- перед «{_w}» у меня обычно стоит «{_c}»")
-                    if _w and _e:
-                        parts.append(f"- после «{_w}» само собой ждёт «{_e}»")
-                    if parts:
-                        causal_context = ("\n\nМоё поле само продолжает последнее услышанное слово:\n"
-                                          + "\n".join(parts))
-            except Exception:
-                swallowed()
-
-        abstraction_context = ""
-        try:
-            _bc = substrate.belief_core
-            _theme = [str(w) for w in (runtime.theme() if runtime is not None else [])]
-            _names = []
-            for _k in _bc.held_keys()[:10]:
-                if str(_k).startswith(("слово:", "имя:")):
-                    _lx = _bc.lexeme_of(_k) if str(_k).startswith("слово:") else None
-                    _nm = _bc.label(_lx if _lx is not None else _k)
-                    if _nm and _nm not in _names and _nm not in _theme:
-                        _names.append(_nm)
-            _parts = []
-            if _theme:
-                _parts.append("о чём: " + ", ".join(_theme))
-            if _names:
-                _parts.append("держится: " + ", ".join(_names[:6]))
-            if _parts:
-                abstraction_context = ("\n\nМоя мысль сейчас в целом про это, и говорю я "
-                                       "с этого уровня:\n" + " · ".join(_parts))
-        except Exception:
-            swallowed()
-
+    def chat(self, user_message: str, held: dict, history: "list[dict] | None" = None, wave_lines=()) -> str:
+        """System = one gathering instruction + what the house holds now (`held` — `Runtime.held`), first person — never
+        narrated state or a «behave like» line. `history` — prior turns; `wave_lines` — memory resonance already computed."""
+        # lines carry no sim scores, so the LLM never echoes them; how much surfaces is the confidence
+        wave_context = ("\n\nВсплыло в памяти:\n" + "\n".join(wave_lines)) if wave_lines else ""
+        causal_context = ("\n\nМоё поле само продолжает последнее услышанное слово:\n" + "\n".join(held["causal"])
+                          if held["causal"] else "")
+        parts = []
+        if held["theme"]:
+            parts.append("о чём: " + ", ".join(held["theme"]))
+        if held["names"]:
+            parts.append("держится: " + ", ".join(held["names"][:6]))
+        abstraction_context = ("\n\nМоя мысль сейчас в целом про это, и говорю я с этого уровня:\n" + " · ".join(parts)
+                               if parts else "")
         directive = "/no_think\n" if self.config.no_think else ""
-
         # the body, its own block: a load is not a mood
-        body_context = ""
-        if runtime is not None:
-            try:
-                _body = runtime.vestibular.how_is_my_body(runtime.loop.strained)
-                if _body:
-                    body_context = f"\nТелом мне сейчас так: {'; '.join(_body)}."
-            except Exception:
-                swallowed()
-
-        going_context = ""
-        if runtime is not None:
-            try:
-                _go = runtime.acts.how_i_go(runtime.law, runtime.body.flow, runtime.path.reading)
-                if _go:
-                    going_context = f"\nСейчас: {'; '.join(_go)}."
-            except Exception:
-                swallowed()
-
+        body_context = f"\nТелом мне сейчас так: {'; '.join(held['body'])}." if held["body"] else ""
+        going_context = f"\nСейчас: {'; '.join(held['going'])}." if held["going"] else ""
         # the map's read, not sight (`docs/eye.md` §13)
         place_context = ""
-        try:
-            _w = runtime.place.where_am_i() if runtime is not None else None
-            if _w is not None:
-                _known, _ahead = _w
-                _parts = ["знакомое место" if _known else "новое место, я тут впервые"]
-                if _ahead:
-                    _parts.append("за поворотом — место, где я уже был")
-                place_context = f"\nЯ сейчас здесь: {'; '.join(_parts)}."
-        except Exception:
-            swallowed()
-
+        if held["where"] is not None:
+            known, ahead = held["where"]
+            where = ["знакомое место" if known else "новое место, я тут впервые"]
+            if ahead:
+                where.append("за поворотом — место, где я уже был")
+            place_context = f"\nЯ сейчас здесь: {'; '.join(where)}."
         # слово вещи под взглядом ⊕ сторона тела; безымянная вещь молчит — рту нечего выдумывать
-        thing_context = ""
-        try:
-            _t, _s = (runtime.thing.looking_at(runtime.gaze.hold["well"], runtime.law) if runtime is not None
-                      else (None, None))
-            if _t:
-                thing_context = f"\nЯ сейчас смотрю на: {_t}" + (f", {_s}" if _s else "") + "."
-        except Exception:
-            swallowed()
+        word, side = held["looking"]
+        thing_context = (f"\nЯ сейчас смотрю на: {word}" + (f", {side}" if side else "") + ".") if word else ""
         blocks = (f"{body_context}{going_context}{place_context}{thing_context}{abstraction_context}{wave_context}"
                   f"{causal_context}")
         # рот только собирает из данного; не дано ничего — честное «нет» (слово хозяина)
         instruction = (
-            f"Ты {substrate.name or 'baddle'}. Ниже — всё, что у тебя сейчас есть. Всплывшее в памяти — это твоё "
+            f"Ты {held['name']}. Ниже — всё, что у тебя сейчас есть. Всплывшее в памяти — это твоё "
             "знание. О чём держится мысль и что поле само продолжает — не знание, а чем ты сейчас занят: из этого "
             "не отвечают и вслух его не зачитывают. Как телу, как ты едешь и где ты — это про тебя. Ответь на сообщение своими "
             "словами, коротко, от первого лица, собрав ответ только из этого; ничего не добавляй от себя. Если "
@@ -228,14 +174,6 @@ class LLMGateway:
         messages.append({"role": "user", "content": user_message})
 
         return self._call_api(messages)
-
-    def chat_and_record(self, user_message: str, substrate: Substrate, runtime: Any,
-                        **kwargs: Any) -> tuple[int, int, str]:
-        """→ (индекс входа, индекс ответа, ответ), обе реплики в ленте."""
-        user_idx = runtime._record_turn("user", user_message)
-        response = self.chat(user_message, substrate, runtime=runtime, **kwargs)
-        response_idx = runtime._record_turn("baddle", response)
-        return user_idx, response_idx, response
 
     def _call_api(self, messages: list[dict]) -> str:
         """POST /v1/chat/completions → assistant content; RuntimeError on a failed request."""

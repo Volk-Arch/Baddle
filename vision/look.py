@@ -9,15 +9,42 @@ from types import SimpleNamespace
 import numpy as np
 
 
-#: окно прожитого глаза, с мира: история неожиданности шага — одно, живьём и на записи
-EVENT_WINDOW_S = 6.0
-
-
 def ordinary():
     """«Из ряда вон» глаза: медиана ⊕ два робастных разброса своей истории в окне (кадр-разрыв бар не поднимает); не
     прожита — молчит."""
-    from house.laws import OUT_OF_ORDINARY, Lived
+    from house.laws import EVENT_WINDOW_S, OUT_OF_ORDINARY, Lived
     return Lived(EVENT_WINDOW_S, 30, OUT_OF_ORDINARY, robust=True)
+
+
+def _look_cell(x, y) -> tuple:
+    """Клетка сетчатки над направлением (x, y), рад → (номер, внутри ли поля)."""
+    from house.laws import TWO_PI
+    from vision.eye import default_eye
+    eye = default_eye()
+    n_r, n_s = eye.rings, eye.spokes
+    e = np.hypot(x, y)
+    a = np.remainder(np.arctan2(y, x), TWO_PI)
+    r = np.searchsorted(np.asarray(eye.edge, dtype=float), e, side="right") - 1
+    ok = (r >= 0) & (r < n_r)
+    sp = np.remainder(np.floor(a / (TWO_PI / n_s) + 0.5).astype(np.int64), n_s)
+    return np.clip(r, 0, n_r - 1) * n_s + sp, ok
+
+
+def head_view(sight, amp, col) -> SimpleNamespace:
+    """КАРТА ГОЛОВЫ: клетки головы берут громкость мод `amp` (R, S, O) и цвет поля `col` (R, S) у покрывающей клетки
+    взгляда — куда бы ни смотрел глаз, место одно; сцену узнают по грубой периферии (Larson & Loschky 2009).
+    → (amp, hue, back — клетка головы под каждой клеткой взгляда, −1 вне поля)."""
+    from vision.eye import cell_dirs, default_eye
+    eye = default_eye()
+    ecc, alpha = np.asarray(eye.ecc_of(), dtype=float), np.asarray(eye.alpha, dtype=float)
+    g = (float(sight.gaze[0]), float(sight.gaze[1]))
+    hx, hy = cell_dirs(ecc, alpha)                                  # центры клеток головы
+    idx, ok = _look_cell(hx - g[0], hy - g[1])
+    a = np.asarray(amp)
+    amp = np.where(ok[..., None], a.reshape(-1, a.shape[2])[idx], 0.0)
+    hue = np.where(ok, np.asarray(col).reshape(-1)[idx], 0.0)
+    back, bok = _look_cell(*cell_dirs(ecc, alpha, g))               # клетки взгляда в системе головы
+    return SimpleNamespace(amp=amp, hue=hue, back=np.where(bok, back, -1))
 
 
 class Vision:
@@ -85,7 +112,7 @@ class Vision:
         from body.self_motion import on_head
         # куда идёт тело в системе головы (фокус расширения): вперёд тела — против поворота шеи; обернулась — пространство
         #   тела разворачивается кругом
-        forward = on_head(np.pi if own["back"] else 0.0, 0.0, 0.0 if own["neck"] is None else own["neck"])
+        forward = on_head(own["travel"], 0.0, own["head"])
         goes = law is not None and "g_lat" in law
         reader, rargs = rider(sight, own["step_s"])
         w = self.field().step(sight, turn=own["turn"], eye=eye, saccade=saccade, forward=forward if goes else None,
@@ -109,7 +136,7 @@ class Vision:
         головы — месту. `own` — своё движение головы (`Head.feel`); `law` — закон источника (оптика, отолиты); вещь — докуда
         поле держит то же, что под фовеей (`InnerEye.reach`). → снимок мига: всё, что нужно пути, памяти, акту и взгляду, не
         заглядывая в живые органы."""
-        from memory.places import head_view, layout
+        from memory.places import layout
         from vision.eye import default_eye, parvo_eye
         from vision.optics import optics_of
         fr = self.eye_frame(frame, frame_right, optics_of({} if law is None else law))
