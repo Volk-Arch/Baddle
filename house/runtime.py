@@ -49,6 +49,7 @@ class Runtime(PersistenceMixin):
         from memory.night import Night
         self.night = Night()
         self._pressure: float = 0.0
+        self._fed_at = float("-inf")                    # с мира, когда двери кадра кормили дом последний раз
         from hearing.ear import Ear
         self.ear = Ear(lambda: self.substrate.belief_core)   # ухо слышит в ширину среды дома
         self.llm_gateway = LLMGateway(llm_config or _default_llm_config())
@@ -129,7 +130,11 @@ class Runtime(PersistenceMixin):
         self.at(self.heart.t_next, self._heartbeat)
 
     def _heartbeat(self) -> None:
-        self.at(self.heart.beat(self.substrate.belief_core), self._heartbeat)
+        """Удар: следующий взводится прежде систолы — упавшая систола сердца не останавливает."""
+        bc = self.substrate.belief_core
+        t0 = self.heart.beat(bc)
+        self.at(self.heart.t_next, self._heartbeat)
+        self.heart.systole(bc, t0)
 
     # ── дверь кадра ──
 
@@ -142,6 +147,7 @@ class Runtime(PersistenceMixin):
         свою сборку в поле на `dt`. `scripts/_tracts.py` passes only the keywords named here: a renamed parameter silently
         drops out."""
         from house.moment import eye_moment, lived_moment, motor_moment
+        self._fed_at = self._clock                      # дверь кормится — дом бодрствует (Moruzzi & Magoun 1949)
         if crashed:
             self.appraise(min(1.0, float(crash_speed)))                 # удар — испуг
         if not parvo:
@@ -216,9 +222,9 @@ class Runtime(PersistenceMixin):
         self.loop.moment(self.substrate, dt=self.MOMENT_S)
 
     def _held(self) -> bool:
-        """Тело живёт мир (прогон ведёт кадры) или речь ещё звучит — сна нет."""
-        run = self.drive_run
-        return (run is not None and run.running) or self.talk.end() > self._clock
+        """Дверь кадра кормила дом в этот миг или речь ещё звучит — сна нет: бодрствование держит вход чувств (Moruzzi &
+        Magoun 1949; Saper, Scammell & Lu 2005), не знание о прогоне."""
+        return self._clock - self._fed_at < self.MOMENT_S or self.talk.end() > self._clock
 
     def speaks_until(self, voice: str) -> float:
         """С мира, когда смолкнет поставленное голосом `voice` (собеседник, книга, свой) — не раньше, чем сейчас."""

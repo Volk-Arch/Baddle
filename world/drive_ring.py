@@ -186,7 +186,7 @@ class DriveRing:
     def depth_law(self, meta=None) -> dict:
         """Закон источника: оптика из заголовка, тело — из меты кадра; необъявленное не подставляется."""
         hd = self.header
-        law = {"fov_deg": float(hd[H_DL_FOV]), "v_design": float(hd[H_DL_V]),
+        law = {"fov_deg": float(hd[H_DL_FOV]),
                "eye_h": float(hd[H_DL_EYE_H]), "baseline": float(hd[H_DL_BASE]), "planes": PLANES}
         law["toe"] = float(hd[H_DL_TOE])
         if float(hd[H_DL_HALF]) > 0.0:

@@ -77,9 +77,9 @@ class Recording:
     @property
     def law(self) -> dict:
         """Закон источника: оптика записи ⊕ объявления `carla_host`."""
-        from world.carla_host import CARLA_BASELINE_M, EYE_H_M, G_MS2, V_DESIGN_MS
+        from world.carla_host import CARLA_BASELINE_M, EYE_H_M, G_MS2
         law = {"fov_deg": self._optics[0], "toe": self._optics[1], "eye_h": float(EYE_H_M),
-               "baseline": float(CARLA_BASELINE_M), "v_design": float(V_DESIGN_MS), "gravity": float(G_MS2)}
+               "baseline": float(CARLA_BASELINE_M), "gravity": float(G_MS2)}
         if self._half is not None:
             law["half"] = self._half
         return law
@@ -91,57 +91,33 @@ class Recording:
         return math.radians(-float(self.poses[i, _POSE_PITCH]))
 
     def body_at(self, i: int) -> dict:
-        """Тело кадра → перегрузка, рыскание, чем вели (датчик или производные позы); {} без позы."""
+        """Тело кадра → перегрузка, рыскание, чем вели (датчики записи); {} без позы."""
         if self.poses is None or self.poses.shape[1] <= _POSE_ROLL or self.n < 3:
             return {}
-        if self.t is not None:
-            j = min(max(0, int(i)), self.n - 1)
-            p = self.poses
-            out = {"g_lon": float(p[j, _POSE_G_LON]),
-                   "g_lat": float(p[j, _POSE_G_LAT]),
-                   "yaw_rate": float(p[j, _POSE_YAW_RATE]),
-                   # ведёт запись: петля тела разомкнута, учит только исход
-                   "steer": float(p[j, _POSE_STEER]), "throttle": float(p[j, _POSE_THROTTLE]), "foreign": True}
-            if p.shape[1] > _POSE_NECK:
-                out["neck"] = float(p[j, _POSE_NECK])
-            return out
-        # без датчика: dv/dt и v·dψ/dt на `FRAME_DT`
-        j = min(max(1, int(i)), self.n - 2)
+        j = min(max(0, int(i)), self.n - 1)
         p = self.poses
-        v0, v1 = float(p[j - 1, _POSE_SPEED]), float(p[j + 1, _POSE_SPEED])
-        y0, y1 = math.radians(float(p[j - 1, _POSE_YAW])), math.radians(float(p[j + 1, _POSE_YAW]))
-        dy = (y1 - y0 + math.pi) % (2 * math.pi) - math.pi
-        turn = dy / (2.0 * FRAME_DT)
-        return {"g_lon": (v1 - v0) / (2.0 * FRAME_DT),
-                "g_lat": float(p[j, _POSE_SPEED]) * turn,
-                "yaw_rate": turn, "foreign": True}
+        out = {"g_lon": float(p[j, _POSE_G_LON]),
+               "g_lat": float(p[j, _POSE_G_LAT]),
+               "yaw_rate": float(p[j, _POSE_YAW_RATE]),
+               # ведёт запись: петля тела разомкнута, учит только исход
+               "steer": float(p[j, _POSE_STEER]), "throttle": float(p[j, _POSE_THROTTLE]), "foreign": True}
+        if p.shape[1] > _POSE_NECK:
+            out["neck"] = float(p[j, _POSE_NECK])
+        return out
 
     def drive(self, body, i: int) -> None:
-        """Каналы и отолиты кадра → `Body.feel` (толчок — в высотах глаза кадра); без гироскопа — разность курса назад, не
-        центральная (телепорт круга рвёт мир тем же кадром)."""
+        """Каналы и отолиты кадра → `Body.feel` (толчок — в высотах глаза кадра), на часах записи."""
         if self.poses is None or self.poses.shape[1] <= _POSE_YAW:
             return
-        if self.t is not None:
-            j = min(max(0, int(i)), self.n - 1)
-            b = self.body_at(j)
-            # тангаж — смена позы (гироскопа тангажа запись не несёт)
-            dp = -(float(self.seat_pitch(j) or 0.0) - float(self.seat_pitch(j - 1) or 0.0)) if j > 0 else 0.0
-            lw = self.law_at(j)
-            if body.feel(yaw=float(b["yaw_rate"]) * self.dt, pitch=dp, dt=self.dt, at=float(self.t[j]),
-                         push=float(b["g_lon"]) / float(lw["eye_h"]), gravity=float(lw["gravity"]) / float(lw["eye_h"])):
-                # запись на ходу: тело просыпается с ходом и наклоном первого мига (начальное условие прибора)
-                body.wake(float(self.poses[j, _POSE_SPEED]) / float(lw["eye_h"]), -float(self.seat_pitch(j) or 0.0))
-            return
-        j = int(i)
-        dyaw = 0.0
-        if 0 < j < self.n:
-            y0, y1 = math.radians(float(self.poses[j - 1, _POSE_YAW])), math.radians(float(self.poses[j, _POSE_YAW]))
-            dyaw = (y1 - y0 + math.pi) % (2 * math.pi) - math.pi
+        j = min(max(0, int(i)), self.n - 1)
         b = self.body_at(j)
-        # производная позы — тяжести нет
-        body.feel(yaw=dyaw, dt=FRAME_DT,
-                  push=float(b["g_lon"]) / float(self.law_at(min(j, self.n - 1))["eye_h"]) if "g_lon" in b else 0.0,
-                  gravity=0.0)
+        # тангаж — смена позы (гироскопа тангажа запись не несёт)
+        dp = -(float(self.seat_pitch(j) or 0.0) - float(self.seat_pitch(j - 1) or 0.0)) if j > 0 else 0.0
+        lw = self.law_at(j)
+        if body.feel(yaw=float(b["yaw_rate"]) * self.dt, pitch=dp, dt=self.dt, at=float(self.t[j]),
+                     push=float(b["g_lon"]) / float(lw["eye_h"]), gravity=float(lw["gravity"]) / float(lw["eye_h"])):
+            # запись на ходу: тело просыпается с ходом и наклоном первого мига (начальное условие прибора; B6)
+            body.wake(float(self.poses[j, _POSE_SPEED]) / float(lw["eye_h"]), -float(self.seat_pitch(j) or 0.0))
 
     def law_at(self, i: int) -> dict:
         """Закон кадра: оптика ⊕ высота глаза захвата ⊕ тело кадра ⊕ время мира `t`."""

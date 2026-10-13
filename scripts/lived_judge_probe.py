@@ -525,6 +525,7 @@ def live(condition: str, rt=None) -> dict:
         rec["steps"] = record_steps(rt, lambda: getattr(tl, "sim", float("nan")))
 
     _ws = rt.vision.world_step
+    from world.carla_host import V_DESIGN_MS                     # проектный ход — единица судьи
 
     def world_step(sight, own, *a, **kw):
         out = _ws(sight, own, *a, **kw)
@@ -533,8 +534,8 @@ def live(condition: str, rt=None) -> dict:
         rec["surprise"].append(float("nan") if w["suppressed"] else float(w["surprise"]))
         # чтение органа — темп тела: поток земли в доле проектного хода (метры и проектный ход знает прибор)
         _law = rt.law
-        rec["step_pace"].append(float(body.flow) * float(_law["eye_h"]) / float(_law["v_design"])
-                                if _law and "v_design" in _law and body.flow == body.flow else float("nan"))
+        rec["step_pace"].append(float(body.flow) * float(_law["eye_h"]) / V_DESIGN_MS   # проектный ход знает прибор
+                                if _law and body.flow == body.flow else float("nan"))
         rec["step_world_pace"].append(world_pace_at(float(at) if at is not None                       # ход по позе мира
                                                     else float(getattr(tl, "sim", float("nan")))))
         rec["explained"].append(float(w["explained"]))
