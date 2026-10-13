@@ -181,7 +181,7 @@ class Cone:
     def _pose(self) -> "tuple | None":
         """Поза глаз в системе хода (голова назад — глаза у зада кузова) → (x, y, курс)."""
         x, y, h = self.rt.body.now()
-        if not self.rt.vision._back:
+        if not self.rt.head.back:
             return x, y, h
         r = body_length(self.rt.law)
         h = h + np.pi
@@ -225,7 +225,7 @@ class Cone:
             self.edges = np.c_[Xe, Ye, edges[:, 2:]] if len(edges) else np.zeros((0, 2 + len(READINGS)))
 
     def turned(self) -> None:
-        """Голова обернулась: курс, стоявшее и ждущие — заново (замок держит `Vision.world_step`)."""
+        """Голова обернулась: курс, стоявшее и ждущие — заново (замок держит `Head.turn`)."""
         with self._lock:
             self._course = None
             if self._stood is not None:
@@ -252,7 +252,7 @@ class Cone:
                 return
             law = self.rt.law
             front, body = body_front(law), body_length(law)
-            ahead, behind = (0.0, body + front) if self.rt.vision._back else (front, body)   # глядя назад, глаза у зада
+            ahead, behind = (0.0, body + front) if self.rt.head.back else (front, body)   # глядя назад, глаза у зада
             t, keep = self._clock(), []
             near = NEAR_POINT * 2.0 ** (1.0 / QUARTERS)        # ближняя доля дали
             w = self.weights()                                  # до исхода — мера удивления
@@ -345,7 +345,7 @@ class Cone:
         wit = self._witness
         if wit is None or wit["source"] != sight.source or len(wit["flow"]) != rings:
             wit = self._witness = lived(sight.source, rings)
-        gear = -1.0 if self.rt.vision._back else 1.0                            # глядя назад, пятясь — вперёд
+        gear = -1.0 if self.rt.head.back else 1.0                            # глядя назад, пятясь — вперёд
         D = wit["D"].center()
         reach = None if self._reach is None else self._reach.center()
         return np.r_[gear * float(body.flow) * float(step_s), max(float(step_s), 1e-9), 0.0 if D is None or not D > 0.0 else D,

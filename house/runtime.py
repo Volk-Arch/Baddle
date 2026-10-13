@@ -115,13 +115,16 @@ class Runtime(PersistenceMixin):
         from body.cerebellum import Cerebellum
         from body.heart import Heart
         from body.reflexes import Wheel
-        from body.self_motion import Body
+        from body.path import Cone
+        from body.self_motion import Body, Head
         from body.vestibular import Vestibular
         from memory.places import PlaceFloor
         from memory.things import ThingFloor
         from vision.colliculus import Gaze
         from vision.look import Vision
         self.body = Body(self.MOMENT_S)    # своё движение: интегралы каналов и отолитов, путь в своей одометрии
+        self.head = Head()                 # шея и часы кадра
+        self.path = Cone(self)             # пространство тела
         self.law = None                    # закон источника последнего тонкого тика (вход, не орган)
         self.cerebellum = Cerebellum()     # чем тело отвечает на свою тягу и чего бояться
         self.vision = Vision(self)
@@ -138,7 +141,7 @@ class Runtime(PersistenceMixin):
     def feed_video_frame(self, frame, frame_right=None, depth_law=None, crashed=False, crash_speed=0.0,
                          dt=0.18, parvo=False, below=False) -> dict:
         """Кадр пары ⊕ закон источника → след. Тонкий такт (`parvo` ложно) — тело: чем кадр прожит (`Wheel.live_frame`),
-        каналы ⊕ отолиты (`Body.sense`), руль по пути (`_motor_emit`); глазной миг (`Vision.moment`) — у кого есть кадр:
+        каналы ⊕ отолиты (`Body.sense`), руль по пути (`_motor_emit`); глазной миг (`house/moment.eye_moment`) — у кого есть кадр:
         `frame` None — тонкий такт без глаза. `parvo` — поток глаза: тело не чувствует (поворот копился бы вдвое) и не
         рулит. `below` — боль снизу (колёса о край земли), не удар о тело. Увиденное держит свою сборку в поле на `dt`.
         `scripts/_tracts.py` passes only the keywords named here: a renamed parameter silently drops out."""
@@ -149,7 +152,8 @@ class Runtime(PersistenceMixin):
             self.law = depth_law
         if frame is not None:
             self._frame_dt = float(dt)
-        trace = {"thin": True} if frame is None else self.vision.moment(frame, frame_right, depth_law, dt)
+        from house.moment import eye_moment
+        trace = {"thin": True} if frame is None else eye_moment(self, frame, frame_right, depth_law, dt)
         if not parvo:
             self.wheel._motor_emit(trace, depth_law)
         return trace

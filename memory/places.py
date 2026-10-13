@@ -260,7 +260,7 @@ class PlaceFloor:
         self._place_dug_since = 0.0        # ход от последнего вида, высот глаза
         self._place_at = None              # вид, у которого тело узнало себя: положение порядком, не поза
 
-    def _scene_layout(self, hv) -> "np.ndarray":
+    def layout(self, hv) -> "np.ndarray":
         """Раскладка места на карте головы: внешняя треть колец ⊕ цвет поверхности поля (фовеи, перенесённый, не цвет
         периферии), половины единичные; без цвета места не различаются. Равномерная сетка — второй глаз: у её клеток нет
         эксцентриситета (`planning/rejected.md`)."""
@@ -270,7 +270,7 @@ class PlaceFloor:
 
     @staticmethod
     def layout_width() -> int:
-        """Ширина `_scene_layout`."""
+        """Ширина `layout`."""
         from vision.eye import ORIENTS, RINGS, SPOKES
         return (RINGS - 2 * RINGS // 3) * SPOKES * ORIENTS + 2 * RINGS * SPOKES
 
@@ -306,9 +306,19 @@ class PlaceFloor:
         v = str(view or "")
         return int(v[1:]) if v.startswith("p") and v[1:].isdigit() else None
 
-    def _place_moment(self, f, walked, event: bool, cut_since: bool) -> dict:
-        """«Где я» по раскладке `f`; `walked` — ход, высот глаза; `event` — событие мира (кончает место); `cut_since` —
-        разрыв мира. → {view}."""
+    def here(self) -> "str | None":
+        """Где тело — узел места; между ямами — последнее, где было (контекст непрерывен: ты ещё на той улице)."""
+        p = self._place_cur if self._place_cur is not None else self._place_prev
+        return f"место:p{p}" if p is not None else None
+
+    def expected(self, view) -> "np.ndarray | None":
+        """Раскладка ожидаемого места (`view` — «p…») — средняя его видов; None — не место."""
+        w = self._place_index(view)
+        return self._places_core().mean(w) if w is not None else None
+
+    def moment(self, f, walked, event: bool, cut_since: bool) -> dict:
+        """Миг места: «где я» по раскладке `f` (`layout`); `walked` — ход, высот глаза; `event` — событие мира (кончает
+        место); `cut_since` — разрыв мира. → {view}."""
         pf = self._places_core()
         if f.size == 0 or not np.any(f):
             return {"view": None}

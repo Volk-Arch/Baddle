@@ -148,7 +148,7 @@ class Wheel:
         self.rt.vestibular._feel_load(g_lat, g_lon)    # грани читают прожитое ДО тика
         # исход — полю своих дуг: больно или прошёл; стоит ли — весь лаг: удар гасит ход тиком позже
         still = self._standing() and not any(r[2] for r in self._tail)
-        self.rt.vision.cone.outcome(bool(crashed), bool(crashed) and bool(below), still)
+        self.rt.path.outcome(bool(crashed), bool(crashed) and bool(below), still)
         loom = self.looming()
         self._tail.append((cb._t, loom, not self._standing()))
         while self._tail and self._tail[0][0] < cb._t - float(LAGS[-1]):
@@ -254,7 +254,7 @@ class Wheel:
     def _motor_emit(self, trace, law) -> None:
         """Команда в `trace["motor"]`: руль (`_hands`), педаль (`_feet`), шея (`_neck_pull`); `why`: free — глаз читает ·
         blind — нет · no_body — тела нет; `field` — путь, как его прочли звенья."""
-        self.rt.vision.cone.thin()                    # путь такта — и с закрытыми глазами
+        self.rt.path.thin()                    # путь такта — и с закрытыми глазами
         if law is None:
             self._motor_steer = self._motor_throttle = self._neck = 0.0
             trace["motor"] = {"steer": 0.0, "throttle": 0.0, "why": "no_body", "field": None, "neck": 0.0}

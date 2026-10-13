@@ -1,7 +1,7 @@
-"""Зрение (`rt.vision`): ОДИН ВЗГЛЯД НА МИГ (`moment`): своё движение за шаг (`feel`) → куда глаз смотрит (`Gaze.now`) →
-взгляд ⊕ шаг стоячего поля ⊕ клетки пути одним чтением (`look_moment`) → узнавание (`recognise_moment`) → что сделал акт →
-куда смотреть дальше (`Gaze.next`). Держит разложение, взгляд, стоячее поле, прожитое шага (`world`), `event` · `memorable`,
-истории неожиданности и заряда."""
+"""Зрение (`rt.vision`): глаз ⊕ стоячее поле — что видит миг (`see`): взгляд ⊕ шаг стоячего поля ⊕ клетки пути одним
+чтением, и всё, что едет с миром (путь тела, метки осмотра, файлы вещей, шаг тела), событие мира, вид вещи под фовеей, карта
+головы для места. Миг целиком ставит дом (`house/moment`). Держит разложение, взгляд, стоячее поле, прожитое шага (`world`),
+`event` · `memorable`, истории неожиданности и заряда."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -31,45 +31,12 @@ class Vision:
         self._look = None                # (разложение, взгляд); прошлый даёт сведение
         self._inner = None               # стоячее поле
         self.frame = None                # разложение последнего шага поля
-        self.when = 0.0                  # часы кадра, с
-        self._when_prev = None
-        self._neck_prev = None           # шея прошлого шага, рад
-        self._back = None                # голова смотрит назад; None — ещё не смотрела
-        self._neck_now = 0.0             # шея этого шага, рад
         self.world = None                # shift · surprise · explained · путь
-        from body.path import Cone
-        self.cone = Cone(rt)             # пространство тела
         self.event = False               # неожиданность из ряда вон
         self.memorable = False           # событие ⊕ заряд
         self._appraised = None
         self._surprise_hist = None
         self._charge_hist = None
-
-    # ── миг ──
-    def moment(self, frame, frame_right=None, law=None, dt: float = 0.18) -> dict:
-        """Миг глаза по кадру пары → след {thin, paired}. `law` — закон источника этого кадра (без него — прошлый)."""
-        rt = self.rt
-        arr = np.asarray(frame)
-        ex = rt.gaze._expectation()          # до шага мира
-        at = (law or {}).get("t")               # время мира кадра
-        neck = (law or {}).get("neck")          # шея этого кадра, рад; у тела без шеи ключа нет
-        own = self.feel(rt.body, at, neck)                  # прежде, чем глаз двинется
-        gaze, eye, saccade = rt.gaze.now(own)
-        from vision.optics import optics_of
-        optics = optics_of(rt.law or {})
-        # каждый кадр, даже если взгляд стоит: вид вещи копится кадрами
-        m = self.look_moment(arr, frame_right=frame_right, gaze=gaze,
-                             body=rt.body, at=at, own=own, eye=eye,
-                             saccade=saccade, neck=neck, optics=optics)
-        known = self.recognise_moment(m)
-        rt.acts.moment(m, law, float(dt))
-        # файл вещи под глазом держит внимание; её вид — слову учителя вслед
-        dug = m["dug"]
-        st = rt.gaze.hold
-        st["well"], st["view"], st["name"], st["conf"] = ((int(dug["w"]), m["view"], known["name"], known["conf"])
-                                                          if dug is not None else (None, None, None, 0.0))
-        rt.gaze.next(m, ex, own, dt)
-        return {"thin": False, "paired": bool(m["paired"])}
 
     # ── кадр ──
     def eye_frame(self, image, right=None, optics=None):
@@ -125,29 +92,7 @@ class Vision:
             inner = self._inner = InnerEye()
         return inner
 
-    # ── своё движение ⊕ шаг мира ──
-    def feel(self, body=None, at=None, neck=None) -> dict:
-        """Своё движение за шаг, до движения глаза (VOR): тело (`Body.take`) ⊕ шея = поворот головы. `at` — время мира
-        кадра (None — всё накопленное); `neck` — шея, рад: дальше четверти оборота голова смотрит назад, и тело идёт туда,
-        куда она смотрит. → {step_s, took, turn, at, back, flip — обернулась или вернулась}; без тела поворота нет."""
-        # время мира источника, иначе часы тела; без обоих часов нет — история не стареет
-        self.when = float(at) if at is not None else (float(body.t_sum) if body is not None else 0.0)
-        step_s = 0.0 if self._when_prev is None else max(0.0, self.when - self._when_prev)   # с
-        self._when_prev = self.when
-        took = turn = None
-        if body is not None:
-            # одно чтение интегралов на шаг; доложенное, пока шаг идёт, достанется следующему
-            took = body.take(at)
-            turn = took[:2]
-            if neck is not None:
-                # поле в системе головы: приор — поворот тела ⊕ шеи; путь тела шея не трогает
-                turn = (turn[0] + (0.0 if self._neck_prev is None else float(neck) - self._neck_prev), turn[1])
-                self._neck_prev = float(neck)
-        from body.self_motion import looks_back
-        back = neck is not None and looks_back(neck)
-        flip = self._back is not None and back != self._back
-        return {"step_s": step_s, "took": took, "turn": turn, "at": at, "back": back, "flip": flip}
-
+    # ── шаг мира ──
     def world_step(self, fr, sight, own, body=None, eye=(0.0, 0.0), saccade: bool = False, neck=None, look=None,
                    verge: float = 0.0) -> dict:
         """Шаг мира раз на кадр: поле переносится ходом и впитывает взгляд; поворот головы (`own`) — приор хода; `eye` —
@@ -161,18 +106,15 @@ class Vision:
         #   тела разворачивается кругом
         from body.self_motion import on_head
         back = bool(own["back"])
-        with self.cone._lock:                       # разом для тонкого такта
-            if own["flip"]:
-                self.cone.turned()
-            self._back, self._neck_now = back, 0.0 if neck is None else float(neck)
-        forward = on_head(np.pi if back else 0.0, 0.0, self._neck_now)
+        rt.head.turn(own, neck, rt.path)
+        forward = on_head(np.pi if back else 0.0, 0.0, rt.head.neck)
         # набегает только на идущее тело: без отолитов (`g_lat` закона источника) тела нет
         goes = rt.law is not None and "g_lat" in rt.law
         # путь читает клетки одной записью с шагом поля
-        rd = self.cone.reader(np.shape(sight.seen))
+        rd = rt.path.reader(np.shape(sight.seen))
         w = self.field().step(sight, turn=turn, eye=eye, saccade=saccade, forward=forward if goes else None,
                               reader=rd if body is not None else None,
-                              rargs=self.cone.cells_args(sight, took, step_s, body) if body is not None else None,
+                              rargs=rt.path.cells_args(sight, took, step_s, body) if body is not None else None,
                               look=look, verge=verge)
         fld = self.field()
         self.rt.gaze.marks.carry(fld.shift_at, fld.unexplained_at, step_s)   # метки едут с миром и тают его остатком
@@ -181,7 +123,7 @@ class Vision:
         self.world = {"shift": (float(w["shift"][0]), float(w["shift"][1])),
                       "surprise": float(w["surprise"]), "explained": float(w["explained"]),
                       "suppressed": bool(w["suppressed"]),   # магно молчало (саккада)
-                      **self.cone.read(step_s, body, w["cells"])}
+                      **rt.path.read(step_s, body, w["cells"])}
         if body is not None:
             body.advance(took[0], took[2])        # шаг пути — только здесь
         # событие — неожиданность из ряда вон; шаг саккады в историю не идёт
@@ -193,12 +135,8 @@ class Vision:
         self.event = bool(not w["suppressed"] and hist.out_of_ordinary(sp))
         self.memorable = self.event
         if not w["suppressed"]:
-            hist.add(sp, self.when)
-        t = rt.thing._things                  # объектные файлы едут с миром и гаснут его остатком
-        if t is not None:
-            # кроме следимого взглядом
-            fld = self.field()
-            t.step(fld.shift_at, step_s, attended=rt.gaze.hold["well"])
+            hist.add(sp, rt.head.when)
+        rt.thing.carry(self.field().shift_at, step_s, rt.gaze.hold["well"])   # файлы вещей едут с миром, кроме следимого
         return self.world
 
     # ── фиксация ──
@@ -220,17 +158,15 @@ class Vision:
         val = abs(float(self.rt.loop.state.valence))
         if c_hist.out_of_ordinary(val):
             self.memorable = True
-        c_hist.add(val, self.when)
+        c_hist.add(val, self.rt.head.when)
 
-    # ── два пути мига ──
-    def look_moment(self, frame, frame_right=None, gaze=(0.0, 0.0), body=None,
-                    at=None, own=None, eye=(0.0, 0.0), saccade: bool = False,
-                    neck=None, optics=None) -> dict:
-        """Миг мира — один взгляд в `gaze` (рад, система головы): поле шагает, вид — в яму вещи, раскладка — картой головы.
-        → снимок мига: всё, что нужно `recognise_moment`, не заглядывая в живые органы. `own` — `feel` (не дано —
-        чувствуется здесь); `optics` — закон источника; вещь — докуда поле держит то же, что под фовеей (`InnerEye.reach`)."""
+    # ── что видит миг ──
+    def see(self, frame, frame_right, gaze, body, own, eye=(0.0, 0.0), saccade: bool = False, neck=None,
+            optics=None) -> dict:
+        """Один взгляд в `gaze` (рад, система головы): поле шагает, вид вещи — следом фовеи, карта головы — месту. `own` —
+        своё движение головы (`Head.feel`); `optics` — закон источника; вещь — докуда поле держит то же, что под фовеей
+        (`InnerEye.reach`). → снимок мига: всё, что нужно памяти, акту и взгляду, не заглядывая в живые органы."""
         fr = self.eye_frame(frame, frame_right, optics)[1]
-        own = own if own is not None else self.feel(body, at, neck)
         # подряд на устройстве: взгляд → поле → путь
         pend = self._moment_look(fr, gaze)
         if pend is None:
@@ -249,45 +185,16 @@ class Vision:
         reach = max(float(default_eye().thf), self.field().reach())             # вещь — докуда поле держит то же
         view = self.field().view(reach)
         self._appraise_frame(sight)
-        act = (float(sight.gaze[0]), float(sight.gaze[1]))
-        # «та же вещь» — по непрерывности взгляда, не по имени
-        dug = self.rt.thing._dig_thing([view], at=act, extent=reach, saccade=bool(saccade))
         from memory.places import head_view
         fld = self.field()                         # громкость мод ⊕ цвет
         head = head_view(sight, np.abs(fld.V.detach().cpu().numpy()), fld.coarse_col())
-        layout = self.rt.place._scene_layout(head)
-        # проектор строится вне замка ядра: под замком только читается
-        bc = self.rt.substrate.belief_core
-        if bc is not None:
-            bc._projector.prepare(int(view.numel()) if hasattr(view, "numel") else int(np.asarray(view).size))
         # `paired` — у глаза, не у передавшего кадры; без пары дальность nan, сведение 0
-        return {"layout": layout,                 # периферия карты головы
-                "head": head,            # ожидание места
+        return {"head": head,                     # карта головы: периферия — месту, ожидание места — взгляду
                 "world": world,
                 "event": bool(self.event),
                 "cut_since": float(world["surprise"]) >= TORN, "memorable": bool(self.memorable),
-                "view": view, "dug": dug,
+                "view": view, "reach": reach,
+                "act": (float(sight.gaze[0]), float(sight.gaze[1])),       # рад — «та же вещь» по непрерывности взгляда
                 "paired": bool(sight.paired),
                 "walked": None if body is None else float(body.walked),   # виду места
-                "look": {"act": act, "sight": sight}}   # act — рад
-
-    def recognise_moment(self, m: dict) -> dict:
-        """Узнавание мига по снимку, под замком ядра: что это — вещь среды по волне вида, где я (по раскладке и ходу того
-        мига; тело место не двигает)."""
-        with self.rt._core:                         # одна сессия ядра и гиппокампа
-            return self._recognise(m)
-
-    def _recognise(self, m: dict) -> dict:
-        rt = self.rt
-        laid = rt.thing._read_dug(m["dug"])
-        # осмотренная вещь звучит среде своей волной на каждом взгляде, как звук (Игорь 10-08: зрение — тоже волна);
-        #   вещь прежде места: последним в окно входит самая крупная единица мига (место содержит вещь)
-        if laid["key"] is not None:
-            rt.thing.publish_thing(laid["key"], name=laid["name"])
-        place = rt.place._place_moment(m["layout"], m["walked"], m["event"], m["cut_since"])
-        return {"paired": m["paired"],
-                "world": m["world"],
-                "place": place,
-                "thing": laid["key"],    # вещь среды `вещь:#k`
-                "name": laid["name"],
-                "conf": laid["conf"]}
+                "look": {"act": (float(sight.gaze[0]), float(sight.gaze[1])), "sight": sight}}

@@ -32,8 +32,8 @@ class PersistenceMixin:
                 "things": (self.thing._things.to_dict() if self.thing._things is not None else None),
                 "scene_map": self.place._scene_map_to_dict(),
                 "cerebellum": self.cerebellum.to_dict(),
-                "witness": self.vision.cone.witness_to_dict(),    # прожитая анатомия глаз — на своей камере
-                "meaning": self.vision.cone.meaning_to_dict(),    # смысл прочтённого — прожит исходом акта
+                "witness": self.path.witness_to_dict(),    # прожитая анатомия глаз — на своей камере
+                "meaning": self.path.meaning_to_dict(),    # смысл прочтённого — прожит исходом акта
                 "acts": self.acts.to_dict(),
                 "loop": {"ts": float(self.loop.ts), "mass_waking": float(self._mass_waking)},
             }
@@ -99,8 +99,8 @@ class PersistenceMixin:
         if "witness" not in data:
             notes.append("witness absent: the eye witnesses wake cold")
         elif data["witness"] is not None:
-            self.vision.cone.witness_from_dict(data["witness"])
-        self.vision.cone.meaning_from_dict(data["meaning"])
+            self.path.witness_from_dict(data["witness"])
+        self.path.meaning_from_dict(data["meaning"])
         if "acts" not in data:
             notes.append("acts absent: the links wake cold")
         else:

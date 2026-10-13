@@ -1,7 +1,6 @@
 """Имена в волнах — вещи и места без симулятора (Игорь 10-13: «гнать чисто в волну без симулятора и проверять, куда что
 скатывается и узнаётся»). Судья играет глаз и взгляд: кладёт виды вещей и раскладки мест в тот же тракт мига, что и зрение
-(`ThingFloor._dig_thing` → `_read_dug` → `publish_thing` → `PlaceFloor._place_moment`; файлы едут шагом `ObjectFiles.step`,
-взгляд держит `Gaze.hold`), учитель говорит слово речью (`read_into_field`), рот читается `looking_at`. Истина — по
+(`ThingFloor.moment` → `Gaze.attend` → `PlaceFloor.moment`; файлы едут `ThingFloor.carry`), учитель говорит слово речью (`read_into_field`), рот читается `looking_at`. Истина — по
 построению мира, а не позой записи: хаоса взгляда и узкой истины судьи записи здесь нет.
 Мир (сид): маршрут из 8 мест, в каждом 3 вещи разных родов, всякий род — в трёх местах (двери похожи); вещь названа своим
 словом, род — лишь сходство вида. Вид = общий фон ⊕ род ⊕ свой ⊕ ракурс визита ⊕ шум кадра; сходство за вычетом фона: в
@@ -87,16 +86,12 @@ def _life(seed: int, night: bool) -> dict:
     def frame(view, at, saccade, p, event):
         walked[0] += 0.5
         with rt._core:
-            dug = thing._dig_thing([view], at=at, extent=0.05, saccade=saccade) if view is not None else None
-            w = None if dug is None else dug["w"]
-            rt.gaze.hold["well"], rt.gaze.hold["view"] = w, view
-            laid = thing._read_dug(dug)
-            if laid["key"] is not None:
-                thing.publish_thing(laid["key"], name=laid["name"])
-            rt.place._place_moment(world.layout(p), walked[0], event, False)
-        files.step(lambda wh: np.zeros_like(wh), DT, attended=w)
+            known = thing.moment(view, at, 0.05, saccade)
+            rt.gaze.attend(known, view)
+            rt.place.moment(world.layout(p), walked[0], event, False)
+        thing.carry(lambda wh: np.zeros_like(wh), DT, known["w"])
         rt.live(DT)
-        return w
+        return known["w"]
 
     for lap in (0, 1):
         if lap == 1 and night:

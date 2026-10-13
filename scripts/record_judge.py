@@ -547,9 +547,11 @@ def tact_pass(rec) -> list:
         setattr(obj, name, g)
     v = rt.vision
     for name, label in (("eye_frame", "раскладка (пара → октавы)"), ("look", "взгляд (первый, целиком)"),
-                        ("world_step", "шаг поля ⊕ взгляд ⊕ путь"), ("recognise_moment", "узнавание (вещь ⊕ место)")):
+                        ("world_step", "шаг поля ⊕ взгляд ⊕ путь")):
         wrap(v, name, label)
-    wrap(getattr(v, "cone", None), "read", "   из шага поля: cone.read")
+    import house.moment as hm
+    wrap(hm, "memory", "память (вещь ⊕ место)")
+    wrap(rt.path, "read", "   из шага поля: путь тела")
     wrap(getattr(rt, "acts", None), "moment", "acts.moment")
     wrap(rt.gaze, "next", "куда смотреть дальше (gaze.next)")
     times = rec.t[:rec.n]

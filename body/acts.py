@@ -83,7 +83,7 @@ class Acts:
         prev, self._now = self._now, (None if c is None else (c[0], g))
         blow = float(law["blow"]) if "blow" in law else 0.0
         sweet = float(law["sweet"]) if "sweet" in law else 0.0
-        t = float(self.rt.vision.when)
+        t = float(self.rt.head.when)
         if ("act" in law and prev is not None and self._now is not None
                 and np.hypot(g[0] - prev[1][0], g[1] - prev[1][1]) <= float(default_eye().thf)):
             x = np.concatenate([prev[0], [1.0]])

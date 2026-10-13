@@ -183,7 +183,7 @@ class Gaze:
         self.rt = rt
         # фиксация — процесс (`colliculus.gaze_process`): build — накопленное · held_s — с мира · dir — рад · well — яма ·
         #   extent — рад · view — вид вещи слову вслед (`name_attended`) · jump — прыжок на следующий миг (дальше фовеи —
-        #   саккада) · taken — сколько вида поле взяло · name · conf — осмотр (`_read_dug`)
+        #   саккада) · taken — сколько вида поле взяло · name · conf — миг вещи (`ThingFloor.moment`)
         self.hold: dict = {"build": None, "held_s": 0.0, "dir": None, "well": None, "extent": 0.0, "view": None,
                            "jump": 0.0, "taken": 0.0, "name": None, "conf": 0.0}
         self.eye = None                  # рад, система головы; None — ещё не смотрел
@@ -223,6 +223,12 @@ class Gaze:
         saccade = prev is None or jump > float(default_eye().thf) or bool(own["flip"])
         self.eye = c
         return self.eye, eye, saccade
+
+    def attend(self, known: dict, view) -> None:
+        """Файл вещи под глазом (миг вещи `known`) держит внимание; её вид — слову учителя вслед (`name_attended`)."""
+        st = self.hold
+        st["well"], st["view"], st["name"], st["conf"] = ((known["w"], view, known["name"], known["conf"])
+                                                          if known["w"] is not None else (None, None, None, 0.0))
 
     def next(self, m, ex, own, dt) -> None:
         """Куда смотреть дальше — процесс по снимку мига `m` и ожиданию `ex`: слежение — держимая точка едет со сдвигом куска
@@ -298,9 +304,7 @@ class Gaze:
         """→ {ahead, want — раскладка ожидаемого места, held — держимое ядром с весом}; раз на миг, под замком ядра."""
         with self.rt._core:
             ahead = self.what_is_ahead()
-            place = self.rt.place
-            w = place._place_index(ahead["view"])
-            want = place._places_core().mean(w) if w is not None else None
+            want = self.rt.place.expected(ahead["view"])
             bc = self.rt.substrate.belief_core
             held = []
             for k, w in sorted(bc.window() if bc is not None else [], key=lambda t: -t[1]):
@@ -341,7 +345,7 @@ class Gaze:
         go = max(pace, max(0.0, float(self.rt.wheel._motor_throttle)))
         if not go > 0.0:
             return None
-        return float(go), float(self.rt.vision._neck_now)
+        return float(go), float(self.rt.head.neck)
 
     def _going(self) -> "tuple | None":
         """Идущее тело смотрит в фокус расширения (Gibson 1950; Ebrahimpour и др. 2016), отведённый к открытому пути
@@ -357,7 +361,7 @@ class Gaze:
         iw = self.rt.vision.world
         way = iw["way"] if iw is not None else None
         # голова назад — путь позади тела
-        travel = pi if self.rt.vision._back else 0.0
+        travel = pi if self.rt.head.back else 0.0
         x, y = at_rest(travel + (0.0 if way is None else float(way)), neck)
         return (float(x), float(y), float(go))
 
@@ -370,8 +374,8 @@ class Gaze:
         iw = self.rt.vision.world
         if self.rt.law is None or iw is None:
             return []
-        neck = float(self.rt.vision._neck_now)
-        travel = pi if self.rt.vision._back else 0.0
+        neck = float(self.rt.head.neck)
+        travel = pi if self.rt.head.back else 0.0
         return [(*at_rest(travel + float(a), neck), float(s)) for a, s in iw["ways"]]
 
     def _held_gaze(self, ex: "dict | None" = None) -> list:

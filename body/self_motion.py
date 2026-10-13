@@ -24,6 +24,47 @@ def at_rest(az: float, neck: float) -> tuple:
     return on_head(az, -math.radians(EYE_REST_DEG), neck)
 
 
+class Head:
+    """Голова — проприоцепция шеи и часы кадра: куда повёрнута (`neck`, рад), смотрит ли назад (`back`; None — ещё не
+    смотрела), когда был кадр (`when`, с мира)."""
+
+    def __init__(self) -> None:
+        self.when = 0.0                  # часы кадра, с
+        self._when_prev = None
+        self._neck_prev = None           # шея прошлого шага, рад
+        self.back = None                 # голова смотрит назад; None — ещё не смотрела
+        self.neck = 0.0                  # шея этого шага, рад
+
+    def feel(self, body=None, at=None, neck=None) -> dict:
+        """Своё движение за шаг, до движения глаза (VOR): тело (`Body.take`) ⊕ шея = поворот головы. `at` — время мира
+        кадра (None — всё накопленное); `neck` — шея, рад: дальше четверти оборота голова смотрит назад, и тело идёт туда,
+        куда она смотрит. → {step_s, took, turn, at, back, flip — обернулась или вернулась}; без тела поворота нет."""
+        # время мира источника, иначе часы тела; без обоих часов нет — история не стареет
+        self.when = float(at) if at is not None else (float(body.t_sum) if body is not None else 0.0)
+        step_s = 0.0 if self._when_prev is None else max(0.0, self.when - self._when_prev)   # с
+        self._when_prev = self.when
+        took = turn = None
+        if body is not None:
+            # одно чтение интегралов на шаг; доложенное, пока шаг идёт, достанется следующему
+            took = body.take(at)
+            turn = took[:2]
+            if neck is not None:
+                # поле в системе головы: приор — поворот тела ⊕ шеи; путь тела шея не трогает
+                turn = (turn[0] + (0.0 if self._neck_prev is None else float(neck) - self._neck_prev), turn[1])
+                self._neck_prev = float(neck)
+        back = neck is not None and looks_back(neck)
+        flip = self.back is not None and back != self.back
+        return {"step_s": step_s, "took": took, "turn": turn, "at": at, "back": back, "flip": flip}
+
+    def turn(self, own: dict, neck, path) -> None:
+        """Голова встала, как прочувствовала (`own`): обернулась — пространство тела разворачивается кругом; разом под замком
+        пути — тонкий такт читает голову."""
+        with path._lock:
+            if own["flip"]:
+                path.turned()
+            self.back, self.neck = bool(own["back"]), 0.0 if neck is None else float(neck)
+
+
 class Body:
     """Своё движение между кадрами."""
 

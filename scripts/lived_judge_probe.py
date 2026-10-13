@@ -146,7 +146,7 @@ def record_steps(rt, sim) -> list:
         before = list(rt.gaze.marks.acts) if fresh else []
         w = _ws(fr, sight, own, body=body, eye=eye, saccade=saccade, neck=neck, **kw)
         if fresh:
-            took = own["took"]                                   # поворот и время, съеденные шагом (`Vision.feel`)
+            took = own["took"]                                   # поворот и время, съеденные шагом (`Head.feel`)
             y0 = float(took[0]) if took is not None else float("nan")
             # поле стоит в системе ГОЛОВЫ: его поворот за шаг есть поворот тела ⊕ поворот шеи. Судья ① сверяет чтение с
             #   позой ТЕЛА — поворот шеи за шаг (её проприоцепция, тем же, чем орган сам строит приор) из чтения вычтен
@@ -222,7 +222,7 @@ def record_places(rt, truth, seed=None) -> list:
     карты (индекс вида → поза), снятая тем же диагнозом на круге, где их рыли: связка хранит виды по порядку."""
     diag = PlaceDiag()
     true_pose: dict = dict(seed or {})       # индекс вида → (x, y, курс, круг) по истине судьи
-    _pm = rt.place._place_moment
+    _pm = rt.place.moment
 
     def place_moment(f, body, event, cut_since):
         pf = rt.place._places_core()
@@ -254,7 +254,7 @@ def record_places(rt, truth, seed=None) -> list:
                          "true": best, "true_d": bd,
                          "prev": prev, "new": res is not None and int(res) not in alive, "plan": plan_before})
         return out
-    rt.place._place_moment = place_moment
+    rt.place.moment = place_moment
     diag.true_pose = true_pose                # истина видов — сеять диагнозу загруженной карты
     return diag
 
@@ -540,7 +540,7 @@ def live(condition: str, rt=None) -> dict:
         if isinstance(tr, dict) and "motor" in tr and "why" in tr["motor"]:       # ⊙ руль: читал ли глаз (6)
             rec["why"][tr["motor"]["why"]] = rec["why"].get(tr["motor"]["why"], 0) + 1
             rec["story"].append((float(getattr(tl, "sim", float("nan"))), tr["motor"]["why"], float(tr["motor"]["throttle"]),
-                                 rt.place._place_at, bool(rt.vision._back)))
+                                 rt.place._place_at, bool(rt.head.back)))
             _b = rt.body
             rec["motor_trace"].append((float(getattr(tl, "sim", float("nan"))), tr["motor"]["steer"], tr["motor"]["throttle"],
                                        tr["motor"]["why"],
@@ -1172,7 +1172,7 @@ def main():
         from body.path import READINGS
         print(f"… связка {WARM}: мест {0 if pf is None else pf.n_wells} · видов {0 if pf is None else pf.n} · узлов ядра "
               f"{shared.substrate.belief_core.n_nodes} · "
-              f"смысл края по чтениям {dict(zip(('1',) + READINGS, np.round(shared.vision.cone.weights(), 3).tolist()))}", flush=True)
+              f"смысл края по чтениям {dict(zip(('1',) + READINGS, np.round(shared.path.weights(), 3).tolist()))}", flush=True)
     elif os.environ.get("CL_CHAIN"):
         from house.runtime import Runtime
         shared = Runtime(auto_load=False)

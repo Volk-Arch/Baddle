@@ -137,9 +137,7 @@ class ThingFloor:
         bc = self.rt.substrate.belief_core
         # где тело: место, а между ямами мест — последнее, где было (контекст непрерывен: ты ещё на той улице); ушло —
         #   граница события: осмотренное в визите связывается с местом (гиппокамп — вещь в месте: Barker & Warburton 2011)
-        pl = self.rt.place
-        p = pl._place_cur if pl._place_cur is not None else pl._place_prev
-        pk = f"место:p{p}" if p is not None else None
+        pk = self.rt.place.here()
         if pk != self._visit:
             for k_place, k_thing in self._seen:
                 pph, tph = bc.phases(k_place), bc.phases(k_thing)
@@ -185,6 +183,28 @@ class ThingFloor:
             heard = bc.lexeme_read(ph, sigma_k=MERGE_K)[0]
             lex = heard if heard is not None and heard == seen else None
         return bc.lexeme_learn(lex, member, ph)
+
+    def carry(self, shift_at, dt: float, attended) -> None:
+        """Файлы едут с миром (`shift_at`) и гаснут его остатком за `dt` (с мира), кроме следимого взглядом (`attended`)."""
+        if self._things is not None:
+            self._things.step(shift_at, dt, attended=attended)
+
+    def prepare(self, view) -> None:
+        """Проектор вида — вне замка ядра (строить дорого; под замком только читается)."""
+        import numpy as np
+        bc = self.rt.substrate.belief_core
+        if bc is not None:
+            bc._projector.prepare(int(view.numel()) if hasattr(view, "numel") else int(np.asarray(view).size))
+
+    def moment(self, view, at, extent: float, saccade: bool) -> dict:
+        """Миг вещи под замком ядра: файл по непрерывности взгляда (`_dig_thing`), что это (`_read_dug`), осмотренная вещь
+        звучит среде своей волной (`publish_thing`; Игорь 10-08: зрение — тоже волна). → {w — файл под глазом | None, key,
+        name, conf}."""
+        dug = self._dig_thing([view], at=at, extent=extent, saccade=bool(saccade))
+        laid = self._read_dug(dug)
+        if laid["key"] is not None:
+            self.publish_thing(laid["key"], name=laid["name"])
+        return {"w": None if dug is None else int(dug["w"]), "key": laid["key"], "name": laid["name"], "conf": laid["conf"]}
 
     def _thing_key(self, key) -> "str | None":
         """Вещь среды по файлу `t{w}` или по ключу `вещь:…`."""
