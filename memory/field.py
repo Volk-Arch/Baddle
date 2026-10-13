@@ -535,12 +535,12 @@ class BeliefCore:
         S = self.E + self.A + V + V.T
         w = S * S / S.sum(0).clamp_min(1e-12)[None, :]
         self.P.copy_(w / w.sum(1, keepdim=True).clamp_min(1e-12))
-        # этаж (`_level`) разом: чанк — на один выше старшего члена, до неподвижной точки
+        # этаж (`_level`) разом: целое — на один выше старшей части (чанк над словами, имя над формами), до неподвижной точки
         held = (self.C > 0).cpu().numpy()
-        chunk = (self.area == CHUNK).cpu().numpy()
-        lv = np.zeros(chunk.shape[0])
+        whole = held.any(axis=1)
+        lv = np.zeros(whole.shape[0])
         while True:
-            nxt = np.where(chunk, 1.0 + np.where(held, lv[None, :], 0.0).max(axis=1), 0.0)
+            nxt = np.where(whole, 1.0 + np.where(held, lv[None, :], 0.0).max(axis=1), 0.0)
             if np.array_equal(nxt, lv):
                 break
             lv = nxt
@@ -781,10 +781,10 @@ class BeliefCore:
         return out.keys()
 
     def _level(self, key) -> int:
-        """Этаж: конкретное — 0, чанк — на один выше старшего члена."""
-        if not str(key).startswith("chunk:"):
-            return 0
-        return 1 + max((self._level(m) for m in self.chunk_members(key)), default=0)
+        """Этаж: целое — на один выше старшей части (чанк над словами, имя над своими формами: лемма над словоформой —
+        Levelt, Roelofs & Meyer 1999), без частей — 0."""
+        parts = self.chunk_members(key)
+        return 1 + max(self._level(m) for m in parts) if parts else 0
 
     def wrap(self, items) -> "str | None":
         """Абстракция — один закон на всяком этаже: сказанное миром между двумя его ключами (слова предложения — на точке,
