@@ -88,7 +88,7 @@ Manager берёт один и тот же поворот на каждом пе
      первого роет не больше трети ям первого — второго слоя ям нет. Печатаются без бара: невязка возврата тела к своей
      точке старта на каждом круге (м и доля круга: ровный масштаб петлю не размыкает, размыкает её курс) и путь круга
      к уровню хода. Без кругов ⑥ не судится.
-  ⑦ что впереди (09-13, роадмап 4): на входе в яму орган называет следующую (`what_is_ahead`); на кругах после
+  ⑦ что впереди (09-13, роадмап 4): на входе в яму орган называет следующую (`PlaceFloor.ahead`); на кругах после
      первого названная совпадает с той, куда тело вошло следом, чаще 0.3 и втрое чаще случая (одна из прожитых ям);
      молчание — промах. Меньше 5 входов — не судится. Бар перенесён из `ahead_probe` до прогона.
 
@@ -130,80 +130,109 @@ TRUTH_AGREE_DEG = 0.5   # поза и гироскоп мира согласны
 
 
 def record_steps(rt, sim) -> list:
-    """СЫРЬЁ ЖИВОГО ТРАКТА НА КАЖДЫЙ ШАГ МИРА — обёртка `_world_step`, один прибор на живой мир и на запись (09-12,
-    `record_judge lived`). `sim` — время кадра, который несёт шаг (живьём — время пары, на записи — время кадра записи).
-    На шаг: время кадра · поворот, съеденный шагом у каналов тела · прочитанный поворот · шаг пути · объяснённое · следы
-    объектных файлов · метки осмотра до и после · время, съеденное шагом · место (⑥)."""
+    """СЫРЬЁ ЖИВОГО ТРАКТА НА КАЖДЫЙ ШАГ МИРА — обёртки мига глаза, один прибор на живой мир и на запись (09-12, `record_judge
+    lived`): шаг мира (`Vision.world_step`: свой ход головы, видимые клетки) → память мига (`ThingFloor.moment`: тело шагнуло,
+    файлы поехали, путь лёг) → метки взгляда (`Marks.carry`: до и после). `sim` — время кадра, который несёт шаг (живьём —
+    время пары, на записи — время кадра записи). На шаг: время кадра · поворот, съеденный шагом у каналов тела ·
+    прочитанный поворот · шаг пути · объяснённое · следы объектных файлов · метки осмотра до и после · время, съеденное
+    шагом · место (⑥) · остаток по кольцам · набегание · поток земли."""
     steps: list = []
     held: dict = {}                         # метки осмотра по id: ссылка держит id уникальным
-    last = {"cur": None, "neck": None}      # яма прошлого шага — вход в новую есть вопрос органу (⑦) · шея прошлого шага
-    _ws = rt.vision.world_step
+    # яма прошлого шага — вход в новую есть вопрос органу (⑦) · шея прошлого шага · свой ход и видимое шага · строка шага
+    last = {"cur": None, "neck": None, "own": None, "seen": None, "row": None}
+    _ws, _moment, _carry = rt.vision.world_step, rt.thing.moment, rt.gaze.marks.carry
 
-    def world_step(fr, sight, own, body=None, eye=(0.0, 0.0), saccade=False, neck=None, **kw):
-        fresh = rt.vision.frame is not fr
-        # ⊙ метки осмотра ДО шага: всякая, что положил скан, лежит здесь хотя бы шаг — иначе истаявшая за
-        #   первый же шаг не попала бы ни в один снимок и жизнь меток читалась бы длиннее, чем есть
-        before = list(rt.gaze.marks.acts) if fresh else []
-        w = _ws(fr, sight, own, body=body, eye=eye, saccade=saccade, neck=neck, **kw)
-        if fresh:
-            took = own["took"]                                   # поворот и время, съеденные шагом (`Head.feel`)
-            y0 = float(took[0]) if took is not None else float("nan")
-            # поле стоит в системе ГОЛОВЫ: его поворот за шаг есть поворот тела ⊕ поворот шеи. Судья ① сверяет чтение с
-            #   позой ТЕЛА — поворот шеи за шаг (её проприоцепция, тем же, чем орган сам строит приор) из чтения вычтен
-            #   (⊗ 09-20: без этого ① показывал 2.27° на теле с шеей — скорость головы, а не промах поля)
-            dneck = 0.0 if neck is None or last["neck"] is None else float(neck) - last["neck"]
-            last["neck"] = None if neck is None else float(neck)
-            t_eat = float(took[2]) if took is not None else float("nan")   # время, съеденное шагом
-            t = rt.thing._things
+    def world_step(sight, own, *a, **kw):
+        last["own"], last["seen"] = own, sight.seen
+        return _ws(sight, own, *a, **kw)
+
+    def moment(*a, **kw):
+        own, w = last["own"], rt.vision.world
+        took = own["took"]                                       # поворот и время, съеденные шагом (`Head.feel`)
+        y0 = float(took[0])
+        # поле стоит в системе ГОЛОВЫ: его поворот за шаг есть поворот тела ⊕ поворот шеи. Судья ① сверяет чтение с
+        #   позой ТЕЛА — поворот шеи за шаг (её проприоцепция, тем же, чем орган сам строит приор) из чтения вычтен
+        #   (⊗ 09-20: без этого ① показывал 2.27° на теле с шеей — скорость головы, а не промах поля)
+        neck = own["neck"]
+        dneck = 0.0 if neck is None or last["neck"] is None else float(neck) - last["neck"]
+        last["neck"] = None if neck is None else float(neck)
+        t_eat = float(took[2])                                   # время, съеденное шагом
+        t = rt.thing._things
+        body = rt.body
+        # ⊙ МЕСТО НА ЭТОМ ШАГЕ (09-12, ⑥): сколько ям, в которой тело, узнана ли, где тело по своей одометрии — пишет их
+        #   узнавание, шаг мира лишь снимает
+        pf = rt.place._places
+        place = None
+        if pf is not None:
+            cur = rt.place._place_cur
+            # ⊙ ЧТО ВПЕРЕДИ (09-13, роадмап 4, ⑦): на входе в яму орган называет следующую — тот же `ahead` (шаг по
+            #   `W_asym` между узлами мест), что ждёт взгляд; спрошено раз на вход, судится против ямы, в которую тело вошло
+            #   следом. ⊗ `ahead_probe` на грубом захвате маршрута (5 к/с, 2 ямы на круг) не задавал ни одного вопроса —
+            #   грань ям есть грань живого мира, и вопрос живёт у его судьи.
+            ahead = None
+            if cur is not None and cur != last["cur"]:
+                a_ = rt.place.ahead()["view"]
+                ahead = int(a_[1:]) if a_ else None
+            last["cur"] = cur
+            place = (int(pf.n_wells), cur, bool(rt.place._place_known),
+                     float(body.x), float(body.y), float(body.heading), ahead)
+        # ⊙ ОСТАТОК ПО КОЛЬЦАМ (09-14, роадмап 2 — прибор без бара): объяснено по полосам самой сетчатки — фовея ·
+        #   окрестность · периферия, долей телесного угла, как ④; куда уходит периферия, среднее по клеткам не говорит
+        fld = rt.vision.field()
+        rings = None
+        if fld.unexplained is not None and not w["suppressed"]:   # магно молчало (саккада) — остатка не мерили
+            from vision.eye import _BAND_EDGES as _BE
+            _a = fld._area[:, None] * np.asarray(last["seen"], dtype=bool)
+            _m = np.asarray(fld.unexplained, dtype=float)
+            rings = tuple(float(1.0 - (_m[lo:hi] * _a[lo:hi]).sum() / max(float(_a[lo:hi].sum()), 1e-12))
+                          for lo, hi in ((_BE[0], _BE[1]), (_BE[1], _BE[2]), (_BE[2], _BE[3])))
+        # ⊙ набегание стоящего на своём ходу и поток земли (09-28, прибор без бара): как часто и как быстро что-то стоящее
+        #   набегает, и поток земли против хода позы
+        r = rt.path.reading
+        _loom = float("nan") if r is None or r["loom"] is None else float(r["loom"])
+        _ground = float(body.flow)
+        # путь тела за шаг — его поток земли × время шага, высот глаза; метры знает прибор (высота глаза закона источника)
+        _law = rt.law
+        _eh = float(_law["eye_h"]) if _law and "eye_h" in _law else float("nan")
+        _moved = float(body.flow) * t_eat * _eh if body.flow == body.flow else 0.0
+        # поворот, прочитанный полем: на шаге, где магно молчало, не читан (поворот мира там — объявленный телом)
+        last["row"] = [float(sim()), y0, float("nan") if w["suppressed"] else -float(w["shift"][0]) - dneck,
+                       _moved, float(w["explained"]), None if t is None else (t.trace.copy(), t.lived.copy()),
+                       None, None, t_eat, place, rings, _loom, _ground]
+        return _moment(*a, **kw)
+
+    def carry(*a, **kw):
+        # ⊙ метки осмотра ДО шага: всякая, что положил скан, лежит здесь хотя бы шаг — иначе истаявшая за первый же шаг не
+        #   попала бы ни в один снимок и жизнь меток читалась бы длиннее, чем есть
+        before = list(rt.gaze.marks.acts)
+        out = _carry(*a, **kw)
+        row = last["row"]
+        if row is not None:
             acts = rt.gaze.marks.acts
-            for a in before + acts:
-                held.setdefault(id(a), a)
-            # ⊙ МЕСТО НА ЭТОМ ШАГЕ (09-12, ⑥): сколько ям, в которой тело, узнана ли, где тело по своей одометрии —
-            #   пишет их узнавание, шаг мира лишь снимает
-            pf = getattr(rt.place, "_places", None)
-            place = None
-            if pf is not None and body is not None:
-                cur = rt.place._place_cur
-                # ⊙ ЧТО ВПЕРЕДИ (09-13, роадмап 4, ⑦): на входе в яму орган называет следующую — тот же `what_is_ahead`
-                #   (шаг по `W_asym` между узлами мест), что читает руль; спрошено раз на вход, судится против ямы,
-                #   в которую тело вошло следом. ⊗ `ahead_probe` на грубом захвате маршрута (5 к/с, 2 ямы на круг) не
-                #   задавал ни одного вопроса — грань ям есть грань живого мира, и вопрос живёт у его судьи.
-                ahead = None
-                if cur is not None and cur != last["cur"]:
-                    a = rt.gaze.what_is_ahead()["view"]
-                    ahead = int(a[1:]) if a else None
-                last["cur"] = cur
-                place = (int(pf.n_wells), cur, bool(rt.place._place_known),
-                         float(body.x), float(body.y), float(body.heading), ahead)
-            # ⊙ ОСТАТОК ПО КОЛЬЦАМ (09-14, роадмап 2 — прибор без бара): объяснено по полосам самой сетчатки — фовея ·
-            #   окрестность · периферия, долей телесного угла, как ④; куда уходит периферия, среднее по клеткам не говорит
-            fld = rt.vision.field()
-            rings = None
-            if fld._mu0 is not None and not w["suppressed"]:      # магно молчало (саккада) — остатка не мерили
-                from vision.eye import _BAND_EDGES as _BE
-                _a = fld._area[:, None] * np.asarray(sight.seen, dtype=bool)
-                _m = np.asarray(fld._mu0, dtype=float)
-                rings = tuple(float(1.0 - (_m[lo:hi] * _a[lo:hi]).sum() / max(float(_a[lo:hi].sum()), 1e-12))
-                              for lo, hi in ((_BE[0], _BE[1]), (_BE[1], _BE[2]), (_BE[2], _BE[3])))
-            # ⊙ набегание стоящего на своём ходу и поток земли (09-28, прибор без бара): как часто и как быстро что-то стоящее
-            #   набегает, и поток земли против хода позы
-            _loom = float("nan") if w["loom"] is None else float(w["loom"])
-            _ground = float(body.flow) if body is not None else float("nan")
-            # путь тела за шаг — его поток земли × время шага, высот глаза; метры знает прибор (высота глаза закона источника)
-            _law = rt.law
-            _eh = float(_law["eye_h"]) if _law and "eye_h" in _law else float("nan")
-            _moved = (float(body.flow) * t_eat * _eh if body is not None and body.flow == body.flow
-                      else (0.0 if body is not None else float("nan")))
-            # поворот, прочитанный полем: на шаге, где магно молчало, не читан (поворот мира там — объявленный телом)
-            steps.append((float(sim()), y0, float("nan") if w["suppressed"] else -float(w["shift"][0]) - dneck,
-                          _moved,
-                          float(w["explained"]),
-                          None if t is None else (t.trace.copy(), t.lived.copy()),
-                          [id(a) for a in before], [(id(a), float(a[2])) for a in acts], t_eat, place, rings,
-                          _loom, _ground))
-        return w
-    rt.vision.world_step = world_step
+            for m in before + acts:
+                held.setdefault(id(m), m)
+            row[6], row[7] = [id(m) for m in before], [(id(m), float(m[2])) for m in acts]
+            steps.append(tuple(row))
+            last["row"] = None
+        return out
+    rt.vision.world_step, rt.thing.moment, rt.gaze.marks.carry = world_step, moment, carry
     return steps
+
+
+def motor_read(rt, law) -> tuple:
+    """Что прочли звенья тонкого такта — прибор снаружи, по выходам органов: (why — free: глаз читает · blind — нет ·
+    no_body — тела нет; путь, как его прочли звенья: набегание 1/с, курс рад, дуга цепи 1/высота глаза, газ, тормоз, открыто —
+    или None)."""
+    if law is None:
+        return "no_body", None
+    r = rt.path.reading
+
+    def v(key, nd):
+        return None if r is None or r[key] is None else round(float(r[key]), nd)
+    ask, pedal = rt.acts._ask, rt.acts.pedal
+    return ("blind" if v("loom", 3) is None else "free",
+            None if r is None else (v("loom", 3), v("way", 4), None if ask is None else round(ask, 4),
+                                    round(max(0.0, pedal), 2), round(max(0.0, -pedal), 2), v("open", 2)))
 
 
 class PlaceDiag(list):
@@ -224,7 +253,7 @@ def record_places(rt, truth, seed=None) -> list:
     true_pose: dict = dict(seed or {})       # индекс вида → (x, y, курс, круг) по истине судьи
     _pm = rt.place.moment
 
-    def place_moment(f, walked, event):
+    def place_moment(f, walked, event, plan):
         pf = rt.place._places_core()
         tx, ty, tyaw, lap = truth()
         before = None
@@ -233,8 +262,8 @@ def record_places(rt, truth, seed=None) -> list:
             before = (rt.place._place_prev, {int(w) for w in pf.alive()})
         n0 = pf.n
         # ⊙ ПЛАН (09-16): что мысль держала впереди В МИГ ВХОДА — путь боя, толкнутого прошлым местом (место → место)
-        plan_before = list(rt._plan)
-        out = _pm(f, walked, event)
+        plan_before = list(plan)
+        out = _pm(f, walked, event, plan)
         for k in range(n0, pf.n):
             true_pose[k] = (tx, ty, tyaw, int(lap))
         if before is not None and rt.place._place_cur is not None:      # старт — решение органа (узнал или вырыл); чтения перехода стартами не считаются
@@ -464,7 +493,7 @@ def live(condition: str, rt=None) -> dict:
     rt = rt if rt is not None else Runtime(auto_load=False)
     # обёртки этого условия снимаются в его конце: на одном рантайме (CL_CHAIN) следующее условие ставило свои ПОВЕРХ
     #   прежних, и кадры второй ноги текли в уже закрытую запись первой (её черновик `.tmp` рос заново на 25 ГБ — 09-17)
-    _unwrapped = (rt.feed_video_frame, rt.vision.world_step)
+    _unwrapped = (rt.feed_video_frame, rt.vision.world_step, rt.thing.moment, rt.gaze.marks.carry, rt.sleep)
     # ⊙ 09-15: часы субстрата держит мир — тонкий путь отдаёт полю веры время мира каждого кадра (`FreeRun._loop` → `live`);
     #   ⊗ прежде рядом с часами мира судьи, который ждёт глаз, шёл поток такта стенки
     rec = {"surprise": [], "explained": [], "act_res": [], "g_lon": [], "g_lat": [], "step_pace": [],
@@ -472,13 +501,12 @@ def live(condition: str, rt=None) -> dict:
            "yaw": [], "hits": 0, "ticks": 0, "thick": 0, "t0": None, "steps": [], "why": {}, "motor_trace": [],
            "kinds": [], "story": [], "tact": [], "nights": 0}
     # ⊙ ТАКТ (роадмап III · 6): чего стоит тик тела и взгляд в стенке и сколько ночей пришло, пока тело жило мир — снаружи, обёрткой
-    import memory.night as _night
-    _rem = _night.run_rem_cycle
+    _sleep = rt.sleep
 
-    def _counted_night(*a, **kw):
+    def _counted_night():
         rec["nights"] += 1
-        return _rem(*a, **kw)
-    _night.run_rem_cycle = _counted_night
+        return _sleep()
+    rt.sleep = _counted_night
     dump = (_Dump(DUMP if condition == "autopilot" else DUMP + "_own", SECONDS)
             if (DUMP and pose_log is not None) else None)                       # что взял парво — записью (3)
     tl = threading.local()                  # время кадра, который несёт этот поток
@@ -498,27 +526,24 @@ def live(condition: str, rt=None) -> dict:
 
     _ws = rt.vision.world_step
 
-    def world_step(fr, sight, own, body=None, eye=(0.0, 0.0), saccade=False, neck=None, **kw):
-        fresh = rt.vision.frame is not fr
-        w = _ws(fr, sight, own, body=body, eye=eye, saccade=saccade, neck=neck, **kw)
-        at = own["at"]
-        if fresh:
-            # шаг, где магно молчало (саккада), неожиданности не мерил
-            rec["surprise"].append(float("nan") if w["suppressed"] else float(w["surprise"]))
-            # чтение органа — темп тела: поток земли в доле проектного хода (метры и проектный ход знает прибор)
-            _law = rt.law
-            rec["step_pace"].append(float(body.flow) * float(_law["eye_h"]) / float(_law["v_design"])
-                                    if body is not None and _law and "v_design" in _law and body.flow == body.flow
-                                    else float("nan"))
-            rec["step_world_pace"].append(world_pace_at(float(at) if at is not None                       # ход по позе мира
-                                                        else float(getattr(tl, "sim", float("nan")))))
-            rec["explained"].append(float(w["explained"]))
-            # сколько лестница поля дочитала сверх объявленного телом поворота головы — прибор судьи, не чтение органа
-            _turn = own["turn"]
-            if _turn is not None and not w["suppressed"]:
-                rec["act_res"].append(float(np.hypot(w["shift"][0] + _turn[0], w["shift"][1] + _turn[1])))
-            rec["thick"] += 1
-        return w
+    def world_step(sight, own, *a, **kw):
+        out = _ws(sight, own, *a, **kw)
+        w, at, body = out[0], own["at"], rt.body
+        # шаг, где магно молчало (саккада), неожиданности не мерил
+        rec["surprise"].append(float("nan") if w["suppressed"] else float(w["surprise"]))
+        # чтение органа — темп тела: поток земли в доле проектного хода (метры и проектный ход знает прибор)
+        _law = rt.law
+        rec["step_pace"].append(float(body.flow) * float(_law["eye_h"]) / float(_law["v_design"])
+                                if _law and "v_design" in _law and body.flow == body.flow else float("nan"))
+        rec["step_world_pace"].append(world_pace_at(float(at) if at is not None                       # ход по позе мира
+                                                    else float(getattr(tl, "sim", float("nan")))))
+        rec["explained"].append(float(w["explained"]))
+        # сколько лестница поля дочитала сверх объявленного телом поворота головы — прибор судьи, не чтение органа
+        _turn = own["turn"]
+        if not w["suppressed"]:
+            rec["act_res"].append(float(np.hypot(w["shift"][0] + _turn[0], w["shift"][1] + _turn[1])))
+        rec["thick"] += 1
+        return out
     rt.vision.world_step = world_step
 
     _fvfr = rt.feed_video_frame
@@ -537,16 +562,17 @@ def live(condition: str, rt=None) -> dict:
         rec["g_lon"].append(abs(float(law.get("g_lon", 0.0))))
         rec["g_lat"].append(abs(float(law.get("g_lat", 0.0))))
         rec["yaw"].append(abs(float(law.get("yaw_rate", 0.0))))
-        if isinstance(tr, dict) and "motor" in tr and "why" in tr["motor"]:       # ⊙ руль: читал ли глаз (6)
-            rec["why"][tr["motor"]["why"]] = rec["why"].get(tr["motor"]["why"], 0) + 1
-            rec["story"].append((float(getattr(tl, "sim", float("nan"))), tr["motor"]["why"], float(tr["motor"]["throttle"]),
+        if isinstance(tr, dict) and "motor" in tr:                                # ⊙ руль: читал ли глаз (6)
+            why, field = motor_read(rt, kw.get("depth_law"))
+            rec["why"][why] = rec["why"].get(why, 0) + 1
+            rec["story"].append((float(getattr(tl, "sim", float("nan"))), why, float(tr["motor"]["throttle"]),
                                  rt.place._place_at, bool(rt.head.back)))
             _b = rt.body
             rec["motor_trace"].append((float(getattr(tl, "sim", float("nan"))), tr["motor"]["steer"], tr["motor"]["throttle"],
-                                       tr["motor"]["why"],
+                                       why,
                                        # путь, как его прочли звенья: набегание стоящего (1/с), куда тело идёт (рад),
                                        #   дуга цепи (1/высота глаза), газ, тормоз, открыто
-                                       tr["motor"]["field"],
+                                       field,
                                        # поза тела (высот глаза) и его поток земли (1/с)
                                        None if _b is None else (float(_b.x), float(_b.y), float(_b.heading), float(_b.flow)),
                                        float(law["g_lat"]) if "g_lat" in law else float("nan"), bool(kw.get("crashed")),
@@ -629,8 +655,7 @@ def live(condition: str, rt=None) -> dict:
     while time.time() - t1 < WALL_CAP_S and run.running:      # прогон сам кончается на `duration_s` мира
         time.sleep(0.5)
     run.stop()
-    rt.feed_video_frame, rt.vision.world_step = _unwrapped
-    _night.run_rem_cycle = _rem
+    rt.feed_video_frame, rt.vision.world_step, rt.thing.moment, rt.gaze.marks.carry, rt.sleep = _unwrapped
     wall = max(1e-6, (time.time() - rec["t0"]) if rec["t0"] else 1e-6)
     world_s = max(1e-6, float(run.sim_time))
     _wp = np.asarray(rec["step_world_pace"], dtype=float)

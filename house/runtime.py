@@ -46,15 +46,10 @@ class Runtime(PersistenceMixin):
         # план — места последнего боя, ходившего по местам; бой по вещи или слову его не стирает
         self._plan: list = []
         self._plan_id: int = -1
-        # давление сна (Tononi SHY): прирост массы над массой пробуждения; приём потока делится на 1 + давление;
-        #   зовёт ночь (`memory.night`)
-        self._mass_waking: float = 0.0
+        # давление сна (Tononi SHY): прирост массы над массой пробуждения; приём потока делится на 1 + давление; зовёт ночь
+        from memory.night import Night
+        self.night = Night()
         self._pressure: float = 0.0
-        self._slept_tonight: bool = False
-        from house.laws import Lived
-        # вход «из ряда вон» над своей историей учит постериоры и даёт залп NE (`_appraise`)
-        self._surprise_lived = Lived(200.0, 30, 2.0, robust=True)   # единица — входы
-        self._n_inputs: int = 0
         self._last_heard: "tuple[str, Any] | None" = None  # слово и его фазы
         # реплика, на которую отвечает круг разговора (`speech.conversation.execute`): голос боя молчит
         self._addressed: "str | None" = None
@@ -63,7 +58,7 @@ class Runtime(PersistenceMixin):
         self.llm_gateway = LLMGateway(llm_config or _default_llm_config())
         if llm_config is None:
             self._apply_runtime_config_file()
-        self.loop = MainLoop(substrate=self.substrate)
+        self.loop = MainLoop()
         # часы мира: держит источник кадров (харнесс объявляет свой поток `clock_owner`) или стенка
         self._clock: float = 0.0
         self._chem_at: float = self.MOMENT_S
@@ -112,7 +107,6 @@ class Runtime(PersistenceMixin):
         import threading
         self._core = threading.RLock()
         from body.acts import Acts
-        from body.heart import Heart
         from body.path import Cone
         from body.self_motion import Body, Head
         from body.vestibular import Vestibular
@@ -122,36 +116,50 @@ class Runtime(PersistenceMixin):
         from vision.look import Vision
         self.body = Body(self.MOMENT_S)    # своё движение: интегралы каналов и отолитов, путь в своей одометрии
         self.head = Head()                 # шея и часы кадра
-        self.path = Cone(self)             # пространство тела
+        self.path = Cone()                 # пространство тела
         self.law = None                    # закон источника последнего тонкого тика (вход, не орган)
-        self.acts = Acts(self)             # орган акта — один на тело: звенья, их мышцы, чем набегание грозит
-        self.vision = Vision(self)
+        self.acts = Acts()                 # орган акта — один на тело: звенья, их мышцы, чем набегание грозит
+        self.vision = Vision()
         self.place = PlaceFloor(self)
         self.thing = ThingFloor(self)
-        self.gaze = Gaze(self)
-        self.vestibular = Vestibular(self)
-        Heart(self)                        # интероцепция: живёт своими ударами — ключами мира (`at`)
+        self.gaze = Gaze()
+        self.vestibular = Vestibular()
+        self._arm_heart()                  # интероцепция: живёт своими ударами — ключами мира (`at`)
+
+    def _arm_heart(self) -> None:
+        """Сердце по волне среды — его удары ложатся ключами мира (`at`), час следующего даёт удар; загрузка гасит ключи мира
+        и будит его заново."""
+        from body.heart import Heart
+        bc = self.substrate.belief_core
+        self.heart = Heart(bc.seed, bc.n, self._clock)
+        self.at(self.heart.t_next, self._heartbeat)
+
+    def _heartbeat(self) -> None:
+        self.at(self.heart.beat(self.substrate.belief_core), self._heartbeat)
 
     # ── дверь кадра ──
 
     def feed_video_frame(self, frame, frame_right=None, depth_law=None, crashed=False, crash_speed=0.0,
                          dt=0.18, parvo=False, below=False) -> dict:
-        """Кадр пары ⊕ закон источника → след. Тонкий такт (`parvo` ложно) — тело: чем кадр прожит (`Acts.live_frame`),
-        каналы ⊕ отолиты (`Body.sense`), звенья (`Acts.motor`); глазной миг (`house/moment.eye_moment`) — у кого есть кадр:
-        `frame` None — тонкий такт без глаза. `parvo` — поток глаза: тело не чувствует (поворот копился бы вдвое) и не
-        рулит. `below` — боль снизу (колёса о край земли), не удар о тело. Увиденное держит свою сборку в поле на `dt`.
-        `scripts/_tracts.py` passes only the keywords named here: a renamed parameter silently drops out."""
-        self.acts.live_frame(crashed, crash_speed, depth_law, dt, parvo, below)
+        """Кадр пары ⊕ закон источника → след. Удар — испуг, входом химии. Тонкий такт (`parvo` ложно) — тело: чем такт прожит
+        (`house/moment.lived_moment`), каналы ⊕ отолиты (`Body.sense`), звенья (`motor_moment`, в след `motor`); глазной миг
+        (`eye_moment`) — у кого есть кадр: `frame` None — тонкий такт без глаза. `parvo` — поток глаза: тело не чувствует
+        (поворот копился бы вдвое) и не рулит. `below` — боль снизу (колёса о край земли), не удар о тело. Увиденное держит
+        свою сборку в поле на `dt`. `scripts/_tracts.py` passes only the keywords named here: a renamed parameter silently
+        drops out."""
+        from house.moment import eye_moment, lived_moment, motor_moment
+        if crashed:
+            self.appraise(min(1.0, float(crash_speed)))                 # удар — испуг
         if not parvo:
-            self.body.sense(depth_law or self.law or {}, dt, (depth_law or {}).get("t"))
+            lived_moment(self, depth_law, dt, bool(crashed), bool(below))
+            self.body.sense(depth_law, dt)
         if depth_law is not None:
             self.law = depth_law
         if frame is not None:
             self._frame_dt = float(dt)
-        from house.moment import eye_moment
-        trace = {"thin": True} if frame is None else eye_moment(self, frame, frame_right, depth_law, dt)
+        trace = {} if frame is None else eye_moment(self, frame, frame_right, depth_law, dt)
         if not parvo:
-            self.acts.motor(trace, depth_law)
+            trace["motor"] = motor_moment(self, depth_law)
         return trace
 
     def sense(self, items) -> None:
@@ -160,40 +168,17 @@ class Runtime(PersistenceMixin):
 
     # ── аппрайзал входа ──
 
-    def _appraise_and_apply(self, surprise: float, novelty: float = 0.0, novelty_optimum: float = 1.0) -> dict:
-        """Аппрайзал под замком ядра (`chem/appraisal`), `surprise` в [0, 1]: удивление → NE ⊕ ACh; новизна → DA по
-        приросту знания, не сырой новизне. → составляющие."""
+    def appraise(self, surprise: float, novelty: float = 0.0, optimum: float = 1.0) -> None:
+        """Вход химии — аппрайзал (`MainLoop.appraise`) под замком ядра: реплика, событие мира, удар."""
         with self._core:
-            return self._appraise(surprise, novelty, novelty_optimum)
+            self.loop.appraise(self.substrate.posteriors, surprise, novelty, optimum)
 
-    def _appraise(self, surprise: float, novelty: float, novelty_optimum: float) -> dict:
-        from chem.appraisal import AROUSAL_NE, NOVELTY_DA, arouse, information_gain
-        from chem.state import CHEM_AXES, nudge
-        st = self.loop.state
-        post = self.substrate.posteriors
-        s = max(0.0, min(1.0, float(surprise)))
-        # из ряда вон над прожитым (одна ось речи и кадра): залп NE и впитывание постериорами — их единственный учитель;
-        #   тоническое возбуждение ниже — на всякий вход
-        if self._surprise_lived.out_of_ordinary(s):
-            nudge(st.chem, 2, AROUSAL_NE * s)
-            for i, axis in enumerate(CHEM_AXES):
-                post[axis].absorb(float(st.chem[i]))
-        self._n_inputs += 1
-        self._surprise_lived.add(s, self._n_inputs)
-        ne, _ach = arouse(st.chem, s)
-        gain = information_gain(novelty, novelty_optimum)
-        da = NOVELTY_DA * gain
-        nudge(st.chem, 0, da)
-        return {
-            "arousal": round(float(ne), 4),
-            "novelty": round(float(novelty), 4),
-            "info_gain": round(float(gain), 4),
-            "da_novelty": round(float(da), 4),
-        }
-
-    def sleep_wave_organs(self) -> dict:
-        """Ночь мест и вещей → {орган: {pruned, left}}."""
-        out = self.place.sleep_places()
+    def sleep(self) -> dict:
+        """Ночь — консолидация без языка: спад веры (ям и рёбер), гиппокампа, мест, вещей. → {belief, hippocampus,
+        scene_views, things}."""
+        out: dict = {"belief": {"pruned": len(self.substrate.belief_core.rem_downscale())},
+                     "hippocampus": {"atrophied": self.substrate.hippocampus.rem_downscale()}}
+        out.update(self.place.sleep_places())
         out.update(self.thing.sleep_things())
         return out
 
@@ -225,11 +210,18 @@ class Runtime(PersistenceMixin):
         heapq.heappush(self._due, (float(t), self._due_n, fn))
 
     def _chem_moment(self) -> None:
-        """Миг химии (под замком ядра): ночь или давление сна → субстрат (`MainLoop`)."""
-        from memory.night import maybe_run as maybe_rem
-        mass = self._mass()
-        self._pressure = 0.0 if maybe_rem(self, mass) else self._sleep_pressure(mass)
-        self.loop.tick(dt=self.MOMENT_S)
+        """Миг химии (под замком ядра): ночь или давление сна (`Night.moment`) → субстрат (`MainLoop.moment`)."""
+        p = self.night.moment(self._mass(), self.substrate.timewaves, self._held())
+        if p is None:
+            self.sleep()
+            self.night.woke(self._mass())
+        self._pressure = 0.0 if p is None else p
+        self.loop.moment(self.substrate, dt=self.MOMENT_S)
+
+    def _held(self) -> bool:
+        """Тело живёт мир (прогон ведёт кадры) или речь ещё звучит — сна нет."""
+        run = self._drive_run
+        return (run is not None and run.running) or max(self._speech.values(), default=0.0) > self._clock
 
     def speaks_until(self, voice: str) -> float:
         """С мира, когда смолкнет поставленное голосом `voice` (собеседник, книга, свой) — не раньше, чем сейчас."""
@@ -319,16 +311,8 @@ class Runtime(PersistenceMixin):
 
     def _mass(self) -> float:
         """Масса хранилищ, которые спускает ночь."""
-        m = float(self.substrate.belief_core.mass()) + float(self.substrate.hippocampus.mass())
-        for f in (self.thing._things, self.place._places):
-            if f is not None:
-                m += float(f.mass())
-        return m
-
-    def _sleep_pressure(self, mass: float) -> float:
-        """Прирост массы над пробуждением, доля; 0 до первого пробуждения (первую ночь зовут часы)."""
-        m0 = float(self._mass_waking)
-        return max(0.0, (float(mass) - m0) / m0) if m0 > 0.0 else 0.0
+        return (float(self.substrate.belief_core.mass()) + float(self.substrate.hippocampus.mass())
+                + self.thing.mass() + self.place.mass())
 
     def _record_turn(self, role: str, text: str, via: str = "") -> int:
         """→ индекс реплики."""

@@ -44,6 +44,7 @@ def _fingerprint(out: str, n: int, ticks: int) -> None:
     from checks import runtime
     from checks.organism import TEXT
     from world.record import Recording
+    import house.moment as hm
 
     rec = Recording(SET, n)
     rt = runtime()
@@ -52,16 +53,15 @@ def _fingerprint(out: str, n: int, ticks: int) -> None:
     for i in range(min(n, rec.n)):
         fk = rec.feed_kwargs(i)
         rec.drive(body, i)
-        rt.acts.live_frame(False, 0.0, fk["law"], rec.dt, parvo=False)
+        hm.lived_moment(rt, fk["law"], rec.dt)
         tr = rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"], depth_law=fk["law"], dt=rec.dt, parvo=True)
-        mt = {}
-        rt.acts.motor(mt, fk["law"])
+        mt = hm.motor_moment(rt, fk["law"])
         rt.live(rec.dt)
-        w = rt.vision.world or {}
+        w = {**(rt.vision.world or {}), **(rt.path.reading or {})}
         st = rt.gaze.hold
-        frames.append({"tr": _r(tr), "motor": _r(mt.get("motor")), "eye": _r(rt.gaze.eye), "dir": _r(st["dir"]),
-                       "jump": _r(st["jump"]), "extent": _r(st["extent"]), "well": _r(st["well"]), "name": _r(st["name"]),
-                       "name": st["name"], "world": _r({k: w[k] for k in WORLD_KEYS if k in w}),
+        frames.append({"tr": _r(tr), "motor": _r(mt), "eye": _r(rt.gaze.eye), "dir": _r(st["dir"]),
+                       "jump": _r(st["jump"]), "extent": _r(st["extent"]), "well": _r(st["well"]),
+                       "world": _r({k: w[k] for k in WORLD_KEYS if k in w}),
                        "place": _r(rt.place._place_cur), "chem": _r(rt.loop.state.chem), "val": _r(rt.loop.state.valence),
                        "flow": _r(body.flow)})
     rt2 = runtime()                                    # тонкий и полный такт без парво — дверь тела и стереокамер
@@ -72,8 +72,9 @@ def _fingerprint(out: str, n: int, ticks: int) -> None:
         tr = rt2.feed_video_frame(rec.frame(i) if full else None, frame_right=fk["frame_right"] if full else None,
                                   depth_law=fk["law"], dt=rec.dt)
         rt2.live(rec.dt)
-        thin.append({"tr": _r(tr), "eye": _r(rt2.gaze.eye), "world": _r({k: (rt2.vision.world or {}).get(k) for k in
-                     ("shift", "loom", "open")}), "ask": _r(rt2.acts._ask), "chem": _r(rt2.loop.state.chem)})
+        w2 = {**(rt2.vision.world or {}), **(rt2.path.reading or {})}
+        thin.append({"tr": _r(tr), "eye": _r(rt2.gaze.eye), "world": _r({k: w2.get(k) for k in ("shift", "loom", "open")}),
+                     "ask": _r(rt2.acts._ask), "chem": _r(rt2.loop.state.chem)})
     import speech.conversation as chat
     bc = rt.substrate.belief_core
     chat.read_into_field(rt, TEXT, "user_message")

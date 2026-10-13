@@ -297,9 +297,10 @@ class PlaceFloor:
         n = min(int(self._place_n0), int(pf.n))
         return sorted({int(pf.well[j]) for j in (int(self._place_at), int(self._place_at) + 1) if 0 <= j < n})
 
-    def plan_wells(self) -> set:
-        """Ямы мест в плане мысли (`Runtime._plan`)."""
-        return {int(str(k)[len("место:p"):]) for k in self.rt._plan
+    @staticmethod
+    def plan_wells(plan) -> set:
+        """Ямы мест в плане мысли (`plan` — места последнего боя, ходившего по местам)."""
+        return {int(str(k)[len("место:p"):]) for k in plan
                 if str(k).startswith("место:p") and str(k)[len("место:p"):].isdigit()}
 
     @staticmethod
@@ -317,9 +318,37 @@ class PlaceFloor:
         w = self._place_index(view)
         return self._places_core().mean(w) if w is not None else None
 
-    def moment(self, f, walked, event: float) -> "str | None":
+    def ahead(self) -> dict:
+        """Что за этим местом: шаг ядра «что за чем» (`step_from`, как у слов) от нынешнего места к сильнейшему месту →
+        {view, confidence — проекция шага ≤ 1}."""
+        _empty = {"view": None, "confidence": 0.0}
+        bc = self.rt.substrate.belief_core
+        cur = self._place_cur
+        if bc is None or cur is None:
+            return dict(_empty)
+        key = f"место:p{cur}"
+        xf = bc.phases(key)
+        if xf is None:
+            return dict(_empty)
+        k, sc = bc.step_from(xf, key, kind="место:")
+        if k is None:
+            return dict(_empty)
+        return {"view": k[len("место:"):], "confidence": round(float(min(1.0, sc)), 3)}
+
+    def next_layout(self) -> "np.ndarray | None":
+        """Раскладка места, которое ждётся следующим (`ahead`) — взгляду: там мир меняется в место; None — ничего не ждётся.
+        Раз на миг, до шага мира (зовущий держит `rt._core`)."""
+        a = self.ahead()
+        return None if float(a["confidence"]) <= 0.0 else self.expected(a["view"])
+
+    def mass(self) -> float:
+        """Масса ям мест — её спускает ночь."""
+        return 0.0 if self._places is None else float(self._places.mass())
+
+    def moment(self, f, walked, event: float, plan) -> "str | None":
         """Миг места: «где я» по раскладке `f` (`layout`); `walked` — ход, высот глаза; `event` — событие мира: неожиданность
-        шага из ряда вон (0 — нет) кончает место, от `TORN` — разрыв, положение на маршруте теряется. → где тело (`here`)."""
+        шага из ряда вон (0 — нет) кончает место, от `TORN` — разрыв, положение на маршруте теряется; `plan` — план мысли:
+        потерянное место читает сперва его. → где тело (`here`)."""
         from vision.standing_field import TORN
         pf = self._places_core()
         if f.size == 0 or not np.any(f):
@@ -358,7 +387,7 @@ class PlaceFloor:
                 hit = None
                 if ahead:
                     same, hit = pf.read(f, among=ahead)
-                planned = [w for w in cands if w in self.plan_wells()] if self._place_lost else []
+                planned = [w for w in cands if w in self.plan_wells(plan)] if self._place_lost else []
                 if same is None and planned:
                     same, hit = pf.read(f, among=planned)
                 if same is None and cands:
@@ -425,18 +454,12 @@ class PlaceFloor:
                 xf = np.asarray(bc._project(lp), dtype=float) % (2 * np.pi)
                 bc.plant_edge(xf, xt, durable=(f"место:p{prev}", f"место:p{w}"))
 
-    def where_am_i(self) -> dict:
-        """«Где я»: {view, known — узнано при входе, а не просто записано, n_places[, ahead_confidence]}; {} — места нет.
+    def where_am_i(self) -> "tuple | None":
+        """«Где я» → (узнано при входе, а не просто записано; ждётся ли за ним место, где тело уже было) или None — места нет.
         Ответ отдельный от «что вижу» (`docs/eye.md` §13)."""
-        pf = self._places
-        cur = self._place_cur
-        if pf is None or cur is None:
-            return {}
-        out: dict = {"view": f"p{cur}", "known": bool(self._place_known), "n_places": pf.n_wells}
-        a = self.rt.gaze.what_is_ahead()
-        if a["view"]:
-            out["ahead_confidence"] = a["confidence"]
-        return out
+        if self._places is None or self._place_cur is None:
+            return None
+        return bool(self._place_known), bool(self.ahead()["view"])
 
     def sleep_places(self) -> dict:
         """Ночь мест: уходят ямы и рёбра в них. → {"scene_views": {pruned, left}}."""

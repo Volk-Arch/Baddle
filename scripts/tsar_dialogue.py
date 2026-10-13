@@ -4,7 +4,7 @@
 что в тот же миг держит ПОЛЕ, — чтобы было видно, откуда ответ: из поля или из нити.
 
 ⊗ Прежний царь-прогон (до 09-12) стоял на эмбеддере, графе, аналогиях и think-действиях — снесён с ними. Этот собран
-из того, что осталось: `ingest_book` (слова ртом), `chat`, поток среды (`Runtime.live`), `run_rem_cycle`.
+из того, что осталось: `ingest_book` (слова ртом), `chat`, поток среды (`Runtime.live`), ночь (`Runtime.sleep`).
 
 Что показывает каждый ход (печатается под ответом):
   тема      — `rt.theme()`: держимые чанки глубоким вперёд, потом слова, хабы вон (то, что «о чём:» получает рот)
@@ -15,7 +15,7 @@
 Дуга: кто ты → чем занимался (после покоя, где мысль ходила сама) → память и время → мир Меори (введение, сольники) →
 причинный кластер Меори (отлив · костры · лодки) → край мира (Дальний камень) → пустота (Альдран не читан) → чувство →
 собака тремя предложениями и один повтор (чанк углубляется) → «о чём мы говорили?» (тема ОРГАНА против нити языка) →
-провенанс («ты это читал или я рассказывал?») → НОЧЬ (`run_rem_cycle`) → что осталось о Меори → прощание.
+провенанс («ты это читал или я рассказывал?») → НОЧЬ (`Runtime.sleep`) → что осталось о Меори → прощание.
 
 Run (LM Studio ⊕ piper): PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/tsar_dialogue.py
 Стенограмма течёт в scripts/tsar_out.md по ходу; курируется в docs/tsar-dialogue.md.
@@ -127,7 +127,6 @@ def main() -> int:
     emit = _Tee(OUT_PATH)
     t_start = time.perf_counter()
     from house.runtime import Runtime
-    from memory.night import run_rem_cycle
     rt = Runtime(auto_load=False)
     if not rt.llm_gateway.active():
         emit("⚠ язык не поднят (LM Studio) — прогон без рта не показателен")
@@ -178,10 +177,10 @@ def main() -> int:
             emit.note(f"▸ [{i}/{n}] {tag}… ")
             t0 = time.perf_counter()
             before = (bc.n_nodes, sum(1 for k in bc.to_dict()['basins'] if str(k).startswith('chunk:')), len(rt.substrate.hippocampus))
-            summary = run_rem_cycle(rt.substrate, runtime=rt)
+            summary = rt.sleep()
             after = (bc.n_nodes, sum(1 for k in bc.to_dict()['basins'] if str(k).startswith('chunk:')), len(rt.substrate.hippocampus))
             emit.note(f"{time.perf_counter() - t0:.0f}s\n")
-            emit(f"\n### [{i}/{n} · {time.perf_counter() - t0:.0f}s] [{tag}] НОЧЬ (`run_rem_cycle`)")
+            emit(f"\n### [{i}/{n} · {time.perf_counter() - t0:.0f}s] [{tag}] НОЧЬ (`Runtime.sleep`)")
             emit(f"  узлы {before[0]} → {after[0]} · чанки {before[1]} → {after[1]} · снимки гиппокампа {before[2]} → {after[2]}")
             for k in ("belief", "hippocampus", "hearing"):
                 if k in summary:

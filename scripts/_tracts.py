@@ -155,7 +155,7 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None,
     а копия расходится — ровно это и случилось с `check tracts` (умолчания), чей харнесс уехал на ДАРОВУЮ
     глубину, пока общий модуль давал заработанную.
     ⚠ Шаг у каждого тракта СВОЙ (кадр · сообщение · цикл REM · операция над задачей), и `on_tick`
-    зовётся по нему. Неделима только ночь ВНУТРИ цикла: `run_rem_cycle` есть цельная фаза.
+    зовётся по нему. Неделима только ночь ВНУТРИ цикла: `Runtime.sleep` есть цельная фаза.
     """
     def _arm(on):
         if arm is not None:
@@ -200,9 +200,8 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None,
                     replies.append(reply)
                 _tick(i)
         elif tract == "night":
-            from memory.night import run_rem_cycle
             for i in range(steps):
-                run_rem_cycle(rt.substrate, runtime=rt)
+                rt.sleep()
                 _tick(i)
         elif tract == "idle":
             # ⊙⊙ У ТИКА ПОКРЫТИЕ ЖИВЁТ СОДЕРЖАНИЕМ, а не числом шагов: драйвам нужно, НАД ЧЕМ

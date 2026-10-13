@@ -87,19 +87,18 @@ def _life(seed: int, night: bool) -> dict:
     def frame(view, at, saccade, p, event):
         walked[0] += 0.5
         with rt._core:
-            known = thing.moment(view, None if at is None else (at[0], at[1], 0.05), saccade, rt.place.here())
-            rt.gaze.attend(known, view)
+            w = thing.moment(view, None if at is None else (at[0], at[1], 0.05), saccade, rt.place.here())
+            rt.gaze.attend(w, view)
             # событие мира — переход между местами судьи: из ряда вон, не разрыв (меньше `TORN`)
-            rt.place.moment(world.layout(p), walked[0], HALF_SATURATED if event else 0.0)
-        thing.carry(lambda wh: np.zeros_like(wh), DT, known["w"])
+            rt.place.moment(world.layout(p), walked[0], HALF_SATURATED if event else 0.0, rt._plan)
+        thing.carry(lambda wh: np.zeros_like(wh), DT, w)
         rt.live(DT)
-        return known["w"]
+        return w
 
     for lap in (0, 1):
         if lap == 1 and night:
-            from memory.night import run_rem_cycle
             with rt._core:
-                run_rem_cycle(rt.substrate, runtime=rt)
+                rt.sleep()
         for p in range(PLACES):
             frame(None, None, False, p, True)                      # граница места: событие мира
             for _ in range(TRANSIT_FRAMES - 1):
@@ -116,7 +115,7 @@ def _life(seed: int, night: bool) -> dict:
                             chat.read_into_field(rt, th["word"], "user_message")
                             rt.hear_out()
                         if lap == 1:
-                            said[i].append(thing.looking_at()[0])
+                            said[i].append(thing.looking_at(rt.gaze.hold["well"], rt.law)[0])
             cur = rt.place._place_cur                             # где тело по органу места в конце визита
             if lap == 0:
                 out["place0"][p] = cur

@@ -16,21 +16,17 @@ KEY = "тело:сердце"
 
 
 class Heart:
-    """Удары по часам мира — ключами мира (`Runtime.at`)."""
+    """Удары по часам мира: ключ мира держит дом (`Runtime.at`). Волна тела — своя, по сиду среды (`seed`, `n` фаз); первый
+    удар — через период от часа `clock`."""
 
-    def __init__(self, rt):
-        self.rt = rt
-        bc = rt.substrate.belief_core
-        self.phases = np.random.default_rng(bc._seed + 1).uniform(0.0, 2.0 * np.pi, bc.n)   # волна тела — своя, по сиду
-        self.t_next = float(rt._clock) + 1.0 / HEART_HZ
-        rt.at(self.t_next, self.beat)
+    def __init__(self, seed: int, n: int, clock: float):
+        self.phases = np.random.default_rng(int(seed) + 1).uniform(0.0, 2.0 * np.pi, int(n))
+        self.t_next = float(clock) + 1.0 / HEART_HZ
 
-    def beat(self) -> None:
-        """Удар в свой час (среда прожита до него) — систола тянет подачу; следующий — через период, от часа среды (после сна
-        часы ушли вперёд — удары не догоняются)."""
-        from memory.field import GRAIN_S
-        bc = self.rt.substrate.belief_core
-        t0 = max(self.t_next, bc._k * GRAIN_S)
+    def beat(self, bc) -> float:
+        """Удар в свой час (среда `bc` прожита до него) — систола тянет подачу. → час следующего: через период от часа среды
+        (после сна часы ушли вперёд — удары не догоняются)."""
+        t0 = max(self.t_next, bc.lived_to)
         bc.afferent(KEY, self.phases, t0, t0 + SYSTOLE_S)
         self.t_next = t0 + 1.0 / HEART_HZ
-        self.rt.at(self.t_next, self.beat)
+        return self.t_next

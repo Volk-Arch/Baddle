@@ -72,12 +72,12 @@ def _thought_name_bundle(bars: list) -> None:
 
     tf, t = rt.thing, rt.thing._things_core()
     w = t.open((0.0, 0.0), 0.1)
-    rt.gaze.hold.update(well=w, view=np.random.default_rng(0).standard_normal(4096))
+    view = np.random.default_rng(0).standard_normal(4096)
     with rt._core:
         for form in FORMS:
-            tf.name_attended(form, rt.place.here())
+            tf.name_attended(form, rt.ear.wave(form), rt.place.here(), w, view)
     name = bc.label(tf.thing_word(f"t{w}")[0])
-    bars.append(Bar("имя от мира: вещь под взглядом", f"{name} · looking_at {tf.looking_at()}", "одна из " + "/".join(FORMS),
+    bars.append(Bar("имя от мира: вещь под взглядом", f"{name} · looking_at {tf.looking_at(w, rt.law)}", "одна из " + "/".join(FORMS),
                     name in FORMS))
 
     p = os.path.join(tempfile.mkdtemp(), "organism.json")

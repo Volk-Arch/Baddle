@@ -321,7 +321,6 @@ class FreeRun(_RunBase):
         try:
             # виды общей памяти отпустить до закрытия блока
             self.last_frame = None
-            self.rt.vision._memo = None
             self.ring.close()
             import gc
             gc.collect()

@@ -1,30 +1,66 @@
-"""Миг глаза — одна строка дома: ожидание → своё движение головы → куда смотрит глаз → глаз ⊕ стоячее поле ⊕ путь тела одной
-записью (`Vision.see`: и всё, что едет с миром) → память: вещь, потом место → что сделал акт → куда смотреть дальше. Каждый
-орган — один свой миг; дом ставит их по порядку и ничего не считает сам."""
+"""Миги тела — строки дома. ТОНКИЙ ТАКТ: чем он прожит (`lived_moment`: акт своим ходом, путь исходом, вестибулярный
+нагрузкой), звенья (`motor_moment`: горизонт → дуга, по которой тело идёт → путь сейчас → тяги). МИГ ГЛАЗА (`eye_moment`):
+ожидание сверху → голова чувствует свой ход, пространство тела поворачивается с ней → куда смотрит глаз → глаз ⊕ стоячее поле
+⊕ клетки пути одной записью (`Vision.see`) → путь читает записанное и ложится по дуге → тело шагает путём → файлы вещей едут с
+миром → событие мира — вход химии → память: вещь, потом место → что сделал акт → куда смотреть дальше. Каждый орган — один
+свой миг на своих входах; дом ставит их по порядку и ничего не считает сам."""
 from __future__ import annotations
+
+from house.laws import MOMENT_S
+
+
+def lived_moment(rt, law, dt: float, hurt: bool = False, below: bool = False) -> None:
+    """Чем тонкий такт прожит — до каналов этого такта: акт своим ходом (`Acts.live`), путь — исходом акта и касанием
+    (`Cone.outcome`), вестибулярный — нагрузкой (`Vestibular.moment` → тонус, `MainLoop.strain`). Без отолитов телом не
+    живёт."""
+    lived = rt.acts.live(law, float(dt), hurt, rt.path.reading, rt.body.flow)
+    if lived is None:
+        return
+    t, still = lived
+    rt.path.outcome(hurt, below, still, rt.body.odometry(), law)
+    rt.loop.strain(rt.vestibular.moment(law["g_lat"], law["g_lon"], t))
+
+
+def motor_moment(rt, law) -> dict:
+    """Звенья тонкого такта → {steer, throttle, neck}: горизонт пути → дуга, по которой тело идёт (`Acts.arc`) → путь сейчас
+    по ней (`Cone.thin`; и с закрытыми глазами) → тяги звеньев к цели цепи (`Acts.motor`)."""
+    hor = rt.path.horizon()
+    reading = rt.path.thin(rt.acts.arc(rt.body.arc(MOMENT_S), hor), rt.body.odometry(), rt.law)
+    return rt.acts.motor(law, reading, hor, rt.gaze.eye, rt.gaze.hold["dir"], rt.body.flow)
 
 
 def eye_moment(rt, frame, frame_right=None, law=None, dt: float = 0.18) -> dict:
-    """Миг глаза по кадру пары → след {thin, paired}. `law` — закон источника этого кадра (без него — прошлый)."""
-    from vision.optics import optics_of
-    ex = rt.gaze._expectation()                                        # до шага мира
-    neck = (law or {}).get("neck")                                     # шея этого кадра, рад; у тела без шеи ключа нет
-    own = rt.head.feel(rt.body, (law or {}).get("t"), neck)           # прежде, чем глаз двинется
-    gaze, eye, saccade = rt.gaze.now(own)
-    m = rt.vision.see(frame, frame_right, gaze, rt.body, own, eye, saccade, neck, optics_of(rt.law or {}))
-    known = memory(rt, m, saccade)
-    rt.acts.moment(m, law, float(dt))
-    rt.gaze.attend(known, m["view"])                                   # файл вещи под глазом держит внимание
-    rt.gaze.next(m, ex, own, dt)
-    return {"thin": False, "paired": bool(m["paired"])}
+    """Миг глаза по кадру пары → след {paired}. `law` — закон источника этого кадра: часы, шея, толчки и тяги; тело в мире
+    (кузов, оптика, отолиты) — последний прожитый (`rt.law`)."""
+    with rt._core:
+        want, minded = rt.place.next_layout(), rt.thing.minded()      # что ждёт место, что держит мысль — до шага мира
+    own = rt.head.feel(rt.body, law)                                   # своё движение головы — прежде, чем глаз двинется
+    rt.path.face(own)                                                  # пространство тела поворачивается с головой
+    gaze, eye, saccade = rt.gaze.now(own["turn"], own["flip"])
+    src, felt = rt.law, rt.body.arc(MOMENT_S)
+    m = rt.vision.see(frame, frame_right, gaze, eye, saccade, own, src,
+                      rt.path.rider(rt.body.flow, rt.acts.arc(felt, rt.path.horizon()), src))
+    odo = rt.body.odometry()                                           # поза до шага пути
+    rt.path.read(m["cells"], own["step_s"], m["field"], odo, src)      # что записал шаг: свидетели, горизонт, что стоит
+    rt.path.lie(rt.acts.arc(felt, rt.path.horizon()), odo, src)        # путь по дуге, по которой тело идёт, ждёт исхода
+    rt.body.advance(own["took"])                                       # шаг пути — раз на миг глаза
+    rt.thing.carry(m["field"].shift_at, own["step_s"], rt.gaze.hold["well"])   # файлы вещей едут с миром, кроме следимого
+    if m["startle"]:
+        rt.appraise(m["startle"])                                      # событие мира — вход химии, как реплика
+    w = memory(rt, m, saccade)
+    rt.acts.moment(m, law, own["when"], float(dt))
+    rt.gaze.attend(w, m["view"])                                       # файл вещи под глазом держит внимание
+    rt.gaze.next(m, want, rt.thing.where(minded), rt.path.reading, rt.acts.going(src, rt.body.flow),
+                 rt.acts.wanted(m["sight"]), own, dt)
+    return {"paired": bool(m["paired"])}
 
 
-def memory(rt, m: dict, saccade: bool) -> dict:
-    """Память мига под замком ядра: вещь под глазом в месте, где тело (`ThingFloor.moment`), потом место по раскладке
-    (`PlaceFloor.moment`) — последней в окно входит самая крупная единица мига (место содержит вещь). → миг вещи
-    {w — файл, thing, name}."""
+def memory(rt, m: dict, saccade: bool) -> "int | None":
+    """Память мига под замком ядра: вещь под глазом в месте, где тело (`ThingFloor.moment`), потом место по раскладке и
+    пройденному (`PlaceFloor.moment`; план мысли — читать сперва его, если потерян) — последней в окно входит самая крупная
+    единица мига (место содержит вещь). → файл вещи под глазом | None."""
     rt.thing.prepare(m["view"])                                        # проектор строится вне замка: под ним только читается
     with rt._core:
-        known = rt.thing.moment(m["view"], m["at"], saccade, rt.place.here())
-        rt.place.moment(m["layout"], m["walked"], m["event"])
-    return known
+        w = rt.thing.moment(m["view"], m["at"], saccade, rt.place.here())
+        rt.place.moment(m["layout"], rt.body.walked, m["event"], rt._plan)
+    return w

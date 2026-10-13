@@ -32,7 +32,7 @@ def main() -> int:
     rows = []
     keep = C.Cone.keep
 
-    def kept(self, stand, edges):
+    def kept(self, stand, edges, eyes, t):
         if len(edges):
             eh = float(rec.law_at(at["k"])["eye_h"])
             p = rec.poses[at["k"]]
@@ -41,16 +41,17 @@ def main() -> int:
             f, s = CAM_X_M + edges[:, 0] * eh, edges[:, 1] * eh             # от корня кузова, вправо — плюс (оси CARLA)
             rows.append(np.c_[np.full(len(edges), at["k"]), x0 + f * np.cos(yaw) - s * np.sin(yaw),
                               y0 + f * np.sin(yaw) + s * np.cos(yaw), edges[:, 0] * eh, edges[:, 2:]])
-        return keep(self, stand, edges)
+        return keep(self, stand, edges, eyes, t)
 
     C.Cone.keep = kept
+    import house.moment as hm
     for k in range(n):
         at["k"] = k
         fk = rec.feed_kwargs(k)
         rec.drive(rt.body, k)
-        rt.acts.live_frame(False, 0.0, fk["law"], rec.dt, parvo=False)
+        hm.lived_moment(rt, fk["law"], rec.dt)
         rt.feed_video_frame(rec.frame(k), frame_right=fk["frame_right"], depth_law=fk["law"], dt=rec.dt, parvo=True)
-        rt.acts.motor({}, fk["law"])
+        hm.motor_moment(rt, fk["law"])
         rt.live(rec.dt)
     out = os.path.join(rec.dir, "edges.npz")
     np.savez_compressed(out, rows=np.concatenate(rows), cols=np.array(["k", "X", "Y", "dist_m"] + list(C.READINGS)))

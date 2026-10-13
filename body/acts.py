@@ -17,7 +17,7 @@ from collections import deque
 import numpy as np
 
 from body.path import NEAR_POINT
-from house.laws import BODY_WINDOW_S, FATIGUE_KEEP, HALF_SATURATED, TWO_PI, Meaning, out_of_ordinary, vertex
+from house.laws import BODY_WINDOW_S, FATIGUE_KEEP, HALF_SATURATED, MOMENT_S, TWO_PI, Meaning, out_of_ordinary, vertex
 from house.laws import unit_rows as _unit
 from vision.eye import EYE_RANGE_DEG
 
@@ -151,10 +151,10 @@ class Muscle:
 
 class Acts:
     """Целевые волны звеньев против продолжения; своего в ядре мысли нет — прожитое: мышцы звеньев, отображения толчков,
-    смысл набегания."""
+    смысл набегания. Входы — снимок мига глаза, закон источника, ход тела, показание пути, горизонт, взгляд: что орган знает
+    о мире, ему дано (`house/moment`)."""
 
-    def __init__(self, rt):
-        self.rt = rt
+    def __init__(self):
         self._muscles: dict = {}         # звено → мышца
         self._form: dict = {}            # толчок → [Σ x·xᵀ, Σ x·yᵀ, часы пары]: вид ⊕ 1 → вид после ⊕ удар ⊕ сладкое
         self._pulled: tuple = ()         # звенья тяг глаза (тянут моё к взгляду)
@@ -216,7 +216,7 @@ class Acts:
 
     def _not_arriving(self, going: float, dt: float) -> None:
         """Тело приезжает, идя: стою — не приезжаю (закон усталости), иду — приезд гасит пробы в меру хода (`going` 0…1)."""
-        self._unarrived = (1.0 - going) * _tire(self._unarrived, 1.0 - going, dt / float(self.rt.MOMENT_S))
+        self._unarrived = (1.0 - going) * _tire(self._unarrived, 1.0 - going, dt / float(MOMENT_S))
 
     # ── вид под взглядом ──
     def _what(self, sight, loci) -> "np.ndarray | None":
@@ -249,21 +249,21 @@ class Acts:
         return np.concatenate([_unit(e.double().cpu().numpy()), col.double().cpu().numpy()], axis=1)
 
     # ── миг глаза: толчки и тяги закона источника ──
-    def moment(self, m, law: "dict | None", dt: float) -> None:
-        """Миг глаза по закону источника: `act` — толчки, `pull` — тяги, `blow` · `sweet` — исходы мира. Пара толчка — вид до
-        (прошлый миг, то же место) → вид после ⊕ исходы. Без звеньев органу жить нечем."""
+    def moment(self, m, law: "dict | None", when: float, dt: float) -> None:
+        """Миг глаза (снимок `m`, часы кадра `when`) по закону источника: `act` — толчки, `pull` — тяги, `blow` · `sweet` —
+        исходы мира. Пара толчка — вид до (прошлый миг, то же место) → вид после ⊕ исходы. Без звеньев органу жить нечем."""
         from vision.eye import default_eye
         if law is None or not ("act" in law or "pull" in law):
             self._now = None
             return
-        sight = m["look"]["sight"]
+        sight = m["sight"]
         g = (float(sight.gaze[0]), float(sight.gaze[1]))
         quiet = bool(m["world"]["suppressed"])
         c = None if quiet else self._what(sight, [g])
         prev, self._now = self._now, (None if c is None else (c[0], g))
         blow = float(law["blow"]) if "blow" in law else 0.0
         sweet = float(law["sweet"]) if "sweet" in law else 0.0
-        t = float(self.rt.head.when)
+        t = float(when)
         if ("act" in law and prev is not None and self._now is not None
                 and np.hypot(g[0] - prev[1][0], g[1] - prev[1][1]) <= float(default_eye().thf)):
             x = np.concatenate([prev[0], [1.0]])
@@ -276,9 +276,9 @@ class Acts:
         if "pull" in law and dt > 0.0:
             self._trial(law["pull"], dt)
             # приезд — сладкое мира — гасит пробы
-            self._unarrived = 0.0 if sweet > 0.0 else _tire(self._unarrived, 1.0, dt / float(self.rt.MOMENT_S))
+            self._unarrived = 0.0 if sweet > 0.0 else _tire(self._unarrived, 1.0, dt / float(MOMENT_S))
             if not quiet:
-                self._feel(sight, law["pull"], blow > 0.0, dt, t)
+                self._feel(sight, m["field"], law["pull"], blow > 0.0, dt, t)
 
     def dof(self) -> "tuple | None":
         """→ (звенья тяг, G (ход × звенья): ход держимого, рад/с на единицу тяги) или None, пока мышца хоть одного звена не
@@ -289,17 +289,17 @@ class Acts:
             return None
         return names, np.stack(gs, axis=1)
 
-    def _seen_moving(self, sight, dt: float) -> tuple:
-        """Два свидетеля хода, рад/с (реафферентация, фон Хольст): держимое (`slip`) и поле — средний ход клеток со сдвигом
-        меньше σ кольца (однозначность несущей), чьё необъяснённое из ряда вон. → (держимое, поле, клетки (dx, dy, w, x, y)
-        или None)."""
-        fld = self.rt.vision.field()
+    @staticmethod
+    def _seen_moving(sight, fld, dt: float) -> tuple:
+        """Два свидетеля хода в стоячем поле `fld`, рад/с (реафферентация, фон Хольст): держимое (`slip`) и поле — средний ход
+        клеток со сдвигом меньше σ кольца (однозначность несущей), чьё необъяснённое из ряда вон. → (держимое, поле, клетки
+        (dx, dy, w, x, y) или None)."""
         held = np.asarray(fld.slip, dtype=float) / dt
         mv = fld.moved(sight)
         if mv is None:
             return held, np.zeros(2), None
         dx, dy, w, cx, cy = mv
-        w = w * (np.hypot(dx, dy) < np.asarray(fld._sig, dtype=float)[:, None])
+        w = w * (np.hypot(dx, dy) < np.asarray(fld.sigma, dtype=float)[:, None])
         v = w[w > 0.0]
         if v.size == 0:
             return held, np.zeros(2), None
@@ -309,10 +309,10 @@ class Acts:
             return held, np.zeros(2), None
         return held, np.array([(dx * w).sum(), (dy * w).sum()]) / tot / dt, (dx, dy, w, cx, cy)
 
-    def _feel(self, sight, pull: dict, pain: bool, dt: float, t: float) -> None:
+    def _feel(self, sight, fld, pull: dict, pain: bool, dt: float, t: float) -> None:
         """Мои тяги → ход того, что движется: мышца звена — своей тягой (удар пары не даёт). Мою вещь везёт копия команды, на
         место ставит свидетель, согласный с ожидаемым: держимое — у взгляда, поле — где его клетки."""
-        held, side, cells = self._seen_moving(sight, dt)
+        held, side, cells = self._seen_moving(sight, fld, dt)
         nh, ns = float(np.hypot(*held)), float(np.hypot(*side))
         f = (nh * held + ns * side) / (nh + ns) if nh + ns > 0.0 else held       # говорит тот, кто видит ход
         self._pulled = names = tuple(sorted(pull))
@@ -349,22 +349,23 @@ class Acts:
         share = np.where(n > 1e-12, np.abs(T[:, :D] - C).sum(axis=1) / np.maximum(n, 1e-12), 0.0)
         return np.clip(share - T[:, D] + T[:, D + 1], 0.0, 1.0)
 
-    def pulls(self, links) -> dict:
-        """ОДИН ВЫХОД ОРГАНА → {звено: тяга} всякого звена всякого мира. Звенья тела (руль, нога, шея) — одним законом звена к
-        цели цепи (`_body_pulls`); тяга глаза — обратная прямая мышц на промах моего до взгляда за миг ⊕ пробы в мере усталости
-        «не приезжаю» (не прожито или моего не видел — одни пробы); толчок — у вида под взглядом, глаз прыгнул — 0."""
-        law = self.rt.law
-        body = tuple(k for k in links if k in BODY_LINKS)
-        out = self._body_pulls(body, law) if body and law is not None else {}
-        links = [k for k in links if k not in body]
-        g = self.rt.gaze.eye
+    def pulls(self, links, eye, body: "tuple | None" = None) -> dict:
+        """ОДИН ВЫХОД ОРГАНА → {звено: тяга} всякого звена всякого мира; `eye` — куда смотрит глаз (рад, система головы; None —
+        не смотрел). Звенья тела (руль, нога, шея) — одним законом звена к цели цепи (`_body_pulls`; `body` — тело в мире:
+        (закон источника, показание пути, горизонт, держимое взглядом, ход) или None — тела нет); тяга глаза — обратная прямая
+        мышц на промах моего до взгляда за миг ⊕ пробы в мере усталости «не приезжаю» (не прожито или моего не видел — одни
+        пробы); толчок — у вида под взглядом, глаз прыгнул — 0."""
+        mine = tuple(k for k in links if k in BODY_LINKS)
+        out = self._body_pulls(mine, eye, *body) if mine and body is not None else {}
+        links = [k for k in links if k not in mine]
+        g = eye
         names = self._pulled
         lived = self.dof()
         p = None
         if names:
             p = np.array([self._trying(k) for k in names])
             if lived is not None and self.where is not None and g is not None:
-                want = np.array([float(g[0]) - self.where[0], float(g[1]) - self.where[1]]) / float(self.rt.MOMENT_S)
+                want = np.array([float(g[0]) - self.where[0], float(g[1]) - self.where[1]]) / float(MOMENT_S)
                 p = p + np.linalg.lstsq(lived[1], want, rcond=None)[0]
             p = np.clip(p, -1.0, 1.0)
         for k in links:
@@ -388,26 +389,20 @@ class Acts:
         return best.reshape(cx.shape) * np.asarray(sight.seen, dtype=float)
 
     # ── тело в мире: тонкий такт ──
-    def _read(self, key: str) -> "float | None":
-        """Чтение пути `key` (`Cone.read`); None — глаз не читал."""
-        iw = self.rt.vision.world
-        return None if iw is None or iw[key] is None else float(iw[key])
-
-    def looming(self) -> "float | None":
-        """Набегание в полосе тела, 1/с; None — глаз не читал."""
-        return self._read("loom")
+    @staticmethod
+    def _of(reading, key: str) -> "float | None":
+        """Чтение пути `key` (`Cone.reading`); None — глаз не читал."""
+        return None if reading is None or reading[key] is None else float(reading[key])
 
     def _held(self) -> "float | None":
         """Набегание, державшееся самый долгий лаг; None — глаз не читал весь лаг."""
         seen = [r[1] for r in self._tail if r[1] is not None]
         return max(seen) if seen else None
 
-    def _pace(self) -> float:
-        """Ход, 1/с (`Body.flow`)."""
-        return float(self.rt.body.flow)
-
-    def _standing(self) -> bool:
-        return abs(self._pace()) < STILL
+    @staticmethod
+    def _standing(pace: float) -> bool:
+        """Тело стоит: ход (`Body.flow`, 1/с) ниже шума хода стоящего."""
+        return abs(float(pace)) < STILL
 
     def _gear(self) -> float:
         """Передача — закон источника: голова за четверть оборота смотрит с зада кузова, и мир едет назад на газ (шея этого
@@ -415,51 +410,53 @@ class Acts:
         from body.self_motion import looks_back
         return -1.0 if looks_back(self._head) else 1.0
 
-    def _travel(self) -> float:
+    def _travel(self, pace: float) -> float:
         """Ход туда, куда смотрю, 1/с: глядя назад и пятясь — плюс."""
-        return self._gear() * self._pace()
+        return self._gear() * float(pace)
 
-    def _hor(self) -> float:
-        """Горизонт — докуда глаз видит землю (`Cone._reach`), высот глаза; не прожит — даль покоя взгляда."""
+    @staticmethod
+    def _horizon(hor) -> float:
+        """Горизонт пути (`Cone.horizon`), высот глаза, не ближе ближней точки; не прожит — даль покоя взгляда."""
         from vision.eye import EYE_REST_DEG
-        reach = self.rt.path._reach
-        c = reach.center() if reach is not None else None
-        return max(NEAR_POINT, float(c)) if c else 1.0 / math.tan(math.radians(EYE_REST_DEG))
+        return max(NEAR_POINT, float(hor)) if hor else 1.0 / math.tan(math.radians(EYE_REST_DEG))
 
-    def how_i_go(self) -> list:
-        """«Как я еду» для рта: иду ли, куда, открыт ли путь; без отолитов — ответа нет."""
-        law = self.rt.law
+    def going(self, law, pace: float) -> "float | None":
+        """Идёт ли тело или собралось (газ жмёт) → темп 0…1: ход / (ход + `STILL`) — на пороге «стоит» половина, дальше
+        насыщается; газ сверх него; без отолитов — 0; тела в мире нет (закона источника нет) — None."""
+        if law is None:
+            return None
+        if "g_lat" not in law:
+            return 0.0
+        t = self._travel(pace)
+        return max(t / (t + STILL) if t > 0.0 else 0.0, max(0.0, float(self.pedal)))
+
+    def how_i_go(self, law, pace: float, reading) -> list:
+        """«Как я еду» для рта: иду ли, куда, открыт ли путь (`reading` — показание пути); без отолитов — ответа нет."""
         if law is None or "g_lat" not in law:
             return []
-        t = self._travel()
-        out = ["я стою" if self._standing() else ("меня катит не туда, куда смотрю" if t < 0.0
-                                                   else ("я еду задом" if self._gear() < 0.0 else "я еду"))]
-        opened = self._read("open")
+        t = self._travel(pace)
+        out = ["я стою" if self._standing(pace) else ("меня катит не туда, куда смотрю" if t < 0.0
+                                                      else ("я еду задом" if self._gear() < 0.0 else "я еду"))]
+        opened = self._of(reading, "open")
         if opened is not None and opened < HALF_SATURATED:
             out.append("мой путь впереди закрыт")
         return out
 
-    def live_frame(self, crashed: bool, crash_speed: float, law, dt, parvo: bool, below: bool = False) -> None:
-        """Чем такт прожит: удар — испуг; исход акта — пути (и в чужих руках) и смыслу набегания (своими ногами); стою —
-        не приезжаю; пары звеньев — своей тягой. Тонкая частота: парво-тик не повторяет; без отолитов телом не живёт."""
-        if crashed:
-            self.rt._appraise_and_apply(min(1.0, float(crash_speed)))   # удар — испуг
-        if parvo or not law or "g_lat" not in law:
-            return
+    def live(self, law, dt: float, hurt: bool, reading, pace: float) -> "tuple | None":
+        """Чем такт прожит (до каналов этого такта): исход акта — смыслу набегания (своими ногами); стою — не приезжаю; пары
+        звеньев — своей тягой. `hurt` — удар этого такта; `reading` — показание пути; `pace` — ход, 1/с. Без отолитов телом не
+        живёт. → (часы тела, с; стоял ли весь лаг не своим актом — исход пути, `Cone.outcome`) или None."""
+        if not law or "g_lat" not in law:
+            return None
         self._head = float(law["neck"]) if "neck" in law else 0.0
         self._t += float(dt)
         self._dt, t = float(dt), self._t
         foreign = "foreign" in law and bool(law["foreign"])
-        g_lat, g_lon = float(law["g_lat"]), float(law["g_lon"])
-        self.rt.vestibular._feel_load(g_lat, g_lon)    # грани читают прожитое ДО тика
         # исход — пути: больно или прошёл; не мой акт — тело стоит весь лаг (удар гасит ход тиком позже) и не тянет вперёд
         #   (касание, к которому толкала своя нога, — мой акт)
-        still = self._standing() and not any(r[2] for r in self._tail) and not self.pedal > 0.0
-        self.rt.path.outcome(bool(crashed), bool(crashed) and bool(below), still)
-        if crashed and not below:
-            self.rt.path.touched()                    # упёрлось — там стоит
-        loom, flow = self.looming(), self._read("flow")
-        self._tail.append((t, loom, not self._standing()))
+        still = self._standing(pace) and not any(r[2] for r in self._tail) and not self.pedal > 0.0
+        loom, flow = self._of(reading, "loom"), self._of(reading, "flow")
+        self._tail.append((t, loom, not self._standing(pace)))
         while self._tail and self._tail[0][0] < t - float(LAGS[-1]):
             self._tail.popleft()
         # страх — условный ответ (как мигательный): набегание, удержанное за лаг (то же, что читает нога), ждёт своего исхода —
@@ -467,10 +464,10 @@ class Acts:
         #   «не больно» в той доле, которую не объяснил свой тормоз (как стоящее объясняет боль краю)
         from vision.look import EVENT_WINDOW_S
         held = self._held()
-        if bool(crashed) and not foreign and any(r[2] for r in self._tail):
+        if hurt and not foreign and any(r[2] for r in self._tail):
             self._danger.learn([c[1:3] for c in self._cues], True)
             self._cues = []
-        elif self._travel() > 0.0 and not foreign and (held is not None or flow is not None):
+        elif self._travel(pace) > 0.0 and not foreign and (held is not None or flow is not None):
             wait = min(float(EVENT_WINDOW_S), max(float(LAGS[-1]), 1.0 / held if held and held > 0.0 else 0.0))
             self._cues.append((t, _cue(held), _cue(flow), t + wait))
         gone = [c for c in self._cues if c[3] < t]
@@ -478,77 +475,72 @@ class Acts:
             self._cues = [c for c in self._cues if c[3] >= t]
             self._danger.learn([c[1:3] for c in gone], False, 1.0 - max(0.0, -self.pedal))
         if foreign:
-            return                                    # пары и неприезд — только своей тягой (Held & Hein 1963)
-        self._not_arriving(min(1.0, abs(self._pace()) / STILL), float(dt))
-        pace = self._pace()
-        if "steer" in law and pace > 0.0:                # пары — хода вперёд
-            self._muscle("steer", 1).feel(float(law["steer"]) * pace, float(law["yaw_rate"]), t, bool(crashed))
+            return t, still                           # пары и неприезд — только своей тягой (Held & Hein 1963)
+        self._not_arriving(min(1.0, abs(float(pace)) / STILL), float(dt))
+        if "steer" in law and float(pace) > 0.0:         # пары — хода вперёд
+            self._muscle("steer", 1).feel(float(law["steer"]) * float(pace), float(law["yaw_rate"]), t, hurt)
+        return t, still
 
-    def _aim(self) -> "float | None":
+    def _aim(self, eye, law, hor) -> "float | None":
         """ЦЕПЬ ЗВЕНЬЕВ: тело — последнее звено за глазом и головой, снимает напряжение головы — идёт дугой, что приводит его
         туда, куда голова смотрит, на горизонте — докуда глаз видит землю (кривизна 2·sin φ / D; фокус расширения пути стоит на
         той же дали, и петля «дуга → взгляд → голова → дуга» не раскачивает себя); без шеи тело снимает напряжение глаза.
         Взгляд, которого голова не взяла, тело не ведёт; наклон взгляда дали не меняет. → кривизна, 1/высота глаза; None —
         глаз не смотрел."""
-        eye = self.rt.gaze.eye
         if eye is None:
             return None
         base = math.pi if self._gear() < 0.0 else 0.0    # пятясь, тело идёт туда, куда смотрит его зад
-        law = self.rt.law
-        held = self._head if law is not None and "neck" in law else self._head + float(eye[0])
-        return 2.0 * math.sin(math.remainder(held - base, TWO_PI)) / self._hor()
+        held = self._head if "neck" in law else self._head + float(eye[0])
+        return 2.0 * math.sin(math.remainder(held - base, TWO_PI)) / self._horizon(hor)
 
-    def arc(self) -> float:
-        """Дуга, по которой тело идёт, 1/высота глаза: идя вперёд — как её чувствуют каналы и отолиты (`Body.arc`); стоя или
-        пятясь — копия команды руля (руль × ответ руля, `_steer_gain`; пятясь — зеркально)."""
-        if self._gear() > 0.0:
-            felt = self.rt.body.arc(float(self.rt.MOMENT_S))
-            if felt is not None:
-                return felt
-        return self._gear() * self.steer * self._steer_gain()[0]
+    def arc(self, felt, hor) -> float:
+        """Дуга, по которой тело идёт, 1/высота глаза: идя вперёд — как её чувствуют каналы и отолиты (`felt`, `Body.arc`);
+        стоя или пятясь — копия команды руля (руль × ответ руля на горизонте `hor`, `_steer_gain`; пятясь — зеркально)."""
+        if self._gear() > 0.0 and felt is not None:
+            return felt
+        return self._gear() * self.steer * self._steer_gain(hor)[0]
 
-    def _steer_gain(self) -> "tuple[float, float]":
+    def _steer_gain(self, hor) -> "tuple[float, float]":
         """Ответ руля, 1/высота глаза на полный руль: прожитый мышцей — её; не прожит — ход в ход: самая крутая дуга, которой
         цепь просит (голова на четверть оборота, `2 / горизонт`), — полный руль; петля мира и мышца поправят. → (ответ, лаг
         звена, с)."""
         g = self._gain("steer")
         if g is not None and g > 0.0:
             return g, self._muscles["steer"].lag
-        return 2.0 / self._hor(), float(LAGS[-1])
+        return 2.0 / self._horizon(hor), float(LAGS[-1])
 
-    def _wheel(self, law) -> "tuple[float, float]":
+    def _wheel(self, eye, law, hor) -> "tuple[float, float]":
         """ЦЕЛЬ РУК — колесо к дуге цепи (`_aim`) ответом руля (`_steer_gain`); глаз не смотрел — к базе; пятясь — зеркально;
         в чужих руках — держат они. → (цель колеса −1…1, лаг звена, с)."""
-        self._ask = self._aim()                       # тело хочет дугу и тогда, когда руль держат другие
-        gain, lag = self._steer_gain()
+        self._ask = self._aim(eye, law, hor)          # тело хочет дугу и тогда, когда руль держат другие
+        gain, lag = self._steer_gain(hor)
         if "foreign" in law and bool(law["foreign"]):
             return self.steer, lag
         return (0.0 if self._ask is None else self._gear() * self._ask / gain), lag
 
-    def _foot(self) -> float:
+    def _foot(self, reading, pace: float) -> float:
         """ЦЕЛЬ НОГИ — разница двух волн: открытое по дуге, по которой тело идёт (`open`), против того, чем набегание грозит,
         в мере своего хода (темп `ход / (ход + STILL)`, как у взгляда: стоя набегать нечему), в доле её хода — газ сверх нуля,
         тормоз ниже; глаз не читал — нога отпущена."""
-        opened = self._read("open")
+        opened = self._of(reading, "open")
         if opened is None:
             return 0.0
-        held, flow = self._held(), self._read("flow")
-        t = max(0.0, self._travel())
+        held, flow = self._held(), self._of(reading, "flow")
+        t = max(0.0, self._travel(pace))
         fear = (float(self._danger.of([(_cue(held), _cue(flow))])[0]) * t / (t + STILL)
                 if held is not None or flow is not None else 0.0)
         return opened - fear
 
-    def _head_target(self, law) -> float:
-        """ЦЕЛЬ ГОЛОВЫ — снять напряжение глаза: держимое взглядом делится меж глазом и головой так, чтобы напряжение двух
-        пружин было наименьшим (`SHARE`); держать голову повёрнутой — напряжение, оно устаёт (`_tire`), и голову в его меру
-        снимает тело (`_aim`) или она уходит к базе; повёрнутую пробой назад голову держит взгляд вдоль своего хода, отпускает
-        усталость; за четверть оборота голова уводит тело назад (закон источника). Угол — на ходе сустава, не по кругу.
-        → цель головы на теле, рад."""
+    def _head_target(self, law, held) -> float:
+        """ЦЕЛЬ ГОЛОВЫ — снять напряжение глаза: держимое взглядом (`held`, рад, система головы; None — ничего) делится меж глазом
+        и головой так, чтобы напряжение двух пружин было наименьшим (`SHARE`); держать голову повёрнутой — напряжение, оно
+        устаёт (`_tire`), и голову в его меру снимает тело (`_aim`) или она уходит к базе; повёрнутую пробой назад голову держит
+        взгляд вдоль своего хода, отпускает усталость; за четверть оборота голова уводит тело назад (закон источника). Угол —
+        на ходе сустава, не по кругу. → цель головы на теле, рад."""
         neck = float(law["neck"])
         turned = min(1.0, abs(neck) / HEAD_REACH)        # присутствие акта шеи: поворот от покоя
-        self._turn = _tire(self._turn, turned, self._dt / float(self.rt.MOMENT_S))
-        d0 = self.rt.gaze.hold["dir"]
-        return (1.0 - _tiredness(self._turn)) * SHARE * (neck + (float(d0[0]) if d0 is not None else 0.0))
+        self._turn = _tire(self._turn, turned, self._dt / float(MOMENT_S))
+        return (1.0 - _tiredness(self._turn)) * SHARE * (neck + (float(held[0]) if held is not None else 0.0))
 
     def _link(self, link: str, now: float, to: float, span: float, lag: "float | None") -> float:
         """ОДИН ЗАКОН ЗВЕНА: тяга — промах в мере своего хода (`span`) ⊕ проба в мере «не приезжаю». Звено-положение (руль,
@@ -560,42 +552,29 @@ class Acts:
         rate = self._dt / (math.e * max(lag, self._dt, 1e-3))
         return max(-1.0, min(1.0, now + max(-rate, min(rate, pull * span))))
 
-    def _body_pulls(self, links, law) -> dict:
+    def _body_pulls(self, links, eye, law, reading, hor, held, pace) -> dict:
         """Звенья тела в мире (закон источника называет их): руль — к дуге цепи, нога — к разнице волн, шея — к доле взгляда;
         все — одним законом звена (`_link`)."""
         out = {}
         if "steer" in links:
-            to, lag = self._wheel(law)
+            to, lag = self._wheel(eye, law, hor)
             out["steer"] = self._link("steer", self.steer, to, 1.0, lag)
         if "throttle" in links:
-            out["throttle"] = self._link("throttle", self.pedal, self._foot(), 1.0, self._dt)
+            out["throttle"] = self._link("throttle", self.pedal, self._foot(reading, pace), 1.0, self._dt)
         if "neck" in links:
-            out["neck"] = self._link("neck", float(law["neck"]), self._head_target(law), HEAD_REACH, None)
+            out["neck"] = self._link("neck", float(law["neck"]), self._head_target(law, held), HEAD_REACH, None)
         return out
 
-    def motor(self, trace, law) -> None:
-        """Команда звеньев тела (`pulls`) в `trace["motor"]`: руль, педаль, шея; `why`: free — глаз читает · blind — нет ·
-        no_body — тела нет; `field` — путь, как его прочли звенья."""
-        self.rt.path.thin()                    # путь такта — и с закрытыми глазами
+    def motor(self, law, reading, hor, eye, held, pace: float) -> dict:
+        """Команда звеньев тела (`pulls`) → {steer, throttle, neck}: к дуге цепи по показанию пути (`reading`) на горизонте
+        `hor`, взгляду `eye` и держимому им (`held`), своему ходу (`pace`); закона нет — тела нет, звенья отпущены."""
         if law is None:
             self.steer = self.pedal = self.neck = 0.0
-            trace["motor"] = {"steer": 0.0, "throttle": 0.0, "why": "no_body", "field": None, "neck": 0.0}
-            return
+            return {"steer": 0.0, "throttle": 0.0, "neck": 0.0}
         if "steer" in law:
             self.steer = float(law["steer"])   # руль — состояние: где колесо стоит (закон источника)
         self._trial(TURNING, self._dt)
-        p = self.pulls(("steer", "throttle") + (("neck",) if "neck" in law else ()))
+        p = self.pulls(("steer", "throttle") + (("neck",) if "neck" in law else ()), eye, (law, reading, hor, held, pace))
         self.steer, self.pedal = p["steer"], p["throttle"]
         self.neck = p["neck"] if "neck" in p else 0.0
-        gas, brake = max(0.0, self.pedal), max(0.0, -self.pedal)
-        iw = self.rt.vision.world
-
-        def r(key, nd):
-            return None if iw is None or iw[key] is None else round(float(iw[key]), nd)
-        trace["motor"] = {"steer": round(self.steer, 3), "throttle": round(self.pedal, 3),
-                          "why": "blind" if self.looming() is None else "free",
-                          # набегание 1/с, курс рад, дуга 1/высота глаза, газ, тормоз, открыто
-                          "field": (None if iw is None else (r("loom", 3), r("way", 4),
-                                                             None if self._ask is None else round(self._ask, 4),
-                                                             round(gas, 2), round(brake, 2), r("open", 2))),
-                          "neck": round(self.neck, 3)}
+        return {"steer": round(self.steer, 3), "throttle": round(self.pedal, 3), "neck": round(self.neck, 3)}

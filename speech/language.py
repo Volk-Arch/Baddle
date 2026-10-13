@@ -172,7 +172,7 @@ class LLMGateway:
         body_context = ""
         if runtime is not None:
             try:
-                _body = runtime.vestibular.how_is_my_body()
+                _body = runtime.vestibular.how_is_my_body(runtime.loop.strained)
                 if _body:
                     body_context = f"\nТелом мне сейчас так: {'; '.join(_body)}."
             except Exception:
@@ -181,7 +181,7 @@ class LLMGateway:
         going_context = ""
         if runtime is not None:
             try:
-                _go = runtime.acts.how_i_go()
+                _go = runtime.acts.how_i_go(runtime.law, runtime.body.flow, runtime.path.reading)
                 if _go:
                     going_context = f"\nСейчас: {'; '.join(_go)}."
             except Exception:
@@ -190,11 +190,11 @@ class LLMGateway:
         # the map's read, not sight (`docs/eye.md` §13)
         place_context = ""
         try:
-            _w = runtime.place.where_am_i() if runtime is not None else {}
-            if _w:
-                _known = "знакомое место" if _w["known"] else "новое место, я тут впервые"
-                _parts = [_known]
-                if "ahead_confidence" in _w:
+            _w = runtime.place.where_am_i() if runtime is not None else None
+            if _w is not None:
+                _known, _ahead = _w
+                _parts = ["знакомое место" if _known else "новое место, я тут впервые"]
+                if _ahead:
                     _parts.append("за поворотом — место, где я уже был")
                 place_context = f"\nЯ сейчас здесь: {'; '.join(_parts)}."
         except Exception:
@@ -203,7 +203,8 @@ class LLMGateway:
         # слово вещи под взглядом ⊕ сторона тела; безымянная вещь молчит — рту нечего выдумывать
         thing_context = ""
         try:
-            _t, _s = runtime.thing.looking_at() if runtime is not None else (None, None)
+            _t, _s = (runtime.thing.looking_at(runtime.gaze.hold["well"], runtime.law) if runtime is not None
+                      else (None, None))
             if _t:
                 thing_context = f"\nЯ сейчас смотрю на: {_t}" + (f", {_s}" if _s else "") + "."
         except Exception:

@@ -677,6 +677,37 @@ class InnerEye:
         return {"shift": rot, "explained": float(got[2]), "surprise": float(got[3]),
                 "suppressed": False, "cells": cells_out}
 
+    # ── чтения наружу ──
+    @property
+    def unexplained(self) -> "np.ndarray | None":
+        """(RINGS, SPOKES) необъяснённое последнего шага, 0…1 (саккада — нули); None — поле не шагало."""
+        return self._mu0
+
+    @property
+    def sigma(self) -> "np.ndarray | None":
+        """(RINGS,) σ клетки источника, рад; None — поле не шагало."""
+        return self._sig
+
+    @property
+    def ecc(self) -> np.ndarray:
+        """(RINGS,) эксцентриситет колец, рад."""
+        return self._ecc
+
+    @property
+    def alpha(self) -> np.ndarray:
+        """(SPOKES,) углы спиц, рад."""
+        return self._alpha
+
+    @property
+    def width(self) -> np.ndarray:
+        """(RINGS,) ширина кольца, рад."""
+        return self._width
+
+    @property
+    def foe(self) -> tuple:
+        """Фокус расширения шага, рад, система взгляда."""
+        return self._foe
+
     # ── чтения в направлениях ──
     def residual(self) -> np.ndarray:
         """(RINGS, SPOKES) остаток последнего шага энергией клетки (`vision.colliculus`); саккада — нули."""

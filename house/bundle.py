@@ -34,7 +34,7 @@ class PersistenceMixin:
                 "witness": self.path.witness_to_dict(),    # прожитая анатомия глаз — на своей камере
                 "meaning": self.path.meaning_to_dict(),    # смысл прочтённого — прожит исходом акта
                 "acts": self.acts.to_dict(),
-                "loop": {"ts": float(self.loop.ts), "mass_waking": float(self._mass_waking)},
+                "loop": {"ts": float(self.loop.ts), "mass_waking": float(self.night.mass_waking)},
             }
 
     def save(self, path: str | Path | None = None) -> dict[str, Any]:
@@ -73,7 +73,7 @@ class PersistenceMixin:
         self._due.clear()
         self._speech.clear()
         self.substrate = new_substrate
-        self.loop.substrate = self.substrate
+        self._arm_heart()                                         # ключи мира погасли — сердце бьётся заново
         self._chat_turns = [dict(t) for t in data["turns"]]
         self.ear._hearing.load_dict(data["hearing"])
         tf = data["things"]
@@ -102,7 +102,7 @@ class PersistenceMixin:
             self.acts.from_dict(data["acts"])
         self._last_load_note = notes
         self.loop.ts = float(loop_data["ts"])
-        self._mass_waking = float(loop_data["mass_waking"])
+        self.night.mass_waking = float(loop_data["mass_waking"])
         self.data_path = source
         self._last_load_ts = _time.time()
 

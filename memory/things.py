@@ -126,14 +126,14 @@ class ThingFloor:
         cells[torch.topk(code[self._gran].sum(dim=1), _ACTIVE, sorted=False).indices] = 1.0
         return bc._project(cells) % (2 * np.pi)
 
-    def _read_dug(self, dug, pk: "str | None") -> dict:
+    def _read_dug(self, dug, pk: "str | None", wave) -> dict:
         """Медленная половина: что это — решает ОСМОТРЕННАЯ встреча (взгляд вернулся на неё саккадой — Yarbus 1967; слово
         мира — сразу, совместное внимание): её фиксации против фона — встреча — звучат вещам среды прямым путём
         (`BeliefCore.see`: скатилась в яму вещи своего места или роет новую, волну которой пишет зубчатая), и место
         осмотра связывается с вещью, когда тело из него уходит; до осмотра глаз только
         смотрит. `pk` — место, где тело (между ямами — последнее, где было: контекст непрерывен). ИМЯ — слово мира
-        (`_name_form`), иначе ребро вещи к имени (`thing_word`). → {key — вещь среды | None, name, known, lived — имя дал
-        мир, heard}."""
+        (`_name_form`; `wave` — его волна), иначе ребро вещи к имени (`thing_word`). → {key — вещь среды | None, name, known,
+        lived — имя дал мир, heard}."""
         self._things_core()
         bc = self.rt.substrate.belief_core
         # тело ушло из места — граница события: осмотренное в визите связывается с местом (гиппокамп — вещь в месте:
@@ -164,17 +164,18 @@ class ThingFloor:
         if key is None:
             return {"key": None, "name": None, "known": False, "lived": False, "heard": bool(dug["word"])}
         known = self.thing_word(key)[0]
-        name = self._name_form(key, dug["word"], known) if dug["word"] else known
+        name = self._name_form(key, dug["word"], wave, known) if dug["word"] else known
         return {"key": key, "name": name, "known": known is not None, "lived": bool(dug["word"]) and name is not None,
                 "heard": bool(dug["word"])}
 
-    def _name_form(self, key: str, word: str, seen: "str | None") -> "str | None":
-        """Мир кладёт форму-волну в имя: имя вещи, иначе лексема волны, иначе имя, где сошлись звук (бар слияния дома:
-        ошибочное слияние не исправить) и вид `seen`, иначе новое — один звук имён не сливает.
+    def _name_form(self, key: str, word: str, wave, seen: "str | None") -> "str | None":
+        """Мир кладёт форму-волну слова `word` (`wave` — её фазы, код уха) в имя: имя вещи, иначе лексема волны, иначе имя,
+        где сошлись звук (бар слияния дома: ошибочное слияние не исправить) и вид `seen`, иначе новое — один звук имён не
+        сливает.
         → ключ имени; None — волны или ядра нет."""
         from house.laws import MERGE_K
         bc = self.rt.substrate.belief_core
-        ph = self.rt.ear.wave(word)
+        ph = wave
         if ph is None or bc is None:
             return None
         member = bc.hear(ph, word)
@@ -196,17 +197,50 @@ class ThingFloor:
         if bc is not None:
             bc._projector.prepare(int(view.numel()) if hasattr(view, "numel") else int(np.asarray(view).size))
 
-    def moment(self, view, at, saccade: bool, place: "str | None") -> dict:
+    def moment(self, view, at, saccade: bool, place: "str | None") -> "int | None":
         """Миг вещи под замком ядра: вид под глазом `view`, где она `at` (направление, рад ⊕ протяжённость, рад), была ли
-        саккада, место, где тело (`place`); взгляда нет — `at` None. Файл по непрерывности взгляда (`_dig_thing`), что это — в этом месте
-        (`_read_dug`), осмотренная вещь звучит среде своей волной (`publish_thing`; Игорь 10-08: зрение — тоже волна).
-        → {thing — вещь среды | None, name, w — файл под глазом | None}."""
+        саккада, место, где тело (`place`); взгляда нет — `at` None. Файл по непрерывности взгляда (`_dig_thing`), что это — в
+        этом месте (`_read_dug`), осмотренная вещь звучит среде своей волной (`publish_thing`; Игорь 10-08: зрение — тоже
+        волна). → файл под глазом | None."""
         dug = self._dig_thing([view], at=None if at is None else (float(at[0]), float(at[1])),
                               extent=0.0 if at is None else float(at[2]), saccade=bool(saccade))
-        laid = self._read_dug(dug, place)
+        laid = self._read_dug(dug, place, None)
         if laid["key"] is not None:
             self.publish_thing(laid["key"], name=laid["name"])
-        return {"thing": laid["key"], "name": laid["name"], "w": None if dug is None else int(dug["w"])}
+        return None if dug is None else int(dug["w"])
+
+    def minded(self) -> list:
+        """Что держит мысль — глазу: слова и имена окна среды, у которых есть живая вещь (`thing_of_name`), порядком окна,
+        сильнейшим вперёд (без вещи слово — просто слово). Раз на миг, до шага мира (зовущий держит `rt._core`).
+        → [(файл, вес)]."""
+        bc = self.rt.substrate.belief_core
+        out = []
+        for k, w in sorted(bc.window(), key=lambda t: -t[1]):
+            t = self.thing_of_name(self.name_of_word(k)) if str(k).startswith(("слово:", "имя:")) else None
+            if t is not None:
+                out.append((t, float(w)))
+        return out
+
+    def where(self, minded) -> list:
+        """Где сейчас вещи, которые держит мысль (`minded`): глаз целит туда, где стоит живой (`trace` > ½) объектный файл,
+        силой удержания (Kahneman & Treisman 1992; Pylyshyn 1989); осмотренное, которого мысль не держит, глаз не зовёт —
+        возвращает его разрыв продолжения. Раз на миг, после памяти мига. → [(x, y рад, сила 0…1)]."""
+        import numpy as np
+
+        from house.laws import HALF_SATURATED
+        t = self._things
+        if t is None or t.where.shape[0] == 0:
+            return []
+        out = []
+        for w, wgt in minded:
+            if w >= t.where.shape[0] or t.trace[w] <= HALF_SATURATED or not np.all(np.isfinite(t.where[w])):
+                continue
+            out.append((float(t.where[w, 0]), float(t.where[w, 1]), float(min(1.0, max(0.0, wgt)))))
+        return out
+
+    def mass(self) -> float:
+        """Масса объектных файлов — её спускает ночь."""
+        return 0.0 if self._things is None else float(self._things.mass())
 
     def _thing_key(self, key) -> "str | None":
         """Вещь среды по файлу `t{w}` или по ключу `вещь:…`."""
@@ -274,26 +308,27 @@ class ThingFloor:
             return None
         return max((w for w in alive if self._of[w] == k), key=lambda w: float(t.trace[w]))
 
-    def _attended(self) -> "int | None":
-        """Файл под взглядом (`Gaze.hold["well"]`), пока мир на нём объяснён больше половины; иначе None."""
+    def _attended(self, w) -> "int | None":
+        """Файл под взглядом (`w` — `Gaze.hold["well"]`), пока мир на нём объяснён больше половины; иначе None."""
         from house.laws import HALF_SATURATED
-        t, w = self._things, self.rt.gaze.hold["well"]
+        t = self._things
         if t is None or w is None or not 0 <= int(w) < t.trace.size or not t.trace[int(w)] > HALF_SATURATED:
             return None
         return int(w)
 
-    def looking_at(self) -> "tuple[str | None, str | None]":
-        """Для рта → (слово, сторона): имя вещи под взглядом, если среда его держит (видимая вещь захватила имя при
-        резонансе); безымянное не выдумывается; глаз ничего не держит — (None, None)."""
-        w = self._attended()
+    def looking_at(self, well, law) -> "tuple[str | None, str | None]":
+        """Для рта → (слово, сторона): имя вещи под взглядом (`well` — `Gaze.hold["well"]`), если среда его держит (видимая
+        вещь захватила имя при резонансе); безымянное не выдумывается; глаз ничего не держит — (None, None). Сторона — от тела
+        по шее закона источника `law`."""
+        w = self._attended(well)
         if w is None:
             return None, None
         bc = self.rt.substrate.belief_core
         nm = self.thing_word(f"t{w}")[0]
         held = nm is not None and nm in set(bc.held_keys())
-        return (bc.label(nm) if held else None), self._side(w)
+        return (bc.label(nm) if held else None), self._side(w, law)
 
-    def _side(self, w: int) -> "str | None":
+    def _side(self, w: int, law) -> "str | None":
         """Сторона вещи от ТЕЛА: направление файла (голова, вправо +) ⊕ шея закона источника (без шеи голова и есть тело)
         → «прямо» · «справа» · «слева» · «сзади»; без направления — None."""
         import math
@@ -301,7 +336,6 @@ class ThingFloor:
         x = float(self._things.where[w, 0])
         if not math.isfinite(x):
             return None
-        law = self.rt.law
         az = math.remainder(x + (float(law["neck"]) if law is not None and "neck" in law else 0.0), 2.0 * math.pi)
         # «прямо» — в пределах хода глаза без шеи
         if abs(az) <= math.radians(EYE_RANGE_DEG):
@@ -310,15 +344,14 @@ class ThingFloor:
             return "сзади"
         return "справа" if az > 0.0 else "слева"
 
-    def name_attended(self, word: str, place: "str | None") -> bool:
-        """Совместное внимание: слово, сказанное пока глаз держит файл, называет ЭТУ вещь в месте, где тело (`place`), —
-        путём слова при кадре. Вид — `Gaze.hold["view"]` (видов этаж не хранит). Зовущий держит `rt._core`, код слова уже у
-        уха. → названа ли."""
-        w = self._attended()
+    def name_attended(self, word: str, wave, place: "str | None", well, view) -> bool:
+        """Совместное внимание: слово `word` (`wave` — его волна, код уха), сказанное пока глаз держит файл (`well` —
+        `Gaze.hold["well"]`, его вид `view`: видов этаж не хранит), называет ЭТУ вещь в месте, где тело (`place`), — путём
+        слова при кадре. Зовущий держит `rt._core`. → названа ли."""
+        w = self._attended(well)
         if w is None:
             return False
-        view = self.rt.gaze.hold["view"]
-        laid = self._read_dug(self._dig_thing([view], label=word, attended=w), place)
+        laid = self._read_dug(self._dig_thing([view], label=word, attended=w), place, wave)
         return laid["name"] is not None and self.publish_thing(laid["key"], name=laid["name"], taught=True)
 
     def sleep_things(self) -> dict:

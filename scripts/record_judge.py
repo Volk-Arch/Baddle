@@ -68,11 +68,12 @@ def feed(rt, rec, i, wheel: bool = False) -> None:
     """Кадр записи живым трактом: каналы и отолиты → (руль говорит свою команду; мир ему не подчинён) → парво-миг."""
     fk = rec.feed_kwargs(i)
     rec.drive(rt.body, i)
+    import house.moment as hm
     if wheel:
-        rt.acts.live_frame(False, 0.0, fk["law"], rec.dt, parvo=False)
+        hm.lived_moment(rt, fk["law"], rec.dt)
     rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"], depth_law=fk["law"], dt=rec.dt, parvo=True)
     if wheel:
-        rt.acts.motor({}, fk["law"])
+        hm.motor_moment(rt, fk["law"])
 
 
 def ride(rt, rec, frames, now, live: bool, wheel: bool = False, watch=()) -> float:
@@ -148,9 +149,8 @@ class Names:
         rt, bc, P = self.rt, self.bc, self.rec.poses
         x, y, yaw, lap = float(P[i, IX]), float(P[i, IY]), float(P[i, IYAW]), int(P[i, ILAP])
         if self.night and lap >= 1 and self.slept is None:
-            from memory.night import run_rem_cycle
             with rt._core:
-                self.slept = run_rem_cycle(rt.substrate, runtime=rt)
+                self.slept = rt.sleep()
             print(f"  ночь перед кругом 1: {self.slept.get('replay')} · гиппокамп {self.slept.get('hippocampus')}", flush=True)
         if self.last_xy is not None:
             self.path += float(np.hypot(x - self.last_xy[0], y - self.last_xy[1]))
@@ -163,21 +163,21 @@ class Names:
         if w is None or t is None:
             return
         ax, ay = float(t.where[w, 0]), float(t.where[w, 1])
-        said = rt.thing.looking_at()[0]
+        said = rt.thing.looking_at(w, rt.law)[0]
         if lap == 0:
             self.lap0.append((x, y, yaw, ax, ay, int(w)))
             if w in self.named:
                 self.cont[w].append(LEMMA.get(said))
                 word = self.named[w]
                 self.held2[w] = self.held2.get(w, 0) + (1 if self.run_n > 1 else 0)
-                if word not in self.second and self.held2[w] >= HOLD and rt.thing._attended() == w:
+                if word not in self.second and self.held2[w] >= HOLD and rt.thing._attended(w) == w:
                     heard = self.speak(FORMS[word][1])
                     lex = self.name_of(FORMS[word][1])
                     self.second[word] = lex is not None and lex == self.name0.get(word)
                     print(f"  круг 0, кадр {i}: t{w} держится — «{FORMS[word][1]}» (ухо «{heard}») → {lex} "
                           f"(первой {self.name0.get(word)})", flush=True)
             elif (self.run_n >= HOLD and len(self.named) < len(WORDS) and self.path >= SPACING_M
-                  and rt.thing._attended() == w):
+                  and rt.thing._attended(w) == w):
                 word = WORDS[len(self.named)]
                 heard = self.speak(FORMS[word][0])
                 self.named[w], self.cont[w], self.path = word, [], 0.0
@@ -198,11 +198,11 @@ class Names:
                 kind, truth = "named", min(nm)[1]
         # учитель на круге 1 ждёт, как на круге 0: глаз держит файл HOLD кадров (пере-рег. 10-08 — прежде форма звучала на
         #   первом же кадре, 50 мс: рот не успевал назвать, называние картинки у человека ~600 мс — Indefrey & Levelt 2004)
-        if kind == "named" and truth not in self.retaught and self.run_n >= HOLD and rt.thing._attended() == w:
+        if kind == "named" and truth not in self.retaught and self.run_n >= HOLD and rt.thing._attended(w) == w:
             before = LEMMA.get(said)
             # два свидетеля до формы: к какому имени она выступает звуком и чьей памяти знаком вид
             snd = bc.lexeme_read(rt.ear.wave(FORMS[truth][2]), sigma_k=MERGE_K)[0]
-            seen = rt.gaze.hold["name"]
+            seen = rt.thing.thing_word(f"t{w}")[0]
             heard = self.speak(FORMS[truth][2])
             lex = self.name_of(FORMS[truth][2])
             self.retaught[truth] = (before, lex is not None and lex == self.name0.get(truth), lex)
@@ -414,7 +414,6 @@ def live_pass(rec, modes: list) -> list:
 # ── places: круг 1 → ночь → связка → загрузка → круг 2 ──────────────────────────────────────────────────────────────────
 def places_pass(rec) -> list:
     from house.runtime import Runtime
-    from memory.night import run_rem_cycle
     from scripts.lived_judge_probe import record_places, report_places
     if rec is None or rec.poses is None:
         return [Bar("запись с позами", "нет", "есть", False)]
@@ -430,7 +429,7 @@ def places_pass(rec) -> list:
     pf = rt.place._places
     B = [Bar("после круга 1: мест · видов · узлов ядра",
              f"{pf.n_wells} · {pf.n} · {rt.substrate.belief_core.n_nodes}", "", None)]
-    summ = run_rem_cycle(rt.substrate, runtime=rt)
+    summ = rt.sleep()
     B.append(Bar("ночь: вера · мест · видов", f"{summ.get('belief')} · {rt.place._places.n_wells} · {rt.place._places.n}",
                  "", None))
     path = os.path.join(tempfile.gettempdir(), f"baddle_record_judge_places_{os.getpid()}.json")

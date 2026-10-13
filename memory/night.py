@@ -1,5 +1,5 @@
-"""Ночь — консолидация без языка: спад ям и рёбер веры (Tononi SHY) и гиппокампа, сон органов зрения; зовут её
-давление сна и суточная фаза тела (`maybe_run`)."""
+"""Ночь — консолидация без языка: спад ям и рёбер веры (Tononi SHY), гиппокампа, мест и вещей (`Runtime.sleep`); зовут её
+давление сна и суточная фаза тела (`Night.moment`, двухпроцессная модель — Borbély 1982)."""
 from __future__ import annotations
 
 import math
@@ -17,30 +17,34 @@ def in_night(timewaves: Any, target_hour: float = REM_TARGET_HOUR,
     return delta <= window_hours
 
 
-def run_rem_cycle(substrate: Any, *, runtime: Any = None) -> dict:
-    """Спад веры → спад гиппокампа → сон органов зрения."""
-    summary: dict = {"belief": {"pruned": len(substrate.belief_core.rem_downscale())}}
-    summary["hippocampus"] = {"atrophied": substrate.hippocampus.rem_downscale()}
-    if runtime is not None:
-        summary["wave_organs"] = runtime.sleep_wave_organs()
-    return summary
+class Night:
+    """Давление сна (Tononi SHY) — прирост массы хранилищ над массой пробуждения (`mass_waking`); суточная фаза открывает
+    ночное окно, раз за окно."""
 
+    def __init__(self):
+        self.mass_waking = 0.0           # масса хранилищ при пробуждении
+        self._slept = False              # спал в этом ночном окне
 
-def maybe_run(rt: Any, mass: float) -> bool:
-    """Двухпроцессная модель: в ночном окне — раз за окно, если масса выросла с пробуждения; удвоенная — в любой час.
-    `mass` — масса всех хранилищ мига (`Runtime._mass`); после ночи масса пробуждения = нынешняя, давление — ноль.
-    Пока тело живёт мир (`rt._drive_run`) или речь ещё звучит, сна нет (Saper, Scammell & Lu 2005). → была ли ночь."""
-    run = rt._drive_run
-    if (run is not None and run.running) or max(rt._speech.values(), default=0.0) > rt._clock:
-        return False
-    night = in_night(rt.substrate.timewaves)
-    if not night:
-        rt._slept_tonight = False
-    doubled = rt._sleep_pressure(mass) >= 1.0
-    grown = mass > float(rt._mass_waking)
-    if not (doubled or (grown and night and not rt._slept_tonight)):
-        return False
-    run_rem_cycle(rt.substrate, runtime=rt)
-    rt._slept_tonight = night
-    rt._mass_waking = rt._mass()
-    return True
+    def pressure(self, mass: float) -> float:
+        """Прирост массы над пробуждением, доля; 0 до первого пробуждения (первую ночь зовут часы)."""
+        m0 = float(self.mass_waking)
+        return max(0.0, (float(mass) - m0) / m0) if m0 > 0.0 else 0.0
+
+    def moment(self, mass: float, circadian: Any, held: bool) -> "float | None":
+        """Миг сна: масса хранилищ `mass`, суточная фаза тела `circadian`; `held` — тело живёт мир или речь ещё звучит: сна нет
+        (Saper, Scammell & Lu 2005). В ночном окне — раз за окно, если масса выросла с пробуждения; удвоенная — в любой час.
+        → давление сна, доля; None — спать сейчас (после сна дом будит: `woke`)."""
+        p = self.pressure(mass)
+        if held:
+            return p
+        night = in_night(circadian)
+        if not night:
+            self._slept = False
+        if not (p >= 1.0 or (float(mass) > float(self.mass_waking) and night and not self._slept)):
+            return p
+        self._slept = night
+        return None
+
+    def woke(self, mass: float) -> None:
+        """Пробуждение: масса пробуждения — нынешняя, давление — ноль."""
+        self.mass_waking = float(mass)

@@ -48,8 +48,8 @@ def lived(rec, rt, idx, thin: bool = False):
         fk = rec.feed_kwargs(i)
         rec.drive(rt.body, i)
         if thin:
-            rt.law = fk["law"]
-            rt.acts.live_frame(False, 0.0, fk["law"], rec.dt, parvo=False)
+            from house.moment import lived_moment
+            lived_moment(rt, fk["law"], rec.dt)
         frame = rec.frame(i)
         rt.feed_video_frame(frame, frame_right=fk.get("frame_right"), depth_law=fk.get("law"), dt=rec.dt, parvo=True)
         yield i, fk, frame
@@ -345,12 +345,20 @@ def field() -> list:
     print(f"{rec.name}: {n} of {rec.n} frames · every {every} → {od}", flush=True)
     t0 = time.time()
     rows: list = []
+    seen = {"event": False}                                   # событие мира мига — из снимка мига (`Vision.see`)
+    _see = rt.vision.see
+
+    def see(*a, **kw):
+        m = _see(*a, **kw)
+        seen["event"] = m["event"] > 0.0
+        return m
+    rt.vision.see = see
     for i, _fk, frame in lived(rec, rt, range(n)):
         if i % every:
             continue
         ie = rt.vision.field()
         sight = rt.vision._look[1]                            # взгляд, которым поле шагнуло в этот миг
-        if sight is None or ie._mu0 is None or ie.n < 2:
+        if sight is None or ie.unexplained is None or ie.n < 2:
             continue
         eye = ie.eye
         g = _channels(frame, colour=False)[0].cpu().numpy()
@@ -360,7 +368,7 @@ def field() -> list:
         P = ie._P0.cpu().numpy()                                # что поле ждало на этом шаге — его предсказание
         eye_img = synth(eye, z, shape, fov, gaze)
         exp_img = synth(eye, P, shape, fov, gaze)
-        mu_img = blobs(eye, ie._mu0, shape, fov, gaze)
+        mu_img = blobs(eye, ie.unexplained, shape, fov, gaze)
         # ⓐ глаз смотрит на свой синтез: комплексная корреляция мод там, где видели оба
         again = eye.look(eye_img, gaze=gaze, fov_deg=fov)
         both = np.asarray(sight.seen, dtype=bool) & np.asarray(again.seen, dtype=bool)
@@ -370,9 +378,9 @@ def field() -> list:
         c_ren = num / den if den > 1e-12 else 0.0
         c_fld = corr(half(exp_img), half(eye_img))
         w = rt.vision.world or {}
-        rows.append((i, c_ren, c_fld, float(w.get("explained", float("nan"))), bool(rt.vision.event)))
+        rows.append((i, c_ren, c_fld, float(w.get("explained", float("nan"))), bool(seen["event"])))
         print(f"  f{i:05d}  ren {c_ren:.3f}  ждало~глаз {c_fld:+.3f}  explained {w.get('explained', float('nan')):.3f}"
-              f"{'  EVENT' if rt.vision.event else ''}  · {time.time() - t0:.0f} s", flush=True)
+              f"{'  EVENT' if seen['event'] else ''}  · {time.time() - t0:.0f} s", flush=True)
         # полоса из четырёх панелей вдвое меньше кадра; перед уменьшением — сглаживание (λ фовеи 4 px)
         pans = [unit8(half(g) / 255.0), signed8(half(box(eye_img, 1))), signed8(half(box(exp_img, 1))), unit8(half(mu_img))]
         strip = Image.fromarray(np.concatenate(pans, axis=1))

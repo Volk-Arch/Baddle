@@ -505,6 +505,16 @@ class BeliefCore:
                 self._set_wave(r, ph)
             self.sound(str(key), ph, t0, t1)
 
+    @property
+    def seed(self) -> int:
+        """Сид дома: проекция входов и шум зёрен — по нему."""
+        return self._seed
+
+    @property
+    def lived_to(self) -> float:
+        """Докуда среда прожита, с мира (`k·GRAIN_S`)."""
+        return self._k * GRAIN_S
+
     def wake_at(self, t: float) -> None:
         """Среда из связки просыпается в час мира `t` (с): зёрна до него не живутся."""
         self._k = int(np.floor(float(t) / GRAIN_S + 1e-6))

@@ -106,7 +106,7 @@ def run_dot(seed: int, gaze: str, control: bool) -> dict:
     if gaze == "teacher":
         grng = np.random.default_rng(100 + seed)
 
-        def on_target(own, _g=rt.gaze):
+        def on_target(turn, flip, _g=rt.gaze):
             g0 = (float(np.radians(world.tgt[0])), float(np.radians(world.tgt[1])))
             j = grng.uniform(-np.radians(0.3), np.radians(0.3), 2)
             g = (g0[0] + j[0], g0[1] + j[1])
@@ -128,7 +128,7 @@ def run_dot(seed: int, gaze: str, control: bool) -> dict:
         if i < BABBLE or control:
             pull = np.clip(babble, -1.0, 1.0)
         else:
-            p = organ.pulls(("x", "y"))
+            p = organ.pulls(("x", "y"), rt.gaze.eye)
             pull = np.array([p["x"], p["y"]])
     lived = organ.dof()
     after = [a for a in arrivals if a >= BABBLE]
@@ -238,14 +238,14 @@ def run_ttt(seed: int, gaze: str, control: bool) -> list:
     from body.acts import PULLED
     rt = runtime()
     if control:
-        rt.acts.pulls = lambda links: {k: 1.0 for k in links}
+        rt.acts.pulls = lambda links, eye, body=None: {k: 1.0 for k in links}
         rt.acts.wanted = lambda sight: None
     world = TTT(np.random.default_rng(seed))
     if gaze == "teacher":
         rng = np.random.default_rng(1000 + seed)
         st = {"left": 0, "g": (0.0, 0.0)}
 
-        def gaze_now(own, _g=rt.gaze):
+        def gaze_now(turn, flip, _g=rt.gaze):
             jump = st["left"] <= 0
             if jump:
                 st["g"], st["left"] = world.centre(int(rng.integers(9))), int(round(0.5 / DT))
@@ -262,7 +262,7 @@ def run_ttt(seed: int, gaze: str, control: bool) -> list:
                                    "blow": blow, "sweet": sweet})
         g = rt.gaze.eye
         look = (float(g[0]), float(g[1])) if g is not None else (0.0, 0.0)
-        pressed = rt.acts.pulls(["press"])["press"] >= PULLED
+        pressed = rt.acts.pulls(["press"], rt.gaze.eye)["press"] >= PULLED
         c = world.cell_at(look)
         rows.append(what)
         fix.append((c, c is not None and world.cells[c] == 0 and world.hold == 0, pressed))

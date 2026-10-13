@@ -112,7 +112,7 @@ def read_into_field(rt: "Runtime", text: str, source: str, max_sentences: "int |
                     rt.at(t, lambda k=k, ph=ph: _word_heard(rt, heard, k, ph))
                 rt.at(t, lambda keyed=keyed: _sentence_heard(rt, heard, keyed, source, laid))
             rt.at(t, lambda: _paragraph_heard(rt, heard))
-        one = paras[0][0][0][0] if source == "user_message" and n_words == 1 else None
+        one = paras[0][0][0][:2] if source == "user_message" and n_words == 1 else None   # (слово, волна)
         rt.at(t, lambda: _turn_heard(rt, heard, laid, one))
         rt._speech[source] = t
         laid["end"] = t
@@ -171,9 +171,9 @@ def _turn_heard(rt: "Runtime", heard: dict, laid: dict, one: "str | None") -> No
     laid["surprise"] = float(np.mean(s)) if s else 0.0
     laid["novelty"] = (laid["new_words"] / laid["words"]) if laid["words"] else 0.0
     if laid["words"]:
-        rt._appraise_and_apply(laid["surprise"], laid["novelty"], rt.ear.hearing.novelty_optimum())
+        rt.appraise(laid["surprise"], laid["novelty"], rt.ear.hearing.novelty_optimum())
     if one is not None:
-        rt.thing.name_attended(one, rt.place.here())
+        rt.thing.name_attended(one[0], one[1], rt.place.here(), rt.gaze.hold["well"], rt.gaze.hold["view"])
 
 
 def field_theme(rt: "Runtime", k: int = 64) -> list:
