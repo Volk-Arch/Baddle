@@ -114,7 +114,7 @@ class Vision:
         rd = rt.path.reader(np.shape(sight.seen))
         w = self.field().step(sight, turn=turn, eye=eye, saccade=saccade, forward=forward if goes else None,
                               reader=rd if body is not None else None,
-                              rargs=rt.path.cells_args(sight, took, step_s, body) if body is not None else None,
+                              rargs=rt.path.cells_args(sight, step_s, body) if body is not None else None,
                               look=look, verge=verge)
         fld = self.field()
         self.rt.gaze.marks.carry(fld.shift_at, fld.unexplained_at, step_s)   # метки едут с миром и тают его остатком
@@ -123,7 +123,7 @@ class Vision:
         self.world = {"shift": (float(w["shift"][0]), float(w["shift"][1])),
                       "surprise": float(w["surprise"]), "explained": float(w["explained"]),
                       "suppressed": bool(w["suppressed"]),   # магно молчало (саккада)
-                      **rt.path.read(step_s, body, w["cells"])}
+                      **rt.path.read(step_s, w["cells"])}
         if body is not None:
             body.advance(took[0], took[2])        # шаг пути — только здесь
         # событие — неожиданность из ряда вон; шаг саккады в историю не идёт

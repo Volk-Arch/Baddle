@@ -14,8 +14,7 @@ import sys
 import tempfile
 
 SET, N, TICKS = "carla_pair120_1002", 40, 30
-WORLD_KEYS = ("shift", "surprise", "explained", "suppressed", "loom", "open", "away", "behind", "flow", "ground", "way",
-              "shut")
+WORLD_KEYS = ("shift", "surprise", "explained", "suppressed", "loom", "open", "flow", "way")
 
 
 def _r(x):
@@ -53,10 +52,10 @@ def _fingerprint(out: str, n: int, ticks: int) -> None:
     for i in range(min(n, rec.n)):
         fk = rec.feed_kwargs(i)
         rec.drive(body, i)
-        rt.wheel.live_frame(False, 0.0, fk["law"], rec.dt, parvo=False)
+        rt.acts.live_frame(False, 0.0, fk["law"], rec.dt, parvo=False)
         tr = rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"], depth_law=fk["law"], dt=rec.dt, parvo=True)
         mt = {}
-        rt.wheel._motor_emit(mt, fk["law"])
+        rt.acts.motor(mt, fk["law"])
         rt.live(rec.dt)
         w = rt.vision.world or {}
         st = rt.gaze.hold
@@ -74,7 +73,7 @@ def _fingerprint(out: str, n: int, ticks: int) -> None:
                                   depth_law=fk["law"], dt=rec.dt)
         rt2.live(rec.dt)
         thin.append({"tr": _r(tr), "eye": _r(rt2.gaze.eye), "world": _r({k: (rt2.vision.world or {}).get(k) for k in
-                     ("shift", "loom", "open", "shut")}), "ask": _r(rt2.wheel._ask), "chem": _r(rt2.loop.state.chem)})
+                     ("shift", "loom", "open")}), "ask": _r(rt2.acts._ask), "chem": _r(rt2.loop.state.chem)})
     import speech.conversation as chat
     bc = rt.substrate.belief_core
     chat.read_into_field(rt, TEXT, "user_message")

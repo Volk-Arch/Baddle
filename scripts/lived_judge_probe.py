@@ -188,7 +188,7 @@ def record_steps(rt, sim) -> list:
             # ⊙ набегание стоящего на своём ходу и поток земли (09-28, прибор без бара): как часто и как быстро что-то стоящее
             #   набегает, и поток земли против хода позы
             _loom = float("nan") if w["loom"] is None else float(w["loom"])
-            _ground = float(w["ground"])
+            _ground = float(body.flow) if body is not None else float("nan")
             # путь тела за шаг — его поток земли × время шага, высот глаза; метры знает прибор (высота глаза закона источника)
             _law = rt.law
             _eh = float(_law["eye_h"]) if _law and "eye_h" in _law else float("nan")
@@ -544,8 +544,8 @@ def live(condition: str, rt=None) -> dict:
             _b = rt.body
             rec["motor_trace"].append((float(getattr(tl, "sim", float("nan"))), tr["motor"]["steer"], tr["motor"]["throttle"],
                                        tr["motor"]["why"],
-                                       # путь, как его прочли руки и ноги: набегание стоящего (1/с), куда открыто (рад),
-                                       #   закрытость, спрос (1/высота глаза), газ, тормоз
+                                       # путь, как его прочли звенья: набегание стоящего (1/с), куда тело идёт (рад),
+                                       #   дуга цепи (1/высота глаза), газ, тормоз, открыто
                                        tr["motor"]["field"],
                                        # поза тела (высот глаза) и его поток земли (1/с)
                                        None if _b is None else (float(_b.x), float(_b.y), float(_b.heading), float(_b.flow)),
@@ -555,7 +555,7 @@ def live(condition: str, rt=None) -> dict:
                                         tr["motor"]["neck"],
                                         # продольный бросок тика и прожитые усиления рук и ног — когда звено себя узнало
                                         float(law["g_lon"]) if "g_lon" in law else float("nan"),
-                                        rt.cerebellum.hands.gain(), rt.cerebellum.feet.gain()),
+                                        rt.acts._gain("steer")),
                                        # наклон тела против мира (прибор судьи): тангаж позы мира (град.), канал тангажа (рад/с),
                                        #   свой интеграл каналов (рад) и ход мира (телеметрия хоста, высот глаза/с ÷ 2.6)
                                        (float(tl.meta[S_POSE_PITCH]),
@@ -655,8 +655,8 @@ def live(condition: str, rt=None) -> dict:
            "yaw": float(np.mean(rec["yaw"])) if rec["yaw"] else float("nan"),
            "hits_per_min": 60.0 * rec["hits"] / world_s, "wall_s": wall, "world_s": world_s,
            "why": dict(rec["why"]), "error_tb": run.error_tb,
-           "turn_gain": (None if rt.cerebellum is None or rt.cerebellum.hands.gain() is None else round(rt.cerebellum.hands.gain(), 4)),
-           "turn_lag": (None if rt.cerebellum is None else round(rt.cerebellum.hands.lag, 2)),
+           "turn_gain": (None if rt.acts._gain("steer") is None else round(rt.acts._gain("steer"), 4)),
+           "turn_lag": (round(rt.acts._muscles["steer"].lag, 2) if "steer" in rt.acts._muscles else None),
            "talk": list(talk),
            "motor_trace": rec["motor_trace"],
            "touch": touches(rec["kinds"], world_s), "story": story(rec, world_v, pose_log),
@@ -1172,7 +1172,7 @@ def main():
         from body.path import READINGS
         print(f"… связка {WARM}: мест {0 if pf is None else pf.n_wells} · видов {0 if pf is None else pf.n} · узлов ядра "
               f"{shared.substrate.belief_core.n_nodes} · "
-              f"смысл края по чтениям {dict(zip(('1',) + READINGS, np.round(shared.path.weights(), 3).tolist()))}", flush=True)
+              f"смысл края по чтениям {dict(zip(('1',) + READINGS, np.round(shared.path._meaning.weights(), 3).tolist()))}", flush=True)
     elif os.environ.get("CL_CHAIN"):
         from house.runtime import Runtime
         shared = Runtime(auto_load=False)

@@ -156,14 +156,13 @@ def ground_lines(fz, flum, fseen, fine, fx, fy, stood):
 def cells_t(c, fine, q, mu, seen, disp, fuse, stood, fz, flum, fseen, foe, a, R: int):
     """ВСЁ, ЧТО ПУТЬ ЧИТАЕТ ИЗ КЛЕТОК ВЗГЛЯДА. `q` — доля пути до содержимого за шаг, `mu` — необъяснённое, `foe` — фокус
     расширения, `stood` — стоявшее прошлым шагом, уже перенесённое ходом; `a`: ход за шаг G (система хода) · шаг, с · узор пары
-    D (0 — не прожит) · полуширина тела · поворот за шаг · горизонт · пара? · фовея · точности хода (R) и глаз (R). Судит
-    объяснённое своим ходом (`mu` < ½); земля — что не стоит; ход — `q − G·sin γ` где у клетки рычаг (фокус дальше её ширины),
-    глаза — `disp − D·sin γ` где слияние ≥ ½; стоит ниже горизонта ближе земли сверх двух точностей, не одной клеткой (свежее —
-    стояло и прошлым шагом); призрак — по одному свидетелю вне фовеи, у пути; горизонт — верхний дециль дали краёв."""
+    D (0 — не прожит) · полуширина тела · пара? · точности хода (R) и глаз (R). Судит объяснённое своим ходом (`mu` < ½); земля
+    — что не стоит; ход — `q − G·sin γ` где у клетки рычаг (фокус дальше её ширины), глаза — `disp − D·sin γ` где слияние ≥ ½;
+    стоит ниже горизонта ближе земли сверх двух точностей, не одной клеткой (свежее — стояло и прошлым шагом); горизонт —
+    верхний дециль дали краёв."""
     torch, _dev = torch_device()
-    from body.path import FULL_LOCK, LANE_HALF
-    G, step_s, D, half, turn, reach, paired, thf = (a[i] for i in range(8))
-    sq_r, sd_r = a[8:8 + R], a[8 + R:8 + 2 * R]
+    G, step_s, D, half, paired = (a[i] for i in range(5))
+    sq_r, sd_r = a[5:5 + R], a[5 + R:5 + 2 * R]
     fx, fy = foe[0], foe[1]
     x, gam = c.px64 - fx, fy - c.py64
     sg = torch.sin(gam)
@@ -199,13 +198,6 @@ def cells_t(c, fine, q, mu, seen, disp, fuse, stood, fz, flum, fseen, foe, a, R:
                         torch.full_like(G, float("nan"))) / step_s
     eyes = torch.isfinite(ed) & torch.isfinite(sd)
     saw_ground = (eyes & (ed <= sd)) | (~eyes & torch.isfinite(eq) & torch.isfinite(sq) & (eq <= sq))
-    e = torch.where(torch.isfinite(eq) & torch.isfinite(sq) & (eq > 2.0 * sq), eq, nan)
-    e = torch.where(torch.isfinite(ed) & torch.isfinite(sd) & (ed > 2.0 * sd), ed, e)
-    cand = torch.isfinite(e) & (gam > 0.0) & ~stand & (torch.hypot(c.px64, c.py64) > thf)
-    Rg = torch.where(cand, 1.0 / torch.clamp(torch.nan_to_num(e) + sg, min=1e-6), torch.zeros_like(e))
-    k = torch.where(flows, torch.clamp(turn / Gs, -FULL_LOCK, FULL_LOCK), torch.zeros_like(G))
-    gf, gs = Rg * torch.cos(x), Rg * torch.sin(x)
-    ghost = cand & (gf > 0.0) & ((gs - 0.5 * k * gf * gf).abs() < LANE_HALF + half) & (Rg < reach)
     whole, lx, lb, lr = ground_lines(fz, flum, fseen, fine, fx, fy, stood)
     par = fine.parent
 
@@ -217,7 +209,7 @@ def cells_t(c, fine, q, mu, seen, disp, fuse, stood, fz, flum, fseen, foe, a, R:
     readings = torch.cat([lr[..., :3], witness(ed, sd)[..., None], witness(eq, sq)[..., None], lr[..., 3:]], dim=-1)
     lb_reach = torch.nanquantile(torch.where(whole, 1.0 / torch.tan(torch.clamp(lb, min=1e-6)),
                                              torch.full_like(lb, float("nan"))).reshape(-1), 0.9)
-    return {"stand": stand, "fresh": fresh, "points": points, "saw_ground": saw_ground, "ghost": ghost,
+    return {"stand": stand, "fresh": fresh, "points": points, "saw_ground": saw_ground,
             "loom": loom, "anyq": torch.isfinite(q).any(), "scene": scene, "flow_spread": flow_spread,
             "eyes_spread": eyes_spread, "D": seen_d, "D_ok": d_ok & flows,
             "lines": torch.cat([whole[..., None].double(), lx[..., None], lb[..., None], readings, par[..., None].double()],

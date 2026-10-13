@@ -1,8 +1,9 @@
 """Взгляд — верхние бугорки: состояние (фиксация `hold`, прошлый взгляд `eye`, метки осмотра `marks`), ландшафт саккадного
 поля и взгляд как процесс. Миг взгляда две половины: куда глаз смотрит сейчас (`now`: навстречу голове — VOR — или намеченная
-саккада) и куда смотреть дальше (`next`: блуждание ⊕ разрыв ⊕ тяги сверху ⊕ покой → накопление). Сверху место ПРЕДСКАЗЫВАЕТ
-раскладку (`want_cells`), вещь ЦЕЛИТ (`_held_gaze`), идущее тело тянет к пути (`_going`), просветы зовут (`_openings`). Руки
-взгляда не читают: курс берёт поле."""
+саккада) и куда смотреть дальше (`next`: блуждание ⊕ разрыв ⊕ тяги сверху ⊕ покой → накопление). ВАЖНОЕ — то, что держит
+мысль, и то, где продолжение порвалось: сверху место ПРЕДСКАЗЫВАЕТ раскладку (`want_cells`), вещь, которую держит мысль, ЦЕЛИТ
+(`_held_gaze`), идущее тело тянет к пути (`_going`), просветы зовут (`_openings`), акт держит свою цель (`Acts.wanted`).
+Тело идёт за головой, голова — за взглядом (цепь звеньев, `body.acts`)."""
 from __future__ import annotations
 
 import numpy as np
@@ -233,7 +234,7 @@ class Gaze:
     def next(self, m, ex, own, dt) -> None:
         """Куда смотреть дальше — процесс по снимку мига `m` и ожиданию `ex`: слежение — держимая точка едет со сдвигом куска
         под фовеей (`InnerEye.held_shift`), разрыв мира (неожиданность ≥ 1) отпускает; побуждение — `saccade_field` ⊕ тяги
-        мысли; покой — путь, просветы, призраки, акт; к базе — пружина орбиты. Держит, пока накопление не зажжёт саккаду; промах поправит
+        мысли; покой — путь, просветы, акт; к базе — пружина орбиты. Держит, пока накопление не зажжёт саккаду; промах поправит
         следующее накопление; идущую фиксацию торможение возврата не гасит (`spare`)."""
         from vision.eye import cell_dirs, default_eye
         st = self.hold
@@ -261,14 +262,9 @@ class Gaze:
             rest = float(going[2]) * float(prio.max()) * spot(sight, going)
         else:
             rest = np.zeros_like(prio)
-        # просветы: курс берёт один, взгляд зовут все
+        # просветы зовут взгляд все
         for ox, oy, share in self._openings():
             rest = rest + share * float(prio.max()) * spot(sight, (ox, oy))
-        # призраки (`Cone.read`: у пути, одним свидетелем) — рассмотреть фовеей
-        ghost = m["world"]["ghost"]
-        if ghost is not None and bool(ghost.any()):
-            from house.laws import HALF_SATURATED
-            rest = rest + HALF_SATURATED * float(prio.max()) * ghost
         # акт зовёт взгляд (`Acts.wanted`) весом самого заметного; к базе глаз тянет пружина орбиты (`gaze_process`)
         wanted = self.rt.acts.wanted(sight)
         if wanted is not None:
@@ -335,14 +331,14 @@ class Gaze:
     def way(self) -> "tuple | None":
         """Идёт ли тело или собралось (газ жмёт); без отолитов тела нет — тем же законом, что у руля. → (темп, шея рад) или
         None."""
-        from body.reflexes import STILL
+        from body.acts import STILL
         law = self.rt.law
         if law is None or "g_lat" not in law:
             return None
         # темп = ход / (ход + `STILL`): на пороге «стоит» — половина, дальше насыщается
-        flow = float(self.rt.wheel._travel())
+        flow = float(self.rt.acts._travel())
         pace = flow / (flow + STILL) if flow > 0.0 else 0.0
-        go = max(pace, max(0.0, float(self.rt.wheel._motor_throttle)))
+        go = max(pace, max(0.0, float(self.rt.acts.pedal)))
         if not go > 0.0:
             return None
         return float(go), float(self.rt.head.neck)
@@ -379,14 +375,14 @@ class Gaze:
         return [(*at_rest(travel + float(a), neck), float(s)) for a, s in iw["ways"]]
 
     def _held_gaze(self, ex: "dict | None" = None) -> list:
-        """Вещь целит глаз туда, где её объектный файл стоит сейчас (живой: `trace` > ½): держимая мыслью — силой удержания;
-        живой файл без взгляда — силой своей жизни, доязыково (Kahneman & Treisman 1992; Pylyshyn 1989). Тянут все, как
-        популяция; место не тянет."""
+        """Вещь, которую держит мысль, целит глаз туда, где её объектный файл стоит сейчас (живой: `trace` > ½), силой
+        удержания (Kahneman & Treisman 1992; Pylyshyn 1989); осмотренное, которого мысль не держит, глаз не зовёт —
+        возвращает его разрыв продолжения. Тянут все, как популяция; место не тянет."""
         import numpy as _np
 
         from house.laws import HALF_SATURATED
         ex = ex if ex is not None else self._expectation()
-        pulls, thought = [], set()
+        pulls = []
         t = self.rt.thing._things
         if t is None or t.where.shape[0] == 0:
             return pulls
@@ -398,15 +394,6 @@ class Gaze:
             if w >= t.where.shape[0] or t.trace[w] <= HALF_SATURATED or not _np.all(_np.isfinite(t.where[w])):
                 continue
             pulls.append((float(t.where[w, 0]), float(t.where[w, 1]), float(min(1.0, max(0.0, _wgt)))))
-            thought.add(w)
-        # глаз сам: живые файлы, кроме стоящего под взглядом
-        att = self.hold["well"]
-        alive = (t.trace > HALF_SATURATED) & _np.isfinite(t.where).all(axis=1)
-        if att is not None and 0 <= int(att) < alive.size:
-            alive[int(att)] = False
-        for w in _np.flatnonzero(alive):
-            if int(w) not in thought:
-                pulls.append((float(t.where[w, 0]), float(t.where[w, 1]), float(t.trace[w])))
         return pulls
 
     def what_is_ahead(self) -> dict:

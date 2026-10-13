@@ -49,7 +49,7 @@ def lived(rec, rt, idx, thin: bool = False):
         rec.drive(rt.body, i)
         if thin:
             rt.law = fk["law"]
-            rt.wheel.live_frame(False, 0.0, fk["law"], rec.dt, parvo=False)
+            rt.acts.live_frame(False, 0.0, fk["law"], rec.dt, parvo=False)
         frame = rec.frame(i)
         rt.feed_video_frame(frame, frame_right=fk.get("frame_right"), depth_law=fk.get("law"), dt=rec.dt, parvo=True)
         yield i, fk, frame

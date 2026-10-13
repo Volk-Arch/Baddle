@@ -198,6 +198,51 @@ class Lived:
         self._woke = self._h[-1][0] if self._h else None
 
 
+class Meaning:
+    """ЧЕМ ПРОЧТЁННОЕ ГРОЗИТ — ожидание боли от чтений, выученное исходом обоими знаками, без учителя: Рескорла–Вагнер (1972)
+    в пределе наименьших квадратов, вес — удивление события |исход − ожидание| (Pearce & Hall 1980); врождённо — наблюдение
+    на чтение и «не знаю» (½). Один закон смысла края и страха набегания."""
+
+    __slots__ = ("names", "_Az")
+
+    def __init__(self, names) -> None:
+        self.names = tuple(names)
+        n = len(self.names) + 1
+        self._Az = (np.eye(n), np.r_[HALF_SATURATED, np.zeros(n - 1)])     # (Σ RᵀR, Σ y·R) — одной парой
+
+    def weights(self) -> np.ndarray:
+        """Веса (свободный член первым)."""
+        A, z = self._Az
+        return np.linalg.solve(A, z)
+
+    def of(self, X, w=None) -> np.ndarray:
+        """Чтения (k, чтения) → ожидание боли (k,), 0…1; `w` — веса (иначе нынешние)."""
+        X = np.atleast_2d(np.asarray(X, dtype=float))
+        return np.clip(np.c_[np.ones(len(X)), X] @ (self.weights() if w is None else w), 0.0, 1.0)
+
+    def learn(self, X, hurt: bool, share: float = 1.0, w=None) -> None:
+        """Исход (боль 1, прошло 0) — одно событие на чтения `X` поровну; `share` — доля исхода, не объяснённая другим; `w` —
+        ожидание до события (веса, когда событие учит многое)."""
+        X = np.asarray(X, dtype=float)
+        if X.size == 0:
+            return
+        X = np.atleast_2d(X)
+        y = 1.0 if hurt else 0.0
+        wt = abs(y - float(self.of(X, w).mean())) * float(share) / len(X)
+        R = np.c_[np.ones(len(X)), X]
+        A, z = self._Az
+        self._Az = (A + wt * (R.T @ R), z + wt * y * R.sum(axis=0))
+
+    def to_dict(self) -> dict:
+        A, z = self._Az
+        return {"readings": list(self.names), "A": A.tolist(), "z": z.tolist()}
+
+    def restore(self, d: dict) -> None:
+        if list(d["readings"]) != list(self.names):
+            raise ValueError(f"смысл прожит другими чтениями: {d['readings']} против {list(self.names)}")
+        self._Az = (np.asarray(d["A"], dtype=float), np.asarray(d["z"], dtype=float))
+
+
 def parabola_vertex(l0: float, l1: float, l2: float) -> float:
     """Вершина параболы через (−1, 0, +1), доля шага; 0 без вершины."""
     den = l0 - 2.0 * l1 + l2

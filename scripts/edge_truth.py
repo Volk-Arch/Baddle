@@ -48,9 +48,9 @@ def main() -> int:
         at["k"] = k
         fk = rec.feed_kwargs(k)
         rec.drive(rt.body, k)
-        rt.wheel.live_frame(False, 0.0, fk["law"], rec.dt, parvo=False)
+        rt.acts.live_frame(False, 0.0, fk["law"], rec.dt, parvo=False)
         rt.feed_video_frame(rec.frame(k), frame_right=fk["frame_right"], depth_law=fk["law"], dt=rec.dt, parvo=True)
-        rt.wheel._motor_emit({}, fk["law"])
+        rt.acts.motor({}, fk["law"])
         rt.live(rec.dt)
     out = os.path.join(rec.dir, "edges.npz")
     np.savez_compressed(out, rows=np.concatenate(rows), cols=np.array(["k", "X", "Y", "dist_m"] + list(C.READINGS)))

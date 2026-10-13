@@ -69,10 +69,10 @@ def feed(rt, rec, i, wheel: bool = False) -> None:
     fk = rec.feed_kwargs(i)
     rec.drive(rt.body, i)
     if wheel:
-        rt.wheel.live_frame(False, 0.0, fk["law"], rec.dt, parvo=False)
+        rt.acts.live_frame(False, 0.0, fk["law"], rec.dt, parvo=False)
     rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"], depth_law=fk["law"], dt=rec.dt, parvo=True)
     if wheel:
-        rt.wheel._motor_emit({}, fk["law"])
+        rt.acts.motor({}, fk["law"])
 
 
 def ride(rt, rec, frames, now, live: bool, wheel: bool = False, watch=()) -> float:
@@ -493,7 +493,7 @@ def arcs_pass(rec) -> list:
             return
         f = free[at[i]]
         kt = float(rec.poses[i, R._POSE_YAW_RATE]) / v
-        ask = rt.wheel._ask                                        # дуга цепи звеньев — куда тело идёт за взглядом
+        ask = rt.acts._ask                                         # дуга цепи звеньев — куда тело идёт за головой
         if ask is None:
             return                                                 # глаз ещё не смотрел — спроса нет
         ask = float(ask) / float(rec.law_at(i)["eye_h"])          # 1/высота глаза → 1/м: метры — у прибора

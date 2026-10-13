@@ -112,9 +112,7 @@ class Runtime(PersistenceMixin):
         import threading
         self._core = threading.RLock()
         from body.acts import Acts
-        from body.cerebellum import Cerebellum
         from body.heart import Heart
-        from body.reflexes import Wheel
         from body.path import Cone
         from body.self_motion import Body, Head
         from body.vestibular import Vestibular
@@ -126,26 +124,24 @@ class Runtime(PersistenceMixin):
         self.head = Head()                 # шея и часы кадра
         self.path = Cone(self)             # пространство тела
         self.law = None                    # закон источника последнего тонкого тика (вход, не орган)
-        self.cerebellum = Cerebellum()     # чем тело отвечает на свою тягу и чего бояться
+        self.acts = Acts(self)             # орган акта — один на тело: звенья, их мышцы, чем набегание грозит
         self.vision = Vision(self)
         self.place = PlaceFloor(self)
         self.thing = ThingFloor(self)
         self.gaze = Gaze(self)
-        self.wheel = Wheel(self)
         self.vestibular = Vestibular(self)
-        self.acts = Acts(self)
         Heart(self)                        # интероцепция: живёт своими ударами — ключами мира (`at`)
 
     # ── дверь кадра ──
 
     def feed_video_frame(self, frame, frame_right=None, depth_law=None, crashed=False, crash_speed=0.0,
                          dt=0.18, parvo=False, below=False) -> dict:
-        """Кадр пары ⊕ закон источника → след. Тонкий такт (`parvo` ложно) — тело: чем кадр прожит (`Wheel.live_frame`),
-        каналы ⊕ отолиты (`Body.sense`), руль по пути (`_motor_emit`); глазной миг (`house/moment.eye_moment`) — у кого есть кадр:
+        """Кадр пары ⊕ закон источника → след. Тонкий такт (`parvo` ложно) — тело: чем кадр прожит (`Acts.live_frame`),
+        каналы ⊕ отолиты (`Body.sense`), звенья (`Acts.motor`); глазной миг (`house/moment.eye_moment`) — у кого есть кадр:
         `frame` None — тонкий такт без глаза. `parvo` — поток глаза: тело не чувствует (поворот копился бы вдвое) и не
         рулит. `below` — боль снизу (колёса о край земли), не удар о тело. Увиденное держит свою сборку в поле на `dt`.
         `scripts/_tracts.py` passes only the keywords named here: a renamed parameter silently drops out."""
-        self.wheel.live_frame(crashed, crash_speed, depth_law, dt, parvo, below)
+        self.acts.live_frame(crashed, crash_speed, depth_law, dt, parvo, below)
         if not parvo:
             self.body.sense(depth_law or self.law or {}, dt, (depth_law or {}).get("t"))
         if depth_law is not None:
@@ -155,7 +151,7 @@ class Runtime(PersistenceMixin):
         from house.moment import eye_moment
         trace = {"thin": True} if frame is None else eye_moment(self, frame, frame_right, depth_law, dt)
         if not parvo:
-            self.wheel._motor_emit(trace, depth_law)
+            self.acts.motor(trace, depth_law)
         return trace
 
     def sense(self, items) -> None:

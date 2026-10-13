@@ -181,7 +181,7 @@ class LLMGateway:
         going_context = ""
         if runtime is not None:
             try:
-                _go = runtime.wheel.how_i_go()
+                _go = runtime.acts.how_i_go()
                 if _go:
                     going_context = f"\nСейчас: {'; '.join(_go)}."
             except Exception:

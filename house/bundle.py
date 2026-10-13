@@ -31,7 +31,6 @@ class PersistenceMixin:
                 "hearing": self.ear._hearing.to_dict(),
                 "things": (self.thing._things.to_dict() if self.thing._things is not None else None),
                 "scene_map": self.place._scene_map_to_dict(),
-                "cerebellum": self.cerebellum.to_dict(),
                 "witness": self.path.witness_to_dict(),    # прожитая анатомия глаз — на своей камере
                 "meaning": self.path.meaning_to_dict(),    # смысл прочтённого — прожит исходом акта
                 "acts": self.acts.to_dict(),
@@ -91,10 +90,6 @@ class PersistenceMixin:
                 self.substrate.belief_core.forget(dead)
             self.place._places = None
             notes.append(f"places of layout width {int(pf.V.shape[1])} (now {self.place.layout_width()}) wake cold")
-        _cb = data["cerebellum"]
-        if _cb:
-            from body.cerebellum import Cerebellum
-            self.cerebellum = Cerebellum.from_dict(_cb)
         # чего связка не несёт, просыпается холодным — вслух (notes)
         if "witness" not in data:
             notes.append("witness absent: the eye witnesses wake cold")

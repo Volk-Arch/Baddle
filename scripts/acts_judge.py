@@ -235,7 +235,7 @@ class TTT:
 
 
 def run_ttt(seed: int, gaze: str, control: bool) -> list:
-    from body.cerebellum import PULLED
+    from body.acts import PULLED
     rt = runtime()
     if control:
         rt.acts.pulls = lambda links: {k: 1.0 for k in links}

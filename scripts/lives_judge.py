@@ -97,10 +97,14 @@ def read_lives(R: str) -> list:
         b = os.path.join(R, f"life{k}.json")
         if os.path.exists(b):
             d = json.load(open(b, encoding="utf-8"))
-            c = d["cerebellum"]
-            bounds = (c["bounds"] if "bounds" in c else {"loom": c["loom"]} if "loom" in c
-                      else {"fear": round(float(np.linalg.solve(c["fear"]["A"], c["fear"]["z"])[1]), 4)}
-                      if "fear" in c else {})
+            if "acts" in d and "danger" in d["acts"]:                 # с 10-13: страх — у органа акта
+                c = d["acts"]["danger"]
+                bounds = {"fear": round(float(np.linalg.solve(c["A"], c["z"])[1]), 4)}
+            else:
+                c = d["cerebellum"]
+                bounds = (c["bounds"] if "bounds" in c else {"loom": c["loom"]} if "loom" in c
+                          else {"fear": round(float(np.linalg.solve(c["fear"]["A"], c["fear"]["z"])[1]), 4)}
+                          if "fear" in c else {})
             mean = d["meaning"]
             if "readings" in mean:                                  # смысл по чтениям: его AUC бордюр против разметки
                 a = judge(mean)
