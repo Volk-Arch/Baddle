@@ -66,7 +66,8 @@ def _cue(v) -> float:
 
 
 def _forget(at, t: float) -> float:
-    """Доля прожитого, что остаётся от `at` до `t` (память `TAU_S`); часы назад (другой мир) не забывают и не раздувают."""
+    """Доля прожитого, что остаётся от `at` до `t` (память `TAU_S`); пары в этой жизни не было (`at` None — родилась или
+    проснулась без возраста: сон не старит) — не забывает; часы назад (другой мир) не забывают и не раздувают."""
     return 1.0 if at is None else math.exp(-max(0.0, float(t) - float(at)) / TAU_S)
 
 
@@ -89,7 +90,7 @@ class Muscle:
 
     def __init__(self, dims: int = 1) -> None:
         self._cmd: deque = deque()                   # (время, тяга) на самый долгий лаг
-        self._at = None                              # последняя пара: суммы забывают временем мира
+        self._at = None                              # последняя пара на часах звена; None — пар в этой жизни не было
         self._w = self._wa = 0.0                     # вес пар; вес пар тяги (`PULLED`)
         self._o, self._oo = np.zeros(dims), np.zeros(dims)          # чувство, квадрат
         self._c, self._cc = np.zeros(LAGS.size), np.zeros(LAGS.size)   # по лагам — тяга, квадрат
@@ -109,7 +110,7 @@ class Muscle:
             self._cmd.popleft()
         h = np.asarray(self._cmd, dtype=float)
         c = np.interp(t - LAGS, h[:, 0], h[:, 1])        # тяга за каждый лаг до чувства
-        a = 0.0 if self._at is None else _forget(self._at, t)
+        a = _forget(self._at, t)
         self._at = t
         self._w = a * self._w + 1.0
         self._wa = a * self._wa + (1.0 if abs(x) >= PULLED else 0.0)
@@ -142,19 +143,21 @@ class Muscle:
     def gain(self) -> "np.ndarray | None":
         return self._gain
 
-    def to_dict(self) -> dict:
-        return {"cmd": [[float(a), float(b)] for a, b in self._cmd], "at": self._at,
+    def to_dict(self, now) -> dict:
+        """Через сон мышца несёт суммы и ВОЗРАСТ своей последней пары на часах звена `now` (часы тела: бодрствование старит,
+        сон — нет); `now` None — часы, что сна не переживают (кадра мира): возраста нет. Хвост команд — рабочая память: через
+        сон не интерполируют."""
+        return {"age": None if self._at is None or now is None else float(now) - self._at,
                 "sums": {"w": self._w, "wa": self._wa, "o": self._o.tolist(), "oo": self._oo.tolist(),
                          "c": self._c.tolist(), "cc": self._cc.tolist(), "co": self._co.tolist()},
                 "lag": float(self.lag), "gain": None if self._gain is None else self._gain.tolist()}
 
     @classmethod
-    def from_dict(cls, d: dict) -> "Muscle":
+    def from_dict(cls, d: dict, now) -> "Muscle":
+        """Мышца из связки: последняя пара — на возрасте `age` от часов звена `now`."""
         s = d["sums"]
         m = cls(len(s["o"]))
-        for a, b in d["cmd"]:
-            m._cmd.append((float(a), float(b)))
-        m._at = None if d["at"] is None else float(d["at"])
+        m._at = None if d["age"] is None else float(now) - float(d["age"])
         m._w, m._wa = float(s["w"]), float(s["wa"])
         m._o, m._oo, m._c, m._cc, m._co = (np.asarray(s[k], dtype=float) for k in ("o", "oo", "c", "cc", "co"))
         m.lag = float(d["lag"])
@@ -177,7 +180,6 @@ class Acts:
         self._rng = np.random.default_rng(0)
         self._now = None                 # (вид, взгляд) этого мига; None — глаз прыгнул
         # тело в мире — тонкий такт
-        self._t = 0.0                    # часы тела — сумма тонких тиков, с
         self._dt = 0.0                   # шаг тонкого тика, с — быстрее ни одна петля тела не замыкается
         self.steer = 0.0                 # руль
         self.pedal = 0.0                 # педаль (газ +, тормоз −)
@@ -190,17 +192,20 @@ class Acts:
         self._danger = Meaning(CUES, innate=DANGER_INNATE)
 
     # ── переживает сон: процедурная память, как мышцы ──
-    def to_dict(self) -> dict:
+    def to_dict(self, clock: float) -> dict:
+        """Прожитое через сон на часах тела `clock`: звенья тела живут на них, тяги глаза — на часах кадра мира, которые
+        другой мир начинает заново (возраста нет)."""
         return {"form": {k: [f[0].tolist(), f[1].tolist()] for k, f in self._form.items()},
-                "muscles": {k: m.to_dict() for k, m in self._muscles.items()},
-                "danger": self._danger.to_dict(), "t": float(self._t)}
+                "muscles": {k: m.to_dict(clock if k in BODY_LINKS else None) for k, m in self._muscles.items()},
+                "danger": self._danger.to_dict()}
 
-    def from_dict(self, d: dict) -> None:
-        """Суммы толчков держатся до первой новой пары: часов пар нет (мир сна не пережил), и она их забывает целиком."""
+    def from_dict(self, d: dict, clock: float) -> None:
+        """Пары звеньев тела просыпаются на своём возрасте от часов этого тела `clock` (сон возраста не прибавляет,
+        бодрствование — да); пары звеньев глаза и толчки возраста не несут (часы кадра сна не переживают): первая пара после
+        сна не забывает ничего, как `Lived`."""
         self._form = {k: [np.asarray(f[0], dtype=float), np.asarray(f[1], dtype=float), None] for k, f in d["form"].items()}
-        self._muscles = {k: Muscle.from_dict(m) for k, m in d["muscles"].items()}
+        self._muscles = {k: Muscle.from_dict(m, clock) for k, m in d["muscles"].items()}
         self._danger.restore(d["danger"])
-        self._t = float(d["t"])
 
     def _muscle(self, link: str, dims: int) -> Muscle:
         if link not in self._muscles:
@@ -254,7 +259,7 @@ class Acts:
             for k, v in law["act"].items():
                 if float(v) != 0.0:
                     f = self._form.setdefault(k, [np.zeros((x.size, x.size)), np.zeros((x.size, y.size)), None])
-                    a = 0.0 if f[2] is None else _forget(f[2], t)
+                    a = _forget(f[2], t)
                     f[0], f[1], f[2] = a * f[0] + np.outer(x, x), a * f[1] + np.outer(x, y), t
         if "pull" in law and dt > 0.0:
             self._trial(law["pull"], dt)
@@ -422,13 +427,14 @@ class Acts:
             out.append("мой путь впереди закрыт")
         return out
 
-    def live(self, law, dt: float, hurt: bool, reading, pace: float) -> bool:
+    def live(self, law, dt: float, hurt: bool, reading, pace: float, clock: float) -> bool:
         """Чем такт прожит (до каналов этого такта): исход акта — смыслу набегания (своими ногами); стою — не приезжаю; пары
         звеньев — своей тягой. `hurt` — удар этого такта; `reading` — показание пути; `pace` — ход, 1/с; `law` — с отолитами
-        (дом без них тело не живит). → стоял ли весь лаг не своим актом — исход пути (`Cone.outcome`)."""
+        (дом без них тело не живит); `clock` — часы тела до каналов этого такта (`Body.odometry`): закон
+        закрывает такт, хвост, приметы и пара мышцы стоят на его конце. → стоял ли весь лаг не своим актом — исход
+        пути (`Cone.outcome`)."""
         self._head = float(law["neck"]) if "neck" in law else 0.0
-        self._t += float(dt)
-        self._dt, t = float(dt), self._t
+        self._dt, t = float(dt), float(clock) + float(dt)
         hands = "throttle" in law                          # нога на педали — исход мой (Held & Hein 1963)
         # исход — пути: больно или прошёл; не мой акт — тело стоит весь лаг (удар гасит ход тиком позже) и не тянет вперёд
         #   (касание, к которому толкала своя нога, — мой акт)

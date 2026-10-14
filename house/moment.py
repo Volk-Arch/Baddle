@@ -11,16 +11,17 @@ from house.laws import MOMENT_S
 
 
 def lived_moment(rt, law, dt: float, touch: bool) -> None:
-    """Чем тонкий такт прожит — до каналов этого такта: отолиты (`Vestibular.moment` на часах мира) — ощущение и боль снизу;
+    """Чем тонкий такт прожит — до каналов этого такта: отолиты (`Vestibular.moment` на часах тела) — ощущение и боль снизу;
     исход такта — касание или боль снизу — один, и дом отдаёт его каждому, кто им учится (аверсивный исход идёт к
     обучающемуся, Han et al. 2015; ошибка складывается внутри `Meaning`): акт своим ходом (`Acts.live`), путь — исходом акта
     (`Cone.outcome`); ощущение — волной в среду (`Runtime.feel`). Без отолитов телом не живёт."""
     if not lives(law):
         return
-    felt, below = rt.vestibular.moment(law, rt._clock)
+    odo = rt.body.odometry()                                           # тело одним чтением: часы — до каналов этого такта
+    felt, below = rt.vestibular.moment(law, odo[3])
     hurt = bool(touch) or below
-    still = rt.acts.live(law, float(dt), hurt, rt.path.reading, rt.body.flow)
-    rt.path.outcome(hurt, below, still, rt.body.odometry(), law)
+    still = rt.acts.live(law, float(dt), hurt, rt.path.reading, rt.body.flow, odo[3])
+    rt.path.outcome(hurt, below, still, odo, law)
     rt.feel(felt, dt)
 
 

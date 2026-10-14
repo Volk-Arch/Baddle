@@ -33,7 +33,7 @@ class PersistenceMixin:
                 "places": self.place.to_dict(),
                 "witness": self.path.witness_to_dict(),    # прожитая анатомия глаз — на своей камере
                 "meaning": self.path.meaning_to_dict(),    # смысл прочтённого — прожит исходом акта
-                "acts": self.acts.to_dict(),
+                "acts": self.acts.to_dict(self.body.t_sum),
                 "vestibular": self.vestibular.to_dict(),
                 "night": self.night.to_dict(),
             }
@@ -89,7 +89,7 @@ class PersistenceMixin:
         path = Cone()
         path.wake(data["witness"], data["meaning"])
         acts = Acts()
-        acts.from_dict(data["acts"])
+        acts.from_dict(data["acts"], self.body.t_sum)              # возраст пар звеньев тела — на часах этого тела
         vestibular = Vestibular(substrate.belief_core.seed, substrate.belief_core.n)   # волны — по среде связки
         vestibular.wake(data["vestibular"])
         talk = Talk()
