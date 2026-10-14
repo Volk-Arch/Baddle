@@ -1,7 +1,8 @@
 """Глаз — лог-полярная сетчатка от взгляда, читает пирамиды камер прямо (`vision.optics`): габор масштаба клетки
 контрастом против света поля → циклопическая клетка двух глаз → делительная нормировка → моды z (`docs/eye.md` §4).
 Масштаб — не ось, а эксцентриситет: дальше от фовеи клетка крупнее и читает грубую октаву; цена — по клеткам, не по точкам.
-Модуль — «что» (у мелких клеток ещё светлота и цвет), биение `beat` — «где» (`disparity` в тангенсе угла, `verge`, `fuse`);
+Модуль — «что» (у мелких клеток ещё светлота и цвет), биение пары — «где»: диспаритет в тангенсе угла и слияние — на
+устройстве полю и пути, сведение — `verge_for`;
 Σ|z| читает `saccade_field`. Здесь же — анатомия глаза в голове (орбита, покой, свой диапазон).
 """
 from __future__ import annotations
@@ -46,12 +47,14 @@ _DISP_GRID = 81                 # точек сетки диспаритета �
 class Sight:
     """Что глаз отдаёт за один взгляд."""
 
-    __slots__ = ("z", "beat", "seen", "ecc", "alpha", "sigma", "acuity", "gaze", "verge", "edge", "_disp", "dev",
-                 "fine", "source")
+    __slots__ = ("z", "seen", "ecc", "alpha", "sigma", "acuity", "gaze", "verge", "edge", "_disp", "dev", "fine",
+                 "source")
 
-    def __init__(self, z, beat, seen, ecc, sigma, gaze, verge, acuity=0.0, edge=None, alpha=None):
+    def __init__(self, z, disp, seen, ecc, sigma, gaze, verge, acuity=0.0, edge=None, alpha=None):
         self.z = z                  # (RINGS, SPOKES, ORIENTS) complex — моды
-        self.beat = beat            # или None — биение (арг = диспаритет)
+        # (RINGS, SPOKES) — диспаритет пары в тангенсе оси головы, tg tx_L − tg tx_R (= B/Z); `nan` — тоньше полуточки кадра
+        #   у оси камеры; None — пары нет
+        self._disp = disp
         self.seen = seen            # (RINGS, SPOKES) bool — клетка в кадре
         self.ecc = ecc              # (RINGS,) рад — эксцентриситет кольца
         self.alpha = alpha          # (SPOKES,) рад — азимут спицы
@@ -62,29 +65,22 @@ class Sight:
         self.gaze = gaze            # (2,) рад в системе головы
         self.verge = float(verge)   # рад
         self.edge = edge            # (RINGS+1,) рад — границы колец
-        self._disp = None
         self.dev = None             # (z, seen, disp, fuse) на устройстве — полю и пути
         self.fine = None            # `Form` того же взгляда или None
 
     @property
     def paired(self) -> bool:
-        """Пришла ли пара кадров; без неё `disparity` — сплошной `nan`, `verge_for` — 0."""
-        return self.beat is not None
-
-    @property
-    def disparity(self) -> np.ndarray:
-        """(RINGS, SPOKES) — абсолютный диспаритет в тангенсе оси головы, tg tx_L − tg tx_R (= B/Z); `nan` — беспарно или
-        тоньше полуточки кадра у оси камеры."""
-        return self._disp if self._disp is not None else np.full(self.z.shape[:2], np.nan)
+        """Пришла ли пара кадров — у взгляда есть диспаритет; без неё `verge_for` — 0."""
+        return self._disp is not None
 
     def verge_for(self, gaze) -> float:
         """Сведение, рад, для направления `gaze` — грубая ступень лестницы; клетка ищется углом, не номером; 0 без пары."""
-        if self.beat is None:
+        if self._disp is None:
             return 0.0
         ax, ay = cell_dirs(self.ecc, self.alpha, self.gaze)
         dx, dy = ax - float(gaze[0]), ay - float(gaze[1])
         r, sp = np.unravel_index(int(np.argmin(dx * dx + dy * dy)), dx.shape)
-        d = float(self.disparity[r, sp])
+        d = float(self._disp[r, sp])
         # диспаритет мерен у азимута левого глаза (+½ сведения)
         axl = float(ax[r, sp]) + 0.5 * self.verge
         return 0.0 if not np.isfinite(d) else float(axl - np.arctan(np.tan(axl) - d))
@@ -199,17 +195,17 @@ def _cyc_modes(zl, zr, wl, wr):
 
 
 def _percept(zl, zr, sl, sr, cl, cr, ind, ri, sg, shift) -> tuple:
-    """Циклопическая клетка весом независимости глаз (`ind`, `ri`); биение — глаз, нормированных порознь → (моды, биение
-    где видят оба — иначе `nan`, диспаритет, слияние); без правого — (моды, None, None, None)."""
+    """Циклопическая клетка весом независимости глаз (`ind`, `ri`) → (моды, диспаритет, слияние — из биения глаз,
+    нормированных порознь, где видят оба, иначе `nan`); без правого — (моды, None, None)."""
     torch, _dev = torch_device()
     if zr is None:
-        return _decorrelate_t(zl) * ind[..., None], None, None, None
+        return _decorrelate_t(zl) * ind[..., None], None, None
     wl, wr = _weights(zl, zr, sl, sr, cl, cr)
     z = _decorrelate_t(_cyc_modes(zl, zr, wl, wr)) * (wl * ind + wr * ri)[..., None]
     zln, zrn = _decorrelate_t(zl) * ind[..., None], _decorrelate_t(zr) * ri[..., None]
     beat = torch.where((sl & sr)[..., None], zln * torch.conj(zrn), torch.full_like(zln, float("nan")))
     disp, fuse = _disparity_t(beat, sg, shift)
-    return z, beat, disp, fuse
+    return z, disp, fuse
 
 
 def _to_cam(geo, k: int, tx, ty) -> tuple:
@@ -493,20 +489,15 @@ class Eye:
         def modes(shape):
             return take(2 * int(np.prod(shape))).view(np.complex128).reshape(shape).astype(np.complex64)
         z = modes((r, sp, ORIENTS))
-        beat = modes((r, sp, ORIENTS)) if fr.right is not None else None
         disp = take(r * sp).reshape(r, sp) if fr.right is not None else None
-        if fr.right is not None:
-            take(r * sp)                                       # согласие пары — полю и пути на устройстве (`dev`)
         seen = take(r * sp).reshape(r, sp) > 0.5
         sigma = take(r).copy()
         ecc, edge = self._ang
         f = focal(fr.lens, fr.fov, fr.cam_shape[1])
-        sight = Sight(z, beat, seen, ecc, sigma, g, v, _SIGMA_MIN / f, edge, alpha=self._alpha)
+        sight = Sight(z, disp, seen, ecc, sigma, g, v, _SIGMA_MIN / f, edge, alpha=self._alpha)
         # источник: острота ⊕ полукадр по осям, град ⊕ поворот глаз ⊕ объектив ⊕ «camera» (клетки читают кадр прямо)
         sight.source = (round(float(_SIGMA_MIN / f), 6), round(0.5 * fr.fov, 4),
                         round(float(np.degrees(np.arctan(0.5 * fr.cam_shape[0] / f))), 4)) + fr.optics[1:] + ("camera",)
-        if disp is not None:
-            sight._disp = disp
         sight.dev = (out["z"], out["seen"], out["disp"], out["fuse"])
         if fine is not None:
             sight.fine = Form(out["fz"], out["fhue"], out["fseen"], fine._geom_t(), out["flum"], out["fcol"])
@@ -537,8 +528,8 @@ class Eye:
     def _read_look(self, fr, w, inp, fine) -> dict:
         """Крупные клетки глаз (`_map_read`) → `_percept`; диспаритет — tg tx_L − tg tx_R (= B/Z при любом развороте глаз) из
         сдвига у азимута клетки левого глаза, тоньше полуточки кадра — `nan`; σ кольца — каким прочтено, не видящего кадра —
-        свой σ сетчатки → {row наружу (перцепт · биение · диспаритет · слияние · видит ли · σ колец), z, seen, disp, fuse
-        ⊕ форма}."""
+        свой σ сетчатки → {row наружу (перцепт · диспаритет · видит ли · σ колец), z, seen, disp, fuse — полю и пути на
+        устройстве ⊕ форма}."""
         torch, _dev = torch_device()
         geo = self._geom_t()
         plan, sl, ind = w["big"]
@@ -553,8 +544,7 @@ class Eye:
             zr, _m, cr = _map_read(fr.right, rplan)
             zr = zr * rseen[..., None]
             seen = lseen | rseen
-        z, beat, disp, fuse = _percept(zl, zr, lseen, rseen, cl, cr, ind.float(), None if ri is None else ri.float(), sl,
-                                       inp[2])
+        z, disp, fuse = _percept(zl, zr, lseen, rseen, cl, cr, ind.float(), None if ri is None else ri.float(), sl, inp[2])
         if disp is not None:
             ax = inp[0] + 0.5 * inp[2] + geo.ecc[:, None] * geo.ca          # азимут клетки левого глаза в голове
             disp = torch.where(disp.abs() * fr.geo.f >= 0.5, torch.tan(ax) - torch.tan(ax - disp),
@@ -562,7 +552,7 @@ class Eye:
         n = seen.sum(dim=1)
         sring = torch.tan(torch.where(n > 0, torch.where(seen, sl, torch.zeros_like(sl)).sum(dim=1) / torch.clamp(n, min=1),
                                       geo.sig[:, 0]))
-        row = [z] + [t for t in (beat, disp, fuse) if t is not None] + [seen, sring]
+        row = [t for t in (z, disp, seen, sring) if t is not None]
         out = {"row": torch.cat([(torch.view_as_real(t) if t.is_complex() else t).reshape(-1).to(torch.float64) for t in row]),
                "z": z, "seen": seen, "disp": disp, "fuse": fuse}
         if fine is not None:

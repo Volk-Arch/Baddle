@@ -74,7 +74,7 @@ def _fingerprint(out: str, n: int, ticks: int) -> None:
         rt2.live(rec.dt)
         w2 = {**(rt2.vision.world or {}), **(rt2.path.reading or {})}
         thin.append({"tr": _r(tr), "eye": _r(rt2.gaze.eye), "world": _r({k: w2.get(k) for k in ("shift", "loom", "open")}),
-                     "ask": _r(rt2.acts._ask)})
+                     "steer": _r(rt2.acts.steer)})
     import speech.conversation as chat
     bc = rt.substrate.belief_core
     chat.read_into_field(rt, TEXT, "user_message")

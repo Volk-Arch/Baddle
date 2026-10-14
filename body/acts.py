@@ -181,7 +181,6 @@ class Acts:
         self._dt = 0.0                   # шаг тонкого тика, с — быстрее ни одна петля тела не замыкается
         self.steer = 0.0                 # руль
         self.pedal = 0.0                 # педаль (газ +, тормоз −)
-        self._ask = None                 # дуга тела туда, куда смотрит голова, 1/высота глаза; None — глаз не смотрел
         self._head = 0.0                 # голова на теле этого такта, рад (проприоцепция шеи)
         self._turn = 0.0                 # усталость поворота головы, мигов
         self._tail: deque = deque()      # (часы, набегание, идёт ли) за самый долгий лаг
@@ -490,9 +489,9 @@ class Acts:
     def _wheel(self, eye, law, hor) -> "tuple[float, float]":
         """ЦЕЛЬ РУК — колесо к дуге цепи (`_aim`) ответом руля (`_steer_gain`); глаз не смотрел — к базе; пятясь — зеркально;
         руки, не лежащие на руле, тянут впустую — колесо их не слышит. → (цель колеса −1…1, лаг звена, с)."""
-        self._ask = self._aim(eye, law, hor)          # тело хочет дугу и тогда, когда руль держат другие
+        ask = self._aim(eye, law, hor)
         gain, lag = self._steer_gain(hor)
-        return (0.0 if self._ask is None else self._gear() * self._ask / gain), lag
+        return (0.0 if ask is None else self._gear() * ask / gain), lag
 
     def _foot(self, reading, pace: float) -> float:
         """ЦЕЛЬ НОГИ — разница двух волн: открытое по дуге, по которой тело идёт (`open`), против того, чем набегание грозит,

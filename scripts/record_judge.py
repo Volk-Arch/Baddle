@@ -490,32 +490,39 @@ def arcs_pass(rec) -> list:
         v = float(rec.poses[i, R._POSE_SPEED])
         if i not in at or v <= 2.0 or body[at[i], 0] > 0.5:
             return
-        f = free[at[i]]
         kt = float(rec.poses[i, R._POSE_YAW_RATE]) / v
-        ask = rt.acts._ask                                         # дуга цепи звеньев — куда тело идёт за головой
-        if ask is None:
-            return                                                 # глаз ещё не смотрел — спроса нет
-        ask = float(ask) / float(rec.law_at(i)["eye_h"])          # 1/высота глаза → 1/м: метры — у прибора
-        rows.append((float(lap[i]), kt, float(np.interp(ask, kap, f)), float(np.interp(kt, kap, f)),
-                     float(np.interp(0.0, kap, f))))
+        hor = rt.path.horizon()
+        # дуга рук — копия команды органа: руль × свой ответ руля (на записи руки не на руле — ответ врождённый, 2/горизонт);
+        #   1/высота глаза → 1/м у прибора
+        arc = rt.acts.arc(None, hor) / float(rec.law_at(i)["eye_h"])
+        rows.append((float(lap[i]), kt, arc, at[i], float("nan") if hor is None else float(hor)))
     print(f"{rec.name}: {rec.n} кадров · руки против истины карты", flush=True)
     ride(rt, rec, range(rec.n), {"t": float("nan"), "i": 0}, live=False, wheel=True, watch=[judge])
     r = np.array(rows)
     if r.shape[0] < 200:
         return B + [Bar("судимых кадров", str(r.shape[0]), "≥ 200", False)]
+    F = free[r[:, 3].astype(int)]
+    kt, arc = r[:, 1], r[:, 2]
+
+    def fr(a):
+        """Свободный ход по карте на дуге `a` (1/м) каждого кадра, м."""
+        return np.array([np.interp(x, kap, f) for x, f in zip(a, F)])
+    f0, ft, fa = fr(0.0 * kt), fr(kt), fr(arc)
     first = r[:, 0] == r[:, 0].min()
     for name, m in (("первый круг (ведёт вид)", first), ("дальше (тело как есть)", ~first)):
-        bd, st = m & (np.abs(r[:, 1]) > 0.01), m & (np.abs(r[:, 1]) < 0.003)
-        if bd.sum() < 30 or st.sum() < 30:
-            B.append(Bar(name, f"изгибов {int(bd.sum())}, прямых {int(st.sum())} — мало кадров, не судится", "", None))
+        tn, st = m & (f0 < CAP_M), m & (np.abs(kt) < 0.003)          # поворот карты: прямая сходит с дороги до CAP_M
+        if tn.sum() < 30 or st.sum() < 30:
+            B.append(Bar(name, f"поворотов {int(tn.sum())}, прямых {int(st.sum())} — мало кадров, не судится", "", None))
             continue
-        b1 = float(np.mean(r[bd, 2] >= r[bd, 4]))
-        b2 = float(np.median(r[bd, 2]) / max(np.median(r[bd, 3]), 1e-9))
-        s1 = float(np.mean(r[st, 2] >= 0.9 * r[st, 3]))
-        B += [Bar(f"① {name}: в изгибах дуга поля не короче прямой", f"{b1:.0%} из {int(bd.sum())}", "≥ 80%", b1 >= 0.8),
-              Bar(f"① {name}: медиана хода к учителю",
-                  f"{b2:.2f} ({np.median(r[bd, 2]):.0f} м против {np.median(r[bd, 3]):.0f} у учителя, "
-                  f"{np.median(r[bd, 4]):.0f} по прямой)", "≥ 0.8", b2 >= 0.8),
+        own = fr(arc - np.median(arc[st]))                           # ответ изгибу — дуга против своей на прямых
+        a1 = float(np.mean(own[tn] > f0[tn]))
+        a1t = float(np.mean(fr(kt - np.median(kt[st]))[tn] > f0[tn]))   # учитель тем же прибором — контроль карты
+        b1 = float(np.mean(own[tn] - f0[tn]) / max(np.mean(ft[tn] - f0[tn]), 1e-9))
+        s1 = float(np.mean(fa[st] >= 0.9 * ft[st]))
+        B += [Bar(f"① {name}: в поворотах карты ответ руля уводит дальше прямой",
+                  f"{a1:.0%} из {int(tn.sum())} (учитель {a1t:.0%})", "≥ 80%", a1 >= 0.8),
+              Bar(f"① {name}: прибавка хода над прямой к учительской",
+                  f"{b1:.2f} (горизонт {np.nanmedian(r[m, 4]):.0f} высот глаза)", "≥ 0.8", b1 >= 0.8),
               Bar(f"② {name}: на прямых держит ≥ 0.9 хода учителя", f"{s1:.0%} из {int(st.sum())}", "≥ 90%", s1 >= 0.9)]
     return B
 

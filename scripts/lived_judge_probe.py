@@ -221,18 +221,17 @@ def record_steps(rt, sim) -> list:
 
 def motor_read(rt, law) -> tuple:
     """Что прочли звенья тонкого такта — прибор снаружи, по выходам органов: (why — free: глаз читает · blind — нет ·
-    no_body — тела нет; путь, как его прочли звенья: набегание 1/с, курс рад, дуга цепи 1/высота глаза, газ, тормоз, открыто —
-    или None)."""
+    no_body — тела нет; путь, как его прочли звенья: набегание 1/с, курс рад, газ, тормоз, открыто — или None)."""
     if law is None:
         return "no_body", None
     r = rt.path.reading
 
     def v(key, nd):
         return None if r is None or r[key] is None else round(float(r[key]), nd)
-    ask, pedal = rt.acts._ask, rt.acts.pedal
+    pedal = rt.acts.pedal
     return ("blind" if v("loom", 3) is None else "free",
-            None if r is None else (v("loom", 3), v("way", 4), None if ask is None else round(ask, 4),
-                                    round(max(0.0, pedal), 2), round(max(0.0, -pedal), 2), v("open", 2)))
+            None if r is None else (v("loom", 3), v("way", 4), round(max(0.0, pedal), 2), round(max(0.0, -pedal), 2),
+                                    v("open", 2)))
 
 
 class PlaceDiag(list):
@@ -577,7 +576,7 @@ def live(condition: str, rt=None) -> dict:
             rec["motor_trace"].append((float(getattr(tl, "sim", float("nan"))), tr["motor"]["steer"], tr["motor"]["throttle"],
                                        why,
                                        # путь, как его прочли звенья: набегание стоящего (1/с), куда тело идёт (рад),
-                                       #   дуга цепи (1/высота глаза), газ, тормоз, открыто
+                                       #   газ, тормоз, открыто
                                        field,
                                        # поза тела (высот глаза) и его поток земли (1/с)
                                        None if _b is None else (float(_b.x), float(_b.y), float(_b.heading), float(_b.flow)),

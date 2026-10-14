@@ -579,7 +579,7 @@ class InnerEye:
     def _pair_t(sight, shape) -> tuple:
         """Диспаритет и слияние пары (`Sight.dev`); без пары — nan."""
         torch, dev = torch_device()
-        if sight.dev is not None and len(sight.dev) > 2 and sight.dev[2] is not None:
+        if sight.dev is not None and sight.dev[2] is not None:
             return sight.dev[2].to(torch.float64), sight.dev[3].to(torch.float64)
         nan = torch.full(shape, float("nan"), dtype=torch.float64, device=dev)
         return nan, nan.clone()
