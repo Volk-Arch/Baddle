@@ -138,7 +138,7 @@ class ThingFloor:
                     bc.plant_edge(pph, tph, durable=(k_place, k_thing))
             self._visit, self._seen = pk, []
         if dug is None:
-            return {"key": None, "name": None, "known": False, "lived": False, "heard": False}
+            return {"key": None, "name": None}
         import numpy as np
         w = int(dug["w"])
         enc = self._enc[w]
@@ -155,27 +155,18 @@ class ThingFloor:
             if pph is not None:
                 self._seen.append((pk, key))
         if key is None:
-            return {"key": None, "name": None, "known": False, "lived": False, "heard": bool(dug["word"])}
-        known = self.thing_word(key)[0]
-        name = self._name_form(key, dug["word"], wave, known) if dug["word"] else known
-        return {"key": key, "name": name, "known": known is not None, "lived": bool(dug["word"]) and name is not None,
-                "heard": bool(dug["word"])}
+            return {"key": None, "name": None}
+        return {"key": key, "name": self._name_form(key, dug["word"], wave) if dug["word"] else None}
 
-    def _name_form(self, key: str, word: str, wave, seen: "str | None") -> "str | None":
-        """Мир кладёт форму-волну слова `word` (`wave` — её фазы, код уха) в имя: имя вещи, иначе лексема волны, иначе имя,
-        где сошлись звук (бар слияния дома: ошибочное слияние не исправить) и вид `seen`, иначе новое — один звук имён не
-        сливает.
-        → ключ имени; None — волны или ядра нет."""
-        from house.laws import MERGE_K
+    def _name_form(self, key: str, word: str, wave) -> "str | None":
+        """Мир кладёт форму-волну слова `word` (`wave` — её фазы, код уха) в имя: имя вещи, иначе лексема волны, иначе новое —
+        один звук имён не сливает. → ключ имени; None — волны нет."""
         bc = self.rt.substrate.belief_core
         ph = wave
         if ph is None:
             return None
         member = bc.hear(ph, word)
         lex = self.thing_word(key)[0] or bc.lexeme_of(member)
-        if lex is None:
-            heard = bc.lexeme_read(ph, sigma_k=MERGE_K)[0]
-            lex = heard if heard is not None and heard == seen else None
         return bc.lexeme_learn(lex, member, ph)
 
     def attend(self, w, view, fixation: int) -> None:
@@ -207,7 +198,7 @@ class ThingFloor:
                               extent=0.0 if at is None else float(at[2]), saccade=bool(saccade))
         laid = self._read_dug(dug, place, None)
         if laid["key"] is not None:
-            self.publish_thing(laid["key"], name=laid["name"])
+            self.publish_thing(laid["key"])
         w = None if dug is None else int(dug["w"])
         self.attend(w, view, fixation)
         return w

@@ -89,7 +89,7 @@ def _life(seed: int, night: bool) -> dict:
         with rt._core:
             w = thing.moment(view, None if at is None else (at[0], at[1], 0.05), saccade, rt.place.here(), rt.gaze.fixation)
             # событие мира — переход между местами судьи: из ряда вон, не разрыв (меньше `TORN`)
-            rt.place.moment(world.layout(p), walked[0], HALF_SATURATED if event else 0.0, rt.thought.plan)
+            rt.place.moment(world.layout(p), walked[0], HALF_SATURATED if event else 0.0)
         thing.carry(lambda wh: np.zeros_like(wh), DT, rt.gaze.fixation)
         rt.live(DT)
         return w

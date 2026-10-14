@@ -336,7 +336,7 @@ class Cone:
                           step.flum, step.fseen, step.foe, step.args, int(q.shape[0]))
             stood.copy_(out["stand"])
             row = _torch.cat([_torch.as_tensor(t).reshape(-1).double() for t in
-                              (out["stand"], out["fresh"], out["saw_ground"], out["points"], out["loom"],
+                              (out["fresh"], out["saw_ground"], out["points"], out["loom"],
                                out["anyq"], out["scene"], out["flow_spread"], out["eyes_spread"], out["D"], out["D_ok"],
                                out["reach"])])
             return row, out["lines"].float()
@@ -370,7 +370,7 @@ class Cone:
             a = row[at:at + k]
             at += k
             return a
-        stand, fresh, saw = (take(n).reshape(r, sp) > 0.5 for _ in range(3))
+        fresh, saw = (take(n).reshape(r, sp) > 0.5 for _ in range(2))
         points = take(3 * n).reshape(r, sp, 3)
         loom, anyq, scene = take(3)
         flow_spread, eyes_spread = take(r), take(r)

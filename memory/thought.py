@@ -1,17 +1,15 @@
 """Мысль — чтение потока среды (`BeliefCore.live_to`): фокус — куда поток льётся сильнее всего, не из чувств; бой открывается
 с первым фокусом, путь — смены фокуса по синапсам, бой оседает, когда продолжение сломалось — поток иссяк или фокус встал
 туда, куда от прежнего синапса нет (среда активна и в тишине не иссякает, Игорь 10-08); сломавшее продолжение открывает
-следующий бой. План — места последнего боя, ходившего по местам; бой по вещи или слову его не стирает."""
+следующий бой."""
 from __future__ import annotations
 
 
 class Thought:
-    """Бой мысли и план одного дома."""
+    """Бой мысли одного дома."""
 
     def __init__(self):
         self._bout: dict = {"open": False, "voiced": True, "path": [], "at": [], "t0": 0.0, "id": 0}
-        self.plan: list = []             # места последнего боя, ходившего по местам
-        self._plan_id = -1
 
     def moment(self, foci: list, bc, addressed) -> list:
         """Поток среды за отрезок (`foci` — [(с мира, фокус | None)], среда `bc` — чьи синапсы ведут и свой ли голос был
@@ -27,10 +25,6 @@ class Thought:
                 if not b["path"] or b["path"][-1] != key:
                     b["path"].append(key)
                     b["at"].append(round(float(t), 3))
-                    if str(key).startswith("место:"):
-                        if self._plan_id != b["id"]:
-                            self.plan, self._plan_id = [], b["id"]
-                        self.plan.append(key)
                 continue
             if b["open"]:
                 out.append(self._settle(t, addressed))

@@ -131,7 +131,7 @@ class Names:
         return self.bc.lexeme_of(m) if m is not None else None
 
     def frame(self, i: int) -> None:
-        from house.laws import MERGE_K
+        from house.laws import OUT_OF_ORDINARY
         rt, bc, P = self.rt, self.bc, self.rec.poses
         x, y, yaw, lap = float(P[i, IX]), float(P[i, IY]), float(P[i, IYAW]), int(P[i, ILAP])
         if self.night and lap >= 1 and self.slept is None:
@@ -187,7 +187,7 @@ class Names:
         if kind == "named" and truth not in self.retaught and self.run_n >= HOLD and rt.thing._alive(w) == w:
             before = LEMMA.get(said)
             # два свидетеля до формы: к какому имени она выступает звуком и чьей памяти знаком вид
-            snd = bc.lexeme_read(rt.ear.wave(FORMS[truth][2]), sigma_k=MERGE_K)[0]
+            snd = bc.lexeme_read(rt.ear.wave(FORMS[truth][2]), sigma_k=OUT_OF_ORDINARY)[0]
             seen = rt.thing.thing_word(f"t{w}")[0]
             heard = self.speak(FORMS[truth][2])
             lex = self.name_of(FORMS[truth][2])

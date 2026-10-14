@@ -252,7 +252,7 @@ def record_places(rt, truth, seed=None) -> list:
     true_pose: dict = dict(seed or {})       # индекс вида → (x, y, курс, круг) по истине судьи
     _pm = rt.place.moment
 
-    def place_moment(f, walked, event, plan):
+    def place_moment(f, walked, event):
         pf = rt.place._places
         tx, ty, tyaw, lap = truth()
         before = None
@@ -260,9 +260,7 @@ def record_places(rt, truth, seed=None) -> list:
         if starts and walked is not None and pf.lived.size and f.size and np.any(f):
             before = (rt.place._place_prev, {int(w) for w in pf.alive()})
         n0 = pf.n
-        # ⊙ ПЛАН (09-16): что мысль держала впереди В МИГ ВХОДА — путь боя, толкнутого прошлым местом (место → место)
-        plan_before = list(plan)
-        out = _pm(f, walked, event, plan)
+        out = _pm(f, walked, event)
         for k in range(n0, pf.n):
             true_pose[k] = (tx, ty, tyaw, int(lap))
         if before is not None and rt.place._place_cur is not None:      # старт — решение органа (узнал или вырыл); чтения перехода стартами не считаются
@@ -280,7 +278,7 @@ def record_places(rt, truth, seed=None) -> list:
             diag.append({"lap": int(lap),
                          "n_alive": len(alive), "res": None if res is None else int(res), "known": bool(rt.place._place_known),
                          "true": best, "true_d": bd,
-                         "prev": prev, "new": res is not None and int(res) not in alive, "plan": plan_before})
+                         "prev": prev, "new": res is not None and int(res) not in alive})
         return out
     rt.place.moment = place_moment
     diag.true_pose = true_pose                # истина видов — сеять диагнозу загруженной карты
@@ -311,13 +309,8 @@ def report_places(diag: list) -> dict:
             else:
                 cls["wrong"] += 1
         old = sum(cls.values()) - cls["new"]
-        # ⊙ ПЛАН (09-16, прибор без бара; ждём: на кругах после первого называет вошедшее не реже ⑦ — первый шаг тот же)
-        had = sum(1 for d in rows if d.get("plan"))
-        named = sum(1 for d in rows if d["res"] is not None and f"место:p{d['res']}" in (d.get("plan") or []))
-        first = sum(1 for d in rows if d["res"] is not None and (d.get("plan") or [None])[0] == f"место:p{d['res']}")
         print(f"      круг {lap}: стартов {len(rows)} · прежних рядом {old} → попадание {cls['hit']} · прежнее {cls['same']} "
               f"· отказ {cls['refused']} · чужая {cls['wrong']} · новое {cls['new']}")
-        print(f"         план мысли в миг входа: держал места {had}/{len(rows)} · назвал вошедшее {named} · первым {first}")
         out[int(lap)] = cls
     return out
 

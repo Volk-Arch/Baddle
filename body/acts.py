@@ -35,8 +35,8 @@ STILL = HALF_SATURATED * NEAR_POINT
 CUES = ("loom", "flow")
 #: врождённый страх — само чтение набегания в мере самого долгого лага (`_cue`): что дойдёт за лаг — наполовину страшно
 DANGER_INNATE = (0.0, 1.0, 0.0)
-#: звенья тела в мире — их называет закон источника (шея · руль · нога); поворачивающие (шея · руль), упёршись, пробуют свой
-#:   ход; нога идёт от поля
+#: звенья тела в мире — их называет закон источника (шея · руль · нога; тянет `motor`); поворачивающие (шея · руль),
+#:   упёршись, пробуют свой ход; нога идёт от поля
 BODY_LINKS = ("neck", "steer", "throttle")
 TURNING = ("neck", "steer")
 
@@ -337,15 +337,12 @@ class Acts:
         share = np.where(n > 1e-12, np.abs(T[:, :D] - C).sum(axis=1) / np.maximum(n, 1e-12), 0.0)
         return np.clip(share - T[:, D] + T[:, D + 1], 0.0, 1.0)
 
-    def pulls(self, links, eye, body: "tuple | None" = None) -> dict:
-        """ОДИН ВЫХОД ОРГАНА → {звено: тяга} всякого звена всякого мира, одним законом звена (`_link`); `eye` — куда смотрит
-        глаз (рад, система головы; None — не смотрел). Звенья тела (руль, нога, шея) — к цели цепи (`_body_pulls`; `body` —
-        тело в мире: (закон источника, показание пути, горизонт, держимое взглядом, ход) или None — тела нет); тяга глаза — к
-        обратной прямой мышц на промах моего до взгляда за миг (не прожито или моего не видел — к нулю: одни пробы); толчок —
-        у вида под взглядом, глаз прыгнул — 0."""
-        mine = tuple(k for k in links if k in BODY_LINKS)
-        out = self._body_pulls(mine, eye, *body) if mine and body is not None else {}
-        links = [k for k in links if k not in mine]
+    def pulls(self, links, eye) -> dict:
+        """ТЯГИ ЗВЕНЬЕВ МИГА ГЛАЗА, что назвал закон источника → {звено: тяга}, одним законом звена (`_link`); `eye` — куда
+        смотрит глаз (рад, система головы; None — не смотрел): тяга глаза — к обратной прямой мышц на промах моего до взгляда
+        за миг (не прожито или моего не видел — к нулю: одни пробы); толчок — у вида под взглядом, глаз прыгнул — 0. Звенья
+        тела тянет `motor`."""
+        out = {}
         g = eye
         names = self._pulled
         lived = self.dof()
@@ -533,23 +530,10 @@ class Acts:
         rate = self._dt / (math.e * max(lag, self._dt, 1e-3))
         return max(-1.0, min(1.0, now + max(-rate, min(rate, pull * span))))
 
-    def _body_pulls(self, links, eye, law, reading, hor, held, pace) -> dict:
-        """Звенья тела в мире (закон источника называет их): руль — к дуге цепи, нога — к разнице волн, шея — к доле взгляда;
-        все — одним законом звена (`_link`)."""
-        out = {}
-        if "steer" in links:
-            to, lag = self._wheel(eye, law, hor)
-            out["steer"] = self._link("steer", self.steer, to, 1.0, lag)
-        if "throttle" in links:
-            out["throttle"] = self._link("throttle", self.pedal, self._foot(reading, pace), 1.0, self._dt)
-        if "neck" in links:
-            out["neck"] = self._link("neck", float(law["neck"]), self._head_target(law, held), HEAD_REACH, None)
-        return out
-
     def motor(self, law, dt: float, reading, hor, eye, held, pace: float) -> dict:
-        """Команда звеньев тела (`pulls`) за шаг такта `dt` → {steer, throttle, neck}: к дуге цепи по показанию пути
-        (`reading`) на горизонте `hor`, взгляду `eye` и держимому им (`held`), своему ходу (`pace`); закона нет — тела нет,
-        звенья отпущены."""
+        """Команда звеньев тела за шаг такта `dt` → {steer, throttle, neck}, одним законом звена (`_link`): руль — к дуге цепи
+        по показанию пути (`reading`) на горизонте `hor` и взгляду `eye`, нога — к разнице волн своего хода (`pace`), шея — к
+        доле держимого взглядом (`held`), когда закон её называет; закона нет — тела нет, звенья отпущены."""
         self._dt = float(dt)
         if law is None:
             self.steer = self.pedal = 0.0
@@ -557,7 +541,10 @@ class Acts:
         if "steer" in law:
             self.steer = float(law["steer"])   # руль — состояние: где колесо стоит (закон источника)
         self._trial(TURNING, self._dt)
-        p = self.pulls(("steer", "throttle") + (("neck",) if "neck" in law else ()), eye, (law, reading, hor, held, pace))
-        self.steer, self.pedal = p["steer"], p["throttle"]
-        neck = p["neck"] if "neck" in p else 0.0            # шея не названа законом — тяги нет
+        to, lag = self._wheel(eye, law, hor)
+        steer = self._link("steer", self.steer, to, 1.0, lag)
+        pedal = self._link("throttle", self.pedal, self._foot(reading, pace), 1.0, self._dt)
+        # шея не названа законом — тяги нет
+        neck = self._link("neck", float(law["neck"]), self._head_target(law, held), HEAD_REACH, None) if "neck" in law else 0.0
+        self.steer, self.pedal = steer, pedal
         return {"steer": round(self.steer, 3), "throttle": round(self.pedal, 3), "neck": round(neck, 3)}

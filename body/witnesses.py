@@ -213,6 +213,5 @@ def cells_t(c, fine, q, mu, seen, disp, fuse, stood, fz, flum, fseen, foe, a, R:
     return {"stand": stand, "fresh": fresh, "points": points, "saw_ground": saw_ground,
             "loom": loom, "anyq": torch.isfinite(q).any(), "scene": scene, "flow_spread": flow_spread,
             "eyes_spread": eyes_spread, "D": seen_d, "D_ok": d_ok & flows,
-            "lines": torch.cat([whole[..., None].double(), lx[..., None], lb[..., None], readings, par[..., None].double()],
-                               dim=-1),
+            "lines": torch.cat([whole[..., None].double(), lx[..., None], lb[..., None], readings], dim=-1),
             "reach": lb_reach}

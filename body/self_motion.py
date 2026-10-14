@@ -84,14 +84,14 @@ class Body:
     """Своё движение между кадрами; тонкий такт и миг глаза — два потока, тело держит свой замок."""
 
     __slots__ = ("flow", "yaw_sum", "pitch_sum", "t_sum", "_seen", "x", "y", "heading", "walked", "_hist",
-                 "_seen_at", "_took", "_tilt", "_moment", "_felt", "_lock")
+                 "_seen_at", "_took", "_tilt", "_moment", "_run", "_lock")
 
     def __init__(self, moment: float) -> None:
         self._lock = threading.RLock()
         self.flow = 0.0                # ХОД, доля высоты глаза/с; просыпается стоя
         self._tilt = None              # наклон стоя, рад (нос вверх +); None — не чувствовало
         self._moment = float(moment)   # миг покоя, с времени мира — миг поля веры
-        self._felt: deque = deque()    # (время тела, сила) за миг
+        self._run = None               # (время тела, сила) начала ряда одной силы; None — не чувствовало
         # интегралы бегут, не обнуляясь: пишет `sense`, `take` читает разность — пришедшее посреди шага достаётся следующему
         self.yaw_sum = 0.0      # рад
         self.pitch_sum = 0.0    # тангаж, рад
@@ -124,16 +124,14 @@ class Body:
         g = float(law["gravity"]) / eh if felt else 0.0
         if at is not None and self._hist and float(at) < self._hist[-1][0]:
             self._hist.clear()
-            self._felt.clear()
+            self._run = None
             self.flow, self._tilt = 0.0, None
         self.yaw_sum += float(law["yaw_rate"]) * dt
         self.pitch_sum += float(law["pitch_rate"]) * dt if "pitch_rate" in law else 0.0     # носом вверх — плюс
         self.t_sum += dt
-        if dt > 0.0:
-            self._felt.append((self.t_sum, push))
-            while len(self._felt) > 1 and self._felt[1][0] <= self.t_sum - self._moment:
-                self._felt.popleft()            # одна сила старше мига
-        calm = bool(self._felt) and self.t_sum - self._felt[0][0] >= self._moment and len({f for _t, f in self._felt}) == 1
+        if dt > 0.0 and (self._run is None or push != self._run[1]):
+            self._run = (self.t_sum, push)      # сила сменилась — ряд заново
+        calm = self._run is not None and self.t_sum - self._run[0] >= self._moment
         if self._tilt is None or calm:
             # проснулось или стоит: сила = тяжесть
             self._tilt = math.atan2(push, math.sqrt(max(g * g - push ** 2, 0.0))) - self.pitch_sum
@@ -209,14 +207,9 @@ class Body:
         self._took = (self._took[0] - float(yaw), self._took[1] - float(dt))   # проведённое — не «взято»
 
     @_locked
-    def now(self) -> tuple:
-        """Поза сейчас без глаза: путь ⊕ взятое шагом мира ⊕ доложенное с тех пор → (x, y, курс), высот глаза и рад."""
+    def odometry(self) -> tuple:
+        """Поза сейчас без глаза ⊕ часы тела → (x, y, курс, с): путь ⊕ взятое шагом мира ⊕ доложенное с тех пор, высот
+        глаза и рад; пространство тела стареет одним временем."""
         h = (float(self.heading) + float(self.yaw_sum - self._seen[0]) + float(self._took[0])) % (2.0 * math.pi)
         step = float(self.flow) * (float(self.t_sum - self._seen[2]) + float(self._took[1]))
-        return float(self.x) + step * math.cos(h), float(self.y) + step * math.sin(h), h
-
-    @_locked
-    def odometry(self) -> tuple:
-        """Поза сейчас ⊕ часы тела → (x, y, курс, с): пространство тела стареет одним временем."""
-        x, y, h = self.now()
-        return x, y, h, float(self.t_sum)
+        return float(self.x) + step * math.cos(h), float(self.y) + step * math.sin(h), h, float(self.t_sum)

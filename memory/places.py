@@ -239,7 +239,6 @@ class PlaceFloor:
         self._place_prev = None
         self._place_known = False
         self._walked = None                # высот глаза
-        self._place_lost = True            # не знает, где (рождение · разрыв · пробуждение): читать сперва план
         self._place_tent = None            # яма, рождённая на этом входе
         self._place_n0 = 0                 # видов при входе в место
         self._place_from = None
@@ -258,12 +257,6 @@ class PlaceFloor:
             return []
         n = min(int(self._place_n0), int(pf.n))
         return sorted({int(pf.well[j]) for j in (int(self._place_at), int(self._place_at) + 1) if 0 <= j < n})
-
-    @staticmethod
-    def plan_wells(plan) -> set:
-        """Ямы мест в плане мысли (`plan` — места последнего боя, ходившего по местам)."""
-        return {int(str(k)[len("место:p"):]) for k in plan
-                if str(k).startswith("место:p") and str(k)[len("место:p"):].isdigit()}
 
     @staticmethod
     def _place_index(view) -> "int | None":
@@ -324,10 +317,9 @@ class PlaceFloor:
         """Масса ям мест — её спускает ночь."""
         return float(self._places.mass())
 
-    def moment(self, f, walked, event: float, plan) -> "str | None":
+    def moment(self, f, walked, event: float) -> "str | None":
         """Миг места: «где я» по раскладке `f` (`layout`); `walked` — ход, высот глаза; `event` — событие мира: неожиданность
-        шага из ряда вон (0 — нет) кончает место, от `TORN` — разрыв, положение на маршруте теряется; `plan` — план мысли:
-        потерянное место читает сперва его. → где тело (`here`)."""
+        шага из ряда вон (0 — нет) кончает место, от `TORN` — разрыв, положение на маршруте теряется. → где тело (`here`)."""
         from house.laws import TORN
         pf = self._places
         if f.size == 0 or not np.any(f):
@@ -345,7 +337,6 @@ class PlaceFloor:
             self._place_tent = None
             self._place_dug_since = 0.0
             if event >= TORN:
-                self._place_lost = True
                 self._place_at = None
             return self.here()
         prev = self._place_prev
@@ -360,22 +351,17 @@ class PlaceFloor:
         if cur is None:
             same = None
             if reads:
-                # порядок чтения: ожидаемое маршрутом → план (если потерян) → все живые, кроме кончившегося
+                # порядок чтения: ожидаемое маршрутом → все живые, кроме кончившегося
                 cands = [w for w in pf.alive() if w != prev]
                 ahead = [w for w in self._route_wells(pf) if w in cands]
                 hit = None
                 if ahead:
                     same, hit = pf.read(f, among=ahead)
-                planned = [w for w in cands if w in self.plan_wells(plan)] if self._place_lost else []
-                if same is None and planned:
-                    same, hit = pf.read(f, among=planned)
                 if same is None and cands:
                     same, hit = pf.read(f, among=cands)
                 if same is not None:
                     self._place_at = int(hit)
             known = same is not None
-            if known:
-                self._place_lost = False
         if cur is None and same is None and walked is not None and self._place_dug_since < 1.0:
             # место рождается вторым видом: путь из одной точки не место
             return self.here()
@@ -398,7 +384,7 @@ class PlaceFloor:
                 self._place_publish(int(k), prev=origin)
                 self._place_cur = cur = same = int(k)
                 self._place_from, self._place_n0 = origin, int(pf.n)
-                known, self._place_tent, self._place_lost = True, None, False
+                known, self._place_tent = True, None
         # вид роется на высоту глаза хода; стоя — нет
         if cur is not None and walked is not None and self._place_dug_since < 1.0:
             w = cur
