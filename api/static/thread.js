@@ -1,4 +1,4 @@
-// Лента разговора: реплики из /api/chat-history (набранное и услышанное) ⊕ живые голоса субстрата по SSE (осевшая мысль, названная тема).
+// Лента разговора: реплики из /api/chat-history (набранное и услышанное; осевшая мысль — реплика `settled_thought`), обновляется по SSE.
 function renderMarkdown(src) {
   let s = escapeHtml(src || '');
   s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
@@ -9,9 +9,6 @@ function renderMarkdown(src) {
   s = s.replace(/^\s*[-*]\s+(.+)$/gm, '<span class="md-bullet">•</span> $1');
   return s;
 }
-
-const _liveVoices = [];          // {kind, text, ts} — голоса субстрата вне реплик (не в графе)
-const _VOICE_LABEL = { thought: 'мысль', chunk_named: 'назвал' };
 
 function _tsEpoch(t) {
   if (typeof t === 'number') return t;
@@ -39,10 +36,6 @@ async function loadChatThread() {
                    label: m.role === 'user' ? (m.via === 'voice' ? 'ты · голосом' : 'ты')
                                             : (m.via === 'settled_thought' ? 'baddle · сам' : 'baddle') });
     }
-    for (const v of _liveVoices) {
-      if (v.kind === 'thought') continue;       // мысль уже лежит узлом графа — придёт из истории
-      items.push({ role: 'emission', text: v.text, ts: v.ts, label: _VOICE_LABEL[v.kind] || v.kind });
-    }
     items.sort((a, b) => a.ts - b.ts);
     if (!items.length) {
       thread.innerHTML = '<div class="thread-empty">напиши что-нибудь — baddle слушает</div>';
@@ -58,9 +51,6 @@ async function loadChatThread() {
 }
 
 eventBus.on('thought', (e) => { loadChatThread(); if (e && e.text) { try { playSubstrateVoice(e.text, { skipIfBusy: true }); } catch (_) {} } });
-eventBus.on('chunk_named', (e) => {
-  if (e && e.name) { _liveVoices.push({ kind: 'chunk_named', text: `${e.name} ← ${(e.members || []).join(', ')}`, ts: Date.now() / 1000 }); loadChatThread(); }
-});
 
 loadChatThread();
 setInterval(loadChatThread, 30000);

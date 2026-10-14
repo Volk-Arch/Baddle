@@ -48,8 +48,8 @@ def pink(px, seed=3, amp=25.0):
 
 
 def lives(rt, img, law) -> dict:
-    """Один кадр мира телу: глаз (поток, тело не рулит) ⊕ мысль проживает dt. → след двери (тяги звеньев закона)."""
-    tr = rt.feed_video_frame(img, depth_law=law, dt=DT, parvo=True)
+    """Один кадр мира телу: глаз (кадр пары, тело не рулит) ⊕ мысль проживает dt. → след двери (тяги звеньев закона)."""
+    tr = rt.see(img, None, law, DT)
     rt.live(DT)
     return tr
 

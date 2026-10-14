@@ -1,6 +1,6 @@
-"""Внутренний голос: осевший бой мысли (`memory.thought.Thought`) → фраза языка → поле как своё (звучит своим голосом);
-безымянный держимый чанк → слово-тема. Один рот — один голос, вне такта; пока круг разговора отвечает собеседнику, голос
-боя молчит. Голос только складывает просьбу ко рту и читает ответ; что сказано, кладёт дом (`Runtime._say`).
+"""Внутренний голос: осевший бой мысли (`memory.thought.Thought`) → фраза языка → поле как своё (звучит своим голосом).
+Один рот — один голос, вне такта: голос боя молчит, пока круг разговора отвечает собеседнику и пока звучит своя фраза.
+Голос только складывает просьбу ко рту и читает ответ; что сказано, кладёт дом (`Runtime._say`).
 """
 from __future__ import annotations
 
@@ -8,11 +8,11 @@ from house.swallow import swallowed
 
 
 def said(bc, keys) -> list:
-    """До шести меток пути в среде `bc`: чанк — именем (безымянный раскрывается), слово — именем своей лексемы, иначе
-    меткой; места и вещи немы."""
+    """До шести меток пути в среде `bc`: чанк имени не имеет — раскрывается своими членами, слово — именем своей лексемы,
+    иначе меткой; места и вещи немы."""
 
     def leaves(key, depth: int = 0) -> list:
-        if depth > 4 or not str(key).startswith("chunk:") or bc.chunk_name(key):
+        if depth > 4 or not str(key).startswith("chunk:"):
             return [key]
         return [m for k in bc.chunk_members(key) for m in leaves(k, depth + 1)]
     concepts, seen = [], set()
@@ -44,17 +44,3 @@ def phrase(itog: list, gateway, held: "dict | None") -> tuple:
         except Exception:
             swallowed()
     return (text, True) if text else (path, False)
-
-
-def theme_word(members: list, gateway, held: dict) -> "str | None":
-    """Понятия, что сошлись в одну тему → одно обобщающее слово рта (существительное); не вышло — None."""
-    prompt = (f"Набор понятий, которые сошлись в одну тему: {', '.join(members[:6])}. "
-              "Назови эту тему ОДНИМ обобщающим словом (существительное). "
-              "Только само слово — без кавычек, без пояснений.")
-    try:
-        raw = gateway.chat(prompt, held).strip()
-    except Exception:
-        swallowed()
-        return None
-    name = (raw.split()[0].strip(".,!?;:«»\"'()[]").lower() if raw else "")
-    return name if name and len(name) <= 40 else None

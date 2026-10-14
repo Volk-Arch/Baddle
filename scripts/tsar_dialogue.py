@@ -1,5 +1,5 @@
 """tsar_dialogue — ОДИН сквозной прогон мышления, как оно есть после 09-12/13: слово входит как речь (рот учит ухо),
-предложение — чанк, повтор углубляет чанк, «что за чем» — ребро `W_asym`, мысль в покое ходит сама, тема читается из
+предложение — чанк, повтор углубляет чанк, «что за чем» — ребро среды `E`, мысль в покое ходит сама, тема читается из
 держимых чанков, ночь спускает не подкреплённое. Показ, не гейт: всё, что рот кладёт в ответ, печатается рядом с тем,
 что в тот же миг держит ПОЛЕ, — чтобы было видно, откуда ответ: из поля или из нити.
 
@@ -8,14 +8,16 @@
 
 Что показывает каждый ход (печатается под ответом):
   тема      — `rt.theme()`: держимые чанки глубоким вперёд, потом слова, хабы вон (то, что «о чём:» получает рот)
-  чанки     — сколько долговременных чанков держит ядро и три самых глубоких (имя ртом, если дано; члены)
-  причинно  — `causal_completion` от последнего услышанного слова: причина ← · следствие → по рёбрам `W_asym`
+  чанки     — сколько долговременных чанков держит ядро и три самых глубоких (члены; имени у чанка нет)
   всплыло   — строки резонанса гиппокампа с провенансом (читал · говорил собеседник · своя фраза · сам додумался)
 
 Дуга: кто ты → чем занимался (после покоя, где мысль ходила сама) → память и время → мир Меори (введение, сольники) →
 причинный кластер Меори (отлив · костры · лодки) → край мира (Дальний камень) → пустота (Альдран не читан) → чувство →
 собака тремя предложениями и один повтор (чанк углубляется) → «о чём мы говорили?» (тема ОРГАНА против нити языка) →
-провенанс («ты это читал или я рассказывал?») → НОЧЬ (`Runtime.sleep`) → что осталось о Меори → прощание.
+провенанс («ты это читал или я рассказывал?») → НОЧЬ (`Runtime.sleep`) → что осталось о Меори → прощание → ПОКОЙ ПОСЛЕ
+СВОИХ ФРАЗ — единственный гейт прогона (пре-рег. 10-14): 120 с стенных часов, свои фразы — события `thought`; Е1 своих
+фраз ≥ 2; Е2 доля эха по соседним парам (≥ половины меток итога следующей — среди слов прошлой длиннее трёх букв, правило
+содержательных слов `record_judge talk`) ≤ ½ при ≥ 1 паре; темп — печать (его держит один рот, числа биологии нет).
 
 Run (LM Studio ⊕ piper): PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/tsar_dialogue.py
 Стенограмма течёт в scripts/tsar_out.md по ходу; курируется в docs/tsar-dialogue.md.
@@ -86,7 +88,7 @@ class _Tee:
 
 
 def _member_name(k, bc) -> str:
-    """Голос рта узла (метка волны, имя лексемы, имя чанка), иначе адрес как есть."""
+    """Голос рта узла (метка волны, имя лексемы), иначе адрес как есть."""
     return bc.label(k) or str(k)
 
 
@@ -96,31 +98,48 @@ def _chunks(bc, top: int = 3) -> tuple[int, list[str]]:
         if not str(key).startswith("chunk:"):
             continue
         members = [_member_name(mk, bc) for mk in bc.chunk_members(key)][:6]
-        rows.append((float(depth), bc.chunk_name(key), members))
+        rows.append((float(depth), members))
     rows.sort(key=lambda r: -r[0])
-    out = [f"{w:.2f}{' «' + n + '»' if n else ''} [{' '.join(m)}]" for w, n, m in rows[:top]]
+    out = [f"{w:.2f} [{' '.join(m)}]" for w, m in rows[:top]]
     return len(rows), out
-
-
-def _causal(rt, bc) -> str:
-    lh = rt.talk.last_heard
-    if lh is None:
-        return "—"
-    word, ph = lh
-    try:
-        c = bc.causal_completion(ph)
-    except Exception as e:
-        return f"({type(e).__name__})"
-    cause = f"{_member_name(c['cause'][0], bc)} ({c['cause'][1]:.2f})" if c["cause"] else f"∅ ({c['cause_ov']:.2f})"
-    effect = f"{_member_name(c['effect'][0], bc)} ({c['effect'][1]:.2f})" if c["effect"] else f"∅ ({c['effect_ov']:.2f})"
-    return f"{cause} ← «{bc.label(word)}» → {effect}"
 
 
 def _readout(emit, rt, bc) -> None:
     emit(f"  тема: {' '.join(str(x) for x in (rt.theme() or [])) or '—'} · держит слов {len(bc.held_keys())}")
     n, rows = _chunks(bc)
     emit(f"  чанки: {n}" + (" · " + " · ".join(rows) if rows else ""))
-    emit(f"  причинно: {_causal(rt, bc)}")
+
+
+def _quiet(emit, rt) -> None:
+    """Покой после своих фраз (пре-рег. 10-14): стенные часы 120 с, свои фразы — события `thought` → Е1, Е2, темп."""
+    from house.laws import HALF_SATURATED
+    emit.note("▸ покой после своих фраз: 120 с стенки… ")
+    rt.start_wall_clock()
+    sub: queue.Queue = queue.Queue()
+    rt.subscribe(sub)
+    time.sleep(120.0)
+    rt.unsubscribe(sub)
+    rt.stop_wall_clock()
+    if rt.voice_thread is not None:
+        rt.voice_thread.join(timeout=120)
+    said = []
+    while not sub.empty():
+        evt = sub.get_nowait()
+        if evt["kind"] == "thought":
+            said.append((str(evt["text"]), [str(x).lower() for x in evt["itog"]]))
+    emit.note("готово\n")
+    pairs = list(zip(said, said[1:]))
+
+    def echo(prev, nxt) -> bool:
+        words = {w.strip(".,!?»«").lower() for w in prev[0].split() if len(w) > 3}
+        return bool(nxt[1]) and 2 * sum(1 for x in nxt[1] if x in words) >= len(nxt[1])
+    e2 = sum(1 for a, b in pairs if echo(a, b)) / len(pairs) if pairs else float("nan")
+    emit(f"\n### покой после своих фраз (120 с стенки): своих фраз {len(said)} · {len(said) / 2.0:.1f} в минуту")
+    for text, itog in said:
+        emit(f"  своё: {text[:200]}   ← {' · '.join(itog[:5])}")
+    emit(f"  Е1 своих фраз {len(said)} (бар ≥ 2): {'PASS' if len(said) >= 2 else 'FAIL'}")
+    emit(f"  Е2 доля эха {e2:.2f} на {len(pairs)} пар (бар ≤ {HALF_SATURATED}, пар ≥ 1): "
+         f"{'PASS' if pairs and e2 <= HALF_SATURATED else 'FAIL'}")
 
 
 def main() -> int:
@@ -143,7 +162,7 @@ def main() -> int:
     rt.hear_out()                                                  # книга звучит своё время мира
     emit.note(f"{time.perf_counter() - t0:.0f}s\n")
     emit(f"# setup: физика себя {n_self} предложений ⊕ Меори {n_meori} — прочитаны ртом за "
-         f"{time.perf_counter() - t0:.0f} с; ухо знает {len(rt.ear.hearing._codes)} слов, ядро держит "
+         f"{time.perf_counter() - t0:.0f} с; ухо знает {len(rt.ear.to_dict()['codes'])} слов, ядро держит "
          f"{bc.n_nodes} узлов, чанков {sum(1 for k in bc.to_dict()['basins'] if str(k).startswith('chunk:'))}\n")
 
     # покой: мысль течёт сама (поток среды), осевшее озвучивается ртом. Итоги боёв — события `settled`, взятые той же
@@ -163,7 +182,7 @@ def main() -> int:
         if evt["kind"] == "settled":
             settled.append(evt)
     emit.note(f"{time.perf_counter() - t0:.0f}s\n")
-    emit(f"## покой ({time.perf_counter() - t0:.0f} с): шагов мысли {sum(int(e['steps']) for e in settled)} · осело итогов "
+    emit(f"## покой ({time.perf_counter() - t0:.0f} с): шагов мысли {sum(len(e['path']) for e in settled)} · осело итогов "
          f"{len(settled)}")
     for evt in settled[-3:]:
         emit(f"  осело: {' · '.join(str(x) for x in evt['itog'][:5])}")
@@ -172,6 +191,7 @@ def main() -> int:
     _readout(emit, rt, bc)
 
     n = len(THREAD)
+    voiced_between = 0                                             # роадмап VI·23: ходов, после которых озвучен свой итог
     for i, (tag, msg) in enumerate(THREAD, 1):
         if msg is None:                                            # ночь
             emit.note(f"▸ [{i}/{n}] {tag}… ")
@@ -189,7 +209,7 @@ def main() -> int:
             continue
         emit.note(f"▸ [{i}/{n}] {tag}… ")
         t0 = time.perf_counter()
-        resp, _rid, lines = rt.chat(msg, session_id="tsar")
+        resp, _rid, lines = rt.chat(msg)
         dt = time.perf_counter() - t0
         emit.note(f"{dt:.0f}s\n")
         body = (resp or "").strip()
@@ -220,10 +240,13 @@ def main() -> int:
             if evt["kind"] == "settled":
                 emit(f"  между ходами осело: {' · '.join(str(x) for x in evt['itog'][:5])}")
         for t in rt.talk.turns[n_turns1:]:
-            emit(f"  между ходами озвучено ({t.get('via', '')}): {str(t.get('text', ''))[:200]}")
+            emit(f"  между ходами озвучено ({t['via']}): {str(t['text'])[:200]}")
+        voiced_between += any(t["via"] == "settled_thought" for t in rt.talk.turns[n_turns1:])
 
+    emit(f"\nVI·23 между ходами озвучен ≥ 1 свой итог: после {voiced_between} из {sum(1 for _t, m in THREAD if m)} ходов")
+    _quiet(emit, rt)
     emit(f"\n---\nитого {time.perf_counter() - t_start:.0f} с · ходов {sum(1 for _t, m in THREAD if m)} · "
-         f"узлов {bc.n_nodes} · чанков {sum(1 for k in bc.to_dict()['basins'] if str(k).startswith('chunk:'))} · слов у уха {len(rt.ear.hearing._codes)} · "
+         f"узлов {bc.n_nodes} · чанков {sum(1 for k in bc.to_dict()['basins'] if str(k).startswith('chunk:'))} · слов у уха {len(rt.ear.to_dict()['codes'])} · "
          f"стенограмма {os.path.relpath(OUT_PATH, ROOT)}")
     emit.close()
     return 0

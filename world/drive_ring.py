@@ -1,8 +1,10 @@
 """Drive ring — shared-memory protocol host (`world/carla_host`) ↔ substrate; numpy only (the host has no torch).
 Host publishes every frame pair; the substrate samples the latest at its pace, writes motor (zero-order hold).
 Frames wait for nobody, except in the judge's world (`waits`): the next tick renders after the eye took the last.
-Layout (8-aligned f64 — an aligned 8-byte store is atomic on x86-64; seqlock slots): header · ctrl · hits ring ·
-K meta slots · 2 pair slots (one tick's left ⊕ right, `PLANES`; the input is a pair, no mono mode) · 2 JPEG slots.
+Layout (8-aligned f64 — an aligned 8-byte store is atomic on x86-64; seqlock slots): header (закон источника ⊕ счёт
+касаний) · ctrl · K meta slots · 2 pair slots (one tick's left ⊕ right, `PLANES`; the input is a pair, no mono mode) ·
+2 JPEG slots. Мета тика несёт только то, что чувствует тело; что знает судья (ход, поза кузова, виды касаний, применённый
+акт, час публикации) — лог позы хоста (`world/carla_host`).
 """
 from __future__ import annotations
 
@@ -20,10 +22,11 @@ RING_SLOTS = 4
 PLANES = "BGRA"
 
 # ── header cells ─────────────────────────────────────────────────────────────
-H_MAGIC = 0; H_WRITE_IDX = 1; H_READY = 4    # ячейки 2, 3 и 6 свободны
+H_MAGIC = 0; H_WRITE_IDX = 1; H_READY = 4    # ячейки 3 и 6 свободны
+H_TOUCHES = 2                                 # счёт касаний тела (эпизодов столкновения); пишет только хост
 H_DL_FOV = 5; H_DL_EYE_H = 7; H_DL_BASE = 8                   # закон источника; высота глаза — анатомия, раз
 H_DL_TOE = 9                                                  # разворот наружу, град (левый −, правый +); 0 — параллельны
-# REAR…G: 0 — не объявлено
+# REAR…HANDS: 0 — не объявлено
 H_DL_REAR = 10                                                # глаза обернувшейся головы — на столько за глазами, м
 H_DL_NECK = 11                                                # полная тяга шеи, рад/с
 H_DL_HALF = 12                                                # полуширина кузова, м
@@ -41,22 +44,16 @@ C_TAKEN = 9                                         # кадр (seq), котор
 C_NECK = 10                                         # тяга шеи −1…1 (вправо +)
 _CTRL_N = 16
 
-_HITS_CAP = 64
-#: Касания — битами порознь; краска и бордюр — судье (бордюр тело чувствует само — вертикалью отолита).
-HIT_STATIC = 1; HIT_KERB = 2; HIT_VEHICLE = 4; HIT_PAINT = 8; HIT_WALKER = 16
-HIT_TOUCH = HIT_STATIC | HIT_VEHICLE | HIT_WALKER
-
 # ── ready JPEG (host → server) ───────────────────────────────────────────────
 _JPEG_CAP = 3 * 1024 * 1024        # кадр 3584×2016 q72 — до ~1.4 МБ; больший зритель теряет
 
 # ── slot meta cells ──────────────────────────────────────────────────────────
-S_SIM_TIME = 0; S_SPEED = 1        # `S_SPEED` — только судье
+S_SIM_TIME = 0                     # время мира кадра   (1, 5, 7, 14, 15 свободны)
 S_G_LAT = 2; S_G_LON = 3           # м/с², отолиты
 S_YAW = 4                          # рыскание, рад/с (гироскоп)
-S_PITCH = 6                        # тангаж, рад/с (гироскоп), нос вверх +   (5 свободна)
-S_POSE_PITCH = 7; S_POSE_ROLL = 15  # град. — только судье
+S_PITCH = 6                        # тангаж, рад/с (гироскоп), нос вверх +
 S_NECK = 10                        # рад (вправо +)
-S_G_VERT = 11                      # м/с², отолит по вертикали (саккулус): тяжесть ⊕ толчок снизу   (14 свободна)
+S_G_VERT = 11                      # м/с², отолит по вертикали (саккулус): тяжесть ⊕ толчок снизу
 S_STEER = 8; S_THROTTLE = 9        # применённый акт тика; телу — лишь когда руки объявлены
 _META_N = 16
 
@@ -73,7 +70,6 @@ class DriveRing:
         off = 0
         self._o_header = off; off += _al(_HEADER_N * 8)
         self._o_ctrl = off; off += _al(_CTRL_N * 8)
-        self._o_hits = off; off += _al((2 + _HITS_CAP * 2) * 8)
         self._o_slot = off
         self._slot_meta = _al((1 + _META_N) * 8)          # seq_head + meta
         o = self._slot_meta
@@ -102,7 +98,6 @@ class DriveRing:
         f8 = lambda o, n: np.frombuffer(buf, np.float64, n, offset=o)
         self.header = f8(self._o_header, _HEADER_N)
         self.ctrl = f8(self._o_ctrl, _CTRL_N)
-        self.hits = f8(self._o_hits, 2 + _HITS_CAP * 2)
         h, w = self.h, self.w
         self._slots = []
         for i in range(self.K):
@@ -130,25 +125,27 @@ class DriveRing:
 
     def close(self) -> None:
         """Release the numpy views so SharedMemory.close() can unmap."""
-        self.header = self.ctrl = self.hits = None
+        self.header = self.ctrl = None
         self._slots = []; self._rights = []
         self._jpgs = []
 
     # ── host side ────────────────────────────────────────────────────────────
     def init_header(self, depth_law: dict) -> None:
+        """Закон источника — весь, каким его объявляет хост; счёт касаний — с нуля."""
         hd = self.header
         hd[H_MAGIC] = _MAGIC
         hd[H_WRITE_IDX] = -1.0
+        hd[H_TOUCHES] = 0.0
         hd[H_DL_FOV] = float(depth_law["fov_deg"])
         hd[H_DL_EYE_H] = float(depth_law["eye_h"])
         hd[H_DL_BASE] = float(depth_law["baseline"])
-        hd[H_DL_TOE] = float(depth_law["toe"]) if "toe" in depth_law else 0.0
-        hd[H_DL_NECK] = float(depth_law["neck_rate"]) if "neck_rate" in depth_law else 0.0
-        hd[H_DL_HALF] = float(depth_law["half"]) if "half" in depth_law else 0.0
-        hd[H_DL_REAR] = float(depth_law["rear"]) if "rear" in depth_law else 0.0
-        hd[H_DL_FRONT] = float(depth_law["front"]) if "front" in depth_law else 0.0
-        hd[H_DL_G] = float(depth_law["gravity"]) if "gravity" in depth_law else 0.0
-        hd[H_DL_HANDS] = float(depth_law["hands"]) if "hands" in depth_law else 0.0
+        hd[H_DL_TOE] = float(depth_law["toe"])
+        hd[H_DL_NECK] = float(depth_law["neck_rate"])
+        hd[H_DL_HALF] = float(depth_law["half"])
+        hd[H_DL_REAR] = float(depth_law["rear"])
+        hd[H_DL_FRONT] = float(depth_law["front"])
+        hd[H_DL_G] = float(depth_law["gravity"])
+        hd[H_DL_HANDS] = float(depth_law["hands"])
         hd[H_READY] = 1.0
 
     def publish(self, ctr: int, meta: "np.ndarray") -> None:
@@ -167,11 +164,9 @@ class DriveRing:
         r["left"][:] = left; r["right"][:] = right
         r["tail"][0] = float(ctr); r["hdr"][0] = float(ctr)
 
-    def push_hit(self, kinds: int, speed: float) -> None:
-        head = int(self.hits[0])
-        i = head % _HITS_CAP
-        self.hits[2 + i * 2] = float(kinds); self.hits[3 + i * 2] = float(speed)
-        self.hits[0] = float(head + 1)                      # count last — reader sees complete rows
+    def touch(self) -> None:
+        """Новый эпизод касания тела (столкновение): счёт растёт на одну запись (выровненная f64 — атомарна)."""
+        self.header[H_TOUCHES] += 1.0
 
     def read_ctrl(self) -> "tuple[float, float, bool]":
         c = self.ctrl
@@ -251,17 +246,10 @@ class DriveRing:
                "left": best["left"].copy() if copy else best["left"], "right": best["right"].copy() if copy else best["right"]}
         return out if float(best["tail"][0]) == seq and float(best["hdr"][0]) == seq else None
 
-    def hits_since(self, last_head: int) -> "tuple[int, bool, float, int]":
-        """→ (new_head, touch — касание тела, max_speed — судье, OR-kinds)."""
-        head = int(self.hits[0])
-        if head <= last_head:
-            return head, False, 0.0, 0
-        first = max(last_head, head - _HITS_CAP)            # ring overwrote anything older
-        kinds, speed = 0, 0.0
-        for c in range(first, head):
-            i = c % _HITS_CAP
-            kinds |= int(self.hits[2 + i * 2]); speed = max(speed, float(self.hits[3 + i * 2]))
-        return head, bool(kinds & HIT_TOUCH), speed, kinds
+    def touched_since(self, last: int) -> "tuple[int, bool]":
+        """→ (счёт касаний, коснулось ли тело после счёта `last`)."""
+        count = int(self.header[H_TOUCHES])
+        return count, count > last
 
     def write_motor(self, steer: float, throttle: float, neck: float) -> None:
         c = self.ctrl
@@ -289,7 +277,7 @@ class DriveRing:
             return
         self.ctrl[C_VIEW_WANTED] = time.time()
 
-    # ── host side (viewer) ───────────────────────────────────────────────────
+    # ── viewer: the host encodes while watched; the server paints the fovea only then ──
     def view_wanted(self, within_s: float = 2.0) -> bool:
         import time
         return (time.time() - float(self.ctrl[C_VIEW_WANTED])) < within_s
@@ -363,14 +351,11 @@ def _viewer_loop(ring: DriveRing, shared: dict, stop_evt) -> None:
 def _meta_from(world, sim_time: float) -> "np.ndarray":
     m = np.zeros(_META_N)
     m[S_SIM_TIME] = sim_time
-    m[S_SPEED] = float(world.speed)
     # факты тела едут тем же кадром, что картинка
     m[S_G_LAT] = float(world.g_lat)
     m[S_G_LON] = float(world.g_lon)
     m[S_YAW] = float(world.yaw_rate)
     m[S_PITCH] = float(world.pitch_rate)
-    m[S_POSE_PITCH] = float(world.pose_pitch)
-    m[S_POSE_ROLL] = float(world.pose_roll)
     m[S_STEER] = float(world.steer)
     m[S_THROTTLE] = float(world.throttle)
     m[S_NECK] = float(world.neck)

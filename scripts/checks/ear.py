@@ -11,12 +11,18 @@ import os
 
 import numpy as np
 
-from checks import Bar, ROOT, mouth, runtime
+from checks import Bar, ROOT, mouth, pinned, runtime
 
 
 def _pin() -> None:
-    from house.determinism import pin
+    from checks import pin
     pin()
+
+
+def _wave(rt, w: str):
+    """Код уха в фазах среды (`BeliefCore.project`); несказанное — None."""
+    c = rt.ear.code(w)
+    return None if c is None else rt.substrate.belief_core.project(c)
 
 
 # ── коды слов: волны рта держатся полем порознь ──
@@ -42,10 +48,10 @@ ANAGRAMS = [("кот", "ток"), ("сон", "нос"), ("сок", "кос"), ("
 def _codes() -> list:
     _pin()
     rt = runtime()
-    ear, bc = rt.ear.hearing, rt.substrate.belief_core
-    sentences = ear.words(" ".join(CODE_WORDS))
+    ear, bc = rt.ear, rt.substrate.belief_core
+    sentences = ear.read(" ".join(CODE_WORDS))
     words = [w for _s, ws in sentences for w in ws]
-    codes = {w: rt.ear.wave(w) for w in words}
+    codes = {w: _wave(rt, w) for w in words}
     codes = {w: c for w, c in codes.items() if c is not None}
     first = {w: bc.hear(c, w) for w, c in codes.items()}
     again = sum(1 for w, c in codes.items() if bc.hear(c, w) == first[w])
@@ -62,7 +68,7 @@ def _codes() -> list:
                f"(случайные ≈ 0 ± {1 / np.sqrt(bc.n):.3f})", "", None)]
     ovs = []
     for a, b in ANAGRAMS:
-        ca, cb = rt.ear.wave(a), rt.ear.wave(b)
+        ca, cb = _wave(rt, a), _wave(rt, b)
         if ca is None or cb is None:
             continue
         ovs.append((f"{a}/{b}", float(np.cos(ca - cb).mean())))
@@ -85,13 +91,14 @@ MEORI_Q = ("почему у меори бывает большой отлив", 
 
 
 def _forms() -> list:
+    from speech.conversation import read_into_field, recall_cue
     from speech.language import wave_resonance_lines
     from speech.mouth import say_words
     _pin()
     rt = runtime()
 
     def ov(a, b):
-        pa, pb = rt.ear.wave(a), rt.ear.wave(b)
+        pa, pb = _wave(rt, a), _wave(rt, b)
         return float("nan") if pa is None or pb is None else float(np.cos(pa - pb).mean())
 
     said = say_words(sorted({w for p in FORMS + OTHERS for w in p}))
@@ -107,9 +114,11 @@ def _forms() -> list:
     with open(os.path.join(ROOT, "docs", "etalon", "world_meori.md"), encoding="utf-8") as f:
         rt.hear(f.read(), source="etalon:meori", max_sentences=200)
     rt.hear_out()
-    for q in MEORI_Q:
-        code = rt.ear.text_code(q)
-        lines = wave_resonance_lines(code, rt.substrate, top_k=3) if code is not None else []
+    for q in MEORI_Q:                                  # путь самого организма: реплика звучит, адрес — её эпизоды
+        laid = read_into_field(rt, q, "user_message")
+        rt.hear_out(laid["end"])
+        with rt._core:
+            lines = wave_resonance_lines(recall_cue(laid["episodes"]), rt.substrate, top_k=3, exclude=laid["episodes"])
         hit = any("отлив" in str(ln).lower() for ln in lines)
         out.append(Bar(f"формы ⓒ: «{q}»", ("ДА: " if hit else "нет: ") + " | ".join(str(ln)[:70] for ln in lines),
                        "", None))
@@ -117,8 +126,7 @@ def _forms() -> list:
 
 
 def run(ctx) -> list:
-    saved = {k: os.environ.get(k) for k in ("BADDLE_DAY_S", "BADDLE_VOICE_NOISE")}   # `pin` — только на эту секцию
-    try:
+    with pinned():                                     # ручки `pin` — только на эту секцию
         if not mouth():
             return [Bar("коды · формы", "рта нет — пропущено", "", None)]
         bars = []
@@ -126,9 +134,3 @@ def run(ctx) -> list:
             bars += part()
             gc.collect()
         return bars
-    finally:
-        for k, v in saved.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v

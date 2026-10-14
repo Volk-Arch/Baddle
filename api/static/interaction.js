@@ -166,7 +166,7 @@ setInterval(async () => {
 const SOURCES = {
   'src-camera':    { body: { source: 'camera' },                      say: 'живая стереопара' },
   'src-carla':     { body: {},                                         say: 'CARLA' },
-  'src-record':    { body: { source: 'record' },                      say: 'запись' },
+  'src-record':    { body: { source: 'record', record: 'carla_live2048' }, say: 'запись' },
 };
 Object.keys(SOURCES).forEach((id) => {
   const b = document.getElementById(id);
@@ -191,7 +191,7 @@ async function startSource(id) {
 }
 
 
-// ── SSE event bus — the substrate pushes events (thought, chunk_named, …); subscribers handle
+// ── SSE event bus — the substrate pushes events (thought); subscribers handle
 // each kind via eventBus.on(kind, fn). Auto-reconnects через browser EventSource retry hint от server.
 
 const eventBus = {

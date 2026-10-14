@@ -1,6 +1,6 @@
-"""Рот — piper, один голос с диска: говорит с просодией состояния и учит ухо — код слова есть его звук своим голосом.
-У piper нет флага высоты: рендер при length_scale = p/rate и ресемплинг на p. $BADDLE_PIPER_DIR (умолчание
-%LOCALAPPDATA%/baddle_piper): piper/piper.exe ⊕ voices/*.onnx. Нет рта — исключение, не подмена."""
+"""Рот — piper, один голос с диска: говорит нейтральным голосом и учит ухо — код слова есть его звук своим голосом.
+$BADDLE_PIPER_DIR (умолчание %LOCALAPPDATA%/baddle_piper): piper/piper.exe ⊕ voices/*.onnx. Нет рта — исключение, не
+подмена; рот, разошедшийся со словами, — исключение."""
 from __future__ import annotations
 
 import glob
@@ -10,9 +10,8 @@ import subprocess
 import tempfile
 
 import numpy as np
-from house.swallow import swallowed
 
-SR = 22050                  # = частота улитки
+from hearing.cochlea import SR                     # рот рендерит на частоте улитки
 
 _DEFAULT_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "baddle_piper")
 
@@ -31,7 +30,7 @@ def _model() -> str:
 
 
 def _voice() -> list:
-    """Модель ⊕ шум генератора: свой у piper, или `BADDLE_VOICE_NOISE` (`house.determinism.pin` — без шума: слово
+    """Модель ⊕ шум генератора: свой у piper, или `BADDLE_VOICE_NOISE` (`checks.pin`, прибор — без шума: слово
     звучит одинаково)."""
     noise = os.environ.get("BADDLE_VOICE_NOISE")
     return ["-m", _model()] + ([] if noise is None else ["--noise_scale", noise, "--noise_w", noise])
@@ -65,16 +64,21 @@ def _spoken(path: str) -> np.ndarray:
 
 
 def synthesize(text: str) -> tuple[int, np.ndarray]:
-    """→ (SR, float32 mono): нейтральный голос, тот же, которым ухо учило слова."""
-    out = os.path.join(tempfile.gettempdir(), f"baddle_piper_out_{os.getpid()}.wav")   # свой файл на процесс
-    subprocess.run([_exe()] + _voice() + ["-f", out], input=text.encode("utf-8"), cwd=os.path.join(_dir(), "piper"),
-                   capture_output=True, timeout=60, check=True)
-    return SR, _spoken(out)
+    """→ (SR, float32 mono): нейтральный голос, тот же, которым ухо учило слова; своя папка на вызов (голос мысли и
+    дверь /api/voice/say зовут рот из разных потоков)."""
+    out_dir = tempfile.mkdtemp(prefix="baddle_piper_say_")
+    try:
+        out = os.path.join(out_dir, "say.wav")
+        subprocess.run([_exe()] + _voice() + ["-f", out], input=text.encode("utf-8"), cwd=os.path.join(_dir(), "piper"),
+                       capture_output=True, timeout=60, check=True)
+        return SR, _spoken(out)
+    finally:
+        shutil.rmtree(out_dir, ignore_errors=True)
 
 
 def say_words(words: list[str]) -> dict[str, np.ndarray]:
-    """Одним процессом piper (строка → файл, порядок файлов = порядок строк) → {слово: волна на SR}; слово без
-    файла отсутствует, не нули."""
+    """Одним процессом piper (строка → файл, порядок файлов = порядок строк) → {слово: волна на SR}; слово с пустой
+    волной отсутствует, не нули; файлов не столько, сколько слов, — рот разошёлся со словами: исключение."""
     words = [str(w) for w in words if str(w).strip()]
     if not words:
         return {}
@@ -84,8 +88,8 @@ def say_words(words: list[str]) -> dict[str, np.ndarray]:
                        input=("\n".join(words) + "\n").encode("utf-8"), cwd=os.path.join(_dir(), "piper"),
                        capture_output=True, timeout=60 + 2 * len(words), check=True)
         files = sorted(glob.glob(os.path.join(out_dir, "*.wav")))
-        if len(files) != len(words):                 # партия разошлась со словами — по одному
-            return {w: wav for w in words for wav in [_say_one(w)] if wav is not None}
+        if len(files) != len(words):
+            raise RuntimeError(f"рот разошёлся со словами: {len(files)} файлов на {len(words)} слов")
         out = {}
         for w, f in zip(words, files):
             x = _spoken(f)
@@ -94,15 +98,3 @@ def say_words(words: list[str]) -> dict[str, np.ndarray]:
         return out
     finally:
         shutil.rmtree(out_dir, ignore_errors=True)
-
-
-def _say_one(word: str) -> "np.ndarray | None":
-    out = os.path.join(tempfile.gettempdir(), f"baddle_piper_word_{os.getpid()}.wav")
-    try:
-        subprocess.run([_exe()] + _voice() + ["-f", out], input=word.encode("utf-8"),
-                       cwd=os.path.join(_dir(), "piper"), capture_output=True, timeout=60, check=True)
-        x = _spoken(out)
-        return x if x.size > 0 else None
-    except Exception:
-        swallowed()
-        return None

@@ -73,11 +73,8 @@ _UI_FORBIDDEN = ("reset", "delete", "clear", "wipe", "shutdown", "stop", "save",
 #: ⊗ Осознанно ВНЕ списка: `/api/config` и `/api/persona` ПИШУТ настройки пользователя ·
 #: `polar/*` говорит с железом · `sim/drive/*` поднимает ПОТОК (харнесс детерминирован) ·
 #: `voice/*` берёт микрофон и динамик · `radio/upload` грузит файл · `read_aloud` может зазвучать.
-#: ⊗⊗ И `/api/book/feed` СНЯТ ОТДЕЛЬНО, хотя тело у него безобидное: внутри он зовёт `rt.save()`,
-#: то есть настоящий текст туда ПЕРЕЗАПИСАЛ БЫ бандл. Пустое тело спасает (400 до сохранения), но
-#: тракт не вправе оставаться заряженным: следующая сессия подаст настоящий текст ради покрытия и
-#: не узнает, что заплатила бандлом. ⊙ На диск пишут и `/api/chat`, `/api/book/feed`, `/api/save` — их тракт зовёт
-#: только с телом, которое отказывается до сохранения.
+#: ⊙ Связку на диск пишет только `/api/save` (и автосейв, и выход сервера) — тракт его не зовёт; `/api/book/feed` и
+#: `/api/chat` не пишут ничего (10-14: сохранение на каждую реплику снято), и чат получает настоящую реплику.
 _UI_POST_OK = ("/api/chat",)
 
 #: ⊙⊙⊙⊙ У КАЖДОГО ТРАКТА СВОЯ ЕДИНИЦА ДЛИНЫ, И ЭТО НЕ УДОБСТВО. Бар судится только прогоном, в
@@ -170,20 +167,19 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None,
         print(f"⊙ тракт `{tract}`: {steps} шагов вместо запрошенных {frames} — "
               f"{'корпус реплик кончился' if tract == 'chat' else 'дальше пошёл бы повтор'}")
     if tract == "drive":
-        import inspect
         FRAME_DT = 0.2                             # шаг тракта езды, с: тракт тождества, не судья тела
         from world.record import Recording
-        # ⊙ ЕЗДА — ПО ЗАПИСИ (09-10: MetaDrive снесён): тот же вход, что у живого мира, — пара ⊕ закон источника
-        #   (`Recording.feed_kwargs`); мотор уходит в никуда, путь тика тот же.
-        accepts = set(inspect.signature(rt.feed_video_frame).parameters)
+        # ⊙ ЕЗДА — ПО ЗАПИСИ (09-10: MetaDrive снесён): тот же вход, что у живого мира, — двери чувств: тонкий такт законом
+        #   кадра, потом пара ⊕ закон (`Recording.feed_kwargs`); тяги уходят в никуда, путь тика тот же.
         rec = Recording("carla_ring_0919")         # carla_full снята из media (Игорь); кольцо — запись живого мира по тикам
         start = (int(seed) * 97) % rec.n
         for i in range(steps + int(thick)):
             j = (start + i) % rec.n
             fk = rec.feed_kwargs(j)
-            kw = dict(depth_law=fk["law"], frame_right=fk.get("frame_right"), dt=FRAME_DT if i < steps else THICK_DT)
+            dt = FRAME_DT if i < steps else THICK_DT
             _arm(True)
-            rt.feed_video_frame(rec.frame(j), **{k: v for k, v in kw.items() if k in accepts})
+            rt.thin(fk["law"], False, dt)
+            rt.see(rec.frame(j), fk["frame_right"], fk["law"], dt)
             _arm(False)
             _tick(i)
         return True
@@ -196,7 +192,7 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None,
         # стороны харнесса. ⇒ где у тракта есть СВОЙ естественный шаг — дробить по нему.
         if tract == "chat":
             for i, q in enumerate(DIALOGUE[:steps]):
-                reply, *_ = rt.chat(q, session_id="tracts")
+                reply, *_ = rt.chat(q)
                 if replies is not None:
                     replies.append(reply)
                 _tick(i)
@@ -241,7 +237,7 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None,
                             and r.rule in _UI_POST_OK})
             print(f"⊙ POST-роутов под трактом: {len(posts)} (разрешительный список)")
             for j, rule in enumerate(posts):
-                body = {"message": "привет"} if "chat" in rule else {}
+                body = {"text": "привет"} if "chat" in rule else {}
                 try:
                     client.post(rule, json=body)
                 except Exception:

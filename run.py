@@ -23,8 +23,8 @@ if __name__ == "__main__":
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument(
         "--save-interval", type=float, default=60.0,
-        help="Auto-save interval (seconds). Default 60 = 1 минута. Explicit "
-             "saves fire after book ingest / chat too. 0 disables.",
+        help="Auto-save interval, s (default 60; 0 — off). The bundle is written only by the autosave, the exit save "
+             "and /api/save.",
     )
     args = parser.parse_args()
 
@@ -39,8 +39,6 @@ if __name__ == "__main__":
     finally:
         rt.stop_wall_clock()
         rt.stop_auto_save()
-        # Final save on shutdown — best effort; failures non-fatal
-        try:
-            rt.save()
-        except Exception:
-            pass
+        r = rt.save()                              # exit save; `save` never raises
+        if not r["ok"]:
+            print(f"[baddle] exit save failed: {r['error']}", file=sys.stderr)

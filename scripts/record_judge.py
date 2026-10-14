@@ -1,10 +1,14 @@
 """record_judge — один проход записи судит многое. Режимы через запятую; names ⊕ lived одной записи — ОДИН проход, прочие —
 свой; проходы порознь — дочерними процессами по очереди. «·» — печать без бара; код выхода — число непрошедших баров.
-  names  — R1 рот держит своё слово на ≥ 90% следующих взглядов файла · R2 на круге 1 своё > чужого · F2′ вторая форма
-           тому же файлу в имя первой ≥ 0.9 · F2 форма круга 1 в имя круга 0 ≥ 0.6 · F3 неслышанная форма, точность ≥ 0.8 ·
-           ложных имён ≤ 1% · мысль шла (шагов > 0). Запись carla_live2048, NL_NIGHT=1 — ночь между кругами; нужен рот piper;
-           names ⊕ lived одной записи — один проход
-  places — круг 1 → ночь → связка → загрузка → круг 2: попадание ≥ 50% стартов с прежней ямой рядом, чужих ≤ 1 (carla_live2048)
+  names  — учитель на круге 0 называет вещь под глазом (раз на 30 м пути); истина — ЛИНИЯ ВЗГЛЯДА называния (глаз в 3 м от
+           луча, до 30 м позади якоря, курс и высота взгляда в 7°), не хранилища органа. R1 слово держится на взгляде, в
+           который сказано (≥ 90% слов) · мощность R2 ≥ 10 эпизодов · ≥ 50 м · R2 на круге 1 своё > чужого по эпизодам и по
+           метрам позы · F2′ вторая форма тому же файлу в имя первой ≥ 0.9 · F2 форма круга 1 в имя круга 0 ≥ 0.6 · F3
+           неслышанная форма, точность ≥ 0.8 · ложных имён ≤ 1% метров без истины · мысль шла (шагов > 0); свидетель каждого
+           `see()` — печать. Запись carla_live2048, NL_NIGHT=1 — ночь между кругами; нужен рот piper; names ⊕ lived одной
+           записи — один проход
+  places — круг 1 → ночь → связка → загрузка → круг 2: попадание ≥ 50% стартов с прежней ямой рядом, чужих ≤ 1 · стоя ≥ 1 с
+           видов ≤ ⌈пройдено⌉, смен места 0 (оба круга) · круг 2: «знакомое» ≥ 50% мигов в месте (carla_live2048)
   lived  — судья Ⓓ `lived_judge_probe.judge_d`: ⓪ одни часы ≥ 99% · ① чтение поворота < фовеи · ② курс ±5% · ③ полосы
            масштаба ±8% · ④ объяснено на ходу ≥ 0.67 · ⑤ файл живёт дольше метки · ⑥ петля · ⑦ что впереди (carla_live2048)
   arcs   — дуга рук по истине карты (media/<запись>/arcs.npz), первый круг и дальше порознь: ① в изгибах не короче прямой
@@ -27,14 +31,12 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from checks import ROOT, Bar, mouth, runtime, setup_path, table  # noqa: E402
+from checks import ROOT, Bar, mouth, pin, runtime, setup_path, table  # noqa: E402
 
 setup_path()
 os.environ.setdefault("BADDLE_AUTO_LOAD", "0")
 
 import numpy as np  # noqa: E402
-
-from house.determinism import pin  # noqa: E402
 
 if {m for a in sys.argv[1:] for m in a.split(",") if m} != {"talk"}:
     pin()                    # прежний судья разговора не пинил: час суток стены, шум рта, cudnn по таймингам — talk живёт так же
@@ -77,7 +79,7 @@ def ride(rt, rec, frames, now, watch=()) -> float:
     return time.time() - t0
 
 
-# ── names: учитель говорит формы слова, рот судится истиной позы ────────────────────────────────────────────────────────
+# ── names: учитель говорит формы слова, рот судится линией взгляда называния ─────────────────────────────────────────────
 #: четыре формы: называние на круге 0 · тому же файлу, пока глаз его держит · первый взгляд на круге 1 · не звучит никогда
 FORMS = {"дом": ("дом", "дома", "дому", "домом"), "сад": ("сад", "сада", "саду", "садом"),
          "лес": ("лес", "леса", "лесу", "лесом"), "мост": ("мост", "моста", "мосту", "мостом"),
@@ -92,13 +94,49 @@ FORMS = {"дом": ("дом", "дома", "дому", "домом"), "сад": (
 WORDS = tuple(FORMS)
 LEMMA = {f: lm for lm, fs in FORMS.items() for f in fs}          # судья — и только судья — знает, чья форма
 HOLD = 3                 # кадров удержания одного файла, прежде чем учитель скажет слово (на обоих кругах)
-SPACING_M = 30.0         # пути между называниями
-NEAR_M, NEAR_YAW_DEG, NEAR_RAD = 3.0, 30.0, np.radians(7.0)    # истина «та же вещь»: поза, курс, направление в голове
+SPACING_M = 30.0         # пути между называниями; подход по линии взгляда называния — до него же
+#: истина «тот же взгляд»: до луча называния, за якорем по лучу; направление и высота взгляда
+NEAR_M, NEAR_RAD = 3.0, np.radians(7.0)
+FAR_M = 50.0             # свидетель `see()`: вещь, вырытая дальше, — издалека (печать)
+
+
+def runs_of(keyed, gap: int = HOLD) -> list:
+    """Подряд одна метка: `keyed` — (строка, метка | None) по порядку → [(метка, [строки])]; до `gap` строк без метки внутри
+    сшиваются, другая метка рвёт."""
+    out, cur, idx, holes = [], None, [], 0
+    for k, t in keyed:
+        if t is None:
+            if cur is not None:
+                holes += 1
+                if holes > gap:
+                    out.append((cur, idx))
+                    cur, idx, holes = None, [], 0
+            continue
+        if t == cur:
+            idx.append(k)
+        else:
+            if cur is not None:
+                out.append((cur, idx))
+            cur, idx = t, [k]
+        holes = 0
+    if cur is not None:
+        out.append((cur, idx))
+    return out
+
+
+def verdict(said, X) -> str:
+    """Своё — `X` звучит чаще самой частой чужой лексемы; иначе чужое, если звучит что-то; иначе молчит."""
+    from collections import Counter
+    c = Counter(s for s in said if s is not None)
+    foreign = max((n for s, n in c.items() if s != X), default=0)
+    return "own" if c[X] > foreign else ("foreign" if c else "silent")
 
 
 class Names:
     """Учитель говорит слово — оно звучит полю целиком (`read_into_field`), мир ждёт, пока прозвучит; мысль слышится
-    событиями."""
+    событиями. Истина — ЛИНИЯ ВЗГЛЯДА называния: референт слова — то, на чём стоял глаз, пока слово звучало (совместное
+    внимание — Baldwin 1991; Yu & Smith 2012); глаз на той же линии, глядящий так же, видит то же вдоль неё (параллакс
+    далёкого ∝ смещение / даль²) — подход до шага учителя есть тот же взгляд. Хранилищ органа судья не читает."""
 
     def __init__(self, rt, rec, now):
         import queue
@@ -109,141 +147,220 @@ class Names:
         rt.live(1.0)
         self.bc = rt.substrate.belief_core
         self.thought = 0
-        self.named, self.name0, self.lap0, self.cont = {}, {}, [], {}
-        self.judged, self.retaught, self.held2, self.second = [], {}, {}, {}
-        self.run_w, self.run_n, self.last_xy, self.path = None, 0, None, 0.0
+        # по СЛОВУ: кадр и фиксация называния, имя круга 0, удержание второй формы, её итог, форма круга 1 и её кадр
+        self.word_at, self.word_fix, self.name0, self.held2, self.second = {}, {}, {}, {}, {}
+        self.retaught, self.retaught_at = {}, {}
+        self.named_file = {}                     # файл → слово, только круг 0
+        self.run_w, self.run_n, self.last_xy = None, 0, None
+        self.path, self.total = 0.0, 0.0         # путь позы с последнего называния · весь
+        self.anchors = None                      # слово → якоря (x, y, курс взгляда, высота, глаз в голове) круга 0
+        self.speaking = False
+        self.here_key, self.here_from = None, 0.0
+        self.dug, self.decisions, self.rows = {}, [], []
         self.night = os.environ.get("NL_NIGHT") == "1"
         self.slept = None
+        orig, P = self.bc.see, rec.poses
+
+        def see(lay, write, place=None):
+            # свидетель каждого решения среды: контекст (место, где тело · переход · нет), его протяжённость по пути позы,
+            #   новая ли вещь и как далеко её рыли, вынудило ли слово учителя
+            key = orig(lay, write, place=place)
+            i = int(now["i"])
+            xy = (float(P[i, IX]), float(P[i, IY]))
+            cur = rt.place._place_cur
+            state = "место" if cur is not None and place == f"место:p{cur}" else ("переход" if place is not None else "нет")
+            new = key not in self.dug
+            if new:
+                self.dug[key] = xy
+            far = None if new else float(np.hypot(xy[0] - self.dug[key][0], xy[1] - self.dug[key][1]))
+            self.decisions.append((i, int(P[i, ILAP]), state, self.total - self.here_from, new, far, self.speaking))
+            return key
+        self.bc.see = see
 
     def listen_out(self) -> None:
         while not self.heard_out.empty():
             e = self.heard_out.get()
-            if e.get("kind") == "settled":
-                self.thought += int(e["steps"])
+            if e["kind"] == "settled":
+                self.thought += len(e["path"])
 
     def speak(self, word: str) -> str:
+        self.speaking = True
         self.chat.read_into_field(self.rt, word, "user_message")
         self.rt.hear_out()
+        self.speaking = False
         return word
 
     def name_of(self, form: str):
-        m = self.bc.word_at(self.rt.ear.wave(form))
+        m = self.bc.word_at(self.bc.project(self.rt.ear.code(form)))
         return self.bc.lexeme_of(m) if m is not None else None
 
     def frame(self, i: int) -> None:
-        from house.laws import OUT_OF_ORDINARY
         rt, bc, P = self.rt, self.bc, self.rec.poses
         x, y, yaw, lap = float(P[i, IX]), float(P[i, IY]), float(P[i, IYAW]), int(P[i, ILAP])
+        law = self.rec.law_at(i)
         if self.night and lap >= 1 and self.slept is None:
             with rt._core:
                 self.slept = rt.sleep()
-            print(f"  ночь перед кругом 1: {self.slept.get('replay')} · гиппокамп {self.slept.get('hippocampus')}", flush=True)
-        if self.last_xy is not None:
-            self.path += float(np.hypot(x - self.last_xy[0], y - self.last_xy[1]))
+            print(f"  ночь перед кругом 1: вещи {self.slept['things']} · гиппокамп {self.slept['hippocampus']}", flush=True)
+            self.run_w, self.run_n, self.named_file = None, 0, {}
+        step = 0.0 if self.last_xy is None else float(np.hypot(x - self.last_xy[0], y - self.last_xy[1]))
         self.last_xy = (x, y)
-        w = rt.thing.attended(rt.gaze.fixation)
-        t = rt.thing._things
+        self.path += step
+        self.total += step
+        h = rt.place.here()
+        if h != self.here_key:
+            self.here_key, self.here_from = h, self.total
+        eye, fix = rt.gaze.eye, rt.gaze.fixation
+        # курс CARLA — по часовой (вправо), голова — вправо +: складываются; луч в осях позы — (cos b, sin b)
+        b = np.nan if eye is None else np.radians(yaw) + (law["neck"] if "neck" in law else 0.0) + float(eye[0])
+        e = np.nan if eye is None else float(eye[1])
+        gx = np.nan if eye is None else float(eye[0])
+        w = rt.thing.attended(fix)
         self.run_n = self.run_n + 1 if (w is not None and w == self.run_w) else (1 if w is not None else 0)
         self.run_w = w
         self.listen_out()
-        if w is None or t is None:
-            return
-        ax, ay = float(t.where[w, 0]), float(t.where[w, 1])
-        said = rt.thing.looking_at(rt.gaze.fixation, rt.law)[0]
+        said = LEMMA.get(rt.thing.looking_at(fix, rt.law)[0])
+        self.rows.append((i, lap, x, y, b, e, step, said, fix, eye is not None, gx))   # до всякой речи учителя в кадре
         if lap == 0:
-            self.lap0.append((x, y, yaw, ax, ay, int(w)))
-            if w in self.named:
-                self.cont[w].append(LEMMA.get(said))
-                word = self.named[w]
-                self.held2[w] = self.held2.get(w, 0) + (1 if self.run_n > 1 else 0)
-                if word not in self.second and self.held2[w] >= HOLD and rt.thing._alive(w) == w:
+            if w in self.named_file:
+                word = self.named_file[w]
+                self.held2[word] += int(self.run_n > 1)
+                if self.held2[word] >= HOLD and word not in self.second:
                     heard = self.speak(FORMS[word][1])
                     lex = self.name_of(FORMS[word][1])
-                    self.second[word] = lex is not None and lex == self.name0.get(word)
+                    self.second[word] = lex is not None and lex == self.name0[word]
                     print(f"  круг 0, кадр {i}: t{w} держится — «{FORMS[word][1]}» (ухо «{heard}») → {lex} "
-                          f"(первой {self.name0.get(word)})", flush=True)
-            elif (self.run_n >= HOLD and len(self.named) < len(WORDS) and self.path >= SPACING_M
-                  and rt.thing._alive(w) == w):
-                word = WORDS[len(self.named)]
+                          f"(первой {self.name0[word]})", flush=True)
+            elif w is not None and self.run_n >= HOLD and len(self.word_at) < len(WORDS) and self.path >= SPACING_M:
+                word = WORDS[len(self.word_at)]
                 heard = self.speak(FORMS[word][0])
-                self.named[w], self.cont[w], self.path = word, [], 0.0
+                self.word_at[word], self.word_fix[word], self.named_file[w], self.held2[word] = i, fix, word, 0
                 self.name0[word] = rt.thing.thing_word(f"t{w}")[0]
+                self.path = 0.0
                 print(f"  круг 0, кадр {i}: t{w} назван «{FORMS[word][0]}» (ухо «{heard}») · имя {self.name0[word]}",
                       flush=True)
             return
-        L0 = np.array(self.lap0)
-        near = ((np.hypot(L0[:, 0] - x, L0[:, 1] - y) <= NEAR_M)
-                & (np.abs((L0[:, 2] - yaw + 180.0) % 360.0 - 180.0) < NEAR_YAW_DEG))
-        dd = np.hypot(L0[:, 3] - ax, L0[:, 4] - ay)
-        near &= dd <= NEAR_RAD
-        kind, truth = "new", None
-        if near.any():
-            kind = "known"
-            nm = [(float(dd[k]), self.named[int(L0[k, 5])]) for k in np.flatnonzero(near) if int(L0[k, 5]) in self.named]
-            if nm:
-                kind, truth = "named", min(nm)[1]
+        if self.anchors is None:
+            self.anchors = {wd: np.array([r[2:6] + (r[10],) for r in self.rows
+                                          if r[1] == 0 and r[8] == self.word_fix[wd] and r[9]]).reshape(-1, 5)
+                            for wd in self.word_at}
+        t = self.truth(x, y, b, e)
         # учитель на круге 1 ждёт, как на круге 0: глаз держит файл HOLD кадров (пере-рег. 10-08 — прежде форма звучала на
         #   первом же кадре, 50 мс: рот не успевал назвать, называние картинки у человека ~600 мс — Indefrey & Levelt 2004)
-        if kind == "named" and truth not in self.retaught and self.run_n >= HOLD and rt.thing._alive(w) == w:
-            before = LEMMA.get(said)
+        if t is not None and t not in self.retaught and self.run_n >= HOLD:
             # два свидетеля до формы: к какому имени она выступает звуком и чьей памяти знаком вид
-            snd = bc.lexeme_read(rt.ear.wave(FORMS[truth][2]), sigma_k=OUT_OF_ORDINARY)[0]
+            snd = bc.lexeme_read(bc.project(rt.ear.code(FORMS[t][2])))[0]
             seen = rt.thing.thing_word(f"t{w}")[0]
-            heard = self.speak(FORMS[truth][2])
-            lex = self.name_of(FORMS[truth][2])
-            self.retaught[truth] = (before, lex is not None and lex == self.name0.get(truth), lex)
-            print(f"  круг {lap}, кадр {i}: «{truth}» — рот до формы «{said}»; звук → «{bc.label(snd) if snd else '—'}», "
-                  f"вид → «{bc.label(seen) if seen else '—'}»; «{FORMS[truth][2]}» (ухо «{heard}») → {lex} "
-                  f"(первой {self.name0.get(truth)})", flush=True)
-            return
-        top = rt.thing.thing_word(f"t{w}")[0]                                   # имя вещи среды, держит ли его среда
-        self.judged.append((lap, kind, truth, LEMMA.get(said), LEMMA.get(bc.label(top)) if top else None, 0.0))
+            heard = self.speak(FORMS[t][2])
+            lex = self.name_of(FORMS[t][2])
+            self.retaught[t] = (said, lex is not None and lex == self.name0[t], lex)
+            self.retaught_at[t] = i
+            print(f"  круг {lap}, кадр {i}: «{t}» — рот до формы «{said}»; звук → «{bc.label(snd) if snd else '—'}», "
+                  f"вид → «{bc.label(seen) if seen else '—'}»; «{FORMS[t][2]}» (ухо «{heard}») → {lex} "
+                  f"(первой {self.name0[t]})", flush=True)
+
+    def _match(self, x, y, b, e) -> "tuple | None":
+        """Истина линии взгляда → (слово, якорь, расхождение курса) | None: глаз ближе `NEAR_M` к лучу называния, от шага
+        учителя позади якоря до `NEAR_M` впереди, курс и высота взгляда в `NEAR_RAD`; из подошедших слов — ближайшее курсом."""
+        if not np.isfinite(b) or not self.anchors:
+            return None
+        best = None
+        for word, A in self.anchors.items():
+            if not A.size:
+                continue
+            ux, uy = np.cos(A[:, 2]), np.sin(A[:, 2])
+            dx, dy = x - A[:, 0], y - A[:, 1]
+            along = dx * ux + dy * uy
+            perp = np.abs(ux * dy - uy * dx)
+            db = np.abs((b - A[:, 2] + np.pi) % (2.0 * np.pi) - np.pi)
+            de = np.abs(e - A[:, 3])
+            ok = (perp <= NEAR_M) & (along >= -SPACING_M) & (along <= NEAR_M) & (db <= NEAR_RAD) & (de <= NEAR_RAD)
+            if ok.any():
+                j = int(np.flatnonzero(ok)[np.argmin(db[ok])])
+                if best is None or db[j] < best[2]:
+                    best = (word, j, float(db[j]))
+        return best
+
+    def truth(self, x, y, b, e) -> "str | None":
+        m = self._match(x, y, b, e)
+        return None if m is None else m[0]
 
     def bars(self) -> list:
-        from house.laws import OUT_OF_ORDINARY
-        rt, bc = self.rt, self.bc
-        named, cont, judged, retaught, second = self.named, self.cont, self.judged, self.retaught, self.second
+        rt, bc, rows = self.rt, self.bc, self.rows
+        word_at, retaught, second = self.word_at, self.retaught, self.second
         # четвёртая форма не звучала никогда: поле читает её одним звуком к имени. Порядок — порядок называния: ухо
         #   кодирует несказанное, привыкая к своему голосу (`_learn_from_mouth`), и код формы зависит от прочих, сказанных
         #   до неё (⊗ у прежнего судьи имён — порядок `set`, то есть хэш-сид процесса: F3 плавал от процесса к процессу)
         f3 = []
-        for word in dict.fromkeys(named.values()):
-            nm, sc = bc.lexeme_read(rt.ear.wave(FORMS[word][3]), sigma_k=OUT_OF_ORDINARY)
+        for word in word_at:
+            nm, sc = bc.lexeme_read(bc.project(rt.ear.code(FORMS[word][3])))
             f3.append((word, FORMS[word][3], LEMMA.get(bc.label(nm)) if nm else None, sc))
-        raw = os.path.join(tempfile.gettempdir(), f"baddle_record_judge_names_{self.rec.name}_{os.getpid()}.npy")
-        np.save(raw, np.array(judged, dtype=object), allow_pickle=True)
+        stem = os.path.join(tempfile.gettempdir(), f"baddle_record_judge_names_{self.rec.name}_{os.getpid()}")
+        np.save(stem + "_rows.npy", np.array(rows, dtype=object), allow_pickle=True)
+        np.save(stem + "_see.npy", np.array(self.decisions, dtype=object), allow_pickle=True)
         self.listen_out()
         things = sum(1 for k in bc._row if str(k).startswith("вещь:"))
-        B = [Bar("названо · имён · вещей среды · видов",
-                 f"{len(named)} · {sum(1 for k in bc._row if str(k).startswith('имя:'))} · {things} · {rt.thing._n} · "
-                 f"сырьё {raw}", "", None)]
-        tot = sum(len(v) for v in cont.values())
-        hit = sum(sum(1 for s in v if s == named[w]) for w, v in cont.items())
-        B.append(Bar("R1 круг 0: своё слово на следующих взглядах файла",
-                     f"{hit} из {tot} ({hit / max(1, tot):.0%}) — " + ", ".join(
-                         f"{named[w]} {sum(1 for s in v if s == named[w])}/{len(v)}" for w, v in cont.items()),
-                     "≥ 90%", tot > 0 and hit >= 0.9 * tot))
-        rows = [j for j in judged if j[1] == "named"]
-        own = sum(1 for j in rows if j[3] == j[2])
-        foreign = sum(1 for j in rows if j[3] is not None and j[3] != j[2])
-        B.append(Bar("R2 круг 1, взгляды в названное: своё · чужое · молчит",
-                     f"{own} · {foreign} · {len(rows) - own - foreign} из {len(rows)}", "своё > чужого", own > foreign))
-        by_word: dict = {}
-        for j in rows:
-            by_word.setdefault(j[2], []).append(j[3])
-        B.append(Bar("   по словам своё/чужое/молчит", ", ".join(
-            f"{wd} {sum(1 for s in v if s == wd)}/{sum(1 for s in v if s is not None and s != wd)}/"
-            f"{sum(1 for s in v if s is None)}" for wd, v in sorted(by_word.items())) or "—", "", None))
-        if rows:
-            B.append(Bar("   имя вещи среды (держит ли среда — неважно): своё",
-                         f"{sum(1 for j in rows if j[4] == j[2])} из {len(rows)}", "", None))
+        B = [Bar("названо · имён · вещей среды · взглядов",
+                 f"{len(word_at)} · {sum(1 for k in bc._row if str(k).startswith('имя:'))} · {things} · "
+                 f"{sum(1 for r in rows if r[9])} · сырьё {stem}_rows.npy · {stem}_see.npy", "", None)]
+        L1 = [k for k, r in enumerate(rows) if r[1] >= 1]
+        M = {k: self._match(*rows[k][2:6]) for k in L1}
+        T = {k: None if M[k] is None else M[k][0] for k in L1}
+        anchors = {} if self.anchors is None else self.anchors
+        B.append(Bar("   якорей по словам (строк фиксации называния с глазом)",
+                     ", ".join(f"{wd} {anchors[wd].shape[0] if wd in anchors else '—'}" for wd in word_at) or "—", "", None))
+        # знак глаза в курсе: якорь вне оси держит истину лишь при верном знаке
+        five = np.radians(5.0)
+        off = [wd for wd, A in anchors.items() if A.size and bool((np.abs(A[:, 4]) > five).any())]
+        m_off = sum(1 for k in L1 if M[k] is not None and abs(float(anchors[M[k][0]][M[k][1], 4])) > five)
+        B.append(Bar("   якоря вне оси |глаз| > 5°: слов · совпадений круга 1 вне оси", f"{len(off)} · {m_off}", "", None))
+        # R1: слово держится на взгляде, в который сказано — кадры той же фиксации после слова, приговор как у эпизода
+        r1 = {wd: [r[7] for r in rows if r[1] == 0 and r[8] == self.word_fix[wd] and r[0] > word_at[wd]] for wd in word_at}
+        r1 = {wd: s for wd, s in r1.items() if s}
+        own1 = [wd for wd, s in r1.items() if verdict(s, wd) == "own"]
+        fo, ft = sum(sum(1 for s in v if s == wd) for wd, v in r1.items()), sum(len(v) for v in r1.values())
+        B.append(Bar("R1 круг 0: слово держится на взгляде, в который сказано",
+                     f"слов {len(own1)} из {len(r1)} · кадров {fo}/{ft} — " + ", ".join(
+                         f"{wd} {sum(1 for s in v if s == wd)}/{len(v)}" for wd, v in r1.items())
+                     + (f" · без строк: {', '.join(wd for wd in word_at if wd not in r1)}" if len(r1) < len(word_at) else ""),
+                     "≥ 90% слов", bool(r1) and len(own1) >= 0.9 * len(r1)))
+        # R2: эпизоды одной истины (до HOLD строк без неё сшиваются) и метры позы — стоянка весит ~0
+        eps = runs_of([(k, T[k]) for k in L1])
+        vd = [verdict([rows[k][7] for k in idx], X) for X, idx in eps]
+        named_m = sum(rows[k][6] for k in L1 if T[k] is not None)
+        power = len(eps) >= 10 and named_m >= 50.0
+        B.append(Bar("мощность R2: эпизодов · метров", f"{len(eps)} · {named_m:.0f} м (строк {sum(1 for k in L1 if T[k])})",
+                     "≥ 10 · ≥ 50 м", power))
+        n_own, n_for = vd.count("own"), vd.count("foreign")
+        B.append(Bar("R2 круг 1, эпизоды линии взгляда: своё · чужое · молчит",
+                     f"{n_own} · {n_for} · {vd.count('silent')} из {len(eps)}", "своё > чужого",
+                     n_own > n_for if power else None))
+        m_own = sum(rows[k][6] for k in L1 if T[k] is not None and rows[k][7] == T[k])
+        m_for = sum(rows[k][6] for k in L1 if T[k] is not None and rows[k][7] not in (None, T[k]))
+        B.append(Bar("R2 по метрам позы: своё · чужое · молчит",
+                     f"{m_own:.1f} · {m_for:.1f} · {named_m - m_own - m_for:.1f} м", "своё > чужого",
+                     m_own > m_for if power else None))
+
+        def split(pairs) -> str:
+            return f"{pairs.count('own')}/{pairs.count('foreign')}/{pairs.count('silent')}"
+        by = {wd: [v for (X, _idx), v in zip(eps, vd) if X == wd] for wd in word_at}
+        B.append(Bar("   по словам, эпизоды своё/чужое/молчит", ", ".join(
+            f"{wd} {split(v)}" for wd, v in by.items() if v) or "—", "", None))
+        after = {wd: [] for wd in self.retaught_at}
+        for X, idx in eps:
+            tail = [rows[k][7] for k in idx if X in after and rows[k][0] >= self.retaught_at[X]]
+            if tail:
+                after[X].append(verdict(tail, X))
+        after = {wd: v for wd, v in after.items() if v}
+        B.append(Bar("   после формы круга 1, эпизоды своё/чужое/молчит",
+                     ", ".join(f"{wd} {split(v)}" for wd, v in after.items()) or "—", "", None))
         j2 = sum(1 for v in second.values() if v)
         B.append(Bar("F2′ вторая форма тому же файлу — в имя первой", f"{j2} из {len(second)}", "≥ 0.9",
                      bool(second) and j2 >= 0.9 * len(second)))
         joined = sum(1 for v in retaught.values() if v[1])
         B.append(Bar("F2 форма круга 1 — в имя круга 0",
                      f"{joined} из {len(retaught)} · рот до неё назвал своё "
-                     f"{sum(1 for w, v in retaught.items() if v[0] == w)}", "≥ 0.6",
+                     f"{sum(1 for wd, v in retaught.items() if v[0] == wd)}", "≥ 0.6",
                      bool(retaught) and joined >= 0.6 * len(retaught)))
         ans = [r for r in f3 if r[2] is not None]
         good = sum(1 for r in ans if r[2] == r[0])
@@ -251,16 +368,51 @@ class Names:
                      f"{good / max(1, len(ans)):.2f} (ответил {len(ans)} из {len(f3)}, своё {good}, полнота "
                      f"{good / max(1, len(f3)):.2f}) — " + ", ".join(f"{f}→{a or '—'}" for _w, f, a, _s in sorted(f3)),
                      "≥ 0.8", bool(ans) and good >= 0.8 * len(ans)))
-        false_n = looks = 0
-        for kind, name in (("known", "знакомое неназванное"), ("new", "новое")):
-            rk = [j for j in judged if j[1] == kind]
-            spoke = sum(1 for j in rk if j[3] is not None)
-            false_n += spoke
-            looks += len(rk)
-            B.append(Bar(f"   {name}: рот называет словом", f"{spoke} из {len(rk)} ({spoke / max(1, len(rk)):.0%})", "", None))
-        B.append(Bar("ложных имён", f"{false_n} из {looks}", "≤ 1%", false_n <= 0.01 * max(1, looks)))
+        # ложные имена: строка без истины с глазом, рот звучит X дальше шага учителя от всех якорей X
+        A0 = np.array([r[2:6] for r in rows if r[1] == 0 and r[9]]).reshape(-1, 4)
+
+        def near_anchor(k, X) -> bool:
+            A = anchors[X] if X in anchors else np.zeros((0, 5))
+            return bool((np.hypot(A[:, 0] - rows[k][2], A[:, 1] - rows[k][3]) <= SPACING_M).any())
+        none = [k for k in L1 if rows[k][9] and T[k] is None]
+        none_m = sum(rows[k][6] for k in none)
+        false = [k for k in none if rows[k][7] is not None and not near_anchor(k, rows[k][7])]
+        aside = [k for k in none if rows[k][7] is not None and near_anchor(k, rows[k][7])]
+        false_m = sum(rows[k][6] for k in false)
+        fs = set(false)
+        n_feps = len(runs_of([(k, rows[k][7] if k in fs else None) for k in L1]))
+        B.append(Bar("ложных имён: метров позы без истины",
+                     f"{false_m:.1f} из {none_m:.0f} м ({false_m / max(none_m, 1e-9):.1%}) · кадров {len(false)} из "
+                     f"{len(none)} · эпизодов {n_feps}", "≤ 1%", false_m <= 0.01 * none_m))
+        B.append(Bar("   своё слово в стороне (в шаге учителя от якоря, вне линии)",
+                     f"кадров {len(aside)} · {sum(rows[k][6] for k in aside):.1f} м", "", None))
+
+        def known(k) -> bool:
+            r = rows[k]
+            if not A0.size:
+                return False
+            db = np.abs((r[4] - A0[:, 2] + np.pi) % (2.0 * np.pi) - np.pi)
+            return bool(((np.hypot(A0[:, 0] - r[2], A0[:, 1] - r[3]) <= NEAR_M) & (db <= NEAR_RAD)
+                         & (np.abs(r[5] - A0[:, 3]) <= NEAR_RAD)).any())
+        kn = {k: known(k) for k in none}
+        for flag, name in ((True, "знакомое неназванное"), (False, "новое")):
+            ks = [k for k in none if kn[k] == flag]
+            sp = [k for k in ks if rows[k][7] is not None]
+            B.append(Bar(f"   {name}: рот называет словом", f"кадров {len(sp)} из {len(ks)} · "
+                         f"{sum(rows[k][6] for k in sp):.1f} из {sum(rows[k][6] for k in ks):.0f} м", "", None))
         B.append(Bar("мысль шла сама: шагов в закрытых боях", f"{self.thought} · тема «{', '.join(rt.theme()[:8])}»",
                      "> 0", self.thought > 0))
+        # свидетель `see()`: где решалось, какой контекст, откуда вспомнено
+        D = self.decisions
+        rec_ = [d for d in D if not d[4]]
+        far = [d for d in rec_ if d[5] > FAR_M]
+        B.append(Bar("свидетель see(): решений · новых · вспомнено", f"{len(D)} · {len(D) - len(rec_)} · {len(rec_)}", "",
+                     None))
+        B.append(Bar("   контекст: место · переход · нет", " · ".join(
+            str(sum(1 for d in D if d[2] == s)) for s in ("место", "переход", "нет")), "", None))
+        B.append(Bar(f"   вспомнено издалека (> {FAR_M:.0f} м): всего · место/переход/нет · словом · контекст ≥ {FAR_M:.0f} м",
+                     f"{len(far)} · " + "/".join(str(sum(1 for d in far if d[2] == s)) for s in ("место", "переход", "нет"))
+                     + f" · {sum(1 for d in far if d[6])} · {sum(1 for d in far if d[3] >= FAR_M)}", "", None))
         return B
 
 
@@ -276,18 +428,23 @@ class Lived:
         self.wall = float("nan")                                   # стенка прохода — её ставит проход (`ride`)
 
     def bars(self) -> list:
-        from scripts.lived_judge_probe import judge_d, report_d, report_places
+        from scripts.lived_judge_probe import judge_d, pose_rows, report_d, report_places
         rec, wall = self.rec, self.wall
         times, p = rec.t[:rec.n], rec.poses[:rec.n]
         log = os.path.join(tempfile.gettempdir(), f"baddle_record_judge_pose_{rec.name}_{os.getpid()}.csv")
-        cols = [POSE_COLS.index(c) for c in ("x", "y", "yaw", "g_lat", "yaw_rate")]
-        np.savetxt(log, np.column_stack([np.arange(rec.n), times, p[:, cols]]), delimiter=",",
-                   fmt=["%d", "%.4f", "%.3f", "%.3f", "%.3f", "%.4f", "%.4f"])
+        # лог позы вида хоста (`world/carla_host`, 19 столбцов): ctr · t · x · y · курс · g_lat · рыскание · полоса (у записи
+        #   нет) · ход м/с — столбец записи; прочее судье записи не нужно
+        L = np.full((rec.n, 19), np.nan)
+        L[:, 0], L[:, 1] = np.arange(rec.n), times
+        L[:, 2:7] = p[:, [POSE_COLS.index(c) for c in ("x", "y", "yaw", "g_lat", "yaw_rate")]]
+        L[:, 11] = p[:, POSE_COLS.index("speed")]
+        np.savetxt(log, L, delimiter=",", fmt=["%d", "%.4f", "%.3f", "%.3f", "%.3f", "%.4f", "%.4f"] + ["%.3f"] * 4
+                   + ["%.4f"] * 8)
         with open(log[:-4] + "_steps.pkl", "wb") as f:
             pickle.dump(self.steps, f)
         with open(log[:-4] + "_places.pkl", "wb") as f:
             pickle.dump(self.places, f)
-        d = judge_d(self.steps, log)
+        d = judge_d(self.steps, pose_rows(log))
         d["raw"] = log
         d["run"] = {"error": None, "world_s": float(times[-1] - times[0]), "wall_s": wall}
         B = lived_bars(d)
@@ -398,6 +555,48 @@ def live_pass(rec, modes: list) -> list:
 
 
 # ── places: круг 1 → ночь → связка → загрузка → круг 2 ──────────────────────────────────────────────────────────────────
+def place_calls(rt, now) -> list:
+    """Каждый миг места (`PlaceFloor.moment`) строкой: кадр · видов до и после · где тело до и после · пройдено · «знакомое»
+    после (None — места нет)."""
+    log, _pm = [], rt.place.moment
+
+    def moment(f, walked, event):
+        n0, h0 = rt.place._places.n, rt.place.here()
+        out = _pm(f, walked, event)
+        wi = rt.place.where_am_i()
+        log.append((int(now["i"]), n0, rt.place._places.n, h0, rt.place.here(), float(walked),
+                    None if wi is None else bool(wi[0])))
+        return out
+    rt.place.moment = moment
+    return log
+
+
+def standing(log, rec, frames, name: str) -> Bar:
+    """Стоянки записи в проходе (ход < 0.05 м/с подряд ≥ 1 с её времени): место роется и меняется ходом, не часами глаза —
+    видов не больше ⌈пройденного⌉ (ползучесть одометрии — тело), смен места 0."""
+    sp, fr = rec.poses[:, ISPEED], list(frames)
+    spans, a = [], None
+    for i in fr + [None]:
+        if i is not None and sp[i] < 0.05:
+            a = i if a is None else a
+            z = i
+            continue
+        if a is not None and rec.t[z] - rec.t[a] >= 1.0:
+            spans.append((a, z))
+        a = None
+    out = []
+    for a, z in spans:
+        calls = [c for c in log if a <= c[0] <= z]
+        before = [c for c in log if c[0] < a]
+        w0 = before[-1][5] if before else (calls[0][5] if calls else 0.0)
+        gain = calls[-1][5] - w0 if calls else 0.0
+        out.append((a, z, sum(c[2] - c[1] for c in calls), sum(1 for c in calls if c[3] != c[4]), gain))
+    return Bar(f"{name}: стоя ≥ 1 с: видов ≤ ⌈пройдено⌉ · смен места 0",
+               f"стоянок {len(out)} — " + (", ".join(f"{a}…{z}: видов {v} · смен {ch} · пройдено {g:.2f}"
+                                                    for a, z, v, ch, g in out) or "—"), "в каждой",
+               all(v <= int(np.ceil(g)) and ch == 0 for _a, _z, v, ch, g in out))
+
+
 def places_pass(rec) -> list:
     from house.runtime import Runtime
     from scripts.lived_judge_probe import record_places, report_places
@@ -410,31 +609,34 @@ def places_pass(rec) -> list:
     truth = truth_of(rec, now)
     rt = Runtime(auto_load=False)
     diag1 = record_places(rt, truth)
+    log1 = place_calls(rt, now)
     print(f"{rec.name}: круг 1 — кадры 0…{end1}", flush=True)
     ride(rt, rec, range(0, end1), now)
     pf = rt.place._places
     B = [Bar("после круга 1: мест · видов · узлов ядра",
-             f"{pf.n_wells} · {pf.n} · {rt.substrate.belief_core.n_nodes}", "", None)]
+             f"{pf.n_wells} · {pf.n} · {int(rt.substrate.belief_core.live.sum())}", "", None)]
     summ = rt.sleep()
-    B.append(Bar("ночь: вера · мест · видов", f"{summ.get('belief')} · {rt.place._places.n_wells} · {rt.place._places.n}",
+    B.append(Bar("ночь: вера · мест · видов", f"{summ['belief']} · {rt.place._places.n_wells} · {rt.place._places.n}",
                  "", None))
     path = os.path.join(tempfile.gettempdir(), f"baddle_record_judge_places_{os.getpid()}.json")
     r = rt.save(path)
-    B.append(Bar("связка", f"{r['ok']} {r.get('error') or ''} · {os.path.getsize(path) // 1024} КБ · {path}", "", None))
+    B.append(Bar("связка", f"{r['ok']} {'' if r['ok'] else r['error']} · {os.path.getsize(path) // 1024} КБ · {path}", "",
+                 None))
     rt2 = Runtime(data_path=path, auto_load=True)                 # другой процесс памяти: строгая связка
     pf2 = rt2.place._places
-    B.append(Bar("загружено: мест · видов · узлов ядра", f"{pf2.n_wells if pf2 else 0} · {pf2.n if pf2 else 0} · "
-                 f"{rt2.substrate.belief_core.n_nodes}", "", None))
-    if pf2 is None or pf2.n != len(diag1.true_pose):
-        B.append(Bar("⚠ истина видов после загрузки", f"видов {pf2.n if pf2 else 0} против {len(diag1.true_pose)} вырытых "
+    B.append(Bar("загружено: мест · видов · узлов ядра", f"{pf2.n_wells} · {pf2.n} · {int(rt2.substrate.belief_core.live.sum())}",
+                 "", None))
+    if pf2.n != len(diag1.true_pose):
+        B.append(Bar("⚠ истина видов после загрузки", f"видов {pf2.n} против {len(diag1.true_pose)} вырытых "
                      "— диагноз круга 2 слеп", "", None))
     diag2 = record_places(rt2, truth, seed=diag1.true_pose)      # виды загружены по порядку — их истина из первого круга
+    log2 = place_calls(rt2, now)
     # загруженное тело — новое: просыпается стоя, и круг 2 идёт с первого кадра, где мир стоит (на ходу проснуться верно нельзя)
     s2 = end1 + int(np.flatnonzero(rec.poses[end1:end2, ISPEED] < 0.05)[0])
     print(f"  круг 2 — кадры {s2}…{end2}: тело просыпается стоя", flush=True)
     ride(rt2, rec, range(s2, end2), now)
     cls, lines = quiet(report_places, diag2)
-    cls = cls.get(1, {"hit": 0, "same": 0, "refused": 0, "wrong": 0, "new": 0})
+    cls = cls[1] if 1 in cls else {"hit": 0, "same": 0, "refused": 0, "wrong": 0, "new": 0}
     n = sum(cls.values())
     old = n - cls["new"]
     share = cls["hit"] / max(old, 1)
@@ -442,6 +644,11 @@ def places_pass(rec) -> list:
     B.append(Bar("ЗРЕНИЕ ПОМНИТ: попадание в прежних рядом · чужих",
                  f"{cls['hit']} из {old} ({100 * share:.0f}%) · {cls['wrong']} (стартов {n} · прежнее {cls['same']} · "
                  f"отказ {cls['refused']})", "≥ 50% · ≤ 1", old > 0 and share >= 0.5 and cls["wrong"] <= 1))
+    B.append(standing(log1, rec, range(0, end1), "круг 1"))
+    B.append(standing(log2, rec, range(s2, end2), "круг 2"))
+    known = [c[6] for c in log2 if c[6] is not None]
+    B.append(Bar("круг 2: «знакомое» в месте", f"{sum(known)} из {len(known)} мигов в месте "
+                 f"({sum(known) / max(1, len(known)):.0%})", "≥ 50%", bool(known) and sum(known) >= 0.5 * len(known)))
     return B
 
 
@@ -529,9 +736,8 @@ def tact_pass(rec) -> list:
     T: dict = {}
 
     def wrap(obj, name, label):
-        """Стадия под синхронизацией видеокарты на обеих границах — её время ложится туда, где потрачено."""
-        if obj is None or not hasattr(obj, name):
-            return
+        """Стадия под синхронизацией видеокарты на обеих границах — её время ложится туда, где потрачено; стадии нет — отказ
+        вслух (молча выпавшая стадия врала бы такт)."""
         f = getattr(obj, name)
 
         def g(*a, **k):
@@ -543,13 +749,12 @@ def tact_pass(rec) -> list:
             return out
         setattr(obj, name, g)
     v = rt.vision
-    for name, label in (("eye_frame", "раскладка (пара → октавы)"), ("look", "взгляд (первый, целиком)"),
-                        ("world_step", "шаг поля ⊕ взгляд ⊕ путь")):
+    for name, label in (("eye_frame", "раскладка (пара → октавы)"), ("see", "зрение мига (⊃ раскладка): взгляд ⊕ поле ⊕ путь ⊕ вид")):
         wrap(v, name, label)
     import house.moment as hm
     wrap(hm, "memory", "память (вещь ⊕ место)")
     wrap(rt.path, "read", "   из шага поля: путь тела")
-    wrap(getattr(rt, "acts", None), "moment", "acts.moment")
+    wrap(rt.acts, "moment", "acts.moment")
     wrap(rt.gaze, "next", "куда смотреть дальше (gaze.next)")
     times = rec.t[:rec.n]
     tot, thin, fl, fr = [], [], None, None
@@ -561,12 +766,12 @@ def tact_pass(rec) -> list:
         dt = float(times[i] - times[i - 1]) if i else 0.0
         torch.cuda.synchronize()
         t0 = time.perf_counter()
-        rt.feed_video_frame(None, depth_law=dict(law), dt=dt)
+        rt.thin(dict(law), False, dt)
         rt.live(dt)
         thin.append(time.perf_counter() - t0)
         torch.cuda.synchronize()
         t0 = time.perf_counter()
-        rt.feed_video_frame(fl, frame_right=fr, depth_law=dict(law), dt=dt, parvo=True)
+        rt.see(fl, fr, dict(law), dt)
         torch.cuda.synchronize()
         tot.append(time.perf_counter() - t0)
     B = [Bar("запись · кадр · пара · кадров (первые 20 не в счёт)",
@@ -621,7 +826,7 @@ def talk_pass(rec) -> list:
             i += 1
 
     th = threading.Thread(target=drive, name="drive", daemon=True)
-    rt.clock_owner = th                                   # часы держит езда: реплика ждёт, пока прозвучит
+    rt.drive_run = th                                     # часы держит езда: реплика ждёт, пока прозвучит
     th.start()
     time.sleep(5.0)                                       # тело тронулось прежде, чем заговорили
     turns, words, recall = [], set(), None
@@ -629,7 +834,7 @@ def talk_pass(rec) -> list:
         said = {w.strip(".,!?»«").lower() for w in msg.split() if len(w) > 3}
         a = time.perf_counter()
         n0 = len(walls)
-        resp, _rid, _lines = rt.chat(msg, session_id="talk_drive")
+        resp, _rid, _lines = rt.chat(msg)
         dt = time.perf_counter() - a
         turns.append((dt, len(walls) - n0))
         print(f"\n[{n}/{len(THREAD)} · {dt:.0f} с · кадров за ход {turns[-1][1]}] ты: {msg}\nBADDLE: "
@@ -642,7 +847,7 @@ def talk_pass(rec) -> list:
     time.sleep(3.0)
     stop.set()
     th.join(timeout=30)
-    rt.clock_owner = None
+    rt.drive_run = None
     w = np.asarray(walls, dtype=float)
     third = max(1, w.size // 3)
     p_first, p_last = float(np.percentile(w[:third], 90)), float(np.percentile(w[-third:], 90))
@@ -660,7 +865,7 @@ def talk_pass(rec) -> list:
     return B + [
         Bar("кадров мира · стенка кадра p50 · узлов ядра · озвучено",
             f"{w.size} за {stamps[-1] - stamps[0]:.0f} с · {np.median(w) * 1000:.0f} мс · "
-            f"{rt.substrate.belief_core.n_nodes} · {len(rt.talk.turns)}", "", None),
+            f"{int(rt.substrate.belief_core.live.sum())} · {len(rt.talk.turns)}", "", None),
         Bar("Б1 тело живёт, пока рот говорит: кадров за ход", " · ".join(f"{f} за {dt:.0f} с" for dt, f in turns),
             "≥ 1 на 2 с хода", all(f >= max(1, int(dt / 2.0)) for dt, f in turns)),
         Bar("Б2 тема на «о чём мы говорили?» — слово прежних реплик", ", ".join(sorted(recall or [])) or "—", "есть",
@@ -682,7 +887,7 @@ def passes(modes: list) -> list:
 
 def run_pass(rset: str, modes: list) -> list:
     """→ [(режим, бары)]."""
-    rec = open_set(rset)
+    rec = open_set(rset, int(os.environ["N_FRAMES"]) if os.environ.get("N_FRAMES") else None)
     if modes[0] in ("names", "lived"):
         return live_pass(rec, modes)
     run = {"places": places_pass, "arcs": arcs_pass, "tact": tact_pass, "talk": talk_pass}[modes[0]]

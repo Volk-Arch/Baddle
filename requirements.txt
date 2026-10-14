@@ -7,6 +7,7 @@
 flask>=2.0
 numpy>=1.20
 scipy>=1.10          # wave/vision maths (uniform_filter, affine_transform, wavfile)
+threadpoolctl>=3     # host BLAS on one thread (house/device.host_threads)
 pillow>=10.0         # image encode/decode everywhere (POV frames, recall thumbs, vision)
 requests>=2.28       # HTTP client for the OpenAI-compatible LLM/embedding endpoint
 
@@ -36,7 +37,7 @@ opencv-python-headless>=4.8
 # ── Voice (the mouth) ───────────────────────────────────────────────────────
 # NOT a pip package: the mouth (speech/mouth.py) calls the standalone piper.exe binary via subprocess — install it into
 # $BADDLE_PIPER_DIR (default %LOCALAPPDATA%/baddle_piper: piper/piper.exe + voices/<model>.onnx). Without it the substrate
-# has no mouth: it can neither read words (the mouth teaches the ear the sound of every word, `hearing/words.py`) nor
+# has no mouth: it can neither read words (the mouth teaches the ear the sound of every word, `hearing/ear.py`) nor
 # speak. Input is text: a word sounds to the field whole.
 
 # ── Dev / analysis scripts only (not needed at runtime) ────────────────────

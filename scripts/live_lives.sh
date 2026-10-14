@@ -27,6 +27,10 @@ life() {  # k
     | sed "s/^/  [life$1] /" >> "$LOG"
   mp=$(grep -o "след руля: .*pkl" "$R/life$1_own.log" | sed "s/след руля: //" | tr '\' '/')
   if [ -n "$mp" ] && [ -f "$mp" ]; then cp "$mp" "$R/life$1_motor.pkl"; fi
+  raw=$(grep -o "сырьё ноги: .*" "$R/life$1_own.log" | head -1 | sed "s/сырьё ноги: //" | tr '\' '/')
+  pl=$(echo "$raw" | awk -F' · ' '{print $1}'); tk=$(echo "$raw" | awk -F' · ' '{print $3}')
+  if [ -n "$pl" ] && [ -f "$pl" ]; then cp "$pl" "$R/life$1_pose.csv"; fi      # лог позы хоста — сырьё судьи
+  if [ -n "$tk" ] && [ -f "$tk" ]; then cp "$tk" "$R/life$1_tact.pkl"; fi      # такт: стенки, ожидания замков, «глаз взял»
   [ -f "$R/life$1.json" ] || { echo "  life $1: no bundle saved — the chain stops" >> "$LOG"; return 1; }
   return 0
 }

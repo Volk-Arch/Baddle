@@ -2,9 +2,10 @@
 поля и взгляд как процесс. Миг взгляда две половины: куда глаз смотрит сейчас (`now`: навстречу голове — VOR — или намеченная
 саккада) и куда смотреть дальше (`next`: блуждание ⊕ разрыв ⊕ тяги сверху ⊕ покой → накопление). ВАЖНОЕ — то, что держит
 мысль, и то, где продолжение порвалось: сверху место ПРЕДСКАЗЫВАЕТ раскладку (`want_cells`), вещь, которую держит мысль, ЦЕЛИТ
-(`ThingFloor.where`), идущее тело тянет к пути (`_going`), просветы зовут (`_openings`), акт держит свою цель (`Acts.wanted`).
-Всё это взгляду ДАНО домом (`house/moment`): сам он читает лишь снимок мига. Тело идёт за головой, голова — за взглядом
-(цепь звеньев, `body.acts`)."""
+(`ThingFloor.where`), открытость пути зовёт одним профилем лучей (`path_rest`), акт держит свою цель (`Acts.wanted`). Всё это
+взгляду ДАНО домом (`house/moment`): сам он читает лишь снимок мига. Взгляд держит саму цель; глаз — её зажатый носитель в
+орбите: за орбитой глаз ждёт у упора, цель доносит голова (Guitton & Volle 1987). Тело идёт за головой, голова — за
+взглядом (цепь звеньев, `body.acts`)."""
 from __future__ import annotations
 
 import numpy as np
@@ -87,32 +88,14 @@ def saccade_field(sight, field, marks: Marks, spare=None, mem=None) -> tuple:
     return sal * free, (np.clip(r - bar, 0.0, None) / m * free if m > 1e-12 else np.zeros_like(r))
 
 
-def found_extent(prio: np.ndarray, at, ecc, alpha, edge, sig: float) -> float:
-    """Протяжённость найденного, рад — ср.-кв. радиус ландшафта вокруг `at` (рад, в системе его взгляда) в гауссовом окне
-    `sig`, вес — якобиан сетки; 0 — нечего мерить; на шуме → √2·sig — мера окна, не вещи."""
-    from vision.eye import cell_dirs
-    ecc = np.asarray(ecc, dtype=float)
-    alpha = np.asarray(alpha, dtype=float)
-    edge = np.asarray(edge, dtype=float)
-    if sig <= 0.0:
-        return 0.0
-    cx, cy = cell_dirs(ecc, alpha)
-    area = (np.diff(edge) * ecc * (2.0 * np.pi / len(alpha)))[:, None] * np.ones((1, len(alpha)))
-    r2 = (cx - float(at[0])) ** 2 + (cy - float(at[1])) ** 2
-    w = np.clip(np.asarray(prio, dtype=float), 0.0, None) * area * np.exp(-r2 / (2.0 * sig * sig))
-    t = float(w.sum())
-    return float(np.sqrt((w * r2).sum() / t)) if t > 1e-12 else 0.0
-
-
 def spot(sight, at) -> np.ndarray:
     """(RINGS, SPOKES) — пятно цели `at` (рад, система головы) на лог-полярной карте шириной её клетки, не уже фовеи:
     далёкая цель зовёт столько же нейронов, сколько близкая."""
-    from vision.eye import cell_dirs, default_eye
+    from vision.eye import cell_dirs, cell_of, default_eye
     ecc = np.asarray(sight.ecc, dtype=float)
     edge = np.asarray(sight.edge, dtype=float)
     cx, cy = cell_dirs(ecc, np.asarray(sight.alpha, dtype=float), sight.gaze)
-    far = float(np.hypot(float(at[0]) - float(sight.gaze[0]), float(at[1]) - float(sight.gaze[1])))
-    r = int(np.clip(np.searchsorted(edge, far, side="right") - 1, 0, ecc.size - 1))
+    r = int(cell_of(default_eye(), float(at[0]) - float(sight.gaze[0]), float(at[1]) - float(sight.gaze[1]))[0])
     sig = max(float(default_eye().thf), float(edge[r + 1] - edge[r]))
     return np.exp(-((cx - float(at[0])) ** 2 + (cy - float(at[1])) ** 2) / (2.0 * sig * sig))
 
@@ -124,6 +107,27 @@ def bias_field(prio: np.ndarray, pulls, sight) -> np.ndarray:
         return prio
     pull = sum(s * spot(sight, (bx, by)) for bx, by, s in pulls)
     return prio * (1.0 + pull)
+
+
+def path_rest(sight, reading, going, ahead: float, width) -> np.ndarray:
+    """ПУТЬ ЗОВЁТ ВЗГЛЯД ОДНИМ ПРОФИЛЕМ (поле безопасного хода — Gibson & Crooks 1938; смотрят туда, куда идут — Wilkie &
+    Wann 2003, Lappi 2014): открытость лучей хода (`rays` · `opened` показания пути — стоящее ⊕ края в их прожитом смысле;
+    лишь видимые лучи) зовёт сверх обычного видимых лучей, а луч, по которому тело идёт (`way`), — ещё темпом (`going`,
+    `Acts.going`) × своей открытостью. Каждая клетка карты читает профиль в своём поле — шириной `width` (не уже фовеи,
+    как пятно цели и решётка клетки) наибольшим откликом (Riesenhuber & Poggio 1999; Lampl и др. 2004), на высоте покоя
+    глаза; раздельные просветы разводит мода карты (`_mode`; Amari 1977), не разрез пути. `ahead` — куда идёт тело в голове,
+    рад (`Head.feel`): луч хода t лежит в голове на t + `ahead`. Тела нет (`going` None) или путь не прочитан — не зовёт.
+    → (RINGS, SPOKES) в доле открытого."""
+    from vision.eye import EYE_REST_DEG, cell_dirs, default_eye
+    cx, cy = cell_dirs(np.asarray(sight.ecc, dtype=float), np.asarray(sight.alpha, dtype=float), sight.gaze)
+    if going is None or reading is None or reading["rays"] is None:
+        return np.zeros_like(cx)
+    r, o, way = np.asarray(reading["rays"], dtype=float), np.asarray(reading["opened"], dtype=float), float(reading["way"])
+    p = np.clip(o - float(o.mean()), 0.0, None) + float(going) * o * (np.abs(r - way) <= 0.5 * float(default_eye().thf))
+    a = np.remainder(cx - float(ahead) + np.pi, 2.0 * np.pi) - np.pi                 # клетка в системе хода
+    s = np.broadcast_to(np.asarray(width, dtype=float), cx.shape)
+    h = (p[None, None, :] * np.exp(-(a[..., None] - r[None, None, :]) ** 2 / (2.0 * s[..., None] ** 2))).max(axis=-1)
+    return h * np.exp(-(cy + np.radians(EYE_REST_DEG)) ** 2 / (2.0 * s * s))
 
 
 def _mode(over: np.ndarray, dirs, width) -> np.ndarray:
@@ -202,16 +206,17 @@ def gaze_process(drive: np.ndarray, rest, state: dict, region, dirs, *, dt: floa
 
 
 class Gaze:
-    """Состояние взгляда: фиксация (`hold`), прошлый взгляд (`eye`), метки осмотра (`marks`), счёт отпущенных фиксаций
-    (`fixation`: внимание к вещи держится, пока держится та же фиксация — `ThingFloor`)."""
+    """Состояние взгляда: фиксация (`hold`), прошлый взгляд (`eye`), метки осмотра (`marks`), счёт фиксаций (`fixation`:
+    фиксация — промежуток между саккадами, каждая саккада начинает новую — Rayner 1998; Land & Tatler 2009; внимание к вещи
+    держится, пока держится та же фиксация — `ThingFloor`)."""
 
     def __init__(self):
-        # фиксация — процесс (`colliculus.gaze_process`): build — накопленное · held_s — с мира · dir — рад · extent — рад ·
-        #   jump — прыжок на следующий миг (дальше фовеи — саккада) · taken — сколько вида поле взяло
-        self.hold: dict = {"build": None, "held_s": 0.0, "dir": None, "extent": 0.0, "jump": 0.0, "taken": 0.0}
+        # фиксация — процесс (`colliculus.gaze_process`): build — накопленное · held_s — с мира · dir — цель, рад (за орбитой —
+        #   дальше глаза) · jump — прыжок глаза на следующий миг (дальше фовеи — саккада) · taken — сколько вида поле взяло
+        self.hold: dict = {"build": None, "held_s": 0.0, "dir": None, "jump": 0.0, "taken": 0.0}
         self.eye = None                  # рад, система головы; None — ещё не смотрел
         self.marks = Marks()
-        self.fixation = 0                # отпущенных фиксаций
+        self.fixation = 0                # фиксаций: саккад с первого взгляда
 
     @property
     def held(self):
@@ -219,17 +224,17 @@ class Gaze:
         return self.hold["dir"]
 
     def let_go(self) -> None:
-        """Взгляд отпускает держимое — фиксация кончилась."""
+        """Взгляд отпускает держимую цель; глаз стоит, где стоял, — фиксацию кончит саккада."""
         st = self.hold
         st["dir"] = st["build"] = None
-        st["held_s"], st["extent"], st["taken"] = 0.0, 0.0, 0.0
-        self.fixation += 1
+        st["held_s"], st["taken"] = 0.0, 0.0
 
     def now(self, turn, flip: bool) -> tuple:
-        """Куда глаз смотрит в этот миг → (взгляд, рад, система головы; поворот глаза за миг; саккада ли). Держимая точка —
+        """Куда глаз смотрит в этот миг → (взгляд, рад, система головы; поворот глаза за миг; саккада ли). Держимая цель —
         навстречу голове (VOR: `turn` — её поворот за шаг, рад); держать нечего — глаз стоит (сначала — в покое
-        `EYE_REST_DEG`); голова обернулась или вернулась (`flip`) — взгляд заново; за орбитой глаза (`EYE_ORBIT_DEG`: тела, не
-        кадра) — отпускает."""
+        `EYE_REST_DEG`); голова обернулась или вернулась (`flip`) — взгляд заново. Глаз — зажатый носитель цели в орбите
+        (`EYE_ORBIT_DEG`: тела, не кадра): за орбитой глаз ждёт у упора, цель доносит голова — медленная часть сдвига взгляда
+        головой (Guitton & Volle 1987; Freedman & Sparks 1997), и VOR возвращает глаз внутрь."""
         from vision.eye import EYE_ORBIT_DEG, EYE_REST_DEG, default_eye
         st = self.hold
         orb = float(np.radians(EYE_ORBIT_DEG))
@@ -244,104 +249,75 @@ class Gaze:
             # голова обернулась или вернулась: держать нечего, взгляд заново, как на саккаде
             self.let_go()
             g = (0.0, -float(np.radians(EYE_REST_DEG)))
-        c = (float(np.clip(g[0], -orb, orb)), float(np.clip(g[1], -orb, orb)))
-        if c != (float(g[0]), float(g[1])) and st["dir"] is not None:   # за орбитой — держать нечем
-            self.let_go()
+        c = (float(np.clip(g[0], -orb, orb)), float(np.clip(g[1], -orb, orb)))   # глаз — у цели или у упора
         prev = self.eye
         eye = (0.0, 0.0) if prev is None else (c[0] - prev[0], c[1] - prev[1])
         # прыжок дальше фовеи, первый взгляд или оборот — магно молчит
         saccade = prev is None or jump > float(default_eye().thf) or bool(flip)
+        self.fixation += int(saccade)
         self.eye = c
         return self.eye, eye, saccade
 
     def next(self, m, mem, pulls, reading, going, wanted, own, dt) -> None:
         """Куда смотреть дальше — процесс по снимку мига `m` и тому, что дано сверху. Метки едут с миром и метят этот взгляд;
-        слежение — держимая точка едет со сдвигом куска под фовеей (`InnerEye.held_shift`), разрыв мира (неожиданность ≥ 1)
-        отпускает; побуждение — `saccade_field` ⊕ расхождение с местом, которое ждётся (`mem`, `PlaceFloor.mismatch`), ⊕ тяги мысли
-        (`pulls` — где вещи, которые она держит); покой — путь идущего (`going` — темп, None — тела нет; `reading` — показание
-        пути), просветы, акт (`wanted` — его целевая волна); к базе — пружина орбиты, с шеей — всей цепи (`own["neck"]`).
-        Держит, пока накопление не зажжёт саккаду; промах поправит следующее накопление; идущую фиксацию торможение возврата
-        не гасит (`spare`)."""
+        слежение — держимая цель едет со сдвигом куска под фовеей (`InnerEye.held_shift`), разрыв мира (неожиданность ≥ 1)
+        отпускает; держимое — что сетчатка у цели покрывает: фовея у цели ⊕ клетка, что цель вмещает (`cell_of`); не покрывает
+        видимого (цель ушла с кадра) — отпускает; побуждение — `saccade_field` ⊕ расхождение с местом, которое ждётся (`mem`,
+        `PlaceFloor.mismatch`), ⊕ тяги мысли (`pulls` — где вещи, которые она держит); покой — путь одним профилем
+        (`path_rest`: `going` — темп, None — тела нет; `reading` — показание пути), акт (`wanted` — его целевая волна); к базе —
+        пружина орбиты, с шеей — всей цепи (`own["neck"]`). Держит, пока накопление не зажжёт саккаду; промах поправит
+        следующее накопление; идущую фиксацию торможение возврата не гасит (`spare`)."""
         from house.laws import MOMENT_S
-        from vision.eye import cell_dirs, default_eye
+        from vision.eye import EYE_ORBIT_DEG, cell_dirs, cell_of, default_eye
         st = self.hold
         fld, sight = m["field"], m["sight"]
+        g0 = (float(sight.gaze[0]), float(sight.gaze[1]))                    # где глаз
         self.marks.carry(fld.shift_at, fld.unexplained_at, own["step_s"])   # метки едут с миром и тают его остатком
         self.marks.inspect(sight.gaze)                                       # фиксация метит своё направление
         eye = default_eye()
+        cx, cy = cell_dirs(sight.ecc, sight.alpha, sight.gaze)
         d0 = st["dir"]
-        if d0 is not None and float(m["world"]["surprise"]) < TORN:
+        if d0 is not None and float(m["surprise"]) < TORN:
             s = fld.held_shift()
             turn = own["turn"]
             d0 = st["dir"] = (float(d0[0] + s[0] + turn[0]), float(d0[1] + s[1] + turn[1]))
         else:
             self.let_go()
             d0 = None
+        region = held = None
+        if d0 is not None:
+            # держимое — что сетчатка у цели покрывает: фовея у цели ⊕ клетка, чьё поле цель вмещает (за орбитой фовея
+            #   глаза до цели не достаёт); на пути едет с дорогой, назад — саккадой: пила водителя (Lappi & Lehtonen 2013;
+            #   Authié & Mestre 2011)
+            r, k, inside = cell_of(eye, d0[0] - g0[0], d0[1] - g0[1])
+            region = np.hypot(cx - float(d0[0]), cy - float(d0[1])) <= float(eye.thf)
+            if inside:
+                region[r, k] = True
+            held = region & np.asarray(sight.seen, dtype=bool)
+            if not held.any():                                       # цель ушла с видимого — держать нечем
+                self.let_go()
+                d0 = region = held = None
         prio, broke = saccade_field(sight, fld, self.marks, spare=d0, mem=mem)
         if pulls:
             prio = bias_field(prio, pulls, sight)
-        cx, cy = cell_dirs(sight.ecc, sight.alpha, sight.gaze)
-        go = self._going(going, reading, own)
-        if go is not None:
-            # путь идущего — слагаемым, на полном ходу весом самого заметного: гладкая дорога пуста, множить нечего
-            rest = float(go[2]) * float(prio.max()) * spot(sight, go)
-        else:
-            rest = np.zeros_like(prio)
-        # просветы зовут взгляд все
-        for ox, oy, share in self._openings(going, reading, own):
-            rest = rest + share * float(prio.max()) * spot(sight, (ox, oy))
-        # акт зовёт взгляд весом самого заметного; к базе глаз тянет пружина орбиты (`gaze_process`)
+        width = np.maximum(float(eye.thf), np.diff(np.asarray(sight.edge, dtype=float)))[:, None]   # пятно клетки
+        # путь — слагаемым, весом самого заметного: гладкая дорога пуста, множить нечего; акт — тоже; к базе глаз тянет
+        #   пружина орбиты (`gaze_process`)
+        rest = float(prio.max()) * path_rest(sight, reading, going, own["ahead"], width)
         if wanted is not None:
             top = float(wanted.max())
             rest = rest + float(prio.max()) * (wanted / top if top > 0.0 else 0.0)
-        region = None
-        if d0 is not None:
-            # держимое — фовея ⊕ протяжённость; на пути едет с дорогой, назад — саккадой: пила водителя (Lappi & Lehtonen
-            #   2013; Authié & Mestre 2011)
-            reach = max(float(eye.thf), float(st["extent"]))
-            region = np.hypot(cx - float(d0[0]), cy - float(d0[1])) <= reach
+        if held is not None:
             # взятое полем: 1 − Π(1 − μ) (`A = P + μE`); саккада (μ = 0) не берёт
-            held = region & np.asarray(sight.seen, dtype=bool)
-            if bool(held.any()):
-                st["taken"] = 1.0 - (1.0 - float(st["taken"])) * (1.0 - float(np.asarray(fld.unexplained)[held].mean()))
+            st["taken"] = 1.0 - (1.0 - float(st["taken"])) * (1.0 - float(np.asarray(fld.unexplained)[held].mean()))
         # копит в меру взятого полем; где мир порвал продолжение — сразу, мерой необъяснённого
         tore = np.asarray(fld.unexplained, dtype=float) * (np.asarray(broke) > 0.0)
         target = gaze_process(prio, rest, st, region, (cx, cy), dt=dt, moment=MOMENT_S, broke=broke,
-                              taken=1.0 - (1.0 - float(st["taken"])) * (1.0 - tore), neck=own["neck"],
-                              width=np.maximum(float(eye.thf), np.diff(np.asarray(sight.edge, dtype=float)))[:, None])
-        g0 = (float(sight.gaze[0]), float(sight.gaze[1]))
+                              taken=1.0 - (1.0 - float(st["taken"])) * (1.0 - tore), neck=own["neck"], width=width)
         if target is not None:
-            # протяжённость — в масштабе клетки под целью
-            at = (float(target[0]) - g0[0], float(target[1]) - g0[1])
-            r = int(np.clip(np.searchsorted(sight.edge, float(np.hypot(*at)), side="right") - 1, 0, len(sight.ecc) - 1))
-            base = d0 if d0 is not None else g0
-            st["jump"] = float(np.hypot(float(target[0]) - base[0], float(target[1]) - base[1]))
+            # прыжок — глаза, от того, где глаз, до того, куда он встанет (за орбитой — до упора; цель доносит голова)
+            orb = float(np.radians(EYE_ORBIT_DEG))
+            st["jump"] = float(np.hypot(float(np.clip(target[0], -orb, orb)) - g0[0],
+                                        float(np.clip(target[1], -orb, orb)) - g0[1]))
             st["dir"] = (float(target[0]), float(target[1]))
             st["taken"] = 0.0
-            st["extent"] = found_extent(prio + broke + rest, at, sight.ecc, sight.alpha, sight.edge,
-                                        float(sight.edge[r + 1] - sight.edge[r]))
-
-    @staticmethod
-    def _going(going, reading, own) -> "tuple | None":
-        """Идущее тело смотрит в фокус расширения (Gibson 1950; Ebrahimpour и др. 2016) — туда, куда идёт (`way` показания пути:
-        дуга, по которой тело идёт), на высоте покоя глаза, в меру темпа (`going`, `Acts.going`) и открытости своего пути
-        (`open`; не прочитан — «не знаю», ½): закрытый путь просветы не перезывает; просветы зовут взгляд отдельно
-        (`_openings`), тело идёт за взглядом. → (x, y рад, сила) или None; в ландшафт — слагаемым, не множителем."""
-        from body.self_motion import at_rest
-        from house.laws import HALF_SATURATED
-        if going is None or not going > 0.0:
-            return None
-        way = None if reading is None else reading["way"]
-        opened = HALF_SATURATED if reading is None or reading["open"] is None else float(reading["open"])
-        # голова назад — путь позади тела
-        x, y = at_rest(own["travel"] + (0.0 if way is None else float(way)), own["head"])
-        return (float(x), float(y), float(going) * opened)
-
-    @staticmethod
-    def _openings(going, reading, own) -> list:
-        """Невыбранные просветы (`ways` показания пути) зовут взгляд на высоте покоя глаза силой в доле выбранного; спад хода их
-        не ослабляет; тела в мире нет (`going` None) — путей нет. → [(x, y рад, доля), …]."""
-        from body.self_motion import at_rest
-        if going is None or reading is None:
-            return []
-        return [(*at_rest(own["travel"] + float(a), own["head"]), float(s)) for a, s in reading["ways"]]

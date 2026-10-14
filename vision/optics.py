@@ -1,5 +1,6 @@
-"""Оптика глаза — до клеток: кадр каждой камеры → пирамиды октав светлоты и цвета (`frames`; у потока — записью устройства);
-закон источника кладёт направление головы в точку кадра (`_to_px`). Читает `vision.eye`.
+"""Оптика глаза — до клеток: кадр каждой камеры → пирамиды октав светлоты и цвета (`frames`; uint8 трёх плоскостей на
+видеокарте — записью устройства с первого кадра); закон источника — пара дырочных камер, развёрнутых наружу, — кладёт
+направление головы в точку кадра (`_to_px`). Читает `vision.eye`.
 """
 from __future__ import annotations
 
@@ -16,71 +17,40 @@ CAM = (3584, 120.0)        # ширина, пиксели ⊕ поле, град
 
 OCTAVES = 6
 
-# ОБЪЕКТИВ (закон источника): радиус в фокусах от угла θ к оси камеры: дырочный tg θ, равноугольный θ,
-#   равновеликий 2·sin θ/2, стереографический 2·tg θ/2, Каннала — Брандт θ + k₁θ³…k₄θ⁹ (Kannala & Brandt 2006).
-#   Точек на стерадиан: дырочный f²·sec³θ (к краю гуще), равновеликий f² всюду.
-_RADIAL = {
-    "pinhole": lambda t, k, xp: xp.tan(t),
-    "equidistant": lambda t, k, xp: t,
-    "equisolid": lambda t, k, xp: 2.0 * xp.sin(0.5 * t),
-    "stereographic": lambda t, k, xp: 2.0 * xp.tan(0.5 * t),
-    "kannala_brandt": lambda t, k, xp: t * (1.0 + t * t * (k[0] + t * t * (k[1] + t * t * (k[2] + t * t * k[3])))),
-}
-PINHOLE = ("pinhole", 0.0, 0.0, 0.0, 0.0)               # закон без «lens»
 AXIS = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)    # камера по оси головы
 
 
-def lens_of(law) -> tuple:
-    """Закон источника → объектив: «lens» — имя из `_RADIAL`, «lens_k» — k₁…k₄ Каннала — Брандт; без «lens» — дырочный."""
-    if "lens" not in law:
-        return PINHOLE
-    assert str(law["lens"]) in _RADIAL, law["lens"]
-    k = tuple(float(v) for v in law["lens_k"]) if "lens_k" in law else ()
-    return (str(law["lens"]),) + (k + (0.0,) * 4)[:4]
-
-
 def optics_of(law) -> dict:
-    """Закон источника → оптика, одно чтение на весь дом: «fov_deg» (охват ширины кадра через объектив), «toe» (разворот
-    наружу), «tilt» (вверх +), «roll» (правым краем вниз +), град; объектив; «planes». Не объявлено — того у источника нет:
-    `CAM`, ровная дырочная пара, RGB."""
+    """Закон источника → оптика, одно чтение на весь дом: «fov_deg» (охват ширины кадра), «toe» (разворот наружу, град),
+    «planes». Не объявлено — того у источника нет: `CAM`, параллельная пара, RGB. Объектив иной формы, наклон или крен пары
+    вернутся строкой закона с первым источником, что их объявит."""
     return {"fov_deg": float(law["fov_deg"]) if "fov_deg" in law else CAM[1],
             "toe_deg": float(law["toe"]) if "toe" in law else 0.0,
-            "tilt_deg": float(law["tilt"]) if "tilt" in law else 0.0,
-            "roll_deg": float(law["roll"]) if "roll" in law else 0.0,
-            "lens": lens_of(law), "planes": str(law["planes"]) if "planes" in law else "RGB"}
+            "planes": str(law["planes"]) if "planes" in law else "RGB"}
 
 
-def mount(yaw: float = 0.0, pitch: float = 0.0, roll: float = 0.0) -> tuple:
-    """Поворот камеры в голове (рад): связка наклонена на `pitch`, накренена на `roll`, камера в ней развёрнута на `yaw`
-    (вправо +) — повороты, не сумма углов → оси камеры строками в осях головы (x вправо, y вверх, z вперёд; 9 чисел): Cᵀ,
-    C = R_наклон·R_крен·R_разворот."""
+def mount(yaw: float = 0.0) -> tuple:
+    """Камера в голове, развёрнутая на `yaw` (рад, вправо +) → оси камеры строками в осях головы (x вправо, y вверх,
+    z вперёд; 9 чисел): Cᵀ, C = R_разворот."""
     cy, sy = float(np.cos(yaw)), float(np.sin(yaw))
-    cp, sp = float(np.cos(pitch)), float(np.sin(pitch))
-    cr, sr = float(np.cos(roll)), float(np.sin(roll))
-    c = (np.array([[1.0, 0.0, 0.0], [0.0, cp, sp], [0.0, -sp, cp]]) @ np.array([[cr, sr, 0.0], [-sr, cr, 0.0], [0.0, 0.0, 1.0]])
-         @ np.array([[cy, 0.0, sy], [0.0, 1.0, 0.0], [-sy, 0.0, cy]]))
-    return tuple(float(v) for v in c.T.ravel())
+    return tuple(float(v) for v in np.array([[cy, 0.0, sy], [0.0, 1.0, 0.0], [-sy, 0.0, cy]]).T.ravel())
 
 
-def eye_cams(toe_deg: float = 0.0, tilt_deg: float = 0.0, roll_deg: float = 0.0) -> tuple:
-    """Камеры пары (`mount`; град): наружу — левая на −toe, правая на +toe; общие наклон и крен."""
-    toe, tilt, roll = (float(np.radians(float(v))) for v in (toe_deg, tilt_deg, roll_deg))
-    return mount(-toe, tilt, roll), mount(toe, tilt, roll)
+def eye_cams(toe_deg: float = 0.0) -> tuple:
+    """Камеры пары (`mount`; град): наружу — левая на −toe, правая на +toe."""
+    toe = float(np.radians(float(toe_deg)))
+    return mount(-toe), mount(toe)
 
 
-def _to_px(cam, lens, f: float, w: int, h: int, tx, ty) -> tuple:
-    """Направление головы (tx, ty; рад, тензоры) → (x, y) кадра камеры `cam` (`mount`; f — точки) ⊕ не изображает ли ⊕ луч
-    (x′, y′, z′, tg tx, tg ty). (x, y) = центр + f·(x′, −y′)/d: d = z′ у дырочной (z′ ≤ 0 — не изображает), ρ/r(θ) у прочих
-    (на оси — z′). Дальше четверти оборота от оси головы направления нет ни у какой камеры."""
+def _to_px(cam, f: float, w: int, h: int, tx, ty) -> tuple:
+    """Направление головы (tx, ty; рад, тензоры) → (x, y) кадра дырочной камеры `cam` (`mount`; f — точки) ⊕ не изображает
+    ли ⊕ луч (x′, y′, z′, tg tx, tg ty). (x, y) = центр + f·(x′, −y′)/z′ (r = f·tg θ; z′ ≤ 0 — не изображает). Дальше
+    четверти оборота от оси головы направления нет ни у какой камеры."""
     torch, _dev = torch_device()
     X, Y = torch.tan(tx), torch.tan(ty)
     xc, yc, zc = X * cam[0] + Y * cam[1] + cam[2], X * cam[3] + Y * cam[4] + cam[5], X * cam[6] + Y * cam[7] + cam[8]
-    far = (tx.abs() >= 0.5 * np.pi) | (ty.abs() >= 0.5 * np.pi)
-    if lens[0] == "pinhole":
-        d, far = torch.clamp(zc, min=1e-6), far | (zc <= 0.0)
-    else:
-        rho = torch.hypot(xc, yc)
-        d = torch.where(rho > 0.0, rho / _RADIAL[lens[0]](torch.atan2(rho, zc), lens[1:], torch), zc)
+    far = (tx.abs() >= 0.5 * np.pi) | (ty.abs() >= 0.5 * np.pi) | (zc <= 0.0)
+    d = torch.clamp(zc, min=1e-6)
     return w * 0.5 + f * xc / d, h * 0.5 - f * yc / d, far, (xc, yc, zc, X, Y)
 
 
@@ -114,14 +84,13 @@ def _light(f, planes: str = "RGB") -> tuple:
 
 
 _RECORDED: dict = {}             # раскладка источника → записанное разложение кадра
-_SIGHTED: dict = {}              # раскладки, виденные раз: пишется повторившаяся (поток)
 
 
 def _recorded(eyes, geo, planes: str = "RGB") -> "dict | None":
-    """Повторившаяся раскладка источника (поток) — графом устройства: копия uint8 в закреплённую память ⊕ один повтор (числа
+    """Раскладка источника — графом устройства с первого кадра: копия uint8 в закреплённую память ⊕ один повтор (числа
     `_channels`/`_octaves` до бита). `eyes` — [(глаз, кадр | None)], левый первым → {глаз: октавы, "opp"/"ropp", "any",
-    "flat"}; None — не CUDA, не uint8 трёх плоскостей, кадр мельче октавы или раскладка видена впервые (кадр своей формы
-    раскладывается прямо). Записей ≤ 4. Копия кадра безопасна: прошлый уже доехал — его чтения тик забрал назад."""
+    "flat"}; None — не CUDA, не uint8 трёх плоскостей или кадр мельче октавы (кадр раскладывается прямо). Записей ≤ 4,
+    старейшая уходит. Копия кадра безопасна: прошлый уже доехал — его чтения тик забрал назад."""
     torch, dev = torch_device()
     if dev.type != "cuda" or any(x is not None and not (x.ndim == 3 and x.shape[2] >= 3 and x.dtype == np.uint8)
                                  for _k, x in eyes):
@@ -132,11 +101,6 @@ def _recorded(eyes, geo, planes: str = "RGB") -> "dict | None":
     key = (planes, geo.key) + tuple(None if x is None else x.shape for _k, x in eyes)
     rec = _RECORDED.get(key)
     fresh = rec is None
-    if fresh and _SIGHTED.setdefault(key, 0) < 1:
-        _SIGHTED[key] += 1
-        if len(_SIGHTED) > 64:
-            _SIGHTED.pop(next(iter(_SIGHTED)))
-        return None
     if fresh:
         if len(_RECORDED) >= 4:                             # старейшая уходит с буферами
             old = _RECORDED.pop(next(iter(_RECORDED)))
@@ -240,39 +204,33 @@ _GEOS: dict = {}                 # (оптика, кадр) → `_camgeo`
 
 
 def _camgeo(optics, shape) -> SimpleNamespace:
-    """Геометрия камер источника для `_to_px`, раз на источник → (f, lens, cams, w, h, key)."""
-    key = (float(optics["fov_deg"]), float(optics["toe_deg"]), float(optics["tilt_deg"]), float(optics["roll_deg"]),
-           tuple(optics["lens"]), int(shape[0]), int(shape[1]))
+    """Геометрия камер источника для `_to_px`, раз на источник → (f, cams, w, h, key)."""
+    key = (float(optics["fov_deg"]), float(optics["toe_deg"]), int(shape[0]), int(shape[1]))
     hit = _GEOS.get(key)
     if hit is None:
-        lens = tuple(optics["lens"])
-        hit = _GEOS[key] = SimpleNamespace(f=focal(lens, optics["fov_deg"], int(shape[1])), lens=lens,
-                                           cams=eye_cams(optics["toe_deg"], optics["tilt_deg"], optics["roll_deg"]),
+        hit = _GEOS[key] = SimpleNamespace(f=focal(optics["fov_deg"], int(shape[1])), cams=eye_cams(optics["toe_deg"]),
                                            w=int(shape[1]), h=int(shape[0]), key=key)
     return hit
 
 
 class Frames:
-    """Пирамиды обоих глаз (яркость, цвет с половины); `optics` — оптика числами, ключ свидетелей и записанных взглядов;
-    `geo` — `_camgeo`; `cam_shape` — кадр камеры (острота источника)."""
+    """Пирамиды обоих глаз (яркость, цвет с половины); `optics` — оптика числами (поле, разворот), ключ свидетелей и
+    записанных взглядов; `geo` — `_camgeo`; `cam_shape` — кадр камеры (острота источника)."""
 
-    __slots__ = ("grey", "opp", "right", "ropp", "fov", "lens", "optics", "geo", "cam_shape")
+    __slots__ = ("grey", "opp", "right", "ropp", "fov", "optics", "geo", "cam_shape")
 
     def __init__(self, grey, opp, right, optics, geo, cam_shape, ropp=None):
         self.grey, self.opp, self.right, self.fov = grey, opp, right, float(optics["fov_deg"])
         self.geo, self.cam_shape = geo, cam_shape
         self.ropp = ropp
-        self.lens = tuple(optics["lens"])
-        self.optics = (self.fov,) + tuple(round(float(optics[k]), 4) for k in ("toe_deg", "tilt_deg", "roll_deg")) + self.lens
+        self.optics = (self.fov, round(float(optics["toe_deg"]), 4))
 
 
-def frames(left, right=None, fov_deg: float = CAM[1], toe_deg: float = 0.0, planes: str = "RGB", lens=PINHOLE,
-       tilt_deg: float = 0.0, roll_deg: float = 0.0) -> "Frames":
+def frames(left, right=None, fov_deg: float = CAM[1], toe_deg: float = 0.0, planes: str = "RGB") -> "Frames":
     """Кадры пары → `Frames`, раз на кадр: пирамида от взгляда не зависит, от него — только сетка; у записанной раскладки
     разложение живёт до следующего кадра той же раскладки. Оптика — как у `optics_of`, град; `planes` — порядок плоскостей."""
     eyes = [("left", np.asarray(left)), ("right", None if right is None else np.asarray(right))]
-    opt = {"fov_deg": float(fov_deg), "toe_deg": float(toe_deg), "tilt_deg": float(tilt_deg), "roll_deg": float(roll_deg),
-           "lens": tuple(lens)}
+    opt = {"fov_deg": float(fov_deg), "toe_deg": float(toe_deg)}
     cam_shape = tuple(eyes[0][1].shape[:2])
     geo = _camgeo(opt, cam_shape)
     rec = _recorded(eyes, geo, planes)
@@ -285,16 +243,16 @@ def frames(left, right=None, fov_deg: float = CAM[1], toe_deg: float = 0.0, plan
                   opt, geo, cam_shape, ropp=None if ro is None or opp is None else _octaves(ro))
 
 
-def gaze_frac(rad, shape, fov_deg: float = CAM[1], cam=AXIS, lens=PINHOLE):
+def gaze_frac(rad, shape, fov_deg: float = CAM[1], cam=AXIS):
     """Угол головы (рад) → доля кадра камеры `cam` законом `_to_px`; вне [0, 1] — поле другого глаза."""
     torch, _dev = torch_device()
     h, w = int(shape[0]), int(shape[1])
     tx, ty = (torch.as_tensor(np.asarray(v, dtype=np.float64)) for v in (rad[0], rad[1]))
-    x, y, _far, _ray = _to_px(cam, lens, focal(lens, fov_deg, w), w, h, tx, ty)
+    x, y, _far, _ray = _to_px(cam, focal(fov_deg, w), w, h, tx, ty)
     u, v = x.numpy() / w, y.numpy() / h
     return (float(u), float(v)) if u.ndim == 0 else (u, v)
 
 
-def focal(lens, fov_deg: float, width: float) -> float:
-    """Фокус, точки: f·r(fov/2) = полуширина кадра `width`; один на обе оси; одно тело закона на дом."""
-    return 0.5 * float(width) / max(float(_RADIAL[lens[0]](np.radians(float(fov_deg)) * 0.5, lens[1:], np)), 1e-9)
+def focal(fov_deg: float, width: float) -> float:
+    """Фокус дырочной камеры, точки: f·tg(fov/2) = полуширина кадра `width`; один на обе оси; одно тело закона на дом."""
+    return 0.5 * float(width) / max(float(np.tan(np.radians(float(fov_deg)) * 0.5)), 1e-9)

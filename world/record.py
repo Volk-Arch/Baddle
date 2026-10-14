@@ -95,12 +95,8 @@ class Recording:
         return np.asarray(self.frames[int(i)])
 
 
-def open_set(name: "str | None" = None, n: "int | None" = None) -> "Recording | None":
-    """`RT_SET`/`N_FRAMES`; None, если записи нет."""
-    name = name or os.environ.get("RT_SET", "carla_full")
-    if n is None:
-        env = os.environ.get("N_FRAMES")
-        n = int(env) if env else None
+def open_set(name: str, n: "int | None" = None) -> "Recording | None":
+    """Запись `name` (первые `n` кадров; None — вся); None, если записи нет. Ручки окружения читают приборы сами."""
     try:
         return Recording(name, n)
     except FileNotFoundError:

@@ -1,6 +1,6 @@
-"""Runtime — дом: органы одним экземпляром, две двери чувств (кадр и закон источника — `feed_video_frame`; речь — у
-разговора), время мира (`live`): поле мысли — среда, живущая зерном уха, ночь — на своём миге (`MOMENT_S`); мысль — чтение
-потока среды; события наружу."""
+"""Runtime — дом: органы одним экземпляром, две двери чувств — тела (тонкий такт, `thin`) и света (кадр пары, `see`); речь — у
+разговора; время мира (`live`): поле мысли — среда, живущая зерном уха, ночь — на своём миге (`MOMENT_S`); мысль —
+чтение потока среды; события наружу."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ def _default_llm_config() -> LLMConfig:
 
 
 class Runtime(PersistenceMixin):
-    #: миг тела и химии, с мира (`house.laws`); у поля мысли мига нет
+    #: миг тела, с мира (`house.laws`); у поля мысли мига нет
     MOMENT_S = MOMENT_S
 
     def __init__(
@@ -37,34 +37,34 @@ class Runtime(PersistenceMixin):
         auto_load: bool = False,
     ):
         self.substrate = Substrate.fresh()
-        self.drive_run = None                          # прогон, что ведёт кадры мира — ручка api и судьи живого мира
+        # прогон, что кормит двери чувств и держит часы мира; объявляет себя сам, стартуя (харнесс — свой поток)
+        self.drive_run = None
         # мысль — чтение потока среды: бой и план (`memory.thought`)
         from memory.thought import Thought
         self.thought = Thought()
-        # разговор: лента реплик, сессии, голоса во времени мира, последнее услышанное (`speech.conversation.Talk`)
+        # разговор: лента реплик, голоса во времени мира (`speech.conversation.Talk`)
         from speech.conversation import Talk
         self.talk = Talk()
         # давление сна (Tononi SHY): прирост массы над массой пробуждения; приём потока делится на 1 + давление; зовёт ночь
         from memory.night import Night
         self.night = Night()
         self._pressure: float = 0.0
-        self._fed_at = float("-inf")                    # с мира, когда двери кадра кормили дом последний раз
+        self._fed_at = float("-inf")                    # с мира, когда двери чувств кормили дом последний раз
         from hearing.ear import Ear
-        self.ear = Ear(lambda: self.substrate.belief_core)   # ухо слышит в ширину среды дома
+        self.ear = Ear()                                # слух: код и время звука слова; в фазы проецирует среда
         self.llm_gateway = LLMGateway(llm_config or _default_llm_config())
-        if llm_config is None:
-            self._apply_runtime_config_file()
-        # часы мира: держит источник кадров (прогон и харнесс объявляют свой поток `clock_owner`) или стенка
+        # часы мира: держит источник кадров (`drive_run`) или стенка
         self._clock: float = 0.0
         self._night_at: float = self.MOMENT_S
         self._frame_dt: float = self.MOMENT_S          # кадр глаза держит увиденное на своё время
-        self.clock_owner = None
         self._due: list = []                           # ключи мира во времени: (с мира, порядок, что ложится)
         self._due_n = 0
         self._clock_thread: Optional[Any] = None
         self._clock_stop: Optional[Any] = None
         self.voice_thread = None                       # внутренний голос — вне такта, один
         self._birth_organs()
+        if llm_config is None:
+            self._apply_runtime_config_file()          # сеттер рта берёт имя под замком ядра — после рождения органов
         self.data_path: Optional[Path] = (
             Path(data_path).expanduser().resolve() if data_path is not None
             else (default_data_path() if auto_load else None)
@@ -93,6 +93,8 @@ class Runtime(PersistenceMixin):
                 os.replace(self.data_path, aside)
                 self._last_save_error = f"auto-load failed: {e}; the bundle is kept as {aside}"
                 print(f"[baddle] auto-load refused {self.data_path}: {e} — kept as {aside}", file=_sys.stderr)
+        from house.device import host_threads
+        host_threads()                                 # BLAS хоста — один поток; ставится заново на каждое рождение
 
     def _birth_organs(self) -> None:
         """Органы тела и зрения — по одному на дом. `_core` — один RLock ядра и гиппокампа (их пишут несколько потоков);
@@ -110,7 +112,7 @@ class Runtime(PersistenceMixin):
         self.body = Body(self.MOMENT_S)    # своё движение: интегралы каналов и отолитов, путь в своей одометрии
         self.head = Head()                 # шея и часы кадра
         self.path = Cone()                 # пространство тела
-        self.law = None                    # закон источника последнего тонкого тика (вход, не орган)
+        self.law = None                    # последний закон источника, вошедший дверью (вход, не орган)
         self.acts = Acts()                 # орган акта — один на тело: звенья, их мышцы, чем набегание грозит
         self.vision = Vision()
         self.place = PlaceFloor(self)
@@ -134,28 +136,31 @@ class Runtime(PersistenceMixin):
         self.at(self.heart.t_next, self._heartbeat)
         self.heart.systole(bc, t0)
 
-    # ── дверь кадра ──
+    # ── двери чувств: тело и свет ──
 
-    def feed_video_frame(self, frame, frame_right=None, depth_law=None, touch=False, dt=0.18, parvo=False) -> dict:
-        """Кадр пары ⊕ закон источника → след. `touch` — касание тела (исход акта). Тонкий такт (`parvo` ложно) — тело: чем такт прожит
-        (`house/moment.lived_moment`), каналы ⊕ отолиты (`Body.sense`), звенья (`motor_moment`, в след `motor`); глазной миг
-        (`eye_moment`) — у кого есть кадр: `frame` None — тонкий такт без глаза. `parvo` — поток глаза: тело не чувствует
-        (поворот копился бы вдвое) и не рулит; боль снизу тело чувствует само (вертикаль отолита). Увиденное держит
-        свою сборку в поле на `dt`. `scripts/_tracts.py` passes only the keywords named here: a renamed parameter silently
-        drops out."""
-        from house.moment import eye_moment, lived_moment, motor_moment
+    def thin(self, law: dict, touch, dt: float) -> dict:
+        """Тонкий такт — закон тика ⊕ касание (исход акта) за шаг мира `dt`: чем такт прожит (`house/moment.lived_moment`),
+        каналы ⊕ отолиты (`Body.sense`), звенья (`motor_moment`). → тяги {steer, throttle, neck}. Одни ворота тела —
+        здесь: закон без отолитов (`lives`) дверь отказывает вслух; источник без тела входит дверью света (`see`)."""
+        from body.self_motion import lives
+        from house.moment import lived_moment, motor_moment
+        if not lives(law):
+            raise ValueError("тонкий такт без отолитов (`g_lat` закона) — тела нет; источник без тела входит дверью света "
+                             "(`Runtime.see`)")
         self._fed_at = self._clock                      # дверь кормится — дом бодрствует (Moruzzi & Magoun 1949)
-        if not parvo:
-            lived_moment(self, depth_law, dt, bool(touch))
-            self.body.sense(depth_law, dt)
-        if depth_law is not None:
-            self.law = depth_law
-        if frame is not None:
-            self._frame_dt = float(dt)
-        trace = {} if frame is None else eye_moment(self, frame, frame_right, depth_law, dt)
-        if not parvo:
-            trace["motor"] = motor_moment(self, depth_law, dt)
-        return trace
+        lived_moment(self, law, dt, bool(touch))
+        self.body.sense(law, dt)
+        self.law = law
+        return motor_moment(self, law, dt)
+
+    def see(self, frame, frame_right, law: dict, dt: float) -> dict:
+        """Кадр пары ⊕ закон этого кадра → миг глаза (`house/moment.eye_moment`) → след {paired, pulls}. Тело здесь не
+        чувствует (поворот копился бы вдвое) и не рулит; увиденное держит свою сборку в поле на `dt`."""
+        from house.moment import eye_moment
+        self._fed_at = self._clock
+        self.law = law
+        self._frame_dt = float(dt)
+        return eye_moment(self, frame, frame_right, law, dt)
 
     def feel(self, felt, dt: float) -> None:
         """Ощущения тела (ключ, волна, сила) тянут подачу среды на время такта `dt`; под замком ядра."""
@@ -165,12 +170,14 @@ class Runtime(PersistenceMixin):
                 bc.afferent(key, ph, self._clock, self._clock + float(dt), a)
 
     def sense(self, items) -> None:
-        """Увиденное (вещь, её имя, место) держит свою сборку в поле, пока длится кадр; под замком ядра."""
+        """Увиденное держит свою сборку в поле, пока длится кадр (`items` — (ключ, волна | None): место — своим портретом,
+        вещь — ключом своего узла); под замком ядра."""
         self.substrate.belief_core.sense(items, self._clock, self._clock + self._frame_dt)
 
     def sleep(self) -> dict:
-        """Ночь — консолидация без языка, под замком ядра: спад веры (ям и рёбер), гиппокампа, мест, вещей (что отпустила
-        среда, этаж вещей забывает); проснулся — масса пробуждения нынешняя. → {belief, hippocampus, scene_views, things}."""
+        """Ночь — консолидация без языка, под замком ядра: спад веры (ям и рёбер), гиппокампа, мест; указатели внимания
+        гаснут (объектные файлы, внимание, встречи); проснулся — масса пробуждения нынешняя. → {belief, hippocampus,
+        scene_views, things}."""
         with self._core:
             released = self.substrate.belief_core.rem_downscale()
             out: dict = {"belief": {"pruned": len(released)},
@@ -191,7 +198,8 @@ class Runtime(PersistenceMixin):
             bc = self.substrate.belief_core
             while True:
                 t = min(self._night_at, self._due[0][0] if self._due else float("inf"), self._clock)
-                for settled in self.thought.moment(bc.live_to(t, self._pressure), bc, self.talk.addressed):
+                for settled in self.thought.moment(bc.live_to(t, self._pressure), bc,
+                                                   self.talk.voice_end("settled_thought")):
                     self._settled(settled)
                 if self._due and self._due[0][0] <= t + 1e-9:          # 1e-9 — округление суммы шагов
                     heapq.heappop(self._due)[2]()
@@ -225,8 +233,8 @@ class Runtime(PersistenceMixin):
         return max(float(self._clock), float(self.talk.voice_end(voice)))
 
     def hear_out(self, until: "float | None" = None) -> None:
-        """Сказанное звучит до `until` (всё поставленное — без него): часы держит мир (стенка, кадры) — ждать, пока
-        прозвучит; никто или держатель ушёл — прожить самому."""
+        """Сказанное звучит до `until` (всё поставленное — без него): часы держит мир (стенка или прогон `drive_run`) — ждать,
+        пока прозвучит; никто или держатель ушёл — прожить самому."""
         import time as _time
         end = self.talk.end() if until is None else float(until)
         while self._clock < end - 1e-9:
@@ -236,10 +244,9 @@ class Runtime(PersistenceMixin):
             _time.sleep(0.02)
 
     def _clock_owned(self) -> bool:
-        """Часы держит кто-то, кроме того, кто говорит: стенка или поток, что ведёт кадры (прогон, харнесс — `clock_owner`)."""
+        """Часы держит кто-то, кроме того, кто говорит: стенка или живой прогон `drive_run` (харнесс — свой поток)."""
         wall = self._clock_thread is not None and self._clock_thread.is_alive()
-        own = self.clock_owner is not None and self.clock_owner.is_alive()
-        return wall or own
+        return wall or (self.drive_run is not None and self.drive_run.is_alive())
 
     def start_wall_clock(self) -> None:
         from house.clocks import start_wall_clock
@@ -248,9 +255,6 @@ class Runtime(PersistenceMixin):
     def stop_wall_clock(self) -> None:
         from house.clocks import stop_wall_clock
         stop_wall_clock(self)
-
-    def session_indices(self, session_id: str) -> list[int]:
-        return self.talk.session(session_id)
 
     # ── мысль ──
 
@@ -263,29 +267,24 @@ class Runtime(PersistenceMixin):
             self._voice(out["itog"])
 
     def _voice(self, itog: list) -> None:
-        """Внутренний голос вне такта: назвать свежий чанк, произнести мысль; пока звучит первый — второго нет."""
+        """Внутренний голос вне такта — рот один: занят, пока круг разговора отвечает, пока идёт свой вызов языка и пока
+        звучит своя фраза; сказать нечего (итог короче двух) — молчит."""
         import threading
         t = self.voice_thread
-        if t is not None and t.is_alive():
+        if (len(itog) < 2 or self.talk.addressed is not None or (t is not None and t.is_alive())
+                or self._clock < self.talk.voice_end("settled_thought")):
             return
-
-        def speak():
-            try:
-                self._name_chunk()
-            except Exception:
-                swallowed()
-            self._say(itog)
-        self.voice_thread = threading.Thread(target=speak, daemon=True)
+        self.voice_thread = threading.Thread(target=self._say, args=(itog,), daemon=True)
         self.voice_thread.start()
 
     def _say(self, itog: list) -> None:
         """Путь боя → фраза рта (`inner_voice.phrase`) → лента и событие; своё слово — в поле своим голосом: бой, что оно
-        откроет, уже озвучен. Пока отвечает круг разговора — молчит."""
+        откроет, пока звучит, — его эхо. Круг разговора взял рот, пока шёл вызов, — своя фраза отпадает."""
         from speech.conversation import read_into_field
         from speech.inner_voice import phrase
-        if self.talk.addressed is not None or len(itog) < 2:
-            return
         text, own = phrase(itog, self.llm_gateway, self.held() if self.llm_gateway.active() else None)
+        if self.talk.addressed is not None:
+            return
         mid = self.talk.record("baddle", text[:300], via="settled_thought")
         self.emit("thought", {"text": text[:400], "itog": itog[:6], "node_id": int(mid)})
         if own:
@@ -293,27 +292,6 @@ class Runtime(PersistenceMixin):
                 read_into_field(self, text, source="settled_thought")   # «сам додумался»
             except Exception:
                 swallowed()
-
-    def _name_chunk(self) -> None:
-        """Слово рта безымянному держимому чанку (`inner_voice.theme_word`); среда принимает, если резонанс с членами выше бара
-        (`name_gate`); имя звучит своим голосом — рот учит ухо."""
-        from speech.inner_voice import said, theme_word
-        with self._core:
-            cands = self.substrate.belief_core.unnamed_held_chunks()
-            if not cands:
-                return
-            key = cands[0]
-            members = said(self.substrate.belief_core, [key])
-        if len(members) < 2 or not self.llm_gateway.active():
-            return
-        name = theme_word(members, self.llm_gateway, self.held())
-        nph = self.ear.wave(name) if name is not None else None
-        if nph is None:
-            return
-        with self._core:
-            named = self.substrate.belief_core.name_chunk(key, name, nph)
-        if named:
-            self.emit("chunk_named", {"name": name, "members": members[:6], "chunk": str(key)})
 
     def theme(self, k: int = 64) -> list:
         """О чём мысль — чтение среды (`speech.conversation.field_theme`)."""
@@ -323,12 +301,11 @@ class Runtime(PersistenceMixin):
 
     def held(self) -> dict:
         """Что дом держит сейчас — рту (`LLMGateway.chat`), под замком ядра: каждая строка — выход своего органа."""
-        from speech.language import causal_lines, held_names
+        from speech.language import held_names
         with self._core:
             bc = self.substrate.belief_core
             theme = [str(w) for w in self.theme()]
             return {"name": self.substrate.name, "theme": theme, "names": held_names(bc, theme),
-                    "causal": causal_lines(bc, self.talk.last_heard),
                     "body": self.vestibular.words(bc.held_keys()),
                     "going": self.acts.how_i_go(self.law, self.body.flow, self.path.reading),
                     "where": self.place.where_am_i(),
@@ -341,16 +318,15 @@ class Runtime(PersistenceMixin):
 
     # ── разговор ──
 
-    def chat(self, text: str, session_id: str | None = None,
-             prev_session_indices: list[int] | None = None) -> tuple[str, int, list[str]]:
-        """→ (ответ, id узла ответа, строки резонанса)."""
+    def chat(self, text: str) -> tuple[str, int, list[str]]:
+        """→ (ответ, индекс ответа в ленте, строки резонанса)."""
         from speech.conversation import execute
-        return execute(self, text, session_id=session_id, prev_session_indices=prev_session_indices)
+        return execute(self, text)
 
     def _mass(self) -> float:
         """Масса хранилищ, которые спускает ночь."""
         return (float(self.substrate.belief_core.mass()) + float(self.substrate.hippocampus.mass())
-                + self.thing.mass() + self.place.mass())
+                + self.place.mass())
 
     # ── события наружу ──
 

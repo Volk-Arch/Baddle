@@ -4,7 +4,6 @@ from __future__ import annotations
 from flask import Blueprint, jsonify, request
 
 from .._core import get_runtime
-from house.swallow import swallowed
 
 bp = Blueprint("config", __name__)
 
@@ -64,15 +63,14 @@ def api_config():
             settings["model"] = str(data["model"])
         if "max_tokens" in data:
             try:
-                settings["max_tokens"] = max(256, min(32000, int(data["max_tokens"])))
-            except (TypeError, ValueError):
-                swallowed()
-        if "name" in data and str(data.get("name") or "").strip():
-            settings["name"] = str(data["name"]).strip()[:40]
-        try:
-            rt.configure(settings)
-        except Exception:
-            swallowed()
+                settings["max_tokens"] = int(data["max_tokens"])
+            except (TypeError, ValueError, OverflowError):
+                return jsonify({"ok": False, "error": "max_tokens: целое число"}), 400
+        name = str(data.get("name") or "").strip()
+        if name:
+            settings["name"] = name[:40]
+        rt.configure(settings)                  # приводит и ограничивает сам: здесь уже разобрано
+        rt.persist_runtime_config()
     from speech import mouth as piper_voice
     return jsonify({
         "api_url": rt.llm_gateway.config.api_url,

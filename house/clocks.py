@@ -24,10 +24,7 @@ def start_auto_save(rt: "Runtime", interval_seconds: float = 300.0) -> None:
     def _loop() -> None:
         rt._save_stop_event.wait(timeout=rt.auto_save_interval_seconds)
         while not rt._save_stop_event.is_set():
-            try:
-                rt.save()
-            except Exception:
-                swallowed()
+            rt.save()                              # не бросает: ошибку держит `persistence_status`
             rt._save_stop_event.wait(
                 timeout=rt.auto_save_interval_seconds,
             )
@@ -57,9 +54,9 @@ def start_wall_clock(rt: "Runtime") -> None:
         last = _time.monotonic()
         while not rt._clock_stop.is_set():
             now = _time.monotonic()
-            owner = rt.clock_owner
+            run = rt.drive_run
             wait = rt.MOMENT_S                     # мир держит часы — стенка лишь смотрит, не кончился ли он
-            if owner is None or not owner.is_alive():
+            if run is None or not run.is_alive():
                 try:
                     wait = rt.live(now - last)
                 except Exception:

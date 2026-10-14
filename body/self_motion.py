@@ -1,6 +1,6 @@
 """Своё движение тела: бегущие интегралы каналов и часов, ХОД (доля высоты глаза в секунду — отолиты за вычетом тяжести),
-путь в высотах глаза. Метров, спидометра и компаса нет; с дороги впереди хода не прочесть; место тела не переставляет.
-Углы в рад.
+путь — ход по курсу на каждом тонком такте, в высотах глаза. Метров, спидометра и компаса нет; с дороги впереди хода не
+прочесть; место тела не переставляет. Углы в рад.
 """
 from __future__ import annotations
 
@@ -22,20 +22,15 @@ def lives(law) -> bool:
     return law is not None and "g_lat" in law
 
 
-def on_head(az: float, el: float, neck: float) -> tuple:
-    """Направление тела (`az` вправо, `el` вверх, рад) → система головы: поворот шеи (проприоцепция) вычитается по кругу."""
-    return math.remainder(float(az) - float(neck), 2.0 * math.pi), float(el)
+def hands(law) -> bool:
+    """Руки свои: закон источника объявляет органы управления (`throttle` — педаль под своей ногой) — исход акта мой; в
+    чужих руках (показ учителя, запись) тело — пассажир."""
+    return lives(law) and "throttle" in law
 
 
 def looks_back(neck: float) -> bool:
     """Голова смотрит назад — дальше четверти оборота: тело идёт туда, куда она смотрит (передача — у мира)."""
     return abs(float(neck)) > 0.5 * math.pi
-
-
-def at_rest(az: float, neck: float) -> tuple:
-    """Азимут тела на высоте покоя глаза (`EYE_REST_DEG` ниже прямого) → система головы."""
-    from vision.eye import EYE_REST_DEG
-    return on_head(az, -math.radians(EYE_REST_DEG), neck)
 
 
 class Head:
@@ -52,10 +47,10 @@ class Head:
     def feel(self, took, law) -> dict:
         """Своё движение за шаг, до движения глаза (VOR): взятое тела за шаг (`Body.take`: поворот, тангаж, время, когда) ⊕
         шея = поворот головы; голова встаёт, как прочувствовала. `neck` закона источника кадра — шея, рад (у тела без шеи ключа
-        нет): дальше четверти оборота голова смотрит назад, и тело идёт туда, куда она смотрит. → {step_s, took, turn, when,
-        back, neck (None — шеи нет), head — голова на теле, рад, travel — куда идёт тело в его системе, рад, flip —
-        обернулась или вернулась}."""
-        neck = float(law["neck"]) if law is not None and "neck" in law else None
+        нет): дальше четверти оборота голова смотрит назад, и тело идёт туда, куда она смотрит. КУДА ИДЁТ ТЕЛО В ГОЛОВЕ —
+        одно чувство шеи (туловище в голове: Mergner и др. 1991): `ahead` = полоборота назад − шея, по кругу. → {step_s, turn,
+        when, back, neck (None — шеи нет), ahead — рад, flip — обернулась или вернулась}."""
+        neck = float(law["neck"]) if "neck" in law else None
         self.when = float(took[3])
         step_s = 0.0 if self._when_prev is None else max(0.0, self.when - self._when_prev)   # с
         self._when_prev = self.when
@@ -67,12 +62,13 @@ class Head:
         back = neck is not None and looks_back(neck)
         flip = self.back is not None and back != self.back
         self.back, self.neck = back, 0.0 if neck is None else neck
-        return {"step_s": step_s, "took": took, "turn": turn, "when": self.when, "back": back, "neck": neck,
-                "head": self.neck, "travel": math.pi if back else 0.0, "flip": flip}
+        return {"step_s": step_s, "turn": turn, "when": self.when, "back": back, "neck": neck,
+                "ahead": math.remainder(math.pi * back - self.neck, 2.0 * math.pi), "flip": flip}
 
 
 def _locked(law):
-    """Закон тела под его замком: тонкий такт пишет каналы, миг глаза читает и шагает — два потока."""
+    """Закон тела под его замком: тонкий такт пишет каналы и позу, миг глаза читает их на времени своего кадра — два
+    потока."""
     def run(self, *a, **k):
         with self._lock:
             return law(self, *a, **k)
@@ -83,8 +79,8 @@ def _locked(law):
 class Body:
     """Своё движение между кадрами; тонкий такт и миг глаза — два потока, тело держит свой замок."""
 
-    __slots__ = ("flow", "yaw_sum", "pitch_sum", "t_sum", "_seen", "x", "y", "heading", "walked", "_hist",
-                 "_seen_at", "_took", "_tilt", "_moment", "_run", "_lock")
+    __slots__ = ("flow", "yaw_sum", "pitch_sum", "t_sum", "_seen", "x", "y", "walked", "_hist", "_seen_at", "_tilt",
+                 "_moment", "_run", "_lock")
 
     def __init__(self, moment: float) -> None:
         self._lock = threading.RLock()
@@ -97,37 +93,39 @@ class Body:
         self.pitch_sum = 0.0    # тангаж, рад
         self.t_sum = 0.0        # с
         self._seen = (0.0, 0.0, 0.0)   # интегралы при прошлом чтении
-        self._took = (0.0, 0.0)        # взято, не проведено в путь (поворот, время)
-        self._hist: deque = deque(maxlen=64)   # (время мира, поворот, тангаж, время тела): часы тела — часы мира
+        self._hist: deque = deque(maxlen=64)   # (время мира, поворот, тангаж, время тела, x, y): часы тела — часы мира
         self._seen_at = None           # время мира прошлого чтения
         # путь — пространство тела (`body.path.Cone`), не карта: место его не правит; высот глаза, ноль — где проснулось
         self.x = 0.0
         self.y = 0.0
-        self.heading = 0.0      # курс, рад — интеграл своих каналов
         self.walked = 0.0       # пройдено своим ходом, высот глаза — не где оно
+
+    @property
+    def heading(self) -> float:
+        """Курс, рад — интеграл своих каналов."""
+        return float(self.yaw_sum) % (2.0 * math.pi)
 
     @_locked
     def sense(self, law, dt: float) -> None:
-        """Закон источника тонкого тика → приращение каналов, отолитов и часов: поворот и тангаж за тик, продольная сила и
-        тяжесть в мере роста тела (высота глаза — анатомия из закона); `t` закона — время мира кадра. Отолит не отличает
-        наклона от разгона: ХОД = ∫(сила − тяжесть, повёрнутая каналами) — внутренняя модель тяжести (Merfeld и др. 1999).
-        ПОКОЙ — сила неизменна целый миг: ход 0, тяжесть заново; первая сила мира — тоже тяжесть (тело просыпается стоя;
-        постоянного хода отолит не чувствует). Время назад — другой мир: тело просыпается стоя. Без отолитов тело не живёт и
-        его часы стоят (`lives` — один закон с актом)."""
-        if not lives(law):
-            return
+        """Закон источника тонкого тика → приращение каналов, отолитов, часов и позы: поворот и тангаж за тик, продольная сила
+        и тяжесть в мере роста тела (высота глаза — анатомия из закона); `t` закона — время мира кадра. Зовёт его лишь дверь
+        тела (`Runtime.thin`) и лишь с отолитами (`lives`); с ними источник объявляет тело целиком — высоту глаза, тяжесть, время
+        кадра (нет — громкий отказ, не умолчание); канал тангажа — если объявлен. Отолит не отличает наклона от разгона: ХОД =
+        ∫(сила − тяжесть, повёрнутая каналами) — внутренняя модель тяжести (Merfeld и др. 1999). ПОКОЙ — сила неизменна целый
+        миг: ход 0, тяжесть заново; первая сила мира — тоже тяжесть (тело просыпается стоя; постоянного хода отолит не
+        чувствует). Время назад — другой мир: тело просыпается стоя. ПОЗА — один интеграл на такт: ход за такт по курсу
+        каналов (`x`, `y`) и пройденное (`walked`) — пишет только тонкий такт."""
         dt = float(dt)                    # с мира; 0 — первый кадр
-        at = law["t"] if "t" in law else None
-        eh = float(law["eye_h"]) if "eye_h" in law else 0.0
-        felt = eh > 0.0 and "g_lon" in law
-        push = float(law["g_lon"]) / eh if felt else 0.0
-        g = float(law["gravity"]) / eh if felt else 0.0
-        if at is not None and self._hist and float(at) < self._hist[-1][0]:
+        at = float(law["t"])
+        eh = float(law["eye_h"])
+        push, g = float(law["g_lon"]) / eh, float(law["gravity"]) / eh
+        if self._hist and at < self._hist[-1][0]:
             self._hist.clear()
             self._run = None
             self.flow, self._tilt = 0.0, None
         self.yaw_sum += float(law["yaw_rate"]) * dt
-        self.pitch_sum += float(law["pitch_rate"]) * dt if "pitch_rate" in law else 0.0     # носом вверх — плюс
+        # носом вверх — плюс; канала тангажа нет (запись) — тангаж тела не меняется
+        self.pitch_sum += float(law["pitch_rate"]) * dt if "pitch_rate" in law else 0.0
         self.t_sum += dt
         if dt > 0.0 and (self._run is None or push != self._run[1]):
             self._run = (self.t_sum, push)      # сила сменилась — ряд заново
@@ -136,8 +134,11 @@ class Body:
             # проснулось или стоит: сила = тяжесть
             self._tilt = math.atan2(push, math.sqrt(max(g * g - push ** 2, 0.0))) - self.pitch_sum
         self.flow = 0.0 if calm else self.flow + (push - g * math.sin(self._tilt + self.pitch_sum)) * dt
-        if at is not None:
-            self._hist.append((float(at), self.yaw_sum, self.pitch_sum, self.t_sum))
+        step = self.flow * dt                                   # ход такта — по курсу каналов
+        self.x += step * math.cos(self.yaw_sum)
+        self.y += step * math.sin(self.yaw_sum)
+        self.walked += abs(step)
+        self._hist.append((at, self.yaw_sum, self.pitch_sum, self.t_sum, self.x, self.y))
 
     @_locked
     def arc(self, moment: float) -> "float | None":
@@ -154,30 +155,31 @@ class Body:
     @_locked
     def take(self, law) -> tuple:
         """Одно чтение на шаг мира на времени мира кадра (`t` закона источника; без него — всё прочувствованное) → (поворот,
-        тангаж, рад; время, с — с прошлого чтения; когда — время мира кадра, иначе часы тела)."""
-        at = law["t"] if law is not None and "t" in law else None
+        тангаж, рад; время, с — с прошлого чтения; когда — время мира кадра, иначе часы тела). Время назад — другой мир, как
+        у `sense`: чтение начинается заново; каждый читатель судит его на своих часах."""
+        at = law["t"] if "t" in law else None
         when = float(at) if at is not None else float(self.t_sum)
         if at is None:
             now = (self.yaw_sum, self.pitch_sum, self.t_sum)
         else:
-            if self._seen_at is not None and float(at) < self._seen_at - 1.0:
-                # назад на секунду — другой мир
-                self._seen_at = None
+            at = float(at)
+            if self._seen_at is not None and at < self._seen_at:
+                self._seen_at = None                     # время назад — другой мир
                 self._seen = (self.yaw_sum, self.pitch_sum, self.t_sum)
-            if self._seen_at is not None and float(at) <= self._seen_at:
+            if self._seen_at is not None and at == self._seen_at:
                 return (0.0, 0.0, 0.0, when)             # кадр не новее
-            now = self._sums_at(float(at))
-            self._seen_at = float(at)
+            now = self._sums_at(at)[:3]
+            self._seen_at = at
         out = (now[0] - self._seen[0], now[1] - self._seen[1], now[2] - self._seen[2])
         self._seen = now
-        self._took = (self._took[0] + out[0], self._took[1] + out[2])
         return out + (when,)
 
     def _sums_at(self, at: float) -> tuple:
-        """Интегралы на времени `at`: по прямой между кадрами, за последним — его темпом."""
+        """Интегралы и поза на времени `at` (поворот, тангаж, время тела, x, y): по прямой между кадрами, за последним — его
+        темпом."""
         h = self._hist
         if not h:
-            return (self.yaw_sum, self.pitch_sum, self.t_sum)
+            return (self.yaw_sum, self.pitch_sum, self.t_sum, self.x, self.y)
         if at >= h[-1][0]:
             if at == h[-1][0] or len(h) < 2 or h[-1][0] <= h[-2][0]:
                 return h[-1][1:]
@@ -195,21 +197,14 @@ class Body:
         return tuple(x + (y - x) * k for x, y in zip(a[1:], b[1:]))
 
     @_locked
-    def advance(self, took) -> None:
-        """Шаг пути взятым шагом мира (`take`: поворот, тангаж, время), раз на шаг мира: курс += поворот, положение +=
-        ход·время по курсу, пройденное += |ход·время|."""
-        yaw, dt = took[0], took[2]
-        self.heading = (float(self.heading) + float(yaw)) % (2.0 * math.pi)
-        step = float(self.flow) * float(dt)
-        self.x += step * math.cos(self.heading)
-        self.y += step * math.sin(self.heading)
-        self.walked += abs(step)
-        self._took = (self._took[0] - float(yaw), self._took[1] - float(dt))   # проведённое — не «взято»
+    def pose_at(self, at: float) -> tuple:
+        """Поза тела на времени мира кадра `at` → (x, y, курс, с — часы тела): что глаз увидел, лежит там, откуда он видел;
+        без истории (тело не жило отолитами) — сейчас."""
+        yaw, _pitch, t, x, y = self._sums_at(float(at))
+        return float(x), float(y), float(yaw) % (2.0 * math.pi), float(t)
 
     @_locked
     def odometry(self) -> tuple:
-        """Поза сейчас без глаза ⊕ часы тела → (x, y, курс, с): путь ⊕ взятое шагом мира ⊕ доложенное с тех пор, высот
-        глаза и рад; пространство тела стареет одним временем."""
-        h = (float(self.heading) + float(self.yaw_sum - self._seen[0]) + float(self._took[0])) % (2.0 * math.pi)
-        step = float(self.flow) * (float(self.t_sum - self._seen[2]) + float(self._took[1]))
-        return float(self.x) + step * math.cos(h), float(self.y) + step * math.sin(h), h, float(self.t_sum)
+        """Поза сейчас ⊕ часы тела → (x, y, курс, с), высот глаза и рад: один интеграл каналов и хода на каждом тонком
+        такте."""
+        return float(self.x), float(self.y), self.heading, float(self.t_sum)

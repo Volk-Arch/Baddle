@@ -1,8 +1,18 @@
 """Устройство — один закон всем органам на видеокарте — и запись шага CUDA-графом: шаг читает буферы записи и пишет в её
-выходы; повтор — одно обращение к устройству на миг."""
+выходы; повтор — одно обращение к устройству на миг; линейная алгебра хоста — на одном потоке BLAS."""
 from __future__ import annotations
 
 _T = None
+
+
+def host_threads() -> None:
+    """BLAS хоста — один поток. `eigh` 364×364 на 12 потоках — 56.7 мс стенки и 306 мс CPU против 10.7 мс на одном, и потоки
+    спорят с движком мира за ядра. Предел ложится лишь на уже загруженные библиотеки: у numpy своя `libscipy_openblas64_`, у
+    scipy своя `libscipy_openblas` (её грузит `scipy.signal` улитки) — предел, поставленный до импорта scipy, оставлял её на
+    12 потоках; поэтому он ставится заново на каждом рождении дома, не раз. Импорт внутри: у среды движка мира
+    (`.venv-carla10`) `threadpoolctl` нет, и хост `house.device` не зовёт."""
+    from threadpoolctl import threadpool_limits
+    threadpool_limits(1, "blas")
 
 
 def torch_device() -> tuple:
@@ -12,15 +22,6 @@ def torch_device() -> tuple:
         import torch
         _T = (torch, torch.device("cuda" if torch.cuda.is_available() else "cpu"))
     return _T
-
-
-def wide():
-    """Видеокарта для широких матмулов, иначе None (хост, или среда без torch — у движка мира)."""
-    import importlib.util
-    if importlib.util.find_spec("torch") is None:
-        return None
-    dev = torch_device()[1]
-    return dev if dev.type == "cuda" else None
 
 
 def capture(io, body, held=()) -> None:

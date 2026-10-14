@@ -8,20 +8,27 @@
   Naim et al. 2020); c1 — доля переходов по синапсам против перемешанных; тело — доля мигов, когда слышно сердце.
 ход (12 реплик ⊕ мир Меори → 60 с тишины; шаги — смены фокуса в бою ≥ 2): ⓐ ФАЗА — блуждание: репертуар растёт во второй
   половине, состояние предложения держится дольше состояния слова, переходы идут по синапсам чаще перемешанных · ⓑ ходит по
-  этажам — доходит до слов (разных ≥ 6), спускается и поднимается хоть раз (пере-рег. 10-08 Игорем: «проверка должна
-  показывать само мышление — скачет вниз-вверх»); без вердикта — координаты, этажи, начало хода · ⓑ′ доля служебных ≤ 1.5×
-  доли в корпусе · ⓒ оседаний ≥ 1 · ⓓ одно слово «кот» отпускается к 20 с; печать — слышно ли тело.
+  этажам среды (`lvl`; тело — свой этаж, не ступень абстракции, — не в счёт) — доходит до слов (разных ≥ 6), спускается и
+  поднимается хоть раз (пере-рег. 10-08 Игорем: «проверка должна показывать само мышление — скачет вниз-вверх»); без
+  вердикта — координаты, этажи, начало хода · ⓑ′ доля служебных ≤ 1.5× доли в корпусе · ⓒ оседаний ≥ 1 · ⓓ одно слово «кот»
+  отпускается к 20 с; печать — слышно ли тело · ⓔ ТЕЛО НА ХОДУ (пре-рег. 10-14): та же прогулка, пока тело едет — отолиты
+  записи (`docs/etalon/drive_otoliths.npy`: g_lat, g_lon ноги автопилота 10-13; вертикали нет — саккулуса нет) двумя строками
+  `house/moment.lived_moment` (миг вестибулярного, дверь `Runtime.feel`) после 50 с прогрева; бой слов — первый фокус
+  слово/имя/чанк: доля многошаговых ≥ 0.7× прогулки без тела, Σ шагов многошаговых ≥ ½× её, боёв слов ≥ 1.
 тема (12 реплик): ⓑ `field_theme(12)` — тёмных слов ≥ 2, служебных 0 · ⓔ трижды о собаке: глубина держимых чанков ≤ 1,
   чанк собаки ≥ 2.0, слов собаки в `field_theme(6)` ≥ 2 · ⓓ ночь: «рыжий↔корги» (×8) остаётся, «коллеги↔говорят» (×1)
   уходит, чанк собаки > 0; без бара — узлы · рёбра · со-удержания.
-причина (дождь мокро сапоги сухо ⊕ кофе): `causal_completion` — (причина, следствие) каждого из четырёх слов как ждали.
+причина (дождь мокро сапоги сухо ⊕ кофе): шаг `next_of` вперёд и назад сверх ½ — (причина, следствие) каждого из четырёх
+  слов как ждали.
 пустота (мир Меори → 200 серых кадров ⊕ 20 с; шаги — с начала пустоты): ⓐ шагов ≥ 20 · ⓑ слов в держимом (чанки
   развёрнуты до слов) до и после — общих ≥ 2.
 среда: A после 12 реплик (толпа живая) три слова фразы — на конце третьего держатся все три · B дом, проживший разговор,
   слышит фразу, 40 с тишины — фраза отступает: доля мигов, когда держится её слово, во второй половине меньше, чем в первой
   (пере-рег. 10-11: прежде — «ни одно слово не держится через 20 с»: проходило, лишь пока мысль гасла на конце цепочки
   слов); дом свежий, знающий одну фразу, — замкнутый мир кончается: фраза чередуется с телом — её доля во второй половине
-  меньше, чем в первой, сердце слышно, фраза возвращается (боёв ≥ 2) (пре-рег. 10-11, до закона выхода) · C время не
+  меньше, чем в первой, сердце слышно, фраза возвращается (боёв ≥ 2) (пре-рег. 10-11, до закона выхода); пере-рег. 10-14 —
+  по семи особям (`B_SEEDS`, сид среды): медиана разности половин < 0, тело слышно у всех, боёв ≥ 2 у большинства (одна
+  особь — хаос: HEAD на сидах 1–6 проходил свежим 3/6, прожившим 5/6) · C время не
   режется: та же речь одним вызовом и шагами 0.01 · 0.05 · 0.2 · случайными — активность до бита и те же фокусы · D кольцо
   свёрнутого предложения в голой среде горит боями и посев не растёт: доля секунд 30…330 с узлом кольца ≤ 0.5, боёв ≥ 2,
   с посевом волны кольца ниже слышимости и без него — то же (пре-рег. 10-11, до закона выхода; прежде — «через 300 с ни
@@ -31,6 +38,8 @@
   20 с в тишине — тело слышно не реже, чем одно сердце в той же тишине, шагов мысли ≥ половины шагов без нагрузки · T2 при
   речи бок слышен реже, чем в тишине · T3 удар a = √n на 0.3 с — бой, открытый в тот миг, оседает за 0.3 с чаще половины и
   чаще, чем в те же мгновения без удара · T4 бок a = 1 60 с — возвращается в каждом окне 20 с.
+голос (рот языка выключен): ⓔ своё эхо — не защёлка (пре-рег. 10-14): после своей фразы (`settled_thought`) 60 с тишины —
+  неозвученный бой, открытый после конца её звука, ≥ 1.
 Каждый прогон — свой свежий дом под `pin` (рот без шума): истории разные с первого слова, общего дома у них нет.
 """
 from __future__ import annotations
@@ -41,7 +50,7 @@ import queue
 
 import numpy as np
 
-from checks import ROOT, Bar, mouth, runtime
+from checks import ROOT, Bar, mouth, pinned, runtime
 
 PART2 = [
     "а теперь давай просто поговорим — расскажу тебе немного про свою жизнь",
@@ -69,6 +78,8 @@ CAUSAL = {"дождь": ("—", "мокро"), "мокро": ("дождь", "с�
 ERRANDS = ["поехать на дачу", "заправиться по пути", "купить курицу на ужин", "заехать в магазин"]
 WORK = ["сдать рабочий отчёт", "созвон по проекту"]
 N_VOID = 200
+# особи «среды B» (пере-рег. 10-14): одна особь — хаос (HEAD на сидах 1–6: свежий 3/6, проживший 5/6); свойство — медиана
+B_SEEDS = (42, 1, 2, 3, 4, 5, 6)
 
 
 def _meori() -> str:
@@ -76,11 +87,11 @@ def _meori() -> str:
         return f.read()
 
 
-def _house():
-    """Свежий дом под `pin`: сиды прижаты, рот без шума."""
-    from house.determinism import pin
+def _house(seed: int = 42):
+    """Свежий дом под `pin`: сиды прижаты, рот без шума; `seed` — особь (`checks.runtime`)."""
+    from checks import pin
     pin()
-    return runtime()
+    return runtime(seed)
 
 
 def _listen(rt, moments, held_at=None, after: float = float("-inf")) -> tuple:
@@ -98,10 +109,10 @@ def _listen(rt, moments, held_at=None, after: float = float("-inf")) -> tuple:
                 held = len(bc.held_keys())
             while not q.empty():
                 e = q.get()
-                if e.get("kind") != "settled":
+                if e["kind"] != "settled":
                     continue
                 settled += 1
-                if int(e["steps"]) < 2:
+                if len(e["path"]) < 2:
                     continue
                 for k, t in zip(e["path"], e["at"]):
                     if t >= after:
@@ -164,25 +175,62 @@ def _coords(bc, trail, rec) -> tuple:
     return text, new2 > 0, ratio > 1.0, c1 > 0.0
 
 
-def _walk() -> list:
+WORD_FIRST = ("слово:", "имя:", "chunk:")
+
+
+def _drained(q, after: float) -> list:
+    """Осевшие бои из очереди подписчика, открытые не раньше `after` (с мира)."""
+    out = []
+    while not q.empty():
+        e = q.get()
+        if e["kind"] == "settled" and float(e["at"][0]) >= after:
+            out.append(e)
+    return out
+
+
+def _word_stats(bouts: list) -> dict:
+    """Бои слов (первый фокус — слово, имя, чанк) → счёт, многошаговых, Σ их шагов; боёв всего, с тела, разных слов."""
+    word = [e for e in bouts if str(e["path"][0]).startswith(WORD_FIRST)]
+    multi = [e for e in word if len(e["path"]) >= 2]
+    return {"bouts": len(bouts), "word": len(word), "multi": len(multi), "len": sum(len(e["path"]) for e in multi),
+            "body": sum(1 for e in bouts if str(e["path"][0]).startswith("тело:")),
+            "words": len({k for e in word for k in e["path"] if str(k).startswith(("слово:", "имя:"))})}
+
+
+def _walked(rt) -> None:
+    """Дом прогулки: 12 реплик, потом мир Меори."""
     from speech.conversation import read_into_field
-    rt = _house()
     for s in PART2:                                    # разговор раньше, мир последним: мысль стартует из держимого
         read_into_field(rt, s, "user_message")
     rt.hear_out()                                      # голоса разные звучат разом — книга после разговора
     rt.hear(_meori(), source="etalon:meori", max_sentences=200)
     rt.hear_out()
+
+
+def _walk() -> tuple:
+    """→ (бары хода, счёт боёв слов прогулки — ход ⓔ сравнивает с ним езду)."""
+    from speech.conversation import read_into_field
+    rt = _house()
+    _walked(rt)
     bc = rt.substrate.belief_core
-    (trail, steps, settled, _h), rec = _states(rt, 300, after=rt._clock)
+    start = rt._clock
+    q = queue.Queue()
+    rt.subscribe(q)
+    try:
+        (trail, steps, settled, _h), rec = _states(rt, 300, after=start)
+    finally:
+        rt.unsubscribe(q)
+    still = _word_stats(_drained(q, start))
     coords, wanders, longer, along = _coords(bc, trail, rec)
     words = [k for k in dict.fromkeys(trail) if str(k).startswith("слово:")]
-    lv = [bc._level(k) for k in trail]
+    lvl = bc.lvl.cpu().numpy()                         # этаж — свойство узла среды; тело (−1) — не ступень абстракции
+    lv = [int(v) for v in (lvl[bc._row[k]] for k in trail if k in bc._row) if v >= 0]
     down = sum(1 for a, b in zip(lv, lv[1:]) if b < a)
     up = sum(1 for a, b in zip(lv, lv[1:]) if b > a)
     floors = " · ".join(f"этаж {f}: {lv.count(f)}" for f in sorted(set(lv)))
     hubs = [bc.label(k) for k in words if bc.label(k) in HUBS]
-    corpus = ([w for _s, ws in rt.ear.hearing.words(_meori()) for w in ws]
-              + [w for s in PART2 for _t, ws in rt.ear.hearing.words(s) for w in ws])
+    corpus = ([w for _s, ws in rt.ear.read(_meori()) for w in ws]
+              + [w for s in PART2 for _t, ws in rt.ear.read(s) for w in ws])
     corpus_share = sum(1 for w in corpus if w in HUBS) / max(1, len(corpus))
     trail_share = len(hubs) / max(1, len(words))
     bars = [Bar("ход: начало", " → ".join(bc.label(k) or str(k) for k in trail[:10]) + " …", "", None),
@@ -205,7 +253,47 @@ def _walk() -> list:
     body2 = float(np.mean([b for _s, b, _w in rec2]))
     bars.append(Bar("ход ⓓ одно слово отпускается", f"к 20 с держится: {', '.join(held2) or '—'} · тело слышно {body2:.2f}",
                     "без «кот»", "кот" not in held2))
-    return bars
+    return bars, still
+
+
+def _drive_walk(still: dict) -> list:
+    """ход ⓔ (пре-рег. 10-14): тот же дом прогулки, пока тело едет. Отолиты записи — 2200 строк по 0.05 с (g_lat, g_lon,
+    м/с²): строки 0…999 — прогрев (тело прожило их до прогулки: медиана нагрузки помнит стоянку), 1000…2199 — 300 тиков
+    по 0.2 с; каждая строка — две строки `house/moment.lived_moment`: миг вестибулярного (`Vestibular.moment`), потом дверь
+    чувства дома (`Runtime.feel`). Дверь тонкого такта не годится: в записи нет целого закона (курс, глаз, шея) — акт и путь
+    жили бы выдуманным миром. `still` — счёт той же прогулки без тела (`_walk`)."""
+    from house.laws import HALF_SATURATED
+    from world.carla_host import G_MS2
+    rt = _house()
+    _walked(rt)
+    rows = np.load(os.path.join(ROOT, "docs", "etalon", "drive_otoliths.npy"))
+    t0 = rt._clock
+    for i in range(1000):                              # прогрев: прожитое до прогулки, ощущение не кладётся
+        rt.vestibular.moment({"g_lat": float(rows[i, 0]), "g_lon": float(rows[i, 1]), "gravity": G_MS2},
+                             t0 - 50.0 + 0.05 * i)
+    on = {"тело:бок": 0, "тело:толчок": 0}
+    q = queue.Queue()
+    rt.subscribe(q)
+    try:
+        for i in range(1000, 2200):
+            felt, _below = rt.vestibular.moment({"g_lat": float(rows[i, 0]), "g_lon": float(rows[i, 1]),
+                                                 "gravity": G_MS2}, rt._clock)
+            for key, _ph, _a in felt:
+                on[key] += 1
+            rt.feel(felt, 0.05)
+            rt.live(0.05)
+    finally:
+        rt.unsubscribe(q)
+    went = _word_stats(_drained(q, t0))
+    sh0 = still["multi"] / max(1, still["word"])
+    sh1 = went["multi"] / max(1, went["word"])
+    ok = sh1 >= 0.7 * sh0 and went["len"] >= HALF_SATURATED * still["len"] and went["word"] >= 1
+    return [Bar("ход ⓔ тело на ходу и мысль слов",
+                f"боёв слов без тела {still['word']} (многошаговых {still['multi']}, Σ шагов {still['len']}) · на ходу "
+                f"{went['word']} ({went['multi']}, {went['len']}) · доля многошаговых {sh0:.2f} → {sh1:.2f} · боёв с тела "
+                f"{went['body']}/{went['bouts']} · разных слов {still['words']} → {went['words']} · ощущение вкл: бок "
+                f"{on['тело:бок'] / 1200:.2f}, толчок {on['тело:толчок'] / 1200:.2f} (отолиты записи, без саккулуса)",
+                f"доля ≥ 0.7× · Σ ≥ {HALF_SATURATED}× · боёв слов ≥ 1", ok)]
 
 
 def _theme() -> list:
@@ -214,7 +302,7 @@ def _theme() -> list:
     bc = rt.substrate.belief_core
 
     def K(w):                                          # адрес слова — его волна, узнанная полем
-        return bc.word_at(rt.ear.wave(w))
+        return bc.word_at(bc.project(rt.ear.code(w)))
 
     def pair(a, b):
         return tuple(sorted((str(K(a)), str(K(b)))))
@@ -227,7 +315,7 @@ def _theme() -> list:
     rt.hear_out()
     mem = bc.to_dict()
     bars = [Bar("тема: поле после разговора",
-                f"узлов {bc.n_nodes} · рёбер {len(mem['edges'])} · со-удержаний {len(mem['assoc'])}", "", None)]
+                f"узлов {int(bc.live.sum())} · рёбер {len(mem['edges'])} · со-удержаний {len(mem['assoc'])}", "", None)]
     theme = field_theme(rt.substrate.belief_core, k=12)
     hits, stop = len(TOPIC & set(theme)), len(SERVICE & set(theme))
     bars.append(Bar("тема ⓑ читается из поля", f"тёмных {hits}, служебных {stop}: {', '.join(theme[:6])} …",
@@ -261,22 +349,27 @@ def _theme() -> list:
 
 
 def _causal() -> list:
+    from house.laws import HALF_SATURATED
     from speech.conversation import read_into_field
     rt = _house()
     bc = rt.substrate.belief_core
     chain = ["дождь", "мокро", "сапоги", "сухо"]
-    ph = {w: rt.ear.wave(w) for w in chain + ["кофе"]}
-    mute = [w for w, v in ph.items() if v is None]
+    codes = {w: rt.ear.code(w) for w in chain + ["кофе"]}
+    mute = [w for w, v in codes.items() if v is None]
     if mute:
         return [Bar("причина", f"рот не дал слова: {mute}", "все слова", False)]
+    ph = {w: bc.project(c) for w, c in codes.items()}
     read_into_field(rt, " ".join(chain) + ".", "user_message")   # цепь входит речью — живой дверью
     read_into_field(rt, "кофе.", "user_message")
     rt.hear_out()
     bars = []
+
+    def side(step):
+        key, v = step
+        return bc.label(key) if key is not None and v > HALF_SATURATED else "—"
     for w, want in CAUSAL.items():
-        comp = bc.causal_completion(ph[w])
-        got = (bc.label(comp["cause"][0]) if comp["cause"] else "—",
-               bc.label(comp["effect"][0]) if comp["effect"] else "—")
+        k = bc.word_at(ph[w])
+        got = (side(bc.next_of(k, backward=True)), side(bc.next_of(k)))
         bars.append(Bar(f"причина ← {w} → следствие", " · ".join(got), " · ".join(want), got == want))
     return bars
 
@@ -297,7 +390,7 @@ def _void() -> list:
            "g_lon": 0.0, "g_lat": 0.0, "yaw_rate": 0.0}
 
     def look():
-        rt.feed_video_frame(grey, frame_right=grey, depth_law=law, dt=0.2, parvo=True)
+        rt.see(grey, grey, law, 0.2)
         rt.live(0.2)
     _t, steps, _s, _h = _listen(rt, [look] * N_VOID + [lambda: rt.live(20.0)], after=start)   # бой конца пустоты закрывается
     after = held_words()
@@ -329,29 +422,41 @@ def _medium() -> list:
                         all(w in h for w in ("кот", "видит", "собаку"))))
         said = "кот видит большую собаку у дома"
         for lived in (False, True):
-            rt2 = _house()
-            b2 = rt2.substrate.belief_core
-            if lived:
-                for s in PART2:
-                    read_into_field(rt2, s, "user_message")
+            got = []
+            for seed in B_SEEDS:
+                rt2 = _house(seed)
+                b2 = rt2.substrate.belief_core
+                if lived:
+                    for s in PART2:
+                        read_into_field(rt2, s, "user_message")
+                    rt2.hear_out()
+                read_into_field(rt2, said, "user_message")
                 rt2.hear_out()
-            read_into_field(rt2, said, "user_message")
-            rt2.hear_out()
-            keys = tuple(b2.hear(rt2.ear.wave(w), w) for w in said.split())
-            (tr2, _st, _se, _h), rec2 = _states(rt2, 200, watch=keys)
-            share = [w for _s, _b, w in rec2]
-            first, second = float(np.mean(share[:100])), float(np.mean(share[100:]))
-            bouts = sum(1 for a, b in zip([False] + share, share) if b and not a)
-            body = float(np.mean([b for _s, b, _w in rec2]))
-            known = int(b2.live.sum())
-            text = (f"фраза держится {first:.2f} → {second:.2f} мигов, боёв {bouts} · держимое/известное "
-                    f"{len(b2.held_keys())}/{known} · {_coords(b2, tr2, rec2)[0]}")
+                keys = tuple(b2.hear(b2.project(rt2.ear.code(w)), w) for w in said.split())
+                (tr2, _st, _se, _h), rec2 = _states(rt2, 200, watch=keys)
+                share = [w for _s, _b, w in rec2]
+                first, second = float(np.mean(share[:100])), float(np.mean(share[100:]))
+                bouts = sum(1 for a, b in zip([False] + share, share) if b and not a)
+                body = float(np.mean([b for _s, b, _w in rec2]))
+                got.append((second - first, body, bouts))
+                if seed == B_SEEDS[0]:
+                    bars.append(Bar(f"среда B {'проживший' if lived else 'свежий'} дом, особь {seed}",
+                                    f"фраза держится {first:.2f} → {second:.2f} мигов, боёв {bouts} · держимое/известное "
+                                    f"{len(b2.held_keys())}/{int(b2.live.sum())} · {_coords(b2, tr2, rec2)[0]}", "", None))
+                del rt2, b2
+                gc.collect()
+            d = np.array([g[0] for g in got])
+            text = (f"вторая − первая по особям {' '.join(f'{x:+.2f}' for x in d)} · медиана {float(np.median(d)):+.2f}"
+                    f" · тело {min(g[1] for g in got):.2f}…{max(g[1] for g in got):.2f} · боёв ≥ 2 у "
+                    f"{sum(g[2] >= 2 for g in got)}/{len(got)}")
             if lived:
-                bars.append(Bar("среда B фраза отступает (дом прожил разговор)", text, "вторая половина < первой",
-                                second < first))
+                bars.append(Bar("среда B фраза отступает (дом прожил разговор)", text, "медиана < 0",
+                                float(np.median(d)) < 0.0))
             else:
                 bars.append(Bar("среда B свежий дом, одна фраза — чередуется с телом", text,
-                                "вторая < первой · тело > 0 · боёв ≥ 2", second < first and body > 0 and bouts >= 2))
+                                "медиана < 0 · тело > 0 у всех · боёв ≥ 2 у большинства",
+                                float(np.median(d)) < 0.0 and min(g[1] for g in got) > 0.0
+                                and sum(g[2] >= 2 for g in got) > len(got) / 2))
     from memory.field import BeliefCore
     bc = BeliefCore()
     ph = {c: rng.uniform(0.0, 2 * np.pi, bc.n) for c in ERRANDS + WORK}
@@ -507,19 +612,43 @@ def _body() -> list:
     return bars
 
 
-def run(ctx) -> list:
-    saved = {k: os.environ.get(k) for k in ("BADDLE_DAY_S", "BADDLE_VOICE_NOISE")}   # `pin` — только на эту секцию
+def _echo() -> list:
+    """голос ⓔ (пре-рег. 10-14): своя фраза звучит своим голосом (`settled_thought`), потом 60 с тишины; неозвученный бой,
+    открытый после конца её звука, ≥ 1 — голос не защёлкнут на последнем входе."""
+    from speech.conversation import read_into_field
+    rt = _talked()
+    laid = read_into_field(rt, "я всё время думаю о собаке и о работе", "settled_thought")
+    rt.hear_out(laid["end"])
+    q = queue.Queue()
+    rt.subscribe(q)
     try:
-        bars = []
-        for part in (_medium,) + ((_causal, _theme, _walk, _void, _body) if mouth() else ()):
+        for _ in range(300):
+            rt.live(TICK)
+            t = rt.voice_thread
+            if t is not None and t.is_alive():
+                t.join()                               # голос вне такта — прибору по порядку
+    finally:
+        rt.unsubscribe(q)
+    bouts = _drained(q, float(laid["end"]))
+    mute = sum(1 for e in bouts if not e["voiced"])
+    return [Bar("голос ⓔ своё эхо — не защёлка", f"неозвученных боёв после своей фразы {mute} из {len(bouts)}", "≥ 1",
+                mute >= 1)]
+
+
+def run(ctx) -> list:
+    with pinned():                                     # ручки `pin` — только на эту секцию
+        bars = _medium()
+        gc.collect()
+        if not mouth():
+            bars.append(Bar("ход · тема · причина · пустота · тело · голос", "рта нет — пропущено", "", None))
+            return bars
+        for part in (_causal, _theme):
             bars += part()
             gc.collect()
-        if not mouth():
-            bars.append(Bar("ход · тема · причина · пустота · тело", "рта нет — пропущено", "", None))
+        walk, still = _walk()
+        bars += walk
+        gc.collect()
+        for part in (lambda: _drive_walk(still), _void, _body, _echo):
+            bars += part()
+            gc.collect()
         return bars
-    finally:
-        for k, v in saved.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v

@@ -1,6 +1,6 @@
 """Имена в волнах — вещи и места без симулятора (Игорь 10-13: «гнать чисто в волну без симулятора и проверять, куда что
 скатывается и узнаётся»). Судья играет глаз и взгляд: кладёт виды вещей и раскладки мест в тот же тракт мига, что и зрение
-(`ThingFloor.moment` → `Gaze.attend` → `PlaceFloor.moment`; файлы едут `ThingFloor.carry`), учитель говорит слово речью (`read_into_field`), рот читается `looking_at`. Истина — по
+(`ThingFloor.moment` → `ThingFloor.attend` → `PlaceFloor.moment`; файлы едут `ThingFloor.carry`), учитель говорит слово речью (`read_into_field`), рот читается `looking_at`. Истина — по
 построению мира, а не позой записи: хаоса взгляда и узкой истины судьи записи здесь нет.
 Мир (сид): маршрут из 8 мест, в каждом 3 вещи разных родов, всякий род — в трёх местах (двери похожи); вещь названа своим
 словом, род — лишь сходство вида. Вид = общий фон ⊕ род ⊕ свой ⊕ ракурс визита ⊕ шум кадра; сходство за вычетом фона: в
@@ -15,11 +15,10 @@
 from __future__ import annotations
 
 import gc
-import os
 
 import numpy as np
 
-from checks import Bar, mouth, runtime
+from checks import Bar, mouth, pinned, runtime
 
 PLACES, PER, KINDS, D = 8, 3, 8, 1024
 WORDS = ("дом", "сад", "лес", "мост", "угол", "двор", "куст", "столб", "забор", "окно", "дверь", "крыша")
@@ -69,7 +68,7 @@ class World:
 def _life(seed: int, night: bool) -> dict:
     """Два круга одного мира; круг 1 судится. → счёт встреч и взглядов."""
     import speech.conversation as chat
-    from house.determinism import pin
+    from checks import pin
     from house.laws import HALF_SATURATED
     from memory.places import PlaceFloor
     pin()
@@ -77,9 +76,8 @@ def _life(seed: int, night: bool) -> dict:
     rt.live(1.0)
     bc = rt.substrate.belief_core
     world = World(seed, PlaceFloor.layout_width())
-    bc._projector.prepare(D)
+    bc.prepare(D)
     thing = rt.thing
-    files = thing._things
     walked = [0.0]
     out = {"own": 0, "named_enc": 0, "foreign_enc": 0, "false": 0, "looks_unnamed": 0, "settled": {}, "place_ok": 0,
            "visits": 0, "key0": {}, "place0": {}}
@@ -122,8 +120,8 @@ def _life(seed: int, night: bool) -> dict:
                 out["visits"] += 1
                 out["place_ok"] += int(cur is not None and cur == out["place0"][p])
             for i in idx:
-                w = files.at_well(world.things[i]["at"])
-                key = thing._of.get(w) if w is not None else None
+                w = thing._things.at_well(world.things[i]["at"])      # сон сменяет хранилище файлов — читать заново
+                key = thing._of[w] if w is not None and w in thing._of else None
                 if lap == 0:
                     out["key0"][i] = key
                     continue
@@ -162,8 +160,7 @@ def _cosines(seed: int) -> str:
 def run(ctx) -> list:
     if not mouth():
         return [Bar("имена в волнах", "рта нет — пропущено", "", None)]
-    saved = {k: os.environ.get(k) for k in ("BADDLE_DAY_S", "BADDLE_VOICE_NOISE")}
-    try:
+    with pinned():                                     # ручки `pin` — только на эту секцию
         bars = [Bar("мир: сходство видов (сид 1)", _cosines(1), "", None)]
         res = {}
         for s in (1, 2, 3):
@@ -188,9 +185,3 @@ def run(ctx) -> list:
                      f"сид {s}: {res[(s, False)]['false']} → {res[(s, True)]['false']}" for s in (1, 2, 3)),
                      "с ночью ≤ без ночи", night)]
         return bars
-    finally:
-        for k, v in saved.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v

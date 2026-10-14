@@ -1,10 +1,12 @@
-"""CARLA world host — world side of the drive ring (`world/drive_ring`): publishes the eye pair, IMU, contact; reads motor.
-The substrate cannot tell it from a camera or a record. Own interpreter (.venv-carla10, no torch), spawned by FreeRun:
-`python -m world.carla_host <shm_name> <cfg-json>`.
+"""CARLA world host — world side of the drive ring (`world/drive_ring`): publishes the eye pair, the tick's senses (IMU of
+the eye's frame, by frame number, like the pair), one touch count; reads motor. The substrate cannot tell it from a camera
+or a record. Own interpreter (.venv-carla10, no torch), spawned by FreeRun: `python -m world.carla_host <shm_name> <cfg-json>`.
 Two eyes — native renders of one blueprint, `CARLA_BASELINE_M` apart, toed out `CARLA_TOE_DEG`, one tick per pair; no
 depth/semantic camera: depth is earned by the pair, the world's labels are no judge (`docs/eye.md` §11).
-Contact bits `HIT_*`: collision, kerb jolt, crossed solid marking — kerb and paint are told to the judge; the body feels
-the kerb itself (the IMU's vertical axis) and is touched only by collisions.
+Виды касаний — судье логом позы (`BADDLE_POSE_LOG`: столкновение, толчок бордюра, пересечённая сплошная); телу — один счёт
+касаний (эпизоды столкновения); бордюр тело чувствует само (вертикаль отолита).
+Мир судьи начинается с покоя: в мире автопилота хост держит тормоз, пока кузов не простоит два мига (`MOMENT_S`), и лишь
+тогда учитель (TM) берёт руль — постоянного хода отолит не чувствует.
 Throttle ∈ [−1, 1] = pedal (+gas, −brake); head past a quarter turn = reverse gear.
 """
 from __future__ import annotations
@@ -17,12 +19,14 @@ import sys
 import time
 
 import numpy as np
+from house.laws import MOMENT_S
 from house.swallow import swallowed
 
 EYE_H_M = 1.5                 # высота глаза, м — единица дальности, объявляет мир (ею снята media)
-H_PER_M = 1.0 / EYE_H_M
-#: Проектный темп, м/с — одно объявление на живой закон и закон записи.
-V_DESIGN_MS = 8.3             # ≈ 30 km/h
+
+#: Виды касаний — битами порознь, метки судьи (лог позы); телу — лишь счёт эпизодов столкновения.
+HIT_STATIC = 1; HIT_KERB = 2; HIT_VEHICLE = 4; HIT_PAINT = 8; HIT_WALKER = 16
+HIT_TOUCH = HIT_STATIC | HIT_VEHICLE | HIT_WALKER
 
 #: Разнос глаз, м — закон источника.
 CARLA_BASELINE_M = 0.12
@@ -35,7 +39,7 @@ CARLA_FOV_DEG = 120.0
 #: Разворот глаз наружу, град (левый −, правый +); поле пары ±(поле/2 + toe) = ±75° (`vision.eye.FIELD_HALF_DEG`).
 CARLA_TOE_DEG = 15.0
 
-#: Камера на кузове, м (x вперёд, z вверх от корня) — одно объявление на хост и `scripts/carla_live_capture.py`.
+#: Камера на кузове, м (x вперёд, z вверх от корня) — объявление хоста.
 CAM_X_M = 1.3
 # Шея: тяга — момент, не скорость: полная ~90°/с (взято человеческим), τ выхода на неё — масса головы (у человека
 #   ~0.1…0.3 с); упор π.
@@ -79,14 +83,6 @@ def _rot_euler(m: np.ndarray) -> tuple:
             math.degrees(math.atan2(-float(m[2, 1]), float(m[2, 2]))))
 
 
-def v_design_h(eye_h: float = EYE_H_M) -> float:
-    """Темп, высот глаза/с; `× (1/h)`, не `/ h`: расходятся в последнем бите, заезд чувствителен."""
-    return V_DESIGN_MS * (1.0 / max(float(eye_h), 1e-9))
-
-
-V_DESIGN_H = v_design_h()     # высот глаза/с
-
-
 #: Умолчания хоста одним словарём, дальше конфиг читается прямо; `w`·`h`, `fps`, `waits` кладёт `FreeRun`.
 HOST_DEFAULTS = {"carla_host": "127.0.0.1", "carla_port": 2000, "spawn": None, "waits": False}
 
@@ -98,14 +94,13 @@ def host_main(shm_name: str, cfg: dict) -> None:
 
     import carla
 
-    from world.drive_ring import (C_HEARTBEAT, C_NECK, C_STOP, HIT_KERB, HIT_PAINT, HIT_STATIC, HIT_VEHICLE, HIT_WALKER,
-                                    DriveRing, _meta_from, _viewer_loop)
+    from world.drive_ring import C_HEARTBEAT, C_NECK, DriveRing, _meta_from, _viewer_loop
     from types import SimpleNamespace
 
     shm = shared_memory.SharedMemory(name=shm_name)
     ring = DriveRing(shm, w=cfg["w"], h=cfg["h"])
     # всё падающее — в `try`: `finally` обязан снять numpy-виды кольца (иначе `BufferError` прячет причину)
-    client = world = original = tm_route = None
+    client = world = original = tm = None
     actors = []
     stop_evt = None
     _pose_log = None
@@ -121,7 +116,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 f"{cfg['carla_host']}:{int(cfg['carla_port'])} "
                 f"({type(e).__name__}) — симулятор не запущен либо занят другим клиентом") from None
         original = world.get_settings()
-        # GT-pose log, env-gated
+        # лог позы — судье (истина мира, виды касаний, применённый акт, час публикации); тело его не видит
         _pose_log = (open(os.environ["BADDLE_POSE_LOG"], "w", buffering=1)
                      if os.environ.get("BADDLE_POSE_LOG") else None)
         fps = float(cfg["fps"])
@@ -191,28 +186,15 @@ def host_main(shm_name: str, cfg: dict) -> None:
         _waits = bool(cfg["waits"])
         # поворот TM на каждом перекрёстке — круг
         _route = os.environ.get("BADDLE_ROUTE")
-        if _autopilot:
-            try:
-                if _route:
-                    tm_route = client.get_trafficmanager(8000)
-                    tm_route.set_synchronous_mode(True)      # иначе TM не в такт
-                    ego.set_autopilot(True, tm_route.get_port())
-                    tm_route.set_route(ego, [_route] * 256)
-                    if os.environ.get("BADDLE_LIGHTS") == "0":
-                        tm_route.ignore_lights_percentage(ego, 100.0)
-                else:
-                    ego.set_autopilot(True)
-                print("[carla_host] AUTOPILOT on — TM drives" + (f" «{_route}» at every junction" if _route else "")
-                      + ", substrate observes + IMU logs", flush=True)
-            except Exception as _e:
-                print(f"[carla_host] autopilot failed: {_e}", flush=True)
         # другие машины под TM, дальше 15 м от старта; не орган
         _npc = int(os.environ.get("BADDLE_TRAFFIC") or 0)
+        if _autopilot or _npc > 0:
+            tm = client.get_trafficmanager(8000)                 # один TM, в такт мира
+            tm.set_synchronous_mode(True)
+        if _autopilot:
+            ego.apply_control(carla.VehicleControl(brake=1.0))   # учитель возьмёт руль после покоя кузова
         if _npc > 0:
             try:
-                if tm_route is None:
-                    tm_route = client.get_trafficmanager(8000)
-                    tm_route.set_synchronous_mode(True)
                 import random as _random
                 _rng = _random.Random(0)
                 _cars = [b for b in bp.filter("vehicle.*") if b.has_attribute("number_of_wheels")
@@ -230,9 +212,9 @@ def host_main(shm_name: str, cfg: dict) -> None:
                     if car is None:
                         continue
                     actors.append(car)
-                    car.set_autopilot(True, tm_route.get_port())
+                    car.set_autopilot(True, tm.get_port())
                     if os.environ.get("BADDLE_LIGHTS") == "0":
-                        tm_route.ignore_lights_percentage(car, 100.0)
+                        tm.ignore_lights_percentage(car, 100.0)
                     _put += 1
                 print(f"[carla_host] другие на дороге: {_put} машин под TM", flush=True)
             except Exception as _e:
@@ -272,18 +254,12 @@ def host_main(shm_name: str, cfg: dict) -> None:
         lv = world.spawn_actor(bp.find("sensor.other.lane_invasion"), carla.Transform(), attach_to=ego)
         actors.append(lv); lv.listen(lane_q.put)
         # IMU: ax·ay — otoliths, az — surface jolt, gz — yaw rate, gy — pitch rate (UE: nose up = −gy); read from the
-        #   sensor, not (speed − prev)/dt; the surface is felt, the map is not asked
-        imu_latest = {"az": G_MS2, "ay": 0.0, "gy": 0.0, "gz": 0.0, "ax": 0.0}
+        #   sensor, not (speed − prev)/dt; the surface is felt, the map is not asked. Очередью, как глаза: чувства тика —
+        #   по номеру кадра, тем же законом, что пара
+        q_imu: "queue.Queue" = queue.Queue()
         imu = world.spawn_actor(bp.find("sensor.other.imu"), carla.Transform(), attach_to=ego)
         actors.append(imu)
-        # рывок посадки — не нагрузка тела
-        imu_from = {"frame": float("inf")}
-
-        def _imu(m):
-            if m.frame > imu_from["frame"]:
-                imu_latest.update(ax=float(m.accelerometer.x), az=float(m.accelerometer.z),
-                                  ay=float(m.accelerometer.y), gy=float(m.gyroscope.y), gz=float(m.gyroscope.z))
-        imu.listen(_imu)
+        imu.listen(q_imu.put)
         from collections import deque
         jolt_hist: "deque" = deque(maxlen=200)   # ~10 s — the surface's own baseline
         last_jolt_t = -9.0
@@ -304,20 +280,18 @@ def host_main(shm_name: str, cfg: dict) -> None:
         threading.Thread(target=_viewer_loop, args=(ring, shared, stop_evt),
                          name="carla-host-viewer", daemon=True).start()
 
-        # поза кузова (`pose_*`, град. UE) — только судье; телу тангаж — гироскоп, нос вверх +
+        # чувства тика — телу (тангаж — гироскоп, нос вверх +); поза кузова, ход и виды касаний — судье логом позы
         wt = SimpleNamespace(steer=0.0, throttle=0.0,          # применённый акт тика
-                             speed=0.0, g_lat=0.0, g_lon=0.0, g_vert=G_MS2, yaw_rate=0.0, pitch_rate=0.0,
-                             pose_pitch=0.0, pose_roll=0.0, neck=0.0)
+                             g_lat=0.0, g_lon=0.0, g_vert=G_MS2, yaw_rate=0.0, pitch_rate=0.0, neck=0.0)
 
-        # прогрев: пока кузов садится на подвеску (≥ 2 тиков, ≤ 3 с); его IMU телу не идёт
+        # прогрев: пока кузов садится на подвеску (≥ 2 тиков, ≤ 3 с); его IMU телу не идёт (рывок посадки — не нагрузка)
         world.tick()
-        _f = int(world.tick())
+        world.tick()
         for _ in range(int(3 * fps)):
             if abs(float(ego.get_velocity().z)) < 0.01:
                 break
-            _f = int(world.tick())
-        imu_from["frame"] = _f
-        for q in (q_rgb, q_rgb_r):
+            world.tick()
+        for q in (q_rgb, q_rgb_r, q_imu):
             while not q.empty():
                 q.get_nowait()
         ctr = 0
@@ -328,6 +302,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         back = False
         hb_grace = time.time() + 30.0
         last_hit_t = -9.0
+        engaged, still_s = not _autopilot, 0.0          # своя нога ведёт с первого тика
         while True:
             if _waits and ctr > 0:
                 while ring.taken() < ctr:                  # глаз не взял кадр — мир стоит
@@ -350,6 +325,19 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 ego.apply_control(carla.VehicleControl(
                     throttle=max(0.0, pedal), brake=max(0.0, -pedal), reverse=abs(head.yaw) > 0.5 * math.pi,
                     steer=float(np.clip(steer, -1.0, 1.0))))
+            elif not engaged:
+                # мир судьи начинается с покоя: тормоз, пока кузов не простоит два мига, — потом руль берёт учитель
+                ego.apply_control(carla.VehicleControl(brake=1.0))
+                still_s = still_s + 1.0 / fps if v_ms < 0.05 else 0.0
+                if still_s >= 2.0 * MOMENT_S - 1e-9:
+                    ego.set_autopilot(True, tm.get_port())
+                    if _route:
+                        tm.set_route(ego, [_route] * 256)
+                    if os.environ.get("BADDLE_LIGHTS") == "0":
+                        tm.ignore_lights_percentage(ego, 100.0)
+                    engaged = True
+                    print(f"[carla_host] учитель взял руль после покоя {still_s:.2f} с — TM drives"
+                          + (f" «{_route}» at every junction" if _route else ""), flush=True)
             head.step(float(ring.ctrl[C_NECK]), 1.0 / fps)
             wt.neck = head.yaw
             back = abs(head.yaw) > 0.5 * math.pi
@@ -362,10 +350,12 @@ def host_main(shm_name: str, cfg: dict) -> None:
                     _eye.set_transform(carla.Transform(
                         _et.transform(carla.Location(x=(rear_x if back else CAM_X_M) - _ey * _s, y=_ey * _c, z=_ez)),
                         carla.Rotation(pitch=_ep, yaw=_eyw, roll=_er)))
-            world.tick()
+            f_tick = int(world.tick())
             sim_time += 1.0 / fps
             ctr += 1
             rgb = q_rgb.get(timeout=2.0)
+            while rgb.frame < f_tick:                  # кадр тика — по его номеру; запоздавший кадр прогрева — мимо
+                rgb = q_rgb.get(timeout=2.0)
             retina = np.frombuffer(rgb.raw_data, np.uint8).reshape(H, W, 4)     # `PLANES`
             kinds = 0
             contact = False
@@ -376,8 +366,9 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 tid = getattr(other, "type_id", "") if other is not None else ""
                 kinds |= HIT_VEHICLE if "vehicle" in tid else (HIT_WALKER if "walker" in tid else HIT_STATIC)
             if contact:
-                # one scrape episode = one lesson
-                if (sim_time - last_hit_t) <= 0.5:
+                if (sim_time - last_hit_t) > 0.5:          # one scrape episode = one lesson: тело касается раз
+                    ring.touch()
+                else:
                     kinds = 0
                 last_hit_t = sim_time
             while not lane_q.empty():
@@ -386,14 +377,17 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 if any("Solid" in str(m.type)
                        for m in getattr(ev, "crossed_lane_markings", [])):
                     kinds |= HIT_PAINT
-            jolt = abs(float(imu_latest["az"]) - G_MS2)
-            wt.g_lat = float(imu_latest["ay"])         # x вперёд, y вправо
-            wt.g_lon = float(imu_latest["ax"])
-            wt.yaw_rate = float(imu_latest["gz"])      # рад/с
-            wt.pitch_rate = -float(imu_latest["gy"])      # нос вверх + (знак судит `carla_body_sense_probe`)
-            wt.g_vert = float(imu_latest["az"])        # вертикаль отолита — телу сырой; бордюр ниже — бит судье
-            _rot = ego.get_transform().rotation
-            wt.pose_pitch, wt.pose_roll = float(_rot.pitch), float(_rot.roll)
+            m = q_imu.get(timeout=2.0)                 # чувства кадра глаза — по номеру кадра, как пара
+            while m.frame < rgb.frame:
+                m = q_imu.get(timeout=2.0)
+            ax, ay, az = float(m.accelerometer.x), float(m.accelerometer.y), float(m.accelerometer.z)
+            gy, gz = float(m.gyroscope.y), float(m.gyroscope.z)
+            jolt = abs(az - G_MS2)
+            wt.g_lat = ay                              # x вперёд, y вправо
+            wt.g_lon = ax
+            wt.yaw_rate = gz                           # рад/с
+            wt.pitch_rate = -gy                        # нос вверх + (знак судит `carla_body_sense_probe`)
+            wt.g_vert = az                             # вертикаль отолита — телу сырой; бордюр ниже — бит судье
             if v_ms > 1.0:
                 jolt_hist.append(jolt)
             if len(jolt_hist) >= 40:
@@ -405,34 +399,13 @@ def host_main(shm_name: str, cfg: dict) -> None:
                         and (sim_time - last_hit_t) > 0.5 and (sim_time - last_jolt_t) > 0.5):
                     kinds |= HIT_KERB
                     last_jolt_t = sim_time
-            v = ego.get_velocity()
-            if _pose_log is not None:
-                try:
-                    _tp = ego.get_transform()
-                    # cols: ctr, t, x, y, yaw (GT), ay, gz, |off| м, off (вправо +), lane yaw, junction 1/0
-                    _wl = cmap.get_waypoint(_tp.location, project_to_road=True, lane_type=carla.LaneType.Driving)
-                    _off = _tp.location.distance(_wl.transform.location) if _wl is not None else float("nan")
-                    _rv = _wl.transform.get_right_vector() if _wl is not None else None
-                    _side = ((_tp.location.x - _wl.transform.location.x) * _rv.x
-                             + (_tp.location.y - _wl.transform.location.y) * _rv.y) if _rv is not None else float("nan")
-                    _lyaw = _wl.transform.rotation.yaw if _wl is not None else float("nan")
-                    _junc = float(_wl.is_junction) if _wl is not None else float("nan")
-                    _pose_log.write(f"{ctr},{sim_time:.3f},{_tp.location.x:.3f},"
-                                    f"{_tp.location.y:.3f},{_tp.rotation.yaw:.3f},"
-                                    f"{imu_latest['ay']:.4f},{imu_latest['gz']:.4f},{_off:.3f},{_side:.3f},{_lyaw:.3f},"
-                                    f"{_junc:.0f}\n")
-                except Exception:
-                    swallowed()
-            speed_u = math.sqrt(v.x ** 2 + v.y ** 2) * H_PER_M
-            wt.speed = speed_u / 2.6                         # eye heights/s ÷ 2.6 (the judge scales back)
             _c = ego.get_control()                           # автопилот или своя команда
             wt.steer, wt.throttle = float(_c.steer), float(_c.throttle) - float(_c.brake)
-            if kinds:
-                ring.push_hit(kinds, min(1.5, speed_u / max(V_DESIGN_H, 1e-6)))
             _meta_now = _meta_from(wt, sim_time)
             _meta_shown, _sim_shown = (_meta_now, sim_time) if _meta_prev is None else (_meta_prev, _sim_prev)
             _meta_prev, _sim_prev = _meta_now, sim_time
             ring.publish(ctr, _meta_shown)
+            pub = float("nan")
             try:
                 # пара одного тика: правый — по номеру кадра левого
                 _rr = q_rgb_r.get(timeout=2.0)
@@ -440,8 +413,27 @@ def host_main(shm_name: str, cfg: dict) -> None:
                     _rr = q_rgb_r.get(timeout=2.0)
                 _rt = np.frombuffer(_rr.raw_data, np.uint8).reshape(H, W, 4)
                 ring.publish_pair(retina, _rt, ctr, _sim_shown)
+                pub = time.perf_counter()                    # час публикации — одни часы QPC с сервером (судье такта)
             except Exception:
                 swallowed()
+            if _pose_log is not None:
+                # cols: 0 ctr · 1 t · 2 x · 3 y · 4 yaw (GT) · 5 ay · 6 gz · 7 |off| м · 8 off (вправо +) · 9 lane yaw ·
+                #   10 junction 1/0 · 11 ход м/с · 12 тангаж · 13 крен (град., UE) · 14 руль · 15 педаль (газ − тормоз) ·
+                #   16 задний ход 1/0 (применённые) · 17 виды касаний (`HIT_*`) · 18 час публикации пары (perf_counter)
+                _tp, _v = ego.get_transform(), ego.get_velocity()
+                try:                                         # полоса — у карты; нет её — nan
+                    _wl = cmap.get_waypoint(_tp.location, project_to_road=True, lane_type=carla.LaneType.Driving)
+                    _wo, _rv = _wl.transform.location, _wl.transform.get_right_vector()
+                    lane = (_tp.location.distance(_wo), (_tp.location.x - _wo.x) * _rv.x + (_tp.location.y - _wo.y) * _rv.y,
+                            float(_wl.transform.rotation.yaw), float(_wl.is_junction))
+                except Exception:
+                    lane = (float("nan"),) * 4
+                    swallowed()
+                _pose_log.write(f"{ctr},{sim_time:.3f},{_tp.location.x:.3f},{_tp.location.y:.3f},{_tp.rotation.yaw:.3f},"
+                                f"{ay:.4f},{gz:.4f},{lane[0]:.3f},{lane[1]:.3f},{lane[2]:.3f},{lane[3]:.0f},"
+                                f"{math.hypot(_v.x, _v.y):.4f},{_tp.rotation.pitch:.4f},{_tp.rotation.roll:.4f},"
+                                f"{float(_c.steer):.6f},{float(_c.throttle) - float(_c.brake):.6f},{int(bool(_c.reverse))},"
+                                f"{int(kinds)},{pub:.6f}\n")
             if ctr % 2 == 0:                       # chase cam, every other tick
                 try:
                     tf = ego.get_transform()
@@ -471,8 +463,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
         except Exception:
             swallowed()
         try:
-            if tm_route is not None:
-                tm_route.set_synchronous_mode(False)
+            if tm is not None:
+                tm.set_synchronous_mode(False)
         except Exception:
             swallowed()
         for a in actors:

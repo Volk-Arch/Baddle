@@ -1,8 +1,9 @@
 """determinism — одна и та же короткая жизнь в двух процессах с разным хэш-сидом (PYTHONHASHSEED 1 и 2) даёт тождество.
 
-Жизнь (`carla_pair120_1002`, 40 кадров, сид `pin(12345)`): запись дверью, как живьём — тонкий такт ⊕ парво ⊕ часы; тонкий и полный такт
-без парво (дверь тела и стереокамер); чтение речи, её звучание и 6 с мысли; save. Отпечаток — выходы органов: след кадра, мотор,
-взгляд, мир, место, химия, ход; узлы, масса, тема, окно, бой мысли; связка без часов стены. Бары:
+Жизнь (`carla_pair120_1002`, 40 кадров, сид `pin(12345)`): запись дверью, как живьём — тонкий такт ⊕ парво ⊕ часы; тонкий такт на каждом
+кадре, кадр пары — на первой половине (дверь тела ⊕ дверь света); чтение речи, её звучание и 6 с мысли; save. Отпечаток — выходы органов: след кадра, мотор,
+взгляд, шаг поля (неожиданность · саккада · ход держимого — обёрткой `Vision.see`), путь, место, ход; узлы, масса,
+тема, окно, бой мысли; связка без часов стены. Бары:
   кадры парво тождественны · тонкий такт тождественен · мысль тождественна · связка тождественна
   (порядок хэшей — set/dict строк — не должен менять ни одного числа). Кадров, байт связки — печать."""
 from __future__ import annotations
@@ -14,7 +15,7 @@ import sys
 import tempfile
 
 SET, N, TICKS = "carla_pair120_1002", 40, 30
-WORLD_KEYS = ("shift", "surprise", "explained", "suppressed", "loom", "open", "flow", "way")
+WORLD_KEYS = ("loom", "open", "flow", "way")               # показание пути (`Cone.reading`)
 
 
 def _r(x):
@@ -37,9 +38,23 @@ def _r(x):
     return str(type(x).__name__)
 
 
+def _watch(rt) -> dict:
+    """Шаг поля дома `rt` — обёрткой зрения (`Vision.see`), по выходам снимка мига: неожиданность, саккада, ход держимого
+    (`InnerEye.held_shift`); до первого взгляда — None."""
+    seen = {"surprise": None, "saccade": None, "held": None}
+    _see = rt.vision.see
+
+    def see(*a, **kw):
+        m = _see(*a, **kw)
+        seen.update(surprise=m["surprise"], saccade=m["saccade"], held=m["field"].held_shift())
+        return m
+    rt.vision.see = see
+    return seen
+
+
 def _fingerprint(out: str, n: int, ticks: int) -> None:
     """Ребёнок: прожить запись и записать отпечаток в `out`."""
-    from house.determinism import pin
+    from checks import pin
     pin(12345)
     from checks import runtime
     from checks.organism import TEXT
@@ -48,35 +63,38 @@ def _fingerprint(out: str, n: int, ticks: int) -> None:
 
     rec = Recording(SET, n)
     rt = runtime()
+    watched = _watch(rt)
     frames = []
     for i in range(min(n, rec.n)):
         tr = replay(rt, rec, i)
-        w = {**(rt.vision.world or {}), **(rt.path.reading or {})}
+        r = rt.path.reading or {}
         st = rt.gaze.hold
         frames.append({"tr": _r(tr), "eye": _r(rt.gaze.eye), "dir": _r(st["dir"]),
-                       "jump": _r(st["jump"]), "extent": _r(st["extent"]), "well": _r(rt.thing.attended(rt.gaze.fixation)),
-                       "world": _r({k: w[k] for k in WORLD_KEYS if k in w}),
+                       "jump": _r(st["jump"]), "well": _r(rt.thing.attended(rt.gaze.fixation)),
+                       "world": _r({**watched, **{k: r[k] for k in WORLD_KEYS if k in r}}),
                        "place": _r(rt.place._place_cur),
                        "flow": _r(rt.body.flow)})
-    rt2 = runtime()                                    # тонкий и полный такт без парво — дверь тела и стереокамер
+    rt2 = runtime()                                    # дверь тела — всегда, дверь света — на первой половине
+    watched2 = _watch(rt2)
     import numpy as np
     step = float(np.median(np.diff(rec.t[:rec.n])))    # ровный шаг — медиана записи
     thin = []
     for i in range(min(n, rec.n)):
         fk = rec.feed_kwargs(i)
         full = i < n // 2
-        tr = rt2.feed_video_frame(rec.frame(i) if full else None, frame_right=fk["frame_right"] if full else None,
-                                  depth_law=fk["law"], dt=step)
+        m = rt2.thin(fk["law"], False, step)
+        tr = {**(rt2.see(rec.frame(i), fk["frame_right"], fk["law"], step) if full else {}), "motor": m}
         rt2.live(step)
-        w2 = {**(rt2.vision.world or {}), **(rt2.path.reading or {})}
-        thin.append({"tr": _r(tr), "eye": _r(rt2.gaze.eye), "world": _r({k: w2.get(k) for k in ("shift", "loom", "open")}),
+        r2 = rt2.path.reading or {}
+        thin.append({"tr": _r(tr), "eye": _r(rt2.gaze.eye),
+                     "world": _r({"held": watched2["held"], **{k: r2[k] for k in ("loom", "open") if k in r2}}),
                      "steer": _r(rt2.acts.steer)})
     import speech.conversation as chat
     bc = rt.substrate.belief_core
     chat.read_into_field(rt, TEXT, "user_message")
     rt.hear_out()
     rt.live(0.2 * ticks)
-    thought = {"nodes": bc.n_nodes, "mass": _r(bc.mass()), "theme": rt.theme(), "window": _r(bc.window()),
+    thought = {"nodes": int(bc.live.sum()), "mass": _r(bc.mass()), "theme": rt.theme(), "window": _r(bc.window()),
                "bout": _r({k: v for k, v in rt.thought._bout.items() if k != "path"}), "path": _r(rt.thought._bout["path"])}
     p = os.path.join(tempfile.mkdtemp(), "fp.json")
     rt.save(p)

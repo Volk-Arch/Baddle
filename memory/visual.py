@@ -1,96 +1,65 @@
-"""Объектные файлы в системе головы (едут с миром, живут его объяснённостью) — указатели внимания: куда смотрит глаз и
-сколько. Что это за вещь, решает среда мысли — волной вида (`BeliefCore.see`); альбома видов нет. Отвергнутые формы —
+"""Объектные файлы в системе головы — указатели внимания: куда смотрит глаз и сколько (Kahneman, Treisman & Gibbs 1992;
+Pylyshyn 1989). Файл живёт СЛЕДОМ внимания: выше ½ — видим, едет с миром, его находят снова; на ½ и ниже его нет — не едет,
+не находится, не оживает; держимое вниманием цело. Номера уникальны до сна — сон гасит указатели (долгая память вещи —
+узел среды). Что это за вещь, решает среда мысли — волной вида (`BeliefCore.see`); альбома видов нет. Отвергнутые формы —
 `planning/rejected.md`.
 """
 from __future__ import annotations
 
-
 import numpy as np
 
-from house.laws import NIGHT_FACTOR, NIGHT_FLOOR
 from house.laws import HALF_SATURATED
 
 
 class ObjectFiles:
-    """Объектные файлы (Kahneman & Treisman; указатели Пылышина): `where` (m × 2, рад, система головы; везёт ход мира),
-    `trace` (след внимания, тает за τ), `extent`, `lived`. Видов не хранят: «тот же взгляд» — непрерывность файла, «та же вещь» — среда; индекс устойчив."""
+    """Объектные файлы: `where` (m × 2, рад, система головы; везёт ход мира), `trace` (след внимания, тает за τ среды),
+    `extent` (протяжённость, рад). Видов не хранят: «тот же взгляд» — непрерывность файла, «та же вещь» — среда."""
 
-    __slots__ = ("band", "where", "trace", "lived", "extent", "_free")
+    __slots__ = ("band", "where", "trace", "extent")
 
     def __init__(self, band: float):
         self.band = float(band)                                   # фовея глаза, рад
         self.where = np.zeros((0, 2), dtype=float)
         self.trace = np.zeros(0, dtype=float)
-        self.lived = np.zeros(0, dtype=float)
         self.extent = np.zeros(0, dtype=float)
-        self._free: list = []            # места файлов, ушедших ночью
-
-    @property
-    def n_wells(self) -> int:
-        return int((self.lived > 0.0).sum())
 
     def alive(self) -> np.ndarray:
-        return np.flatnonzero(self.lived > 0.0)
+        """Файлы, что есть: след выше ½."""
+        return np.flatnonzero(self.trace > HALF_SATURATED)
 
-    def open(self, at=None, extent: float = 0.0) -> int:
-        """Новый файл под взглядом → индекс (место файла, ушедшего ночью, — заново)."""
-        if self._free:
-            w = self._free.pop(0)
-            self.where[w], self.trace[w], self.lived[w], self.extent[w] = np.nan, 0.0, 0.0, 0.0
-        else:
-            w = int(self.where.shape[0])
-            self.where = np.vstack([self.where, np.full((1, 2), np.nan)])
-            self.trace = np.append(self.trace, 0.0)
-            self.lived = np.append(self.lived, 0.0)
-            self.extent = np.append(self.extent, 0.0)
-        self.attend(w, at, extent)
+    def open(self, at) -> int:
+        """Новый файл под взглядом `at` (x, y, протяжённость — рад) → номер."""
+        w = int(self.trace.size)
+        self.where = np.vstack([self.where, np.zeros((1, 2))])
+        self.trace = np.append(self.trace, 0.0)
+        self.extent = np.append(self.extent, 0.0)
+        self.attend(w, at)
         return w
 
-    def attend(self, w: int, at=None, extent: float = 0.0) -> None:
-        """Файл `w` под взглядом: направление, полный след, протяжённость, прожитое."""
-        if at is not None and np.all(np.isfinite(np.asarray(at, dtype=float)[:2])):
+    def attend(self, w: int, at=None) -> None:
+        """Файл `w` под вниманием — след полон; под взглядом `at` (x, y, протяжённость — рад) — где он и сколь широк."""
+        self.trace[w] = 1.0
+        if at is not None:
             self.where[w] = (float(at[0]), float(at[1]))
-            self.trace[w] = 1.0
-            self.extent[w] = max(float(self.extent[w]), float(extent or 0.0))
-        self.lived[w] += 1.0
+            self.extent[w] = max(float(self.extent[w]), float(at[2]))
 
     def step(self, shift_of, dt: float, attended: "int | None" = None) -> None:
-        """Файлы едут с миром (`shift_of` — ход мира за кадр, как у стоячего поля) — где вещь, держит стоячее поле, не
-        кадр; след тает за τ среды (`dt`, с мира), взгляд освежает его до полного (`attended`): вернувшийся за секунду взгляд —
+        """Файлы, что есть, едут с миром (`shift_of` — ход мира за кадр, как у стоячего поля) — где вещь, держит стоячее поле,
+        не кадр; след тает за τ среды (`dt`, с мира), держимое вниманием (`attended`) цело: вернувшийся за секунду взгляд —
         та же встреча (⊗ жизнь объяснённостью «сейчас», 1 − μ, до 10-08: в едущей машине мир на месте вещи не объяснён —
         файл умирал за кадр, 517 встреч за круг, одна фиксация на встречу)."""
-        if self.where.shape[0] == 0:
-            return
         from memory.field import TAU_S
-        fin = np.isfinite(self.where).all(axis=1) & (self.trace > 0.0)
-        if fin.any():
-            self.where[fin] += np.asarray(shift_of(self.where[fin]), dtype=float).reshape(-1, 2)
+        live = self.trace > HALF_SATURATED
+        if live.any():
+            self.where[live] += np.asarray(shift_of(self.where[live]), dtype=float).reshape(-1, 2)
         self.trace *= float(np.exp(-float(dt) / TAU_S))
-        if attended is not None and 0 <= int(attended) < self.trace.size and self.trace[int(attended)] > 0.0:
+        if attended is not None:
             self.trace[int(attended)] = 1.0
 
     def at_well(self, at) -> "int | None":
         """Самый живой файл над `at` в своей протяжённости (≥ фовеи), след > ½; иначе None."""
-        if self.where.shape[0] == 0 or at is None:
-            return None
         d = np.hypot(self.where[:, 0] - float(at[0]), self.where[:, 1] - float(at[1]))
-        ok = (d <= np.maximum(self.band, self.extent)) & (self.trace > HALF_SATURATED) & (self.lived > 0.0)
+        ok = (d <= np.maximum(self.band, self.extent)) & (self.trace > HALF_SATURATED)
         if not ok.any():
             return None
         return int(np.flatnonzero(ok)[np.argmax(self.trace[ok])])
-
-    def night(self, factor: float = NIGHT_FACTOR, floor: float = NIGHT_FLOOR) -> list:
-        """Прожитое ослабевает (`downscaled`); файл ниже пола уходит. → ушедшие."""
-        if self.lived.size == 0:
-            return []
-        from house.laws import downscaled
-        self.lived = downscaled(self.lived, factor, floor)
-        gone = [int(w) for w in np.flatnonzero((self.lived > 0.0) & (self.lived < float(floor)))]
-        self.lived[gone] = 0.0
-        self.trace[gone] = 0.0
-        self._free.extend(gone)
-        return gone
-
-    def mass(self) -> float:
-        return float(self.lived.sum()) if self.lived.size else 0.0
-

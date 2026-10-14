@@ -17,14 +17,14 @@ def api_persistence_status():
 def api_save():
     data = request.get_json(silent=True) or {}
     result = get_runtime().save(path=data.get("path"))
-    return jsonify(result), (200 if result.get("ok") else 500)
+    return jsonify(result), (200 if result["ok"] else 500)
 
 
 @bp.route("/api/load", methods=["POST"])
 def api_load():
     data = request.get_json(silent=True) or {}
     result = get_runtime().load(path=data.get("path"))
-    return jsonify(result), (200 if result.get("ok") else 404)
+    return jsonify(result), (200 if result["ok"] else 404)
 
 
 @bp.route("/api/memory/clear", methods=["POST"])

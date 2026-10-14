@@ -16,12 +16,13 @@ class Substrate:
 
     @classmethod
     def fresh(cls, seed: int = 42) -> "Substrate":
-        return cls(hippocampus=Hippocampus(), belief_core=BeliefCore(seed=seed))
+        bc = BeliefCore(seed=seed)
+        return cls(hippocampus=Hippocampus(bc.n), belief_core=bc)
 
     def to_dict(self) -> dict:
         return {"hippocampus": self.hippocampus.to_dict(), "belief_core": self.belief_core.to_dict(), "name": self.name}
 
     @classmethod
     def from_dict(cls, d: dict) -> "Substrate":
-        return cls(hippocampus=Hippocampus.from_dict(d["hippocampus"]), belief_core=BeliefCore.from_dict(d["belief_core"]),
-                   name=str(d["name"]))
+        bc = BeliefCore.from_dict(d["belief_core"])
+        return cls(hippocampus=Hippocampus.from_dict(d["hippocampus"], bc.n), belief_core=bc, name=str(d["name"]))

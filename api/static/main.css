@@ -309,12 +309,6 @@ h2 {
   border-color: var(--border-strong);
   border-bottom-left-radius: 4px;
 }
-.chat-thread .thread-bubble.role-emission {
-  align-self: center;
-  background: transparent;
-  border: 1px dashed var(--border);
-  max-width: 92%;
-}
 .chat-thread .bubble-meta {
   font-size: 11px;
   font-weight: 600;
@@ -755,21 +749,6 @@ main > section:hover { border: none; }
   border-bottom-left-radius: 2px;
 }
 .thread-bubble.role-baddle .bubble-meta { color: #fde047; }
-.thread-bubble.role-emission {
-  align-self: center;
-  max-width: 92%;
-  background: transparent;
-  border: 1px dashed var(--border);
-  font-size: 12px;
-  color: var(--text-muted, #a1a1aa);
-  padding: 3px 8px;
-}
-/* Свёрнутые scout-карточки в пачке подряд — скрыты за «↑ ещё N scout». */
-.thread-bubble.role-emission .bubble-text {
-  display: inline;
-  color: var(--text);
-  margin-top: 0;
-}
 /* Card action buttons (🎚 ↳ ◊ 🧵) — dim at rest, reveal on hover. Declutters
    the feed; !important overrides the inline opacity set in main.js. */
 .thread-empty {

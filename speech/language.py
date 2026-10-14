@@ -1,6 +1,6 @@
 """LLM gateway — OpenAI-compatible /v1/chat/completions (LM Studio by default). System prompt = what the house holds
-(`Runtime.held`: body, going, place, thing, theme, the field's own continuation of the last word) and what memory brought
-up; the mouth gathers only from it and says honestly when there is nothing. Sampling is the static config.
+(`Runtime.held`: body, going, place, thing, theme) and what memory brought up; the mouth gathers only from it and says
+honestly when there is nothing. Sampling is the static config.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import urllib.request
 from dataclasses import dataclass
 import numpy as np
 
-from house.laws import adaptive_resonance_threshold
+from house.laws import ADAPTIVE_MIN_SAMPLES, out_of_ordinary
 from house.substrate import Substrate
 
 
@@ -44,22 +44,23 @@ def _resonant_episodes(query_code, substrate: Substrate, exclude=()) -> "list[tu
     if len(memory) < 3 or query_code is None:
         return []
     skip = {id(e) for e in exclude}
-    eps, sims = memory.resonance("sentence", np.asarray(query_code, dtype=float) % (2 * np.pi),
-                                 keep=lambda e: id(e) not in skip)
+    eps, sims = memory.resonance(np.asarray(query_code, dtype=float) % (2 * np.pi), keep=lambda e: id(e) not in skip)
     if not eps:
         return []
-    bar = adaptive_resonance_threshold(sims)
+    bar = out_of_ordinary(sims) if sims.size >= ADAPTIVE_MIN_SAMPLES else float("-inf")   # мало — проходят все
     scored = [(float(sim), e) for sim, e in zip(sims, eps) if sim >= bar]
     scored.sort(key=lambda x: x[0], reverse=True)
     return scored
 
 
 def _provenance_tag(src: str) -> str:
-    """How a sentence is known — read («book», «etalon:…», «tracts:…», «self:…»), told, or own thought; else «»."""
-    return ("я про это читал, но сам не переживал" if src.startswith(("book", "etalon:", "tracts:", "self:"))
-            else "мне это говорил собеседник" if src == "user_message"
-            else "я сам до этого додумался, вслух этого не было" if src == "settled_thought"
-            else "")
+    """Откуда знаю — по голосу, которым эпизод пришёл последним (контекст кодирования — Johnson, Hashtroudi & Lindsay
+    1993): свой (`settled_thought`) · собеседник (`user_message`) · всякий иной голос — прочитанное."""
+    if src == "settled_thought":
+        return "я сам до этого додумался, вслух этого не было"
+    if src == "user_message":
+        return "мне это говорил собеседник"
+    return "я про это читал, но сам не переживал"
 
 
 def wave_resonance_lines(query_code, substrate: Substrate, top_k: int = 3, exclude=()) -> list[str]:
@@ -74,9 +75,7 @@ def wave_resonance_lines(query_code, substrate: Substrate, top_k: int = 3, exclu
             continue
         # пометка происхождения — единственное, что о состоянии входит в рот словами: прочитанное не выдаётся за прожитое,
         #   своя мысль — за слова собеседника; без скобок (скобки учат модель их печатать)
-        prov = _provenance_tag(snap.source)
-        prefix = f"{prov} — " if prov else ""
-        lines.append(f"  • {prefix}{text_str[:140]}")
+        lines.append(f"  • {_provenance_tag(snap.source)} — {text_str[:140]}")
         if len(lines) >= top_k:
             break
     return lines
@@ -94,23 +93,6 @@ def held_names(bc, theme: list) -> list:
     return names
 
 
-def causal_lines(bc, last) -> list:
-    """Шаг «что за чем» среды от последнего прозвучавшего слова (`last` — (узел, фазы); None — не звучало), вперёд и назад
-    → строки рта."""
-    if last is None or bc.n_nodes < 2:
-        return []
-    comp = bc.causal_completion(last[1])
-    w = bc.label(last[0])
-    c = bc.label(comp["cause"][0]) if comp["cause"] else None
-    e = bc.label(comp["effect"][0]) if comp["effect"] else None
-    parts = []
-    if w and c:
-        parts.append(f"- перед «{w}» у меня обычно стоит «{c}»")
-    if w and e:
-        parts.append(f"- после «{w}» само собой ждёт «{e}»")
-    return parts
-
-
 class LLMGateway:
     """OpenAI-compatible HTTP caller (urllib, no SDK)."""
 
@@ -126,13 +108,12 @@ class LLMGateway:
             return True
         return bool(self.config.api_key)
 
-    def chat(self, user_message: str, held: dict, history: "list[dict] | None" = None, wave_lines=()) -> str:
+    def chat(self, user_message: str, held: dict, wave_lines=()) -> str:
         """System = one gathering instruction + what the house holds now (`held` — `Runtime.held`), first person — never
-        narrated state or a «behave like» line. `history` — prior turns; `wave_lines` — memory resonance already computed."""
+        narrated state or a «behave like» line; then the message alone: no verbatim thread of prior turns beside the field.
+        `wave_lines` — memory resonance already computed."""
         # lines carry no sim scores, so the LLM never echoes them; how much surfaces is the confidence
         wave_context = ("\n\nВсплыло в памяти:\n" + "\n".join(wave_lines)) if wave_lines else ""
-        causal_context = ("\n\nМоё поле само продолжает последнее услышанное слово:\n" + "\n".join(held["causal"])
-                          if held["causal"] else "")
         parts = []
         if held["theme"]:
             parts.append("о чём: " + ", ".join(held["theme"]))
@@ -155,12 +136,11 @@ class LLMGateway:
         # слово вещи под взглядом ⊕ сторона тела; безымянная вещь молчит — рту нечего выдумывать
         word, side = held["looking"]
         thing_context = (f"\nЯ сейчас смотрю на: {word}" + (f", {side}" if side else "") + ".") if word else ""
-        blocks = (f"{body_context}{going_context}{place_context}{thing_context}{abstraction_context}{wave_context}"
-                  f"{causal_context}")
+        blocks = f"{body_context}{going_context}{place_context}{thing_context}{abstraction_context}{wave_context}"
         # рот только собирает из данного; не дано ничего — честное «нет» (слово хозяина)
         instruction = (
             f"Ты {held['name']}. Ниже — всё, что у тебя сейчас есть. Всплывшее в памяти — это твоё "
-            "знание. О чём держится мысль и что поле само продолжает — не знание, а чем ты сейчас занят: из этого "
+            "знание. О чём держится мысль — не знание, а чем ты сейчас занят: из этого "
             "не отвечают и вслух его не зачитывают. Как телу, как ты едешь и где ты — это про тебя. Ответь на сообщение своими "
             "словами, коротко, от первого лица, собрав ответ только из этого; ничего не добавляй от себя. Если "
             "спрашивают про то, чего среди всплывшего нет, так и скажи: об этом у меня ничего нет — и не складывай "
@@ -168,12 +148,7 @@ class LLMGateway:
         )
         system = f"{directive}{instruction}{blocks}".strip()
 
-        messages: list[dict] = [{"role": "system", "content": system}]
-        if history:
-            messages.extend(history)
-        messages.append({"role": "user", "content": user_message})
-
-        return self._call_api(messages)
+        return self._call_api([{"role": "system", "content": system}, {"role": "user", "content": user_message}])
 
     def _call_api(self, messages: list[dict]) -> str:
         """POST /v1/chat/completions → assistant content; RuntimeError on a failed request."""

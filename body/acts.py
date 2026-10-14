@@ -1,13 +1,14 @@
 """ОРГАН АКТА — один на тело (`docs/acts.ru.md`). Поле несёт продолжение, акт — целевую волну; звено тянет их разницу, совпали
-— приезд. Звено у базы даром (руки прямо, нога отпущена, голова прямо на теле, глаз прямо и чуть вниз); держать его в стороне —
-напряжение, и оно устаёт. ЦЕПЬ ЗВЕНЬЕВ (Игорь 10-13): следующее звено снимает напряжение предыдущего — голова держит взгляд
-вместо глаза, тело идёт туда, куда смотрит голова; взгляд стоит на важном — что держит мысль, где продолжение порвалось, куда
-открыт путь (`vision.colliculus`). Нога — та же разница волн: открытое по дуге, по которой иду, против того, чем набегание
-грозит, в доле хода самой ноги. Учит только мир: ответ звена на свою тягу — мышца по оси, своей тягой (Held & Hein 1963);
-чем набегание грозит —
-смысл исхода (`Meaning`, тот же, что у края пути). Не приезжаю — устаю законом мысли, и звенья пробуют весь свой ход; приезд
-гасит пробы. Звенья называет закон источника: ТОЛЧОК (`act`) меняет вид под взглядом, ТЯГА (`pull`) ведёт моё туда, куда
-смотрит глаз; у тела в мире — руль, педаль, шея (`steer`, `throttle`, `neck`).
+— приезд. Звено у базы даром (руки прямо, нога отпущена, голова прямо на теле, глаз прямо и чуть вниз); повёрнутую голову
+держать — напряжение, и оно устаёт (`_tire`); руки и нога держат цель цепи без усталости (цель, устающая сама, устала бы и
+нужной — `planning/rejected.md`). ЦЕПЬ ЗВЕНЬЕВ (Игорь 10-13): следующее звено снимает напряжение предыдущего — голова держит
+взгляд вместо глаза, тело идёт туда, куда смотрит голова; взгляд стоит на важном — что держит мысль, где продолжение
+порвалось, куда открыт путь (`vision.colliculus`). Нога — та же разница волн: открытое по дуге, по которой иду, против того,
+чем набегание грозит, в доле хода самой ноги. Учит только мир: ответ звена на свою тягу — мышца по оси, своей тягой (Held &
+Hein 1963); чем набегание грозит — смысл исхода своего акта (`Meaning`, тот же, что у края пути; руки не свои — `hands` —
+не учат). Не приезжаю — устаю законом мысли, и звенья пробуют весь свой ход; приезд гасит пробы. Звенья называет закон
+источника: ТОЛЧОК (`act`) меняет вид под взглядом, ТЯГА (`pull`) ведёт моё туда, куда смотрит глаз; у тела в мире — руль,
+педаль, шея (`steer`, `throttle`, `neck`).
 """
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ from collections import deque
 import numpy as np
 
 from body.path import NEAR_POINT
-from body.self_motion import HEAD_REACH, SHARE
+from body.self_motion import HEAD_REACH, SHARE, hands, lives
 from house.laws import (BODY_WINDOW_S, EVENT_WINDOW_S, FATIGUE_KEEP, HALF_SATURATED, MOMENT_S, TWO_PI, Meaning,
                         out_of_ordinary)
 from vision.eye import view_at
@@ -237,16 +238,17 @@ class Acts:
         self._unarrived = (1.0 - going) * _tire(self._unarrived, 1.0 - going, dt / float(MOMENT_S))
 
     # ── миг глаза: толчки и тяги закона источника ──
-    def moment(self, m, law: "dict | None", when: float, dt: float) -> None:
+    def moment(self, m, law: dict, when: float, dt: float, eye) -> dict:
         """Миг глаза (снимок `m`, часы кадра `when`) по закону источника: `act` — толчки, `pull` — тяги, `blow` · `sweet` —
-        исходы мира. Пара толчка — вид до (прошлый миг, то же место) → вид после ⊕ исходы. Без звеньев органу жить нечем."""
+        исходы мира; `eye` — куда смотрит глаз (рад, система головы). Пара толчка — вид до (прошлый миг, то же место) → вид
+        после ⊕ исходы. → тяги звеньев, что назвал закон источника (`pulls`); звеньев нет — {}."""
         from vision.eye import default_eye
-        if law is None or not ("act" in law or "pull" in law):
+        if not ("act" in law or "pull" in law):
             self._now = None
-            return
+            return {}
         sight = m["sight"]
         g = (float(sight.gaze[0]), float(sight.gaze[1]))
-        quiet = bool(m["world"]["suppressed"])
+        quiet = bool(m["saccade"])                                       # копия команды саккады: магно молчало
         c = None if quiet else view_at(sight, [g])
         prev, self._now = self._now, (None if c is None else (c[0], g))
         blow = float(law["blow"]) if "blow" in law else 0.0
@@ -267,6 +269,7 @@ class Acts:
             self._unarrived = 0.0 if sweet > 0.0 else _tire(self._unarrived, 1.0, dt / float(MOMENT_S))
             if not quiet:
                 self._feel(sight, m["field"], law["pull"], blow > 0.0, dt, t)
+        return self.pulls([*(law["act"] if "act" in law else ()), *(law["pull"] if "pull" in law else ())], eye)
 
     def dof(self) -> "tuple | None":
         """→ (звенья тяг, G (ход × звенья): ход держимого, рад/с на единицу тяги) или None, пока мышца хоть одного звена не
@@ -404,17 +407,16 @@ class Acts:
 
     def going(self, law, pace: float) -> "float | None":
         """Идёт ли тело или собралось (газ жмёт) → темп 0…1: ход / (ход + `STILL`) — на пороге «стоит» половина, дальше
-        насыщается; газ сверх него; без отолитов — 0; тела в мире нет (закона источника нет) — None."""
-        if law is None:
+        насыщается; газ сверх него; без отолитов тела нет — None."""
+        if not lives(law):
             return None
-        if "g_lat" not in law:
-            return 0.0
         t = self._travel(pace)
         return max(t / (t + STILL) if t > 0.0 else 0.0, max(0.0, float(self.pedal)))
 
     def how_i_go(self, law, pace: float, reading) -> list:
-        """«Как я еду» для рта: иду ли, куда, открыт ли путь (`reading` — показание пути); без отолитов — ответа нет."""
-        if law is None or "g_lat" not in law:
+        """«Как я еду» для рта: иду ли, куда, открыт ли путь (`reading` — показание пути); без отолитов тела нет — ответа
+        нет."""
+        if not lives(law):
             return []
         t = self._travel(pace)
         out = ["я стою" if self._standing(pace) else ("меня катит не туда, куда смотрю" if t < 0.0
@@ -425,14 +427,14 @@ class Acts:
         return out
 
     def live(self, law, dt: float, hurt: bool, reading, pace: float, clock: float) -> bool:
-        """Чем такт прожит (до каналов этого такта): исход акта — смыслу набегания (своими ногами); стою — не приезжаю; пары
-        звеньев — своей тягой. `hurt` — удар этого такта; `reading` — показание пути; `pace` — ход, 1/с; `law` — с отолитами
-        (дом без них тело не живит); `clock` — часы тела до каналов этого такта (`Body.odometry`): закон
-        закрывает такт, хвост, приметы и пара мышцы стоят на его конце. → стоял ли весь лаг не своим актом — исход
-        пути (`Cone.outcome`)."""
+        """Чем такт прожит (до каналов этого такта): исход акта — смыслу набегания (своими руками, `hands`: учитель прячет
+        боль своего акта); стою — не приезжаю; пары звеньев — своей тягой. `hurt` — удар этого такта; `reading` — показание
+        пути; `pace` — ход, 1/с; `law` — с отолитами (дом без них тело не живит); `clock` — часы тела до каналов этого такта
+        (`Body.odometry`): закон закрывает такт, хвост, приметы и пара мышцы стоят на его конце. → стоял ли весь лаг не своим
+        актом — исход пути (`Cone.outcome`)."""
         self._head = float(law["neck"]) if "neck" in law else 0.0
         self._dt, t = float(dt), float(clock) + float(dt)
-        hands = "throttle" in law                          # нога на педали — исход мой (Held & Hein 1963)
+        mine = hands(law)                                  # руки свои — исход мой; в чужих руках тело — пассажир
         # исход — пути: больно или прошёл; не мой акт — тело стоит весь лаг (удар гасит ход тиком позже) и не тянет вперёд
         #   (касание, к которому толкала своя нога, — мой акт)
         still = self._standing(pace) and not any(r[2] for r in self._tail) and not self.pedal > 0.0
@@ -444,17 +446,17 @@ class Acts:
         #   своего времени до касания (не меньше самого долгого лага, не дольше окна события); удар — предвестие, срок прошёл —
         #   «не больно» в той доле, которую не объяснил свой тормоз (как стоящее объясняет боль краю)
         held = self._held()
-        if hurt and hands and any(r[2] for r in self._tail):
+        if hurt and mine and any(r[2] for r in self._tail):
             self._danger.learn([c[1:3] for c in self._cues], True)
             self._cues = []
-        elif self._travel(pace) > 0.0 and hands and (held is not None or flow is not None):
+        elif self._travel(pace) > 0.0 and mine and (held is not None or flow is not None):
             wait = min(float(EVENT_WINDOW_S), max(float(LAGS[-1]), 1.0 / held if held and held > 0.0 else 0.0))
             self._cues.append((t, _cue(held), _cue(flow), t + wait))
         gone = [c for c in self._cues if c[3] < t]
         if gone:
             self._cues = [c for c in self._cues if c[3] >= t]
             self._danger.learn([c[1:3] for c in gone], False, 1.0 - max(0.0, -self.pedal))
-        if not hands:
+        if not mine:
             return still                           # пары и неприезд — только своей тягой (Held & Hein 1963)
         self._not_arriving(min(1.0, abs(float(pace)) / STILL), float(dt))
         if "steer" in law and float(pace) > 0.0:         # пары — хода вперёд
@@ -533,11 +535,9 @@ class Acts:
     def motor(self, law, dt: float, reading, hor, eye, held, pace: float) -> dict:
         """Команда звеньев тела за шаг такта `dt` → {steer, throttle, neck}, одним законом звена (`_link`): руль — к дуге цепи
         по показанию пути (`reading`) на горизонте `hor` и взгляду `eye`, нога — к разнице волн своего хода (`pace`), шея — к
-        доле держимого взглядом (`held`), когда закон её называет; закона нет — тела нет, звенья отпущены."""
+        доле держимого взглядом (`held`), когда закон её называет; зовёт его лишь дверь тела (`Runtime.thin`) — закон с
+        отолитами."""
         self._dt = float(dt)
-        if law is None:
-            self.steer = self.pedal = 0.0
-            return {"steer": 0.0, "throttle": 0.0, "neck": 0.0}
         if "steer" in law:
             self.steer = float(law["steer"])   # руль — состояние: где колесо стоит (закон источника)
         self._trial(TURNING, self._dt)

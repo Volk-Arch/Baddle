@@ -29,7 +29,7 @@ WORDS = ["привет", "кот", "дом", "вода", "рука", "хлеб"]
 
 def _pin() -> None:
     """Сид, полдень суточной волны, рот без шума: числа не зависят ни от часа, ни от секций до этой."""
-    from house.determinism import pin
+    from checks import pin
     pin()
 
 
@@ -52,11 +52,11 @@ def _thought_name_bundle(bars: list) -> None:
     rt.hear_out()
     bc = rt.substrate.belief_core
     labels = [bc.label(k) for k in bc._key_at if k and k.startswith("слово:")]
-    bars.append(Bar("речь в поле: узлов · слов", f"{bc.n_nodes} · {len(labels)}: {' '.join(labels[:8])}", "", None))
+    bars.append(Bar("речь в поле: узлов · слов", f"{int(bc.live.sum())} · {len(labels)}: {' '.join(labels[:8])}", "", None))
     bars.append(Bar("тема", " ".join(rt.theme()[:8]), "", None))
     rt.hear(Path(ROOT, "docs", "etalon", "world_meori.md").read_text(encoding="utf-8"), source="etalon:meori", max_sentences=500)
     rt.hear_out()
-    bars.append(Bar("после книги: узлов · масса", f"{bc.n_nodes} · {bc.mass():.2f}", "", None))
+    bars.append(Bar("после книги: узлов · масса", f"{int(bc.live.sum())} · {bc.mass():.2f}", "", None))
     while not heard.empty():                                  # мысль во время чтения — не в счёт
         heard.get()
     t0 = time.perf_counter()
@@ -70,13 +70,12 @@ def _thought_name_bundle(bars: list) -> None:
                     + (f" · {' '.join(map(str, settled[0]['itog'][:6]))}" if settled else ""), "≥ 1", len(settled) >= 1))
     bars.append(Bar("среда: мс стенки на секунду мира", f"{1000 * dt / 60.0:.1f} мс", "", None))
 
-    tf, t = rt.thing, rt.thing._things
-    w = t.open((0.0, 0.0), 0.1)
+    tf = rt.thing
     view = np.random.default_rng(0).standard_normal(4096)
-    tf.attend(w, view, rt.gaze.fixation)
-    with rt._core:
+    with rt._core:                                             # глаз играется мигом органа: файл рождается со встречей
+        w = tf.moment(view, (0.0, 0.0, 0.1), False, rt.place.here(), rt.gaze.fixation)
         for form in FORMS:
-            tf.name_attended(form, rt.ear.wave(form), rt.place.here(), rt.gaze.fixation)
+            tf.name_attended(form, bc.project(rt.ear.code(form)), rt.place.here(), rt.gaze.fixation)
     name = bc.label(tf.thing_word(f"t{w}")[0])
     bars.append(Bar("имя от мира: вещь под взглядом", f"{name} · looking_at {tf.looking_at(rt.gaze.fixation, rt.law)}", "одна из " + "/".join(FORMS),
                     name in FORMS))
@@ -86,13 +85,13 @@ def _thought_name_bundle(bars: list) -> None:
     rt2 = runtime()
     rt2._load_from_file(p)                                     # строгая связка
     b2 = rt2.substrate.belief_core
-    bars.append(Bar("связка: узлов после загрузки", f"{b2.n_nodes} из {bc.n_nodes}", "=", b2.n_nodes == bc.n_nodes))
+    n1, n2 = int(bc.live.sum()), int(b2.live.sum())
+    bars.append(Bar("связка: узлов после загрузки", f"{n2} из {n1}", "=", n2 == n1))
     bars.append(Bar("связка: масса после загрузки", f"{b2.mass():.2f} из {bc.mass():.2f}", "= (±0.005)",
                     abs(b2.mass() - bc.mass()) < 0.005))
-    name2 = b2.label(tf.thing_word(f"t{w}")[0])
+    nm = rt2.thing.thing_word(tf._of[w])[0]                  # вещь среды — по ключу: файлов загруженный дом не несёт
+    name2 = b2.label(nm) if nm else None
     bars.append(Bar("связка: имя вещи после загрузки", f"{name2}", f"= {name}", name2 == name))
-    own = rt2.thing.thing_word(f"t{w}")[0]
-    bars.append(Bar("имя, что даёт загруженный дом", f"{b2.label(own) if own else None}", "", None))
     rt2.live(10.0)
     bars.append(Bar("загруженный дом живёт 10 с", "живёт", "без исключений", True))
 
@@ -103,14 +102,14 @@ def _ear_restart(bars: list) -> None:
     _pin()
     tmp = Path(tempfile.mkdtemp()) / "bundle.json"
     rt = runtime()                                              # жизнь 1 — читает
-    rt.ear.hearing.words(" ".join(WORDS))
+    rt.ear.read(" ".join(WORDS))
     res = rt.save(tmp)
     bars.append(Bar("слух: связка пишется", f"{res['bytes'] / 1024:.0f} KB" if res["ok"] else res["error"], "ok",
                     bool(res["ok"])))
-    h1 = rt.ear.hearing.to_dict()
+    h1 = rt.ear.to_dict()
     rt2 = runtime()                                             # жизнь 2 — из связки
     rt2.load(tmp)
-    h2 = rt2.ear.hearing.to_dict()
+    h2 = rt2.ear.to_dict()
     same = [w for w in WORDS if w in h2["codes"] and h2["codes"][w] == h1["codes"][w]]
     bars.append(Bar("слух: волны слов после рестарта", f"{len(same)}/{len(WORDS)}", "те же", len(same) == len(WORDS)))
     dur = [w for w in WORDS if w in h2["dur"] and h2["dur"][w] == h1["dur"][w]]
@@ -121,7 +120,7 @@ def _ear_restart(bars: list) -> None:
     rt3.save(tmp)
     rt4 = runtime()
     rt4.load(tmp)
-    v4 = set(rt4.ear.hearing.to_dict()["codes"])
+    v4 = set(rt4.ear.to_dict()["codes"])
     bars.append(Bar("слух: жизнь, не читавшая, слов не стёрла", f"{len(v4 & set(WORDS))}/{len(WORDS)}", "те же",
                     set(WORDS) <= v4))
 

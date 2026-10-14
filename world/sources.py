@@ -1,5 +1,6 @@
 """Drive loops — one substrate, one input (two eyes): FreeRun (CARLA in `world/carla_host` behind `world/drive_ring`;
-magno sampler ∥ parvo worker), ReplayRun (a record), StereoCamRun (the physical pair).
+magno sampler ∥ parvo worker), ReplayRun (a record), StereoCamRun (the physical pair). A run declares itself when it starts
+(`Runtime.drive_run`): it feeds the house's doors (`Runtime.thin` · `Runtime.see`) and holds the world's clock.
 """
 from __future__ import annotations
 
@@ -16,11 +17,11 @@ _FRAME_ASPECT = (16, 9)
 _POV_JPEG_Q = 72
 
 
-# ── the POV JPEG path, shared by the record and the camera runners ──────────
+# ── the POV JPEG path, encoded on request for the record and the camera runners ──
 
 def fovea_on_frame(rt, shape) -> dict:
     """Где фовея лежит на кадре левого глаза — показу, не тракту: взгляд дома (`rt.gaze.eye`, рад в системе головы) законом
-    камеры источника (`gaze_frac`: объектив ⊕ поворот левого глаза) → центр долями кадра, радиус долей меньшей стороны;
+    камеры источника (`gaze_frac`: поле ⊕ разворот левого глаза) → центр долями кадра, радиус долей меньшей стороны;
     {} — глаз ещё не смотрел."""
     import math
     from vision.eye import default_eye
@@ -28,10 +29,10 @@ def fovea_on_frame(rt, shape) -> dict:
     g = rt.gaze.eye
     if g is None:
         return {}
-    optics = optics_of(rt.law or {})
-    left = eye_cams(optics["toe_deg"], optics["tilt_deg"], optics["roll_deg"])[0]
+    optics = optics_of(rt.law)                 # глаз смотрел — закон кадра вошёл дверью
+    left = eye_cams(optics["toe_deg"])[0]
     e = float(default_eye().thf)
-    u, v = gaze_frac(([g[0], g[0] + e], [g[1], g[1]]), shape[:2], optics["fov_deg"], left, optics["lens"])
+    u, v = gaze_frac(([g[0], g[0] + e], [g[1], g[1]]), shape[:2], optics["fov_deg"], left)
     h, w = int(shape[0]), int(shape[1])
     rad = math.hypot((u[1] - u[0]) * w, (v[1] - v[0]) * h)
     return {"cx": round(float(u[0]), 3), "cy": round(float(v[0]), 3), "r": round(rad / min(h, w), 3)}
@@ -50,24 +51,8 @@ def _pov_jpeg(rt, frame, planes: str = "RGB") -> "bytes | None":
         return None
 
 
-def _pov_sidecar(run) -> None:
-    """Encodes fresh frames while frame.jpg asked within 2 s."""
-    last_seq = -1
-    while not run.stop_event.is_set():
-        if (time.time() - run.jpeg_wanted) < 2.0 and run._frame_seq != last_seq:
-            last_seq = run._frame_seq
-            try:
-                j = run.jpeg_frame()
-                if j:
-                    run.last_jpeg = j
-            except Exception:
-                swallowed()
-        time.sleep(run._sidecar_dt)
-
-
 class _RunBase:
-    """Readout the runners share — /state, frame.jpg, the sidecar."""
-    _sidecar_dt = 0.10
+    """Readout the runners share — /state, frame.jpg (one encode per new frame, on request)."""
     ring = None
     planes = "RGB"
 
@@ -78,29 +63,31 @@ class _RunBase:
         self.thread: "threading.Thread | None" = None
         self.frames = 0                            # ⊙окно: читает `lived_judge_probe`
         self.sim_time = 0.0
-        self.last_frame = None                     # POV, uint8 H×W×`planes`
-        self.last_jpeg: "bytes | None" = None
-        self.jpeg_wanted = 0.0                    # wall-ts the route last asked for a frame
-        self._frame_seq = 0
+        self.last_frame = None                     # POV, uint8 H×W×`planes`; у FreeRun нет — кадр кодирует хост
+        self._jpeg: tuple = (-1, None)             # (кадров на кодировании, JPEG)
         self.paired: "bool | None" = None          # None — глаз ещё не смотрел
         self.error: "str | None" = None
         self.error_tb: "str | None" = None         # ⊙окно: читает `lived_judge_probe`
 
-    @property
-    def running(self) -> bool:
-        return bool(self.thread is not None and self.thread.is_alive())
+    def is_alive(self) -> bool:
+        """Прогон живёт, пока жив его поток."""
+        return self.thread is not None and self.thread.is_alive()
 
     def jpeg_frame(self) -> "bytes | None":
-        return _pov_jpeg(self.rt, self.last_frame, self.planes)
+        """POV JPEG последнего кадра — кодируется по запросу и раз на новый кадр (счёт читается прежде кадра: кадр новее
+        счёта лишь закодируется ещё раз)."""
+        n = self.frames
+        frame = self.last_frame
+        if self._jpeg[0] != n:
+            self._jpeg = (n, _pov_jpeg(self.rt, frame, self.planes))
+        return self._jpeg[1]
 
-    # ── one law for the three loops ──
-    def _tick_done(self, frame, sim_dt: "float | None") -> None:
-        """Publish the frame, count it, advance world time (`sim_dt` None — the caller sets it)."""
+    # ── one law for the record and camera loops ──
+    def _tick_done(self, frame, sim_dt: float) -> None:
+        """Publish the frame, count it, advance world time."""
         self.last_frame = frame
-        self._frame_seq += 1
         self.frames += 1
-        if sim_dt is not None:
-            self.sim_time += float(sim_dt)
+        self.sim_time += float(sim_dt)
 
     def _fail(self, e: BaseException, where: str = "") -> None:
         """First cause stays: what died after it died of it."""
@@ -110,12 +97,11 @@ class _RunBase:
         self.error = f"{where}{type(e).__name__}: {e}"
         self.error_tb = _tb.format_exc()   # ⊙окно: читает `lived_judge_probe`
 
-    def _start_with_sidecar(self) -> None:
+    def start(self) -> None:
         self.stop_event.clear()
-        self.thread = threading.Thread(target=self._loop, daemon=True)
-        self.rt.clock_owner = self.thread                 # часы мира держит прогон, что ведёт кадры
+        self.thread = threading.Thread(target=self._loop, name=f"baddle-{type(self).__name__.lower()}", daemon=True)
+        self.rt.drive_run = self                          # прогон объявляет себя сам: кормит двери и держит часы мира
         self.thread.start()
-        threading.Thread(target=_pov_sidecar, args=(self,), daemon=True).start()
 
     def stop(self, join_timeout: float = 3.0) -> None:
         self.stop_event.set()
@@ -123,22 +109,23 @@ class _RunBase:
             self.thread.join(timeout=join_timeout)
 
     def state(self) -> dict:
-        return {"running": self.running, "error": self.error, "paired": self.paired}
+        return {"running": self.is_alive(), "error": self.error, "paired": self.paired}
 
 
 class FreeRun(_RunBase):
     """Live drive. Magno (`_loop`): every frame's meta → body, wheel, `Runtime.live` — one clock for thought, body, eye.
     Parvo (`_parvo_loop`): whole perception on the next fresh pair. `waits` — the judge's world waits for the eye.
+    `spawn` · `carla_port` — None leaves the host's own (`carla_host.HOST_DEFAULTS`).
     stop() ends the loops, the ring's stop flag ends the host; it also dies on a stale heartbeat."""
     planes = PLANES
 
-    def __init__(self, rt, duration_s: "float | None" = None,
-                 world_kw: "dict | None" = None, fps: float = 20.0,
+    def __init__(self, rt, duration_s: "float | None" = None, fps: float = 20.0, waits: bool = False,
+                 spawn: "int | None" = None, carla_port: "int | None" = None,
                  w: int = CAM[0], h: int = CAM[0] * _FRAME_ASPECT[1] // _FRAME_ASPECT[0]):
         self._init_readout(rt)
         self.duration_s = float(duration_s) if duration_s else None
         self._parvo_thread: "threading.Thread | None" = None
-        self.waits = bool((world_kw or {}).get("waits"))
+        self.waits = bool(waits)
         self._thin_seq = -1                        # последний прочувствованный телом кадр
         # ── shared ring + the world process ──
         import json
@@ -152,9 +139,10 @@ class FreeRun(_RunBase):
         self.shm = shared_memory.SharedMemory(name=name, create=True, size=layout.total_bytes)
         self.ring = DriveRing(self.shm, w=w, h=h)
         cfg = {"w": w, "h": h, "fps": float(fps), "waits": self.waits}
-        for k in ("spawn", "carla_port"):
-            if world_kw and world_kw.get(k) is not None:
-                cfg[k] = world_kw[k]
+        if spawn is not None:
+            cfg["spawn"] = spawn
+        if carla_port is not None:
+            cfg["carla_port"] = carla_port
         # subprocess, not multiprocessing: a spawn child re-imports the Flask __main__
         root = Path(__file__).resolve().parent.parent
         pyexe = root / ".venv-carla10" / "Scripts" / "python.exe"
@@ -172,12 +160,10 @@ class FreeRun(_RunBase):
 
     # ── lifecycle ────────────────────────────────────────────────────────────
     def start(self) -> None:
-        self.thread = threading.Thread(target=self._loop, name="baddle-freerun", daemon=True)
-        self.rt.clock_owner = self.thread                 # часы мира держит прогон, что ведёт кадры (магно живит `live`)
-        self.thread.start()
+        _RunBase.start(self)                              # магно живит `live` — часы мира
         self._parvo_thread = threading.Thread(target=self._parvo_loop, name="baddle-parvo", daemon=True)
         self._parvo_thread.start()
-        # без sidecar: кадр кодирует хост, frame.jpg берёт готовые байты из кольца
+        # кадр кодирует хост: frame.jpg берёт готовые байты из кольца
 
     def stop(self, join_timeout: float = 3.0) -> None:
         self.stop_event.set()
@@ -216,7 +202,7 @@ class FreeRun(_RunBase):
         try:
             if not self._await_world():
                 return
-            hits_head = 0
+            touches = 0
             prev_seq = -1
             prev_sim = None
             while not self.stop_event.is_set():
@@ -234,20 +220,15 @@ class FreeRun(_RunBase):
                     continue
                 slot, sim_t, dt = fresh
                 prev_sim = sim_t; prev_seq = slot["seq"]
-                hits_head, touch, _speed, _kinds = self.ring.hits_since(hits_head)   # скорость и виды — судье
-                trace = self.rt.feed_video_frame(
-                    None,
-                    depth_law=self.ring.depth_law(slot["meta"]),
-                    touch=touch,
-                    dt=dt)
+                touches, touch = self.ring.touched_since(touches)     # виды касаний — судье логом позы хоста
+                m = self.rt.thin(self.ring.depth_law(slot["meta"]), touch, dt)
                 self._thin_seq = int(slot["seq"])
-                m = trace["motor"]
-                steer, throttle = float(m["steer"]), float(m["throttle"])
-                self.ring.write_motor(steer, throttle, float(m["neck"]))   # ZOH
-                fov = fovea_on_frame(self.rt, (self.ring.h, self.ring.w))
-                if fov:
-                    self.ring.write_fovea(fov["cx"], fov["cy"], fov["r"])
-                self._tick_done(self.last_frame, None)
+                self.ring.write_motor(float(m["steer"]), float(m["throttle"]), float(m["neck"]))   # ZOH
+                if self.ring.view_wanted():                           # фовея — показу, лишь когда смотрят
+                    fov = fovea_on_frame(self.rt, (self.ring.h, self.ring.w))
+                    if fov:
+                        self.ring.write_fovea(fov["cx"], fov["cy"], fov["r"])
+                self.frames += 1
                 self.sim_time = sim_t
                 self.rt.live(dt)                           # часы субстрата — время мира
         except Exception as e:
@@ -272,8 +253,6 @@ class FreeRun(_RunBase):
                     continue
                 slot, sim_t, dt = fresh
                 prev_sim = sim_t; prev_seq = slot["seq"]
-                frame = None
-                frame_right = None
                 law = self.ring.depth_law(slot["meta"])
                 # пара этого тика; в мире, что ждёт глаз, — без копии
                 pair = self.ring.latest_right(slot["seq"] - 1, not self.waits)
@@ -282,20 +261,14 @@ class FreeRun(_RunBase):
                     pair = self.ring.latest_right(slot["seq"] - 1, not self.waits)
                 if pair is None:
                     break
-                frame, frame_right = pair["left"], pair["right"]
                 law["t"] = float(pair["sim_time"])
-                self.last_frame = frame
                 if self.waits:
                     # глаз берёт кадр, когда тело его прочувствовало
                     while not self.stop_event.is_set() and self._thin_seq < slot["seq"]:
                         time.sleep(0.001)
                     self.ring.mark_taken(slot["seq"])
-                _ptr = self.rt.feed_video_frame(
-                    frame, frame_right=frame_right,
-                    depth_law=law,
-                    dt=dt, parvo=True)
-                if isinstance(_ptr, dict) and _ptr.get("paired") is not None:
-                    self.paired = bool(_ptr["paired"])
+                tr = self.rt.see(pair["left"], pair["right"], law, dt)
+                self.paired = bool(tr["paired"])
                 # темпа у парво нет: следующая свежая пара берётся сразу
         except Exception as e:
             self._fail(e, "parvo: ")               # the wheel keeps steering on held state
@@ -321,7 +294,6 @@ class FreeRun(_RunBase):
                 swallowed()
         try:
             # виды общей памяти отпустить до закрытия блока
-            self.last_frame = None
             self.ring.close()
             import gc
             gc.collect()
@@ -338,8 +310,8 @@ def replay(rt, rec, i: int) -> dict:
     """Кадр записи `i` входит в дом, как живой тик: тонкий такт дверью (закон кадра, шаг мира записи), потом кадр глаза на том
     же законе и шаге, потом часы мира. Касаний запись не несёт; руль говорит, мир ему не подчинён. → след кадра ⊕ мотор."""
     fk, dt = rec.feed_kwargs(i), rec.step(i)
-    motor = rt.feed_video_frame(None, depth_law=fk["law"], dt=dt)["motor"]
-    tr = rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"], depth_law=fk["law"], dt=dt, parvo=True)
+    motor = rt.thin(fk["law"], False, dt)
+    tr = rt.see(rec.frame(i), fk["frame_right"], fk["law"], dt)
     rt.live(dt)
     return {**tr, "motor": motor}
 
@@ -350,10 +322,10 @@ class ReplayRun(_RunBase):
     проснуться верно не может (постоянного хода отолит не чувствует): источник — записи с покоя. Запись без правого кадра —
     громкий отказ: без пары умирают дальность и сведение, а моно не выглядит сломанным."""
 
-    def __init__(self, rt, name: "str | None" = None, loop: bool = True, n: "int | None" = None):
+    def __init__(self, rt, name: str, loop: bool = True, n: "int | None" = None):
         self._init_readout(rt)
         from world.record import open_set
-        self.name = name or "carla_full"
+        self.name = str(name)
         self.rec = open_set(self.name, n)
         if self.rec is None:
             raise FileNotFoundError(f"записи «{self.name}» нет в media/")
@@ -362,9 +334,6 @@ class ReplayRun(_RunBase):
                              "вход глаза есть два кадра, без правого нет ни дальности, ни сведения")
         self.loop = bool(loop)
         self.i = 0
-
-    def start(self) -> None:
-        self._start_with_sidecar()
 
     def _loop(self) -> None:
         rec = self.rec
@@ -413,9 +382,6 @@ class StereoCamRun(_RunBase):
                                "а назначить его значило бы соврать про всю дальность "
                                "(прогнать scripts/stereo_calib)")
 
-    def start(self) -> None:
-        self._start_with_sidecar()
-
     def stop(self, join_timeout: float = 3.0) -> None:
         _RunBase.stop(self, join_timeout)
         try:
@@ -424,7 +390,7 @@ class StereoCamRun(_RunBase):
             swallowed()
 
     def _loop(self) -> None:
-        """Темп — кадры камеры; время мира — время их прихода."""
+        """Темп — кадры камеры; время мира — время их прихода. Тела у камеры нет: только кадр пары (`Runtime.see`)."""
         try:
             t_prev = None
             while not self.stop_event.is_set():
@@ -434,10 +400,9 @@ class StereoCamRun(_RunBase):
                     continue                          # одноглазым тик не идёт
                 dt = (t_now - t_prev) if t_prev is not None else 0.0
                 t_prev = t_now
-                tr = self.rt.feed_video_frame(left, frame_right=right, depth_law=self.law, dt=dt)
+                tr = self.rt.see(left, right, self.law, dt)
                 self.rt.live(dt)
-                if tr.get("paired") is not None:
-                    self.paired = bool(tr["paired"])
+                self.paired = bool(tr["paired"])
                 self._tick_done(np.asarray(left, dtype=np.uint8), dt)
         except Exception as e:
             self._fail(e)

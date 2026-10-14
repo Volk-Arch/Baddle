@@ -82,7 +82,7 @@ class PersistenceMixin:
             raise ValueError(f"Bundle version mismatch: file={version!r}, current={BUNDLE_VERSION!r}")
         substrate = Substrate.from_dict(data["soul"])
         substrate.belief_core.wake_at(self._clock)                 # среда просыпается в час дома; недозвучавшее не прожито
-        ear = Ear(lambda: self.substrate.belief_core)
+        ear = Ear()
         ear.load(data["hearing"])
         place = PlaceFloor(self)
         notes = place.wake(data["places"], substrate.belief_core)
@@ -112,8 +112,6 @@ class PersistenceMixin:
             return {"ok": False, "error": "file not found", "path": str(target)}
         try:
             self._load_from_file(target)
-            if path is not None:
-                self.data_path = target
             return {"ok": True, "path": str(target), "loaded_at": self._last_load_ts, "notes": list(self._last_load_note)}
         except Exception as e:
             self._last_save_error = f"load failed: {e}"
@@ -150,47 +148,31 @@ class PersistenceMixin:
         from house.clocks import stop_auto_save
         stop_auto_save(self)
 
-    def _runtime_config_snapshot(self) -> dict:
-        """Только настройки рта."""
-        return {
-            "llm": {"api_url": self.llm_gateway.config.api_url, "api_key": self.llm_gateway.config.api_key,
-                    "model": self.llm_gateway.config.model, "max_tokens": int(self.llm_gateway.config.max_tokens)},
-        }
-
     def configure(self, settings: dict) -> None:
-        """Настройки дверью дома: рот языка (адрес, ключ, модель, длина ответа) и имя — разобранные у двери наружу; ложатся в
-        конфиг рантайма."""
-        cfg = self.llm_gateway.config
-        if "api_url" in settings:
-            cfg.api_url = str(settings["api_url"])
-        if "api_key" in settings:
-            cfg.api_key = str(settings["api_key"])
-        if "model" in settings:
-            cfg.model = str(settings["model"])
+        """Один сеттер рта (адрес, ключ, модель, длина ответа) и имени дома: всё данное сперва приводится к своему виду —
+        плохое значение не меняет ничего и бросает у двери, что его подала; потом ложится разом. Не сохраняет: файл
+        настроек пишет только дверь API (`persist_runtime_config`)."""
+        llm = {k: str(settings[k]) for k in ("api_url", "api_key", "model") if k in settings}
         if "max_tokens" in settings:
-            cfg.max_tokens = int(settings["max_tokens"])
+            llm["max_tokens"] = max(256, min(32000, int(settings["max_tokens"])))
+        for k, v in llm.items():
+            setattr(self.llm_gateway.config, k, v)
         if "name" in settings:
             with self._core:
                 self.substrate.name = str(settings["name"])
-        self.persist_runtime_config()
 
     def persist_runtime_config(self) -> bool:
-        return _save_runtime_config_file(self._runtime_config_snapshot())
+        """Настройки рта — в файл конфига; рождение и загрузка его не пишут."""
+        c = self.llm_gateway.config
+        return _save_runtime_config_file({"llm": {"api_url": c.api_url, "api_key": c.api_key, "model": c.model,
+                                                  "max_tokens": int(c.max_tokens)}})
 
     def _apply_runtime_config_file(self) -> None:
+        """Настройки рта из файла — тем же сеттером, что у двери API; плохое значение в файле не ложится ничем."""
         cfg = _load_runtime_config_file()
-        if cfg is None:
+        if cfg is None or "llm" not in cfg or not isinstance(cfg["llm"], dict):
             return
-        llm = cfg.get("llm") or {}
-        if isinstance(llm, dict):
-            if "api_url" in llm:
-                self.llm_gateway.config.api_url = str(llm["api_url"])
-            if "api_key" in llm:
-                self.llm_gateway.config.api_key = str(llm["api_key"])
-            if "model" in llm:
-                self.llm_gateway.config.model = str(llm["model"])
-            if "max_tokens" in llm:
-                try:
-                    self.llm_gateway.config.max_tokens = max(256, min(32000, int(llm["max_tokens"])))
-                except (TypeError, ValueError):
-                    swallowed()
+        try:
+            self.configure(cfg["llm"])
+        except (TypeError, ValueError, OverflowError):
+            swallowed()

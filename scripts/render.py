@@ -17,14 +17,13 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from checks import ROOT, Bar, runtime, setup_path, table  # noqa: E402
+from checks import ROOT, Bar, pin, runtime, setup_path, table  # noqa: E402
 
 setup_path()
 os.environ.setdefault("BADDLE_AUTO_LOAD", "0")
 os.environ.setdefault("RT_SET", "carla_live2048")
 SUBS = ("layers", "field", "world", "album", "blindspot")
 SUB = sys.argv[1] if len(sys.argv) > 1 else ""
-from house.determinism import pin  # noqa: E402
 
 pin()
 import cv2  # noqa: E402
@@ -32,8 +31,13 @@ import numpy as np  # noqa: E402
 
 from house.device import torch_device  # noqa: E402
 from vision.eye import ORIENTS, _SIGMA_MIN, _ring_kernels  # noqa: E402
-from vision.optics import PINHOLE, _channels, _octaves, focal  # noqa: E402
+from vision.optics import _channels, _octaves, focal  # noqa: E402
 from world.record import open_set  # noqa: E402
+
+
+def _n() -> "int | None":
+    """`N_FRAMES` — сколько кадров записи прожить; нет — вся."""
+    return int(os.environ["N_FRAMES"]) if os.environ.get("N_FRAMES") else None
 
 
 def out_dir(default: str) -> str:
@@ -60,7 +64,7 @@ def sphere_of(shape, fov_deg: float):
     """Холст прибора — углы головы ровным шагом 1/f, охват ровной дырочной камеры этого кадра."""
     from types import SimpleNamespace
     h, w = int(shape[0]), int(shape[1])
-    f = focal(PINHOLE, fov_deg, w)
+    f = focal(fov_deg, w)
     hx, hy = float(np.arctan(0.5 * w / f)), float(np.arctan(0.5 * h / f))
     return SimpleNamespace(x0=-hx, y1=hy, step=1.0 / f, w=int(np.ceil(2.0 * hx * f)) + 1, h=int(np.ceil(2.0 * hy * f)) + 1)
 
@@ -80,7 +84,7 @@ def grid_on(eye, sp, gaze) -> tuple:
 def to_camera(img, sp, shape, fov_deg: float) -> np.ndarray:
     """Холст → кадр ровной дырочной камеры: направление точки кадра (atan x/f, atan y/f) — узел холста."""
     h, w = int(shape[0]), int(shape[1])
-    f = focal(PINHOLE, fov_deg, w)
+    f = focal(fov_deg, w)
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float64)
     tx, ty = np.arctan((xx - 0.5 * w) / f), np.arctan((0.5 * h - yy) / f)
     mx, my = ((tx - sp.x0) / sp.step).astype(np.float32), ((sp.y1 - ty) / sp.step).astype(np.float32)
@@ -213,22 +217,21 @@ def parallel(rec) -> None:
 
 # ── layers
 def width_at(eye, deg: float) -> float:
-    """Угловая ширина кольца, держащего эксцентриситет `deg`, град."""
+    """Угловая ширина кольца, вмещающего эксцентриситет `deg`, град."""
+    from vision.eye import cell_of
     edge = np.degrees(np.asarray(eye._ang[1]))
-    r = int(np.clip(np.searchsorted(edge, deg, side="right") - 1, 0, eye.rings - 1))
+    r = int(cell_of(eye, np.radians(deg), 0.0)[0])
     return float(edge[r + 1] - edge[r])
 
 
 def cells_of(eye, shape, fov_deg: float):
-    """Какой клетке принадлежит пиксель → (кольцо, спица); клетка сидит НА своей спице: след — ± полшага."""
+    """Какой клетке принадлежит пиксель (`cell_of`) → (кольцо, спица); клетка сидит НА своей спице: след — ± полшага."""
+    from vision.eye import cell_of
     h, w = int(shape[0]), int(shape[1])
-    f = focal(PINHOLE, fov_deg, w)
+    f = focal(fov_deg, w)
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float64)
     tx, ty = np.arctan((xx - w * 0.5) / f), np.arctan((h * 0.5 - yy) / f)
-    ecc, ang = np.hypot(tx, ty), np.arctan2(ty, tx) % (2.0 * np.pi)
-    ring = np.clip(np.searchsorted(np.asarray(eye._ang[1]), ecc, side="right") - 1, 0, eye.rings - 1)
-    step = 2.0 * np.pi / eye.spokes
-    return ring, np.floor((ang + 0.5 * step) / step).astype(int) % eye.spokes
+    return cell_of(eye, tx, ty)[:2]
 
 
 def mosaic(frame, eye, fov_deg: float, dark: float = 0.55) -> np.ndarray:
@@ -250,7 +253,7 @@ def mosaic(frame, eye, fov_deg: float, dark: float = 0.55) -> np.ndarray:
 def cortex(frame, eye, fov_deg: float, rows: int = 176, cols: int = 400) -> np.ndarray:
     """Кадр на непрерывной лог-полярной сетке: строка — логарифм эксцентриситета, столбец — угол."""
     h, w = frame.shape[:2]
-    f = focal(PINHOLE, fov_deg, w)
+    f = focal(fov_deg, w)
     k = np.log(1.0 + eye.ext / eye.thf)
     e = eye.thf * (np.exp((np.arange(rows) + 0.5) / rows * k) - 1.0)
     a = (np.arange(cols) + 0.5) / cols * 2.0 * np.pi
@@ -266,7 +269,7 @@ def cortex(frame, eye, fov_deg: float, rows: int = 176, cols: int = 400) -> np.n
 def layers() -> list:
     from vision.eye import FINE_CELL_DEG, LARGE_CELL_DEG, Eye, _decorrelate_t, _map_plan, _map_read
     from vision.optics import frames
-    rec = open_set()
+    rec = open_set(os.environ["RT_SET"], _n())
     if rec is None:
         return no_record(os.environ["RT_SET"])
     parallel(rec)
@@ -284,7 +287,7 @@ def layers() -> list:
     torch, dev = torch_device()
     # крупные клетки читают камеру, как читает глаз, — отсчётами законом источника (`_map_plan`, `_map_read`)
     gd = eye._grid_t(fr.geo, torch.as_tensor(np.asarray(gaze, dtype=float), device=dev), 0)
-    z_raw_t, _m, _c = _map_read(fr.grey, _map_plan(fr.geo, 0, gd[0], gd[1], eye._geom_t().sig, fr.grey)[0])
+    z_raw_t, _m, _c = _map_read(fr.grey, _map_plan(fr.geo, 0, gd[0], gd[1], eye._map_sig(fr.geo), fr.grey)[0])
     z_raw_t, seen = z_raw_t * gd[2][..., None], gd[2]
     z_raw, z_norm, seen = z_raw_t.cpu().numpy(), _decorrelate_t(z_raw_t).cpu().numpy(), seen.cpu().numpy()
 
@@ -328,7 +331,7 @@ def corr(a: np.ndarray, b: np.ndarray) -> float:
 
 def field() -> list:
     from PIL import Image, ImageDraw
-    rec = open_set()
+    rec = open_set(os.environ["RT_SET"], _n())
     if rec is None:
         return no_record(os.environ["RT_SET"])
     parallel(rec)
@@ -340,19 +343,19 @@ def field() -> list:
     print(f"{rec.name}: {n} of {rec.n} frames · every {every} → {od}", flush=True)
     t0 = time.time()
     rows: list = []
-    seen = {"event": False}                                   # событие мира мига — из снимка мига (`Vision.see`)
+    seen = {"event": False, "saccade": True}                  # событие мира и саккада мига — из снимка мига (`Vision.see`)
     _see = rt.vision.see
 
     def see(*a, **kw):
         m = _see(*a, **kw)
-        seen["event"] = m["event"] > 0.0
+        seen["event"], seen["saccade"] = m["event"] > 0.0, bool(m["saccade"])
         return m
     rt.vision.see = see
     for i, _fk, frame in lived(rec, rt, range(n)):
         if i % every:
             continue
         ie = rt.vision.field()
-        sight = rt.vision._look[1]                            # взгляд, которым поле шагнуло в этот миг
+        sight = rt.vision._sight                              # взгляд, которым поле шагнуло в этот миг
         if sight is None or ie.unexplained is None or i < 1:            # поле шагнуло хоть дважды
             continue
         eye = ie.eye
@@ -372,16 +375,20 @@ def field() -> list:
         den = float(np.sqrt((np.abs(z[both]) ** 2).sum() * (np.abs(z2[both]) ** 2).sum()))
         c_ren = num / den if den > 1e-12 else 0.0
         c_fld = corr(half(exp_img), half(eye_img))
-        w = rt.vision.world or {}
-        rows.append((i, c_ren, c_fld, float(w.get("explained", float("nan"))), bool(seen["event"])))
-        print(f"  f{i:05d}  ren {c_ren:.3f}  ждало~глаз {c_fld:+.3f}  explained {w.get('explained', float('nan')):.3f}"
+        # объяснено (как ④): 1 − необъяснённое × телесный угол видимых клеток; шаг саккады не судил
+        a = ie._area[:, None] * np.asarray(sight.seen, dtype=bool)
+        tot = float(a.sum())
+        expl = (float("nan") if seen["saccade"] else
+                1.0 - float((np.asarray(ie.unexplained, dtype=float) * a).sum()) / tot if tot > 0.0 else 0.0)
+        rows.append((i, c_ren, c_fld, expl, bool(seen["event"])))
+        print(f"  f{i:05d}  ren {c_ren:.3f}  ждало~глаз {c_fld:+.3f}  explained {expl:.3f}"
               f"{'  EVENT' if seen['event'] else ''}  · {time.time() - t0:.0f} s", flush=True)
         # полоса из четырёх панелей вдвое меньше кадра; перед уменьшением — сглаживание (λ фовеи 4 px)
         pans = [unit8(half(g) / 255.0), signed8(half(box(eye_img, 1))), signed8(half(box(exp_img, 1))), unit8(half(mu_img))]
         strip = Image.fromarray(np.concatenate(pans, axis=1))
         d = ImageDraw.Draw(strip)
         ph, pw = pans[0].shape
-        f_px = focal(PINHOLE, fov, shape[1]) * 0.5                    # фокус источника на половинной панели
+        f_px = focal(fov, shape[1]) * 0.5                    # фокус источника на половинной панели
         ox, oy = 2 * pw + pw * 0.5, ph * 0.5                    # панель ЖДАЛО: ось головы ⊕ метки осмотра
         d.line([(ox - 6, oy), (ox + 6, oy)], fill=255)
         d.line([(ox, oy - 6), (ox, oy + 6)], fill=255)
@@ -409,14 +416,11 @@ def field() -> list:
 
 
 # ── world
-def field_colour(fld, tx, ty, g, edge, sp, step):
-    """Лучи головы (tx, ty; рад) → цвет плотного слоя поля, каким он держит их (клетки сетчатки от взгляда `g`)."""
-    rx, ry = tx - float(g[0]), ty - float(g[1])
-    ecc, ang = np.hypot(rx, ry), np.arctan2(ry, rx) % (2.0 * np.pi)
-    ring = np.searchsorted(edge, ecc, side="right") - 1
-    inside = (ring >= 0) & (ring < edge.size - 1)
-    ring = np.clip(ring, 0, edge.size - 2)
-    spoke = np.floor((ang + 0.5 * step) / step).astype(int) % sp
+def field_colour(fld, tx, ty, g, eye):
+    """Лучи головы (tx, ty; рад) → цвет плотного слоя поля, каким он держит их (клетки сетчатки `eye` от взгляда `g`,
+    `cell_of`)."""
+    from vision.eye import cell_of
+    ring, spoke, inside = cell_of(eye, tx - float(g[0]), ty - float(g[1]))
     L = fld.lum.detach().cpu().numpy().astype(np.float64)[ring, spoke]
     C = fld.col.detach().cpu().numpy()[ring, spoke]
     a, b = C.real.astype(np.float64), C.imag.astype(np.float64)
@@ -425,11 +429,11 @@ def field_colour(fld, tx, ty, g, edge, sp, step):
     return np.clip(np.where(inside[..., None], rgb, 0.0), 0, 255).astype(np.uint8)
 
 
-def camera_at(cam, tx, ty, fov, left, lens):
+def camera_at(cam, tx, ty, fov, left):
     """Лучи головы → точки кадра левого глаза его законом (`gaze_frac`); вне кадра — чёрное."""
     from vision.optics import gaze_frac
     h, w = cam.shape[:2]
-    u, v = gaze_frac((tx, ty), (h, w), fov, left, lens)
+    u, v = gaze_frac((tx, ty), (h, w), fov, left)
     u, v = u * w, v * h
     ok = (u >= 0) & (u < w - 1) & (v >= 0) & (v < h - 1)
     out = cam[np.clip(v, 0, h - 1).astype(int), np.clip(u, 0, w - 1).astype(int)]
@@ -439,7 +443,7 @@ def camera_at(cam, tx, ty, fov, left, lens):
 def world() -> list:
     from vision.eye import FIELD_HALF_DEG, cell_dirs, parvo_eye
     from vision.optics import eye_cams, gaze_frac, optics_of
-    rec = open_set(os.environ["RT_SET"])
+    rec = open_set(os.environ["RT_SET"], _n())
     if rec is None:
         return no_record(os.environ["RT_SET"])
     stem = os.path.join(out_dir("field_world"), rec.name)
@@ -449,9 +453,6 @@ def world() -> list:
     zpx = int(os.environ.get("ZPX", "200"))                       # её сторона, точек
     rt = runtime()
     pe = parvo_eye()
-    edge = np.asarray(pe._ang[1], dtype=float)
-    sp = int(pe.spokes)
-    step = 2.0 * np.pi / sp
     ex, _ey = cell_dirs(pe._ang[0], pe._alpha)                  # клетки поля от взгляда, рад
     crescent, writer, saved = [], None, []
     for i, fk, frame in lived(rec, rt, range(rec.n)):
@@ -465,28 +466,28 @@ def world() -> list:
         h0, w0 = cam.shape[:2]
         H = int(round(W * h0 / w0))
         fov = float(law["fov_deg"])
-        f = focal(PINHOLE, fov, W)
+        f = focal(fov, W)
         opt = optics_of(law)
-        left = eye_cams(opt["toe_deg"], opt["tilt_deg"], opt["roll_deg"])[0]           # камера левого глаза — законом источника
+        left = eye_cams(opt["toe_deg"])[0]                       # камера левого глаза — законом источника
         dpx = W / (2.0 * FIELD_HALF_DEG)                          # поле — в углах головы, линейно: точек на градус
         yy, xx = np.mgrid[0:H, 0:W].astype(np.float64)
         tx, ty = np.radians((xx - W * 0.5) / dpx), np.radians((H * 0.5 - yy) / dpx)
         g = rt.gaze.eye
         crescent.append(bool((fld.lum.detach().cpu().numpy()[float(g[0]) + ex > np.radians(45.0)] > 0.0).any()))
-        rgb = field_colour(fld, tx, ty, g, edge, sp, step)
+        rgb = field_colour(fld, tx, ty, g, pe)
         # вставка фовеи: ±zoom° вокруг взгляда — кадр левого глаза и поле рядом, одним масштабом
         zy, zx = np.mgrid[0:zpx, 0:zpx].astype(np.float64)
         ztx = float(g[0]) + np.radians((zx - zpx * 0.5) * 2.0 * zoom / zpx)
         zty = float(g[1]) + np.radians((zpx * 0.5 - zy) * 2.0 * zoom / zpx)
-        zc = camera_at(cam, ztx, zty, fov, left, opt["lens"])
-        zf = field_colour(fld, ztx, zty, g, edge, sp, step)
+        zc = camera_at(cam, ztx, zty, fov, left)
+        zf = field_colour(fld, ztx, zty, g, pe)
         r2 = int(round(2.5 * zpx / (2.0 * zoom)))
         for z_ in (zc, zf):
             cv2.circle(z_, (zpx // 2, zpx // 2), r2, (0, 220, 0), 1, cv2.LINE_AA)
         rgb[0:zpx, 0:zpx] = zc
         rgb[0:zpx, zpx + 4:2 * zpx + 4] = zf
         camr = cv2.resize(cam, (W, H), interpolation=cv2.INTER_AREA)
-        u, v = gaze_frac(g, (H, W), fov, left, opt["lens"])                  # взгляд на кадре левого глаза — его законом
+        u, v = gaze_frac(g, (H, W), fov, left)                  # взгляд на кадре левого глаза — его законом
         bgr = cv2.cvtColor(np.concatenate([camr, rgb], axis=1), cv2.COLOR_RGB2BGR)
         cv2.circle(bgr, (int(round(u * W)), int(round(v * H))), max(3, int(f * np.tan(np.radians(2.5)))), (0, 220, 0), 1,
                    cv2.LINE_AA)
@@ -518,7 +519,7 @@ def album() -> list:
     from world.record import POSE_COLS
     from world.sources import fovea_on_frame
     od = out_dir("album")
-    rec = open_set()
+    rec = open_set(os.environ["RT_SET"], _n())
     if rec is None:
         return no_record(os.environ["RT_SET"])
     laps = rec.poses[:, POSE_COLS.index("lap")].astype(int)
@@ -530,7 +531,8 @@ def album() -> list:
         f = fovea_on_frame(rt, frame.shape)
         fov.append((f["cx"], f["cy"], f["r"]) if f else (np.nan, np.nan, np.nan))
         place.append(rt.place._place_cur if rt.place._place_cur is not None else -1)
-        known.append(bool(rt.place._place_known))
+        wi = rt.place.where_am_i()
+        known.append(wi is not None and wi[0])
         if i % 400 == 0:
             print(f"  кадр {i}/{end2} · место {rt.place._place_cur}", flush=True)
     place, known, fov = np.asarray(place), np.asarray(known), np.asarray(fov, dtype=float)
@@ -626,7 +628,7 @@ def spot_cells(eye) -> np.ndarray:
 def outline(eye, hole, shape, fov_deg: float) -> np.ndarray:
     """Контур пятна в пикселях кадра: дуги по крайним кольцам, стороны по крайним спицам."""
     h, w = int(shape[0]), int(shape[1])
-    f = focal(PINHOLE, fov_deg, w)
+    f = focal(fov_deg, w)
     edge = np.asarray(eye._ang[1], dtype=float)
     rings, spokes = np.flatnonzero(hole.any(axis=1)), np.flatnonzero(hole.any(axis=0))
     step = 2.0 * np.pi / eye.spokes
@@ -642,7 +644,7 @@ def blindspot() -> list:
     import vision.eye as _eye
     from vision.optics import frames
     start, n = int(os.environ.get("START", 0)), int(os.environ.get("N_FRAMES", 400))
-    rec = open_set(n=start + n)                               # `N_FRAMES` — сколько прожить ОТ `START`
+    rec = open_set(os.environ["RT_SET"], start + n)          # `N_FRAMES` — сколько прожить ОТ `START`
     if rec is None:
         return no_record(os.environ["RT_SET"])
     n = min(rec.n - start, n)
@@ -675,7 +677,7 @@ def blindspot() -> list:
         ie = rt.vision.field()
         if k < 1:                                           # поле шагнуло хоть дважды
             continue
-        pre = rt.vision._look[1]                            # взгляд мига, которым поле шагнуло
+        pre = rt.vision._sight                              # взгляд мига, которым поле шагнуло
         truth = truth_eye.look(frames(frame, fk["frame_right"], fov_deg=fov, toe_deg=law["toe"]), gaze=ie._g0)
         V, Z = ie.V.cpu().numpy(), np.asarray(truth.z)
         spot = hole & np.asarray(truth.seen, dtype=bool)

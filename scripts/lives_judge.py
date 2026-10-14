@@ -7,7 +7,8 @@
   4 касаний стоя у двух последних жизней ≤ двух первых · 5 (если говорил) рот ответил ≥ 3 ходов в каждой жизни и мир прожил
   ≥ 1 с на 4 с стенки хода · 6 стоящее тело не чувствует хода: p90 хода на стоячих шагах мира ≤ 0.5 м/с в каждой стоявшей ·
   7 смысл края: по чтениям — AUC ожидаемой боли бордюр против разметки (ближе 15 м, вне перекрёстков) ≥ 0.65 в последней
-  жизни; до чтений — тёмный минус светлый ≥ 0.2 · 8 такт: тонкий тик p90 ≤ 50 мс и ночей на ходу 0 в каждой жизни.
+  жизни · 8 такт: тонкий тик p90 ≤ 50 мс и ночей на ходу 0 в каждой жизни. «Подвешен миром» (с, мир держал кузов в обе
+  передачи) печатается столбцом, без бара. Читает цепочки с 10-14 (ЭЛЕМЕНТАРНО с «подвешен миром», страх — у акта).
 `edges` — смысл края отдельно (без бара): потолок самих чтений (веса первой половины кадров на второй) ⊕ AUC связок.
 
 usage: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/lives_judge.py <папка цепочки>
@@ -22,8 +23,8 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from checks import ROOT, Bar, setup_path, table  # noqa: E402
 
-ELEM = re.compile(r"ЭЛЕМЕНТАРНО: другие (\d+) · стоящее (\d+) · бордюр (\d+) · ехало (\d+)% \(самая долгая стоянка ([\d.]+) с\) · "
-                  r"на дороге (\d+)% · путь (\d+) м")
+ELEM = re.compile(r"ЭЛЕМЕНТАРНО: другие (\d+) · стоящее (\d+) · бордюр (\d+) · ехало (\d+)% \(самая долгая стоянка ([\d.]+) с · "
+                  r"подвешен миром ([\d.]+) с\) · на дороге (\d+)% · путь (\d+) м")
 STAND = re.compile(r"СТОЯ: ход тела p90 ([\d.]+) м/с на (\d+) шагах")
 TACT = re.compile(r"ТАКТ: мира (\d+) с за (\d+) с стенки · тонкий p90 ([\d.]+|nan) мс · глаз p50 ([\d.]+|nan) мс · ночей на ходу (\d+)")
 # ответ рта бывает в несколько строк: «· N с стенки» стоит на последней из них
@@ -50,23 +51,20 @@ def auc(score, y) -> float:
     return float((r[y == 1].sum() - npos * (npos + 1) / 2) / (npos * (len(y) - npos)))
 
 
-def weights_of(meaning: dict, version: str, innate=None) -> np.ndarray:
-    """Веса смысла связки: с `baddle-v8.4` связка несёт лишь прожитое, врождённое добавляет закон (`Meaning`); раньше — суммы
-    с врождённым внутри."""
-    if tuple(int(x) for x in version.rsplit("v", 1)[-1].split(".")) >= (8, 4):
-        from house.laws import Meaning
-        m = Meaning(meaning["readings"], innate)
-        m.restore(meaning)
-        return m.weights()
-    return np.linalg.solve(np.asarray(meaning["A"], dtype=float), np.asarray(meaning["z"], dtype=float))
+def weights_of(meaning: dict, innate=None) -> np.ndarray:
+    """Веса смысла связки: связка несёт лишь прожитое, врождённое добавляет закон (`Meaning`)."""
+    from house.laws import Meaning
+    m = Meaning(meaning["readings"], innate)
+    m.restore(meaning)
+    return m.weights()
 
 
-def judge(meaning: dict, version: str, name: str = "carla_ring_0919") -> "float | None":
+def judge(meaning: dict, name: str = "carla_ring_0919") -> "float | None":
     """AUC ожидаемой боли прожитого смысла, бордюр против разметки; None — истины краёв нет или чтения не те."""
     g = ground(name)
     if g is None or list(meaning["readings"]) != g[3]:
         return None
-    return auc(np.clip(g[0] @ weights_of(meaning, version), 0.0, 1.0), g[1])
+    return auc(np.clip(g[0] @ weights_of(meaning), 0.0, 1.0), g[1])
 
 
 def edges(paths: list) -> list:
@@ -82,10 +80,9 @@ def edges(paths: list) -> list:
         bars.append(Bar("потолок чтений: веса первой половины кадров на второй", f"AUC {auc(X[~tr] @ w, y[~tr]):.3f} · "
                         f"веса {np.round(w, 3)}", "", None))
     for path in paths:
-        d = json.load(open(path, encoding="utf-8"))
-        m, v = d["meaning"], str(d["version"])
-        bars.append(Bar(f"{path}: AUC бордюр против разметки", f"{judge(m, v, name):.3f} · веса "
-                        f"{np.round(weights_of(m, v), 3)}", "", None))
+        m = json.load(open(path, encoding="utf-8"))["meaning"]
+        bars.append(Bar(f"{path}: AUC бордюр против разметки", f"{judge(m, name):.3f} · веса "
+                        f"{np.round(weights_of(m), 3)}", "", None))
     return bars
 
 
@@ -108,28 +105,18 @@ def read_lives(R: str) -> list:
         b = os.path.join(R, f"life{k}.json")
         if os.path.exists(b):
             d = json.load(open(b, encoding="utf-8"))
-            if "acts" in d and "danger" in d["acts"]:                 # с 10-13: страх — у органа акта
-                from body.acts import DANGER_INNATE
-                bounds = {"fear": round(float(weights_of(d["acts"]["danger"], str(d["version"]), DANGER_INNATE)[1]), 4)}
-            else:
-                c = d["cerebellum"]
-                bounds = (c["bounds"] if "bounds" in c else {"loom": c["loom"]} if "loom" in c
-                          else {"fear": round(float(np.linalg.solve(c["fear"]["A"], c["fear"]["z"])[1]), 4)}
-                          if "fear" in c else {})
-            mean = d["meaning"]
-            if "readings" in mean:                                  # смысл по чтениям: его AUC бордюр против разметки
-                a = judge(mean, str(d["version"]))
-                edge = None if a is None else round(a, 3)
-            else:
-                edge = (mean["edge"][0] / mean["edge"][1] if "edge" in mean
-                        else tuple(round(mean[k][0] / mean[k][1], 3) for k in ("light", "dark")))
+            from body.acts import DANGER_INNATE                          # страх — у органа акта
+            bounds = {"fear": round(float(weights_of(d["acts"]["danger"], DANGER_INNATE)[1]), 4)}
+            a = judge(d["meaning"])                                     # смысл по чтениям: AUC бордюр против разметки
+            edge = None if a is None else round(a, 3)
         lives.append({"k": k, "e": None if m is None else [float(x) for x in m.groups()], "bounds": bounds, "edge": edge,
                       "talks": talks, "stood": stood, "tact": tact})
     return lives
 
 
 def print_lives(lives: list) -> None:
-    print(f"{'life':>4} {'others':>6} {'stand':>5} {'curb':>4} {'drove':>6} {'stop s':>6} {'road':>5} {'path':>5}  bounds · edge · talk")
+    print(f"{'life':>4} {'others':>6} {'stand':>5} {'curb':>4} {'drove':>6} {'stop s':>6} {'hung s':>6} {'road':>5} {'path':>5}"
+          f"  bounds · edge · talk")
     for L in lives:
         e = L["e"]
         bs = " ".join(f"{k} {'—' if v is None else f'{v:.3f}'}" for k, v in L["bounds"].items())
@@ -138,8 +125,8 @@ def print_lives(lives: list) -> None:
         if e is None:
             print(f"{L['k']:>4}  (no elementary line) · {bs} · edge {L['edge']}{tk}")
             continue
-        o, s, c, dr, st, rd, p = e
-        print(f"{L['k']:>4} {o:>6.0f} {s:>5.0f} {c:>4.0f} {dr:>5.0f}% {st:>6.1f} {rd:>4.0f}% {p:>5.0f}  {bs} · edge "
+        o, s, c, dr, st, hg, rd, p = e
+        print(f"{L['k']:>4} {o:>6.0f} {s:>5.0f} {c:>4.0f} {dr:>5.0f}% {st:>6.1f} {hg:>6.1f} {rd:>4.0f}% {p:>5.0f}  {bs} · edge "
               f"{'—' if L['edge'] is None else L['edge']}{tk}")
 
 
@@ -151,7 +138,7 @@ def bars_of(lives: list) -> list:
     moved = [k for k, v in traj.items() if len({round(x, 4) for x in v if x is not None}) >= 2]
 
     def _moved(e):
-        return e is not None and any(abs(x - 0.5) > 1e-6 for x in (e if isinstance(e, tuple) else (e,)))
+        return e is not None and abs(e - 0.5) > 1e-6
     first, last = ok[0]["e"][1] + ok[1]["e"][1], ok[-2]["e"][1] + ok[-1]["e"][1]
     bars = [Bar("1 голое тело едет само в жизни 1", f"ехало {ok[0]['e'][3]:.0f}%", "≥ 10%", ok[0]["e"][3] >= 10.0),
             Bar("2 нет паралича: последняя жизнь ехала", f"{ok[-1]['e'][3]:.0f}% против {ok[1]['e'][3]:.0f}% у жизни 2",
@@ -168,10 +155,7 @@ def bars_of(lives: list) -> list:
     stood = [L for L in ok if L["stood"] is not None]
     bars.append(Bar("6 стоящее тело не чувствует хода: p90", " · ".join(f"жизнь {L['k']}: {L['stood']:.2f} м/с" for L in stood),
                     "≤ 0.5 м/с в каждой стоявшей", all(L["stood"] <= 0.5 for L in stood)))
-    if isinstance(ok[-1]["edge"], tuple):
-        lt, dk = ok[-1]["edge"]
-        bars.append(Bar("7 светофор прожит: тёмный − светлый", f"{dk:.3f} − {lt:.3f} = {dk - lt:+.3f}", "≥ 0.2", dk - lt >= 0.2))
-    elif isinstance(ok[-1]["edge"], float):
+    if ok[-1]["edge"] is not None:
         bars.append(Bar("7 прожитый смысл отличает бордюр от разметки: AUC", " → ".join(str(L["edge"]) for L in ok),
                         "последняя ≥ 0.65", ok[-1]["edge"] >= 0.65))
     tacts = [L for L in ok if L["tact"] is not None]

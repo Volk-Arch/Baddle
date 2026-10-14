@@ -1,5 +1,5 @@
 """Законы дома — один закон на вопрос, общий всем органам: постоянные, бар «из ряда вон» (над мигом и над прожитым —
-`Lived`), вершина ландшафта, ночь, проекция входа в фазы."""
+`Lived`), смысл прочтённого (`Meaning`), ночь."""
 from __future__ import annotations
 
 from collections import deque
@@ -38,88 +38,12 @@ def unit_rows(m) -> np.ndarray:
     return m / np.where(n > 1e-9, n, 1.0)
 
 
-def adaptive_resonance_threshold(
-    sims: np.ndarray,
-    sigma_k: float = 2.0,
-    min_samples: int = ADAPTIVE_MIN_SAMPLES,
-    hard_floor: float = 0.0,
-    robust: bool = False,
-    lower_tail: bool = False,
-) -> float:
-    """Outlier cutoff ≥ `hard_floor`: `mean + k·σ`, or `median + k·MAD` (`robust`, for bimodal sims); `lower_tail` →
-    `center − k·spread`, no floor. Under `min_samples`: `hard_floor` (−inf with `lower_tail`: nothing fires)."""
-    arr = np.asarray(sims, dtype=float)
-    if arr.size < min_samples:
-        return float("-inf") if lower_tail else float(hard_floor)
-    if robust:
-        center = float(np.median(arr))
-        spread = float(np.median(np.abs(arr - center)))
-    else:
-        center = float(arr.mean())
-        spread = float(arr.std())
-    if lower_tail:
-        return center - sigma_k * spread
-    return float(max(hard_floor, center + sigma_k * spread))
-
-
 def downscaled(w, factor: float, floor: float):
     """Ночь, читающая глубину (Tononi SHY ⊕ консолидация): `w · factor^(1 / (1 + w/floor))` — свежее сыпется, глубокое
     держится; атрофию ниже `floor` решает зовущий."""
     a = np.asarray(w, dtype=float)
     out = a * float(factor) ** (1.0 / (1.0 + a / max(float(floor), 1e-9)))
     return float(out) if out.ndim == 0 else out
-
-
-#: (N фаз, сид, ширина входа) → матрица, одна на дом
-_R_CACHE: dict = {}
-
-
-class Projector:
-    """Вход (массив хоста или тензор устройства) → N фаз ∈ [0, 2π): единичный вход, `R @ e ~ N(0,1)`, tanh на размах
-    (недомасштабированный вход свалил бы фазы в π); `R` своя на ширину, на видеокарте, если есть; последний вход хоста
-    кешируется."""
-
-    __slots__ = ("n", "seed", "_key", "_val")
-
-    def __init__(self, n: int, seed: int):
-        self.n, self.seed = int(n), int(seed)
-        self._key = self._val = None
-
-    def prepare(self, width: int):
-        """Матрица для ширины `width` (дорого — строить вне замка ядра)."""
-        key = (self.n, self.seed, int(width))
-        R = _R_CACHE.get(key)
-        if R is None:
-            R = np.random.default_rng(self.seed + 1).standard_normal((self.n, int(width))).astype(np.float32)
-            from house.device import wide
-            dev = wide()
-            if dev is not None:
-                import torch
-                R = torch.as_tensor(R, device=dev)
-            _R_CACHE[key] = R
-        return R
-
-    def project(self, embedding) -> np.ndarray:
-        if isinstance(embedding, np.ndarray) or not hasattr(embedding, "numel"):
-            e = np.asarray(embedding, dtype=np.float32)
-            e = e / (np.linalg.norm(e) + 1e-9)
-            key = e.tobytes()
-            if self._key == key:
-                return self._val.copy()
-        else:
-            import torch
-            e, key = embedding.reshape(-1).float(), None
-            e = e / (torch.linalg.vector_norm(e) + 1e-9)
-        R = self.prepare(e.shape[0])
-        if isinstance(R, np.ndarray):
-            y = R @ (e if isinstance(e, np.ndarray) else e.cpu().numpy())
-        else:
-            import torch
-            y = (R @ torch.as_tensor(e, device=R.device)).cpu().numpy()
-        out = ((np.tanh(y) + 1.0) * np.pi).astype(float)
-        if key is not None:
-            self._key, self._val = key, out
-        return out.copy()
 
 
 #: окно прожитого тела, с мира — свойства тела живут минутами, живьём и на записи одинаково; выбрано
@@ -130,22 +54,26 @@ BODY_WINDOW_S = 180.0
 OUT_OF_ORDINARY = 2.0 * 1.4826
 
 
-def out_of_ordinary(v) -> float:
-    """Бар над величинами мига: медиана ⊕ `OUT_OF_ORDINARY`·MAD."""
-    return adaptive_resonance_threshold(v, OUT_OF_ORDINARY, 1, robust=True)
+def out_of_ordinary(v, lower: bool = False) -> float:
+    """Бар «из ряда вон» — один на дом: медиана ⊕ `OUT_OF_ORDINARY`·MAD (нижний — медиана − …), без пола и без нормы
+    выборки: свой счёт сторожит зовущий (Hampel 1974; Leys et al. 2013)."""
+    a = np.asarray(v, dtype=float)
+    c = float(np.median(a))
+    s = float(np.median(np.abs(a - c)))
+    return c - OUT_OF_ORDINARY * s if lower else c + OUT_OF_ORDINARY * s
 
 
 class Lived:
     """История величин в окне `span` СВОЕЙ единицы органа (с мира, виды, входы — одна живьём и на записи; момент `at`
-    не убывает) ⊕ бар ⊕ перцентиль. Входит всё прожитое, принятое и нет (иначе храповик). Из связки история держит
-    ВОЗРАСТ моментов, не их часы."""
+    не убывает) ⊕ бар (`out_of_ordinary`; `lower` — нижний) ⊕ перцентиль. Входит всё прожитое, принятое и нет (иначе
+    храповик). Из связки история держит ВОЗРАСТ моментов, не их часы."""
 
-    __slots__ = ("_h", "span", "min_n", "k", "robust", "lower", "_woke")
+    __slots__ = ("_h", "span", "min_n", "lower", "_woke")
 
-    def __init__(self, span: float, min_n: int = 30, k: float = OUT_OF_ORDINARY, robust: bool = True, lower: bool = False):
+    def __init__(self, span: float, min_n: int = 30, lower: bool = False):
         self._h: deque = deque()                                   # (момент, величина)
         self.span = float(span)
-        self.min_n, self.k, self.robust, self.lower = int(min_n), float(k), bool(robust), bool(lower)
+        self.min_n, self.lower = int(min_n), bool(lower)
         self._woke = None                                           # новейший момент из связки
 
     def add(self, x: float, at: float) -> None:
@@ -172,15 +100,13 @@ class Lived:
     def center(self) -> "float | None":
         if not self.lived:
             return None
-        v = self.values()
-        return float(np.median(v)) if self.robust else float(v.mean())
+        return float(np.median(self.values()))
 
     def width(self) -> float:
-        """центр ± k·разброс; не прожито — ±∞ (ничто не отвергается)."""
+        """Бар «из ряда вон» прожитого; не прожито — ∓∞ (ничто не отвергается)."""
         if not self.lived:
             return float("-inf") if self.lower else float("inf")
-        return adaptive_resonance_threshold(self.values(), sigma_k=self.k, min_samples=self.min_n,
-                                            robust=self.robust, lower_tail=self.lower)
+        return out_of_ordinary(self.values(), self.lower)
 
     def out_of_ordinary(self, x: float) -> bool:
         w = self.width()

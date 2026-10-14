@@ -286,7 +286,7 @@ def _few(rows, k: int = 3) -> str:
 
 
 def run(ctx) -> list:
-    from house.determinism import pin
+    from checks import pin
     from house.runtime import Runtime
     import api._core as core
     pin()
