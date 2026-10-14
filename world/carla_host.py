@@ -3,7 +3,8 @@ The substrate cannot tell it from a camera or a record. Own interpreter (.venv-c
 `python -m world.carla_host <shm_name> <cfg-json>`.
 Two eyes — native renders of one blueprint, `CARLA_BASELINE_M` apart, toed out `CARLA_TOE_DEG`, one tick per pair; no
 depth/semantic camera: depth is earned by the pair, the world's labels are no judge (`docs/eye.md` §11).
-Contact bits `HIT_*`: collision, kerb jolt, crossed solid marking — paint is told to the judge and does not hurt.
+Contact bits `HIT_*`: collision, kerb jolt, crossed solid marking — kerb and paint are told to the judge; the body feels
+the kerb itself (the IMU's vertical axis) and is touched only by collisions.
 Throttle ∈ [−1, 1] = pedal (+gas, −brake); head past a quarter turn = reverse gear.
 """
 from __future__ import annotations
@@ -263,7 +264,6 @@ def host_main(shm_name: str, cfg: dict) -> None:
             return q
 
         q_rgb = cam("sensor.camera.rgb", W, H, yaw=-CARLA_TOE_DEG)
-        eye_cam = actors[-1]
         q_rgb_r = cam("sensor.camera.rgb", W, H, y=_BASE, yaw=CARLA_TOE_DEG)
         hits: "queue.Queue" = queue.Queue()
         col = world.spawn_actor(bp.find("sensor.other.collision"), carla.Transform(), attach_to=ego)
@@ -288,25 +288,16 @@ def host_main(shm_name: str, cfg: dict) -> None:
         jolt_hist: "deque" = deque(maxlen=200)   # ~10 s — the surface's own baseline
         last_jolt_t = -9.0
 
-        def _eye_h_m() -> float:
-            """Высота глаза над дорогой, м, покадрово; `EYE_H_M`, если мир молчит."""
-            try:
-                _cz = float(eye_cam.get_transform().location.z)
-                _wp = world.get_map().get_waypoint(ego.get_transform().location)
-                _h = _cz - float(_wp.transform.location.z) if _wp is not None else 0.0
-                return _h if _h > 0.1 else float(EYE_H_M)
-            except Exception:
-                swallowed()
-                return float(EYE_H_M)
-
-        # закон источника: оптика, темп, высота глаза, база ⊕ тело (полуширина; зад и перёд кузова от глаз, м)
+        # закон источника: оптика, база ⊕ тело (высота глаза — камера над низом кузова, анатомия: её знают позой, не картой;
+        #   полуширина; зад и перёд кузова от глаз, м; руки — на руле и педали, когда ведёт своя команда)
         _bb = ego.bounding_box
         rear_x = float(_bb.location.x) - float(_bb.extent.x)   # зад кузова, м от корня
-        ring.init_header({"fov_deg": _CAM_FOV, "v_design": V_DESIGN_MS,
-                          "eye_h": _eye_h_m(), "baseline": CARLA_BASELINE_M, "toe": CARLA_TOE_DEG,
+        ring.init_header({"fov_deg": _CAM_FOV,
+                          "eye_h": float(_CAM_Z) - (float(_bb.location.z) - float(_bb.extent.z)),
+                          "baseline": CARLA_BASELINE_M, "toe": CARLA_TOE_DEG,
                           "half": float(_bb.extent.y), "rear": CAM_X_M - rear_x,
                           "front": float(_bb.location.x) + float(_bb.extent.x) - CAM_X_M,
-                          "neck_rate": NECK_RATE_RAD_S, "gravity": G_MS2})
+                          "neck_rate": NECK_RATE_RAD_S, "gravity": G_MS2, "hands": 0.0 if _autopilot else 1.0})
         import threading
         shared: dict = {"frame": None, "ctr": None}
         stop_evt = threading.Event()
@@ -315,9 +306,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
 
         # поза кузова (`pose_*`, град. UE) — только судье; телу тангаж — гироскоп, нос вверх +
         wt = SimpleNamespace(steer=0.0, throttle=0.0,          # применённый акт тика
-                             speed=0.0, eye_h=_eye_h_m(), g_lat=0.0, g_lon=0.0, yaw_rate=0.0, pitch_rate=0.0,
-                             pose_pitch=0.0, pose_roll=0.0, neck=0.0,
-                             foreign=1.0 if _autopilot else 0.0)  # руль и педаль в чужих руках
+                             speed=0.0, g_lat=0.0, g_lon=0.0, g_vert=G_MS2, yaw_rate=0.0, pitch_rate=0.0,
+                             pose_pitch=0.0, pose_roll=0.0, neck=0.0)
 
         # прогрев: пока кузов садится на подвеску (≥ 2 тиков, ≤ 3 с); его IMU телу не идёт
         world.tick()
@@ -401,7 +391,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             wt.g_lon = float(imu_latest["ax"])
             wt.yaw_rate = float(imu_latest["gz"])      # рад/с
             wt.pitch_rate = -float(imu_latest["gy"])      # нос вверх + (знак судит `carla_body_sense_probe`)
-            wt.eye_h = _eye_h_m()
+            wt.g_vert = float(imu_latest["az"])        # вертикаль отолита — телу сырой; бордюр ниже — бит судье
             _rot = ego.get_transform().rotation
             wt.pose_pitch, wt.pose_roll = float(_rot.pitch), float(_rot.roll)
             if v_ms > 1.0:
@@ -410,7 +400,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 jh = np.asarray(jolt_hist)
                 med_j = float(np.median(jh))
                 mad_j = float(np.median(np.abs(jh - med_j))) + 1e-3
-                # surface event: past 30·MAD of the road's own texture (which spikes to ~8·MAD)
+                # surface event for the judge (HIT_KERB): past 30·MAD of the road's own texture (which spikes to ~8·MAD)
                 if (jolt > med_j + 30.0 * mad_j and v_ms > 1.0
                         and (sim_time - last_hit_t) > 0.5 and (sim_time - last_jolt_t) > 0.5):
                     kinds |= HIT_KERB

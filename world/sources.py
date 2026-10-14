@@ -4,7 +4,7 @@ magno sampler ∥ parvo worker), ReplayRun (a record), StereoCamRun (the physica
 from __future__ import annotations
 
 from vision.optics import CAM
-from world.drive_ring import HIT_KERB, PLANES
+from world.drive_ring import PLANES
 import numpy as np
 import threading
 import time
@@ -232,12 +232,11 @@ class FreeRun(_RunBase):
                     continue
                 slot, sim_t, dt = fresh
                 prev_sim = sim_t; prev_seq = slot["seq"]
-                hits_head, touch, _speed, kinds = self.ring.hits_since(hits_head)   # скорость удара — судье
+                hits_head, touch, _speed, _kinds = self.ring.hits_since(hits_head)   # скорость и виды — судье
                 trace = self.rt.feed_video_frame(
                     None,
                     depth_law=self.ring.depth_law(slot["meta"]),
                     touch=touch,
-                    below=bool(kinds & HIT_KERB),                  # боль снизу — колёса о край земли
                     dt=dt)
                 self._thin_seq = int(slot["seq"])
                 m = trace["motor"]

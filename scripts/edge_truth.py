@@ -49,7 +49,7 @@ def main() -> int:
         at["k"] = k
         fk = rec.feed_kwargs(k)
         rec.drive(rt.body, k)
-        hm.lived_moment(rt, fk["law"], rec.dt, False, False)   # запись касаний не несёт
+        hm.lived_moment(rt, fk["law"], rec.dt, False)   # запись касаний не несёт
         rt.feed_video_frame(rec.frame(k), frame_right=fk["frame_right"], depth_law=fk["law"], dt=rec.dt, parvo=True)
         hm.motor_moment(rt, fk["law"], rec.dt)
         rt.live(rec.dt)

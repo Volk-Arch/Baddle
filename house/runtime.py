@@ -136,18 +136,17 @@ class Runtime(PersistenceMixin):
 
     # ── дверь кадра ──
 
-    def feed_video_frame(self, frame, frame_right=None, depth_law=None, touch=False, dt=0.18, parvo=False,
-                         below=False) -> dict:
+    def feed_video_frame(self, frame, frame_right=None, depth_law=None, touch=False, dt=0.18, parvo=False) -> dict:
         """Кадр пары ⊕ закон источника → след. `touch` — касание тела (исход акта). Тонкий такт (`parvo` ложно) — тело: чем такт прожит
         (`house/moment.lived_moment`), каналы ⊕ отолиты (`Body.sense`), звенья (`motor_moment`, в след `motor`); глазной миг
         (`eye_moment`) — у кого есть кадр: `frame` None — тонкий такт без глаза. `parvo` — поток глаза: тело не чувствует
-        (поворот копился бы вдвое) и не рулит. `below` — боль снизу (колёса о край земли), не удар о тело. Увиденное держит
+        (поворот копился бы вдвое) и не рулит; боль снизу тело чувствует само (вертикаль отолита). Увиденное держит
         свою сборку в поле на `dt`. `scripts/_tracts.py` passes only the keywords named here: a renamed parameter silently
         drops out."""
         from house.moment import eye_moment, lived_moment, motor_moment
         self._fed_at = self._clock                      # дверь кормится — дом бодрствует (Moruzzi & Magoun 1949)
         if not parvo:
-            lived_moment(self, depth_law, dt, bool(touch), bool(below))
+            lived_moment(self, depth_law, dt, bool(touch))
             self.body.sense(depth_law, dt)
         if depth_law is not None:
             self.law = depth_law

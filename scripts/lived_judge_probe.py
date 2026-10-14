@@ -341,7 +341,8 @@ class _Dump:
         self.law = _np.zeros((self.cap, 10))         # t · g_lat · g_lon · yaw_rate · тангаж · крен позы (град.) · eye_h · steer · throttle · neck
 
     def take(self, frame, right, law: dict, pose) -> None:
-        """`pose` — поза кузова этого кадра (тангаж, крен, град.) из мета кольца: истина мира судье, в законе органа её нет."""
+        """`pose` — поза кузова этого кадра (тангаж, крен, град.) и чем вели (руль, педаль) из мета кольца: истина мира судье,
+        в законе органа её нет."""
         import numpy as _np
         if self.k >= self.cap:
             return
@@ -359,7 +360,7 @@ class _Dump:
         self.rights[self.k] = _np.asarray(right).astype(_np.uint8)
         self.law[self.k] = (float(law["t"]), float(law["g_lat"]), float(law["g_lon"]), float(law["yaw_rate"]),
                             float(pose[0]), float(pose[1]), float(law["eye_h"]),
-                            float(law["steer"]), float(law["throttle"]),     # чем тело вели — тем же законом, что живьём
+                            float(pose[2]), float(pose[3]),                  # чем вели — мета кольца
                             float(law["neck"]) if "neck" in law else 0.0)
         self.k += 1
 
@@ -452,7 +453,7 @@ def live(condition: str, rt=None) -> dict:
     import tempfile
     _wait_carla(PORT)
     from house.runtime import Runtime
-    from world.drive_ring import S_POSE_PITCH, S_POSE_ROLL, S_SIM_TIME, S_SPEED
+    from world.drive_ring import S_POSE_PITCH, S_POSE_ROLL, S_SIM_TIME, S_SPEED, S_STEER, S_THROTTLE
     from world.carla_host import V_DESIGN_H
     from world.sources import FreeRun
     pose_log = None
@@ -499,7 +500,7 @@ def live(condition: str, rt=None) -> dict:
     rec = {"surprise": [], "explained": [], "act_res": [], "g_lon": [], "g_lat": [], "step_pace": [],
            "world_pace": [], "step_world_pace": [],
            "yaw": [], "hits": 0, "ticks": 0, "thick": 0, "t0": None, "steps": [], "why": {}, "motor_trace": [],
-           "kinds": [], "story": [], "tact": [], "nights": 0}
+           "kinds": [], "story": [], "tact": [], "nights": 0, "g_vert": [], "eye_h": []}
     # ⊙ ТАКТ (роадмап III · 6): чего стоит тик тела и взгляд в стенке и сколько ночей пришло, пока тело жило мир — снаружи, обёрткой
     _sleep = rt.sleep
 
@@ -551,7 +552,8 @@ def live(condition: str, rt=None) -> dict:
 
     def feed_video_frame(*a, **kw):
         if dump is not None and kw.get("parvo") and kw.get("frame_right") is not None:
-            dump.take(a[0], kw["frame_right"], kw["depth_law"], (float(tl.meta[S_POSE_PITCH]), float(tl.meta[S_POSE_ROLL])))
+            dump.take(a[0], kw["frame_right"], kw["depth_law"], (float(tl.meta[S_POSE_PITCH]), float(tl.meta[S_POSE_ROLL]),
+                                                                 float(tl.meta[S_STEER]), float(tl.meta[S_THROTTLE])))
         _t = time.perf_counter()
         tr = _fvfr(*a, **kw)
         rec["tact"].append((bool(kw.get("parvo")), time.perf_counter() - _t))
@@ -563,6 +565,9 @@ def live(condition: str, rt=None) -> dict:
         rec["g_lon"].append(abs(float(law.get("g_lon", 0.0))))
         rec["g_lat"].append(abs(float(law.get("g_lat", 0.0))))
         rec["yaw"].append(abs(float(law.get("yaw_rate", 0.0))))
+        if "g_vert" in law:                                                       # P0c: вертикаль отолита ⊕ высота глаза
+            rec["g_vert"].append((float(getattr(tl, "sim", float("nan"))), float(law["g_vert"]), float(law["gravity"])))
+            rec["eye_h"].append(float(law["eye_h"]))
         if isinstance(tr, dict) and "motor" in tr:                                # ⊙ руль: читал ли глаз (6)
             why, field = motor_read(rt, kw.get("depth_law"))
             rec["why"][why] = rec["why"].get(why, 0) + 1
@@ -689,7 +694,8 @@ def live(condition: str, rt=None) -> dict:
            "elementary": elementary(rec["kinds"], pose_log),
            "standing": standing(rec),
            "hands": hands_acts(rec, world_s),
-           "tact": tact(rec, run, world_s)}
+           "tact": tact(rec, run, world_s),
+           "below": below_premise(rec, world_s)}
     if pose_log is not None and os.path.exists(pose_log):
         import pickle
         with open(pose_log[:-4] + "_steps.pkl", "wb") as f:     # сырьё: переигровка судьи офлайн — секунды
@@ -842,6 +848,27 @@ def hands_acts(rec: dict, world_s: float) -> dict:
     starts = sum(1 for a, b in zip(moving, moving[1:]) if b and not a)
     return {"held": (1.0 - sum(moving) / len(moving)) if moving else float("nan"),
             "acts_per_min": 60.0 * starts / max(world_s, 1e-6)}
+
+
+def below_premise(rec, world_s: float) -> dict:
+    """P0c (пре-рег. 10-13): толчок снизу в свой вес (|g_vert − g| ≥ g) ловит ≥ 0.8 бордюров судьи (±0.3 с), ложных — вдали от
+    бордюра и касания, сериями за 0.5 с — ≤ 1 в минуту мира; высота глаза закона — в ±5 % от 1.55 м. Бордюр легче веса тела —
+    факт мира (Q8), не повод для бара."""
+    from world.drive_ring import HIT_KERB, HIT_TOUCH
+    gv = rec["g_vert"]
+    over = [t for t, v, g in gv if abs(v - g) >= g]
+    kerbs = [t for t, k in rec["kinds"] if k & HIT_KERB]
+    near = kerbs + [t for t, k in rec["kinds"] if k & HIT_TOUCH]
+    peak = [max([abs(v - g) / g for t, v, g in gv if abs(t - tk) <= 0.3] or [float("nan")]) for tk in kerbs]
+    false, last = 0, -9.0
+    for t in over:
+        if not any(abs(t - tn) <= 0.3 for tn in near):
+            false += int(t - last > 0.5)
+            last = t
+    return {"n": len(gv), "kerbs": len(kerbs), "caught": sum(1 for p in peak if p >= 1.0),
+            "peak_g": [round(p, 2) for p in peak], "false_per_min": 60.0 * false / max(world_s, 1e-9),
+            "eye_h": float(np.median(rec["eye_h"])) if rec["eye_h"] else float("nan"),
+            "jolt_p99_g": (float(np.percentile([abs(v - g) / g for _t, v, g in gv], 99)) if gv else float("nan"))}
 
 
 def touches(kinds: list, world_s: float) -> dict:
@@ -1212,6 +1239,12 @@ def main():
             shared.place = PlaceFloor(shared)
             print("… своя нога без памяти мест (CL_COLD_PLACES): ведёт вид дороги", flush=True)
         rows.append(live(c, rt=shared))
+        if shared is not None:                                   # S2: чему акт научился этой ногой (руки — его ли акт)
+            _a = shared.acts
+            _A, _z = _a._danger._Az
+            print(f"… акт после «{c}»: страх — прожитого {float(np.abs(_A).sum() + np.abs(_z).sum()):.3g} (0 — врождённый) · "
+                  f"мышцы {sorted(_a._muscles) or '—'} · руль прожит {_a._gain('steer') is not None} · неприезд "
+                  f"{_a._unarrived:.2f}", flush=True)
         if SAVE and c == "autopilot" and shared is not None:
             r = shared.save(SAVE)
             print(f"… связка после автопилота → {SAVE}: {r['ok']} {r.get('error') or ''}", flush=True)
@@ -1235,6 +1268,14 @@ def main():
         with open(_mp, "wb") as _f:
             pickle.dump(r["motor_trace"], _f)
         print(f"   след руля: {_mp}")
+        bp = r["below"]
+        if bp["n"]:
+            eh_ok = abs(bp["eye_h"] / 1.55 - 1.0) <= 0.05
+            kerb_ok = bp["kerbs"] == 0 or bp["caught"] >= 0.8 * bp["kerbs"]
+            print(f"   P0c: высота глаза закона {bp['eye_h']:.3f} м [{'PASS' if eh_ok else 'FAIL'} ±5 % от 1.55] · бордюров судьи "
+                  f"{bp['kerbs']}, вертикаль в свой вес поймала {bp['caught']} (пики, веса тела: {bp['peak_g'][:12]}) "
+                  f"[{'PASS' if kerb_ok else 'FAIL'} ≥ 0.8] · ложных {bp['false_per_min']:.2f}/мин "
+                  f"[{'PASS' if bp['false_per_min'] <= 1.0 else 'FAIL'} ≤ 1] · толчок p99 {bp['jolt_p99_g']:.2f} веса")
         tc = r["touch"]
         print(f"   чем коснулось, событий/мин мира: столкновение {tc['collision']:.2f} · бордюр {tc['kerb']:.2f} · "
               f"краска {tc['paint']:.2f} (краска — без бара: у неё нет телесного сигнала)")

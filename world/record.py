@@ -53,6 +53,11 @@ class Recording:
         lag = int(self._optics[2]) if len(self._optics) > 2 else 1
         if self.poses is not None and lag:
             self.poses = self.poses[np.maximum(np.arange(len(self.poses)) - lag, 0)]
+        # высота глаза — анатомия: медиана своего столбца, раз (покадровая — уклон и подвеска, их несут гироскоп и вертикаль)
+        eh = (self.poses[:, _POSE_EYE_H] if self.poses is not None and self.poses.shape[1] > _POSE_EYE_H
+              else np.zeros(0))
+        eh = eh[eh > 0.1]
+        self._eye_h = float(np.median(eh)) if eh.size else None
         # `times.npy`: время мира кадров — шаг по нему, каналы и отолиты с датчика; без него `FRAME_DT` и приращение курса
         tp = os.path.join(self.dir, "times.npy")
         self.t = np.load(tp) if os.path.exists(tp) else None
@@ -76,9 +81,10 @@ class Recording:
 
     @property
     def law(self) -> dict:
-        """Закон источника: оптика записи ⊕ объявления `carla_host`."""
+        """Закон источника: оптика записи ⊕ высота глаза записи (без столбца — объявление `carla_host`) ⊕ его объявления."""
         from world.carla_host import CARLA_BASELINE_M, EYE_H_M, G_MS2
-        law = {"fov_deg": self._optics[0], "toe": self._optics[1], "eye_h": float(EYE_H_M),
+        law = {"fov_deg": self._optics[0], "toe": self._optics[1],
+               "eye_h": float(EYE_H_M) if self._eye_h is None else self._eye_h,
                "baseline": float(CARLA_BASELINE_M), "gravity": float(G_MS2)}
         if self._half is not None:
             law["half"] = self._half
@@ -91,16 +97,15 @@ class Recording:
         return math.radians(-float(self.poses[i, _POSE_PITCH]))
 
     def body_at(self, i: int) -> dict:
-        """Тело кадра → перегрузка, рыскание, чем вели (датчики записи); {} без позы."""
+        """Тело кадра → перегрузка, рыскание, шея (датчики записи); {} без позы. Руки тела на органах управления записи не
+        лежали — чем вели, знает судья."""
         if self.poses is None or self.poses.shape[1] <= _POSE_ROLL or self.n < 3:
             return {}
         j = min(max(0, int(i)), self.n - 1)
         p = self.poses
         out = {"g_lon": float(p[j, _POSE_G_LON]),
                "g_lat": float(p[j, _POSE_G_LAT]),
-               "yaw_rate": float(p[j, _POSE_YAW_RATE]),
-               # ведёт запись: петля тела разомкнута, учит только исход
-               "steer": float(p[j, _POSE_STEER]), "throttle": float(p[j, _POSE_THROTTLE]), "foreign": True}
+               "yaw_rate": float(p[j, _POSE_YAW_RATE])}
         if p.shape[1] > _POSE_NECK:
             out["neck"] = float(p[j, _POSE_NECK])
         return out
@@ -120,11 +125,8 @@ class Recording:
             body.wake(float(self.poses[j, _POSE_SPEED]) / float(lw["eye_h"]), -float(self.seat_pitch(j) or 0.0))
 
     def law_at(self, i: int) -> dict:
-        """Закон кадра: оптика ⊕ высота глаза захвата ⊕ тело кадра ⊕ время мира `t`."""
+        """Закон кадра: оптика ⊕ тело кадра ⊕ время мира `t`."""
         lw = dict(self.law)
-        if (self.poses is not None and self.poses.shape[1] > _POSE_EYE_H
-                and float(self.poses[i, _POSE_EYE_H]) > 0.1):
-            lw["eye_h"] = float(self.poses[i, _POSE_EYE_H])
         lw.update(self.body_at(i))
         if self.t is not None:
             lw["t"] = float(self.t[i])

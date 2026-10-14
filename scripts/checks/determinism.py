@@ -53,7 +53,7 @@ def _fingerprint(out: str, n: int, ticks: int) -> None:
     for i in range(min(n, rec.n)):
         fk = rec.feed_kwargs(i)
         rec.drive(body, i)
-        hm.lived_moment(rt, fk["law"], rec.dt, False, False)   # запись касаний не несёт
+        hm.lived_moment(rt, fk["law"], rec.dt, False)   # запись касаний не несёт
         tr = rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"], depth_law=fk["law"], dt=rec.dt, parvo=True)
         mt = hm.motor_moment(rt, fk["law"], rec.dt)
         rt.live(rec.dt)

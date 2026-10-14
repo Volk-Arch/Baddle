@@ -9,16 +9,17 @@ from __future__ import annotations
 from house.laws import MOMENT_S
 
 
-def lived_moment(rt, law, dt: float, touch: bool, below: bool) -> None:
-    """Чем тонкий такт прожит — до каналов этого такта: исход такта — тем, кто им учится (аверсивный исход идёт к
-    обучающемуся, Han et al. 2015): акт своим ходом и касанием (`Acts.live`), путь — исходом акта, касанием и болью снизу
-    (`Cone.outcome`); отолиты — ощущением в среду (`Vestibular.moment` на часах мира → `Runtime.feel`). Без отолитов телом не
-    живёт."""
+def lived_moment(rt, law, dt: float, touch: bool) -> None:
+    """Чем тонкий такт прожит — до каналов этого такта: отолиты (`Vestibular.moment` на часах мира) — ощущение и боль снизу;
+    исход такта — касание или боль снизу — один, и дом отдаёт его каждому, кто им учится (аверсивный исход идёт к
+    обучающемуся, Han et al. 2015; ошибка складывается внутри `Meaning`): акт своим ходом (`Acts.live`), путь — исходом акта
+    (`Cone.outcome`); ощущение — волной в среду (`Runtime.feel`). Без отолитов телом не живёт."""
     if not law or "g_lat" not in law:
         return
-    felt = rt.vestibular.moment(law, rt._clock)
-    still = rt.acts.live(law, float(dt), touch, rt.path.reading, rt.body.flow)
-    rt.path.outcome(touch, below, still, rt.body.odometry(), law)
+    felt, below = rt.vestibular.moment(law, rt._clock)
+    hurt = bool(touch) or below
+    still = rt.acts.live(law, float(dt), hurt, rt.path.reading, rt.body.flow)
+    rt.path.outcome(hurt, below, still, rt.body.odometry(), law)
     rt.feel(felt, dt)
 
 

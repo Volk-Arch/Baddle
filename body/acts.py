@@ -411,7 +411,7 @@ class Acts:
         self._head = float(law["neck"]) if "neck" in law else 0.0
         self._t += float(dt)
         self._dt, t = float(dt), self._t
-        foreign = "foreign" in law and bool(law["foreign"])
+        hands = "throttle" in law                          # нога на педали — исход мой (Held & Hein 1963)
         # исход — пути: больно или прошёл; не мой акт — тело стоит весь лаг (удар гасит ход тиком позже) и не тянет вперёд
         #   (касание, к которому толкала своя нога, — мой акт)
         still = self._standing(pace) and not any(r[2] for r in self._tail) and not self.pedal > 0.0
@@ -423,17 +423,17 @@ class Acts:
         #   своего времени до касания (не меньше самого долгого лага, не дольше окна события); удар — предвестие, срок прошёл —
         #   «не больно» в той доле, которую не объяснил свой тормоз (как стоящее объясняет боль краю)
         held = self._held()
-        if hurt and not foreign and any(r[2] for r in self._tail):
+        if hurt and hands and any(r[2] for r in self._tail):
             self._danger.learn([c[1:3] for c in self._cues], True)
             self._cues = []
-        elif self._travel(pace) > 0.0 and not foreign and (held is not None or flow is not None):
+        elif self._travel(pace) > 0.0 and hands and (held is not None or flow is not None):
             wait = min(float(EVENT_WINDOW_S), max(float(LAGS[-1]), 1.0 / held if held and held > 0.0 else 0.0))
             self._cues.append((t, _cue(held), _cue(flow), t + wait))
         gone = [c for c in self._cues if c[3] < t]
         if gone:
             self._cues = [c for c in self._cues if c[3] >= t]
             self._danger.learn([c[1:3] for c in gone], False, 1.0 - max(0.0, -self.pedal))
-        if foreign:
+        if not hands:
             return still                           # пары и неприезд — только своей тягой (Held & Hein 1963)
         self._not_arriving(min(1.0, abs(float(pace)) / STILL), float(dt))
         if "steer" in law and float(pace) > 0.0:         # пары — хода вперёд
@@ -470,11 +470,9 @@ class Acts:
 
     def _wheel(self, eye, law, hor) -> "tuple[float, float]":
         """ЦЕЛЬ РУК — колесо к дуге цепи (`_aim`) ответом руля (`_steer_gain`); глаз не смотрел — к базе; пятясь — зеркально;
-        в чужих руках — держат они. → (цель колеса −1…1, лаг звена, с)."""
+        руки, не лежащие на руле, тянут впустую — колесо их не слышит. → (цель колеса −1…1, лаг звена, с)."""
         self._ask = self._aim(eye, law, hor)          # тело хочет дугу и тогда, когда руль держат другие
         gain, lag = self._steer_gain(hor)
-        if "foreign" in law and bool(law["foreign"]):
-            return self.steer, lag
         return (0.0 if self._ask is None else self._gear() * self._ask / gain), lag
 
     def _foot(self, reading, pace: float) -> float:

@@ -20,8 +20,8 @@ RING_SLOTS = 4
 PLANES = "BGRA"
 
 # ── header cells ─────────────────────────────────────────────────────────────
-H_MAGIC = 0; H_WRITE_IDX = 1; H_READY = 4    # ячейки 2 и 3 свободны
-H_DL_FOV = 5; H_DL_V = 6; H_DL_EYE_H = 7; H_DL_BASE = 8       # закон источника
+H_MAGIC = 0; H_WRITE_IDX = 1; H_READY = 4    # ячейки 2, 3 и 6 свободны
+H_DL_FOV = 5; H_DL_EYE_H = 7; H_DL_BASE = 8                   # закон источника; высота глаза — анатомия, раз
 H_DL_TOE = 9                                                  # разворот наружу, град (левый −, правый +); 0 — параллельны
 # REAR…G: 0 — не объявлено
 H_DL_REAR = 10                                                # глаза обернувшейся головы — на столько за глазами, м
@@ -29,6 +29,7 @@ H_DL_NECK = 11                                                # полная т�
 H_DL_HALF = 12                                                # полуширина кузова, м
 H_DL_FRONT = 13                                               # перёд кузова — на столько впереди глаз, м
 H_DL_G = 14                                                   # тяжесть мира, м/с²
+H_DL_HANDS = 15                                               # руки на органах управления: 1 — своя команда ведёт мир
 _HEADER_N = 16
 _MAGIC = 47821.0  # 0xBADD
 
@@ -41,9 +42,9 @@ C_NECK = 10                                         # тяга шеи −1…1 (
 _CTRL_N = 16
 
 _HITS_CAP = 64
-#: Касания — битами порознь; краска — не боль (судье, не телу).
+#: Касания — битами порознь; краска и бордюр — судье (бордюр тело чувствует само — вертикалью отолита).
 HIT_STATIC = 1; HIT_KERB = 2; HIT_VEHICLE = 4; HIT_PAINT = 8; HIT_WALKER = 16
-HIT_PAIN = HIT_STATIC | HIT_KERB | HIT_VEHICLE | HIT_WALKER
+HIT_TOUCH = HIT_STATIC | HIT_VEHICLE | HIT_WALKER
 
 # ── ready JPEG (host → server) ───────────────────────────────────────────────
 _JPEG_CAP = 3 * 1024 * 1024        # кадр 3584×2016 q72 — до ~1.4 МБ; больший зритель теряет
@@ -52,12 +53,11 @@ _JPEG_CAP = 3 * 1024 * 1024        # кадр 3584×2016 q72 — до ~1.4 МБ;
 S_SIM_TIME = 0; S_SPEED = 1        # `S_SPEED` — только судье
 S_G_LAT = 2; S_G_LON = 3           # м/с², отолиты
 S_YAW = 4                          # рыскание, рад/с (гироскоп)
-S_EYE_H = 5                        # м, по кадру (уклон и подвеска); заголовок держит первое объявление
-S_PITCH = 6                        # тангаж, рад/с (гироскоп), нос вверх +
+S_PITCH = 6                        # тангаж, рад/с (гироскоп), нос вверх +   (5 свободна)
 S_POSE_PITCH = 7; S_POSE_ROLL = 15  # град. — только судье
 S_NECK = 10                        # рад (вправо +)
-S_FOREIGN = 14                     # руль и педаль в чужих руках (автопилот)
-S_STEER = 8; S_THROTTLE = 9        # применённый акт тика
+S_G_VERT = 11                      # м/с², отолит по вертикали (саккулус): тяжесть ⊕ толчок снизу   (14 свободна)
+S_STEER = 8; S_THROTTLE = 9        # применённый акт тика; телу — лишь когда руки объявлены
 _META_N = 16
 
 
@@ -139,7 +139,7 @@ class DriveRing:
         hd = self.header
         hd[H_MAGIC] = _MAGIC
         hd[H_WRITE_IDX] = -1.0
-        hd[H_DL_FOV] = float(depth_law["fov_deg"]); hd[H_DL_V] = float(depth_law["v_design"])
+        hd[H_DL_FOV] = float(depth_law["fov_deg"])
         hd[H_DL_EYE_H] = float(depth_law["eye_h"])
         hd[H_DL_BASE] = float(depth_law["baseline"])
         hd[H_DL_TOE] = float(depth_law["toe"]) if "toe" in depth_law else 0.0
@@ -148,6 +148,7 @@ class DriveRing:
         hd[H_DL_REAR] = float(depth_law["rear"]) if "rear" in depth_law else 0.0
         hd[H_DL_FRONT] = float(depth_law["front"]) if "front" in depth_law else 0.0
         hd[H_DL_G] = float(depth_law["gravity"]) if "gravity" in depth_law else 0.0
+        hd[H_DL_HANDS] = float(depth_law["hands"]) if "hands" in depth_law else 0.0
         hd[H_READY] = 1.0
 
     def publish(self, ctr: int, meta: "np.ndarray") -> None:
@@ -184,7 +185,8 @@ class DriveRing:
         return self.header is not None and self.header[H_MAGIC] == _MAGIC and self.header[H_READY] == 1.0
 
     def depth_law(self, meta=None) -> dict:
-        """Закон источника: оптика из заголовка, тело — из меты кадра; необъявленное не подставляется."""
+        """Закон источника: оптика и анатомия из заголовка, тело — из меты кадра; руль и педаль — телу, лишь когда руки на
+        них объявлены (сцепка звеньев с органами управления — конфигурация тела, как шея); необъявленное не подставляется."""
         hd = self.header
         law = {"fov_deg": float(hd[H_DL_FOV]),
                "eye_h": float(hd[H_DL_EYE_H]), "baseline": float(hd[H_DL_BASE]), "planes": PLANES}
@@ -202,14 +204,13 @@ class DriveRing:
             law["g_lon"] = float(meta[S_G_LON])
             law["yaw_rate"] = float(meta[S_YAW])
             law["pitch_rate"] = float(meta[S_PITCH])
+            law["g_vert"] = float(meta[S_G_VERT])
             law["t"] = float(meta[S_SIM_TIME])          # время мира кадра (`Body.take(at)`)
-            law["steer"] = float(meta[S_STEER])
-            law["throttle"] = float(meta[S_THROTTLE])
-            law["foreign"] = bool(meta[S_FOREIGN])
+            if float(hd[H_DL_HANDS]) > 0.0:
+                law["steer"] = float(meta[S_STEER])
+                law["throttle"] = float(meta[S_THROTTLE])
             if float(hd[H_DL_NECK]) > 0.0:
                 law["neck"] = float(meta[S_NECK])
-            if float(meta[S_EYE_H]) > 0.1:
-                law["eye_h"] = float(meta[S_EYE_H])
         return law
 
     def latest(self, after: int) -> "dict | None":
@@ -251,7 +252,7 @@ class DriveRing:
         return out if float(best["tail"][0]) == seq and float(best["hdr"][0]) == seq else None
 
     def hits_since(self, last_head: int) -> "tuple[int, bool, float, int]":
-        """→ (new_head, crashed = pain only, max_speed, OR-kinds)."""
+        """→ (new_head, touch — касание тела, max_speed — судье, OR-kinds)."""
         head = int(self.hits[0])
         if head <= last_head:
             return head, False, 0.0, 0
@@ -260,7 +261,7 @@ class DriveRing:
         for c in range(first, head):
             i = c % _HITS_CAP
             kinds |= int(self.hits[2 + i * 2]); speed = max(speed, float(self.hits[3 + i * 2]))
-        return head, bool(kinds & HIT_PAIN), speed, kinds
+        return head, bool(kinds & HIT_TOUCH), speed, kinds
 
     def write_motor(self, steer: float, throttle: float, neck: float) -> None:
         c = self.ctrl
@@ -370,9 +371,8 @@ def _meta_from(world, sim_time: float) -> "np.ndarray":
     m[S_PITCH] = float(world.pitch_rate)
     m[S_POSE_PITCH] = float(world.pose_pitch)
     m[S_POSE_ROLL] = float(world.pose_roll)
-    m[S_EYE_H] = float(world.eye_h)
     m[S_STEER] = float(world.steer)
     m[S_THROTTLE] = float(world.throttle)
     m[S_NECK] = float(world.neck)
-    m[S_FOREIGN] = float(world.foreign)
+    m[S_G_VERT] = float(world.g_vert)
     return m
