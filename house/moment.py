@@ -12,12 +12,14 @@ from house.laws import MOMENT_S
 def lived_moment(rt, law, dt: float, touch: bool, below: bool) -> None:
     """Чем тонкий такт прожит — до каналов этого такта: исход такта — тем, кто им учится (аверсивный исход идёт к
     обучающемуся, Han et al. 2015): акт своим ходом и касанием (`Acts.live`), путь — исходом акта, касанием и болью снизу
-    (`Cone.outcome`). Без отолитов телом не живёт."""
-    lived = rt.acts.live(law, float(dt), touch, rt.path.reading, rt.body.flow)
-    if lived is None:
+    (`Cone.outcome`); отолиты — ощущением в среду (`Vestibular.moment` на часах мира → `Runtime.feel`). Без отолитов телом не
+    живёт."""
+    if not law or "g_lat" not in law:
         return
-    _t, still = lived
+    felt = rt.vestibular.moment(law, rt._clock)
+    still = rt.acts.live(law, float(dt), touch, rt.path.reading, rt.body.flow)
     rt.path.outcome(touch, below, still, rt.body.odometry(), law)
+    rt.feel(felt, dt)
 
 
 def motor_moment(rt, law, dt: float) -> dict:

@@ -26,6 +26,11 @@
   свёрнутого предложения в голой среде горит боями и посев не растёт: доля секунд 30…330 с узлом кольца ≤ 0.5, боёв ≥ 2,
   с посевом волны кольца ниже слышимости и без него — то же (пре-рег. 10-11, до закона выхода; прежде — «через 300 с ни
   один узел не держится», ещё раньше — «энергия не больше посева»: в накачке мощность постоянна) · ёмкость (печать).
+тело (12 реплик → тишина; ощущение — дверью тела `Runtime.feel`, волной вестибулярного, такты по 0.2 с; пре-рег. 10-13,
+  T4 пере-рег. 10-14 — долгая нагрузка в мысли пульсирует, как у человека, Kucyi, Salomons & Davis 2013): T1 бок a = 1
+  20 с в тишине — тело слышно не реже, чем одно сердце в той же тишине, шагов мысли ≥ половины шагов без нагрузки · T2 при
+  речи бок слышен реже, чем в тишине · T3 удар a = √n на 0.3 с — бой, открытый в тот миг, оседает за 0.3 с чаще половины и
+  чаще, чем в те же мгновения без удара · T4 бок a = 1 60 с — возвращается в каждом окне 20 с.
 Каждый прогон — свой свежий дом под `pin` (рот без шума): истории разные с первого слова, общего дома у них нет.
 """
 from __future__ import annotations
@@ -412,15 +417,105 @@ def _medium() -> list:
     return bars
 
 
+TICK = 0.2
+
+
+def _talked():
+    """Свежий дом, проживший разговор (12 реплик), — в тишине."""
+    from speech.conversation import read_into_field
+    rt = _house()
+    for s in PART2:
+        read_into_field(rt, s, "user_message")
+    rt.hear_out()
+    return rt
+
+
+def _felt(rt, ticks: int, load) -> tuple:
+    """Такты по `TICK`: ощущение такта `load(i)` → (ключ, сила) или None кладётся дверью тела, потом мир живёт. →
+    (бои `_listen` — шаги с начала; записи: (тело слышно, бок слышен); осевшие: (с мира открыт, с мира осел))."""
+    bc = rt.substrate.belief_core
+    rec, bouts, start = [], [], rt._clock
+    q = queue.Queue()
+    rt.subscribe(q)
+
+    def tick(i):
+        felt = load(i)
+        if felt is not None:
+            key, a, dt = felt
+            rt.feel([(key, rt.vestibular.phases[key], a)], dt)
+        rt.live(TICK)
+        held = bc.held_keys()
+        rec.append((any(str(k).startswith("тело:") for k in held), "тело:бок" in held))
+        while not q.empty():
+            e = q.get()
+            if e["kind"] == "settled" and e["at"]:
+                bouts.append((float(e["at"][0]), float(e["at"][0]) + float(e["seconds"])))
+    try:
+        out = _listen(rt, [lambda i=i: tick(i) for i in range(ticks)], after=start)
+    finally:
+        rt.unsubscribe(q)
+    return out, rec, bouts
+
+
+def _body() -> list:
+    """Тело на этаже среды: T1–T4 (докстринг модуля)."""
+    from house.laws import HALF_SATURATED
+    from speech.conversation import read_into_field
+    n_t1 = int(round(20.0 / TICK))
+    (_t, steps0, _s, _h), rec0, _b = _felt(_talked(), n_t1, lambda i: None)
+    (_t, steps1, _s, _h), rec1, _b = _felt(_talked(), n_t1, lambda i: ("тело:бок", 1.0, TICK))
+    heart0 = float(np.mean([b for b, _k in rec0]))
+    body1, side1 = float(np.mean([b for b, _k in rec1])), float(np.mean([k for _b, k in rec1]))
+    bars = [Bar("тело T1 в тишине бок слышен, мысль идёт", f"тело слышно {body1:.2f} (одно сердце {heart0:.2f}) · шагов "
+                f"{steps1} (без нагрузки {steps0})", f"≥ сердца · ≥ {HALF_SATURATED}×",
+                body1 >= heart0 and steps1 >= HALF_SATURATED * steps0)]
+    gc.collect()
+    rt = _talked()
+    laid = read_into_field(rt, " ".join(PART2[6:9]), "user_message")
+    n_t2 = max(1, int((float(laid["end"]) - rt._clock) / TICK))
+    _o, rec2, _b = _felt(rt, n_t2, lambda i: ("тело:бок", 1.0, TICK))
+    side2 = float(np.mean([k for _b, k in rec2]))
+    bars.append(Bar("тело T2 при речи бок тише", f"бок слышен при речи {side2:.2f} ({n_t2 * TICK:.0f} с) · в тишине {side1:.2f}",
+                    "реже, чем в тишине", side2 < side1))
+    gc.collect()
+    n_t3, every = int(round(60.0 / TICK)), int(round(4.0 / TICK))
+    root = float(np.sqrt(rt.substrate.belief_core.n))
+    strikes = [i for i in range(every, n_t3, every)]
+
+    def settled_within(bouts, at) -> tuple:
+        """Мгновения `at`, в которые бой был открыт; из них — осевшие за 0.3 с."""
+        left = [e - t for s, e in bouts for t in at if s <= t < e]
+        return len(left), sum(1 for d in left if d <= 0.3 + 1e-6)
+    res = {}
+    for strike in (False, True):
+        rt3 = _talked()
+        t0 = rt3._clock
+        _o, _r, bouts = _felt(rt3, n_t3, lambda i: ("тело:бок", root, 0.3) if strike and i in strikes else None)
+        res[strike] = settled_within(bouts, [t0 + i * TICK for i in strikes])
+        del rt3
+        gc.collect()
+    (n_on, k_on), (n_off, k_off) = res[True], res[False]
+    share_on, share_off = k_on / max(1, n_on), k_off / max(1, n_off)
+    bars.append(Bar("тело T3 удар обрывает мысль", f"боёв, открытых в миг удара, осело за 0.3 с {k_on}/{n_on} = {share_on:.2f} · "
+                    f"без удара {k_off}/{n_off} = {share_off:.2f}", f"> {HALF_SATURATED} · > без удара",
+                    n_on > 0 and share_on > HALF_SATURATED and share_on > share_off))
+    n_t4, win = int(round(60.0 / TICK)), int(round(20.0 / TICK))
+    _o, rec4, _b = _felt(_talked(), n_t4, lambda i: ("тело:бок", 1.0, TICK))
+    per = [float(np.mean([k for _b, k in rec4[j:j + win]])) for j in range(0, n_t4, win)]
+    bars.append(Bar("тело T4 долгая нагрузка возвращается", "доля по окнам 20 с: " + " · ".join(f"{p:.2f}" for p in per),
+                    "> 0 в каждом", all(p > 0.0 for p in per)))
+    return bars
+
+
 def run(ctx) -> list:
     saved = {k: os.environ.get(k) for k in ("BADDLE_DAY_S", "BADDLE_VOICE_NOISE")}   # `pin` — только на эту секцию
     try:
         bars = []
-        for part in (_medium,) + ((_causal, _theme, _walk, _void) if mouth() else ()):
+        for part in (_medium,) + ((_causal, _theme, _walk, _void, _body) if mouth() else ()):
             bars += part()
             gc.collect()
         if not mouth():
-            bars.append(Bar("ход · тема · причина · пустота", "рта нет — пропущено", "", None))
+            bars.append(Bar("ход · тема · причина · пустота · тело", "рта нет — пропущено", "", None))
         return bars
     finally:
         for k, v in saved.items():

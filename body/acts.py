@@ -404,12 +404,10 @@ class Acts:
             out.append("мой путь впереди закрыт")
         return out
 
-    def live(self, law, dt: float, hurt: bool, reading, pace: float) -> "tuple | None":
+    def live(self, law, dt: float, hurt: bool, reading, pace: float) -> bool:
         """Чем такт прожит (до каналов этого такта): исход акта — смыслу набегания (своими ногами); стою — не приезжаю; пары
-        звеньев — своей тягой. `hurt` — удар этого такта; `reading` — показание пути; `pace` — ход, 1/с. Без отолитов телом не
-        живёт. → (часы тела, с; стоял ли весь лаг не своим актом — исход пути, `Cone.outcome`) или None."""
-        if not law or "g_lat" not in law:
-            return None
+        звеньев — своей тягой. `hurt` — удар этого такта; `reading` — показание пути; `pace` — ход, 1/с; `law` — с отолитами
+        (дом без них тело не живит). → стоял ли весь лаг не своим актом — исход пути (`Cone.outcome`)."""
         self._head = float(law["neck"]) if "neck" in law else 0.0
         self._t += float(dt)
         self._dt, t = float(dt), self._t
@@ -436,11 +434,11 @@ class Acts:
             self._cues = [c for c in self._cues if c[3] >= t]
             self._danger.learn([c[1:3] for c in gone], False, 1.0 - max(0.0, -self.pedal))
         if foreign:
-            return t, still                           # пары и неприезд — только своей тягой (Held & Hein 1963)
+            return still                           # пары и неприезд — только своей тягой (Held & Hein 1963)
         self._not_arriving(min(1.0, abs(float(pace)) / STILL), float(dt))
         if "steer" in law and float(pace) > 0.0:         # пары — хода вперёд
             self._muscle("steer", 1).feel(float(law["steer"]) * float(pace), float(law["yaw_rate"]), t, hurt)
-        return t, still
+        return still
 
     def _aim(self, eye, law, hor) -> "float | None":
         """ЦЕПЬ ЗВЕНЬЕВ: тело — последнее звено за глазом и головой, снимает напряжение головы — идёт дугой, что приводит его

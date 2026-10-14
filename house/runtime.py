@@ -116,7 +116,7 @@ class Runtime(PersistenceMixin):
         self.place = PlaceFloor(self)
         self.thing = ThingFloor(self)
         self.gaze = Gaze()
-        self.vestibular = Vestibular()
+        self.vestibular = Vestibular(self.substrate.belief_core.seed, self.substrate.belief_core.n)
         self._arm_heart()                  # интероцепция: живёт своими ударами — ключами мира (`at`)
 
     def _arm_heart(self) -> None:
@@ -157,6 +157,13 @@ class Runtime(PersistenceMixin):
         if not parvo:
             trace["motor"] = motor_moment(self, depth_law, dt)
         return trace
+
+    def feel(self, felt, dt: float) -> None:
+        """Ощущения тела (ключ, волна, сила) тянут подачу среды на время такта `dt`; под замком ядра."""
+        with self._core:
+            bc = self.substrate.belief_core
+            for key, ph, a in felt:
+                bc.afferent(key, ph, self._clock, self._clock + float(dt), a)
 
     def sense(self, items) -> None:
         """Увиденное (вещь, её имя, место) держит свою сборку в поле, пока длится кадр; под замком ядра."""

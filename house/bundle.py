@@ -34,6 +34,7 @@ class PersistenceMixin:
                 "witness": self.path.witness_to_dict(),    # прожитая анатомия глаз — на своей камере
                 "meaning": self.path.meaning_to_dict(),    # смысл прочтённого — прожит исходом акта
                 "acts": self.acts.to_dict(),
+                "vestibular": self.vestibular.to_dict(),
                 "night": self.night.to_dict(),
             }
 
@@ -67,6 +68,7 @@ class PersistenceMixin:
 
         from body.acts import Acts
         from body.path import Cone
+        from body.vestibular import Vestibular
         from hearing.ear import Ear
         from memory.places import PlaceFloor
         from memory.things import ThingFloor
@@ -88,11 +90,14 @@ class PersistenceMixin:
         path.wake(data["witness"], data["meaning"])
         acts = Acts()
         acts.from_dict(data["acts"])
+        vestibular = Vestibular(substrate.belief_core.seed, substrate.belief_core.n)   # волны — по среде связки
+        vestibular.wake(data["vestibular"])
         talk = Talk()
         talk.wake(data["turns"])
         with self._core:
             self._due.clear()
             self.substrate, self.ear, self.place, self.path, self.acts, self.talk = substrate, ear, place, path, acts, talk
+            self.vestibular = vestibular
             self.thing, self.thought = ThingFloor(self), Thought()
             self.night.wake(data["night"])
             self._arm_heart()                                     # ключи мира погасли — сердце бьётся заново
