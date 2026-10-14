@@ -1,6 +1,6 @@
 """Runtime — дом: органы одним экземпляром, две двери чувств (кадр и закон источника — `feed_video_frame`; речь — у
-разговора), время мира (`live`): поле мысли — среда, живущая зерном уха, химия и ночь — на своём миге (`MOMENT_S`); мысль —
-чтение потока среды; аппрайзал входа — один на речь и кадр; события наружу."""
+разговора), время мира (`live`): поле мысли — среда, живущая зерном уха, ночь — на своём миге (`MOMENT_S`); мысль — чтение
+потока среды; события наружу."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 from typing import Any, Optional
 
-from chem.loop import MainLoop
 from house.laws import MOMENT_S
 from house.substrate import Substrate
 from speech.language import LLMConfig, LLMGateway
@@ -37,7 +36,7 @@ class Runtime(PersistenceMixin):
         data_path: str | Path | None = None,
         auto_load: bool = False,
     ):
-        self.substrate = Substrate.fresh(sync_time_to_now=True)
+        self.substrate = Substrate.fresh()
         self.drive_run = None                          # прогон, что ведёт кадры мира (api, судья живого мира)
         # мысль — чтение потока среды: бой и план (`memory.thought`)
         from memory.thought import Thought
@@ -55,10 +54,9 @@ class Runtime(PersistenceMixin):
         self.llm_gateway = LLMGateway(llm_config or _default_llm_config())
         if llm_config is None:
             self._apply_runtime_config_file()
-        self.loop = MainLoop()
         # часы мира: держит источник кадров (харнесс объявляет свой поток `clock_owner`) или стенка
         self._clock: float = 0.0
-        self._chem_at: float = self.MOMENT_S
+        self._night_at: float = self.MOMENT_S
         self._frame_dt: float = self.MOMENT_S          # кадр глаза держит увиденное на своё время
         self.clock_owner = None
         self._due: list = []                           # ключи мира во времени: (с мира, порядок, что ложится)
@@ -138,9 +136,9 @@ class Runtime(PersistenceMixin):
 
     # ── дверь кадра ──
 
-    def feed_video_frame(self, frame, frame_right=None, depth_law=None, crashed=False, crash_speed=0.0,
-                         dt=0.18, parvo=False, below=False) -> dict:
-        """Кадр пары ⊕ закон источника → след. Удар — испуг, входом химии. Тонкий такт (`parvo` ложно) — тело: чем такт прожит
+    def feed_video_frame(self, frame, frame_right=None, depth_law=None, touch=False, dt=0.18, parvo=False,
+                         below=False) -> dict:
+        """Кадр пары ⊕ закон источника → след. `touch` — касание тела (исход акта). Тонкий такт (`parvo` ложно) — тело: чем такт прожит
         (`house/moment.lived_moment`), каналы ⊕ отолиты (`Body.sense`), звенья (`motor_moment`, в след `motor`); глазной миг
         (`eye_moment`) — у кого есть кадр: `frame` None — тонкий такт без глаза. `parvo` — поток глаза: тело не чувствует
         (поворот копился бы вдвое) и не рулит. `below` — боль снизу (колёса о край земли), не удар о тело. Увиденное держит
@@ -148,10 +146,8 @@ class Runtime(PersistenceMixin):
         drops out."""
         from house.moment import eye_moment, lived_moment, motor_moment
         self._fed_at = self._clock                      # дверь кормится — дом бодрствует (Moruzzi & Magoun 1949)
-        if crashed:
-            self.appraise(min(1.0, float(crash_speed)))                 # удар — испуг
         if not parvo:
-            lived_moment(self, depth_law, dt, bool(crashed), bool(below))
+            lived_moment(self, depth_law, dt, bool(touch), bool(below))
             self.body.sense(depth_law, dt)
         if depth_law is not None:
             self.law = depth_law
@@ -165,13 +161,6 @@ class Runtime(PersistenceMixin):
     def sense(self, items) -> None:
         """Увиденное (вещь, её имя, место) держит свою сборку в поле, пока длится кадр; под замком ядра."""
         self.substrate.belief_core.sense(items, self._clock, self._clock + self._frame_dt)
-
-    # ── аппрайзал входа ──
-
-    def appraise(self, surprise: float, novelty: float = 0.0, optimum: float = 1.0) -> None:
-        """Вход химии — аппрайзал (`MainLoop.appraise`) под замком ядра: реплика, событие мира, удар."""
-        with self._core:
-            self.loop.appraise(self.substrate.posteriors, surprise, novelty, optimum)
 
     def sleep(self) -> dict:
         """Ночь — консолидация без языка, под замком ядра: спад веры (ям и рёбер), гиппокампа, мест, вещей (что отпустила
@@ -188,24 +177,24 @@ class Runtime(PersistenceMixin):
     # ── время ──
 
     def live(self, dt: float) -> float:
-        """Прошло `dt` с мира: среда живёт зёрнами до нового часа; ключи мира (`at`) ложатся в свой час, химия и ночь — на
-        своих мигах; мысль читается из потока. → с до следующего мига химии."""
+        """Прошло `dt` с мира: среда живёт зёрнами до нового часа; ключи мира (`at`) ложатся в свой час, ночь — на своём
+        миге; мысль читается из потока. → с до следующего мига ночи."""
         import heapq
         with self._core:
             self._clock += float(dt)
             bc = self.substrate.belief_core
             while True:
-                t = min(self._chem_at, self._due[0][0] if self._due else float("inf"), self._clock)
+                t = min(self._night_at, self._due[0][0] if self._due else float("inf"), self._clock)
                 for settled in self.thought.moment(bc.live_to(t, self._pressure), bc, self.talk.addressed):
                     self._settled(settled)
                 if self._due and self._due[0][0] <= t + 1e-9:          # 1e-9 — округление суммы шагов
                     heapq.heappop(self._due)[2]()
-                elif self._chem_at <= t + 1e-9:
-                    self._chem_at += self.MOMENT_S
-                    self._chem_moment()
+                elif self._night_at <= t + 1e-9:
+                    self._night_at += self.MOMENT_S
+                    self._night_moment()
                 else:
                     break
-            return self._chem_at - self._clock
+            return self._night_at - self._clock
 
     def at(self, t: float, fn) -> None:
         """Ключ мира: `fn` ложится, когда время мира дойдёт до `t`."""
@@ -213,13 +202,12 @@ class Runtime(PersistenceMixin):
         self._due_n += 1
         heapq.heappush(self._due, (float(t), self._due_n, fn))
 
-    def _chem_moment(self) -> None:
-        """Миг химии (под замком ядра): ночь или давление сна (`Night.moment`) → субстрат (`MainLoop.moment`)."""
-        p = self.night.moment(self._mass(), self.substrate.timewaves, self._held())
+    def _night_moment(self) -> None:
+        """Миг сна (под замком ядра): ночь или давление сна (`Night.moment`); давление делит приём потока мысли."""
+        p = self.night.moment(self._mass(), self._held(), self.MOMENT_S)
         if p is None:
             self.sleep()
         self._pressure = 0.0 if p is None else p
-        self.loop.moment(self.substrate, dt=self.MOMENT_S)
 
     def _held(self) -> bool:
         """Дверь кадра кормила дом в этот миг или речь ещё звучит — сна нет: бодрствование держит вход чувств (Moruzzi &
@@ -336,7 +324,7 @@ class Runtime(PersistenceMixin):
             theme = [str(w) for w in self.theme()]
             return {"name": self.substrate.name, "theme": theme, "names": held_names(bc, theme),
                     "causal": causal_lines(bc, self.talk.last_heard),
-                    "body": self.vestibular.how_is_my_body(self.loop.strained),
+                    "body": self.vestibular.words(bc.held_keys()),
                     "going": self.acts.how_i_go(self.law, self.body.flow, self.path.reading),
                     "where": self.place.where_am_i(),
                     "looking": self.thing.looking_at(self.gaze.fixation, self.law)}
@@ -377,7 +365,7 @@ class Runtime(PersistenceMixin):
     def emit(self, kind: str, payload: dict) -> None:
         """Событие всем подписчикам, не блокирует."""
         import time as _time
-        evt = {**payload, "kind": kind, "ts": _time.time(), "loop_ts": float(self.loop.ts)}
+        evt = {**payload, "kind": kind, "ts": _time.time()}
         for q in list(self._subscribers):
             try:
                 q.put_nowait(evt)

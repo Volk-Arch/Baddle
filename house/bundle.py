@@ -34,7 +34,6 @@ class PersistenceMixin:
                 "witness": self.path.witness_to_dict(),    # прожитая анатомия глаз — на своей камере
                 "meaning": self.path.meaning_to_dict(),    # смысл прочтённого — прожит исходом акта
                 "acts": self.acts.to_dict(),
-                "loop": self.loop.to_dict(),
                 "night": self.night.to_dict(),
             }
 
@@ -95,7 +94,6 @@ class PersistenceMixin:
             self._due.clear()
             self.substrate, self.ear, self.place, self.path, self.acts, self.talk = substrate, ear, place, path, acts, talk
             self.thing, self.thought = ThingFloor(self), Thought()
-            self.loop.wake(data["loop"])
             self.night.wake(data["night"])
             self._arm_heart()                                     # ключи мира погасли — сердце бьётся заново
         self._last_load_note = notes

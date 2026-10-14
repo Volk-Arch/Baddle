@@ -176,8 +176,8 @@ def _walk() -> list:
     up = sum(1 for a, b in zip(lv, lv[1:]) if b > a)
     floors = " · ".join(f"этаж {f}: {lv.count(f)}" for f in sorted(set(lv)))
     hubs = [bc.label(k) for k in words if bc.label(k) in HUBS]
-    corpus = ([w for _s, ws in rt.ear.hearing.read(_meori())[0] for w in ws]
-              + [w for s in PART2 for _t, ws in rt.ear.hearing.read(s)[0] for w in ws])
+    corpus = ([w for _s, ws in rt.ear.hearing.words(_meori()) for w in ws]
+              + [w for s in PART2 for _t, ws in rt.ear.hearing.words(s) for w in ws])
     corpus_share = sum(1 for w in corpus if w in HUBS) / max(1, len(corpus))
     trail_share = len(hubs) / max(1, len(words))
     bars = [Bar("ход: начало", " → ".join(bc.label(k) or str(k) for k in trail[:10]) + " …", "", None),

@@ -22,7 +22,7 @@ function renderResponse() {
   if (typeof loadChatThread === 'function') loadChatThread();
 }
 
-// Голос субстрата: текст → /api/voice/say → WAV. Просодия живая (высота и темп из состояния), кэша нет.
+// Голос субстрата: текст → /api/voice/say → WAV, голос нейтрален; кэша нет.
 let _voiceAudio = null;
 let _voicePending = false;
 function substrateVoiceBusy() { return !!(_voiceAudio || _voicePending); }

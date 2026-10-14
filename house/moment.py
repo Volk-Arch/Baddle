@@ -9,16 +9,15 @@ from __future__ import annotations
 from house.laws import MOMENT_S
 
 
-def lived_moment(rt, law, dt: float, hurt: bool = False, below: bool = False) -> None:
-    """Чем тонкий такт прожит — до каналов этого такта: акт своим ходом (`Acts.live`), путь — исходом акта и касанием
-    (`Cone.outcome`), вестибулярный — нагрузкой (`Vestibular.moment` → тонус, `MainLoop.strain`). Без отолитов телом не
-    живёт."""
-    lived = rt.acts.live(law, float(dt), hurt, rt.path.reading, rt.body.flow)
+def lived_moment(rt, law, dt: float, touch: bool, below: bool) -> None:
+    """Чем тонкий такт прожит — до каналов этого такта: исход такта — тем, кто им учится (аверсивный исход идёт к
+    обучающемуся, Han et al. 2015): акт своим ходом и касанием (`Acts.live`), путь — исходом акта, касанием и болью снизу
+    (`Cone.outcome`). Без отолитов телом не живёт."""
+    lived = rt.acts.live(law, float(dt), touch, rt.path.reading, rt.body.flow)
     if lived is None:
         return
-    t, still = lived
-    rt.path.outcome(hurt, below, still, rt.body.odometry(), law)
-    rt.loop.strain(rt.vestibular.moment(law["g_lat"], law["g_lon"], t))
+    _t, still = lived
+    rt.path.outcome(touch, below, still, rt.body.odometry(), law)
 
 
 def motor_moment(rt, law, dt: float) -> dict:
@@ -46,8 +45,6 @@ def eye_moment(rt, frame, frame_right=None, law=None, dt: float = 0.18) -> dict:
     rt.path.lie(rt.acts.arc(felt, rt.path.horizon()), odo, src)        # путь по дуге, по которой тело идёт, ждёт исхода
     rt.body.advance(took)                                              # шаг пути — раз на миг глаза
     rt.thing.carry(m["field"].shift_at, own["step_s"], rt.gaze.fixation)   # файлы вещей едут с миром, кроме следимого
-    if m["startle"]:
-        rt.appraise(m["startle"])                                      # событие мира — вход химии, как реплика
     memory(rt, m, saccade)                                             # файл вещи под глазом держит внимание
     rt.acts.moment(m, law, own["when"], float(dt))
     rt.gaze.next(m, rt.place.mismatch(m["head"], want), rt.thing.where(minded), rt.path.reading,

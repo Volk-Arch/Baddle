@@ -15,7 +15,7 @@ class Ear:
 
     @property
     def hearing(self):
-        """Выученный слух (коды слов от рта, время звука, новизна прожитого) — приборам."""
+        """Выученный слух (коды слов от рта, время звука) — приборам."""
         return self._hearing
 
     def wave(self, word: str):
@@ -25,17 +25,13 @@ class Ear:
             return None
         return self._medium().project(np.asarray(c, dtype=float)) % (2 * np.pi)
 
-    def read(self, text: str) -> tuple:
-        """Текст абзаца → ([(предложение, [слова])], незнакомых); считается в новизну."""
-        return self._hearing.read(text)
+    def read(self, text: str) -> list:
+        """Текст абзаца → [(предложение, [слова])]; незнакомые слова ухо учит от рта."""
+        return self._hearing.words(text)
 
     def sound_time(self, word: str) -> float:
         """Время звука слова своим голосом, с."""
         return self._hearing.sound_time(word)
-
-    def novelty_optimum(self) -> float:
-        """Доля незнакомых за жизнь — оптимум Вундта из своей истории."""
-        return self._hearing.novelty_optimum()
 
     def text_code(self, text: str):
         """Адрес текста — суперпозиция волн его слов; среда не трогается; без слов — None."""
@@ -58,24 +54,20 @@ class Ear:
 
 
 class Listening:
-    """Слушание одной реплики — закон слуха на среде: конец слова (причинная ошибка против прежнего, ребро «что за чем» —
-    Хебб во времени), точка (звезда со-удержания — единица на слово, свёртка предложения), конец абзаца (его предложения —
-    одна свёртка), конец реплики (свёртка её абзацев; средняя неожиданность)."""
+    """Слушание одной реплики — закон слуха на среде: конец слова (ребро «что за чем» — Хебб во времени), точка (звезда
+    со-удержания — единица на слово, свёртка предложения), конец абзаца (его предложения — одна свёртка), конец реплики
+    (свёртка её абзацев)."""
 
     def __init__(self):
         self.prev = None                 # (узел, фазы) прошлого слова предложения
-        self.surprises: list = []        # причинные ошибки реплики
         self.chunks: list = []           # свёртки предложений абзаца
         self.parts: list = []            # части реплики (абзацы)
 
     def word(self, bc, k: str, ph) -> None:
-        """Конец слова: причинная ошибка среды против прежнего слова, потом ребро прежнее → это."""
+        """Конец слова: ребро прежнее → это."""
         prev = self.prev
-        if prev is not None:
-            if bc.n_nodes >= 2:
-                self.surprises.append(bc.surprise(prev[1], ph))
-            if prev[0] != k:
-                bc.plant_edge(prev[1], ph, durable=(prev[0], k))
+        if prev is not None and prev[0] != k:
+            bc.plant_edge(prev[1], ph, durable=(prev[0], k))
         self.prev = (k, ph)
 
     def sentence(self, bc, keyed: list):
@@ -100,8 +92,6 @@ class Listening:
         if part is not None:
             self.parts.append(part)
 
-    def turn(self, bc) -> float:
-        """Конец реплики: свёртка её абзацев (одного — нет: он и есть реплика). → средняя причинная ошибка реплики."""
+    def turn(self, bc) -> None:
+        """Конец реплики: свёртка её абзацев (одного — нет: он и есть реплика)."""
         bc.wrap(self.parts)
-        s = self.surprises
-        return float(np.mean(s)) if s else 0.0

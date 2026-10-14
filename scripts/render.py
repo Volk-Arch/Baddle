@@ -49,7 +49,7 @@ def lived(rec, rt, idx, thin: bool = False):
         rec.drive(rt.body, i)
         if thin:
             from house.moment import lived_moment
-            lived_moment(rt, fk["law"], rec.dt)
+            lived_moment(rt, fk["law"], rec.dt, False, False)   # запись касаний не несёт
         frame = rec.frame(i)
         rt.feed_video_frame(frame, frame_right=fk.get("frame_right"), depth_law=fk.get("law"), dt=rec.dt, parvo=True)
         yield i, fk, frame

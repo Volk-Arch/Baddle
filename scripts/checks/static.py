@@ -25,7 +25,7 @@ from collections import defaultdict
 from checks import ROOT, Bar
 
 #: порядок обхода решает владельца имени из двух файлов (мёртвые имена: первое объявление) — как у источника
-PKGS = ("api", "house", "vision", "hearing", "body", "memory", "chem", "speech", "world")
+PKGS = ("api", "house", "vision", "hearing", "body", "memory", "speech", "world")
 SCRIPTS = os.path.join(ROOT, "scripts")
 KIT = os.path.join(SCRIPTS, "checks")
 
@@ -461,7 +461,7 @@ SKIP = {"__pycache__", "worktrees", ".venv", ".venv-carla10", ".git", "media", "
 ENTRY_DECOS = {"route", "get", "post", "put", "delete", "patch", "websocket",
                "on_event", "fixture", "task", "command", "errorhandler", "before_request",
                "after_request", "teardown_request", "cli"}
-CANARY = {"Runtime", "MainLoop", "Stream", "Substrate", "read_into_field"}
+CANARY = {"Runtime", "Night", "Stream", "Substrate", "read_into_field"}
 WORD = re.compile(r"\w+")
 
 

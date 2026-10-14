@@ -46,23 +46,19 @@ def api_stream_events():
 
 @bp.route("/api/voice/say", methods=["POST"])
 def api_voice_say():
-    """{"text"} → piper WAV (16-bit mono, the mouth's rate); prosody from state (arousal → tempo, valence → f0)."""
+    """{"text"} → piper WAV (16-bit mono, the mouth's rate), neutral voice."""
     import io as _io
     from scipy.io import wavfile as _wavfile
-    from speech.mouth import substrate_voice_params
     data = request.get_json(silent=True) or {}
     text = (data.get("text") or "").strip()
     if not text:
         return jsonify({"ok": False, "error": "text required"}), 400
-    rt = get_runtime()
-    vp = substrate_voice_params(rt.loop.state)
     import numpy as _np
-    f0 = float(vp["f0"]); rate = float(vp["rate"])
     from speech import mouth as piper_voice
     if not piper_voice.available():
         return jsonify({"ok": False, "error": "рта нет: piper не установлен (speech/mouth)"}), 503
     try:
-        sr_out, wave = piper_voice.synthesize(text, f0=f0, rate=rate)
+        sr_out, wave = piper_voice.synthesize(text)
     except Exception as e:
         return jsonify({"ok": False, "error": f"synthesis failed: {e}"}), 500
     wave = _np.asarray(wave)

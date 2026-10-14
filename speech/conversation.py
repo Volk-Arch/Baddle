@@ -77,31 +77,17 @@ class Talk:
         self.turns = [dict(t) for t in turns]
 
 
-def evoked_affect(hippocampus, text_phases) -> float:
-    """∈ [0, 1]: |felt| резонирующих предложений, взвешенный избытком над средним (латеральное торможение)."""
-    eps, s = hippocampus.resonance("sentence", text_phases)
-    if not eps:
-        return 0.0
-    excess = np.maximum(0.0, s - float(s.mean()))
-    tot = float(excess.sum())
-    if tot <= 0:
-        return 0.0
-    return max(0.0, min(1.0, float((excess * np.abs([e.felt for e in eps])).sum() / tot)))
-
-
 def read_into_field(rt: "Runtime", text: str, source: str, max_sentences: "int | None" = None) -> dict:
     """ДВЕРЬ ТЕКСТА: текст → звук во времени мира: слово звучит субстрату целиком своим временем (`BeliefCore.sound`) вслед
     за ещё звучащим тем же голосом (`source`; разные голоса звучат разом), узнаётся резонансом своей волны; прожитое ложится
     ключами мира, когда прозвучало (`Runtime.at`), мигами органов: конец слова, точка, пустая строка, конец реплики —
-    слушание уха (`Listening`); на точке — отклик чувства (`MainLoop.evoke`) и эпизод (`Hippocampus.lay`); на конце
-    реплики — аппрайзал и одно слово собеседника — имя вещи под взглядом (совместное внимание). Времени дверь не двигает —
-    его живёт мир (`Runtime.live`, `Runtime.hear_out`). Коды — до замка (рот говорит секундами).
-    → {sentences, words, new_words, end — с мира, surprise, novelty, episodes}; три последних — когда прозвучит."""
+    слушание уха (`Listening`); на точке — эпизод (`Hippocampus.lay`); на конце реплики одно слово собеседника — имя вещи
+    под взглядом (совместное внимание). Времени дверь не двигает — его живёт мир (`Runtime.live`, `Runtime.hear_out`).
+    Коды — до замка (рот говорит секундами). → {sentences, end — с мира, episodes — когда прозвучит}."""
     from hearing.ear import Listening
-    paras, n_new, left = [], 0, max_sentences
+    paras, left = [], max_sentences
     for para in re.split(r"\n\s*\n", text or ""):
-        sentences, k = rt.ear.read(para)
-        n_new += k
+        sentences = rt.ear.read(para)
         if left is not None:
             sentences, left = sentences[:left], max(0, left - len(sentences))
         said = [[(w, ph, rt.ear.sound_time(w)) for w in words for ph in [rt.ear.wave(w)] if ph is not None]
@@ -110,8 +96,7 @@ def read_into_field(rt: "Runtime", text: str, source: str, max_sentences: "int |
         if said:
             paras.append(said)
     n_words = sum(len(phs) for said in paras for phs in said)
-    laid = {"sentences": sum(len(said) for said in paras), "words": n_words, "new_words": n_new,
-            "surprise": 0.0, "novelty": 0.0, "episodes": []}
+    laid = {"sentences": sum(len(said) for said in paras), "episodes": []}
     with rt._core:
         bc = rt.substrate.belief_core
         t = rt.speaks_until(source)                               # голос идёт вслед за ещё звучащим собой
@@ -128,29 +113,23 @@ def read_into_field(rt: "Runtime", text: str, source: str, max_sentences: "int |
                 rt.at(t, lambda keyed=keyed: _sentence_heard(rt, heard, keyed, source, laid))
             rt.at(t, lambda: heard.paragraph(rt.substrate.belief_core))
         one = paras[0][0][0][:2] if source == "user_message" and n_words == 1 else None   # (слово, волна)
-        rt.at(t, lambda: _turn_heard(rt, heard, laid, one))
+        rt.at(t, lambda: _turn_heard(rt, heard, one))
         rt.talk.sounds(source, t)
         laid["end"] = t
     return laid
 
 
 def _sentence_heard(rt: "Runtime", heard, keyed: list, source: str, laid: dict) -> None:
-    """Точка: слушание уха (звезда со-удержания, свёртка) → отклик чувства на то, с чем предложение резонирует в памяти, →
-    эпизод; последнее прозвучавшее слово — разговору."""
+    """Точка: слушание уха (звезда со-удержания, свёртка) → эпизод; последнее прозвучавшее слово — разговору."""
     code = heard.sentence(rt.substrate.belief_core, keyed)
-    rt.loop.evoke(evoked_affect(rt.substrate.hippocampus, code))
-    laid["episodes"].append(rt.substrate.hippocampus.lay("sentence", [k for k, _p in keyed], ts=float(rt.loop.ts),
-                                                         felt=float(rt.loop.state.valence), source=source, code=code))
+    laid["episodes"].append(rt.substrate.hippocampus.lay("sentence", [k for k, _p in keyed], source, code))
     rt.talk.last_heard = keyed[-1]
 
 
-def _turn_heard(rt: "Runtime", heard, laid: dict, one) -> None:
-    """Конец реплики: слушание уха (свёртка реплики, неожиданность) → аппрайзал (сюрприз — средняя причинная ошибка, новизна —
-    доля незнакомых); одно слово собеседника (`one` — (слово, волна)) — имя вещи под взглядом."""
-    laid["surprise"] = heard.turn(rt.substrate.belief_core)
-    laid["novelty"] = (laid["new_words"] / laid["words"]) if laid["words"] else 0.0
-    if laid["words"]:
-        rt.appraise(laid["surprise"], laid["novelty"], rt.ear.novelty_optimum())
+def _turn_heard(rt: "Runtime", heard, one) -> None:
+    """Конец реплики: слушание уха (свёртка реплики); одно слово собеседника (`one` — (слово, волна)) — имя вещи под
+    взглядом."""
+    heard.turn(rt.substrate.belief_core)
     if one is not None:
         rt.thing.name_attended(one[0], one[1], rt.place.here(), rt.gaze.fixation)
 

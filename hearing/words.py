@@ -25,8 +25,6 @@ class LearnedHearing:
         self._voice_n = None
         self._voice_mean = None
         self._voice_m2 = None
-        self._read_words = 0
-        self._read_new = 0
 
     #: зерно уха — кадров улитки (~30 мс): тоньше ухо не различает
     _GRAIN = 3
@@ -77,22 +75,8 @@ class LearnedHearing:
         return [(s, [w for w in ws if w in self._codes]) for s, ws in sentences]
 
     def words(self, text: str) -> list:
-        """→ [(предложение, [слова])]; адресация, не чтение: без счёта новизны."""
+        """→ [(предложение, [слова])]; незнакомые слова учит рот."""
         return self._known(self._sentences(text))
-
-    def read(self, text: str) -> tuple:
-        """→ ([(предложение, [слова])], число незнакомых); считается в новизну."""
-        sentences = self._sentences(text)
-        n_new = sum(1 for _, ws in sentences for w in ws if w not in self._codes)
-        self._read_words += sum(len(ws) for _, ws in sentences)
-        self._read_new += n_new
-        return self._known(sentences), n_new
-
-    def novelty_optimum(self) -> float:
-        """Доля незнакомых слов за жизнь — оптимум Вундта из своей истории."""
-        if self._read_words <= 0:
-            return 1.0
-        return max(1e-3, self._read_new / self._read_words)
 
     def _learn_from_mouth(self, words: list) -> int:
         """Рот говорит партию, ухо кладёт код и время звука каждого → число слов."""
@@ -190,7 +174,6 @@ class LearnedHearing:
                       "n": None if self._voice_n is None else [float(v) for v in self._voice_n],
                       "mean": None if self._voice_mean is None else np.round(self._voice_mean, 6).tolist(),
                       "m2": None if self._voice_m2 is None else np.round(self._voice_m2, 6).tolist()},
-            "read": {"words": int(self._read_words), "new": int(self._read_new)},
         }
 
     def load_dict(self, d: dict) -> None:
@@ -204,5 +187,3 @@ class LearnedHearing:
         self._voice_n = None if v["n"] is None else np.asarray(v["n"], dtype=float)
         self._voice_mean = None if v["mean"] is None else np.asarray(v["mean"], dtype=float)
         self._voice_m2 = None if v["m2"] is None else np.asarray(v["m2"], dtype=float)
-        self._read_words = int(d["read"]["words"])
-        self._read_new = int(d["read"]["new"])

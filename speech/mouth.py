@@ -12,9 +12,6 @@ import tempfile
 import numpy as np
 from house.swallow import swallowed
 
-F0_BASE = 120.0             # Гц
-PITCH_COMP = 0.40           # ресемплинг двигает и форманты — размах высоты сжат
-TEMPO_COMP = 0.50
 SR = 22050                  # = частота улитки
 
 _DEFAULT_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "baddle_piper")
@@ -67,21 +64,12 @@ def _spoken(path: str) -> np.ndarray:
     return x
 
 
-def synthesize(text: str, f0: float = F0_BASE, rate: float = 1.0) -> tuple[int, np.ndarray]:
-    """→ (SR, float32 mono)."""
-    from scipy.signal import resample
-    p = 1.0 + (float(f0) / F0_BASE - 1.0) * PITCH_COMP
-    r = 1.0 + (float(rate) - 1.0) * TEMPO_COMP
-    p = max(0.7, min(1.4, p))
-    r = max(0.7, min(1.4, r))
+def synthesize(text: str) -> tuple[int, np.ndarray]:
+    """→ (SR, float32 mono): нейтральный голос, тот же, которым ухо учило слова."""
     out = os.path.join(tempfile.gettempdir(), f"baddle_piper_out_{os.getpid()}.wav")   # свой файл на процесс
-    subprocess.run([_exe()] + _voice() + ["--length_scale", f"{p / r:.4f}", "-f", out],
-                   input=text.encode("utf-8"), cwd=os.path.join(_dir(), "piper"),
+    subprocess.run([_exe()] + _voice() + ["-f", out], input=text.encode("utf-8"), cwd=os.path.join(_dir(), "piper"),
                    capture_output=True, timeout=60, check=True)
-    x = _spoken(out)
-    if abs(p - 1.0) > 1e-3 and len(x) > 1:
-        x = resample(x, max(1, int(round(len(x) / p)))).astype(np.float32)
-    return SR, x
+    return SR, _spoken(out)
 
 
 def say_words(words: list[str]) -> dict[str, np.ndarray]:
@@ -118,25 +106,3 @@ def _say_one(word: str) -> "np.ndarray | None":
     except Exception:
         swallowed()
         return None
-
-
-# prosody bounds around the neutral (F0_BASE, rate 1.0)
-_VOICE_F0_SPAN = 0.12      # valence swings F0 by up to ±12%
-_VOICE_F0_AROUSAL = 0.06   # arousal lifts F0 by up to +6%
-_VOICE_RATE_SPAN = 0.45    # arousal swings tempo
-_VOICE_RATE_MIN, _VOICE_RATE_MAX = 0.8, 1.25
-
-
-def substrate_voice_params(state) -> dict:
-    """State → {f0 (Hz), rate}, never the words: rate ← arousal (chem[2], NE; excited faster), f0 ← valence (warm
-    higher, heavy lower) ⊕ arousal lift. Neutral (chem[2]=0.5, valence 0) or malformed → exactly (F0_BASE, 1.0)."""
-    f0, rate = float(F0_BASE), 1.0
-    try:
-        a_dev = float(state.chem[2]) - 0.5
-        v = max(-1.0, min(1.0, float(state.valence)))
-        rate = max(_VOICE_RATE_MIN, min(_VOICE_RATE_MAX, 1.0 + a_dev * _VOICE_RATE_SPAN))
-        f0 = F0_BASE * (1.0 + v * _VOICE_F0_SPAN
-                        + max(0.0, a_dev) * _VOICE_F0_AROUSAL)
-    except Exception:
-        swallowed()
-    return {"f0": round(f0, 2), "rate": round(rate, 3)}

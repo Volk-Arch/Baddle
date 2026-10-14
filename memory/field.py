@@ -456,12 +456,6 @@ class BeliefCore:
         cause = (bwd_key, bwd_ov) if (bwd_key != here and bwd_ov > bar) else None
         return {"here": here, "cause": cause, "effect": effect, "cause_ov": float(bwd_ov), "effect_ov": float(fwd_ov)}
 
-    def surprise(self, from_phases, actual_to_phases) -> float:
-        """Причинная ошибка ∈ [0, 1]: предсказанное против последовавшего."""
-        predicted, _, _ = self._predicted_next(from_phases)
-        actual = np.asarray(actual_to_phases, dtype=float) % TWO_PI
-        return float((1.0 - np.cos(actual - predicted).mean()) / 2.0)
-
     def superpose(self, keys, weights=None):
         """Σ wₖ·e^{iξₖ} → (фазы, амплитуда); неизвестные ключи пропускаются."""
         keys = list(keys)

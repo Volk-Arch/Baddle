@@ -53,7 +53,7 @@ def _fingerprint(out: str, n: int, ticks: int) -> None:
     for i in range(min(n, rec.n)):
         fk = rec.feed_kwargs(i)
         rec.drive(body, i)
-        hm.lived_moment(rt, fk["law"], rec.dt)
+        hm.lived_moment(rt, fk["law"], rec.dt, False, False)   # запись касаний не несёт
         tr = rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"], depth_law=fk["law"], dt=rec.dt, parvo=True)
         mt = hm.motor_moment(rt, fk["law"], rec.dt)
         rt.live(rec.dt)
@@ -62,7 +62,7 @@ def _fingerprint(out: str, n: int, ticks: int) -> None:
         frames.append({"tr": _r(tr), "motor": _r(mt), "eye": _r(rt.gaze.eye), "dir": _r(st["dir"]),
                        "jump": _r(st["jump"]), "extent": _r(st["extent"]), "well": _r(rt.thing.attended(rt.gaze.fixation)),
                        "world": _r({k: w[k] for k in WORLD_KEYS if k in w}),
-                       "place": _r(rt.place._place_cur), "chem": _r(rt.loop.state.chem), "val": _r(rt.loop.state.valence),
+                       "place": _r(rt.place._place_cur),
                        "flow": _r(body.flow)})
     rt2 = runtime()                                    # тонкий и полный такт без парво — дверь тела и стереокамер
     thin = []
@@ -74,7 +74,7 @@ def _fingerprint(out: str, n: int, ticks: int) -> None:
         rt2.live(rec.dt)
         w2 = {**(rt2.vision.world or {}), **(rt2.path.reading or {})}
         thin.append({"tr": _r(tr), "eye": _r(rt2.gaze.eye), "world": _r({k: w2.get(k) for k in ("shift", "loom", "open")}),
-                     "ask": _r(rt2.acts._ask), "chem": _r(rt2.loop.state.chem)})
+                     "ask": _r(rt2.acts._ask)})
     import speech.conversation as chat
     bc = rt.substrate.belief_core
     chat.read_into_field(rt, TEXT, "user_message")

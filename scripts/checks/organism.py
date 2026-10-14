@@ -103,7 +103,7 @@ def _ear_restart(bars: list) -> None:
     _pin()
     tmp = Path(tempfile.mkdtemp()) / "bundle.json"
     rt = runtime()                                              # жизнь 1 — читает
-    rt.ear.hearing.read(" ".join(WORDS))
+    rt.ear.hearing.words(" ".join(WORDS))
     res = rt.save(tmp)
     bars.append(Bar("слух: связка пишется", f"{res['bytes'] / 1024:.0f} KB" if res["ok"] else res["error"], "ok",
                     bool(res["ok"])))

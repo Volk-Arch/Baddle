@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -15,15 +15,11 @@ from house.laws import NIGHT_FACTOR, NIGHT_FLOOR, TWO_PI, downscaled
 
 @dataclass(eq=False)
 class Episode:
-    """Прожитый эпизод; `code` — волна-адрес (None — по волне не вспоминают); `trace` — след органа (звук — отпечаток
-    улитки; вещь — место, имя, ход тела)."""
+    """Прожитый эпизод; `code` — волна-адрес (None — по волне не вспоминают)."""
     kind: str                            # sentence · sound
     index: tuple                         # из чего сложен; () — тождество решает орган
-    ts: float
-    felt: float                          # валентность, в которой прожит
     source: str = ""                     # откуда знаю
     code: "np.ndarray | None" = None
-    trace: dict = field(default_factory=dict)
     weight: float = 1.0
 
 
@@ -35,22 +31,16 @@ class Hippocampus:
         self._at: dict = {}                  # (вид, индекс) → эпизод
         self._rows: dict = {}                # вид → (эпизоды с волной, буфер e^{−iφ})
 
-    def lay(self, kind: str, index, ts: float, felt: float, source: str = "", code=None, trace=None) -> Episode:
-        """Тот же индекс — тот же эпизод (как и откуда — последнее), иначе новый."""
+    def lay(self, kind: str, index, source: str, code) -> Episode:
+        """Тот же индекс — тот же эпизод (откуда — последнее; встречен снова — вес +1), иначе новый."""
         index = tuple(index)
-        ep = self._at.get((kind, index)) if index else None
+        ep = self._at[(kind, index)] if index and (kind, index) in self._at else None
         if ep is not None:
-            ep.felt, ep.source = float(felt), str(source)
-            return self.strengthen(ep, ts)
-        ep = Episode(kind, index, float(ts), float(felt), str(source),
-                     None if code is None else np.asarray(code, dtype=float) % TWO_PI, dict(trace or {}))
+            ep.source = str(source)
+            ep.weight += 1.0
+            return ep
+        ep = Episode(kind, index, str(source), None if code is None else np.asarray(code, dtype=float) % TWO_PI)
         self._put(ep)
-        return ep
-
-    def strengthen(self, ep: Episode, ts: float) -> Episode:
-        """Встречен снова: вес +1, отметка — сейчас."""
-        ep.weight += 1.0
-        ep.ts = float(ts)
         return ep
 
     def _put(self, ep: Episode) -> None:
@@ -107,15 +97,13 @@ class Hippocampus:
         return len(self._eps)
 
     def to_dict(self) -> dict:
-        return {"episodes": [{"kind": e.kind, "index": list(e.index), "ts": e.ts, "felt": e.felt, "source": e.source,
-                              "code": None if e.code is None else e.code.tolist(), "trace": dict(e.trace),
-                              "weight": e.weight} for e in self._eps]}
+        return {"episodes": [{"kind": e.kind, "index": list(e.index), "source": e.source,
+                              "code": None if e.code is None else e.code.tolist(), "weight": e.weight} for e in self._eps]}
 
     @classmethod
     def from_dict(cls, d: dict) -> "Hippocampus":
         inst = cls()
         for e in d["episodes"]:
-            inst._put(Episode(str(e["kind"]), tuple(e["index"]), float(e["ts"]), float(e["felt"]), str(e["source"]),
-                              None if e["code"] is None else np.asarray(e["code"], dtype=float), dict(e["trace"]),
-                              float(e["weight"])))
+            inst._put(Episode(str(e["kind"]), tuple(e["index"]), str(e["source"]),
+                              None if e["code"] is None else np.asarray(e["code"], dtype=float), float(e["weight"])))
         return inst

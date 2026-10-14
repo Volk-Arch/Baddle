@@ -32,7 +32,7 @@ import _tracts  # noqa: E402
 
 ORDER = ("chat", "drive", "book", "idle", "night", "ui")
 FRAMES = 90                      # шагов на тракт (умолчание `_tracts`); тракт урезает сам: чат — корпус, ночь — цикл
-PKGS = ("house", "vision", "hearing", "body", "memory", "chem", "speech", "world", "api")
+PKGS = ("house", "vision", "hearing", "body", "memory", "speech", "world", "api")
 FATAL = ("NameError", "UnboundLocalError", "AttributeError", "TypeError", "IndexError")
 THEME_DOG = ("собак", "корги", "пушкин")
 THEME_WORK = ("работ", "созвон", "дедлайн", "выгора", "компьютер")

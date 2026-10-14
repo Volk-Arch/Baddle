@@ -558,7 +558,7 @@ def live(condition: str, rt=None) -> dict:
         if rec["t0"] is None:
             rec["t0"] = time.time()
         rec["ticks"] += 1
-        rec["hits"] += int(bool(kw.get("crashed")))
+        rec["hits"] += int(bool(kw.get("touch")))
         law = kw.get("depth_law") or {}
         rec["g_lon"].append(abs(float(law.get("g_lon", 0.0))))
         rec["g_lat"].append(abs(float(law.get("g_lat", 0.0))))
@@ -576,7 +576,7 @@ def live(condition: str, rt=None) -> dict:
                                        field,
                                        # поза тела (высот глаза) и его поток земли (1/с)
                                        None if _b is None else (float(_b.x), float(_b.y), float(_b.heading), float(_b.flow)),
-                                       float(law["g_lat"]) if "g_lat" in law else float("nan"), bool(kw.get("crashed")),
+                                       float(law["g_lat"]) if "g_lat" in law else float("nan"), bool(kw.get("touch")),
                                        # цепь «глаз → шея → руки» порознь: где голова, куда смотрит глаз (в голове), тяга шеи
                                        (float(law["neck"]) if "neck" in law else float("nan"), rt.gaze.hold["dir"],
                                         tr["motor"]["neck"],

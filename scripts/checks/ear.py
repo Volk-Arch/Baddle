@@ -43,7 +43,7 @@ def _codes() -> list:
     _pin()
     rt = runtime()
     ear, bc = rt.ear.hearing, rt.substrate.belief_core
-    sentences, _n_new = ear.read(" ".join(CODE_WORDS))
+    sentences = ear.words(" ".join(CODE_WORDS))
     words = [w for _s, ws in sentences for w in ws]
     codes = {w: rt.ear.wave(w) for w in words}
     codes = {w: c for w, c in codes.items() if c is not None}

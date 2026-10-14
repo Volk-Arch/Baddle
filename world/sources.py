@@ -232,11 +232,11 @@ class FreeRun(_RunBase):
                     continue
                 slot, sim_t, dt = fresh
                 prev_sim = sim_t; prev_seq = slot["seq"]
-                hits_head, crashed, crash_speed, kinds = self.ring.hits_since(hits_head)
+                hits_head, touch, _speed, kinds = self.ring.hits_since(hits_head)   # скорость удара — судье
                 trace = self.rt.feed_video_frame(
                     None,
                     depth_law=self.ring.depth_law(slot["meta"]),
-                    crashed=crashed, crash_speed=crash_speed,
+                    touch=touch,
                     below=bool(kinds & HIT_KERB),                  # боль снизу — колёса о край земли
                     dt=dt)
                 self._thin_seq = int(slot["seq"])

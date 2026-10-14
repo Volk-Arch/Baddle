@@ -144,7 +144,7 @@ class Lived:
 
     __slots__ = ("_h", "span", "min_n", "k", "robust", "lower", "_woke")
 
-    def __init__(self, span: float, min_n: int = 30, k: float = 2.0, robust: bool = True, lower: bool = False):
+    def __init__(self, span: float, min_n: int = 30, k: float = OUT_OF_ORDINARY, robust: bool = True, lower: bool = False):
         self._h: deque = deque()                                   # (момент, величина)
         self.span = float(span)
         self.min_n, self.k, self.robust, self.lower = int(min_n), float(k), bool(robust), bool(lower)
