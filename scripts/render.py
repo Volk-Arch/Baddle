@@ -30,6 +30,7 @@ import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 
 from house.device import torch_device  # noqa: E402
+from house.laws import TORN  # noqa: E402
 from vision.eye import ORIENTS, _SIGMA_MIN, _ring_kernels  # noqa: E402
 from vision.optics import _channels, _octaves, focal  # noqa: E402
 from world.record import open_set  # noqa: E402
@@ -343,12 +344,12 @@ def field() -> list:
     print(f"{rec.name}: {n} of {rec.n} frames · every {every} → {od}", flush=True)
     t0 = time.time()
     rows: list = []
-    seen = {"event": False, "saccade": True}                  # событие мира и саккада мига — из снимка мига (`Vision.see`)
+    seen = {"torn": False, "saccade": True}                   # разрыв мира и саккада мига — из снимка мига (`Vision.see`)
     _see = rt.vision.see
 
     def see(*a, **kw):
         m = _see(*a, **kw)
-        seen["event"], seen["saccade"] = m["event"] > 0.0, bool(m["saccade"])
+        seen["torn"], seen["saccade"] = m["surprise"] >= TORN, bool(m["saccade"])
         return m
     rt.vision.see = see
     for i, _fk, frame in lived(rec, rt, range(n)):
@@ -380,9 +381,9 @@ def field() -> list:
         tot = float(a.sum())
         expl = (float("nan") if seen["saccade"] else
                 1.0 - float((np.asarray(ie.unexplained, dtype=float) * a).sum()) / tot if tot > 0.0 else 0.0)
-        rows.append((i, c_ren, c_fld, expl, bool(seen["event"])))
+        rows.append((i, c_ren, c_fld, expl, bool(seen["torn"])))
         print(f"  f{i:05d}  ren {c_ren:.3f}  ждало~глаз {c_fld:+.3f}  explained {expl:.3f}"
-              f"{'  EVENT' if seen['event'] else ''}  · {time.time() - t0:.0f} s", flush=True)
+              f"{'  TORN' if seen['torn'] else ''}  · {time.time() - t0:.0f} s", flush=True)
         # полоса из четырёх панелей вдвое меньше кадра; перед уменьшением — сглаживание (λ фовеи 4 px)
         pans = [unit8(half(g) / 255.0), signed8(half(box(eye_img, 1))), signed8(half(box(exp_img, 1))), unit8(half(mu_img))]
         strip = Image.fromarray(np.concatenate(pans, axis=1))

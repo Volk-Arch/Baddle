@@ -10,13 +10,6 @@ from types import SimpleNamespace
 import numpy as np
 
 
-def ordinary():
-    """«Из ряда вон» глаза: медиана ⊕ два робастных разброса своей истории в окне (кадр-разрыв бар не поднимает); не
-    прожита — молчит."""
-    from house.laws import EVENT_WINDOW_S, Lived
-    return Lived(EVENT_WINDOW_S)
-
-
 def head_view(sight, amp, col) -> SimpleNamespace:
     """КАРТА ГОЛОВЫ: клетки головы берут громкость мод `amp` (R, S, O) и цвет поля `col` (R, S) у покрывающей клетки
     взгляда — куда бы ни смотрел глаз, место одно; сцену узнают по грубой периферии (Larson & Loschky 2009).
@@ -42,7 +35,6 @@ class Vision:
         self._sight = None               # прошлый взгляд: источник, видимое (окно поворота), сведение; None — не смотрел
         from vision.standing_field import InnerEye
         self._inner = InnerEye()         # стоячее поле
-        self._surprise_hist = ordinary()  # прожитые неожиданности шага — «из ряда вон» глаза
 
     # ── кадр ──
     def eye_frame(self, image, right, optics: dict):
@@ -82,11 +74,6 @@ class Vision:
                                    saccade, forward, reader, rargs, self._sight.seen if same else None)
         sight = default_eye().sight_of(SimpleNamespace(out=fld.look_out, fr=fr, g=g, v=verge, fine=parvo_eye()))
         self._sight = sight
-        # событие — неожиданность из ряда вон; шаг саккады не судил и в историю не идёт
-        hist = self._surprise_hist
-        event = not saccade and hist.out_of_ordinary(surprise)
-        if not saccade:
-            hist.add(surprise, own["when"])
         # личность вещи — с поля, следом фовеи в протяжённости цели, парво (вентральный путь)
         reach = max(float(default_eye().thf), fld.reach())             # вещь — докуда поле держит то же
         head = head_view(sight, np.abs(fld.V.detach().cpu().numpy()), fld.coarse_col())   # громкость мод ⊕ цвет
@@ -96,7 +83,6 @@ class Vision:
                 "surprise": surprise,             # неожиданность шага, доля энергии вида (0 на саккаде; от `TORN` — разрыв)
                 "saccade": saccade,               # магно молчало: шаг саккады (и первый шаг источника)
                 "cells": cells,                   # клетки пути, записанные шагом (`Cone.read`)
-                "event": surprise if event else 0.0,   # событие мира — неожиданность, когда она из ряда вон; иначе 0
                 "view": fld.view(reach),
                 # где вещь: направление взгляда, рад (та же вещь — по непрерывности взгляда) ⊕ протяжённость, рад
                 "at": (float(sight.gaze[0]), float(sight.gaze[1]), float(reach)),

@@ -1,8 +1,9 @@
 """Этаж места: ямы раскладок периферии; файл места — ПОРЯДОК его видов, без метров и позы (`docs/eye.md` §8): «где я» —
 сцена (раскладка садится в яму) и порядок (у какого вида прошлого прохода тело узнало себя); тело место не переставляет.
 Место живёт на СВОИХ часах — вид раз на высоту глаза хода (`Body.walked`): карта места пишется в ходьбе (O'Keefe & Nadel
-1978; Buzsáki 2002), стоя — нет; событие мира защёлкивается и читается на виде (границу места проходят — Radvansky &
-Copeland 2006), разрыв мира делает вид должным сразу (Jezek et al. 2011). Наружу — узлы «место:p» общего ядра и `where_am_i`.
+1978; Buzsáki 2002), стоя — нет; граница места — ошибка его же модели: вид, который место больше не читает (проём, поворот,
+площадь — границу места проходят, Radvansky & Copeland 2006); разрыв мира делает вид должным сразу и сбрасывает положение на
+маршруте (Jezek et al. 2011). Наружу — узлы «место:p» общего ядра и `where_am_i`.
 """
 from __future__ import annotations
 
@@ -178,13 +179,11 @@ class PlaceFloor:
         self.rt = rt
         self._places = PlaceField(_PLACE_STEP_VIEWS, self.layout_width())   # ямы мест
         self._place_cur = None
-        self._place_prev = None
         self._walked = None                # высот глаза
         self._place_tent = None            # яма, рождённая на этом входе
         self._place_n0 = 0                 # видов при входе в место
         self._place_from = None
         self._since = 0.0                  # ход от последнего вида, высот глаза
-        self._event = 0.0                  # событие мира, защёлкнутое до вида
         self._place_at = None              # вид, у которого тело узнало себя: положение порядком, не поза
 
     @staticmethod
@@ -206,9 +205,8 @@ class PlaceFloor:
         return int(v[1:]) if v.startswith("p") and v[1:].isdigit() else None
 
     def here(self) -> "str | None":
-        """Где тело — узел места; между ямами — последнее, где было (контекст непрерывен: ты ещё на той улице)."""
-        p = self._place_cur if self._place_cur is not None else self._place_prev
-        return f"место:p{p}" if p is not None else None
+        """Где тело — узел места; до первого вида — нигде."""
+        return f"место:p{self._place_cur}" if self._place_cur is not None else None
 
     def expected(self, view) -> "np.ndarray | None":
         """Раскладка ожидаемого места (`view` — «p…») — средняя его видов; None — не место."""
@@ -255,47 +253,37 @@ class PlaceFloor:
         """Масса ям мест — её спускает ночь."""
         return float(self._places.mass())
 
-    def moment(self, f, walked: float, event: float) -> "str | None":
+    def moment(self, f, walked: float, surprise: float) -> "str | None":
         """Миг места на СВОИХ часах: вид раскладки `f` (`layout`) — раз на высоту глаза хода (`walked`, высот глаза); между
-        видами место лишь держит свою сборку. Событие мира `event` (неожиданность шага из ряда вон; 0 — нет) защёлкивается и
-        читается на виде: этот вид — ГРАНИЦА, он не роется, место кончилось; от `TORN` (мир порвался) вид должен сразу, и
-        положение на маршруте теряется. Стоя место не кончается, не узнаётся и не роется. На виде без места: читается
-        кончившимся — переход; иначе узнаётся (ожидаемое маршрутом → все живые, кроме кончившегося) или рождается; в месте —
+        видами место лишь держит свою сборку. ГРАНИЦА — ошибка модели самого места: вид, которого место не читает, кончает
+        его и садится в знакомое (ожидаемое маршрутом → все живые, кроме кончившегося) или роет новое; хвост неожиданности
+        миг за мигом места не кончает (квантиль стреляет своей долей при любом мире). Разрыв мира (`surprise` от `TORN`) —
+        вид должен сразу, положение на маршруте теряется. Стоя место не кончается, не узнаётся и не роется; в месте
         вместилище до захода судит, не знакомое ли это другое место. → где тело (`here`)."""
         from house.laws import TORN
         pf = self._places
         if self._walked is not None:
             self._since += max(0.0, float(walked) - self._walked)
         self._walked = float(walked)
-        self._event = max(self._event, float(event))
-        if self._event >= TORN:
+        if float(surprise) >= TORN:
             self._since = max(self._since, 1.0)
+            self._place_at = None
         cur = self._place_cur
         if self._since < 1.0 or not np.any(f):
             if cur is not None:
                 self._place_publish(cur, prev=None)              # держит сборку, ребра нет
             return self.here()
         self._since = 0.0
-        if self._event > 0.0:
-            # граница — вид, на котором прочтено событие: он не роется; положение на маршруте сбрасывает только разрыв
-            if cur is not None:
-                self._place_prev = cur
-            if self._event >= TORN:
-                self._place_at = None
-            self._place_cur = self._place_tent = None
-            self._event = 0.0
-            return self.here()
-        prev = self._place_prev
         # узнаёт только орган с прожитой нормой шага: без неё «узнал» значило бы «ближайшая яма»
         reads = bool(pf.steps.lived) and bool(pf.lived.size)
         origin = None
+        if cur is not None and reads and pf.read(f, among=[cur])[0] is None:
+            cur, origin = None, cur                              # место своего вида не читает — кончилось
         if cur is None:
-            if prev is not None and reads and pf.read(f, among=[prev])[0] is not None:
-                return self.here()                               # переход длится, пока раскладка читается кончившимся
             same = None
             if reads:
                 # порядок чтения: ожидаемое маршрутом → все живые, кроме кончившегося
-                cands = [w for w in pf.alive() if w != prev]
+                cands = [w for w in pf.alive() if w != origin]
                 ahead = [w for w in self._route_wells(pf) if w in cands]
                 hit = None
                 if ahead:
@@ -305,9 +293,8 @@ class PlaceFloor:
                 if same is not None:
                     self._place_at = int(hit)
             cur = pf.dig(f, same=same)
-            self._place_tent, self._place_from = (cur if same is None else None), prev
+            self._place_tent, self._place_from = (cur if same is None else None), origin
             self._place_n0 = pf.n - 1
-            self._place_prev, origin = None, prev
         else:
             if reads:
                 # судит вместилище до захода (`upto`: свежие виды побеждали бы всегда); другая знакомая яма: новое место
@@ -361,9 +348,8 @@ class PlaceFloor:
         if gone:
             self.rt.substrate.belief_core.forget({f"место:p{w}" for w in gone})
             # ушедшая яма — нигде; виды переносятся в новые номера, ушедший вид — положение на маршруте потеряно
-            self._place_cur, self._place_prev, self._place_tent, self._place_from = (
-                None if w in gone else w for w in (self._place_cur, self._place_prev, self._place_tent,
-                                                   self._place_from))
+            self._place_cur, self._place_tent, self._place_from = (
+                None if w in gone else w for w in (self._place_cur, self._place_tent, self._place_from))
             at = self._place_at
             self._place_at = (int(keep[:at].sum()) if at is not None and at < keep.size and keep[at] else None)
             self._place_n0 = int(keep[:self._place_n0].sum())

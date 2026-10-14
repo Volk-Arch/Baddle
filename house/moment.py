@@ -62,5 +62,5 @@ def memory(rt, m: dict) -> "int | None":
     rt.thing.prepare(m["view"])                                        # проектор строится вне замка: под ним только читается
     with rt._core:
         w = rt.thing.moment(m["view"], m["at"], m["saccade"], rt.place.here(), rt.gaze.fixation)
-        rt.place.moment(m["layout"], rt.body.walked, m["event"])
+        rt.place.moment(m["layout"], rt.body.walked, m["surprise"])
     return w
