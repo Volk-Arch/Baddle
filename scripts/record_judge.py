@@ -2,10 +2,11 @@
 свой; проходы порознь — дочерними процессами по очереди. «·» — печать без бара; код выхода — число непрошедших баров.
   names  — R1 рот держит своё слово на ≥ 90% следующих взглядов файла · R2 на круге 1 своё > чужого · F2′ вторая форма
            тому же файлу в имя первой ≥ 0.9 · F2 форма круга 1 в имя круга 0 ≥ 0.6 · F3 неслышанная форма, точность ≥ 0.8 ·
-           ложных имён ≤ 1% · мысль шла (шагов > 0). Запись carla_live2048, NL_NIGHT=1 — ночь между кругами; нужен рот piper
+           ложных имён ≤ 1% · мысль шла (шагов > 0). Запись carla_live2048, NL_NIGHT=1 — ночь между кругами; нужен рот piper;
+           names ⊕ lived одной записи — один проход
   places — круг 1 → ночь → связка → загрузка → круг 2: попадание ≥ 50% стартов с прежней ямой рядом, чужих ≤ 1 (carla_live2048)
   lived  — судья Ⓓ `lived_judge_probe.judge_d`: ⓪ одни часы ≥ 99% · ① чтение поворота < фовеи · ② курс ±5% · ③ полосы
-           масштаба ±8% · ④ объяснено на ходу ≥ 0.67 · ⑤ файл живёт дольше метки · ⑥ петля · ⑦ что впереди (carla_ring_0919)
+           масштаба ±8% · ④ объяснено на ходу ≥ 0.67 · ⑤ файл живёт дольше метки · ⑥ петля · ⑦ что впереди (carla_live2048)
   arcs   — дуга рук по истине карты (media/<запись>/arcs.npz), первый круг и дальше порознь: ① в изгибах не короче прямой
            в ≥ 80% и медиана ≥ 0.8 учителя · ② на прямых ≥ 0.9 хода учителя в ≥ 90% (carla_ring_0919; RA_WARM=<запись>)
   tact   — стенка парво-мига по стадиям (cuda sync на границах): глаз p50 ≤ 50 мс (роадмап III; carla_pair120_1002; TC_N)
@@ -40,10 +41,11 @@ if {m for a in sys.argv[1:] for m in a.split(",") if m} != {"talk"}:
 from world.record import POSE_COLS, open_set  # noqa: E402
 
 #: режим → (запись по умолчанию, подача); подачей «live» (кадр ⊕ часы субстрата) режимы одной записи делят проход
-MODES = {"names": ("carla_live2048", "live"), "lived": ("carla_ring_0919", "live"),
-         "places": ("carla_live2048", "still"), "arcs": ("carla_ring_0919", "wheel"),
-         "tact": ("carla_pair120_1002", "tact"), "talk": ("carla_ring_0919", "talk")}
-IX, IY, IYAW, ILAP = (POSE_COLS.index(c) for c in ("x", "y", "yaw", "lap"))
+#:   судьи тела — на записях, начатых с покоя (тело просыпается стоя; постоянного хода отолит не чувствует)
+MODES = {"names": ("carla_live2048", "live"), "lived": ("carla_live2048", "live"),
+         "places": ("carla_live2048", "places"), "arcs": ("carla_live2048", "arcs"),
+         "tact": ("carla_pair120_1002", "tact"), "talk": ("tjunc0929_own", "talk")}
+IX, IY, IYAW, ILAP, ISPEED, IYR = (POSE_COLS.index(c) for c in ("x", "y", "yaw", "lap", "speed", "yaw_rate"))
 
 
 def quiet(f, *a):
@@ -54,36 +56,20 @@ def quiet(f, *a):
     return out, [ln.strip() for ln in buf.getvalue().splitlines() if ln.strip()]
 
 
-def clock(rec) -> np.ndarray:
-    return rec.t[:rec.n] if rec.t is not None else np.arange(rec.n) * rec.dt
-
-
 def truth_of(rec, now):
     """Истина судьи на читаемом кадре: (x, y, курс°, круг) позы записи."""
     P = rec.poses
     return lambda: (float(P[now["i"], IX]), float(P[now["i"], IY]), float(P[now["i"], IYAW]), int(P[now["i"], ILAP]))
 
 
-def feed(rt, rec, i, wheel: bool = False) -> None:
-    """Кадр записи живым трактом: каналы и отолиты → (руль говорит свою команду; мир ему не подчинён) → парво-миг."""
-    fk = rec.feed_kwargs(i)
-    rec.drive(rt.body, i)
-    import house.moment as hm
-    if wheel:
-        hm.lived_moment(rt, fk["law"], rec.dt, False)   # запись касаний не несёт
-    rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"], depth_law=fk["law"], dt=rec.dt, parvo=True)
-    if wheel:
-        hm.motor_moment(rt, fk["law"], rec.dt)
-
-
-def ride(rt, rec, frames, now, live: bool, wheel: bool = False, watch=()) -> float:
-    """ОДИН ПРОХОД записи: кадр → (часы субстрата временем мира) → каждый судья смотрит. → стенка, с."""
-    times, t0 = clock(rec), time.time()
+def ride(rt, rec, frames, now, watch=()) -> float:
+    """ОДИН ПРОХОД записи: кадр через дверь, как живьём (`replay`: тонкий такт, глаз, часы) → каждый судья смотрит. →
+    стенка, с."""
+    from world.sources import replay
+    t0 = time.time()
     for i in frames:
-        now["t"], now["i"] = float(times[i]), i
-        feed(rt, rec, i, wheel)
-        if live:
-            rt.live(float(times[i] - times[i - 1]) if i else 0.0)
+        now["t"], now["i"] = float(rec.t[i]), i
+        replay(rt, rec, i)
         for w in watch:
             w(i)
         if i % 400 == 0:
@@ -292,7 +278,7 @@ class Lived:
     def bars(self) -> list:
         from scripts.lived_judge_probe import judge_d, report_d, report_places
         rec, wall = self.rec, self.wall
-        times, p = clock(rec), rec.poses[:rec.n]
+        times, p = rec.t[:rec.n], rec.poses[:rec.n]
         log = os.path.join(tempfile.gettempdir(), f"baddle_record_judge_pose_{rec.name}_{os.getpid()}.csv")
         cols = [POSE_COLS.index(c) for c in ("x", "y", "yaw", "g_lat", "yaw_rate")]
         np.savetxt(log, np.column_stack([np.arange(rec.n), times, p[:, cols]]), delimiter=",",
@@ -395,8 +381,8 @@ def live_pass(rec, modes: list) -> list:
         modes = [m for m in modes if m != "names"]
     if not modes:
         return out
-    if rec is None or rec.poses is None:
-        return out + [(m, [Bar("запись с позами", "нет", "есть", False)]) for m in modes]
+    if rec is None:
+        return out + [(m, [Bar("запись", "нет", "есть", False)]) for m in modes]
     if "names" in modes:
         rt = runtime()                                   # рот-язык не зовётся: судится поле, мысль и называние
     else:
@@ -404,8 +390,8 @@ def live_pass(rec, modes: list) -> list:
         rt = Runtime(auto_load=False)
     now = {"t": float("nan"), "i": 0}
     judges = {m: (Names if m == "names" else Lived)(rt, rec, now) for m in sorted(modes, key=lambda m: m != "names")}
-    print(f"{rec.name}: {rec.n} кадров · шаг {rec.dt:.4f} с · {'⊕'.join(modes)}", flush=True)
-    wall = ride(rt, rec, range(rec.n), now, live=True, watch=[j.frame for j in judges.values() if hasattr(j, "frame")])
+    print(f"{rec.name}: {rec.n} кадров · шаг {np.median(np.diff(rec.t[:rec.n])):.4f} с · {'⊕'.join(modes)}", flush=True)
+    wall = ride(rt, rec, range(rec.n), now, watch=[j.frame for j in judges.values() if hasattr(j, "frame")])
     for j in judges.values():
         j.wall = wall
     return out + [(m, j.bars()) for m, j in judges.items()]
@@ -415,8 +401,8 @@ def live_pass(rec, modes: list) -> list:
 def places_pass(rec) -> list:
     from house.runtime import Runtime
     from scripts.lived_judge_probe import record_places, report_places
-    if rec is None or rec.poses is None:
-        return [Bar("запись с позами", "нет", "есть", False)]
+    if rec is None:
+        return [Bar("запись", "нет", "есть", False)]
     laps = rec.poses[:, ILAP].astype(int)
     end1 = int(np.flatnonzero(laps >= 1)[0]) if (laps >= 1).any() else rec.n // 3
     end2 = int(np.flatnonzero(laps >= 2)[0]) if (laps >= 2).any() else min(rec.n, 2 * end1)
@@ -425,7 +411,7 @@ def places_pass(rec) -> list:
     rt = Runtime(auto_load=False)
     diag1 = record_places(rt, truth)
     print(f"{rec.name}: круг 1 — кадры 0…{end1}", flush=True)
-    ride(rt, rec, range(0, end1), now, live=False)
+    ride(rt, rec, range(0, end1), now)
     pf = rt.place._places
     B = [Bar("после круга 1: мест · видов · узлов ядра",
              f"{pf.n_wells} · {pf.n} · {rt.substrate.belief_core.n_nodes}", "", None)]
@@ -443,8 +429,10 @@ def places_pass(rec) -> list:
         B.append(Bar("⚠ истина видов после загрузки", f"видов {pf2.n if pf2 else 0} против {len(diag1.true_pose)} вырытых "
                      "— диагноз круга 2 слеп", "", None))
     diag2 = record_places(rt2, truth, seed=diag1.true_pose)      # виды загружены по порядку — их истина из первого круга
-    print(f"  круг 2 — кадры {end1}…{end2}", flush=True)
-    ride(rt2, rec, range(end1, end2), now, live=False)
+    # загруженное тело — новое: просыпается стоя, и круг 2 идёт с первого кадра, где мир стоит (на ходу проснуться верно нельзя)
+    s2 = end1 + int(np.flatnonzero(rec.poses[end1:end2, ISPEED] < 0.05)[0])
+    print(f"  круг 2 — кадры {s2}…{end2}: тело просыпается стоя", flush=True)
+    ride(rt2, rec, range(s2, end2), now)
     cls, lines = quiet(report_places, diag2)
     cls = cls.get(1, {"hit": 0, "same": 0, "refused": 0, "wrong": 0, "new": 0})
     n = sum(cls.values())
@@ -463,7 +451,6 @@ CAP_M = 30.0
 
 def arcs_pass(rec) -> list:
     from house.runtime import Runtime
-    from world import record as R
     ap = os.path.join(rec.dir, "arcs.npz") if rec is not None else "—"
     if rec is None or not os.path.exists(ap):
         return [Bar("arcs", f"нет истины карты {ap} — сперва scripts/map_truth.py (окружение CARLA)", "", None)]
@@ -479,25 +466,24 @@ def arcs_pass(rec) -> list:
         from memory.places import PlaceFloor
         from world.record import Recording
         warm = Recording(warm_set)
-        for i in range(warm.n):
-            feed(rt, warm, i, wheel=True)
+        ride(rt, warm, range(warm.n), {"t": float("nan"), "i": 0})
         rt.place = PlaceFloor(rt)                                  # мест тело не помнит; прожитое мышц и исхода остаётся
-        B.append(Bar("тело прожило другую запись, память мест стёрта", f"{warm_set} ({warm.n * warm.dt:.0f} с)", "", None))
-    lap = rec.poses[:, R.POSE_COLS.index("lap")]
+        B.append(Bar("тело прожило другую запись, память мест стёрта", f"{warm_set} ({warm.t[warm.n - 1] - warm.t[0]:.0f} с)", "", None))
+    lap = rec.poses[:, ILAP]
     rows = []
 
     def judge(i: int) -> None:
-        v = float(rec.poses[i, R._POSE_SPEED])
+        v = float(rec.poses[i, ISPEED])
         if i not in at or v <= 2.0 or body[at[i], 0] > 0.5:
             return
-        kt = float(rec.poses[i, R._POSE_YAW_RATE]) / v
+        kt = float(rec.poses[i, IYR]) / v
         hor = rt.path.horizon()
         # дуга рук — копия команды органа: руль × свой ответ руля (на записи руки не на руле — ответ врождённый, 2/горизонт);
         #   1/высота глаза → 1/м у прибора
         arc = rt.acts.arc(None, hor) / float(rec.law_at(i)["eye_h"])
         rows.append((float(lap[i]), kt, arc, at[i], float("nan") if hor is None else float(hor)))
     print(f"{rec.name}: {rec.n} кадров · руки против истины карты", flush=True)
-    ride(rt, rec, range(rec.n), {"t": float("nan"), "i": 0}, live=False, wheel=True, watch=[judge])
+    ride(rt, rec, range(rec.n), {"t": float("nan"), "i": 0}, watch=[judge])
     r = np.array(rows)
     if r.shape[0] < 200:
         return B + [Bar("судимых кадров", str(r.shape[0]), "≥ 200", False)]
@@ -517,7 +503,12 @@ def arcs_pass(rec) -> list:
         own = fr(arc - np.median(arc[st]))                           # ответ изгибу — дуга против своей на прямых
         a1 = float(np.mean(own[tn] > f0[tn]))
         a1t = float(np.mean(fr(kt - np.median(kt[st]))[tn] > f0[tn]))   # учитель тем же прибором — контроль карты
-        b1 = float(np.mean(own[tn] - f0[tn]) / max(np.mean(ft[tn] - f0[tn]), 1e-9))
+        gt = float(np.mean(ft[tn] - f0[tn]))                          # прибавка хода учителя над прямой
+        if a1t < 0.8 or not gt > 0.0:
+            B.append(Bar(name, f"учитель тем же прибором {a1t:.0%}, его прибавка {gt:.2f} м — карта прибору на этой записи "
+                         "не отвечает, не судится", "", None))
+            continue
+        b1 = float(np.mean(own[tn] - f0[tn]) / gt)
         s1 = float(np.mean(fa[st] >= 0.9 * ft[st]))
         B += [Bar(f"① {name}: в поворотах карты ответ руля уводит дальше прямой",
                   f"{a1:.0%} из {int(tn.sum())} (учитель {a1t:.0%})", "≥ 80%", a1 >= 0.8),
@@ -531,8 +522,8 @@ def arcs_pass(rec) -> list:
 def tact_pass(rec) -> list:
     import torch
     from house.runtime import Runtime
-    if rec is None or rec.t is None:
-        return [Bar("запись со временем мира", "нет", "есть", False)]
+    if rec is None:
+        return [Bar("запись", "нет", "есть", False)]
     N = int(os.environ.get("TC_N", 120))
     rt = Runtime(auto_load=False)
     T: dict = {}
@@ -620,12 +611,11 @@ def talk_pass(rec) -> list:
     walls, stamps, stop = [], [], threading.Event()
 
     def drive():
+        from world.sources import replay
         i = 0
         while not stop.is_set():
-            k = i % rec.n
             a = time.perf_counter()
-            feed(rt, rec, k, wheel=True)
-            rt.live(rec.dt)
+            replay(rt, rec, i % rec.n)                     # повтор записи — время назад: тело просыпается стоя
             walls.append(time.perf_counter() - a)
             stamps.append(time.perf_counter())
             i += 1

@@ -7,7 +7,7 @@
 двух полос движения), внутри полосы, вне дороги, перекрёсток. Чтения меняются вместе с органом: правка `Cone._lines` — снять
 заново.
 
-usage: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/edge_truth.py [запись = carla_ring_0919] [кадров = 1500]
+usage: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/edge_truth.py <запись — снятая от покоя> [кадров = 1500]
 """
 import os
 import sys
@@ -24,7 +24,10 @@ def main() -> int:
     from house.runtime import Runtime
     from world.carla_host import CAM_X_M
     from world.record import POSE_COLS, Recording
-    name = sys.argv[1] if len(sys.argv) > 1 else "carla_ring_0919"
+    if len(sys.argv) < 2:
+        print(__doc__)
+        return 2
+    name = sys.argv[1]
     rec = Recording(name)
     n = min(rec.n, int(sys.argv[2]) if len(sys.argv) > 2 else 1500)
     rt = Runtime(auto_load=False)
@@ -44,15 +47,10 @@ def main() -> int:
         return keep(self, stand, edges, eyes, t)
 
     C.Cone.keep = kept
-    import house.moment as hm
+    from world.sources import replay
     for k in range(n):
         at["k"] = k
-        fk = rec.feed_kwargs(k)
-        rec.drive(rt.body, k)
-        hm.lived_moment(rt, fk["law"], rec.dt, False)   # запись касаний не несёт
-        rt.feed_video_frame(rec.frame(k), frame_right=fk["frame_right"], depth_law=fk["law"], dt=rec.dt, parvo=True)
-        hm.motor_moment(rt, fk["law"], rec.dt)
-        rt.live(rec.dt)
+        replay(rt, rec, k)
     out = os.path.join(rec.dir, "edges.npz")
     np.savez_compressed(out, rows=np.concatenate(rows), cols=np.array(["k", "X", "Y", "dist_m"] + list(C.READINGS)))
     print(f"записано {out}: {sum(len(r) for r in rows)} краёв за {n} кадров — теперь map_truth.py {name} edges")

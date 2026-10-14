@@ -91,7 +91,7 @@ def main() -> int:
     body = np.zeros((idx.size, 2))
     t0 = time.time()
     for n, i in enumerate(idx):
-        x0, y0, yaw = float(rec.poses[i, 0]), float(rec.poses[i, 1]), np.radians(float(rec.poses[i, R._POSE_YAW]))
+        x0, y0, yaw = float(rec.poses[i, 0]), float(rec.poses[i, 1]), np.radians(float(rec.poses[i, R.POSE_COLS.index("yaw")]))
         c, s = np.cos(yaw), np.sin(yaw)
         for a, k in enumerate(KAPPAS):
             fw, rg = (S_GRID, np.zeros_like(S_GRID)) if abs(k) < 1e-9 else (np.sin(k * S_GRID) / k, (1.0 - np.cos(k * S_GRID)) / k)

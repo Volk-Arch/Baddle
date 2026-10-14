@@ -171,7 +171,8 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None,
               f"{'корпус реплик кончился' if tract == 'chat' else 'дальше пошёл бы повтор'}")
     if tract == "drive":
         import inspect
-        from world.record import FRAME_DT, Recording
+        FRAME_DT = 0.2                             # шаг тракта езды, с: тракт тождества, не судья тела
+        from world.record import Recording
         # ⊙ ЕЗДА — ПО ЗАПИСИ (09-10: MetaDrive снесён): тот же вход, что у живого мира, — пара ⊕ закон источника
         #   (`Recording.feed_kwargs`); мотор уходит в никуда, путь тика тот же.
         accepts = set(inspect.signature(rt.feed_video_frame).parameters)

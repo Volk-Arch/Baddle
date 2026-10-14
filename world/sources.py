@@ -334,9 +334,21 @@ class FreeRun(_RunBase):
             swallowed()                                   # a straggler view — the block dies with the process
 
 
+def replay(rt, rec, i: int) -> dict:
+    """Кадр записи `i` входит в дом, как живой тик: тонкий такт дверью (закон кадра, шаг мира записи), потом кадр глаза на том
+    же законе и шаге, потом часы мира. Касаний запись не несёт; руль говорит, мир ему не подчинён. → след кадра ⊕ мотор."""
+    fk, dt = rec.feed_kwargs(i), rec.step(i)
+    motor = rt.feed_video_frame(None, depth_law=fk["law"], dt=dt)["motor"]
+    tr = rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"], depth_law=fk["law"], dt=dt, parvo=True)
+    rt.live(dt)
+    return {**tr, "motor": motor}
+
+
 class ReplayRun(_RunBase):
-    """Запись как источник; корм — `Recording.feed_kwargs`, каналы — `Recording.drive`, шаг — `Recording.dt`. Руля нет.
-    Запись без правого кадра — громкий отказ: без пары умирают дальность и сведение, а моно не выглядит сломанным."""
+    """Запись как источник: кадр за кадром через дверь, как живой мир (`replay`: тонкий такт, глаз, часы на шаге мира
+    записи); руль говорит, мир не подчинён; тело просыпается стоя — запись, начатая на ходу, есть мир, в котором тело
+    проснуться верно не может (постоянного хода отолит не чувствует): источник — записи с покоя. Запись без правого кадра —
+    громкий отказ: без пары умирают дальность и сведение, а моно не выглядит сломанным."""
 
     def __init__(self, rt, name: "str | None" = None, loop: bool = True, n: "int | None" = None):
         self._init_readout(rt)
@@ -364,16 +376,11 @@ class ReplayRun(_RunBase):
                     self.i = 0
                 t0 = time.perf_counter()
                 i = self.i
-                fk = rec.feed_kwargs(i)
-                rec.drive(self.rt.body, i)
-                frame = rec.frame(i)
-                tr = self.rt.feed_video_frame(frame, frame_right=fk["frame_right"], depth_law=fk["law"],
-                                              dt=rec.dt, parvo=True)
-                self.rt.live(rec.dt)
+                tr = replay(self.rt, rec, i)
                 self.paired = bool(tr["paired"])
                 self.i += 1
-                self._tick_done(frame, rec.dt)
-                self.stop_event.wait(max(0.0, rec.dt - (time.perf_counter() - t0)))   # темп — шаг записи
+                self._tick_done(rec.frame(i), rec.step(i))
+                self.stop_event.wait(max(0.0, rec.step(i) - (time.perf_counter() - t0)))   # темп — шаг записи
         except Exception as e:
             self._fail(e)
 

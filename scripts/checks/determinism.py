@@ -1,6 +1,6 @@
 """determinism — одна и та же короткая жизнь в двух процессах с разным хэш-сидом (PYTHONHASHSEED 1 и 2) даёт тождество.
 
-Жизнь (`carla_pair120_1002`, 40 кадров, сид `pin(12345)`): путь парво с рулём — кадр ⊕ тело ⊕ миг; тонкий и полный такт
+Жизнь (`carla_pair120_1002`, 40 кадров, сид `pin(12345)`): запись дверью, как живьём — тонкий такт ⊕ парво ⊕ часы; тонкий и полный такт
 без парво (дверь тела и стереокамер); чтение речи, её звучание и 6 с мысли; save. Отпечаток — выходы органов: след кадра, мотор,
 взгляд, мир, место, химия, ход; узлы, масса, тема, окно, бой мысли; связка без часов стены. Бары:
   кадры парво тождественны · тонкий такт тождественен · мысль тождественна · связка тождественна
@@ -44,34 +44,30 @@ def _fingerprint(out: str, n: int, ticks: int) -> None:
     from checks import runtime
     from checks.organism import TEXT
     from world.record import Recording
-    import house.moment as hm
+    from world.sources import replay
 
     rec = Recording(SET, n)
     rt = runtime()
-    body = rt.body
     frames = []
     for i in range(min(n, rec.n)):
-        fk = rec.feed_kwargs(i)
-        rec.drive(body, i)
-        hm.lived_moment(rt, fk["law"], rec.dt, False)   # запись касаний не несёт
-        tr = rt.feed_video_frame(rec.frame(i), frame_right=fk["frame_right"], depth_law=fk["law"], dt=rec.dt, parvo=True)
-        mt = hm.motor_moment(rt, fk["law"], rec.dt)
-        rt.live(rec.dt)
+        tr = replay(rt, rec, i)
         w = {**(rt.vision.world or {}), **(rt.path.reading or {})}
         st = rt.gaze.hold
-        frames.append({"tr": _r(tr), "motor": _r(mt), "eye": _r(rt.gaze.eye), "dir": _r(st["dir"]),
+        frames.append({"tr": _r(tr), "eye": _r(rt.gaze.eye), "dir": _r(st["dir"]),
                        "jump": _r(st["jump"]), "extent": _r(st["extent"]), "well": _r(rt.thing.attended(rt.gaze.fixation)),
                        "world": _r({k: w[k] for k in WORLD_KEYS if k in w}),
                        "place": _r(rt.place._place_cur),
-                       "flow": _r(body.flow)})
+                       "flow": _r(rt.body.flow)})
     rt2 = runtime()                                    # тонкий и полный такт без парво — дверь тела и стереокамер
+    import numpy as np
+    step = float(np.median(np.diff(rec.t[:rec.n])))    # ровный шаг — медиана записи
     thin = []
     for i in range(min(n, rec.n)):
         fk = rec.feed_kwargs(i)
         full = i < n // 2
         tr = rt2.feed_video_frame(rec.frame(i) if full else None, frame_right=fk["frame_right"] if full else None,
-                                  depth_law=fk["law"], dt=rec.dt)
-        rt2.live(rec.dt)
+                                  depth_law=fk["law"], dt=step)
+        rt2.live(step)
         w2 = {**(rt2.vision.world or {}), **(rt2.path.reading or {})}
         thin.append({"tr": _r(tr), "eye": _r(rt2.gaze.eye), "world": _r({k: w2.get(k) for k in ("shift", "loom", "open")}),
                      "steer": _r(rt2.acts.steer)})

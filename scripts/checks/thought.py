@@ -293,7 +293,7 @@ def _void() -> list:
         return {bc.label(m) for k in bc.held_keys() for m in bc.concrete_members(k)} - {None}
     before = held_words()
     grey = np.full((576, 1024, 3), 128, dtype=np.uint8)      # зрение есть, видеть нечего
-    law = {"fov_deg": 90.0, "eye_h": 1.43, "baseline": 0.12, "seat_pitch": 0.0, "roll": 0.0,
+    law = {"fov_deg": 90.0, "eye_h": 1.43, "baseline": 0.12,
            "g_lon": 0.0, "g_lat": 0.0, "yaw_rate": 0.0}
 
     def look():

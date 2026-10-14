@@ -9,7 +9,7 @@ world     видео: кадр левого глаза ⊕ плотный сло
 album     два круга: где вырыта каждая яма и где второй круг её узнал ⊕ след взгляда круга 1; без бара.
 blindspot сетчатке тракта вырезан диск зрительного нерва (15.5° к виску, 1.5° ниже; своё пятно — BS_RINGS · BS_SPOKES), истина —
           глаз без пятна; без бара: согласие поля с истиной в пятне, на видимых, против чужого кадра, громкость ⊕ лента.
-env: RT_SET (carla_ring_0919) · N_FRAMES · OUT_DIR; layers AT SL_CELLS · field FR_EVERY · world W STILLS ZOOM ZPX ·
+env: RT_SET (carla_live2048) · N_FRAMES · OUT_DIR; layers AT SL_CELLS · field FR_EVERY · world W STILLS ZOOM ZPX ·
      blindspot START BS_RINGS BS_SPOKES BS_SNAPS
 usage: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/render.py <layers|field|world|album|blindspot> [OUT_DIR]"""
 import os
@@ -21,7 +21,7 @@ from checks import ROOT, Bar, runtime, setup_path, table  # noqa: E402
 
 setup_path()
 os.environ.setdefault("BADDLE_AUTO_LOAD", "0")
-os.environ.setdefault("RT_SET", "carla_ring_0919")
+os.environ.setdefault("RT_SET", "carla_live2048")
 SUBS = ("layers", "field", "world", "album", "blindspot")
 SUB = sys.argv[1] if len(sys.argv) > 1 else ""
 from house.determinism import pin  # noqa: E402
@@ -42,17 +42,12 @@ def out_dir(default: str) -> str:
     return d
 
 
-def lived(rec, rt, idx, thin: bool = False):
-    """Кадры `idx` записи прожиты домом, как живьём (запись ведёт тело; `thin` — и тонкий такт тела) → (i, fk, кадр)."""
+def lived(rec, rt, idx):
+    """Кадры `idx` записи прожиты домом через дверь, как живьём (`replay`: тонкий такт, глаз, часы) → (i, fk, кадр)."""
+    from world.sources import replay
     for i in idx:
-        fk = rec.feed_kwargs(i)
-        rec.drive(rt.body, i)
-        if thin:
-            from house.moment import lived_moment
-            lived_moment(rt, fk["law"], rec.dt, False)   # запись касаний не несёт
-        frame = rec.frame(i)
-        rt.feed_video_frame(frame, frame_right=fk.get("frame_right"), depth_law=fk.get("law"), dt=rec.dt, parvo=True)
-        yield i, fk, frame
+        replay(rt, rec, i)
+        yield i, rec.feed_kwargs(i), rec.frame(i)
 
 
 def no_record(name: str) -> list:
@@ -459,7 +454,7 @@ def world() -> list:
     step = 2.0 * np.pi / sp
     ex, _ey = cell_dirs(pe._ang[0], pe._alpha)                  # клетки поля от взгляда, рад
     crescent, writer, saved = [], None, []
-    for i, fk, frame in lived(rec, rt, range(rec.n), thin=True):
+    for i, fk, frame in lived(rec, rt, range(rec.n)):
         law = fk["law"]
         fld = rt.vision.field()
         if fld.lum is None or rt.gaze.eye is None:
@@ -503,7 +498,7 @@ def world() -> list:
         cv2.putText(bgr, f"standing field, head angles +-{FIELD_HALF_DEG:.0f} deg linear, frame {i}", (W + 2 * zpx + 16, 22),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1, cv2.LINE_AA)
         if writer is None:
-            writer = cv2.VideoWriter(stem + ".mp4", cv2.VideoWriter_fourcc(*"mp4v"), 1.0 / rec.dt, (2 * W, H))
+            writer = cv2.VideoWriter(stem + ".mp4", cv2.VideoWriter_fourcc(*"mp4v"), 1.0 / float(np.median(np.diff(rec.t[:rec.n]))), (2 * W, H))
         writer.write(bgr)
         if i in stills:
             saved.append(f"{stem}_f{i:04d}.png")
@@ -528,7 +523,7 @@ def album() -> list:
         return no_record(os.environ["RT_SET"])
     laps = rec.poses[:, POSE_COLS.index("lap")].astype(int)
     end2 = int(np.flatnonzero(laps >= 2)[0]) if (laps >= 2).any() else min(rec.n, 2 * (rec.n // 3))
-    times = rec.t[:rec.n] if rec.t is not None else np.arange(rec.n) * rec.dt
+    times = rec.t[:rec.n]
     rt = runtime()
     fov, place, known = [], [], []
     for i, _fk, frame in lived(rec, rt, range(end2)):
@@ -681,7 +676,7 @@ def blindspot() -> list:
         if k < 1:                                           # поле шагнуло хоть дважды
             continue
         pre = rt.vision._look[1]                            # взгляд мига, которым поле шагнуло
-        truth = truth_eye.look(frames(frame, fk.get("frame_right"), fov_deg=fov, toe_deg=law["toe"]), gaze=ie._g0)
+        truth = truth_eye.look(frames(frame, fk["frame_right"], fov_deg=fov, toe_deg=law["toe"]), gaze=ie._g0)
         V, Z = ie.V.cpu().numpy(), np.asarray(truth.z)
         spot = hole & np.asarray(truth.seen, dtype=bool)
         seen = np.asarray(pre.seen, dtype=bool)
@@ -729,7 +724,7 @@ def filmstrip(rec, snaps, hole, fov: float, start: int) -> str:
             c = p[y0:y1, x0:x1]
             crops.append(cv2.resize(c, (c.shape[1] * 2, c.shape[0] * 2), interpolation=cv2.INTER_LINEAR))
         row = np.concatenate(crops, axis=1)
-        txt = f"frame {start + k}  t = {k * rec.dt:.2f} s  spot agreement {ag:.2f}"       # шрифт OpenCV без кириллицы
+        txt = f"frame {start + k}  t = {rec.t[start + k] - rec.t[start]:.2f} s  spot agreement {ag:.2f}"       # шрифт OpenCV без кириллицы
         cv2.rectangle(row, (0, 0), (12 + 10 * len(txt), 26), (0, 0, 0), -1)
         cv2.putText(row, txt, (6, 19), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1, cv2.LINE_AA)
         strips.append(row)

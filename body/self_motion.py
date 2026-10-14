@@ -92,7 +92,7 @@ class Body:
         self._tilt = None              # наклон стоя, рад (нос вверх +); None — не чувствовало
         self._moment = float(moment)   # миг покоя, с времени мира — миг поля веры
         self._felt: deque = deque()    # (время тела, сила) за миг
-        # интегралы бегут, не обнуляясь: пишет `feel`, `take` читает разность — пришедшее посреди шага достаётся следующему
+        # интегралы бегут, не обнуляясь: пишет `sense`, `take` читает разность — пришедшее посреди шага достаётся следующему
         self.yaw_sum = 0.0      # рад
         self.pitch_sum = 0.0    # тангаж, рад
         self.t_sum = 0.0        # с
@@ -107,57 +107,39 @@ class Body:
         self.walked = 0.0       # пройдено своим ходом, высот глаза — не где оно
 
     @_locked
-    def feel(self, yaw: float = 0.0, pitch: float = 0.0, dt: float = 0.0, at: "float | None" = None,
-             push: float = 0.0, gravity: float = 0.0) -> bool:
-        """Приращение каналов, отолитов и часов за тик; `at` — время мира кадра. `push` — продольная сила, 1/с² в мере роста;
-        `gravity` — тяжесть в той же мере (закон источника; 0 — отолиты её не чувствуют). Отолит не отличает наклона от разгона:
-        ХОД = ∫(сила − тяжесть, повёрнутая каналами) — внутренняя модель тяжести (Merfeld и др. 1999). ПОКОЙ — сила неизменна
-        целый миг: ход 0, тяжесть заново. → проснулось ли тело (первая сила в этом мире)."""
-        if at is not None and self._hist and float(at) < self._hist[-1][0]:
-            # время назад — другой мир: просыпается стоя
-            self._hist.clear()
-            self._felt.clear()
-            self.flow, self._tilt = 0.0, None
-        self.yaw_sum += float(yaw)
-        self.pitch_sum += float(pitch)
-        self.t_sum += float(dt)
-        woke = push == push and self._tilt is None
-        if push == push:
-            g = float(gravity)
-            if float(dt) > 0.0:
-                self._felt.append((self.t_sum, float(push)))
-                while len(self._felt) > 1 and self._felt[1][0] <= self.t_sum - self._moment:
-                    self._felt.popleft()            # одна сила старше мига
-            calm = bool(self._felt) and self.t_sum - self._felt[0][0] >= self._moment and len({f for _t, f in self._felt}) == 1
-            if woke or calm:
-                # проснулось или стоит: сила = тяжесть
-                self._tilt = math.atan2(float(push), math.sqrt(max(g * g - float(push) ** 2, 0.0))) - self.pitch_sum
-            self.flow = 0.0 if calm else self.flow + (float(push) - g * math.sin(self._tilt + self.pitch_sum)) * float(dt)
-        if at is not None:
-            self._hist.append((float(at), self.yaw_sum, self.pitch_sum, self.t_sum))
-        return woke
-
     def sense(self, law, dt: float) -> None:
-        """Закон источника тонкого тика → каналы ⊕ отолиты (`feel`): поворот и тангаж за тик, продольная сила и тяжесть в мере
-        роста тела (высота глаза — анатомия из закона); `t` закона — время мира кадра. Без закона или каналов в нём тело не
-        чувствует: без отолитов тело не живёт и его часы стоят (`lives` — один закон с актом)."""
-        _dt = float(dt)                   # с мира; 0 — первый кадр
+        """Закон источника тонкого тика → приращение каналов, отолитов и часов: поворот и тангаж за тик, продольная сила и
+        тяжесть в мере роста тела (высота глаза — анатомия из закона); `t` закона — время мира кадра. Отолит не отличает
+        наклона от разгона: ХОД = ∫(сила − тяжесть, повёрнутая каналами) — внутренняя модель тяжести (Merfeld и др. 1999).
+        ПОКОЙ — сила неизменна целый миг: ход 0, тяжесть заново; первая сила мира — тоже тяжесть (тело просыпается стоя;
+        постоянного хода отолит не чувствует). Время назад — другой мир: тело просыпается стоя. Без отолитов тело не живёт и
+        его часы стоят (`lives` — один закон с актом)."""
         if not lives(law):
             return
+        dt = float(dt)                    # с мира; 0 — первый кадр
         at = law["t"] if "t" in law else None
-        _dy = float(law["yaw_rate"]) * _dt
-        _dp = float(law["pitch_rate"]) * _dt if "pitch_rate" in law else 0.0     # носом вверх — плюс
         eh = float(law["eye_h"]) if "eye_h" in law else 0.0
         felt = eh > 0.0 and "g_lon" in law
         push = float(law["g_lon"]) / eh if felt else 0.0
-        gravity = float(law["gravity"]) / eh if felt else 0.0
-        self.feel(yaw=_dy, pitch=_dp, dt=_dt, at=at, push=push, gravity=gravity)
-
-    @_locked
-    def wake(self, flow: float, tilt: float) -> None:
-        """Начальное условие мира, начатого на ходу: ход `flow`, наклон `tilt` (рад, нос вверх +); живое просыпается стоя."""
-        self.flow = float(flow)
-        self._tilt = float(tilt) - self.pitch_sum
+        g = float(law["gravity"]) / eh if felt else 0.0
+        if at is not None and self._hist and float(at) < self._hist[-1][0]:
+            self._hist.clear()
+            self._felt.clear()
+            self.flow, self._tilt = 0.0, None
+        self.yaw_sum += float(law["yaw_rate"]) * dt
+        self.pitch_sum += float(law["pitch_rate"]) * dt if "pitch_rate" in law else 0.0     # носом вверх — плюс
+        self.t_sum += dt
+        if dt > 0.0:
+            self._felt.append((self.t_sum, push))
+            while len(self._felt) > 1 and self._felt[1][0] <= self.t_sum - self._moment:
+                self._felt.popleft()            # одна сила старше мига
+        calm = bool(self._felt) and self.t_sum - self._felt[0][0] >= self._moment and len({f for _t, f in self._felt}) == 1
+        if self._tilt is None or calm:
+            # проснулось или стоит: сила = тяжесть
+            self._tilt = math.atan2(push, math.sqrt(max(g * g - push ** 2, 0.0))) - self.pitch_sum
+        self.flow = 0.0 if calm else self.flow + (push - g * math.sin(self._tilt + self.pitch_sum)) * dt
+        if at is not None:
+            self._hist.append((float(at), self.yaw_sum, self.pitch_sum, self.t_sum))
 
     @_locked
     def arc(self, moment: float) -> "float | None":
