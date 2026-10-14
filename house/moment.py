@@ -1,11 +1,12 @@
-"""Миги тела — строки дома. ТОНКИЙ ТАКТ: чем он прожит (`lived_moment`: акт своим ходом, путь исходом, вестибулярный
-нагрузкой), звенья (`motor_moment`: горизонт → дуга, по которой тело идёт → путь сейчас → тяги). МИГ ГЛАЗА (`eye_moment`):
+"""Миги тела — строки дома. ТОНКИЙ ТАКТ: чем он прожит (`lived_moment`: отолиты — ощущение и боль снизу, исход такта — акту
+и пути, ощущение — в среду), звенья (`motor_moment`: горизонт → дуга, по которой тело идёт → путь сейчас → тяги). МИГ ГЛАЗА (`eye_moment`):
 ожидание сверху → голова чувствует свой ход, пространство тела поворачивается с ней → куда смотрит глаз → глаз ⊕ стоячее поле
 ⊕ клетки пути одной записью (`Vision.see`) → путь читает записанное и ложится по дуге → тело шагает путём → файлы вещей едут с
-миром → событие мира — вход химии → память: вещь, потом место → что сделал акт → куда смотреть дальше. Каждый орган — один
+миром → память: вещь, потом место → что сделал акт → куда смотреть дальше. Каждый орган — один
 свой миг на своих входах; дом ставит их по порядку и ничего не считает сам."""
 from __future__ import annotations
 
+from body.self_motion import lives
 from house.laws import MOMENT_S
 
 
@@ -14,7 +15,7 @@ def lived_moment(rt, law, dt: float, touch: bool) -> None:
     исход такта — касание или боль снизу — один, и дом отдаёт его каждому, кто им учится (аверсивный исход идёт к
     обучающемуся, Han et al. 2015; ошибка складывается внутри `Meaning`): акт своим ходом (`Acts.live`), путь — исходом акта
     (`Cone.outcome`); ощущение — волной в среду (`Runtime.feel`). Без отолитов телом не живёт."""
-    if not law or "g_lat" not in law:
+    if not lives(law):
         return
     felt, below = rt.vestibular.moment(law, rt._clock)
     hurt = bool(touch) or below
@@ -44,7 +45,7 @@ def eye_moment(rt, frame, frame_right=None, law=None, dt: float = 0.18) -> dict:
     m = rt.vision.see(frame, frame_right, gaze, eye, saccade, own, src,
                       rt.path.rider(rt.body.flow, rt.acts.arc(felt, rt.path.horizon()), src))
     odo = rt.body.odometry()                                           # поза до шага пути
-    rt.path.read(m["cells"], own["step_s"], m["field"], odo, src)      # что записал шаг: свидетели, горизонт, что стоит
+    rt.path.read(m["cells"], own["step_s"], m["field"], odo, src, m["sight"])   # что записал шаг: свидетели, горизонт, что стоит
     rt.path.lie(rt.acts.arc(felt, rt.path.horizon()), odo, src)        # путь по дуге, по которой тело идёт, ждёт исхода
     rt.body.advance(took)                                              # шаг пути — раз на миг глаза
     rt.thing.carry(m["field"].shift_at, own["step_s"], rt.gaze.fixation)   # файлы вещей едут с миром, кроме следимого

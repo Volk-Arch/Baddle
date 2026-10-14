@@ -311,11 +311,11 @@ class Cone:
         return plug
 
     def cells_args(self, sight, step_s: float, pace: float, arc: float, law) -> np.ndarray:
-        """Входы `cells_t` (порядок — там); сменилась камера (`Sight.source`) — свидетели заново."""
-        rings = int(np.asarray(sight.ecc).size)
+        """Входы `cells_t` (порядок — там); свидетели другой камеры (`Sight.source`) этому взгляду не свидетели — читаются
+        непрожитые; рождает их миг пути (`read`)."""
         wit = self._witness
-        if wit is None or wit["source"] != sight.source or len(wit["flow"]) != rings:
-            wit = self._witness = lived(sight.source, rings)
+        if not self._same_camera(sight):
+            wit = lived(sight.source, int(np.asarray(sight.ecc).size))
         gear = -1.0 if self._back else 1.0                                   # глядя назад, пятясь — вперёд
         D = wit["D"].center()
         return np.r_[gear * float(pace) * float(step_s), max(float(step_s), 1e-9), 0.0 if D is None or not D > 0.0 else D,
@@ -342,10 +342,17 @@ class Cone:
             return row, out["lines"].float()
         return SimpleNamespace(fn=fn, held=(stood,))
 
-    def read(self, cells, step_s: float, field, odo, law) -> None:
+    def _same_camera(self, sight) -> bool:
+        """Свидетели прожиты на камере этого взгляда."""
+        wit = self._witness
+        return wit is not None and wit["source"] == sight.source and len(wit["flow"]) == int(np.asarray(sight.ecc).size)
+
+    def read(self, cells, step_s: float, field, odo, law, sight) -> None:
         """ПУТЬ — ЧТЕНИЕ ПОЛЯ: записанное шагом (`cells_t`, клетки стоячего поля `field`) → свидетели, горизонт и память тела
-        (`keep`) по одометрии тела `odo`; путь ложится следом (`lie`)."""
+        (`keep`) по одометрии тела `odo`; путь ложится следом (`lie`). Сменилась камера взгляда `sight` — свидетели заново."""
         with self._lock:
+            if not self._same_camera(sight):
+                self._witness = lived(sight.source, int(np.asarray(sight.ecc).size))
             self._seen = self._read(cells, step_s, field, self._eyes(odo, law), float(odo[3]))
 
     def _read(self, cells, step_s: float, field, eyes, t: float) -> "dict | None":

@@ -55,21 +55,22 @@ def api_config():
     rt = get_runtime()
     if request.method == "POST":
         data = request.get_json(silent=True) or {}
+        settings = {}
         if "api_url" in data:
-            rt.llm_gateway.config.api_url = str(data["api_url"])
+            settings["api_url"] = str(data["api_url"])
         if "api_key" in data:
-            rt.llm_gateway.config.api_key = str(data["api_key"])
+            settings["api_key"] = str(data["api_key"])
         if data.get("model"):
-            rt.llm_gateway.config.model = str(data["model"])
+            settings["model"] = str(data["model"])
         if "max_tokens" in data:
             try:
-                rt.llm_gateway.config.max_tokens = max(256, min(32000, int(data["max_tokens"])))
+                settings["max_tokens"] = max(256, min(32000, int(data["max_tokens"])))
             except (TypeError, ValueError):
                 swallowed()
         if "name" in data and str(data.get("name") or "").strip():
-            rt.substrate.name = str(data["name"]).strip()[:40]
+            settings["name"] = str(data["name"]).strip()[:40]
         try:
-            rt.persist_runtime_config()
+            rt.configure(settings)
         except Exception:
             swallowed()
     from speech import mouth as piper_voice

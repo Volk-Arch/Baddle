@@ -17,6 +17,11 @@ HEAD_REACH = 0.5 * math.pi - EYE_RANGE
 SHARE = HEAD_REACH * HEAD_REACH / (EYE_RANGE * EYE_RANGE + HEAD_REACH * HEAD_REACH)
 
 
+def lives(law) -> bool:
+    """Тело живёт мир, когда закон источника несёт его отолиты (`g_lat`): без них тела нет."""
+    return law is not None and "g_lat" in law
+
+
 def on_head(az: float, el: float, neck: float) -> tuple:
     """Направление тела (`az` вправо, `el` вверх, рад) → система головы: поворот шеи (проприоцепция) вычитается по кругу."""
     return math.remainder(float(az) - float(neck), 2.0 * math.pi), float(el)

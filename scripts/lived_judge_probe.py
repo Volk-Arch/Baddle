@@ -254,7 +254,7 @@ def record_places(rt, truth, seed=None) -> list:
     _pm = rt.place.moment
 
     def place_moment(f, walked, event, plan):
-        pf = rt.place._places_core()
+        pf = rt.place._places
         tx, ty, tyaw, lap = truth()
         before = None
         starts = rt.place._place_cur is None and not event > 0.0

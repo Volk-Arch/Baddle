@@ -57,9 +57,9 @@ def start_wall_clock(rt: "Runtime") -> None:
         last = _time.monotonic()
         while not rt._clock_stop.is_set():
             now = _time.monotonic()
-            run = rt.drive_run
+            owner = rt.clock_owner
             wait = rt.MOMENT_S                     # мир держит часы — стенка лишь смотрит, не кончился ли он
-            if run is None or not run.running:
+            if owner is None or not owner.is_alive():
                 try:
                     wait = rt.live(now - last)
                 except Exception:

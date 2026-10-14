@@ -249,23 +249,3 @@ class Meaning:
         if list(d["readings"]) != list(self.names):
             raise ValueError(f"смысл прожит другими чтениями: {d['readings']} против {list(self.names)}")
         self._Az = (np.asarray(d["A"], dtype=float), np.asarray(d["z"], dtype=float))
-
-
-def parabola_vertex(l0: float, l1: float, l2: float) -> float:
-    """Вершина параболы через (−1, 0, +1), доля шага; 0 без вершины."""
-    den = l0 - 2.0 * l1 + l2
-    if not den < 0.0:
-        return 0.0
-    return float(np.clip(0.5 * (l0 - l2) / den, -1.0, 1.0))
-
-
-def vertex(grid: np.ndarray, scores: np.ndarray, refine: bool = True) -> "tuple[float, float, int]":
-    """→ (положение, счёт, индекс узла); `refine` — парабола между соседями."""
-    s = np.asarray(scores, dtype=float)
-    g = np.asarray(grid, dtype=float)
-    i = int(np.argmax(s))
-    pos = float(g[i])
-    if refine and 0 < i < s.size - 1:
-        h = float(g[i + 1] - g[i])
-        pos += parabola_vertex(float(s[i - 1]), float(s[i]), float(s[i + 1])) * h
-    return pos, float(s[i]), i

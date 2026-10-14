@@ -113,6 +113,7 @@ class _RunBase:
     def _start_with_sidecar(self) -> None:
         self.stop_event.clear()
         self.thread = threading.Thread(target=self._loop, daemon=True)
+        self.rt.clock_owner = self.thread                 # часы мира держит прогон, что ведёт кадры
         self.thread.start()
         threading.Thread(target=_pov_sidecar, args=(self,), daemon=True).start()
 

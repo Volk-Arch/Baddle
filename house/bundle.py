@@ -157,6 +157,23 @@ class PersistenceMixin:
                     "model": self.llm_gateway.config.model, "max_tokens": int(self.llm_gateway.config.max_tokens)},
         }
 
+    def configure(self, settings: dict) -> None:
+        """Настройки дверью дома: рот языка (адрес, ключ, модель, длина ответа) и имя — разобранные у двери наружу; ложатся в
+        конфиг рантайма."""
+        cfg = self.llm_gateway.config
+        if "api_url" in settings:
+            cfg.api_url = str(settings["api_url"])
+        if "api_key" in settings:
+            cfg.api_key = str(settings["api_key"])
+        if "model" in settings:
+            cfg.model = str(settings["model"])
+        if "max_tokens" in settings:
+            cfg.max_tokens = int(settings["max_tokens"])
+        if "name" in settings:
+            with self._core:
+                self.substrate.name = str(settings["name"])
+        self.persist_runtime_config()
+
     def persist_runtime_config(self) -> bool:
         return _save_runtime_config_file(self._runtime_config_snapshot())
 

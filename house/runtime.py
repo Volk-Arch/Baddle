@@ -37,7 +37,7 @@ class Runtime(PersistenceMixin):
         auto_load: bool = False,
     ):
         self.substrate = Substrate.fresh()
-        self.drive_run = None                          # прогон, что ведёт кадры мира (api, судья живого мира)
+        self.drive_run = None                          # прогон, что ведёт кадры мира — ручка api и судьи живого мира
         # мысль — чтение потока среды: бой и план (`memory.thought`)
         from memory.thought import Thought
         self.thought = Thought()
@@ -54,7 +54,7 @@ class Runtime(PersistenceMixin):
         self.llm_gateway = LLMGateway(llm_config or _default_llm_config())
         if llm_config is None:
             self._apply_runtime_config_file()
-        # часы мира: держит источник кадров (харнесс объявляет свой поток `clock_owner`) или стенка
+        # часы мира: держит источник кадров (прогон и харнесс объявляют свой поток `clock_owner`) или стенка
         self._clock: float = 0.0
         self._night_at: float = self.MOMENT_S
         self._frame_dt: float = self.MOMENT_S          # кадр глаза держит увиденное на своё время
@@ -236,11 +236,10 @@ class Runtime(PersistenceMixin):
             _time.sleep(0.02)
 
     def _clock_owned(self) -> bool:
-        """Часы держит кто-то, кроме того, кто говорит: стенка, ведущий кадры прогон или живой поток харнесса."""
+        """Часы держит кто-то, кроме того, кто говорит: стенка или поток, что ведёт кадры (прогон, харнесс — `clock_owner`)."""
         wall = self._clock_thread is not None and self._clock_thread.is_alive()
-        run = self.drive_run is not None and self.drive_run.running
         own = self.clock_owner is not None and self.clock_owner.is_alive()
-        return wall or run or own
+        return wall or own
 
     def start_wall_clock(self) -> None:
         from house.clocks import start_wall_clock

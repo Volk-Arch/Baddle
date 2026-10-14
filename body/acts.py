@@ -19,7 +19,7 @@ import numpy as np
 from body.path import NEAR_POINT
 from body.self_motion import HEAD_REACH, SHARE
 from house.laws import (BODY_WINDOW_S, EVENT_WINDOW_S, FATIGUE_KEEP, HALF_SATURATED, MOMENT_S, TWO_PI, Meaning,
-                        out_of_ordinary, vertex)
+                        out_of_ordinary)
 from vision.eye import view_at
 
 #: МЫШЦА — прожитый, не объявленный ответ звена на свою тягу: пар до прожитого (мера прожитых статистик тела) · память, с мира ·
@@ -41,10 +41,27 @@ BODY_LINKS = ("neck", "steer", "throttle")
 TURNING = ("neck", "steer")
 
 
+
+def _lag_peak(grid, scores) -> "tuple[float, float]":
+    """Вершина корреляции по лагам: узел с наибольшим счётом, уточнённый параболой через соседей (вершина — доля шага; нет
+    вершины — узел). → (лаг, счёт)."""
+    s = np.asarray(scores, dtype=float)
+    g = np.asarray(grid, dtype=float)
+    i = int(np.argmax(s))
+    pos = float(g[i])
+    if 0 < i < s.size - 1:
+        den = float(s[i - 1]) - 2.0 * float(s[i]) + float(s[i + 1])
+        if den < 0.0:
+            pos += float(np.clip(0.5 * (float(s[i - 1]) - float(s[i + 1])) / den, -1.0, 1.0)) * float(g[i + 1] - g[i])
+    return pos, float(s[i])
+
+
 def _cue(v) -> float:
     """Чтение страха в мере самого долгого лага тела: `τ·v / (1 + τ·v)`, 0…1 (темп, как ход у взгляда): что дойдёт за лаг —
-    половина; дальше насыщается — удар у касания не учит, что набегание не страшно."""
-    tv = float(LAGS[-1]) * max(0.0, float(v or 0.0))
+    половина; дальше насыщается — удар у касания не учит, что набегание не страшно. Не прочитано (None) — не набегает."""
+    if v is None:
+        return 0.0
+    tv = float(LAGS[-1]) * max(0.0, float(v))
     return tv / (1.0 + tv)
 
 
@@ -112,7 +129,7 @@ class Muscle:
             return
         cov = self._co / w - (self._c / w)[:, None] * (self._o / w)[None, :]
         cors = np.sqrt((cov * cov / (np.maximum(vc, 1e-18)[:, None] * np.maximum(vo, 1e-18)[None, :])).sum(axis=1))
-        tau, peak, _j = vertex(LAGS, cors)
+        tau, peak = _lag_peak(LAGS, cors)
         if not np.isfinite(peak) or not peak > 0.0 or peak < float(cors.mean()) + float(cors.std()):
             return                                   # пик не выступает — лаг не прожит
         var = float(np.interp(tau, LAGS, self._cc)) / w
@@ -164,7 +181,6 @@ class Acts:
         self._dt = 0.0                   # шаг тонкого тика, с — быстрее ни одна петля тела не замыкается
         self.steer = 0.0                 # руль
         self.pedal = 0.0                 # педаль (газ +, тормоз −)
-        self.neck = 0.0                  # тяга шеи −1…1 (вправо +)
         self._ask = None                 # дуга тела туда, куда смотрит голова, 1/высота глаза; None — глаз не смотрел
         self._head = 0.0                 # голова на теле этого такта, рад (проприоцепция шеи)
         self._turn = 0.0                 # усталость поворота головы, мигов
@@ -203,11 +219,14 @@ class Acts:
         a = float(np.exp(-dt / float(LAGS[-1])))
         z = self._rng.standard_normal(len(names))
         for k, zk in zip(sorted(names), z):
-            self._try[k] = a * (self._try[k] if k in self._try else 0.0) + math.sqrt(1.0 - a * a) * float(zk)
+            was = self._try[k] if k in self._try else 0.0      # звено ещё не пробовало — пробы не было
+            self._try[k] = a * was + math.sqrt(1.0 - a * a) * float(zk)
 
     def _trying(self, link: str) -> float:
         """Проба звена в мере усталости «не приезжаю» (закон усталости мысли)."""
-        return _tiredness(self._unarrived) * (self._try[link] if link in self._try else 0.0)
+        if link not in self._try:
+            return 0.0                                          # звено не пробовало — пробы нет
+        return _tiredness(self._unarrived) * self._try[link]
 
     def _not_arriving(self, going: float, dt: float) -> None:
         """Тело приезжает, идя: стою — не приезжаю (закон усталости), иду — приезд гасит пробы в меру хода (`going` 0…1)."""
@@ -528,12 +547,12 @@ class Acts:
         звенья отпущены."""
         self._dt = float(dt)
         if law is None:
-            self.steer = self.pedal = self.neck = 0.0
+            self.steer = self.pedal = 0.0
             return {"steer": 0.0, "throttle": 0.0, "neck": 0.0}
         if "steer" in law:
             self.steer = float(law["steer"])   # руль — состояние: где колесо стоит (закон источника)
         self._trial(TURNING, self._dt)
         p = self.pulls(("steer", "throttle") + (("neck",) if "neck" in law else ()), eye, (law, reading, hor, held, pace))
         self.steer, self.pedal = p["steer"], p["throttle"]
-        self.neck = p["neck"] if "neck" in p else 0.0
-        return {"steer": round(self.steer, 3), "throttle": round(self.pedal, 3), "neck": round(self.neck, 3)}
+        neck = p["neck"] if "neck" in p else 0.0            # шея не названа законом — тяги нет
+        return {"steer": round(self.steer, 3), "throttle": round(self.pedal, 3), "neck": round(neck, 3)}

@@ -79,7 +79,7 @@ def _life(seed: int, night: bool) -> dict:
     world = World(seed, PlaceFloor.layout_width())
     bc._projector.prepare(D)
     thing = rt.thing
-    files = thing._things_core()
+    files = thing._things
     walked = [0.0]
     out = {"own": 0, "named_enc": 0, "foreign_enc": 0, "false": 0, "looks_unnamed": 0, "settled": {}, "place_ok": 0,
            "visits": 0, "key0": {}, "place0": {}}

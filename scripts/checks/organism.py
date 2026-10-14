@@ -70,7 +70,7 @@ def _thought_name_bundle(bars: list) -> None:
                     + (f" · {' '.join(map(str, settled[0]['itog'][:6]))}" if settled else ""), "≥ 1", len(settled) >= 1))
     bars.append(Bar("среда: мс стенки на секунду мира", f"{1000 * dt / 60.0:.1f} мс", "", None))
 
-    tf, t = rt.thing, rt.thing._things_core()
+    tf, t = rt.thing, rt.thing._things
     w = t.open((0.0, 0.0), 0.1)
     view = np.random.default_rng(0).standard_normal(4096)
     tf.attend(w, view, rt.gaze.fixation)

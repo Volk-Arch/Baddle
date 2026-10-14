@@ -47,7 +47,7 @@ class Sight:
     """Что глаз отдаёт за один взгляд."""
 
     __slots__ = ("z", "beat", "seen", "ecc", "alpha", "sigma", "acuity", "gaze", "verge", "edge", "_disp", "dev",
-                 "fine", "fuse", "source")
+                 "fine", "source")
 
     def __init__(self, z, beat, seen, ecc, sigma, gaze, verge, acuity=0.0, edge=None, alpha=None):
         self.z = z                  # (RINGS, SPOKES, ORIENTS) complex — моды
@@ -65,8 +65,6 @@ class Sight:
         self._disp = None
         self.dev = None             # (z, seen, disp, fuse) на устройстве — полю и пути
         self.fine = None            # `Form` того же взгляда или None
-        # (RINGS, SPOKES) — доля биения на диспаритете (1 — глаза видят одно); None без пары
-        self.fuse = None
 
     @property
     def paired(self) -> bool:
@@ -497,7 +495,8 @@ class Eye:
         z = modes((r, sp, ORIENTS))
         beat = modes((r, sp, ORIENTS)) if fr.right is not None else None
         disp = take(r * sp).reshape(r, sp) if fr.right is not None else None
-        fuse = take(r * sp).reshape(r, sp) if fr.right is not None else None
+        if fr.right is not None:
+            take(r * sp)                                       # согласие пары — полю и пути на устройстве (`dev`)
         seen = take(r * sp).reshape(r, sp) > 0.5
         sigma = take(r).copy()
         ecc, edge = self._ang
@@ -508,7 +507,6 @@ class Eye:
                         round(float(np.degrees(np.arctan(0.5 * fr.cam_shape[0] / f))), 4)) + fr.optics[1:] + ("camera",)
         if disp is not None:
             sight._disp = disp
-        sight.fuse = fuse
         sight.dev = (out["z"], out["seen"], out["disp"], out["fuse"])
         if fine is not None:
             sight.fine = Form(out["fz"], out["fhue"], out["fseen"], fine._geom_t(), out["flum"], out["fcol"])

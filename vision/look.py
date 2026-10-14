@@ -52,9 +52,10 @@ class Vision:
 
     def __init__(self):
         self._look = None                # (разложение, взгляд); прошлый даёт сведение
-        self._inner = None               # стоячее поле
+        from vision.standing_field import InnerEye
+        self._inner = InnerEye()         # стоячее поле
         self.world = None                # shift · surprise · explained · suppressed
-        self._surprise_hist = None
+        self._surprise_hist = ordinary()  # прожитые неожиданности шага — «из ряда вон» глаза
 
     # ── кадр ──
     def eye_frame(self, image, right=None, optics=None):
@@ -97,9 +98,6 @@ class Vision:
     def field(self):
         """Стоячее поле, в системе головы."""
         inner = self._inner
-        if inner is None:
-            from vision.standing_field import InnerEye
-            inner = self._inner = InnerEye()
         return inner
 
     # ── шаг мира ──
@@ -109,11 +107,11 @@ class Vision:
         головы (`own`, `Head.feel`) — приор хода; `eye` — поворот глаза за шаг, рад; `saccade` — магно молчит. Набегает только
         на идущее тело: без отолитов (`g_lat` закона источника `law`) тела нет. → (прожитое шага {shift · surprise · explained ·
         suppressed}, клетки пути, событие — неожиданность из ряда вон)."""
-        from body.self_motion import on_head
+        from body.self_motion import lives, on_head
         # куда идёт тело в системе головы (фокус расширения): вперёд тела — против поворота шеи; обернулась — пространство
         #   тела разворачивается кругом
         forward = on_head(own["travel"], 0.0, own["head"])
-        goes = law is not None and "g_lat" in law
+        goes = lives(law)
         reader, rargs = rider(sight, own["step_s"])
         w = self.field().step(sight, turn=own["turn"], eye=eye, saccade=saccade, forward=forward if goes else None,
                               reader=reader, rargs=rargs, look=look, verge=verge)
@@ -122,8 +120,6 @@ class Vision:
                       "suppressed": bool(w["suppressed"])}   # магно молчало (саккада)
         # событие — неожиданность из ряда вон; шаг саккады в историю не идёт
         hist = self._surprise_hist
-        if hist is None:
-            hist = self._surprise_hist = ordinary()
         sp = self.world["surprise"]
         event = bool(not w["suppressed"] and hist.out_of_ordinary(sp))
         if not w["suppressed"]:

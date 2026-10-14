@@ -37,7 +37,6 @@ class InnerEye:
         self.tex = None  # слой: энергия по ориентациям
         self.lum = None  # слой: светлота, уровни серого
         self.col = None  # слой: цвет, единицы камеры
-        self.n = 0  # прожито кадров
         self._ecc = np.asarray(self.eye.ecc_of(), dtype=float)
         self._alpha = np.asarray(self.eye.alpha, dtype=float)
         self._edge = np.asarray(self.eye.edge, dtype=float)  # края колец, рад
@@ -661,7 +660,6 @@ class InnerEye:
         got = out.cpu().numpy()  # одна передача назад
         if saccade:
             self._P0 = P
-            self.n += 1
             self._rot = (prior[0] + ex, prior[1] + ey)
             self._d0, mu = got[:cells].reshape(shape), np.zeros(shape)
             self._e0 = self._mu0 = mu
@@ -673,7 +671,6 @@ class InnerEye:
         got = got[:base]
         rot = (float(got[0]) + ex, float(got[1]) + ey)  # свой поворот глаза вычтен
         self._P0 = P
-        self.n += 1
         self._rot, self._d0 = rot, got[4:4 + cells].reshape(shape)
         mu = got[4 + cells:4 + 2 * cells].reshape(shape)
         self._mu0 = mu

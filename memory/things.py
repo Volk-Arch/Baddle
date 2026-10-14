@@ -19,7 +19,9 @@ class ThingFloor:
 
     def __init__(self, rt):
         self.rt = rt
-        self._things = None                # `memory/visual.ObjectFiles` — указатели внимания
+        from memory.visual import ObjectFiles
+        from vision.eye import default_eye
+        self._things = ObjectFiles(band=float(default_eye().thf))   # указатели внимания; полоса — фовея
         self._of: dict = {}                # файл → вещь среды, решённая осмотром
         self._mean = None                  # средний вид глаза — против него волна вида (общая ось видов вне тождества)
         self._n = 0
@@ -32,21 +34,12 @@ class ThingFloor:
         self._seen: list = []              # (место, вещь) осмотренного в визите — рёбра ждут границы события
         self._att = None                   # внимание: (файл под глазом, его вид, фиксация взгляда); None — не держит
 
-    def _things_core(self):
-        """Объектные файлы, лениво; полоса — фовея."""
-        t = self._things
-        if t is None:
-            from vision.eye import default_eye
-            from memory.visual import ObjectFiles
-            t = self._things = ObjectFiles(band=float(default_eye().thf))
-        return t
-
     def _dig_thing(self, views, label: "str | None" = None, at=None, extent: float = 0.0,
                    attended: "int | None" = None, saccade: bool = False) -> "dict | None":
         """Быстрая половина осмотра: файл по непрерывности (`attended` → `at_well` → новый); встреча копит ФИКСАЦИИ —
         взгляды на файл без саккады; вид фиксации — фаза суммы их периринальных волн (осмотр меряется возвратами глаза, не
         кадрами); слово файла не выбирает."""
-        t = self._things_core()
+        t = self._things
         vs = [v for v in (views or []) if v is not None and bool(v.any())]
         if not vs:
             return None
@@ -135,7 +128,6 @@ class ThingFloor:
         смотрит. `pk` — место, где тело (между ямами — последнее, где было: контекст непрерывен). ИМЯ — слово мира
         (`_name_form`; `wave` — его волна), иначе ребро вещи к имени (`thing_word`). → {key — вещь среды | None, name, known,
         lived — имя дал мир, heard}."""
-        self._things_core()
         bc = self.rt.substrate.belief_core
         # тело ушло из места — граница события: осмотренное в визите связывается с местом (гиппокамп — вещь в месте:
         #   Barker & Warburton 2011)
@@ -199,8 +191,7 @@ class ThingFloor:
     def carry(self, shift_at, dt: float, fixation: int) -> None:
         """Файлы едут с миром (`shift_at`) и гаснут его остатком за `dt` (с мира), кроме следимого — пока держится фиксация
         `fixation`."""
-        if self._things is not None:
-            self._things.step(shift_at, dt, attended=self.attended(fixation))
+        self._things.step(shift_at, dt, attended=self.attended(fixation))
 
     def prepare(self, view) -> None:
         """Проектор вида — вне замка ядра (строить дорого; под замком только читается)."""
@@ -241,7 +232,7 @@ class ThingFloor:
 
         from house.laws import HALF_SATURATED
         t = self._things
-        if t is None or t.where.shape[0] == 0:
+        if t.where.shape[0] == 0:
             return []
         out = []
         for w, wgt in minded:
@@ -252,7 +243,7 @@ class ThingFloor:
 
     def mass(self) -> float:
         """Масса объектных файлов — её спускает ночь."""
-        return 0.0 if self._things is None else float(self._things.mass())
+        return float(self._things.mass())
 
     def _thing_key(self, key) -> "str | None":
         """Вещь среды по файлу `t{w}` или по ключу `вещь:…`."""
@@ -306,7 +297,7 @@ class ThingFloor:
         """Имя → живой файл вещи с сильнейшим ребром в него; порог как у `thing_word`."""
         t = self._things
         bc = self.rt.substrate.belief_core
-        if not name or t is None:
+        if not name:
             return None
         xn = bc.phases(str(name))
         if xn is None:
@@ -322,7 +313,7 @@ class ThingFloor:
         """Файл `w`, пока мир на нём объяснён больше половины; иначе None."""
         from house.laws import HALF_SATURATED
         t = self._things
-        if t is None or w is None or not 0 <= int(w) < t.trace.size or not t.trace[int(w)] > HALF_SATURATED:
+        if w is None or not 0 <= int(w) < t.trace.size or not t.trace[int(w)] > HALF_SATURATED:
             return None
         return int(w)
 
@@ -367,19 +358,16 @@ class ThingFloor:
     def sleep_things(self, released) -> dict:
         """Ночь вещей: файлы ниже пола уходят (`ObjectFiles.night`), их встречи и вещи — с ними; вещи, которые отпустила
         среда (`released` — её ушедшие ключи), этаж забывает. → {"things": {pruned, left}}."""
-        out: dict = {}
         t = self._things
-        if t is not None:
-            gone = set(t.night())
-            released = set(released)
-            gone |= {w for w, k in self._of.items() if k in released}
-            for w in gone:
-                self._of.pop(w, None)
-                self._enc.pop(w, None)
-            if self._open in gone:
-                self._open = None
-            if self._att is not None and self._att[0] in gone:
-                self._att = None
-            self._seen = [(p, k) for p, k in self._seen if k not in released]
-            out["things"] = {"pruned": len(gone), "left": t.n_wells}
-        return out
+        gone = set(t.night())
+        released = set(released)
+        gone |= {w for w, k in self._of.items() if k in released}
+        for w in gone:
+            self._of.pop(w, None)
+            self._enc.pop(w, None)
+        if self._open in gone:
+            self._open = None
+        if self._att is not None and self._att[0] in gone:
+            self._att = None
+        self._seen = [(p, k) for p, k in self._seen if k not in released]
+        return {"things": {"pruned": len(gone), "left": t.n_wells}}

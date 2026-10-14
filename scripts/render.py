@@ -358,7 +358,7 @@ def field() -> list:
             continue
         ie = rt.vision.field()
         sight = rt.vision._look[1]                            # взгляд, которым поле шагнуло в этот миг
-        if sight is None or ie.unexplained is None or ie.n < 2:
+        if sight is None or ie.unexplained is None or i < 1:            # поле шагнуло хоть дважды
             continue
         eye = ie.eye
         g = _channels(frame, colour=False)[0].cpu().numpy()
@@ -678,7 +678,7 @@ def blindspot() -> list:
     for i, fk, frame in lived(rec, rt, range(start, start + n)):
         k = i - start
         ie = rt.vision.field()
-        if ie.n < 2:
+        if k < 1:                                           # поле шагнуло хоть дважды
             continue
         pre = rt.vision._look[1]                            # взгляд мига, которым поле шагнуло
         truth = truth_eye.look(frames(frame, fk.get("frame_right"), fov_deg=fov, toe_deg=law["toe"]), gaze=ie._g0)

@@ -234,7 +234,7 @@ class PlaceFloor:
 
     def __init__(self, rt):
         self.rt = rt
-        self._places = None                # ямы мест, по первому виду
+        self._places = PlaceField(span=_PLACE_STEP_VIEWS)   # ямы мест
         self._place_cur = None
         self._place_prev = None
         self._place_known = False
@@ -251,12 +251,6 @@ class PlaceFloor:
         """Ширина раскладки (`layout`)."""
         from vision.eye import ORIENTS, RINGS, SPOKES
         return (RINGS - 2 * RINGS // 3) * SPOKES * ORIENTS + 2 * RINGS * SPOKES
-
-    def _places_core(self) -> PlaceField:
-        """Ямы мест, лениво. Руля место не ведёт; «что за чем» — ребро общего ядра."""
-        if self._places is None:
-            self._places = PlaceField(span=_PLACE_STEP_VIEWS)
-        return self._places
 
     def _route_wells(self, pf) -> list:
         """Ямы, которых маршрут ждёт порядком: узнанного вида и следующего."""
@@ -284,7 +278,7 @@ class PlaceFloor:
     def expected(self, view) -> "np.ndarray | None":
         """Раскладка ожидаемого места (`view` — «p…») — средняя его видов; None — не место."""
         w = self._place_index(view)
-        return self._places_core().mean(w) if w is not None else None
+        return self._places.mean(w) if w is not None else None
 
     def ahead(self) -> dict:
         """Что за этим местом: шаг ядра «что за чем» (`step_from`, как у слов) от нынешнего места к сильнейшему месту →
@@ -328,14 +322,14 @@ class PlaceFloor:
 
     def mass(self) -> float:
         """Масса ям мест — её спускает ночь."""
-        return 0.0 if self._places is None else float(self._places.mass())
+        return float(self._places.mass())
 
     def moment(self, f, walked, event: float, plan) -> "str | None":
         """Миг места: «где я» по раскладке `f` (`layout`); `walked` — ход, высот глаза; `event` — событие мира: неожиданность
         шага из ряда вон (0 — нет) кончает место, от `TORN` — разрыв, положение на маршруте теряется; `plan` — план мысли:
         потерянное место читает сперва его. → где тело (`here`)."""
         from house.laws import TORN
-        pf = self._places_core()
+        pf = self._places
         if f.size == 0 or not np.any(f):
             return self.here()
         if walked is not None:
@@ -425,7 +419,7 @@ class PlaceFloor:
         """Место — узлом «место:p» ядра (портрет ямы проекцией): держит свою сборку в поле, пока тело в нём, кадр за кадром
         (`Runtime.sense`); смена места — долговременное ребро прежнее → новое."""
         bc = self.rt.substrate.belief_core
-        pf = self._places_core()
+        pf = self._places
         look = pf.portrait(w)
         if look is None:
             return
@@ -440,37 +434,32 @@ class PlaceFloor:
     def where_am_i(self) -> "tuple | None":
         """«Где я» → (узнано при входе, а не просто записано; ждётся ли за ним место, где тело уже было) или None — места нет.
         Ответ отдельный от «что вижу» (`docs/eye.md` §13)."""
-        if self._places is None or self._place_cur is None:
+        if self._place_cur is None:
             return None
         return bool(self._place_known), bool(self.ahead()["view"])
 
     def sleep_places(self) -> dict:
         """Ночь мест: уходят ямы и рёбра в них. → {"scene_views": {pruned, left}}."""
-        out: dict = {}
         pf = self._places
-        if pf is not None:
-            gone, keep = pf.night()
-            if gone:
-                self.rt.substrate.belief_core.forget({f"место:p{w}" for w in gone})
-                # ушедшая яма — нигде; виды переносятся в новые номера, ушедший вид — положение на маршруте потеряно
-                self._place_cur, self._place_prev, self._place_tent, self._place_from = (
-                    None if w in gone else w for w in (self._place_cur, self._place_prev, self._place_tent,
-                                                       self._place_from))
-                at = self._place_at
-                self._place_at = (int(keep[:at].sum()) if at is not None and at < keep.size and keep[at] else None)
-                self._place_n0 = int(keep[:self._place_n0].sum())
-            out["scene_views"] = {"pruned": len(gone), "left": pf.n_wells}
-        return out
+        gone, keep = pf.night()
+        if gone:
+            self.rt.substrate.belief_core.forget({f"место:p{w}" for w in gone})
+            # ушедшая яма — нигде; виды переносятся в новые номера, ушедший вид — положение на маршруте потеряно
+            self._place_cur, self._place_prev, self._place_tent, self._place_from = (
+                None if w in gone else w for w in (self._place_cur, self._place_prev, self._place_tent,
+                                                   self._place_from))
+            at = self._place_at
+            self._place_at = (int(keep[:at].sum()) if at is not None and at < keep.size and keep[at] else None)
+            self._place_n0 = int(keep[:self._place_n0].sum())
+        return {"scene_views": {"pruned": len(gone), "left": pf.n_wells}}
 
-    def to_dict(self) -> "dict | None":
-        """Ямы мест для связки; None — мест не было."""
-        return None if self._places is None else self._places.to_dict()
+    def to_dict(self) -> dict:
+        """Ямы мест для связки."""
+        return self._places.to_dict()
 
-    def wake(self, d: "dict | None", bc) -> list:
-        """Пробуждение от связки (`d` — ямы мест | None) в среде `bc`: тело просыпается нигде (приор места сна рыл бы в себя
-        новые виды); карта другой раскладки просыпается холодной — её узлы среда забывает. → заметки вслух."""
-        if d is None:
-            return []
+    def wake(self, d: dict, bc) -> list:
+        """Пробуждение от связки (`d` — ямы мест) в среде `bc`: тело просыпается нигде (приор места сна рыл бы в себя новые
+        виды); карта другой раскладки просыпается холодной — её узлы среда забывает. → заметки вслух."""
         pf = PlaceField.from_dict(d)
         if pf.n and int(pf.V.shape[1]) != self.layout_width():
             bc.forget({f"место:p{w}" for w in range(int(pf.lived.size))})
