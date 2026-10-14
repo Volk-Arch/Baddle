@@ -173,6 +173,7 @@ class FreeRun(_RunBase):
     # ── lifecycle ────────────────────────────────────────────────────────────
     def start(self) -> None:
         self.thread = threading.Thread(target=self._loop, name="baddle-freerun", daemon=True)
+        self.rt.clock_owner = self.thread                 # часы мира держит прогон, что ведёт кадры (магно живит `live`)
         self.thread.start()
         self._parvo_thread = threading.Thread(target=self._parvo_loop, name="baddle-parvo", daemon=True)
         self._parvo_thread.start()
