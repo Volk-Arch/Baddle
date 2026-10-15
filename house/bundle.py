@@ -20,7 +20,7 @@ from house.swallow import swallowed
 
 class PersistenceMixin:
     def _bundle(self) -> dict:
-        """Прожитое органов под замком ядра — каждый отдаёт своё; рабочее (бой, план, файлы вещей, место, голоса) не
+        """Прожитое органов под замком ядра — каждый отдаёт своё; рабочее (бой, план, входы глаза, голоса) не
         переживает сна."""
         import time as _time
         with self._core:
@@ -63,7 +63,7 @@ class PersistenceMixin:
 
     def _load_from_file(self, path: str | Path) -> None:
         """Связка → новая жизнь дома: прожитое органов собирается целиком (отказ на середине прежнюю жизнь не трогает) и
-        занимает дом разом под замком ядра; рабочее (бой, план, файлы вещей, место, голоса) — заново; ключи мира гаснут,
+        занимает дом разом под замком ядра; рабочее (бой, план, входы глаза, голоса) — заново; ключи мира гаснут,
         сердце бьётся заново."""
         import time as _time
 
@@ -100,7 +100,7 @@ class PersistenceMixin:
             self.substrate, self.ear, self.place, self.path, self.acts, self.talk = substrate, ear, place, path, acts, talk
             self.vestibular = vestibular
             self.thing, self.thought = ThingFloor(self), Thought()
-            self.thing.wake(data["things"], substrate.belief_core)
+            self.thing.wake(data["things"])
             self.night.wake(data["night"])
             self._arm_heart()                                     # ключи мира погасли — сердце бьётся заново
         self._last_load_note = notes

@@ -11,6 +11,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 
+from house.laws import HALF_SATURATED
 from house.substrate import Substrate
 
 
@@ -113,8 +114,8 @@ class LLMGateway:
         # the map's read, not sight (`docs/eye.md` §13)
         place_context = ""
         if held["where"] is not None:
-            known, ahead = held["where"]
-            where = ["знакомое место" if known else "новое место, я тут впервые"]
+            fam, ahead = held["where"]                         # знакомость вида градуирована — рот говорит по её середине
+            where = ["знакомое место" if fam > HALF_SATURATED else "новое место, я тут впервые"]
             if ahead:
                 where.append("за поворотом — место, где я уже был")
             place_context = f"\nЯ сейчас здесь: {'; '.join(where)}."

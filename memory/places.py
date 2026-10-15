@@ -1,103 +1,23 @@
-"""Этаж места — КЛЕТКИ МЕСТА (O'Keefe & Dostrovsky 1971): клетка — вид новой земли (раскладка периферии с поля); «где я» —
-клетка, к которой оседает вид (завершение образа — CA3), «что вокруг» — все клетки, что его читают (сцена — контекст вещи:
-объект-в-месте, Gaffan 1994). Улица — континуум: сходство видов падает с ходом плавно (0.72 · 0.55 · 0.46 · 0.33 · 0.17 на 0…3 ·
-3…10 · 10…20 · 20…40 · 40…80 м, `carla_live2048`, 10-15) — дискретного места с границей в ней нет (⊗ ямы мест, `rejected.md`).
-Узнаёт клетка старше того, что среда ещё держит (τ среды: где тело только что было, — не узнавание), читает — не ниже нижнего
-хвоста прожитого шага мира (сходства соседних видов: гладкость самой улицы, не решения органа); новая клетка вербуется, если
-узнанное не ближе обычного шага (медиана — завершение образа, а не дубль). Часы места — СВОИ: вид раз на высоту глаза хода
-(`Body.walked`; O'Keefe & Nadel 1978; Buzsáki 2002), стоя — нет; разрыв мира делает вид должным сразу (Jezek et al. 2011).
-Наружу — `where` (клетка ⊕ сцена) и `where_am_i`.
-"""
+"""Этаж места — КЛЕТКИ МЕСТА В СРЕДЕ (O'Keefe & Dostrovsky 1971): клетка — сборка среды `место:#k`, её волна — код ОДНОГО вида
+(раскладки периферии с поля), что её завербовал; виды в сумму клетки не копятся (⊗ место суммой видов: крупнейшее место 54 %
+видов, `rejected.md`). Улица — континуум: сходство видов падает с ходом плавно (0.72 · 0.55 · 0.46 · 0.33 · 0.17 на 0…3 ·
+3…10 · 10…20 · 20…40 · 40…80 м, `carla_live2048`) — дискретного места с границей в ней нет. Вид звучит популяции мест законом
+тождества среды (`BeliefCore.meet`); его бассейн — НОВИЗНА вида (знакомость парагиппокампальной коры, `memory/perirhinal`):
+на виденной земле клетку узнаёт и слабое присутствие, на новой — лишь полное, и новая земля вербует клетку силой своей
+новизны, новизна её и захватывает (ACh — Hasselmo 2006; бдительность ART — Carpenter & Grossberg 1987; поведенческая метка —
+Moncada & Viola 2007; ⊗ постоянная бдительность по шуму — поле клетки до 157 м). «Где я» — клетка, чей вход ведёт вид
+сейчас (`driven`); «что впереди» — куда ведёт «что за чем» клеток (предшествование прожитого — Blum & Abbott 1996; Foster &
+Wilson 2007); вещь в месте — со-присутствие, поток, не ворота. Часы места — СВОИ: вид раз на высоту глаза хода
+(`Body.walked`; O'Keefe & Nadel 1978; Buzsáki 2002), стоя — нет; между видами вход клетки длится (тело всё ещё видит её
+раскладку); разрыв мира делает вид должным сразу (Jezek et al. 2011). Раскладку своего вида клетка держит для ожидания
+взгляду (`next_layout`)."""
 from __future__ import annotations
 
 import numpy as np
 
-from house.laws import Lived, unit
-
-#: окно нормы шага, в видах (вид = высота глаза хода)
-_PLACE_STEP_VIEWS = 120.0
-#: сколько шагов прожить до своей нормы
-_STEP_MIN = 30
-
-
-class PlaceCells:
-    """Клетки места: единичные виды `V` (n × D, float32; без проекции — она съела бы разницу похожих) с постоянными номерами
-    `id`, часом рождения `born` (с мира) и прожитым `lived` (сколько раз клетку узнали, с рождения); норма шага `steps` (cos
-    соседних видов; часы — свои виды). Простые массивы под замком ядра, ширина — от рождения."""
-
-    __slots__ = ("_V", "_id", "_born", "lived", "n", "next", "steps")
-
-    def __init__(self, span: float, width: int):
-        self._V = np.zeros((16, int(width)), dtype=np.float32)
-        self._id = np.zeros(16, dtype=np.int64)
-        self._born = np.zeros(16, dtype=float)
-        self.lived = np.zeros(16, dtype=float)
-        self.n = 0
-        self.next = 0
-        self.steps = Lived(float(span), _STEP_MIN, lower=True)
-
-    @property
-    def V(self) -> np.ndarray:
-        return self._V[:self.n]
-
-    @property
-    def ids(self) -> np.ndarray:
-        return self._id[:self.n]
-
-    def add(self, v, at: float) -> int:
-        """Новая клетка вида `v` (единичный), рождённая в `at` (с мира). → её номер."""
-        k = self.n
-        if k == self._V.shape[0]:                                    # учёт, не физика: вдвое
-            g = max(16, k)
-            self._V = np.concatenate([self._V, np.zeros((g, self._V.shape[1]), dtype=np.float32)])
-            self._id = np.concatenate([self._id, np.zeros(g, dtype=np.int64)])
-            self._born = np.concatenate([self._born, np.zeros(g)])
-            self.lived = np.concatenate([self.lived, np.zeros(g)])
-        self._V[k], self._id[k], self._born[k], self.lived[k] = v, self.next, float(at), 1.0
-        self.n, self.next = k + 1, self.next + 1
-        return int(self._id[k])
-
-    def read(self, v, older: float) -> tuple:
-        """Вид `v` оседает к ближайшей клетке, рождённой не позже `older` (с мира), если она читает его не ниже нижнего
-        хвоста прожитого шага; нормы нет — не читает никто. → (номер | None, cos)."""
-        if not self.steps.lived:
-            return None, 0.0
-        old = np.flatnonzero(self._born[:self.n] <= float(older))
-        if not old.size:
-            return None, 0.0
-        c = self.V[old] @ v
-        j = int(np.argmax(c))
-        return (int(self._id[old[j]]), float(c[j])) if c[j] >= self.steps.width() else (None, float(c[j]))
-
-    def scene(self, v) -> frozenset:
-        """Клетки, что читают вид `v` (не ниже нижнего хвоста шага), — что вокруг; нормы нет — никого."""
-        if not self.steps.lived or not self.n:
-            return frozenset()
-        return frozenset(self.ids[self.V @ v >= self.steps.width()].tolist())
-
-    def view_of(self, cid: int) -> "np.ndarray | None":
-        k = np.flatnonzero(self.ids == int(cid))
-        return self.V[int(k[0])] if k.size else None
-
-    def mass(self) -> float:
-        """Сумма прожитого — доля в давлении сна."""
-        return float(self.lived[:self.n].sum())
-
-    def to_dict(self) -> dict:
-        return {"span": float(self.steps.span), "V": self.V.tolist(), "id": self.ids.tolist(),
-                "lived": self.lived[:self.n].tolist(), "next": int(self.next), "steps": self.steps.to_list()}
-
-    @classmethod
-    def from_dict(cls, d: dict, width: int) -> "PlaceCells":
-        """Клетки из связки: все рождены до сна — среда их не держит."""
-        t = cls(float(d["span"]), width)
-        V = np.asarray(d["V"], dtype=np.float32).reshape(-1, int(width))
-        n = V.shape[0]
-        t._V, t._id = V, np.asarray(d["id"], dtype=np.int64)
-        t._born, t.lived = np.full(n, -np.inf), np.asarray(d["lived"], dtype=float)
-        t.n, t.next = n, int(d["next"])
-        t.steps.restore(d["steps"])
-        return t
+from house.laws import unit
+from memory.field import PLACE
+from memory.perirhinal import Familiarity
 
 
 def layout(hv) -> "np.ndarray":
@@ -114,11 +34,9 @@ class PlaceFloor:
 
     def __init__(self, rt):
         self.rt = rt
-        self._cells = PlaceCells(_PLACE_STEP_VIEWS, self.layout_width())
-        self._here = None                  # клетка, где тело
-        self._known = False                # клетка узнана (не рождена этим видом)
-        self._scene: frozenset = frozenset()
-        self._prev = None                  # прошлый вид — образец шага мира
+        self.cortex = Familiarity()        # парагиппокампальная кора: знакомость раскладки
+        self._views: dict = {}             # клетка места → раскладка её вида (единичная) — ожидание взгляду
+        self._fam = 0.0                    # знакомость последнего вида — рту
         self._walked = None                # высот глаза
         self._since = 0.0                  # ход от последнего вида, высот глаза
 
@@ -128,23 +46,24 @@ class PlaceFloor:
         from vision.eye import ORIENTS, RINGS, SPOKES
         return (RINGS - 2 * RINGS // 3) * SPOKES * ORIENTS + 2 * RINGS * SPOKES
 
-    def where(self) -> tuple:
-        """Где тело → (клетка | None, сцена — клетки, что читают нынешний вид)."""
-        return self._here, self._scene
+    def prepare(self, f) -> None:
+        """Проектор раскладки — вне замка ядра (строить дорого; под замком только читается)."""
+        self.rt.substrate.belief_core.prepare(int(np.asarray(f).size))
 
-    def ahead(self) -> "int | None":
-        """Что ждётся за узнанной клеткой — клетка, рождённая вслед за ней на том проходе (порядок прожитого); не узнано или
-        за ней ничего — None."""
-        if not self._known or self._here is None:
-            return None
-        nxt = int(self._here) + 1
-        return nxt if self._cells.view_of(nxt) is not None else None
+    def where(self) -> "str | None":
+        """Где тело — клетка, чей вход ведёт вид сейчас; None — нигде."""
+        return self.rt.substrate.belief_core.driven(PLACE)
+
+    def ahead(self) -> list:
+        """Что ждётся за клеткой, где тело, — клетки, к которым ведёт её «что за чем», долями. → [(клетка, доля)]."""
+        here = self.where()
+        return [] if here is None else self.rt.substrate.belief_core.after(here, PLACE)
 
     def next_layout(self) -> "np.ndarray | None":
-        """Раскладка того, что ждётся впереди (`ahead`) — взгляду: там мир меняется в знакомое; None — ничего не ждётся. Раз на
-        миг, до шага мира (зовущий держит `rt._core`)."""
-        a = self.ahead()
-        return None if a is None else self._cells.view_of(a)
+        """Раскладка того, что ждётся впереди, — взгляду: суперпозиция раскладок следующих клеток долями их «что за чем»
+        (популяция, не победитель); None — ничего не ждётся. Раз на миг, до шага мира (зовущий держит `rt._core`)."""
+        ahead = [w * self._views[k] for k, w in self.ahead() if k in self._views]
+        return np.sum(ahead, axis=0) if ahead else None
 
     @staticmethod
     def mismatch(hv, want) -> "np.ndarray | None":
@@ -164,61 +83,51 @@ class PlaceFloor:
         mem[lo:] = (na * np.abs(a / na - w / nw)).reshape(hv.amp[lo:].shape).sum(axis=2)
         return np.where(hv.back >= 0, mem.reshape(-1)[np.maximum(hv.back, 0)], 0.0)
 
-    def mass(self) -> float:
-        """Прожитое клеток — его спускает ночь."""
-        return self._cells.mass()
-
-    def moment(self, f, walked: float, surprise: float, when: float) -> "int | None":
-        """Миг места на СВОИХ часах: вид раскладки `f` (`layout`) — раз на высоту глаза хода (`walked`, высот глаза), в час
-        мира `when`; между видами клетка лишь держится. Вид оседает к клетке старше τ среды, что его читает (узнал), — иначе
-        «где я» — новая клетка; новая клетка вербуется и тогда, когда узнанное не ближе обычного шага; сцена — клетки, что
-        читают вид. Разрыв мира (`surprise` от `TORN`) — вид должен сразу. Стоя клетки не рождаются и не узнаются.
-        → где тело (клетка)."""
+    def moment(self, f, walked: float, surprise: float, when: float) -> "str | None":
+        """Миг места на СВОИХ часах под замком ядра: вид раскладки `f` (`layout`) — раз на высоту глаза хода (`walked`, высот
+        глаза), в час мира `when`; разрыв мира (`surprise` от `TORN`) — вид должен сразу. Вид проживает кора (знакомость —
+        до учёбы) и звучит популяции мест с бассейном в его новизну (`BeliefCore.meet`): узнана клетка — она, нет — новая,
+        захваченная новизной, со своей раскладкой. Между видами вход клетки длится своей волной. → где тело (клетка | None)."""
         from house.laws import TORN
-        from memory.field import TAU_S
-        cells = self._cells
+        bc = self.rt.substrate.belief_core
         if self._walked is not None:
             self._since += max(0.0, float(walked) - self._walked)
         self._walked = float(walked)
         if float(surprise) >= TORN:
             self._since = max(self._since, 1.0)
-        if self._since < 1.0 or not np.any(f):
-            return self._here
-        self._since = 0.0
-        v = unit(f)
-        if self._prev is not None:
-            cells.steps.add(float(self._prev @ v), float(cells.next))    # гладкость самой улицы — соседние виды
-        self._prev = v
-        cid, c = cells.read(v, float(when) - TAU_S)
-        close = cid is not None and cells.steps.center() is not None and c >= float(cells.steps.center())
-        if cid is not None:
-            cells.lived[int(np.flatnonzero(cells.ids == cid)[0])] += 1.0
-        born = None if close else cells.add(v, float(when))
-        self._here, self._known = (cid, True) if cid is not None else (born, False)
-        self._scene = cells.scene(v) | {self._here}
-        return self._here
+        here = bc.driven(PLACE)
+        if self._since >= 1.0 and np.any(f):
+            self._since = 0.0
+            v = unit(f)
+            self._fam = self.cortex.live(self.cortex.code(v), when)
+            here = bc.meet(PLACE, bc.project(v), basin=1.0 - self._fam)
+            bc.capture(here)
+            self._views = {k: x for k, x in self._views.items() if k in bc}
+            if here not in self._views:
+                self._views[here] = v
+        if here is not None:
+            self.rt.sense([(here, None)])
+        return here
 
     def where_am_i(self) -> "tuple | None":
-        """«Где я» → (знакомое — клетка узнана, ждётся ли за ней прожитое) или None — места нет. Ответ отдельный от «что
-        вижу» (`docs/eye.md` §13)."""
-        if self._here is None:
+        """«Где я» → (знакомость последнего вида ∈ [0, 1], ждётся ли за клеткой прожитое) или None — места нет. Ответ отдельный
+        от «что вижу» (`docs/eye.md` §13)."""
+        if self.where() is None:
             return None
-        return self._known, self.ahead() is not None
-
-    def sleep_places(self) -> dict:
-        """Ночь клеток места: спада-функции нет (ночь дома — закон зерна среды); норма шага держит возраст своих величин. →
-        {"scene_views": {left}}."""
-        self._cells.steps.restore(self._cells.steps.to_list())
-        return {"scene_views": {"left": self._cells.n}}
+        return self._fam, bool(self.ahead())
 
     def to_dict(self) -> dict:
-        """Клетки места для связки."""
-        return self._cells.to_dict()
+        """Кора места и раскладки клеток, живых в среде, — для связки."""
+        bc = self.rt.substrate.belief_core
+        return {"cortex": self.cortex.to_dict(),
+                "views": {k: np.round(v, 6).astype(float).tolist() for k, v in self._views.items() if k in bc}}
 
     def wake(self, d: dict) -> list:
-        """Пробуждение от связки: тело просыпается нигде (приор сна узнавал бы им новые виды); клетки другой раскладки
-        просыпаются холодными. → заметки вслух."""
-        if d["V"] and len(d["V"][0]) != self.layout_width():
-            return [f"place cells of layout width {len(d['V'][0])} (now {self.layout_width()}) wake cold"]
-        self._cells = PlaceCells.from_dict(d, self.layout_width())
+        """Пробуждение от связки: тело просыпается нигде; раскладки другой ширины просыпаются холодными (клетки в среде живут
+        без ожидания взгляду). → заметки вслух."""
+        self.cortex.restore(d["cortex"])
+        views = {str(k): np.asarray(v, dtype=np.float32) for k, v in d["views"].items()}
+        if any(v.size != self.layout_width() for v in views.values()):
+            return [f"place layouts of another width (now {self.layout_width()}) wake cold"]
+        self._views = views
         return []

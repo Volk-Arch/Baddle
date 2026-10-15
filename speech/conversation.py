@@ -72,19 +72,18 @@ def read_into_field(rt: "Runtime", text: str, source: str, max_sentences: "int |
             paras.append(said)
     n_words = sum(len(phs) for said in paras for phs in said)
     laid = {"sentences": sum(len(said) for said in paras), "episodes": []}
-    one = paras[0][0][0][:2] if source == "user_message" and n_words == 1 else None   # (слово, волна)
+    naming = source == "user_message" and n_words == 1         # одно слово собеседника — имя вещи под глазом
     with rt._core:
         from memory.field import GRAIN_S
         bc = rt.substrate.belief_core
         # голос идёт вслед за ещё звучащим собой; звук приходит к уху не раньше следующего зерна
         t = max(rt.speaks_until(source), float(rt._clock) + GRAIN_S)
-        if one is not None:
-            # совместное внимание: взгляд держит вещь, когда приходит её слово, — одно слово собеседника называет её
-            rt.thing.name_attended(one[0], one[1], rt.place.where(), rt.gaze.fixation)
         for said in paras:
             for phs in said:
                 for w, ph, T in phs:
                     k = bc.hear(ph, w)                              # узнано — та же сборка, нет — новая дорожка
+                    if naming:
+                        rt.thing.name(k, ph)                        # совместное внимание: глаз ведёт вещь, когда приходит слово
                     bc.sound(k, ph, t, t + T)
                     t += T
                 rt.at(t, lambda: _sentence_heard(rt, source, laid))

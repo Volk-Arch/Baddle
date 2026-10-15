@@ -178,15 +178,13 @@ class Runtime(PersistenceMixin):
 
     def sleep(self) -> dict:
         """Ночь — двери закрыты, под замком ядра: спада-функции нет — синапсы среды масштабирует её закон зерна всегда
-        (`BeliefCore._scale`); активность среды и след её событий гаснут; места и указатели внимания — своей ночью;
-        проснулся — масса пробуждения нынешняя. → {scene_views, things}."""
+        (`BeliefCore._scale`); активность среды и след её событий гаснут (вещи и места — сборки среды, своей ночи у них нет);
+        проснулся — масса пробуждения нынешняя. → {nodes — живых сборок среды}."""
         with self._core:
             bc = self.substrate.belief_core
             bc.wake_at(bc.lived_to)
-            out = dict(self.place.sleep_places())
-            out.update(self.thing.sleep_things(()))
             self.night.woke(self._mass())
-            return out
+            return {"nodes": int(bc.live.sum())}
 
     # ── время ──
 
@@ -308,7 +306,7 @@ class Runtime(PersistenceMixin):
                     "body": self.vestibular.words(bc.held_keys()),
                     "going": self.acts.how_i_go(self.law, self.body.flow, self.path.reading),
                     "where": self.place.where_am_i(),
-                    "looking": self.thing.looking_at(self.gaze.fixation, self.law)}
+                    "looking": self.thing.looking_at(self.law)}
 
     def hear(self, text: str, source: str = "book", max_sentences: "int | None" = None) -> dict:
         """Текст звучит дому дверью текста (`speech.conversation.read_into_field`): книга, реплика."""
@@ -323,8 +321,8 @@ class Runtime(PersistenceMixin):
         return execute(self, text)
 
     def _mass(self) -> float:
-        """Масса хранилищ — давление сна: среда (синапсы ⊕ суммы) и места."""
-        return float(self.substrate.belief_core.mass()) + self.place.mass()
+        """Масса хранилищ — давление сна: среда (синапсы ⊕ суммы сборок — слов, вещей, мест, целых)."""
+        return float(self.substrate.belief_core.mass())
 
     # ── события наружу ──
 
