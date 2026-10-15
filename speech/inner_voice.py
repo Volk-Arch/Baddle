@@ -1,46 +1,37 @@
 """Внутренний голос: осевший бой мысли (`memory.thought.Thought`) → фраза языка. Один рот — один голос, вне такта: голос
-боя молчит, пока круг разговора отвечает собеседнику. Голос только складывает просьбу ко рту и читает ответ; что сказано,
-дом пишет в ленту (`Runtime._say`).
+боя молчит, пока круг разговора отвечает собеседнику. Голос говорит то, через что прошёл поток боя (`said`), — сборки
+боя, не рассказ о пути; складывает просьбу ко рту и читает ответ; что сказано, дом пишет в ленту (`Runtime._say`).
 """
 from __future__ import annotations
 
 from house.swallow import swallowed
+from speech.language import voice
 
 
-def said(bc, keys) -> list:
-    """До шести меток пути в среде `bc`: чанк имени не имеет — раскрывается своими членами, слово — именем своей лексемы,
-    иначе меткой; места и вещи немы."""
-
-    def leaves(key, depth: int = 0) -> list:
-        if depth > 4 or not str(key).startswith("chunk:"):
-            return [key]
-        return [m for k in bc.chunk_members(key) for m in leaves(k, depth + 1)]
-    concepts, seen = [], set()
-    for key in keys:
-        for m in leaves(key):
-            if not str(m).startswith(("слово:", "chunk:", "имя:")):
-                continue
-            lex = bc.lexeme_of(m) if str(m).startswith("слово:") else None
-            w = (bc.label(lex if lex is not None else m) or "").strip()[:50]
-            if w and w.lower() not in seen:
-                seen.add(w.lower())
-                concepts.append(w)
-            if len(concepts) >= 6:
-                return concepts
-    return concepts
+def said(bc, path) -> list:
+    """Через что прошёл поток боя (`path` — его зажигания в среде `bc`) — голоса по порядку (`speech.language.voice`): целое
+    звучит тем, во что разворачивается (`BeliefCore.concrete_members` — поток идёт от целого к частям), вещи, места и тело
+    немы; повтор не говорится дважды."""
+    out: list = []
+    for key in path:
+        for m in (bc.concrete_members(key) if str(key).startswith("chunk:") else (key,)):
+            w = voice(bc, m)
+            if w and w not in out:
+                out.append(w)
+    return out
 
 
 def phrase(itog: list, gateway, held: "dict | None") -> str:
-    """Путь боя → что сказано: фраза рта от первого лица (`held` — что дом держит; None — рта нет); без фразы — путь как
-    есть."""
-    path = " → ".join(str(x)[:40] for x in itog[:6])
+    """Голоса боя → фраза рта от первого лица (`held` — что дом держит; None — рта нет): рту — сборки боя, что сошлись, не
+    пересказ пути; без фразы — голоса как есть."""
+    gist = ", ".join(str(x) for x in itog)
     text = ""
     if held is not None:
-        prompt = (f"У тебя прошла мысль, она шла так: {path}. "
-                  "Скажи эту мысль ОДНОЙ живой фразой от первого лица — что именно связалось или пришло; "
+        prompt = (f"В тебе сейчас сошлось: {gist}. "
+                  "Скажи это ОДНОЙ живой фразой от первого лица — что именно связалось или пришло; "
                   "не объясняй, не перечисляй, без кавычек.")
         try:
             text = gateway.chat(prompt, held).strip()
         except Exception:
             swallowed()
-    return text or path
+    return text or gist

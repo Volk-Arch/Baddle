@@ -1,4 +1,5 @@
-"""Рот — piper, один голос с диска: говорит нейтральным голосом и учит ухо — код слова есть его звук своим голосом.
+"""Рот — piper, один голос с диска: говорит нейтральным голосом и учит ухо — код слова есть его звук своим голосом; свой акт
+речи длится своим синтезом (`act_s`).
 $BADDLE_PIPER_DIR (умолчание %LOCALAPPDATA%/baddle_piper): piper/piper.exe ⊕ voices/*.onnx. Нет рта — исключение, не
 подмена; рот, разошедшийся со словами, — исключение."""
 from __future__ import annotations
@@ -77,6 +78,15 @@ def synthesize(text: str) -> tuple[int, np.ndarray]:
         return SR, _spoken(out)
     finally:
         shutil.rmtree(out_dir, ignore_errors=True)
+
+
+def act_s(text: str) -> float:
+    """Время акта речи, с — длина синтеза рта: копия акта знает свою длительность с моторной стороны, ухо своей фразы не
+    слушает и не учит (von Holst & Mittelstaedt 1950; Houde et al. 2002); рта нет — акт беззвучен, 0."""
+    if not available() or not str(text).strip():
+        return 0.0
+    sr, x = synthesize(str(text))
+    return x.size / float(sr)
 
 
 def say_words(words: list[str]) -> dict[str, np.ndarray]:

@@ -1,7 +1,8 @@
 """Разговор: текст входит речью — слово звучит субстрату целиком своим временем звука (`BeliefCore.sound`), узнаётся законом
 тождества среды (`BeliefCore.hear`): код слова даёт один орган слуха (`hearing.ear.Ear`), в фазы его проецирует
-принимающая среда; «что за чем» и со-удержание звучавшего растут в среде сами; ключи мира — точка, конец абзаца, конец
-реплики — свёртка одним законом этажа (`BeliefCore.wrap`); целое предложения — эпизод гиппокампа (голос источника). Ответ —
+принимающая среда; «что за чем» и со-удержание звучавшего (внутри целого, что складывается) растут в среде сами, силой
+своего звука; ключи мира — точка, конец абзаца, конец реплики — свёртка одним законом этажа (`BeliefCore.wrap`); целое
+предложения — эпизод гиппокампа (голос источника); тема — звезда держимого (`field_theme`). Ответ —
 язык, когда реплика прозвучала. Лента реплик и голоса во времени — орган разговора (`Talk`); дословной нити разговора рядом
 с полем нет: сказанное живёт волнами и эпизодами, дословное забывается и при припоминании строится заново (Sachs 1967; Potter &
 Lombardi 1990). Дверь текста (`read_into_field`) только ставит миги органов ключами мира.
@@ -128,38 +129,16 @@ def _sentence_heard(rt: "Runtime", source: str, laid: dict) -> None:
 
 
 def field_theme(bc, k: int = 64) -> list:
-    """Тема среды `bc`, до `k` меток рта (форма — именем лексемы): держимые целые прочным вперёд (когерентная масса суммы),
-    держимые слова (где бродит мысль — среда активна, Игорь 10-08); хаб (кластеризация со-удержания ниже средней) — служебное
-    слово: топология, не стоп-лист."""
-
-    def said(key):
-        lex = bc.lexeme_of(key)
-        return bc.label(lex if lex is not None else key)
-
-    words = [key for key in bc.held_keys() if str(key).startswith(("слово:", "имя:"))]
-    chunks = [key for key in bc.held_keys() if str(key).startswith("chunk:")]
-    if len(words) + len(chunks) < 2:
-        return []
-    cl = {key: bc.clustering(key) for key in words}                # по всей звезде, не по окну
-    for ck in chunks:
-        for m in bc.concrete_members(ck):
-            if m not in cl:
-                cl[m] = bc.clustering(m)
-    bar = float(np.mean(list(cl.values()))) if cl else 1.0
+    """Тема среды `bc` — ЗВЕЗДА держимого (`BeliefCore.star`: держимое потоком слово весом своей роли — соседи по
+    со-удержанию внутри целого знают друг друга), до `k` голосов рта (`speech.language.voice`: форма — именем лексемы) по
+    убыванию веса; служебное выдаёт себя формой соседства (и учит среду слабее своим коротким звуком — `_heft` среды), не
+    списком и не баром."""
+    from speech.language import voice
     out: list = []
-
-    def put(m):
-        w = said(m)
+    for key, _w in bc.star():
+        w = voice(bc, key)
         if w and w not in out:
             out.append(w)
-
-    for ck in sorted(chunks, key=lambda c: -bc.mass_of(c)):
-        for m in bc.concrete_members(ck):
-            if cl[m] >= bar:
-                put(m)
-    for key in words:
-        if cl[key] >= bar:
-            put(key)
     return out[:k]
 
 

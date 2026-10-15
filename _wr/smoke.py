@@ -1,7 +1,8 @@
 """Smoke of the rewrite (not a measurement): the house is born, lives 5 s, hears a sentence, saves to a TEMP path and strictly
 reloads. Run from the tree root: python _wr/smoke.py. Adapted for M3: `Runtime._mass` is gone (the sleep pressure is a reading
 of the medium, `BeliefCore.pressure`); the reload check reads the medium's synapses and sums from outside; an imposed night
-(`Runtime.sleep(span_s)`) is exercised after the reload."""
+(`Runtime.sleep(span_s)`) is exercised after the reload. M4: the ear's code and sound time, what the mouth gets
+(`Runtime.held`), and the inner voice's act (its time from the mouth's synthesis; the mouth is released after it)."""
 import os
 import sys
 import tempfile
@@ -25,6 +26,8 @@ laid = read_into_field(rt, "кот видит большую собаку. со�
 rt.hear_out(laid["end"])
 rt.live(3.0)
 print("theme:", rt.theme(12))
+print("held:", {k: v for k, v in rt.held().items() if k != "name"})
+print("ear: кот", rt.ear.sound_time("кот"), "· code", None if rt.ear.code("кот") is None else rt.ear.code("кот").shape)
 path = os.path.join(tempfile.mkdtemp(prefix="baddle_smoke_"), "smoke.json")
 with rt._core:
     m0, n0, p0 = mass(rt), int(rt.substrate.belief_core.live.sum()), rt.substrate.belief_core.pressure()
@@ -44,4 +47,11 @@ rt2.hear_out(laid["end"])
 rt2.live(0.5)
 print("after a word: asleep", rt2.night.asleep, "· mouth busy", rt2.talk.busy(rt2._clock))
 assert not rt2.night.asleep and not rt2.talk.busy(rt2._clock), "the world's word did not wake the house"
+known = set(rt2.ear._codes)
+rt2._voice(["кот", "спит"])
+rt2.voice_thread.join(120.0)
+print("inner voice:", rt2.talk.turns[-1] if rt2.talk.turns else None, "· sounds until", round(rt2.talk.voice_end("baddle"), 2),
+      "· clock", round(rt2._clock, 2), "· ear learned from own phrase", sorted(set(rt2.ear._codes) - known))
+assert set(rt2.ear._codes) == known, "the own phrase taught the ear"
+assert rt2.talk._act is None, "the act did not release the mouth"
 print("SMOKE OK")

@@ -1,17 +1,18 @@
-"""LLM gateway — OpenAI-compatible /v1/chat/completions (LM Studio by default). System prompt = what the house holds
-(`Runtime.held`: body, going, place, thing, theme) and what memory brought up; the mouth gathers only from it and says
-honestly when there is nothing. Sampling is the static config.
+"""LLM gateway — OpenAI-compatible /v1/chat/completions (LM Studio by default). System prompt = what is present in the
+medium (`Runtime.held`: theme, body assemblies, place familiarity, the named thing under the eye and its azimuth) and what
+memory brought up — readings, never narrated state; the mouth gathers only from it and says honestly when there is nothing.
+Sampling is the static config.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 
-from house.laws import HALF_SATURATED
 from house.substrate import Substrate
 
 
@@ -67,16 +68,14 @@ def wave_resonance_lines(query_code, substrate: Substrate, exclude=()) -> list[s
     return lines
 
 
-def held_names(bc, theme: list) -> list:
-    """Держимые слова и имена среды (первые десять держимых), не вошедшие в тему, — именем своей лексемы."""
-    names = []
-    for k in bc.held_keys()[:10]:
-        if str(k).startswith(("слово:", "имя:")):
-            lx = bc.lexeme_of(k) if str(k).startswith("слово:") else None
-            nm = bc.label(lx if lx is not None else k)
-            if nm and nm not in names and nm not in theme:
-                names.append(nm)
-    return names
+def voice(bc, key) -> "str | None":
+    """Голос сборки рту: слово — именем своей лексемы, что присутствует сейчас, иначе сказанным о нём; имя — его формой;
+    целое, вещь, место, тело — немы (None)."""
+    k = str(key)
+    if k.startswith("слово:"):
+        lex = bc.lexeme_of(k)
+        return bc.label(lex if lex is not None else k)
+    return bc.label(k) if k.startswith("имя:") else None
 
 
 class LLMGateway:
@@ -100,36 +99,30 @@ class LLMGateway:
         `wave_lines` — memory resonance already computed."""
         # lines carry no sim scores, so the LLM never echoes them; how much surfaces is the confidence
         wave_context = ("\n\nВсплыло в памяти:\n" + "\n".join(wave_lines)) if wave_lines else ""
-        parts = []
-        if held["theme"]:
-            parts.append("о чём: " + ", ".join(held["theme"]))
-        if held["names"]:
-            parts.append("держится: " + ", ".join(held["names"][:6]))
-        abstraction_context = ("\n\nМоя мысль сейчас в целом про это, и говорю я с этого уровня:\n" + " · ".join(parts)
-                               if parts else "")
+        abstraction_context = ("\n\nМоя мысль сейчас в целом про это, и говорю я с этого уровня:\nо чём: "
+                               + ", ".join(held["theme"]) if held["theme"] else "")
         directive = "/no_think\n" if self.config.no_think else ""
-        # the body, its own block: a load is not a mood
-        body_context = f"\nТелом мне сейчас так: {'; '.join(held['body'])}." if held["body"] else ""
-        going_context = f"\nСейчас: {'; '.join(held['going'])}." if held["going"] else ""
-        # the map's read, not sight (`docs/eye.md` §13)
-        place_context = ""
+        # what the medium holds of me — readings, not phrases: body assemblies by the address of their sense, the graded
+        #   familiarity of the place's view (`docs/eye.md` §13: the map's read, not sight), the named thing under the eye at
+        #   its azimuth from the body; an unnamed thing is silent — nothing for the mouth to invent
+        present = []
+        if held["body"]:
+            present.append("тело: " + ", ".join(held["body"]))
         if held["where"] is not None:
-            fam, ahead = held["where"]                         # знакомость вида градуирована — рот говорит по её середине
-            where = ["знакомое место" if fam > HALF_SATURATED else "новое место, я тут впервые"]
-            if ahead:
-                where.append("за поворотом — место, где я уже был")
-            place_context = f"\nЯ сейчас здесь: {'; '.join(where)}."
-        # слово вещи под взглядом ⊕ сторона тела; безымянная вещь молчит — рту нечего выдумывать
-        word, side = held["looking"]
-        thing_context = (f"\nЯ сейчас смотрю на: {word}" + (f", {side}" if side else "") + ".") if word else ""
-        blocks = f"{body_context}{going_context}{place_context}{thing_context}{abstraction_context}{wave_context}"
+            fam, ahead = held["where"]
+            present.append(f"место: знакомо на {fam:.2f}" + ("; за ним ждётся прожитое" if ahead else ""))
+        word, az = held["looking"]
+        if word:
+            present.append(f"вещь под взглядом: {word}, азимут от тела {math.degrees(az):+.0f}°")
+        self_context = ("\nВо мне сейчас держится:\n" + "\n".join(present)) if present else ""
+        blocks = f"{self_context}{abstraction_context}{wave_context}"
         # рот только собирает из данного; не дано ничего — честное «нет» (слово хозяина)
         instruction = (
             f"Ты {held['name']}. Ниже — всё, что у тебя сейчас есть. Всплывшее в памяти — это твоё "
             "знание. О чём держится мысль — не знание, а чем ты сейчас занят: из этого "
-            "не отвечают и вслух его не зачитывают. Как телу, как ты едешь и где ты — это про тебя. Ответь на сообщение своими "
-            "словами, коротко, от первого лица, собрав ответ только из этого; ничего не добавляй от себя. Если "
-            "спрашивают про то, чего среди всплывшего нет, так и скажи: об этом у меня ничего нет — и не складывай "
+            "не отвечают и вслух его не зачитывают. Тело, место и вещь под взглядом — это про тебя сейчас. "
+            "Ответь на сообщение своими словами, коротко, от первого лица, собрав ответ только из этого; "
+            "ничего не добавляй от себя. Если спрашивают про то, чего среди всплывшего нет, так и скажи: об этом у меня ничего нет — и не складывай "
             "ответ из чужих кусков, они про другое."
         )
         system = f"{directive}{instruction}{blocks}".strip()

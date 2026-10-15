@@ -397,19 +397,6 @@ class Acts:
         t = self._travel(pace)
         return max(t / (t + STILL) if t > 0.0 else 0.0, max(0.0, float(self.pedal)))
 
-    def how_i_go(self, law, pace: float, reading) -> list:
-        """«Как я еду» для рта: иду ли, куда, открыт ли путь (`reading` — показание пути); без отолитов тела нет — ответа
-        нет."""
-        if not lives(law):
-            return []
-        t = self._travel(pace)
-        out = ["я стою" if self._standing(pace) else ("меня катит не туда, куда смотрю" if t < 0.0
-                                                      else ("я еду задом" if self._gear() < 0.0 else "я еду"))]
-        opened = self._of(reading, "open")
-        if opened is not None and opened < HALF_SATURATED:
-            out.append("мой путь впереди закрыт")
-        return out
-
     def live(self, law, dt: float, hurt: bool, reading, pace: float, clock: float) -> bool:
         """Чем такт прожит (до каналов этого такта): исход акта — смыслу набегания (своими руками, `hands`: учитель прячет
         боль своего акта); стою — не приезжаю; пары звеньев — своей тягой. `hurt` — удар этого такта; `reading` — показание

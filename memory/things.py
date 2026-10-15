@@ -96,30 +96,20 @@ class ThingFloor:
         bc.capture(key)
         return bc.lexeme_learn(self.thing_word(key)[0] or bc.lexeme_of(form), form, wave)
 
-    def looking_at(self, law) -> "tuple[str | None, str | None]":
-        """Рту → (слово, сторона): вещь, которую глаз ведёт сейчас, — её имя, если поток вещи течёт к нему (`thing_word`) и
+    def looking_at(self, law) -> "tuple[str | None, float | None]":
+        """Рту → (слово, азимут): вещь, которую глаз ведёт сейчас, — её имя, если поток вещи течёт к нему (`thing_word`) и
         знакомость её вида в начале входа выше половины (два свидетеля согласны: «похожее видел» ⊕ «это она» — cb1621bb);
-        безымянное не выдумывается; глаз ни на чём — (None, None). Сторона — от тела по шее закона источника `law`."""
+        безымянное не выдумывается; глаз ни на чём — (None, None). Азимут — от ТЕЛА, рад (вправо +): направление последнего
+        входа вещи (голова) ⊕ шея закона источника `law` (без шеи голова и есть тело) — величина, не слово стороны."""
+        import math
         bc = self.rt.substrate.belief_core
         key = bc.driven(THING)
         if key is None:
             return None, None
         nm = self.thing_word(key)[0]
-        return (bc.label(nm) if nm is not None and self._fam > HALF_SATURATED else None), self._side(key, law)
-
-    def _side(self, key: str, law) -> "str | None":
-        """Сторона вещи от ТЕЛА: направление её последнего входа (голова, вправо +) ⊕ шея закона источника (без шеи голова и
-        есть тело) → «прямо» · «справа» · «слева» · «сзади»."""
-        import math
-        from vision.eye import EYE_RANGE_DEG
-        az = math.remainder(self._at[key][0] + (float(law["neck"]) if law is not None and "neck" in law else 0.0),
-                            2.0 * math.pi)
-        # «прямо» — в пределах хода глаза без шеи
-        if abs(az) <= math.radians(EYE_RANGE_DEG):
-            return "прямо"
-        if abs(az) > 0.5 * math.pi:
-            return "сзади"
-        return "справа" if az > 0.0 else "слева"
+        neck = float(law["neck"]) if law is not None and "neck" in law else 0.0
+        return ((bc.label(nm) if nm is not None and self._fam > HALF_SATURATED else None),
+                math.remainder(self._at[key][0] + neck, 2.0 * math.pi))
 
     def to_dict(self) -> dict:
         """Кора вещи для связки (вещь — сборка среды; её сумма — в среде)."""

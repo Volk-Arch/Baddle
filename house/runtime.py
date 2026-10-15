@@ -288,15 +288,21 @@ class Runtime(PersistenceMixin):
         self.voice_thread.start()
 
     def _say(self, itog: list, act) -> None:
-        """Путь боя → фраза рта (`inner_voice.phrase`) → лента и событие. В поле своё слово не входит: копия акта речи
-        предсказывает его звук целиком, удивиться нечему (von Holst & Mittelstaedt 1950; Houde et al. 2002; Eliades & Wang
-        2008). Рот взял другой акт (круг разговора, сон), пока шёл вызов, — своя фраза отпадает (`Talk.said`)."""
+        """Что прошёл бой → фраза рта (`inner_voice.phrase`) → лента и событие. В поле своё слово не входит, и ухо его не
+        учит: копия акта речи предсказывает его звук целиком, удивиться нечему (von Holst & Mittelstaedt 1950; Houde et al.
+        2002; Eliades & Wang 2008), акт длится своим синтезом (`mouth.act_s`). Рот взял другой акт (круг разговора, сон),
+        пока шёл вызов, — своя фраза отпадает (`Talk.said`); упавший вызов рот отпускает."""
         from speech.inner_voice import phrase
-        text = phrase(itog, self.llm_gateway, self.held() if self.llm_gateway.active() else None)
-        T = sum(self.ear.sound_time(w) for _s, ws in self.ear.read(text) for w in ws)   # акт речи длится своё время
-        with self._core:
-            if not self.talk.said(act, self._clock + T):
-                return
+        from speech.mouth import act_s
+        T = 0.0
+        try:
+            text = phrase(itog, self.llm_gateway, self.held() if self.llm_gateway.active() else None)
+            T = act_s(text)
+        finally:
+            with self._core:
+                spoke = self.talk.said(act, self._clock + T)
+        if not spoke:
+            return
         mid = self.talk.record("baddle", text[:300], via="settled_thought")
         self.emit("thought", {"text": text[:400], "itog": itog[:6], "node_id": int(mid)})
 
@@ -307,14 +313,14 @@ class Runtime(PersistenceMixin):
             return field_theme(self.substrate.belief_core, k)
 
     def held(self) -> dict:
-        """Что дом держит сейчас — рту (`LLMGateway.chat`), под замком ядра: каждая строка — выход своего органа."""
-        from speech.language import held_names
+        """Что дом держит сейчас — рту (`LLMGateway.chat`), под замком ядра: только присутствующее в среде, не рассказ о
+        состоянии (`docs/principles.md`, «не нарративом в промпте»): тема — звезда держимого (`field_theme`); тело — его
+        сборки, что среда держит, адресом своего чувства (`тело:бок` → «бок»); место — знакомость вида, градуированно;
+        вещь — имя ведомой глазом и её азимут от тела."""
         with self._core:
             bc = self.substrate.belief_core
-            theme = [str(w) for w in self.theme()]
-            return {"name": self.substrate.name, "theme": theme, "names": held_names(bc, theme),
-                    "body": self.vestibular.words(bc.held_keys()),
-                    "going": self.acts.how_i_go(self.law, self.body.flow, self.path.reading),
+            return {"name": self.substrate.name, "theme": [str(w) for w in self.theme()],
+                    "body": [str(k).split(":", 1)[1] for k in bc.held_keys() if str(k).startswith("тело:")],
                     "where": self.place.where_am_i(),
                     "looking": self.thing.looking_at(self.law)}
 
