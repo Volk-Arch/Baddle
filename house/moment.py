@@ -48,19 +48,19 @@ def eye_moment(rt, frame, frame_right, law: dict, dt: float) -> dict:
     rt.path.read(m["cells"], own["step_s"], m["field"], odo, law, m["sight"])   # что записал шаг: свидетели, горизонт, что стоит
     rt.path.lie(rt.acts.arc(felt, rt.path.horizon()), odo, law)        # путь по дуге, по которой тело идёт, ждёт исхода
     rt.thing.carry(m["field"].shift_at, own["step_s"], rt.gaze.fixation)   # файлы вещей едут с миром, кроме следимого
-    memory(rt, m)                                                      # файл вещи под глазом держит внимание
+    memory(rt, m, own["when"])                                         # файл вещи под глазом держит внимание
     pulls = rt.acts.moment(m, law, own["when"], float(dt), gaze)       # что сделал акт → тяги звеньев, что назвал закон
     rt.gaze.next(m, rt.place.mismatch(m["head"], want), rt.thing.where(minded), rt.path.reading,
                  rt.acts.going(law, rt.body.flow), rt.acts.wanted(m["sight"]), own, dt)
     return {"paired": bool(m["paired"]), "pulls": pulls}
 
 
-def memory(rt, m: dict) -> "int | None":
-    """Память мига `m` под замком ядра: вещь под глазом в месте, где тело (`ThingFloor.moment`; саккада мига — его шаг),
-    потом место по раскладке и пройденному (`PlaceFloor.moment`) — последней в окно входит самая крупная единица мига (место
-    содержит вещь). → файл вещи под глазом | None."""
+def memory(rt, m: dict, when: float) -> "int | None":
+    """Память мига `m` (час мира `when`) под замком ядра: вещь под глазом там, где тело (`ThingFloor.moment`: клетка места ⊕
+    сцена; саккада мига — его шаг), потом место по раскладке и пройденному (`PlaceFloor.moment`) — последней в окно входит
+    самая крупная единица мига (место содержит вещь). → файл вещи под глазом | None."""
     rt.thing.prepare(m["view"])                                        # проектор строится вне замка: под ним только читается
     with rt._core:
-        w = rt.thing.moment(m["view"], m["at"], m["saccade"], rt.place.here(), rt.gaze.fixation)
-        rt.place.moment(m["layout"], rt.body.walked, m["surprise"])
+        w = rt.thing.moment(m["view"], m["at"], m["saccade"], rt.place.where(), rt.gaze.fixation)
+        rt.place.moment(m["layout"], rt.body.walked, m["surprise"], when)
     return w

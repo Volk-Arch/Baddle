@@ -126,6 +126,7 @@ def _listen(rt, moments, held_at=None, after: float = float("-inf")) -> tuple:
 def _states(rt, ticks, watch=(), after: float = float("-inf")) -> tuple:
     """Тики мира по 0.2 с с записью среды: доминирующее присутствие этажей 0 и 1 над полом, слышно ли тело, держится ли
     слово из `watch`; шаги — не раньше `after`. → (бои `_listen`, записи)."""
+    from memory.field import CHUNK, WORD
     bc = rt.substrate.belief_core
     rec = []
 
@@ -135,7 +136,7 @@ def _states(rt, ticks, watch=(), after: float = float("-inf")) -> tuple:
         lvl = bc.lvl.cpu().numpy()
         snap = {}
         for fl in (0.0, 1.0):
-            idx = np.flatnonzero((lvl == fl) & (x >= bc.x_min) & (bc.area.cpu().numpy() == (4 if fl else 0)))
+            idx = np.flatnonzero((lvl == fl) & (x >= bc.x_min) & (bc.area.cpu().numpy() == (CHUNK if fl else WORD)))
             if idx.size:
                 snap[fl] = bc._key_at[int(idx[np.argmax(x[idx])])]
         held = set(bc.held_keys())
@@ -475,10 +476,8 @@ def _medium() -> list:
 
     def lived(splits):
         b3 = type(bc)(n_units=bc.n)
-        for j, w in enumerate(chain):                  # цепь «что за чем» и свёртка — чтобы было чему течь
+        for j, w in enumerate(chain):                  # звучит по порядку — «что за чем» растёт само; свёртка — чтобы было чему течь
             b3.sound(w, ph[w], 0.4 * j, 0.4 * j + 0.35)
-            if j:
-                b3.plant_edge(ph[chain[j - 1]], ph[w], durable=(chain[j - 1], w))
         b3.wrap([(w, ph[w]) for w in ERRANDS])
         t, foci = 0.0, []
         for d in splits:
@@ -498,10 +497,8 @@ def _medium() -> list:
         b4 = type(bc)(n_units=bc.n)
         sent = [f"w{j}" for j in range(6)]
         wv = {w: r4.uniform(0.0, 2 * np.pi, b4.n) for w in sent}
-        for j, w in enumerate(sent):
+        for j, w in enumerate(sent):                   # звучит по порядку — «что за чем» растёт само
             b4.sound(w, wv[w], 0.45 * j, 0.45 * (j + 1))
-            if j:
-                b4.plant_edge(wv[sent[j - 1]], wv[w], durable=(sent[j - 1], w))
         b4.wrap([(w, wv[w]) for w in sent])
         b4.live_to(30.0)
         rows = {b4._row[w] for w in sent} | {b4._row[k] for k in b4._key_at if k and k.startswith("chunk:")}

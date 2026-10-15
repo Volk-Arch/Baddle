@@ -1,7 +1,8 @@
 """Разговор: текст входит речью — слово звучит субстрату целиком своим временем звука (`BeliefCore.sound`), узнаётся
 резонансом своей волны (`BeliefCore.hear`): код слова даёт один орган слуха (`hearing.ear.Ear`), в фазы его проецирует
-принимающая среда; закон слуха — у уха (`hearing.ear.Listening`): соседние — ребро «что за чем», предложение на точке,
-абзац и реплика на своём конце — свёртка одним законом этажа; предложение — эпизод гиппокампа. Ответ — язык, когда
+принимающая среда; «что за чем» и со-удержание звучавшего растут в среде сами; закон слуха — у уха
+(`hearing.ear.Listening`): предложение на точке, абзац и реплика на своём конце — свёртка одним законом этажа; предложение —
+эпизод гиппокампа. Ответ — язык, когда
 реплика прозвучала. Лента реплик и голоса во времени — орган разговора (`Talk`); дословной нити разговора рядом с полем
 нет: сказанное живёт волнами и эпизодами, дословное забывается и при припоминании строится заново (Sachs 1967; Potter &
 Lombardi 1990). Дверь текста (`read_into_field`) только ставит миги органов ключами мира.
@@ -54,9 +55,9 @@ class Talk:
 def read_into_field(rt: "Runtime", text: str, source: str, max_sentences: "int | None" = None) -> dict:
     """ДВЕРЬ ТЕКСТА: текст → звук во времени мира: слово звучит субстрату целиком своим временем (`BeliefCore.sound`) вслед
     за ещё звучащим тем же голосом (`source`; разные голоса звучат разом), узнаётся резонансом своей волны; прожитое ложится
-    ключами мира, когда прозвучало (`Runtime.at`), мигами органов: конец слова, точка, пустая строка, конец реплики —
-    слушание уха (`Listening`); на точке — эпизод (`Hippocampus.lay`); на конце реплики одно слово собеседника — имя вещи
-    под взглядом (совместное внимание). Времени дверь не двигает — его живёт мир (`Runtime.live`, `Runtime.hear_out`).
+    ключами мира, когда прозвучало (`Runtime.at`), мигами органов: точка, пустая строка, конец реплики — слушание уха
+    (`Listening`); на точке — эпизод (`Hippocampus.lay`); одно слово собеседника — имя вещи под взглядом (совместное
+    внимание: взгляд держит вещь, когда слово приходит). Времени дверь не двигает — его живёт мир (`Runtime.live`, `Runtime.hear_out`).
     Коды — до замка (рот говорит секундами); волна слова — код уха в фазах среды (`BeliefCore.project`). → {sentences,
     end — с мира, episodes — когда прозвучит}."""
     from hearing.ear import Listening
@@ -72,9 +73,15 @@ def read_into_field(rt: "Runtime", text: str, source: str, max_sentences: "int |
             paras.append(said)
     n_words = sum(len(phs) for said in paras for phs in said)
     laid = {"sentences": sum(len(said) for said in paras), "episodes": []}
+    one = paras[0][0][0][:2] if source == "user_message" and n_words == 1 else None   # (слово, волна)
     with rt._core:
+        from memory.field import GRAIN_S
         bc = rt.substrate.belief_core
-        t = rt.speaks_until(source)                               # голос идёт вслед за ещё звучащим собой
+        # голос идёт вслед за ещё звучащим собой; звук приходит к уху не раньше следующего зерна
+        t = max(rt.speaks_until(source), float(rt._clock) + GRAIN_S)
+        if one is not None:
+            # совместное внимание: взгляд держит вещь, когда приходит её слово, — одно слово собеседника называет её
+            rt.thing.name_attended(one[0], one[1], rt.place.where(), rt.gaze.fixation)
         heard = Listening()
         for said in paras:
             for phs in said:
@@ -84,11 +91,10 @@ def read_into_field(rt: "Runtime", text: str, source: str, max_sentences: "int |
                     bc.sound(k, ph, t, t + T)
                     t += T
                     keyed.append((k, ph))
-                    rt.at(t, lambda k=k, ph=ph: heard.word(rt.substrate.belief_core, k, ph))
                 rt.at(t, lambda keyed=keyed: _sentence_heard(rt, heard, keyed, source, laid))
+                t += GRAIN_S                                        # точка — зерно уха: звучит свёрнутое, цепь закрыта
             rt.at(t, lambda: heard.close(rt.substrate.belief_core, 1))
-        one = paras[0][0][0][:2] if source == "user_message" and n_words == 1 else None   # (слово, волна)
-        rt.at(t, lambda: _turn_heard(rt, heard, one))
+        rt.at(t, lambda: heard.close(rt.substrate.belief_core, 2))
         rt.talk.sounds(source, t)
         laid["end"] = t
     return laid
@@ -100,12 +106,6 @@ def _sentence_heard(rt: "Runtime", heard, keyed: list, source: str, laid: dict) 
     laid["episodes"].append(rt.substrate.hippocampus.lay([k for k, _p in keyed], source, code))
 
 
-def _turn_heard(rt: "Runtime", heard, one) -> None:
-    """Конец реплики: слушание уха (свёртка реплики); одно слово собеседника (`one` — (слово, волна)) — имя вещи под
-    взглядом."""
-    heard.close(rt.substrate.belief_core, 2)
-    if one is not None:
-        rt.thing.name_attended(one[0], one[1], rt.place.here(), rt.gaze.fixation)
 
 
 def field_theme(bc, k: int = 64) -> list:

@@ -189,40 +189,34 @@ class Ear:
 
 
 class Listening:
-    """Слушание одной реплики — закон слуха на среде: конец слова (ребро «что за чем» — Хебб во времени), точка (звезда
-    со-удержания — единица на слово, свёртка предложения), закрытие этажа — один закон на каждом (`close`): целые этажа
-    ниже сворачиваются в одно (Hasson et al. 2008; Lerner et al. 2011)."""
+    """Слушание одной реплики — ключи мира на среде: точка сворачивает предложение, пустая строка — абзац, конец реплики —
+    реплику, один закон на каждом этаже (`wrap`; Hasson et al. 2008; Lerner et al. 2011); свёрнутое ЗВУЧИТ этажу зерно уха —
+    целое приходит, как слово, и его «что за чем» и со-удержание растут сами (закон зерна среды). Синапсов ухо не сажает."""
 
     def __init__(self):
-        self.prev = None                 # (узел, фазы) прошлого слова предложения
         self.parts: list = [[], []]      # целые предложений абзаца · целые абзацев реплики
 
-    def word(self, bc, k: str, ph) -> None:
-        """Конец слова: ребро прежнее → это."""
-        prev = self.prev
-        if prev is not None and prev[0] != k:
-            bc.plant_edge(prev[1], ph, durable=(prev[0], k))
-        self.prev = (k, ph)
+    @staticmethod
+    def _sounds(bc, whole) -> None:
+        """Целое звучит этажу одно зерно уха — с прожитого часа среды."""
+        from memory.field import GRAIN_S
+        if whole is not None:
+            bc.sound(whole, bc.phases(whole), bc.lived_to, bc.lived_to + GRAIN_S)
 
     def sentence(self, bc, keyed: list):
-        """Точка: звезда со-удержания (единица на слово), свёртка предложения. → адрес предложения (суперпозиция)."""
-        self.prev = None
-        if len(keyed) > 1:
-            wa = 1.0 / (len(keyed) - 1)
-            for i, (a, pa) in enumerate(keyed):
-                for b, pb in keyed[i + 1:]:
-                    if a != b:
-                        bc.plant_assoc(pa, pb, weight=wa, durable=(a, b))
+        """Точка: свёртка предложения звучит этажу. → адрес предложения (суперпозиция)."""
         ck = bc.wrap(keyed)
         if ck is not None:
             self.parts[0].append((ck, bc.phases(ck)))
+            self._sounds(bc, ck)
         return bc.superpose([k for k, _p in keyed])
 
     def close(self, bc, floor: int) -> None:
-        """Конец этажа `floor` (1 — абзац: пустая строка, 2 — реплика): его части — в одну свёртку; одна часть — сама себе
-        целое и идёт этажом выше как есть."""
+        """Конец этажа `floor` (1 — абзац: пустая строка, 2 — реплика): его части — в одну свёртку, она звучит; одна часть —
+        сама себе целое и идёт этажом выше как есть."""
         ps, self.parts[floor - 1] = self.parts[floor - 1], []
         whole = bc.wrap(ps)
+        self._sounds(bc, whole)
         part = (whole, bc.phases(whole)) if whole is not None else (ps[0] if ps else None)
         if floor < len(self.parts) and part is not None:
             self.parts[floor].append(part)

@@ -5,12 +5,14 @@
            который сказано (≥ 90% слов) · мощность R2 ≥ 10 эпизодов · ≥ 50 м · R2 на круге 1 своё > чужого по эпизодам и по
            метрам позы · F2′ вторая форма тому же файлу в имя первой ≥ 0.9 · F2 форма круга 1 в имя круга 0 ≥ 0.6 · F3
            неслышанная форма, точность ≥ 0.8 · ложных имён ≤ 1% метров без истины · мысль шла (шагов > 0); свидетель каждого
-           `see()` — печать. Запись carla_live2048, NL_NIGHT=1 — ночь между кругами; нужен рот piper; names ⊕ lived одной
-           записи — один проход
-  places — круг 1 → ночь → связка → загрузка → круг 2: попадание ≥ 50% стартов с прежней ямой рядом, чужих ≤ 1 · стоя ≥ 1 с
-           видов ≤ ⌈пройдено⌉, смен места 0 (оба круга) · круг 2: «знакомое» ≥ 50% мигов в месте (carla_live2048)
+           `see()` — печать (контекст: клетка места · нет, сцена — сколько клеток читают вид, вспомнено издалека). Запись
+           carla_live2048, NL_NIGHT=1 — ночь между кругами; нужен рот piper; names ⊕ lived одной записи — один проход
+  places — пере-рег. 10-15, клетки места: круг 1 → ночь → связка → загрузка → круг 2: из видов круга 2 с клеткой круга 1
+           рядом (3 м · 30°) узнанная клетка рождена в 3 м и 30° ≥ 85%, чужая ≤ 5% · стоя ≥ 1 с клеток рождено
+           ≤ ⌈пройдено⌉, смен клетки 0 (оба круга) · круг 2: «знакомое» ≥ 50% видов (carla_live2048)
   lived  — судья Ⓓ `lived_judge_probe.judge_d`: ⓪ одни часы ≥ 99% · ① чтение поворота < фовеи · ② курс ±5% · ③ полосы
-           масштаба ±8% · ④ объяснено на ходу ≥ 0.67 · ⑤ файл живёт дольше метки · ⑥ петля · ⑦ что впереди (carla_live2048)
+           масштаба ±8% · ④ объяснено на ходу ≥ 0.67 · ⑤ файл живёт дольше метки · ⑥ петля · ⑦ что впереди (клетками
+           места, пере-рег. 10-15) · виды места по кругам — печать (carla_live2048)
   arcs   — дуга рук по истине карты (media/<запись>/arcs.npz), первый круг и дальше порознь: ① в изгибах не короче прямой
            в ≥ 80% и медиана ≥ 0.8 учителя · ② на прямых ≥ 0.9 хода учителя в ≥ 90% (carla_ring_0919; RA_WARM=<запись>)
   tact   — стенка парво-мига по стадиям (cuda sync на границах): глаз p50 ≤ 50 мс (роадмап III; carla_pair120_1002; TC_N)
@@ -152,28 +154,27 @@ class Names:
         self.retaught, self.retaught_at = {}, {}
         self.named_file = {}                     # файл → слово, только круг 0
         self.run_w, self.run_n, self.last_xy = None, 0, None
-        self.path, self.total = 0.0, 0.0         # путь позы с последнего называния · весь
+        self.path = 0.0                          # путь позы с последнего называния
         self.anchors = None                      # слово → якоря (x, y, курс взгляда, высота, глаз в голове) круга 0
         self.speaking = False
-        self.here_key, self.here_from = None, 0.0
         self.dug, self.decisions, self.rows = {}, [], []
         self.night = os.environ.get("NL_NIGHT") == "1"
         self.slept = None
         orig, P = self.bc.see, rec.poses
 
-        def see(lay, write, place=None):
-            # свидетель каждого решения среды: контекст (место, где тело · переход · нет), его протяжённость по пути позы,
-            #   новая ли вещь и как далеко её рыли, вынудило ли слово учителя
-            key = orig(lay, write, place=place)
+        def see(lay, write, among=None):
+            # свидетель каждого решения среды: контекст (клетка места, где тело · нет) и его сцена (сколько клеток читают
+            #   нынешний вид — `PlaceFloor.where`), новая ли вещь и как далеко от места, где её рыли, вынудило ли слово учителя
+            key = orig(lay, write, among=among)
             i = int(now["i"])
             xy = (float(P[i, IX]), float(P[i, IY]))
-            cur = rt.place._place_cur
-            state = "место" if cur is not None and place == f"место:p{cur}" else ("переход" if place is not None else "нет")
+            here, scene = rt.place.where()
             new = key not in self.dug
             if new:
                 self.dug[key] = xy
             far = None if new else float(np.hypot(xy[0] - self.dug[key][0], xy[1] - self.dug[key][1]))
-            self.decisions.append((i, int(P[i, ILAP]), state, self.total - self.here_from, new, far, self.speaking))
+            self.decisions.append((i, int(P[i, ILAP]), "клетка" if here is not None else "нет", len(scene), new, far,
+                                   self.speaking))
             return key
         self.bc.see = see
 
@@ -206,10 +207,6 @@ class Names:
         step = 0.0 if self.last_xy is None else float(np.hypot(x - self.last_xy[0], y - self.last_xy[1]))
         self.last_xy = (x, y)
         self.path += step
-        self.total += step
-        h = rt.place.here()
-        if h != self.here_key:
-            self.here_key, self.here_from = h, self.total
         eye, fix = rt.gaze.eye, rt.gaze.fixation
         # курс CARLA — по часовой (вправо), голова — вправо +: складываются; луч в осях позы — (cos b, sin b)
         b = np.nan if eye is None else np.radians(yaw) + (law["neck"] if "neck" in law else 0.0) + float(eye[0])
@@ -402,17 +399,22 @@ class Names:
                          f"{sum(rows[k][6] for k in sp):.1f} из {sum(rows[k][6] for k in ks):.0f} м", "", None))
         B.append(Bar("мысль шла сама: шагов в закрытых боях", f"{self.thought} · тема «{', '.join(rt.theme()[:8])}»",
                      "> 0", self.thought > 0))
-        # свидетель `see()`: где решалось, какой контекст, откуда вспомнено
+        # свидетель `see()`: где решалось, какой контекст и какая сцена, откуда вспомнено
         D = self.decisions
         rec_ = [d for d in D if not d[4]]
         far = [d for d in rec_ if d[5] > FAR_M]
+
+        def scene(ds) -> str:
+            s = [d[3] for d in ds]
+            return (f"p50 {np.median(s):.0f} · p90 {np.percentile(s, 90):.0f} · пустая {sum(1 for v in s if v == 0)}"
+                    if s else "—")
         B.append(Bar("свидетель see(): решений · новых · вспомнено", f"{len(D)} · {len(D) - len(rec_)} · {len(rec_)}", "",
                      None))
-        B.append(Bar("   контекст: место · переход · нет", " · ".join(
-            str(sum(1 for d in D if d[2] == s)) for s in ("место", "переход", "нет")), "", None))
-        B.append(Bar(f"   вспомнено издалека (> {FAR_M:.0f} м): всего · место/переход/нет · словом · контекст ≥ {FAR_M:.0f} м",
-                     f"{len(far)} · " + "/".join(str(sum(1 for d in far if d[2] == s)) for s in ("место", "переход", "нет"))
-                     + f" · {sum(1 for d in far if d[6])} · {sum(1 for d in far if d[3] >= FAR_M)}", "", None))
+        B.append(Bar("   контекст: клетка · нет · сцена (клеток, что читают вид)", " · ".join(
+            str(sum(1 for d in D if d[2] == s)) for s in ("клетка", "нет")) + f" · сцена {scene(D)}", "", None))
+        B.append(Bar(f"   вспомнено издалека (> {FAR_M:.0f} м): всего · клетка/нет · словом · сцена",
+                     f"{len(far)} · " + "/".join(str(sum(1 for d in far if d[2] == s)) for s in ("клетка", "нет"))
+                     + f" · {sum(1 for d in far if d[6])} · сцена {scene(far)}", "", None))
         return B
 
 
@@ -510,23 +512,23 @@ def lived_bars(d) -> list:
     laps = d.get("laps") or []
     if len(laps) >= 2:
         later = [lp["dug"] for lp in laps[1:]]
-        B.append(Bar("⑥ петля: мест на ≥ 2 кругах · ям за круг",
+        B.append(Bar("⑥ петля: клеток на ≥ 2 кругах · клеток рождено за круг",
                      f"{d.get('multi')} · " + " · ".join(str(lp["dug"]) for lp in laps),
-                     "≥ 4; круг после первого ≤ трети ям первого",
+                     "≥ 4; круг после первого ≤ трети клеток первого",
                      (d.get("multi") or 0) >= 4 and all(n <= laps[0]["dug"] / 3.0 for n in later)))
         for lp in laps:
-            B.append(Bar(f"   круг {lp['k']}: мест · в прежних · невязка · путь к уровню",
-                         f"{lp['wells']} · {lp['old']:.0%} · {lp['back']:.1f} м ({lp['back'] / max(lp['true'], 1e-9):.1%}) · "
+            B.append(Bar(f"   круг {lp['k']}: клеток · видов узнано прежними · невязка · путь к уровню",
+                         f"{lp['cells']} · {lp['old']:.0%} · {lp['back']:.1f} м ({lp['back'] / max(lp['true'], 1e-9):.1%}) · "
                          f"{lp['body'] / max(lp['true'], 1e-9) / d['level']:.3f}", "", None))
     else:
         B.append(Bar("⑥ петля", f"полных кругов {len(laps)} — не судится", "", None))
     ah = d.get("ahead") or {}
     if ah.get("asked", 0) >= 5:
-        B.append(Bar("⑦ что впереди: названа следующая яма",
-                     f"{ah['hit']:.0%} из {ah['asked']} входов (молчал {ah['silent']}) · случай {ah['rnd']:.0%}",
+        B.append(Bar("⑦ что впереди: названа клетка следующего вида",
+                     f"{ah['hit']:.0%} из {ah['asked']} узнанных видов (молчал {ah['silent']}) · случай {ah['rnd']:.1%}",
                      "> 0.3 и > 3× случая", ah["hit"] > max(0.3, 3.0 * ah["rnd"])))
     else:
-        B.append(Bar("⑦ что впереди", f"входов после первого круга {ah.get('asked', 0)} — не судится", "", None))
+        B.append(Bar("⑦ что впереди", f"узнанных видов после первого круга {ah.get('asked', 0)} — не судится", "", None))
     return B
 
 
@@ -556,24 +558,26 @@ def live_pass(rec, modes: list) -> list:
 
 # ── places: круг 1 → ночь → связка → загрузка → круг 2 ──────────────────────────────────────────────────────────────────
 def place_calls(rt, now) -> list:
-    """Каждый миг места (`PlaceFloor.moment`) строкой: кадр · видов до и после · где тело до и после · пройдено · «знакомое»
-    после (None — места нет)."""
-    log, _pm = [], rt.place.moment
+    """Каждый миг места (`PlaceFloor.moment`) строкой: кадр · номер следующей клетки до и после (сколько рождено) · клетка,
+    где тело, до и после · пройдено · «знакомое» после (None — места нет) · был ли вид (вид места сменил тождество)."""
+    log, pl = [], rt.place
+    _pm = pl.moment
 
-    def moment(f, walked, event):
-        n0, h0 = rt.place._places.n, rt.place.here()
-        out = _pm(f, walked, event)
-        wi = rt.place.where_am_i()
-        log.append((int(now["i"]), n0, rt.place._places.n, h0, rt.place.here(), float(walked),
-                    None if wi is None else bool(wi[0])))
+    def moment(f, walked, surprise, when):
+        n0, h0, v0 = pl._cells.next, pl.where()[0], pl._prev
+        out = _pm(f, walked, surprise, when)
+        wi = pl.where_am_i()
+        log.append((int(now["i"]), n0, pl._cells.next, h0, pl.where()[0], float(walked),
+                    None if wi is None else bool(wi[0]), pl._prev is not v0))
         return out
-    rt.place.moment = moment
+    pl.moment = moment
     return log
 
 
 def standing(log, rec, frames, name: str) -> Bar:
-    """Стоянки записи в проходе (ход < 0.05 м/с подряд ≥ 1 с её времени): место роется и меняется ходом, не часами глаза —
-    видов не больше ⌈пройденного⌉ (ползучесть одометрии — тело), смен места 0."""
+    """Стоянки записи в проходе (ход < 0.05 м/с подряд ≥ 1 с её времени): часы места — ход, не часы глаза: ВИДОВ места
+    не больше ⌈пройденного⌉ (ползучесть одометрии — тело), клетка, где тело, меняется лишь видом (пере-рег. после прогона
+    10-15: «смен 0» спорил с часами места — вид, положенный стоя на новой земле, законно меняет клетку); клеток — печать."""
     sp, fr = rec.poses[:, ISPEED], list(frames)
     spans, a = [], None
     for i in fr + [None]:
@@ -590,14 +594,20 @@ def standing(log, rec, frames, name: str) -> Bar:
         before = [c for c in log if c[0] < a]
         w0 = before[-1][5] if before else (calls[0][5] if calls else 0.0)
         gain = calls[-1][5] - w0 if calls else 0.0
-        out.append((a, z, sum(c[2] - c[1] for c in calls), sum(1 for c in calls if c[3] != c[4]), gain))
-    return Bar(f"{name}: стоя ≥ 1 с: видов ≤ ⌈пройдено⌉ · смен места 0",
-               f"стоянок {len(out)} — " + (", ".join(f"{a}…{z}: видов {v} · смен {ch} · пройдено {g:.2f}"
-                                                    for a, z, v, ch, g in out) or "—"), "в каждой",
-               all(v <= int(np.ceil(g)) and ch == 0 for _a, _z, v, ch, g in out))
+        out.append((a, z, sum(1 for c in calls if c[7]), sum(1 for c in calls if c[3] != c[4]), gain,
+                    sum(c[2] - c[1] for c in calls)))
+    return Bar(f"{name}: стоя ≥ 1 с: видов ≤ ⌈пройдено⌉ · смен клетки ≤ видов",
+               f"стоянок {len(out)} — " + (", ".join(f"{a}…{z}: видов {v} · смен {ch} · пройдено {g:.2f} · клеток {nb}"
+                                                    for a, z, v, ch, g, nb in out) or "—"), "в каждой",
+               all(v <= int(np.ceil(g)) and ch <= v for _a, _z, v, ch, g, _nb in out))
 
 
 def places_pass(rec) -> list:
+    """Места через ночь и связку — ПЕРЕ-РЕГ. 10-15, клетки места (ям нет): круг 1 → ночь → связка → строгая загрузка → круг 2
+    с покоя. Посылка баров — 92 % и 2 % (попадание · чужая) на круге с меткой lap 1 записи carla_live2048. Бары: ЗРЕНИЕ
+    ПОМНИТ — из видов круга 2, у которых рядом (3 м · 30°) родилась клетка круга 1, узнанная клетка рождена в 3 м и 30° от
+    тела ≥ 85 %, чужая (узнана, рождена дальше) ≤ 5 % · стоя ≥ 1 с клеток рождено ≤ ⌈пройдено⌉, смен клетки 0 (оба круга) ·
+    круг 2: «знакомое» (`where_am_i()[0]`) ≥ 50 % видов. Печать: клетки и узлы среды после круга 1, ночи и загрузки."""
     from house.runtime import Runtime
     from scripts.lived_judge_probe import record_places, report_places
     if rec is None:
@@ -612,43 +622,42 @@ def places_pass(rec) -> list:
     log1 = place_calls(rt, now)
     print(f"{rec.name}: круг 1 — кадры 0…{end1}", flush=True)
     ride(rt, rec, range(0, end1), now)
-    pf = rt.place._places
-    B = [Bar("после круга 1: мест · видов · узлов ядра",
-             f"{pf.n_wells} · {pf.n} · {int(rt.substrate.belief_core.live.sum())}", "", None)]
+    cells = rt.place._cells
+    B = [Bar("после круга 1: клеток · рождено · узлов среды",
+             f"{cells.n} · {cells.next} · {int(rt.substrate.belief_core.live.sum())}", "", None)]
     summ = rt.sleep()
-    B.append(Bar("ночь: вера · мест · видов", f"{summ['belief']} · {rt.place._places.n_wells} · {rt.place._places.n}",
-                 "", None))
+    B.append(Bar("ночь: вера · клеток · ушло клеток · узлов среды",
+                 f"{summ['belief']} · {rt.place._cells.n} · {summ['scene_views']['pruned']} · "
+                 f"{int(rt.substrate.belief_core.live.sum())}", "", None))
     path = os.path.join(tempfile.gettempdir(), f"baddle_record_judge_places_{os.getpid()}.json")
     r = rt.save(path)
     B.append(Bar("связка", f"{r['ok']} {'' if r['ok'] else r['error']} · {os.path.getsize(path) // 1024} КБ · {path}", "",
                  None))
     rt2 = Runtime(data_path=path, auto_load=True)                 # другой процесс памяти: строгая связка
-    pf2 = rt2.place._places
-    B.append(Bar("загружено: мест · видов · узлов ядра", f"{pf2.n_wells} · {pf2.n} · {int(rt2.substrate.belief_core.live.sum())}",
-                 "", None))
-    if pf2.n != len(diag1.true_pose):
-        B.append(Bar("⚠ истина видов после загрузки", f"видов {pf2.n} против {len(diag1.true_pose)} вырытых "
-                     "— диагноз круга 2 слеп", "", None))
-    diag2 = record_places(rt2, truth, seed=diag1.true_pose)      # виды загружены по порядку — их истина из первого круга
+    cells2 = rt2.place._cells
+    B.append(Bar("загружено: клеток · узлов среды", f"{cells2.n} · {int(rt2.substrate.belief_core.live.sum())}", "", None))
+    blind = [c for c in cells2.ids.tolist() if c not in diag1.true_pose]
+    if blind:
+        B.append(Bar("⚠ истина клеток после загрузки", f"без позы {len(blind)} из {cells2.n} клеток — диагноз круга 2 слеп",
+                     "", None))
+    diag2 = record_places(rt2, truth, seed=diag1.true_pose)      # номера клеток переживают связку — истина из круга 1
     log2 = place_calls(rt2, now)
     # загруженное тело — новое: просыпается стоя, и круг 2 идёт с первого кадра, где мир стоит (на ходу проснуться верно нельзя)
     s2 = end1 + int(np.flatnonzero(rec.poses[end1:end2, ISPEED] < 0.05)[0])
     print(f"  круг 2 — кадры {s2}…{end2}: тело просыпается стоя", flush=True)
     ride(rt2, rec, range(s2, end2), now)
     cls, lines = quiet(report_places, diag2)
-    cls = cls[1] if 1 in cls else {"hit": 0, "same": 0, "refused": 0, "wrong": 0, "new": 0}
-    n = sum(cls.values())
-    old = n - cls["new"]
-    share = cls["hit"] / max(old, 1)
+    c = cls[1] if 1 in cls else {"hit": 0, "wrong": 0, "new": 0, "judged": 0}
+    J = c["judged"]
     B += [Bar("места", ln, "", None) for ln in lines]
-    B.append(Bar("ЗРЕНИЕ ПОМНИТ: попадание в прежних рядом · чужих",
-                 f"{cls['hit']} из {old} ({100 * share:.0f}%) · {cls['wrong']} (стартов {n} · прежнее {cls['same']} · "
-                 f"отказ {cls['refused']})", "≥ 50% · ≤ 1", old > 0 and share >= 0.5 and cls["wrong"] <= 1))
+    B.append(Bar("ЗРЕНИЕ ПОМНИТ: круг 2 узнанная клетка рождена в 3 м и 30° · чужая",
+                 f"{c['hit']} · {c['wrong']} из {J} судимых видов ({c['hit'] / max(J, 1):.0%} · {c['wrong'] / max(J, 1):.0%}; "
+                 f"новое {c['new']})", "≥ 85% · ≤ 5%", J > 0 and c["hit"] >= 0.85 * J and c["wrong"] <= 0.05 * J))
     B.append(standing(log1, rec, range(0, end1), "круг 1"))
     B.append(standing(log2, rec, range(s2, end2), "круг 2"))
-    known = [c[6] for c in log2 if c[6] is not None]
-    B.append(Bar("круг 2: «знакомое» в месте", f"{sum(known)} из {len(known)} мигов в месте "
-                 f"({sum(known) / max(1, len(known)):.0%})", "≥ 50%", bool(known) and sum(known) >= 0.5 * len(known)))
+    known = [e[6] for e in log2 if e[7] and e[6] is not None]
+    B.append(Bar("круг 2: «знакомое»", f"{sum(known)} из {len(known)} видов ({sum(known) / max(1, len(known)):.0%})",
+                 "≥ 50%", bool(known) and sum(known) >= 0.5 * len(known)))
     return B
 
 

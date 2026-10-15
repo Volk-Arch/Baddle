@@ -80,19 +80,25 @@ def _life(seed: int, night: bool) -> dict:
     thing = rt.thing
     walked = [0.0]
     out = {"own": 0, "named_enc": 0, "foreign_enc": 0, "false": 0, "looks_unnamed": 0, "settled": {}, "place_ok": 0,
-           "visits": 0, "key0": {}, "place0": {}}
+           "visits": 0, "key0": {}}
+    born_at: dict = {}                                             # клетка места → (место мира, круг), где родилась (истина судьи)
+    now_lap = [0]
 
     def frame(view, at, saccade, p, event):
         walked[0] += 0.5
         with rt._core:
-            w = thing.moment(view, None if at is None else (at[0], at[1], 0.05), saccade, rt.place.here(), rt.gaze.fixation)
-            # событие мира — переход между местами судьи: из ряда вон, не разрыв (меньше `TORN`)
-            rt.place.moment(world.layout(p), walked[0], HALF_SATURATED if event else 0.0)
+            w = thing.moment(view, None if at is None else (at[0], at[1], 0.05), saccade, rt.place.where(), rt.gaze.fixation)
+            # переход между местами судьи — неожиданность из ряда вон, не разрыв (меньше `TORN`)
+            n0 = rt.place._cells.next
+            rt.place.moment(world.layout(p), walked[0], HALF_SATURATED if event else 0.0, rt._clock)
+            for cid in range(n0, rt.place._cells.next):
+                born_at[cid] = (p, now_lap[0])
         thing.carry(lambda wh: np.zeros_like(wh), DT, rt.gaze.fixation)
         rt.live(DT)
         return w
 
     for lap in (0, 1):
+        now_lap[0] = lap
         if lap == 1 and night:
             with rt._core:
                 rt.sleep()
@@ -113,12 +119,12 @@ def _life(seed: int, night: bool) -> dict:
                             rt.hear_out()
                         if lap == 1:
                             said[i].append(thing.looking_at(rt.gaze.fixation, rt.law)[0])
-            cur = rt.place._place_cur                             # где тело по органу места в конце визита
-            if lap == 0:
-                out["place0"][p] = cur
-            else:
+            cur = rt.place.where()[0]                              # клетка, где тело по органу места в конце визита
+            if lap == 1:
                 out["visits"] += 1
-                out["place_ok"] += int(cur is not None and cur == out["place0"][p])
+                wi = rt.place.where_am_i()                         # узнана клетка круга 0 того же места мира
+                out["place_ok"] += int(cur is not None and wi is not None and bool(wi[0]) and cur in born_at
+                                       and born_at[cur] == (p, 0))
             for i in idx:
                 w = thing._things.at_well(world.things[i]["at"])      # сон сменяет хранилище файлов — читать заново
                 key = thing._of[w] if w is not None and w in thing._of else None

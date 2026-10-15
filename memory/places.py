@@ -1,9 +1,12 @@
-"""Этаж места: ямы раскладок периферии; файл места — ПОРЯДОК его видов, без метров и позы (`docs/eye.md` §8): «где я» —
-сцена (раскладка садится в яму) и порядок (у какого вида прошлого прохода тело узнало себя); тело место не переставляет.
-Место живёт на СВОИХ часах — вид раз на высоту глаза хода (`Body.walked`): карта места пишется в ходьбе (O'Keefe & Nadel
-1978; Buzsáki 2002), стоя — нет; граница места — ошибка его же модели: вид, который место больше не читает (проём, поворот,
-площадь — границу места проходят, Radvansky & Copeland 2006); разрыв мира делает вид должным сразу и сбрасывает положение на
-маршруте (Jezek et al. 2011). Наружу — узлы «место:p» общего ядра и `where_am_i`.
+"""Этаж места — КЛЕТКИ МЕСТА (O'Keefe & Dostrovsky 1971): клетка — вид новой земли (раскладка периферии с поля); «где я» —
+клетка, к которой оседает вид (завершение образа — CA3), «что вокруг» — все клетки, что его читают (сцена — контекст вещи:
+объект-в-месте, Gaffan 1994). Улица — континуум: сходство видов падает с ходом плавно (0.72 · 0.55 · 0.46 · 0.33 · 0.17 на 0…3 ·
+3…10 · 10…20 · 20…40 · 40…80 м, `carla_live2048`, 10-15) — дискретного места с границей в ней нет (⊗ ямы мест, `rejected.md`).
+Узнаёт клетка старше того, что среда ещё держит (τ среды: где тело только что было, — не узнавание), читает — не ниже нижнего
+хвоста прожитого шага мира (сходства соседних видов: гладкость самой улицы, не решения органа); новая клетка вербуется, если
+узнанное не ближе обычного шага (медиана — завершение образа, а не дубль). Часы места — СВОИ: вид раз на высоту глаза хода
+(`Body.walked`; O'Keefe & Nadel 1978; Buzsáki 2002), стоя — нет; разрыв мира делает вид должным сразу (Jezek et al. 2011).
+Ночь спускает прожитое клеток законом дома; клетка ниже пола уходит. Наружу — `where` (клетка ⊕ сцена) и `where_am_i`.
 """
 from __future__ import annotations
 
@@ -17,149 +20,98 @@ _PLACE_STEP_VIEWS = 120.0
 _STEP_MIN = 30
 
 
-class PlaceField:
-    """Ямы мест: члены — единичные виды `V` (n × D, float32; без проекции — она съела бы разницу похожих) в ямах `well`, в
-    порядке прожитого; прожитое ямы `lived` (яма жива, пока оно > 0), норма шага `steps` (cos соседних видов той же ямы; часы —
-    свои виды), суммы видов по ямам — рост прототипа по мере рытья. Простые массивы под замком ядра, ширина — от рождения;
-    размер ямы — перепись `well`, сумма всех видов — сумма ям. Чтение — оседание к ближайшему члену (`docs/eye.md` §13)."""
+class PlaceCells:
+    """Клетки места: единичные виды `V` (n × D, float32; без проекции — она съела бы разницу похожих) с постоянными номерами
+    `id`, часом рождения `born` (с мира) и прожитым `lived` (сколько раз клетку узнали, с рождения); норма шага `steps` (cos
+    соседних видов; часы — свои виды). Простые массивы под замком ядра, ширина — от рождения."""
 
-    __slots__ = ("_V", "_well", "n", "lived", "steps", "_sum_w")
+    __slots__ = ("_V", "_id", "_born", "lived", "n", "next", "steps")
 
     def __init__(self, span: float, width: int):
         self._V = np.zeros((16, int(width)), dtype=np.float32)
-        self._well = np.zeros(16, dtype=np.int64)
-        self.n = 0                                                  # видов вырыто
-        self.lived = np.zeros(0, dtype=float)
-        self._sum_w = np.zeros((0, int(width)))
+        self._id = np.zeros(16, dtype=np.int64)
+        self._born = np.zeros(16, dtype=float)
+        self.lived = np.zeros(16, dtype=float)
+        self.n = 0
+        self.next = 0
         self.steps = Lived(float(span), _STEP_MIN, lower=True)
 
-    # ── члены ──
     @property
     def V(self) -> np.ndarray:
         return self._V[:self.n]
 
     @property
-    def well(self) -> np.ndarray:
-        return self._well[:self.n]
+    def ids(self) -> np.ndarray:
+        return self._id[:self.n]
 
-    @property
-    def n_wells(self) -> int:
-        """Живые ямы."""
-        return int(np.count_nonzero(self.lived > 0.0))
+    def add(self, v, at: float) -> int:
+        """Новая клетка вида `v` (единичный), рождённая в `at` (с мира). → её номер."""
+        k = self.n
+        if k == self._V.shape[0]:                                    # учёт, не физика: вдвое
+            g = max(16, k)
+            self._V = np.concatenate([self._V, np.zeros((g, self._V.shape[1]), dtype=np.float32)])
+            self._id = np.concatenate([self._id, np.zeros(g, dtype=np.int64)])
+            self._born = np.concatenate([self._born, np.zeros(g)])
+            self.lived = np.concatenate([self.lived, np.zeros(g)])
+        self._V[k], self._id[k], self._born[k], self.lived[k] = v, self.next, float(at), 1.0
+        self.n, self.next = k + 1, self.next + 1
+        return int(self._id[k])
 
-    def alive(self) -> np.ndarray:
-        return np.flatnonzero(self.lived > 0.0)
+    def read(self, v, older: float) -> tuple:
+        """Вид `v` оседает к ближайшей клетке, рождённой не позже `older` (с мира), если она читает его не ниже нижнего
+        хвоста прожитого шага; нормы нет — не читает никто. → (номер | None, cos)."""
+        if not self.steps.lived:
+            return None, 0.0
+        old = np.flatnonzero(self._born[:self.n] <= float(older))
+        if not old.size:
+            return None, 0.0
+        c = self.V[old] @ v
+        j = int(np.argmax(c))
+        return (int(self._id[old[j]]), float(c[j])) if c[j] >= self.steps.width() else (None, float(c[j]))
 
-    def well_count(self, w: int) -> int:
-        """Видов в яме `w` — перепись (0 — ямы нет: слита, ушла или не была)."""
-        return int(np.count_nonzero(self.well == int(w)))
+    def scene(self, v) -> frozenset:
+        """Клетки, что читают вид `v` (не ниже нижнего хвоста шага), — что вокруг; нормы нет — никого."""
+        if not self.steps.lived or not self.n:
+            return frozenset()
+        return frozenset(self.ids[self.V @ v >= self.steps.width()].tolist())
 
-    def _resum(self) -> None:
-        """Суммы видов по ямам с нуля."""
-        self._sum_w = np.zeros((int(self.lived.size), int(self._V.shape[1])))
-        np.add.at(self._sum_w, self.well, self.V.astype(np.float64))
+    def view_of(self, cid: int) -> "np.ndarray | None":
+        k = np.flatnonzero(self.ids == int(cid))
+        return self.V[int(k[0])] if k.size else None
 
-    # ── рытьё и чтение ──
-    def dig(self, view, same: "int | None" = None) -> int:
-        """Вид мига → яма `same` либо новая. cos к предшественнику в той же яме — образец нормы шага; часы — свои виды."""
-        v = unit(view)
-        if same is None:
-            same = int(self.lived.size)
-            self.lived = np.append(self.lived, 0.0)
-            self._sum_w = np.vstack([self._sum_w, np.zeros((1, self._sum_w.shape[1]))])
-        same, k = int(same), self.n
-        if k and int(self._well[k - 1]) == same:
-            self.steps.add(float(self._V[k - 1] @ v), float(k))
-        if k == self._V.shape[0]:                                   # учёт, не физика: вдвое, не меньше 16
-            grow = max(16, k)
-            self._V = np.concatenate([self._V, np.zeros((grow, self._V.shape[1]), dtype=np.float32)])
-            self._well = np.concatenate([self._well, np.zeros(grow, dtype=np.int64)])
-        self._V[k] = v
-        self._well[k] = same
-        self.n = k + 1
-        self._sum_w[same] += v
-        self.lived[same] += 1.0
-        return same
-
-    def read(self, view, among=None, upto: "int | None" = None) -> tuple:
-        """Вид оседает к ближайшему члену (`among` — ямы-кандидаты; `upto` — поле, каким оно было до захода) → (яма, член) или
-        (None, None) — никто: членов нет, кандидатов нет или лучший член дальше нормы шага (нормы нет — садится к
-        ближайшему)."""
-        V, well = self.V, self.well
-        if upto is not None:
-            V, well = V[:int(upto)], well[:int(upto)]
-        if V.shape[0] == 0:
-            return None, None
-        sel = np.ones(V.shape[0], dtype=bool) if among is None else np.isin(well, list(among))
-        if not sel.any():
-            return None, None
-        idx = np.flatnonzero(sel)
-        s = (V if idx.size == V.shape[0] else V[idx]) @ unit(view, np.float32)
-        j = int(np.argmax(s))
-        if float(s[j]) < self.steps.width():
-            return None, None
-        return int(well[idx[j]]), int(idx[j])
-
-    def merge(self, old: int, new: int) -> None:
-        """Яма `old` — край `new` («та же яма шире»): виды и прожитое переходят в `new`."""
-        old, new = int(old), int(new)
-        w = self.well
-        w[w == old] = new
-        self._sum_w[new] += self._sum_w[old]
-        self._sum_w[old] = 0.0
-        self.lived[new] += self.lived[old]
-        self.lived[old] = 0.0
-
-    def mean(self, w: int) -> "np.ndarray | None":
-        """Средний вид ямы — ожидание для глаза; ямы нет — None."""
-        c = self.well_count(w)
-        return None if c == 0 else self._sum_w[int(w)] / c
-
-    def portrait(self, w: int) -> "np.ndarray | None":
-        """Портрет для ядра: средний вид ямы минус средний прочих (места делят дорогу и небо); ямы нет — None."""
-        w = int(w)
-        c = self.well_count(w)
-        if c == 0:
-            return None
-        own = self._sum_w[w] / c
-        rest = self.n - c
-        if rest == 0:
-            return unit(own)
-        return unit(own - (self._sum_w.sum(axis=0) - self._sum_w[w]) / rest)
-
-    def night(self, factor: float = NIGHT_FACTOR, floor: float = NIGHT_FLOOR) -> tuple:
-        """Прожитое ослабевает (`downscaled`); яма ниже пола уходит со своими видами; норма шага держит возраст своих
-        величин (часы — виды, их стало меньше: так просыпается история из связки). → (ушедшие ямы, остались ли виды —
-        маска прежних номеров видов; номера оставшихся сдвигаются)."""
-        self.lived = downscaled(self.lived, factor, floor)
-        gone = [int(w) for w in self.alive() if self.lived[w] < float(floor)]
-        keep = ~np.isin(self.well, gone)
-        if gone:
-            k = int(keep.sum())
-            self._V[:k] = self.V[keep]
-            self._well[:k] = self.well[keep]
-            self.n = k
-            self.lived[gone] = 0.0
-            self._resum()
-            self.steps.restore(self.steps.to_list())
-        return gone, keep
+    def night(self, factor: float = NIGHT_FACTOR, floor: float = NIGHT_FLOOR) -> int:
+        """Прожитое ослабевает (`downscaled`); клетка ниже `floor` уходит; норма шага держит возраст своих величин. → сколько
+        ушло."""
+        lv = downscaled(self.lived[:self.n], factor, floor)
+        keep = lv >= float(floor)
+        k = int(keep.sum())
+        gone = self.n - k
+        for a in ("_V", "_id", "_born"):
+            arr = getattr(self, a)
+            arr[:k] = arr[:self.n][keep]
+        self.lived[:k] = lv[keep]
+        self.n = k
+        self.steps.restore(self.steps.to_list())
+        return gone
 
     def mass(self) -> float:
         """Сумма прожитого — доля в давлении сна."""
-        return float(self.lived.sum())
+        return float(self.lived[:self.n].sum())
 
     def to_dict(self) -> dict:
-        return {"span": float(self.steps.span), "V": self.V.tolist(), "well": self.well.tolist(), "lived": self.lived.tolist(),
-                "steps": self.steps.to_list()}
+        return {"span": float(self.steps.span), "V": self.V.tolist(), "id": self.ids.tolist(),
+                "lived": self.lived[:self.n].tolist(), "next": int(self.next), "steps": self.steps.to_list()}
 
     @classmethod
-    def from_dict(cls, d: dict, width: int) -> "PlaceField":
+    def from_dict(cls, d: dict, width: int) -> "PlaceCells":
+        """Клетки из связки: все рождены до сна — среда их не держит."""
         t = cls(float(d["span"]), width)
         V = np.asarray(d["V"], dtype=np.float32).reshape(-1, int(width))
-        t._V, t._well, t.n = V, np.asarray(d["well"], dtype=np.int64), int(V.shape[0])
-        t.lived = np.asarray(d["lived"], dtype=float)
+        n = V.shape[0]
+        t._V, t._id = V, np.asarray(d["id"], dtype=np.int64)
+        t._born, t.lived = np.full(n, -np.inf), np.asarray(d["lived"], dtype=float)
+        t.n, t.next = n, int(d["next"])
         t.steps.restore(d["steps"])
-        t._resum()
         return t
 
 
@@ -177,14 +129,13 @@ class PlaceFloor:
 
     def __init__(self, rt):
         self.rt = rt
-        self._places = PlaceField(_PLACE_STEP_VIEWS, self.layout_width())   # ямы мест
-        self._place_cur = None
+        self._cells = PlaceCells(_PLACE_STEP_VIEWS, self.layout_width())
+        self._here = None                  # клетка, где тело
+        self._known = False                # клетка узнана (не рождена этим видом)
+        self._scene: frozenset = frozenset()
+        self._prev = None                  # прошлый вид — образец шага мира
         self._walked = None                # высот глаза
-        self._place_tent = None            # яма, рождённая на этом входе
-        self._place_n0 = 0                 # видов при входе в место
-        self._place_from = None
         self._since = 0.0                  # ход от последнего вида, высот глаза
-        self._place_at = None              # вид, у которого тело узнало себя: положение порядком, не поза
 
     @staticmethod
     def layout_width() -> int:
@@ -192,50 +143,29 @@ class PlaceFloor:
         from vision.eye import ORIENTS, RINGS, SPOKES
         return (RINGS - 2 * RINGS // 3) * SPOKES * ORIENTS + 2 * RINGS * SPOKES
 
-    def _route_wells(self, pf) -> list:
-        """Ямы, которых маршрут ждёт порядком: узнанного вида и следующего."""
-        if self._place_at is None:
-            return []
-        n = min(int(self._place_n0), int(pf.n))
-        return sorted({int(pf.well[j]) for j in (int(self._place_at), int(self._place_at) + 1) if 0 <= j < n})
+    def where(self) -> tuple:
+        """Где тело → (клетка | None, сцена — клетки, что читают нынешний вид)."""
+        return self._here, self._scene
 
-    @staticmethod
-    def _place_index(view) -> "int | None":
-        v = str(view or "")
-        return int(v[1:]) if v.startswith("p") and v[1:].isdigit() else None
-
-    def here(self) -> "str | None":
-        """Где тело — узел места; до первого вида — нигде."""
-        return f"место:p{self._place_cur}" if self._place_cur is not None else None
-
-    def expected(self, view) -> "np.ndarray | None":
-        """Раскладка ожидаемого места (`view` — «p…») — средняя его видов; None — не место."""
-        w = self._place_index(view)
-        return self._places.mean(w) if w is not None else None
-
-    def ahead(self) -> dict:
-        """Что за этим местом: шаг ядра «что за чем» (`step_from`, как у слов) от нынешнего места к сильнейшему месту →
-        {view, confidence — проекция шага ≤ 1}."""
-        _empty = {"view": None, "confidence": 0.0}
-        bc = self.rt.substrate.belief_core
-        cur = self._place_cur
-        if cur is None:
-            return dict(_empty)
-        k, sc = bc.step_from(f"место:p{cur}", kind="место:")
-        if k is None:
-            return dict(_empty)
-        return {"view": k[len("место:"):], "confidence": round(float(min(1.0, sc)), 3)}
+    def ahead(self) -> "int | None":
+        """Что ждётся за узнанной клеткой — клетка, рождённая вслед за ней на том проходе (порядок прожитого); не узнано или
+        за ней ничего — None."""
+        if not self._known or self._here is None:
+            return None
+        nxt = int(self._here) + 1
+        return nxt if self._cells.view_of(nxt) is not None else None
 
     def next_layout(self) -> "np.ndarray | None":
-        """Раскладка места, которое ждётся следующим (`ahead`) — взгляду: там мир меняется в место; None — ничего не ждётся.
-        Раз на миг, до шага мира (зовущий держит `rt._core`)."""
+        """Раскладка того, что ждётся впереди (`ahead`) — взгляду: там мир меняется в знакомое; None — ничего не ждётся. Раз на
+        миг, до шага мира (зовущий держит `rt._core`)."""
         a = self.ahead()
-        return None if float(a["confidence"]) <= 0.0 else self.expected(a["view"])
+        return None if a is None else self._cells.view_of(a)
 
     @staticmethod
     def mismatch(hv, want) -> "np.ndarray | None":
-        """Расхождение карты головы (`hv`: внешняя треть колец, громкость мод единичным вектором) с раскладкой места, которое
-        ждётся (`want`, `next_layout`), назад на клетки взгляда: там мир меняется в место — взгляду. None — ничего не ждётся."""
+        """Расхождение карты головы (`hv`: внешняя треть колец, громкость мод единичным вектором) с раскладкой, которая
+        ждётся (`want`, `next_layout`), назад на клетки взгляда: там мир меняется в знакомое — взгляду. None — ничего не
+        ждётся."""
         from vision.eye import _BAND_EDGES
         if want is None:
             return None
@@ -250,120 +180,61 @@ class PlaceFloor:
         return np.where(hv.back >= 0, mem.reshape(-1)[np.maximum(hv.back, 0)], 0.0)
 
     def mass(self) -> float:
-        """Масса ям мест — её спускает ночь."""
-        return float(self._places.mass())
+        """Прожитое клеток — его спускает ночь."""
+        return self._cells.mass()
 
-    def moment(self, f, walked: float, surprise: float) -> "str | None":
-        """Миг места на СВОИХ часах: вид раскладки `f` (`layout`) — раз на высоту глаза хода (`walked`, высот глаза); между
-        видами место лишь держит свою сборку. ГРАНИЦА — ошибка модели самого места: вид, которого место не читает, кончает
-        его и садится в знакомое (ожидаемое маршрутом → все живые, кроме кончившегося) или роет новое; хвост неожиданности
-        миг за мигом места не кончает (квантиль стреляет своей долей при любом мире). Разрыв мира (`surprise` от `TORN`) —
-        вид должен сразу, положение на маршруте теряется. Стоя место не кончается, не узнаётся и не роется; в месте
-        вместилище до захода судит, не знакомое ли это другое место. → где тело (`here`)."""
+    def moment(self, f, walked: float, surprise: float, when: float) -> "int | None":
+        """Миг места на СВОИХ часах: вид раскладки `f` (`layout`) — раз на высоту глаза хода (`walked`, высот глаза), в час
+        мира `when`; между видами клетка лишь держится. Вид оседает к клетке старше τ среды, что его читает (узнал), — иначе
+        «где я» — новая клетка; новая клетка вербуется и тогда, когда узнанное не ближе обычного шага; сцена — клетки, что
+        читают вид. Разрыв мира (`surprise` от `TORN`) — вид должен сразу. Стоя клетки не рождаются и не узнаются.
+        → где тело (клетка)."""
         from house.laws import TORN
-        pf = self._places
+        from memory.field import TAU_S
+        cells = self._cells
         if self._walked is not None:
             self._since += max(0.0, float(walked) - self._walked)
         self._walked = float(walked)
         if float(surprise) >= TORN:
             self._since = max(self._since, 1.0)
-            self._place_at = None
-        cur = self._place_cur
         if self._since < 1.0 or not np.any(f):
-            if cur is not None:
-                self._place_publish(cur, prev=None)              # держит сборку, ребра нет
-            return self.here()
+            return self._here
         self._since = 0.0
-        # узнаёт только орган с прожитой нормой шага: без неё «узнал» значило бы «ближайшая яма»
-        reads = bool(pf.steps.lived) and bool(pf.lived.size)
-        origin = None
-        if cur is not None and reads and pf.read(f, among=[cur])[0] is None:
-            cur, origin = None, cur                              # место своего вида не читает — кончилось
-        if cur is None:
-            same = None
-            if reads:
-                # порядок чтения: ожидаемое маршрутом → все живые, кроме кончившегося
-                cands = [w for w in pf.alive() if w != origin]
-                ahead = [w for w in self._route_wells(pf) if w in cands]
-                hit = None
-                if ahead:
-                    same, hit = pf.read(f, among=ahead)
-                if same is None and cands:
-                    same, hit = pf.read(f, among=cands)
-                if same is not None:
-                    self._place_at = int(hit)
-            cur = pf.dig(f, same=same)
-            self._place_tent, self._place_from = (cur if same is None else None), origin
-            self._place_n0 = pf.n - 1
-        else:
-            if reads:
-                # судит вместилище до захода (`upto`: свежие виды побеждали бы всегда); другая знакомая яма: новое место
-                #   ею и было (слияние), знакомое — кончилось (ребро прежнее → новое)
-                k, h = pf.read(f, upto=self._place_n0)
-                if k is not None:
-                    ahead = self._route_wells(pf)
-                    if not ahead or k in ahead or pf.read(f, among=ahead, upto=self._place_n0)[0] is None:
-                        self._place_at = int(h)
-                if k is not None and k != cur:
-                    if cur == self._place_tent:
-                        pf.merge(cur, k)
-                        self.rt.substrate.belief_core.forget({f"место:p{cur}"})
-                        origin = self._place_from
-                    else:
-                        origin = cur
-                    cur = k
-                    self._place_from, self._place_tent, self._place_n0 = origin, None, pf.n
-            pf.dig(f, same=cur)
-        self._place_cur = cur
-        self._place_publish(cur, prev=origin)                    # ребро — лишь когда место сменилось на этом виде
-        return self.here()
-
-    def _place_publish(self, w: int, prev: "int | None") -> None:
-        """Место — узлом «место:p» ядра (портрет ямы проекцией): держит свою сборку в поле, пока тело в нём, кадр за кадром
-        (`Runtime.sense`); смена места — долговременное ребро прежнее → новое."""
-        bc = self.rt.substrate.belief_core
-        pf = self._places
-        look = pf.portrait(w)
-        if look is None:
-            return
-        xt = np.asarray(bc.project(look), dtype=float) % (2 * np.pi)
-        self.rt.sense([(f"место:p{w}", xt)])
-        if prev is not None and prev != w:
-            lp = pf.portrait(prev)
-            if lp is not None:
-                xf = np.asarray(bc.project(lp), dtype=float) % (2 * np.pi)
-                bc.plant_edge(xf, xt, durable=(f"место:p{prev}", f"место:p{w}"))
+        v = unit(f)
+        if self._prev is not None:
+            cells.steps.add(float(self._prev @ v), float(cells.next))    # гладкость самой улицы — соседние виды
+        self._prev = v
+        cid, c = cells.read(v, float(when) - TAU_S)
+        close = cid is not None and cells.steps.center() is not None and c >= float(cells.steps.center())
+        if cid is not None:
+            cells.lived[int(np.flatnonzero(cells.ids == cid)[0])] += 1.0
+        born = None if close else cells.add(v, float(when))
+        self._here, self._known = (cid, True) if cid is not None else (born, False)
+        self._scene = cells.scene(v) | {self._here}
+        return self._here
 
     def where_am_i(self) -> "tuple | None":
-        """«Где я» → (знакомое — не рождено на этом входе, на всё пребывание; ждётся ли за ним место, где тело уже было) или
-        None — места нет. Ответ отдельный от «что вижу» (`docs/eye.md` §13)."""
-        if self._place_cur is None:
+        """«Где я» → (знакомое — клетка узнана, ждётся ли за ней прожитое) или None — места нет. Ответ отдельный от «что
+        вижу» (`docs/eye.md` §13)."""
+        if self._here is None:
             return None
-        return self._place_tent is None, bool(self.ahead()["view"])
+        return self._known, self.ahead() is not None
 
     def sleep_places(self) -> dict:
-        """Ночь мест: уходят ямы и рёбра в них. → {"scene_views": {pruned, left}}."""
-        pf = self._places
-        gone, keep = pf.night()
-        if gone:
-            self.rt.substrate.belief_core.forget({f"место:p{w}" for w in gone})
-            # ушедшая яма — нигде; виды переносятся в новые номера, ушедший вид — положение на маршруте потеряно
-            self._place_cur, self._place_tent, self._place_from = (
-                None if w in gone else w for w in (self._place_cur, self._place_tent, self._place_from))
-            at = self._place_at
-            self._place_at = (int(keep[:at].sum()) if at is not None and at < keep.size and keep[at] else None)
-            self._place_n0 = int(keep[:self._place_n0].sum())
-        return {"scene_views": {"pruned": len(gone), "left": pf.n_wells}}
+        """Ночь клеток места: прожитое спускается, клетки ниже пола уходят. → {"scene_views": {pruned, left}}."""
+        gone = self._cells.night()
+        if self._here is not None and self._cells.view_of(self._here) is None:
+            self._here, self._known = None, False
+        return {"scene_views": {"pruned": gone, "left": self._cells.n}}
 
     def to_dict(self) -> dict:
-        """Ямы мест для связки."""
-        return self._places.to_dict()
+        """Клетки места для связки."""
+        return self._cells.to_dict()
 
-    def wake(self, d: dict, bc) -> list:
-        """Пробуждение от связки (`d` — ямы мест) в среде `bc`: тело просыпается нигде (приор места сна рыл бы в себя новые
-        виды); карта другой раскладки просыпается холодной — её узлы среда забывает. → заметки вслух."""
+    def wake(self, d: dict) -> list:
+        """Пробуждение от связки: тело просыпается нигде (приор сна узнавал бы им новые виды); клетки другой раскладки
+        просыпаются холодными. → заметки вслух."""
         if d["V"] and len(d["V"][0]) != self.layout_width():
-            bc.forget({f"место:p{w}" for w in range(len(d["lived"]))})
-            return [f"places of layout width {len(d['V'][0])} (now {self.layout_width()}) wake cold"]
-        self._places = PlaceField.from_dict(d, self.layout_width())
+            return [f"place cells of layout width {len(d['V'][0])} (now {self.layout_width()}) wake cold"]
+        self._cells = PlaceCells.from_dict(d, self.layout_width())
         return []

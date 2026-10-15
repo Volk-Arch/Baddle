@@ -72,7 +72,7 @@ def _fingerprint(out: str, n: int, ticks: int) -> None:
         frames.append({"tr": _r(tr), "eye": _r(rt.gaze.eye), "dir": _r(st["dir"]),
                        "jump": _r(st["jump"]), "well": _r(rt.thing.attended(rt.gaze.fixation)),
                        "world": _r({**watched, **{k: r[k] for k in WORLD_KEYS if k in r}}),
-                       "place": _r(rt.place._place_cur),
+                       "place": _r(rt.place.where()[0]),
                        "flow": _r(rt.body.flow)})
     rt2 = runtime()                                    # дверь тела — всегда, дверь света — на первой половине
     watched2 = _watch(rt2)

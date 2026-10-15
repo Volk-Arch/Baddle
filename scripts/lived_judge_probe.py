@@ -91,6 +91,13 @@ Manager берёт один и тот же поворот на каждом пе
   ⑦ что впереди (09-13, роадмап 4): на входе в яму орган называет следующую (`PlaceFloor.ahead`); на кругах после
      первого названная совпадает с той, куда тело вошло следом, чаще 0.3 и втрое чаще случая (одна из прожитых ям);
      молчание — промах. Меньше 5 входов — не судится. Бар перенесён из `ahead_probe` до прогона.
+⚠ ПЕРЕ-РЕГ. 10-15, клетки места (ям мест больше нет — `memory/places`): пороги ⑥ ⑦ те же, величины — клеток.
+  ⑥ «место» — клетка, где тело на виде (`where()[0]`); мест на ≥ 2 кругах — клеток, где тело было на видах двух кругов ·
+     каждый круг после первого рождает не больше трети клеток первого (рождённые — номера клеток по шагам). Без бара: клеток
+     за круг, доля видов, узнанных клетками прежних кругов, невязка возврата и путь круга.
+  ⑦ на КАЖДОМ узнанном виде после первого круга (и в хвосте за последней отметкой круга) орган называет клетку, что ждётся
+     следом (`PlaceFloor.ahead`); попадание — она же узнана на следующем виде; молчание — промах; случай — одна из клеток,
+     которые орган держит. Меньше 5 узнанных видов — не судится.
 
 ⚠ ПРЕ-РЕГИСТРАЦИЯ (10-14). Телеметрия судьи — лог позы хоста у КАЖДОГО условия (ход, тангаж и крен кузова, виды касаний,
   применённые руль, педаль и передача, час публикации пары); кольцо тела несёт только чувства и счёт касаний. ЭЛЕМЕНТАРНО
@@ -161,9 +168,9 @@ def record_steps(rt, sim) -> list:
     кольцам · набегание · поток земли."""
     steps: list = []
     held: dict = {}                         # метки осмотра по id: ссылка держит id уникальным
-    # яма прошлого шага — вход в новую есть вопрос органу (⑦) · шея прошлого шага · взятое тела, свой ход и снимок шага ·
-    #   строка шага
-    last = {"cur": None, "neck": None, "took": None, "own": None, "m": None, "row": None}
+    # вид места прошлого снимка (ссылка держит его тождество: сменилось — был вид, ⑥ ⑦) · шея прошлого шага · взятое тела,
+    #   свой ход и снимок шага · строка шага
+    last = {"view": None, "neck": None, "took": None, "own": None, "m": None, "row": None}
     _feel, _see, _moment, _carry = rt.head.feel, rt.vision.see, rt.thing.moment, rt.gaze.marks.carry
 
     def feel(took, law):
@@ -188,21 +195,21 @@ def record_steps(rt, sim) -> list:
         t_eat = float(took[2])                                   # время, съеденное шагом
         t = rt.thing._things
         body = rt.body
-        # ⊙ МЕСТО НА ЭТОМ ШАГЕ (09-12, ⑥): сколько ям, в которой тело, узнана ли, где тело по своей одометрии — пишет их
-        #   узнавание, шаг мира лишь снимает
-        pf = rt.place._places
-        cur = rt.place._place_cur
-        # ⊙ ЧТО ВПЕРЕДИ (09-13, роадмап 4, ⑦): на входе в яму орган называет следующую — тот же `ahead` (шаг по
-        #   `W_asym` между узлами мест), что ждёт взгляд; спрошено раз на вход, судится против ямы, в которую тело вошло
-        #   следом. ⊗ `ahead_probe` на грубом захвате маршрута (5 к/с, 2 ямы на круг) не задавал ни одного вопроса —
-        #   грань ям есть грань живого мира, и вопрос живёт у его судьи.
-        ahead = None
-        if cur is not None and cur != last["cur"]:
-            a_ = rt.place.ahead()["view"]
-            ahead = int(a_[1:]) if a_ else None
-        last["cur"] = cur
-        place = (int(pf.n_wells), cur, (wi := rt.place.where_am_i()) is not None and wi[0],
-                 float(body.x), float(body.y), float(body.heading), ahead)
+        # ⊙ МЕСТО НА ЭТОМ ШАГЕ (09-12, ⑥; пере-рег. 10-15 — клетки места): снимок после последнего вида — номер следующей
+        #   клетки (сколько рождено), клетка, где тело, узнана ли, где тело по своей одометрии, был ли вид с прошлого снимка
+        #   (вид места сменил тождество), сколько клеток орган держит — пишет их узнавание, шаг мира лишь снимает
+        pl = rt.place
+        here, view = pl.where()[0], pl._prev
+        viewed = view is not last["view"]
+        last["view"] = view
+        known = (wi := pl.where_am_i()) is not None and bool(wi[0])
+        # ⊙ ЧТО ВПЕРЕДИ (09-13, роадмап 4, ⑦; пере-рег. 10-15): на каждом узнанном виде орган называет клетку, что ждётся
+        #   следом, — тот же `ahead`, что ждёт взгляд; судится против клетки, узнанной на следующем виде.
+        #   ⊗ `ahead_probe` на грубом захвате маршрута (5 к/с, 2 ямы на круг) не задавал ни одного вопроса — грань мест есть
+        #   грань живого мира, и вопрос живёт у его судьи.
+        ahead = pl.ahead() if viewed and known else None
+        place = (int(pl._cells.next), here, known, float(body.x), float(body.y), float(body.heading), ahead, viewed,
+                 int(pl._cells.n))
         # ⊙ ОСТАТОК ПО КОЛЬЦАМ (09-14, роадмап 2 — прибор без бара): объяснено по полосам самой сетчатки — фовея ·
         #   окрестность · периферия, долей телесного угла, как ④; куда уходит периферия, среднее по клеткам не говорит
         fld = m["field"]
@@ -260,78 +267,88 @@ def motor_read(rt) -> tuple:
 
 
 class PlaceDiag(list):
-    """Строки диагноза стартов ⊕ истина видов; класс на уровне модуля — сырьё судьи пишется pickle."""
+    """Строки диагноза видов места ⊕ истина клеток; класс на уровне модуля — сырьё судьи пишется pickle."""
     true_pose: dict = {}
 
 
-def record_places(rt, truth, seed=None) -> list:
-    """ДИАГНОЗ КАЖДОГО СТАРТА МЕСТА (09-14, роадмап 3 — прибор без бара): почему круг не замыкается. Старт — вид, на котором
-    место сменилось (своё вида не прочло: узнал знакомое или вырыл новое); снимается то, чем решает орган — живые ямы и
-    ответ чтения (позы у места нет с 10-05), — и ИСТИНА судьи: ближайшая яма, у которой есть вид с ПРЕЖНЕГО круга в 3 м и
-    30° от позы мира сейчас (виды помнят, где их рыли, — здесь по позе судьи, не по одометрии). `truth()` → (x, y, курс°,
-    круг) кадра, который читается. Судит `report_places`: старт — попадание · прежнее (истинная яма — только что
-    кончившееся место: вид его не прочёл, а тело ещё в нём) · отказ (прежняя есть, а чтение сказало «никто») · чужая яма ·
-    новое место (прежних кругов рядом нет). `seed` — истина видов загруженной карты (индекс вида → поза), снятая тем же
-    диагнозом на круге, где их рыли: связка хранит виды по порядку."""
-    diag = PlaceDiag()
-    true_pose: dict = dict(seed or {})       # индекс вида → (x, y, курс, круг) по истине судьи
-    _pm = rt.place.moment
+#: истина судьи «то же место»: клетка рождена не дальше `SAME_M` м от тела сейчас и курсом в `SAME_DEG`° (как у ям до 10-15)
+SAME_M, SAME_DEG = 3.0, 30.0
 
-    def place_moment(f, walked, surprise):
-        pf = rt.place._places
+
+def record_places(rt, truth, seed=None) -> list:
+    """ДИАГНОЗ КАЖДОГО ВИДА МЕСТА (пере-рег. 10-15, клетки места; до того — старты ям 09-14). Вид — миг, на котором орган
+    места взял вид (его вид сменил тождество: часы места свои, вид раз на высоту глаза хода); клетки, рождённые этим видом
+    (номера [следующая до, следующая после)), получают ИСТИНУ судьи — позу мира сейчас (`truth()` → x, y, курс°, круг
+    кадра, который читается; клетки помнят, где родились, — по позе судьи, не по одометрии). После вида снимается то, что
+    орган отдаёт наружу: клетка, где тело (`where()[0]`), и узнана ли (`where_am_i()[0]`); рядом ли клетка ПРЕЖНЕГО круга
+    (в `SAME_M` и `SAME_DEG` от позы сейчас; среди всех, что родились, и порознь — среди тех, что орган ещё держит) и где
+    родилась клетка, где тело. Судит `report_places`. `seed` — истина клеток загруженной карты (номер клетки → поза),
+    снятая тем же диагнозом на круге, где они родились: номера клеток переживают связку."""
+    diag = PlaceDiag()
+    true_pose: dict = dict(seed or {})       # номер клетки → (x, y, курс, круг) по истине судьи
+    pl = rt.place
+    _pm = pl.moment
+
+    def off(tp, tx, ty, tyaw) -> float:
+        """Сколько от позы `tp` до тела сейчас, м; курс дальше `SAME_DEG` — бесконечность."""
+        return (float(np.hypot(tp[0] - tx, tp[1] - ty)) if abs((tp[2] - tyaw + 180.0) % 360.0 - 180.0) < SAME_DEG
+                else float("inf"))
+
+    def place_moment(f, walked, surprise, when):
         tx, ty, tyaw, lap = truth()
-        prev, alive, n0 = rt.place._place_cur, {int(w) for w in pf.alive()}, pf.n
-        out = _pm(f, walked, surprise)
-        for k in range(n0, pf.n):
+        view, n0, held = pl._prev, pl._cells.next, set(pl._cells.ids.tolist())
+        out = _pm(f, walked, surprise, when)
+        if pl._prev is view:                         # вида не было: клетка лишь держится
+            return out
+        for k in range(n0, pl._cells.next):
             true_pose[k] = (tx, ty, tyaw, int(lap))
-        res = rt.place._place_cur
-        if pf.n > n0 and alive and res != prev:      # старт — вид, на котором место сменилось (узнал или вырыл)
-            best, bd = None, float("inf")
-            well = pf.well[:n0]
-            for w in alive:
-                for tp in (true_pose.get(int(k)) for k in np.flatnonzero(well == w)):
-                    if tp is None or tp[3] >= int(lap):
-                        continue
-                    dd = float(np.hypot(tp[0] - tx, tp[1] - ty))
-                    if dd < bd and abs((tp[2] - tyaw + 180.0) % 360.0 - 180.0) < 30.0:
-                        best, bd = int(w), dd
-            diag.append({"lap": int(lap),
-                         "n_alive": len(alive), "res": None if res is None else int(res), "known": rt.place.where_am_i()[0],
-                         "true": best, "true_d": bd,
-                         "prev": prev, "new": res is not None and int(res) not in alive})
+        near = near_held = float("inf")              # ближайшая клетка прежнего круга: среди рождённых · среди держимых
+        for k, tp in true_pose.items():
+            if tp[3] < int(lap):
+                dd = off(tp, tx, ty, tyaw)
+                near = min(near, dd)
+                if k in held:
+                    near_held = min(near_held, dd)
+        here = pl.where()[0]
+        wi = pl.where_am_i()
+        tp = true_pose[here] if here is not None and here in true_pose else None
+        diag.append({"lap": int(lap), "here": here, "known": wi is not None and bool(wi[0]), "born": pl._cells.next - n0,
+                     "near": near, "near_held": near_held, "here_lap": None if tp is None else int(tp[3]),
+                     "here_d": None if tp is None else off(tp, tx, ty, tyaw)})
         return out
-    rt.place.moment = place_moment
-    diag.true_pose = true_pose                # истина видов — сеять диагнозу загруженной карты
+    pl.moment = place_moment
+    diag.true_pose = true_pose                # истина клеток — сеять диагнозу загруженной карты
     return diag
 
 
 def report_places(diag: list) -> dict:
-    """Старты мест по кругам: попадание · прежнее · отказ · чужая · новое. Без бара — прибор к ⑥; отдаёт
-    классы по кругам — судьи считают от них, а не вторым классификатором."""
+    """Виды места по кругам против истины судьи. Судимый вид — рядом (`SAME_M`, `SAME_DEG`) родилась клетка ПРЕЖНЕГО круга;
+    попадание — узнана клетка прежнего круга, рождённая рядом с телом сейчас · чужая — узнана клетка прежнего круга, а
+    рождена дальше (или истины у неё нет) · новое — не узнано (вербована клетка), хотя прежняя рядом; узнанная клетка своего
+    круга — печать. Печать — прибор: видов · узнано · родилось клеток;
+    из судимых — у скольких рядом лишь клетки, ушедшие ночью. Отдаёт классы по кругам — судьи считают от них, а не вторым
+    классификатором. → {круг: {hit, wrong, new, judged}}."""
     if not diag:
-        print("   старты мест: нет записей — диагноз не снят")
+        print("   виды места: нет записей — диагноз не снят")
         return {}
-    laps = sorted({d["lap"] for d in diag})
-    print("   старты мест (истина — яма прежних кругов в 3 м и 30°): круг → попадание · прежнее · отказ · чужая · новое")
+    print(f"   виды места (истина — клетка прежних кругов в {SAME_M:.0f} м и {SAME_DEG:.0f}°): круг → видов · узнано · "
+          "родилось клеток · судимых → попадание · чужая · новое")
     out = {}
-    for lap in laps:
+    for lap in sorted({d["lap"] for d in diag}):
         rows = [d for d in diag if d["lap"] == lap]
-        cls = {"hit": 0, "same": 0, "refused": 0, "wrong": 0, "new": 0}
-        for d in rows:
-            if d["true"] is None or d["true_d"] > 3.0:
-                cls["new"] += 1
-            elif d["res"] == d["true"]:
-                cls["hit"] += 1
-            elif d["true"] == d["prev"]:
-                cls["same"] += 1               # тело ещё в кончившемся месте: кандидатом оно не бывает (правило органа)
-            elif d["new"] or d["res"] is None:
-                cls["refused"] += 1
-            else:
-                cls["wrong"] += 1
-        old = sum(cls.values()) - cls["new"]
-        print(f"      круг {lap}: стартов {len(rows)} · прежних рядом {old} → попадание {cls['hit']} · прежнее {cls['same']} "
-              f"· отказ {cls['refused']} · чужая {cls['wrong']} · новое {cls['new']}")
-        out[int(lap)] = cls
+        judged = [d for d in rows if d["near"] <= SAME_M]
+        hit = sum(1 for d in judged if d["known"] and d["here_d"] is not None and d["here_d"] <= SAME_M
+                  and d["here_lap"] is not None and d["here_lap"] < lap)          # узнана клетка ПРЕЖНЕГО круга
+        own = sum(1 for d in judged if d["known"] and d["here_lap"] is not None and d["here_lap"] >= lap)   # своего круга
+        wrong = sum(1 for d in judged if d["known"]) - hit - own
+        new = sum(1 for d in judged if not d["known"])
+        gone = sum(1 for d in judged if d["near_held"] > SAME_M)
+        J = max(len(judged), 1)
+        print(f"      круг {lap}: видов {len(rows)} · узнано {sum(1 for d in rows if d['known'])} · родилось клеток "
+              f"{sum(d['born'] for d in rows)} · судимых {len(judged)} → попадание {hit} ({hit / J:.0%}) · чужая {wrong} "
+              f"({wrong / J:.0%}) · новое {new} ({new / J:.0%}) · узнана клетка своего круга {own} · рядом лишь ушедшие "
+              f"ночью {gone}")
+        out[int(lap)] = {"hit": hit, "wrong": wrong, "new": new, "judged": len(judged)}
     return out
 
 
@@ -616,7 +633,10 @@ def live(condition: str, rt=None) -> dict:
         rec["eye_h"].append(float(law["eye_h"]))
         why, field = motor_read(rt)                                                      # ⊙ руль: читал ли глаз (6)
         rec["why"][why] += 1
-        rec["story"].append((tl.sim, why, float(m["throttle"]), rt.place._place_at, bool(rt.head.back)))
+        # место рассказа — клетка, которой тело себя узнало (не узнано — нет): положение на маршруте порядком клеток
+        _wi = rt.place.where_am_i()
+        rec["story"].append((tl.sim, why, float(m["throttle"]),
+                             rt.place.where()[0] if _wi is not None and _wi[0] else None, bool(rt.head.back)))
         _b = rt.body
         rec["motor_trace"].append((tl.sim, m["steer"], m["throttle"], why,
                                    # путь, как его прочли звенья: набегание стоящего (1/с), куда тело идёт (рад),
@@ -985,8 +1005,9 @@ def touches(K, world_s: float) -> dict:
 
 
 def story(rec: dict, P, K) -> list:
-    """Рассказ прогона десятисекундными окнами мира: кто вёл · ход (лог позы) · педаль · место · сколько от оси полосы · чем
-    коснулось. Уход с пути на десятой секунде виден строкой, а не разбором сырья на другой день."""
+    """Рассказ прогона десятисекундными окнами мира: кто вёл · ход (лог позы) · педаль · место (узнанные клетки окна, первая и
+    последняя) · сколько от оси полосы · чем коснулось. Уход с пути на десятой секунде виден строкой, а не разбором сырья на
+    другой день."""
     from collections import Counter
     from world.carla_host import HIT_KERB, HIT_PAINT, HIT_STATIC, HIT_VEHICLE, HIT_WALKER
     st = rec["story"]
@@ -1156,8 +1177,9 @@ def judge_d(steps, P) -> dict:
 
 
 def _laps(S, t, x, y, yaw, seg, sim, ok, moved, path) -> dict:
-    """⑥ ПЕТЛЯ (09-12): круги считает поза — возврат к старту ближе 8 м при курсе в 30°, пройдя ≥ 100 м и отойдя от него
-    на 50 м; яма, её узнанность и положение тела — прожитое самого тела (`s[9]`: пишет его поток узнавания)."""
+    """⑥ ПЕТЛЯ (09-12; пере-рег. 10-15 — клетки места): круги считает поза — возврат к старту ближе 8 м при курсе в 30°,
+    пройдя ≥ 100 м и отойдя от него на 50 м; клетка, её узнанность, был ли вид и положение тела — прожитое самого тела
+    (`s[9]`: снимок шага после последнего вида, пишет его поток узнавания)."""
     cum = np.concatenate([[0.0], np.cumsum(seg)])
     hd = np.degrees(yaw)
     run = np.flatnonzero(cum > 5.0)
@@ -1177,40 +1199,47 @@ def _laps(S, t, x, y, yaw, seg, sim, ok, moved, path) -> dict:
     if len(marks) < 2 or not pl:
         return out
     ps = np.array([p[0] for p in pl])
+    # круг каждого снимка по отметкам позы: до первой отметки — первый, после последней — хвост следующего
+    lap_at = np.clip(np.searchsorted(np.asarray(marks), ps, side="left") - 1, 0, None)
     per = [(k, np.flatnonzero((ps > marks[k]) & (ps <= marks[k + 1]))) for k in range(len(marks) - 1)]
-    seen: dict = {}                                   # яма → круги, на которых тело в ней было
+    # круг рождения клетки: номера между снимками родил вид шага прежнего снимка; рождённые до ноги — круг −1
+    born = {c: -1 for c in range(int(pl[0][1][0]))}
+    for j in range(1, len(pl)):
+        for c in range(int(pl[j - 1][1][0]), int(pl[j][1][0])):
+            born[c] = int(lap_at[j - 1])
+    views = [j for j in range(len(pl)) if pl[j][1][7]]
+    seen: dict = {}                                   # клетка → круги, на видах которых тело в ней было
     for k, idx in per:
         for j in idx:
-            if pl[j][1][1] is not None:
+            if pl[j][1][7] and pl[j][1][1] is not None:
                 seen.setdefault(int(pl[j][1][1]), set()).add(k)
     for k, idx in per:
         if idx.size == 0:
             continue
-        cur = [pl[j][1][1] for j in idx]
+        vs = [pl[j][1] for j in idx if pl[j][1][7]]
         b0, b1 = pl[idx[0]][1], pl[idx[-1]][1]
         mk = ok & (sim > marks[k]) & (sim <= marks[k + 1])
-        # ⊙ знакомость — `where_am_i()[0]` на весь заход; доля «в прежних» — по ямам прежнего круга
-        out["laps"].append({"k": k, "dug": int(b1[0] - (b0[0] if k > 0 else 0)),
-                            "wells": len({int(w) for w in cur if w is not None}),
-                            "old": float(np.mean([w is not None and min(seen[int(w)]) < k for w in cur])),
+        # ⊙ доля «в прежних» — видов круга, узнанных клеткой, рождённой на прежнем круге (или до ноги)
+        out["laps"].append({"k": k, "dug": sum(1 for v in born.values() if v == k or (k == 0 and v < 0)),
+                            "cells": len({int(v[1]) for v in vs if v[1] is not None}),
+                            "old": (float(np.mean([bool(v[2]) and v[1] is not None and born.get(int(v[1]), -1) < k
+                                                   for v in vs])) if vs else float("nan")),
                             "back": float(np.hypot(b1[3] - b0[3], b1[4] - b0[4])),
                             "true": float(path[mk].sum()), "body": float(moved[mk].sum())})
     out["multi"] = int(sum(1 for v in seen.values() if len(v) >= 2))
-    # ⑦ ЧТО ВПЕРЕДИ: вход в яму — вопрос, ответ против ямы, в которую тело вошло следом, на кругах после первого
-    #   (рёбра мест есть лишь с прожитого); молчание органа — промах; случай — одна из ям, прожитых к вопросу
-    lap_of = {int(j): k for k, idx in per for j in idx}
-    ent = [j for j in range(len(pl)) if pl[j][1][1] is not None and (j == 0 or pl[j][1][1] != pl[j - 1][1][1])]
+    # ⑦ ЧТО ВПЕРЕДИ: узнанный вид после первого круга — вопрос (`ahead` спрошен на его снимке), ответ против клетки,
+    #   узнанной на следующем виде; молчание органа — промах; случай — одна из клеток, которые орган держит
     asked = hit = silent = 0
-    rnd, known = 0.0, set()
-    for a, b in zip(ent[:-1], ent[1:]):
-        known.add(int(pl[a][1][1]))
-        if lap_of.get(a, 0) < 1:
+    rnd = 0.0
+    for a, b in zip(views[:-1], views[1:]):
+        pa, pb = pl[a][1], pl[b][1]
+        if not pa[2] or lap_at[a] < 1:
             continue
-        guess = pl[a][1][6]
+        guess = pa[6]
         asked += 1
         silent += int(guess is None)
-        hit += int(guess is not None and guess == int(pl[b][1][1]))
-        rnd += 1.0 / max(1, len(known))
+        hit += int(guess is not None and bool(pb[2]) and guess == pb[1])
+        rnd += 1.0 / max(1, int(pa[8]))
     out["ahead"] = {"asked": asked, "silent": silent, "hit": hit / asked if asked else float("nan"),
                     "rnd": rnd / asked if asked else float("nan")}
     return out
@@ -1278,23 +1307,25 @@ def report_d(d) -> bool:
     g6, laps = True, d.get("laps") or []
     if len(laps) >= 2:
         later = [lp["dug"] for lp in laps[1:]]
-        g6 = (d.get("multi") or 0) >= 4 and all(n <= laps[0]["dug"] / 3.0 for n in later)
-        print(f"   ⑥ петля: кругов {len(laps)} · мест на ≥ 2 кругах {d.get('multi')} · ям за круг "
+        g6 = (d.get("multi") or 0) >= laps[0]["dug"] / 4.0 and all(n <= laps[0]["dug"] / 3.0 for n in later)
+        print(f"   ⑥ петля: кругов {len(laps)} · клеток на ≥ 2 кругах {d.get('multi')} · клеток рождено за круг "
               + " · ".join(str(lp["dug"]) for lp in laps)
-              + f" — {'PASS' if g6 else 'FAIL'} (≥ 4 мест; круг после первого роет ≤ трети ям первого)")
+              + f" — {'PASS' if g6 else 'FAIL'} (пере-рег. 10-15: на ≥ 2 кругах ≥ ¼ клеток первого; круг после первого "
+              "рождает ≤ трети клеток первого)")
         for lp in laps:
-            print(f"      круг {lp['k']}: мест {lp['wells']} · в местах прежних кругов {lp['old']:.0%} шагов · невязка возврата тела "
-                  f"{lp['back']:.1f} м ({lp['back'] / max(lp['true'], 1e-9):.1%} круга) · путь круга к уровню "
+            print(f"      круг {lp['k']}: клеток {lp['cells']} · узнано клетками прежних кругов {lp['old']:.0%} видов · невязка "
+                  f"возврата тела {lp['back']:.1f} м ({lp['back'] / max(lp['true'], 1e-9):.1%} круга) · путь круга к уровню "
                   f"{lp['body'] / max(lp['true'], 1e-9) / d['level']:.3f}")
     else:
         print(f"   ⑥ петля: полных кругов {len(laps)} — не судится")
     ah, g7 = d.get("ahead") or {}, True
     if ah.get("asked", 0) >= 5:
         g7 = ah["hit"] > max(0.3, 3.0 * ah["rnd"])
-        print(f"   ⑦ что впереди: входов в ямы после первого круга {ah['asked']} · названа следующая {ah['hit']:.0%} "
-              f"(молчал {ah['silent']}) · случай {ah['rnd']:.0%} — {'PASS' if g7 else 'FAIL'} (> 0.3 и > 3× случая)")
+        print(f"   ⑦ что впереди: узнанных видов после первого круга {ah['asked']} · названа клетка следующего вида "
+              f"{ah['hit']:.0%} (молчал {ah['silent']}) · случай {ah['rnd']:.1%} — {'PASS' if g7 else 'FAIL'} "
+              "(> 0.3 и > 3× случая)")
     else:
-        print(f"   ⑦ что впереди: входов в ямы после первого круга {ah.get('asked', 0)} — не судится")
+        print(f"   ⑦ что впереди: узнанных видов после первого круга {ah.get('asked', 0)} — не судится")
     return g0 and g1 and g2 and g3 and g4 and g5 and g6 and g7
 
 
@@ -1310,12 +1341,12 @@ def main():
             # отказ авто-загрузки молчалив: карта мест грузится раньше мозжечка, и при отказе на нём нога ехала бы холодным
             #   телом с тёплыми местами (09-23: связка без ключа `sides` — свой ход 0, деление на ноль в охвате пути)
             raise RuntimeError(f"CL_WARM: связка {WARM} не загрузилась — {shared._last_save_error}")
-        pf = shared.place._places
-        if os.environ.get("CL_COLD_PLACES") != "1" and (pf is None or pf.n == 0):
-            raise RuntimeError(f"CL_WARM: в связке {WARM} нет карты мест — не с чего пробовать руль")
+        cells = shared.place._cells
+        if os.environ.get("CL_COLD_PLACES") != "1" and cells.n == 0:
+            raise RuntimeError(f"CL_WARM: в связке {WARM} нет клеток места — не с чего пробовать руль")
         # прошлая жизнь тела — чем она его научила: порог набегания и смысл прочтённого (исход акта)
         from body.path import READINGS
-        print(f"… связка {WARM}: мест {0 if pf is None else pf.n_wells} · видов {0 if pf is None else pf.n} · узлов ядра "
+        print(f"… связка {WARM}: клеток места {cells.n} (рождено {cells.next}) · узлов среды "
               f"{int(shared.substrate.belief_core.live.sum())} · "
               f"смысл края по чтениям {dict(zip(('1',) + READINGS, np.round(shared.path._meaning.weights(), 3).tolist()))}", flush=True)
     elif os.environ.get("CL_CHAIN"):

@@ -3,11 +3,13 @@
 поля `H` (n осцилляторов): вход мира держит резонанс волны своего узла полным, пока длится, и течёт — соседнее
 захватывается при резонансе; всё релаксирует за τ; синапс «что за чем» `E` несёт отпущенное к приёмникам, и принятое
 входит в волну их волнами; член ↔ чанк `C` (номер члена; у имени — вес формы) — разворот, со-удержание `A` — звезда слова. Узел
-(слово, имя, вещь, место, чанк) — сборка с волной `Z`: тождество (звук резонирует с лежащей волной — тот же узел, иначе
-новая дорожка) и присутствие — разреженное объяснение волны сборками ПОДАВЛЕНИЕМ (соседи тормозят друг друга в меру
-положительного перекрытия волн; что не выступает над шумом суперпозиции — погашено): «кот» читается обоими своими чанками,
-кот ⊕ серый разом — одним. Мысль — куда течёт поток; абстракция — один закон на всяком этаже по ключам мира (`wrap`); глубина бассейна, сумма форм
-имени `lex`. Адрес узла — ключ органа; текст — метка рта.
+(слово, имя, вещь, чанк) — сборка с волной `Z`: тождество (`recall`: вход ложится в ту сборку, что выступила из ряда вон по
+закону суммы, иначе вербует свободную — `_recruit`) и присутствие — разреженное объяснение волны сборками ПОДАВЛЕНИЕМ (соседи
+тормозят друг друга в меру положительного перекрытия волн; что не выступает над шумом суперпозиции — погашено): «кот» читается
+обоими своими чанками, кот ⊕ серый разом — одним. СИНАПСЫ РАСТУТ САМИ, в законе зерна: удивительное появление входа мира
+связывается с тем, что держалось до него («что за чем») и держится с ним (со-удержание); вызовов «посадить ребро» нет. Мысль —
+куда течёт поток; абстракция — один закон на всяком этаже по ключам мира (`wrap`); глубина бассейна, сумма вошедшего `lex`.
+Адрес узла — ключ органа; текст — метка рта.
 """
 from __future__ import annotations
 
@@ -38,8 +40,11 @@ _DURABLE_CHUNK_INIT = 1.0        # глубина свежего чанка
 _R: dict = {}
 
 #: области поля — по префиксу ключа органа; прочее — своя область
-_AREAS = ("слово:", "имя:", "вещь:", "место:", "chunk:", "тело:")
-WORD, NAME, THING, PLACE, CHUNK, BODY, OTHER = range(7)
+_AREAS = ("слово:", "имя:", "вещь:", "chunk:", "тело:")
+WORD, NAME, THING, CHUNK, BODY, OTHER = range(6)
+#: волна сборки — угол её суммы у того, чья волна и есть сумма вошедшего (имя — его формы); вещь пишет зубчатая, целое —
+#:   свои члены при рождении
+_SUMMED = (NAME,)
 
 
 class BeliefCore:
@@ -50,15 +55,12 @@ class BeliefCore:
         self._key_at: list = []                                    # строка → адрес (None — свободна)
         self._free: list = []
         self._labels: dict[str, str] = {}
-        self._n_words = 0
-        self._n_names = 0
-        self._n_things = 0
-        self._n_chunks = 0
+        self._born: dict[str, int] = dict.fromkeys(_AREAS[:4], 0)     # завербовано сборок по области
         self._last: dict[int, str] = {}                            # этаж → последний свёрнутый на нём
         self._k = 0                                                # зёрен прожито: время среды k·GRAIN_S
         self._src: list = []                                       # входы мира: [строка, зерно начала, конца]
         self._aff: list = []                                       # входы тела: [строка, зерно начала, конца, сила]
-        self._stale = True                                         # синапсы сменились — поток заново
+        self._stale = True                                         # строение сменилось — строение заново
         self._geo = None                                           # строение среды под потоком (`_flow`)
         self._law = None                                           # запись зерна на этом строении (`_grain_law`)
         self.Z = None
@@ -81,7 +83,8 @@ class BeliefCore:
                "f": torch.zeros(cap, dtype=torch.float32, device=dev),
                "depth": torch.zeros(cap, dtype=torch.float32, device=dev),
                "lvl": torch.zeros(cap, dtype=torch.float32, device=dev),
-               "dep": torch.zeros(cap, dtype=torch.float32, device=dev)}
+               "dep": torch.zeros(cap, dtype=torch.float32, device=dev),
+               "last": torch.zeros(cap, dtype=torch.float32, device=dev)}
         for name in ("E", "A", "C", "P"):
             new[name] = torch.zeros((cap, cap), dtype=torch.float32, device=dev)
         if old is not None:
@@ -128,7 +131,7 @@ class BeliefCore:
             return
         torch, dev = torch_device()
         ix = torch.as_tensor(rows, device=dev)
-        for name in ("Z", "lex", "x", "u", "f", "depth", "lvl", "dep"):
+        for name in ("Z", "lex", "x", "u", "f", "depth", "lvl", "dep", "last"):
             getattr(self, name)[ix] = 0
         for name in ("E", "A", "C"):
             m = getattr(self, name)
@@ -196,6 +199,15 @@ class BeliefCore:
         return (((self.E.sum(0) + self.E.sum(1) + self.A.sum(1)) > 0) | (self.depth > 0) | held_by
                 | (self.area == BODY))
 
+    def _recruit(self, kind: str, phases, depth: float = 0.0) -> str:
+        """ВЕРБОВКА: вход, которого не узнала ни одна сборка, берёт свободную (новая дорожка — так рождается и слово, и вещь, и
+        целое этажом выше); `depth` — бассейн долговременного (имя, вещь, целое; слово стоит синапсами). → ключ."""
+        k = f"{kind}#{self._born[kind]}"
+        self._born[kind] += 1
+        r = self._alloc(k, phases)
+        self.depth[r] = float(depth)
+        return k
+
     def _sweep(self) -> None:
         """Отпущенное средой и ничем не стоящее уходит; звучащее и ждущее звука — нет."""
         torch, dev = torch_device()
@@ -233,9 +245,7 @@ class BeliefCore:
         найдёт). → ключ."""
         k = self.word_at(phases)
         if k is None:
-            k = f"слово:#{self._n_words}"
-            self._n_words += 1
-            self._alloc(k, phases)
+            k = self._recruit("слово:", phases)
         if label:
             self._labels[k] = str(label)
         return k
@@ -251,79 +261,85 @@ class BeliefCore:
             return self._labels.get(self._key_at[int(w.argmax())]) if bool((w > 0).any()) else None
         return self._labels.get(k)
 
-    # ── сумма членов: имя собирает формы, вещь — виды ──
-    def _resonance(self, area: int, cue) -> tuple:
-        """Закон суммы: узел области `area` — сумма волн своих членов с модулем (где члены согласны — вес, где расходятся —
-        ноль); подсказка `cue` (комплексная, n) читается Re(S̄·cue) / Σ|S|; узлов меньше нормы выборки — ширины нет.
-        → (строки области, отклики | None)."""
-        rows = (self.live & (self.area == area)).nonzero().flatten()
+    # ── тождество — один закон: сборка есть сумма вошедшего ──
+    def _resonance(self, area: int, cue, floor: "int | None" = None) -> tuple:
+        """Закон суммы: сборка области `area` (на этаже `floor`) — сумма волн того, что в неё вошло, с модулем (где вошедшее
+        согласно — вес, где расходится — ноль); подсказка `cue` (комплексная, n) читается Re(S̄·cue) / Σ|S|; сборок меньше нормы
+        выборки — ширины нет. → (строки, отклики | None)."""
+        m = self.live & (self.area == area)
+        if floor is not None:
+            m &= self.lvl == float(floor)
+        rows = m.nonzero().flatten()
         if rows.numel() < 1 + ADAPTIVE_MIN_SAMPLES:
             return rows, None
         S = self.lex[rows]
         return rows, ((S.conj() @ cue).real / S.abs().sum(1).clamp_min(1e-12)).cpu().numpy()
 
-    # ── имя — лексема: формы, собранные миром ──
-    def lexeme_read(self, phases) -> tuple:
-        """Имя волны (`_resonance`: основа весит, окончание нет), выступающее из прочих из ряда вон (`out_of_ordinary`);
-        имён меньше нормы выборки — «не знаю». → (имя | None, перекрытие)."""
-        rows, sc = self._resonance(NAME, self._z(phases))
+    def recall(self, area: int, cue, among=None, floor: "int | None" = None) -> tuple:
+        """ТОЖДЕСТВО — один закон для имени, вещи и целого: вход `cue` ложится в сборку, выступившую по закону суммы из всех
+        сборок области из ряда вон (`out_of_ordinary`; среди `among` — ключей, которые зовёт контекст, если он дан); иначе
+        «никто» — вход вербует свою (`_recruit`): узнавание, которое всегда что-то узнаёт, — не узнавание. → (ключ | None,
+        отклик)."""
+        rows, sc = self._resonance(area, cue, floor)
         if sc is None:
             return None, 0.0
-        j = int(np.argmax(sc))
-        bar = out_of_ordinary(np.delete(sc, j))
+        ok = np.ones(sc.size, dtype=bool)
+        if among is not None:
+            want = {self._row[str(k)] for k in among if str(k) in self._row}
+            ok = np.isin(rows.cpu().numpy(), list(want))
+        if not ok.any():
+            return None, 0.0
+        j = int(np.flatnonzero(ok)[np.argmax(sc[ok])])
         key = self._key_at[int(rows[j])]
-        return (key, float(sc[j])) if sc[j] > bar else (None, float(sc[j]))
+        return (key, float(sc[j])) if sc[j] > out_of_ordinary(np.delete(sc, j)) else (None, float(sc[j]))
+
+    def _lay(self, r: int, cue) -> None:
+        """Вход ложится в сумму сборки `r`; у той, чья волна — её сумма (`_SUMMED`), волна — угол суммы."""
+        self.lex[r] += cue
+        if int(self.area[r]) in _SUMMED:
+            self.Z[r] = self.lex[r] / self.lex[r].abs().clamp_min(1e-12)
+            self._stale = True
+
+    # ── имя — лексема: формы, собранные миром ──
+    def lexeme_read(self, phases) -> tuple:
+        """Имя волны — `recall` среди имён (основа весит, окончание нет); имён меньше нормы выборки — «не знаю».
+        → (имя | None, отклик)."""
+        return self.recall(NAME, self._z(phases))
 
     def lexeme_learn(self, lex, member: str, phases, weight: float = 1.0) -> str:
         """Форма в имя: волна (весом удержания вещи) — в сумму, форма — член разворота; волна имени — угол суммы; имя —
         долговременный бассейн тем же законом, что чанк; `lex` None — имя рождается. → ключ имени."""
         r = self._row.get(str(lex)) if lex is not None else None
         if r is None or not str(lex).startswith("имя:"):
-            lex = f"имя:#{self._n_names}"
-            self._n_names += 1
-            r = self._alloc(lex, phases)
-            self.depth[r] = _DURABLE_CHUNK_INIT - _DURABLE_CHUNK_DEEPEN
+            lex = self._recruit("имя:", phases, _DURABLE_CHUNK_INIT - _DURABLE_CHUNK_DEEPEN)
+            r = self._row[lex]
         m = self._row.get(str(member))
         if m is None:
             m = self._alloc(str(member), phases)
         self.lvl[r] = max(float(self.lvl[r]), self._floor_over([m]))
-        self.lex[r] += float(weight) * self._z(phases)
+        self._lay(r, float(weight) * self._z(phases))
         self.C[r, m] += float(weight)
         self.depth[r] += _DURABLE_CHUNK_DEEPEN
-        self.Z[r] = self.lex[r] / self.lex[r].abs().clamp_min(1e-12)
         self._stale = True
         return str(lex)
 
     # ── вещь — сумма своих видов ──
-    def see(self, lay, write, place: "str | None" = None) -> str:
-        """Встреча → вещь ВОРОНКОЙ (Игорь 10-08: «узнал — скатилось, нет — лежит на плато или роет новую яму») тем же
-        законом, каким имя собирает формы (`_resonance`): яма вещи — сумма видов её фиксаций против фона (плато — прожитая
-        средняя волна, вычтена у органа); где виды согласны — глубина, где расходятся — плоско: яма из несхожего мелеет
-        сама и хабом не становится. Тождество — вещь В МЕСТЕ (гиппокамп; модель BIC): место `place`, где тело, вспоминает
-        свои вещи (ребро «место → вещь» прежнего визита), и встреча `lay` (сумма её фиксаций против фона — периринальный
-        код, прямой путь) скатывается в ту из них, что выступила из всех вещей из ряда вон (`OUT_OF_ORDINARY`); вне своего
-        места вещь лишь знакома родом — память разводит контексты (Leutgeb et al. 2005), встреча роет; вещей меньше нормы
-        выборки — ширины нет. Не скатилась — роет `вещь:#k` волной `write` (зубчатая пишет — Treves & Rolls 1992);
-        встреча ложится в сумму ямы. → ключ."""
+    def see(self, lay, write, among=None) -> str:
+        """Встреча → вещь ВОРОНКОЙ (Игорь 10-08: «узнал — скатилось, нет — лежит на плато или роет новую яму») тем же законом,
+        каким имя собирает формы (`recall`): яма вещи — сумма видов её фиксаций против фона (плато — прожитая средняя волна,
+        вычтена у органа); где виды согласны — глубина, где расходятся — плоско: яма из несхожего мелеет сама и хабом не
+        становится. Тождество — вещь В СЦЕНЕ (объект-в-месте — Gaffan 1994): `among` — вещи, виденные с клеток места, что
+        читают нынешний вид (их зовёт контекст органа места); вне своей сцены вещь лишь знакома родом — память разводит
+        контексты (Leutgeb et al. 2005), встреча роет. Не скатилась — роет `вещь:#k` волной `write` (зубчатая пишет — Treves &
+        Rolls 1992); встреча ложится в сумму ямы. → ключ."""
         torch, dev = torch_device()
         c = torch.as_tensor(np.asarray(lay), dtype=torch.complex64, device=dev)
-        rows, sc = self._resonance(THING, c)
-        pr = self._row.get(str(place)) if place is not None else None
-        key = None
-        if sc is not None and pr is not None:
-            here = (self.E[pr, rows] > 0.0).cpu().numpy()
-            if here.any():
-                j = int(np.flatnonzero(here)[np.argmax(sc[here])])
-                if sc[j] > out_of_ordinary(np.delete(sc, j)):
-                    key = self._key_at[int(rows[j])]
+        key, _sc = self.recall(THING, c, among=among if among is not None else ())
         if key is None:
-            key = f"вещь:#{self._n_things}"
-            self._n_things += 1
-            r = self._alloc(key, write)                             # прежде записи: рост вместилища меняет тензоры
-            self.depth[r] = _DURABLE_CHUNK_INIT
+            key = self._recruit("вещь:", write, _DURABLE_CHUNK_INIT)   # прежде записи: рост вместилища меняет тензоры
         else:
             self.depth[self._row[key]] += _DURABLE_CHUNK_DEEPEN     # узнана снова — глубже (LTP), как имя и чанк
-        self.lex[self._row[key]] += c
+        self._lay(self._row[key], c)
         return key
 
     def lay_view(self, key: str, view) -> None:
@@ -345,24 +361,40 @@ class BeliefCore:
         r = self._row.get(key)
         return r if r is not None else self._alloc(key, phases)
 
-    def plant_edge(self, from_phases, to_phases, weight: float = 1.0, durable: "tuple[str, str] | None" = None) -> None:
-        """Ребро from→to по ключам `durable` (без них — ничего): повтор углубляет, ночь спускает."""
-        if durable is None:
-            return
-        a = self._ensure(str(durable[0]), from_phases)
-        b = self._ensure(str(durable[1]), to_phases)
-        self.E[a, b] += float(weight)
-        self._stale = True
+    def lexeme_after(self, key) -> tuple:
+        """Имя того, что держалось (`key`), — лексема, чьи формы появлялись, пока оно держалось («что за чем» от него к
+        словам, формы одного имени — вместе), и её доля среди всех слов, что появлялись при нём — P(имя | вещь): ни речь, где
+        слово звучит, ни вторая вещь того же имени её не делят. → (имя | None, доля)."""
+        r = self._row.get(str(key))
+        if r is None:
+            return None, 0.0
+        words = self.area == WORD
+        e = self.E[r] * words
+        tot = float(e.sum())
+        if not tot > 0.0:
+            return None, 0.0
+        names = (self.live & (self.area == NAME)).nonzero().flatten()
+        if names.numel() == 0:
+            return None, 0.0
+        sc = (self.C[names] > 0).to(e.dtype) @ e
+        j = int(sc.argmax())
+        return self._key_at[int(names[j])], float(sc[j]) / tot
 
-    def plant_assoc(self, a_phases, b_phases, weight: float = 1.0, durable: "tuple[str, str] | None" = None) -> None:
-        """Со-удержание a↔b (звезда слова) по ключам `durable`; закон — как у ребра."""
-        if durable is None:
-            return
-        a = self._ensure(str(durable[0]), a_phases)
-        b = self._ensure(str(durable[1]), b_phases)
-        self.A[a, b] += float(weight)
-        self.A[b, a] += float(weight)
-        self._stale = True                                       # со-удержание течёт — поток заново
+    def holder_of(self, name, keys) -> tuple:
+        """Обратно: кто из `keys` держался, когда появлялись формы имени `name`, — и его доля среди `keys`. → (ключ | None,
+        доля)."""
+        r = self._row.get(str(name))
+        rows = [self._row[str(k)] for k in keys if str(k) in self._row]
+        if r is None or not rows:
+            return None, 0.0
+        torch, dev = torch_device()
+        ix = torch.as_tensor(rows, device=dev)
+        sc = self.E[ix] @ (self.C[r] > 0).to(self.E.dtype)
+        tot = float(sc.sum())
+        if not tot > 0.0:
+            return None, 0.0
+        j = int(sc.argmax())
+        return self._key_at[rows[j]], float(sc[j]) / tot
 
     def clustering(self, key) -> float:
         """Доля связанных пар среди соседей по со-удержанию; 1 при < 2. Хаб (служебное слово) выдаёт себя низкой —
@@ -459,7 +491,8 @@ class BeliefCore:
         """Вход тела (`body/heart`): сборка `key` тянет подачу с `t0` до `t1` (с мира) афферентной силой в `a` раз громче
         пола среды (J0 — её собственная флуктуация, `_step`), `a` ∈ [0, √n]: на √n — как отпуск полной сборки, весь размах
         среды; в меру неожиданности своей волны; резонанс не держит, как вход мира, — тонет в мысли, что тянет громче, и
-        слышна в тишине (Petzschner et al. 2019; Feinstein et al. 2018)."""
+        слышна в тишине (Petzschner et al. 2019; Feinstein et al. 2018); синапсов тело не растит — учёбу открывает лишь
+        удивительный вход мира."""
         r = self._row.get(str(key))
         if r is None:
             r = self._alloc(str(key), phases)
@@ -500,23 +533,17 @@ class BeliefCore:
         self.u.zero_()
         self.f.zero_()
         self.dep.zero_()
+        self.last.zero_()
 
     def _flow(self) -> None:
-        """Синапсы → поток (на смене синапсов): P[a, k] — доля отпущенного сборкой `a`, что течёт к `k`, по трём синапсам —
-        «что за чем» `E` (от слова к слову, от свёрнутого к свёрнутому на его этаже), разворот `C` в обе стороны (чанк → свои
-        члены, член → чанки, где он есть: вниз и вверх по этажам) и со-удержание `A` (слова одной фразы — симметричный Хебб,
-        `W_sym` старого ядра). Синапс — в квадрате своей специфичности: вход `k` делится на всех, кто в него ведёт, — хаб
-        берёт мало; строка — на единицу. Этаж узла — его свойство, написанное при рождении (`_alloc`, `wrap`,
-        `lexeme_learn`): подавление читает внутри этажа. Здесь же — СТРОЕНИЕ среды, что живёт до следующей смены узлов,
-        синапсов или волны узла (`_geo`): живые, общая ось и перекрытия кодов своего этажа, целые и их части, этажи
-        прожектора."""
+        """СТРОЕНИЕ среды (на смене узлов, разворота или волны узла; синапсы «что за чем» и со-удержание растут в зерне и
+        строения не меняют): живые, общая ось и перекрытия кодов своего этажа, целые и их части, этажи прожектора, пары,
+        чьи синапсы растут (один этаж, не тело: тело — свой этаж, слов не гасит). Этаж узла — его свойство, написанное при
+        рождении (`_alloc`, `wrap`, `lexeme_learn`): подавление читает внутри этажа."""
         if not self._stale:
             return
         torch, _dev = torch_device()
         V = (self.C > 0).to(self.E.dtype)
-        S = self.E + self.A + V + V.T
-        w = S * S / S.sum(0).clamp_min(1e-12)[None, :]
-        self.P.copy_(w / w.sum(1, keepdim=True).clamp_min(1e-12))
         live = self.live.to(self.x.dtype)
         cnt = live.sum()
         m = (self.Z * live[:, None]).sum(0) / cnt.clamp_min(1.0) * (cnt >= ADAPTIVE_MIN_SAMPLES)
@@ -524,10 +551,14 @@ class BeliefCore:
         G = ((Zc.conj() @ Zc.T).real / self.n).clamp(min=0.0) * (self.lvl[:, None] == self.lvl[None, :])
         G.fill_diagonal_(0.0)
         whole = V + torch.diag(V.amax(1))                          # целое — и само часть своего целого
-        floors = torch.unique(self.lvl)
-        fi = torch.searchsorted(floors, self.lvl)
+        pop = self.area.to(self.lvl.dtype) * 64.0 + self.lvl         # популяция прожектора: область ⊕ этаж
+        floors = torch.unique(pop)
+        fi = torch.searchsorted(floors, pop)
+        grows = self.live & (self.area != BODY)
+        same = ((self.lvl[:, None] == self.lvl[None, :]) & grows[:, None] & grows[None, :]).to(self.E.dtype)
+        same.fill_diagonal_(0.0)
         geo = dict(live=live, live_n=cnt.clamp_min(1.0), Zc=Zc, G=G, V=V, whole=whole, whole_n=whole.sum(0).clamp_min(1.0),
-                   fi=fi, mine=fi[None, :] == torch.arange(floors.numel(), device=fi.device)[:, None])
+                   fi=fi, mine=fi[None, :] == torch.arange(floors.numel(), device=fi.device)[:, None], same=same)
         old = self._geo
         if old is None or any(getattr(old, k).shape != v.shape for k, v in geo.items()):
             self._geo, self._law = SimpleNamespace(**geo), None       # новый размер — новая запись зерна
@@ -571,9 +602,20 @@ class BeliefCore:
         UP-состояния — Compte et al. 2003; подъём полунасыщения — Sanchez-Vives et al. 2000): петля замкнутого мира слабеет
         как (1 − f)², выгорает и отдаёт накачку флуктуации и телу, а зажигается снова искрой флуктуации, когда целое
         отдохнёт; ход уходит из целого раньше, чем оно устанет. Получатели
-        соревнуются за подачу внутри своего этажа, каждый против сильнейшего соперника, — ПРОЖЕКТОР внимания (конкуренция за
-        ограниченный ресурс — Desimone & Duncan 1995; воспламенение одного содержания — Dehaene et al. 2003); этажи не
-        соперничают: предложение живёт петлёй со своими словами, дольше слова (Lerner et al. 2011; Chaudhuri et al. 2015).
+        соревнуются за подачу внутри своей популяции — области своего этажа (слово со словом, вещь с вещью), каждый против
+        сильнейшего соперника, — ПРОЖЕКТОР внимания (конкуренция за ограниченный ресурс внутри области — Desimone & Duncan
+        1995; воспламенение одного содержания — Dehaene et al. 2003); этажи и области не соперничают: предложение живёт петлёй со своими словами, дольше слова (Lerner et al. 2011; Chaudhuri et al. 2015).
+        ПОТОК — по трём синапсам на каждом зерне: «что за чем» `E`, разворот `C` в обе стороны (целое → свои члены, член → целые,
+        где он есть: вниз и вверх по этажам) и со-удержание `A`; синапс — в квадрате своей специфичности: вход `k` делится на
+        всех, кто в него ведёт, — хаб берёт мало; строка — на единицу. ПЛАСТИЧНОСТЬ — свойство среды (Хебб 1949; STDP — Bi & Poo
+        1998): СОБЫТИЕ — вход, что мир предъявил с этого зерна, весом своей неожиданности `1 − x` (чего его собственное
+        присутствие до прихода не держало: предсказание — предактивация; ацетилхолин открывает запись пришедшему — Hasselmo
+        1999; ожиданное не учит — Rescorla & Wagner 1972);
+        «что за чем» — от прошлого события своего этажа к нему (цепь событий — Howard & Kahana 2002: держимое памятью, а не
+        миром, событием не было — вещь, что лишь медлит в присутствии, чужого слова не берёт; целое, прозвучав, закрывает цепь
+        своих частей — предложение не тянет «что за чем» в следующее, цепь идёт этажом выше); со-удержание — с тем, что
+        держится С НИМ, единица на событие, деленная в меру присутствия партнёров (звезда; гетеросинаптическая норма —
+        Chistiakova et al. 2014). Своя мысль и тело синапсов не растят — храповика своей ходьбы нет.
         Среда — НАКАЧКА (Игорь 10-08: «мысли в тихой комнате не затухают»): мощность постоянна, одна полная сборка (|H|²/n = 1;
         покой мозга тратит почти всю его энергию — Raichle & Mintun 2006); когерентна её доля s = ΣJ²/(ΣJ² + J0²) —
         нормировка с полунасыщением на полу слышимости (Carandini & Heeger 2012: J0 — тяга сборки на полу 1/√n по полному
@@ -590,12 +632,16 @@ class BeliefCore:
         a = SimpleNamespace(free=torch.zeros(cap, dtype=self.x.dtype, device=dev), aff=torch.zeros(cap, dtype=self.x.dtype,
                             device=dev), aff_at=(), p=torch.zeros((), dtype=torch.float64, device=dev),
                             rand=torch.zeros(self.n, dtype=torch.float64, device=dev), out=None, graph=None)
-        b = SimpleNamespace(H=torch.zeros_like(self.H), out=None, graph=None)
+        b = SimpleNamespace(H=torch.zeros_like(self.H), alpha=torch.zeros(cap, dtype=self.x.dtype, device=dev), out=None,
+                            graph=None)
 
         def before(io):
             x0 = self.x.clone()
             keep = float(np.exp(-GRAIN_S / TAU_S))
             geo = self._geo
+            S = self.E + self.A + geo.V + geo.V.T
+            w = S * S / S.sum(0).clamp_min(1e-12)[None, :]
+            self.P.copy_(w / w.sum(1, keepdim=True).clamp_min(1e-12))
             awake = 1.0 - (geo.whole.T @ self.f) / geo.whole_n         # бодрость целого, где узел — часть
             out = x0 * ((1.0 - keep) / GRAIN_S) * awake
             floor = self.x_min * (1.0 - keep) / GRAIN_S                # J0: тяга сборки на полу слышимости по полному синапсу
@@ -604,7 +650,7 @@ class BeliefCore:
             homeo = torch.where(self.f > 0, fm / (fm + self.f).clamp_min(1e-12), torch.ones_like(self.f))   # отдохнувший — вся
             pull = (((self.P.T @ out) + io.aff * floor * (1.0 - o).clamp(min=0.0)) * io.free * (1.0 - x0)
                     * (1.0 - self.dep) * homeo * awake)
-            # прожектор этажа: каждый против сильнейшего соперника своего этажа (мембрана оседает за зерно)
+            # прожектор популяции: каждый против сильнейшего соперника своей области своего этажа (мембрана оседает за зерно)
             fi, mine = geo.fi, geo.mine
             J = torch.zeros_like(pull)
             v = torch.zeros_like(pull)
@@ -641,13 +687,26 @@ class BeliefCore:
                             - self.dep * (GRAIN_S / TAU_REC_S)).clamp(0.0, 1.0))
             spent = (x + self._geo.V @ x).clamp(max=1.0)
             self.f.copy_((self.f * FATIGUE_KEEP ** moments + spent * moments * (1.0 - FATIGUE_KEEP)).clamp(max=1.0))
+            # пластичность: удивительное появление входа мира — «что за чем» от прошлого события своего этажа; событие сменяет
+            #   его в регистре этажа; со-удержание — единица, деленная в меру присутствия партнёров этажа
+            alpha = io.alpha * (1.0 - x0).clamp(0.0, 1.0)           # неожиданность: чего присутствие входа до прихода не держало
+            born = (x - x0).clamp(min=0.0) * alpha
+            same = self._geo.same
+            ev = (alpha > 0.0).to(x.dtype)
+            self.E.add_(self.last[:, None] * same * alpha[None, :])
+            closed = (self._geo.V.T @ ev).clamp(max=1.0)              # целое, прозвучав, закрывает цепь своих частей
+            self.last.copy_(torch.where(ev > 0, torch.ones_like(ev),
+                                        self.last * (1.0 - (same * ev[None, :]).amax(1)) * (1.0 - closed)))
+            co = x[:, None] * same
+            dA = co * (born / co.sum(0).clamp_min(1e-12))[None, :]
+            self.A.add_(dA + dA.T)
             rise = torch.where((x > x0) & (x >= xm), J, torch.zeros_like(J))
             f = rise.argmax()
             return torch.where(rise.max() * TAU_S >= xm, f, torch.full_like(f, -1))
 
         a.body, b.body = before, after
         capture(a, before)
-        capture(b, after, (self.H, self.u, self.x, self.dep, self.f))
+        capture(b, after, (self.H, self.u, self.x, self.dep, self.f, self.E, self.A, self.last))
         return a, b
 
     def follows(self, a, b) -> bool:
@@ -676,7 +735,10 @@ class BeliefCore:
             if on:
                 clamp[torch.as_tensor(on, device=dev)] = True
             free = (~clamp & self.live).float()
-            Zs = self.Z[clamp.nonzero().flatten()]                # вход мира отрезка: его коды и обратные перекрытия
+            ci = clamp.nonzero().flatten()
+            Zs = self.Z[ci]                                       # вход мира отрезка: его коды и обратные перекрытия
+            starts = {s[0] for s in self._src if s[1] == self._k}
+            new = torch.as_tensor([int(r) in starts for r in ci.tolist()], dtype=after.alpha.dtype, device=dev)
             Gi = torch.linalg.pinv((Zs.conj() @ Zs.T).real / self.n, hermitian=True)
             body: dict = {}
             for r, k0, k1, a in self._aff:                     # строку держит громкий из её входов
@@ -690,6 +752,7 @@ class BeliefCore:
                 before.aff.copy_(torch.from_numpy(v))
                 before.aff_at = held
             before.free.copy_(free)
+            k_seg = self._k
             for k in range(self._k, k_next):
                 t_k = (k + 1) * GRAIN_S
                 # флуктуация: зерно мира и сид дома задают её фазы (нарезка времени её не меняет)
@@ -698,6 +761,9 @@ class BeliefCore:
                 H = replay(before)[2]
                 o = (Zs.conj() @ H).real / self.n                      # вход мира: резонанс своих узлов — единица, всех разом
                 after.H.copy_(H + Zs.T @ (Gi @ (1.0 - o)).to(self.Z.dtype))
+                after.alpha.zero_()                                     # событие — вход, что мир предъявил с этого зерна
+                if k == k_seg:
+                    after.alpha[ci] = new
                 foci.append(replay(after).clone())
             self._k = k_next
         self._src = [s for s in self._src if s[2] >= self._k]          # кончившийся сейчас ещё продолжим следующим кадром
@@ -749,9 +815,14 @@ class BeliefCore:
 
     def wrap(self, items) -> "str | None":
         """Абстракция — один закон на всяком этаже: сказанное миром между двумя его ключами (слова предложения — на точке,
-        предложения реплики — на её конце) ложится одним узлом, суперпозицией членов в порядке разворота; тот же набор
-        членов (Jaccard > ½, не созвучие) — тот же узел, он углубляется; от прошлого свёрнутого на этом этаже — ребро «что
-        за чем». Меньше двух членов — свёртки нет. Этаж целого пишется при рождении (`_floor_over`). → ключ."""
+        предложения реплики — на её конце) звучит этажу выше суперпозицией членов и ложится тем же законом тождества
+        (`recall` среди целых этажа), а раз части целого точны — ещё и в бассейне: подсказка больше чем наполовину его (½ —
+        сходимость на один аттрактор; коды частей — против общей оси живых, как у присутствия: общее тождества не несёт, и
+        предложение с тремя общими словами — не старое целое; у формы и вида части неточны — им хватает выступить из ряда
+        вон): узнано —
+        углубляется, сумма копит; нет — вербует целое с разворотом в порядке членов.
+        «Что за чем» целых растёт само, когда целое прозвучит (ухо, `Listening`). Меньше двух членов — свёртки нет. Этаж
+        целого пишется при рождении (`_floor_over`). → ключ."""
         keys, phs = [], []
         for key, ph in items:
             if str(key) not in keys:
@@ -761,27 +832,27 @@ class BeliefCore:
             return None
         rows = [self._ensure(k, phs[i]) for i, k in enumerate(keys)]
         lvl = self._floor_over(rows)
-        mine = set(keys)
-        best, best_j = None, 0.5
-        for r in (self.live & (self.area == CHUNK) & (self.depth > 0)).nonzero().flatten().tolist():
-            theirs = set(self.chunk_members(self._key_at[r]))
-            j = len(mine & theirs) / len(mine | theirs) if theirs else 0.0
-            if j > best_j:
-                best, best_j = self._key_at[r], j
-        if best is not None:                                      # узнан: волна и члены стабильны, глубина растёт
-            ck = best
+        torch, dev = torch_device()
+        cue_np = np.sum([np.exp(1j * p) for p in phs], axis=0)
+        cue = torch.as_tensor(cue_np, dtype=torch.complex64, device=dev)
+        ck, _sc = self.recall(CHUNK, cue, floor=lvl)
+        if ck is not None:                                        # целое из точных частей — в бассейне: подсказка больше чем
+            live = self.live.to(self.x.dtype)                     #   наполовину его (½ — сходимость на один аттрактор), коды —
+            m = (self.Z * live[:, None]).sum(0) / live.sum().clamp_min(1.0)   # против общей оси живых (её тождество не несёт)
+            mine_c = (self.Z[torch.as_tensor(rows, device=dev)] - m).sum(0)
+            theirs = (self.C[self._row[ck]] > 0).nonzero().flatten()
+            theirs_c = (self.Z[theirs] - m).sum(0)
+            if float((theirs_c.conj() @ mine_c).real) <= HALF_SATURATED * float(theirs_c.abs().norm() * mine_c.abs().norm()):
+                ck = None
+        if ck is not None:                                        # узнан: волна и члены стабильны, глубина растёт
             self.depth[self._row[ck]] += _DURABLE_CHUNK_DEEPEN
         else:
-            ck = f"chunk:#{self._n_chunks}"
-            self._n_chunks += 1
-            r = self._alloc(ck, np.angle(np.sum([np.exp(1j * p) for p in phs], axis=0)) % TWO_PI)
+            ck = self._recruit("chunk:", np.angle(cue_np) % TWO_PI, _DURABLE_CHUNK_INIT)
+            r = self._row[ck]
             self.lvl[r] = lvl
             for i, m in enumerate(rows):
                 self.C[r, m] = float(i + 1)                         # номер члена — порядок разворота
-            self.depth[r] = _DURABLE_CHUNK_INIT
-        prev = self._last.get(lvl)
-        if prev is not None and prev != ck and prev in self._row:
-            self.E[self._row[prev], self._row[ck]] += 1.0
+        self._lay(self._row[ck], cue)
         self._last[lvl] = ck
         self._stale = True
         return ck
@@ -834,18 +905,10 @@ class BeliefCore:
         self.u.zero_()
         self.f.zero_()
         self.H.zero_()
+        self.last.zero_()
         self._stale = True
         self._sweep()
         return pruned
-
-    def forget(self, keys) -> None:
-        """Узлы ушли из мира: их рёбра уходят, ничем больше не стоящее — тоже."""
-        rows = [self._row[str(k)] for k in keys if str(k) in self._row]
-        for r in rows:
-            self.E[r] = 0
-            self.E[:, r] = 0
-        self._stale = True
-        self._sweep()
 
     def mass(self) -> float:
         """Доля ядра в давлении сна: всё, что ночь спускает."""
@@ -870,10 +933,10 @@ class BeliefCore:
             "unfold": [[key[i], key[j], float(C[i, j])] for i, j in np.argwhere(C > 0) if i in keep and j in keep],
             "basins": {key[r]: float(depth[r]) for r in rows if depth[r] > 0},
             "floors": {key[r]: int(lvl[r]) for r in rows if lvl[r] > 0},
-            "names": {key[r]: [np.real(lex[r]).tolist(), np.imag(lex[r]).tolist()] for r in rows
-                      if key[r].startswith(("имя:", "вещь:"))},
+            "sums": {key[r]: [np.real(lex[r]).tolist(), np.imag(lex[r]).tolist()] for r in rows
+                     if key[r].startswith(("имя:", "вещь:", "chunk:"))},
             "labels": {k: v for k, v in self._labels.items() if k in self._row and self._row[k] in keep},
-            "counters": [int(self._n_words), int(self._n_names), int(self._n_chunks), int(self._n_things)],
+            "born": {k: int(v) for k, v in self._born.items()},
             "last": {str(lv): k for lv, k in self._last.items() if k in self._row},
         }
 
@@ -894,11 +957,11 @@ class BeliefCore:
             inst.depth[inst._row[str(k)]] = float(dep)
         for k, fl in d["floors"].items():
             inst.lvl[inst._row[str(k)]] = float(fl)
-        for k, (re, im) in d["names"].items():
+        for k, (re, im) in d["sums"].items():
             inst.lex[inst._row[str(k)]] = torch.as_tensor(np.asarray(re) + 1j * np.asarray(im), dtype=torch.complex64,
                                                           device=dev)
         inst._labels = {str(k): str(v) for k, v in d["labels"].items()}
-        inst._n_words, inst._n_names, inst._n_chunks, inst._n_things = (int(x) for x in d["counters"])
+        inst._born = {str(k): int(v) for k, v in d["born"].items()}
         inst._last = {int(lv): str(k) for lv, k in d["last"].items()}
         inst._stale = True
         return inst

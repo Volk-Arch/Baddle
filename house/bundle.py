@@ -31,6 +31,7 @@ class PersistenceMixin:
                 "turns": list(self.talk.turns),
                 "hearing": self.ear.to_dict(),
                 "places": self.place.to_dict(),
+                "things": self.thing.to_dict(),
                 "witness": self.path.witness_to_dict(),    # прожитая анатомия глаз — на своей камере
                 "meaning": self.path.meaning_to_dict(),    # смысл прочтённого — прожит исходом акта
                 "acts": self.acts.to_dict(self.body.t_sum),
@@ -85,7 +86,7 @@ class PersistenceMixin:
         ear = Ear()
         ear.load(data["hearing"])
         place = PlaceFloor(self)
-        notes = place.wake(data["places"], substrate.belief_core)
+        notes = place.wake(data["places"])
         path = Cone()
         path.wake(data["witness"], data["meaning"])
         acts = Acts()
@@ -99,6 +100,7 @@ class PersistenceMixin:
             self.substrate, self.ear, self.place, self.path, self.acts, self.talk = substrate, ear, place, path, acts, talk
             self.vestibular = vestibular
             self.thing, self.thought = ThingFloor(self), Thought()
+            self.thing.wake(data["things"], substrate.belief_core)
             self.night.wake(data["night"])
             self._arm_heart()                                     # ключи мира погасли — сердце бьётся заново
         self._last_load_note = notes

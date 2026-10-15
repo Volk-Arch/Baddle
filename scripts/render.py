@@ -6,7 +6,7 @@ field     поле обратно в картинку каждые FR_EVERY ка
           ⓑ медиана corr(ждало, глаз) ≥ 0.3 и на кадрах-событиях ниже, чем на прочих.
 world     видео: кадр левого глаза ⊕ плотный слой поля в углах головы на ±75° линейно, вставка фовеи ±ZOOM°; печать без бара —
           доля кадров, где поле держит светлоту правее +45° головы.
-album     два круга: где вырыта каждая яма и где второй круг её узнал ⊕ след взгляда круга 1; без бара.
+album     два круга: клетки места, где тело было на круге 1, и где второй круг их узнал ⊕ след взгляда круга 1; без бара.
 blindspot сетчатке тракта вырезан диск зрительного нерва (15.5° к виску, 1.5° ниже; своё пятно — BS_RINGS · BS_SPOKES), истина —
           глаз без пятна; без бара: согласие поля с истиной в пятне, на видимых, против чужого кадра, громкость ⊕ лента.
 env: RT_SET (carla_live2048) · N_FRAMES · OUT_DIR; layers AT SL_CELLS · field FR_EVERY · world W STILLS ZOOM ZPX ·
@@ -531,13 +531,14 @@ def album() -> list:
     for i, _fk, frame in lived(rec, rt, range(end2)):
         f = fovea_on_frame(rt, frame.shape)
         fov.append((f["cx"], f["cy"], f["r"]) if f else (np.nan, np.nan, np.nan))
-        place.append(rt.place._place_cur if rt.place._place_cur is not None else -1)
+        here = rt.place.where()[0]                              # клетка места, где тело
+        place.append(here if here is not None else -1)
         wi = rt.place.where_am_i()
         known.append(wi is not None and wi[0])
         if i % 400 == 0:
-            print(f"  кадр {i}/{end2} · место {rt.place._place_cur}", flush=True)
+            print(f"  кадр {i}/{end2} · клетка {here}", flush=True)
     place, known, fov = np.asarray(place), np.asarray(known), np.asarray(fov, dtype=float)
-    # первый кадр каждой ямы на круге 1 и первый кадр её узнавания на круге 2
+    # первый кадр каждой клетки, где тело было на круге 1, и первый кадр её узнавания на круге 2
     first_dig, first_rec = {}, {}
     for i in range(end2):
         w = int(place[i])
@@ -551,6 +552,7 @@ def album() -> list:
     th = 240
     tw = int(W * th / H)
     rows = sorted(first_dig)
+    rows = rows[::max(1, -(-len(rows) // 40))]                  # клеток сотни: в альбом и album.txt — не больше 40, равным шагом
     canvas = Image.new("RGB", (2 * tw + 30, len(rows) * (th + 24) + 10), (18, 18, 18))
     draw = ImageDraw.Draw(canvas)
 
@@ -568,14 +570,14 @@ def album() -> list:
     for k, w in enumerate(rows):
         y = 10 + k * (th + 24)
         i0 = first_dig[w]
-        tile(i0, y, 10, f"яма p{w}: вырыта на круге 1, кадр {i0}, t {times[i0]:.1f} с")
+        tile(i0, y, 10, f"клетка {w}: тело в ней на круге 1, кадр {i0}, t {times[i0]:.1f} с")
         if w in first_rec:
             i1 = first_rec[w]
             tile(i1, y, tw + 20, f"узнана на круге 2, кадр {i1}, t {times[i1]:.1f} с")
-            lines.append(f"p{w}: dug {i0} → recognised {i1} (+{times[i1] - times[i0]:.0f} s)")
+            lines.append(f"c{w}: lap 1 {i0} → recognised {i1} (+{times[i1] - times[i0]:.0f} s)")
         else:
             draw.text((tw + 24, y + th // 2), "на втором круге не узнана", fill=(220, 90, 90))
-            lines.append(f"p{w}: dug {i0} → not recognised on lap 2")
+            lines.append(f"c{w}: lap 1 {i0} → not recognised on lap 2")
     canvas.save(os.path.join(od, "album_places.png"))
     # след взгляда: все фовеи круга 1 на одном кадре ⊕ доля по кольцам
     base = Image.fromarray(np.ascontiguousarray(rec.frame(end2 // 3)[..., :3])).convert("RGB")
@@ -589,12 +591,12 @@ def album() -> list:
     ecc = ecc[np.isfinite(ecc)]
     bands = [(0, 0.25), (0.25, 0.5), (0.5, 1.0), (1.0, 9.0)]
     shares = [float(((ecc >= a) & (ecc < b)).mean()) for a, b in bands]
-    txt = [f"{rec.name}: кадров {end2} · мест {len(rows)} · узнано на круге 2: {len(first_rec)} из {len(rows)}",
+    txt = [f"{rec.name}: кадров {end2} · клеток {len(rows)} · узнано на круге 2: {len(first_rec)} из {len(rows)}",
            "взгляд на круге 1 по эксцентриситету (доли полукадра): " + " · ".join(f"{a}…{b}: {s:.0%}" for (a, b), s in zip(bands, shares)),
            *lines]
     with open(os.path.join(od, "album.txt"), "w", encoding="utf-8") as f:
         f.write("\n".join(txt) + "\n")
-    return ([Bar(f"{rec.name}: кадров {end2}", f"мест {len(rows)} · узнано на круге 2: {len(first_rec)} из {len(rows)}", "", None),
+    return ([Bar(f"{rec.name}: кадров {end2}", f"клеток {len(rows)} · узнано на круге 2: {len(first_rec)} из {len(rows)}", "", None),
              Bar("взгляд на круге 1 по эксцентриситету (доли полукадра)",
                  " · ".join(f"{a}…{b}: {s:.0%}" for (a, b), s in zip(bands, shares)), "", None)]
             + [Bar(ln.split(":")[0], ln.split(": ", 1)[1], "", None) for ln in lines]

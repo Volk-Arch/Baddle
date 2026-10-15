@@ -117,7 +117,7 @@ def make_runtime(warm: str = ""):
 def content(rt) -> tuple:
     """Чем тракт вообще МОЖЕТ быть занят: узлы ядра веры ⊕ эпизоды гиппокампа. Пустой тракт даёт ноль по
     любой величине, и этот ноль неотличим от здоровья ничем, кроме счётчика содержания."""
-    nodes = int(rt.substrate.belief_core.n_nodes)
+    nodes = int(rt.substrate.belief_core.live.sum())
     pm = len(rt.substrate.hippocampus)
     return nodes, pm
 

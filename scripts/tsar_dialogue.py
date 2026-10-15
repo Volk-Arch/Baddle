@@ -163,7 +163,7 @@ def main() -> int:
     emit.note(f"{time.perf_counter() - t0:.0f}s\n")
     emit(f"# setup: физика себя {n_self} предложений ⊕ Меори {n_meori} — прочитаны ртом за "
          f"{time.perf_counter() - t0:.0f} с; ухо знает {len(rt.ear.to_dict()['codes'])} слов, ядро держит "
-         f"{bc.n_nodes} узлов, чанков {sum(1 for k in bc.to_dict()['basins'] if str(k).startswith('chunk:'))}\n")
+         f"{int(bc.live.sum())} узлов, чанков {sum(1 for k in bc.to_dict()['basins'] if str(k).startswith('chunk:'))}\n")
 
     # покой: мысль течёт сама (поток среды), осевшее озвучивается ртом. Итоги боёв — события `settled`, взятые той же
     #   подпиской, что у потока SSE: очередь без предела держит все, тогда как лента событий рантайма обрезана до ста
@@ -196,9 +196,9 @@ def main() -> int:
         if msg is None:                                            # ночь
             emit.note(f"▸ [{i}/{n}] {tag}… ")
             t0 = time.perf_counter()
-            before = (bc.n_nodes, sum(1 for k in bc.to_dict()['basins'] if str(k).startswith('chunk:')), len(rt.substrate.hippocampus))
+            before = (int(bc.live.sum()), sum(1 for k in bc.to_dict()['basins'] if str(k).startswith('chunk:')), len(rt.substrate.hippocampus))
             summary = rt.sleep()
-            after = (bc.n_nodes, sum(1 for k in bc.to_dict()['basins'] if str(k).startswith('chunk:')), len(rt.substrate.hippocampus))
+            after = (int(bc.live.sum()), sum(1 for k in bc.to_dict()['basins'] if str(k).startswith('chunk:')), len(rt.substrate.hippocampus))
             emit.note(f"{time.perf_counter() - t0:.0f}s\n")
             emit(f"\n### [{i}/{n} · {time.perf_counter() - t0:.0f}s] [{tag}] НОЧЬ (`Runtime.sleep`)")
             emit(f"  узлы {before[0]} → {after[0]} · чанки {before[1]} → {after[1]} · снимки гиппокампа {before[2]} → {after[2]}")
@@ -246,7 +246,7 @@ def main() -> int:
     emit(f"\nVI·23 между ходами озвучен ≥ 1 свой итог: после {voiced_between} из {sum(1 for _t, m in THREAD if m)} ходов")
     _quiet(emit, rt)
     emit(f"\n---\nитого {time.perf_counter() - t_start:.0f} с · ходов {sum(1 for _t, m in THREAD if m)} · "
-         f"узлов {bc.n_nodes} · чанков {sum(1 for k in bc.to_dict()['basins'] if str(k).startswith('chunk:'))} · слов у уха {len(rt.ear.to_dict()['codes'])} · "
+         f"узлов {int(bc.live.sum())} · чанков {sum(1 for k in bc.to_dict()['basins'] if str(k).startswith('chunk:'))} · слов у уха {len(rt.ear.to_dict()['codes'])} · "
          f"стенограмма {os.path.relpath(OUT_PATH, ROOT)}")
     emit.close()
     return 0

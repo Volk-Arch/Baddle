@@ -2,12 +2,12 @@
 & Ranganath 2007): объектный файл — куда смотрит внимание, указатель, что живёт следом внимания и гаснет сном (Kahneman,
 Treisman & Gibbs 1992; Pylyshyn 1989); ПРЕДМЕТ — вещь среды: узел с волной, которую написала зубчатая,
 и сумма периринальных видов фиксаций её встреч, по которой вещь узнаётся (`BeliefCore.see` — прямой путь, тем же законом,
-каким имя собирает формы; зубчатая пишет, не узнаёт — Treves & Rolls 1992); КОНТЕКСТ — узел места; СВЯЗЬ — ребро
-«место → вещь» осмотренного в визите, которое ложится на границе события — тело ушло из места (Ben-Yakov & Henson 2018):
-вернувшись, место вспоминает свои вещи, и тождество — вещь в месте; вещь этого же визита эхом не тянет. Имя
-органом не подаётся: слово мира при вещи кладёт ребро «вещь → имя», видимая вещь захватывает имя в среде при резонансе, рот
-говорит то, что среда держит. Имя — лексема ядра: суперпозиция форм-волн, что мир положил при вещи; текста нет, метка —
-голос рта.
+каким имя собирает формы; зубчатая пишет, не узнаёт — Treves & Rolls 1992); КОНТЕКСТ — сцена: клетки места, с которых вещь
+видели (объект-в-месте — Gaffan 1994; Barker & Warburton 2011): вернувшись туда, где нынешний вид читает её клетки, вещь
+вспоминают; вне её сцены — роют. Имя органом не подаётся: слово мира, пришедшее, пока вещь была последним событием
+(совместное внимание), растит «что за чем» вещь → форма само (закон зерна среды); рот называет держимую вещь, чей поток
+течёт к своему имени. Имя —
+лексема ядра: суперпозиция форм-волн, что мир положил при вещи; текста нет, метка — голос рта.
 """
 from __future__ import annotations
 
@@ -37,8 +37,7 @@ class ThingFloor:
         #   число фиксаций, отдана ли
         self._enc: dict = {}
         self._open = None                  # файл открытой фиксации — глаз на нём без саккады
-        self._visit = None                 # место, где тело, — визит длится, пока место то же
-        self._seen: list = []              # (место, вещь) осмотренного в визите — рёбра ждут границы события
+        self._where: dict = {}             # вещь среды → клетки места, с которых её видели (её сцена)
         self._att = None                   # внимание: (файл под глазом, его вид, фиксация взгляда); None — не держит
 
     def _dig_thing(self, view, label: "str | None" = None, at=None, attended: "int | None" = None,
@@ -125,40 +124,31 @@ class ThingFloor:
         cells[torch.topk(code[self._gran].sum(dim=1), _ACTIVE, sorted=False).indices] = 1.0
         return bc.project(cells) % (2 * np.pi)
 
-    def _read_dug(self, dug, pk: "str | None", wave) -> dict:
+    def _read_dug(self, dug, where: tuple, wave) -> dict:
         """Медленная половина: что это — решает ОСМОТРЕННАЯ встреча (взгляд вернулся на неё саккадой — Yarbus 1967; слово
         мира — сразу, совместное внимание): её фиксации против фона — встреча — звучат вещам среды прямым путём
-        (`BeliefCore.see`: скатилась в яму вещи своего места или роет новую, волну которой пишет зубчатая), и место
-        осмотра связывается с вещью, когда тело из него уходит; до осмотра глаз только
-        смотрит. `pk` — место, где тело (между ямами — последнее, где было: контекст непрерывен). ИМЯ — слово мира
-        (`_name_form`; `wave` — его волна), иначе ребро вещи к имени (`thing_word`). → {key — вещь среды | None, name, known,
-        lived — имя дал мир, heard}."""
+        (`BeliefCore.see`: скатилась в яму вещи своей сцены или роет новую, волну которой пишет зубчатая); до осмотра глаз
+        только смотрит. `where` — (клетка места, где тело; сцена — клетки, что читают нынешний вид): вещь зовут те, кого
+        видели с клеток сцены, и клетка, где тело, ложится в сцену вещи, пока на неё смотрят. ИМЯ — слово мира (`_name_form`;
+        `wave` — его волна), иначе со-удержание вещи со словом (`thing_word`). → {key — вещь среды | None, name}."""
         bc = self.rt.substrate.belief_core
-        # тело ушло из места — граница события: осмотренное в визите связывается с местом (гиппокамп — вещь в месте:
-        #   Barker & Warburton 2011)
-        if pk != self._visit:
-            for k_place, k_thing in self._seen:
-                pph, tph = bc.phases(k_place), bc.phases(k_thing)
-                if pph is not None and tph is not None:
-                    bc.plant_edge(pph, tph, durable=(k_place, k_thing))
-            self._visit, self._seen = pk, []
         if dug is None:
             return {"key": None, "name": None}
+        here, scene = where
         w = int(dug["w"])
         enc = self._enc[w]
         key = self._of[w] if w in self._of else None
         if key is None and (enc["fix"] >= 2 or dug["word"]):
-            pph = bc.phases(pk) if pk is not None else None
             # встреча — её фиксации, открытая тоже, каждая против своего фона: это она кладёт в яму
             held = bool(np.any(enc["s"]))
             lay = enc["F"] + (np.exp(1j * np.angle(enc["s"])) - enc["bg"] if held else 0j)
-            key = bc.see(lay, self._dentate(lay), place=pk if pph is not None else None)
+            key = bc.see(lay, self._dentate(lay), among=[k for k, cells in self._where.items() if cells & scene])
             enc["given"] = held
             self._of[w] = key
-            if pph is not None:
-                self._seen.append((pk, key))
         if key is None:
             return {"key": None, "name": None}
+        if here is not None:
+            self._where[key] = (self._where[key] if key in self._where else frozenset()) | {here}
         return {"key": key, "name": self._name_form(key, dug["word"], wave) if dug["word"] else None}
 
     def _name_form(self, key: str, word: str, wave) -> "str | None":
@@ -191,14 +181,15 @@ class ThingFloor:
         """Проектор вида — вне замка ядра (строить дорого; под замком только читается)."""
         self.rt.substrate.belief_core.prepare(int(view.numel()) if hasattr(view, "numel") else int(np.asarray(view).size))
 
-    def moment(self, view, at, saccade: bool, place: "str | None", fixation: int) -> "int | None":
+    def moment(self, view, at, saccade: bool, where: tuple, fixation: int) -> "int | None":
         """Миг вещи под замком ядра: вид под глазом `view`, где она `at` (направление, рад ⊕ протяжённость, рад), была ли
-        саккада, место, где тело (`place`); взгляда нет — `at` None. Файл по непрерывности взгляда (`_dig_thing`), что это — в
-        этом месте (`_read_dug`), осмотренная вещь держит свой узел ключом (`publish_thing`; Игорь 10-08: зрение — тоже
-        волна); файл держит внимание, пока держится фиксация взгляда `fixation`. → файл под глазом | None."""
+        саккада, где тело (`where` — клетка места ⊕ сцена, `PlaceFloor.where`); взгляда нет — `at` None. Файл по
+        непрерывности взгляда (`_dig_thing`), что это — в этой сцене (`_read_dug`), осмотренная вещь держит свой узел
+        ключом (`publish_thing`; Игорь 10-08: зрение — тоже волна); файл держит внимание, пока держится фиксация взгляда
+        `fixation`. → файл под глазом | None."""
         dug = self._dig_thing(view, at=None if at is None else (float(at[0]), float(at[1]), float(at[2])),
                               saccade=bool(saccade))
-        laid = self._read_dug(dug, place, None)
+        laid = self._read_dug(dug, where, None)
         if laid["key"] is not None:
             self.publish_thing(laid["key"])
         w = None if dug is None else int(dug["w"])
@@ -236,29 +227,24 @@ class ThingFloor:
             return self._of[int(k[1:])]
         return None
 
-    def publish_thing(self, key: "str | None", name: "str | None" = None) -> bool:
+    def publish_thing(self, key: "str | None") -> bool:
         """Вещь держит свой узел ключом, пока длится кадр (`Runtime.sense`; волна узла — его, среде её не подают); имя не
-        подаётся — его захватит среда. Имя даёт только мир (`name` — от `name_attended`): долговременное ребро вещь → имя,
-        глубина ребра — сколько раз вещь назвали, не сколько кадров на неё смотрели. → удалось ли."""
-        bc = self.rt.substrate.belief_core
+        подаётся — слово, прозвучавшее, пока вещь держалась, растит «что за чем» вещь → форма само. → удалось ли."""
         k = self._thing_key(key)
-        if k is None or k not in bc:
+        if k is None or k not in self.rt.substrate.belief_core:
             return False
         self.rt.sense([(k, None)])
-        if name is not None and name in bc:
-            bc.plant_edge(None, None, durable=(k, name))           # оба узла есть — волны не нужны
         return True
 
     def thing_word(self, key: "str | None") -> "tuple[str | None, float]":
-        """Имя вещи — шаг по «что за чем» от узла вещи, P(имя | вещь) (`own`: речь и вторая вещь того же имени его не
-        делят). ½ — сходимость на один аттрактор: вес × доля ребра выше половины; не бар отзыва. → (ключ имени | None,
-        вес × доля)."""
-        bc = self.rt.substrate.belief_core
+        """Имя вещи — лексема, чьи формы появлялись, пока вещь держалась (`lexeme_after`: «что за чем» вещь → форма растёт в
+        среде само), P(имя | вещь) среди слов. ½ — сходимость на один аттрактор: доля выше половины; не бар отзыва.
+        → (ключ имени | None, доля)."""
         k = self._thing_key(key)
         if k is None:
             return None, 0.0
-        n, sc = bc.step_from(k, kind="имя:", own=True)
-        return (n if n is not None and sc > 0.5 else None), float(sc)
+        name, share = self.rt.substrate.belief_core.lexeme_after(k)
+        return (name if share > 0.5 else None), float(share)
 
     def name_of_word(self, key) -> "str | None":
         """Имя слова-волны: лексема-хозяин, иначе к которой выступает звук (бар узнавания). Только чтение."""
@@ -273,28 +259,30 @@ class ThingFloor:
         return lex
 
     def thing_of_name(self, name: "str | None") -> "int | None":
-        """Имя → живой файл вещи с сильнейшим ребром в него; порог как у `thing_word`."""
+        """Имя → живой файл вещи, что держалась, когда появлялись формы имени (`holder_of`); порог как у `thing_word`."""
         t = self._things
         bc = self.rt.substrate.belief_core
         if not name:
             return None
         alive = [w for w in t.alive().tolist() if w in self._of]
         keys = sorted({self._of[w] for w in alive})
-        k, sc = bc.step_from(str(name), keys=keys, backward=True) if keys else (None, 0.0)
+        k, sc = bc.holder_of(name, keys) if keys else (None, 0.0)
         if k is None or sc <= 0.5:
             return None
         return max((w for w in alive if self._of[w] == k), key=lambda w: float(t.trace[w]))
 
     def looking_at(self, fixation: int, law) -> "tuple[str | None, str | None]":
-        """Для рта → (слово, сторона): имя вещи под взглядом (внимание фиксации `fixation`), если среда его держит (видимая
-        вещь захватила имя при резонансе); безымянное не выдумывается; глаз ничего не держит — (None, None). Сторона — от тела
-        по шее закона источника `law`. Держимый вниманием файл цел по построению: след полон на его миге и после хода мира."""
+        """Для рта → (слово, сторона): имя вещи под взглядом (внимание фиксации `fixation`), если среда держит саму вещь, а
+        поток вещи течёт к своему имени (`thing_word`: «что за чем» вещь → форма) — называние вызывает предмет снизу, не победа
+        над внутренней речью в прожекторе слов (мерено 10-15: вещь держится, её поток к форме полон, а форму держит слово
+        мысли); безымянное не выдумывается; глаз ничего не держит — (None, None). Сторона — от тела по шее закона источника
+        `law`. Держимый вниманием файл цел по построению: след полон на его миге и после хода мира."""
         w = self.attended(fixation)
         if w is None:
             return None, None
         bc = self.rt.substrate.belief_core
         nm = self.thing_word(f"t{w}")[0]
-        held = nm is not None and nm in set(bc.held_keys())
+        held = nm is not None and self._of[w] in set(bc.held_keys())
         return (bc.label(nm) if held else None), self._side(w, law)
 
     def _side(self, w: int, law) -> "str | None":
@@ -311,24 +299,32 @@ class ThingFloor:
             return "сзади"
         return "справа" if az > 0.0 else "слева"
 
-    def name_attended(self, word: str, wave, place: "str | None", fixation: int) -> bool:
+    def name_attended(self, word: str, wave, where: tuple, fixation: int) -> bool:
         """Совместное внимание: слово `word` (`wave` — его волна, код уха), сказанное, пока внимание держит файл (фиксация
-        `fixation`; его вид — тот, что держит внимание), называет ЭТУ вещь в месте, где тело (`place`), — путём слова при
-        кадре; слово освежает след держимого файла. Зовущий держит `rt._core`. → названа ли."""
+        `fixation`; его вид — тот, что держит внимание), называет ЭТУ вещь там, где тело (`where`), — путём слова при кадре;
+        слово освежает след держимого файла. Зовущий держит `rt._core`. → названа ли."""
         w = self.attended(fixation)
         if w is None:
             return False
-        laid = self._read_dug(self._dig_thing(self._att[1], label=word, attended=w), place, wave)
-        return laid["name"] is not None and self.publish_thing(laid["key"], name=laid["name"])
+        laid = self._read_dug(self._dig_thing(self._att[1], label=word, attended=w), where, wave)
+        return laid["name"] is not None and self.publish_thing(laid["key"])
 
     def sleep_things(self, released) -> dict:
         """Сон гасит указатели внимания — сон не несёт бодрствующей активности (Steriade 2001; Tononi & Cirelli 2014): файлы,
-        внимание, открытая фиксация (незаконченная не ложится), встречи; долгая память вещи — узел среды. Ждущие рёбра визита
-        остаются, кроме вещей, которые отпустила среда (`released` — её ушедшие ключи). → {"things": {files}}."""
+        внимание, открытая фиксация (незаконченная не ложится), встречи; долгая память вещи — узел среды, её сцена — здесь;
+        вещи, которые отпустила среда (`released` — её ушедшие ключи), уходят и из сцен. → {"things": {files}}."""
         n = int(self._things.trace.size)
         self._att = self._open = None              # прежде хранилища: глаз везёт файлы вне замка ядра
         self._things = ObjectFiles(band=self._things.band)
         self._of, self._enc = {}, {}
         released = set(released)
-        self._seen = [(p, k) for p, k in self._seen if k not in released]
+        self._where = {k: c for k, c in self._where.items() if k not in released}
         return {"things": {"files": n}}
+
+    def to_dict(self) -> dict:
+        """Сцены вещей для связки (вещь — узел среды, её клетки места)."""
+        return {"where": {k: sorted(int(c) for c in cells) for k, cells in self._where.items()}}
+
+    def wake(self, d: dict, bc) -> None:
+        """Сцены из связки — у вещей, что есть в среде `bc`."""
+        self._where = {str(k): frozenset(int(c) for c in cells) for k, cells in d["where"].items() if str(k) in bc}

@@ -73,9 +73,10 @@ def _thought_name_bundle(bars: list) -> None:
     tf = rt.thing
     view = np.random.default_rng(0).standard_normal(4096)
     with rt._core:                                             # глаз играется мигом органа: файл рождается со встречей
-        w = tf.moment(view, (0.0, 0.0, 0.1), False, rt.place.here(), rt.gaze.fixation)
-        for form in FORMS:
-            tf.name_attended(form, bc.project(rt.ear.code(form)), rt.place.here(), rt.gaze.fixation)
+        w = tf.moment(view, (0.0, 0.0, 0.1), False, rt.place.where(), rt.gaze.fixation)
+    for form in FORMS:                                         # мир говорит слово, пока глаз держит вещь
+        chat.read_into_field(rt, form, "user_message")
+        rt.hear_out()
     name = bc.label(tf.thing_word(f"t{w}")[0])
     bars.append(Bar("имя от мира: вещь под взглядом", f"{name} · looking_at {tf.looking_at(rt.gaze.fixation, rt.law)}", "одна из " + "/".join(FORMS),
                     name in FORMS))
