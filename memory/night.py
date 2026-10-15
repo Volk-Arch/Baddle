@@ -1,72 +1,51 @@
-"""Ночь — консолидация без языка: спад ям и рёбер веры (Tononi SHY), гиппокампа, мест и вещей (`Runtime.sleep`); зовут её
-давление сна и сутки тела (`Night.moment`, двухпроцессная модель — Borbély 1982). Сутки — своя фаза тела (24 ч —
-биологическая постоянная, не настройка); у часов мира при рождении и пробуждении, время меж сессиями не прожито."""
+"""СОН — СОСТОЯНИЕ дома, флип-флоп взаимного торможения сна и бодрствования (Saper, Chou & Scammell 2001; Phillips &
+Robinson 2007) в сокращённой форме двухпроцессной модели (Daan, Beersma & Borbély 1984): дом засыпает, когда давление S
+дошло до верхнего порога H(h), и просыпается, когда оно упало до нижнего L(h); H и L — одна суточная волна со сдвигом
+(гистерезис флип-флопа). Вход мира тянет сторону бодрствования (восходящая ретикулярная система — Moruzzi & Magoun 1949):
+полный вход — весь размах давления, кормленный миром дом не засыпает, спящий просыпается. Давление — чтение среды
+(`BeliefCore.pressure`, SHY): во сне его снимает масштабирование среды, потому что двери закрыты и учить нечему. Сутки —
+фаза дома (24 ч — биологическая постоянная); её ставит свет мира (`entrain`), у дома без источника — часы стены."""
 from __future__ import annotations
 
 import datetime as _dt
 import math
-import os
 
 DAY_S = 24 * 3600                # сутки, с
-REM_TARGET_HOUR = 3.0            # середина сна
-REM_TRIGGER_HOUR_WINDOW = 1.5    # ±ч вокруг цели
+#: пороги давления, доля: средние верхний и нижний и размах их суточной волны — Daan, Beersma & Borbély 1984 (0.67 · 0.17 ·
+#:   0.12 в единице S, 0…1), названы биологией до замера
+H0, L0, C_AMP = 0.67, 0.17, 0.12
+#: час, когда суточная волна порогов ниже всего, — середина сна (минимум температуры тела под утро — Czeisler et al. 1980)
+NADIR_H = 3.0
 
 
 def _wall_day_s() -> float:
-    """Час суток мира, с от полуночи, — или `BADDLE_DAY_S`, час, который объявляет закреплённый прогон."""
-    day = os.environ.get("BADDLE_DAY_S")
-    if day is not None:
-        return float(day)
+    """Час стены, с от полуночи, — свет мира дома без источника."""
     now = _dt.datetime.now()
     return float(now.hour * 3600 + now.minute * 60 + now.second + now.microsecond / 1e6)
 
 
 class Night:
-    """Давление сна (Tononi SHY) — прирост массы хранилищ над массой пробуждения (`mass_waking`); сутки тела открывают ночное
-    окно, раз за окно."""
+    """Сон одного дома: сторона флип-флопа (`asleep`) и фаза суток (`day_s`, с от полуночи)."""
 
-    def __init__(self):
-        self.mass_waking = 0.0           # масса хранилищ при пробуждении
-        self._slept = False              # спал в этом ночном окне
-        self._day_s = _wall_day_s()      # сутки тела, с от полуночи
+    def __init__(self, day_s: "float | None" = None):
+        self.asleep = False
+        self.day_s = _wall_day_s() if day_s is None else float(day_s) % DAY_S
 
-    def in_night(self) -> bool:
-        """Сутки тела стоят в ночном окне."""
-        hour = ((2 * math.pi * self._day_s / DAY_S) % (2 * math.pi)) / (2 * math.pi) * 24.0
-        delta = min(abs(hour - REM_TARGET_HOUR), abs(hour - REM_TARGET_HOUR + 24.0), abs(hour - REM_TARGET_HOUR - 24.0))
-        return delta <= REM_TRIGGER_HOUR_WINDOW
+    def entrain(self, day_s: float) -> None:
+        """Свет мира ставит фазу суток — час `day_s`, с от полуночи: запись или мир прибора объявляет свои часы (захват
+        ритма светом — Pittendrigh & Daan 1976)."""
+        self.day_s = float(day_s) % DAY_S
 
-    def pressure(self, mass: float) -> float:
-        """Прирост массы над пробуждением, доля; 0 до первого пробуждения (первую ночь зовут сутки)."""
-        m0 = float(self.mass_waking)
-        return max(0.0, (float(mass) - m0) / m0) if m0 > 0.0 else 0.0
+    def moment(self, S: float, aroused: float, dt: float) -> bool:
+        """Миг флип-флопа за `dt` с мира: давление `S` против порогов часа, поднятых входом мира `aroused` (доля полного);
+        сутки идут. → спит ли дом."""
+        c = -math.cos(2.0 * math.pi * (self.day_s / 3600.0 - NADIR_H) / 24.0)
+        H, L = H0 + C_AMP * c + aroused, L0 + C_AMP * c + aroused
+        self.asleep = S > L if self.asleep else S >= H
+        self.day_s = (self.day_s + float(dt)) % DAY_S
+        return self.asleep
 
-    def moment(self, mass: float, held: bool, dt: float) -> "float | None":
-        """Миг сна за `dt` с мира: масса хранилищ `mass`; `held` — двери кормят дом или речь ещё звучит: сна нет (Saper,
-        Scammell & Lu 2005). В ночном окне — раз за окно, если масса выросла с пробуждения; удвоенная — в любой час; сутки
-        идут. → давление сна, доля; None — спать сейчас (сон будит: `woke`)."""
-        try:
-            p = self.pressure(mass)
-            if held:
-                return p
-            night = self.in_night()
-            if not night:
-                self._slept = False
-            if not (p >= 1.0 or (float(mass) > float(self.mass_waking) and night and not self._slept)):
-                return p
-            self._slept = night
-            return None
-        finally:
-            self._day_s += float(dt)
-
-    def woke(self, mass: float) -> None:
-        """Пробуждение: масса пробуждения — нынешняя, давление — ноль."""
-        self.mass_waking = float(mass)
-
-    def to_dict(self) -> dict:
-        return {"mass_waking": float(self.mass_waking)}
-
-    def wake(self, d: dict) -> None:
-        """Масса пробуждения из связки; сутки — у часов мира, окно ночи — заново."""
-        self.mass_waking = float(d["mass_waking"])
-        self._day_s = _wall_day_s()
+    def impose(self, span_s: float) -> None:
+        """Мир навязал ночь `span_s` с: дом спит, сутки ушли вперёд."""
+        self.asleep = True
+        self.day_s = (self.day_s + float(span_s)) % DAY_S

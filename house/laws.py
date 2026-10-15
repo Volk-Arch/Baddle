@@ -10,7 +10,7 @@ import numpy as np
 TWO_PI = 2.0 * np.pi
 #: середина пути к асимптоте и середина решения
 HALF_SATURATED = 0.5
-#: миг тела и химии, с мира — единица их законов; у поля мысли мига нет (оно живёт зерном уха, `memory/field`)
+#: миг тела, с мира — единица его законов; у поля мысли мига нет (оно живёт зерном уха, `memory/field`)
 MOMENT_S = 0.2
 #: окно прожитого глаза и исхода акта, с мира: история неожиданности шага, ожидание исхода пути и страха — одно, живьём и на
 #:   записи
@@ -60,7 +60,7 @@ def out_of_ordinary(v, lower: bool = False) -> float:
 
 class Lived:
     """История величин в окне `span` СВОЕЙ единицы органа (с мира, виды, входы — одна живьём и на записи; момент `at`
-    не убывает) ⊕ бар (`out_of_ordinary`; `lower` — нижний) ⊕ перцентиль. Входит всё прожитое, принятое и нет (иначе
+    не убывает) ⊕ бар (`out_of_ordinary`; `lower` — нижний). Входит всё прожитое, принятое и нет (иначе
     храповик). Из связки история держит ВОЗРАСТ моментов, не их часы."""
 
     __slots__ = ("_h", "span", "min_n", "lower", "_woke")
@@ -82,9 +82,6 @@ class Lived:
         while self._h and self._h[0][0] <= lo:
             self._h.popleft()
 
-    def __len__(self) -> int:
-        return len(self._h)
-
     @property
     def lived(self) -> bool:
         return len(self._h) >= self.min_n
@@ -103,21 +100,12 @@ class Lived:
             return float("-inf") if self.lower else float("inf")
         return out_of_ordinary(self.values(), self.lower)
 
-    def out_of_ordinary(self, x: float) -> bool:
-        w = self.width()
-        return bool(x < w) if self.lower else bool(x > w)
-
-    def percentile(self, q: float) -> "float | None":
-        if not self.lived:
-            return None
-        return float(np.percentile(self.values(), q))
-
     def to_list(self) -> list:
         return [[float(t), float(x)] for t, x in self._h]
 
     def restore(self, pairs) -> None:
         self._h.clear()
-        for t, x in (pairs or []):
+        for t, x in pairs:
             self._h.append((float(t), float(x)))
         self._woke = self._h[-1][0] if self._h else None
 

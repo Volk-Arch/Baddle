@@ -29,11 +29,14 @@ def _model() -> str:
     return voices[0] if voices else ""
 
 
+#: шум генератора рта (высота и длительности piper) — факт устройства двери текста: нейтральный голос без шума, слово звучит
+#:   одинаково живьём и у прибора; разброс голосов — у мира, не у двери
+NOISE = "0"
+
+
 def _voice() -> list:
-    """Модель ⊕ шум генератора: свой у piper, или `BADDLE_VOICE_NOISE` (`checks.pin`, прибор — без шума: слово
-    звучит одинаково)."""
-    noise = os.environ.get("BADDLE_VOICE_NOISE")
-    return ["-m", _model()] + ([] if noise is None else ["--noise_scale", noise, "--noise_w", noise])
+    """Модель ⊕ шум генератора (`NOISE`)."""
+    return ["-m", _model(), "--noise_scale", NOISE, "--noise_w", NOISE]
 
 
 def available() -> bool:

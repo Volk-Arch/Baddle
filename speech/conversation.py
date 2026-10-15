@@ -18,14 +18,35 @@ if TYPE_CHECKING:  # pragma: no cover
     from house.runtime import Runtime
 
 
+#: голос рта дома — внутренний голос и ответ круга говорят им
+MOUTH = "baddle"
+
+
 class Talk:
     """Разговор одного дома: лента реплик (показ и событие наружу; рту не читается), голоса во времени мира (до когда
-    звучит поставленное каждым), реплика, на которую отвечает круг (голос боя молчит)."""
+    звучит поставленное каждым) и РОТ — один моторный канал (Redgrave, Prescott & Gurney 1999): акт держит его от выбора до
+    конца своего звука (`take` … `said`) — занят ли рот, один факт (`busy`)."""
 
     def __init__(self):
         self.turns: list[dict] = []
         self._voices: dict = {}          # голос → с мира, когда смолкнет поставленное им
-        self.addressed = None            # реплика, на которую отвечает круг разговора
+        self._act = None                 # акт, что держит рот: готовит фразу, отвечает, спит
+
+    def take(self, act) -> None:
+        """Акт `act` берёт рот; прежний, что ещё готовился, снят — новый выбор канала перебивает старый."""
+        self._act = act
+
+    def said(self, act, end: float) -> bool:
+        """Акт `act` кончился, его звук смолкнет в `end`, с мира; рот взял другой акт — сказанное отпадает (False)."""
+        if self._act is not act:
+            return False
+        self._act = None
+        self._voices[MOUTH] = float(end)
+        return True
+
+    def busy(self, now: float) -> bool:
+        """Рот занят в час мира `now`: акт его держит или звук акта ещё звучит."""
+        return self._act is not None or now < self.voice_end(MOUTH)
 
     def record(self, role: str, text: str, via: str = "") -> int:
         """Реплика в ленту → её индекс."""
@@ -151,9 +172,12 @@ def recall_cue(episodes, bc) -> "np.ndarray | None":
 
 def execute(rt: "Runtime", text: str) -> tuple[str, int, list[str]]:
     """Круг разговора: вход в поле → реплика прозвучала → припоминание волной → ответ рта (что дом держит — `Runtime.held`)
-    → обе реплики в ленте. → (ответ, индекс ответа, строки резонанса). Круг кончается и тогда, когда рот или язык
-    бросили: внутренний голос не остаётся немым."""
-    rt.talk.addressed = str(text)                   # отвечает этот круг — голос боя молчит
+    → обе реплики в ленте. Круг держит рот, пока отвечает (`Talk.take`), — голос боя молчит, готовившийся снят; рот
+    отпускается и тогда, когда язык бросил: внутренний голос не остаётся немым. → (ответ, индекс ответа, строки
+    резонанса)."""
+    act = object()
+    with rt._core:
+        rt.talk.take(act)
     try:
         heard = read_into_field(rt, text, source="user_message")
         rt.hear_out(heard["end"])                   # отвечают на прозвучавшее
@@ -169,5 +193,5 @@ def execute(rt: "Runtime", text: str) -> tuple[str, int, list[str]]:
         r_idx = rt.talk.record("baddle", response)
     finally:
         with rt._core:
-            rt.talk.addressed = None
+            rt.talk.said(act, rt._clock)
     return (response, r_idx, lines)

@@ -20,8 +20,8 @@ from house.swallow import swallowed
 
 class PersistenceMixin:
     def _bundle(self) -> dict:
-        """Прожитое органов под замком ядра — каждый отдаёт своё; рабочее (бой, план, входы глаза, голоса) не
-        переживает сна."""
+        """Прожитое органов под замком ядра — каждый отдаёт своё; рабочее (бой, входы глаза, голоса, сторона сна) не
+        переживает сна; давление сна — чтение среды, его связка не несёт."""
         import time as _time
         with self._core:
             return {
@@ -36,7 +36,6 @@ class PersistenceMixin:
                 "meaning": self.path.meaning_to_dict(),    # смысл прочтённого — прожит исходом акта
                 "acts": self.acts.to_dict(self.body.t_sum),
                 "vestibular": self.vestibular.to_dict(),
-                "night": self.night.to_dict(),
             }
 
     def save(self, path: str | Path | None = None) -> dict[str, Any]:
@@ -63,14 +62,15 @@ class PersistenceMixin:
 
     def _load_from_file(self, path: str | Path) -> None:
         """Связка → новая жизнь дома: прожитое органов собирается целиком (отказ на середине прежнюю жизнь не трогает) и
-        занимает дом разом под замком ядра; рабочее (бой, план, входы глаза, голоса) — заново; ключи мира гаснут,
-        сердце бьётся заново."""
+        занимает дом разом под замком ядра; рабочее (бой, входы глаза, голоса) — заново, дом бодрствует, сутки — те же,
+        что у мира дома; ключи мира гаснут, сердце бьётся заново."""
         import time as _time
 
         from body.acts import Acts
         from body.path import Cone
         from body.vestibular import Vestibular
         from hearing.ear import Ear
+        from memory.night import Night
         from memory.places import PlaceFloor
         from memory.things import ThingFloor
         from memory.thought import Thought
@@ -101,7 +101,7 @@ class PersistenceMixin:
             self.vestibular = vestibular
             self.thing, self.thought = ThingFloor(self), Thought()
             self.thing.wake(data["things"])
-            self.night.wake(data["night"])
+            self.night = Night(self.night.day_s)
             self._arm_heart()                                     # ключи мира погасли — сердце бьётся заново
         self._last_load_note = notes
         self.data_path = source

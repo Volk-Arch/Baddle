@@ -498,9 +498,13 @@ class BeliefCore:
         """Докуда среда прожита, с мира (`k·GRAIN_S`)."""
         return self._k * GRAIN_S
 
-    def wake_at(self, t: float) -> None:
-        """Среда просыпается в час мира `t` (с): зёрна до него не живутся, активность и след событий погасли."""
+    def wake_at(self, t: float, slept: float = 0.0) -> None:
+        """Среда просыпается в час мира `t` (с) после `slept` с непрожитого сна (ночь, что навязал мир): за него медленный
+        закон — масштабирование — прожит целиком (двери закрыты, учить нечему), быстрое отдохнуло до покоя; зёрна до `t` не
+        живутся, активность и след событий погасли, недозвучавшие входы мира и тела кончились."""
+        self._scale(slept)
         self._k = int(np.floor(float(t) / GRAIN_S + 1e-6))
+        self._src, self._aff = [], []
         self.H.zero_()
         for name in ("x", "u", "f", "dep", "trace", "ign"):
             getattr(self, name).zero_()
@@ -696,17 +700,16 @@ class BeliefCore:
         когерентной массе вошедшего (|lex|/√n) — за `TAU_SCALE_S`; избыток снимается поровну с каждого её синапса
         (вычитающая нормировка — Miller & MacKay 1994): слабый доходит до нуля — обрезан, сильный стоит. Интеграл за прожитое
         `dt`, с."""
-        torch, _dev = torch_device()
-        m = torch.linalg.vector_norm(self.lex, dim=1) / float(np.sqrt(self.n))
-        W = self.E.sum(0) + self.A.sum(0)
+        W, over = self._over()
         k = ((self.E > 0).sum(0) + (self.A > 0).sum(0)).clamp(min=1).to(W.dtype)
-        d = (W - m).clamp(min=0.0) * float(1.0 - np.exp(-float(dt) / TAU_SCALE_S)) / k
+        d = over * float(1.0 - np.exp(-float(dt) / TAU_SCALE_S)) / k
         self.E.sub_(d[None, :]).clamp_(min=0.0)
         self.A.sub_(0.5 * (d[:, None] + d[None, :])).clamp_(min=0.0)
 
-    def live_to(self, t: float, pressure: float = 0.0) -> list:
-        """Среда живёт до `t` с мира зёрнами; входы мира держат свои сборки, сумма звучавших копит вход (`_instar`);
-        синапсы масштабируются за прожитое (`_scale`); помеченное и упавшее уходит (`_sweep`). → [(с мира, [(ключ,
+    def live_to(self, t: float) -> list:
+        """Среда живёт до `t` с мира зёрнами; входы мира держат свои сборки, сумма звучавших копит вход (`_instar`); приём
+        потока делится на 1 + своё давление сна (`pressure`: насыщенные синапсы хуже различают — SHY, Tononi & Cirelli
+        2014); синапсы масштабируются за прожитое (`_scale`); помеченное и упавшее уходит (`_sweep`). → [(с мира, [(ключ,
         продолжает ли)])] — зажигания по зёрнам."""
         torch, dev = torch_device()
         k_to = int(np.floor(float(t) / GRAIN_S + 1e-6))
@@ -717,7 +720,7 @@ class BeliefCore:
         if self._law is None:
             self._law = self._grain_law()
         before, after = self._law
-        before.p.fill_(float(pressure))
+        before.p.fill_(self.pressure())
         root_n = float(np.sqrt(self.n))
         k_first, lit = self._k, []
         while self._k < k_to:
@@ -838,11 +841,20 @@ class BeliefCore:
         self.sound(key, ph, self.lived_to, self.lived_to + GRAIN_S)
         return key
 
-    def mass(self) -> float:
-        """Масса среды — синапсы («что за чем», со-удержание) и когерентные суммы сборок."""
+    def _over(self):
+        """Синаптическая масса сборок (входящие «что за чем» и со-удержание) и её избыток над суммой сборки (|lex|/√n) — то,
+        что масштабирование снимает. → (масса, избыток) по строкам."""
         torch, _dev = torch_device()
-        coherent = float(torch.linalg.vector_norm(self.lex, dim=1).sum()) / float(np.sqrt(self.n))
-        return float(self.E.sum() + 0.5 * self.A.sum()) + coherent
+        W = self.E.sum(0) + self.A.sum(0)
+        return W, (W - torch.linalg.vector_norm(self.lex, dim=1) / float(np.sqrt(self.n))).clamp(min=0.0)
+
+    def pressure(self) -> float:
+        """ДАВЛЕНИЕ СНА — чистая потенциация среды в её единице (SHY — Tononi & Cirelli 2003, 2014): доля синаптической
+        массы, стоящая сверх сумм своих сборок (`_over`); растёт учёбой, падает масштабированием, пока двери закрыты. Опоры
+        у пробуждения нет — избыток над суммой и есть прожитое с последнего сна. Синапсов нет — ноль. → доля, 0…1."""
+        W, over = self._over()
+        total = float(W.sum())
+        return float(over.sum()) / total if total > 0.0 else 0.0
 
     # ── связка: все живые; среда оседает заново ──
     def to_dict(self) -> dict:
