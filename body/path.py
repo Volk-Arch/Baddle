@@ -127,10 +127,10 @@ def path_of(stand, edges, now, hor, half, close, view) -> dict:
 
 
 class Eligible:
-    """СЛЕД ПРИГОДНОСТИ того, что прочитано, пока шёл мой акт: копится чтениями (вес — мигов), тает законом картины
-    (`FATIGUE_KEEP` за миг); каждая его доля кончается раз — болью (третий фактор: Izhikevich 2007; Frey & Morris 1997) или
-    истаяв на своём ходу без боли («прошёл»; истаявшее стоя забыто, не прожито); смысл (`Meaning`) учится средним чтением
-    следа, полный след (`1 / (1 − FATIGUE_KEEP)` мигов) — одно событие."""
+    """СЛЕД ПРИГОДНОСТИ того, что прочитано, пока шёл мой акт: копится чтениями (вес — мигов в меру темпа акта), тает законом
+    картины (`FATIGUE_KEEP` за миг); каждая его доля кончается раз — болью (третий фактор: Izhikevich 2007; Frey & Morris
+    1997) или истаяв на своём ходу без боли («прошёл»; истаявшее стоя забыто, не прожито); смысл (`Meaning`) учится средним
+    чтением следа, полный след (`1 / (1 − FATIGUE_KEEP)` мигов) — одно событие."""
 
     __slots__ = ("x", "m")
 
@@ -377,7 +377,7 @@ class Cone:
 
         def fn(grid, step, q, mu):
             out = cells_t(grid, grid.fine, q, mu, step.seen, step.disp, step.fuse, step.fz, step.flum, step.fseen, step.foe,
-                          step.args, int(q.shape[0]))
+                          step.magno, step.args, int(q.shape[0]))
             row = _torch.cat([_torch.as_tensor(t).reshape(-1).double() for t in
                               (out["fresh"], out["saw_ground"], out["stand"], out["points"], out["loom"], out["anyq"],
                                out["scene"], out["flow_ss"], out["flow_n"], out["eyes_ss"], out["eyes_n"], out["D"],
@@ -445,10 +445,11 @@ class Cone:
 
     def _pace(self, m, own, fovea: float, wit, step_s: float) -> "tuple | None":
         """СВИДЕТЕЛЬ СВОЕГО ХОДА — трансляционный VOR (Paige & Tomko 1991; Laurens & Angelaki 2011): держимое фовеей сбоку от
-        фокуса расширения уходит от него своим параллаксом `v·n·sin β`; близость `n` — диспаритет фовеи в мере узора пары. →
-        (ход вдоль своего хода, высот глаза/с; его дисперсия) или None — скачок глаза, не видит парой, узор не прожит."""
-        D = wit["D"].center()
-        if m["saccade"] or D is None or not D > 0.0 or not np.isfinite(fovea) or not fovea > 0.0:
+        фокуса расширения уходит от него своим параллаксом `v·n·sin β`; близость `n` — диспаритет фовеи в мере узора пары;
+        сдвиг под фовеей читан в доле магно (`InnerEye.magno`: свой скачок гасит чтение хода), точность — в той же доле. →
+        (ход вдоль своего хода, высот глаза/с; его дисперсия) или None — магно молчало, не видит парой, узор не прожит."""
+        D, mg = wit["D"].center(), float(m["field"].magno)
+        if not mg > 0.0 or D is None or not D > 0.0 or not np.isfinite(fovea) or not fovea > 0.0:
             return None
         g = m["sight"].gaze
         u = np.array([float(g[0]) - float(own["ahead"]), float(g[1])])        # от фокуса расширения к держимому, рад
@@ -458,14 +459,15 @@ class Cone:
         if not lever > 0.0:
             return None
         par = (np.asarray(m["field"].held_shift(), dtype=float) + np.asarray(own["turn"], dtype=float)) @ (u / beta)
-        v = float(par) / step_s / lever
+        v = float(par) / step_s / lever / mg
         sd = float(wit["eyes"].of()[0])
-        var = (float(m["field"].sigma[0]) / step_s / lever) ** 2 + (v * sd / fovea) ** 2
+        var = (float(m["field"].sigma[0]) / step_s / lever / mg) ** 2 + (v * sd / fovea) ** 2
         return (-v if self._back else v), var
 
-    def lie(self, arc: float, odo, law) -> None:
+    def lie(self, arc: float, going, odo, law) -> None:
         """Путь ложится по дуге, по которой тело идёт (`arc`), от того, что прочёл взгляд (`read`); края на этой дуге ложатся в
-        след пригодности — ждут исхода; показание (`reading`) — одним присвоением: тонкий такт не видит его половиной."""
+        след пригодности в меру темпа своего акта (`going`, `Acts.going`: стоя акта нет — и пригодности) — ждут исхода;
+        показание (`reading`) — одним присвоением: тонкий такт не видит его половиной."""
         with self._lock:
             out = {"loom": None, "open": None, "flow": None, "way": None, "rays": None, "opened": None}
             if self._seen is not None:
@@ -475,7 +477,7 @@ class Cone:
                 f, s = self._to_travel(self.edges[:, 0], self.edges[:, 1], eyes)
                 L, band = on_arc(f, s, arc, body_half(law))
                 on = band[:, 0] & (L[:, 0] < hor)
-                self._trace.lay(self.edges[on, 2:], self._look_s / float(MOMENT_S))
+                self._trace.lay(self.edges[on, 2:], float(going) * self._look_s / float(MOMENT_S))
             self.reading = out
 
     def _carry(self, foe, saw, eyes, t: float) -> tuple:
@@ -483,7 +485,7 @@ class Cone:
         стоит, пока свидетель не увидит там землю (`saw`) — земля свидетель лишь того, чей луч её встречает (ниже глаза):
         точку касания тело кладёт на высоте глаза, её взгляд не стирает и свежим не подменяет — держится, пока тело её не
         минует, и тает законом картины (`_there`). → (вперёд · вбок · ниже глаза · когда; (кольцо, спица, легло ли))."""
-        self.stand = self.stand[self._there(t) > 1e-2]          # вера ниже сотой — учёт, не физика
+        self.stand = self.stand[self._there(t) > 1.0 - FATIGUE_KEEP]   # вера тоньше таяния за миг — истаяла
         c = self.carried(eyes)                                  # увёз мой ход
         r, k, seen = self._retina(self.stand, eyes, foe)
         keep = ~(seen & saw[r, k])

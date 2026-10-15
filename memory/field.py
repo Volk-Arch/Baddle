@@ -380,22 +380,6 @@ class BeliefCore:
         j = int(sc.argmax())
         return self._key_at[int(names[j])], float(sc[j]) / tot
 
-    def holder_of(self, name, keys) -> tuple:
-        """Обратно: кто из `keys` держался, когда появлялись формы имени `name`, — и его доля среди `keys`. → (ключ | None,
-        доля)."""
-        r = self._row.get(str(name))
-        rows = [self._row[str(k)] for k in keys if str(k) in self._row]
-        if r is None or not rows:
-            return None, 0.0
-        torch, dev = torch_device()
-        ix = torch.as_tensor(rows, device=dev)
-        sc = self.E[ix] @ (self.C[r] > 0).to(self.E.dtype)
-        tot = float(sc.sum())
-        if not tot > 0.0:
-            return None, 0.0
-        j = int(sc.argmax())
-        return self._key_at[rows[j]], float(sc[j]) / tot
-
     def clustering(self, key) -> float:
         """Доля связанных пар среди соседей по со-удержанию; 1 при < 2. Хаб (служебное слово) выдаёт себя низкой —
         топологией, без списка стоп-слов."""

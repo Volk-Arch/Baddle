@@ -77,13 +77,15 @@ class Recording:
         return float(self.t[i] - self.t[i - 1]) if i else 0.0
 
     def law_at(self, i: int) -> dict:
-        """Закон кадра: оптика ⊕ тело кадра (датчики записи: отолиты, рыскание, шея) ⊕ время мира `t`. Руки тела на органах
-        управления записи не лежали — чем вели, знает судья."""
+        """Закон кадра: оптика ⊕ тело кадра (датчики записи: отолиты, рыскание, шея, передача мира записи — `gear_of` хоста)
+        ⊕ время мира `t`. Руки тела на органах управления записи не лежали — чем вели, знает судья."""
+        from world.carla_host import gear_of
         p = self.poses[int(i)]
         lw = dict(self.law)
         lw.update({"g_lon": float(p[_POSE_G_LON]), "g_lat": float(p[_POSE_G_LAT]), "yaw_rate": float(p[_POSE_YAW_RATE])})
         if p.shape[0] > _POSE_NECK:
             lw["neck"] = float(p[_POSE_NECK])
+            lw["gear"] = gear_of(lw["neck"])
         lw["t"] = float(self.t[i])
         return lw
 

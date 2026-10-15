@@ -67,6 +67,12 @@ class Head:
             self.yaw, self.yaw_w = math.copysign(NECK_MAX_RAD, self.yaw), 0.0   # упор
 
 
+def gear_of(neck: float) -> float:
+    """ПЕРЕДАЧА МИРА ХОСТА — физика кузова, не тела: голова за четверть оборота (`neck`, рад) смотрит с зада кузова, и
+    газ везёт назад (−1); иначе вперёд (+1). Ключом закона её получают тело живьём и запись (`world.record`)."""
+    return -1.0 if abs(float(neck)) > 0.5 * math.pi else 1.0
+
+
 def _rot_m(pitch: float, yaw: float, roll: float) -> np.ndarray:
     """UE-поворот (град) → 3×3 законом `carla.Transform.get_matrix` (столбцы: вперёд, вправо, вверх)."""
     cp, sp = math.cos(math.radians(pitch)), math.sin(math.radians(pitch))
@@ -323,7 +329,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             pedal = float(np.clip(throttle, -1.0, 1.0))
             if not _autopilot:
                 ego.apply_control(carla.VehicleControl(
-                    throttle=max(0.0, pedal), brake=max(0.0, -pedal), reverse=abs(head.yaw) > 0.5 * math.pi,
+                    throttle=max(0.0, pedal), brake=max(0.0, -pedal), reverse=gear_of(head.yaw) < 0.0,
                     steer=float(np.clip(steer, -1.0, 1.0))))
             elif not engaged:
                 # мир судьи начинается с покоя: тормоз, пока кузов не простоит два мига, — потом руль берёт учитель
@@ -340,8 +346,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
                           + (f" «{_route}» at every junction" if _route else ""), flush=True)
             head.step(float(ring.ctrl[C_NECK]), 1.0 / fps)
             wt.neck = head.yaw
-            back = abs(head.yaw) > 0.5 * math.pi
-            wt.gear = -1.0 if back else 1.0               # передача — факт мира телу ключом закона
+            wt.gear = gear_of(head.yaw)                   # передача — факт мира телу ключом закона
+            back = wt.gear < 0.0
             if head.yaw != 0.0:
                 # вокруг левого глаза; `set_transform` датчика — мировой; поза = кузов ⊗ шея ⊗ toe, не сумма Эйлера
                 _c, _s, _et = math.cos(head.yaw), math.sin(head.yaw), ego.get_transform()

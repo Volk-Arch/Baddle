@@ -27,7 +27,7 @@ class InnerEye:
 
     __slots__ = ("eye", "V", "_ecc", "_alpha", "_width", "_theta", "_sig", "_c", "_rec",
                  "_mu0", "_e0", "_g0", "_rot", "_d0", "_foe", "_area", "_P0", "loom", "tex",
-                 "lum", "col", "slip", "look_out")
+                 "lum", "col", "slip", "magno", "look_out")
 
     def __init__(self):
         self.eye = default_eye()
@@ -54,7 +54,8 @@ class InnerEye:
         self._foe = (0.0, 0.0)  # фокус расширения, рад, система взгляда
         self._P0 = None  # что поле ждало
         self.slip = np.zeros(2)  # сдвиг под фовеей, рад; 0 — не судил
-        self.look_out = None             # взгляд мига, прочитанный в записи мига: строку снимает глаз (`Eye.sight_of`)
+        self.magno = 0.0  # усиление магно последнего шага, 0…1: доля, в которой читались ход и вспышки
+        self.look_out = None            # взгляд мига, прочитанный в записи мига: строку снимает глаз (`Eye.sight_of`)
 
     def _take_sig(self, geo) -> None:
         """σ колец источника `geo`, рад, раз на источник — каким глаз читает его камеру (`Eye.read_sigma`: факт источника ×
@@ -477,10 +478,10 @@ class InnerEye:
 
     def _ride(self, io, q, mu):
         """Седок записи (`reader`, путь тела): своих буферов у него нет (что стояло, приносят точки тела в его входах), ему
-        отдаются только данные шага — сетка клеток, видимое, пара, слой мелких клеток, фокус, его входы, набегание и
-        необъяснённое. → (строка, края)."""
+        отдаются только данные шага — сетка клеток, видимое, пара, слой мелких клеток, фокус, усиление магно, его входы,
+        набегание и необъяснённое. → (строка, края)."""
         step = SimpleNamespace(seen=io.seen, disp=io.disp, fuse=io.fuse, fz=io.fz, flum=io.flum, fseen=io.fseen,
-                               foe=io.args[2:4], args=io.rargs)
+                               foe=io.args[2:4], magno=io.args[5], args=io.rargs)
         return io.reader.fn(self._dev(), step, q, mu)
 
     def _recorded(self, reader, rargs, look, live) -> SimpleNamespace:
@@ -546,7 +547,7 @@ class InnerEye:
         prior = (-(head[0] + ex), -(head[1] + ey))  # свой поворот — сдвиг содержимого с обратным знаком
         lo, hi = _LADDER[0]
         sw = float(np.max(self._sig[lo:hi]))
-        magno = 0.0 if live is None else float(np.exp(-(prior[0] ** 2 + prior[1] ** 2) / (4.0 * sw * sw)))
+        magno = self.magno = 0.0 if live is None else float(np.exp(-(prior[0] ** 2 + prior[1] ** 2) / (4.0 * sw * sw)))
         going = 0.0 if forward is None else 1.0  # набегает лишь на идущее тело
         foe = (0.0 - g[0], 0.0 - g[1]) if forward is None else (float(forward[0]) - g[0], float(forward[1]) - g[1])
         shape = (self._ecc.size, self._alpha.size)

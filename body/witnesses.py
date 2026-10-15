@@ -82,10 +82,11 @@ def _around(m):
     return m | _neighbours(m)
 
 
-def _ring_sq(r, m):
-    """По кольцам: сумма квадратов `r` клеток `m` и их счёт."""
-    v = r.nan_to_num() * m
-    return (v * v).sum(dim=1), m.sum(dim=1).double()
+def _ring_sq(r, w):
+    """По кольцам: сумма квадратов `r` весом клеток `w` (0…1) и их вес."""
+    w = w.double()
+    v = r.nan_to_num()
+    return (w * v * v).sum(dim=1), w.sum(dim=1)
 
 
 def ground_of(gam, v, m, area, prior, s):
@@ -175,15 +176,16 @@ def ground_lines(fz, flum, fseen, fine, fx, fy, stood):
     return whole, x, b, torch.nan_to_num(readings)
 
 
-def cells_t(c, fine, q, mu, seen, disp, fuse, fz, flum, fseen, foe, a, R: int):
+def cells_t(c, fine, q, mu, seen, disp, fuse, fz, flum, fseen, foe, g, a, R: int):
     """ВСЁ, ЧТО ПУТЬ ЧИТАЕТ ИЗ КЛЕТОК ВЗГЛЯДА. `q` — доля пути до содержимого за шаг, `mu` — необъяснённое, `foe` — фокус
-    расширения; `a`: ход за шаг G (система хода) · шаг, с · узор пары D (0 — не прожит) · полуширина тела · пара? · дуга, по
-    которой тело идёт · точности хода (R) и глаз (R) · стоявшее (R × спицы: вера точек тела, перенесённых на сетчатку этого
-    кадра — `Cone.rider`). Судит объяснённое своим ходом (`mu` < ½); набегание — интеграл LGMD по полосе своей дуги (та же, что
-    у ноги; Gabbiani et al. 2002); земля — что не стоит; ход — `q − G·sin γ` где у клетки рычаг (фокус дальше её ширины), глаза
-    — `disp − D·sin γ` где слияние ≥ ½; стоит ниже горизонта ближе земли сверх бара дома в точностях, не одной клеткой и не
-    одним мигом (свежее — стояло и прежде: точки тела); фовеа — диспаритет держимого (свидетель своего хода); карта дали линий —
-    голоса линий по лог-дали, дальние громче (горизонт)."""
+    расширения, `g` — усиление магно шага (0…1: ход — чтение магно, его точность в доле `g`; свой скачок гасит чтение хода, а
+    не глаз — Burr, Morrone & Ross 1994); `a`: ход за шаг G (система хода) · шаг, с · узор пары D (0 — не прожит) ·
+    полуширина тела · пара? · дуга, по которой тело идёт · точности хода (R) и глаз (R) · стоявшее (R × спицы: вера точек
+    тела, перенесённых на сетчатку этого кадра — `Cone.rider`). Судит объяснённое своим ходом (`mu` < ½); набегание — интеграл
+    LGMD по полосе своей дуги (та же, что у ноги; Gabbiani et al. 2002); земля — что не стоит; ход — `q − G·sin γ` где у
+    клетки рычаг (фокус дальше её ширины), глаза — `disp − D·sin γ` где слияние ≥ ½; стоит ниже горизонта ближе земли сверх
+    бара дома в точностях, не одной клеткой и не одним мигом (свежее — стояло и прежде: точки тела); фовеа — диспаритет
+    держимого (свидетель своего хода); карта дали линий — голоса линий по лог-дали, дальние громче (горизонт)."""
     torch, _dev = torch_device()
     G, step_s, D, half, paired, k = (a[i] for i in range(6))
     sq_r, sd_r = a[6:6 + R], a[6 + R:6 + 2 * R]
@@ -199,8 +201,9 @@ def cells_t(c, fine, q, mu, seen, disp, fuse, fz, flum, fseen, foe, a, R: int):
     Gs = torch.where(flows, G, torch.ones_like(G))
     xq = torch.where(moves, q - G * sg, nan)
     eq = torch.where(flows, xq / Gs, nan)
-    sq = torch.where(flows, sq_r / Gs, torch.full_like(sq_r, float("inf")))[:, None]
-    flow_ss, flow_n = _ring_sq(xq, moves & ground & flows)
+    read = flows & (g > 0.0)                                   # ход читается в меру магно
+    sq = torch.where(read, sq_r / (Gs * torch.where(read, g, torch.ones_like(g))), torch.full_like(sq_r, float("inf")))[:, None]
+    flow_ss, flow_n = _ring_sq(xq, (moves & ground & flows) * g)
     fused = known & (fuse >= HALF_SATURATED) & torch.isfinite(disp) & (paired > 0.5)
     d0 = torch.nan_to_num(disp)
     seen_d, d_ok = ground_of(gam, d0, fused & ground, c.area64[:, None], D, sd_r[:, None].expand_as(gam))

@@ -214,7 +214,7 @@ class Acts:
         """Прожитое через сон на часах тела `clock`: звенья тела живут на них, тяги глаза — на часах кадра мира, которые
         другой мир начинает заново (возраста нет)."""
         return {"form": {k: W.tolist() for k, W in self._form.items()},
-                "muscles": {k: m.to_dict(clock if set(m.links) <= set(BODY_LINKS) else None) for k, m in self._muscles.items()},
+                "muscles": {k: m.to_dict(clock if set(m.links) & set(BODY_LINKS) else None) for k, m in self._muscles.items()},
                 "danger": self._danger.to_dict()}
 
     def from_dict(self, d: dict, clock: float) -> None:
@@ -257,7 +257,7 @@ class Acts:
             return {}
         sight = m["sight"]
         g = (float(sight.gaze[0]), float(sight.gaze[1]))
-        quiet = bool(m["saccade"])                                       # копия команды саккады: магно молчало
+        quiet = bool(m["saccade"])                                       # копия скачка глаза: вид сменился, пары ждут взгляда
         c = None if quiet else view_at(sight, [g])
         prev, self._now = self._now, (None if c is None else (c[0], g))
         blow = float(law["blow"]) if "blow" in law else 0.0
@@ -291,12 +291,14 @@ class Acts:
 
     @staticmethod
     def _seen_moving(sight, fld, dt: float) -> tuple:
-        """Два свидетеля хода в стоячем поле `fld`, рад/с (реафферентация, фон Хольст): держимое (`slip`) и поле — средний ход
-        клеток со сдвигом меньше σ кольца (однозначность несущей), весом необъяснённого (градуированно, без бара). → (держимое,
-        поле, их свидетельства хода — квадрат хода в дисперсиях своего чтения, клетки (dx, dy, w, x, y) или None)."""
-        held = np.asarray(fld.slip, dtype=float) / dt
+        """Два свидетеля хода в стоячем поле `fld`, рад/с (реафферентация, фон Хольст): держимое (`slip`, читан в доле магно —
+        `InnerEye.magno`) и поле — средний ход клеток со сдвигом меньше σ кольца (однозначность несущей), весом необъяснённого
+        (градуированно, без бара). → (держимое, поле, их свидетельства хода — квадрат хода в дисперсиях своего чтения, клетки
+        (dx, dy, w, x, y) или None)."""
+        g, slip = float(fld.magno), np.asarray(fld.slip, dtype=float)
+        held = slip / (dt * g) if g > 0.0 else np.zeros(2)
         sig = np.asarray(fld.sigma, dtype=float)
-        h = float(held @ held) / (float(sig[0]) / dt) ** 2
+        h = float(slip @ slip) / float(sig[0]) ** 2
         mv = fld.moved(sight)
         if mv is None:
             return held, np.zeros(2), h, 0.0, None
@@ -477,16 +479,15 @@ class Acts:
         ask = self._aim(eye, law, hor)
         return (0.0 if ask is None else self._gear * float(m.toward([ask])[0])), float(m.lag[0])
 
-    def _foot(self, reading, pace: float) -> float:
+    def _fear(self, reading, pace: float) -> float:
+        """Чем набегание грозит сейчас — смысл примет (мембрана LGMD ⊕ поток сцены) в мере своего темпа: стоя набегать нечему."""
+        return float(self._danger.of([(_cue(self._lgmd), _cue(self._of(reading, "flow")))])[0]) * self._tempo(pace)
+
+    def _foot(self, reading, fear: float) -> float:
         """ЦЕЛЬ НОГИ — разница двух волн: открытое по дуге, по которой тело идёт (`open`), против того, чем набегание грозит
-        (мембрана LGMD ⊕ поток сцены), в мере своего темпа (стоя набегать нечему), в доле её хода — газ сверх нуля, тормоз
-        ниже; глаз не читал — нога отпущена."""
+        (`fear`, `_fear`), в доле её хода — газ сверх нуля, тормоз ниже; глаз не читал — нога отпущена."""
         opened = self._of(reading, "open")
-        if opened is None:
-            return 0.0
-        fear = float(self._danger.of([(_cue(self._lgmd), _cue(self._of(reading, "flow")))])[0]) * self._tempo(pace)
-        self.tone = fear
-        return opened - fear
+        return 0.0 if opened is None else opened - fear
 
     def _head_target(self, law, held) -> float:
         """ЦЕЛЬ ГОЛОВЫ — снять напряжение глаза: держимое взглядом (`held`, рад, система головы; None — ничего) делится меж глазом
@@ -514,15 +515,15 @@ class Acts:
         по показанию пути (`reading`) на горизонте `hor` и взгляду `eye`, нога — к разнице волн своего хода (`pace`), шея — к
         доле держимого взглядом (`held`), когда закон её называет; зовёт его лишь дверь тела (`Runtime.thin`) — закон с
         отолитами. Тонус сердцу — страх ⊕ усилие ноги."""
-        self._dt, self.tone = float(dt), 0.0
+        self._dt = float(dt)
         if "steer" in law:
             self.steer = float(law["steer"])   # руль — состояние: где колесо стоит (закон источника)
         self._trial(TURNING, self._dt)
         to, lag = self._wheel(eye, law, hor)
         steer = self._link("steer", self.steer, to, 1.0, lag)
-        pedal = self._link("throttle", self.pedal, self._foot(reading, pace), 1.0, self._dt)
+        fear = self._fear(reading, pace)
+        pedal = self._link("throttle", self.pedal, self._foot(reading, fear), 1.0, self._dt)
         # шея не названа законом — тяги нет
         neck = self._link("neck", float(law["neck"]), self._head_target(law, held), HEAD_REACH, None) if "neck" in law else 0.0
-        self.steer, self.pedal = steer, pedal
-        self.tone += abs(pedal)
+        self.steer, self.pedal, self.tone = steer, pedal, fear + abs(pedal)
         return {"steer": self.steer, "throttle": self.pedal, "neck": neck}

@@ -196,28 +196,6 @@ class ThingFloor:
         self.attend(w, view, fixation)
         return w
 
-    def minded(self) -> list:
-        """Что держит мысль — глазу: слова и имена окна среды, у которых есть живая вещь (`thing_of_name`), сильнейшим
-        вперёд (без вещи слово — просто слово). Раз на миг, до шага мира (зовущий держит `rt._core`).
-        → [(файл, вес)]."""
-        bc = self.rt.substrate.belief_core
-        out = []
-        for k, w in bc.window():
-            t = self.thing_of_name(self.name_of_word(k)) if str(k).startswith(("слово:", "имя:")) else None
-            if t is not None:
-                out.append((t, float(w)))
-        return out
-
-    def where(self, minded) -> list:
-        """Где сейчас вещи, которые держит мысль (`minded`): глаз целит туда, где стоит живой (`trace` > ½) объектный файл,
-        силой удержания (Kahneman & Treisman 1992; Pylyshyn 1989); осмотренное, которого мысль не держит, глаз не зовёт —
-        возвращает его разрыв продолжения. Раз на миг, после памяти мига; `minded` — файлы этого же хранилища (ночь не
-        падает между ними: ей нужна молчащая дверь кадра). → [(x, y рад, сила 0…1)]."""
-        from house.laws import HALF_SATURATED
-        t = self._things
-        return [(float(t.where[w, 0]), float(t.where[w, 1]), float(np.clip(wgt, 0.0, 1.0)))
-                for w, wgt in minded if t.trace[w] > HALF_SATURATED]
-
     def _thing_key(self, key) -> "str | None":
         """Вещь среды по файлу `t{w}` или по ключу `вещь:…`."""
         k = str(key or "").strip()
@@ -245,31 +223,6 @@ class ThingFloor:
             return None, 0.0
         name, share = self.rt.substrate.belief_core.lexeme_after(k)
         return (name if share > 0.5 else None), float(share)
-
-    def name_of_word(self, key) -> "str | None":
-        """Имя слова-волны: лексема-хозяин, иначе к которой выступает звук (бар узнавания). Только чтение."""
-        bc = self.rt.substrate.belief_core
-        k = str(key)
-        if k.startswith("имя:"):
-            return k
-        lex = bc.lexeme_of(k)
-        ph = bc.phases(k) if lex is None else None
-        if ph is not None:
-            lex = bc.lexeme_read(ph)[0]
-        return lex
-
-    def thing_of_name(self, name: "str | None") -> "int | None":
-        """Имя → живой файл вещи, что держалась, когда появлялись формы имени (`holder_of`); порог как у `thing_word`."""
-        t = self._things
-        bc = self.rt.substrate.belief_core
-        if not name:
-            return None
-        alive = [w for w in t.alive().tolist() if w in self._of]
-        keys = sorted({self._of[w] for w in alive})
-        k, sc = bc.holder_of(name, keys) if keys else (None, 0.0)
-        if k is None or sc <= 0.5:
-            return None
-        return max((w for w in alive if self._of[w] == k), key=lambda w: float(t.trace[w]))
 
     def looking_at(self, fixation: int, law) -> "tuple[str | None, str | None]":
         """Для рта → (слово, сторона): имя вещи под взглядом (внимание фиксации `fixation`), если среда держит саму вещь, а

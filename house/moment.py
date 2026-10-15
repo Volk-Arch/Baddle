@@ -47,12 +47,13 @@ def eye_moment(rt, frame, frame_right, law: dict, dt: float) -> dict:
     odo = rt.body.pose_at(own["when"])                                 # поза тела на времени кадра
     m = rt.vision.see(frame, frame_right, gaze, eye, saccade, own, law, rt.path.rider(rt.body.flow, arc, law, odo, gaze, own))
     rt.body.see_pace(rt.path.read(m, own, odo, law))                   # что записал шаг: свидетели, горизонт, что стоит, свой ход
-    rt.path.lie(arc, odo, law)                                         # путь по дуге, по которой тело идёт, ждёт исхода
+    going = rt.acts.going(law, rt.body.flow)                           # темп своего акта; без отолитов тела нет — None
+    rt.path.lie(arc, going, odo, law)                                  # путь по дуге, по которой тело идёт, ждёт исхода
     rt.thing.carry(m["field"].shift_at, own["step_s"], rt.gaze.fixation)   # файлы вещей едут с миром, кроме следимого
     memory(rt, m, own["when"])                                         # файл вещи под глазом держит внимание
     pulls = rt.acts.moment(m, law, own["when"], float(dt), gaze)       # что сделал акт → тяги звеньев, что назвал закон
-    rt.gaze.next(m, rt.place.mismatch(m["head"], want), _unminded, rt.path.reading,
-                 rt.acts.going(law, rt.body.flow), rt.acts.wanted(m["sight"]), rt.acts.mine, own, dt)
+    rt.gaze.next(m, rt.place.mismatch(m["head"], want), _unminded, rt.path.reading, going, rt.acts.wanted(m["sight"]),
+                 rt.acts.mine, own, dt)
     return {"paired": bool(m["paired"]), "pulls": pulls}
 
 
