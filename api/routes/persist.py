@@ -29,6 +29,6 @@ def api_load():
 
 @bp.route("/api/memory/clear", methods=["POST"])
 def api_memory_clear():
-    """Только гиппокамп; связи и постериоры остаются."""
+    """Только голоса эпизодов гиппокампа; целые и синапсы среды остаются."""
     get_runtime().forget_episodes()
     return jsonify({"ok": True})

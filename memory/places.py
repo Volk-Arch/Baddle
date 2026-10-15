@@ -6,13 +6,13 @@
 хвоста прожитого шага мира (сходства соседних видов: гладкость самой улицы, не решения органа); новая клетка вербуется, если
 узнанное не ближе обычного шага (медиана — завершение образа, а не дубль). Часы места — СВОИ: вид раз на высоту глаза хода
 (`Body.walked`; O'Keefe & Nadel 1978; Buzsáki 2002), стоя — нет; разрыв мира делает вид должным сразу (Jezek et al. 2011).
-Ночь спускает прожитое клеток законом дома; клетка ниже пола уходит. Наружу — `where` (клетка ⊕ сцена) и `where_am_i`.
+Наружу — `where` (клетка ⊕ сцена) и `where_am_i`.
 """
 from __future__ import annotations
 
 import numpy as np
 
-from house.laws import NIGHT_FACTOR, NIGHT_FLOOR, Lived, downscaled, unit
+from house.laws import Lived, unit
 
 #: окно нормы шага, в видах (вид = высота глаза хода)
 _PLACE_STEP_VIEWS = 120.0
@@ -78,21 +78,6 @@ class PlaceCells:
     def view_of(self, cid: int) -> "np.ndarray | None":
         k = np.flatnonzero(self.ids == int(cid))
         return self.V[int(k[0])] if k.size else None
-
-    def night(self, factor: float = NIGHT_FACTOR, floor: float = NIGHT_FLOOR) -> int:
-        """Прожитое ослабевает (`downscaled`); клетка ниже `floor` уходит; норма шага держит возраст своих величин. → сколько
-        ушло."""
-        lv = downscaled(self.lived[:self.n], factor, floor)
-        keep = lv >= float(floor)
-        k = int(keep.sum())
-        gone = self.n - k
-        for a in ("_V", "_id", "_born"):
-            arr = getattr(self, a)
-            arr[:k] = arr[:self.n][keep]
-        self.lived[:k] = lv[keep]
-        self.n = k
-        self.steps.restore(self.steps.to_list())
-        return gone
 
     def mass(self) -> float:
         """Сумма прожитого — доля в давлении сна."""
@@ -221,11 +206,10 @@ class PlaceFloor:
         return self._known, self.ahead() is not None
 
     def sleep_places(self) -> dict:
-        """Ночь клеток места: прожитое спускается, клетки ниже пола уходят. → {"scene_views": {pruned, left}}."""
-        gone = self._cells.night()
-        if self._here is not None and self._cells.view_of(self._here) is None:
-            self._here, self._known = None, False
-        return {"scene_views": {"pruned": gone, "left": self._cells.n}}
+        """Ночь клеток места: спада-функции нет (ночь дома — закон зерна среды); норма шага держит возраст своих величин. →
+        {"scene_views": {left}}."""
+        self._cells.steps.restore(self._cells.steps.to_list())
+        return {"scene_views": {"left": self._cells.n}}
 
     def to_dict(self) -> dict:
         """Клетки места для связки."""

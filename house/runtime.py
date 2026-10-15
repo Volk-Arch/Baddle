@@ -170,20 +170,21 @@ class Runtime(PersistenceMixin):
                 bc.afferent(key, ph, self._clock, self._clock + float(dt), a)
 
     def sense(self, items) -> None:
-        """Увиденное держит свою сборку в поле, пока длится кадр (`items` — (ключ, волна | None): место — своим портретом,
-        вещь — ключом своего узла); под замком ядра."""
-        self.substrate.belief_core.sense(items, self._clock, self._clock + self._frame_dt)
+        """Увиденное держит свою сборку в поле, пока длится кадр (`items` — (ключ, волна входа | None — своя волна узла));
+        под замком ядра."""
+        bc = self.substrate.belief_core
+        for key, ph in items:
+            bc.sound(key, ph, self._clock, self._clock + self._frame_dt)
 
     def sleep(self) -> dict:
-        """Ночь — консолидация без языка, под замком ядра: спад веры (ям и рёбер), гиппокампа, мест; указатели внимания
-        гаснут (объектные файлы, внимание, встречи); проснулся — масса пробуждения нынешняя. → {belief, hippocampus,
-        scene_views, things}."""
+        """Ночь — двери закрыты, под замком ядра: спада-функции нет — синапсы среды масштабирует её закон зерна всегда
+        (`BeliefCore._scale`); активность среды и след её событий гаснут; места и указатели внимания — своей ночью;
+        проснулся — масса пробуждения нынешняя. → {scene_views, things}."""
         with self._core:
-            released = self.substrate.belief_core.rem_downscale()
-            out: dict = {"belief": {"pruned": len(released)},
-                         "hippocampus": {"atrophied": self.substrate.hippocampus.rem_downscale()}}
-            out.update(self.place.sleep_places())
-            out.update(self.thing.sleep_things(released))
+            bc = self.substrate.belief_core
+            bc.wake_at(bc.lived_to)
+            out = dict(self.place.sleep_places())
+            out.update(self.thing.sleep_things(()))
             self.night.woke(self._mass())
             return out
 
@@ -198,7 +199,7 @@ class Runtime(PersistenceMixin):
             bc = self.substrate.belief_core
             while True:
                 t = min(self._night_at, self._due[0][0] if self._due else float("inf"), self._clock)
-                for settled in self.thought.moment(bc.live_to(t, self._pressure), bc):
+                for settled in self.thought.moment(bc.live_to(t, self._pressure)):
                     self._settled(settled)
                 if self._due and self._due[0][0] <= t + 1e-9:          # 1e-9 — округление суммы шагов
                     heapq.heappop(self._due)[2]()
@@ -258,11 +259,12 @@ class Runtime(PersistenceMixin):
     # ── мысль ──
 
     def _settled(self, settled: dict) -> None:
-        """Бой осел (`Thought.moment`): итог — меткам рта, событие наружу; неозвученный — внутреннему голосу вне такта."""
+        """Бой осел (`Thought.moment`): итог — меткам рта, событие наружу; бой, а не одинокое зажигание, — внутреннему голосу
+        вне такта."""
         from speech.inner_voice import said
         out = {"itog": said(self.substrate.belief_core, settled["path"]), **settled}
         self.emit("settled", out)
-        if not out["voiced"]:
+        if len(settled["path"]) >= 2:
             self._voice(out["itog"])
 
     def _voice(self, itog: list) -> None:
@@ -321,14 +323,13 @@ class Runtime(PersistenceMixin):
         return execute(self, text)
 
     def _mass(self) -> float:
-        """Масса хранилищ, которые спускает ночь."""
-        return (float(self.substrate.belief_core.mass()) + float(self.substrate.hippocampus.mass())
-                + self.place.mass())
+        """Масса хранилищ — давление сна: среда (синапсы ⊕ суммы) и места."""
+        return float(self.substrate.belief_core.mass()) + self.place.mass()
 
     # ── события наружу ──
 
     def forget_episodes(self) -> None:
-        """Гиппокамп забывает эпизоды (связи и постериоры остаются) — под замком ядра."""
+        """Гиппокамп забывает голоса эпизодов (целые и синапсы среды остаются) — под замком ядра."""
         with self._core:
             self.substrate.hippocampus.clear()
 

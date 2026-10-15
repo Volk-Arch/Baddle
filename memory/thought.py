@@ -1,43 +1,38 @@
-"""Мысль — чтение потока среды (`BeliefCore.live_to`): фокус — куда поток льётся сильнее всего, не из чувств; бой открывается
-с первым фокусом, путь — смены фокуса по синапсам, бой оседает, когда продолжение сломалось — поток иссяк или фокус встал
-туда, куда от прежнего синапса нет (среда активна и в тишине не иссякает, Игорь 10-08); сломавшее продолжение открывает
-следующий бой."""
+"""Мысль — чтение потока среды (`BeliefCore.live_to`): фокус — ЗАЖИГАНИЕ, сборка, пересёкшая порог подавления в этом зерне
+не входом мира (Dehaene & Changeux 2011); бой открывает всякое зажигание и продолжают зажигания, чья подача пришла через
+прежние сверх флуктуации (два чтения одной накачки — `BeliefCore._grain_law`); ничто не продолжает бой, пока держит нижний
+этаж (`TAU_S`), — бой оседает, следующее зажигание открывает новый (среда активна и в тишине не иссякает, Игорь 10-08)."""
 from __future__ import annotations
+
+from memory.field import TAU_S
 
 
 class Thought:
-    """Бой мысли одного дома."""
+    """Бой мысли одного дома: путь зажиганий и их часы."""
 
     def __init__(self):
-        self._bout: dict = {"open": False, "voiced": True, "path": [], "at": []}
+        self._path: list = []
+        self._at: list = []
+        self._lit = 0.0                    # с мира, когда бой продолжился последним
 
-    def moment(self, foci: list, bc) -> list:
-        """Поток среды за отрезок (`foci` — [(с мира, фокус | None)], среда `bc` — чьи синапсы ведут) → осевшие бои по
-        порядку: {path, at, seconds, voiced}."""
-        b, out = self._bout, []
-        for t, key in foci:
-            if key is not None and b["open"] and b["path"] and b["path"][-1] != key and not bc.follows(b["path"][-1], key):
+    def moment(self, lit: list) -> list:
+        """Зажигания среды за отрезок (`lit` — [(с мира, [(ключ, продолжает ли)])]) → осевшие бои по порядку: {path, at,
+        seconds}."""
+        out = []
+        for t, keys in lit:
+            if self._path and float(t) - self._lit >= TAU_S:
                 out.append(self._settle(t))
-            if key is not None:
-                if not b["open"]:
-                    b.update(open=True, voiced=False, path=[], at=[])
-                if not b["path"] or b["path"][-1] != key:
-                    b["path"].append(key)
-                    b["at"].append(round(float(t), 3))
-                continue
-            if b["open"]:
-                out.append(self._settle(t))
+            keys = [k for k, going in keys if going or not self._path]
+            for k in keys:
+                if not self._path or self._path[-1] != k:
+                    self._path.append(k)
+                    self._at.append(round(float(t), 3))
+            if keys:
+                self._lit = float(t)
         return out
 
     def _settle(self, t: float) -> dict:
-        """Бой оседает → его путь, часы смен фокуса, сколько длился (с первого фокуса); озвучен — своё эхо или круг
-        разговора ответил; одинокий перцепт — не мысль."""
-        b = self._bout
-        out = {"path": list(b["path"]), "at": list(b["at"]), "seconds": round(float(t) - b["at"][0], 3),
-               "voiced": bool(b["voiced"]) or len(b["path"]) < 2}
-        b.update(open=False)
+        """Бой оседает → его путь, часы зажиганий, сколько длился (с первого)."""
+        out = {"path": list(self._path), "at": list(self._at), "seconds": round(float(t) - self._at[0], 3)}
+        self._path, self._at = [], []
         return out
-
-    def answered(self) -> None:
-        """Круг разговора ответил: голос идущего боя — его ответ."""
-        self._bout["voiced"] = True

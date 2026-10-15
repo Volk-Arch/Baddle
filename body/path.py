@@ -249,7 +249,7 @@ class Cone:
             ps = float(sp[hit, 2].max()) if hit.any() else 0.0   # стоящее объясняет боль
             on = lay(pts)
             if on.any():
-                self._meaning.learn(pts[on, 2:], hurt, (1.0 - ps) if hurt else 1.0, w)
+                self._meaning.learn(pts[on, 2:], hurt, t, (1.0 - ps) if hurt else 1.0, w)
         self._pending = keep
 
     def meaning_to_dict(self) -> dict:

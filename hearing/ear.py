@@ -2,8 +2,8 @@
 бы резать, и в поле легли бы не слова). Незнакомое слово говорит рот (piper), улитка слышит: код слова — форма его звука в
 кусках лог-времени от начала, к которой ухо привыкло своим голосом (`code`), и время его звука (`sound_time`) — столько
 слово держит свою сборку в поле. Чтение делит текст на предложения и слова. Среды ухо не держит: код в фазы среды
-проецирует принимающая среда (`BeliefCore.project`). Закон слуха на среде — слушание реплики (`Listening`): конец слова,
-точка, закрытие этажа (абзац, реплика)."""
+проецирует принимающая среда (`BeliefCore.project`). Ключи мира на среде — точка, конец абзаца, конец реплики — свёртка
+одним законом этажа (`BeliefCore.wrap`; ставит их дверь текста)."""
 from __future__ import annotations
 
 import re
@@ -187,36 +187,3 @@ class Ear:
         self._voice_mean = None if v["mean"] is None else np.asarray(v["mean"], dtype=float)
         self._voice_m2 = None if v["m2"] is None else np.asarray(v["m2"], dtype=float)
 
-
-class Listening:
-    """Слушание одной реплики — ключи мира на среде: точка сворачивает предложение, пустая строка — абзац, конец реплики —
-    реплику, один закон на каждом этаже (`wrap`; Hasson et al. 2008; Lerner et al. 2011); свёрнутое ЗВУЧИТ этажу зерно уха —
-    целое приходит, как слово, и его «что за чем» и со-удержание растут сами (закон зерна среды). Синапсов ухо не сажает."""
-
-    def __init__(self):
-        self.parts: list = [[], []]      # целые предложений абзаца · целые абзацев реплики
-
-    @staticmethod
-    def _sounds(bc, whole) -> None:
-        """Целое звучит этажу одно зерно уха — с прожитого часа среды."""
-        from memory.field import GRAIN_S
-        if whole is not None:
-            bc.sound(whole, bc.phases(whole), bc.lived_to, bc.lived_to + GRAIN_S)
-
-    def sentence(self, bc, keyed: list):
-        """Точка: свёртка предложения звучит этажу. → адрес предложения (суперпозиция)."""
-        ck = bc.wrap(keyed)
-        if ck is not None:
-            self.parts[0].append((ck, bc.phases(ck)))
-            self._sounds(bc, ck)
-        return bc.superpose([k for k, _p in keyed])
-
-    def close(self, bc, floor: int) -> None:
-        """Конец этажа `floor` (1 — абзац: пустая строка, 2 — реплика): его части — в одну свёртку, она звучит; одна часть —
-        сама себе целое и идёт этажом выше как есть."""
-        ps, self.parts[floor - 1] = self.parts[floor - 1], []
-        whole = bc.wrap(ps)
-        self._sounds(bc, whole)
-        part = (whole, bc.phases(whole)) if whole is not None else (ps[0] if ps else None)
-        if floor < len(self.parts) and part is not None:
-            self.parts[floor].append(part)

@@ -1,10 +1,9 @@
-"""Разговор: текст входит речью — слово звучит субстрату целиком своим временем звука (`BeliefCore.sound`), узнаётся
-резонансом своей волны (`BeliefCore.hear`): код слова даёт один орган слуха (`hearing.ear.Ear`), в фазы его проецирует
-принимающая среда; «что за чем» и со-удержание звучавшего растут в среде сами; закон слуха — у уха
-(`hearing.ear.Listening`): предложение на точке, абзац и реплика на своём конце — свёртка одним законом этажа; предложение —
-эпизод гиппокампа. Ответ — язык, когда
-реплика прозвучала. Лента реплик и голоса во времени — орган разговора (`Talk`); дословной нити разговора рядом с полем
-нет: сказанное живёт волнами и эпизодами, дословное забывается и при припоминании строится заново (Sachs 1967; Potter &
+"""Разговор: текст входит речью — слово звучит субстрату целиком своим временем звука (`BeliefCore.sound`), узнаётся законом
+тождества среды (`BeliefCore.hear`): код слова даёт один орган слуха (`hearing.ear.Ear`), в фазы его проецирует
+принимающая среда; «что за чем» и со-удержание звучавшего растут в среде сами; ключи мира — точка, конец абзаца, конец
+реплики — свёртка одним законом этажа (`BeliefCore.wrap`); целое предложения — эпизод гиппокампа (голос источника). Ответ —
+язык, когда реплика прозвучала. Лента реплик и голоса во времени — орган разговора (`Talk`); дословной нити разговора рядом
+с полем нет: сказанное живёт волнами и эпизодами, дословное забывается и при припоминании строится заново (Sachs 1967; Potter &
 Lombardi 1990). Дверь текста (`read_into_field`) только ставит миги органов ключами мира.
 """
 from __future__ import annotations
@@ -54,13 +53,13 @@ class Talk:
 
 def read_into_field(rt: "Runtime", text: str, source: str, max_sentences: "int | None" = None) -> dict:
     """ДВЕРЬ ТЕКСТА: текст → звук во времени мира: слово звучит субстрату целиком своим временем (`BeliefCore.sound`) вслед
-    за ещё звучащим тем же голосом (`source`; разные голоса звучат разом), узнаётся резонансом своей волны; прожитое ложится
-    ключами мира, когда прозвучало (`Runtime.at`), мигами органов: точка, пустая строка, конец реплики — слушание уха
-    (`Listening`); на точке — эпизод (`Hippocampus.lay`); одно слово собеседника — имя вещи под взглядом (совместное
-    внимание: взгляд держит вещь, когда слово приходит). Времени дверь не двигает — его живёт мир (`Runtime.live`, `Runtime.hear_out`).
+    за ещё звучащим тем же голосом (`source`; разные голоса звучат разом), узнаётся законом тождества среды; прожитое ложится
+    ключами мира, когда прозвучало (`Runtime.at`), мигами органов: точка, пустая строка, конец реплики — свёртка этажа
+    (`BeliefCore.wrap`), каждый ключ — зерно уха; целое точки — эпизод (`Hippocampus.lay`); одно слово собеседника — имя вещи
+    под взглядом (совместное внимание: взгляд держит вещь, когда слово приходит). Времени дверь не двигает — его живёт мир
+    (`Runtime.live`, `Runtime.hear_out`).
     Коды — до замка (рот говорит секундами); волна слова — код уха в фазах среды (`BeliefCore.project`). → {sentences,
-    end — с мира, episodes — когда прозвучит}."""
-    from hearing.ear import Listening
+    end — с мира, episodes — целые предложений, когда прозвучат}."""
     bc0 = rt.substrate.belief_core
     paras, left = [], max_sentences
     for para in re.split(r"\n\s*\n", text or ""):
@@ -82,48 +81,47 @@ def read_into_field(rt: "Runtime", text: str, source: str, max_sentences: "int |
         if one is not None:
             # совместное внимание: взгляд держит вещь, когда приходит её слово, — одно слово собеседника называет её
             rt.thing.name_attended(one[0], one[1], rt.place.where(), rt.gaze.fixation)
-        heard = Listening()
         for said in paras:
             for phs in said:
-                keyed = []
                 for w, ph, T in phs:
-                    k = bc.hear(ph, w)                              # та же волна — тот же узел, новая — дорожка
+                    k = bc.hear(ph, w)                              # узнано — та же сборка, нет — новая дорожка
                     bc.sound(k, ph, t, t + T)
                     t += T
-                    keyed.append((k, ph))
-                rt.at(t, lambda keyed=keyed: _sentence_heard(rt, heard, keyed, source, laid))
+                rt.at(t, lambda: _sentence_heard(rt, source, laid))
                 t += GRAIN_S                                        # точка — зерно уха: звучит свёрнутое, цепь закрыта
-            rt.at(t, lambda: heard.close(rt.substrate.belief_core, 1))
-        rt.at(t, lambda: heard.close(rt.substrate.belief_core, 2))
+            rt.at(t, lambda: rt.substrate.belief_core.wrap(2))      # абзац
+            t += GRAIN_S
+        rt.at(t, lambda: rt.substrate.belief_core.wrap(3))          # реплика
+        t += GRAIN_S
         rt.talk.sounds(source, t)
         laid["end"] = t
     return laid
 
 
-def _sentence_heard(rt: "Runtime", heard, keyed: list, source: str, laid: dict) -> None:
-    """Точка: слушание уха (звезда со-удержания, свёртка) → эпизод."""
-    code = heard.sentence(rt.substrate.belief_core, keyed)
-    laid["episodes"].append(rt.substrate.hippocampus.lay([k for k, _p in keyed], source, code))
+def _sentence_heard(rt: "Runtime", source: str, laid: dict) -> None:
+    """Точка: свёртка предложения (`BeliefCore.wrap`) → его целое — эпизод голоса `source`."""
+    whole = rt.substrate.belief_core.wrap(1)
+    if whole is not None:
+        laid["episodes"].append(rt.substrate.hippocampus.lay(whole, source))
 
 
 
 
 def field_theme(bc, k: int = 64) -> list:
-    """Тема среды `bc`, до `k` меток рта (форма — именем лексемы): цепь сказанного от свежего (о чём говорит мир), держимые
-    чанки глубоким вперёд, держимые слова (где бродит мысль — среда активна, Игорь 10-08); хаб (кластеризация со-удержания
-    ниже средней) — служебное слово: топология, не стоп-лист."""
+    """Тема среды `bc`, до `k` меток рта (форма — именем лексемы): держимые целые прочным вперёд (когерентная масса суммы),
+    держимые слова (где бродит мысль — среда активна, Игорь 10-08); хаб (кластеризация со-удержания ниже средней) — служебное
+    слово: топология, не стоп-лист."""
 
     def said(key):
         lex = bc.lexeme_of(key)
         return bc.label(lex if lex is not None else key)
 
-    chain = bc.chunk_chain()
     words = [key for key in bc.held_keys() if str(key).startswith(("слово:", "имя:"))]
     chunks = [key for key in bc.held_keys() if str(key).startswith("chunk:")]
-    if len(words) + len(chunks) + len(chain) < 2:
+    if len(words) + len(chunks) < 2:
         return []
     cl = {key: bc.clustering(key) for key in words}                # по всей звезде, не по окну
-    for ck in chunks + chain:
+    for ck in chunks:
         for m in bc.concrete_members(ck):
             if m not in cl:
                 cl[m] = bc.clustering(m)
@@ -135,13 +133,9 @@ def field_theme(bc, k: int = 64) -> list:
         if w and w not in out:
             out.append(w)
 
-    for ck in reversed(chain):
-        for m in bc.chunk_members(ck):
-            if cl.get(m, 1.0) >= bar:
-                put(m)
-    for ck in sorted(chunks, key=lambda c: -bc.depth_of(c)):
+    for ck in sorted(chunks, key=lambda c: -bc.mass_of(c)):
         for m in bc.concrete_members(ck):
-            if cl.get(m, 1.0) >= bar:
+            if cl[m] >= bar:
                 put(m)
     for key in words:
         if cl[key] >= bar:
@@ -149,12 +143,11 @@ def field_theme(bc, k: int = 64) -> list:
     return out[:k]
 
 
-def recall_cue(episodes) -> "np.ndarray | None":
-    """Адрес припоминания — суперпозиция волн эпизодов реплики: часть восстанавливает целое (Marr 1971); звук прошёл ухо
-    один раз — второго слушания текста нет. Эпизодов нет — None."""
-    if not episodes:
-        return None
-    return np.angle(sum(np.exp(1j * np.asarray(e.code, dtype=float)) for e in episodes)) % (2 * np.pi)
+def recall_cue(episodes, bc) -> "np.ndarray | None":
+    """Адрес припоминания — суперпозиция волн целых реплики (`episodes` — их ключи в среде `bc`): часть восстанавливает целое
+    (Marr 1971); звук прошёл ухо один раз — второго слушания текста нет. Целых нет — None."""
+    waves = [np.exp(1j * bc.phases(k)) for k in episodes if k in bc]
+    return np.sum(waves, axis=0) if waves else None
 
 
 def execute(rt: "Runtime", text: str) -> tuple[str, int, list[str]]:
@@ -166,17 +159,16 @@ def execute(rt: "Runtime", text: str) -> tuple[str, int, list[str]]:
         heard = read_into_field(rt, text, source="user_message")
         rt.hear_out(heard["end"])                   # отвечают на прозвучавшее
         laid = heard["episodes"]                    # прожитое этим входом себя не припоминает
-        query = recall_cue(laid)
         lines: list[str] = []
-        if query is not None:
-            from speech.language import wave_resonance_lines
-            with rt._core:
-                lines = wave_resonance_lines(query, rt.substrate, top_k=3, exclude=laid)
+        with rt._core:
+            query = recall_cue(laid, rt.substrate.belief_core)
+            if query is not None:
+                from speech.language import wave_resonance_lines
+                lines = wave_resonance_lines(query, rt.substrate, exclude=laid)
         rt.talk.record("user", text)
         response = rt.llm_gateway.chat(text, rt.held(), wave_lines=lines)
         r_idx = rt.talk.record("baddle", response)
     finally:
         with rt._core:
-            rt.thought.answered()
             rt.talk.addressed = None
     return (response, r_idx, lines)

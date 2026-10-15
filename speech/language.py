@@ -10,9 +10,7 @@ import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-import numpy as np
 
-from house.laws import ADAPTIVE_MIN_SAMPLES, out_of_ordinary
 from house.substrate import Substrate
 
 
@@ -38,44 +36,33 @@ class LLMConfig:
     no_think: bool = True
 
 
-def _resonant_episodes(query_code, substrate: Substrate, exclude=()) -> "list[tuple[float, object]]":
-    """Предложения над баром резонанса, по убыванию; `exclude` — эпизоды этого входа. → [(сходство, эпизод)]."""
-    memory = substrate.hippocampus
-    if len(memory) < 3 or query_code is None:
+def _resonant_episodes(query_code, substrate: Substrate, exclude=()) -> "list[tuple[float, str]]":
+    """Что всплыло — целые предложений, выжившие под подсказкой (`BeliefCore.surfaced`; кроме `exclude` — целых этого
+    входа), у которых гиппокамп знает голос: сколько всплыло — столько и уверенность. → [(присутствие, целое)] по убыванию."""
+    if query_code is None:
         return []
-    skip = {id(e) for e in exclude}
-    eps, sims = memory.resonance(np.asarray(query_code, dtype=float) % (2 * np.pi), keep=lambda e: id(e) not in skip)
-    if not eps:
-        return []
-    bar = out_of_ordinary(sims) if sims.size >= ADAPTIVE_MIN_SAMPLES else float("-inf")   # мало — проходят все
-    scored = [(float(sim), e) for sim, e in zip(sims, eps) if sim >= bar]
-    scored.sort(key=lambda x: x[0], reverse=True)
-    return scored
+    return [(v, k) for k, v in substrate.belief_core.surfaced(query_code, 1, exclude) if k in substrate.hippocampus]
 
 
-def _provenance_tag(src: str) -> str:
-    """Откуда знаю — по голосу, которым эпизод пришёл последним (контекст кодирования — Johnson, Hashtroudi & Lindsay
-    1993): собеседник (`user_message`) · всякий иной голос — прочитанное."""
-    if src == "user_message":
+def _provenance_tag(voices) -> str:
+    """Откуда знаю — по голосам, что сказали эпизод (контекст кодирования — Johnson, Hashtroudi & Lindsay 1993): говорил
+    собеседник (`user_message`) · иначе — прочитанное."""
+    if "user_message" in voices:
         return "мне это говорил собеседник"
     return "я про это читал, но сам не переживал"
 
 
-def wave_resonance_lines(query_code, substrate: Substrate, top_k: int = 3, exclude=()) -> list[str]:
-    """Resonant sentences → ≤ `top_k` first-person lines of the mouth's labels; a word the field let go is not said."""
-    scored = _resonant_episodes(query_code, substrate, exclude)
+def wave_resonance_lines(query_code, substrate: Substrate, exclude=()) -> list[str]:
+    """Всплывшие предложения → строки рта от первого лица метками членов по цепи; слово, отпущенное средой, не говорится."""
     bc = substrate.belief_core
-
     lines: list[str] = []
-    for sim, snap in scored:
-        text_str = " ".join(w for w in (bc.label(k) for k in snap.index) if w)
+    for _v, whole in _resonant_episodes(query_code, substrate, exclude):
+        text_str = " ".join(w for w in (bc.label(k) for k in bc.chunk_members(whole)) if w)
         if len(text_str) < 3:
             continue
         # пометка происхождения — единственное, что о состоянии входит в рот словами: прочитанное не выдаётся за прожитое,
         #   своя мысль — за слова собеседника; без скобок (скобки учат модель их печатать)
-        lines.append(f"  • {_provenance_tag(snap.source)} — {text_str[:140]}")
-        if len(lines) >= top_k:
-            break
+        lines.append(f"  • {_provenance_tag(substrate.hippocampus.voices(whole))} — {text_str[:140]}")
     return lines
 
 

@@ -431,7 +431,7 @@ class Acts:
         #   «не больно» в той доле, которую не объяснил свой тормоз (как стоящее объясняет боль краю)
         held = self._held()
         if hurt and mine and any(r[2] for r in self._tail):
-            self._danger.learn([c[1:3] for c in self._cues], True)
+            self._danger.learn([c[1:3] for c in self._cues], True, t)
             self._cues = []
         elif self._travel(pace) > 0.0 and mine and (held is not None or flow is not None):
             wait = min(float(EVENT_WINDOW_S), max(float(LAGS[-1]), 1.0 / held if held and held > 0.0 else 0.0))
@@ -439,7 +439,7 @@ class Acts:
         gone = [c for c in self._cues if c[3] < t]
         if gone:
             self._cues = [c for c in self._cues if c[3] >= t]
-            self._danger.learn([c[1:3] for c in gone], False, 1.0 - max(0.0, -self.pedal))
+            self._danger.learn([c[1:3] for c in gone], False, t, 1.0 - max(0.0, -self.pedal))
         if not mine:
             return still                           # пары и неприезд — только своей тягой (Held & Hein 1963)
         self._not_arriving(min(1.0, abs(float(pace)) / STILL), float(dt))

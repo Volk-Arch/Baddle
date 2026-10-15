@@ -1,5 +1,6 @@
 """Законы дома — один закон на вопрос, общий всем органам: постоянные, бар «из ряда вон» (над мигом и над прожитым —
-`Lived`), смысл прочтённого (`Meaning`), ночь."""
+`Lived`), забывание тела (`forget`), смысл прочтённого (`Meaning`). Ночи-функции нет: синапсы среды масштабирует её закон
+зерна (`memory/field`)."""
 from __future__ import annotations
 
 from collections import deque
@@ -18,9 +19,6 @@ EVENT_WINDOW_S = 6.0
 TORN = 1.0
 #: остаток усталости акта тела за миг; присутствие прибавляет единицу
 FATIGUE_KEEP = 0.99
-#: ночь (Tononi SHY): ослабление и пол атрофии — один закон всем хранилищам дома
-NIGHT_FACTOR = 0.7
-NIGHT_FLOOR = 0.6
 #: сколько величин нужно, чтобы у мига была своя ширина
 ADAPTIVE_MIN_SAMPLES = 10
 
@@ -38,16 +36,15 @@ def unit_rows(m) -> np.ndarray:
     return m / np.where(n > 1e-9, n, 1.0)
 
 
-def downscaled(w, factor: float, floor: float):
-    """Ночь, читающая глубину (Tononi SHY ⊕ консолидация): `w · factor^(1 / (1 + w/floor))` — свежее сыпется, глубокое
-    держится; атрофию ниже `floor` решает зовущий."""
-    a = np.asarray(w, dtype=float)
-    out = a * float(factor) ** (1.0 / (1.0 + a / max(float(floor), 1e-9)))
-    return float(out) if out.ndim == 0 else out
-
-
 #: окно прожитого тела, с мира — свойства тела живут минутами, живьём и на записи одинаково; выбрано
 BODY_WINDOW_S = 180.0
+
+
+def forget(at, t: float) -> float:
+    """ЗАБЫВАНИЕ ТЕЛА — один закон: доля прожитого, что остаётся от `at` до `t` (часы тела, память `BODY_WINDOW_S`);
+    не прожито в этой жизни (`at` None — родилось или проснулось: сон не старит) — не забывает; часы назад (другой мир) не
+    забывают и не раздувают."""
+    return 1.0 if at is None else float(np.exp(-max(0.0, float(t) - float(at)) / BODY_WINDOW_S))
 
 #: из ряда вон — два робастных разброса (1.4826·MAD = σ нормального), одна мера всем органам; где хвост — сама
 #:   изменчивость величины, та же мера берётся в σ (`OUT_OF_ORDINARY / 1.4826`)
@@ -128,48 +125,51 @@ class Lived:
 
 
 class Meaning:
-    """ЧЕМ ПРОЧТЁННОЕ ГРОЗИТ — ожидание боли от чтений, выученное исходом обоими знаками, без учителя: Рескорла–Вагнер (1972)
-    в пределе наименьших квадратов, вес — удивление события |исход − ожидание| (Pearce & Hall 1980); врождённо — одно
-    наблюдение на чтение и врождённые веса `innate` (свободный член первым; не названы — «не знаю», ½ на свободном члене).
-    Врождённое — закон, не прожитое: в суммах (и в связке) — только то, чему научила жизнь. Один закон смысла края и страха
-    набегания."""
+    """ЧЕМ ПРОЧТЁННОЕ ГРОЗИТ — ожидание боли от чтений, выученное исходом обоими знаками, без учителя: клетка дельта-правила
+    (Rescorla & Wagner 1972; LMS — Widrow & Hoff 1960): веса сдвигаются к исходу на ошибку, нормированную длиной чтения;
+    скорость — ассоциативность Пирс–Холла, удивление события |исход − ожидание| (Pearce & Hall 1980); прожитое забывается
+    законом тела (`forget`: к врождённому за `BODY_WINDOW_S` часов тела). Врождённые веса `innate` (свободный член первым; не
+    названы — «не знаю», ½ на свободном члене) — закон, не прожитое: связка несёт лишь отклонение от них. Один закон смысла
+    края и страха набегания."""
 
-    __slots__ = ("names", "_w0", "_Az")
+    __slots__ = ("names", "_w0", "_w", "_at")
 
     def __init__(self, names, innate=None) -> None:
         self.names = tuple(names)
         n = len(self.names) + 1
         self._w0 = np.r_[HALF_SATURATED, np.zeros(n - 1)] if innate is None else np.asarray(innate, dtype=float)
-        self._Az = (np.zeros((n, n)), np.zeros(n))                          # прожитое (Σ RᵀR, Σ y·R) — одной парой
+        self._w = self._w0.copy()
+        self._at = None                                                     # часы тела последнего урока
 
     def weights(self) -> np.ndarray:
-        """Веса (свободный член первым): одно врождённое наблюдение на чтение ⊕ прожитое."""
-        A, z = self._Az
-        return np.linalg.solve(np.eye(len(z)) + A, self._w0 + z)
+        """Веса (свободный член первым): врождённое ⊕ прожитое."""
+        return self._w.copy()
 
     def of(self, X, w=None) -> np.ndarray:
         """Чтения (k, чтения) → ожидание боли (k,), 0…1; `w` — веса (иначе нынешние)."""
         X = np.atleast_2d(np.asarray(X, dtype=float))
-        return np.clip(np.c_[np.ones(len(X)), X] @ (self.weights() if w is None else w), 0.0, 1.0)
+        return np.clip(np.c_[np.ones(len(X)), X] @ (self._w if w is None else w), 0.0, 1.0)
 
-    def learn(self, X, hurt: bool, share: float = 1.0, w=None) -> None:
-        """Исход (боль 1, прошло 0) — одно событие на чтения `X` поровну; `share` — доля исхода, не объяснённая другим; `w` —
-        ожидание до события (веса, когда событие учит многое)."""
+    def learn(self, X, hurt: bool, at: float, share: float = 1.0, w=None) -> None:
+        """Исход (боль 1, прошло 0) в час тела `at` — одно событие на чтения `X` поровну; `share` — доля исхода, не
+        объяснённая другим; `w` — ожидание до события (веса, когда событие учит многое). Прежде урока прожитое забывается
+        (`forget`)."""
         X = np.asarray(X, dtype=float)
         if X.size == 0:
             return
         X = np.atleast_2d(X)
-        y = 1.0 if hurt else 0.0
-        wt = abs(y - float(self.of(X, w).mean())) * float(share) / len(X)
+        keep = forget(self._at, at)
+        self._at = float(at)
+        self._w = self._w0 + keep * (self._w - self._w0)
         R = np.c_[np.ones(len(X)), X]
-        A, z = self._Az
-        self._Az = (A + wt * (R.T @ R), z + wt * y * R.sum(axis=0))
+        d = (1.0 if hurt else 0.0) - self.of(X, w)                          # ошибка — против ожидания до события
+        self._w = self._w + (float(share) / len(X)) * ((np.abs(d) * d / np.einsum("ij,ij->i", R, R)) @ R)
 
     def to_dict(self) -> dict:
-        A, z = self._Az
-        return {"readings": list(self.names), "A": A.tolist(), "z": z.tolist()}
+        return {"readings": list(self.names), "lived": (self._w - self._w0).tolist()}
 
     def restore(self, d: dict) -> None:
         if list(d["readings"]) != list(self.names):
             raise ValueError(f"смысл прожит другими чтениями: {d['readings']} против {list(self.names)}")
-        self._Az = (np.asarray(d["A"], dtype=float), np.asarray(d["z"], dtype=float))
+        self._w = self._w0 + np.asarray(d["lived"], dtype=float)
+        self._at = None
