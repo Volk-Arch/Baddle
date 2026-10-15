@@ -159,7 +159,7 @@ class Acts:
         self._muscles: dict = {}         # звено → мышца
         self._form: dict = {}            # толчок → [Σ x·xᵀ, Σ x·yᵀ, часы пары]: вид ⊕ 1 → вид после ⊕ удар ⊕ сладкое
         self._pulled: tuple = ()         # звенья тяг глаза (тянут моё к взгляду)
-        self.where = None                # моя вещь (x, y рад, система головы); None — не видел её хода от тяги
+        self.mine = None                 # моё этого мига: доля хода клетки, что объясняет копия (кольца × спицы); None — нет
         self._try: dict = {}             # звено → проба, доля диапазона
         self._unarrived = 0.0            # «не приезжаю», мигов
         self._rng = np.random.default_rng(0)
@@ -227,6 +227,7 @@ class Acts:
         исходы мира; `eye` — куда смотрит глаз (рад, система головы). Пара толчка — вид до (прошлый миг, то же место) → вид
         после ⊕ исходы. → тяги звеньев, что назвал закон источника (`pulls`); звеньев нет — {}."""
         from vision.eye import default_eye
+        self.mine = None                                                 # моё — лишь этого мига
         if not ("act" in law or "pull" in law):
             self._now = None
             return {}
@@ -285,8 +286,8 @@ class Acts:
         return held, np.array([(dx * w).sum(), (dy * w).sum()]) / tot / dt, (dx, dy, w, cx, cy)
 
     def _feel(self, sight, fld, pull: dict, pain: bool, dt: float, t: float) -> None:
-        """Мои тяги → ход того, что движется: мышца звена — своей тягой (удар пары не даёт). Мою вещь везёт копия команды, на
-        место ставит свидетель, согласный с ожидаемым: держимое — у взгляда, поле — где его клетки."""
+        """Мои тяги → ход того, что движется: мышца звена — своей тягой (удар пары не даёт). Копия команды — ожидаемый ход
+        моей вещи; моё — клетки поля, чей ход она объясняет (`_explained`)."""
         held, side, cells = self._seen_moving(sight, fld, dt)
         nh, ns = float(np.hypot(*held)), float(np.hypot(*side))
         f = (nh * held + ns * side) / (nh + ns) if nh + ns > 0.0 else held       # говорит тот, кто видит ход
@@ -295,22 +296,21 @@ class Acts:
         for k, xk in zip(names, x):
             self._muscle(k, f.size).feel(xk, f, t, pain)
         lived = self.dof()
-        if lived is None:
+        if lived is None or cells is None:
             return
-        e = lived[1] @ x                                                         # ожидаемый ход моей вещи
-        if self.where is not None:
-            self.where = (self.where[0] + float(e[0]) * dt, self.where[1] + float(e[1]) * dt)
-        e2 = float(e @ e)
-        if not e2 > 0.0:
-            return
-        if float(held @ e) > HALF_SATURATED * e2:
-            self.where = (float(sight.gaze[0]), float(sight.gaze[1]))           # держимое движется как моё — оно моё
-        elif cells is not None:
-            dx, dy, w, cx, cy = cells
-            agree = np.clip(dx * e[0] + dy * e[1], 0.0, None) * w * (dx * e[0] + dy * e[1] > HALF_SATURATED * e2 * dt)
-            a = float(agree.sum())
-            if a > 0.0:
-                self.where = (float((agree * cx).sum() / a), float((agree * cy).sum() / a))
+        self.mine = self._explained(cells, (lived[1] @ x) * dt)                 # ожидаемый ход моей вещи за шаг
+
+    @staticmethod
+    def _explained(cells, e) -> np.ndarray:
+        """МОЁ — доля хода клетки, которую объясняет копия моей команды (`e`, рад за шаг): 1 − |ход − e|²/|ход|², в [0, 1];
+        клетка, чей ход не из ряда вон (`_seen_moving`), — 0. Копия гасит предсказанный ею разрыв в зове взгляда и ставит руке
+        место моего (Sommer & Wurtz 2006; Blakemore, Wolpert & Frith 1998) — без указателя и правил согласия. → (RINGS,
+        SPOKES)."""
+        dx, dy, w = cells[0], cells[1], cells[2]
+        m2 = dx * dx + dy * dy
+        moving = (w > 0.0) & (m2 > 0.0)
+        r2 = (dx - float(e[0])) ** 2 + (dy - float(e[1])) ** 2
+        return np.where(moving, np.clip(1.0 - r2 / np.where(moving, m2, 1.0), 0.0, 1.0), 0.0)
 
     # ── две волны ──
     def _drive(self, C: np.ndarray, link: str) -> np.ndarray:
@@ -326,16 +326,20 @@ class Acts:
 
     def pulls(self, links, eye) -> dict:
         """ТЯГИ ЗВЕНЬЕВ МИГА ГЛАЗА, что назвал закон источника → {звено: тяга}, одним законом звена (`_link`); `eye` — куда
-        смотрит глаз (рад, система головы; None — не смотрел): тяга глаза — к обратной прямой мышц на промах моего до взгляда
-        за миг (не прожито или моего не видел — к нулю: одни пробы); толчок — у вида под взглядом, глаз прыгнул — 0. Звенья
-        тела тянет `motor`."""
+        смотрит глаз (рад, система головы; None — не смотрел): тяга глаза — к обратной прямой мышц на промах моего
+        (популяционный вектор `mine` на карте взгляда) до взгляда за миг (не прожито или моего не видно — к нулю: одни пробы);
+        толчок — у вида под взглядом, глаз прыгнул — 0. Звенья тела тянет `motor`."""
         out = {}
         g = eye
         names = self._pulled
         lived = self.dof()
         to = np.zeros(len(names))
-        if names and lived is not None and self.where is not None and g is not None:
-            want = np.array([float(g[0]) - self.where[0], float(g[1]) - self.where[1]]) / float(MOMENT_S)
+        k = self.mine
+        if names and lived is not None and k is not None and g is not None and float(k.sum()) > 0.0:
+            from vision.eye import cell_dirs, default_eye
+            cx, cy = cell_dirs(default_eye().ecc_of(), default_eye().alpha, g)
+            at = (float((k * cx).sum() / k.sum()), float((k * cy).sum() / k.sum()))
+            want = np.array([float(g[0]) - at[0], float(g[1]) - at[1]]) / float(MOMENT_S)
             to = np.linalg.lstsq(lived[1], want, rcond=None)[0]
         for k in links:
             if k in names:

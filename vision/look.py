@@ -1,8 +1,8 @@
 """Зрение (`rt.vision`): глаз ⊕ стоячее поле — что видит миг (`see`): взгляд ⊕ шаг стоячего поля ⊕ клетки пути одной записью
 на устройстве (путь едет в ней седоком — `Cone.rider`), неожиданность шага и событие мира, вид вещи под фовеей, карта головы
-для места. Взгляд один на всякий миг: первый взгляд источника — тот же шаг (шагом саккады: новой камере магно сравнить
-нечего). Что едет с миром (путь тела, метки осмотра, файлы вещей), ставит дом по снимку мига (`house/moment`). Держит
-прошлый взгляд, стоячее поле и историю неожиданности."""
+для места. Взгляд один на всякий миг: первый взгляд источника — тот же шаг (новой камере магно сравнить нечего —
+`InnerEye.step`). Что едет с миром (путь тела, торможение возврата), ставит дом по снимку мига (`house/moment`). Держит
+прошлый взгляд и стоячее поле."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -53,10 +53,11 @@ class Vision:
         """Один взгляд в `gaze` (рад, система головы), ШАГОМ ПОЛЯ: глаз читает кадр, поле шагает прочитанным, путь едет
         седоком (`rider`: источник, есть ли пара, шаг → его читатель или (None, None)) — одной записью на устройстве. Сведение —
         диспаритет прошлого взгляда там, куда глаз пришёл (у зверя вергенция идёт с саккадой; остаток меряет фовея); новый
-        источник — новый вид: шаг саккады, сведения нет. `own` — своё движение головы (`Head.feel`: поворот — приор хода,
-        `ahead` — куда идёт тело в голове, фокус расширения); набегает только на идущее тело — без отолитов (`g_lat` закона
-        `law`) тела нет. Вещь — докуда поле держит то же, что под фовеей (`InnerEye.reach`). → снимок мига: всё, что нужно
-        пути, памяти, акту и взгляду, не заглядывая в живые органы."""
+        источник — новый вид: прошлого взгляда нет, сведения нет. `saccade` — копия команды скачка глаза (`Gaze.now`): с
+        новым источником она в снимке тем, кто учится видом. `own` — своё движение головы (`Head.feel`: поворот — приор
+        хода, `ahead` — куда идёт тело в голове, фокус расширения); набегает только на идущее тело — без отолитов (`g_lat`
+        закона `law`) тела нет. Вещь — докуда от фовеи дошла волна группировки (`InnerEye.grouping`). → снимок мига: всё,
+        что нужно пути, памяти, акту и взгляду, не заглядывая в живые органы."""
         from body.self_motion import lives
         from memory.places import layout
         from vision.eye import default_eye, parvo_eye, source_of
@@ -65,25 +66,25 @@ class Vision:
         src = source_of(fr)
         g = (float(gaze[0]), float(gaze[1]))
         same = self._sight is not None and self._sight.source == src
-        saccade = bool(saccade) or not same                       # новая камера — магно нечего сравнить
+        saccade = bool(saccade) or not same                       # новая камера — новый вид, как скачок
         verge = self._sight.verge_for(g) if same else 0.0
         forward = (float(own["ahead"]), 0.0) if lives(law) else None
         reader, rargs = rider(src, fr.right is not None, own["step_s"])
         fld = self._inner
         surprise, cells = fld.step(fr.geo, default_eye().look_spec(fr, fine=parvo_eye()), g, verge, own["turn"], eye,
-                                   saccade, forward, reader, rargs, self._sight.seen if same else None)
+                                   forward, reader, rargs, self._sight.seen if same else None)
         sight = default_eye().sight_of(SimpleNamespace(out=fld.look_out, fr=fr, g=g, v=verge, fine=parvo_eye()))
         self._sight = sight
-        # личность вещи — с поля, следом фовеи в протяжённости цели, парво (вентральный путь)
-        reach = max(float(default_eye().thf), fld.reach())             # вещь — докуда поле держит то же
+        # личность вещи — с поля, следом фовеи в маске волны группировки, парво (вентральный путь)
+        mask, reach = fld.grouping()
         head = head_view(sight, np.abs(fld.V.detach().cpu().numpy()), fld.coarse_col())   # громкость мод ⊕ цвет
         # `paired` — у глаза, не у передавшего кадры; без пары дальность nan, сведение 0
         return {"sight": sight,
                 "field": fld,                     # стоячее поле, как его оставил шаг: его чтения — взгляду, акту, пути
-                "surprise": surprise,             # неожиданность шага, доля энергии вида (0 на саккаде; от `TORN` — разрыв)
-                "saccade": saccade,               # магно молчало: шаг саккады (и первый шаг источника)
+                "surprise": surprise,             # неожиданность шага, доля энергии вида в мере магно (от `TORN` — разрыв)
+                "saccade": saccade,               # копия скачка глаза (и первый шаг источника)
                 "cells": cells,                   # клетки пути, записанные шагом (`Cone.read`)
-                "view": fld.view(reach),
+                "view": fld.view(mask),
                 # где вещь: направление взгляда, рад (та же вещь — по непрерывности взгляда) ⊕ протяжённость, рад
                 "at": (float(sight.gaze[0]), float(sight.gaze[1]), float(reach)),
                 "head": head,                     # карта головы: ожидание места — взгляду

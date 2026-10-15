@@ -7,6 +7,8 @@
 не считает сам."""
 from __future__ import annotations
 
+import numpy as np
+
 from house.laws import MOMENT_S
 
 
@@ -36,7 +38,7 @@ def eye_moment(rt, frame, frame_right, law: dict, dt: float) -> dict:
     """Миг глаза по кадру пары → след {paired, pulls}. `law` — закон источника этого кадра: часы, шея, тело в мире (кузов,
     оптика, отолиты), толчки и тяги; поза тела — на времени этого кадра (`Body.pose_at`)."""
     with rt._core:
-        want, minded = rt.place.next_layout(), rt.thing.minded()      # что ждёт место, что держит мысль — до шага мира
+        want = rt.place.next_layout()                                  # что ждёт место — до шага мира
     took = rt.body.take(law)                                           # одно чтение интегралов тела на шаг
     own = rt.head.feel(took, law)                                      # своё движение головы — прежде, чем глаз двинется
     rt.path.face(own)                                                  # пространство тела поворачивается с головой
@@ -50,9 +52,15 @@ def eye_moment(rt, frame, frame_right, law: dict, dt: float) -> dict:
     rt.thing.carry(m["field"].shift_at, own["step_s"], rt.gaze.fixation)   # файлы вещей едут с миром, кроме следимого
     memory(rt, m, own["when"])                                         # файл вещи под глазом держит внимание
     pulls = rt.acts.moment(m, law, own["when"], float(dt), gaze)       # что сделал акт → тяги звеньев, что назвал закон
-    rt.gaze.next(m, rt.place.mismatch(m["head"], want), rt.thing.where(minded), rt.path.reading,
-                 rt.acts.going(law, rt.body.flow), rt.acts.wanted(m["sight"]), own, dt)
+    rt.gaze.next(m, rt.place.mismatch(m["head"], want), _unminded, rt.path.reading,
+                 rt.acts.going(law, rt.body.flow), rt.acts.wanted(m["sight"]), rt.acts.mine, own, dt)
     return {"paired": bool(m["paired"]), "pulls": pulls}
+
+
+def _unminded(codes) -> np.ndarray:
+    """Шаблон мысли для взгляда, пока у вещей нет своего (шов `template(коды) → усиления`): мысль не различает видов —
+    всем кандидатам усиление 1."""
+    return np.ones(len(codes))
 
 
 def memory(rt, m: dict, when: float) -> "int | None":
