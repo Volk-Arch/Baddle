@@ -19,8 +19,6 @@ EVENT_WINDOW_S = 6.0
 TORN = 1.0
 #: остаток усталости акта тела за миг; присутствие прибавляет единицу
 FATIGUE_KEEP = 0.99
-#: сколько величин нужно, чтобы у мига была своя ширина
-ADAPTIVE_MIN_SAMPLES = 10
 
 
 def unit(v, dtype=np.float32) -> np.ndarray:
