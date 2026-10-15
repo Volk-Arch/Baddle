@@ -620,19 +620,22 @@ def source_of(fr) -> tuple:
             round(float(np.degrees(np.arctan(0.5 * fr.cam_shape[0] / f))), 4), fr.optics[1], "camera")
 
 
-def view_at(sight, loci, rf=None) -> "np.ndarray | None":
+def view_at(sight, loci, rf=None, held=None) -> "np.ndarray | None":
     """ВИД — один закон вида дому: вещи под взглядом (`Vision.see`), кандидатам взгляда (шаблон мысли, `Gaze.next`) и
     цели акта (`Acts.wanted`). Вид у мест `loci` ((k, 2), рад, система головы): энергия ориентаций мелких клеток в
     рецептивном поле места по телесному углу ⊕ цвет — пул, не зависящий от места на сетчатке (Li & DiCarlo 2008). Поле —
     фовея у места; `rf` — поле на мелких клетках вокруг взгляда (кольца × спицы) взамен: у вещи под взглядом — докуда дошла
-    волна группировки (внимание растекается по объекту — Roelfsema, Lamme & Spekreijse 1998). → (k, ориентации + 2); None
-    — мелких клеток нет."""
+    волна группировки (внимание растекается по объекту — Roelfsema, Lamme & Spekreijse 1998). Что пул читает — по
+    читателю: УЗНАВАНИЕ (вещь под взглядом, кандидаты шаблона) — плотный слой стоячего поля `held` (энергия и цвет мелких
+    клеток, накопленные мигами и несомые ходом: узнают с поля, не с мига — `docs/eye.md` §13), ДЕЛО (цель акта) — сам миг
+    (зрение для дела читает миг — там же, §4); цвет — тоном, безразмерным населением, как у взгляда. → (k, ориентации + 2);
+    None — мелких клеток нет."""
     import torch
 
     from house.laws import unit_rows
     if sight.fine is None:
         return None
-    z = sight.fine.z
+    z = sight.fine.z if held is None else held.tex
     dev = z.device
     # мелкие клетки сетчатки: углы, телесный угол — на устройстве взгляда, на каждый вызов (тензоры устройства, что переживают
     #   дом, рвут память записи CUDA: 10-13, acts_judge dot на четвёртой жизни)
@@ -647,9 +650,14 @@ def view_at(sight, loci, rf=None) -> "np.ndarray | None":
     near = (torch.hypot(cx[None] + g[0] - L[:, :1], cy[None] + g[1] - L[:, 1:]) <= float(default_eye().thf) if rf is None
             else torch.as_tensor(rf, device=dev, dtype=torch.float32).reshape(1, -1))
     w = area[None] * near                                                        # (k, клетки)
-    e = w @ (z.abs() ** 2).reshape(-1, z.shape[2]).float()                       # (k, ориентации)
+    E = z.abs() ** 2 if held is None else z                                      # энергия: мига — модуль мод, поля — слой
+    e = w @ E.reshape(-1, z.shape[2]).float()                                    # (k, ориентации)
     tot = torch.clamp(w.sum(dim=1, keepdim=True), min=1e-12)
-    h = sight.fine.hue
+    if held is None:
+        h = sight.fine.hue
+    else:
+        nn = torch.sqrt((held.col.abs() ** 2).mean())                           # тон — цвет, безразмерный населением
+        h = torch.where(nn > 1e-9, held.col / nn, held.col)
     col = (torch.zeros((L.shape[0], 2), device=dev) if h is None else
            torch.stack([w @ h.real.reshape(-1).float(), w @ h.imag.reshape(-1).float()], dim=1) / tot)
     return np.concatenate([unit_rows(e.double().cpu().numpy()), col.double().cpu().numpy()], axis=1)

@@ -382,17 +382,19 @@ class Acts:
         """Чтение пути `key` (`Cone.reading`); None — глаз не читал."""
         return None if reading is None or reading[key] is None else float(reading[key])
 
-    def _tempo(self, pace: float) -> float:
-        """Темп своего хода туда, куда смотрю (глядя назад и пятясь — плюс), 0…1: ход / (ход + `STILL`) — на пороге «стоит»
-        половина, дальше насыщается."""
-        t = max(0.0, self._gear * float(pace))
+    @staticmethod
+    def _tempo(pace: float, g: float) -> float:
+        """Темп своего хода туда, куда смотрю (передача `g`: глядя назад и пятясь — плюс), 0…1: ход / (ход + `STILL`) — на
+        пороге «стоит» половина, дальше насыщается."""
+        t = max(0.0, float(g) * float(pace))
         return t / (t + STILL)
 
     def going(self, law, pace: float) -> "float | None":
-        """Идёт ли тело → темп 0…1 (`_tempo`) — одно чтение хода, без счётчика газа рядом; без отолитов тела нет — None."""
+        """Идёт ли тело → темп 0…1 (`_tempo`) по передаче этого закона — одно чтение хода, без счётчика газа рядом; без
+        отолитов тела нет — None."""
         if not lives(law):
             return None
-        return self._tempo(pace)
+        return self._tempo(pace, gear(law))
 
     def live(self, law, dt: float, hurt: bool, reading, pace: float, clock: float) -> float:
         """Чем такт прожит (до каналов этого такта): исход своего акта — смыслу набегания (своими руками, `hands`: учитель
@@ -409,7 +411,7 @@ class Acts:
         if not hands(law):
             self._omens.clear()
             return 0.0                             # пары, приметы и неприезд — только своей тягой (Held & Hein 1963)
-        going = self._tempo(pace)
+        going = self._tempo(pace, self._gear)
         if hurt:
             self._omens.pain(self._danger, t, 1.0)
         else:
@@ -456,7 +458,8 @@ class Acts:
 
     def _fear(self, reading, pace: float) -> float:
         """Чем набегание грозит сейчас — смысл примет (мембрана LGMD ⊕ поток сцены) в мере своего темпа: стоя набегать нечему."""
-        return float(self._danger.of([(_cue(self._lgmd), _cue(self._of(reading, "flow")))])[0]) * self._tempo(pace)
+        cues = [(_cue(self._lgmd), _cue(self._of(reading, "flow")))]
+        return float(self._danger.of(cues)[0]) * self._tempo(pace, self._gear)
 
     def _foot(self, reading, fear: float) -> float:
         """ЦЕЛЬ НОГИ — разница двух волн: открытое по дуге, по которой тело идёт (`open`), против того, чем набегание грозит

@@ -75,7 +75,8 @@ class Vision:
                                    forward, reader, rargs, self._sight.seen if same else None)
         sight = default_eye().sight_of(SimpleNamespace(out=fld.look_out, fr=fr, g=g, v=verge, fine=parvo_eye()))
         self._sight = sight
-        # личность вещи — вид у взгляда в маске волны группировки, парво (вентральный путь): тот же закон, что у кандидатов
+        # личность вещи — вид у взгляда в маске волны группировки, парво (вентральный путь) с плотного слоя поля: тот же закон
+        #   и то же чтение, что у кандидатов шаблона
         mask, reach = fld.grouping()
         head = head_view(sight, np.abs(fld.V.detach().cpu().numpy()), fld.coarse_col())   # громкость мод ⊕ цвет
         # `paired` — у глаза, не у передавшего кадры; без пары дальность nan, сведение 0
@@ -84,7 +85,7 @@ class Vision:
                 "surprise": surprise,             # неожиданность шага, доля энергии вида в мере магно (от `TORN` — разрыв)
                 "saccade": saccade,               # копия скачка глаза (и первый шаг источника)
                 "cells": cells,                   # клетки пути, записанные шагом (`Cone.read`)
-                "view": view_at(sight, [sight.gaze], mask)[0],
+                "view": view_at(sight, [sight.gaze], mask, fld)[0],
                 # где вещь: направление взгляда, рад (та же вещь — по непрерывности взгляда) ⊕ протяжённость, рад
                 "at": (float(sight.gaze[0]), float(sight.gaze[1]), float(reach)),
                 "head": head,                     # карта головы: ожидание места — взгляду

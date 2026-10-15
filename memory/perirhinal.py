@@ -60,7 +60,6 @@ class Familiarity:
         зернистые клетки — k сильнейших сумм своих входов; выход — их средний вес против среднего слоя; анти-Хебб гасит их веса
         в меру новизны (невиданное — до нуля, Ardin et al. 2016; знакомое не пишет). → знакомость до учёбы ∈ [0, 1]."""
         import torch
-        from memory.field import TAU_SCALE_S
         on = torch.cat([x.clamp(min=0.0), (-x).clamp(min=0.0)])
         if self._gran is None:
             self._gran = torch.as_tensor(np.random.default_rng(0).integers(0, on.numel(), size=(GRANULE, FAN)),
@@ -69,12 +68,20 @@ class Familiarity:
             self._w = torch.ones(GRANULE, dtype=torch.float32, device=on.device)
         w = self._w
         if self._at is not None:
-            w.copy_(1.0 - (1.0 - w) * float(np.exp(-max(0.0, float(t) - self._at) / TAU_SCALE_S)))
+            self.rest(float(t) - self._at)
         self._at = float(t)
         a = torch.topk(on[self._gran].sum(dim=1), ACTIVE, sorted=False).indices
         fam = (1.0 - w[a].mean() / w.mean().clamp_min(1e-12)).clamp(0.0, 1.0)
         w[a] *= fam
         return float(fam)
+
+    def rest(self, span: float) -> None:
+        """Погашенные веса возвращаются к покою масштабированием за `span` с (Turrigiano 2008; `TAU_SCALE_S`): за прожитое
+        между учёбами (`live`) и за ночь, что навязал мир, когда его часы не шли (`Runtime.sleep`) — сон масштабирования
+        не останавливает (Tononi & Cirelli 2014)."""
+        from memory.field import TAU_SCALE_S
+        if self._w is not None:
+            self._w.copy_(1.0 - (1.0 - self._w) * float(np.exp(-max(0.0, float(span)) / TAU_SCALE_S)))
 
     def to_dict(self) -> dict:
         """Прожитое для связки: веса к выходу и средний вид (код вида и суммы вещей стоят на нём: без него после загрузки тот
