@@ -282,7 +282,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
 
         # чувства тика — телу (тангаж — гироскоп, нос вверх +); поза кузова, ход и виды касаний — судье логом позы
         wt = SimpleNamespace(steer=0.0, throttle=0.0,          # применённый акт тика
-                             g_lat=0.0, g_lon=0.0, g_vert=G_MS2, yaw_rate=0.0, pitch_rate=0.0, neck=0.0)
+                             g_lat=0.0, g_lon=0.0, g_vert=G_MS2, yaw_rate=0.0, pitch_rate=0.0, neck=0.0, gear=1.0)
 
         # прогрев: пока кузов садится на подвеску (≥ 2 тиков, ≤ 3 с); его IMU телу не идёт (рывок посадки — не нагрузка)
         world.tick()
@@ -341,6 +341,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             head.step(float(ring.ctrl[C_NECK]), 1.0 / fps)
             wt.neck = head.yaw
             back = abs(head.yaw) > 0.5 * math.pi
+            wt.gear = -1.0 if back else 1.0               # передача — факт мира телу ключом закона
             if head.yaw != 0.0:
                 # вокруг левого глаза; `set_transform` датчика — мировой; поза = кузов ⊗ шея ⊗ toe, не сумма Эйлера
                 _c, _s, _et = math.cos(head.yaw), math.sin(head.yaw), ego.get_transform()
@@ -366,9 +367,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 tid = getattr(other, "type_id", "") if other is not None else ""
                 kinds |= HIT_VEHICLE if "vehicle" in tid else (HIT_WALKER if "walker" in tid else HIT_STATIC)
             if contact:
-                if (sim_time - last_hit_t) > 0.5:          # one scrape episode = one lesson: тело касается раз
-                    ring.touch()
-                else:
+                ring.touch()                               # каждое касание — телу: ожидаемую боль глушит Пирс–Холл у учащегося
+                if (sim_time - last_hit_t) <= 0.5:         # судье — эпизод касаний одной строкой
                     kinds = 0
                 last_hit_t = sim_time
             while not lane_q.empty():

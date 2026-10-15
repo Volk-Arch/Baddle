@@ -109,7 +109,7 @@ class Runtime(PersistenceMixin):
         from memory.things import ThingFloor
         from vision.colliculus import Gaze
         from vision.look import Vision
-        self.body = Body(self.MOMENT_S)    # своё движение: интегралы каналов и отолитов, путь в своей одометрии
+        self.body = Body()                 # своё движение: интегралы каналов и отолитов, путь в своей одометрии
         self.head = Head()                 # шея и часы кадра
         self.path = Cone()                 # пространство тела
         self.law = None                    # последний закон источника, вошедший дверью (вход, не орган)
@@ -130,9 +130,10 @@ class Runtime(PersistenceMixin):
         self.at(self.heart.t_next, self._heartbeat)
 
     def _heartbeat(self) -> None:
-        """Удар: следующий взводится прежде систолы — упавшая систола сердца не останавливает."""
+        """Удар: следующий взводится прежде систолы — упавшая систола сердца не останавливает; ритм ускоряет тонус тела (страх
+        ⊕ усилие, `Acts.tone`)."""
         bc = self.substrate.belief_core
-        t0 = self.heart.beat(bc)
+        t0 = self.heart.beat(bc, self.acts.tone)
         self.at(self.heart.t_next, self._heartbeat)
         self.heart.systole(bc, t0)
 

@@ -468,20 +468,20 @@ class InnerEye:
         self.V.copy_(A)
         self.loom.copy_(q)
         slip = g * self._slip_t(io.flum, io.fseen, rot, io.args)  # до впитывания светлоты
-        cells = None if io.reader is None else self._ride(io, read, g * mu, rot, geo, delta)  # до впитывания слоя
+        cells = None if io.reader is None else self._ride(io, read, g * mu)  # до впитывания слоя
         self._surface((io.fz, io.fseen, io.flum, io.fcol), rot, io.args, q)
         row = self._readings(rot, surprise, delta, g * mu, g * ee, slip)
         if cells is None:
             return P, row, None
         return P, torch.cat((row, cells[0])), cells[1]
 
-    def _ride(self, io, q, mu, rot, geo, delta):
-        """Седок записи (`reader`, путь тела): его буферы поле везёт своей картой шага, ему отдаётся только данные шага —
-        сетка клеток, видимое, пара, слой мелких клеток, фокус, его входы, набегание и необъяснённое. → (строка, края)."""
-        carried = [self._carry(h.double(), rot, geo, delta) for h in io.reader.held]
+    def _ride(self, io, q, mu):
+        """Седок записи (`reader`, путь тела): своих буферов у него нет (что стояло, приносят точки тела в его входах), ему
+        отдаются только данные шага — сетка клеток, видимое, пара, слой мелких клеток, фокус, его входы, набегание и
+        необъяснённое. → (строка, края)."""
         step = SimpleNamespace(seen=io.seen, disp=io.disp, fuse=io.fuse, fz=io.fz, flum=io.flum, fseen=io.fseen,
                                foe=io.args[2:4], args=io.rargs)
-        return io.reader.fn(self._dev(), step, q, mu, carried)
+        return io.reader.fn(self._dev(), step, q, mu)
 
     def _recorded(self, reader, rargs, look, live) -> SimpleNamespace:
         """Запись мига (граф `house.device`) — взгляд (`look`, `Eye.look_spec`) и шаг поля подряд на устройстве, с соседом
@@ -523,7 +523,7 @@ class InnerEye:
             io.body = body
             self._rec[key] = io
             if look.key is not None:
-                capture(io, io.body, (self.V, self.loom, self.tex, self.lum, self.col) + (() if reader is None else reader.held))
+                capture(io, io.body, (self.V, self.loom, self.tex, self.lum, self.col))
         io.look = look
         return io
 

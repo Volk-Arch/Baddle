@@ -48,7 +48,8 @@ _CTRL_N = 16
 _JPEG_CAP = 3 * 1024 * 1024        # кадр 3584×2016 q72 — до ~1.4 МБ; больший зритель теряет
 
 # ── slot meta cells ──────────────────────────────────────────────────────────
-S_SIM_TIME = 0                     # время мира кадра   (1, 5, 7, 14, 15 свободны)
+S_SIM_TIME = 0                     # время мира кадра   (5, 7, 14, 15 свободны)
+S_GEAR = 1                         # передача: −1 — назад (голова за четвертью оборота), +1 — вперёд
 S_G_LAT = 2; S_G_LON = 3           # м/с², отолиты
 S_YAW = 4                          # рыскание, рад/с (гироскоп)
 S_PITCH = 6                        # тангаж, рад/с (гироскоп), нос вверх +
@@ -206,6 +207,7 @@ class DriveRing:
                 law["throttle"] = float(meta[S_THROTTLE])
             if float(hd[H_DL_NECK]) > 0.0:
                 law["neck"] = float(meta[S_NECK])
+                law["gear"] = float(meta[S_GEAR])     # передача — у мира: голова назад — назад
         return law
 
     def latest(self, after: int) -> "dict | None":
@@ -359,5 +361,6 @@ def _meta_from(world, sim_time: float) -> "np.ndarray":
     m[S_STEER] = float(world.steer)
     m[S_THROTTLE] = float(world.throttle)
     m[S_NECK] = float(world.neck)
+    m[S_GEAR] = float(world.gear)
     m[S_G_VERT] = float(world.g_vert)
     return m
