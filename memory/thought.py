@@ -11,17 +11,16 @@ class Thought:
     def __init__(self):
         self._bout: dict = {"open": False, "voiced": True, "path": [], "at": []}
 
-    def moment(self, foci: list, bc, own_until: float) -> list:
+    def moment(self, foci: list, bc) -> list:
         """Поток среды за отрезок (`foci` — [(с мира, фокус | None)], среда `bc` — чьи синапсы ведут) → осевшие бои по
-        порядку: {path, at, seconds, voiced}. Бой, открытый, пока звучит своя фраза (до `own_until`, с мира), — её эхо и
-        озвучен: копия идёт от акта речи, по его времени (Houde et al. 2002; Ford & Mathalon 2004)."""
+        порядку: {path, at, seconds, voiced}."""
         b, out = self._bout, []
         for t, key in foci:
             if key is not None and b["open"] and b["path"] and b["path"][-1] != key and not bc.follows(b["path"][-1], key):
                 out.append(self._settle(t))
             if key is not None:
                 if not b["open"]:
-                    b.update(open=True, voiced=float(t) <= float(own_until), path=[], at=[])
+                    b.update(open=True, voiced=False, path=[], at=[])
                 if not b["path"] or b["path"][-1] != key:
                     b["path"].append(key)
                     b["at"].append(round(float(t), 3))

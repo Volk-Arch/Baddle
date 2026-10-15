@@ -162,8 +162,8 @@ def api_book_feed():
     if not text:
         return jsonify({"ok": False, "error": "text required"}), 400
     source = str(data.get("source", "book"))
-    if source in ("user_message", "settled_thought"):              # голос эпизода — его провенанс у рта
-        return jsonify({"ok": False, "error": "голос собеседника и свой — не книга"}), 400
+    if source == "user_message":                                    # голос эпизода — его провенанс у рта
+        return jsonify({"ok": False, "error": "голос собеседника — не книга"}), 400
     max_sentences = max(1, min(2000, int(data.get("max_sentences", 500))))
     rt = get_runtime()
     count = int(rt.hear(text, source=source, max_sentences=max_sentences)["sentences"])   # звучит в часах мира; связку пишет автосейв

@@ -198,8 +198,7 @@ class Runtime(PersistenceMixin):
             bc = self.substrate.belief_core
             while True:
                 t = min(self._night_at, self._due[0][0] if self._due else float("inf"), self._clock)
-                for settled in self.thought.moment(bc.live_to(t, self._pressure), bc,
-                                                   self.talk.voice_end("settled_thought")):
+                for settled in self.thought.moment(bc.live_to(t, self._pressure), bc):
                     self._settled(settled)
                 if self._due and self._due[0][0] <= t + 1e-9:          # 1e-9 — округление суммы шагов
                     heapq.heappop(self._due)[2]()
@@ -267,8 +266,8 @@ class Runtime(PersistenceMixin):
             self._voice(out["itog"])
 
     def _voice(self, itog: list) -> None:
-        """Внутренний голос вне такта — рот один: занят, пока круг разговора отвечает, пока идёт свой вызов языка и пока
-        звучит своя фраза; сказать нечего (итог короче двух) — молчит."""
+        """Внутренний голос вне такта — рот один: занят, пока круг разговора отвечает и пока идёт свой вызов языка;
+        сказать нечего (итог короче двух) — молчит."""
         import threading
         t = self.voice_thread
         if (len(itog) < 2 or self.talk.addressed is not None or (t is not None and t.is_alive())
@@ -278,20 +277,18 @@ class Runtime(PersistenceMixin):
         self.voice_thread.start()
 
     def _say(self, itog: list) -> None:
-        """Путь боя → фраза рта (`inner_voice.phrase`) → лента и событие; своё слово — в поле своим голосом: бой, что оно
-        откроет, пока звучит, — его эхо. Круг разговора взял рот, пока шёл вызов, — своя фраза отпадает."""
-        from speech.conversation import read_into_field
+        """Путь боя → фраза рта (`inner_voice.phrase`) → лента и событие. В поле своё слово не входит: копия акта речи
+        предсказывает его звук целиком, удивиться нечему (von Holst & Mittelstaedt 1950; Houde et al. 2002; Eliades & Wang
+        2008). Круг разговора взял рот, пока шёл вызов, — своя фраза отпадает."""
         from speech.inner_voice import phrase
-        text, own = phrase(itog, self.llm_gateway, self.held() if self.llm_gateway.active() else None)
+        text = phrase(itog, self.llm_gateway, self.held() if self.llm_gateway.active() else None)
         if self.talk.addressed is not None:
             return
         mid = self.talk.record("baddle", text[:300], via="settled_thought")
         self.emit("thought", {"text": text[:400], "itog": itog[:6], "node_id": int(mid)})
-        if own:
-            try:
-                read_into_field(self, text, source="settled_thought")   # «сам додумался»
-            except Exception:
-                swallowed()
+        T = sum(self.ear.sound_time(w) for _s, ws in self.ear.read(text) for w in ws)   # акт речи длится своё время
+        with self._core:
+            self.talk.sounds("settled_thought", self.speaks_until("settled_thought") + T)
 
     def theme(self, k: int = 64) -> list:
         """О чём мысль — чтение среды (`speech.conversation.field_theme`)."""
@@ -312,7 +309,7 @@ class Runtime(PersistenceMixin):
                     "looking": self.thing.looking_at(self.gaze.fixation, self.law)}
 
     def hear(self, text: str, source: str = "book", max_sentences: "int | None" = None) -> dict:
-        """Текст звучит дому дверью текста (`speech.conversation.read_into_field`): книга, реплика, своя мысль."""
+        """Текст звучит дому дверью текста (`speech.conversation.read_into_field`): книга, реплика."""
         from speech.conversation import read_into_field
         return read_into_field(self, text, source=source, max_sentences=max_sentences)
 

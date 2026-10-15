@@ -55,9 +55,7 @@ def _resonant_episodes(query_code, substrate: Substrate, exclude=()) -> "list[tu
 
 def _provenance_tag(src: str) -> str:
     """Откуда знаю — по голосу, которым эпизод пришёл последним (контекст кодирования — Johnson, Hashtroudi & Lindsay
-    1993): свой (`settled_thought`) · собеседник (`user_message`) · всякий иной голос — прочитанное."""
-    if src == "settled_thought":
-        return "я сам до этого додумался, вслух этого не было"
+    1993): собеседник (`user_message`) · всякий иной голос — прочитанное."""
     if src == "user_message":
         return "мне это говорил собеседник"
     return "я про это читал, но сам не переживал"

@@ -1,6 +1,6 @@
-"""Внутренний голос: осевший бой мысли (`memory.thought.Thought`) → фраза языка → поле как своё (звучит своим голосом).
-Один рот — один голос, вне такта: голос боя молчит, пока круг разговора отвечает собеседнику и пока звучит своя фраза.
-Голос только складывает просьбу ко рту и читает ответ; что сказано, кладёт дом (`Runtime._say`).
+"""Внутренний голос: осевший бой мысли (`memory.thought.Thought`) → фраза языка. Один рот — один голос, вне такта: голос
+боя молчит, пока круг разговора отвечает собеседнику. Голос только складывает просьбу ко рту и читает ответ; что сказано,
+дом пишет в ленту (`Runtime._say`).
 """
 from __future__ import annotations
 
@@ -30,9 +30,9 @@ def said(bc, keys) -> list:
     return concepts
 
 
-def phrase(itog: list, gateway, held: "dict | None") -> tuple:
-    """Путь боя → (что сказано, своё ли слово для поля): фраза рта от первого лица (`held` — что дом держит; None — рта
-    нет); без фразы — путь как есть, и в поле он не входит: его слова там уже есть."""
+def phrase(itog: list, gateway, held: "dict | None") -> str:
+    """Путь боя → что сказано: фраза рта от первого лица (`held` — что дом держит; None — рта нет); без фразы — путь как
+    есть."""
     path = " → ".join(str(x)[:40] for x in itog[:6])
     text = ""
     if held is not None:
@@ -43,4 +43,4 @@ def phrase(itog: list, gateway, held: "dict | None") -> tuple:
             text = gateway.chat(prompt, held).strip()
         except Exception:
             swallowed()
-    return (text, True) if text else (path, False)
+    return text or path

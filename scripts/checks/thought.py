@@ -38,8 +38,8 @@
   20 с в тишине — тело слышно не реже, чем одно сердце в той же тишине, шагов мысли ≥ половины шагов без нагрузки · T2 при
   речи бок слышен реже, чем в тишине · T3 удар a = √n на 0.3 с — бой, открытый в тот миг, оседает за 0.3 с чаще половины и
   чаще, чем в те же мгновения без удара · T4 бок a = 1 60 с — возвращается в каждом окне 20 с.
-голос (рот языка выключен): ⓔ своё эхо — не защёлка (пре-рег. 10-14): после своей фразы (`settled_thought`) 60 с тишины —
-  неозвученный бой, открытый после конца её звука, ≥ 1.
+голос ⓔ (пере-рег. 10-15: своя фраза в поле не входит — копия акта речи): рот языка — заглушка без задержки, 60 с тишины
+  после разговора — масса дома не растёт, своих фраз ≥ 2, доля эха ≤ ½.
 Каждый прогон — свой свежий дом под `pin` (рот без шума): истории разные с первого слова, общего дома у них нет.
 """
 from __future__ import annotations
@@ -610,12 +610,25 @@ def _body() -> list:
 
 
 def _echo() -> list:
-    """голос ⓔ (пре-рег. 10-14): своя фраза звучит своим голосом (`settled_thought`), потом 60 с тишины; неозвученный бой,
-    открытый после конца её звука, ≥ 1 — голос не защёлкнут на последнем входе."""
-    from speech.conversation import read_into_field
+    """голос ⓔ (пере-рег. 10-15 — своя фраза в поле не входит, копия акта речи): рот языка — заглушка без задержки, говорит
+    путь боя; 60 с тишины после разговора: масса дома не растёт, своих фраз ≥ 2, доля эха ≤ ½ (правило `tsar_dialogue`)."""
+    from types import SimpleNamespace
+    from house.laws import HALF_SATURATED
+
+    class Mouth:
+        config = SimpleNamespace(api_url="stub", api_key="", model="")
+
+        def active(self) -> bool:
+            return True
+
+        def chat(self, prompt, held, wave_lines=()) -> str:
+            path = prompt.split("она шла так: ", 1)[1].split(". Скажи эту мысль", 1)[0]
+            return " ".join(w.strip() for w in path.split(" → ") if w.strip()) + "."
+
     rt = _talked()
-    laid = read_into_field(rt, "я всё время думаю о собаке и о работе", "settled_thought")
-    rt.hear_out(laid["end"])
+    rt.llm_gateway = Mouth()
+    with rt._core:
+        m0 = rt._mass()
     q = queue.Queue()
     rt.subscribe(q)
     try:
@@ -626,10 +639,24 @@ def _echo() -> list:
                 t.join()                               # голос вне такта — прибору по порядку
     finally:
         rt.unsubscribe(q)
-    bouts = _drained(q, float(laid["end"]))
-    mute = sum(1 for e in bouts if not e["voiced"])
-    return [Bar("голос ⓔ своё эхо — не защёлка", f"неозвученных боёв после своей фразы {mute} из {len(bouts)}", "≥ 1",
-                mute >= 1)]
+    with rt._core:
+        dm = rt._mass() - m0
+    said = []
+    while not q.empty():
+        e = q.get_nowait()
+        if e["kind"] == "thought":
+            said.append((str(e["text"]), [str(x).lower() for x in e["itog"]]))
+    pairs = list(zip(said, said[1:]))
+
+    def echo(prev, nxt) -> bool:
+        words = {w.strip(".,!?»«").lower() for w in prev[0].split() if len(w) > 3}
+        return bool(nxt[1]) and 2 * sum(1 for x in nxt[1] if x in words) >= len(nxt[1])
+
+    e2 = sum(1 for a, b in pairs if echo(a, b)) / len(pairs) if pairs else float("nan")
+    return [Bar("голос ⓔ своя фраза не растит среду", f"масса {dm:+.6f} за 60 с · своих фраз {len(said)}",
+                "|Δ| ≤ 1e-6 · ≥ 2", abs(dm) <= 1e-6 and len(said) >= 2),
+            Bar("голос ⓔ своё — не эхо", f"доля эха {e2:.2f} на {len(pairs)} пар", f"≤ {HALF_SATURATED}, пар ≥ 1",
+                bool(pairs) and e2 <= HALF_SATURATED)]
 
 
 def run(ctx) -> list:
