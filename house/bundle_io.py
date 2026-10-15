@@ -11,7 +11,7 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 _DEFAULT_DATA_PATH = _REPO_ROOT / "data" / "v2" / "baddle.json"
 # LLM settings (app settings, not lived state): file > ENV > default; an explicit `llm_config` skips the file
 _RUNTIME_CONFIG_PATH = _REPO_ROOT / "data" / "v2" / "runtime_config.json"
-BUNDLE_VERSION = "baddle-v9.2"   # другую версию загрузка отказывает вслух; v9.2 — суммы мышцы-фильтра звена; v9.1 — синапсы растут в зерне, клетки места, сцены вещей, тождество одним законом; v9.0 — коды слов живого банка улитки; эпизод гиппокампа без вида
+BUNDLE_VERSION = "baddle-v10.0"   # другую версию загрузка отказывает вслух; v10.0 — один проход переписи: новая форма всех органов (среда, вещи и места, ночь, слух, тело); v9.2 — суммы мышцы-фильтра звена; v9.1 — синапсы растут в зерне, клетки места, сцены вещей, тождество одним законом; v9.0 — коды слов живого банка улитки; эпизод гиппокампа без вида
 
 
 def dumps_bundle(data: dict) -> str:

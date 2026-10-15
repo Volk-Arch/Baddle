@@ -387,18 +387,21 @@ class BeliefCore:
         return [(self._key_at[r], float(v)) for r, v in zip(rows.tolist(), self.x[rows].tolist())]
 
     def tuned(self, area: int, cues) -> np.ndarray:
-        """НАСТРОЙ — шаблон внимания по признаку (Desimone & Duncan 1995; Treue & Martinez-Trujillo 1999): резонанс каждой
-        подсказки `cues` (фазы) с тем, что держит мысль в области `area` (`minded`), — суперпозицией их кодов против общей оси
-        весом присутствия; косинус, противофаза — ноль. Мысль ничего не держит — нули. → (k,) ∈ [0, 1]."""
+        """НАСТРОЙ — шаблон внимания по признаку, смещённое соревнование (Desimone & Duncan 1995; Treue & Martinez-Trujillo
+        1999): резонанс `r` каждой подсказки `cues` (фазы) с тем, что держит мысль в области `area` (`minded`), —
+        суперпозицией их кодов против общей оси весом присутствия (косинус, противофаза — ноль); смещение — в меру того, как
+        крепко мысль держит: `s = 1 − Π(1 − x)` по держимым, усиление `1 − s·(1 − r)`. Мысль ничего не держит — единицы:
+        поле не смещено. → (k,) ∈ [0, 1]."""
         torch, _dev = torch_device()
         rows = self._inside(area)
         if rows.numel() == 0 or not len(cues):
-            return np.zeros(len(cues))
+            return np.ones(len(cues))
         ax = self._axis()
         T = (self.x[rows].to(self.Z.dtype)[:, None] * (self.Z[rows] - ax[None, :])).sum(0)
         C = torch.stack([self._z(c) for c in cues]) - ax[None, :]
         g = (C.conj() @ T).real / (torch.linalg.vector_norm(C, dim=1) * torch.linalg.vector_norm(T)).clamp_min(1e-12)
-        return g.clamp(0.0, 1.0).cpu().numpy().astype(float)
+        s = 1.0 - torch.prod(1.0 - self.x[rows].clamp(0.0, 1.0))
+        return (1.0 - s * (1.0 - g.clamp(0.0, 1.0))).cpu().numpy().astype(float)
 
     def after(self, key, area: int) -> list:
         """ЧТО ЗА НИМ — сборки области `area`, к которым ведёт «что за чем» от `key` (предшествование прожитого: Blum & Abbott

@@ -67,6 +67,12 @@ class Head:
             self.yaw, self.yaw_w = math.copysign(NECK_MAX_RAD, self.yaw), 0.0   # упор
 
 
+def gear_of(neck: float) -> float:
+    """ПЕРЕДАЧА МИРА ХОСТА — физика кузова, не тела: голова за четверть оборота (`neck`, рад) смотрит с зада кузова, и
+    газ везёт назад (−1); иначе вперёд (+1). Ключом закона её получают тело живьём и запись (`world.record`)."""
+    return -1.0 if abs(float(neck)) > 0.5 * math.pi else 1.0
+
+
 def _rot_m(pitch: float, yaw: float, roll: float) -> np.ndarray:
     """UE-поворот (град) → 3×3 законом `carla.Transform.get_matrix` (столбцы: вперёд, вправо, вверх)."""
     cp, sp = math.cos(math.radians(pitch)), math.sin(math.radians(pitch))
@@ -282,7 +288,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
 
         # чувства тика — телу (тангаж — гироскоп, нос вверх +); поза кузова, ход и виды касаний — судье логом позы
         wt = SimpleNamespace(steer=0.0, throttle=0.0,          # применённый акт тика
-                             g_lat=0.0, g_lon=0.0, g_vert=G_MS2, yaw_rate=0.0, pitch_rate=0.0, neck=0.0)
+                             g_lat=0.0, g_lon=0.0, g_vert=G_MS2, yaw_rate=0.0, pitch_rate=0.0, neck=0.0, gear=1.0)
 
         # прогрев: пока кузов садится на подвеску (≥ 2 тиков, ≤ 3 с); его IMU телу не идёт (рывок посадки — не нагрузка)
         world.tick()
@@ -323,7 +329,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             pedal = float(np.clip(throttle, -1.0, 1.0))
             if not _autopilot:
                 ego.apply_control(carla.VehicleControl(
-                    throttle=max(0.0, pedal), brake=max(0.0, -pedal), reverse=abs(head.yaw) > 0.5 * math.pi,
+                    throttle=max(0.0, pedal), brake=max(0.0, -pedal), reverse=gear_of(head.yaw) < 0.0,
                     steer=float(np.clip(steer, -1.0, 1.0))))
             elif not engaged:
                 # мир судьи начинается с покоя: тормоз, пока кузов не простоит два мига, — потом руль берёт учитель
@@ -340,7 +346,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
                           + (f" «{_route}» at every junction" if _route else ""), flush=True)
             head.step(float(ring.ctrl[C_NECK]), 1.0 / fps)
             wt.neck = head.yaw
-            back = abs(head.yaw) > 0.5 * math.pi
+            wt.gear = gear_of(head.yaw)                   # передача — факт мира телу ключом закона
+            back = wt.gear < 0.0
             if head.yaw != 0.0:
                 # вокруг левого глаза; `set_transform` датчика — мировой; поза = кузов ⊗ шея ⊗ toe, не сумма Эйлера
                 _c, _s, _et = math.cos(head.yaw), math.sin(head.yaw), ego.get_transform()
@@ -366,9 +373,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 tid = getattr(other, "type_id", "") if other is not None else ""
                 kinds |= HIT_VEHICLE if "vehicle" in tid else (HIT_WALKER if "walker" in tid else HIT_STATIC)
             if contact:
-                if (sim_time - last_hit_t) > 0.5:          # one scrape episode = one lesson: тело касается раз
-                    ring.touch()
-                else:
+                ring.touch()                               # каждое касание — телу: ожидаемую боль глушит Пирс–Холл у учащегося
+                if (sim_time - last_hit_t) <= 0.5:         # судье — эпизод касаний одной строкой
                     kinds = 0
                 last_hit_t = sim_time
             while not lane_q.empty():

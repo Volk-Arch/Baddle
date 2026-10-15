@@ -620,9 +620,13 @@ def source_of(fr) -> tuple:
             round(float(np.degrees(np.arctan(0.5 * fr.cam_shape[0] / f))), 4), fr.optics[1], "camera")
 
 
-def view_at(sight, loci) -> "np.ndarray | None":
-    """Вид у мест `loci` ((k, 2), рад, система головы): энергия ориентаций мелких клеток в фовее от места по телесному углу ⊕
-    цвет — не зависит от места на сетчатке. → (k, ориентации + 2); None — мелких клеток нет."""
+def view_at(sight, loci, rf=None) -> "np.ndarray | None":
+    """ВИД — один закон вида дому: вещи под взглядом (`Vision.see`), кандидатам взгляда (шаблон мысли, `Gaze.next`) и
+    цели акта (`Acts.wanted`). Вид у мест `loci` ((k, 2), рад, система головы): энергия ориентаций мелких клеток в
+    рецептивном поле места по телесному углу ⊕ цвет — пул, не зависящий от места на сетчатке (Li & DiCarlo 2008). Поле —
+    фовея у места; `rf` — поле на мелких клетках вокруг взгляда (кольца × спицы) взамен: у вещи под взглядом — докуда дошла
+    волна группировки (внимание растекается по объекту — Roelfsema, Lamme & Spekreijse 1998). → (k, ориентации + 2); None
+    — мелких клеток нет."""
     import torch
 
     from house.laws import unit_rows
@@ -640,7 +644,8 @@ def view_at(sight, loci) -> "np.ndarray | None":
     cx, cy, area = (torch.as_tensor(a.ravel(), device=dev, dtype=torch.float32) for a in (cx, cy, area))
     L = torch.as_tensor(np.asarray(loci, dtype=float).reshape(-1, 2), device=dev, dtype=torch.float32)
     g = (float(sight.gaze[0]), float(sight.gaze[1]))
-    near = torch.hypot(cx[None] + g[0] - L[:, :1], cy[None] + g[1] - L[:, 1:]) <= float(default_eye().thf)
+    near = (torch.hypot(cx[None] + g[0] - L[:, :1], cy[None] + g[1] - L[:, 1:]) <= float(default_eye().thf) if rf is None
+            else torch.as_tensor(rf, device=dev, dtype=torch.float32).reshape(1, -1))
     w = area[None] * near                                                        # (k, клетки)
     e = w @ (z.abs() ** 2).reshape(-1, z.shape[2]).float()                       # (k, ориентации)
     tot = torch.clamp(w.sum(dim=1, keepdim=True), min=1e-12)

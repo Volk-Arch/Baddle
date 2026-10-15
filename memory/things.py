@@ -30,7 +30,7 @@ class ThingFloor:
 
     def prepare(self, view) -> None:
         """Проектор вида — вне замка ядра (строить дорого; под замком только читается)."""
-        self.rt.substrate.belief_core.prepare(int(view.numel()) if hasattr(view, "numel") else int(np.asarray(view).size))
+        self.rt.substrate.belief_core.prepare(int(np.asarray(view).size))
 
     def moment(self, view, at, saccade: bool, shift_at, when: float) -> "str | None":
         """Миг вещи под замком ядра: держимые вещи едут с миром (`shift_at` стоячего поля); вид под глазом `view` (взгляд `at`
@@ -65,19 +65,14 @@ class ThingFloor:
         p = p + np.asarray(shift_at(p), dtype=float).reshape(-1, 2)
         self._at = {k: (float(a), float(b)) for k, (a, b) in zip(keep, p.tolist())}
 
-    def pulls(self) -> list:
-        """Что держит мысль среди вещей — взгляду, пока коллитикулус не спрашивает шаблон (`template`): вещь, которую держит
-        поток, а не вход мира (имя, место, мысль), там, куда смотрел её последний вход, силой присутствия. Раз на миг, после
-        памяти мига (зовущий держит `rt._core`). → [(x, y рад, сила 0…1)]."""
-        return [(*self._at[k], s) for k, s in self.rt.substrate.belief_core.minded(THING) if k in self._at]
-
     def template(self, views) -> np.ndarray:
         """ШАБЛОН ВНИМАНИЯ (Desimone & Duncan 1995; Treue & Martinez-Trujillo 1999): усиление ∈ [0, 1] каждого кандидата
-        взгляда — резонанс его периринального кода (вид кандидата — того же рода, что вид под глазом, — против прожитого
-        среднего, без учёбы) с вещами, что держит мысль (`BeliefCore.tuned`). Мысль ничего не держит — нули. Зовущий держит
-        `rt._core`. → (k,)."""
+        взгляда (`Gaze.next`) — его периринальный код (вид кандидата — тот же закон вида, что у вещи под глазом, `view_at`, —
+        против прожитого среднего, без учёбы) против вещей, что держит мысль (`BeliefCore.tuned`); мысль ничего не держит —
+        поле не смещено. Под замком ядра (взгляд зовёт вне его). → (k,)."""
         bc = self.rt.substrate.belief_core
-        return bc.tuned(THING, [bc.project(self.cortex.code(v, learn=False)) for v in views])
+        with self.rt._core:
+            return bc.tuned(THING, [bc.project(self.cortex.code(v, learn=False)) for v in views])
 
     def thing_word(self, key) -> "tuple[str | None, float]":
         """Имя вещи `key` — лексема, чьи формы появлялись, пока вещь держалась (`lexeme_after`: «что за чем» вещь → форма растёт
