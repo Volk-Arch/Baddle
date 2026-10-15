@@ -42,8 +42,8 @@
 
 ЖИВОЙ ТРАКТ (09-10, роадмап 1) — тот же прибор судит ЗРЕНИЕ БЕЗ РУЛЯ в условии AUTOPILOT. Истина судьи — поза
 CARLA (`BADDLE_POSE_LOG` хоста: x, y, курс, гироскоп на каждый тик), тело её не видит. На каждый шаг мира
-пишутся время кадра, объявленный поворот, прочитанный поворот, шаг пути, объяснённое, следы объектных
-файлов и меток осмотра. Истину судья проверяет сам: на интервале шага поза и гироскоп мира обязаны
+пишутся время кадра, объявленный поворот, прочитанный поворот, шаг пути, объяснённое, место (до 10-15 — и следы
+объектных файлов и меток осмотра). Истину судья проверяет сам: на интервале шага поза и гироскоп мира обязаны
 согласиться (`TRUTH_AGREE_DEG`); где нет — авария (разрешение проникновения поворачивает кузов без
 гироскопа, 09-10: 34 скачка курса за 20 с и расхождение 53°), и шаг с полусекундой вокруг выбрасывается;
 доля выброшенного печатается.
@@ -57,7 +57,8 @@ CARLA (`BADDLE_POSE_LOG` хоста: x, y, курс, гироскоп на ка�
   ④ доля объяснённого НА ХОДУ (> 1 м/с) не ниже 0.67 — стоя поле объясняет почти всё, и среднее по
      прогону росло бы временем у светофора;
   ⑤ объектный файл вещи живёт дольше метки осмотра (медианы жизни в шагах мира; порог жизни — половина,
-     `HALF_SATURATED`, тот же, что у органа).
+     `HALF_SATURATED`, тот же, что у органа). ⊗ 10-15: не судится — предмет снят (вещь — присутствие в среде, осмотр —
+     слой торможения возврата; объектных файлов и меток нет).
   Мощность: меньше 30 шагов поворота или меньше минуты хода — вердикта нет.
 ⚠ ПРЕ-РЕГИСТРАЦИЯ (09-11, вечер; Игорь: «мир судьи пусть ждёт, иначе получается меряют разное» — судья оценивает
 работу субстрата, а не синхронизацию времени). Мир судьи ЖДЁТ глаз (`FreeRun(waits=True)`: следующий
@@ -92,12 +93,12 @@ Manager берёт один и тот же поворот на каждом пе
      первого названная совпадает с той, куда тело вошло следом, чаще 0.3 и втрое чаще случая (одна из прожитых ям);
      молчание — промах. Меньше 5 входов — не судится. Бар перенесён из `ahead_probe` до прогона.
 ⚠ ПЕРЕ-РЕГ. 10-15, клетки места (ям мест больше нет — `memory/places`): пороги ⑥ ⑦ те же, величины — клеток.
-  ⑥ «место» — клетка, где тело на виде (`where()[0]`); мест на ≥ 2 кругах — клеток, где тело было на видах двух кругов ·
-     каждый круг после первого рождает не больше трети клеток первого (рождённые — номера клеток по шагам). Без бара: клеток
-     за круг, доля видов, узнанных клетками прежних кругов, невязка возврата и путь круга.
-  ⑦ на КАЖДОМ узнанном виде после первого круга (и в хвосте за последней отметкой круга) орган называет клетку, что ждётся
-     следом (`PlaceFloor.ahead`); попадание — она же узнана на следующем виде; молчание — промах; случай — одна из клеток,
-     которые орган держит. Меньше 5 узнанных видов — не судится.
+  ⑥ «место» — клетка вида (что вернула встреча популяции мест, `PlaceEyes`); мест на ≥ 2 кругах — клеток, где тело было
+     на видах двух кругов · каждый круг после первого рождает не больше трети клеток первого (рождённые — ключи, которых судья
+     прежде не видел). Без бара: клеток за круг, доля видов, узнанных клетками прежних кругов, невязка возврата и путь круга.
+  ⑦ на КАЖДОМ узнанном виде после первого круга (и в хвосте за последней отметкой круга) орган ждёт клетки, что следуют
+     (`PlaceFloor.ahead`, долями) — названа крепчайшая; попадание — она же узнана на следующем виде; молчание — промах;
+     случай — одна из клеток, которые орган держит. Меньше 5 узнанных видов — не судится.
 
 ⚠ ПРЕ-РЕГИСТРАЦИЯ (10-14). Телеметрия судьи — лог позы хоста у КАЖДОГО условия (ход, тангаж и крен кузова, виды касаний,
   применённые руль, педаль и передача, час публикации пары); кольцо тела несёт только чувства и счёт касаний. ЭЛЕМЕНТАРНО
@@ -112,6 +113,7 @@ Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/lived_judge_probe.p
      (автопилоту нужны повороты)
 """
 import os
+import queue
 import sys
 import threading
 import time
@@ -158,20 +160,61 @@ def lived_step(m) -> tuple:
     return np.asarray(fld.held_shift() - fld.slip, dtype=float), ex
 
 
+class PlaceEyes:
+    """ОРГАН МЕСТА ГЛАЗАМИ СУДЬИ — по его выходам (пере-рег. 10-15: клетка места — сборка среды): ВИД — встреча популяции мест
+    законом тождества среды (`BeliefCore.meet` с областью места: вид звучит местам раз на часы места), его клетка — что
+    встреча вернула; клетка РОДИЛАСЬ видом — ключ, которого судья прежде не видел (ключи сборок единственны за жизнь среды и
+    переживают связку); номер клетки — порядок, в котором судья её увидел (клетки, жившие до ноги, — первыми, `place_cells`).
+    Обёртка публичного метода среды."""
+
+    def __init__(self, rt):
+        from memory.field import PLACE
+        self.bc = bc = rt.substrate.belief_core
+        self.num = {k: i for i, k in enumerate(place_cells(rt))}
+        self.views, self.last, self.born = 0, None, False
+        meet0 = bc.meet
+
+        def meet(area, *a, **kw):
+            key = meet0(area, *a, **kw)
+            if area == PLACE:
+                self.views, self.last, self.born = self.views + 1, key, key not in self.num
+                self.num.setdefault(key, len(self.num))
+            return key
+        bc.meet = meet
+
+    def held(self) -> set:
+        """Клетки, что орган держит, — живые в среде."""
+        return {k for k in self.num if k in self.bc}
+
+
+def place_cells(rt) -> list:
+    """Клетки места, живые в среде дома, — узлы связки среды, в порядке строк."""
+    return [k for k in rt.substrate.belief_core.to_dict()["nodes"] if str(k).startswith("место:")]
+
+
+def forget_places(rt) -> None:
+    """ПОРАЖЕНИЕ ПАМЯТИ МЕСТ — вмешательство прибора, не орган (снятие гиппокампа — Scoville & Milner 1957): клетки места уходят
+    из среды со своими синапсами, орган места — новый (и его кора знакомости); прожитое тела — мышцы, смысл края, страх —
+    остаётся."""
+    from memory.places import PlaceFloor
+    bc = rt.substrate.belief_core
+    with rt._core:
+        bc._release([bc._row[k] for k in place_cells(rt)])
+    rt.place = PlaceFloor(rt)
+
+
 def record_steps(rt, sim) -> list:
     """СЫРЬЁ ЖИВОГО ТРАКТА НА КАЖДЫЙ ШАГ МИРА — обёртки мига глаза, один прибор на живой мир и на запись (09-12, `record_judge
     lived`): чтение тела шагом (`Head.feel`: поворот и время, съеденные шагом) → взгляд ⊕ шаг поля (`Vision.see`: свой ход
-    головы, снимок мига) → память мига (`ThingFloor.moment`: тело шагнуло, файлы поехали, путь лёг) → метки взгляда
-    (`Marks.carry`: до и после). `sim` — время кадра, который несёт шаг (живьём — время пары, на записи — время кадра
-    записи). На шаг: время кадра · поворот, съеденный шагом у каналов тела · прочитанный поворот · шаг пути · объяснённое
-    (`lived_step`) · следы объектных файлов · метки осмотра до и после · время, съеденное шагом · место (⑥) · остаток по
-    кольцам · набегание · поток земли."""
+    головы, снимок мига) → память мига, место последним (`PlaceFloor.moment`: снимок шага — после него). `sim` — время кадра,
+    который несёт шаг (живьём — время пары, на записи — время кадра записи). На шаг: время кадра · поворот, съеденный шагом у
+    каналов тела · прочитанный поворот · шаг пути · объяснённое (`lived_step`) · время, съеденное шагом · место (⑥ ⑦,
+    `PlaceEyes`) · остаток по кольцам · набегание · поток земли. Объектных файлов и меток осмотра нет (10-15) — ⑤ не судится."""
     steps: list = []
-    held: dict = {}                         # метки осмотра по id: ссылка держит id уникальным
-    # вид места прошлого снимка (ссылка держит его тождество: сменилось — был вид, ⑥ ⑦) · шея прошлого шага · взятое тела,
-    #   свой ход и снимок шага · строка шага
-    last = {"view": None, "neck": None, "took": None, "own": None, "m": None, "row": None}
-    _feel, _see, _moment, _carry = rt.head.feel, rt.vision.see, rt.thing.moment, rt.gaze.marks.carry
+    eyes = PlaceEyes(rt)
+    # шея прошлого шага · взятое тела, свой ход и снимок шага · видов места до этого шага
+    last = {"neck": None, "took": None, "own": None, "m": None, "views": eyes.views}
+    _feel, _see, _moment = rt.head.feel, rt.vision.see, rt.place.moment
 
     def feel(took, law):
         last["took"] = took                                      # поворот и время, съеденные шагом (`Body.take`)
@@ -183,8 +226,9 @@ def record_steps(rt, sim) -> list:
         return m
 
     def moment(*a, **kw):
-        own, m = last["own"], last["m"]
-        took = last["took"]
+        n0 = len(eyes.num)                                       # клеток, рождённых до этого мига места
+        out = _moment(*a, **kw)
+        own, m, took = last["own"], last["m"], last["took"]
         y0 = float(took[0])
         # поле стоит в системе ГОЛОВЫ: его поворот за шаг есть поворот тела ⊕ поворот шеи. Судья ① сверяет чтение с
         #   позой ТЕЛА — поворот шеи за шаг (её проприоцепция, тем же, чем орган сам строит приор) из чтения вычтен
@@ -193,23 +237,22 @@ def record_steps(rt, sim) -> list:
         dneck = 0.0 if neck is None or last["neck"] is None else float(neck) - last["neck"]
         last["neck"] = None if neck is None else float(neck)
         t_eat = float(took[2])                                   # время, съеденное шагом
-        t = rt.thing._things
-        body = rt.body
-        # ⊙ МЕСТО НА ЭТОМ ШАГЕ (09-12, ⑥; пере-рег. 10-15 — клетки места): снимок после последнего вида — номер следующей
-        #   клетки (сколько рождено), клетка, где тело, узнана ли, где тело по своей одометрии, был ли вид с прошлого снимка
-        #   (вид места сменил тождество), сколько клеток орган держит — пишет их узнавание, шаг мира лишь снимает
-        pl = rt.place
-        here, view = pl.where()[0], pl._prev
-        viewed = view is not last["view"]
-        last["view"] = view
-        known = (wi := pl.where_am_i()) is not None and bool(wi[0])
-        # ⊙ ЧТО ВПЕРЕДИ (09-13, роадмап 4, ⑦; пере-рег. 10-15): на каждом узнанном виде орган называет клетку, что ждётся
-        #   следом, — тот же `ahead`, что ждёт взгляд; судится против клетки, узнанной на следующем виде.
-        #   ⊗ `ahead_probe` на грубом захвате маршрута (5 к/с, 2 ямы на круг) не задавал ни одного вопроса — грань мест есть
-        #   грань живого мира, и вопрос живёт у его судьи.
-        ahead = pl.ahead() if viewed and known else None
-        place = (int(pl._cells.next), here, known, float(body.x), float(body.y), float(body.heading), ahead, viewed,
-                 int(pl._cells.n))
+        body, pl = rt.body, rt.place
+        # ⊙ МЕСТО НА ЭТОМ ШАГЕ (09-12, ⑥; пере-рег. 10-15 — клетки места): после мига места — клеток рождено до него, клетка,
+        #   где тело (на виде — что вернула встреча, иначе `where`), узнана ли (не рождена видом), где тело по своей
+        #   одометрии, был ли вид, сколько клеток орган держит — пишет их узнавание, шаг мира лишь снимает
+        viewed = eyes.views != last["views"]
+        last["views"] = eyes.views
+        here = eyes.last if viewed else pl.where()
+        known = here is not None and not eyes.born
+        # ⊙ ЧТО ВПЕРЕДИ (09-13, роадмап 4, ⑦; пере-рег. 10-15): на каждом узнанном виде орган ждёт клетки, к которым ведёт его
+        #   «что за чем» (`ahead`, долями) — тот же `ahead`, что ждёт взгляд; названа крепчайшая, судится против клетки,
+        #   узнанной на следующем виде. ⊗ `ahead_probe` на грубом захвате маршрута (5 к/с, 2 ямы на круг) не задавал ни одного
+        #   вопроса — грань мест есть грань живого мира, и вопрос живёт у его судьи.
+        ahead = pl.ahead() if viewed and known else []
+        guess = eyes.num[max(ahead, key=lambda kv: kv[1])[0]] if ahead else None
+        place = (n0, None if here is None else eyes.num[here], known, float(body.x), float(body.y), float(body.heading),
+                 guess, viewed, len(eyes.held()))
         # ⊙ ОСТАТОК ПО КОЛЬЦАМ (09-14, роадмап 2 — прибор без бара): объяснено по полосам самой сетчатки — фовея ·
         #   окрестность · периферия, долей телесного угла, как ④; куда уходит периферия, среднее по клеткам не говорит
         fld = m["field"]
@@ -231,25 +274,9 @@ def record_steps(rt, sim) -> list:
         _moved = float(body.flow) * t_eat * _eh if body.flow == body.flow else 0.0
         # поворот, прочитанный полем: на шаге, где магно молчало, не читан (поворот мира там — объявленный телом)
         shift, ex = lived_step(m)
-        last["row"] = [float(sim()), y0, -float(shift[0]) - dneck, _moved, ex, t.trace.copy(),
-                       None, None, t_eat, place, rings, _loom, _ground]
-        return _moment(*a, **kw)
-
-    def carry(*a, **kw):
-        # ⊙ метки осмотра ДО шага: всякая, что положил скан, лежит здесь хотя бы шаг — иначе истаявшая за первый же шаг не
-        #   попала бы ни в один снимок и жизнь меток читалась бы длиннее, чем есть
-        before = list(rt.gaze.marks.acts)
-        out = _carry(*a, **kw)
-        row = last["row"]
-        if row is not None:
-            acts = rt.gaze.marks.acts
-            for m in before + acts:
-                held.setdefault(id(m), m)
-            row[6], row[7] = [id(m) for m in before], [(id(m), float(m[2])) for m in acts]
-            steps.append(tuple(row))
-            last["row"] = None
+        steps.append((float(sim()), y0, -float(shift[0]) - dneck, _moved, ex, t_eat, place, rings, _loom, _ground))
         return out
-    rt.head.feel, rt.vision.see, rt.thing.moment, rt.gaze.marks.carry = feel, see, moment, carry
+    rt.head.feel, rt.vision.see, rt.place.moment = feel, see, moment
     return steps
 
 
@@ -276,17 +303,17 @@ SAME_M, SAME_DEG = 3.0, 30.0
 
 
 def record_places(rt, truth, seed=None) -> list:
-    """ДИАГНОЗ КАЖДОГО ВИДА МЕСТА (пере-рег. 10-15, клетки места; до того — старты ям 09-14). Вид — миг, на котором орган
-    места взял вид (его вид сменил тождество: часы места свои, вид раз на высоту глаза хода); клетки, рождённые этим видом
-    (номера [следующая до, следующая после)), получают ИСТИНУ судьи — позу мира сейчас (`truth()` → x, y, курс°, круг
-    кадра, который читается; клетки помнят, где родились, — по позе судьи, не по одометрии). После вида снимается то, что
-    орган отдаёт наружу: клетка, где тело (`where()[0]`), и узнана ли (`where_am_i()[0]`); рядом ли клетка ПРЕЖНЕГО круга
-    (в `SAME_M` и `SAME_DEG` от позы сейчас; среди всех, что родились, и порознь — среди тех, что орган ещё держит) и где
-    родилась клетка, где тело. Судит `report_places`. `seed` — истина клеток загруженной карты (номер клетки → поза),
-    снятая тем же диагнозом на круге, где они родились: номера клеток переживают связку."""
+    """ДИАГНОЗ КАЖДОГО ВИДА МЕСТА (пере-рег. 10-15, клетки места; до того — старты ям 09-14). Вид — встреча популяции мест
+    (`PlaceEyes`: часы места свои, вид раз на высоту глаза хода); клетка, рождённая видом, получает ИСТИНУ судьи — позу мира
+    сейчас (`truth()` → x, y, курс°, круг кадра, который читается; клетки помнят, где родились, — по позе судьи, не по
+    одометрии). На виде снимается то, что орган отдаёт наружу: клетка вида (что вернула встреча), узнана ли (не рождена
+    видом), знакомость вида (`where_am_i()[0]`, градуированная — печать); рядом ли клетка ПРЕЖНЕГО круга (в `SAME_M` и
+    `SAME_DEG` от позы сейчас; среди всех, что родились, и порознь — среди тех, что орган ещё держит) и где родилась клетка
+    вида. Судит `report_places`. `seed` — истина клеток загруженной карты (ключ клетки → поза), снятая тем же диагнозом на
+    круге, где они родились: ключи клеток переживают связку."""
     diag = PlaceDiag()
-    true_pose: dict = dict(seed or {})       # номер клетки → (x, y, курс, круг) по истине судьи
-    pl = rt.place
+    true_pose: dict = dict(seed or {})       # клетка → (x, y, курс, круг) по истине судьи
+    pl, eyes = rt.place, PlaceEyes(rt)
     _pm = pl.moment
 
     def off(tp, tx, ty, tyaw) -> float:
@@ -296,12 +323,13 @@ def record_places(rt, truth, seed=None) -> list:
 
     def place_moment(f, walked, surprise, when):
         tx, ty, tyaw, lap = truth()
-        view, n0, held = pl._prev, pl._cells.next, set(pl._cells.ids.tolist())
+        v0, held = eyes.views, eyes.held()
         out = _pm(f, walked, surprise, when)
-        if pl._prev is view:                         # вида не было: клетка лишь держится
+        if eyes.views == v0:                         # вида не было: клетка лишь держится
             return out
-        for k in range(n0, pl._cells.next):
-            true_pose[k] = (tx, ty, tyaw, int(lap))
+        here = eyes.last
+        if eyes.born:
+            true_pose[here] = (tx, ty, tyaw, int(lap))
         near = near_held = float("inf")              # ближайшая клетка прежнего круга: среди рождённых · среди держимых
         for k, tp in true_pose.items():
             if tp[3] < int(lap):
@@ -309,12 +337,11 @@ def record_places(rt, truth, seed=None) -> list:
                 near = min(near, dd)
                 if k in held:
                     near_held = min(near_held, dd)
-        here = pl.where()[0]
         wi = pl.where_am_i()
-        tp = true_pose[here] if here is not None and here in true_pose else None
-        diag.append({"lap": int(lap), "here": here, "known": wi is not None and bool(wi[0]), "born": pl._cells.next - n0,
-                     "near": near, "near_held": near_held, "here_lap": None if tp is None else int(tp[3]),
-                     "here_d": None if tp is None else off(tp, tx, ty, tyaw)})
+        tp = true_pose[here] if here in true_pose else None
+        diag.append({"lap": int(lap), "here": here, "known": not eyes.born, "fam": None if wi is None else float(wi[0]),
+                     "born": int(eyes.born), "near": near, "near_held": near_held,
+                     "here_lap": None if tp is None else int(tp[3]), "here_d": None if tp is None else off(tp, tx, ty, tyaw)})
         return out
     pl.moment = place_moment
     diag.true_pose = true_pose                # истина клеток — сеять диагнозу загруженной карты
@@ -567,14 +594,17 @@ def live(condition: str, rt=None) -> dict:
     rt = rt if rt is not None else Runtime(auto_load=False)
     # обёртки этого условия снимаются в его конце: на одном рантайме (CL_CHAIN) следующее условие ставило свои ПОВЕРХ
     #   прежних, и кадры второй ноги текли в уже закрытую запись первой (её черновик `.tmp` рос заново на 25 ГБ — 09-17)
-    _unwrapped = (rt.thin, rt.see, rt.live, rt.head.feel, rt.vision.see, rt.thing.moment, rt.gaze.marks.carry, rt.sleep)
+    bc = rt.substrate.belief_core
+    _unwrapped = (rt.thin, rt.see, rt.live, rt.head.feel, rt.vision.see, rt.place.moment, bc.meet)
     _locks = (rt._core, rt.body._lock, rt.path._lock)
+    nights = queue.Queue()                  # ночи на ходу — событиями дома: флип-флоп сна перекинулся (`night`)
+    rt.subscribe(nights)
 
     def unwrap() -> None:
         """Обёртки и замки этого условия — на место (замки — сами, по тождеству)."""
-        (rt.thin, rt.see, rt.live, rt.head.feel, rt.vision.see, rt.thing.moment, rt.gaze.marks.carry,
-         rt.sleep) = _unwrapped
+        rt.thin, rt.see, rt.live, rt.head.feel, rt.vision.see, rt.place.moment, bc.meet = _unwrapped
         rt._core, rt.body._lock, rt.path._lock = _locks
+        rt.unsubscribe(nights)
     # ⊙ 09-15: часы субстрата держит мир — тонкий путь отдаёт полю веры время мира каждого кадра (`FreeRun._loop` → `live`);
     #   ⊗ прежде рядом с часами мира судьи, который ждёт глаз, шёл поток такта стенки
     rec = {"surprise": [], "explained": [], "act_res": [], "g_lon": [], "g_lat": [], "step_pace": [], "step_t": [],
@@ -582,12 +612,6 @@ def live(condition: str, rt=None) -> dict:
            "story": [], "nights": 0, "g_vert": [], "eye_h": [],
            # ⊙ ТАКТ (роадмап III · 6; M1 10-14): тонкий такт, миг глаза с ожиданиями замков, шаг среды, час «глаз взял»
            "thin": [], "eye": [], "live": [], "taken": {}}
-    _sleep = rt.sleep
-
-    def _counted_night():
-        rec["nights"] += 1
-        return _sleep()
-    rt.sleep = _counted_night
     dumps = {"autopilot": DUMP, "substrate": f"{DUMP}_own"} if DUMP else {}
     dump = _Dump(dumps[condition], SECONDS) if condition in dumps else None   # что взял парво — записью (3); стоя — нет
     tl = _Thread()                          # время и номер кадра, который несёт этот поток; открытые записи ожиданий
@@ -633,10 +657,8 @@ def live(condition: str, rt=None) -> dict:
         rec["eye_h"].append(float(law["eye_h"]))
         why, field = motor_read(rt)                                                      # ⊙ руль: читал ли глаз (6)
         rec["why"][why] += 1
-        # место рассказа — клетка, которой тело себя узнало (не узнано — нет): положение на маршруте порядком клеток
-        _wi = rt.place.where_am_i()
-        rec["story"].append((tl.sim, why, float(m["throttle"]),
-                             rt.place.where()[0] if _wi is not None and _wi[0] else None, bool(rt.head.back)))
+        # место рассказа — клетка, где тело (`where`; нигде — нет): положение на маршруте клетками
+        rec["story"].append((tl.sim, why, float(m["throttle"]), rt.place.where(), bool(rt.head.back)))
         _b = rt.body
         rec["motor_trace"].append((tl.sim, m["steer"], m["throttle"], why,
                                    # путь, как его прочли звенья: набегание стоящего (1/с), куда тело идёт (рад),
@@ -646,9 +668,9 @@ def live(condition: str, rt=None) -> dict:
                                    (float(_b.x), float(_b.y), float(_b.heading), float(_b.flow)),
                                    float(law["g_lat"]), bool(touch),
                                    # цепь «глаз → шея → руки» порознь: где голова, куда смотрит глаз (в голове), тяга шеи
-                                   (float(law["neck"]), rt.gaze.hold["dir"], m["neck"],
-                                    # продольный бросок тика и прожитые усиления рук и ног — когда звено себя узнало
-                                    float(law["g_lon"]), rt.acts._gain("steer")),
+                                   (float(law["neck"]), rt.gaze.held, m["neck"],
+                                    # продольный бросок тика и прожитое усиление руля (мышца чувства рыскания)
+                                    float(law["g_lon"]), float(rt.acts._muscles["yaw_rate"].gain[0, 0])),
                                    # наклон тела: канал тангажа (рад/с) и свой интеграл каналов (рад); поза кузова — лог позы
                                    (float(law["pitch_rate"]), float(_b.pitch_sum))))
         if condition == "standing":
@@ -728,6 +750,9 @@ def live(condition: str, rt=None) -> dict:
         time.sleep(0.5)
     run.stop()
     unwrap()
+    while not nights.empty():
+        e = nights.get()
+        rec["nights"] += int(e["kind"] == "night" and bool(e["asleep"]))
     wall = max(1e-6, (time.time() - rec["t0"]) if rec["t0"] else 1e-6)
     world_s = max(1e-6, float(run.sim_time))
     # ⊙ ТЕМП МИРА — по логу позы хоста (10-14; до того — ход ×2.6 в мете кольца тела): ход шага — строка лога, ближайшая
@@ -763,8 +788,8 @@ def live(condition: str, rt=None) -> dict:
            "yaw": float(np.mean(rec["yaw"])) if rec["yaw"] else float("nan"),
            "hits_per_min": 60.0 * hits / world_s, "wall_s": wall, "world_s": world_s,
            "why": dict(rec["why"]), "error_tb": run.error_tb,
-           "turn_gain": (None if rt.acts._gain("steer") is None else round(rt.acts._gain("steer"), 4)),
-           "turn_lag": (round(rt.acts._muscles["steer"].lag, 2) if "steer" in rt.acts._muscles else None),
+           "turn_gain": round(float(rt.acts._muscles["yaw_rate"].gain[0, 0]), 4),
+           "turn_lag": round(float(rt.acts._muscles["yaw_rate"].lag[0]), 2),
            "talk": list(talk),
            "motor_trace": rec["motor_trace"],
            "touch": touches(K, world_s), "story": story(rec, P, K),
@@ -1025,7 +1050,7 @@ def story(rec: dict, P, K) -> list:
         row = {"t": float(lo), "why": {k: v / m.size for k, v in why.items()},
                "pedal": float(np.mean([st[i][2] for i in m])),
                "back": float(np.mean([st[i][4] for i in m])),
-               "place": (int(places[0]), int(places[-1])) if places else None,
+               "place": (places[0], places[-1]) if places else None,
                "v": float(np.mean(P[inw, 11])) if inw.any() else float("nan"),
                "hits": {k: sum(1 for tt, kk in K if lo <= tt < lo + 10.0 and int(kk) & b) for k, b in
                         (("столкн", HIT_STATIC | HIT_VEHICLE | HIT_WALKER), ("бордюр", HIT_KERB), ("краска", HIT_PAINT))}}
@@ -1040,7 +1065,6 @@ def judge_d(steps, P) -> dict:
     """Живой тракт — зрение без руля против позы CARLA (`P` — лог позы хоста по времени, `pose_rows`). Интервал поля — от
     кадра прошлого шага мира до кадра этого; ход — столбец хода лога позы."""
     from vision.eye import default_eye
-    from house.laws import HALF_SATURATED
     if len(P) < 2:
         return {"n": 0}
     t, x, y, gz = P[:, 1], P[:, 2], P[:, 3], P[:, 6]
@@ -1057,10 +1081,10 @@ def judge_d(steps, P) -> dict:
         m = (t[1:] > p[0]) & (t[1:] <= s[0])
         d_true = float(np.interp(s[0], t, yaw) - np.interp(p[0], t, yaw))
         canal = float(np.interp(s[0], t, cg) - np.interp(p[0], t, cg))
-        rg = s[10] if s[10] is not None else (float("nan"),) * 3          # магно молчало — остатка по кольцам нет
+        rg = s[7] if s[7] is not None else (float("nan"),) * 3            # магно молчало — остатка по кольцам нет
         rows.append((s[0], dt, d_true, s[1], s[2], s[3], s[4], float(np.interp(s[0], t, vgt)),
                      float(seg[m].sum()), float(abs(np.degrees(canal - d_true)) <= TRUTH_AGREE_DEG),
-                     float(s[8]), *rg, float(s[11]), float(s[12])))
+                     float(s[5]), *rg, float(s[8]), float(s[9])))
     d = {"n": len(rows)}
     if len(rows) < 10:
         return d
@@ -1137,41 +1161,7 @@ def judge_d(steps, P) -> dict:
         k = ok & (vt >= lo) & (vt < hi) & np.isfinite(rp)
         if k.sum() >= 10:
             d["rings_vbands"].append((lo, hi, int(k.sum()), tuple(float(np.nanmean(r[k])) for r in (rf, rn, rp))))
-    # ⑤ жизни файла и метки — и порознь стоя (поза мира тише 0.5 м/с при рождении) и на ходу (быстрее 1 м/с): файл обязан
-    #   жить дольше метки и стоя (роадмап 48)
-    def speed_at(ts) -> float:
-        return float(vgt[min(int(np.searchsorted(t, ts)), len(vgt) - 1)])
-    #   рождение — номер не меньше прежнего размера хранилища (номера уникальны до сна); хранилище стало меньше — сон
-    #   погасил указатели: открытые жизни срезаны, не кончились (цензура), счёт номеров заново; жизнь кончается на следе ≤ ½
-    alive, f_life, prev_n = {}, [], 0
-    for s in S:
-        tr = s[5]
-        if tr.size < prev_n:
-            alive, prev_n = {}, 0
-        for k in range(prev_n, tr.size):
-            alive[k] = [0, speed_at(s[0])]
-        for k in list(alive):
-            alive[k][0] += 1
-            if tr[k] <= HALF_SATURATED:
-                f_life.append(tuple(alive.pop(k)))
-        prev_n = tr.size
-    live_m, done, m_life = {}, set(), []
-    for s in S:
-        post = dict(s[7])
-        for k in s[6]:                      # лежала до шага — положена сканом не позже прошлого тика
-            if k not in done and k not in live_m:
-                live_m[k] = [0, speed_at(s[0])]
-        for k in list(live_m):
-            live_m[k][0] += 1
-            if post.get(k, 0.0) < HALF_SATURATED:
-                m_life.append(tuple(live_m.pop(k)))
-                done.add(k)
-
-    def med(lives, keep) -> tuple:
-        n = [a for a, sp in lives if keep(sp)]
-        return (float(np.median(n)) if n else float("nan")), len(n)
-    (d["file_life"], d["n_files"]), (d["mark_life"], d["n_marks"]) = med(f_life, lambda sp: True), med(m_life, lambda sp: True)
-    d["file_life_standing"], d["mark_life_standing"] = med(f_life, lambda sp: sp < 0.5), med(m_life, lambda sp: sp < 0.5)
+    # ⑤ жизни файла и метки — не судятся (10-15): предмет снят — объектных файлов и меток осмотра нет
     d.update(_laps(S, t, x, y, yaw, seg, sim, ok, moved, path))
     return d
 
@@ -1179,7 +1169,7 @@ def judge_d(steps, P) -> dict:
 def _laps(S, t, x, y, yaw, seg, sim, ok, moved, path) -> dict:
     """⑥ ПЕТЛЯ (09-12; пере-рег. 10-15 — клетки места): круги считает поза — возврат к старту ближе 8 м при курсе в 30°,
     пройдя ≥ 100 м и отойдя от него на 50 м; клетка, её узнанность, был ли вид и положение тела — прожитое самого тела
-    (`s[9]`: снимок шага после последнего вида, пишет его поток узнавания)."""
+    (`s[6]`: снимок шага после мига места, `record_steps`)."""
     cum = np.concatenate([[0.0], np.cumsum(seg)])
     hd = np.degrees(yaw)
     run = np.flatnonzero(cum > 5.0)
@@ -1195,7 +1185,7 @@ def _laps(S, t, x, y, yaw, seg, sim, ok, moved, path) -> dict:
                 marks.append(float(t[i]))
                 s_at, far = cum[i], False
     out = {"laps": [], "multi": None}
-    pl = [(s[0], s[9]) for s in S if s[9] is not None]
+    pl = [(s[0], s[6]) for s in S if s[6] is not None]
     if len(marks) < 2 or not pl:
         return out
     ps = np.array([p[0] for p in pl])
@@ -1300,10 +1290,8 @@ def report_d(d) -> bool:
               + (" · по скорости: " + " · ".join(
                   f"{lo}…{hi if hi < 999 else ''} м/с {r[0]:.2f}/{r[1]:.2f}/{r[2]:.2f} (n {n})"
                   for lo, hi, n, r in d.get("rings_vbands", [])) if d.get("rings_vbands") else ""))
-    (fs, nfs), (ms, nms) = d["file_life_standing"], d["mark_life_standing"]
-    g5 = d["file_life"] > d["mark_life"] and (min(nfs, nms) < 10 or fs > ms)     # стоя судится, когда жизней ≥ 10 у обоих
-    print(f"   ⑤ объектный файл живёт {d['file_life']:.0f} шагов (n={d['n_files']}) против метки осмотра "
-          f"{d['mark_life']:.0f} (n={d['n_marks']}); стоя {fs:.0f} (n={nfs}) против {ms:.0f} (n={nms}) — {'PASS' if g5 else 'FAIL'}")
+    print("   ⑤ объектный файл против метки осмотра — не судится: предмет снят (10-15: вещь — присутствие в среде, осмотр — "
+          "слой торможения возврата)")
     g6, laps = True, d.get("laps") or []
     if len(laps) >= 2:
         later = [lp["dug"] for lp in laps[1:]]
@@ -1326,7 +1314,7 @@ def report_d(d) -> bool:
               "(> 0.3 и > 3× случая)")
     else:
         print(f"   ⑦ что впереди: узнанных видов после первого круга {ah.get('asked', 0)} — не судится")
-    return g0 and g1 and g2 and g3 and g4 and g5 and g6 and g7
+    return g0 and g1 and g2 and g3 and g4 and g6 and g7
 
 
 def main():
@@ -1341,12 +1329,12 @@ def main():
             # отказ авто-загрузки молчалив: карта мест грузится раньше мозжечка, и при отказе на нём нога ехала бы холодным
             #   телом с тёплыми местами (09-23: связка без ключа `sides` — свой ход 0, деление на ноль в охвате пути)
             raise RuntimeError(f"CL_WARM: связка {WARM} не загрузилась — {shared._last_save_error}")
-        cells = shared.place._cells
-        if os.environ.get("CL_COLD_PLACES") != "1" and cells.n == 0:
+        cells = place_cells(shared)
+        if os.environ.get("CL_COLD_PLACES") != "1" and not cells:
             raise RuntimeError(f"CL_WARM: в связке {WARM} нет клеток места — не с чего пробовать руль")
         # прошлая жизнь тела — чем она его научила: порог набегания и смысл прочтённого (исход акта)
         from body.path import READINGS
-        print(f"… связка {WARM}: клеток места {cells.n} (рождено {cells.next}) · узлов среды "
+        print(f"… связка {WARM}: клеток места {len(cells)} · узлов среды "
               f"{int(shared.substrate.belief_core.live.sum())} · "
               f"смысл края по чтениям {dict(zip(('1',) + READINGS, np.round(shared.path._meaning.weights(), 3).tolist()))}", flush=True)
     elif os.environ.get("CL_CHAIN"):
@@ -1358,15 +1346,14 @@ def main():
         if c == "substrate" and shared is not None and os.environ.get("CL_COLD_PLACES") == "1":
             # ступень 54: дорогу ведёт вид там, где тело не возили, — мест своя нога не помнит; прожитое тела (порог набегания,
             #   смысл края, мышцы) остаётся
-            from memory.places import PlaceFloor
-            shared.place = PlaceFloor(shared)
+            forget_places(shared)
             print("… своя нога без памяти мест (CL_COLD_PLACES): ведёт вид дороги", flush=True)
         rows.append(live(c, rt=shared))
         if shared is not None:                                   # S2: чему акт научился этой ногой (руки — его ли акт)
             _a = shared.acts
-            _A, _z = _a._danger._Az
-            print(f"… акт после «{c}»: страх — прожитого {float(np.abs(_A).sum() + np.abs(_z).sum()):.3g} (0 — врождённый) · "
-                  f"мышцы {sorted(_a._muscles) or '—'} · руль прожит {_a._gain('steer') is not None} · неприезд "
+            _d = _a.to_dict(shared._clock)                         # связка акта: прожитое сверх врождённого
+            print(f"… акт после «{c}»: страх — прожитого {float(np.abs(_d['danger']['lived']).sum()):.3g} (0 — врождённый) · "
+                  f"мышцы {sorted(_d['muscles'])} · пар руля {float(_d['muscles']['yaw_rate']['sums']['n']):.0f} · неприезд "
                   f"{_a._unarrived:.2f}", flush=True)
         if SAVE and c == "autopilot" and shared is not None:
             r = shared.save(SAVE)

@@ -286,7 +286,7 @@ def _few(rows, k: int = 3) -> str:
 
 
 def run(ctx) -> list:
-    from checks import pin
+    from checks import NOON_S, pin
     from house.runtime import Runtime
     import api._core as core
     pin()
@@ -297,6 +297,7 @@ def run(ctx) -> list:
     try:
         os.environ.setdefault("BADDLE_AUTO_LOAD", "0")
         rt = Runtime(auto_load=False, data_path=os.path.join(tmp, "baddle.json"))     # сохранение — только во временное
+        rt.night.entrain(NOON_S)                                                       # часы мира прибора — полдень
         url = rt.llm_gateway.config.api_url
         alive = _mouth_answers(url)
         if not alive:

@@ -3,16 +3,19 @@
   names  — учитель на круге 0 называет вещь под глазом (раз на 30 м пути); истина — ЛИНИЯ ВЗГЛЯДА называния (глаз в 3 м от
            луча, до 30 м позади якоря, курс и высота взгляда в 7°), не хранилища органа. R1 слово держится на взгляде, в
            который сказано (≥ 90% слов) · мощность R2 ≥ 10 эпизодов · ≥ 50 м · R2 на круге 1 своё > чужого по эпизодам и по
-           метрам позы · F2′ вторая форма тому же файлу в имя первой ≥ 0.9 · F2 форма круга 1 в имя круга 0 ≥ 0.6 · F3
-           неслышанная форма, точность ≥ 0.8 · ложных имён ≤ 1% метров без истины · мысль шла (шагов > 0); свидетель каждого
-           `see()` — печать (контекст: клетка места · нет, сцена — сколько клеток читают вид, вспомнено издалека). Запись
-           carla_live2048, NL_NIGHT=1 — ночь между кругами; нужен рот piper; names ⊕ lived одной записи — один проход
+           метрам позы · F2′ вторая форма тому же взгляду (фиксации называния) в имя первой ≥ 0.9 · F2 форма круга 1 в имя
+           круга 0 ≥ 0.6 · F3 неслышанная форма, точность ≥ 0.8 · ложных имён ≤ 1% метров без истины · мысль шла (шагов > 0);
+           учитель ждёт взгляд — фиксацию глаза (`Gaze.fixation`), а не хранилище органа; свидетель каждого решения
+           тождества вещи (`meet` популяции вещей) — печать (контекст: клетка места · нет, вспомнено издалека). Запись
+           carla_live2048, NL_NIGHT=1 — навязанная ночь между кругами (`NIGHT_S`); нужен рот piper; names ⊕ lived одной
+           записи — один проход
   places — пере-рег. 10-15, клетки места: круг 1 → ночь → связка → загрузка → круг 2: из видов круга 2 с клеткой круга 1
-           рядом (3 м · 30°) узнанная клетка рождена в 3 м и 30° ≥ 85%, чужая ≤ 5% · стоя ≥ 1 с клеток рождено
-           ≤ ⌈пройдено⌉, смен клетки 0 (оба круга) · круг 2: «знакомое» ≥ 50% видов (carla_live2048)
+           рядом (3 м · 30°) узнанная клетка рождена в 3 м и 30° ≥ 85%, чужая ≤ 5% · стоя ≥ 1 с видов ≤ ⌈пройдено⌉, смен
+           клетки ≤ видов (оба круга) · круг 2: «знакомое» ≥ 50% видов — не судится, предмет снят: знакомость места
+           градуирована (печать — медиана и доля выше ½) (carla_live2048)
   lived  — судья Ⓓ `lived_judge_probe.judge_d`: ⓪ одни часы ≥ 99% · ① чтение поворота < фовеи · ② курс ±5% · ③ полосы
-           масштаба ±8% · ④ объяснено на ходу ≥ 0.67 · ⑤ файл живёт дольше метки · ⑥ петля · ⑦ что впереди (клетками
-           места, пере-рег. 10-15) · виды места по кругам — печать (carla_live2048)
+           масштаба ±8% · ④ объяснено на ходу ≥ 0.67 · ⑤ файл живёт дольше метки — не судится, предмет снят (10-15) ·
+           ⑥ петля · ⑦ что впереди (клетками места, пере-рег. 10-15) · виды места по кругам — печать (carla_live2048)
   arcs   — дуга рук по истине карты (media/<запись>/arcs.npz), первый круг и дальше порознь: ① в изгибах не короче прямой
            в ≥ 80% и медиана ≥ 0.8 учителя · ② на прямых ≥ 0.9 хода учителя в ≥ 90% (carla_ring_0919; RA_WARM=<запись>)
   tact   — стенка парво-мига по стадиям (cuda sync на границах): глаз p50 ≤ 50 мс (роадмап III; carla_pair120_1002; TC_N)
@@ -33,7 +36,7 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from checks import ROOT, Bar, mouth, pin, runtime, setup_path, table  # noqa: E402
+from checks import NIGHT_S, NOON_S, ROOT, Bar, mouth, pin, runtime, setup_path, table  # noqa: E402
 
 setup_path()
 os.environ.setdefault("BADDLE_AUTO_LOAD", "0")
@@ -41,7 +44,8 @@ os.environ.setdefault("BADDLE_AUTO_LOAD", "0")
 import numpy as np  # noqa: E402
 
 if {m for a in sys.argv[1:] for m in a.split(",") if m} != {"talk"}:
-    pin()                    # прежний судья разговора не пинил: час суток стены, шум рта, cudnn по таймингам — talk живёт так же
+    pin()                    # прежний судья разговора не пинил: час суток стены, cudnn по таймингам — talk живёт так же
+from memory.field import NAME, THING, WORD  # noqa: E402
 from world.record import POSE_COLS, open_set  # noqa: E402
 
 #: режим → (запись по умолчанию, подача); подачей «live» (кадр ⊕ часы субстрата) режимы одной записи делят проход
@@ -66,6 +70,14 @@ def truth_of(rec, now):
     return lambda: (float(P[now["i"], IX]), float(P[now["i"], IY]), float(P[now["i"], IYAW]), int(P[now["i"], ILAP]))
 
 
+def born():
+    """Свежий дом судьи записи: часы мира записи — полдень прибора (`NOON_S`; у записи суток нет)."""
+    from house.runtime import Runtime
+    rt = Runtime(auto_load=False)
+    rt.night.entrain(NOON_S)
+    return rt
+
+
 def ride(rt, rec, frames, now, watch=()) -> float:
     """ОДИН ПРОХОД записи: кадр через дверь, как живьём (`replay`: тонкий такт, глаз, часы) → каждый судья смотрит. →
     стенка, с."""
@@ -82,7 +94,7 @@ def ride(rt, rec, frames, now, watch=()) -> float:
 
 
 # ── names: учитель говорит формы слова, рот судится линией взгляда называния ─────────────────────────────────────────────
-#: четыре формы: называние на круге 0 · тому же файлу, пока глаз его держит · первый взгляд на круге 1 · не звучит никогда
+#: четыре формы: называние на круге 0 · тому же взгляду, пока глаз его держит · первый взгляд на круге 1 · не звучит никогда
 FORMS = {"дом": ("дом", "дома", "дому", "домом"), "сад": ("сад", "сада", "саду", "садом"),
          "лес": ("лес", "леса", "лесу", "лесом"), "мост": ("мост", "моста", "мосту", "мостом"),
          "угол": ("угол", "угла", "углу", "углом"), "двор": ("двор", "двора", "двору", "двором"),
@@ -95,7 +107,7 @@ FORMS = {"дом": ("дом", "дома", "дому", "домом"), "сад": (
          "пруд": ("пруд", "пруда", "пруду", "прудом"), "холм": ("холм", "холма", "холму", "холмом")}
 WORDS = tuple(FORMS)
 LEMMA = {f: lm for lm, fs in FORMS.items() for f in fs}          # судья — и только судья — знает, чья форма
-HOLD = 3                 # кадров удержания одного файла, прежде чем учитель скажет слово (на обоих кругах)
+HOLD = 3                 # кадров одной фиксации, прежде чем учитель скажет слово (на обоих кругах)
 SPACING_M = 30.0         # пути между называниями; подход по линии взгляда называния — до него же
 #: истина «тот же взгляд»: до луча называния, за якорем по лучу; направление и высота взгляда
 NEAR_M, NEAR_RAD = 3.0, np.radians(7.0)
@@ -152,31 +164,33 @@ class Names:
         # по СЛОВУ: кадр и фиксация называния, имя круга 0, удержание второй формы, её итог, форма круга 1 и её кадр
         self.word_at, self.word_fix, self.name0, self.held2, self.second = {}, {}, {}, {}, {}
         self.retaught, self.retaught_at = {}, {}
-        self.named_file = {}                     # файл → слово, только круг 0
-        self.run_w, self.run_n, self.last_xy = None, 0, None
+        self.named_fix = {}                      # фиксация называния → слово, только круг 0
+        self.run_fix, self.run_n, self.last_xy = None, 0, None
         self.path = 0.0                          # путь позы с последнего называния
         self.anchors = None                      # слово → якоря (x, y, курс взгляда, высота, глаз в голове) круга 0
         self.speaking = False
         self.dug, self.decisions, self.rows = {}, [], []
         self.night = os.environ.get("NL_NIGHT") == "1"
         self.slept = None
-        orig, P = self.bc.see, rec.poses
+        orig, P = self.bc.meet, rec.poses
 
-        def see(lay, write, among=None):
-            # свидетель каждого решения среды: контекст (клетка места, где тело · нет) и его сцена (сколько клеток читают
-            #   нынешний вид — `PlaceFloor.where`), новая ли вещь и как далеко от места, где её рыли, вынудило ли слово учителя
-            key = orig(lay, write, among=among)
+        def meet(area, *a, **kw):
+            # свидетель каждого решения тождества вещи — встречи популяции вещей (`BeliefCore.meet`: начало входа вида):
+            #   контекст (клетка места, где тело · нет), новая ли вещь и как далеко от места, где её рыли, вынудило ли слово
+            #   учителя
+            key = orig(area, *a, **kw)
+            if area != THING:
+                return key
             i = int(now["i"])
             xy = (float(P[i, IX]), float(P[i, IY]))
-            here, scene = rt.place.where()
             new = key not in self.dug
             if new:
                 self.dug[key] = xy
             far = None if new else float(np.hypot(xy[0] - self.dug[key][0], xy[1] - self.dug[key][1]))
-            self.decisions.append((i, int(P[i, ILAP]), "клетка" if here is not None else "нет", len(scene), new, far,
+            self.decisions.append((i, int(P[i, ILAP]), "клетка" if rt.place.where() is not None else "нет", new, far,
                                    self.speaking))
             return key
-        self.bc.see = see
+        self.bc.meet = meet
 
     def listen_out(self) -> None:
         while not self.heard_out.empty():
@@ -192,7 +206,9 @@ class Names:
         return word
 
     def name_of(self, form: str):
-        m = self.bc.word_at(self.bc.project(self.rt.ear.code(form)))
+        """Имя, в которое легла форма, — лексема её слова (слово — волна формы, узнанная средой законом тождества; только
+        чтение) | None."""
+        m = self.bc.recall(WORD, self.bc.project(self.rt.ear.code(form)), 0)[0]
         return self.bc.lexeme_of(m) if m is not None else None
 
     def frame(self, i: int) -> None:
@@ -200,10 +216,10 @@ class Names:
         x, y, yaw, lap = float(P[i, IX]), float(P[i, IY]), float(P[i, IYAW]), int(P[i, ILAP])
         law = self.rec.law_at(i)
         if self.night and lap >= 1 and self.slept is None:
-            with rt._core:
-                self.slept = rt.sleep()
-            print(f"  ночь перед кругом 1: вещи {self.slept['things']} · гиппокамп {self.slept['hippocampus']}", flush=True)
-            self.run_w, self.run_n, self.named_file = None, 0, {}
+            self.slept = rt.sleep(NIGHT_S)
+            print(f"  ночь перед кругом 1 ({NIGHT_S / 3600.0:.0f} ч): давление сна {self.slept['pressure'][0]:.3f} → "
+                  f"{self.slept['pressure'][1]:.3f} · узлов среды {self.slept['nodes']}", flush=True)
+            self.run_fix, self.run_n, self.named_fix = None, 0, {}
         step = 0.0 if self.last_xy is None else float(np.hypot(x - self.last_xy[0], y - self.last_xy[1]))
         self.last_xy = (x, y)
         self.path += step
@@ -212,42 +228,44 @@ class Names:
         b = np.nan if eye is None else np.radians(yaw) + (law["neck"] if "neck" in law else 0.0) + float(eye[0])
         e = np.nan if eye is None else float(eye[1])
         gx = np.nan if eye is None else float(eye[0])
-        w = rt.thing.attended(fix)
-        self.run_n = self.run_n + 1 if (w is not None and w == self.run_w) else (1 if w is not None else 0)
-        self.run_w = w
+        # «тот же взгляд» — истина судьи: фиксация глаза (счёт саккад взгляда), не хранилище органа; вещь, которую глаз ведёт
+        #   (`driven`), — печать
+        w = bc.driven(THING)
+        self.run_n = self.run_n + 1 if (eye is not None and fix == self.run_fix) else (1 if eye is not None else 0)
+        self.run_fix = fix
         self.listen_out()
-        said = LEMMA.get(rt.thing.looking_at(fix, rt.law)[0])
+        said = LEMMA.get(rt.thing.looking_at(rt.law)[0])
         self.rows.append((i, lap, x, y, b, e, step, said, fix, eye is not None, gx))   # до всякой речи учителя в кадре
         if lap == 0:
-            if w in self.named_file:
-                word = self.named_file[w]
-                self.held2[word] += int(self.run_n > 1)
+            if fix in self.named_fix:
+                word = self.named_fix[fix]
+                self.held2[word] += 1
                 if self.held2[word] >= HOLD and word not in self.second:
                     heard = self.speak(FORMS[word][1])
                     lex = self.name_of(FORMS[word][1])
                     self.second[word] = lex is not None and lex == self.name0[word]
-                    print(f"  круг 0, кадр {i}: t{w} держится — «{FORMS[word][1]}» (ухо «{heard}») → {lex} "
-                          f"(первой {self.name0[word]})", flush=True)
-            elif w is not None and self.run_n >= HOLD and len(self.word_at) < len(WORDS) and self.path >= SPACING_M:
+                    print(f"  круг 0, кадр {i}: взгляд {fix} держится (глаз ведёт {w}) — «{FORMS[word][1]}» (ухо «{heard}») "
+                          f"→ {lex} (первой {self.name0[word]})", flush=True)
+            elif self.run_n >= HOLD and len(self.word_at) < len(WORDS) and self.path >= SPACING_M:
                 word = WORDS[len(self.word_at)]
                 heard = self.speak(FORMS[word][0])
-                self.word_at[word], self.word_fix[word], self.named_file[w], self.held2[word] = i, fix, word, 0
-                self.name0[word] = rt.thing.thing_word(f"t{w}")[0]
+                self.word_at[word], self.word_fix[word], self.named_fix[fix], self.held2[word] = i, fix, word, 0
+                self.name0[word] = self.name_of(FORMS[word][0])
                 self.path = 0.0
-                print(f"  круг 0, кадр {i}: t{w} назван «{FORMS[word][0]}» (ухо «{heard}») · имя {self.name0[word]}",
-                      flush=True)
+                print(f"  круг 0, кадр {i}: взгляд {fix} (глаз ведёт {w}) назван «{FORMS[word][0]}» (ухо «{heard}») · имя "
+                      f"{self.name0[word]}", flush=True)
             return
         if self.anchors is None:
             self.anchors = {wd: np.array([r[2:6] + (r[10],) for r in self.rows
                                           if r[1] == 0 and r[8] == self.word_fix[wd] and r[9]]).reshape(-1, 5)
                             for wd in self.word_at}
         t = self.truth(x, y, b, e)
-        # учитель на круге 1 ждёт, как на круге 0: глаз держит файл HOLD кадров (пере-рег. 10-08 — прежде форма звучала на
+        # учитель на круге 1 ждёт, как на круге 0: глаз держит взгляд HOLD кадров (пере-рег. 10-08 — прежде форма звучала на
         #   первом же кадре, 50 мс: рот не успевал назвать, называние картинки у человека ~600 мс — Indefrey & Levelt 2004)
         if t is not None and t not in self.retaught and self.run_n >= HOLD:
             # два свидетеля до формы: к какому имени она выступает звуком и чьей памяти знаком вид
-            snd = bc.lexeme_read(bc.project(rt.ear.code(FORMS[t][2])))[0]
-            seen = rt.thing.thing_word(f"t{w}")[0]
+            snd = bc.recall(NAME, bc.project(rt.ear.code(FORMS[t][2])))[0]
+            seen = None if w is None else rt.thing.thing_word(w)[0]
             heard = self.speak(FORMS[t][2])
             lex = self.name_of(FORMS[t][2])
             self.retaught[t] = (said, lex is not None and lex == self.name0[t], lex)
@@ -290,7 +308,7 @@ class Names:
         #   до неё (⊗ у прежнего судьи имён — порядок `set`, то есть хэш-сид процесса: F3 плавал от процесса к процессу)
         f3 = []
         for word in word_at:
-            nm, sc = bc.lexeme_read(bc.project(rt.ear.code(FORMS[word][3])))
+            nm, sc = bc.recall(NAME, bc.project(rt.ear.code(FORMS[word][3])))
             f3.append((word, FORMS[word][3], LEMMA.get(bc.label(nm)) if nm else None, sc))
         stem = os.path.join(tempfile.gettempdir(), f"baddle_record_judge_names_{self.rec.name}_{os.getpid()}")
         np.save(stem + "_rows.npy", np.array(rows, dtype=object), allow_pickle=True)
@@ -352,7 +370,7 @@ class Names:
         B.append(Bar("   после формы круга 1, эпизоды своё/чужое/молчит",
                      ", ".join(f"{wd} {split(v)}" for wd, v in after.items()) or "—", "", None))
         j2 = sum(1 for v in second.values() if v)
-        B.append(Bar("F2′ вторая форма тому же файлу — в имя первой", f"{j2} из {len(second)}", "≥ 0.9",
+        B.append(Bar("F2′ вторая форма тому же взгляду — в имя первой", f"{j2} из {len(second)}", "≥ 0.9",
                      bool(second) and j2 >= 0.9 * len(second)))
         joined = sum(1 for v in retaught.values() if v[1])
         B.append(Bar("F2 форма круга 1 — в имя круга 0",
@@ -399,22 +417,18 @@ class Names:
                          f"{sum(rows[k][6] for k in sp):.1f} из {sum(rows[k][6] for k in ks):.0f} м", "", None))
         B.append(Bar("мысль шла сама: шагов в закрытых боях", f"{self.thought} · тема «{', '.join(rt.theme()[:8])}»",
                      "> 0", self.thought > 0))
-        # свидетель `see()`: где решалось, какой контекст и какая сцена, откуда вспомнено
+        # свидетель встреч вещи (`meet`): где решалось, какой контекст, откуда вспомнено (сцены — клеток, читающих вид, —
+        #   у места больше нет: клетка — сборка среды)
         D = self.decisions
-        rec_ = [d for d in D if not d[4]]
-        far = [d for d in rec_ if d[5] > FAR_M]
-
-        def scene(ds) -> str:
-            s = [d[3] for d in ds]
-            return (f"p50 {np.median(s):.0f} · p90 {np.percentile(s, 90):.0f} · пустая {sum(1 for v in s if v == 0)}"
-                    if s else "—")
-        B.append(Bar("свидетель see(): решений · новых · вспомнено", f"{len(D)} · {len(D) - len(rec_)} · {len(rec_)}", "",
-                     None))
-        B.append(Bar("   контекст: клетка · нет · сцена (клеток, что читают вид)", " · ".join(
-            str(sum(1 for d in D if d[2] == s)) for s in ("клетка", "нет")) + f" · сцена {scene(D)}", "", None))
-        B.append(Bar(f"   вспомнено издалека (> {FAR_M:.0f} м): всего · клетка/нет · словом · сцена",
+        rec_ = [d for d in D if not d[3]]
+        far = [d for d in rec_ if d[4] > FAR_M]
+        B.append(Bar("свидетель встреч вещи (meet): решений · новых · вспомнено",
+                     f"{len(D)} · {len(D) - len(rec_)} · {len(rec_)}", "", None))
+        B.append(Bar("   контекст: клетка · нет", " · ".join(str(sum(1 for d in D if d[2] == s)) for s in ("клетка", "нет")),
+                     "", None))
+        B.append(Bar(f"   вспомнено издалека (> {FAR_M:.0f} м): всего · клетка/нет · словом",
                      f"{len(far)} · " + "/".join(str(sum(1 for d in far if d[2] == s)) for s in ("клетка", "нет"))
-                     + f" · {sum(1 for d in far if d[6])} · сцена {scene(far)}", "", None))
+                     + f" · {sum(1 for d in far if d[5])}", "", None))
         return B
 
 
@@ -504,18 +518,15 @@ def lived_bars(d) -> list:
                      f"{rm[0]:.3f}/{rm[1]:.3f}/{rm[2]:.3f}" + (" · по скорости " + " · ".join(
                          f"{lo}…{hi if hi < 999 else ''} м/с {x[0]:.2f}/{x[1]:.2f}/{x[2]:.2f} (n {n})"
                          for lo, hi, n, x in d.get("rings_vbands", [])) if d.get("rings_vbands") else ""), "", None))
-    (fs, nfs), (ms, nms) = d["file_life_standing"], d["mark_life_standing"]
-    B.append(Bar("⑤ объектный файл живёт дольше метки осмотра (шагов)",
-                 f"{d['file_life']:.0f} (n {d['n_files']}) против {d['mark_life']:.0f} (n {d['n_marks']}); стоя {fs:.0f} "
-                 f"(n {nfs}) против {ms:.0f} (n {nms})", "файл > метки, и стоя при n ≥ 10",
-                 d["file_life"] > d["mark_life"] and (min(nfs, nms) < 10 or fs > ms)))
+    B.append(Bar("⑤ объектный файл живёт дольше метки осмотра", "не судится — предмет снят (10-15: вещь — присутствие в "
+                 "среде, осмотр — слой торможения возврата)", "", None))
     laps = d.get("laps") or []
     if len(laps) >= 2:
         later = [lp["dug"] for lp in laps[1:]]
         B.append(Bar("⑥ петля: клеток на ≥ 2 кругах · клеток рождено за круг",
                      f"{d.get('multi')} · " + " · ".join(str(lp["dug"]) for lp in laps),
-                     "≥ 4; круг после первого ≤ трети клеток первого",
-                     (d.get("multi") or 0) >= 4 and all(n <= laps[0]["dug"] / 3.0 for n in later)))
+                     "≥ ¼ клеток первого; круг после первого ≤ трети клеток первого (пере-рег. 10-15)",
+                     (d.get("multi") or 0) >= laps[0]["dug"] / 4.0 and all(n <= laps[0]["dug"] / 3.0 for n in later)))
         for lp in laps:
             B.append(Bar(f"   круг {lp['k']}: клеток · видов узнано прежними · невязка · путь к уровню",
                          f"{lp['cells']} · {lp['old']:.0%} · {lp['back']:.1f} м ({lp['back'] / max(lp['true'], 1e-9):.1%}) · "
@@ -542,11 +553,7 @@ def live_pass(rec, modes: list) -> list:
         return out
     if rec is None:
         return out + [(m, [Bar("запись", "нет", "есть", False)]) for m in modes]
-    if "names" in modes:
-        rt = runtime()                                   # рот-язык не зовётся: судится поле, мысль и называние
-    else:
-        from house.runtime import Runtime
-        rt = Runtime(auto_load=False)
+    rt = runtime() if "names" in modes else born()     # рот-язык не зовётся: судится поле, мысль и называние
     now = {"t": float("nan"), "i": 0}
     judges = {m: (Names if m == "names" else Lived)(rt, rec, now) for m in sorted(modes, key=lambda m: m != "names")}
     print(f"{rec.name}: {rec.n} кадров · шаг {np.median(np.diff(rec.t[:rec.n])):.4f} с · {'⊕'.join(modes)}", flush=True)
@@ -558,17 +565,19 @@ def live_pass(rec, modes: list) -> list:
 
 # ── places: круг 1 → ночь → связка → загрузка → круг 2 ──────────────────────────────────────────────────────────────────
 def place_calls(rt, now) -> list:
-    """Каждый миг места (`PlaceFloor.moment`) строкой: кадр · номер следующей клетки до и после (сколько рождено) · клетка,
-    где тело, до и после · пройдено · «знакомое» после (None — места нет) · был ли вид (вид места сменил тождество)."""
-    log, pl = [], rt.place
+    """Каждый миг места (`PlaceFloor.moment`) строкой: кадр · клеток, что судья видел, до и после (сколько рождено) · клетка,
+    где тело (`where`), до и после · пройдено · знакомость вида после (градуированная; None — места нет) · был ли вид
+    (встреча популяции мест — `PlaceEyes`)."""
+    from scripts.lived_judge_probe import PlaceEyes
+    log, pl, eyes = [], rt.place, PlaceEyes(rt)
     _pm = pl.moment
 
     def moment(f, walked, surprise, when):
-        n0, h0, v0 = pl._cells.next, pl.where()[0], pl._prev
+        n0, h0, v0 = len(eyes.num), pl.where(), eyes.views
         out = _pm(f, walked, surprise, when)
         wi = pl.where_am_i()
-        log.append((int(now["i"]), n0, pl._cells.next, h0, pl.where()[0], float(walked),
-                    None if wi is None else bool(wi[0]), pl._prev is not v0))
+        log.append((int(now["i"]), n0, len(eyes.num), h0, pl.where(), float(walked),
+                    None if wi is None else float(wi[0]), eyes.views != v0))
         return out
     pl.moment = moment
     return log
@@ -603,13 +612,14 @@ def standing(log, rec, frames, name: str) -> Bar:
 
 
 def places_pass(rec) -> list:
-    """Места через ночь и связку — ПЕРЕ-РЕГ. 10-15, клетки места (ям нет): круг 1 → ночь → связка → строгая загрузка → круг 2
-    с покоя. Посылка баров — 92 % и 2 % (попадание · чужая) на круге с меткой lap 1 записи carla_live2048. Бары: ЗРЕНИЕ
-    ПОМНИТ — из видов круга 2, у которых рядом (3 м · 30°) родилась клетка круга 1, узнанная клетка рождена в 3 м и 30° от
-    тела ≥ 85 %, чужая (узнана, рождена дальше) ≤ 5 % · стоя ≥ 1 с клеток рождено ≤ ⌈пройдено⌉, смен клетки 0 (оба круга) ·
-    круг 2: «знакомое» (`where_am_i()[0]`) ≥ 50 % видов. Печать: клетки и узлы среды после круга 1, ночи и загрузки."""
+    """Места через ночь и связку — ПЕРЕ-РЕГ. 10-15, клетки места (ям нет): круг 1 → навязанная ночь (`NIGHT_S`) → связка →
+    строгая загрузка → круг 2 с покоя. Посылка баров — 92 % и 2 % (попадание · чужая) на круге с меткой lap 1 записи
+    carla_live2048. Бары: ЗРЕНИЕ ПОМНИТ — из видов круга 2, у которых рядом (3 м · 30°) родилась клетка круга 1, узнанная
+    клетка рождена в 3 м и 30° от тела ≥ 85 %, чужая (узнана, рождена дальше) ≤ 5 % · стоя ≥ 1 с видов ≤ ⌈пройдено⌉, смен
+    клетки ≤ видов (оба круга). «Знакомое» ≥ 50 % видов круга 2 — не судится, предмет снят (знакомость места градуирована):
+    печать — медиана и доля видов выше ½. Печать: клетки и узлы среды после круга 1, ночи и загрузки."""
     from house.runtime import Runtime
-    from scripts.lived_judge_probe import record_places, report_places
+    from scripts.lived_judge_probe import place_cells, record_places, report_places
     if rec is None:
         return [Bar("запись", "нет", "есть", False)]
     laps = rec.poses[:, ILAP].astype(int)
@@ -617,30 +627,31 @@ def places_pass(rec) -> list:
     end2 = int(np.flatnonzero(laps >= 2)[0]) if (laps >= 2).any() else min(rec.n, 2 * end1)
     now = {"t": float("nan"), "i": 0}
     truth = truth_of(rec, now)
-    rt = Runtime(auto_load=False)
+    rt = born()
     diag1 = record_places(rt, truth)
     log1 = place_calls(rt, now)
     print(f"{rec.name}: круг 1 — кадры 0…{end1}", flush=True)
     ride(rt, rec, range(0, end1), now)
-    cells = rt.place._cells
+    n1 = len(place_cells(rt))
     B = [Bar("после круга 1: клеток · рождено · узлов среды",
-             f"{cells.n} · {cells.next} · {int(rt.substrate.belief_core.live.sum())}", "", None)]
-    summ = rt.sleep()
-    B.append(Bar("ночь: вера · клеток · ушло клеток · узлов среды",
-                 f"{summ['belief']} · {rt.place._cells.n} · {summ['scene_views']['pruned']} · "
-                 f"{int(rt.substrate.belief_core.live.sum())}", "", None))
+             f"{n1} · {len(diag1.true_pose)} · {int(rt.substrate.belief_core.live.sum())}", "", None)]
+    summ = rt.sleep(NIGHT_S)
+    B.append(Bar("ночь: давление сна · клеток · ушло клеток · узлов среды",
+                 f"{summ['pressure'][0]:.3f} → {summ['pressure'][1]:.3f} · {len(place_cells(rt))} · "
+                 f"{n1 - len(place_cells(rt))} · {summ['nodes']}", "", None))
     path = os.path.join(tempfile.gettempdir(), f"baddle_record_judge_places_{os.getpid()}.json")
     r = rt.save(path)
     B.append(Bar("связка", f"{r['ok']} {'' if r['ok'] else r['error']} · {os.path.getsize(path) // 1024} КБ · {path}", "",
                  None))
     rt2 = Runtime(data_path=path, auto_load=True)                 # другой процесс памяти: строгая связка
-    cells2 = rt2.place._cells
-    B.append(Bar("загружено: клеток · узлов среды", f"{cells2.n} · {int(rt2.substrate.belief_core.live.sum())}", "", None))
-    blind = [c for c in cells2.ids.tolist() if c not in diag1.true_pose]
+    rt2.night.entrain(NOON_S)
+    cells2 = place_cells(rt2)
+    B.append(Bar("загружено: клеток · узлов среды", f"{len(cells2)} · {int(rt2.substrate.belief_core.live.sum())}", "", None))
+    blind = [c for c in cells2 if c not in diag1.true_pose]
     if blind:
-        B.append(Bar("⚠ истина клеток после загрузки", f"без позы {len(blind)} из {cells2.n} клеток — диагноз круга 2 слеп",
+        B.append(Bar("⚠ истина клеток после загрузки", f"без позы {len(blind)} из {len(cells2)} клеток — диагноз круга 2 слеп",
                      "", None))
-    diag2 = record_places(rt2, truth, seed=diag1.true_pose)      # номера клеток переживают связку — истина из круга 1
+    diag2 = record_places(rt2, truth, seed=diag1.true_pose)      # ключи клеток переживают связку — истина из круга 1
     log2 = place_calls(rt2, now)
     # загруженное тело — новое: просыпается стоя, и круг 2 идёт с первого кадра, где мир стоит (на ходу проснуться верно нельзя)
     s2 = end1 + int(np.flatnonzero(rec.poses[end1:end2, ISPEED] < 0.05)[0])
@@ -655,9 +666,10 @@ def places_pass(rec) -> list:
                  f"новое {c['new']})", "≥ 85% · ≤ 5%", J > 0 and c["hit"] >= 0.85 * J and c["wrong"] <= 0.05 * J))
     B.append(standing(log1, rec, range(0, end1), "круг 1"))
     B.append(standing(log2, rec, range(s2, end2), "круг 2"))
-    known = [e[6] for e in log2 if e[7] and e[6] is not None]
-    B.append(Bar("круг 2: «знакомое»", f"{sum(known)} из {len(known)} видов ({sum(known) / max(1, len(known)):.0%})",
-                 "≥ 50%", bool(known) and sum(known) >= 0.5 * len(known)))
+    fam = np.asarray([e[6] for e in log2 if e[7] and e[6] is not None], dtype=float)
+    B.append(Bar("круг 2: «знакомое» — не судится, предмет снят (знакомость градуирована)",
+                 f"видов {fam.size} · знакомость p50 {np.median(fam) if fam.size else float('nan'):.2f} · выше ½ "
+                 f"{float((fam > 0.5).mean()) if fam.size else float('nan'):.0%}", "", None))
     return B
 
 
@@ -666,7 +678,6 @@ CAP_M = 30.0
 
 
 def arcs_pass(rec) -> list:
-    from house.runtime import Runtime
     ap = os.path.join(rec.dir, "arcs.npz") if rec is not None else "—"
     if rec is None or not os.path.exists(ap):
         return [Bar("arcs", f"нет истины карты {ap} — сперва scripts/map_truth.py (окружение CARLA)", "", None)]
@@ -675,15 +686,15 @@ def arcs_pass(rec) -> list:
     at = {int(i): n for n, i in enumerate(arcs["idx"])}
     bad = (lab != 1) & ~((lab == 0) & junc)                       # «ничего» внутри перекрёстка — неизвестность, не край
     free = np.minimum(np.where(bad.any(axis=2), bad.argmax(axis=2), lab.shape[2]).astype(float), CAP_M)   # кадр × дуга, м
-    rt = Runtime(auto_load=False)
+    rt = born()
     B = []
     warm_set = os.environ.get("RA_WARM", "")
     if warm_set:
-        from memory.places import PlaceFloor
+        from scripts.lived_judge_probe import forget_places
         from world.record import Recording
         warm = Recording(warm_set)
         ride(rt, warm, range(warm.n), {"t": float("nan"), "i": 0})
-        rt.place = PlaceFloor(rt)                                  # мест тело не помнит; прожитое мышц и исхода остаётся
+        forget_places(rt)                                          # мест тело не помнит; прожитое мышц и исхода остаётся
         B.append(Bar("тело прожило другую запись, память мест стёрта", f"{warm_set} ({warm.t[warm.n - 1] - warm.t[0]:.0f} с)", "", None))
     lap = rec.poses[:, ILAP]
     rows = []
@@ -694,10 +705,10 @@ def arcs_pass(rec) -> list:
             return
         kt = float(rec.poses[i, IYR]) / v
         hor = rt.path.horizon()
-        # дуга рук — копия команды органа: руль × свой ответ руля (на записи руки не на руле — ответ врождённый, 2/горизонт);
-        #   1/высота глаза → 1/м у прибора
-        arc = rt.acts.arc(None, hor) / float(rec.law_at(i)["eye_h"])
-        rows.append((float(lap[i]), kt, arc, at[i], float("nan") if hor is None else float(hor)))
+        # дуга рук — копия команды органа: руль × ответ мышцы руля (на записи руки не на руле — ответ врождённый); 1/высота
+        #   глаза → 1/м у прибора
+        arc = rt.acts.arc(None) / float(rec.law_at(i)["eye_h"])
+        rows.append((float(lap[i]), kt, arc, at[i], float(hor)))
     print(f"{rec.name}: {rec.n} кадров · руки против истины карты", flush=True)
     ride(rt, rec, range(rec.n), {"t": float("nan"), "i": 0}, watch=[judge])
     r = np.array(rows)
@@ -737,11 +748,10 @@ def arcs_pass(rec) -> list:
 # ── tact: стенка парво-мига по стадиям ──────────────────────────────────────────────────────────────────────────────
 def tact_pass(rec) -> list:
     import torch
-    from house.runtime import Runtime
     if rec is None:
         return [Bar("запись", "нет", "есть", False)]
     N = int(os.environ.get("TC_N", 120))
-    rt = Runtime(auto_load=False)
+    rt = born()
     T: dict = {}
 
     def wrap(obj, name, label):

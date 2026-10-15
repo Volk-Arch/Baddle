@@ -2,7 +2,7 @@
 коды слов (200 слов рта): ⓐ тождество волной ≥ 0.9 · перекрытие кодов (печать) · ⓑ анаграммы < 0.5 · ⓒ время звука слова:
   p50 ∈ [0.30, 0.60] с, у каждого > 0 (пре-рег. 10-07 по замеру 10-06: p50 0.45)
 словоформы: ⓐ код — формы ближе чужих и ≥ половины выше 2/√N · ⓒ Меори на другую форму (печать)
-Без рта — одна строка «рта нет — пропущено». Каждый кусок начинается с `pin()` (свой сид, рот без шума).
+Без рта — одна строка «рта нет — пропущено». Каждый кусок начинается с `pin()` (свой сид).
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import os
 
 import numpy as np
 
-from checks import Bar, ROOT, mouth, pinned, runtime
+from checks import Bar, ROOT, mouth, runtime
 
 
 def _pin() -> None:
@@ -118,7 +118,8 @@ def _forms() -> list:
         laid = read_into_field(rt, q, "user_message")
         rt.hear_out(laid["end"])
         with rt._core:
-            lines = wave_resonance_lines(recall_cue(laid["episodes"]), rt.substrate, top_k=3, exclude=laid["episodes"])
+            cue = recall_cue(laid["episodes"], rt.substrate.belief_core)
+            lines = [] if cue is None else wave_resonance_lines(cue, rt.substrate, exclude=laid["episodes"])
         hit = any("отлив" in str(ln).lower() for ln in lines)
         out.append(Bar(f"формы ⓒ: «{q}»", ("ДА: " if hit else "нет: ") + " | ".join(str(ln)[:70] for ln in lines),
                        "", None))
@@ -126,11 +127,10 @@ def _forms() -> list:
 
 
 def run(ctx) -> list:
-    with pinned():                                     # ручки `pin` — только на эту секцию
-        if not mouth():
-            return [Bar("коды · формы", "рта нет — пропущено", "", None)]
-        bars = []
-        for part in (_codes, _forms):
-            bars += part()
-            gc.collect()
-        return bars
+    if not mouth():
+        return [Bar("коды · формы", "рта нет — пропущено", "", None)]
+    bars = []
+    for part in (_codes, _forms):
+        bars += part()
+        gc.collect()
+    return bars

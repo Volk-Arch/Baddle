@@ -132,7 +132,8 @@ def run_dot(seed: int, gaze: str, control: bool) -> dict:
         else:
             p = tr["pulls"]                                        # тяги звеньев закона — дверью
             pull = np.array([p["x"], p["y"]])
-    lived = organ.dof()
+    m = organ._muscles["moved"]                                  # мышца хода: звенья, что тянут, и их прожитые ответы
+    lived = (m.links, m.gain)
     after = [a for a in arrivals if a >= BABBLE]
     return {"lived": lived, "after": len(after), "rate": len(after) / ((N - BABBLE) * DT / 60.0), "blows": int(blows),
             "gap": np.median(np.diff([BABBLE] + after)) if after else float("nan")}
@@ -142,10 +143,9 @@ def dot_bars(runs: dict) -> list:
     bars = []
     for (gaze, control, seed), r in runs.items():
         name = f"{gaze} · {who(control, 'dot')} · сид {seed}"
-        lv = r["lived"]
-        bars.append(Bar(f"{name}: прожитые звенья, рад/с на тягу {None if lv is None else lv[0]}",
-                        f"{None if lv is None else np.round(lv[1], 3).tolist()}", f"истина ±{np.radians(V):.3f} на диагонали",
-                        None))
+        links, gain = r["lived"]
+        bars.append(Bar(f"{name}: прожитые звенья, рад/с на тягу {links}", f"{np.round(gain, 3).tolist()}",
+                        f"истина ±{np.radians(V):.3f} на диагонали", None))
         bars.append(Bar(f"{name}: после лепета", f"приездов {r['after']} ({r['rate']:.1f}/мин) · медиана кадров между "
                         f"{r['gap']:.0f} · ударов {r['blows']}", "", None))
     seeds = [s for s in SEEDS if ("teacher", False, s) in runs and ("teacher", True, s) in runs]

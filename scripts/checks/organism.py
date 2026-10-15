@@ -3,9 +3,10 @@
 Нужен рот piper (слово в поле — волна его звука); без рта — пропуск. Каждая часть начинается с `pin()`. Бары:
   мысль      речь ⊕ книга прозвучали, 60 с мира → событий «settled» у слушателя снаружи ≥ 1 · узлы, тема, мс стенки на
              секунду мира — печать
-  имя        вещь под взглядом, мир сказал «дом · дома · дому» → имя вещи — одна из форм
-  связка     save во временный файл → строгая загрузка (`_load_from_file`): узлов столько же · масса та же (±0.005) ·
-             имя вещи то же · загруженный дом живёт 10 с
+  имя        вещь под взглядом (глаз держит её кадрами, пока звучит слово), мир сказал «дом · дома · дому» → имя вещи —
+             одна из форм
+  связка     save во временный файл → строгая загрузка (`_load_from_file`): узлов столько же · масса (`checks.mass`) та же
+             (±0.005) · имя вещи то же · загруженный дом живёт 10 с
   слух через рестарт (6 слов прочитаны):
              связка пишется · волны слов те же · время звука то же · жизнь, не читавшая, слов не стёрла"""
 from __future__ import annotations
@@ -20,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from checks import ROOT, Bar, mouth, runtime
+from checks import ROOT, Bar, mass, mouth, runtime
 
 TEXT = "Кот видит большую собаку. Собака бежит к маленькому коту. Кот и собака живут в доме."
 FORMS = ("дом", "дома", "дому")
@@ -28,9 +29,16 @@ WORDS = ["привет", "кот", "дом", "вода", "рука", "хлеб"]
 
 
 def _pin() -> None:
-    """Сид, полдень суточной волны, рот без шума: числа не зависят ни от часа, ни от секций до этой."""
+    """Сид: числа не зависят от секций до этой (полдень мира прибора ставит `runtime`)."""
     from checks import pin
     pin()
+
+
+def _look(rt, view, saccade: bool) -> "str | None":
+    """Глаз играется мигом органа вещи (`ThingFloor.moment`, под замком ядра): вид под взглядом звучит вещам на кадр, мир
+    неподвижен; саккада — начало входа. → вещь, которую глаз ведёт."""
+    with rt._core:
+        return rt.thing.moment(view, (0.0, 0.0), saccade, np.zeros_like, rt._clock)
 
 
 def _failed(part: str) -> Bar:
@@ -56,7 +64,7 @@ def _thought_name_bundle(bars: list) -> None:
     bars.append(Bar("тема", " ".join(rt.theme()[:8]), "", None))
     rt.hear(Path(ROOT, "docs", "etalon", "world_meori.md").read_text(encoding="utf-8"), source="etalon:meori", max_sentences=500)
     rt.hear_out()
-    bars.append(Bar("после книги: узлов · масса", f"{int(bc.live.sum())} · {bc.mass():.2f}", "", None))
+    bars.append(Bar("после книги: узлов · масса", f"{int(bc.live.sum())} · {mass(bc):.2f}", "", None))
     while not heard.empty():                                  # мысль во время чтения — не в счёт
         heard.get()
     t0 = time.perf_counter()
@@ -72,13 +80,14 @@ def _thought_name_bundle(bars: list) -> None:
 
     tf = rt.thing
     view = np.random.default_rng(0).standard_normal(4096)
-    with rt._core:                                             # глаз играется мигом органа: файл рождается со встречей
-        w = tf.moment(view, (0.0, 0.0, 0.1), False, rt.place.where(), rt.gaze.fixation)
+    w = _look(rt, view, True)                                  # саккада на вещь — начало входа
     for form in FORMS:                                         # мир говорит слово, пока глаз держит вещь
-        chat.read_into_field(rt, form, "user_message")
-        rt.hear_out()
-    name = bc.label(tf.thing_word(f"t{w}")[0])
-    bars.append(Bar("имя от мира: вещь под взглядом", f"{name} · looking_at {tf.looking_at(rt.gaze.fixation, rt.law)}", "одна из " + "/".join(FORMS),
+        laid = chat.read_into_field(rt, form, "user_message")
+        while rt._clock < laid["end"]:
+            rt.live(rt.MOMENT_S)
+            _look(rt, view, False)
+    name = bc.label(tf.thing_word(w)[0])
+    bars.append(Bar("имя от мира: вещь под взглядом", f"{name} · looking_at {tf.looking_at(rt.law)}", "одна из " + "/".join(FORMS),
                     name in FORMS))
 
     p = os.path.join(tempfile.mkdtemp(), "organism.json")
@@ -88,9 +97,9 @@ def _thought_name_bundle(bars: list) -> None:
     b2 = rt2.substrate.belief_core
     n1, n2 = int(bc.live.sum()), int(b2.live.sum())
     bars.append(Bar("связка: узлов после загрузки", f"{n2} из {n1}", "=", n2 == n1))
-    bars.append(Bar("связка: масса после загрузки", f"{b2.mass():.2f} из {bc.mass():.2f}", "= (±0.005)",
-                    abs(b2.mass() - bc.mass()) < 0.005))
-    nm = rt2.thing.thing_word(tf._of[w])[0]                  # вещь среды — по ключу: файлов загруженный дом не несёт
+    bars.append(Bar("связка: масса после загрузки", f"{mass(b2):.2f} из {mass(bc):.2f}", "= (±0.005)",
+                    abs(mass(b2) - mass(bc)) < 0.005))
+    nm = rt2.thing.thing_word(w)[0]                            # вещь — сборка среды: её ключ переживает связку
     name2 = b2.label(nm) if nm else None
     bars.append(Bar("связка: имя вещи после загрузки", f"{name2}", f"= {name}", name2 == name))
     rt2.live(10.0)

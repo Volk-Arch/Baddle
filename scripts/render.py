@@ -6,7 +6,8 @@ field     поле обратно в картинку каждые FR_EVERY ка
           ⓑ медиана corr(ждало, глаз) ≥ 0.3 и на кадрах-событиях ниже, чем на прочих.
 world     видео: кадр левого глаза ⊕ плотный слой поля в углах головы на ±75° линейно, вставка фовеи ±ZOOM°; печать без бара —
           доля кадров, где поле держит светлоту правее +45° головы.
-album     два круга: клетки места, где тело было на круге 1, и где второй круг их узнал ⊕ след взгляда круга 1; без бара.
+album     два круга: клетки места, где тело было на круге 1, и где второй круг снова в них (узнал) ⊕ след взгляда круга 1;
+          без бара.
 blindspot сетчатке тракта вырезан диск зрительного нерва (15.5° к виску, 1.5° ниже; своё пятно — BS_RINGS · BS_SPOKES), истина —
           глаз без пятна; без бара: согласие поля с истиной в пятне, на видимых, против чужого кадра, громкость ⊕ лента.
 env: RT_SET (carla_live2048) · N_FRAMES · OUT_DIR; layers AT SL_CELLS · field FR_EVERY · world W STILLS ZOOM ZPX ·
@@ -390,14 +391,17 @@ def field() -> list:
         d = ImageDraw.Draw(strip)
         ph, pw = pans[0].shape
         f_px = focal(fov, shape[1]) * 0.5                    # фокус источника на половинной панели
-        ox, oy = 2 * pw + pw * 0.5, ph * 0.5                    # панель ЖДАЛО: ось головы ⊕ метки осмотра
+        ox, oy = 2 * pw + pw * 0.5, ph * 0.5                    # панель ЖДАЛО: ось головы ⊕ торможение возврата
         d.line([(ox - 6, oy), (ox + 6, oy)], fill=255)
         d.line([(ox, oy - 6), (ox, oy + 6)], fill=255)
-        for a in rt.gaze.marks.acts:                          # метки осмотра — направления головы, рад
-            ax = ox + f_px * np.tan(float(a[0]) - float(gaze[0]))
-            ay = oy - f_px * np.tan(float(a[1]) - float(gaze[1]))
-            rr = 3 + 6 * float(a[2])
-            d.ellipse([ax - rr, ay - rr, ax + rr, ay + rr], outline=255)
+        if rt.gaze.ior is not None:                           # торможение возврата — слой мелких клеток, рад головы
+            from vision.eye import cell_dirs, parvo_eye
+            pe = parvo_eye()
+            ix, iy = cell_dirs(np.asarray(pe.ecc_of(), dtype=float), pe.alpha, rt.gaze._ior_at)
+            for x_, y_, v in zip(ix.ravel(), iy.ravel(), rt.gaze.ior.ravel()):
+                if v > 0.0:
+                    d.point((ox + f_px * np.tan(float(x_) - float(gaze[0])), oy - f_px * np.tan(float(y_) - float(gaze[1]))),
+                            fill=int(round(255 * float(v))))
         for j, name in enumerate(("frame", "eye", "expected", "unexplained")):   # шрифт PIL без кириллицы
             d.text((j * pw + 4, 2), name, fill=255)
         strip.save(os.path.join(od, f"f{i:05d}.png"))
@@ -527,31 +531,29 @@ def album() -> list:
     end2 = int(np.flatnonzero(laps >= 2)[0]) if (laps >= 2).any() else min(rec.n, 2 * (rec.n // 3))
     times = rec.t[:rec.n]
     rt = runtime()
-    fov, place, known = [], [], []
+    fov, place = [], []
     for i, _fk, frame in lived(rec, rt, range(end2)):
         f = fovea_on_frame(rt, frame.shape)
         fov.append((f["cx"], f["cy"], f["r"]) if f else (np.nan, np.nan, np.nan))
-        here = rt.place.where()[0]                              # клетка места, где тело
-        place.append(here if here is not None else -1)
-        wi = rt.place.where_am_i()
-        known.append(wi is not None and wi[0])
+        here = rt.place.where()                                 # клетка места, где тело (сборка среды) | None
+        place.append(here)
         if i % 400 == 0:
             print(f"  кадр {i}/{end2} · клетка {here}", flush=True)
-    place, known, fov = np.asarray(place), np.asarray(known), np.asarray(fov, dtype=float)
-    # первый кадр каждой клетки, где тело было на круге 1, и первый кадр её узнавания на круге 2
+    fov = np.asarray(fov, dtype=float)
+    # первый кадр каждой клетки, где тело было на круге 1, и первый кадр на круге 2, где тело снова в ней — узнал
     first_dig, first_rec = {}, {}
     for i in range(end2):
-        w = int(place[i])
-        if w < 0:
+        w = place[i]
+        if w is None:
             continue
         if laps[i] == 0 and w not in first_dig:
             first_dig[w] = i
-        if laps[i] >= 1 and known[i] and w in first_dig and w not in first_rec:
+        if laps[i] >= 1 and w in first_dig and w not in first_rec:
             first_rec[w] = i
     H, W = rec.frame(0).shape[:2]
     th = 240
     tw = int(W * th / H)
-    rows = sorted(first_dig)
+    rows = sorted(first_dig, key=lambda w: first_dig[w])         # клетки — в порядке, в каком тело в них побывало
     rows = rows[::max(1, -(-len(rows) // 40))]                  # клеток сотни: в альбом и album.txt — не больше 40, равным шагом
     canvas = Image.new("RGB", (2 * tw + 30, len(rows) * (th + 24) + 10), (18, 18, 18))
     draw = ImageDraw.Draw(canvas)
@@ -574,10 +576,10 @@ def album() -> list:
         if w in first_rec:
             i1 = first_rec[w]
             tile(i1, y, tw + 20, f"узнана на круге 2, кадр {i1}, t {times[i1]:.1f} с")
-            lines.append(f"c{w}: lap 1 {i0} → recognised {i1} (+{times[i1] - times[i0]:.0f} s)")
+            lines.append(f"{w}: lap 1 {i0} → recognised {i1} (+{times[i1] - times[i0]:.0f} s)")
         else:
             draw.text((tw + 24, y + th // 2), "на втором круге не узнана", fill=(220, 90, 90))
-            lines.append(f"c{w}: lap 1 {i0} → not recognised on lap 2")
+            lines.append(f"{w}: lap 1 {i0} → not recognised on lap 2")
     canvas.save(os.path.join(od, "album_places.png"))
     # след взгляда: все фовеи круга 1 на одном кадре ⊕ доля по кольцам
     base = Image.fromarray(np.ascontiguousarray(rec.frame(end2 // 3)[..., :3])).convert("RGB")

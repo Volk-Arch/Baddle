@@ -4,13 +4,18 @@
 Секция меряет организм СНАРУЖИ — его события, выходы и связку (закон 10-04: кода «только для проб» в организме нет)."""
 from __future__ import annotations
 
-import contextlib
 import os
 import sys
 from dataclasses import dataclass
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PY = os.path.join(ROOT, ".venv", "Scripts", "python.exe")
+#: час мира прибора — полдень, с от полуночи: суточную волну дома ставит свет мира (`Night.entrain`), мир прибора объявляет
+#:   свои часы; без них сон дома зависел бы от часа стены прогона
+NOON_S = 12 * 3600.0
+#: навязанная ночь прибора, с — ночь человека, 8 ч (взрослому 7…9 ч — Hirshkowitz et al. 2015): мир закрывает двери
+#:   (`Runtime.sleep`), сон — его факт
+NIGHT_S = 8 * 3600.0
 
 
 @dataclass
@@ -29,7 +34,8 @@ def mouth() -> bool:
 
 def runtime(seed: int = 42):
     """Холодный дом без рта языка: проверке нужен организм, а не модель языка. `seed` — особь: сид среды (проекции входа,
-    флуктуация накачки, сердце, отолиты); дом рождается особью 42 — прибор родит другую, ручки у дома нет."""
+    флуктуация накачки, сердце, отолиты); дом рождается особью 42 — прибор родит другую, ручки у дома нет. Мир прибора
+    объявляет свои часы — полдень (`NOON_S`)."""
     os.environ.setdefault("BADDLE_AUTO_LOAD", "0")
     from house.runtime import Runtime
     from house.substrate import Substrate
@@ -40,7 +46,16 @@ def runtime(seed: int = 42):
     finally:
         Substrate.fresh = born
     rt.llm_gateway.config.api_url = ""
+    rt.night.entrain(NOON_S)
     return rt
+
+
+def mass(bc) -> float:
+    """Масса среды `bc` снаружи — то, что несёт связка: синапсы «что за чем» ⊕ со-удержание (пара — раз) ⊕ когерентная масса
+    сумм сборок (|сумма|/√n — полных предъявлений). Чтение прибора, не орган."""
+    import torch
+    return (float(bc.E.sum() + 0.5 * bc.A.sum())
+            + float(torch.linalg.vector_norm(bc.lex, dim=1).sum()) / float(bc.n) ** 0.5)
 
 
 def table(section: str, bars: list) -> int:
@@ -58,14 +73,13 @@ def table(section: str, bars: list) -> int:
 def pin(seed: int | None = None) -> int:
     """Воспроизводимый заезд (только прибор — живьём шум настоящий): фиксирует недетерминизм вне субстрата. Точной
     становится разница веток на одном шумовом потоке, а не оценка: один сид остаётся одним сидом. → применённый сид.
+    Часы мира прибора ставит `runtime` (`NOON_S`); рот шумит одинаково живьём и под прибором (`speech.mouth.NOISE`).
     Импорты — внутри: судьи зовут `checks` прежде, чем корень репозитория ляжет в путь (`setup_path`)."""
     import numpy as np
     from house.swallow import swallowed
 
     s = int(os.environ.get("DRIVE_RNG", 12345) if seed is None else seed)
     np.random.seed(s)
-    os.environ["BADDLE_DAY_S"] = str(12 * 3600)          # суточная волна рождается по часу стены — объявлен полдень
-    os.environ["BADDLE_VOICE_NOISE"] = "0"               # piper шумит на каждое слово — рот без шума
     try:
         import torch
         torch.manual_seed(s)
@@ -75,22 +89,6 @@ def pin(seed: int | None = None) -> int:
     except Exception:
         swallowed()
     return s
-
-
-@contextlib.contextmanager
-def pinned():
-    """Ручки `pin` в окружении (час суток, шум рта) — только на время секции: после неё окружение, как было (ключа не
-    было — снят). Сам не пинит: каждая часть зовёт `pin` там, где зовёт."""
-    keys = ("BADDLE_DAY_S", "BADDLE_VOICE_NOISE")
-    saved = {k: os.environ.get(k) for k in keys}
-    try:
-        yield
-    finally:
-        for k, v in saved.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
 
 
 def setup_path() -> None:

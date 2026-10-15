@@ -35,7 +35,7 @@ def main() -> int:
     rows = []
     keep = C.Cone.keep
 
-    def kept(self, stand, edges, eyes, t):
+    def kept(self, stand, edges, cand, eyes, t):
         if len(edges):
             eh = float(rec.law_at(at["k"])["eye_h"])
             p = rec.poses[at["k"]]
@@ -44,7 +44,7 @@ def main() -> int:
             f, s = CAM_X_M + edges[:, 0] * eh, edges[:, 1] * eh             # от корня кузова, вправо — плюс (оси CARLA)
             rows.append(np.c_[np.full(len(edges), at["k"]), x0 + f * np.cos(yaw) - s * np.sin(yaw),
                               y0 + f * np.sin(yaw) + s * np.cos(yaw), edges[:, 0] * eh, edges[:, 2:]])
-        return keep(self, stand, edges, eyes, t)
+        return keep(self, stand, edges, cand, eyes, t)
 
     C.Cone.keep = kept
     from world.sources import replay

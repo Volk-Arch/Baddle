@@ -1,20 +1,22 @@
 """tsar_dialogue — ОДИН сквозной прогон мышления, как оно есть после 09-12/13: слово входит как речь (рот учит ухо),
-предложение — чанк, повтор углубляет чанк, «что за чем» — ребро среды `E`, мысль в покое ходит сама, тема читается из
-держимых чанков, ночь спускает не подкреплённое. Показ, не гейт: всё, что рот кладёт в ответ, печатается рядом с тем,
-что в тот же миг держит ПОЛЕ, — чтобы было видно, откуда ответ: из поля или из нити.
+предложение — целое, повтор копит его сумму, «что за чем» — ребро среды `E`, мысль в покое ходит сама, тема — звезда
+держимого, ночь (навязанная, `NIGHT_S`) масштабирует синапсы к суммам сборок. Показ, не гейт: всё, что рот кладёт в ответ,
+печатается рядом с тем, что в тот же миг держит ПОЛЕ, — чтобы было видно, откуда ответ: из поля или из нити.
 
 ⊗ Прежний царь-прогон (до 09-12) стоял на эмбеддере, графе, аналогиях и think-действиях — снесён с ними. Этот собран
 из того, что осталось: `Runtime.hear` (слова ртом), `chat`, поток среды (`Runtime.live`), ночь (`Runtime.sleep`).
 
 Что показывает каждый ход (печатается под ответом):
-  тема      — `rt.theme()`: держимые чанки глубоким вперёд, потом слова, хабы вон (то, что «о чём:» получает рот)
-  чанки     — сколько долговременных чанков держит ядро и три самых глубоких (члены; имени у чанка нет)
+  тема      — `rt.theme()`: звезда держимого (то, что «о чём:» получает рот)
+  чанки     — сколько целых держит среда и три самых крепких — когерентной массой суммы (|сумма|/√n — полных предъявлений;
+              члены; имени у целого нет)
   всплыло   — строки резонанса гиппокампа с провенансом (читал · говорил собеседник · своя фраза · сам додумался)
 
 Дуга: кто ты → чем занимался (после покоя, где мысль ходила сама) → память и время → мир Меори (введение, сольники) →
 причинный кластер Меори (отлив · костры · лодки) → край мира (Дальний камень) → пустота (Альдран не читан) → чувство →
-собака тремя предложениями и один повтор (чанк углубляется) → «о чём мы говорили?» (тема ОРГАНА против нити языка) →
-провенанс («ты это читал или я рассказывал?») → НОЧЬ (`Runtime.sleep`) → что осталось о Меори → прощание → ПОКОЙ ПОСЛЕ
+собака тремя предложениями и один повтор (сумма целого копится) → «о чём мы говорили?» (тема ОРГАНА против нити языка) →
+провенанс («ты это читал или я рассказывал?») → НОЧЬ (`Runtime.sleep`, `NIGHT_S`) → что осталось о Меори → прощание → ПОКОЙ
+ПОСЛЕ
 СВОИХ ФРАЗ — единственный гейт прогона (пре-рег. 10-14): 120 с стенных часов, свои фразы — события `thought`; Е1 своих
 фраз ≥ 2; Е2 доля эха по соседним парам (≥ половины меток итога следующей — среди слов прошлой длиннее трёх букв, правило
 содержательных слов `record_judge talk`) ≤ ½ при ≥ 1 паре; темп — печать (его держит один рот, числа биологии нет).
@@ -93,12 +95,16 @@ def _member_name(k, bc) -> str:
 
 
 def _chunks(bc, top: int = 3) -> tuple[int, list[str]]:
+    """Целые среды по связке: сколько их и `top` самых крепких — когерентной массой суммы (|сумма|/√n)."""
+    import numpy as np
+    d = bc.to_dict()
     rows = []
-    for key, depth in bc.to_dict()["basins"].items():   # долговременные бассейны — из связки
+    for key in d["nodes"]:
         if not str(key).startswith("chunk:"):
             continue
+        re, im = d["sums"][key] if key in d["sums"] else ([0.0], [0.0])
         members = [_member_name(mk, bc) for mk in bc.chunk_members(key)][:6]
-        rows.append((float(depth), members))
+        rows.append((float(np.linalg.norm(np.asarray(re) + 1j * np.asarray(im))) / float(np.sqrt(bc.n)), members))
     rows.sort(key=lambda r: -r[0])
     out = [f"{w:.2f} [{' '.join(m)}]" for w, m in rows[:top]]
     return len(rows), out
@@ -146,6 +152,8 @@ def main() -> int:
     emit = _Tee(OUT_PATH)
     t_start = time.perf_counter()
     from house.runtime import Runtime
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    from checks import NIGHT_S
     rt = Runtime(auto_load=False)
     if not rt.llm_gateway.active():
         emit("⚠ язык не поднят (LM Studio) — прогон без рта не показателен")
@@ -163,7 +171,7 @@ def main() -> int:
     emit.note(f"{time.perf_counter() - t0:.0f}s\n")
     emit(f"# setup: физика себя {n_self} предложений ⊕ Меори {n_meori} — прочитаны ртом за "
          f"{time.perf_counter() - t0:.0f} с; ухо знает {len(rt.ear.to_dict()['codes'])} слов, ядро держит "
-         f"{int(bc.live.sum())} узлов, чанков {sum(1 for k in bc.to_dict()['basins'] if str(k).startswith('chunk:'))}\n")
+         f"{int(bc.live.sum())} узлов, целых {_chunks(bc)[0]}\n")
 
     # покой: мысль течёт сама (поток среды), осевшее озвучивается ртом. Итоги боёв — события `settled`, взятые той же
     #   подпиской, что у потока SSE: очередь без предела держит все, тогда как лента событий рантайма обрезана до ста
@@ -196,15 +204,13 @@ def main() -> int:
         if msg is None:                                            # ночь
             emit.note(f"▸ [{i}/{n}] {tag}… ")
             t0 = time.perf_counter()
-            before = (int(bc.live.sum()), sum(1 for k in bc.to_dict()['basins'] if str(k).startswith('chunk:')), len(rt.substrate.hippocampus))
-            summary = rt.sleep()
-            after = (int(bc.live.sum()), sum(1 for k in bc.to_dict()['basins'] if str(k).startswith('chunk:')), len(rt.substrate.hippocampus))
+            before = (int(bc.live.sum()), _chunks(bc)[0], len(rt.substrate.hippocampus))
+            summary = rt.sleep(NIGHT_S)
+            after = (int(bc.live.sum()), _chunks(bc)[0], len(rt.substrate.hippocampus))
             emit.note(f"{time.perf_counter() - t0:.0f}s\n")
-            emit(f"\n### [{i}/{n} · {time.perf_counter() - t0:.0f}s] [{tag}] НОЧЬ (`Runtime.sleep`)")
-            emit(f"  узлы {before[0]} → {after[0]} · чанки {before[1]} → {after[1]} · снимки гиппокампа {before[2]} → {after[2]}")
-            for k in ("belief", "hippocampus", "hearing"):
-                if k in summary:
-                    emit(f"  {k}: {summary[k]}")
+            emit(f"\n### [{i}/{n} · {time.perf_counter() - t0:.0f}s] [{tag}] НОЧЬ (`Runtime.sleep`, {NIGHT_S / 3600.0:.0f} ч)")
+            emit(f"  узлы {before[0]} → {after[0]} · целые {before[1]} → {after[1]} · эпизоды гиппокампа {before[2]} → "
+                 f"{after[2]} · давление сна {summary['pressure'][0]:.3f} → {summary['pressure'][1]:.3f}")
             _readout(emit, rt, bc)
             continue
         emit.note(f"▸ [{i}/{n}] {tag}… ")
@@ -246,7 +252,7 @@ def main() -> int:
     emit(f"\nVI·23 между ходами озвучен ≥ 1 свой итог: после {voiced_between} из {sum(1 for _t, m in THREAD if m)} ходов")
     _quiet(emit, rt)
     emit(f"\n---\nитого {time.perf_counter() - t_start:.0f} с · ходов {sum(1 for _t, m in THREAD if m)} · "
-         f"узлов {int(bc.live.sum())} · чанков {sum(1 for k in bc.to_dict()['basins'] if str(k).startswith('chunk:'))} · слов у уха {len(rt.ear.to_dict()['codes'])} · "
+         f"узлов {int(bc.live.sum())} · целых {_chunks(bc)[0]} · слов у уха {len(rt.ear.to_dict()['codes'])} · "
          f"стенограмма {os.path.relpath(OUT_PATH, ROOT)}")
     emit.close()
     return 0
