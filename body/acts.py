@@ -16,19 +16,22 @@ import math
 from collections import deque
 
 import numpy as np
+from scipy.special import fdtri
 
 from body.path import NEAR_POINT
 from body.self_motion import HEAD_REACH, SHARE, hands, lives
-from house.laws import (BODY_WINDOW_S, EVENT_WINDOW_S, FATIGUE_KEEP, HALF_SATURATED, MOMENT_S, TWO_PI, Meaning,
-                        out_of_ordinary)
+from house.laws import (BODY_WINDOW_S, EVENT_WINDOW_S, FATIGUE_KEEP, HALF_SATURATED, MOMENT_S, OUT_OF_ORDINARY, TWO_PI,
+                        Meaning, out_of_ordinary)
 from vision.eye import view_at
 
-#: МЫШЦА — прожитый, не объявленный ответ звена на свою тягу: пар до прожитого (мера прожитых статистик тела) · память, с мира ·
-#:   лаги ответа, с · «звено тянуло» — от четверти своей единицы (выбрано; мельче — покой)
-MIN_LIVED = 30
+#: МЫШЦА: память пар, с мира · задержки зернистого базиса, с (самая долгая — самый долгий лаг тела) · ответ на постоянную
+#:   тягу — сумма весов задержек, без свободного члена · врождённое «соседние задержки отвечают одинаково» — одно наблюдение
+#:   на пару соседей (постоянной тяги и уровня чувства не держит) · доверие дома — меж двух баров (`OUT_OF_ORDINARY` в σ)
 TAU_S = BODY_WINDOW_S
 LAGS = np.arange(0.0, 0.91, 0.06)
-PULLED = 0.25
+STEADY = np.r_[np.ones(LAGS.size), 0.0]
+ALIKE = np.pad(np.diff(np.eye(LAGS.size), axis=0).T @ np.diff(np.eye(LAGS.size), axis=0), ((0, 1), (0, 1)))
+TRUST = math.erf(OUT_OF_ORDINARY / 1.4826 / math.sqrt(2.0))
 
 #: тело стоит ниже этого хода, 1/с (ниже — шум хода стоящего)
 STILL = HALF_SATURATED * NEAR_POINT
@@ -41,20 +44,6 @@ DANGER_INNATE = (0.0, 1.0, 0.0)
 BODY_LINKS = ("neck", "steer", "throttle")
 TURNING = ("neck", "steer")
 
-
-
-def _lag_peak(grid, scores) -> "tuple[float, float]":
-    """Вершина корреляции по лагам: узел с наибольшим счётом, уточнённый параболой через соседей (вершина — доля шага; нет
-    вершины — узел). → (лаг, счёт)."""
-    s = np.asarray(scores, dtype=float)
-    g = np.asarray(grid, dtype=float)
-    i = int(np.argmax(s))
-    pos = float(g[i])
-    if 0 < i < s.size - 1:
-        den = float(s[i - 1]) - 2.0 * float(s[i]) + float(s[i + 1])
-        if den < 0.0:
-            pos += float(np.clip(0.5 * (float(s[i - 1]) - float(s[i + 1])) / den, -1.0, 1.0)) * float(g[i + 1] - g[i])
-    return pos, float(s[i])
 
 
 def _cue(v) -> float:
@@ -84,20 +73,22 @@ def _tiredness(acc: float) -> float:
 
 
 class Muscle:
-    """Ответ звена на свою тягу по оси: чувство = g·тяга на лаге τ (нечётен вокруг нуля — руль, тяги глаза); лаг — вершина
-    корреляции над mean + σ, g — МНК на нём; пары в суммах с забыванием `TAU_S`, удар пары не даёт. Чувство — вектор: звено
-    учит свой столбец, звенья — порознь («мышца — по оси»)."""
-    __slots__ = ("_cmd", "_at", "_w", "_wa", "_o", "_oo", "_c", "_cc", "_co", "lag", "_gain")
+    """Ответ звена на свою тягу — АДАПТИВНЫЙ ФИЛЬТР мозжечка (Fujita 1982; Dean & Porrill 2010): чувство = W·c, c — копии тяги
+    на `LAGS` ⊕ свободный член, W — веса, выученные ошибкой чувства с первой пары полной линии (наименьшие квадраты с `ALIKE`,
+    забывание `TAU_S`; удар пары не даёт). Усиление — `STEADY`·W, лаг — центр положительной части профиля вдоль усиления.
+    Говорит усиление ИЗВЕСТНОЕ: полоса дома вдоль него (оба бара, Хотеллинг на остатке — Hotelling 1931) не шире его
+    половины. Чувство — вектор: звено учит свой столбец, звенья — порознь («мышца — по оси»)."""
+    __slots__ = ("_cmd", "_at", "_n", "_A", "_Z", "_YY", "lag", "_gain")
 
     def __init__(self, dims: int = 1) -> None:
         self._cmd: deque = deque()                   # (время, тяга) на самый долгий лаг
         self._at = None                              # последняя пара на часах звена; None — пар в этой жизни не было
-        self._w = self._wa = 0.0                     # вес пар; вес пар тяги (`PULLED`)
-        self._o, self._oo = np.zeros(dims), np.zeros(dims)          # чувство, квадрат
-        self._c, self._cc = np.zeros(LAGS.size), np.zeros(LAGS.size)   # по лагам — тяга, квадрат
-        self._co = np.zeros((LAGS.size, dims))                      # произведение
+        self._n = 0.0                                # вес пар
+        self._A = np.zeros((STEADY.size, STEADY.size))  # Σ c·cᵀ
+        self._Z = np.zeros((STEADY.size, dims))      # Σ c·чувствоᵀ
+        self._YY = np.zeros((dims, dims))            # Σ чувство·чувствоᵀ
         self.lag = 0.0                               # τ, с
-        self._gain = None                            # g (чувства); None — не прожито
+        self._gain = None                            # усиление (чувства); None — не известно
 
     def feel(self, pull: float, felt, t: float, pain: bool) -> None:
         """Пара «своя тяга → чувство»: `pull` — в единице, где ответ линеен (у руля — руль·ход), `t` — часы звена."""
@@ -109,37 +100,33 @@ class Muscle:
         self._cmd.append((t, x))
         while len(self._cmd) > 1 and self._cmd[1][0] <= t - LAGS[-1]:
             self._cmd.popleft()
+        if self._cmd[0][0] > t - LAGS[-1]:
+            return                                   # линия не полна: за неё не экстраполируют
         h = np.asarray(self._cmd, dtype=float)
-        c = np.interp(t - LAGS, h[:, 0], h[:, 1])        # тяга за каждый лаг до чувства
+        c = np.append(np.interp(t - LAGS, h[:, 0], h[:, 1]), 1.0)   # тяга за каждую задержку ⊕ свободный член
         a = _forget(self._at, t)
         self._at = t
-        self._w = a * self._w + 1.0
-        self._wa = a * self._wa + (1.0 if abs(x) >= PULLED else 0.0)
-        self._o, self._oo = a * self._o + obs, a * self._oo + obs * obs
-        self._c, self._cc = a * self._c + c, a * self._cc + c * c
-        self._co = a * self._co + c[:, None] * obs[None, :]
+        self._n = a * self._n + 1.0
+        self._A = a * self._A + np.outer(c, c)
+        self._Z = a * self._Z + np.outer(c, obs)
+        self._YY = a * self._YY + np.outer(obs, obs)
         self._read()
 
     def _read(self) -> None:
-        """Лаг и g из сумм, от `MIN_LIVED` пар тяги (покой в петле дал бы обратный регулятор)."""
-        w = self._w
-        if w < MIN_LIVED or self._wa < MIN_LIVED:
-            return
-        vc = self._cc / w - (self._c / w) ** 2
-        vo = self._oo / w - (self._o / w) ** 2
-        if float(vc[0]) < 1e-6 or not float(vo.max()) >= 1e-6:
-            return
-        cov = self._co / w - (self._c / w)[:, None] * (self._o / w)[None, :]
-        cors = np.sqrt((cov * cov / (np.maximum(vc, 1e-18)[:, None] * np.maximum(vo, 1e-18)[None, :])).sum(axis=1))
-        tau, peak = _lag_peak(LAGS, cors)
-        if not np.isfinite(peak) or not peak > 0.0 or peak < float(cors.mean()) + float(cors.std()):
-            return                                   # пик не выступает — лаг не прожит
-        var = float(np.interp(tau, LAGS, self._cc)) / w
-        if var <= 1e-9:
-            return
-        co = np.array([float(np.interp(tau, LAGS, self._co[:, d])) for d in range(self._co.shape[1])])
-        self.lag = float(tau)
-        self._gain = co / w / var
+        """Веса, усиление, лаг и известность из сумм; степени свободы остатка — вес пар − след сглаживания."""
+        P = np.linalg.pinv(ALIKE + self._A)
+        W = P @ self._Z
+        G = STEADY @ W                               # ответ на постоянную тягу
+        on = np.clip(W[:-1] @ G, 0.0, None)          # профиль вдоль усиления, положительная часть
+        if on.sum() > 0.0:
+            self.lag = float(LAGS @ on) / float(on.sum())
+        d, v, nu = G.size, float(STEADY @ P @ STEADY), self._n - float(np.trace(P @ self._A))
+        self._gain = None                            # тяга, постоянная с рождения, не отделяет ответ от уровня чувства
+        if nu > d - 1.0 and v > 0.0 and np.linalg.matrix_rank(ALIKE + self._A) == STEADY.size:
+            R = self._YY - self._Z.T @ W - W.T @ ALIKE @ W
+            t2 = nu * float(G @ np.linalg.lstsq(R, G, rcond=None)[0]) / v
+            if t2 > (2.0 / HALF_SATURATED) ** 2 * nu * d / (nu - d + 1.0) * float(fdtri(d, nu - d + 1.0, TRUST)):
+                self._gain = G
 
     def gain(self) -> "np.ndarray | None":
         return self._gain
@@ -147,22 +134,19 @@ class Muscle:
     def to_dict(self, now) -> dict:
         """Через сон мышца несёт суммы и ВОЗРАСТ своей последней пары на часах звена `now` (часы тела: бодрствование старит,
         сон — нет); `now` None — часы, что сна не переживают (кадра мира): возраста нет. Хвост команд — рабочая память: через
-        сон не интерполируют."""
+        сон не интерполируют; усиление и лаг — чтения сумм."""
         return {"age": None if self._at is None or now is None else float(now) - self._at,
-                "sums": {"w": self._w, "wa": self._wa, "o": self._o.tolist(), "oo": self._oo.tolist(),
-                         "c": self._c.tolist(), "cc": self._cc.tolist(), "co": self._co.tolist()},
-                "lag": float(self.lag), "gain": None if self._gain is None else self._gain.tolist()}
+                "sums": {"n": self._n, "A": self._A.tolist(), "Z": self._Z.tolist(), "YY": self._YY.tolist()}}
 
     @classmethod
     def from_dict(cls, d: dict, now) -> "Muscle":
         """Мышца из связки: последняя пара — на возрасте `age` от часов звена `now`."""
         s = d["sums"]
-        m = cls(len(s["o"]))
+        m = cls(len(s["YY"]))
         m._at = None if d["age"] is None else float(now) - float(d["age"])
-        m._w, m._wa = float(s["w"]), float(s["wa"])
-        m._o, m._oo, m._c, m._cc, m._co = (np.asarray(s[k], dtype=float) for k in ("o", "oo", "c", "cc", "co"))
-        m.lag = float(d["lag"])
-        m._gain = None if d["gain"] is None else np.asarray(d["gain"], dtype=float)
+        m._n = float(s["n"])
+        m._A, m._Z, m._YY = (np.asarray(s[k], dtype=float) for k in ("A", "Z", "YY"))
+        m._read()
         return m
 
 

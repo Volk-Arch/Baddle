@@ -2,7 +2,7 @@
 
 dot: красный жетон на столе розового шума двигают два безымянных звена (x, y: тяга −1…1 → 6°/с), синяя цель; у цели (< 1.5°) —
   сладкое, цель прыгает; упор в край доски (±15°) — удар 0.2; первые BABBLE кадров тянет лепет, дальше рука (контроль: лепет).
-ttt: доска 3×3 (клетки 8°), звено «нажать» (тяга ≥ `PULLED`) метит клетку под взглядом; занятая — удар 0.2; соперник случаен;
+ttt: доска 3×3 (клетки 8°), звено «нажать» (тяга ≥ `PRESS`) метит клетку под взглядом; занятая — удар 0.2; соперник случаен;
   проигрыш · выигрыш — LOSE_BLOW · WIN_SWEET (0: только законность); законченная доска стоит 1 с (контроль: тяга всегда 1,
   внимания ради акта нет).
 Взгляд: teacher — учитель (dot: на цели, дрожь ±0.3°; ttt: центр случайной клетки на 0.5 с, дрожь ±0.5°) · own — свой.
@@ -35,6 +35,7 @@ F = (PX / 2) / np.tan(np.radians(FOV / 2))
 V = 6.0           # град/с при полной тяге
 BOARD = 15.0      # полуширина доски, град
 CELL_DEG = 8.0
+PRESS = 0.25      # клавиша мира нажата от четверти хода звена (закон мира судьи)
 LINES = ((0, 1, 2), (3, 4, 5), (6, 7, 8), (0, 3, 6), (1, 4, 7), (2, 5, 8), (0, 4, 8), (2, 4, 6))
 
 
@@ -236,7 +237,6 @@ class TTT:
 
 
 def run_ttt(seed: int, gaze: str, control: bool) -> list:
-    from body.acts import PULLED
     rt = runtime()
     if control:
         rt.acts.pulls = lambda links, eye, body=None: {k: 1.0 for k in links}
@@ -263,7 +263,7 @@ def run_ttt(seed: int, gaze: str, control: bool) -> list:
                                         "blow": blow, "sweet": sweet})
         g = rt.gaze.eye
         look = (float(g[0]), float(g[1])) if g is not None else (0.0, 0.0)
-        pressed = tr["pulls"]["press"] >= PULLED
+        pressed = tr["pulls"]["press"] >= PRESS
         c = world.cell_at(look)
         rows.append(what)
         fix.append((c, c is not None and world.cells[c] == 0 and world.hold == 0, pressed))
