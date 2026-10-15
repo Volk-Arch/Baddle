@@ -53,8 +53,10 @@ class ThingFloor:
         return key
 
     def _ride(self, shift_at) -> None:
-        """Направления держимых вещей едут с миром — ходом стоячего поля, как всякая цель взгляда; что не держится, отпущено."""
-        held = {k for k, _x in self.rt.substrate.belief_core.window()}
+        """Направления держимых вещей едут с миром — ходом стоячего поля, как всякая цель взгляда; что не держится, отпущено.
+        Вещь, чей вход идёт, держится им, даже когда усталость сняла её присутствие (рот спрашивает её азимут)."""
+        bc = self.rt.substrate.belief_core
+        held = {k for k, _x in bc.window()} | {bc.driven(THING)}
         keep = [k for k in self._at if k in held]
         if not keep:
             self._at = {}

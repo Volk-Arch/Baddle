@@ -44,6 +44,7 @@ def forget(at, t: float) -> float:
     забывают и не раздувают."""
     return 1.0 if at is None else float(np.exp(-max(0.0, float(t) - float(at)) / BODY_WINDOW_S))
 
+
 #: из ряда вон — два робастных разброса (1.4826·MAD = σ нормального), одна мера всем органам; где хвост — сама
 #:   изменчивость величины, та же мера берётся в σ (`OUT_OF_ORDINARY / 1.4826`)
 OUT_OF_ORDINARY = 2.0 * 1.4826

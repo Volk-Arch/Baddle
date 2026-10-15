@@ -268,12 +268,12 @@ class Runtime(PersistenceMixin):
     # ── мысль ──
 
     def _settled(self, settled: dict) -> None:
-        """Бой осел (`Thought.moment`): итог — меткам рта, событие наружу; бой, что прошёл больше одной вещи, — внутреннему
-        голосу вне такта."""
+        """Бой осел (`Thought.moment`): итог — меткам рта, событие наружу; бой, что продолжился (одинокое зажигание — не
+        мысль) и где есть чему звучать, — внутреннему голосу вне такта."""
         from speech.inner_voice import said
         out = {"itog": said(self.substrate.belief_core, settled["path"]), **settled}
         self.emit("settled", out)
-        if len(out["itog"]) >= 2:
+        if len(settled["path"]) > 1 and out["itog"]:
             self._voice(out["itog"])
 
     def _voice(self, itog: list) -> None:
@@ -304,7 +304,7 @@ class Runtime(PersistenceMixin):
         if not spoke:
             return
         mid = self.talk.record("baddle", text[:300], via="settled_thought")
-        self.emit("thought", {"text": text[:400], "itog": itog[:6], "node_id": int(mid)})
+        self.emit("thought", {"text": text[:400], "itog": itog, "node_id": int(mid)})
 
     def theme(self, k: int = 64) -> list:
         """О чём мысль — чтение среды (`speech.conversation.field_theme`)."""

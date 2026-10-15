@@ -126,8 +126,6 @@ def _sentence_heard(rt: "Runtime", source: str, laid: dict) -> None:
         laid["episodes"].append(rt.substrate.hippocampus.lay(whole, source))
 
 
-
-
 def field_theme(bc, k: int = 64) -> list:
     """Тема среды `bc` — ЗВЕЗДА держимого (`BeliefCore.star`: держимое потоком слово весом своей роли — соседи по
     со-удержанию внутри целого знают друг друга), до `k` голосов рта (`speech.language.voice`: форма — именем лексемы) по

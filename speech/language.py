@@ -60,7 +60,7 @@ def wave_resonance_lines(query_code, substrate: Substrate, exclude=()) -> list[s
     lines: list[str] = []
     for _v, whole in _resonant_episodes(query_code, substrate, exclude):
         text_str = " ".join(w for w in (bc.label(k) for k in bc.chunk_members(whole)) if w)
-        if len(text_str) < 3:
+        if not text_str:
             continue
         # пометка происхождения — единственное, что о состоянии входит в рот словами: прочитанное не выдаётся за прожитое,
         #   своя мысль — за слова собеседника; без скобок (скобки учат модель их печатать)
