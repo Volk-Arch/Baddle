@@ -426,6 +426,24 @@ class Eye:
                                                       indep=torch.as_tensor(indep[:, None], device=dev))
         return hit
 
+    def parent_of(self, fine: "Eye") -> "object":
+        """Крупная клетка над каждой мелкой классом `fine` (плоский индекс, на устройстве; раз на пару классов): кольцо и спица
+        крупной, в которую ложится центр мелкой (`cell_of`)."""
+        key = ("parent", id(fine))
+        hit = self._ring_cache.get(key)
+        if hit is None:
+            torch, dev = torch_device()
+            fe, fa = np.asarray(fine.ecc_of(), dtype=float), np.asarray(fine.alpha, dtype=float)
+            pr, pk, _in = cell_of(self, fe[:, None] * np.cos(fa)[None, :], fe[:, None] * np.sin(fa)[None, :])
+            hit = self._ring_cache[key] = torch.as_tensor((pr * self.spokes + pk).reshape(-1), dtype=torch.long, device=dev)
+        return hit
+
+    def cell_sigma(self, geo) -> np.ndarray:
+        """(RINGS,) σ клетки этого класса, каким глаз читает камеру источника `geo`, рад (`_rings`: не мельче остроты
+        `_SIGMA_MIN` точек и не крупнее полукадра)."""
+        nat = np.asarray(self._ang_sig(), dtype=float) * geo.f
+        return np.clip(nat, _SIGMA_MIN, 0.5 * min(geo.h, geo.w)) / geo.f
+
     def read_sigma(self, geo) -> np.ndarray:
         """(RINGS,) σ, каким глаз читает камеру источника `geo` у каждого кольца, рад (`_map_sig`)."""
         return self._map_sig(geo).host
@@ -518,11 +536,12 @@ class Eye:
             rg = self._grid_t(geo, gr, 1)
             w["rgrid"], w["rbig"] = rg, _map_plan(geo, 1, rg[0], rg[1], ms, fr.right)
         if fine is not None:
-            f = {"left": fine._plan(geo, 0, fine._grid_t(geo, gl, 0),
-                                    ((fr.grey, 0), None if fr.opp is None else (fr.opp, 1)))}
+            lgrid = fine._grid_t(geo, gl, 0)
+            f = {"left": fine._plan(geo, 0, lgrid, ((fr.grey, 0), None if fr.opp is None else (fr.opp, 1))),
+                 "lgrid": lgrid}
             if fr.right is not None:
-                f["right"] = fine._plan(geo, 1, fine._grid_t(geo, gr, 1),
-                                        ((fr.right, 0), None if fr.ropp is None else (fr.ropp, 1)))
+                # правый глаз мелких клеток читает там, куда крупная пара кладёт точку мира левой клетки (`_read_form`)
+                f["right"] = ((fr.right, 0), None if fr.ropp is None else (fr.ropp, 1))
             w["fine"] = f
         return w
 
@@ -553,11 +572,15 @@ class Eye:
         out = {"row": torch.cat([(torch.view_as_real(t) if t.is_complex() else t).reshape(-1).to(torch.float64) for t in row]),
                "z": z, "seen": seen, "disp": disp, "fuse": fuse}
         if fine is not None:
-            out.update(fine._read_form(fr, w["fine"]))
+            out.update(fine._read_form(fr, w["fine"], (disp, inp[2], self.parent_of(fine))))
         return out
 
-    def _read_form(self, fr, w) -> dict:
-        """Путь формы: глаза складывает та же циклопическая клетка; светлота и цвет — весами глаз; биение читают крупные."""
+    def _read_form(self, fr, w, seed) -> dict:
+        """Путь формы: правый глаз читает там, куда крупная пара (`seed`: диспаритет крупных клеток, B/Z в тангенсе; сведение;
+        родитель мелкой клетки) кладёт точку мира левой клетки, — сдвиг позицией по родителю, остаток — фазой (гибридные
+        бинокулярные клетки: Anzai, Ohzawa & Freeman 1999; от грубого к тонкому — Menz & Freeman 2003); где пара молчит —
+        соответствие сведения. Глаза складывает та же циклопическая клетка (соответственные точки); светлота и цвет — весами
+        глаз. Наружу и моды каждого глаза, нормированные порознь, и сдвиг между глазами — полю (`InnerEye`: свой ход)."""
         torch, _dev = torch_device()
 
         def eye(plan, grey, opp):
@@ -585,11 +608,19 @@ class Eye:
         z, lum, col, cl = eye(lp, fr.grey, fr.opp)
         ind = lp["indep"][:n, None].expand_as(seen).float()
         cs = seen
+        zln, zrn, shift = _decorrelate_t(z) * ind[..., None], None, None
         if "right" in w:
-            rp = w["right"]
+            disp, verge, parent = seed
+            lax, lay, _ls = w["lgrid"]
+            tl = torch.tan(lax)
+            dc = disp.reshape(-1)[parent].reshape(lax.shape) if disp is not None else torch.full_like(lax, float("nan"))
+            dc = torch.where(torch.isfinite(dc), dc, tl - torch.tan(lax - verge))     # пара молчит — сведение
+            rax = torch.atan(tl - dc)
+            rp = self._plan(fr.geo, 1, (rax, lay, _to_cam(fr.geo, 1, rax, lay)[2]), w["right"])
             rseen = rp["seen"]
             zr, lr, rc, cr = eye(rp, fr.right, fr.ropp)
             ri = rp["indep"][:n, None].expand_as(rseen).float()
+            zrn, shift = _decorrelate_t(zr) * ri[..., None], lax - rax
             wl, wr = _weights(z, zr, seen, rseen, cl, cr)
             z = _cyc_modes(z, zr, wl, wr)
             lum = wl * lum + wr * lr
@@ -605,7 +636,8 @@ class Eye:
             hue = torch.where(nn > 1e-9, col / nn, col)
             # невидимая клетка — nan, не ноль (серое — тоже прочтение)
             col = torch.where(cs, col, torch.full_like(col, complex(float("nan"), float("nan"))))
-        return {"fz": z, "fhue": hue, "fseen": seen, "flum": lum, "fcol": col}
+        return {"fz": z, "fhue": hue, "fseen": seen, "flum": lum, "fcol": col, "fzl": zln, "fzr": zrn, "fshift": shift,
+                "flseen": lp["seen"], "frseen": None if zrn is None else rseen}
 
 
 _DEFAULT: "Eye | None" = None

@@ -38,13 +38,14 @@ def eye_moment(rt, frame, frame_right, law: dict, dt: float) -> dict:
     with rt._core:
         want = rt.place.next_layout()                                  # что ждёт место — до шага мира
     took = rt.body.take(law)                                           # одно чтение интегралов тела на шаг
-    own = rt.head.feel(took, law)                                      # своё движение головы — прежде, чем глаз двинется
+    own = rt.head.feel(took, law, rt.body.flow)                        # своё движение головы — прежде, чем глаз двинется
     rt.path.face(own)                                                  # пространство тела поворачивается с головой
     gaze, eye, saccade = rt.gaze.now(own["turn"], own["flip"])
     arc = rt.acts.arc(rt.body.arc(MOMENT_S))                           # дуга, по которой тело идёт
     odo = rt.body.pose_at(own["when"])                                 # поза тела на времени кадра
     m = rt.vision.see(frame, frame_right, gaze, eye, saccade, own, law, rt.path.rider(rt.body.flow, arc, law, odo, gaze, own))
-    rt.body.see_pace(rt.path.read(m, own, odo, law))                   # что записал шаг: свидетели, горизонт, что стоит, свой ход
+    rt.path.read(m, own, odo, law)                                     # что записал шаг: свидетели, горизонт, что стоит
+    rt.body.see_pace(m["field"].travel, own["step_s"], law)            # свой ход поля держит уровень хода тела
     going = rt.acts.going(law, rt.body.flow)                           # темп своего акта; без отолитов тела нет — None
     rt.path.lie(arc, going, odo, law)                                  # путь по дуге, по которой тело идёт, ждёт исхода
     memory(rt, m)                                                      # вид под глазом — вещам, раскладка — местам

@@ -64,10 +64,10 @@ class Recording:
     @property
     def law(self) -> dict:
         """Закон источника: оптика записи ⊕ высота глаза записи (без столбца — объявление `carla_host`) ⊕ его объявления."""
-        from world.carla_host import CARLA_BASELINE_M, EYE_H_M, G_MS2
+        from world.carla_host import CARLA_BASELINE_M, CARLA_PIVOT_M, EYE_H_M, G_MS2
         law = {"fov_deg": self._optics[0], "toe": self._optics[1],
                "eye_h": float(EYE_H_M) if self._eye_h is None else self._eye_h,
-               "baseline": float(CARLA_BASELINE_M), "gravity": float(G_MS2)}
+               "baseline": float(CARLA_BASELINE_M), "gravity": float(G_MS2), "pivot": float(CARLA_PIVOT_M)}
         if self._half is not None:
             law["half"] = self._half
         return law

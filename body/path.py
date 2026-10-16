@@ -382,7 +382,7 @@ class Cone:
             row = _torch.cat([_torch.as_tensor(t).reshape(-1).double() for t in
                               (out["fresh"], out["saw_ground"], out["stand"], out["points"], out["loom"], out["anyq"],
                                out["scene"], out["flow_ss"], out["flow_n"], out["eyes_ss"], out["eyes_n"], out["D"],
-                               out["D_ok"], out["fovea"], out["votes"])])
+                               out["D_ok"], out["votes"])])
             return row, out["lines"].float()
         return SimpleNamespace(fn=fn)
 
@@ -392,22 +392,21 @@ class Cone:
         wit = self._witness
         return wit is not None and wit["source"] == source and len(wit["flow"]) == default_eye().rings
 
-    def read(self, m, own, odo, law) -> "tuple | None":
+    def read(self, m, own, odo, law) -> None:
         """ПУТЬ — ЧТЕНИЕ ПОЛЯ: записанное шагом (`cells_t`, клетки стоячего поля снимка `m`) → свидетели, горизонт и память тела
         (`keep`) по позе тела `odo` на времени кадра; путь ложится следом (`lie`). Сменилась камера взгляда — свидетели заново
-        (записи нет — нечему свидетельствовать). → свидетель своего хода (`_pace`) или None."""
+        (записи нет — нечему свидетельствовать)."""
         sight = m["sight"]
         with self._lock:
             if m["cells"] is not None and not self._same_camera(sight.source):
                 self._witness = lived(sight.source, int(np.asarray(sight.ecc).size))
-            self._seen, pace = self._read(m, own, self._eyes(odo, law), float(odo[3]))
-            return pace
+            self._seen = self._read(m, own, self._eyes(odo, law), float(odo[3]))
 
     def _read(self, m, own, eyes, t: float) -> tuple:
-        """→ ({loom, flow} этого взгляда; None — записи нет, свидетель своего хода | None)."""
+        """→ {loom, flow} этого взгляда; None — записи нет."""
         cells, field, step_s = m["cells"], m["field"], float(own["step_s"])
         if cells is None or not step_s > 0.0:
-            return None, None
+            return None
         self._look_s = step_s
         row, lines = cells
         r, sp = field.ecc.size, field.alpha.size
@@ -423,7 +422,7 @@ class Cone:
         points = take(3 * n).reshape(r, sp, 3)
         loom, anyq, scene = take(3)
         flow_ss, flow_n, eyes_ss, eyes_n = take(r), take(r), take(r), take(r)
-        d_seen, d_ok, fovea = take(3)
+        d_seen, d_ok = take(2)
         votes = take(dist_cells().size)
         wit = self._witness
         wit["flow"].live(flow_ss, flow_n, t)
@@ -442,28 +441,7 @@ class Cone:
         er = 1.0 / np.tan(np.clip(e[:, 2], 1e-6, None))
         self.keep(np.r_[np.c_[pts, np.full(len(pts), t)], kept], np.c_[er, er * np.tan(e[:, 1]), e[:, 3:10]],
                   points[stand & ~fresh], eyes, t)
-        return out, self._pace(m, own, float(fovea), wit, step_s)
-
-    def _pace(self, m, own, fovea: float, wit, step_s: float) -> "tuple | None":
-        """СВИДЕТЕЛЬ СВОЕГО ХОДА — трансляционный VOR (Paige & Tomko 1991; Laurens & Angelaki 2011): держимое фовеей сбоку от
-        фокуса расширения уходит от него своим параллаксом `v·n·sin β`; близость `n` — диспаритет фовеи в мере узора пары;
-        сдвиг под фовеей читан в доле магно (`InnerEye.magno`: свой скачок гасит чтение хода), точность — в той же доле. →
-        (ход вдоль своего хода, высот глаза/с; его дисперсия) или None — магно молчало, не видит парой, узор не прожит."""
-        D, mg = wit["D"].center(), float(m["field"].magno)
-        if not mg > 0.0 or D is None or not D > 0.0 or not np.isfinite(fovea) or not fovea > 0.0:
-            return None
-        g = m["sight"].gaze
-        u = np.array([float(g[0]) - float(own["ahead"]), float(g[1])])        # от фокуса расширения к держимому, рад
-        beta = float(np.hypot(*u))
-        near = fovea / D                                                     # 1/высота глаза
-        lever = near * np.sin(beta)
-        if not lever > 0.0:
-            return None
-        par = (np.asarray(m["field"].held_shift(), dtype=float) + np.asarray(own["turn"], dtype=float)) @ (u / beta)
-        v = float(par) / step_s / lever / mg
-        sd = float(wit["eyes"].of()[0])
-        var = (float(m["field"].sigma[0]) / step_s / lever / mg) ** 2 + (v * sd / fovea) ** 2
-        return (-v if self._back else v), var
+        return out
 
     def lie(self, arc: float, going, odo, law) -> None:
         """Путь ложится по дуге, по которой тело идёт (`arc`), от того, что прочёл взгляд (`read`); края на этой дуге ложатся в

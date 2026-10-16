@@ -216,9 +216,9 @@ def record_steps(rt, sim) -> list:
     last = {"neck": None, "took": None, "own": None, "m": None, "views": eyes.views}
     _feel, _see, _moment = rt.head.feel, rt.vision.see, rt.place.moment
 
-    def feel(took, law):
+    def feel(took, law, pace):
         last["took"] = took                                      # поворот и время, съеденные шагом (`Body.take`)
-        return _feel(took, law)
+        return _feel(took, law, pace)
 
     def see(*a, **kw):
         m = _see(*a, **kw)

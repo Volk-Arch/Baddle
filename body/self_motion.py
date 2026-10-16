@@ -8,11 +8,20 @@ import math
 import threading
 from collections import deque
 
-#: постоянная вестибулярных законов, с — запас скорости (velocity storage: Raphan, Matsuo & Cohen 1979, 15…20 с; приор
-#:   «стою» — Laurens & Angelaki 2011): за неё ход отолитов тает к покою и наклон тянется к тому, что отолит говорит один;
-#:   окно прожитых свойств тела (`BODY_WINDOW_S`, минуты) — не закон канала
-VESTIBULAR_S = 20.0
-from house.laws import MOMENT_S
+import numpy as np
+
+#: ВНУТРЕННЯЯ МОДЕЛЬ ТЯЖЕСТИ (Laurens & Angelaki 2017, eLife 6:e28074, Methods): врождённый приор «ускорения нет» — σ_A,
+#:   шум афферента отолита σ_F, в долях g, на шаге модели DT_LA (интенсивности σ²·DT_LA — от шага не зависят); вращение
+#:   приором σ_Ω, глазом σ_VIS, каналом σ_CANAL (рад/с) — наклон блуждает тем, чего не чувствует ни глаз, ни канал
+SIGMA_A, SIGMA_F, DT_LA = 0.3, 0.002, 0.01
+SIG_OMEGA, SIG_VIS, SIG_CANAL = 0.7, 0.12, 0.175
+#: ХОД ТАЕТ (Igor 10-16: «берём»): утечка скорости в модели наблюдателя, горизонталь (Newman 2009; Nooij et al. 2016,
+#:   Appendix 1) — инерциальный канал скорости не держит, уровень держит глаз; приор хода — до размаха чтения глаза
+PACE_LEAK_S = 16.67
+PACE_SPAN = 30.0                  # высот глаза/с — неуверенность хода при пробуждении: что глаз пары может прочесть
+#: доверие глазу — популяция законов (10^0 … 10^−4 через полдекады), взвешенных свидетельством мира: чтение поля сжато
+#:   соседством клеток, во сколько — учит ошибка мира, не правило
+EYE_TRUST = 10.0 ** (-0.5 * np.arange(9))
 from vision.eye import EYE_RANGE_DEG
 
 #: ЦЕПЬ «ГЛАЗ → ГОЛОВА»: свой ход глаза без головы — анатомия; голова держит взгляд, пружиной своего хода до четверти оборота;
@@ -50,12 +59,14 @@ class Head:
         self.back = None                 # голова смотрит назад; None — ещё не смотрела
         self.neck = 0.0                  # шея этого шага, рад
 
-    def feel(self, took, law) -> dict:
+    def feel(self, took, law, pace: float) -> dict:
         """Своё движение за шаг, до движения глаза (VOR): взятое тела за шаг (`Body.take`: поворот, тангаж, время, когда) ⊕
         шея = поворот головы; голова встаёт, как прочувствовала. `neck` закона источника кадра — шея, рад (у тела без шеи ключа
-        нет); смотрит ли голова назад — передача мира (`gear`): тело идёт туда, куда она смотрит. КУДА ИДЁТ ТЕЛО В ГОЛОВЕ —
-        одно чувство шеи (туловище в голове: Mergner и др. 1991): `ahead` = полоборота назад − шея, по кругу. → {step_s, turn,
-        when, back, neck (None — шеи нет), ahead — рад, flip — обернулась или вернулась}."""
+        нет); смотрит ли голова назад — передача мира (`gear`): тело идёт туда, куда она смотрит. КУДА ИДЁТ ГЛАЗ В ГОЛОВЕ —
+        чувство шеи (туловище в голове: Mergner и др. 1991) ⊕ кинематика твёрдого тела: глаза впереди оси поворота (`pivot`
+        закона источника, м) в повороте идут вбок поворотом × плечом — `ahead` = полоборота назад − шея ⊕
+        atan2(ω·плечо, |ход|) знаком передачи (`pace` — ход тела, высот глаза/с): стоя — прямо, поворот на месте — вбок. →
+        {step_s, turn, when, back, neck (None — шеи нет), ahead — рад, flip — обернулась или вернулась}."""
         neck = float(law["neck"]) if "neck" in law else None
         self.when = float(took[3])
         step_s = 0.0 if self._when_prev is None else max(0.0, self.when - self._when_prev)   # с
@@ -68,8 +79,11 @@ class Head:
         back = gear(law) < 0.0
         flip = self.back is not None and back != self.back
         self.back, self.neck = back, 0.0 if neck is None else neck
+        lever = float(law["pivot"]) / float(law["eye_h"]) if "pivot" in law else 0.0
+        rate = float(took[0]) / float(took[2]) if float(took[2]) > 0.0 else 0.0
+        side = gear(law) * math.atan2(rate * lever, abs(float(pace)))
         return {"step_s": step_s, "turn": turn, "when": self.when, "back": back, "neck": neck,
-                "ahead": math.remainder(math.pi * back - self.neck, 2.0 * math.pi), "flip": flip}
+                "ahead": math.remainder(math.pi * back - self.neck + side, 2.0 * math.pi), "flip": flip}
 
 
 def _locked(law):
@@ -85,15 +99,17 @@ def _locked(law):
 class Body:
     """Своё движение между кадрами; тонкий такт и миг глаза — два потока, тело держит свой замок."""
 
-    __slots__ = ("flow", "_sd", "yaw_sum", "pitch_sum", "t_sum", "_seen", "x", "y", "walked", "_hist", "_seen_at", "_tilt",
-                 "_run", "_lock")
+    __slots__ = ("flow", "_sd", "yaw_sum", "pitch_sum", "t_sum", "_seen", "x", "y", "walked", "_hist", "_seen_at",
+                 "_v", "_th", "_P", "_ev", "_lock")
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
-        self.flow = 0.0                # ХОД, доля высоты глаза/с; просыпается стоя
-        self._sd = 0.0                 # его неуверенность, высот глаза/с
-        self._tilt = None              # наклон, рад (нос вверх +); None — не чувствовало
-        self._run = None               # (часы тела, сила) с тех пор, как сила неизменна; None — не чувствовало
+        self.flow = 0.0                # ХОД, доля высоты глаза/с — смесь законов популяции; просыпается стоя
+        self._sd = PACE_SPAN           # его неуверенность, высот глаза/с
+        self._v = None                 # ход каждого закона популяции доверия глазу; None — не чувствовало
+        self._th = None                # наклон каждого закона, рад (нос вверх +)
+        self._P = None                 # неуверенность (ход·ход, ход·наклон, наклон·наклон) каждого закона
+        self._ev = None                # свидетельство мира каждого закона, лог
         # интегралы бегут, не обнуляясь: пишет `sense`, `take` читает разность — пришедшее посреди шага достаётся следующему
         self.yaw_sum = 0.0      # рад
         self.pitch_sum = 0.0    # тангаж, рад
@@ -115,55 +131,91 @@ class Body:
     def sense(self, law, dt: float) -> None:
         """Закон источника тонкого тика → приращение каналов, отолитов, часов и позы: поворот и тангаж за тик, продольная сила
         и тяжесть в мере роста тела (высота глаза — анатомия из закона); `t` закона — время мира кадра. Зовёт его лишь дверь
-        тела (`Runtime.thin`) и лишь с отолитами (`lives`); канал тангажа — если объявлен. Отолит не отличает наклона от
-        разгона: ХОД = ∫(сила − тяжесть, повёрнутая каналами) — внутренняя модель тяжести (Merfeld и др. 1999); наклон тянется к
-        тому, что отолит говорит один, за постоянную вестибулярного закона (`VESTIBULAR_S`; соматогравитация; первая сила мира
-        — тяжесть: тело просыпается стоя). ХОД РЕЛАКСИРУЕТ К ПРИОРУ «СТОЮ» тем же законом (постоянного хода отолит не
-        чувствует — Laurens & Angelaki 2011); неуверенность хода растёт всем, чем он сдвинулся сам, и тает свидетелем глаза (`see_pace`).
-        ПОКОЙ — сила неизменна целый миг (`MOMENT_S`): фазические афференты отолита, что кодируют смену силы, молчат
-        (Fernández & Goldberg 1976), нет вибрации качения — тело стоит: запас скорости разряжен (ход 0, его неуверенность 0), тяжесть прочитана
-        заново; без него ошибка наклона от торможения читалась на стоянке разгоном весь запас скорости (фантомный ход).
-        Время назад — другой мир: тело просыпается стоя. ПОЗА — один интеграл на такт: ход за такт по курсу каналов (`x`,
-        `y`) и пройденное (`walked`) — пишет только тонкий такт."""
+        тела (`Runtime.thin`) и лишь с отолитами (`lives`); канал тангажа — если объявлен. ОДИН ЗАКОН ТЕЛА — ход ⊕ наклон:
+        отолит чувствует силу = ускорение ⊕ тяжесть при наклоне (Merfeld, Zupan & Peterka 1999); что из силы — ускорение,
+        что — наклон, решает внутренняя модель с врождённым приором «ускорения нет» (Laurens & Angelaki 2017): долгая сила
+        уходит в наклон сама, без правила покоя; наклон блуждает тем вращением, которого не чувствуют канал или глаз. Ход
+        тает (утечка наблюдателя — Newman 2009; Nooij et al. 2016): уровень держит глаз (`see_pace`). Время назад — другой
+        мир: тело просыпается стоя, первая сила может быть вся разгоном. ПОЗА — один интеграл на такт: ход за такт по курсу
+        каналов (`x`, `y`) и пройденное (`walked`) — пишет только тонкий такт."""
         dt = float(dt)                    # с мира; 0 — первый кадр
         at = float(law["t"])
         eh = float(law["eye_h"])
-        push, g = float(law["g_lon"]) / eh, float(law["gravity"]) / eh
+        f, g = float(law["g_lon"]) / eh, float(law["gravity"]) / eh
         if self._hist and at < self._hist[-1][0]:
             self._hist.clear()
-            self.flow, self._sd, self._tilt, self._run = 0.0, 0.0, None, None
+            self._v = None
+        if self._v is None:
+            r = max(-1.0, min(1.0, f / g))
+            n = EYE_TRUST.size
+            self._v, self._th, self._ev = np.zeros(n), np.full(n, math.asin(r)), np.zeros(n)
+            self._P = np.tile([PACE_SPAN * PACE_SPAN, 0.0, r * r], (n, 1))
         self.yaw_sum += float(law["yaw_rate"]) * dt
         # носом вверх — плюс; канала тангажа нет (запись) — тангаж тела не меняется
-        self.pitch_sum += float(law["pitch_rate"]) * dt if "pitch_rate" in law else 0.0
+        canal = "pitch_rate" in law
+        self.pitch_sum += float(law["pitch_rate"]) * dt if canal else 0.0
         self.t_sum += dt
-        if dt > 0.0 and (self._run is None or push != self._run[1]):
-            self._run = (self.t_sum, push)                      # сила сменилась — ряд заново
-        rest = self._run is not None and self.t_sum - self._run[0] >= MOMENT_S
-        lean = math.atan2(push, math.sqrt(max(g * g - push ** 2, 0.0))) - self.pitch_sum
-        keep = math.exp(-dt / VESTIBULAR_S)
-        self._tilt = lean if self._tilt is None or rest else lean + (self._tilt - lean) * keep
-        a = (push - g * math.sin(self._tilt + self.pitch_sum)) * dt
-        self._sd = 0.0 if rest else self._sd + abs(a) + (1.0 - keep) * abs(self.flow)   # неуверенность — чем сдвинулся не глазом
-        self.flow = 0.0 if rest else keep * self.flow + a
+        if dt > 0.0:
+            P = self._P
+            if canal:
+                self._th += float(law["pitch_rate"]) * dt
+            so = SIG_OMEGA * SIG_OMEGA
+            sense = SIG_CANAL * SIG_CANAL if canal else SIG_VIS * SIG_VIS        # без канала наклон ведёт поворот поля
+            P[:, 2] += so * sense / (so + sense) * DT_LA * dt
+            ra, rf = (SIGMA_A * g) ** 2 * DT_LA / dt, (SIGMA_F * g) ** 2 * DT_LA / dt
+            c, sn = np.cos(self._th), np.sin(self._th)
+            y = f - g * sn
+            h = g * c
+            S = h * h * P[:, 2] + ra + rf
+            kv, kt, ka = h * P[:, 1] / S, h * P[:, 2] / S, ra / S
+            a = ka * y
+            svv, svt, stt = P[:, 0] - kv * kv * S, P[:, 1] - kv * kt * S, P[:, 2] - kt * kt * S
+            sva, sta, saa = -kv * ka * S, -kt * ka * S, ra - ka * ka * S
+            self._v = self._v + kv * y + a * dt
+            self._th = self._th + kt * y
+            keep = math.exp(-dt / PACE_LEAK_S)
+            P[:, 0] = keep * keep * (svv + 2.0 * dt * sva + dt * dt * saa)      # ход меняется лишь ускорением
+            P[:, 1] = keep * (svt + dt * sta)
+            P[:, 2] = stt
+            self._v *= keep
+            self._mix()
         step = self.flow * dt                                   # ход такта — по курсу каналов
         self.x += step * math.cos(self.yaw_sum)
         self.y += step * math.sin(self.yaw_sum)
         self.walked += abs(step)
         self._hist.append((at, self.yaw_sum, self.pitch_sum, self.t_sum, self.x, self.y))
 
+    def _mix(self) -> None:
+        """Ход тела — смесь законов популяции весом их свидетельства (ни один не выбран)."""
+        w = np.exp(self._ev - self._ev.max())
+        w /= w.sum()
+        self.flow = float((w * self._v).sum())
+        self._sd = math.sqrt(max(float((w * (self._P[:, 0] + self._v * self._v)).sum()) - self.flow * self.flow, 0.0))
+
     @_locked
-    def see_pace(self, seen) -> None:
-        """СВИДЕТЕЛЬ ГЛАЗА — ход, прочтённый трансляционным VOR (`Cone._pace`: ход, его дисперсия; None — не видел): сводится с
-        интегралом отолитов по точности (Калман 1960; зрение и вестибулярный ход — Zacharias & Young 1981)."""
-        if seen is None:
+    def see_pace(self, travel, step_s: float, law) -> None:
+        """ГЛАЗ ДЕРЖИТ УРОВЕНЬ ХОДА: свой ход поля за шаг взгляда (`InnerEye.travel`: среднее и дисперсия, баз глаз за шаг; nan —
+        не прочтён) — в высотах глаза/с базой пары и высотой глаза закона источника, знак — передачей мира (поле читает ход
+        туда, куда тело идёт); каждый закон популяции берёт его с доверием своей гипотезы (Калман; наклон правится через
+        ковариацию — MacNeilage et al. 2007) и копит свидетельство того, как глаз предсказал его ход."""
+        s, var = float(travel[0]), float(travel[1])
+        if self._v is None or not (np.isfinite(s) and np.isfinite(var)) or not step_s > 0.0:
             return
-        v, var = float(seen[0]), float(seen[1])
-        own = self._sd * self._sd
-        if not own + var > 0.0:
-            return
-        k = own / (own + var)
-        self.flow += k * (v - self.flow)
-        self._sd *= math.sqrt(1.0 - k)
+        k = float(law["baseline"]) / (float(law["eye_h"]) * float(step_s))
+        obs = gear(law) * s * k
+        R = max(var, 1e-12) * k * k / EYE_TRUST
+        P = self._P
+        S = P[:, 0] + R
+        e = obs - self._v
+        g0, g1 = P[:, 0] / S, P[:, 1] / S
+        self._v = self._v + g0 * e
+        self._th = self._th + g1 * e
+        p00, p01, p11 = P[:, 0].copy(), P[:, 1].copy(), P[:, 2].copy()
+        P[:, 0] = p00 - g0 * p00
+        P[:, 1] = p01 - g0 * p01
+        P[:, 2] = p11 - g1 * p01
+        self._ev += -0.5 * (e * e / S + np.log(2.0 * math.pi * S))
+        self._mix()
 
     @_locked
     def arc(self, moment: float) -> "tuple | None":

@@ -226,10 +226,6 @@ def cells_t(c, fine, q, mu, seen, disp, fuse, fz, flum, fseen, foe, g, a, R: int
     am = c.area64[:, None] * moves
     scene = torch.where(am.sum() > 0.0, (am * torch.clamp(torch.nan_to_num(q), min=0.0)).sum() / torch.clamp(am.sum(), min=1e-12),
                         torch.full_like(G, float("nan"))) / step_s
-    fov = torch.zeros_like(fused)
-    fov[0] = True
-    fv = fov & fused
-    fovea = torch.where(fv.any(), (d0 * fv).sum() / torch.clamp(fv.sum(), min=1), torch.full_like(G, float("nan")))
     eyes = torch.isfinite(ed) & torch.isfinite(sd)
     saw_ground = (eyes & (ed <= sd)) | (~eyes & torch.isfinite(eq) & torch.isfinite(sq) & (eq <= sq))
     whole, lx, lb, lr = ground_lines(fz, flum, fseen, fine, fx, fy, stood)
@@ -247,5 +243,5 @@ def cells_t(c, fine, q, mu, seen, disp, fuse, fz, flum, fseen, foe, g, a, R: int
     votes = torch.zeros(PER_OCTAVE * OCTAVES, dtype=torch.float64, device=lw.device).index_add_(0, bins, lw.double())
     return {"fresh": fresh, "stand": stand, "points": points, "saw_ground": saw_ground,
             "loom": loom, "anyq": torch.isfinite(q).any(), "scene": scene, "flow_ss": flow_ss, "flow_n": flow_n,
-            "eyes_ss": eyes_ss, "eyes_n": eyes_n, "D": seen_d, "D_ok": d_ok & flows, "fovea": fovea, "votes": votes,
+            "eyes_ss": eyes_ss, "eyes_n": eyes_n, "D": seen_d, "D_ok": d_ok & flows, "votes": votes,
             "lines": torch.cat([whole[..., None].double(), lx[..., None], lb[..., None], readings], dim=-1)}
