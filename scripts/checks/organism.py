@@ -38,7 +38,7 @@ def _look(rt, view, saccade: bool) -> "str | None":
     """Глаз играется мигом органа вещи (`ThingFloor.moment`, под замком ядра): вид под взглядом звучит вещам на кадр, мир
     неподвижен; саккада — начало входа. → вещь, которую глаз ведёт."""
     with rt._core:
-        return rt.thing.moment(view, (0.0, 0.0), saccade, np.zeros_like, rt._clock)
+        return rt.thing.moment(view, (0.0, 0.0), saccade, np.zeros_like)
 
 
 def _failed(part: str) -> Bar:
@@ -99,9 +99,10 @@ def _thought_name_bundle(bars: list) -> None:
     bars.append(Bar("связка: узлов после загрузки", f"{n2} из {n1}", "=", n2 == n1))
     bars.append(Bar("связка: масса после загрузки", f"{mass(b2):.2f} из {mass(bc):.2f}", "= (±0.005)",
                     abs(mass(b2) - mass(bc)) < 0.005))
-    nm = rt2.thing.thing_word(w)[0]                            # вещь — сборка среды: её ключ переживает связку
-    name2 = b2.label(nm) if nm else None
-    bars.append(Bar("связка: имя вещи после загрузки", f"{name2}", f"= {name}", name2 == name))
+    nm0 = tf.thing_word(w)[0]
+    nm = rt2.thing.thing_word(w)[0]                            # вещь — сборка среды: её ключ и имя переживают связку
+    name2 = b2.label(nm) if nm else None                       # форма — по тому, что присутствует сейчас (печать)
+    bars.append(Bar("связка: имя вещи после загрузки", f"{nm} ({name2}) из {nm0} ({name})", "то же имя", nm is not None and nm == nm0))
     rt2.live(10.0)
     bars.append(Bar("загруженный дом живёт 10 с", "живёт", "без исключений", True))
 

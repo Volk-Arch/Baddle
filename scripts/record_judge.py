@@ -45,7 +45,7 @@ import numpy as np  # noqa: E402
 
 if {m for a in sys.argv[1:] for m in a.split(",") if m} != {"talk"}:
     pin()                    # прежний судья разговора не пинил: час суток стены, cudnn по таймингам — talk живёт так же
-from memory.field import NAME, THING, WORD  # noqa: E402
+from memory.field import THING, WORD  # noqa: E402
 from world.record import POSE_COLS, open_set  # noqa: E402
 
 #: режим → (запись по умолчанию, подача); подачей «live» (кадр ⊕ часы субстрата) режимы одной записи делят проход
@@ -272,7 +272,7 @@ class Names:
         #   первом же кадре, 50 мс: рот не успевал назвать, называние картинки у человека ~600 мс — Indefrey & Levelt 2004)
         if t is not None and t not in self.retaught and self.run_n >= HOLD:
             # два свидетеля до формы: к какому имени она выступает звуком и чьей памяти знаком вид
-            snd = bc.recall(NAME, bc.project(rt.ear.code(FORMS[t][2])))[0]
+            snd = bc.lexeme_of_sound(bc.project(rt.ear.code(FORMS[t][2])))
             seen = None if w is None else rt.thing.thing_word(w)[0]
             heard = self.speak(FORMS[t][2])
             lex = self.name_of(FORMS[t][2])
@@ -316,8 +316,8 @@ class Names:
         #   до неё (⊗ у прежнего судьи имён — порядок `set`, то есть хэш-сид процесса: F3 плавал от процесса к процессу)
         f3 = []
         for word in word_at:
-            nm, sc = bc.recall(NAME, bc.project(rt.ear.code(FORMS[word][3])))
-            f3.append((word, FORMS[word][3], LEMMA.get(bc.label(nm)) if nm else None, sc))
+            nm = bc.lexeme_of_sound(bc.project(rt.ear.code(FORMS[word][3])))
+            f3.append((word, FORMS[word][3], LEMMA.get(bc.label(nm)) if nm else None, None))
         stem = os.path.join(tempfile.gettempdir(), f"baddle_record_judge_names_{self.rec.name}_{os.getpid()}")
         np.save(stem + "_rows.npy", np.array(rows, dtype=object), allow_pickle=True)
         np.save(stem + "_see.npy", np.array(self.decisions, dtype=object), allow_pickle=True)
@@ -580,9 +580,9 @@ def place_calls(rt, now) -> list:
     log, pl, eyes = [], rt.place, PlaceEyes(rt)
     _pm = pl.moment
 
-    def moment(f, walked, surprise, when):
+    def moment(f, walked, surprise):
         n0, h0, v0 = len(eyes.num), pl.where(), eyes.views
-        out = _pm(f, walked, surprise, when)
+        out = _pm(f, walked, surprise)
         wi = pl.where_am_i()
         log.append((int(now["i"]), n0, len(eyes.num), h0, pl.where(), float(walked),
                     None if wi is None else float(wi[0]), eyes.views != v0))
@@ -594,7 +594,9 @@ def place_calls(rt, now) -> list:
 def standing(log, rec, frames, name: str) -> Bar:
     """Стоянки записи в проходе (ход < 0.05 м/с подряд ≥ 1 с её времени): часы места — ход, не часы глаза: ВИДОВ места
     не больше ⌈пройденного⌉ (ползучесть одометрии — тело), клетка, где тело, меняется лишь видом (пере-рег. после прогона
-    10-15: «смен 0» спорил с часами места — вид, положенный стоя на новой земле, законно меняет клетку); клеток — печать."""
+    10-15: «смен 0» спорил с часами места — вид, положенный стоя на новой земле, законно меняет клетку); пройденное — ИСТИНА
+    позы записи в высотах глаза (пере-рег. 10-16: счёт хода самого органа — канал подсудимого, фантомный ход его проходил);
+    счёт органа и клеток — печать."""
     sp, fr = rec.poses[:, ISPEED], list(frames)
     spans, a = [], None
     for i in fr + [None]:
@@ -610,13 +612,15 @@ def standing(log, rec, frames, name: str) -> Bar:
         calls = [c for c in log if a <= c[0] <= z]
         before = [c for c in log if c[0] < a]
         w0 = before[-1][5] if before else (calls[0][5] if calls else 0.0)
-        gain = calls[-1][5] - w0 if calls else 0.0
-        out.append((a, z, sum(1 for c in calls if c[7]), sum(1 for c in calls if c[3] != c[4]), gain,
+        organ = calls[-1][5] - w0 if calls else 0.0
+        xy = rec.poses[a:z + 1][:, [IX, IY]]
+        true = float(np.hypot(*np.diff(xy, axis=0).T).sum()) / float(rec.law_at(a)["eye_h"])
+        out.append((a, z, sum(1 for c in calls if c[7]), sum(1 for c in calls if c[3] != c[4]), true, organ,
                     sum(c[2] - c[1] for c in calls)))
     return Bar(f"{name}: стоя ≥ 1 с: видов ≤ ⌈пройдено⌉ · смен клетки ≤ видов",
-               f"стоянок {len(out)} — " + (", ".join(f"{a}…{z}: видов {v} · смен {ch} · пройдено {g:.2f} · клеток {nb}"
-                                                    for a, z, v, ch, g, nb in out) or "—"), "в каждой",
-               all(v <= int(np.ceil(g)) and ch <= v for _a, _z, v, ch, g, _nb in out))
+               f"стоянок {len(out)} — " + (", ".join(f"{a}…{z}: видов {v} · смен {ch} · пройдено {g:.2f} (органом {o:.2f})"
+                                                    f" · клеток {nb}" for a, z, v, ch, g, o, nb in out) or "—"), "в каждой",
+               all(v <= int(np.ceil(g)) and ch <= v for _a, _z, v, ch, g, _o, _nb in out))
 
 
 def places_pass(rec) -> list:

@@ -8,7 +8,11 @@ import math
 import threading
 from collections import deque
 
-from house.laws import BODY_WINDOW_S
+#: постоянная вестибулярных законов, с — запас скорости (velocity storage: Raphan, Matsuo & Cohen 1979, 15…20 с; приор
+#:   «стою» — Laurens & Angelaki 2011): за неё ход отолитов тает к покою и наклон тянется к тому, что отолит говорит один;
+#:   окно прожитых свойств тела (`BODY_WINDOW_S`, минуты) — не закон канала
+VESTIBULAR_S = 20.0
+from house.laws import MOMENT_S
 from vision.eye import EYE_RANGE_DEG
 
 #: ЦЕПЬ «ГЛАЗ → ГОЛОВА»: свой ход глаза без головы — анатомия; голова держит взгляд, пружиной своего хода до четверти оборота;
@@ -82,13 +86,14 @@ class Body:
     """Своё движение между кадрами; тонкий такт и миг глаза — два потока, тело держит свой замок."""
 
     __slots__ = ("flow", "_sd", "yaw_sum", "pitch_sum", "t_sum", "_seen", "x", "y", "walked", "_hist", "_seen_at", "_tilt",
-                 "_lock")
+                 "_run", "_lock")
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self.flow = 0.0                # ХОД, доля высоты глаза/с; просыпается стоя
         self._sd = 0.0                 # его неуверенность, высот глаза/с
         self._tilt = None              # наклон, рад (нос вверх +); None — не чувствовало
+        self._run = None               # (часы тела, сила) с тех пор, как сила неизменна; None — не чувствовало
         # интегралы бегут, не обнуляясь: пишет `sense`, `take` читает разность — пришедшее посреди шага достаётся следующему
         self.yaw_sum = 0.0      # рад
         self.pitch_sum = 0.0    # тангаж, рад
@@ -112,9 +117,12 @@ class Body:
         и тяжесть в мере роста тела (высота глаза — анатомия из закона); `t` закона — время мира кадра. Зовёт его лишь дверь
         тела (`Runtime.thin`) и лишь с отолитами (`lives`); канал тангажа — если объявлен. Отолит не отличает наклона от
         разгона: ХОД = ∫(сила − тяжесть, повёрнутая каналами) — внутренняя модель тяжести (Merfeld и др. 1999); наклон тянется к
-        тому, что отолит говорит один, медленно — законом тела (соматогравитация; первая сила мира — тяжесть: тело
-        просыпается стоя). ХОД РЕЛАКСИРУЕТ К ПРИОРУ «СТОЮ» тем же законом (постоянного хода отолит не чувствует — Laurens &
-        Angelaki 2011); неуверенность хода растёт всем, чем он сдвинулся сам, и тает свидетелем глаза (`see_pace`).
+        тому, что отолит говорит один, за постоянную вестибулярного закона (`VESTIBULAR_S`; соматогравитация; первая сила мира
+        — тяжесть: тело просыпается стоя). ХОД РЕЛАКСИРУЕТ К ПРИОРУ «СТОЮ» тем же законом (постоянного хода отолит не
+        чувствует — Laurens & Angelaki 2011); неуверенность хода растёт всем, чем он сдвинулся сам, и тает свидетелем глаза (`see_pace`).
+        ПОКОЙ — сила неизменна целый миг (`MOMENT_S`): фазические афференты отолита, что кодируют смену силы, молчат
+        (Fernández & Goldberg 1976), нет вибрации качения — тело стоит: запас скорости разряжен (ход 0, его неуверенность 0), тяжесть прочитана
+        заново; без него ошибка наклона от торможения читалась на стоянке разгоном весь запас скорости (фантомный ход).
         Время назад — другой мир: тело просыпается стоя. ПОЗА — один интеграл на такт: ход за такт по курсу каналов (`x`,
         `y`) и пройденное (`walked`) — пишет только тонкий такт."""
         dt = float(dt)                    # с мира; 0 — первый кадр
@@ -123,17 +131,20 @@ class Body:
         push, g = float(law["g_lon"]) / eh, float(law["gravity"]) / eh
         if self._hist and at < self._hist[-1][0]:
             self._hist.clear()
-            self.flow, self._sd, self._tilt = 0.0, 0.0, None
+            self.flow, self._sd, self._tilt, self._run = 0.0, 0.0, None, None
         self.yaw_sum += float(law["yaw_rate"]) * dt
         # носом вверх — плюс; канала тангажа нет (запись) — тангаж тела не меняется
         self.pitch_sum += float(law["pitch_rate"]) * dt if "pitch_rate" in law else 0.0
         self.t_sum += dt
+        if dt > 0.0 and (self._run is None or push != self._run[1]):
+            self._run = (self.t_sum, push)                      # сила сменилась — ряд заново
+        rest = self._run is not None and self.t_sum - self._run[0] >= MOMENT_S
         lean = math.atan2(push, math.sqrt(max(g * g - push ** 2, 0.0))) - self.pitch_sum
-        keep = math.exp(-dt / BODY_WINDOW_S)
-        self._tilt = lean if self._tilt is None else lean + (self._tilt - lean) * keep
+        keep = math.exp(-dt / VESTIBULAR_S)
+        self._tilt = lean if self._tilt is None or rest else lean + (self._tilt - lean) * keep
         a = (push - g * math.sin(self._tilt + self.pitch_sum)) * dt
-        self._sd += abs(a) + (1.0 - keep) * abs(self.flow)       # неуверенность — всё, чем ход сдвинулся не глазом
-        self.flow = keep * self.flow + a
+        self._sd = 0.0 if rest else self._sd + abs(a) + (1.0 - keep) * abs(self.flow)   # неуверенность — чем сдвинулся не глазом
+        self.flow = 0.0 if rest else keep * self.flow + a
         step = self.flow * dt                                   # ход такта — по курсу каналов
         self.x += step * math.cos(self.yaw_sum)
         self.y += step * math.sin(self.yaw_sum)

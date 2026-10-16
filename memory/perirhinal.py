@@ -6,10 +6,10 @@
 ФИКСИРОВАННОГО размера: видов не хранит и с ними не растёт; ёмкость «видел / не видел» на порядки выше припоминания (Standing
 1973; Bogacz & Brown 2003). Знакомость ∈ [0, 1] градуирована, без ворот: средний вес клеток вида против среднего веса слоя —
 столько дал бы невиданный (делительная норма — Carandini & Heeger 2012; знакомость невиданного мала по абсолюту, судит
-отношение — 09-20). Погашенные веса возвращаются к покою масштабированием среды за часы (Turrigiano 2008; `TAU_SCALE_S`) —
-слой не насыщается. Один закон — две коры: периринальная (вид вещи, `memory/things`) и парагиппокампальная (раскладка места,
-`memory/places`; Epstein 2008). Чтения: место (новизна — бдительность вербовки клетки), вещь («похожее видел» рядом с
-припоминанием присутствием), рот (знакомое / впервые)."""
+отношение — 09-20); забывает интерференцией новых видов в своих весах фиксированного размера (Bogacz & Brown 2003), не часами
+масштабирования: повторное подавление периринальной коры держится сутками (Xiang & Brown 1998). Один закон — две коры: периринальная (вид вещи, `memory/things`) и парагиппокампальная (раскладка места,
+`memory/places`; Epstein 2008). Чтения: место (новизна — бдительность вербовки клетки), рот (знакомое / впервые); вещь
+берёт у коры лишь код — её узнаёт среда."""
 from __future__ import annotations
 
 import numpy as np
@@ -23,14 +23,13 @@ class Familiarity:
     """Знакомость одного входа: код против прожитого среднего, зернистый слой (анатомия — сид 0, связка её не несёт), веса к
     выходу (1 — покой: невиданное)."""
 
-    __slots__ = ("_gran", "_w", "_mean", "_n", "_at")
+    __slots__ = ("_gran", "_w", "_mean", "_n")
 
     def __init__(self):
         self._gran = None                  # входы зернистых клеток — строится первым видом своей ширины
         self._w = None                     # веса зернистых клеток к выходу
         self._mean = None                  # прожитый средний вид (единичных) — против него код
         self._n = 0
-        self._at = None                    # час мира последней учёбы; None — в этой жизни не учился (сон не старит)
 
     def code(self, view, learn: bool = True):
         """Вид → код: единичный вид против прожитого среднего видов ДО него, сжатого к нулю на шум своей выборки (James &
@@ -55,9 +54,21 @@ class Familiarity:
             self._mean += (v - self._mean) / self._n
         return x
 
-    def live(self, x, t: float) -> float:
-        """Код `x` прожит в час мира `t`: веса возвращаются к покою за прожитое с прошлой учёбы (масштабирование); сработавшие
-        зернистые клетки — k сильнейших сумм своих входов; выход — их средний вес против среднего слоя; анти-Хебб гасит их веса
+    def codes(self, views):
+        """Виды строками → коды (без учёбы: чтение коры её не меняет), одним проходом — тот же закон, что `code`. → (k, D)."""
+        import torch
+        from house.device import torch_device
+        _t, dev = torch_device()
+        V = torch.as_tensor(np.asarray(views, dtype=np.float64), device=dev).reshape(len(views), -1)
+        V = V / torch.linalg.vector_norm(V, dim=1, keepdim=True).clamp_min(1e-12)
+        if self._mean is None or self._mean.numel() != V.shape[1]:
+            return V
+        m2 = float(self._mean.pow(2).sum())
+        shrink = max(0.0, 1.0 - (1.0 / self._n) / m2) if self._n and m2 > 0.0 else 0.0
+        return V - shrink * self._mean[None, :]
+
+    def live(self, x) -> float:
+        """Код `x` прожит: сработавшие зернистые клетки — k сильнейших сумм своих входов; выход — их средний вес против среднего слоя; анти-Хебб гасит их веса
         в меру новизны (невиданное — до нуля, Ardin et al. 2016; знакомое не пишет). → знакомость до учёбы ∈ [0, 1]."""
         import torch
         on = torch.cat([x.clamp(min=0.0), (-x).clamp(min=0.0)])
@@ -67,21 +78,10 @@ class Familiarity:
         if self._w is None:
             self._w = torch.ones(GRANULE, dtype=torch.float32, device=on.device)
         w = self._w
-        if self._at is not None:
-            self.rest(float(t) - self._at)
-        self._at = float(t)
         a = torch.topk(on[self._gran].sum(dim=1), ACTIVE, sorted=False).indices
         fam = (1.0 - w[a].mean() / w.mean().clamp_min(1e-12)).clamp(0.0, 1.0)
         w[a] *= fam
         return float(fam)
-
-    def rest(self, span: float) -> None:
-        """Погашенные веса возвращаются к покою масштабированием за `span` с (Turrigiano 2008; `TAU_SCALE_S`): за прожитое
-        между учёбами (`live`) и за ночь, что навязал мир, когда его часы не шли (`Runtime.sleep`) — сон масштабирования
-        не останавливает (Tononi & Cirelli 2014)."""
-        from memory.field import TAU_SCALE_S
-        if self._w is not None:
-            self._w.copy_(1.0 - (1.0 - self._w) * float(np.exp(-max(0.0, float(span)) / TAU_SCALE_S)))
 
     def to_dict(self) -> dict:
         """Прожитое для связки: веса к выходу и средний вид (код вида и суммы вещей стоят на нём: без него после загрузки тот
@@ -96,4 +96,4 @@ class Familiarity:
         _t, dev = torch_device()
         self._w = None if d["w"] is None else torch.as_tensor(np.asarray(d["w"], dtype=np.float32), device=dev)
         self._mean = None if d["mean"] is None else torch.as_tensor(np.asarray(d["mean"], dtype=np.float64), device=dev)
-        self._n, self._gran, self._at = int(d["n"]), None, None
+        self._n, self._gran = int(d["n"]), None

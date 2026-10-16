@@ -20,8 +20,8 @@ from house.swallow import swallowed
 
 class PersistenceMixin:
     def _bundle(self) -> dict:
-        """Прожитое органов под замком ядра — каждый отдаёт своё; рабочее (бой, входы глаза, голоса, сторона сна) не
-        переживает сна; давление сна — чтение среды, его связка не несёт."""
+        """Прожитое органов под замком ядра — каждый отдаёт своё; рабочее (бой, входы глаза, голоса) не переживает сна;
+        ночь несёт массу пробуждения (давление сна — прирост над ней)."""
         import time as _time
         with self._core:
             return {
@@ -35,6 +35,7 @@ class PersistenceMixin:
                 "witness": self.path.witness_to_dict(),    # прожитая анатомия глаз — на своей камере
                 "meaning": self.path.meaning_to_dict(),    # смысл прочтённого — прожит исходом акта
                 "acts": self.acts.to_dict(self.body.t_sum),
+                "night": self.night.to_dict(),
             }
 
     def save(self, path: str | Path | None = None) -> dict[str, Any]:
@@ -99,7 +100,9 @@ class PersistenceMixin:
             self.vestibular = vestibular
             self.thing, self.thought = ThingFloor(self), Thought()
             self.thing.wake(data["things"])
-            self.night = Night(self.night.day_s)
+            night = Night(self.night.day_s)
+            night.wake(data["night"])
+            self.night, self._pressure = night, 0.0
             self._arm_heart()                                     # ключи мира погасли — сердце бьётся заново
         self._last_load_note = notes
         self.data_path = source

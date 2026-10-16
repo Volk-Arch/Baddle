@@ -321,10 +321,10 @@ def record_places(rt, truth, seed=None) -> list:
         return (float(np.hypot(tp[0] - tx, tp[1] - ty)) if abs((tp[2] - tyaw + 180.0) % 360.0 - 180.0) < SAME_DEG
                 else float("inf"))
 
-    def place_moment(f, walked, surprise, when):
+    def place_moment(f, walked, surprise):
         tx, ty, tyaw, lap = truth()
         v0, held = eyes.views, eyes.held()
-        out = _pm(f, walked, surprise, when)
+        out = _pm(f, walked, surprise)
         if eyes.views == v0:                         # вида не было: клетка лишь держится
             return out
         here = eyes.last

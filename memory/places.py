@@ -84,9 +84,9 @@ class PlaceFloor:
         mem[lo:] = (na * np.abs(a / na - w / nw)).reshape(hv.amp[lo:].shape).sum(axis=2)
         return np.where(hv.back >= 0, mem.reshape(-1)[np.maximum(hv.back, 0)], 0.0)
 
-    def moment(self, f, walked: float, surprise: float, when: float) -> "str | None":
+    def moment(self, f, walked: float, surprise: float) -> "str | None":
         """Миг места на СВОИХ часах под замком ядра: вид раскладки `f` (`layout`) — раз на высоту глаза хода (`walked`, высот
-        глаза), в час мира `when`; разрыв мира (`surprise` от `TORN`) — вид должен сразу. Вид проживает кора: его код —
+        глаза); разрыв мира (`surprise` от `TORN`) — вид должен сразу. Вид проживает кора: его код —
         раскладка против прожитого среднего раскладок (тот же закон коры, что у вещи: общее улицы места не различает),
         знакомость — до учёбы; код звучит популяции мест с бассейном в его новизну (`BeliefCore.meet`): узнана клетка — она,
         нет — новая, захваченная новизной, со своей раскладкой. Между видами вход клетки длится своей волной. → где тело
@@ -102,9 +102,8 @@ class PlaceFloor:
         if self._since >= 1.0 and np.any(f):
             self._since = 0.0
             v = unit(f)
-            x = self.cortex.code(v)
-            self._fam = self.cortex.live(x, when)
-            here = bc.meet(PLACE, bc.project(x), basin=1.0 - self._fam)
+            self._fam = self.cortex.live(self.cortex.code(v))
+            here = bc.meet(PLACE, bc.project(v), basin=1.0 - self._fam, besides=() if here is None else (here,))
             bc.capture(here)
             self._views = {k: x for k, x in self._views.items() if k in bc}
             if here not in self._views:

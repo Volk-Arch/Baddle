@@ -82,6 +82,7 @@ def _life(seed: int, night: bool) -> dict:
     from memory.places import PlaceFloor
     pin()
     rt = runtime()
+    rt._frame_dt = DT                                              # судья — глаз: кадр держит увиденное своё время
     rt.live(1.0)
     bc = rt.substrate.belief_core
     world = World(seed, PlaceFloor.layout_width())
@@ -97,7 +98,7 @@ def _life(seed: int, night: bool) -> dict:
         # переход между местами судьи — неожиданность из ряда вон, не разрыв (меньше `TORN`)
         memory(rt, {"view": np.zeros(D) if view is None else view, "at": (0.0, 0.0) if at is None else at,
                     "saccade": saccade, "field": STILL, "layout": world.layout(p),
-                    "surprise": HALF_SATURATED if event else 0.0}, rt._clock)
+                    "surprise": HALF_SATURATED if event else 0.0})
         rt.live(DT)
         here = rt.place.where()
         if here is not None and here not in born_at:               # клетка, которой судья ещё не видел, — рождена здесь

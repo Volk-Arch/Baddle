@@ -180,8 +180,10 @@ class Acts:
         # чувство → мышца, микрозона врождённа: ход того, что движется (по двум осям; тяги глаза называет мир), и поворот тела
         #   (руль — звено тела)
         self._muscles: dict = {"moved": Muscle((), 2, INNATE["moved"]), "yaw_rate": Muscle(("steer",), 1, INNATE["yaw_rate"])}
-        self._form: dict = {}            # толчок → W: вид ⊕ 1 → вид после ⊕ удар ⊕ сладкое (дельта-правило)
+        self._form: dict = {}            # толчок → W: вид ⊕ 1 → вид после ⊕ удар ⊕ сладкое (чтение сумм `_sums`)
+        self._sums: dict = {}            # толчок → [Σ x·xᵀ, Σ x·yᵀ, час последней пары] — достаточные суммы формы
         self.mine = None                 # моё этого мига: доля хода клетки, что объясняет копия (кольца × спицы); None — нет
+        self._mine_w = None              # та же карта активностью — объяснённый ход в шуме клетки: вес популяционного вектора
         self._try: dict = {}             # звено → проба, доля диапазона
         self._unarrived = 0.0            # «не приезжаю», мигов
         self._rng = np.random.default_rng(0)
@@ -206,7 +208,7 @@ class Acts:
     def to_dict(self, clock: float) -> dict:
         """Прожитое через сон на часах тела `clock`: звенья тела живут на них, тяги глаза — на часах кадра мира, которые
         другой мир начинает заново (возраста нет)."""
-        return {"form": {k: W.tolist() for k, W in self._form.items()},
+        return {"form": {k: [S[0].tolist(), S[1].tolist()] for k, S in self._sums.items()},
                 "muscles": {k: m.to_dict(clock if set(m.links) & set(BODY_LINKS) else None) for k, m in self._muscles.items()},
                 "danger": self._danger.to_dict()}
 
@@ -214,7 +216,8 @@ class Acts:
         """Пары звеньев тела просыпаются на своём возрасте от часов этого тела `clock` (сон возраста не прибавляет,
         бодрствование — да); пары звеньев глаза возраста не несут (часы кадра сна не переживают): первая пара после сна не
         забывает ничего, как `Lived`."""
-        self._form = {k: np.asarray(W, dtype=float) for k, W in d["form"].items()}
+        self._sums = {k: [np.asarray(xx, dtype=float), np.asarray(xy, dtype=float), None] for k, (xx, xy) in d["form"].items()}
+        self._form = {k: self._read_form(S) for k, S in self._sums.items()}
         self._muscles = {k: Muscle.from_dict(m, clock, INNATE[k]) for k, m in d["muscles"].items()}
         self._danger.restore(d["danger"])
 
@@ -244,7 +247,7 @@ class Acts:
         в мере, в какой два взгляда — одно место (перекрытие фовей, как у магно: Burr, Morrone & Ross 1994). → тяги звеньев,
         что назвал закон источника (`pulls`); звеньев нет — {}."""
         from vision.eye import default_eye
-        self.mine = None                                                 # моё — лишь этого мига
+        self.mine = self._mine_w = None                                  # моё — лишь этого мига
         if not ("act" in law or "pull" in law):
             self._now = None
             return {}
@@ -262,8 +265,7 @@ class Acts:
             same = math.exp(-j2 / (4.0 * float(default_eye().thf) ** 2))
             for k, v in law["act"].items():
                 if float(v) != 0.0:
-                    self._form[k] = self._learned(self._form[k] if k in self._form else np.zeros((x.size, y.size)), x, y,
-                                                  same)
+                    self._learn(k, x, y, same, float(when))
         if "pull" in law and dt > 0.0:
             self._trial(law["pull"], dt)
             # приезд — сладкое мира — гасит пробы в свою меру
@@ -272,22 +274,36 @@ class Acts:
                 self._feel(sight, m["field"], law["pull"], blow > 0.0, dt, float(when))
         return self.pulls([*(law["act"] if "act" in law else ()), *(law["pull"] if "pull" in law else ())], eye)
 
+    def _learn(self, k: str, x, y, same: float, t: float) -> None:
+        """ОТОБРАЖЕНИЕ ТОЛЧКА — достаточные суммы, тот же ученик, что у мышцы: Kalman — Rescorla–Wagner (Dayan & Kakade 2001;
+        Kruschke 2008; Gershman 2015) — ассоциативность есть апостериорная ковариация по каждому направлению вида, а не одна
+        скорость на весь вектор: различие «занято / пусто», малое на общем фоне вида, учится наравне с ним. Пара весит долей
+        одного места `same`, забывание — законом тела (`forget`)."""
+        S = self._sums[k] if k in self._sums else [np.zeros((x.size, x.size)), np.zeros((x.size, y.size)), None]
+        a = forget(S[2], t)
+        S[0] = a * S[0] + same * np.outer(x, x)
+        S[1] = a * S[1] + same * np.outer(x, y)
+        S[2] = t
+        self._sums[k] = S
+        self._form[k] = self._read_form(S)
+
     @staticmethod
-    def _learned(W: np.ndarray, x, y, same: float) -> np.ndarray:
-        """ОТОБРАЖЕНИЕ ТОЛЧКА — клетка дельта-правила (Widrow & Hoff 1960; Rescorla & Wagner 1972): вес растёт ошибкой
-        предсказанного вида после, нормированной входом, скоростью — удивлением (доля несбывшегося, Pearce & Hall 1980) в мере
-        одного места `same`. → новые веса."""
-        d = y - x @ W
-        dd, yy = float(d @ d), float(y @ y)
-        a = same * (dd / (dd + yy) if dd + yy > 0.0 else 0.0)
-        return W + a * np.outer(x, d) / float(x @ x)
+    def _read_form(S) -> np.ndarray:
+        """Веса формы из сумм ⊕ врождённое — ОДНО наблюдение «вид остаётся, ни удара, ни сладкого» (Körding & Wolpert 2004):
+        его вес тает, пока копятся пары. → W (вид ⊕ 1 → вид после ⊕ удар ⊕ сладкое)."""
+        n, m = S[1].shape
+        W0 = np.zeros((n, m))
+        W0[: n - 1, : n - 1] = np.eye(n - 1)
+        return np.linalg.pinv(np.eye(n) + S[0]) @ (W0 + S[1])
 
     @staticmethod
     def _seen_moving(sight, fld, dt: float) -> tuple:
         """Два свидетеля хода в стоячем поле `fld`, рад/с (реафферентация, фон Хольст): держимое (`slip`, читан в доле магно —
-        `InnerEye.magno`) и поле — средний ход клеток со сдвигом меньше σ кольца (однозначность несущей), весом необъяснённого
-        (градуированно, без бара). → (держимое, поле, их свидетельства хода — квадрат хода в дисперсиях своего чтения, клетки
-        (dx, dy, w, x, y) или None)."""
+        `InnerEye.magno`) и поле — средний ход клеток со сдвигом меньше σ кольца (однозначность несущей), каждая весом своего
+        свидетельства: необъяснённое × свой ход в дисперсиях своего кольца — средний по силе ответа (пэрсьют пулит ход по силе
+        сигнала: Lisberger & Ferrera 1997; надёжность — Ernst & Banks 2002), без бара: шумный фон не разбавляет ход вещи. →
+        (держимое, поле, их свидетельства хода — квадрат хода в дисперсиях своего чтения, клетки (dx, dy, w, x, y) или
+        None)."""
         g, slip = float(fld.magno), np.asarray(fld.slip, dtype=float)
         held = slip / (dt * g) if g > 0.0 else np.zeros(2)
         sig = np.asarray(fld.sigma, dtype=float)
@@ -296,7 +312,7 @@ class Acts:
         if mv is None:
             return held, np.zeros(2), h, 0.0, None
         dx, dy, w, cx, cy = mv
-        w = w * (np.hypot(dx, dy) < sig[:, None])
+        w = w * (np.hypot(dx, dy) < sig[:, None]) * (dx * dx + dy * dy) / (sig * sig)[:, None]
         tot = float(w.sum())
         if not tot > 0.0:
             return held, np.zeros(2), h, 0.0, None
@@ -318,6 +334,8 @@ class Acts:
         m.feel(x, f, t, pain)
         if cells is not None:
             self.mine = self._explained(cells, (m.gain @ x) * dt)                 # ожидаемый ход моей вещи за шаг
+            sig = np.asarray(fld.sigma, dtype=float)[:, None]
+            self._mine_w = self.mine * (cells[0] ** 2 + cells[1] ** 2) / (sig * sig)   # активность, не доля (Georgopoulos)
 
     @staticmethod
     def _explained(cells, e) -> np.ndarray:
@@ -345,11 +363,12 @@ class Acts:
         """ТЯГИ ЗВЕНЬЕВ МИГА ГЛАЗА, что назвал закон источника → {звено: тяга}, одним законом звена (`_link`); `eye` — куда
         смотрит глаз (рад, система головы; None — не смотрел): тяга глаза — осторожное обратное мышцы чувства (`Muscle.toward`)
         на промах моего (популяционный вектор `mine` на карте взгляда) до взгляда за миг (моего не видно — к нулю: одни
-        пробы); толчок — у вида под взглядом, глаз прыгнул — 0. Звенья тела тянет `motor`."""
+        пробы; вес клетки — объяснённый копией ход в её шуме, активность, не доля: шумный фон, случайно легший вдоль копии, не
+        «мой»); толчок — у вида под взглядом, глаз прыгнул — 0. Звенья тела тянет `motor`."""
         from vision.eye import cell_dirs, default_eye
         m = self._muscles["moved"]
         to = np.zeros(len(m.links))
-        k = self.mine
+        k = self._mine_w
         if k is not None and eye is not None and float(k.sum()) > 0.0:
             cx, cy = cell_dirs(default_eye().ecc_of(), default_eye().alpha, eye)
             at = (float((k * cx).sum() / k.sum()), float((k * cy).sum() / k.sum()))

@@ -131,12 +131,12 @@ class Gaze:
         g = (float(sight.gaze[0]), float(sight.gaze[1]))
         fx, fy = cell_dirs(fe, pe.alpha, g)
         ior = np.zeros(fx.shape)
-        if self.ior is not None:
-            d = np.stack([fx.ravel(), fy.ravel()], axis=1)
-            src = d - fld.shift_at(d)                                     # откуда пришло содержимое клетки
-            r, k, inside = cell_of(pe, src[:, 0] - self._ior_at[0], src[:, 1] - self._ior_at[1])
-            ior = np.where(inside, self.ior[r, k], 0.0).reshape(fx.shape)
         par = self._geometry()[1]                                        # крупная клетка над мелкой
+        if self.ior is not None:
+            cx, cy = cell_dirs(np.asarray(fld.ecc), np.asarray(fld.alpha), g)
+            sh = fld.shift_at(np.stack([cx.ravel(), cy.ravel()], axis=1))[par]   # поле везёт крупную клетку целиком
+            r, k, inside = cell_of(pe, fx.ravel() - sh[:, 0] - self._ior_at[0], fy.ravel() - sh[:, 1] - self._ior_at[1])
+            ior = np.where(inside, self.ior[r, k], 0.0).reshape(fx.shape)   # откуда пришло содержимое клетки
         ior = ior * (1.0 - np.asarray(fld.unexplained, dtype=float).ravel()[par].reshape(fx.shape))
         D = (fe <= float(eye.thf)).astype(float)[:, None]
         top = D / (1.0 + D)
@@ -153,12 +153,15 @@ class Gaze:
         поля (обычное — порог разряда): блуждание (`saccade_field` ⊕ расхождение с местом, которое ждётся, `mem`), разрыв
         (без того, что предсказала копия своего акта, `mine`), покой — путь одним профилем (`path_rest`: `going` — темп, None —
         тела нет; `reading` — показание пути) ⊕ акт (`wanted` — его целевая волна), в мере самого заметного; побуждение и
-        разрыв гасит слой торможения возврата (`_inhibition`); за вычетом цены держать глаз там — пружина орбиты, с шеей
-        (`own["neck"]`) — всей цепи. ЗОНА ФИКСАЦИИ — бугор на держимой цели: фовея у цели ⊕ клетка, что цель вмещает; её держит
+        разрыв гасит слой торможения возврата (`_inhibition`); за вычетом цены ХОДА — насколько держать глаз там напряжённее,
+        чем там, где он сейчас: разность потенциальной энергии пружины орбиты (Robinson 1964; звено у базы даром — Игорь 09-28),
+        с шеей (`own["neck"]`) — всей цепи: прямо даром, а ход назад к прямому напряжение снимает (возвратная саккада, пила
+        водителя — Lappi & Lehtonen 2013). ЗОНА ФИКСАЦИИ — бугор на держимой цели: фовея у цели ⊕ клетка, что цель вмещает; её держит
         лишь невзятое полем (`taken`; разрыв не держит) — взятый вид глаз отпускает, — и она тормозит клетки накопления.
         Держимая цель едет со сдвигом куска под фовеей (`InnerEye.held_shift`); не покрывает видимого — держать нечем.
         МЫСЛЬ ЗОВЁТ ШАБЛОНОМ: клеткам, что могут разрядиться, `template(коды вида у них с поля)` даёт усиление 0…1 (внимание к
-        признаку — Treue & Martinez-Trujillo 1999; Desimone & Duncan 1995). САККАДА — когда клетка накопления (вне зоны)
+        признаку — Treue & Martinez-Trujillo 1999; Desimone & Duncan 1995); мысль вещи не держит (`template` None) — поле не
+        смещено, виды кандидатов не читаются. САККАДА — когда клетка накопления (вне зоны)
         перешла порог; глаз прыгает в популяционный вектор её бугра (Lee, Rohrer & Sparks 1988), разряд тратит поле."""
         from body.self_motion import EYE_RANGE, HEAD_REACH
         from house.laws import MOMENT_S
@@ -194,8 +197,10 @@ class Gaze:
         rest = top * path_rest(sight, reading, going, own["ahead"], width)
         if wanted is not None and float(wanted.max()) > 0.0:
             rest = rest + top * wanted / float(wanted.max())
-        cost = ((cx / EYE_RANGE) ** 2 + (cy / EYE_RANGE) ** 2 if own["neck"] is None else          # держать глаз там
-                (cx + float(own["neck"])) ** 2 / (EYE_RANGE ** 2 + HEAD_REACH ** 2) + (cy / EYE_RANGE) ** 2)
+        def tension(ax, ay):                                   # держать глаз там: пружина орбиты (с шеей — всей цепи)
+            return ((ax / EYE_RANGE) ** 2 + (ay / EYE_RANGE) ** 2 if own["neck"] is None else
+                    (ax + float(own["neck"])) ** 2 / (EYE_RANGE ** 2 + HEAD_REACH ** 2) + (ay / EYE_RANGE) ** 2)
+        cost = tension(cx, cy) - tension(g0[0], g0[1])          # цена хода — разность напряжений
         drive = prio + broke
         if zone is not None:
             # взятое полем: 1 − Π(1 − μ) (`A = P + μE`); копия своего скачка гасит магно — свой скачок не берёт
@@ -203,7 +208,7 @@ class Gaze:
             drive = np.where(zone, prio * (1.0 - self.taken), drive)
         gain = np.ones_like(prio)
         can = a & (drive * free + rest > ordinary * (1.0 + cost))           # клетки, что могут разрядиться
-        if can.any():
+        if template is not None and can.any():
             codes = view_at(sight, np.stack([cx[can], cy[can]], axis=1), None, fld)     # узнают с поля, как вещь
             if codes is not None:
                 gain[can] = np.clip(np.asarray(template(codes), dtype=float), 0.0, 1.0)

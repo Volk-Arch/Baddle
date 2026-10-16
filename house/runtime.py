@@ -15,6 +15,7 @@ from speech.language import LLMConfig, LLMGateway
 from .bundle import PersistenceMixin
 from .bundle_io import default_data_path
 from house.swallow import swallowed
+from memory.night import SLEEP_S
 
 
 def _default_llm_config() -> LLMConfig:
@@ -45,9 +46,10 @@ class Runtime(PersistenceMixin):
         # разговор: лента реплик, голоса во времени мира, рот — один моторный канал (`speech.conversation.Talk`)
         from speech.conversation import Talk
         self.talk = Talk()
-        # сон — состояние: флип-флоп давления среды против порогов часа суток (`memory.night`)
+        # ночь — давление сна (прирост синаптической массы среды с пробуждения) ⊕ сутки тела (`memory.night`)
         from memory.night import Night
         self.night = Night()
+        self._pressure: float = 0.0                     # давление сна: им делится приём потока мысли
         self._fed_at = float("-inf")                    # с мира, когда двери чувств кормили дом последний раз
         from hearing.ear import Ear
         self.ear = Ear()                                # слух: код и время звука слова; в фазы проецирует среда
@@ -176,24 +178,18 @@ class Runtime(PersistenceMixin):
         for key, ph in items:
             bc.sound(key, ph, self._clock, self._clock + self._frame_dt)
 
-    def sleep(self, span_s: float) -> dict:
-        """НАВЯЗАННАЯ НОЧЬ — факт мира, не ручка органа: мир закрыл двери на `span_s` с (прибор, мир без своих суток); дом
-        засыпает сейчас (`Night.impose`), за ночь всё, что живёт часами мира, проживает свой медленный закон: среда —
-        масштабирование за всю ночь, быстрое — у покоя (`BeliefCore.wake_at`; вещи и места — сборки среды), кора знакомости
-        вещи и места — то же масштабирование своих весов (`Familiarity.rest`); сутки уходят вперёд; часы мира держит
-        источник — ночь их не двигает. Просыпается дом своим законом (`_night_moment`): дверь, кормящая дом, будит. Под
-        замком ядра. → {pressure — давление сна до и после, nodes — живых сборок среды}."""
+    def sleep(self, span_s: float = SLEEP_S) -> dict:
+        """НОЧЬ — консолидация без языка, под замком ядра: за ночь `span_s` с среда понижает синапсы (SHY — `BeliefCore._night`),
+        быстрое отдыхает до покоя (`BeliefCore.wake_at`; вещи и места — сборки среды);
+        проснулся — масса пробуждения нынешняя. Её зовут давление и сутки (`_night_moment`) или мир прибора — навязанная
+        ночь. → {pressure — давление сна до и после, nodes — живых сборок среды}."""
         with self._core:
             bc = self.substrate.belief_core
-            p0 = bc.pressure()
-            was = self.night.asleep
-            self.night.impose(span_s)
-            if not was:
-                self._turn(self._clock)
+            p0 = self.night.pressure(bc.mass())
             bc.wake_at(bc.lived_to, span_s)
-            self.thing.cortex.rest(span_s)
-            self.place.cortex.rest(span_s)
-            return {"pressure": [p0, bc.pressure()], "nodes": int(bc.live.sum())}
+            self.night.woke(bc.mass())
+            self._pressure = 0.0
+            return {"pressure": [p0, self.night.pressure(bc.mass())], "nodes": int(bc.live.sum())}
 
     # ── время ──
 
@@ -206,13 +202,13 @@ class Runtime(PersistenceMixin):
             bc = self.substrate.belief_core
             while True:
                 t = min(self._night_at, self._due[0][0] if self._due else float("inf"), self._clock)
-                for settled in self.thought.moment(bc.live_to(t)):
+                for settled in self.thought.moment(bc.live_to(t, self._pressure)):
                     self._settled(settled)
                 if self._due and self._due[0][0] <= t + 1e-9:          # 1e-9 — округление суммы шагов
                     heapq.heappop(self._due)[2]()
                 elif self._night_at <= t + 1e-9:
                     self._night_at += self.MOMENT_S
-                    self._night_moment(t)
+                    self._night_moment()
                 else:
                     break
             return self._night_at - self._clock
@@ -223,23 +219,16 @@ class Runtime(PersistenceMixin):
         self._due_n += 1
         heapq.heappush(self._due, (float(t), self._due_n, fn))
 
-    def _night_moment(self, t: float) -> None:
-        """Миг сна в час мира `t` (под замком ядра): давление среды против порогов часа (`Night.moment`); вход мира — дверь
-        кормила дом в этот миг или звук ещё звучит — полон: бодрствование держит вход чувств (Moruzzi & Magoun 1949), не
-        знание о прогоне."""
-        was = self.night.asleep
-        fed = t - self._fed_at < self.MOMENT_S or self.talk.end() > t
-        if self.night.moment(self.substrate.belief_core.pressure(), float(fed), self.MOMENT_S) != was:
-            self._turn(t)
-
-    def _turn(self, t: float) -> None:
-        """Флип-флоп перекинулся в час мира `t`: сон держит рот (атония сна — Chase & Morales 1990), пробуждение его
-        отпускает; событие наружу — {asleep, at}."""
-        if self.night.asleep:
-            self.talk.take(self.night)
+    def _night_moment(self) -> None:
+        """Миг сна (под замком ядра): ночь или давление сна (`Night.moment`); давление делит приём потока мысли. Дверь кадра
+        кормила дом в этот миг или речь ещё звучит — сна нет: бодрствование держит вход чувств (Moruzzi & Magoun 1949)."""
+        held = self._clock - self._fed_at < self.MOMENT_S or self.talk.end() > self._clock
+        p = self.night.moment(self.substrate.belief_core.mass(), held, self.MOMENT_S)
+        if p is None:
+            self.sleep()
+            self.emit("night", {"asleep": True, "at": float(self._clock)})
         else:
-            self.talk.said(self.night, t)
-        self.emit("night", {"asleep": self.night.asleep, "at": float(t)})
+            self._pressure = p
 
     def speaks_until(self, voice: str) -> float:
         """С мира, когда смолкнет поставленное голосом `voice` (собеседник, книга, свой) — не раньше, чем сейчас."""
