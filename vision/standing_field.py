@@ -27,8 +27,9 @@ _U_N = 13
 _SHIFT_K = 8
 #: степеней свободы на мелкую клетку: две квадратуры × ориентации на перекрытие огибающих π (σ = ½√(ширина × хорда))
 _DOF = 2.0 * ORIENTS / np.pi
-#: узлы хода s, баз глаз за шаг: s₀·sh(t), шаг t — гладко в нуле и редко вдали (ход за шаг до 64 баз — 7.7 м пары CARLA)
-_S_GRID = 0.005 * np.sinh(np.arange(np.ceil(np.arcsinh(-2.0 / 0.005) / 0.06), np.floor(np.arcsinh(64.0 / 0.005) / 0.06) + 1)
+#: узлы хода s, баз глаз за шаг: s₀·sh(t), шаг t — гладко в нуле и редко вдали; в обе стороны от фокуса (глаз не знает
+#:   наперёд, вперёд ли идёт тело), до 64 баз за шаг — 7.7 м пары CARLA
+_S_GRID = 0.005 * np.sinh(np.arange(np.ceil(np.arcsinh(-64.0 / 0.005) / 0.06), np.floor(np.arcsinh(64.0 / 0.005) / 0.06) + 1)
                           * 0.06)
 
 
@@ -252,7 +253,8 @@ class InnerEye:
         крупная пара (`Eye._read_form`), λ(u) = −(m/2)·ln(1 − B(u)) — и согласием с прошлым взглядом, перенесённым поворотом
         поля `rot` и уходом от фокуса, какой дал бы ход s при её близости n(u): τ(s) = −(m/2)·ln(1 − a); голос клетки —
         маргинал по близости (logsumexp), поле — сумма голосов весом энергии × слияния (бинокулярные клетки движения —
-        Anzai, Ohzawa & Freeman 2001). Голосуют клетки через одну по кольцу и спице: огибающие соседей перекрываются, через
+        Anzai, Ohzawa & Freeman 2001); клетка, что движется сама, голоса за ход не даёт — разбор потока (смесь «стоит в мире ⊕
+        движется сама» на клетку). Голосуют клетки через одну по кольцу и спице: огибающие соседей перекрываются, через
         клетку голоса почти независимы; сдвиги — окном вокруг набегания родителя `q` (большой ход везёт родитель, остаток —
         мелкая); магно `g` гасит на своём скачке. Ход интегрируется на сетке s и уточняется у вершины (численно, не выбор).
         Дисперсия — разброс хода, прочитанного восемью перемежёнными группами клеток (джекнайф: соседи скоррелированы, и ширина
@@ -310,8 +312,8 @@ class InnerEye:
         ss = torch.arange(zl.shape[1], device=zl.device)[None, :].expand(zl.shape[:2])
         groups = torch.nn.functional.one_hot(((rr % 2) * 4 + ss % 4).reshape(-1), 8).float()   # (элементы, 8)
 
-        def field_l(sg):
-            """Голос поля за ход `sg` (узлы, баз глаз за шаг) → (узлы, всё поле ⊕ 8 групп)."""
+        def votes(sg):
+            """Голоса клеток за ход `sg` (узлы, баз глаз за шаг) → (узлы, элементы), лог-правдоподобие «клетка стоит в мире»."""
             qq = sg[:, None, None] * nk[None]                                    # (s, элементы, u)
             dd = psf[None] - torch.atan2(torch.sin(psf)[None], torch.cos(psf)[None] + qq)
             kk = (dd - dpf[None]) / stf[None] + _SHIFT_K
@@ -322,13 +324,24 @@ class InnerEye:
             Ae = Af[None].expand(sg.numel(), -1, -1)
             a = Ae.gather(2, lo) * (1.0 - fr) + Ae.gather(2, lo + 1) * fr
             tau = torch.where(inside, -0.5 * _DOF * torch.log(torch.clamp(1.0 - a, min=1e-6)), torch.zeros_like(a))
-            per = torch.logsumexp(lamf[None] + tau, dim=-1) * om[None]                # (s, элементы)
-            return torch.cat((per.sum(dim=-1, keepdim=True), per @ groups), dim=-1)
+            return torch.logsumexp(lamf[None] + tau, dim=-1)
+        # РАЗБОР ПОТОКА (Rushton & Warren 2005): клетка либо стоит в мире (голос за ход s), либо движется сама — её
+        #   правдоподобие, усреднённое по всем ходам; поровну — незнание: ни одна клетка не накладывает вето на ход поля
         coarse = fc.s_grid32[::4]
-        Lc = field_l(coarse)
+        pc = votes(coarse)
+        wc = torch.zeros_like(coarse)
+        wc[1:-1] = 0.5 * (coarse[2:] - coarse[:-2])
+        wc[0], wc[-1] = 0.5 * (coarse[1] - coarse[0]), 0.5 * (coarse[-1] - coarse[-2])
+        moves = torch.logsumexp(pc + torch.log(wc)[:, None], dim=0) - torch.log(wc.sum())   # (элементы,)
+
+        def field_l(per):
+            """Голоса клеток → голос поля (всё поле ⊕ 8 групп): смесь «стоит ⊕ движется сама» весом клетки."""
+            mix = (torch.logaddexp(per, moves[None]) - float(np.log(2.0))) * om[None]
+            return torch.cat((mix.sum(dim=-1, keepdim=True), mix @ groups), dim=-1)
+        Lc = field_l(pc)
         top = torch.argmax(Lc[:, 0]) * 4
         idx = torch.clamp(top + torch.arange(-8, 9, device=top.device), 0, fc.s_grid32.numel() - 1)
-        Lf = field_l(fc.s_grid32[idx])
+        Lf = field_l(votes(fc.s_grid32[idx]))
         sg, order = torch.sort(torch.cat((coarse, fc.s_grid32[idx])).double())
         L = g * torch.cat((Lc, Lf)).double()[order]                             # (узлы, 1 + 8)
         sw = torch.zeros_like(sg)
