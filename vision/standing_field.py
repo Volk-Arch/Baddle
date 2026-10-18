@@ -33,6 +33,27 @@ _S_GRID = 0.005 * np.sinh(np.arange(np.ceil(np.arcsinh(-64.0 / 0.005) / 0.06), n
                           * 0.06)
 
 
+def turned(xp, tx, ty, a, b) -> tuple:
+    """ПОВОРОТ ГОЛОВЫ ВЕЗЁТ ЛУЧИ ПО СФЕРЕ: луч карты головы (tg tx, tg ty, 1) — откуда он пришёл, когда голова повернулась
+    так, что первым порядком источник — (tx + a, ty + b) (рад): рыскание `a` — вокруг вертикали головы, и вне горизонта луч
+    меняет высоту (tg ty′ = tg ty · cos tx / cos(tx + a)); тангаж `b` — вокруг её поперечной оси (Koenderink & van Doorn
+    1976: поле поворота на сфере). `xp` — numpy или torch. → (tx, ty) источника, рад, карта головы."""
+    X, Y = xp.tan(tx), xp.tan(ty)
+    ca, sa, cb, sb = xp.cos(a), xp.sin(a), xp.cos(b), xp.sin(b)
+    x1, z1 = X * ca + sa, ca - X * sa
+    y2, z2 = Y * cb + z1 * sb, z1 * cb - Y * sb
+    return xp.arctan2(x1, z2), xp.arctan2(y2, z2)
+
+
+def _carried(tx, ty, d, eye) -> tuple:
+    """Сдвиг клетки карты взгляда к источнику её содержимого при сдвиге содержимого `d` (рад, карта взгляда) и своём
+    повороте глаза `eye` за шаг: клетка лежит в карте головы в (`tx`, `ty`); глаз двигает карту, голова — сферу (`turned`).
+    Первым порядком −d. → (ox, oy), рад."""
+    torch, _dev = torch_device()
+    qx, qy = turned(torch, tx, ty, -d[0] - eye[0], -d[1] - eye[1])
+    return qx - tx + eye[0], qy - ty + eye[1]
+
+
 class InnerEye:
     """Стоячее поле в системе головы: моды крупных клеток ⊕ набегание (`loom`) ⊕ плотный слой мелких; шаг — одна запись на кадр,
     наружу — лишь чтения."""
@@ -150,15 +171,18 @@ class InnerEye:
             pop=t(np.concatenate((-q[:0:-1], q)), f64), win={}, key=None, fine=fine)
         return self._c
 
-    def _geo_t(self, foe) -> SimpleNamespace:
-        """Геометрия шага: ход течёт от фокуса расширения `foe` (система взгляда; Gibson 1950) → px, py, ux, uy, psi, fx, fy."""
-        return self._geo_cells(self._dev(), foe)
+    def _geo_t(self, io) -> SimpleNamespace:
+        """Геометрия шага `io`: ход течёт от фокуса расширения (`io.args[2:4]`, система взгляда; Gibson 1950); клетка лежит
+        в карте головы у взгляда (`io.inp[:2]`), свой поворот глаза за шаг — `io.args[6:8]` → px, py, ux, uy, psi, fx, fy,
+        tx, ty, eye."""
+        return self._geo_cells(self._dev(), io)
 
     @staticmethod
-    def _geo_cells(c, foe) -> SimpleNamespace:
+    def _geo_cells(c, io) -> SimpleNamespace:
         """`_geo_t` для сетки `c`."""
         torch, _dev = torch_device()
         px, py = c.px64, c.py64
+        foe = io.args[2:4]
 
         def away(x, y):
             vx, vy = x - foe[0], y - foe[1]
@@ -168,7 +192,8 @@ class InnerEye:
             return (torch.where(at, vx / one, c.cos_al64.expand_as(vx)), torch.where(at, vy / one, c.sin_al64.expand_as(vy)),
                     psi)
         ux, uy, psi = away(px, py)
-        return SimpleNamespace(px=px, py=py, ux=ux, uy=uy, psi=psi, fx=foe[0], fy=foe[1])
+        return SimpleNamespace(px=px, py=py, ux=ux, uy=uy, psi=psi, fx=foe[0], fy=foe[1], tx=io.inp[0] + px,
+                               ty=io.inp[1] + py, eye=io.args[6:8])
 
     def _flow_of(self, q, geo):
         """Ход клетки от фокуса при набегании `q` (до шага содержимое было на луче ближе к фокусу): `ψ − atan2(sin ψ, cos ψ + q)`,
@@ -205,7 +230,7 @@ class InnerEye:
         mu = torch.where(rn > 1e-9, torch.clamp(en / torch.clamp(rn, min=1e-12), 0.0, 1.0), torch.ones_like(rn))
         return torch.where(seen[..., None], P + mu[..., None] * E, P), mu, en, rn
 
-    def _surface(self, fine, d, args, q) -> None:
+    def _surface(self, fine, d, io, q) -> None:
         """Плотный слой: перенос сдвигом `d` (None — первый шаг) ⊕ ходом родителя `q`, впитывание `fine`; светлота и цвет — в
         меру чистоты колбочек, периферия держит увиденное фовеей."""
         torch, _dev = torch_device()
@@ -213,9 +238,10 @@ class InnerEye:
         pt, pl, pc = self.tex, self.lum, self.col
         if d is not None:
             c = self._dev().fine
-            geo = self._geo_cells(c, args[2:4])
+            geo = self._geo_cells(c, io)
             delta = self._flow_of(q.reshape(-1)[c.parent], geo)
-            rings, spokes, w, _dx, _dy = self._nb(geo.px - d[0] - delta * geo.ux, geo.py - d[1] - delta * geo.uy,
+            ox, oy = _carried(geo.tx, geo.ty, d, geo.eye)
+            rings, spokes, w, _dx, _dy = self._nb(geo.px + ox - delta * geo.ux, geo.py + oy - delta * geo.uy,
                                                   c.width64[:, None], c)
             pt = self._plain(self.tex, rings, spokes, w)
             pl, pc = self._plain(self.lum, rings, spokes, w), self._plain(self.col, rings, spokes, w)
@@ -228,16 +254,17 @@ class InnerEye:
         cs = cl * torch.isfinite(fcol.real).to(torch.float32)
         self.col.copy_(torch.where(cs > 0.0, pc + cs * (fcol - pc), pc))
 
-    def _slip_t(self, flum, fseen, d, args):
+    def _slip_t(self, flum, fseen, d, io):
         """Стабилизатор: сдвиг куска мира под фовеей — минимум невязки светлоты фовеи против поля, перенесённого поворотом `d` без
         набегания, по кандидатам (центры клеток фовеи, 0 первым); положение, не фаза (Rashbass 1961; Lisberger 2010) → (2,) рад,
         плоскость взгляда."""
         torch, _dev = torch_device()
         c = self._dev().fine
-        geo = self._geo_cells(c.hold, args[2:4])
+        geo = self._geo_cells(c.hold, io)
         cx = torch.cat((geo.px.new_zeros(1), c.hold.px64))
         cy = torch.cat((geo.py.new_zeros(1), c.hold.py64))
-        rings, spokes, w, _dx, _dy = self._nb(geo.px[None, :] - d[0] - cx[:, None], geo.py[None, :] - d[1] - cy[:, None],
+        ox, oy = _carried(geo.tx, geo.ty, d, geo.eye)
+        rings, spokes, w, _dx, _dy = self._nb((geo.px + ox)[None, :] - cx[:, None], (geo.py + oy)[None, :] - cy[:, None],
                                               c.hold_w64[None, :].expand(cx.numel(), -1), c)
         was = self._plain(self.lum, rings, spokes, w)
         ok = (w.sum(dim=2) > 0.0) & fseen[c.hold_r, c.hold_s][None, :]
@@ -280,8 +307,9 @@ class InnerEye:
         tl = torch.tan(axl)
         n = (tl[..., None] - torch.tan(axl[..., None] - io.fshift.double()[ev][..., None] - sig[:, None, None] * fc.u64)).float()
         kap = (1.0 / torch.sqrt(1.0 + tl * tl + torch.tan(ayl) ** 2)).float()   # Z/R — глубина против дальности луча
-        gf = self._geo_cells(fc, io.args[2:4])
+        gf = self._geo_cells(fc, io)
         px, py, ux, uy, psi = gf.px[ev], gf.py[ev], gf.ux[ev], gf.uy[ev], gf.psi[ev]
+        ox, oy = _carried(axl, ayl, rot, gf.eye)                                # левый глаз, его прошлый взгляд
         step = 0.5 * sig[:, None]
         par = q.reshape(-1)[fc.parent].reshape(fc.shape)[ev]
         dpar = psi - torch.atan2(torch.sin(psi), torch.cos(psi) + par)          # уход родителя от фокуса (`_flow_of`)
@@ -291,8 +319,8 @@ class InnerEye:
         wid = fc.width64[ev[0]][:, None, None]
         # все сдвиги окна одним сбором: (кольца, спицы, 2K+1)
         d = dpar[..., None] + torch.arange(-_SHIFT_K, _SHIFT_K + 1, device=zl.device, dtype=dpar.dtype) * step[..., None]
-        rings, spokes, ww, dx, dy = self._nb(px[..., None] - rot[0] - d * ux[..., None],
-                                             py[..., None] - rot[1] - d * uy[..., None], wid, fc)
+        rings, spokes, ww, dx, dy = self._nb(px[..., None] + ox[..., None] - d * ux[..., None],
+                                             py[..., None] + oy[..., None] - d * uy[..., None], wid, fc)
         ww = ww * self.seen0[rings, spokes].to(ww.dtype)
         ph = fc.k32[rings][..., None] * (dy[..., None] * sth - dx[..., None] * cth)
         Pk = (self.zl0[rings, spokes] * torch.polar(ww[..., None], ph)).sum(dim=-2)
@@ -395,12 +423,13 @@ class InnerEye:
     # ── карта сбора ──
     def _shift_map(self, d, geo, delta=None, rows=None):
         """Откуда клетка берёт содержимое при сдвиге `d` ⊕ ходе `delta` от фокуса (`geo`); `rows` — полоса колец → как
-        `_gather_at`. Собирание, не рассеивание (то дырявит фовею): клетка в θ спрашивает державшую θ − d; одна карта — мир
-        уехал на `d` ≡ взгляд ушёл на `−d`. Ход вперёд — той же картой: лог-полярный источник ближе к фокусу грубее ровно во
-        столько, во сколько мир вырос."""
+        `_gather_at`. Собирание, не рассеивание (то дырявит фовею): клетка спрашивает державшую источник её содержимого —
+        свой поворот глаза сдвигает карту, поворот головы везёт луч по сфере (`_carried`). Ход вперёд — той же картой:
+        лог-полярный источник ближе к фокусу грубее ровно во столько, во сколько мир вырос."""
         c = self._dev()
         lo, hi = (0, self._ecc.size) if rows is None else (int(rows[0]), int(rows[1]))
-        sx, sy = geo.px[lo:hi] - d[0], geo.py[lo:hi] - d[1]
+        ox, oy = _carried(geo.tx[lo:hi], geo.ty[lo:hi], d, geo.eye)
+        sx, sy = geo.px[lo:hi] + ox, geo.py[lo:hi] + oy
         if delta is not None:
             sx, sy = sx - delta[lo:hi] * geo.ux[lo:hi], sy - delta[lo:hi] * geo.uy[lo:hi]
         return self._gather_at(sx, sy, c.width64[lo:hi, None])
@@ -539,7 +568,8 @@ class InnerEye:
         x = c.pop
         src = torch.atan2(torch.sin(geo.psi)[None], torch.cos(geo.psi)[None] + x[:, None, None])  # (канд., кольца, спицы)
         wd = c.width64[:, None].expand_as(geo.psi)
-        ring, spoke, rw, _w = self._gather_at(geo.fx + src * geo.ux - rot[0], geo.fy + src * geo.uy - rot[1], wd)
+        ox, oy = _carried(geo.tx, geo.ty, rot, geo.eye)
+        ring, spoke, rw, _w = self._gather_at(geo.fx + src * geo.ux + ox, geo.fy + src * geo.uy + oy, wd)
         P = (self.V[ring, spoke] * rw).sum(dim=-2)  # (канд., кольца, спицы, ор.)
         agree = (z[None] * torch.conj(P)).sum(dim=-1).real
         nrm = torch.clamp(torch.sqrt((P.real * P.real + P.imag * P.imag).sum(dim=-1)), min=1e-12)
@@ -575,7 +605,7 @@ class InnerEye:
         чьё набегание не знает держит прежнее `loom`; в чтении набегания у неё nan."""
         torch, _dev = torch_device()
         prior, g = io.args[:2], io.args[5]
-        geo = self._geo_t(io.args[2:4])
+        geo = self._geo_t(io)
         loom = self._carry(self.loom, prior, geo)
         rot = prior + g * (self._motion(io.z, prior, geo, io.win, self._flow_of(loom, geo)) - prior)
         read = self._looming(io.z, rot, geo) * io.args[4]
@@ -593,10 +623,10 @@ class InnerEye:
                                    torch.zeros_like(tot))
         self.V.copy_(A)
         self.loom.copy_(q)
-        slip = g * self._slip_t(io.flum, io.fseen, rot, io.args)  # до впитывания светлоты
+        slip = g * self._slip_t(io.flum, io.fseen, rot, io)  # до впитывания светлоты
         cells = None if io.reader is None else self._ride(io, read, g * mu)  # до впитывания слоя
         travel = self._travel_t(io, rot, q, g)
-        self._surface((io.fz, io.fseen, io.flum, io.fcol), rot, io.args, q)
+        self._surface((io.fz, io.fseen, io.flum, io.fcol), rot, io, q)
         row = torch.cat((self._readings(rot, surprise, delta, g * mu, g * ee, slip), travel))
         if cells is None:
             return P, row, None
@@ -628,8 +658,8 @@ class InnerEye:
             io = SimpleNamespace(win=w, reader=reader, look=look, hold=look.hold,
                                  rargs=torch.zeros(nr, dtype=torch.float64, device=dev),
                                  rhost=torch.zeros(nr, dtype=torch.float64, pin_memory=cuda),
-                                 args=torch.zeros(6, dtype=torch.float64, device=dev),
-                                 host=torch.zeros(6, dtype=torch.float64, pin_memory=cuda),
+                                 args=torch.zeros(8, dtype=torch.float64, device=dev),
+                                 host=torch.zeros(8, dtype=torch.float64, pin_memory=cuda),
                                  inp=torch.zeros(3, dtype=torch.float64, device=dev),
                                  ihost=torch.zeros(3, dtype=torch.float64, pin_memory=cuda), out=None, graph=None)
 
@@ -697,7 +727,7 @@ class InnerEye:
         io = self._recorded(reader, rargs, look, live)
         io.ihost.numpy()[:] = (g[0], g[1], float(verge))
         io.inp.copy_(io.ihost, non_blocking=True)
-        io.host.numpy()[:] = (prior[0], prior[1], foe[0], foe[1], going, magno)
+        io.host.numpy()[:] = (prior[0], prior[1], foe[0], foe[1], going, magno, ex, ey)
         io.args.copy_(io.host, non_blocking=True)
         if reader is not None:
             io.rhost.numpy()[:] = rargs
@@ -747,16 +777,17 @@ class InnerEye:
         return self._e0
 
     def held_shift(self) -> np.ndarray:
-        """Ход держимой точки за шаг, рад, система головы: поворот мира ⊕ `slip` (стабилизатор, а не набегание клетки)."""
-        return np.asarray(self._rot, dtype=float) + self.slip
+        """Ход держимой точки за шаг, рад, система головы: поворот мира у взгляда — по сфере (`turned`) ⊕ `slip`
+        (стабилизатор, а не набегание клетки)."""
+        qx, qy = turned(np, self._g0[0], self._g0[1], -self._rot[0], -self._rot[1])
+        return np.array([self._g0[0] - qx, self._g0[1] - qy]) + self.slip
 
     def shift_at(self, dirs) -> np.ndarray:
         """Ход мира в направлениях `dirs` (k × 2, рад, система головы) → поворот ⊕ ход вперёд клетки, чьё поле направление
         вмещает (`cell_of`), вдоль её луча от фокуса расширения шага (в фокусе — по спице); им едет торможение возврата."""
         a = np.asarray(dirs, dtype=float).reshape(-1, 2)
-        out = np.zeros_like(a)
-        out[:, 0] += self._rot[0]
-        out[:, 1] += self._rot[1]
+        qx, qy = turned(np, a[:, 0], a[:, 1], -self._rot[0], -self._rot[1])    # поворот головы — по сфере
+        out = np.stack((a[:, 0] - qx, a[:, 1] - qy), axis=1)
         if self._d0 is not None and a.shape[0]:
             ring, spoke = cell_of(self.eye, a[:, 0] - self._g0[0], a[:, 1] - self._g0[1])[:2]
             ca, sa = np.cos(self._alpha[spoke]), np.sin(self._alpha[spoke])
