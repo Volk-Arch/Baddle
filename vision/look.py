@@ -71,7 +71,7 @@ class Vision:
         forward = (float(own["ahead"]), 0.0) if lives(law) else None
         reader, rargs = rider(src, fr.right is not None, own["step_s"])
         fld = self._inner
-        surprise, cells = fld.step(fr.geo, default_eye().look_spec(fr, fine=parvo_eye()), g, verge, own["turn"], eye,
+        surprise, cells = fld.step(fr.geo, default_eye().look_spec(fr, fine=parvo_eye()), g, verge, own["turn"], eye, saccade,
                                    forward, reader, rargs, self._sight.seen if same else None)
         sight = default_eye().sight_of(SimpleNamespace(out=fld.look_out, fr=fr, g=g, v=verge, fine=parvo_eye()))
         self._sight = sight
