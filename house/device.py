@@ -26,7 +26,8 @@ def torch_device() -> tuple:
 
 def capture(io, body, held=()) -> None:
     """`body(io)` графом → `io.graph`, `io.out`; разогрев на боковом потоке не двигает `held`. Без видеокарты — ничего
-    (`io.graph` остаётся None, `replay` делает шаг прямо). После записи рабочие места cuBLAS — заново (`released`)."""
+    (`io.graph` остаётся None, `replay` делает шаг прямо). Запись владеет всем, к чему обращается: рабочие места cuBLAS —
+    заново и до записи, и после (`released`)."""
     torch, dev = torch_device()
     if dev.type != "cuda":
         return
@@ -39,15 +40,18 @@ def capture(io, body, held=()) -> None:
     for t, k in zip(held, kept):
         t.copy_(k)
     io.graph = torch.cuda.CUDAGraph()
+    released()
     with torch.cuda.graph(io.graph, capture_error_mode="thread_local"):
         io.out = body(io)
     released()
 
 
 def released() -> None:
-    """Рабочие места cuBLAS после записи — заново: место, что запись взяла в своём пуле, оставалось в карте рабочих мест
-    torch и после смерти дома держало пул записи (acts_judge dot: +128 МБ на жизнь, на седьмой жизни — повтор в
-    освобождённую память, CUDA illegal memory access); запись держит своё место в своём пуле сама."""
+    """Рабочие места cuBLAS — заново. До записи: разогрев идёт на потоке из кольца в 32, и каждый 32-й — на потоке самой
+    записи; его место (общий пул) запись вшивала, не владея им, — следующая очистка кэша его снимала, и повтор писал в
+    освобождённую память (acts_judge both: CUDA illegal memory access на первой жизни ttt). Пустая карта — запись берёт
+    место в своём пуле. После записи: место записи не остаётся в карте рабочих мест torch (acts_judge dot: +128 МБ на
+    жизнь, повтор в освобождённое на седьмой)."""
     torch, _dev = torch_device()
     torch._C._cuda_clearCublasWorkspaces()
 

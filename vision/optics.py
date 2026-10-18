@@ -121,16 +121,10 @@ def _recorded(eyes, geo, planes: str = "RGB") -> "dict | None":
                     out[k], out["ropp"] = _octaves(g_k), _octaves(o_k())
             out["flat"] = {k: _flat(out[k]) for k in out if k != "any"}
             return out
-        side = torch.cuda.Stream()
-        side.wait_stream(torch.cuda.current_stream())
-        with torch.cuda.stream(side):
-            decompose()                                        # разогрев вне записи
-        torch.cuda.current_stream().wait_stream(side)
-        rec["graph"] = torch.cuda.CUDAGraph()
-        with torch.cuda.graph(rec["graph"], capture_error_mode="thread_local"):
-            rec["out"] = decompose()
-        from house.device import released
-        released()
+        from house.device import capture
+        io = SimpleNamespace(graph=None, out=None)
+        capture(io, lambda _io: decompose())                   # тот же закон записи, что у шага поля
+        rec["graph"], rec["out"] = io.graph, io.out
         for k, flat in rec["out"]["flat"].items():
             octs = rec["out"][k]
             _KEPT[id(octs)] = (octs,) + flat               # повтор освежает буферы на месте
