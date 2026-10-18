@@ -59,6 +59,7 @@ class BeliefCore:
         self._src: list = []                                       # входы мира: [строка, зерно начала, конца, волна | None]
         self._aff: list = []                                       # входы тела: [строка, зерно начала, конца, сила]
         self._stale = True                                         # строение сменилось — строение заново
+        self._ax = None                                            # общие оси популяций на этом строении (`_axes`)
         self._geo = None                                           # строение среды под потоком (`_flow`)
         self._law = None                                           # запись зерна на этом строении (`_grain_law`)
         self.Z = None
@@ -89,7 +90,7 @@ class BeliefCore:
                     t[:k] = src
         for name, t in new.items():
             setattr(self, name, t)
-        self._stale = True
+        self._restructure()
 
     def _alloc(self, key: str, phases) -> int:
         """Новый узел с волной `phases` на своём этаже: тело — интероцепция под словами, свой этаж −1 (слов не гасит, синапсов
@@ -109,7 +110,7 @@ class BeliefCore:
         self.lvl[r] = -1.0 if prefix == "тело:" else 0.0
         self.live[r] = True
         self.Z[r] = self._z(phases)
-        self._stale = True                                         # новый узел — строение
+        self._restructure()                                        # новый узел — строение
         return r
 
     def _release(self, rows) -> None:
@@ -135,7 +136,7 @@ class BeliefCore:
                 self._row.pop(key)
                 if key in self._labels:
                     self._labels.pop(key)
-        self._stale = True
+        self._restructure()
 
     def _z(self, phases):
         """Фазы → единичные фазоры на устройстве."""
@@ -192,6 +193,10 @@ class BeliefCore:
             return None
         return np.angle(self.Z[self._row[k]].cpu().numpy()).astype(float) % TWO_PI
 
+    def _restructure(self) -> None:
+        """Строение сменилось — узлы, их коды или этажи: строение под потоком и общие оси — заново."""
+        self._stale, self._ax = True, None
+
     # ── вербовка и захват ──
     def _recruit(self, kind: str, phases) -> str:
         """ВЕРБОВКА: вход, которого не узнала ни одна сборка, берёт свободную (новая дорожка — так рождается и слово, и вещь, и
@@ -228,7 +233,10 @@ class BeliefCore:
         """Общая ось кодов СВОЕЙ популяции (область ⊕ этаж — тот же пул, где идёт подавление): средняя волна её живых,
         сжатая к нулю на шум своей выборки (James & Stein 1961: среднее N единичных фазоров несёт шум n/N; ось, не стоящая
         над ним, — ноль); у одиночной популяции (сердце) оси нет; общее тождества не несёт, и у каждой популяции оно своё
-        (слова делят мало, целые — направление своих частей). → (строк, n): ось строки."""
+        (слова делят мало, целые — направление своих частей); живёт, пока строение то же (`_restructure`). → (строк, n):
+        ось строки."""
+        if self._ax is not None:
+            return self._ax
         torch, _dev = torch_device()
         pop = torch.stack([self.area, self.lvl.round().long()], 1)
         uniq, inv = torch.unique(pop, dim=0, return_inverse=True)
@@ -237,7 +245,8 @@ class BeliefCore:
         m = torch.zeros((uniq.shape[0], self.n), dtype=self.Z.dtype, device=self.Z.device).index_add_(
             0, inv, self.Z * live[:, None].to(self.Z.dtype)) / N.clamp_min(1.0)[:, None]
         shrink = (1.0 - (self.n / N.clamp_min(1.0)) / m.abs().pow(2).sum(1).clamp_min(1e-12)).clamp(min=0.0)
-        return (m * shrink[:, None])[inv] * live[:, None].to(self.Z.dtype)
+        self._ax = (m * shrink[:, None])[inv] * live[:, None].to(self.Z.dtype)
+        return self._ax
 
     def _lca(self, b, G, lam, u):
         """LCA — разреженное объяснение (Rozell, Johnson, Baraniuk & Olshausen 2008): мембрана `u` тянется к отклику `b` за
@@ -352,7 +361,7 @@ class BeliefCore:
         """Вход ложится в сумму сборки `r`; волна — угол суммы."""
         self.lex[r] += cue
         self.Z[r] = self.lex[r] / self.lex[r].abs().clamp_min(1e-12)
-        self._stale = True
+        self._restructure()
 
     # ── вход мира в популяцию ──
     def meet(self, area: int, phases, floor: "int | None" = None, basin: "float | None" = HALF_SATURATED,
@@ -429,8 +438,12 @@ class BeliefCore:
         кончились, а сборка ещё держится: непрерывность — присутствие (Mongillo, Barak & Tsodyks 2008), кадр глаза — выборка
         непрерывного входа, и щель между кадрами вещь и место не обрывает; на что смотрит глаз, где тело; равные начала — тот,
         что прозвучал позже (два взгляда на одном часе мира); никого — None."""
-        on = [s for s in self._src if int(self.area[s[0]]) == area and s[1] <= self._k
-              and (self._k <= s[2] or float(self.x[s[0]]) > 0.0)]
+        if not self._src:
+            return None
+        torch, dev = torch_device()
+        ix = torch.as_tensor([s[0] for s in self._src], device=dev)
+        ar, x = torch.stack((self.area[ix].to(self.x.dtype), self.x[ix])).cpu().numpy()   # одно чтение с устройства
+        on = [s for s, a, xs in zip(self._src, ar, x) if int(a) == area and s[1] <= self._k and (self._k <= s[2] or xs > 0.0)]
         return self._key_at[max(reversed(on), key=lambda s: s[1])[0]] if on else None
 
     def _inside(self, area: int):
@@ -796,7 +809,7 @@ class BeliefCore:
             self.lex[r] += w * z
             if zin is not None and self._k >= k1 and float((z - self.Z[r]).abs().max()) > 1e-3:
                 self.Z[r] = self.lex[r] / self.lex[r].abs().clamp_min(1e-12)
-                self._stale = True
+                self._restructure()
 
     def _night(self) -> None:
         """НОЧЬ — понижение синапсов во сне (SHY — Tononi & Cirelli 2014): всё слабеет пропорционально (`NIGHT_KEEP` — de Vivo
@@ -956,7 +969,7 @@ class BeliefCore:
         self.C[r, parts] += w
         self._capture(parts)
         self.span[r] = self.span[parts].sum()
-        self._stale = True
+        self._restructure()
         self.sound(key, ph, self.lived_to, self.lived_to + GRAIN_S)
         return key
 
@@ -1011,5 +1024,5 @@ class BeliefCore:
             inst.tag[inst._row[str(k)]] = 1.0
         inst._labels = {str(k): str(v) for k, v in d["labels"].items()}
         inst._born = int(d["born"])
-        inst._stale = True
+        inst._restructure()
         return inst

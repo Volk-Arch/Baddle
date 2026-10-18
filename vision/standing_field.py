@@ -288,18 +288,18 @@ class InnerEye:
         zn = torch.sqrt((zl.real * zl.real + zl.imag * zl.imag).sum(dim=-1))
         th = torch.arange(zl.shape[-1], device=zl.device, dtype=torch.float32) * float(np.pi / zl.shape[-1])
         cth, sth = torch.cos(th), torch.sin(th)
-        wid = fc.width64[ev[0]][:, None]
-        agree = []
-        for k in range(-_SHIFT_K, _SHIFT_K + 1):
-            d = dpar + k * step
-            rings, spokes, ww, dx, dy = self._nb(px - rot[0] - d * ux, py - rot[1] - d * uy, wid, fc)
-            ww = ww * self.seen0[rings, spokes].to(ww.dtype)
-            ph = fc.k32[rings][..., None] * (dy[..., None] * sth - dx[..., None] * cth)
-            Pk = (self.zl0[rings, spokes] * torch.polar(ww[..., None], ph)).sum(dim=-2)
-            pn = torch.sqrt((Pk.real * Pk.real + Pk.imag * Pk.imag).sum(dim=-1))
-            a = (zl * torch.conj(Pk)).sum(dim=-1).real / torch.clamp(zn * pn, min=1e-12)
-            agree.append(torch.where((ww.sum(dim=-1) > 0.0) & (zn * pn > 1e-12), a, torch.zeros_like(a)))
-        Af = torch.stack(agree, dim=-1).reshape(-1, 2 * _SHIFT_K + 1)          # (элементы, 2K+1)
+        wid = fc.width64[ev[0]][:, None, None]
+        # все сдвиги окна одним сбором: (кольца, спицы, 2K+1)
+        d = dpar[..., None] + torch.arange(-_SHIFT_K, _SHIFT_K + 1, device=zl.device, dtype=dpar.dtype) * step[..., None]
+        rings, spokes, ww, dx, dy = self._nb(px[..., None] - rot[0] - d * ux[..., None],
+                                             py[..., None] - rot[1] - d * uy[..., None], wid, fc)
+        ww = ww * self.seen0[rings, spokes].to(ww.dtype)
+        ph = fc.k32[rings][..., None] * (dy[..., None] * sth - dx[..., None] * cth)
+        Pk = (self.zl0[rings, spokes] * torch.polar(ww[..., None], ph)).sum(dim=-2)
+        pn = torch.sqrt((Pk.real * Pk.real + Pk.imag * Pk.imag).sum(dim=-1))
+        a = (zl[..., None, :] * torch.conj(Pk)).sum(dim=-1).real / torch.clamp(zn[..., None] * pn, min=1e-12)
+        Af = torch.where((ww.sum(dim=-1) > 0.0) & (zn[..., None] * pn > 1e-12), a,
+                         torch.zeros_like(a)).reshape(-1, 2 * _SHIFT_K + 1)     # (элементы, 2K+1)
         tot = w.sum()
         neff = tot * tot / torch.clamp((w * w).sum(), min=1e-30)
         om = (w * neff / torch.clamp(tot, min=1e-30)).reshape(-1)

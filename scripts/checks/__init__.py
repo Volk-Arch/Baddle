@@ -86,6 +86,9 @@ def pin(seed: int | None = None) -> int:
         torch.backends.cudnn.deterministic = True
         torch.backends.cudnn.benchmark = False          # иначе алгоритм свёртки выбирается по таймингам
         torch.use_deterministic_algorithms(True, warn_only=True)
+        # свежую память не заливать: заливка — сторож чтения неинициализированного (1258 ядер на шаг поля), живой организм
+        #   без прибора её не знает; детерминизм держат алгоритмы, `check determinism` — чтение мусора
+        torch.utils.deterministic.fill_uninitialized_memory = False
     except Exception:
         swallowed()
     return s

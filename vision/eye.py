@@ -214,44 +214,55 @@ def _to_cam(geo, k: int, tx, ty) -> tuple:
     return torch.nan_to_num(x, nan=0.0, posinf=0.0, neginf=0.0), torch.nan_to_num(y, nan=0.0, posinf=0.0, neginf=0.0), inside
 
 
-def _lattice(geo, k: int, ax, ay, spacing, d) -> tuple:
-    """Решётка клетки в углах головы (центр `ax`, `ay`; шаг `spacing`, рад; `d` — строки вниз, в строке вправо) → кадр
-    камеры `k` по якобиану `_to_px`: клетка читает свой угловой размер, где бы ни лежала → (X, Y, в кадре ли, шаг отсчёта
-    в точках кадра)."""
+def _jacobian(geo, k: int, ax, ay, spacing) -> tuple:
+    """Клетки в углах головы (центр `ax`, `ay`; шаг `spacing`, рад) → кадр камеры `k` и якобиан `_to_px` на шаг — три
+    проекции одним вызовом: клетка читает свой угловой размер, где бы ни лежала → (x0, y0, видит ли центр, jxx, jxy, jyx,
+    jyy — (…, 1), шаг отсчёта в точках кадра)."""
     torch, _dev = torch_device()
+    sp = spacing.double().expand_as(ax)
+    x, y, seen = _to_cam(geo, k, torch.stack((ax, ax + sp, ax)), torch.stack((ay, ay, ay - sp)))
+    jxx, jxy, jyx, jyy = (t.float()[..., None] for t in (x[1] - x[0], y[1] - y[0], x[2] - x[0], y[2] - y[0]))
+    return x[0], y[0], seen[0], jxx, jxy, jyx, jyy, torch.sqrt(torch.clamp((jxx * jyy - jxy * jyx).abs(), min=1.0))[..., 0]
+
+
+def _lattice(geo, jac, d) -> tuple:
+    """Решётка клетки (`d` — строки вниз, в строке вправо) по якобиану `_jacobian` в кадре камеры → (X, Y, в кадре ли)."""
+    x0, y0, seen, jxx, jxy, jyx, jyy, _pitch = jac
     n = d.numel()
     dy, dx = d.repeat_interleave(n).float(), d.repeat(n).float()
-    sp = spacing.double().expand_as(ax)
-    x0, y0, seen = _to_cam(geo, k, ax, ay)
-    x1, y1, _b = _to_cam(geo, k, ax + sp, ay)
-    x2, y2, _c = _to_cam(geo, k, ax, ay - sp)
-    jxx, jxy, jyx, jyy = (t.float()[..., None] for t in (x1 - x0, y1 - y0, x2 - x0, y2 - y0))
     X = x0.float()[..., None] + jxx * dx + jyx * dy
     Y = y0.float()[..., None] + jxy * dx + jyy * dy
-    inside = seen[..., None] & (X >= 0.0) & (X <= geo.w - 1.0) & (Y >= 0.0) & (Y <= geo.h - 1.0)
-    return X, Y, inside, torch.sqrt(torch.clamp((jxx * jyy - jxy * jyx).abs(), min=1.0))[..., 0]
+    return X, Y, seen[..., None] & (X >= 0.0) & (X <= geo.w - 1.0) & (Y >= 0.0) & (Y <= geo.h - 1.0)
 
 
-def _index(octs, X, Y, pitch, base: int = 0, near: bool = False) -> tuple:
-    """Решётка → адреса в `octs`: октава, где шаг отсчёта равен её точке (ложного узора нет); `base` — первая октава
-    пирамиды (цвет — 1); за краем — край; `near` — ближайшая (цвет) → (адрес, ширина, fx, fy) или (адрес, None×3)."""
+def _octave(octs, pitch, base: int = 0) -> tuple:
+    """Клетке — октава `octs`, где её шаг отсчёта `pitch` равен точке октавы (ложного узора нет); `base` — первая октава
+    пирамиды (цвет — 1) → (начало октавы, масштаб, высота, ширина) — (…, 1) на клетку."""
     torch, _dev = torch_device()
     off, hw = octave_meta(octs)
     o = torch.clamp(torch.floor(torch.log2(pitch)) - base, 0.0, float(off.numel() - 1)).long()
-    sc = torch.pow(2.0, (o + base).float())[..., None]
-    hh, ww = hw[o, 0].float()[..., None], hw[o, 1].float()[..., None]
+    return off[o].long()[..., None], torch.pow(2.0, (o + base).float())[..., None], hw[o, 0].float()[..., None], \
+        hw[o, 1].float()[..., None]
+
+
+def _address(oc, X, Y, near: bool = False) -> tuple:
+    """Решётка → адреса в октаве клетки (`_octave`); за краем — край; `near` — ближайшая (цвет) → (адрес, ширина, fx, fy)
+    или (адрес, None×3)."""
+    torch, _dev = torch_device()
+    off, sc, hh, ww = oc
     Xo = torch.minimum(torch.clamp((X - 0.5 * (sc - 1.0)) / sc, min=0.0), ww - 1.001)
     Yo = torch.minimum(torch.clamp((Y - 0.5 * (sc - 1.0)) / sc, min=0.0), hh - 1.001)
     if near:
-        return off[o].long()[..., None] + torch.round(Yo).long() * ww.long() + torch.round(Xo).long(), None, None, None
+        return off + torch.round(Yo).long() * ww.long() + torch.round(Xo).long(), None, None, None
     xf, yf = torch.floor(Xo), torch.floor(Yo)
-    return off[o].long()[..., None] + yf.long() * ww.long() + xf.long(), ww.long(), Xo - xf, Yo - yf
+    return off + yf.long() * ww.long() + xf.long(), ww.long(), Xo - xf, Yo - yf
 
 
 def _sample_plan(geo, k: int, ax, ay, spacing, d, octs, base: int = 0) -> tuple:
-    """`_lattice` ⊕ `_index` → (адрес, ширина октавы, fx, fy, в кадре ли)."""
-    X, Y, inside, pitch = _lattice(geo, k, ax, ay, spacing, d)
-    return _index(octs, X, Y, pitch, base) + (inside,)
+    """`_jacobian` ⊕ `_lattice` ⊕ `_octave` ⊕ `_address` → (адрес, ширина октавы, fx, fy, в кадре ли)."""
+    jac = _jacobian(geo, k, ax, ay, spacing)
+    X, Y, inside = _lattice(geo, jac, d)
+    return _address(_octave(octs, jac[7], base), X, Y) + (inside,)
 
 
 def _sampled(buf, plan):
@@ -391,16 +402,21 @@ class Eye:
         ker_t, rm, _k = _ring_kernels(uq)
         rad = np.maximum(2, np.round(2.5 * q)).astype(int)                       # своя окрестность ядра кольца
         side = 2 * rm + 1
-        groups = []
+        groups, order, lo = [], [], 0
         for r in sorted(set(rad.tolist())):
             idx = np.flatnonzero(rad == r)
             dd = np.arange(-r, r + 1)
             crop = ((dd[:, None] + rm) * side + (dd[None, :] + rm)).ravel()
             groups.append((torch.as_tensor(idx, device=dev), torch.as_tensor(dd, device=dev, dtype=torch.float64),
-                           torch.as_tensor((sc[idx] / geo.f)[:, None], device=dev),
-                           ker_t[torch.as_tensor(inv[idx], device=dev)][:, torch.as_tensor(crop, device=dev), :]))
+                           ker_t[torch.as_tensor(inv[idx], device=dev)][:, torch.as_tensor(crop, device=dev), :],
+                           slice(lo, lo + idx.size)))
+            order.append(idx)
+            lo += idx.size
+        order = np.concatenate(order)                                           # кольца по группам: группа — срез
         indep = np.clip(nat / _SIGMA_MIN, None, 1.0) * np.clip(cap / np.maximum(nat, 1e-9), None, 1.0)
-        hit = self._ring_cache[key] = SimpleNamespace(groups=groups, indep=torch.as_tensor(indep, device=dev))
+        hit = self._ring_cache[key] = SimpleNamespace(groups=groups, order=torch.as_tensor(order, device=dev),
+                                                      spacing=torch.as_tensor((sc[order] / geo.f)[:, None], device=dev),
+                                                      indep=torch.as_tensor(indep, device=dev))
         return hit
 
     def _ang_sig(self) -> np.ndarray:
@@ -449,15 +465,17 @@ class Eye:
         return self._map_sig(geo).host
 
     def _plan(self, geo, k: int, grid, pyramids) -> dict:
-        """Где класс читает камеру `k`: решётка на группу колец ⊕ адреса в `pyramids` ((октавы, base) или None) → {groups,
-        seen, indep}."""
+        """Где класс читает камеру `k`: якобиан и октава каждой клетки — всех колец разом, решётка и адреса в `pyramids`
+        ((октавы, base) или None) — на группу колец (её срез) → {groups, seen, indep}."""
         ax, ay, seen = grid
         rs = self._rings(geo)
+        jac = _jacobian(geo, k, ax[rs.order], ay[rs.order], rs.spacing)
+        octs = [None if pm is None else _octave(pm[0], jac[7], pm[1]) for pm in pyramids]
         groups = []
-        for ridx, d, spacing, ker in rs.groups:
-            X, Y, inside, pitch = _lattice(geo, k, ax[ridx], ay[ridx], spacing, d)
-            groups.append((ridx, ker, inside, [None if pm is None else _index(pm[0], X, Y, pitch, pm[1], near=pm[1] > 0)
-                                               for pm in pyramids]))
+        for ridx, d, ker, part in rs.groups:
+            X, Y, inside = _lattice(geo, tuple(t[part] for t in jac), d)
+            groups.append((ridx, ker, inside, [None if oc is None else _address(tuple(t[part] for t in oc), X, Y, pm[1] > 0)
+                                               for oc, pm in zip(octs, pyramids)]))
         return {"groups": groups, "seen": seen, "indep": rs.indep}
 
     # ── кадр ⊕ взгляд
