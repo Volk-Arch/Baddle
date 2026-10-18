@@ -313,11 +313,21 @@ class Names:
         word_at, retaught, second = self.word_at, self.retaught, self.second
         # четвёртая форма не звучала никогда: поле читает её одним звуком к имени. Порядок — порядок называния: ухо
         #   кодирует несказанное, привыкая к своему голосу (`_learn_from_mouth`), и код формы зависит от прочих, сказанных
-        #   до неё (⊗ у прежнего судьи имён — порядок `set`, то есть хэш-сид процесса: F3 плавал от процесса к процессу)
+        #   до неё (⊗ у прежнего судьи имён — порядок `set`, то есть хэш-сид процесса: F3 плавал от процесса к процессу).
+        #   Форму слышат вне сцены: прежде мир живёт, пока вход слова держит среду (`driven(WORD)`; вход кончается законом
+        #   среды, когда его сборка смолкла); не смолк за минуту мира — чтение не судится. ⊗ 10-18 чтение сразу за последним
+        #   словом учителя — живое чтение давало его имени контекст
+        quiet, dt = 0.0, float(self.rec.t[1] - self.rec.t[0])
+        while bc.driven(WORD) is not None and quiet < 60.0:
+            rt.live(dt)
+            quiet += dt
+        silent = bc.driven(WORD) is None
         f3 = []
         for word in word_at:
             nm = bc.lexeme_of_sound(bc.project(rt.ear.code(FORMS[word][3])))
-            f3.append((word, FORMS[word][3], LEMMA.get(bc.label(nm)) if nm else None, None))
+            forms = ([bc.label(bc._key_at[int(r)]) for r in (bc.C[bc._row[nm]] > 0).nonzero().flatten().tolist()]
+                     if nm else [])
+            f3.append((word, FORMS[word][3], LEMMA.get(bc.label(nm)) if nm else None, "/".join(f for f in forms if f)))
         stem = os.path.join(tempfile.gettempdir(), f"baddle_record_judge_names_{self.rec.name}_{os.getpid()}")
         np.save(stem + "_rows.npy", np.array(rows, dtype=object), allow_pickle=True)
         np.save(stem + "_see.npy", np.array(self.decisions, dtype=object), allow_pickle=True)
@@ -389,8 +399,9 @@ class Names:
         good = sum(1 for r in ans if r[2] == r[0])
         B.append(Bar("F3 неслышанная форма одним звуком: точность",
                      f"{good / max(1, len(ans)):.2f} (ответил {len(ans)} из {len(f3)}, своё {good}, полнота "
-                     f"{good / max(1, len(f3)):.2f}) — " + ", ".join(f"{f}→{a or '—'}" for _w, f, a, _s in sorted(f3)),
-                     "≥ 0.8", bool(ans) and good >= 0.8 * len(ans)))
+                     f"{good / max(1, len(f3)):.2f}; тишина перед чтением {quiet:.1f} с) — "
+                     + ", ".join(f"{f}→{a or '—'}" + (f"{{{s}}}" if a and a != w else "") for w, f, a, s in sorted(f3)),
+                     "≥ 0.8", (bool(ans) and good >= 0.8 * len(ans)) if silent else None))
         # ложные имена: строка без истины с глазом, рот звучит X дальше шага учителя от всех якорей X
         A0 = np.array([r[2:6] for r in rows if r[1] == 0 and r[9]]).reshape(-1, 4)
 
