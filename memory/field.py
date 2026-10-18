@@ -376,6 +376,11 @@ class BeliefCore:
         self._capture(self._row[key])
         return key
 
+    def recruit(self, area: int, phases) -> str:
+        """Новая дорожка области `area` волной `phases` — там, где новизну решил орган своим ответом (клетка места: `read`
+        `PlaceFloor`); помечена, пока вход её не захватит. → ключ."""
+        return self._recruit(_AREAS[area], phases)
+
     # ── слово ──
     def hear(self, phases, label: "str | None" = None) -> str:
         """Слово: начало его звука — вход популяции форм (`meet`, этаж 0): формы одного звука — примеры одной сборки, её волна

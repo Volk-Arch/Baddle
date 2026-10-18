@@ -25,15 +25,37 @@ _POSE_NECK = POSE_N                 # необязательный: угол ш�
 PAIR_0919 = (90.0, 0.0)
 
 
+class _Frames:
+    """Кадры одного глаза записи — ЧТЕНИЕМ файла по кадру, не отображением: отображённые страницы 51 ГБ записи копились бы в
+    рабочем наборе читающего процесса (две ноги судьи загнали 34 ГБ машины в подкачку), прочитанное ложится в кэш системы,
+    который вытесняется, как всякий кэш. → `[i]` — кадр uint8, `len`."""
+
+    __slots__ = ("path", "shape", "dtype", "_at", "_n")
+
+    def __init__(self, path: str):
+        m = np.load(path, mmap_mode="r")
+        self.path, self.shape, self.dtype, self._at = path, m.shape, m.dtype, int(m.offset)
+        self._n = int(np.prod(m.shape[1:]))
+        del m
+
+    def __len__(self) -> int:
+        return int(self.shape[0])
+
+    def __getitem__(self, i: int) -> np.ndarray:
+        with open(self.path, "rb") as f:
+            return np.fromfile(f, dtype=self.dtype, count=self._n,
+                               offset=self._at + int(i) * self._n * self.dtype.itemsize).reshape(self.shape[1:])
+
+
 class Recording:
     """Кадры пары ⊕ позы (эталон судьи) ⊕ время мира кадров."""
 
     def __init__(self, name: str, n: "int | None" = None):
         self.dir = os.path.join(_ROOT, "media", name)
         self.name = name
-        self.frames = np.load(os.path.join(self.dir, "frames.npy"), mmap_mode="r")
+        self.frames = _Frames(os.path.join(self.dir, "frames.npy"))
         rp = os.path.join(self.dir, "frames_right.npy")
-        self._rights = np.load(rp, mmap_mode="r") if os.path.exists(rp) else None
+        self._rights = _Frames(rp) if os.path.exists(rp) else None
         # `optics.npy`: поле, град · toe, град · сдвиг чувств, тиков
         op = os.path.join(self.dir, "optics.npy")
         self._optics = tuple(float(v) for v in np.load(op)) if os.path.exists(op) else PAIR_0919
@@ -93,7 +115,7 @@ class Recording:
         return {"law": self.law_at(i), "frame_right": self.right(i)}
 
     def frame(self, i: int) -> np.ndarray:
-        """Левый кадр как снят: uint8, без копии."""
+        """Левый кадр как снят: uint8, прочитан с диска."""
         return np.asarray(self.frames[int(i)])
 
 

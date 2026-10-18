@@ -161,26 +161,24 @@ def lived_step(m) -> tuple:
 
 
 class PlaceEyes:
-    """ОРГАН МЕСТА ГЛАЗАМИ СУДЬИ — по его выходам (пере-рег. 10-15: клетка места — сборка среды): ВИД — встреча популяции мест
-    законом тождества среды (`BeliefCore.meet` с областью места: вид звучит местам раз на часы места), его клетка — что
-    встреча вернула; клетка РОДИЛАСЬ видом — ключ, которого судья прежде не видел (ключи сборок единственны за жизнь среды и
-    переживают связку); номер клетки — порядок, в котором судья её увидел (клетки, жившие до ноги, — первыми, `place_cells`).
-    Обёртка публичного метода среды."""
+    """ОРГАН МЕСТА ГЛАЗАМИ СУДЬИ — по его выходам (пере-рег. 10-18: клетка отвечает раскладкой): ВИД — чтение вида популяцией
+    клеток (`PlaceFloor.read`: вид звучит местам раз на часы места), его клетка — что чтение вернуло, РОДИЛАСЬ — не узнана;
+    номер клетки — порядок, в котором судья её увидел (клетки, жившие до ноги, — первыми, `place_cells`). Обёртка
+    публичного метода органа."""
 
     def __init__(self, rt):
-        from memory.field import PLACE
-        self.bc = bc = rt.substrate.belief_core
+        self.bc = rt.substrate.belief_core
         self.num = {k: i for i, k in enumerate(place_cells(rt))}
         self.views, self.last, self.born = 0, None, False
-        meet0 = bc.meet
+        pl = rt.place
+        read0 = pl.read
 
-        def meet(area, *a, **kw):
-            key = meet0(area, *a, **kw)
-            if area == PLACE:
-                self.views, self.last, self.born = self.views + 1, key, key not in self.num
-                self.num.setdefault(key, len(self.num))
-            return key
-        bc.meet = meet
+        def read(*a):
+            key, known = read0(*a)
+            self.views, self.last, self.born = self.views + 1, key, not known
+            self.num.setdefault(key, len(self.num))
+            return key, known
+        pl.read = read
 
     def held(self) -> set:
         """Клетки, что орган держит, — живые в среде."""
