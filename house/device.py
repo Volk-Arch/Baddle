@@ -26,7 +26,7 @@ def torch_device() -> tuple:
 
 def capture(io, body, held=()) -> None:
     """`body(io)` графом → `io.graph`, `io.out`; разогрев на боковом потоке не двигает `held`. Без видеокарты — ничего
-    (`io.graph` остаётся None, `replay` делает шаг прямо)."""
+    (`io.graph` остаётся None, `replay` делает шаг прямо). После записи рабочие места cuBLAS — заново (`released`)."""
     torch, dev = torch_device()
     if dev.type != "cuda":
         return
@@ -41,6 +41,15 @@ def capture(io, body, held=()) -> None:
     io.graph = torch.cuda.CUDAGraph()
     with torch.cuda.graph(io.graph, capture_error_mode="thread_local"):
         io.out = body(io)
+    released()
+
+
+def released() -> None:
+    """Рабочие места cuBLAS после записи — заново: место, что запись взяла в своём пуле, оставалось в карте рабочих мест
+    torch и после смерти дома держало пул записи (acts_judge dot: +128 МБ на жизнь, на седьмой жизни — повтор в
+    освобождённую память, CUDA illegal memory access); запись держит своё место в своём пуле сама."""
+    torch, _dev = torch_device()
+    torch._C._cuda_clearCublasWorkspaces()
 
 
 def replay(io):

@@ -129,6 +129,8 @@ def _recorded(eyes, geo, planes: str = "RGB") -> "dict | None":
         rec["graph"] = torch.cuda.CUDAGraph()
         with torch.cuda.graph(rec["graph"], capture_error_mode="thread_local"):
             rec["out"] = decompose()
+        from house.device import released
+        released()
         for k, flat in rec["out"]["flat"].items():
             octs = rec["out"][k]
             _KEPT[id(octs)] = (octs,) + flat               # повтор освежает буферы на месте
