@@ -607,7 +607,15 @@ class InnerEye:
         prior, g = io.args[:2], io.args[5]
         geo = self._geo_t(io)
         loom = self._carry(self.loom, prior, geo)
-        rot = prior + g * (self._motion(io.z, prior, geo, io.win, self._flow_of(loom, geo)) - prior)
+        # поток не различает поворот и ход из фокуса вне поля (Adiv 1989): зрение о повороте по оси — долей 1 − ρ², ρ —
+        #   косинус поля поворота по оси (ровного) с полем единичного хода от фокуса (sin ψ вдоль луча) по видимым клеткам
+        #   их энергией; прочее — копия своего поворота (Royden, Banks & Crowell 1992); у стоящего тела хода нет
+        w = (io.z.real * io.z.real + io.z.imag * io.z.imag).sum(dim=-1).double() * io.seen
+        sp = torch.sin(geo.psi)
+        tot, ss = w.sum(), (w * sp * sp).sum()
+        rho2 = torch.stack(((w * sp * geo.ux).sum() ** 2, (w * sp * geo.uy).sum() ** 2)) / torch.clamp(tot * ss, min=1e-30)
+        gv = g * (1.0 - io.args[4] * rho2)
+        rot = prior + gv * (self._motion(io.z, prior, geo, io.win, self._flow_of(loom, geo)) - prior)
         read = self._looming(io.z, rot, geo) * io.args[4]
         known = io.seen & torch.isfinite(read)
         read = torch.where(known, loom + g * (read - loom), torch.full_like(read, float("nan")))
