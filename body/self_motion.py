@@ -141,7 +141,11 @@ class Body:
         dt = float(dt)                    # с мира; 0 — первый кадр
         at = float(law["t"])
         eh = float(law["eye_h"])
-        f, g = float(law["g_lon"]) / eh, float(law["gravity"]) / eh
+        # отолиты впереди оси поворота (`otolith` закона источника, м) в повороте чувствуют −ω²·L вдоль тела — это не смена
+        #   хода: ход меняется силой ⊕ ω²·L (кинематика твёрдого тела; ω — канал)
+        lever = float(law["otolith"]) if "otolith" in law else 0.0
+        f = (float(law["g_lon"]) + float(law["yaw_rate"]) ** 2 * lever) / eh
+        g = float(law["gravity"]) / eh
         if self._hist and at < self._hist[-1][0]:
             self._hist.clear()
             self._v = None

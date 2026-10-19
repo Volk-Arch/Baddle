@@ -44,6 +44,8 @@ CAM_X_M = 1.3
 #: Глаза впереди оси поворота кузова, м — закон источника (`pivot`): корень кузова идёт так, будто он в 1.14 м впереди оси
 #:   поворота (снос = atan(ω·L/v) на carla_live2048: p25…75 1.11…1.17 м, связь 0.995), камера — на `CAM_X_M` впереди корня
 CARLA_PIVOT_M = CAM_X_M + 1.14
+#: Отолиты впереди оси поворота кузова, м — закон источника (`otolith`): датчик ускорения хоста — у корня кузова
+CARLA_OTOLITH_M = CARLA_PIVOT_M - CAM_X_M
 # Шея: тяга — момент, не скорость: полная ~90°/с (взято человеческим), τ выхода на неё — масса головы (у человека
 #   ~0.1…0.3 с); упор π.
 NECK_RATE_RAD_S = 1.5
@@ -280,6 +282,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         ring.init_header({"fov_deg": _CAM_FOV,
                           "eye_h": float(_CAM_Z) - (float(_bb.location.z) - float(_bb.extent.z)),
                           "baseline": CARLA_BASELINE_M, "toe": CARLA_TOE_DEG, "pivot": CARLA_PIVOT_M,
+                          "otolith": CARLA_OTOLITH_M,
                           "half": float(_bb.extent.y), "rear": CAM_X_M - rear_x,
                           "front": float(_bb.location.x) + float(_bb.extent.x) - CAM_X_M,
                           "neck_rate": NECK_RATE_RAD_S, "gravity": G_MS2, "hands": 0.0 if _autopilot else 1.0})
