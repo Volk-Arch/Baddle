@@ -309,7 +309,7 @@ class BeliefCore:
         return m.nonzero().flatten()
 
     def recall(self, area: int, cue, floor: "int | None" = None, basin: "float | None" = HALF_SATURATED,
-               besides=(), scene: bool = True) -> tuple:
+               besides=()) -> tuple:
         """ТОЖДЕСТВО — один закон для слова, имени, вещи, места и целого: подсказка `cue` звучит популяции области `area` (на
         этаже `floor`) подавлением присутствия (`_settle`), и узнана сборка, что выжила и ведёт мембрану; иначе «никто» — вход
         вербует свою: узнавание, которое всегда что-то узнаёт, — не узнавание. Первые сборки этажа узнаются как всякие.
@@ -317,13 +317,10 @@ class BeliefCore:
         БАССЕЙНЕ — присутствие выше `basin` (½ — сходимость на один аттрактор): «ток» не «кот». ГРАДУИРОВАННЫЙ вход (`basin`
         None — вид вещи, форма имени: тот же предмет в другой раз, та же лексема в другой форме похожи лишь отчасти) звучит в
         ЖИВУЮ популяцию, и ведущий узнан, если сама подсказка стоит над экстремумом шанса N кодов популяции (σ·√(2 ln N),
-        σ = 1/√(2n) — Gumbel 1958; не ниже бара дома); вход, что живёт в СЦЕНЕ (`scene`: вид вещи — она в месте, Gaffan 1994;
-        Komorowski et al. 2009), зовёт второго свидетеля — контекст, поток от того, что держат входы мира, выносит ведущего из
-        ряда популяции (`out_of_ordinary`): вид родню не различает (V·60), вне контекста встреча роет новую (b1c83c4e); форму
-        имени слышат вне сцены — второй свидетель там ОТЛИЧИЕ: подсказка у ведущего выступает из ряда остальных кодов
-        популяции (бар дома без него — Hampel 1974): звук основы (Marslen-Wilson et al. 1994), а не общие фонемы — коды слов
-        не случайны, и шанс N случайных кодов для них низок. Что держит продолжающийся вход (`besides`), — настоящее, не
-        память. Только чтение. → (ключ | None, присутствие ведущей)."""
+        σ = 1/√(2n) — Gumbel 1958; не ниже бара дома); вход живёт в СЦЕНЕ (вид вещи — она в месте, Gaffan 1994; Komorowski et
+        al. 2009) и зовёт второго свидетеля — контекст, поток от того, что держат входы мира, выносит ведущего из ряда
+        популяции (`out_of_ordinary`): вид родню не различает (V·60), вне контекста встреча роет новую (b1c83c4e). Что держит
+        продолжающийся вход (`besides`), — настоящее, не память. Только чтение. → (ключ | None, присутствие ведущей)."""
         pop = self._population(area, floor)
         if besides:
             own = {self._row[str(k)] for k in besides if str(k) in self._row}
@@ -336,13 +333,7 @@ class BeliefCore:
         if basin is None:
             n_pop = max(2, int(pop.numel()))
             bar = max(OUT_OF_ORDINARY / 1.4826, float(np.sqrt(2.0 * np.log(n_pop)))) / float(np.sqrt(2.0 * self.n))
-            if scene:
-                second = float(ctx[j]) > 0.0
-            else:
-                b_all = ((self.Z[pop] - self._axes()[pop]).conj() @ self._cue(cue)).real / self.n
-                rest = b_all[pop != rows[j]].cpu().numpy()
-                second = rest.size > 0 and float(b[j]) > out_of_ordinary(rest)
-            return (self._key_at[int(rows[j])], v) if float(b[j]) > bar and second else (None, v)
+            return (self._key_at[int(rows[j])], v) if float(b[j]) > bar and float(ctx[j]) > 0.0 else (None, v)
         return (self._key_at[int(rows[j])], v) if v > float(basin) else (None, v)
 
     def surfaced(self, cue, floor: int, besides=()) -> list:
@@ -423,11 +414,6 @@ class BeliefCore:
         self.C[r, m] += float(weight)
         self._capture([r, m])
         return str(lex)
-
-    def lexeme_of_sound(self, phases) -> "str | None":
-        """Имя по звуку формы — чтение: та лексема, чьи формы звучат с ней (`recall` градуированно, вне сцены), — неслышанная
-        форма узнаётся основой. Называние им не пользуется: один звук имён не сливает. → ключ имени | None."""
-        return self.recall(NAME, phases, basin=None, scene=False)[0]
 
     def lexeme_of(self, key) -> "str | None":
         """Имя формы — то, что присутствует сейчас поверх выученного (`_present_of`); имени нет — None."""

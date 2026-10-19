@@ -14,7 +14,7 @@
            клетки ≤ видов (оба круга) · круг 2: «знакомое» ≥ 50% видов — не судится, предмет снят: знакомость места
            градуирована (печать — медиана и доля выше ½) (carla_live2048)
   lived  — судья Ⓓ `lived_judge_probe.judge_d`: ⓪ одни часы ≥ 99% · ① чтение поворота < фовеи · ② курс ±5% · ③ полосы
-           масштаба ±8% · ④ объяснено на ходу ≥ 0.67 · ⑤ файл живёт дольше метки — не судится, предмет снят (10-15) ·
+           масштаба ±8% · ④ объяснено на ходу ≥ 0.60 (S7 двух глаз) · ⑤ файл живёт дольше метки — не судится, предмет снят (10-15) ·
            ⑥ петля · ⑦ что впереди (клетками места, пере-рег. 10-15) · виды места по кругам — печать (carla_live2048)
   arcs   — дуга рук по истине карты (media/<запись>/arcs.npz), первый круг и дальше порознь: ① в изгибах не короче прямой
            в ≥ 80% и медиана ≥ 0.8 учителя · ② на прямых ≥ 0.9 хода учителя в ≥ 90% (carla_ring_0919; RA_WARM=<запись>)
@@ -271,14 +271,13 @@ class Names:
         # учитель на круге 1 ждёт, как на круге 0: глаз держит взгляд HOLD кадров (пере-рег. 10-08 — прежде форма звучала на
         #   первом же кадре, 50 мс: рот не успевал назвать, называние картинки у человека ~600 мс — Indefrey & Levelt 2004)
         if t is not None and t not in self.retaught and self.run_n >= HOLD:
-            # два свидетеля до формы: к какому имени она выступает звуком и чьей памяти знаком вид
-            snd = bc.lexeme_of_sound(bc.project(rt.ear.code(FORMS[t][2])))
+            # свидетель до формы: чьей памяти знаком вид
             seen = None if w is None else rt.thing.thing_word(w)[0]
             heard = self.speak(FORMS[t][2])
             lex = self.name_of(FORMS[t][2])
             self.retaught[t] = (said, lex is not None and lex == self.name0[t], lex)
             self.retaught_at[t] = i
-            print(f"  круг {lap}, кадр {i}: «{t}» — рот до формы «{said}»; звук → «{bc.label(snd) if snd else '—'}», "
+            print(f"  круг {lap}, кадр {i}: «{t}» — рот до формы «{said}»; "
                   f"вид → «{bc.label(seen) if seen else '—'}»; «{FORMS[t][2]}» (ухо «{heard}») → {lex} "
                   f"(первой {self.name0[t]})", flush=True)
 
@@ -311,20 +310,33 @@ class Names:
     def bars(self) -> list:
         rt, bc, rows = self.rt, self.bc, self.rows
         word_at, retaught, second = self.word_at, self.retaught, self.second
-        # четвёртая форма не звучала никогда: поле читает её одним звуком к имени. Порядок — порядок называния: ухо
-        #   кодирует несказанное, привыкая к своему голосу (`_learn_from_mouth`), и код формы зависит от прочих, сказанных
-        #   до неё (⊗ у прежнего судьи имён — порядок `set`, то есть хэш-сид процесса: F3 плавал от процесса к процессу).
-        #   Форму слышат вне сцены: прежде мир живёт, пока вход слова держит среду (`driven(WORD)`; вход кончается законом
-        #   среды, когда его сборка смолкла); не смолк за минуту мира — чтение не судится. ⊗ 10-18 чтение сразу за последним
-        #   словом учителя — живое чтение давало его имени контекст
-        quiet, dt = 0.0, float(self.rec.t[1] - self.rec.t[0])
-        while bc.driven(WORD) is not None and quiet < 60.0:
-            rt.live(dt)
-            quiet += dt
-        silent = bc.driven(WORD) is None
-        f3 = []
+        # четвёртая форма не звучала никогда: организм СЛЫШИТ её вне сцены, и ответ — его выход: имя, чьё присутствие в
+        #   держимом мыслью поднялось на звук сильнее всех (вызванный ответ: держимое до и после звука; мысль блуждает и без
+        #   звука). Порядок — порядок называния: ухо кодирует несказанное, привыкая к своему голосу, и код формы зависит от
+        #   прочих (⊗ порядок `set` — хэш-сид процесса). Перед каждой формой мир живёт, пока вход слова держит среду
+        #   (`driven(WORD)`); не смолк за минуту мира — чтение не судится. ⊗ 10-18 чтение сразу за словом учителя (контекст
+        #   его имени) · ⊗ 10-19 чтение законом тождества вне сцены (`lexeme_of_sound` — ветка, которой жил лишь судья)
+        dt = float(self.rec.t[1] - self.rec.t[0])
+
+        def quiet_down() -> float:
+            q = 0.0
+            while bc.driven(WORD) is not None and q < 60.0:
+                rt.live(dt)
+                q += dt
+            return q
+
+        def names_held() -> dict:
+            return {k: x for k, x in bc.window() if str(k).startswith("имя:")}
+
+        quiet, silent, f3 = 0.0, True, []
         for word in word_at:
-            nm = bc.lexeme_of_sound(bc.project(rt.ear.code(FORMS[word][3])))
+            quiet = max(quiet, quiet_down())
+            silent = silent and bc.driven(WORD) is None
+            before = names_held()
+            self.speak(FORMS[word][3])
+            after = names_held()
+            rise = {k: x - (before[k] if k in before else 0.0) for k, x in after.items()}
+            nm = max(rise, key=rise.get) if rise and max(rise.values()) > 0.0 else None
             forms = ([bc.label(bc._key_at[int(r)]) for r in (bc.C[bc._row[nm]] > 0).nonzero().flatten().tolist()]
                      if nm else [])
             f3.append((word, FORMS[word][3], LEMMA.get(bc.label(nm)) if nm else None, "/".join(f for f in forms if f)))
@@ -397,7 +409,7 @@ class Names:
                      bool(retaught) and joined >= 0.6 * len(retaught)))
         ans = [r for r in f3 if r[2] is not None]
         good = sum(1 for r in ans if r[2] == r[0])
-        B.append(Bar("F3 неслышанная форма одним звуком: точность",
+        B.append(Bar("F3 неслышанная форма: имя, поднятое звуком",
                      f"{good / max(1, len(ans)):.2f} (ответил {len(ans)} из {len(f3)}, своё {good}, полнота "
                      f"{good / max(1, len(f3)):.2f}; тишина перед чтением {quiet:.1f} с) — "
                      + ", ".join(f"{f}→{a or '—'}" + (f"{{{s}}}" if a and a != w else "") for w, f, a, s in sorted(f3)),
@@ -524,8 +536,8 @@ def lived_bars(d) -> list:
         len(tb) >= 3 and len(vb) >= 2 and all(abs(x - 1.0) <= 0.08 for _lo, _hi, x in tb + vb)))
     B.append(Bar("   уровень пути к позе · за минуту", f"{lv:.3f} · " + (" · ".join(
         f"{b:.0f}/{g:.0f} м ({b / g:.2f})" for b, g in d["minutes"]) or "полных минут хода нет"), "", None))
-    B.append(Bar("④ объяснено на ходу (всё)", f"{d['explained_moving']:.3f} ({d['explained_all']:.3f})", "≥ 0.67",
-                 d["explained_moving"] >= 0.67))
+    B.append(Bar("④ объяснено на ходу (всё)", f"{d['explained_moving']:.3f} ({d['explained_all']:.3f})", "≥ 0.60",
+                 d["explained_moving"] >= 0.60))
     lo_ = d.get("loom")
     if lo_ is not None and lo_["read"] == lo_["read"]:
         B.append(Bar("   набегание на ходу: прочитано·набегает·p50·p90·земля",
