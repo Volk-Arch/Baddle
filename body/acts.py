@@ -254,7 +254,7 @@ class Acts:
         sight = m["sight"]
         g = (float(sight.gaze[0]), float(sight.gaze[1]))
         quiet = bool(m["saccade"])                                       # копия скачка глаза: вид сменился, пары ждут взгляда
-        c = None if quiet else view_at(sight, [g])
+        c = None if quiet else view_at(sight, [g], None, None, (1, 1))      # дело читает поверхность миг — одной частью
         prev, self._now = self._now, (None if c is None else (c[0], g))
         blow = float(law["blow"]) if "blow" in law else 0.0
         sweet = float(law["sweet"]) if "sweet" in law else 0.0
@@ -389,7 +389,7 @@ class Acts:
             return None
         from vision.eye import cell_dirs
         cx, cy = cell_dirs(np.asarray(sight.ecc, dtype=float), np.asarray(sight.alpha, dtype=float), sight.gaze)
-        C = view_at(sight, np.stack([cx.ravel(), cy.ravel()], axis=1))
+        C = view_at(sight, np.stack([cx.ravel(), cy.ravel()], axis=1), None, None, (1, 1))
         if C is None:
             return None
         rest = np.prod([1.0 - self._drive(C, k) for k in self._form], axis=0)

@@ -16,6 +16,10 @@ from house.laws import TWO_PI
 from vision.optics import CAM, OCTAVES, Frames, _to_px, focal, frames, kept, octave_meta, pyramid
 
 ORIENTS = 8          # ориентаций габора (22.5°)
+#: части вида узнавания: полос протяжённости вещи × секторов вокруг фовеи (угловое положение детали — Pasupathy & Connor
+#:   2001; Brincat & Connor 2004). Замер 10-19 (`carla_live2048`, двойник круга 1 ближайший среди фиксаций круга 0 по линии
+#:   взгляда): один пул ориентаций 0.30 · 2 × 4 0.59 · 2 × 6 0.61 · 2 × 12 0.63; 8 секторов по 45° — между измеренными
+VIEW_PARTS = (2, 8)
 
 # Сетчатка — постоянная тела в углах: фовея, полуполе и клетка в центре объявлены здесь, кольца и спицы выведены из них
 #   (`retina_shape`); камера — только свет, дальше сбора клеток пикселей нет. Сетчатка одна, фовея одна.
@@ -670,19 +674,26 @@ def source_of(fr) -> tuple:
             round(float(np.degrees(np.arctan(0.5 * fr.cam_shape[0] / f))), 4), fr.optics[1], "camera")
 
 
-def view_at(sight, loci, rf=None, held=None) -> "np.ndarray | None":
+def view_at(sight, loci, rf, held, parts) -> "np.ndarray | None":
     """ВИД — один закон вида дому: вещи под взглядом (`Vision.see`), кандидатам взгляда (шаблон мысли, `Gaze.next`) и
     цели акта (`Acts.wanted`). Вид у мест `loci` ((k, 2), рад, система головы): энергия ориентаций мелких клеток в
-    рецептивном поле места по телесному углу ⊕ цвет — пул, не зависящий от места на сетчатке (Li & DiCarlo 2008). Поле —
-    фовея у места; `rf` — поле на мелких клетках вокруг взгляда (кольца × спицы) взамен: у вещи под взглядом — докуда дошла
-    волна группировки (внимание растекается по объекту — Roelfsema, Lamme & Spekreijse 1998). Что пул читает — по
+    рецептивном поле места по телесному углу — ЧАСТЯМИ (Игорь 10-19: вещь узнают детали фовеи ⊕ очертание чуть дальше
+    фовеи ⊕ саккады по предмету): `parts` = полос протяжённости поля × секторов вокруг его центра (угловое положение
+    детали — Pasupathy & Connor 2001; Brincat & Connor 2004), каждая часть нормирована своим пулом (делительная нормировка —
+    Carandini & Heeger 2012; часть слабее 1e-9 — пустая, как у `unit_rows`: хвост маски не оживает), ⊕ цвет (тоном, безразмерным населением, как у взгляда; рядом с частями его доля мала — 10-19:
+    цвет путает личность, 0.61 → 0.54). Кандидат на периферии — фовея у места: клеток мало, частей меньше, и совпадение с
+    вещью слабеет к периферии — периферия вещи не различает (Игорь 10-19).
+    Поле — фовея у места; `rf` — поле на мелких клетках вокруг взгляда (кольца × спицы) взамен: у вещи под взглядом —
+    докуда дошла волна группировки, её очертание (внимание растекается по объекту — Roelfsema, Lamme & Spekreijse 1998);
+    полосы — доли протяжённости поля: даль вещи масштабирует её образ, протяжённость растёт с ним. Что вид читает — по
     читателю: УЗНАВАНИЕ (вещь под взглядом, кандидаты шаблона) — плотный слой стоячего поля `held` (энергия и цвет мелких
-    клеток, накопленные мигами и несомые ходом: узнают с поля, не с мига — `docs/eye.md` §13), ДЕЛО (цель акта) — сам миг
-    (зрение для дела читает миг — там же, §4); цвет — тоном, безразмерным населением, как у взгляда. → (k, ориентации + 2);
+    клеток, накопленные мигами и несомые ходом, — то, что фовея видела на скачках по предмету: узнают с поля, не с мига —
+    `docs/eye.md` §13), ДЕЛО (цель акта) — сам миг одной частью (поверхность; зрение для дела читает миг — там же, §4).
+    ⊗ 10-19 пул ориентаций одной частью для узнавания — сводка поверхности, узнаёт род: двойник круга 1 ближайший в 0.30
+    · общая нормировка частей — сильнейшая глушит прочие (0.42…0.48 против 0.59…0.63). → (k, части × ориентации + 2);
     None — мелких клеток нет."""
     import torch
 
-    from house.laws import unit_rows
     if sight.fine is None:
         return None
     z = sight.fine.z if held is None else held.tex
@@ -700,8 +711,21 @@ def view_at(sight, loci, rf=None, held=None) -> "np.ndarray | None":
     near = (torch.hypot(cx[None] + g[0] - L[:, :1], cy[None] + g[1] - L[:, 1:]) <= float(default_eye().thf) if rf is None
             else torch.as_tensor(rf, device=dev, dtype=torch.float32).reshape(1, -1))
     w = area[None] * near                                                        # (k, клетки)
-    E = z.abs() ** 2 if held is None else z                                      # энергия: мига — модуль мод, поля — слой
-    e = w @ E.reshape(-1, z.shape[2]).float()                                    # (k, ориентации)
+    # части: полоса — доля протяжённости поля (у вещи — радиус круга того же телесного угла, у места — фовея), сектор —
+    #   направление от центра поля; собираются лишь клетки поля (пары место × клетка с весом)
+    nb, ns = int(parts[0]), int(parts[1])
+    thf = float(default_eye().thf)
+    reach = (torch.full((L.shape[0],), thf, device=dev) if rf is None else
+             torch.sqrt(w.sum(dim=1) / float(np.pi)).clamp_min(thf))
+    kk, cc = w.nonzero(as_tuple=True)
+    dx, dy = cx[cc] + g[0] - L[kk, 0], cy[cc] + g[1] - L[kk, 1]
+    band = torch.clamp((torch.hypot(dx, dy) / reach[kk] * nb).long(), max=nb - 1)
+    sec = torch.remainder(torch.floor(torch.atan2(dy, dx) / (TWO_PI / ns)).long(), ns)
+    E = (z.abs() ** 2 if held is None else z).reshape(-1, z.shape[2]).float()   # энергия: мига — модуль мод, поля — слой
+    e = torch.zeros(L.shape[0] * nb * ns, z.shape[2], device=dev).index_add_(
+        0, (kk * nb + band) * ns + sec, w[kk, cc, None] * E[cc]).reshape(L.shape[0], nb * ns, z.shape[2])
+    n = torch.linalg.vector_norm(e, dim=-1, keepdim=True)
+    e = torch.where(n > 1e-9, e / n.clamp_min(1e-9), e)                          # каждая часть — своим пулом
     tot = torch.clamp(w.sum(dim=1, keepdim=True), min=1e-12)
     if held is None:
         h = sight.fine.hue
@@ -710,7 +734,7 @@ def view_at(sight, loci, rf=None, held=None) -> "np.ndarray | None":
         h = torch.where(nn > 1e-9, held.col / nn, held.col)
     col = (torch.zeros((L.shape[0], 2), device=dev) if h is None else
            torch.stack([w @ h.real.reshape(-1).float(), w @ h.imag.reshape(-1).float()], dim=1) / tot)
-    return np.concatenate([unit_rows(e.double().cpu().numpy()), col.double().cpu().numpy()], axis=1)
+    return np.concatenate([e.reshape(L.shape[0], -1).double().cpu().numpy(), col.double().cpu().numpy()], axis=1)
 
 
 def parvo_eye() -> "Eye":

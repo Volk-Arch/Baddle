@@ -60,7 +60,7 @@ class Vision:
         что нужно пути, памяти, акту и взгляду, не заглядывая в живые органы."""
         from body.self_motion import lives
         from memory.places import layout
-        from vision.eye import default_eye, parvo_eye, source_of, view_at
+        from vision.eye import VIEW_PARTS, default_eye, parvo_eye, source_of, view_at
         from vision.optics import optics_of
         fr = self.eye_frame(frame, frame_right, optics_of(law))
         src = source_of(fr)
@@ -85,7 +85,7 @@ class Vision:
                 "surprise": surprise,             # неожиданность шага, доля энергии вида в мере магно (от `TORN` — разрыв)
                 "saccade": saccade,               # копия скачка глаза (и первый шаг источника)
                 "cells": cells,                   # клетки пути, записанные шагом (`Cone.read`)
-                "view": view_at(sight, [sight.gaze], mask, fld)[0],
+                "view": view_at(sight, [sight.gaze], mask, fld, VIEW_PARTS)[0],
                 # где вещь: направление взгляда, рад (та же вещь — по непрерывности взгляда) ⊕ протяжённость, рад
                 "at": (float(sight.gaze[0]), float(sight.gaze[1]), float(reach)),
                 "head": head,                     # карта головы: ожидание места — взгляду

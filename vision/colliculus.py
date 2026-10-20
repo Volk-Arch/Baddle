@@ -165,7 +165,7 @@ class Gaze:
         перешла порог; глаз прыгает в популяционный вектор её бугра (Lee, Rohrer & Sparks 1988), разряд тратит поле."""
         from body.self_motion import EYE_RANGE, HEAD_REACH
         from house.laws import MOMENT_S
-        from vision.eye import EYE_ORBIT_DEG, cell_dirs, cell_of, default_eye, view_at
+        from vision.eye import EYE_ORBIT_DEG, VIEW_PARTS, cell_dirs, cell_of, default_eye, view_at
         fld, sight = m["field"], m["sight"]
         eye = default_eye()
         g0 = (float(sight.gaze[0]), float(sight.gaze[1]))                    # где глаз
@@ -209,7 +209,7 @@ class Gaze:
         gain = np.ones_like(prio)
         can = a & (drive * free + rest > ordinary * (1.0 + cost))           # клетки, что могут разрядиться
         if template is not None and can.any():
-            codes = view_at(sight, np.stack([cx[can], cy[can]], axis=1), None, fld)     # узнают с поля, как вещь
+            codes = view_at(sight, np.stack([cx[can], cy[can]], axis=1), None, fld, VIEW_PARTS)   # узнают с поля, как вещь
             if codes is not None:
                 gain[can] = np.clip(np.asarray(template(codes), dtype=float), 0.0, 1.0)
         x = np.where(a, (drive * gain * free + rest) / ordinary - cost - 1.0, -1.0)
