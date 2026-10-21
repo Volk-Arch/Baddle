@@ -108,13 +108,12 @@ class Gaze:
         """Геометрия карты, от взгляда не зависит → (K — связь клеток: пятно шириной своей клетки, не уже фовеи,
         `exp(−d²/2σᵢσⱼ)` — в пятне клетки сотрудничают, дальше соперничают (`1 − K`); крупная клетка над каждой мелкой)."""
         if self._map is None:
-            from vision.eye import cell_dirs, cell_of, default_eye, parvo_eye
+            from vision.eye import cell_dirs, default_eye, parent_cells, parvo_eye
             eye, pe = default_eye(), parvo_eye()
             x, y = (a.ravel() for a in cell_dirs(eye.ecc_of(), eye.alpha))
             s = np.broadcast_to(np.maximum(float(eye.thf), np.diff(eye.edge))[:, None], (eye.rings, eye.spokes)).ravel()
             K = np.exp(-((x[:, None] - x[None, :]) ** 2 + (y[:, None] - y[None, :]) ** 2) / (2.0 * s[:, None] * s[None, :]))
-            pr, pk, _in = cell_of(eye, *cell_dirs(pe.ecc_of(), pe.alpha))
-            self._map = (K, (pr * eye.spokes + pk).ravel())
+            self._map = (K, parent_cells(eye, pe).ravel())
         return self._map
 
     def _inhibition(self, fld, sight, dt: float) -> np.ndarray:

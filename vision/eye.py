@@ -110,6 +110,13 @@ def cell_of(eye, x, y) -> tuple:
     return np.clip(r, 0, eye.rings - 1), spoke, inside
 
 
+def parent_cells(coarse, fine) -> np.ndarray:
+    """Крупная клетка класса `coarse` над каждой мелкой класса `fine` — та, чьё поле вмещает центр мелкой (`cell_of`) →
+    (кольца, спицы) мелких: плоский индекс крупной."""
+    pr, pk, _in = cell_of(coarse, *cell_dirs(fine.ecc_of(), fine.alpha))
+    return pr * coarse.spokes + pk
+
+
 def _ring_kernels(q) -> tuple:
     """Ядра колец: габор (λ = 2σ, среднее снято — на постоянный свет не отвечает) ⊕ гауссиана (свет и цвет: снять у неё
     среднее — стереть цвет); `q` — σ, отсчёты (до 0.001), окрестность ±max(2, round(2.5σ)) в общей самого крупного кольца
@@ -395,10 +402,7 @@ class Eye:
         hit = self._ring_cache.get(key)
         if hit is not None:
             return hit
-        sig = np.asarray(self._ang_sig(), dtype=float)
-        nat = sig * geo.f
-        cap = 0.5 * min(geo.h, geo.w)
-        sigma = np.clip(nat, _SIGMA_MIN, cap)
+        sigma, indep = self._reads(geo)
         oc = np.clip(np.floor(np.log2(sigma / _SIGMA_MIN)), 0.0, OCTAVES - 1)
         sc = 2.0 ** oc
         q = np.round(np.maximum(sigma / sc, _SIGMA_MIN), 3)
@@ -417,17 +421,23 @@ class Eye:
             order.append(idx)
             lo += idx.size
         order = np.concatenate(order)                                           # кольца по группам: группа — срез
-        indep = np.clip(nat / _SIGMA_MIN, None, 1.0) * np.clip(cap / np.maximum(nat, 1e-9), None, 1.0)
         hit = self._ring_cache[key] = SimpleNamespace(groups=groups, order=torch.as_tensor(order, device=dev),
                                                       spacing=torch.as_tensor((sc[order] / geo.f)[:, None], device=dev),
                                                       indep=torch.as_tensor(indep, device=dev))
         return hit
 
     def _ang_sig(self) -> np.ndarray:
-        """σ клетки сетчатки у кольца, рад: ½√(ширина кольца × хорда спицы) — от источника не зависит (`_map_sig` зажимает
-        его камерой, `_rings` — октавой)."""
+        """σ клетки сетчатки у кольца, рад: ½√(ширина кольца × хорда спицы) — от источника не зависит (камерой его зажимает
+        `_reads`)."""
         ecc, edge = self._ang
         return 0.5 * np.sqrt(np.diff(edge) * 2.0 * ecc * np.sin(np.pi / self.spokes))
+
+    def _reads(self, geo) -> tuple:
+        """ЧТЕНИЕ КАМЕРЫ ИСТОЧНИКА `geo` у колец класса — факт источника × сетчатки, известный до всякого взгляда: σ сетчатки
+        в точках кадра, не тоньше остроты камеры (`_SIGMA_MIN` точек) и не крупнее верхней октавы пирамиды, ⊕ вес
+        независимости отсчётов (тоньше остроты соседние точки зависимы) → (σ, точек; indep)."""
+        nat = self._ang_sig() * geo.f
+        return np.clip(nat, _SIGMA_MIN, _MAP_SIGMA * 2.0 ** (OCTAVES - 1)), np.minimum(nat / _SIGMA_MIN, 1.0)
 
     def _map_sig(self, geo) -> SimpleNamespace:
         """σ, КАКИМ ГЛАЗ ЧИТАЕТ КАМЕРУ ИСТОЧНИКА, у кольца крупных клеток: σ сетчатки, зажатый остротой камеры (`_SIGMA_MIN`
@@ -438,10 +448,8 @@ class Eye:
         if hit is not None:
             return hit
         torch, dev = torch_device()
-        nat = self._ang_sig() * geo.f                                    # σ в точках кадра у оси камеры
-        sl = np.clip(nat, _SIGMA_MIN, _MAP_SIGMA * 2.0 ** (OCTAVES - 1)) / geo.f
-        cap = 0.5 * min(geo.h, geo.w)
-        indep = np.minimum(nat / _SIGMA_MIN, 1.0) * np.minimum(cap / np.maximum(nat, 1e-9), 1.0)
+        sig, indep = self._reads(geo)
+        sl = sig / geo.f
         hit = self._ring_cache[key] = SimpleNamespace(host=sl, sl=torch.as_tensor(sl[:, None], device=dev),
                                                       indep=torch.as_tensor(indep[:, None], device=dev))
         return hit
@@ -453,16 +461,8 @@ class Eye:
         hit = self._ring_cache.get(key)
         if hit is None:
             torch, dev = torch_device()
-            fe, fa = np.asarray(fine.ecc_of(), dtype=float), np.asarray(fine.alpha, dtype=float)
-            pr, pk, _in = cell_of(self, fe[:, None] * np.cos(fa)[None, :], fe[:, None] * np.sin(fa)[None, :])
-            hit = self._ring_cache[key] = torch.as_tensor((pr * self.spokes + pk).reshape(-1), dtype=torch.long, device=dev)
+            hit = self._ring_cache[key] = torch.as_tensor(parent_cells(self, fine).reshape(-1), dtype=torch.long, device=dev)
         return hit
-
-    def cell_sigma(self, geo) -> np.ndarray:
-        """(RINGS,) σ клетки этого класса, каким глаз читает камеру источника `geo`, рад (`_rings`: не мельче остроты
-        `_SIGMA_MIN` точек и не крупнее полукадра)."""
-        nat = np.asarray(self._ang_sig(), dtype=float) * geo.f
-        return np.clip(nat, _SIGMA_MIN, 0.5 * min(geo.h, geo.w)) / geo.f
 
     def read_sigma(self, geo) -> np.ndarray:
         """(RINGS,) σ, каким глаз читает камеру источника `geo` у каждого кольца, рад (`_map_sig`)."""

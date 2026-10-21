@@ -74,8 +74,8 @@ def sphere_of(shape, fov_deg: float):
 def grid_on(eye, sp, gaze) -> tuple:
     """Клетки класса `eye` на холсте при взгляде `gaze`: центр в узлах холста, σ в узлах, октава."""
     from vision.eye import OCTAVES
-    ecc, edge = eye._ang
-    sig = 0.5 * np.sqrt(np.diff(edge) * 2.0 * ecc * np.sin(np.pi / eye.spokes))
+    ecc = eye._ang[0]
+    sig = eye._ang_sig()
     ax = float(gaze[0]) + ecc[:, None] * np.cos(eye._alpha)[None, :]
     ay = float(gaze[1]) + ecc[:, None] * np.sin(eye._alpha)[None, :]
     sigma = np.clip(sig / sp.step, _SIGMA_MIN, 0.5 * min(sp.h, sp.w))
