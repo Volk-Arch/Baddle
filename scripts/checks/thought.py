@@ -33,7 +33,9 @@
   меньше, чем в первой, сердце слышно, фраза возвращается (боёв ≥ 2) (пре-рег. 10-11, до закона выхода); пере-рег. 10-14 —
   по семи особям (`B_SEEDS`, сид среды): медиана разности половин < 0, тело слышно у всех, боёв ≥ 2 у большинства (одна
   особь — хаос: HEAD на сидах 1–6 проходил свежим 3/6, прожившим 5/6) · C время не
-  режется: та же речь одним вызовом и шагами 0.01 · 0.05 · 0.2 · случайными — активность до бита и те же фокусы · D кольцо
+  режется: та же речь одним вызовом и шагами 0.01 · 0.05 · 0.2 · случайными — активность до бита и те же фокусы; речь со
+  свёртками и тишиной, прожитая по фазам и по зёрнам, — то же держимое миром (вход мира отпускается зерно за зерном) и
+  присутствие ±1e-6 (порядок сложения сумм; пре-рег. 10-21) · D кольцо
   свёрнутого предложения в голой среде горит боями и посев не растёт: доля секунд 30…330 с узлом кольца ≤ 0.5, боёв ≥ 2,
   с посевом волны кольца ниже слышимости и без него — то же (пре-рег. 10-11, до закона выхода; прежде — «через 300 с ни
   один узел не держится», ещё раньше — «энергия не больше посева»: в накачке мощность постоянна); целое голой среде кладут
@@ -491,7 +493,7 @@ def _medium() -> list:
                                 "медиана < 0 · тело > 0 у всех · боёв ≥ 2 у большинства",
                                 float(np.median(d)) < 0.0 and min(g[1] for g in got) > 0.0
                                 and sum(g[2] >= 2 for g in got) > len(got) / 2))
-    from memory.field import BeliefCore
+    from memory.field import GRAIN_S, BeliefCore
     bc = BeliefCore()
     ph = {c: rng.uniform(0.0, 2 * np.pi, bc.n) for c in ERRANDS + WORK}
     caps = []
@@ -525,8 +527,33 @@ def _medium() -> list:
     cuts = {"0.01": [0.01] * 1200, "0.05": [0.05] * 240, "0.2": [0.2] * 60,
             "случайно": list(head) + [12.0 - float(head.sum())]}
     same = {name: bool(np.array_equal(x1, xk)) and fk == f1 for name, d in cuts.items() for xk, fk in [lived(d)]}
+
+    def spoken(step):                                  # речь со свёртками и тишина, время режется и во время речи
+        r6 = np.random.default_rng(1)
+        b6 = type(bc)(n_units=bc.n)
+        voc = {w: r6.uniform(0.0, 2 * np.pi, b6.n) for w in "abcdefgh"}
+        t = 0.0
+
+        def to(t1):
+            while step is not None and b6.lived_to + step < t1 - 1e-9:
+                b6.live_to(b6.lived_to + step)
+            b6.live_to(t1)
+        for s in ("abcd", "efgh", "dacb"):
+            for w in s:
+                b6.sound("слово:" + w, voc[w], t, t + 0.3)
+                t += 0.3
+                to(t)
+            b6.wrap(1)
+            t += 0.3
+            to(t)
+        to(t + 10.0)
+        return sorted(b6._key_at[s[0]] for s in b6._src), b6.x.cpu().numpy()
+    (s1, xs1), (s2, xs2) = spoken(None), spoken(GRAIN_S)
     bars.append(Bar("среда C время не режется", " · ".join(f"{k} {'=' if v else '≠'}" for k, v in same.items())
-                    + f" (фокусов {len(f1)})", "все =", all(same.values())))
+                    + f" (фокусов {len(f1)}) · держимое миром при речи, нарезанной по зёрнам: {', '.join(s2) or '—'} "
+                    f"{'=' if s1 == s2 else '≠ ' + (', '.join(s1) or '—')} · присутствие ±{float(np.abs(xs1 - xs2).max()):.0e}",
+                    "все = · держимое миром = · ±1e-6", all(same.values()) and s1 == s2
+                    and float(np.abs(xs1 - xs2).max()) <= 1e-6))
     def ring(seeded):                                  # кольцо свёрнутого предложения — всё, что знает голая среда
         r4 = np.random.default_rng(7)
         b4 = type(bc)(n_units=bc.n)

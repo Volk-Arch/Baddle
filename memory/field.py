@@ -41,6 +41,12 @@ NIGHT_KEEP = 0.82
 #: проекции входа в фазы среды — матрица на (n, сид, ширина входа), одна на процесс
 _R: dict = {}
 
+
+def grain_of(t: float) -> int:
+    """Час мира `t` (с) → зерно, в котором он лежит: до него среда живёт (`live_to`) и в нём просыпается. Вход мира и тела
+    звучит от ближайшей границы зерна до ближайшей (`sound`, `afferent`)."""
+    return int(np.floor(float(t) / GRAIN_S + 1e-6))
+
 #: области поля — по префиксу ключа органа; прочее — своя область
 _AREAS = ("слово:", "имя:", "вещь:", "chunk:", "тело:", "место:")
 WORD, NAME, THING, CHUNK, BODY, PLACE, OTHER = range(7)
@@ -580,7 +586,7 @@ class BeliefCore:
         покоя; зёрна до `t` не живутся, активность и след событий погасли, недозвучавшие входы мира и тела кончились."""
         if slept > 0.0:
             self._night()
-        self._k = int(np.floor(float(t) / GRAIN_S + 1e-6))
+        self._k = grain_of(t)
         self._src, self._aff = [], []
         self.H.zero_()
         for name in ("x", "u", "f", "dep", "trace", "ctx", "ign", "thru", "pull"):
@@ -771,8 +777,9 @@ class BeliefCore:
             # зажигание: порог подавления пересечён не входом мира, след прежнего зажигания угас; продолжает — подача через
             #   прежние зажигания над толчком флуктуации
             # зажигание читается трижды из одной накачки: ПРОДОЛЖАЕТ — подача через прежние зажигания стоит над толчком
-            #   флуктуации; ВЕДОМО — вся подача стоит над ним, но пришла не через бой (тело, вход мира: внимание захвачено);
-            #   ИСКРА — ни то ни другое
+            #   флуктуации; ВЕДОМО — вся подача стоит над ним, но пришла не через зажигания последних ~2 с (держимое: вход
+            #   мира, тело, давняя мысль — 10-21: в тишине у большинства ведомых зёрен нет ни входа, ни тела); ИСКРА — ни
+            #   то ни другое
             self.thru.copy_(self.thru * keep + drive)
             self.pull.copy_(self.pull * keep + total)
             lit = (x0 <= 0.0) & (x > 0.0) & (a.free > 0.0) & (self.ign < self.x_min)
@@ -829,7 +836,7 @@ class BeliefCore:
         2014); масштабирование — член закона зерна; помеченное и упавшее уходит (`_sweep`). → [(с мира, [(ключ, чтение)])] —
         зажигания по зёрнам: 1 — искра, 2 — продолжает, 3 — ведомо."""
         torch, dev = torch_device()
-        k_to = int(np.floor(float(t) / GRAIN_S + 1e-6))
+        k_to = grain_of(t)
         if k_to <= self._k:
             return []
         from house.device import replay
@@ -840,6 +847,7 @@ class BeliefCore:
         before.p.fill_(float(pressure))
         root_n = float(np.sqrt(self.n))
         k_first, lit = self._k, []
+        holds = torch.ones_like(self.live)                       # кончившийся вход держится, пока его сборка ни на зерно не гасла
         while self._k < k_to:
             world = {b for s in self._src + self._aff for b in (s[1], s[2])}
             k_next = min([b for b in world if self._k < b < k_to], default=k_to)
@@ -868,10 +876,12 @@ class BeliefCore:
             before.free.copy_(free)
             after.xs.zero_()
             k_seg = self._k
+            for s in self._src:                                  # вход, кончившийся на этой границе, держится с неё
+                if s[2] == k_seg:
+                    holds[s[0]] = True
             for k in range(self._k, k_next):
-                t_k = (k + 1) * GRAIN_S
                 # флуктуация: зерно мира и сид дома задают её фазы (нарезка времени её не меняет)
-                gen = torch.Generator(device=dev).manual_seed(self._seed * 1_000_003 + int(round(float(t_k) / GRAIN_S)))
+                gen = torch.Generator(device=dev).manual_seed(self._seed * 1_000_003 + k + 1)
                 before.rand.copy_(torch.rand(self.n, generator=gen, device=dev, dtype=torch.float64))
                 H = replay(before)[-1]
                 o = (Zs.conj() @ H).real / self.n                      # вход мира: резонанс своих узлов — единица, всех разом
@@ -880,15 +890,17 @@ class BeliefCore:
                 if k == k_seg:
                     after.alpha[ci] = new
                 lit.append(replay(after).clone())
+                holds &= self.x > 0.0
             self._k = k_next
             self._instar(on, after.xs)
+            # вход, кончившийся сейчас, продолжит следующий кадр; кончившийся раньше держится, пока держится его сборка
+            #   (`driven`) — зерно за зерном: как часто зовут среду, держимого миром не меняет
+            h = holds.cpu().numpy()
+            self._src = [s for s in self._src if s[2] >= self._k or h[s[0]]]
+            self._aff = [s for s in self._aff if s[2] > self._k]
             if k_next in world:                                        # граница входа — час мира: упавшее уходит, волны сумм
                 self._sweep()                                          #   кончившихся входов переписаны инстаром
             self._flow()
-        # вход, кончившийся сейчас, продолжит следующий кадр; кончившийся раньше держится, пока держится его сборка (`driven`)
-        x = self.x.cpu().numpy()
-        self._src = [s for s in self._src if s[2] >= self._k or x[s[0]] > 0.0]
-        self._aff = [s for s in self._aff if s[2] > self._k]
         codes = torch.stack(lit).cpu().numpy()
         out = [((k_first + i + 1) * GRAIN_S, [(self._key_at[j], int(row[j])) for j in np.flatnonzero(row)])
                for i, row in enumerate(codes)]
@@ -907,14 +919,16 @@ class BeliefCore:
 
     # ── абстракция ──
     def chunk_members(self, key) -> list:
-        """Один уровень разворота в порядке цепи «что за чем»: раньше тот, кому меньше членов предшествует (сумма `E` от членов
-        к нему); пусто для конкретного."""
+        """Один уровень разворота в том порядке, в каком части звучали: раньше та, чей след при закрытии целого слабее
+        (членство `C` пишет закон следом событий на ключе мира, `wrap`: недавнее полнее — Howard & Kahana 2002; «что за чем»
+        `E` копится по всем фразам и знакомые слова путает); пусто для конкретного."""
         if str(key) not in self._row:
             return []
-        rows = (self.C[self._row[str(key)]] > 0).nonzero().flatten()
+        w = self.C[self._row[str(key)]]
+        rows = (w > 0).nonzero().flatten()
         if rows.numel() == 0:
             return []
-        pos = self.E[rows][:, rows].sum(0).cpu().numpy()
+        pos = w[rows].cpu().numpy()
         rows = rows.cpu().numpy()
         return [self._key_at[i] for i in rows[np.argsort(pos, kind="stable")]]
 

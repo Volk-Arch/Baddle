@@ -6,7 +6,10 @@
 ведут (`driven`), ход; узлы, масса (`checks.mass`), тема, окно, осевшие бои мысли (события `settled`); связка без часов
 стены. Бары:
   кадры парво тождественны · тонкий такт тождественен · мысль тождественна · связка тождественна
-  (порядок хэшей — set/dict строк — не должен менять ни одного числа). Кадров, байт связки — печать."""
+  (порядок хэшей — set/dict строк — не должен менять ни одного числа). Кадров, байт связки — печать.
+  МЕТРЫ ×2 (пре-рег. 10-21): та же жизнь, все длины и ускорения закона источника удвоены (`METRE_KEYS`; ×2 в двоичной
+  плавающей точке точен, ручка — в обёртке реплея, не в органе) — кадры и тонкий такт тождественны: тело мерит своими
+  единицами (высоты глаза, базы глаз), цифру сдвинет лишь метр, просочившийся в орган."""
 from __future__ import annotations
 
 import json
@@ -17,6 +20,8 @@ import tempfile
 
 SET, N, TICKS = "carla_pair120_1002", 40, 30
 WORLD_KEYS = ("loom", "open", "flow", "way")               # показание пути (`Cone.reading`)
+#: ключи закона источника в метрах и м/с² — калибровка «без метров» их удваивает
+METRE_KEYS = ("eye_h", "baseline", "pivot", "otolith", "half", "gravity", "g_lon", "g_lat")
 
 
 def _r(x):
@@ -64,6 +69,9 @@ def _fingerprint(out: str, n: int, ticks: int) -> None:
     from world.sources import replay
 
     rec = Recording(SET, n)
+    if os.environ.get("DET_METRE") == "2":             # калибровка «без метров»: мир удвоен в обёртке, орган тот же
+        law_at = rec.law_at
+        rec.law_at = lambda i: {k: (2.0 * v if k in METRE_KEYS else v) for k, v in law_at(i).items()}
     rt = runtime()
     watched = _watch(rt)
     frames = []
@@ -164,6 +172,18 @@ def run(ctx) -> list:
     for key, name in (("frames", "кадры парво"), ("thin", "тонкий такт"), ("thought", "мысль"), ("bundle", "связка")):
         diff = _first_diff(a[key], b[key], key)
         bars.append(Bar(f"{name}: хэш-сид 1 = 2", "тождество" if diff is None else diff, "тождество", diff is None))
+    out = os.path.join(d, "fp_metre.json")
+    env = dict(os.environ, PYTHONHASHSEED="1", PYTHONIOENCODING="utf-8", BADDLE_AUTO_LOAD="0", DET_METRE="2")
+    p = subprocess.run([PY, os.path.abspath(__file__), out, str(N), str(TICKS)], cwd=ROOT, env=env,
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if p.returncode != 0 or not os.path.exists(out):
+        tail = (p.stderr or p.stdout).strip().splitlines()[-1:] or ["?"]
+        return bars + [Bar("жизнь с метрами ×2", f"упала: {tail[0][:140]}", "живёт", False)]
+    with open(out, encoding="utf-8") as f:
+        m = json.load(f)
+    for key, name in (("frames", "кадры парво"), ("thin", "тонкий такт")):
+        diff = _first_diff(a[key], m[key], key)
+        bars.append(Bar(f"{name}: метры ×2 = 1", "тождество" if diff is None else diff, "тождество", diff is None))
     return bars
 
 
