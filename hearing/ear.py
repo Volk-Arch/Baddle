@@ -13,7 +13,7 @@ import re
 import numpy as np
 
 from hearing.cochlea import FRAME_S, envelope_frames
-from house.laws import unit, unit_rows
+from house.laws import stein, unit, unit_rows
 from memory.field import GRAIN_S, TAU_S
 
 #: колено сжатия волосковой клетки — на 30 дБ ниже уровня, к которому ухо приспособилось (делительная адаптация слухового
@@ -129,7 +129,7 @@ class Ear:
         ним, не вычитается — первое слово остаётся собой): общее тождества не несёт — его гасят до проекции (`rejected.md`
         «несвязанные 0.51»); форма и движение поровну."""
         m = self._voice_sum / self._voice_n
-        g = b - m * max(0.0, 1.0 - (2.0 * K / self._voice_n) / max(float((m * m).sum()), 1e-12))
+        g = b - m * stein(2.0 * K / self._voice_n, max(float((m * m).sum()), 1e-12))
         c = g.shape[1] // 2
         return np.concatenate([unit(g[:, :c], float), unit(g[:, c:], float)]) / np.sqrt(2.0)
 

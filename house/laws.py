@@ -42,9 +42,17 @@ def forget(at, t: float) -> float:
     return 1.0 if at is None else float(np.exp(-max(0.0, float(t) - float(at)) / BODY_WINDOW_S))
 
 
-#: из ряда вон — два робастных разброса (1.4826·MAD = σ нормального), одна мера всем органам; где хвост — сама
-#:   изменчивость величины, та же мера берётся в σ (`OUT_OF_ORDINARY / 1.4826`)
-OUT_OF_ORDINARY = 2.0 * 1.4826
+#: из ряда вон — два σ (`TWO_SIGMA`), робастно — два разброса (1.4826·MAD = σ нормального): одна мера всем органам; где
+#:   хвост — сама изменчивость величины, она берётся в σ
+TWO_SIGMA = 2.0
+OUT_OF_ORDINARY = TWO_SIGMA * 1.4826
+
+
+def stein(noise, power):
+    """СЖАТИЕ К НУЛЮ на шум своей выборки (James & Stein 1961): доля среднего, стоящая над шумом `noise` при его мощности
+    `power`, — 1 − шум/мощность, не ниже нуля; число, numpy или torch."""
+    y = 1.0 - noise / power
+    return 0.5 * (y + abs(y))
 
 
 def out_of_ordinary(v, lower: bool = False) -> float:

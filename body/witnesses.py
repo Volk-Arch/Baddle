@@ -10,10 +10,10 @@ import math
 import numpy as np
 
 from house.device import torch_device
-from house.laws import BODY_WINDOW_S, HALF_SATURATED, OUT_OF_ORDINARY, TWO_PI, Lived
+from house.laws import BODY_WINDOW_S, HALF_SATURATED, TWO_PI, TWO_SIGMA, Lived
 
 #: ГОЛОС ОСТАТКА (M-оценка Хьюбера, Huber 1964): дальше бара дома (в σ) остаток голосует своим краем, не величиной
-HUBER = OUT_OF_ORDINARY / 1.4826
+HUBER = TWO_SIGMA
 #: РАЗБРОС БЛИЖНЕГО у независимых причин, 1/высота глаза: от земли (0) до своего роста (1) — что телу вообще близко
 #:   (причинный вывод, Körding et al. 2007: два свидетеля одной причины или двух)
 NEAR_SPREAD = 1.0

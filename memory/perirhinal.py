@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from house.laws import stein
+
 #: зернистый слой: клеток, входов на клетку, активных — ~2 %, как у клеток Кеньона (Caron et al. 2013; Ardin et al. 2016);
 #:   400 из 20 000 — мерено на карточках 09-20 (50 → 64 %, 400 → 70 %, 2000 → 62 %)
 GRANULE, FAN, ACTIVE = 20000, 6, 400
@@ -47,7 +49,7 @@ class Familiarity:
         if self._mean is None or self._mean.numel() != v.numel():
             return v
         m2 = float(self._mean.pow(2).sum())
-        shrink = max(0.0, 1.0 - (1.0 / self._n) / m2) if self._n and m2 > 0.0 else 0.0
+        shrink = stein(1.0 / self._n, m2) if self._n and m2 > 0.0 else 0.0
         x = v - shrink * self._mean
         if learn:
             self._n += 1
@@ -64,7 +66,7 @@ class Familiarity:
         if self._mean is None or self._mean.numel() != V.shape[1]:
             return V
         m2 = float(self._mean.pow(2).sum())
-        shrink = max(0.0, 1.0 - (1.0 / self._n) / m2) if self._n and m2 > 0.0 else 0.0
+        shrink = stein(1.0 / self._n, m2) if self._n and m2 > 0.0 else 0.0
         return V - shrink * self._mean[None, :]
 
     def live(self, x) -> float:

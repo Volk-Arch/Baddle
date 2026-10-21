@@ -22,7 +22,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from house.device import torch_device
-from house.laws import FATIGUE_KEEP, HALF_SATURATED, MOMENT_S, OUT_OF_ORDINARY, TWO_PI, out_of_ordinary
+from house.laws import FATIGUE_KEEP, HALF_SATURATED, MOMENT_S, TWO_PI, TWO_SIGMA, out_of_ordinary, stein
 
 #: релаксация сборки, с — синаптическая фасилитация (Mongillo, Barak & Tsodyks 2008: τ_F = 1.5 с), названа биологией до
 #:   замера; окно этажа над словами — дольше в меру прожитой длины своих целых (`_windows`)
@@ -250,7 +250,7 @@ class BeliefCore:
         N = torch.zeros(uniq.shape[0], dtype=self.x.dtype, device=self.Z.device).index_add_(0, inv, live)
         m = torch.zeros((uniq.shape[0], self.n), dtype=self.Z.dtype, device=self.Z.device).index_add_(
             0, inv, self.Z * live[:, None].to(self.Z.dtype)) / N.clamp_min(1.0)[:, None]
-        shrink = (1.0 - (self.n / N.clamp_min(1.0)) / m.abs().pow(2).sum(1).clamp_min(1e-12)).clamp(min=0.0)
+        shrink = stein(self.n / N.clamp_min(1.0), m.abs().pow(2).sum(1).clamp_min(1e-12))
         self._ax = (m * shrink[:, None])[inv] * live[:, None].to(self.Z.dtype)
         return self._ax
 
@@ -297,7 +297,7 @@ class BeliefCore:
         else:
             ctx = torch.zeros_like(b)
         drive = b + ctx - self.f[rows] if live else b             # живая — с током адаптации: пройденное только что устало
-        lam = max((OUT_OF_ORDINARY / 1.4826) / float(np.sqrt(2.0 * self.n)), self.x_min)
+        lam = max(TWO_SIGMA / float(np.sqrt(2.0 * self.n)), self.x_min)
         on = drive > lam
         ord_ctx = out_of_ordinary(ctx.cpu().numpy()) if live and ctx.numel() else 0.0
         rows, Zc, b, ctx, drive = rows[on], Zc[on], b[on], ctx[on], drive[on]
@@ -338,7 +338,7 @@ class BeliefCore:
         v = float(a[j])
         if basin is None:
             n_pop = max(2, int(pop.numel()))
-            bar = max(OUT_OF_ORDINARY / 1.4826, float(np.sqrt(2.0 * np.log(n_pop)))) / float(np.sqrt(2.0 * self.n))
+            bar = max(TWO_SIGMA, float(np.sqrt(2.0 * np.log(n_pop)))) / float(np.sqrt(2.0 * self.n))
             return (self._key_at[int(rows[j])], v) if float(b[j]) > bar and float(ctx[j]) > 0.0 else (None, v)
         return (self._key_at[int(rows[j])], v) if v > float(basin) else (None, v)
 
@@ -662,7 +662,7 @@ class BeliefCore:
         geo = self._geo
         b = (geo.Zc.conj() @ H).real / self.n
         noise = H.abs().pow(2).sum().sqrt() / (self.n * float(np.sqrt(2.0)))
-        lam = torch.clamp((OUT_OF_ORDINARY / 1.4826) * noise, min=self.x_min)
+        lam = torch.clamp(TWO_SIGMA * noise, min=self.x_min)
         u, a = self._lca(b - self.f, geo.G, lam, self.u)
         self.u.copy_(u * geo.live)
         return a * geo.live
@@ -733,7 +733,7 @@ class BeliefCore:
             xi = torch.exp(1j * TWO_PI * io.rand)
             # подача через прежние зажигания за зерно и стационарный толчок флуктуации на код (2σ — бар дома): приёмник
             #   копит обе с утечкой волны — когерентное складывается, случайное — блужданием, σ/√(1 − keep²)
-            bar = (OUT_OF_ORDINARY / 1.4826) * torch.sqrt((1.0 - s) * room / 2.0) / self.n / float(np.sqrt(1.0 - keep * keep))
+            bar = TWO_SIGMA * torch.sqrt((1.0 - s) * room / 2.0) / self.n / float(np.sqrt(1.0 - keep * keep))
             return x0, through * (GRAIN_S * g), J * (GRAIN_S * g), bar, kH + D * g + (
                 xi * torch.sqrt((1.0 - s) * room / self.n).double()).to(self.H.dtype)
 
