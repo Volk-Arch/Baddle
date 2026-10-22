@@ -9,7 +9,7 @@ import numpy as np
 
 from house.device import torch_device
 from house.laws import HALF_SATURATED, TWO_PI
-from memory.core import (_AREAS, BODY, CHUNK, GRAIN_S, NAME, OTHER, PLACE, TAU_S, THING, WORD, Core,  # noqa: F401
+from memory.core import (_AREAS, BODY, CHUNK, GRAIN_S, NAME, OTHER, PLACE, RING, TAU_S, THING, WORD, Core,  # noqa: F401
                          grain_of)
 
 
@@ -46,15 +46,20 @@ class BeliefCore(Core):
                "lex": torch.zeros((cap, n), dtype=torch.complex64, device=dev),
                "area": torch.full((cap,), OTHER, dtype=torch.int64, device=dev),
                "live": torch.zeros(cap, dtype=torch.bool, device=dev)}
-        for name in ("x", "u", "f", "dep", "trace", "ctx", "ign", "thru", "pull", "lvl", "span", "tag"):
+        for name in ("x", "u", "f", "dep", "trace", "ctx", "ign", "pull", "lvl", "span", "tag"):
             new[name] = torch.zeros(cap, dtype=torch.float32, device=dev)
-        for name in ("E", "A", "C", "P"):
+        new["last"] = torch.full((cap,), -float(RING), dtype=torch.float32, device=dev)   # зерно последнего события
+        for name in ("E", "Ed", "A", "C", "P"):
             new[name] = torch.zeros((cap, cap), dtype=torch.float32, device=dev)
+        for name in ("out_ring", "ign_ring"):                    # отпущенное за кольцо зёрен — задержкам синапсов
+            new[name] = torch.zeros((RING, cap), dtype=torch.float32, device=dev)
         if old is not None:
             for name, t in new.items():
                 src = getattr(self, name)
-                if t.dim() == 2 and name in ("E", "A", "C", "P"):
+                if name in ("E", "Ed", "A", "C", "P"):
                     t[:k, :k] = src
+                elif name in ("out_ring", "ign_ring"):
+                    t[:, :k] = src
                 else:
                     t[:k] = src
         for name, t in new.items():
@@ -89,12 +94,15 @@ class BeliefCore(Core):
             return
         torch, dev = torch_device()
         ix = torch.as_tensor(rows, device=dev)
-        for name in ("Z", "lex", "x", "u", "f", "dep", "trace", "ctx", "ign", "thru", "pull", "lvl", "span", "tag"):
+        for name in ("Z", "lex", "x", "u", "f", "dep", "trace", "ctx", "ign", "pull", "lvl", "span", "tag"):
             getattr(self, name)[ix] = 0
-        for name in ("E", "A", "C"):
+        for name in ("E", "Ed", "A", "C"):
             m = getattr(self, name)
             m[ix] = 0
             m[:, ix] = 0
+        self.last[ix] = -float(RING)
+        self.out_ring[:, ix] = 0
+        self.ign_ring[:, ix] = 0
         self.live[ix] = False
         self.area[ix] = OTHER
         for r in rows:
@@ -327,7 +335,7 @@ class BeliefCore(Core):
             if s[0] == r and s[1] <= k0 <= s[2]:
                 s[2] = max(s[2], k1)
                 if phases is not None and s[3] is not None:
-                    s[3] = s[3] + self._z(phases)
+                    s[3] = self._z(phases)                         # что вход предъявляет сейчас
                 return
         if not float(self.span[r]) > 0.0:
             self.span[r] = (k1 - k0) * GRAIN_S
@@ -353,8 +361,9 @@ class BeliefCore(Core):
         self._k = grain_of(t)
         self._src, self._aff = [], []
         self.H.zero_()
-        for name in ("x", "u", "f", "dep", "trace", "ctx", "ign", "thru", "pull"):
+        for name in ("x", "u", "f", "dep", "trace", "ctx", "ign", "pull", "out_ring", "ign_ring"):
             getattr(self, name).zero_()
+        self.last.fill_(-float(RING))
 
     # ── чтения ──
     def recall(self, area: int, cue, floor: "int | None" = None, basin: "float | None" = HALF_SATURATED) -> tuple:
@@ -571,7 +580,7 @@ class BeliefCore(Core):
         rows = [r for r, k in enumerate(self._key_at) if k is not None]
         keep = set(rows)
         ph = np.angle(self.Z.cpu().numpy())
-        E, A, C = (m.cpu().numpy() for m in (self.E, self.A, self.C))
+        E, Ed, A, C = (m.cpu().numpy() for m in (self.E, self.Ed, self.A, self.C))
         lvl, span, tag = (v.cpu().numpy() for v in (self.lvl, self.span, self.tag))
         lex = self.lex.cpu().numpy()
         key = self._key_at
@@ -579,6 +588,7 @@ class BeliefCore(Core):
             "n_units": self.n, "seed": self._seed,
             "nodes": {key[r]: np.round(ph[r] % TWO_PI, 6).tolist() for r in rows},
             "edges": [[key[i], key[j], float(E[i, j])] for i, j in np.argwhere(E > 0) if i in keep and j in keep],
+            "delays": [[key[i], key[j], float(Ed[i, j])] for i, j in np.argwhere(E > 0) if i in keep and j in keep],
             "assoc": [[key[i], key[j], float(A[i, j])] for i, j in np.argwhere(A > 0) if i < j and i in keep and j in keep],
             "unfold": [[key[i], key[j], float(C[i, j])] for i, j in np.argwhere(C > 0) if i in keep and j in keep],
             "floors": {key[r]: int(lvl[r]) for r in rows if lvl[r] > 0},
@@ -596,7 +606,7 @@ class BeliefCore(Core):
         torch, dev = torch_device()
         for k, ph in d["nodes"].items():
             inst._alloc(str(k), ph)
-        for name, triples in (("E", d["edges"]), ("A", d["assoc"]), ("C", d["unfold"])):
+        for name, triples in (("E", d["edges"]), ("Ed", d["delays"]), ("A", d["assoc"]), ("C", d["unfold"])):
             M = getattr(inst, name)
             for a, b, w in triples:
                 i, j = inst._row[str(a)], inst._row[str(b)]

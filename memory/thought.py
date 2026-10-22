@@ -24,10 +24,11 @@ class Thought:
         seconds}."""
         out = []
         for t, keys in lit:
+            goes = [k for k, c in keys if c == GOES]
             led = [k for k, c in keys if c == LED]
-            if self._path and (led or float(t) - self._lit >= TAU_S):
+            if self._path and ((led and not goes) or float(t) - self._lit >= TAU_S):
                 out.append(self._settle(t))
-            keys = led or [k for k, c in keys if c == GOES or not self._path]
+            keys = (goes if self._path else []) or led or ([k for k, _c in keys] if not self._path else [])
             for k in keys:
                 if not self._path or self._path[-1] != k:
                     self._path.append(k)
