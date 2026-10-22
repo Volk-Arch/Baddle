@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from house.device import torch_device
-from house.laws import HALF_SATURATED, TWO_PI, TWO_SIGMA
+from house.laws import HALF_SATURATED, TWO_PI
 from memory.core import (_AREAS, BODY, CHUNK, GRAIN_S, NAME, OTHER, PLACE, TAU_S, THING, WORD, Core,  # noqa: F401
                          grain_of)
 
@@ -22,6 +22,7 @@ class BeliefCore(Core):
         self._key_at: list = []                                    # строка → адрес (None — свободна)
         self._free: list = []
         self._labels: dict[str, str] = {}
+        self.link: dict[str, tuple] = {}                           # сборка → (что её объясняет, узнана ли тою же)
         self._born = 0                                             # завербовано сборок за жизнь — номер ключа
         self._k = 0                                                # зёрен прожито: время среды k·GRAIN_S
         self._src: list = []                                       # входы мира: [строка, зерно начала, конца, волна | None]
@@ -104,6 +105,7 @@ class BeliefCore(Core):
                 self._row.pop(key)
                 if key in self._labels:
                     self._labels.pop(key)
+        self.link = {k: v for k, v in self.link.items() if k in self._row and v[0] in self._row}
         self._restructure()
 
     def _restructure(self) -> None:
@@ -213,15 +215,28 @@ class BeliefCore(Core):
 
     # ── записи органов: входы мира и тела ──
     def meet(self, area: int, phases, floor: "int | None" = None, basin: "float | None" = HALF_SATURATED) -> str:
-        """НАЧАЛО ВХОДА МИРА — звук слова, взгляд на вещь, вид места — звучит популяции области `area` законом тождества
-        (`recall`; `basin` — его бассейн): узнана — та же сборка, и отдельный вход её захватывает; не узнал никто — новая
-        дорожка волной входа, помеченная (`_recruit`): падает, если её не захватит второй вход. Волну сборки копит её сумма,
-        пока вход звучит (`sound`). → ключ."""
-        key, _v = self.recall(area, phases, floor, basin)
-        if key is None:
-            return self._recruit(_AREAS[area], phases)
-        self._capture(self._row[key])
+        """НАЧАЛО ВХОДА МИРА — звук слова, взгляд на вещь, вид места — звучит популяции области `area` законом объяснения
+        (`explain`; `basin` — бассейн тождества): узнана — та же сборка, и отдельный вход её захватывает; не узнал никто — новая
+        дорожка волной входа, помеченная (`_recruit`): падает, если её не захватит второй вход, — СВЯЗАННАЯ с тем, что её
+        объясняет («как она»: `link`). Волну сборки копит её сумма, пока вход звучит (`sound`). → ключ."""
+        lead, _v, known = self.explain(area, phases, floor, basin)
+        if lead is not None and known:
+            self._capture(self._row[lead])
+            return lead
+        key = self._recruit(_AREAS[area], phases)
+        if lead is not None:
+            self.link[key] = (lead, False)
         return key
+
+    def absorbed(self, key) -> None:
+        """ВПИТАННОЕ ОБЪЯСНЯЕТСЯ: вход сборки `key` кончился — её сумма (`lex`: что вход накопил присутствием, все его виды)
+        звучит её популяции, кроме неё самой, законом объяснения (`explain`): узнана ведущая — сборка и есть она (связь
+        тождества: имя течёт по ней); нет — сборка «как» ведущая. Узнают, подержав и впитав (Игорь 10-22: «пару секунд
+        подержать на объекте и впитывать»), не с одного взгляда."""
+        r = self._row[str(key)]
+        lead, _v, known = self.explain(int(self.area[r]), self.lex[r], None, None, (str(key),))
+        if lead is not None:
+            self.link[str(key)] = (lead, known)
 
     def recruit(self, area: int, phases) -> str:
         """Новая дорожка области `area` волной `phases` — там, где новизну решил орган своим ответом (клетка места: `read`
@@ -343,28 +358,14 @@ class BeliefCore(Core):
 
     # ── чтения ──
     def recall(self, area: int, cue, floor: "int | None" = None, basin: "float | None" = HALF_SATURATED) -> tuple:
-        """ТОЖДЕСТВО — один закон для слова, имени, вещи, места и целого: подсказка `cue` звучит популяции области `area` (на
-        этаже `floor`) подавлением присутствия (`_settle`), и узнана сборка, что выжила и ведёт мембрану; иначе «никто» — вход
-        вербует свою: узнавание, которое всегда что-то узнаёт, — не узнавание. Первые сборки этажа узнаются как всякие.
-        Чем узнана — от рода входа. ТОЧНЫЙ код (слово двери текста, целое: тот же звук — тот же код) держит подсказку в своём
-        БАССЕЙНЕ — присутствие выше `basin` (½ — сходимость на один аттрактор): «ток» не «кот». ГРАДУИРОВАННЫЙ вход (`basin`
-        None — вид вещи, форма имени: тот же предмет в другой раз, та же лексема в другой форме похожи лишь отчасти) звучит в
-        ЖИВУЮ популяцию, и ведущий узнан, если сама подсказка стоит над экстремумом шанса N кодов популяции (σ·√(2 ln N),
-        σ = 1/√(2n) — Gumbel 1958; не ниже бара дома); вход живёт в СЦЕНЕ (вид вещи — она в месте, Gaffan 1994; Komorowski et
-        al. 2009) и зовёт второго свидетеля — контекст, поток от того, что держат входы мира, выносит ведущего из ряда
-        популяции (`out_of_ordinary`): вид родню не различает (V·60), вне контекста встреча роет новую (b1c83c4e). Только
-        чтение. → (ключ | None, присутствие ведущей)."""
-        pop = self._population(area, floor)
-        rows, b, ctx, u, a = self._settle(pop, self._cue(cue), live=basin is None)
-        if rows.numel() == 0:
-            return None, 0.0
-        j = int(u.argmax())
-        v = float(a[j])
-        if basin is None:
-            n_pop = max(2, int(pop.numel()))
-            bar = max(TWO_SIGMA, float(np.sqrt(2.0 * np.log(n_pop)))) / float(np.sqrt(2.0 * self.n))
-            return (self._key_at[int(rows[j])], v) if float(b[j]) > bar and float(ctx[j]) > 0.0 else (None, v)
-        return (self._key_at[int(rows[j])], v) if v > float(basin) else (None, v)
+        """Тождество (`explain`): узнанная сборка | None. Только чтение. → (ключ | None, присутствие ведущей)."""
+        lead, v, known = self.explain(area, cue, floor, basin)
+        return (lead if known else None), v
+
+    def identity(self, key) -> str:
+        """Чем сборка `key` узнана впитанным (`absorbed`) — та, что её объяснила и узнана тою же; иначе она сама."""
+        k = str(key)
+        return self.link[k][0] if k in self.link and self.link[k][1] else k
 
     def surfaced(self, cue, floor: int, besides=()) -> list:
         """ЧТО ВСПЛЫЛО — целые этажа `floor`, выжившие под подсказкой `cue` тем же подавлением (`_settle`), кроме `besides` —
@@ -585,6 +586,7 @@ class BeliefCore(Core):
             "spans": {key[r]: float(span[r]) for r in rows if span[r] > 0},
             "tagged": [key[r] for r in rows if tag[r] > 0],
             "labels": {k: v for k, v in self._labels.items() if k in self._row},
+            "links": [[k, v[0], bool(v[1])] for k, v in self.link.items()],
             "born": int(self._born),
         }
 
@@ -611,6 +613,7 @@ class BeliefCore(Core):
         for k in d["tagged"]:
             inst.tag[inst._row[str(k)]] = 1.0
         inst._labels = {str(k): str(v) for k, v in d["labels"].items()}
+        inst.link = {str(k): (str(lead), bool(known)) for k, lead, known in d["links"]}
         inst._born = int(d["born"])
         inst._restructure()
         return inst

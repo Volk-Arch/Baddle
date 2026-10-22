@@ -27,6 +27,7 @@ class ThingFloor:
         self.rt = rt
         self.cortex = Familiarity()        # периринальная кора: код вида против прожитого среднего
         self._at: dict = {}                # держимая вещь → направление её последнего входа (рад, голова); едет с миром
+        self._held = None                  # вещь последнего входа — её впитанное объясняется, когда вход кончится
 
     def prepare(self, view) -> None:
         """Проектор вида — вне замка ядра (строить дорого; под замком только читается)."""
@@ -44,7 +45,10 @@ class ThingFloor:
         ph = bc.project(x)
         key = None if saccade else bc.driven(THING)
         if key is None:
+            if self._held is not None and self._held in bc:
+                bc.absorbed(self._held)                   # вход кончился: впитанное объясняется
             key = bc.meet(THING, ph, basin=None)          # вид — градуированный вход: узнаёт он с контекстом
+        self._held = key
         self.rt.sense([(key, ph)])
         self._at[key] = (float(at[0]), float(at[1]))
         return key
@@ -79,7 +83,10 @@ class ThingFloor:
         """Имя вещи `key` — лексема, чьи формы появлялись, пока вещь держалась (`lexeme_after`: «что за чем» вещь → форма растёт
         в среде само), P(имя | вещь) среди слов; ½ — сходимость на один аттрактор: доля выше половины. → (ключ имени | None,
         доля)."""
-        name, share = self.rt.substrate.belief_core.lexeme_after(key)
+        bc = self.rt.substrate.belief_core
+        name, share = bc.lexeme_after(key)
+        if not share > HALF_SATURATED and bc.identity(key) != str(key):
+            name, share = bc.lexeme_after(bc.identity(key))       # своего имени нет — имя того, чем узнана впитанным
         return (name if share > HALF_SATURATED else None), float(share)
 
     def name(self, form: str, wave) -> "str | None":
