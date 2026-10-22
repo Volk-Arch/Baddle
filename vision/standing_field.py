@@ -74,7 +74,6 @@ class InnerEye:
 
     def __init__(self):
         self.eye = default_eye()
-        sp = self.eye.spokes
         self.V = None  # предсказание (на устройстве)
         self.loom = None  # доля пути до содержимого за шаг; 0 — не набегает
         self.tex = None  # слой: энергия по ориентациям
@@ -88,7 +87,7 @@ class InnerEye:
         self._alpha = np.asarray(self.eye.alpha, dtype=float)
         edge = np.asarray(self.eye.edge, dtype=float)  # края колец, рад
         self._width = np.diff(edge)
-        self._area = 2.0 * np.pi * (np.cos(edge[:-1]) - np.cos(edge[1:])) / float(sp)  # телесный угол клетки
+        self._area = self.eye.area()  # телесный угол клетки
         self._theta = np.asarray(self.eye.theta, dtype=float)
         self._sig = None  # σ клетки, рад
         self._c = None
@@ -144,6 +143,7 @@ class InnerEye:
         hr, hs = np.concatenate(hr), np.concatenate(hs)
         parent = parent_cells(self.eye, parvo_eye())
         fine = SimpleNamespace(ecc32=t(fe, f32), cos_al32=t(np.cos(fa), f32), sin_al32=t(np.sin(fa), f32),
+                               area32=t(parvo_eye().area(), f32),
                                rim=parvo_eye().ext,
                                cos_al64=t(np.cos(fa)[None, :], f64), sin_al64=t(np.sin(fa)[None, :], f64),
                                px64=t(fe[:, None] * np.cos(fa)[None, :], f64), py64=t(fe[:, None] * np.sin(fa)[None, :], f64),
@@ -398,8 +398,7 @@ class InnerEye:
         edge = torch.clamp((jump - med - wide) / wide, 0.0, 1.0)
         through = torch.where((f.ecc32[1:] <= float(self.eye.thf))[:, None], torch.ones_like(edge), 1.0 - edge)
         mask = torch.cat([torch.ones_like(through[:1]), torch.cumprod(through, dim=0)])
-        area = f.ecc32 * f.width32 * float(TWO_PI / mask.shape[1])            # телесный угол мелкой клетки
-        return mask, float(torch.sqrt((mask * area[:, None]).sum() / float(np.pi)))
+        return mask, float(torch.sqrt((mask * f.area32[:, None]).sum() / float(np.pi)))
 
     def coarse_col(self) -> np.ndarray:
         """(RINGS, SPOKES) цвет поля по крупным клеткам (среднее мелких) — им карта головы различает места."""

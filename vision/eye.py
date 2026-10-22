@@ -389,6 +389,12 @@ class Eye:
         """(ORIENTS,) ориентации клеток, рад."""
         return self._theta
 
+    def area(self) -> np.ndarray:
+        """(RINGS,) телесный угол клетки кольца, ср: пояс сферы между краями кольца, делённый на спицы — им поле, вид и волна
+        группировки весят клетки (плоское e·Δe·dα завышало периферию на 26 % у 75°)."""
+        edge = np.asarray(self.edge, dtype=float)
+        return TWO_PI * (np.cos(edge[:-1]) - np.cos(edge[1:])) / float(self.spokes)
+
     def ecc_of(self) -> np.ndarray:
         """Эксцентриситеты колец, рад — тела, от источника не зависят."""
         return self._ang[0]
@@ -703,7 +709,7 @@ def view_at(sight, loci, rf, held, parts) -> "np.ndarray | None":
     pe = parvo_eye()
     ecc = np.asarray(pe.ecc_of(), dtype=float)
     al = np.asarray(pe.alpha, dtype=float)
-    area = (ecc * np.diff(np.asarray(pe.edge, dtype=float)) * (TWO_PI / al.size))[:, None] * np.ones((1, al.size))
+    area = pe.area()[:, None] * np.ones((1, al.size))
     cx, cy = cell_dirs(ecc, al)
     cx, cy, area = (torch.as_tensor(a.ravel(), device=dev, dtype=torch.float32) for a in (cx, cy, area))
     L = torch.as_tensor(np.asarray(loci, dtype=float).reshape(-1, 2), device=dev, dtype=torch.float32)

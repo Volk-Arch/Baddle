@@ -165,22 +165,12 @@ class BeliefCore:
         Проекция принадлежит принимающей среде, по её сиду (переживает рестарт без сохранения): случайная проекция входа в
         популяцию (Dasgupta, Stevens & Navlakha 2017); единичный вход, `R @ e ~ N(0,1)`, tanh на размах
         (недомасштабированный вход свалил бы фазы в π)."""
-        torch, _dev = torch_device()
-        if isinstance(e, np.ndarray) or not hasattr(e, "numel"):
-            e = np.asarray(e, dtype=np.float32)
-            e = e / (np.linalg.norm(e) + 1e-9)
-        else:
-            e = e.reshape(-1).float()
-            e = e / (torch.linalg.vector_norm(e) + 1e-9)
-        R = self.prepare(e.shape[0])
-        if isinstance(R, np.ndarray):
-            y = R @ (e if isinstance(e, np.ndarray) else e.cpu().numpy())
-        else:
-            y = (R @ torch.as_tensor(e, device=R.device)).cpu().numpy()
-        return ((np.tanh(y) + 1.0) * np.pi).astype(float)
+        return self.project_rows(e.reshape(1, -1) if hasattr(e, "numel") else np.asarray(e, dtype=np.float32).reshape(1, -1)
+                                 )[0].cpu().numpy().astype(float)
 
     def project_rows(self, E):
-        """Входы строками (k, D) → фазы (k, n) — тот же закон, что `project`, одной матрицей."""
+        """Входы строками (k, D) → фазы (k, n), одной матрицей — закон `project` (вход вещи под взглядом и кандидаты шаблона
+        читаются одним путём)."""
         torch, _dev = torch_device()
         E = torch.as_tensor(E).float()
         E = E / torch.linalg.vector_norm(E, dim=1, keepdim=True).clamp_min(1e-9)
