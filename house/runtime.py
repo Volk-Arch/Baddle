@@ -214,10 +214,12 @@ class Runtime(PersistenceMixin):
             return self._night_at - self._clock
 
     def at(self, t: float, fn) -> None:
-        """Ключ мира: `fn` ложится, когда время мира дойдёт до `t`."""
+        """Ключ мира: `fn` ложится, когда время мира дойдёт до `t` — на той же сетке, что начала и концы входов мира (ближайшая
+        граница зерна среды, `BeliefCore.sound`): точка после слова слышна после слова, а не в зерне, где оно ещё звучит."""
         import heapq
+        from memory.field import GRAIN_S
         self._due_n += 1
-        heapq.heappush(self._due, (float(t), self._due_n, fn))
+        heapq.heappush(self._due, (round(float(t) / GRAIN_S) * GRAIN_S, self._due_n, fn))
 
     def _night_moment(self) -> None:
         """Миг сна (под замком ядра): ночь или давление сна (`Night.moment`); давление делит приём потока мысли. Дверь кадра
